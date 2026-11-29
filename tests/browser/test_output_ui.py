@@ -2509,16 +2509,21 @@ class SteerTest(AP22OutputBrowserTest):
 
 
 class ContinueAvailabilityTest(AP22OutputBrowserTest):
-    def test_continue_exists_with_active_run_and_shows_api_message(self):
-        """Vorbedingung: laufender Lauf.
+    def test_continue_is_available_when_run_is_stopped_and_shows_api_message(self):
+        """Vorbedingung: beendeter Lauf mit erfasster Hauptsitzung.
 
         Erwartung: ``[data-nv-action="continue"]`` ist sichtbar; ein Klick
         zeigt die API-Meldung, ohne die Seite zu brechen.
         """
-        self.seed_live()
+        self.start_run("stopped")
+        self.write_log(MAIN_MARKER_ap22)
+        self.write_state([])
         self.open_output()
         button = self.page.locator("[data-nv-action='continue']")
         button.wait_for(state="visible", timeout=20000)
+        self.assertFalse(
+            self.page.locator("[data-nv-action='stop']").first.is_visible(),
+            "Der Stop-Knopf bleibt bei beendetem Lauf sichtbar")
 
         self.page.route(
             "**/api/continue",
@@ -2533,6 +2538,22 @@ class ContinueAvailabilityTest(AP22OutputBrowserTest):
             message="Die API-Meldung zum Fortsetzen erscheint nicht")
         self.assert_clean_page()
 
+    def test_continue_is_hidden_while_the_run_is_active(self):
+        """Vorbedingung: laufender Lauf mit erfasster Hauptsitzung.
+
+        Erwartung: ``[data-nv-action="stop"]`` ist sichtbar,
+        ``[data-nv-action="continue"]`` nicht.
+        """
+        self.seed_live()
+        self.open_output()
+        stop = self.page.locator("[data-nv-action='stop']").first
+        stop.wait_for(state="visible", timeout=20000)
+        self.wait_until(
+            lambda: not self.page.locator(
+                "[data-nv-action='continue']").first.is_visible(),
+            message="Während eines aktiven Laufs wird Fortsetzen angeboten")
+        self.assert_clean_page()
+
 
 class StopTest(AP22OutputBrowserTest):
     def test_stop_is_visible_and_run_state_becomes_stopped(self):
@@ -2540,12 +2561,16 @@ class StopTest(AP22OutputBrowserTest):
 
         Aktion: ``[data-nv-action="stop"]`` klicken, neu laden.
         Erwartung: ``/api/run-state`` meldet keinen laufenden Lauf mehr und
-        die Lauf-Pille zeigt ``stopped``.
+        die Lauf-Pille zeigt ``stopped``; danach ist Fortsetzen statt Stoppen
+        sichtbar.
         """
         self.seed_live()
         self.open_output()
         stop = self.page.locator("[data-nv-action='stop']")
         stop.wait_for(state="visible", timeout=20000)
+        self.assertFalse(
+            self.page.locator("[data-nv-action='continue']").first.is_visible(),
+            "Während eines aktiven Laufs wird Fortsetzen angeboten")
         stop.first.click()
         self.confirm_if_visible()
         self.wait_until(
@@ -2563,6 +2588,8 @@ class StopTest(AP22OutputBrowserTest):
         self.assertFalse(
             self.page.locator("[data-nv-action='stop']").is_visible(),
             "Der Stop-Knopf bleibt bei gestopptem Lauf sichtbar")
+        self.page.locator("[data-nv-action='continue']").first.wait_for(
+            state="visible", timeout=20000)
         self.assert_clean_page()
 
 
@@ -3595,8 +3622,9 @@ class ControlsPlacementTest(F33OutputBrowserTest):
 
         Erwartung: Statuszeile → Steuerblock → Protokoll in dieser
         Reihenfolge; ``input[data-nv-steer]`` sowie die Aktionen
-        ``steer``/``continue``/``stop`` sind sichtbar und liegen beim Öffnen
-        ohne Scrollen im Viewport (``position: sticky``).
+        ``steer``/``stop`` sind sichtbar, ``continue`` ist beim aktiven Lauf
+        verborgen. Der Block liegt beim Öffnen ohne Scrollen im Viewport
+        (``position: sticky``).
         """
         self.seed_live()
         self.open_output()
@@ -3607,13 +3635,8 @@ class ControlsPlacementTest(F33OutputBrowserTest):
               const statusLine = document.querySelector('[data-nv-out-summary]');
               const main = document.querySelector('[data-nv-out-main]');
               const steer = document.querySelector('[data-nv-steer]');
-              if (!statusLine || !main || !steer) return null;
-              let block = steer;
-              while (block && block !== document.body
-                     && !block.querySelector('[data-nv-action="continue"]')) {
-                block = block.parentElement;
-              }
-              if (!block || block === document.body) return null;
+              const block = document.querySelector('.nv-out-controls');
+              if (!statusLine || !main || !steer || !block) return null;
               return {
                 followsStatusLine: (statusLine.compareDocumentPosition(block)
                   & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
@@ -3640,13 +3663,16 @@ class ControlsPlacementTest(F33OutputBrowserTest):
             "Der Steuerblock ist beim Öffnen nicht ohne Scrollen erreichbar")
         for selector in ("input[data-nv-steer]",
                          "[data-nv-action='steer']",
-                         "[data-nv-action='continue']",
                          "[data-nv-action='stop']"):
             with self.subTest(control=selector):
                 node = self.page.locator(selector)
                 self.assertEqual(1, node.count(), f"{selector} fehlt")
                 self.assertTrue(node.first.is_visible(),
                                 f"{selector} ist nicht sichtbar")
+        self.wait_until(
+            lambda: not self.page.locator(
+                "[data-nv-action='continue']").first.is_visible(),
+            message="Während eines aktiven Laufs wird Fortsetzen angeboten")
         self.assert_clean_page()
 
 
@@ -4623,17 +4649,14 @@ class SubCardTest(F34OutputBrowserTest):
 
 
 class ControlsTest(F34OutputBrowserTest):
-    def test_control_block_visibility_and_continue_context(self):
+    def test_control_block_placement_and_visibility_while_running(self):
         """Vorbedingung: laufender Lauf mit Hauptsession ``ses_f34_main``.
 
         Erwartung: Steuerblock oben: ``input[data-nv-steer]``,
-        ``button[data-nv-action="steer"]`` („Anweisung senden"),
-        ``button[data-nv-action="continue"]`` („Fortsetzen") und
-        ``button[data-nv-action="stop"]`` („Stoppen") alle sichtbar;
-        DOM-Reihenfolge Statuszeile → Steuerblock → Protokoll;
-        ``title`` von Fortsetzen meldet die Sitzungs-ID;
-        ``small[data-nv-continue-hint]`` erklärt „Sendet ‚weiter‘ an die
-        laufende Sitzung"; Continue ist enabled.
+        ``button[data-nv-action="steer"]`` („Anweisung senden") und
+        ``button[data-nv-action="stop"]`` („Stoppen") sind sichtbar;
+        ``button[data-nv-action="continue"]`` ist beim aktiven Lauf nicht
+        sichtbar. DOM-Reihenfolge Statuszeile → Steuerblock → Protokoll.
         """
         self.seed_live()
         self.open_output()
@@ -4658,7 +4681,6 @@ class ControlsTest(F34OutputBrowserTest):
                         "Der Steuerblock steht unter dem Protokoll")
         for selector in ("input[data-nv-steer]",
                          "button[data-nv-action='steer']",
-                         "button[data-nv-action='continue']",
                          "button[data-nv-action='stop']"):
             with self.subTest(control=selector):
                 node = self.page.locator(selector).first
@@ -4669,12 +4691,30 @@ class ControlsTest(F34OutputBrowserTest):
             "Anweisung senden",
             self.page.locator("button[data-nv-action='steer']").first
             .inner_text())
+        self.wait_until(
+            lambda: not self.page.locator(
+                "button[data-nv-action='continue']").first.is_visible(),
+            message="Während eines aktiven Laufs wird Fortsetzen angeboten")
+        self.assert_clean_page()
+
+    def test_continue_context_when_run_is_stopped(self):
+        """Vorbedingung: beendeter Lauf mit Hauptsession ``ses_f34_main``.
+
+        Erwartung: ``button[data-nv-action="continue"]`` ist sichtbar und
+        enabled, trägt „Fortsetzen", nennt die Sitzung im ``title`` und hat
+        einen erklärenden ``small[data-nv-continue-hint]``. Der Stop-Knopf
+        ist nicht sichtbar.
+        """
+        self.register_run("stopped")
+        self.write_log(MAIN_MARKER_f34)
+        self.seed_subs_ab()
+        self.open_output()
         continue_button = self.page.locator(
             "button[data-nv-action='continue']").first
         continue_button.wait_for(state="visible", timeout=20000)
         self.assertEqual("Fortsetzen", continue_button.inner_text())
         self.assertTrue(continue_button.is_enabled(),
-                        "Fortsetzen ist bei laufendem Lauf deaktiviert")
+                        "Fortsetzen ist bei beendetem Lauf deaktiviert")
         title = continue_button.get_attribute("title") or ""
         self.assertIn(MAIN_SESSION_f34, title,
                       f"Der title nennt die Sitzung nicht: {title!r}")
@@ -4682,19 +4722,25 @@ class ControlsTest(F34OutputBrowserTest):
         hint.wait_for(state="visible", timeout=20000)
         self.assertEqual("Sendet ‚weiter‘ an die laufende Sitzung",
                          hint.inner_text())
+        self.wait_until(
+            lambda: not self.page.locator(
+                "button[data-nv-action='stop']").first.is_visible(),
+            message="Der Stop-Knopf bleibt bei beendetem Lauf sichtbar")
         self.assert_clean_page()
 
     def test_continue_disabled_without_session(self):
-        """Vorbedingung: laufender Lauf, Zustandsdatei ``{"session": ""}``.
+        """Vorbedingung: beendeter Lauf, Zustandsdatei ``{"session": ""}``.
 
-        Erwartung: ``button[data-nv-action="continue"]`` ist disabled; der
-        ``title`` meldet „Keine Sitzung – Fortsetzen nicht möglich.";
-        ``small[data-nv-continue-hint]`` erklärt die fehlende Sitzung.
+        Erwartung: ``button[data-nv-action="continue"]`` ist trotz fehlender
+        Sitzung sichtbar, aber disabled; der ``title`` meldet „Keine Sitzung –
+        Fortsetzen nicht möglich."; ``small[data-nv-continue-hint]`` erklärt
+        die fehlende Sitzung.
         """
         (self.log_dir / f"{PROJECT}.log.state.json").write_text(
             json.dumps({"session": "", "subagents": []}, ensure_ascii=False),
             encoding="utf-8")
-        self.register_run("running")
+        self.register_run("stopped")
+        self.write_log(MAIN_MARKER_f34)
         self.open_output()
         continue_button = self.page.locator(
             "button[data-nv-action='continue']").first
@@ -4711,6 +4757,127 @@ class ControlsTest(F34OutputBrowserTest):
         self.assertIn(
             "Ohne Sitzung kann der Lauf nicht fortgesetzt werden.",
             hint.inner_text())
+        self.assert_clean_page()
+
+
+class RunStateControlTest(F34OutputBrowserTest):
+    """GH-139: Sichtbarkeit und Größe von Fortsetzen/Stoppen nach Laufzustand."""
+
+    ACTIVE_STATES = ("starting", "running")
+    INACTIVE_STATES = ("finished", "stopped", "paused", "failed", "ended",
+                       "blocked")
+
+    def seed_state(self, state):
+        """Genau einen Registereintrag mit dem gewünschten Zustand anlegen."""
+        (self.log_dir / "runs.json").unlink(missing_ok=True)
+        if state is not None:
+            self.register_run(state)
+        self.write_log(MAIN_MARKER_f34)
+        self.seed_subs_ab()
+
+    def assert_control_visibility(self, continue_visible, stop_visible):
+        continue_button = self.page.locator(
+            "button[data-nv-action='continue']").first
+        stop_button = self.page.locator(
+            "button[data-nv-action='stop']").first
+        for node, expected, label in (
+                (continue_button, continue_visible, "Fortsetzen"),
+                (stop_button, stop_visible, "Stoppen")):
+            with self.subTest(control=label, expected=expected):
+                if expected:
+                    node.wait_for(state="visible", timeout=20000)
+                else:
+                    self.wait_until(
+                        lambda node=node: node.count() == 0
+                        or not node.is_visible(),
+                        timeout=20,
+                        message=f"{label} ist entgegen dem Laufzustand sichtbar")
+
+    def test_stop_visible_while_active_and_continue_visible_when_interrupted(self):
+        """GH-139 AK1/AK2: genau eine der beiden Aktionen je Laufzustand.
+
+        Vorbedingung: nacheinander jeder Registry-Zustand (aktiv:
+        ``starting``/``running``; beendet oder unterbrochen: ``finished``,
+        ``stopped``, ``paused``, ``failed``, ``ended``, ``blocked``) sowie
+        ein Laufregister ohne Eintrag.
+        Erwartung: Bei aktiven Zuständen nur Stoppen sichtbar, bei allen
+        übrigen Zuständen nur Fortsetzen.
+        """
+        cases = [(state, False, True) for state in self.ACTIVE_STATES]
+        cases += [(state, True, False) for state in self.INACTIVE_STATES]
+        cases += [(None, True, False)]
+        for state, continue_visible, stop_visible in cases:
+            with self.subTest(state=state):
+                self.seed_state(state)
+                self.open_output()
+                self.assert_control_visibility(continue_visible, stop_visible)
+                self.assert_clean_page()
+
+    def button_geometry(self, action):
+        """Gemessene Größe des Knopfes und seiner Steuerzeilen-Container."""
+        return self.page.evaluate(
+            """(action) => {
+              const panel = document.querySelector(
+                "section[data-nv-ppanel='output']") || document;
+              const node = panel.querySelector(
+                'button[data-nv-action="' + action + '"]');
+              const actions = panel.querySelector('.nv-out-actions');
+              const controls = panel.querySelector('.nv-out-controls');
+              if (!node || !actions || !controls) return null;
+              const box = (element) => {
+                const rect = element.getBoundingClientRect();
+                return {width: rect.width, height: rect.height};
+              };
+              return {button: box(node), actions: box(actions),
+                      controls: box(controls)};
+            }""", action)
+
+    def test_continue_and_stop_are_compact_and_have_the_same_size(self):
+        """GH-139 AK3: beide Aktionen gleich groß und nicht breitenfüllend.
+
+        Vorbedingung: derselbe Output-View einmal mit aktivem, einmal mit
+        beendetem Lauf (die Knöpfe schließen sich gegenseitig aus).
+        Erwartung: ``button[data-nv-action="stop"]`` und
+        ``button[data-nv-action="continue"]`` haben dieselbe gerenderte
+        Breite und Höhe; keiner spannt die Steuerzeile aus.
+        """
+        self.seed_state("running")
+        self.open_output()
+        stop = self.page.locator("button[data-nv-action='stop']").first
+        stop.wait_for(state="visible", timeout=20000)
+        running = self.button_geometry("stop")
+
+        self.seed_state("stopped")
+        self.page.reload()
+        self.page.locator("section[data-nv-out-main-wrap]").wait_for(
+            state="visible", timeout=25000)
+        continue_button = self.page.locator(
+            "button[data-nv-action='continue']").first
+        continue_button.wait_for(state="visible", timeout=20000)
+        stopped = self.button_geometry("continue")
+
+        for label, geometry in (("Stoppen (laufend)", running),
+                                ("Fortsetzen (gestoppt)", stopped)):
+            with self.subTest(control=label):
+                self.assertIsNotNone(geometry, f"{label} wurde nicht gefunden")
+                self.assertGreater(geometry["button"]["width"], 0,
+                                   f"{label} hat keine Breite")
+                self.assertGreater(geometry["button"]["height"], 0,
+                                   f"{label} hat keine Höhe")
+                self.assertLess(
+                    geometry["button"]["width"],
+                    geometry["controls"]["width"] - 20,
+                    f"{label} spannt die Steuerzeile aus: {geometry!r}")
+                self.assertLessEqual(
+                    geometry["button"]["width"],
+                    geometry["actions"]["width"] + 1,
+                    f"{label} ragt aus dem Aktionsbereich heraus: {geometry!r}")
+        self.assertAlmostEqual(
+            running["button"]["width"], stopped["button"]["width"], delta=1,
+            msg=f"Unterschiedliche Knopfbreiten: {running!r} / {stopped!r}")
+        self.assertAlmostEqual(
+            running["button"]["height"], stopped["button"]["height"], delta=1,
+            msg=f"Unterschiedliche Knophöhen: {running!r} / {stopped!r}")
         self.assert_clean_page()
 
 
