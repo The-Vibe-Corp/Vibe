@@ -461,7 +461,10 @@ def normalize(record, require_done_proof=True):
     priority = out.get("priority") or ""
     if priority and not _PRIORITY_RE.match(priority):
         raise ValueError("Priorität muss leer oder P0 bis P8 sein")
-    out["priority"] = priority
+    # GH-133: Entwürfe werden nie priorisiert. Ein alter Wert wird erst
+    # validiert und dann verworfen, damit bestehende Speicher sicher
+    # bereinigt werden.
+    out["priority"] = "" if state == "draft" else priority
 
     dependencies = out.get("dependencies")
     if dependencies is None:

@@ -1045,6 +1045,504 @@ class PriorityTest(AP22WorkBrowserTest):
         self.assert_clean_page()
 
 
+class PrioritizationRulesTest(AP22WorkBrowserTest):
+    """GH-133: Läufer gesperrt, Entwürfe ohne Priorität, eine gemeinsame Ordnung.
+
+    Die Fälle laufen gegen denselben isolierten Live-Server wie die übrigen
+    Work-Browsertests; der Desktop zeigt das Board, der mobile Viewport die
+    Priorisierungsleiste samt Arbeitsliste.
+    """
+
+    # ------------------------------------------------------------ Helfer
+    def set_priority(self, ids):
+        """PACKAGE_ORDER über die API setzen (auch vor dem ersten Boot)."""
+        body = json.dumps({"name": PROJECT, "action": "set",
+                           "order": " ".join(ids)}).encode("utf-8")
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.request("POST", "/api/priority", body=body, headers={
+                "Host": "127.0.0.1:%d" % self.port, "X-Token": self.token,
+                "Content-Type": "application/json"})
+            response = conn.getresponse()
+            status = response.status
+            payload = response.read().decode("utf-8", "replace")
+        finally:
+            conn.close()
+        self.assertEqual(200, status, payload)
+        self.assertTrue(json.loads(payload).get("ok", False), payload)
+
+    def priority_ids(self):
+        """Konfigurierte Reihenfolge aus der API (kanonische Quelle)."""
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.request("GET", "/api/priority?name=" + PROJECT, headers={
+                "Host": "127.0.0.1:%d" % self.port, "X-Token": self.token,
+                "Accept": "application/json"})
+            response = conn.getresponse()
+            status = response.status
+            payload = response.read().decode("utf-8", "replace")
+        finally:
+            conn.close()
+        self.assertEqual(200, status, payload)
+        return [str(row.get("id") or "")
+                for row in json.loads(payload).get("order", [])]
+
+    def dispatch_drag(self, tid, target_col=None, target_index=None):
+        """HTML5-DnD deterministisch via DataTransfer-Dispatches."""
+        return self.page.evaluate("""([tid, col, idx]) => {
+          const card = document.querySelector('article[data-nv-ticket="' + tid + '"]');
+          if (!card) return false;
+          const dt = new DataTransfer();
+          card.dispatchEvent(new DragEvent('dragstart', {
+            dataTransfer: dt, bubbles: true, cancelable: true}));
+          let target = col
+            ? document.querySelector('article[data-nv-col="' + col
+              + '"] [data-nv-col-cards]')
+            : card.parentElement;
+          if (!target) return false;
+          let point = target;
+          if (idx !== null) {
+            const kids = Array.from(target.querySelectorAll(
+              'article[data-nv-ticket]'));
+            if (kids[idx]) point = kids[idx];
+          }
+          const rect = point.getBoundingClientRect();
+          const opts = {dataTransfer: dt, bubbles: true, cancelable: true,
+            clientX: rect.left + rect.width / 2,
+            clientY: rect.top + rect.height / 2};
+          target.dispatchEvent(new DragEvent('dragover', opts));
+          point.dispatchEvent(new DragEvent('drop', opts));
+          card.dispatchEvent(new DragEvent('dragend', {
+            dataTransfer: dt, bubbles: true, cancelable: true}));
+          return true;
+        }""", [tid, target_col, target_index])
+
+    def ready_order(self):
+        return self.page.locator(
+            "article[data-nv-col='ready'] article[data-nv-ticket]"
+        ).evaluate_all(
+            "els => els.map(e => e.getAttribute('data-nv-ticket'))")
+
+    def strip_order(self):
+        return self.page.locator(
+            "div[data-nv-priority-strip] [data-nv-priority-id]"
+        ).evaluate_all(
+            "els => els.map(e => e.getAttribute('data-nv-priority-id'))")
+
+    def list_order(self):
+        return self.page.locator(
+            "[data-nv-work-list] article[data-nv-ticket]"
+        ).evaluate_all(
+            "els => els.map(e => e.getAttribute('data-nv-ticket'))")
+
+    def set_sync_marker(self):
+        self.page.evaluate("""() => {
+          window.__nvSyncMarker = 'alive';
+          const view = document.querySelector('[data-nv-work-view]');
+          if (view) view.setAttribute('data-nv-sync-marker', 'alive');
+        }""")
+
+    def assert_no_document_reload(self):
+        self.assertEqual(
+            "alive", self.page.evaluate("() => window.__nvSyncMarker || ''"),
+            "Die Ansicht wurde vollständig neu geladen")
+
+    # ------------------------------------------------ 1. Läufer-Badge/Sperre
+    def test_running_card_shows_badge_but_no_priority_controls(self):
+        """Ein Läufer trägt ein erkennbares Badge und keine Priorisierungs-UI.
+
+        Vorbedingung: Läufer, Ready und Entwurf im Store. Aktion: Board
+        öffnen. Erwartung: sichtbares ``data-nv-running-badge`` mit Text und
+        dem Stil der übrigen Status-Pillen; keine ↑/↓-Knöpfe, kein Drag-Griff,
+        kein ``draggable``; die Karte erklärt die Sperre. Fehlerfall: ein
+        Läufer sieht aus wie eine normal priorisierbare Karte.
+        """
+        self.write_store([
+            ticket("AP1", "Läuft", state="in-progress"),
+            ticket("AP2", "Bereit"),
+            ticket("D1", "Entwurf", state="draft"),
+        ])
+        self.open_work()
+        self.page.locator("div[data-nv-board]").first.wait_for(
+            state="visible", timeout=20000)
+        card = self.card("AP1")
+
+        badge = card.locator("[data-nv-running-badge]")
+        self.assertEqual(1, badge.count(),
+                         "Die Läufer-Karte zeigt kein Running-Badge")
+        self.assertTrue(badge.first.is_visible(),
+                        "Das Running-Badge ist nicht sichtbar")
+        self.assertRegex(
+            badge.first.inner_text(), r"(?i)running|laufend|in bearbeitung",
+            "Das Running-Badge ist nicht als Läufer beschriftet")
+        style = card.evaluate("""card => {
+          const badge = card.querySelector('[data-nv-running-badge]');
+          const state = card.querySelector('[data-nv-state-badge]');
+          const shared = badge && state
+            ? Array.from(badge.classList).some(
+                name => state.classList.contains(name)) : false;
+          const css = badge ? getComputedStyle(badge) : null;
+          return {shared: shared, radius: css ? css.borderRadius : ''};
+        }""")
+        self.assertTrue(
+            style["shared"] or style["radius"] not in ("", "0px"),
+            "Das Running-Badge folgt nicht dem Pillen-Stil der Statusanzeige")
+
+        for selector in ("button[data-nv-action='priority-up']",
+                         "button[data-nv-action='priority-down']",
+                         "button[data-nv-drag-handle]"):
+            self.assertEqual(
+                0, card.locator(selector).count(),
+                "Die Läufer-Karte bietet noch " + selector + " an")
+        self.assertIn(
+            card.get_attribute("draggable"), (None, "false"),
+            "Die Läufer-Karte ist weiterhin dragbar")
+
+        hint = card.evaluate("""card => {
+          const attrs = Array.from(card.querySelectorAll('[title], [aria-label]'))
+            .map(e => (e.getAttribute('title') || '') + ' '
+              + (e.getAttribute('aria-label') || '')).join(' ');
+          return ((card.textContent || '') + ' ' + attrs).toLowerCase();
+        }""")
+        self.assertRegex(
+            hint,
+            r"nicht (?:verschieb|priorisier|neu ordnen|bewegen)"
+            r"|cannot (?:be )?(?:mov|reorder|repriorit)"
+            r"|not (?:movable|reorderable|draggable|prioritiz)"
+            r"|(?:locked|gesperrt|fixed)"
+            r"|prioris.{0,20}gesperrt|gesperrt.{0,20}prioris",
+            "Die Karte erklärt nicht, dass Läufer nicht priorisiert werden")
+        self.assert_clean_page()
+
+    def test_running_card_ignores_drag_and_reorder_attempts(self):
+        """Ziehen eines Läufers ändert weder Zustand noch Reihenfolge.
+
+        Vorbedingung: Läufer und zwei Ready-Karten, externe Reihenfolge.
+        Aktion: Drag des Läufers in die Ready-Spalte. Erwartung: Store-Zustand
+        ``in-progress``, Karte weiter in ``running``, API-Reihenfolge
+        unverändert. Fehlerfall: der Läufer bleibt per Drag verschiebbar.
+        """
+        self.write_store([
+            ticket("AP1", "Läuft", state="in-progress"),
+            ticket("AP2", "Bereit A"),
+            ticket("AP3", "Bereit B"),
+        ])
+        self.set_priority(["AP1", "AP2", "AP3"])
+        self.open_work()
+        self.page.locator("div[data-nv-board]").first.wait_for(
+            state="visible", timeout=20000)
+        before = self.priority_ids()
+
+        self.assertTrue(self.dispatch_drag("AP1", "ready", 0),
+                        "Die Läufer-Karte wurde nicht gefunden")
+        self.page.wait_for_timeout(400)
+
+        self.assertEqual("in-progress", self.records()["AP1"]["state"],
+                         "Ein Läufer wurde per Drag umgesetzt")
+        self.assertEqual(1, self.page.locator(
+            "article[data-nv-col='running'] article[data-nv-ticket='AP1']"
+        ).count(), "Die Läufer-Karte verließ die Running-Spalte")
+        self.assertEqual(before, self.priority_ids(),
+                         "Das Ziehen eines Läufers veränderte die Priorisierung")
+        self.assert_clean_page()
+
+    def test_running_strip_row_has_no_reorder_controls(self):
+        """Auch in der Leiste bleibt ein Läufer ohne Umordnungsbedienung.
+
+        Vorbedingung: Ready- und Läufer-Karte priorisiert, mobiler Viewport.
+        Erwartung: der Läufer bleibt als Zeile sichtbar, bietet aber keinen
+        Drag-Griff und keine ↑/↓-Knöpfe; ein Drag-Versuch ändert weder Leiste
+        noch gespeicherte Reihenfolge. Fehlerfall: ein Läufer ist in der
+        Priorisierungsansicht verschiebbar.
+        """
+        self.write_store([
+            ticket("AP1", "Bereit"),
+            ticket("AP2", "Läuft", state="in-progress"),
+        ])
+        self.set_priority(["AP1", "AP2"])
+        self.page.set_viewport_size({"width": 600, "height": 800})
+        self.open_work()
+        strip = self.page.locator("div[data-nv-priority-strip]").first
+        strip.wait_for(state="visible", timeout=20000)
+        self.assertEqual(["AP1", "AP2"], self.strip_order())
+
+        row = strip.locator("[data-nv-priority-id='AP2']")
+        self.assertEqual(1, row.count(), "Die Läufer-Zeile fehlt im Strip")
+        for selector in ("button[data-nv-drag-handle]",
+                         "button[data-nv-action='priority-up']",
+                         "button[data-nv-action='priority-down']"):
+            self.assertEqual(
+                0, row.locator(selector).count(),
+                "Die Läufer-Zeile bietet noch " + selector + " an")
+        self.assertIn(
+            row.get_attribute("draggable"), (None, "false"),
+            "Die Läufer-Zeile ist dragbar")
+
+        before = self.priority_ids()
+        self.page.evaluate("""() => {
+          const row = document.querySelector(
+            '[data-nv-priority-strip] [data-nv-priority-id="AP2"]');
+          if (!row) return;
+          const dt = new DataTransfer();
+          row.dispatchEvent(new DragEvent('dragstart', {
+            dataTransfer: dt, bubbles: true, cancelable: true}));
+          const strip = document.querySelector('[data-nv-priority-strip]');
+          strip.dispatchEvent(new DragEvent('dragover', {
+            dataTransfer: dt, bubbles: true, cancelable: true, clientY: 0}));
+          strip.dispatchEvent(new DragEvent('drop', {
+            dataTransfer: dt, bubbles: true, cancelable: true, clientY: 0}));
+          row.dispatchEvent(new DragEvent('dragend', {
+            dataTransfer: dt, bubbles: true, cancelable: true}));
+        }""")
+        self.page.wait_for_timeout(300)
+        self.assertEqual(before, self.strip_order(),
+                         "Ein Drag-Versuch hat die Leiste verändert")
+        self.assertEqual(before, self.priority_ids(),
+                         "Ein Drag-Versuch hat die Reihenfolge gespeichert")
+        self.assert_clean_page()
+
+    def test_external_run_start_refreshes_the_affected_card_in_place(self):
+        """Ein extern gestarteter Lauf macht die Karte ohne Neuladen unbeweglich.
+
+        Vorbedingung: AP1 ist bereit (ziehbar, kein Läufer-Badge); der Work-Tab
+        ist offen; ``/api/run-state`` meldet ``running: false``. Aktion: ein
+        Lauf wird außerhalb der UI gestartet — ``/api/run-state`` meldet nun
+        ``running: true`` und der Läufer markiert AP1 im Store als
+        ``in-progress``. Erwartung: die Work-Ansicht übernimmt den neuen
+        Zustand selbständig: AP1 trägt ``[data-nv-running-badge]``, steht in
+        der Läufer-Spalte, ist nicht mehr dragbar und hat keine ↑/↓-Knöpfe;
+        das Dokument wird nicht neu geladen. Fehlerfall: die Karte bleibt bis
+        zu einem manuellen Render bereit und priorisierbar.
+        """
+        status = {"running": False}
+        self.page.route(
+            "**/api/run-state*",
+            lambda route: route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps({"running": status["running"],
+                                 "pause_after": False})))
+        self.write_store([
+            ticket("AP1", "Extern gestartet"),
+            ticket("AP2", "Bleibt bereit"),
+        ])
+        self.open_work()
+        self.page.locator("div[data-nv-board]").first.wait_for(
+            state="visible", timeout=20000)
+        card = self.card("AP1")
+        self.assertEqual(
+            "true", card.get_attribute("draggable"),
+            "Vorbedingung: AP1 ist anfangs als bereite Karte ziehbar")
+        self.assertEqual(
+            0, card.locator("[data-nv-running-badge]").count(),
+            "Vorbedingung: AP1 trägt anfangs kein Läufer-Badge")
+        self.set_sync_marker()
+
+        # Der Laufstart passiert außerhalb der Oberfläche (API/Runner): die
+        # Laufabfrage wird aktiv und der Runner setzt den Paketzustand.
+        status["running"] = True
+        self.write_store([
+            ticket("AP1", "Extern gestartet", state="in-progress"),
+            ticket("AP2", "Bleibt bereit"),
+        ])
+        self.assertEqual(
+            "in-progress", self.records()["AP1"]["state"],
+            "Der externe Zustandswechsel wurde nicht in den Store geschrieben")
+
+        self.wait_until(
+            lambda: self.page.locator("[data-nv-run-state]").first.get_attribute(
+                "data-state") == "running",
+            timeout=18,
+            message="Die Lauf-Pille zeigte den externen Lauf nicht an")
+        self.wait_until(
+            lambda: self.card("AP1").locator(
+                "[data-nv-running-badge]").count() == 1,
+            timeout=18,
+            message=("Die Karte blieb nach dem externen Laufstart ohne "
+                     "Läufer-Badge — die Ansicht wurde nicht aktualisiert"))
+        card = self.card("AP1")
+        self.assertEqual(
+            1, self.page.locator(
+                "article[data-nv-col='running'] "
+                "article[data-nv-ticket='AP1']").count(),
+            "Die Karte steht nicht in der Läufer-Spalte")
+        self.assertIn(
+            card.get_attribute("draggable"), (None, "false"),
+            "Die Karte blieb nach dem Laufstart dragbar")
+        for selector in ("button[data-nv-action='priority-up']",
+                         "button[data-nv-action='priority-down']"):
+            self.assertEqual(
+                0, card.locator(selector).count(),
+                "Die Karte bietet nach dem Laufstart noch " + selector + " an")
+        self.assert_no_document_reload()
+        self.assert_clean_page()
+
+    # ------------------------------------------- 2. Entwürfe ohne Priorität
+    def test_draft_has_no_priority_ui_and_legacy_priority_is_dropped(self):
+        """Entwürfe tragen keine Priorisierung — auch nicht als Altlast.
+
+        Vorbedingung: Entwurf mit Legacy-``P0`` in der gespeicherten
+        Reihenfolge, daneben eine Ready-Karte. Aktion: Board öffnen und den
+        Entwurf auf Ready ziehen. Erwartung: der Entwurf steht nicht mehr in
+        ``/api/priority``; seine Karte zeigt kein Rang-Badge, keine ↑/↓-Knöpfe,
+        keinen Drag-Griff und ist nicht dragbar; der Zustand bleibt ``draft``.
+        Fehlerfall: ein Entwurf ist priorisierbar oder verschiebbar.
+        """
+        self.write_store([
+            ticket("D1", "Entwurf mit Priorität", state="draft", priority="P0"),
+            ticket("AP1", "Bereit"),
+        ])
+        self.set_priority(["D1", "AP1"])
+
+        self.assertNotIn(
+            "D1", self.priority_ids(),
+            "Der Entwurf steht noch in der Priorisierungsreihenfolge")
+        self.open_work()
+        self.page.locator("div[data-nv-board]").first.wait_for(
+            state="visible", timeout=20000)
+        card = self.card("D1")
+
+        self.assertEqual(
+            0, card.locator("[data-nv-prio-badge]").count(),
+            "Die Entwurfskarte zeigt ein Prioritäts-Badge")
+        for selector in ("button[data-nv-action='priority-up']",
+                         "button[data-nv-action='priority-down']",
+                         "button[data-nv-drag-handle]"):
+            self.assertEqual(
+                0, card.locator(selector).count(),
+                "Die Entwurfskarte bietet noch " + selector + " an")
+        self.assertIn(
+            card.get_attribute("draggable"), (None, "false"),
+            "Die Entwurfskarte ist weiterhin dragbar")
+
+        self.assertTrue(self.dispatch_drag("D1", "ready", 0),
+                        "Die Entwurfskarte wurde nicht gefunden")
+        self.page.wait_for_timeout(400)
+        self.assertEqual("draft", self.records()["D1"]["state"],
+                         "Ein Entwurf wurde per Drag freigegeben")
+        self.assert_clean_page()
+
+    # --------------------------------------- 3. Board/Strip-Synchronisation
+    def test_board_reorder_is_visible_in_strip_without_document_reload(self):
+        """Eine Board-Umordnung erscheint in der Leiste nach lokalem Render.
+
+        Vorbedingung: drei Ready-Karten mit gespeicherter Reihenfolge,
+        Desktop-Viewport. Aktion: erste Karte per DnD nach hinten, danach
+        Viewport auf Mobil stellen und ``NV.render()`` aufrufen (ohne
+        Dokument-Reload). Erwartung: Board und ``/api/priority`` teilen die
+        neue Reihenfolge; die Leiste zeigt genau diese Reihenfolge.
+        Fehlerfall: eine Ansicht arbeitet mit veralteter Ordnung.
+        """
+        self.write_store([
+            ticket("AP1", "Erste"),
+            ticket("AP2", "Zweite"),
+            ticket("AP3", "Dritte"),
+        ])
+        self.set_priority(["AP1", "AP2", "AP3"])
+        self.open_work()
+        self.page.locator("div[data-nv-board]").first.wait_for(
+            state="visible", timeout=20000)
+        self.set_sync_marker()
+        first, second = self.ready_order()[:2]
+
+        self.assertTrue(self.dispatch_drag(first, "ready", 2),
+                        "Die Board-Umordnung wurde nicht ausgelöst")
+        self.wait_until(lambda: self.ready_order()[0] == second,
+                        message="Die Board-Reihenfolge blieb unverändert")
+        self.wait_until(lambda: self.priority_ids()[:1] == [second],
+                        message="Die neue Reihenfolge wurde nicht gespeichert")
+        expected = self.priority_ids()
+
+        self.page.set_viewport_size({"width": 600, "height": 800})
+        self.page.evaluate("() => NV.render()")
+        strip = self.page.locator("div[data-nv-priority-strip]").first
+        strip.wait_for(state="visible", timeout=20000)
+        self.wait_until(
+            lambda: self.strip_order() == expected,
+            message="Die Leiste zeigt nicht die Reihenfolge des Boards: "
+            + repr(self.strip_order()) + " statt " + repr(expected))
+        self.assert_no_document_reload()
+        self.assert_clean_page()
+
+    def test_strip_reorder_updates_work_list_in_place(self):
+        """Eine Strip-Umordnung erscheint sofort in der Arbeitsansicht.
+
+        Vorbedingung: drei Ready-Karten mit gespeicherter Reihenfolge,
+        mobiler Viewport. Aktion: ↓ der ersten Leistenzeile klicken.
+        Erwartung: Leiste, ``/api/priority`` und die Arbeitsliste zeigen
+        dieselbe neue Reihenfolge; kein Dokument-Reload und kein
+        ``NV.render()``-Neuaufbau. Fehlerfall: die Arbeitsansicht bleibt auf
+        einem veralteten Stand.
+        """
+        self.write_store([
+            ticket("AP1", "Erste"),
+            ticket("AP2", "Zweite"),
+            ticket("AP3", "Dritte"),
+        ])
+        self.set_priority(["AP1", "AP2", "AP3"])
+        self.page.set_viewport_size({"width": 600, "height": 800})
+        self.open_work()
+        strip = self.page.locator("div[data-nv-priority-strip]").first
+        strip.wait_for(state="visible", timeout=20000)
+        self.set_sync_marker()
+        self.assertEqual(["AP1", "AP2", "AP3"], self.strip_order())
+
+        strip.locator(
+            "[data-nv-priority-id='AP1'] button[data-nv-action='priority-down']"
+        ).first.click()
+        self.wait_until(
+            lambda: self.strip_order() == ["AP2", "AP1", "AP3"],
+            message="Die Leiste zeigt die neue Reihenfolge nicht")
+        self.wait_until(
+            lambda: self.priority_ids() == ["AP2", "AP1", "AP3"],
+            message="Die neue Reihenfolge wurde nicht gespeichert")
+        self.wait_until(
+            lambda: self.list_order() == ["AP2", "AP1", "AP3"],
+            message="Die Arbeitsliste blieb auf der alten Reihenfolge: "
+            + repr(self.list_order()))
+        self.assert_no_document_reload()
+        self.assert_clean_page()
+
+    def test_status_change_refreshes_priority_order_and_strip_in_place(self):
+        """Ein Wechsel nach Entwurf entfernt die Karte aus beiden Ansichten.
+
+        Vorbedingung: Ready- und Läufer-Karte, beide priorisiert, mobiler
+        Viewport. Aktion: Läufer über den Entwurf-Knopf in den Entwurf
+        schicken. Erwartung: die Karte steht nicht mehr in ``/api/priority``
+        und nicht mehr in der Leiste, trägt kein Rang-Badge mehr, und die
+        Ansicht wurde nicht vollständig neu geladen.
+        Fehlerfall: nach dem Statuswechsel bleibt eine veraltete Priorisierung
+        sichtbar.
+        """
+        self.write_store([
+            ticket("AP1", "Bereit"),
+            ticket("AP2", "Läuft", state="in-progress"),
+        ])
+        self.set_priority(["AP1", "AP2"])
+        self.page.set_viewport_size({"width": 600, "height": 800})
+        self.open_work()
+        strip = self.page.locator("div[data-nv-priority-strip]").first
+        strip.wait_for(state="visible", timeout=20000)
+        self.assertEqual(["AP1", "AP2"], self.strip_order())
+        self.set_sync_marker()
+
+        self.card("AP2").locator(
+            "button[data-nv-action='ticket-draft']").first.click()
+        self.wait_until(
+            lambda: self.records()["AP2"]["state"] == "draft",
+            message="Der Statuswechsel wurde nicht gespeichert")
+        self.wait_until(
+            lambda: "AP2" not in self.priority_ids(),
+            message="Der Entwurf steht noch in der Priorisierung")
+        self.wait_until(
+            lambda: "AP2" not in self.strip_order(),
+            message="Die Leiste zeigt den Entwurf noch")
+        self.assertEqual(
+            0, self.card("AP2").locator("[data-nv-prio-badge]").count(),
+            "Der Entwurf behielt sein Rang-Badge")
+        self.assert_no_document_reload()
+        self.assert_clean_page()
+
+
 class FormErrorTest(AP22WorkBrowserTest):
     def test_empty_title_shows_error_and_creates_nothing(self):
         """Vorbedingung: Board geöffnet. Aktion: Paket ohne Titel speichern.
@@ -2806,11 +3304,13 @@ class GH56WorkBrowserTest(unittest.TestCase):
                       "Die Detailansicht zeigt nicht den vollständigen Titel")
         self.assert_clean_page()
 
-    def test_03_drag_draft_to_ready_updates_state(self):
-        """AP3 Hinrichtung: Draft → Ready setzt state=open und verschiebt die Karte.
+    def test_03_draft_is_not_a_drag_source(self):
+        """Entwürfe werden nicht per Drag & Drop freigegeben (GH-133).
 
-        Vorbedingung: AP3 in draft. Aktion: HTML5-Drag auf die Ready-Spalte.
-        Erwartung: Store state=open; Karte in der Ready-Spalte.
+        Vorbedingung: AP3 in draft, AP1 bereit. Aktion: HTML5-Drag von AP3
+        auf die Ready-Spalte. Erwartung: kein Zustandswechsel; AP3 bleibt in
+        der Draft-Spalte. Der Zustandswechsel läuft über den Freigeben-Knopf.
+        Fehlerfall: eine Entwurfskarte ist weiterhin per Drag verschiebbar.
         """
         self.write_store([
             ticket("AP3", "Nur Entwurf", state="draft"),
@@ -2819,14 +3319,14 @@ class GH56WorkBrowserTest(unittest.TestCase):
         self.goto_work()
         self.board().wait_for(state="visible", timeout=5000)
         self.assertTrue(self.drag_ticket("AP3", "ready"),
-                        "Die Draft-Karte ist nicht dragbar")
+                        "Die Draft-Karte wurde nicht gefunden")
 
-        self.wait_until(lambda: self.read_store()["AP3"]["state"] == "open",
-                        message="DnD Draft→Ready hat nicht state=open gespeichert")
-        self.wait_until(
-            lambda: self.col("ready").locator(
-                "article[data-nv-ticket='AP3']").count() == 1,
-            message="AP3 ist in der UI nicht in die Ready-Spalte gewechselt")
+        self.page.wait_for_timeout(300)
+        self.assertEqual("draft", self.read_store()["AP3"]["state"],
+                         "DnD Draft→Ready hat den Zustand doch geändert")
+        self.assertEqual(1, self.col("draft").locator(
+            "article[data-nv-ticket='AP3']").count(),
+            "AP3 ist wider Erwarten in die Ready-Spalte gewechselt")
         self.assert_clean_page()
 
     def test_04_drag_ready_to_draft_updates_state(self):
@@ -2855,9 +3355,10 @@ class GH56WorkBrowserTest(unittest.TestCase):
     def test_05_drag_shows_ghost_and_drop_marker(self):
         """DnD-Feedback: Geist + Einfügemarke während des Ziehens.
 
-        Vorbedingung: mind. eine Draft- und eine Ready-Karte. Aktion: dragstart
-        und dragover ohne drop, danach dragend. Erwartung: Ghost und Drop-
-        marker sichtbar und nach dragend wieder entfernt; Status unverändert.
+        Vorbedingung: Draft- und Ready-Karte. Aktion: dragstart und dragover
+        einer Ready-Karte auf die Draft-Spalte ohne drop, danach dragend.
+        Erwartung: Ghost und Drop-Marker sichtbar und nach dragend wieder
+        entfernt; Status unverändert. (Entwürfe sind keine Drag-Quelle.)
         """
         self.write_store([
             ticket("AP3", "Nur Entwurf", state="draft"),
@@ -2865,7 +3366,7 @@ class GH56WorkBrowserTest(unittest.TestCase):
         ])
         self.goto_work()
         self.board().wait_for(state="visible", timeout=5000)
-        self.assertTrue(self.drag_ticket("AP3", "ready", drop=False))
+        self.assertTrue(self.drag_ticket("AP1", "draft", drop=False))
 
         ghost = self.page.locator("div[data-nv-board-ghost]").first
         marker = self.page.locator("div[data-nv-drop-marker]").first
@@ -2873,10 +3374,10 @@ class GH56WorkBrowserTest(unittest.TestCase):
         self.assertTrue(ghost.is_visible(), "Der Drag-Ghost ist nicht sichtbar")
         self.assertEqual(1, marker.count(), "Keine Drop-Zielmarke angezeigt")
         self.assertTrue(marker.is_visible(), "Die Drop-Zielmarke ist nicht sichtbar")
-        self.assertEqual("draft", self.read_store()["AP3"]["state"],
+        self.assertEqual("open", self.read_store()["AP1"]["state"],
                          "Ein dragover ohne drop darf nichts speichern")
 
-        self.end_drag("AP3")
+        self.end_drag("AP1")
         self.wait_until(
             lambda: self.page.locator("div[data-nv-board-ghost]").count() == 0
             and self.page.locator("div[data-nv-drop-marker]").count() == 0,
@@ -2885,9 +3386,10 @@ class GH56WorkBrowserTest(unittest.TestCase):
     def test_06_failed_state_change_rolls_back(self):
         """DnD-Rollback: fehlgeschlagener Request stellt den Ursprung wieder her.
 
-        Vorbedingung: AP3 in draft; /api/ticket antwortet mit einem Fehler.
-        Aktion: Drag Draft→Ready. Erwartung: Karte bleibt in Draft, Store bleibt
-        unverändert (optimistische Anzeige wird zurückgerollt).
+        Vorbedingung: AP1 bereit; /api/ticket antwortet mit einem Fehler.
+        Aktion: Drag Ready→Draft. Erwartung: Karte bleibt in Ready, Store bleibt
+        unverändert (optimistische Anzeige wird zurückgerollt). Der Test nutzt
+        eine erlaubte Drag-Quelle; Entwürfe sind gesperrt.
         """
         self.write_store([
             ticket("AP3", "Nur Entwurf", state="draft"),
@@ -2905,16 +3407,16 @@ class GH56WorkBrowserTest(unittest.TestCase):
 
         self.page.route(failed, fail_route)
         try:
-            self.drag_ticket("AP3", "ready")
+            self.drag_ticket("AP1", "draft")
             self.wait_until(lambda: len(calls) >= 1,
                             message="Der Statuswechsel wurde nicht gesendet")
             self.wait_until(
-                lambda: self.col("draft").locator(
-                    "article[data-nv-ticket='AP3']").count() == 1,
+                lambda: self.col("ready").locator(
+                    "article[data-nv-ticket='AP1']").count() == 1,
                 message="Die Karte wurde nach dem Fehler nicht zurückgerollt")
         finally:
             self.page.unroute(failed, fail_route)
-        self.assertEqual("draft", self.read_store()["AP3"]["state"],
+        self.assertEqual("open", self.read_store()["AP1"]["state"],
                          "Ein fehlgeschlagener Wechsel darf nicht speichern")
 
     def test_07_vertical_board_reorder_persists(self):
@@ -4297,24 +4799,28 @@ class GH67WorkBrowserTest(unittest.TestCase):
         self.wait_until(lambda: self.read_store()["AP1"]["state"] == "draft",
                         message="„Entwurf“ speichert nicht state=draft")
 
-    def test_16_dnd_state_mapping_both_directions(self):
-        """AP6: DnD draft→ready speichert open, ready→draft speichert draft.
+    def test_16_dnd_state_mapping_and_inert_draft(self):
+        """AP6: Ready→Draft per DnD; Draft ist keine Drag-Quelle (GH-133).
 
-        Vorbedingung: je ein Draft-/Ready-Ticket. Aktion: beide DnD-Richtungen.
-        Erwartung: Store und Zielspalte stimmen überein.
+        Vorbedingung: zwei Ready-Tickets. Aktion: AP1 per DnD in die Draft-
+        Spalte ziehen, danach versuchen, diesen Entwurf zurück nach Ready zu
+        ziehen. Erwartung: der erste Wechsel speichert draft; der Rückweg per
+        Drag ändert nichts (der Freigeben-Knopf bleibt der Bedienweg).
+        Fehlerfall: ein Entwurf ist per Drag & Drop verschiebbar.
         """
         self.write_store([
-            ticket("AP3", "Draft", state="draft"),
-            ticket("AP1", "Ready"),
+            ticket("AP1", "Ready A"),
+            ticket("AP2", "Ready B"),
         ])
         self.goto_work()
         self.board().wait_for(state="visible", timeout=5000)
-        self.assertTrue(self.drag_ticket("AP3", "ready"))
-        self.wait_until(lambda: self.read_store()["AP3"]["state"] == "open",
-                        message="DnD Draft→Ready speichert nicht open")
         self.assertTrue(self.drag_ticket("AP1", "draft"))
         self.wait_until(lambda: self.read_store()["AP1"]["state"] == "draft",
                         message="DnD Ready→Draft speichert nicht draft")
+        self.assertTrue(self.drag_ticket("AP1", "ready"))
+        self.page.wait_for_timeout(300)
+        self.assertEqual("draft", self.read_store()["AP1"]["state"],
+                         "Ein Entwurf wurde per Drag nach Ready verschoben")
 
     def test_17_viewing_detail_does_not_change_state(self):
         """AP6: reines Anzeigen ändert den gespeicherten Zustand nicht.

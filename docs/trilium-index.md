@@ -93,3 +93,4 @@ Zuordnung der Projekt-Dokumentation zu den Notizen in Trilium (Stand 2026-11-27)
 | vibe | Features | GH-124 — Verbesserungen der Modellliste in den Einstellungen | `WtkU2a8DMkqW` |
 | vibe | Features | GH-130 — Modelldaten zuverlässig aktualisieren | `P8W8PvXHkxhK` |
 | vibe | Features | GH-131 — Modell-Quick-Filter | `qWacVWOXaXRW` |
+| vibe | Features | GH-133 — Priorisierung, Läufer-Sperre und Entwürfe ohne Priorität | `z5WvKNeF9uF8` |
