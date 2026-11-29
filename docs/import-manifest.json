@@ -1806,6 +1806,19 @@
    ],
    "datum": "2026-11-29",
    "grund": "GH-130: Der Modell-Refresh verwirft den alten Cache, fragt alle Modelle und Anbieter des Harness ab, laedt den models.dev-Katalog (auch per VIBE_MODELS_DEV_URL oder file://-URL), ordnet Details zu und schreibt den Cache atomar neu. Unbekannte IDs behalten einen erklaerenden Hinweis; models.dev-Felder gewinnen, lokale Katalogdaten fuellen Luecken. Fehler aller Quellen werden gesammelt und in einer Meldung zusammengefasst; Teilerfolge bleiben nutzbar, ein Lauf ohne Modelle schreibt nichts. Neu sind der taegliche Scheduler ab dem Web-Start, models_refresh_if_due sowie die aggregierte HTTP-Antwort und die Nova-Detailfelder mit Quelle und Datum. Groessen und SHA-256 der betroffenen Manifest-Dateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-131",
+   "dateien": [
+    "bin/web/i18n.js",
+    "bin/web/nova-agents.js",
+    "bin/web/nova-project.js",
+    "bin/web/nova-settings.js",
+    "bin/web/nova-widgets.js",
+    "bin/web/nova.css"
+   ],
+   "datum": "2026-11-29",
+   "grund": "GH-131: Ueber der Nova-Modellliste und in jeder Modell-Combobox stehen dynamische Schnellfilter. Die Achsen Anbieter, Modellfamilie, Kontext, maximale Ausgabe, Bild-Eingabe, Preis und Status entstehen aus den aktuell verfuegbaren Modellen und ihren Modelldetails; reine Katalogeintraege ohne Live-Modell bleiben aussen vor. Leere und bedeutungslose Werte erzeugen keine Option, eine Achse erscheint ab zwei Werten. Alle Leisten teilen den Zustand je Achse, filtern als UND, lassen sich gemeinsam zuruecksetzen und ziehen Liste wie Dropdown sofort nach. In Comboboxen wirkt zuerst die Suche, dann die Filter; der Suchtext bleibt beim Filtern erhalten. Groessen und SHA-256 der betroffenen Manifest-Dateien wurden aktualisiert."
   }
  ],
  "files": [
@@ -1945,9 +1958,9 @@
    "sha256": "19ea677f5c3dc3579279fd9b5bf7584612967654b8ec0bbde3818576c78b46b5"
   },
   {
-   "bytes": 158832,
+   "bytes": 159307,
    "path": "bin/web/i18n.js",
-   "sha256": "1a55424783e6335f8ba643c21eb2c3ba3a14cc2fae56007437f670fc6470de32"
+   "sha256": "699f0bc04ae62f14a5bfefbb06a62f974811d4b4dc489f4f3d4f7c32a77a06e5"
   },
   {
    "bytes": 4270,
@@ -1960,9 +1973,9 @@
    "sha256": "25ec1850cdd7923d7d480d73a03d8f8e2430b961d6695868c28a51e07b5ce180"
   },
   {
-   "bytes": 42923,
+   "bytes": 43095,
    "path": "bin/web/nova-agents.js",
-   "sha256": "3508f1e4439ec12d4dcb6d4acc9b3d08040ccad8ddd73076fe6bf4cf0d386ca0"
+   "sha256": "a06359d62a8fbe976e963b4006c682aceffb6927a83ab473ed794cb009eb41dc"
   },
   {
    "bytes": 54325,
@@ -1985,24 +1998,24 @@
    "sha256": "6b93d852db7be168694470fd1e842a089fa33f1eaf89e1fc643e025ddaddb292"
   },
   {
-   "bytes": 131545,
+   "bytes": 131602,
    "path": "bin/web/nova-project.js",
-   "sha256": "82c184a492065c045676904803af373cecbdd81d1f0e5652d8acd4dba1e17f37"
+   "sha256": "966211a24af9d926e37154922f4d0b2689ff36d454b778349cae67104118310e"
   },
   {
-   "bytes": 95670,
+   "bytes": 96758,
    "path": "bin/web/nova-settings.js",
-   "sha256": "6c4fbdabf03c16209a2b93160247410dbc0764a3132b3e2444c148470e37ed5f"
+   "sha256": "721ec6459142edcff14feef124f95cf017789a33b2a81901ade4b9d8961ab026"
   },
   {
-   "bytes": 15335,
+   "bytes": 24745,
    "path": "bin/web/nova-widgets.js",
-   "sha256": "84ae6329f31c04fcc8b48c552ade8f9d276c283ab81b1babb66f8988b627d8a7"
+   "sha256": "5153d258e7fdff9e4a6d37ff8042c9b93a0f7f2efff854b4f68c59d37bce7630"
   },
   {
-   "bytes": 82005,
+   "bytes": 83125,
    "path": "bin/web/nova.css",
-   "sha256": "2558f3ad63a88637ac3bd52020885935ffe853e97cdc9bb0992407be4815ab24"
+   "sha256": "1cf92456107e3a9ad0c7c9469c336c698f7bb2eb78b4245a55a1cc22c6b41702"
   },
   {
    "bytes": 12751,

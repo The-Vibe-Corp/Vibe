@@ -92,3 +92,4 @@ Zuordnung der Projekt-Dokumentation zu den Notizen in Trilium (Stand 2026-11-27)
 | vibe | Features | GH-117 — Einstellungen lokal speichern | `vDrJ39qv9XF1` |
 | vibe | Features | GH-124 — Verbesserungen der Modellliste in den Einstellungen | `WtkU2a8DMkqW` |
 | vibe | Features | GH-130 — Modelldaten zuverlässig aktualisieren | `P8W8PvXHkxhK` |
+| vibe | Features | GH-131 — Modell-Quick-Filter | `qWacVWOXaXRW` |

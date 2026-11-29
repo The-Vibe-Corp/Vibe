@@ -77,6 +77,17 @@ agent cannot be demoted.
   with a filter toggle. The Nova "Model Catalogue" section was removed;
   the classic dashboard keeps its catalogue view (`GH-124`) and stays frozen:
   `bin/web/app.js` is unchanged by the refresh rework (`GH-130`).
+- Quick filters sit directly above that table (`GH-131`). Their axes and values
+  are derived from the currently available `model_details` — provider, model
+  family, context, output, image input, price status and availability — and are
+  restricted to the ids the list or combobox actually offers, so catalogue-only
+  entries produce no options. Missing or unknown values never produce an option.
+  Axes combine with AND and
+  with the configured-models toggle; a single reset clears all of them. The
+  same shared filter state is available inside every model combobox (settings
+  profiles, agent wizard, agent project overrides, project team): the bar is
+  rendered inside the dropdown, the search query is applied before the filters,
+  and a reset or change in any bar updates all the others immediately.
 
 ## Profiles
 

@@ -17,6 +17,225 @@
 
 var NV_COMBOBOX_SEQUENCE = 0;
 
+/* GH-131 — Schnellfilter über der Modellliste und in Modell-Comboboxen.
+ *
+ * Die Achsen entstehen aus den Modelldetails: Anbieter, Modellfamilie (ID vor
+ * dem Schrägstrich), Kontextfenster, maximale Ausgabe, Bild-Eingabe, Preis und
+ * Status. Assertion-Knoten (fakten.*) tragen ihren Wert in .wert. Leere und
+ * bedeutungslose Werte ("unbekannt", "n/a", "-" …) erzeugen keine Option; eine
+ * Achse erscheint erst ab zwei verschiedenen Werten. Die Auswahl gilt global
+ * je Achse: alle montierten Leisten spiegeln sie, matches() verknüpft sie als
+ * UND. Die Suche der Combobox läuft davor.
+ */
+var NV_QUICK_MEANINGLESS = {
+  '': true, 'unbekannt': true, 'unknown': true, 'keine angaben': true,
+  'keine daten': true, 'n/a': true, 'na': true, '-': true, '--': true,
+  '—': true, '–': true, 'null': true, 'none': true
+};
+
+var NV_QUICK_DIMENSIONS = [
+  {key: 'anbieter', label: 'Anbieter', value: function (id, model) {
+    return model.anbieter;
+  }},
+  {key: 'familie', label: 'Modellfamilie', value: function (id) {
+    var text = String(id || '');
+    var slash = text.indexOf('/');
+    return slash > 0 ? text.slice(0, slash) : '';
+  }},
+  {key: 'kontext', label: 'Kontext', value: function (id, model) {
+    return nvQuickFact(model, 'kontext');
+  }},
+  {key: 'ausgabe', label: 'Max. Ausgabe', value: function (id, model) {
+    /* models.dev liefert fakten.max_output, der ausgelieferte Katalog
+       fakten.ausgabe; beide plus das Top-Level-Feld abdecken. */
+    return nvQuickMeaningful(nvQuickFact(model, 'ausgabe'))
+      || nvQuickMeaningful(nvQuickFact(model, 'max_output'))
+      || nvQuickMeaningful(model && model.max_output);
+  }},
+  {key: 'bild', label: 'Bild-Eingabe', value: function (id, model) {
+    return nvQuickFact(model, 'bild');
+  }},
+  {key: 'preis', label: 'Preis', value: function (id, model) {
+    return model.preis && model.preis.status;
+  }},
+  {key: 'status', label: 'Status', value: function (id, model) {
+    return model.status;
+  }}
+];
+
+var NV_QUICK_STATE = {};
+var NV_QUICK_SUBSCRIBERS = [];
+
+function nvQuickFact(model, key) {
+  var node = model && model.fakten && model.fakten[key];
+  if (node && typeof node === 'object') return node.wert;
+  return node;
+}
+
+/* Ein Datenwert als Filteroption; '' heißt: keine verwertbare Angabe. */
+function nvQuickMeaningful(raw) {
+  if (raw === true) return 'ja';
+  if (raw === false) return 'nein';
+  if (raw == null || (typeof raw === 'object')) return '';
+  var text = String(raw).trim();
+  if (!text) return '';
+  return NV_QUICK_MEANINGLESS[text.toLowerCase()] ? '' : text;
+}
+
+function nvQuickValue(dimension, id, model) {
+  return nvQuickMeaningful(dimension.value(id || '', model || {}));
+}
+
+function nvQuickStateValue(key) {
+  return Object.prototype.hasOwnProperty.call(NV_QUICK_STATE, key)
+    ? NV_QUICK_STATE[key] : '';
+}
+
+/* Abgehängte Leisten werden beim nächsten Lauf aussortiert. Eine Leiste, die
+   noch nie verbunden war (Aufbau im losen Baum), bleibt registriert. */
+function nvQuickNotify() {
+  NV_QUICK_SUBSCRIBERS = NV_QUICK_SUBSCRIBERS.filter(function (entry) {
+    if (entry.node && entry.node.isConnected) entry.seen = true;
+    if (entry.node && entry.seen && !entry.node.isConnected) return false;
+    try {
+      entry.fn();
+    } catch (error) {
+      /* Eine defekte Leiste darf die übrigen nicht blockieren. */
+    }
+    return true;
+  });
+}
+
+function nvQuickSubscribe(fn, node) {
+  var entry = {fn: fn, node: node || null,
+    seen: !!(node && node.isConnected)};
+  NV_QUICK_SUBSCRIBERS.push(entry);
+  return function () {
+    var index = NV_QUICK_SUBSCRIBERS.indexOf(entry);
+    if (index >= 0) NV_QUICK_SUBSCRIBERS.splice(index, 1);
+  };
+}
+
+function nvQuickSet(key, value) {
+  key = String(key || '');
+  if (!key) return;
+  var text = String(value == null ? '' : value);
+  if (text) NV_QUICK_STATE[key] = text;
+  else delete NV_QUICK_STATE[key];
+  nvQuickNotify();
+}
+
+function nvQuickReset() {
+  NV_QUICK_STATE = {};
+  nvQuickNotify();
+}
+
+/* Achsen mit den tatsächlich vorkommenden Werten, dedupliziert und sortiert.
+   Sind verfügbare IDs übergeben, zählen nur diese Modelle; Katalogeinträge
+   ohne aktuelles Modell erzeugen damit keine Filter. */
+function nvQuickDimensions(details, availableIds) {
+  var map = details && typeof details === 'object' ? details : {};
+  var ids = Array.isArray(availableIds)
+    ? availableIds.map(function (id) { return String(id); })
+    : Object.keys(map);
+  var dimensions = [];
+  NV_QUICK_DIMENSIONS.forEach(function (dimension) {
+    var values = {};
+    ids.forEach(function (id) {
+      var value = nvQuickValue(dimension, id, map[id]);
+      if (value) values[value] = true;
+    });
+    var list = Object.keys(values).sort(function (a, b) {
+      return a.localeCompare(b);
+    });
+    if (list.length < 2) return;
+    dimensions.push({key: dimension.key, label: dimension.label,
+      values: list});
+  });
+  return dimensions;
+}
+
+function nvQuickMatches(id, details) {
+  var model = details || {};
+  var keys = Object.keys(NV_QUICK_STATE);
+  for (var i = 0; i < keys.length; i++) {
+    var wanted = NV_QUICK_STATE[keys[i]];
+    if (!wanted) continue;
+    var dimension = null;
+    for (var j = 0; j < NV_QUICK_DIMENSIONS.length; j++) {
+      if (NV_QUICK_DIMENSIONS[j].key === keys[i]) {
+        dimension = NV_QUICK_DIMENSIONS[j];
+        break;
+      }
+    }
+    if (!dimension) continue;
+    if (nvQuickValue(dimension, String(id || ''), model) !== wanted) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/* Eine Leiste mit je einem select[data-nv-quick-filter] pro Achse und einem
+   gemeinsamen Reset. Alle Leisten teilen den Zustand und werden nach Änderungen
+   einer anderen Leiste nachgezogen. */
+function nvQuickBar(details, availableIds) {
+  var dimensions = nvQuickDimensions(details, availableIds);
+  var bar = el('div', {class: 'nv-quick-filters',
+    'data-nv-quick-filters': '', role: 'group',
+    'aria-label': String(tr('Schnellfilter'))});
+  var selects = {};
+
+  dimensions.forEach(function (dimension) {
+    var select = el('select', {
+      'data-nv-quick-filter': dimension.key,
+      'aria-label': String(tr(dimension.label))
+    });
+    select.append(el('option', {value: ''}, String(tr('Alle'))));
+    dimension.values.forEach(function (value) {
+      select.append(el('option', {value: value}, value));
+    });
+    select.value = nvQuickStateValue(dimension.key);
+    select.addEventListener('change', function () {
+      nvQuickSet(dimension.key, select.value);
+    });
+    selects[dimension.key] = select;
+    bar.append(el('label', {class: 'nv-quick-filter'},
+      el('span', {class: 'nv-quick-filter-label'},
+        String(tr(dimension.label))), select));
+  });
+
+  var reset = el('button', {class: 'nv-btn nv-ghost nv-quick-filter-reset',
+    type: 'button', 'data-nv-quick-filter-reset': ''},
+    String(tr('Filter zurücksetzen')));
+  reset.addEventListener('click', function () { nvQuickReset(); });
+  bar.append(reset);
+
+  nvQuickSubscribe(function () {
+    Object.keys(selects).forEach(function (key) {
+      var select = selects[key];
+      var wanted = nvQuickStateValue(key);
+      var known = false;
+      for (var i = 0; i < select.options.length; i++) {
+        if (select.options[i].value === wanted) { known = true; break; }
+      }
+      select.value = known ? wanted : '';
+    });
+  }, bar);
+
+  if (!dimensions.length) bar.hidden = true;
+  return bar;
+}
+
+NV.quickFilters = {
+  bar: nvQuickBar,
+  set: nvQuickSet,
+  reset: nvQuickReset,
+  subscribe: nvQuickSubscribe,
+  matches: nvQuickMatches,
+  dimensions: nvQuickDimensions
+};
+
 NV.combobox = function (values, current, opts) {
   var options = (values == null ? [] : values).map(function (value) {
     return String(value);
@@ -36,6 +255,17 @@ NV.combobox = function (values, current, opts) {
     'data-nv-combobox': '', 'data-nv-field': opts && opts.field
       ? String(opts.field) : ''}, icon, input, list);
 
+  /* GH-131: Dieselbe Schnellfilterleiste wie über der Modellliste, hier im
+     Dropdown vor der Optionsliste und nur bei offener Liste sichtbar. */
+  var quickDetails = opts && opts.quickFilterDetails;
+  var quickBar = quickDetails
+    ? NV.quickFilters.bar(quickDetails, opts.quickFilterIds)
+    : null;
+  if (quickBar) {
+    quickBar.hidden = true;
+    container.insertBefore(quickBar, list);
+  }
+
   var selected = String(current == null ? '' : current);
   var filter = '';
   var active = -1;
@@ -50,9 +280,11 @@ NV.combobox = function (values, current, opts) {
     if (blank != null) items.push('');
     var needle = filter.toLowerCase();
     options.forEach(function (value) {
-      if (!needle || value.toLowerCase().indexOf(needle) >= 0) {
-        items.push(value);
-      }
+      /* Erst die Suche, dann die Schnellfilter: nur die Schnittmenge bleibt. */
+      if (needle && value.toLowerCase().indexOf(needle) < 0) return;
+      if (quickDetails && !NV.quickFilters.matches(value,
+          quickDetails[value] || {})) return;
+      items.push(value);
     });
     return items;
   }
@@ -86,6 +318,9 @@ NV.combobox = function (values, current, opts) {
   function open() {
     if (isOpen()) return;
     filter = '';
+    if (quickBar && quickBar.querySelector('select[data-nv-quick-filter]')) {
+      quickBar.hidden = false;
+    }
     list.hidden = false;
     input.setAttribute('aria-expanded', 'true');
     render();
@@ -100,9 +335,13 @@ NV.combobox = function (values, current, opts) {
   function close() {
     if (!isOpen()) return;
     list.hidden = true;
+    if (quickBar) quickBar.hidden = true;
     input.setAttribute('aria-expanded', 'false');
     display();
   }
+  /* Der globale Klick-außerhalb-Handler schließt über denselben Pfad, damit
+     das Eingabefeld wieder den gewählten Wert statt des Suchtexts zeigt. */
+  container.__nvComboboxClose = close;
 
   function select(value) {
     selected = value;
@@ -110,6 +349,14 @@ NV.combobox = function (values, current, opts) {
     close();
     display();
     if (onchange) onchange(value);
+  }
+
+  /* Filteränderungen einer anderen Leiste ziehen die offene Liste sofort nach,
+     ohne den Suchtext im Eingabefeld zu verwerfen. */
+  if (quickBar) {
+    NV.quickFilters.subscribe(function () {
+      if (isOpen()) render();
+    }, quickBar);
   }
 
   /* F34: Fokus und Klick öffnen die Liste; ein offener Klick klappt sie nicht
@@ -154,9 +401,15 @@ document.addEventListener('click', function (event) {
   document.querySelectorAll('[data-nv-combobox]').forEach(function (container) {
     if (container.contains(event.target)) return;
     var input = container.querySelector('[data-nv-combobox-input]');
-    var list = container.querySelector('[data-nv-combobox-list]');
     if (!input || input.getAttribute('aria-expanded') !== 'true') return;
+    if (typeof container.__nvComboboxClose === 'function') {
+      container.__nvComboboxClose();
+      return;
+    }
+    var list = container.querySelector('[data-nv-combobox-list]');
     if (list) list.hidden = true;
+    var bar = container.querySelector('[data-nv-quick-filters]');
+    if (bar) bar.hidden = true;
     input.setAttribute('aria-expanded', 'false');
   });
 });
@@ -402,6 +655,16 @@ NV.modelCombobox = function (models, current, options) {
     update(value);
     if (original) original(value);
   };
+  /* GH-131: Nur die angebotenen Modelle (plus den aktuellen Wert) bestimmen
+     die Filterachsen; Katalogeinträge ohne Live-Modell bleiben außen vor. */
+  var quickIds = (models == null ? [] : models).map(function (value) {
+    return String(value);
+  });
+  var currentText = String(current == null ? '' : current);
+  if (currentText && quickIds.indexOf(currentText) < 0) {
+    quickIds.push(currentText);
+  }
+  opts.quickFilterIds = quickIds;
   node = NV.combobox(models, current, opts);
   update(String(current == null ? '' : current));
   return node;

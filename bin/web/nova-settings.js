@@ -1146,6 +1146,25 @@ function fillModels(section, agentsData) {
   var toolbar = el('div', {class: 'nv-models-toolbar'},
     el('label', {class: 'nv-muted'},
       configuredBox, ' ' + tr('Nur konfigurierte Modelle')));
+  var quickBar = null;
+  var quickUnsubscribe = null;
+
+  /* GH-131: Die Schnellfilter stehen als erste Zeile der Werkzeugleiste und
+     damit vor der Tabelle. Die Achsen entstehen bei jedem Neuzeichnen aus den
+     aktuell verfügbaren Modellen und ihren Modelldetails; alle Leisten teilen
+     den Filterzustand. */
+  function mountQuickFilters() {
+    if (quickUnsubscribe) quickUnsubscribe();
+    var next = NV.quickFilters.bar(data.model_details || {},
+      data.models || []);
+    if (quickBar && quickBar.parentNode === toolbar) {
+      toolbar.replaceChild(next, quickBar);
+    } else {
+      toolbar.insertBefore(next, toolbar.firstChild);
+    }
+    quickBar = next;
+    quickUnsubscribe = NV.quickFilters.subscribe(applyFilter, next);
+  }
   var details = el('details', {class: 'nv-card', 'data-nv-models': ''},
     el('summary', {}, tr('Modellliste')), toolbar, holder);
   var refresh = el('button', {class: 'nv-btn nv-primary', type: 'button',
@@ -1185,10 +1204,14 @@ function fillModels(section, agentsData) {
     }}}, tr('Aktualisieren'));
 
   function applyFilter() {
+    var models = data.model_details || {};
     Array.prototype.forEach.call(
       holder.querySelectorAll('tr[data-nv-model]'), function (row) {
+        var id = row.getAttribute('data-nv-model') || '';
         var hide = filterConfigured
           && !row.hasAttribute('data-nv-configured');
+        /* GH-131: Bestandsfilter und Schnellfilter wirken als UND. */
+        if (!hide) hide = !NV.quickFilters.matches(id, models[id] || {});
         row.style.display = hide ? 'none' : '';
       });
   }
@@ -1238,6 +1261,7 @@ function fillModels(section, agentsData) {
   }
 
   function draw() {
+    mountQuickFilters();
     var ids = (data.models || []).slice();
     var configured = {};
     (data.configured_models || []).forEach(function (id) {
@@ -1385,6 +1409,7 @@ async function fillProfiles(section, agentsData, token) {
     roles.forEach(function (role) {
       var combo = NV.modelCombobox(modelValues(), saved[role] || '', {
         field: role, blank: tr('Default'),
+        quickFilterDetails: data.model_details || data.info || {},
         resolveDefault: function () { return fallback(role); },
         onchange: function (value) { draft[role] = String(value || ''); }
       });

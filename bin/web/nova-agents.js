@@ -371,7 +371,8 @@ function nvAgentWizard(data, token, onCancel) {
   /* Modell als Combobox (WP2): leerer Standardwert über opts.blank. */
   var modelValues = (data.models || []).slice();
   var model = NV.modelCombobox(modelValues, '',
-    {field: 'model', blank: tr('— Standardmodell —')});
+    {field: 'model', blank: tr('— Standardmodell —'),
+      quickFilterDetails: data.model_details || data.info || {}});
   model.setAttribute('aria-label', tr('Modell'));
 
   /* Einsatzart: erklärte Selects; „primary“ entfällt, sobald ein
@@ -702,7 +703,9 @@ async function nvAgentEditor(name, scope, data, token) {
           overrideValues.push(row.override);
         }
         var override = NV.modelCombobox(overrideValues, row.override || '',
-          {field: 'model', blank: tr('— Modell des Agentens verwenden —')});
+          {field: 'model', blank: tr('— Modell des Agentens verwenden —'),
+            quickFilterDetails: view.model_details || view.info
+              || data.model_details || {}});
         override.setAttribute('data-nv-assign-model', project);
         /* Eine Zeile je Projekt: sichtbarer Projektname, beschrifteter
            Schalter und Modell-Override bleiben zusammen. */
