@@ -6116,6 +6116,159 @@ class ModelsCatalogSectionTest(GH57SettingsBrowserTest):
         self.assert_no_page_errors()
 
 
+class ModelsRefreshNovaTest(GH57SettingsBrowserTest):
+    """Nova-Modellliste: Neutralisierung, Aggregation und neue Detailfelder."""
+
+    INITIAL_AGENTS = {
+        "ok": True,
+        "models": ["opencode/alt", "opencode/test-modell"],
+        "model_details": {
+            "opencode/alt": {"name": "Alt", "anbieter": "Alt Anbieter",
+                             "preis": {"text": "unbekannt"}, "fakten": {},
+                             "einschaetzungen": {}},
+            "opencode/test-modell": {"name": "Test", "anbieter": "Alt Anbieter",
+                                     "preis": {"text": "unbekannt"}, "fakten": {},
+                                     "einschaetzungen": {}},
+        },
+        "configured_models": ["opencode/test-modell"],
+        "info_unvollstaendig": [],
+        "models_stand": "2026-11-28T10:00:00Z",
+        "models_error": "",
+    }
+
+    def intercept(self, refresh_answers):
+        """Liefert feste API-Antworten; der Refresh-Antwortqueue folgen."""
+        state = {"posts": [], "index": 0}
+
+        def handle(route, request):
+            if request.method == "POST":
+                try:
+                    payload = json.loads(request.post_data or "{}")
+                except ValueError:
+                    payload = {}
+                state["posts"].append(payload)
+                index = min(state["index"], len(refresh_answers) - 1)
+                state["index"] += 1
+                body = refresh_answers[index]
+            else:
+                body = self.INITIAL_AGENTS
+            route.fulfill(status=200, content_type="application/json",
+                          body=json.dumps(body, ensure_ascii=False))
+
+        self.page.route("**/api/agents", handle)
+        return state
+
+    def open_refresh(self):
+        self.boot()
+        self.open_settings()
+        section = self.section("models")
+        section.locator(
+            "button[data-nv-action='models-refresh']").click()
+        return section
+
+    def test_refresh_redraws_from_models_only_and_drops_removed_models(self):
+        stale_detail = {"name": "Alt", "anbieter": "Alt Anbieter",
+                        "preis": {"text": "unbekannt"}, "fakten": {},
+                        "einschaetzungen": {}}
+        answer = {
+            "ok": True, "message": "Modelle aktualisiert", "errors": [],
+            "models": ["opencode/test-modell", "opencode/neu"],
+            "model_details": {
+                "opencode/alt": stale_detail,
+                "opencode/test-modell": stale_detail,
+                "opencode/neu": {"name": "Neu", "anbieter": "Neu Anbieter",
+                                 "preis": {"text": "unbekannt"}, "fakten": {},
+                                 "einschaetzungen": {}},
+            },
+            "configured_models": ["opencode/test-modell"],
+            "info_unvollstaendig": [], "models_stand": "2026-11-29T10:00:00Z",
+        }
+        state = self.intercept([answer])
+        section = self.open_refresh()
+
+        self.wait_until(
+            lambda: section.locator("tr[data-nv-model='opencode/neu']").count() == 1,
+            timeout=20, message="Ein neues Harness-Modell fehlt nach dem Refresh")
+        self.assertEqual(
+            0, section.locator("tr[data-nv-model='opencode/alt']").count(),
+            "Ein entferntes Modell bleibt als model_details-Schlüssel sichtbar")
+        self.assertEqual(
+            1, section.locator("tr[data-nv-model='opencode/test-modell']").count())
+        self.assertTrue(any(p.get("action") == "refresh_models"
+                            for p in state["posts"]))
+        self.assert_no_page_errors()
+
+    def test_error_refresh_shows_one_toast_with_the_aggregated_errors(self):
+        # Das Backend bettet alle Fehler bereits in die Zusammenfassung ein
+        # (``_models_refresh_message``); die Antwort attrappe bildet das nach.
+        answer = {
+            "ok": False,
+            "message": ("Modellaktualisierung fehlgeschlagen. Fehler: "
+                        "Harness: kein Anbieter verbunden"
+                        " | models.dev: Zeitüberschreitung"),
+            "errors": ["Harness: kein Anbieter verbunden",
+                       "models.dev: Zeitüberschreitung"],
+        }
+        self.intercept([answer])
+        self.open_refresh()
+
+        self.wait_until(
+            lambda: self.page.locator("#nv-toasts .nv-toast").count() >= 1,
+            timeout=20, message="Der Fehler-Refresh zeigt keine Meldung")
+        self.page.wait_for_timeout(200)
+        toasts = self.page.locator("#nv-toasts .nv-toast")
+        self.assertEqual(
+            1, toasts.count(), "Es erscheint mehr als eine Toast-Karte")
+        text = toasts.first.inner_text() or ""
+        self.assertIn("Harness: kein Anbieter verbunden", text)
+        self.assertIn("models.dev: Zeitüberschreitung", text)
+        self.assertEqual(
+            1, text.count("Harness: kein Anbieter verbunden"),
+            "Ein Fehler erscheint mehrfach in derselben Meldung: " + text)
+        self.assertEqual(
+            1, text.count("models.dev: Zeitüberschreitung"),
+            "Ein Fehler erscheint mehrfach in derselben Meldung: " + text)
+        self.assert_no_page_errors()
+
+    def test_refresh_detail_shows_models_dev_values_with_source_and_date(self):
+        answer = {
+            "ok": True, "message": "Modelle aktualisiert", "errors": [],
+            "models": ["openai/gpt-x"],
+            "model_details": {
+                "openai/gpt-x": {
+                    "name": "GPT X", "anbieter": "openai", "status": "stable",
+                    "preis": {"status": "bekannt", "text": "0,15 USD",
+                              "quelle": "models.dev", "stand": "2026-10-01"},
+                    "fakten": {"kontext": {"wert": "200.000 Token",
+                                           "art": "fakt", "quelle": "models.dev",
+                                           "datum": "2026-10-01"}},
+                    "einschaetzungen": {},
+                    "quelldaten": {"name": "models.dev", "datum": "2026-11-29"},
+                },
+            },
+            "configured_models": [], "info_unvollstaendig": [],
+            "models_stand": "2026-11-29T10:00:00Z",
+        }
+        self.intercept([answer])
+        section = self.open_refresh()
+        row = section.locator("tr[data-nv-model='openai/gpt-x']")
+        self.wait_until(lambda: row.count() == 1, timeout=20,
+                        message="Das neue Modell erscheint nicht in der Liste")
+        row.click()
+        aside = self.page.locator("aside[data-nv-editview]")
+        aside.wait_for(state="visible", timeout=20000)
+        detail = aside.locator("[data-nv-model-detail]")
+        detail.wait_for(state="visible", timeout=20000)
+        text = detail.inner_text() or ""
+        self.assertIn("200.000 Token", text)
+        self.assertIn("stable", text)
+        self.assertIn("models.dev", text)
+        self.assertIn("2026-11-29", text,
+                      "Die Quelle mit Datum aus quelldaten fehlt: " + text)
+        self.page.keyboard.press("Escape")
+        self.assert_no_page_errors()
+
+
 class ProfilesSectionTest(GH57SettingsBrowserTest):
     def profiles_select(self):
         select = self.page.locator("select[data-nv-profiles-select]")

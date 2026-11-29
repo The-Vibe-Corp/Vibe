@@ -1794,6 +1794,18 @@
    ],
    "datum": "2026-11-26",
    "grund": "Arbeitspakete sind der dauerhafte Bezugspunkt fuer Sessions und Kosten: Zuordnung am Paket, Wiederaufnahme und Bereinigung nur bei Erfolg, persistierte Paketkosten und Entfernung des Einstellungs- und Executionspfads von Run behaviour. bin/vibe_limits.py entfaellt, bin/vibe_usage.py ist der neue lesende Verbrauchs-Flush. Groessen und SHA-256 der betroffenen Manifest-Dateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-130",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py",
+    "bin/vibe_models.py",
+    "bin/web/i18n.js",
+    "bin/web/nova-settings.js"
+   ],
+   "datum": "2026-11-29",
+   "grund": "GH-130: Der Modell-Refresh verwirft den alten Cache, fragt alle Modelle und Anbieter des Harness ab, laedt den models.dev-Katalog (auch per VIBE_MODELS_DEV_URL oder file://-URL), ordnet Details zu und schreibt den Cache atomar neu. Unbekannte IDs behalten einen erklaerenden Hinweis; models.dev-Felder gewinnen, lokale Katalogdaten fuellen Luecken. Fehler aller Quellen werden gesammelt und in einer Meldung zusammengefasst; Teilerfolge bleiben nutzbar, ein Lauf ohne Modelle schreibt nichts. Neu sind der taegliche Scheduler ab dem Web-Start, models_refresh_if_due sowie die aggregierte HTTP-Antwort und die Nova-Detailfelder mit Quelle und Datum. Groessen und SHA-256 der betroffenen Manifest-Dateien wurden aktualisiert."
   }
  ],
  "files": [
@@ -1803,9 +1815,9 @@
    "sha256": "f5e9382967c9833066a55808829f3750fc8e1181b170cafd222c37048bb49a77"
   },
   {
-   "bytes": 266246,
+   "bytes": 276157,
    "path": "bin/vibe",
-   "sha256": "c48f2344d9777991ef40b361c565e79453e04976e58b4b992f56e68e31230adb"
+   "sha256": "2bf4542efd2d27bac61e787205057740079b1eedd27038122cafa55b7d9b9d07"
   },
   {
    "bytes": 89268,
@@ -1813,9 +1825,9 @@
    "sha256": "23588a9de03f879521465062645aeb692a53a676a5ef9ece02e7d68485a2c769"
   },
   {
-   "bytes": 146812,
+   "bytes": 147111,
    "path": "bin/vibe-web.py",
-   "sha256": "3959340c5a1a5e69f6b829c717c7ab3551f2e07ae5d751191c5245440b2c235f"
+   "sha256": "553b6b55fa91806f48087b05c7cab2e2f0039aba2231c9c7b98c04c2e9d1b4a2"
   },
   {
    "bytes": 5189,
@@ -1863,9 +1875,9 @@
    "sha256": "c056d9c7927ad03ce5c69ca97c93c9ba088f73566f7649611b066f7b3274c00a"
   },
   {
-   "bytes": 25251,
+   "bytes": 31738,
    "path": "bin/vibe_models.py",
-   "sha256": "76b51724ab5ed81c096bf3c470b685181f06dc3d6b53ecfbb64f605a8b653ca7"
+   "sha256": "e17fe6e3f92b95237febc9c98180bf54259d92c17ac3ce9cf576cf82daa7f037"
   },
   {
    "bytes": 16646,
@@ -1933,9 +1945,9 @@
    "sha256": "19ea677f5c3dc3579279fd9b5bf7584612967654b8ec0bbde3818576c78b46b5"
   },
   {
-   "bytes": 158382,
+   "bytes": 158832,
    "path": "bin/web/i18n.js",
-   "sha256": "bcbf18a03c3334f661eaf82f00906a7db91331798db7bd19f2019ede4c8c9e36"
+   "sha256": "1a55424783e6335f8ba643c21eb2c3ba3a14cc2fae56007437f670fc6470de32"
   },
   {
    "bytes": 4270,
@@ -1978,9 +1990,9 @@
    "sha256": "82c184a492065c045676904803af373cecbdd81d1f0e5652d8acd4dba1e17f37"
   },
   {
-   "bytes": 94579,
+   "bytes": 95670,
    "path": "bin/web/nova-settings.js",
-   "sha256": "afa2422c287fa5442e2b26fe3cbf06cb494af5230282e6a87154a33a4dc37d7a"
+   "sha256": "6c4fbdabf03c16209a2b93160247410dbc0764a3132b3e2444c148470e37ed5f"
   },
   {
    "bytes": 15335,

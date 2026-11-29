@@ -13,11 +13,15 @@ Altpreise ohne Gültigkeitsdatum werden zu ``unbekannt``.
 Der Import dieses Moduls liest keine Dateien und startet keine Prozesse.
 """
 import json
+import os
 import re
+import urllib.request
 from datetime import date
 
 SCHEMA_VERSION = 2
 MAX_PREIS_ALTER_TAGE = 90
+MODELS_DEV_URL = "https://models.dev/api.json"
+MODELS_DEV_MAX_BYTES = 32 * 1024 * 1024
 
 PREIS_STATUS = ("kostenlos", "bekannt", "unbekannt")
 ID_STATUS = ("bestaetigt", "entfernt")
@@ -544,6 +548,157 @@ def _enriched_entry(model_id, model, heute):
         },
         "unvollstaendig": bool(reasons),
     }
+
+
+def load_models_dev(url=None, timeout=10, fetcher=None):
+    """Lädt den models.dev-Katalog als Anbieterobjekt.
+
+    Die Funktion greift nur auf die Standardbibliothek zurück, wirft keine
+    Ausnahme und cached nichts. ``url`` hat Vorrang vor
+    ``VIBE_MODELS_DEV_URL`` und dem Standardendpunkt. ``fetcher(url, timeout)``
+    wird für Tests und Offline-Läufe unterstützt; ``file://``-URLs liest
+    ``urllib`` ohne Netzwerk.
+    """
+    target = (url or os.environ.get("VIBE_MODELS_DEV_URL")
+              or MODELS_DEV_URL)
+    try:
+        if fetcher is not None:
+            payload = fetcher(target, timeout)
+        else:
+            with urllib.request.urlopen(target, timeout=timeout) as response:
+                payload = response.read(MODELS_DEV_MAX_BYTES + 1)
+        if isinstance(payload, str):
+            payload = payload.encode("utf-8")
+        if len(payload) > MODELS_DEV_MAX_BYTES:
+            return {"ok": False, "providers": {},
+                    "error": "models.dev: Antwort ist zu groß"}
+        data = json.loads(payload.decode("utf-8"))
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        detail = str(error) or type(error).__name__
+        return {"ok": False, "providers": {},
+                "error": "models.dev: " + detail}
+    if not isinstance(data, dict):
+        return {"ok": False, "providers": {},
+                "error": "models.dev: Antwort ist kein Anbieterobjekt"}
+    providers = {}
+    for provider_id, provider in data.items():
+        if not isinstance(provider, dict) or not isinstance(
+                provider.get("models"), dict):
+            return {"ok": False, "providers": {},
+                    "error": ("models.dev: Anbieter '" + str(provider_id)
+                              + "' hat kein Modellobjekt")}
+        providers[str(provider_id)] = provider
+    return {"ok": True, "providers": providers, "error": ""}
+
+
+def _token_text(value):
+    """Formatiert eine Tokenzahl für die Detailansicht; sonst leer."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return ""
+    return f"{int(value):,}".replace(",", ".") + " Token"
+
+
+def _models_dev_fact(value, heute):
+    return {"wert": value, "art": "fakt", "quelle": "models.dev",
+            "datum": heute}
+
+
+def _models_dev_price(model, heute):
+    cost = model.get("cost") if isinstance(model.get("cost"), dict) else {}
+    tarife = {"eingabe": cost.get("input"), "ausgabe": cost.get("output")}
+    known = [value for value in tarife.values()
+             if isinstance(value, (int, float)) and not isinstance(value, bool)]
+    if not known:
+        status = "unbekannt"
+    elif all(value == 0 for value in known):
+        status = "kostenlos"
+    else:
+        status = "bekannt"
+    price = {"status": status, "waehrung": "USD",
+             "einheit": "1 Mio. Tokens", "tarife": tarife,
+             "quelle": "models.dev", "stand": heute}
+    price["text"] = price_text(price) if status != "unbekannt" else "unbekannt"
+    return price
+
+
+def _models_dev_detail(provider_id, model_key, model, heute):
+    """Detailfelder eines models.dev-Modells; fehlende Werte bleiben leer."""
+    limit = model.get("limit") if isinstance(model.get("limit"), dict) else {}
+    modalities = (model.get("modalities")
+                  if isinstance(model.get("modalities"), dict) else {})
+    inputs = modalities.get("input")
+    bild = (isinstance(inputs, list)
+            and "image" in [str(value).lower() for value in inputs])
+    detail = {
+        "name": _text(model.get("name")) or model_key,
+        "anbieter": provider_id,
+        "kontext": _token_text(limit.get("context")),
+        "max_output": _token_text(limit.get("output")),
+        "bild": bool(bild),
+        "veroeffentlicht": _text(model.get("release_date")),
+        "aktualisiert": _text(model.get("last_updated")),
+        "preis": _models_dev_price(model, heute),
+        "status": _text(model.get("status")) or "bekannt",
+        "fakten": {},
+        "quelldaten": {"name": "models.dev", "datum": heute},
+    }
+    fakten = {}
+    if detail["kontext"]:
+        fakten["kontext"] = _models_dev_fact(detail["kontext"], heute)
+    if detail["max_output"]:
+        fakten["max_output"] = _models_dev_fact(detail["max_output"], heute)
+    if "input" in modalities:
+        fakten["bild"] = _models_dev_fact("ja" if bild else "nein", heute)
+    if detail["veroeffentlicht"]:
+        fakten["veroeffentlicht"] = _models_dev_fact(
+            detail["veroeffentlicht"], heute)
+    if detail["aktualisiert"]:
+        fakten["aktualisiert"] = _models_dev_fact(
+            detail["aktualisiert"], heute)
+    detail["fakten"] = fakten
+    return detail
+
+
+def match_models_dev(providers, live_ids):
+    """Ordnet Harness-Modell-IDs den models.dev-Details zu.
+
+    Zuerst zählt der exakte Anbieter aus ``anbieter/modell``; fehlt er, wird
+    ein eindeutiger Anbieter mit derselben Modell-ID verwendet. Nicht
+    zuordenbare IDs landen in ``unmatched``.
+    """
+    heute = date.today().isoformat()
+    details = {}
+    unmatched = []
+    for raw in live_ids or []:
+        model_id = str(raw)
+        provider_id = None
+        model_key = model_id
+        if "/" in model_id:
+            provider_id, model_key = model_id.split("/", 1)
+        model = None
+        owner = None
+        if provider_id is not None:
+            provider = providers.get(provider_id)
+            if isinstance(provider, dict):
+                models = provider.get("models")
+                if isinstance(models, dict) and model_key in models:
+                    model = models[model_key]
+                    owner = provider_id
+        if model is None:
+            candidates = []
+            for candidate_id, candidate in (providers or {}).items():
+                if not isinstance(candidate, dict):
+                    continue
+                models = candidate.get("models")
+                if isinstance(models, dict) and model_key in models:
+                    candidates.append((candidate_id, models[model_key]))
+            if len(candidates) == 1:
+                owner, model = candidates[0]
+        if not isinstance(model, dict):
+            unmatched.append(model_id)
+            continue
+        details[model_id] = _models_dev_detail(owner, model_key, model, heute)
+    return {"details": details, "unmatched": unmatched}
 
 
 def _empty(hinweis, code=None):

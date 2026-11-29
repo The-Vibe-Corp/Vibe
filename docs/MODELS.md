@@ -19,6 +19,29 @@ The model table provides an overview and assessment of available models. It incl
 
 Unknown values are explicitly marked as unknown. Vibe does not invent model IDs or capabilities.
 
+## Keeping model data current
+
+Model data is refreshed on application startup, once per day, and whenever you
+press the refresh button in the Nova settings model list.
+
+Each refresh rebuilds the list from scratch:
+
+- All models and providers reported by the configured harness are queried.
+- Details are retrieved from `https://models.dev/api.json` (or the underlying
+  catalogue when unavailable) and matched to the harness model IDs.
+- Name, provider, context size, maximum output, image support, release and
+  update dates, status and price are stored with their source and date.
+- Values no source provides remain explicitly unknown with an explanation.
+
+The result is persisted in `<state>/models-cache.json` with an atomic write, so
+it survives restarts and serves later lookups; a cache older than 24 hours
+triggers a new refresh. After a successful refresh only models still reported
+by the harness are shown, so removed entries disappear and new ones appear.
+
+If several steps fail, all errors appear in one aggregated notification. Data
+from steps that succeeded is still kept and displayed, and a failed refresh
+leaves the previous data intact so it can be retried safely.
+
 ## Facts, measurements, and assessments
 
 Vibe distinguishes facts, measurements, user reports, and assessments. Where applicable, it provides the source, date, and test method.

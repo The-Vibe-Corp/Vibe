@@ -50,6 +50,7 @@ Aufruf:  vibe                 interaktives Menü
          vibe doctor          Umgebung prüfen
 """
 import os, sys, re, json, math, sqlite3, subprocess, shutil, time, tempfile, shlex, socket, secrets, getpass
+import datetime, threading
 import urllib.parse
 
 if __name__ == "__main__": sys.modules["vibe"] = sys.modules[__name__]
@@ -3920,7 +3921,11 @@ def _models_cache():
     incomplete = data.get("info_unvollstaendig")
     if not isinstance(incomplete, list):
         incomplete = []
+    providers = data.get("providers")
+    if not isinstance(providers, list):
+        providers = []
     return {"models": [str(model) for model in data["models"]],
+            "providers": [str(provider) for provider in providers],
             "stand": str(data.get("stand") or ""),
             "info": info,
             "info_unvollstaendig": [str(model) for model in incomplete]}
@@ -3936,51 +3941,281 @@ def models_state():
     """Modelle samt Cache-Stand, Details und Fehlermeldung des Live-Laufs."""
     cached = _models_cache()
     if cached is not None:
-        return {"models": list(cached["models"]), "stand": cached["stand"],
+        return {"models": list(cached["models"]),
+                "providers": list(cached["providers"]),
+                "stand": cached["stand"],
                 "error": "", "info": cached["info"],
                 "info_unvollstaendig": list(cached["info_unvollstaendig"])}
     try:
         result = vibe_harness.list_models(state_dir=PATHS.state)
     except vibe_harness.HarnessError as error:
-        return {"models": [], "stand": "", "error": str(error),
+        return {"models": [], "providers": [], "stand": "", "error": str(error),
                 "info": {}, "info_unvollstaendig": []}
     live = [str(model) for model in (result.get("models") or [])]
     enriched = vibe_models.enrich(
         models_info().get("models") or [], live)
-    return {"models": live, "stand": "",
+    return {"models": live, "providers": _model_providers(
+                live, result.get("providers")), "stand": "",
             "error": str(result.get("error") or ""),
             "info": enriched["info"],
             "info_unvollstaendig": enriched["info_unvollstaendig"]}
 
+def _model_providers(models, harness_providers=None):
+    """Anbieter aus Harness-Antwort und Modell-ID-Präfixen, ohne Duplikate."""
+    providers = []
+    for value in harness_providers or []:
+        name = str(value or "").strip()
+        if name and name not in providers:
+            providers.append(name)
+    for model_id in models or []:
+        if "/" not in model_id:
+            continue
+        name = model_id.split("/", 1)[0].strip()
+        if name and name not in providers:
+            providers.append(name)
+    return providers
+
+def _seed_previous_details(enriched, previous, live, details):
+    """Übernimmt zuvor gespeicherte Details für Modelle ohne frische Daten.
+
+    Nur aktuell verfügbare Modelle werden betrachtet; Angaben zu entfernten
+    Modellen oder Anbietern wandern nicht in den neuen Cache. Die frische
+    Katalog-Anreicherung füllt fehlende Felder, ohne die gespeicherten Werte zu
+    überschreiben. Liefert die Liste der ergänzten Modell-IDs.
+    """
+    if not isinstance(previous, dict):
+        return []
+    prior_info = previous.get("info")
+    if not isinstance(prior_info, dict):
+        return []
+    prior_incomplete = set(previous.get("info_unvollstaendig") or [])
+    info = enriched.setdefault("info", {})
+    incomplete = enriched.setdefault("info_unvollstaendig", [])
+    seeded = []
+    for model_id in live:
+        if model_id in details:
+            continue
+        prior = prior_info.get(model_id)
+        if not isinstance(prior, dict):
+            continue
+        base = dict(prior)
+        fresh = info.get(model_id)
+        if isinstance(fresh, dict):
+            for key, value in fresh.items():
+                if key == "fakten":
+                    fakten = dict(value or {})
+                    prior_fakten = base.get("fakten")
+                    if isinstance(prior_fakten, dict):
+                        fakten.update(prior_fakten)
+                    base["fakten"] = fakten
+                elif key == "preis":
+                    status = (value or {}).get("status") if isinstance(
+                        value, dict) else ""
+                    if status in ("bekannt", "kostenlos") \
+                            or not base.get("preis"):
+                        base["preis"] = value
+                elif key == "hinweis":
+                    continue
+                elif key not in base or base.get(key) in ("", None, [], {}):
+                    base[key] = value
+        info[model_id] = base
+        seeded.append(model_id)
+        if model_id in prior_incomplete and model_id not in incomplete:
+            incomplete.append(model_id)
+    return seeded
+
+def _merge_model_details(enriched, details, live, seed_ids=()):
+    """models.dev-Felder gewinnen; lokale Katalogdaten füllen Lücken."""
+    info = dict(enriched.get("info") or {})
+    incomplete = list(enriched.get("info_unvollstaendig") or [])
+    seeded = set(seed_ids or ())
+    for model_id in live:
+        detail = details.get(model_id)
+        if not isinstance(detail, dict) and model_id not in seeded:
+            continue
+        base = dict(info.get(model_id) or {})
+        for key, value in (detail or {}).items():
+            if key == "fakten":
+                fakten = dict(base.get("fakten") or {})
+                fakten.update(value or {})
+                base["fakten"] = fakten
+            elif key == "quelldaten":
+                base["quelldaten"] = dict(value)
+            elif key == "preis":
+                status = (value or {}).get("status") if isinstance(
+                    value, dict) else ""
+                if status in ("bekannt", "kostenlos") or not base.get("preis"):
+                    base["preis"] = value
+            elif key == "bild":
+                base["bild"] = bool(value)
+            elif value not in ("", None):
+                base[key] = value
+        price = base.get("preis") if isinstance(base.get("preis"), dict) else {}
+        complete = (bool(base.get("name")) and bool(base.get("anbieter"))
+                    and price.get("status") in ("bekannt", "kostenlos"))
+        if complete:
+            base["hinweis"] = ""
+            if model_id in incomplete:
+                incomplete.remove(model_id)
+        elif not base.get("hinweis"):
+            base["hinweis"] = "Angaben zu diesem Modell sind unvollständig."
+        info[model_id] = base
+    return info, incomplete
+
+def _models_refresh_message(persisted, models, providers, incomplete, errors,
+                            stand):
+    """Deutschsprachige Zusammenfassung des Refresh-Ergebnisses."""
+    if persisted:
+        text = ("Modelle aktualisiert: " + str(len(models)) + " Modelle von "
+                + str(len(providers)) + " Anbietern (Stand " + stand + ").")
+        if incomplete:
+            text += (" " + str(len(incomplete)) + " der " + str(len(models))
+                     + " Modelle haben unvollständige Daten.")
+        elif models:
+            text += (" Alle " + str(len(models))
+                     + " Modelle haben vollständige Daten.")
+        if errors:
+            text += (" Nicht alle Quellen waren erreichbar: "
+                     + " | ".join(errors))
+        return text
+    text = "Modellaktualisierung fehlgeschlagen."
+    if models:
+        text += (" " + str(len(models))
+                 + " Modelle wurden geladen, aber nicht gespeichert.")
+    if errors:
+        text += " Fehler: " + " | ".join(errors)
+    else:
+        text += " Keine Modelle vom Harness erhalten."
+    return text
+
 def models_refresh():
-    """Holt die Modelle live und schreibt den Cache; nur hier wird geschrieben."""
+    """Holt alle Modelle und Anbieter live und schreibt den Cache neu.
+
+    Ein erfolgreicher Lauf ersetzt die Daten vollständig. Zuvor gespeicherte
+    Details bleiben nur für Modelle erhalten, für die models.dev diesmal keine
+    frischen Angaben liefert. Fehler einzelner Quellen werden gesammelt;
+    brauchbare Harness-Daten bleiben erhalten. Nur ein Lauf mit Modellen
+    schreibt.
+    """
+    previous = _models_cache()
+    errors = []
+    models = []
+    harness_providers = []
     try:
         result = vibe_harness.list_models(state_dir=PATHS.state)
-    except vibe_harness.HarnessError as error:
-        return False, str(error)
-    if not result.get("ok"):
-        return False, str(result.get("error") or "Modelle konnten nicht geladen werden")
-    live = [str(model) for model in (result.get("models") or [])]
-    enriched = vibe_models.enrich(models_info().get("models") or [], live)
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        result = None
+        errors.append("Harness: " + (str(error) or type(error).__name__))
+    if isinstance(result, dict):
+        if result.get("ok"):
+            models = [str(model) for model in (result.get("models") or [])]
+            harness_providers = result.get("providers") or []
+        else:
+            errors.append("Harness: " + str(
+                result.get("error") or "Modelle konnten nicht geladen werden"))
+
+    dev_providers = {}
+    try:
+        dev = vibe_models.load_models_dev()
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        dev = None
+        errors.append("models.dev: " + (str(error) or type(error).__name__))
+    if isinstance(dev, dict):
+        if dev.get("ok"):
+            dev_providers = dev.get("providers") or {}
+        elif dev.get("error"):
+            errors.append(str(dev.get("error")))
+        else:
+            errors.append("models.dev: Katalog konnte nicht geladen werden")
+
+    providers = _model_providers(models, harness_providers)
     stand = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    if not models:
+        if not errors:
+            errors.append("Harness: Keine Modelle erhalten")
+        return {"ok": False, "errors": errors, "models": [],
+                "providers": providers, "stand": stand, "persisted": False,
+                "partial": bool(errors),
+                "message": _models_refresh_message(
+                    False, [], providers, [], errors, stand)}
+
+    matched = vibe_models.match_models_dev(dev_providers, models)
+    details = matched.get("details") or {}
+    enriched = vibe_models.enrich(
+        models_info().get("models") or [], models)
+    seeded = _seed_previous_details(enriched, previous, models, details)
+    info, incomplete = _merge_model_details(enriched, details, models, seeded)
+    payload = {"stand": stand, "models": models, "providers": providers,
+               "info": info, "info_unvollstaendig": incomplete}
+    persisted = False
     try:
         vibe_storage.write_text(
-            MODELS_CACHE_FILE,
-            json.dumps({"stand": stand, "models": live,
-                        "info": enriched["info"],
-                        "info_unvollstaendig": enriched["info_unvollstaendig"]},
-                       ensure_ascii=False))
-    except OSError as error:
-        return False, "Modell-Cache konnte nicht geschrieben werden: " + str(error)
-    message = "Modelle aktualisiert (Stand " + stand + ")."
-    missing = len(enriched["info_unvollstaendig"])
-    if live and missing:
-        message += (" " + str(missing) + " der " + str(len(live))
-                    + " Modelle haben unvollständige Daten; Details in der Modellliste.")
-    elif live:
-        message += (" Alle " + str(len(live))
-                    + " Modelle haben vollständige Katalogdaten.")
-    return True, message
+            MODELS_CACHE_FILE, json.dumps(payload, ensure_ascii=False))
+        persisted = True
+    except (OSError, vibe_storage.StorageError) as error:
+        errors.append("Cache: " + str(error))
+    return {"ok": persisted, "errors": errors, "models": models,
+            "providers": providers, "stand": stand, "persisted": persisted,
+            "partial": bool(errors),
+            "message": _models_refresh_message(
+                persisted, models, providers, incomplete, errors, stand)}
+
+def _cache_age_seconds(cache, now=None):
+    """Alter des Cache-Stands in Sekunden; ``None`` bei fehlendem Datum."""
+    stand = str((cache or {}).get("stand") or "")
+    try:
+        moment = datetime.datetime.strptime(
+            stand, "%Y-%m-%dT%H:%M:%SZ").replace(
+                tzinfo=datetime.timezone.utc)
+    except (TypeError, ValueError):
+        return None
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=datetime.timezone.utc)
+    return (now - moment).total_seconds()
+
+def models_refresh_if_due(force=False, now=None, max_age_seconds=86400):
+    """Aktualisiert nur bei fehlendem, unlesbarem oder zu altem Cache."""
+    cache = _models_cache()
+    age = _cache_age_seconds(cache, now)
+    if not force and cache is not None and age is not None \
+            and age <= max_age_seconds:
+        return {"ok": True, "message": "Modell-Cache ist aktuell.",
+                "errors": [], "models": list(cache["models"]),
+                "providers": list(cache["providers"]),
+                "stand": cache["stand"], "persisted": False,
+                "partial": False, "skipped": True}
+    result = dict(models_refresh())
+    result["skipped"] = False
+    return result
+
+def models_start_refresh_scheduler(interval_seconds=86400, on_tick=None):
+    """Startet den täglichen Modell-Refresh als Daemon und liefert das Stop-Event."""
+    stop = threading.Event()
+
+    def notify(result):
+        if on_tick is None:
+            return
+        try:
+            on_tick(result)
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
+
+    def run():
+        try:
+            notify(models_refresh())
+        except Exception as error:  # pylint: disable=broad-exception-caught
+            notify({"ok": False, "message": str(error), "errors": [str(error)]})
+        while not stop.wait(interval_seconds):
+            try:
+                notify(models_refresh_if_due())
+            except Exception as error:  # pylint: disable=broad-exception-caught
+                notify({"ok": False, "message": str(error),
+                        "errors": [str(error)]})
+
+    threading.Thread(target=run, daemon=True,
+                     name="vibe-models-refresh").start()
+    return stop
 
 def models_info():
     """Modellkatalog als normalisierte Sicht inklusive Prüfbefunden."""
