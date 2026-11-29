@@ -2964,41 +2964,55 @@ class NovaWaitingSurfaceTest(unittest.TestCase):
 
     def test_nova_maps_waiting_to_its_label_and_warning_pill(self):
         """Vorbedingung: ``nova-project.js``.
-        Aktion: ``nvpStateLabel`` und die Zustands-Pille der Karte pruefen.
-        Erwartung (F34): „WARTET AUF MERGE“ wird mit „Wartet auf Merge“
-        beschriftet und an der Karte als gelbe Pille ``nv-warn`` dargestellt;
-        eine eigene Board-Spalte existiert nicht mehr.
+        Aktion: ``nvpStateLabel``, ``nvpStateBadge`` und die Karte pruefen.
+        Erwartung: Der Rohzustand ``waiting-merge`` wird mit „Bereit zum
+        Merge“ beschriftet und ueber die Karten-Pille als gelbe Pille
+        ``nv-warn`` dargestellt; eine eigene Board-Spalte existiert nicht mehr.
         Fehlerfall: Wartende erscheinen wie offen oder ohne Warnfarbe.
         """
         label = js_region_waiting(self.text, "function nvpStateLabel(")
+        badge = js_region_waiting(self.text, "function nvpStateBadge(")
         card = js_region_waiting(self.text, "function nvpTicketCard(")
 
         self.assertTrue(label, "nvpStateLabel nicht gefunden")
+        self.assertTrue(badge, "nvpStateBadge nicht gefunden")
         self.assertTrue(card, "nvpTicketCard nicht gefunden")
-        self.assertIn(WAITING, label)
-        self.assertIn("Wartet auf Merge", label)
-        self.assertIn(WAITING, card)
-        self.assertIn("nv-warn", card)
+        self.assertIn("'waiting-merge'", label)
+        self.assertIn("Bereit zum Merge", label)
+        self.assertRegex(badge, r"waiting-merge'\s*\?\s*'\s*nv-warn",
+                         "waiting-merge erhaelt kein nv-warn")
+        self.assertIn("data-nv-state-badge", badge)
+        self.assertIn("nvpStateBadge(row)", card)
         self.assertNotIn("nvpStateColumn", self.text,
                          "Die entfernte Board-Spaltenabbildung existiert noch")
 
-    def test_nova_integrated_list_replaces_the_board_columns(self):
+    def test_nova_work_board_and_mobile_list_render_all_tickets(self):
         """Vorbedingung: Arbeit-Aufbau in ``nova-project.js``.
-        Aktion: Liste, Karten und Board-Abwesenheit pruefen.
-        Erwartung (F34): Die Arbeit ist die integrierte Liste
-        ``div.nv-ticket-list[data-nv-ticket-list]``; alle Eintraege laufen
-        durch ``nvpTicketCard``, damit wartende Pakete in der Liste
-        erscheinen. Die fruehere Spaltenreihenfolge (``open``, ``progress``,
-        ``draft``, ``waiting``, ``blocked``, ``proof``, ``done``) und
-        ``.nv-board`` existieren nicht mehr.
-        Fehlerfall: Spalte fehlt, steht an falscher Stelle oder das Board
-        besteht weiter.
+        Aktion: Board, mobile Liste, Karten und alte Marker pruefen.
+        Erwartung: Die Arbeit besteht aus dem Board ``[data-nv-board]`` mit
+        den Spalten draft/ready/running und der mobilen Liste
+        ``[data-nv-work-list]``; alle Eintraege laufen durch ``nvpTicketCard``,
+        damit wartende Pakete erscheinen. Die fruehere Flachliste und die
+        Spaltenreihenfolge (``open``, ``progress``, ``draft``, ``waiting``,
+        ``blocked``, ``proof``, ``done``) und ``.nv-board`` existieren nicht
+        mehr.
+        Fehlerfall: Spalte fehlt, eine Ansicht rendert keine Karten oder das
+        alte Board besteht weiter.
         """
-        work = js_region_waiting(self.text, "var ticketList = el('div'")
-        self.assertTrue(work, "Integrierte Arbeitsliste nicht gefunden")
-        self.assertIn("data-nv-ticket-list", work)
+        board = js_region_waiting(self.text, "function nvpWorkBoard(")
+        work = js_region_waiting(self.text, "function nvpWorkList(")
+        self.assertTrue(board, "Arbeits-Board nicht gefunden")
+        self.assertTrue(work, "Mobile Arbeitsliste nicht gefunden")
+        self.assertIn("data-nv-board", board)
+        self.assertIn("data-nv-work-list", work)
+        for column in ("draft", "ready", "running"):
+            self.assertIn("['%s'," % column, board,
+                          "Board-Spalte %s fehlt" % column)
+        self.assertIn("nvpTicketCard", board)
         self.assertIn("nvpTicketCard", work)
-        self.assertIn("allItems.forEach", work)
+        self.assertIn("items.forEach", board)
+        self.assertIn("items.forEach", work)
+        self.assertNotIn("data-nv-ticket-list", self.text)
         self.assertNotIn(".nv-board", self.text)
         self.assertNotIn("nvpBoardColumn", self.text)
         self.assertNotRegex(
@@ -3038,16 +3052,20 @@ class NovaWaitingSurfaceTest(unittest.TestCase):
         self.assertNotIn("nvpConfirmClose", region)
 
     def test_nova_waiting_pill_uses_the_warning_colors(self):
-        """Vorbedingung: Status-Pille für Wartende in ``nova-project.js``.
-        Aktion: Zuordnung von „WARTET AUF MERGE“ zu einer CSS-Klasse prüfen.
-        Erwartung: Wartende erhalten ``nv-warn`` (gelb).
+        """Vorbedingung: Status-Pille in ``nova-project.js``.
+        Aktion: Zuordnung des Rohzustands ``waiting-merge`` zur CSS-Klasse im
+        ``nvpStateBadge`` pruefen.
+        Erwartung: Wartende erhalten ``nv-warn`` (gelb) und die Beschriftung
+        „Bereit zum Merge“.
         Fehlerfall: Wartende erscheinen wie blockiert oder ohne Farbe.
         """
-        self.assertRegex(
-            self.text,
-            WAITING + r"[\s\S]{0,400}nv-warn|nv-warn[\s\S]{0,400}" + WAITING,
-            "Keine gelbe Pille für WARTET AUF MERGE",
-        )
+        badge = js_region_waiting(self.text, "function nvpStateBadge(")
+        label = js_region_waiting(self.text, "function nvpStateLabel(")
+        self.assertTrue(badge, "nvpStateBadge nicht gefunden")
+        self.assertTrue(label, "nvpStateLabel nicht gefunden")
+        self.assertRegex(badge, r"waiting-merge'\s*\?\s*'\s*nv-warn",
+                         "Keine gelbe Pille für waiting-merge")
+        self.assertIn("Bereit zum Merge", label)
 
     def test_english_translation_names_waiting_for_merge(self):
         """Vorbedingung: ``bin/web/i18n.js``.

@@ -54,6 +54,7 @@ PROGRAM_FILES = (
     "vibe_questions.py",
     "vibe_autonomous.py",
     "vibe_harness.py",
+    "vibe_keys.py",
     "vibe_gates.py",
     # GH-99: Nachfolger des entfernten vibe_limits.py (Reihenfolge wie in
     # scripts/setup-vibe.py: gates vor usage).
@@ -64,12 +65,13 @@ PROGRAM_FILES = (
     # GH-122: bin/vibe-web.py importiert das Einstellungsmodul; das
     # Testabbild muss den Programmstand von setup-vibe.py kennen.
     "vibe_settings.py",
+    "vibe_tickets.py",
 )
 WEB_FILES = (
     "index.html", "styles.css", "app.js", "i18n.js",
     "classic.html", "nova.css", "nova-core.js", "nova-home.js",
     "nova-project.js", "nova-output.js", "nova-agents.js",
-    "nova-activity.js", "nova-settings.js",
+    "nova-activity.js", "nova-settings.js", "nova-evals.js",
     # F33: Web-Dateien-Einträge auf den Stand von scripts/setup-vibe.py bringen.
     "nova-widgets.js", "vibe.svg",
 )

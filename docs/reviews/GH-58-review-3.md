@@ -18,7 +18,7 @@ Prüfer: unabhängiger Review-Agent (Code-Review, schreib- und shell-frei; nur L
 
 Lesezugriff auf den Arbeitsbaum; Vergleich gegen die vorherigen Reviews
 (Runde 1, Runde 2) und die Test-Befindlichkeit. Pro Runde wurde die
-Vorgabe „Vergleich gegen Integrationsstand /home/vibe/VibeCode/vibe"
+Vorgabe „Vergleich gegen Integrationsstand <repo>"
 beachten; hier der Runde 3 sind die Veränderungen gegenüber dem Stand
 nach Runde 2 belegt durch Lesezugriff auf `git diff` (Orchestrator,
 nicht der Prüfer).

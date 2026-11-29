@@ -1,7 +1,7 @@
 # Independent Review — Work Package GH-128 (round 1)
 
 **Work package:** GH-128 — "Github Issue Sync button should be placed under the project's 'Work' section"
-**Branch / worktree:** `feature/m0p/gh-128` in `/home/vibe/vibe-logs/worktrees/vibe-GH-128-bZXd9N`, start commit `563fa4b`, working tree (uncommitted changes).
+**Branch / worktree:** `feature/m0p/gh-128` in `<worktree>/vibe-GH-128-bZXd9N`, start commit `563fa4b`, working tree (uncommitted changes).
 **Role:** independent read-only reviewer (no edits, no commits, no checks that mutate state).
 
 ## Short summary

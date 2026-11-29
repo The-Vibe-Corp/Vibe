@@ -347,25 +347,34 @@ class InitTest(ProjectFixture):
             (self.project / "AGENTS.md").read_text(encoding="utf-8"),
             "# CUSTOM proj\n",
         )
-        # Der vorhandene TYPE bleibt erhalten; nur der fehlende TESTER wird
-        # ergänzt, damit der Pflicht-Test-Agent auch in bestehenden Projekten
-        # eindeutig zugeordnet ist.
+        # Der vorhandene TYPE bleibt erhalten: copy_tree ergänzt nur fehlende
+        # Dateien und überschreibt nichts; TESTER wird bewusst nicht
+        # geschrieben (lokale Entscheidung je Projekt).
         self.assertEqual(
             (self.project / ".vibe" / "project.env").read_text(encoding="utf-8"),
-            "TYPE=generic\nTESTER=test-agent\n",
+            "TYPE=generic\n",
         )
         self.assertIn("als 'custom' vorbereitet", out.getvalue())
 
-    def test_init_adds_the_test_agent_and_tester_to_an_existing_project(self):
+    def test_init_copies_a_template_supplied_test_agent_without_setting_the_tester(self):
+        write_template(
+            self.templates,
+            "common",
+            {".opencode/agents/test-agent.md": (
+                "---\ndescription: Lokaler Test-Agent\nmode: subagent\n---\n\n"
+                "Nur Testfälle schreiben.\n"
+            )},
+        )
+
         output = self.init_project()
 
         agent = self.project / ".opencode" / "agents" / "test-agent.md"
         self.assertTrue(agent.is_file())
         self.assertIn("mode: subagent", agent.read_text(encoding="utf-8"))
         env = (self.project / ".vibe" / "project.env").read_text(encoding="utf-8")
-        self.assertIn("TESTER=test-agent\n", env)
-        self.assertIn("TYPE=generic\n", env)
-        self.assertIn("Test-Agent", output)
+        self.assertEqual(env, "TYPE=generic\n")
+        self.assertNotIn("TESTER", env)
+        self.assertIn("Unabhängiger Test-Agent ergänzt", output)
 
     def test_init_preserves_an_existing_test_agent_and_tester(self):
         agent = self.project / ".opencode" / "agents" / "test-agent.md"
@@ -398,23 +407,32 @@ class InitTest(ProjectFixture):
 class TemplateFilesTest(ProjectFixture):
     """Vorlagen ohne den früheren deutschen Regelblock (GH-76)."""
 
-    def test_all_shipped_project_templates_configure_the_tester(self):
+    def test_all_shipped_project_templates_declare_type_sandbox_and_verify_placeholders(self):
+        """Ausgelieferte Vorlagen sind Typprofile: Sie setzen TYPE, Sandbox
+        und Prüf-Platzhalter, aber keinen fest verdrahteten TESTER."""
         envs = sorted((REPO / "templates").glob("*/.vibe/project.env"))
         self.assertTrue(envs)
         for path in envs:
-            text = path.read_text(encoding="utf-8")
-            self.assertIn("TESTER=test-agent", text, path)
+            values = self.cli.read_env(str(path))
+            self.assertEqual(values.get("TYPE"), path.parent.parent.name, path)
+            self.assertEqual(values.get("SANDBOX"), "on", path)
+            self.assertIn("SANDBOX_TOOLS", values, path)
+            for key in ("VERIFY_QUICK", "VERIFY_PACKAGE", "VERIFY_FULL"):
+                self.assertEqual(values.get(key), "echo TODO", (path, key))
+            self.assertNotIn("TESTER", values, path)
 
-    def test_shipped_test_agent_template_is_complete(self):
-        path = REPO / "templates" / "common" / ".opencode" / "agents" / "test-agent.md"
-        text = path.read_text(encoding="utf-8")
-        self.assertEqual(text, self.cli.TEST_AGENT_TEMPLATE)
-        self.assertIn("description:", text)
-        self.assertIn("mode: subagent", text)
-        self.assertIn("permission:", text)
-        self.assertIn("Testfälle", text)
-        self.assertIn("Produktionscode", text)
-        self.cli.agent_validate(text)
+    def test_test_agent_is_template_supplied_not_hardcoded(self):
+        """Der Test-Agent wird nicht ausgeliefert. Erkannt wird nur eine von
+        einer Vorlage neu kopierte Datei über TEST_AGENT_REL."""
+        rel = os.path.join(".opencode", "agents", "test-agent.md")
+        self.assertEqual(self.cli.TEST_AGENT_REL, rel)
+        self.assertTrue(self.cli._test_agent_created([rel]))
+        self.assertFalse(self.cli._test_agent_created([]))
+        self.assertFalse(self.cli._test_agent_created(["AGENTS.md"]))
+        shipped = sorted(
+            (REPO / "templates").glob("*/.opencode/agents/test-agent.md")
+        )
+        self.assertEqual(shipped, [])
 
     def test_all_shipped_project_templates_are_free_of_the_managed_block(self):
         # GH-76: Der deutsche Pflichtblock lebt nicht mehr in den Vorlagen;
@@ -897,13 +915,16 @@ class LocalAdoptionTest(StorageFixture):
         self.assertEqual((project / "README.md").read_text(encoding="utf-8"),
                          "Koffer\n")
 
-    def test_the_shipped_test_agent_is_replaced_by_the_local_template(self):
+    def test_an_existing_test_agent_from_the_repository_is_not_overwritten(self):
         url = self.full_remote()
 
         found, _summary = self.checkout(url)
 
+        # copy_tree ergänzt nur fehlende Dateien: die mitgelieferte
+        # Agentendatei bleibt byte-gleich, nur der verwaltete TESTER-Schlüssel
+        # wird auf den Wert der lokalen Vorlage gebracht.
         agent = self.workspace / found / ".opencode" / "agents" / "test-agent.md"
-        self.assertEqual(agent.read_text(encoding="utf-8"), TEST_AGENT_TEMPLATE)
+        self.assertEqual(agent.read_text(encoding="utf-8"), "# Mitgelieferter V99\n")
         self.assertEqual(self.env_values(found).get("TESTER"), "test-agent")
 
 

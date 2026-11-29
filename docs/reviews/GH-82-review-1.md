@@ -1,6 +1,6 @@
 # Final Review Report — Work Package GH-82 (focused re-review)
 
-**Scope.** Read-only focused re-review of the GH-82 change set in `/home/vibe/vibe-logs/worktrees/vibe-GH-82-S7OZEv` following the resolution of the previously reported Medium finding. Re-verified the updated sources with read/grep only (no file edits, no test execution in this session): `tests/browser/test_tickets_ui.py::Gh47IssuesBrowserTest.test_done_and_blocked_tickets_follow_the_state_contract`, `tests/browser/test_work_ui.py::WorkStateOwnershipTest` (renamed parameterized `test_runner_owned_states_have_no_editable_state_control`), and the GH-82 supersession note in `docs/features/GH-56-design-notes.md`.
+**Scope.** Read-only focused re-review of the GH-82 change set in `<worktree>/vibe-GH-82-S7OZEv` following the resolution of the previously reported Medium finding. Re-verified the updated sources with read/grep only (no file edits, no test execution in this session): `tests/browser/test_tickets_ui.py::Gh47IssuesBrowserTest.test_done_and_blocked_tickets_follow_the_state_contract`, `tests/browser/test_work_ui.py::WorkStateOwnershipTest` (renamed parameterized `test_runner_owned_states_have_no_editable_state_control`), and the GH-82 supersession note in `docs/features/GH-56-design-notes.md`.
 
 **Summary.** Critical: 0. High: 0. Medium: 0 (resolved). Minor: 2 (non-blocking leftovers: stale close-related i18n keys in `bin/web/nova-project.js:2577-2598`; design-note historical content retained under an explicit GH-82 supersession note at `docs/features/GH-56-design-notes.md:8-12`).
 

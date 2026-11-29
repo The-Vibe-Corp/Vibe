@@ -26,8 +26,9 @@ TEMPLATES = REPO / "templates"
 PROFILE = TEMPLATES / "rebuild"
 ENV_SCRIPT = PROFILE / "scripts" / "rebuild-env.py"
 
+# Das Profil liefert nur seine neun Phasenagenten. Ein Test-Agent wird nicht
+# mitgeliefert; er wird lokal je Projekt konfiguriert.
 EXPECTED_AGENTS = {
-    "test-agent",
     "rebuild-orchestrator",
     "rebuild-discovery",
     "rebuild-reverse",
@@ -98,10 +99,13 @@ class ProfileTest(unittest.TestCase):
             env = read_env(project / ".vibe" / "project.env")
             self.assertEqual(env["TYPE"], "rebuild")
             self.assertEqual(env["SANDBOX"], "on")
-            self.assertIn("rebuild-env.py --check", env["VERIFY_QUICK"])
-            self.assertIn("rebuild-env.py --check", env["VERIFY_FULL"])
-            self.assertIn("VERIFY_TESTS", env)
-            self.assertIn("VERIFY_MIN_TESTS", env)
+            # Das Profil liefert bewusst nur Platzhalter: echte Prüfbefehle
+            # müssen im Projekt eingetragen werden, sonst bricht die
+            # Abschlussprüfung ab. Der Werkzeugprüfer steht dagegen in der
+            # AGENTS.md des Profils (unten geprüft).
+            for key in ("VERIFY_QUICK", "VERIFY_PACKAGE", "VERIFY_FULL"):
+                self.assertEqual(env[key], "echo TODO", key)
+            self.assertEqual(env["VERIFY_TOOLS"], "bash python3 git")
 
             sandbox_tools = env["SANDBOX_TOOLS"].split()
             for tool in ("git", "python3", "wine", "java", "ghidra", "gdb", "strace", "objdump", "readelf", "appimagetool", "podman"):

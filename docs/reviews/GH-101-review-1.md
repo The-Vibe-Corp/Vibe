@@ -1,4 +1,4 @@
-## Final independent review report — GH-101 (worktree /home/vibe/vibe-logs/worktrees/vibe-GH-101-cycYe8, change set vs. start commit abc9f94e6a356e36bfa7c63fa26e9ad2fe48824a)
+## Final independent review report — GH-101 (worktree <worktree>/vibe-GH-101-cycYe8, change set vs. start commit abc9f94e6a356e36bfa7c63fa26e9ad2fe48824a)
 
 ### Summary and findings by severity
 

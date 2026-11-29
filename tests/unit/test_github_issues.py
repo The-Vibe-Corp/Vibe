@@ -1827,43 +1827,65 @@ class NovaIssuesSurfaceTest(unittest.TestCase):
 
     def test_state_helpers_know_in_progress(self):
         """Vorbedingung: ``nova-project.js`` mit Zustandshelfer und Karte.
-        Aktion: ``nvpStateLabel`` und die Zustands-Pille der Karte pruefen.
-        Erwartung (F34): Ein In-Progress-Zustand wird mit „In Progress“
-        beschriftet und als gelbe Pille (``nv-warn``) an der Karte dargestellt;
-        die fruehere Board-Spaltenabbildung existiert nicht mehr.
-        Fehlerfall: In Progress faellt auf „offen“ zurueck.
+        Aktion: ``nvpStateLabel``, Zustands-Pille und Laeufer-Pille pruefen.
+        Erwartung: Ein In-Progress-Zustand wird mit „In Progress“ beschriftet,
+        erhaelt die ``nv-ok``-Zustandspille und zusaetzlich die eigene
+        Laeufer-Pille (``nvpRunningBadge``); die fruehere Board-Spalten-
+        abbildung existiert nicht mehr.
+        Fehlerfall: In Progress faellt auf „offen“ zurueck oder verliert die
+        Laeufer-Kennzeichnung.
         """
         label = js_region(self.text, "function nvpStateLabel(")
         card = js_region(self.text, "function nvpTicketCard(")
+        badge = js_region(self.text, "function nvpStateBadge(")
+        running = js_region(self.text, "function nvpRunningBadge(")
         self.assertTrue(label, "nvpStateLabel nicht gefunden")
         self.assertTrue(card, "nvpTicketCard nicht gefunden")
+        self.assertTrue(badge, "nvpStateBadge nicht gefunden")
+        self.assertTrue(running, "nvpRunningBadge nicht gefunden")
         self.assertRegex(label, r"(?i)in[ _-]?progress")
         self.assertIn("data-nv-state", card)
         self.assertRegex(card, r"(?i)in[ _-]?progress")
-        self.assertRegex(card, r"nv-warn")
+        self.assertRegex(badge, r"in-progress'\s*\?\s*'\s*nv-ok",
+                         "In Progress erhaelt kein nv-ok")
+        self.assertIn("data-nv-state-badge", badge)
+        self.assertIn("nvpStateBadge(row)", card)
+        self.assertRegex(
+            card, r"raw\s*===\s*'in-progress'\s*\?\s*nvpRunningBadge\(\)",
+            "In Progress erhaelt keine Laeufer-Pille")
+        self.assertIn("data-nv-running-badge", running)
+        self.assertIn("nv-ok", running)
         self.assertNotIn("nvpStateColumn", self.text,
                          "Die entfernte Board-Spaltenabbildung existiert noch")
 
-    def test_work_list_and_tiles_include_progress_without_board(self):
+    def test_work_board_and_mobile_list_include_progress(self):
         """Vorbedingung: Uebersichtskacheln und Arbeit-Reiter.
-        Aktion: Kacheldefinitionen, integrierte Liste und Board-Abwesenheit
-        pruefen.
-        Erwartung (F34): Die Uebersicht zaehlt In-Progress-Pakete; die Arbeit
-        ist eine Liste ``div.nv-ticket-list[data-nv-ticket-list]`` mit
-        ``nvpTicketCard``-Karten; ein Board (``.nv-board``/``nvpBoardColumn``)
-        existiert nicht.
+        Aktion: Kacheldefinitionen, Board und mobile Liste pruefen.
+        Erwartung: Die Uebersicht zaehlt In-Progress-Pakete; die Arbeit zeigt
+        ``nvpTicketCard``-Karten im Board ``[data-nv-board]`` mit den Spalten
+        draft/ready/running und in der mobilen Liste ``[data-nv-work-list]``.
+        Das alte Flachlisten-/Spaltenboard (``.nv-board``/``nvpBoardColumn``)
+        existiert nicht mehr.
         Fehlerfall: Zustand ist nur im Parser, nicht in der Oberflaeche, oder
-        das entfernte Board ist noch vorhanden.
+        eine der beiden Arbeitsansichten fehlt.
         """
         overview = js_region(self.text, "var tiles = el('div'")
-        work = js_region(self.text, "var ticketList = el('div'")
+        board = js_region(self.text, "function nvpWorkBoard(")
+        work = js_region(self.text, "function nvpWorkList(")
         self.assertTrue(overview, "Uebersichts-Kacheln nicht gefunden")
         self.assertIn("nvpCount(tickets", overview)
         self.assertRegex(overview, r"(?i)progress")
-        self.assertTrue(work, "Integrierte Arbeitsliste nicht gefunden")
-        self.assertIn("data-nv-ticket-list", work)
+        self.assertTrue(board, "Arbeits-Board nicht gefunden")
+        self.assertTrue(work, "Mobile Arbeitsliste nicht gefunden")
+        self.assertIn("data-nv-board", board)
+        self.assertIn("data-nv-work-list", work)
+        for column in ("draft", "ready", "running"):
+            self.assertIn("['%s'," % column, board,
+                          "Board-Spalte %s fehlt" % column)
+        self.assertIn("nvpTicketCard", board)
         self.assertIn("nvpTicketCard", work)
-        self.assertIn("allItems.forEach", work)
+        self.assertIn("items.forEach", board)
+        self.assertIn("items.forEach", work)
         self.assertNotIn(".nv-board", self.text,
                          "Das entfernte Board existiert noch")
         self.assertNotIn("nvpBoardColumn", self.text,
@@ -1905,20 +1927,26 @@ class NovaIssuesSurfaceTest(unittest.TestCase):
     def test_cards_show_draft_state_with_gray_pill_and_explanation(self):
         """Vorbedingung: ``nova-project.js``.
         Aktion: Zustandshelfer, Karten-Pille und Entwurf-Kachel pruefen.
-        Erwartung (F34): Draft/Entwurf wird mit „Entwurf“ beschriftet, an der
-        Karte als graue Pille ``nv-muted`` dargestellt und in der Uebersicht
-        als Kachel mit ``title``-Erklaerung gefuehrt; ein Board gibt es nicht.
+        Erwartung: Draft/Entwurf wird mit „Entwurf“ beschriftet, ueber die
+        Karten-Pille als graue Pille ``nv-muted`` (Standardton des
+        ``nvpStateBadge``) dargestellt und in der Uebersicht als Kachel mit
+        ``title``-Erklaerung gefuehrt.
         Fehlerfall: Entwurf erscheint als offen oder ohne Kennzeichnung.
         """
         label = js_region(self.text, "function nvpStateLabel(")
         card = js_region(self.text, "function nvpTicketCard(")
+        badge = js_region(self.text, "function nvpStateBadge(")
         overview = js_region(self.text, "var tiles = el('div'")
         self.assertTrue(label, "nvpStateLabel nicht gefunden")
         self.assertTrue(card, "nvpTicketCard nicht gefunden")
+        self.assertTrue(badge, "nvpStateBadge nicht gefunden")
         self.assertTrue(overview, "Uebersichts-Kacheln nicht gefunden")
         self.assertRegex(label, r"(?i)draft|entwurf")
         self.assertRegex(card, r"(?i)draft|entwurf")
-        self.assertRegex(card, r"nv-muted")
+        self.assertIn("nv-muted", badge)
+        self.assertNotIn("'draft'", badge,
+                         "Entwurf hat einen eigenen Ton statt nv-muted")
+        self.assertIn("nvpStateBadge(row)", card)
         self.assertIn("data-nv-state", card)
         self.assertRegex(
             overview,
@@ -1959,36 +1987,51 @@ class NovaIssuesSurfaceTest(unittest.TestCase):
                          "Board-Issueaktionen gehoeren nicht mehr zur "
                          "integrierten Liste")
 
-    def test_ticket_form_has_draft_checkbox(self):
+    def test_ticket_form_starts_new_tickets_as_drafts(self):
         """Vorbedingung: ``nvpOpenTicketForm``.
-        Aktion: Formularfelder und Save-Payload pruefen.
-        Erwartung: Checkbox ``data-nv-field="draft"`` mit Vorgabe gesetzt und
-        ``draft`` im Request-Body.
-        Fehlerfall: Entwurf ist beim Anlegen nicht waehlbar.
+        Aktion: Zustandsfeld und Save-Payload pruefen.
+        Erwartung (B1): Neue Tickets erhalten das Auswahlfeld
+        ``data-nv-field: 'state'`` mit Vorgabe ``draft``; der Request-Body
+        setzt ``body.state = 'draft'``. Zustandswechsel laufen nicht ueber das
+        Anlageformular.
+        Fehlerfall: Neue Tickets starten nicht als Entwurf.
         """
         form = js_region(self.text, "function nvpOpenTicketForm(")
         self.assertTrue(form, "nvpOpenTicketForm nicht gefunden")
         self.assertIn("draft", form)
-        self.assertRegex(form, r"(?i)checked")
-        self.assertRegex(form, r"data-nv-field[^\n]*draft|draft[^\n]*data-nv-field")
+        self.assertRegex(form, r"'data-nv-field'\s*:\s*'state'",
+                         "Das Zustandsfeld fehlt im Formular")
+        self.assertRegex(form, r"stateSelect\.value\s*=\s*'draft'",
+                         "Die Zustands-Vorgabe ist nicht draft")
+        self.assertRegex(form, r"body\.state\s*=\s*'draft'",
+                         "Der Request-Body setzt nicht draft")
 
-    def test_in_progress_pill_uses_warn_class_and_draft_stays_muted(self):
-        """Vorbedingung: ``nvpTicketCard`` mit Zustands-Pille.
-        Aktion: Klassenzuweisung der Pille pruefen.
-        Erwartung: ``In Progress`` erhaelt ``nv-warn`` (gelb) wie
-        ``WARTET AUF MERGE``; ``Draft`` erhaelt weiterhin ``nv-muted``.
-        Fehlerfall: In Progress faellt auf das neutrale Pillen-Grau zurueck.
+    def test_in_progress_pill_uses_ok_class_with_running_badge(self):
+        """Vorbedingung: ``nvpTicketCard`` mit Zustands- und Laeufer-Pille.
+        Aktion: Klassenzuweisung im ``nvpStateBadge`` und der
+        ``nvpRunningBadge``-Aufruf an der Karte pruefen.
+        Erwartung: ``In Progress`` erhaelt ``nv-ok`` und zusaetzlich die
+        eigenstaendige Laeufer-Pille (``data-nv-running-badge``, ``nv-ok``);
+        ``Draft`` bleibt beim Standardton ``nv-muted``.
+        Fehlerfall: In Progress faellt auf das neutrale Pillen-Grau zurueck
+        oder verliert die Laeufer-Kennzeichnung.
         """
         card = js_region(self.text, "function nvpTicketCard(")
+        badge = js_region(self.text, "function nvpStateBadge(")
+        running = js_region(self.text, "function nvpRunningBadge(")
         self.assertTrue(card, "nvpTicketCard nicht gefunden")
-        warn_lines = [line for line in card.splitlines() if "nv-warn" in line]
-        self.assertTrue(warn_lines, card)
-        self.assertTrue(any("In Progress" in line for line in warn_lines),
-                        "In Progress erhaelt kein nv-warn: " + repr(warn_lines))
-        muted_lines = [line for line in card.splitlines()
-                       if "nv-muted" in line]
-        self.assertTrue(any("Draft" in line for line in muted_lines),
-                        "Draft erhaelt kein nv-muted: " + repr(muted_lines))
+        self.assertTrue(badge, "nvpStateBadge nicht gefunden")
+        self.assertTrue(running, "nvpRunningBadge nicht gefunden")
+        self.assertRegex(badge, r"in-progress'\s*\?\s*'\s*nv-ok",
+                         "In Progress erhaelt kein nv-ok")
+        self.assertRegex(
+            card, r"raw\s*===\s*'in-progress'\s*\?\s*nvpRunningBadge\(\)",
+            "In Progress erhaelt keine Laeufer-Pille")
+        self.assertIn("nv-ok", running)
+        self.assertIn("data-nv-running-badge", running)
+        self.assertIn("nv-muted", badge)
+        self.assertNotIn("'draft'", badge,
+                         "Draft erhaelt keinen Standardton nv-muted")
 
     def test_legacy_gh_package_cards_have_no_manual_close_action(self):
         """Vorbedingung: Paketkarte mit ID ``GH-<n>`` ohne
@@ -2984,15 +3027,21 @@ class SurfaceStructureTest(unittest.TestCase):
             self.hero, r"NV\.feature\(\s*['\"]github['\"]\s*\)",
             "Der Sync-Button ist nicht an das GitHub-Feature gekoppelt")
         # GH-128 review F1: der Knopf darf nicht dauerhaft hidden bleiben;
-        # nach dem Laden muss der Projekt-Opt-in ihn einblenden.
+        # nach dem Laden muss der Projekt-Opt-in ihn einblenden. Die
+        # Sichtbarkeit wird dafuer in ``syncVisible`` berechnet und auf den
+        # Button sowie seine Aktionsgruppe angewendet.
         self.assertRegex(
             self.nova,
-            r"issuesSync\.hidden\s*=\s*!\s*\([^;]{0,160}issues_enabled\s*\)"
-            r"|issuesSync\.hidden\s*=\s*![^\n;]{0,160}issues_enabled"
-            r"|if\s*\(\s*data\.github\s*&&\s*data\.github\.issues_enabled\s*\)"
-            r"[^}]{0,240}removeAttribute\(\s*['\"]hidden['\"]\s*\)",
-            "Der Sync-Button wird nicht an data.github.issues_enabled "
-            "gekoppelt eingeblendet")
+            r"syncVisible\s*=\s*!!\s*\(\s*data\.github\s*&&\s*"
+            r"data\.github\.issues_enabled\s*\)",
+            "Die Sichtbarkeit wird nicht aus data.github.issues_enabled "
+            "abgeleitet")
+        self.assertRegex(
+            self.nova, r"issuesSync\.hidden\s*=\s*!\s*syncVisible",
+            "Der Sync-Button wird nicht ueber syncVisible eingeblendet")
+        self.assertRegex(
+            self.nova, r"issuesGroup\.hidden\s*=\s*!\s*syncVisible",
+            "Die Aktionsgruppe des Sync-Buttons bleibt unveraendert hidden")
         self.assertRegex(self.nova, r"action\s*:\s*['\"]issues\.sync['\"]",
                          "Der Button postet nicht issues.sync")
         self.assertRegex(self.nova, r"NV\.render\(\)",

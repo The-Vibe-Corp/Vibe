@@ -2,7 +2,7 @@
 
 Work package GH-142 (Home search alignment, grouped project hero actions,
 separated work quick filters) was reviewed read-only against the final change
-set in `/home/vibe/vibe-logs/worktrees/vibe-GH-142-fOAKfm` (base `dddf201`).
+set in `<worktree>/vibe-GH-142-fOAKfm` (base `dddf201`).
 The complete diff was inspected once, including the untracked
 `docs/features/GH-142.md`. No files were edited and no tests were re-run by the
 reviewer; the recorded check output was evaluated instead.

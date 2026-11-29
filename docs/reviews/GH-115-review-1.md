@@ -2,7 +2,7 @@
 
 **Work package:** GH-115 — prio view on small screen is missing content
 **Type:** feedback / prioritization view
-**Worktree:** /home/vibe/vibe-logs/worktrees/vibe-GH-115-cQ70bq (branch `feature/m0p/gh-115`)
+**Worktree:** <worktree>/vibe-GH-115-cQ70bq (branch `feature/m0p/gh-115`)
 **Start commit:** `64054cd1db833f2afdb3493ef66d2e049c005373`
 **Reviewer stance:** read-only source review (no files modified by this session; the shell tool was permission-denied in this reviewer session, so no live Git diff or test execution was possible from here; the delivered evidence was taken from the supplied check outputs and verified against the code by read-back).
 

@@ -2,7 +2,7 @@
 
 Arbeitspaket: GH-58 — Autonomer Modus Einstellung wird ignoriert (GitHub #58)
 Branch: feature/m0p/gh-58
-Geprüfter Stand: Arbeitsbaum (uncommittet), rekonstruiert per Dateivergleich gegen den Integrationsstand /home/vibe/VibeCode/vibe
+Geprüfter Stand: Arbeitsbaum (uncommittet), rekonstruiert per Dateivergleich gegen den Integrationsstand <repo>
 Datum: 2026-11-24
 Prüfer: unabhängiger Review-Agent (Code-Review, schreib- und shell-frei; nur Lesezugriff)
 
@@ -16,7 +16,7 @@ Prüfer: unabhängiger Review-Agent (Code-Review, schreib- und shell-frei; nur L
 
 ## Prüfungsumfang / Methode (nur selbst Gelesenes)
 
-- Kein `git status`/`git diff` möglich: `shell` wurde mit `Permission denied: shell` abgewiesen; im Code-Mode-Katalog existiert kein Git-Werkzeug. Die Änderungsmenge wurde daher **nicht** per Diff, sondern durch Vergleich der Arbeitsbaum-Dateien mit dem Integrationsstand unter `/home/vibe/VibeCode/vibe/...` (gelesen, nicht verändert) rekonstruiert.
+- Kein `git status`/`git diff` möglich: `shell` wurde mit `Permission denied: shell` abgewiesen; im Code-Mode-Katalog existiert kein Git-Werkzeug. Die Änderungsmenge wurde daher **nicht** per Diff, sondern durch Vergleich der Arbeitsbaum-Dateien mit dem Integrationsstand unter `<repo>/...` (gelesen, nicht verändert) rekonstruiert.
 - Ermittelte Änderungsmenge (durch Dateivergleich, nicht durch Git):
   - `bin/vibe_questions.py`: neu `import vibe_autonomous` (Z. 32), `AutonomousActiveError` (Z. 44-45), `autonomous_message` (Z. 48-54), Wächter in `create` (Z. 129-131).
   - `bin/vibe`: `_project_for_cwd` (Z. 6534-6557), Vorabprüfung + Fehlerbehandlung in `cmd_ask` (Z. 6612-6615, 6628-6632), `_ask_autonomous`-Text (Z. 6529), `--runtime` in `cmd_autonomous` (Z. 6677-6678, 6692, 6698).
@@ -79,7 +79,7 @@ Die Vertragsbuchstaben A–G waren im mir vorliegenden Auftrag nicht ausgeschrie
 
 ## Verification
 
-- Change set reviewed: Arbeitsbaum `feature/m0p/gh-58` gegen Integrationsstand `/home/vibe/VibeCode/vibe` (Dateivergleich). **Kein Git-Diff verfügbar** (Shell gesperrt); die Änderungsmenge ist rekonstruiert, nicht git-belegt.
+- Change set reviewed: Arbeitsbaum `feature/m0p/gh-58` gegen Integrationsstand `<repo>` (Dateivergleich). **Kein Git-Diff verfügbar** (Shell gesperrt); die Änderungsmenge ist rekonstruiert, nicht git-belegt.
 - Git commands run by me: keine — `git status`/`git diff` wurden mit `Permission denied: shell` abgewiesen.
 - Checks with supplied output: `tests/browser/test_questions_ui` 4 OK, `tests/browser/test_f34_questions_ui` 17 OK (Fremdangabe des Orchestrators, von mir nicht nachprüfbar; `PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright`). Diese Module belegen GH-58 nicht.
 - Checks not independently run: alle Build-, Unit-, Browser- und `verify.sh`-Prüfungen; kein Testlauf, kein Syntaxcheck.

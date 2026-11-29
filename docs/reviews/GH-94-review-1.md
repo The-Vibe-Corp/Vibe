@@ -1,7 +1,7 @@
 # Independent Review — GH-94 (Ui css change)
 
 Work package: GH-94 — Ui css change
-Branch / worktree: `feature/m0p/gh-94` / `/home/vibe/vibe-logs/worktrees/vibe-GH-94-md305W`
+Branch / worktree: `feature/m0p/gh-94` / `<worktree>/vibe-GH-94-md305W`
 Start commit: `e845c98`
 Reviewed change set: `bin/web/nova.css`, `docs/import-manifest.json`, `docs/trilium-index.md`, `docs/features/current/ui-shell.md`, new `docs/style.html`, new `docs/features/GH-94.md`, new `tests/unit/test_ui_style_reference.py`, new `tests/browser/test_new_ui_style_screenshots.py`. No JS, classic UI, or other production files changed.
 

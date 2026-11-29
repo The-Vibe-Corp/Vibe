@@ -1,7 +1,7 @@
 # Independent Review — Work Package GH-132 (round 1)
 
 Reviewer: independent `code-reviewer` agent. Scope: worktree
-`/home/vibe/vibe-logs/worktrees/vibe-GH-132-BvLI7M`, branch `feature/m0p/gh-132`,
+`<worktree>/vibe-GH-132-BvLI7M`, branch `feature/m0p/gh-132`,
 start commit `cbd7ff8`. The change set was documentation and image assets only:
 new `docs/SCREENSHOTS.md`, ten PNGs in `docs/screenshots/`, modifications to
 `README.md`, `docs/AGENTS.md`, `docs/MODELS.md`, `docs/MCP.md`,
