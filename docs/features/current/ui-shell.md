@@ -79,6 +79,12 @@ without a static sidebar.
   is another action in the shared project header, visible above the Work
   board; the settings section keeps only the opt-in and its explanation
   (`GH-128`).
+- Since `GH-142`, the hero actions are grouped by purpose — run controls,
+  verification, create actions, and the optional issue sync — separated by a
+  thin vertical rule. All groups remain in the existing single action row, so
+  the header keeps its two rows and its height. The two quick-filter groups
+  above the work packages are separated in the same way, without a new row or
+  added height.
 - The editor and detail view open in the shared context panel. Status changes,
   prioritization, and drag-and-drop update the ticket store without a full page
   reload. In-progress tickets can be returned to draft or ready from the card
@@ -115,6 +121,10 @@ The agents list applies the same header alignment to its title, search field
 and "New Agent" action, and its cards use a flex column so Edit/Delete stay on a
 common bottom line across cards of different content height (`GH-109`; details
 in [Agents, models, and profiles](agents-models.md)).
+
+The Home project search field shares one height and one vertical axis with its
+clear button. It uses the same frame, radius, background, and padding as the
+other Nova search fields instead of a shorter, unframed input (`GH-142`).
 
 <img src="../../screenshots/dashboard-dark.png" alt="Vibe Home view in dark theme showing the matte palette and 1 px frames" width="700">
 

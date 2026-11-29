@@ -207,6 +207,7 @@ Living documentation: [Dashboard UI shell](current/ui-shell.md)
 - [GH-57.md](GH-57.md) — settings UI rework
 - [GH-67.md](GH-67.md) — shared sidebar and work cleanup
 - [GH-99.md](GH-99.md) — package-grouped session display; "Run behaviour" removed
+- [GH-142.md](GH-142.md) — aligned Home search, grouped project hero actions, separated quick filters
 
 ### Cross-cutting and internal work
 
