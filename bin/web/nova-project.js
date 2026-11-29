@@ -193,6 +193,21 @@ function nvpStateBadge(row) {
     'data-nv-state-badge': ''}, nvpStateLabel(raw));
 }
 
+/* GH-133: Läufer tragen ein eigenes, gut erkennbares Badge. Der Titel
+   erklärt zugleich, dass sie nicht priorisiert werden können. */
+function nvpRunningBadge() {
+  var hint = tr('Läuft — Priorisierung gesperrt');
+  return el('span', {class: 'nv-pill nv-state nv-ok',
+    'data-nv-running-badge': '', title: hint, 'aria-label': hint},
+  tr('Laufend'));
+}
+
+/* GH-133: Nur Karten der Bereit-Spalte sind priorisierbar; Läufer und
+   Entwürfe bleiben unbeweglich. */
+function nvpIsMovableRow(row) {
+  return nvpColOfState(nvpRawState(row)) === 'ready';
+}
+
 function nvpRowKind(row) {
   if (!row) return 'package';
   if (row.__feedback) return nvpFeedbackKind(row);
@@ -261,6 +276,10 @@ function nvpSuggestId(rows, prefix) {
 
 function nvpStartRunPoll(name, token, pill, stopButton, runButton, baseBusy) {
   if (nvpRunTimer) { clearInterval(nvpRunTimer); nvpRunTimer = null; }
+  /* GH-133: Ein externer Start/Stopp schreibt die Paketzustände im Store um.
+     Nur beim Übergang wird die Arbeitsansicht neu aus dem Backend gelesen;
+     der erste Poll kennt den Vorzustand nicht und rendert deshalb nicht. */
+  var previousRunning = null;
   var update = async function () {
     if (NV.stale(token)) {
       if (nvpRunTimer) clearInterval(nvpRunTimer);
@@ -282,6 +301,13 @@ function nvpStartRunPoll(name, token, pill, stopButton, runButton, baseBusy) {
           ? 'Ein Lauf ist bereits aktiv' : 'Startet die Arbeit am Projekt');
       }
       nvpSetResumeBusy(running || !!baseBusy);
+      if (previousRunning !== null && previousRunning !== running
+          && document.querySelector('[data-nv-work-view]')) {
+        previousRunning = running;
+        NV.render();
+        return;
+      }
+      previousRunning = running;
     } catch (error) { /* Poll darf kurzzeitige Fehler ignorieren. */ }
   };
   update();
@@ -411,13 +437,17 @@ function nvpTicketCard(name, token, row, rank, sessions, rows, sessionBusy) {
     actions.append(nvpStateToggle(name, token, card, 'draft',
       tr('Zurück in Planung'), tr('Zieht das Ticket zurück in die Planung')));
   }
-  /* Tastaturalternative zur vertikalen DnD-Reihenfolge. */
-  actions.append(el('button', {class: 'nv-btn nv-ghost nv-compact',
-    type: 'button', 'data-nv-action': 'priority-up', 'aria-label': tr('Nach oben'),
-    on: {click: function () { nvpReorderCard(name, token, card, -1); }}}, '↑'));
-  actions.append(el('button', {class: 'nv-btn nv-ghost nv-compact',
-    type: 'button', 'data-nv-action': 'priority-down', 'aria-label': tr('Nach unten'),
-    on: {click: function () { nvpReorderCard(name, token, card, 1); }}}, '↓'));
+  /* Tastaturalternative zur vertikalen DnD-Reihenfolge. GH-133: Läufer und
+     Entwürfe sind von der Priorisierung ausgenommen und erhalten keine
+     Pfeilknöpfe. */
+  if (raw !== 'draft' && raw !== 'in-progress') {
+    actions.append(el('button', {class: 'nv-btn nv-ghost nv-compact',
+      type: 'button', 'data-nv-action': 'priority-up', 'aria-label': tr('Nach oben'),
+      on: {click: function () { nvpReorderCard(name, token, card, -1); }}}, '↑'));
+    actions.append(el('button', {class: 'nv-btn nv-ghost nv-compact',
+      type: 'button', 'data-nv-action': 'priority-down', 'aria-label': tr('Nach unten'),
+      on: {click: function () { nvpReorderCard(name, token, card, 1); }}}, '↓'));
+  }
   if (raw === 'done') {
     actions.append(el('button', {class: 'nv-btn nv-ghost nv-compact',
       type: 'button', 'data-nv-action': 'ticket-copy', on: {click: function () {
@@ -434,7 +464,8 @@ function nvpTicketCard(name, token, row, rank, sessions, rows, sessionBusy) {
       nvpKindBadge(kind),
       el('span', {class: 'nv-ticket-id'}, id),
       rank ? el('span', {'data-nv-prio-badge': ''}, 'P' + String(rank)) : null,
-      nvpStateBadge(row)),
+      nvpStateBadge(row),
+      raw === 'in-progress' ? nvpRunningBadge() : null),
     el('div', {class: 'nv-ticket-title'}, title),
     actions);
   card.addEventListener('click', function () {
@@ -468,7 +499,9 @@ function nvpWorkBoard(name, token, items, ranks, sessions, sessionBusy) {
   items.forEach(function (row) {
     var card = nvpTicketCard(name, token, row, ranks[String(row.id || '')],
       sessions, items, sessionBusy);
-    card.setAttribute('draggable', 'true');
+    /* GH-133: Nur Bereit-Karten sind Ziehquellen; Läufer und Entwürfe
+       bleiben unbeweglich. */
+    if (nvpIsMovableRow(row)) card.setAttribute('draggable', 'true');
     boxes[nvpColOfState(nvpRawState(row))].append(card);
   });
   nvpWireBoardDnD(board, name, token);
@@ -527,15 +560,31 @@ function nvpWorkView(name, token, view, items) {
     ? nvpWorkBoard(name, token, openItems, ranks, sessions, sessionBusy)
     : nvpWorkList(name, token, openItems, ranks, sessions, sessionBusy);
   var children = [];
+  var strip = null;
   /* GH-67: Die Priorisierungsleiste ist eine mobile Ansicht; auf Desktop
      belegt sie weder Platz noch DOM-Fläche. */
   if (!desktop) {
-    children.push(nvpPriorityStrip(name, token, view, items, surface));
+    strip = nvpPriorityStrip(name, token, view, items, surface);
+    children.push(strip);
   }
   children.push(surface);
   children.push(nvpWorkDoneGrid(name, token, doneItems, ranks, sessions,
     ordered, sessionBusy));
-  return el('div', {class: 'nv-work-view', 'data-nv-work-view': ''}, children);
+  var root = el('div', {class: 'nv-work-view', 'data-nv-work-view': ''},
+    children);
+  /* GH-133: Eine gemeinsame Ordnung für Board/Liste und Leiste. Beide
+     Ansichten lesen und schreiben denselben Zustand am Wurzelelement. */
+  var state = {
+    name: name, token: token, view: view, items: ordered,
+    surface: surface, strip: strip, rowById: {}, ids: [], ranks: {}
+  };
+  ordered.forEach(function (row) {
+    var id = String(row && row.id || '');
+    if (id && !state.rowById[id]) state.rowById[id] = row;
+  });
+  root.__nvWork = state;
+  nvpApplyPriority(root, priorityView);
+  return root;
 }
 
 function nvpCardChildren(box) {
@@ -576,17 +625,45 @@ function nvpContentOrder(root) {
   return ids;
 }
 
+function nvpOrderForSurface(workRoot, surface) {
+  var state = nvpWorkState(workRoot);
+  if (!state || !state.ids || !state.ids.length) return nvpContentOrder(surface);
+  function isMovable(id) {
+    var row = state.rowById[id];
+    return !!row && nvpIsMovableRow(row);
+  }
+  var box = surface;
+  if (surface && surface.hasAttribute('data-nv-board')) {
+    box = surface.querySelector(
+      'article[data-nv-col="ready"] [data-nv-col-cards]');
+  }
+  var newMovable = [];
+  if (box) {
+    nvpCardChildren(box).forEach(function (card) {
+      var id = card.getAttribute('data-nv-ticket');
+      if (id && isMovable(id)) newMovable.push(id);
+    });
+  }
+  return nvpMergeMovableOrder(state.ids, newMovable, isMovable);
+}
+
 function nvpPersistOrder(name, token, root, rollback) {
-  var order = nvpContentOrder(root);
+  var workRoot = root && root.closest
+    ? (root.closest('[data-nv-work-view]') || root) : root;
+  var order = nvpOrderForSurface(workRoot, root);
   api('/api/priority', {name: name, action: 'set', order: order.join(' ')})
     .then(function (result) {
       if (NV.stale(token)) return;
       if (result && result.ok === false) {
         if (rollback) rollback();
         toast(bt(result.message) || tr('Speichern fehlgeschlagen'));
-      } else {
-        toast(tr('Reihenfolge gespeichert'));
+        return;
       }
+      toast(tr('Reihenfolge gespeichert'));
+      /* GH-133: Die Antwort trägt die frische Ansicht; beide Darstellungen
+         übernehmen sie ohne Voll-Neurender. */
+      if (result && result.priority) nvpApplyPriority(workRoot, result.priority);
+      else nvpRefreshPriority(workRoot);
     }).catch(function (error) {
       if (NV.stale(token)) return;
       if (rollback) rollback();
@@ -605,6 +682,9 @@ function nvpRestoreCard(card, origin) {
 
 /* Vertikale Tastatur-/Knopf-Reihenfolge; optimistisch mit Rollback. */
 function nvpReorderCard(name, token, card, delta) {
+  /* GH-133: Läufer und Entwürfe sind nicht priorisierbar. */
+  var raw = card.getAttribute('data-nv-state') || '';
+  if (raw === 'draft' || raw === 'in-progress') return;
   var box = card.parentNode;
   var siblings = nvpCardChildren(box);
   var index = siblings.indexOf(card);
@@ -638,6 +718,33 @@ function nvpStateToggle(name, token, card, state, label, hint) {
     title: hint,
     on: {click: function () { nvpMoveTicketState(name, token, card, state); }}},
   label);
+}
+
+/* GH-133: Läufer-Badge bei einem Statuswechsel nachziehen. */
+function nvpSyncRunningBadge(card, state) {
+  var head = card.querySelector('.nv-ticket-head');
+  var badge = card.querySelector('[data-nv-running-badge]');
+  if (state === 'in-progress') {
+    if (!badge && head) head.append(nvpRunningBadge());
+  } else if (badge) {
+    badge.remove();
+  }
+}
+
+/* GH-133: Priorisierungs-Pfeile nur an beweglichen Karten. */
+function nvpSetPriorityControls(name, token, card, enabled) {
+  var actions = card.querySelector('.nv-ticket-actions');
+  if (!actions) return;
+  actions.querySelectorAll(
+    '[data-nv-action="priority-up"], [data-nv-action="priority-down"]')
+    .forEach(function (button) { button.remove(); });
+  if (!enabled) return;
+  actions.append(el('button', {class: 'nv-btn nv-ghost nv-compact',
+    type: 'button', 'data-nv-action': 'priority-up', 'aria-label': tr('Nach oben'),
+    on: {click: function () { nvpReorderCard(name, token, card, -1); }}}, '↑'));
+  actions.append(el('button', {class: 'nv-btn nv-ghost nv-compact',
+    type: 'button', 'data-nv-action': 'priority-down', 'aria-label': tr('Nach unten'),
+    on: {click: function () { nvpReorderCard(name, token, card, 1); }}}, '↓'));
 }
 
 /* Kartenaktionen nach einem Statuswechsel lokal angleichen. */
@@ -692,11 +799,28 @@ function nvpSyncCardState(name, token, card, state) {
   var badge = card.querySelector('[data-nv-state-badge]');
   var next = nvpStateBadge({state: state});
   if (badge && badge.parentNode) badge.parentNode.replaceChild(next, badge);
+  nvpSyncRunningBadge(card, state);
   nvpSyncCardActions(name, token, card, state);
+  /* GH-133: Läufer und Entwürfe verlieren Priorisierungsbedienung und
+     Ziehfähigkeit; nur Bereit-Karten bleiben bewegbar. */
+  nvpSetPriorityControls(name, token, card,
+    state !== 'draft' && state !== 'in-progress');
+  if (board) {
+    if (nvpColOfState(state) === 'ready') card.setAttribute('draggable', 'true');
+    else card.removeAttribute('draggable');
+  }
   if (board) nvpRefreshColumns(board);
   if (surface && typeof surface.__nvApplyFilters === 'function') {
     surface.__nvApplyFilters();
   }
+  /* GH-133: Die gemeinsame Ordnung liest den Zustand aus denselben
+     Zeilenobjekten; deshalb vor dem Nachladen angleichen. */
+  var workState = nvpWorkState(view);
+  var ticketId = card.getAttribute('data-nv-ticket');
+  if (workState && workState.rowById[ticketId]) {
+    workState.rowById[ticketId].state = state;
+  }
+  if (view) nvpRefreshPriority(view);
 }
 
 /* Zustandswechsel über die Tastatur-Alternativen. */
@@ -767,6 +891,13 @@ function nvpWireBoardDnD(board, name, token) {
     var card = event.target.closest
       && event.target.closest('article[data-nv-ticket]');
     if (!card || !board.contains(card)) return;
+    /* GH-133: Läufer und Entwürfe sind keine Ziehquellen. */
+    var raw = card.getAttribute('data-nv-state') || '';
+    if (raw === 'draft' || raw === 'in-progress') {
+      event.preventDefault();
+      clearDrag();
+      return;
+    }
     clearDrag();
     var column = card.closest('article[data-nv-col]');
     var rect = card.getBoundingClientRect();
@@ -807,13 +938,11 @@ function nvpWireBoardDnD(board, name, token) {
       && event.target.closest('article[data-nv-col]');
     if (!column || !board.contains(column)) return;
     var targetCol = column.getAttribute('data-nv-col');
-    var allowed = drag.sourceCol === targetCol
-      || (drag.sourceCol === 'draft' && targetCol === 'ready')
-      || (drag.sourceCol === 'ready' && targetCol === 'draft')
-      /* GH-108: In Progress darf zurück nach Entwurf oder Bereit; andere
-         Zielspalten bleiben dem Läufer vorbehalten. */
-      || (drag.sourceCol === 'running'
-          && (targetCol === 'draft' || targetCol === 'ready'));
+    /* GH-133: Nur Bereit-Karten sind Ziehquellen. Die Running-Spalte ist nie
+       Ziel; der Wechsel Bereit→Entwurf bleibt per DnD möglich. */
+    var allowed = targetCol !== 'running'
+      && (drag.sourceCol === targetCol
+        || (drag.sourceCol === 'ready' && targetCol === 'draft'));
     if (!allowed) {
       if (drag.marker) drag.marker.remove();
       drag.marker = null;
@@ -1161,6 +1290,115 @@ function nvpEntryId(entry) {
   return typeof entry === 'string' ? entry : String(entry && entry.id || '');
 }
 
+/* ---------- GH-133: eine gemeinsame Ordnung für Board/Liste und Leiste ---------- */
+
+function nvpWorkState(root) {
+  return root && root.__nvWork ? root.__nvWork : null;
+}
+
+/* Sichtbare, priorisierbare Kennungen: konfiguriert, dann Standard, dann
+   Speicherreihenfolge. Entwürfe und Erledigte bleiben aussen vor. */
+function nvpPriorityIds(priorityView, items) {
+  var eligible = {};
+  (items || []).forEach(function (row) {
+    var id = String(row && row.id || '');
+    if (id && nvpImplementationState(row)) eligible[id] = true;
+  });
+  var ids = [];
+  function add(entry) {
+    var id = nvpEntryId(entry);
+    if (!id || !eligible[id] || ids.indexOf(id) >= 0) return;
+    ids.push(id);
+  }
+  ((priorityView && priorityView.order) || []).forEach(add);
+  ((priorityView && priorityView.standard) || []).forEach(add);
+  (items || []).forEach(add);
+  return ids;
+}
+
+/* Füllt die beweglichen Plätze von ``base`` mit ``newMovable``. Unbewegliche
+   Einträge (Läufer) behalten exakt ihren Platz; so bleiben sie Anker. */
+function nvpMergeMovableOrder(base, newMovable, isMovable) {
+  var queue = (newMovable || []).slice();
+  var out = [];
+  (base || []).forEach(function (id) {
+    if (isMovable(id)) {
+      if (queue.length) out.push(queue.shift());
+      return;
+    }
+    out.push(id);
+  });
+  queue.forEach(function (id) {
+    if (out.indexOf(id) < 0) out.push(id);
+  });
+  (base || []).forEach(function (id) {
+    if (isMovable(id) && out.indexOf(id) < 0) out.push(id);
+  });
+  return out;
+}
+
+/* Sortiert die Karten der Arbeitsfläche nach der gemeinsamen Ordnung. */
+function nvpApplySurfaceOrder(state) {
+  var surface = state && state.surface;
+  if (!surface || !state.ids) return;
+  var position = {};
+  state.ids.forEach(function (id, index) { position[id] = index; });
+  var boxes = [];
+  if (surface.hasAttribute('data-nv-board')) {
+    Array.prototype.slice.call(
+      surface.querySelectorAll('[data-nv-col-cards]')).forEach(function (box) {
+      boxes.push(box);
+    });
+  } else {
+    boxes.push(surface);
+  }
+  boxes.forEach(function (box) {
+    var cards = nvpCardChildren(box);
+    cards.forEach(function (card, index) {
+      var id = card.getAttribute('data-nv-ticket');
+      card.__nvOrder = Object.prototype.hasOwnProperty.call(position, id)
+        ? position[id] : Infinity;
+      card.__nvIndex = index;
+    });
+    cards.sort(function (a, b) {
+      if (a.__nvOrder !== b.__nvOrder) return a.__nvOrder - b.__nvOrder;
+      return a.__nvIndex - b.__nvIndex;
+    });
+    cards.forEach(function (card) { box.appendChild(card); });
+    cards.forEach(function (card) {
+      delete card.__nvOrder;
+      delete card.__nvIndex;
+    });
+  });
+}
+
+/* Übernimmt eine frische Priorisierungsansicht in beide Darstellungen. */
+function nvpApplyPriority(root, priorityView) {
+  var state = nvpWorkState(root);
+  if (!state) return;
+  if (!state.view) state.view = {};
+  state.view.priority = priorityView || {};
+  state.ranks = nvpRankMap(state.view.priority.order || []);
+  state.ids = nvpPriorityIds(state.view.priority, state.items);
+  if (state.strip && typeof state.strip.__nvApplyPriority === 'function') {
+    state.strip.__nvApplyPriority(state.view.priority, state.ids, state.ranks);
+  }
+  nvpApplySurfaceOrder(state);
+  nvpUpdateCardBadges(root, state.ranks);
+}
+
+function nvpRefreshPriority(root) {
+  var state = nvpWorkState(root);
+  if (!state) return Promise.resolve();
+  return api('/api/priority?name=' + encodeURIComponent(state.name))
+    .then(function (priority) {
+      if (NV.stale(state.token)) return;
+      if (priority && priority.ok !== false) nvpApplyPriority(root, priority);
+    }).catch(function () {
+      /* Der letzte bekannte Stand bleibt sichtbar. */
+    });
+}
+
 /* Zählt konfigurierte Einträge, die zugleich in der Implementierungsansicht
    sichtbar sind (nicht geschlossen, kein Entwurf). */
 function nvpPrioritizedCount(configured, eligible) {
@@ -1184,25 +1422,43 @@ function nvpPriorityStrip(name, token, view, items, cards) {
   var strip = el('div', {class: 'nv-priority-strip', 'data-nv-priority-strip': ''});
   var priority = (view && view.priority) || {};
   var configured = priority.order || [];
-  var standard = priority.standard || [];
   var titles = {};
   var eligible = {};
+  var rowById = {};
   (items || []).forEach(function (row) {
     var id = String(row && row.id || '');
-    if (!id || !nvpImplementationState(row)) return;
+    if (!id) return;
+    rowById[id] = row;
+    if (!nvpImplementationState(row)) return;
     eligible[id] = true;
     titles[id] = String(row && row.title || id);
   });
-  var ids = [];
-  function add(entry) {
-    var id = nvpEntryId(entry);
-    if (!id || !eligible[id] || ids.indexOf(id) >= 0) return;
-    ids.push(id);
-    if (!titles[id]) titles[id] = String(entry && entry.title || id);
+  function isMovable(id) {
+    return !!rowById[id] && nvpIsMovableRow(rowById[id]);
   }
-  configured.forEach(add);
-  standard.forEach(add);
-  (items || []).forEach(add);
+  function currentEligible() {
+    var map = {};
+    Object.keys(rowById).forEach(function (id) {
+      if (nvpImplementationState(rowById[id])) map[id] = true;
+    });
+    return map;
+  }
+  function computeIds(source) {
+    var result = [];
+    function add(entry) {
+      var id = nvpEntryId(entry);
+      if (!id || result.indexOf(id) >= 0) return;
+      var row = rowById[id];
+      if (!row || !nvpImplementationState(row)) return;
+      result.push(id);
+      if (!titles[id]) titles[id] = String(entry && entry.title || id);
+    }
+    ((source && source.order) || []).forEach(add);
+    ((source && source.standard) || []).forEach(add);
+    (items || []).forEach(add);
+    return result;
+  }
+  var ids = computeIds(priority);
   var ranks = nvpRankMap(configured);
   var count = el('div', {class: 'nv-muted', 'data-nv-prio-count': ''},
     nvpPriorityCountLabel(nvpPrioritizedCount(configured, eligible)));
@@ -1221,12 +1477,11 @@ function nvpPriorityStrip(name, token, view, items, cards) {
       if (NV.stale(token)) return;
       if (result && result.ok === false) { toast(bt(result.message)); return; }
       toast(tr('Priorisierung gespeichert'));
-      /* Nach dem Speichern ist die ganze Liste die konfigurierte Reihenfolge:
-         Ränge, Zähler und Karten-Badges lokal nachziehen statt Voll-Neurender. */
-      ranks = nvpRankMap(order);
-      setTx(count, nvpPriorityCountLabel(nvpPrioritizedCount(order, eligible)));
-      draw();
-      nvpUpdateCardBadges(cards, ranks);
+      /* GH-133: Die frische API-Ansicht ist die gemeinsame Quelle; sie wird
+         sofort auf Leiste, Arbeitsliste und Karten-Badges angewandt. */
+      var root = strip.closest('[data-nv-work-view]');
+      if (result && result.priority) nvpApplyPriority(root, result.priority);
+      else nvpRefreshPriority(root);
     } catch (e) {
       toast(tr('Speichern fehlgeschlagen: ') + String(e && e.message || e));
     }
@@ -1302,7 +1557,8 @@ function nvpPriorityStrip(name, token, view, items, cards) {
     next.splice(from, 1);
     if (insertAt > from) insertAt -= 1;
     next.splice(insertAt, 0, source);
-    ids = next;
+    /* GH-133: Läufer bleiben an ihrem kanonischen Platz (Anker). */
+    ids = nvpMergeMovableOrder(ids, next.filter(isMovable), isMovable);
     draw();
     saveOrder(ids.slice());
   });
@@ -1313,74 +1569,115 @@ function nvpPriorityStrip(name, token, view, items, cards) {
       rowsBox.append(el('p', {class: 'nv-muted'}, tr('Keine offenen Einträge')));
       return;
     }
+    function move(id, delta) {
+      var from = ids.indexOf(id);
+      if (from < 0) return;
+      var target = -1;
+      for (var index = from + delta;
+           index >= 0 && index < ids.length; index += delta) {
+        if (isMovable(ids[index])) { target = index; break; }
+      }
+      if (target < 0) return;
+      var next = ids.slice();
+      var tmp = next[from]; next[from] = next[target]; next[target] = tmp;
+      ids = nvpMergeMovableOrder(ids, next.filter(isMovable), isMovable);
+      draw();
+      saveOrder(ids.slice());
+    }
     ids.forEach(function (id, index) {
-      var handle = el('button', {class: 'nv-btn nv-priority-drag', type: 'button',
-        'data-nv-drag-handle': '', draggable: 'true',
-        'aria-label': tr('Priorität ändern')});
-      var upAttrs = {class: 'nv-btn nv-ghost nv-compact', type: 'button',
-        'data-nv-action': 'priority-up', 'aria-label': tr('Nach oben'),
-        on: {click: function () {
-          if (index > 0) {
-            var tmp = ids[index - 1]; ids[index - 1] = ids[index]; ids[index] = tmp;
-            draw();
-            saveOrder(ids.slice());
-          }
-        }}};
-      var downAttrs = {class: 'nv-btn nv-ghost nv-compact', type: 'button',
-        'data-nv-action': 'priority-down', 'aria-label': tr('Nach unten'),
-        on: {click: function () {
-          if (index < ids.length - 1) {
-            var tmp = ids[index + 1]; ids[index + 1] = ids[index]; ids[index] = tmp;
-            draw();
-            saveOrder(ids.slice());
-          }
-        }}};
-      if (index === 0) upAttrs.disabled = '';
-      if (index === ids.length - 1) downAttrs.disabled = '';
+      var movable = isMovable(id);
+      var handle;
+      if (movable) {
+        handle = el('button', {class: 'nv-btn nv-priority-drag', type: 'button',
+          'data-nv-drag-handle': '', draggable: 'true',
+          'aria-label': tr('Priorität ändern')});
+      } else {
+        /* GH-133: Läufer bleiben sichtbar, sind aber nicht ziehbar. */
+        handle = el('span', {class: 'nv-priority-drag nv-priority-locked',
+          'aria-hidden': 'true'});
+      }
+      var hasUp = false;
+      for (var up = index - 1; up >= 0; up -= 1) {
+        if (isMovable(ids[up])) { hasUp = true; break; }
+      }
+      var hasDown = false;
+      for (var down = index + 1; down < ids.length; down += 1) {
+        if (isMovable(ids[down])) { hasDown = true; break; }
+      }
+      var label = el('span', {class: 'nv-priority-label'},
+        (ranks[id] ? 'P' + ranks[id] + ' ' : '') + id + ' ' + (titles[id] || ''));
+      if (!movable) {
+        var hint = tr('Läuft — Priorisierung gesperrt');
+        label.setAttribute('title', hint);
+        label.setAttribute('aria-label', hint);
+      }
+      var children = [handle, label];
+      if (movable) {
+        var upAttrs = {class: 'nv-btn nv-ghost nv-compact', type: 'button',
+          'data-nv-action': 'priority-up', 'aria-label': tr('Nach oben'),
+          on: {click: function () { move(id, -1); }}};
+        var downAttrs = {class: 'nv-btn nv-ghost nv-compact', type: 'button',
+          'data-nv-action': 'priority-down', 'aria-label': tr('Nach unten'),
+          on: {click: function () { move(id, 1); }}};
+        if (!hasUp) upAttrs.disabled = '';
+        if (!hasDown) downAttrs.disabled = '';
+        children.push(el('button', upAttrs, '↑'));
+        children.push(el('button', downAttrs, '↓'));
+      }
       var row = el('div', {class: 'nv-priority-row', 'data-nv-priority-id': id},
-        handle,
-        el('span', {class: 'nv-priority-label'},
-          (ranks[id] ? 'P' + ranks[id] + ' ' : '') + id + ' ' + (titles[id] || '')),
-        el('button', upAttrs, '↑'),
-        el('button', downAttrs, '↓'));
-      handle.addEventListener('dragstart', function (event) {
-        dragId = id;
-        if (event.dataTransfer) {
-          event.dataTransfer.effectAllowed = 'move';
-          try { event.dataTransfer.setData('text/plain', id); } catch (e) { /* noop */ }
-          try {
-            var image = document.createElement('img');
-            image.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-            event.dataTransfer.setDragImage(image, 0, 0);
-          } catch (e) { /* noop */ }
-        }
-        ghost = row.cloneNode(true);
-        ghost.setAttribute('data-nv-drag-ghost', '');
-        ghost.removeAttribute('data-nv-priority-id');
-        ghost.querySelectorAll('[data-nv-drag-handle], [data-nv-action]').forEach(function (node) {
-          node.removeAttribute('data-nv-drag-handle');
-          node.removeAttribute('data-nv-action');
+        children);
+      if (movable) {
+        handle.addEventListener('dragstart', function (event) {
+          dragId = id;
+          if (event.dataTransfer) {
+            event.dataTransfer.effectAllowed = 'move';
+            try { event.dataTransfer.setData('text/plain', id); } catch (e) { /* noop */ }
+            try {
+              var image = document.createElement('img');
+              image.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+              event.dataTransfer.setDragImage(image, 0, 0);
+            } catch (e) { /* noop */ }
+          }
+          ghost = row.cloneNode(true);
+          ghost.setAttribute('data-nv-drag-ghost', '');
+          ghost.removeAttribute('data-nv-priority-id');
+          ghost.querySelectorAll('[data-nv-drag-handle], [data-nv-action]').forEach(function (node) {
+            node.removeAttribute('data-nv-drag-handle');
+            node.removeAttribute('data-nv-action');
+          });
+          ghost.style.cssText = 'position:fixed;z-index:9999;pointer-events:none;'
+            + 'opacity:.92;box-shadow:var(--nv-shadow, 0 6px 18px rgba(0,0,0,.2));'
+            + 'background:var(--nv-surface, #fff);padding:6px 10px;border-radius:8px;'
+            + 'width:' + row.offsetWidth + 'px;';
+          document.body.append(ghost);
+          row.style.opacity = '0.35';
+          markerIndex = -1;
         });
-        ghost.style.cssText = 'position:fixed;z-index:9999;pointer-events:none;'
-          + 'opacity:.92;box-shadow:var(--nv-shadow, 0 6px 18px rgba(0,0,0,.2));'
-          + 'background:var(--nv-surface, #fff);padding:6px 10px;border-radius:8px;'
-          + 'width:' + row.offsetWidth + 'px;';
-        document.body.append(ghost);
-        row.style.opacity = '0.35';
-        markerIndex = -1;
-      });
-      handle.addEventListener('drag', function (event) {
-        if (!ghost) return;
-        ghost.style.left = (Number(event.clientX || 0) + 12) + 'px';
-        ghost.style.top = (Number(event.clientY || 0) + 12) + 'px';
-      });
-      handle.addEventListener('dragend', function () {
-        clearPreview();
-        dragId = null;
-      });
+        handle.addEventListener('drag', function (event) {
+          if (!ghost) return;
+          ghost.style.left = (Number(event.clientX || 0) + 12) + 'px';
+          ghost.style.top = (Number(event.clientY || 0) + 12) + 'px';
+        });
+        handle.addEventListener('dragend', function () {
+          clearPreview();
+          dragId = null;
+        });
+      }
       rowsBox.append(row);
     });
   }
+  /* GH-133: Frische Priorisierungsansicht ohne Neuaufbau der Leiste. */
+  strip.__nvApplyPriority = function (priorityView, nextIds, nextRanks) {
+    priority = priorityView || {};
+    configured = priority.order || [];
+    ranks = nextRanks || nvpRankMap(configured);
+    ids = (nextIds || computeIds(priority)).filter(function (id) {
+      return !!rowById[id] && !!nvpImplementationState(rowById[id]);
+    });
+    setTx(count, nvpPriorityCountLabel(
+      nvpPrioritizedCount(configured, currentEligible())));
+    draw();
+  };
   draw();
   strip.append(count, rowsBox, reset);
   return strip;

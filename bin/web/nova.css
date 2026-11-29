@@ -1285,6 +1285,12 @@ button[data-nv-drag-handle] {
   background: var(--nv-surface); color: var(--nv-muted);
   cursor: grab;
 }
+/* GH-133: Läuferzeilen bleiben sichtbar, bieten aber keinen Griff. */
+span.nv-priority-drag.nv-priority-locked {
+  min-width: 32px; min-height: 32px; display: inline-block;
+  border: 1px dashed var(--nv-border); border-radius: var(--nv-radius-sm);
+  background: var(--nv-surface-2);
+}
 span[data-nv-prio-badge] {
   padding: 0.1rem 0.5rem; border-radius: var(--nv-radius-xs);
   background: var(--nv-accent-soft-bg); color: var(--nv-accent-soft-fg);

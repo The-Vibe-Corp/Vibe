@@ -763,6 +763,32 @@ class NormalizeTest(StoreCase):
         with self.assertRaises(ValueError):
             module.normalize({"id": "AP1", "title": "T", "priority": "P9"})
 
+    def test_draft_priority_is_cleared(self):
+        """Entwürfe dürfen keine Priorität tragen.
+
+        Vor: ein Entwurf mit dem Legacy-Wert ``P3`` und ein offenes Ticket
+        mit ``P3``. Aktion: ``normalize``. Erwartung: beim Entwurf wird die
+        Priorität auf ``""`` zurückgesetzt, beim offenen Ticket bleibt sie
+        erhalten. Damit werden bereits gespeicherte Entwürfe mit alter
+        Priorität beim nächsten Schreiben sicher bereinigt.
+        Fehlerfall: ein Entwurf bleibt priorisiert und taucht in der
+        Priorisierungsreihenfolge auf.
+        """
+        module = self.module
+
+        draft = module.normalize({
+            "id": "AP1", "title": "Entwurf", "state": "draft",
+            "priority": "P3"})
+        self.assertEqual("draft", draft["state"])
+        self.assertEqual("", draft["priority"],
+                         "Ein Entwurf behält seine Legacy-Priorität")
+
+        open_ticket = module.normalize({
+            "id": "AP2", "title": "Offen", "state": "open",
+            "priority": "P3"})
+        self.assertEqual("P3", open_ticket["priority"],
+                         "Die Priorität eines offenen Tickets ging verloren")
+
     def test_github_is_an_integer_and_dependencies_a_list_of_ids(self):
         """Vor: github=12, dependencies=["AP1","B2"]. Aktion: normalize.
         Erwartet: Werte bleiben; ein ungültiges Abhängigkeitsformat ist
@@ -3288,30 +3314,31 @@ class NovaProjectDetailControlsTest(unittest.TestCase):
             "if (!session)", resume_function,
             "Ohne Sitzung darf kein Fortsetzen-Aufruf gehen")
 
-    def test_in_progress_tickets_can_be_moved_back_and_state_is_settable(self):
-        """In Progress darf zurück; geschützte Zustände bleiben geschützt.
+    def test_in_progress_tickets_are_not_draggable_but_state_is_settable_in_detail(self):
+        """Läufer und Entwürfe sind keine DnD-Quellen; das Detail schaltet um.
 
         Vorbedingung: Board mit Drag & Drop und Ticket-Detail. Erwartung:
-        Ziehen von ``running`` nach ``draft`` und ``ready`` ist erlaubt; das
-        Detail bietet für ``in-progress`` eine Zustandsauswahl mit draft/open,
-        für ``blocked``/``waiting-merge`` dagegen nur den Läufer-Hinweis.
-        Fehlerfall: Die GH-82-Sperre gilt weiter für In Progress oder ein
-        Läufer-Zustand wird versehentlich manuell gesetzt.
+        ``running`` und ``draft`` kommen in der DnD-Regel nicht als
+        ``sourceCol`` vor; ``ready`` bleibt als Quelle erlaubt. Das Detail
+        bietet für ``in-progress`` eine Zustandsauswahl mit draft/open, für
+        ``blocked``/``waiting-merge`` dagegen nur den Läufer-Hinweis.
+        Zustandswechsel laufen damit weiter über die expliziten Bedienelemente.
+        Fehlerfall: Ein Läufer- oder Entwurfs-Ticket bleibt per Drag & Drop
+        verschiebbar oder ein Läufer-Zustand wird versehentlich manuell
+        gesetzt.
         """
         allowed_start = self.dnd.find("var allowed =")
         self.assertGreater(allowed_start, -1, "Keine DnD-Regel gefunden")
         allowed = self.dnd[allowed_start:]
         allowed = allowed[:allowed.index("if (!allowed)")]
-        running_pos = allowed.find("sourceCol === 'running'")
-        self.assertGreater(
-            running_pos, -1,
-            "In Progress ist als Drag & Drop-Quelle nicht freigegeben")
-        running_branch = allowed[running_pos:running_pos + 250]
-        for target in ("draft", "ready"):
-            with self.subTest(target=target):
-                self.assertIn(
-                    "'" + target + "'", running_branch,
-                    "Ziehen von In Progress nach " + target + " ist gesperrt")
+        for source in ("running", "draft"):
+            with self.subTest(source=source):
+                self.assertNotIn(
+                    "sourceCol === '" + source + "'", allowed,
+                    source + " ist weiterhin als DnD-Quelle freigegeben")
+        self.assertIn(
+            "sourceCol === 'ready'", allowed,
+            "Ready ist als DnD-Quelle nicht mehr freigegeben")
         self.assertNotRegex(
             allowed, r"sourceCol\s*===\s*'(?:blocked|done|waiting-merge)'",
             "Ein geschützter Zustand darf nicht als DnD-Quelle freigegeben werden")

@@ -384,7 +384,13 @@ def commit_is_ancestor(project, revision, base):
 
 
 def priority(record):
-    """Priorität als Zahl (0-8); ohne Angabe 9 (hinter allen genannten)."""
+    """Priorität als Zahl (0-8); ohne Angabe 9 (hinter allen genannten).
+
+    GH-133: Entwürfe tragen keine Priorität. Ein Legacy-Wert im Speicher
+    beeinflusst die Ordnung nicht mehr; Entwürfe bleiben in Speicherreihenfolge.
+    """
+    if record.get("state") == "draft":
+        return 9
     value = (record.get("priority") or "").strip()
     match = re.fullmatch(r"P(\d)", value)
     return int(match.group(1)) if match else 9
@@ -1340,8 +1346,9 @@ def priority_view(project):
     Standardordnung folgt dem Statusvorrang aus :data:`STATUS_PRECEDENCE`
     (``in-progress`` vor ``open`` vor ``blocked`` vor ``waiting-merge``) und
     sortiert innerhalb einer Statusgruppe nach Priorität und Speicherposition.
-    Entwürfe bleiben als „Entwurf“ sichtbar (GH-47), stehen aber nach allen
-    implementierbaren Status und werden nie gewählt; ``done`` entfällt.
+    Entwürfe entfallen aus ``order`` (GH-133), weil sie nicht priorisiert
+    werden; in ``standard`` bleiben sie als sichtbarer Entwurf am Ende
+    (GH-47) und werden nie gewählt. ``done`` entfällt.
     """
     project = Path(project)
     tickets = vibe_tickets.load(project)
@@ -1369,6 +1376,10 @@ def priority_view(project):
         record = located.get(pid)
         if record is None:
             entry["status"] = "fehlt"
+        elif record.get("state") == "draft":
+            # GH-133: Entwürfe nehmen nicht an der Priorisierung teil; ein
+            # Legacy-Eintrag in PACKAGE_ORDER wird hier ausgeblendet.
+            continue
         else:
             entry["title"] = record.get("title")
             entry["status"] = _status(record)
@@ -1416,17 +1427,26 @@ def normalize_order(project, text):
 
     ``text`` ist eine Liste von Kennungen mit denselben Trennern wie
     ``PACKAGE_ORDER``. Jede Kennung muss im Ticketspeicher existieren; die
-    Reihenfolge bleibt erhalten. Liefert die bereinigte Liste oder wirft
+    Reihenfolge bleibt erhalten. GH-133: Entwürfe werden still übergangen,
+    weil sie nicht priorisiert werden. Liefert die bereinigte Liste oder wirft
     ``ValueError`` mit den unbekannten Kennungen.
     """
-    located = {record.get("id") for record in vibe_tickets.load(project)
-               if record.get("id")}
+    records = {}
+    for record in vibe_tickets.load(project):
+        pid = record.get("id")
+        if pid and pid not in records:
+            records[pid] = record
     order, seen, unknown = [], set(), []
     for token in ORDER_SPLIT.split(text or ""):
         if not token:
             continue
-        if token not in located and token not in unknown:
-            unknown.append(token)
+        record = records.get(token)
+        if record is None:
+            if token not in unknown:
+                unknown.append(token)
+            continue
+        if record.get("state") == "draft":
+            continue
         if token not in seen:
             seen.add(token)
             order.append(token)

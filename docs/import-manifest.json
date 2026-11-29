@@ -1819,6 +1819,19 @@
    ],
    "datum": "2026-11-29",
    "grund": "GH-131: Ueber der Nova-Modellliste und in jeder Modell-Combobox stehen dynamische Schnellfilter. Die Achsen Anbieter, Modellfamilie, Kontext, maximale Ausgabe, Bild-Eingabe, Preis und Status entstehen aus den aktuell verfuegbaren Modellen und ihren Modelldetails; reine Katalogeintraege ohne Live-Modell bleiben aussen vor. Leere und bedeutungslose Werte erzeugen keine Option, eine Achse erscheint ab zwei Werten. Alle Leisten teilen den Zustand je Achse, filtern als UND, lassen sich gemeinsam zuruecksetzen und ziehen Liste wie Dropdown sofort nach. In Comboboxen wirkt zuerst die Suche, dann die Filter; der Suchtext bleibt beim Filtern erhalten. Groessen und SHA-256 der betroffenen Manifest-Dateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-133",
+   "dateien": [
+    "bin/vibe-web.py",
+    "bin/vibe_packages.py",
+    "bin/vibe_tickets.py",
+    "bin/web/i18n.js",
+    "bin/web/nova-project.js",
+    "bin/web/nova.css"
+   ],
+   "datum": "2026-11-29",
+   "grund": "GH-133: Laeufer-Tickets tragen ein eigenes Badge und sind von der Priorisierung ausgenommen; weder Board noch Priorisierungsleiste bieten fuer sie Ziehen oder Pfeilknoepfe. Entwuerfe haben keine Prioritaet mehr: normalize verwirft einen alten Wert, priority_view blendet Entwuerfe aus order aus, priority/standard_key ignorieren Legacy-Werte und normalize_order entfernt Entwurfs-IDs; ein Statuswechsel nach Entwurf bereinigt PACKAGE_ORDER sofort. Board und Leiste teilen eine Ordnung am Wurzelknoten der Arbeitsansicht: POST /api/priority liefert die frische Ansicht, die beide Darstellungen ohne NV.render uebernehmen; nach Statuswechseln wird /api/priority neu geladen und in place angewandt. Ein externer Laufstart oder -stopp wird von der Laufabfrage erkannt und laedt die Arbeitsansicht einmalig neu, damit Karten, Badges und Ziehbarkeit dem Store folgen. Groessen und SHA-256 der betroffenen Manifest-Dateien wurden aktualisiert."
   }
  ],
  "files": [
@@ -1838,9 +1851,9 @@
    "sha256": "23588a9de03f879521465062645aeb692a53a676a5ef9ece02e7d68485a2c769"
   },
   {
-   "bytes": 147111,
+   "bytes": 148342,
    "path": "bin/vibe-web.py",
-   "sha256": "553b6b55fa91806f48087b05c7cab2e2f0039aba2231c9c7b98c04c2e9d1b4a2"
+   "sha256": "23b8bfb1e8647195ba4a1fa4f951de93a104606af7156c44dc60ee668e788032"
   },
   {
    "bytes": 5189,
@@ -1898,9 +1911,9 @@
    "sha256": "2d5f5b9b1a1d3f74082985fc4c9c51ecbb0191f3a8b508cd9f5ac0f967d6d5bd"
   },
   {
-   "bytes": 77918,
+   "bytes": 78669,
    "path": "bin/vibe_packages.py",
-   "sha256": "992879839ae4e6da803ff12ff2553f650f3f8132f167c63a78afaeccd0a42536"
+   "sha256": "45f519887414276e48105dc458f4e750b876388c0d3ab194aaf775bfbc27cebd"
   },
   {
    "bytes": 20773,
@@ -1938,9 +1951,9 @@
    "sha256": "7b6aa4118259dc3440b37eaeec5eaa96eac7d928e6e704b2310946490bd25fbb"
   },
   {
-   "bytes": 29571,
+   "bytes": 29765,
    "path": "bin/vibe_tickets.py",
-   "sha256": "bc8f4149695352afd2ef82dc20c0a6d7a01af749b94580e798946662798a3f7c"
+   "sha256": "5ea6bdef5fb4281a0c55eaeddc43f92e03e9f1482785b6042565ceba19892ba1"
   },
   {
    "bytes": 12460,
@@ -1958,9 +1971,9 @@
    "sha256": "19ea677f5c3dc3579279fd9b5bf7584612967654b8ec0bbde3818576c78b46b5"
   },
   {
-   "bytes": 159307,
+   "bytes": 159471,
    "path": "bin/web/i18n.js",
-   "sha256": "699f0bc04ae62f14a5bfefbb06a62f974811d4b4dc489f4f3d4f7c32a77a06e5"
+   "sha256": "4ecc01fe6640b71dfc12a33c5c8a9720c353c3871ffe3b948b162af796754f52"
   },
   {
    "bytes": 4270,
@@ -1998,9 +2011,9 @@
    "sha256": "6b93d852db7be168694470fd1e842a089fa33f1eaf89e1fc643e025ddaddb292"
   },
   {
-   "bytes": 131602,
+   "bytes": 143010,
    "path": "bin/web/nova-project.js",
-   "sha256": "966211a24af9d926e37154922f4d0b2689ff36d454b778349cae67104118310e"
+   "sha256": "c235fd16e23fe594cb0b0af0f670c506d65d754bdc9301a97aa85c499ce0ae70"
   },
   {
    "bytes": 96758,
@@ -2013,9 +2026,9 @@
    "sha256": "5153d258e7fdff9e4a6d37ff8042c9b93a0f7f2efff854b4f68c59d37bce7630"
   },
   {
-   "bytes": 83125,
+   "bytes": 83412,
    "path": "bin/web/nova.css",
-   "sha256": "1cf92456107e3a9ad0c7c9469c336c698f7bb2eb78b4245a55a1cc22c6b41702"
+   "sha256": "7a4797daa26a78f61d4656b9727c4dda148e2e2d561755e867e3b880392ac624"
   },
   {
    "bytes": 12751,

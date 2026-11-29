@@ -77,8 +77,9 @@ without a static sidebar.
   (`GH-128`).
 - The editor and detail view open in the shared context panel. Status changes,
   prioritization, and drag-and-drop update the ticket store without a full page
-  reload. In-progress tickets can be returned to draft or ready from the card,
-  by drag-and-drop, or from the detail sidebar (`GH-108`). Ticket descriptions
+  reload. In-progress tickets can be returned to draft or ready from the card
+  or the detail sidebar (`GH-108`); since `GH-133` they are no longer drag
+  sources and carry a locked *Running* badge. Ticket descriptions
   render as formatted Markdown in detail view, and ticket form fields use the
   full sidebar width (`GH-108`). Ticket semantics belong to
   [Work packages](work-packages.md) (`GH-56`, `F33`, `F34`).
@@ -94,6 +95,13 @@ without a static sidebar.
   then `open`/Ready, `blocked`, and `waiting-merge` — with priority only
   ordering within a status group. Saved positions remain authoritative; the
   strip no longer shows only Ready tickets.
+- `GH-133` makes the board and the mobile priority strip share one order state.
+  Both adopt the fresh `/api/priority` response in place after dragging,
+  saving, or changing a ticket's status; no full view re-render is needed for
+  those UI actions. A run-state transition observed by the poll renders the
+  Work view once in place, so an externally started run also shows the locked
+  badge. Running tickets cannot be reordered, and drafts have no rank badge,
+  drag handle, or priority buttons in either view.
 
 ## Visual style
 

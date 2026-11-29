@@ -16,10 +16,11 @@ web interface.
 - States: `draft`, `open`, `in-progress`, `blocked`, `waiting-merge`, `done`.
   The web interface lets a user set only the targets `draft` and `open`,
   including moving an `in-progress` ticket back from the In Progress column by
-  card button, drag-and-drop, or the detail sidebar. `blocked`,
-  `waiting-merge`, and `done` stay owned by the runner/GitHub sync
-  (GH-82; GH-108 supersedes the earlier UI restriction for the `in-progress`
-  source state).
+  card button or the detail sidebar. `blocked`, `waiting-merge`, and `done`
+  stay owned by the runner/GitHub sync (GH-82; GH-108 supersedes the earlier UI
+  restriction for the `in-progress` source state). Since GH-133, running and
+  draft tickets are not drag sources: drag-and-drop is reserved for Ready cards
+  moving inside Ready or into Draft.
 - Types: `task`, `bug`, `feature`, `feedback`.
 - Automatic IDs: `task` and `feature` share the `AP<n>` counter, `bug` uses
   `B<n>`, `feedback` uses `F<n>`. Allocation retries on collision.
@@ -57,6 +58,12 @@ exists.
   selection until they become runnable. Drafts stay visible in the standard
   order as `Entwurf` after all implementable states (GH-47), but are never
   selected; the mobile priority strip hides them. `done` is closed and absent.
+- Since GH-133 drafts carry no priority at all: `normalize()` clears a legacy
+  value on write, the priority field is ignored when sorting `standard`,
+  `priority_view()["order"]` hides draft entries and `normalize_order()` drops
+  their IDs. Moving a ticket to `draft` cleans `PACKAGE_ORDER` immediately.
+  Running (`in-progress`) tickets stay in the order but are immovable anchors;
+  a dedicated running badge marks them in both the board and the strip.
 - A package is only selected when all known dependencies are `done`.
 - `github_deletions` records issue numbers to close on the next GitHub sync.
 
@@ -80,7 +87,11 @@ current.
   and feedback — while the separate `Erledigt` overview tile remains a
   package-only metric (GH-121). With the GitHub issue-sync opt-in, the
   `Sync issues` action sits in the shared project header action row, visible
-  above the board, rather than in the settings section (GH-128).
+  above the board, rather than in the settings section (GH-128). Board and
+  mobile priority strip share one order state and adopt the fresh
+  `/api/priority` response in place after reordering or status changes;
+  running tickets show a locked badge and drafts have no priority controls
+  (GH-133).
 
 ## Records
 
@@ -100,3 +111,4 @@ current.
 - [GH-115](../GH-115.md) — status precedence in the implementation order and mobile prioritization strip
 - [GH-121](../GH-121.md) — closed-ticket count in the `Show done` toggle covers all ticket types
 - [GH-128](../GH-128.md) — issue sync action in the project header, above the Work board
+- [GH-133](../GH-133.md) — running badge and lock, synchronized board/strip order, no draft priority
