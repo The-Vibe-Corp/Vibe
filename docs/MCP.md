@@ -13,6 +13,10 @@ For MCP servers, you can:
 - Enable servers
 - Disable servers
 
+<img src="screenshots/mcp-light.png" alt="MCP server settings in Vibe with the filesystem and docs-search demo servers, scope, active state and command or URL" width="700">
+
+*MCP servers in the settings: the filesystem and docs-search demo servers with scope, active state, command or URL, and action buttons.*
+
 ## Local servers
 
 For local MCP servers, Vibe manages:

@@ -19,6 +19,10 @@ The model table provides an overview and assessment of available models. It incl
 
 Unknown values are explicitly marked as unknown. Vibe does not invent model IDs or capabilities.
 
+<img src="screenshots/models-dark.png" alt="Model list in Vibe with model ID, provider, price, source and availability status" width="700">
+
+*The model list: model ID, provider, price, source, and availability status per model, shown with fictional demo data.*
+
 ## Keeping model data current
 
 Model data is refreshed on application startup, once per day, and whenever you
