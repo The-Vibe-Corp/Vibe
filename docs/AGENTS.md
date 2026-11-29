@@ -17,7 +17,7 @@ Editing covers description, mode, model, permissions, and prompt, either through
 
 <img src="screenshots/agents-light.png" alt="Agents view in Vibe with agent cards showing scope, role badge, model and edit actions" width="700">
 
-*The agents view: global and project agents with their scope, role badge, model, and edit/delete actions, using fictional demo data.*
+*The agents view: demo agents with their scope, role badge, model, and edit/delete actions, using fictional demo data.*
 
 ## Configuration rules
 

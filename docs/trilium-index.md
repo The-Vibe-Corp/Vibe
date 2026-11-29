@@ -96,3 +96,4 @@ Zuordnung der Projekt-Dokumentation zu den Notizen in Trilium (Stand 2026-11-27)
 | vibe | Features | GH-133 — Priorisierung, Läufer-Sperre und Entwürfe ohne Priorität | `z5WvKNeF9uF8` |
 | vibe | Features | GH-132 — Screenshots für GitHub-Dokumentation | `cGCkBhDdGvH5` |
 | vibe | Features | GH-139 — Fortsetzen und Stoppen in der Ausgabeansicht | `tHWxwOBKIbg6` |
+| vibe | Features | GH-141 — Screenshots auf Englisch | `CHhQNHryOleC` |

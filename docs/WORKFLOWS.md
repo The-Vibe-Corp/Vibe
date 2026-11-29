@@ -24,9 +24,9 @@ draft → open → in-progress → blocked / awaiting-merge → completed
 
 Users can add feedback and create, edit, or delete work packages. IDs are assigned automatically unless the user supplies one.
 
-<img src="screenshots/work-packages-light.png" alt="Ticket board in Vibe with the Entwurf, Bereit zur Implementierung and In Umsetzung columns, demo card IDs and type badges" width="700">
+<img src="screenshots/work-packages-light.png" alt="Ticket board in Vibe with the Draft, Ready for implementation and In progress columns, demo card IDs and type badges" width="700">
 
-*The ticket board: demo tickets with IDs such as CHK-9 and B-2, type badges, and status badges across the three columns.*
+*The ticket board: demo tickets with IDs such as CHK9 and B2, type badges, and status badges across the three columns.*
 
 ## Acceptance and evidence
 
