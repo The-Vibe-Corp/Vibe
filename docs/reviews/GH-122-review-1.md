@@ -54,7 +54,7 @@ Finding counts: **Critical — 0, High — 0, Medium — 1, Minor — 3**.
 
 ## Reviewed change set and verification limits
 
-Reviewed the uncommitted working tree in `/home/vibe/VibeCode/vibe` (branch
+Reviewed the uncommitted working tree in `<repo>` (branch
 `dev`, starting commit `8d8c89a`). Inspected `scripts/setup-vibe.py`,
 `tests/unit/test_setup_vibe.py`, `tests/unit/test_install_lifecycle.py`,
 `tests/unit/env_support.py`, `bin/vibe-web.py`, the manifest, feature docs,

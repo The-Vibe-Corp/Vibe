@@ -614,6 +614,19 @@ class WriteDirsApiFixture(unittest.TestCase):
         (cls.root / "home" / ".config" / "opencode" / "agents").mkdir(
             parents=True, exist_ok=True
         )
+        # agent_copy → agent_write → models_list(): ohne Cache würde der Server
+        # hier vibe_harness.list_models(timeout=30) aufrufen und den 10-s-Client
+        # blockieren. isolated_environ() entfernt VIBE_STATE, daher liegt der
+        # Zustand (und damit der Cache) unter <VIBE>/_toolchain.
+        state = cls.root / "_toolchain"
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "models-cache.json").write_text(
+            json.dumps(
+                {"models": [], "providers": [], "stand": "",
+                 "info": {}, "info_unvollstaendig": []}
+            ),
+            encoding="utf-8",
+        )
         cls.proc = subprocess.Popen(
             [sys.executable, str(WEB)],
             env=env,

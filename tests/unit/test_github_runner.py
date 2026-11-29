@@ -2606,9 +2606,18 @@ class BlockedClosureTest(B16WiringFixture):
 
 # ------------------------------------------------------------- Divergenz dev
 class DivergenceTest(B16WiringFixture):
-    """AK: Bei divergiertem dev vor Abschluss abbrechen und informieren."""
+    """AK (B5): Ein divergierender Integrationsbranch blockiert den Abschluss nicht.
 
-    def test_diverged_integration_branch_blocks_with_divergiert(self):
+    Der Integrationsbranch darf während eines Laufs legitimerweise hinter
+    origin zurückliegen oder divergieren. Die Abschlussschranke misst am
+    Paketbranch gegen die Basis (bin/vibe_github.py, B5), und der Läufer macht
+    den Paketbranch vor dem Abschluss mergebar. Ein fehlgeschlagener
+    github-pull bleibt daher nur ein HINWEIS; der Lauf endet regulär im
+    PR-only-Wartezustand. Die BLOCKIERT-Schranke für einen tatsächlich
+    divergierten Paketbranch prüft CompletePackageClosureTest.
+    """
+
+    def test_diverged_integration_branch_still_reaches_pr_only_waiting(self):
         server = RestFakeServer().start()
         self.addCleanup(server.close)
         bare = self.empty_bare("b16-divergiert")
@@ -2621,27 +2630,28 @@ class DivergenceTest(B16WiringFixture):
             0, git(project, "commit", "--allow-empty", "-q", "-m",
                    "lokal").returncode)
 
-        result = self.run_runner(project)
+        self.run_runner(project)
 
-        self.assertNotEqual(0, result.returncode,
-                            result.stdout + result.stderr)
         log = self.log(project)
         # Der Pull bleibt ein HINWEIS (AP9-Semantik für den Pull).
         self.assertIn(
             "HINWEIS: GitHub-Pull des Haupt-Branchs vor F1 fehlgeschlagen",
             log, log)
-        blocked = self.blocked_line(log)
-        self.assertTrue(blocked, log)
-        self.assertIn("divergiert", blocked,
-                      "Die Divergenz muss in der BLOCKIERT-Zeile stehen:\n"
-                      + log)
+        # Keine BLOCKIERT-Zeile der GitHub-Abschlussschranke: Divergenz des
+        # Integrationsbranchs ist seit B5 kein Abschlussfehler mehr.
+        self.assertEqual("", self.blocked_line(log), log)
+        # Der Abschluss stellt den Merge-Request und hält im PR-only-
+        # Wartezustand an, ohne lokal zu mergen.
+        posts = [post for post in server.posts
+                 if post["path"].startswith("/repos/owner/name/pulls")]
+        self.assertTrue(posts, "Der Merge-Request wurde nicht gestellt:\n" + log)
         self.assert_not_merged(project)
         self.assert_ticket_open(project)
-        report = self.report(project)
-        self.assertIn("Blockiert: F1", report)
-        self.assertNotIn("Geschlossen: F1", report)
+        record = self.ticket(project)
+        self.assertEqual("waiting-merge", record["state"], record)
+        self.assertIn("WARTET AUF MERGE: F1", log, log)
         self.assertTrue(self.worktrees(),
-                        "Die blockierte Arbeitskopie muss liegen bleiben")
+                        "Die Arbeitskopie muss bis zum Merge registriert bleiben")
 
 
 # ------------------------------------------------- Bericht ohne GitHub-Verknüpfung

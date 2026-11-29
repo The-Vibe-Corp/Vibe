@@ -1,7 +1,7 @@
 # Focused Re-Review — Work Package GH-128 (round 2)
 
 **Work package:** GH-128 — GitHub issue sync button placement under the project Work section.
-**Worktree / branch / start commit:** `/home/vibe/vibe-logs/worktrees/vibe-GH-128-bZXd9N`, `feature/m0p/gh-128`, `563fa4b`.
+**Worktree / branch / start commit:** `<worktree>/vibe-GH-128-bZXd9N`, `feature/m0p/gh-128`, `563fa4b`.
 **Mode:** read-only re-review; no edits, no commits, no mutating checks performed by me.
 
 ## Corrections verified (read-only)

@@ -1,6 +1,6 @@
 # Independent Code Review — Work Package GH-108 (Nova project detail UI)
 
-**Worktree:** /home/vibe/vibe-logs/worktrees/vibe-GH-108-hnRVem (branch `feature/m0p/gh-108`) — reviewed against start commit `b3e02092d1ee70399f1aa081ffbddec7b7c5cf90`; complete change set: `bin/web/nova-project.js`, `bin/web/nova.css`, `bin/web/i18n.js`, `docs/import-manifest.json`, `docs/features/GH-108.md`, `docs/features/current/ui-shell.md`, `docs/features/current/work-packages.md`, tests in `tests/unit/test_work_packages.py`, `tests/browser/test_work_ui.py`, `tests/browser/test_project_ui.py`, `tests/browser/test_tickets_ui.py`.
+**Worktree:** <worktree>/vibe-GH-108-hnRVem (branch `feature/m0p/gh-108`) — reviewed against start commit `b3e02092d1ee70399f1aa081ffbddec7b7c5cf90`; complete change set: `bin/web/nova-project.js`, `bin/web/nova.css`, `bin/web/i18n.js`, `docs/import-manifest.json`, `docs/features/GH-108.md`, `docs/features/current/ui-shell.md`, `docs/features/current/work-packages.md`, tests in `tests/unit/test_work_packages.py`, `tests/browser/test_work_ui.py`, `tests/browser/test_project_ui.py`, `tests/browser/test_tickets_ui.py`.
 
 ## Summary
 

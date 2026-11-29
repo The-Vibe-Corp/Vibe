@@ -13,17 +13,6 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 
-# Vorgeschriebener Lizenzsatz aus TICKETS.md AP24 (Z. 1175), der im README
-# anzugeben ist. Das Ticket enthält höchstens ein „bzw." („proprietär bzw.
-# kommerzielle Nutzung"); kein doppelter „bzw." gefunden — der Test prüft
-# den Satz exakt wie vom Vergabeberaten übergeben.
-LIZENZ_SATZ = (
-    "Privatnutzung und AGPL-konforme Nutzung kostenlos; "
-    "proprietär bzw. kommerzielle Nutzung ohne AGPL-Pflichten "
-    "erfordert eine kommerzielle Lizenz."
-)
-
-
 class LicenseContractTest(unittest.TestCase):
     """AP24-Verträge: LICENSE = AGPL-3.0-only, README = Dual-Modell."""
 
@@ -71,18 +60,31 @@ class LicenseContractTest(unittest.TestCase):
         )
 
     def test_readme_states_dual_licensing_model(self):
-        """Vertrag: README enthält den vorgeschriebenen Lizenzsatz + Referenz „LICENSE". Rotphase: ROT."""
+        """Vertrag: README verweist im Abschnitt „License“ auf LICENSE und
+        bestätigt dort die bestehende Ausnahme für kommerzielle Nutzung als
+        positiven, zusammenhängenden Satz (Doppel-Lizenzierung)."""
         readme = self._readme_text()
         self.assertIn(
-            LIZENZ_SATZ,
+            "## License",
             readme,
-            "README enthält den vorgeschriebenen Lizenzsatz "
-            "(TICKETS.md AP24 Z. 1175) nicht",
+            "README enthält keinen „## License“-Abschnitt",
         )
+        # Nur der Abschnitt nach der Überschrift ist maßgeblich: ein
+        # shorthand-Link im Kopf der README allein genügt nicht.
+        section = readme.split("## License", 1)[1].split("\n## ", 1)[0]
         self.assertIn(
-            "LICENSE",
-            readme,
-            "README enthält die Referenz „LICENSE“ nicht",
+            "[`LICENSE`](./LICENSE)",
+            section,
+            "Der „## License“-Abschnitt verweist nicht auf LICENSE",
+        )
+        # Einzelerwähnungen von „exception“ und „commercial use“ genügen
+        # nicht: eine Formulierung wie „no exception for commercial use“
+        # würde die Ausnahme leugnen. Verlangt wird der positive Satz.
+        self.assertIn(
+            "includes the existing exception for commercial use",
+            section,
+            "Der „## License“-Abschnitt bestätigt die bestehende Ausnahme "
+            "für kommerzielle Nutzung nicht positiv",
         )
 
     def test_readme_does_not_claim_mit(self):

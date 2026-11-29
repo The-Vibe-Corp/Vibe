@@ -106,7 +106,7 @@ Ausgeführte Befehle (Arbeitskopie
     §4.2), `test_rebuild_profile`, `test_release`,
     `test_setup_vibe`.
   - `test_ap12_github_readiness`: Hygiene-Treiber sind
-    `/home/vibe/...`-Pfade in `tests/browser/test_f33_*.py` — nachweislich
+    `/home/<user>/...`-Pfade in `tests/browser/test_f33_*.py` — nachweislich
     seit Commit 831ecd1 (F33) im Ausgangsstand enthalten; die
     B7-Dateien sind unversioniert und nicht Gegenstand der
     versionierten Inhaltsprüfung. Zweiter Fehler betrifft den lokalen

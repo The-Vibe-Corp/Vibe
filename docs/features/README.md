@@ -219,6 +219,7 @@ No living documentation yet.
 - [GH-68.md](GH-68.md) — codebase-wide janitor analysis
 - [V-019.md](V-019.md) — gradual frontend and backend modularization
 - [GH-70.md](GH-70.md) — feature documentation index and living docs
+- [GH-145.md](GH-145.md) — unit-test baseline cleanup and stale-contract migration
 
 ## Reused ticket IDs and naming collisions
 

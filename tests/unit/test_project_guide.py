@@ -1,8 +1,9 @@
 """Tests für den Projektassistenten (F9).
 
 Der Assistent führt durch das fachliche Setup eines Projekts. Er erzeugt die
-fachlichen Dateien (SPEC.md, TICKETS.md, AGENTS.md, FEEDBACK.md,
-.vibe/project.env, README.md), ohne vorhandene Inhalte still zu überschreiben.
+fachlichen Pflichtdateien (SPEC.md, AGENTS.md, .vibe/project.env, README.md),
+ohne vorhandene Inhalte still zu überschreiben. TICKETS.md und FEEDBACK.md
+sind lokale, git-ignorierte Ledger und liegen außerhalb dieses Vertrags.
 Fehlende Angaben kann ein Agent als Entwurf ergänzen; der Entwurf wird erst
 nach ausdrücklicher Bestätigung übernommen.
 
@@ -85,8 +86,12 @@ class ProjectGuideModelTest(unittest.TestCase):
         self.assertEqual(state["next"], "ziel")
         self.assertEqual(state["filled"], 0)
         self.assertGreaterEqual(state["total"], 1)
-        self.assertIn("SPEC.md", state["missing_files"])
-        self.assertIn("TICKETS.md", state["missing_files"])
+        self.assertEqual(
+            set(state["missing_files"]), {"SPEC.md", "AGENTS.md", "README.md"}
+        )
+        # TICKETS.md ist ein lokales Ledger, kein vom Assistenten
+        # verwaltetes Feld — es darf die Vollständigkeit nicht blockieren.
+        self.assertNotIn("TICKETS.md", state["missing_files"])
         self.assertIn(".vibe/project.env", {
             entry["path"] for entry in state["files"] if entry["exists"]
         })
@@ -125,9 +130,11 @@ class ProjectGuideModelTest(unittest.TestCase):
 
         self.assertTrue(result["state"]["complete"],
                         "Assistent meldet trotz vollständiger Angaben keine Vollständigkeit")
-        for name in ("SPEC.md", "TICKETS.md", "AGENTS.md", "FEEDBACK.md",
-                     ".vibe/project.env", "README.md"):
+        for name in ("SPEC.md", "AGENTS.md", ".vibe/project.env", "README.md"):
             self.assertTrue(self.project.joinpath(name).is_file(), name + " fehlt")
+        # Die lokalen Ledger gehören nicht zum Vertrag des Assistenten.
+        for name in ("TICKETS.md", "FEEDBACK.md"):
+            self.assertFalse(self.project.joinpath(name).exists(), name)
         text = self.spec()
         for heading in ("Product goal", "Audience and use", "Functional scope",
                         "Out of scope", "Target environment",
@@ -142,9 +149,11 @@ class ProjectGuideModelTest(unittest.TestCase):
         self.assertIn("Eine lokale Entwicklungszentrale für KI-Projekte.", text)
         env = self.project.joinpath(".vibe", "project.env").read_text(encoding="utf-8")
         self.assertIn("TYPE=generic", env)
-        tickets = self.project.joinpath("TICKETS.md").read_text(encoding="utf-8")
-        self.assertNotIn("{{NAME}}", tickets)
-        self.assertIn("proj", tickets)
+        agents = self.project.joinpath("AGENTS.md").read_text(encoding="utf-8")
+        self.assertNotIn("{{NAME}}", agents)
+        readme = self.project.joinpath("README.md").read_text(encoding="utf-8")
+        self.assertIn("proj", readme)
+        self.assertIn("Eine lokale Entwicklungszentrale für KI-Projekte.", readme)
         self.assertIn("Projektassistent", result["message"])
 
     def test_new_spec_uses_exactly_the_eight_english_section_headings(self):
@@ -254,7 +263,9 @@ class ProjectGuideModelTest(unittest.TestCase):
             "EIGENE TICKETS\n",
         )
         self.assertIn("AGENTS.md", result["files_kept"])
-        self.assertIn("TICKETS.md", result["files_kept"])
+        # Ein vorhandenes TICKETS.md bleibt byte-gleich, wird aber nicht als
+        # verwaltete Pflichtdatei gemeldet (lokales Ledger).
+        self.assertNotIn("TICKETS.md", result["files_kept"])
         self.assertNotIn("AGENTS.md", result["files_created"])
         self.assertNotIn("TICKETS.md", result["files_created"])
 
@@ -329,7 +340,9 @@ class ProjectGuideModelTest(unittest.TestCase):
 
         self.assertTrue(self.project.joinpath("SPEC.md").is_file())
         self.assertTrue(self.project.joinpath("README.md").is_file())
-        self.assertIn("TICKETS.md", result["files_without_template"])
+        # Nur AGENTS.md braucht eine Vorlage; README.md wird direkt erzeugt.
+        self.assertEqual(result["files_without_template"], ["AGENTS.md"])
+        self.assertFalse(self.project.joinpath("TICKETS.md").exists())
 
 
 class ProjectGuideAgentTest(unittest.TestCase):
@@ -780,8 +793,9 @@ class ProjectGuideApiTest(GuideApiFixture):
 
         self.assertEqual(status, 200, body)
         self.assertTrue((self.project / "SPEC.md").is_file())
-        self.assertTrue((self.project / "TICKETS.md").is_file())
-        self.assertTrue((self.project / "AGENTS.md").is_file())
+        for name in ("AGENTS.md", "README.md"):
+            self.assertTrue((self.project / name).is_file(), name)
+        self.assertFalse((self.project / "TICKETS.md").exists())
         self.assertIn("Ein Ziel.", (self.project / "SPEC.md").read_text(encoding="utf-8"))
         self.assertTrue(json.loads(body)["guide"]["state"]["complete"])
 

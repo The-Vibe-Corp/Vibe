@@ -106,12 +106,22 @@ def vibe_environment_established():
 
     Stabiles Signal: ``.vibe/project.env`` wird ausschließlich durch das
     lokale Setup der vibe-Toolchain erzeugt (``register_projects`` in
-    ``scripts/setup-vibe.py``, gemeinsam mit der Test-Agent-Datei aus
-    der Toolchain-Vorlage) und wird laut AK1 nie versioniert. Auf einem
+    ``scripts/setup-vibe.py``) und wird laut AK1 nie versioniert. Auf einem
     frischen Klon fehlt es; dort ist der lokale Bestand-Erhalt-Anteil
     von AK3 nicht prüfbar.
+
+    Zusätzlich muss die lokale Setup-Voraussetzung für den Test-Agenten
+    gegeben sein: Seit F31 liegt keine ``test-agent.md``-Vorlage mehr unter
+    ``templates/``. Fehlt sie und ist der Agent auch nicht lokal angelegt,
+    gibt es keinen vom Setup erzeugten Bestand, dessen Erhalt der Test
+    prüfen könnte; er wird dann übersprungen. Der portable AK3-Anteil
+    (nicht versioniert, ignoriert) bleibt in den übrigen Tests geprüft.
     """
-    return (REPO / ".vibe" / "project.env").is_file()
+    if not (REPO / ".vibe" / "project.env").is_file():
+        return False
+    template = next(REPO.glob("templates/**/test-agent.md"), None)
+    agent = REPO / ".opencode" / "agents" / "test-agent.md"
+    return template is not None or agent.is_file()
 
 
 class GitignoreLocalSettingsTest(unittest.TestCase):
@@ -239,11 +249,14 @@ class UntrackedLocalSettingsTest(unittest.TestCase):
         """
         if not vibe_environment_established():
             self.skipTest(
-                "keine eingerichtete vibe-Umgebung (.vibe/project.env als "
-                "lokale Einstellung nicht vorhanden) — der lokale "
-                "Bestand-Erhalt von AK3 ist hier nicht prüfbar; der "
-                "frisch-Klon-taugliche Anteil (nicht versioniert, "
-                "ignoriert) wird in den übrigen AK3-Tests geprüft"
+                "lokale Setup-Voraussetzung für den Test-Agenten fehlt: "
+                "entweder .vibe/project.env ist nicht vorhanden, oder es "
+                "gibt weder eine test-agent.md-Vorlage unter templates/ "
+                "noch einen lokalen Agenten (.opencode/agents/"
+                "test-agent.md) — der lokale Bestand-Erhalt von AK3 ist "
+                "hier nicht prüfbar; der frisch-Klon-taugliche Anteil "
+                "(nicht versioniert, ignoriert) wird in den übrigen "
+                "AK3-Tests geprüft"
             )
         agent = REPO / ".opencode" / "agents" / "test-agent.md"
         self.assertTrue(
