@@ -2295,6 +2295,24 @@
     }
   });
 
+  /* GH-131 — Schnellfilter in Modellliste und Modell-Comboboxen. */
+  extend({
+    en: {
+      "Schnellfilter": "Quick filters",
+      "Alle": "All",
+      "Filter zurücksetzen": "Reset filters",
+      "Modellfamilie": "Model family",
+      "Status": "Status"
+    },
+    de: {
+      "Schnellfilter": "Schnellfilter",
+      "Alle": "Alle",
+      "Filter zurücksetzen": "Filter zurücksetzen",
+      "Modellfamilie": "Modellfamilie",
+      "Status": "Status"
+    }
+  });
+
   global.VIBE_I18N = api;
   global.I18N = api;
   applyLang(lang);

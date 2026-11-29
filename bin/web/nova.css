@@ -1006,6 +1006,47 @@ html[data-animations="on"] .nv-main { transition: padding var(--nv-speed) ease; 
   background: var(--nv-accent-soft-bg);
   color: var(--nv-accent-soft-fg);
 }
+/* GH-131: Dynamische Schnellfilter über der Modellliste und in Comboboxen.
+   Die Leiste bricht auf schmalen Viewports um, bleibt im Viewport und
+   beschriftet jede Achse; die Werte sind unveränderte Katalogdaten. */
+div[data-nv-quick-filters] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--nv-space-2);
+  min-width: 0;
+  max-width: 100%;
+  margin: 0 0 var(--nv-space-2);
+}
+.nv-combobox div[data-nv-quick-filters] { margin: var(--nv-space-2) 0; }
+label.nv-quick-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 8rem;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  font-weight: 400;
+  font-size: inherit;
+}
+.nv-quick-filter-label {
+  color: var(--nv-muted);
+  font-size: 0.75rem;
+  line-height: 1.2;
+}
+label.nv-quick-filter select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+}
+.nv-quick-filter-reset {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  align-self: flex-end;
+}
 /* Tags stehen unter dem Namen, umbrechen und überblenden nichts. */
 h3.nv-agent-name { white-space: normal; overflow: visible; text-overflow: clip; }
 div[data-nv-agent-tags] {
@@ -1557,7 +1598,8 @@ small[data-nv-gate-help] {
   color: var(--nv-accent-soft-fg);
   font-weight: 600;
 }
-.nv-models-toolbar { margin: 0 0 var(--nv-space-3); }
+.nv-models-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--nv-space-2); margin: 0 0 var(--nv-space-3); }
+.nv-models-toolbar > div[data-nv-quick-filters] { flex: 1 1 100%; margin: 0; }
 .nv-models-toolbar label { display: inline-flex; align-items: center; gap: var(--nv-space-2); }
 .nv-table th {
   font-size: 11px;
