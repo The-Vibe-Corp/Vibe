@@ -1,0 +1,277 @@
+"""English i18n coverage for the dashboard web assets.
+
+Every literal ``tr('German source text')`` call in ``bin/web/*.js`` must have
+an entry in the *effective* English dictionary. Dynamic/non-literal tr()
+calls are deliberately skipped. The check is static (no Node VM, no browser)
+and stays stable when translations or views are added.
+
+Effective English sources (all three are required):
+* ``DICTS.en`` in ``bin/web/i18n.js``;
+* every ``extend({ en: {...} })`` block in any web JS file, including the
+  internal ``extend()`` calls near the end of ``i18n.js`` and the
+  ``VIBE_I18N.extend`` calls in the view modules;
+* ``NV_SETTINGS_TEXTS`` in ``nova-settings.js`` — this object populates
+  ``var en`` that is handed to ``VIBE_I18N.extend({en: en, de: de})`` there.
+
+Some source strings are intentionally identical in English (proper nouns and
+technical terms such as URL, Status, Header, Default, Agent, Git); most of
+them already exist as identity entries in the dictionary above and therefore
+need no special treatment. Only strings that are genuinely absent from every
+English source and must stay identical are listed in ALLOW_LIST.
+
+Call: python3 -m unittest tests.unit.test_i18n_coverage -v
+"""
+
+import json
+import re
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+WEB = REPO / "bin" / "web"
+WEB_JS = sorted(WEB.glob("*.js"))
+
+# Proper nouns / identifiers that have no distinct English form and are not
+# present in any English dictionary block. Keep this list short: adding a
+# translation for one of these is optional, removing one from the dictionary
+# is not silently accepted for any other key.
+ALLOW_LIST = frozenset({
+    "AGENTS.md",  # file name, intentionally spelled the same in both languages
+})
+
+# JS-string-aware key/value matcher: backreferences keep the closing quote
+# distinct from escaped quotes of the same kind inside the literal (e.g.
+# "nur Android: Vorlage aus \"android create --list\""). DOTALL allows values
+# that span source lines.
+PAIR = re.compile(
+    r"""(["'])((?:\\.|(?!\1).)*)\1\s*:\s*(["'])((?:\\.|(?!\3).)*)\3""",
+    re.DOTALL,
+)
+TR_SINGLE = re.compile(r"""tr\(\s*(')((?:\\.|[^'\\])*)\1\s*(?:,|\))""")
+TR_DOUBLE = re.compile(r"""tr\(\s*(")((?:\\.|[^"\\])*)\1\s*(?:,|\))""")
+JS_STRING = re.compile(r"""(["'])((?:\\.|(?!\1).)*)\1""", re.DOTALL)
+SET_ATTR_TX_CALL = re.compile(r"\bsetAttrTx(?:Vars)?\s*\(")
+
+
+def _unescape_js_string(quote, inner):
+    """Decode a JS string literal body into the value the browser sees.
+
+    JSON string syntax is a subset of JS string syntax for the escapes used
+    here. Single-quoted JS strings are converted first: ``\\'`` becomes ``'``
+    and unescaped double quotes are escaped for JSON.
+    """
+    if quote == "'":
+        inner = inner.replace("\\'", "'")
+        inner = re.sub(r'(?<!\\)"', r'\\"', inner)
+    return json.loads('"' + inner + '"')
+
+
+def _pairs(body):
+    """Yield decoded ``(key, value)`` pairs from an object literal body."""
+    for match in PAIR.finditer(body):
+        yield (
+            _unescape_js_string(match.group(1), match.group(2)),
+            _unescape_js_string(match.group(3), match.group(4)),
+        )
+
+
+def _object_after(text, marker_pos):
+    """Return the body of the first balanced ``{...}`` after marker_pos.
+
+    Braces inside quoted strings and escaped quotes are ignored, so multi-line
+    translation values are handled correctly.
+    """
+    start = text.find("{", marker_pos)
+    if start < 0:
+        return ""
+    depth = 0
+    quote = None
+    escaped = False
+    for index in range(start, len(text)):
+        char = text[index]
+        if quote:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = None
+        elif char in "'\"`":
+            quote = char
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start + 1:index]
+    return text[start + 1:]
+
+
+def _english_entries():
+    """Map source strings to their English value across all effective sources."""
+    entries = {}
+
+    # 1. DICTS.en (the first ``en: {`` block in i18n.js).
+    text = (WEB / "i18n.js").read_text(encoding="utf-8")
+    marker = re.search(r"\ben\s*:\s*\{", text)
+    for key, value in _pairs(_object_after(text, marker.start())):
+        entries[key] = value
+
+    # 2. Every extend({ en: {...} }) block in every web JS file.
+    for path in WEB_JS:
+        text = path.read_text(encoding="utf-8")
+        for call in re.finditer(r"(?:VIBE_I18N\.)?extend\s*\(\s*\{", text):
+            tail = text[call.end():]
+            en_marker = re.search(r"\ben\s*:\s*\{", tail)
+            if not en_marker or tail[en_marker.end() - 1] != "{":
+                continue  # e.g. nova-settings uses ``en: en`` (source 3)
+            for key, value in _pairs(_object_after(tail, en_marker.start())):
+                entries[key] = value
+
+    # 3. nova-settings.js builds ``var en`` from NV_SETTINGS_TEXTS.
+    text = (WEB / "nova-settings.js").read_text(encoding="utf-8")
+    marker = re.search(r"NV_SETTINGS_TEXTS\s*=\s*\{", text)
+    for key, value in _pairs(_object_after(text, marker.start())):
+        entries[key] = value
+
+    return entries
+
+
+def _literal_tr_keys():
+    """Map each literal tr() key to the files that call it."""
+    used = {}
+    for path in WEB_JS:
+        text = path.read_text(encoding="utf-8")
+        for pattern in (TR_SINGLE, TR_DOUBLE):
+            for match in pattern.finditer(text):
+                key = _unescape_js_string(match.group(1), match.group(2))
+                used.setdefault(key, set()).add(path.name)
+    return used
+
+
+def _call_arguments(text, open_paren):
+    """Split a JS call's arguments at top-level commas, ignoring strings and
+    nested (), [] and {} groups. ``open_paren`` is the index of the ``(``.
+    """
+    args = []
+    current = []
+    depth = 0
+    quote = None
+    escaped = False
+    for index in range(open_paren, len(text)):
+        char = text[index]
+        if quote:
+            current.append(char)
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = None
+        elif char in "'\"`":
+            quote = char
+            current.append(char)
+        elif char in "([{":
+            depth += 1
+            current.append(char)
+        elif char in ")]}":
+            depth -= 1
+            if char == ")" and depth == 0:
+                args.append("".join(current))
+                return args
+            current.append(char)
+        elif char == "," and depth == 1:
+            args.append("".join(current))
+            current = []
+        else:
+            current.append(char)
+    return args
+
+
+def _set_attr_tx_keys():
+    """Map literal keys passed as the text argument of setAttrTx/setAttrTxVars
+    to their ``file:line`` call sites.
+
+    setAttrTx calls tr(key) internally, so these keys are not found by the
+    tr() collector. The text argument may be a literal, a ternary with literals
+    in both branches (possibly nested or spanning lines), or a variable; all
+    string literals in that argument are collected, and variable keys are
+    skipped.
+    """
+    used = {}
+    for path in WEB_JS:
+        text = path.read_text(encoding="utf-8")
+        for call in SET_ATTR_TX_CALL.finditer(text):
+            args = _call_arguments(text, call.end() - 1)
+            if len(args) < 3:
+                continue  # definition or malformed call
+            line = text.count("\n", 0, call.start()) + 1
+            for literal in JS_STRING.finditer(args[2]):
+                key = _unescape_js_string(literal.group(1), literal.group(2))
+                used.setdefault(key, set()).add("%s:%d" % (path.name, line))
+    return used
+
+
+class EnglishTranslationCoverageTest(unittest.TestCase):
+    """Literal UI strings used by the web app resolve in English mode."""
+
+    def test_audit_collects_dictionary_and_call_sites(self):
+        """Precondition: the web assets and their dictionaries exist.
+        Action: run the static collectors.
+        Expected: a substantial number of entries and literal tr() keys, so a
+        regex regression cannot silently turn the coverage test into a no-op.
+        Failure: the audit found too little data to be meaningful.
+        """
+        entries = _english_entries()
+        used = _literal_tr_keys()
+        attr_keys = _set_attr_tx_keys()
+        self.assertGreater(len(entries), 1000, "too few English entries collected")
+        self.assertGreater(len(used), 100, "too few literal tr() keys collected")
+        self.assertGreater(len(attr_keys), 0, "no setAttrTx keys collected")
+
+    def test_every_literal_tr_key_has_an_english_entry(self):
+        """Precondition: all literal tr() calls in ``bin/web/*.js``.
+        Action: look up each key in the effective English dictionary.
+        Expected: every key resolves, except the explicitly documented
+        ALLOW_LIST entries; dynamic/non-literal tr() calls are skipped.
+        Failure: a German source string would still be shown in English mode.
+        """
+        entries = _english_entries()
+        used = _literal_tr_keys()
+        missing = []
+        for key in sorted(used):
+            if key in entries or key in ALLOW_LIST:
+                continue
+            missing.append(
+                "%r (used in %s)" % (key, ", ".join(sorted(used[key])))
+            )
+        self.assertEqual(
+            [], missing,
+            "literal tr() keys without an English entry:\n" + "\n".join(missing),
+        )
+
+    def test_every_set_attr_tx_key_has_an_english_entry(self):
+        """Precondition: literal text arguments of setAttrTx/setAttrTxVars in
+        ``bin/web/*.js``, including both branches of ternaries.
+        Action: look up each key in the effective English dictionary.
+        Expected: every key resolves, except the documented ALLOW_LIST;
+        variable keys that are not literals are skipped.
+        Failure: an aria-label/title would stay German in English mode.
+        """
+        entries = _english_entries()
+        used = _set_attr_tx_keys()
+        missing = []
+        for key in sorted(used):
+            if key in entries or key in ALLOW_LIST:
+                continue
+            missing.append(
+                "%r (used in %s)" % (key, ", ".join(sorted(used[key])))
+            )
+        self.assertEqual(
+            [], missing,
+            "setAttrTx keys without an English entry:\n" + "\n".join(missing),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
