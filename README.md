@@ -45,6 +45,15 @@ Vibe is designed for consultants, product owners, project managers, and anyone w
 
 These capabilities follow the binding product specification in [`SPEC.md`](./SPEC.md).
 
+## Screenshots
+
+<img src="docs/screenshots/dashboard-dark.png" alt="Vibe Home view in dark theme with pinned and unpinned demo projects, run state and open work item counts" width="900">
+
+*The Home view with fictional demo data: pinned and unpinned projects with their type, run state, open work items, and quick actions.*
+
+More views of the work package board, run output, agents, models, MCP servers,
+and costs are in the [screenshot gallery](docs/SCREENSHOTS.md).
+
 ## Quick start
 
 ### Prerequisites
@@ -90,6 +99,7 @@ After starting Vibe, open the local dashboard in your browser. By default, the w
 | [Models](docs/MODELS.md) | Providers, model profiles, pricing, availability, and assessment principles |
 | [MCP servers](docs/MCP.md) | Local and remote MCP servers, connection checks, transports, and secrets |
 | [Workflows](docs/WORKFLOWS.md) | Tickets, work packages, agent runs, verification, and integration |
+| [Screenshots](docs/SCREENSHOTS.md) | Gallery of projects, work packages, runs, agents, models, MCP, activity, and costs in light and dark themes with demo data |
 | [Development](docs/DEVELOPMENT.md) | Repository structure, tests, quality criteria, and contributions |
 | [Security](docs/SECURITY.md) | Local data ownership, authentication, secrets, sandboxing, and auditing |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | Diagnostics, common issues, logs, and safe remediation |

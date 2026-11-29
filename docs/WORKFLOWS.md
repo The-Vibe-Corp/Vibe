@@ -24,6 +24,10 @@ draft → open → in-progress → blocked / awaiting-merge → completed
 
 Users can add feedback and create, edit, or delete work packages. IDs are assigned automatically unless the user supplies one.
 
+<img src="screenshots/work-packages-light.png" alt="Ticket board in Vibe with the Entwurf, Bereit zur Implementierung and In Umsetzung columns, demo card IDs and type badges" width="700">
+
+*The ticket board: demo tickets with IDs such as CHK-9 and B-2, type badges, and status badges across the three columns.*
+
 ## Acceptance and evidence
 
 A work package is complete only when:
@@ -34,6 +38,10 @@ A work package is complete only when:
 - A blocked ticket is not complete.
 
 The runner validates evidence from the ticket working copy and updates the ticket store. An agent finishing its work does not mean the package has been integrated.
+
+<img src="screenshots/output-dark.png" alt="Run output view in Vibe showing the log of a work package and the subagents it started" width="700">
+
+*The run output kept as evidence: the log of a demo work package together with the subagents it started.*
 
 ## Package handoff and closure
 

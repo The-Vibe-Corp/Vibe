@@ -17,6 +17,10 @@ without a static sidebar.
 - Dashboard and opencode status are shown in the header. The classic interface
   remains reachable from settings.
 
+<img src="../../screenshots/dashboard-light.png" alt="Vibe Home view in light theme with the five-area header and demo projects" width="700">
+
+*The header with its five areas above the Home view in the light theme, using fictional demo data.*
+
 ## Notifications and questions
 
 - Notifications appear in exactly one place: transient toasts sit under the
@@ -111,6 +115,10 @@ The agents list applies the same header alignment to its title, search field
 and "New Agent" action, and its cards use a flex column so Edit/Delete stay on a
 common bottom line across cards of different content height (`GH-109`; details
 in [Agents, models, and profiles](agents-models.md)).
+
+<img src="../../screenshots/dashboard-dark.png" alt="Vibe Home view in dark theme showing the matte palette and 1 px frames" width="700">
+
+*The matte dark palette with 1 px frames and compact controls on the Home view, using fictional demo data.*
 
 ## Verification note
 
