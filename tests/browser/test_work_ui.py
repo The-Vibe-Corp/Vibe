@@ -5184,6 +5184,99 @@ class GH67WorkBrowserTest(unittest.TestCase):
         self.assertFalse(overlap_x and overlap_y,
                          "Suche und Schnellfilter überlappen auf Mobile")
 
+    def test_40_quick_filter_groups_are_visually_separated(self):
+        """GH-142: die beiden Schnellfiltergruppen sind ohne neue Zeile getrennt.
+
+        Vorbedingung: Desktop-Work mit den Chip-Gruppen ``[data-nv-work-kinds]``
+        und ``[data-nv-work-states]``. Aktion: Geometrie und Trennungsmerkmale
+        der ``.nv-work-chips`` auslesen.
+
+        Erwartung: beide Gruppen bleiben auf einer Zeile und die Filterzeile
+        wächst nicht; zugleich sind sie visuell getrennt — durch einen Trenner
+        (Rand/Element) oder einen merklich größeren Abstand als zwischen den
+        Chips einer Gruppe. Vor der Korrektur beträgt der Gruppenabstand 8 px
+        und entspricht damit dem Abstand innerhalb der ersten Gruppe.
+        """
+        self.write_store([ticket("AP1", "Ready")])
+        self.goto_work()
+        metrics = self.page.evaluate("""() => {
+          const kinds = document.querySelector('[data-nv-work-kinds]');
+          const states = document.querySelector('[data-nv-work-states]');
+          const chipRow = document.querySelector('.nv-work-chips');
+          if (!kinds || !states || !chipRow) return null;
+          const bk = kinds.getBoundingClientRect();
+          const bs = states.getBoundingClientRect();
+          const br = chipRow.getBoundingClientRect();
+          const border = n => {
+            const s = getComputedStyle(n);
+            return {
+              left: parseFloat(s.borderLeftWidth) || 0,
+              right: parseFloat(s.borderRightWidth) || 0,
+              background: s.backgroundColor
+            };
+          };
+          const innerGap = n => {
+            const items = [...n.querySelectorAll('button')]
+              .filter(x => x.getBoundingClientRect().width > 0)
+              .map(x => x.getBoundingClientRect())
+              .sort((a, b) => a.left - b.left);
+            const gaps = [];
+            for (let i = 1; i < items.length; i++) {
+              gaps.push(items[i].left - items[i - 1].right);
+            }
+            return gaps.length ? Math.max(...gaps) : 0;
+          };
+          const pseudoDivider = n => ['::before', '::after'].some(p => {
+            const s = getComputedStyle(n, p);
+            if (!s || s.content === 'none' || s.content === 'normal') return false;
+            return (parseFloat(s.width) || 0) > 0 || (parseFloat(s.height) || 0) > 0
+              || (parseFloat(s.borderLeftWidth) || 0) > 0
+              || (parseFloat(s.borderRightWidth) || 0) > 0
+              || (s.backgroundColor && s.backgroundColor !== 'rgba(0, 0, 0, 0)');
+          });
+          const separators = [...chipRow.children].filter(n => {
+            if (n.getBoundingClientRect().width === 0) return false;
+            if (pseudoDivider(n)) return true;
+            if (n === kinds || n === states) return false;
+            if (/divider|separator|group/i.test(n.className || '')) return true;
+            const s = getComputedStyle(n);
+            return (parseFloat(s.borderLeftWidth) || 0) > 0 ||
+              (parseFloat(s.borderRightWidth) || 0) > 0;
+          }).length;
+          return {
+            gap: Math.max(0, bs.left - bk.right),
+            kindsInnerGap: innerGap(kinds),
+            statesInnerGap: innerGap(states),
+            separators: separators,
+            kindsBorder: border(kinds), statesBorder: border(states),
+            kindsCenter: (bk.top + bk.bottom) / 2,
+            statesCenter: (bs.top + bs.bottom) / 2,
+            chipRowHeight: br.height,
+            groupHeight: Math.max(bk.height, bs.height)
+          };
+        }""")
+        self.assertIsNotNone(metrics, "Die Schnellfiltergruppen fehlen")
+        self.assertLessEqual(
+            abs(metrics["kindsCenter"] - metrics["statesCenter"]), 2,
+            "Die beiden Filtergruppen liegen nicht auf einer Zeile: "
+            + repr(metrics))
+        self.assertLessEqual(
+            metrics["chipRowHeight"], metrics["groupHeight"] + 16,
+            "Die Filterzeile nimmt zusätzliche vertikale Höhe ein: "
+            + repr(metrics))
+        kb, sb = metrics["kindsBorder"], metrics["statesBorder"]
+        separated = (
+            metrics["separators"] > 0
+            or kb["right"] > 0 or sb["left"] > 0
+            or (kb["background"] != sb["background"]
+                and kb["background"] != "rgba(0, 0, 0, 0)")
+            or metrics["gap"] >=
+                max(metrics["kindsInnerGap"], metrics["statesInnerGap"]) + 4)
+        self.assertTrue(
+            separated,
+            "Die beiden Schnellfiltergruppen sind nicht visuell getrennt: "
+            + repr(metrics))
+
     # =============================================== 7. Lokalisierung
     def test_30_english_work_texts_are_translated(self):
         """AP3/B1: englische Standardtexte vollständig, keine Rohschlüssel.

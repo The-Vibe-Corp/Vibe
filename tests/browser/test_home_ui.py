@@ -929,6 +929,48 @@ class HomeProjectSearchTest(F34HomeAgentsTest):
             message="Die Trefferzahl nach Clear nicht wiederhergestellt")
         self.assert_no_page_errors()
 
+    def test_project_search_input_is_aligned_with_clear_button(self):
+        """GH-142: das Projekt-Suchfeld ist mit dem Clear-Knopf ausgerichtet.
+
+        Vorbedingung: Startseite mit Projekten, Suchfeld leer.
+        Aktion: berechnete Geometrie von ``input[data-nv-project-search]``
+        und ``button[data-nv-search-clear]`` lesen.
+        Erwartung: beide teilen eine vertikale Mittelachse und sind gleich
+        hoch. Vor der Korrektur ist das Feld 31 px hoch, der Knopf 36 px —
+        die Oberkanten stehen deshalb nicht bündig.
+        """
+        self.boot()
+        search_input = self.page.locator("input[data-nv-project-search]")
+        search_input.wait_for(state="visible", timeout=20000)
+        clear = self.page.locator("button[data-nv-search-clear]")
+        clear.wait_for(state="visible", timeout=20000)
+        metrics = self.page.evaluate("""() => {
+          const input = document.querySelector('input[data-nv-project-search]');
+          const button = document.querySelector('button[data-nv-search-clear]');
+          if (!input || !button) return null;
+          const ri = input.getBoundingClientRect();
+          const rb = button.getBoundingClientRect();
+          return {
+            inputHeight: ri.height,
+            buttonHeight: rb.height,
+            inputCenter: (ri.top + ri.bottom) / 2,
+            buttonCenter: (rb.top + rb.bottom) / 2,
+            inputTop: ri.top,
+            buttonTop: rb.top,
+            inputBottom: ri.bottom,
+            buttonBottom: rb.bottom
+          };
+        }""")
+        self.assertIsNotNone(metrics, "Suchfeld oder Clear-Knopf fehlt")
+        self.assertLessEqual(
+            abs(metrics["inputCenter"] - metrics["buttonCenter"]), 2,
+            "Suchfeld und Clear-Knopf teilen keine Mittelachse: " + repr(metrics))
+        self.assertLessEqual(
+            abs(metrics["inputHeight"] - metrics["buttonHeight"]), 2,
+            "Das Projekt-Suchfeld ist nicht so hoch wie der Clear-Knopf: "
+            + repr(metrics))
+        self.assert_no_page_errors()
+
 
 class HomeProjectPinTest(F34HomeAgentsTest):
     def test_project_pin_sets_aria_pressed_and_persists(self):

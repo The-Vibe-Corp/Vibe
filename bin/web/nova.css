@@ -930,7 +930,27 @@ p[data-nv-search-count] {
   color: var(--nv-muted);
   font-size: 0.875rem;
 }
-input[data-nv-project-search] { max-width: 24rem; margin-bottom: var(--nv-space-3); }
+/* GH-142: Das Projekt-Suchfeld teilt Höhe und Mittelachse mit dem
+   Clear-Knopf. Die Suche bleibt 24rem breit; das Feld füllt sie aus, statt
+   über eine eigene Obergrenze vom Knopf abzurücken. Die Regeln liegen
+   bewusst höher spezifisch als `.nv-search input[type="search"]`, damit die
+   spätere Grundregel die Geometrie nicht wieder überschreibt. */
+[data-nv-search-row] .nv-search { max-width: 24rem; }
+.nv-filter-bar > [data-nv-search-row] .nv-search input[type="search"] {
+  max-width: none;
+  margin: 0;
+  border: 1px solid var(--nv-border-strong);
+  border-radius: var(--nv-radius-sm);
+  background: var(--nv-bg-raised);
+  color: var(--nv-text);
+  font: inherit;
+  font-size: 13px;
+  box-sizing: border-box;
+  height: 36px;
+  padding: var(--nv-space-1) var(--nv-space-3) var(--nv-space-1)
+    calc(var(--nv-space-5) + var(--nv-space-1));
+}
+[data-nv-search-row] .nv-search-clear { height: 36px; }
 /* Anpinn-Knopf ★/☆: dezent, Zustand über aria-pressed erkennbar. */
 button[data-nv-action="project-pin"],
 button[data-nv-action="agent-pin"] {
@@ -1932,6 +1952,12 @@ label.nv-field input, label.nv-field select, label.nv-field textarea { max-width
   color: var(--nv-accent-soft-fg);
   font-weight: 600;
 }
+/* GH-142: Zweckgruppen der Schnellfilter trennt eine dezente Linie, ohne
+   eine weitere Zeile oder Höhe zu belegen. */
+.nv-work-chips > [data-nv-work-states] {
+  border-left: 1px solid var(--nv-border);
+  padding-left: var(--nv-space-3);
+}
 /* GH-67: Suche und Schnellfilter teilen eine Zeile, brechen sauber um und
    überlaufen auch auf schmalen Viewports nicht horizontal. */
 .nv-filter-bar > [data-nv-search],
@@ -1985,6 +2011,20 @@ label.nv-field input, label.nv-field select, label.nv-field textarea { max-width
 .nv-more-actions .nv-more-menu .nv-btn {
   justify-content: flex-start;
   white-space: nowrap;
+}
+/* GH-142: Die Kopf-Aktionen bleiben eine Zeile, sind aber nach Zweck
+   gruppiert. Jede weitere Gruppe trennt eine dezente Linie; Abstände bleiben
+   im 4px-Raster und erzeugen keine zusätzliche Höhe. */
+.nv-hero-actions { gap: var(--nv-space-2); }
+.nv-hero-action-group {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--nv-space-1);
+  min-width: 0;
+}
+.nv-hero-action-group + .nv-hero-action-group {
+  border-left: 1px solid var(--nv-border);
+  padding-left: var(--nv-space-3);
 }
 .nv-priority-label {
   flex: 1 1 auto;

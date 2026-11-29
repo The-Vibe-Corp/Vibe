@@ -2592,29 +2592,35 @@ NV.views.project = async function project(context, token) {
     heroRow = el('div', {class: 'nv-row'},
       el('h2', {class: 'nv-page-title', 'data-nv-project-title': ''}, name),
       pill, branch, typeBadge),
+    /* GH-142: Die Kopf-Aktionen bleiben in einer Zeile, stehen aber nach
+       Zweck gruppiert: Laufsteuerung, Prüfmenü und Anlegen. Die Wrapper
+       tragen weiterhin dieselben Hooks und dieselbe Reihenfolge. */
     heroActions = el('div', {class: 'nv-row nv-hero-actions'},
-      runButton,
-      nvpButton(tr('Pause anfordern'), 'pause', function () {
-        nvpPost(name, '/api/pause', {action: 'request'}, 'Pause', token)
-          .then(function (result) {
-            if (NV.stale(token) || !result || result.ok === false) return;
-            nvpSyncPauseBadge(true);
-          });
-      }),
-      stopButton,
-      moreActions,
-      nvpButton(tr('Paket anlegen'), 'new-package', function () {
-        nvpOpenTicketForm(name, token, {mode: 'package', type: 'feature',
-          rows: tickets});
-      }, 'nv-primary'),
-      nvpButton(tr('Bug melden'), 'new-bug', function () {
-        nvpOpenTicketForm(name, token, {mode: 'bug', type: 'bug',
-          rows: feedback});
-      }),
-      nvpButton(tr('Feedback geben'), 'new-feedback', function () {
-        nvpOpenTicketForm(name, token, {mode: 'feedback', type: 'feedback',
-          rows: feedback});
-      })));
+      el('div', {class: 'nv-hero-action-group', 'data-nv-hero-group': 'run'},
+        runButton,
+        nvpButton(tr('Pause anfordern'), 'pause', function () {
+          nvpPost(name, '/api/pause', {action: 'request'}, 'Pause', token)
+            .then(function (result) {
+              if (NV.stale(token) || !result || result.ok === false) return;
+              nvpSyncPauseBadge(true);
+            });
+        }),
+        stopButton),
+      el('div', {class: 'nv-hero-action-group', 'data-nv-hero-group': 'verify'},
+        moreActions),
+      el('div', {class: 'nv-hero-action-group', 'data-nv-hero-group': 'create'},
+        nvpButton(tr('Paket anlegen'), 'new-package', function () {
+          nvpOpenTicketForm(name, token, {mode: 'package', type: 'feature',
+            rows: tickets});
+        }, 'nv-primary'),
+        nvpButton(tr('Bug melden'), 'new-bug', function () {
+          nvpOpenTicketForm(name, token, {mode: 'bug', type: 'bug',
+            rows: feedback});
+        }),
+        nvpButton(tr('Feedback geben'), 'new-feedback', function () {
+          nvpOpenTicketForm(name, token, {mode: 'feedback', type: 'feedback',
+            rows: feedback});
+        }))));
 
   /* GH-128: Der eine Issues-Sync steht in der Header-Aktionszeile und wird
      erst nach dem Laden sichtbar, wenn das Projekt den Sync per Opt-in
@@ -2628,9 +2634,12 @@ NV.views.project = async function project(context, token) {
         });
       }, 'nv-primary')
     : null;
+  var issuesGroup = null;
   if (issuesSync) {
     issuesSync.setAttribute('hidden', '');
-    heroActions.append(issuesSync);
+    issuesGroup = el('div', {class: 'nv-hero-action-group',
+      'data-nv-hero-group': 'issues', hidden: ''}, issuesSync);
+    heroActions.append(issuesGroup);
   }
 
   function nvpSyncPauseBadge(active) {
@@ -2732,7 +2741,9 @@ NV.views.project = async function project(context, token) {
   pill.textContent = String(running ? tr('läuft') : tr('gestoppt'));
   stopButton.hidden = !running;
   if (issuesSync) {
-    issuesSync.hidden = !(data.github && data.github.issues_enabled);
+    var syncVisible = !!(data.github && data.github.issues_enabled);
+    issuesSync.hidden = !syncVisible;
+    if (issuesGroup) issuesGroup.hidden = !syncVisible;
   }
   var branchValue = String(data.branch || '').trim();
   if (branchValue && branchValue !== '-') {

@@ -595,6 +595,115 @@ class ProjectHeroTest(AP22ProjectBrowserTest):
             "Der Branch-Hook [data-nv-branch] fehlt")
         self.assert_clean_page()
 
+    def test_hero_actions_are_grouped_without_growing_header(self):
+        """GH-142: Header-Knöpfe sind nach Zweck gruppiert, ohne mehr Höhe.
+
+        Vorbedingung: Projektansicht, ``details[data-nv-more-actions]``
+        geschlossen. Aktion: Geometrie und Gruppierungsmerkmale der
+        ``.nv-hero-actions`` auslesen.
+
+        Erwartung: alle sichtbaren Aktionen bleiben auf einer Zeile und der
+        Held wächst nicht über die gemessene Ausgangshöhe hinaus; zugleich
+        gibt es eine sichtbare Gruppierung (Container, Trenner oder ein
+        merklich größerer Abstand zwischen zwei Zweckgruppen). Vor der
+        Korrektur hängen alle Knöpfe mit identischem 8-px-Abstand aneinander.
+        """
+        main = self.open_project()
+        main.wait_for(state="visible", timeout=20000)
+        actions = self.page.locator(".nv-hero-actions")
+        actions.wait_for(state="visible", timeout=20000)
+        metrics = self.page.evaluate("""() => {
+          const acts = document.querySelector('.nv-hero-actions');
+          const hero = document.querySelector('section[data-nv-hero]');
+          if (!acts || !hero) return null;
+          const visible = n => {
+            const r = n.getBoundingClientRect();
+            return r.width > 0 && r.height > 0 &&
+              getComputedStyle(n).visibility !== 'hidden';
+          };
+          // Kind eines geschlossenen ``details`` (das ``details`` selbst
+          // zählt als sichtbare Aktion, seine Menu-Einträge nicht).
+          const insideClosed = n => {
+            const d = n.parentElement ? n.parentElement.closest('details') : null;
+            return !!d && !d.hasAttribute('open');
+          };
+          // Sichtbare, direkt bedienbare Knoten in Lesereihenfolge.
+          const nodes = [...acts.querySelectorAll('button, summary, details')]
+            .filter(n => visible(n) && !insideClosed(n));
+          const boxes = nodes.map(n => {
+            const r = n.getBoundingClientRect();
+            return {left: r.left, right: r.right, top: r.top,
+                    center: (r.top + r.bottom) / 2};
+          }).sort((a, b) => a.left - b.left);
+          const gaps = [];
+          for (let i = 1; i < boxes.length; i++) {
+            gaps.push(boxes[i].left - boxes[i - 1].right);
+          }
+          const minGap = gaps.length ? Math.min(...gaps) : 0;
+          const maxGap = gaps.length ? Math.max(...gaps) : 0;
+          // Gruppierung: Container mit mehreren sichtbaren Aktionen oder
+          // semantisch ausgezeichneter Zweckgruppe (außer dem GH-108-Menü).
+          const containers = [...acts.querySelectorAll('*')].filter(n => {
+            if (n === acts || n.matches('button, summary, details')) return false;
+            if (!visible(n) || insideClosed(n)) return false;
+            const cls = n.className || '';
+            if (/nv-more-actions/i.test(cls)) return false;
+            const inner = [...n.querySelectorAll('button, [data-nv-action]')]
+              .filter(visible);
+            const grouped = n.getAttribute('role') === 'group' ||
+              /group|divider|separator/i.test(cls) ||
+              [...n.attributes].some(a => a.name.startsWith('data-nv-') &&
+                /group|divider|separator/i.test(a.name));
+            return inner.length >= 2 || grouped;
+          }).length;
+          const pseudoDivider = n => ['::before', '::after'].some(p => {
+            const s = getComputedStyle(n, p);
+            if (!s || s.content === 'none' || s.content === 'normal') return false;
+            return (parseFloat(s.width) || 0) > 0 || (parseFloat(s.height) || 0) > 0
+              || (parseFloat(s.borderLeftWidth) || 0) > 0
+              || (parseFloat(s.borderRightWidth) || 0) > 0
+              || (s.backgroundColor && s.backgroundColor !== 'rgba(0, 0, 0, 0)');
+          });
+          const separators = [...acts.children].filter(n => {
+            if (!visible(n)) return false;
+            if (pseudoDivider(n)) return true;
+            if (n.matches('button, details, summary')) return false;
+            if (/group|divider|separator/i.test(n.className || '')) return true;
+            const s = getComputedStyle(n);
+            return parseFloat(s.borderLeftWidth) > 0 ||
+              parseFloat(s.borderRightWidth) > 0;
+          }).length;
+          return {
+            nodeCount: nodes.length, gaps: gaps, minGap: minGap, maxGap: maxGap,
+            containers: containers, separators: separators,
+            centers: boxes.map(b => b.center),
+            rowCount: new Set(boxes.map(b => Math.round(b.top))).size,
+            heroHeight: hero.getBoundingClientRect().height
+          };
+        }""")
+        self.assertIsNotNone(metrics, "Die Header-Aktionszeile fehlt")
+        self.assertGreaterEqual(
+            metrics["nodeCount"], 3,
+            "Es fehlen sichtbare Header-Aktionen: " + repr(metrics))
+        # Kein zusätzlicher vertikaler Raum: alle Aktionen auf einer Zeile.
+        centers = metrics["centers"]
+        self.assertLessEqual(
+            max(centers) - min(centers), 3,
+            "Die Header-Knöpfe verteilen sich auf mehrere Zeilen: "
+            + repr(metrics))
+        # Recorded desktop baseline (1400x1000) plus a small rendering slack.
+        self.assertLessEqual(
+            metrics["heroHeight"], 140,
+            "Der Header nimmt zusätzliche vertikale Höhe ein: " + repr(metrics))
+        # Gruppierung nach Zweck (einer der drei zulässigen Ausdrücke).
+        grouped = (metrics["containers"] > 0 or metrics["separators"] > 0
+                   or metrics["maxGap"] - metrics["minGap"] >= 4)
+        self.assertTrue(
+            grouped,
+            "Die Header-Knöpfe sind nicht in Zweckgruppen getrennt: "
+            + repr(metrics))
+        self.assert_clean_page()
+
 
 class ProjectTabsTest(AP22ProjectBrowserTest):
     def test_tabs_switch_panels_and_expose_aria(self):

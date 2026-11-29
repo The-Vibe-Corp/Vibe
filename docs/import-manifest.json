@@ -1,6 +1,15 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-142",
+   "dateien": [
+    "bin/web/nova-project.js",
+    "bin/web/nova.css"
+   ],
+   "datum": "2026-11-29",
+   "grund": "GH-142: Drei rein darstellende Layoutkorrekturen. Das Projekt-Suchfeld der Startseite teilt Hoehe und Mittelachse mit dem Clear-Knopf (36 px, 24rem breite Suche, Rahmen/Hintergrund wie andere Suchfelder). Die Kopf-Aktionen der Projektansicht sind in einer Zeile nach Zweck gruppiert (Laufsteuerung, Pruefmenue, Anlegen, Issues-Sync) und durch dezente Trennlinien getrennt, ohne die Heldhoehe zu vergroessern. Die beiden Schnellfiltergruppen der Arbeit-Ansicht sind durch eine Linie getrennt, ohne eine neue Zeile zu belegen. Groesse und SHA-256 von bin/web/nova-project.js und bin/web/nova.css wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-139",
    "dateien": [
     "bin/web/nova-output.js",
@@ -2020,9 +2029,9 @@
    "sha256": "902c2db6cc492c00f375a881790554cbc4c57f77b9862ab8c0dd3513d30cd9ec"
   },
   {
-   "bytes": 143010,
+   "bytes": 143759,
    "path": "bin/web/nova-project.js",
-   "sha256": "c235fd16e23fe594cb0b0af0f670c506d65d754bdc9301a97aa85c499ce0ae70"
+   "sha256": "01cc51b9102a7a16815775ee6c74c476140992e2545f4a5c0d769ecfdc742ecf"
   },
   {
    "bytes": 96758,
@@ -2035,9 +2044,9 @@
    "sha256": "5153d258e7fdff9e4a6d37ff8042c9b93a0f7f2efff854b4f68c59d37bce7630"
   },
   {
-   "bytes": 83842,
+   "bytes": 85410,
    "path": "bin/web/nova.css",
-   "sha256": "46eecbeafa6d3c21d2263a211f7dcad42c3914662e07a50a25beb152826e472d"
+   "sha256": "31ca57e1a4bb3a7630d25333164486c7ded0d64cf06c51431355e98dc9d478de"
   },
   {
    "bytes": 12751,

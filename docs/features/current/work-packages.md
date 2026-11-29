@@ -83,7 +83,9 @@ current.
   the board/list instead of the `ready` column and stay behind the
   `Show done` toggle (GH-82). The `Show done` toggle now sits directly to the
   right of the search field; quick filters are in a row above the search
-  (GH-108). Its number counts closed tickets of every type — packages, bugs,
+  (GH-108). Since GH-142 the kind and state chip groups in that row are
+  separated by a thin vertical rule, without a new row or added height.
+  Its number counts closed tickets of every type — packages, bugs,
   and feedback — while the separate `Erledigt` overview tile remains a
   package-only metric (GH-121). With the GitHub issue-sync opt-in, the
   `Sync issues` action sits in the shared project header action row, visible
