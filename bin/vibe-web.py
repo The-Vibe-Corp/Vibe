@@ -1730,12 +1730,15 @@ class H(BaseHTTPRequestHandler):
                     known(name)
             extra = {}
             if u.path == "/api/agents":
-                # GH-57: Der Aktualisieren-Knopf holt die Modelle live und
-                # schreibt den Cache; GET /api/agents nutzt ihn danach.
+                # GH-57/GH-130: Der Aktualisieren-Knopf holt die Modelle live
+                # und schreibt den Cache; GET /api/agents nutzt ihn danach.
                 if body.get("action") != "refresh_models":
                     ok, msg = False, "Unbekannte Aktion"
                 else:
-                    ok, msg = vibe.models_refresh()
+                    result = vibe.models_refresh()
+                    ok = bool(result.get("ok"))
+                    msg = str(result.get("message") or "")
+                    extra["errors"] = list(result.get("errors") or [])
                     if ok:
                         extra.update(vibe_services.agents_info(vibe))
             elif u.path == "/api/security":
@@ -2899,6 +2902,8 @@ if __name__ == "__main__":
     TOKFILE = os.path.join(RESOLVED.runtime, "web.token")
     INSTFILE = os.path.join(RESOLVED.runtime, "web.instance")
     TOKEN, INSTANCE = prepare_runtime()
+    # GH-130: Modell-Cache beim Start und danach täglich aktualisieren.
+    vibe.models_start_refresh_scheduler()
     # Selber Testpin wie oben: SRV bleibt Modulattribut (tests/unit).
     SRV = ThreadingHTTPServer((BIND, PORT), H)  # pylint: disable=invalid-name
     # Keine daemon-Handler: server_close() wartet auf die Streams, die STOP

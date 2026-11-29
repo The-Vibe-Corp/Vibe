@@ -27,6 +27,7 @@ import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -414,6 +415,188 @@ class CatalogCliTest(unittest.TestCase):
             result = self.run_cli(Path(tmp))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("kein modellkatalog", result.stdout.lower())
+
+
+# ---------------------------------------------------------------------------
+# GH-130: models.dev laden und Harness-IDs mit Details abgleichen
+# ---------------------------------------------------------------------------
+
+# Antwortkörper im Format von https://models.dev/api.json. Zwei Anbieter mit
+# überlappenden Modell-IDs, damit sowohl exakte Treffer als auch die eindeutige
+# Anbieter-Zuordnung geprüft werden können.
+MODELS_DEV_ANTWORT = {
+    "openai": {
+        "name": "OpenAI",
+        "models": {
+            "gpt-x": {
+                "name": "GPT X",
+                "limit": {"context": 200000, "output": 8192},
+                "modalities": {"input": ["text", "image"], "output": ["text"]},
+                "release_date": "2026-01-15",
+                "last_updated": "2026-02-01",
+                "status": "stable",
+                "cost": {"input": 0.15, "output": 0.6},
+            },
+            "gpt-mini": {
+                "name": "GPT Mini",
+                "limit": {"context": 16000},
+            },
+        },
+    },
+    "anthropic": {
+        "name": "Anthropic",
+        "models": {
+            "claude-y": {"name": "Claude Y", "limit": {"context": 100000}},
+        },
+    },
+}
+
+
+class ModelsDevLoadTest(unittest.TestCase):
+    """``load_models_dev``: url, Fetcher, Fehler — alles ohne Netzwerk."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.models = load_module(MODULE, "vibe_models_gh130_load")
+
+    def fetcher(self, body):
+        calls = []
+
+        def fetch(url, timeout):
+            calls.append((url, timeout))
+            if isinstance(body, Exception):
+                raise body
+            return body if isinstance(body, bytes) else body.encode("utf-8")
+
+        return fetch, calls
+
+    def test_fetcher_bytes_become_providers_and_url_timeout_are_passed(self):
+        fetch, calls = self.fetcher(json.dumps(MODELS_DEV_ANTWORT))
+
+        result = self.models.load_models_dev(
+            url="https://example.invalid/api.json", timeout=7, fetcher=fetch)
+
+        self.assertTrue(result["ok"], str(result))
+        self.assertEqual("", result["error"])
+        self.assertEqual(MODELS_DEV_ANTWORT, result["providers"])
+        self.assertEqual([("https://example.invalid/api.json", 7)], calls)
+
+    def test_default_url_and_environment_override(self):
+        fetch, calls = self.fetcher("{}")
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.models.load_models_dev(fetcher=fetch)
+        self.assertEqual("https://models.dev/api.json", calls[-1][0])
+
+        with mock.patch.dict(os.environ,
+                             {"VIBE_MODELS_DEV_URL": "https://test.local/api.json"}):
+            self.models.load_models_dev(fetcher=fetch)
+        self.assertEqual("https://test.local/api.json", calls[-1][0],
+                         "VIBE_MODELS_DEV_URL ersetzt die Standard-URL")
+
+    def test_local_file_url_needs_no_network(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "api.json"
+            path.write_text(json.dumps(MODELS_DEV_ANTWORT), encoding="utf-8")
+            with mock.patch.dict(os.environ, {"VIBE_MODELS_DEV_URL": path.as_uri()}):
+                result = self.models.load_models_dev(timeout=1)
+
+        self.assertTrue(result["ok"], str(result))
+        self.assertEqual(set(MODELS_DEV_ANTWORT), set(result["providers"]))
+
+    def test_invalid_json_is_reported_without_raising(self):
+        fetch, _calls = self.fetcher("{kein json")
+
+        result = self.models.load_models_dev(fetcher=fetch)
+
+        self.assertFalse(result["ok"])
+        self.assertEqual({}, result["providers"])
+        self.assertTrue(result["error"], "Ungültiges JSON nennt einen Fehler")
+
+    def test_unexpected_shape_is_reported_without_raising(self):
+        for body in ("[]", '"text"', '{"providers": 42}'):
+            with self.subTest(body=body):
+                fetch, _calls = self.fetcher(body)
+                result = self.models.load_models_dev(fetcher=fetch)
+                self.assertFalse(result["ok"], body)
+                self.assertEqual({}, result["providers"])
+                self.assertTrue(result["error"])
+
+    def test_fetch_errors_are_collected_instead_of_raised(self):
+        for error in (OSError("kein Netz"), TimeoutError("zu langsam")):
+            with self.subTest(error=error):
+                fetch, _calls = self.fetcher(error)
+                result = self.models.load_models_dev(fetcher=fetch)
+                self.assertFalse(result["ok"])
+                self.assertEqual({}, result["providers"])
+                self.assertIn(str(error), result["error"])
+
+
+class ModelsDevMatchTest(unittest.TestCase):
+    """``match_models_dev``: Treffer, Eindeutigkeit und echte Feldwerte."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.models = load_module(MODULE, "vibe_models_gh130_match")
+
+    def test_exact_provider_model_match_populates_all_detail_fields(self):
+        today = date.today().isoformat()
+
+        result = self.models.match_models_dev(
+            MODELS_DEV_ANTWORT, ["openai/gpt-x"])
+
+        self.assertEqual([], result["unmatched"])
+        detail = result["details"]["openai/gpt-x"]
+        self.assertEqual("GPT X", detail["name"])
+        self.assertEqual("openai", detail["anbieter"])
+        self.assertIn("200000", str(detail["kontext"]).replace(".", ""))
+        self.assertIn("8192", str(detail["max_output"]).replace(".", ""))
+        self.assertTrue(detail["bild"], "models.dev meldet Bild-Eingabe")
+        self.assertEqual("2026-01-15", detail["veroeffentlicht"])
+        self.assertEqual("2026-02-01", detail["aktualisiert"])
+        self.assertEqual("stable", detail["status"])
+        preis = detail["preis"]
+        for key in ("status", "text", "quelle", "stand"):
+            self.assertIn(key, preis)
+        self.assertEqual("models.dev", preis["quelle"])
+        self.assertRegex(preis["stand"], r"^\d{4}-\d{2}-\d{2}$")
+        self.assertTrue(preis["text"], "Ein Preis mit Tarif hat einen Text")
+        self.assertTrue(preis["status"], "Ein Preis mit Tarif hat einen Status")
+        self.assertIn("200000", str(detail["fakten"]["kontext"]["wert"]).replace(".", ""))
+        for field, fact in detail["fakten"].items():
+            with self.subTest(field=field):
+                self.assertEqual("fakt", fact["art"])
+                self.assertEqual("models.dev", fact["quelle"])
+                self.assertEqual(today, fact["datum"])
+        self.assertEqual({"name": "models.dev", "datum": today},
+                         detail["quelldaten"])
+
+    def test_unique_provider_is_used_when_only_model_id_is_given(self):
+        result = self.models.match_models_dev(
+            MODELS_DEV_ANTWORT, ["claude-y"])
+
+        self.assertEqual([], result["unmatched"])
+        self.assertEqual("anthropic", result["details"]["claude-y"]["anbieter"])
+        self.assertEqual("Claude Y", result["details"]["claude-y"]["name"])
+
+    def test_missing_fields_are_not_invented(self):
+        result = self.models.match_models_dev(
+            MODELS_DEV_ANTWORT, ["openai/gpt-mini"])
+
+        detail = result["details"]["openai/gpt-mini"]
+        self.assertFalse(detail["bild"], "Ohne modalities bleibt bild=false")
+        self.assertIn(str(detail.get("veroeffentlicht", "")), ("", "None"))
+        self.assertIn(str(detail.get("aktualisiert", "")), ("", "None"))
+        self.assertEqual("bekannt", detail["status"])
+        self.assertIn("preis", detail)
+
+    def test_unknown_ids_are_reported_as_unmatched(self):
+        result = self.models.match_models_dev(
+            MODELS_DEV_ANTWORT,
+            ["openai/gpt-x", "openai/gibts-nicht", "unbekannt/irgendwas"])
+
+        self.assertEqual(["openai/gibts-nicht", "unbekannt/irgendwas"],
+                         result["unmatched"])
+        self.assertEqual(["openai/gpt-x"], list(result["details"]))
 
 
 if __name__ == "__main__":

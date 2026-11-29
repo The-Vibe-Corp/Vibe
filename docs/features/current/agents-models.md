@@ -51,18 +51,32 @@ agent cannot be demoted.
   every non-unknown value and marks prices older than 90 days as stale.
 - The live model list comes from the active harness (`opencode models` or
   `pi --list-models`); it determines what can actually be selected.
-- `<state>/models-cache.json` caches that list and is refreshed only through
-  `POST /api/agents` with `action=refresh_models`. The update also looks up each
-  live model in the local catalogue and persists the enriched details (`info`)
-  together with the IDs that lack complete data (`info_unvollstaendig`). GET and
-  POST replies use the persisted view; a failed refresh leaves the cache
-  untouched. Missing, incomplete and stale catalogue values get an explicit
-  `hinweis` instead of an unexplained "unknown".
+- The list is refreshed on application startup, once per day through a
+  background scheduler, and when the user presses the refresh button in the
+  Nova settings model list (`GH-130`).
+- Every refresh starts from scratch: it queries all models and providers from
+  the configured harness, fetches the detailed catalogue from
+  `https://models.dev/api.json` (the underlying catalogue when that is
+  unavailable), matches harness IDs to catalogue entries and replaces the
+  previous list. Details cover name, provider, context size, maximum output,
+  image support, release and update dates, status and price, each with its
+  source and date. Values no source provides stay explicitly unknown with an
+  explanation (`hinweis`) instead of being invented.
+- `<state>/models-cache.json` stores the refreshed view with an atomic write,
+  survives restarts and serves later GET and POST replies without another live
+  run. A cache older than 24 hours, or one without a usable timestamp, triggers
+  a refresh. Only a failed refresh leaves the previous cache untouched.
+- After a successful refresh only models currently reported by the harness are
+  shown; removed models and providers disappear and new ones appear.
+- Errors from all refresh steps are collected into one aggregated notification.
+  Data from steps that succeeded is still persisted and displayed, and a failed
+  refresh can be retried safely.
 - In the Nova settings the model table lives inside the `details[data-nv-models]`
   expandable, which is collapsed by default. Models assigned to agents, role
   defaults or profiles are marked as configured and can be shown exclusively
   with a filter toggle. The Nova "Model Catalogue" section was removed;
-  the classic dashboard keeps its catalogue view (`GH-124`).
+  the classic dashboard keeps its catalogue view (`GH-124`) and stays frozen:
+  `bin/web/app.js` is unchanged by the refresh rework (`GH-130`).
 
 ## Profiles
 
@@ -112,5 +126,6 @@ current `PROJECT_AGENTS_VERSION` is 3.
 - [GH-101](../GH-101.md) — AGENTS.md settings rework, scoped backups, managed block removed
 - [GH-109](../GH-109.md) — agents list/header/card layout, restore version selection, project assignment rows
 - [GH-124](../GH-124.md) — expandable model list, persisted local detail lookup, configured highlight/filter, Nova catalogue section removed
+- [GH-130](../GH-130.md) — startup/daily/manual model refresh, models.dev matching, persisted cache, aggregated errors
 - [V-010](../V-010.md) — complete agent management; [V-011](../V-011.md) — evidence-based catalog
 - [V-025](../V-025.md) — invalid start agent in the project selection

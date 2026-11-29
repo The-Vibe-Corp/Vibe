@@ -19,6 +19,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -1303,6 +1304,535 @@ class ModelsBrokenApiTest(ModelsBrokenDashboard):
         self.assertEqual(
             seeded, cache_path.read_text(encoding="utf-8"),
             "Fehlgeschlagener Refresh verändert den Cache nicht")
+
+
+# ---------------------------------------------------------------------------
+# GH-130: Refresh-Vertrag im Backend (Harness, models.dev, Cache, Trigger)
+# ---------------------------------------------------------------------------
+
+REFRESH_IDS = ["openai/gpt-x", "anthropic/claude-y", "opencode/neu"]
+REFRESH_DEV_PROVIDERS = {
+    "openai": {"models": {
+        "gpt-x": {"name": "GPT X", "limit": {"context": 200000, "output": 8192},
+                  "modalities": {"input": ["image"]},
+                  "release_date": "2026-01-15",
+                  "last_updated": "2026-02-01", "status": "stable",
+                  "cost": {"input": 0.15, "output": 0.6}},
+    }},
+    "anthropic": {"models": {
+        "claude-y": {"name": "Claude Y", "limit": {"context": 100000}},
+    }},
+}
+
+
+def refresh_harness(models=None, providers=None, ok=True, error=""):
+    return {"ok": ok, "harness": "opencode",
+            "models": list(REFRESH_IDS if models is None else models),
+            "providers": list(providers or []),
+            "error": error, "warning": ""}
+
+
+def refresh_dev(ok=True, providers=None, error=""):
+    return {"ok": ok, "providers": (
+        REFRESH_DEV_PROVIDERS if providers is None else providers),
+            "error": error}
+
+
+class ModelsRefreshBackendFixture(unittest.TestCase):
+    """In-Prozess-CLI mit isoliertem Zustand und falschen externen Quellen."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.home = self.root / "home"
+        self.agents = self.home / ".config" / "opencode" / "agents"
+        self.agents.mkdir(parents=True)
+        self.state = self.root / "_toolchain"
+        self.state.mkdir()
+        self.cli = load_vibe_cli(self.root, self.home, self.state, self.agents)
+        self.cache = self.state / "models-cache.json"
+        self.addCleanup(self.tmp.cleanup)
+        harness_patcher = mock.patch.object(
+            self.cli.vibe_harness, "list_models",
+            return_value=refresh_harness())
+        # create=True: vor der Implementierung zeigt der Test den falschen
+        # Refresh-Vertrag, nicht einen bereits fehlgeschlagenen Patch-Aufbau.
+        dev_patcher = mock.patch.object(
+            self.cli.vibe_models, "load_models_dev",
+            return_value=refresh_dev(), create=True)
+        self.harness = harness_patcher.start()
+        self.dev = dev_patcher.start()
+        self.addCleanup(harness_patcher.stop)
+        self.addCleanup(dev_patcher.stop)
+
+    def write_cache(self, stand, models=None):
+        data = {"stand": stand, "models": list(REFRESH_IDS if models is None else models),
+                "info": {}, "info_unvollstaendig": []}
+        self.cache.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+    def ago(self, seconds):
+        moment = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(
+            seconds=seconds)
+        return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class ModelsRefreshContractTest(ModelsRefreshBackendFixture):
+    """``models_refresh``: vollständige Daten, Cache, Fehler, Wiederholung."""
+
+    def test_refresh_returns_contract_dict_and_persists_all_harness_models(self):
+        self.harness.return_value = refresh_harness(providers=["werkzeug"])
+        result = self.cli.models_refresh()
+
+        for key in ("ok", "message", "errors", "models", "providers", "stand",
+                    "persisted", "partial"):
+            self.assertIn(key, result, "Antwort fehlt " + key)
+        self.assertTrue(result["ok"], str(result))
+        self.assertTrue(result["persisted"])
+        self.assertFalse(result["partial"])
+        self.assertEqual([], result["errors"])
+        self.assertEqual(REFRESH_IDS, result["models"])
+        self.assertIsInstance(result["message"], str)
+        self.assertTrue(result["message"].strip())
+        self.harness.assert_called_once()
+        self.dev.assert_called_once()
+
+        cache = json.loads(self.cache.read_text(encoding="utf-8"))
+        self.assertIsInstance(cache["stand"], str)
+        self.assertRegex(cache["stand"], r"^\d{4}-\d{2}-\d{2}T")
+        self.assertEqual(REFRESH_IDS, cache["models"])
+        self.assertEqual({"openai", "anthropic", "opencode", "werkzeug"},
+                         set(cache["providers"]),
+                         "Anbieter aus IDs und Harness-Antwort sind vollständig")
+        for model_id in REFRESH_IDS:
+            self.assertIn(model_id, cache["info"])
+
+    def test_models_dev_details_win_and_gaps_get_an_explanation(self):
+        self.cli.models_refresh()
+
+        cache = json.loads(self.cache.read_text(encoding="utf-8"))
+        detail = cache["info"]["openai/gpt-x"]
+        self.assertEqual("GPT X", detail["name"])
+        self.assertEqual("openai", detail["anbieter"])
+        self.assertIn("200000", str(detail.get("kontext", "")).replace(".", ""))
+        self.assertIn("8192", str(detail.get("max_output", "")).replace(".", ""))
+        self.assertTrue(detail.get("bild"))
+        self.assertEqual("2026-01-15", detail.get("veroeffentlicht"))
+        self.assertEqual("models.dev", detail["preis"]["quelle"])
+        self.assertEqual("models.dev", detail["quelldaten"]["name"])
+        self.assertIn("models.dev",
+                      json.dumps(detail["fakten"], ensure_ascii=False))
+        # Ein Treffer ohne models.dev-Eintrag bleibt in der Liste, behält aber
+        # einen klaren Hinweis statt erfundener Angaben.
+        self.assertTrue(cache["info"]["opencode/neu"].get("hinweis"))
+
+    def test_persisted_cache_survives_a_fresh_vibe_read_without_live_calls(self):
+        refreshed = self.cli.models_refresh()
+        cache = json.loads(self.cache.read_text(encoding="utf-8"))
+
+        fresh = load_vibe_cli(self.root, self.home, self.state, self.agents)
+        with mock.patch.object(fresh.vibe_harness, "list_models",
+                               side_effect=AssertionError("kein Live-Lauf")):
+            state = fresh.models_state()
+        self.assertEqual(cache["models"], state["models"])
+        self.assertEqual(cache["stand"], state["stand"])
+        self.assertEqual(refreshed["stand"], state["stand"])
+        self.assertEqual("GPT X", state["info"]["openai/gpt-x"]["name"])
+
+    def test_second_refresh_removes_missing_models_and_adds_new_ones(self):
+        first = self.cli.models_refresh()
+        self.assertTrue(first["ok"], str(first))
+
+        later_ids = ["openai/gpt-x", "opencode/neu2"]
+        self.harness.return_value = refresh_harness(models=later_ids)
+        second = self.cli.models_refresh()
+
+        self.assertTrue(second["ok"], str(second))
+        cache = json.loads(self.cache.read_text(encoding="utf-8"))
+        self.assertEqual(later_ids, cache["models"])
+        self.assertIn("opencode/neu2", cache["info"])
+        for removed in ("anthropic/claude-y", "opencode/neu"):
+            self.assertNotIn(removed, cache["models"])
+            self.assertNotIn(removed, cache["info"])
+        self.assertEqual({"openai", "opencode"}, set(cache["providers"]))
+
+    def test_harness_failure_keeps_the_old_cache_and_retry_succeeds(self):
+        first = self.cli.models_refresh()
+        self.assertTrue(first["ok"], str(first))
+        before = self.cache.read_text(encoding="utf-8")
+        self.harness.reset_mock()
+        self.harness.side_effect = self.cli.vibe_harness.HarnessError(
+            "Harness nicht erreichbar")
+
+        failed = self.cli.models_refresh()
+
+        self.assertFalse(failed["ok"], str(failed))
+        self.assertFalse(failed["persisted"])
+        self.assertTrue(failed["errors"], "Fehler werden gesammelt")
+        self.assertTrue(any("Harness nicht erreichbar" in error
+                            for error in failed["errors"]), str(failed))
+        self.assertIn("Harness nicht erreichbar", failed["message"])
+        self.assertEqual(before, self.cache.read_text(encoding="utf-8"))
+
+        self.harness.side_effect = None
+        self.harness.return_value = refresh_harness(
+            models=["openai/gpt-x", "opencode/neuere"])
+        retried = self.cli.models_refresh()
+        self.assertTrue(retried["ok"], str(retried))
+        self.assertEqual([], retried["errors"])
+        cache = json.loads(self.cache.read_text(encoding="utf-8"))
+        self.assertEqual(["openai/gpt-x", "opencode/neuere"], cache["models"])
+
+    def test_all_errors_are_aggregated_into_one_message(self):
+        self.harness.side_effect = self.cli.vibe_harness.HarnessError(
+            "Harness antwortet nicht")
+        self.dev.return_value = refresh_dev(ok=False, error="models.dev: HTTP 500")
+
+        result = self.cli.models_refresh()
+
+        self.assertFalse(result["ok"])
+        self.assertIsInstance(result["errors"], list)
+        self.assertGreaterEqual(len(result["errors"]), 2, str(result))
+        joined = " | ".join(result["errors"])
+        self.assertIn("Harness antwortet nicht", joined)
+        self.assertIn("models.dev: HTTP 500", joined)
+        self.assertIsInstance(result["message"], str)
+        self.assertIn("Harness antwortet nicht", result["message"])
+        self.assertIn("models.dev: HTTP 500", result["message"])
+        self.assertFalse(self.cache.exists(), "Totalfehler schreibt keinen Cache")
+
+    def test_models_dev_failure_is_partial_success_and_retry_fills_details(self):
+        self.dev.return_value = refresh_dev(ok=False, error="models.dev nicht erreichbar")
+
+        partial = self.cli.models_refresh()
+
+        self.assertTrue(partial["ok"], "Harness-Daten bleiben brauchbar: " + str(partial))
+        self.assertTrue(partial["partial"])
+        self.assertTrue(partial["persisted"])
+        self.assertTrue(any("models.dev nicht erreichbar" in error
+                            for error in partial["errors"]))
+        self.assertIn("models.dev nicht erreichbar", partial["message"])
+        cache = json.loads(self.cache.read_text(encoding="utf-8"))
+        self.assertEqual(REFRESH_IDS, cache["models"],
+                         "Teildaten werden nicht verworfen")
+        self.assertNotEqual(
+            "models.dev",
+            cache["info"]["openai/gpt-x"].get("quelldaten", {}).get("name", ""),
+            "Ohne models.dev darf kein models.dev-Quellvermerk entstehen")
+
+        self.dev.return_value = refresh_dev()
+        full = self.cli.models_refresh()
+        self.assertTrue(full["ok"], str(full))
+        self.assertFalse(full["partial"])
+        self.assertEqual([], full["errors"])
+        cache = json.loads(self.cache.read_text(encoding="utf-8"))
+        self.assertEqual("models.dev",
+                         cache["info"]["openai/gpt-x"]["quelldaten"]["name"])
+
+    def test_models_dev_failure_preserves_previously_retrieved_details_for_live_models(self):
+        """Teilfehler darf bereits gespeicherte Details live Modelle nicht löschen."""
+        ids = ["acme/alpha", "acme/beta", "acme/gamma"]
+        self.harness.return_value = refresh_harness(models=ids)
+        self.dev.return_value = refresh_dev(providers={"acme": {"models": {
+            "alpha": {"name": "Acme Alpha",
+                      "limit": {"context": 250000, "output": 16000},
+                      "modalities": {"input": ["image"]},
+                      "release_date": "2026-03-01", "last_updated": "2026-03-10",
+                      "status": "stable",
+                      "cost": {"input": 0.2, "output": 0.8}},
+            "beta": {"name": "Acme Beta", "limit": {"context": 120000},
+                     "status": "stable", "cost": {"input": 0.3, "output": 0.9}},
+            "gamma": {"name": "Acme Gamma", "limit": {"context": 64000},
+                      "status": "stable", "cost": {"input": 0.1, "output": 0.4}},
+        }}})
+
+        first = self.cli.models_refresh()
+        self.assertTrue(first["ok"], str(first))
+        self.assertFalse(first["partial"], str(first))
+        saved = json.loads(self.cache.read_text(encoding="utf-8"))["info"]
+        for model_id in ("acme/alpha", "acme/beta"):
+            self.assertEqual("models.dev", saved[model_id]["quelldaten"]["name"],
+                             model_id + " muss zuvor echte models.dev-Details haben")
+            self.assertTrue(saved[model_id]["kontext"])
+            self.assertEqual("bekannt", saved[model_id]["preis"]["status"])
+
+        # Zweiter Lauf: alpha und beta bleiben live, gamma ist verschwunden;
+        # models.dev ist nicht erreichbar.
+        self.harness.return_value = refresh_harness(
+            models=["acme/alpha", "acme/beta"])
+        self.dev.return_value = refresh_dev(
+            ok=False, error="models.dev nicht erreichbar")
+
+        second = self.cli.models_refresh()
+
+        self.assertTrue(second["ok"], str(second))
+        self.assertTrue(second["partial"], str(second))
+        self.assertTrue(second["persisted"], str(second))
+        self.assertTrue(any("models.dev nicht erreichbar" in error
+                            for error in second["errors"]), str(second))
+        self.assertIn("models.dev nicht erreichbar", second["message"])
+        cache = json.loads(self.cache.read_text(encoding="utf-8"))
+        self.assertEqual(["acme/alpha", "acme/beta"], cache["models"])
+        for model_id in ("acme/alpha", "acme/beta"):
+            self.assertIn(model_id, cache["info"])
+            for field in ("kontext", "quelldaten", "preis", "status",
+                          "veroeffentlicht", "max_output"):
+                self.assertEqual(
+                    saved[model_id].get(field), cache["info"][model_id].get(field),
+                    model_id + ": " + field
+                    + " darf bei einem Teilfehler nicht verloren gehen")
+            self.assertEqual("models.dev",
+                             cache["info"][model_id]["quelldaten"]["name"])
+            self.assertTrue(cache["info"][model_id]["kontext"])
+            self.assertEqual("bekannt", cache["info"][model_id]["preis"]["status"])
+        self.assertNotIn("acme/gamma", cache["models"])
+        self.assertNotIn("acme/gamma", cache["info"])
+
+    def test_unexpected_source_exception_does_not_escape_the_refresh(self):
+        for target in (self.harness, self.dev):
+            with self.subTest(target=target):
+                self.cache.unlink(missing_ok=True)
+                self.harness.side_effect = None
+                self.dev.side_effect = None
+                self.harness.return_value = refresh_harness()
+                self.dev.return_value = refresh_dev()
+                target.side_effect = RuntimeError("unerwarteter Fehler")
+
+                result = self.cli.models_refresh()
+
+                self.assertIsInstance(result, dict)
+                self.assertTrue(any("unerwarteter Fehler" in error
+                                    for error in result["errors"]), str(result))
+
+
+class ModelsRefreshScheduleTest(ModelsRefreshBackendFixture):
+    """``models_refresh_if_due`` und der Tages-Scheduler."""
+
+    def canned(self, **changes):
+        data = {"ok": True, "message": "Modelle aktualisiert", "errors": [],
+                "models": list(REFRESH_IDS), "providers": ["openai"],
+                "stand": self.ago(0), "persisted": True, "partial": False,
+                "skipped": False}
+        data.update(changes)
+        return data
+
+    def test_refresh_if_due_runs_when_the_cache_is_missing(self):
+        with mock.patch.object(self.cli, "models_refresh",
+                               return_value=self.canned()) as refresh:
+            result = self.cli.models_refresh_if_due()
+
+        self.assertFalse(result["skipped"])
+        self.assertEqual(1, refresh.call_count)
+
+    def test_refresh_if_due_skips_a_fresh_cache_without_touching_external_sources(self):
+        self.write_cache(self.ago(60))
+        with mock.patch.object(self.cli, "models_refresh",
+                               return_value=self.canned()) as refresh:
+            with mock.patch.object(self.cli.vibe_harness, "list_models",
+                                   side_effect=AssertionError("kein Harness-Lauf")):
+                result = self.cli.models_refresh_if_due()
+
+        self.assertTrue(result["skipped"], str(result))
+        self.assertEqual(0, refresh.call_count)
+
+    def test_refresh_if_due_runs_for_stale_forced_and_malformed_stand(self):
+        cases = (
+            ("veraltet", lambda: self.write_cache(self.ago(90000)), {}),
+            ("erzwungen", lambda: self.write_cache(self.ago(1)), {"force": True}),
+            ("unlesbarer Stand", lambda: self.write_cache("kein Datum"), {}),
+            ("fehlender Stand", lambda: self.write_cache(""), {}),
+        )
+        for label, prepare, kwargs in cases:
+            with self.subTest(label=label):
+                self.cache.unlink(missing_ok=True)
+                prepare()
+                with mock.patch.object(self.cli, "models_refresh",
+                                       return_value=self.canned()) as refresh:
+                    result = self.cli.models_refresh_if_due(**kwargs)
+                self.assertFalse(result["skipped"], label)
+                self.assertEqual(1, refresh.call_count, label)
+
+    def test_scheduler_starts_immediately_ticks_and_can_be_stopped(self):
+        events = []
+        forced = []
+
+        def on_tick(value):
+            events.append(value)
+
+        def fake_refresh_if_due(force=False, **_kwargs):
+            forced.append(force)
+            return self.canned(skipped=not force)
+
+        with mock.patch.object(self.cli, "models_refresh",
+                               return_value=self.canned()) as immediate:
+            with mock.patch.object(self.cli, "models_refresh_if_due",
+                                   side_effect=fake_refresh_if_due) as due:
+                stop = self.cli.models_start_refresh_scheduler(
+                    interval_seconds=0.02, on_tick=on_tick)
+                self.assertIsInstance(stop, threading.Event)
+                deadline = time.time() + 5
+                while time.time() < deadline and len(events) < 3:
+                    time.sleep(0.02)
+                self.assertGreaterEqual(len(events), 3,
+                                        "Der Scheduler meldet mehrere Läufe")
+                self.assertTrue(immediate.called or any(forced),
+                                "Der erste Lauf ist erzwungen")
+                self.assertGreaterEqual(due.call_count, 2)
+                stop.set()
+                time.sleep(0.1)
+                stopped_at = len(events)
+                time.sleep(0.15)
+                self.assertLessEqual(len(events), stopped_at + 1,
+                                     "Nach dem Stoppt gibt es keine weiteren Ticks")
+
+    def test_web_startup_wires_the_daily_refresh_scheduler(self):
+        source = WEB.read_text(encoding="utf-8")
+        startup = source.split('if __name__ == "__main__":', 1)[-1]
+        self.assertRegex(
+            startup, r"models_start_refresh_scheduler\s*\(",
+            "Der Web-Start registriert den täglichen Modell-Refresh")
+
+
+# ---------------------------------------------------------------------------
+# GH-130: HTTP-Antwort des Refresh-Buttons (Aggregation und Teildaten)
+# ---------------------------------------------------------------------------
+
+MODELS_DEV_API_SAMPLE = {
+    "openai": {"models": {
+        "gpt-x": {"name": "GPT X", "limit": {"context": 200000},
+                  "modalities": {"input": ["image"]},
+                  "cost": {"input": 0.15, "output": 0.6}},
+    }},
+    "anthropic": {"models": {
+        "claude-y": {"name": "Claude Y", "limit": {"context": 100000}},
+    }},
+}
+
+FAKE_OPENCODE_REFRESH = """#!/usr/bin/env bash
+case "$1" in
+  --version)
+    printf 'opencode 2.1.4\\n'
+    exit 0
+    ;;
+  models)
+    printf 'openai/gpt-x\\nanthropic/claude-y\\nopencode/neu\\n'
+    exit 0
+    ;;
+esac
+exit 2
+"""
+
+
+class ModelsDevApiDashboard(ModelsDashboard):
+    """Server mit lokalem models.dev-Attrappen-JSON (kein Netzwerk)."""
+
+    FAKE_SCRIPT = FAKE_OPENCODE_REFRESH
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dev_tmp = tempfile.TemporaryDirectory()
+        cls.dev_file = Path(cls.dev_tmp.name) / "models-dev.json"
+        cls.dev_file.write_text(
+            json.dumps(MODELS_DEV_API_SAMPLE, ensure_ascii=False),
+            encoding="utf-8")
+        cls.saved_dev_url = os.environ.get("VIBE_MODELS_DEV_URL")
+        os.environ["VIBE_MODELS_DEV_URL"] = cls.dev_file.as_uri()
+        try:
+            super().setUpClass()
+        except Exception:
+            cls.restore_dev_url()
+            cls.dev_tmp.cleanup()
+            raise
+
+    @classmethod
+    def restore_dev_url(cls):
+        if cls.saved_dev_url is None:
+            os.environ.pop("VIBE_MODELS_DEV_URL", None)
+        else:
+            os.environ["VIBE_MODELS_DEV_URL"] = cls.saved_dev_url
+
+    @classmethod
+    def tearDownClass(cls):
+        try:
+            super().tearDownClass()
+        finally:
+            cls.restore_dev_url()
+            cls.dev_tmp.cleanup()
+
+    def setUp(self):
+        super().setUp()
+        # Jeder Fall startet mit einer gültigen models.dev-Antwort; ein Fall,
+        # der bewusst eine defekte Antwort schreibt, darf den nächsten nicht
+        # beeinflussen (unabhängige Tests trotz gemeinsamem Server).
+        self.dev_file.write_text(
+            json.dumps(MODELS_DEV_API_SAMPLE, ensure_ascii=False),
+            encoding="utf-8")
+
+    def write_dev_answer(self, data):
+        self.dev_file.write_text(json.dumps(data, ensure_ascii=False),
+                                 encoding="utf-8")
+
+
+class ModelsRefreshApiTest(ModelsDevApiDashboard):
+    """POST /api/agents {action:'refresh_models'} liefert die Aggregation."""
+
+    def test_successful_reply_has_errors_list_message_and_fresh_data(self):
+        status, body = self.post("/api/agents", {"action": "refresh_models"})
+
+        self.assertEqual(200, status, str(body))
+        self.assertTrue(body["ok"], str(body))
+        self.assertIn("errors", body)
+        self.assertIsInstance(body["errors"], list)
+        self.assertIsInstance(body["message"], str)
+        self.assertTrue(body["message"].strip())
+        self.assertEqual(["openai/gpt-x", "anthropic/claude-y", "opencode/neu"],
+                         body["models"])
+        self.assertEqual("GPT X",
+                         body["model_details"]["openai/gpt-x"]["name"])
+        self.assertEqual("models.dev",
+                         body["model_details"]["openai/gpt-x"]["quelldaten"]["name"])
+
+    def test_models_dev_failure_still_persists_models_and_reports_one_error(self):
+        self.write_dev_answer({"ungueltig": "kein models-Objekt"})
+        status, body = self.post("/api/agents", {"action": "refresh_models"})
+
+        self.assertEqual(200, status, str(body))
+        self.assertTrue(body["ok"], "Harness-Daten bleiben erhalten: " + str(body))
+        self.assertTrue(body["errors"], "models.dev-Fehler erscheinen in errors")
+        self.assertIn("models.dev", " ".join(str(e) for e in body["errors"])
+                      + body["message"])
+        self.assertEqual(3, len(body["models"]))
+        cache = json.loads(
+            (self.state / "models-cache.json").read_text(encoding="utf-8"))
+        self.assertEqual(3, len(cache["models"]))
+
+    def test_failed_refresh_reports_errors_without_data_and_retry_succeeds(self):
+        _status, first = self.post("/api/agents", {"action": "refresh_models"})
+        self.assertTrue(first["ok"], str(first))
+        cache_path = self.state / "models-cache.json"
+        before = cache_path.read_text(encoding="utf-8")
+        stub = self.fake_bin / "opencode"
+        stub.write_text(FAKE_OPENCODE_BROKEN, encoding="utf-8")
+        try:
+            status, body = self.post("/api/agents", {
+                "action": "refresh_models"})
+            self.assertFalse(body["ok"], str(body))
+            self.assertIsInstance(body["errors"], list)
+            self.assertTrue(body["errors"])
+            self.assertTrue(body["message"].strip())
+            self.assertNotIn("models", body)
+            self.assertNotIn("model_details", body)
+            self.assertEqual(before, cache_path.read_text(encoding="utf-8"))
+        finally:
+            stub.write_text(
+                FAKE_OPENCODE_REFRESH.replace("{counter}", str(self.counter_file)),
+                encoding="utf-8")
+            stub.chmod(0o755)
+
+        status, retried = self.post("/api/agents", {"action": "refresh_models"})
+        self.assertEqual(200, status, str(retried))
+        self.assertTrue(retried["ok"], str(retried))
+        self.assertEqual([], retried["errors"])
+        self.assertIn("opencode/neu", retried["models"])
 
 
 # ---------------------------------------------------------------------------

@@ -1152,8 +1152,15 @@ function fillModels(section, agentsData) {
     'data-nv-action': 'models-refresh', on: {click: async function () {
       try {
         var answer = await api('/api/agents', {action: 'refresh_models'}) || {};
+        var errors = (answer.errors || []).map(function (error) {
+          return String(error);
+        });
         if (answer.ok === false) {
-          toast(nvBackend(answer.message) || tr('Aktualisierung fehlgeschlagen'));
+          var failure = nvBackend(answer.message) || tr('Aktualisierung fehlgeschlagen');
+          if (errors.length && failure.indexOf(errors[0]) < 0) {
+            failure += ' — ' + errors.join(' · ');
+          }
+          toast(failure);
           return;
         }
         data = answer.models != null ? answer : data;
@@ -1161,10 +1168,16 @@ function fillModels(section, agentsData) {
         draw();
         var total = (data.models || []).length;
         var incomplete = (answer.info_unvollstaendig || []).length;
-        toast(incomplete
-          ? tr('Modelle aktualisiert') + ' — ' + incomplete + '/' + total
-            + ' ' + tr('unvollständig')
-          : tr('Modelle aktualisiert'));
+        var summary = answer.message
+          ? nvBackend(answer.message)
+          : (incomplete
+            ? tr('Modelle aktualisiert') + ' — ' + incomplete + '/' + total
+              + ' ' + tr('unvollständig')
+            : tr('Modelle aktualisiert'));
+        if (errors.length && summary.indexOf(errors[0]) < 0) {
+          summary += ' — ' + errors.join(' · ');
+        }
+        toast(summary);
       } catch (failure) {
         toast(tr('Aktualisierung fehlgeschlagen: ')
           + String(failure && failure.message || failure));
@@ -1183,15 +1196,26 @@ function fillModels(section, agentsData) {
   function modelDetail(id) {
     var model = (data.model_details || {})[id] || {};
     var price = model.preis || {};
+    var source = model.quelldaten || {};
     var facts = Object.keys(model.fakten || {}).map(function (key) {
       return nvAssert(key, model.fakten[key]);
     });
     var assessments = Object.keys(model.einschaetzungen || {}).map(function (key) {
       return nvAssert(key, model.einschaetzungen[key]);
     });
+    function line(label, value) {
+      return value ? el('p', {}, el('b', {}, tr(label) + ': '), nvText(value))
+        : null;
+    }
     var content = el('div', {class: 'nv-stack', 'data-nv-model-detail': ''},
       el('p', {}, el('b', {}, tr('Anbieter') + ': '),
         nvText(model.anbieter || tr('unbekannt'))),
+      line('Kontext', model.kontext),
+      line('Max. Ausgabe', model.max_output),
+      model.bild != null ? el('p', {}, el('b', {}, tr('Bild-Eingabe') + ': '),
+        nvText(model.bild ? tr('ja') : tr('nein'))) : null,
+      line('Veröffentlicht', model.veroeffentlicht),
+      line('Aktualisiert', model.aktualisiert),
       el('p', {}, el('b', {}, tr('Preis') + ': '),
         nvText(price.text || tr('unbekannt'))),
       el('p', {}, el('b', {}, tr('Status') + ': '),
@@ -1203,7 +1227,10 @@ function fillModels(section, agentsData) {
       el('div', {}, el('b', {}, tr('Einschätzungen')), ...assessments,
         assessments.length ? null : el('div', {class: 'nv-muted'}, tr('keine Angaben'))),
       el('p', {class: 'nv-muted'}, tr('Preisquelle') + ': '
-        + nvText(price.quelle || tr('unbekannt'))));
+        + nvText(price.quelle || tr('unbekannt'))),
+      source.name ? el('p', {class: 'nv-muted', 'data-nv-model-source': ''},
+        tr('Quelldaten') + ': ' + nvText(source.name)
+        + (source.datum ? ' (' + nvText(source.datum) + ')' : '')) : null);
     var foot = nvActions();
     foot.append(el('button', {class: 'nv-btn', type: 'button',
       on: {click: function () { NV.editView.close(); }}}, tr('Schließen')));
@@ -1212,9 +1239,6 @@ function fillModels(section, agentsData) {
 
   function draw() {
     var ids = (data.models || []).slice();
-    Object.keys(data.model_details || {}).forEach(function (id) {
-      if (ids.indexOf(id) < 0) ids.push(id);
-    });
     var configured = {};
     (data.configured_models || []).forEach(function (id) {
       configured[id] = true;
