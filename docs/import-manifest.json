@@ -1,6 +1,15 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-139",
+   "dateien": [
+    "bin/web/nova-output.js",
+    "bin/web/nova.css"
+   ],
+   "datum": "2026-11-29",
+   "grund": "GH-139: In der Nova-Ausgabeansicht schliessen sich Fortsetzen und Stoppen je nach Laufzustand aus. Bei aktivem Lauf (starting/running) ist nur Stoppen sichtbar; bei beendetem, unterbrochenem oder fehlendem Lauf nur Fortsetzen, das ohne Sitzung sichtbar deaktiviert bleibt. Beide Knoepfe sind kompakt und gleich breit (min-width 7rem) statt ueber die volle Zeile zu laufen; die Fortsetzen-Hinweiszeile verschwindet mit dem Knopf. Groesse und SHA-256 der beiden Manifest-Dateien wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-128",
    "dateien": [
     "bin/web/nova-project.js",
@@ -2006,9 +2015,9 @@
    "sha256": "73082caafddfb60938ed0e74c738a217d8b46d3ab7b92b2395ad03068d812a77"
   },
   {
-   "bytes": 37677,
+   "bytes": 37864,
    "path": "bin/web/nova-output.js",
-   "sha256": "6b93d852db7be168694470fd1e842a089fa33f1eaf89e1fc643e025ddaddb292"
+   "sha256": "902c2db6cc492c00f375a881790554cbc4c57f77b9862ab8c0dd3513d30cd9ec"
   },
   {
    "bytes": 143010,
@@ -2026,9 +2035,9 @@
    "sha256": "5153d258e7fdff9e4a6d37ff8042c9b93a0f7f2efff854b4f68c59d37bce7630"
   },
   {
-   "bytes": 83412,
+   "bytes": 83842,
    "path": "bin/web/nova.css",
-   "sha256": "7a4797daa26a78f61d4656b9727c4dda148e2e2d561755e867e3b880392ac624"
+   "sha256": "46eecbeafa6d3c21d2263a211f7dcad42c3914662e07a50a25beb152826e472d"
   },
   {
    "bytes": 12751,

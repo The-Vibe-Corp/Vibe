@@ -286,8 +286,7 @@ NV.output = {
       tr('Fortsetzen'));
     var continueHint = el('small', {class: 'nv-muted', 'data-nv-continue-hint': ''},
       tr('Sendet ‚weiter‘ an die laufende Sitzung'));
-    var continueWrap = el('div', {class: 'nv-out-continue',
-      style: 'display:flex; flex-direction:column; gap:2px; min-width:0;'},
+    var continueWrap = el('div', {class: 'nv-out-continue'},
       continueButton, continueHint);
     var stopButton = el('button', {class: 'nv-btn nv-danger', type: 'button',
       'data-nv-action': 'stop'}, tr('Stoppen'));
@@ -431,6 +430,8 @@ NV.output = {
       steerInput.hidden = !canSteer;
       steerButton.hidden = !canSteer;
       stopButton.hidden = !running;
+      /* GH-139: Fortsetzen und Stoppen schließen sich je Laufzustand aus. */
+      continueWrap.hidden = running;
       piNote.hidden = !isPi;
       Object.keys(cards).forEach(function (id) { cards[id].steerRow.hidden = !canSteer; });
       syncContinue();
@@ -687,7 +688,9 @@ NV.output = {
 
     /* ---------- Start und Timer-Disziplin ---------- */
     syncMainMeta();
-    syncContinue();
+    /* GH-139: Vor dem ersten Poll gilt der gestoppte Ausgangszustand; so
+       bleibt Fortsetzen sichtbar und Stoppen verborgen, wie bisher. */
+    syncControls();
     streamMain();
     pollState();
     pollAgents();

@@ -105,6 +105,14 @@ height for the enlarged or fully expanded view. The redundant
 “läuft / Hauptagent / Subagenten” status row is no longer rendered (`GH-88`);
 agent name and run state remain visible in the summary rows and the main card.
 
+The control row offers exactly one run action at a time (`GH-139`). While a
+run is active (`starting`/`running`) only **Stop** is visible; for a stopped,
+aborted, failed, paused, blocked or finished run — and when no run entry
+exists — only **Continue** is visible. Continue keeps its session title and
+hint, stays disabled without a recorded session, and hides its hint together
+with the button. Both actions use one compact shared minimum width and never
+stretch across the control row. The classic view already followed this rule.
+
 ## Entry points
 
 - CLI: `vibe run`, `attach`, `logs`, `stop`, `pause`, `runs`, `sessions`
@@ -121,7 +129,7 @@ agent name and run state remain visible in the summary rows and the main card.
   [AP20](../AP20.md), [B11](../B11.md), [B12](../B12.md), [B13](../B13.md),
   [B14](../B14.md), [B20](../B20.md), [F19](../F19.md), [F24](../F24.md),
   [F30](../F30.md), [F32](../F32.md), [GH-88](../GH-88.md),
-  [GH-100](../GH-100.md), [GH-104](../GH-104.md).
+  [GH-100](../GH-100.md), [GH-104](../GH-104.md), [GH-139](../GH-139.md).
 - Run registry, sessions, and questions: [V-015](../V-015.md),
   [V-016](../V-016.md), [V-024](../V-024.md), [V-026](../V-026.md),
   [F10](../F10.md), [AP19](../AP19.md), [F16](../F16.md),
