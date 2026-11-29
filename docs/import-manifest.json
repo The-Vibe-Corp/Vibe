@@ -1,6 +1,14 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-141",
+   "dateien": [
+    "bin/web/i18n.js"
+   ],
+   "datum": "2026-11-29",
+   "grund": "Die fehlenden englischen UI-Uebersetzungen wurden ergaenzt, damit Bedienelemente und Spaltenbeschriftungen in den Screenshots englisch erscheinen."
+  },
+  {
    "arbeitspaket": "GH-142",
    "dateien": [
     "bin/web/nova-project.js",
@@ -1989,9 +1997,9 @@
    "sha256": "19ea677f5c3dc3579279fd9b5bf7584612967654b8ec0bbde3818576c78b46b5"
   },
   {
-   "bytes": 159471,
+   "bytes": 161205,
    "path": "bin/web/i18n.js",
-   "sha256": "4ecc01fe6640b71dfc12a33c5c8a9720c353c3871ffe3b948b162af796754f52"
+   "sha256": "1c544d95ef41e8c8d91fc679b5eb6cf73401fe3a7581c84537fa5afdcd7ac68c"
   },
   {
    "bytes": 4270,

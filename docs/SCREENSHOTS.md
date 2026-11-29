@@ -4,8 +4,8 @@ This gallery shows the Vibe Nova dashboard in everyday use. Every image is a rea
 capture of the running application with fictional demo data: sample projects,
 work packages, agents, models, and runs that do not belong to any real person or
 project. Both the light and the dark theme are included, and each image can be
-opened in full size to read the details. The interface is shown in German, one of
-Vibe's supported languages, so buttons and column labels appear in German.
+opened in full size to read the details. The interface is shown in English, Vibe's
+default language, so buttons and column labels appear in English.
 
 ## Dashboard and projects
 
@@ -22,7 +22,7 @@ and the number of open work items.
 
 <img src="screenshots/project-work-dark.png" alt="Project detail Work tab in dark theme with the ticket board and its draft, ready and in-progress columns" width="900">
 
-*Project detail, Work tab, dark theme: the ticket board inside the project view with the Entwurf, Bereit zur Implementierung, and In Umsetzung columns.*
+*Project detail, Work tab, dark theme: the ticket board inside the project view with the Draft, Ready for implementation, and In progress columns.*
 
 ## Work packages and agent runs
 
@@ -31,8 +31,8 @@ live in the output view, including the subagents it starts.
 
 | Work packages | Run output |
 |---|---|
-| <img src="screenshots/work-packages-light.png" alt="Ticket board in light theme with the Entwurf, Bereit zur Implementierung and In Umsetzung columns, demo card IDs and type badges" width="420"> | <img src="screenshots/output-dark.png" alt="Run output view in dark theme showing the log of a work package and its subagents" width="420"> |
-| The ticket board in the light theme: demo tickets with IDs such as CHK-9 and B-2, type badges (Paket, Bug, Feedback), and status badges across the three columns. | Live run output in the dark theme: the log of a demo work package together with the subagents it launched. |
+| <img src="screenshots/work-packages-light.png" alt="Ticket board in light theme with the Draft, Ready for implementation and In progress columns, demo card IDs and type badges" width="420"> | <img src="screenshots/output-dark.png" alt="Run output view in dark theme showing the log of a work package and its subagents" width="420"> |
+| The ticket board in the light theme: demo tickets with IDs such as CHK9 and B2, type badges (Package, Bug, Feedback), and status badges across the three columns. | Live run output in the dark theme: the log of a demo work package together with the subagents it launched. |
 
 ## Agents, models and MCP
 
@@ -42,7 +42,7 @@ roles such as coder and reviewer.
 | Agents | Models |
 |---|---|
 | <img src="screenshots/agents-light.png" alt="Agents view in light theme with agent cards showing scope, role badge, model and edit actions" width="420"> | <img src="screenshots/models-dark.png" alt="Model list in dark theme with model ID, provider, price, source and availability status" width="420"> |
-| The agents view in the light theme: demo global and project agents with their scope, role badge, model, and edit/delete actions. | The model list in the dark theme: model ID, provider, price, source, and availability status such as verfügbar. |
+| The agents view in the light theme: demo agents with their scope, role badge, model, and edit/delete actions. | The model list in the dark theme: model ID, provider, price, source, and availability status such as available. |
 
 <img src="screenshots/mcp-light.png" alt="MCP server settings in light theme with the filesystem and docs-search demo servers, scope, active state and command or URL" width="700">
 
@@ -56,7 +56,7 @@ dashboard.
 | Activity | Costs |
 |---|---|
 | <img src="screenshots/activity-dark.png" alt="Activity view in dark theme with run and question counters and open question cards with answer options" width="420"> | <img src="screenshots/costs-light.png" alt="Cost overview in light theme with total cost, token and session counters and a per-project cost table" width="420"> |
-| The activity view in the dark theme: counters for Läufe, Offene Fragen, and Blockiert, plus open question cards with answer options. | The cost overview in the light theme: total cost, input, cache, and output tokens, sessions, and a cost table with one row per project. |
+| The activity view in the dark theme: counters for Running, Open questions, and Blocked, plus open question cards with answer options. | The cost overview in the light theme: total cost, input, cache, and output tokens, sessions, and a cost table with one row per project. |
 
 ## Related documentation
 
