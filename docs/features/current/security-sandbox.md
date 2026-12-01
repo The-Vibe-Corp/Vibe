@@ -1,6 +1,6 @@
 # Security, permissions, and sandbox
 
-Status: current as of 2026-11-25 (vibe 0.18.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
+Status: current as of 2026-12-01 (vibe 0.18.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
 History: see the ticket records linked at the end.
 
 Vibe is a local application: access control protects the dashboard, write
@@ -49,6 +49,13 @@ permissions and gates bound agent work, and a sandbox can limit writes.
 
 ## Secrets
 
+- The sandbox gets its own opencode database. On every start, provider
+  credentials missing from that database are copied from the host opencode
+  database with `INSERT OR IGNORE`: existing sandbox rows keep their values,
+  newly connected providers become available inside the sandbox, and sessions
+  are never touched. Schema drift inserts only the common columns. The host
+  provider selection itself has no influence on Vibe behavior
+  ([GH-155](../GH-155.md)).
 - The opencode server password is generated into `<runtime>/opencode.password`.
   An inherited `OPENCODE_PASSWORD` is unset before start so it cannot override
   the managed password (`fix-opencode-password-env`).
@@ -77,4 +84,5 @@ audit-log implementation was located, so this remains an open gap, not current b
   [F7](../F7.md), [B7-subagent-permissions](../B7-subagent-permissions.md).
 - Data and process safety: [V-003](../V-003.md), [V-005](../V-005.md).
 - Keys and secrets: [AP23](../AP23.md),
+  [GH-155](../GH-155.md),
   [fix-opencode-password-env](../fix-opencode-password-env.md).

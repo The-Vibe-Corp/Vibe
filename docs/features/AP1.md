@@ -104,8 +104,8 @@ bwrap-Argumentliste gebaut wird:
   geöffnet. Die Kopie liegt im beschreibbaren Sandbox-Zustandsordner, nicht im
   Projekt und nicht im Integrations-Repository.
 - Es werden ausschließlich Zugangsdatentabellen befüllt; Sitzungs- und
-  Nachrichtentabellen bleiben in der Kopie leer. Eine sandbox-lokale DB
-  enthält damit keine Sitzungshistorie anderer Projekte.
+  Nachrichtentabellen werden nie aus der Host-DB übernommen. Eine
+  sandbox-lokale DB enthält damit keine Sitzungshistorie anderer Projekte.
 - Die Sandbox ist weiterhin eine Schreibgrenze, keine Lesegrenze: Ein Agent
   konnte bereits vor AP1 die Host-DB lesen; durch die Kopie kommt keine neue
   Leseberechtigung hinzu.
@@ -129,12 +129,14 @@ bwrap-Argumentliste gebaut wird:
 
 ### Upgrade-Verhalten
 
-- Hat die vorhandene Sandbox-DB schon `credential`-Zeilen, wird die Datei nicht
-  angefasst (auch nicht bei einer Token-Rotation auf dem Host).
-- Ist `credential` leer, werden die Zugangszeilen aus der Host-DB in einer
-  Transaktion nachgezogen; vorhandene Sitzungen, Nachrichten und der
-  kv-Katalog bleiben unberührt. Fehlende Zugangstabellen werden aus dem
-  Quellschema ergänzt.
+- Bei jedem Sandbox-Start werden fehlende Zugangszeilen aus der Host-DB per
+  `INSERT OR IGNORE` in die vorhandene Sandbox-DB nachgezogen. Später im Host
+  hinzugefügte Provider stehen damit auch in der Sandbox zur Verfügung; ein
+  bereits vorhandener Sandbox-Eintrag behält seinen Wert (auch bei einer
+  Token-Rotation auf dem Host).
+- Vorhandene Sitzungen, Nachrichten und der kv-Katalog bleiben unberührt.
+  Fehlende Zugangstabellen werden aus dem Quellschema ergänzt; weicht das
+  Ziel-Schema ab, werden nur die gemeinsamen Spalten eingefügt.
 - Fehlt die Host-DB, entsteht keine Zieldatei und die Sandbox läuft weiter.
 - Hat die Quelle keine `credential`-Tabelle, gibt es ebenfalls keinen Abbruch;
   es werden keine Zugangszeilen eingefügt.

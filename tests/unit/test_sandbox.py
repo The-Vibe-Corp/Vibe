@@ -1016,6 +1016,7 @@ class SandboxApiTest(unittest.TestCase):
 import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import os
 import sqlite3
 import stat
@@ -1118,8 +1119,12 @@ class SandboxCredentialsTest(unittest.TestCase):
         )
 
     def write_db(self, path, credential_value="test-token", sessions=False,
-                 include_credential=True, session_id="source-session"):
-        """Legt eine DB mit dem Test-Schema und ausgewählten Zeilen an."""
+                 include_credential=True, session_id="source-session",
+                 extra_credentials=None):
+        """Legt eine DB mit dem Test-Schema und ausgewählten Zeilen an.
+
+        extra_credentials: zusätzliche (id, integration_id, data)-Tripel.
+        """
         path.parent.mkdir(parents=True, exist_ok=True)
         with contextlib.closing(sqlite3.connect(path)) as connection:
             for kind, name, sql in SCHEMA:
@@ -1151,6 +1156,11 @@ class SandboxCredentialsTest(unittest.TestCase):
                     'INSERT INTO "migration" VALUES (?, ?)',
                     ("2026-01-01", 1),
                 )
+                for credential_id, integration_id, data in extra_credentials or ():
+                    connection.execute(
+                        'INSERT INTO "credential" VALUES (?, ?, ?)',
+                        (credential_id, integration_id, data),
+                    )
             if sessions:
                 connection.execute(
                     'INSERT INTO "session_v2" VALUES (?, ?)',
@@ -1263,6 +1273,111 @@ class SandboxCredentialsTest(unittest.TestCase):
         self.assertEqual(
             [("model-catalog", "source-only")],
             self.values(target, 'SELECT * FROM "kv"'),
+        )
+
+    def test_missing_host_credentials_are_merged_into_existing_db(self):
+        """Fehlende Host-Zugangsdaten werden in eine bestehende DB nachgezogen."""
+        self.write_db(
+            self.source_db(),
+            extra_credentials=[
+                ("other-provider", "other-provider", "host-token"),
+            ],
+        )
+        target = self.write_db(
+            self.target_db(), credential_value="sandbox-token", sessions=True,
+            session_id="sandbox-session",
+        )
+
+        argv = self.sandbox.bwrap_argv(self.project, ["true"])
+
+        self.assertTrue(argv)
+        self.assertEqual(
+            [
+                ("opencode-go", "sandbox-token"),
+                ("other-provider", "host-token"),
+            ],
+            self.values(
+                target,
+                'SELECT integration_id, data FROM "credential" ORDER BY id'),
+        )
+        self.assertEqual(
+            [("sandbox-session", "source-project")],
+            self.values(target, 'SELECT * FROM "session_v2"'),
+        )
+        self.assertEqual(
+            [("source-message", "sandbox-session")],
+            self.values(target, 'SELECT * FROM "session_message"'),
+        )
+        self.assertEqual(
+            [("model-catalog", "source-only")],
+            self.values(target, 'SELECT * FROM "kv"'),
+        )
+
+    def test_credential_schema_drift_merges_only_shared_columns(self):
+        """Alte Ziel-DB: Nachzug nutzt nur gemeinsame Spalten, ohne Abbruch."""
+        # Quelle hat eine zusätzliche Spalte, die die alte Ziel-DB nicht kennt.
+        source = self.write_db(
+            self.source_db(),
+            extra_credentials=[("host-row", "host-provider", "host-token")],
+        )
+        with contextlib.closing(sqlite3.connect(source)) as connection:
+            connection.execute(
+                'ALTER TABLE "credential" ADD COLUMN "source_only" text')
+            connection.execute(
+                'UPDATE "credential" SET "source_only"=? WHERE "id"=?',
+                ("nur-in-der-host-db", "host-row"),
+            )
+            connection.commit()
+
+        # Ziel: altes credential-Schema (nur id, integration_id, data) mit
+        # einem bereits vorhandenen sandbox-lokalen Datensatz.
+        target = self.write_db(
+            self.target_db(), credential_value="local-token", sessions=True,
+            session_id="sandbox-session",
+        )
+        existing_row = self.values(
+            target,
+            'SELECT id, integration_id, data FROM "credential" '
+            'WHERE id="opencode-go"',
+        )
+        self.assertEqual(
+            [("opencode-go", "opencode-go", "local-token")], existing_row)
+
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            argv = self.sandbox.bwrap_argv(self.project, ["true"])
+
+        self.assertTrue(argv)
+        # (a) Der vorhandene Datensatz bleibt inhaltlich unverändert.
+        self.assertEqual(
+            existing_row,
+            self.values(
+                target,
+                'SELECT id, integration_id, data FROM "credential" '
+                'WHERE id="opencode-go"',
+            ),
+        )
+        # (b) Der fehlende Host-Datensatz wurde mit genau den gemeinsamen
+        # Spalten eingefügt; source_only gibt es in der Ziel-DB gar nicht.
+        self.assertEqual(
+            [
+                ("host-row", "host-provider", "host-token"),
+                ("opencode-go", "opencode-go", "local-token"),
+            ],
+            self.values(
+                target,
+                'SELECT id, integration_id, data FROM "credential" ORDER BY id'),
+        )
+        self.assertNotIn(
+            "source_only",
+            {row[1] for row in self.values(
+                target, 'PRAGMA table_info("credential")')},
+        )
+        # (c) Kein Abbruch: keine Warnung, Sitzungsdaten unangetastet.
+        self.assertNotIn("Warnung", stderr.getvalue())
+        self.assertEqual(
+            [("sandbox-session", "source-project")],
+            self.values(target, 'SELECT * FROM "session_v2"'),
         )
 
     def test_ak4_missing_source_db_creates_no_target_and_does_not_abort(self):

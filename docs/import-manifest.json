@@ -1,6 +1,14 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-155",
+   "dateien": [
+    "bin/vibe_sandbox.py"
+   ],
+   "datum": "2026-12-01",
+   "grund": "GH-155: Die sandbox-lokale opencode-DB uebernimmt fehlende Host-Zugangszeilen jetzt bei jedem Start per INSERT OR IGNORE. Bisher wurde bei vorhandenen credential-Zeilen abgebrochen, sodass spaeter im Host hinzugefuegte Provider in der Sandbox fehlten und opencode 'Model unavailable' meldete. Vorhandene Sandbox-Zugangsdaten und Sitzungen bleiben unveraendert; bei abweichendem Ziel-Schema werden nur gemeinsame Spalten eingefuegt. Groesse und SHA-256 von bin/vibe_sandbox.py wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-141",
    "dateien": [
     "bin/web/i18n.js"
@@ -1957,9 +1965,9 @@
    "sha256": "0214c5136b693053816be7feb78dfc4694def56f931946318e9d52793fa73020"
   },
   {
-   "bytes": 39912,
+   "bytes": 40514,
    "path": "bin/vibe_sandbox.py",
-   "sha256": "c402192b93bb0152d376a1e4306168be8c13dfb49176977105d3008791cc1011"
+   "sha256": "bee5deda56dcafc3e53c105a5e63c05395a18ec27aebb59bcbf695fe711ae419"
   },
   {
    "bytes": 13278,
