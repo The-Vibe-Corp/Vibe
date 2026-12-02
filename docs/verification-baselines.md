@@ -20,6 +20,14 @@ Bootstrap requires explicit authorization. Use it at most once per environment a
 
 The canonical baseline changes only through a reviewed merge. After the merge, remove any leftover local proposal for that environment: a matching local section takes precedence over the committed one.
 
+## Baseline scope
+
+The package-worktree full check and the runner's integration-branch full gate both run the unit suite. They use the same `VERIFY_ENV` and committed baseline in `tests/verify-baseline.json`, without a local override. A signature added to this shared baseline is accepted at either gate.
+
+A separate checkout used for nightly integration and browser tests may keep its own manually maintained `.vibe/verify-baseline`. This is not a runner baseline. Leave it unchanged during package work and do not copy its entries into the unit baseline.
+
+Agents report the results they observe in the sandbox. If only the runner gate fails, investigate from the failing module, signature, and output supplied by the runner or operator. If that evidence is unavailable, report what is missing rather than searching unrelated logs or guessing at the cause.
+
 ## Other verification failures
 
 Exit 3 indicates a configuration error; check the invocation, baseline validity, and minimum test count. Exit 6 indicates missing test evidence. Do not suppress either error by weakening the check or making a verification command invoke itself.
