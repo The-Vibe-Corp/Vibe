@@ -1,5 +1,16 @@
 {
  "aenderungen": [
+ {
+  "arbeitspaket": "GH-154",
+  "dateien": [
+   "bin/vibe",
+   "bin/vibe_gates.py",
+   "bin/vibe_github.py",
+   "bin/vibe_storage.py"
+  ],
+  "datum": "2026-12-01",
+  "grund": "GH-154: Die drei fast identischen read_env-Varianten aus bin/vibe, bin/vibe_gates.py und bin/vibe_github.py sind in einer Funktion vibe_storage.read_env_file zusammengefuehrt; Verhaltensreferenz ist die ausfuehrliche Variante aus vibe_gates. bin/vibe und bin/vibe_gates.py behalten den Namen als Kompatibilitaetsalias fuer Tests und bin/vibe-web.py, das private _read_env_file in bin/vibe_github.py entfaellt. Groesse und SHA-256 der vier Programmdateien wurden aktualisiert."
+ },
   {
    "arbeitspaket": "GH-141",
    "dateien": [
@@ -1867,9 +1878,9 @@
    "sha256": "f5e9382967c9833066a55808829f3750fc8e1181b170cafd222c37048bb49a77"
   },
   {
-   "bytes": 276157,
+   "bytes": 276133,
    "path": "bin/vibe",
-   "sha256": "2bf4542efd2d27bac61e787205057740079b1eedd27038122cafa55b7d9b9d07"
+   "sha256": "e7ae0cee04b2facabf8492bc89c0e3866379a20e0d75ae6e35bc3bc48bc88152"
   },
   {
    "bytes": 89268,
@@ -1887,14 +1898,14 @@
    "sha256": "51ad254cfb7b3268b28b92c11101118128d77b10d97adc33eb73c82b83b43acc"
   },
   {
-   "bytes": 10891,
+   "bytes": 10177,
    "path": "bin/vibe_gates.py",
-   "sha256": "0f6d9c2c9d72ff1400ba0c2e8173217102ac9f163a41191c34367dd5f81f5778"
+   "sha256": "8814d804fc4a1fe26766c02ce6ca78c90fcc612e8bb179ac6af6a1ac97352ce5"
   },
   {
-   "bytes": 77350,
+   "bytes": 76647,
    "path": "bin/vibe_github.py",
-   "sha256": "3b6727e324a70fc087f68d5f40d2a82b077dc10a7215a923e08372ab2c08bfe4"
+   "sha256": "5933e26c387e12e326b9198ae2c4e2e52b2530d0d317a5208967b43ed59882c7"
   },
   {
    "bytes": 27195,
@@ -1972,9 +1983,9 @@
    "sha256": "188955e88136514f91076246bff77cf72bd1c8eb6046570808c7fc4781568afd"
   },
   {
-   "bytes": 21156,
+   "bytes": 22433,
    "path": "bin/vibe_storage.py",
-   "sha256": "7b6aa4118259dc3440b37eaeec5eaa96eac7d928e6e704b2310946490bd25fbb"
+   "sha256": "8c09286789016f5b2b960d12036ff6d70837bbadf8e30aa2eb7c681e4003f087"
   },
   {
    "bytes": 29765,
@@ -2228,6 +2239,6 @@
   "setup-vibe.cmd",
   "VERSION"
  ],
- "stand": "2026-11-27",
+ "stand": "2026-12-01",
  "version": 1
 }
