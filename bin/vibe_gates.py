@@ -111,33 +111,9 @@ def load(state=None):
     return data, ""
 
 
-def read_env(path):
-    """Liest ``SCHLUESSEL=WERT``-Zeilen aus einer Env-Datei.
-
-    Wie in ``vibe_packages.read_env``: Anführungszeichen werden entfernt,
-    Kommentare und leere Zeilen übersprungen. Eine nicht lesbare Datei ist
-    kein Absturz, sondern ergibt ein leeres Ergebnis.
-    """
-    try:
-        with open(path, encoding="utf-8") as handle:
-            lines = handle.read().splitlines()
-    except OSError:
-        return {}
-    values = {}
-    for line in lines:
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        if line.startswith("export "):
-            line = line[7:]
-        if "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-            value = value[1:-1]
-        values[key.strip()] = value
-    return values
+# GH-154: zentrale Implementierung in vibe_storage; der Name bleibt als
+# Kompatibilitätsalias erhalten (bin/vibe-web.py ruft vibe_gates.read_env auf).
+read_env = vibe_storage.read_env_file
 
 
 def parse_numeric(key, raw):
@@ -222,7 +198,7 @@ def effective(state=None, project=None):
         data = {}
     project_values = {}
     if project:
-        project_values = read_env(
+        project_values = vibe_storage.read_env_file(
             os.path.join(str(project), ".vibe", "project.env")
         )
     values, origins = {}, {}

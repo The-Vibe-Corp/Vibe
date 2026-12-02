@@ -446,7 +446,7 @@ def token_for_rest(api=None, project_path=None):
 
 def read_config(env_path):
     """GitHub-Konfiguration des Projekts; ohne Einträge bleibt GitHub aus."""
-    values = _read_env_file(env_path)
+    values = vibe_storage.read_env_file(env_path)
     enabled = str(values.get("GITHUB_ENABLED", "")).strip().lower() in TRUE_VALUES
     label = str(values.get("GITHUB_LABEL", "")).strip() or DEFAULT_LABEL
     api = str(values.get("GITHUB_API", "")).strip() or OFFICIAL_API
@@ -471,28 +471,6 @@ def read_config(env_path):
         or "ready",
         "issues_assignee": str(values.get("GITHUB_ISSUES_ASSIGNEE", "")).strip(),
     }
-
-
-def _read_env_file(path):
-    """Liest KEY=WERT-Zeilen (Anführungszeichen erlaubt, # als Kommentar)."""
-    try:
-        with open(path, encoding="utf-8") as handle:
-            text = handle.read()
-    except (FileNotFoundError, NotADirectoryError):
-        return {}
-    values = {}
-    for line in text.splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        key = key.strip()
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
-            value = value[1:-1]
-        if key:
-            values[key] = value
-    return values
 
 
 def _repo_slug(parts):

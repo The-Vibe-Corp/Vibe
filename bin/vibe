@@ -398,16 +398,11 @@ def ppath(name):
     if not p: sys.exit(f"Projekt '{name}' nicht gefunden. Entwicklungsordner: {', '.join(roots())}")
     return p
 
-def read_env(path):
-    d = {}
-    if os.path.exists(path):
-        with open(path, encoding="utf-8") as f:
-            for l in f:
-                m = re.match(r'\s*([A-Z_]+)=(.*)', l)
-                if m: d[m.group(1)] = m.group(2).strip().strip('"').strip("'")
-    return d
+# GH-154: zentrale Implementierung in vibe_storage; der Name bleibt als
+# Kompatibilitätsalias erhalten (Tests rufen cli.read_env direkt auf).
+read_env = vibe_storage.read_env_file
 
-def penv(name): return read_env(os.path.join(ppath(name), ".vibe", "project.env"))
+def penv(name): return vibe_storage.read_env_file(os.path.join(ppath(name), ".vibe", "project.env"))
 def is_init(name): return os.path.exists(os.path.join(ppath(name), ".vibe", "project.env"))
 
 # Datei-Marker je Projekttyp; gemeinsam für die Typ-Erkennung registrierter
@@ -1827,7 +1822,7 @@ def types():
 def cmd_types():
     print("Projekttypen (Ordner unter " + TPL + "):")
     for t in types():
-        e = read_env(os.path.join(TPL, t, ".vibe", "project.env"))
+        e = vibe_storage.read_env_file(os.path.join(TPL, t, ".vibe", "project.env"))
         print(f"  {t:10} quick: {e.get('VERIFY_QUICK','-')}")
     print("Neuen Typ anlegen = Ordner templates/<typ>/ mit AGENTS.md und .vibe/project.env.")
 
@@ -2260,9 +2255,9 @@ def _adopt_project_env(project, name, typ):
         vibe_storage.write_text(env_path, "TYPE=" + typ + "\n")
         return "Projekteinstellungen angelegt (Typ " + typ + ")"
     template_env = os.path.join(TPL, typ, ".vibe", "project.env")
-    values = read_env(template_env) if os.path.isfile(template_env) else {}
+    values = vibe_storage.read_env_file(template_env) if os.path.isfile(template_env) else {}
     values["TYPE"] = typ
-    current = read_env(env_path)
+    current = vibe_storage.read_env_file(env_path)
     # Nur verwaltete Schlüssel gewinnen: Mit dem Repository mitgelieferte
     # Werte werden auf den lokalen Vorlagestand gebracht, fremde Schlüssel
     # (z. B. projektspezifische Zusätze) bleiben erhalten.

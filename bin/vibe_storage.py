@@ -581,3 +581,38 @@ def filesystem_notes(path, mountinfo=None):
     return {"path": target, "mount": mount, "fstype": fstype,
             "atomic": atomic, "posix_permissions": permissions,
             "warning": warning}
+
+
+# Der Parser ist bewusst identisch zu ``vibe_packages.read_env``; jenes Modul
+# bleibt außerhalb dieses Arbeitspakets. Der Hinweis hält den daraus folgenden
+# Pylint-Befund duplicate-code aus dem Bericht.
+# pylint: disable=duplicate-code
+def read_env_file(path):
+    """Liest KEY=WERT-Zeilen aus einer Env-Datei.
+
+    - Leerzeilen und Zeilen, die mit "#" beginnen, werden übersprungen.
+    - Ein führendes "export " wird entfernt.
+    - Umgebende Anführungszeichen (' oder ") werden entfernt.
+    - Bei fehlender oder nicht lesbarer Datei wird ein leeres dict zurückgegeben.
+    - Rückgabe: dict mit str-Schlüsseln und str-Werten.
+    """
+    try:
+        with open(path, encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        return {}
+    values = {}
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:]
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        values[key.strip()] = value
+    return values
