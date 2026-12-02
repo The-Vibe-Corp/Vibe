@@ -24,10 +24,11 @@ Die Sandbox begrenzt Schreibzugriffe auf:
   oder ``~/.local/share/opencode/opencode.db`` (jeweils vor dem Setzen des
   Sandbox-``XDG_DATA_HOME`` gesehen). Kopiert werden ``credential``,
   ``account``, ``account_state``, ``control_account`` und ``migration``;
-  Sitzungen, Nachrichten, Blobs und der kv-Katalog bleiben außen vor. Hat die
-  Sandbox-DB schon Zugangsdaten, bleibt sie unberührt; ist ``credential``
-  leer, werden nur die Zugangszeilen nachgezogen. Die Quelle wird nur lesend
-  geöffnet; ein Fehler führt zu einer Warnung, nicht zum Abbruch, und die
+  Sitzungen, Nachrichten, Blobs und der kv-Katalog bleiben außen vor. Bei
+  jedem Start werden fehlende Host-Zugangszeilen per ``INSERT OR IGNORE`` in
+  die bestehende Sandbox-DB übernommen; vorhandene Sandbox-Zugangsdaten und
+  Sitzungen bleiben unverändert. Die Quelle wird nur lesend geöffnet; ein
+  Fehler führt zu einer Warnung, nicht zum Abbruch, und die
   Legacy-``auth.json``-Bindung bleibt unverändert.
 - der eigene, beschreibbare Pi-Agentenordner über ``PI_CODING_AGENT_DIR``
   (Bug B4: Pi liest und schreibt ``~/.pi/agent`` unabhängig von XDG_* —
@@ -444,27 +445,47 @@ def _apply_auth_schema(connection, schema, existing):
 
 
 def _apply_auth_rows(connection, payload):
-    """Fügt nur Zugangszeilen ein; vorhandene Zeilen bleiben erhalten."""
+    """Fügt nur Zugangszeilen ein; vorhandene Zeilen bleiben erhalten.
+
+    Weicht das Ziel-Schema vom Quellschema ab (ältere Sandbox-DB), werden
+    nur die gemeinsamen Spalten eingefügt; ohne gemeinsame Spalte bleibt die
+    Tabelle unangetastet.
+    """
     for table, (columns, rows) in payload.items():
         if not rows:
             continue
-        names = ", ".join(_sql_name(column) for column in columns)
-        placeholders = ", ".join("?" for _column in columns)
+        target_columns = {
+            row[1] for row in connection.execute(
+                "PRAGMA table_info(" + _sql_name(table) + ")")
+        }
+        if not target_columns:
+            continue
+        shared = [column for column in columns if column in target_columns]
+        if not shared:
+            continue
+        positions = {column: index for index, column in enumerate(columns)}
+        values = [
+            tuple(row[positions[column]] for column in shared)
+            for row in rows
+        ]
+        names = ", ".join(_sql_name(column) for column in shared)
+        placeholders = ", ".join("?" for _column in shared)
         connection.executemany(
             "INSERT OR IGNORE INTO " + _sql_name(table)
             + " (" + names + ") VALUES (" + placeholders + ")",
-            rows,
+            values,
         )
 
 
 def _seed_opencode_credentials(data_home):
     """Kopiert Zugangsdaten in die sandbox-lokale opencode-DB (AP1).
 
-    Neue DB: atomar über Tempdatei mit Modus 0600. Bestehende DB: wird nie
-    überschrieben; sind schon credential-Zeilen vorhanden, geschieht nichts,
-    sonst werden die Zugangszeilen in einer Transaktion nachgezogen. Alle
-    Fehler werden auf stderr gemeldet; die Sandbox läuft ohne Zugangsdaten
-    weiter (der Agent sieht dann nur die frei verfügbaren Modelle).
+    Neue DB: atomar über Tempdatei mit Modus 0600. Bestehende DB: fehlende
+    Host-Zugangszeilen werden bei jedem Start per INSERT OR IGNORE
+    nachgezogen, ohne sandbox-lokale Zugangsdaten oder Sitzungen zu
+    verändern. Alle Fehler werden auf stderr gemeldet; die Sandbox läuft
+    ohne Zugangsdaten weiter (der Agent sieht dann nur die frei verfügbaren
+    Modelle).
     """
     target_dir = os.path.join(data_home, "opencode")
     problem = _ensure_dir(target_dir)
@@ -515,9 +536,6 @@ def _seed_opencode_credentials(data_home):
                 existing = {
                     row[0] for row in dst.execute("SELECT name FROM sqlite_master")
                 }
-                if "credential" in existing and dst.execute(
-                        "SELECT 1 FROM \"credential\" LIMIT 1").fetchone():
-                    return
                 dst.execute("BEGIN")
                 try:
                     _apply_auth_schema(dst, schema, existing)
