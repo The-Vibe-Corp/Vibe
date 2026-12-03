@@ -26,7 +26,8 @@ def roots():
     for r in conf_extra():
         p = os.path.abspath(os.path.expanduser(r))
         real = _real(p)
-        if real in seen or not os.path.isdir(p): continue
+        if real in seen or not os.path.isdir(p):
+            continue
         seen.add(real)
         out.append(p)
     return out
@@ -41,12 +42,14 @@ def roots_save(extra, expected=None):
 def root_add(path):
     get_paths()
     text = (path or "").strip() if isinstance(path, str) else ""
-    if not text: raise ValueError("Pfad fehlt")
+    if not text:
+        raise ValueError("Pfad fehlt")
     p = os.path.abspath(os.path.expanduser(text))
     real = _real(p)
     if real in {_real(x) for x in BAD_ROOTS} or real == _real(os.path.expanduser("~")):
         raise ValueError("Pfad zu allgemein, bitte einen Entwicklungsordner wählen: " + p)
-    if not os.path.isdir(p): raise ValueError("Ordner existiert nicht: " + p)
+    if not os.path.isdir(p):
+        raise ValueError("Ordner existiert nicht: " + p)
     if real == _real(VIBE):
         _pm.clear()
         return VIBE
@@ -66,10 +69,12 @@ def root_add(path):
 def root_remove(path):
     get_paths()
     text = (path or "").strip() if isinstance(path, str) else ""
-    if not text: raise ValueError("Pfad fehlt")
+    if not text:
+        raise ValueError("Pfad fehlt")
     p = os.path.abspath(os.path.expanduser(text))
     real = _real(p)
-    if real == _real(VIBE): raise ValueError("Der Standardordner kann nicht entfernt werden.")
+    if real == _real(VIBE):
+        raise ValueError("Der Standardordner kann nicht entfernt werden.")
     before = vibe_storage.read_snapshot(CONF)
     extra = conf_extra()
     remaining = [x for x in extra if _real(x) != real]
@@ -84,14 +89,21 @@ def _project_rank(path, name):
 
 
 def _project_candidates(root):
-    try: names = sorted(os.listdir(root))
-    except OSError: return
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        return
     for n in names:
-        if n.startswith(("_", ".")): continue
+        if n.startswith(("_", ".")):
+            continue
         p = os.path.join(root, n)
         try:
-            if not os.path.isdir(p): continue
-            if not (os.path.exists(os.path.join(p, ".git")) or os.path.isdir(os.path.join(p, ".vibe"))): continue
+            if not os.path.isdir(p):
+                continue
+            if not (
+                os.path.exists(os.path.join(p, ".git")) or os.path.isdir(os.path.join(p, ".vibe"))
+            ):
+                continue
             real = os.path.realpath(p)
         except OSError:
             continue
@@ -100,7 +112,8 @@ def _project_candidates(root):
 
 def _project_key(name, root, taken):
     """Macht gleiche Projektnamen aus mehreren Wurzeln eindeutig und stabil."""
-    if name not in taken: return name
+    if name not in taken:
+        return name
     base = os.path.basename(os.path.normpath(root)) or "root"
     key = f"{name}@{base}"
     counter = 2
@@ -111,7 +124,8 @@ def _project_key(name, root, taken):
 
 
 def project_map():
-    if _pm.get("t", 0) > time.time() - 2: return _pm["m"]
+    if _pm.get("t", 0) > time.time() - 2:
+        return _pm["m"]
     found = {}
     for root in roots():
         for name, path, real in _project_candidates(root):
@@ -126,32 +140,38 @@ def project_map():
     return m
 
 
-def projects(): return list(project_map())
+def projects():
+    return list(project_map())
 
 
 def ppath(name):
     p = project_map().get(name)
-    if not p: sys.exit(f"Projekt '{name}' nicht gefunden. Entwicklungsordner: {', '.join(roots())}")
+    if not p:
+        sys.exit(f"Projekt '{name}' nicht gefunden. Entwicklungsordner: {', '.join(roots())}")
     return p
 
 
-def penv(name): return vibe_storage.read_env_file(os.path.join(ppath(name), ".vibe", "project.env"))
+def penv(name):
+    return vibe_storage.read_env_file(os.path.join(ppath(name), ".vibe", "project.env"))
 
 
-def is_init(name): return os.path.exists(os.path.join(ppath(name), ".vibe", "project.env"))
+def is_init(name):
+    return os.path.exists(os.path.join(ppath(name), ".vibe", "project.env"))
 
 
 def ptype(name):
     p = ppath(name)
     t = penv(name).get("TYPE")
-    if t: return t
+    if t:
+        return t
     return type_from_markers(p)
 
 
 def type_from_markers(project):
     """Erkennt den Projekttyp anhand von Datei-Markern im Projektordner."""
     for f, ty in TYPE_MARKERS:
-        if os.path.exists(os.path.join(project, f)): return ty
+        if os.path.exists(os.path.join(project, f)):
+            return ty
     return "generic"
 
 
@@ -179,15 +199,19 @@ def open_items(name):
     for record in vibe_tickets.load(ppath(name)):
         if record.get("state") == "done":
             continue
-        out.append((record.get("id"), (record.get("title") or "")[:60],
-                    vibe_tickets.display_state(record)))
+        out.append(
+            (record.get("id"), (record.get("title") or "")[:60], vibe_tickets.display_state(record))
+        )
     return out
 
 
 def ticket_items(name):
     """Arbeitspakete (type task/feature) mit Titel, Beschreibung und Status."""
-    return [_ticket_row(record) for record in vibe_tickets.load(ppath(name))
-            if record.get("type") in ("task", "feature")]
+    return [
+        _ticket_row(record)
+        for record in vibe_tickets.load(ppath(name))
+        if record.get("type") in ("task", "feature")
+    ]
 
 
 def feedback_items(name):
@@ -208,21 +232,20 @@ def add_ticket(name, tid, title, description="", type="task", state="open"):
     ``state`` ist optional (Standard ``open``); gültig sind draft/open/
     in-progress. Erledigt-/Blockiert-Zustände bleiben dem Läufer vorbehalten.
     """
-    record = vibe_tickets.add(ppath(name), title, description, type=type,
-                              tid=(tid or "").strip(), state=state)
+    record = vibe_tickets.add(
+        ppath(name), title, description, type=type, tid=(tid or "").strip(), state=state
+    )
     return record["id"]
 
 
 def add_feedback(name, title, description="", state="open"):
     """Legt einen Feedback-Punkt an (Typ feedback, Auto-ID F<n>)."""
-    return vibe_tickets.add(ppath(name), title, description,
-                            type="feedback", state=state)["id"]
+    return vibe_tickets.add(ppath(name), title, description, type="feedback", state=state)["id"]
 
 
 def add_bug(name, title, description="", state="open"):
     """Legt eine Bugmeldung an (Typ bug, Auto-ID B<n>)."""
-    return vibe_tickets.add(ppath(name), title, description,
-                            type="bug", state=state)["id"]
+    return vibe_tickets.add(ppath(name), title, description, type="bug", state=state)["id"]
 
 
 def ticket_update(name, fid, title, description=""):
@@ -279,14 +302,18 @@ def set_env_values(name, values, quote=True):
         replaced = False
         target = None
         for i, current in enumerate(lines):
-            if pattern.match(current): target = i
+            if pattern.match(current):
+                target = i
         if target is not None:
             current = lines[target]
-            ending = "\r\n" if current.endswith("\r\n") else ("\n" if current.endswith("\n") else "")
+            ending = (
+                "\r\n" if current.endswith("\r\n") else ("\n" if current.endswith("\n") else "")
+            )
             lines[target] = line + ending
             replaced = True
         if not replaced:
-            if lines and not lines[-1].endswith(("\n", "\r")): lines[-1] += newline
+            if lines and not lines[-1].endswith(("\n", "\r")):
+                lines[-1] += newline
             lines.append(line + newline)
     _write_text_atomic(fp, "".join(lines), expected=snapshot.digest)
 

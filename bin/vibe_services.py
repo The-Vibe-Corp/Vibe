@@ -13,6 +13,7 @@ Die Ansichtsfunktionen bekommen das geladene CLI-Modul als erstes Argument.
 So bleibt dieses Modul frei von einem zweiten, konkurrierenden Import des
 CLI-Moduls und lässt sich mit einem Ersatzmodul testen.
 """
+
 import io
 import os
 import re
@@ -137,18 +138,27 @@ def project_detail(vibe, paths, name):
         # kein Cache über Anfragen hinweg.
         project_path = vibe.ppath(name)
         credential = vibe_github.credential_for_git(project_path)
-        data["github"] = vibe_github.status(project_path, remote=False,
-                                            token=credential)
+        data["github"] = vibe_github.status(project_path, remote=False, token=credential)
         data["github"]["branches"] = vibe_github.branches(
-            project_path, remote=False, token=credential)
+            project_path, remote=False, token=credential
+        )
     except Exception as error:  # noqa: BLE001; pylint: disable=broad-exception-caught
         # Bewusste Entschärfung: Die Ansicht degradiert, das Dashboard bleibt
         # nutzbar; Git-Fehler tragen den Klartext im Feld "error".
-        data["github"] = {"enabled": False, "repo": "", "label": vibe_github.DEFAULT_LABEL,
-                          "api": vibe_github.OFFICIAL_API, "remotes": [], "branch": "-",
-                          "ahead": 0, "behind": 0, "unpushed": False, "branches": [],
-                          "auth": vibe_github.token_status(),
-                          "error": str(error)}
+        data["github"] = {
+            "enabled": False,
+            "repo": "",
+            "label": vibe_github.DEFAULT_LABEL,
+            "api": vibe_github.OFFICIAL_API,
+            "remotes": [],
+            "branch": "-",
+            "ahead": 0,
+            "behind": 0,
+            "unpushed": False,
+            "branches": [],
+            "auth": vibe_github.token_status(),
+            "error": str(error),
+        }
     return data
 
 
@@ -175,16 +185,15 @@ def priority_info(vibe, name):
     bleiben eine Klartext-Meldung statt eines Abbruchs.
     """
     try:
-        view = {"ok": True, "project": name,
-                **vibe_packages.priority_view(vibe.ppath(name))}
+        view = {"ok": True, "project": name, **vibe_packages.priority_view(vibe.ppath(name))}
         view["message"] = (
             "Priorisierung mit " + str(len(view["order"])) + " Einträgen konfiguriert"
             if view["order"]
-            else "Keine Priorisierung konfiguriert — es gilt die Standardordnung.")
+            else "Keine Priorisierung konfiguriert — es gilt die Standardordnung."
+        )
         return view
     except (OSError, ValueError) as error:
-        return {"ok": False, "project": name, "order": [], "queue": [],
-                "message": str(error)}
+        return {"ok": False, "project": name, "order": [], "queue": [], "message": str(error)}
 
 
 def roots_info(vibe):
@@ -250,15 +259,15 @@ def agents_info(vibe):
     details = models.get("info") or {}
     incomplete = models.get("info_unvollstaendig") or []
     if not details:
-        enriched = vibe_models.enrich(
-            catalog.get("models") or [], models.get("models") or [])
+        enriched = vibe_models.enrich(catalog.get("models") or [], models.get("models") or [])
         details = enriched["info"]
         incomplete = enriched["info_unvollstaendig"]
     # Katalogeinträge ohne aktuelles Live-Modell bleiben für die klassische
     # Katalogansicht sichtbar (etwa als entfernt markierte Modelle).
     catalogue_models = catalog.get("models") or []
-    extra_ids = [model["id"] for model in catalogue_models
-                 if model.get("id") and model["id"] not in details]
+    extra_ids = [
+        model["id"] for model in catalogue_models if model.get("id") and model["id"] not in details
+    ]
     if extra_ids:
         details = dict(details)
         details.update(vibe_models.enrich(catalogue_models, extra_ids)["info"])
@@ -294,8 +303,7 @@ def agents_info(vibe):
         # Die klassische Oberfläche liest den Rohkatalog aus "info"; die
         # angereicherten Live-Details stehen ausschließlich Nova unter
         # "model_details" zur Verfügung.
-        "info": {model["id"]: model for model in catalogue_models
-                 if model.get("id")},
+        "info": {model["id"]: model for model in catalogue_models if model.get("id")},
         "model_details": details,
         "info_unvollstaendig": list(incomplete),
         "configured_models": configured,
@@ -333,5 +341,6 @@ def verify_bg(vibe, name, mode):
         log.write(f"$ {vibe.verify_command(name, mode)}\n")
         log.flush()
         subprocess.Popen(  # pylint: disable=consider-using-with
-            argv, cwd=vibe.ppath(name), stdout=log, stderr=subprocess.STDOUT)
+            argv, cwd=vibe.ppath(name), stdout=log, stderr=subprocess.STDOUT
+        )
     return True, "Prüfung gestartet"

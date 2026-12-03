@@ -23,6 +23,7 @@ Grenzen (keine Subagenten-/Rechteprüfung durch Pi, eigenes MCP-Schema) sind in
 
 Der Import dieses Moduls startet keine Prozesse und schreibt keine Dateien.
 """
+
 import argparse
 import json
 import os
@@ -62,7 +63,7 @@ HARNESSES = {
         "official": "https://pi.dev/docs/latest",
         "npm_package": "@earendil-works/pi-coding-agent",
         "hint": "Pi benötigt Node.js 22.19 oder neuer. Offizielle Anleitung: "
-                "https://pi.dev/docs/latest",
+        "https://pi.dev/docs/latest",
     },
 }
 
@@ -99,8 +100,7 @@ def definition(name):
     value = str(name or "").strip().lower()
     if value not in HARNESSES:
         raise HarnessError(
-            "Unbekannter Harness: " + str(name)
-            + " (erlaubt: " + ", ".join(harness_ids()) + ")"
+            "Unbekannter Harness: " + str(name) + " (erlaubt: " + ", ".join(harness_ids()) + ")"
         )
     return HARNESSES[value]
 
@@ -151,7 +151,9 @@ def write_selection(state_dir, name, expected=None):
     try:
         os.makedirs(str(state_dir), exist_ok=True)
     except OSError as error:
-        raise HarnessError(f"Zustandsordner {state_dir} konnte nicht angelegt werden: {error}") from error
+        raise HarnessError(
+            f"Zustandsordner {state_dir} konnte nicht angelegt werden: {error}"
+        ) from error
     text = json.dumps({"harness": chosen}, indent=1) + "\n"
     snapshot = vibe_storage.read_snapshot(path)
     if expected is None:
@@ -159,7 +161,9 @@ def write_selection(state_dir, name, expected=None):
     try:
         vibe_storage.write_text(path, text, expected=expected)
     except vibe_storage.StorageError as error:
-        raise HarnessError(f"Harness-Auswahl {path} konnte nicht gespeichert werden: {error}") from error
+        raise HarnessError(
+            f"Harness-Auswahl {path} konnte nicht gespeichert werden: {error}"
+        ) from error
     return path
 
 
@@ -319,7 +323,7 @@ def agent_prompt(project, agent, agents_dir=None):
         except OSError as error:
             raise HarnessError(f"Agentendatei {path} ist nicht lesbar: {error}") from error
         match = FRONTMATTER_RE.match(text)
-        body = text[match.end():] if match else text
+        body = text[match.end() :] if match else text
         if not body.strip():
             raise HarnessError(f"Agent '{agent}' hat keinen Prompt-Text: {path}")
         return body.strip()
@@ -329,8 +333,18 @@ def agent_prompt(project, agent, agents_dir=None):
     )
 
 
-def run_argv(name, prompt, project, agent=None, model=None, server_url=None,
-             title=None, binary=None, agents_dir=None, events=False):
+def run_argv(
+    name,
+    prompt,
+    project,
+    agent=None,
+    model=None,
+    server_url=None,
+    title=None,
+    binary=None,
+    agents_dir=None,
+    events=False,
+):
     """Baut die Argumentliste für einen Agentenlauf.
 
     opencode erhält unverändert die bisher geprüften Argumente. Pi läuft im
@@ -398,20 +412,23 @@ def _parse_pi_models(output):
     for line in (output or "").splitlines():
         parts = line.split()
         candidate = ""
-        if (len(parts) >= 6 and parts[0] != "provider"
-                and CONTEXT_RE.match(parts[2]) and CONTEXT_RE.match(parts[3])
-                and parts[4] in ("yes", "no") and parts[5] in ("yes", "no")):
+        if (
+            len(parts) >= 6
+            and parts[0] != "provider"
+            and CONTEXT_RE.match(parts[2])
+            and CONTEXT_RE.match(parts[3])
+            and parts[4] in ("yes", "no")
+            and parts[5] in ("yes", "no")
+        ):
             candidate = parts[0] + "/" + parts[1]
-        elif (len(parts) == 1 and parts[0].count("/") == 1
-              and not parts[0].startswith("/")):
+        elif len(parts) == 1 and parts[0].count("/") == 1 and not parts[0].startswith("/"):
             candidate = parts[0]
         if candidate and candidate not in models:
             models.append(candidate)
     return models
 
 
-def list_models(name=None, state_dir=None, binary=None, runner=None, timeout=30,
-                environ=None):
+def list_models(name=None, state_dir=None, binary=None, runner=None, timeout=30, environ=None):
     """Listet Modelle des aktiven Harness für die Agentenverwaltung."""
     if name is None:
         if state_dir is None:
@@ -420,13 +437,19 @@ def list_models(name=None, state_dir=None, binary=None, runner=None, timeout=30,
     info = definition(name)
     target = binary or info["binary"]
     result = {
-        "harness": info["id"], "ok": False, "models": [], "error": "", "warning": "",
+        "harness": info["id"],
+        "ok": False,
+        "models": [],
+        "error": "",
+        "warning": "",
     }
     if info["id"] == "opencode":
         models = vibe_opencode.list_models(binary=target, timeout=timeout, runner=runner)
         result.update(
-            ok=models["ok"], models=models["models"],
-            error=models.get("error", ""), warning=models.get("warning", ""),
+            ok=models["ok"],
+            models=models["models"],
+            error=models.get("error", ""),
+            warning=models.get("warning", ""),
         )
         return result
 
@@ -434,7 +457,9 @@ def list_models(name=None, state_dir=None, binary=None, runner=None, timeout=30,
     if code == 127:
         result["error"] = "pi wurde nicht gefunden (PATH prüfen oder installieren)."
     elif code == 124:
-        result["error"] = f"Zeitüberschreitung: 'pi --list-models' antwortet nicht innerhalb von {timeout:g} s."
+        result["error"] = (
+            f"Zeitüberschreitung: 'pi --list-models' antwortet nicht innerhalb von {timeout:g} s."
+        )
     elif code != 0:
         result["error"] = f"'pi --list-models' endete mit Exit {code}: {_short(output)}"
     else:
@@ -457,8 +482,7 @@ def list_models(name=None, state_dir=None, binary=None, runner=None, timeout=30,
 
 
 def _state_default(value=None):
-    return (value or os.environ.get("VIBE_STATE")
-            or os.environ.get("VIBE_INSTALL") or ".")
+    return value or os.environ.get("VIBE_STATE") or os.environ.get("VIBE_INSTALL") or "."
 
 
 def _print_status(data, out=None):
@@ -467,7 +491,10 @@ def _print_status(data, out=None):
     for item in data["harnesses"]:
         marker = "*" if item["selected"] else " "
         version = " " + item["version"] if item["version"] else ""
-        print(f" {marker} {item['harness']:<9} {item['status']:<8}{version}  {item['message']}", file=out)
+        print(
+            f" {marker} {item['harness']:<9} {item['status']:<8}{version}  {item['message']}",
+            file=out,
+        )
         if item["install_command"]:
             print("     Einrichten: " + " ".join(item["install_command"]), file=out)
         if not item["installed"]:
@@ -485,9 +512,15 @@ def _cmd_run(args):
             return 2
     try:
         argv = run_argv(
-            args.harness, prompt, args.project,
-            agent=args.agent, model=args.model, server_url=args.server_url,
-            title=args.title, agents_dir=args.agents_dir, events=args.json,
+            args.harness,
+            prompt,
+            args.project,
+            agent=args.agent,
+            model=args.model,
+            server_url=args.server_url,
+            title=args.title,
+            agents_dir=args.agents_dir,
+            events=args.json,
         )
     except HarnessError as error:
         print("Harness: " + str(error), file=sys.stderr)
@@ -553,7 +586,8 @@ def write_platform_instructions(directory):
     path = platform_instructions_path(directory)
     if os.path.islink(path):
         raise HarnessError(
-            "Plattform-Anweisungen: " + path + " ist ein Symlink und wird nicht verfolgt.")
+            "Plattform-Anweisungen: " + path + " ist ein Symlink und wird nicht verfolgt."
+        )
     os.makedirs(directory, exist_ok=True)
     vibe_storage.write_text(path, PLATFORM_INSTRUCTIONS)
     return path
@@ -599,12 +633,14 @@ def main(argv=None):
     # B6: Pi mit strukturiertem Ereignisstrom starten (--mode json). Die
     # Erfassung (F19/F24) setzt diese Argumente; ohne Flag bleibt der
     # Klartext-Print-Modus (bisheriges Verhalten).
-    run.add_argument("--json", action="store_true",
-                     help="Pi: Ereignisausgabe --mode json ankoppeln")
+    run.add_argument(
+        "--json", action="store_true", help="Pi: Ereignisausgabe --mode json ankoppeln"
+    )
 
     platform = sub.add_parser(
         "platform-instructions",
-        help="versteckte Plattform-Regeln für opencode-Läufe schreiben (GH-76)")
+        help="versteckte Plattform-Regeln für opencode-Läufe schreiben (GH-76)",
+    )
     platform.add_argument("--directory", required=True)
 
     args = parser.parse_args(argv)

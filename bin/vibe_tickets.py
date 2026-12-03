@@ -17,6 +17,7 @@ Prüfsumme. Ein Konflikt (fremde Änderung zwischen Lesen und Schreiben) wird
 als ``TicketStoreConflict`` gemeldet, nie still überschrieben. Ungültiges
 JSON wird als ``ValueError`` gemeldet und nie still repariert.
 """
+
 import json
 import os
 import re
@@ -28,8 +29,8 @@ import vibe_storage
 STATES = ("draft", "open", "in-progress", "blocked", "waiting-merge", "done")
 TYPES = ("task", "bug", "feature", "feedback")
 TYPE_PREFIXES = {"task": "AP", "feature": "AP", "bug": "B", "feedback": "F"}
-STORE_REL = os.path.join(".vibe", "tickets.json")     # ".vibe/tickets.json"
-TICKET_FILE_TEMPLATE = "TICKET-{id}.json"             # Arbeitskopie, sichtbar
+STORE_REL = os.path.join(".vibe", "tickets.json")  # ".vibe/tickets.json"
+TICKET_FILE_TEMPLATE = "TICKET-{id}.json"  # Arbeitskopie, sichtbar
 
 _ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*[0-9]+$")
 _COMMIT_RE = re.compile(r"^[0-9a-f]{7,40}$")
@@ -54,7 +55,8 @@ class TicketStoreError(ValueError):
     """Basisfehler des Ticketspeichers."""
 
 
-class TicketStoreConflict(TicketStoreError):
+# Etablierter Name; eine Umbenennung würde Docstrings und Referenzen brechen.
+class TicketStoreConflict(TicketStoreError):  # noqa: N818
     """Der Ticketspeicher wurde zwischenzeitlich geändert (Konflikt)."""
 
 
@@ -73,11 +75,9 @@ def _parse_document(text, path):
     try:
         doc = json.loads(text)
     except (json.JSONDecodeError, ValueError) as error:
-        raise ValueError("Ticketspeicher unlesbar: " + str(path) + ": "
-                         + str(error)) from None
+        raise ValueError("Ticketspeicher unlesbar: " + str(path) + ": " + str(error)) from None
     if not isinstance(doc, dict) or not isinstance(doc.get("tickets"), list):
-        raise ValueError("Ticketspeicher unlesbar: " + str(path)
-                         + ": ungültige Dokumentstruktur")
+        raise ValueError("Ticketspeicher unlesbar: " + str(path) + ": ungültige Dokumentstruktur")
     return doc
 
 
@@ -113,8 +113,7 @@ def save(project, tickets, expected=None):
     try:
         vibe_storage.write_text(path, text, expected=expected)
     except vibe_storage.ConcurrentChangeError as error:
-        raise TicketStoreConflict(
-            "Ticketspeicher-Konflikt beim Schreiben: " + str(error)) from None
+        raise TicketStoreConflict("Ticketspeicher-Konflikt beim Schreiben: " + str(error)) from None
 
 
 def _session_id(value):
@@ -211,8 +210,12 @@ def _normalize_costs(raw):
     if isinstance(months, dict):
         out_months = {}
         for sid, month in months.items():
-            if (isinstance(sid, str) and _SESSION_ID_RE.fullmatch(sid)
-                    and isinstance(month, str) and _MONTH_RE.fullmatch(month)):
+            if (
+                isinstance(sid, str)
+                and _SESSION_ID_RE.fullmatch(sid)
+                and isinstance(month, str)
+                and _MONTH_RE.fullmatch(month)
+            ):
                 out_months[sid] = month
         if out_months:
             out["months"] = out_months
@@ -276,14 +279,15 @@ def _mutate_record(project, tid, change):
         updated["updated"] = _now_utc()
         expected = snapshot.digest if snapshot.exists else vibe_storage.MISSING
         try:
-            save(project,
-                 [updated if item.get("id") == tid else item
-                  for item in tickets], expected=expected)
+            save(
+                project,
+                [updated if item.get("id") == tid else item for item in tickets],
+                expected=expected,
+            )
             return updated
         except TicketStoreConflict:
             continue
-    raise TicketStoreConflict(
-        "Ticketspeicher wurde gleichzeitig geändert; bitte erneut versuchen.")
+    raise TicketStoreConflict("Ticketspeicher wurde gleichzeitig geändert; bitte erneut versuchen.")
 
 
 def sessions_of(record):
@@ -304,8 +308,8 @@ def attach_session(project, package_id, session_id):
     project_real = os.path.realpath(os.path.abspath(str(project)))
     if owner is not None and owner != (project_real, pid):
         raise ValueError(
-            "Session " + sid + " gehört bereits zu Paket " + (owner[1] or "?")
-            + " in " + owner[0])
+            "Session " + sid + " gehört bereits zu Paket " + (owner[1] or "?") + " in " + owner[0]
+        )
 
     def change(record):
         sessions = _session_list(record.get("sessions"))
@@ -339,8 +343,8 @@ def replace_sessions(project_dir, package_id, session_id):
     project_real = os.path.realpath(os.path.abspath(str(project_dir)))
     if owner is not None and owner != (project_real, pid):
         raise ValueError(
-            "Session " + sid + " gehört bereits zu Paket " + (owner[1] or "?")
-            + " in " + owner[0])
+            "Session " + sid + " gehört bereits zu Paket " + (owner[1] or "?") + " in " + owner[0]
+        )
 
     def change(record):
         record["sessions"] = [sid]
@@ -490,7 +494,8 @@ def normalize(record, require_done_proof=True):
         if not has_test or not (has_commit or has_github):
             raise ValueError(
                 "Erledigt erfordert das test-Feld sowie commit oder github-Bezug "
-                "(ID " + tid + ")")
+                "(ID " + tid + ")"
+            )
 
     return out
 
@@ -536,8 +541,7 @@ def _create(project, record_factory):
             return record
         except TicketStoreConflict:
             continue
-    raise TicketStoreConflict(
-        "Ticketspeicher wurde gleichzeitig geändert; bitte erneut versuchen.")
+    raise TicketStoreConflict("Ticketspeicher wurde gleichzeitig geändert; bitte erneut versuchen.")
 
 
 def _insert(project, record):
@@ -547,15 +551,27 @@ def _insert(project, record):
     ausschließlich über Sync/verbundene Anlage entstehen und daher nicht über
     die freie Anlage (:func:`add`) laufen.
     """
+
     def factory(tickets):
         if find(tickets, record["id"]) is not None:
             raise ValueError("Ticket existiert bereits: " + record["id"])
         return record
+
     return _create(project, factory)
 
 
-def add(project, title, description="", type="task", tid="", state="open",
-        github=None, priority="", dependencies=None, extra=None):
+def add(
+    project,
+    title,
+    description="",
+    type="task",
+    tid="",
+    state="open",
+    github=None,
+    priority="",
+    dependencies=None,
+    extra=None,
+):
     """Legt ein Ticket an; ohne ``tid`` wird eine Auto-ID vergeben.
 
     ``GH-``-IDs sind Issue-Importen vorbehalten und werden hier abgelehnt.
@@ -572,8 +588,7 @@ def add(project, title, description="", type="task", tid="", state="open",
         if not actual_tid:
             prefix = TYPE_PREFIXES.get(type)
             if prefix is None:
-                raise ValueError("Für diesen Typ wird eine eigene ID benötigt: "
-                                 + type)
+                raise ValueError("Für diesen Typ wird eine eigene ID benötigt: " + type)
             actual_tid = prefix + str(next_number(tickets, prefix))
         if find(tickets, actual_tid) is not None:
             raise ValueError("Ticket existiert bereits: " + actual_tid)
@@ -611,8 +626,7 @@ def update(project, tid, **fields):
         record = find(tickets, tid)
         if record is None:
             raise ValueError("Ticket nicht gefunden im Ticketspeicher: " + tid)
-        if record.get("state") == "done" and \
-                ("title" in fields or "description" in fields):
+        if record.get("state") == "done" and ("title" in fields or "description" in fields):
             raise ValueError("Erledigte Tickets sind nicht bearbeitbar: " + tid)
         merged = dict(record)
         merged.update(fields)
@@ -620,14 +634,15 @@ def update(project, tid, **fields):
         normalized = normalize(merged)
         expected = snapshot.digest if snapshot.exists else vibe_storage.MISSING
         try:
-            save(project,
-                 [normalized if item.get("id") == tid else item
-                  for item in tickets], expected=expected)
+            save(
+                project,
+                [normalized if item.get("id") == tid else item for item in tickets],
+                expected=expected,
+            )
             return normalized
         except TicketStoreConflict:
             continue
-    raise TicketStoreConflict(
-        "Ticketspeicher wurde gleichzeitig geändert; bitte erneut versuchen.")
+    raise TicketStoreConflict("Ticketspeicher wurde gleichzeitig geändert; bitte erneut versuchen.")
 
 
 def close(project, tid):
@@ -653,14 +668,15 @@ def close(project, tid):
         normalized = normalize(merged, require_done_proof=False)
         expected = snapshot.digest if snapshot.exists else vibe_storage.MISSING
         try:
-            save(project,
-                 [normalized if item.get("id") == tid else item
-                  for item in tickets], expected=expected)
+            save(
+                project,
+                [normalized if item.get("id") == tid else item for item in tickets],
+                expected=expected,
+            )
             return normalized
         except TicketStoreConflict:
             continue
-    raise TicketStoreConflict(
-        "Ticketspeicher wurde gleichzeitig geändert; bitte erneut versuchen.")
+    raise TicketStoreConflict("Ticketspeicher wurde gleichzeitig geändert; bitte erneut versuchen.")
 
 
 def delete(project, tid):
@@ -673,17 +689,14 @@ def delete(project, tid):
         if record is None:
             raise ValueError("Ticket nicht gefunden im Ticketspeicher: " + tid)
         if record.get("state") == "done":
-            raise ValueError("Erledigte Tickets bleiben als Nachweis erhalten: "
-                             + tid)
+            raise ValueError("Erledigte Tickets bleiben als Nachweis erhalten: " + tid)
         expected = snapshot.digest if snapshot.exists else vibe_storage.MISSING
         try:
-            save(project, [item for item in tickets if item.get("id") != tid],
-                 expected=expected)
+            save(project, [item for item in tickets if item.get("id") != tid], expected=expected)
             return
         except TicketStoreConflict:
             continue
-    raise TicketStoreConflict(
-        "Ticketspeicher wurde gleichzeitig geändert; bitte erneut versuchen.")
+    raise TicketStoreConflict("Ticketspeicher wurde gleichzeitig geändert; bitte erneut versuchen.")
 
 
 def _normalize_deletions(values):
@@ -731,22 +744,21 @@ def _mutate_deletions(project, change):
             return
         except vibe_storage.ConcurrentChangeError:
             continue
-    raise TicketStoreConflict(
-        "Ticketspeicher wurde gleichzeitig geändert; bitte erneut versuchen.")
+    raise TicketStoreConflict("Ticketspeicher wurde gleichzeitig geändert; bitte erneut versuchen.")
 
 
 def mark_github_deletion(project, number):
     """Vermerkt eine Issue-Nummer als Tombstone (dedupliziert, atomar)."""
     number = int(number)
-    _mutate_deletions(project, lambda current: (
-        current + [number] if number not in current else current))
+    _mutate_deletions(
+        project, lambda current: (current + [number] if number not in current else current)
+    )
 
 
 def drop_github_deletion(project, number):
     """Entfernt eine Tombstone-Nummer (atomar)."""
     number = int(number)
-    _mutate_deletions(project, lambda current: (
-        [value for value in current if value != number]))
+    _mutate_deletions(project, lambda current: ([value for value in current if value != number]))
 
 
 def ticket_file_name(tid):
@@ -768,8 +780,7 @@ def read_ticket_file(path):
     try:
         record = json.loads(snapshot.text)
     except (json.JSONDecodeError, ValueError) as error:
-        raise ValueError("Ticket-Datei unlesbar: " + str(path) + ": "
-                         + str(error)) from None
+        raise ValueError("Ticket-Datei unlesbar: " + str(path) + ": " + str(error)) from None
     return normalize(record)
 
 

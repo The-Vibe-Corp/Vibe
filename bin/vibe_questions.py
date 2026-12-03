@@ -22,14 +22,15 @@ FUSE-/NTFS-Dateisystemen sind Atomarität und Unix-Rechte nicht garantiert;
 die Rückfrage-ID ist auf ein enges Muster begrenzt, damit kein Pfad aus einer
 Eingabe entsteht. Inhalte werden vor dem Schreiben begrenzt und geprüft.
 """
+
 import json
 import os
 import re
 import secrets
 import time
 
-import vibe_storage
 import vibe_autonomous
+import vibe_storage
 
 MAX_TEXT = 4000
 MAX_OPTION = 200
@@ -48,10 +49,8 @@ class AutonomousActiveError(ValueError):
 def autonomous_message(project):
     """Meldung bei einer im autonomen Modus abgelehnten Rückfrage."""
     if project:
-        return ("Autonomer Modus aktiv für '" + project
-                + "': Rückfragen sind nicht möglich.")
-    return ("Autonomer Modus aktiv (globale Voreinstellung): "
-            "Rückfragen sind nicht möglich.")
+        return "Autonomer Modus aktiv für '" + project + "': Rückfragen sind nicht möglich."
+    return "Autonomer Modus aktiv (globale Voreinstellung): " "Rückfragen sind nicht möglich."
 
 
 def question_dir(runtime):
@@ -97,9 +96,7 @@ def normalize_options(options):
     if isinstance(options, str) or not isinstance(options, (list, tuple)):
         raise ValueError("Auswahlmöglichkeiten müssen eine Liste sein")
     if len(options) > MAX_OPTIONS:
-        raise ValueError(
-            "Höchstens " + str(MAX_OPTIONS) + " Auswahlmöglichkeiten sind erlaubt"
-        )
+        raise ValueError("Höchstens " + str(MAX_OPTIONS) + " Auswahlmöglichkeiten sind erlaubt")
     result = []
     for option in options:
         text = _clean_text(option, "Auswahlmöglichkeit", MAX_OPTION)
@@ -112,13 +109,10 @@ def normalize_options(options):
 
 
 def _stamp(now=None):
-    return time.strftime(
-        "%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() if now is None else now)
-    )
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() if now is None else now))
 
 
-def create(runtime, project="", agent="", text="", options=None, free_text=True,
-           now=None):
+def create(runtime, project="", agent="", text="", options=None, free_text=True, now=None):
     """Legt eine offene Rückfrage an und liefert ihre ID."""
     text = _clean_text(text, "Frage", MAX_TEXT)
     if not text:
@@ -205,10 +199,7 @@ def load(runtime, qid):
         or len(record["created"]) > 40
         or not isinstance(options, list)
         or len(options) > MAX_OPTIONS
-        or not all(
-            isinstance(option, str) and len(option) <= MAX_OPTION
-            for option in options
-        )
+        or not all(isinstance(option, str) and len(option) <= MAX_OPTION for option in options)
     ):
         raise ValueError("Rückfrage nicht lesbar: " + qid)
     record["free_text"] = bool(record["free_text"])
@@ -319,9 +310,7 @@ def project_for_path(path, projects):
     for name, root in sorted(projects.items()):
         if not root:
             continue
-        candidate = os.path.realpath(
-            os.path.abspath(os.path.expanduser(str(root)))
-        )
+        candidate = os.path.realpath(os.path.abspath(os.path.expanduser(str(root))))
         if target == candidate or target.startswith(candidate + os.sep):
             if best_name is None or len(candidate) > len(best_root):
                 best_name, best_root = name, candidate

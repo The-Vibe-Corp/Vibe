@@ -49,15 +49,47 @@ Aufruf:  vibe                 interaktives Menü
          vibe platform-instructions --directory <ordner>  versteckte Plattform-Regeln für Agentenläufe schreiben
          vibe doctor          Umgebung prüfen
 """
-import os, sys, re, json, math, sqlite3, subprocess, shutil, time, tempfile, shlex, socket, secrets, getpass
-import datetime, threading
+
+import datetime
+import getpass
+import json
+import math
+import os
+import re
+import secrets
+import shlex
+import shutil
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
 import types as _types
 import urllib.parse
 
-if __name__ == "__main__": sys.modules["vibe"] = sys.modules[__name__]
+if __name__ == "__main__":
+    sys.modules["vibe"] = sys.modules[__name__]
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-import vibe_storage, vibe_paths, vibe_opencode, vibe_models, vibe_runs, vibe_questions, vibe_autonomous, vibe_harness, vibe_github, vibe_packages, vibe_issues, vibe_keys, vibe_tickets
-import vibe_projects, vibe_permissions, vibe_tmux, vibe_cli
+import vibe_autonomous
+import vibe_cli
+import vibe_github
+import vibe_harness
+import vibe_issues
+import vibe_keys
+import vibe_models
+import vibe_opencode
+import vibe_packages
+import vibe_paths
+import vibe_permissions
+import vibe_projects
+import vibe_questions
+import vibe_runs
+import vibe_storage
+import vibe_tickets
+import vibe_tmux
+
 try:  # AP10: Ältere Installationen ohne vibe_gates.py dürfen weiterhin starten.
     import vibe_gates
 except ImportError:  # pragma: no cover - unvollständige Installation
@@ -146,7 +178,15 @@ FRONTMATTER_RE = re.compile(r"---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|$)", re.
 FRONT_KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_-]*):[ \t]*(.*)$")
 AGENT_FIELDS = ("description", "mode", "model", "temperature", "steps")
 _AGENT_VERSION = None
-C = {"g": "\033[32m", "r": "\033[31m", "y": "\033[33m", "b": "\033[1m", "d": "\033[2m", "0": "\033[0m"}
+C = {
+    "g": "\033[32m",
+    "r": "\033[31m",
+    "y": "\033[33m",
+    "b": "\033[1m",
+    "d": "\033[2m",
+    "0": "\033[0m",
+}
+
 
 def run(argv, cwd=None, timeout=60, env=None):
     """Startet ein Programm ohne Shell und liefert (Exitcode, Ausgabe).
@@ -156,8 +196,11 @@ def run(argv, cwd=None, timeout=60, env=None):
     ausgewertet. Exitcode 127 bedeutet "Programm nicht gefunden", 124 eine
     Zeitüberschreitung.
     """
-    if (not isinstance(argv, (list, tuple)) or not argv
-            or not all(isinstance(arg, str) for arg in argv)):
+    if (
+        not isinstance(argv, (list, tuple))
+        or not argv
+        or not all(isinstance(arg, str) for arg in argv)
+    ):
         raise ValueError("Argumentliste erwartet: Programm und Argumente als Zeichenketten")
     argv = list(argv)
     try:
@@ -170,9 +213,11 @@ def run(argv, cwd=None, timeout=60, env=None):
     except OSError as error:
         return 126, f"Programm nicht ausführbar: {argv[0]}: {error}"
 
+
 def git_run(root, *args):
     """Liest Git-Informationen, ohne Projekt-Hooks (core.fsmonitor) auszuführen."""
     return run(["git", "--no-pager", "-c", "core.fsmonitor=false", *args], cwd=root)
+
 
 def require_agent(agent):
     """Bricht bei Agentennamen ab, die keine Shell als ein Wort sehen würde."""
@@ -180,17 +225,13 @@ def require_agent(agent):
         sys.exit("Agentenname: nur a-z, 0-9, _ und - (keine Leerzeichen oder Shellzeichen)")
     return agent
 
-def in_container(): return os.path.exists("/run/.containerenv") or bool(os.environ.get("CONTAINER_ID"))
-def safe(name): return re.sub(r"[^A-Za-z0-9_-]", "_", name)
+
+def in_container():
+    return os.path.exists("/run/.containerenv") or bool(os.environ.get("CONTAINER_ID"))
 
 
-
-
-
-
-
-
-
+def safe(name):
+    return re.sub(r"[^A-Za-z0-9_-]", "_", name)
 
 
 def port_in_use(host, port):
@@ -200,6 +241,7 @@ def port_in_use(host, port):
             return True
     except OSError:
         return False
+
 
 def dashboard_health(bind=None, port=None):
     """Health-Antwort des eigenen Dashboards; fremde Dienste zählen nicht.
@@ -212,8 +254,7 @@ def dashboard_health(bind=None, port=None):
     get_paths()
     bind = UI_BIND if bind is None else bind
     port = UI_PORT if port is None else port
-    rc, out = run(["curl", "-sf", "--max-time", "2",
-                   f"http://{bind}:{port}/api/health"])
+    rc, out = run(["curl", "-sf", "--max-time", "2", f"http://{bind}:{port}/api/health"])
     if rc != 0:
         return None
     try:
@@ -230,20 +271,32 @@ def dashboard_health(bind=None, port=None):
         return None
     return data
 
+
 # ---------- Entwicklungsordner (Roots) und Projekte ----------
-BAD_ROOTS = {"/", "/usr", "/etc", "/bin", "/sbin", "/lib", "/lib64", "/proc", "/sys", "/dev", "/boot", "/root", "/run", "/var", "/tmp", "/home", "/opt", "/mnt", "/media"}
-
-
-
-
-
+BAD_ROOTS = {
+    "/",
+    "/usr",
+    "/etc",
+    "/bin",
+    "/sbin",
+    "/lib",
+    "/lib64",
+    "/proc",
+    "/sys",
+    "/dev",
+    "/boot",
+    "/root",
+    "/run",
+    "/var",
+    "/tmp",
+    "/home",
+    "/opt",
+    "/mnt",
+    "/media",
+}
 
 
 _pm = {}
-
-
-
-
 
 
 # GH-154: zentrale Implementierung in vibe_storage; der Name bleibt als
@@ -263,8 +316,6 @@ TYPE_MARKERS = (
 )
 
 
-
-
 # ---------- Arbeitspakete und Feedback (Ticketspeicher) ----------
 # Seit GH-48 liegen Arbeitspakete, Bugs und Feedback einheitlich und
 # maschinenlesbar im Ticketspeicher (.vibe/tickets.json). Die getrennten
@@ -272,39 +323,8 @@ TYPE_MARKERS = (
 # lesen und schreiben ausschließlich über bin/vibe_tickets.
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 # ---------- Schreibrechte je Projekt ----------
 WRITE_DIRS_DEFAULT = "/tmp/opencode"
-
-
-
-
-
-
-
-
-
-
 
 
 # ---------- Priorisierung der Arbeitspakete (AP11) ----------
@@ -314,21 +334,19 @@ WRITE_DIRS_DEFAULT = "/tmp/opencode"
 # ---------- Shell-Sandbox je Projekt ----------
 
 
-
-
-
-
-
 # ---------- GitHub-Verknüpfung je Projekt (AP6) ----------
 def github_env_path(name):
     return os.path.join(ppath(name), ".vibe", "project.env")
+
 
 def github_status(name):
     """Zustandsansicht mit bewusstem Fern-Abgleich: ls-remote (kein Merge)."""
     return vibe_github.status(ppath(name))
 
+
 def github_branches(name):
     return vibe_github.branches(ppath(name))
+
 
 def github_link(name, url):
     """Neue/aktualisierte GitHub-Verknüpfung: Remote origin + Konfiguration."""
@@ -346,32 +364,36 @@ def github_link(name, url):
     # AP4 (T-G3): Upstream für lokale Branches mit origin-Pendant best effort
     # setzen; Fehler werden gesammelt und sind nicht fatal.
     upstream_errors = []
-    rc, out = vibe_github.git(ppath(name), "for-each-ref", "refs/heads",
-                              "--format=%(refname:short)")
+    rc, out = vibe_github.git(
+        ppath(name), "for-each-ref", "refs/heads", "--format=%(refname:short)"
+    )
     if rc == 0:
         for local_branch in out.splitlines():
             local_branch = local_branch.strip()
             if not local_branch:
                 continue
             rc_remote, _ = vibe_github.git(
-                ppath(name), "rev-parse", "--verify", "--quiet",
-                "refs/remotes/origin/" + local_branch)
+                ppath(name),
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                "refs/remotes/origin/" + local_branch,
+            )
             if rc_remote != 0:
                 continue
             rc_set, set_out = vibe_github.git(
-                ppath(name), "branch", "--set-upstream-to",
-                "origin/" + local_branch, local_branch)
+                ppath(name), "branch", "--set-upstream-to", "origin/" + local_branch, local_branch
+            )
             if rc_set != 0:
-                upstream_errors.append(local_branch + ": "
-                                       + (set_out or "unbekannter Fehler"))
+                upstream_errors.append(local_branch + ": " + (set_out or "unbekannter Fehler"))
     for error in upstream_errors:
-        print("WARNUNG: Upstream konnte nicht gesetzt werden: " + error,
-              file=sys.stderr)
+        print("WARNUNG: Upstream konnte nicht gesetzt werden: " + error, file=sys.stderr)
     values = {"GITHUB_ENABLED": "1"}
     if slug:
         values["GITHUB_REPO"] = slug
     set_env_values(name, values)
     return github_status(name)
+
 
 def github_unlink(name):
     """Löst die GitHub-Verknüpfung (Remote origin + Schlüssel) ohne Fremdänderungen."""
@@ -381,26 +403,38 @@ def github_unlink(name):
     set_env_values(name, {"GITHUB_ENABLED": "", "GITHUB_REPO": ""})
     return github_status(name)
 
+
 def github_issues_sync(name):
     """Führt den Issues-Sync aus (Pull + Push + Close); Opt-in-Pflicht."""
     project = ppath(name)
     config = vibe_github.read_config(github_env_path(name))
     if not config["issues_enabled"]:
-        raise ValueError("Issues-Sync ist für dieses Projekt nicht aktiv "
-                         "(GITHUB_ISSUES_ENABLED=1).")
+        raise ValueError(
+            "Issues-Sync ist für dieses Projekt nicht aktiv " "(GITHUB_ISSUES_ENABLED=1)."
+        )
     stats = vibe_issues.sync_issues(project, config)
     return True, vibe_issues.sync_message(stats)
+
 
 def github_issues_state(name, ticket_id, state):
     """Setzt den Issues-Zustand (draft/ready/in-progress/open)."""
     project = ppath(name)
     config = vibe_github.read_config(github_env_path(name))
     if not config["issues_enabled"]:
-        raise ValueError("Issues-Sync ist für dieses Projekt nicht aktiv "
-                         "(GITHUB_ISSUES_ENABLED=1).")
+        raise ValueError(
+            "Issues-Sync ist für dieses Projekt nicht aktiv " "(GITHUB_ISSUES_ENABLED=1)."
+        )
     number = vibe_issues.set_issue_state(project, config, ticket_id, state)
-    return True, ("Zustand von " + str(ticket_id) + " (Issue #" + str(number)
-                  + ") auf " + str(state) + " gesetzt.")
+    return True, (
+        "Zustand von "
+        + str(ticket_id)
+        + " (Issue #"
+        + str(number)
+        + ") auf "
+        + str(state)
+        + " gesetzt."
+    )
+
 
 def github_pr(name, title=None, base=None, branch=None, confirm=False):
     """Merge-Request stellen; Push und API nur mit ausdrücklicher Freigabe."""
@@ -414,13 +448,21 @@ def github_pr(name, title=None, base=None, branch=None, confirm=False):
     if not branch:
         raise ValueError("Kein Branch ausgecheckt: Merge-Request verweigert")
     if not confirm:
-        planned_base = (base or config["base"]
-                        or vibe_github.default_base(project)
-                        or "(unbekannt; --base angeben)")
-        return {"ok": False, "planned": branch + " -> " + planned_base,
-                "message": "Vorgesehener Merge-Request: "
-                           + branch + " -> " + planned_base
-                           + "  (ausführen mit --confirm bzw. Bestätigung in der Oberfläche)"}
+        planned_base = (
+            base
+            or config["base"]
+            or vibe_github.default_base(project)
+            or "(unbekannt; --base angeben)"
+        )
+        return {
+            "ok": False,
+            "planned": branch + " -> " + planned_base,
+            "message": "Vorgesehener Merge-Request: "
+            + branch
+            + " -> "
+            + planned_base
+            + "  (ausführen mit --confirm bzw. Bestätigung in der Oberfläche)",
+        }
     ok, message = vibe_github.push(project, branch)
     if not ok:
         raise ValueError(message)
@@ -429,15 +471,22 @@ def github_pr(name, title=None, base=None, branch=None, confirm=False):
         # origin/HEAD nachziehen, statt mit unbekannter Basis zu scheitern.
         vibe_github.set_head_default(project)
     request = vibe_github.create_pull_request(
-        project, config["repo"], branch,
-        base=base or config["base"] or None, title=title or ("Merge-Request: " + branch),
-        body=None, api=config["api"])
-    return {"ok": True, "branch": branch, "base": request.get("base"),
-            "number": request.get("number"), "url": request.get("url"),
-            "message": "Merge-Request erstellt: " + (request.get("url") or branch)}
-
-
-
+        project,
+        config["repo"],
+        branch,
+        base=base or config["base"] or None,
+        title=title or ("Merge-Request: " + branch),
+        body=None,
+        api=config["api"],
+    )
+    return {
+        "ok": True,
+        "branch": branch,
+        "base": request.get("base"),
+        "number": request.get("number"),
+        "url": request.get("url"),
+        "message": "Merge-Request erstellt: " + (request.get("url") or branch),
+    }
 
 
 # ---------- Laufregister und Laufzustand ----------
@@ -446,27 +495,24 @@ def github_pr(name, title=None, base=None, branch=None, confirm=False):
 # ---------- Pause nach dem aktuellen Arbeitspaket ----------
 
 
-
-
-
-
 def git_info(name):
     p = ppath(name)
     rc, out = git_run(p, "symbolic-ref", "--short", "HEAD")
     br = out if rc == 0 and out else "-"
     rc, out = git_run(p, "status", "--porcelain")
-    dirty = len([l for l in out.splitlines() if l.strip()]) if rc == 0 else 0
+    dirty = len([line for line in out.splitlines() if line.strip()]) if rc == 0 else 0
     rc, last = git_run(p, "log", "-1", "--format=%h %s (%cr)")
     last = last[:70] if rc == 0 and last else "(noch kein Commit)"
     return br, dirty, last
 
 
-
 def default_agent():
     """Erster global konfigurierter Agent mit der Rolle coder, sonst leer."""
     for agent, role in profiles_load().get("rollen", {}).items():
-        if role == "coder": return agent
+        if role == "coder":
+            return agent
     return ""
+
 
 def pending_changes(project):
     """Nicht committete Projektänderungen ohne die verwalteten Arbeitsnotizen."""
@@ -479,27 +525,11 @@ def changed_file(project, name):
     return result.returncode == 0 and bool(result.stdout.strip())
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 class VerifyConfigError(ValueError):
     """Prüfkonfiguration ist unvollständig oder nur ein Platzhalter."""
 
+
 VERIFY_MODES = ("quick", "package", "full")
-
-
-
 
 
 # ---------- Typen, neue und vorhandene Projekte ----------
@@ -507,21 +537,27 @@ VERIFY_MODES = ("quick", "package", "full")
 
 def copy_tree(src, dst, name):
     created = []
-    if not os.path.isdir(src): return created
+    if not os.path.isdir(src):
+        return created
     for root, _, files in os.walk(src):
         for f in files:
-            s = os.path.join(root, f); rel = os.path.relpath(s, src); d = os.path.join(dst, rel)
+            s = os.path.join(root, f)
+            rel = os.path.relpath(s, src)
+            d = os.path.join(dst, rel)
             # lexists erhält auch kaputte Symlinks; ein normales exists würde
             # beim Schreiben dem Link nach außerhalb des Projekts folgen.
-            if os.path.lexists(d): continue
+            if os.path.lexists(d):
+                continue
             os.makedirs(os.path.dirname(d), exist_ok=True)
             with open(s, encoding="utf-8") as source:
                 content = source.read().replace("{{NAME}}", name)
             with open(d, "w", encoding="utf-8") as target:
                 target.write(content)
-            if f.endswith(".sh"): os.chmod(d, 0o755)
+            if f.endswith(".sh"):
+                os.chmod(d, 0o755)
             created.append(rel)
     return created
+
 
 def _write_text_atomic(path, text, expected=None):
     """Schreibt über die gemeinsame Storage-Schicht (V-005), nie halb geschrieben."""
@@ -572,16 +608,31 @@ def agents_file_view(name):
     path = os.path.join(ppath(name), "AGENTS.md")
     backups = agents_file_backups(name)
     if os.path.islink(path) or not os.path.isfile(path):
-        return {"exists": False, "digest": "", "text": "", "before": "",
-                "managed": None, "after": "", "backups": backups}
+        return {
+            "exists": False,
+            "digest": "",
+            "text": "",
+            "before": "",
+            "managed": None,
+            "after": "",
+            "backups": backups,
+        }
     digest = vibe_storage.file_digest(path)
     try:
         with open(path, encoding="utf-8") as handle:
             text = handle.read()
     except UnicodeDecodeError as error:
         raise ValueError("AGENTS.md ist nicht UTF-8 kodiert: " + str(error)) from error
-    return {"exists": True, "digest": digest, "text": text, "before": text,
-            "managed": None, "after": "", "backups": backups}
+    return {
+        "exists": True,
+        "digest": digest,
+        "text": text,
+        "before": text,
+        "managed": None,
+        "after": "",
+        "backups": backups,
+    }
+
 
 def agents_file_save(name, text, digest, before=None, after=None):
     """Schreibt die AGENTS.md wörtlich mit Digest-Schutz (F31, GH-101).
@@ -595,8 +646,7 @@ def agents_file_save(name, text, digest, before=None, after=None):
     """
     if text is None:
         if not isinstance(before, str) or not isinstance(after, str):
-            raise ValueError(
-                "Ohne Text müssen vorheriger und nachfolgender Teil Text sein.")
+            raise ValueError("Ohne Text müssen vorheriger und nachfolgender Teil Text sein.")
         content = before + after
     elif isinstance(text, str):
         content = text
@@ -607,8 +657,8 @@ def agents_file_save(name, text, digest, before=None, after=None):
     path = os.path.join(ppath(name), "AGENTS.md")
     if os.path.islink(path) or not os.path.isfile(path):
         raise ValueError(
-            "AGENTS.md fehlt oder ist ein Symlink; bitte zuerst aus der "
-            "Vorlage anlegen.")
+            "AGENTS.md fehlt oder ist ein Symlink; bitte zuerst aus der " "Vorlage anlegen."
+        )
     try:
         # Nur zur Wahrung der bisherigen UTF-8-Fehlerbehandlung lesen; der
         # Inhalt selbst wird nicht umgeschrieben.
@@ -617,6 +667,7 @@ def agents_file_save(name, text, digest, before=None, after=None):
     except UnicodeDecodeError as error:
         raise ValueError("AGENTS.md ist nicht UTF-8 kodiert: " + str(error)) from error
     vibe_storage.write_text(path, content, expected=digest)
+
 
 def agents_file_create(name):
     """Legt eine fehlende AGENTS.md aus der Typ-Vorlage an (F31).
@@ -630,8 +681,7 @@ def agents_file_create(name):
     project = ppath(name)
     path = os.path.join(project, "AGENTS.md")
     if os.path.islink(path):
-        raise ValueError(
-            "AGENTS.md ist ein Symlink und wird nicht verändert.")
+        raise ValueError("AGENTS.md ist ein Symlink und wird nicht verändert.")
     if os.path.lexists(path):
         return "kept"
     typ = ptype(name)
@@ -647,14 +697,11 @@ def agents_file_create(name):
     return "created"
 
 
-
 # AP5 (C5): Relativer Pfad der Test-Agent-Vorlage, wie ``copy_tree`` ihn in
 # ``created`` liefert (``os.path.relpath``). Es wird bewusst kein Test-Agent
 # hardcoded angelegt und kein ``TESTER=`` geschrieben (Commit 35233ff);
 # gemeldet wird nur, wenn eine Vorlage die Datei tatsächlich neu kopiert hat.
 TEST_AGENT_REL = os.path.join(".opencode", "agents", "test-agent.md")
-
-
 
 
 def agents_file_backup_dir(name):
@@ -671,8 +718,9 @@ def agents_file_backups(name):
     """
     directory = agents_file_backup_dir(name)
     items = vibe_storage.list_backups(directory)
-    items.sort(key=lambda item: (
-        os.path.getmtime(os.path.join(directory, item)), item), reverse=True)
+    items.sort(
+        key=lambda item: (os.path.getmtime(os.path.join(directory, item)), item), reverse=True
+    )
     return [{"name": item} for item in items]
 
 
@@ -684,8 +732,7 @@ def agents_file_backup(name):
     ``agents_file_restore`` nur auf ausdrücklichen Namen wiederhergestellt.
     """
     target = os.path.join(ppath(name), "AGENTS.md")
-    return vibe_storage.backup_file(
-        target, agents_file_backup_dir(name), label="AGENTS.md")
+    return vibe_storage.backup_file(target, agents_file_backup_dir(name), label="AGENTS.md")
 
 
 def agents_file_restore(name, backup_name):
@@ -703,8 +750,7 @@ def agents_file_restore(name, backup_name):
     if backup_name not in vibe_storage.list_backups(directory):
         raise ValueError("AGENTS.md-Sicherung nicht gefunden: " + backup_name)
     target = os.path.join(ppath(name), "AGENTS.md")
-    return vibe_storage.restore_backup(directory, backup_name, target,
-                                       label="AGENTS.md")
+    return vibe_storage.restore_backup(directory, backup_name, target, label="AGENTS.md")
 
 
 _GLOBAL_AGENTS_TEMPLATE = """# Globale AGENTS.md
@@ -726,12 +772,14 @@ def global_agents_path(environ=None):
     env = dict(os.environ if environ is None else environ)
     override = env.get("VIBE_GLOBAL_AGENTS")
     if vibe_paths._given(override):
-        return os.path.abspath(
-            vibe_paths._expand_user(override, vibe_paths._home(env)))
+        return os.path.abspath(vibe_paths._expand_user(override, vibe_paths._home(env)))
     home = vibe_paths._home(env)
     xdg = env.get("XDG_CONFIG_HOME")
-    base = vibe_paths._expand_user(xdg, home) if vibe_paths._given(xdg) \
+    base = (
+        vibe_paths._expand_user(xdg, home)
+        if vibe_paths._given(xdg)
         else os.path.join(home, ".config")
+    )
     return os.path.join(base, "opencode", "AGENTS.md")
 
 
@@ -749,16 +797,29 @@ def global_agents_view():
     path = global_agents_path(None)
     backups = vibe_storage.list_backups(global_agents_backup_dir())
     if os.path.islink(path):
-        return {"exists": False, "digest": "", "text": "",
-                "path_hint": "Symlink wird nicht gelesen: " + str(path),
-                "backups": backups}
+        return {
+            "exists": False,
+            "digest": "",
+            "text": "",
+            "path_hint": "Symlink wird nicht gelesen: " + str(path),
+            "backups": backups,
+        }
     snapshot = vibe_storage.read_snapshot(path)
     if not snapshot.exists:
-        return {"exists": False, "digest": "", "text": "",
-                "path_hint": str(path), "backups": backups}
-    return {"exists": True, "digest": snapshot.digest,
-            "text": snapshot.text, "path_hint": str(path),
-            "backups": backups}
+        return {
+            "exists": False,
+            "digest": "",
+            "text": "",
+            "path_hint": str(path),
+            "backups": backups,
+        }
+    return {
+        "exists": True,
+        "digest": snapshot.digest,
+        "text": snapshot.text,
+        "path_hint": str(path),
+        "backups": backups,
+    }
 
 
 def global_agents_save(text, digest):
@@ -768,14 +829,16 @@ def global_agents_save(text, digest):
     werden nicht verfolgt. Liefert ``{"ok", "message", "digest"}``.
     """
     if not isinstance(text, str) or not isinstance(digest, str) or not digest:
-        raise ValueError("Speichern der globalen AGENTS.md verlangt Text und "
-                         "Prüfsumme.")
+        raise ValueError("Speichern der globalen AGENTS.md verlangt Text und " "Prüfsumme.")
     path = global_agents_path(None)
     if os.path.islink(path):
         raise ValueError("Symlink wird nicht überschrieben.")
     vibe_storage.write_text(path, text, expected=digest)
-    return {"ok": True, "message": "Gespeichert",
-            "digest": vibe_storage.digest_bytes(text.encode("utf-8"))}
+    return {
+        "ok": True,
+        "message": "Gespeichert",
+        "digest": vibe_storage.digest_bytes(text.encode("utf-8")),
+    }
 
 
 def global_agents_create():
@@ -789,21 +852,27 @@ def global_agents_create():
         raise ValueError("Symlink wird nicht überschrieben.")
     if os.path.lexists(path):
         return "kept"
-    vibe_storage.write_text(
-        path, _GLOBAL_AGENTS_TEMPLATE, expected=vibe_storage.MISSING)
+    vibe_storage.write_text(path, _GLOBAL_AGENTS_TEMPLATE, expected=vibe_storage.MISSING)
     return "created"
-
-
 
 
 def _init_git(p):
     """Legt das Projekt-Repository an; jeder Schritt ist ein eigener Aufruf."""
-    ident = [] if run(["git", "config", "user.email"])[1] else ["-c", "user.name=vibe", "-c", "user.email=vibe@localhost"]
+    ident = (
+        []
+        if run(["git", "config", "user.email"])[1]
+        else ["-c", "user.name=vibe", "-c", "user.email=vibe@localhost"]
+    )
     rc, out = 0, ""
-    for argv in (["git", "init", "-q"], ["git", "config", "core.fileMode", "false"],
-                 ["git", "add", "-A"], ["git"] + ident + ["commit", "-q", "-m", "init: vibe-Vorlage"]):
+    for argv in (
+        ["git", "init", "-q"],
+        ["git", "config", "core.fileMode", "false"],
+        ["git", "add", "-A"],
+        ["git"] + ident + ["commit", "-q", "-m", "init: vibe-Vorlage"],
+    ):
         rc, out = run(argv, cwd=p)
-        if rc != 0: break
+        if rc != 0:
+            break
     return rc, out
 
 
@@ -821,19 +890,20 @@ def _init_git(p):
 # lokalen Stand gebracht werden (Projektordination); alle anderen Schlüssel
 # eines mitgelieferten project.env bleiben unangetastet.
 MANAGED_ENV_KEYS = (
-    "TYPE", "REVIEWER", "TESTER", "SANDBOX", "SANDBOX_TOOLS",
-    "VERIFY_QUICK", "VERIFY_PACKAGE", "VERIFY_FULL",
+    "TYPE",
+    "REVIEWER",
+    "TESTER",
+    "SANDBOX",
+    "SANDBOX_TOOLS",
+    "VERIFY_QUICK",
+    "VERIFY_PACKAGE",
+    "VERIFY_FULL",
 )
 
 
 def _detect_project_type(project):
     """Erkennt den Projekttyp anhand von Markern (ohne project.env)."""
     return type_from_markers(project)
-
-
-
-
-
 
 
 def checkout_from_github(url, name=None, branch=None):
@@ -860,8 +930,7 @@ def checkout_from_github(url, name=None, branch=None):
     target = os.path.join(VIBE, name)
     _pm.clear()
     if os.path.lexists(target):
-        raise ValueError("Zielordner existiert bereits: " + target
-                         + " — anderen Namen wählen")
+        raise ValueError("Zielordner existiert bereits: " + target + " — anderen Namen wählen")
     if name in project_map():
         raise ValueError("Projektname ist bereits vergeben: " + name)
     # AP9: Der optionale Branch wird nur weitergereicht, wenn er gesetzt ist;
@@ -887,73 +956,69 @@ def checkout_from_github(url, name=None, branch=None):
         # entfernt — bestehende Ordner wurden oben abgelehnt.
         shutil.rmtree(target, ignore_errors=True)
         _pm.clear()
-        raise ValueError("Übernahme fehlgeschlagen, Zielordner entfernt: "
-                         + str(error)) from None
+        raise ValueError("Übernahme fehlgeschlagen, Zielordner entfernt: " + str(error)) from None
     return name, "; ".join(notes) if notes else "Projekt übernommen (keine Anpassungen nötig)"
-
-
-
-
 
 
 # ---------- Agenten (global und projektspezifisch) ----------
 # v2-Regelblöcke: Jede Regel ist (action, resource, effect). Die Reihenfolge
 # bleibt erhalten, weil in opencode v2 'die letzte passende Regel gewinnt'.
 PERMS = {
- "voll": [
-     ("read", "*", "allow"),
-     ("glob", "*", "allow"),
-     ("grep", "*", "allow"),
-     ("edit", "*", "allow"),
-     ("shell", "*", "allow"),
-     ("subagent", "*", "deny"),
-     ("webfetch", "*", "deny"),
-     ("websearch", "*", "deny"),
- ],
- "lesen": [
-     ("read", "*", "allow"),
-     ("glob", "*", "allow"),
-     ("grep", "*", "allow"),
-     ("edit", "*", "deny"),
-     ("shell", "*", "deny"),
-     ("subagent", "*", "deny"),
-     ("webfetch", "*", "deny"),
-     ("websearch", "*", "deny"),
- ],
- "lesen_git": [
-     ("read", "*", "allow"),
-     ("glob", "*", "allow"),
-     ("grep", "*", "allow"),
-     ("edit", "*", "deny"),
-     ("shell", "*", "deny"),
-     ("shell", "git status --short", "allow"),
-     ("shell", "git diff *", "allow"),
-     ("shell", "git show *", "allow"),
-     ("shell", "git log *", "allow"),
-     ("subagent", "*", "deny"),
-     ("webfetch", "*", "deny"),
-     ("websearch", "*", "deny"),
- ],
+    "voll": [
+        ("read", "*", "allow"),
+        ("glob", "*", "allow"),
+        ("grep", "*", "allow"),
+        ("edit", "*", "allow"),
+        ("shell", "*", "allow"),
+        ("subagent", "*", "deny"),
+        ("webfetch", "*", "deny"),
+        ("websearch", "*", "deny"),
+    ],
+    "lesen": [
+        ("read", "*", "allow"),
+        ("glob", "*", "allow"),
+        ("grep", "*", "allow"),
+        ("edit", "*", "deny"),
+        ("shell", "*", "deny"),
+        ("subagent", "*", "deny"),
+        ("webfetch", "*", "deny"),
+        ("websearch", "*", "deny"),
+    ],
+    "lesen_git": [
+        ("read", "*", "allow"),
+        ("glob", "*", "allow"),
+        ("grep", "*", "allow"),
+        ("edit", "*", "deny"),
+        ("shell", "*", "deny"),
+        ("shell", "git status --short", "allow"),
+        ("shell", "git diff *", "allow"),
+        ("shell", "git show *", "allow"),
+        ("shell", "git log *", "allow"),
+        ("subagent", "*", "deny"),
+        ("webfetch", "*", "deny"),
+        ("websearch", "*", "deny"),
+    ],
 }
 # v1-Vorlagen nur noch zur Migration bestehender Dateien; Neuerzeugung ist v2.
 V1_PERMS = {
- "voll": "  read: allow\n  glob: allow\n  grep: allow\n  list: allow\n  edit: allow\n  bash: allow\n  webfetch: deny\n  websearch: deny",
- "lesen": "  read: allow\n  glob: allow\n  grep: allow\n  list: allow\n  edit: deny\n  bash: deny\n  task: deny\n  webfetch: deny\n  websearch: deny",
- "lesen_git": '  read: allow\n  glob: allow\n  grep: allow\n  list: allow\n  edit: deny\n  bash:\n    "*": deny\n    "git status --short": allow\n    "git diff *": allow\n    "git show *": allow\n    "git log *": allow\n  task: deny\n  webfetch: deny\n  websearch: deny',
+    "voll": "  read: allow\n  glob: allow\n  grep: allow\n  list: allow\n  edit: allow\n  bash: allow\n  webfetch: deny\n  websearch: deny",
+    "lesen": "  read: allow\n  glob: allow\n  grep: allow\n  list: allow\n  edit: deny\n  bash: deny\n  task: deny\n  webfetch: deny\n  websearch: deny",
+    "lesen_git": '  read: allow\n  glob: allow\n  grep: allow\n  list: allow\n  edit: deny\n  bash:\n    "*": deny\n    "git status --short": allow\n    "git diff *": allow\n    "git show *": allow\n    "git log *": allow\n  task: deny\n  webfetch: deny\n  websearch: deny',
 }
-PERM_LABELS = {"voll": "Voll (lesen, schreiben, Shell)", "lesen": "Nur lesen", "lesen_git": "Nur lesen + Git lesend"}
-PERM_LABELS_PROJECT = dict(PERM_LABELS, voll="Voll (edit nur in erlaubten Verzeichnissen, Shell erlaubt)")
-
-
-
-
-
-
+PERM_LABELS = {
+    "voll": "Voll (lesen, schreiben, Shell)",
+    "lesen": "Nur lesen",
+    "lesen_git": "Nur lesen + Git lesend",
+}
+PERM_LABELS_PROJECT = dict(
+    PERM_LABELS, voll="Voll (edit nur in erlaubten Verzeichnissen, Shell erlaubt)"
+)
 
 
 def agent_dir(scope):
     get_paths()
     return AGENTS_DIR if scope == "global" else vibe_opencode.agent_directory(ppath(scope))
+
 
 # ---------- Agenten-Metadaten (AP03) ----------
 # Ergebnis und Rolle sind keine opencode-Frontmatter-Felder. Sie werden deshalb
@@ -1113,8 +1178,8 @@ def vibe_agent_status():
     except ValueError:
         pass
     configured = bool(model)
-    return {"name": name, "model": model,
-            "configured": configured, "missing_model": not configured}
+    return {"name": name, "model": model, "configured": configured, "missing_model": not configured}
+
 
 def _frontmatter_parts(text):
     """Zerlegt einen Agenten in Frontmatter, Prompt und Zeilen.
@@ -1127,7 +1192,7 @@ def _frontmatter_parts(text):
     m = FRONTMATTER_RE.match(text)
     if not m:
         raise ValueError("Die Datei muss mit einem Frontmatter-Block beginnen (--- ... ---).")
-    fm, body = m.group(1), text[m.end():]
+    fm, body = m.group(1), text[m.end() :]
     lines = fm.splitlines()
     seen = set()
     for section in _front_sections(lines):
@@ -1135,6 +1200,7 @@ def _frontmatter_parts(text):
             raise ValueError("Feld '" + section["key"] + "' ist doppelt im Frontmatter.")
         seen.add(section["key"])
     return m, fm, body, lines
+
 
 def _front_sections(lines):
     """Top-Level-Felder mit ihren eingerückten Folgezeilen."""
@@ -1156,6 +1222,7 @@ def _front_sections(lines):
         out.append({"key": key, "inline": inline, "start": start, "end": i})
     return out
 
+
 def _unquote(value):
     value = (value or "").strip()
     if len(value) >= 2 and value[0] == value[-1] == '"':
@@ -1168,6 +1235,7 @@ def _unquote(value):
         return value[1:-1].replace("''", "'")
     return value
 
+
 def _v2_rules(lines):
     """Geordnete Regeln eines v2-``permissions``-Blocks; ``None`` ohne Block.
 
@@ -1178,7 +1246,7 @@ def _v2_rules(lines):
     if section is None:
         return None
     rules, current = [], None
-    for line in lines[section["start"] + 1:section["end"]]:
+    for line in lines[section["start"] + 1 : section["end"]]:
         if re.match(r"^[ \t]*-[ \t]+", line):
             if current is not None:
                 rules.append(current)
@@ -1199,12 +1267,15 @@ def _parse_agent_text(text):
     _m, _fm, body, lines = _frontmatter_parts(text)
     sections = _front_sections(lines)
     by_key = {section["key"]: section for section in sections}
+
     def inline(key):
         section = by_key.get(key)
         return _unquote(section["inline"]) if section else ""
+
     def block(key):
         section = by_key.get(key)
-        return "\n".join(lines[section["start"]:section["end"]]) if section else ""
+        return "\n".join(lines[section["start"] : section["end"]]) if section else ""
+
     fields = {key: inline(key) for key in AGENT_FIELDS}
     permission = by_key.get("permission")
     fields["permission"] = block("permission")
@@ -1214,13 +1285,18 @@ def _parse_agent_text(text):
     fields["permissions_inline"] = bool(permissions and permissions["inline"])
     fields["prompt"] = body.strip("\n")
     known = set(AGENT_FIELDS) | {"permission", "permissions"}
-    fields["unknown"] = sorted({section["key"] for section in sections if section["key"] not in known})
+    fields["unknown"] = sorted(
+        {section["key"] for section in sections if section["key"] not in known}
+    )
     return fields
+
 
 def _same_block(left, right):
     def normalized(value):
         return [line.rstrip() for line in value.splitlines() if line.strip()]
+
     return normalized(left) == normalized(right)
+
 
 def agent_fields(scope, text):
     """Strukturierte Sicht auf einen Agenten für den Editor.
@@ -1249,6 +1325,7 @@ def agent_fields(scope, text):
     parsed["permission_custom"] = has_block and not preset
     return parsed
 
+
 def _validate_agent_field(key, value):
     """Prüft ein einzelnes bearbeitbares Feld; gibt den bereinigten Wert zurück."""
     value = str(value if value is not None else "").strip()
@@ -1256,10 +1333,14 @@ def _validate_agent_field(key, value):
         if not value:
             raise ValueError("Die Beschreibung (description) darf nicht leer sein.")
         if value in ("Kurzbeschreibung eintragen", "Beschreibung fehlt"):
-            raise ValueError("Bitte die Beschreibung (description) anpassen, sie ist noch der Platzhalter.")
+            raise ValueError(
+                "Bitte die Beschreibung (description) anpassen, sie ist noch der Platzhalter."
+            )
     elif key == "mode":
         if value and value not in vibe_opencode.TESTED_PROFILE["agent_modes"]:
-            raise ValueError("mode muss " + ", ".join(vibe_opencode.TESTED_PROFILE["agent_modes"]) + " sein.")
+            raise ValueError(
+                "mode muss " + ", ".join(vibe_opencode.TESTED_PROFILE["agent_modes"]) + " sein."
+            )
     elif key == "model":
         if value and not re.match(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$", value):
             raise ValueError("Das Modell muss die Form 'anbieter/modell' ohne Leerzeichen haben.")
@@ -1277,6 +1358,7 @@ def _validate_agent_field(key, value):
                 raise ValueError("Max. Schritte muss eine ganze Zahl ab 1 sein.")
     return value
 
+
 def _front_value(value):
     value = str(value).strip()
     if "\n" in value or "\r" in value or "\x00" in value:
@@ -1284,30 +1366,38 @@ def _front_value(value):
     # YAML-Indikatoren am Zeilenanfang würden den Wert als Sequenz, Mapping,
     # Alias, Anker, Tag, Block oder Direktive deuten. "..." beendet zudem ein
     # Dokument. Solche Werte werden als JSON-String zitiert.
-    if value.startswith(tuple("-?:,[]{}#&*!|>'\"%@`")) or value == "..." \
-            or ":" in value or "#" in value:
+    if (
+        value.startswith(tuple("-?:,[]{}#&*!|>'\"%@`"))
+        or value == "..."
+        or ":" in value
+        or "#" in value
+    ):
         return json.dumps(value, ensure_ascii=False)
     return value
+
 
 def _apply_agent_fields(text, values, permission_lines=None):
     """Schreibt bekannte Felder in den Rohtext, ohne unbekannte zu verlieren."""
     m, fm, body, lines = _frontmatter_parts(text)
     sep = "\r\n" if "\r\n" in fm else "\n"
+
     def sections():
         return {section["key"]: section for section in _front_sections(lines)}
+
     def replace_inline(key, value):
         value = str(value).strip()
         section = sections().get(key)
         if not value:
             if section:
-                del lines[section["start"]:section["end"]]
+                del lines[section["start"] : section["end"]]
             return
         line = f"{key}: {_front_value(value)}"
         section = sections().get(key)
         if section:
-            lines[section["start"]:section["end"]] = [line]
+            lines[section["start"] : section["end"]] = [line]
         else:
             lines.append(line)
+
     for key in AGENT_FIELDS:
         if key in values:
             replace_inline(key, values[key])
@@ -1316,12 +1406,15 @@ def _apply_agent_fields(text, values, permission_lines=None):
         for key in ("permission", "permissions"):
             section = sections().get(key)
             if section and section["inline"]:
-                raise ValueError(key + ": wird nur in Blockform unterstützt; Inline-Rechte werden nicht verändert.")
+                raise ValueError(
+                    key
+                    + ": wird nur in Blockform unterstützt; Inline-Rechte werden nicht verändert."
+                )
         block = ["permissions:"] + list(permission_lines)
         # Ein vorhandener v1- oder v2-Block wird durch den v2-Block ersetzt.
         target = sections().get("permissions") or sections().get("permission")
         if target:
-            lines[target["start"]:target["end"]] = block
+            lines[target["start"] : target["end"]] = block
         else:
             lines.extend(block)
     new_body = body
@@ -1333,7 +1426,8 @@ def _apply_agent_fields(text, values, permission_lines=None):
         # Dateien ohne Prompt enden direkt mit "---" und würden sonst zu
         # ungültigem Frontmatter ("---Neuer Prompt").
         new_body = sep + prompt + sep
-    return text[:m.start(1)] + sep.join(lines) + text[m.end(1):m.end()] + new_body
+    return text[: m.start(1)] + sep.join(lines) + text[m.end(1) : m.end()] + new_body
+
 
 def agent_render_fields(scope, text, values):
     """Wendet strukturierte Eingaben auf Rohtext an, ohne zu speichern."""
@@ -1372,6 +1466,7 @@ def agent_render_fields(scope, text, values):
     agent_validate(new_text)
     return new_text
 
+
 def _subagent_policy_to_v2(text, policy):
     """Ersetzt in einem v2-``permissions``-Block nur die ``subagent``-Regeln.
 
@@ -1390,8 +1485,9 @@ def _subagent_policy_to_v2(text, policy):
         return text
     rules = [rule for rule in (_v2_rules(lines) or []) if rule.get("action") != "subagent"]
     rules += _subagent_rules(policy["allowed"], allow_all=policy["mode"] == "all")
-    lines[v2["start"]:v2["end"]] = ["permissions:"] + _rules_lines(rules)
-    return text[:m.start(1)] + sep.join(lines) + text[m.end(1):]
+    lines[v2["start"] : v2["end"]] = ["permissions:"] + _rules_lines(rules)
+    return text[: m.start(1)] + sep.join(lines) + text[m.end(1) :]
+
 
 def _subagent_policy(rules):
     """Wertet geordnete v2-``subagent``-Regeln aus; die letzte passende Regel gewinnt."""
@@ -1424,7 +1520,9 @@ def agent_task_policy(text):
     ausdrücklich erlaubten Namen. Unbekannte Werte werden sicher gesperrt.
     """
     _m, _fm, _body, lines = _frontmatter_parts(text)
-    v2 = next((section for section in _front_sections(lines) if section["key"] == "permissions"), None)
+    v2 = next(
+        (section for section in _front_sections(lines) if section["key"] == "permissions"), None
+    )
     if v2 is not None:
         rules = _v2_rules(lines) or []
         return _subagent_policy([rule for rule in rules if rule.get("action") == "subagent"])
@@ -1434,7 +1532,7 @@ def agent_task_policy(text):
     )
     if not permission:
         return {"mode": "none", "allowed": []}
-    block = lines[permission["start"]:permission["end"]]
+    block = lines[permission["start"] : permission["end"]]
     task_index, task_indent, task_inline = None, 0, ""
     for index, line in enumerate(block):
         match = re.match(r"^([ \t]+)task:[ \t]*(.*)$", line)
@@ -1451,7 +1549,7 @@ def agent_task_policy(text):
             return {"mode": "all", "allowed": []}
         return {"mode": "none", "allowed": []}
     allowed, star = [], False
-    for line in block[task_index + 1:]:
+    for line in block[task_index + 1 :]:
         if not line.strip():
             continue
         indent = len(line) - len(line.lstrip(" \t"))
@@ -1539,7 +1637,10 @@ def agent_validate_hierarchy(name, allowed, own_text=None, vibe_agent=None):
                 own_mode = own_info["mode"]
             if own_mode not in ("subagent", "all", ""):
                 raise ValueError(
-                    "Agent '" + name + "' ist kein Subagent (mode " + own_mode
+                    "Agent '"
+                    + name
+                    + "' ist kein Subagent (mode "
+                    + own_mode
                     + ") und darf nicht aufgerufen werden."
                 )
             continue
@@ -1549,7 +1650,11 @@ def agent_validate_hierarchy(name, allowed, own_text=None, vibe_agent=None):
         mode = info["mode"] or "all"
         if mode not in ("subagent", "all"):
             raise ValueError(
-                "Agent '" + target + "' ist kein Subagent (mode " + mode + ") und darf nicht aufgerufen werden."
+                "Agent '"
+                + target
+                + "' ist kein Subagent (mode "
+                + mode
+                + ") und darf nicht aufgerufen werden."
             )
     graph = {
         agent: {t for t in agent_task_policy(info["text"])["allowed"] if t != agent}
@@ -1569,7 +1674,11 @@ def agent_validate_hierarchy(name, allowed, own_text=None, vibe_agent=None):
             continue  # F32: eine Selbstkante ist kein Zyklus
         if reachable(target, name, set()):
             raise ValueError(
-                "Zyklus in der Agentenhierarchie: '" + name + "' ruft '" + target + "' auf, der wiederum zurückruft."
+                "Zyklus in der Agentenhierarchie: '"
+                + name
+                + "' ruft '"
+                + target
+                + "' auf, der wiederum zurückruft."
             )
     return sorted(set(allowed))
 
@@ -1588,8 +1697,7 @@ def agent_render_task(scope, text, allowed, allow_all=False):
     """Schreibt Subagenten-Rechte (v2, sonst v1-Fallback) und erhält alles andere."""
     if not allow_all:
         if not isinstance(allowed, list) or any(
-            not isinstance(agent, str) or not NAME_RE.match(agent)
-            for agent in allowed
+            not isinstance(agent, str) or not NAME_RE.match(agent) for agent in allowed
         ):
             raise ValueError("Erlaubte Subagenten müssen eine Liste gültiger Agentennamen sein.")
     m, fm, _body, lines = _frontmatter_parts(text)
@@ -1598,21 +1706,25 @@ def agent_render_task(scope, text, allowed, allow_all=False):
     v2 = next((section for section in sections if section["key"] == "permissions"), None)
     if v2 is not None:
         if v2["inline"]:
-            raise ValueError("permissions: wird nur in Blockform unterstützt; Inline-Rechte werden nicht verändert.")
+            raise ValueError(
+                "permissions: wird nur in Blockform unterstützt; Inline-Rechte werden nicht verändert."
+            )
         rules = [rule for rule in (_v2_rules(lines) or []) if rule.get("action") != "subagent"]
         rules += _subagent_rules(allowed, allow_all)
-        lines[v2["start"]:v2["end"]] = ["permissions:"] + _rules_lines(rules)
-        return text[:m.start(1)] + sep.join(lines) + text[m.end(1):]
+        lines[v2["start"] : v2["end"]] = ["permissions:"] + _rules_lines(rules)
+        return text[: m.start(1)] + sep.join(lines) + text[m.end(1) :]
     permission = next((section for section in sections if section["key"] == "permission"), None)
     if permission is None:
         # Kein Rechteblock vorhanden: komplett als v2 anlegen.
         lines.extend(["permissions:"] + _rules_lines(_subagent_rules(allowed, allow_all)))
-        return text[:m.start(1)] + sep.join(lines) + text[m.end(1):]
+        return text[: m.start(1)] + sep.join(lines) + text[m.end(1) :]
     if permission["inline"]:
-        raise ValueError("permission: wird nur in Blockform unterstützt; Inline-Rechte werden nicht verändert.")
+        raise ValueError(
+            "permission: wird nur in Blockform unterstützt; Inline-Rechte werden nicht verändert."
+        )
     # v1-Block: Passt er zu einer Vorlage, wird komplett auf v2 migriert;
     # ein individueller Block behält die v1-task-Syntax (Verhalten erhalten).
-    raw_permission = "\n".join(lines[permission["start"]:permission["end"]])
+    raw_permission = "\n".join(lines[permission["start"] : permission["end"]])
     preset = None
     for key in V1_PERMS:
         if _same_block(raw_permission, "permission:\n" + V1_PERMS[key]):
@@ -1625,8 +1737,8 @@ def agent_render_task(scope, text, allowed, allow_all=False):
             dirs = None
         rules = [rule for rule in _permission_rules(preset, dirs) if rule[0] != "subagent"]
         rules += _subagent_rules(allowed, allow_all)
-        lines[permission["start"]:permission["end"]] = ["permissions:"] + _rules_lines(rules)
-        return text[:m.start(1)] + sep.join(lines) + text[m.end(1):]
+        lines[permission["start"] : permission["end"]] = ["permissions:"] + _rules_lines(rules)
+        return text[: m.start(1)] + sep.join(lines) + text[m.end(1) :]
     if allow_all:
         task_lines = ["  task: allow"]
     else:
@@ -1657,7 +1769,7 @@ def agent_render_task(scope, text, allowed, allow_all=False):
         while task_end > task_index + 1 and not lines[task_end - 1].strip():
             task_end -= 1
         lines[task_index:task_end] = task_lines
-    return text[:m.start(1)] + sep.join(lines) + text[m.end(1):]
+    return text[: m.start(1)] + sep.join(lines) + text[m.end(1) :]
 
 
 def agent_prompt_scaffold(aufgabe, ergebnis, grenzen=""):
@@ -1686,6 +1798,7 @@ def agent_version(refresh=False):
         _AGENT_VERSION = vibe_opencode.probe()
     return _AGENT_VERSION
 
+
 def agent_version_warning():
     """Hinweis, wenn die installierte opencode-Version nicht exakt geprüft ist.
 
@@ -1697,9 +1810,13 @@ def agent_version_warning():
     Version und wird gemeldet.
     """
     info = agent_version()
-    if info.checked: return ""
-    return (info.message + " Die Agentenregeln gelten unverändert; "
-            "der Schreibvorgang wird nicht gesperrt.")
+    if info.checked:
+        return ""
+    return (
+        info.message + " Die Agentenregeln gelten unverändert; "
+        "der Schreibvorgang wird nicht gesperrt."
+    )
+
 
 def _agent_overlay(rows):
     """Konflikte und wirksame Priorität je Agentenname.
@@ -1725,16 +1842,21 @@ def _agent_overlay(rows):
         }
     return result
 
+
 def agents_all():
     out, scopes = [], ["global"] + projects()
     roles = profiles_load().get("rollen", {})
     meta = agent_meta_load().get("agents", {})
     for scope in scopes:
-        try: d = agent_dir(scope)
-        except SystemExit: continue
-        if not os.path.isdir(d): continue
+        try:
+            d = agent_dir(scope)
+        except SystemExit:
+            continue
+        if not os.path.isdir(d):
+            continue
         for f in sorted(os.listdir(d)):
-            if not f.endswith(".md"): continue
+            if not f.endswith(".md"):
+                continue
             n = f[:-3]
             with open(os.path.join(d, f), encoding="utf-8", errors="replace") as fh:
                 text = fh.read()
@@ -1743,19 +1865,29 @@ def agents_all():
                 agent_validate(text)
                 valid = True
             except ValueError:
-                try: parsed = _parse_agent_text(text)
-                except ValueError: parsed = {}
+                try:
+                    parsed = _parse_agent_text(text)
+                except ValueError:
+                    parsed = {}
                 valid = False
             raw_model = (parsed.get("model") or "").strip()
             policy = agent_task_policy(text)
-            out.append({"name": n, "scope": scope, "model": raw_model or "-", "mode": parsed.get("mode") or "all",
-                        "description": (parsed.get("description") or "")[:110], "valid": valid,
-                        "role": roles.get(n, "") if scope == "global" else "",
-                        "result": meta.get(n, {}).get("result", "") if scope == "global" else "",
-                        "is_vibe": scope == "global" and roles.get(n) == "vibe",
-                        "model_missing": not raw_model,
-                        "allowed_agents": policy["allowed"] if scope == "global" else [],
-                        "task_mode": policy["mode"] if scope == "global" else "none"})
+            out.append(
+                {
+                    "name": n,
+                    "scope": scope,
+                    "model": raw_model or "-",
+                    "mode": parsed.get("mode") or "all",
+                    "description": (parsed.get("description") or "")[:110],
+                    "valid": valid,
+                    "role": roles.get(n, "") if scope == "global" else "",
+                    "result": meta.get(n, {}).get("result", "") if scope == "global" else "",
+                    "is_vibe": scope == "global" and roles.get(n) == "vibe",
+                    "model_missing": not raw_model,
+                    "allowed_agents": policy["allowed"] if scope == "global" else [],
+                    "task_mode": policy["mode"] if scope == "global" else "none",
+                }
+            )
     overlay = _agent_overlay(out)
     for row in out:
         info = overlay[row["name"]]
@@ -1764,10 +1896,17 @@ def agents_all():
         row["overrides"] = info["overrides"]
         row["overridden_in"] = list(info["overridden_in"])
         if row["scope"] == "global":
-            row["priority"] = ("wird überschrieben in: " + ", ".join(info["overridden_in"])) if info["overridden_in"] else "gilt global"
+            row["priority"] = (
+                ("wird überschrieben in: " + ", ".join(info["overridden_in"]))
+                if info["overridden_in"]
+                else "gilt global"
+            )
         else:
-            row["priority"] = "überschreibt global" if info["global"] else "gilt nur in " + row["scope"]
+            row["priority"] = (
+                "überschreibt global" if info["global"] else "gilt nur in " + row["scope"]
+            )
     return out
+
 
 # ---------- Agentenauswahl je Projekt (F17/AP03) ----------
 # Projekte verwenden ausschließlich systemweite Agenten. Gespeichert wird in
@@ -1808,7 +1947,11 @@ def _project_agents_check(data):
         if not NAME_RE.match(item):
             raise ValueError("Ungültiger Agentenname in 'aktiv': " + repr(item))
         if item in OPENCODE_AGENTS:
-            raise ValueError("Der opencode-Agent '" + item + "' ist kein Startagent und darf nicht in 'aktiv' stehen.")
+            raise ValueError(
+                "Der opencode-Agent '"
+                + item
+                + "' ist kein Startagent und darf nicht in 'aktiv' stehen."
+            )
     models = data.get("modelle", {})
     if not isinstance(models, dict):
         raise ValueError("'modelle' muss ein Objekt mit Agentenname und Modell sein.")
@@ -1821,7 +1964,9 @@ def _project_agents_check(data):
         value = model.strip()
         if value:
             if not PROJECT_AGENT_MODEL_RE.match(value):
-                raise ValueError("Das Modell muss die Form 'anbieter/modell' ohne Leerzeichen haben.")
+                raise ValueError(
+                    "Das Modell muss die Form 'anbieter/modell' ohne Leerzeichen haben."
+                )
             clean_models[agent] = value
     opencode = data.get("opencode", {})
     if not isinstance(opencode, dict):
@@ -1836,7 +1981,12 @@ def _project_agents_check(data):
             raise ValueError("Der opencode-Eintrag '" + name + "' muss ein Objekt sein.")
         entry_unknown = sorted(set(entry) - {"aktiv", "modell"})
         if entry_unknown:
-            raise ValueError("Unbekannte Felder beim opencode-Agenten '" + name + "': " + ", ".join(entry_unknown))
+            raise ValueError(
+                "Unbekannte Felder beim opencode-Agenten '"
+                + name
+                + "': "
+                + ", ".join(entry_unknown)
+            )
         aktiv = entry.get("aktiv", True)
         if not isinstance(aktiv, bool):
             raise ValueError("'aktiv' des opencode-Agenten '" + name + "' muss ein JSON-Bool sein.")
@@ -1846,14 +1996,18 @@ def _project_agents_check(data):
         value = modell.strip()
         if value:
             if not PROJECT_AGENT_MODEL_RE.match(value):
-                raise ValueError("Das Modell muss die Form 'anbieter/modell' ohne Leerzeichen haben.")
+                raise ValueError(
+                    "Das Modell muss die Form 'anbieter/modell' ohne Leerzeichen haben."
+                )
             clean_opencode[name] = {"aktiv": aktiv, "modell": value}
         else:
             clean_opencode[name] = {"aktiv": aktiv, "modell": ""}
-    return {"version": PROJECT_AGENTS_VERSION,
-            "aktiv": sorted(set(active)),
-            "modelle": dict(sorted(clean_models.items())),
-            "opencode": clean_opencode}
+    return {
+        "version": PROJECT_AGENTS_VERSION,
+        "aktiv": sorted(set(active)),
+        "modelle": dict(sorted(clean_models.items())),
+        "opencode": clean_opencode,
+    }
 
 
 def _default_opencode():
@@ -1862,10 +2016,12 @@ def _default_opencode():
 
 def _project_agents_default():
     vibe = vibe_agent_name()
-    return {"version": PROJECT_AGENTS_VERSION,
-            "aktiv": [vibe] if vibe else [],
-            "modelle": {},
-            "opencode": _default_opencode()}
+    return {
+        "version": PROJECT_AGENTS_VERSION,
+        "aktiv": [vibe] if vibe else [],
+        "modelle": {},
+        "opencode": _default_opencode(),
+    }
 
 
 def _project_agents_read(snapshot):
@@ -1891,8 +2047,11 @@ def _project_agents_read(snapshot):
         vibe = vibe_agent_name()
         if vibe:
             active.add(vibe)
-        data = {"version": PROJECT_AGENTS_VERSION, "aktiv": sorted(active),
-                "modelle": data.get("modelle", {})}
+        data = {
+            "version": PROJECT_AGENTS_VERSION,
+            "aktiv": sorted(active),
+            "modelle": data.get("modelle", {}),
+        }
     elif version == 2:
         data = dict(data)
         data["version"] = PROJECT_AGENTS_VERSION
@@ -1925,8 +2084,10 @@ def project_agent_inventory(name):
 def project_agent_rows(name):
     """Agenten eines Projekts mit Auswahl, Überschreibung und wirksamem Modell."""
     global_agents = _global_agent_map()
-    inventory = {agent: {key: value for key, value in info.items() if key != "text"}
-                 for agent, info in global_agents.items()}
+    inventory = {
+        agent: {key: value for key, value in info.items() if key != "text"}
+        for agent, info in global_agents.items()
+    }
     config, _snapshot = project_agents_load(name)
     active = set(config["aktiv"])
     overrides = config["modelle"]
@@ -1940,13 +2101,18 @@ def project_agent_rows(name):
         base = row["model"] or "-"
         override = overrides.get(agent, "")
         policy = agent_task_policy(global_agents[agent]["text"])
-        row.update(configured=configured, selected=configured, is_vibe=is_vibe,
-                   model=base, override=override,
-                   effective_model=override or base,
-                   result=meta.get(agent, {}).get("result", ""),
-                   role=roles.get(agent, ""),
-                   allowed_agents=policy["allowed"] if policy["mode"] == "custom" else [],
-                   task_mode=policy["mode"])
+        row.update(
+            configured=configured,
+            selected=configured,
+            is_vibe=is_vibe,
+            model=base,
+            override=override,
+            effective_model=override or base,
+            result=meta.get(agent, {}).get("result", ""),
+            role=roles.get(agent, ""),
+            allowed_agents=policy["allowed"] if policy["mode"] == "custom" else [],
+            task_mode=policy["mode"],
+        )
         rows.append(row)
     # opencode-eigene Subagenten general/explore: keine Dateiagenten, werden
     # allein über die Projektkonfiguration (aktiv/modell) gesteuert.
@@ -1955,23 +2121,25 @@ def project_agent_rows(name):
         entry = opencode.get(agent, {"aktiv": True, "modell": ""})
         aktiv = entry.get("aktiv", True)
         modell = entry.get("modell", "")
-        rows.append({
-            "name": agent,
-            "scope": "opencode",
-            "opencode": True,
-            "model": "",
-            "mode": "subagent",
-            "description": OPENCODE_AGENT_DESCRIPTIONS.get(agent, ""),
-            "configured": aktiv,
-            "selected": aktiv,
-            "is_vibe": False,
-            "override": modell,
-            "effective_model": modell,
-            "result": "",
-            "role": "",
-            "allowed_agents": [],
-            "task_mode": "none",
-        })
+        rows.append(
+            {
+                "name": agent,
+                "scope": "opencode",
+                "opencode": True,
+                "model": "",
+                "mode": "subagent",
+                "description": OPENCODE_AGENT_DESCRIPTIONS.get(agent, ""),
+                "configured": aktiv,
+                "selected": aktiv,
+                "is_vibe": False,
+                "override": modell,
+                "effective_model": modell,
+                "result": "",
+                "role": "",
+                "allowed_agents": [],
+                "task_mode": "none",
+            }
+        )
     return rows
 
 
@@ -2010,16 +2178,24 @@ def project_agent_set(name, agent, selected=None, model=None):
         value = model.strip()
         if value:
             if not PROJECT_AGENT_MODEL_RE.match(value):
-                raise ValueError("Das Modell muss die Form 'anbieter/modell' ohne Leerzeichen haben.")
+                raise ValueError(
+                    "Das Modell muss die Form 'anbieter/modell' ohne Leerzeichen haben."
+                )
             models[agent] = value
         else:
             models.pop(agent, None)
     if active == set(config["aktiv"]) and models == config["modelle"]:
         return config
-    return project_agents_save(name, {"version": PROJECT_AGENTS_VERSION,
-                                      "aktiv": sorted(active), "modelle": models,
-                                      "opencode": config.get("opencode", {})},
-                               expected=snapshot.digest if snapshot.exists else vibe_storage.MISSING)
+    return project_agents_save(
+        name,
+        {
+            "version": PROJECT_AGENTS_VERSION,
+            "aktiv": sorted(active),
+            "modelle": models,
+            "opencode": config.get("opencode", {}),
+        },
+        expected=snapshot.digest if snapshot.exists else vibe_storage.MISSING,
+    )
 
 
 def _opencode_agent_set(name, agent, selected, model):
@@ -2037,7 +2213,9 @@ def _opencode_agent_set(name, agent, selected, model):
         value = model.strip()
         if value:
             if not PROJECT_AGENT_MODEL_RE.match(value):
-                raise ValueError("Das Modell muss die Form 'anbieter/modell' ohne Leerzeichen haben.")
+                raise ValueError(
+                    "Das Modell muss die Form 'anbieter/modell' ohne Leerzeichen haben."
+                )
             if entry.get("modell", "") != value:
                 entry["modell"] = value
                 changed = True
@@ -2048,8 +2226,9 @@ def _opencode_agent_set(name, agent, selected, model):
         return config
     new_config = dict(config)
     new_config["opencode"] = opencode
-    return project_agents_save(name, new_config,
-                               expected=snapshot.digest if snapshot.exists else vibe_storage.MISSING)
+    return project_agents_save(
+        name, new_config, expected=snapshot.digest if snapshot.exists else vibe_storage.MISSING
+    )
 
 
 def run_agent_selection(name, agent):
@@ -2066,7 +2245,9 @@ def run_agent_selection(name, agent):
     if vibe:
         active.add(vibe)
         if agent not in active:
-            raise ValueError(f"Agent '{agent}' ist für dieses Projekt nicht ausgewählt oder nicht konfiguriert.")
+            raise ValueError(
+                f"Agent '{agent}' ist für dieses Projekt nicht ausgewählt oder nicht konfiguriert."
+            )
     return config["modelle"].get(agent, "")
 
 
@@ -2103,22 +2284,28 @@ def repair_project_agent(name, agent):
 
 def effective_agent(name, scope="global"):
     """Bereich, dessen Datei für einen Agentennamen tatsächlich gilt."""
-    if not NAME_RE.match(name or ""): raise ValueError("Name: nur a-z, 0-9, _ und -")
+    if not NAME_RE.match(name or ""):
+        raise ValueError("Name: nur a-z, 0-9, _ und -")
     if scope != "global" and os.path.exists(agent_path(scope, name)):
         return scope
     if os.path.exists(agent_path("global", name)):
         return "global"
     raise ValueError("Agent nicht gefunden: " + name)
 
+
 def agent_path(scope, name):
-    if not NAME_RE.match(name or ""): raise ValueError("Name: nur a-z, 0-9, _ und -")
+    if not NAME_RE.match(name or ""):
+        raise ValueError("Name: nur a-z, 0-9, _ und -")
     return os.path.join(agent_dir(scope), name + ".md")
+
 
 def agent_read(scope, name):
     p = agent_path(scope, name)
-    if not os.path.exists(p): raise ValueError("Agent nicht gefunden: " + name)
+    if not os.path.exists(p):
+        raise ValueError("Agent nicht gefunden: " + name)
     with open(p, encoding="utf-8") as fh:
         return fh.read()
+
 
 def agent_validate(text):
     parsed = _parse_agent_text(text)
@@ -2132,20 +2319,26 @@ def agent_validate(text):
     vibe_opencode.validate_agent(fm, parsed["prompt"])
     return fm
 
+
 def agent_backup_dir(scope):
     get_paths()
     return os.path.join(BACKUPS, safe(scope))
 
+
 def agent_backups(scope, name):
     """Vorhandene Sicherungen eines Agenten, älteste zuerst."""
-    if not NAME_RE.match(name or ""): raise ValueError("Name: nur a-z, 0-9, _ und -")
+    if not NAME_RE.match(name or ""):
+        raise ValueError("Name: nur a-z, 0-9, _ und -")
     # list_backups() arbeitet mit Präfixen. "tester-2-..." beginnt ebenfalls
     # mit "tester-" und wäre sonst eine Sicherung des Agenten "tester".
     # Deshalb wird der vollständige Sicherungsname geprüft.
-    pattern = re.compile(r"^" + re.escape(name)
-                         + r"-\d{8}-\d{6}-\d{6}-[0-9a-f]{4}(?:-\d+)?\.md$")
-    return [item for item in vibe_storage.list_backups(agent_backup_dir(scope), label=name)
-            if pattern.match(item)]
+    pattern = re.compile(r"^" + re.escape(name) + r"-\d{8}-\d{6}-\d{6}-[0-9a-f]{4}(?:-\d+)?\.md$")
+    return [
+        item
+        for item in vibe_storage.list_backups(agent_backup_dir(scope), label=name)
+        if pattern.match(item)
+    ]
+
 
 def agent_backup(scope, name):
     """Sichert die unveränderte Agentendatei im Bereichssicherungsordner.
@@ -2158,6 +2351,7 @@ def agent_backup(scope, name):
         raise ValueError("Agent nicht gefunden: " + str(name))
     return vibe_storage.backup_file(p, agent_backup_dir(scope), label=name)
 
+
 def agent_restore(scope, name, backup=None):
     """Stellt eine Sicherung wieder her; ohne Angabe die neueste."""
     items = agent_backups(scope, name)
@@ -2169,34 +2363,50 @@ def agent_restore(scope, name, backup=None):
     p = agent_path(scope, name)
     current = vibe_storage.read_snapshot(p)
     expected = current.digest if current.exists else vibe_storage.MISSING
-    return vibe_storage.restore_backup(agent_backup_dir(scope), chosen, p,
-                                      expected=expected, label=name)
+    return vibe_storage.restore_backup(
+        agent_backup_dir(scope), chosen, p, expected=expected, label=name
+    )
+
 
 def agent_snapshot(scope, name):
     """Inhalt und Prüfsumme eines Agenten für konfliktfreies Speichern."""
     p = agent_path(scope, name)
     snapshot = vibe_storage.read_snapshot(p)
-    if not snapshot.exists: raise ValueError("Agent nicht gefunden: " + name)
+    if not snapshot.exists:
+        raise ValueError("Agent nicht gefunden: " + name)
     return snapshot
 
+
 def agent_write(scope, name, text, create=False, expected=None):
-    fm = agent_validate(text); p = agent_path(scope, name)
+    fm = agent_validate(text)
+    p = agent_path(scope, name)
     snapshot = vibe_storage.read_snapshot(p)
-    if create and snapshot.exists: raise ValueError(f"Agent '{name}' existiert in diesem Bereich schon.")
+    if create and snapshot.exists:
+        raise ValueError(f"Agent '{name}' existiert in diesem Bereich schon.")
     if expected is not None:
         vibe_storage.check_expected(p, snapshot, expected)
     content = text if text.endswith("\n") else text + "\n"
     vibe_storage.write_text_with_backup(
-        p, content, agent_backup_dir(scope), label=name,
-        expected=snapshot.digest if snapshot.exists else vibe_storage.MISSING)
+        p,
+        content,
+        agent_backup_dir(scope),
+        label=name,
+        expected=snapshot.digest if snapshot.exists else vibe_storage.MISSING,
+    )
     warn = []
     version_warning = agent_version_warning()
-    if version_warning: warn.append(version_warning)
+    if version_warning:
+        warn.append(version_warning)
     ml = models_list()
-    if fm.get("model") and ml and fm["model"] not in ml: warn.append(f"Modell '{fm['model']}' steht nicht in 'opencode models' (Anbieter verbunden?).")
+    if fm.get("model") and ml and fm["model"] not in ml:
+        warn.append(
+            f"Modell '{fm['model']}' steht nicht in 'opencode models' (Anbieter verbunden?)."
+        )
     notes = vibe_storage.filesystem_notes(p)
-    if notes["warning"]: warn.append(notes["warning"])
+    if notes["warning"]:
+        warn.append(notes["warning"])
     return warn
+
 
 def agent_delete(scope, name):
     p = agent_path(scope, name)
@@ -2204,19 +2414,33 @@ def agent_delete(scope, name):
     # dazwischen den neuesten Stand schreiben, der dann nicht gesichert wäre.
     with vibe_storage.locked(p):
         snapshot = vibe_storage.read_snapshot(p)
-        if not snapshot.exists: raise ValueError("Agent nicht gefunden: " + name)
+        if not snapshot.exists:
+            raise ValueError("Agent nicht gefunden: " + name)
         vibe_storage.backup_bytes(p, snapshot.data, agent_backup_dir(scope), label=name)
         os.remove(p)
 
+
 def agent_copy(scope, name, to_scope):
-    if scope == to_scope: raise ValueError("Quelle und Ziel sind gleich.")
+    if scope == to_scope:
+        raise ValueError("Quelle und Ziel sind gleich.")
     text = agent_read(scope, name)
     if to_scope != "global" and _edit_grants_write(text):
         text = _rewrite_edit_block(text, write_dirs(to_scope))
     return agent_write(to_scope, name, text, create=True, expected=vibe_storage.MISSING)
 
-def agent_template(description, mode="subagent", model="", temperature="", steps="", perm="lesen", prompt="", write_dirs=None):
-    if perm not in PERMS: perm = "lesen"
+
+def agent_template(
+    description,
+    mode="subagent",
+    model="",
+    temperature="",
+    steps="",
+    perm="lesen",
+    prompt="",
+    write_dirs=None,
+):
+    if perm not in PERMS:
+        perm = "lesen"
     # Ein Entwurf darf den Platzhalter "Beschreibung fehlt" enthalten; erst
     # agent_write/agent_validate verlangt eine echte Beschreibung. Geprüft wird
     # hier nur, was das Frontmatter zerstören würde (Zeilenumbrüche, YAML-Sonderzeichen).
@@ -2224,18 +2448,26 @@ def agent_template(description, mode="subagent", model="", temperature="", steps
     description = description or "Beschreibung fehlt"
     mode = _validate_agent_field("mode", mode or "subagent")
     model = _validate_agent_field("model", model) if str(model or "").strip() else ""
-    temperature = _validate_agent_field("temperature", temperature) if str(temperature or "").strip() else ""
+    temperature = (
+        _validate_agent_field("temperature", temperature) if str(temperature or "").strip() else ""
+    )
     steps = _validate_agent_field("steps", steps) if str(steps or "").strip() else ""
     lines = ["---", f"description: {_front_value(description)}", f"mode: {mode}"]
-    if model: lines.append(f"model: {model}")
-    if temperature: lines.append(f"temperature: {temperature}")
-    if steps: lines.append(f"steps: {steps}")
-    lines += ["permissions:", permission_block(perm, write_dirs), "---", "", prompt.strip() or "You are a helpful agent. Describe the task, rules and output format here."]
+    if model:
+        lines.append(f"model: {model}")
+    if temperature:
+        lines.append(f"temperature: {temperature}")
+    if steps:
+        lines.append(f"steps: {steps}")
+    lines += [
+        "permissions:",
+        permission_block(perm, write_dirs),
+        "---",
+        "",
+        prompt.strip()
+        or "You are a helpful agent. Describe the task, rules and output format here.",
+    ]
     return "\n".join(lines) + "\n"
-
-
-
-
 
 
 def _models_cache():
@@ -2259,11 +2491,14 @@ def _models_cache():
     providers = data.get("providers")
     if not isinstance(providers, list):
         providers = []
-    return {"models": [str(model) for model in data["models"]],
-            "providers": [str(provider) for provider in providers],
-            "stand": str(data.get("stand") or ""),
-            "info": info,
-            "info_unvollstaendig": [str(model) for model in incomplete]}
+    return {
+        "models": [str(model) for model in data["models"]],
+        "providers": [str(provider) for provider in providers],
+        "stand": str(data.get("stand") or ""),
+        "info": info,
+        "info_unvollstaendig": [str(model) for model in incomplete],
+    }
+
 
 def models_list():
     """Alle Modelle des aktiven Harness; ein vorhandener Cache hat Vorrang."""
@@ -2272,28 +2507,41 @@ def models_list():
         return list(cached["models"])
     return vibe_harness.list_models(state_dir=get_paths().state)["models"]
 
+
 def models_state():
     """Modelle samt Cache-Stand, Details und Fehlermeldung des Live-Laufs."""
     cached = _models_cache()
     if cached is not None:
-        return {"models": list(cached["models"]),
-                "providers": list(cached["providers"]),
-                "stand": cached["stand"],
-                "error": "", "info": cached["info"],
-                "info_unvollstaendig": list(cached["info_unvollstaendig"])}
+        return {
+            "models": list(cached["models"]),
+            "providers": list(cached["providers"]),
+            "stand": cached["stand"],
+            "error": "",
+            "info": cached["info"],
+            "info_unvollstaendig": list(cached["info_unvollstaendig"]),
+        }
     try:
         result = vibe_harness.list_models(state_dir=get_paths().state)
     except vibe_harness.HarnessError as error:
-        return {"models": [], "providers": [], "stand": "", "error": str(error),
-                "info": {}, "info_unvollstaendig": []}
+        return {
+            "models": [],
+            "providers": [],
+            "stand": "",
+            "error": str(error),
+            "info": {},
+            "info_unvollstaendig": [],
+        }
     live = [str(model) for model in (result.get("models") or [])]
-    enriched = vibe_models.enrich(
-        models_info().get("models") or [], live)
-    return {"models": live, "providers": _model_providers(
-                live, result.get("providers")), "stand": "",
-            "error": str(result.get("error") or ""),
-            "info": enriched["info"],
-            "info_unvollstaendig": enriched["info_unvollstaendig"]}
+    enriched = vibe_models.enrich(models_info().get("models") or [], live)
+    return {
+        "models": live,
+        "providers": _model_providers(live, result.get("providers")),
+        "stand": "",
+        "error": str(result.get("error") or ""),
+        "info": enriched["info"],
+        "info_unvollstaendig": enriched["info_unvollstaendig"],
+    }
+
 
 def _model_providers(models, harness_providers=None):
     """Anbieter aus Harness-Antwort und Modell-ID-Präfixen, ohne Duplikate."""
@@ -2309,6 +2557,7 @@ def _model_providers(models, harness_providers=None):
         if name and name not in providers:
             providers.append(name)
     return providers
+
 
 def _seed_previous_details(enriched, previous, live, details):
     """Übernimmt zuvor gespeicherte Details für Modelle ohne frische Daten.
@@ -2344,10 +2593,8 @@ def _seed_previous_details(enriched, previous, live, details):
                         fakten.update(prior_fakten)
                     base["fakten"] = fakten
                 elif key == "preis":
-                    status = (value or {}).get("status") if isinstance(
-                        value, dict) else ""
-                    if status in ("bekannt", "kostenlos") \
-                            or not base.get("preis"):
+                    status = (value or {}).get("status") if isinstance(value, dict) else ""
+                    if status in ("bekannt", "kostenlos") or not base.get("preis"):
                         base["preis"] = value
                 elif key == "hinweis":
                     continue
@@ -2358,6 +2605,7 @@ def _seed_previous_details(enriched, previous, live, details):
         if model_id in prior_incomplete and model_id not in incomplete:
             incomplete.append(model_id)
     return seeded
+
 
 def _merge_model_details(enriched, details, live, seed_ids=()):
     """models.dev-Felder gewinnen; lokale Katalogdaten füllen Lücken."""
@@ -2377,8 +2625,7 @@ def _merge_model_details(enriched, details, live, seed_ids=()):
             elif key == "quelldaten":
                 base["quelldaten"] = dict(value)
             elif key == "preis":
-                status = (value or {}).get("status") if isinstance(
-                    value, dict) else ""
+                status = (value or {}).get("status") if isinstance(value, dict) else ""
                 if status in ("bekannt", "kostenlos") or not base.get("preis"):
                     base["preis"] = value
             elif key == "bild":
@@ -2386,8 +2633,11 @@ def _merge_model_details(enriched, details, live, seed_ids=()):
             elif value not in ("", None):
                 base[key] = value
         price = base.get("preis") if isinstance(base.get("preis"), dict) else {}
-        complete = (bool(base.get("name")) and bool(base.get("anbieter"))
-                    and price.get("status") in ("bekannt", "kostenlos"))
+        complete = (
+            bool(base.get("name"))
+            and bool(base.get("anbieter"))
+            and price.get("status") in ("bekannt", "kostenlos")
+        )
         if complete:
             base["hinweis"] = ""
             if model_id in incomplete:
@@ -2397,31 +2647,41 @@ def _merge_model_details(enriched, details, live, seed_ids=()):
         info[model_id] = base
     return info, incomplete
 
-def _models_refresh_message(persisted, models, providers, incomplete, errors,
-                            stand):
+
+def _models_refresh_message(persisted, models, providers, incomplete, errors, stand):
     """Deutschsprachige Zusammenfassung des Refresh-Ergebnisses."""
     if persisted:
-        text = ("Modelle aktualisiert: " + str(len(models)) + " Modelle von "
-                + str(len(providers)) + " Anbietern (Stand " + stand + ").")
+        text = (
+            "Modelle aktualisiert: "
+            + str(len(models))
+            + " Modelle von "
+            + str(len(providers))
+            + " Anbietern (Stand "
+            + stand
+            + ")."
+        )
         if incomplete:
-            text += (" " + str(len(incomplete)) + " der " + str(len(models))
-                     + " Modelle haben unvollständige Daten.")
+            text += (
+                " "
+                + str(len(incomplete))
+                + " der "
+                + str(len(models))
+                + " Modelle haben unvollständige Daten."
+            )
         elif models:
-            text += (" Alle " + str(len(models))
-                     + " Modelle haben vollständige Daten.")
+            text += " Alle " + str(len(models)) + " Modelle haben vollständige Daten."
         if errors:
-            text += (" Nicht alle Quellen waren erreichbar: "
-                     + " | ".join(errors))
+            text += " Nicht alle Quellen waren erreichbar: " + " | ".join(errors)
         return text
     text = "Modellaktualisierung fehlgeschlagen."
     if models:
-        text += (" " + str(len(models))
-                 + " Modelle wurden geladen, aber nicht gespeichert.")
+        text += " " + str(len(models)) + " Modelle wurden geladen, aber nicht gespeichert."
     if errors:
         text += " Fehler: " + " | ".join(errors)
     else:
         text += " Keine Modelle vom Harness erhalten."
     return text
+
 
 def models_refresh():
     """Holt alle Modelle und Anbieter live und schreibt den Cache neu.
@@ -2447,8 +2707,9 @@ def models_refresh():
             models = [str(model) for model in (result.get("models") or [])]
             harness_providers = result.get("providers") or []
         else:
-            errors.append("Harness: " + str(
-                result.get("error") or "Modelle konnten nicht geladen werden"))
+            errors.append(
+                "Harness: " + str(result.get("error") or "Modelle konnten nicht geladen werden")
+            )
 
     dev_providers = {}
     try:
@@ -2469,40 +2730,54 @@ def models_refresh():
     if not models:
         if not errors:
             errors.append("Harness: Keine Modelle erhalten")
-        return {"ok": False, "errors": errors, "models": [],
-                "providers": providers, "stand": stand, "persisted": False,
-                "partial": bool(errors),
-                "message": _models_refresh_message(
-                    False, [], providers, [], errors, stand)}
+        return {
+            "ok": False,
+            "errors": errors,
+            "models": [],
+            "providers": providers,
+            "stand": stand,
+            "persisted": False,
+            "partial": bool(errors),
+            "message": _models_refresh_message(False, [], providers, [], errors, stand),
+        }
 
     matched = vibe_models.match_models_dev(dev_providers, models)
     details = matched.get("details") or {}
-    enriched = vibe_models.enrich(
-        models_info().get("models") or [], models)
+    enriched = vibe_models.enrich(models_info().get("models") or [], models)
     seeded = _seed_previous_details(enriched, previous, models, details)
     info, incomplete = _merge_model_details(enriched, details, models, seeded)
-    payload = {"stand": stand, "models": models, "providers": providers,
-               "info": info, "info_unvollstaendig": incomplete}
+    payload = {
+        "stand": stand,
+        "models": models,
+        "providers": providers,
+        "info": info,
+        "info_unvollstaendig": incomplete,
+    }
     persisted = False
     try:
-        vibe_storage.write_text(
-            MODELS_CACHE_FILE, json.dumps(payload, ensure_ascii=False))
+        vibe_storage.write_text(MODELS_CACHE_FILE, json.dumps(payload, ensure_ascii=False))
         persisted = True
     except (OSError, vibe_storage.StorageError) as error:
         errors.append("Cache: " + str(error))
-    return {"ok": persisted, "errors": errors, "models": models,
-            "providers": providers, "stand": stand, "persisted": persisted,
-            "partial": bool(errors),
-            "message": _models_refresh_message(
-                persisted, models, providers, incomplete, errors, stand)}
+    return {
+        "ok": persisted,
+        "errors": errors,
+        "models": models,
+        "providers": providers,
+        "stand": stand,
+        "persisted": persisted,
+        "partial": bool(errors),
+        "message": _models_refresh_message(persisted, models, providers, incomplete, errors, stand),
+    }
+
 
 def _cache_age_seconds(cache, now=None):
     """Alter des Cache-Stands in Sekunden; ``None`` bei fehlendem Datum."""
     stand = str((cache or {}).get("stand") or "")
     try:
-        moment = datetime.datetime.strptime(
-            stand, "%Y-%m-%dT%H:%M:%SZ").replace(
-                tzinfo=datetime.timezone.utc)
+        moment = datetime.datetime.strptime(stand, "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=datetime.timezone.utc
+        )
     except (TypeError, ValueError):
         return None
     now = now or datetime.datetime.now(datetime.timezone.utc)
@@ -2510,20 +2785,27 @@ def _cache_age_seconds(cache, now=None):
         now = now.replace(tzinfo=datetime.timezone.utc)
     return (now - moment).total_seconds()
 
+
 def models_refresh_if_due(force=False, now=None, max_age_seconds=86400):
     """Aktualisiert nur bei fehlendem, unlesbarem oder zu altem Cache."""
     cache = _models_cache()
     age = _cache_age_seconds(cache, now)
-    if not force and cache is not None and age is not None \
-            and age <= max_age_seconds:
-        return {"ok": True, "message": "Modell-Cache ist aktuell.",
-                "errors": [], "models": list(cache["models"]),
-                "providers": list(cache["providers"]),
-                "stand": cache["stand"], "persisted": False,
-                "partial": False, "skipped": True}
+    if not force and cache is not None and age is not None and age <= max_age_seconds:
+        return {
+            "ok": True,
+            "message": "Modell-Cache ist aktuell.",
+            "errors": [],
+            "models": list(cache["models"]),
+            "providers": list(cache["providers"]),
+            "stand": cache["stand"],
+            "persisted": False,
+            "partial": False,
+            "skipped": True,
+        }
     result = dict(models_refresh())
     result["skipped"] = False
     return result
+
 
 def models_start_refresh_scheduler(interval_seconds=86400, on_tick=None):
     """Startet den täglichen Modell-Refresh als Daemon und liefert das Stop-Event."""
@@ -2546,20 +2828,20 @@ def models_start_refresh_scheduler(interval_seconds=86400, on_tick=None):
             try:
                 notify(models_refresh_if_due())
             except Exception as error:  # pylint: disable=broad-exception-caught
-                notify({"ok": False, "message": str(error),
-                        "errors": [str(error)]})
+                notify({"ok": False, "message": str(error), "errors": [str(error)]})
 
-    threading.Thread(target=run, daemon=True,
-                     name="vibe-models-refresh").start()
+    threading.Thread(target=run, daemon=True, name="vibe-models-refresh").start()
     return stop
+
 
 def models_info():
     """Modellkatalog als normalisierte Sicht inklusive Prüfbefunden."""
     get_paths()
     return vibe_models.load(MODELS_FILE)
 
-def models_info_map(): return {m["id"]: m for m in models_info().get("models", [])}
 
+def models_info_map():
+    return {m["id"]: m for m in models_info().get("models", [])}
 
 
 def _editor(path):
@@ -2571,29 +2853,45 @@ def _model_value(model, section, key):
     node = (model.get(section) or {}).get(key)
     return vibe_models.assertion_text(node)
 
+
 def _model_sources(info):
     """Eindeutige Quellen mit Datum aus Katalogkopf und Angaben."""
     rows, seen = [], set()
     for item in info.get("quellen") or []:
-        if not isinstance(item, dict): continue
+        if not isinstance(item, dict):
+            continue
         name, datum = str(item.get("name") or "").strip(), str(item.get("datum") or "").strip()
         if name and (name, datum) not in seen:
-            seen.add((name, datum)); rows.append((name, datum))
-    if rows: return rows
+            seen.add((name, datum))
+            rows.append((name, datum))
+    if rows:
+        return rows
     for model in info.get("models") or []:
         for section in ("fakten", "einschaetzungen"):
             for node in (model.get(section) or {}).values():
-                if not isinstance(node, dict): continue
-                name, datum = str(node.get("quelle") or "").strip(), str(node.get("datum") or "").strip()
+                if not isinstance(node, dict):
+                    continue
+                name, datum = (
+                    str(node.get("quelle") or "").strip(),
+                    str(node.get("datum") or "").strip(),
+                )
                 if name and (name, datum) not in seen:
-                    seen.add((name, datum)); rows.append((name, datum))
+                    seen.add((name, datum))
+                    rows.append((name, datum))
     return rows
+
 
 def _model_detail(model):
     print(col("b", model.get("name") or model.get("id")) + "  " + col("d", model.get("id", "")))
-    print("Anbieter:", model.get("anbieter") or "unbekannt", "| ID-Status:", model.get("id_status") or "unbekannt")
+    print(
+        "Anbieter:",
+        model.get("anbieter") or "unbekannt",
+        "| ID-Status:",
+        model.get("id_status") or "unbekannt",
+    )
     beleg = model.get("id_beleg") or {}
-    if beleg: print(col("d", f"  ID-Beleg: {beleg.get('quelle', '?')} ({beleg.get('datum', '?')})"))
+    if beleg:
+        print(col("d", f"  ID-Beleg: {beleg.get('quelle', '?')} ({beleg.get('datum', '?')})"))
     price = model.get("preis") or {}
     line = "Preis: " + vibe_models.price_text(price)
     if price.get("status") != "unbekannt":
@@ -2607,21 +2905,27 @@ def _model_detail(model):
         if vibe_models.is_unknown(node.get("wert") if isinstance(node, dict) else None):
             print(f"  {key}: {text}")
         else:
-            print(f"  {key}: {text} [{node.get('art', '?')}] Quelle: {node.get('quelle', '?')}, Datum: {node.get('datum', '?')}")
+            print(
+                f"  {key}: {text} [{node.get('art', '?')}] Quelle: {node.get('quelle', '?')}, Datum: {node.get('datum', '?')}"
+            )
     print("Einschätzungen:")
     for key, node in (model.get("einschaetzungen") or {}).items():
         text = vibe_models.assertion_text(node)
         if vibe_models.is_unknown(node.get("wert") if isinstance(node, dict) else None):
             print(f"  {key}: {text}")
         else:
-            print(f"  {key}: {text} [{node.get('art', '?')}] Quelle: {node.get('quelle', '?')}, Datum: {node.get('datum', '?')}")
+            print(
+                f"  {key}: {text} [{node.get('art', '?')}] Quelle: {node.get('quelle', '?')}, Datum: {node.get('datum', '?')}"
+            )
     for key, label in (("staerken", "Stärken"), ("schwaechen", "Schwächen")):
         rows = model.get(key) or []
         print(label + ":")
-        if not rows: print("  keine Angaben")
+        if not rows:
+            print("  keine Angaben")
         for node in rows:
-            print(f"  - {vibe_models.assertion_text(node)} [{node.get('art', '?')}] Quelle: {node.get('quelle', '?')}, Datum: {node.get('datum', '?')}")
-
+            print(
+                f"  - {vibe_models.assertion_text(node)} [{node.get('art', '?')}] Quelle: {node.get('quelle', '?')}, Datum: {node.get('datum', '?')}"
+            )
 
 
 # ---------- Profile: Modelle pro Rolle umschalten (Standard / kostenlos / mittel / hoch) ----------
@@ -2629,33 +2933,51 @@ def _model_detail(model):
 # Agent-Einstellungen und schließlich auf das Modell des Vibe-Agenten zurück.
 STANDARD_PROFILES = ("default", "free", "mid", "high")
 DEFAULT_PROFILES = {
- "aktiv": "default",
- # Rollen sind bewusst leer: vibe kennt keine fest eingebauten Agentennamen.
- # Die Zuordnung erfolgt in der Oberfläche oder in profiles.json.
- "rollen": {},
- "profile": {"default": {}, "free": {}, "mid": {}, "high": {}}}
+    "aktiv": "default",
+    # Rollen sind bewusst leer: vibe kennt keine fest eingebauten Agentennamen.
+    # Die Zuordnung erfolgt in der Oberfläche oder in profiles.json.
+    "rollen": {},
+    "profile": {"default": {}, "free": {}, "mid": {}, "high": {}},
+}
+
 
 def profiles_load(return_snapshot=False):
     get_paths()
     snapshot = vibe_storage.read_snapshot(PROFILES_FILE)
-    try: d = json.loads(snapshot.text) if snapshot.exists else json.loads(json.dumps(DEFAULT_PROFILES))
-    except Exception: d = json.loads(json.dumps(DEFAULT_PROFILES))
-    if not isinstance(d, dict): d = json.loads(json.dumps(DEFAULT_PROFILES))
-    for k, v in DEFAULT_PROFILES.items(): d.setdefault(k, json.loads(json.dumps(v)))
-    if not isinstance(d.get("profile"), dict): d["profile"] = {}
+    try:
+        d = (
+            json.loads(snapshot.text)
+            if snapshot.exists
+            else json.loads(json.dumps(DEFAULT_PROFILES))
+        )
+    except Exception:
+        d = json.loads(json.dumps(DEFAULT_PROFILES))
+    if not isinstance(d, dict):
+        d = json.loads(json.dumps(DEFAULT_PROFILES))
+    for k, v in DEFAULT_PROFILES.items():
+        d.setdefault(k, json.loads(json.dumps(v)))
+    if not isinstance(d.get("profile"), dict):
+        d["profile"] = {}
     # Standardprofile werden nur ergänzt; nutzerdefinierte Profile bleiben.
-    for name in STANDARD_PROFILES: d["profile"].setdefault(name, {})
-    if d.get("aktiv") not in d["profile"]: d["aktiv"] = "default"
+    for name in STANDARD_PROFILES:
+        d["profile"].setdefault(name, {})
+    if d.get("aktiv") not in d["profile"]:
+        d["aktiv"] = "default"
     return (d, snapshot) if return_snapshot else d
+
 
 def profiles_save(d, expected=None):
     get_paths()
     os.makedirs(get_paths().state, exist_ok=True)
-    vibe_storage.write_text(PROFILES_FILE, json.dumps(d, indent=1, ensure_ascii=False), expected=expected)
+    vibe_storage.write_text(
+        PROFILES_FILE, json.dumps(d, indent=1, ensure_ascii=False), expected=expected
+    )
+
 
 def profile_backup_dir():
     """Ablage der Sicherungen von profiles.json."""
     return os.path.join(get_paths().state, "profile-backups")
+
 
 def default_role_models():
     """Rolle → Modell des ersten globalen Agenten mit dieser Rolle.
@@ -2665,16 +2987,20 @@ def default_role_models():
     """
     result = {}
     for row in agents_all():
-        if row.get("scope") != "global": continue
+        if row.get("scope") != "global":
+            continue
         role = row.get("role") or ""
-        if not role or role in result: continue
+        if not role or role in result:
+            continue
         model = row.get("model") or ""
         result[role] = "" if model == "-" else model
     return result
 
+
 def profile_apply(name):
     d, before = profiles_load(return_snapshot=True)
-    if name not in d["profile"]: raise ValueError("Unbekanntes Profil: " + name)
+    if name not in d["profile"]:
+        raise ValueError("Unbekanntes Profil: " + name)
     prof, ml, done, skipped = d["profile"][name], models_list(), [], []
     defaults = default_role_models()
     vibe_model = vibe_agent_status().get("model", "")
@@ -2684,15 +3010,30 @@ def profile_apply(name):
         # Modell des Vibe-Agenten. Erst alle Werte prüfen, dann schreiben.
         model = prof.get(role) or defaults.get(role) or vibe_model
         resolved.append((agent, role, model))
-        if not model: skipped.append(f"{agent}: für Rolle '{role}' ist kein Modell gesetzt"); continue
-        if ml and model not in ml: raise ValueError(f"Modell '{model}' ist beim aktiven Harness nicht verfügbar. Anbieter zuerst verbinden (opencode: /connect oder 'opencode auth login'; Pi: /login). Nichts wurde geändert.")
+        if not model:
+            skipped.append(f"{agent}: für Rolle '{role}' ist kein Modell gesetzt")
+            continue
+        if ml and model not in ml:
+            raise ValueError(
+                f"Modell '{model}' ist beim aktiven Harness nicht verfügbar. Anbieter zuerst verbinden (opencode: /connect oder 'opencode auth login'; Pi: /login). Nichts wurde geändert."
+            )
     for agent, role, model in resolved:
-        if not model: continue
-        try: snapshot = agent_snapshot("global", agent)
-        except ValueError: skipped.append(f"{agent}: Agent nicht gefunden"); continue
+        if not model:
+            continue
+        try:
+            snapshot = agent_snapshot("global", agent)
+        except ValueError:
+            skipped.append(f"{agent}: Agent nicht gefunden")
+            continue
         t = snapshot.text
         m = re.search(r"^model:[ \t]*(\S+)", t, flags=re.M)
-        agent_write("global", agent, t.replace(m.group(1), model) if m else t.replace("\n---", f"\nmodel: {model}\n---", 1), expected=snapshot.digest); done.append(f"{agent} -> {model}")
+        agent_write(
+            "global",
+            agent,
+            t.replace(m.group(1), model) if m else t.replace("\n---", f"\nmodel: {model}\n---", 1),
+            expected=snapshot.digest,
+        )
+        done.append(f"{agent} -> {model}")
     d["aktiv"] = name
     profiles_save(d, expected=before.digest if before.exists else vibe_storage.MISSING)
     return done, skipped
@@ -2743,14 +3084,18 @@ def _add_month(target, month, tokens, cost=0.0, sessions=0):
 
 def _month_rows(months):
     """Monatsliste, neueste zuerst (additiv zu den bestehenden Feldern)."""
-    return [dict(month=month, **_month_view(months[month]))
-            for month in sorted(months, reverse=True)]
+    return [
+        dict(month=month, **_month_view(months[month])) for month in sorted(months, reverse=True)
+    ]
 
 
 def _month_view(bucket):
     """Kopie eines Monatszählers ohne interne Referenzen."""
-    return {"tokens": dict(bucket["tokens"]), "cost": bucket["cost"],
-            "sessions": bucket["sessions"]}
+    return {
+        "tokens": dict(bucket["tokens"]),
+        "cost": bucket["cost"],
+        "sessions": bucket["sessions"],
+    }
 
 
 def _int_tokens(value):
@@ -2921,8 +3266,8 @@ def costs_set_prices(name, prices, expected=None):
         expected = snapshot.digest if snapshot.exists else vibe_storage.MISSING
     os.makedirs(TOOLS, exist_ok=True)
     vibe_storage.write_text(
-        COSTS_FILE, json.dumps(data, indent=1, ensure_ascii=False) + "\n",
-        expected=expected)
+        COSTS_FILE, json.dumps(data, indent=1, ensure_ascii=False) + "\n", expected=expected
+    )
     return project_prices(name)
 
 
@@ -2935,11 +3280,10 @@ def costs_set_global_prices(prices):
     """
     get_paths()
     normalized = _normalize_prices(prices)
-    kept = {model: price for model, price in normalized.items()
-            if price is not None}
+    kept = {model: price for model, price in normalized.items() if price is not None}
     vibe_storage.write_text(
-        GLOBAL_PRICES_FILE,
-        json.dumps(kept, indent=1, ensure_ascii=False, sort_keys=True) + "\n")
+        GLOBAL_PRICES_FILE, json.dumps(kept, indent=1, ensure_ascii=False, sort_keys=True) + "\n"
+    )
     return global_prices()
 
 
@@ -2956,11 +3300,11 @@ def global_prices():
     try:
         data = json.loads(snapshot.text)
     except ValueError:
-        raise ValueError("Globale Preise sind nicht lesbar (kein gültiges JSON): "
-                         + GLOBAL_PRICES_FILE)
+        raise ValueError(
+            "Globale Preise sind nicht lesbar (kein gültiges JSON): " + GLOBAL_PRICES_FILE
+        )
     if not isinstance(data, dict):
-        raise ValueError("Globale Preise haben ein unbekanntes Format: "
-                         + GLOBAL_PRICES_FILE)
+        raise ValueError("Globale Preise haben ein unbekanntes Format: " + GLOBAL_PRICES_FILE)
     out = {}
     for model, price in data.items():
         try:
@@ -3021,10 +3365,11 @@ def _price_for(model, user_prices, system_prices, catalog):
 def _cost_of(tokens, price):
     """Euro-Kosten; gecachte Eingabe wird zum Cachepreis gerechnet."""
     uncached = max(tokens["input"] - tokens["cached"], 0)
-    return (uncached / COSTS_UNIT_TOKENS * price["input"]
-            + tokens["cached"] / COSTS_UNIT_TOKENS * price["cached_input"]
-            + tokens["output"] / COSTS_UNIT_TOKENS * price["output"])
-
+    return (
+        uncached / COSTS_UNIT_TOKENS * price["input"]
+        + tokens["cached"] / COSTS_UNIT_TOKENS * price["cached_input"]
+        + tokens["output"] / COSTS_UNIT_TOKENS * price["output"]
+    )
 
 
 def _session_month(usage, costs, session_id):
@@ -3057,19 +3402,26 @@ def _project_stats(name, tickets, user_prices, system_prices, catalog):
         sessions = costs.get("sessions") if isinstance(costs, dict) else {}
         if not isinstance(sessions, dict) or not sessions:
             continue
-        package = packages.setdefault(pid, {
-            "id": pid,
-            "title": str(record.get("title") or ""),
-            "sessions": 0, "models": {}, "tokens": _zero_tokens(), "cost": 0.0,
-            "_months": {}, "_month_sessions": {}})
+        package = packages.setdefault(
+            pid,
+            {
+                "id": pid,
+                "title": str(record.get("title") or ""),
+                "sessions": 0,
+                "models": {},
+                "tokens": _zero_tokens(),
+                "cost": 0.0,
+                "_months": {},
+                "_month_sessions": {},
+            },
+        )
         for session_id, usage in sessions.items():
             if not isinstance(usage, dict):
                 continue
             package["sessions"] += 1
             month = _session_month(usage, costs, session_id)
             if month:
-                package["_month_sessions"][month] = (
-                    package["_month_sessions"].get(month, 0) + 1)
+                package["_month_sessions"][month] = package["_month_sessions"].get(month, 0) + 1
             models = usage.get("models")
             if not isinstance(models, dict):
                 continue
@@ -3082,14 +3434,24 @@ def _project_stats(name, tickets, user_prices, system_prices, catalog):
                     "cached": _int_tokens(entry.get("cached_input")),
                     "output": _int_tokens(entry.get("output")),
                 }
-                model_entry = package["models"].setdefault((agent, model), {
-                    "agent": agent, "model": model,
-                    "tokens": _zero_tokens(), "cost": 0.0, "_by_month": {}})
+                model_entry = package["models"].setdefault(
+                    (agent, model),
+                    {
+                        "agent": agent,
+                        "model": model,
+                        "tokens": _zero_tokens(),
+                        "cost": 0.0,
+                        "_by_month": {},
+                    },
+                )
                 _add_tokens(model_entry["tokens"], tokens)
                 if month:
                     _add_month(model_entry["_by_month"], month, tokens)
-    total = {"tokens": _zero_tokens(), "cost": 0.0,
-             "sessions": sum(p["sessions"] for p in packages.values())}
+    total = {
+        "tokens": _zero_tokens(),
+        "cost": 0.0,
+        "sessions": sum(p["sessions"] for p in packages.values()),
+    }
     total_months = {}
     models = {}
     for package in packages.values():
@@ -3106,9 +3468,17 @@ def _project_stats(name, tickets, user_prices, system_prices, catalog):
                 _add_month(total_months, month, tokens, month_cost)
             _add_tokens(package["tokens"], entry["tokens"])
             package["cost"] += entry["cost"]
-            aggregated = models.setdefault(entry["model"], {
-                "model": entry["model"], "agents": [], "tokens": _zero_tokens(),
-                "cost": 0.0, "price": price, "price_source": source})
+            aggregated = models.setdefault(
+                entry["model"],
+                {
+                    "model": entry["model"],
+                    "agents": [],
+                    "tokens": _zero_tokens(),
+                    "cost": 0.0,
+                    "price": price,
+                    "price_source": source,
+                },
+            )
             if entry["agent"] not in aggregated["agents"]:
                 aggregated["agents"].append(entry["agent"])
             _add_tokens(aggregated["tokens"], entry["tokens"])
@@ -3118,36 +3488,49 @@ def _project_stats(name, tickets, user_prices, system_prices, catalog):
             _add_month(total_months, month, _zero_tokens(), 0.0, count)
         _add_tokens(total["tokens"], package["tokens"])
         total["cost"] += package["cost"]
-        package["months"] = {month: _month_view(bucket)
-                             for month, bucket in package.pop("_months").items()}
+        package["months"] = {
+            month: _month_view(bucket) for month, bucket in package.pop("_months").items()
+        }
         monthly = _month_rows(package["months"])
         package["monthly"] = monthly
         package["month"] = monthly[0]["month"] if monthly else ""
         package["models"] = [package["models"][key] for key in sorted(package["models"])]
-    ordered = [packages[pid] for pid in
-               sorted(packages, key=lambda pid: (pid == "", _natural_key(pid)))]
-    return {"packages": ordered, "total": total,
-            "models": [models[key] for key in sorted(models)],
-            "monthly": _month_rows(total_months)}
+    ordered = [
+        packages[pid] for pid in sorted(packages, key=lambda pid: (pid == "", _natural_key(pid)))
+    ]
+    return {
+        "packages": ordered,
+        "total": total,
+        "models": [models[key] for key in sorted(models)],
+        "monthly": _month_rows(total_months),
+    }
 
 
 def _natural_key(value):
-    return [int(part) if part.isdigit() else part.lower()
-            for part in re.split(r"(\d+)", value or "")]
+    return [
+        int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", value or "")
+    ]
 
 
 def costs_project(name):
     """Kostenübersicht eines Projekts aus den persistierten Paketkosten."""
     path = _known_project(name)
     tickets = vibe_tickets.load(path)
-    stats = _project_stats(name, tickets, _global_user_prices(name),
-                           _system_prices(), models_info_map())
+    stats = _project_stats(
+        name, tickets, _global_user_prices(name), _system_prices(), models_info_map()
+    )
     return {
-        "available": True, "message": "", "db": "",
-        "currency": COSTS_CURRENCY, "unit": "1M",
-        "project": name, "sessions": stats["total"]["sessions"],
-        "packages": stats["packages"], "total": stats["total"],
-        "models": stats["models"], "monthly": stats["monthly"],
+        "available": True,
+        "message": "",
+        "db": "",
+        "currency": COSTS_CURRENCY,
+        "unit": "1M",
+        "project": name,
+        "sessions": stats["total"]["sessions"],
+        "packages": stats["packages"],
+        "total": stats["total"],
+        "models": stats["models"],
+        "monthly": stats["monthly"],
         "user_prices": project_prices(name),
         "global_prices": global_prices(),
     }
@@ -3166,23 +3549,32 @@ def costs_overview():
             tickets = vibe_tickets.load(projects[name])
         except (OSError, ValueError):
             tickets = []
-        stats = _project_stats(name, tickets, _global_user_prices(name),
-                               system_prices, catalog)
-        row = {"name": name, "packages": len(stats["packages"]),
-               "sessions": stats["total"]["sessions"],
-               "tokens": stats["total"]["tokens"], "cost": stats["total"]["cost"],
-               "monthly": stats["monthly"]}
+        stats = _project_stats(name, tickets, _global_user_prices(name), system_prices, catalog)
+        row = {
+            "name": name,
+            "packages": len(stats["packages"]),
+            "sessions": stats["total"]["sessions"],
+            "tokens": stats["total"]["tokens"],
+            "cost": stats["total"]["cost"],
+            "monthly": stats["monthly"],
+        }
         rows.append(row)
         for entry in stats["monthly"]:
-            _add_month(monthly, entry["month"], entry["tokens"],
-                       entry["cost"], entry["sessions"])
+            _add_month(monthly, entry["month"], entry["tokens"], entry["cost"], entry["sessions"])
         _add_tokens(total["tokens"], row["tokens"])
         total["cost"] += row["cost"]
         total["sessions"] += row["sessions"]
-    return {"available": True, "message": "", "db": "",
-            "currency": COSTS_CURRENCY, "unit": "1M",
-            "projects": rows, "total": total, "monthly": _month_rows(monthly),
-            "global_prices": global_prices()}
+    return {
+        "available": True,
+        "message": "",
+        "db": "",
+        "currency": COSTS_CURRENCY,
+        "unit": "1M",
+        "projects": rows,
+        "total": total,
+        "monthly": _month_rows(monthly),
+        "global_prices": global_prices(),
+    }
 
 
 def _num(value):
@@ -3193,9 +3585,8 @@ def _euro(value):
     return f"{value:,.4f}".replace(",", "X").replace(".", ",").replace("X", ".") + " €"
 
 
-
-
 # ---------- Emulator, Server, Dashboard, Doctor ----------
+
 
 def server_health():
     """Nur ein gesunder opencode-Server zählt; ein fremder 200er nicht.
@@ -3238,12 +3629,15 @@ def server_health():
             return out
     return None
 
+
 def server_session():
     return profile_session("vibe-server")
+
 
 def opencode_password_path():
     get_paths()
     return os.path.join(LOGS, "opencode.password")
+
 
 def ensure_opencode_password():
     """Legt das Kennwort des lokalen opencode-Servers an oder liest es.
@@ -3278,17 +3672,18 @@ def ensure_opencode_password():
 # Projekt in .vibe/project.env optional abweichen (Priorität: Projekt >
 # global > Voreinstellung). Sie steuern Reparaturrunden, Assistenzrunden,
 # Wiederholungen, das Durchgangslimit und die Rückfrage an blockierten Paketen.
-GATES_USAGE = ("Aufruf: vibe gates [--project <projekt>] [status] "
-               "[<schranke> <wert>]  Schranken: "
-               + ", ".join(vibe_gates.DEFAULTS) if vibe_gates else
-               "Aufruf: vibe gates — vibe_gates.py fehlt in der Installation")
+GATES_USAGE = (
+    "Aufruf: vibe gates [--project <projekt>] [status] "
+    "[<schranke> <wert>]  Schranken: " + ", ".join(vibe_gates.DEFAULTS)
+    if vibe_gates
+    else "Aufruf: vibe gates — vibe_gates.py fehlt in der Installation"
+)
 
 
 def _gates_show(project_name=None):
     """Zeigt die wirksamen Schranken samt Herkunft (AP10)."""
     if vibe_gates is None:
-        sys.exit("vibe_gates.py fehlt in der Installation; "
-                 "bitte Setup --update ausführen.")
+        sys.exit("vibe_gates.py fehlt in der Installation; " "bitte Setup --update ausführen.")
     project_dir = None
     if project_name is not None:
         project_dir = ppath(project_name)
@@ -3303,40 +3698,22 @@ def _gates_show(project_name=None):
         print(col("y", "Hinweis: " + message))
 
 
-
-
 def ui_session():
     return profile_session("vibe-ui")
+
 
 UI_PASSWORD_USAGE = "Aufruf: vibe ui password [set [--stdin]|clear|status]"
 
 
-
-
-
-
-
-
 # ---------- Rückfragen (F16) ----------
 ASK_DEFAULT_TIMEOUT = 90.0
-ASK_AUTONOMOUS_HINT = ("Der Nutzer ist nicht erreichbar. Entscheide selbst und "
-                       "dokumentiere die Entscheidung in deinem Abschlussbericht.")
-
-
-
-
-
-
-
-
-
-
-
+ASK_AUTONOMOUS_HINT = (
+    "Der Nutzer ist nicht erreichbar. Entscheide selbst und "
+    "dokumentiere die Entscheidung in deinem Abschlussbericht."
+)
 
 
 # ---------- Menü ----------
-
-
 
 
 def _bind_runtime(module):
@@ -3346,8 +3723,8 @@ def _bind_runtime(module):
         if not isinstance(value, _types.FunctionType) or value.__module__ != module.__name__:
             continue
         bound = _types.FunctionType(
-            value.__code__, core, value.__name__,
-            value.__defaults__, value.__closure__)
+            value.__code__, core, value.__name__, value.__defaults__, value.__closure__
+        )
         bound.__kwdefaults__ = value.__kwdefaults__
         bound.__annotations__ = dict(value.__annotations__)
         bound.__doc__ = value.__doc__

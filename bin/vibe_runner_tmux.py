@@ -6,6 +6,7 @@ module only provides the pure helpers the runner needs to derive the session
 label that is recorded in the run registry, plus a small amount of tmux
 detection used when a run is started directly from a shell.
 """
+
 import os
 import re
 

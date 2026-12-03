@@ -17,6 +17,7 @@ Rückfragen ohne Projektzuordnung. Fehlt die Datei oder ist sie unlesbar, ist
 der Modus aus. Ein Lesefehler darf nie dazu führen, dass ein Agent ohne
 ausdrückliche Freigabe allein entscheidet.
 """
+
 import json
 import os
 import time
@@ -51,9 +52,7 @@ def state_path(runtime):
 
 
 def _stamp(now=None):
-    return time.strftime(
-        "%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() if now is None else now)
-    )
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() if now is None else now))
 
 
 def _empty():
@@ -142,13 +141,11 @@ def set_enabled(runtime, project, enabled, now=None):
             projects[project] = {"enabled": True, "changed": changed}
         else:
             projects.pop(project, None)
-        payload = json.dumps(
-            {"version": 1, "projects": projects}, ensure_ascii=False, indent=1
-        ) + "\n"
+        payload = (
+            json.dumps({"version": 1, "projects": projects}, ensure_ascii=False, indent=1) + "\n"
+        )
         try:
-            vibe_storage.write_text(
-                path, payload, expected=snapshot, mode=0o600
-            )
+            vibe_storage.write_text(path, payload, expected=snapshot, mode=0o600)
         except vibe_storage.ConcurrentChangeError:
             continue
         return {"project": project, "enabled": bool(enabled), "changed": changed}

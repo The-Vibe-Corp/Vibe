@@ -23,6 +23,7 @@ verspricht dort weder Atomarität noch Rechtewirkung. Die gleiche Vorsicht
 gilt für ``flock``: Fehlt es, bleibt die Prüfsummenkontrolle, aber keine
 gegenseitige Ausschließung.
 """
+
 import contextlib
 import hashlib
 import os
@@ -31,10 +32,13 @@ import secrets
 import stat
 import tempfile
 import time
+from collections.abc import Iterator
+from typing import Any, Optional
 
 # flock ist nicht überall verfügbar (Import auf Nicht-POSIX, Fehlen auf manchen
 # Dateisystemen). Fehlt es, bleibt die Prüfsummenkontrolle bestehen, aber ohne
 # gegenseitige Ausschließung; deshalb wird der Import bewusst abgefangen.
+fcntl: Any
 try:
     import fcntl
 except ImportError:  # pragma: no cover - Umgebung ohne flock (z. B. Windows)
@@ -47,13 +51,38 @@ LOCK_DIR_ENV = "VIBE_STORAGE_LOCK_DIR"
 # Dateisysteme, bei denen eine Ersetzung im selben Ordner als atomar gilt und
 # Unix-Dateirechte wirken (lokale Linux-Dateisysteme).
 ATOMIC_FILESYSTEMS = {
-    "ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs", "jfs", "reiserfs",
-    "tmpfs", "ramfs", "zfs", "overlay", "bcachefs", "nilfs2",
+    "ext2",
+    "ext3",
+    "ext4",
+    "xfs",
+    "btrfs",
+    "f2fs",
+    "jfs",
+    "reiserfs",
+    "tmpfs",
+    "ramfs",
+    "zfs",
+    "overlay",
+    "bcachefs",
+    "nilfs2",
 }
 # Dateisysteme ohne verlässliche Unix-Rechte bzw. ohne garantierte Atomarität.
 UNSAFE_PREFIXES = (
-    "fuse", "ntfs", "cifs", "smb", "nfs", "vfat", "exfat", "9p", "sshfs",
-    "davfs", "afs", "ceph", "glusterfs", "lustre", "webdav",
+    "fuse",
+    "ntfs",
+    "cifs",
+    "smb",
+    "nfs",
+    "vfat",
+    "exfat",
+    "9p",
+    "sshfs",
+    "davfs",
+    "afs",
+    "ceph",
+    "glusterfs",
+    "lustre",
+    "webdav",
 )
 
 
@@ -72,26 +101,26 @@ class BackupError(StorageError):
 class _Missing:
     """Sentinel: Die Datei darf zum Schreibzeitpunkt nicht existieren."""
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return "MISSING"
 
-    def __bool__(self):
+    def __bool__(self) -> bool:
         return False
 
 
 MISSING = _Missing()
 
 
-def _sha(data):
+def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def digest_bytes(data):
+def digest_bytes(data: Any) -> str:
     """SHA-256 über Rohbytes."""
     return _sha(bytes(data))
 
 
-def file_digest(path):
+def file_digest(path: str) -> Optional[str]:
     """SHA-256 der Datei oder ``None``, wenn sie nicht existiert."""
     try:
         with open(path, "rb") as handle:
@@ -103,7 +132,7 @@ def file_digest(path):
         return None
 
 
-def read_snapshot(path, encoding="utf-8", errors="replace"):
+def read_snapshot(path: str, encoding: str = "utf-8", errors: str = "replace") -> "Snapshot":
     """Liest eine Datei unverändert als Bytes und Text mit Prüfsumme.
 
     ``text`` wird ohne Zeilenenden-Umwandlung dekodiert; ``data`` enthält die
@@ -115,11 +144,18 @@ def read_snapshot(path, encoding="utf-8", errors="replace"):
             data = handle.read()
         info = os.stat(path)
     except FileNotFoundError:
-        return Snapshot(path=os.fspath(path), exists=False, digest=None,
-                        size=0, mode=None, data=b"", text=None)
-    return Snapshot(path=os.fspath(path), exists=True, digest=_sha(data),
-                    size=len(data), mode=stat.S_IMODE(info.st_mode), data=data,
-                    text=data.decode(encoding, errors))
+        return Snapshot(
+            path=os.fspath(path), exists=False, digest=None, size=0, mode=None, data=b"", text=None
+        )
+    return Snapshot(
+        path=os.fspath(path),
+        exists=True,
+        digest=_sha(data),
+        size=len(data),
+        mode=stat.S_IMODE(info.st_mode),
+        data=data,
+        text=data.decode(encoding, errors),
+    )
 
 
 class Snapshot:
@@ -127,7 +163,16 @@ class Snapshot:
 
     __slots__ = ("path", "exists", "digest", "size", "mode", "data", "text")
 
-    def __init__(self, path, exists, digest, size, mode, data, text):
+    def __init__(
+        self,
+        path: str,
+        exists: bool,
+        digest: Optional[str],
+        size: int,
+        mode: Optional[int],
+        data: bytes,
+        text: Optional[str],
+    ) -> None:
         self.path = path
         self.exists = exists
         self.digest = digest
@@ -136,17 +181,18 @@ class Snapshot:
         self.data = data
         self.text = text
 
-    def __repr__(self):
-        return (f"Snapshot(path={self.path!r}, exists={self.exists!r}, "
-                f"digest={self.digest!r}, size={self.size!r})")
+    def __repr__(self) -> str:
+        return (
+            f"Snapshot(path={self.path!r}, exists={self.exists!r}, "
+            f"digest={self.digest!r}, size={self.size!r})"
+        )
 
-    def as_dict(self):
+    def as_dict(self) -> dict[str, Any]:
         """Kennungen für Protokolle und Oberfläche: Pfad, Existenz, Prüfsumme."""
-        return {"path": self.path, "exists": self.exists,
-                "digest": self.digest, "size": self.size}
+        return {"path": self.path, "exists": self.exists, "digest": self.digest, "size": self.size}
 
 
-def expected_digest(value):
+def expected_digest(value: Any) -> Any:
     """Normalisiert ``expected`` auf ``None``, ``MISSING`` oder einen Hash."""
     if value is None or value is MISSING:
         return value
@@ -155,7 +201,7 @@ def expected_digest(value):
     return str(value)
 
 
-def check_expected(path, current, expected):
+def check_expected(path: str, current: Snapshot, expected: Any) -> None:
     """Prüft eine erwartete Prüfsumme gegen den aktuellen Snapshot."""
     expected = expected_digest(expected)
     if expected is None:
@@ -163,17 +209,16 @@ def check_expected(path, current, expected):
     if expected is MISSING:
         if current.exists:
             raise ConcurrentChangeError(
-                "Datei existiert bereits und wurde nicht überschrieben: " + str(path))
+                "Datei existiert bereits und wurde nicht überschrieben: " + str(path)
+            )
         return
     if not current.exists:
-        raise ConcurrentChangeError(
-            "Datei wurde zwischenzeitlich entfernt: " + str(path))
+        raise ConcurrentChangeError("Datei wurde zwischenzeitlich entfernt: " + str(path))
     if current.digest != expected:
-        raise ConcurrentChangeError(
-            "Datei wurde zwischenzeitlich geändert: " + str(path))
+        raise ConcurrentChangeError("Datei wurde zwischenzeitlich geändert: " + str(path))
 
 
-def lock_dir():
+def lock_dir() -> str:
     """Ordner für Sperrdateien; per Umgebung überschreibbar (Tests)."""
     value = os.environ.get(LOCK_DIR_ENV)
     if value:
@@ -183,7 +228,7 @@ def lock_dir():
 
 
 @contextlib.contextmanager
-def locked(path):
+def locked(path: str) -> Iterator[bool]:
     """Serialisiert Schreibvorgänge auf ``path`` (best effort, ohne Shell).
 
     ``flock`` ist auf lokalen Dateisystemen verfügbar. Fehlt es (z. B. auf
@@ -225,7 +270,7 @@ def locked(path):
             pass
 
 
-def fsync_dir(directory):
+def fsync_dir(directory: str) -> None:
     """Sichert den Verzeichniseintrag nach ``os.replace`` (best effort).
 
     Auf Dateisystemen ohne verlässliche Atomarität (FUSE/NTFS) ist die
@@ -244,7 +289,7 @@ def fsync_dir(directory):
         os.close(fd)
 
 
-def _stage_bytes(directory, data, mode):
+def _stage_bytes(directory: str, data: bytes, mode: int) -> str:
     fd, tmp = tempfile.mkstemp(prefix=TMP_PREFIX, suffix=TMP_SUFFIX, dir=directory)
     try:
         with os.fdopen(fd, "wb") as handle:
@@ -258,7 +303,7 @@ def _stage_bytes(directory, data, mode):
         raise
 
 
-def discard_quiet(target):
+def discard_quiet(target: str) -> None:
     """Entfernt eine temporäre Datei; Dateisystemfehler bleiben unbeachtet.
 
     Bewusster Fallback-Aufräumhelfer für Fehlerpfade: Auch wenn das Löschen
@@ -271,7 +316,7 @@ def discard_quiet(target):
         pass
 
 
-def stage_bytes(path, data, mode=None):
+def stage_bytes(path: str, data: Any, mode: Optional[int] = None) -> str:
     """Schreibt Rohbytes in eine temporäre Datei neben ``path`` (ohne Ersetzen).
 
     Öffentlich, damit ein abgebrochener Schreibvorgang testbar ist: Die
@@ -282,11 +327,11 @@ def stage_bytes(path, data, mode=None):
     os.makedirs(directory, exist_ok=True)
     if mode is None:
         current = read_snapshot(path)
-        mode = current.mode if current.exists else 0o644
+        mode = current.mode if current.exists and current.mode is not None else 0o644
     return _stage_bytes(directory, bytes(data), mode)
 
 
-def stage_text(path, text, encoding="utf-8", mode=None):
+def stage_text(path: str, text: str, encoding: str = "utf-8", mode: Optional[int] = None) -> str:
     """Schreibt Text mit dem Encoding ``encoding`` in eine temporäre Datei.
 
     Codiert ``text`` und legt die temporäre Datei über :func:`stage_bytes`
@@ -296,7 +341,7 @@ def stage_text(path, text, encoding="utf-8", mode=None):
     return stage_bytes(path, text.encode(encoding), mode=mode)
 
 
-def discard_staged(staged):
+def discard_staged(staged: str) -> None:
     """Entfernt eine nicht übernommene temporäre Datei."""
     try:
         os.unlink(staged)
@@ -304,7 +349,7 @@ def discard_staged(staged):
         pass
 
 
-def commit_staged(staged, path, expected=None, fsync=True):
+def commit_staged(staged: str, path: str, expected: Any = None, fsync: bool = True) -> Snapshot:
     """Ersetzt ``path`` durch eine zuvor geschriebene temporäre Datei."""
     path = os.fspath(path)
     directory = os.path.dirname(os.path.abspath(path))
@@ -321,13 +366,15 @@ def commit_staged(staged, path, expected=None, fsync=True):
     return read_snapshot(path)
 
 
-def _commit_locked(path, data, expected, mode):
+def _commit_locked(
+    path: str, data: Any, expected: Any, mode: Optional[int]
+) -> tuple[Snapshot, Snapshot]:
     """Ersetzen, während ``locked(path)`` bereits gehalten wird."""
     directory = os.path.dirname(os.path.abspath(path))
     current = read_snapshot(path)
     check_expected(path, current, expected)
     if mode is None:
-        mode = current.mode if current.exists else 0o644
+        mode = current.mode if current.exists and current.mode is not None else 0o644
     staged = _stage_bytes(directory, bytes(data), mode)
     try:
         # Erneut prüfen: Auch ein Schreiber ohne diese Sperre wird erkannt.
@@ -340,7 +387,7 @@ def _commit_locked(path, data, expected, mode):
     return read_snapshot(path), current
 
 
-def write_bytes(path, data, expected=None, mode=None):
+def write_bytes(path: str, data: Any, expected: Any = None, mode: Optional[int] = None) -> Snapshot:
     """Schreibt Rohbytes atomar über eine temporäre Datei im Zielordner.
 
     ``expected`` ist ``None`` (keine Prüfung), ``MISSING`` (Datei darf nicht
@@ -355,13 +402,26 @@ def write_bytes(path, data, expected=None, mode=None):
     return snapshot
 
 
-def write_text(path, text, expected=None, mode=None, encoding="utf-8"):
+def write_text(
+    path: str,
+    text: str,
+    expected: Any = None,
+    mode: Optional[int] = None,
+    encoding: str = "utf-8",
+) -> Snapshot:
     """Wie :func:`write_bytes`, aber für Text (ohne Zeilenenden-Umwandlung)."""
     return write_bytes(path, text.encode(encoding), expected=expected, mode=mode)
 
 
-def write_text_with_backup(path, text, backup_dir, label=None, expected=None,
-                           mode=None, encoding="utf-8"):
+def write_text_with_backup(
+    path: str,
+    text: str,
+    backup_dir: str,
+    label: Optional[str] = None,
+    expected: Any = None,
+    mode: Optional[int] = None,
+    encoding: str = "utf-8",
+) -> tuple[Snapshot, Optional[str]]:
     """Sichert den bisherigen Inhalt und ersetzt die Datei atomar.
 
     Sicherung und Ersetzen liegen unter derselben Sperre, damit die Sicherung
@@ -382,22 +442,31 @@ def write_text_with_backup(path, text, backup_dir, label=None, expected=None,
 
 
 # ---------- Sicherungen ----------
-def _backup_stem(target, label):
+def _backup_stem(target: str, label: Optional[str]) -> tuple[str, str]:
     base = label or os.path.basename(os.fspath(target)) or "sicherung"
     base = re.sub(r"[^A-Za-z0-9_.-]+", "_", base).strip("._-") or "sicherung"
     ext = os.path.splitext(os.fspath(target))[1] or ".bak"
     if base.endswith(ext) and len(base) > len(ext):
-        base = base[:-len(ext)]
+        base = base[: -len(ext)]
     return base, ext
 
 
-def _stamp(now=None):
+def _stamp(now: Optional[float] = None) -> tuple[str, str]:
     when = time.time() if now is None else float(now)
-    return (time.strftime("%Y%m%d-%H%M%S", time.localtime(when)),
-            f"{int((when % 1) * 1_000_000):06d}")
+    return (
+        time.strftime("%Y%m%d-%H%M%S", time.localtime(when)),
+        f"{int((when % 1) * 1_000_000):06d}",
+    )
 
 
-def backup_bytes(target, data, backup_dir, label=None, now=None, mode=0o600):
+def backup_bytes(
+    target: str,
+    data: Any,
+    backup_dir: str,
+    label: Optional[str] = None,
+    now: Optional[float] = None,
+    mode: int = 0o600,
+) -> str:
     """Legt eine kollisionsfreie Sicherung der übergebenen Bytes an.
 
     Der Name enthält Zeitstempel, Mikrosekunden und einen Zufallsteil. Die
@@ -437,11 +506,16 @@ def backup_bytes(target, data, backup_dir, label=None, now=None, mode=0o600):
             raise
         fsync_dir(backup_dir)
         return candidate
-    raise BackupError(
-        "Keine freie Sicherungsdatei nach 100 Versuchen in " + backup_dir)
+    raise BackupError("Keine freie Sicherungsdatei nach 100 Versuchen in " + backup_dir)
 
 
-def backup_file(path, backup_dir, label=None, now=None, mode=0o600):
+def backup_file(
+    path: str,
+    backup_dir: str,
+    label: Optional[str] = None,
+    now: Optional[float] = None,
+    mode: int = 0o600,
+) -> str:
     """Sichert den aktuellen Inhalt einer vorhandenen Datei."""
     snapshot = read_snapshot(path)
     if not snapshot.exists:
@@ -449,21 +523,30 @@ def backup_file(path, backup_dir, label=None, now=None, mode=0o600):
     return backup_bytes(path, snapshot.data, backup_dir, label=label, now=now, mode=mode)
 
 
-def backup_text(target, text, backup_dir, label=None, now=None, mode=0o600,
-                encoding="utf-8"):
+def backup_text(
+    target: str,
+    text: str,
+    backup_dir: str,
+    label: Optional[str] = None,
+    now: Optional[float] = None,
+    mode: int = 0o600,
+    encoding: str = "utf-8",
+) -> str:
     """Sichert bekannten Text (z. B. den gerade gelesenen Agenteninhalt)."""
-    return backup_bytes(target, text.encode(encoding), backup_dir,
-                        label=label, now=now, mode=mode)
+    return backup_bytes(target, text.encode(encoding), backup_dir, label=label, now=now, mode=mode)
 
 
-def list_backups(backup_dir, label=None):
+def list_backups(backup_dir: str, label: Optional[str] = None) -> list[str]:
     """Sicherungsnamen im Ordner, aufsteigend (älteste zuerst)."""
     try:
         names = os.listdir(backup_dir)
     except FileNotFoundError:
         return []
-    names = [name for name in names
-             if not name.startswith(".") and os.path.isfile(os.path.join(backup_dir, name))]
+    names = [
+        name
+        for name in names
+        if not name.startswith(".") and os.path.isfile(os.path.join(backup_dir, name))
+    ]
     if label:
         base = re.sub(r"[^A-Za-z0-9_.-]+", "_", label).strip("._-")
         prefixes = {base + "-"}
@@ -474,7 +557,7 @@ def list_backups(backup_dir, label=None):
     return sorted(names)
 
 
-def _resolve_backup(backup_dir, name):
+def _resolve_backup(backup_dir: str, name: str) -> str:
     base = os.path.realpath(backup_dir)
     candidate = os.path.realpath(os.path.join(base, os.fspath(name)))
     if os.path.dirname(candidate) != base:
@@ -484,7 +567,9 @@ def _resolve_backup(backup_dir, name):
     return candidate
 
 
-def restore_backup(backup_dir, name, target, expected=None, label=None):
+def restore_backup(
+    backup_dir: str, name: str, target: str, expected: Any = None, label: Optional[str] = None
+) -> dict[str, Any]:
     """Stellt eine Sicherung atomar wieder her.
 
     Vor dem Zurückschreiben wird der aktuelle Stand als neue Sicherung
@@ -503,20 +588,25 @@ def restore_backup(backup_dir, name, target, expected=None, label=None):
         check_expected(target, target_snapshot, expected)
         safety = None
         if target_snapshot.exists:
-            safety = backup_bytes(target, target_snapshot.data, backup_dir,
-                                  label=label or os.path.basename(os.fspath(target)))
+            safety = backup_bytes(
+                target,
+                target_snapshot.data,
+                backup_dir,
+                label=label or os.path.basename(os.fspath(target)),
+            )
         snapshot, _ = _commit_locked(target, data, expected, None)
     return {"backup": os.path.basename(source), "safety": safety, "snapshot": snapshot}
 
 
 # ---------- Ehrliche Einordnung des Dateisystems ----------
-def _unescape_mount(value):
-    def repl(match):
+def _unescape_mount(value: str) -> str:
+    def repl(match: "re.Match[str]") -> str:
         return chr(int(match.group(1), 8))
+
     return re.sub(r"\\([0-7]{3})", repl, value)
 
 
-def _mount_table(mountinfo=None):
+def _mount_table(mountinfo: Optional[str] = None) -> Optional[list[tuple[str, str]]]:
     path = mountinfo or "/proc/mounts"
     rows = []
     try:
@@ -530,7 +620,7 @@ def _mount_table(mountinfo=None):
     return rows
 
 
-def _classify(fstype):
+def _classify(fstype: Optional[str]) -> tuple[Optional[bool], Optional[bool]]:
     if not fstype:
         return None, None
     name = fstype.lower()
@@ -541,7 +631,7 @@ def _classify(fstype):
     return None, None
 
 
-def filesystem_notes(path, mountinfo=None):
+def filesystem_notes(path: str, mountinfo: Optional[str] = None) -> dict[str, Any]:
     """Dateisystemtyp und belastbare Aussage zu Atomarität und Rechten.
 
     ``atomic``/``posix_permissions`` sind ``True``, ``False`` oder ``None``
@@ -568,26 +658,37 @@ def filesystem_notes(path, mountinfo=None):
     if atomic is True and permissions is True:
         warning = ""
     elif fstype is None:
-        warning = ("Dateisystem unbekannt: atomare Ersetzung und Unix-Dateirechte "
-                   "werden von vibe nicht zugesichert.")
+        warning = (
+            "Dateisystem unbekannt: atomare Ersetzung und Unix-Dateirechte "
+            "werden von vibe nicht zugesichert."
+        )
     elif atomic is None:
-        warning = (f"Dateisystem {fstype} ist unbekannt eingeordnet: atomare "
-                   "Ersetzung und Unix-Dateirechte sind nicht garantiert.")
+        warning = (
+            f"Dateisystem {fstype} ist unbekannt eingeordnet: atomare "
+            "Ersetzung und Unix-Dateirechte sind nicht garantiert."
+        )
     else:
-        warning = (f"Dateisystem {fstype}: atomare Ersetzung und Unix-Dateirechte "
-                   "sind nicht garantiert. vibe schreibt über eine temporäre Datei "
-                   "im selben Ordner und erkennt konkurrierende Änderungen, kann "
-                   "hier aber weder Atomarität noch Rechtewirkung zusichern.")
-    return {"path": target, "mount": mount, "fstype": fstype,
-            "atomic": atomic, "posix_permissions": permissions,
-            "warning": warning}
+        warning = (
+            f"Dateisystem {fstype}: atomare Ersetzung und Unix-Dateirechte "
+            "sind nicht garantiert. vibe schreibt über eine temporäre Datei "
+            "im selben Ordner und erkennt konkurrierende Änderungen, kann "
+            "hier aber weder Atomarität noch Rechtewirkung zusichern."
+        )
+    return {
+        "path": target,
+        "mount": mount,
+        "fstype": fstype,
+        "atomic": atomic,
+        "posix_permissions": permissions,
+        "warning": warning,
+    }
 
 
 # Der Parser ist bewusst identisch zu ``vibe_packages.read_env``; jenes Modul
 # bleibt außerhalb dieses Arbeitspakets. Der Hinweis hält den daraus folgenden
 # Pylint-Befund duplicate-code aus dem Bericht.
 # pylint: disable=duplicate-code
-def read_env_file(path):
+def read_env_file(path: str) -> dict[str, str]:
     """Liest KEY=WERT-Zeilen aus einer Env-Datei.
 
     - Leerzeilen und Zeilen, die mit "#" beginnen, werden übersprungen.
@@ -601,7 +702,7 @@ def read_env_file(path):
             lines = handle.read().splitlines()
     except OSError:
         return {}
-    values = {}
+    values: dict[str, str] = {}
     for line in lines:
         line = line.strip()
         if not line or line.startswith("#"):

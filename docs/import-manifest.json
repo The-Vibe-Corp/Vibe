@@ -1983,7 +1983,45 @@
    ],
    "datum": "2026-12-03",
    "grund": "GH-149: Die klassischen Browserdateien i18n.js, app.js und nova-project.js sind verhaltensneutral in ES-Module aufgeteilt; ihre Top-Level-Namen bleiben über window-Bruecken und explizite window-Zuweisungen fuer mutablen Zustand erreichbar. Zusaetzlich wurden die beiden verbleibenden Dateien ueber 50 KB (nova-core.js, nova-settings.js) in Module zerlegt und die beiden HTML-Seiten laden alle Skripte als type=module in der bisherigen Reihenfolge; nova-boot.js startet die Nova-Shell erst nach allen Ansichtsmodulen. bin/vibe-web.py fuehrt die neuen Dateien in der expliziten STATIC_FILES-Freigabeliste, scripts/setup-vibe.py in WEB_FILES. Groesse und SHA-256 der betroffenen Manifest-Dateien wurden aktualisiert."
-  }
+  },
+ {
+  "arbeitspaket": "GH-148",
+  "dateien": [
+   "bin/vibe",
+   "bin/vibe_runner.py",
+   "bin/vibe_runner_git.py",
+   "bin/vibe_runner_tmux.py",
+   "bin/vibe-web.py",
+   "bin/vibe_autonomous.py",
+   "bin/vibe_cli.py",
+   "bin/vibe_gates.py",
+   "bin/vibe_github.py",
+   "bin/vibe_guide.py",
+   "bin/vibe_harness.py",
+   "bin/vibe_issues.py",
+   "bin/vibe_keys.py",
+   "bin/vibe_usage.py",
+   "bin/vibe_mcp.py",
+   "bin/vibe_models.py",
+   "bin/vibe_opencode.py",
+   "bin/vibe_packages.py",
+   "bin/vibe_paths.py",
+   "bin/vibe_permissions.py",
+   "bin/vibe_projects.py",
+   "bin/vibe_questions.py",
+   "bin/vibe_remote.py",
+   "bin/vibe_runs.py",
+   "bin/vibe_sandbox.py",
+   "bin/vibe_services.py",
+   "bin/vibe_settings.py",
+   "bin/vibe_storage.py",
+   "bin/vibe_tickets.py",
+   "bin/vibe_tmux.py",
+   "bin/vibe_ui_config.py"
+  ],
+  "datum": "2026-12-03",
+  "grund": "GH-148: Ruff, Black und mypy sind in pyproject.toml konfiguriert und auf die Python-Dateien in bin/ angewendet (einheitliche Formatierung, Importordnung, Type Hints), ohne funktionale Aenderungen; bin/web bleibt ausgenommen. Groesse und SHA-256 der 31 betroffenen Manifest-Dateien wurden aktualisiert. Die Manifest-Pflege ist die notwendige Paketausnahme."
+ }
  ],
  "files": [
   {
@@ -1992,9 +2030,9 @@
    "sha256": "f5e9382967c9833066a55808829f3750fc8e1181b170cafd222c37048bb49a77"
   },
   {
-   "bytes": 142225,
+   "bytes": 145668,
    "path": "bin/vibe",
-   "sha256": "b84658dfb99e04e87800120f6b7d53fe2b23eac8cf470851b7b13b40316cdd16"
+   "sha256": "61b020beadf237b6994048cf4b345b560d60891632a2f0ea815609963522dda8"
   },
   {
    "bytes": 893,
@@ -2002,154 +2040,154 @@
    "sha256": "8b4f5850bc31cb687e688169e6e92bfec34484867afcc60be5d83a7ea676f9c1"
   },
   {
-   "bytes": 107896,
+   "bytes": 105525,
    "path": "bin/vibe_runner.py",
-   "sha256": "186d49d064a5bd7418a67a0174aa903dfad69a5d2e7db7514911c08978fcdcb5"
+   "sha256": "4ce6c91561456fadbdc299aa5b5ce0d75efedb378e907857042b5eb10e4b926e"
   },
   {
-   "bytes": 4711,
+   "bytes": 4672,
    "path": "bin/vibe_runner_git.py",
-   "sha256": "b8497e47ad1113dfe13545bd9a6d16bae251bd36255dff4f785b0b65827a7c50"
+   "sha256": "5d14d3ae5816784d5a10fe36bcf65c320a5f6783397793ab82805b5341a2bb9e"
   },
   {
-   "bytes": 1795,
+   "bytes": 1796,
    "path": "bin/vibe_runner_tmux.py",
-   "sha256": "9b4644e24ed0af5796c9131310070f32caf59e7fc69f6a31f34428b475e90b7d"
+   "sha256": "f7996a6e4d86ee48d5f90be1decea7af31c44e4424209a2be52dda66d60b89af"
   },
   {
-   "bytes": 150829,
+   "bytes": 158129,
    "path": "bin/vibe-web.py",
-   "sha256": "53a4784acf8f53f1c0117214ef559dae3adb02fd6ad3ef3ab9fcaac39eb9c406"
+   "sha256": "6ee32a39546f078b580a857c72c2f827422a130c1e83113e88dc069e99d51927"
   },
   {
-   "bytes": 5189,
+   "bytes": 5148,
    "path": "bin/vibe_autonomous.py",
-   "sha256": "51ad254cfb7b3268b28b92c11101118128d77b10d97adc33eb73c82b83b43acc"
+   "sha256": "67786f599154a9d780ed134f5584ced5c7c3cfcd1f045b437767ba367dcacf5a"
   },
   {
-   "bytes": 105827,
+   "bytes": 114075,
    "path": "bin/vibe_cli.py",
-   "sha256": "d55634a2ebc7b76ab1fe05e7bc223d5cf85eabbb1ff39d150ecd70d2bf17800f"
+   "sha256": "3342895604169561bd0ef27678174c1744d1c4bd434185d0e313da5c9fe4a764"
   },
   {
-   "bytes": 10177,
+   "bytes": 10353,
    "path": "bin/vibe_gates.py",
-   "sha256": "8814d804fc4a1fe26766c02ce6ca78c90fcc612e8bb179ac6af6a1ac97352ce5"
+   "sha256": "9bedb843c4f5d38eb6317e662330b2a0489b10547da1c908fc8100f5ce1c9be7"
   },
   {
-   "bytes": 78301,
+   "bytes": 79423,
    "path": "bin/vibe_github.py",
-   "sha256": "323ea4190eabb7f61c5b1bc25d5d6f3ca90b3540db68f252ccb8a744357c9568"
+   "sha256": "68df147e213522061642336b883648b5065d09cebb491d16ae108c1b48eff181"
   },
   {
-   "bytes": 27195,
+   "bytes": 27608,
    "path": "bin/vibe_guide.py",
-   "sha256": "e6c6c687ec90e33ce3f0393a9b5fbfabaa26272ed1b71dc8327a82ca0b17a4d9"
+   "sha256": "ebac1396795537f9aeea633744f250b87bcb43c437844f0cca06c3477bc4bbc7"
   },
   {
-   "bytes": 27744,
+   "bytes": 27999,
    "path": "bin/vibe_harness.py",
-   "sha256": "58c6a213309438aef2d362218a826588c5cc12077a17c6ec2236dc1989b22d64"
+   "sha256": "a266321b9ca4d68b6b44ac58817411b6c57c5ecefea22f8b9f70d8466f538224"
   },
   {
-   "bytes": 20540,
+   "bytes": 20560,
    "path": "bin/vibe_issues.py",
-   "sha256": "f6a023cb94d800246247155165d187ffd0874f79c5a3f232ddabea47a9d1d4e2"
+   "sha256": "72251faa74d6773f84b95d0dbf319c0ee4ac6425403a385c0eef76f4901699fd"
   },
   {
-   "bytes": 22514,
+   "bytes": 22602,
    "path": "bin/vibe_keys.py",
-   "sha256": "ea1b39504b51d10e26408429930de59b4399cf130eb8ce10310443757e6fb9b7"
+   "sha256": "1caaab29f86093c78c84019ec5b91358c93f5a3a1f23e02834741db240e9a7bb"
   },
   {
    "path": "bin/vibe_usage.py",
-   "bytes": 11362,
-   "sha256": "188919a86f39006c5209c4f776384d1703b6cb547cc5e59b60c77703bb835a64"
+   "bytes": 11532,
+   "sha256": "c1dcb921bdd2a626ab23d8888510ffd9c869df65d7d36788cfd46d2e56fb8edc"
   },
   {
-   "bytes": 55440,
+   "bytes": 58671,
    "path": "bin/vibe_mcp.py",
-   "sha256": "c056d9c7927ad03ce5c69ca97c93c9ba088f73566f7649611b066f7b3274c00a"
+   "sha256": "13b3bca290e443d37082e0a821bd48860aaf9745e8800f1c3bd41d326253d1d7"
   },
   {
-   "bytes": 31738,
+   "bytes": 33760,
    "path": "bin/vibe_models.py",
-   "sha256": "e17fe6e3f92b95237febc9c98180bf54259d92c17ac3ce9cf576cf82daa7f037"
+   "sha256": "93e236c66f4b257538f6aab35855333a1349a1635c8aab497d95780c5eec7207"
   },
   {
-   "bytes": 16646,
+   "bytes": 16849,
    "path": "bin/vibe_opencode.py",
-   "sha256": "2d5f5b9b1a1d3f74082985fc4c9c51ecbb0191f3a8b508cd9f5ac0f967d6d5bd"
+   "sha256": "a243aac28e837d29e0529d24da94f60917d2bfcaa9e965d492f5981278af0b96"
   },
   {
-   "bytes": 84867,
+   "bytes": 85204,
    "path": "bin/vibe_packages.py",
-   "sha256": "fba23991d48ea47e3c89f6f61127b5f282794e246604593e5cd78486ed3fe739"
+   "sha256": "6f18c75e7e4caefdf9fadfa2d93d0da8b26c29eb49bd6f0a05912fdf9c1ac597"
   },
   {
-   "bytes": 21479,
+   "bytes": 22395,
    "path": "bin/vibe_paths.py",
-   "sha256": "64e3ac875f90d0d87dac0e87b00e2b46f802a76aea283be959143e4a1c1a8daa"
+   "sha256": "be44953b77248e238e8ecc700a346ce5a6c75e244a81d649249fa6c7a84905d8"
   },
   {
-   "bytes": 10598,
+   "bytes": 10993,
    "path": "bin/vibe_permissions.py",
-   "sha256": "c3ae54e2c547bc58c421ae6ae33354ba3c8e275bd206f0cbd5c667e34042da70"
+   "sha256": "e0834c5af9589726c947104d765ca8766c2f17f83d32c7836ded9540e466c7a1"
   },
   {
-   "bytes": 10965,
+   "bytes": 11167,
    "path": "bin/vibe_projects.py",
-   "sha256": "427900d19b54fecd298e6175bf25343f1d2611098915feb630d129e00bc06185"
+   "sha256": "b271d2939238cc4fafeeebcb01c1239fed3c3057e99b4d41270e3ec545cca5dd"
   },
   {
-   "bytes": 12346,
+   "bytes": 12212,
    "path": "bin/vibe_questions.py",
-   "sha256": "00d99010d08373dc3e75b41a640cb6341ebcb0e0e2fc19e17e020158ae3d5525"
+   "sha256": "ba9ff5c1816f042a0ef6c0703a4cc4314cbf98d3f20e2048a88db0c9c12a0460"
   },
   {
-   "bytes": 27145,
+   "bytes": 27237,
    "path": "bin/vibe_remote.py",
-   "sha256": "bc3e1e9e3b3f90fdd42160354ea0cf3fdefb9040acf75b45268bc3d2ccac348d"
+   "sha256": "9b5e3b2a44207806cc8feb5818ac489f0251873786c30585252a164bbbef03f2"
   },
   {
-   "bytes": 81134,
+   "bytes": 82011,
    "path": "bin/vibe_runs.py",
-   "sha256": "0214c5136b693053816be7feb78dfc4694def56f931946318e9d52793fa73020"
+   "sha256": "7dda7f5f3fe873e98e9fc9456c81ff67d7be2bcf3897506c236c714c9336236c"
   },
   {
-   "bytes": 40514,
+   "bytes": 40598,
    "path": "bin/vibe_sandbox.py",
-   "sha256": "bee5deda56dcafc3e53c105a5e63c05395a18ec27aebb59bcbf695fe711ae419"
+   "sha256": "a3e3ed9051415e4cea0d02c356c08005ec59f743a00bf3b283b6814af65bcdd9"
   },
   {
-   "bytes": 13278,
+   "bytes": 13248,
    "path": "bin/vibe_services.py",
-   "sha256": "8b45f55afc5f3e3df8295bcd274684162d858e668a3da01c689f88fe66196a2e"
+   "sha256": "1269938ef0d285f11725e8de26f692798acc82295e24942babb2b1e725de9cf0"
   },
   {
-   "bytes": 12270,
+   "bytes": 12251,
    "path": "bin/vibe_settings.py",
-   "sha256": "188955e88136514f91076246bff77cf72bd1c8eb6046570808c7fc4781568afd"
+   "sha256": "55cf89f9fab792d169eb7c0454bfcf2753b0090fe69eeb26df2a48fcf1bfd3ed"
   },
   {
-   "bytes": 22433,
+   "bytes": 24265,
    "path": "bin/vibe_storage.py",
-   "sha256": "8c09286789016f5b2b960d12036ff6d70837bbadf8e30aa2eb7c681e4003f087"
+   "sha256": "357c67315d2e7df3c3834ae0035b48694e9a52b0766a6079c62bb870cd35caf0"
   },
   {
-   "bytes": 29765,
+   "bytes": 29788,
    "path": "bin/vibe_tickets.py",
-   "sha256": "5ea6bdef5fb4281a0c55eaeddc43f92e03e9f1482785b6042565ceba19892ba1"
+   "sha256": "04b3836cbcd5130475898fc27cbbe39ec924a642d3702a49994aa047a29f8b60"
   },
   {
-   "bytes": 11351,
+   "bytes": 11366,
    "path": "bin/vibe_tmux.py",
-   "sha256": "9cfdf21f426aae697424fa47bc7f0e56d338a3464f4b76e63475950f22549d80"
+   "sha256": "6983d738d4df4d59b4ef0e6d0db3f50d3203fa604d2d93af5cda24588770d358"
   },
   {
-   "bytes": 12460,
+   "bytes": 12404,
    "path": "bin/vibe_ui_config.py",
-   "sha256": "baf438e2032b06a478b2a3debe6b62eff104f6d9a105f829013eabfcddf1acd5"
+   "sha256": "43b74a45563273151be1eec14eb4f676f17152e32e57c1a531e6f3b535de89f4"
   },
   {
    "bytes": 1235,

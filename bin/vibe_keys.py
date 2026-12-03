@@ -14,6 +14,7 @@ Harness-Config übernehmen, wenn der Läufer die VIBE_*-Umgebung bereinigt hat.
 ``sync-reset`` entfernt diese Datei wieder. Ist ein Vault-Key verfügbar, wird
 bei ``sync`` grundsätzlich frisch aus dem Vault entschlüsselt.
 """
+
 import argparse
 import base64
 import binascii
@@ -45,6 +46,7 @@ NONCE_LENGTH = 12
 # ---------------------------------------------------------------------------
 # AES (FIPS-197) – rein rechnerisch, ohne externe Abhängigkeit
 # ---------------------------------------------------------------------------
+
 
 def _gf_mul(left, right):
     """Multiplikation zweier Bytes in GF(2^8) mit dem AES-Polynom."""
@@ -87,7 +89,7 @@ def _expand_key(key):
     """Erweitert einen 128/192/256-Bit-Key auf Rundenschlüssel."""
     if len(key) not in (16, 24, 32):
         raise ValueError("AES-Schlüssel muss 16, 24 oder 32 Bytes lang sein")
-    words = [list(key[offset:offset + 4]) for offset in range(0, len(key), 4)]
+    words = [list(key[offset : offset + 4]) for offset in range(0, len(key), 4)]
     columns = len(words)
     rounds = columns + 6
     rcon = 1
@@ -100,8 +102,10 @@ def _expand_key(key):
         elif columns > 6 and index % columns == 4:
             temp = [S_BOX[byte] for byte in temp]
         words.append([words[index - columns][pos] ^ temp[pos] for pos in range(4)])
-    return [bytes(byte for word in words[round * 4:round * 4 + 4] for byte in word)
-            for round in range(rounds + 1)]
+    return [
+        bytes(byte for word in words[round * 4 : round * 4 + 4] for byte in word)
+        for round in range(rounds + 1)
+    ]
 
 
 def _shift_rows(state):
@@ -118,7 +122,7 @@ def _mix_columns(state):
     mixed = bytearray(16)
     for column in range(4):
         pos = 4 * column
-        a0, a1, a2, a3 = state[pos:pos + 4]
+        a0, a1, a2, a3 = state[pos : pos + 4]
         mixed[pos] = _gf_mul(a0, 2) ^ _gf_mul(a1, 3) ^ a2 ^ a3
         mixed[pos + 1] = a0 ^ _gf_mul(a1, 2) ^ _gf_mul(a2, 3) ^ a3
         mixed[pos + 2] = a0 ^ a1 ^ _gf_mul(a2, 2) ^ _gf_mul(a3, 3)
@@ -142,6 +146,7 @@ def _encrypt_block(round_keys, block):
 # GCM (NIST SP 800-38D)
 # ---------------------------------------------------------------------------
 
+
 def _gf128_mul(left, right):
     """Blockmultiplikation im GCM-Körper GF(2^128) (bitreflektiert)."""
     result = 0
@@ -158,7 +163,7 @@ def _ghash(hash_key, data):
     """GHASH über eine Folge von 16-Byte-Blöcken; liefert 16 Bytes."""
     state = 0
     for offset in range(0, len(data), 16):
-        block = data[offset:offset + 16].ljust(16, b"\x00")
+        block = data[offset : offset + 16].ljust(16, b"\x00")
         state = _gf128_mul(state ^ int.from_bytes(block, "big"), hash_key)
     return state.to_bytes(16, "big")
 
@@ -181,7 +186,7 @@ def _gctr(round_keys, initial_counter, data):
     counter = int.from_bytes(initial_counter, "big")
     for offset in range(0, len(data), 16):
         stream = _encrypt_block(round_keys, counter.to_bytes(16, "big"))
-        chunk = data[offset:offset + 16]
+        chunk = data[offset : offset + 16]
         output.extend(a ^ b for a, b in zip(chunk, stream))
         counter = _increment32(counter)
     return bytes(output)
@@ -204,8 +209,10 @@ def _gcm_parts(key, nonce):
 def _gcm_tag(round_keys, hash_block, j0, ciphertext, aad):
     """Berechnet das 16-Byte-Authentifizierungstag über AAD und Chiffretext."""
     lengths = (len(aad) * 8).to_bytes(8, "big") + (len(ciphertext) * 8).to_bytes(8, "big")
-    authenticated = _ghash(int.from_bytes(hash_block, "big"),
-                           aad + _pad16(aad) + ciphertext + _pad16(ciphertext) + lengths)
+    authenticated = _ghash(
+        int.from_bytes(hash_block, "big"),
+        aad + _pad16(aad) + ciphertext + _pad16(ciphertext) + lengths,
+    )
     return _gctr(round_keys, j0, authenticated)
 
 
@@ -232,6 +239,7 @@ def aes_gcm_decrypt(key, nonce, ciphertext, tag, aad=b""):
 # Vault-Schlüssel und Datei-Zugriff
 # ---------------------------------------------------------------------------
 
+
 def _decode_key(raw, source):
     """Dekodiert einen Base64-Schlüssel und erzwingt genau 32 Bytes."""
     if isinstance(raw, bytes):
@@ -247,8 +255,9 @@ def _decode_key(raw, source):
 
 def _keyring_runner(command):
     """Führt secret-tool mit harter Zeitgrenze und ohne stdin aus."""
-    return subprocess.run(command, capture_output=True, text=True, check=False,
-                          timeout=5, stdin=subprocess.DEVNULL)
+    return subprocess.run(
+        command, capture_output=True, text=True, check=False, timeout=5, stdin=subprocess.DEVNULL
+    )
 
 
 def vault_key(environ=None, runner=None):
@@ -267,8 +276,7 @@ def vault_key(environ=None, runner=None):
         raise ValueError(f"{ENV_KEY} nicht gesetzt; OS-Keyring nicht verfügbar")
     if not shutil.which("secret-tool"):
         raise ValueError(f"{ENV_KEY} nicht gesetzt; secret-tool nicht verfügbar")
-    command = ["secret-tool", "lookup", "service", KEYRING_SERVICE,
-               "user", KEYRING_USER]
+    command = ["secret-tool", "lookup", "service", KEYRING_SERVICE, "user", KEYRING_USER]
     try:
         result = (runner or _keyring_runner)(command)
         raw = result.stdout
@@ -343,7 +351,7 @@ def _find_entry(state_dir, name):
 
 def _aad(name, provider):
     """Bindet Name und Provider kryptografisch an den Geheimtext."""
-    return f"vibe-keys:v1:{name}:{provider}".encode("utf-8")
+    return f"vibe-keys:v1:{name}:{provider}".encode()
 
 
 def _encrypted_bytes(entry, field):
@@ -354,16 +362,23 @@ def _decrypt_entry(entry, key):
     """Entschlüsselt einen Vault-Eintrag; bei Manipulation ``None``."""
     if key is None:
         return None
-    return aes_gcm_decrypt(key, _encrypted_bytes(entry, "nonce"),
-                           _encrypted_bytes(entry, "ciphertext"),
-                           _encrypted_bytes(entry, "tag"),
-                           aad=_aad(entry["name"], entry["provider"]))
+    return aes_gcm_decrypt(
+        key,
+        _encrypted_bytes(entry, "nonce"),
+        _encrypted_bytes(entry, "ciphertext"),
+        _encrypted_bytes(entry, "tag"),
+        aad=_aad(entry["name"], entry["provider"]),
+    )
 
 
 def _public_entry(entry):
     """Metadaten ohne Schlüsselmaterial für die Aufrufer."""
-    return {"id": entry.get("id", ""), "name": entry["name"],
-            "provider": entry["provider"], "created": entry.get("created", "")}
+    return {
+        "id": entry.get("id", ""),
+        "name": entry["name"],
+        "provider": entry["provider"],
+        "created": entry.get("created", ""),
+    }
 
 
 def _mask(secret, entry):
@@ -384,6 +399,7 @@ def _try_vault_key(environ, runner):
 # ---------------------------------------------------------------------------
 # Vault-Einträge
 # ---------------------------------------------------------------------------
+
 
 def add_entry(state_dir, name, provider, value, environ=None, runner=None):
     """Speichert ein Secret verschlüsselt im Vault; Name muss eindeutig sein."""
@@ -437,8 +453,14 @@ def select_entry(state_dir, name, environ=None, runner=None):
     if secret is None:
         session.unlink(missing_ok=True)
     else:
-        _write_private_json(session, {"name": entry["name"], "provider": entry["provider"],
-                                      "secret": base64.b64encode(secret).decode("ascii")})
+        _write_private_json(
+            session,
+            {
+                "name": entry["name"],
+                "provider": entry["provider"],
+                "secret": base64.b64encode(secret).decode("ascii"),
+            },
+        )
     return _public_entry(entry)
 
 
@@ -473,8 +495,13 @@ def remove_entry(state_dir, name, environ=None, runner=None):
 # Harness-Sync
 # ---------------------------------------------------------------------------
 
+
 def _auth_path(auth_path):
-    return Path(os.path.expanduser(str(auth_path))) if auth_path else Path(os.path.expanduser(DEFAULT_AUTH_PATH))
+    return (
+        Path(os.path.expanduser(str(auth_path)))
+        if auth_path
+        else Path(os.path.expanduser(DEFAULT_AUTH_PATH))
+    )
 
 
 def _selected_secret(state_dir, entry, environ, runner):
@@ -544,9 +571,12 @@ def sync_reset(state_dir, harness, environ=None, runner=None, auth_path=None):
 # Kommandozeile (vom Läufer und direkt aufrufbar)
 # ---------------------------------------------------------------------------
 
+
 def main(argv=None):
     """Führt sync bzw. sync-reset aus; 0 bei Erfolg, 2 bei Fehler."""
-    parser = argparse.ArgumentParser(prog="vibe_keys.py", description="AP23: Secrets in die Harness-Config übernehmen")
+    parser = argparse.ArgumentParser(
+        prog="vibe_keys.py", description="AP23: Secrets in die Harness-Config übernehmen"
+    )
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("sync", "sync-reset"):
         command = commands.add_parser(name)

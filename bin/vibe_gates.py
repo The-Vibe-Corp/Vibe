@@ -34,11 +34,14 @@ Aufruf:
 (das nutzt ``bin/vibe-run.sh``); Meldungen zu defekten Werten gehen auf die
 Standardfehlerausgabe.
 """
+
 import argparse
 import json
 import os
 import re
 import sys
+from collections.abc import Sequence
+from typing import Any, Optional
 
 # Das Modul liegt neben ``vibe_storage``; beim direkten Laden (z. B. in Tests
 # über SourceFileLoader) muss dieser Ordner zunächst im Modulpfad stehen.
@@ -75,20 +78,19 @@ ORIGIN_ENV = "Umgebung"
 ENV_PACKAGES = "VIBE_MAX_PACKAGES"
 
 
-def state_dir(value=None):
+def state_dir(value: Optional[str] = None) -> str:
     """Zustandsordner: Argument, ``VIBE_STATE``, ``VIBE_INSTALL``, sonst ``.``."""
     return os.path.abspath(
-        str(value or os.environ.get("VIBE_STATE")
-            or os.environ.get("VIBE_INSTALL") or ".")
+        str(value or os.environ.get("VIBE_STATE") or os.environ.get("VIBE_INSTALL") or ".")
     )
 
 
-def path(state=None):
+def path(state: Optional[str] = None) -> str:
     """Pfad der globalen Schrankeneinstellungsdatei."""
     return os.path.join(state_dir(state), FILE_NAME)
 
 
-def load(state=None):
+def load(state: Optional[str] = None) -> tuple[dict[str, Any], str]:
     """Inhalt der globalen Datei: ``(daten, problem)``.
 
     ``problem`` ist leer, wenn die Datei gültig oder nicht vorhanden ist.
@@ -105,8 +107,7 @@ def load(state=None):
         return {}, "Schrankeneinstellung %s ist ungültig: %s" % (target, error)
     if not isinstance(data, dict):
         return {}, (
-            "Schrankeneinstellung %s ist ungültig: erwartet wird ein "
-            "JSON-Objekt." % target
+            "Schrankeneinstellung %s ist ungültig: erwartet wird ein " "JSON-Objekt." % target
         )
     return data, ""
 
@@ -116,52 +117,37 @@ def load(state=None):
 read_env = vibe_storage.read_env_file
 
 
-def parse_numeric(key, raw):
+def parse_numeric(key: str, raw: Any) -> tuple[Optional[int], Optional[str]]:
     """Wert einer Zählschranke: ``(wert, problem)``; ``None`` bei Defekt."""
     if isinstance(raw, bool) or not isinstance(raw, (int, str)):
-        return None, (
-            "Schranke '%s' erwartet eine positive Zahl, gefunden %r."
-            % (key, raw)
-        )
+        return None, ("Schranke '%s' erwartet eine positive Zahl, gefunden %r." % (key, raw))
     text = str(raw).strip()
     if not re.fullmatch(r"[0-9]+", text):
-        return None, (
-            "Schranke '%s' erwartet eine positive Zahl, gefunden %r."
-            % (key, raw)
-        )
+        return None, ("Schranke '%s' erwartet eine positive Zahl, gefunden %r." % (key, raw))
     value = int(text)
     if value < 1:
-        return None, (
-            "Schranke '%s' erwartet eine Zahl ab 1, gefunden %r."
-            % (key, raw)
-        )
+        return None, ("Schranke '%s' erwartet eine Zahl ab 1, gefunden %r." % (key, raw))
     return value, None
 
 
-def parse_override(key, raw):
+def parse_override(key: str, raw: Any) -> tuple[Optional[str], Optional[str]]:
     """Wert der override-Schranke: ``(wert, problem)``; ``None`` bei Defekt."""
     if not isinstance(raw, str):
-        return None, (
-            "Schranke '%s' erwartet 'ask' oder 'off', gefunden %r."
-            % (key, raw)
-        )
+        return None, ("Schranke '%s' erwartet 'ask' oder 'off', gefunden %r." % (key, raw))
     text = raw.strip().lower()
     if text not in OVERRIDES:
-        return None, (
-            "Schranke '%s' erwartet 'ask' oder 'off', gefunden %r."
-            % (key, raw)
-        )
+        return None, ("Schranke '%s' erwartet 'ask' oder 'off', gefunden %r." % (key, raw))
     return text, None
 
 
-def _parse_gate(key, raw):
+def _parse_gate(key: str, raw: Any) -> tuple[Any, Optional[str]]:
     """Delegiert an den passenden Parser der Schranke."""
     if key in NUMERIC_GATES:
         return parse_numeric(key, raw)
     return parse_override(key, raw)
 
 
-def validate(key, value):
+def validate(key: str, value: Any) -> Any:
     """Prüft eine Schranke und liefert ihren normierten Wert.
 
     Zählschranken werden zu ``int`` normiert, ``override`` zu ``"ask"`` oder
@@ -169,17 +155,14 @@ def validate(key, value):
     ``ValueError`` geworfen, ohne etwas zu schreiben.
     """
     if key not in DEFAULTS:
-        raise ValueError(
-            "Unbekannte Schranke: %r (erlaubt: %s)"
-            % (key, ", ".join(DEFAULTS))
-        )
+        raise ValueError("Unbekannte Schranke: %r (erlaubt: %s)" % (key, ", ".join(DEFAULTS)))
     parsed, problem = _parse_gate(key, value)
     if problem:
         raise ValueError(problem)
     return parsed
 
 
-def effective(state=None, project=None):
+def effective(state: Optional[str] = None, project: Optional[str] = None) -> dict[str, Any]:
     """Wirksame Schranken samt Herkunft und Problemliste.
 
     Rückgabeform (dokumentiert und stabil):
@@ -216,8 +199,7 @@ def effective(state=None, project=None):
             if defect:
                 problems.append(
                     "Projekteinstellung (%s): %s"
-                    % (os.path.join(str(project), ".vibe", "project.env"),
-                       defect)
+                    % (os.path.join(str(project), ".vibe", "project.env"), defect)
                 )
             else:
                 value, origin = parsed, ORIGIN_PROJECT
@@ -230,15 +212,12 @@ def effective(state=None, project=None):
         else:
             values["packages"], origins["packages"] = parsed, ORIGIN_ENV
     return {
-        "gates": {
-            key: {"value": values[key], "origin": origins[key]}
-            for key in DEFAULTS
-        },
+        "gates": {key: {"value": values[key], "origin": origins[key]} for key in DEFAULTS},
         "problems": problems,
     }
 
 
-def save(state, key, value):
+def save(state: Optional[str], key: str, value: Any) -> Any:
     """Schreibt eine globale Schranke atomar und liefert den normierten Wert.
 
     ``value`` darf ``int`` oder ``str`` sein und wird zuerst über
@@ -256,7 +235,7 @@ def save(state, key, value):
     return parsed
 
 
-def describe(state=None, project=None):
+def describe(state: Optional[str] = None, project: Optional[str] = None) -> list[str]:
     """Lesbare Statuszeilen für ``vibe gates status`` (ohne Problemmeldungen)."""
     result = effective(state, project)
     return [
@@ -265,14 +244,13 @@ def describe(state=None, project=None):
     ]
 
 
-def main(argv=None):
+def main(argv: Optional[Sequence[str]] = None) -> int:
     """Kommandozeile: ``status`` (Tabelle) und ``json`` (Maschinenausgabe)."""
     parser = argparse.ArgumentParser(
         prog="vibe_gates.py",
         description="Schrankeneinstellungen für Agentenläufe (AP10)",
     )
-    parser.add_argument("action", nargs="?", default="status",
-                        choices=("status", "json"))
+    parser.add_argument("action", nargs="?", default="status", choices=("status", "json"))
     parser.add_argument("--state", default=None)
     parser.add_argument("--project", default=None)
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))

@@ -5,6 +5,7 @@ Only argument lists and redirections live here; every decision about what a
 result means stays in ``vibe_runner.py``.  Commands always address the target
 repository explicitly with ``git -C`` and never use a shell.
 """
+
 import subprocess
 
 
@@ -34,12 +35,8 @@ def _capture(project, args):
 def _log_run(project, args, log):
     if log:
         with open(log, "a", encoding="utf-8", errors="replace") as handle:
-            return run_git(
-                project, *args, stdout=handle, stderr=subprocess.STDOUT
-            )
-    return run_git(
-        project, *args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-    )
+            return run_git(project, *args, stdout=handle, stderr=subprocess.STDOUT)
+    return run_git(project, *args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def rev_parse(project, *args):
@@ -65,11 +62,14 @@ def symbolic_ref_short(project):
 
 def worktree_add(project, branch, path, base, log=None):
     """Create a worktree on a new branch; return success."""
-    return _log_run(
-        project,
-        ("worktree", "add", "--quiet", "-b", branch, path, base),
-        log,
-    ).returncode == 0
+    return (
+        _log_run(
+            project,
+            ("worktree", "add", "--quiet", "-b", branch, path, base),
+            log,
+        ).returncode
+        == 0
+    )
 
 
 def worktree_list_porcelain(project, log=None):
@@ -126,14 +126,12 @@ def diff_name_only(project, *args, log=None):
 
 def checkout_head_file(project, path, log=None):
     """Discard a dirty tracked file to HEAD; return success."""
-    return _log_run(project, ("checkout", "-q", "HEAD", "--", path), log) \
-        .returncode == 0
+    return _log_run(project, ("checkout", "-q", "HEAD", "--", path), log).returncode == 0
 
 
 def merge_ff_only(project, branch, log=None):
     """Fast-forward merge of ``branch``; return success."""
-    return _log_run(project, ("merge", "--ff-only", branch), log) \
-        .returncode == 0
+    return _log_run(project, ("merge", "--ff-only", branch), log).returncode == 0
 
 
 def status_porcelain(project):
@@ -146,7 +144,5 @@ def status_porcelain(project):
 
 def branch_exists(project, branch):
     """Whether ``refs/heads/<branch>`` exists."""
-    result = _capture(
-        project, ("rev-parse", "--verify", "--quiet", "refs/heads/" + branch)
-    )
+    result = _capture(project, ("rev-parse", "--verify", "--quiet", "refs/heads/" + branch))
     return result.returncode == 0

@@ -82,8 +82,7 @@ def tmux_session_state(session, own_socket=False):
     """
     if not session:
         return None
-    code = run(tmux_argv(session, "has-session", "-t", session,
-                         own_socket=own_socket))[0]
+    code = run(tmux_argv(session, "has-session", "-t", session, own_socket=own_socket))[0]
     if code == 0:
         return True
     if code == 1:
@@ -104,13 +103,14 @@ def session_marker(session, own_socket=False):
     ohne Umgebungsauskunft) bleibt ``unbekannt`` und wird nie als Nachweis
     für eine fremde Sitzung verwendet.
     """
-    rc, out = run(tmux_argv(session, "show-environment", "-t", session,
-                            MANAGED_VAR, own_socket=own_socket))
+    rc, out = run(
+        tmux_argv(session, "show-environment", "-t", session, MANAGED_VAR, own_socket=own_socket)
+    )
     if rc == 0:
         line = out.strip().splitlines()[-1] if out.strip() else ""
         prefix = MANAGED_VAR + "="
         if line.startswith(prefix):
-            return line[len(prefix):].strip() or "unbekannt"
+            return line[len(prefix) :].strip() or "unbekannt"
         return "unbekannt"
     if "unknown variable" in out.lower():
         return "unmanaged"
@@ -121,14 +121,14 @@ def session_owned(session, kind, own_socket=False):
     return session_marker(session, own_socket=own_socket) == kind
 
 
-def sess(name): return profile_session("vibe-" + run_key(name))
+def sess(name):
+    return profile_session("vibe-" + run_key(name))
 
 
 def tmux_has_session(name):
     """Laufsitzung auf ihrem eigenen tmux-Server (V-026)."""
     session = sess(name)
-    return run(tmux_argv(session, "has-session", "-t", session,
-                         own_socket=True))[0] == 0
+    return run(tmux_argv(session, "has-session", "-t", session, own_socket=True))[0] == 0
 
 
 def run_registry():
@@ -196,7 +196,8 @@ def pause_after_request(name):
 def pause_after_cancel(name):
     fp = pause_after_path(name)
     try:
-        if not os.path.exists(fp): return False
+        if not os.path.exists(fp):
+            return False
         os.remove(fp)
         return True
     except OSError as error:
@@ -210,9 +211,9 @@ def _worktree_branch_held(project, branch):
         return False
     for line in out.splitlines():
         if line.startswith("branch "):
-            name = line[len("branch "):].strip()
+            name = line[len("branch ") :].strip()
             if name.startswith("refs/heads/"):
-                name = name[len("refs/heads/"):]
+                name = name[len("refs/heads/") :]
             if name == branch:
                 return True
     return False
@@ -235,14 +236,17 @@ def package_close(name, pid):
     registry = vibe_runs.WorktreeRegistry(LOGS)
     entry = registry.get(project, pid)
     if not entry:
-        return False, ("Kein registrierter Worktree für " + pid
-                       + "; Paket nicht im PR-only-Abschluss.")
+        return False, (
+            "Kein registrierter Worktree für " + pid + "; Paket nicht im PR-only-Abschluss."
+        )
     branch = str(entry.get("branch") or "").strip()
     path = str(entry.get("path") or "").strip()
     config = vibe_github.read_config(github_env_path(name))
     if not config["enabled"]:
-        return False, ("GitHub ist für dieses Projekt nicht aktiv; "
-                       "Paket-Abschluss nur mit aktiver Verknüpfung.")
+        return False, (
+            "GitHub ist für dieses Projekt nicht aktiv; "
+            "Paket-Abschluss nur mit aktiver Verknüpfung."
+        )
     if not config["repo"]:
         return False, "Kein Repository verknüpft (GITHUB_REPO fehlt)."
     if not any(remote["name"] == "origin" for remote in vibe_github.remotes(project)):
@@ -250,14 +254,17 @@ def package_close(name, pid):
     pr = vibe_github.merged_pull_request(project, branch)
     if not pr.get("found") or not pr.get("merged"):
         url = str(pr.get("url") or "")
-        return False, ("Merge-Request für " + branch + " ist noch nicht gemergt"
-                       + ((" (" + url + ")") if url else "")
-                       + "; keine Änderungen vorgenommen.")
+        return False, (
+            "Merge-Request für "
+            + branch
+            + " ist noch nicht gemergt"
+            + ((" (" + url + ")") if url else "")
+            + "; keine Änderungen vorgenommen."
+        )
     performed, ok, message = vibe_github.pull_integration(project)
     if not ok:
         return False, "Integrationsbranch nicht aktualisierbar: " + message
-    changed, sync_message = vibe_packages.sync_ticket(
-        project, path, pid, require_commit=False)
+    changed, sync_message = vibe_packages.sync_ticket(project, path, pid, require_commit=False)
     if not changed:
         return False, "Nachweis nicht übernehmbar: " + sync_message
     # GH-99: Erfolgreicher Abschluss spült zuerst die Kosten, dann werden die
@@ -278,8 +285,16 @@ def package_close(name, pid):
             vibe_github.git(project, "branch", "-D", branch)
     registry.unregister(project, pid)
     vibe_runs.SessionRegistry(LOGS).forget_worktree(path)
-    return True, ("Paket " + pid + " geschlossen (Branch " + branch
-                  + ", Merge-Request " + str(pr.get("url") or "") + "); "
-                  "der nächste Lauf wählt das nächste Paket.")
+    return True, (
+        "Paket "
+        + pid
+        + " geschlossen (Branch "
+        + branch
+        + ", Merge-Request "
+        + str(pr.get("url") or "")
+        + "); "
+        "der nächste Lauf wählt das nächste Paket."
+    )
+
 
 tmux_has = tmux_has_session

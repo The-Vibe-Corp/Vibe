@@ -16,6 +16,7 @@ Eigenschaften:
 * **Kein Pfadraten** — die Zuordnung kommt aus der am Paket gespeicherten
   Session-Kennung, nicht aus Anzeigenamen oder Verzeichnis-Aliasen.
 """
+
 import json
 import os
 import re
@@ -34,7 +35,8 @@ def opencode_db_path():
     if explicit:
         return os.path.abspath(os.path.expanduser(explicit))
     base = os.environ.get("XDG_DATA_HOME") or os.path.join(
-        os.path.expanduser("~"), ".local", "share")
+        os.path.expanduser("~"), ".local", "share"
+    )
     return os.path.join(base, "opencode", "opencode.db")
 
 
@@ -42,6 +44,7 @@ def _sandbox_db_path(project):
     """opencode-Datenbank im Sandbox-Zustand des Projekts, falls vorhanden."""
     try:
         import vibe_sandbox
+
         state = vibe_sandbox.state_dir(project)
     except (ImportError, OSError, ValueError):
         return ""
@@ -116,8 +119,7 @@ def _open_sessions_db(path):
 
 
 def _db_schema(conn):
-    names = {row[0] for row in conn.execute(
-        "select name from sqlite_master where type='table'")}
+    names = {row[0] for row in conn.execute("select name from sqlite_master where type='table'")}
     if {"session_v2", "session_message"} <= names:
         return "v2"
     if {"session", "message"} <= names:
@@ -127,9 +129,11 @@ def _db_schema(conn):
 
 def _read_sessions(conn, schema):
     table = "session_v2" if schema == "v2" else "session"
-    sql = ("select id, project_id, parent_id, directory, title, agent, model,"
-           " tokens_input, tokens_output, tokens_reasoning, tokens_cache_read,"
-           f" time_created from {table}")
+    sql = (
+        "select id, project_id, parent_id, directory, title, agent, model,"
+        " tokens_input, tokens_output, tokens_reasoning, tokens_cache_read,"
+        f" time_created from {table}"
+    )
     return [dict(row) for row in conn.execute(sql)]
 
 
@@ -144,29 +148,40 @@ def _json1_available(conn):
 def _message_usage(conn, schema, session_id, json1=True):
     """Tokenverbrauch je Agent und Modell aus den Assistenten-Nachrichten."""
     if schema == "v2":
-        sql = ("select json_extract(data,'$.agent'), json_extract(data,'$.mode'),"
-               " json_extract(data,'$.model.providerID'), json_extract(data,'$.model.id'),"
-               " coalesce(json_extract(data,'$.tokens.input'),0),"
-               " coalesce(json_extract(data,'$.tokens.output'),0),"
-               " coalesce(json_extract(data,'$.tokens.reasoning'),0),"
-               " coalesce(json_extract(data,'$.tokens.cache.read'),0)"
-               " from session_message where session_id=? and type='assistant'"
-               " and json_valid(data)")
+        sql = (
+            "select json_extract(data,'$.agent'), json_extract(data,'$.mode'),"
+            " json_extract(data,'$.model.providerID'), json_extract(data,'$.model.id'),"
+            " coalesce(json_extract(data,'$.tokens.input'),0),"
+            " coalesce(json_extract(data,'$.tokens.output'),0),"
+            " coalesce(json_extract(data,'$.tokens.reasoning'),0),"
+            " coalesce(json_extract(data,'$.tokens.cache.read'),0)"
+            " from session_message where session_id=? and type='assistant'"
+            " and json_valid(data)"
+        )
     else:
-        sql = ("select json_extract(data,'$.agent'), json_extract(data,'$.mode'),"
-               " json_extract(data,'$.providerID'), json_extract(data,'$.modelID'),"
-               " coalesce(json_extract(data,'$.tokens.input'),0),"
-               " coalesce(json_extract(data,'$.tokens.output'),0),"
-               " coalesce(json_extract(data,'$.tokens.reasoning'),0),"
-               " coalesce(json_extract(data,'$.tokens.cache.read'),0)"
-               " from message where session_id=? and json_valid(data)"
-               " and json_extract(data,'$.role')='assistant'")
+        sql = (
+            "select json_extract(data,'$.agent'), json_extract(data,'$.mode'),"
+            " json_extract(data,'$.providerID'), json_extract(data,'$.modelID'),"
+            " coalesce(json_extract(data,'$.tokens.input'),0),"
+            " coalesce(json_extract(data,'$.tokens.output'),0),"
+            " coalesce(json_extract(data,'$.tokens.reasoning'),0),"
+            " coalesce(json_extract(data,'$.tokens.cache.read'),0)"
+            " from message where session_id=? and json_valid(data)"
+            " and json_extract(data,'$.role')='assistant'"
+        )
     usage = {}
     for row in conn.execute(sql, (session_id,)):
         agent = row[0] or row[1]
         model = _model_id(row[2], row[3])
-        _usage_add(usage, agent, model, _int_tokens(row[4]), _int_tokens(row[5]),
-                   _int_tokens(row[6]), _int_tokens(row[7]))
+        _usage_add(
+            usage,
+            agent,
+            model,
+            _int_tokens(row[4]),
+            _int_tokens(row[5]),
+            _int_tokens(row[6]),
+            _int_tokens(row[7]),
+        )
     if not usage:
         return None
     if not any(value["input"] or value["output"] for value in usage.values()):
@@ -179,7 +194,8 @@ def _message_usage_python(conn, schema, session_id):
     if schema == "v2":
         rows = conn.execute(
             "select data from session_message where session_id=? and type='assistant'",
-            (session_id,))
+            (session_id,),
+        )
         assistant_only = True
     else:
         rows = conn.execute("select data from message where session_id=?", (session_id,))
@@ -203,9 +219,15 @@ def _message_usage_python(conn, schema, session_id):
         else:
             name = _model_id(data.get("providerID"), data.get("modelID"))
         cache = tokens.get("cache") if isinstance(tokens.get("cache"), dict) else {}
-        _usage_add(usage, data.get("agent") or data.get("mode"), name,
-                   _int_tokens(tokens.get("input")), _int_tokens(tokens.get("output")),
-                   _int_tokens(tokens.get("reasoning")), _int_tokens(cache.get("read")))
+        _usage_add(
+            usage,
+            data.get("agent") or data.get("mode"),
+            name,
+            _int_tokens(tokens.get("input")),
+            _int_tokens(tokens.get("output")),
+            _int_tokens(tokens.get("reasoning")),
+            _int_tokens(cache.get("read")),
+        )
     if not usage:
         return None
     if not any(value["input"] or value["output"] for value in usage.values()):
@@ -217,9 +239,15 @@ def _session_usage(row):
     """Rückfall auf die in der Sitzung gespeicherten Summen."""
     cached = _int_tokens(row.get("tokens_cache_read"))
     usage = {}
-    _usage_add(usage, row.get("agent"), _model_from_session(row.get("model")),
-               _int_tokens(row.get("tokens_input")), _int_tokens(row.get("tokens_output")),
-               _int_tokens(row.get("tokens_reasoning")), cached)
+    _usage_add(
+        usage,
+        row.get("agent"),
+        _model_from_session(row.get("model")),
+        _int_tokens(row.get("tokens_input")),
+        _int_tokens(row.get("tokens_output")),
+        _int_tokens(row.get("tokens_reasoning")),
+        cached,
+    )
     return usage
 
 
@@ -248,8 +276,7 @@ def usage_for_sessions(project, session_ids):
     werden dann nicht überschrieben. Eine Session wird nur einmal gelesen;
     die primäre Datenbank gewinnt.
     """
-    wanted = [sid for sid in session_ids
-              if isinstance(sid, str) and _SESSION_RE.fullmatch(sid)]
+    wanted = [sid for sid in session_ids if isinstance(sid, str) and _SESSION_RE.fullmatch(sid)]
     found = {}
     month = _current_month()
     for db_path in candidate_databases(project):

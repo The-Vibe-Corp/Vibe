@@ -12,6 +12,7 @@ Altpreise ohne Gültigkeitsdatum werden zu ``unbekannt``.
 
 Der Import dieses Moduls liest keine Dateien und startet keine Prozesse.
 """
+
 import json
 import os
 import re
@@ -30,8 +31,15 @@ EINSCHAETZUNG_ARTEN = ("einschaetzung", "nutzerbericht", "messung", "altbestand"
 ALLE_ARTEN = tuple(sorted(set(FAKTEN_ARTEN) | set(EINSCHAETZUNG_ARTEN)))
 
 _UNBEKANNT = {
-    "", "unbekannt", "unklar", "keine daten", "keine angabe", "keine angaben",
-    "kein wert", "n/a", "unbekannt (altbestand)",
+    "",
+    "unbekannt",
+    "unklar",
+    "keine daten",
+    "keine angabe",
+    "keine angaben",
+    "kein wert",
+    "n/a",
+    "unbekannt (altbestand)",
 }
 _DATUM_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _WAEHRUNG_RE = re.compile(r"^[A-Z]{3}$")
@@ -114,7 +122,12 @@ def _check_assertion(node, pfad, allowed_arts, findings):
         return
     art = _text(node.get("art"))
     if not art:
-        _add(findings, "art_fehlt", pfad, "Art der Angabe fehlt (fakt, messung, nutzerbericht, einschaetzung, altbestand).")
+        _add(
+            findings,
+            "art_fehlt",
+            pfad,
+            "Art der Angabe fehlt (fakt, messung, nutzerbericht, einschaetzung, altbestand).",
+        )
     elif art not in ALLE_ARTEN:
         _add(findings, "art_ungueltig", pfad, f"Unbekannte Art '{art}'.")
     elif art not in allowed_arts:
@@ -135,13 +148,23 @@ def _check_tarif(tarif, pfad, findings):
     for key in ("eingabe", "ausgabe"):
         value = tarif.get(key)
         if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
-            _add(findings, "tarif_ungueltig", pfad + "." + key,
-                 f"Tarif '{key}' muss eine nichtnegative Zahl sein.")
+            _add(
+                findings,
+                "tarif_ungueltig",
+                pfad + "." + key,
+                f"Tarif '{key}' muss eine nichtnegative Zahl sein.",
+            )
     for key in ("cache_lesen", "cache_schreiben"):
         cache = tarif.get(key)
-        if cache is not None and (isinstance(cache, bool) or not isinstance(cache, (int, float)) or cache < 0):
-            _add(findings, "tarif_ungueltig", pfad + "." + key,
-                 f"Cachetarif '{key}' muss eine nichtnegative Zahl sein.")
+        if cache is not None and (
+            isinstance(cache, bool) or not isinstance(cache, (int, float)) or cache < 0
+        ):
+            _add(
+                findings,
+                "tarif_ungueltig",
+                pfad + "." + key,
+                f"Cachetarif '{key}' muss eine nichtnegative Zahl sein.",
+            )
 
 
 def _check_price(price, pfad, heute, findings):
@@ -150,32 +173,46 @@ def _check_price(price, pfad, heute, findings):
         return
     status = _text(price.get("status"))
     if status not in PREIS_STATUS:
-        _add(findings, "preis_status_ungueltig", pfad,
-             "Preisstatus muss kostenlos, bekannt oder unbekannt sein.")
+        _add(
+            findings,
+            "preis_status_ungueltig",
+            pfad,
+            "Preisstatus muss kostenlos, bekannt oder unbekannt sein.",
+        )
         return
     if status == "unbekannt":
         if not _text(price.get("grund")):
-            _add(findings, "preis_grund_fehlt", pfad,
-                 "Unbekannter Preis braucht einen Grund.")
+            _add(findings, "preis_grund_fehlt", pfad, "Unbekannter Preis braucht einen Grund.")
         return
     if not _WAEHRUNG_RE.match(_text(price.get("waehrung"))):
-        _add(findings, "waehrung_fehlt", pfad,
-             "Währung fehlt oder ist kein ISO-4217-Kürzel (z. B. USD, EUR).")
+        _add(
+            findings,
+            "waehrung_fehlt",
+            pfad,
+            "Währung fehlt oder ist kein ISO-4217-Kürzel (z. B. USD, EUR).",
+        )
     if not _text(price.get("einheit")):
         _add(findings, "einheit_fehlt", pfad, "Tarifeinheit fehlt (z. B. 1 Mio. Tokens).")
     quelle = _text(price.get("quelle"))
     stand = _text(price.get("stand"))
     if not quelle or not stand:
-        _add(findings, "preis_beleg_fehlt", pfad,
-             "Preis braucht Quelle und Gültigkeitsdatum.")
+        _add(findings, "preis_beleg_fehlt", pfad, "Preis braucht Quelle und Gültigkeitsdatum.")
     else:
         datum = parse_date(stand)
         if datum is None:
-            _add(findings, "preis_datum_ungueltig", pfad,
-                 f"Gültigkeitsdatum '{stand}' ist kein ISO-Datum.")
+            _add(
+                findings,
+                "preis_datum_ungueltig",
+                pfad,
+                f"Gültigkeitsdatum '{stand}' ist kein ISO-Datum.",
+            )
         elif (heute - datum).days > MAX_PREIS_ALTER_TAGE:
-            _add(findings, "preis_veraltet", pfad,
-                 f"Preis vom {stand} ist älter als {MAX_PREIS_ALTER_TAGE} Tage.")
+            _add(
+                findings,
+                "preis_veraltet",
+                pfad,
+                f"Preis vom {stand} ist älter als {MAX_PREIS_ALTER_TAGE} Tage.",
+            )
     tarife = price.get("tarife")
     if not isinstance(tarife, dict):
         tarife = {}
@@ -188,8 +225,12 @@ def _check_price(price, pfad, heute, findings):
             continue
         ab = staffel.get("ab_kontext")
         if isinstance(ab, bool) or not isinstance(ab, int) or ab <= 0:
-            _add(findings, "tarif_ungueltig", staffel_pfad,
-                 "Staffel braucht eine positive Kontextgröße 'ab_kontext'.")
+            _add(
+                findings,
+                "tarif_ungueltig",
+                staffel_pfad,
+                "Staffel braucht eine positive Kontextgröße 'ab_kontext'.",
+            )
         _check_tarif(staffel, staffel_pfad, findings)
 
 
@@ -207,18 +248,28 @@ def _check_model(model, index, heute, findings, seen):
 
     status = _text(model.get("id_status"))
     if status not in ID_STATUS:
-        _add(findings, "unbestaetigte_id", pfad,
-             f"Modell-ID '{model_id}' ist nicht bestätigt (id_status={status or 'leer'}).")
+        _add(
+            findings,
+            "unbestaetigte_id",
+            pfad,
+            f"Modell-ID '{model_id}' ist nicht bestätigt (id_status={status or 'leer'}).",
+        )
     if status == "entfernt":
         if not _text(model.get("entfernt_quelle")) or parse_date(model.get("entfernt_am")) is None:
-            _add(findings, "entfernt_beleg_fehlt", pfad,
-                 "Entferntes Modell braucht 'entfernt_quelle' und 'entfernt_am'.")
+            _add(
+                findings,
+                "entfernt_beleg_fehlt",
+                pfad,
+                "Entferntes Modell braucht 'entfernt_quelle' und 'entfernt_am'.",
+            )
     else:
         beleg = model.get("id_beleg")
-        if (not isinstance(beleg, dict) or not _text(beleg.get("quelle"))
-                or parse_date(beleg.get("datum")) is None):
-            _add(findings, "id_beleg_fehlt", pfad,
-                 "Modell-ID braucht Quelle und Datum (id_beleg).")
+        if (
+            not isinstance(beleg, dict)
+            or not _text(beleg.get("quelle"))
+            or parse_date(beleg.get("datum")) is None
+        ):
+            _add(findings, "id_beleg_fehlt", pfad, "Modell-ID braucht Quelle und Datum (id_beleg).")
 
     fakten = model.get("fakten")
     if not isinstance(fakten, dict):
@@ -229,21 +280,27 @@ def _check_model(model, index, heute, findings, seen):
 
     einschaetzungen = model.get("einschaetzungen")
     if not isinstance(einschaetzungen, dict):
-        _add(findings, "einschaetzungen_fehlen", pfad,
-             "Abschnitt 'einschaetzungen' fehlt.")
+        _add(findings, "einschaetzungen_fehlen", pfad, "Abschnitt 'einschaetzungen' fehlt.")
         einschaetzungen = {}
     for key, node in einschaetzungen.items():
         if key in ("staerken", "schwaechen"):
             if not isinstance(node, list):
-                _add(findings, "angabe_ungueltig", f"{pfad}.einschaetzungen.{key}",
-                     "Stärken und Schwächen müssen Listen sein.")
+                _add(
+                    findings,
+                    "angabe_ungueltig",
+                    f"{pfad}.einschaetzungen.{key}",
+                    "Stärken und Schwächen müssen Listen sein.",
+                )
                 continue
             for item_index, item in enumerate(node):
-                _check_assertion(item, f"{pfad}.einschaetzungen.{key}[{item_index}]",
-                                 EINSCHAETZUNG_ARTEN, findings)
+                _check_assertion(
+                    item,
+                    f"{pfad}.einschaetzungen.{key}[{item_index}]",
+                    EINSCHAETZUNG_ARTEN,
+                    findings,
+                )
         else:
-            _check_assertion(node, f"{pfad}.einschaetzungen.{key}",
-                             EINSCHAETZUNG_ARTEN, findings)
+            _check_assertion(node, f"{pfad}.einschaetzungen.{key}", EINSCHAETZUNG_ARTEN, findings)
 
     _check_price(model.get("preis"), f"{pfad}.preis", heute, findings)
 
@@ -260,15 +317,27 @@ def validate(catalog, heute=None, aktuell=None):
         _add(findings, "schema_ungueltig", "", "Katalog ist kein Objekt.")
         return findings
     if catalog.get("schema") == 1 or ("models" in catalog and "modelle" not in catalog):
-        _add(findings, "altkatalog", "",
-             "Altkatalog (Schema 1): Angaben sind nicht erneut geprüft und nur als Altbestand lesbar.")
+        _add(
+            findings,
+            "altkatalog",
+            "",
+            "Altkatalog (Schema 1): Angaben sind nicht erneut geprüft und nur als Altbestand lesbar.",
+        )
         return findings
     if catalog.get("schema") != SCHEMA_VERSION:
-        _add(findings, "schema_ungueltig", "schema",
-             f"Erwartet wird Schema {SCHEMA_VERSION}, gefunden: {catalog.get('schema')!r}.")
+        _add(
+            findings,
+            "schema_ungueltig",
+            "schema",
+            f"Erwartet wird Schema {SCHEMA_VERSION}, gefunden: {catalog.get('schema')!r}.",
+        )
     if parse_date(catalog.get("stand")) is None:
-        _add(findings, "katalog_stand_fehlt", "stand",
-             "Katalog braucht ein Stand-Datum (JJJJ-MM-TT).")
+        _add(
+            findings,
+            "katalog_stand_fehlt",
+            "stand",
+            "Katalog braucht ein Stand-Datum (JJJJ-MM-TT).",
+        )
     models = catalog.get("modelle")
     if not isinstance(models, list) or not models:
         _add(findings, "keine_modelle", "modelle", "Katalog enthält keine Modelle.")
@@ -280,21 +349,37 @@ def validate(catalog, heute=None, aktuell=None):
     uebernommen = catalog.get("nicht_uebernommen")
     if uebernommen is not None:
         if not isinstance(uebernommen, list):
-            _add(findings, "nicht_uebernommen_ungueltig", "nicht_uebernommen",
-                 "'nicht_uebernommen' muss eine Liste sein.")
+            _add(
+                findings,
+                "nicht_uebernommen_ungueltig",
+                "nicht_uebernommen",
+                "'nicht_uebernommen' muss eine Liste sein.",
+            )
         else:
             for index, item in enumerate(uebernommen):
                 pfad = f"nicht_uebernommen[{index}]"
                 if not isinstance(item, dict) or not _text(item.get("id")):
-                    _add(findings, "nicht_uebernommen_ungueltig", pfad,
-                         "Eintrag braucht eine Modell-ID.")
+                    _add(
+                        findings,
+                        "nicht_uebernommen_ungueltig",
+                        pfad,
+                        "Eintrag braucht eine Modell-ID.",
+                    )
                     continue
                 if not _text(item.get("grund")):
-                    _add(findings, "nicht_uebernommen_beleg_fehlt", pfad,
-                         "Eintrag braucht einen Grund.")
+                    _add(
+                        findings,
+                        "nicht_uebernommen_beleg_fehlt",
+                        pfad,
+                        "Eintrag braucht einen Grund.",
+                    )
                 if not _text(item.get("quelle")) or parse_date(item.get("datum")) is None:
-                    _add(findings, "nicht_uebernommen_beleg_fehlt", pfad,
-                         "Eintrag braucht Quelle und Datum.")
+                    _add(
+                        findings,
+                        "nicht_uebernommen_beleg_fehlt",
+                        pfad,
+                        "Eintrag braucht Quelle und Datum.",
+                    )
 
     if aktuell is not None:
         current = {_text(item) for item in aktuell}
@@ -304,11 +389,19 @@ def validate(catalog, heute=None, aktuell=None):
                 continue
             model_id = _text(model.get("id"))
             if model_id and model_id not in current and _text(model.get("id_status")) != "entfernt":
-                _add(findings, "modell_entfernt", f"modelle[{index}]",
-                     f"'{model_id}' steht nicht in 'opencode models' (entfernt oder Anbieter nicht verbunden).")
+                _add(
+                    findings,
+                    "modell_entfernt",
+                    f"modelle[{index}]",
+                    f"'{model_id}' steht nicht in 'opencode models' (entfernt oder Anbieter nicht verbunden).",
+                )
         for model_id in sorted(current - catalog_ids):
-            _add(findings, "modell_unbekannt", "opencode models",
-                 f"'{model_id}' ist verbunden, hat aber keinen Katalogeintrag (keine Einschätzung).")
+            _add(
+                findings,
+                "modell_unbekannt",
+                "opencode models",
+                f"'{model_id}' ist verbunden, hat aber keinen Katalogeintrag (keine Einschätzung).",
+            )
     return findings
 
 
@@ -325,18 +418,25 @@ def compare(catalog_view, aktuell):
     for index, model in enumerate(models):
         model_id = _text(model.get("id"))
         if model_id and model_id not in current and _text(model.get("id_status")) != "entfernt":
-            _add(findings, "modell_entfernt", f"modelle[{index}]",
-                 f"'{model_id}' steht nicht in 'opencode models' (entfernt oder Anbieter nicht verbunden).")
+            _add(
+                findings,
+                "modell_entfernt",
+                f"modelle[{index}]",
+                f"'{model_id}' steht nicht in 'opencode models' (entfernt oder Anbieter nicht verbunden).",
+            )
     for model_id in sorted(current - known):
-        _add(findings, "modell_unbekannt", "opencode models",
-             f"'{model_id}' ist verbunden, hat aber keinen Katalogeintrag (keine Einschätzung).")
+        _add(
+            findings,
+            "modell_unbekannt",
+            "opencode models",
+            f"'{model_id}' ist verbunden, hat aber keinen Katalogeintrag (keine Einschätzung).",
+        )
     return findings
 
 
 def _normalized_price(price):
     if not isinstance(price, dict):
-        return {"status": "unbekannt", "text": "unbekannt",
-                "grund": "kein Preis im Katalog"}
+        return {"status": "unbekannt", "text": "unbekannt", "grund": "kein Preis im Katalog"}
     result = dict(price)
     result["status"] = _text(result.get("status")) or "unbekannt"
     result["text"] = price_text(result)
@@ -346,24 +446,37 @@ def _normalized_price(price):
 def _legacy_assertion(value, stand, art="altbestand"):
     if is_unknown(value):
         return {"wert": "unbekannt"}
-    return {"wert": _text(value), "art": art,
-            "quelle": "Altkatalog (Schema 1)", "datum": stand}
+    return {"wert": _text(value), "art": art, "quelle": "Altkatalog (Schema 1)", "datum": stand}
 
 
 def _legacy_entry(model, stand):
     if not isinstance(model, dict):
-        return {"id": "", "name": "", "anbieter": "", "id_status": "unbestaetigt",
-                "preis": _normalized_price({"status": "unbekannt",
-                                            "grund": "Modelleintrag unlesbar"}),
-                "fakten": {}, "einschaetzungen": {}, "staerken": [], "schwaechen": []}
+        return {
+            "id": "",
+            "name": "",
+            "anbieter": "",
+            "id_status": "unbestaetigt",
+            "preis": _normalized_price({"status": "unbekannt", "grund": "Modelleintrag unlesbar"}),
+            "fakten": {},
+            "einschaetzungen": {},
+            "staerken": [],
+            "schwaechen": [],
+        }
     rohpreis = _text(model.get("preis"))
     if rohpreis.lower() == "kostenlos":
-        price = {"status": "kostenlos", "text": "kostenlos",
-                 "quelle": "Altkatalog (Schema 1)", "stand": stand,
-                 "grund": ""}
+        price = {
+            "status": "kostenlos",
+            "text": "kostenlos",
+            "quelle": "Altkatalog (Schema 1)",
+            "stand": stand,
+            "grund": "",
+        }
     else:
-        price = {"status": "unbekannt", "text": "unbekannt",
-                 "grund": "Altpreis ohne Gültigkeitsdatum nicht übernommen"}
+        price = {
+            "status": "unbekannt",
+            "text": "unbekannt",
+            "grund": "Altpreis ohne Gültigkeitsdatum nicht übernommen",
+        }
     fakten = {
         "kontext": _legacy_assertion(model.get("ctx"), stand),
         "bild": _legacy_assertion(model.get("vision"), stand),
@@ -375,12 +488,26 @@ def _legacy_entry(model, stand):
         "coder": _legacy_assertion(model.get("coder"), stand),
         "reviewer": _legacy_assertion(model.get("reviewer"), stand),
     }
-    staerken = [{"text": _text(item), "art": "altbestand",
-                 "quelle": "Altkatalog (Schema 1)", "datum": stand}
-                for item in (model.get("staerken") or []) if not is_unknown(item)]
-    schwaechen = [{"text": _text(item), "art": "altbestand",
-                   "quelle": "Altkatalog (Schema 1)", "datum": stand}
-                  for item in (model.get("schwaechen") or []) if not is_unknown(item)]
+    staerken = [
+        {
+            "text": _text(item),
+            "art": "altbestand",
+            "quelle": "Altkatalog (Schema 1)",
+            "datum": stand,
+        }
+        for item in (model.get("staerken") or [])
+        if not is_unknown(item)
+    ]
+    schwaechen = [
+        {
+            "text": _text(item),
+            "art": "altbestand",
+            "quelle": "Altkatalog (Schema 1)",
+            "datum": stand,
+        }
+        for item in (model.get("schwaechen") or [])
+        if not is_unknown(item)
+    ]
     return {
         "id": _text(model.get("id")),
         "name": _text(model.get("name")) or _text(model.get("id")),
@@ -404,8 +531,8 @@ def view(catalog, heute=None, aktuell=None):
     """
     findings = validate(catalog, heute=heute, aktuell=aktuell)
     legacy = isinstance(catalog, dict) and (
-        catalog.get("schema") == 1
-        or ("models" in catalog and "modelle" not in catalog))
+        catalog.get("schema") == 1 or ("models" in catalog and "modelle" not in catalog)
+    )
     base = {
         "schema": 1 if legacy else (catalog.get("schema") if isinstance(catalog, dict) else 0),
         "version": _text(catalog.get("version")) if isinstance(catalog, dict) else "",
@@ -422,8 +549,9 @@ def view(catalog, heute=None, aktuell=None):
     if not isinstance(catalog, dict):
         return base
     if legacy:
-        base["models"] = [_legacy_entry(model, base["stand"])
-                          for model in (catalog.get("models") or [])]
+        base["models"] = [
+            _legacy_entry(model, base["stand"]) for model in (catalog.get("models") or [])
+        ]
         return base
 
     for model in catalog.get("modelle") or []:
@@ -432,21 +560,30 @@ def view(catalog, heute=None, aktuell=None):
         einschaetzungen = model.get("einschaetzungen")
         if not isinstance(einschaetzungen, dict):
             einschaetzungen = {}
-        base["models"].append({
-            "id": _text(model.get("id")),
-            "name": _text(model.get("name")) or _text(model.get("id")),
-            "anbieter": _text(model.get("anbieter")),
-            "id_status": _text(model.get("id_status")),
-            "id_beleg": model.get("id_beleg") if isinstance(model.get("id_beleg"), dict) else {},
-            "entfernt_am": _text(model.get("entfernt_am")),
-            "entfernt_quelle": _text(model.get("entfernt_quelle")),
-            "preis": _normalized_price(model.get("preis")),
-            "fakten": dict(model.get("fakten") if isinstance(model.get("fakten"), dict) else {}),
-            "einschaetzungen": {key: value for key, value in einschaetzungen.items()
-                                if key not in ("staerken", "schwaechen")},
-            "staerken": list(einschaetzungen.get("staerken") or []),
-            "schwaechen": list(einschaetzungen.get("schwaechen") or []),
-        })
+        base["models"].append(
+            {
+                "id": _text(model.get("id")),
+                "name": _text(model.get("name")) or _text(model.get("id")),
+                "anbieter": _text(model.get("anbieter")),
+                "id_status": _text(model.get("id_status")),
+                "id_beleg": (
+                    model.get("id_beleg") if isinstance(model.get("id_beleg"), dict) else {}
+                ),
+                "entfernt_am": _text(model.get("entfernt_am")),
+                "entfernt_quelle": _text(model.get("entfernt_quelle")),
+                "preis": _normalized_price(model.get("preis")),
+                "fakten": dict(
+                    model.get("fakten") if isinstance(model.get("fakten"), dict) else {}
+                ),
+                "einschaetzungen": {
+                    key: value
+                    for key, value in einschaetzungen.items()
+                    if key not in ("staerken", "schwaechen")
+                },
+                "staerken": list(einschaetzungen.get("staerken") or []),
+                "schwaechen": list(einschaetzungen.get("schwaechen") or []),
+            }
+        )
     uebernommen = catalog.get("nicht_uebernommen")
     base["nicht_uebernommen"] = list(uebernommen) if isinstance(uebernommen, list) else []
     return base
@@ -483,13 +620,20 @@ def _enriched_entry(model_id, model, heute):
             "info": {
                 "id": model_id,
                 "anbieter": "",
-                "preis": {"status": "unbekannt", "text": "unbekannt",
-                          "quelle": "", "grund": "kein Katalogeintrag"},
+                "preis": {
+                    "status": "unbekannt",
+                    "text": "unbekannt",
+                    "quelle": "",
+                    "grund": "kein Katalogeintrag",
+                },
                 "status": "unbekannt",
                 "fakten": {},
                 "einschaetzungen": {},
-                "hinweis": ("Kein Katalogeintrag für '" + model_id
-                            + "'; Anbieter, Preis und Details sind unbekannt."),
+                "hinweis": (
+                    "Kein Katalogeintrag für '"
+                    + model_id
+                    + "'; Anbieter, Preis und Details sind unbekannt."
+                ),
             },
             "unvollstaendig": True,
         }
@@ -502,8 +646,9 @@ def _enriched_entry(model_id, model, heute):
     price_value = _text(price.get("text")) or price_text(price)
     price_quelle = _text(price.get("quelle"))
     fakten = model.get("fakten") if isinstance(model.get("fakten"), dict) else {}
-    einschaetzungen = (model.get("einschaetzungen")
-                       if isinstance(model.get("einschaetzungen"), dict) else {})
+    einschaetzungen = (
+        model.get("einschaetzungen") if isinstance(model.get("einschaetzungen"), dict) else {}
+    )
     status = _text(model.get("id_status")) or "unbekannt"
 
     reasons = []
@@ -518,8 +663,13 @@ def _enriched_entry(model_id, model, heute):
         if datum is None:
             reasons.append("Preisstand fehlt oder ist kein ISO-Datum")
         elif (heute - datum).days > MAX_PREIS_ALTER_TAGE:
-            reasons.append("Preis vom " + stand + " ist veraltet (älter als "
-                           + str(MAX_PREIS_ALTER_TAGE) + " Tage)")
+            reasons.append(
+                "Preis vom "
+                + stand
+                + " ist veraltet (älter als "
+                + str(MAX_PREIS_ALTER_TAGE)
+                + " Tage)"
+            )
     if not fakten:
         reasons.append("keine Fakten im Katalogeintrag")
 
@@ -534,8 +684,9 @@ def _enriched_entry(model_id, model, heute):
             "name": _text(model.get("name")) or model_id,
             "anbieter": anbieter,
             "id_status": status,
-            "id_beleg": (dict(model.get("id_beleg"))
-                         if isinstance(model.get("id_beleg"), dict) else {}),
+            "id_beleg": (
+                dict(model.get("id_beleg")) if isinstance(model.get("id_beleg"), dict) else {}
+            ),
             "entfernt_am": _text(model.get("entfernt_am")),
             "entfernt_quelle": _text(model.get("entfernt_quelle")),
             "preis": price,
@@ -559,8 +710,7 @@ def load_models_dev(url=None, timeout=10, fetcher=None):
     wird für Tests und Offline-Läufe unterstützt; ``file://``-URLs liest
     ``urllib`` ohne Netzwerk.
     """
-    target = (url or os.environ.get("VIBE_MODELS_DEV_URL")
-              or MODELS_DEV_URL)
+    target = url or os.environ.get("VIBE_MODELS_DEV_URL") or MODELS_DEV_URL
     try:
         if fetcher is not None:
             payload = fetcher(target, timeout)
@@ -570,23 +720,25 @@ def load_models_dev(url=None, timeout=10, fetcher=None):
         if isinstance(payload, str):
             payload = payload.encode("utf-8")
         if len(payload) > MODELS_DEV_MAX_BYTES:
-            return {"ok": False, "providers": {},
-                    "error": "models.dev: Antwort ist zu groß"}
+            return {"ok": False, "providers": {}, "error": "models.dev: Antwort ist zu groß"}
         data = json.loads(payload.decode("utf-8"))
     except Exception as error:  # pylint: disable=broad-exception-caught
         detail = str(error) or type(error).__name__
-        return {"ok": False, "providers": {},
-                "error": "models.dev: " + detail}
+        return {"ok": False, "providers": {}, "error": "models.dev: " + detail}
     if not isinstance(data, dict):
-        return {"ok": False, "providers": {},
-                "error": "models.dev: Antwort ist kein Anbieterobjekt"}
+        return {
+            "ok": False,
+            "providers": {},
+            "error": "models.dev: Antwort ist kein Anbieterobjekt",
+        }
     providers = {}
     for provider_id, provider in data.items():
-        if not isinstance(provider, dict) or not isinstance(
-                provider.get("models"), dict):
-            return {"ok": False, "providers": {},
-                    "error": ("models.dev: Anbieter '" + str(provider_id)
-                              + "' hat kein Modellobjekt")}
+        if not isinstance(provider, dict) or not isinstance(provider.get("models"), dict):
+            return {
+                "ok": False,
+                "providers": {},
+                "error": ("models.dev: Anbieter '" + str(provider_id) + "' hat kein Modellobjekt"),
+            }
         providers[str(provider_id)] = provider
     return {"ok": True, "providers": providers, "error": ""}
 
@@ -599,24 +751,31 @@ def _token_text(value):
 
 
 def _models_dev_fact(value, heute):
-    return {"wert": value, "art": "fakt", "quelle": "models.dev",
-            "datum": heute}
+    return {"wert": value, "art": "fakt", "quelle": "models.dev", "datum": heute}
 
 
 def _models_dev_price(model, heute):
     cost = model.get("cost") if isinstance(model.get("cost"), dict) else {}
     tarife = {"eingabe": cost.get("input"), "ausgabe": cost.get("output")}
-    known = [value for value in tarife.values()
-             if isinstance(value, (int, float)) and not isinstance(value, bool)]
+    known = [
+        value
+        for value in tarife.values()
+        if isinstance(value, (int, float)) and not isinstance(value, bool)
+    ]
     if not known:
         status = "unbekannt"
     elif all(value == 0 for value in known):
         status = "kostenlos"
     else:
         status = "bekannt"
-    price = {"status": status, "waehrung": "USD",
-             "einheit": "1 Mio. Tokens", "tarife": tarife,
-             "quelle": "models.dev", "stand": heute}
+    price = {
+        "status": status,
+        "waehrung": "USD",
+        "einheit": "1 Mio. Tokens",
+        "tarife": tarife,
+        "quelle": "models.dev",
+        "stand": heute,
+    }
     price["text"] = price_text(price) if status != "unbekannt" else "unbekannt"
     return price
 
@@ -624,11 +783,9 @@ def _models_dev_price(model, heute):
 def _models_dev_detail(provider_id, model_key, model, heute):
     """Detailfelder eines models.dev-Modells; fehlende Werte bleiben leer."""
     limit = model.get("limit") if isinstance(model.get("limit"), dict) else {}
-    modalities = (model.get("modalities")
-                  if isinstance(model.get("modalities"), dict) else {})
+    modalities = model.get("modalities") if isinstance(model.get("modalities"), dict) else {}
     inputs = modalities.get("input")
-    bild = (isinstance(inputs, list)
-            and "image" in [str(value).lower() for value in inputs])
+    bild = isinstance(inputs, list) and "image" in [str(value).lower() for value in inputs]
     detail = {
         "name": _text(model.get("name")) or model_key,
         "anbieter": provider_id,
@@ -650,11 +807,9 @@ def _models_dev_detail(provider_id, model_key, model, heute):
     if "input" in modalities:
         fakten["bild"] = _models_dev_fact("ja" if bild else "nein", heute)
     if detail["veroeffentlicht"]:
-        fakten["veroeffentlicht"] = _models_dev_fact(
-            detail["veroeffentlicht"], heute)
+        fakten["veroeffentlicht"] = _models_dev_fact(detail["veroeffentlicht"], heute)
     if detail["aktualisiert"]:
-        fakten["aktualisiert"] = _models_dev_fact(
-            detail["aktualisiert"], heute)
+        fakten["aktualisiert"] = _models_dev_fact(detail["aktualisiert"], heute)
     detail["fakten"] = fakten
     return detail
 
@@ -705,9 +860,19 @@ def _empty(hinweis, code=None):
     findings = []
     if code:
         _add(findings, code, "", hinweis)
-    return {"schema": 0, "version": "", "stand": "", "waehrung": "", "einheit": "",
-            "hinweis": hinweis, "findings": findings, "legacy": False,
-            "quellen": [], "nicht_uebernommen": [], "models": []}
+    return {
+        "schema": 0,
+        "version": "",
+        "stand": "",
+        "waehrung": "",
+        "einheit": "",
+        "hinweis": hinweis,
+        "findings": findings,
+        "legacy": False,
+        "quellen": [],
+        "nicht_uebernommen": [],
+        "models": [],
+    }
 
 
 def load(path, aktuell=None):
