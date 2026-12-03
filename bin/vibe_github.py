@@ -34,11 +34,14 @@ hinterlegt werden. Seit AP9 gilt der Token **je Projekt**: Er liegt
 verschlüsselt unter ``<VIBE_STATE>/github-tokens/<Projektkennung>.json``
 (Masterschlüssel ``<VIBE_STATE>/github-token.key``, beides 0600 best
 effort) und der Zustandsordner bleibt damit außerhalb jedes
-Git-Repositorys. Die Verschlüsselung nutzt ausschließlich die
-Standardbibliothek: scrypt (salt-abgeleiteter Schlüssel), ein
-HMAC-SHA256-Strom als Chiffre und Encrypt-then-MAC (HMAC über salt,
-nonce und Chiffrat). Ein manipulierter oder defekter Eintrag liefert beim
-Lesen den Leerwert statt einer Ausnahme. Grenze, die ehrlich benannt
+Git-Repositorys. Die Schlüsselableitung ist scrypt (salt-abgeleiteter
+Schlüssel). Neue Token werden mit AES-256-GCM über die Bibliothek
+``cryptography`` verschlüsselt; der nonce ist zufällig und das Chiffrat
+trägt den GCM-Tag. Ältere Version-1-Payloads (eigener HMAC-SHA256-Strom
+mit Encrypt-then-MAC) bleiben lesbar. Fehlt ``cryptography``, werden
+keine neuen Token verschlüsselt (klare Meldung); Version-1-Payloads
+bleiben weiterhin lesbar. Ein manipulierter oder defekter Eintrag liefert
+beim Lesen den Leerwert statt einer Ausnahme. Grenze, die ehrlich benannt
 wird: Der Masterschlüssel liegt im selben Zustandsordner; die
 Verschlüsselung schützt vor beiläufigem Lesen (Backups, Screenshots,
 Git-Zuführungen), nicht vor einem Angreifer mit vollem Schreibzugriff auf
@@ -68,6 +71,13 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+try:
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+except ImportError:  # pragma: no cover - optionale Laufzeitabhängigkeit
+    AESGCM = None
+    InvalidTag = None
 
 if os.path.dirname(os.path.realpath(__file__)) not in sys.path:
     sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -112,7 +122,8 @@ CREDENTIAL_HELPER_VALUE = ("!f() { printf 'username=x-access-token\\n'; "
 # AP9: Projektbezogene, verschlüsselte Token-Ablage im Zustandsordner.
 TOKEN_DIR_NAME = "github-tokens"
 KEY_FILE = "github-token.key"
-ENC_VERSION = 1
+ENC_VERSION = 2
+LEGACY_ENC_VERSION = 1
 SCRYPT_N = 1 << 14
 SCRYPT_R = 8
 SCRYPT_P = 1
@@ -184,7 +195,10 @@ def _derive_key(master, salt):
 
 
 def _keystream(key, nonce, length):
-    """HMAC-SHA256-Strom über (nonce, Zähler) — die Chiffre dieses Moduls."""
+    """Veraltet: HMAC-SHA256-Strom, nur noch zum Lesen von Version-1-Payloads.
+
+    Neue Token nutzen AES-256-GCM; diese Funktion bleibt ausschließlich für
+    die Abwärtskompatibilität alter Einträge erhalten."""
     blocks = bytearray()
     counter = 0
     while len(blocks) < length:
@@ -195,51 +209,71 @@ def _keystream(key, nonce, length):
 
 
 def _mac_key(key):
+    """Veraltet: MAC-Schlüssel für die Version-1-Prüfung, keine neuen Token."""
     return hmac.new(key, MAC_INFO, hashlib.sha256).digest()
 
 
 def _mac(key, salt, nonce, ciphertext):
+    """Veraltet: Encrypt-then-MAC der Version-1-Payloads, keine neuen Token."""
     return hmac.new(_mac_key(key), salt + nonce + ciphertext,
                     hashlib.sha256).hexdigest()
 
 
 def _encrypt_token(master, plaintext):
-    """Verschlüsselt den Token (Stromchiffre + Encrypt-then-MAC)."""
+    """Verschlüsselt den Token mit AES-256-GCM (Version 2)."""
+    if AESGCM is None:
+        raise ValueError("Neue GitHub-Token können nicht verschlüsselt werden: "
+                         "das Python-Paket 'cryptography' fehlt")
     salt = os.urandom(16)
-    nonce = os.urandom(16)
+    nonce = os.urandom(12)
     key = _derive_key(master, salt)
-    data = plaintext.encode("utf-8")
-    ciphertext = bytes(a ^ b for a, b in zip(data, _keystream(key, nonce,
-                                                             len(data))))
+    ciphertext = AESGCM(key).encrypt(nonce, plaintext.encode("utf-8"), None)
     return {
         "version": ENC_VERSION,
         "salt": salt.hex(),
         "nonce": nonce.hex(),
         "chiffrat": ciphertext.hex(),
-        "mac": _mac(key, salt, nonce, ciphertext),
     }
 
 
 def _decrypt_token(master, payload):
-    """Entschlüsselt nach MAC-Prüfung; jede Abweichung liefert None."""
-    try:
-        if not isinstance(payload, dict):
+    """Entschlüsselt Version 2 (AES-GCM) oder Version 1; sonst/bei
+    Abweichung None."""
+    if not isinstance(payload, dict):
+        return None
+    version = payload.get("version")
+    if isinstance(version, bool) or not isinstance(version, int):
+        return None
+    if version == ENC_VERSION:
+        if AESGCM is None:
             return None
-        salt = bytes.fromhex(str(payload["salt"]))
-        nonce = bytes.fromhex(str(payload["nonce"]))
-        ciphertext = bytes.fromhex(str(payload["chiffrat"]))
-        stored_mac = str(payload["mac"])
-    except (KeyError, TypeError, ValueError):
-        return None
-    key = _derive_key(master, salt)
-    if not hmac.compare_digest(_mac(key, salt, nonce, ciphertext), stored_mac):
-        return None
-    data = bytes(a ^ b for a, b in
-                 zip(ciphertext, _keystream(key, nonce, len(ciphertext))))
-    try:
-        return data.decode("utf-8")
-    except UnicodeDecodeError:
-        return None
+        try:
+            salt = bytes.fromhex(str(payload["salt"]))
+            nonce = bytes.fromhex(str(payload["nonce"]))
+            ciphertext = bytes.fromhex(str(payload["chiffrat"]))
+            key = _derive_key(master, salt)
+            data = AESGCM(key).decrypt(nonce, ciphertext, None)
+            return data.decode("utf-8")
+        except (InvalidTag, KeyError, TypeError, ValueError,
+                UnicodeDecodeError):
+            return None
+    if version == LEGACY_ENC_VERSION:
+        try:
+            salt = bytes.fromhex(str(payload["salt"]))
+            nonce = bytes.fromhex(str(payload["nonce"]))
+            ciphertext = bytes.fromhex(str(payload["chiffrat"]))
+            stored_mac = str(payload["mac"])
+            key = _derive_key(master, salt)
+            if not hmac.compare_digest(_mac(key, salt, nonce, ciphertext),
+                                       stored_mac):
+                return None
+            data = bytes(a ^ b for a, b in
+                         zip(ciphertext, _keystream(key, nonce,
+                                                    len(ciphertext))))
+            return data.decode("utf-8")
+        except (KeyError, TypeError, ValueError, UnicodeDecodeError):
+            return None
+    return None
 
 
 def save_project_token(project_path, token):

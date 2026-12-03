@@ -1,6 +1,14 @@
 {
  "aenderungen": [
  {
+  "arbeitspaket": "GH-151",
+  "dateien": [
+   "bin/vibe_github.py"
+  ],
+  "datum": "2026-12-03",
+  "grund": "GH-151: Die projektbezogenen GitHub-Token werden für neue Einträge mit AES-256-GCM über die Bibliothek cryptography verschlüsselt (scrypt-Schlüsselableitung unverändert, 12-Byte-Nonce, GCM-Tag im Chiffrat). Version-1-Payloads mit HMAC-SHA256-Strom und Encrypt-then-MAC bleiben lesbar; die alten Helfer sind als veraltet markiert. Fehlt cryptography, bleibt der Modulimport und das Lesen von Version-1-Einträgen möglich, während neues Speichern eine klare Meldung liefert. Größe und SHA-256 der geänderten Programmdatei wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-153/GH-154."
+ },
+ {
   "arbeitspaket": "GH-152",
   "dateien": [
    "bin/vibe",
@@ -1963,9 +1971,9 @@
    "sha256": "8814d804fc4a1fe26766c02ce6ca78c90fcc612e8bb179ac6af6a1ac97352ce5"
   },
   {
-   "bytes": 76647,
+   "bytes": 78301,
    "path": "bin/vibe_github.py",
-   "sha256": "5933e26c387e12e326b9198ae2c4e2e52b2530d0d317a5208967b43ed59882c7"
+   "sha256": "323ea4190eabb7f61c5b1bc25d5d6f3ca90b3540db68f252ccb8a744357c9568"
   },
   {
    "bytes": 27195,
