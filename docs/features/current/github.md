@@ -25,8 +25,9 @@ are unchanged.
   project token, then the legacy global token.
 - A project token is stored encrypted under
   `<state>/github-tokens/<project-digest>.json`; the master key is
-  `<state>/github-token.key`. Encryption uses scrypt, an HMAC stream, and
-  encrypt-then-MAC from the standard library; permissions are 0600 best effort.
+  `<state>/github-token.key`. Encryption uses scrypt key derivation and
+  AES-256-GCM for new entries; older version-1 HMAC-stream payloads remain
+  readable. Permissions are 0600 best effort.
 - Stored tokens are sent only to `api.github.com` and `github.com` Git URLs,
   never to a configured third-party host. Tokens are masked in logs and errors.
 
