@@ -13,7 +13,8 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-RUNNER = REPO / "bin" / "vibe-run.sh"
+# GH-150: Der Läufer liegt als Python-Modul vor; der Wrapper ist nur Einstieg.
+RUNNER_SOURCE = REPO / "bin" / "vibe_runner.py"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import runner_support as support  # noqa: E402
@@ -144,10 +145,15 @@ class BaselineWiringTest(unittest.TestCase):
     """Die Baseline wird Agent und Prüfung als zusätzliches Schreibziel gegeben."""
 
     def test_runner_passes_the_baseline_as_an_additional_writable_directory(self):
-        text = RUNNER.read_text(encoding="utf-8")
+        text = RUNNER_SOURCE.read_text(encoding="utf-8")
 
+        # GH-150: Die Shell übergab ``--write-dir "$BASELINE"``; im
+        # Python-Läufer ist das ein Argumentlisten-Eintrag, gefolgt von der
+        # Baseline-Variablen (ggf. über ``str()``).
         matches = re.findall(
-            r'--write-dir\s+"?\$\{?[A-Za-z_]*baseline', text, re.IGNORECASE)
+            r'"--write-dir"\s*,\s*(?:[A-Za-z_][\w.]*\(\s*)?'
+            r'[\w.]*baseline[\w]*',
+            text, re.IGNORECASE)
         self.assertGreaterEqual(
             len(matches), 2,
             "Baseline muss an Agent und Verifikation als --write-dir gehen "

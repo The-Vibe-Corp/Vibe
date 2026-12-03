@@ -1932,6 +1932,18 @@
    ],
    "datum": "2026-12-03",
    "grund": "AP-REFACTOR-02: Der Import von bin/vibe und bin/vibe-web.py löst keine Pfade mehr und führt keine Dateisystem- oder Konfigurationsarbeit aus. get_paths() löst genau einmal beim ersten Bedarf auf und füllt die abgeleiteten Modulnamen mit setdefault, damit Test-Overrides wie cli.TPL erhalten bleiben; ein PEP-562-__getattr__ hält PATHS/PORT für bestehende Aufrufer lesbar. Die beim Import nur gelesene Umgebung wird für die spätere Auflösung festgehalten, damit Test- und Neustartverhalten unverändert bleiben. Größe und SHA-256 der beiden geänderten Programmdateien wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-154."
+  },
+  {
+   "arbeitspaket": "GH-150",
+   "dateien": [
+    "bin/vibe-run.sh",
+    "bin/vibe_runner.py",
+    "bin/vibe_runner_git.py",
+    "bin/vibe_runner_tmux.py",
+    "scripts/setup-vibe.py"
+   ],
+   "datum": "2026-12-03",
+   "grund": "GH-150: Die Logik von bin/vibe-run.sh ist nach Python verlagert (vibe_runner.py, vibe_runner_git.py, vibe_runner_tmux.py); das Shell-Skript ist ein duenner Wrapper, der Python findet und den Exit-Code weitergibt. scripts/setup-vibe.py fuehrt die neuen Programmdateien in PROGRAM_FILES. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-153/GH-154."
   }
  ],
  "files": [
@@ -1946,9 +1958,24 @@
    "sha256": "b84658dfb99e04e87800120f6b7d53fe2b23eac8cf470851b7b13b40316cdd16"
   },
   {
-   "bytes": 92334,
+   "bytes": 893,
    "path": "bin/vibe-run.sh",
-   "sha256": "cd7ed1d67d8aa2b0ec31d967a68118d65320e992caaf549b32f3367694b8a300"
+   "sha256": "8b4f5850bc31cb687e688169e6e92bfec34484867afcc60be5d83a7ea676f9c1"
+  },
+  {
+   "bytes": 107896,
+   "path": "bin/vibe_runner.py",
+   "sha256": "186d49d064a5bd7418a67a0174aa903dfad69a5d2e7db7514911c08978fcdcb5"
+  },
+  {
+   "bytes": 4711,
+   "path": "bin/vibe_runner_git.py",
+   "sha256": "b8497e47ad1113dfe13545bd9a6d16bae251bd36255dff4f785b0b65827a7c50"
+  },
+  {
+   "bytes": 1795,
+   "path": "bin/vibe_runner_tmux.py",
+   "sha256": "9b4644e24ed0af5796c9131310070f32caf59e7fc69f6a31f34428b475e90b7d"
   },
   {
    "bytes": 148775,
@@ -2176,9 +2203,9 @@
    "sha256": "9cfa27971f1d08d8f87ff46cefc7d927f49b27e22f2b24a6eade954da4b8a3ec"
   },
   {
-   "bytes": 77100,
+   "bytes": 77175,
    "path": "scripts/setup-vibe.py",
-   "sha256": "c6f66547193d809bde9335554a3482dd98fded2619225cdd5cc496ada8907e77"
+   "sha256": "4c02c3701caf0f9b57bbca0bb2956a6d3fb656967c4d904edb98b59eb74c35b2"
   },
   {
    "bytes": 377,

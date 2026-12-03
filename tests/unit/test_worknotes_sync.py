@@ -1180,25 +1180,35 @@ class MarkStartedTest(RunnerCase):
         self.assertEqual(after_first, self.store_bytes())
 
     def test_runner_invokes_mark_start_between_register_and_copy_notes(self):
-        """Vor: Quelltext ``bin/vibe-run.sh``. Aktion: Positionen prüfen.
+        """Vor: Quelltext ``bin/vibe_runner.py``. Aktion: Positionen prüfen.
         Erwartet: ``mark-start`` steht nach ``worktree-register`` und vor
-        ``copy-notes``; der Aufruf ist nicht blockierend (``|| true``).
+        ``copy-notes``; der Aufruf ist nicht blockierend (``check=False``
+        oder eine Fehlerbehandlung).
         Fehlerfall: kein Aufruf, falsche Reihenfolge oder blockierender
         Fehlschlag."""
-        text = (REPO / "bin" / "vibe-run.sh").read_text(encoding="utf-8")
-        start = text.find("mark-start --project")
+        text = (REPO / "bin" / "vibe_runner.py").read_text(encoding="utf-8")
+        start = text.find('"mark-start"')
         self.assertGreaterEqual(
-            start, 0, "vibe-run.sh ruft kein mark-start --project auf")
-        copy_notes = text.find("copy-notes")
-        self.assertGreater(copy_notes, start,
+            start, 0, "vibe_runner.py ruft kein mark-start auf")
+        project_arg = text.find('"--project"', start)
+        self.assertGreaterEqual(project_arg, 0)
+        self.assertLess(
+            project_arg, start + 200,
+            "mark-start wird nicht mit --project aufgerufen")
+        copy_notes = text.find('"copy-notes"')
+        self.assertGreater(copy_notes, project_arg,
                            "mark-start steht nicht vor copy-notes")
-        register = text.find("worktree-register")
+        register = text.find('"worktree-register"')
         self.assertGreaterEqual(register, 0)
         self.assertLess(register, start,
                         "mark-start steht vor worktree-register")
-        region = text[start:start + 220]
-        self.assertIn("|| true", region,
-                      "mark-start ist blockierend (kein '|| true'): " + region)
+        region = text[start:copy_notes]
+        prefix = text[max(0, start - 200):start]
+        self.assertTrue(
+            "check=False" in region or "except" in region
+            or "_run_logged(" in prefix,
+            "mark-start ist blockierend (kein 'check=False'/Fehlerpfad): "
+            + prefix + region)
 
 
 class PriorityViewTest(RunnerCase):
