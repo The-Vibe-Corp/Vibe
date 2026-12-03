@@ -250,17 +250,16 @@ class SelectionOrderTest(unittest.TestCase):
                          ["T0"]["status"])
         self.assertEqual("T1", self.select(project)["id"])
 
-    def test_draft_entries_are_not_part_of_the_configured_order(self):
-        """GH-47-Anzeige bleibt, Entwürfe priorisieren aber nicht mehr.
+    def test_draft_entries_stay_in_configured_order_but_are_never_selected(self):
+        """Entwürfe dürfen priorisiert werden, laufen aber nie im Läufer.
 
         Vorbedingung: ``PACKAGE_ORDER="T1,T2"``; T1 Entwurf mit Legacy-``P0``,
         T2 offen. Aktion: ``priority_view`` und ``select_package``.
-        Erwartung: ``order`` (die konfigurierte Priorisierung) enthält T1
-        nicht; ``standard`` zeigt T1 weiterhin als „Entwurf“ (GH-47), die
-        wirksame ``queue`` enthält T1 nicht und beginnt mit T2. ``select``
+        Erwartung: ``order`` enthält T1 an der konfigurierten Stelle mit
+        Status „Entwurf“; ``standard`` zeigt T1 weiterhin als „Entwurf“;
+        die wirksame ``queue`` enthält T1 nicht und beginnt mit T2; ``select``
         wählt T2.
-        Fehlerfall: Ein Entwurf erscheint trotz altem PACKAGE_ORDER-Eintrag
-        als priorisiert oder wird gestartet.
+        Fehlerfall: Ein Entwurf fehlt in der Priorisierung oder wird gestartet.
         """
         project = self.project([
             ticket_record("T1", "Entwurf", state="draft", priority="P0"),
@@ -271,14 +270,18 @@ class SelectionOrderTest(unittest.TestCase):
 
         view = self.module.priority_view(project)
 
-        self.assertNotIn(
-            "T1", [entry["id"] for entry in view["order"]],
-            "Ein Entwurf steht weiterhin in der Priorisierungsreihenfolge")
+        order = {entry["id"]: entry for entry in view["order"]}
+        self.assertEqual(
+            ["T1", "T2"], [entry["id"] for entry in view["order"]],
+            "Der priorisierte Entwurf fehlt in der Reihenfolge")
+        self.assertEqual("Entwurf", order["T1"]["status"],
+                         "Der priorisierte Entwurf hat nicht den Status Entwurf")
         standard = {entry["id"]: entry for entry in view["standard"]}
         self.assertEqual("Entwurf", standard["T1"]["status"],
                          "Der Entwurf fehlt in der Anzeige-Standardordnung")
         self.assertEqual("T2", view["queue"][0]["id"])
-        self.assertNotIn("T1", [item["id"] for item in view["queue"]])
+        self.assertNotIn("T1", [item["id"] for item in view["queue"]],
+                         "Ein Entwurf steht in der Läufer-Warteschlange")
         self.assertEqual("T2", self.select(project)["id"])
 
     def test_draft_priority_field_does_not_influence_standard_order(self):
@@ -302,24 +305,30 @@ class SelectionOrderTest(unittest.TestCase):
         self.assertEqual(["D1", "D2"], drafts,
                          "Die Legacy-Priorität eines Entwurfs sortiert noch")
 
-    def test_normalize_order_drops_draft_ids(self):
-        """``normalize_order`` bereinigt alte Entwurfs-Einträge sicher.
+    def test_normalize_order_keeps_draft_ids_and_rejects_unknown(self):
+        """``normalize_order`` übernimmt Entwürfe wie jeden anderen Eintrag.
 
-        Vorbedingung: Speicher mit Entwurf D1 und offenen Ticket T2.
-        Aktion: ``normalize_order`` mit ``D1 T2 D1``.
-        Erwartung: nur ``T2`` (Entwurf und Dublette entfallen); unbekannte
-        Kennungen werden weiterhin als Fehler gemeldet.
-        Fehlerfall: der Entwurf bleibt in der gespeicherten Reihenfolge.
+        Vorbedingung: Speicher mit Entwurf D1, Entwurf D2 und offenem Ticket
+        T2. Aktion: ``normalize_order`` mit ``D1 T2 D1`` und ``D2 D1``.
+        Erwartung: Entwürfe bleiben in der gespeicherten Reihenfolge,
+        Dubletten entfallen; unbekannte Kennungen werden weiterhin als Fehler
+        gemeldet.
+        Fehlerfall: ein Entwurf wird verworfen oder eine unbekannte Kennung
+        still akzeptiert.
         """
         project = self.project([
             ticket_record("D1", "Entwurf", state="draft", priority="P2"),
+            ticket_record("D2", "Zweiter Entwurf", state="draft"),
             ticket_record("T2", "Offen"),
         ])
         normalize_order = self.module.normalize_order
 
         self.assertEqual(
-            ["T2"], normalize_order(project, "D1 T2 D1"),
-            "Ein Entwurf wurde in die Priorisierung übernommen")
+            ["D1", "T2"], normalize_order(project, "D1 T2 D1"),
+            "Ein Entwurf wurde aus der Priorisierung entfernt")
+        self.assertEqual(
+            ["D2", "D1"], normalize_order(project, "D2 D1"),
+            "Entwürfe behalten ihre gespeicherte Reihenfolge nicht")
         with self.assertRaises(ValueError) as caught:
             normalize_order(project, "D1 X9")
         self.assertIn("X9", str(caught.exception),

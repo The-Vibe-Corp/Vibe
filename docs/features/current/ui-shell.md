@@ -110,8 +110,9 @@ without a static sidebar.
   saving, or changing a ticket's status; no full view re-render is needed for
   those UI actions. A run-state transition observed by the poll renders the
   Work view once in place, so an externally started run also shows the locked
-  badge. Running tickets cannot be reordered, and drafts have no rank badge,
-  drag handle, or priority buttons in either view.
+  badge. Running tickets cannot be reordered. Draft cards can be dragged and
+  reordered in the board but still have no rank badge or priority buttons in
+  either view, and the mobile priority strip continues to hide them (GH-160).
 
 ## Visual style
 

@@ -1951,26 +1951,6 @@ class H(BaseHTTPRequestHandler):
                                           "message": message}})
                             return None
                         ticket_set_state(name, tid, state)
-                        # GH-133: Wird ein Ticket zum Entwurf, nimmt es nicht
-                        # mehr an der Priorisierung teil. Die gespeicherte
-                        # Reihenfolge wird sofort bereinigt, damit Board und
-                        # Priorisierungsleiste denselben Stand sehen.
-                        if state == "draft":
-                            try:
-                                current = " ".join(
-                                    vibe_packages.package_order(
-                                        vibe.ppath(name)))
-                                cleaned = vibe_packages.normalize_order(
-                                    vibe.ppath(name), current)
-                                vibe.set_env_values(name, {
-                                    vibe_packages.ORDER_KEY:
-                                        " ".join(cleaned)})
-                            except (ValueError, OSError,
-                                    vibe_storage.StorageError):
-                                # Unbekannte Altlasten oder ein paralleler
-                                # Schreibvorgang dürfen den Statuswechsel
-                                # nicht blockieren.
-                                pass
                         ok, msg = True, f"{tid} auf {state} gesetzt"
                     elif act == "close":
                         # GH-82: Abschließen ist dem Läufer vorbehalten und

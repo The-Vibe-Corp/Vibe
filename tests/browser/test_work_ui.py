@@ -1123,6 +1123,12 @@ class PrioritizationRulesTest(AP22WorkBrowserTest):
         ).evaluate_all(
             "els => els.map(e => e.getAttribute('data-nv-ticket'))")
 
+    def draft_order(self):
+        return self.page.locator(
+            "article[data-nv-col='draft'] article[data-nv-ticket]"
+        ).evaluate_all(
+            "els => els.map(e => e.getAttribute('data-nv-ticket'))")
+
     def strip_order(self):
         return self.page.locator(
             "div[data-nv-priority-strip] [data-nv-priority-id]"
@@ -1377,30 +1383,35 @@ class PrioritizationRulesTest(AP22WorkBrowserTest):
         self.assert_clean_page()
 
     # ------------------------------------------- 2. Entwürfe ohne Priorität
-    def test_draft_has_no_priority_ui_and_legacy_priority_is_dropped(self):
-        """Entwürfe tragen keine Priorisierung — auch nicht als Altlast.
+    def test_draft_card_is_draggable_without_priority_ui(self):
+        """Ein Entwurf ist verschiebbar, trägt aber keine Priorisierung.
 
-        Vorbedingung: Entwurf mit Legacy-``P0`` in der gespeicherten
-        Reihenfolge, daneben eine Ready-Karte. Aktion: Board öffnen und den
-        Entwurf auf Ready ziehen. Erwartung: der Entwurf steht nicht mehr in
-        ``/api/priority``; seine Karte zeigt kein Rang-Badge, keine ↑/↓-Knöpfe,
-        keinen Drag-Griff und ist nicht dragbar; der Zustand bleibt ``draft``.
-        Fehlerfall: ein Entwurf ist priorisierbar oder verschiebbar.
+        Vorbedingung: Entwurf mit Legacy-``P0`` und Ready-Karte, beide in der
+        gespeicherten Reihenfolge. Aktion: Board öffnen. Erwartung: der
+        Entwurf steht in ``/api/priority`` mit Status „Entwurf“; seine Karte
+        zeigt kein Rang-Badge, keine ↑/↓-Knöpfe und keinen Drag-Griff, ist
+        aber als Drag-Quelle aktiviert. Fehlerfall: ein Entwurf ist
+        priorisierbar oder nicht mehr verschiebbar.
         """
         self.write_store([
             ticket("D1", "Entwurf mit Priorität", state="draft", priority="P0"),
             ticket("AP1", "Bereit"),
         ])
         self.set_priority(["D1", "AP1"])
-
-        self.assertNotIn(
+        self.assertIn(
             "D1", self.priority_ids(),
-            "Der Entwurf steht noch in der Priorisierungsreihenfolge")
+            "Der Entwurf steht nicht in der Priorisierungsreihenfolge")
         self.open_work()
         self.page.locator("div[data-nv-board]").first.wait_for(
             state="visible", timeout=20000)
-        card = self.card("D1")
 
+        view = self.api_json("/api/priority?name=" + PROJECT)
+        by_id = {str(entry.get("id") or ""): entry
+                 for entry in view.get("order", [])}
+        self.assertEqual("Entwurf", by_id.get("D1", {}).get("status"),
+                         "Der priorisierte Entwurf hat nicht den Status Entwurf")
+
+        card = self.card("D1")
         self.assertEqual(
             0, card.locator("[data-nv-prio-badge]").count(),
             "Die Entwurfskarte zeigt ein Prioritäts-Badge")
@@ -1410,15 +1421,62 @@ class PrioritizationRulesTest(AP22WorkBrowserTest):
             self.assertEqual(
                 0, card.locator(selector).count(),
                 "Die Entwurfskarte bietet noch " + selector + " an")
-        self.assertIn(
-            card.get_attribute("draggable"), (None, "false"),
-            "Die Entwurfskarte ist weiterhin dragbar")
+        self.assertEqual(
+            "true", card.get_attribute("draggable"),
+            "Die Entwurfskarte ist nicht dragbar")
+        self.assert_clean_page()
 
-        self.assertTrue(self.dispatch_drag("D1", "ready", 0),
+    def test_draft_cards_reorder_in_draft_column_and_persist(self):
+        """Entwürfe lassen sich in der Entwurfsspalte umordnen und speichern.
+
+        Vorbedingung: zwei Entwürfe und eine Ready-Karte, Reihenfolge
+        gespeichert, Desktop-Board. Aktion: die erste Entwurfskarte per DnD
+        hinter die zweite ziehen, danach ``NV.render()`` ohne Dokument-Reload.
+        Erwartung: ``/api/priority`` und die Entwurfsspalte zeigen D2 vor D1;
+        die Ready-Karte bleibt priorisiert; die neue Ordnung bleibt nach dem
+        lokalen Re-Render erhalten.
+        Fehlerfall: eine Entwurfsumordnung wird ignoriert oder geht verloren.
+        """
+        self.write_store([
+            ticket("D1", "Entwurf eins", state="draft"),
+            ticket("D2", "Entwurf zwei", state="draft"),
+            ticket("AP1", "Bereit"),
+        ])
+        self.set_priority(["AP1", "D1", "D2"])
+        self.open_work()
+        self.page.locator("div[data-nv-board]").first.wait_for(
+            state="visible", timeout=20000)
+        self.assertEqual(["D1", "D2"], self.draft_order(),
+                         "Vorbedingung: Entwurfsreihenfolge stimmt nicht")
+        self.set_sync_marker()
+
+        self.assertTrue(self.dispatch_drag("D1", "draft", 1),
                         "Die Entwurfskarte wurde nicht gefunden")
-        self.page.wait_for_timeout(400)
-        self.assertEqual("draft", self.records()["D1"]["state"],
-                         "Ein Entwurf wurde per Drag freigegeben")
+
+        def drafts_persisted():
+            ids = self.priority_ids()
+            return ("D1" in ids and "D2" in ids
+                    and ids.index("D2") < ids.index("D1"))
+
+        self.wait_until(
+            drafts_persisted,
+            message="Die neue Entwurfsreihenfolge wurde nicht gespeichert: "
+            + repr(self.priority_ids()))
+        self.assertIn("AP1", self.priority_ids(),
+                      "Die Ready-Karte fiel aus der Priorisierung")
+        self.wait_until(
+            lambda: self.draft_order()[:2] == ["D2", "D1"],
+            message="Die Entwurfsspalte zeigt die alte Reihenfolge: "
+            + repr(self.draft_order()))
+        self.assert_no_document_reload()
+
+        self.page.evaluate("() => NV.render()")
+        self.wait_until(
+            lambda: self.draft_order() == ["D2", "D1"],
+            message="Die Entwurfsreihenfolge hielt dem Re-Render nicht stand: "
+            + repr(self.draft_order()))
+        self.assertEqual(["AP1"], self.ready_order(),
+                         "Die Ready-Karte verlor ihre Spalte beim Re-Render")
         self.assert_clean_page()
 
     # --------------------------------------- 3. Board/Strip-Synchronisation
@@ -1502,16 +1560,89 @@ class PrioritizationRulesTest(AP22WorkBrowserTest):
         self.assert_no_document_reload()
         self.assert_clean_page()
 
-    def test_status_change_refreshes_priority_order_and_strip_in_place(self):
-        """Ein Wechsel nach Entwurf entfernt die Karte aus beiden Ansichten.
+    def test_strip_ready_reorder_preserves_saved_draft_order(self):
+        """Eine Ready-Umordnung in der Leiste überschreibt die Entwurfsordnung nicht.
+
+        Vorbedingung: zwei Entwürfe und zwei Ready-Tickets sind verschränkt
+        konfiguriert (D1, AP1, D2, AP2); mobiler Viewport. Aktion: AP1 in der
+        Priorisierungsleiste per ↓ hinter AP2 schieben, danach ohne
+        Dokument-Reload auf Desktop wechseln und ``NV.render()`` aufrufen.
+        Erwartung: die Leiste zeigt nur AP1/AP2; ``/api/priority`` enthält
+        weiterhin D1 und D2 in ihrer relativen Reihenfolge und die neue
+        Ready-Reihenfolge AP2 vor AP1; die Entwurfsspalte zeigt D1 vor D2.
+        Fehlerfall: das Speichern der Leiste überschreibt ``PACKAGE_ORDER``
+        und löscht die zuvor gespeicherte Entwurfsordnung.
+        """
+        self.write_store([
+            ticket("D1", "Entwurf eins", state="draft"),
+            ticket("D2", "Entwurf zwei", state="draft"),
+            ticket("AP1", "Bereit eins"),
+            ticket("AP2", "Bereit zwei"),
+        ])
+        self.set_priority(["D1", "AP1", "D2", "AP2"])
+        self.assertEqual(
+            ["D1", "AP1", "D2", "AP2"], self.priority_ids(),
+            "Vorbedingung: die verschränkte Reihenfolge wurde nicht gespeichert")
+
+        self.page.set_viewport_size({"width": 600, "height": 800})
+        self.open_work()
+        strip = self.page.locator("div[data-nv-priority-strip]").first
+        strip.wait_for(state="visible", timeout=20000)
+        self.assertEqual(
+            ["AP1", "AP2"], self.strip_order(),
+            "Die Leiste zeigt nicht ausschließlich die Ready-Tickets")
+        self.set_sync_marker()
+
+        strip.locator(
+            "[data-nv-priority-id='AP1'] button[data-nv-action='priority-down']"
+        ).first.click()
+
+        def ready_ids(ids):
+            return [identifier for identifier in ids
+                    if identifier in ("AP1", "AP2")]
+
+        self.wait_until(
+            lambda: ready_ids(self.priority_ids()) == ["AP2", "AP1"],
+            message="Die Leiste speicherte die neue Ready-Reihenfolge nicht: "
+            + repr(self.priority_ids()))
+        ids = self.priority_ids()
+        self.assertIn(
+            "D1", ids,
+            "Das Speichern der Leiste löschte die Entwurfsordnung: "
+            + repr(ids))
+        self.assertIn(
+            "D2", ids,
+            "Das Speichern der Leiste löschte die Entwurfsordnung: "
+            + repr(ids))
+        self.assertLess(
+            ids.index("D1"), ids.index("D2"),
+            "Die relative Entwurfsreihenfolge ging verloren: " + repr(ids))
+
+        self.page.set_viewport_size({"width": 1500, "height": 1100})
+        self.page.evaluate("() => NV.render()")
+        self.page.locator("div[data-nv-board]").first.wait_for(
+            state="visible", timeout=20000)
+        self.wait_until(
+            lambda: self.draft_order() == ["D1", "D2"],
+            message="Die gespeicherte Entwurfsreihenfolge überlebte den "
+            "Wechsel auf Desktop nicht: " + repr(self.draft_order()))
+        self.assertEqual(
+            ["AP2", "AP1"], self.ready_order(),
+            "Die neue Ready-Reihenfolge überlebte den Wechsel auf Desktop "
+            "nicht: " + repr(self.ready_order()))
+        self.assert_no_document_reload()
+        self.assert_clean_page()
+
+    def test_status_change_to_draft_keeps_order_but_hides_rank_and_strip(self):
+        """Ein Wechsel nach Entwurf behält die Ordnung, blendet aber Rang und Leiste aus.
 
         Vorbedingung: Ready- und Läufer-Karte, beide priorisiert, mobiler
         Viewport. Aktion: Läufer über den Entwurf-Knopf in den Entwurf
-        schicken. Erwartung: die Karte steht nicht mehr in ``/api/priority``
-        und nicht mehr in der Leiste, trägt kein Rang-Badge mehr, und die
-        Ansicht wurde nicht vollständig neu geladen.
-        Fehlerfall: nach dem Statuswechsel bleibt eine veraltete Priorisierung
-        sichtbar.
+        schicken. Erwartung: die Karte bleibt in ``/api/priority``, die Leiste
+        zeigt den Entwurf jedoch nicht mehr, und die Karte trägt kein
+        Rang-Badge und keine ↑/↓-Knöpfe; kein Voll-Neuladen.
+        Fehlerfall: der Statuswechsel löscht die gespeicherte Ordnung oder
+        lässt den Entwurf priorisierbar aussehen.
         """
         self.write_store([
             ticket("AP1", "Bereit"),
@@ -1531,14 +1662,20 @@ class PrioritizationRulesTest(AP22WorkBrowserTest):
             lambda: self.records()["AP2"]["state"] == "draft",
             message="Der Statuswechsel wurde nicht gespeichert")
         self.wait_until(
-            lambda: "AP2" not in self.priority_ids(),
-            message="Der Entwurf steht noch in der Priorisierung")
-        self.wait_until(
             lambda: "AP2" not in self.strip_order(),
             message="Die Leiste zeigt den Entwurf noch")
+        self.assertIn(
+            "AP2", self.priority_ids(),
+            "Der Statuswechsel entfernte den Entwurf aus der Ordnung")
+        card = self.card("AP2")
         self.assertEqual(
-            0, self.card("AP2").locator("[data-nv-prio-badge]").count(),
+            0, card.locator("[data-nv-prio-badge]").count(),
             "Der Entwurf behielt sein Rang-Badge")
+        for selector in ("button[data-nv-action='priority-up']",
+                         "button[data-nv-action='priority-down']"):
+            self.assertEqual(
+                0, card.locator(selector).count(),
+                "Der Entwurf bietet noch " + selector + " an")
         self.assert_no_document_reload()
         self.assert_clean_page()
 
@@ -3304,13 +3441,12 @@ class GH56WorkBrowserTest(unittest.TestCase):
                       "Die Detailansicht zeigt nicht den vollständigen Titel")
         self.assert_clean_page()
 
-    def test_03_draft_is_not_a_drag_source(self):
-        """Entwürfe werden nicht per Drag & Drop freigegeben (GH-133).
+    def test_03_draft_can_be_dragged_to_ready(self):
+        """Ein Entwurf wird per Drag & Drop freigegeben (GH-56).
 
         Vorbedingung: AP3 in draft, AP1 bereit. Aktion: HTML5-Drag von AP3
-        auf die Ready-Spalte. Erwartung: kein Zustandswechsel; AP3 bleibt in
-        der Draft-Spalte. Der Zustandswechsel läuft über den Freigeben-Knopf.
-        Fehlerfall: eine Entwurfskarte ist weiterhin per Drag verschiebbar.
+        auf die Ready-Spalte. Erwartung: Store state=open; AP3 steht in der
+        Ready-Spalte. Fehlerfall: eine Entwurfskarte bleibt gesperrt.
         """
         self.write_store([
             ticket("AP3", "Nur Entwurf", state="draft"),
@@ -3321,12 +3457,13 @@ class GH56WorkBrowserTest(unittest.TestCase):
         self.assertTrue(self.drag_ticket("AP3", "ready"),
                         "Die Draft-Karte wurde nicht gefunden")
 
-        self.page.wait_for_timeout(300)
-        self.assertEqual("draft", self.read_store()["AP3"]["state"],
-                         "DnD Draft→Ready hat den Zustand doch geändert")
-        self.assertEqual(1, self.col("draft").locator(
-            "article[data-nv-ticket='AP3']").count(),
-            "AP3 ist wider Erwarten in die Ready-Spalte gewechselt")
+        self.wait_until(
+            lambda: self.read_store()["AP3"]["state"] == "open",
+            message="DnD Draft→Ready hat nicht state=open gespeichert")
+        self.wait_until(
+            lambda: self.col("ready").locator(
+                "article[data-nv-ticket='AP3']").count() == 1,
+            message="AP3 ist in der UI nicht in die Ready-Spalte gewechselt")
         self.assert_clean_page()
 
     def test_04_drag_ready_to_draft_updates_state(self):
@@ -3358,7 +3495,7 @@ class GH56WorkBrowserTest(unittest.TestCase):
         Vorbedingung: Draft- und Ready-Karte. Aktion: dragstart und dragover
         einer Ready-Karte auf die Draft-Spalte ohne drop, danach dragend.
         Erwartung: Ghost und Drop-Marker sichtbar und nach dragend wieder
-        entfernt; Status unverändert. (Entwürfe sind keine Drag-Quelle.)
+        entfernt; Status unverändert. (Draft und Ready sind Drag-Quellen.)
         """
         self.write_store([
             ticket("AP3", "Nur Entwurf", state="draft"),
@@ -3389,7 +3526,7 @@ class GH56WorkBrowserTest(unittest.TestCase):
         Vorbedingung: AP1 bereit; /api/ticket antwortet mit einem Fehler.
         Aktion: Drag Ready→Draft. Erwartung: Karte bleibt in Ready, Store bleibt
         unverändert (optimistische Anzeige wird zurückgerollt). Der Test nutzt
-        eine erlaubte Drag-Quelle; Entwürfe sind gesperrt.
+        eine erlaubte Drag-Quelle (Ready).
         """
         self.write_store([
             ticket("AP3", "Nur Entwurf", state="draft"),
@@ -4799,14 +4936,14 @@ class GH67WorkBrowserTest(unittest.TestCase):
         self.wait_until(lambda: self.read_store()["AP1"]["state"] == "draft",
                         message="„Entwurf“ speichert nicht state=draft")
 
-    def test_16_dnd_state_mapping_and_inert_draft(self):
-        """AP6: Ready→Draft per DnD; Draft ist keine Drag-Quelle (GH-133).
+    def test_16_dnd_state_mapping_between_draft_and_ready(self):
+        """AP6: DnD wechselt in beide Richtungen zwischen Draft und Ready.
 
         Vorbedingung: zwei Ready-Tickets. Aktion: AP1 per DnD in die Draft-
-        Spalte ziehen, danach versuchen, diesen Entwurf zurück nach Ready zu
-        ziehen. Erwartung: der erste Wechsel speichert draft; der Rückweg per
-        Drag ändert nichts (der Freigeben-Knopf bleibt der Bedienweg).
-        Fehlerfall: ein Entwurf ist per Drag & Drop verschiebbar.
+        Spalte ziehen, danach zurück nach Ready. Erwartung: der erste Wechsel
+        speichert draft; der Rückweg speichert open und die Karte steht wieder
+        in der Ready-Spalte.
+        Fehlerfall: ein Entwurf ist per Drag & Drop gesperrt.
         """
         self.write_store([
             ticket("AP1", "Ready A"),
@@ -4818,9 +4955,12 @@ class GH67WorkBrowserTest(unittest.TestCase):
         self.wait_until(lambda: self.read_store()["AP1"]["state"] == "draft",
                         message="DnD Ready→Draft speichert nicht draft")
         self.assertTrue(self.drag_ticket("AP1", "ready"))
-        self.page.wait_for_timeout(300)
-        self.assertEqual("draft", self.read_store()["AP1"]["state"],
-                         "Ein Entwurf wurde per Drag nach Ready verschoben")
+        self.wait_until(lambda: self.read_store()["AP1"]["state"] == "open",
+                        message="DnD Draft→Ready speichert nicht open")
+        self.wait_until(
+            lambda: self.col("ready").locator(
+                "article[data-nv-ticket='AP1']").count() == 1,
+            message="AP1 ist in der UI nicht in die Ready-Spalte gewechselt")
 
     def test_17_viewing_detail_does_not_change_state(self):
         """AP6: reines Anzeigen ändert den gespeicherten Zustand nicht.

@@ -1,6 +1,16 @@
 {
  "aenderungen": [
  {
+  "arbeitspaket": "GH-160",
+  "dateien": [
+   "bin/vibe_packages.py",
+   "bin/vibe-web.py",
+   "bin/web/nova-project.js"
+  ],
+  "datum": "2026-12-03",
+  "grund": "GH-160: Entwurfskarten im Arbeit-Board sind wieder ziehbar und in der Entwurfsspalte sowie zwischen Entwurf und Bereit umsortierbar; ihre gewaehlte Reihenfolge wird ueber /api/priority gespeichert. priority_view fuehrt konfigurierte Entwuerfe mit Status 'Entwurf' in order, normalize_order behaelt bekannte Entwurfs-IDs, und ein Statuswechsel nach Entwurf bereinigt PACKAGE_ORDER nicht mehr; Entwuerfe bleiben aus queue und Auswahl ausgeschlossen. Die Oberflaeche zeigt fuer Entwuerfe weiterhin kein Rang-Badge und keine Pfeilknoepfe, die Ready-Raenge zaehlen nur Nicht-Entwuerfe, und die mobile Priorisierungsleiste blendet Entwuerfe weiter aus. Eine Ready-Umordnung in dieser Leiste speichert die sichtbaren Ready-IDs in die gemeinsame Ordnung zurueck, sodass gespeicherte Entwuerfe ihre relative Reihenfolge und Laeufer ihre Ankerposition behalten. Laeufer bleiben gesperrt (keine Ziehquelle, kein Ziel, keine Umordnungsbedienung). Groesse und SHA-256 der betroffenen Manifest-Dateien wurden aktualisiert."
+ },
+ {
   "arbeitspaket": "GH-161",
   "dateien": [
    "bin/vibe",
@@ -1909,9 +1919,9 @@
    "sha256": "cd7ed1d67d8aa2b0ec31d967a68118d65320e992caaf549b32f3367694b8a300"
   },
   {
-   "bytes": 148342,
+   "bytes": 147111,
    "path": "bin/vibe-web.py",
-   "sha256": "23b8bfb1e8647195ba4a1fa4f951de93a104606af7156c44dc60ee668e788032"
+   "sha256": "553b6b55fa91806f48087b05c7cab2e2f0039aba2231c9c7b98c04c2e9d1b4a2"
   },
   {
    "bytes": 5189,
@@ -1969,9 +1979,9 @@
    "sha256": "2d5f5b9b1a1d3f74082985fc4c9c51ecbb0191f3a8b508cd9f5ac0f967d6d5bd"
   },
   {
-   "bytes": 84948,
+   "bytes": 84867,
    "path": "bin/vibe_packages.py",
-   "sha256": "46a637eba268556f633d65e47f362465a291d1269cfc00d4fd1298ed265687ab"
+   "sha256": "fba23991d48ea47e3c89f6f61127b5f282794e246604593e5cd78486ed3fe739"
   },
   {
    "bytes": 21479,
@@ -2074,9 +2084,9 @@
    "sha256": "902c2db6cc492c00f375a881790554cbc4c57f77b9862ab8c0dd3513d30cd9ec"
   },
   {
-   "bytes": 143759,
+   "bytes": 145767,
    "path": "bin/web/nova-project.js",
-   "sha256": "01cc51b9102a7a16815775ee6c74c476140992e2545f4a5c0d769ecfdc742ecf"
+   "sha256": "72c0a4c328580ae36d0fbbc13e2f21d89d7b829f7fed4cb2983c1998661a9f26"
   },
   {
    "bytes": 96758,
