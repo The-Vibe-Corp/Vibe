@@ -1900,6 +1900,17 @@
    ],
    "datum": "2026-11-29",
    "grund": "GH-133: Laeufer-Tickets tragen ein eigenes Badge und sind von der Priorisierung ausgenommen; weder Board noch Priorisierungsleiste bieten fuer sie Ziehen oder Pfeilknoepfe. Entwuerfe haben keine Prioritaet mehr: normalize verwirft einen alten Wert, priority_view blendet Entwuerfe aus order aus, priority/standard_key ignorieren Legacy-Werte und normalize_order entfernt Entwurfs-IDs; ein Statuswechsel nach Entwurf bereinigt PACKAGE_ORDER sofort. Board und Leiste teilen eine Ordnung am Wurzelknoten der Arbeitsansicht: POST /api/priority liefert die frische Ansicht, die beide Darstellungen ohne NV.render uebernehmen; nach Statuswechseln wird /api/priority neu geladen und in place angewandt. Ein externer Laufstart oder -stopp wird von der Laufabfrage erkannt und laedt die Arbeitsansicht einmalig neu, damit Karten, Badges und Ziehbarkeit dem Store folgen. Groessen und SHA-256 der betroffenen Manifest-Dateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-153",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py",
+    "docs/features/GH-153.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-03",
+   "grund": "AP-REFACTOR-02: Der Import von bin/vibe und bin/vibe-web.py löst keine Pfade mehr und führt keine Dateisystem- oder Konfigurationsarbeit aus. get_paths() löst genau einmal beim ersten Bedarf auf und füllt die abgeleiteten Modulnamen mit setdefault, damit Test-Overrides wie cli.TPL erhalten bleiben; ein PEP-562-__getattr__ hält PATHS/PORT für bestehende Aufrufer lesbar. Die beim Import nur gelesene Umgebung wird für die spätere Auflösung festgehalten, damit Test- und Neustartverhalten unverändert bleiben. Größe und SHA-256 der beiden geänderten Programmdateien wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-154."
   }
  ],
  "files": [
@@ -1909,9 +1920,9 @@
    "sha256": "f5e9382967c9833066a55808829f3750fc8e1181b170cafd222c37048bb49a77"
   },
   {
-   "bytes": 276164,
+   "bytes": 278959,
    "path": "bin/vibe",
-   "sha256": "798eb67ba9f4acbd3c467f35094538eb354cedf86a6bfb65c5e1d4fa90d58afd"
+   "sha256": "06e122d70a38aec39863d5c2085f21b3dc22032623e18511bab9c59863bd103f"
   },
   {
    "bytes": 92334,
@@ -1919,9 +1930,9 @@
    "sha256": "cd7ed1d67d8aa2b0ec31d967a68118d65320e992caaf549b32f3367694b8a300"
   },
   {
-   "bytes": 147111,
+   "bytes": 148775,
    "path": "bin/vibe-web.py",
-   "sha256": "553b6b55fa91806f48087b05c7cab2e2f0039aba2231c9c7b98c04c2e9d1b4a2"
+   "sha256": "e6be7602537f6d17620dc6d1625cd407c6ab0c9a727ea9f451baa47a735a64b4"
   },
   {
    "bytes": 5189,
