@@ -46,18 +46,53 @@ import vibe_issues  # pylint: disable=wrong-import-position
 import vibe_services  # pylint: disable=wrong-import-position
 import vibe_gates  # pylint: disable=wrong-import-position
 
-try:
-    PATHS = vibe_paths.resolve()
-except vibe_paths.ConfigError as error:
-    raise SystemExit("Pfadkonfiguration: " + str(error)) from error
+# AP-REFACTOR-02: Der Import dieses Moduls löst keine Pfade und führt keine
+# Dateisystem- oder Konfigurationsarbeit aus. ``get_paths()`` löst genau
+# einmal auf und legt die abgeleiteten Namen im Modulnamensraum ab; bereits
+# gesetzte Werte (etwa aus dem __main__-Block) bleiben dabei erhalten.
+_PATHS = None
+# Die Umgebung wird beim Import nur gelesen (kein Pfad, keine Datei): Die
+# spätere Auflösung sieht damit dieselben Variablen wie zuvor die Auflösung
+# im Modulkopf. Das hält Test- und Neustartverhalten unverändert.
+_PATHS_ENVIRON = dict(os.environ)
+_PATH_GLOBALS = {
+    "PORT": lambda paths: paths.ui_port,
+    "BIND": lambda paths: paths.ui_bind,
+    "TOKFILE": lambda paths: os.path.join(paths.runtime, "web.token"),
+    "INSTFILE": lambda paths: os.path.join(paths.runtime, "web.instance"),
+}
 
-PORT = PATHS.ui_port
-BIND = PATHS.ui_bind
+
+def _init_path_globals():
+    for name, derive in _PATH_GLOBALS.items():
+        globals().setdefault(name, derive(_PATHS))
+
+
+def get_paths():
+    """Löst die Pfade beim ersten Bedarf auf und liefert sie danach gecacht."""
+    global _PATHS
+    if _PATHS is None:
+        try:
+            _PATHS = vibe_paths.resolve(environ=_PATHS_ENVIRON)
+        except vibe_paths.ConfigError as error:
+            raise SystemExit("Pfadkonfiguration: " + str(error)) from error
+        _init_path_globals()
+    return _PATHS
+
+
+def __getattr__(name):
+    """PEP 562: PATHS und abgeleitete Namen bleiben ohne Import-Nebenwirkung lesbar."""
+    if name == "PATHS":
+        return get_paths()
+    if name in _PATH_GLOBALS:
+        get_paths()
+        return globals()[name]
+    raise AttributeError(name)
+
+
 MAX_BODY = 1024 * 1024
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
-TOKFILE = os.path.join(PATHS.runtime, "web.token")
-INSTFILE = os.path.join(PATHS.runtime, "web.instance")
 # Erst prepare_runtime() beim echten Start setzt Token und Instanzkennung.
 # Der Import dieses Moduls bleibt damit frei von Dateisystem-Nebenwirkungen.
 TOKEN = None
@@ -140,8 +175,9 @@ def prepare_runtime():
     Verzeichnisse, keine Tokendateien, kein Serverprozess. Die Kennungen
     werden als Paar zurückgegeben.
     """
+    get_paths()
     try:
-        vibe_paths.ensure(PATHS, "runtime")
+        vibe_paths.ensure(get_paths(), "runtime")
     except vibe_paths.ConfigError as error:
         raise SystemExit("Pfadkonfiguration: " + str(error)) from error
     token = ""
@@ -202,6 +238,7 @@ def origin_allowed(value):
     laufenden Dashboard passen, damit eine Instanz nicht für eine andere
     missbraucht werden kann.
     """
+    get_paths()
     if not value:
         return True
     try:
@@ -571,7 +608,7 @@ def run_is_active(name):
 def opencode_password():
     """Liest das opencode-Serverkennwort; es wird nie zurückgegeben oder geloggt."""
     try:
-        with open(os.path.join(PATHS.runtime, "opencode.password"), encoding="utf-8") as handle:
+        with open(os.path.join(get_paths().runtime, "opencode.password"), encoding="utf-8") as handle:
             return handle.read().strip()
     except OSError:
         return ""
@@ -680,7 +717,7 @@ def steer_project(name, text, session=None):
     # gehen könnte. Die Auswahl wird vor dem Session-Bezug geprüft; eine
     # unlesbare/unbekannte Auswahl verhält sich wie bisher (opencode).
     try:
-        selected = vibe_harness.read_selection(PATHS.state)
+        selected = vibe_harness.read_selection(get_paths().state)
     except vibe_harness.HarnessError:
         selected = "opencode"
     if not vibe_harness.supports(selected, "steer"):
@@ -763,7 +800,7 @@ def start_continue(name):
             "keine Session hinterlassen."
         )
     try:
-        selected = vibe_harness.read_selection(PATHS.state)
+        selected = vibe_harness.read_selection(get_paths().state)
     except vibe_harness.HarnessError:
         selected = "opencode"
     if not vibe_harness.supports(selected, "continue"):
@@ -774,7 +811,7 @@ def start_continue(name):
         )
     # AP4 (T-W1): Hat die Session einen Worktree-/Paket-Anhang, wird der
     # Paket-Hinweis an den Läufer weitergereicht (Reattach über die Registry).
-    entry = vibe_runs.SessionRegistry(PATHS.runtime).get(session)
+    entry = vibe_runs.SessionRegistry(get_paths().runtime).get(session)
     resume_package = ""
     if entry and str(entry.get("package_id") or "").strip():
         resume_package = str(entry["package_id"]).strip()
@@ -791,7 +828,7 @@ def session_resume_supported():
     verlässliche Angabe wird konservativ ``False`` gemeldet.
     """
     try:
-        selected = vibe_harness.read_selection(PATHS.state)
+        selected = vibe_harness.read_selection(get_paths().state)
     except vibe_harness.HarnessError:
         return False
     return bool(vibe_harness.supports(selected, "continue"))
@@ -829,7 +866,7 @@ def reload_ui_data():
     behandelt zu werden — Allowlist/Kennwort würden sonst unbemerkt weichen.
     """
     try:
-        data = vibe_ui_config.load(PATHS.state)
+        data = vibe_ui_config.load(get_paths().state)
     except vibe_ui_config.ConfigError:
         return False
     UI_DATA.clear()
@@ -844,6 +881,7 @@ def restart_required():
     hält die Werte seines Starts. weicht der geplante Zustand vom laufenden
     ab, zeigt die Oberfläche den Neustart-Hinweis.
     """
+    get_paths()
     planned_port = UI_DATA.get("ui_port") if UI_DATA.get("ui_port") is not None else PORT
     planned_bind = UI_DATA.get("ui_bind") if UI_DATA.get("ui_bind") is not None else BIND
     return planned_port != PORT or planned_bind != BIND
@@ -851,6 +889,7 @@ def restart_required():
 
 def security_data():
     """Zugriffssicherheit als Ansichtsobjekt, ohne Kennwort- oder Hash-Auskunft."""
+    get_paths()
     return {
         "port": PORT,
         "bind": BIND,
@@ -940,8 +979,8 @@ def _gates_view(project=None):
     zusätzlich ``default``, ``global`` und ``override`` je Schranke.
     """
     folder = vibe.ppath(project) if project else None
-    result = vibe_gates.effective(PATHS.state, folder)
-    global_data, _problem = vibe_gates.load(PATHS.state)
+    result = vibe_gates.effective(get_paths().state, folder)
+    global_data, _problem = vibe_gates.load(get_paths().state)
     env_data = (vibe_gates.read_env(
         os.path.join(folder, ".vibe", "project.env")) if folder else {})
     gates, defaults, overrides, globals_ = {}, {}, {}, {}
@@ -962,7 +1001,7 @@ def _gates_view(project=None):
         "defaults": defaults,
         "overrides": overrides,
         "global": globals_,
-        "lines": vibe_gates.describe(PATHS.state, folder),
+        "lines": vibe_gates.describe(get_paths().state, folder),
     }
     if result["problems"]:
         answer["problems"] = result["problems"]
@@ -999,7 +1038,7 @@ def _gates_batch_set(project, values):
             vibe.set_env_values(project, env_values, quote=False)
         else:
             for key, value in parsed.items():
-                vibe_gates.save(PATHS.state, key, value)
+                vibe_gates.save(get_paths().state, key, value)
     except (AssertionError, ValueError, OSError) as error:
         return {"ok": False, "message": str(error)}
     return _gates_view(project)
@@ -1030,7 +1069,7 @@ def _gates_set(key, value, project=None):
             env_key = vibe_gates.PROJECT_ENV_KEYS[key]
             vibe.set_env_values(project, {env_key: parsed if not removing else None}, quote=False)
         else:
-            vibe_gates.save(PATHS.state, key, parsed)
+            vibe_gates.save(get_paths().state, key, parsed)
     except (AssertionError, ValueError, OSError) as error:
         return {"ok": False, "message": str(error)}
     return _gates_view(project or None)
@@ -1109,7 +1148,7 @@ def _sessions_set(action, limit, project=None):
             f"Session-Limit muss 1 bis {vibe_runs.SESSION_LIMIT_MAX} sein: "
             f"{limit!r}")}
     try:
-        registry = vibe_runs.SessionRegistry(PATHS.runtime)
+        registry = vibe_runs.SessionRegistry(get_paths().runtime)
         if project:
             value = registry.set_project_limit(vibe.ppath(project), limit)
         else:
@@ -1137,7 +1176,7 @@ def _emu(action):
     script = os.path.join(folder, "scripts", "emulator-" + action + ".sh")
     if not os.path.isfile(script):
         return False, "Emulator-Skript fehlt: " + script
-    log_path = os.path.join(PATHS.runtime, "emulator-" + project + ".log")
+    log_path = os.path.join(get_paths().runtime, "emulator-" + project + ".log")
     try:
         # Bewusster Hintergrundstart: die Antwort wartet nicht auf das Skript.
         with open(log_path, "a", encoding="utf-8") as log:
@@ -1305,7 +1344,8 @@ class H(BaseHTTPRequestHandler):
         return value
 
     def _health(self):
-        release = vibe_paths.release_info(PATHS)
+        get_paths()
+        release = vibe_paths.release_info(get_paths())
         self._send(200, {
             "ok": True,
             "app": "vibe",
@@ -1363,7 +1403,7 @@ class H(BaseHTTPRequestHandler):
             if u.path == "/api/settings":
                 # GH-117: persistente Nutzereinstellungen (auth wie die
                 # uebrigen APIs), Ansicht ohne Geheimnisse.
-                return self._send(200, vibe_settings.view(PATHS.state))
+                return self._send(200, vibe_settings.view(get_paths().state))
             if u.path == "/api/projects":
                 return self._send(200, [vibe_services.project_row(vibe, n) for n in vibe.projects()])
             if u.path == "/api/run-state":
@@ -1387,12 +1427,12 @@ class H(BaseHTTPRequestHandler):
                 else:
                     # F34: Ohne explizites Limit gilt das Projekt-Override;
                     # sonst bleibt das globale Registerlimit wirksam.
-                    registry = vibe_runs.SessionRegistry(PATHS.runtime)
+                    registry = vibe_runs.SessionRegistry(get_paths().runtime)
                     override = registry.project_limit(vibe.ppath(n)) if n else None
                     effective = (override if override is not None
                                  else registry.limit())
                 entries = vibe_runs.session_overview(
-                    PATHS.runtime, project=vibe.ppath(n), limit=limit,
+                    get_paths().runtime, project=vibe.ppath(n), limit=limit,
                     text=q.get("text", [""])[0] or None)
                 packages = sessions_packages(vibe.ppath(n))
                 # GH-99: Nur Sessions mit einer gespeicherten Paketzuordnung
@@ -1484,7 +1524,7 @@ class H(BaseHTTPRequestHandler):
                     "description": entry.get("description") or "",
                 })
             if u.path == "/api/project":
-                return self._send(200, vibe_services.project_detail(vibe, PATHS, known(q["name"][0])))
+                return self._send(200, vibe_services.project_detail(vibe, get_paths(), known(q["name"][0])))
             if u.path == "/api/roots":
                 return self._send(200, vibe_services.roots_info(vibe))
             if u.path == "/api/agents":
@@ -1525,14 +1565,14 @@ class H(BaseHTTPRequestHandler):
             if u.path == "/api/doctor":
                 return self._send(200, [{"label": a, "ok": b, "hint": c} for a, b, c in vibe.doctor_checks()])
             if u.path == "/api/questions":
-                return self._send(200, {"questions": vibe_questions.open_questions(PATHS.runtime)})
+                return self._send(200, {"questions": vibe_questions.open_questions(get_paths().runtime)})
             if u.path == "/api/autonomous":
                 n = q.get("name", [""])[0]
                 if n:
                     known(n)
-                return self._send(200, vibe_autonomous.status(PATHS.runtime, n))
+                return self._send(200, vibe_autonomous.status(get_paths().runtime, n))
             if u.path == "/api/harness":
-                data = vibe_harness.status(PATHS.state)
+                data = vibe_harness.status(get_paths().state)
                 data["supported"] = vibe_harness.harness_ids()
                 return self._send(200, data)
             # AP22: neue Paritäts-Endpunkte. Sie liegen hinter derselben
@@ -1547,11 +1587,11 @@ class H(BaseHTTPRequestHandler):
             if u.path == "/api/paths":
                 # Schreibfreie Auflösung: as_dict() enthält nur Pfade, Ports
                 # und die opencode-URL, keine Tokens oder Kennwörter.
-                return self._send(200, {"ok": True, "paths": PATHS.as_dict()})
+                return self._send(200, {"ok": True, "paths": get_paths().as_dict()})
             if u.path == "/api/server":
                 h = vibe.server_health()
                 try:
-                    selected = vibe_harness.read_selection(PATHS.state)
+                    selected = vibe_harness.read_selection(get_paths().state)
                 except vibe_harness.HarnessError:
                     selected = "unbekannt"
                 return self._send(200, {"up": bool(h), "url": vibe.OC_URL, "info": h,
@@ -1573,6 +1613,7 @@ class H(BaseHTTPRequestHandler):
     # Namen; ein snake_case-Stil bricht die Weiterleitung.
     def do_POST(self):  # pylint: disable=invalid-name
         """Verarbeitet die POST-Anfragen des Dashboards (steuernde Befehle)."""
+        get_paths()
         u = urlparse(self.path)
         # AP13: Allowlist vor allen anderen Prüfungen.
         if not self._client_allowed():
@@ -1641,7 +1682,7 @@ class H(BaseHTTPRequestHandler):
             except vibe_ui_config.ConfigError as error:
                 return self._error(400, "invalid_currency", str(error))
             try:
-                vibe_ui_config.save(PATHS.state, update)
+                vibe_ui_config.save(get_paths().state, update)
             except (vibe_ui_config.ConfigError, OSError) as error:
                 return self._error(400, "invalid_currency", str(error))
             if not reload_ui_data():
@@ -1654,7 +1695,7 @@ class H(BaseHTTPRequestHandler):
             # nur gemeldet. Ein Fehler beim Schreiben ist ein Serverfehler,
             # kein ungültiger Clientwert.
             try:
-                result = vibe_settings.update(PATHS.state, body)
+                result = vibe_settings.update(get_paths().state, body)
             except OSError as error:
                 return self._error(500, "internal_error", str(error))
             return self._send(200, result)
@@ -1669,7 +1710,7 @@ class H(BaseHTTPRequestHandler):
             except vibe_ui_config.ConfigError:
                 return self._error(400, "invalid_language", "Ungueltige Sprache")
             try:
-                vibe_ui_config.save(PATHS.state, {**UI_DATA, "language": value})
+                vibe_ui_config.save(get_paths().state, {**UI_DATA, "language": value})
             except vibe_ui_config.ConfigError as error:
                 return self._error(400, "invalid_language", str(error))
             if not reload_ui_data():
@@ -1778,14 +1819,14 @@ class H(BaseHTTPRequestHandler):
                             update["ui_bind"] = body.get("bind")
                         if body.get("allowlist") is not None:
                             update["allowlist"] = body.get("allowlist")
-                        vibe_ui_config.save(PATHS.state, {**UI_DATA, **update})
+                        vibe_ui_config.save(get_paths().state, {**UI_DATA, **update})
                         msg = "Zugriffssicherheit gespeichert"
                     elif act == "password":
                         if body.get("clear"):
-                            vibe_ui_config.clear_password(PATHS.state)
+                            vibe_ui_config.clear_password(get_paths().state)
                             msg = "Kennwort entfernt"
                         else:
-                            vibe_ui_config.set_password(PATHS.state, body.get("password"))
+                            vibe_ui_config.set_password(get_paths().state, body.get("password"))
                             msg = "Kennwort gesetzt"
                     else:
                         ok, msg = False, "Unbekannte Aktion"
@@ -1815,7 +1856,7 @@ class H(BaseHTTPRequestHandler):
                         "Unbekannte Aktion für /api/sessions: nur 'continue' "
                         "wird unterstützt.")
                 else:
-                    entry = vibe_runs.SessionRegistry(PATHS.runtime).get(session)
+                    entry = vibe_runs.SessionRegistry(get_paths().runtime).get(session)
                     project = vibe._real(vibe.ppath(name))  # pylint: disable=protected-access
                     if (not entry or os.path.realpath(
                             str(entry.get("project") or "")) != project):
@@ -2243,7 +2284,7 @@ class H(BaseHTTPRequestHandler):
                         if option is not None and (isinstance(option, bool) or not isinstance(option, int)):
                             raise ValueError("Auswahl muss eine Zahl sein")
                         answer = vibe_questions.answer(
-                            PATHS.runtime, qid, option=option,
+                            get_paths().runtime, qid, option=option,
                             text=body.get("text") or "", by="web",
                         )
                         ok, msg = True, "Antwort gespeichert: " + (answer["option_text"] or answer["text"])
@@ -2251,22 +2292,22 @@ class H(BaseHTTPRequestHandler):
                         ok, msg = False, "Unbekannte Aktion"
                 except ValueError as e:
                     ok, msg = False, str(e)
-                extra["questions"] = vibe_questions.open_questions(PATHS.runtime)
+                extra["questions"] = vibe_questions.open_questions(get_paths().runtime)
             elif u.path == "/api/autonomous":
                 act = body.get("action") or "status"
                 state = None
                 try:
                     if act == "on":
-                        state = vibe_autonomous.set_enabled(PATHS.runtime, name, True)
+                        state = vibe_autonomous.set_enabled(get_paths().runtime, name, True)
                         ok, msg = True, "Autonomer Modus für " + name + " aktiviert"
                     elif act == "off":
-                        state = vibe_autonomous.set_enabled(PATHS.runtime, name, False)
+                        state = vibe_autonomous.set_enabled(get_paths().runtime, name, False)
                         ok, msg = True, "Autonomer Modus für " + name + " ausgeschaltet"
                     else:
                         ok, msg = False, "Unbekannte Aktion"
                 except ValueError as e:
                     ok, msg = False, str(e)
-                state = state or vibe_autonomous.status(PATHS.runtime, name)
+                state = state or vibe_autonomous.status(get_paths().runtime, name)
                 extra["autonomous"] = state
                 extra.update(state)
                 # GH-58: Ein Moduswechsel während eines Laufs erreicht den
@@ -2701,7 +2742,7 @@ class H(BaseHTTPRequestHandler):
                             # abgelehnt.
                             ok, msg = False, state.get("message", "") + " Auswahl nicht gespeichert."
                         else:
-                            path = vibe_harness.write_selection(PATHS.state, chosen)
+                            path = vibe_harness.write_selection(get_paths().state, chosen)
                             ok, msg = True, "Gespeichert: " + chosen + " (" + path + ")"
                     elif body.get("action") == "install":
                         result = vibe_harness.install(body.get("harness", ""))
@@ -2719,7 +2760,7 @@ class H(BaseHTTPRequestHandler):
                         }
                         extra["probe"] = result["probe"]
                     elif body.get("action") in (None, "", "setup"):
-                        chosen = body.get("harness") or vibe_harness.read_selection(PATHS.state)
+                        chosen = body.get("harness") or vibe_harness.read_selection(get_paths().state)
                         plan = vibe_harness.setup_plan(chosen)
                         ok, msg = True, plan["hint"]
                         extra["plan"] = plan
@@ -2818,7 +2859,7 @@ def _settings_meta():
     Geheimnisse ausgegeben.
     """
     return html.escape(
-        json.dumps(vibe_settings.view(PATHS.state), ensure_ascii=False),
+        json.dumps(vibe_settings.view(get_paths().state), ensure_ascii=False),
         quote=True,
     )
 
@@ -2881,9 +2922,9 @@ def _startup_config():
     ui.json beendet den Start mit einer klaren Meldung.
     """
     try:
-        data = vibe_ui_config.load(PATHS.state)
+        data = vibe_ui_config.load(get_paths().state)
         resolved = vibe_paths.resolve(
-            extra_config=vibe_ui_config.config_extra(PATHS.state) or None)
+            extra_config=vibe_ui_config.config_extra(get_paths().state) or None)
     except (vibe_ui_config.ConfigError, vibe_paths.ConfigError) as error:
         raise SystemExit("Pfadkonfiguration: " + str(error)) from error
     return data, resolved
