@@ -22,11 +22,19 @@ REFERENCE = REPO / "docs" / "style.html"
 REFERENCE_SHA256 = "fe915d3cadf84e8319c44acb7701abb62e9836d1be4e76fd0b1c064c32cc8e21"
 TITLE = "Vibe UI Style Guide — Precise Frames × Technical Density"
 
-# Bytegenaue Ausgangsstände (Start-Commit e845c98) der klassischen UI.
+# Bytegenaue Ausgangsstände der klassischen UI im GH-149-Modul-Layout:
+# classic.html plus alle app*.js-Module; styles.css bleibt unverändert.
 CLASSIC_BASELINE_SHA256 = {
-    "bin/web/classic.html": "19ea677f5c3dc3579279fd9b5bf7584612967654b8ec0bbde3818576c78b46b5",
+    "bin/web/classic.html": "e69ed641c59d3b7a3c6a98984189351f2e80bfc3653db6c35abdb567350c9ffc",
     "bin/web/styles.css": "daac654a2a524dd49561ba2580419bad6209ed8646670e993409b88f5cb0bb1e",
-    "bin/web/app.js": "f31477bd61d6722dd9949748a61a2e2de9502db5f930db3d310178fc9e68bf3f",
+    "bin/web/app-api.js": "0e1dcf7c1f892db2e11362d247cd96a35a0380ba12b27addd7eff9085561242e",
+    "bin/web/app-core.js": "fc66e1d1654fa3db9dd4b1646617ee479cad3b83c8db8d943898ac2f333200d6",
+    "bin/web/app-router.js": "5709e4161d5b492bbd3f6859feb247fb66ecb5f7e18f93e0568ed6d0f43b1960",
+    "bin/web/app-shell.js": "3087d3e64cc0ac54e860ce77603a7d747579099f289a0bb35f9a4378d43f8269",
+    "bin/web/app-state.js": "301d50cf3fe21ad0f76744c087a439b54b558c25b8a78d879bf6f442e92f4ee1",
+    "bin/web/app-ui.js": "c78ae531dcb7b5f7441cc851cadb430740096f9d97c0baea106289a5193244b4",
+    "bin/web/app-views.js": "c42993b17807db7b7813db109dfbce54288f4624c3f430bb3cbd1fa8496ebec8",
+    "bin/web/app.js": "11ea507ec0409b8768cf37bf0345a83d264ee20e5e819ec5c76ba255cb8198a5",
 }
 
 

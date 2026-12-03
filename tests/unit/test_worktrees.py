@@ -1155,22 +1155,22 @@ from pathlib import Path
 
 from tests.unit.test_sessions_api import Ap19SessionsApiFixture
 from tests.unit.test_web_routes import DashboardFixture
+from tests.unit.web_assets import app_js_text, nova_project_text
 
-APP_JS = REPO / "bin" / "web" / "app.js"
-NOVA = REPO / "bin" / "web" / "nova-project.js"
 WEB = REPO / "bin" / "vibe-web.py"
 
 
-def js_region(text, marker, fallback=6000):
+def js_region(text, marker, fallback=None):
     """Schneidet den Quelltextabschnitt ab ``marker`` bis zur nächsten
-    Top-Level-Funktion; ohne Treffer die ganze Datei (dann schlägt die
-    inhaltliche Assertion aussagekräftig fehl)."""
+    Top-Level-Funktion; ohne Treffer den Rest des zusammengeführten
+    Modulquelltexts (dann schlägt die inhaltliche Assertion aussagekräftig
+    fehl)."""
     start = text.find(marker)
     if start < 0:
         return ""
     end = text.find("\nfunction ", start + len(marker))
     if end < 0:
-        return text[start:start + fallback]
+        end = len(text) if fallback is None else start + fallback
     return text[start:end]
 
 
@@ -1178,7 +1178,7 @@ class ClassicSurfaceTest(unittest.TestCase):
     """AK 17(a)/(c): klassische Oberfläche spiegelt Auto-Merge und Anhang."""
 
     def setUp(self):
-        self.text = APP_JS.read_text(encoding="utf-8")
+        self.text = app_js_text()
         self.github = js_region(self.text, "function githubBody(")
         self.sessions = js_region(self.text, "function sessionsCard(")
 
@@ -1224,7 +1224,7 @@ class NovaSurfaceTest(unittest.TestCase):
     """AK 17(a)/(b)/(c)/(d): Nova-Karte und Arbeiten-Reiter."""
 
     def setUp(self):
-        self.text = NOVA.read_text(encoding="utf-8")
+        self.text = nova_project_text()
         self.github = js_region(self.text, "function nvpGithubSection(")
         self.sessions = js_region(self.text, "var sessionBox = el('section'")
 

@@ -29,8 +29,15 @@ NODE = shutil.which("node")
 
 HARNESS = r"""
 const fs = require('fs');
-const vm = require('vm');
+const os = require('os');
+const path = require('path');
+const {pathToFileURL} = require('url');
 const sourcePath = process.argv[1];
+const sourceDir = path.dirname(sourcePath);
+const MODULES = [
+  'i18n.js', 'i18n-core.js',
+  'i18n-en-1.js', 'i18n-en-2.js', 'i18n-de-1.js', 'i18n-de-2.js'
+];
 
 function makeStorage(initial) {
   const map = new Map(Object.entries(initial || {}));
@@ -48,7 +55,20 @@ function makeStorage(initial) {
   };
 }
 
-function boot(storage) {
+class CustomEvent {
+  constructor(type, options) {
+    this.type = type;
+    this.detail = options && options.detail;
+  }
+}
+class Event {
+  constructor(type, options) {
+    this.type = type;
+    this.detail = options && options.detail;
+  }
+}
+
+function makeDocument() {
   const element = {
     lang: '',
     setAttribute(name, value) { this[name] = String(value); },
@@ -72,97 +92,82 @@ function boot(storage) {
     head: {appendChild() {}},
     body: {appendChild() {}}
   };
-  class CustomEvent {
-    constructor(type, options) {
-      this.type = type;
-      this.detail = options && options.detail;
-    }
-  }
-  class Event {
-    constructor(type, options) {
-      this.type = type;
-      this.detail = options && options.detail;
-    }
-  }
-  const sandbox = {
-    console,
-    document,
-    localStorage: storage,
-    matchMedia() {
-      return {matches: false, media: '', addListener() {},
-              removeListener() {}, addEventListener() {},
-              removeEventListener() {}};
-    },
-    getComputedStyle() { return {}; },
-    requestAnimationFrame(callback) { if (callback) callback(0); return 0; },
-    cancelAnimationFrame() {},
-    Event,
-    // Bewusst deutsch: Der Standard muss trotzdem Englisch sein.
-    navigator: {language: 'de-DE', languages: ['de-DE', 'de']},
-    location: {href: 'http://127.0.0.1/', search: '', hash: ''},
-    Intl, JSON, Object, Array, String, Number, Boolean, Date, Math,
-    RegExp, Error, Map, Set, Promise, CustomEvent,
-    setTimeout, clearTimeout
-
-  };
-  sandbox.window = sandbox;
-  sandbox.self = sandbox;
-  sandbox.globalThis = sandbox;
-  vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(sourcePath, 'utf8'), sandbox,
-                  {filename: 'i18n.js'});
-  const alias = vm.runInContext(
-    "(typeof I18N !== 'undefined') ? I18N : null", sandbox);
-  const api = sandbox.VIBE_I18N || alias || sandbox.I18N || null;
-  return {api, alias, element, sandbox};
+  return {document, element};
 }
 
-const out = {modulePresent: false};
-try {
-  const storage = makeStorage();
-  const first = boot(storage);
-  out.modulePresent = !!first.api;
-  out.aliasPresent = !!first.alias || !!first.sandbox.I18N
-    || !!(first.sandbox.window && first.sandbox.window.VIBE_I18N);
-  if (first.api) {
-    out.functions = ['available', 'current', 'set', 't']
-      .filter(name => typeof first.api[name] === 'function');
-    out.available = typeof first.api.available === 'function'
-      ? first.api.available() : null;
-    out.fresh = typeof first.api.current === 'function'
-      ? first.api.current() : null;
-    out.freshLang = first.element.lang;
-    out.unknown = typeof first.api.t === 'function'
-      ? first.api.t('ap21.unknown.key.4711') : null;
-    out.interpolated = typeof first.api.t === 'function'
-      ? first.api.t('ap21.test.{{name}}', {name: 'Vibe'}) : null;
-    out.setError = null;
-    try {
-      first.api.set('de');
-    } catch (error) {
-      out.setError = String((error && error.message) || error);
-    }
-    out.afterDe = typeof first.api.current === 'function'
-      ? first.api.current() : null;
-    out.afterDeLang = first.element.lang;
-    out.stored = storage.dump();
-
-    const second = boot(storage);
-    out.persisted = second.api && typeof second.api.current === 'function'
-      ? second.api.current() : null;
-    try {
-      second.api.set('en');
-    } catch (error) {
-      out.secondSetError = String((error && error.message) || error);
-    }
-    out.afterEn = second.api && typeof second.api.current === 'function'
-      ? second.api.current() : null;
-    out.afterEnLang = second.element.lang;
+let bootCount = 0;
+async function boot(storage) {
+  const {document, element} = makeDocument();
+  // Node caches ES modules by URL. A fresh temp directory per boot gives each
+  // page load its own module graph while keeping the same dictionary files.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vibe-i18n-boot-'));
+  for (const name of MODULES) {
+    fs.copyFileSync(path.join(sourceDir, name), path.join(dir, name));
   }
-} catch (error) {
-  out.error = String((error && error.stack) || error);
+  fs.writeFileSync(path.join(dir, 'package.json'), '{"type":"module"}');
+  globalThis.document = document;
+  globalThis.localStorage = storage;
+  globalThis.CustomEvent = CustomEvent;
+  globalThis.Event = Event;
+  globalThis.window = globalThis;
+  globalThis.self = globalThis;
+  globalThis.dispatchEvent = function () { return true; };
+  const url = pathToFileURL(path.join(dir, 'i18n.js')).href
+    + '?boot=' + (++bootCount);
+  await import(url);
+  fs.rmSync(dir, {recursive: true, force: true});
+  const api = globalThis.VIBE_I18N || globalThis.I18N || null;
+  return {api, element};
 }
-process.stdout.write(JSON.stringify(out));
+
+(async () => {
+  const out = {modulePresent: false};
+  try {
+    const storage = makeStorage();
+    const first = await boot(storage);
+    out.modulePresent = !!first.api;
+    out.aliasPresent = !!(globalThis.I18N)
+      || !!(globalThis.VIBE_I18N);
+    if (first.api) {
+      out.functions = ['available', 'current', 'set', 't']
+        .filter(name => typeof first.api[name] === 'function');
+      out.available = typeof first.api.available === 'function'
+        ? first.api.available() : null;
+      out.fresh = typeof first.api.current === 'function'
+        ? first.api.current() : null;
+      out.freshLang = first.element.lang;
+      out.unknown = typeof first.api.t === 'function'
+        ? first.api.t('ap21.unknown.key.4711') : null;
+      out.interpolated = typeof first.api.t === 'function'
+        ? first.api.t('ap21.test.{{name}}', {name: 'Vibe'}) : null;
+      out.setError = null;
+      try {
+        first.api.set('de');
+      } catch (error) {
+        out.setError = String((error && error.message) || error);
+      }
+      out.afterDe = typeof first.api.current === 'function'
+        ? first.api.current() : null;
+      out.afterDeLang = first.element.lang;
+      out.stored = storage.dump();
+
+      const second = await boot(storage);
+      out.persisted = second.api && typeof second.api.current === 'function'
+        ? second.api.current() : null;
+      try {
+        second.api.set('en');
+      } catch (error) {
+        out.secondSetError = String((error && error.message) || error);
+      }
+      out.afterEn = second.api && typeof second.api.current === 'function'
+        ? second.api.current() : null;
+      out.afterEnLang = second.element.lang;
+    }
+  } catch (error) {
+    out.error = String((error && error.stack) || error);
+  }
+  process.stdout.write(JSON.stringify(out));
+})();
 """
 
 
@@ -316,11 +321,18 @@ class I18nModuleTest(unittest.TestCase):
 
 META_HARNESS = r"""
 const fs = require('fs');
-const vm = require('vm');
+const os = require('os');
+const path = require('path');
+const {pathToFileURL} = require('url');
 const sourcePath = process.argv[1];
+const sourceDir = path.dirname(sourcePath);
 const metaContent = process.argv[2];           // '' = kein Meta-Feld
 let initial = {};
 try { initial = JSON.parse(process.argv[3] || '{}'); } catch (e) { initial = {}; }
+const MODULES = [
+  'i18n.js', 'i18n-core.js',
+  'i18n-en-1.js', 'i18n-en-2.js', 'i18n-de-1.js', 'i18n-de-2.js'
+];
 
 const map = new Map(Object.entries(initial));
 const storage = {
@@ -351,26 +363,30 @@ const document = {
 };
 class CustomEvent { constructor(type, options) { this.type = type; this.detail = options && options.detail; } }
 class Event { constructor(type, options) { this.type = type; this.detail = options && options.detail; } }
-const sandbox = {
-  console, document, localStorage: storage, CustomEvent, Event,
-  matchMedia() { return {matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}}; },
-  getComputedStyle() { return {}; },
-  requestAnimationFrame(cb) { if (cb) cb(0); return 0; }, cancelAnimationFrame() {},
-  navigator: {language: 'de-DE', languages: ['de-DE', 'de']},
-  location: {href: 'http://127.0.0.1/', search: '', hash: ''},
-  Intl, JSON, Object, Array, String, Number, Boolean, Date, Math,
-  RegExp, Error, Map, Set, Promise, setTimeout, clearTimeout
-};
-sandbox.window = sandbox; sandbox.self = sandbox; sandbox.globalThis = sandbox;
-vm.createContext(sandbox);
-vm.runInContext(fs.readFileSync(sourcePath, 'utf8'), sandbox, {filename: 'i18n.js'});
-const api = sandbox.VIBE_I18N || sandbox.I18N || null;
-process.stdout.write(JSON.stringify({
-  current: api && typeof api.current === 'function' ? api.current() : null,
-  lang: element.lang,
-  available: api && typeof api.available === 'function' ? api.available() : null,
-  stored: storage.dump()
-}));
+
+(async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vibe-i18n-meta-'));
+  for (const name of MODULES) {
+    fs.copyFileSync(path.join(sourceDir, name), path.join(dir, name));
+  }
+  fs.writeFileSync(path.join(dir, 'package.json'), '{"type":"module"}');
+  globalThis.document = document;
+  globalThis.localStorage = storage;
+  globalThis.CustomEvent = CustomEvent;
+  globalThis.Event = Event;
+  globalThis.window = globalThis;
+  globalThis.self = globalThis;
+  globalThis.dispatchEvent = function () { return true; };
+  await import(pathToFileURL(path.join(dir, 'i18n.js')).href);
+  fs.rmSync(dir, {recursive: true, force: true});
+  const api = globalThis.VIBE_I18N || globalThis.I18N || null;
+  process.stdout.write(JSON.stringify({
+    current: api && typeof api.current === 'function' ? api.current() : null,
+    lang: element.lang,
+    available: api && typeof api.available === 'function' ? api.available() : null,
+    stored: storage.dump()
+  }));
+})();
 """
 
 

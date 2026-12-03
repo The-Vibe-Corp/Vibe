@@ -2848,6 +2848,31 @@ STATIC_FILES = {
     # Ein fehlendes Ziel führt in static_asset zu None und damit zum normalen 404.
     "/static/vibe.svg": ("web/vibe.svg", "image/svg+xml"),
     "/static/nova-widgets.js": ("web/nova-widgets.js", "application/javascript"),
+    # GH-149: ES-Module der aufgeteilten klassischen Skripte und der beiden
+    # großen Nova-Dateien. Weiterhin eine explizite Freigabeliste.
+    "/static/i18n-core.js": ("web/i18n-core.js", "application/javascript"),
+    "/static/i18n-en-1.js": ("web/i18n-en-1.js", "application/javascript"),
+    "/static/i18n-en-2.js": ("web/i18n-en-2.js", "application/javascript"),
+    "/static/i18n-de-1.js": ("web/i18n-de-1.js", "application/javascript"),
+    "/static/i18n-de-2.js": ("web/i18n-de-2.js", "application/javascript"),
+    "/static/app-core.js": ("web/app-core.js", "application/javascript"),
+    "/static/app-state.js": ("web/app-state.js", "application/javascript"),
+    "/static/app-ui.js": ("web/app-ui.js", "application/javascript"),
+    "/static/app-api.js": ("web/app-api.js", "application/javascript"),
+    "/static/app-router.js": ("web/app-router.js", "application/javascript"),
+    "/static/app-views.js": ("web/app-views.js", "application/javascript"),
+    "/static/app-shell.js": ("web/app-shell.js", "application/javascript"),
+    "/static/nova-core-base.js": ("web/nova-core-base.js", "application/javascript"),
+    "/static/nova-core-shell.js": ("web/nova-core-shell.js", "application/javascript"),
+    "/static/nova-project-core.js": ("web/nova-project-core.js", "application/javascript"),
+    "/static/nova-project-list.js": ("web/nova-project-list.js", "application/javascript"),
+    "/static/nova-project-actions.js": ("web/nova-project-actions.js", "application/javascript"),
+    "/static/nova-project-status.js": ("web/nova-project-status.js", "application/javascript"),
+    "/static/nova-project-detail.js": ("web/nova-project-detail.js", "application/javascript"),
+    "/static/nova-settings-base.js": ("web/nova-settings-base.js", "application/javascript"),
+    "/static/nova-settings-models.js": ("web/nova-settings-models.js", "application/javascript"),
+    "/static/nova-settings-mcp.js": ("web/nova-settings-mcp.js", "application/javascript"),
+    "/static/nova-boot.js": ("web/nova-boot.js", "application/javascript"),
 }
 
 def _settings_meta():

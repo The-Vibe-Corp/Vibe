@@ -84,6 +84,15 @@ WEB_FILES = (
     "nova-evals.js",
     # F33: Combobox-Widget und Logo/Favicon (auch als /static/vibe.svg ausgeliefert).
     "nova-widgets.js", "vibe.svg",
+    # GH-149: ES-Module der aufgeteilten klassischen Skripte und Nova-Dateien.
+    "i18n-core.js", "i18n-en-1.js", "i18n-en-2.js", "i18n-de-1.js", "i18n-de-2.js",
+    "app-core.js", "app-state.js", "app-ui.js", "app-api.js", "app-router.js",
+    "app-views.js", "app-shell.js",
+    "nova-core-base.js", "nova-core-shell.js",
+    "nova-project-core.js", "nova-project-list.js", "nova-project-actions.js",
+    "nova-project-status.js", "nova-project-detail.js",
+    "nova-settings-base.js", "nova-settings-models.js", "nova-settings-mcp.js",
+    "nova-boot.js",
 )
 RUNTIME_FILES = ("vibe.json", "models.json", "profiles.json", "costs.json")
 VERSION_FILE = "VERSION"

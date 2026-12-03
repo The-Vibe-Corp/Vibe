@@ -104,6 +104,15 @@ WEB_FILES = (
     # F34-Anpassung: WP3 legt nova-evals.js an; setup-vibe.py liefert sie als
     # /static/nova-evals.js aus, also gehört sie in den Installationssatz.
     "nova-evals.js",
+    # GH-149: ES-Module der aufgeteilten klassischen Skripte und Nova-Dateien.
+    "i18n-core.js", "i18n-en-1.js", "i18n-en-2.js", "i18n-de-1.js", "i18n-de-2.js",
+    "app-core.js", "app-state.js", "app-ui.js", "app-api.js", "app-router.js",
+    "app-views.js", "app-shell.js",
+    "nova-core-base.js", "nova-core-shell.js",
+    "nova-project-core.js", "nova-project-list.js", "nova-project-actions.js",
+    "nova-project-status.js", "nova-project-detail.js",
+    "nova-settings-base.js", "nova-settings-models.js", "nova-settings-mcp.js",
+    "nova-boot.js",
 )
 
 

@@ -6,11 +6,12 @@ calls are deliberately skipped. The check is static (no Node VM, no browser)
 and stays stable when translations or views are added.
 
 Effective English sources (all three are required):
-* ``DICTS.en`` in ``bin/web/i18n.js``;
+* the English dictionary modules ``bin/web/i18n-en-1.js`` and
+  ``bin/web/i18n-en-2.js``;
 * every ``extend({ en: {...} })`` block in any web JS file, including the
   internal ``extend()`` calls near the end of ``i18n.js`` and the
   ``VIBE_I18N.extend`` calls in the view modules;
-* ``NV_SETTINGS_TEXTS`` in ``nova-settings.js`` — this object populates
+* ``NV_SETTINGS_TEXTS`` in ``nova-settings-mcp.js`` — this object populates
   ``var en`` that is handed to ``VIBE_I18N.extend({en: en, de: de})`` there.
 
 Some source strings are intentionally identical in English (proper nouns and
@@ -111,11 +112,12 @@ def _english_entries():
     """Map source strings to their English value across all effective sources."""
     entries = {}
 
-    # 1. DICTS.en (the first ``en: {`` block in i18n.js).
-    text = (WEB / "i18n.js").read_text(encoding="utf-8")
-    marker = re.search(r"\ben\s*:\s*\{", text)
-    for key, value in _pairs(_object_after(text, marker.start())):
-        entries[key] = value
+    # 1. The English dictionary modules i18n-en-1.js and i18n-en-2.js.
+    for name in ("i18n-en-1.js", "i18n-en-2.js"):
+        text = (WEB / name).read_text(encoding="utf-8")
+        marker = re.search(r"\b(?:en1|en2)\s*=\s*\{", text)
+        for key, value in _pairs(_object_after(text, marker.start())):
+            entries[key] = value
 
     # 2. Every extend({ en: {...} }) block in every web JS file.
     for path in WEB_JS:
@@ -128,8 +130,8 @@ def _english_entries():
             for key, value in _pairs(_object_after(tail, en_marker.start())):
                 entries[key] = value
 
-    # 3. nova-settings.js builds ``var en`` from NV_SETTINGS_TEXTS.
-    text = (WEB / "nova-settings.js").read_text(encoding="utf-8")
+    # 3. nova-settings-mcp.js builds ``var en`` from NV_SETTINGS_TEXTS.
+    text = (WEB / "nova-settings-mcp.js").read_text(encoding="utf-8")
     marker = re.search(r"NV_SETTINGS_TEXTS\s*=\s*\{", text)
     for key, value in _pairs(_object_after(text, marker.start())):
         entries[key] = value

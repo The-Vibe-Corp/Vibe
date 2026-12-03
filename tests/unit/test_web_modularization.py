@@ -26,6 +26,8 @@ import time
 import unittest
 from pathlib import Path
 
+from tests.unit.web_page import classic_module_paths
+
 REPO = Path(__file__).resolve().parents[2]
 WEB = REPO / "bin" / "vibe-web.py"
 SERVICES = REPO / "bin" / "vibe_services.py"
@@ -220,11 +222,23 @@ class StaticAssetsTest(WebFixture):
         self.assertIn("text/css", headers.get("Content-Type", ""))
         self.assertIn(".confirm{", css, "Inline-Bestätigung fehlt im Stylesheet")
 
-        status, js, headers = self.request("GET", "/static/app.js", token=False)
-        self.assertEqual(status, 200, js[:200])
-        self.assertIn("javascript", headers.get("Content-Type", ""))
-        self.assertIn("'aria-live':'polite'", js, "Statusbereich fehlt im Skript")
-        self.assertNotIn("__OPENCODE_URL__", js, "Platzhalter wurde nicht aufgelöst")
+        # GH-149: classic.html lädt ES-Module; die Skriptzusagen gelten für
+        # den zusammengeführten Modulgraphen statt nur für app.js.
+        status, html, _ = self.request("GET", "/classic", token=False)
+        self.assertEqual(status, 200, html[:200])
+        sources = []
+        for path in classic_module_paths(html):
+            status, js, headers = self.request("GET", path, token=False)
+            self.assertEqual(status, 200, (path, js[:200]))
+            self.assertIn(
+                "javascript", headers.get("Content-Type", ""),
+                path + " wird nicht als JavaScript ausgeliefert")
+            sources.append(js)
+        joined = "\n".join(sources)
+        self.assertIn("'aria-live':'polite'", joined,
+                      "Statusbereich fehlt im Skript")
+        self.assertNotIn("__OPENCODE_URL__", joined,
+                         "Platzhalter wurde nicht aufgelöst")
 
     def test_unknown_and_traversing_asset_paths_are_rejected(self):
         for path in (

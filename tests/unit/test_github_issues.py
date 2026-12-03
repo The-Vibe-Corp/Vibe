@@ -24,6 +24,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
+from tests.unit.web_assets import app_js_text, nova_project_text
+
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
 GITHUB_MODULE = BIN / "vibe_github.py"
@@ -1218,17 +1220,16 @@ from pathlib import Path
 from tests.unit.test_web_routes import DashboardFixture
 
 CLI_ap3 = REPO / "bin" / "vibe"
-NOVA = REPO / "bin" / "web" / "nova-project.js"
 WAITING_AP3 = "WARTET AUF MERGE"
 
 
-def js_region(text, marker, fallback=8000):
+def js_region(text, marker, fallback=None):
     start = text.find(marker)
     if start < 0:
         return ""
     end = text.find("\nfunction ", start + len(marker))
     if end < 0:
-        end = start + fallback
+        end = len(text) if fallback is None else start + fallback
     return text[start:end]
 
 
@@ -1822,7 +1823,7 @@ class NovaIssuesSurfaceTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.text = NOVA.read_text(encoding="utf-8")
+        cls.text = nova_project_text()
         cls.hero = js_between(cls.text, "var hero = el('section'", "var tabBar = el(")
 
     def test_state_helpers_know_in_progress(self):
@@ -2494,7 +2495,6 @@ import unittest
 from pathlib import Path
 
 CLI_gh47 = REPO / "bin" / "vibe"
-CLASSIC = REPO / "bin" / "web" / "app.js"
 if str(BIN) not in sys.path:
     sys.path.insert(0, str(BIN))
 
@@ -2980,8 +2980,8 @@ class SurfaceStructureTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.nova = NOVA.read_text(encoding="utf-8")
-        cls.classic = CLASSIC.read_text(encoding="utf-8")
+        cls.nova = nova_project_text()
+        cls.classic = app_js_text()
         cls.hero = js_between(cls.nova, "var hero = el('section'", "var tabBar = el(")
 
     def test_nova_has_exactly_one_sync_in_hero_and_no_legacy(self):

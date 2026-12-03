@@ -4256,9 +4256,10 @@ import re
 import unittest
 from pathlib import Path
 
-WEB_FILES = tuple(
-    REPO / "bin" / "web" / name
-    for name in ("index.html", "styles.css", "app.js", "i18n.js")
+WEB_DIR = REPO / "bin" / "web"
+WEB_FILES = (
+    tuple(sorted(WEB_DIR.glob("*.js"), key=lambda path: path.name))
+    + (WEB_DIR / "index.html", WEB_DIR / "styles.css")
 )
 # Echte Injektionsaufrufe; der erläuternde F19-Kommentar („kein innerHTML“)
 # soll nicht als Treffer zählen.
