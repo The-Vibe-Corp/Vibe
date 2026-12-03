@@ -16,6 +16,7 @@ Geprüft wird das Modul ``bin/vibe_paths.py`` und seine Verwendung in
 * Der Import von ``bin/vibe`` und ``bin/vibe-web.py`` startet keine Prozesse,
   öffnet keinen Server und schreibt keine Laufzeitdateien.
 """
+import ast
 import contextlib
 import hashlib
 import http.client
@@ -38,6 +39,8 @@ CLI = REPO / "bin" / "vibe"
 WEB = REPO / "bin" / "vibe-web.py"
 MCP = REPO / "bin" / "vibe_mcp.py"
 RUNNER = REPO / "bin" / "vibe-run.sh"
+# GH-150: Die Umgebungsbereinigung des Läufers liegt im Python-Modul.
+RUNNER_SOURCE = REPO / "bin" / "vibe_runner.py"
 PATHS_MODULE = REPO / "bin" / "vibe_paths.py"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -820,9 +823,22 @@ class RunnerDataEnvironmentTest(unittest.TestCase):
     """GH-161 (T-GR1): ``VIBE_DATA`` gehört nicht in die Agentenumgebung."""
 
     def test_runner_strips_vibe_data_before_agents_and_verification(self):
-        text = RUNNER.read_text(encoding="utf-8")
-
-        self.assertIn("-u VIBE_DATA", text,
+        tree = ast.parse(RUNNER_SOURCE.read_text(encoding="utf-8"))
+        clean_env = None
+        for node in tree.body:
+            targets = []
+            if isinstance(node, ast.Assign):
+                targets = node.targets
+            elif isinstance(node, ast.AnnAssign):
+                targets = [node.target]
+            if any(
+                isinstance(target, ast.Name) and target.id == "VIBE_CLEAN_ENV"
+                for target in targets
+            ):
+                clean_env = ast.literal_eval(node.value)
+                break
+        self.assertIsNotNone(clean_env, "VIBE_CLEAN_ENV fehlt im Läufer")
+        self.assertIn("VIBE_DATA", clean_env,
                       "VIBE_CLEAN_ENV muss VIBE_DATA entfernen")
 
 

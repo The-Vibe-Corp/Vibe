@@ -32,7 +32,8 @@ WEB = REPO / "bin" / "vibe-web.py"
 WEB_PAGE_FILES = (REPO / "bin" / "web" / "classic.html", REPO / "bin" / "web" / "app.js")
 I18N = REPO / "bin" / "web" / "i18n.js"
 QUESTIONS = REPO / "bin" / "vibe_questions.py"
-RUNNER = REPO / "bin" / "vibe-run.sh"
+# GH-150: Der Hinweistext liegt im Python-Läufer.
+RUNNER_SOURCE = REPO / "bin" / "vibe_runner.py"
 
 # Die Prüfumgebung kann eine produktive vibe-Umgebung erben. Ohne diese Liste
 # würde das Dashboard den echten Agentenordner, Zustandsordner und die echte
@@ -411,7 +412,7 @@ class RunnerPromptTest(unittest.TestCase):
         GH-58-Regel: Im autonomen Modus sind Fragen nicht möglich; der Agent
         kann den Zustand mit ``vibe autonomous status`` prüfen.
         """
-        text = RUNNER.read_text(encoding="utf-8")
+        text = RUNNER_SOURCE.read_text(encoding="utf-8")
 
         self.assertIn("Rückfrage", text)
         self.assertIn('vibe ask "', text)
@@ -423,11 +424,12 @@ class RunnerPromptTest(unittest.TestCase):
         self.assertIn("vibe ask --runtime", text)
         self.assertIn("vibe ask --wait", text)
         self.assertIn("vibe autonomous status", text)
-        hint_lines = [
-            line for line in text.splitlines() if "autonom" in line.lower()
-        ]
-        self.assertTrue(
-            any("nicht möglich" in line.lower() for line in hint_lines),
+        # Die Hinweiszeile darf im Python-Quelltext umbrochen sein; für die
+        # inhaltliche Verbindung zählt der zusammengefasste Hinweistext.
+        hint_region = re.sub(r"\s+", " ", text[text.find("QUESTION_HINT"):])
+        self.assertRegex(
+            hint_region,
+            r"(?i)autonom[^.]{0,200}nicht möglich",
             "Der Laufhinweis verbindet autonomen Modus und 'nicht möglich' nicht.",
         )
 

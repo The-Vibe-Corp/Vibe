@@ -2497,7 +2497,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-RUNNER = REPO / "bin" / "vibe-run.sh"
+# GH-150: Der Läufer liegt als Python-Modul vor; der Wrapper ist nur Einstieg.
+RUNNER_SOURCE = REPO / "bin" / "vibe_runner.py"
 NOVA = REPO / "bin" / "web" / "nova-project.js"
 NOVA_CSS = REPO / "bin" / "web" / "nova.css"
 APP_JS = REPO / "bin" / "web" / "app.js"
@@ -2934,22 +2935,24 @@ class PriorityCommandWaitingTest(unittest.TestCase):
 class RunnerWiringTest(unittest.TestCase):
     """Der PR-only-Rückfall ruft ``mark-waiting`` statt ``mark-blocked`` auf."""
 
-    def shell_function(self, text, marker):
-        start = text.find(marker)
-        if start < 0:
+    def python_function(self, text, name):
+        """Schneidet eine Top-Level-Funktion aus dem Python-Quelltext."""
+        match = re.search(r"(?m)^def %s\(" % re.escape(name), text)
+        if not match:
             return ""
-        end = text.find("\n}", start)
-        return text[start:end + 2] if end >= 0 else text[start:start + 2000]
+        following = re.search(r"(?m)^(?:def |class |if __name__)", text[match.end():])
+        end = match.end() + following.start() if following else len(text)
+        return text[match.start():end]
 
     def test_pr_only_fallback_uses_mark_waiting_and_keeps_the_log_line(self):
-        """Vorbedingung: Quelltext ``bin/vibe-run.sh``.
+        """Vorbedingung: Quelltext ``bin/vibe_runner.py``.
         Aktion: Funktion ``pr_only_fallback`` ausschneiden.
         Erwartung: Sie ruft ``mark-waiting`` auf, nicht ``mark-blocked``; die
         Logzeile „WARTET AUF MERGE“ bleibt.
         Fehlerfall: Läufer schreibt weiterhin BLOCKIERT statt Wartend.
         """
-        text = RUNNER.read_text(encoding="utf-8")
-        region = self.shell_function(text, "pr_only_fallback() {")
+        text = RUNNER_SOURCE.read_text(encoding="utf-8")
+        region = self.python_function(text, "pr_only_fallback")
         self.assertTrue(region, "pr_only_fallback nicht gefunden")
         self.assertIn(WAITING, region, region)
         self.assertIn("mark-waiting", region, region)

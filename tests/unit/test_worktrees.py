@@ -709,7 +709,7 @@ class CleanupWiringTest(unittest.TestCase):
     """
 
     def test_cleanup_consults_worktree_list_before_deleting_the_branch(self):
-        """Vorbedingung: ``bin/vibe-run.sh`` und der Aufräumer.
+        """Vorbedingung: ``bin/vibe_runner.py`` und der Aufräumer.
         Aktion: Quelltext der Aufräumfunktion prüfen.
         Erwartung: ``git worktree list --porcelain`` wird ausgewertet; ein
         noch ausgecheckter Branch erzeugt eine verständliche Meldung
@@ -718,7 +718,7 @@ class CleanupWiringTest(unittest.TestCase):
         Fehlerfall: Branch wird trotz Arbeitskopie gelöscht oder die Meldung
         ist unverständlich.
         """
-        runner = (BIN / "vibe-run.sh").read_text(encoding="utf-8")
+        runner = (BIN / "vibe_runner.py").read_text(encoding="utf-8")
         remote_file = BIN / "vibe_remote.py"
         remote = remote_file.read_text(encoding="utf-8") if remote_file.is_file() else ""
         # GH-161: Der Adaptor ist der neue Eigentümer der Aufräumlogik. Solange
@@ -831,11 +831,11 @@ class SessionResumeHintsTest(SessionsCliFixture):
         Fehlerfall: Hints werden ignoriert; ein geschlossenes Paket blockiert
         die Fortsetzung ohne Erklärung.
         """
-        text = (BIN / "vibe-run.sh").read_text(encoding="utf-8")
+        text = (BIN / "vibe_runner.py").read_text(encoding="utf-8")
         self.assertIn("VIBE_RESUME_PACKAGE", text)
         self.assertRegex(
             text,
-            r"VIBE_RESUME_PACKAGE[\s\S]{0,4000}?(geschlossen|normal|Rückfall|Fallback)",
+            r"(?i)resume[\s\S]{0,400}?(geschlossen|rückfall|fallback)",
             "Kein protokollierter Rückfall für ein geschlossenes Paket")
 
 

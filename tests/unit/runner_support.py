@@ -68,6 +68,11 @@ def install_runner(install):
     bin_dir.mkdir(parents=True, exist_ok=True)
     for name in (
         "vibe-run.sh",
+        # GH-150: Die Läuferlogik liegt in eigenen Python-Modulen; der
+        # Wrapper braucht sie in der Testinstallation.
+        "vibe_runner.py",
+        "vibe_runner_git.py",
+        "vibe_runner_tmux.py",
         "vibe_runs.py",
         "vibe_packages.py",
         "vibe_questions.py",

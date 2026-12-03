@@ -292,7 +292,8 @@ from pathlib import Path
 
 BIN = REPO / "bin"
 RUNS = BIN / "vibe_runs.py"
-RUNNER_ap19 = BIN / "vibe-run.sh"
+# GH-150: Die Filterzuweisungen liegen im Python-Läufer.
+RUNNER_ap19 = BIN / "vibe_runner.py"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(BIN))
@@ -589,84 +590,114 @@ class StreamCaptureTest(StreamCaptureFixture):
 
 
 class RunnerWiringTextTest(unittest.TestCase):
-    """AK5: ``bin/vibe-run.sh`` übergibt die Erfassungsargumente richtig."""
+    """AK5: ``bin/vibe_runner.py`` übergibt die Erfassungsargumente richtig."""
 
     @classmethod
     def setUpClass(cls):
         cls.text = RUNNER_ap19.read_text(encoding="utf-8")
-        cls.assignments = [
+        start = cls.text.find("def _build_stream_filter(")
+        if start < 0:
+            cls.builder = ""
+        else:
+            end = cls.text.find("\ndef ", start + 1)
+            cls.builder = cls.text[start:end if end >= 0 else len(cls.text)]
+        cls.calls = [
             match.start()
-            for match in re.finditer(r"(?m)^STREAM_FILTER=\(", cls.text)
+            for match in re.finditer(
+                r"(?m)^\s*STREAM_FILTER(?:\[:\])?\s*=\s*"
+                r"_build_stream_filter\(",
+                cls.text)
         ]
 
     def test_filter_is_configured_twice(self):
-        """Vorbedingung: Läuferskript gelesen.
+        """Vorbedingung: Läufermodul gelesen.
         Aktion: Zuweisungen an ``STREAM_FILTER`` zählen.
         Erwartung: mindestens zwei — vor und nach ``register_start``.
         Fehlerfall: nur ein Filteraufruf, Paketsessions blieben ohne Lauf-ID.
         """
+        self.assertTrue(self.builder, "_build_stream_filter fehlt")
         self.assertGreaterEqual(
-            len(self.assignments), 2,
-            "STREAM_FILTER wird nur einmal gesetzt; nach register_start fehlt "
-            "die Lauf-ID: " + repr(self.assignments),
+            len(self.calls), 2,
+            "STREAM_FILTER wird nur einmal aus _build_stream_filter gesetzt; "
+            "nach register_start fehlt die Lauf-ID: " + repr(self.calls),
         )
 
     def test_preflight_filter_captures_without_run_id(self):
-        """Vorbedingung: erste Filterzuweisung (Start-Preflight).
-        Aktion: Argumente prüfen.
-        Erwartung: ``--sessions "$RUNTIME/sessions.json"`` sowie Projekt,
-        Name, Agent und Harness; keine ``--session-run``.
+        """Vorbedingung: Filterbau und erste Zuweisung (Start-Preflight).
+        Aktion: Argumente und Aufruf prüfen.
+        Erwartung: ``--sessions`` samt ``sessions.json`` sowie Projekt,
+        Name, Agent und Harness; ``--session-run`` nur bei ``with_run``;
+        der erste Aufruf steht vor ``register_start`` und übergibt keine
+        Lauf-ID.
         Fehlerfall: Preflight-Sessions tragen eine falsche/fehlende Zuordnung
         oder werden gar nicht erfasst.
         """
-        first = self.text[self.assignments[0]:
-                          self.assignments[1] if len(self.assignments) > 1
-                          else len(self.text)]
-
-        for expected in (
-            "--sessions",
-            '"$RUNTIME/sessions.json"',
-            "--session-project",
-            '"$P"',
-            "--session-name",
-            '"$NAME"',
-            "--session-agent",
-            '"$AGENT"',
-            "--session-harness",
-            '"$HARNESS"',
+        self.assertRegex(
+            self.builder,
+            r'"--sessions"\s*,\s*os\.path\.join\(\s*RUNTIME\s*,\s*'
+            r'"sessions\.json"\s*\)',
+            "--sessions nutzt nicht RUNTIME/sessions.json: "
+            + self.builder[:800])
+        for flag, variable in (
+            ("--session-project", "P"),
+            ("--session-name", "NAME"),
+            ("--session-agent", "AGENT"),
+            ("--session-harness", "HARNESS"),
         ):
-            self.assertIn(expected, first,
-                          f"{expected} fehlt in der Filterzuweisung: {first!r}")
+            self.assertRegex(
+                self.builder,
+                r'"%s"\s*,\s*%s\b' % (re.escape(flag), variable),
+                f"{flag} ist nicht mit {variable} verdrahtet: "
+                + self.builder[:800])
+        self.assertEqual(
+            self.builder.count('"--session-run"'), 1,
+            "Der Filterbau darf --session-run nur an einer Stelle führen")
+        self.assertRegex(
+            self.builder,
+            r'if with_run:\s*\n\s*arguments\.extend\('
+            r'\["--session-run",\s*RUN_ID\]\)',
+            "--session-run ist nicht an with_run gebunden: "
+            + self.builder[:800])
+        register = re.search(r"(?m)^\s*register_start\(", self.text)
+        self.assertIsNotNone(
+            register, "Aufruf 'register_start' fehlt im Läufermodul")
+        self.assertLess(
+            self.calls[0], register.start(),
+            "Die erste Filterzuweisung steht nach register_start")
+        first_call = self.text[self.calls[0]:self.calls[1]]
         self.assertNotIn(
-            "--session-run", first,
-            "Der Start-Preflight darf keine Lauf-ID übergeben: " + first,
-        )
+            "with_run=True", first_call,
+            "Der Start-Preflight übergibt eine Lauf-ID: " + first_call)
 
     def test_package_filter_runs_after_register_start_with_the_run_id(self):
-        """Vorbedingung: zweite Filterzuweisung.
-        Aktion: Position gegen den Aufruf ``register_start`` prüfen.
-        Erwartung: sie steht nach ``register_start`` und enthält
-        ``--session-run "$RUN_ID"`` sowie den Registerpfad.
+        """Vorbedingung: Filterbau und Aufruf nach ``register_start``.
+        Aktion: Position und Argumente prüfen.
+        Erwartung: nach ``register_start`` wird der Filter mit
+        ``with_run=True`` neu gesetzt und enthält ``--session-run`` samt
+        ``RUN_ID`` sowie ``--sessions``.
         Fehlerfall: Paketsessions bleiben ohne Lauf-ID (Zustand „unbekannt“).
         """
-        call = re.search(r"(?m)^register_start\s*$", self.text)
+        register = re.search(r"(?m)^\s*register_start\(", self.text)
         self.assertIsNotNone(
-            call, "Aufruf 'register_start' fehlt im Läuferskript")
-        if len(self.assignments) < 2:
-            self.fail(
-                "Nach register_start fehlt die zweite Filterzuweisung; ohne "
-                "sie tragen Paketsessions keine Lauf-ID"
-            )
-        second = self.text[self.assignments[1]:]
-
-        self.assertGreater(
-            self.assignments[1], call.start(),
-            "Die zweite Filterzuweisung steht vor register_start; RUN_ID ist "
-            "dort noch nicht bekannt",
-        )
-        self.assertIn('--session-run "$RUN_ID"', second,
-                      "Die Lauf-ID wird dem Filter nicht übergeben: " + second[:600])
-        self.assertIn("--sessions", second, second[:600])
+            register, "Aufruf 'register_start' fehlt im Läufermodul")
+        after = [position for position in self.calls
+                 if position > register.start()]
+        self.assertTrue(
+            after,
+            "Nach register_start fehlt die Filterzuweisung; ohne sie tragen "
+            "Paketsessions keine Lauf-ID")
+        second = self.text[after[0]:after[1] if len(after) > 1 else len(self.text)]
+        self.assertIn(
+            "with_run=True", second,
+            "Der Paketfilter übergibt keine Lauf-ID: " + second[:600])
+        self.assertIn(
+            "--session-run", self.builder,
+            "Der Filterbau kennt --session-run nicht: " + self.builder[:600])
+        self.assertRegex(
+            self.builder, r'"--session-run"\s*,\s*RUN_ID',
+            "--session-run ist nicht mit RUN_ID verdrahtet: "
+            + self.builder[:600])
+        self.assertIn("--sessions", self.builder, self.builder[:600])
 
 
 class RunnerCaptureFixture(unittest.TestCase):

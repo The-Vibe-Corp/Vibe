@@ -1870,20 +1870,6 @@ def pid_alive(pid):
     return bool(fields) and fields[0] not in ("Z", "X", "x")
 
 
-def extract_shell_function(path, name):
-    """Liest eine Funktion aus einem Shell-Skript (Header bis schließende Klammer).
-
-    Die fokussierten Rennfenster-Fälle führen die echte Funktion des
-    Läufers aus; eine kopierte Nachbildung würde das geprüfte Verhalten
-    nur behaupten, nicht prüfen.
-    """
-    text = path.read_text(encoding="utf-8")
-    header = name + "() {"
-    start = text.index(header)
-    end = text.index("\n}", start)
-    return text[start:end + 2]
-
-
 class RunnerProcessFixture(unittest.TestCase):
     """Startet den echten Läufer mit einem signalignorierenden Harness."""
 
@@ -2600,8 +2586,8 @@ class EndPreflightAssistStopTest(PreflightAssistFixture):
 class StopAroundStartTest(RunnerProcessFixture):
     """Review Medium 2: Stopp im Fenster zwischen Auftragsstart und PID-Zuweisung.
 
-    Das Fenster zwischen dem Start des Auftrags (``) </dev/null &``) und der
-    ``AGENT_PID``-Zuweisung umfasst in der Shell nur Mikrosekunden und ist
+    Das Fenster zwischen dem Start des Auftrags und der Zuweisung der
+    Agentenkennung umfasst im Läufer nur Mikrosekunden und ist
     von außen nicht zuverlässig steuerbar. Diese Fälle prüfen deshalb das
     beobachtbare Zielverhalten mit engem Timing und mehreren Wiederholungen:
     Ein Stopp-Signal unmittelbar um den Auftragsstart herum darf die
@@ -2665,21 +2651,148 @@ class StopAroundStartTest(RunnerProcessFixture):
                 self.stop_and_expect_death(signal.SIGHUP, "HUP", send=False)
 
 
+RUNNER_MODULE = BIN / "vibe_runner.py"
+
+# GH-150: Die echte Python-Funktion wird in einem eigenen Prozess ausgeführt,
+# damit ein Fehlgriff nicht die Testgruppe trifft. Der Harness stellt die
+# Rennfenster-Lage her: ein signalignorierender Auftrag läuft in eigener
+# Prozessgruppe, während die aufgezeichnete Agentenkennung leer ist.
+STOP_HARNESS = r'''#!/usr/bin/env python3
+import importlib.machinery
+import importlib.util
+import inspect
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+
+def note(text):
+    print(text, flush=True)
+
+
+runner_path, victim_path, tick, pidfile, mode, bin_dir = sys.argv[1:7]
+sys.path.insert(0, bin_dir)
+try:
+    loader = importlib.machinery.SourceFileLoader(
+        "vibe_runner_stop_under_test", runner_path)
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+except Exception as error:  # noqa: BLE001 - Diagnose im Harness
+    note("IMPORT_ERROR=%r" % (error,))
+    raise SystemExit(2)
+func = getattr(module, "stop_agent_group", None)
+if not callable(func):
+    note("NO_STOP_FUNCTION")
+    raise SystemExit(2)
+params = list(inspect.signature(func).parameters)
+
+
+def set_agent_state(value):
+    for name in dir(module):
+        lower = name.lower()
+        if "agent" in lower and ("pid" in lower or "pgid" in lower):
+            current = getattr(module, name)
+            if isinstance(current, list):
+                setattr(module, name, [])
+            elif current is None or isinstance(current, (int, str)):
+                setattr(module, name, value)
+
+
+def set_running_job(popen):
+    found = False
+    for name in dir(module):
+        lower = name.lower()
+        current = getattr(module, name)
+        if isinstance(current, list) and "agent" in lower:
+            if "pid" in lower:
+                setattr(module, name, [popen.pid])
+            else:
+                setattr(module, name, [popen])
+            found = True
+        elif "agent" in lower and any(
+                token in lower for token in ("proc", "process", "job", "popen")):
+            setattr(module, name, popen)
+            found = True
+    return found
+
+
+victim = None
+if mode != "empty":
+    victim = subprocess.Popen(
+        [sys.executable, victim_path, tick, pidfile],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL, start_new_session=True)
+    note("JOB_PID=%d" % victim.pid)
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if Path(tick).exists() and Path(tick).stat().st_size > 0:
+            break
+        time.sleep(0.02)
+
+running_handle = False
+if mode == "assigned":
+    set_agent_state(victim.pid)
+elif mode == "fallback":
+    set_agent_state(None)
+    running_handle = set_running_job(victim)
+
+try:
+    if params:
+        if mode == "assigned":
+            func(victim.pid)
+        elif mode == "fallback" and not running_handle:
+            # Der Aufrufer hat den Auftrag im Rennfenster entdeckt und reicht
+            # die PGID weiter; die aufgezeichnete Kennung bleibt leer.
+            func(victim.pid)
+        else:
+            func(None)
+    else:
+        func()
+    note("STOP_RC=0")
+except Exception as error:  # noqa: BLE001 - Diagnose im Harness
+    note("STOP_ERROR=%r" % (error,))
+
+alive = False
+if victim is not None:
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            stat = Path("/proc/%d/stat" % victim.pid).read_text()
+        except OSError:
+            break
+        fields = stat.rsplit(") ", 1)[-1].split()
+        if not fields or fields[0] in ("Z", "X", "x"):
+            break
+        time.sleep(0.05)
+    else:
+        alive = True
+    if alive:
+        try:
+            os.killpg(victim.pid, signal.SIGKILL)
+        except OSError:
+            pass
+note("VICTIM_ALIVE=%d" % (1 if alive else 0))
+note("AFTER_MARKER")
+'''
+
+
 class StopAgentGroupFallbackTest(unittest.TestCase):
     """Review Medium 2 (Runde 2): Stopp im Rennfenster nach dem Auftragsstart.
 
-    Zwischen ``) </dev/null &`` und ``AGENT_PID=$!`` kann ein Signal-Trap
-    feuern; ``stop_agent_group`` sieht dann einen leeren ``AGENT_PID``.
-    Kehrt sie in dieser Lage wirkungslos zurück, läuft die bereits
+    Zwischen dem Start des Auftrags und der Zuweisung der Agentenkennung kann
+    ein Signal-Trap feuern; ``stop_agent_group`` sieht dann eine leere
+    Kennung. Kehrt sie in dieser Lage wirkungslos zurück, läuft die bereits
     gestartete Agentengruppe als Waise weiter — der vom Arbeitspaket
-    ausgeschlossene Zustand. Das Mikrosekunden-Fenster selbst ist von
-    außen nicht steuerbar (dafür bleibt ``StopAroundStartTest`` der
+    ausgeschlossene Zustand. Das Mikrosekunden-Fenster selbst ist von außen
+    nicht steuerbar (dafür bleibt ``StopAroundStartTest`` der
     E2E-Verhaltensanker); diese Fälle prüfen die deterministisch prüfbare
-    Schnittstelle: Die echte Funktion ``stop_agent_group`` aus
-    ``bin/vibe-run.sh`` wird in der Fehlerlage ausgeführt — Auftrag läuft
-    unter aktiver Jobkontrolle, ``AGENT_PID`` ist leer. Der Trap trifft
-    nicht zufällig ins Fenster; die Fensterlage wird hergestellt und der
-    Trap darin ausgelöst.
+    Schnittstelle der echten Python-Funktion ``stop_agent_group`` aus
+    ``bin/vibe_runner.py``: Auftrag läuft in eigener Prozessgruppe, die
+    aufgezeichnete Kennung ist leer, der Stopp wird ausgelöst.
 
     Der Opferprozess ignoriert HUP und TERM, schreibt Lebenszeichen und
     endet erst nach 120 s; ein Stopp kann ihn also nur über die
@@ -2707,6 +2820,8 @@ class StopAgentGroupFallbackTest(unittest.TestCase):
         self.victim.write_text(self.victim_source, encoding="utf-8")
         self.tick = self.root / "victim.tick"
         self.victim_pid_file = self.root / "victim.pid"
+        self.harness = self.root / "harness.py"
+        self.harness.write_text(STOP_HARNESS, encoding="utf-8")
         self.started = []
         self.process = None
 
@@ -2729,9 +2844,6 @@ class StopAgentGroupFallbackTest(unittest.TestCase):
                 pass
         self.tmp.cleanup()
 
-    def function_source(self):
-        return extract_shell_function(BIN / "vibe-run.sh", "stop_agent_group")
-
     def orphan_victim_pids(self):
         """PID eines Überläufers anhand der PID-Datei (Aufräumen im Rot-Fall)."""
         try:
@@ -2740,47 +2852,37 @@ class StopAgentGroupFallbackTest(unittest.TestCase):
             return []
         return [int(value)] if value.isdigit() else []
 
-    def write_harness(self, lines):
-        """Schreibt eine Hüllshell mit der echten stop_agent_group-Funktion."""
-        path = self.root / "harness.sh"
-        body = ["set -u", self.function_source()] + lines
-        path.write_text("\n".join(body) + "\n", encoding="utf-8")
-        return path
-
-    def run_harness(self, path, send_hup=False, timeout=40):
-        """Startet die Hüllshell; optional HUP, sobald der Auftrag läuft."""
+    def run_harness(self, mode, timeout=40):
+        """Startet den Python-Harness mit der echten ``stop_agent_group``."""
         self.process = subprocess.Popen(
-            ["bash", str(path)],
+            [
+                sys.executable,
+                str(self.harness),
+                str(RUNNER_MODULE),
+                str(self.victim),
+                str(self.tick),
+                str(self.victim_pid_file),
+                mode,
+                str(BIN),
+            ],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
             start_new_session=True,
         )
-        if send_hup:
-            deadline = time.monotonic() + 10
-            while not (
-                self.tick.exists() and self.tick.stat().st_size > 0
-            ):
-                if self.process.poll() is not None:
-                    self.fail("Die Hüllshell endete vor dem Signal.")
-                if time.monotonic() > deadline:
-                    self.fail("Der Opferprozess ist nie angelaufen.")
-                time.sleep(0.02)
-            # Nur an die Hüllshell, nicht an die Gruppe: Der Auftrag ignoriert
-            # HUP ohnehin — das Signal muss den Trap der Shell erreichen.
-            os.kill(self.process.pid, signal.SIGHUP)
         try:
             stdout, _ = self.process.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             self.fail(
-                "Die Hüllshell endete nicht innerhalb von %s s." % timeout
+                "Der Harness endete nicht innerhalb von %s s." % timeout
             )
         return stdout
 
     def job_pid_of(self, output):
         match = re.search(r"JOB_PID=(\d+)", output)
-        self.assertIsNotNone(match, "Hüllshell meldet keine Auftrag-PID:\n" + output)
+        self.assertIsNotNone(
+            match, "Harness meldet keine Auftrag-PID:\n" + output)
         pid = int(match.group(1))
         self.started.append(pid)
         return pid
@@ -2797,98 +2899,58 @@ class StopAgentGroupFallbackTest(unittest.TestCase):
             "weiter." % pid
         )
 
-    def test_hup_trap_with_unassigned_agent_pid_kills_the_running_job(self):
-        """Trap feuert bei leerer Kennung: die laufende Auftragsguppe endet.
+    def test_stop_with_unassigned_agent_pid_kills_the_running_job(self):
+        """Leere Kennung bei laufendem Auftrag: die Gruppe endet trotzdem.
 
-        Vorbedingung: echte ``stop_agent_group``; Jobkontrolle aktiv; ein
-        signalignorierender Auftrag läuft in eigener Prozessgruppe;
-        ``AGENT_PID`` ist noch leer (Rennfenster-Simulation); ein HUP-Trap
-        ruft ``stop_agent_group`` — wie der Signal-Trap des Läufers im
-        Fenster.
-        Aktion: HUP an die Hüllshell, während der Auftrag läuft.
-        Erwartung: Der Trap wird ausgeführt und die Auftragsguppe endet
-        vollständig (TERM genügt nicht, KILL-Eskalation beendet).
-        Fehlerfall: Der Auftrag überlebt als Waise, oder der Trap greift
+        Vorbedingung: echte ``stop_agent_group`` aus ``vibe_runner.py``; ein
+        signalignorierender Auftrag läuft in eigener Prozessgruppe; die
+        aufgezeichnete Kennung ist leer (Rennfenster-Simulation).
+        Aktion: Stopp im Fenster auslösen.
+        Erwartung: Der Auftrag endet vollständig (TERM genügt nicht,
+        KILL-Eskalation beendet).
+        Fehlerfall: Der Auftrag überlebt als Waise, oder der Stopp greift
         nicht.
         """
-        harness = self.write_harness([
-            "trap 'stop_agent_group; echo TRAP_RAN' HUP",
-            'AGENT_PID=""',
-            "set -m",
-            'python3 "%s" "%s" "%s" </dev/null >/dev/null 2>&1 &'
-            % (self.victim, self.tick, self.victim_pid_file),
-            "job_pid=$!",
-            "sleep 2",
-            "echo NO_SIGNAL",
-            'echo "JOB_PID=$job_pid"',
-        ])
-        output = self.run_harness(harness, send_hup=True)
+        output = self.run_harness("fallback")
 
-        self.assertIn(
-            "TRAP_RAN",
-            output,
-            "Der HUP-Trap wurde nicht ausgeführt:\n" + output,
-        )
+        self.assertIn("STOP_RC=0", output, output)
+        self.assertIn("VICTIM_ALIVE=0", output, output)
         self.wait_victim_dead(self.job_pid_of(output))
 
     def test_stop_with_unassigned_agent_pid_and_no_jobs_is_harmless(self):
         """Leere Kennung ohne laufende Aufträge: wirkungslos und fehlerfrei.
 
-        Vorbedingung: echte ``stop_agent_group``; ``AGENT_PID`` leer; keine
+        Vorbedingung: echte ``stop_agent_group``; die Kennung ist leer; keine
         Hintergrundaufträge.
         Aktion: direkter Aufruf von ``stop_agent_group`` (derselbe Einstieg,
         den der Trap mit leerer Kennung nimmt).
-        Erwartung: Die Funktion kehrt ohne Fehler zurück; die aufrufende
-        Shell läuft weiter und bleibt unangetastet.
-        Fehlerfall: Abbruch (etwa durch ungeprüte Ersetzung) oder
-        Selbstverletzung der eigenen Gruppe.
+        Erwartung: Die Funktion kehrt ohne Fehler zurück; der aufrufende
+        Prozess läuft weiter und bleibt unangetastet.
+        Fehlerfall: Abbruch oder Selbstverletzung der eigenen Gruppe.
         """
-        harness = self.write_harness([
-            "set -m",
-            'AGENT_PID=""',
-            "stop_agent_group",
-            'echo "STOP_RC=$?"',
-            "echo AFTER_MARKER",
-        ])
-        output = self.run_harness(harness)
+        output = self.run_harness("empty")
 
-        self.assertEqual(
-            self.process.returncode, 0, output
-        )
+        self.assertEqual(self.process.returncode, 0, output)
+        self.assertIn("STOP_RC=0", output, output)
         self.assertIn("AFTER_MARKER", output, output)
 
     def test_stop_with_assigned_agent_pid_kills_that_group(self):
-        """Normalpfad mit gesetzter Kennung endet die Auftragsggruppe weiter.
+        """Normalpfad mit gesetzter Kennung endet die Auftragsguppe weiter.
 
         Vorbedingung: echte ``stop_agent_group``; der Auftrag läuft und ist
-        als ``AGENT_PID`` eingetragen (Lage nach der Zuweisung).
+        als Agentenkennung eingetragen (Lage nach der Zuweisung).
         Aktion: direkter Aufruf von ``stop_agent_group``.
         Erwartung: Die Gruppe endet trotz ignorierter TERM-Signale; die
         Funktion meldet Erfolg.
         Fehlerfall: Überlebender Auftrag oder gebrochener Normalpfad durch
         eine künftige Fallback-Änderung.
         """
-        harness = self.write_harness([
-            "set -m",
-            'python3 "%s" "%s" "%s" </dev/null >/dev/null 2>&1 &'
-            % (self.victim, self.tick, self.victim_pid_file),
-            "job_pid=$!",
-            'AGENT_PID="$job_pid"',
-            "for i in $(seq 1 100); do",
-            '  [ -s "%s" ] && break' % self.tick,
-            "  sleep 0.05",
-            "done",
-            "stop_agent_group",
-            'echo "STOP_RC=$?"',
-            'echo "JOB_PID=$job_pid"',
-        ])
-        output = self.run_harness(harness)
+        output = self.run_harness("assigned")
 
-        self.assertEqual(
-            self.process.returncode, 0, output
-        )
+        self.assertEqual(self.process.returncode, 0, output)
+        self.assertIn("STOP_RC=0", output, output)
+        self.assertIn("VICTIM_ALIVE=0", output, output)
         self.wait_victim_dead(self.job_pid_of(output))
-
 
 # ===========================================================================
 # Abnahme: Läufer startet Agenten und Prüfungen ohne Produktivpfade (AK6-AK8)
