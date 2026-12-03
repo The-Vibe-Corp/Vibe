@@ -1,6 +1,19 @@
 {
  "aenderungen": [
  {
+  "arbeitspaket": "GH-152",
+  "dateien": [
+   "bin/vibe",
+   "bin/vibe_cli.py",
+   "bin/vibe_permissions.py",
+   "bin/vibe_projects.py",
+   "bin/vibe_tmux.py",
+   "scripts/setup-vibe.py"
+  ],
+  "datum": "2026-12-03",
+  "grund": "GH-152: bin/vibe ist verhaltensneutral in die vier Module vibe_tmux.py, vibe_projects.py, vibe_permissions.py und vibe_cli.py aufgeteilt. Die Modulfunktionen werden beim Laden des Entrypoints per _bind_runtime als Kopien an dessen Namensraum gebunden; Konstanten und Zustand wie C, _pm, read_env und VerifyConfigError bleiben in bin/vibe, und kein Modul importiert vibe. scripts/setup-vibe.py fuehrt die neuen Programmdateien in PROGRAM_FILES. Groesse und SHA-256 der betroffenen Manifest-Dateien wurden aktualisiert."
+ },
+ {
   "arbeitspaket": "GH-160",
   "dateien": [
    "bin/vibe_packages.py",
@@ -1920,9 +1933,9 @@
    "sha256": "f5e9382967c9833066a55808829f3750fc8e1181b170cafd222c37048bb49a77"
   },
   {
-   "bytes": 278959,
+   "bytes": 142225,
    "path": "bin/vibe",
-   "sha256": "06e122d70a38aec39863d5c2085f21b3dc22032623e18511bab9c59863bd103f"
+   "sha256": "b84658dfb99e04e87800120f6b7d53fe2b23eac8cf470851b7b13b40316cdd16"
   },
   {
    "bytes": 92334,
@@ -1938,6 +1951,11 @@
    "bytes": 5189,
    "path": "bin/vibe_autonomous.py",
    "sha256": "51ad254cfb7b3268b28b92c11101118128d77b10d97adc33eb73c82b83b43acc"
+  },
+  {
+   "bytes": 105827,
+   "path": "bin/vibe_cli.py",
+   "sha256": "d55634a2ebc7b76ab1fe05e7bc223d5cf85eabbb1ff39d150ecd70d2bf17800f"
   },
   {
    "bytes": 10177,
@@ -2000,6 +2018,16 @@
    "sha256": "64e3ac875f90d0d87dac0e87b00e2b46f802a76aea283be959143e4a1c1a8daa"
   },
   {
+   "bytes": 10598,
+   "path": "bin/vibe_permissions.py",
+   "sha256": "c3ae54e2c547bc58c421ae6ae33354ba3c8e275bd206f0cbd5c667e34042da70"
+  },
+  {
+   "bytes": 10965,
+   "path": "bin/vibe_projects.py",
+   "sha256": "427900d19b54fecd298e6175bf25343f1d2611098915feb630d129e00bc06185"
+  },
+  {
    "bytes": 12346,
    "path": "bin/vibe_questions.py",
    "sha256": "00d99010d08373dc3e75b41a640cb6341ebcb0e0e2fc19e17e020158ae3d5525"
@@ -2038,6 +2066,11 @@
    "bytes": 29765,
    "path": "bin/vibe_tickets.py",
    "sha256": "5ea6bdef5fb4281a0c55eaeddc43f92e03e9f1482785b6042565ceba19892ba1"
+  },
+  {
+   "bytes": 11351,
+   "path": "bin/vibe_tmux.py",
+   "sha256": "9cfdf21f426aae697424fa47bc7f0e56d338a3464f4b76e63475950f22549d80"
   },
   {
    "bytes": 12460,
@@ -2135,9 +2168,9 @@
    "sha256": "9cfa27971f1d08d8f87ff46cefc7d927f49b27e22f2b24a6eade954da4b8a3ec"
   },
   {
-   "bytes": 77010,
+   "bytes": 77100,
    "path": "scripts/setup-vibe.py",
-   "sha256": "d026db3b2e096c3d41c0d20fc68beb998d8f2d19de867c195999d0d653328ba5"
+   "sha256": "c6f66547193d809bde9335554a3482dd98fded2619225cdd5cc496ada8907e77"
   },
   {
    "bytes": 377,

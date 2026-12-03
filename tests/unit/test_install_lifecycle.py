@@ -67,6 +67,11 @@ PROGRAM_FILES = (
     # Testabbild muss den Programmstand von setup-vibe.py kennen.
     "vibe_settings.py",
     "vibe_tickets.py",
+    # GH-152: Aus bin/vibe ausgelagerte Module, Spiegel von setup-vibe.py.
+    "vibe_tmux.py",
+    "vibe_projects.py",
+    "vibe_permissions.py",
+    "vibe_cli.py",
 )
 WEB_FILES = (
     "index.html", "styles.css", "app.js", "i18n.js",

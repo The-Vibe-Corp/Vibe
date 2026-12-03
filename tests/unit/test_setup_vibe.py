@@ -83,6 +83,12 @@ PROGRAM_FILES = (
     # Der Spiegel muss den vollständigen Programmsatz abbilden, sonst fehlt
     # die Datei im Testabbild und make_kit() deckt den Fehler nicht auf.
     "vibe_settings.py",
+    # GH-152: Die aus bin/vibe ausgelagerten Module gehören ebenfalls in den
+    # Installationssatz; der Spiegel folgt scripts/setup-vibe.py.
+    "vibe_tmux.py",
+    "vibe_projects.py",
+    "vibe_permissions.py",
+    "vibe_cli.py",
 )
 WEB_FILES = (
     "index.html", "styles.css", "app.js", "i18n.js",
