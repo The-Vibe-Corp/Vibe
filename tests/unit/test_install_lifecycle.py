@@ -61,6 +61,7 @@ PROGRAM_FILES = (
     "vibe_usage.py",
     "vibe_services.py",
     "vibe_github.py",
+    "vibe_remote.py",
     "vibe_issues.py",
     # GH-122: bin/vibe-web.py importiert das Einstellungsmodul; das
     # Testabbild muss den Programmstand von setup-vibe.py kennen.

@@ -44,7 +44,7 @@ mkdir -p "$RUNTIME"
 # kommt über `set -a` aus der Projektdatei; Prüfungen und Harnesses erwarten
 # den Standard PR-only. HOME bleibt bewusst gesetzt: git-Identität und
 # opencode-Daten brauchen es; die Home-Isolation gehört in die Test-Harnesses.
-VIBE_CLEAN_ENV=(env -u VIBE -u VIBE_PROFILE -u VIBE_INSTALL -u VIBE_STATE -u VIBE_RUNTIME -u VIBE_CONFIG_FILE -u VIBE_AGENTS_DIR -u VIBE_UI_BIND -u VIBE_UI_PORT -u GITHUB_AUTO_MERGE)
+VIBE_CLEAN_ENV=(env -u VIBE -u VIBE_PROFILE -u VIBE_INSTALL -u VIBE_STATE -u VIBE_RUNTIME -u VIBE_DATA -u VIBE_CONFIG_FILE -u VIBE_AGENTS_DIR -u VIBE_UI_BIND -u VIBE_UI_PORT -u GITHUB_AUTO_MERGE)
 RUNTIME="$(cd "$RUNTIME" && pwd -P)"
 # F19: Der gemeinsame opencode-Server ist mit Basic-Auth geschützt. Das
 # Kennwort steht in der Laufzeitdatei und wird nur als Umgebungsvariable an
@@ -462,10 +462,12 @@ check_hash() {
 # gesetzt ausschließlich für die Dauer dieses Prüfaufrufs.
 verify_run() {
   local dir="$1" cmd="$2"
+  local -a baseline_write=()
+  [ -n "${BASELINE:-}" ] && [ -d "$BASELINE" ] && baseline_write=(--write-dir "$BASELINE")
   local -a inner=("${VIBE_CLEAN_ENV[@]}" "VIBE_VERIFY_RUNTIME=$RUNTIME" bash -lc "$cmd")
   if [ "$SANDBOX_STATE" = "on" ]; then
     python3 "$BIN/vibe_sandbox.py" "$P" --runtime "$RUNTIME" \
-      --chdir "$dir" --write-dir "$dir" --write-dir "$P" -- "${inner[@]}"
+      --chdir "$dir" --write-dir "$dir" --write-dir "$P" "${baseline_write[@]}" -- "${inner[@]}"
   else
     ( cd "$dir" && "${inner[@]}" )
   fi
@@ -514,6 +516,19 @@ PY
 )"
   return 0
 }
+# GH-161: Die Baseline wird bei jedem Reconnect neu aus dem registrierten
+# Basisstand erzeugt. Ein vorhandener Pfad (auch ein Symlink) wird vorher
+# entfernt; ein Symlink wird nie verfolgt oder als Schreibziel übernommen.
+ensure_baseline() {
+  [ -n "${BASELINE:-}" ] || return 1
+  if [ -L "$BASELINE" ]; then
+    rm -f -- "$BASELINE" || return 1
+  elif [ -e "$BASELINE" ]; then
+    rm -rf -- "$BASELINE" || return 1
+  fi
+  python3 "$PACKAGES_PY" baseline --project "$P" \
+    --base "$PACKAGE_BASE" --target "$BASELINE" >>"$LOG" 2>&1
+}
 # Jedes Paket läuft in einer eigenen Arbeitskopie unter dem Laufzeitordner,
 # nie unter /tmp. Der Branch wird vom aktuellen Integrationsstand abgezweigt.
 create_worktree() {
@@ -559,6 +574,11 @@ if isinstance(data, dict):
         WT="$wt_candidate"
         BRANCH="$branch_candidate"
         PACKAGE_BASE="${base_candidate:-$PACKAGE_BASE}"
+        BASELINE="${WT}-baseline"
+        if ! ensure_baseline; then
+          echo "FEHLT: Baseline für $ID konnte nicht erzeugt werden; nächster Lauf versucht es erneut." >>"$LOG"
+          return 1
+        fi
         RECONNECT=1
         echo "RECONNECT: Arbeitskopie $WT (Branch $BRANCH) wird wiederverwendet." | tee -a "$LOG"
         return 0
@@ -571,6 +591,16 @@ if isinstance(data, dict):
     # Keine halbe Arbeitskopie zurücklassen, wenn das Anlegen scheitert.
     rm -rf -- "$WT"
     git -C "$P" worktree prune >>"$LOG" 2>&1 || true
+    return 1
+  fi
+  # GH-161: Die ephemere Baseline ist ein Sibling der Arbeitskopie und wird
+  # aus dem committeten Paketbasisstand gebaut. Kein Registry-Eintrag, kein
+  # Git-Worktree; sie wird am Paketende wieder entfernt.
+  BASELINE="${WT}-baseline"
+  if ! ensure_baseline; then
+    rm -rf -- "$WT"
+    git -C "$P" worktree prune >>"$LOG" 2>&1 || true
+    rm -rf -- "$BASELINE"
     return 1
   fi
   return 0
@@ -610,8 +640,10 @@ trap 'stop_agent_group' EXIT
 run_agent_in() {
   local dir="$1" prompt="$2" title="${3:-$NAME $ID}"
   local wrap=() rc
+  local -a baseline_write=()
+  [ -n "${BASELINE:-}" ] && [ -d "$BASELINE" ] && baseline_write=(--write-dir "$BASELINE")
   if [ "$SANDBOX_STATE" = "on" ]; then
-    wrap=(python3 "$BIN/vibe_sandbox.py" "$P" --runtime "$RUNTIME" --chdir "$dir" --write-dir "$dir" --)
+    wrap=(python3 "$BIN/vibe_sandbox.py" "$P" --runtime "$RUNTIME" --chdir "$dir" --write-dir "$dir" "${baseline_write[@]}" --)
   fi
   # B11: Die Jobkontrolle stellt den Auftrag in eine eigene Prozessgruppe und
   # lässt den Signal-Trap schon während wait feuern. stdin bleibt wie bisher
@@ -897,31 +929,17 @@ sync_work_notes() {
     --project "$P" --worktree "$WT" --id "$ID" >>"$LOG" 2>&1
 }
 cleanup_worktree() {
-  # T-G4: Erst die Arbeitskopie entfernen (bei Misserfolg prune + ein
-  # Wiederholungsversuch), danach den Branch nur löschen, wenn er nicht mehr
-  # in einer anderen Arbeitskopie ausgecheckt ist.
-  if ! git -C "$P" worktree remove --force "$WT" >>"$LOG" 2>&1; then
-    git -C "$P" worktree prune >>"$LOG" 2>&1 || true
-    if ! git -C "$P" worktree remove --force "$WT" >>"$LOG" 2>&1; then
-      echo "WARNUNG: Arbeitskopie $WT konnte nicht entfernt werden." | tee -a "$LOG"
-    fi
-  fi
-  if git -C "$P" worktree list --porcelain 2>>"$LOG" | grep -Fxq "branch refs/heads/$BRANCH"; then
-    echo "WARNUNG: Branch $BRANCH ist in einer Arbeitskopie ausgecheckt; Löschen übersprungen." | tee -a "$LOG"
-    return 0
-  fi
-  if git -C "$P" branch -d "$BRANCH" >>"$LOG" 2>&1; then
-    return 0
-  fi
-  # Nach verifiziertem PR-Squash-Merge erzeugt GitHub einen neuen Commit ohne
-  # Abstammung; -d scheitert dann zu Recht und -D ist mit Begründung erlaubt.
-  if [ "$VERIFIED_SQUASH" = 1 ]; then
-    echo "WARNUNG: Branch $BRANCH nach verifiziertem Squash-Merge mit -D entfernt." | tee -a "$LOG"
-    git -C "$P" branch -D "$BRANCH" >>"$LOG" 2>&1 || \
-      echo "WARNUNG: Branch $BRANCH konnte nicht entfernt werden." | tee -a "$LOG"
-    return 0
-  fi
-  echo "WARNUNG: Branch $BRANCH konnte nicht entfernt werden." | tee -a "$LOG"
+  # GH-161: Die gemeinsame Aufräumlogik liegt im Remote-Adaptor. Er entfernt
+  # die Arbeitskopie (mit prune + Wiederholung), löscht den Branch nur, wenn
+  # er nicht in einer anderen Arbeitskopie ausgecheckt ist, und entfernt die
+  # Baseline. Warnungen bleiben sichtbar; der Lauf endet weiter mit 0.
+  local -a extra=()
+  [ "$VERIFIED_SQUASH" = 1 ] && extra+=(--verified-squash)
+  [ -n "${BASELINE:-}" ] && extra+=(--baseline "$BASELINE")
+  local warnings
+  warnings="$(python3 "$PACKAGES_PY" remote-cleanup --project "$P" \
+    --worktree "$WT" --branch "$BRANCH" "${extra[@]}" 2>>"$LOG")"
+  [ -n "$warnings" ] && printf '%s\n' "$warnings" | tee -a "$LOG"
   return 0
 }
 # B1: Projektmodelle aus $P/.vibe/agents.json erreichen opencode. Sie werden
@@ -1471,6 +1489,9 @@ CLOSED=(); CLOSED_BRANCH=(); CLOSED_COMMIT=(); CLOSED_PR=()
 BLOCKED_IDS=(); BLOCKED_REPORT=(); BLOCK_REASON=""
 WAITING_MERGE=()
 VERIFIED_SQUASH=0
+BASELINE=""
+REMOTE_MODE=""
+REMOTE_OUT=""
 record_block() {
   BLOCKED_IDS+=("$1")
   BLOCKED_REPORT+=("$1 ($2)")
@@ -1621,6 +1642,21 @@ while [ "$PACKAGES" -lt "$MAXP" ] && [ "$STOP" = 0 ]; do
   if [ -n "$RESUME_PACKAGE" ] && [ "$ID" != "$RESUME_PACKAGE" ]; then
     echo "HINWEIS: Resume-Paket $RESUME_PACKAGE ist nicht mehr offen (geschlossen); normale Auswahl." | tee -a "$LOG"
   fi
+  # GH-161: Vor jedem Arbeitspaket den Abschlussweg bestimmen und den lokalen
+  # Bare-Remote vorbereiten. GitHub-Projekte bleiben unverändert; lokale
+  # Projekte bekommen origin auf das Bare-Repo und einen geseedeten Basisstand.
+  REMOTE_PREPARE_OUT="$(python3 "$PACKAGES_PY" remote-prepare --project "$P" --base "$BASE_BRANCH" 2>>"$LOG")"
+  REMOTE_PREPARE_RC=$?
+  printf '%s\n' "$REMOTE_PREPARE_OUT" | tee -a "$LOG"
+  REMOTE_MODE="$(printf '%s\n' "$REMOTE_PREPARE_OUT" | sed -n 's/^REMOTE: //p' | tail -n 1)"
+  if [ "$REMOTE_PREPARE_RC" -ne 0 ]; then
+    reason="${REMOTE_PREPARE_OUT%%$'\n'*}"
+    [ -n "$reason" ] || reason="Details im Protokoll"
+    BLOCK_REASON="Git-Remote für $ID nicht bereit: $reason"
+    record_block "$ID" "$BLOCK_REASON"
+    echo "BLOCKIERT: $BLOCK_REASON" | tee -a "$LOG"
+    STOP=1; break
+  fi
   # AP9: Vor jedem neuen Arbeitspaket den Haupt-Branch aktualisieren (nur
   # bei GitHub-Konfiguration; sonst bewusster Skip). Ein Fehlschlag erzeugt
   # nur einen Hinweis, blockiert das Paket aber nicht.
@@ -1673,7 +1709,7 @@ STREAM_FILTER=(python3 "$RUNS_PY" stream --state "$LOG.state.json" --attempt --s
   PROMPT="Arbeitspaket $ID. Das Ticket liegt als maschinenlesbare Datei $WT/TICKET-$ID.json vor.
 Titel: $TITLE
 Beschreibung: $DESCRIPTION
-Bearbeite NUR dieses Arbeitspaket gemäß deinem Workflow. Du arbeitest in der isolierten Arbeitskopie $WT auf dem Branch $BRANCH; der Integrationsstand $P bleibt unberührt. Committe dort mit dem Präfix '$ID:'.
+Bearbeite NUR dieses Arbeitspaket gemäß deinem Workflow. Du arbeitest in der isolierten Arbeitskopie $WT auf dem Branch $BRANCH; der Integrationsstand $P bleibt unberührt. Eine ephemere, beschreibbare Baseline des Startstands (nur committete Dateien, ohne .vibe) liegt unter $BASELINE. Sie ist reine Scratch-Fläche für Tests, fließt nicht zurück und wird am Paketende gelöscht. Committe dort mit dem Präfix '$ID:'.
 Vor dem Abschluss müssen im Paketbranch vorliegen: ein Commit mit Präfix '$ID:', das Ticket in $WT/TICKET-$ID.json mit state \"done\" und ausgefüllten Feldern commit (Hash im Paketbranch) und test (Methode oder Datei), docs/features/$ID.md und ein Review unter docs/reviews/$ID-review-*.md mit 'Verdict: PASS'. TICKET-$ID.json ist Laufzeitstand und wird nie committet; die Arbeitskopie muss sauber sein. Sonst gilt das Paket als BLOCKIERT und der Lauf hält an.
 $QUESTION_HINT"
   ATTEMPT=0
@@ -1799,12 +1835,17 @@ $QUESTION_HINT"
           --branch "$BRANCH" --id "$ID" 2>>"$LOG")"
       GH_COMPLETE_RC=$?
       printf '%s\n' "$GH_COMPLETE_OUT" >>"$LOG"
+      REMOTE_OUT="$(printf '%s\n' "$GH_COMPLETE_OUT" | sed -n 's/^REMOTE: //p' | tail -n 1)"
       if [ "$GH_COMPLETE_RC" -ne 0 ]; then
         # Ohne stdout (z. B. SystemExit bei fehlendem vibe_github.py) stünde
         # die Ursache nur im Protokoll; dann eine feste Ersatzursache nennen.
         reason="${GH_COMPLETE_OUT%%$'\n'*}"
         [ -n "$reason" ] || reason="keine Ausgabe des Unterbefehls (Details im Protokoll; fehlt vibe_github.py in der Installation?)"
-        BLOCK_REASON="GitHub-Abschluss für $ID fehlgeschlagen (Push/Merge-Request): $reason"
+        if [ "$REMOTE_OUT" = "local" ]; then
+          BLOCK_REASON="Lokaler Git-Abschluss für $ID fehlgeschlagen: $reason"
+        else
+          BLOCK_REASON="GitHub-Abschluss für $ID fehlgeschlagen (Push/Merge-Request): $reason"
+        fi
         record_block "$ID" "$BLOCK_REASON"
         echo "BLOCKIERT: $BLOCK_REASON" | tee -a "$LOG"
         STOP=1; break
@@ -1819,6 +1860,26 @@ $QUESTION_HINT"
         python3 "$RUNS_PY" worktree-register --runtime "$RUNTIME" --project "$P" \
           --id "$ID" --branch "$BRANCH" --path "$WT" --base-commit "$PACKAGE_BASE" \
           --pr-url "$PR_URL" --session "$WT_SESSION" >>"$LOG" 2>&1 || true
+      fi
+      if [ "$REMOTE_OUT" = "local" ]; then
+        # GH-161: Der lokale Bare-Remote ist die Quelle der Integration. Der
+        # Branch wurde im github-complete-Schritt dorthin übernommen; jetzt
+        # den Integrationsstand per Fast-Forward nachziehen (harte Schranke).
+        if ! REMOTE_PULL_OUT="$(python3 "$PACKAGES_PY" remote-ff-pull --project "$P" --base "$BASE_BRANCH" 2>>"$LOG")"; then
+          printf '%s\n' "$REMOTE_PULL_OUT" >>"$LOG"
+          reason="${REMOTE_PULL_OUT%%$'\n'*}"
+          [ -n "$reason" ] || reason="Details im Protokoll"
+          BLOCK_REASON="Lokaler Git-Abschluss für $ID fehlgeschlagen (Fast-Forward): $reason"
+          record_block "$ID" "$BLOCK_REASON"
+          echo "BLOCKIERT: $BLOCK_REASON" | tee -a "$LOG"
+          STOP=1; break
+        fi
+        printf '%s\n' "$REMOTE_PULL_OUT" | tee -a "$LOG"
+        VERIFIED_SQUASH=0
+        if ! finish_closed_package; then
+          STOP=1; break
+        fi
+        break
       fi
       if [ -n "$PR_URL" ]; then
         # GitHub-Modus: Ein Merge-Request steht offen. Ohne GITHUB_AUTO_MERGE

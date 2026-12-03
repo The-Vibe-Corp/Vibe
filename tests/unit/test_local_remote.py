@@ -1,0 +1,940 @@
+"""Lokaler Git-Remote (GH-161): Datenwurzel, Bare-Repo und Adaptor.
+
+Aufruf: python3 -m unittest tests.unit.test_local_remote -v
+
+Die Tests arbeiten mit echten temporären Git-Repositories und einer
+isolierten Umgebung. Es gibt keine Netz-, Modell- oder Produktionszugriffe;
+``origin`` zeigt immer auf ein lokales Bare-Repo im temporären Ordner.
+"""
+
+import contextlib
+import io
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO = Path(__file__).resolve().parents[2]
+BIN = REPO / "bin"
+
+
+def remote_module():
+    """Lädt ``bin/vibe_remote.py``; fehlt es, ist das der erwartete Rotstand."""
+    if str(BIN) not in sys.path:
+        sys.path.insert(0, str(BIN))
+    import vibe_remote  # noqa: PLC0415
+
+    return vibe_remote
+
+
+GIT_ENV = {
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_SYSTEM": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_AUTHOR_NAME": "Test",
+    "GIT_AUTHOR_EMAIL": "test@example.invalid",
+    "GIT_COMMITTER_NAME": "Test",
+    "GIT_COMMITTER_EMAIL": "test@example.invalid",
+}
+
+
+def git(cwd, *args, check=True):
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith("GIT_")}
+    env.update(GIT_ENV)
+    return subprocess.run(
+        ["git", *[str(arg) for arg in args]],
+        cwd=str(cwd), env=env, check=check,
+        capture_output=True, text=True, timeout=60,
+    )
+
+
+def git_out(cwd, *args):
+    return git(cwd, *args).stdout.strip()
+
+
+def make_project(root, name="proj", github=False):
+    """Kleines Projekt mit sauberem Integrationsstand; ``.vibe`` ist ignoriert."""
+    project = Path(root) / name
+    project.mkdir(parents=True)
+    git(project, "init", "-q", "-b", "main")
+    (project / ".gitignore").write_text(".vibe/\n", encoding="utf-8")
+    (project / "README.md").write_text("Inhalt\n", encoding="utf-8")
+    (project / ".vibe").mkdir()
+    env = "TYPE=generic\n"
+    if github:
+        env = ('GITHUB_ENABLED="1"\n'
+               'GITHUB_REPO="owner/name"\n'
+               'GITHUB_BASE="main"\n')
+    (project / ".vibe" / "project.env").write_text(env, encoding="utf-8")
+    git(project, "add", "-A")
+    git(project, "commit", "-q", "-m", "Ausgangsstand")
+    return project
+
+
+def local_environ(root):
+    return {
+        "VIBE_DATA": str(Path(root) / "data"),
+        "VIBE": str(Path(root) / "vibe"),
+        "HOME": str(Path(root) / "home"),
+    }
+
+
+class LocalRemoteCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        # Reproduzierbare Git-Identität für Modul-interne Git-Aufrufe
+        # (Merge-Commits), unabhängig von der globalen Konfiguration.
+        identity = mock.patch.dict(os.environ, dict(GIT_ENV))
+        identity.start()
+        self.addCleanup(identity.stop)
+        self.root = Path(self.tmp.name)
+        self.module = remote_module()
+        self.env = local_environ(self.root)
+        self.data = Path(self.env["VIBE_DATA"])
+
+    def make_local_project(self, name="proj"):
+        project = make_project(self.root, name)
+        self.module.prepare_local_remote(project, "main", self.env)
+        return project
+
+    def bare_of(self, project):
+        bare = self.module.bare_repo_path(project, root=str(self.data))
+        self.assertIsNotNone(bare, "Bare-Pfad muss auflösbar sein")
+        return bare
+
+    def remote_commit(self, project, bare, filename, content, message="fern"):
+        """Legt einen Commit auf dem Fern-Integrationsstand ab."""
+        seed = self.root / "seed"
+        if not seed.exists():
+            git(self.root, "clone", "-q", str(bare), str(seed))
+        git(seed, "fetch", "-q", "origin")
+        git(seed, "checkout", "-q", "-B", "main", "origin/main")
+        (seed / filename).write_text(content, encoding="utf-8")
+        git(seed, "add", "-A")
+        git(seed, "commit", "-q", "-m", message)
+        git(seed, "push", "-q", "origin", "main")
+        return git_out(bare, "rev-parse", "main")
+
+
+class DataRootTest(LocalRemoteCase):
+    def test_data_root_prefers_vibe_data(self):
+        self.assertEqual(
+            self.module.data_root({"VIBE_DATA": "/daten", "VIBE": "/ws"}),
+            "/daten",
+        )
+
+    def test_data_root_falls_back_to_the_workspace(self):
+        self.assertEqual(
+            self.module.data_root({"VIBE": "/ws"}), os.path.join("/ws", "_data")
+        )
+
+    def test_data_root_is_none_without_a_resolvable_source(self):
+        self.assertIsNone(self.module.data_root({}))
+
+
+class ProjectKeyTest(LocalRemoteCase):
+    def test_key_is_stable_and_filesystem_safe(self):
+        project = make_project(self.root, "mein projekt")
+
+        first = self.module.project_key(project)
+        second = self.module.project_key(project)
+
+        self.assertEqual(first, second)
+        self.assertNotIn("/", first)
+        self.assertNotIn(" ", first)
+        self.assertTrue(first.startswith("mein-projekt-"), first)
+        suffix = first.rsplit("-", 1)[-1]
+        self.assertGreaterEqual(len(suffix), 8)
+        int(suffix, 16)  # hex
+
+    def test_same_basename_in_different_folders_differs(self):
+        one = make_project(self.root / "a", "proj")
+        two = make_project(self.root / "b", "proj")
+
+        self.assertNotEqual(self.module.project_key(one),
+                            self.module.project_key(two))
+
+
+class BareRepoPathTest(LocalRemoteCase):
+    def test_bare_path_is_namespaced_by_project_key(self):
+        project = make_project(self.root)
+        key = self.module.project_key(project)
+
+        expected = os.path.join(str(self.data), "git", key, key + ".git")
+        self.assertEqual(
+            self.module.bare_repo_path(project, root=str(self.data)), expected
+        )
+
+    def test_bare_path_uses_the_data_root_from_the_environment(self):
+        project = make_project(self.root)
+        key = self.module.project_key(project)
+
+        with mock.patch.dict(os.environ, {"VIBE_DATA": str(self.data)}, clear=True):
+            self.assertEqual(
+                self.module.bare_repo_path(project),
+                os.path.join(str(self.data), "git", key, key + ".git"),
+            )
+
+    def test_bare_path_is_none_without_a_data_root(self):
+        project = make_project(self.root)
+        with mock.patch.dict(os.environ, {"VIBE_DATA": "", "VIBE": ""}):
+            self.assertIsNone(self.module.bare_repo_path(project))
+
+
+class RemoteModeTest(LocalRemoteCase):
+    def test_project_without_origin_is_local(self):
+        project = make_project(self.root)
+
+        self.assertEqual(self.module.remote_mode(project, self.env), "local")
+
+    def test_managed_origin_is_local(self):
+        project = self.make_local_project()
+
+        self.assertEqual(self.module.remote_mode(project, self.env), "local")
+
+    def test_foreign_origin_stays_foreign(self):
+        project = make_project(self.root)
+        git(project, "remote", "add", "origin",
+            "https://example.invalid/owner/name.git")
+
+        self.assertEqual(self.module.remote_mode(project, self.env), "foreign")
+
+    def test_github_enabled_is_github(self):
+        project = make_project(self.root, github=True)
+
+        self.assertEqual(self.module.remote_mode(project, self.env), "github")
+
+    def test_no_data_root_is_skip(self):
+        project = make_project(self.root)
+
+        with mock.patch.dict(os.environ, {"VIBE_DATA": "", "VIBE": ""}):
+            self.assertEqual(self.module.remote_mode(project, {}), "skip")
+
+
+class PrepareLocalRemoteTest(LocalRemoteCase):
+    def test_bootstrap_creates_and_seeds_a_bare_origin(self):
+        project = make_project(self.root)
+        head = git_out(project, "rev-parse", "HEAD")
+
+        result = self.module.prepare_local_remote(project, "main", self.env)
+
+        self.assertEqual(result["mode"], "local")
+        bare = self.bare_of(project)
+        self.assertEqual(result["bare"], bare)
+        self.assertTrue(Path(bare).is_dir())
+        self.assertEqual(git_out(bare, "rev-parse", "--is-bare-repository"), "true")
+        self.assertEqual(git_out(bare, "rev-parse", "main"), head)
+        origin = git_out(project, "remote", "get-url", "origin")
+        self.assertIn(bare, origin.replace("file://", ""))
+        self.assertTrue(str(result.get("message") or "").strip())
+
+    def test_bootstrap_is_idempotent(self):
+        project = make_project(self.root)
+
+        self.module.prepare_local_remote(project, "main", self.env)
+        second = self.module.prepare_local_remote(project, "main", self.env)
+
+        self.assertEqual(second["mode"], "local")
+        self.assertEqual(
+            [line for line in git_out(project, "remote").splitlines() if line],
+            ["origin"],
+        )
+        self.assertEqual(self.bare_of(project), second["bare"])
+
+    def test_missing_bare_is_recreated_and_reseeded(self):
+        project = self.make_local_project()
+        bare = self.bare_of(project)
+        head = git_out(project, "rev-parse", "HEAD")
+        shutil.rmtree(bare)
+
+        result = self.module.prepare_local_remote(project, "main", self.env)
+
+        self.assertEqual(result["mode"], "local")
+        self.assertTrue(Path(bare).is_dir())
+        self.assertEqual(git_out(bare, "rev-parse", "main"), head)
+
+    def test_existing_bare_gets_a_missing_base_branch(self):
+        project = self.make_local_project()
+        git(project, "branch", "dev", "HEAD")
+
+        self.module.prepare_local_remote(project, "dev", self.env)
+
+        self.assertEqual(
+            git_out(self.bare_of(project), "rev-parse", "dev"),
+            git_out(project, "rev-parse", "dev"),
+        )
+
+    def test_foreign_origin_is_not_touched(self):
+        project = make_project(self.root)
+        foreign = "https://example.invalid/owner/name.git"
+        git(project, "remote", "add", "origin", foreign)
+
+        result = self.module.prepare_local_remote(project, "main", self.env)
+
+        self.assertEqual(result["mode"], "foreign")
+        self.assertIsNone(result.get("bare"))
+        self.assertEqual(git_out(project, "remote", "get-url", "origin"), foreign)
+        message = str(result.get("message") or "")
+        self.assertTrue(message.strip())
+        self.assertNotIn("fatal", message.lower())
+
+    def test_github_project_gets_no_local_bare_repo(self):
+        project = make_project(self.root, github=True)
+        key = self.module.project_key(project)
+
+        result = self.module.prepare_local_remote(project, "main", self.env)
+
+        self.assertEqual(result["mode"], "github")
+        self.assertFalse((self.data / "git" / key).exists())
+
+
+class CreateBaselineTest(LocalRemoteCase):
+    def _project_with_ignored_files(self):
+        project = Path(self.root) / "proj"
+        project.mkdir()
+        git(project, "init", "-q", "-b", "main")
+        (project / ".gitignore").write_text(
+            ".vibe/\nsecret.txt\n", encoding="utf-8")
+        (project / "README.md").write_text("committed\n", encoding="utf-8")
+        git(project, "add", "-A")
+        git(project, "commit", "-q", "-m", "Ausgangsstand")
+        # Laufzeitdateien, die nie in die Baseline gehören:
+        (project / ".vibe").mkdir()
+        (project / ".vibe" / "project.env").write_text("TYPE=generic\n",
+                                                       encoding="utf-8")
+        (project / ".vibe" / "_secrets.env").write_text("TOKEN=geheim\n",
+                                                        encoding="utf-8")
+        (project / "secret.txt").write_text("geheim\n", encoding="utf-8")
+        (project / "unversioniert.txt").write_text("neu\n", encoding="utf-8")
+        # Arbeitsbaum-Änderung darf die Baseline nicht beeinflussen:
+        (project / "README.md").write_text("working tree\n", encoding="utf-8")
+        return project
+
+    def test_baseline_is_built_from_the_committed_tree_and_is_writable(self):
+        project = self._project_with_ignored_files()
+        target = Path(self.root) / "proj-baseline"
+
+        returned = self.module.create_baseline(project, "main", str(target))
+
+        self.assertEqual(returned, str(target))
+        self.assertTrue(target.is_dir())
+        self.assertEqual((target / "README.md").read_text(encoding="utf-8"),
+                         "committed\n")
+        self.assertFalse((target / ".git").exists())
+        self.assertFalse((target / ".vibe").exists())
+        self.assertFalse((target / "secret.txt").exists())
+        self.assertFalse((target / "unversioniert.txt").exists())
+        # Die Baseline ist ausdrücklich beschreibbar (ephemere Scratch-Kopie).
+        probe = target / "baseline-probe.txt"
+        probe.write_text("ok\n", encoding="utf-8")
+        self.assertEqual(probe.read_text(encoding="utf-8"), "ok\n")
+
+    def test_baseline_refuses_a_target_inside_the_project(self):
+        project = self._project_with_ignored_files()
+        inside = project / "baseline-inside"
+
+        with self.assertRaises(ValueError):
+            self.module.create_baseline(project, "main", str(inside))
+
+        self.assertFalse(inside.exists())
+
+    def test_baseline_excludes_a_tracked_vibe_directory(self):
+        project = Path(self.root) / "tracked-vibe"
+        project.mkdir()
+        git(project, "init", "-q", "-b", "main")
+        (project / "README.md").write_text("committed\n", encoding="utf-8")
+        (project / ".vibe").mkdir()
+        (project / ".vibe" / "secret.txt").write_text("geheim\n",
+                                                      encoding="utf-8")
+        git(project, "add", "-A")
+        git(project, "commit", "-q", "-m", "Ausgangsstand mit .vibe")
+        target = Path(self.root) / "tracked-vibe-baseline"
+
+        self.module.create_baseline(project, "main", str(target))
+
+        self.assertTrue(target.is_dir())
+        self.assertTrue((target / "README.md").is_file())
+        self.assertFalse((target / ".vibe").exists())
+
+    def test_baseline_refuses_an_existing_target_without_deleting_it(self):
+        project = self._project_with_ignored_files()
+        target = Path(self.root) / "existing-baseline"
+        target.mkdir()
+        marker = target / "marker.txt"
+        marker.write_text("bleibt\n", encoding="utf-8")
+
+        with self.assertRaises(ValueError):
+            self.module.create_baseline(project, "main", str(target))
+
+        self.assertTrue(target.is_dir())
+        self.assertTrue(marker.is_file())
+        self.assertEqual(marker.read_text(encoding="utf-8"), "bleibt\n")
+
+    def test_baseline_refuses_a_symlink_target(self):
+        project = self._project_with_ignored_files()
+        payload = Path(self.root) / "payload"
+        payload.mkdir()
+        marker = payload / "marker.txt"
+        marker.write_text("bleibt\n", encoding="utf-8")
+        target = Path(self.root) / "link-baseline"
+        target.symlink_to(payload, target_is_directory=True)
+
+        with self.assertRaises(ValueError):
+            self.module.create_baseline(project, "main", str(target))
+
+        self.assertTrue(target.is_symlink())
+        self.assertTrue(marker.is_file())
+        self.assertEqual(marker.read_text(encoding="utf-8"), "bleibt\n")
+
+    def test_baseline_target_must_end_with_baseline(self):
+        project = self._project_with_ignored_files()
+        # Bewusst kein "baseline"-Suffix, damit die Regel tatsächlich prüfbar ist.
+        target = Path(self.root) / "not-a-baseline-dir"
+
+        with self.assertRaises(ValueError):
+            self.module.create_baseline(project, "main", str(target))
+
+        self.assertFalse(target.exists())
+
+
+class LocalAdaptorCase(LocalRemoteCase):
+    def setUp(self):
+        super().setUp()
+        self.project = self.make_local_project()
+        self.bare = self.bare_of(self.project)
+        self.adaptor = self.module.adaptor(
+            self.project, base="main", environ=self.env)
+        self.assertIsInstance(self.adaptor, self.module.LocalAdaptor)
+        self.wt = Path(self.root) / "wt"
+        git(self.project, "worktree", "add", "-q", "-b", "feature/test/f1",
+            str(self.wt), "main")
+
+    def commit(self, path, content, message):
+        (self.wt / path).write_text(content, encoding="utf-8")
+        git(self.wt, "add", "-A")
+        git(self.wt, "commit", "-q", "-m", message)
+
+
+class AdaptorFactoryTest(LocalRemoteCase):
+    def test_local_project_gets_the_local_adaptor(self):
+        project = self.make_local_project()
+
+        result = self.module.adaptor(project, base="main", environ=self.env)
+
+        self.assertIsInstance(result, self.module.LocalAdaptor)
+        self.assertIsInstance(result, self.module.RemoteAdaptor)
+
+    def test_github_project_gets_the_github_adaptor(self):
+        project = make_project(self.root, github=True)
+
+        result = self.module.adaptor(project, base="main", environ=self.env)
+
+        self.assertIsInstance(result, self.module.GitHubAdaptor)
+        self.assertIsInstance(result, self.module.RemoteAdaptor)
+
+
+class LocalAdaptorMergeTest(LocalAdaptorCase):
+    def test_ancestor_base_is_ok_without_a_new_commit(self):
+        before = git_out(self.wt, "rev-parse", "HEAD")
+
+        ok, _message, result = self.adaptor.ensure_mergeable(str(self.wt), "main")
+
+        self.assertTrue(ok)
+        self.assertFalse(result.get("conflict"))
+        self.assertEqual(git_out(self.wt, "rev-parse", "HEAD"), before)
+
+    def test_advanced_base_is_merged_with_a_merge_commit_and_not_pushed(self):
+        self.commit("feature.txt", "feature\n", "F1: feature")
+        self.remote_commit(self.project, self.bare, "remote.txt", "remote\n")
+
+        ok, _message, result = self.adaptor.ensure_mergeable(str(self.wt), "main")
+
+        self.assertTrue(ok)
+        self.assertFalse(result.get("conflict"))
+        parents = git_out(self.wt, "rev-list", "--parents", "-n", "1", "HEAD")
+        self.assertEqual(len(parents.split()), 3, "Merge-Commit mit zwei Eltern")
+        # Der Adaptor pusht nie; der Paketbranch bleibt ausschließlich lokal.
+        self.assertNotEqual(
+            0,
+            git(self.bare, "rev-parse", "--verify", "--quiet",
+                "refs/heads/feature/test/f1", check=False).returncode,
+        )
+
+    def test_conflict_paths_are_reported(self):
+        (self.project / "conflict.txt").write_text("base\n", encoding="utf-8")
+        git(self.project, "add", "-A")
+        git(self.project, "commit", "-q", "-m", "base")
+        git(self.project, "push", "-q", "origin", "main")
+        self.commit("conflict.txt", "branch\n", "F1: branch")
+        self.remote_commit(self.project, self.bare, "conflict.txt", "remote\n")
+
+        ok, _message, result = self.adaptor.ensure_mergeable(str(self.wt), "main")
+
+        self.assertFalse(ok)
+        self.assertTrue(result.get("conflict"))
+        self.assertIn("conflict.txt", result.get("paths") or [])
+        git(self.wt, "merge", "--abort", check=False)
+
+
+class LocalAdaptorDeliveryTest(LocalAdaptorCase):
+    def _install_foreign_rewrite(self, key):
+        """Leitet den Bare-Pfad über eine ``url.*.<key>``-Umschreibung um.
+
+        Die Umschreibung passt auf ``bare`` ohne den ``.git``-Suffix. Git
+        hängt den Rest ``.git`` an das Ersatzziel an; das Ersatzziel ist
+        deshalb ``foreign`` ohne ``.git``, sodass der Push tatsächlich im
+        fremden Bare-Repo landet.
+        """
+        foreign = Path(self.root) / "foreign.git"
+        git(self.root, "init", "--bare", "-q", "-b", "main", str(foreign))
+        prefix = str(self.bare)[:-len(".git")]
+        replacement = str(foreign)[:-len(".git")]
+        git(self.project, "config", "--local",
+            "url." + replacement + "." + key, prefix)
+        configured = git_out(
+            self.project, "config", "--get-regexp",
+            r"^url\..*\.(insteadof|pushinsteadof)$")
+        self.assertIn(prefix, configured,
+                      "Die Umschreibung wurde nicht wirksam: " + configured)
+        self.commit("feature.txt", "feature\n", "F1: feature")
+        return foreign
+
+    def _assert_delivery_failed_closed(self, foreign, ok, message):
+        self.assertIs(ok, False)
+        self.assertNotIn("fatal:", message)
+        for target in (self.bare, str(foreign)):
+            self.assertNotEqual(
+                0,
+                git(target, "rev-parse", "--verify", "--quiet",
+                    "refs/heads/feature/test/f1", check=False).returncode,
+                "Der Paketbranch darf nicht in " + target + " landen",
+            )
+
+    def test_url_rewrite_prefix_before_git_suffix_fails_closed(self):
+        foreign = self._install_foreign_rewrite("insteadOf")
+
+        ok, message = self.adaptor.push("feature/test/f1")
+
+        self._assert_delivery_failed_closed(foreign, ok, message)
+
+    def test_push_url_rewrite_prefix_before_git_suffix_fails_closed(self):
+        foreign = self._install_foreign_rewrite("pushInsteadOf")
+
+        ok, message = self.adaptor.push("feature/test/f1")
+
+        self._assert_delivery_failed_closed(foreign, ok, message)
+
+    def test_push_uploads_the_branch_to_origin(self):
+        self.commit("feature.txt", "feature\n", "F1: feature")
+
+        ok, _message = self.adaptor.push("feature/test/f1")
+
+        self.assertTrue(ok)
+        self.assertEqual(
+            git_out(self.bare, "rev-parse", "feature/test/f1"),
+            git_out(self.wt, "rev-parse", "HEAD"),
+        )
+
+    def test_push_uses_the_managed_bare_path_not_a_foreign_pushurl(self):
+        foreign = Path(self.root) / "foreign.git"
+        git(self.root, "init", "--bare", "-q", "-b", "main", str(foreign))
+        git(self.project, "remote", "set-url", "--push", "origin", str(foreign))
+        self.commit("feature.txt", "feature\n", "F1: feature")
+
+        ok, _message = self.adaptor.push("feature/test/f1")
+
+        self.assertTrue(ok)
+        managed = git(self.bare, "rev-parse", "--verify", "--quiet",
+                      "refs/heads/feature/test/f1", check=False)
+        self.assertEqual(
+            0, managed.returncode,
+            "Der verwaltete Bare-Remote muss den Paketbranch enthalten",
+        )
+        self.assertEqual(managed.stdout.strip(),
+                         git_out(self.wt, "rev-parse", "HEAD"))
+        self.assertNotEqual(
+            0,
+            git(foreign, "rev-parse", "--verify", "--quiet",
+                "refs/heads/feature/test/f1", check=False).returncode,
+        )
+
+    def test_local_push_failure_has_no_raw_git_diagnostic(self):
+        hook = Path(self.bare) / "hooks" / "pre-receive"
+        hook.write_text(
+            "#!/bin/sh\n"
+            'echo "fatal: rejected by test hook" >&2\n'
+            "exit 1\n",
+            encoding="utf-8",
+        )
+        hook.chmod(0o755)
+        self.commit("feature.txt", "feature\n", "F1: feature")
+
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            ok, message = self.adaptor.push("feature/test/f1")
+
+        self.assertFalse(ok)
+        self.assertNotIn("fatal:", message)
+        self.assertNotIn("remote:", message)
+        self.assertIn("Detail", stderr.getvalue())
+
+    def test_open_merge_request_fast_forwards_the_bare_base(self):
+        self.commit("feature.txt", "feature\n", "F1: feature")
+        tip = git_out(self.wt, "rev-parse", "HEAD")
+
+        ok, _message, _result = self.adaptor.open_merge_request(
+            "feature/test/f1", base="main", package_id="F1")
+
+        self.assertTrue(ok)
+        self.assertEqual(git_out(self.bare, "rev-parse", "main"), tip)
+
+    def test_open_merge_request_uses_the_managed_bare_path_not_a_foreign_pushurl(
+            self):
+        foreign = Path(self.root) / "foreign.git"
+        git(self.root, "init", "--bare", "-q", "-b", "main", str(foreign))
+        git(self.project, "remote", "set-url", "--push", "origin", str(foreign))
+        self.commit("feature.txt", "feature\n", "F1: feature")
+        tip = git_out(self.wt, "rev-parse", "HEAD")
+
+        ok, _message, _result = self.adaptor.open_merge_request(
+            "feature/test/f1", base="main", package_id="F1")
+
+        self.assertTrue(ok)
+        self.assertEqual(git_out(self.bare, "rev-parse", "main"), tip)
+        self.assertNotEqual(
+            0,
+            git(foreign, "rev-parse", "--verify", "--quiet",
+                "refs/heads/main", check=False).returncode,
+        )
+
+    def test_open_merge_request_refuses_a_non_ancestor(self):
+        self.commit("feature.txt", "feature\n", "F1: feature")
+        remote_tip = self.remote_commit(
+            self.project, self.bare, "remote.txt", "remote\n")
+
+        ok, _message, _result = self.adaptor.open_merge_request(
+            "feature/test/f1", base="main", package_id="F1")
+
+        self.assertFalse(ok)
+        self.assertEqual(git_out(self.bare, "rev-parse", "main"), remote_tip)
+
+    def test_wait_is_a_no_op(self):
+        self.assertEqual(self.adaptor.wait(), {"waiting": False})
+
+
+class LocalAdaptorPullTest(LocalAdaptorCase):
+    def test_ff_pull_updates_the_integration_checkout(self):
+        tip = self.remote_commit(
+            self.project, self.bare, "remote.txt", "remote\n")
+
+        ok, _message = self.adaptor.ff_pull("main")
+
+        self.assertTrue(ok)
+        self.assertEqual(git_out(self.project, "rev-parse", "HEAD"), tip)
+
+    def test_ff_pull_refuses_divergence_without_a_merge_commit(self):
+        (self.project / "lokal.txt").write_text("lokal\n", encoding="utf-8")
+        git(self.project, "add", "-A")
+        git(self.project, "commit", "-q", "-m", "lokal")
+        local_head = git_out(self.project, "rev-parse", "HEAD")
+        self.remote_commit(self.project, self.bare, "remote.txt", "remote\n")
+
+        ok, _message = self.adaptor.ff_pull("main")
+
+        self.assertFalse(ok)
+        self.assertEqual(git_out(self.project, "rev-parse", "HEAD"), local_head)
+        parents = git_out(self.project, "rev-list", "--parents", "-n", "1", "HEAD")
+        self.assertEqual(len(parents.split()), 2, "kein Merge-Commit bei Divergenz")
+
+    def test_local_fetch_failure_has_no_raw_git_diagnostic(self):
+        shutil.rmtree(self.bare)
+
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            ok, message = self.adaptor.ff_pull("main")
+
+        self.assertFalse(ok)
+        self.assertNotIn("fatal:", message)
+        self.assertIn("Detail", stderr.getvalue())
+
+
+class LocalAdaptorCleanupTest(LocalAdaptorCase):
+    def test_cleanup_removes_worktree_branch_and_baseline(self):
+        baseline = Path(str(self.wt) + "-baseline")
+        baseline.mkdir()
+        (baseline / "README.md").write_text("baseline\n", encoding="utf-8")
+
+        warnings = self.adaptor.cleanup(
+            str(self.wt), "feature/test/f1", baseline=str(baseline))
+
+        self.assertIsInstance(warnings, list)
+        self.assertFalse(self.wt.exists())
+        self.assertNotEqual(
+            0, git(self.project, "rev-parse", "--verify", "--quiet",
+                   "refs/heads/feature/test/f1", check=False).returncode)
+        self.assertFalse(baseline.exists())
+
+    def test_cleanup_keeps_a_branch_held_by_another_worktree(self):
+        holder = Path(self.root) / "holder"
+        git(self.project, "worktree", "add", "-q", "-b", "held", str(holder),
+            "main")
+
+        warnings = self.adaptor.cleanup(str(holder), "feature/test/f1")
+
+        self.assertFalse(holder.exists())
+        self.assertEqual(
+            0, git(self.project, "rev-parse", "--verify", "--quiet",
+                  "refs/heads/feature/test/f1", check=False).returncode,
+            "Branch in einer anderen Arbeitskopie darf nicht gelöscht werden",
+        )
+        self.assertTrue(warnings)
+
+    def test_cleanup_keeps_an_unmerged_branch_without_verified_squash(self):
+        self.commit("feature.txt", "feature\n", "F1: feature")
+
+        self.adaptor.cleanup(str(self.wt), "feature/test/f1")
+
+        self.assertEqual(
+            0, git(self.project, "rev-parse", "--verify", "--quiet",
+                  "refs/heads/feature/test/f1", check=False).returncode,
+            "-d darf einen nicht gemergten Branch nicht löschen",
+        )
+
+    def test_cleanup_force_deletes_after_a_verified_squash(self):
+        self.commit("feature.txt", "feature\n", "F1: feature")
+
+        self.adaptor.cleanup(
+            str(self.wt), "feature/test/f1", verified_squash=True)
+
+        self.assertNotEqual(
+            0, git(self.project, "rev-parse", "--verify", "--quiet",
+                   "refs/heads/feature/test/f1", check=False).returncode,
+            "Nach verifiziertem Squash-Merge ist -D erlaubt",
+        )
+
+
+class GitHubAdaptorDelegationTest(LocalRemoteCase):
+    def test_github_adaptor_delegates_to_the_existing_helpers(self):
+        project = make_project(self.root, github=True)
+        adaptor_module = self.module
+        adaptor = adaptor_module.adaptor(project, base="main", environ=self.env)
+        self.assertIsInstance(adaptor, adaptor_module.GitHubAdaptor)
+
+        import vibe_github  # noqa: PLC0415
+
+        applied = {"conflict": False, "paths": []}
+        with mock.patch.object(
+                vibe_github, "ensure_mergeable",
+                return_value=(True, "mergebar", applied)) as merged, \
+                mock.patch.object(
+                    vibe_github, "push",
+                    return_value=(True, "gepusht")) as pushed, \
+                mock.patch.object(
+                    vibe_github, "complete_package",
+                    return_value=(True, True, "Merge-Request gestellt",
+                                  {"branch": "feature/x", "pr_url": "u"})) as completed, \
+                mock.patch.object(
+                    vibe_github, "pull_integration",
+                    return_value=(True, True, "aufgeholt")) as pulled:
+            ok, _message, result = adaptor.ensure_mergeable(
+                str(project), "main")
+            self.assertTrue(ok)
+            self.assertFalse(result["conflict"])
+            merged.assert_called_once()
+
+            ok, _message = adaptor.push("feature/x")
+            self.assertTrue(ok)
+            pushed.assert_called_once()
+
+            ok, _message, result = adaptor.open_merge_request(
+                "feature/x", base="main", package_id="F1")
+            self.assertTrue(ok)
+            self.assertEqual(result.get("pr_url"), "u")
+            completed.assert_called_once()
+            args, kwargs = completed.call_args
+            self.assertEqual(os.path.realpath(args[0]),
+                             os.path.realpath(str(project)))
+            self.assertIn("feature/x", args)
+            self.assertEqual(kwargs.get("package_id"), "F1")
+
+            self.assertTrue(adaptor.wait().get("waiting"))
+
+            ok, _message = adaptor.ff_pull("main")
+            self.assertTrue(ok)
+            pulled.assert_called_once()
+
+
+class RemoteSubcommandTest(LocalRemoteCase):
+    """Öffentliche CLI der neuen Remote-Unterbefehle (GH-161)."""
+
+    PACKAGES = BIN / "vibe_packages.py"
+
+    def run_cli(self, *args, extra_env=None):
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith("VIBE") and not key.startswith("GIT_")}
+        env.update(GIT_ENV)
+        env.update(self.env)
+        env.update(extra_env or {})
+        return subprocess.run(
+            [sys.executable, str(self.PACKAGES), *[str(arg) for arg in args]],
+            env=env, capture_output=True, text=True, timeout=60, check=False,
+        )
+
+    def test_remote_prepare_reports_local_and_seeds_the_bare_repo(self):
+        project = make_project(self.root)
+
+        result = self.run_cli("remote-prepare", "--project", project,
+                              "--base", "main")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("REMOTE: local", result.stdout)
+        self.assertTrue(Path(self.bare_of(project)).is_dir())
+
+    def test_remote_prepare_reports_a_foreign_origin(self):
+        project = make_project(self.root)
+        git(project, "remote", "add", "origin",
+            "https://example.invalid/owner/name.git")
+
+        result = self.run_cli("remote-prepare", "--project", project,
+                              "--base", "main")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("REMOTE: foreign", result.stdout)
+
+    def test_remote_prepare_fails_friendly_outside_a_repository(self):
+        project = self.root / "kein-repo"
+        project.mkdir()
+
+        result = self.run_cli("remote-prepare", "--project", project,
+                              "--base", "main")
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_remote_prepare_failure_has_no_raw_git_diagnostic(self):
+        project = make_project(self.root)
+        bare = Path(self.bare_of(project))
+        bare.parent.mkdir(parents=True)
+        bare.write_text("kein Bare-Repo\n", encoding="utf-8")
+
+        result = self.run_cli("remote-prepare", "--project", project,
+                              "--base", "main")
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertNotIn("fatal:", result.stdout)
+        self.assertNotIn("Traceback", result.stdout)
+        self.assertIn("Detail", result.stderr)
+
+    def test_baseline_builds_the_target_and_fails_inside_the_project(self):
+        project = make_project(self.root)
+        target = self.root / "cli-baseline"
+
+        good = self.run_cli("baseline", "--project", project,
+                            "--base", "main", "--target", target)
+        self.assertEqual(good.returncode, 0, good.stdout + good.stderr)
+        self.assertTrue((target / "README.md").is_file())
+
+        inside = project / "cli-baseline-inside"
+        bad = self.run_cli("baseline", "--project", project,
+                           "--base", "main", "--target", inside)
+        self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
+        self.assertFalse(inside.exists())
+
+    def test_remote_ff_pull_updates_and_reports_divergence(self):
+        project = self.make_local_project()
+        bare = self.bare_of(project)
+        tip = self.remote_commit(project, bare, "remote.txt", "remote\n")
+
+        good = self.run_cli("remote-ff-pull", "--project", project,
+                            "--base", "main")
+        self.assertEqual(good.returncode, 0, good.stdout + good.stderr)
+        self.assertEqual(git_out(project, "rev-parse", "HEAD"), tip)
+
+        (project / "lokal.txt").write_text("lokal\n", encoding="utf-8")
+        git(project, "add", "-A")
+        git(project, "commit", "-q", "-m", "lokal")
+        local_head = git_out(project, "rev-parse", "HEAD")
+        self.remote_commit(project, bare, "remote2.txt", "remote2\n")
+
+        bad = self.run_cli("remote-ff-pull", "--project", project,
+                           "--base", "main")
+        self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
+        self.assertEqual(git_out(project, "rev-parse", "HEAD"), local_head)
+
+    def test_remote_cleanup_removes_worktree_branch_and_baseline(self):
+        project = self.make_local_project()
+        worktree = self.root / "cli-wt"
+        git(project, "worktree", "add", "-q", "-b", "feature/test/f1",
+            worktree, "main")
+        baseline = Path(str(worktree) + "-baseline")
+        baseline.mkdir()
+
+        result = self.run_cli(
+            "remote-cleanup", "--project", project, "--worktree", worktree,
+            "--branch", "feature/test/f1", "--baseline", baseline)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(worktree.exists())
+        self.assertFalse(baseline.exists())
+        self.assertNotEqual(
+            0, git(project, "rev-parse", "--verify", "--quiet",
+                   "refs/heads/feature/test/f1", check=False).returncode)
+
+    def test_remote_cleanup_keeps_a_held_branch_and_exits_zero(self):
+        project = self.make_local_project()
+        worktree = self.root / "held-wt"
+        git(project, "worktree", "add", "-q", "-b", "feature/test/f1",
+            worktree, "main")
+        holder = self.root / "holder-wt"
+        git(project, "worktree", "add", "-q", "-b", "held", holder, "main")
+
+        result = self.run_cli(
+            "remote-cleanup", "--project", project, "--worktree", holder,
+            "--branch", "feature/test/f1")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(holder.exists())
+        self.assertEqual(
+            0, git(project, "rev-parse", "--verify", "--quiet",
+                  "refs/heads/feature/test/f1", check=False).returncode,
+            "Ein gehaltener Branch darf nicht gelöscht werden")
+
+    def test_local_github_complete_pushes_and_merges_into_the_bare_repo(self):
+        project = self.make_local_project()
+        bare = self.bare_of(project)
+        worktree = self.root / "complete-wt"
+        git(project, "worktree", "add", "-q", "-b", "feature/test/f1",
+            worktree, "main")
+        (worktree / "impl-F1.txt").write_text("F1\n", encoding="utf-8")
+        git(worktree, "add", "-A")
+        git(worktree, "commit", "-q", "-m", "F1: Umsetzung")
+        tip = git_out(worktree, "rev-parse", "HEAD")
+
+        result = self.run_cli("github-complete", "--project", project,
+                              "--branch", "feature/test/f1", "--id", "F1")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("REMOTE: local", result.stdout)
+        self.assertIn("ABGABE: Branch feature/test/f1, Merge-Request keine",
+                      result.stdout)
+        self.assertEqual(git_out(bare, "rev-parse", "main"), tip)
+
+    def test_local_github_pull_fast_forwards_the_integration_branch(self):
+        project = self.make_local_project()
+        bare = self.bare_of(project)
+        tip = self.remote_commit(project, bare, "remote.txt", "remote\n")
+
+        result = self.run_cli("github-pull", "--project", project)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(git_out(project, "rev-parse", "HEAD"), tip)
+
+
+if __name__ == "__main__":
+    unittest.main()

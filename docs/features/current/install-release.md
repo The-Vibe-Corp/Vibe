@@ -1,11 +1,14 @@
 # Installation, update, and release
 
-Status: current as of 2026-11-27 (vibe 0.18.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
+Status: current as of 2026-12-03 (vibe 0.18.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
 History: see the ticket records linked at the end.
 
 Installation changes program files only. Runtime data, personal configuration,
 backups, and projects survive updates and uninstalls; source, installation, and
-runtime remain separate paths (`V-006`).
+runtime remain separate paths (`V-006`). Since GH-161 a fifth location holds
+durable Git data such as the local bare remote; it is user-selectable exactly
+like installation, runtime, and state (config key `data`, `profiles.<name>.data`,
+`VIBE_DATA`, or an explicit override) and defaults to `<workspace>/_data`.
 
 ## Setup
 
@@ -43,7 +46,7 @@ runtime remain separate paths (`V-006`).
 
 - `docs/import-manifest.json` lists SHA-256 hashes for the imported program
   files and metadata. `scripts/check-import-manifest.py` verifies them as part
-  of `quick`; the current manifest covers 71 files.
+  of `quick`; the current manifest covers 72 files.
 - `docs/baseline-installation.sha256` is the snapshot of the active
   installation produced with `scripts/active-install.py snapshot`. Its `verify`
   mode checks that the installation still matches; runtime data and caches are
@@ -64,7 +67,7 @@ runtime remain separate paths (`V-006`).
 ## Discrepancy note
 
 `V-001.md` says the import manifest had 22 entries; the current manifest has
-71 because later tickets added files.
+72 because later tickets added files.
 
 ## Entry points
 

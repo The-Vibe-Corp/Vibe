@@ -70,6 +70,8 @@ PROGRAM_FILES = (
     "vibe_gates.py",
     "vibe_services.py",
     "vibe_github.py",
+    # GH-161: lokaler Bare-Remote und Baseline liegen in einem eigenen Modul.
+    "vibe_remote.py",
     "vibe_issues.py",
     # GH-48: Der Ticketspeicher ist ein eigenes Programmodul und gehört in
     # den Installationssatz (bin/vibe importiert es beim Start).

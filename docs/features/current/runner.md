@@ -1,6 +1,6 @@
 # Runner and package flow
 
-Status: current as of 2026-11-25 (vibe 0.18.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
+Status: current as of 2026-12-03 (vibe 0.18.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
 History: see the ticket records linked at the end.
 
 The runner takes one package at a time through preflight, isolated execution,
@@ -19,6 +19,13 @@ verification, review, and integration. Handoff and closure are separate steps.
 - Each package runs in its own worktree under `$VIBE_RUNTIME/worktrees` on a
   branch from `PACKAGE_BASE`; the default pattern is `feature/<owner>/<id>`,
   configurable with `PACKAGE_BRANCH_PATTERN`. A reconnect reuses a registered worktree and branch.
+- A writable, ephemeral baseline of the package start state sits next to the
+  worktree (`<worktree>-baseline`). It is built with `git archive` from the
+  committed base (registered `base_commit` on reconnect), so it contains no
+  `.git`, no `.vibe`, and no untracked or ignored files. The runner passes it
+  to the agent and to verification as an additional `--write-dir`; it is
+  scratch space only, is not registered as a worktree, and is deleted with the
+  worktree at package end.
 - `.vibe/project.env` is copied read-only (`0444`) and never written back;
   `TICKET-<ID>.json` is the visible runtime ticket copy.
 - `AGENTS.md` is copied as a working note unless the project copy has
@@ -45,15 +52,32 @@ The gate reads `TICKET-<ID>.json` and requires:
 
 ## Integration
 
-- Local mode fast-forwards the accepted branch into the integration branch,
-  then removes the worktree and branch. Blocked packages keep their copies.
-- GitHub mode runs `github-pull` (fetch plus fast-forward only) before the
-  package, `github-complete` to push and open a PR, and `ensure-mergeable` to
-  merge the base into the package branch with one repair round.
+The runner selects one remote adaptor per package. Local projects and GitHub
+projects follow the same lifecycle: update the feature branch from the remote
+integration state, run the gates, publish the accepted branch, fast-forward
+the integration checkout, and remove the worktree, branch, and baseline.
+
+- Local projects keep a bare remote at
+  `$VIBE_DATA/git/<project-key>/<project-key>.git`; `VIBE_DATA` defaults to
+  `<workspace>/_data`. The runner sets `origin` to that path once, seeds a
+  missing base branch from `HEAD`, and never overwrites a divergent base. A
+  missing bare repository or base branch is recreated on the next run. Existing
+  local projects need no command: the next package adds `origin` automatically;
+  manual migration and rollback steps are recorded with GH-161.
+- In local mode the runner publishes the accepted branch only after all gates
+  pass: `github-complete` pushes the branch and fast-forwards the bare base,
+  then `remote-ff-pull` fast-forwards the integration checkout. Divergence
+  blocks the package instead of creating a merge commit. The worktree, branch,
+  and baseline are then removed.
+- GitHub mode delegates to the existing PR flow: `github-pull` fetches and
+  fast-forwards before the package, `github-complete` pushes and opens a PR,
+  and `ensure-mergeable` merges the base into the package branch with one
+  repair round. The behaviour and exit codes are unchanged.
 - With `GITHUB_AUTO_MERGE=1` the runner squash-merges the approved PR; without
   it the package becomes `waiting-merge` and the owner closes it with
   `vibe package close`.
 - The runner validates evidence and updates the store; closure is not implied by a successful agent turn.
+- Blocked packages keep their worktree and baseline for diagnosis.
 
 ## Autonomous mode
 

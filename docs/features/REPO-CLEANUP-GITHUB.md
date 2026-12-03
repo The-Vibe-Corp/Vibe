@@ -142,6 +142,16 @@ Diese wurden nicht angetastet (keine fremden Änderungen verwerfen):
   `test_every_checked_entry…`, `test_f7_continuation…`) schwanken zwischen
   Läufen (Error vs. FAIL vs. ok) — flaky, unabhängig vom Merge.
 
+## Aktueller Stand nach GH-161
+
+Seit GH-161 liegt die lokale Integrationshistorie in einem Bare-Repo unter der
+Datenablage (`$VIBE_DATA/git/<project-key>/<project-key>.git`, Standard
+`<workspace>/_data`). Die lokale Integration nutzt dieses Bare-Repo als
+`origin`; der Läufer übernimmt den akzeptierten Paketbranch erst nach den Gates
+in den Bare-Basisbranch und zieht die lokale Integration danach per
+Fast-Forward nach. Dieses Dokument bleibt ansonsten der historische Nachweis
+des Repository-Aufräumnisses.
+
 ## Bekannte Grenzen und offene Punkte
 
 - Die 17 vorbestehenden Fehlschläge der Vollprüfung sind Test-Debt aus der

@@ -76,7 +76,12 @@ Previous user confirmation establishes basic usability, not full conformity with
 - Assign IDs automatically unless the user supplies one. IDs must be unique, including during concurrent writes.
 - Completion requires satisfied acceptance criteria and supporting evidence. A commit alone does not prove acceptance. A blocked ticket is not complete.
 - Package handoff and closure are distinct. The runner validates evidence from the ticket working copy and updates the ticket store. An agent finishing its work does not mean the package has been integrated.
-- In local mode, the runner merges an accepted package into the local integration branch and cleans up the package worktree and branch.
+- In local mode, the runner keeps a bare remote in the data location
+  (`$VIBE_DATA/git/<project-key>/<project-key>.git`), updates the feature branch
+  from it, publishes the accepted branch into its integration base only after
+  all gates pass, fast-forwards the local integration checkout, and cleans up
+  the package worktree and branch. An ephemeral baseline of the package start
+  state gives agents a writable copy to test against.
 - In GitHub mode, the runner fetches the current integration state and merges it into the feature branch before pushing. Conflicts are resolved in the package worktree.
 - Without auto-merge, the runner opens a PR and waits for manual merge and closure confirmation. The worktree remains registered in the meantime.
 - With auto-merge enabled, the runner may squash-merge the approved PR after all gates pass. Final synchronization and cleanup follow confirmed merge.

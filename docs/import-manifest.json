@@ -1,6 +1,19 @@
 {
  "aenderungen": [
  {
+  "arbeitspaket": "GH-161",
+  "dateien": [
+   "bin/vibe",
+   "bin/vibe-run.sh",
+   "bin/vibe_packages.py",
+   "bin/vibe_paths.py",
+   "bin/vibe_remote.py",
+   "scripts/setup-vibe.py"
+  ],
+  "datum": "2026-12-03",
+  "grund": "GH-161: Lokale Projekte schliessen ueber einen verwalteten Bare-Remote in der neuen Datenablage VIBE_DATA ab; der Laeufer erzeugt bei jedem Reconnect eine ephemere, beschreibbare Baseline neu aus dem committeten Basisstand (ein vorhandener Pfad oder Symlink wird vorher entfernt), zieht die Integration per Fast-Forward nach und raeumt Arbeitskopie, Branch und Baseline ueber den gemeinsamen Remote-Adaptor auf. GitHub nutzt denselben Lebenszyklus ueber seinen bestehenden PR-Ablauf. Reviewkorrekturen: Fetch/Push adressieren den verwalteten Bare-Pfad direkt, ein fremder remote.origin.pushurl bleibt unwirksam und eine den Bare-Pfad umleitende URL-Umschreibung wird fail-closed abgewiesen; die Baseline ueberspringt .vibe auch im committeten Stand, validiert das Ziel vor jeder Aenderung (kein Symlink, nicht im Projekt, Suffix -baseline, nicht vorhanden) und baut atomar aus einem Staging-Ordner; rohe Git-Ausgaben erscheinen nur als Detailzeile auf stderr, nutzerseitige Meldungen bleiben ohne fatal:/remote:/error:. Groesse und SHA-256 der betroffenen Manifest-Dateien wurden aktualisiert."
+ },
+ {
   "arbeitspaket": "GH-154",
   "dateien": [
    "bin/vibe",
@@ -1886,14 +1899,14 @@
    "sha256": "f5e9382967c9833066a55808829f3750fc8e1181b170cafd222c37048bb49a77"
   },
   {
-   "bytes": 276133,
+   "bytes": 276164,
    "path": "bin/vibe",
-   "sha256": "e7ae0cee04b2facabf8492bc89c0e3866379a20e0d75ae6e35bc3bc48bc88152"
+   "sha256": "798eb67ba9f4acbd3c467f35094538eb354cedf86a6bfb65c5e1d4fa90d58afd"
   },
   {
-   "bytes": 89268,
+   "bytes": 92334,
    "path": "bin/vibe-run.sh",
-   "sha256": "23588a9de03f879521465062645aeb692a53a676a5ef9ece02e7d68485a2c769"
+   "sha256": "cd7ed1d67d8aa2b0ec31d967a68118d65320e992caaf549b32f3367694b8a300"
   },
   {
    "bytes": 148342,
@@ -1956,19 +1969,24 @@
    "sha256": "2d5f5b9b1a1d3f74082985fc4c9c51ecbb0191f3a8b508cd9f5ac0f967d6d5bd"
   },
   {
-   "bytes": 78669,
+   "bytes": 84948,
    "path": "bin/vibe_packages.py",
-   "sha256": "45f519887414276e48105dc458f4e750b876388c0d3ab194aaf775bfbc27cebd"
+   "sha256": "46a637eba268556f633d65e47f362465a291d1269cfc00d4fd1298ed265687ab"
   },
   {
-   "bytes": 20773,
+   "bytes": 21479,
    "path": "bin/vibe_paths.py",
-   "sha256": "77d5c44562ceff98606c8010331494ab6d4904f561b5fffeaba9472a3e25f08d"
+   "sha256": "64e3ac875f90d0d87dac0e87b00e2b46f802a76aea283be959143e4a1c1a8daa"
   },
   {
    "bytes": 12346,
    "path": "bin/vibe_questions.py",
    "sha256": "00d99010d08373dc3e75b41a640cb6341ebcb0e0e2fc19e17e020158ae3d5525"
+  },
+  {
+   "bytes": 27145,
+   "path": "bin/vibe_remote.py",
+   "sha256": "bc3e1e9e3b3f90fdd42160354ea0cf3fdefb9040acf75b45268bc3d2ccac348d"
   },
   {
    "bytes": 81134,
@@ -2096,9 +2114,9 @@
    "sha256": "9cfa27971f1d08d8f87ff46cefc7d927f49b27e22f2b24a6eade954da4b8a3ec"
   },
   {
-   "bytes": 76988,
+   "bytes": 77010,
    "path": "scripts/setup-vibe.py",
-   "sha256": "31ec220252b3ac14aebe90d3e5116b97c890fdb3e1df55ad49f2d16bf25d2bc2"
+   "sha256": "d026db3b2e096c3d41c0d20fc68beb998d8f2d19de867c195999d0d653328ba5"
   },
   {
    "bytes": 377,
@@ -2247,6 +2265,6 @@
   "setup-vibe.cmd",
   "VERSION"
  ],
- "stand": "2026-12-01",
+ "stand": "2026-12-03",
  "version": 1
 }

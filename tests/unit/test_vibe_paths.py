@@ -23,6 +23,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -48,6 +49,7 @@ ENV_KEYS = (
     "VIBE_INSTALL",
     "VIBE_RUNTIME",
     "VIBE_STATE",
+    "VIBE_DATA",
     "VIBE_UI_PORT",
     "VIBE_OPENCODE_PORT",
     "VIBE_UI_BIND",
@@ -130,6 +132,8 @@ class PathResolutionTest(unittest.TestCase):
         self.assertEqual(result.install, str(self.workspace / "_toolchain"))
         self.assertEqual(result.runtime, str(self.workspace / "_logs"))
         self.assertEqual(result.state, result.install)
+        # GH-161 (T-GR1): fünfte Rolle ``data`` unter dem Arbeitsbereich.
+        self.assertEqual(result.data, str(self.workspace / "_data"))
         self.assertEqual(result.source, str(REPO))
         self.assertEqual(result.code_bin, str(REPO / "bin"))
         self.assertEqual(result.ui_port, 8787)
@@ -152,6 +156,7 @@ class PathResolutionTest(unittest.TestCase):
         self.assertEqual(result.workspace, str(spacey))
         self.assertEqual(result.install, str(spacey / "_toolchain"))
         self.assertEqual(result.runtime, str(spacey / "_logs"))
+        self.assertEqual(result.data, str(spacey / "_data"))
         self.assertEqual(result.child_env()["VIBE"], str(spacey))
 
         self.paths.ensure(result, "runtime")
@@ -208,6 +213,9 @@ class PathResolutionTest(unittest.TestCase):
             "install": str(self.root / "dev-toolchain"),
             "runtime": str(self.root / "dev-logs"),
             "state": str(self.root / "dev-state"),
+            # GH-161: ``data`` ist eine eigene Rolle; ``$workspace/_data``
+            # wäre sonst der produktive Datenpfad.
+            "data": str(self.root / "dev-data"),
         }
 
         result = self.resolve(
@@ -220,6 +228,7 @@ class PathResolutionTest(unittest.TestCase):
         self.assertEqual(result.install, separate["install"])
         self.assertEqual(result.runtime, separate["runtime"])
         self.assertEqual(result.state, separate["state"])
+        self.assertEqual(result.data, separate["data"])
 
     def test_missing_directories_are_not_created_by_resolution(self):
         missing = self.root / "fehlt-noch"
@@ -237,7 +246,103 @@ class PathResolutionTest(unittest.TestCase):
 
         self.assertTrue((self.workspace / "_logs").is_dir())
         self.assertFalse((self.workspace / "_toolchain").exists())
+        self.assertFalse((self.workspace / "_data").exists())
         self.assertEqual([str(self.workspace / "_logs")], created)
+
+    def test_ensure_creates_the_data_directory(self):
+        """GH-161 (T-GR1): ``ensure(paths, "data")`` legt ``_data`` an."""
+        result = self.resolve(environ={"VIBE": str(self.workspace)})
+        self.assertFalse((self.workspace / "_data").exists())
+
+        created = self.paths.ensure(result, "data")
+
+        self.assertTrue((self.workspace / "_data").is_dir())
+        self.assertEqual([str(self.workspace / "_data")], created)
+        # Ein zweiter Aufruf ist idempotent.
+        self.assertEqual([], self.paths.ensure(result, "data"))
+
+    def test_vibe_data_overrides_the_workspace_default(self):
+        """GH-161 (T-GR1): ``VIBE_DATA`` hat Vorrang vor ``$workspace/_data``."""
+        data = self.root / "getrennte daten"
+
+        result = self.resolve(
+            environ={"VIBE": str(self.workspace), "VIBE_DATA": str(data)}
+        )
+
+        self.assertEqual(result.data, str(data))
+        self.assertEqual(result.install, str(self.workspace / "_toolchain"))
+
+    def test_data_follows_the_config_priority(self):
+        """GH-161 (T-GR1): Datei < Umgebung < ausdrückliche Übergabe."""
+        write_config(
+            self.home / ".config" / "vibe" / "config.json",
+            {"data": str(self.root / "data-aus-datei")},
+        )
+
+        from_file = self.resolve(environ={"VIBE": str(self.workspace)})
+        self.assertEqual(from_file.data, str(self.root / "data-aus-datei"))
+
+        from_env = self.resolve(
+            environ={
+                "VIBE": str(self.workspace),
+                "VIBE_DATA": str(self.root / "data-aus-umgebung"),
+            }
+        )
+        self.assertEqual(from_env.data, str(self.root / "data-aus-umgebung"))
+
+        explicit = self.resolve(
+            environ={
+                "VIBE": str(self.workspace),
+                "VIBE_DATA": str(self.root / "data-aus-umgebung"),
+            },
+            overrides={"data": str(self.root / "data-aus-uebergabe")},
+        )
+        self.assertEqual(explicit.data, str(self.root / "data-aus-uebergabe"))
+
+    def test_child_env_and_dict_include_the_data_role(self):
+        result = self.resolve(environ={"VIBE": str(self.workspace)})
+
+        self.assertEqual(result.child_env()["VIBE_DATA"], str(self.workspace / "_data"))
+        self.assertEqual(result.as_dict()["data"], str(self.workspace / "_data"))
+
+    def test_dev_profile_data_can_come_from_the_profile_section(self):
+        """GH-161: ``data`` ist wie install/runtime/state profilierbar."""
+        dev_data = self.root / "dev-data"
+        write_config(
+            self.home / ".config" / "vibe" / "config.json",
+            {"profiles": {"dev": {"data": str(dev_data)}}},
+        )
+
+        result = self.resolve(profile="dev", environ={"VIBE": str(self.root / "dev")})
+
+        self.assertEqual(result.data, str(dev_data))
+
+    def test_dev_profile_refuses_the_productive_data_path(self):
+        """GH-161 (T-GR1): Der Dev-Konflikt umfasst ``data``.
+
+        Der Dev-Lauf bekommt eigene Installation, Laufzeit und Zustand; nur
+        ``VIBE_DATA`` zeigt auf den produktiven Datenordner. Der Konflikt
+        muss trotzdem erkannt und mit ``VIBE_DATA`` benannt werden.
+        """
+        productive = Path(self.paths.default_workspace({"HOME": str(self.home)}))
+        dev = self.root / "dev"
+        separate = {
+            "install": str(self.root / "dev-toolchain"),
+            "runtime": str(self.root / "dev-logs"),
+            "state": str(self.root / "dev-state"),
+        }
+
+        with self.assertRaises(self.paths.ConfigError) as raised:
+            self.resolve(
+                profile="dev",
+                environ={
+                    "VIBE": str(dev),
+                    "VIBE_DATA": str(productive / "_data"),
+                },
+                overrides=separate,
+            )
+
+        self.assertIn("VIBE_DATA", str(raised.exception))
 
     def test_personal_settings_override_defaults(self):
         config = self.home / ".config" / "vibe" / "config.json"
@@ -496,7 +601,13 @@ class CommandLinePathsTest(unittest.TestCase):
     def test_cli_json_reports_the_resolved_paths_and_configured_ports(self):
         write_config(
             self.config_dir / "vibe" / "config.json",
-            {"ui_port": 9151, "opencode_port": 9152},
+            {
+                "ui_port": 9151,
+                "opencode_port": 9152,
+                # GH-161: ``data`` ist eine persönliche Einstellung außerhalb
+                # des Arbeitsbereichs, genau wie install/runtime/state.
+                "data": str(self.root / "separate-data"),
+            },
         )
 
         completed = self.run_cli("--json")
@@ -508,6 +619,7 @@ class CommandLinePathsTest(unittest.TestCase):
         self.assertEqual(data["install"], str(self.workspace / "_toolchain"))
         self.assertEqual(data["runtime"], str(self.workspace / "_logs"))
         self.assertEqual(data["state"], str(self.workspace / "_toolchain"))
+        self.assertEqual(data["data"], str(self.root / "separate-data"))
         self.assertEqual(data["source"], str(REPO))
         self.assertEqual(data["ui_port"], 9151)
         self.assertEqual(data["opencode_port"], 9152)
@@ -594,15 +706,30 @@ class WebConfigurationTest(unittest.TestCase):
 
     def tearDown(self):
         if self.proc is not None:
-            self.proc.terminate()
+            try:
+                os.killpg(os.getpgid(self.proc.pid), signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                self.proc.terminate()
             try:
                 self.proc.wait(timeout=10)
             except subprocess.TimeoutExpired:
-                self.proc.kill()
+                try:
+                    os.killpg(os.getpgid(self.proc.pid), signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    self.proc.kill()
                 self.proc.wait(timeout=10)
         if self.log is not None:
             self.log.close()
-        self.tmp.cleanup()
+        # Unter Last kann ein gerade beendetes Kind noch kurz in HOME schreiben.
+        deadline = time.time() + 3
+        while True:
+            try:
+                self.tmp.cleanup()
+                break
+            except OSError:
+                if time.time() >= deadline:
+                    raise
+                time.sleep(0.1)
 
     def environment(self, **extra):
         environment = os.environ.copy()
@@ -626,6 +753,7 @@ class WebConfigurationTest(unittest.TestCase):
             stdout=self.log,
             stderr=subprocess.STDOUT,
             text=True,
+            start_new_session=True,
         )
         return self.wait_for_health()
 
@@ -686,6 +814,16 @@ class WebConfigurationTest(unittest.TestCase):
         self.assertTrue((spacey / "_logs" / "web.token").is_file())
         self.assertTrue((spacey / "_logs" / "web.instance").is_file())
         self.assertFalse((self.workspace / "_logs").exists())
+
+
+class RunnerDataEnvironmentTest(unittest.TestCase):
+    """GH-161 (T-GR1): ``VIBE_DATA`` gehört nicht in die Agentenumgebung."""
+
+    def test_runner_strips_vibe_data_before_agents_and_verification(self):
+        text = RUNNER.read_text(encoding="utf-8")
+
+        self.assertIn("-u VIBE_DATA", text,
+                      "VIBE_CLEAN_ENV muss VIBE_DATA entfernen")
 
 
 class RunnerPathsTest(unittest.TestCase):
