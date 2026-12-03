@@ -19,17 +19,20 @@ garantiert. Geschrieben wird über die gemeinsame Storage-Schicht
 Zieldatei-Stand, wo das Dateisystem ``os.replace`` unterstützt, und behauptet
 darüber hinaus keine Atomarität.
 """
+
 import os
 import re
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import vibe_storage
 
 # Die Sandbox gehört zur selben Installation (Datei im selben bin-Ordner).
 # Fehlt sie in einer unvollständigen Kopie, läuft der Assistent unverändert
 # und meldet den Ausfall erst, wenn ein geschützter Agentenauftrag gebraucht wird.
+vibe_sandbox: Any
 try:
     import vibe_sandbox
 except ImportError:  # pragma: no cover - unvollständige Kopie des bin-Ordners
@@ -140,6 +143,7 @@ def step(step_id):
 
 # ---------- Pfade und Dateien ----------
 
+
 def _project(project):
     path = os.path.realpath(str(project))
     if not os.path.isdir(path):
@@ -240,8 +244,11 @@ def _new_spec(name, answers):
 def _readme(name, ziel):
     beschreibung = (ziel or "").strip() or "Kurzbeschreibung im Projektassistenten ergänzen."
     return (
-        "# " + name + "\n\n"
-        + beschreibung + "\n\n"
+        "# "
+        + name
+        + "\n\n"
+        + beschreibung
+        + "\n\n"
         + "## Grundlagen\n\n"
         + "- `SPEC.md` – fachliche Wahrheit\n"
         + "- `AGENTS.md` – Regeln für Agenten\n"
@@ -289,6 +296,7 @@ def _ensure_files(project, name, answers, templates_dir):
 
 # ---------- Zustand, Entwürfe und Anwenden ----------
 
+
 def draft_path(project, step_id):
     """Pfad der Entwurfsdatei eines Schritts (Prüfung der Schritt-ID inklusive)."""
     step(step_id)
@@ -330,28 +338,32 @@ def state(project, name=None):
                 filled += 1
             else:
                 open_ids.append(entry["id"])
-        out_steps.append({
-            "id": entry["id"],
-            "title": entry["title"],
-            "question": entry["question"],
-            "help": entry["help"],
-            "heading": entry["heading"],
-            "required": entry["required"],
-            "status": status,
-            "value": _clean_value(body),
-            "draft": entry["id"] in drafts,
-        })
+        out_steps.append(
+            {
+                "id": entry["id"],
+                "title": entry["title"],
+                "question": entry["question"],
+                "help": entry["help"],
+                "heading": entry["heading"],
+                "required": entry["required"],
+                "status": status,
+                "value": _clean_value(body),
+                "draft": entry["id"] in drafts,
+            }
+        )
 
     files = []
     for entry in FILES:
         target = _safe_path(project, entry["path"])
-        files.append({
-            "path": entry["path"],
-            "label": entry["label"],
-            "required": entry["required"],
-            "exists": os.path.exists(target),
-            "bytes": os.path.getsize(target) if os.path.exists(target) else 0,
-        })
+        files.append(
+            {
+                "path": entry["path"],
+                "label": entry["label"],
+                "required": entry["required"],
+                "exists": os.path.exists(target),
+                "bytes": os.path.getsize(target) if os.path.exists(target) else 0,
+            }
+        )
     missing = [entry["path"] for entry in files if entry["required"] and not entry["exists"]]
     return {
         "name": name,
@@ -381,8 +393,13 @@ def _validate_answers(answers):
         if not isinstance(value, str):
             raise ValueError("Antwort für '" + str(key) + "' muss Text sein.")
         if len(value) > MAX_ANSWER:
-            raise ValueError("Antwort für '" + str(key) + "' ist zu lang (höchstens "
-                             + str(MAX_ANSWER) + " Zeichen).")
+            raise ValueError(
+                "Antwort für '"
+                + str(key)
+                + "' ist zu lang (höchstens "
+                + str(MAX_ANSWER)
+                + " Zeichen)."
+            )
         cleaned[key] = value
     return cleaned
 
@@ -448,9 +465,12 @@ def apply(project, answers, replace=(), name=None, templates_dir=None):
 
     message = (
         "Projektassistent: "
-        + str(len(created)) + " Datei(en) angelegt, "
-        + str(len(written)) + " Abschnitt(e) geschrieben, "
-        + str(len(kept)) + " vorhandene(r) Abschnitt(e) unverändert."
+        + str(len(created))
+        + " Datei(en) angelegt, "
+        + str(len(written))
+        + " Abschnitt(e) geschrieben, "
+        + str(len(kept))
+        + " vorhandene(r) Abschnitt(e) unverändert."
     )
     return {
         "files_created": created,
@@ -466,6 +486,7 @@ def apply(project, answers, replace=(), name=None, templates_dir=None):
 
 # ---------- Agentenunterstützung ----------
 
+
 def _project_agent(project):
     text = _read(os.path.join(project, ".vibe", "project.env"))
     match = re.search(r"(?m)^\s*AGENT\s*=\s*(.*)$", text)
@@ -473,8 +494,10 @@ def _project_agent(project):
     if not agent:
         raise ValueError("Kein Agent konfiguriert: AGENT in .vibe/project.env setzen.")
     if not NAME_RE.match(agent):
-        raise ValueError("Agentenname: nur Buchstaben, Ziffern, _ und - "
-                         "(keine Leerzeichen oder Shellzeichen).")
+        raise ValueError(
+            "Agentenname: nur Buchstaben, Ziffern, _ und - "
+            "(keine Leerzeichen oder Shellzeichen)."
+        )
     return agent
 
 
@@ -573,9 +596,7 @@ def _sandbox_command(project, command):
     schreibbar gebunden. Alles andere unter ``.vibe`` bleibt geschützt.
     """
     if vibe_sandbox is None:
-        raise ValueError(
-            "Sandbox-Modul fehlt; der Agentenauftrag startet nicht ungeschützt."
-        )
+        raise ValueError("Sandbox-Modul fehlt; der Agentenauftrag startet nicht ungeschützt.")
     sandbox = vibe_sandbox.status(project)
     if not sandbox["enabled"]:
         return command
@@ -599,14 +620,23 @@ def _sandbox_command(project, command):
 def _agent_command(project, agent, title, prompt):
     """Baut den Agentenbefehl; bei aktiver Sandbox fail-closed über bubblewrap."""
     command = [
-        "opencode", "run", "--standalone", "--auto", "--thinking",
-        "--agent", agent, "--title", title, prompt,
+        "opencode",
+        "run",
+        "--standalone",
+        "--auto",
+        "--thinking",
+        "--agent",
+        agent,
+        "--title",
+        title,
+        prompt,
     ]
     return _sandbox_command(project, command)
 
 
-def start_agent(project, step_id, name=None, note="", agent=None,
-                log_dir=None, runner=None, tmux_has=None):
+def start_agent(
+    project, step_id, name=None, note="", agent=None, log_dir=None, runner=None, tmux_has=None
+):
     """Startet den Entwurfslauf im eigenen tmux; ein vorheriger Entwurf wird
     beiseitegelegt und bei Startabsagen zurückgeschrieben."""
     project = _project(project)
@@ -614,13 +644,17 @@ def start_agent(project, step_id, name=None, note="", agent=None,
     step(step_id)
     agent = agent or _project_agent(project)
     if not NAME_RE.match(agent or ""):
-        raise ValueError("Agentenname: nur Buchstaben, Ziffern, _ und - "
-                         "(keine Leerzeichen oder Shellzeichen).")
+        raise ValueError(
+            "Agentenname: nur Buchstaben, Ziffern, _ und - "
+            "(keine Leerzeichen oder Shellzeichen)."
+        )
     prompt = agent_prompt(project, step_id, name=name, note=note)
     session = _session(name)
     has = tmux_has or _tmux_has
     if has(session):
-        raise ValueError("Für " + name + " läuft bereits ein Assistenten-Auftrag (" + session + ").")
+        raise ValueError(
+            "Für " + name + " läuft bereits ein Assistenten-Auftrag (" + session + ")."
+        )
 
     folder = _safe_path(project, DRAFT_DIR)
     os.makedirs(folder, exist_ok=True)
@@ -631,13 +665,23 @@ def start_agent(project, step_id, name=None, note="", agent=None,
     # Projektumgebung wie im Paketlauf laden, aber den Befehl als Argumentliste
     # ausführen. Ein vorhandener Entwurf bleibt bei einem Startfehler erhalten.
     inner = (
-        'source ~/.bashrc; '
-        'if [ -f .vibe/project.env ]; then set -a; . ./.vibe/project.env; set +a; fi; '
+        "source ~/.bashrc; "
+        "if [ -f .vibe/project.env ]; then set -a; . ./.vibe/project.env; set +a; fi; "
         'log="$1"; shift; "$@" 2>&1 | tee -a "$log"'
     )
     argv = [
-        "tmux", "new-session", "-d", "-s", session, "-c", project,
-        "bash", "-lc", inner, "vibe-guide", log,
+        "tmux",
+        "new-session",
+        "-d",
+        "-s",
+        session,
+        "-c",
+        project,
+        "bash",
+        "-lc",
+        inner,
+        "vibe-guide",
+        log,
     ] + command
     target = _safe_path(project, DRAFT_REL.format(step=step_id))
     # Ein alter Entwurf wird vor dem Start beiseitegelegt, nicht danach
@@ -749,8 +793,9 @@ def draft_apply(project, step_id, name=None, templates_dir=None):
     body = _draft_body(_read(target), entry["title"])
     if not body:
         raise ValueError("Entwurf für Schritt '" + entry["title"] + "' ist leer.")
-    result = apply(project, {step_id: body}, replace=[step_id], name=name,
-                   templates_dir=templates_dir)
+    result = apply(
+        project, {step_id: body}, replace=[step_id], name=name, templates_dir=templates_dir
+    )
     os.unlink(target)
     return result
 

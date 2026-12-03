@@ -61,6 +61,7 @@ Ist ``SANDBOX`` im Projekt auf keinen aktiven Wert (``on``, ``1``, ``true``,
 ausgeführt. Ist die Sandbox aktiv und bubblewrap fehlt, bricht der Start ab; es
 gibt keinen stillen Fallback ohne Sandbox.
 """
+
 import hashlib
 import json
 import os
@@ -172,9 +173,22 @@ TOOL_DEFAULTS = {
     "docker": ["git", "docker"],
     "openwrt": ["git", "make", "gcc"],
     "rebuild": [
-        "git", "python3", "wine", "java", "ghidra", "analyzeHeadless",
-        "gdb", "strace", "ltrace", "strings", "objdump", "readelf",
-        "appimagetool", "linuxdeploy", "patchelf", "podman",
+        "git",
+        "python3",
+        "wine",
+        "java",
+        "ghidra",
+        "analyzeHeadless",
+        "gdb",
+        "strace",
+        "ltrace",
+        "strings",
+        "objdump",
+        "readelf",
+        "appimagetool",
+        "linuxdeploy",
+        "patchelf",
+        "podman",
     ],
 }
 
@@ -187,9 +201,7 @@ def read_env_file(path):
             for line in handle:
                 match = re.match(r"\s*([A-Z_]+)=(.*)", line)
                 if match:
-                    values[match.group(1)] = (
-                        match.group(2).strip().strip('"').strip("'")
-                    )
+                    values[match.group(1)] = match.group(2).strip().strip('"').strip("'")
     except OSError:
         return values
     return values
@@ -250,9 +262,7 @@ def project_write_dirs(project):
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ValueError("Schreibrechte nicht lesbar: " + str(error)) from error
     if not isinstance(data, dict) or not isinstance(data.get("write_dirs"), list):
-        raise ValueError(
-            "Schreibrechte nicht lesbar: 'write_dirs' fehlt oder ist keine Liste"
-        )
+        raise ValueError("Schreibrechte nicht lesbar: 'write_dirs' fehlt oder ist keine Liste")
     result = []
     for value in data["write_dirs"]:
         path_value = normalize_dir(value)
@@ -416,7 +426,11 @@ def _ensure_dir(path):
 # Schema aller Tabellen/Indizes wird kopiert, damit opencode seine DB öffnen
 # kann, ohne dass Sitzungen oder der Modellkatalog wandern.
 AUTH_TABLES = (
-    "credential", "account", "account_state", "control_account", "migration",
+    "credential",
+    "account",
+    "account_state",
+    "control_account",
+    "migration",
 )
 
 
@@ -429,8 +443,7 @@ def _opencode_source_db():
     """Host-DB vor dem Sandbox-XDG_DATA_HOME; nur als Lesequelle."""
     base = os.environ.get("XDG_DATA_HOME")
     if base:
-        candidate = os.path.join(
-            os.path.expanduser(base), "opencode", "opencode.db")
+        candidate = os.path.join(os.path.expanduser(base), "opencode", "opencode.db")
         if os.path.isfile(candidate):
             return candidate
     return os.path.expanduser("~/.local/share/opencode/opencode.db")
@@ -455,8 +468,7 @@ def _apply_auth_rows(connection, payload):
         if not rows:
             continue
         target_columns = {
-            row[1] for row in connection.execute(
-                "PRAGMA table_info(" + _sql_name(table) + ")")
+            row[1] for row in connection.execute("PRAGMA table_info(" + _sql_name(table) + ")")
         }
         if not target_columns:
             continue
@@ -464,15 +476,17 @@ def _apply_auth_rows(connection, payload):
         if not shared:
             continue
         positions = {column: index for index, column in enumerate(columns)}
-        values = [
-            tuple(row[positions[column]] for column in shared)
-            for row in rows
-        ]
+        values = [tuple(row[positions[column]] for column in shared) for row in rows]
         names = ", ".join(_sql_name(column) for column in shared)
         placeholders = ", ".join("?" for _column in shared)
         connection.executemany(
-            "INSERT OR IGNORE INTO " + _sql_name(table)
-            + " (" + names + ") VALUES (" + placeholders + ")",
+            "INSERT OR IGNORE INTO "
+            + _sql_name(table)
+            + " ("
+            + names
+            + ") VALUES ("
+            + placeholders
+            + ")",
             values,
         )
 
@@ -490,16 +504,13 @@ def _seed_opencode_credentials(data_home):
     target_dir = os.path.join(data_home, "opencode")
     problem = _ensure_dir(target_dir)
     if problem:
-        print("Warnung: opencode-Zugangsdaten nicht kopiert: " + problem,
-              file=sys.stderr)
+        print("Warnung: opencode-Zugangsdaten nicht kopiert: " + problem, file=sys.stderr)
         return
     target = os.path.join(target_dir, "opencode.db")
     source = _opencode_source_db()
     if not os.path.isfile(source):
         return
-    source_uri = (
-        "file:" + quote(os.path.realpath(source)) + "?mode=ro&immutable=1"
-    )
+    source_uri = "file:" + quote(os.path.realpath(source)) + "?mode=ro&immutable=1"
     try:
         with closing(sqlite3.connect(source_uri, uri=True)) as src:
             schema = src.execute(
@@ -510,32 +521,26 @@ def _seed_opencode_credentials(data_home):
             # Anlegen der Tabelle automatisch und hat ohnehin kein SQL.
             schema.sort(key=lambda row: 0 if row[0] == "table" else 1)
             table_names = {
-                row[0] for row in src.execute(
-                    "SELECT name FROM sqlite_master WHERE type = 'table'")
+                row[0] for row in src.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
             }
             payload = {}
             for table in AUTH_TABLES:
                 if table not in table_names:
                     continue
                 columns = [
-                    row[1] for row in src.execute(
-                        "PRAGMA table_info(" + _sql_name(table) + ")")
+                    row[1] for row in src.execute("PRAGMA table_info(" + _sql_name(table) + ")")
                 ]
                 if not columns:
                     continue
                 selected = ", ".join(_sql_name(column) for column in columns)
                 payload[table] = (
                     columns,
-                    src.execute(
-                        "SELECT " + selected + " FROM " + _sql_name(table)
-                    ).fetchall(),
+                    src.execute("SELECT " + selected + " FROM " + _sql_name(table)).fetchall(),
                 )
 
         if os.path.isfile(target):
             with closing(sqlite3.connect(target)) as dst:
-                existing = {
-                    row[0] for row in dst.execute("SELECT name FROM sqlite_master")
-                }
+                existing = {row[0] for row in dst.execute("SELECT name FROM sqlite_master")}
                 dst.execute("BEGIN")
                 try:
                     _apply_auth_schema(dst, schema, existing)
@@ -547,7 +552,8 @@ def _seed_opencode_credentials(data_home):
             return
 
         descriptor, temporary = tempfile.mkstemp(
-            prefix="opencode.db.", suffix=".tmp", dir=target_dir)
+            prefix="opencode.db.", suffix=".tmp", dir=target_dir
+        )
         os.close(descriptor)
         os.chmod(temporary, 0o600)
         try:
@@ -566,8 +572,10 @@ def _seed_opencode_credentials(data_home):
                 os.unlink(temporary)
     except Exception as error:
         # Best effort: Die Sandbox läuft auch ohne zusätzliche Zugangsdaten.
-        print("Warnung: opencode-Zugangsdaten konnten nicht kopiert werden: "
-              + str(error), file=sys.stderr)
+        print(
+            "Warnung: opencode-Zugangsdaten konnten nicht kopiert werden: " + str(error),
+            file=sys.stderr,
+        )
 
 
 def check(project):
@@ -593,9 +601,7 @@ def check(project):
             "installiere bubblewrap im Container oder deaktiviere die Sandbox."
         )
     elif state["missing_tools"]:
-        problems.append(
-            "Fehlende Build-Werkzeuge: " + ", ".join(state["missing_tools"])
-        )
+        problems.append("Fehlende Build-Werkzeuge: " + ", ".join(state["missing_tools"]))
     if not problems:
         for directory in state["write_dirs"]:
             problem = _ensure_dir(directory)
@@ -640,11 +646,7 @@ def check(project):
         message = "Sandbox nicht startbar: " + "; ".join(problems)
         ok = False
     else:
-        message = (
-            "Sandbox bereit: "
-            + ", ".join(state["tools"] or ["keine Build-Werkzeuge"])
-            + "."
-        )
+        message = "Sandbox bereit: " + ", ".join(state["tools"] or ["keine Build-Werkzeuge"]) + "."
         ok = True
     return {
         "ok": ok,
@@ -669,8 +671,7 @@ def runtime_dir():
     return ""
 
 
-def bwrap_argv(project, command, bwrap=None, runtime=None,
-               extra_write_dirs=(), chdir=None):
+def bwrap_argv(project, command, bwrap=None, runtime=None, extra_write_dirs=(), chdir=None):
     """Baut die bubblewrap-Argumentliste; verändert keine Projektdateien.
 
     ``runtime`` bindet ausschließlich den Rückfrageordner ``questions``
@@ -894,8 +895,11 @@ def run(project, command, runtime=None, extra_write_dirs=(), chdir=None):
             runtime = ""
     try:
         argv = bwrap_argv(
-            project, command, runtime=runtime,
-            extra_write_dirs=extra_write_dirs, chdir=chdir,
+            project,
+            command,
+            runtime=runtime,
+            extra_write_dirs=extra_write_dirs,
+            chdir=chdir,
         )
     except ValueError as error:
         print(str(error), file=sys.stderr)
@@ -1008,10 +1012,17 @@ def main(argv=None):
                 runtime = ""
         try:
             if state["enabled"]:
-                print(shlex.join(bwrap_argv(
-                    project, command, runtime=runtime,
-                    extra_write_dirs=extra_dirs, chdir=chdir_opt,
-                )))
+                print(
+                    shlex.join(
+                        bwrap_argv(
+                            project,
+                            command,
+                            runtime=runtime,
+                            extra_write_dirs=extra_dirs,
+                            chdir=chdir_opt,
+                        )
+                    )
+                )
             else:
                 print(shlex.join(command))
         except ValueError as error:
@@ -1026,8 +1037,11 @@ def main(argv=None):
             _print_status(state)
         return 0
     return run(
-        project, command, runtime=runtime_opt,
-        extra_write_dirs=extra_dirs, chdir=chdir_opt,
+        project,
+        command,
+        runtime=runtime_opt,
+        extra_write_dirs=extra_dirs,
+        chdir=chdir_opt,
     )
 
 

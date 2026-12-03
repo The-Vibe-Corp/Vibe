@@ -14,6 +14,7 @@ für weitere geprüfte Versionen; die Auswahl des Harness liegt in
 
 Der Import des Moduls startet keine Prozesse und verändert keine Dateien.
 """
+
 import os
 import re
 import subprocess
@@ -157,13 +158,17 @@ def run_command(argv, timeout=15, environ=None):
     ``environ`` ist für Diagnosen mit eigener Umgebung gedacht (z. B. ein
     temporärer PATH in Tests); bei ``None`` erbt das Programm die Umgebung.
     """
-    if (not isinstance(argv, (list, tuple)) or not argv
-            or not all(isinstance(arg, str) for arg in argv)):
+    if (
+        not isinstance(argv, (list, tuple))
+        or not argv
+        or not all(isinstance(arg, str) for arg in argv)
+    ):
         raise ValueError("Argumentliste erwartet: Programm und Argumente als Zeichenketten")
     argv = list(argv)
     try:
-        process = subprocess.run(argv, capture_output=True, text=True,
-                                 timeout=timeout, env=environ, check=False)
+        process = subprocess.run(
+            argv, capture_output=True, text=True, timeout=timeout, env=environ, check=False
+        )
         return process.returncode, (process.stdout + process.stderr).strip()
     except FileNotFoundError:
         return 127, "Programm nicht gefunden: " + argv[0]
@@ -182,14 +187,26 @@ def probe(binary="opencode", timeout=15, runner=None):
     runner = runner or run_command
     code, output = runner([binary, "--version"], timeout)
     if code == 127:
-        return VersionInfo("missing", "opencode wurde nicht gefunden (PATH prüfen oder installieren).",
-                           exit_code=code, output=_short(output))
+        return VersionInfo(
+            "missing",
+            "opencode wurde nicht gefunden (PATH prüfen oder installieren).",
+            exit_code=code,
+            output=_short(output),
+        )
     if code == 124:
-        return VersionInfo("timeout", f"Zeitüberschreitung: opencode --version antwortet nicht innerhalb von {timeout:g} s.",
-                           exit_code=code, output=_short(output))
+        return VersionInfo(
+            "timeout",
+            f"Zeitüberschreitung: opencode --version antwortet nicht innerhalb von {timeout:g} s.",
+            exit_code=code,
+            output=_short(output),
+        )
     if code != 0:
-        return VersionInfo("error", f"opencode --version endete mit Exit {code}: {_short(output)}",
-                           exit_code=code, output=_short(output))
+        return VersionInfo(
+            "error",
+            f"opencode --version endete mit Exit {code}: {_short(output)}",
+            exit_code=code,
+            output=_short(output),
+        )
 
     match = VERSION_RE.search(output or "")
     if not match:
@@ -243,7 +260,9 @@ def require_supported(info):
     gibt es keine Annahme und damit keinen Schreib- oder Startvorgang.
     """
     if not info.supported:
-        suffix = "" if TESTED_VERSION in info.message else f" Geprüft ist opencode {TESTED_VERSION}."
+        suffix = (
+            "" if TESTED_VERSION in info.message else f" Geprüft ist opencode {TESTED_VERSION}."
+        )
         raise CompatibilityError(info.message + suffix)
     return info.profile
 
@@ -276,7 +295,9 @@ def list_models(binary="opencode", timeout=30, runner=None, info=None):
     if code == 127:
         result["error"] = "opencode wurde nicht gefunden (PATH prüfen oder installieren)."
     elif code == 124:
-        result["error"] = f"Zeitüberschreitung: 'opencode models' antwortet nicht innerhalb von {timeout:g} s."
+        result["error"] = (
+            f"Zeitüberschreitung: 'opencode models' antwortet nicht innerhalb von {timeout:g} s."
+        )
     elif code != 0:
         result["error"] = f"'opencode models' endete mit Exit {code}: {_short(output)}"
     else:
@@ -342,8 +363,7 @@ def detect_mcp_layout(config, info=None, binary="opencode", runner=None):
         # darf nicht als schreibbares "classic" gelten: _store würde die
         # unbekannten Objekte sonst stillschweigend verwerfen.
         leftovers = [
-            name for name, value in mcp.items()
-            if isinstance(value, dict) and name not in entries
+            name for name, value in mcp.items() if isinstance(value, dict) and name not in entries
         ]
         if entries and not leftovers:
             return {"layout": LAYOUT_CLASSIC, "servers": entries, "source": "config", "message": ""}
@@ -353,7 +373,7 @@ def detect_mcp_layout(config, info=None, binary="opencode", runner=None):
                 "servers": {},
                 "source": "config",
                 "message": "Der 'mcp'-Block enthält Einträge, die keinem bekannten Schema zugeordnet "
-                           "werden können. Die Konfiguration wird nicht verändert.",
+                "werden können. Die Konfiguration wird nicht verändert.",
             }
 
     info = info or probe(binary=binary, runner=runner)
@@ -361,12 +381,16 @@ def detect_mcp_layout(config, info=None, binary="opencode", runner=None):
         layout = info.profile.get("mcp_layout")
         if layout in (LAYOUT_SERVERS, LAYOUT_CLASSIC):
             if info.checked:
-                message = (f"Leere Konfiguration: geprüftes Schema für opencode "
-                           f"{info.version} wird verwendet.")
+                message = (
+                    f"Leere Konfiguration: geprüftes Schema für opencode "
+                    f"{info.version} wird verwendet."
+                )
             else:
-                message = (f"Leere Konfiguration: für opencode {info.version} wird das "
-                           f"Schema der geprüften Version {info.profile['version']} "
-                           f"angenommen; {info.version} selbst ist nicht geprüft.")
+                message = (
+                    f"Leere Konfiguration: für opencode {info.version} wird das "
+                    f"Schema der geprüften Version {info.profile['version']} "
+                    f"angenommen; {info.version} selbst ist nicht geprüft."
+                )
             return {
                 "layout": layout,
                 "servers": {},
@@ -378,7 +402,7 @@ def detect_mcp_layout(config, info=None, binary="opencode", runner=None):
         "servers": {},
         "source": "none",
         "message": f"MCP-Schema nicht feststellbar: {info.message} "
-                   "Die installierte opencode-Version ist nicht geprüft; es wird nichts geschrieben.",
+        "Die installierte opencode-Version ist nicht geprüft; es wird nichts geschrieben.",
     }
 
 
@@ -394,7 +418,9 @@ def validate_agent(frontmatter, body, profile=None):
         raise ValueError("Frontmatter konnte nicht gelesen werden.")
     for name in profile["agent_required"]:
         if not str(frontmatter.get(name) or "").strip():
-            raise ValueError(f"Im Frontmatter fehlt '{name}' (Pflichtfeld in opencode {TESTED_VERSION}).")
+            raise ValueError(
+                f"Im Frontmatter fehlt '{name}' (Pflichtfeld in opencode {TESTED_VERSION})."
+            )
     mode = frontmatter.get("mode")
     if mode and mode not in profile["agent_modes"]:
         raise ValueError("mode muss " + ", ".join(profile["agent_modes"]) + " sein.")

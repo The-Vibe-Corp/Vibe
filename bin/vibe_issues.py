@@ -21,13 +21,12 @@ Ticketspeicher (``.vibe/tickets.json``) wird ausschließlich über
 kollidierende Änderungen werden als Konflikt gemeldet, nie still
 überschrieben.
 """
+
 import hashlib
-import os
 import re
 import urllib.parse
 
 import vibe_github
-import vibe_storage
 import vibe_tickets
 
 ISSUE_STATES = ("draft", "ready", "in-progress", "open")
@@ -72,8 +71,7 @@ def list_issues(config, project_path=None, state="all"):
     assignee = str(config.get("issues_assignee") or "").strip()
     if assignee:
         query["assignee"] = assignee
-    url = (api + "/repos/" + vibe_github.quote(repo) + "/issues?"
-           + urllib.parse.urlencode(query))
+    url = api + "/repos/" + vibe_github.quote(repo) + "/issues?" + urllib.parse.urlencode(query)
     results = vibe_github._http_json("GET", url, token=_token(config, project_path))
     if not isinstance(results, list):
         raise vibe_github.GitHubError("GitHub-Antwort für Issues ist ungewöhnlich.")
@@ -87,8 +85,7 @@ def list_issues(config, project_path=None, state="all"):
 
 def get_issue(config, project_path, number):
     """Einzelnes Issue (für den aktuellen Label-Stand vor einem PATCH)."""
-    url = (_api(config) + "/repos/" + vibe_github.quote(_repo(config))
-           + "/issues/" + str(number))
+    url = _api(config) + "/repos/" + vibe_github.quote(_repo(config)) + "/issues/" + str(number)
     return vibe_github._http_json("GET", url, token=_token(config, project_path))
 
 
@@ -102,16 +99,13 @@ def create_issue(config, project_path, title, body="", labels=(), assignees=()):
         payload["labels"] = label_list
     if assignee_list:
         payload["assignees"] = assignee_list
-    return vibe_github._http_json("POST", url, token=_token(config, project_path),
-                                  payload=payload)
+    return vibe_github._http_json("POST", url, token=_token(config, project_path), payload=payload)
 
 
 def update_issue(config, project_path, number, payload):
     """PATCH auf ein Issue (z. B. Labels ändern)."""
-    url = (_api(config) + "/repos/" + vibe_github.quote(_repo(config))
-           + "/issues/" + str(number))
-    return vibe_github._http_json("PATCH", url, token=_token(config, project_path),
-                                  payload=payload)
+    url = _api(config) + "/repos/" + vibe_github.quote(_repo(config)) + "/issues/" + str(number)
+    return vibe_github._http_json("PATCH", url, token=_token(config, project_path), payload=payload)
 
 
 def close_issue(config, project_path, number):
@@ -121,8 +115,9 @@ def close_issue(config, project_path, number):
 
 def _label_names(issue):
     """Namen der Labels eines Issue-Datensatzes."""
-    return [str(label.get("name", "")) for label in issue.get("labels", [])
-            if isinstance(label, dict)]
+    return [
+        str(label.get("name", "")) for label in issue.get("labels", []) if isinstance(label, dict)
+    ]
 
 
 # ---------------------------------------------------------------- Sync
@@ -152,8 +147,7 @@ def _state_from_labels(labels, in_progress, ready):
 
 def _local_state_value(state):
     """State-Aktion -> lokaler Speicherzustand (``ready`` mappt auf ``open``)."""
-    return {"draft": "draft", "ready": "open",
-            "in-progress": "in-progress", "open": "open"}[state]
+    return {"draft": "draft", "ready": "open", "in-progress": "in-progress", "open": "open"}[state]
 
 
 def _ticket_number(record):
@@ -171,15 +165,17 @@ def _gh_ticket(number, title, description, typ, state):
     """Normalisierter ``GH-<n>``-Datensatz inkl. Zeitstempel und Textbasislinie."""
     title = _sanitize_title(title, number)
     description = str(description or "")
-    record = vibe_tickets.normalize({
-        "id": "GH-" + str(number),
-        "title": title,
-        "type": typ,
-        "state": state,
-        "github": number,
-        "description": description,
-        "gh_text": _text_hash(title, description),
-    })
+    record = vibe_tickets.normalize(
+        {
+            "id": "GH-" + str(number),
+            "title": title,
+            "type": typ,
+            "state": state,
+            "github": number,
+            "description": description,
+            "gh_text": _text_hash(title, description),
+        }
+    )
     now = vibe_tickets._now_utc()
     record["created"] = now
     record["updated"] = now
@@ -213,22 +209,20 @@ def _sync_text(project, config, number, record, issue, stats):
         return
 
     if baseline and baseline == remote_hash:
-        update_issue(config, project, number,
-                     {"title": local_title, "body": local_description})
+        update_issue(config, project, number, {"title": local_title, "body": local_description})
         vibe_tickets.update(project, tid, gh_text=local_hash)
         stats["text_pushed"] += 1
         return
 
     if baseline and baseline == local_hash:
-        vibe_tickets.update(project, tid, title=remote_title,
-                            description=remote_description,
-                            gh_text=remote_hash)
+        vibe_tickets.update(
+            project, tid, title=remote_title, description=remote_description, gh_text=remote_hash
+        )
         stats["text_pulled"] += 1
         stats["updated"] += 1
         return
 
-    update_issue(config, project, number,
-                 {"title": local_title, "body": local_description})
+    update_issue(config, project, number, {"title": local_title, "body": local_description})
     vibe_tickets.update(project, tid, gh_text=local_hash)
     stats["conflicts"] += 1
 
@@ -252,9 +246,16 @@ def sync_issues(project_path, config):
     ready = config["issues_ready_label"]
     assignee = str(config.get("issues_assignee") or "").strip()
 
-    stats = {"created": 0, "updated": 0, "closed": 0, "pushed": 0,
-             "text_pushed": 0, "text_pulled": 0, "conflicts": 0,
-             "closed_remote": 0}
+    stats = {
+        "created": 0,
+        "updated": 0,
+        "closed": 0,
+        "pushed": 0,
+        "text_pushed": 0,
+        "text_pulled": 0,
+        "conflicts": 0,
+        "closed_remote": 0,
+    }
 
     remote = list_issues(config, project, state="all")
     by_number = {}
@@ -288,9 +289,12 @@ def sync_issues(project_path, config):
                     # GH-48: Ein auf GitHub geschlossenes Issue gilt als
                     # erledigt; der github-Bezug ersetzt den Nachweis-Commit,
                     # das test-Feld hält die Herkunft fest (Done-Invariante).
-                    vibe_tickets.update(project, tid, state="done",
-                                        test="GitHub-Issue #" + str(number)
-                                        + " geschlossen")
+                    vibe_tickets.update(
+                        project,
+                        tid,
+                        state="done",
+                        test="GitHub-Issue #" + str(number) + " geschlossen",
+                    )
                     stats["closed"] += 1
                 continue
             if located.get("state") == "done":
@@ -302,9 +306,16 @@ def sync_issues(project_path, config):
                 vibe_tickets.update(project, tid, state=remote_state)
                 stats["updated"] += 1
         elif issue_state != "closed":
-            vibe_tickets._insert(project, _gh_ticket(
-                number, issue.get("title"), issue.get("body"),
-                _type_from_labels(labels), remote_state))
+            vibe_tickets._insert(
+                project,
+                _gh_ticket(
+                    number,
+                    issue.get("title"),
+                    issue.get("body"),
+                    _type_from_labels(labels),
+                    remote_state,
+                ),
+            )
             stats["created"] += 1
 
     # Phase B (Push): offene lokale Tickets ohne GitHub-Bezug als Issue anlegen.
@@ -328,13 +339,17 @@ def sync_issues(project_path, config):
         title = record.get("title") or tid
         description = record.get("description") or ""
         created = create_issue(
-            config, project, title, description, labels=labels,
-            assignees=([assignee] if assignee else ()))
+            config,
+            project,
+            title,
+            description,
+            labels=labels,
+            assignees=([assignee] if assignee else ()),
+        )
         number = int(created.get("number") or 0)
         if not number:
             continue
-        vibe_tickets.update(project, tid, github=number,
-                            gh_text=_text_hash(title, description))
+        vibe_tickets.update(project, tid, github=number, gh_text=_text_hash(title, description))
         stats["pushed"] += 1
 
     # Phase C (Tombstones nacharbeiten): gelöschte Tickets best effort schließen.
@@ -403,18 +418,17 @@ def set_issue_state(project_path, config, ticket_id, state):
     """
     project = str(project_path)
     if state not in ISSUE_STATES:
-        raise ValueError("Unbekannter Issues-Zustand: " + str(state)
-                         + " (draft|ready|in-progress|open)")
+        raise ValueError(
+            "Unbekannter Issues-Zustand: " + str(state) + " (draft|ready|in-progress|open)"
+        )
     record = vibe_tickets.find(vibe_tickets.load(project), str(ticket_id))
     if record is None:
-        raise ValueError("Ticket nicht gefunden im Ticketspeicher: "
-                         + str(ticket_id))
+        raise ValueError("Ticket nicht gefunden im Ticketspeicher: " + str(ticket_id))
     number = _ticket_number(record)
     if number is None:
         raise ValueError("Ticket hat keinen GitHub-Bezug: " + str(ticket_id))
 
-    update_issue(config, project, number,
-                 {"labels": _state_labels(config, project, number, state)})
+    update_issue(config, project, number, {"labels": _state_labels(config, project, number, state)})
 
     local_state = _local_state_value(state)
     if record.get("state") != local_state:
@@ -435,11 +449,9 @@ def delete_ticket_connected(project, config, ticket_id):
     project = str(project)
     record = vibe_tickets.find(vibe_tickets.load(project), str(ticket_id))
     if record is None:
-        raise ValueError("Ticket nicht gefunden im Ticketspeicher: "
-                         + str(ticket_id))
+        raise ValueError("Ticket nicht gefunden im Ticketspeicher: " + str(ticket_id))
     if record.get("state") == "done":
-        raise ValueError("Erledigte Tickets bleiben als Nachweis erhalten: "
-                         + str(ticket_id))
+        raise ValueError("Erledigte Tickets bleiben als Nachweis erhalten: " + str(ticket_id))
     number = _ticket_number(record)
     if number is None:
         vibe_tickets.delete(project, str(ticket_id))
@@ -449,16 +461,19 @@ def delete_ticket_connected(project, config, ticket_id):
     except vibe_github.GitHubError as error:
         vibe_tickets.mark_github_deletion(project, number)
         vibe_tickets.delete(project, str(ticket_id))
-        return (str(ticket_id) + " lokal gelöscht; Issue #" + str(number)
-                + " konnte nicht geschlossen werden (" + str(error)
-                + ") — der Sync versucht es erneut.")
+        return (
+            str(ticket_id)
+            + " lokal gelöscht; Issue #"
+            + str(number)
+            + " konnte nicht geschlossen werden ("
+            + str(error)
+            + ") — der Sync versucht es erneut."
+        )
     vibe_tickets.delete(project, str(ticket_id))
-    return (str(ticket_id) + " gelöscht; Issue #" + str(number)
-            + " geschlossen.")
+    return str(ticket_id) + " gelöscht; Issue #" + str(number) + " geschlossen."
 
 
-def add_ticket_connected(project_path, config, title, description, ttype,
-                         draft):
+def add_ticket_connected(project_path, config, title, description, ttype, draft):
     """Legt im verbundenen Projekt zuerst das Issue an, dann das Speicher-Ticket.
 
     ``ttype`` ist der eine Tickettyp (``bug``/``feature``/``feedback``/``task``)
@@ -480,13 +495,17 @@ def add_ticket_connected(project_path, config, title, description, ttype,
         labels.append(config["issues_ready_label"])
     assignee = str(config.get("issues_assignee") or "").strip()
     created = create_issue(
-        config, project, title, str(description or ""), labels=labels,
-        assignees=([assignee] if assignee else ()))
+        config,
+        project,
+        title,
+        str(description or ""),
+        labels=labels,
+        assignees=([assignee] if assignee else ()),
+    )
     number = int(created.get("number") or 0)
     if not number:
         raise vibe_github.GitHubError("Issue-Anlage lieferte keine Nummer.")
 
     state = "draft" if draft else "open"
-    vibe_tickets._insert(project, _gh_ticket(
-        number, title, description, ttype, state))
+    vibe_tickets._insert(project, _gh_ticket(number, title, description, ttype, state))
     return "GH-" + str(number)

@@ -19,6 +19,7 @@ erhalten, damit eine neuere Anwendung ihre Daten nicht verliert und eine
 Dieses Modul liest und schreibt ausschließlich ``settings.json`` im
 übergebenen Zustandsordner; beim Import wird keine Datei berührt.
 """
+
 import json
 import os
 
@@ -37,6 +38,7 @@ except ImportError:
         os.path.join(os.path.dirname(os.path.realpath(__file__)), "vibe_storage.py"),
     )
     _spec = importlib.util.spec_from_loader(_loader.name, _loader)
+    assert _spec is not None
     vibe_storage = importlib.util.module_from_spec(_spec)
     sys.modules["vibe_storage"] = vibe_storage
     _loader.exec_module(vibe_storage)
@@ -46,12 +48,30 @@ SCHEMA_VERSION = 1
 
 THEMES = ("light", "dark", "auto")
 ACCENTS = (
-    "blue", "teal", "cyan", "green", "lime", "yellow", "amber", "orange",
-    "red", "pink", "violet", "indigo",
+    "blue",
+    "teal",
+    "cyan",
+    "green",
+    "lime",
+    "yellow",
+    "amber",
+    "orange",
+    "red",
+    "pink",
+    "violet",
+    "indigo",
 )
 FEATURE_IDS = (
-    "github", "agentsfile", "writeaccess", "models", "profiles", "mcp",
-    "harness", "gates", "sandbox", "priority",
+    "github",
+    "agentsfile",
+    "writeaccess",
+    "models",
+    "profiles",
+    "mcp",
+    "harness",
+    "gates",
+    "sandbox",
+    "priority",
 )
 
 DEFAULTS = {
@@ -99,7 +119,7 @@ def _read_document(state_dir):
     target = path(state_dir)
     exists = os.path.exists(target)
     try:
-        with open(target, "r", encoding="utf-8") as handle:
+        with open(target, encoding="utf-8") as handle:
             text = handle.read()
     except (OSError, UnicodeDecodeError):
         return {}, exists
@@ -188,8 +208,7 @@ def _effective_features(raw):
     """Alle bekannten Merkmale als Bool; unbekannte und falsche Typen: False."""
     source = raw if isinstance(raw, dict) else {}
     return {
-        feature_id: (source.get(feature_id)
-                     if isinstance(source.get(feature_id), bool) else False)
+        feature_id: (source.get(feature_id) if isinstance(source.get(feature_id), bool) else False)
         for feature_id in FEATURE_IDS
     }
 
@@ -197,15 +216,11 @@ def _effective_features(raw):
 def _effective(raw):
     """Effektive Einstellungen mit allen fünf Schlüsseln, je Wert geprüft."""
     return {
-        "theme": (raw.get("theme") if raw.get("theme") in THEMES
-                  else DEFAULTS["theme"]),
-        "accent": (raw.get("accent") if raw.get("accent") in ACCENTS
-                   else DEFAULTS["accent"]),
+        "theme": (raw.get("theme") if raw.get("theme") in THEMES else DEFAULTS["theme"]),
+        "accent": (raw.get("accent") if raw.get("accent") in ACCENTS else DEFAULTS["accent"]),
         "features": _effective_features(raw.get("features")),
-        "favorite_projects": (_normalize_projects(raw.get("favorite_projects"))[0]
-                              or []),
-        "favorite_agents": (_normalize_agents(raw.get("favorite_agents"))[0]
-                            or []),
+        "favorite_projects": (_normalize_projects(raw.get("favorite_projects"))[0] or []),
+        "favorite_agents": (_normalize_agents(raw.get("favorite_agents"))[0] or []),
     }
 
 

@@ -42,9 +42,12 @@ Fehlende Verzeichnisse sind bei der Auflösung kein Fehler; erst :func:`ensure`
 legt die ausdrücklich benötigten Ordner an. Dieses Modul startet niemals
 Prozesse und schreibt beim Import keine Dateien.
 """
+
 import ipaddress
 import json
 import os
+from collections.abc import Mapping
+from typing import Any, Optional
 
 DEFAULT_PROFILE = "prod"
 PROFILES = ("prod", "dev")
@@ -71,11 +74,11 @@ class ConfigError(ValueError):
     """Die Pfad- oder Portkonfiguration ist ungültig."""
 
 
-def _home(environ):
+def _home(environ: Mapping[str, str]) -> str:
     return environ.get("HOME") or os.path.expanduser("~")
 
 
-def _expand_user(text, home):
+def _expand_user(text: str, home: str) -> str:
     """Ersetzt ``~`` mit dem übergebenen Home, nicht mit dem Prozess-Home."""
     if text == "~":
         return home
@@ -84,7 +87,7 @@ def _expand_user(text, home):
     return os.path.expanduser(text)
 
 
-def _path(value, name, home=None):
+def _path(value: Any, name: str, home: Optional[str] = None) -> str:
     """Normalisiert einen Pfad, ohne ihn anzulegen oder Existenz zu verlangen."""
     if value is None:
         raise ConfigError(f"{name} fehlt")
@@ -98,7 +101,7 @@ def _path(value, name, home=None):
     return os.path.abspath(_expand_user(text, home or _home(os.environ)))
 
 
-def validate_port(value):
+def validate_port(value: Any) -> int:
     """Liefert einen gültigen TCP-Port oder wirft :class:`ConfigError`."""
     if isinstance(value, bool):
         raise ConfigError(f"Port ist keine ganze Zahl: {value!r}")
@@ -114,7 +117,7 @@ def validate_port(value):
     return port
 
 
-def validate_bind(value):
+def validate_bind(value: Any) -> str:
     """Akzeptiert IPv4-Adressliterale sowie ``localhost``.
 
     Der Standard bleibt Loopback. Seit AP13 ist eine ausdrücklich
@@ -146,24 +149,24 @@ def validate_bind(value):
     return str(address)
 
 
-def source_root(start=None):
+def source_root(start: Optional[str] = None) -> str:
     """Quellordner des laufenden Programms (Elternordner von ``bin``)."""
     return os.path.dirname(os.path.dirname(os.path.realpath(start or __file__)))
 
 
-def default_workspace(environ=None):
+def default_workspace(environ: Optional[Mapping[str, str]] = None) -> str:
     """Produktiver Standard-Arbeitsbereich (wie im Setup)."""
     environ = dict(os.environ if environ is None else environ)
     return os.path.join(_home(environ), "VibeCode")
 
 
-def default_dev_workspace(environ=None):
+def default_dev_workspace(environ: Optional[Mapping[str, str]] = None) -> str:
     """Eigener Standard-Arbeitsbereich des Dev-Profils."""
     environ = dict(os.environ if environ is None else environ)
     return os.path.join(_home(environ), "VibeCode-dev")
 
 
-def default_config_path(environ=None):
+def default_config_path(environ: Optional[Mapping[str, str]] = None) -> str:
     """Ort der persönlichen Einstellungen, ohne die Datei anzulegen."""
     environ = dict(os.environ if environ is None else environ)
     home = _home(environ)
@@ -178,7 +181,7 @@ def default_config_path(environ=None):
     return os.path.join(base, "vibe", "config.json")
 
 
-def read_config_text(target):
+def read_config_text(target: str) -> Optional[str]:
     """Liest den Inhalt einer Konfigurationsdatei; fehlt sie, kommt None.
 
     Eine vorhandene, aber unlesbare Datei wird gemeldet, nicht still
@@ -194,7 +197,9 @@ def read_config_text(target):
         raise ConfigError(f"Konfiguration {target} ist nicht lesbar: {error}") from error
 
 
-def load_config(path=None, environ=None):
+def load_config(
+    path: Optional[str] = None, environ: Optional[Mapping[str, str]] = None
+) -> dict[str, Any]:
     """Liest die persönliche Konfiguration; eine fehlende Datei ist leer.
 
     Eine vorhandene, aber unlesbare oder ungültige Datei wird gemeldet, nicht
@@ -215,11 +220,17 @@ def load_config(path=None, environ=None):
     return data
 
 
-def _given(value):
+def _given(value: Any) -> bool:
     return value is not None and value != ""
 
 
-def _pick(key, overrides, environ, config, default):
+def _pick(
+    key: str,
+    overrides: Mapping[str, Any],
+    environ: Mapping[str, str],
+    config: Mapping[str, Any],
+    default: Any,
+) -> Any:
     if overrides and _given(overrides.get(key)):
         return overrides[key]
     env_key = ENV_KEYS[key]
@@ -230,7 +241,7 @@ def _pick(key, overrides, environ, config, default):
     return default
 
 
-def _profile_config(config, profile, config_file):
+def _profile_config(config: Mapping[str, Any], profile: str, config_file: str) -> Mapping[str, Any]:
     """Führt den Profilabschnitt über die allgemeinen Einstellungen zusammen.
 
     ``{"profiles": {"dev": {"ui_port": 8788}}}`` erlaubt abweichende
@@ -246,16 +257,16 @@ def _profile_config(config, profile, config_file):
     if section is None:
         section = {}
     if not isinstance(section, dict):
-        raise ConfigError(
-            f"Konfiguration {config_file}: 'profiles.{profile}' muss ein Objekt sein"
-        )
+        raise ConfigError(f"Konfiguration {config_file}: 'profiles.{profile}' muss ein Objekt sein")
     merged = dict(config)
     merged.pop("profiles", None)
     merged.update(section)
     return merged
 
 
-def _resolve_profile(overrides, environ, config):
+def _resolve_profile(
+    overrides: Mapping[str, Any], environ: Mapping[str, str], config: Mapping[str, Any]
+) -> str:
     if overrides and _given(overrides.get("profile")):
         value = overrides["profile"]
     elif _given(environ.get("VIBE_PROFILE")):
@@ -266,9 +277,7 @@ def _resolve_profile(overrides, environ, config):
         value = DEFAULT_PROFILE
     profile = str(value).strip().lower()
     if profile not in PROFILES:
-        raise ConfigError(
-            f"Unbekanntes Profil {value!r}; erlaubt: {', '.join(PROFILES)}"
-        )
+        raise ConfigError(f"Unbekanntes Profil {value!r}; erlaubt: {', '.join(PROFILES)}")
     return profile
 
 
@@ -300,7 +309,7 @@ class Paths:  # pylint: disable=too-many-instance-attributes
         "container",
     )
 
-    def __init__(self, **values):
+    def __init__(self, **values: Any) -> None:
         self.profile = values["profile"]
         self.workspace = values["workspace"]
         self.source = values["source"]
@@ -317,17 +326,17 @@ class Paths:  # pylint: disable=too-many-instance-attributes
         self.container = values["container"]
 
     @property
-    def opencode_url(self):
+    def opencode_url(self) -> str:
         """Basis-URL des opencode-Servers für dieses Profil."""
         return f"http://127.0.0.1:{self.opencode_port}"
 
-    def as_dict(self):
+    def as_dict(self) -> dict[str, Any]:
         """Werte aller Felder als freigabefähiges Wörterbuch (enthält URL)."""
         values = {field: getattr(self, field) for field in self.FIELDS}
         values["opencode_url"] = self.opencode_url
         return values
 
-    def child_env(self):
+    def child_env(self) -> dict[str, str]:
         """Umgebung, mit der Kindprozesse dieselben Pfade auflösen."""
         return {
             "VIBE": self.workspace,
@@ -344,12 +353,14 @@ class Paths:  # pylint: disable=too-many-instance-attributes
             "VIBE_CONFIG_FILE": self.config_file,
         }
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         values = ", ".join(f"{field}={getattr(self, field)!r}" for field in self.FIELDS)
         return f"Paths({values})"
 
 
-def _productive_reference(base_config, environ, config_file):
+def _productive_reference(
+    base_config: Mapping[str, Any], environ: Mapping[str, str], config_file: str
+) -> tuple[str, str, str, str, str]:
     """Pfade, die als produktiv gelten, ohne den aktuellen Dev-Aufruf.
 
     Nur Defaults und die persönliche Datei zählen. Die Umgebung wird bewusst
@@ -384,7 +395,13 @@ def _productive_reference(base_config, environ, config_file):
     return workspace, install, runtime, state, data
 
 
-def resolve(profile=None, overrides=None, environ=None, source=None, extra_config=None):
+def resolve(
+    profile: Optional[str] = None,
+    overrides: Optional[Mapping[str, Any]] = None,
+    environ: Optional[Mapping[str, str]] = None,
+    source: Optional[str] = None,
+    extra_config: Optional[Mapping[str, Any]] = None,
+) -> Paths:
     """Löst Defaults, persönliche Datei, ui.json, Umgebung und Übergaben auf.
 
     ``profile`` ist eine Kurzform für ``overrides={"profile": ...}``. Es werden
@@ -449,8 +466,8 @@ def resolve(profile=None, overrides=None, environ=None, source=None, extra_confi
     )
 
     if selected == "dev":
-        prod_workspace, prod_install, prod_runtime, prod_state, prod_data = (
-            _productive_reference(base_config, environ, config_file)
+        prod_workspace, prod_install, prod_runtime, prod_state, prod_data = _productive_reference(
+            base_config, environ, config_file
         )
         conflicts = [
             f"{label} ({dev_path}, {variable})"
@@ -465,7 +482,8 @@ def resolve(profile=None, overrides=None, environ=None, source=None, extra_confi
         if conflicts:
             raise ConfigError(
                 "Das Dev-Profil würde Pfade des produktiven Arbeitsbereichs "
-                f"{prod_workspace} verwenden: " + "; ".join(conflicts)
+                f"{prod_workspace} verwenden: "
+                + "; ".join(conflicts)
                 + f"; eigene Pfade in {config_file} (profiles.dev) oder über die "
                 "genannten Umgebungsvariablen setzen"
             )
@@ -482,12 +500,8 @@ def resolve(profile=None, overrides=None, environ=None, source=None, extra_confi
             PROFILE_OPENCODE_PORTS[selected],
         )
     )
-    ui_bind = validate_bind(
-        _pick("ui_bind", overrides, environ, config, DEFAULT_UI_BIND)
-    )
-    container = str(
-        _pick("container", overrides, environ, config, DEFAULT_CONTAINER)
-    ).strip()
+    ui_bind = validate_bind(_pick("ui_bind", overrides, environ, config, DEFAULT_UI_BIND))
+    container = str(_pick("container", overrides, environ, config, DEFAULT_CONTAINER)).strip()
     if not container or any(char.isspace() for char in container):
         raise ConfigError(f"Container-Name ist leer oder enthält Leerraum: {container!r}")
     agents_default = os.path.join(home, ".config", "opencode", "agents")
@@ -496,9 +510,7 @@ def resolve(profile=None, overrides=None, environ=None, source=None, extra_confi
         "Agentenordner",
         home,
     )
-    source_dir = _path(
-        source if source is not None else source_root(), "Quellordner", home
-    )
+    source_dir = _path(source if source is not None else source_root(), "Quellordner", home)
 
     return Paths(
         profile=selected,
@@ -518,7 +530,7 @@ def resolve(profile=None, overrides=None, environ=None, source=None, extra_confi
     )
 
 
-def ensure(paths, *roles):
+def ensure(paths: Paths, *roles: str) -> list[str]:
     """Legt die ausdrücklich genannten Verzeichnisse an und meldet sie."""
     created = []
     for role in roles:
@@ -541,7 +553,7 @@ RELEASE_META = "version.json"
 UNKNOWN_VERSION = "unbekannt"
 
 
-def release_info(paths):
+def release_info(paths: Paths) -> dict[str, str]:
     """Version und Commit des laufenden Stands, ohne Angaben zu erfinden.
 
     Bevorzugt wird die Kennung einer Installation (``version.json`` im

@@ -19,6 +19,7 @@ Arbeitskopie entfernt. Quota- und Anmeldefehler halten sofort an; Netz- und
 sonstige Fehler werden begrenzt wiederholt. Fehlt der Test- oder Review-Agent,
 ist das Paket blockiert.
 """
+
 import hashlib
 import json
 import os
@@ -75,7 +76,7 @@ RUNS_PY = ""
 PACKAGES_PY = ""
 OPENCODE_PORT = ""
 PASSWORD_FILE = ""
-CURL_AUTH = []
+CURL_AUTH: list[str] = []
 HAS_SERVER_PASSWORD = 0
 OPENCODE_SERVER_PASSWORD = ""
 NAME = ""
@@ -96,7 +97,7 @@ RUN_ID = ""
 RUN_SESSION = ""
 AGENT = ""
 MODEL = ""
-MODEL_ARGS = []
+MODEL_ARGS: list[str] = []
 CONTINUE_SESSION = ""
 RESUME_PACKAGE = ""
 STATE = ""
@@ -124,14 +125,14 @@ LAST_ID = ""
 STOP = 0
 PACKAGES = 0
 SKIP = ""
-CLOSED = []
-CLOSED_BRANCH = []
-CLOSED_COMMIT = []
-CLOSED_PR = []
-BLOCKED_IDS = []
-BLOCKED_REPORT = []
+CLOSED: list[str] = []
+CLOSED_BRANCH: list[str] = []
+CLOSED_COMMIT: list[str] = []
+CLOSED_PR: list[str] = []
+BLOCKED_IDS: list[str] = []
+BLOCKED_REPORT: list[str] = []
 BLOCK_REASON = ""
-WAITING_MERGE = []
+WAITING_MERGE: list[str] = []
 VERIFIED_SQUASH = 0
 BASELINE = ""
 REMOTE_MODE = ""
@@ -200,7 +201,7 @@ PLATFORM_INSTRUCTIONS_PATH = ""
 PROJECT_MODELS_FLAG = ""
 
 _QUESTION_BASE = (
-    'Wenn eine fachliche Entscheidung offen ist, stelle eine Rückfrage mit '
+    "Wenn eine fachliche Entscheidung offen ist, stelle eine Rückfrage mit "
     'vibe ask "Frage" --option "A" --option "B"; sie erscheint im Dashboard. '
     "Ohne Antwort im Zeitlimit endet der Befehl mit Exit-Code 3, die Frage "
     "bleibt offen; setze danach mit vibe ask --wait <id> fort. Im autonomen "
@@ -332,11 +333,7 @@ def _capture_both(argv, cwd=None, env=None):
 
 
 def _clean_env():
-    return {
-        key: value
-        for key, value in os.environ.items()
-        if key not in VIBE_CLEAN_ENV
-    }
+    return {key: value for key, value in os.environ.items() if key not in VIBE_CLEAN_ENV}
 
 
 def _python(script, *arguments):
@@ -396,19 +393,28 @@ def load_project_env(path):
 
 def _curl_ok(argv):
     try:
-        return subprocess.run(
-            argv,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        ).returncode == 0
+        return (
+            subprocess.run(
+                argv,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            ).returncode
+            == 0
+        )
     except OSError:
         return False
 
 
 def server_is_up():
-    command = ["curl", "-sf", "--max-time", "2", *CURL_AUTH,
-               "http://127.0.0.1:%s/api/info" % OPENCODE_PORT]
+    command = [
+        "curl",
+        "-sf",
+        "--max-time",
+        "2",
+        *CURL_AUTH,
+        "http://127.0.0.1:%s/api/info" % OPENCODE_PORT,
+    ]
     if _curl_ok(command):
         return True
     if CURL_AUTH:
@@ -510,9 +516,7 @@ def stop_private_server():
     pid = ""
     if SERVER_PID_FILE:
         try:
-            pid = Path(SERVER_PID_FILE).read_text(
-                encoding="utf-8", errors="replace"
-            ).strip()
+            pid = Path(SERVER_PID_FILE).read_text(encoding="utf-8", errors="replace").strip()
         except OSError:
             pid = ""
     if pid.isdigit():
@@ -606,10 +610,7 @@ def start_private_server(directory):
         ):
             if private_server_file_write(url, port, directory):
                 return True
-            tee(
-                "ABBRUCH: Serverdatei %s konnte nicht geschrieben werden."
-                % SERVER_JSON
-            )
+            tee("ABBRUCH: Serverdatei %s konnte nicht geschrieben werden." % SERVER_JSON)
             stop_private_server()
             return False
         time.sleep(0.2)
@@ -639,8 +640,7 @@ def ensure_private_server(directory):
     if not url:
         _append_text(
             SERVER_FAILED_FILE,
-            "Der private opencode-Server hat keine gültige Serverdatei "
-            "geschrieben.\n",
+            "Der private opencode-Server hat keine gültige Serverdatei " "geschrieben.\n",
         )
         stop_private_server()
         return False
@@ -738,8 +738,7 @@ def external_end(sig, code):
     _restore_signal_defaults()
     try:
         tee("ABBRUCH: Lauf extern beendet (Signal %s)." % sig)
-        register_finish(code, "ended", "extern beendet (Signal %s)" % sig,
-                        only_live=True)
+        register_finish(code, "ended", "extern beendet (Signal %s)" % sig, only_live=True)
     finally:
         # The agent group must end even if the log/registry write fails or the
         # tmux pty is already gone.
@@ -787,13 +786,9 @@ def register_start():
         VLOG,
     ]
     if RUN_ID:
-        _run_logged(
-            _python(RUNS_PY, *arguments, "--id", RUN_ID, "--state", "running")
-        )
+        _run_logged(_python(RUNS_PY, *arguments, "--id", RUN_ID, "--state", "running"))
         return
-    _rc, output = _capture_stdout(
-        _python(RUNS_PY, *arguments, "--state", "running")
-    )
+    _rc, output = _capture_stdout(_python(RUNS_PY, *arguments, "--state", "running"))
     RUN_ID = output
 
 
@@ -895,9 +890,7 @@ def verify_run(directory, command, capture=False):
             errors="replace",
             **run_options,
         )
-        return _shell_code(result.returncode), (
-            (result.stdout or "").rstrip("\n")
-        )
+        return _shell_code(result.returncode), ((result.stdout or "").rstrip("\n"))
     result = subprocess.run(argv, **run_options)
     return _shell_code(result.returncode), ""
 
@@ -915,15 +908,12 @@ def final_verify(capture=True):
         return 3, message
     if command:
         return verify_run(P, command, capture=capture)
-    if os.environ.get("TYPE", "") == "android" and os.path.isfile(
-        os.path.join(V, "verify.sh")
-    ):
+    if os.environ.get("TYPE", "") == "android" and os.path.isfile(os.path.join(V, "verify.sh")):
         android = 'bash "%s/verify.sh" "%s" full' % (V, P)
         return verify_run(P, android, capture=capture)
     message = (
         "FEHLT: keine VERIFY_FULL-Prüfung in .vibe/project.env definiert "
-        "(und keine Android-Abnahme für TYPE=%s)."
-        % (os.environ.get("TYPE", "") or "generic")
+        "(und keine Android-Abnahme für TYPE=%s)." % (os.environ.get("TYPE", "") or "generic")
     )
     if capture:
         return 3, message
@@ -935,19 +925,22 @@ def select_item():
     global ID, TICKET_TYPE, TITLE, DESCRIPTION, PRIORITY, ORDERED
     state = os.path.join(P, ".vibe", "tmp", "next-package.json")
     prefer = ["--prefer", RESUME_PACKAGE] if RESUME_PACKAGE else []
-    if _run_logged(
-        _python(
-            PACKAGES_PY,
-            "select",
-            "--project",
-            P,
-            "--state",
-            state,
-            "--skip",
-            SKIP,
-            *prefer,
+    if (
+        _run_logged(
+            _python(
+                PACKAGES_PY,
+                "select",
+                "--project",
+                P,
+                "--state",
+                state,
+                "--skip",
+                SKIP,
+                *prefer,
+            )
         )
-    ) != 0:
+        != 0
+    ):
         return False
     try:
         with open(state, encoding="utf-8") as handle:
@@ -979,18 +972,21 @@ def ensure_baseline():
                 os.unlink(BASELINE)
         except OSError:
             return False
-    return _run_logged(
-        _python(
-            PACKAGES_PY,
-            "baseline",
-            "--project",
-            P,
-            "--base",
-            PACKAGE_BASE,
-            "--target",
-            BASELINE,
+    return (
+        _run_logged(
+            _python(
+                PACKAGES_PY,
+                "baseline",
+                "--project",
+                P,
+                "--base",
+                PACKAGE_BASE,
+                "--target",
+                BASELINE,
+            )
         )
-    ) == 0
+        == 0
+    )
 
 
 def _safe_component(value):
@@ -1004,17 +1000,13 @@ def create_worktree():
     wt_root = os.path.join(RUNTIME, "worktrees")
     os.makedirs(wt_root, exist_ok=True)
     RECONNECT = 0
-    rc, branch = _capture_stdout(
-        _python(PACKAGES_PY, "branch-name", "--project", P, "--id", ID)
-    )
+    rc, branch = _capture_stdout(_python(PACKAGES_PY, "branch-name", "--project", P, "--id", ID))
     if rc != 0:
         log_only(branch)
         return False
     BRANCH = branch
     if not BRANCH:
-        log_only(
-            "FEHLT: branch-name lieferte keinen Branch-Namen für %s." % ID
-        )
+        log_only("FEHLT: branch-name lieferte keinen Branch-Namen für %s." % ID)
         return False
     if os.path.isfile(RUNS_PY):
         _rc, existing = _capture_stdout(
@@ -1060,8 +1052,7 @@ def create_worktree():
                     return False
                 RECONNECT = 1
                 tee(
-                    "RECONNECT: Arbeitskopie %s (Branch %s) wird "
-                    "wiederverwendet." % (WT, BRANCH)
+                    "RECONNECT: Arbeitskopie %s (Branch %s) wird " "wiederverwendet." % (WT, BRANCH)
                 )
                 return True
             _run_logged(
@@ -1076,9 +1067,7 @@ def create_worktree():
                     ID,
                 )
             )
-    WT = tempfile.mkdtemp(
-        prefix="%s-%s-" % (safe_name, safe_id), dir=wt_root
-    )
+    WT = tempfile.mkdtemp(prefix="%s-%s-" % (safe_name, safe_id), dir=wt_root)
     if not git.worktree_add(P, BRANCH, WT, PACKAGE_BASE, LOG):
         shutil.rmtree(WT, ignore_errors=True)
         git.worktree_prune(P, LOG)
@@ -1161,16 +1150,19 @@ def run_agent_in(directory, prompt, title=None):
         if not ensure_private_server(directory):
             return 2
     if os.path.isfile(os.path.join(BIN, "vibe_keys.py")):
-        if _run_logged(
-            _python(
-                os.path.join(BIN, "vibe_keys.py"),
-                "sync",
-                "--state",
-                STATE,
-                "--harness",
-                HARNESS,
+        if (
+            _run_logged(
+                _python(
+                    os.path.join(BIN, "vibe_keys.py"),
+                    "sync",
+                    "--state",
+                    STATE,
+                    "--harness",
+                    HARNESS,
+                )
             )
-        ) != 0:
+            != 0
+        ):
             log_only("AP23: Key-Sync fehlgeschlagen; Agent nicht gestartet")
             return 2
     if HARNESS == "pi":
@@ -1195,12 +1187,10 @@ def run_agent_in(directory, prompt, title=None):
             arguments.extend(["--agents-dir", os.environ["VIBE_AGENTS_DIR"]])
         argv = [*wrap, *arguments]
     else:
-        arguments = ["opencode", "run", *SERVER_ARGS, "--format", "json",
-                     "--auto", "--thinking"]
+        arguments = ["opencode", "run", *SERVER_ARGS, "--format", "json", "--auto", "--thinking"]
         if RESUME_SESSION:
             arguments.extend(["--session", RESUME_SESSION])
-        arguments.extend(["--agent", AGENT, *MODEL_ARGS, "--title", title,
-                          prompt])
+        arguments.extend(["--agent", AGENT, *MODEL_ARGS, "--title", title, prompt])
         argv = [*wrap, *arguments]
     environment = _clean_env()
     try:
@@ -1214,9 +1204,7 @@ def run_agent_in(directory, prompt, title=None):
             start_new_session=True,
         )
     except OSError as error:
-        message = ("%s: %s\n" % (argv[0], error)).encode(
-            "utf-8", "replace"
-        )
+        message = ("%s: %s\n" % (argv[0], error)).encode("utf-8", "replace")
         _write_stdout_bytes(message)
         _append_bytes(LOG, message)
         return 127
@@ -1278,9 +1266,7 @@ def guard_transported_files():
 
 def run_package_tests():
     global PACKAGE_TEST_OUT
-    command = os.environ.get("VERIFY_PACKAGE") or os.environ.get(
-        "VERIFY_FULL", ""
-    )
+    command = os.environ.get("VERIFY_PACKAGE") or os.environ.get("VERIFY_FULL", "")
     tee("=== Paketprüfung für %s ===" % ID)
     rc, output = verify_run(WT, command, capture=True)
     _append_text(LOG, output + "\n")
@@ -1349,8 +1335,7 @@ def repair_round(finding, details, round_number, instruction=""):
         )
         if repair_class == "quota":
             REPAIR_ERROR = (
-                "Quota/Kontingent beim Reparaturauftrag für %s; der Lauf "
-                "hält sofort an." % ID
+                "Quota/Kontingent beim Reparaturauftrag für %s; der Lauf " "hält sofort an." % ID
             )
         elif repair_class == "auth":
             REPAIR_ERROR = (
@@ -1370,10 +1355,7 @@ def barrier_repair_round(finding, details):
     global REPAIR_ERROR, REPAIR_ROUNDS, BARRIER_ACTION
     global BARRIER_INSTRUCTION, BARRIER_NOTE
     if GATE_OVERRIDE_EFF != "ask":
-        REPAIR_ERROR = (
-            "Reparaturlimit für %s nach %s Runden erreicht."
-            % (ID, REPAIR_MAX_ROUNDS)
-        )
+        REPAIR_ERROR = "Reparaturlimit für %s nach %s Runden erreicht." % (ID, REPAIR_MAX_ROUNDS)
         return 1
     timeout = (
         os.environ.get("VIBE_BARRIER_QUESTION_TIMEOUT")
@@ -1389,8 +1371,7 @@ def barrier_repair_round(finding, details):
             "--id",
             ID,
             "--reason",
-            "Reparaturlimit für %s nach %s Runden erreicht. %s"
-            % (ID, REPAIR_MAX_ROUNDS, finding),
+            "Reparaturlimit für %s nach %s Runden erreicht. %s" % (ID, REPAIR_MAX_ROUNDS, finding),
             "--runtime",
             RUNTIME,
             "--project-name",
@@ -1411,12 +1392,10 @@ def barrier_repair_round(finding, details):
         data = {}
     if not isinstance(data, dict):
         data = {}
-    BARRIER_ACTION = data.get("action") if isinstance(
-        data.get("action"), str
-    ) else ""
-    BARRIER_INSTRUCTION = data.get("instruction") if isinstance(
-        data.get("instruction"), str
-    ) else ""
+    BARRIER_ACTION = data.get("action") if isinstance(data.get("action"), str) else ""
+    BARRIER_INSTRUCTION = (
+        data.get("instruction") if isinstance(data.get("instruction"), str) else ""
+    )
     if BARRIER_ACTION == "skip":
         BARRIER_NOTE = (
             "auf Nutzerentscheidung übersprungen (Reparaturlimit für %s "
@@ -1432,13 +1411,8 @@ def barrier_repair_round(finding, details):
     if BARRIER_ACTION == "agent":
         tee("SCHRANKE: Nutzerentscheidung — zusätzliche Reparaturrunde läuft.")
         REPAIR_ROUNDS += 1
-        return 0 if repair_round(
-            finding, details, REPAIR_ROUNDS, BARRIER_INSTRUCTION
-        ) else 1
-    REPAIR_ERROR = (
-        "Reparaturlimit für %s nach %s Runden erreicht."
-        % (ID, REPAIR_MAX_ROUNDS)
-    )
+        return 0 if repair_round(finding, details, REPAIR_ROUNDS, BARRIER_INSTRUCTION) else 1
+    REPAIR_ERROR = "Reparaturlimit für %s nach %s Runden erreicht." % (ID, REPAIR_MAX_ROUNDS)
     return 1
 
 
@@ -1457,11 +1431,7 @@ def repair_package_finding(finding, details):
 
 def ensure_mergeable_package():
     global REPAIR_ERROR, REPAIR_ROUNDS
-    rc = _run_logged(
-        _python(
-            PACKAGES_PY, "ensure-mergeable", "--project", P, "--worktree", WT
-        )
-    )
+    rc = _run_logged(_python(PACKAGES_PY, "ensure-mergeable", "--project", P, "--worktree", WT))
     if rc == 0:
         return True
     if rc == 2:
@@ -1472,8 +1442,7 @@ def ensure_mergeable_package():
             "der Arbeitskopie %s, 'git add' die gelösten Dateien und schließe "
             "mit 'git merge --continue' (oder 'git commit') ab. Nutze niemals "
             "global --ours/--theirs, niemals rebase, force-push oder push. "
-            "Committe mit dem Präfix '%s:' falls eigene Commits nötig."
-            % (WT, ID)
+            "Committe mit dem Präfix '%s:' falls eigene Commits nötig." % (WT, ID)
         )
         REPAIR_ROUNDS += 1
         if repair_round(
@@ -1514,9 +1483,7 @@ def merge_package():
     merge_files = git.diff_name_only(P, "HEAD", BRANCH, log=LOG)
     dirty_first = git.diff_name_only(P, log=LOG)
     dirty_second = git.diff_name_only(P, "--cached", log=LOG)
-    dirty_files = "\n".join(
-        part for part in (dirty_first, dirty_second) if part
-    )
+    dirty_files = "\n".join(part for part in (dirty_first, dirty_second) if part)
     dirty_set = set(dirty_files.splitlines())
     discarded = ""
     all_notes = 1
@@ -1619,14 +1586,11 @@ def _strip_comments(text):
             continue
         if character == "/" and index + 1 < length and text[index + 1] == "*":
             index += 2
-            while index + 1 < length and not (
-                text[index] == "*" and text[index + 1] == "/"
-            ):
+            while index + 1 < length and not (text[index] == "*" and text[index + 1] == "/"):
                 index += 1
             if index + 1 >= length:
                 raise ValueError(
-                    "Nicht abgeschlossener Blockkommentar in der "
-                    "Inline-Konfiguration."
+                    "Nicht abgeschlossener Blockkommentar in der " "Inline-Konfiguration."
                 )
             index += 2
             result.append(" ")
@@ -1693,50 +1657,35 @@ def merge_project_config(config_path, platform_path, flag_path):
     except FileNotFoundError:
         raw = "{}"
     except OSError:
-        return fail(
-            "Die Agentenauswahl " + config_path + " ist nicht lesbar."
-        )
+        return fail("Die Agentenauswahl " + config_path + " ist nicht lesbar.")
     try:
         project = json.loads(raw)
     except ValueError:
-        return fail(
-            "Die Agentenauswahl in " + config_path + " ist kein gültiges JSON."
-        )
+        return fail("Die Agentenauswahl in " + config_path + " ist kein gültiges JSON.")
     if not isinstance(project, dict):
         return fail("Die Agentenauswahl muss ein JSON-Objekt sein.")
     models = project.get("modelle", {})
     if not isinstance(models, dict):
         return fail(
-            "'modelle' in der Agentenauswahl muss ein Objekt mit Agentenname "
-            "und Modell sein."
+            "'modelle' in der Agentenauswahl muss ein Objekt mit Agentenname " "und Modell sein."
         )
     clean = {}
     for agent, model in models.items():
         if not isinstance(agent, str) or not agent:
-            return fail(
-                "Ungültiger Agentenname in 'modelle' der Agentenauswahl."
-            )
+            return fail("Ungültiger Agentenname in 'modelle' der Agentenauswahl.")
         if not isinstance(model, str):
-            return fail(
-                "Das Modell in der Agentenauswahl muss eine Zeichenkette sein."
-            )
+            return fail("Das Modell in der Agentenauswahl muss eine Zeichenkette sein.")
         value = model.strip()
         if not value:
             continue
         if not _MODEL_RE.match(value):
-            return fail(
-                "Das Modell in der Agentenauswahl darf keine Leerzeichen "
-                "enthalten."
-            )
+            return fail("Das Modell in der Agentenauswahl darf keine Leerzeichen " "enthalten.")
         clean[agent] = value
     opencode = project.get("opencode", {})
     if opencode is None:
         opencode = {}
     if not isinstance(opencode, dict):
-        return fail(
-            "'opencode' in der Agentenauswahl muss ein Objekt mit "
-            "general/explore sein."
-        )
+        return fail("'opencode' in der Agentenauswahl muss ein Objekt mit " "general/explore sein.")
     opencode_models = {}
     opencode_disabled = []
     for name in ("general", "explore"):
@@ -1745,22 +1694,17 @@ def merge_project_config(config_path, platform_path, flag_path):
             continue
         if not isinstance(entry, dict):
             return fail(
-                "Der opencode-Eintrag '" + name + "' in der Agentenauswahl "
-                "muss ein Objekt sein."
+                "Der opencode-Eintrag '" + name + "' in der Agentenauswahl " "muss ein Objekt sein."
             )
         aktiv = entry.get("aktiv", True)
         if not isinstance(aktiv, bool):
-            return fail(
-                "'aktiv' des opencode-Agenten '" + name + "' muss ein "
-                "JSON-Bool sein."
-            )
+            return fail("'aktiv' des opencode-Agenten '" + name + "' muss ein " "JSON-Bool sein.")
         modell = entry.get("modell", "")
         if modell is None:
             modell = ""
         if not isinstance(modell, str):
             return fail(
-                "Das Modell des opencode-Agenten '" + name + "' muss eine "
-                "Zeichenkette sein."
+                "Das Modell des opencode-Agenten '" + name + "' muss eine " "Zeichenkette sein."
             )
         modell = modell.strip()
         if modell and not _MODEL_RE.match(modell):
@@ -1778,20 +1722,14 @@ def merge_project_config(config_path, platform_path, flag_path):
             with open(flag_path, "w", encoding="utf-8") as handle:
                 handle.write("1\n")
         except OSError:
-            return fail(
-                "Die wirksame Projektkonfiguration konnte nicht vermerkt "
-                "werden."
-            )
+            return fail("Die wirksame Projektkonfiguration konnte nicht vermerkt " "werden.")
     merged = {}
     existing = os.environ.get("OPENCODE_CONFIG_CONTENT", "")
     if existing.strip():
         try:
             merged = json.loads(jsonc_to_json(existing))
         except ValueError:
-            return fail(
-                "OPENCODE_CONFIG_CONTENT ist keine mergefähige "
-                "Inline-Konfiguration."
-            )
+            return fail("OPENCODE_CONFIG_CONTENT ist keine mergefähige " "Inline-Konfiguration.")
         if not isinstance(merged, dict):
             return fail("OPENCODE_CONFIG_CONTENT muss ein JSON-Objekt sein.")
 
@@ -1801,9 +1739,7 @@ def merge_project_config(config_path, platform_path, flag_path):
             entry = {}
             config[key] = entry
         elif not isinstance(entry, dict):
-            raise ValueError(
-                "OPENCODE_CONFIG_CONTENT: '" + key + "' muss ein Objekt sein."
-            )
+            raise ValueError("OPENCODE_CONFIG_CONTENT: '" + key + "' muss ein Objekt sein.")
         return entry
 
     def set_entry(mapping, name, key, value):
@@ -1813,17 +1749,14 @@ def merge_project_config(config_path, platform_path, flag_path):
             mapping[name] = entry
         elif not isinstance(entry, dict):
             raise ValueError(
-                "OPENCODE_CONFIG_CONTENT: Eintrag für '" + name + "' muss "
-                "ein Objekt sein."
+                "OPENCODE_CONFIG_CONTENT: Eintrag für '" + name + "' muss " "ein Objekt sein."
             )
         entry[key] = value
 
     try:
         if "agent" in merged or "agents" in merged:
             agent_map = ensure_map(merged, "agent") if "agent" in merged else None
-            agents_map = (
-                ensure_map(merged, "agents") if "agents" in merged else None
-            )
+            agents_map = ensure_map(merged, "agents") if "agents" in merged else None
         else:
             agent_map = ensure_map(merged, "agent") if clean else None
             agents_map = None
@@ -1844,9 +1777,7 @@ def merge_project_config(config_path, platform_path, flag_path):
             if platform_path not in instructions:
                 merged["instructions"] = instructions + [platform_path]
         else:
-            return fail(
-                "OPENCODE_CONFIG_CONTENT: 'instructions' muss eine Liste sein."
-            )
+            return fail("OPENCODE_CONFIG_CONTENT: 'instructions' muss eine Liste sein.")
     except ValueError as error:
         return fail(str(error))
     return json.dumps(merged, ensure_ascii=False), ""
@@ -1889,9 +1820,7 @@ def preflight_with_assist(phase, intro):
     global ASSIST_ROUNDS, PREFLIGHT_OUT, PREFLIGHT_RC
     global PREFLIGHT_ACTION, PREFLIGHT_INSTRUCTION, PREFLIGHT_SOURCE
     global ASSIST_ORIGIN, ASSIST_PROMPT, ASSIST_RC
-    heading = intro or (
-        "Der Preflight für '%s' ist nicht bestanden." % NAME
-    )
+    heading = intro or ("Der Preflight für '%s' ist nicht bestanden." % NAME)
     arguments = [
         "preflight",
         "--project",
@@ -2026,8 +1955,7 @@ def pr_only_fallback(reason=""):
     )
     record_block(ID, "PR-only: wartet auf Merge (Merge-Request %s)" % PR_URL)
     WAITING_MERGE.append(
-        "%s — Merge-Request %s; danach: vibe package close %s %s"
-        % (ID, PR_URL, NAME, ID)
+        "%s — Merge-Request %s; danach: vibe package close %s %s" % (ID, PR_URL, NAME, ID)
     )
     tee(
         "WARTET AUF MERGE: %s — Merge-Request %s; danach: vibe package close "
@@ -2040,26 +1968,28 @@ def finish_closed_package():
     global BLOCK_REASON, PACKAGE_DONE
     if sync_work_notes() != 0:
         BLOCK_REASON = (
-            "Ticket-Nachweis für %s konnte nicht in den Projektordner "
-            "geschrieben werden." % ID
+            "Ticket-Nachweis für %s konnte nicht in den Projektordner " "geschrieben werden." % ID
         )
         record_block(ID, BLOCK_REASON)
         tee("BLOCKIERT: %s" % BLOCK_REASON)
         return False
     if os.path.isfile(RUNS_PY):
-        if _run_logged(
-            _python(
-                RUNS_PY,
-                "sessions-finish-package",
-                "--keep-registry",
-                "--runtime",
-                RUNTIME,
-                "--project",
-                P,
-                "--id",
-                ID,
+        if (
+            _run_logged(
+                _python(
+                    RUNS_PY,
+                    "sessions-finish-package",
+                    "--keep-registry",
+                    "--runtime",
+                    RUNTIME,
+                    "--project",
+                    P,
+                    "--id",
+                    ID,
+                )
             )
-        ) != 0:
+            != 0
+        ):
             BLOCK_REASON = "Kosten/Sessions für %s konnten nicht abgeschlossen werden." % ID
             record_block(ID, BLOCK_REASON)
             tee("BLOCKIERT: %s" % BLOCK_REASON)
@@ -2087,19 +2017,15 @@ def finish_closed_package():
 
 
 def work_note_noise(text):
-    pattern = re.compile(
-        r"^.. (AGENTS\.md|TICKET-[A-Za-z0-9_.-]+\.json)$"
-    )
-    return "\n".join(
-        line for line in text.splitlines() if not pattern.match(line)
-    )
+    pattern = re.compile(r"^.. (AGENTS\.md|TICKET-[A-Za-z0-9_.-]+\.json)$")
+    return "\n".join(line for line in text.splitlines() if not pattern.match(line))
 
 
 def _last_prefixed(output, prefix):
     result = ""
     for line in output.splitlines():
         if line.startswith(prefix):
-            result = line[len(prefix):]
+            result = line[len(prefix) :]
     return result
 
 
@@ -2110,17 +2036,13 @@ def _first_line(output):
 def report():
     global BLOCK_REASON
     open_list = "keine"
-    blocked_list = "keine"
-    _rc, status_json = _capture_stdout(
-        _python(PACKAGES_PY, "status", "--project", P)
-    )
+    _rc, status_json = _capture_stdout(_python(PACKAGES_PY, "status", "--project", P))
     try:
         data = json.loads(status_json)
     except ValueError:
         data = {}
     if isinstance(data, dict):
         open_list = ", ".join(data.get("open", [])) or "keine"
-        blocked_list = ", ".join(data.get("blocked", [])) or "keine"
     open_filtered = ""
     if open_list != "keine":
         for identifier in open_list.split(","):
@@ -2129,11 +2051,7 @@ def report():
                 continue
             if identifier in BLOCKED_IDS:
                 continue
-            open_filtered = (
-                (open_filtered + ", " + identifier)
-                if open_filtered
-                else identifier
-            )
+            open_filtered = (open_filtered + ", " + identifier) if open_filtered else identifier
     open_filtered = open_filtered or "keine"
     lines = ["=== Abschlussbericht ==="]
     if not CLOSED:
@@ -2190,9 +2108,7 @@ def _setup_paths(argv):
     global RUN_ID, RUN_SESSION, HASHFILE
 
     if len(argv) < 1 or not argv[0]:
-        sys.stderr.write(
-            "bash: 1: Projektordner: parameter null or not set\n"
-        )
+        sys.stderr.write("bash: 1: Projektordner: parameter null or not set\n")
         return False
     project_argument = argv[0]
     if not os.path.isdir(project_argument):
@@ -2202,19 +2118,12 @@ def _setup_paths(argv):
         sys.stderr.write("ABBRUCH: VIBE nicht gesetzt.\n")
         return False
     VIBE_ROOT = os.environ["VIBE"]
-    INSTALL = os.environ.get("VIBE_INSTALL") or os.path.join(
-        VIBE_ROOT, "_toolchain"
-    )
-    RUNTIME = os.environ.get("VIBE_RUNTIME") or os.path.join(
-        VIBE_ROOT, "_logs"
-    )
+    INSTALL = os.environ.get("VIBE_INSTALL") or os.path.join(VIBE_ROOT, "_toolchain")
+    RUNTIME = os.environ.get("VIBE_RUNTIME") or os.path.join(VIBE_ROOT, "_logs")
     OPENCODE_PORT = os.environ.get("VIBE_OPENCODE_PORT") or "4096"
-    if not re.match(r"^[0-9]+$", OPENCODE_PORT) or not (
-        1 <= int(OPENCODE_PORT) <= 65535
-    ):
+    if not re.match(r"^[0-9]+$", OPENCODE_PORT) or not (1 <= int(OPENCODE_PORT) <= 65535):
         sys.stderr.write(
-            "ABBRUCH: VIBE_OPENCODE_PORT muss eine Zahl zwischen 1 und 65535 "
-            "sein.\n"
+            "ABBRUCH: VIBE_OPENCODE_PORT muss eine Zahl zwischen 1 und 65535 " "sein.\n"
         )
         raise SystemExit(2)
     V = os.path.join(INSTALL, "verify")
@@ -2236,25 +2145,20 @@ def _setup_paths(argv):
         size = 0
     if readable and size > 0:
         try:
-            OPENCODE_SERVER_PASSWORD = Path(PASSWORD_FILE).read_text(
-                encoding="utf-8", errors="replace"
-            ).rstrip("\n")
+            OPENCODE_SERVER_PASSWORD = (
+                Path(PASSWORD_FILE).read_text(encoding="utf-8", errors="replace").rstrip("\n")
+            )
         except OSError:
             OPENCODE_SERVER_PASSWORD = ""
         os.environ["OPENCODE_SERVER_PASSWORD"] = OPENCODE_SERVER_PASSWORD
         CURL_AUTH = ["-u", "opencode:" + OPENCODE_SERVER_PASSWORD]
-        if any(not character.isspace()
-               for character in OPENCODE_SERVER_PASSWORD):
+        if any(not character.isspace() for character in OPENCODE_SERVER_PASSWORD):
             HAS_SERVER_PASSWORD = 1
     NAME = os.environ.get("VIBE_LOGNAME", "")
     if not NAME and os.path.isfile(RUNS_PY):
-        _rc, NAME = _capture_stdout_silent_stderr(
-            _python(RUNS_PY, "key", P, RUNTIME)
-        )
+        _rc, NAME = _capture_stdout_silent_stderr(_python(RUNS_PY, "key", P, RUNTIME))
     if not NAME:
-        NAME = re.sub(
-            r"[^A-Za-z0-9_\n-]", "_", os.path.basename(P)
-        )
+        NAME = re.sub(r"[^A-Za-z0-9_\n-]", "_", os.path.basename(P))
     LOG = os.path.join(RUNTIME, NAME + ".log")
     VLOG = os.path.join(RUNTIME, NAME + ".verify.log")
     PAUSE_FLAG = os.path.join(RUNTIME, NAME + ".pause-after")
@@ -2268,9 +2172,7 @@ def _setup_paths(argv):
     except OSError:
         pass
     RUN_ID = os.environ.get("VIBE_RUN_ID", "")
-    RUN_SESSION = tmux.run_session(
-        NAME, os.environ.get("VIBE_SESSION"), os.environ
-    )
+    RUN_SESSION = tmux.run_session(NAME, os.environ.get("VIBE_SESSION"), os.environ)
     _export_if_present("RUN_ID", RUN_ID)
     _export_if_present("RUN_SESSION", RUN_SESSION)
     return True
@@ -2284,40 +2186,22 @@ def _load_settings(argv):
     global QUESTION_HINT, PREFLIGHT_ACTION_FILE, REPAIR_MAX_ROUNDS
     global ASSIST_MAX_ROUNDS, HASHFILE
 
-    HASHFILE = (
-        os.environ.get("HOME", "") + "/.config/schreibfuchs-verify.sha"
-    )
+    HASHFILE = os.environ.get("HOME", "") + "/.config/schreibfuchs-verify.sha"
     if not os.path.isfile(PACKAGES_PY):
-        tee(
-            "ABBRUCH: %s fehlt. Installation aktualisieren (Setup --update)."
-            % PACKAGES_PY
-        )
+        tee("ABBRUCH: %s fehlt. Installation aktualisieren (Setup --update)." % PACKAGES_PY)
         return False
-    AGENT = (argv[1] if len(argv) > 1 and argv[1] else "") or os.environ.get(
-        "AGENT", ""
-    )
+    AGENT = (argv[1] if len(argv) > 1 and argv[1] else "") or os.environ.get("AGENT", "")
     if not AGENT:
-        tee(
-            "ABBRUCH: Kein Agent angegeben (2. Argument oder AGENT in "
-            ".vibe/project.env)."
-        )
+        tee("ABBRUCH: Kein Agent angegeben (2. Argument oder AGENT in " ".vibe/project.env).")
         return False
     if not re.match(r"^[A-Za-z0-9][A-Za-z0-9_-]*$", AGENT):
-        tee(
-            "ABBRUCH: Agentenname ungültig (erlaubt: Buchstaben, Ziffern, _ "
-            "und -)."
-        )
+        tee("ABBRUCH: Agentenname ungültig (erlaubt: Buchstaben, Ziffern, _ " "und -).")
         return False
-    MODEL = (argv[2] if len(argv) > 2 and argv[2] else "") or os.environ.get(
-        "VIBE_MODEL", ""
-    )
+    MODEL = (argv[2] if len(argv) > 2 and argv[2] else "") or os.environ.get("VIBE_MODEL", "")
     MODEL_ARGS = []
     if MODEL:
         if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$", MODEL):
-            tee(
-                "ABBRUCH: Modellangabe ungültig (erlaubt: Buchstaben, Ziffern, "
-                ". _ : / @ + -)."
-            )
+            tee("ABBRUCH: Modellangabe ungültig (erlaubt: Buchstaben, Ziffern, " ". _ : / @ + -).")
             return False
         MODEL_ARGS = ["--model", MODEL]
     CONTINUE_SESSION = os.environ.get("VIBE_CONTINUE_SESSION", "")
@@ -2330,9 +2214,7 @@ def _load_settings(argv):
     HARNESS = "opencode"
     HARNESS_CLI = os.path.join(BIN, "vibe_harness.py")
     if os.path.isfile(HARNESS_CLI):
-        rc, selected = _capture_stdout(
-            _python(HARNESS_CLI, "selected", "--state", STATE)
-        )
+        rc, selected = _capture_stdout(_python(HARNESS_CLI, "selected", "--state", STATE))
         if rc != 0:
             tee(
                 "ABBRUCH: Harness-Auswahl in %s/harness.json konnte nicht "
@@ -2341,10 +2223,7 @@ def _load_settings(argv):
             return False
         HARNESS = selected
         if HARNESS not in ("opencode", "pi"):
-            tee(
-                "ABBRUCH: Unbekannter Harness '%s' (erlaubt: opencode, pi)."
-                % HARNESS
-            )
+            tee("ABBRUCH: Unbekannter Harness '%s' (erlaubt: opencode, pi)." % HARNESS)
             return False
     GATES_CLI = os.path.join(BIN, "vibe_gates.py")
     GATE_PACKAGES = ""
@@ -2396,11 +2275,7 @@ def _load_settings(argv):
         tee("ABBRUCH: MAX_PACKAGES muss eine Zahl sein.")
         return False
     MAXP = int(maxp)
-    maxr = (
-        os.environ.get("MAX_RETRIES")
-        or GATE_RETRIES
-        or "2"
-    )
+    maxr = os.environ.get("MAX_RETRIES") or GATE_RETRIES or "2"
     if not re.match(r"^[0-9]+$", maxr):
         tee("ABBRUCH: MAX_RETRIES muss eine Zahl sein.")
         return False
@@ -2416,8 +2291,7 @@ def _load_settings(argv):
         '--option "A" verwenden und mit vibe ask --wait <id> --runtime %s '
         "fortsetzen; Antworten mit vibe answer --runtime %s <id> --text "
         '"..." --by agent dokumentieren. Den aktuellen Zustand prüfst du mit '
-        "vibe autonomous status --runtime %s." % (RUNTIME, RUNTIME, RUNTIME,
-                                                   RUNTIME)
+        "vibe autonomous status --runtime %s." % (RUNTIME, RUNTIME, RUNTIME, RUNTIME)
     )
     if os.path.isfile(RUNS_PY):
         for target in (LOG, VLOG):
@@ -2427,9 +2301,7 @@ def _load_settings(argv):
                 stderr=subprocess.DEVNULL,
                 check=False,
             )
-    PREFLIGHT_ACTION_FILE = os.path.join(
-        RUNTIME, NAME + ".preflight-action.json"
-    )
+    PREFLIGHT_ACTION_FILE = os.path.join(RUNTIME, NAME + ".preflight-action.json")
     REPAIR_MAX_ROUNDS = GATE_REPAIR_ROUNDS or "2"
     ASSIST_MAX_ROUNDS = GATE_ASSIST_ROUNDS or "10"
     for name, value in (
@@ -2477,9 +2349,7 @@ def _build_stream_filter(with_run=False, with_worktree=False):
     ]
     if with_run:
         arguments.extend(["--session-run", RUN_ID])
-    arguments.extend(
-        ["--session-agent", AGENT, "--session-harness", HARNESS]
-    )
+    arguments.extend(["--session-agent", AGENT, "--session-harness", HARNESS])
     if with_worktree:
         arguments.extend(
             [
@@ -2509,9 +2379,7 @@ def _setup_environment():
         )
         lines = platform_output.splitlines()
         PLATFORM_INSTRUCTIONS_PATH = lines[-1] if lines else ""
-        if not PLATFORM_INSTRUCTIONS_PATH or not os.path.isfile(
-            PLATFORM_INSTRUCTIONS_PATH
-        ):
+        if not PLATFORM_INSTRUCTIONS_PATH or not os.path.isfile(PLATFORM_INSTRUCTIONS_PATH):
             tee(
                 "ABBRUCH: Die Plattform-Anweisungen konnten nicht geschrieben "
                 "werden; Details im Protokoll %s." % LOG
@@ -2558,19 +2426,14 @@ def _setup_environment():
     PRIVATE_SERVER = 0
     sandbox_module = os.path.join(BIN, "vibe_sandbox.py")
     if os.path.isfile(sandbox_module):
-        rc, verdict = _capture_stdout(
-            _python(sandbox_module, P, "--enabled")
-        )
+        rc, verdict = _capture_stdout(_python(sandbox_module, P, "--enabled"))
         verdict = verdict.strip()
         if rc == 0 and verdict == "on":
             SANDBOX_STATE = "on"
         elif rc == 1 and verdict == "off":
             SANDBOX_STATE = "off"
         else:
-            tee(
-                "ABBRUCH: Sandbox-Zustand nicht lesbar (Exit %s, Antwort "
-                "'%s')." % (rc, verdict)
-            )
+            tee("ABBRUCH: Sandbox-Zustand nicht lesbar (Exit %s, Antwort " "'%s')." % (rc, verdict))
             return False
     elif os.environ.get("SANDBOX", "") not in ("", "off"):
         tee(
@@ -2580,9 +2443,7 @@ def _setup_environment():
         return False
     if SANDBOX_STATE == "on":
         SERVER_ARGS = ["--standalone"]
-        _rc, check_output = _capture_both(
-            _python(sandbox_module, P, "--check")
-        )
+        _rc, check_output = _capture_both(_python(sandbox_module, P, "--check"))
         tee(check_output)
         if _rc != 0:
             tee(
@@ -2590,11 +2451,7 @@ def _setup_environment():
                 "Agent läuft nicht ohne Sandbox."
             )
             return False
-    elif (
-        HAS_PROJECT_MODELS != 1
-        and HAS_SERVER_PASSWORD == 1
-        and server_is_up()
-    ):
+    elif HAS_PROJECT_MODELS != 1 and HAS_SERVER_PASSWORD == 1 and server_is_up():
         SERVER_ARGS = [
             "--server",
             "http://127.0.0.1:%s" % OPENCODE_PORT,
@@ -2627,15 +2484,9 @@ def _run_package_loop():
                 pass
             PAUSED = 1
             if LAST_ID:
-                tee(
-                    "PAUSE: Arbeitspaket %s beendet. Kein neues Paket "
-                    "gestartet." % LAST_ID
-                )
+                tee("PAUSE: Arbeitspaket %s beendet. Kein neues Paket " "gestartet." % LAST_ID)
             else:
-                tee(
-                    "PAUSE: Pause war vor dem Start angefordert. Kein "
-                    "Arbeitspaket gestartet."
-                )
+                tee("PAUSE: Pause war vor dem Start angefordert. Kein " "Arbeitspaket gestartet.")
             break
         DIRTY_NOW = work_note_noise(git.status_porcelain(P))
         if DIRTY_NOW and os.environ.get("VIBE_KEEP_CHANGES", "0") == "1":
@@ -2646,22 +2497,17 @@ def _run_package_loop():
             )
             DIRTY_NOW = ""
         if DIRTY_NOW:
-            BLOCK_REASON_VALUE = (
-                "Integrationsstand ist nicht sauber: %s" % DIRTY_NOW
-            )
-            globals()["BLOCK_REASON"] = BLOCK_REASON_VALUE
-            record_block("INTEGRATION", BLOCK_REASON_VALUE)
-            tee("BLOCKIERT: %s" % BLOCK_REASON_VALUE)
+            block_reason_value = "Integrationsstand ist nicht sauber: %s" % DIRTY_NOW
+            globals()["BLOCK_REASON"] = block_reason_value
+            record_block("INTEGRATION", block_reason_value)
+            tee("BLOCKIERT: %s" % block_reason_value)
             STOP = 1
             break
         if not select_item():
             tee("Keine offenen Arbeitspakete mehr.")
             break
         if ORDERED == 1:
-            tee(
-                "Auswahl aus projektweiser Priorisierung (PACKAGE_ORDER, "
-                "verbindlich)."
-            )
+            tee("Auswahl aus projektweiser Priorisierung (PACKAGE_ORDER, " "verbindlich).")
         if RESUME_PACKAGE and ID != RESUME_PACKAGE:
             tee(
                 "HINWEIS: Resume-Paket %s ist nicht mehr offen (geschlossen); "
@@ -2681,39 +2527,29 @@ def _run_package_loop():
         REMOTE_MODE = _last_prefixed(REMOTE_PREPARE_OUT, "REMOTE: ")
         if REMOTE_PREPARE_RC != 0:
             reason = _first_line(REMOTE_PREPARE_OUT) or "Details im Protokoll"
-            BLOCK_REASON_VALUE = (
-                "Git-Remote für %s nicht bereit: %s" % (ID, reason)
-            )
-            globals()["BLOCK_REASON"] = BLOCK_REASON_VALUE
-            record_block(ID, BLOCK_REASON_VALUE)
-            tee("BLOCKIERT: %s" % BLOCK_REASON_VALUE)
+            block_reason_value = "Git-Remote für %s nicht bereit: %s" % (ID, reason)
+            globals()["BLOCK_REASON"] = block_reason_value
+            record_block(ID, block_reason_value)
+            tee("BLOCKIERT: %s" % block_reason_value)
             STOP = 1
             break
-        if _run_logged(
-            _python(PACKAGES_PY, "github-pull", "--project", P)
-        ) != 0:
+        if _run_logged(_python(PACKAGES_PY, "github-pull", "--project", P)) != 0:
             tee(
                 "HINWEIS: GitHub-Pull des Haupt-Branchs vor %s fehlgeschlagen; "
                 "es wird mit dem aktuellen Stand weitergearbeitet." % ID
             )
         PACKAGES += 1
         base_result = git.rev_parse(P, "HEAD")
-        PACKAGE_BASE = (
-            base_result.stdout.rstrip("\n")
-            if base_result.returncode == 0
-            else ""
-        )
+        PACKAGE_BASE = base_result.stdout.rstrip("\n") if base_result.returncode == 0 else ""
         tee(
             "=== [%s] Arbeitspaket %s, Durchgang %s/%s  %s ==="
             % (NAME, ID, PACKAGES, MAXP, time.strftime("%H:%M:%S"))
         )
         if not create_worktree():
-            BLOCK_REASON_VALUE = (
-                "Arbeitskopie/Branch für %s konnte nicht angelegt werden." % ID
-            )
-            globals()["BLOCK_REASON"] = BLOCK_REASON_VALUE
-            record_block(ID, BLOCK_REASON_VALUE)
-            tee("BLOCKIERT: %s" % BLOCK_REASON_VALUE)
+            block_reason_value = "Arbeitskopie/Branch für %s konnte nicht angelegt werden." % ID
+            globals()["BLOCK_REASON"] = block_reason_value
+            record_block(ID, block_reason_value)
+            tee("BLOCKIERT: %s" % block_reason_value)
             STOP = 1
             break
         if os.path.isfile(RUNS_PY):
@@ -2735,37 +2571,32 @@ def _run_package_loop():
                     PACKAGE_BASE,
                 )
             )
-        _run_logged(
-            _python(PACKAGES_PY, "mark-start", "--project", P, "--id", ID)
-        )
+        _run_logged(_python(PACKAGES_PY, "mark-start", "--project", P, "--id", ID))
         if os.path.isfile(RUNS_PY):
-            STREAM_FILTER[:] = _build_stream_filter(
-                with_run=True, with_worktree=True
-            )
+            STREAM_FILTER[:] = _build_stream_filter(with_run=True, with_worktree=True)
         if RECONNECT == 1:
-            log_only(
-                "RECONNECT: copy-notes übersprungen (Arbeitskopie ist "
-                "kanonisch)."
+            log_only("RECONNECT: copy-notes übersprungen (Arbeitskopie ist " "kanonisch).")
+        elif (
+            _run_logged(
+                _python(
+                    PACKAGES_PY,
+                    "copy-notes",
+                    "--project",
+                    P,
+                    "--worktree",
+                    WT,
+                    "--id",
+                    ID,
+                )
             )
-        elif _run_logged(
-            _python(
-                PACKAGES_PY,
-                "copy-notes",
-                "--project",
-                P,
-                "--worktree",
-                WT,
-                "--id",
-                ID,
+            != 0
+        ):
+            block_reason_value = (
+                "Arbeitsnotizen konnten nicht in die Arbeitskopie " "übernommen werden."
             )
-        ) != 0:
-            BLOCK_REASON_VALUE = (
-                "Arbeitsnotizen konnten nicht in die Arbeitskopie "
-                "übernommen werden."
-            )
-            globals()["BLOCK_REASON"] = BLOCK_REASON_VALUE
-            record_block(ID, BLOCK_REASON_VALUE)
-            tee("BLOCKIERT: %s" % BLOCK_REASON_VALUE)
+            globals()["BLOCK_REASON"] = block_reason_value
+            record_block(ID, block_reason_value)
+            tee("BLOCKIERT: %s" % block_reason_value)
             STOP = 1
             break
         PKG_HASH_PROJECT_ENV = ""
@@ -2815,11 +2646,7 @@ def _run_package_loop():
         ATTEMPT = 0
         PACKAGE_DONE = 0
         RESUME_SESSION = CONTINUE_SESSION
-        if (
-            not RESUME_SESSION
-            and HARNESS != "pi"
-            and os.path.isfile(RUNS_PY)
-        ):
+        if not RESUME_SESSION and HARNESS != "pi" and os.path.isfile(RUNS_PY):
             _rc, STORED_SESSION = _capture_stdout(
                 _python(
                     RUNS_PY,
@@ -2838,10 +2665,7 @@ def _run_package_loop():
             tee("Fortsetzung in Session %s" % RESUME_SESSION)
         while ATTEMPT < TRIES_PER_ITEM:
             ATTEMPT += 1
-            tee(
-                "--- Versuch %s/%s für %s in %s ---"
-                % (ATTEMPT, TRIES_PER_ITEM, ID, WT)
-            )
+            tee("--- Versuch %s/%s für %s in %s ---" % (ATTEMPT, TRIES_PER_ITEM, ID, WT))
             try:
                 LOG_START_LINE = Path(LOG).read_bytes().count(b"\n")
             except OSError:
@@ -2853,9 +2677,11 @@ def _run_package_loop():
             tee("=== Agent beendet, Exit-Code %s ===" % RC)
             if os.path.isfile(SERVER_FAILED_FILE):
                 try:
-                    reason = Path(SERVER_FAILED_FILE).read_text(
-                        encoding="utf-8", errors="replace"
-                    ).rstrip("\n")
+                    reason = (
+                        Path(SERVER_FAILED_FILE)
+                        .read_text(encoding="utf-8", errors="replace")
+                        .rstrip("\n")
+                    )
                 except OSError:
                     reason = ""
                 globals()["BLOCK_REASON"] = reason
@@ -2871,48 +2697,45 @@ def _run_package_loop():
                 REPAIR_RC = 0
                 while True:
                     if not guard_transported_files():
-                        BLOCK_REASON_VALUE = (
+                        block_reason_value = (
                             "Transportierte Konfiguration wurde verändert oder "
                             "entfernt: %s" % TAMPERED_FILE
                         )
-                        globals()["BLOCK_REASON"] = BLOCK_REASON_VALUE
-                        record_block(ID, BLOCK_REASON_VALUE)
-                        tee("BLOCKIERT: %s" % BLOCK_REASON_VALUE)
+                        globals()["BLOCK_REASON"] = block_reason_value
+                        record_block(ID, block_reason_value)
+                        tee("BLOCKIERT: %s" % block_reason_value)
                         STOP = 1
                         break
                     if run_package_tests() != 0:
-                        REPAIR_FINDING = (
-                            "Pakettests für %s sind nicht grün." % ID
-                        )
+                        REPAIR_FINDING = "Pakettests für %s sind nicht grün." % ID
                         REPAIR_DETAILS = PACKAGE_TEST_OUT
                     elif gate_ok() != 0:
-                        REPAIR_FINDING = (
-                            "Abschlussschranke für %s nicht erfüllt." % ID
-                        )
+                        REPAIR_FINDING = "Abschlussschranke für %s nicht erfüllt." % ID
                         REPAIR_DETAILS = GATE_OUT
                     else:
                         PACKAGE_OK = 1
                         break
-                    REPAIR_RC = repair_package_finding(
-                        REPAIR_FINDING, REPAIR_DETAILS
-                    )
+                    REPAIR_RC = repair_package_finding(REPAIR_FINDING, REPAIR_DETAILS)
                     if REPAIR_RC != 0:
                         break
                 if STOP == 1:
                     break
                 if REPAIR_RC == 2:
-                    if _run_logged(
-                        _python(
-                            PACKAGES_PY,
-                            "mark-blocked",
-                            "--project",
-                            P,
-                            "--id",
-                            ID,
-                            "--note",
-                            BARRIER_NOTE,
+                    if (
+                        _run_logged(
+                            _python(
+                                PACKAGES_PY,
+                                "mark-blocked",
+                                "--project",
+                                P,
+                                "--id",
+                                ID,
+                                "--note",
+                                BARRIER_NOTE,
+                            )
                         )
-                    ) != 0:
+                        != 0
+                    ):
                         tee(
                             "WARNUNG: Blockievermerk für %s konnte nicht "
                             "geschrieben werden; das Paket wird nur in diesem "
@@ -2924,22 +2747,22 @@ def _run_package_loop():
                     break
                 if PACKAGE_OK != 1:
                     if REPAIR_ERROR:
-                        BLOCK_REASON_VALUE = "%s %s" % (
+                        block_reason_value = "%s %s" % (
                             REPAIR_ERROR,
                             REPAIR_FINDING,
                         )
                     else:
-                        BLOCK_REASON_VALUE = REPAIR_FINDING
-                    globals()["BLOCK_REASON"] = BLOCK_REASON_VALUE
-                    record_block(ID, BLOCK_REASON_VALUE)
-                    tee("BLOCKIERT: %s" % BLOCK_REASON_VALUE)
+                        block_reason_value = REPAIR_FINDING
+                    globals()["BLOCK_REASON"] = block_reason_value
+                    record_block(ID, block_reason_value)
+                    tee("BLOCKIERT: %s" % block_reason_value)
                     STOP = 1
                     break
                 if not ensure_mergeable_package():
-                    BLOCK_REASON_VALUE = REPAIR_ERROR
-                    globals()["BLOCK_REASON"] = BLOCK_REASON_VALUE
-                    record_block(ID, BLOCK_REASON_VALUE)
-                    tee("BLOCKIERT: %s" % BLOCK_REASON_VALUE)
+                    block_reason_value = REPAIR_ERROR
+                    globals()["BLOCK_REASON"] = block_reason_value
+                    record_block(ID, block_reason_value)
+                    tee("BLOCKIERT: %s" % block_reason_value)
                     STOP = 1
                     break
                 GH_COMPLETE_RC, GH_COMPLETE_OUT = _capture_stdout(
@@ -2965,18 +2788,18 @@ def _run_package_loop():
                             "Installation?)"
                         )
                     if REMOTE_OUT == "local":
-                        BLOCK_REASON_VALUE = (
-                            "Lokaler Git-Abschluss für %s fehlgeschlagen: %s"
-                            % (ID, reason)
+                        block_reason_value = "Lokaler Git-Abschluss für %s fehlgeschlagen: %s" % (
+                            ID,
+                            reason,
                         )
                     else:
-                        BLOCK_REASON_VALUE = (
+                        block_reason_value = (
                             "GitHub-Abschluss für %s fehlgeschlagen "
                             "(Push/Merge-Request): %s" % (ID, reason)
                         )
-                    globals()["BLOCK_REASON"] = BLOCK_REASON_VALUE
-                    record_block(ID, BLOCK_REASON_VALUE)
-                    tee("BLOCKIERT: %s" % BLOCK_REASON_VALUE)
+                    globals()["BLOCK_REASON"] = block_reason_value
+                    record_block(ID, block_reason_value)
+                    tee("BLOCKIERT: %s" % block_reason_value)
                     STOP = 1
                     break
                 PR_URL = ""
@@ -3014,16 +2837,14 @@ def _run_package_loop():
                     REMOTE_PULL_OUT = ""
                     if not _remote_ff_pull():
                         _append_text(LOG, REMOTE_PULL_OUT + "\n")
-                        reason = _first_line(REMOTE_PULL_OUT) or (
-                            "Details im Protokoll"
-                        )
-                        BLOCK_REASON_VALUE = (
+                        reason = _first_line(REMOTE_PULL_OUT) or ("Details im Protokoll")
+                        block_reason_value = (
                             "Lokaler Git-Abschluss für %s fehlgeschlagen "
                             "(Fast-Forward): %s" % (ID, reason)
                         )
-                        globals()["BLOCK_REASON"] = BLOCK_REASON_VALUE
-                        record_block(ID, BLOCK_REASON_VALUE)
-                        tee("BLOCKIERT: %s" % BLOCK_REASON_VALUE)
+                        globals()["BLOCK_REASON"] = block_reason_value
+                        record_block(ID, block_reason_value)
+                        tee("BLOCKIERT: %s" % block_reason_value)
                         STOP = 1
                         break
                     tee(REMOTE_PULL_OUT)
@@ -3074,11 +2895,7 @@ def _run_package_loop():
                                 _append_text(LOG, GH_MERGE_OUT + "\n")
                         if GH_MERGE_RC == 0:
                             globals()["VERIFIED_SQUASH"] = 1
-                            _run_logged(
-                                _python(
-                                    PACKAGES_PY, "github-pull", "--project", P
-                                )
-                            )
+                            _run_logged(_python(PACKAGES_PY, "github-pull", "--project", P))
                             if not finish_closed_package():
                                 STOP = 1
                                 break
@@ -3094,18 +2911,15 @@ def _run_package_loop():
                                     )
                                 )
                             break
-                        pr_only_fallback(
-                            "Auto-Merge nicht möglich (Merge-Request steht "
-                            "offen)"
-                        )
+                        pr_only_fallback("Auto-Merge nicht möglich (Merge-Request steht " "offen)")
                         break
                     pr_only_fallback()
                     break
                 if not merge_package():
-                    BLOCK_REASON_VALUE = "Merge für %s fehlgeschlagen." % ID
-                    globals()["BLOCK_REASON"] = BLOCK_REASON_VALUE
-                    record_block(ID, BLOCK_REASON_VALUE)
-                    tee("BLOCKIERT: %s" % BLOCK_REASON_VALUE)
+                    block_reason_value = "Merge für %s fehlgeschlagen." % ID
+                    globals()["BLOCK_REASON"] = block_reason_value
+                    record_block(ID, block_reason_value)
+                    tee("BLOCKIERT: %s" % block_reason_value)
                     STOP = 1
                     break
                 globals()["VERIFIED_SQUASH"] = 0
@@ -3127,17 +2941,15 @@ def _run_package_loop():
             )
             if CLASS in ("quota", "auth"):
                 if CLASS == "quota":
-                    BLOCK_REASON_VALUE = (
-                        "Quota/Kontingent bei %s; der Lauf hält sofort an." % ID
-                    )
+                    block_reason_value = "Quota/Kontingent bei %s; der Lauf hält sofort an." % ID
                 else:
-                    BLOCK_REASON_VALUE = (
+                    block_reason_value = (
                         "Anmeldung/Autorisierung bei %s fehlgeschlagen; der "
                         "Lauf hält sofort an." % ID
                     )
-                globals()["BLOCK_REASON"] = BLOCK_REASON_VALUE
-                record_block(ID, BLOCK_REASON_VALUE)
-                tee("BLOCKIERT: %s" % BLOCK_REASON_VALUE)
+                globals()["BLOCK_REASON"] = block_reason_value
+                record_block(ID, block_reason_value)
+                tee("BLOCKIERT: %s" % block_reason_value)
                 STOP = 1
                 break
             _write_raw("\a\a\a")
@@ -3145,8 +2957,7 @@ def _run_package_loop():
             if ATTEMPT >= TRIES_PER_ITEM:
                 tee(
                     "Überspringe %s nach %s Versuchen (%s Wiederholungen, "
-                    "Wiederholungslimit erreicht, von Hand prüfen)."
-                    % (ID, TRIES_PER_ITEM, MAXR)
+                    "Wiederholungslimit erreicht, von Hand prüfen)." % (ID, TRIES_PER_ITEM, MAXR)
                 )
                 record_block(ID, "Agentenfehler (%s)" % CLASS)
                 SKIP = SKIP + "," + ID
@@ -3211,10 +3022,7 @@ def _main(argv):
     _install_signal_handlers()
     PREFLIGHT_RC = preflight_with_assist("start", "")
     if PREFLIGHT_RC != 0:
-        tee(
-            "ABBRUCH: Preflight nicht bestanden. Es wurde kein Arbeitspaket "
-            "gestartet."
-        )
+        tee("ABBRUCH: Preflight nicht bestanden. Es wurde kein Arbeitspaket " "gestartet.")
         register_finish(2, "blocked")
         return 2
     BASE_BRANCH = git.symbolic_ref_short(P)
@@ -3283,10 +3091,7 @@ def _main(argv):
     if STOP == 1:
         report()
         register_finish(1, "blocked")
-        tee(
-            "ABBRUCH: Der Lauf ist blockiert. Siehe Abschlussbericht und "
-            "Protokoll %s." % LOG
-        )
+        tee("ABBRUCH: Der Lauf ist blockiert. Siehe Abschlussbericht und " "Protokoll %s." % LOG)
         return 1
     if PAUSED == 1:
         report()
@@ -3306,14 +3111,12 @@ def _main(argv):
         )
         INTEGRATION_DIRTY = work_note_noise(git.status_porcelain(P))
         if INTEGRATION_RC != 0 or INTEGRATION_DIRTY:
-            BLOCK_REASON_VALUE = (
-                "Integrationsstand ist nicht sauber: %s" % INTEGRATION_DIRTY
-            )
-            BLOCK_REASON = BLOCK_REASON_VALUE
-            record_block("INTEGRATION", BLOCK_REASON_VALUE)
+            block_reason_value = "Integrationsstand ist nicht sauber: %s" % INTEGRATION_DIRTY
+            BLOCK_REASON = block_reason_value
+            record_block("INTEGRATION", block_reason_value)
             report()
             register_finish(1, "blocked")
-            tee("ABBRUCH: %s" % BLOCK_REASON_VALUE)
+            tee("ABBRUCH: %s" % block_reason_value)
             return 1
     tee("=== Abschlussprüfung ===", VLOG)
     VRC, VOUT = final_verify(capture=True)

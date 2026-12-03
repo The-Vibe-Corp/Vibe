@@ -55,6 +55,7 @@ nur GitHub-Endpunkten übergeben: der offiziellen REST-API
 konfigurierbaren anderen Hosts wird niemals der hinterlegte Token
 versendet; der Umgebungstoken behält sein bisheriges REST-Verhalten.
 """
+
 import contextlib
 import hashlib
 import hmac
@@ -115,9 +116,11 @@ CREDENTIAL_ENV_NAME = "VIBE_GITHUB_CREDENTIAL"
 # URL-gültige Konfiguration: Die Zugangsdaten gelten ausschließlich für
 # https://github.com von Git-Aufrufen, nie für andere Hosts.
 CREDENTIAL_CONFIG_KEY = "credential.https://github.com.helper"
-CREDENTIAL_HELPER_VALUE = ("!f() { printf 'username=x-access-token\\n'; "
-                           "printf 'password=%s\\n' "
-                           "\"$VIBE_GITHUB_CREDENTIAL\"; }; f")
+CREDENTIAL_HELPER_VALUE = (
+    "!f() { printf 'username=x-access-token\\n'; "
+    "printf 'password=%s\\n' "
+    '"$VIBE_GITHUB_CREDENTIAL"; }; f'
+)
 
 # AP9: Projektbezogene, verschlüsselte Token-Ablage im Zustandsordner.
 TOKEN_DIR_NAME = "github-tokens"
@@ -137,9 +140,14 @@ BRANCH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
 def branch_name(value):
     """Prüft und normalisiert einen Branch-Namen; ungültige Namen werfen."""
     text = str(value or "").strip()
-    if (not text or not BRANCH_RE.match(text) or ".." in text
-            or text.endswith(".lock") or text.endswith("/")
-            or text.endswith(".")):
+    if (
+        not text
+        or not BRANCH_RE.match(text)
+        or ".." in text
+        or text.endswith(".lock")
+        or text.endswith("/")
+        or text.endswith(".")
+    ):
         raise ValueError("Ungültiger Branch-Name: " + (text[:60] or "(leer)"))
     return text
 
@@ -170,8 +178,11 @@ def _master_key(environ=None):
             key = handle.read()
         if len(key) == 32:
             return key
-        raise ValueError("Masterschlüsseldatei ist beschädigt (falsche Länge): "
-                         + path + " — Datei entfernen und Token neu hinterlegen")
+        raise ValueError(
+            "Masterschlüsseldatei ist beschädigt (falsche Länge): "
+            + path
+            + " — Datei entfernen und Token neu hinterlegen"
+        )
     except FileNotFoundError:
         pass
     key = os.urandom(32)
@@ -183,15 +194,13 @@ def _master_key(environ=None):
     try:
         vibe_storage.write_bytes(path, key, mode=0o600)
     except OSError as error:
-        raise ValueError("Masterschlüssel konnte nicht gespeichert werden: "
-                         + str(error)) from None
+        raise ValueError("Masterschlüssel konnte nicht gespeichert werden: " + str(error)) from None
     return key
 
 
 def _derive_key(master, salt):
     """Schlüsselerzeugung: scrypt über den Masterschlüssel und das Salz."""
-    return hashlib.scrypt(master, salt=salt, n=SCRYPT_N, r=SCRYPT_R,
-                          p=SCRYPT_P, dklen=32)
+    return hashlib.scrypt(master, salt=salt, n=SCRYPT_N, r=SCRYPT_R, p=SCRYPT_P, dklen=32)
 
 
 def _keystream(key, nonce, length):
@@ -202,8 +211,7 @@ def _keystream(key, nonce, length):
     blocks = bytearray()
     counter = 0
     while len(blocks) < length:
-        blocks.extend(hmac.new(key, nonce + struct.pack(">Q", counter),
-                               hashlib.sha256).digest())
+        blocks.extend(hmac.new(key, nonce + struct.pack(">Q", counter), hashlib.sha256).digest())
         counter += 1
     return bytes(blocks[:length])
 
@@ -215,15 +223,16 @@ def _mac_key(key):
 
 def _mac(key, salt, nonce, ciphertext):
     """Veraltet: Encrypt-then-MAC der Version-1-Payloads, keine neuen Token."""
-    return hmac.new(_mac_key(key), salt + nonce + ciphertext,
-                    hashlib.sha256).hexdigest()
+    return hmac.new(_mac_key(key), salt + nonce + ciphertext, hashlib.sha256).hexdigest()
 
 
 def _encrypt_token(master, plaintext):
     """Verschlüsselt den Token mit AES-256-GCM (Version 2)."""
     if AESGCM is None:
-        raise ValueError("Neue GitHub-Token können nicht verschlüsselt werden: "
-                         "das Python-Paket 'cryptography' fehlt")
+        raise ValueError(
+            "Neue GitHub-Token können nicht verschlüsselt werden: "
+            "das Python-Paket 'cryptography' fehlt"
+        )
     salt = os.urandom(16)
     nonce = os.urandom(12)
     key = _derive_key(master, salt)
@@ -254,8 +263,7 @@ def _decrypt_token(master, payload):
             key = _derive_key(master, salt)
             data = AESGCM(key).decrypt(nonce, ciphertext, None)
             return data.decode("utf-8")
-        except (InvalidTag, KeyError, TypeError, ValueError,
-                UnicodeDecodeError):
+        except (InvalidTag, KeyError, TypeError, ValueError, UnicodeDecodeError):
             return None
     if version == LEGACY_ENC_VERSION:
         try:
@@ -264,12 +272,9 @@ def _decrypt_token(master, payload):
             ciphertext = bytes.fromhex(str(payload["chiffrat"]))
             stored_mac = str(payload["mac"])
             key = _derive_key(master, salt)
-            if not hmac.compare_digest(_mac(key, salt, nonce, ciphertext),
-                                       stored_mac):
+            if not hmac.compare_digest(_mac(key, salt, nonce, ciphertext), stored_mac):
                 return None
-            data = bytes(a ^ b for a, b in
-                         zip(ciphertext, _keystream(key, nonce,
-                                                    len(ciphertext))))
+            data = bytes(a ^ b for a, b in zip(ciphertext, _keystream(key, nonce, len(ciphertext))))
             return data.decode("utf-8")
         except (KeyError, TypeError, ValueError, UnicodeDecodeError):
             return None
@@ -297,13 +302,11 @@ def save_project_token(project_path, token):
         os.chmod(directory, 0o700)
     except OSError:
         pass
-    payload = json.dumps(_encrypt_token(master, value), ensure_ascii=False,
-                         indent=1) + "\n"
+    payload = json.dumps(_encrypt_token(master, value), ensure_ascii=False, indent=1) + "\n"
     try:
         vibe_storage.write_text(path, payload, mode=0o600)
     except OSError as error:
-        raise ValueError("Token konnte nicht gespeichert werden: "
-                         + str(error)) from None
+        raise ValueError("Token konnte nicht gespeichert werden: " + str(error)) from None
 
 
 def read_project_token(project_path, environ=None):
@@ -339,6 +342,7 @@ def token_state_dir(environ=None):
         # Bewusste Ausnahme (import-outside-toplevel): spät importiert, scheitert
         # die Auflösung, bleibt der Token-Umgang mit dem Ausweichpfad unten.
         import vibe_paths  # pylint: disable=import-outside-toplevel
+
         return os.path.abspath(vibe_paths.resolve().state)
     # Bewusste Ausnahme (broad-exception-caught): bestandssicherer Ausweichpfad,
     # auch unter isolierten Tests nie stoppend.
@@ -389,8 +393,7 @@ def read_stored_token(environ=None):
     try:
         with open(token_state_path(environ), encoding="utf-8") as handle:
             return handle.read().strip()
-    except (FileNotFoundError, NotADirectoryError, IsADirectoryError,
-            PermissionError, OSError):
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError, PermissionError, OSError):
         return ""
 
 
@@ -433,8 +436,9 @@ def credential_for_git(project_path, environ=None):
     Ergebnis an alle ``git()``-Aufrufe des Durchgangs weiterreichen
     (AP15); bewusst kein Cache über Anfragen hinweg — jeder Durchgang
     liest und entschlüsselt die Ablage erneut."""
-    return (token_from_env() or read_project_token(project_path, environ)
-            or read_stored_token(environ))
+    return (
+        token_from_env() or read_project_token(project_path, environ) or read_stored_token(environ)
+    )
 
 
 # AP15: Durchgangskontext für das einmal gelöste Credential. Kein Cache:
@@ -501,8 +505,7 @@ def read_config(env_path):
         "issues_enabled": issues_enabled,
         "issues_in_progress_label": str(values.get("GITHUB_ISSUES_IN_PROGRESS", "")).strip()
         or "in-progress",
-        "issues_ready_label": str(values.get("GITHUB_ISSUES_READY", "")).strip()
-        or "ready",
+        "issues_ready_label": str(values.get("GITHUB_ISSUES_READY", "")).strip() or "ready",
         "issues_assignee": str(values.get("GITHUB_ISSUES_ASSIGNEE", "")).strip(),
     }
 
@@ -555,8 +558,10 @@ def parse_remote_url(url):
         if host == "github.com":
             return _require_github_slug(parts)
         return None
-    raise ValueError("Remote-Adresse erwartet: https://github.com/owner/name.git, "
-                     "git@github.com:owner/name.git oder file:///pfad")
+    raise ValueError(
+        "Remote-Adresse erwartet: https://github.com/owner/name.git, "
+        "git@github.com:owner/name.git oder file:///pfad"
+    )
 
 
 def _require_github_slug(parts):
@@ -592,10 +597,14 @@ def git(project_path, *args, timeout=TIMEOUT_GIT, token=None):
         token = getattr(_CREDENTIAL_PASSDOWN, "credential", None)
     if token is None:
         token = credential_for_git(project_path)
-    argv = ["git", "--no-pager",
-            *_credential_args(token),
-            "-c", "core.fsmonitor=false",
-            *[str(a) for a in args]]
+    argv = [
+        "git",
+        "--no-pager",
+        *_credential_args(token),
+        "-c",
+        "core.fsmonitor=false",
+        *[str(a) for a in args],
+    ]
     if not all(isinstance(a, str) for a in argv):
         raise ValueError("Argumentliste erwartet: nur Zeichenketten")
     env = os.environ.copy()
@@ -604,8 +613,15 @@ def git(project_path, *args, timeout=TIMEOUT_GIT, token=None):
     # AP9: Credential-Kette Umgebung > Projekt-Token > legacy globaler Token.
     _apply_credential_env(env, token)
     try:
-        result = subprocess.run(argv, cwd=str(project_path), capture_output=True,
-                                text=True, timeout=timeout, env=env, check=False)
+        result = subprocess.run(
+            argv,
+            cwd=str(project_path),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=env,
+            check=False,
+        )
         return result.returncode, (result.stdout + result.stderr).strip()
     except FileNotFoundError:
         return 127, "Programm nicht gefunden: git"
@@ -643,9 +659,15 @@ def _apply_credential_env(env, token):
 _TOKEN_GUIDANCE = (
     "Keine gültigen GitHub-Zugangsdaten: In der Karte „Git & GitHub“ einen "
     "Token hinterlegen (Token speichern) oder GITHUB_TOKEN setzen. GitHub "
-    "empfiehlt dafür einen Personal Access Token.")
-_AUTH_PATTERNS = ("could not read Username", "terminal prompts disabled",
-                  "Authentication failed", "cannot exec", "askpass")
+    "empfiehlt dafür einen Personal Access Token."
+)
+_AUTH_PATTERNS = (
+    "could not read Username",
+    "terminal prompts disabled",
+    "Authentication failed",
+    "cannot exec",
+    "askpass",
+)
 
 
 def _auth_guidance(message):
@@ -709,15 +731,13 @@ def mask_embedded_credentials(text):
 
 def _local_push_state(project_path, branch):
     """Ahead/Behind gegen die lokale Fern-Referenz, ohne Netzwerk."""
-    rc, _ = git(project_path, "rev-parse", "--verify", "--quiet",
-                "origin/" + branch)
+    rc, _ = git(project_path, "rev-parse", "--verify", "--quiet", "origin/" + branch)
     if rc != 0:
         return 0, 0
     return _revision_compare_local(project_path, branch, "origin/" + branch)
 
 
-def _push_state(project_path, branch, remote_sha=None, *, remote=True,
-                has_origin=None):
+def _push_state(project_path, branch, remote_sha=None, *, remote=True, has_origin=None):
     """Ahead/Behind des Branches gegen origin.
 
     Mit ``remote=False`` wird ausschließlich die lokale
@@ -745,8 +765,9 @@ def _push_state(project_path, branch, remote_sha=None, *, remote=True,
     if not remote:
         return _local_push_state(project_path, branch)
     if remote_sha is None:
-        rc, out = git(project_path, "ls-remote", "origin",
-                      "refs/heads/" + branch, timeout=TIMEOUT_REMOTE_READ)
+        rc, out = git(
+            project_path, "ls-remote", "origin", "refs/heads/" + branch, timeout=TIMEOUT_REMOTE_READ
+        )
         if rc != 0:
             return _local_push_state(project_path, branch)
         remote_sha = _lsremote_sha(out, branch)
@@ -757,8 +778,7 @@ def _push_state(project_path, branch, remote_sha=None, *, remote=True,
         # damit rev-list gegen die rohe SHA rechnen kann. Das zieht keine
         # Merge-Kopien und verschiebt keine Fern-Referenzen; scheitert der
         # Nachzug, bleibt der Stand bei 0/0 (keine veralteten Referenzen).
-        git(project_path, "fetch", "--quiet", "origin", remote_sha,
-            timeout=TIMEOUT_REMOTE_READ)
+        git(project_path, "fetch", "--quiet", "origin", remote_sha, timeout=TIMEOUT_REMOTE_READ)
     return _revision_compare_local(project_path, branch, remote_sha)
 
 
@@ -771,14 +791,12 @@ def _lsremote_sha(out, branch):
 
 
 def _object_present(project_path, sha):
-    rc, _ = git(project_path, "rev-parse", "--verify", "--quiet",
-                sha + "^{commit}")
+    rc, _ = git(project_path, "rev-parse", "--verify", "--quiet", sha + "^{commit}")
     return rc == 0
 
 
 def _revision_compare_local(project_path, left, right):
-    rc, out = git(project_path, "rev-list", "--left-right", "--count",
-                  left + "..." + right)
+    rc, out = git(project_path, "rev-list", "--left-right", "--count", left + "..." + right)
     if rc != 0 or not out.strip():
         return 0, 0
     fields = out.split()
@@ -805,8 +823,11 @@ def status(project_path, *, remote=True, token=None):
         remote_rows = remotes(project)
         branch = current_branch(project)
         ahead, behind = _push_state(
-            project, branch, remote=remote and config["enabled"],
-            has_origin=any(r["name"] == "origin" for r in remote_rows))
+            project,
+            branch,
+            remote=remote and config["enabled"],
+            has_origin=any(r["name"] == "origin" for r in remote_rows),
+        )
         auth = token_status(project, project_token=credential)
     return {
         "enabled": config["enabled"],
@@ -828,16 +849,13 @@ def status(project_path, *, remote=True, token=None):
     }
 
 
-def _branch_row(project, name, fields, head, remote_sha, *, use_remote,
-                has_origin):
+def _branch_row(project, name, fields, head, remote_sha, *, use_remote, has_origin):
     """Eine Branchzeile: aktuell-Flag und Abstand zum Upstream."""
-    ahead, behind = _push_state(project, name, remote_sha, remote=use_remote,
-                                has_origin=has_origin)
+    ahead, behind = _push_state(project, name, remote_sha, remote=use_remote, has_origin=has_origin)
     return {
         "name": name,
         "current": name == head,
-        "last": (fields[1] + " "
-                 + (fields[2].strip() if len(fields) > 2 else "")).strip(),
+        "last": (fields[1] + " " + (fields[2].strip() if len(fields) > 2 else "")).strip(),
         "ahead": ahead,
         "behind": behind,
     }
@@ -862,9 +880,11 @@ def branches(project_path, *, remote=True, token=None):
         has_origin = any(r["name"] == "origin" for r in remotes(project))
         head = current_branch(project)
         rc, out = git(
-            project, "for-each-ref", "refs/heads",
-            "--format=%(refname:short)\t%(objectname:short)"
-            "\t%(contents:subject)")
+            project,
+            "for-each-ref",
+            "refs/heads",
+            "--format=%(refname:short)\t%(objectname:short)" "\t%(contents:subject)",
+        )
         rows = []
         if rc != 0:
             return rows
@@ -873,10 +893,17 @@ def branches(project_path, *, remote=True, token=None):
             fields = line.split("\t")
             if not fields or not fields[0]:
                 continue
-            rows.append(_branch_row(project, fields[0], fields, head,
-                                    remote_shas.get(fields[0]),
-                                    use_remote=use_remote,
-                                    has_origin=has_origin))
+            rows.append(
+                _branch_row(
+                    project,
+                    fields[0],
+                    fields,
+                    head,
+                    remote_shas.get(fields[0]),
+                    use_remote=use_remote,
+                    has_origin=has_origin,
+                )
+            )
         return rows
 
 
@@ -884,8 +911,7 @@ def _remote_shas(project):
     """Fern-SHA-Werte von origin in einem ls-remote (None bei Fernfehler)."""
     if not any(r["name"] == "origin" for r in remotes(project)):
         return {}
-    rc, out = git(project, "ls-remote", "--heads", "origin",
-                  timeout=TIMEOUT_REMOTE_READ)
+    rc, out = git(project, "ls-remote", "--heads", "origin", timeout=TIMEOUT_REMOTE_READ)
     if rc != 0:
         return {}
     mapping = {}
@@ -893,7 +919,7 @@ def _remote_shas(project):
         sha, _, ref = line.partition("\t")
         if not sha or not ref.startswith("refs/heads/"):
             continue
-        mapping[ref.strip()[len("refs/heads/"):]] = sha.strip()
+        mapping[ref.strip()[len("refs/heads/") :]] = sha.strip()
     return mapping
 
 
@@ -916,7 +942,9 @@ def pull(project_path):
         return False, "Kein Branch ausgecheckt (detached HEAD): Pull verweigert"
     rc, out = git(project, "pull", "--ff-only")
     if rc != 0:
-        return False, _auth_guidance("Zusammenführen nicht möglich: " + (out or "unbekannter Fehler"))
+        return False, _auth_guidance(
+            "Zusammenführen nicht möglich: " + (out or "unbekannter Fehler")
+        )
     return True, f"Branch {branch} aufgeholt ({out or 'aktuell'})"
 
 
@@ -932,11 +960,11 @@ def _worktrees_by_branch(project_path):
     path = ""
     for line in out.splitlines():
         if line.startswith("worktree "):
-            path = line[len("worktree "):].strip()
+            path = line[len("worktree ") :].strip()
         elif line.startswith("branch ") and path:
-            branch = line[len("branch "):].strip()
+            branch = line[len("branch ") :].strip()
             if branch.startswith("refs/heads/"):
-                branch = branch[len("refs/heads/"):]
+                branch = branch[len("refs/heads/") :]
             mapping.setdefault(branch, []).append(path)
     return mapping
 
@@ -956,34 +984,35 @@ def checkout_branch(project_path, branch):
         return True, f"Branch {branch} ist bereits ausgecheckt"
     rc, out = git(project, "status", "--porcelain", "--untracked-files=no")
     if rc != 0:
-        return False, mask_embedded_credentials("Git-Status fehlgeschlagen: "
-                                                + (out or "unbekannter Fehler"))
+        return False, mask_embedded_credentials(
+            "Git-Status fehlgeschlagen: " + (out or "unbekannter Fehler")
+        )
     if out.strip():
         # Ungetrackte Dateien blockieren bewusst nicht: Sie gehören dem
         # Arbeitsbaum und wandern bei einem Wechsel nicht mit.
-        raise ValueError("Es gibt uncommittete Änderungen: Erst committen "
-                         "oder verwerfen, dann den Branch wechseln.")
+        raise ValueError(
+            "Es gibt uncommittete Änderungen: Erst committen "
+            "oder verwerfen, dann den Branch wechseln."
+        )
     held = [
-        path for path in _worktrees_by_branch(project).get(branch, [])
+        path
+        for path in _worktrees_by_branch(project).get(branch, [])
         if os.path.realpath(path) != os.path.realpath(project)
     ]
     if held:
-        raise ValueError("Branch ist in einer Arbeitskopie ausgecheckt: "
-                         + held[0])
-    rc, _ = git(project, "rev-parse", "--verify", "--quiet",
-                "refs/heads/" + branch)
+        raise ValueError("Branch ist in einer Arbeitskopie ausgecheckt: " + held[0])
+    rc, _ = git(project, "rev-parse", "--verify", "--quiet", "refs/heads/" + branch)
     if rc == 0:
         rc, out = git(project, "checkout", branch)
     else:
-        rc_remote, _ = git(project, "rev-parse", "--verify", "--quiet",
-                           "refs/remotes/origin/" + branch)
+        rc_remote, _ = git(
+            project, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/" + branch
+        )
         if rc_remote != 0:
-            raise ValueError("Branch nicht gefunden (lokal oder als "
-                             "origin/<branch>): " + branch)
+            raise ValueError("Branch nicht gefunden (lokal oder als " "origin/<branch>): " + branch)
         rc, out = git(project, "checkout", "-b", branch, "origin/" + branch)
     if rc != 0:
-        return False, _auth_guidance(mask_embedded_credentials(
-            out or "unbekannter Fehler"))
+        return False, _auth_guidance(mask_embedded_credentials(out or "unbekannter Fehler"))
     return True, f"Branch {branch} ausgecheckt"
 
 
@@ -1003,8 +1032,7 @@ def push(project_path, branch="", target=""):
         refspec = branch + ":" + branch_name(target)
     rc, out = git(project, "push", "-u", "origin", refspec)
     if rc != 0:
-        return False, _auth_guidance(mask_embedded_credentials(
-            out or "unbekannter Fehler"))
+        return False, _auth_guidance(mask_embedded_credentials(out or "unbekannter Fehler"))
     message = f"Branch {branch} nach origin übertragen"
     if refspec != branch:
         message = f"Branch {branch} nach origin/{branch_name(target)} übertragen"
@@ -1027,31 +1055,40 @@ def connection(project_path):
         view["remote"] = False
         parts.append("Kein Remote origin konfiguriert")
     else:
-        rc, out = git(project, "ls-remote", "--heads", "origin",
-                      timeout=TIMEOUT_REMOTE_READ)
+        rc, out = git(project, "ls-remote", "--heads", "origin", timeout=TIMEOUT_REMOTE_READ)
         view["remote"] = rc == 0
-        parts.append("Remote origin: " + ("erreichbar" if rc == 0 else
-                     "nicht erreichbar (" + mask_embedded_credentials(
-                         (out or "unbekannter Fehler")[:200]) + ")"))
+        parts.append(
+            "Remote origin: "
+            + (
+                "erreichbar"
+                if rc == 0
+                else "nicht erreichbar ("
+                + mask_embedded_credentials((out or "unbekannter Fehler")[:200])
+                + ")"
+            )
+        )
     if config["enabled"] and config["repo"]:
         env_token = token_from_env()
         stored = read_project_token(project) or read_stored_token()
         if not (env_token or stored):
             view["api"] = None
-            parts.append("GitHub-REST: nicht geprüft (kein Token hinterlegt — "
-                         "Token speichern oder GITHUB_TOKEN setzen)")
+            parts.append(
+                "GitHub-REST: nicht geprüft (kein Token hinterlegt — "
+                "Token speichern oder GITHUB_TOKEN setzen)"
+            )
         else:
             api_value = (config["api"] or OFFICIAL_API).rstrip("/")
-            official = not str(config["api"] or "").strip() \
-                or api_value == OFFICIAL_API.rstrip("/")
+            official = not str(config["api"] or "").strip() or api_value == OFFICIAL_API.rstrip("/")
             # Gespeicherte Token gehören nur zur offiziellen API; der
             # Umgebungstoken behält sein bisheriges REST-Verhalten.
             token = env_token or (stored if official else "")
-            note = "" if (token or not stored) else \
-                " (ohne Anmeldung: der gespeicherte Token gilt nur für api.github.com)"
+            note = (
+                ""
+                if (token or not stored)
+                else " (ohne Anmeldung: der gespeicherte Token gilt nur für api.github.com)"
+            )
             try:
-                _http_json("GET", api_value + "/repos/" + quote(config["repo"]),
-                           token=token)
+                _http_json("GET", api_value + "/repos/" + quote(config["repo"]), token=token)
                 view["api"] = True
                 parts.append("GitHub-REST: OK" + note)
             except GitHubError as error:
@@ -1076,24 +1113,42 @@ def pull_integration(project_path):
     try:
         config = read_config(os.path.join(project, ".vibe", "project.env"))
         if not config["enabled"]:
-            return False, True, ("GitHub ist für dieses Projekt nicht aktiv: "
-                                 "Aktualisierung übersprungen")
+            return (
+                False,
+                True,
+                ("GitHub ist für dieses Projekt nicht aktiv: " "Aktualisierung übersprungen"),
+            )
         if not any(r["name"] == "origin" for r in remotes(project)):
-            return False, True, ("Kein Remote origin: Aktualisierung "
-                                 "übersprungen")
+            return False, True, ("Kein Remote origin: Aktualisierung " "übersprungen")
         branch = current_branch(project)
         if not branch:
-            return True, False, ("Kein Branch ausgecheckt (detached HEAD): "
-                                 "Aktualisierung verweigert")
+            return (
+                True,
+                False,
+                ("Kein Branch ausgecheckt (detached HEAD): " "Aktualisierung verweigert"),
+            )
         rc, out = git(project, "fetch", "--quiet", "--prune", "origin")
         if rc != 0:
-            return True, False, _auth_guidance(mask_embedded_credentials(
-                "Abruf fehlgeschlagen: " + (out or "unbekannter Fehler")))
+            return (
+                True,
+                False,
+                _auth_guidance(
+                    mask_embedded_credentials(
+                        "Abruf fehlgeschlagen: " + (out or "unbekannter Fehler")
+                    )
+                ),
+            )
         rc, out = git(project, "merge", "--ff-only", "origin/" + branch)
         if rc != 0:
-            return True, False, _auth_guidance(mask_embedded_credentials(
-                "Zusammenführen nicht möglich: "
-                + (out or "unbekannter Fehler")))
+            return (
+                True,
+                False,
+                _auth_guidance(
+                    mask_embedded_credentials(
+                        "Zusammenführen nicht möglich: " + (out or "unbekannter Fehler")
+                    )
+                ),
+            )
         return True, True, f"Branch {branch} aufgeholt ({out or 'aktuell'})"
     except (OSError, ValueError) as error:
         return True, False, "Aktualisierung fehlgeschlagen: " + str(error)
@@ -1124,14 +1179,14 @@ def integration_state(project_path, branch=None, base=None):
             if not branch:
                 state["message"] = (
                     "Kein Branch ausgecheckt (detached HEAD): kein Abschluss "
-                    "auf veraltetem Stand.")
+                    "auf veraltetem Stand."
+                )
                 return state
             base_ref = "origin/" + branch
         else:
             branch = str(branch).strip()
             if not branch:
-                state["message"] = (
-                    "Branch fehlt: kein Abschluss auf veraltetem Stand.")
+                state["message"] = "Branch fehlt: kein Abschluss auf veraltetem Stand."
                 return state
             if base is None:
                 try:
@@ -1149,18 +1204,18 @@ def integration_state(project_path, branch=None, base=None):
         if rc != 0:
             detail = mask_embedded_credentials(out or "unbekannter Fehler")
             state["message"] = _auth_guidance(
-                "Abruf von origin fehlgeschlagen: " + detail + "\n"
-                + _TOKEN_GUIDANCE)
+                "Abruf von origin fehlgeschlagen: " + detail + "\n" + _TOKEN_GUIDANCE
+            )
             return state
         rc, _ = git(project, "rev-parse", "--verify", "--quiet", base_ref)
         if rc != 0:
-            rc2, _ = git(project, "rev-parse", "--verify", "--quiet",
-                         "origin/" + branch)
+            rc2, _ = git(project, "rev-parse", "--verify", "--quiet", "origin/" + branch)
             if rc2 != 0:
                 state["ok"] = True
                 state["message"] = (
                     "Branch " + branch + " ist noch nicht auf origin vorhanden "
-                    "(Erstveröffentlichung).")
+                    "(Erstveröffentlichung)."
+                )
                 return state
             base_ref = "origin/" + branch
             rc, _ = git(project, "rev-parse", "--verify", "--quiet", base_ref)
@@ -1168,14 +1223,16 @@ def integration_state(project_path, branch=None, base=None):
                 state["ok"] = True
                 state["message"] = (
                     "Branch " + branch + " ist noch nicht auf origin vorhanden "
-                    "(Erstveröffentlichung).")
+                    "(Erstveröffentlichung)."
+                )
                 return state
-        rc, out = git(project, "rev-list", "--left-right", "--count",
-                      branch + "..." + base_ref)
+        rc, out = git(project, "rev-list", "--left-right", "--count", branch + "..." + base_ref)
         if rc != 0:
-            state["message"] = _auth_guidance(mask_embedded_credentials(
-                "Vergleich mit " + base_ref + " nicht möglich: "
-                + (out or "unbekannter Fehler")))
+            state["message"] = _auth_guidance(
+                mask_embedded_credentials(
+                    "Vergleich mit " + base_ref + " nicht möglich: " + (out or "unbekannter Fehler")
+                )
+            )
             return state
         parts = out.split()
         ahead, behind = int(parts[0]), int(parts[1])
@@ -1184,29 +1241,45 @@ def integration_state(project_path, branch=None, base=None):
             state["ok"] = True
             if package_mode:
                 state["message"] = (
-                    "Paketbranch " + branch + " aktuell (" + str(ahead)
-                    + " ahead, 0 behind).")
+                    "Paketbranch " + branch + " aktuell (" + str(ahead) + " ahead, 0 behind)."
+                )
             else:
-                state["message"] = (
-                    "Integrationsstand aktuell (" + str(ahead)
-                    + " ahead, 0 behind).")
+                state["message"] = "Integrationsstand aktuell (" + str(ahead) + " ahead, 0 behind)."
             return state
         lage = "divergiert" if ahead > 0 else "veraltet"
         if package_mode:
             state["message"] = (
-                "Paketbranch " + branch + " " + lage + " von origin: "
-                + str(ahead) + " ahead / " + str(behind) + " behind; "
-                "kein Abschluss auf veraltetem Stand.")
+                "Paketbranch "
+                + branch
+                + " "
+                + lage
+                + " von origin: "
+                + str(ahead)
+                + " ahead / "
+                + str(behind)
+                + " behind; "
+                "kein Abschluss auf veraltetem Stand."
+            )
         else:
             state["message"] = (
-                "Integrationsbranch " + branch + " " + lage + " von origin: "
-                + str(ahead) + " ahead / " + str(behind) + " behind; "
-                "kein Abschluss auf veraltetem Stand.")
+                "Integrationsbranch "
+                + branch
+                + " "
+                + lage
+                + " von origin: "
+                + str(ahead)
+                + " ahead / "
+                + str(behind)
+                + " behind; "
+                "kein Abschluss auf veraltetem Stand."
+            )
         return state
     except Exception as error:  # noqa: BLE001; pylint: disable=broad-exception-caught
-        state["message"] = ("Integrationsstand nicht prüfbar: "
-                            + mask_embedded_credentials(str(error)))
+        state["message"] = "Integrationsstand nicht prüfbar: " + mask_embedded_credentials(
+            str(error)
+        )
         return state
+
 
 def _package_issue_number(project_path, package_id):
     """Issuenummer eines Paket-Tickets (AP3, seit GH-48 aus dem Speicher).
@@ -1253,8 +1326,12 @@ def complete_package(project_path, branch, package_id=None, title=None):
     try:
         config = read_config(os.path.join(project, ".vibe", "project.env"))
         if not config["enabled"]:
-            return False, True, ("GitHub ist für dieses Projekt nicht aktiv: "
-                                 "Übertragung übersprungen"), result
+            return (
+                False,
+                True,
+                ("GitHub ist für dieses Projekt nicht aktiv: " "Übertragung übersprungen"),
+                result,
+            )
         if not any(r["name"] == "origin" for r in remotes(project)):
             return False, True, "Kein Remote origin: Übertragung übersprungen", result
         branch = branch_name(branch or current_branch(project))
@@ -1286,36 +1363,72 @@ def complete_package(project_path, branch, package_id=None, title=None):
             body += "\n\nCloses #" + str(issue_number)
         try:
             request = create_pull_request(
-                project, config["repo"], branch,
+                project,
+                config["repo"],
+                branch,
                 base=config["base"] or None,
                 title=title or label,
                 body=body,
                 api=config["api"] or None,
                 token=token_for_rest(config["api"], project),
-                token_required=False)
+                token_required=False,
+            )
         except (GitHubError, ValueError) as error:
             # AP4: Idempotenter Abschluss — ein bereits bestehender offener
             # Merge-Request (422 / "already exists") wird nachgeschlagen und
             # dessen URL als Erfolg übernommen, statt einen zweiten PR zu
             # stellen. Andere Fehler melden wie bisher ``ok=False``.
             existing = _find_open_pull_request(
-                project, config["repo"], branch, config["api"] or None,
-                token_for_rest(config["api"], project))
+                project,
+                config["repo"],
+                branch,
+                config["api"] or None,
+                token_for_rest(config["api"], project),
+            )
             if existing:
                 result["pr_url"] = existing.get("url") or ""
-                return True, True, ("Branch " + branch + " übertragen; "
-                                    "bestehender Merge-Request #"
-                                    + str(existing.get("number")) + ": "
-                                    + (existing.get("url") or "")), result
-            return True, False, ("Branch " + branch + " übertragen; "
-                                 "Merge-Request fehlgeschlagen: " + str(error)), result
+                return (
+                    True,
+                    True,
+                    (
+                        "Branch " + branch + " übertragen; "
+                        "bestehender Merge-Request #"
+                        + str(existing.get("number"))
+                        + ": "
+                        + (existing.get("url") or "")
+                    ),
+                    result,
+                )
+            return (
+                True,
+                False,
+                (
+                    "Branch " + branch + " übertragen; "
+                    "Merge-Request fehlgeschlagen: " + str(error)
+                ),
+                result,
+            )
         result["pr_url"] = request.get("url") or ""
-        return True, True, ("Branch " + branch + " übertragen; Merge-Request #"
-                            + str(request.get("number")) + ": "
-                            + (request.get("url") or "")), result
+        return (
+            True,
+            True,
+            (
+                "Branch "
+                + branch
+                + " übertragen; Merge-Request #"
+                + str(request.get("number"))
+                + ": "
+                + (request.get("url") or "")
+            ),
+            result,
+        )
     except Exception as error:  # noqa: BLE001; pylint: disable=broad-exception-caught
-        return True, False, ("Übertragung fehlgeschlagen: "
-                             + mask_embedded_credentials(str(error))), result
+        return (
+            True,
+            False,
+            ("Übertragung fehlgeschlagen: " + mask_embedded_credentials(str(error))),
+            result,
+        )
 
 
 def _first_pr(payload):
@@ -1337,8 +1450,7 @@ def _find_open_pull_request(project, repo, branch, api, token):
     """Offener Merge-Request zum Branch; ``None`` ohne Treffer oder Fehler."""
     owner = str(repo or "").split("/", 1)[0]
     url = (api or OFFICIAL_API).rstrip("/") + "/repos/" + quote(repo) + "/pulls"
-    query = urllib.parse.urlencode({"head": owner + ":" + branch,
-                                    "state": "open"})
+    query = urllib.parse.urlencode({"head": owner + ":" + branch, "state": "open"})
     try:
         payload = _http_json("GET", url + "?" + query, token=token)
     except GitHubError:
@@ -1356,8 +1468,7 @@ def merged_pull_request(project_path, branch):
     ``found=False``. Liefert immer ``{found, state, merged, url, number}``
     und wirft niemals. ``merged`` und ``state`` kommen zuverlässig aus der
     Detailabfrage (``GET /pulls/<n>``), wenn diese verfügbar ist."""
-    result = {"found": False, "state": "", "merged": False, "url": "",
-              "number": None}
+    result = {"found": False, "state": "", "merged": False, "url": "", "number": None}
     project = str(project_path)
     try:
         config = read_config(os.path.join(project, ".vibe", "project.env"))
@@ -1368,22 +1479,22 @@ def merged_pull_request(project_path, branch):
         owner = config["repo"].split("/", 1)[0]
         token = token_for_rest(api, project)
         base_url = api + "/repos/" + quote(config["repo"]) + "/pulls"
-        query = urllib.parse.urlencode({"head": owner + ":" + branch,
-                                        "state": "all"})
+        query = urllib.parse.urlencode({"head": owner + ":" + branch, "state": "all"})
         listing = _http_json("GET", base_url + "?" + query, token=token)
         pr = _first_pr(listing)
         if not pr:
             return result
-        result.update({
-            "found": True,
-            "number": pr.get("number"),
-            "url": pr.get("html_url") or "",
-            "state": str(pr.get("state") or ""),
-            "merged": bool(pr.get("merged")),
-        })
+        result.update(
+            {
+                "found": True,
+                "number": pr.get("number"),
+                "url": pr.get("html_url") or "",
+                "state": str(pr.get("state") or ""),
+                "merged": bool(pr.get("merged")),
+            }
+        )
         try:
-            detail = _http_json("GET", base_url + "/" + str(pr.get("number")),
-                                token=token)
+            detail = _http_json("GET", base_url + "/" + str(pr.get("number")), token=token)
         except GitHubError:
             detail = None
         if isinstance(detail, dict):
@@ -1405,13 +1516,21 @@ def merge_pull_request(project_path, branch, package_id=None):
     unternommen (``token_for_rest`` mit token_required-Prinzip von
     ``complete_package``); die Ablehnung wird als Befund gemeldet."""
     project = str(project_path)
-    result = {"branch": str(branch or "").strip(), "number": None,
-              "sha": "", "pr_url": "", "conflict": False}
+    result = {
+        "branch": str(branch or "").strip(),
+        "number": None,
+        "sha": "",
+        "pr_url": "",
+        "conflict": False,
+    }
     try:
         config = read_config(os.path.join(project, ".vibe", "project.env"))
         if not config["enabled"]:
-            return False, ("GitHub ist für dieses Projekt nicht aktiv: "
-                           "kein automatischer Merge."), result
+            return (
+                False,
+                ("GitHub ist für dieses Projekt nicht aktiv: " "kein automatischer Merge."),
+                result,
+            )
         if not config["repo"]:
             return False, "Kein Repository verknüpft (GITHUB_REPO fehlt).", result
         branch = branch_name(branch or current_branch(project))
@@ -1420,13 +1539,11 @@ def merge_pull_request(project_path, branch, package_id=None):
         owner = config["repo"].split("/", 1)[0]
         token = token_for_rest(api, project)
         base_url = api + "/repos/" + quote(config["repo"]) + "/pulls"
-        query = urllib.parse.urlencode({"head": owner + ":" + branch,
-                                        "state": "open"})
+        query = urllib.parse.urlencode({"head": owner + ":" + branch, "state": "open"})
         listing = _http_json("GET", base_url + "?" + query, token=token)
         pr = _first_pr(listing)
         if not pr or not pr.get("number"):
-            return False, ("Kein offener Merge-Request für " + branch
-                           + " gefunden."), result
+            return False, ("Kein offener Merge-Request für " + branch + " gefunden."), result
         number = pr.get("number")
         result["number"] = number
         result["pr_url"] = pr.get("html_url") or ""
@@ -1434,8 +1551,7 @@ def merge_pull_request(project_path, branch, package_id=None):
         # "noch nicht berechnet" und wird kurz (max. 3×) erneut geprüft.
         for _ in range(3):
             try:
-                detail = _http_json("GET", base_url + "/" + str(number),
-                                    token=token)
+                detail = _http_json("GET", base_url + "/" + str(number), token=token)
             except GitHubError:
                 break
             mergeable = detail.get("mergeable") if isinstance(detail, dict) else None
@@ -1443,28 +1559,42 @@ def merge_pull_request(project_path, branch, package_id=None):
                 break
             time.sleep(1)
         try:
-            merged = _http_json("PUT", base_url + "/" + str(number) + "/merge",
-                                token=token, payload={"merge_method": "squash"})
+            merged = _http_json(
+                "PUT",
+                base_url + "/" + str(number) + "/merge",
+                token=token,
+                payload={"merge_method": "squash"},
+            )
         except GitHubError as error:
             message = str(error)
             if "GitHub-Fehler 405" in message or "GitHub-Fehler 409" in message:
                 result["conflict"] = True
-                return False, ("Konflikt beim automatischen Merge von " + branch
-                               + ": " + message), result
+                return (
+                    False,
+                    ("Konflikt beim automatischen Merge von " + branch + ": " + message),
+                    result,
+                )
             raise
         if not isinstance(merged, dict):
             return False, "GitHub-Antwort auf den Merge ist ungewöhnlich.", result
         if merged.get("merged") is False:
             result["conflict"] = True
-            return False, ("Merge-Request #" + str(number) + " konnte nicht "
-                           "gemergt werden: "
-                           + str(merged.get("message") or "")), result
+            return (
+                False,
+                (
+                    "Merge-Request #" + str(number) + " konnte nicht "
+                    "gemergt werden: " + str(merged.get("message") or "")
+                ),
+                result,
+            )
         result["sha"] = str(merged.get("sha") or "")
-        return True, ("Merge-Request #" + str(number) + " automatisch gemergt "
-                      "(squash)."), result
+        return True, ("Merge-Request #" + str(number) + " automatisch gemergt " "(squash)."), result
     except Exception as error:  # noqa: BLE001; pylint: disable=broad-exception-caught
-        return False, ("Automatischer Merge fehlgeschlagen: "
-                       + mask_embedded_credentials(str(error))), result
+        return (
+            False,
+            ("Automatischer Merge fehlgeschlagen: " + mask_embedded_credentials(str(error))),
+            result,
+        )
 
 
 def _ensure_mergeable(worktree, base_ref):
@@ -1479,27 +1609,35 @@ def _ensure_mergeable(worktree, base_ref):
     try:
         rc, out = git(wt, "fetch", "--quiet", "--prune", "origin")
         if rc != 0:
-            return False, _auth_guidance(mask_embedded_credentials(
-                "Abruf fehlgeschlagen: " + (out or "unbekannter Fehler"))), result
+            return (
+                False,
+                _auth_guidance(
+                    mask_embedded_credentials(
+                        "Abruf fehlgeschlagen: " + (out or "unbekannter Fehler")
+                    )
+                ),
+                result,
+            )
         rc, _ = git(wt, "merge-base", "--is-ancestor", base_ref, "HEAD")
         if rc == 0:
-            return True, ("Bereits mergebar (" + base_ref
-                          + " ist Vorfahr von HEAD)."), result
+            return True, ("Bereits mergebar (" + base_ref + " ist Vorfahr von HEAD)."), result
         rc, out = git(wt, "merge", "--no-ff", "--no-edit", base_ref)
         if rc == 0:
             return True, "Basis " + base_ref + " gemergt.", result
         rc_conf, conflict_files = git(wt, "diff", "--name-only", "--diff-filter=U")
         if rc_conf == 0 and conflict_files.strip():
             result["conflict"] = True
-            result["paths"] = [line.strip() for line in conflict_files.splitlines()
-                               if line.strip()]
+            result["paths"] = [line.strip() for line in conflict_files.splitlines() if line.strip()]
             return False, ("Merge-Konflikt mit " + base_ref), result
-        return False, mask_embedded_credentials(
-            "Merge mit " + base_ref + " fehlgeschlagen: "
-            + (out or "unbekannter Fehler")), result
+        return (
+            False,
+            mask_embedded_credentials(
+                "Merge mit " + base_ref + " fehlgeschlagen: " + (out or "unbekannter Fehler")
+            ),
+            result,
+        )
     except Exception as error:  # noqa: BLE001; pylint: disable=broad-exception-caught
-        return False, mask_embedded_credentials(
-            "Merge nicht durchführbar: " + str(error)), result
+        return False, mask_embedded_credentials("Merge nicht durchführbar: " + str(error)), result
 
 
 def ensure_mergeable(project_path_config, worktree, base=""):
@@ -1521,12 +1659,18 @@ def ensure_mergeable(project_path_config, worktree, base=""):
             config = read_config(os.path.join(project, ".vibe", "project.env"))
             if not config["enabled"]:
                 result["performed"] = False
-                return True, ("GitHub ist für dieses Projekt nicht aktiv: "
-                              "Mergeability übersprungen."), result
+                return (
+                    True,
+                    ("GitHub ist für dieses Projekt nicht aktiv: " "Mergeability übersprungen."),
+                    result,
+                )
             base = config["base"] or default_base(wt)
             if not base:
-                return False, ("Basis-Branch unbekannt: GITHUB_BASE angeben "
-                               "oder origin/HEAD setzen."), result
+                return (
+                    False,
+                    ("Basis-Branch unbekannt: GITHUB_BASE angeben " "oder origin/HEAD setzen."),
+                    result,
+                )
             base_ref = "origin/" + base
         else:
             base_ref = str(base).strip()
@@ -1545,8 +1689,7 @@ def ensure_mergeable(project_path_config, worktree, base=""):
         result.update(sub)
         return ok, message, result
     except Exception as error:  # noqa: BLE001; pylint: disable=broad-exception-caught
-        return False, mask_embedded_credentials(
-            "Mergeability nicht prüfbar: " + str(error)), result
+        return False, mask_embedded_credentials("Mergeability nicht prüfbar: " + str(error)), result
 
 
 def clone(url, target_dir, timeout=TIMEOUT_GIT, branch=None):
@@ -1568,8 +1711,15 @@ def clone(url, target_dir, timeout=TIMEOUT_GIT, branch=None):
         raise ValueError("Zielordner fehlt")
     existed = os.path.lexists(target)
     extra = ["--branch", branch_name(branch)] if branch else []
-    rc, out = git(os.path.dirname(target) or ".",
-                  "clone", "--quiet", *extra, str(url), target, timeout=timeout)
+    rc, out = git(
+        os.path.dirname(target) or ".",
+        "clone",
+        "--quiet",
+        *extra,
+        str(url),
+        target,
+        timeout=timeout,
+    )
     if rc != 0 and not existed:
         shutil.rmtree(target, ignore_errors=True)
     # Fehlermeldungen von git können die Remote-Adresse samt eingebetteter
@@ -1585,8 +1735,9 @@ def check_api(url):
     raw = text.strip()
     parsed = urllib.parse.urlparse(raw)
     if parsed.scheme not in ("http", "https"):
-        raise ValueError("GitHub-API-Basis erwartet eine http(s)-Adresse "
-                         "(z. B. https://api.github.com)")
+        raise ValueError(
+            "GitHub-API-Basis erwartet eine http(s)-Adresse " "(z. B. https://api.github.com)"
+        )
     if not (parsed.netloc or "").strip():
         raise ValueError("GitHub-API-Basis erwartet einen Host")
     return raw
@@ -1595,8 +1746,7 @@ def check_api(url):
 def _http_json(method, url, *, token="", payload=None, timeout=TIMEOUT_HTTP):
     """Ein GitHub-REST-Aufruf; Fehler werden ohne Token verständlich gemeldet."""
     check_api(url)
-    headers = {"Accept": "application/vnd.github+json",
-               "User-Agent": "vibe"}
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "vibe"}
     data = None
     if payload is not None:
         data = json.dumps(payload).encode("utf-8")
@@ -1619,7 +1769,9 @@ def _http_json(method, url, *, token="", payload=None, timeout=TIMEOUT_HTTP):
             f"GitHub-Fehler {error.code}: {detail or error.reason or 'unbekannt.'}"
         ) from None
     except (urllib.error.URLError, OSError) as error:
-        raise GitHubError("GitHub nicht erreichbar: " + str(getattr(error, "reason", error))) from None
+        raise GitHubError(
+            "GitHub nicht erreichbar: " + str(getattr(error, "reason", error))
+        ) from None
     if not raw:
         return {}
     try:
@@ -1637,7 +1789,7 @@ def list_issues(repo, label=None, api=None, token=None, project=None):
     repo = str(repo or "").strip()
     if not RE_REPO.match(repo):
         raise GitHubError("Repository in owner/name angeben")
-    api_value = (api or OFFICIAL_API)
+    api_value = api or OFFICIAL_API
     token = token if token is not None else token_for_rest(api_value, project)
     api = api_value.rstrip("/")
     query = {"state": "open", "per_page": "100"}
@@ -1652,15 +1804,21 @@ def list_issues(repo, label=None, api=None, token=None, project=None):
     for item in results:
         if not isinstance(item, dict) or item.get("pull_request"):
             continue  # Merge-Requests erscheinen auch in der Issue-Liste
-        names = [str(l.get("name", "")) for l in item.get("labels", []) if isinstance(l, dict)]
+        names = [
+            str(label.get("name", ""))
+            for label in item.get("labels", [])
+            if isinstance(label, dict)
+        ]
         if wanted and wanted not in names:
             continue
-        issues.append({
-            "number": int(item.get("number") or 0),
-            "title": str(item.get("title") or "").strip(),
-            "html_url": str(item.get("html_url") or ""),
-            "labels": names,
-        })
+        issues.append(
+            {
+                "number": int(item.get("number") or 0),
+                "title": str(item.get("title") or "").strip(),
+                "html_url": str(item.get("html_url") or ""),
+                "labels": names,
+            }
+        )
     return [issue for issue in issues if issue["number"]]
 
 
@@ -1669,7 +1827,9 @@ def default_base(project_path):
     rc, out = git(project_path, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
     if rc != 0:
         return ""
-    return out.strip().replace("origin/", "", 1) if out.strip().startswith("origin/") else out.strip()
+    return (
+        out.strip().replace("origin/", "", 1) if out.strip().startswith("origin/") else out.strip()
+    )
 
 
 def set_head_default(project_path):
@@ -1678,8 +1838,17 @@ def set_head_default(project_path):
     return rc == 0
 
 
-def create_pull_request(project_path, repo, head, base=None, title=None, body=None,
-                        api=None, token=None, token_required=True):
+def create_pull_request(
+    project_path,
+    repo,
+    head,
+    base=None,
+    title=None,
+    body=None,
+    api=None,
+    token=None,
+    token_required=True,
+):
     """Stellt einen Merge-Request über die REST-API; nur mit Token.
 
     ``token_required=False`` ist der Automatik-Weg des Läufers
@@ -1694,12 +1863,13 @@ def create_pull_request(project_path, repo, head, base=None, title=None, body=No
     title = str(title or "").strip()
     if not title:
         raise GitHubError("Titel für den Merge-Request fehlt")
-    token = token if token is not None else token_for_rest(api or OFFICIAL_API,
-                                                           project)
+    token = token if token is not None else token_for_rest(api or OFFICIAL_API, project)
     if not token and token_required:
-        raise GitHubError("Kein GitHub-Zugangstoken in der Umgebung "
-                          "(GITHUB_TOKEN oder GH_TOKEN) gesetzt oder in der "
-                          "Karte hinterlegt.")
+        raise GitHubError(
+            "Kein GitHub-Zugangstoken in der Umgebung "
+            "(GITHUB_TOKEN oder GH_TOKEN) gesetzt oder in der "
+            "Karte hinterlegt."
+        )
     api = (api or OFFICIAL_API).rstrip("/")
     base = str(base or "").strip()
     if not base:
@@ -1707,19 +1877,15 @@ def create_pull_request(project_path, repo, head, base=None, title=None, body=No
         if not base or not _remote_branch_exists(project, base):
             # Ohne verlässliche Basis keine Rateanfrage: Der Nutzer gibt
             # base an oder setzt origin/HEAD (kein unbeteiligter Fernaufruf).
-            raise GitHubError("Basis-Branch (base) unbekannt: angeben "
-                              "oder origin/HEAD setzen")
+            raise GitHubError("Basis-Branch (base) unbekannt: angeben " "oder origin/HEAD setzen")
     url = api + "/repos/" + quote(repo) + "/pulls"
     payload = {"title": title, "head": head, "base": base, "body": str(body or "")}
     result = _http_json("POST", url, token=token, payload=payload)
-    return {"number": result.get("number"),
-            "url": result.get("html_url") or "",
-            "base": base}
+    return {"number": result.get("number"), "url": result.get("html_url") or "", "base": base}
 
 
 def _remote_branch_exists(project, branch):
-    rc, _ = git(project, "rev-parse", "--verify", "--quiet",
-                "refs/remotes/origin/" + branch)
+    rc, _ = git(project, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/" + branch)
     return rc == 0
 
 

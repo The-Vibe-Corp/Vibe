@@ -21,6 +21,7 @@ ohne die GitHub-Token-Logik aus ``vibe_github``; es gibt keine Netz-,
 Modell- oder Produktionszugriffe. Öffentliche Fehler sind verständliche
 ``ValueError``-Meldungen, damit die CLI sie ohne Traceback ausgeben kann.
 """
+
 import hashlib
 import io
 import os
@@ -47,8 +48,12 @@ def _git(cwd, *args):
     try:
         return subprocess.run(
             ["git", *[str(arg) for arg in args]],
-            cwd=str(cwd), env=env, capture_output=True, text=True,
-            timeout=GIT_TIMEOUT, check=False,
+            cwd=str(cwd),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=GIT_TIMEOUT,
+            check=False,
         )
     except (OSError, subprocess.SubprocessError) as error:
         raise RemoteError("git konnte nicht ausgeführt werden: " + str(error)) from error
@@ -61,8 +66,11 @@ def _git_bytes(cwd, *args):
     try:
         return subprocess.run(
             ["git", *[str(arg) for arg in args]],
-            cwd=str(cwd), env=env, capture_output=True,
-            timeout=GIT_TIMEOUT, check=False,
+            cwd=str(cwd),
+            env=env,
+            capture_output=True,
+            timeout=GIT_TIMEOUT,
+            check=False,
         )
     except (OSError, subprocess.SubprocessError) as error:
         raise RemoteError("git konnte nicht ausgeführt werden: " + str(error)) from error
@@ -93,8 +101,7 @@ def _detail(label, completed):
 
 def _url_rewrites(project):
     """Liefert alle ``url.<basis>.insteadOf``/``pushInsteadOf``-Werte."""
-    completed = _git(project, "config", "--get-regexp",
-                     r"^url\..*\.(insteadof|pushinsteadof)$")
+    completed = _git(project, "config", "--get-regexp", r"^url\..*\.(insteadof|pushinsteadof)$")
     if completed.returncode != 0:
         return []
     values = []
@@ -122,11 +129,11 @@ def _guard_bare_rewrites(project, bare):
         for candidate in candidates:
             if not candidate:
                 continue
-            if (bare_text.startswith(candidate)
-                    or bare_real.startswith(candidate)):
+            if bare_text.startswith(candidate) or bare_real.startswith(candidate):
                 raise RemoteError(
                     "Eine Git-URL-Umschreibung zeigt auf den lokalen Remote; der "
-                    "lokale Abschluss wird aus Sicherheitsgründen verweigert.")
+                    "lokale Abschluss wird aus Sicherheitsgründen verweigert."
+                )
 
 
 def _managed_bare(project, environ=None):
@@ -134,8 +141,8 @@ def _managed_bare(project, environ=None):
     bare = bare_repo_path(project, root=data_root(environ))
     if not bare:
         raise RemoteError(
-            "Keine Datenablage (VIBE_DATA): der lokale Remote ist nicht "
-            "verfügbar.")
+            "Keine Datenablage (VIBE_DATA): der lokale Remote ist nicht " "verfügbar."
+        )
     _guard_bare_rewrites(project, bare)
     return bare
 
@@ -181,7 +188,7 @@ def bare_repo_path(project, root=None):
 def _strip_file_url(url):
     text = str(url or "").strip()
     if text.startswith("file://"):
-        return text[len("file://"):]
+        return text[len("file://") :]
     return text
 
 
@@ -217,8 +224,7 @@ def _github_config(project):
     try:
         import vibe_github  # pylint: disable=import-outside-toplevel
 
-        return vibe_github.read_config(
-            os.path.join(str(project), ".vibe", "project.env"))
+        return vibe_github.read_config(os.path.join(str(project), ".vibe", "project.env"))
     except Exception:  # noqa: BLE001; pylint: disable=broad-exception-caught
         return {}
 
@@ -255,20 +261,18 @@ def _ensure_bare(project, base, bare):
             os.makedirs(parent, exist_ok=True)
         except OSError as error:
             raise RemoteError(
-                "Datenordner " + parent + " konnte nicht angelegt werden: "
-                + str(error)) from error
+                "Datenordner " + parent + " konnte nicht angelegt werden: " + str(error)
+            ) from error
         created = _git(project, "init", "--bare", "-q", "-b", base, bare)
         if created.returncode != 0:
             _detail("Bare-Repo anlegen", created)
-            raise RemoteError(
-                "Bare-Repo " + bare + " konnte nicht angelegt werden.")
+            raise RemoteError("Bare-Repo " + bare + " konnte nicht angelegt werden.")
     if not _origin_url(project):
         added = _git(project, "remote", "add", REMOTE_NAME, bare)
         if added.returncode != 0:
             _detail("Remote origin setzen", added)
             raise RemoteError("Remote origin konnte nicht gesetzt werden.")
-    exists = _git(bare, "show-ref", "--verify", "--quiet",
-                  "refs/heads/" + base)
+    exists = _git(bare, "show-ref", "--verify", "--quiet", "refs/heads/" + base)
     if exists.returncode == 0:
         return
     # Selbstheilung: Ein fehlender Basisbranch wird aus dem aktuellen
@@ -278,8 +282,8 @@ def _ensure_bare(project, base, bare):
     if seeded.returncode != 0:
         _detail("Basisbranch seeden", seeded)
         raise RemoteError(
-            "Basisbranch " + base + " konnte nicht in den lokalen Remote "
-            "übertragen werden.")
+            "Basisbranch " + base + " konnte nicht in den lokalen Remote " "übertragen werden."
+        )
 
 
 def prepare_local_remote(project, base, environ=None):
@@ -292,34 +296,43 @@ def prepare_local_remote(project, base, environ=None):
     if not _is_work_tree(project):
         raise RemoteError(
             project + " ist kein Git-Arbeitsbaum; ein lokaler Remote kann "
-            "nicht vorbereitet werden.")
+            "nicht vorbereitet werden."
+        )
     mode = remote_mode(project, environ)
     root = data_root(environ)
     if mode == "github":
-        return {"mode": "github", "bare": None,
-                "message": "GitHub ist aktiv: lokaler Bare-Remote nicht nötig."}
+        return {
+            "mode": "github",
+            "bare": None,
+            "message": "GitHub ist aktiv: lokaler Bare-Remote nicht nötig.",
+        }
     if mode == "skip":
-        return {"mode": "skip", "bare": None,
-                "message": "Keine Datenablage (VIBE_DATA): lokaler Remote "
-                           "wird übersprungen."}
+        return {
+            "mode": "skip",
+            "bare": None,
+            "message": "Keine Datenablage (VIBE_DATA): lokaler Remote " "wird übersprungen.",
+        }
     if mode == "foreign":
-        return {"mode": "foreign", "bare": None,
-                "message": "Origin zeigt auf ein anderes Ziel; der lokale "
-                           "Bare-Remote bleibt unangetastet. Bitte die "
-                           "Herkunft prüfen oder das Projekt ohne origin "
-                           "verwenden."}
+        return {
+            "mode": "foreign",
+            "bare": None,
+            "message": "Origin zeigt auf ein anderes Ziel; der lokale "
+            "Bare-Remote bleibt unangetastet. Bitte die "
+            "Herkunft prüfen oder das Projekt ohne origin "
+            "verwenden.",
+        }
     bare = bare_repo_path(project, root=root)
     _ensure_bare(project, base, bare)
-    return {"mode": "local", "bare": bare,
-            "message": "Lokaler Remote bereit: " + bare}
+    return {"mode": "local", "bare": bare, "message": "Lokaler Remote bereit: " + bare}
 
 
 def _baseline_members(archive):
     """Archiveinträge ohne jede ``.vibe``-Komponente (auch verschachtelt)."""
     members = []
     for member in archive.getmembers():
-        parts = [part for part in member.name.replace("\\", "/").split("/")
-                 if part not in ("", ".")]
+        parts = [
+            part for part in member.name.replace("\\", "/").split("/") if part not in ("", ".")
+        ]
         if ".vibe" in parts:
             continue
         members.append(member)
@@ -337,36 +350,29 @@ def create_baseline(project, base, target):
     project_real = os.path.realpath(str(project))
     target_text = str(target)
     if os.path.islink(target_text):
-        raise RemoteError(
-            "Das Baseline-Ziel darf kein symbolischer Link sein: " + target_text)
+        raise RemoteError("Das Baseline-Ziel darf kein symbolischer Link sein: " + target_text)
     target_real = os.path.realpath(target_text)
-    if target_real == project_real or target_real.startswith(
-            project_real + os.sep):
-        raise RemoteError(
-            "Die Baseline darf nicht innerhalb des Projekts liegen: "
-            + target_text)
+    if target_real == project_real or target_real.startswith(project_real + os.sep):
+        raise RemoteError("Die Baseline darf nicht innerhalb des Projekts liegen: " + target_text)
     if not os.path.basename(target_real).endswith("-baseline"):
-        raise RemoteError(
-            "Das Baseline-Ziel muss auf '-baseline' enden: " + target_text)
+        raise RemoteError("Das Baseline-Ziel muss auf '-baseline' enden: " + target_text)
     if os.path.lexists(target_text) or os.path.lexists(target_real):
         raise RemoteError(
-            "Das Baseline-Ziel existiert bereits und wird nicht überschrieben: "
-            + target_text)
+            "Das Baseline-Ziel existiert bereits und wird nicht überschrieben: " + target_text
+        )
     if not _is_work_tree(project):
-        raise RemoteError(
-            str(project) + " ist kein Git-Arbeitsbaum; keine Baseline möglich.")
+        raise RemoteError(str(project) + " ist kein Git-Arbeitsbaum; keine Baseline möglich.")
     archived = _git_bytes(project, "archive", "--format=tar", str(base))
     if archived.returncode != 0:
         _detail("Baseline archivieren", archived)
-        raise RemoteError(
-            "Baseline für " + str(base) + " konnte nicht erzeugt werden.")
+        raise RemoteError("Baseline für " + str(base) + " konnte nicht erzeugt werden.")
     parent = os.path.dirname(os.path.abspath(target_real))
     try:
         os.makedirs(parent, exist_ok=True)
     except OSError as error:
         raise RemoteError(
-            "Baseline-Ordner " + parent + " konnte nicht angelegt werden: "
-            + str(error)) from error
+            "Baseline-Ordner " + parent + " konnte nicht angelegt werden: " + str(error)
+        ) from error
     staging = tempfile.mkdtemp(prefix=".baseline-", dir=parent)
     try:
         payload = io.BytesIO(archived.stdout or b"")
@@ -380,8 +386,7 @@ def create_baseline(project, base, target):
         os.replace(staging, target_real)
     except (OSError, tarfile.TarError) as error:
         shutil.rmtree(staging, ignore_errors=True)
-        raise RemoteError(
-            "Baseline konnte nicht erstellt werden: " + target_text) from error
+        raise RemoteError("Baseline konnte nicht erstellt werden: " + target_text) from error
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)
         raise
@@ -436,8 +441,8 @@ class RemoteAdaptor:  # pylint: disable=too-few-public-methods
         retry = _git(self.project, "worktree", "remove", "--force", worktree)
         if retry.returncode != 0:
             warnings.append(
-                "WARNUNG: Arbeitskopie " + str(worktree)
-                + " konnte nicht entfernt werden.")
+                "WARNUNG: Arbeitskopie " + str(worktree) + " konnte nicht entfernt werden."
+            )
 
     def _branch_in_use(self, branch):
         # Die Prüfung nutzt ausdrücklich ``git worktree list --porcelain``,
@@ -446,8 +451,7 @@ class RemoteAdaptor:  # pylint: disable=too-few-public-methods
         if listed.returncode != 0:
             return False
         needle = "branch refs/heads/" + str(branch)
-        return any(line.strip() == needle
-                   for line in (listed.stdout or "").splitlines())
+        return any(line.strip() == needle for line in (listed.stdout or "").splitlines())
 
     def cleanup(self, worktree, branch, verified_squash=False, baseline=None):
         """Entfernt Arbeitskopie, Branch und Baseline; liefert Warnungen.
@@ -463,23 +467,25 @@ class RemoteAdaptor:  # pylint: disable=too-few-public-methods
             if self._branch_in_use(branch):
                 warnings.append(
                     "WARNUNG: Branch " + branch + " ist in einer Arbeitskopie "
-                    "ausgecheckt; Löschen übersprungen.")
+                    "ausgecheckt; Löschen übersprungen."
+                )
             else:
                 deleted = _git(self.project, "branch", "-d", branch)
                 if deleted.returncode != 0:
                     if verified_squash:
                         warnings.append(
                             "WARNUNG: Branch " + branch + " nach verifiziertem "
-                            "Squash-Merge mit -D entfernt.")
+                            "Squash-Merge mit -D entfernt."
+                        )
                         forced = _git(self.project, "branch", "-D", branch)
                         if forced.returncode != 0:
                             warnings.append(
-                                "WARNUNG: Branch " + branch
-                                + " konnte nicht entfernt werden.")
+                                "WARNUNG: Branch " + branch + " konnte nicht entfernt werden."
+                            )
                     else:
                         warnings.append(
-                            "WARNUNG: Branch " + branch
-                            + " konnte nicht entfernt werden.")
+                            "WARNUNG: Branch " + branch + " konnte nicht entfernt werden."
+                        )
         if baseline:
             baseline_text = str(baseline)
             if os.path.isdir(baseline_text) and not os.path.islink(baseline_text):
@@ -505,28 +511,30 @@ class LocalAdaptor(RemoteAdaptor):
             base_name = str(base or "").strip() or self._default_base()
             reference = REMOTE_NAME + "/" + base_name
             fetched = _git(
-                wt, "fetch", "--quiet", "--prune", bare,
-                "+refs/heads/" + base_name + ":refs/remotes/" + reference)
+                wt,
+                "fetch",
+                "--quiet",
+                "--prune",
+                bare,
+                "+refs/heads/" + base_name + ":refs/remotes/" + reference,
+            )
             if fetched.returncode != 0:
                 _detail("Basis abrufen", fetched)
                 return False, "Abruf vom lokalen Remote fehlgeschlagen.", result
             ancestor = _git(wt, "merge-base", "--is-ancestor", reference, "HEAD")
             if ancestor.returncode == 0:
-                return (True, "Bereits mergebar (" + reference
-                        + " ist Vorfahr von HEAD).", result)
+                return (True, "Bereits mergebar (" + reference + " ist Vorfahr von HEAD).", result)
             merged = _git(wt, "merge", "--no-ff", "--no-edit", reference)
             if merged.returncode == 0:
                 return True, "Basis " + reference + " gemergt.", result
             conflicts = _git(wt, "diff", "--name-only", "--diff-filter=U")
-            paths = [line.strip() for line in (conflicts.stdout or "").splitlines()
-                     if line.strip()]
+            paths = [line.strip() for line in (conflicts.stdout or "").splitlines() if line.strip()]
             if paths:
                 result["conflict"] = True
                 result["paths"] = paths
                 return False, "Merge-Konflikt mit " + reference, result
             _detail("Basis mergen", merged)
-            return (False, "Merge mit " + reference + " fehlgeschlagen.",
-                    result)
+            return (False, "Merge mit " + reference + " fehlgeschlagen.", result)
         except Exception as error:  # noqa: BLE001; pylint: disable=broad-exception-caught
             return False, "Merge nicht durchführbar: " + str(error), result
 
@@ -541,41 +549,55 @@ class LocalAdaptor(RemoteAdaptor):
         completed = _git(self.project, "push", bare, branch)
         if completed.returncode != 0:
             _detail("Branch übertragen", completed)
-            return False, ("Branch " + branch + " konnte nicht übertragen "
-                           "werden.")
+            return False, ("Branch " + branch + " konnte nicht übertragen " "werden.")
         return True, "Branch " + branch + " zum lokalen Remote übertragen."
 
     def open_merge_request(self, branch, base=None, package_id=None):
         branch = str(branch or "").strip()
         base_name = str(base or "").strip() or self._default_base()
-        result = {"branch": branch, "pr_url": "", "local": True,
-                  "base": base_name}
+        result = {"branch": branch, "pr_url": "", "local": True, "base": base_name}
         try:
             bare = _managed_bare(self.project, self.environ)
         except RemoteError as error:
             return False, str(error), result
         reference = REMOTE_NAME + "/" + base_name
         fetched = _git(
-            self.project, "fetch", "--quiet", "--prune", bare,
-            "+refs/heads/" + base_name + ":refs/remotes/" + reference)
+            self.project,
+            "fetch",
+            "--quiet",
+            "--prune",
+            bare,
+            "+refs/heads/" + base_name + ":refs/remotes/" + reference,
+        )
         if fetched.returncode != 0:
             _detail("Basis abrufen", fetched)
             return False, "Abruf vom lokalen Remote fehlgeschlagen.", result
-        ancestor = _git(self.project, "merge-base", "--is-ancestor",
-                        reference, branch)
+        ancestor = _git(self.project, "merge-base", "--is-ancestor", reference, branch)
         if ancestor.returncode != 0:
-            return (False, "Branch " + branch + " enthält " + reference
-                    + " nicht; der lokale Integrationsstand bleibt "
-                    "unverändert.", result)
-        pushed = _git(self.project, "push", bare,
-                      branch + ":" + base_name)
+            return (
+                False,
+                "Branch "
+                + branch
+                + " enthält "
+                + reference
+                + " nicht; der lokale Integrationsstand bleibt "
+                "unverändert.",
+                result,
+            )
+        pushed = _git(self.project, "push", bare, branch + ":" + base_name)
         if pushed.returncode != 0:
             _detail("Basis zusammenführen", pushed)
-            return (False, "Branch " + branch + " konnte nicht nach "
-                    + base_name + " zusammengeführt werden.", result)
+            return (
+                False,
+                "Branch " + branch + " konnte nicht nach " + base_name + " zusammengeführt werden.",
+                result,
+            )
         label = str(package_id or branch)
-        return (True, "Branch " + branch + " in " + base_name
-                + " übernommen (" + label + ").", result)
+        return (
+            True,
+            "Branch " + branch + " in " + base_name + " übernommen (" + label + ").",
+            result,
+        )
 
     def wait(self):
         return {"waiting": False}
@@ -588,8 +610,13 @@ class LocalAdaptor(RemoteAdaptor):
             return False, str(error)
         reference = REMOTE_NAME + "/" + base_name
         fetched = _git(
-            self.project, "fetch", "--quiet", "--prune", bare,
-            "+refs/heads/" + base_name + ":refs/remotes/" + reference)
+            self.project,
+            "fetch",
+            "--quiet",
+            "--prune",
+            bare,
+            "+refs/heads/" + base_name + ":refs/remotes/" + reference,
+        )
         if fetched.returncode != 0:
             _detail("Basis abrufen", fetched)
             return False, "Abruf vom lokalen Remote fehlgeschlagen."
@@ -597,16 +624,16 @@ class LocalAdaptor(RemoteAdaptor):
         if incoming.returncode != 0:
             _detail("Integrationsstand lesen", incoming)
             return False, "Integrationsstand " + reference + " nicht lesbar."
-        incoming_files = [line.strip()
-                          for line in (incoming.stdout or "").splitlines()
-                          if line.strip()]
+        incoming_files = [
+            line.strip() for line in (incoming.stdout or "").splitlines() if line.strip()
+        ]
         dirty = set()
         for args in (("diff", "--name-only"), ("diff", "--name-only", "--cached")):
             completed = _git(self.project, *args)
             if completed.returncode == 0:
-                dirty.update(line.strip()
-                             for line in (completed.stdout or "").splitlines()
-                             if line.strip())
+                dirty.update(
+                    line.strip() for line in (completed.stdout or "").splitlines() if line.strip()
+                )
         discarded = []
         for name in incoming_files:
             if name in dirty:
@@ -634,15 +661,15 @@ class GitHubAdaptor(RemoteAdaptor):
 
     def ensure_mergeable(self, worktree, base=None):
         github = self._github()
-        return github.ensure_mergeable(
-            self.project, str(worktree), base=str(base or ""))
+        return github.ensure_mergeable(self.project, str(worktree), base=str(base or ""))
 
     def push(self, branch):
         return self._github().push(self.project, str(branch))
 
     def open_merge_request(self, branch, base=None, package_id=None):
         performed, ok, message, result = self._github().complete_package(
-            self.project, str(branch), package_id=package_id)
+            self.project, str(branch), package_id=package_id
+        )
         return ok, message, result
 
     def wait(self):

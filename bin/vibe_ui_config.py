@@ -19,6 +19,7 @@ unbemerkt durch Defaults ersetzt werden (V-006).
 Dieses Modul startet keine Prozesse und liest nur ui.json im übergebenen
 Zustandsordner; beim Import wird keine Datei berührt.
 """
+
 import hashlib
 import ipaddress
 import json
@@ -43,6 +44,7 @@ except ImportError:
         os.path.join(os.path.dirname(os.path.realpath(__file__)), "vibe_paths.py"),
     )
     _spec = importlib.util.spec_from_loader(_loader.name, _loader)
+    assert _spec is not None
     vibe_paths = importlib.util.module_from_spec(_spec)
     sys.modules["vibe_paths"] = vibe_paths
     _loader.exec_module(vibe_paths)
@@ -137,18 +139,14 @@ def validate_language(value):
     würde.
     """
     if not isinstance(value, str) or value not in LANGUAGES:
-        raise ConfigError(
-            f"language muss einer der Werte {', '.join(LANGUAGES)} sein"
-        )
+        raise ConfigError(f"language muss einer der Werte {', '.join(LANGUAGES)} sein")
     return value
 
 
 def validate_currency(value):
     """Währung der Kostenanzeige; nur EUR und USD sind erlaubt (F34)."""
     if not isinstance(value, str) or value not in CURRENCIES:
-        raise ConfigError(
-            f"currency muss einer der Werte {', '.join(CURRENCIES)} sein"
-        )
+        raise ConfigError(f"currency muss einer der Werte {', '.join(CURRENCIES)} sein")
     return value
 
 
@@ -204,9 +202,7 @@ def save(state_dir, data):
     """
     cleaned = validate(data)
     target = _ui_path(state_dir)
-    descriptor, temporary = tempfile.mkstemp(
-        prefix=".ui-", suffix=".json", dir=state_dir
-    )
+    descriptor, temporary = tempfile.mkstemp(prefix=".ui-", suffix=".json", dir=state_dir)
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             json.dump(cleaned, handle, ensure_ascii=False, indent=2, sort_keys=True)
@@ -264,9 +260,7 @@ def client_allowed(data, client_ip):
 def _password_hash(password):
     """Gesalzener PBKDF2-Hash; das Kennwort selbst wird nie gespeichert."""
     salt = secrets.token_bytes(16)
-    digest = hashlib.pbkdf2_hmac(
-        "sha256", password.encode("utf-8"), salt, PBKDF2_ITERATIONS
-    )
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PBKDF2_ITERATIONS)
     return {
         "algo": "pbkdf2_sha256",
         "salt": salt.hex(),
@@ -303,9 +297,7 @@ def verify_password(data, password):
         expected = str(stored["hash"])
     except (KeyError, TypeError, ValueError):
         return False
-    digest = hashlib.pbkdf2_hmac(
-        "sha256", password.encode("utf-8"), salt, iterations
-    ).hex()
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations).hex()
     # compare_digest statt ==: kein Timing-Orakel beim Kennwortvergleich.
     return secrets.compare_digest(digest, expected)
 

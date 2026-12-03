@@ -33,6 +33,7 @@ Aufruf aus ``bin/vibe`` und ``bin/vibe-run.sh``:
   vibe_runs.py finish --runtime R --id ID [--exit-code N] [--state finished]
   vibe_runs.py rotate <logdatei> [--max-bytes N] [--keep N]
 """
+
 import argparse
 import contextlib
 import hashlib
@@ -44,21 +45,25 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import Any
 
 # Die Gemeinschaftsschicht liegt als Datei im selben bin-Ordner (Skriptpfad
 # ist sys.path[0]); aus ihr kommt die gemeinsame Verzeichnis-Fsync-Hilfe.
 import vibe_storage
 
+vibe_tickets: Any
 try:  # Neues Modul: ohne Installation bleibt vibe_runs importierbar.
     import vibe_tickets
 except ImportError:  # pragma: no cover - Installation ohne vibe_tickets
     vibe_tickets = None
 
+fcntl: Any
 try:  # Nur unter POSIX verfügbar; ohne Sperre bleibt der letzte Schreibvorgang gewinnen.
     import fcntl
 except ImportError:  # pragma: no cover - Windows ohne vibe-Betrieb
     fcntl = None
 
+vibe_usage: Any
 try:  # Neues Modul: ohne Installation bleibt vibe_runs importierbar.
     import vibe_usage
 except ImportError:  # pragma: no cover - Installation ohne vibe_usage
@@ -169,23 +174,37 @@ def output_tail(text, budget):
         return value
     return raw[-budget:].decode("utf-8", "ignore")
 
+
 # Pi 1.5.0 liefert im JSON-Modus (--mode json) genau diese Ereignistypen
 # (Pi-Dokumentation docs/json.md). Der Erfassungsfilter erkennt die Form
 # automatisch anhand des Ereignistyps; opencode nutzt eine andere Menge
 # (text/reasoning/error/tool_use), so dass sich beide Formen nicht stören.
 PI_EVENT_TYPES = (
     "session",
-    "agent_start", "agent_end", "agent_settled",
-    "turn_start", "turn_end",
-    "message_start", "message_update", "message_end",
-    "tool_execution_start", "tool_execution_update", "tool_execution_end",
-    "queue_update", "entry_appended", "session_info_changed",
+    "agent_start",
+    "agent_end",
+    "agent_settled",
+    "turn_start",
+    "turn_end",
+    "message_start",
+    "message_update",
+    "message_end",
+    "tool_execution_start",
+    "tool_execution_update",
+    "tool_execution_end",
+    "queue_update",
+    "entry_appended",
+    "session_info_changed",
     "thinking_level_changed",
-    "compaction_start", "compaction_end",
-    "auto_retry_start", "auto_retry_end",
-    "summarization_retry_scheduled", "summarization_retry_attempt_start",
+    "compaction_start",
+    "compaction_end",
+    "auto_retry_start",
+    "auto_retry_end",
+    "summarization_retry_scheduled",
+    "summarization_retry_attempt_start",
     "summarization_retry_finished",
-    "bash_execution_update", "extension_error",
+    "bash_execution_update",
+    "extension_error",
 )
 
 
@@ -209,14 +228,8 @@ def load_subagent_state(path):
     if not isinstance(data, dict):
         return {"session": "", "subagents": [], "history": []}
     session = data.get("session") if isinstance(data.get("session"), str) else ""
-    entries = [
-        dict(item) for item in data.get("subagents") or []
-        if isinstance(item, dict)
-    ]
-    history = [
-        dict(item) for item in data.get("history") or []
-        if isinstance(item, dict)
-    ]
+    entries = [dict(item) for item in data.get("subagents") or [] if isinstance(item, dict)]
+    history = [dict(item) for item in data.get("history") or [] if isinstance(item, dict)]
     return {"session": session, "subagents": entries, "history": history}
 
 
@@ -240,10 +253,8 @@ def _trim_subagent_entries(entries):
     """Begrenzt die aktive Liste auf MAX_SUBAGENTS; laufende bleiben bevorzugt."""
     if len(entries) <= MAX_SUBAGENTS:
         return
-    running = [item for item in entries
-               if item.get("status") not in SUBAGENT_FINISHED]
-    finished = [item for item in entries
-                if item.get("status") in SUBAGENT_FINISHED]
+    running = [item for item in entries if item.get("status") not in SUBAGENT_FINISHED]
+    finished = [item for item in entries if item.get("status") in SUBAGENT_FINISHED]
     room = max(0, MAX_SUBAGENTS - len(running))
     kept = running + (finished[-room:] if room else [])
     entries[:] = kept[-MAX_SUBAGENTS:]
@@ -252,7 +263,7 @@ def _trim_subagent_entries(entries):
 def _trim_subagent_history(history):
     """Begrenzt den Verlauf auf MAX_SUBAGENT_HISTORY; die ältesten fallen heraus."""
     if len(history) > MAX_SUBAGENT_HISTORY:
-        del history[:len(history) - MAX_SUBAGENT_HISTORY]
+        del history[: len(history) - MAX_SUBAGENT_HISTORY]
 
 
 def _history_entries(state):
@@ -287,8 +298,9 @@ def _retire_subagent(state, entry, status="", now=None):
     entries = state.get("subagents")
     if isinstance(entries, list):
         for index, item in enumerate(entries):
-            if item is entry or (session and isinstance(item, dict)
-                                 and item.get("session") == session):
+            if item is entry or (
+                session and isinstance(item, dict) and item.get("session") == session
+            ):
                 del entries[index]
                 break
     if status and entry.get("status") not in SUBAGENT_FINISHED:
@@ -298,7 +310,8 @@ def _retire_subagent(state, entry, status="", now=None):
     history = _history_entries(state)
     if session:
         history[:] = [
-            item for item in history
+            item
+            for item in history
             if not (isinstance(item, dict) and item.get("session") == session)
         ]
     record = dict(entry)
@@ -319,9 +332,10 @@ def _revive_subagent(state, entry):
     session = str(entry.get("session") or "")
     history = _history_entries(state)
     history[:] = [
-        item for item in history
-        if item is not entry and not (session and isinstance(item, dict)
-                                      and item.get("session") == session)
+        item
+        for item in history
+        if item is not entry
+        and not (session and isinstance(item, dict) and item.get("session") == session)
     ]
     entry["status"] = "running"
     entry["ended"] = 0
@@ -398,9 +412,12 @@ def _subagent_entry(state, session, agent, description):
                 return entry
         return None
     for entry in state["subagents"]:
-        if (not entry.get("session") and entry.get("agent") == agent
-                and entry.get("description") == description
-                and entry.get("status") == "running"):
+        if (
+            not entry.get("session")
+            and entry.get("agent") == agent
+            and entry.get("description") == description
+            and entry.get("status") == "running"
+        ):
             return entry
     return None
 
@@ -535,15 +552,18 @@ def translate_event(event, state, run=None):
             run_main = run.get("main") or ""
             if not run_main and isinstance(session, str) and session:
                 run["main"] = run_main = session
-            if isinstance(session, str) and session and run_main \
-                    and session != run_main:
+            if isinstance(session, str) and session and run_main and session != run_main:
                 return _capture_child_event(event, state, session)
-        elif isinstance(session, str) and session and known_session \
-                and session != known_session:
+        elif isinstance(session, str) and session and known_session and session != known_session:
             return _capture_child_event(event, state, session)
-    if (not isinstance(run, dict) and isinstance(session, str) and session
-            and known_session and session != known_session
-            and _known_subagent_session(state, session)):
+    if (
+        not isinstance(run, dict)
+        and isinstance(session, str)
+        and session
+        and known_session
+        and session != known_session
+        and _known_subagent_session(state, session)
+    ):
         # B12/GH-104: Eine bereits erfasste Kind-Session bleibt ein Subagent;
         # ihre späteren Ereignisse beleben den Eintrag wieder (auch aus dem
         # Verlauf), statt die Hauptsession zu ersetzen. F25 „zuletzt gewinnt“
@@ -618,8 +638,10 @@ def translate_event(event, state, run=None):
         retired = False
         changed = True
     for key, value in (
-        ("session", child_session), ("agent", agent),
-        ("description", description), ("prompt", prompt),
+        ("session", child_session),
+        ("agent", agent),
+        ("description", description),
+        ("prompt", prompt),
     ):
         if value and entry.get(key) != value:
             entry[key] = value
@@ -674,7 +696,8 @@ def _pi_result_text(result):
     texts = [
         block["text"]
         for block in content
-        if isinstance(block, dict) and block.get("type") == "text"
+        if isinstance(block, dict)
+        and block.get("type") == "text"
         and isinstance(block.get("text"), str)
     ]
     return "\n".join(texts)
@@ -682,10 +705,7 @@ def _pi_result_text(result):
 
 def _pi_tool_detail(inputs):
     """Kurzinfo einer Pi-Werkzeugausführung (analog opencode-Übersetzung)."""
-    detail = (
-        inputs.get("description") or inputs.get("command")
-        or inputs.get("filePath") or ""
-    )
+    detail = inputs.get("description") or inputs.get("command") or inputs.get("filePath") or ""
     return " ".join(str(detail).split())
 
 
@@ -726,7 +746,8 @@ def _pi_tool_lines(event, state, mode):
             elif retired:
                 _revive_subagent(state, entry)
             for key, value in (
-                ("session", tool_call), ("agent", str(inputs.get("agent") or "")),
+                ("session", tool_call),
+                ("agent", str(inputs.get("agent") or "")),
                 ("description", str(inputs.get("description") or "")),
             ):
                 if value and entry.get(key) != value:
@@ -765,7 +786,7 @@ def _pi_tool_lines(event, state, mode):
         entry = _pi_new_entry(tool_call, inputs, now)
         state["subagents"].append(entry)
         retired = False
-    ending = ("error" if failed else "completed")
+    ending = "error" if failed else "completed"
     if entry.get("status") != ending:
         entry["status"] = ending
     text = _pi_result_text(event.get("result"))
@@ -804,9 +825,7 @@ def translate_pi_event(event, state):
             return ["[Session] " + session_id], False
         return [], False
     if kind == "message_end":
-        message = (
-            event.get("message") if isinstance(event.get("message"), dict) else {}
-        )
+        message = event.get("message") if isinstance(event.get("message"), dict) else {}
         if message.get("role") != "assistant":
             return [], False
         content = message.get("content")
@@ -833,16 +852,27 @@ def translate_pi_event(event, state):
         # queue, compaction, retry) erzeugen keine Zeilen und keine
         # Zustandsänderung.
         return [], False
-    mode = kind[len("tool_execution_"):]
+    mode = kind[len("tool_execution_") :]
     if mode not in ("start", "update", "end"):
         return [], False
     return _pi_tool_lines(event, state, mode)
 
 
-def stream_events(stdin, emit, state_path, attempt=False, sessions=None,
-                  session_project="", session_name="", session_run="",
-                  session_agent="", session_harness="",
-                  session_worktree="", session_package="", session_branch=""):
+def stream_events(
+    stdin,
+    emit,
+    state_path,
+    attempt=False,
+    sessions=None,
+    session_project="",
+    session_name="",
+    session_run="",
+    session_agent="",
+    session_harness="",
+    session_worktree="",
+    session_package="",
+    session_branch="",
+):
     """Liest JSON-Zeilen von stdin, schreibt Klartext und pflegt den Zustand.
 
     Nicht-JSON-Zeilen (z. B. stderr des Agenten) werden unverändert
@@ -874,11 +904,12 @@ def stream_events(stdin, emit, state_path, attempt=False, sessions=None,
     # erst in diesem Strom entstehen, bleiben unberührt.
     if attempt and _retire_active_for_attempt(state):
         save_subagent_state(state_path, state)
-    run = {"attempt": bool(attempt), "main": "", "saw_main": False,
-           "unknown": {}}
+    run = {"attempt": bool(attempt), "main": "", "saw_main": False, "unknown": {}}
     # --sessions ist der Dateipfad <laufzeit>/sessions.json; die Registry
     # arbeitet auf dem Laufzeitordner und ergänzt den Dateinamen selbst.
-    registry = SessionRegistry(os.path.dirname(os.path.abspath(str(sessions)))) if sessions else None
+    registry = (
+        SessionRegistry(os.path.dirname(os.path.abspath(str(sessions)))) if sessions else None
+    )
     recorded = ""
 
     def capture(event, previous):
@@ -896,9 +927,14 @@ def stream_events(stdin, emit, state_path, attempt=False, sessions=None,
         if current == str(previous or "") and not seen:
             return
         registry.observe(
-            session=current, project=session_project, name=session_name,
-            run_id=session_run, agent=session_agent, harness=session_harness,
-            worktree_path=session_worktree, package_id=session_package,
+            session=current,
+            project=session_project,
+            name=session_name,
+            run_id=session_run,
+            agent=session_agent,
+            harness=session_harness,
+            worktree_path=session_worktree,
+            package_id=session_package,
             branch=session_branch,
         )
         # GH-99: Das Arbeitspaket ist der Eigentümer der Session. Die
@@ -907,8 +943,7 @@ def stream_events(stdin, emit, state_path, attempt=False, sessions=None,
         # nicht stören.
         if session_package and session_project and vibe_tickets is not None:
             try:
-                vibe_tickets.attach_session(
-                    session_project, session_package, current)
+                vibe_tickets.attach_session(session_project, session_package, current)
             except (ImportError, OSError, ValueError):
                 pass
         recorded = current
@@ -1042,12 +1077,13 @@ class RunRegistry:
         if not isinstance(runs, list):
             return []
         return [
-            record for record in runs
+            record
+            for record in runs
             if isinstance(record, dict) and isinstance(record.get("id"), str)
         ]
 
     def _write(self, runs):
-        text = json.dumps({"runs": runs[-self.keep:]}, indent=1, ensure_ascii=False) + "\n"
+        text = json.dumps({"runs": runs[-self.keep :]}, indent=1, ensure_ascii=False) + "\n"
         _atomic_write(self.path, text)
 
     def all(self):
@@ -1079,17 +1115,28 @@ class RunRegistry:
         """Jüngster Eintrag, wahlweise für einen Projektpfad oder einen Schlüssel."""
         real = os.path.realpath(os.path.abspath(project)) if project else None
         for record in reversed(self._read()):
-            if real is not None and os.path.realpath(
-                os.path.abspath(str(record.get("project", "")))
-            ) != real:
+            if (
+                real is not None
+                and os.path.realpath(os.path.abspath(str(record.get("project", "")))) != real
+            ):
                 continue
             if key is not None and record.get("key") != key:
                 continue
             return dict(record)
         return None
 
-    def start(self, project, name, key, agent, session="", log="", verify_log="",
-              run_id=None, state="running"):
+    def start(
+        self,
+        project,
+        name,
+        key,
+        agent,
+        session="",
+        log="",
+        verify_log="",
+        run_id=None,
+        state="running",
+    ):
         """Legt einen Lauf an oder aktualisiert ihn (gleiche ID = gleicher Lauf)."""
         record = {
             "id": run_id or new_run_id(key),
@@ -1111,8 +1158,7 @@ class RunRegistry:
             self._write(runs)
         return dict(record)
 
-    def finish(self, run_id, exit_code=None, state="finished", note="",
-               only_live=False):
+    def finish(self, run_id, exit_code=None, state="finished", note="", only_live=False):
         """Beendet einen Lauf; ein unbekannter Lauf bleibt unbekannt (None).
 
         ``note`` wird nur gespeichert, wenn er nicht leer ist. ``only_live``
@@ -1186,8 +1232,11 @@ class SessionRegistry:
         if not isinstance(data, dict):
             data = {}
         limit = data.get("limit")
-        if (isinstance(limit, bool) or not isinstance(limit, int)
-                or not 1 <= limit <= SESSION_LIMIT_MAX):
+        if (
+            isinstance(limit, bool)
+            or not isinstance(limit, int)
+            or not 1 <= limit <= SESSION_LIMIT_MAX
+        ):
             limit = SESSION_LIMIT_DEFAULT
         entries = data.get("sessions")
         if not isinstance(entries, list):
@@ -1195,7 +1244,8 @@ class SessionRegistry:
         return {
             "limit": int(limit),
             "sessions": [
-                dict(item) for item in entries
+                dict(item)
+                for item in entries
                 if isinstance(item, dict) and isinstance(item.get("session"), str)
             ],
             "project_limits": self._read_project_limits(data.get("project_limits")),
@@ -1208,8 +1258,11 @@ class SessionRegistry:
             return {}
         limits = {}
         for key, value in raw.items():
-            if (isinstance(value, bool) or not isinstance(value, int)
-                    or not 1 <= value <= SESSION_LIMIT_MAX):
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, int)
+                or not 1 <= value <= SESSION_LIMIT_MAX
+            ):
                 continue
             real = os.path.realpath(os.path.abspath(str(key)))
             limits[real] = int(value)
@@ -1228,18 +1281,23 @@ class SessionRegistry:
                 value = _epoch_number(item.get("last_seen")) if isinstance(item, dict) else None
                 return value if value is not None else 0
 
-            ranked = sorted(
-                range(len(sessions)), key=lambda index: (seen_at(index), index)
-            )[-SESSION_LIMIT_MAX:]
+            ranked = sorted(range(len(sessions)), key=lambda index: (seen_at(index), index))[
+                -SESSION_LIMIT_MAX:
+            ]
             keep = set(ranked)
             sessions = [item for index, item in enumerate(sessions) if index in keep]
-        text = json.dumps(
-            {"limit": int(data.get("limit", SESSION_LIMIT_DEFAULT)),
-             "sessions": sessions,
-             "project_limits": self._read_project_limits(
-                 data.get("project_limits"))},
-            indent=1, ensure_ascii=False,
-        ) + "\n"
+        text = (
+            json.dumps(
+                {
+                    "limit": int(data.get("limit", SESSION_LIMIT_DEFAULT)),
+                    "sessions": sessions,
+                    "project_limits": self._read_project_limits(data.get("project_limits")),
+                },
+                indent=1,
+                ensure_ascii=False,
+            )
+            + "\n"
+        )
         _atomic_write(self.path, text)
 
     def all(self):
@@ -1253,8 +1311,19 @@ class SessionRegistry:
                 return dict(entry)
         return None
 
-    def observe(self, session, project, name, run_id, agent, harness, now=None,
-                worktree_path="", package_id="", branch=""):
+    def observe(
+        self,
+        session,
+        project,
+        name,
+        run_id,
+        agent,
+        harness,
+        now=None,
+        worktree_path="",
+        package_id="",
+        branch="",
+    ):
         """Erfasst die Session (Upsert) und liefert den gespeicherten Eintrag.
 
         Ungültige Kennungen werden ohne jede Dateiänderung ignoriert. Beim
@@ -1268,28 +1337,30 @@ class SessionRegistry:
         with self._locked():
             data = self._read()
             entries = data["sessions"]
-            entry = next(
-                (item for item in entries if item.get("session") == session), None)
+            entry = next((item for item in entries if item.get("session") == session), None)
             if entry is None:
                 entry = {"session": session, "first_seen": moment}
                 entries.append(entry)
-            elif (isinstance(entry.get("first_seen"), bool)
-                  or not isinstance(entry.get("first_seen"), int)):
+            elif isinstance(entry.get("first_seen"), bool) or not isinstance(
+                entry.get("first_seen"), int
+            ):
                 entry["first_seen"] = moment
             previous = entry.get("last_seen")
             if isinstance(previous, bool) or not isinstance(previous, int):
                 previous = moment
-            entry.update({
-                "project": os.path.realpath(os.path.abspath(str(project or ""))),
-                "name": str(name or ""),
-                "run_id": str(run_id or ""),
-                "agent": str(agent or ""),
-                "harness": str(harness or ""),
-                "last_seen": max(moment, previous),
-                "worktree_path": str(worktree_path or ""),
-                "package_id": str(package_id or ""),
-                "branch": str(branch or ""),
-            })
+            entry.update(
+                {
+                    "project": os.path.realpath(os.path.abspath(str(project or ""))),
+                    "name": str(name or ""),
+                    "run_id": str(run_id or ""),
+                    "agent": str(agent or ""),
+                    "harness": str(harness or ""),
+                    "last_seen": max(moment, previous),
+                    "worktree_path": str(worktree_path or ""),
+                    "package_id": str(package_id or ""),
+                    "branch": str(branch or ""),
+                }
+            )
             self._write(data)
             return dict(entry)
 
@@ -1299,10 +1370,12 @@ class SessionRegistry:
 
     def set_limit(self, value):
         """Setzt den Standard (1..100), ohne die Einträge zu verändern."""
-        if (isinstance(value, bool) or not isinstance(value, int)
-                or not 1 <= value <= SESSION_LIMIT_MAX):
-            raise ValueError(
-                f"Session-Limit muss 1 bis {SESSION_LIMIT_MAX} sein: {value!r}")
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or not 1 <= value <= SESSION_LIMIT_MAX
+        ):
+            raise ValueError(f"Session-Limit muss 1 bis {SESSION_LIMIT_MAX} sein: {value!r}")
         with self._locked():
             data = self._read()
             data["limit"] = int(value)
@@ -1320,10 +1393,12 @@ class SessionRegistry:
 
     def set_project_limit(self, project, value):
         """Setzt das Limit für ein Projekt (1..100), ohne die Einträge zu ändern."""
-        if (isinstance(value, bool) or not isinstance(value, int)
-                or not 1 <= value <= SESSION_LIMIT_MAX):
-            raise ValueError(
-                f"Session-Limit muss 1 bis {SESSION_LIMIT_MAX} sein: {value!r}")
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or not 1 <= value <= SESSION_LIMIT_MAX
+        ):
+            raise ValueError(f"Session-Limit muss 1 bis {SESSION_LIMIT_MAX} sein: {value!r}")
         if not str(project or "").strip():
             raise ValueError("Projektpfad fehlt")
         key = self._project_key(project)
@@ -1379,10 +1454,9 @@ class SessionRegistry:
             data = self._read()
             before = len(data["sessions"])
             data["sessions"] = [
-                entry for entry in data["sessions"]
-                if os.path.realpath(
-                    os.path.abspath(str(entry.get("worktree_path") or ""))
-                ) != real
+                entry
+                for entry in data["sessions"]
+                if os.path.realpath(os.path.abspath(str(entry.get("worktree_path") or ""))) != real
             ]
             if len(data["sessions"]) != before:
                 self._write(data)
@@ -1394,7 +1468,8 @@ class SessionRegistry:
         Kosten gespült und die Zuordnungen am Paket bereinigt wurden.
         """
         wanted = {
-            value for value in (sessions or [])
+            value
+            for value in (sessions or [])
             if isinstance(value, str) and SESSION_ID_RE.fullmatch(value)
         }
         if not wanted:
@@ -1403,8 +1478,7 @@ class SessionRegistry:
             data = self._read()
             before = len(data["sessions"])
             data["sessions"] = [
-                entry for entry in data["sessions"]
-                if entry.get("session") not in wanted
+                entry for entry in data["sessions"] if entry.get("session") not in wanted
             ]
             if len(data["sessions"]) != before:
                 self._write(data)
@@ -1455,9 +1529,14 @@ def _clean_registry_id(value):
 def _clean_registry_branch(value):
     """Branch-Name des Worktree-Registers; ungültig → Leerwert."""
     text = str(value or "").strip()
-    if (not text or not BRANCH_RE.match(text) or ".." in text
-            or text.endswith(".lock") or text.endswith("/")
-            or text.endswith(".")):
+    if (
+        not text
+        or not BRANCH_RE.match(text)
+        or ".." in text
+        or text.endswith(".lock")
+        or text.endswith("/")
+        or text.endswith(".")
+    ):
         return ""
     return text
 
@@ -1492,20 +1571,21 @@ class WorktreeRegistry:
         entries = data.get("worktrees")
         if not isinstance(entries, list):
             entries = []
-        return {"worktrees": [
-            dict(item) for item in entries
-            if isinstance(item, dict)
-            and isinstance(item.get("project"), str)
-            and isinstance(item.get("id"), str)
-        ]}
+        return {
+            "worktrees": [
+                dict(item)
+                for item in entries
+                if isinstance(item, dict)
+                and isinstance(item.get("project"), str)
+                and isinstance(item.get("id"), str)
+            ]
+        }
 
     def _write(self, data):
-        text = json.dumps({"worktrees": data["worktrees"]},
-                          indent=1, ensure_ascii=False) + "\n"
+        text = json.dumps({"worktrees": data["worktrees"]}, indent=1, ensure_ascii=False) + "\n"
         _atomic_write(self.path, text)
 
-    def register(self, project, id, branch, path, base_commit,
-                 pr_url="", session="", state=""):
+    def register(self, project, id, branch, path, base_commit, pr_url="", session="", state=""):
         """Legt einen Eintrag an oder aktualisiert ihn (Upsert über project+id).
 
         ``created`` bleibt beim Aktualisieren erhalten; ``updated`` wird neu
@@ -1522,21 +1602,27 @@ class WorktreeRegistry:
         with self._locked():
             data = self._read()
             entry = next(
-                (item for item in data["worktrees"]
-                 if item.get("project") == project and item.get("id") == pid),
-                None)
+                (
+                    item
+                    for item in data["worktrees"]
+                    if item.get("project") == project and item.get("id") == pid
+                ),
+                None,
+            )
             if entry is None:
                 entry = {"project": project, "id": pid, "created": now}
                 data["worktrees"].append(entry)
-            entry.update({
-                "branch": branch,
-                "path": path,
-                "base_commit": str(base_commit or ""),
-                "pr_url": str(pr_url or ""),
-                "session": str(session or ""),
-                "state": str(state or ""),
-                "updated": now,
-            })
+            entry.update(
+                {
+                    "branch": branch,
+                    "path": path,
+                    "base_commit": str(base_commit or ""),
+                    "pr_url": str(pr_url or ""),
+                    "session": str(session or ""),
+                    "state": str(state or ""),
+                    "updated": now,
+                }
+            )
             self._write(data)
             return dict(entry)
 
@@ -1555,7 +1641,8 @@ class WorktreeRegistry:
             data = self._read()
             before = len(data["worktrees"])
             data["worktrees"] = [
-                item for item in data["worktrees"]
+                item
+                for item in data["worktrees"]
                 if not (item.get("project") == project and item.get("id") == id)
             ]
             if len(data["worktrees"]) != before:
@@ -1567,8 +1654,7 @@ class WorktreeRegistry:
         if project is None:
             return [dict(item) for item in entries]
         project = os.path.realpath(os.path.abspath(str(project)))
-        return [dict(item) for item in entries
-                if item.get("project") == project]
+        return [dict(item) for item in entries if item.get("project") == project]
 
 
 def session_overview(runtime, project=None, limit=None, text=None):
@@ -1587,10 +1673,10 @@ def session_overview(runtime, project=None, limit=None, text=None):
         # globale Limit. Ein explizites Limit gewinnt immer.
         override = registry.project_limit(project) if project else None
         effective = override if override is not None else registry.limit()
-    elif (isinstance(limit, bool) or not isinstance(limit, int)
-          or not 1 <= limit <= SESSION_LIMIT_MAX):
-        raise ValueError(
-            f"Session-Limit muss 1 bis {SESSION_LIMIT_MAX} sein: {limit!r}")
+    elif (
+        isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= SESSION_LIMIT_MAX
+    ):
+        raise ValueError(f"Session-Limit muss 1 bis {SESSION_LIMIT_MAX} sein: {limit!r}")
     else:
         effective = int(limit)
 
@@ -1598,15 +1684,13 @@ def session_overview(runtime, project=None, limit=None, text=None):
     if project:
         real = os.path.realpath(os.path.abspath(str(project)))
         entries = [
-            item for item in entries
+            item
+            for item in entries
             if os.path.realpath(os.path.abspath(str(item.get("project") or ""))) == real
         ]
     if text:
         needle = str(text).lower()
-        entries = [
-            item for item in entries
-            if needle in str(item.get("session") or "").lower()
-        ]
+        entries = [item for item in entries if needle in str(item.get("session") or "").lower()]
     # Review Minor: Zeitfelder defensiv überführen. Ein beschädigter
     # last_seen-Wert darf weder Liste noch API noch UI abbrechen; der Eintrag
     # wird übersprungen. Die Sortierung läuft danach über die Zahlenwerte.
@@ -1683,9 +1767,10 @@ def prune_orphans(runtime, project=None, note="extern beendet (Sitzung fehlt)"):
     for record in registry.all():
         if record.get("state") not in LIVE_STATES:
             continue
-        if real is not None and os.path.realpath(
-            os.path.abspath(str(record.get("project") or ""))
-        ) != real:
+        if (
+            real is not None
+            and os.path.realpath(os.path.abspath(str(record.get("project") or ""))) != real
+        ):
             continue
         session = str(record.get("session") or "")
         state = tmux_session_state(session)
@@ -1695,8 +1780,7 @@ def prune_orphans(runtime, project=None, note="extern beendet (Sitzung fehlt)"):
         if state:
             running += 1
             continue
-        registry.finish(record["id"], exit_code=None, state="ended",
-                        note=note, only_live=True)
+        registry.finish(record["id"], exit_code=None, state="ended", note=note, only_live=True)
         ended += 1
     return ended, running, unknown
 
@@ -1725,9 +1809,7 @@ def choose_key(project, runtime, preferred=""):
 
 def _state(value):
     if value not in STATES:
-        raise argparse.ArgumentTypeError(
-            "Zustand muss einer von " + ", ".join(STATES) + " sein"
-        )
+        raise argparse.ArgumentTypeError("Zustand muss einer von " + ", ".join(STATES) + " sein")
     return value
 
 
@@ -1762,13 +1844,12 @@ def build_parser():
     finish.add_argument("--state", type=_state, default="finished")
     finish.add_argument("--note", default="")
     finish.add_argument(
-        "--only-live", action="store_true",
+        "--only-live",
+        action="store_true",
         help="bereits beendete Einträge unverändert lassen",
     )
 
-    prune = sub.add_parser(
-        "prune", help="verwaiste Live-Einträge als ended markieren"
-    )
+    prune = sub.add_parser("prune", help="verwaiste Live-Einträge als ended markieren")
     prune.add_argument("--runtime", required=True)
     prune.add_argument("--project", default="")
     prune.add_argument("--note", default="extern beendet (Sitzung fehlt)")
@@ -1784,7 +1865,8 @@ def build_parser():
     )
     stream.add_argument("--state", required=True, help="Zustandsdatei <log>.state.json")
     stream.add_argument(
-        "--attempt", action="store_true",
+        "--attempt",
+        action="store_true",
         help="Strom ist genau ein Agentenlauf; erste Session ist die Hauptsession",
     )
     # AP19: Ohne --sessions bleibt der Filter unverändert; die Zusatzangaben
@@ -1823,8 +1905,10 @@ def build_parser():
     sessions_finish_package.add_argument("--project", required=True)
     sessions_finish_package.add_argument("--id", required=True)
     sessions_finish_package.add_argument(
-        "--keep-registry", action="store_true",
-        help="Registereinträge der Hauptsession behalten (Läufer-Erfolgspfad)")
+        "--keep-registry",
+        action="store_true",
+        help="Registereinträge der Hauptsession behalten (Läufer-Erfolgspfad)",
+    )
 
     sessions_resume = sub.add_parser(
         "sessions-resume",
@@ -1834,14 +1918,16 @@ def build_parser():
     sessions_resume.add_argument("--id", required=True)
 
     worktree_get = sub.add_parser(
-        "worktree-get", help="Worktree-Eintrag als JSON oder 'none' (AP4)",
+        "worktree-get",
+        help="Worktree-Eintrag als JSON oder 'none' (AP4)",
     )
     worktree_get.add_argument("--runtime", required=True)
     worktree_get.add_argument("--project", required=True)
     worktree_get.add_argument("--id", required=True)
 
     worktree_register = sub.add_parser(
-        "worktree-register", help="Worktree-Eintrag anlegen/aktualisieren (AP4)",
+        "worktree-register",
+        help="Worktree-Eintrag anlegen/aktualisieren (AP4)",
     )
     worktree_register.add_argument("--runtime", required=True)
     worktree_register.add_argument("--project", required=True)
@@ -1854,7 +1940,8 @@ def build_parser():
     worktree_register.add_argument("--state", default="")
 
     worktree_unregister = sub.add_parser(
-        "worktree-unregister", help="Worktree-Eintrag entfernen (AP4)",
+        "worktree-unregister",
+        help="Worktree-Eintrag entfernen (AP4)",
     )
     worktree_unregister.add_argument("--runtime", required=True)
     worktree_unregister.add_argument("--project", required=True)
@@ -1875,16 +1962,25 @@ def main(argv=None):
         return 0
     if args.command == "start":
         record = RunRegistry(args.runtime).start(
-            project=args.project, name=args.name, key=args.key, agent=args.agent,
-            session=args.session, log=args.log, verify_log=args.verify_log,
-            run_id=args.id or None, state=args.state,
+            project=args.project,
+            name=args.name,
+            key=args.key,
+            agent=args.agent,
+            session=args.session,
+            log=args.log,
+            verify_log=args.verify_log,
+            run_id=args.id or None,
+            state=args.state,
         )
         print(record["id"])
         return 0
     if args.command == "finish":
         record = RunRegistry(args.runtime).finish(
-            args.id, exit_code=args.exit_code, state=args.state,
-            note=args.note, only_live=args.only_live,
+            args.id,
+            exit_code=args.exit_code,
+            state=args.state,
+            note=args.note,
+            only_live=args.only_live,
         )
         if record is None:
             print(f"Unbekannter Lauf: {args.id}", file=sys.stderr)
@@ -1892,24 +1988,32 @@ def main(argv=None):
         print(record["id"])
         return 0
     if args.command == "prune":
-        ended, running, unknown = prune_orphans(
-            args.runtime, args.project or None, args.note
+        ended, running, unknown = prune_orphans(args.runtime, args.project or None, args.note)
+        print(
+            f"{ended} verwaiste Einträge beendet, {running} laufen weiter, "
+            f"{unknown} nicht prüfbar."
         )
-        print(f"{ended} verwaiste Einträge beendet, {running} laufen weiter, "
-              f"{unknown} nicht prüfbar.")
         return 0
     if args.command == "rotate":
         rotate_log(args.path, max_bytes=args.max_bytes, keep=args.keep)
         return 0
     if args.command == "stream":
+
         def emit(line):
             sys.stdout.write(str(line) + "\n")
             sys.stdout.flush()
+
         stream_events(
-            sys.stdin, emit, args.state, attempt=args.attempt,
-            sessions=args.sessions, session_project=args.session_project,
-            session_name=args.session_name, session_run=args.session_run,
-            session_agent=args.session_agent, session_harness=args.session_harness,
+            sys.stdin,
+            emit,
+            args.state,
+            attempt=args.attempt,
+            sessions=args.sessions,
+            session_project=args.session_project,
+            session_name=args.session_name,
+            session_run=args.session_run,
+            session_agent=args.session_agent,
+            session_harness=args.session_harness,
             session_worktree=args.session_worktree,
             session_package=args.session_package,
             session_branch=args.session_branch,
@@ -1923,8 +2027,7 @@ def main(argv=None):
         return 0
     if args.command == "sessions-finish-package":
         try:
-            finish_package(args.project, args.id, args.runtime,
-                           forget=not args.keep_registry)
+            finish_package(args.project, args.id, args.runtime, forget=not args.keep_registry)
         except (OSError, ValueError) as error:
             print(str(error), file=sys.stderr)
             return 1
@@ -1942,9 +2045,14 @@ def main(argv=None):
         return 0
     if args.command == "worktree-register":
         entry = WorktreeRegistry(args.runtime).register(
-            project=args.project, id=args.id, branch=args.branch, path=args.path,
-            base_commit=args.base_commit, pr_url=args.pr_url,
-            session=args.session, state=args.state,
+            project=args.project,
+            id=args.id,
+            branch=args.branch,
+            path=args.path,
+            base_commit=args.base_commit,
+            pr_url=args.pr_url,
+            session=args.session,
+            state=args.state,
         )
         if entry is None:
             print("FEHLT: ungültiger Worktree-Eintrag", file=sys.stderr)

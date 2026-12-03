@@ -15,6 +15,7 @@ Paketabschluss wird seit GH-48 in den Ticketspeicher ``.vibe/tickets.json``
 übernommen. Die Arbeitskopie erhält das aktuelle Ticket als sichtbare Datei
 ``TICKET-<ID>.json`` und eine Kopie der Arbeitsnotiz ``AGENTS.md``.
 """
+
 import argparse
 import json
 import os
@@ -27,6 +28,7 @@ from pathlib import Path
 if os.path.dirname(os.path.realpath(__file__)) not in sys.path:
     sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import vibe_tickets  # pylint: disable=wrong-import-position
+
 EXIT_OK = 0
 EXIT_NONE = 1
 EXIT_USAGE = 2
@@ -45,7 +47,8 @@ def _github_module():
     except ImportError as error:
         raise SystemExit(
             "GitHub-Befehl nicht verfügbar: vibe_github.py fehlt in der "
-            "Installation (" + str(error) + ")") from error
+            "Installation (" + str(error) + ")"
+        ) from error
     return vibe_github
 
 
@@ -60,7 +63,8 @@ def _issues_module():
     except ImportError as error:
         raise SystemExit(
             "Issues-Sync nicht verfügbar: vibe_issues.py fehlt in der "
-            "Installation (" + str(error) + ")") from error
+            "Installation (" + str(error) + ")"
+        ) from error
     return vibe_issues
 
 
@@ -75,7 +79,8 @@ def _remote_module():
     except ImportError as error:
         raise SystemExit(
             "Remote-Befehl nicht verfügbar: vibe_remote.py fehlt in der "
-            "Installation (" + str(error) + ")") from error
+            "Installation (" + str(error) + ")"
+        ) from error
     return vibe_remote
 
 
@@ -112,9 +117,7 @@ ID_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9_-]*\d+")
 # profiles.json ist Nutzerzustand; ein Name mit Pfadanteilen darf nie in eine
 # Dateiprüfung außerhalb der Agentenordner führen.
 AGENT_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
-VERDICT_PATTERN = re.compile(
-    r"(?im)^\s*(?:[-*]\s*)?verdict\s*:\s*\**\s*PASS\b"
-)
+VERDICT_PATTERN = re.compile(r"(?im)^\s*(?:[-*]\s*)?verdict\s*:\s*\**\s*PASS\b")
 
 # Arbeitsnotizen sind Laufzeitstand, kein versionierter Produktinhalt. Seit
 # GH-48 ist AGENTS.md die einzige Arbeitsnotiz; die getrennten Ledger
@@ -238,8 +241,7 @@ def copy_work_notes(project, worktree):
         source = project / name
         if not source.is_file():
             continue
-        if name == PROJECT_RULES_FILE and _file_has_uncommitted_changes(
-                project, name):
+        if name == PROJECT_RULES_FILE and _file_has_uncommitted_changes(project, name):
             skipped.append(name)
             continue
         write_text_atomic(worktree / name, read_text(source))
@@ -348,10 +350,16 @@ def sync_ticket(project, worktree, pid, require_commit=True):
         return False, "Nachweis-Commit für " + pid + " fehlt oder ist nicht vorhanden."
     if vibe_tickets.find(vibe_tickets.load(project), pid) is None:
         return False, "Ticket " + pid + " fehlt im Ticketspeicher."
-    vibe_tickets.update(project, pid, state="done", commit=commit,
-                        test=record.get("test") or "",
-                        pr_url=record.get("pr_url") or "",
-                        blocked_reason="", waiting_note="")
+    vibe_tickets.update(
+        project,
+        pid,
+        state="done",
+        commit=commit,
+        test=record.get("test") or "",
+        pr_url=record.get("pr_url") or "",
+        blocked_reason="",
+        waiting_note="",
+    )
     return True, pid + " in den Ticketspeicher übernommen."
 
 
@@ -393,10 +401,7 @@ def commit_is_ancestor(project, revision, base):
     """True, wenn ``revision`` bereits im Stand ``base`` enthalten ist."""
     if not revision or not base:
         return False
-    return (
-        run_git(project, "merge-base", "--is-ancestor", revision, base).returncode
-        == 0
-    )
+    return run_git(project, "merge-base", "--is-ancestor", revision, base).returncode == 0
 
 
 def priority(record):
@@ -504,8 +509,11 @@ def _validate_branch_name(name):
     """Prüft einen Branch-Namen gegen die Repository-Regeln (B16)."""
     if not name or len(name) > MAX_BRANCH_LENGTH:
         raise ValueError(
-            "Branch-Name ist leer oder länger als " + str(MAX_BRANCH_LENGTH)
-            + " Zeichen: " + repr(name))
+            "Branch-Name ist leer oder länger als "
+            + str(MAX_BRANCH_LENGTH)
+            + " Zeichen: "
+            + repr(name)
+        )
     if ".." in name or name.endswith(".lock"):
         raise ValueError("Branch-Name enthält unerlaubte Zeichenfolgen: " + name)
     segments = name.split("/")
@@ -514,12 +522,12 @@ def _validate_branch_name(name):
     if any(not BRANCH_SEGMENT_RE.match(segment) for segment in segments):
         raise ValueError(
             "Branch-Name darf nur Kleinbuchstaben, Ziffern und Bindestriche "
-            "enthalten ('/' trennt Segmente): " + name)
-    if any(segment.startswith("-") or segment.endswith("-")
-           for segment in segments):
+            "enthalten ('/' trennt Segmente): " + name
+        )
+    if any(segment.startswith("-") or segment.endswith("-") for segment in segments):
         raise ValueError(
-            "Branch-Segment darf nicht mit einem Bindestrich beginnen oder "
-            "enden: " + name)
+            "Branch-Segment darf nicht mit einem Bindestrich beginnen oder " "enden: " + name
+        )
 
 
 def package_branch_name(project, pid, pattern=None):
@@ -532,13 +540,11 @@ def package_branch_name(project, pid, pattern=None):
     """
     if pattern is None:
         values = read_env(Path(project) / ".vibe" / "project.env")
-        pattern = values.get(PACKAGE_BRANCH_PATTERN_KEY) or \
-            DEFAULT_PACKAGE_BRANCH_PATTERN
+        pattern = values.get(PACKAGE_BRANCH_PATTERN_KEY) or DEFAULT_PACKAGE_BRANCH_PATTERN
     if not str(pattern).strip():
         raise ValueError("Ungültiges Branch-Muster: Muster ist leer.")
 
-    owner = _kebab(run_git(project, "config", "--get", "user.name").stdout.strip()) \
-        or "vibe"
+    owner = _kebab(run_git(project, "config", "--get", "user.name").stdout.strip()) or "vibe"
     slug = _kebab(_package_title(project, pid))[:24].rstrip("-") or "paket"
     replacements = {
         "owner": owner,
@@ -549,8 +555,7 @@ def package_branch_name(project, pid, pattern=None):
     def substitute(match):
         key = match.group(1)
         if key not in ("owner", "id", "slug"):
-            raise ValueError("Unbekanntes Platzhalter-Muster im Branch-Muster: "
-                             + "{" + key + "}")
+            raise ValueError("Unbekanntes Platzhalter-Muster im Branch-Muster: " + "{" + key + "}")
         return replacements[key]
 
     name = BRANCH_PLACEHOLDER_RE.sub(substitute, str(pattern))
@@ -564,9 +569,9 @@ def package_branch_name(project, pid, pattern=None):
     if listing.returncode == 0:
         for line in listing.stdout.splitlines():
             if line.startswith("branch "):
-                branch = line[len("branch "):].strip()
+                branch = line[len("branch ") :].strip()
                 if branch.startswith("refs/heads/"):
-                    branch = branch[len("refs/heads/"):]
+                    branch = branch[len("refs/heads/") :]
                 worktree_branches.add(branch)
 
     for attempt in range(1, MAX_BRANCH_COLLISIONS + 1):
@@ -574,17 +579,25 @@ def package_branch_name(project, pid, pattern=None):
         if len(candidate) > MAX_BRANCH_LENGTH:
             break
         exists = (
-            run_git(project, "rev-parse", "--verify", "--quiet",
-                    "refs/heads/" + candidate).returncode == 0
-            or run_git(project, "rev-parse", "--verify", "--quiet",
-                       "refs/remotes/origin/" + candidate).returncode == 0
+            run_git(
+                project, "rev-parse", "--verify", "--quiet", "refs/heads/" + candidate
+            ).returncode
+            == 0
+            or run_git(
+                project, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/" + candidate
+            ).returncode
+            == 0
             or candidate in worktree_branches
         )
         if not exists:
             return candidate
     raise ValueError(
-        "Kein freier Branch-Name für " + name + " nach "
-        + str(MAX_BRANCH_COLLISIONS) + " Versuchen gefunden.")
+        "Kein freier Branch-Name für "
+        + name
+        + " nach "
+        + str(MAX_BRANCH_COLLISIONS)
+        + " Versuchen gefunden."
+    )
 
 
 def select_package(project, skip=None, state_path=None, prefer=""):
@@ -617,22 +630,19 @@ def select_package(project, skip=None, state_path=None, prefer=""):
         pid = record.get("id")
         if pid and pid not in located:
             located[pid] = record
-    done = {pid for pid, record in located.items()
-            if record.get("state") == "done"}
+    done = {pid for pid, record in located.items() if record.get("state") == "done"}
 
     def _ready(pid):
         record = located[pid]
         if record.get("state") not in ("open", "in-progress"):
             return False
         return not any(
-            dep in located and dep not in done
-            for dep in (record.get("dependencies") or [])
+            dep in located and dep not in done for dep in (record.get("dependencies") or [])
         )
 
     chosen = None
     preferred = str(prefer or "").strip()
-    if (preferred and preferred in located
-            and preferred not in done and preferred not in skip):
+    if preferred and preferred in located and preferred not in done and preferred not in skip:
         chosen = (preferred, False)
     if chosen is None:
         for pid in package_order(project):
@@ -694,10 +704,7 @@ def ensure_project_exclude(project):
     exclude = Path(git_dir.stdout.strip()) / "info" / "exclude"
     exclude.parent.mkdir(parents=True, exist_ok=True)
     lines = read_text(exclude).splitlines()
-    missing = [
-        entry for entry in (".vibe/tmp/", ".vibe/") + WORK_NOTE_FILES
-        if entry not in lines
-    ]
+    missing = [entry for entry in (".vibe/tmp/", ".vibe/") + WORK_NOTE_FILES if entry not in lines]
     if missing:
         text = read_text(exclude)
         if text and not text.endswith("\n"):
@@ -723,7 +730,8 @@ def role_agents(state_dir, role):
     if not isinstance(roles, dict):
         return []
     return [
-        name for name, value in roles.items()
+        name
+        for name, value in roles.items()
         if isinstance(name, str) and value == role and AGENT_NAME_PATTERN.match(name)
     ]
 
@@ -743,8 +751,7 @@ def agent_for_role(role, state_dir, project, agents_dir):
     return candidates[0] if candidates else ""
 
 
-def preflight_errors(project, agents_dir, tester, reviewer, state_dir=None,
-                     allow_dirty=False):
+def preflight_errors(project, agents_dir, tester, reviewer, state_dir=None, allow_dirty=False):
     """Prüft die Startbedingungen und liefert alle Befunde als Liste.
 
     Eine fehlende TESTER-Zuordnung wird aus der Rolle ``tester`` in
@@ -808,8 +815,8 @@ def _question_modules():
     try:
         # Späte Einbindung ist Absicht: Ein unvollständiger Auslieferungsstand
         # ohne F16 darf bereits das Laden dieses Moduls nicht abbrechen.
-        import vibe_questions  # pylint: disable=import-outside-toplevel
         import vibe_autonomous  # pylint: disable=import-outside-toplevel
+        import vibe_questions  # pylint: disable=import-outside-toplevel
     except ImportError:
         return None, None
     return vibe_questions, vibe_autonomous
@@ -824,8 +831,7 @@ def _assist_text(project_name, errors, intro=""):
         lines.append("- " + str(error).replace("\n", "\n  "))
     lines.append("")
     lines.append(
-        "Bitte die genannten Voraussetzungen herstellen und danach "
-        "'Erneut prüfen' wählen."
+        "Bitte die genannten Voraussetzungen herstellen und danach " "'Erneut prüfen' wählen."
     )
     lines.append(
         "'Agent behebt die Befunde' beauftragt den Agenten, die Befunde im "
@@ -842,8 +848,7 @@ def _assist_text(project_name, errors, intro=""):
 def _agent_instruction(errors):
     """Auftrag an den Agenten, der ohne Freitext aus den Befunden entsteht."""
     lines = [
-        "Behebe die folgenden Befunde im Projektordner, ohne fremde "
-        "Änderungen zu verwerfen:"
+        "Behebe die folgenden Befunde im Projektordner, ohne fremde " "Änderungen zu verwerfen:"
     ]
     for error in errors:
         lines.append("- " + str(error).replace("\n", "\n  "))
@@ -880,23 +885,36 @@ def _autonomous_result(errors, rounds):
             + str(ASSIST_AUTONOMOUS_REPAIR_ROUNDS)
             + " Runde beendet; der Befund besteht weiter."
         )
-        return _assist_result(errors + [
-            "Autonome Reparatur nach "
-            + str(ASSIST_AUTONOMOUS_REPAIR_ROUNDS)
-            + " Runde beendet; der Befund besteht weiter."
-        ], "max")
+        return _assist_result(
+            errors
+            + [
+                "Autonome Reparatur nach "
+                + str(ASSIST_AUTONOMOUS_REPAIR_ROUNDS)
+                + " Runde beendet; der Befund besteht weiter."
+            ],
+            "max",
+        )
     print(
         "PREFLIGHT: Autonomer Modus aktiv; Agent wird ohne Rückfrage mit der "
         "Behebung der Befunde beauftragt."
     )
-    return _assist_result(
-        errors, "agent", _agent_instruction(errors), "autonomous"
-    )
+    return _assist_result(errors, "agent", _agent_instruction(errors), "autonomous")
 
 
-def assist_preflight(project, agents_dir, tester, reviewer, state_dir=None,
-                     runtime=None, project_name="", timeout=ASSIST_DEFAULT_TIMEOUT,
-                     rounds=0, allow_dirty=False, intro="", max_rounds=None):
+def assist_preflight(
+    project,
+    agents_dir,
+    tester,
+    reviewer,
+    state_dir=None,
+    runtime=None,
+    project_name="",
+    timeout=ASSIST_DEFAULT_TIMEOUT,
+    rounds=0,
+    allow_dirty=False,
+    intro="",
+    max_rounds=None,
+):
     """Führt den Preflight mit F16-Rückfragen zu einem startbaren Stand.
 
     Liefert ein Ergebnis mit den zuletzt bestehenden Befunden und der nächsten
@@ -916,7 +934,11 @@ def assist_preflight(project, agents_dir, tester, reviewer, state_dir=None,
     """
     questions, autonomous = _question_modules()
     errors = preflight_errors(
-        project, agents_dir, tester, reviewer, state_dir,
+        project,
+        agents_dir,
+        tester,
+        reviewer,
+        state_dir,
         allow_dirty=allow_dirty,
     )
     if not errors:
@@ -928,10 +950,9 @@ def assist_preflight(project, agents_dir, tester, reviewer, state_dir=None,
     if autonomous.is_enabled(runtime, name):
         return _autonomous_result(errors, rounds)
     if rounds >= limit:
-        return _assist_result(errors + [
-            "Rückfrage-Assistenz nach " + str(limit)
-            + " Runden beendet."
-        ], "max")
+        return _assist_result(
+            errors + ["Rückfrage-Assistenz nach " + str(limit) + " Runden beendet."], "max"
+        )
 
     for _round in range(limit):
         try:
@@ -951,8 +972,11 @@ def assist_preflight(project, agents_dir, tester, reviewer, state_dir=None,
             return _assist_result(errors, "unavailable")
         print(
             "PREFLIGHT: Rückfrage " + qid + " gestellt; Antwort im Dashboard "
-            "oder mit: vibe answer --runtime " + runtime + " " + qid
-            + " --option <1|2|3> oder --text \"Anweisung\""
+            "oder mit: vibe answer --runtime "
+            + runtime
+            + " "
+            + qid
+            + ' --option <1|2|3> oder --text "Anweisung"'
         )
         try:
             mode, answer = questions.wait_for(
@@ -963,19 +987,22 @@ def assist_preflight(project, agents_dir, tester, reviewer, state_dir=None,
             )
         except ValueError as error:
             print("PREFLIGHT: Rückfrage " + qid + " nicht lesbar: " + str(error))
-            return _assist_result(errors + [
-                "Rückfrage " + qid + " nicht lesbar; Lauf abgebrochen."
-            ], "invalid")
+            return _assist_result(
+                errors + ["Rückfrage " + qid + " nicht lesbar; Lauf abgebrochen."], "invalid"
+            )
         if mode == "stop":
             return _autonomous_result(errors, rounds)
         if mode != "answer":
             print(
-                "PREFLIGHT: Keine Antwort auf Rückfrage " + qid
-                + " innerhalb von " + f"{timeout:g}" + " s."
+                "PREFLIGHT: Keine Antwort auf Rückfrage "
+                + qid
+                + " innerhalb von "
+                + f"{timeout:g}"
+                + " s."
             )
-            return _assist_result(errors + [
-                "Rückfrage " + qid + " blieb ohne Antwort; Lauf abgebrochen."
-            ], "timeout")
+            return _assist_result(
+                errors + ["Rückfrage " + qid + " blieb ohne Antwort; Lauf abgebrochen."], "timeout"
+            )
         option = answer.get("option")
         text = answer.get("text")
         instruction = text.strip() if isinstance(text, str) else ""
@@ -983,51 +1010,55 @@ def assist_preflight(project, agents_dir, tester, reviewer, state_dir=None,
             # Freitext hat Vorrang: Der Nutzer gibt dem Agenten eine Anweisung,
             # wie die Befunde zu beheben sind. Die Ausführung übernimmt der
             # Aufrufer im Projektordner; danach wird erneut geprüft.
-            print(
-                "PREFLIGHT: Anweisung des Nutzers erhalten; Agent wird "
-                "beauftragt."
-            )
+            print("PREFLIGHT: Anweisung des Nutzers erhalten; Agent wird " "beauftragt.")
             return _assist_result(errors, "agent", instruction, "user")
         if option == 1:
             print("PREFLIGHT: Lauf auf Wunsch abgebrochen.")
             return _assist_result(errors, "abort")
         if option == ASSIST_AGENT_OPTION:
-            print(
-                "PREFLIGHT: Agent wird beauftragt, die Befunde zu beheben."
-            )
-            return _assist_result(
-                errors, "agent", _agent_instruction(errors), "findings"
-            )
+            print("PREFLIGHT: Agent wird beauftragt, die Befunde zu beheben.")
+            return _assist_result(errors, "agent", _agent_instruction(errors), "findings")
         if option != 0:
             print(
-                "PREFLIGHT: Ungültige Antwort auf Rückfrage " + qid
-                + " (Option " + repr(option) + "); Lauf abgebrochen."
+                "PREFLIGHT: Ungültige Antwort auf Rückfrage "
+                + qid
+                + " (Option "
+                + repr(option)
+                + "); Lauf abgebrochen."
             )
-            return _assist_result(errors + [
-                "Ungültige Antwort auf Rückfrage " + qid + "; Lauf abgebrochen."
-            ], "invalid")
+            return _assist_result(
+                errors + ["Ungültige Antwort auf Rückfrage " + qid + "; Lauf abgebrochen."],
+                "invalid",
+            )
         errors = preflight_errors(
-            project, agents_dir, tester, reviewer, state_dir,
+            project,
+            agents_dir,
+            tester,
+            reviewer,
+            state_dir,
             allow_dirty=allow_dirty,
         )
         if not errors:
             return _assist_result([], "pass")
         if autonomous.is_enabled(runtime, name):
             return _autonomous_result(errors, rounds)
-    return _assist_result(errors + [
-        "Rückfrage-Assistenz nach " + str(limit) + " Runden beendet."
-    ], "max")
+    return _assist_result(
+        errors + ["Rückfrage-Assistenz nach " + str(limit) + " Runden beendet."], "max"
+    )
 
 
 def _barrier_text(project_name, package_id, reason):
     """Formuliert die Rückfrage an der blockierten Schranke."""
     lines = [
-        "Projekt '" + project_name + "', Arbeitspaket " + package_id
+        "Projekt '"
+        + project_name
+        + "', Arbeitspaket "
+        + package_id
         + ": Die Abschlussschranke ist nicht erfüllt; das Paket ist "
         "blockiert.",
         "",
-        "Grund: " + (reason.strip() if isinstance(reason, str) and reason.strip()
-                     else "nicht angegeben"),
+        "Grund: "
+        + (reason.strip() if isinstance(reason, str) and reason.strip() else "nicht angegeben"),
         "",
         "'Paket überspringen und Lauf fortsetzen' lässt das Paket ungemergt "
         "blockiert zurück und arbeitet mit den weiteren Paketen weiter. "
@@ -1043,8 +1074,9 @@ def _barrier_text(project_name, package_id, reason):
     return text
 
 
-def assist_barrier(project, package_id, reason="", runtime=None,
-                   project_name="", timeout=ASSIST_DEFAULT_TIMEOUT):
+def assist_barrier(
+    project, package_id, reason="", runtime=None, project_name="", timeout=ASSIST_DEFAULT_TIMEOUT
+):
     """Stellt die Schranken-Rückfrage für ein blockiertes Paket (AP10).
 
     Analog ``assist_preflight`` über F16, aber unabhängig von
@@ -1074,7 +1106,8 @@ def assist_barrier(project, package_id, reason="", runtime=None,
     name = project_name or os.path.basename(os.path.normpath(str(project)))
     if autonomous.is_enabled(runtime, name):
         print(
-            "BARRIER: Autonomer Modus aktiv für " + name
+            "BARRIER: Autonomer Modus aktiv für "
+            + name
             + "; der Agent überspringt das blockierte Paket."
         )
         return _assist_result(errors, "autonomous")
@@ -1095,8 +1128,11 @@ def assist_barrier(project, package_id, reason="", runtime=None,
         return _assist_result(errors, "unavailable")
     print(
         "BARRIER: Rückfrage " + qid + " gestellt; Antwort im Dashboard "
-        "oder mit: vibe answer --runtime " + runtime + " " + qid
-        + " --option <1|2|3> oder --text \"Anweisung\""
+        "oder mit: vibe answer --runtime "
+        + runtime
+        + " "
+        + qid
+        + ' --option <1|2|3> oder --text "Anweisung"'
     )
     try:
         mode, answer = questions.wait_for(
@@ -1107,31 +1143,33 @@ def assist_barrier(project, package_id, reason="", runtime=None,
         )
     except ValueError as error:
         print("BARRIER: Rückfrage " + qid + " nicht lesbar: " + str(error))
-        return _assist_result(errors + [
-            "Rückfrage " + qid + " nicht lesbar; Lauf abgebrochen."
-        ], "invalid")
+        return _assist_result(
+            errors + ["Rückfrage " + qid + " nicht lesbar; Lauf abgebrochen."], "invalid"
+        )
     if mode == "stop":
         print("BARRIER: Autonomer Modus aktiv; keine Rückfrage mehr.")
         return _assist_result(errors, "autonomous")
     if mode != "answer":
         print(
-            "BARRIER: Keine Antwort auf Rückfrage " + qid
-            + " innerhalb von " + f"{timeout:g}" + " s."
+            "BARRIER: Keine Antwort auf Rückfrage "
+            + qid
+            + " innerhalb von "
+            + f"{timeout:g}"
+            + " s."
         )
-        return _assist_result(errors + [
-            "Rückfrage " + qid + " blieb ohne Antwort; Lauf abgebrochen."
-        ], "timeout")
+        return _assist_result(
+            errors + ["Rückfrage " + qid + " blieb ohne Antwort; Lauf abgebrochen."], "timeout"
+        )
     option = answer.get("option")
     text = answer.get("text")
     instruction = text.strip() if isinstance(text, str) else ""
     if instruction:
-        print(
-            "BARRIER: Anweisung des Nutzers erhalten; Agent wird beauftragt."
-        )
+        print("BARRIER: Anweisung des Nutzers erhalten; Agent wird beauftragt.")
         return _assist_result(errors, "agent", instruction, "user")
     if option == BARRIER_SKIP_OPTION:
         print(
-            "BARRIER: Paket " + package_id
+            "BARRIER: Paket "
+            + package_id
             + " wird auf Nutzerentscheidung übersprungen; der Lauf setzt fort."
         )
         return _assist_result(errors, "skip")
@@ -1139,17 +1177,18 @@ def assist_barrier(project, package_id, reason="", runtime=None,
         print("BARRIER: Lauf auf Nutzerentscheidung abgebrochen.")
         return _assist_result(errors, "abort")
     if option == BARRIER_AGENT_OPTION:
-        print(
-            "BARRIER: Agent wird beauftragt, die Befunde zu beheben."
-        )
+        print("BARRIER: Agent wird beauftragt, die Befunde zu beheben.")
         return _assist_result(errors, "agent", "", "findings")
     print(
-        "BARRIER: Ungültige Antwort auf Rückfrage " + qid
-        + " (Option " + repr(option) + "); Lauf abgebrochen."
+        "BARRIER: Ungültige Antwort auf Rückfrage "
+        + qid
+        + " (Option "
+        + repr(option)
+        + "); Lauf abgebrochen."
     )
-    return _assist_result(errors + [
-        "Ungültige Antwort auf Rückfrage " + qid + "; Lauf abgebrochen."
-    ], "invalid")
+    return _assist_result(
+        errors + ["Ungültige Antwort auf Rückfrage " + qid + "; Lauf abgebrochen."], "invalid"
+    )
 
 
 def mark_blocked(project, pid, note):
@@ -1203,8 +1242,10 @@ def mark_start(project, pid):
     if record.get("state") == "in-progress":
         return False, "Ticket " + pid + " ist bereits in Bearbeitung."
     if record.get("state") != "open":
-        return False, ("Ticket " + pid + " wird nicht gestartet "
-                       "(nur offene Tickets beginnen die Bearbeitung).")
+        return False, (
+            "Ticket " + pid + " wird nicht gestartet "
+            "(nur offene Tickets beginnen die Bearbeitung)."
+        )
 
     github = _github_module()
     config = github.read_config(project / ".vibe" / "project.env")
@@ -1214,9 +1255,11 @@ def mark_start(project, pid):
             _issues_module().set_issue_state(project, config, pid, "in-progress")
         except github.GitHubError:
             vibe_tickets.update(project, pid, state="in-progress")
-            return True, ("Ticket " + pid + " lokal in Bearbeitung gesetzt; "
-                          "das GitHub-Label konnte nicht gesetzt werden "
-                          "(best effort, der Sync gleicht später ab).")
+            return True, (
+                "Ticket " + pid + " lokal in Bearbeitung gesetzt; "
+                "das GitHub-Label konnte nicht gesetzt werden "
+                "(best effort, der Sync gleicht später ab)."
+            )
         return True, "Ticket " + pid + " in Bearbeitung."
 
     vibe_tickets.update(project, pid, state="in-progress")
@@ -1258,14 +1301,12 @@ def gate_errors(project, pid, base):
         try:
             record = vibe_tickets.read_ticket_file(project / ticket_name)
         except ValueError as error:
-            errors.append("Ticket-Datei " + ticket_name + " ist nicht lesbar: "
-                          + str(error))
+            errors.append("Ticket-Datei " + ticket_name + " ist nicht lesbar: " + str(error))
 
     commit = ""
     if record is not None:
         if record.get("state") != "done":
-            errors.append("Ticket " + pid + " ist nicht erledigt "
-                          "(state muss 'done' sein).")
+            errors.append("Ticket " + pid + " ist nicht erledigt " "(state muss 'done' sein).")
         commit = record.get("commit") or ""
         if not record.get("test"):
             errors.append("Nachweis für " + pid + " fehlt: das test-Feld ist leer.")
@@ -1284,8 +1325,12 @@ def gate_errors(project, pid, base):
             errors.append("Kein Commit seit dem Integrationsstand.")
         if not any(subject.startswith(pid + ":") for _, subject in commits):
             errors.append("Commit mit Präfix '" + pid + ":' fehlt.")
-    if record is not None and commit and not commit_exists(project, commit) \
-            and not already_integrated:
+    if (
+        record is not None
+        and commit
+        and not commit_exists(project, commit)
+        and not already_integrated
+    ):
         errors.append("Nachweis-Commit " + commit + " ist im Repository nicht vorhanden.")
 
     feature = project / "docs" / "features" / (pid + ".md")
@@ -1302,8 +1347,7 @@ def gate_errors(project, pid, base):
             review_ok = True
     if not review_ok:
         errors.append(
-            "Jüngstes Review mit 'Verdict: PASS' fehlt (docs/reviews/"
-            + pid + "-review*.md)."
+            "Jüngstes Review mit 'Verdict: PASS' fehlt (docs/reviews/" + pid + "-review*.md)."
         )
 
     dirty = dirty_report(project)
@@ -1331,8 +1375,7 @@ def classify_output(exit_code, text):
 
 def status_report(project):
     """Liefert offene, wartende, blockierte, erledigte und Entwurf-Pakete."""
-    report = {"open": [], "waiting": [], "blocked": [], "done": [],
-              "draft": []}
+    report = {"open": [], "waiting": [], "blocked": [], "done": [], "draft": []}
     for record in vibe_tickets.load(project):
         pid = record.get("id")
         if not pid:
@@ -1406,11 +1449,13 @@ def priority_view(project):
             selected = select_package(project, skip=skip, state_path=state)
             if selected is None:
                 break
-            queue.append({
-                "id": selected["id"],
-                "ordered": selected["ordered"],
-                "title": selected["title"],
-            })
+            queue.append(
+                {
+                    "id": selected["id"],
+                    "ordered": selected["ordered"],
+                    "title": selected["title"],
+                }
+            )
             skip.add(selected["id"])
     # Standardordnung wie im Fallback von select_package, ohne Ready-Prüfung,
     # damit gesperrte/wartende Pakete ihre spätere Position behalten. Der
@@ -1427,13 +1472,14 @@ def priority_view(project):
         candidates.append((key, record))
     candidates.sort(key=lambda item: item[0])
     for _, record in candidates:
-        standard.append({
-            "id": record["id"],
-            "title": record.get("title"),
-            "status": _status(record),
-        })
-    return {"key": ORDER_KEY, "order": entries, "queue": queue,
-            "standard": standard}
+        standard.append(
+            {
+                "id": record["id"],
+                "title": record.get("title"),
+                "status": _status(record),
+            }
+        )
+    return {"key": ORDER_KEY, "order": entries, "queue": queue, "standard": standard}
 
 
 def normalize_order(project, text):
@@ -1464,16 +1510,18 @@ def normalize_order(project, text):
             seen.add(token)
             order.append(token)
     if unknown:
-        raise ValueError(
-            "Unbekannte Kennungen (nicht im Ticketspeicher): "
-            + ", ".join(unknown))
+        raise ValueError("Unbekannte Kennungen (nicht im Ticketspeicher): " + ", ".join(unknown))
     return order
 
 
 def command_select(args):
     """Befehl ``select``: wählt ein Paket und gibt seine Kennung aus."""
-    selected = select_package(args.project, skip=args.skip, state_path=args.state,
-                              prefer=getattr(args, "prefer", "") or "")
+    selected = select_package(
+        args.project,
+        skip=args.skip,
+        state_path=args.state,
+        prefer=getattr(args, "prefer", "") or "",
+    )
     if selected is None:
         return EXIT_NONE
     print(selected["id"])
@@ -1502,19 +1550,25 @@ def command_preflight(args):
             try:
                 with open(args.action_file, "w", encoding="utf-8") as handle:
                     json.dump(result, handle, ensure_ascii=False)
-            except OSError as error:
-                print("PREFLIGHT: Aktionsdatei nicht schreibbar: " + str(error))
+            except OSError as exc:
+                print("PREFLIGHT: Aktionsdatei nicht schreibbar: " + str(exc))
                 return EXIT_USAGE
     else:
         errors = preflight_errors(
-            args.project, args.agents_dir, args.tester, args.reviewer, args.state,
+            args.project,
+            args.agents_dir,
+            args.tester,
+            args.reviewer,
+            args.state,
             allow_dirty=args.allow_dirty,
         )
     if args.allow_dirty:
         dirty = dirty_report(args.project)
         if dirty:
-            print("HINWEIS: Lauf trotz nicht committeter Änderungen; sie "
-                  "bleiben unverändert:\n" + dirty)
+            print(
+                "HINWEIS: Lauf trotz nicht committeter Änderungen; sie "
+                "bleiben unverändert:\n" + dirty
+            )
     for error in errors:
         print("BLOCKIERT: " + error)
     return EXIT_USAGE if errors else EXIT_OK
@@ -1534,24 +1588,26 @@ def command_copy_notes(args):
         if not ok:
             print("FEHLT: Ticket " + pid + " fehlt im Ticketspeicher.")
             return EXIT_NONE
-        print("OK: " + vibe_tickets.ticket_file_name(pid)
-              + " in die Arbeitskopie übernommen.")
+        print("OK: " + vibe_tickets.ticket_file_name(pid) + " in die Arbeitskopie übernommen.")
     copied, skipped = copy_work_notes(args.project, args.worktree)
     for name in copied:
         print("OK: " + name + " in die Arbeitskopie übernommen.")
     for name in skipped:
-        print("HINWEIS: " + name + " hat nicht committete Änderungen; "
-              "sie wurden nicht in die Arbeitskopie übernommen.")
+        print(
+            "HINWEIS: " + name + " hat nicht committete Änderungen; "
+            "sie wurden nicht in die Arbeitskopie übernommen."
+        )
     # AP5: read-only Einweg-Transport von .vibe/project.env (nie zurück).
     transported, exclude_ok = transport_project_env(args.project, args.worktree)
     if transported:
         names = " und ".join(transported)
         if exclude_ok:
-            print("OK: " + names + " read-only in die Arbeitskopie "
-                  "übernommen.")
+            print("OK: " + names + " read-only in die Arbeitskopie " "übernommen.")
         else:
-            print("WARNUNG: " + names + " wurde kopiert, aber der "
-                  "Git-Exclude-Eintrag ist fehlgeschlagen.")
+            print(
+                "WARNUNG: " + names + " wurde kopiert, aber der "
+                "Git-Exclude-Eintrag ist fehlgeschlagen."
+            )
     return EXIT_OK
 
 
@@ -1637,8 +1693,7 @@ def command_mark_waiting(args):
     erneute Auswahl, lässt den Eigentümer das Paket aber nach dem Merge über
     ``vibe package close`` abschließen.
     """
-    changed, message = mark_waiting_merge(args.project, args.id, args.note,
-                                          pr_url=args.pr_url)
+    changed, message = mark_waiting_merge(args.project, args.id, args.note, pr_url=args.pr_url)
     print(("OK: " if changed else "HINWEIS: ") + message)
     return EXIT_OK if changed else EXIT_NONE
 
@@ -1659,7 +1714,7 @@ def command_classify(args):
     text = ""
     if args.log:
         lines = read_text(args.log).splitlines()
-        text = "\n".join(lines[args.since:])
+        text = "\n".join(lines[args.since :])
     else:
         text = sys.stdin.read()
     print(classify_output(args.exit_code, text))
@@ -1692,8 +1747,7 @@ def command_github_pull(args):
 
 def _current_branch(project):
     """Aktueller Branch des Projekts (leer bei detached HEAD)."""
-    rc, out = _github_module().git(project, "symbolic-ref", "--quiet",
-                                   "--short", "HEAD")
+    rc, out = _github_module().git(project, "symbolic-ref", "--quiet", "--short", "HEAD")
     return (out or "").strip() if rc == 0 else ""
 
 
@@ -1712,10 +1766,12 @@ def command_github_complete(args):
         ok, message = adaptor.push(args.branch)
         if ok:
             config = _github_module().read_config(
-                os.path.join(args.project, ".vibe", "project.env"))
+                os.path.join(args.project, ".vibe", "project.env")
+            )
             base = config.get("base") or _current_branch(args.project)
             ok, message, result = adaptor.open_merge_request(
-                args.branch, base=base or None, package_id=args.id)
+                args.branch, base=base or None, package_id=args.id
+            )
         else:
             result = {"branch": args.branch, "pr_url": ""}
         print("Lokal: " + message)
@@ -1724,7 +1780,8 @@ def command_github_complete(args):
         print("ABGABE: Branch " + str(branch) + ", Merge-Request keine")
         return EXIT_OK if ok else EXIT_NONE
     performed, ok, message, result = _github_module().complete_package(
-        args.project, args.branch, package_id=args.id)
+        args.project, args.branch, package_id=args.id
+    )
     print(("GitHub: " if performed else "Skip: ") + message)
     print("REMOTE: github" if performed else "REMOTE: skip")
     branch = result.get("branch") or args.branch
@@ -1780,9 +1837,11 @@ def command_remote_cleanup(args):
     remote = _remote_module()
     adaptor = remote.RemoteAdaptor(args.project)
     warnings = adaptor.cleanup(
-        args.worktree, args.branch,
+        args.worktree,
+        args.branch,
         verified_squash=args.verified_squash,
-        baseline=args.baseline or None)
+        baseline=args.baseline or None,
+    )
     for warning in warnings:
         print(warning)
     return EXIT_OK
@@ -1804,7 +1863,8 @@ def command_github_merge(args):
     Reparaturpfad), Exit 1 = sonstiger Fehler. Die letzte Zeile ist die
     maschinenlesbare ``MERGE:``-Zeile."""
     ok, message, result = _github_module().merge_pull_request(
-        args.project, args.branch, package_id=args.id)
+        args.project, args.branch, package_id=args.id
+    )
     print(message)
     state = "ok" if ok else ("konflikt" if result.get("conflict") else "fehler")
     sha = result.get("sha") or ""
@@ -1835,11 +1895,13 @@ def command_ensure_mergeable(args):
     if remote.is_managed_local_remote(args.project):
         adaptor = remote.LocalAdaptor(args.project)
         ok, message, result = adaptor.ensure_mergeable(
-            worktree, base=getattr(args, "base", "") or None)
+            worktree, base=getattr(args, "base", "") or None
+        )
     else:
         gh = _github_module()
         ok, message, result = gh.ensure_mergeable(
-            args.project, worktree, base=getattr(args, "base", "") or "")
+            args.project, worktree, base=getattr(args, "base", "") or ""
+        )
     if result.get("conflict"):
         for path in result.get("paths") or []:
             print("KONFLIKT: " + str(path))
@@ -1863,8 +1925,7 @@ def build_parser():
     select.add_argument("--project", required=True)
     select.add_argument("--skip", default="")
     select.add_argument("--state", default=None)
-    select.add_argument("--prefer", default="",
-                        help="bevorzugtes Paket (Reattach), falls offen")
+    select.add_argument("--prefer", default="", help="bevorzugtes Paket (Reattach), falls offen")
     select.set_defaults(handler=command_select)
 
     preflight = subparsers.add_parser("preflight", help="Startbedingungen prüfen")
@@ -1873,43 +1934,56 @@ def build_parser():
     preflight.add_argument("--tester", default="")
     preflight.add_argument("--reviewer", default="")
     preflight.add_argument(
-        "--state", default=None,
+        "--state",
+        default=None,
         help="Zustandsordner mit profiles.json für die Rollenauflösung",
     )
     preflight.add_argument(
-        "--assist", action="store_true",
+        "--assist",
+        action="store_true",
         help="bei Befunden über F16 nachfragen und den Preflight wiederholen",
     )
     preflight.add_argument(
-        "--runtime", default=None,
+        "--runtime",
+        default=None,
         help="Laufzeitordner für Rückfragen (F22)",
     )
     preflight.add_argument(
-        "--project-name", default="",
+        "--project-name",
+        default="",
         help="Projektname für die Rückfrage (F22)",
     )
     preflight.add_argument(
-        "--timeout", type=float, default=ASSIST_DEFAULT_TIMEOUT,
+        "--timeout",
+        type=float,
+        default=ASSIST_DEFAULT_TIMEOUT,
         help="Wartezeit je Rückfrage in Sekunden (F22)",
     )
     preflight.add_argument(
-        "--action-file", default=None,
+        "--action-file",
+        default=None,
         help="schreibt die nächste Aktion der Assistenz als JSON (F22)",
     )
     preflight.add_argument(
-        "--assist-rounds", type=int, default=0,
+        "--assist-rounds",
+        type=int,
+        default=0,
         help="bereits ausgeführte Agentenrunden der Assistenz (F22)",
     )
     preflight.add_argument(
-        "--assist-max", type=int, default=None,
+        "--assist-max",
+        type=int,
+        default=None,
         help="Höchstzahl der Agentenrunden der Assistenz (AP10)",
     )
     preflight.add_argument(
-        "--assist-reason", default="",
+        "--assist-reason",
+        default="",
         help="Einleitungssatz der Rückfrage (Standard: Preflight)",
     )
     preflight.add_argument(
-        "--allow-dirty", action="store_true",
+        "--allow-dirty",
+        action="store_true",
         help="unsauberen Arbeitsbaum ausdrücklich zulassen (F27)",
     )
     preflight.set_defaults(handler=command_preflight)
@@ -1932,8 +2006,9 @@ def build_parser():
     )
     copy_notes.add_argument("--project", required=True)
     copy_notes.add_argument("--worktree", required=True)
-    copy_notes.add_argument("--id", default="",
-                            help="zusätzlich das Ticket TICKET-<id>.json transportieren")
+    copy_notes.add_argument(
+        "--id", default="", help="zusätzlich das Ticket TICKET-<id>.json transportieren"
+    )
     copy_notes.set_defaults(handler=command_copy_notes)
 
     sync_ticket_parser = subparsers.add_parser(
