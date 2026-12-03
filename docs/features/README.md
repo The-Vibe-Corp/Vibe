@@ -220,6 +220,7 @@ No living documentation yet.
 - [V-019.md](V-019.md) — gradual frontend and backend modularization
 - [GH-70.md](GH-70.md) — feature documentation index and living docs
 - [GH-145.md](GH-145.md) — unit-test baseline cleanup and stale-contract migration
+- [GH-159.md](GH-159.md) — prune dead baseline entries and de-flake a preflight timing bound
 
 ## Reused ticket IDs and naming collisions
 

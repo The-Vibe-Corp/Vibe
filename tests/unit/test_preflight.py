@@ -1268,10 +1268,15 @@ class AutonomousTest(PreflightAssistFixture):
     def test_enabling_autonomous_during_wait_repairs_instead_of_aborting(self):
         """Während des Wartens eingeschaltet: Agent repariert, dann F1."""
         self.make_dirty()
+        # Ohne den Wechsel müsste der Lauf das Zeitlimit der Rückfrage
+        # aussitzen. Die Obergrenze liegt deshalb klar darunter, lässt aber
+        # die Reparatur und das Paket auf ausgelasteten Maschinen zu
+        # (isoliert etwa 10 s, unter CPU-Last auch über 20 s).
+        question_timeout = 120
 
         self.start(
             VIBE_PREFLIGHT_ASSIST="1",
-            VIBE_PREFLIGHT_QUESTION_TIMEOUT="120",
+            VIBE_PREFLIGHT_QUESTION_TIMEOUT=str(question_timeout),
             FAKE_PREFLIGHT_MODE="fix",
         )
         record = self.wait_for_question()
@@ -1287,7 +1292,13 @@ class AutonomousTest(PreflightAssistFixture):
         output = self.combined_output()
 
         self.assertEqual(rc, 0, output)
-        self.assertLess(elapsed, 15, "Warten endete nicht sofort")
+        self.assertLess(
+            elapsed,
+            question_timeout / 2,
+            "Warten endete nicht sofort, sondern erst nach %.1f s "
+            "(Zeitlimit der Rückfrage: %d s)."
+            % (elapsed, question_timeout),
+        )
         calls = self.preflight_calls()
         self.assertEqual(len(calls), 1, calls)
         self.assertIn("Arbeitsbaum", calls[0]["prompt"])
