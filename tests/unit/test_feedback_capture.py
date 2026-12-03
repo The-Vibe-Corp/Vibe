@@ -281,8 +281,11 @@ class FeedbackApiTest(unittest.TestCase):
     def test_detail_page_offers_only_title_and_description(self):
         html = served_page(self.request)
 
-        start = html.index("Feedback eintragen")
-        end = html.index("Live-Ausgabe", start)
+        # GH-149: Das Formular liegt in ``feedbackFormCard`` (app-ui.js).
+        # Der Modulname grenzt die Karte präzise ab, seit die frühere
+        # Nachbarkarte „Live-Ausgabe“ in einem anderen Modul liegt.
+        start = html.index("function feedbackFormCard(")
+        end = html.index("function ", start + len("function feedbackFormCard("))
         card = html[start:end]
         # AP21: Beschriftungen laufen über tr('…'); ältere Stände schrieben
         # den Text direkt. Beide Formen werden erkannt, die Aussage bleibt:

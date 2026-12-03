@@ -12,10 +12,12 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
+WEB = REPO / "bin" / "web"
 WEB_FILES = (
-    REPO / "bin" / "web" / "classic.html",
-    REPO / "bin" / "web" / "styles.css",
-    REPO / "bin" / "web" / "app.js",
+    WEB / "classic.html",
+    WEB / "styles.css",
+) + tuple(
+    sorted(WEB.glob("app*.js"), key=lambda path: path.name)
 )
 
 BLOCKING = ("alert", "confirm", "prompt")

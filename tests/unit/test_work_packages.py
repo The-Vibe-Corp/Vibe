@@ -19,6 +19,13 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from tests.unit.web_assets import (
+    app_js_text,
+    i18n_de_text,
+    i18n_en_text,
+    i18n_regions,
+    nova_project_text,
+)
 from tests.unit.web_page import served_page
 
 REPO = Path(__file__).resolve().parents[2]
@@ -2499,10 +2506,7 @@ from pathlib import Path
 
 # GH-150: Der Läufer liegt als Python-Modul vor; der Wrapper ist nur Einstieg.
 RUNNER_SOURCE = REPO / "bin" / "vibe_runner.py"
-NOVA = REPO / "bin" / "web" / "nova-project.js"
 NOVA_CSS = REPO / "bin" / "web" / "nova.css"
-APP_JS = REPO / "bin" / "web" / "app.js"
-I18N = REPO / "bin" / "web" / "i18n.js"
 
 
 def load_packages_ap5():
@@ -2963,7 +2967,7 @@ class NovaWaitingSurfaceTest(unittest.TestCase):
     """Nova-Oberfläche: eigene wartende Spalte, Kachel, Aktion, gelbe Pille."""
 
     def setUp(self):
-        self.text = NOVA.read_text(encoding="utf-8")
+        self.text = nova_project_text()
 
     def test_nova_maps_waiting_to_its_label_and_warning_pill(self):
         """Vorbedingung: ``nova-project.js``.
@@ -3076,7 +3080,7 @@ class NovaWaitingSurfaceTest(unittest.TestCase):
         Erwartung: ``"Wartet auf Merge": "Waiting for merge"``.
         Fehlerfall: Englische Oberfläche zeigt den deutschen Text.
         """
-        text = I18N.read_text(encoding="utf-8")
+        text = i18n_en_text()
 
         self.assertIn('"Wartet auf Merge"', text)
         self.assertRegex(
@@ -3094,10 +3098,8 @@ class NovaWaitingSurfaceTest(unittest.TestCase):
         Fehlerfall: ``tr('Wartet auf Merge')`` fällt bei deutscher Oberfläche
         auf den englischen Default zurück.
         """
-        text = I18N.read_text(encoding="utf-8")
-        marker = "    de: {"
-        self.assertIn(marker, text, "DICTS.de nicht gefunden")
-        de_region = text[text.index(marker):]
+        en_region = i18n_en_text()
+        de_region = i18n_de_text()
 
         self.assertRegex(
             de_region,
@@ -3105,7 +3107,7 @@ class NovaWaitingSurfaceTest(unittest.TestCase):
             "Deutsches Identitätspaar fehlt in DICTS.de",
         )
         self.assertRegex(
-            text[:text.index(marker)],
+            en_region,
             r'"Wartet auf Merge"\s*:\s*"Waiting for merge"',
             "Englischer Eintrag muss unverändert bleiben",
         )
@@ -3122,7 +3124,7 @@ class NovaProjectDetailControlsTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.js = NOVA.read_text(encoding="utf-8")
+        cls.js = nova_project_text()
         cls.css = NOVA_CSS.read_text(encoding="utf-8")
         cls.view = js_between(cls.js, "NV.views.project =", "function nvpOpenTicketDetail(")
         cls.hero = js_between(cls.js, "var hero = el('section'", "var tabBar = el(")
@@ -3438,7 +3440,7 @@ class ClassicWaitingSurfaceTest(unittest.TestCase):
         BLOCKIERT bleibt ``bad``.
         Fehlerfall: Wartende erscheinen rot wie blockiert.
         """
-        text = APP_JS.read_text(encoding="utf-8")
+        text = app_js_text()
 
         self.assertRegex(text, WAITING + r"[\s\S]{0,400}warn",
                          "Keine warn-Klasse für WARTET AUF MERGE")
@@ -3591,7 +3593,7 @@ class ClassicGuiNoManualCloseTest(unittest.TestCase):
     """``app.js`` bietet keinen Abschluss-Knopf mehr an."""
 
     def setUp(self):
-        self.text = APP_JS.read_text(encoding="utf-8")
+        self.text = app_js_text()
         self.tickets = js_region_package_close(self.text, "function ticketCard(")
         self.feedback = js_region_package_close(self.text, "function feedbackCard(")
 
@@ -3659,12 +3661,7 @@ class I18nPackageCloseTest(unittest.TestCase):
     """AK6: englische Übersetzung und deutsches Identitätspaar."""
 
     def setUp(self):
-        self.text = I18N.read_text(encoding="utf-8")
-        self.marker = "    de: {"
-        self.assertIn(self.marker, self.text, "DICTS.de nicht gefunden")
-        split = self.text.index(self.marker)
-        self.en_region = self.text[:split]
-        self.de_region = self.text[split:]
+        self.en_region, self.de_region = i18n_regions()
 
     def test_english_dictionary_translates_package_close(self):
         """AK6. Vorbedingung: ``bin/web/i18n.js`` mit ``DICTS.en``.

@@ -186,13 +186,21 @@ PAIR = re.compile(r"[\"']([^\"']+)[\"']\s*:\s*[\"']([^\"']*)[\"']")
 
 def english_translations():
     """Collect the English translation pairs available to the Home view."""
-    en_source = I18N_JS.read_text(encoding="utf-8")
-    en_body = en_source.split("en: {", 1)[1].split("\n    de: {", 1)[0]
+    pairs = {}
+    for path in sorted((REPO / "bin" / "web").glob("i18n-en-*.js")):
+        for key, value in PAIR.findall(path.read_text(encoding="utf-8")):
+            pairs[key] = value
     home_source = HOME_JS.read_text(encoding="utf-8")
     extend_en = home_source.split("VIBE_I18N.extend({", 1)[1].split("de: {", 1)[0]
-    pairs = {}
-    for text in (en_body, extend_en):
-        for key, value in PAIR.findall(text):
+    for key, value in PAIR.findall(extend_en):
+        pairs[key] = value
+    entry_source = I18N_JS.read_text(encoding="utf-8")
+    for match in re.finditer(r"\ben\s*:\s*\{", entry_source):
+        region = entry_source[match.end():]
+        de_pos = region.find("de: {")
+        if de_pos >= 0:
+            region = region[:de_pos]
+        for key, value in PAIR.findall(region):
             pairs[key] = value
     return pairs
 

@@ -1,0 +1,160 @@
+/* App state — static label/message maps and the navigation tab list. */
+
+
+/* AP21: Backend-Texte (Meldungen, Sitzungszustaende, Doctor-Labels) kommen
+   weiterhin unverändert aus der API; die Zuordnung erfolgt hier clientseitig,
+   ohne den Server-API-Vertrag zu ändern. */
+const STATE_LABELS={
+ 'läuft':'running','abgeschlossen':'completed','fehlgeschlagen':'failed',
+ 'gestoppt':'stopped','pausiert':'paused','blockiert':'blocked',
+ 'abgebrochen':'aborted','unbekannt':'unknown'};
+const DOCTOR_LABELS={
+ 'im Container':'in container','beschreibbar':'writable',
+ 'Harness-Auswahl':'harness selection','installiert':'installed',
+ 'nicht geprüft':'not verified','gesetzt':'set','findings':'findings',
+ 'Modellkatalog':'model catalog','belegt':'populated',
+ 'freier Platz auf Datenpartition':'free space on data partition',
+ 'freier Platz im Home':'free space in home','unter':'under',
+ 'Abnahme-Dateien + Prüfsummen':'acceptance files + checksums',
+ 'Android CLI installieren':'install Android CLI'};
+const MESSAGE_PHRASES=[
+ ['Zugriffssicherheit gespeichert','Access security saved'],
+ ['GitHub-Einstellungen gespeichert','GitHub settings saved'],
+ ['Build-Werkzeuge gespeichert','Build tools saved'],
+ ['Standardverzeichnisse wiederhergestellt','Default directories restored'],
+ ['Verzeichnis entfernt','Directory removed'],
+ ['Verzeichnis hinzugefügt','Directory added'],
+ ['Preise gespeichert','Prices saved'],
+ ['Entwurf übernommen','Draft applied'],
+ ['Entwurf verworfen','Draft discarded'],
+ ['Agentenlauf gestartet','Agent run started'],
+ ['Agentenlauf gestoppt','Agent run stopped'],
+ ['Rückfrage beantwortet','Question answered'],
+ ['Sicherung erstellt','Backup created'],
+ ['keine Rückfragen offen','no open questions'],
+ ['Ungültige Eingabe','Invalid input'],
+ ['Zugriff verweigert','Access denied'],
+ ['Nicht gefunden','Not found'],
+ ['Fehler beim Speichern','Error while saving'],
+ ['aktiviert','activated'],
+ ['deaktiviert','deactivated'],
+ ['Verzeichnis ist bereits erlaubt:','Directory is already allowed:'],
+ ['Verzeichnis ist nicht in der Liste:','Directory is not in the list:'],
+ ['Verzeichnis ist bereits','Directory is already'],
+ ['Verzeichnis ist nicht','Directory is not'],
+ ['Projektname ist bereits vergeben:','Project name is already taken:'],
+ ['AGENTS.md ist nicht UTF-8 kodiert:','AGENTS.md is not UTF-8 encoded:'],
+ ['Prüfsumme fehlt.','Checksum missing.'],
+ ['Vorlage für AGENTS.md fehlt:','Template for AGENTS.md missing:'],
+ ['Git-Remote konnte nicht gesetzt werden:','Git remote could not be set:'],
+ ['Git-Remote konnte nicht entfernt werden:','Git remote could not be removed:'],
+ ['Nicht verknüpft:','Not linked:'],
+ ['Kein Repository verknüpft:','No repository linked:'],
+ ['URL fehlt:','URL missing:'],
+ ['Branch fehlt:','Branch missing:'],
+ ['Projekt fehlt:','Project missing:'],
+ ['Pfad fehlt','Path missing'],
+ ['Titel fehlt','Title missing'],
+ ['Remote-Adresse fehlt','Remote address missing'],
+ ['Auschecken fehlgeschlagen:','Checkout failed:'],
+ ['Preis unvollständig:','Price incomplete:'],
+ ['Preisdatei ist nicht lesbar','Price file is not readable'],
+ ['Preisdatei hat ein unbekanntes Format:','Price file has an unknown format:'],
+ ['Modellname fehlt','Model name missing'],
+ ['Modellname ist ungültig:','Model name is invalid:'],
+ ['Einstellung enthält unerlaubte Steuerzeichen:','Setting contains disallowed control characters:'],
+ ['Im Frontmatter fehlt','Frontmatter is missing'],
+ ['Lauf ist bereits beendet','Run has already finished'],
+ [' ist bereits ',' is already '],
+ [' ist nicht ',' is not '],
+ [' konnte nicht ',' could not '],
+ ['gespeichert','saved'],
+ ['entfernt','removed'],
+ ['fehlgeschlagen','failed'],
+ ['abgebrochen','aborted'],
+ ['abgeschlossen','completed'],
+ ['Erfolgreich','Successfully'],
+ ['nicht möglich','not possible'],
+ ['Modellkatalog','model catalog'],
+ ['Befunde','findings'],
+ ['Quellen','sources'],
+ ['Datum','date'],
+ ['installieren','install'],
+ ['fehlt','missing'],
+ ['nicht geprüft','not verified'],
+ ['geprüft','verified'],
+ ['belegt','populated'],
+ ['Sandbox','Sandbox'],
+ ['Verzeichnis','directory'],
+ ['Werkzeuge','tools'],
+ ['Beschreibung','description'],
+ ['Titel','title'],
+ ['Bezeichnung','name'],
+ ['löschen','delete'],
+ ['gesperrt','disabled'],
+ ['erlaubt','allowed'],
+ ['(noch kein Commit)','(no commit yet)']];
+
+const DOCTOR_PATTERNS=[
+ [/^VIBE-Ordner beschreibbar /,'VIBE folder writable '],
+ [/^Harness-Auswahl/,'Harness selection'],
+ [/^opencode-Version /,'opencode version '],
+ [/^freier Platz auf Datenpartition: /,'free space on data partition: '],
+ [/^freier Platz im Home: /,'free space in home: '],
+ [/^node für /,'node for '],
+ [/ installiert \(/,' installed ('],
+ [/-Version /,' version '],
+ [/^models.json \(/,'models.json (']];
+
+/* AP21: Der Projektassistent liefert Titel/Fragen/Hilfen und Status roh aus
+   bin/vibe_guide.py. Die Zuordnung liegt hier clientseitig; im deutschen Modus
+   bleibt der Originaltext erhalten. */
+const GUIDE_TEXT={
+ "Produktziel": "Product goal",
+ "Welches Problem löst das Projekt und welchen Nutzen stiftet es?": "What problem does the project solve and what benefit does it provide?",
+ "Ein bis drei Sätze. Keine technische Lösung, sondern der fachliche Zweck.": "One to three sentences. No technical solution, but the domain purpose.",
+ "Zielgruppe und Nutzung": "Audience and use",
+ "Wer nutzt das Produkt und in welcher Situation?": "Who uses the product and in which situation?",
+ "Rollen, typische Aufgaben und der Ort der Nutzung.": "Roles, typical tasks and the place of use.",
+ "Funktionsumfang": "Functional scope",
+ "Welche Funktionen gehören zum Produkt?": "Which features belong to the product?",
+ "Als Liste. Jede Zeile eine überprüfbare Funktion.": "As a list. Each line one verifiable feature.",
+ "Nicht im Umfang": "Out of scope",
+ "Was gehört ausdrücklich nicht dazu?": "What is explicitly not included?",
+ "Grenzen verhindern, dass Agenten den Umfang selbst erweitern.": "Boundaries prevent agents from expanding the scope themselves.",
+ "Zielumgebung": "Target environment",
+ "Wo läuft das Produkt?": "Where does the product run?",
+ "Betriebssystem, Container, Geräte, Sprachen und Laufzeitumgebung.": "Operating system, containers, devices, languages and runtime environment.",
+ "Qualität und Abnahme": "Quality and acceptance",
+ "Woran erkennt man, dass eine Änderung fertig und gut ist?": "How do you recognize that a change is finished and good?",
+ "Tests, Prüfbefehle und fachliche Abnahmekriterien.": "Tests, check commands and domain acceptance criteria.",
+ "Decisions Locked": "Locked decisions",
+ "Welche Entscheidungen sind bereits fixiert?": "Which decisions are already fixed?",
+ "Nur Entscheidungen, die nicht mehr zur Disposition stehen.": "Only decisions that are no longer up for discussion.",
+ "Offene Fragen": "Open questions",
+ "Welche fachlichen Fragen sind noch offen?": "Which domain questions are still open?",
+ "Offene Fragen bleiben sichtbar, bis sie entschieden sind.": "Open questions remain visible until they are decided.",
+ "gefüllt": "filled",
+ "offen": "open",
+ "fehlt": "missing"
+};
+
+const MESSAGE_MAP={
+ 'Zugriffssicherheit gespeichert':'Access security saved',
+ 'GitHub-Einstellungen gespeichert':'GitHub settings saved',
+ 'Build-Werkzeuge gespeichert':'Build tools saved',
+ 'Verzeichnis entfernt':'Directory removed',
+ 'Preise gespeichert':'Prices saved',
+ 'Entwurf übernommen':'Draft applied',
+ 'Erfolgreich gespeichert':'Saved successfully',
+ 'Sprache gespeichert':'Language saved',
+ 'Ungültige Eingabe':'Invalid input',
+ 'Zugriff verweigert':'Access denied',
+ 'Nicht gefunden':'Not found'};
+
+const NAV_TABS=[['projects','Projekte'],['agents','Agenten & Modelle'],['mcp','MCP-Tools'],['env','Umgebung'],['costs','Kosten'],['security','Zugriffssicherheit'],['settings','Einstellungen']];
+
+/* ES-module bridge: publish the top-level names for the classic-style
+   cross-file globals used by the other app modules. */
+export { STATE_LABELS, DOCTOR_LABELS, MESSAGE_PHRASES, DOCTOR_PATTERNS, GUIDE_TEXT, MESSAGE_MAP, NAV_TABS };
+Object.assign(window, { STATE_LABELS, DOCTOR_LABELS, MESSAGE_PHRASES, DOCTOR_PATTERNS, GUIDE_TEXT, MESSAGE_MAP, NAV_TABS });

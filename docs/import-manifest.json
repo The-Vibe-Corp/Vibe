@@ -1944,6 +1944,45 @@
    ],
    "datum": "2026-12-03",
    "grund": "GH-150: Die Logik von bin/vibe-run.sh ist nach Python verlagert (vibe_runner.py, vibe_runner_git.py, vibe_runner_tmux.py); das Shell-Skript ist ein duenner Wrapper, der Python findet und den Exit-Code weitergibt. scripts/setup-vibe.py fuehrt die neuen Programmdateien in PROGRAM_FILES. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-153/GH-154."
+  },
+  {
+   "arbeitspaket": "GH-149",
+   "dateien": [
+    "bin/web/app.js",
+    "bin/web/classic.html",
+    "bin/web/i18n.js",
+    "bin/web/index.html",
+    "bin/web/nova-core.js",
+    "bin/web/nova-project.js",
+    "bin/web/nova-settings.js",
+    "bin/vibe-web.py",
+    "scripts/setup-vibe.py",
+    "bin/web/i18n-core.js",
+    "bin/web/i18n-en-1.js",
+    "bin/web/i18n-en-2.js",
+    "bin/web/i18n-de-1.js",
+    "bin/web/i18n-de-2.js",
+    "bin/web/app-core.js",
+    "bin/web/app-state.js",
+    "bin/web/app-ui.js",
+    "bin/web/app-api.js",
+    "bin/web/app-router.js",
+    "bin/web/app-views.js",
+    "bin/web/app-shell.js",
+    "bin/web/nova-core-base.js",
+    "bin/web/nova-core-shell.js",
+    "bin/web/nova-project-core.js",
+    "bin/web/nova-project-list.js",
+    "bin/web/nova-project-actions.js",
+    "bin/web/nova-project-status.js",
+    "bin/web/nova-project-detail.js",
+    "bin/web/nova-settings-base.js",
+    "bin/web/nova-settings-models.js",
+    "bin/web/nova-settings-mcp.js",
+    "bin/web/nova-boot.js"
+   ],
+   "datum": "2026-12-03",
+   "grund": "GH-149: Die klassischen Browserdateien i18n.js, app.js und nova-project.js sind verhaltensneutral in ES-Module aufgeteilt; ihre Top-Level-Namen bleiben über window-Bruecken und explizite window-Zuweisungen fuer mutablen Zustand erreichbar. Zusaetzlich wurden die beiden verbleibenden Dateien ueber 50 KB (nova-core.js, nova-settings.js) in Module zerlegt und die beiden HTML-Seiten laden alle Skripte als type=module in der bisherigen Reihenfolge; nova-boot.js startet die Nova-Shell erst nach allen Ansichtsmodulen. bin/vibe-web.py fuehrt die neuen Dateien in der expliziten STATIC_FILES-Freigabeliste, scripts/setup-vibe.py in WEB_FILES. Groesse und SHA-256 der betroffenen Manifest-Dateien wurden aktualisiert."
   }
  ],
  "files": [
@@ -1978,9 +2017,9 @@
    "sha256": "9b4644e24ed0af5796c9131310070f32caf59e7fc69f6a31f34428b475e90b7d"
   },
   {
-   "bytes": 148775,
+   "bytes": 150829,
    "path": "bin/vibe-web.py",
-   "sha256": "e6be7602537f6d17620dc6d1625cd407c6ab0c9a727ea9f451baa47a735a64b4"
+   "sha256": "53a4784acf8f53f1c0117214ef559dae3adb02fd6ad3ef3ab9fcaac39eb9c406"
   },
   {
    "bytes": 5189,
@@ -2113,24 +2152,24 @@
    "sha256": "baf438e2032b06a478b2a3debe6b62eff104f6d9a105f829013eabfcddf1acd5"
   },
   {
-   "bytes": 153244,
+   "bytes": 1235,
    "path": "bin/web/app.js",
-   "sha256": "f31477bd61d6722dd9949748a61a2e2de9502db5f930db3d310178fc9e68bf3f"
+   "sha256": "11ea507ec0409b8768cf37bf0345a83d264ee20e5e819ec5c76ba255cb8198a5"
   },
   {
-   "bytes": 688,
+   "bytes": 716,
    "path": "bin/web/classic.html",
-   "sha256": "19ea677f5c3dc3579279fd9b5bf7584612967654b8ec0bbde3818576c78b46b5"
+   "sha256": "e69ed641c59d3b7a3c6a98984189351f2e80bfc3653db6c35abdb567350c9ffc"
   },
   {
-   "bytes": 161205,
+   "bytes": 3441,
    "path": "bin/web/i18n.js",
-   "sha256": "1c544d95ef41e8c8d91fc679b5eb6cf73401fe3a7581c84537fa5afdcd7ac68c"
+   "sha256": "a71d1975ea8f67f7170dcc79dcd0385b34de6279f98f6313250d9a5d266b844d"
   },
   {
-   "bytes": 4270,
+   "bytes": 4548,
    "path": "bin/web/index.html",
-   "sha256": "f9274c3fcaf5058c542ce8282df3bf4beacee6ddd0a3036f99b9f2036d0bc1ab"
+   "sha256": "3b8336fe8751a0dd262a4b28e26702e91d3d499ce4e8f8ebe640b187b4fb2529"
   },
   {
    "bytes": 8567,
@@ -2143,9 +2182,9 @@
    "sha256": "a06359d62a8fbe976e963b4006c682aceffb6927a83ab473ed794cb009eb41dc"
   },
   {
-   "bytes": 54325,
+   "bytes": 431,
    "path": "bin/web/nova-core.js",
-   "sha256": "bf6e2c8f9c5979e2ea8e49401d5fd742ba14379ce94d529d4bb657c9eb7f4514"
+   "sha256": "c64d8a9159f0d877ed28d4884716d09626a5c14aa0d6fad4c1ab9ee07a28f3d4"
   },
   {
    "path": "bin/web/nova-evals.js",
@@ -2163,14 +2202,14 @@
    "sha256": "902c2db6cc492c00f375a881790554cbc4c57f77b9862ab8c0dd3513d30cd9ec"
   },
   {
-   "bytes": 145767,
+   "bytes": 36663,
    "path": "bin/web/nova-project.js",
-   "sha256": "72c0a4c328580ae36d0fbbc13e2f21d89d7b829f7fed4cb2983c1998661a9f26"
+   "sha256": "933d9e103cec00194b2a2ec87c425c5e060231ae5c223e9afd9f53b89a985348"
   },
   {
-   "bytes": 96758,
+   "bytes": 338,
    "path": "bin/web/nova-settings.js",
-   "sha256": "721ec6459142edcff14feef124f95cf017789a33b2a81901ade4b9d8961ab026"
+   "sha256": "d2b3a70398bfd8f61d450b5b2c35229770e3dc31b800e7d0bf791e2af682c41a"
   },
   {
    "bytes": 24745,
@@ -2203,9 +2242,9 @@
    "sha256": "9cfa27971f1d08d8f87ff46cefc7d927f49b27e22f2b24a6eade954da4b8a3ec"
   },
   {
-   "bytes": 77175,
+   "bytes": 77735,
    "path": "scripts/setup-vibe.py",
-   "sha256": "4c02c3701caf0f9b57bbca0bb2956a6d3fb656967c4d904edb98b59eb74c35b2"
+   "sha256": "f9ffd05ff3d4e1e5c8c4368f4f2dc07bf4fee9dd3001bb2381f4ee08d68a8a1e"
   },
   {
    "bytes": 377,
@@ -2341,6 +2380,121 @@
    "bytes": 622,
    "path": "templates/web/AGENTS.md",
    "sha256": "250c63bccf5cacdeccce7b4dead7d31beb563001a08bd029acdb770f0ddae019"
+  },
+  {
+   "bytes": 3451,
+   "path": "bin/web/i18n-core.js",
+   "sha256": "0c30f4f34ce006f6f5dea5768ef2d3de726af2a08c9bed68b97cc7e2d3802e1a"
+  },
+  {
+   "bytes": 35095,
+   "path": "bin/web/i18n-en-1.js",
+   "sha256": "ebeba182f2fbf46748401f8421ce8d294e0f62f8083cdb5d17be9f5f79a17d9f"
+  },
+  {
+   "bytes": 34317,
+   "path": "bin/web/i18n-en-2.js",
+   "sha256": "dbe34550424c5359d5ec4ae59c3b894c2f5d3891cc7ea528710a00e7d598e547"
+  },
+  {
+   "bytes": 33026,
+   "path": "bin/web/i18n-de-1.js",
+   "sha256": "2347c15cbde79c6c4d685372323866e57b6eebbf1e2eca7ec9f7b80a80432e23"
+  },
+  {
+   "bytes": 33048,
+   "path": "bin/web/i18n-de-2.js",
+   "sha256": "d9b1fc86f55945b3a5065edec6f7b037950a82cd384c9104731b1d1dfbfe1315"
+  },
+  {
+   "bytes": 4497,
+   "path": "bin/web/app-core.js",
+   "sha256": "fc66e1d1654fa3db9dd4b1646617ee479cad3b83c8db8d943898ac2f333200d6"
+  },
+  {
+   "bytes": 8198,
+   "path": "bin/web/app-state.js",
+   "sha256": "301d50cf3fe21ad0f76744c087a439b54b558c25b8a78d879bf6f442e92f4ee1"
+  },
+  {
+   "bytes": 27669,
+   "path": "bin/web/app-ui.js",
+   "sha256": "c78ae531dcb7b5f7441cc851cadb430740096f9d97c0baea106289a5193244b4"
+  },
+  {
+   "bytes": 18810,
+   "path": "bin/web/app-api.js",
+   "sha256": "0e1dcf7c1f892db2e11362d247cd96a35a0380ba12b27addd7eff9085561242e"
+  },
+  {
+   "bytes": 38444,
+   "path": "bin/web/app-router.js",
+   "sha256": "5709e4161d5b492bbd3f6859feb247fb66ecb5f7e18f93e0568ed6d0f43b1960"
+  },
+  {
+   "bytes": 38449,
+   "path": "bin/web/app-views.js",
+   "sha256": "c42993b17807db7b7813db109dfbce54288f4624c3f430bb3cbd1fa8496ebec8"
+  },
+  {
+   "bytes": 21216,
+   "path": "bin/web/app-shell.js",
+   "sha256": "3087d3e64cc0ac54e860ce77603a7d747579099f289a0bb35f9a4378d43f8269"
+  },
+  {
+   "bytes": 25256,
+   "path": "bin/web/nova-core-base.js",
+   "sha256": "e5d93f037f71d96d157734b44e5354af5013a75e24a1bfef952dd56f7e9278ea"
+  },
+  {
+   "bytes": 31616,
+   "path": "bin/web/nova-core-shell.js",
+   "sha256": "f11ad53da24be123a980358048329ef68d676b51d9b518873c6b149b0516109f"
+  },
+  {
+   "bytes": 15543,
+   "path": "bin/web/nova-project-core.js",
+   "sha256": "f4d47fc6e0645b295758fda39487623e802cba6bd22f15c06bd750941b33de79"
+  },
+  {
+   "bytes": 15319,
+   "path": "bin/web/nova-project-list.js",
+   "sha256": "a6b7d1b623aff5758dd1721d1ea1922a1664a7b429e8a5894beb9629a10c393b"
+  },
+  {
+   "bytes": 41629,
+   "path": "bin/web/nova-project-actions.js",
+   "sha256": "952b481a23ef4aba839db1e06e63828d62ec383cc7a887be6421a98b28e3bb2b"
+  },
+  {
+   "bytes": 32274,
+   "path": "bin/web/nova-project-status.js",
+   "sha256": "9b7aaaa9bb95eaa39d0425a1cf8e636dd9bdb6fd1dd067c839a18172a553078d"
+  },
+  {
+   "bytes": 8510,
+   "path": "bin/web/nova-project-detail.js",
+   "sha256": "d8b6ed29042fe0edf9fc0be0da0c4a9624b23deae1bc3755805943569e4d23f5"
+  },
+  {
+   "bytes": 47176,
+   "path": "bin/web/nova-settings-base.js",
+   "sha256": "f545a6adb294c8e33c00860333b6e04dec320dcd93117808049db61809b3da4c"
+  },
+  {
+   "bytes": 21490,
+   "path": "bin/web/nova-settings-models.js",
+   "sha256": "07d80779945e84bd094f1c3aa49aef71347466bc86719b9902c4275ed71da210"
+  },
+  {
+   "bytes": 29732,
+   "path": "bin/web/nova-settings-mcp.js",
+   "sha256": "973bd331df5b66d466b322591645697d7f6c8a7819516db6878324c7df7589a3"
+  },
+  {
+   "bytes": 410,
+   "path": "bin/web/nova-boot.js",
+   "sha256": "bf13837872a803b76515325e3005c1be030e8eb466e0c0cd38c0ce5d9d1721a7"
   }
  ],
  "hinweis": "SHA-256 der übernommenen Programmdateien. Beabsichtigte Änderungen an diesen Dateien sind nur zulässig, wenn dieser Eintrag im selben Arbeitspaket aktualisiert und begründet wird. Laufzeitdaten, Sicherungen und Geheimnisse sind nicht Bestandteil des Imports.",

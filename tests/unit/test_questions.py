@@ -24,13 +24,15 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from tests.unit.web_assets import i18n_regions
+from tests.unit.web_page import classic_local_source
+
 REPO = Path(__file__).resolve().parents[2]
 CLI = REPO / "bin" / "vibe"
 WEB = REPO / "bin" / "vibe-web.py"
-# Seit V-019 besteht die ausgelieferte Seite aus getrennten Dateien. Der Test
-# liest HTML und Skript zusammen, damit die Zusagen unverändert geprüft werden.
-WEB_PAGE_FILES = (REPO / "bin" / "web" / "classic.html", REPO / "bin" / "web" / "app.js")
-I18N = REPO / "bin" / "web" / "i18n.js"
+# Seit V-019 besteht die ausgelieferte Seite aus getrennten Dateien. Die
+# Hilfe folgt dem Modulgraphen (GH-149) und liest HTML und alle Skripte
+# zusammen, damit die Zusagen unverändert geprüft werden.
 QUESTIONS = REPO / "bin" / "vibe_questions.py"
 # GH-150: Der Hinweistext liegt im Python-Läufer.
 RUNNER_SOURCE = REPO / "bin" / "vibe_runner.py"
@@ -1349,9 +1351,7 @@ class WorktreeAutonomousTest(unittest.TestCase):
 
 class ServedPageTest(unittest.TestCase):
     def test_served_page_contains_the_question_region_and_polling(self):
-        text = "\n".join(
-            path.read_text(encoding="utf-8") for path in WEB_PAGE_FILES
-        )
+        text = classic_local_source()
 
         self.assertIn('id="questions"', text)
         # Seit AP21 ist Englisch Standard: die Classic-Shell traegt das
@@ -1392,12 +1392,9 @@ class AutonomousTextI18nTest(unittest.TestCase):
     )
 
     def regions(self):
-        """Liefert ``(DICTS.en, DICTS.de)`` als Textbereiche aus ``i18n.js``."""
-        text = I18N.read_text(encoding="utf-8")
-        marker = "    de: {"
-        self.assertIn(marker, text, "DICTS.de nicht gefunden")
-        split = text.index(marker)
-        return text[:split], text[split:]
+        """Liefert ``(DICTS.en, DICTS.de)`` aus den Wörterbuchmodulen plus
+        den Eintrags-Erweiterungen in ``i18n.js``."""
+        return i18n_regions()
 
     def test_german_dictionary_defines_the_card_explanation(self):
         """Vorbedingung: ``bin/web/i18n.js`` mit ``DICTS.en``/``DICTS.de``;
