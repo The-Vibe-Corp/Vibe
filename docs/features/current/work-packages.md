@@ -18,9 +18,10 @@ web interface.
   including moving an `in-progress` ticket back from the In Progress column by
   card button or the detail sidebar. `blocked`, `waiting-merge`, and `done`
   stay owned by the runner/GitHub sync (GH-82; GH-108 supersedes the earlier UI
-  restriction for the `in-progress` source state). Since GH-133, running and
-  draft tickets are not drag sources: drag-and-drop is reserved for Ready cards
-  moving inside Ready or into Draft.
+  restriction for the `in-progress` source state). Since GH-160, draft and
+  Ready cards are drag sources: drag-and-drop moves cards within Draft or
+  Ready and between the two columns. Running tickets stay locked (GH-133):
+  they are neither drag sources nor drop targets.
 - Types: `task`, `bug`, `feature`, `feedback`.
 - Automatic IDs: `task` and `feature` share the `AP<n>` counter, `bug` uses
   `B<n>`, `feedback` uses `F<n>`. Allocation retries on collision.
@@ -58,12 +59,15 @@ exists.
   selection until they become runnable. Drafts stay visible in the standard
   order as `Entwurf` after all implementable states (GH-47), but are never
   selected; the mobile priority strip hides them. `done` is closed and absent.
-- Since GH-133 drafts carry no priority at all: `normalize()` clears a legacy
-  value on write, the priority field is ignored when sorting `standard`,
-  `priority_view()["order"]` hides draft entries and `normalize_order()` drops
-  their IDs. Moving a ticket to `draft` cleans `PACKAGE_ORDER` immediately.
-  Running (`in-progress`) tickets stay in the order but are immovable anchors;
-  a dedicated running badge marks them in both the board and the strip.
+- Since GH-160 drafts keep their user-chosen position in `PACKAGE_ORDER` and
+  appear at that place in `priority_view()["order"]` with status `Entwurf`;
+  `normalize_order()` keeps their IDs. They never enter `queue` and are never
+  selected, and moving a ticket to `draft` preserves its recorded position.
+  Drafts carry no priority at all: `normalize()` clears a legacy value on
+  write, the priority field is ignored when sorting `standard`, and no rank
+  badge is shown for a draft even when it is listed in the order. Running
+  (`in-progress`) tickets stay in the order but are immovable anchors; a
+  dedicated running badge marks them in both the board and the strip.
 - A package is only selected when all known dependencies are `done`.
 - `github_deletions` records issue numbers to close on the next GitHub sync.
 
@@ -92,8 +96,11 @@ current.
   above the board, rather than in the settings section (GH-128). Board and
   mobile priority strip share one order state and adopt the fresh
   `/api/priority` response in place after reordering or status changes;
-  running tickets show a locked badge and drafts have no priority controls
-  (GH-133).
+  running tickets show a locked badge, while drafts can be dragged and
+  reordered but have no rank badge or priority controls, and the mobile
+  priority strip still hides them. Reordering Ready rows in the strip merges
+  the visible order into the full shared order, so saved draft positions and
+  running anchors survive (GH-133, GH-160).
 
 ## Records
 
@@ -114,3 +121,4 @@ current.
 - [GH-121](../GH-121.md) — closed-ticket count in the `Show done` toggle covers all ticket types
 - [GH-128](../GH-128.md) — issue sync action in the project header, above the Work board
 - [GH-133](../GH-133.md) — running badge and lock, synchronized board/strip order, no draft priority
+- [GH-160](../GH-160.md) — draft cards draggable and reorderable without priority labels

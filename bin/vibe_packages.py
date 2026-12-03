@@ -1355,16 +1355,18 @@ def priority_view(project):
     """Priorisierung je Projekt: konfigurierte Einträge und wirksame Ordnung.
 
     Liefert ``order`` mit Status je konfiguriertem Eintrag (erledigt, gesperrt,
-    wartet auf Merge, offen oder fehlt), ``queue`` mit der effektiven
+    wartet auf Merge, Entwurf, offen oder fehlt), ``queue`` mit der effektiven
     Abarbeitungsreihenfolge aller bereiten offenen Pakete und ``standard`` mit
     der Standardordnung über alle implementierbaren Pakete. Die Ansicht ändert
     nichts; sie nutzt dieselbe Auswahllogik wie der Läufer. Die
     Standardordnung folgt dem Statusvorrang aus :data:`STATUS_PRECEDENCE`
     (``in-progress`` vor ``open`` vor ``blocked`` vor ``waiting-merge``) und
     sortiert innerhalb einer Statusgruppe nach Priorität und Speicherposition.
-    Entwürfe entfallen aus ``order`` (GH-133), weil sie nicht priorisiert
-    werden; in ``standard`` bleiben sie als sichtbarer Entwurf am Ende
-    (GH-47) und werden nie gewählt. ``done`` entfällt.
+    Entwürfe behalten in ``order`` ihre konfigurierte Stelle mit Status
+    „Entwurf“ (GH-160), damit die Oberfläche die selbst gewählte Reihenfolge
+    lesen und speichern kann. Sie nehmen nicht an ``queue`` teil und werden
+    nie gewählt; in ``standard`` bleiben sie als sichtbarer Entwurf am Ende
+    (GH-47). ``done`` entfällt.
     """
     project = Path(project)
     tickets = vibe_tickets.load(project)
@@ -1392,10 +1394,6 @@ def priority_view(project):
         record = located.get(pid)
         if record is None:
             entry["status"] = "fehlt"
-        elif record.get("state") == "draft":
-            # GH-133: Entwürfe nehmen nicht an der Priorisierung teil; ein
-            # Legacy-Eintrag in PACKAGE_ORDER wird hier ausgeblendet.
-            continue
         else:
             entry["title"] = record.get("title")
             entry["status"] = _status(record)
@@ -1443,9 +1441,10 @@ def normalize_order(project, text):
 
     ``text`` ist eine Liste von Kennungen mit denselben Trennern wie
     ``PACKAGE_ORDER``. Jede Kennung muss im Ticketspeicher existieren; die
-    Reihenfolge bleibt erhalten. GH-133: Entwürfe werden still übergangen,
-    weil sie nicht priorisiert werden. Liefert die bereinigte Liste oder wirft
-    ``ValueError`` mit den unbekannten Kennungen.
+    Reihenfolge bleibt erhalten. Entwürfe werden wie jede andere bekannte
+    Kennung übernommen (GH-160), damit ihre gewählte Reihenfolge erhalten
+    bleibt. Liefert die bereinigte Liste oder wirft ``ValueError`` mit den
+    unbekannten Kennungen.
     """
     records = {}
     for record in vibe_tickets.load(project):
@@ -1460,8 +1459,6 @@ def normalize_order(project, text):
         if record is None:
             if token not in unknown:
                 unknown.append(token)
-            continue
-        if record.get("state") == "draft":
             continue
         if token not in seen:
             seen.add(token)

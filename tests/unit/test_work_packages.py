@@ -3332,34 +3332,49 @@ class NovaProjectDetailControlsTest(unittest.TestCase):
             "if (!session)", resume_function,
             "Ohne Sitzung darf kein Fortsetzen-Aufruf gehen")
 
-    def test_in_progress_tickets_are_not_draggable_but_state_is_settable_in_detail(self):
-        """Läufer und Entwürfe sind keine DnD-Quellen; das Detail schaltet um.
+    def test_running_tickets_stay_locked_while_draft_and_ready_are_draggable(self):
+        """Läufer bleiben gesperrt; Entwurf und Bereit sind DnD-Quellen/-Ziele.
 
         Vorbedingung: Board mit Drag & Drop und Ticket-Detail. Erwartung:
-        ``running`` und ``draft`` kommen in der DnD-Regel nicht als
-        ``sourceCol`` vor; ``ready`` bleibt als Quelle erlaubt. Das Detail
-        bietet für ``in-progress`` eine Zustandsauswahl mit draft/open, für
-        ``blocked``/``waiting-merge`` dagegen nur den Läufer-Hinweis.
-        Zustandswechsel laufen damit weiter über die expliziten Bedienelemente.
-        Fehlerfall: Ein Läufer- oder Entwurfs-Ticket bleibt per Drag & Drop
-        verschiebbar oder ein Läufer-Zustand wird versehentlich manuell
-        gesetzt.
+        ``draft`` und ``ready`` kommen als ``sourceCol`` vor; ``running``
+        bleibt als Quelle und als Ziel ausgeschlossen, ebenso die
+        geschützten Zustände ``blocked``/``done``/``waiting-merge``. Das
+        Detail bietet für ``in-progress`` eine Zustandsauswahl mit draft/open,
+        für ``blocked``/``waiting-merge`` dagegen nur den Läufer-Hinweis.
+        Zustandswechsel von Läufern laufen damit weiter über die expliziten
+        Bedienelemente, während Entwürfe und Bereit-Karten per Drag & Drop
+        verschiebbar sind.
+        Fehlerfall: Ein Läufer wird per Drag & Drop verschoben, ein
+        geschützter Zustand wird zur DnD-Quelle, oder Entwurf/Bereit sind
+        nicht mehr ziehbar.
         """
         allowed_start = self.dnd.find("var allowed =")
         self.assertGreater(allowed_start, -1, "Keine DnD-Regel gefunden")
         allowed = self.dnd[allowed_start:]
         allowed = allowed[:allowed.index("if (!allowed)")]
-        for source in ("running", "draft"):
+        for source in ("draft", "ready"):
             with self.subTest(source=source):
+                self.assertIn(
+                    "sourceCol === '" + source + "'", allowed,
+                    source + " ist nicht als DnD-Quelle freigegeben")
+        for source in ("running", "blocked", "done", "waiting-merge"):
+            with self.subTest(forbidden_source=source):
                 self.assertNotIn(
                     "sourceCol === '" + source + "'", allowed,
                     source + " ist weiterhin als DnD-Quelle freigegeben")
-        self.assertIn(
-            "sourceCol === 'ready'", allowed,
-            "Ready ist als DnD-Quelle nicht mehr freigegeben")
+        for target in ("draft", "ready"):
+            with self.subTest(target=target):
+                self.assertIn(
+                    "targetCol === '" + target + "'", allowed,
+                    target + " ist nicht als DnD-Ziel freigegeben")
+        for target in ("running", "blocked", "done", "waiting-merge"):
+            with self.subTest(forbidden_target=target):
+                self.assertNotIn(
+                    "targetCol === '" + target + "'", allowed,
+                    target + " ist weiterhin als DnD-Ziel freigegeben")
         self.assertNotRegex(
-            allowed, r"sourceCol\s*===\s*'(?:blocked|done|waiting-merge)'",
-            "Ein geschützter Zustand darf nicht als DnD-Quelle freigegeben werden")
+            allowed, r"(?:sourceCol|targetCol)\s*===\s*'(?:blocked|done|waiting-merge)'",
+            "Ein geschützter Zustand darf nicht als DnD-Quelle/-Ziel freigegeben werden")
 
         notice_start = self.detail.find("if (done)")
         select_start = self.detail.find("var stateSelect")

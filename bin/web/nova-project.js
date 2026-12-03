@@ -202,10 +202,17 @@ function nvpRunningBadge() {
   tr('Laufend'));
 }
 
-/* GH-133: Nur Karten der Bereit-Spalte sind priorisierbar; Läufer und
-   Entwürfe bleiben unbeweglich. */
+/* GH-160: Draft- und Bereit-Karten (open, blocked, waiting-merge) sind
+   verschiebbar; Läufer und erledigte Karten bleiben gesperrt. Die
+   Priorisierbarkeit (Rang-Badge) ist davon getrennt. */
+var NVP_MOVABLE_STATES = ['draft', 'open', 'blocked', 'waiting-merge'];
+
+function nvpStateIsMovable(state) {
+  return NVP_MOVABLE_STATES.indexOf(state) >= 0;
+}
+
 function nvpIsMovableRow(row) {
-  return nvpColOfState(nvpRawState(row)) === 'ready';
+  return nvpStateIsMovable(nvpRawState(row));
 }
 
 function nvpRowKind(row) {
@@ -437,9 +444,9 @@ function nvpTicketCard(name, token, row, rank, sessions, rows, sessionBusy) {
     actions.append(nvpStateToggle(name, token, card, 'draft',
       tr('Zurück in Planung'), tr('Zieht das Ticket zurück in die Planung')));
   }
-  /* Tastaturalternative zur vertikalen DnD-Reihenfolge. GH-133: Läufer und
-     Entwürfe sind von der Priorisierung ausgenommen und erhalten keine
-     Pfeilknöpfe. */
+  /* Tastaturalternative zur vertikalen DnD-Reihenfolge. GH-133/GH-160:
+     Läufer und Entwürfe sind von der Priorisierung ausgenommen und erhalten
+     keine Pfeilknöpfe; Entwürfe bleiben dennoch per DnD umsortierbar. */
   if (raw !== 'draft' && raw !== 'in-progress') {
     actions.append(el('button', {class: 'nv-btn nv-ghost nv-compact',
       type: 'button', 'data-nv-action': 'priority-up', 'aria-label': tr('Nach oben'),
@@ -499,8 +506,8 @@ function nvpWorkBoard(name, token, items, ranks, sessions, sessionBusy) {
   items.forEach(function (row) {
     var card = nvpTicketCard(name, token, row, ranks[String(row.id || '')],
       sessions, items, sessionBusy);
-    /* GH-133: Nur Bereit-Karten sind Ziehquellen; Läufer und Entwürfe
-       bleiben unbeweglich. */
+    /* GH-160: Draft- und Bereit-Karten sind Ziehquellen; Läufer bleiben
+       unbeweglich. */
     if (nvpIsMovableRow(row)) card.setAttribute('draggable', 'true');
     boxes[nvpColOfState(nvpRawState(row))].append(card);
   });
@@ -632,18 +639,27 @@ function nvpOrderForSurface(workRoot, surface) {
     var row = state.rowById[id];
     return !!row && nvpIsMovableRow(row);
   }
-  var box = surface;
+  var boxes = [];
   if (surface && surface.hasAttribute('data-nv-board')) {
-    box = surface.querySelector(
-      'article[data-nv-col="ready"] [data-nv-col-cards]');
+    /* GH-160: Draft und Ready speichern gemeinsam; die Draft-Spalte steht
+       vor der Ready-Spalte. */
+    ['draft', 'ready'].forEach(function (col) {
+      var box = surface.querySelector(
+        'article[data-nv-col="' + col + '"] [data-nv-col-cards]');
+      if (box) boxes.push(box);
+    });
+  } else if (surface) {
+    boxes.push(surface);
   }
   var newMovable = [];
-  if (box) {
+  boxes.forEach(function (box) {
     nvpCardChildren(box).forEach(function (card) {
       var id = card.getAttribute('data-nv-ticket');
-      if (id && isMovable(id)) newMovable.push(id);
+      if (id && isMovable(id) && newMovable.indexOf(id) < 0) {
+        newMovable.push(id);
+      }
     });
-  }
+  });
   return nvpMergeMovableOrder(state.ids, newMovable, isMovable);
 }
 
@@ -682,9 +698,10 @@ function nvpRestoreCard(card, origin) {
 
 /* Vertikale Tastatur-/Knopf-Reihenfolge; optimistisch mit Rollback. */
 function nvpReorderCard(name, token, card, delta) {
-  /* GH-133: Läufer und Entwürfe sind nicht priorisierbar. */
+  /* GH-160: Entwürfe dürfen umgeordnet werden, Läufer nicht. Entwürfe
+     erhalten weiterhin keine Pfeilknöpfe. */
   var raw = card.getAttribute('data-nv-state') || '';
-  if (raw === 'draft' || raw === 'in-progress') return;
+  if (raw === 'in-progress') return;
   var box = card.parentNode;
   var siblings = nvpCardChildren(box);
   var index = siblings.indexOf(card);
@@ -731,7 +748,8 @@ function nvpSyncRunningBadge(card, state) {
   }
 }
 
-/* GH-133: Priorisierungs-Pfeile nur an beweglichen Karten. */
+/* GH-133: Priorisierungs-Pfeile nur an priorisierbaren Karten, nicht an
+   Läufern oder Entwürfen. */
 function nvpSetPriorityControls(name, token, card, enabled) {
   var actions = card.querySelector('.nv-ticket-actions');
   if (!actions) return;
@@ -801,12 +819,12 @@ function nvpSyncCardState(name, token, card, state) {
   if (badge && badge.parentNode) badge.parentNode.replaceChild(next, badge);
   nvpSyncRunningBadge(card, state);
   nvpSyncCardActions(name, token, card, state);
-  /* GH-133: Läufer und Entwürfe verlieren Priorisierungsbedienung und
-     Ziehfähigkeit; nur Bereit-Karten bleiben bewegbar. */
+  /* GH-160: Entwürfe behalten keine Priorisierungsbedienung, bleiben aber
+     ziehbar; Läufer verlieren beides. */
   nvpSetPriorityControls(name, token, card,
     state !== 'draft' && state !== 'in-progress');
   if (board) {
-    if (nvpColOfState(state) === 'ready') card.setAttribute('draggable', 'true');
+    if (nvpStateIsMovable(state)) card.setAttribute('draggable', 'true');
     else card.removeAttribute('draggable');
   }
   if (board) nvpRefreshColumns(board);
@@ -874,7 +892,10 @@ function nvpWireBoardDnD(board, name, token) {
     var cards = nvpCardChildren(box);
     for (var index = 0; index < cards.length; index += 1) {
       var box2 = cards[index].getBoundingClientRect();
-      if (Number(clientY) < box2.top + box2.height / 2) return index;
+      /* Drag-Ereignisse liefern ganzzahlige Koordinaten; die Kartenmitte
+         kann einen Bruchteil tragen. Ein Treffer auf der gerundeten Mitte
+         zählt deshalb als „dahinter“ statt knapp davor. */
+      if (Number(clientY) < box2.top + box2.height / 2 - 0.5) return index;
     }
     return cards.length;
   }
@@ -891,9 +912,9 @@ function nvpWireBoardDnD(board, name, token) {
     var card = event.target.closest
       && event.target.closest('article[data-nv-ticket]');
     if (!card || !board.contains(card)) return;
-    /* GH-133: Läufer und Entwürfe sind keine Ziehquellen. */
+    /* GH-160: Draft und Ready sind Ziehquellen; nur Läufer bleiben gesperrt. */
     var raw = card.getAttribute('data-nv-state') || '';
-    if (raw === 'draft' || raw === 'in-progress') {
+    if (raw === 'in-progress') {
       event.preventDefault();
       clearDrag();
       return;
@@ -938,11 +959,10 @@ function nvpWireBoardDnD(board, name, token) {
       && event.target.closest('article[data-nv-col]');
     if (!column || !board.contains(column)) return;
     var targetCol = column.getAttribute('data-nv-col');
-    /* GH-133: Nur Bereit-Karten sind Ziehquellen. Die Running-Spalte ist nie
-       Ziel; der Wechsel Bereit→Entwurf bleibt per DnD möglich. */
-    var allowed = targetCol !== 'running'
-      && (drag.sourceCol === targetCol
-        || (drag.sourceCol === 'ready' && targetCol === 'draft'));
+    /* GH-160: Draft und Ready sind Quelle und Ziel; die Running-Spalte ist
+       nie Ziel, und ein Läufer ist bereits am dragstart gesperrt. */
+    var allowed = (drag.sourceCol === 'draft' || drag.sourceCol === 'ready')
+      && (targetCol === 'draft' || targetCol === 'ready');
     if (!allowed) {
       if (drag.marker) drag.marker.remove();
       drag.marker = null;
@@ -1250,12 +1270,20 @@ function nvpCurrentName() {
 }
 
 /* Rangkarte aus einer Priorisierungsreihenfolge (Objekte mit id oder reine
-   ID-Strings): einzige Quelle für Strip, Speichern und Karten-Badges. */
+   ID-Strings): einzige Quelle für Strip, Speichern und Karten-Badges.
+   GH-160: Entwürfe tragen keinen Rang; ihre Einträge werden übersprungen,
+   ohne die laufende Nummer der übrigen Tickets zu verschieben. */
 function nvpRankMap(order) {
   var ranks = {};
-  (order || []).forEach(function (entry, index) {
+  var rank = 0;
+  (order || []).forEach(function (entry) {
     var id = typeof entry === 'string' ? entry : String(entry && entry.id || '');
-    if (id) ranks[id] = index + 1;
+    if (!id) return;
+    var status = typeof entry === 'string'
+      ? '' : String(entry && entry.status || '');
+    if (status === 'Entwurf' || status === 'draft' || status === 'Draft') return;
+    rank += 1;
+    ranks[id] = rank;
   });
   return ranks;
 }
@@ -1296,13 +1324,15 @@ function nvpWorkState(root) {
   return root && root.__nvWork ? root.__nvWork : null;
 }
 
-/* Sichtbare, priorisierbare Kennungen: konfiguriert, dann Standard, dann
-   Speicherreihenfolge. Entwürfe und Erledigte bleiben aussen vor. */
+/* Sichtbare Kennungen der gemeinsamen Ordnung: konfiguriert, dann Standard,
+   dann Speicherreihenfolge. GH-160: Entwürfe gehören wie Bereit-Karten dazu;
+   erledigte Karten nicht. Läufer bleiben als unbewegliche Anker enthalten. */
 function nvpPriorityIds(priorityView, items) {
   var eligible = {};
   (items || []).forEach(function (row) {
     var id = String(row && row.id || '');
-    if (id && nvpImplementationState(row)) eligible[id] = true;
+    var raw = nvpRawState(row);
+    if (id && raw && raw !== 'done') eligible[id] = true;
   });
   var ids = [];
   function add(entry) {
@@ -1471,15 +1501,29 @@ function nvpPriorityStrip(name, token, view, items, cards) {
 
   async function saveOrder(order) {
     try {
+      var root = strip.closest('[data-nv-work-view]');
+      var workState = nvpWorkState(root);
+      /* GH-160: Die Leiste zeigt keine Entwürfe. Gespeichert wird trotzdem
+         die gemeinsame Ordnung: nur die sichtbaren beweglichen Ready-Zeilen
+         werden umgesetzt, Entwürfe und Läufer behalten ihren Ankerplatz. */
+      var visible = {};
+      ids.forEach(function (id) { visible[id] = true; });
+      function stripMovable(id) {
+        return !!visible[id] && isMovable(id);
+      }
+      var nextOrder = order;
+      if (workState && workState.ids && workState.ids.length) {
+        nextOrder = nvpMergeMovableOrder(
+          workState.ids, order.filter(stripMovable), stripMovable);
+      }
       var result = await api('/api/priority', {
-        name: name, action: 'set', order: order.join(' ')
+        name: name, action: 'set', order: nextOrder.join(' ')
       });
       if (NV.stale(token)) return;
       if (result && result.ok === false) { toast(bt(result.message)); return; }
       toast(tr('Priorisierung gespeichert'));
       /* GH-133: Die frische API-Ansicht ist die gemeinsame Quelle; sie wird
          sofort auf Leiste, Arbeitsliste und Karten-Badges angewandt. */
-      var root = strip.closest('[data-nv-work-view]');
       if (result && result.priority) nvpApplyPriority(root, result.priority);
       else nvpRefreshPriority(root);
     } catch (e) {
