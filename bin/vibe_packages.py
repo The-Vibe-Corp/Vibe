@@ -63,6 +63,22 @@ def _issues_module():
             "Installation (" + str(error) + ")") from error
     return vibe_issues
 
+
+def _remote_module():
+    """Lädt den lokalen Remote-Adaptor träge (GH-161).
+
+    Wie bei den GitHub- und Issues-Ebenen bleiben die übrigen Subkommandos
+    unberührt, wenn ``vibe_remote.py`` in einer älteren Installation fehlt;
+    nur die Remote-Befehle melden den fehlenden Baustein verständlich."""
+    try:
+        import vibe_remote  # pylint: disable=import-outside-toplevel
+    except ImportError as error:
+        raise SystemExit(
+            "Remote-Befehl nicht verfügbar: vibe_remote.py fehlt in der "
+            "Installation (" + str(error) + ")") from error
+    return vibe_remote
+
+
 # F22: Ein blockierter Preflight darf den Nutzer über F16 nach einer
 # Entscheidung fragen. Die Assistenz ist nur im Produktpfad ``vibe run``
 # aktiv; ein direkter Läuferaufruf und Tests ohne die Variable bleiben beim
@@ -1660,28 +1676,119 @@ def command_status(args):
 
 
 def command_github_pull(args):
-    """Befehl ``github-pull``: Haupt-Branch vor einem Arbeitspaket aktualisieren.
+    """Befehl ``github-pull``: Integrationsstand vor einem Arbeitspaket aktualisieren.
 
-    Ohne Konfiguration bewusster Skip (Exit 0); ein Fehlschlag meldet sich
+    Bei einem verwalteten lokalen Bare-Remote wird per Fast-Forward vom
+    lokalen Remote nachgezogen; sonst gilt der bestehende GitHub-Weg. Ohne
+    Konfiguration bewusster Skip (Exit 0); ein Fehlschlag meldet sich
     verständlich und endet mit 1, wirft aber niemals."""
+    remote = _remote_module()
+    if remote.is_managed_local_remote(args.project):
+        adaptor = remote.LocalAdaptor(args.project)
+        ok, message = adaptor.ff_pull()
+        print("Lokal: " + message)
+        return EXIT_OK if ok else EXIT_NONE
     performed, ok, message = _github_module().pull_integration(args.project)
     print(("GitHub: " if performed else "Skip: ") + message)
     return EXIT_OK if ok else EXIT_NONE
 
 
+def _current_branch(project):
+    """Aktueller Branch des Projekts (leer bei detached HEAD)."""
+    rc, out = _github_module().git(project, "symbolic-ref", "--quiet",
+                                   "--short", "HEAD")
+    return (out or "").strip() if rc == 0 else ""
+
+
 def command_github_complete(args):
-    """Befehl ``github-complete``: Branch pushen und Merge-Request stellen.
+    """Befehl ``github-complete``: Branch pushen und Abschluss melden.
 
     Seit B16 ist ein Fehlschlag eine echte Abschlussschranke: Der Läufer
-    blockiert das Paket (Exit 1) statt einen bloßen Hinweis zu melden. Die
-    letzte Ausgabezeile nennt immer Branch und Merge-Request-URL."""
+    blockiert das Paket (Exit 1) statt einen bloßen Hinweis zu melden. Bei
+    einem verwalteten lokalen Bare-Remote wird der Branch gepusht und der
+    Integrationsbranch im Bare-Repo aktualisiert; auf GitHub bleibt der
+    bestehende PR-Ablauf. Die letzte Ausgabezeile nennt immer Branch und
+    Merge-Request-URL."""
+    remote = _remote_module()
+    if remote.is_managed_local_remote(args.project):
+        adaptor = remote.LocalAdaptor(args.project)
+        ok, message = adaptor.push(args.branch)
+        if ok:
+            config = _github_module().read_config(
+                os.path.join(args.project, ".vibe", "project.env"))
+            base = config.get("base") or _current_branch(args.project)
+            ok, message, result = adaptor.open_merge_request(
+                args.branch, base=base or None, package_id=args.id)
+        else:
+            result = {"branch": args.branch, "pr_url": ""}
+        print("Lokal: " + message)
+        print("REMOTE: local")
+        branch = result.get("branch") or args.branch
+        print("ABGABE: Branch " + str(branch) + ", Merge-Request keine")
+        return EXIT_OK if ok else EXIT_NONE
     performed, ok, message, result = _github_module().complete_package(
         args.project, args.branch, package_id=args.id)
     print(("GitHub: " if performed else "Skip: ") + message)
+    print("REMOTE: github" if performed else "REMOTE: skip")
     branch = result.get("branch") or args.branch
     pr_url = result.get("pr_url") or "keine"
     print("ABGABE: Branch " + str(branch) + ", Merge-Request " + str(pr_url))
     return EXIT_OK if ok else EXIT_NONE
+
+
+def command_remote_prepare(args):
+    """Befehl ``remote-prepare``: lokalen Bare-Remote vorbereiten (GH-161)."""
+    remote = _remote_module()
+    try:
+        result = remote.prepare_local_remote(args.project, args.base)
+    except (ValueError, OSError) as error:
+        print("FEHLT: " + str(error))
+        return EXIT_NONE
+    message = str(result.get("message") or "").strip()
+    if message:
+        print(message)
+    print("REMOTE: " + str(result.get("mode") or "skip"))
+    return EXIT_OK
+
+
+def command_remote_ff_pull(args):
+    """Befehl ``remote-ff-pull``: Integrationsstand per Fast-Forward nachziehen."""
+    remote = _remote_module()
+    if remote.is_managed_local_remote(args.project):
+        adaptor = remote.LocalAdaptor(args.project, base=args.base or None)
+        ok, message = adaptor.ff_pull(args.base or None)
+        print("Lokal: " + message)
+        print("REMOTE: local")
+        return EXIT_OK if ok else EXIT_NONE
+    performed, ok, message = _github_module().pull_integration(args.project)
+    print(("GitHub: " if performed else "Skip: ") + message)
+    print("REMOTE: github" if performed else "REMOTE: skip")
+    return EXIT_OK if ok else EXIT_NONE
+
+
+def command_baseline(args):
+    """Befehl ``baseline``: ephemere Baseline aus dem committeten Stand."""
+    remote = _remote_module()
+    try:
+        target = remote.create_baseline(args.project, args.base, args.target)
+    except (ValueError, OSError) as error:
+        print("FEHLT: " + str(error))
+        return EXIT_NONE
+    print("BASELINE: " + target)
+    return EXIT_OK
+
+
+def command_remote_cleanup(args):
+    """Befehl ``remote-cleanup``: Arbeitskopie, Branch und Baseline aufräumen."""
+    remote = _remote_module()
+    adaptor = remote.RemoteAdaptor(args.project)
+    warnings = adaptor.cleanup(
+        args.worktree, args.branch,
+        verified_squash=args.verified_squash,
+        baseline=args.baseline or None)
+    for warning in warnings:
+        print(warning)
+    return EXIT_OK
 
 
 def command_github_push(args):
@@ -1716,21 +1823,29 @@ def command_ensure_mergeable(args):
     """Befehl ``ensure-mergeable``: Basis in den Paketbranch mergen (T-G7).
 
     Exit 0 = mergebar/Skip, Exit 2 = Konflikt (je Pfad eine ``KONFLIKT:``-
-    Zeile), Exit 1 = Fehler. ``--abort`` bricht einen laufenden Merge ab."""
-    gh = _github_module()
+    Zeile), Exit 1 = Fehler. ``--abort`` bricht einen laufenden Merge ab.
+    Bei einem verwalteten lokalen Bare-Remote nutzt der Befehl den lokalen
+    Adaptor; sonst bleibt der GitHub-Weg unverändert."""
+    remote = _remote_module()
     worktree = args.worktree or args.project
     if getattr(args, "abort", False):
-        rc, out = gh.git(worktree, "merge", "--abort")
+        rc, out = remote.merge_abort(worktree)
         if rc != 0:
             print("FEHLT: merge --abort: " + (out or "unbekannter Fehler"))
             return EXIT_NONE
         print("OK: Merge abgebrochen.")
         return EXIT_OK
-    ok, message, result = gh.ensure_mergeable(
-        args.project, worktree, base=getattr(args, "base", "") or "")
+    if remote.is_managed_local_remote(args.project):
+        adaptor = remote.LocalAdaptor(args.project)
+        ok, message, result = adaptor.ensure_mergeable(
+            worktree, base=getattr(args, "base", "") or None)
+    else:
+        gh = _github_module()
+        ok, message, result = gh.ensure_mergeable(
+            args.project, worktree, base=getattr(args, "base", "") or "")
     if result.get("conflict"):
         for path in result.get("paths") or []:
-            print("KONFLIKT: " + path)
+            print("KONFLIKT: " + str(path))
         print("KONFLIKT: " + message)
         return 2
     if ok:
@@ -1923,6 +2038,42 @@ def build_parser():
     ensure_mergeable.add_argument("--base", default="")
     ensure_mergeable.add_argument("--abort", action="store_true")
     ensure_mergeable.set_defaults(handler=command_ensure_mergeable)
+
+    remote_prepare = subparsers.add_parser(
+        "remote-prepare",
+        help="lokalen Bare-Remote vorbereiten und origin setzen (GH-161)",
+    )
+    remote_prepare.add_argument("--project", required=True)
+    remote_prepare.add_argument("--base", required=True)
+    remote_prepare.set_defaults(handler=command_remote_prepare)
+
+    remote_ff_pull = subparsers.add_parser(
+        "remote-ff-pull",
+        help="Integrationsstand per Fast-Forward vom Remote nachziehen (GH-161)",
+    )
+    remote_ff_pull.add_argument("--project", required=True)
+    remote_ff_pull.add_argument("--base", default="")
+    remote_ff_pull.set_defaults(handler=command_remote_ff_pull)
+
+    baseline = subparsers.add_parser(
+        "baseline",
+        help="ephemere Baseline aus dem committeten Stand erzeugen (GH-161)",
+    )
+    baseline.add_argument("--project", required=True)
+    baseline.add_argument("--base", required=True)
+    baseline.add_argument("--target", required=True)
+    baseline.set_defaults(handler=command_baseline)
+
+    remote_cleanup = subparsers.add_parser(
+        "remote-cleanup",
+        help="Arbeitskopie, Branch und Baseline aufräumen (GH-161)",
+    )
+    remote_cleanup.add_argument("--project", required=True)
+    remote_cleanup.add_argument("--worktree", required=True)
+    remote_cleanup.add_argument("--branch", required=True)
+    remote_cleanup.add_argument("--verified-squash", action="store_true")
+    remote_cleanup.add_argument("--baseline", default="")
+    remote_cleanup.set_defaults(handler=command_remote_cleanup)
 
     return parser
 

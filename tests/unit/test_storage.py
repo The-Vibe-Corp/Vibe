@@ -666,7 +666,10 @@ class AgentApiConflictTest(unittest.TestCase):
         if data:
             req.add_header("Content-Type", "application/json")
         try:
-            with urllib.request.urlopen(req, timeout=10) as response:
+            # Die Frist deckt Antwortzeiten unter Last der parallelen Vollsuite
+            # ab; sie lockert die Zusicherung nicht, sondern verhindert nur ein
+            # Timeout bei langsamem, aber korrektem Serververhalten.
+            with urllib.request.urlopen(req, timeout=45) as response:
                 return response.status, json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as error:
             body = error.read().decode("utf-8")

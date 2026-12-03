@@ -699,21 +699,37 @@ class RunnerSessionPersistTest(RunnerFixtureMixin, unittest.TestCase):
 
 
 class CleanupWiringTest(unittest.TestCase):
-    """AK T-G4: Der Läufer prüft Arbeitskopien vor dem Branch-Löschen."""
+    """AK T-G4/GH-161: Der Läufer prüft Arbeitskopien vor dem Branch-Löschen.
+
+    GH-161 verschiebt die gemeinsame Aufräumlogik in den Python-Adaptor
+    (``bin/vibe_remote.py``) und delegiert aus ``cleanup_worktree`` an
+    ``remote-cleanup``. Die Sicherheitsprüfung gilt unabhängig vom Ort der
+    Umsetzung: die Prüfung wird im Läufer- oder Remote-Modul gefunden, und der
+    Läufer muss tatsächlich an ``remote-cleanup`` delegieren.
+    """
 
     def test_cleanup_consults_worktree_list_before_deleting_the_branch(self):
-        """Vorbedingung: ``bin/vibe-run.sh``.
+        """Vorbedingung: ``bin/vibe-run.sh`` und der Aufräumer.
         Aktion: Quelltext der Aufräumfunktion prüfen.
         Erwartung: ``git worktree list --porcelain`` wird ausgewertet; ein
         noch ausgecheckter Branch erzeugt eine verständliche Meldung
-        („Arbeitskopie“), und gelöscht wird mit ``branch -d``.
+        („Arbeitskopie“), und gelöscht wird mit ``branch -d``. Der Läufer
+        delegiert an ``remote-cleanup``.
         Fehlerfall: Branch wird trotz Arbeitskopie gelöscht oder die Meldung
         ist unverständlich.
         """
-        text = (BIN / "vibe-run.sh").read_text(encoding="utf-8")
-        self.assertIn("worktree list --porcelain", text)
-        self.assertIn("branch -d", text)
-        self.assertRegex(text, r"(?i)arbeitskopie")
+        runner = (BIN / "vibe-run.sh").read_text(encoding="utf-8")
+        remote_file = BIN / "vibe_remote.py"
+        remote = remote_file.read_text(encoding="utf-8") if remote_file.is_file() else ""
+        # GH-161: Der Adaptor ist der neue Eigentümer der Aufräumlogik. Solange
+        # er fehlt, prüft der Test den bisherigen Läufertext (Rotstand).
+        implementation = remote if remote.strip() else runner
+        self.assertIn("worktree list --porcelain", implementation,
+                      "Arbeitskopie-Prüfung fehlt im Aufräumer")
+        self.assertIn("branch -d", implementation, "branch -d fehlt im Aufräumer")
+        self.assertRegex(implementation, r"(?i)arbeitskopie")
+        self.assertIn("remote-cleanup", runner,
+                      "cleanup_worktree muss an den Python-Aufräumer delegieren")
 
 
 # ------------------------------------------- T-W1 resume environment hints

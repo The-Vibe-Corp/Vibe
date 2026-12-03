@@ -89,6 +89,11 @@ def install_runner(install):
     tickets = BIN / "vibe_tickets.py"
     if tickets.is_file():
         shutil.copy(tickets, bin_dir / tickets.name)
+    # GH-161: Lokaler Remote (Bare-Repo) und Baseline. Wie oben bleibt die
+    # Kopie aus, solange das Modul in älteren Ständen fehlt.
+    remote = BIN / "vibe_remote.py"
+    if remote.is_file():
+        shutil.copy(remote, bin_dir / remote.name)
     # GH-99: Der Kostenleser für ``sessions finish-package`` liegt als eigenes
     # Modul vor und muss in der Testinstallation verfügbar sein.
     usage = BIN / "vibe_usage.py"
@@ -298,6 +303,40 @@ prompt = args[-1] if args else ""
 match = re.search(r"Arbeitspaket\s+([A-Za-z0-9_-]+)", prompt)
 pid = match.group(1) if match else "F1"
 cwd = pathlib.Path.cwd()
+
+# GH-161: Der Läufer muss die ephemere Baseline als Sibling der Arbeitskopie
+# bereitstellen: aus dem committeten Stand, ohne .vibe/, beschreibbar und
+# nicht als Git-Worktree registriert. Der Test fordert diese Prüfung über
+# FAKE_REQUIRE_BASELINE_SIBLING=1 an.
+if os.environ.get("FAKE_REQUIRE_BASELINE_SIBLING") == "1":
+    sibling = pathlib.Path(str(cwd) + "-baseline")
+    problems = []
+    if not sibling.is_dir():
+        problems.append("Baseline fehlt: " + str(sibling))
+    else:
+        if (sibling / ".vibe").exists():
+            problems.append("Baseline enthält .vibe/")
+        if str(sibling) not in prompt:
+            problems.append("Baseline ist nicht im Agentenauftrag genannt")
+        try:
+            probe = sibling / "baseline-probe.txt"
+            probe.write_text("ok\n", encoding="utf-8")
+            probe.unlink()
+        except OSError as error:
+            problems.append("Baseline nicht schreibbar: " + str(error))
+        listing = subprocess.run(
+            ["git", "-C", str(cwd), "worktree", "list", "--porcelain"],
+            check=False, capture_output=True, text=True,
+        )
+        if "worktree " + str(sibling) in listing.stdout:
+            problems.append("Baseline ist als Git-Worktree registriert")
+        record = os.environ.get("FAKE_BASELINE_RECORD")
+        if record:
+            with open(record, "a", encoding="utf-8") as handle:
+                handle.write(str(sibling) + "\n")
+    if problems:
+        sys.stderr.write("BASELINE-FEHLER: " + "; ".join(problems) + "\n")
+        sys.exit(1)
 
 args_path = os.environ.get("FAKE_ARGS_PATH")
 if args_path:

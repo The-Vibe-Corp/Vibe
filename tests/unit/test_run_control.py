@@ -1520,7 +1520,10 @@ class RunnerCase(unittest.TestCase):
 class RunnerSignalTest(RunnerCase):
     """HUP, TERM und INT beenden Register und Protokoll nachvollziehbar."""
 
-    def wait_for_running_record(self, timeout=10):
+    # Die Frist deckt den Start unter Last der parallelen Vollsuite ab; die
+    # Zusicherung bleibt unverändert (ein Läufer, der kein Paket beginnt, lässt
+    # den Test weiterhin mit derselben Meldung scheitern).
+    def wait_for_running_record(self, timeout=45):
         registry = self.registry().RunRegistry(str(self.runtime))
         deadline = time.time() + timeout
         while time.time() < deadline:

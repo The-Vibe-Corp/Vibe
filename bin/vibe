@@ -5536,6 +5536,7 @@ def cmd_paths(*arguments):
         ("Installation", paths.install),
         ("Laufzeit", paths.runtime),
         ("Zustand", paths.state),
+        ("Daten", paths.data),
         ("Konfiguration", paths.config_file),
         ("Agenten", paths.agents_dir),
         ("Container", paths.container),

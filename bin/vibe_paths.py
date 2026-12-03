@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pfadmodell und Konfigurationspriorität für vibe (V-006).
 
-vibe kennt vier getrennte Rollen von Verzeichnissen:
+vibe kennt fünf getrennte Rollen von Verzeichnissen:
 
 * **Quellen** (``source``) — der laufende Programmcode. Beim Aufruf aus dem
   Repository ist das das Repository, nach einer Installation der Ordner
@@ -15,6 +15,9 @@ vibe kennt vier getrennte Rollen von Verzeichnissen:
   Sicherungen (``vibe.json``, ``profiles.json``,
   ``agent-backups``, ``config-backups``). Standard ist der Installationsordner,
   damit bestehende Installationen ihre Daten unverändert wiederfinden.
+* **Datenablage** (``data``) — dauerhafte, von der Arbeitskopie unabhängige
+  Daten wie das lokale Bare-Repository des Git-Remotes. Standard ist
+  ``$VIBE/_data`` (GH-161).
 
 Konfigurationspriorität (niedrig nach hoch):
 
@@ -25,7 +28,7 @@ Konfigurationspriorität (niedrig nach hoch):
 3. ``<state>/ui.json`` — Dashboard-Einstellungen des Zustandsordners
    (AP13, nur ``ui_port``/``ui_bind``)
 4. Umgebungsvariablen (``VIBE``, ``VIBE_PROFILE``, ``VIBE_INSTALL``,
-   ``VIBE_RUNTIME``, ``VIBE_STATE``, ``VIBE_UI_PORT``,
+   ``VIBE_RUNTIME``, ``VIBE_STATE``, ``VIBE_DATA``, ``VIBE_UI_PORT``,
    ``VIBE_OPENCODE_PORT``, ``VIBE_UI_BIND``, ``VIBE_CONTAINER``,
    ``VIBE_AGENTS_DIR``)
 5. ausdrückliche Übergaben an :func:`resolve`
@@ -55,6 +58,7 @@ ENV_KEYS = {
     "install": "VIBE_INSTALL",
     "runtime": "VIBE_RUNTIME",
     "state": "VIBE_STATE",
+    "data": "VIBE_DATA",
     "ui_port": "VIBE_UI_PORT",
     "opencode_port": "VIBE_OPENCODE_PORT",
     "ui_bind": "VIBE_UI_BIND",
@@ -272,7 +276,7 @@ class Paths:  # pylint: disable=too-many-instance-attributes
     """Aufgelöste Pfade, Ports und Profile für einen vibe-Aufruf.
 
     Bewusste Ausnahme zur Attributanzahl: Die FIELDS bleiben flache,
-    benannte Attribute (13 Werte), weil sie genau die vier Pfadrollen plus
+    benannte Attribute (14 Werte), weil sie genau die fünf Pfadrollen plus
     die Port-/Bind-Einstellungen des Modulkopfs abbilden. Eine Gruppierung
     in Unterobjekten würde das Kernmodell der Auflösung verkomplizieren
     (KISS): Aufrufer greifen überall direkt auf die Felder wie
@@ -286,6 +290,7 @@ class Paths:  # pylint: disable=too-many-instance-attributes
         "install",
         "runtime",
         "state",
+        "data",
         "code_bin",
         "config_file",
         "agents_dir",
@@ -302,6 +307,7 @@ class Paths:  # pylint: disable=too-many-instance-attributes
         self.install = values["install"]
         self.runtime = values["runtime"]
         self.state = values["state"]
+        self.data = values["data"]
         self.code_bin = values["code_bin"]
         self.config_file = values["config_file"]
         self.agents_dir = values["agents_dir"]
@@ -329,6 +335,7 @@ class Paths:  # pylint: disable=too-many-instance-attributes
             "VIBE_INSTALL": self.install,
             "VIBE_RUNTIME": self.runtime,
             "VIBE_STATE": self.state,
+            "VIBE_DATA": self.data,
             "VIBE_UI_PORT": str(self.ui_port),
             "VIBE_OPENCODE_PORT": str(self.opencode_port),
             "VIBE_UI_BIND": self.ui_bind,
@@ -369,7 +376,12 @@ def _productive_reference(base_config, environ, config_file):
         "produktiver Zustand",
         _home(environ),
     )
-    return workspace, install, runtime, state
+    data = _path(
+        config.get("data") or os.path.join(workspace, "_data"),
+        "produktive Datenablage",
+        _home(environ),
+    )
+    return workspace, install, runtime, state, data
 
 
 def resolve(profile=None, overrides=None, environ=None, source=None, extra_config=None):
@@ -430,10 +442,15 @@ def resolve(profile=None, overrides=None, environ=None, source=None, extra_confi
         "Zustandsordner",
         home,
     )
+    data = _path(
+        _pick("data", overrides, environ, config, os.path.join(workspace, "_data")),
+        "Datenablage",
+        home,
+    )
 
     if selected == "dev":
-        prod_workspace, prod_install, prod_runtime, prod_state = _productive_reference(
-            base_config, environ, config_file
+        prod_workspace, prod_install, prod_runtime, prod_state, prod_data = (
+            _productive_reference(base_config, environ, config_file)
         )
         conflicts = [
             f"{label} ({dev_path}, {variable})"
@@ -441,6 +458,7 @@ def resolve(profile=None, overrides=None, environ=None, source=None, extra_confi
                 ("Installation", install, prod_install, "VIBE_INSTALL"),
                 ("Laufzeit", runtime, prod_runtime, "VIBE_RUNTIME"),
                 ("Zustand", state, prod_state, "VIBE_STATE"),
+                ("Datenablage", data, prod_data, "VIBE_DATA"),
             )
             if dev_path == prod_path
         ]
@@ -489,6 +507,7 @@ def resolve(profile=None, overrides=None, environ=None, source=None, extra_confi
         install=install,
         runtime=runtime,
         state=state,
+        data=data,
         code_bin=os.path.join(source_dir, "bin"),
         config_file=config_file,
         agents_dir=agents_dir,
@@ -503,7 +522,7 @@ def ensure(paths, *roles):
     """Legt die ausdrücklich genannten Verzeichnisse an und meldet sie."""
     created = []
     for role in roles:
-        if role not in ("workspace", "install", "runtime", "state", "agents_dir"):
+        if role not in ("workspace", "install", "runtime", "state", "data", "agents_dir"):
             raise ConfigError(f"Unbekannte Pfadrolle: {role}")
         target = getattr(paths, role)
         if os.path.isdir(target):
