@@ -346,6 +346,27 @@ function nvpOpenTicketDetail(name, token, row, kind) {
         'data-nv-runner-state-notice': '',
         title: tr('Zustand wird vom Läufer gesetzt')},
       tr('Zustand wird vom Läufer gesetzt')));
+      /* GH-180: Bei ausgeschaltetem Auto-Merge kann der Eigentümer ein
+         wartendes Paket nach dem manuellen Merge hier abschließen. Der
+         Läuferhinweis bleibt bestehen; nur Pakete im Rohzustand
+         waiting-merge erhalten den Knopf. */
+      if (kind === 'package' && rawState === 'waiting-merge') {
+        actions.append(el('button', {class: 'nv-btn nv-primary', type: 'button',
+          'data-nv-action': 'package-close', on: {click: function () {
+            var question = tr('Paket {{id}} wirklich abschließen? Der Merge-Request muss bereits gemergt sein.', {id: id});
+            if (!window.confirm(String(question))) return;
+            nvpPost(name, '/api/package', {action: 'close', id: id}, 'Abgeschlossen', token)
+              .then(function (result) {
+                if (NV.stale(token)) return;
+                if (!result || result.ok === false) {
+                  nvpShowError(error, bt(result && result.message));
+                  return;
+                }
+                NV.context.close();
+                NV.render();
+              });
+          }}}, tr('Paket abschließen')));
+      }
     } else {
       /* GH-108: Auch In Progress bietet hier die freigegebenen Zielzustände
          Entwurf/Bereit an; der Startwert ist der Rückweg nach Entwurf. */

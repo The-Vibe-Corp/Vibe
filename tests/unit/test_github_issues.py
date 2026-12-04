@@ -1961,14 +1961,16 @@ class NovaIssuesSurfaceTest(unittest.TestCase):
     def test_ticket_cards_are_generic_and_actions_live_in_the_detail_panel(self):
         """Vorbedingung: ``nvpTicketCard``/``nvpOpenTicketDetail``.
         Aktion: Karten-Hooks und Aktionen im Kontext-Panel pruefen.
-        Erwartung (F34, GH-82): Eine Karte bedient alle Typen
+        Erwartung (F34, GH-180): Eine Karte bedient alle Typen
         (``data-nv-kind``, ``data-nv-state``, Paket- oder Feedback-Hook)
-        und oeffnet das Kontext-Panel; dort liegen Bearbeiten/Loeschen,
-        aber kein manueller Abschluss. Die frueheren Board-Issueaktionen
-        (``issues-state``) sind mit dem Board entfallen; die
-        Issue-Zustands-API bleibt in den Backend-Faellen geprueft.
-        Fehlerfall: Kartenaktionen sind nicht erreichbar oder das Detail
-        bietet weiterhin einen Abschluss-Knopf an.
+        und oeffnet das Kontext-Panel; dort liegen Bearbeiten/Loeschen und
+        – nur fuer wartende Pakete – der Abschluss (``package-close``). Ein
+        Abschluss ueber ``/api/ticket`` (``ticket-close``) bleibt verboten.
+        Die frueheren Board-Issueaktionen (``issues-state``) sind mit dem
+        Board entfallen; die Issue-Zustands-API bleibt in den
+        Backend-Faellen geprueft.
+        Fehlerfall: Kartenaktionen sind nicht erreichbar oder der Abschluss
+        fehlt im Detail.
         """
         card = js_region(self.text, "function nvpTicketCard(")
         detail = js_region(self.text, "function nvpOpenTicketDetail(")
@@ -1981,9 +1983,8 @@ class NovaIssuesSurfaceTest(unittest.TestCase):
         self.assertIn("nvpOpenTicketDetail", card)
         self.assertIn("ticket-edit", detail)
         self.assertIn("ticket-delete", detail)
+        self.assertIn("package-close", detail)
         self.assertNotIn("ticket-close", detail)
-        self.assertNotIn("package-close", detail)
-        self.assertNotIn("nvpConfirmClose", detail)
         self.assertNotIn("issues-state", self.text,
                          "Board-Issueaktionen gehoeren nicht mehr zur "
                          "integrierten Liste")
@@ -2034,21 +2035,27 @@ class NovaIssuesSurfaceTest(unittest.TestCase):
         self.assertNotIn("'draft'", badge,
                          "Draft erhaelt keinen Standardton nv-muted")
 
-    def test_legacy_gh_package_cards_have_no_manual_close_action(self):
+    def test_legacy_gh_package_cards_keep_close_in_the_state_gated_detail(self):
         """Vorbedingung: Paketkarte mit ID ``GH-<n>`` ohne
-        ``GitHub: #n``-Zeile (Legacy-Import) im Zustand BLOCKIERT/WARTET.
-        Aktion: Detailregion auf Abschluss-Steuerelemente pruefen.
-        Erwartung (GH-82): Unabhaengig von GitHub-Referenz und Zustand gibt
-        es im Detail keinen „Paket abschliessen“-Knopf; Abschlüsse laufen
-        ausschließlich über den Läufer. Board-Issueaktionen entfallen mit
-        dem Board.
-        Fehlerfall: Legacy-GH-Bloecke bieten weiterhin einen manuellen
-        Abschluss an.
+        ``GitHub: #n``-Zeile (Legacy-Import).
+        Aktion: Karten- und Detailregion auf Abschluss-Steuerelemente pruefen.
+        Erwartung (GH-180): Legacy-Karten bieten selbst keinen Abschluss; der
+        Knopf liegt im Detail und ist an ``kind === 'package'`` sowie
+        ``waiting-merge`` gebunden, sodass blockierte Legacy-Bloecke ohne
+        manuellen Abschluss bleiben. ``/api/ticket`` ``action=close`` bleibt
+        verboten. Board-Issueaktionen entfallen mit dem Board.
+        Fehlerfall: Legacy-Karten bieten einen Abschluss an oder der
+        Detail-Knopf ist nicht an den Wartezustand gebunden.
         """
+        card = js_region(self.text, "function nvpTicketCard(")
         detail = js_region(self.text, "function nvpOpenTicketDetail(")
+        self.assertTrue(card, "nvpTicketCard nicht gefunden")
         self.assertTrue(detail, "nvpOpenTicketDetail nicht gefunden")
-        self.assertNotIn("package-close", detail)
-        self.assertNotIn("ticket-close", detail)
+        self.assertNotIn("package-close", card)
+        self.assertIn("package-close", detail)
+        self.assertRegex(detail, r"kind\s*===\s*['\"]package['\"]")
+        self.assertRegex(detail, r"waiting-merge")
+        self.assertNotIn("ticket-close", self.text)
         self.assertNotIn("issues-state", self.text,
                          "Board-Issueaktionen gehoeren nicht mehr zur "
                          "integrierten Liste")
