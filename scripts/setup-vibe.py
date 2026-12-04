@@ -448,6 +448,11 @@ def default_logs(workspace, environ=None):
     return _configured_path("runtime", "VIBE_RUNTIME", environ) or (Path(workspace) / "_logs")
 
 
+def default_data(workspace, environ=None):
+    """Standard-Datenablage: VIBE_DATA, Konfiguration, sonst <workspace>/_data."""
+    return _configured_path("data", "VIBE_DATA", environ) or (Path(workspace) / "_data")
+
+
 def validate_install(value, workspace, kit, home):
     """Wie validate_target; getrennt vom Workspace (Workspace nicht im Installationsort)."""
     install = Path(validate_target(value, kit, home))
@@ -472,6 +477,26 @@ def validate_logs(value, workspace, install, kit, home):
         if logs in other.parents:
             raise SetupError(f"Der {label} darf nicht innerhalb des Logverzeichnisses liegen.")
     return str(logs)
+
+
+def validate_data(value, workspace, install, logs, kit, home):
+    """Wie validate_target; die Datenablage ist weder Workspace, Installation noch Logs.
+
+    Innerhalb des Workspaces ist sie erlaubt, weil der Standard <Workspace>/_data
+    dort liegt; gleich oder übergeordnet darf sie den anderen Pfaden aber nicht sein.
+    """
+    data = Path(validate_target(value, kit, home))
+    for label, other in (
+        ("Workspace", workspace),
+        ("Installationsort", install),
+        ("Logverzeichnis", logs),
+    ):
+        other = Path(other).resolve(strict=False)
+        if data == other:
+            raise SetupError(f"Die Datenablage darf nicht mit dem {label} identisch sein.")
+        if data in other.parents:
+            raise SetupError(f"Der {label} darf nicht innerhalb der Datenablage liegen.")
+    return str(data)
 
 
 def _same_install_target(first, second):
@@ -503,21 +528,23 @@ def _default_profile_install(environ=None):
     return Path(os.path.abspath(os.path.expanduser(value.strip())))
 
 
-def save_paths_config(workspace, install, logs, timestamp=None, environ=None):
+def save_paths_config(workspace, install, logs, timestamp=None, environ=None, data=None):
     """Trägt Pfade unter profiles.prod der persönlichen Konfiguration ein.
 
     ``runtime`` wird nur gespeichert, wenn es vom Standard <workspace>/_logs
-    abweicht. Andere Einstellungen bleiben erhalten; eine vorhandene Datei wird
-    vorher gesichert; eine ungültige Datei wird nicht überschrieben.
+    abweicht; ``data`` nur, wenn es vom Standard <workspace>/_data abweicht.
+    Ohne ``data`` bleibt ein vorhandener Eintrag unverändert. Andere
+    Einstellungen bleiben erhalten; eine vorhandene Datei wird vorher gesichert;
+    eine ungültige Datei wird nicht überschrieben.
     """
     environ = os.environ if environ is None else environ
     timestamp = timestamp or time.strftime("%Y%m%d-%H%M%S")
     path = Path(vibe_paths.default_config_path(environ))
     try:
-        data = vibe_paths.load_config(str(path), environ)
+        config = vibe_paths.load_config(str(path), environ)
     except vibe_paths.ConfigError as error:
         raise SetupError(f"Konfiguration nicht geändert: {error}") from error
-    profiles = data.get("profiles")
+    profiles = config.get("profiles")
     if profiles is None:
         profiles = {}
     if not isinstance(profiles, dict):
@@ -530,14 +557,18 @@ def save_paths_config(workspace, install, logs, timestamp=None, environ=None):
     wanted = {"workspace": str(workspace), "install": str(install)}
     if Path(logs) != Path(workspace) / "_logs":
         wanted["runtime"] = str(logs)
+    if data is not None and Path(data) != Path(workspace) / "_data":
+        wanted["data"] = str(data)
     updated = dict(prod)
     updated.update(wanted)
     if "runtime" not in wanted:
         updated.pop("runtime", None)
+    if data is not None and "data" not in wanted:
+        updated.pop("data", None)
     if updated == prod:
         return {"path": str(path), "changed": False, "backup": None}
     profiles["prod"] = updated
-    data["profiles"] = profiles
+    config["profiles"] = profiles
     backup = None
     if path.is_file():
         backup_path = path.with_name(path.name + f".bak-{timestamp}")
@@ -547,7 +578,7 @@ def save_paths_config(workspace, install, logs, timestamp=None, environ=None):
             counter += 1
         shutil.copy2(str(path), str(backup_path))
         backup = str(backup_path)
-    _write_text_atomic(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    _write_text_atomic(path, json.dumps(config, indent=2, ensure_ascii=False) + "\n")
     return {"path": str(path), "changed": True, "backup": backup}
 
 
@@ -1376,7 +1407,7 @@ def verify_installation(vibe_root):
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         prog="setup-vibe.py",
-        description="Interaktiver Setup für vibe (Linux, Container und Windows); Workspace, Installationsort und Logverzeichnis sind getrennt.",
+        description="Interaktiver Setup für vibe (Linux, Container und Windows); Workspace, Installationsort, Logverzeichnis und Datenablage sind getrennt.",
     )
     try:
         version_text = (KIT / VERSION_FILE).read_text(encoding="utf-8").strip() or UNKNOWN_VERSION
@@ -1394,6 +1425,8 @@ def parse_args(argv=None):
                         help="Installationsort (Programme, Vorlagen, Einstellungen; Standard: <Workspace>/_toolchain)")
     parser.add_argument("--logs", metavar="PFAD",
                         help="Log- und Laufzeitverzeichnis (entspricht VIBE_RUNTIME; Standard: <Workspace>/_logs)")
+    parser.add_argument("--data", metavar="PFAD",
+                        help="Datenablage für lokale Git-Repos (entspricht VIBE_DATA; Standard: <Workspace>/_data)")
     parser.add_argument("--source", metavar="VERZEICHNIS",
                         help="autorisiertes Quellverzeichnis für --update (Kit aus diesem Checkout)")
     mode = parser.add_mutually_exclusive_group()
@@ -1502,12 +1535,24 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
             else:
                 raw_logs = str(default_log)
         logs_dir = Path(validate_logs(raw_logs, workspace, target, kit, home))
+
+        if options.data is not None:
+            raw_data = options.data
+        else:
+            default_data_dir = default_data(workspace, environ=environ)
+            if interactive and not options.yes:
+                answer = input_fn(f"Datenablage (lokale Git-Repos) [{default_data_dir}]: ").strip()
+                raw_data = answer or str(default_data_dir)
+            else:
+                raw_data = str(default_data_dir)
+        data_dir = Path(validate_data(raw_data, workspace, target, logs_dir, kit, home))
     except SetupError as error:
         output("FEHLER: " + str(error))
         return 1
     output(f"Workspace:        {workspace}")
     output(f"Installationsort: {target}")
     output(f"Logverzeichnis:   {logs_dir}")
+    output(f"Datenablage:      {data_dir}")
 
     # B17: Ein --update darf die laufende Instanz nicht verändern. Das gilt
     # auch für ein ausdrückliches --install, wenn es auf dieselbe Installation
@@ -1721,8 +1766,8 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
                 "--set-default setzt sie auf dieses Ziel."
             )
         else:
-            output(f"(dry-run) Konfiguration {vibe_paths.default_config_path(environ)}: profiles.prod.workspace={workspace}, install={target}, runtime={logs_dir}")
-        output(f"(dry-run) Ziel: {target}; Workspace: {workspace}; Logs: {logs_dir}; Modus: {mode}; es wird nichts geändert.")
+            output(f"(dry-run) Konfiguration {vibe_paths.default_config_path(environ)}: profiles.prod.workspace={workspace}, install={target}, runtime={logs_dir}, data={data_dir}")
+        output(f"(dry-run) Ziel: {target}; Workspace: {workspace}; Logs: {logs_dir}; Daten: {data_dir}; Modus: {mode}; es wird nichts geändert.")
         return 0
 
     if mode == "update" and existing["toolchain"] and not options.force:
@@ -1808,7 +1853,7 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
             return 1
 
     try:
-        for directory in (workspace, logs_dir):
+        for directory in (workspace, logs_dir, data_dir):
             directory.mkdir(parents=True, exist_ok=True)
         if keep_default_profile:
             saved = {
@@ -1819,23 +1864,30 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
             output(
                 "Konfiguration nicht geändert: profiles.prod zeigt auf die "
                 f"Installation {configured_install}. Mit --set-default oder "
-                "über die Umgebungsvariablen VIBE/VIBE_INSTALL/VIBE_RUNTIME "
+                "über die Umgebungsvariablen VIBE/VIBE_INSTALL/VIBE_RUNTIME/VIBE_DATA "
                 "lässt sie sich auf dieses Ziel umstellen."
             )
         else:
-            saved = save_paths_config(workspace, target, logs_dir, timestamp=timestamp, environ=environ)
+            saved = save_paths_config(
+                workspace, target, logs_dir, timestamp=timestamp, environ=environ, data=data_dir
+            )
     except (SetupError, OSError) as error:
         output("FEHLER: " + str(error))
         output(
-            f"Setze stattdessen VIBE={workspace}, VIBE_INSTALL={target} und "
-            f"VIBE_RUNTIME={logs_dir} in deiner Shell-Umgebung."
+            f"Setze stattdessen VIBE={workspace}, VIBE_INSTALL={target}, "
+            f"VIBE_RUNTIME={logs_dir} und VIBE_DATA={data_dir} in deiner Shell-Umgebung."
         )
         return 2
     if saved["changed"]:
-        output(f"Konfiguration: {saved['path']} (profiles.prod: workspace/install/runtime)")
+        output(f"Konfiguration: {saved['path']} (profiles.prod: workspace/install/runtime/data)")
         if saved["backup"]:
             output("Vorherige Konfiguration gesichert: " + saved["backup"])
-    for variable, chosen in (("VIBE", workspace), ("VIBE_INSTALL", target), ("VIBE_RUNTIME", logs_dir)):
+    for variable, chosen in (
+        ("VIBE", workspace),
+        ("VIBE_INSTALL", target),
+        ("VIBE_RUNTIME", logs_dir),
+        ("VIBE_DATA", data_dir),
+    ):
         value = environ.get(variable)
         if value and os.path.abspath(os.path.expanduser(value)) != str(chosen):
             output(f"Hinweis: {variable}={value} überschreibt die Konfiguration; Variable anpassen oder entfernen.")

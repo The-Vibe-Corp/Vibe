@@ -15,6 +15,12 @@ like installation, runtime, and state (config key `data`, `profiles.<name>.data`
 - `install-vibe.sh` requires `VIBE` and delegates to
   `scripts/setup-vibe.py --yes --update --vibe "$VIBE" --source "$KIT"`.
   `setup-vibe.cmd` is the Windows entry point.
+- Workspace, installation directory, log/runtime directory, and data directory
+  are separate. The setup accepts `--vibe`, `--install`, `--logs`, and `--data`;
+  interactively it asks for each path with its default, while `--yes` uses the
+  defaults for the installation, log, and data prompts without asking (the
+  pre-existing workspace prompt is unchanged). A non-default data path is persisted as
+  `profiles.prod.data`; the default `<workspace>/_data` stays implicit (GH-174).
 - The setup detects Linux distribution, container, or Windows, checks required
   tools, offers installation through the present package manager, and writes
   the program files. It does not run project commands, model calls, or router
