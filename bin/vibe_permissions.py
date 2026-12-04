@@ -20,6 +20,7 @@ from vibe_core import (
     agent_validate,
     penv,
     ppath,
+    project_map,
     ptype,
     set_env_values,
     write_dirs,
@@ -115,6 +116,19 @@ def sandbox_status(name):
     import vibe_sandbox
 
     return vibe_sandbox.status(ppath(name))
+
+
+def sandbox_prune(dry_run=False):
+    """Entfernt verwaiste Sandbox-Zustände registrierter Projekte (AP6).
+
+    ``dry_run`` entfernt nichts und liefert nur die betroffenen Pfade.
+    """
+    import vibe_sandbox
+
+    live = [str(path) for path in project_map().values()]
+    if dry_run:
+        return vibe_sandbox.orphan_state_dirs(live)
+    return vibe_sandbox.prune(live)
 
 
 def sandbox_tools(name, tools):

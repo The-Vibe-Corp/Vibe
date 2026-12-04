@@ -6,6 +6,7 @@ Aufruf:
     vibe_sandbox.py <projekt> --check [--json]
     vibe_sandbox.py <projekt> --enabled        # Exit 0 = Sandbox an, 1 = aus
     vibe_sandbox.py <projekt> --print-command -- <befehl> ...
+    vibe_sandbox.py <projekt> --remove-state    # Sandbox-Zustand entfernen
     vibe_sandbox.py <projekt>                      # Status anzeigen
 
 Die Sandbox begrenzt Schreibzugriffe auf:
@@ -69,9 +70,11 @@ import re
 import shlex
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
+import time
 from contextlib import closing
 from urllib.parse import quote
 
@@ -103,6 +106,13 @@ SHORT_STATE_ROOT = "/dev/shm/vsb-" + _instance_tag()
 # ``TMPDIR/tmux-<uid>/default`` (<= 106 Zeichen).
 STATE_PATH_LIMIT = 84
 TOOL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
+# Sandbox-Zustand (AP6): temporäre Dateien und Caches wachsen im Dauerbetrieb.
+# Abgelaufene Einträge werden nach sieben Tagen entfernt; bleibt die Belegung
+# darüber, werden die ältesten Einträge zuerst verworfen, bis die Obergrenze
+# wieder eingehalten ist. data/, state/ und pi/ bleiben immer unberührt.
+SANDBOX_STATE_MAX_AGE_DAYS = 7
+SANDBOX_STATE_MAX_BYTES = 512 * 1024 * 1024
+STATE_DIR_RE = re.compile(r"^(?:[A-Za-z0-9_-]+-)?[0-9a-f]{10}$")
 
 # Caches, die für die jeweiligen Build-Werkzeuge beschreibbar sein müssen.
 TOOL_CACHES = {
@@ -293,6 +303,226 @@ def state_dir(project):
     return os.path.join(SHORT_STATE_ROOT, digest)
 
 
+def _normalize_roots(roots):
+    """Vergleichbare, eindeutige Zustandswurzeln (absolute Pfade)."""
+    result = []
+    for root in roots:
+        path = os.path.abspath(os.path.expanduser(str(root)))
+        if path not in result:
+            result.append(path)
+    return result
+
+
+def state_roots():
+    """Aktive Sandbox-Zustandswurzeln.
+
+    Ist ``VIBE_SANDBOX_ROOT`` gesetzt, ersetzt es die reguläre Wurzel
+    vollständig (dieselbe Semantik wie ``state_dir``); die kurze Wurzel
+    ``SHORT_STATE_ROOT`` bleibt für lange Pfade bestehen.
+    """
+    base = os.environ.get("VIBE_SANDBOX_ROOT") or SANDBOX_ROOT
+    return _normalize_roots([base, SHORT_STATE_ROOT])
+
+
+def state_dir_candidates(roots=None):
+    """Direkte Zustandsordner in den Wurzeln; andere Einträge bleiben außen vor.
+
+    Nur Verzeichnisse, deren Name der Zustandsform ``<name>-<10 hex>`` oder
+    ``<10 hex>`` entspricht, gelten als Kandidaten. Dateien, Symlinks und
+    fremde Verzeichnisse werden weder entfernt noch als Zustand gezählt.
+    """
+    selected = state_roots() if roots is None else _normalize_roots(roots)
+    result = []
+    for root in selected:
+        try:
+            entries = list(os.scandir(root))
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                if not entry.is_dir(follow_symlinks=False):
+                    continue
+            except OSError:
+                continue
+            if not STATE_DIR_RE.match(entry.name):
+                continue
+            result.append(os.path.join(root, entry.name))
+    return result
+
+
+def remove_state(project):
+    """Entfernt genau den Sandbox-Zustand eines Projekts rekursiv.
+
+    Gelöscht wird ausschließlich ein Zustandsordner direkt unterhalb einer
+    aktiven Zustandswurzel. Wurzeln selbst, fremde Verzeichnisse und Pfade
+    außerhalb der Wurzeln bleiben unberührt. Fehlt der Zustand, liefert die
+    Funktion ``False``; nach erfolgreichem Entfernen ``True``.
+    """
+    target = state_dir(project)
+    target_real = os.path.realpath(target)
+    allowed = any(
+        os.path.dirname(target_real) == os.path.realpath(root) for root in state_roots()
+    )
+    if not allowed:
+        return False
+    if os.path.islink(target) or not os.path.isdir(target):
+        return False
+    try:
+        shutil.rmtree(target)
+    except OSError:
+        return False
+    return True
+
+
+def _worktree_paths(project):
+    """Arbeitskopien laut ``git worktree list --porcelain`` (best effort)."""
+    try:
+        result = subprocess.run(
+            [
+                "git",
+                "-C",
+                os.path.realpath(project),
+                "worktree",
+                "list",
+                "--porcelain",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return []
+    if result.returncode != 0:
+        return []
+    paths = []
+    for line in result.stdout.splitlines():
+        if line.startswith("worktree "):
+            paths.append(line[len("worktree ") :].strip())
+    return paths
+
+
+def _live_state_paths(project_paths):
+    """Zustandsordner aller gelieferten Projekte und ihrer Arbeitskopien."""
+    live = set()
+    for project in project_paths:
+        if not project:
+            continue
+        live.add(os.path.realpath(state_dir(str(project))))
+        for worktree in _worktree_paths(str(project)):
+            if worktree:
+                live.add(os.path.realpath(state_dir(worktree)))
+    return live
+
+
+def orphan_state_dirs(project_paths, roots=None):
+    """Zustandsordner ohne registriertes Projekt oder zugehörige Arbeitskopie."""
+    live = _live_state_paths(project_paths)
+    return [
+        path
+        for path in state_dir_candidates(roots)
+        if os.path.realpath(path) not in live
+    ]
+
+
+def prune(project_paths, roots=None):
+    """Entfernt verwaiste Sandbox-Zustände und meldet die gelöschten Pfade.
+
+    Zustände registrierter Projekte und ihrer Git-Arbeitskopien bleiben
+    erhalten. Einträge, die nicht die Zustandsform tragen, werden nie
+    angefasst; wiederholte Aufrufe sind damit idempotent.
+    """
+    removed = []
+    for candidate in orphan_state_dirs(project_paths, roots=roots):
+        if os.path.islink(candidate) or not os.path.isdir(candidate):
+            continue
+        try:
+            shutil.rmtree(candidate)
+        except OSError:
+            continue
+        removed.append(candidate)
+    return removed
+
+
+def state_usage(state_path):
+    """Rekursive Byte-Summe der Dateien im Zustandsordner (ohne Symlinks)."""
+    root = str(state_path)
+    if not os.path.isdir(root) or os.path.islink(root):
+        return 0
+    total = 0
+    for dirpath, _dirnames, filenames in os.walk(root, followlinks=False):
+        for name in filenames:
+            path = os.path.join(dirpath, name)
+            try:
+                if os.path.islink(path):
+                    continue
+                total += os.stat(path).st_size
+            except OSError:
+                continue
+    return total
+
+
+def _state_entries(base):
+    """Dateien und Symlinks unter ``base``; Symlink-Verzeichnisse werden nicht betreten."""
+    entries = []
+    for dirpath, dirnames, filenames in os.walk(base, topdown=True, followlinks=False):
+        for name in list(dirnames):
+            path = os.path.join(dirpath, name)
+            if os.path.islink(path):
+                dirnames.remove(name)
+                entries.append(path)
+        for name in filenames:
+            entries.append(os.path.join(dirpath, name))
+    return entries
+
+
+def trim_state(state_path):
+    """Begrenzt ``tmp/`` und ``cache/`` nach Alter und Gesamtgröße.
+
+    Zuerst werden abgelaufene Dateien und Symlinks entfernt, danach – falls die
+    verbleibende Belegung die Obergrenze überschreitet – die ältesten Einträge.
+    Liefert die freigegebenen Bytes. ``data/``, ``state/`` und ``pi/`` sowie
+    fehlende Verzeichnisse bleiben unberührt.
+    """
+    root = str(state_path)
+    if not os.path.isdir(root) or os.path.islink(root):
+        return 0
+    cutoff = time.time() - SANDBOX_STATE_MAX_AGE_DAYS * 86400
+    freed = 0
+    remaining = []
+    for name in ("tmp", "cache"):
+        base = os.path.join(root, name)
+        if os.path.islink(base) or not os.path.isdir(base):
+            continue
+        for path in _state_entries(base):
+            try:
+                info = os.lstat(path)
+            except OSError:
+                continue
+            if not stat.S_ISREG(info.st_mode) and not stat.S_ISLNK(info.st_mode):
+                continue
+            if info.st_mtime < cutoff:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    remaining.append((info.st_mtime, info.st_size, path))
+                    continue
+                freed += info.st_size
+            else:
+                remaining.append((info.st_mtime, info.st_size, path))
+    total = sum(size for _mtime, size, _path in remaining)
+    if total > SANDBOX_STATE_MAX_BYTES:
+        for _mtime, size, path in sorted(remaining):
+            if total <= SANDBOX_STATE_MAX_BYTES:
+                break
+            try:
+                os.unlink(path)
+            except OSError:
+                continue
+            total -= size
+            freed += size
+    return freed
+
+
 def git_common_dir(project):
     """Gemeinsamer Git-Ordner des Projekts (bei Arbeitskopien außerhalb).
 
@@ -404,6 +634,7 @@ def status(project):
         "tool_caches": caches,
         "write_dirs": write_dirs,
         "state_dir": state,
+        "state_bytes": state_usage(state),
         "bwrap": bwrap,
         "missing_tools": [tool for tool in tools if shutil.which(tool) is None],
         "error": error,
@@ -883,6 +1114,10 @@ def run(project, command, runtime=None, extra_write_dirs=(), chdir=None):
     if not checked["ok"]:
         print(checked["message"], file=sys.stderr)
         return 2
+    # AP6: Jeder Sandbox-Start (Agent und privater Server) begrenzt zuvor den
+    # angesammelten temporären Zustand; status/check/--print-command ändern
+    # dagegen nichts.
+    trim_state(state["state_dir"])
     runtime = runtime if runtime is not None else runtime_dir()
     if runtime:
         problem = _ensure_dir(
@@ -952,6 +1187,7 @@ def main(argv=None):
     do_check = False
     print_command = False
     enabled_only = False
+    remove_state_only = False
     runtime_opt = None
     chdir_opt = None
     extra_dirs = []
@@ -980,12 +1216,17 @@ def main(argv=None):
             enabled_only = True
         elif argument == "--print-command":
             print_command = True
+        elif argument == "--remove-state":
+            remove_state_only = True
         elif argument in ("-h", "--help"):
             print(__doc__.strip())
             return 0
         else:
             print("Unbekannte Option: " + argument, file=sys.stderr)
             return 2
+    if remove_state_only:
+        remove_state(project)
+        return 0
     if enabled_only:
         enabled = status(project)["enabled"]
         print("on" if enabled else "off")

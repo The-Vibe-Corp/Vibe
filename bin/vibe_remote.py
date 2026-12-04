@@ -453,13 +453,45 @@ class RemoteAdaptor:  # pylint: disable=too-few-public-methods
         needle = "branch refs/heads/" + str(branch)
         return any(line.strip() == needle for line in (listed.stdout or "").splitlines())
 
-    def cleanup(self, worktree, branch, verified_squash=False, baseline=None):
-        """Entfernt Arbeitskopie, Branch und Baseline; liefert Warnungen.
+    def _remove_sandbox_state(self, worktree, warnings):
+        """Entfernt den Sandbox-Zustand von Projekt und Arbeitskopie (AP6).
+
+        Das Sandbox-Modul wird erst hier geladen; fehlt es in der Toolchain,
+        bleibt der Abschluss erfolgreich. Fehler beim Entfernen werden nur als
+        Warnung gemeldet und brechen den Abschluss nicht ab.
+        """
+        try:
+            import vibe_sandbox  # noqa: PLC0415
+        except ImportError:
+            return
+        for target in (self.project, worktree):
+            try:
+                vibe_sandbox.remove_state(target)
+            except Exception as error:  # noqa: BLE001 - Aufräumen bleibt best effort
+                warnings.append(
+                    "WARNUNG: Sandbox-Zustand von "
+                    + str(target)
+                    + " konnte nicht entfernt werden: "
+                    + str(error)
+                )
+
+    def cleanup(
+        self,
+        worktree,
+        branch,
+        verified_squash=False,
+        baseline=None,
+        remove_sandbox_state=True,
+    ):
+        """Entfernt Arbeitskopie, Branch, Baseline und Sandbox-Zustand.
 
         Der Branch wird nur gelöscht, wenn er nicht in einer anderen
         Arbeitskopie ausgecheckt ist. ``branch -d`` schützt nicht gemergte
         Branches; ``branch -D`` ist ausschließlich nach verifiziertem
-        Squash-Merge erlaubt."""
+        Squash-Merge erlaubt. ``remove_sandbox_state=False`` schont den
+        Sandbox-Zustand für eine fortgesetzte Modell-Sitzung; sonst werden die
+        Zustände von Integrationsprojekt und Arbeitskopie mit entfernt.
+        Liefert Warnungen."""
         warnings = []
         self._remove_worktree(str(worktree), warnings)
         branch = str(branch or "").strip()
@@ -495,6 +527,8 @@ class RemoteAdaptor:  # pylint: disable=too-few-public-methods
                     os.unlink(baseline_text)
                 except OSError:
                     pass
+        if remove_sandbox_state:
+            self._remove_sandbox_state(str(worktree), warnings)
         return warnings
 
 

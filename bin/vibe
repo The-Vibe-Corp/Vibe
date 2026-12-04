@@ -31,6 +31,7 @@ Aufruf:  vibe                 interaktives Menü
          vibe rights <projekt> [list|add <pfad>|rm <pfad>|reset]  erlaubte Schreibverzeichnisse
          vibe priority <p> [list|set <Kennungen>|clear]  verbindliche Reihenfolge der Arbeitspakete (je Projekt, PACKAGE_ORDER in .vibe/project.env); erledigte Aufgaben werden der Priorisierung entnommen
          vibe sandbox <projekt> [status|on|off|tools "<liste>"|check]  Shell-Sandbox (bubblewrap)
+         vibe sandbox prune [--dry-run]  verwaiste Sandbox-Zustände (/dev/shm) aufräumen
          vibe models          Modellübersicht mit Einschätzung und Preis
          vibe model <agent> <modell> [global|<projekt>]
          vibe profile [list|use <name>]   Modellprofile (z. B. kostenlos / bezahlt) für Rollen
