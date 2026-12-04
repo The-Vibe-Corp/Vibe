@@ -1400,7 +1400,7 @@ class StubVibe:
     def ppath(self, name):
         return self.project
 
-    def git_info(self, name):
+    def git_info(self, name, timeout=60):
         return "main", 1, "abc1234 lokaler Commit (jetzt)"
 
     def open_items(self, name):
@@ -1559,12 +1559,12 @@ class ProjectWithoutReachableOrigin(unittest.TestCase):
         unverändert an das echte Git im temporären Repository.
         """
 
-        def guarded(project_path, *args):
+        def guarded(project_path, *args, **kwargs):
             argv = [str(arg) for arg in args]
             if argv and argv[0] in NETWORK_GIT:
                 self.network_calls.append(argv)
                 return 128, "Netzwerk im Test gesperrt"
-            return self.real_git(project_path, *args)
+            return self.real_git(project_path, *args, **kwargs)
 
         with mock.patch.object(vibe_github, "git", side_effect=guarded):
             yield
