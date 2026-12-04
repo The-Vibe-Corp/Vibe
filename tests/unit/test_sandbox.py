@@ -2375,5 +2375,409 @@ class SandboxArgvTest(unittest.TestCase):
         self.assertNotIn("autonomous.json", text)
 
 
+# ===========================================================================
+# Sandbox-Zustand: Aufräumen, Prune, Alters-/Größengrenze und Belegung
+# ===========================================================================
+
+import contextlib
+import io
+import re
+from unittest import mock
+
+
+class SandboxStateFixture(unittest.TestCase):
+    """Isolierte Sandbox-Zustandswurzel unter /dev/shm.
+
+    Die Tests dieser Gruppe dürfen niemals die echten Wurzeln
+    ``/dev/shm/vibe-sandbox-<uid>`` und ``/dev/shm/vsb-<uid>`` berühren.
+    ``VIBE_SANDBOX_ROOT`` zeigt deshalb auf ein eigenes, kurzes
+    Temp-Verzeichnis, das nach jedem Test rekursiv entfernt wird.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.project = self.root / "proj"
+        (self.project / ".vibe").mkdir(parents=True)
+        (self.project / ".vibe" / "project.env").write_text(
+            'TYPE=generic\nSANDBOX=on\nSANDBOX_TOOLS="git"\n', encoding="utf-8"
+        )
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.state_root = Path("/dev/shm") / (
+            "vsbt-" + str(os.getpid()) + "-" + str(time.time_ns())
+        )
+        self.state_root.mkdir()
+        self.addCleanup(shutil.rmtree, self.state_root, ignore_errors=True)
+        self._saved_env = {key: os.environ.get(key) for key in ("HOME", "VIBE_SANDBOX_ROOT")}
+        os.environ["HOME"] = str(self.home)
+        os.environ["VIBE_SANDBOX_ROOT"] = str(self.state_root)
+        self.addCleanup(self._restore_env)
+        self.sandbox = load_module(SANDBOX, "state_vibe_sandbox_under_test")
+
+    def _restore_env(self):
+        for key, value in self._saved_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+    def state_of(self, path):
+        return Path(self.sandbox.state_dir(path))
+
+    def make_state(self, path, payload=b"probe"):
+        state = self.state_of(path)
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "probe.bin").write_bytes(payload)
+        return state
+
+    @staticmethod
+    def digest_of(path):
+        return hashlib.sha256(os.path.realpath(str(path)).encode("utf-8")).hexdigest()[:10]
+
+    def write_entry(self, state, relative, size=1, age_days=0):
+        path = Path(state) / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "wb") as handle:
+            handle.truncate(size)
+        if age_days:
+            stamp = time.time() - age_days * 86400
+            os.utime(path, (stamp, stamp))
+        return path
+
+
+class SandboxStateRemovalTest(SandboxStateFixture):
+    """A1: ``remove_state`` entfernt genau einen Projektzustand, idempotent."""
+
+    def test_remove_state_removes_only_the_project_directory(self):
+        state = self.make_state(self.project)
+        sibling = self.make_state(self.root / "anderes-projekt")
+
+        removed = self.sandbox.remove_state(self.project)
+
+        self.assertIs(removed, True)
+        self.assertFalse(state.exists())
+        self.assertTrue(sibling.is_dir(), "Fremder Zustandsordner wurde entfernt")
+        self.assertTrue(self.state_root.is_dir(), "Die Zustandswurzel selbst wurde entfernt")
+
+    def test_remove_state_is_idempotent_and_reports_absence(self):
+        self.make_state(self.project)
+
+        self.assertIs(self.sandbox.remove_state(self.project), True)
+        self.assertIs(self.sandbox.remove_state(self.project), False)
+
+        ohne_zustand = self.root / "ohne-zustand"
+        ohne_zustand.mkdir()
+        self.assertIs(self.sandbox.remove_state(ohne_zustand), False)
+
+    def test_remove_state_never_deletes_an_unrelated_directory(self):
+        unrelated = self.root / "unbeteiligt"
+        unrelated.mkdir()
+        marker = unrelated / "bleibt.txt"
+        marker.write_text("bleibt\n", encoding="utf-8")
+
+        self.assertIs(self.sandbox.remove_state(unrelated), False)
+
+        self.assertTrue(unrelated.is_dir(), "Ein unbeteiligtes Verzeichnis wurde entfernt")
+        self.assertEqual("bleibt\n", marker.read_text(encoding="utf-8"))
+        # Auch die Zustandswurzel selbst darf nie Ziel des Aufräumens sein.
+        self.assertIs(self.sandbox.remove_state(self.state_root), False)
+        self.assertTrue(self.state_root.is_dir())
+
+    def test_remove_state_flag_removes_the_state_and_exits_zero(self):
+        state = self.make_state(self.project, b"x" * 64)
+
+        result = subprocess.run(
+            [sys.executable, str(SANDBOX), str(self.project), "--remove-state"],
+            capture_output=True,
+            text=True,
+            env=dict(os.environ),
+            timeout=30,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(state.exists())
+
+        second = subprocess.run(
+            [sys.executable, str(SANDBOX), str(self.project), "--remove-state"],
+            capture_output=True,
+            text=True,
+            env=dict(os.environ),
+            timeout=30,
+        )
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+
+
+class SandboxStatePruneTest(SandboxStateFixture):
+    """A2: ``prune`` entfernt nur verwaiste Zustände registrierter Projekte."""
+
+    def test_prune_removes_orphans_and_keeps_live_projects(self):
+        live = self.make_state(self.project)
+        orphan_dir = self.root / "_verwaist"
+        orphan = self.make_state(orphan_dir)
+        short_root = self.root / "short-root"
+        short_root.mkdir()
+        short_orphan = short_root / self.digest_of(orphan_dir)
+        short_orphan.mkdir()
+
+        removed = self.sandbox.prune(
+            [str(self.project)], roots=[str(self.state_root), str(short_root)]
+        )
+
+        removed_real = {os.path.realpath(path) for path in removed}
+        self.assertIn(os.path.realpath(str(orphan)), removed_real)
+        self.assertIn(os.path.realpath(str(short_orphan)), removed_real)
+        self.assertFalse(orphan.exists())
+        self.assertFalse(short_orphan.exists())
+        self.assertTrue(live.is_dir(), "Zustand eines registrierten Projekts wurde entfernt")
+
+    def test_prune_keeps_state_dirs_of_worktrees_of_a_live_project(self):
+        support.init_repo(self.project)
+        support.commit_all(self.project)
+        worktree = self.root / "worktree"
+        support.git(
+            self.project, "worktree", "add", "-q", "-b", "test-wt", str(worktree)
+        )
+        live = self.make_state(self.project)
+        worktree_state = self.make_state(worktree)
+        orphan = self.make_state(self.root / "_verwaist")
+
+        removed = self.sandbox.prune([str(self.project)], roots=[str(self.state_root)])
+
+        removed_real = {os.path.realpath(path) for path in removed}
+        self.assertIn(os.path.realpath(str(orphan)), removed_real)
+        self.assertFalse(orphan.exists())
+        self.assertTrue(live.is_dir(), "Projektzustand wurde entfernt")
+        self.assertTrue(worktree_state.is_dir(), "Worktree-Zustand wurde entfernt")
+
+    def test_prune_ignores_non_state_entries_and_is_idempotent(self):
+        scratch = self.state_root / "kein-zustand"
+        scratch.mkdir()
+        (scratch / "datei.txt").write_text("bleibt\n", encoding="utf-8")
+        single = self.state_root / "einzeldatei"
+        single.write_text("bleibt\n", encoding="utf-8")
+
+        first = self.sandbox.prune([str(self.project)], roots=[str(self.state_root)])
+        second = self.sandbox.prune([str(self.project)], roots=[str(self.state_root)])
+
+        self.assertEqual([], list(first))
+        self.assertEqual([], list(second))
+        self.assertTrue(scratch.is_dir(), "Ein Nicht-Zustand-Verzeichnis wurde entfernt")
+        self.assertEqual("bleibt\n", (scratch / "datei.txt").read_text(encoding="utf-8"))
+        self.assertTrue(single.is_file(), "Eine Nicht-Zustand-Datei wurde entfernt")
+
+
+class SandboxStateTrimTest(SandboxStateFixture):
+    """A3: ``trim_state`` begrenzt tmp/ und cache/ nach Alter und Größe."""
+
+    def test_state_limits_document_the_documented_bounds(self):
+        self.assertEqual(7, self.sandbox.SANDBOX_STATE_MAX_AGE_DAYS)
+        self.assertEqual(512 * 1024 * 1024, self.sandbox.SANDBOX_STATE_MAX_BYTES)
+
+    def test_trim_state_removes_expired_temp_and_cache_entries_only(self):
+        state = self.make_state(self.project)
+        old_tmp = self.write_entry(state, "tmp/alt.log", 100, age_days=8)
+        new_tmp = self.write_entry(state, "tmp/neu.log", 50, age_days=0)
+        old_cache = self.write_entry(state, "cache/alt.log", 70, age_days=8)
+        new_cache = self.write_entry(state, "cache/neu.log", 50, age_days=0)
+        data = self.write_entry(state, "data/behalten.log", 10, age_days=8)
+        runtime = self.write_entry(state, "state/behalten.log", 10, age_days=8)
+        pi = self.write_entry(state, "pi/agent/behalten.log", 10, age_days=8)
+
+        freed = self.sandbox.trim_state(state)
+
+        self.assertEqual(170, freed)
+        self.assertFalse(old_tmp.exists(), "Alter tmp-Eintrag blieb stehen")
+        self.assertFalse(old_cache.exists(), "Alter cache-Eintrag blieb stehen")
+        for kept in (new_tmp, new_cache, data, runtime, pi):
+            self.assertTrue(kept.is_file(), "Nicht freigegebener Eintrag wurde entfernt: " + str(kept))
+
+    def test_trim_state_enforces_the_size_cap_oldest_first(self):
+        state = self.make_state(self.project)
+        cap = self.sandbox.SANDBOX_STATE_MAX_BYTES
+        oldest = self.write_entry(state, "tmp/alt.bin", 300 * 1024 * 1024, age_days=0)
+        newer = self.write_entry(state, "tmp/neu.bin", 300 * 1024 * 1024, age_days=0)
+        stamp = time.time() - 3600
+        os.utime(oldest, (stamp, stamp))
+        self.assertGreater(oldest.stat().st_size + newer.stat().st_size, cap)
+
+        freed = self.sandbox.trim_state(state)
+
+        self.assertFalse(oldest.exists(), "Ältester Eintrag wurde nicht zuerst entfernt")
+        self.assertTrue(newer.is_file(), "Der jüngere Eintrag wurde unnötig entfernt")
+        self.assertGreaterEqual(freed, 300 * 1024 * 1024)
+        self.assertLessEqual(self.sandbox.state_usage(state), cap)
+
+    def test_trim_state_accepts_missing_directories(self):
+        freed = self.sandbox.trim_state(self.state_root / "gibt-es-nicht")
+
+        self.assertEqual(0, freed)
+
+    def test_run_trims_expired_state_before_exec(self):
+        state = self.make_state(self.project)
+        old = self.write_entry(state, "tmp/alt.log", 10, age_days=8)
+        fake_bwrap = self.root / "fake-bwrap"
+        fake_bwrap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        fake_bwrap.chmod(0o755)
+        old_bwrap = os.environ.get("VIBE_BWRAP")
+        os.environ["VIBE_BWRAP"] = str(fake_bwrap)
+        self.addCleanup(
+            lambda: (
+                os.environ.pop("VIBE_BWRAP", None)
+                if old_bwrap is None
+                else os.environ.__setitem__("VIBE_BWRAP", old_bwrap)
+            )
+        )
+
+        with mock.patch.object(
+            self.sandbox, "check", return_value={"ok": True, "message": "bereit"}
+        ), mock.patch.object(
+            self.sandbox.os, "execvpe", side_effect=RuntimeError("exec")
+        ):
+            with self.assertRaises(RuntimeError):
+                self.sandbox.run(self.project, ["/bin/true"])
+
+        self.assertFalse(old.exists(), "run() hat abgelaufenen Zustand nicht bereinigt")
+
+    def test_status_and_print_command_do_not_trim_state(self):
+        state = self.make_state(self.project)
+        old = self.write_entry(state, "tmp/alt.log", 10, age_days=8)
+
+        self.sandbox.status(self.project)
+        self.assertTrue(old.exists(), "status() darf keinen Zustand bereinigen")
+
+        result = self.sandbox.main([str(self.project), "--print-command", "--", "/bin/true"])
+        self.assertIn(result, (None, 0))
+        self.assertTrue(old.exists(), "--print-command darf keinen Zustand bereinigen")
+
+
+class SandboxStateUsageTest(SandboxStateFixture):
+    """A4: ``state_usage`` und ``status`` weisen die Zustandsbelegung aus."""
+
+    def test_state_usage_sums_files_recursively_and_is_zero_when_absent(self):
+        self.assertEqual(0, self.sandbox.state_usage(self.state_root / "fehlt"))
+        state = self.make_state(self.project, b"a" * 7)
+        (state / "tmp").mkdir()
+        (state / "tmp" / "datei").write_bytes(b"b" * 13)
+        (state / "data" / "tief").mkdir(parents=True)
+        (state / "data" / "tief" / "datei").write_bytes(b"c" * 5)
+
+        self.assertEqual(25, self.sandbox.state_usage(state))
+
+    def test_status_reports_the_state_usage_in_bytes(self):
+        self.assertEqual(0, self.sandbox.status(self.project)["state_bytes"])
+
+        state = self.make_state(self.project, b"x" * 1234)
+
+        status = self.sandbox.status(self.project)
+
+        self.assertEqual(1234, status["state_bytes"])
+        self.assertEqual(1234, self.sandbox.state_usage(state))
+
+
+class SandboxStateCliTest(SandboxStateFixture):
+    """A2/A4: CLI-Ausgabe von ``sandbox prune`` und die Belegungsanzeige."""
+
+    def setUp(self):
+        super().setUp()
+        self.short_root = self.root / "short-root"
+        self.short_root.mkdir()
+        bin_dir = str((REPO / "bin"))
+        if bin_dir not in sys.path:
+            sys.path.insert(0, bin_dir)
+        import vibe_sandbox as cli_sandbox
+
+        old = (cli_sandbox.SANDBOX_ROOT, cli_sandbox.SHORT_STATE_ROOT)
+        cli_sandbox.SANDBOX_ROOT = str(self.state_root)
+        cli_sandbox.SHORT_STATE_ROOT = str(self.short_root)
+
+        def restore():
+            cli_sandbox.SANDBOX_ROOT, cli_sandbox.SHORT_STATE_ROOT = old
+
+        self.addCleanup(restore)
+        self.cli = load_cli(self.root)
+
+    def run_cli(self, *arguments):
+        out, err = io.StringIO(), io.StringIO()
+        code = None
+        with mock.patch.object(sys, "argv", ["vibe", *arguments]), mock.patch.dict(
+            os.environ, {"VIBE_NO_CONTAINER": "1"}
+        ), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = self.cli.main()
+            except SystemExit as exit_error:
+                code = exit_error.code
+        if code is None:
+            code = 0
+        return code, out.getvalue(), err.getvalue()
+
+    def test_cli_prune_removes_an_orphan_and_keeps_registered_projects(self):
+        live = self.make_state(self.project)
+        orphan = self.make_state(self.root / "_verwaist")
+
+        code, out, err = self.run_cli("sandbox", "prune")
+
+        self.assertEqual(code, 0, out + err)
+        self.assertFalse(orphan.exists(), "Verwaister Zustand wurde nicht entfernt")
+        self.assertTrue(live.is_dir(), "Zustand des registrierten Projekts wurde entfernt")
+        self.assertIn(str(orphan), out)
+
+    def test_cli_prune_dry_run_removes_nothing(self):
+        live = self.make_state(self.project)
+        orphan = self.make_state(self.root / "_verwaist")
+
+        code, out, err = self.run_cli("sandbox", "prune", "--dry-run")
+
+        self.assertEqual(code, 0, out + err)
+        self.assertTrue(orphan.is_dir(), "--dry-run darf nichts entfernen")
+        self.assertTrue(live.is_dir(), "--dry-run darf nichts entfernen")
+        self.assertIn(str(orphan), out, "Der verwaiste Zustand fehlt in der Vorschau")
+
+    def test_cli_status_shows_human_readable_sandbox_state_usage(self):
+        self.make_state(self.project, b"z" * 2048)
+
+        code, out, err = self.run_cli("status", "proj")
+
+        self.assertEqual(code, 0, out + err)
+        size = re.compile(r"\d+(?:[.,]\d+)?\s*(?:B|kB|KB|KiB|MB|MiB|GB|GiB)\b")
+        usage_lines = [
+            line
+            for line in out.splitlines()
+            if any(word in line.lower() for word in ("sandbox", "zustand", "/dev/shm"))
+        ]
+        self.assertTrue(usage_lines, out)
+        self.assertTrue(
+            any(size.search(line) for line in usage_lines),
+            "Keine menschlich lesbare Zustandsgröße in: " + repr(usage_lines),
+        )
+
+    def test_doctor_lists_per_project_sandbox_usage(self):
+        self.make_state(self.project, b"z" * 1024 * 1024)
+
+        rows = self.cli.doctor_checks()
+        mine = [row for row in rows if "proj" in row[0]]
+
+        self.assertTrue(mine, "doctor nennt keinen Sandbox-Zustand je Projekt: " + repr(rows))
+        self.assertTrue(all(row[1] for row in mine), mine)
+        self.assertRegex(" ".join(row[0] + " " + row[2] for row in mine), r"\d")
+
+    def test_doctor_flags_project_sandbox_usage_above_the_cap(self):
+        state = self.make_state(self.project)
+        big = state / "tmp" / "gross.bin"
+        big.parent.mkdir(parents=True, exist_ok=True)
+        with open(big, "wb") as handle:
+            handle.truncate(600 * 1024 * 1024)
+
+        rows = self.cli.doctor_checks()
+        mine = [row for row in rows if "proj" in row[0]]
+
+        self.assertTrue(mine, "doctor nennt keinen Sandbox-Zustand je Projekt: " + repr(rows))
+        self.assertTrue(
+            any((not row[1]) or row[2] for row in mine),
+            "Überschreitung der Zustandsgrenze wird nicht gemeldet: " + repr(mine),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

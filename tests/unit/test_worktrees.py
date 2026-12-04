@@ -732,6 +732,49 @@ class CleanupWiringTest(unittest.TestCase):
                       "cleanup_worktree muss an den Python-Aufräumer delegieren")
 
 
+class CleanupSandboxStateWiringTest(unittest.TestCase):
+    """A1: ``cleanup_worktree`` schont den Sandbox-Zustand bei Fortsetzung.
+
+    Eine fortgesetzte Modell-Sitzung braucht den Zustand des
+    Integrationsprojekts weiter. Der Läufer übergibt deshalb
+    ``--keep-sandbox-state`` genau dann, wenn ``CONTINUE_SESSION`` gesetzt
+    ist; ohne Fortsetzung räumt ``remote-cleanup`` den Zustand mit ab.
+    """
+
+    def cleanup_arguments(self, continue_session):
+        loader = importlib.machinery.SourceFileLoader(
+            "vibe_runner_cleanup_under_test", str(BIN / "vibe_runner.py"))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+        module.P = "/projekt"
+        module.WT = "/arbeitskopie"
+        module.BRANCH = "feature/test/f1"
+        module.PACKAGES_PY = "/toolchain/bin/vibe_packages.py"
+        module.CONTINUE_SESSION = continue_session
+        recorded = {}
+
+        def capture(argv, cwd=None, env=None):
+            recorded["argv"] = list(argv)
+            return 0, ""
+
+        module._capture_stdout = capture
+        module.cleanup_worktree()
+        return recorded["argv"]
+
+    def test_continuing_a_session_keeps_the_sandbox_state(self):
+        argv = self.cleanup_arguments("ses_continue")
+
+        self.assertIn("remote-cleanup", argv)
+        self.assertIn("--keep-sandbox-state", argv)
+
+    def test_closing_without_a_continuation_removes_the_sandbox_state(self):
+        argv = self.cleanup_arguments("")
+
+        self.assertIn("remote-cleanup", argv)
+        self.assertNotIn("--keep-sandbox-state", argv)
+
+
 # ------------------------------------------- T-W1 resume environment hints
 from tests.unit.test_sessions_cli import SessionsCliFixture  # noqa: E402
 

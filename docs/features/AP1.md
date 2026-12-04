@@ -121,6 +121,11 @@ bwrap-Argumentliste gebaut wird:
 - Weil das Sandbox-Projektargument `$P` bleibt, nutzen alle Arbeitskopien
   denselben Zustandsordner; es entstehen keine doppelten Sitzungs-Logs je
   Arbeitskopie.
+- Lebenszyklus seit GH-175: Beim Paketabschluss wird dieser gemeinsame
+  Zustandsordner rekursiv entfernt. Nur ein Lauf mit fortgesetzter Sitzung
+  behält ihn bis zum Laufende, damit die Fortsetzungskette ihre Session
+  findet; `tmp/` und `cache/` werden zusätzlich bei jedem Start alters- und
+  größengrenzt getrimmt (`docs/features/GH-175.md`).
 - Der private Server protokolliert unter `$RUNTIME/<name>.log.server.log`,
   seine Übergabedatei ist `$RUNTIME/<name>.log.server.json`, der Läufer schreibt
   nach `$RUNTIME/<name>.log`. Die Serverdatei wird beim Laufende entfernt.

@@ -1841,6 +1841,7 @@ def command_remote_cleanup(args):
         args.branch,
         verified_squash=args.verified_squash,
         baseline=args.baseline or None,
+        remove_sandbox_state=not args.keep_sandbox_state,
     )
     for warning in warnings:
         print(warning)
@@ -2145,6 +2146,11 @@ def build_parser():
     remote_cleanup.add_argument("--branch", required=True)
     remote_cleanup.add_argument("--verified-squash", action="store_true")
     remote_cleanup.add_argument("--baseline", default="")
+    remote_cleanup.add_argument(
+        "--keep-sandbox-state",
+        action="store_true",
+        help="Sandbox-Zustand für eine fortgesetzte Sitzung behalten",
+    )
     remote_cleanup.set_defaults(handler=command_remote_cleanup)
 
     return parser
