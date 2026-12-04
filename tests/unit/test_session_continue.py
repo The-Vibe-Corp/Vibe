@@ -325,9 +325,21 @@ class RunnerContinueChainFixture(unittest.TestCase):
 
 
 class RunnerContinueChainTest(RunnerContinueChainFixture):
-    """Mit VIBE_CONTINUE_SESSION startet der erste Versuch — und die Kette."""
+    """Mit VIBE_CONTINUE_SESSION wird höchstens ein Paket fortgesetzt.
 
-    def test_first_package_and_the_chain_start_with_the_given_session(self):
+    GH-179: Die fortzusetzende Sitzung gehört zu genau einem Paket. Frühere
+    Stände reichten sie an jedes folgende Paket weiter; dort ist die
+    Sitzungsarbeitskopie bereits gelöscht und opencode scheitert mit
+    ``Location not found``.
+    """
+
+    def continuation_lines(self):
+        return [
+            line for line in self.log_text().splitlines()
+            if "Fortsetzung in Session" in line
+        ]
+
+    def test_first_package_receives_the_continued_session_and_the_next_starts_fresh(self):
         result = self.run_runner(
             FAKE_MODE_SEQUENCE="complete,complete",
             VIBE_CONTINUE_SESSION=CONTINUE_SESSION,
@@ -353,33 +365,182 @@ class RunnerContinueChainTest(RunnerContinueChainFixture):
             "Arbeitspaket AP14-1", records[0][-1],
             "Erster Prompt unvollständig: " + repr(records[0][-1]),
         )
-        chain = session_values(records[1])
-        self.assertEqual(
-            1, len(chain),
-            "Das folgende Paket startet ohne genau eine Fortsetzungskennung: "
+        self.assertNotIn(
+            "--session", records[1],
+            "Das Folgepaket darf die Sitzung des ersten Pakets nicht erben: "
             + repr(records[1]),
-        )
-        self.assertTrue(
-            chain and re.fullmatch(r"[A-Za-z0-9_-]+", chain[0] or ""),
-            "Die Fortsetzungskennung des Folgepakets ist leer oder ungültig: "
-            + repr(chain),
         )
         self.assertIn(
             "Arbeitspaket AP14-2", records[1][-1],
             "Zweiter Prompt unvollständig: " + repr(records[1][-1]),
         )
-        continuation_lines = [
-            line for line in log.splitlines()
-            if "Fortsetzung in Session" in line
-        ]
-        self.assertTrue(
-            continuation_lines,
-            "Im Log fehlt eine Zeile mit 'Fortsetzung in Session':\n" + log,
+        continuation_lines = self.continuation_lines()
+        self.assertEqual(
+            1, len(continuation_lines),
+            "Genau eine Fortsetzungsmeldung für den Lauf erwartet:\n"
+            + repr(continuation_lines),
+        )
+        self.assertIn(
+            CONTINUE_SESSION, continuation_lines[0],
+            "Die Fortsetzungsmeldung nennt nicht die Kennung "
+            + CONTINUE_SESSION + ":\n" + repr(continuation_lines),
+        )
+
+    def test_named_resume_package_receives_the_continued_session(self):
+        result = self.run_runner(
+            FAKE_MODE_SEQUENCE="complete,complete",
+            VIBE_CONTINUE_SESSION=CONTINUE_SESSION,
+            VIBE_RESUME_PACKAGE="AP14-2",
+        )
+
+        self.assertEqual(
+            0, result.returncode,
+            "Läufer bricht ab:\n" + result.stdout + result.stderr,
+        )
+        log = self.log_text()
+        self.assertIn("FERTIG", log, "Lauf ohne Abnahme:\n" + log)
+        records = self.arg_records()
+        self.assertEqual(
+            2, len(records),
+            f"Erwartet ein Aufruf je Paket: {records}",
+        )
+        by_package = {}
+        for record in records:
+            match = re.search(r"Arbeitspaket\s+(AP14-\d+)", record[-1])
+            self.assertIsNotNone(
+                match, "Paketkennung im Prompt fehlt: " + repr(record[-1])
+            )
+            by_package[match.group(1)] = record
+        self.assertEqual(
+            {"AP14-1", "AP14-2"}, set(by_package),
+            "Nicht beide Pakete wurden gestartet: " + repr(list(by_package)),
+        )
+        self.assertEqual(
+            [CONTINUE_SESSION], session_values(by_package["AP14-2"]),
+            "Das genannte Resume-Paket AP14-2 startet nicht mit --session "
+            + CONTINUE_SESSION + ": " + repr(by_package["AP14-2"]),
+        )
+        self.assertNotIn(
+            "--session", by_package["AP14-1"],
+            "Ein nicht genanntes Paket erhielt die fortzusetzende Sitzung: "
+            + repr(by_package["AP14-1"]),
+        )
+        self.assertEqual(
+            1, len(self.continuation_lines()),
+            "Genau eine Fortsetzungsmeldung erwartet:\n"
+            + repr(self.continuation_lines()),
+        )
+
+    def test_resume_package_not_selected_gets_no_continued_session(self):
+        result = self.run_runner(
+            FAKE_MODE_SEQUENCE="complete,complete",
+            VIBE_CONTINUE_SESSION=CONTINUE_SESSION,
+            VIBE_RESUME_PACKAGE="AP14-9",
+        )
+
+        self.assertEqual(
+            0, result.returncode,
+            "Ein nicht mehr offenes Resume-Paket darf den Lauf nicht "
+            "abbrechen:\n" + result.stdout + result.stderr,
+        )
+        log = self.log_text()
+        self.assertIn("FERTIG", log, "Lauf ohne Abnahme:\n" + log)
+        records = self.arg_records()
+        self.assertEqual(
+            2, len(records),
+            f"Erwartet ein Aufruf je Paket: {records}",
+        )
+        for record in records:
+            self.assertNotIn(
+                "--session", record,
+                "Kein Paket passt zum Resume-Paket, dennoch wurde die "
+                "Sitzung übergeben: " + repr(record),
+            )
+        self.assertEqual(
+            [], self.continuation_lines(),
+            "Ohne passendes Resume-Paket darf keine Fortsetzung gemeldet "
+            "werden:\n" + log,
         )
         self.assertTrue(
-            any(CONTINUE_SESSION in line for line in continuation_lines),
-            "Die Fortsetzungszeile nennt nicht die Kennung "
-            + CONTINUE_SESSION + ":\n" + repr(continuation_lines),
+            any(
+                "AP14-9" in line and "nicht mehr offen" in line
+                for line in log.splitlines()
+            ),
+            "Der Hinweis auf das nicht mehr offene Resume-Paket fehlt:\n"
+            + log,
+        )
+
+    def test_vanished_resume_worktree_starts_fresh_with_a_hint(self):
+        stale_worktree = self.root / "gone-worktrees" / "AP14-1"
+
+        result = self.run_runner(
+            FAKE_MODE_SEQUENCE="complete,complete",
+            VIBE_CONTINUE_SESSION=CONTINUE_SESSION,
+            VIBE_RESUME_PACKAGE="AP14-1",
+            VIBE_RESUME_WORKTREE=str(stale_worktree),
+        )
+
+        self.assertEqual(
+            0, result.returncode,
+            "Eine verschwundene Sitzungsarbeitskopie darf den Lauf nicht "
+            "abbrechen:\n" + result.stdout + result.stderr,
+        )
+        log = self.log_text()
+        self.assertIn("FERTIG", log, "Lauf ohne Abnahme:\n" + log)
+        records = self.arg_records()
+        self.assertEqual(
+            2, len(records),
+            f"Erwartet ein Aufruf je Paket: {records}",
+        )
+        for record in records:
+            self.assertNotIn(
+                "--session", record,
+                "Die Sitzung gehört zu einer verschwundenen Arbeitskopie und "
+                "darf nicht übergeben werden: " + repr(record),
+            )
+        self.assertEqual(
+            [], self.continuation_lines(),
+            "Ohne passende Sitzungsarbeitskopie darf keine Fortsetzung "
+            "gemeldet werden:\n" + log,
+        )
+        self.assertTrue(
+            any(str(stale_worktree) in line for line in log.splitlines()),
+            "Der Hinweis auf die verschwundene Sitzungsarbeitskopie "
+            + str(stale_worktree) + " fehlt:\n" + log,
+        )
+
+    def test_retry_after_a_continued_attempt_uses_the_attempt_session(self):
+        result = self.run_runner(
+            FAKE_MODE_SEQUENCE="fail,complete,complete",
+            VIBE_CONTINUE_SESSION=CONTINUE_SESSION,
+        )
+
+        self.assertEqual(
+            0, result.returncode,
+            "Läufer bricht ab:\n" + result.stdout + result.stderr,
+        )
+        log = self.log_text()
+        self.assertIn("FERTIG", log, "Lauf ohne Abnahme:\n" + log)
+        records = self.arg_records()
+        self.assertEqual(
+            3, len(records),
+            "Erwartet zwei Versuche für AP14-1 und einen für AP14-2: "
+            + repr(records),
+        )
+        self.assertEqual(
+            [CONTINUE_SESSION], session_values(records[0]),
+            "Der fortgesetzte Erstversuch startet nicht mit --session "
+            + CONTINUE_SESSION + ": " + repr(records[0]),
+        )
+        self.assertEqual(
+            ["ses_attempt1"], session_values(records[1]),
+            "Die F25-Wiederholung nimmt nicht die im Erstversuch erfasste "
+            "Session auf: " + repr(records[1]),
+        )
+        self.assertNotIn(
+            "--session", records[2],
+            "Das Folgepaket erbt die Sitzung des Erstpakets: "
+            + repr(records[2]),
         )
 
 

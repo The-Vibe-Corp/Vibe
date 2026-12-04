@@ -119,6 +119,8 @@ PREFLIGHT_ACTION_FILE = ""
 REPAIR_MAX_ROUNDS = "2"
 ASSIST_MAX_ROUNDS = "10"
 RESUME_SESSION = ""
+RESUME_WORKTREE = ""
+CONTINUE_PENDING = ""
 BASE_BRANCH = ""
 PAUSED = 0
 LAST_ID = ""
@@ -2189,6 +2191,7 @@ def _setup_paths(argv):
 
 def _load_settings(argv):
     global AGENT, MODEL, MODEL_ARGS, CONTINUE_SESSION, RESUME_PACKAGE
+    global RESUME_WORKTREE, CONTINUE_PENDING
     global STATE, HARNESS, HARNESS_CLI, GATES_CLI, GATE_PACKAGES
     global GATE_RETRIES, GATE_REPAIR_ROUNDS, GATE_ASSIST_ROUNDS
     global GATE_OVERRIDE_EFF, MAXP, MAXR, RETRY_DELAY, TRIES_PER_ITEM
@@ -2219,6 +2222,8 @@ def _load_settings(argv):
     RESUME_PACKAGE = os.environ.get("VIBE_RESUME_PACKAGE", "")
     if not re.match(r"^[A-Za-z0-9_-]*$", RESUME_PACKAGE):
         RESUME_PACKAGE = ""
+    RESUME_WORKTREE = os.environ.get("VIBE_RESUME_WORKTREE", "")
+    CONTINUE_PENDING = CONTINUE_SESSION
     STATE = os.environ.get("VIBE_STATE") or INSTALL
     HARNESS = "opencode"
     HARNESS_CLI = os.path.join(BIN, "vibe_harness.py")
@@ -2482,7 +2487,8 @@ def _run_package_loop():
     global GH_COMPLETE_OUT, GH_COMPLETE_RC, GH_MERGE_OUT, GH_MERGE_RC
     global PR_URL, WT_SESSION, REMOTE_PULL_OUT, REMOTE_OUT, REMOTE_MODE
     global REMOTE_PREPARE_OUT, REMOTE_PREPARE_RC, PACKAGE_BASE
-    global DIRTY_NOW, RESUME_SESSION, PKG_HASH_PROJECT_ENV, PROMPT
+    global DIRTY_NOW, RESUME_SESSION, CONTINUE_PENDING, PKG_HASH_PROJECT_ENV
+    global PROMPT
 
     while PACKAGES < MAXP and STOP == 0:
         check_hash()
@@ -2654,7 +2660,24 @@ def _run_package_loop():
         )
         ATTEMPT = 0
         PACKAGE_DONE = 0
-        RESUME_SESSION = CONTINUE_SESSION
+        # GH-179: Die fortzusetzende Sitzung gehört zu genau einem Paket. Ohne
+        # Resume-Paket gilt sie nur für das erste Paket; Folgepakete starten
+        # frisch. Ein benanntes Resume-Paket verbraucht sie erst, wenn es
+        # erreicht ist.
+        RESUME_SESSION = ""
+        if CONTINUE_PENDING and (not RESUME_PACKAGE or ID == RESUME_PACKAGE):
+            RESUME_SESSION = CONTINUE_PENDING
+            CONTINUE_PENDING = ""
+        # GH-179: Eine Sitzung, deren Arbeitskopie nicht mehr die aktuelle
+        # ist, lässt sich nicht fortsetzen; der Hinweis nennt beide Pfade.
+        if RESUME_SESSION and RESUME_WORKTREE:
+            if os.path.realpath(RESUME_WORKTREE) != os.path.realpath(WT):
+                tee(
+                    "HINWEIS: Sitzungsarbeitskopie %s ist nicht der aktuelle "
+                    "Arbeitsbaum %s; die Sitzung wird nicht fortgesetzt."
+                    % (RESUME_WORKTREE, WT)
+                )
+                RESUME_SESSION = ""
         if not RESUME_SESSION and HARNESS != "pi" and os.path.isfile(RUNS_PY):
             _rc, STORED_SESSION = _capture_stdout(
                 _python(
