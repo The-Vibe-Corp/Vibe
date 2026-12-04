@@ -14,10 +14,9 @@ import time
 import urllib.error
 import urllib.request
 
-# `vibe` ist das CLI-Skript bin/vibe. Es existiert ohne .py-Erweiterung und
-# trägt sich beim Start selbst unter dem Namen "vibe" in sys.modules ein
-# (bin/vibe), bevor es vibe_mcp importiert. Statisch nicht auflösbar.
-import vibe  # pylint: disable=import-error
+# Der gemeinsame Laufzeitkern liegt in vibe_core.py; bin/vibe reicht dessen
+# Oberfläche nur weiter. Der Import ist damit statisch auflösbar.
+import vibe_core as vibe
 import vibe_opencode
 import vibe_storage
 

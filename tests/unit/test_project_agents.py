@@ -151,14 +151,14 @@ class ProjectAgentsFixture(unittest.TestCase):
         self.project = self.make_project("proj")
         self.other = self.make_project("other")
         self.cli = load_cli(self.root, self.home)
-        self.cli._AGENT_VERSION = None
+        self.cli.vibe_core._AGENT_VERSION = None
         # Kein opencode-Prozess und keine Anbieterabfrage in der Prüfung.
-        models = mock.patch.object(self.cli, "models_list", return_value=[])
+        models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])
         models.start()
         self.addCleanup(models.stop)
 
     def tearDown(self):
-        self.cli._AGENT_VERSION = None
+        self.cli.vibe_core._AGENT_VERSION = None
         self.tmp.cleanup()
 
     def make_project(self, name):
@@ -453,12 +453,12 @@ class RunSelectionTest(ProjectAgentsFixture):
         self.select("proj", "tester", selected=True)
         self.select("proj", "tester", selected=False)
 
-        with mock.patch.object(self.cli, "tmux_has", return_value=False):
-            with mock.patch.object(self.cli, "is_init", return_value=True):
+        with mock.patch.object(self.cli.vibe_cli, "tmux_has", return_value=False):
+            with mock.patch.object(self.cli.vibe_cli, "is_init", return_value=True):
                 with mock.patch.object(
-                    self.cli, "sandbox_status", return_value={"enabled": False}
+                    self.cli.vibe_cli, "sandbox_status", return_value={"enabled": False}
                 ):
-                    with mock.patch.object(self.cli, "run") as runner:
+                    with mock.patch.object(self.cli.vibe_cli, "run") as runner:
                         with self.assertRaises(SystemExit) as caught:
                             self.cli.cmd_run("proj", "tester")
 
@@ -476,17 +476,17 @@ class RunSelectionTest(ProjectAgentsFixture):
         calls = []
         registry = mock.MagicMock()
 
-        with mock.patch.object(self.cli, "tmux_has", return_value=False):
-            with mock.patch.object(self.cli, "is_init", return_value=True):
+        with mock.patch.object(self.cli.vibe_cli, "tmux_has", return_value=False):
+            with mock.patch.object(self.cli.vibe_cli, "is_init", return_value=True):
                 with mock.patch.object(
-                    self.cli, "sandbox_status", return_value={"enabled": False}
+                    self.cli.vibe_cli, "sandbox_status", return_value={"enabled": False}
                 ):
                     with mock.patch.object(
-                        self.cli, "run_registry", return_value=registry
+                        self.cli.vibe_cli, "run_registry", return_value=registry
                     ):
                         with mock.patch.object(self.cli.vibe_runs, "rotate_log"):
                             with mock.patch.object(
-                                self.cli,
+                                self.cli.vibe_cli,
                                 "run",
                                 side_effect=lambda argv, **kw: calls.append(argv)
                                 or (0, ""),
@@ -502,14 +502,14 @@ class RunSelectionTest(ProjectAgentsFixture):
         # AP03: Ohne anderen Agenten ist der Vibe-Agent der Standardagent.
         self.write_vibe()
         registry = mock.MagicMock()
-        runner = mock.patch.object(self.cli, "run", return_value=(0, ""))
-        with mock.patch.object(self.cli, "tmux_has", return_value=False):
-            with mock.patch.object(self.cli, "is_init", return_value=True):
+        runner = mock.patch.object(self.cli.vibe_cli, "run", return_value=(0, ""))
+        with mock.patch.object(self.cli.vibe_cli, "tmux_has", return_value=False):
+            with mock.patch.object(self.cli.vibe_cli, "is_init", return_value=True):
                 with mock.patch.object(
-                    self.cli, "sandbox_status", return_value={"enabled": False}
+                    self.cli.vibe_cli, "sandbox_status", return_value={"enabled": False}
                 ):
                     with mock.patch.object(
-                        self.cli, "run_registry", return_value=registry
+                        self.cli.vibe_cli, "run_registry", return_value=registry
                     ):
                         with mock.patch.object(self.cli.vibe_runs, "rotate_log"):
                             with runner as fake_run:
@@ -860,13 +860,13 @@ class AgentStartRepairFixture(unittest.TestCase):
         self.agents.mkdir(parents=True)
         self.project = self.make_project("proj")
         self.cli = load_cli_for_start_repair(self.root, self.home)
-        self.cli._AGENT_VERSION = None
-        models = mock.patch.object(self.cli, "models_list", return_value=[])
+        self.cli.vibe_core._AGENT_VERSION = None
+        models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])
         models.start()
         self.addCleanup(models.stop)
 
     def tearDown(self):
-        self.cli._AGENT_VERSION = None
+        self.cli.vibe_core._AGENT_VERSION = None
         self.tmp.cleanup()
 
     def make_project(self, name):
@@ -937,30 +937,30 @@ class AgentStartRepairFixture(unittest.TestCase):
         err = io.StringIO()
         stack = contextlib.ExitStack()
         self.addCleanup(stack.close)
-        stack.enter_context(mock.patch.object(self.cli, "tmux_has", return_value=False))
-        stack.enter_context(mock.patch.object(self.cli, "is_init", return_value=True))
+        stack.enter_context(mock.patch.object(self.cli.vibe_cli, "tmux_has", return_value=False))
+        stack.enter_context(mock.patch.object(self.cli.vibe_cli, "is_init", return_value=True))
         stack.enter_context(
             mock.patch.object(
-                self.cli, "sandbox_status", return_value={"enabled": False}
+                self.cli.vibe_cli, "sandbox_status", return_value={"enabled": False}
             )
         )
         stack.enter_context(
-            mock.patch.object(self.cli, "changed_file", return_value=False)
+            mock.patch.object(self.cli.vibe_core, "changed_file", return_value=False)
         )
         stack.enter_context(
             mock.patch.object(
-                self.cli, "ensure_opencode_password", return_value=""
+                self.cli.vibe_cli, "ensure_opencode_password", return_value=""
             )
         )
         stack.enter_context(
-            mock.patch.object(self.cli, "run_registry", return_value=mock.MagicMock())
+            mock.patch.object(self.cli.vibe_cli, "run_registry", return_value=mock.MagicMock())
         )
         stack.enter_context(
             mock.patch.object(self.cli.vibe_runs, "rotate_log")
         )
         stack.enter_context(
             mock.patch.object(
-                self.cli,
+                self.cli.vibe_cli,
                 "run",
                 side_effect=lambda argv, **kwargs: calls.append(argv) or (0, ""),
             )

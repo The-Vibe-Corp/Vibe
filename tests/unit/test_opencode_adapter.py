@@ -542,8 +542,6 @@ class McpIntegrationTest(unittest.TestCase):
         self.addCleanup(self.env.stop)
         self.addCleanup(self.tmp.cleanup)
         self.cli = load_module(CLI, "vibe_opencode_mcp_under_test")
-        sys.modules["vibe"] = self.cli
-        self.addCleanup(sys.modules.pop, "vibe", None)
         self.mcp = load_module(MCP, "vibe_mcp_opencode_under_test")
 
     def test_classic_config_is_read_without_assuming_servers(self):
@@ -651,9 +649,9 @@ class VibeIntegrationTest(VibeCliTestCase):
                 return 1, ""
             return 0, ""
 
-        with mock.patch.object(self.cli, "run", side_effect=fake_run), \
-                mock.patch.object(self.cli, "server_health", side_effect=[None, "ok"]), \
-                mock.patch.object(self.cli, "port_in_use", return_value=False), \
+        with mock.patch.object(self.cli.vibe_cli, "run", side_effect=fake_run), \
+                mock.patch.object(self.cli.vibe_cli, "server_health", side_effect=[None, "ok"]), \
+                mock.patch.object(self.cli.vibe_cli, "port_in_use", return_value=False), \
                 mock.patch.object(self.cli.time, "sleep", return_value=None):
             self.cli.cmd_server("start")
 
@@ -675,9 +673,9 @@ class VibeIntegrationTest(VibeCliTestCase):
                 return 1, ""
             return 0, ""
 
-        with mock.patch.object(self.cli, "run", side_effect=fake_run), \
-                mock.patch.object(self.cli, "server_health", side_effect=[None, "ok"]), \
-                mock.patch.object(self.cli, "port_in_use", return_value=False), \
+        with mock.patch.object(self.cli.vibe_cli, "run", side_effect=fake_run), \
+                mock.patch.object(self.cli.vibe_cli, "server_health", side_effect=[None, "ok"]), \
+                mock.patch.object(self.cli.vibe_cli, "port_in_use", return_value=False), \
                 mock.patch.object(self.cli.time, "sleep", return_value=None):
             self.cli.cmd_server("start")
 
@@ -702,9 +700,9 @@ class VibeIntegrationTest(VibeCliTestCase):
                 out_at_new_session.append(out.getvalue())
             return 0, ""
 
-        with mock.patch.object(self.cli, "run", side_effect=fake_run), \
-                mock.patch.object(self.cli, "server_health", side_effect=[None, "ok"]), \
-                mock.patch.object(self.cli, "port_in_use", return_value=False), \
+        with mock.patch.object(self.cli.vibe_cli, "run", side_effect=fake_run), \
+                mock.patch.object(self.cli.vibe_cli, "server_health", side_effect=[None, "ok"]), \
+                mock.patch.object(self.cli.vibe_cli, "port_in_use", return_value=False), \
                 mock.patch.object(self.cli.time, "sleep", return_value=None):
             self.cli.cmd_server("start", out=out)
 
@@ -724,9 +722,9 @@ class VibeIntegrationTest(VibeCliTestCase):
                 return 1, ""
             return 0, ""
 
-        with mock.patch.object(self.cli, "run", side_effect=fake_run), \
-                mock.patch.object(self.cli, "server_health", return_value=None), \
-                mock.patch.object(self.cli, "port_in_use", return_value=False):
+        with mock.patch.object(self.cli.vibe_cli, "run", side_effect=fake_run), \
+                mock.patch.object(self.cli.vibe_cli, "server_health", return_value=None), \
+                mock.patch.object(self.cli.vibe_cli, "port_in_use", return_value=False):
             with self.assertRaises(SystemExit) as raised:
                 self.cli.cmd_server("start")
 
@@ -773,7 +771,7 @@ class DoctorAssumedVersionTest(VibeCliTestCase):
                 return tty
 
         out = Output()
-        with mock.patch.object(self.cli, "in_container", return_value=True), \
+        with mock.patch.object(self.cli.vibe_cli, "in_container", return_value=True), \
                 contextlib.redirect_stdout(out):
             self.cli.cmd_doctor()
         return out.getvalue()

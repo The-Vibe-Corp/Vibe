@@ -300,7 +300,7 @@ class VerifyAdapterTest(CliFixture):
 
 class RunStateAndStopTest(CliFixture):
     def state_for(self, record, live):
-        with mock.patch.object(self.cli, "tmux_has_session", return_value=live):
+        with mock.patch.object(self.cli.vibe_tmux, "tmux_has_session", return_value=live):
             return self.cli.run_state("proj")
 
     def test_ended_process_is_not_reported_as_running(self):
@@ -336,7 +336,7 @@ class RunStateAndStopTest(CliFixture):
             verify_log=self.cli.logpath("proj", "verify"),
         )
 
-        with mock.patch.object(self.cli, "tmux_has_session", return_value=True):
+        with mock.patch.object(self.cli.vibe_tmux, "tmux_has_session", return_value=True):
             state = self.cli.run_state("proj")
 
         self.assertIsNone(state["run_id"])
@@ -368,8 +368,8 @@ class RunStateAndStopTest(CliFixture):
             calls.append(list(argv))
             return 0, ""
 
-        with mock.patch.object(self.cli, "tmux_has_session", return_value=True):
-            with mock.patch.object(self.cli, "run", side_effect=record_run):
+        with mock.patch.object(self.cli.vibe_cli, "tmux_has_session", return_value=True):
+            with mock.patch.object(self.cli.vibe_cli, "run", side_effect=record_run):
                 self.cli.cmd_stop("proj", first["id"])
 
         killed = [call for call in calls if "kill-session" in call]
@@ -392,9 +392,9 @@ class RunStateAndStopTest(CliFixture):
         self.cli.run_registry().finish(record["id"], exit_code=0, state="finished")
         calls = []
 
-        with mock.patch.object(self.cli, "tmux_has_session", return_value=True):
+        with mock.patch.object(self.cli.vibe_cli, "tmux_has_session", return_value=True):
             with mock.patch.object(
-                self.cli, "run", side_effect=lambda argv, **kw: calls.append(argv) or (0, "")
+                self.cli.vibe_cli, "run", side_effect=lambda argv, **kw: calls.append(argv) or (0, "")
             ):
                 self.cli.cmd_stop("proj", record["id"])
 
@@ -425,9 +425,9 @@ class RunStateAndStopTest(CliFixture):
         )
         calls = []
 
-        with mock.patch.object(self.cli, "tmux_has_session", return_value=True):
+        with mock.patch.object(self.cli.vibe_cli, "tmux_has_session", return_value=True):
             with mock.patch.object(
-                self.cli, "run", side_effect=lambda argv, **kw: calls.append(argv) or (0, "")
+                self.cli.vibe_cli, "run", side_effect=lambda argv, **kw: calls.append(argv) or (0, "")
             ):
                 with self.assertRaises(SystemExit) as caught:
                     self.cli.cmd_stop("proj", foreign["id"])
@@ -963,7 +963,6 @@ class RunSessionSocketTest(CliModuleFixture):
             "ppath": lambda name: str(self.project),
             "is_init": lambda name: True,
             "pending_changes": lambda path: "",
-            "changed_file": lambda path, name: False,
             "sandbox_status": lambda name: {"enabled": False},
             "pause_after_active": lambda name: False,
             "penv": lambda name: {},
@@ -979,7 +978,7 @@ class RunSessionSocketTest(CliModuleFixture):
             "run_agent_selection": lambda name, agent: "",
             "run_registry": lambda: Registry(),
         }
-        with mock.patch.multiple(module, **values), mock.patch.object(
+        with mock.patch.multiple(module.vibe_cli, **values), mock.patch.object(
             module.vibe_runs, "rotate_log", lambda *args, **kwargs: None
         ):
             module.cmd_run("proj", "tester", out=io.StringIO())
@@ -1020,7 +1019,7 @@ class RunSessionSocketTest(CliModuleFixture):
             return 0, ""
 
         with mock.patch.multiple(
-            self.cli, run=fake_run, run_registry=lambda: Registry()
+            self.cli.vibe_tmux, run=fake_run, run_registry=lambda: Registry()
         ):
             state = self.cli.run_state("proj")
 
@@ -1038,7 +1037,7 @@ class RunSessionSocketTest(CliModuleFixture):
             calls.append(list(argv))
             return subprocess.CompletedProcess(argv, 0, "", "")
 
-        with mock.patch.object(self.cli, "tmux_has", lambda name: True):
+        with mock.patch.object(self.cli.vibe_cli, "tmux_has", lambda name: True):
             with mock.patch.object(
                 self.cli.subprocess, "run", side_effect=fake_subprocess
             ):
@@ -1071,7 +1070,7 @@ class RunSessionSocketTest(CliModuleFixture):
             return 0, ""
 
         with mock.patch.multiple(
-            self.cli,
+            self.cli.vibe_cli,
             run=fake_run,
             project_map=lambda: {"proj": str(self.project)},
             tmux_has_session=lambda name: True,
@@ -1185,7 +1184,7 @@ class RunStopIsolationRealTmuxTest(CliModuleFixture):
         )
 
         with mock.patch.multiple(
-            self.cli,
+            self.cli.vibe_cli,
             run=self.real_tmux,
             project_map=lambda: {"proj": project},
         ):
@@ -1399,7 +1398,7 @@ class DefaultSocketTest(CliModuleFixture):
         (self.runtime).mkdir(parents=True, exist_ok=True)
         (self.runtime / "web.token").write_text("token\n", encoding="utf-8")
         with mock.patch.multiple(
-            self.cli,
+            self.cli.vibe_cli,
             run=fake_run,
             # AP13: Produktion ruft dashboard_health(bind, port).
             dashboard_health=lambda *args, **kwargs: None,
@@ -1422,7 +1421,7 @@ class DefaultSocketTest(CliModuleFixture):
             return 0, ""
 
         with mock.patch.multiple(
-            self.cli,
+            self.cli.vibe_cli,
             run=fake_run,
             server_health=lambda: None,
             port_in_use=lambda host, port: False,
@@ -4029,7 +4028,7 @@ class KeepChangesCliFixture(unittest.TestCase):
         values, calls = self.patches(**overrides)
         buffer = io.StringIO()
         code = None
-        with mock.patch.multiple(self.cli, **values), mock.patch.object(
+        with mock.patch.multiple(self.cli.vibe_cli, **values), mock.patch.object(
             self.cli.vibe_runs, "rotate_log", lambda *args, **kwargs: None
         ), mock.patch.dict(
             os.environ, {"VIBE_NO_CONTAINER": "1"}
@@ -4048,7 +4047,7 @@ class KeepChangesCliFixture(unittest.TestCase):
         values, calls = self.patches(**overrides)
         buffer = io.StringIO()
         code = None
-        with mock.patch.multiple(self.cli, **values), mock.patch.object(
+        with mock.patch.multiple(self.cli.vibe_cli, **values), mock.patch.object(
             self.cli.vibe_runs, "rotate_log", lambda *args, **kwargs: None
         ), contextlib.redirect_stderr(buffer):
             try:

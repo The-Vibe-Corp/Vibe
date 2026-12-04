@@ -999,13 +999,12 @@ class VibeRunLaunchTest(unittest.TestCase):
                 return None
 
         with mock.patch.multiple(
-            self.cli,
+            self.cli.vibe_cli,
             run=fake_run,
             tmux_has=lambda name: False,
             project_map=lambda: {"proj": str(self.project)},
             ppath=lambda name: str(self.project),
             is_init=lambda name: True,
-            changed_file=lambda *args: False,
             sandbox_status=lambda name: {"enabled": False},
             pause_after_active=lambda name: False,
             penv=lambda name: {"AGENT": "tester"},

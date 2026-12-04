@@ -89,8 +89,6 @@ class McpConfigTestCase(unittest.TestCase):
         self.addCleanup(self.env.stop)
         self.addCleanup(self.tmp.cleanup)
         self.cli = load_module(CLI, "vibe_mcp_config_cli_under_test")
-        sys.modules["vibe"] = self.cli
-        self.addCleanup(sys.modules.pop, "vibe", None)
         self.mcp = load_module(MCP, "vibe_mcp_config_under_test")
 
     def write(self, text, path=None):

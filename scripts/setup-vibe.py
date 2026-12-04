@@ -42,6 +42,7 @@ import vibe_paths
 
 PROGRAM_FILES = (
     "vibe",
+    "vibe_core.py",
     "vibe-run.sh",
     "vibe_runner.py",
     "vibe_runner_git.py",

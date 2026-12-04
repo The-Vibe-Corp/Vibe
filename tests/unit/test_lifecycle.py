@@ -460,7 +460,7 @@ class SessionMarkerUnitTest(LifecycleFixture):
                 return None
 
         with mock.patch.multiple(
-            module,
+            module.vibe_cli,
             run=self.fake_run(calls),
             project_map=lambda: {"proj": str(self.project)},
             ppath=lambda name: str(self.project),
@@ -486,7 +486,7 @@ class SessionMarkerUnitTest(LifecycleFixture):
         module = self.load_cli_module()
         calls = []
         with mock.patch.multiple(
-            module,
+            module.vibe_cli,
             run=self.fake_run(calls),
             # AP13: Produktion ruft dashboard_health(bind, port).
             dashboard_health=lambda *args, **kwargs: None,
@@ -503,7 +503,7 @@ class SessionMarkerUnitTest(LifecycleFixture):
         module = self.load_cli_module()
         calls = []
         with mock.patch.multiple(
-            module,
+            module.vibe_cli,
             run=self.fake_run(calls),
             server_health=lambda: None,
             port_in_use=lambda host, port: False,

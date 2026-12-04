@@ -6,8 +6,6 @@ import contextlib
 import datetime
 import html
 import http.client
-import importlib.machinery
-import importlib.util
 import ipaddress
 import json
 import os
@@ -18,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
@@ -26,19 +25,9 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 # sys.path wurde erst um HERE erweitert; Kopfimporte der Geschwistermodule
 # würden sonst auf das produktive bin/ zeigen statt auf diese Arbeitskopie.
-import vibe_paths  # pylint: disable=wrong-import-position
-import vibe_runs  # pylint: disable=wrong-import-position
-import vibe_settings  # pylint: disable=wrong-import-position
-import vibe_storage  # pylint: disable=wrong-import-position
-import vibe_ui_config  # pylint: disable=wrong-import-position
-
-_loader = importlib.machinery.SourceFileLoader("vibe", os.path.join(HERE, "vibe"))
-_spec = importlib.util.spec_from_loader("vibe", _loader)
-assert _spec is not None
-vibe = importlib.util.module_from_spec(_spec)
-sys.modules["vibe"] = vibe
-_loader.exec_module(vibe)
 import vibe_autonomous  # pylint: disable=wrong-import-position
+import vibe_cli  # pylint: disable=wrong-import-position
+import vibe_core  # pylint: disable=wrong-import-position
 import vibe_gates  # pylint: disable=wrong-import-position
 import vibe_github  # pylint: disable=wrong-import-position
 import vibe_guide  # pylint: disable=wrong-import-position
@@ -46,8 +35,32 @@ import vibe_harness  # pylint: disable=wrong-import-position
 import vibe_issues  # pylint: disable=wrong-import-position
 import vibe_mcp  # pylint: disable=wrong-import-position
 import vibe_packages  # pylint: disable=wrong-import-position
+import vibe_paths  # pylint: disable=wrong-import-position
+import vibe_permissions  # pylint: disable=wrong-import-position
+import vibe_projects  # pylint: disable=wrong-import-position
 import vibe_questions  # pylint: disable=wrong-import-position
+import vibe_runs  # pylint: disable=wrong-import-position
 import vibe_services  # pylint: disable=wrong-import-position
+import vibe_settings  # pylint: disable=wrong-import-position
+import vibe_storage  # pylint: disable=wrong-import-position
+import vibe_tmux  # pylint: disable=wrong-import-position
+import vibe_ui_config  # pylint: disable=wrong-import-position
+
+
+class _VibeSurface(types.ModuleType):
+    """Historischer ``vibe``-Namensraum: Kern und Domänenmodule, nur lesend."""
+
+    def __getattr__(self, name):
+        for module in (vibe_core, vibe_projects, vibe_permissions, vibe_tmux, vibe_cli):
+            try:
+                return getattr(module, name)
+            except AttributeError:
+                continue
+        raise AttributeError(name)
+
+
+vibe = _VibeSurface("vibe")
+vibe_core.reset()
 
 # AP-REFACTOR-02: Der Import dieses Moduls löst keine Pfade und führt keine
 # Dateisystem- oder Konfigurationsarbeit aus. ``get_paths()`` löst genau

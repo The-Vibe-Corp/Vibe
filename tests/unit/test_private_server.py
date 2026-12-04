@@ -2282,7 +2282,7 @@ class B3RunFixture(unittest.TestCase):
                     os.environ.pop(key, None)
                 else:
                     os.environ[key] = value
-        models = mock.patch.object(self.cli, "models_list", return_value=[])
+        models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])
         models.start()
         self.addCleanup(models.stop)
 
@@ -2301,20 +2301,20 @@ class B3RunFixture(unittest.TestCase):
             side_effect=lambda argv, **kwargs: calls.append(argv) or (0, "")
         )
         registry = mock.MagicMock()
-        with mock.patch.object(self.cli, "tmux_has", return_value=False):
-            with mock.patch.object(self.cli, "is_init", return_value=True):
+        with mock.patch.object(self.cli.vibe_cli, "tmux_has", return_value=False):
+            with mock.patch.object(self.cli.vibe_cli, "is_init", return_value=True):
                 with mock.patch.object(
-                    self.cli, "sandbox_status", return_value={"enabled": False}
+                    self.cli.vibe_cli, "sandbox_status", return_value={"enabled": False}
                 ):
                     with contextlib.nullcontext():
                         with mock.patch.object(
-                            self.cli, "run_registry", return_value=registry
+                            self.cli.vibe_cli, "run_registry", return_value=registry
                         ):
                             with mock.patch.object(
                                 self.cli.vibe_runs, "rotate_log"
                             ):
                                 with mock.patch.object(
-                                    self.cli, "run", self.run_mock
+                                    self.cli.vibe_cli, "run", self.run_mock
                                 ):
                                     self.cli.cmd_run(name, agent)
         return calls
@@ -2508,7 +2508,7 @@ class SteerAfterAutoSetupTest(B3RunFixture):
                     os.environ.pop(key, None)
                 else:
                     os.environ[key] = value
-        models = mock.patch.object(self.cli, "models_list", return_value=[])
+        models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])
         models.start()
         self.addCleanup(models.stop)
 

@@ -2,6 +2,8 @@
 line-length = 100
 target-version = "py39"
 extend-exclude = ["bin/web"]
+# Der Entrypoint hat keine .py-Endung; ohne diese Zeile prüft Ruff ihn nicht.
+extend-include = ["bin/vibe"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "N", "UP"]
@@ -12,13 +14,6 @@ select = ["E", "F", "W", "I", "N", "UP"]
 ignore = ["E501", "UP031"]
 
 [tool.ruff.lint.per-file-ignores]
-# GH-152: Diese Module werden von bin/vibe per _bind_runtime mit dessen
-# Namensraum gebunden und importieren ihre Laufzeitnamen absichtlich nicht.
-"bin/vibe" = ["F821", "F401"]
-"bin/vibe_cli.py" = ["F821"]
-"bin/vibe_permissions.py" = ["F821"]
-"bin/vibe_projects.py" = ["F821"]
-"bin/vibe_tmux.py" = ["F821"]
 # Bewusstes sys.path-Setup vor Geschwisterimporten.
 "bin/vibe-web.py" = ["E402"]
 "bin/vibe_gates.py" = ["E402"]
@@ -34,3 +29,5 @@ warn_return_any = true
 warn_unused_configs = true
 ignore_missing_imports = true
 exclude = ["bin/web"]
+# check_untyped_defs wird zurückgestellt, bis die verschobenen Module
+# vollständig annotiert sind (GH-171).

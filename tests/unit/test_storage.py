@@ -108,8 +108,7 @@ def load_cli(vibe_root, home):
     return module
 
 
-def load_mcp(vibe_module):
-    sys.modules["vibe"] = vibe_module
+def load_mcp():
     spec = importlib.util.spec_from_file_location("vibe_mcp_storage_under_test", BIN / "vibe_mcp.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -531,7 +530,7 @@ class McpStorageTest(unittest.TestCase):
         self.env.start()
         self.addCleanup(self.env.stop)
         self.cli = load_cli(self.root / "vibe", self.home)
-        self.mcp = load_mcp(self.cli)
+        self.mcp = load_mcp()
 
     def tearDown(self):
         sys.modules.pop("vibe", None)

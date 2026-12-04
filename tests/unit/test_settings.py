@@ -513,7 +513,7 @@ class Gh57CliFixture(unittest.TestCase):
         # Harness nicht; falls eine künftige Implementierung doch, gilt
         # diese feste Liste statt eines Binary-Aufrufs.
         patcher = mock.patch.object(
-            self.cli, "models_list",
+            self.cli.vibe_core, "models_list",
             return_value=["opencode/test-modell", "opencode/vibe-modell"])
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -1616,7 +1616,7 @@ class ModelsRefreshScheduleTest(ModelsRefreshBackendFixture):
         return data
 
     def test_refresh_if_due_runs_when_the_cache_is_missing(self):
-        with mock.patch.object(self.cli, "models_refresh",
+        with mock.patch.object(self.cli.vibe_core, "models_refresh",
                                return_value=self.canned()) as refresh:
             result = self.cli.models_refresh_if_due()
 
@@ -1625,7 +1625,7 @@ class ModelsRefreshScheduleTest(ModelsRefreshBackendFixture):
 
     def test_refresh_if_due_skips_a_fresh_cache_without_touching_external_sources(self):
         self.write_cache(self.ago(60))
-        with mock.patch.object(self.cli, "models_refresh",
+        with mock.patch.object(self.cli.vibe_core, "models_refresh",
                                return_value=self.canned()) as refresh:
             with mock.patch.object(self.cli.vibe_harness, "list_models",
                                    side_effect=AssertionError("kein Harness-Lauf")):
@@ -1645,7 +1645,7 @@ class ModelsRefreshScheduleTest(ModelsRefreshBackendFixture):
             with self.subTest(label=label):
                 self.cache.unlink(missing_ok=True)
                 prepare()
-                with mock.patch.object(self.cli, "models_refresh",
+                with mock.patch.object(self.cli.vibe_core, "models_refresh",
                                        return_value=self.canned()) as refresh:
                     result = self.cli.models_refresh_if_due(**kwargs)
                 self.assertFalse(result["skipped"], label)
@@ -1662,9 +1662,9 @@ class ModelsRefreshScheduleTest(ModelsRefreshBackendFixture):
             forced.append(force)
             return self.canned(skipped=not force)
 
-        with mock.patch.object(self.cli, "models_refresh",
+        with mock.patch.object(self.cli.vibe_core, "models_refresh",
                                return_value=self.canned()) as immediate:
-            with mock.patch.object(self.cli, "models_refresh_if_due",
+            with mock.patch.object(self.cli.vibe_core, "models_refresh_if_due",
                                    side_effect=fake_refresh_if_due) as due:
                 stop = self.cli.models_start_refresh_scheduler(
                     interval_seconds=0.02, on_tick=on_tick)
