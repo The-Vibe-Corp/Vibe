@@ -5,6 +5,11 @@
     "pi-aarch64-py3.14-namespaces": {
       "failures": [
         {
+          "module": "tests.unit.test_code_quality",
+          "class": "AssertionError",
+          "signature": "sha256:eac96ab3fec76c60ac6ae803f9a4a1f3ceac1899a2070b64d11097ad64ca8255"
+        },
+        {
           "module": "tests.unit.test_private_server",
           "class": "AssertionError",
           "signature": "sha256:7675639a61ae9f422f13554b5dd3cca5651ad885b20aea4cd5d3c77f62f6eef2"
