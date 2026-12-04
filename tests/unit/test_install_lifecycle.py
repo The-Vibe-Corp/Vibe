@@ -39,6 +39,7 @@ SETUP = REPO / "scripts" / "setup-vibe.py"
 
 PROGRAM_FILES = (
     "vibe",
+    "vibe_core.py",
     "vibe-run.sh",
     # GH-150: Die ausgelagerte Läuferlogik gehört in den Installationssatz.
     "vibe_runner.py",

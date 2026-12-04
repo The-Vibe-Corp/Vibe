@@ -681,7 +681,6 @@ class StatePathUsageTest(unittest.TestCase):
         }
         with clean_environment(env):
             vibe = load_module(CLI, "vibe_state_v006")
-            sys.modules["vibe"] = vibe
             mcp = load_module(MCP, "vibe_mcp_state_v006")
 
         self.assertEqual(vibe.CONF, str(self.state / "vibe.json"))
@@ -994,8 +993,9 @@ class UiSessionTest(unittest.TestCase):
 
         # V-016: cmd_stop beendet nur markierte Sitzungen. Die Attrappe liefert
         # keine Umgebungsauskunft; die Markierung wird deshalb hier gesetzt.
-        with mock.patch.object(module, "run", side_effect=record), \
-                mock.patch.object(module, "session_marker", return_value="run"):
+        with mock.patch.object(module.vibe_cli, "run", side_effect=record), \
+                mock.patch.object(module.vibe_tmux, "run", side_effect=record), \
+                mock.patch.object(module.vibe_cli, "session_marker", return_value="run"):
             module.cmd_stop("proj")
 
         self.assertTrue(calls, "cmd_stop hat kein tmux-Kommando ausgeführt")

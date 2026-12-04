@@ -75,17 +75,7 @@ class McpTestFixture(unittest.TestCase):
         self.addCleanup(self.env.stop)
         self.addCleanup(self.tmp.cleanup)
         self.cli = load_module(CLI, "vibe_mcp_test_cli_under_test")
-        old_vibe = sys.modules.get("vibe")
-        sys.modules["vibe"] = self.cli
-        self.addCleanup(self._restore_vibe, old_vibe)
         self.mcp = load_module(MCP, "vibe_mcp_test_under_test")
-
-    @staticmethod
-    def _restore_vibe(old_vibe):
-        if old_vibe is None:
-            sys.modules.pop("vibe", None)
-        else:
-            sys.modules["vibe"] = old_vibe
 
     def write_server(self, body, name="fake-mcp.py"):
         path = self.root / name

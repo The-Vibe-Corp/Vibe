@@ -142,16 +142,16 @@ class AgentFixture(unittest.TestCase):
         self.cli = load_cli(self.root, self.home)
         # Die Versionsprüfung wird je Test frisch ausgeführt, damit Attrappen
         # nicht durch einen früheren Test verdeckt werden.
-        self.cli._AGENT_VERSION = None
+        self.cli.vibe_core._AGENT_VERSION = None
         # Kein Modellaufruf und keine Anbieterabfrage in der Prüfung: das
         # Modelllisting gehört nicht zur Agentenverwaltung und würde je
         # Schreibvorgang einen opencode-Prozess starten.
-        models = mock.patch.object(self.cli, "models_list", return_value=[])
+        models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])
         models.start()
         self.addCleanup(models.stop)
 
     def tearDown(self):
-        self.cli._AGENT_VERSION = None
+        self.cli.vibe_core._AGENT_VERSION = None
         self.tmp.cleanup()
 
     def global_path(self, name="tester"):
@@ -522,7 +522,7 @@ class VersionAndRoleTest(AgentFixture):
             "unknown", "opencode 9.9.9 ist nicht geprüft (geprüft: 2.1.4)."
         )
         with mock.patch.object(self.cli.vibe_opencode, "probe", return_value=info):
-            self.cli._AGENT_VERSION = None
+            self.cli.vibe_core._AGENT_VERSION = None
             warnings = self.cli.agent_write(
                 "global",
                 "tester",
@@ -554,7 +554,7 @@ class VersionAndRoleTest(AgentFixture):
             profile=self.cli.vibe_opencode.PROFILES["2.1.4"],
         )
         with mock.patch.object(self.cli.vibe_opencode, "probe", return_value=info):
-            self.cli._AGENT_VERSION = None
+            self.cli.vibe_core._AGENT_VERSION = None
 
             warning = self.cli.agent_version_warning()
 
@@ -569,7 +569,7 @@ class VersionAndRoleTest(AgentFixture):
             profile=self.cli.vibe_opencode.PROFILES["2.1.4"],
         )
         with mock.patch.object(self.cli.vibe_opencode, "probe", return_value=info):
-            self.cli._AGENT_VERSION = None
+            self.cli.vibe_core._AGENT_VERSION = None
 
             warning = self.cli.agent_version_warning()
 
@@ -1063,13 +1063,13 @@ class Ap03Fixture(unittest.TestCase):
         self.project = self.make_project("proj")
         self.other = self.make_project("other")
         self.cli = load_cli_agent_files(self.root, self.home)
-        self.cli._AGENT_VERSION = None
-        models = mock.patch.object(self.cli, "models_list", return_value=[])
+        self.cli.vibe_core._AGENT_VERSION = None
+        models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])
         models.start()
         self.addCleanup(models.stop)
 
     def tearDown(self):
-        self.cli._AGENT_VERSION = None
+        self.cli.vibe_core._AGENT_VERSION = None
         self.tmp.cleanup()
 
     def make_project(self, name):
@@ -1117,20 +1117,20 @@ class Ap03Fixture(unittest.TestCase):
             side_effect=lambda argv, **kwargs: calls.append(argv) or (0, "")
         )
         registry = mock.MagicMock()
-        with mock.patch.object(self.cli, "tmux_has", return_value=False):
-            with mock.patch.object(self.cli, "is_init", return_value=True):
+        with mock.patch.object(self.cli.vibe_cli, "tmux_has", return_value=False):
+            with mock.patch.object(self.cli.vibe_cli, "is_init", return_value=True):
                 with mock.patch.object(
-                    self.cli, "sandbox_status", return_value={"enabled": False}
+                    self.cli.vibe_cli, "sandbox_status", return_value={"enabled": False}
                 ):
                     with contextlib.nullcontext():
                         with mock.patch.object(
-                            self.cli, "run_registry", return_value=registry
+                            self.cli.vibe_cli, "run_registry", return_value=registry
                         ):
                             with mock.patch.object(
                                 self.cli.vibe_runs, "rotate_log"
                             ):
                                 with mock.patch.object(
-                                    self.cli, "run", self.run_mock
+                                    self.cli.vibe_cli, "run", self.run_mock
                                 ):
                                     self.cli.cmd_run(project, agent)
         return calls
@@ -1916,13 +1916,13 @@ class RoleCatalogTest(unittest.TestCase):
             "TYPE=generic\n", encoding="utf-8"
         )
         self.cli = load_cli_roles(self.root, self.home)
-        self.cli._AGENT_VERSION = None
-        models = mock.patch.object(self.cli, "models_list", return_value=[])
+        self.cli.vibe_core._AGENT_VERSION = None
+        models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])
         models.start()
         self.addCleanup(models.stop)
 
     def tearDown(self):
-        self.cli._AGENT_VERSION = None
+        self.cli.vibe_core._AGENT_VERSION = None
         self.tmp.cleanup()
 
     def write_global(self, name, text=AGENT_BASE_ap17):
@@ -2685,13 +2685,13 @@ class CliFixture(unittest.TestCase):
         self.project = self.make_project("proj")
         self.other = self.make_project("other")
         self.cli = load_cli_ap2(self.root, self.home)
-        self.cli._AGENT_VERSION = None
-        models = mock.patch.object(self.cli, "models_list", return_value=[])
+        self.cli.vibe_core._AGENT_VERSION = None
+        models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])
         models.start()
         self.addCleanup(models.stop)
 
     def tearDown(self):
-        self.cli._AGENT_VERSION = None
+        self.cli.vibe_core._AGENT_VERSION = None
         self.tmp.cleanup()
 
     def make_project(self, name):
@@ -4532,14 +4532,14 @@ class SubagentPermissionFixture(unittest.TestCase):
         self.agents.mkdir(parents=True)
         self.project = self.make_project("proj")
         self.cli = load_cli_b7(self.root, self.home)
-        self.cli._AGENT_VERSION = None
+        self.cli.vibe_core._AGENT_VERSION = None
         # Kein opencode-Prozess und keine Anbieterabfrage in der Prüfung.
-        models = mock.patch.object(self.cli, "models_list", return_value=[])
+        models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])
         models.start()
         self.addCleanup(models.stop)
 
     def tearDown(self):
-        self.cli._AGENT_VERSION = None
+        self.cli.vibe_core._AGENT_VERSION = None
         self.tmp.cleanup()
 
     def make_project(self, name):
@@ -4931,7 +4931,7 @@ class SubagentPermissionApiTest(unittest.TestCase):
         cls.token = token_file.read_text(encoding="utf-8").strip()
         # Nur zum Auswerten von ``agent_task_policy``; der Server läuft separat.
         cls.cli = load_cli_b7(cls.root, cls.home)
-        cls.cli._AGENT_VERSION = None
+        cls.cli.vibe_core._AGENT_VERSION = None
 
     @classmethod
     def tearDownClass(cls):
@@ -5287,13 +5287,13 @@ class F32Fixture(unittest.TestCase):
         self.project = self.make_project("proj")
         self.other = self.make_project("other")
         self.cli = load_cli_f32(self.root, self.home)
-        self.cli._AGENT_VERSION = None
-        models = mock.patch.object(self.cli, "models_list", return_value=[])
+        self.cli.vibe_core._AGENT_VERSION = None
+        models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])
         models.start()
         self.addCleanup(models.stop)
 
     def tearDown(self):
-        self.cli._AGENT_VERSION = None
+        self.cli.vibe_core._AGENT_VERSION = None
         self.tmp.cleanup()
 
     def make_project(self, name):
@@ -6405,14 +6405,14 @@ class AgentBackupFixture(unittest.TestCase):
         (self.proj / ".vibe" / "project.env").write_text(
             "TYPE=generic\nAGENT=tester\n", encoding="utf-8")
         self.cli = load_cli_f33(self.root, self.home)
-        self.cli._AGENT_VERSION = None
+        self.cli.vibe_core._AGENT_VERSION = None
         # Kein Modelllisting: die Sicherung gehört nicht zur Modellprüfung.
-        models = mock.patch.object(self.cli, "models_list", return_value=[])
+        models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])
         models.start()
         self.addCleanup(models.stop)
 
     def tearDown(self):
-        self.cli._AGENT_VERSION = None
+        self.cli.vibe_core._AGENT_VERSION = None
         self.tmp.cleanup()
 
     def global_path(self, name="tester"):

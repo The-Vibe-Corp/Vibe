@@ -1,12 +1,139 @@
-"""Argumentparsing, Befehls-Dispatch und CLI-Hilfen (GH-152).
+"""Argumentparsing, Befehls-Dispatch und CLI-Hilfen.
 
-Die Funktionen werden beim Laden von ``bin/vibe`` an dessen
-Laufzeit-Namensraum gebunden; dieses Modul importiert ``vibe`` nicht.
+Die Funktionen lesen den gemeinsamen Laufzeitzustand aus ``vibe_core``.
 """
 
+import getpass
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
 
-def col(c, s, stream=None):
-    return f"{C[c]}{s}{C['0']}" if (stream or sys.stdout).isatty() else s
+import vibe_autonomous
+import vibe_core
+import vibe_github
+import vibe_harness
+import vibe_keys
+import vibe_models
+import vibe_opencode
+import vibe_packages
+import vibe_paths
+import vibe_questions
+import vibe_runs
+import vibe_storage
+import vibe_tickets
+from vibe_core import (
+    ASK_AUTONOMOUS_HINT,
+    ASK_DEFAULT_TIMEOUT,
+    GATES_USAGE,
+    MANAGED_VAR,
+    UI_PASSWORD_USAGE,
+    VERIFY_MODES,
+    VerifyConfigError,
+    _editor,
+    _euro,
+    _gates_show,
+    _init_git,
+    _model_detail,
+    _model_sources,
+    _model_value,
+    _num,
+    _pm,
+    _real,
+    _test_agent_created,
+    agent_backup_dir,
+    agent_backups,
+    agent_delete,
+    agent_path,
+    agent_read,
+    agent_restore,
+    agent_snapshot,
+    agent_template,
+    agent_write,
+    agents_all,
+    checkout_from_github,
+    col,
+    copy_tree,
+    costs_overview,
+    costs_project,
+    dashboard_health,
+    default_agent,
+    ensure_gitignore,
+    ensure_opencode_password,
+    get_paths,
+    git_info,
+    git_run,
+    github_branches,
+    github_issues_state,
+    github_issues_sync,
+    github_link,
+    github_pr,
+    github_status,
+    github_unlink,
+    in_container,
+    models_info,
+    models_list,
+    pending_changes,
+    penv,
+    port_in_use,
+    ppath,
+    profile_apply,
+    profiles_load,
+    project_agent_inventory,
+    project_agent_rows,
+    project_agents_load,
+    project_map,
+    projects,
+    ptype,
+    repair_project_agent,
+    require_agent,
+    roots,
+    run,
+    run_agent_selection,
+    server_health,
+    server_session,
+    set_env_values,
+    types,
+    ui_session,
+    vibe_agent_status,
+    write_dirs,
+)
+from vibe_permissions import (
+    sandbox_check,
+    sandbox_set,
+    sandbox_status,
+    sandbox_tools,
+    write_dirs_add,
+    write_dirs_custom,
+    write_dirs_default,
+    write_dirs_remove,
+    write_dirs_reset,
+)
+from vibe_projects import add_feedback, is_init, open_items, root_add, root_remove
+from vibe_tmux import (
+    child_exports,
+    logpath,
+    package_close,
+    pause_after_active,
+    pause_after_cancel,
+    pause_after_request,
+    run_key,
+    run_registry,
+    run_state,
+    sess,
+    session_marker,
+    session_owned,
+    tmux_argv,
+    tmux_has,
+    tmux_has_session,
+    tmux_session_exists,
+    tmux_session_state,
+)
 
 
 def cmd_roots(action=None, path=None):
@@ -537,7 +664,7 @@ def cmd_run(
             ),
             file=out,
         )
-    os.makedirs(LOGS, exist_ok=True)
+    os.makedirs(vibe_core.LOGS, exist_ok=True)
     env = penv(name)
     # Der Vibe-Agent ist der Standardagent. Eine Coder-Rolle greift nur noch,
     # solange kein Vibe-Agent definiert ist; damit bleibt ein Altbestand ohne
@@ -682,7 +809,7 @@ def cmd_run(
             key,
             run_id,
             session,
-            os.path.join(BIN, "vibe-run.sh"),
+            os.path.join(vibe_core.BIN, "vibe-run.sh"),
             p,
             agent,
             model,
@@ -925,7 +1052,7 @@ def cmd_sessions(args):
                 for session in sessions:
                     print(session)
             else:
-                sessions = vibe_runs.finish_package(project, pid, LOGS)
+                sessions = vibe_runs.finish_package(project, pid, vibe_core.LOGS)
                 print(
                     "Paket "
                     + pid
@@ -944,7 +1071,7 @@ def cmd_sessions(args):
         project = ppath(name)
         project_real = os.path.realpath(project)
         adopted, skipped = [], []
-        for entry in vibe_runs.SessionRegistry(LOGS).all():
+        for entry in vibe_runs.SessionRegistry(vibe_core.LOGS).all():
             session = str(entry.get("session") or "")
             pid = str(entry.get("package_id") or "")
             owner = os.path.realpath(str(entry.get("project") or ""))
@@ -971,7 +1098,7 @@ def cmd_sessions(args):
     if action == "limit":
         if len(rest) > 1:
             sys.exit("vibe sessions limit [N]")
-        registry = vibe_runs.SessionRegistry(LOGS)
+        registry = vibe_runs.SessionRegistry(vibe_core.LOGS)
         if not rest:
             print(f"Standardlimit für Sessions: {registry.limit()}")
             return
@@ -1000,14 +1127,14 @@ def cmd_sessions(args):
             if position + 1 >= len(options):
                 sys.exit("--session braucht eine Session-Kennung")
             session_id = options[position + 1]
-            entry = vibe_runs.SessionRegistry(LOGS).get(session_id)
+            entry = vibe_runs.SessionRegistry(vibe_core.LOGS).get(session_id)
             if not entry or os.path.realpath(str(entry.get("project") or "")) != os.path.realpath(
                 project
             ):
                 sys.exit(f"Session '{session_id}' ist für Projekt '{name}' nicht im Register.")
         elif "--last" in options or "--aborted" in options:
             candidates = vibe_runs.session_overview(
-                LOGS, project=project, limit=vibe_runs.SESSION_LIMIT_MAX
+                vibe_core.LOGS, project=project, limit=vibe_runs.SESSION_LIMIT_MAX
             )
             if "--aborted" in options:
                 candidates = [item for item in candidates if item.get("state") == "aborted"]
@@ -1086,7 +1213,7 @@ def cmd_sessions(args):
         position += 1
     try:
         entries = vibe_runs.session_overview(
-            LOGS, project=project, limit=limit, text=" ".join(search) or None
+            vibe_core.LOGS, project=project, limit=limit, text=" ".join(search) or None
         )
     except ValueError as error:
         sys.exit(str(error))
@@ -1140,7 +1267,7 @@ def verify_command(name, mode="quick"):
         )
     if cmd:
         return cmd
-    script = os.path.join(VERIFY, "verify.sh")
+    script = os.path.join(vibe_core.VERIFY, "verify.sh")
     if ptype(name) == "android" and os.path.exists(script):
         return shlex.join(["bash", script, p, mode])
     return None
@@ -1188,9 +1315,9 @@ def cmd_feedback(name):
 
 def cmd_types():
     get_paths()
-    print("Projekttypen (Ordner unter " + TPL + "):")
+    print("Projekttypen (Ordner unter " + vibe_core.TPL + "):")
     for t in types():
-        e = vibe_storage.read_env_file(os.path.join(TPL, t, ".vibe", "project.env"))
+        e = vibe_storage.read_env_file(os.path.join(vibe_core.TPL, t, ".vibe", "project.env"))
         print(f"  {t:10} quick: {e.get('VERIFY_QUICK','-')}")
     print("Neuen Typ anlegen = Ordner templates/<typ>/ mit AGENTS.md und .vibe/project.env.")
 
@@ -1224,11 +1351,6 @@ def cmd_platform_instructions(args):
     print(path)
 
 
-def _test_agent_created(created):
-    """C5: True, wenn die Vorlage den Test-Agent neu angelegt hat."""
-    return TEST_AGENT_REL in created
-
-
 def cmd_init(name, typ=None, out=None):
     get_paths()
     out = out or sys.stdout
@@ -1236,8 +1358,8 @@ def cmd_init(name, typ=None, out=None):
     typ = typ or ptype(name)
     if typ not in types():
         typ = "generic"
-    created = copy_tree(os.path.join(TPL, "common"), p, name) + copy_tree(
-        os.path.join(TPL, typ), p, name
+    created = copy_tree(os.path.join(vibe_core.TPL, "common"), p, name) + copy_tree(
+        os.path.join(vibe_core.TPL, typ), p, name
     )
     gitignore = ensure_gitignore(p)
     print(
@@ -1280,7 +1402,7 @@ def cmd_new(name, typ, tpl=None, out=None):
         sys.exit("Name: nur a-z, 0-9, _ und -")
     if typ not in types():
         sys.exit(f"Unbekannter Typ '{typ}'. Vorhanden: {', '.join(types())}")
-    p = os.path.join(VIBE, name)
+    p = os.path.join(vibe_core.VIBE, name)
     if os.path.exists(p):
         sys.exit("Existiert schon: " + p)
     if typ == "android":
@@ -1301,8 +1423,8 @@ def cmd_new(name, typ, tpl=None, out=None):
             sys.exit("android create fehlgeschlagen")
     else:
         os.makedirs(p)
-    copy_tree(os.path.join(TPL, "common"), p, name)
-    copy_tree(os.path.join(TPL, typ), p, name)
+    copy_tree(os.path.join(vibe_core.TPL, "common"), p, name)
+    copy_tree(os.path.join(vibe_core.TPL, typ), p, name)
     ensure_gitignore(p)
     rc, output = _init_git(p)
     if rc != 0:
@@ -1314,137 +1436,6 @@ def cmd_new(name, typ, tpl=None, out=None):
         name,
         file=out,
     )
-
-
-def _checkout_name(url, name):
-    """Prüft einen gegebenen Namen oder leitet ihn aus der Adresse ab."""
-    name = str(name or "").strip()
-    if name:
-        if not NAME_RE.match(name):
-            raise ValueError(
-                "Projektname: nur a-z, 0-9, _ und -, beginnend mit "
-                "Buchstabe oder Ziffer (erhalten: " + repr(name) + ")"
-            )
-        return name
-    raw = str(url).split("?", 1)[0].split("#", 1)[0].rstrip("/")
-    part = re.split(r"[/\\:]", raw)[-1]
-    part = re.sub(r"\.git$", "", part, flags=re.IGNORECASE)
-    part = re.sub(r"[^a-z0-9_-]+", "-", part.lower())
-    part = re.sub(r"-{2,}", "-", part).strip("-_")[:64]
-    if not NAME_RE.match(part):
-        raise ValueError(
-            "Aus der Adresse lässt sich kein Projektname ableiten: "
-            "Namen angeben (" + vibe_github.mask_url(url) + ")"
-        )
-    return part
-
-
-def _adopt_project_env(project, name, typ):
-    """Vereinheitlicht .vibe/project.env auf die lokale Vorlage.
-
-    Fehlt die Datei, entsteht sie aus der Vorlage des erkannten Typs
-    (kopiert von copy_tree) oder minimal. Existiert sie (mit dem Repository
-    mitgeliefert), werden nur abweichende verwaltete Schlüssel auf die
-    lokalen Vorlagewerte gesetzt; identische Zeilen bleiben im bisherigen
-    Format, sonstige Schlüssel und Kommentare bleiben erhalten.
-    """
-    get_paths()
-    env_path = os.path.join(project, ".vibe", "project.env")
-    if not os.path.isfile(env_path):
-        os.makedirs(os.path.dirname(env_path), exist_ok=True)
-        vibe_storage.write_text(env_path, "TYPE=" + typ + "\n")
-        return "Projekteinstellungen angelegt (Typ " + typ + ")"
-    template_env = os.path.join(TPL, typ, ".vibe", "project.env")
-    values = vibe_storage.read_env_file(template_env) if os.path.isfile(template_env) else {}
-    values["TYPE"] = typ
-    current = vibe_storage.read_env_file(env_path)
-    # Nur verwaltete Schlüssel gewinnen: Mit dem Repository mitgelieferte
-    # Werte werden auf den lokalen Vorlagestand gebracht, fremde Schlüssel
-    # (z. B. projektspezifische Zusätze) bleiben erhalten.
-    diff = {
-        key: value
-        for key, value in values.items()
-        if key in MANAGED_ENV_KEYS and current.get(key) != value
-    }
-    if diff:
-        set_env_values(name, diff)
-    return "Projekteinstellungen auf den lokalen Stand gebracht (Typ " + typ + ")"
-
-
-def _remap_project_agents(name, project):
-    """Bildet die aktiven Agenten des Projekts auf lokale Agenten ab.
-
-    Agenten, die es lokal nicht gibt, verlieren die Aktivierung und ihre
-    Modellüberschreibung; der Vibe-Agent bleibt immer aktiv. Eine unlesbare
-    Auswahl bleibt unverändert und wird gemeldet, statt sie still zu
-    überschreiben.
-    """
-    path = os.path.join(project, ".vibe", "agents.json")
-    if not os.path.isfile(path):
-        return ""
-    try:
-        config, snapshot = project_agents_load(name)
-    except ValueError as error:
-        return "Agentenauswahl unlesbar, bleibt unverändert (" + str(error) + ")"
-    inventory = project_agent_inventory(name)
-    vibe = vibe_agent_name()
-    active = [agent for agent in config["aktiv"] if agent in inventory]
-    if vibe and vibe not in active:
-        active.append(vibe)
-    models = {agent: model for agent, model in config["modelle"].items() if agent in inventory}
-    removed = sorted(set(config["aktiv"]) - set(active) | set(config["modelle"]) - set(models))
-    clean = {
-        "version": PROJECT_AGENTS_VERSION,
-        "aktiv": sorted(set(active)),
-        "modelle": models,
-        "opencode": config.get("opencode", {}),
-    }
-    if clean == config:
-        return (
-            ""
-            if not removed
-            else "Aktive Agenten: bereits auf die lokal konfigurierten Agenten begrenzt"
-        )
-    project_agents_save(
-        name, clean, expected=snapshot.digest if snapshot.exists else vibe_storage.MISSING
-    )
-    return "Aktive Agenten auf die lokal konfigurierten Agenten angepasst" + (
-        "; entfernt: " + ", ".join(removed) if removed else ""
-    )
-
-
-def _adopt_checked_out_project(project, name):
-    """Bringt die vibe-Einstellungen des Projekts auf den lokalen Stand."""
-    get_paths()
-    notes = []
-    typ = _detect_project_type(project)
-    if typ not in types():
-        typ = "generic"
-    created = copy_tree(os.path.join(TPL, "common"), project, name) + copy_tree(
-        os.path.join(TPL, typ), project, name
-    )
-    if created:
-        notes.append("Fehlende Vorlagedateien ergänzt: " + ", ".join(created))
-    gitignore = ensure_gitignore(project)
-    if gitignore:
-        notes.append(
-            ".gitignore "
-            + ("angelegt" if gitignore == "created" else "ergänzt")
-            + ": .vibe/ wird nicht versioniert"
-        )
-    if _test_agent_created(created):
-        notes.append("Unabhängiger Test-Agent ergänzt (" + TEST_AGENT_REL + ")")
-    try:
-        env_note = _adopt_project_env(project, name, typ)
-        notes.append(env_note)
-        agents_note = _remap_project_agents(name, project)
-        if agents_note:
-            notes.append(agents_note)
-    except (OSError, vibe_storage.StorageError) as error:
-        raise ValueError(
-            "Lokale Einstellungen konnten nicht übernommen werden: " + str(error)
-        ) from None
-    return notes
 
 
 def _parse_clone_cli(rest):
@@ -1485,7 +1476,7 @@ def cmd_agents():
     get_paths()
     rows = agents_all()
     if not rows:
-        sys.exit("Keine Agenten gefunden. Globaler Ordner: " + AGENTS_DIR)
+        sys.exit("Keine Agenten gefunden. Globaler Ordner: " + vibe_core.AGENTS_DIR)
     print(col("b", f"{'Agent':28}{'Geltung':16}{'Modus':10}{'Modell':40}Beschreibung"))
     for a in rows:
         tags = []
@@ -1513,7 +1504,7 @@ def cmd_project_agents(name):
     get_paths()
     rows = project_agent_rows(name)
     if not rows:
-        sys.exit("Keine Agenten gefunden. Globaler Ordner: " + AGENTS_DIR)
+        sys.exit("Keine Agenten gefunden. Globaler Ordner: " + vibe_core.AGENTS_DIR)
     print(col("b", f"{'Agent':28}{'Geltung':16}{'Auswahl':8}{'Modell':40}Überschreibung"))
     for row in rows:
         if row.get("opencode"):
@@ -1572,7 +1563,7 @@ def cmd_agent(action, name, scope="global", backup=None):
             return
         if action == "rm":
             agent_delete(scope, name)
-            print("Gelöscht (Sicherung in " + BACKUPS + "):", name)
+            print("Gelöscht (Sicherung in " + vibe_core.BACKUPS + "):", name)
             return
         if action in ("new", "edit"):
             if action == "new":
@@ -1612,7 +1603,11 @@ def cmd_models(model_id=None):
         print("Unbekanntes Modell:", model_id, "(kein Katalogeintrag, keine Einschätzung)")
         return
     if not info.get("models"):
-        print("Kein Modellkatalog gefunden: " + MODELS_FILE + " (install-vibe.sh ausführen).")
+        print(
+            "Kein Modellkatalog gefunden: "
+            + vibe_core.MODELS_FILE
+            + " (install-vibe.sh ausführen)."
+        )
         current = models_list()
         if current:
             print("Verfügbar laut aktivem Harness (ohne Katalog): " + ", ".join(current))
@@ -1789,7 +1784,7 @@ def cmd_server(action="status", out=None):
     session = server_session()
     if action == "start":
         if server_health():
-            print("opencode-Server läuft:", OC_URL, file=out)
+            print("opencode-Server läuft:", vibe_core.OC_URL, file=out)
             return
         if port_in_use("127.0.0.1", get_paths().opencode_port):
             sys.exit(
@@ -1844,7 +1839,7 @@ def cmd_server(action="status", out=None):
                 + session
                 + "):"
             ),
-            OC_URL,
+            vibe_core.OC_URL,
             file=out,
         )
     elif action == "stop":
@@ -1859,7 +1854,7 @@ def cmd_server(action="status", out=None):
         h = server_health()
         print(
             "opencode-Server:",
-            col("g", "läuft " + OC_URL + " " + h, stream=out) if h else "aus",
+            col("g", "läuft " + vibe_core.OC_URL + " " + h, stream=out) if h else "aus",
             file=out,
         )
 
@@ -1874,7 +1869,7 @@ def cmd_gates(rest=None):
     leerer Wert entfernt ihn. Unbekannte Schranken und ungültige Werte
     werden ohne Schreibvorgang mit Fehler abgewiesen.
     """
-    if vibe_gates is None:
+    if vibe_core.vibe_gates is None:
         sys.exit("vibe_gates.py fehlt in der Installation; " "bitte Setup --update ausführen.")
     args = list(rest or [])
     project_name = None
@@ -1897,7 +1892,7 @@ def cmd_gates(rest=None):
         # Leerer Wert entfernt den Projektwert (set_env_values löscht die
         # Zeile); der Schlüssel wird trotzdem gegen die bekannten Schranken
         # geprüft, damit Tippfehler nicht still durchlaufen.
-        gate_env = vibe_gates.PROJECT_ENV_KEYS.get(key)
+        gate_env = vibe_core.vibe_gates.PROJECT_ENV_KEYS.get(key)
         if gate_env is None:
             sys.exit("Unbekannte Schranke: " + key)
         try:
@@ -1908,17 +1903,17 @@ def cmd_gates(rest=None):
         _gates_show(project_name)
         return
     try:
-        parsed = vibe_gates.validate(key, value)
+        parsed = vibe_core.vibe_gates.validate(key, value)
     except ValueError as error:
         sys.exit(str(error))
     if project_name is None:
         try:
-            vibe_gates.save(get_paths().state, key, parsed)
+            vibe_core.vibe_gates.save(get_paths().state, key, parsed)
         except OSError as error:
             sys.exit("Schranke nicht gespeichert: " + str(error))
         print(f"Gespeichert (global): {key}={parsed}")
     else:
-        gate_env = vibe_gates.PROJECT_ENV_KEYS[key]
+        gate_env = vibe_core.vibe_gates.PROJECT_ENV_KEYS[key]
         try:
             set_env_values(project_name, {gate_env: str(parsed)}, quote=False)
         except (OSError, ValueError) as error:
@@ -2031,12 +2026,12 @@ def _ui_password(sub, use_stdin=False):
     Prüfung. Ein laufendes Dashboard liest ui.json vor jeder Kennwort-
     Anmeldung neu, daher ist kein Neustart nötig.
     """
-    if vibe_ui_config is None:
+    if vibe_core.vibe_ui_config is None:
         sys.exit("vibe_ui_config.py fehlt in der Installation; " "bitte Setup --update ausführen.")
     if sub == "status":
         try:
-            data = vibe_ui_config.load(get_paths().state)
-        except (vibe_ui_config.ConfigError, vibe_paths.ConfigError) as error:
+            data = vibe_core.vibe_ui_config.load(get_paths().state)
+        except (vibe_core.vibe_ui_config.ConfigError, vibe_paths.ConfigError) as error:
             sys.exit("Dashboard-Konfiguration: " + str(error))
         if data.get("password_hash"):
             print("Dashboard-Kennwort: gesetzt")
@@ -2045,8 +2040,8 @@ def _ui_password(sub, use_stdin=False):
         return
     if sub == "clear":
         try:
-            removed = vibe_ui_config.clear_password(get_paths().state)
-        except (vibe_ui_config.ConfigError, vibe_paths.ConfigError) as error:
+            removed = vibe_core.vibe_ui_config.clear_password(get_paths().state)
+        except (vibe_core.vibe_ui_config.ConfigError, vibe_paths.ConfigError) as error:
             sys.exit("Dashboard-Kennwort nicht entfernt: " + str(error))
         print(
             "Dashboard-Kennwort entfernt."
@@ -2071,8 +2066,8 @@ def _ui_password(sub, use_stdin=False):
         if password != getpass.getpass("Dashboard-Kennwort (Wiederholung): "):
             sys.exit("Die Eingaben stimmen nicht überein; nichts geändert.")
     try:
-        vibe_ui_config.set_password(get_paths().state, password)
-    except (vibe_ui_config.ConfigError, vibe_paths.ConfigError) as error:
+        vibe_core.vibe_ui_config.set_password(get_paths().state, password)
+    except (vibe_core.vibe_ui_config.ConfigError, vibe_paths.ConfigError) as error:
         sys.exit("Dashboard-Kennwort nicht gesetzt: " + str(error))
     print(
         "Dashboard-Kennwort gesetzt; Anmeldung im Dashboard mit diesem "
@@ -2161,10 +2156,10 @@ def cmd_ui(arguments=None):
         print("Dashboard beendet.")
         return
     extra_config = {}
-    if vibe_ui_config is not None:
+    if vibe_core.vibe_ui_config is not None:
         try:
-            extra_config = vibe_ui_config.config_extra(get_paths().state)
-        except (vibe_ui_config.ConfigError, vibe_paths.ConfigError) as error:
+            extra_config = vibe_core.vibe_ui_config.config_extra(get_paths().state)
+        except (vibe_core.vibe_ui_config.ConfigError, vibe_paths.ConfigError) as error:
             sys.exit("Dashboard-Konfiguration: " + str(error))
     try:
         paths = (
@@ -2210,13 +2205,13 @@ def cmd_ui(arguments=None):
             "-lc",
             inner,
             "vibe-ui",
-            os.path.join(BIN, "vibe-web.py"),
+            os.path.join(vibe_core.BIN, "vibe-web.py"),
         ]
     )
     if rc != 0:
         sys.exit("Dashboard nicht gestartet: " + out)
     time.sleep(2)
-    tokf = os.path.join(LOGS, "web.token")
+    tokf = os.path.join(vibe_core.LOGS, "web.token")
     tok = open(tokf).read().strip() if os.path.exists(tokf) else "?"
     print(
         col(
@@ -2290,8 +2285,8 @@ def doctor_checks():
         # sonst bleibt ok+hint die gewohnte reine OK-Zeile (Installationshinweise).
         r.append((label, bool(ok), hint if (warn or not ok) else ""))
 
-    chk("im Container", in_container(), "distrobox enter " + CONTAINER)
-    chk(f"VIBE-Ordner beschreibbar ({VIBE})", os.access(VIBE, os.W_OK))
+    chk("im Container", in_container(), "distrobox enter " + vibe_core.CONTAINER)
+    chk(f"VIBE-Ordner beschreibbar ({vibe_core.VIBE})", os.access(vibe_core.VIBE, os.W_OK))
     for tool, hint in (
         ("git", ""),
         ("tmux", "sudo dnf install -y tmux"),
@@ -2350,16 +2345,16 @@ def doctor_checks():
     )
     chk(
         "Abnahme-Dateien + Prüfsummen",
-        os.path.exists(os.path.join(VERIFY, "verify.sh"))
+        os.path.exists(os.path.join(vibe_core.VERIFY, "verify.sh"))
         and run(
             ["sha256sum", "-c", os.path.expanduser("~/.config/schreibfuchs-verify.sha"), "--quiet"],
-            cwd=VERIFY,
+            cwd=vibe_core.VERIFY,
         )[0]
         == 0,
         "install.sh / install2.sh ausführen",
     )
     for a, role in sorted(profiles_load().get("rollen", {}).items()):
-        chk(f"Agent {a} ({role})", os.path.exists(os.path.join(AGENTS_DIR, a + ".md")))
+        chk(f"Agent {a} ({role})", os.path.exists(os.path.join(vibe_core.AGENTS_DIR, a + ".md")))
     catalog = models_info()
     chk("models.json (Modellkatalog)", bool(catalog.get("models")), "install-vibe.sh ausführen")
     chk(
@@ -2367,8 +2362,8 @@ def doctor_checks():
         not catalog.get("findings"),
         "vibe models zeigt Quellen, Datum und Befunde",
     )
-    if os.path.isdir(VIBE):
-        st = shutil.disk_usage(VIBE)
+    if os.path.isdir(vibe_core.VIBE):
+        st = shutil.disk_usage(vibe_core.VIBE)
         chk(
             f"freier Platz auf Datenpartition: {st.free // 2**30} GB",
             st.free > 10 * 2**30,
@@ -2507,7 +2502,7 @@ def cmd_ask(args):
     text_parts, options = [], []
     project, wait_id = None, None
     timeout, free_text = ASK_DEFAULT_TIMEOUT, True
-    runtime = LOGS
+    runtime = vibe_core.LOGS
     i = 0
     while i < len(args):
         arg = args[i]
@@ -2598,7 +2593,7 @@ def cmd_answer(args):
     """Beantwortet eine Rückfrage aus dem Terminal."""
     get_paths()
     qid, option, text, by = None, None, None, "cli"
-    runtime = LOGS
+    runtime = vibe_core.LOGS
     i = 0
     while i < len(args):
         arg = args[i]
@@ -2639,7 +2634,7 @@ def cmd_autonomous(args):
     """Schaltet den autonomen Modus um oder zeigt seinen Zustand."""
     get_paths()
     action, project, given = "status", None, False
-    runtime = LOGS
+    runtime = vibe_core.LOGS
     i = 0
     while i < len(args):
         arg = args[i]
@@ -2686,7 +2681,7 @@ def cmd_autonomous(args):
 def cmd_questions():
     """Zeigt alle offenen Rückfragen mit ihren Auswahlmöglichkeiten."""
     get_paths()
-    items = vibe_questions.open_questions(LOGS)
+    items = vibe_questions.open_questions(vibe_core.LOGS)
     if not items:
         print("Keine offenen Rückfragen.")
         return
@@ -2809,7 +2804,11 @@ def menu():
             n = input("Agent-Name: ").strip()
             if n:
                 cmd_agent(
-                    "edit" if os.path.exists(os.path.join(AGENTS_DIR, n + ".md")) else "new",
+                    (
+                        "edit"
+                        if os.path.exists(os.path.join(vibe_core.AGENTS_DIR, n + ".md"))
+                        else "new"
+                    ),
                     n,
                     "global",
                 )
@@ -2850,7 +2849,7 @@ def main():
     if not in_container() and not os.environ.get("VIBE_NO_CONTAINER") and shutil.which("distrobox"):
         os.execvp(
             "distrobox",
-            ["distrobox", "enter", CONTAINER, "--", "python3", os.path.realpath(__file__)]
+            ["distrobox", "enter", vibe_core.CONTAINER, "--", "python3", os.path.realpath(__file__)]
             + sys.argv[1:],
         )
     a = sys.argv[1:]
@@ -2923,12 +2922,3 @@ def main():
         table[c]()
     except (KeyError, IndexError):
         print(__doc__)
-
-
-def types():
-    get_paths()
-    return (
-        sorted(t for t in os.listdir(TPL) if t != "common" and os.path.isdir(os.path.join(TPL, t)))
-        if os.path.isdir(TPL)
-        else []
-    )

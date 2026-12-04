@@ -1,6 +1,22 @@
 {
  "aenderungen": [
  {
+  "arbeitspaket": "GH-171",
+  "dateien": [
+   "bin/vibe",
+   "bin/vibe-web.py",
+   "bin/vibe_cli.py",
+   "bin/vibe_core.py",
+   "bin/vibe_mcp.py",
+   "bin/vibe_permissions.py",
+   "bin/vibe_projects.py",
+   "bin/vibe_tmux.py",
+   "scripts/setup-vibe.py"
+  ],
+  "datum": "2026-12-03",
+  "grund": "GH-171: Der GH-152-Antipattern (_bind_runtime mit types.FunctionType-Klonen und F821/F401-Ausnahmen) ist beseitigt. Der gemeinsame Laufzeitkern liegt jetzt importierbar in bin/vibe_core.py; die vier Domänenmodule importieren ihn sauber, bin/vibe ist ein dünner Entrypoint mit Re-Export der dokumentierten vibe.<name>-Oberfläche, und vibe_mcp.py sowie bin/vibe-web.py beziehen den Kern ohne import vibe. Größe und SHA-256 der geänderten Programmdateien sowie der neuen Kerndatei wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-152/GH-153."
+ },
+ {
   "arbeitspaket": "GH-151",
   "dateien": [
    "bin/vibe_github.py"
@@ -2030,9 +2046,9 @@
    "sha256": "f5e9382967c9833066a55808829f3750fc8e1181b170cafd222c37048bb49a77"
   },
   {
-   "bytes": 145668,
+   "bytes": 5390,
    "path": "bin/vibe",
-   "sha256": "61b020beadf237b6994048cf4b345b560d60891632a2f0ea815609963522dda8"
+   "sha256": "20f920778d42180d12b71cbfa4f2deb7ac38cdfd0c32fdf312b56a04c36fcfbe"
   },
   {
    "bytes": 893,
@@ -2055,9 +2071,9 @@
    "sha256": "f7996a6e4d86ee48d5f90be1decea7af31c44e4424209a2be52dda66d60b89af"
   },
   {
-   "bytes": 158129,
+   "bytes": 158577,
    "path": "bin/vibe-web.py",
-   "sha256": "6ee32a39546f078b580a857c72c2f827422a130c1e83113e88dc069e99d51927"
+   "sha256": "d353c8f742e604de087279570f7dcdaa9456ac1e6b7584041fe47195b4853b48"
   },
   {
    "bytes": 5148,
@@ -2065,9 +2081,14 @@
    "sha256": "67786f599154a9d780ed134f5584ced5c7c3cfcd1f045b437767ba367dcacf5a"
   },
   {
-   "bytes": 114075,
+   "bytes": 111330,
    "path": "bin/vibe_cli.py",
-   "sha256": "3342895604169561bd0ef27678174c1744d1c4bd434185d0e313da5c9fe4a764"
+   "sha256": "98bee6e7ab22856ef32bd548516e1ca68d6018824c5cbfc4c3c7cc761182ad74"
+  },
+  {
+   "bytes": 163205,
+   "path": "bin/vibe_core.py",
+   "sha256": "8c35c464a402109d3c32ebeb0ebda786bb3f96154e6ea221606be71782f5100d"
   },
   {
    "bytes": 10353,
@@ -2105,9 +2126,9 @@
    "sha256": "c1dcb921bdd2a626ab23d8888510ffd9c869df65d7d36788cfd46d2e56fb8edc"
   },
   {
-   "bytes": 58671,
+   "bytes": 58575,
    "path": "bin/vibe_mcp.py",
-   "sha256": "13b3bca290e443d37082e0a821bd48860aaf9745e8800f1c3bd41d326253d1d7"
+   "sha256": "7e49a3196cec95ca2108a9858d092d232eb5f86cf297cf87ac0de19940bab70b"
   },
   {
    "bytes": 33760,
@@ -2130,14 +2151,14 @@
    "sha256": "be44953b77248e238e8ecc700a346ce5a6c75e244a81d649249fa6c7a84905d8"
   },
   {
-   "bytes": 10993,
+   "bytes": 5337,
    "path": "bin/vibe_permissions.py",
-   "sha256": "e0834c5af9589726c947104d765ca8766c2f17f83d32c7836ded9540e466c7a1"
+   "sha256": "c2097d7f9ad47ab33f6acdfb59f5e7d05d2793a506db28ed782de253b9d8e5cd"
   },
   {
-   "bytes": 11167,
+   "bytes": 5447,
    "path": "bin/vibe_projects.py",
-   "sha256": "b271d2939238cc4fafeeebcb01c1239fed3c3057e99b4d41270e3ec545cca5dd"
+   "sha256": "de9cd794d30786c5085a124d40242462b6785757ec093d916b015e3f2e739245"
   },
   {
    "bytes": 12212,
@@ -2180,9 +2201,9 @@
    "sha256": "04b3836cbcd5130475898fc27cbbe39ec924a642d3702a49994aa047a29f8b60"
   },
   {
-   "bytes": 11366,
+   "bytes": 11471,
    "path": "bin/vibe_tmux.py",
-   "sha256": "6983d738d4df4d59b4ef0e6d0db3f50d3203fa604d2d93af5cda24588770d358"
+   "sha256": "16bf74c119a7e80fa0b75d86518f59ef986f4ce79f80b75e05fd820dd3f712d4"
   },
   {
    "bytes": 12404,
@@ -2280,9 +2301,9 @@
    "sha256": "9cfa27971f1d08d8f87ff46cefc7d927f49b27e22f2b24a6eade954da4b8a3ec"
   },
   {
-   "bytes": 77735,
+   "bytes": 77755,
    "path": "scripts/setup-vibe.py",
-   "sha256": "f9ffd05ff3d4e1e5c8c4368f4f2dc07bf4fee9dd3001bb2381f4ee08d68a8a1e"
+   "sha256": "09827fd9295b482acd292b44f7219d5ed5cb334efe195b18765b2c3ec0e38eba"
   },
   {
    "bytes": 377,

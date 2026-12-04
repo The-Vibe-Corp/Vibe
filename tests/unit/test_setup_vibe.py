@@ -48,6 +48,7 @@ WRAPPER = REPO / "install-vibe.sh"
 CMD_WRAPPER = REPO / "setup-vibe.cmd"
 PROGRAM_FILES = (
     "vibe",
+    "vibe_core.py",
     "vibe-run.sh",
     # GH-150: Die ausgelagerte Läuferlogik gehört in den Installationssatz.
     "vibe_runner.py",
@@ -400,7 +401,7 @@ class InstallFilesTest(unittest.TestCase):
     def test_every_module_imported_by_the_installed_entry_points_is_installed(self):
         """Beide Startbefehle dürfen nach einer Installation kein Modul vermissen."""
         launcher = entry_point_sibling_modules("vibe")
-        self.assertIn("vibe_autonomous", launcher)
+        self.assertIn("vibe_core", launcher)
         self.assertIn("vibe_settings", entry_point_sibling_modules("vibe-web.py"))
         installed = set(setup.PROGRAM_FILES)
         for script in ENTRY_POINTS:

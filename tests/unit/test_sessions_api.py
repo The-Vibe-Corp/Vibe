@@ -177,7 +177,18 @@ class Ap19SessionsApiFixture(unittest.TestCase):
                 cls.proc.kill()
                 cls.proc.wait()
         cls.server_log.close()
-        cls.tmp.cleanup()
+        # Der Web-Server kann nach dem Warten noch kurz in HOME schreiben
+        # (asynchroner Shutdown). Ein einzelnes cleanup() scheitert dann mit
+        # "Directory not empty"; deshalb kurz wiederholen, bevor aufgegeben wird.
+        deadline = time.time() + 5
+        while True:
+            try:
+                cls.tmp.cleanup()
+                break
+            except OSError:
+                if time.time() >= deadline:
+                    raise
+                time.sleep(0.1)
 
     # ---------- Testzustand ----------
 

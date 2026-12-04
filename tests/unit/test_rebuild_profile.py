@@ -88,7 +88,7 @@ class ProfileTest(unittest.TestCase):
             home = root / "home"
             home.mkdir()
             cli = load_cli(workspace, home)
-            cli.TPL = str(TEMPLATES)
+            cli.vibe_core.TPL = str(TEMPLATES)
             self.assertIn("rebuild", cli.types())
 
             output = io.StringIO()

@@ -71,10 +71,10 @@ class ProjectFixture(unittest.TestCase):
                 ".vibe/project.env": "TYPE=generic\n",
             },
         )
-        self.cli.TPL = str(self.templates)
+        self.cli.vibe_core.TPL = str(self.templates)
 
     def clear_cache(self):
-        self.cli._pm.clear()
+        self.cli.vibe_core._pm.clear()
 
     def make_project(self, parent, name, git_kind="dir"):
         project = Path(parent) / name
@@ -643,7 +643,7 @@ class StorageFixture(unittest.TestCase):
                 "VERIFY_FULL=" + LOKALE_FULL + "\n"
             ),
         })
-        self.cli.TPL = str(templates)
+        self.cli.vibe_core.TPL = str(templates)
 
     def build_local_agents(self):
         """Lokal konfigurierte globale Agenten: „tester“ plus Vibe-Agent."""
@@ -674,7 +674,7 @@ class StorageFixture(unittest.TestCase):
         git(bare, "init", "-q", "--bare")
         git(work, "push", "-q", str(bare), "main")
         git(bare, "symbolic-ref", "HEAD", "refs/heads/main")
-        self.cli._pm.clear()
+        self.cli.vibe_core._pm.clear()
         return "file://" + str(bare)
 
     # --------------------------------------------- hilfreiche Projekte
@@ -1003,7 +1003,7 @@ class AgentRemapTest(StorageFixture):
             self.assertEqual(sorted(stored["aktiv"]), ["vibe-agent"])
             self.assertEqual(stored.get("modelle") or {}, {})
         else:
-            with mock.patch.object(self.cli, "models_list", return_value=[]):
+            with mock.patch.object(self.cli.vibe_core, "models_list", return_value=[]):
                 rows = self.cli.project_agent_rows("ohne-farbe")
             konfiguriert = sorted(row["name"] for row in rows if row.get("configured"))
             # AP2-Korbat: Die opencode-eigenen Agenten general/explore sind
@@ -1045,7 +1045,7 @@ class ErrorCaseTest(StorageFixture):
         (existing / ".git").mkdir()
         env_text = "TYPE=generic\nTESTER=eigener-tester\n"
         (existing / ".vibe" / "project.env").write_text(env_text, encoding="utf-8")
-        self.cli._pm.clear()
+        self.cli.vibe_core._pm.clear()
 
         exception = self.expect_error(url, name="belegt")
 
@@ -1075,7 +1075,7 @@ class ErrorCaseTest(StorageFixture):
         Projekt zurück; die Meldung benennt die Ursache."""
         url = self.seed_bare("scheiteruebernahme", {"README.md": "scheitert\n"})
 
-        with mock.patch.object(self.cli, "copy_tree",
+        with mock.patch.object(self.cli.vibe_core, "copy_tree",
                                side_effect=OSError("gesperrt")):
             exception = self.expect_error(url)
 
@@ -1408,7 +1408,7 @@ class InitAdoptFixture(unittest.TestCase):
                 ".vibe/project.env": "TYPE=generic\n",
             },
         )
-        self.cli.TPL = str(self.templates)
+        self.cli.vibe_core.TPL = str(self.templates)
 
     def add_test_agent_template(self, content=None):
         """Legt die optionale Test-Agent-Vorlage in ``templates/common`` an."""
@@ -1431,7 +1431,7 @@ class InitAdoptFixture(unittest.TestCase):
         project = self.workspace / name
         (project / ".vibe").mkdir(parents=True)
         (project / ".vibe" / "project.env").write_text(env_text, encoding="utf-8")
-        self.cli._pm.clear()
+        self.cli.vibe_core._pm.clear()
         return project
 
     def init_project(self):
