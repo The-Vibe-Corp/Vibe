@@ -211,9 +211,26 @@ def run(argv, cwd=None, timeout=60, env=None):
         return 126, f"Programm nicht ausführbar: {argv[0]}: {error}"
 
 
-def git_run(root, *args):
-    """Liest Git-Informationen, ohne Projekt-Hooks (core.fsmonitor) auszuführen."""
-    return run(["git", "--no-pager", "-c", "core.fsmonitor=false", *args], cwd=root)
+GIT_MAX_CONCURRENCY = 2
+# Die Weboberfläche pollt mehrere Projekte parallel. Das Semaphor begrenzt die
+# gleichzeitigen Git-Unterprozesse prozessweit, damit sich unter Last keine
+# beliebig vielen ``git``-Aufrufe stapeln (AP6-B1/B3).
+_GIT_SEMAPHORE = threading.BoundedSemaphore(GIT_MAX_CONCURRENCY)
+
+
+def git_run(root, *args, timeout=60):
+    """Liest Git-Informationen, ohne Projekt-Hooks (core.fsmonitor) auszuführen.
+
+    Höchstens ``GIT_MAX_CONCURRENCY`` Git-Aufrufe laufen gleichzeitig; weitere
+    warten, bis ein Platz im Semaphor frei wird. ``timeout`` begrenzt den
+    einzelnen Subprozess und erlaubt den kurzen UI-Grenzwert.
+    """
+    with _GIT_SEMAPHORE:
+        return run(
+            ["git", "--no-pager", "-c", "core.fsmonitor=false", *args],
+            cwd=root,
+            timeout=timeout,
+        )
 
 
 def require_agent(agent):
@@ -503,13 +520,18 @@ def github_pr(name, title=None, base=None, branch=None, confirm=False):
 # ---------- Pause nach dem aktuellen Arbeitspaket ----------
 
 
-def git_info(name):
+def git_info(name, timeout=60):
+    """Kurzstatus aus Branch, Änderungen und letztem Commit.
+
+    ``timeout`` gilt für alle drei Git-Aufrufe. Die CLI behält den bisherigen
+    60-s-Default; die Weboberfläche reicht einen kurzen Wert durch.
+    """
     p = ppath(name)
-    rc, out = git_run(p, "symbolic-ref", "--short", "HEAD")
+    rc, out = git_run(p, "symbolic-ref", "--short", "HEAD", timeout=timeout)
     br = out if rc == 0 and out else "-"
-    rc, out = git_run(p, "status", "--porcelain")
+    rc, out = git_run(p, "status", "--porcelain", timeout=timeout)
     dirty = len([line for line in out.splitlines() if line.strip()]) if rc == 0 else 0
-    rc, last = git_run(p, "log", "-1", "--format=%h %s (%cr)")
+    rc, last = git_run(p, "log", "-1", "--format=%h %s (%cr)", timeout=timeout)
     last = last[:70] if rc == 0 and last else "(noch kein Commit)"
     return br, dirty, last
 

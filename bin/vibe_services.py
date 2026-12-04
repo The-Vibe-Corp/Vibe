@@ -18,6 +18,8 @@ import io
 import os
 import re
 import subprocess
+import threading
+import time
 
 import vibe_autonomous
 import vibe_github
@@ -26,6 +28,20 @@ import vibe_models
 import vibe_packages
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+# AP6-B1/B3: Die Weboberfläche pollt die Projektliste alle 5 s. Git-Status wird
+# pro Projekt kurz gecacht und mit einem kurzen Timeout gelesen, statt bei
+# jedem Poll drei synchrone Git-Prozesse mit dem 60-s-CLI-Limit zu starten.
+GIT_UI_TIMEOUT = 8
+GIT_STATUS_TTL = 2.0
+
+# Schlüssel ist der Projektname; der Wert ist (Ablaufzeit, git_info-Tuple).
+_git_info_cache = {}
+# Je Projekt ein Lock für den Kaltaufbau; das globale Lock schützt die
+# Nachschlagetabellen selbst.
+_git_info_locks = {}
+_git_info_refreshing = set()
+_git_info_global_lock = threading.Lock()
 
 
 def strip_ansi(text):
@@ -69,9 +85,98 @@ def tail(path, n=120):
     return strip_ansi(data.decode("utf-8", "replace")).splitlines()[-n:]
 
 
+def _git_info_lock(name):
+    """Liefert das projektspezifische Lock für den Kaltaufbau."""
+    with _git_info_global_lock:
+        lock = _git_info_locks.get(name)
+        if lock is None:
+            lock = threading.Lock()
+            _git_info_locks[name] = lock
+        return lock
+
+
+def _start_git_info_refresh(vibe, name):
+    """Startet höchstens einen Hintergrund-Refresh je Projekt."""
+    with _git_info_global_lock:
+        if name in _git_info_refreshing:
+            return
+        _git_info_refreshing.add(name)
+    thread = threading.Thread(
+        target=_refresh_git_info,
+        args=(vibe, name),
+        name="vibe-git-info-" + str(name),
+        daemon=True,
+    )
+    thread.start()
+
+
+def _refresh_git_info(vibe, name):
+    """Aktualisiert einen abgelaufenen Eintrag außerhalb des Handlers.
+
+    Fehler werden bewusst geschluckt: Ein langsames oder defektes Projekt darf
+    den Poll nicht abbrechen. Statt sofort erneut zu versuchen, wird der
+    bisherige Wert mit verlängerter Frist weiter ausgeliefert.
+    """
+    try:
+        info = vibe.git_info(name, timeout=GIT_UI_TIMEOUT)
+    except Exception:  # noqa: BLE001; pylint: disable=broad-exception-caught
+        with _git_info_global_lock:
+            _git_info_refreshing.discard(name)
+            cached = _git_info_cache.get(name)
+            if cached is not None:
+                # Mindestens 1 s Pause, damit ein dauerhaft fehlschlagender
+                # Refresh nicht bei jedem Poll einen neuen Thread startet.
+                backoff = max(GIT_STATUS_TTL, 1.0)
+                _git_info_cache[name] = (time.monotonic() + backoff, cached[1])
+        return
+    with _git_info_global_lock:
+        _git_info_cache[name] = (time.monotonic() + GIT_STATUS_TTL, info)
+        _git_info_refreshing.discard(name)
+
+
+def git_info_snapshot(vibe, name):
+    """Gecachter Git-Status eines Projekts für die Weboberfläche.
+
+    Der Cache ist nach Projektname geschlüsselt und ``GIT_STATUS_TTL`` Sekunden
+    gültig. Ein abgelaufener Wert wird sofort zurückgegeben; genau ein
+    Hintergrund-Thread aktualisiert ihn (stale-while-revalidate). Parallele
+    Kaltaufrufe teilen sich über das Projekt-Lock eine Berechnung.
+    """
+    with _git_info_global_lock:
+        cached = _git_info_cache.get(name)
+    if cached is not None:
+        expires, info = cached
+        if time.monotonic() < expires:
+            return info
+        _start_git_info_refresh(vibe, name)
+        return info
+    with _git_info_lock(name):
+        # Ein paralleler Aufrufer kann den Wert inzwischen aufgebaut haben.
+        with _git_info_global_lock:
+            cached = _git_info_cache.get(name)
+        if cached is not None:
+            expires, info = cached
+            if time.monotonic() < expires:
+                return info
+            _start_git_info_refresh(vibe, name)
+            return info
+        info = vibe.git_info(name, timeout=GIT_UI_TIMEOUT)
+        with _git_info_global_lock:
+            _git_info_cache[name] = (time.monotonic() + GIT_STATUS_TTL, info)
+        return info
+
+
+def reset_git_info_cache():
+    """Test-Hook: leert Cache, Locks und Refresh-Marker."""
+    with _git_info_global_lock:
+        _git_info_cache.clear()
+        _git_info_locks.clear()
+        _git_info_refreshing.clear()
+
+
 def project_row(vibe, name):
     """Kurzansicht eines Projekts für Liste und Detailkopf."""
-    branch, dirty, last = vibe.git_info(name)
+    branch, dirty, last = git_info_snapshot(vibe, name)
     items = vibe.open_items(name)
     state = vibe.run_state(name)
     return {

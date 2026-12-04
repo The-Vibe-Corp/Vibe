@@ -30,7 +30,7 @@ async function projects(){
   const rc=await rootsCard();
   if(renderStale(token))return;
  main.replaceChildren(el('div',{class:'card'},ps.length?tb:el('span',{class:'mut'},tr('Keine Projekte gefunden. Entwicklungsordner unten hinzufügen.')),ps.some(p=>!p.init)?el('div',{class:'warn',style:'margin-top:8px'},tr('● = noch nicht für vibe vorbereitet (Projekt öffnen → „Für vibe vorbereiten“)')):null),rc,newForm())};
- await render();timer=setInterval(()=>{if(tab==='projects'&&!document.activeElement.matches('input,textarea,select'))render().catch(()=>{})},5000)}
+ await render();let busy=false;timer=setInterval(async()=>{if(busy||document.hidden||tab!=='projects'||document.activeElement.matches('input,textarea,select'))return;busy=true;try{await render()}catch(e){}finally{busy=false}},5000)}
 function newForm(){const types=el('select',{});api('/api/types').then(t=>t.forEach(x=>types.append(el('option',{},x))));
  const nm=el('input',{placeholder:tr('projektname (a-z, 0-9, -)')}),tp=el('input',{placeholder:tr('nur Android: Vorlage aus "android create --list"')});
  const gu=el('input',{placeholder:'https://github.com/owner/name.git','aria-label':tr('GitHub-Adresse zum Auschecken')});
@@ -134,7 +134,11 @@ async function detail(name){
   O.sync(data)}
  async function pollAgents(){try{applyAgents(await api('/api/subagents?name='+encodeURIComponent(name)))}catch(e){}}
  stream('run');refreshRun().catch(()=>{});pollAgents();
- timer=setInterval(()=>{refreshRun().catch(()=>{});pollAgents()},2000)}
+ let runBusy=false,agentsBusy=false;
+ timer=setInterval(async()=>{
+  if(!runBusy&&!document.hidden){runBusy=true;try{await refreshRun()}catch(e){}finally{runBusy=false}}
+  if(!agentsBusy&&!document.hidden){agentsBusy=true;try{await pollAgents()}catch(e){}finally{agentsBusy=false}}
+ },2000)}
 function pauseCard(d,name){
  const active=!!d.pause_after;
  const btn=el('button',{class:'b'+(active?' p':''),on:{click:async()=>{const r=await api('/api/pause',{name,action:active?'off':'on'});toast(bt(r.message));if(r.ok)detail(name).catch(showErr)}}},active?tr('Pause aufheben'):tr('Nach aktuellem Paket anhalten'));

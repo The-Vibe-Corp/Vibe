@@ -1,6 +1,17 @@
 {
  "aenderungen": [
  {
+  "arbeitspaket": "GH-177",
+  "dateien": [
+   "bin/vibe_core.py",
+   "bin/vibe_services.py",
+   "bin/vibe_github.py",
+   "bin/web/app-api.js"
+  ],
+  "datum": "2026-12-04",
+  "grund": "GH-177: Git-Polling der Weboberfläche gehärtet (AP6-B1/B2/B3). git_run begrenzt gleichzeitige Git-Unterprozesse prozessweit auf 2 (BoundedSemaphore) und reicht einen Timeout durch; git_info nutzt ihn für alle drei Aufrufe. vibe_services cached den Git-Status je Projekt 2 s, dedupliziert parallele Kaltaufrufe und liefert abgelaufene Werte sofort, während ein einzelner Daemon-Thread sie aktualisiert (Fehler mit Backoff). UI-Lesezugriffe nutzen 8 s (snapshot) bzw. 10 s (vibe_github lokal); Netzwerk-Git behält 120 s. app-api.js überspringt überlappende Poll-Ticks und Polls im Hintergrund-Tab. Größe und SHA-256 der geänderten Dateien wurden aktualisiert."
+ },
+ {
   "arbeitspaket": "GH-176",
   "dateien": [
    "bin/vibe_runner.py"
@@ -2125,9 +2136,9 @@
    "sha256": "bf40c0259929c763b3a437898c756a0f3494605ce58ddf14119c517c661826cc"
   },
   {
-   "bytes": 163296,
+   "bytes": 164208,
    "path": "bin/vibe_core.py",
-   "sha256": "8d51c5af54efb4604bc90895faaac95068e1f9adf6f21009ea343da2aa746497"
+   "sha256": "9193b14a850eed2587800ddabb75c5c85b67060980f5500c85c1d6fb0db9e609"
   },
   {
    "bytes": 10353,
@@ -2135,9 +2146,9 @@
    "sha256": "9bedb843c4f5d38eb6317e662330b2a0489b10547da1c908fc8100f5ce1c9be7"
   },
   {
-   "bytes": 79423,
+   "bytes": 79884,
    "path": "bin/vibe_github.py",
-   "sha256": "68df147e213522061642336b883648b5065d09cebb491d16ae108c1b48eff181"
+   "sha256": "163cd2767247e1fde899ca4fda7489433535d7036705432ebc619d49f79e0427"
   },
   {
    "bytes": 27608,
@@ -2220,9 +2231,9 @@
    "sha256": "bb0db2b1cf4096280b746e03921cf8f5d9776d3f754bc76b3e29b6c3c34899c3"
   },
   {
-   "bytes": 13248,
+   "bytes": 17143,
    "path": "bin/vibe_services.py",
-   "sha256": "1269938ef0d285f11725e8de26f692798acc82295e24942babb2b1e725de9cf0"
+   "sha256": "204fc8aebdd5ce479dd6f2e094befccada0cc5ccf1b2789d4bac14f4b1bf4281"
   },
   {
    "bytes": 12251,
@@ -2520,9 +2531,9 @@
    "sha256": "c78ae531dcb7b5f7441cc851cadb430740096f9d97c0baea106289a5193244b4"
   },
   {
-   "bytes": 18810,
+   "bytes": 19115,
    "path": "bin/web/app-api.js",
-   "sha256": "0e1dcf7c1f892db2e11362d247cd96a35a0380ba12b27addd7eff9085561242e"
+   "sha256": "dbdd27b3ba5cc5138c19416ea2c2419e6c523c1110e403bc01d682697e7a4a8f"
   },
   {
    "bytes": 38444,

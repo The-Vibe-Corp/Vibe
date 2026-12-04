@@ -93,6 +93,10 @@ DEFAULT_LABEL = "vibe"
 TOKEN_ENV = ("GITHUB_TOKEN", "GH_TOKEN")
 TRUE_VALUES = ("1", "true", "yes", "on")
 TIMEOUT_GIT = 120
+# Lokale, schreibfreie Leseoperationen der UI (symbolic-ref, status, remote -v,
+# rev-parse, rev-list, for-each-ref) bleiben kurz; Netzwerkaktionen behalten
+# TIMEOUT_GIT (AP6-B3).
+TIMEOUT_GIT_LOCAL = 10
 TIMEOUT_REMOTE_READ = 10
 TIMEOUT_HTTP = 30
 RE_REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -682,14 +686,14 @@ def _auth_guidance(message):
 
 def current_branch(project_path):
     """Aktuell ausgecheckter Branch; ohne Branch bleibt der Leerwert."""
-    rc, out = git(project_path, "symbolic-ref", "--short", "HEAD")
+    rc, out = git(project_path, "symbolic-ref", "--short", "HEAD", timeout=TIMEOUT_GIT_LOCAL)
     return out.strip() if rc == 0 and out.strip() else ""
 
 
 def remotes(project_path):
     """Alle Remotes (Name, maskierte URL); eingebettete Zugangsdaten wie
     ``https://token:geheim@host`` erscheinen als ``scheme://***@host``."""
-    rc, out = git(project_path, "remote", "-v")
+    rc, out = git(project_path, "remote", "-v", timeout=TIMEOUT_GIT_LOCAL)
     rows = []
     if rc == 0:
         seen = set()
@@ -731,7 +735,14 @@ def mask_embedded_credentials(text):
 
 def _local_push_state(project_path, branch):
     """Ahead/Behind gegen die lokale Fern-Referenz, ohne Netzwerk."""
-    rc, _ = git(project_path, "rev-parse", "--verify", "--quiet", "origin/" + branch)
+    rc, _ = git(
+        project_path,
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        "origin/" + branch,
+        timeout=TIMEOUT_GIT_LOCAL,
+    )
     if rc != 0:
         return 0, 0
     return _revision_compare_local(project_path, branch, "origin/" + branch)
@@ -796,7 +807,14 @@ def _object_present(project_path, sha):
 
 
 def _revision_compare_local(project_path, left, right):
-    rc, out = git(project_path, "rev-list", "--left-right", "--count", left + "..." + right)
+    rc, out = git(
+        project_path,
+        "rev-list",
+        "--left-right",
+        "--count",
+        left + "..." + right,
+        timeout=TIMEOUT_GIT_LOCAL,
+    )
     if rc != 0 or not out.strip():
         return 0, 0
     fields = out.split()
@@ -884,6 +902,7 @@ def branches(project_path, *, remote=True, token=None):
             "for-each-ref",
             "refs/heads",
             "--format=%(refname:short)\t%(objectname:short)" "\t%(contents:subject)",
+            timeout=TIMEOUT_GIT_LOCAL,
         )
         rows = []
         if rc != 0:

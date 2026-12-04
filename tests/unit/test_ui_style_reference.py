@@ -27,7 +27,7 @@ TITLE = "Vibe UI Style Guide — Precise Frames × Technical Density"
 CLASSIC_BASELINE_SHA256 = {
     "bin/web/classic.html": "e69ed641c59d3b7a3c6a98984189351f2e80bfc3653db6c35abdb567350c9ffc",
     "bin/web/styles.css": "daac654a2a524dd49561ba2580419bad6209ed8646670e993409b88f5cb0bb1e",
-    "bin/web/app-api.js": "0e1dcf7c1f892db2e11362d247cd96a35a0380ba12b27addd7eff9085561242e",
+    "bin/web/app-api.js": "dbdd27b3ba5cc5138c19416ea2c2419e6c523c1110e403bc01d682697e7a4a8f",
     "bin/web/app-core.js": "fc66e1d1654fa3db9dd4b1646617ee479cad3b83c8db8d943898ac2f333200d6",
     "bin/web/app-router.js": "5709e4161d5b492bbd3f6859feb247fb66ecb5f7e18f93e0568ed6d0f43b1960",
     "bin/web/app-shell.js": "3087d3e64cc0ac54e860ce77603a7d747579099f289a0bb35f9a4378d43f8269",

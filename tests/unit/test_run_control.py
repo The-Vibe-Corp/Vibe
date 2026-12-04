@@ -4268,7 +4268,19 @@ class WebRunApiTest(unittest.TestCase):
                 cls.proc.wait()
         if cls.proc.stdout:
             cls.proc.stdout.close()
-        cls.tmp.cleanup()
+        # Cleanup race under 4-way full-suite load: a child process or file
+        # handle may still settle briefly after the server is reaped. Retry
+        # the temporary-directory cleanup with a short bounded backoff so a
+        # transient "Directory not empty" does not fail the module.
+        deadline = time.monotonic() + 2.0
+        while True:
+            try:
+                cls.tmp.cleanup()
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.05)
 
     def setUp(self):
         if self.tmux_log.exists():
