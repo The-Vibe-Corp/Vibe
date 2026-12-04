@@ -1103,9 +1103,14 @@ def _stream_agent_output(agent, directory):
             source = filter_process.stdout
         else:
             source = agent.stdout
+        # ``read(n)`` on a pipe blocks until n bytes or EOF; the dashboard's
+        # live view would stay empty while the agent runs. ``read1`` returns
+        # as soon as any data is available, so each chunk reaches stdout and
+        # the log immediately. Fall back to ``read`` for sources without it.
+        read = getattr(source, "read1", None) or source.read
         try:
             while True:
-                chunk = source.read(65536)
+                chunk = read(65536)
                 if not chunk:
                     break
                 _write_stdout_bytes(chunk)

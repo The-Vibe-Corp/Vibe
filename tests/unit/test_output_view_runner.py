@@ -10,7 +10,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from io import StringIO
 from pathlib import Path
+from threading import Thread
 
 REPO = Path(__file__).resolve().parents[2]
 RUNNER = REPO / "bin" / "vibe-run.sh"
@@ -326,6 +328,142 @@ def capture_text_event(session, text="Antwort"):
 
 def json_line(event):
     return json.dumps(event, ensure_ascii=False) + "\n"
+
+
+# ===========================================================================
+# Live-Protokoll: Ausgabe des Hauptagenten erreicht die Ausgabeansicht,
+# während der Agent noch läuft (Voraussetzung für /api/stream im Dashboard).
+# ===========================================================================
+
+RUNNER_MODULE = None
+
+
+def load_runner_module():
+    """Lädt bin/vibe_runner.py als Testunterlage (ohne Installation)."""
+    global RUNNER_MODULE
+    if RUNNER_MODULE is None:
+        name = "vibe_runner_live_output_under_test"
+        loader = importlib.machinery.SourceFileLoader(name, str(RUNNER_ap19))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        loader.exec_module(module)
+        RUNNER_MODULE = module
+    return RUNNER_MODULE
+
+
+class BlockingPipeAgent:
+    """Agenten-Attrappe, deren Ausgabe über eine noch offene Pipe kommt.
+
+    ``wait()`` blockiert nicht: Die Pipe liefert erst am Ende ein EOF, genau
+    wie bei einem laufenden Agentenprozess.
+    """
+
+    def __init__(self, stdout):
+        self.stdout = stdout
+        self.returncode = 0
+        self.waited = False
+
+    def wait(self):
+        self.waited = True
+        return self.returncode
+
+
+class AgentOutputStreamingTest(unittest.TestCase):
+    """Das Laufprotokoll wächst, solange der Hauptagent arbeitet.
+
+    Die Ausgabeansicht liest ``bin/vibe.log``; wird die Datei erst beim
+    Prozessende gefüllt, zeigt sie während des Laufs nur Subagenten (die live
+    vom opencode-Server kommen).
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.log_path = self.root / "vibe.log"
+        self.module = load_runner_module()
+        self.old_log = self.module.LOG
+        self.old_filter = self.module.STREAM_FILTER
+        self.addCleanup(self._restore_module_state)
+        self.module.LOG = str(self.log_path)
+        # Einfacher Pfad: keine Filter-Pipeline, die Pipe wird direkt gelesen.
+        self.module.STREAM_FILTER = ["cat"]
+        # _stream_agent_output spiegelt jede Zeile zusätzlich nach stdout.
+        self.stdout = StringIO()
+        self.addCleanup(setattr, sys, "stdout", sys.stdout)
+        sys.stdout = self.stdout
+
+    def _restore_module_state(self):
+        self.module.LOG = self.old_log
+        self.module.STREAM_FILTER = self.old_filter
+
+    def _log_bytes(self):
+        try:
+            return self.log_path.read_bytes()
+        except FileNotFoundError:
+            return b""
+
+    def _wait_for_marker(self, marker, timeout):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if marker.encode("utf-8") in self._log_bytes():
+                return True
+            time.sleep(0.02)
+        return False
+
+    def test_output_is_in_the_log_before_the_agent_exits(self):
+        """Eine Zeile des laufenden Agenten steht sofort im Protokoll.
+
+        Vorbedingung: der echte ``_stream_agent_output`` mit ``LOG`` auf eine
+        temporäre Datei und einer OS-Pipe als Agentenausgabe (noch offen).
+        Aktion: eine eindeutige Zeile schreiben, danach höchstens 2 s warten.
+        Erwartung: Die Zeile steht im Protokoll, bevor die Pipe geschlossen
+        wird, und wird weiterhin nach stdout gespiegelt.
+        Fehlerfall: Das Protokoll bleibt während des Laufs leer und füllt sich
+        erst beim Prozessende; die Ausgabeansicht zeigt dann nur Subagenten.
+        """
+        read_fd, write_fd = os.pipe()
+        reader = os.fdopen(read_fd, "rb")
+        agent = BlockingPipeAgent(reader)
+        marker = "Hauptagent-Zeile-%d-%d" % (os.getpid(), time.time_ns())
+        result = {}
+
+        def stream_output():
+            try:
+                result["code"] = self.module._stream_agent_output(
+                    agent, str(self.root))
+            except BaseException as exc:  # noqa: BLE001 - im Thread sichtbar machen
+                result["error"] = exc
+
+        thread = Thread(
+            target=stream_output, name="stream-agent-output", daemon=True)
+        thread.start()
+        try:
+            os.write(write_fd, (marker + "\n").encode("utf-8"))
+            appeared = self._wait_for_marker(marker, timeout=2.0)
+            self.assertTrue(
+                appeared,
+                "Die Ausgabe des Hauptagenten muss schon während des Laufs im "
+                "Protokoll stehen (Datei %s), nicht erst beim Prozessende; "
+                "sonst bleibt die Ausgabeansicht leer. Bisher im Protokoll: %r"
+                % (self.log_path, self._log_bytes()),
+            )
+        finally:
+            os.close(write_fd)
+            thread.join(5.0)
+
+        self.assertFalse(
+            thread.is_alive(), "Der Ausgabestream hängt nach dem Prozessende")
+        self.assertNotIn("error", result, "Der Ausgabestream brach ab: %r" % result)
+        self.assertEqual(0, result.get("code"), "Exit-Code des Streams: %r" % result)
+        self.assertTrue(agent.waited, "Der Agentenprozess wurde nicht abgewartet")
+        self.assertIn(marker, self._log_bytes().decode("utf-8", "replace"),
+                      "Die Zeile fehlt am Ende im Protokoll")
+        self.assertIn(
+            marker, self.stdout.getvalue(),
+            "Die Ausgabe wird nicht mehr nach stdout gespiegelt",
+        )
 
 
 PROJECT_ENV = (
