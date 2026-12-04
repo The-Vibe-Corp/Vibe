@@ -22,7 +22,11 @@ import ast
 import contextlib
 import importlib.machinery
 import importlib.util
+import json
+import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -271,6 +275,88 @@ class CoreImportSideEffectTest(unittest.TestCase):
             self.assertFalse((workspace / "_logs").exists())
             self.assertFalse((workspace / "_toolchain").exists())
             self.assertFalse(home.exists())
+
+
+class EntrypointLaunchContractTest(unittest.TestCase):
+    """``bin/vibe`` is launched through the kernel, not a shell.
+
+    Without a Python shebang the kernel refuses the file and the calling
+    shell falls back to interpreting its Python source as shell code. This
+    pins the executable launcher contract that the GH-171 split of
+    ``bin/vibe`` dropped: shebang, execute bit, git mode, and a real launch.
+    """
+
+    def test_entrypoint_starts_with_python_shebang(self):
+        first_line = CLI.read_text(encoding="utf-8").splitlines()[0]
+        self.assertEqual(
+            first_line,
+            "#!/usr/bin/env python3",
+            "bin/vibe must begin with a Python shebang so the kernel does not "
+            f"fall back to a shell interpreter; got {first_line!r}",
+        )
+
+    def test_entrypoint_is_executable_in_the_working_tree(self):
+        self.assertTrue(CLI.is_file(), f"{CLI} fehlt")
+        self.assertTrue(
+            os.access(CLI, os.X_OK),
+            "bin/vibe is not executable in the working tree; direct execution "
+            "fails with EACCES instead of using the Python shebang",
+        )
+
+    def test_entrypoint_is_recorded_as_executable_in_the_git_index(self):
+        git = shutil.which("git")
+        if git is None:
+            self.skipTest("git is not available")
+        result = subprocess.run(
+            [git, "-C", str(REPO), "ls-files", "-s", "--", "bin/vibe"],
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0 or not result.stdout.strip():
+            self.skipTest("git metadata for bin/vibe is not available")
+        mode = result.stdout.split(None, 1)[0]
+        self.assertEqual(
+            mode,
+            "100755",
+            f"bin/vibe must be committed as executable (100755), got {mode}",
+        )
+
+    def test_entrypoint_runs_a_standard_command_without_shell_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            workspace = root / "vibe"
+            xdg = root / "xdg"
+            env = env_support.isolated_environ(
+                HOME=str(home),
+                VIBE=str(workspace),
+                VIBE_PROFILE="prod",
+                VIBE_NO_CONTAINER="1",
+                XDG_CONFIG_HOME=str(xdg),
+                XDG_DATA_HOME=str(root / "data"),
+                XDG_STATE_HOME=str(root / "state"),
+                XDG_CACHE_HOME=str(root / "cache"),
+                PYTHONDONTWRITEBYTECODE="1",
+            )
+            result = subprocess.run(
+                [str(CLI), "paths", "--json"],
+                capture_output=True,
+                text=True,
+                cwd=str(root),
+                env=env,
+                timeout=60,
+            )
+        self.assertEqual(
+            result.returncode,
+            0,
+            "bin/vibe did not start; a shell fallback reports a syntax error "
+            f"and a missing execute bit reports EACCES.\n"
+            f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}",
+        )
+        self.assertNotIn("syntax error", result.stderr.lower())
+        paths = json.loads(result.stdout)
+        self.assertEqual(paths["workspace"], str(workspace))
+        self.assertEqual(paths["source"], str(REPO))
 
 
 if __name__ == "__main__":

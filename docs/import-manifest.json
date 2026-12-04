@@ -1,6 +1,14 @@
 {
  "aenderungen": [
  {
+  "arbeitspaket": "GH-173",
+  "dateien": [
+   "bin/vibe"
+  ],
+  "datum": "2026-12-04",
+  "grund": "GH-173: Der GH-171-Refactor hatte den Python-Shebang aus bin/vibe entfernt und die Datei als 100644 committet; direkte Aufrufe scheiterten dadurch mit ENOEXEC, und die aufrufende Shell interpretierte die Python-Datei als Shell-Code (Syntaxfehler in der Docstring-Zeile). bin/vibe beginnt wieder mit #!/usr/bin/env python3, ist im Arbeitsbaum und im Git-Index ausfuehrbar (100755), und Groesse sowie SHA-256 wurden aktualisiert."
+ },
+ {
   "arbeitspaket": "GH-171",
   "dateien": [
    "bin/vibe",
@@ -2046,9 +2054,9 @@
    "sha256": "f5e9382967c9833066a55808829f3750fc8e1181b170cafd222c37048bb49a77"
   },
   {
-   "bytes": 5390,
+   "bytes": 5413,
    "path": "bin/vibe",
-   "sha256": "20f920778d42180d12b71cbfa4f2deb7ac38cdfd0c32fdf312b56a04c36fcfbe"
+   "sha256": "69a8a51e0cbd7b880b979a14836e8428f1fd4bce1a4bba1ca86be87dd7ac6de9"
   },
   {
    "bytes": 893,
