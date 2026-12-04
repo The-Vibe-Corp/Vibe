@@ -16,8 +16,10 @@ web interface.
 - States: `draft`, `open`, `in-progress`, `blocked`, `waiting-merge`, `done`.
   The web interface lets a user set only the targets `draft` and `open`,
   including moving an `in-progress` ticket back from the In Progress column by
-  card button or the detail sidebar. `blocked`, `waiting-merge`, and `done`
-  stay owned by the runner/GitHub sync (GH-82; GH-108 supersedes the earlier UI
+  card button or the detail sidebar. `blocked` and `done` stay owned by the
+  runner/GitHub sync, and the runner sets `waiting-merge`; a `waiting-merge`
+  package additionally offers the owner a close action in the detail panel
+  after the manual merge (GH-82, GH-180; GH-108 supersedes the earlier UI
   restriction for the `in-progress` source state). Since GH-160, draft and
   Ready cards are drag sources: drag-and-drop moves cards within Draft or
   Ready and between the two columns. Running tickets stay locked (GH-133):
@@ -32,8 +34,12 @@ web interface.
   invariant: a done ticket needs a non-empty `test` plus a `commit` or a
   `github` reference.
 - Done tickets are protected from title/description edits and from deletion.
-  The runner closes a ticket after a successful merge; the web ticket API has
-  no manual close path and rejects `action=close` (GH-82).
+  The runner closes a ticket after a successful auto-merge. In PR-only mode the
+  owner merges the request manually and then closes the `waiting-merge` package
+  from the Nova detail (`Paket abschließen`) or with
+  `vibe package close <project> <id>`; the close path verifies the merge and
+  cleans up the worktree. The ticket API still rejects `action=close` (GH-82,
+  GH-180).
 - `mark-start`, `mark-blocked`, and `mark-waiting-merge` are idempotent. The
   only automatic transition is `open` → `in-progress` when a package starts.
 

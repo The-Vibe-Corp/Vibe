@@ -4107,6 +4107,87 @@ class GH56WorkBrowserTest(unittest.TestCase):
             and self.card("AP1").is_visible(),
             message="Der Filter lässt sich auf Mobile nicht zurücksetzen")
 
+    def test_22_waiting_package_detail_offers_close_action(self):
+        """GH-180: Ein wartendes Paket lässt sich im Detail abschließen.
+
+        Vorbedingung: Paket W1 im Rohzustand waiting-merge; das Projekt hat
+        keine GitHub-Verknüpfung und keinen registrierten Worktree. Aktion:
+        Work öffnen, Details öffnen, ``package-close`` klicken (der Dialog
+        wird automatisch bestätigt). Erwartung: Der Knopf ist vorhanden und
+        sichtbar, der Klick bestätigt und POSTet ``/api/package``
+        ``action=close``; die fachliche Ablehnung erscheint im Fehlerkasten
+        des Details, das Panel bleibt offen und der Speicher bleibt
+        ``waiting-merge``. Kein echter Merge oder Netzwerk nötig.
+        """
+        self.write_store([
+            ticket("W1", "Wartet auf Merge", state="waiting-merge"),
+        ])
+        self.goto_work()
+        self.board().wait_for(state="visible", timeout=5000)
+        self.card("W1").locator(
+            "button[data-nv-action='ticket-details']").first.click()
+        detail = self.page.locator("[data-nv-ticket-detail='W1']").first
+        detail.wait_for(state="visible", timeout=5000)
+
+        close = detail.locator("button[data-nv-action='package-close']")
+        self.assertEqual(1, close.count(),
+                         "Ein wartendes Paket bietet keinen Abschluss-Knopf")
+        self.assertTrue(close.first.is_visible(),
+                        "Der Abschluss-Knopf ist nicht sichtbar")
+
+        close.first.click()
+        error = detail.locator("[data-nv-form-error]").first
+        error.wait_for(state="visible", timeout=8000)
+        message = error.inner_text().strip()
+        self.assertTrue(message, "Der Fehlerkasten bleibt ohne Meldung")
+        self.assertRegex(
+            message, r"(?i)worktree|github|verknüpf|registriert",
+            "Die Backend-Ablehnung erscheint nicht im Detail: " + message)
+        self.assertTrue(detail.is_visible(),
+                        "Das Detail schließt trotz Backend-Fehler")
+        self.assertEqual(
+            "waiting-merge", self.read_store()["W1"]["state"],
+            "Ein abgelehnter Abschluss hat den Zustand verändert")
+        self.assertEqual(
+            "waiting-merge", self.card("W1").get_attribute("data-nv-state"),
+            "Die Karte zeigt nach der Ablehnung einen anderen Rohzustand")
+        self.assertTrue(
+            any(entry.startswith("confirm") for entry in self.dialogs),
+            "Der Abschluss fragt nicht nach Bestätigung: " + repr(self.dialogs))
+        self.assert_clean_page()
+
+    def test_23_non_waiting_packages_have_no_close_action(self):
+        """GH-180: Der Abschluss-Knopf gilt nur für wartende Pakete.
+
+        Vorbedingung: offenes und blockiertes Paket. Aktion: jeweils das
+        Detail öffnen. Erwartung: kein ``package-close``; der Speicher
+        bleibt im Ausgangszustand.
+        """
+        for state in ("open", "blocked"):
+            with self.subTest(state=state):
+                self.write_store([
+                    ticket("AP1", "Paket " + state, state=state,
+                           blocked_reason="externe Freigabe fehlt"
+                           if state == "blocked" else ""),
+                ])
+                self.goto_work()
+                self.board().wait_for(state="visible", timeout=5000)
+                self.card("AP1").locator(
+                    "button[data-nv-action='ticket-details']").first.click()
+                detail = self.page.locator(
+                    "[data-nv-ticket-detail='AP1']").first
+                detail.wait_for(state="visible", timeout=5000)
+                self.assertEqual(
+                    0, detail.locator(
+                        "button[data-nv-action='package-close']").count(),
+                    "Ein " + state + "-Paket bietet einen Abschluss-Knopf an")
+                self.assertEqual(
+                    state, self.read_store()["AP1"]["state"],
+                    "Das Öffnen des Details hat den Zustand verändert")
+                self.page.keyboard.press("Escape")
+                detail.wait_for(state="hidden", timeout=10000)
+        self.assert_clean_page()
+
 
 # ===========================================================================
 # Browserabnahme „Projekt/Work“ (unabhängig aus Ticket + SPEC)

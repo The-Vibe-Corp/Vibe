@@ -51,7 +51,11 @@ are unchanged.
   before anything is pushed. `complete_package` then pushes the package branch
   and creates a merge request against the configured base (`B16`).
 - With `GITHUB_AUTO_MERGE=1`, the runner may squash-merge the approved request
-  through the REST API; otherwise the request stays open for the owner.
+  through the REST API; otherwise the request stays open for the owner. In
+  PR-only mode the owner merges it and then closes the package from the Nova
+  detail (`Paket abschließen`) or with `vibe package close <project> <id>`;
+  the close path verifies the merge before it removes the worktree and branch
+  (`GH-180`).
 
 ## Issues
 

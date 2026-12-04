@@ -3044,19 +3044,68 @@ class NovaWaitingSurfaceTest(unittest.TestCase):
         )
         self.assertIn("Wartet auf Merge", self.text)
 
-    def test_nova_detail_has_no_manual_close_action(self):
-        """Vorbedingung: ``nvpOpenTicketDetail`` in ``nova-project.js``.
-        Aktion: Detailregion auf Abschluss-Steuerelemente pruefen.
-        Erwartung (GH-82): Es gibt weder ``ticket-close`` noch
-        ``package-close`` und auch keinen Aufruf von ``nvpConfirmClose``.
-        Abschlüsse erfolgen ausschließlich durch den Läufer, nicht durch
-        die Oberfläche.
+    def test_nova_detail_offers_close_only_for_waiting_packages(self):
+        """Vorbedingung: ``nvpOpenTicketDetail`` in ``nova-project-actions.js``.
+        Aktion: Detailregion und den Abschluss-Handler pruefen.
+        Erwartung (GH-180): Nur ein Paket im Rohzustand ``waiting-merge``
+        erhaelt den Knopf ``package-close`` („Paket abschließen“); der
+        Handler bestaetigt, POSTet ``/api/package`` mit ``action: 'close'``
+        und der Kennung, zeigt Backend-Fehler im Fehlerkasten und schliesst
+        das Panel erst nach Erfolg mit ``NV.render()``. Bug/Feedback bleiben
+        ueber ``kind === 'package'`` ausgeschlossen; ``/api/ticket``
+        ``action=close`` bleibt weiterhin verboten.
+        Fehlerfall: Wartende Pakete lassen sich in Nova weiterhin nicht
+        abschliessen, oder andere Eintraege erhielten den Knopf.
         """
         region = js_region_waiting(self.text, "function nvpOpenTicketDetail(")
         self.assertTrue(region, "nvpOpenTicketDetail nicht gefunden")
-        self.assertNotIn("ticket-close", region)
-        self.assertNotIn("package-close", region)
-        self.assertNotIn("nvpConfirmClose", region)
+        self.assertIn(CLOSE_LABEL, region, "Der Abschluss-Knopf fehlt im Detail")
+        close_at = region.find("package-close")
+        self.assertGreaterEqual(close_at, 0, "Kein package-close-Knopf im Detail")
+
+        guard = region[max(0, close_at - 600):close_at]
+        self.assertRegex(guard, r"kind\s*===\s*['\"]package['\"]",
+                         "Der Abschluss-Knopf ist nicht auf Pakete beschraenkt")
+        self.assertRegex(guard, r"waiting-merge",
+                         "Der Abschluss-Knopf ist nicht an waiting-merge gebunden")
+
+        handler = region[close_at:close_at + 1200]
+        self.assertIn("window.confirm", handler,
+                      "Der Abschluss fragt nicht nach Bestaetigung")
+        self.assertIn("/api/package", handler,
+                      "Der Abschluss ruft den Runner-Endpunkt nicht auf")
+        self.assertRegex(handler, r"action\s*:\s*['\"]close['\"]",
+                         "Der Abschluss sendet keine close-Aktion")
+        self.assertRegex(handler, r"id\s*:\s*id\b",
+                         "Der Abschluss sendet keine Paketkennung")
+        self.assertIn("nvpShowError", handler,
+                      "Backend-Fehler werden nicht im Fehlerkasten angezeigt")
+        self.assertIn("NV.context.close()", handler,
+                      "Erfolg schliesst das Panel nicht")
+        self.assertIn("NV.render()", handler,
+                      "Erfolg rendert die Oberflaeche nicht neu")
+        self.assertNotIn("ticket-close", region,
+                         "Der Detailbereich schliesst weiterhin ueber /api/ticket")
+
+    def test_nova_ticket_card_and_editor_offer_no_close_action(self):
+        """Vorbedingung: ``nvpTicketCard``/``nvpOpenTicketForm`` in
+        ``nova-project-actions.js``.
+        Aktion: Karten- und Editorregion auf Abschluss-Steuerelemente pruefen.
+        Erwartung (GH-180): Der Abschluss bleibt dem Detail-Panel vorbehalten;
+        weder Karte noch Editor bieten „Paket abschließen“,
+        ``package-close`` oder einen ``/api/package``-Aufruf.
+        Fehlerfall: Ein Close-Knopf erscheint ausserhalb des Detail-Panels.
+        """
+        card = js_region_waiting(self.text, "function nvpTicketCard(")
+        editor = js_region_waiting(self.text, "function nvpOpenTicketForm(")
+        for name, region in (("nvpTicketCard", card),
+                             ("nvpOpenTicketForm", editor)):
+            with self.subTest(region=name):
+                self.assertTrue(region, name + " nicht gefunden")
+                self.assertNotIn(CLOSE_LABEL, region)
+                self.assertNotIn("package-close", region)
+                self.assertNotIn("/api/package", region)
+                self.assertNotIn("ticket-close", region)
 
     def test_nova_waiting_pill_uses_the_warning_colors(self):
         """Vorbedingung: Status-Pille in ``nova-project.js``.

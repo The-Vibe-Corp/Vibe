@@ -507,6 +507,7 @@ export const en2 = {
 "OpenCode": "OpenCode",
 "OpenCode-Agenten (general, explore) sind eingebaute Subagenten ohne eigene Datei. Abwählen sperrt ihr Aufrufen durch andere Agenten in Läufen dieses Projekts; ihr Modell lässt sich hier je Projekt überschreiben.": "OpenCode agents (general, explore) are built-in subagents without their own file. Deselecting blocks other agents from calling them in runs of this project; their model can be overridden per project here.",
 "Paket abschließen": "Close work package",
+"Paket {{id}} wirklich abschließen? Der Merge-Request muss bereits gemergt sein.": "Really close work package {{id}}? The merge request must already be merged.",
 "In Progress": "In Progress",
 "Entwurf": "Draft",
 "Feature": "Feature",

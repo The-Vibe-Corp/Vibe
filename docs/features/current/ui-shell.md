@@ -65,9 +65,10 @@ without a static sidebar.
   It shows a three-column board on desktop (draft, ready, in progress) and a
   list on mobile, with shared filter and search controls. Completed tickets
   appear in their own grid below it and stay behind the `Show done` toggle;
-  users can set only draft/open, while blocked, awaiting-merge, and done belong
-  to the runner (`GH-82`, `GH-108`). Native dropdowns share one Nova select
-  style.
+  users can set only draft/open, while blocked and done belong to the runner.
+  A `waiting-merge` package offers `Paket abschließen` in the detail panel so
+  the owner can finish it after the manual merge (`GH-82`, `GH-108`,
+  `GH-180`). Native dropdowns share one Nova select style.
 - Since `GH-108`, the quick filters occupy a row above the search field, which
   uses only its content width instead of the full panel; `Show done` sits
   directly to its right. `Add package`, `Report bug`, and `Give feedback` live

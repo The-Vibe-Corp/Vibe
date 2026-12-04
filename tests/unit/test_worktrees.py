@@ -1327,21 +1327,36 @@ class NovaSurfaceTest(unittest.TestCase):
         self.assertNotIn("worktree_path", sessions,
                          "F34 zeigt den Worktree-Pfad nicht in der Nova-Zeile")
 
-    def test_nova_work_tab_has_no_manual_package_close_action(self):
+    def test_nova_work_tab_offers_close_only_in_the_waiting_detail(self):
         """Vorbedingung: Arbeiten-Reiter in ``nova-project.js``.
-        Aktion: Oberflächenquelltext auf Abschluss-Steuerelemente prüfen.
-        Erwartung (GH-82): kein „Paket abschließen“, kein
-        ``package-close``/``ticket-close`` und kein ``/api/package``-Aufruf
-        aus der Oberfläche. Der Endpunkt bleibt im Backend verfügbar und
-        wird dort separat geprüft.
-        Fehlerfall: die Oberfläche bietet weiterhin manuelles Schließen.
+        Aktion: Karten, Detail und Editor auf Abschluss-Steuerelemente prüfen.
+        Erwartung (GH-180): Der einzige Abschluss („Paket abschließen“,
+        ``package-close``, ``/api/package``) liegt im Detail-Panel und ist an
+        ``kind === 'package'`` sowie den Rohzustand ``waiting-merge``
+        gebunden; Karten und Editor bieten ihn nicht, ``ticket-close`` bleibt
+        überall verboten. Der Endpunkt bleibt im Backend verfügbar und wird
+        dort separat geprüft.
+        Fehlerfall: Die Oberfläche bietet wartenden Paketen keinen Abschluss
+        oder einen ungebundenen Abschluss an.
         """
-        self.assertNotIn("Paket abschließen", self.text)
-        self.assertNotIn("package-close", self.text)
+        detail = js_region(self.text, "function nvpOpenTicketDetail(")
+        card = js_region(self.text, "function nvpTicketCard(")
+        editor = js_region(self.text, "function nvpOpenTicketForm(")
+        self.assertTrue(detail, "nvpOpenTicketDetail nicht gefunden")
+        self.assertIn("Paket abschließen", detail)
+        self.assertIn("package-close", detail)
+        self.assertIn("/api/package", detail)
+        self.assertRegex(detail, r"kind\s*===\s*['\"]package['\"]",
+                         "Der Abschluss ist nicht auf Pakete beschränkt")
+        self.assertRegex(detail, r"waiting-merge",
+                         "Der Abschluss ist nicht an waiting-merge gebunden")
+        for name, region in (("nvpTicketCard", card),
+                             ("nvpOpenTicketForm", editor)):
+            with self.subTest(region=name):
+                self.assertTrue(region, name + " nicht gefunden")
+                self.assertNotIn("package-close", region)
+                self.assertNotIn("/api/package", region)
         self.assertNotIn("ticket-close", self.text)
-        self.assertNotIn("/api/package", self.text,
-                         "Die Nova-Oberfläche ruft den Runner-Endpunkt direkt "
-                         "auf")
         backend = WEB.read_text(encoding="utf-8")
         self.assertIn("/api/package", backend,
                       "Der Runner-Endpunkt fehlt im Backend")

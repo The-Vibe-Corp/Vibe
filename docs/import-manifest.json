@@ -1,6 +1,16 @@
 {
  "aenderungen": [
  {
+  "arbeitspaket": "GH-180",
+  "dateien": [
+   "bin/web/nova-project-actions.js",
+   "bin/web/i18n-en-2.js",
+   "bin/web/i18n-de-2.js"
+  ],
+  "datum": "2026-12-04",
+  "grund": "GH-180: Bei ausgeschaltetem Auto-Merge konnte der Eigentümer ein wartendes Paket nach dem manuellen Merge nicht in der Nova-UI abschließen. Das Detail-Panel bietet jetzt ausschließlich für Pakete im Rohzustand waiting-merge den Knopf „Paket abschließen“ (data-nv-action=package-close), fragt per window.confirm nach, POSTet /api/package mit action=close und zeigt fachliche Fehler im Fehlerkasten, ohne das Panel zu schließen; erst der Erfolg schließt das Panel und rendert neu. Der Läuferhinweis für blocked und waiting-merge bleibt erhalten; Karten, Editor und die klassische Oberfläche ändern sich nicht. Größe und SHA-256 der drei geänderten Web-Dateien wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173."
+ },
+ {
   "arbeitspaket": "GH-179",
   "dateien": [
    "bin/vibe_runner.py"
@@ -2509,9 +2519,9 @@
    "sha256": "ebeba182f2fbf46748401f8421ce8d294e0f62f8083cdb5d17be9f5f79a17d9f"
   },
   {
-   "bytes": 34317,
+   "bytes": 34480,
    "path": "bin/web/i18n-en-2.js",
-   "sha256": "dbe34550424c5359d5ec4ae59c3b894c2f5d3891cc7ea528710a00e7d598e547"
+   "sha256": "43165cac2863c8d230cb2d0addf15de8858b17e292b78c080048e0b7fd64f832"
   },
   {
    "bytes": 33026,
@@ -2519,9 +2529,9 @@
    "sha256": "2347c15cbde79c6c4d685372323866e57b6eebbf1e2eca7ec9f7b80a80432e23"
   },
   {
-   "bytes": 33048,
+   "bytes": 33216,
    "path": "bin/web/i18n-de-2.js",
-   "sha256": "d9b1fc86f55945b3a5065edec6f7b037950a82cd384c9104731b1d1dfbfe1315"
+   "sha256": "937dd22815a1e5f1a2874a5e4d32d8078b2cbf3c479d75cfef8de6a833168a8b"
   },
   {
    "bytes": 4497,
@@ -2579,9 +2589,9 @@
    "sha256": "a6b7d1b623aff5758dd1721d1ea1922a1664a7b429e8a5894beb9629a10c393b"
   },
   {
-   "bytes": 41629,
+   "bytes": 42766,
    "path": "bin/web/nova-project-actions.js",
-   "sha256": "952b481a23ef4aba839db1e06e63828d62ec383cc7a887be6421a98b28e3bb2b"
+   "sha256": "d3cc6beffa476014e5a938a9b8b3c978f9aef82638f6c2491f1036eeef1ed6c8"
   },
   {
    "bytes": 32274,
