@@ -1,6 +1,21 @@
 {
  "aenderungen": [
  {
+  "arbeitspaket": "GH-175",
+  "dateien": [
+   "bin/vibe",
+   "bin/vibe_cli.py",
+   "bin/vibe_core.py",
+   "bin/vibe_packages.py",
+   "bin/vibe_permissions.py",
+   "bin/vibe_remote.py",
+   "bin/vibe_runner.py",
+   "bin/vibe_sandbox.py"
+  ],
+  "datum": "2026-12-04",
+  "grund": "GH-175: Der Sandbox-Zustand unter /dev/shm wird beim Paketabschluss und am Ende einer fortgesetzten Sitzung entfernt, verwaiste Zustände lassen sich per \"vibe sandbox prune\" aufräumen, tmp/ und cache/ werden alters- und größengrenzt getrimmt, und Status/Doctor weisen die Belegung je Projekt aus. Größe und SHA-256 der geänderten Programmdateien wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173."
+ },
+ {
   "arbeitspaket": "GH-174",
   "dateien": [
    "scripts/setup-vibe.py"
@@ -2062,9 +2077,9 @@
    "sha256": "f5e9382967c9833066a55808829f3750fc8e1181b170cafd222c37048bb49a77"
   },
   {
-   "bytes": 5413,
+   "bytes": 5504,
    "path": "bin/vibe",
-   "sha256": "69a8a51e0cbd7b880b979a14836e8428f1fd4bce1a4bba1ca86be87dd7ac6de9"
+   "sha256": "4d95ec8998d74286c352a40aeb7e36b8ba400be3affa1b3a4e6c42597d59c2d1"
   },
   {
    "bytes": 893,
@@ -2072,9 +2087,9 @@
    "sha256": "8b4f5850bc31cb687e688169e6e92bfec34484867afcc60be5d83a7ea676f9c1"
   },
   {
-   "bytes": 105525,
+   "bytes": 106385,
    "path": "bin/vibe_runner.py",
-   "sha256": "4ce6c91561456fadbdc299aa5b5ce0d75efedb378e907857042b5eb10e4b926e"
+   "sha256": "094ba1f280cb0bd28e27f4c0a3b5540b052929ab21739feb3383c597d2c3eb2d"
   },
   {
    "bytes": 4672,
@@ -2097,14 +2112,14 @@
    "sha256": "67786f599154a9d780ed134f5584ced5c7c3cfcd1f045b437767ba367dcacf5a"
   },
   {
-   "bytes": 111330,
+   "bytes": 113836,
    "path": "bin/vibe_cli.py",
-   "sha256": "98bee6e7ab22856ef32bd548516e1ca68d6018824c5cbfc4c3c7cc761182ad74"
+   "sha256": "bf40c0259929c763b3a437898c756a0f3494605ce58ddf14119c517c661826cc"
   },
   {
-   "bytes": 163205,
+   "bytes": 163296,
    "path": "bin/vibe_core.py",
-   "sha256": "8c35c464a402109d3c32ebeb0ebda786bb3f96154e6ea221606be71782f5100d"
+   "sha256": "8d51c5af54efb4604bc90895faaac95068e1f9adf6f21009ea343da2aa746497"
   },
   {
    "bytes": 10353,
@@ -2157,9 +2172,9 @@
    "sha256": "a243aac28e837d29e0529d24da94f60917d2bfcaa9e965d492f5981278af0b96"
   },
   {
-   "bytes": 85204,
+   "bytes": 85434,
    "path": "bin/vibe_packages.py",
-   "sha256": "6f18c75e7e4caefdf9fadfa2d93d0da8b26c29eb49bd6f0a05912fdf9c1ac597"
+   "sha256": "51fb5a33133e10072ca7f05b356f2c9b5447f8219db8af9636ee6dd3b51de9a6"
   },
   {
    "bytes": 22395,
@@ -2167,9 +2182,9 @@
    "sha256": "be44953b77248e238e8ecc700a346ce5a6c75e244a81d649249fa6c7a84905d8"
   },
   {
-   "bytes": 5337,
+   "bytes": 5731,
    "path": "bin/vibe_permissions.py",
-   "sha256": "c2097d7f9ad47ab33f6acdfb59f5e7d05d2793a506db28ed782de253b9d8e5cd"
+   "sha256": "3260d890d8b16ff14c688022c9223e9a3cbc9dc00897bbbe4e0051dc23481ade"
   },
   {
    "bytes": 5447,
@@ -2182,9 +2197,9 @@
    "sha256": "ba9ff5c1816f042a0ef6c0703a4cc4314cbf98d3f20e2048a88db0c9c12a0460"
   },
   {
-   "bytes": 27237,
+   "bytes": 28537,
    "path": "bin/vibe_remote.py",
-   "sha256": "9b5e3b2a44207806cc8feb5818ac489f0251873786c30585252a164bbbef03f2"
+   "sha256": "dd54daee93481ecac4831caf18165d01f4afcaab2fb5336cc5240ac238a912e7"
   },
   {
    "bytes": 82011,
@@ -2192,9 +2207,9 @@
    "sha256": "7dda7f5f3fe873e98e9fc9456c81ff67d7be2bcf3897506c236c714c9336236c"
   },
   {
-   "bytes": 40598,
+   "bytes": 48945,
    "path": "bin/vibe_sandbox.py",
-   "sha256": "a3e3ed9051415e4cea0d02c356c08005ec59f743a00bf3b283b6814af65bcdd9"
+   "sha256": "bb0db2b1cf4096280b746e03921cf8f5d9776d3f754bc76b3e29b6c3c34899c3"
   },
   {
    "bytes": 13248,

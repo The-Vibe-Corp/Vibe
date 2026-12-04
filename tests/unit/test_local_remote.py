@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -719,6 +720,73 @@ class LocalAdaptorCleanupTest(LocalAdaptorCase):
         )
 
 
+class SandboxStateCleanupCase(LocalAdaptorCase):
+    """Abschluss mit Sandbox-Zustand: isolierte Zustandswurzel je Test."""
+
+    def setUp(self):
+        super().setUp()
+        root = Path("/dev/shm") / (
+            "vsbt-" + str(os.getpid()) + "-" + str(time.time_ns()))
+        root.mkdir()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        self.sandbox_root = root
+        old = os.environ.get("VIBE_SANDBOX_ROOT")
+        os.environ["VIBE_SANDBOX_ROOT"] = str(root)
+
+        def restore():
+            if old is None:
+                os.environ.pop("VIBE_SANDBOX_ROOT", None)
+            else:
+                os.environ["VIBE_SANDBOX_ROOT"] = old
+
+        self.addCleanup(restore)
+
+    def state_dir(self, path):
+        if str(BIN) not in sys.path:
+            sys.path.insert(0, str(BIN))
+        import vibe_sandbox  # noqa: PLC0415
+
+        return Path(vibe_sandbox.state_dir(path))
+
+    def make_state(self, path, payload="probe"):
+        state = self.state_dir(path)
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "probe.bin").write_text(payload, encoding="utf-8")
+        return state
+
+
+class RemoteAdaptorSandboxStateTest(SandboxStateCleanupCase):
+    """A1: Der Paketabschluss entfernt den Sandbox-Zustand von Projekt und
+    Arbeitskopie; auf Wunsch bleibt er für eine fortgesetzte Sitzung stehen."""
+
+    def test_cleanup_removes_project_and_worktree_sandbox_state(self):
+        project_state = self.make_state(self.project)
+        worktree_state = self.make_state(self.wt)
+        unrelated = self.make_state(self.root / "unbeteiligt")
+
+        warnings = self.adaptor.cleanup(str(self.wt), "feature/test/f1")
+
+        self.assertIsInstance(warnings, list)
+        self.assertFalse(project_state.exists(),
+                         "Sandbox-Zustand des Integrationsprojekts blieb stehen")
+        self.assertFalse(worktree_state.exists(),
+                         "Sandbox-Zustand der Arbeitskopie blieb stehen")
+        self.assertTrue(unrelated.is_dir(),
+                        "Ein unbeteiligter Zustandsordner wurde entfernt")
+
+    def test_cleanup_keeps_sandbox_state_when_requested(self):
+        project_state = self.make_state(self.project)
+        worktree_state = self.make_state(self.wt)
+
+        self.adaptor.cleanup(
+            str(self.wt), "feature/test/f1", remove_sandbox_state=False)
+
+        self.assertTrue(project_state.is_dir(),
+                        "Projektzustand wurde trotz remove_sandbox_state=False entfernt")
+        self.assertTrue(worktree_state.is_dir(),
+                        "Worktree-Zustand wurde trotz remove_sandbox_state=False entfernt")
+
+
 class GitHubAdaptorDelegationTest(LocalRemoteCase):
     def test_github_adaptor_delegates_to_the_existing_helpers(self):
         project = make_project(self.root, github=True)
@@ -904,6 +972,65 @@ class RemoteSubcommandTest(LocalRemoteCase):
             0, git(project, "rev-parse", "--verify", "--quiet",
                   "refs/heads/feature/test/f1", check=False).returncode,
             "Ein gehaltener Branch darf nicht gelöscht werden")
+
+    def sandbox_root(self, label):
+        root = Path("/dev/shm") / (
+            "vsbt-cli-" + label + "-" + str(os.getpid()) + "-"
+            + str(time.time_ns()))
+        root.mkdir()
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        return root
+
+    def make_state(self, root, path, payload="probe"):
+        if str(BIN) not in sys.path:
+            sys.path.insert(0, str(BIN))
+        import vibe_sandbox  # noqa: PLC0415
+
+        with mock.patch.dict(os.environ, {"VIBE_SANDBOX_ROOT": str(root)}):
+            state = Path(vibe_sandbox.state_dir(path))
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "probe.bin").write_text(payload, encoding="utf-8")
+        return state
+
+    def test_remote_cleanup_removes_sandbox_state_by_default(self):
+        project = self.make_local_project()
+        worktree = self.root / "state-wt"
+        git(project, "worktree", "add", "-q", "-b", "feature/test/f1",
+            worktree, "main")
+        root = self.sandbox_root("default")
+        project_state = self.make_state(root, project)
+        worktree_state = self.make_state(root, worktree)
+
+        result = self.run_cli(
+            "remote-cleanup", "--project", project, "--worktree", worktree,
+            "--branch", "feature/test/f1",
+            extra_env={"VIBE_SANDBOX_ROOT": str(root)})
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(project_state.exists(),
+                         "Sandbox-Zustand des Projekts wurde nicht entfernt")
+        self.assertFalse(worktree_state.exists(),
+                         "Sandbox-Zustand der Arbeitskopie wurde nicht entfernt")
+
+    def test_remote_cleanup_keep_sandbox_state_flag_keeps_the_state(self):
+        project = self.make_local_project()
+        worktree = self.root / "keep-wt"
+        git(project, "worktree", "add", "-q", "-b", "feature/test/f1",
+            worktree, "main")
+        root = self.sandbox_root("keep")
+        project_state = self.make_state(root, project)
+        worktree_state = self.make_state(root, worktree)
+
+        result = self.run_cli(
+            "remote-cleanup", "--project", project, "--worktree", worktree,
+            "--branch", "feature/test/f1", "--keep-sandbox-state",
+            extra_env={"VIBE_SANDBOX_ROOT": str(root)})
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(project_state.is_dir(),
+                        "Projektzustand wurde trotz --keep-sandbox-state entfernt")
+        self.assertTrue(worktree_state.is_dir(),
+                        "Worktree-Zustand wurde trotz --keep-sandbox-state entfernt")
 
     def test_local_github_complete_pushes_and_merges_into_the_bare_repo(self):
         project = self.make_local_project()
