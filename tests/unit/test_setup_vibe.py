@@ -1238,6 +1238,251 @@ class DefaultProfileProtectionTest(unittest.TestCase):
         )
 
 
+class DataDirectorySetupTest(unittest.TestCase):
+    """GH-174: Die Datenablage ist wie Workspace, Installation und Logs wählbar.
+
+    Der Setup fragte bisher nur Workspace, Installationsort und Logverzeichnis
+    ab; ein abweichender Datenordner ließ sich nicht angeben. Die Datenablage
+    (``profiles.prod.data`` / ``VIBE_DATA``, Standard ``<Workspace>/_data``)
+    gehört zur Installation, weil dort die lokalen Git-Repos liegen.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.kit = make_kit(self.root / "kit")
+        self.vibe = self.root / "Vibe"
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.config = self.home / ".config" / "vibe" / "config.json"
+        self.platform = platform_info(os_release={"ID": "fedora", "VERSION_ID": "44"})
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def seed_config(self, prod, extra=None):
+        data = {"profiles": {"prod": prod}}
+        if extra:
+            data.update(extra)
+        self.config.parent.mkdir(parents=True, exist_ok=True)
+        self.config.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+    def prod(self):
+        return json.loads(self.config.read_text(encoding="utf-8"))["profiles"]["prod"]
+
+    def backups(self):
+        return sorted(path.name for path in self.config.parent.glob("config.json.bak-*"))
+
+    def run_main(self, args, answers=None, environ_extra=None, interactive=True):
+        out = io.StringIO()
+        prompts = []
+        answers = answers or {}
+        environ = {"HOME": str(self.home), "PATH": os.environ.get("PATH", "")}
+        if environ_extra:
+            environ.update(environ_extra)
+
+        def input_fn(prompt):
+            prompts.append(prompt)
+            for needle, answer in answers.items():
+                if needle in prompt:
+                    return answer
+            return ""
+
+        with contextlib.redirect_stdout(out):
+            code = setup.main(
+                list(args) + [
+                    "--install", str(self.vibe / "_toolchain"),
+                    "--logs", str(self.vibe / "_logs"),
+                ],
+                input_fn=input_fn,
+                output=lambda text="": out.write(str(text) + "\n"),
+                which=lambda name: "/fake/" + name,
+                runner=lambda command, **kwargs: subprocess.CompletedProcess(
+                    command, 0, "", ""
+                ),
+                platform_info=self.platform,
+                home=self.home,
+                kit=self.kit,
+                interactive=interactive,
+                is_root=False,
+                has_sudo=True,
+                environ=environ,
+            )
+        return code, out.getvalue(), prompts
+
+    def test_default_data_directory_is_created_but_not_written_to_the_configuration(self):
+        code, output, _ = self.run_main(
+            ["--yes", "--no-launcher", "--no-register", "--vibe", str(self.vibe)]
+        )
+
+        self.assertEqual(code, 0, output)
+        self.assertTrue((self.vibe / "_data").is_dir(), output)
+        self.assertIn(str(self.vibe / "_data"), output)
+        self.assertNotIn("data", self.prod(),
+                         "Der Standard <Workspace>/_data gehört nicht in die Konfiguration")
+
+    def test_custom_data_directory_is_persisted_with_backup_and_keeps_other_settings(self):
+        target = self.vibe / "_toolchain"
+        self.seed_config(
+            {
+                "workspace": str(self.vibe),
+                "install": str(target),
+                "eigene_einstellung": "bleibt",
+            }
+        )
+        custom = self.root / "Eigene Daten"
+
+        code, output, _ = self.run_main(
+            ["--yes", "--no-launcher", "--no-register",
+             "--vibe", str(self.vibe), "--data", str(custom)]
+        )
+
+        self.assertEqual(code, 0, output)
+        self.assertTrue(custom.is_dir(), output)
+        prod = self.prod()
+        self.assertEqual(Path(prod["data"]), custom)
+        self.assertEqual(prod["eigene_einstellung"], "bleibt")
+        self.assertEqual(len(self.backups()), 1,
+                         "Geänderte Konfiguration muss gesichert werden")
+
+    def test_choosing_the_default_removes_a_stale_data_entry(self):
+        target = self.vibe / "_toolchain"
+        self.seed_config(
+            {
+                "workspace": str(self.vibe),
+                "install": str(target),
+                "data": str(self.root / "alte Daten"),
+                "eigene_einstellung": "bleibt",
+            }
+        )
+
+        code, output, _ = self.run_main(
+            ["--yes", "--no-launcher", "--no-register",
+             "--vibe", str(self.vibe), "--data", str(self.vibe / "_data")]
+        )
+
+        self.assertEqual(code, 0, output)
+        prod = self.prod()
+        self.assertNotIn("data", prod, "Der Standard darf den alten Eintrag nicht behalten")
+        self.assertEqual(prod["eigene_einstellung"], "bleibt")
+        self.assertEqual(len(self.backups()), 1)
+
+    def test_configured_data_directory_is_honored_without_an_option(self):
+        target = self.vibe / "_toolchain"
+        configured = self.root / "Daten aus der Konfiguration"
+        self.seed_config(
+            {
+                "workspace": str(self.vibe),
+                "install": str(target),
+                "data": str(configured),
+            }
+        )
+
+        code, output, _ = self.run_main(
+            ["--yes", "--no-launcher", "--no-register", "--vibe", str(self.vibe)]
+        )
+
+        self.assertEqual(code, 0, output)
+        self.assertTrue(configured.is_dir(), output)
+        self.assertIn(str(configured), output)
+        self.assertEqual(Path(self.prod()["data"]), configured)
+
+    def test_vibe_data_is_honored_and_takes_precedence_over_the_configuration(self):
+        target = self.vibe / "_toolchain"
+        self.seed_config(
+            {
+                "workspace": str(self.vibe),
+                "install": str(target),
+                "data": str(self.root / "Daten aus der Konfiguration"),
+            }
+        )
+        from_environment = self.root / "Daten aus der Umgebung"
+
+        code, output, _ = self.run_main(
+            ["--yes", "--no-launcher", "--no-register", "--vibe", str(self.vibe)],
+            environ_extra={"VIBE_DATA": str(from_environment)},
+        )
+
+        self.assertEqual(code, 0, output)
+        self.assertTrue(from_environment.is_dir(), output)
+        self.assertEqual(Path(self.prod()["data"]), from_environment)
+
+    def test_vibe_data_override_is_reported(self):
+        chosen = self.root / "Gewählte Daten"
+        other = self.root / "Andere Daten"
+
+        code, output, _ = self.run_main(
+            ["--yes", "--no-launcher", "--no-register",
+             "--vibe", str(self.vibe), "--data", str(chosen)],
+            environ_extra={"VIBE_DATA": str(other)},
+        )
+
+        self.assertEqual(code, 0, output)
+        self.assertIn(
+            "VIBE_DATA", output,
+            "Abweichendes VIBE_DATA muss wie VIBE/VIBE_INSTALL/VIBE_RUNTIME gemeldet werden",
+        )
+
+    def test_empty_data_value_is_rejected(self):
+        code, output, _ = self.run_main(
+            ["--yes", "--no-launcher", "--no-register",
+             "--vibe", str(self.vibe), "--data", ""]
+        )
+
+        self.assertEqual(code, 1, output)
+        self.assertIn("FEHLER", output)
+        self.assertFalse((self.vibe / "_toolchain").exists())
+
+    def test_data_must_differ_from_workspace_install_logs_and_kit(self):
+        conflicting = {
+            "Workspace": self.vibe,
+            "Installationsort": self.vibe / "_toolchain",
+            "Logverzeichnis": self.vibe / "_logs",
+            "Quellordner": self.kit,
+        }
+        for label, path in conflicting.items():
+            with self.subTest(label=label):
+                code, output, _ = self.run_main(
+                    ["--yes", "--no-launcher", "--no-register",
+                     "--vibe", str(self.vibe), "--data", str(path)]
+                )
+                self.assertEqual(code, 1, output)
+                self.assertIn("FEHLER", output)
+        self.assertFalse((self.vibe / "_toolchain").exists())
+
+    def test_dry_run_reports_the_data_directory_and_writes_nothing(self):
+        code, output, _ = self.run_main(
+            ["--yes", "--dry-run", "--no-launcher", "--no-register",
+             "--vibe", str(self.vibe)]
+        )
+
+        self.assertEqual(code, 0, output)
+        self.assertIn(str(self.vibe / "_data"), output)
+        self.assertFalse((self.vibe / "_data").exists())
+        self.assertFalse((self.vibe / "_toolchain").exists())
+        self.assertFalse(self.config.exists())
+
+    def test_interactive_setup_asks_for_the_data_directory_with_its_default(self):
+        custom = self.root / "Eigene Daten"
+
+        code, output, prompts = self.run_main(
+            ["--no-launcher", "--no-register", "--vibe", str(self.vibe)],
+            answers={"Daten": str(custom)},
+        )
+
+        data_prompts = [prompt for prompt in prompts
+                        if "Datenablage" in prompt or "Daten" in prompt]
+        self.assertTrue(
+            data_prompts,
+            "Der interaktive Setup fragt die Datenablage nicht ab: " + repr(prompts),
+        )
+        self.assertIn(str(self.vibe / "_data"), " ".join(data_prompts),
+                      "Die Rückfrage muss den Standard anzeigen")
+        self.assertEqual(code, 0, output)
+        self.assertTrue(custom.is_dir(), output)
+        self.assertEqual(Path(self.prod()["data"]), custom)
+
+
 class WrapperTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

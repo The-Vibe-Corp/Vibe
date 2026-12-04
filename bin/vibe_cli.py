@@ -105,6 +105,7 @@ from vibe_core import (
 )
 from vibe_permissions import (
     sandbox_check,
+    sandbox_prune,
     sandbox_set,
     sandbox_status,
     sandbox_tools,
@@ -253,7 +254,44 @@ def cmd_priority(name, action=None, values=None):
     )
 
 
+def _human_size(value):
+    """Menschlich lesbare Byte-Größe mit dezimaler Einheit (AP6)."""
+    size = float(max(0, value))
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if size < 1024 or unit == "TB":
+            if unit == "B":
+                return f"{int(size)} {unit}"
+            return f"{size:.1f} {unit}".replace(".", ",")
+        size /= 1024
+    return f"{int(size)} B"
+
+
+def _cmd_sandbox_prune(dry_run):
+    """Zeigt und entfernt verwaiste Sandbox-Zustände (AP6)."""
+    import vibe_sandbox
+
+    candidates = vibe_sandbox.state_dir_candidates()
+    removed = sandbox_prune(dry_run=dry_run)
+    kept = max(0, len(candidates) - len(removed))
+    usage = sum(vibe_sandbox.state_usage(root) for root in vibe_sandbox.state_roots())
+    print(col("b", "Sandbox-Zustände:"))
+    print(
+        f"  {len(removed)} {'würden entfernt' if dry_run else 'entfernt'}, "
+        + f"{kept} behalten"
+    )
+    for path in removed:
+        print("  " + ("würde entfernen: " if dry_run else "entfernt: ") + str(path))
+    if dry_run:
+        print(col("y", "Vorschau: --dry-run hat nichts entfernt."))
+    print("Belegung:", _human_size(usage), f"({usage} Bytes)")
+
+
 def cmd_sandbox(name, action=None, value=None):
+    if name == "prune":
+        if action not in (None, "--dry-run") or value is not None:
+            sys.exit("vibe sandbox prune [--dry-run]")
+        _cmd_sandbox_prune(action == "--dry-run")
+        return
     try:
         if action in ("on", "off"):
             st = sandbox_set(name, action == "on")
@@ -268,7 +306,10 @@ def cmd_sandbox(name, action=None, value=None):
         elif action in (None, "status", "list"):
             st = sandbox_status(name)
         else:
-            sys.exit('vibe sandbox <projekt> [status|on|off|tools "<liste>"|check]')
+            sys.exit(
+                'vibe sandbox <projekt> [status|on|off|tools "<liste>"|check]'
+                "; vibe sandbox prune [--dry-run]"
+            )
     except ValueError as e:
         sys.exit(str(e))
     state = "an" if st["enabled"] else "aus"
@@ -579,6 +620,11 @@ def cmd_status(name):
                 if not sb["enabled"]
                 else (", bereit" if not sb["error"] and sb["bwrap"] else ", nicht startbar")
             ),
+        )
+        print(
+            "Sandbox-Zustand:",
+            _human_size(sb.get("state_bytes", 0)),
+            f"({sb.get('state_bytes', 0)} Bytes)",
         )
     except Exception as e:
         print("Sandbox:", col("r", str(e)))
@@ -2371,6 +2417,28 @@ def doctor_checks():
         )
     h = shutil.disk_usage(os.path.expanduser("~"))
     chk(f"freier Platz im Home: {h.free // 2**30} GB", h.free > 5 * 2**30, "unter 5 GB")
+    # AP6: Die Belegung von /dev/shm je Projekt sichtbar machen, damit ein
+    # Leck auffällt, bevor die Partition vollläuft.
+    try:
+        import vibe_sandbox  # noqa: PLC0415
+
+        limit = vibe_sandbox.SANDBOX_STATE_MAX_BYTES
+    except ImportError:
+        limit = 512 * 1024 * 1024
+    for project_name in projects():
+        try:
+            usage = sandbox_status(project_name).get("state_bytes", 0)
+        except Exception as error:  # noqa: BLE001 - Doctor bleibt lesbar
+            chk("Sandbox-Zustand " + project_name, False, str(error))
+            continue
+        chk(
+            "Sandbox-Zustand " + project_name + ": " + _human_size(usage),
+            usage <= limit,
+            ("über " + _human_size(limit) + "; vibe sandbox prune")
+            if usage > limit
+            else "",
+            warn=usage > limit,
+        )
     return r
 
 

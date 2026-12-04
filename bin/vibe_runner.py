@@ -1539,6 +1539,10 @@ def cleanup_worktree():
         extra.append("--verified-squash")
     if BASELINE:
         extra.extend(["--baseline", BASELINE])
+    # AP6: Eine fortgesetzte Modell-Sitzung braucht den Sandbox-Zustand des
+    # Integrationsprojekts weiter; der normale Abschluss entfernt ihn.
+    if CONTINUE_SESSION:
+        extra.append("--keep-sandbox-state")
     _rc, warnings = _capture_stdout(
         _python(
             PACKAGES_PY,
@@ -3142,12 +3146,30 @@ def _main(argv):
     return VRC
 
 
+def remove_continued_sandbox_state():
+    """Entfernt den Sandbox-Zustand am Ende einer fortgesetzten Sitzung.
+
+    Während eines fortsetzenden Laufs bleibt ``state_dir(P)`` erhalten; danach
+    wird er hier best effort entfernt. Fehler brechen den Laufabschluss nicht
+    ab (AP6).
+    """
+    if not CONTINUE_SESSION or not BIN or not P or not os.path.isdir(P):
+        return
+    try:
+        _capture_stdout_silent_stderr(
+            _python(os.path.join(BIN, "vibe_sandbox.py"), P, "--remove-state")
+        )
+    except Exception:  # noqa: BLE001 - Aufräumen bleibt best effort
+        pass
+
+
 def main(argv=None):
     arguments = list(sys.argv[1:] if argv is None else argv)
     try:
         return _main(arguments)
     finally:
         stop_agent_group()
+        remove_continued_sandbox_state()
 
 
 if __name__ == "__main__":
