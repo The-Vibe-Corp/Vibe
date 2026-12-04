@@ -1,6 +1,14 @@
 {
  "aenderungen": [
  {
+  "arbeitspaket": "GH-179",
+  "dateien": [
+   "bin/vibe_runner.py"
+  ],
+  "datum": "2026-12-04",
+  "grund": "GH-179: Ein fortgesetzter Lauf setzte VIBE_CONTINUE_SESSION in jedem Arbeitspaket als RESUME_SESSION, sodass Folgepakete die Sitzung des vorigen Pakets erbten und opencode nach dem Löschen der zugehörigen Arbeitskopie mit \"Location not found\" scheiterte. Die Fortsetzung wird jetzt höchstens einmal angewendet und nur für das genannte Resume-Paket bzw. bei passender Sitzungsarbeitskopie; passt VIBE_RESUME_WORKTREE nicht zum aktuellen Arbeitsbaum, startet das Paket frisch und protokolliert einen Hinweis auf beide Pfade. Größe und SHA-256 von bin/vibe_runner.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173."
+ },
+ {
   "arbeitspaket": "GH-177",
   "dateien": [
    "bin/vibe_core.py",
@@ -2106,9 +2114,9 @@
    "sha256": "8b4f5850bc31cb687e688169e6e92bfec34484867afcc60be5d83a7ea676f9c1"
   },
   {
-   "bytes": 106747,
+   "bytes": 107912,
    "path": "bin/vibe_runner.py",
-   "sha256": "cd2dba0b5b5987672256d44e2db2f5a9837059119401ea70412c37d68730880f"
+   "sha256": "4b126fc023b87667afdcf1e64db6f0cb737f4ebb1a5e239f6b2c798ea20a7654"
   },
   {
    "bytes": 4672,
