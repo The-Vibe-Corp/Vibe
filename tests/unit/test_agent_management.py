@@ -4931,7 +4931,7 @@ class SubagentPermissionApiTest(unittest.TestCase):
         cls.token = token_file.read_text(encoding="utf-8").strip()
         # Nur zum Auswerten von ``agent_task_policy``; der Server läuft separat.
         cls.cli = load_cli_b7(cls.root, cls.home)
-        cls.cli._AGENT_VERSION = None
+        cls.cli.vibe_core._AGENT_VERSION = None
 
     @classmethod
     def tearDownClass(cls):
