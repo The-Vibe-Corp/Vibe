@@ -23,6 +23,11 @@
           "module": "tests.unit.test_project_guide",
           "class": "ValueError",
           "signature": "sha256:b9124e787ae063d4fcf669591d3650e699d45213fe032648ea7105be5bc481b0"
+        },
+        {
+          "module": "tests.unit.test_code_quality",
+          "class": "AssertionError",
+          "signature": "sha256:eac96ab3fec76c60ac6ae803f9a4a1f3ceac1899a2070b64d11097ad64ca8255"
         }
       ]
     },

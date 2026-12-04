@@ -1,6 +1,14 @@
 {
  "aenderungen": [
  {
+  "arbeitspaket": "GH-176",
+  "dateien": [
+   "bin/vibe_runner.py"
+  ],
+  "datum": "2026-12-04",
+  "grund": "GH-176: Die Ausgabe des Hauptagenten erschien im Projekt-Tab Ausgabe erst nach dem Prozessende, waehrend Subagenten live vom opencode-Server kamen. bin/vibe_runner.py::_stream_agent_output las die Pipe mit read(65536); auf einem BufferedReader blockiert das bis zur angeforderten Bytezahl oder bis EOF, sodass das Laufprotokoll waehrend des Laufs nicht wuchs. read1(65536) mit sicherem Fallback auf read liefert jeden verfuegbaren Block sofort, und jede Zeile wird weiterhin nach stdout gespiegelt sowie unmittelbar in LOG geschrieben und geflusht. Filterprozess, _write_stdout_bytes, log_handle.flush(), Warten und Exit-Code sowie die finally-Aufraeumung bleiben unveraendert. Groesse und SHA-256 von bin/vibe_runner.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173/GH-150."
+ },
+ {
   "arbeitspaket": "GH-175",
   "dateien": [
    "bin/vibe",
@@ -2087,9 +2095,9 @@
    "sha256": "8b4f5850bc31cb687e688169e6e92bfec34484867afcc60be5d83a7ea676f9c1"
   },
   {
-   "bytes": 106385,
+   "bytes": 106747,
    "path": "bin/vibe_runner.py",
-   "sha256": "094ba1f280cb0bd28e27f4c0a3b5540b052929ab21739feb3383c597d2c3eb2d"
+   "sha256": "cd2dba0b5b5987672256d44e2db2f5a9837059119401ea70412c37d68730880f"
   },
   {
    "bytes": 4672,
