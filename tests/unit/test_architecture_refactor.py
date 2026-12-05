@@ -225,7 +225,7 @@ class CliSurfaceTest(unittest.TestCase):
 
     def test_all_dispatch_commands_are_reachable(self):
         targets = cli_dispatch_targets()
-        self.assertEqual(len(targets), 41, f"expected 41 commands, got {sorted(targets)}")
+        self.assertEqual(len(targets), 42, f"expected 42 commands, got {sorted(targets)}")
         with loaded_entrypoint() as module:
             missing = []
             for command, target in sorted(targets.items()):

@@ -18,6 +18,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
@@ -86,6 +87,21 @@ def _concurrent_writer(path, expected, content, barrier, queue):
         queue.put(("conflict", str(error)))
     except Exception as error:  # pragma: no cover - diagnostics for the test
         queue.put(("error", f"{type(error).__name__}: {error}"))
+
+
+def _lock_uid():
+    return getattr(os, "getuid", lambda: "user")()
+
+
+def _hold_lock(path, ready, release):
+    """Hält ``path`` exklusiv, bis ``release`` gesetzt wird (Prune-Test)."""
+    fd = os.open(path, os.O_RDWR)
+    try:
+        vibe_storage.fcntl.flock(fd, vibe_storage.fcntl.LOCK_EX)
+        ready.set()
+        release.wait(20)
+    finally:
+        os.close(fd)
 
 
 def load_cli(vibe_root, home):
@@ -324,6 +340,356 @@ class StorageBackupTest(unittest.TestCase):
     def test_restore_missing_backup_is_reported(self):
         with self.assertRaises(vibe_storage.BackupError):
             vibe_storage.restore_backup(self.backups, "gibtsnicht.md", self.target)
+
+
+class LockDirectoryTest(unittest.TestCase):
+    """Der Standardsperrordner liegt außerhalb des Arbeitsbaums (AP9-T6).
+
+    Die Prüfung der Kandidaten wird gepatcht, damit das Ergebnis nicht von
+    ``/run/user/<uid>`` des Testrechners abhängt.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def only_usable(self, *paths):
+        """Macht genau ``paths`` zu vorhandenen, beschreibbaren Ordnern."""
+        allowed = {str(path) for path in paths}
+        directory = os.stat_result(
+            (stat.S_IFDIR | 0o755, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+        )
+
+        def fake_stat(path, *args, **kwargs):
+            if str(path) in allowed:
+                return directory
+            raise FileNotFoundError(2, "No such file or directory", str(path))
+
+        def fake_access(path, mode, *args, **kwargs):
+            return str(path) in allowed
+
+        stack = contextlib.ExitStack()
+        stack.enter_context(
+            mock.patch.object(vibe_storage.os, "stat", side_effect=fake_stat)
+        )
+        stack.enter_context(
+            mock.patch.object(vibe_storage.os, "access", side_effect=fake_access)
+        )
+        return stack
+
+    def test_default_lock_dir_prefers_writable_xdg_runtime_dir(self):
+        xdg = self.dir / "runtime"
+        xdg.mkdir()
+
+        with mock.patch.dict(
+            os.environ,
+            {"XDG_RUNTIME_DIR": str(xdg), vibe_storage.LOCK_DIR_ENV: ""},
+        ):
+            self.assertEqual(
+                vibe_storage.lock_dir(),
+                str(xdg / f"vibe-storage-locks-{_lock_uid()}"),
+            )
+
+    def test_explicit_lock_dir_override_wins_verbatim(self):
+        xdg = self.dir / "runtime"
+        xdg.mkdir()
+
+        with mock.patch.dict(
+            os.environ,
+            {
+                "XDG_RUNTIME_DIR": str(xdg),
+                vibe_storage.LOCK_DIR_ENV: "relativ/locks",
+            },
+        ):
+            self.assertEqual(vibe_storage.lock_dir(), "relativ/locks")
+
+    def test_default_lock_dir_skips_unusable_xdg_runtime_dir(self):
+        uid = _lock_uid()
+        runtime = f"/run/user/{uid}"
+
+        with mock.patch.dict(
+            os.environ,
+            {
+                "XDG_RUNTIME_DIR": str(self.dir / "fehlt"),
+                vibe_storage.LOCK_DIR_ENV: "",
+            },
+        ), self.only_usable(runtime, "/dev/shm", "/tmp"):
+            self.assertEqual(
+                vibe_storage.lock_dir(),
+                f"{runtime}/vibe-storage-locks-{uid}",
+            )
+
+    def test_default_lock_dir_ignores_a_relative_xdg_runtime_dir(self):
+        uid = _lock_uid()
+        runtime = f"/run/user/{uid}"
+
+        with mock.patch.dict(
+            os.environ,
+            {
+                "XDG_RUNTIME_DIR": "relativ-runtime",
+                vibe_storage.LOCK_DIR_ENV: "",
+            },
+        ), self.only_usable("relativ-runtime", runtime, "/dev/shm", "/tmp"):
+            self.assertEqual(
+                vibe_storage.lock_dir(),
+                f"{runtime}/vibe-storage-locks-{uid}",
+            )
+
+    def test_default_lock_dir_falls_back_to_shared_memory(self):
+        uid = _lock_uid()
+
+        with mock.patch.dict(
+            os.environ,
+            {
+                "XDG_RUNTIME_DIR": str(self.dir / "fehlt"),
+                vibe_storage.LOCK_DIR_ENV: "",
+            },
+        ), self.only_usable("/dev/shm", "/tmp"):
+            self.assertEqual(
+                vibe_storage.lock_dir(),
+                f"/dev/shm/vibe-storage-locks-{uid}",
+            )
+
+    def test_default_lock_dir_is_not_under_a_worktree_tmpdir(self):
+        uid = _lock_uid()
+        worktree = self.dir / "worktree"
+        worktree.mkdir()
+
+        with mock.patch.dict(
+            os.environ,
+            {
+                "TMPDIR": str(worktree),
+                "XDG_RUNTIME_DIR": "",
+                vibe_storage.LOCK_DIR_ENV: "",
+            },
+        ), self.only_usable("/dev/shm", "/tmp"):
+            result = vibe_storage.lock_dir()
+
+        self.assertEqual(result, f"/dev/shm/vibe-storage-locks-{uid}")
+        self.assertFalse(result.startswith(str(worktree) + os.sep))
+
+
+class LockPruneTest(unittest.TestCase):
+    """``prune_locks`` entfernt nur ungehaltene Sperrdateien (AP9-T6)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.locks = self.dir / "locks"
+        self.locks.mkdir()
+        self.env = mock.patch.dict(
+            os.environ, {vibe_storage.LOCK_DIR_ENV: str(self.locks)}
+        )
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def make_lock(self, name, age=7200.0):
+        path = self.locks / name
+        path.write_bytes(b"")
+        stamp = time.time() - age
+        os.utime(path, (stamp, stamp))
+        return path
+
+    def test_prune_removes_unheld_and_keeps_held_lock_files(self):
+        if vibe_storage.fcntl is None:
+            self.skipTest("flock ist auf dieser Plattform nicht verfügbar")
+        held = self.make_lock("held.lock")
+        free = self.make_lock("frei.lock")
+        ready = threading.Event()
+        release = threading.Event()
+        holder = threading.Thread(
+            target=_hold_lock, args=(str(held), ready, release), daemon=True
+        )
+        holder.start()
+        try:
+            self.assertTrue(ready.wait(10), "Sperre wurde nicht gehalten")
+            result = vibe_storage.prune_locks()
+        finally:
+            release.set()
+            holder.join(10)
+
+        self.assertEqual(
+            set(result), {"directory", "dry_run", "removed", "kept", "skipped"}
+        )
+        self.assertEqual(result["directory"], str(self.locks))
+        self.assertFalse(result["dry_run"])
+        self.assertEqual(result["removed"], ["frei.lock"])
+        self.assertEqual(result["kept"], ["held.lock"])
+        self.assertEqual(result["skipped"], [])
+        self.assertFalse(free.exists())
+        self.assertTrue(held.exists())
+
+    def test_prune_dry_run_reports_without_deleting(self):
+        stale = self.make_lock("stale.lock")
+
+        result = vibe_storage.prune_locks(dry_run=True)
+
+        self.assertTrue(result["dry_run"])
+        self.assertEqual(result["removed"], ["stale.lock"])
+        self.assertTrue(stale.exists())
+
+    def test_prune_keeps_files_newer_than_max_age(self):
+        stale = self.make_lock("alt.lock", age=7200)
+        fresh = self.make_lock("frisch.lock", age=0)
+
+        result = vibe_storage.prune_locks(max_age=3600)
+
+        self.assertEqual(result["removed"], ["alt.lock"])
+        self.assertEqual(result["skipped"], ["frisch.lock"])
+        self.assertFalse(stale.exists())
+        self.assertTrue(fresh.exists())
+
+    def test_prune_without_age_limit_removes_fresh_files(self):
+        fresh = self.make_lock("frisch.lock", age=0)
+
+        result = vibe_storage.prune_locks(max_age=None)
+
+        self.assertEqual(result["removed"], ["frisch.lock"])
+        self.assertFalse(fresh.exists())
+
+    def test_prune_default_age_limit_keeps_recent_files(self):
+        fresh = self.make_lock("frisch.lock", age=0)
+
+        result = vibe_storage.prune_locks()
+
+        self.assertEqual(result["removed"], [])
+        self.assertEqual(result["skipped"], ["frisch.lock"])
+        self.assertTrue(fresh.exists())
+
+    def test_prune_tolerates_a_missing_lock_directory(self):
+        missing = self.dir / "fehlt"
+
+        with mock.patch.dict(
+            os.environ, {vibe_storage.LOCK_DIR_ENV: str(missing)}
+        ):
+            result = vibe_storage.prune_locks()
+
+        self.assertEqual(result["directory"], str(missing))
+        self.assertEqual(result["removed"], [])
+        self.assertEqual(result["kept"], [])
+        self.assertEqual(result["skipped"], [])
+
+    def test_prune_ignores_other_files_and_subdirectories(self):
+        stale = self.make_lock("alt.lock")
+        notes = self.locks / "notizen.txt"
+        notes.write_text("bleibt", encoding="utf-8")
+        nested = self.locks / "unterordner"
+        nested.mkdir()
+        inside = nested / "tief.lock"
+        inside.write_bytes(b"")
+
+        result = vibe_storage.prune_locks()
+
+        self.assertEqual(result["removed"], ["alt.lock"])
+        self.assertTrue(notes.exists())
+        self.assertTrue(inside.exists())
+        self.assertFalse(stale.exists())
+
+    def test_prune_does_not_touch_symlinked_lock_files(self):
+        target = self.dir / "ziel.txt"
+        target.write_text("ziel", encoding="utf-8")
+        link = self.locks / "verweis.lock"
+        try:
+            os.symlink(target, link)
+        except (OSError, NotImplementedError):
+            self.skipTest("Symlinks werden hier nicht unterstützt")
+
+        result = vibe_storage.prune_locks()
+
+        self.assertNotIn("verweis.lock", result["removed"])
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(target.read_text(encoding="utf-8"), "ziel")
+
+    def test_prune_skips_files_when_flock_is_unavailable(self):
+        stale = self.make_lock("alt.lock")
+
+        with mock.patch.object(vibe_storage, "fcntl", None):
+            result = vibe_storage.prune_locks()
+
+        self.assertEqual(result["removed"], [])
+        self.assertEqual(result["skipped"], ["alt.lock"])
+        self.assertTrue(stale.exists())
+
+
+class LockPruneCliTest(unittest.TestCase):
+    """``vibe storage prune-locks`` arbeitet auf dem überschriebenen Ordner."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.locks = self.root / "locks"
+        self.locks.mkdir()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def make_lock(self, name, age=7200.0):
+        path = self.locks / name
+        path.write_bytes(b"")
+        stamp = time.time() - age
+        os.utime(path, (stamp, stamp))
+        return path
+
+    def run_cli(self, *args):
+        env = env_support.isolated_environ(
+            VIBE=str(self.root),
+            VIBE_NO_CONTAINER="1",
+            HOME=str(self.home),
+            XDG_CONFIG_HOME=str(self.home / ".config"),
+            VIBE_STORAGE_LOCK_DIR=str(self.locks),
+            PYTHONDONTWRITEBYTECODE="1",
+        )
+        return subprocess.run(
+            [sys.executable, str(CLI), *args],
+            cwd=str(self.root),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+    def test_cli_prune_locks_removes_unheld_files_and_reports_the_directory(self):
+        stale = self.make_lock("stale.lock")
+
+        result = self.run_cli("storage", "prune-locks")
+        output = result.stdout + result.stderr
+
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn(str(self.locks), output)
+        self.assertFalse(stale.exists())
+
+    def test_cli_prune_locks_older_than_zero_removes_fresh_files(self):
+        fresh = self.make_lock("frisch.lock", age=0)
+
+        result = self.run_cli("storage", "prune-locks", "--older-than", "0")
+        output = result.stdout + result.stderr
+
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn(str(self.locks), output)
+        self.assertFalse(fresh.exists())
+
+    def test_cli_prune_locks_dry_run_keeps_files(self):
+        stale = self.make_lock("stale.lock")
+
+        result = self.run_cli("storage", "prune-locks", "--dry-run")
+        output = result.stdout + result.stderr
+
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn(str(self.locks), output)
+        self.assertTrue(stale.exists())
+
+    def test_cli_storage_rejects_an_unknown_subcommand(self):
+        result = self.run_cli("storage", "unbekannt")
+
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 class FilesystemNotesTest(unittest.TestCase):

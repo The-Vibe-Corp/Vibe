@@ -1,6 +1,17 @@
 {
  "aenderungen": [
  {
+  "arbeitspaket": "GH-203",
+  "dateien": [
+   "bin/vibe",
+   "bin/vibe_cli.py",
+   "bin/vibe_core.py",
+   "bin/vibe_storage.py"
+  ],
+  "datum": "2026-12-05",
+  "grund": "GH-203: Sperrdateien der Storage-Schicht liegen standardmaessig nicht mehr unter einem worktree-lokalen TMPDIR, sondern auf einem fluechtigen, zentralen Dateisystem in der Reihenfolge XDG_RUNTIME_DIR, /run/user/<uid>, /dev/shm, /tmp (zuletzt tempfile.gettempdir()); VIBE_STORAGE_LOCK_DIR ueberschreibt unveraendert. Neue CLI vibe storage prune-locks [--dry-run] [--older-than SEKUNDEN] entfernt nur Dateien ohne gehaltenen flock und prueft vor dem Loeschen Geraet und Inode; locked() wiederholt nach dem Sperren die Inode-Pruefung und oeffnet bei einer waehrend des Wartens ersetzten Datei neu (hoechstens acht Versuche). Groesse und SHA-256 von bin/vibe, bin/vibe_cli.py, bin/vibe_core.py und bin/vibe_storage.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173."
+ },
+ {
   "arbeitspaket": "GH-202",
   "dateien": [
    "bin/vibe_runner.py",
@@ -2143,9 +2154,9 @@
    "sha256": "f5e9382967c9833066a55808829f3750fc8e1181b170cafd222c37048bb49a77"
   },
   {
-   "bytes": 5650,
+   "bytes": 5771,
    "path": "bin/vibe",
-   "sha256": "13f38a1a9122db637b5b4fdfd5e93146b19c957f34d9087359097cbfe24af2e7"
+   "sha256": "14f4fbb3997a4a112d5af0b8918214564a52d9654d3006bc66c6edc43e936afe"
   },
   {
    "bytes": 893,
@@ -2178,14 +2189,14 @@
    "sha256": "67786f599154a9d780ed134f5584ced5c7c3cfcd1f045b437767ba367dcacf5a"
   },
   {
-   "bytes": 116402,
+   "bytes": 117894,
    "path": "bin/vibe_cli.py",
-   "sha256": "81b6b54280022cd8c823cb7ba32f99c3767481c0a065c4cd398b6c80df60e293"
+   "sha256": "408d81bda16f2a27cf2c9967b626d5ef0d3a4390f79dfcd1d9191d67f1bf443f"
   },
   {
-   "bytes": 164208,
+   "bytes": 164329,
    "path": "bin/vibe_core.py",
-   "sha256": "9193b14a850eed2587800ddabb75c5c85b67060980f5500c85c1d6fb0db9e609"
+   "sha256": "7a40ecbef80aa0d2b360cf8af58c88e12d3a4178d2e1d74565769252de245355"
   },
   {
    "bytes": 10353,
@@ -2288,9 +2299,9 @@
    "sha256": "55cf89f9fab792d169eb7c0454bfcf2753b0090fe69eeb26df2a48fcf1bfd3ed"
   },
   {
-   "bytes": 24265,
+   "bytes": 29577,
    "path": "bin/vibe_storage.py",
-   "sha256": "357c67315d2e7df3c3834ae0035b48694e9a52b0766a6079c62bb870cd35caf0"
+   "sha256": "966143e26dbd874f8c1293df0a76816c2cdef15ddff1bb149e071dfc5a944c21"
   },
   {
    "bytes": 29788,
