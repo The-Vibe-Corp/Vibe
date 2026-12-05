@@ -29,3 +29,34 @@ an accepted signature only for the named environment.
   comparison evidence also in `docs/features/GH-175.md`).
 - **Next step:** Fix the findings module by module and remove the baseline
   entry once `tests.unit.test_code_quality` passes.
+
+## Real-sandbox acceptance tests skip in nested environments
+
+- **Observation:** The acceptance tests for the read-only project sandbox
+  (GH-202) need bubblewrap to create a user namespace. When the tests already
+  run inside a sandbox, bwrap cannot create a nested namespace and those cases
+  skip with a reason. EROFS, commit, and hook behavior is therefore not
+  exercised in that run.
+- **Impact:** A nested run cannot prove the mount-level guarantees; the
+  assertions are only verified on a non-nested host.
+- **Evidence:** The real-sandbox cases report `skipped` when
+  `VIBE_SANDBOX_ACTIVE` is set or bwrap's namespace probe fails; see
+  `docs/features/GH-202.md`.
+- **Next step:** Run the real-sandbox acceptance cases on a host that allows
+  unprivileged user namespaces.
+
+## Bind-level read-only is not inode-level
+
+- **Observation:** A read-only bind mount blocks creating or renaming entries
+  in the mounted directory, but not writing through an existing hardlink. An
+  agent that can hardlink a file from a read-only path `P` into the writable
+  worktree can modify that inode through the hardlink.
+- **Impact:** This is a pre-existing, systemic property of the bind-mount
+  approach, not specific to GH-202. The mount-level acceptance (no direct
+  writes to `P`) still holds; protection against hardlink aliasing would need
+  a different isolation mechanism.
+- **Evidence:** Bind mounts constrain directory mutations, not inode contents
+  reached by another name; GH-202 binds `P` read-only and keeps only the
+  worktree writable.
+- **Next step:** Treat as a known boundary of the sandbox; revisit only if a
+  stronger isolation model is adopted.

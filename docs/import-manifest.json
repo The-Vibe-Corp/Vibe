@@ -8,7 +8,7 @@
    "bin/vibe_sandbox.py"
   ],
   "datum": "2026-12-05",
-  "grund": "GH-202: Das Projektverzeichnis P bleibt in Agenten-, Server- und Paketpruefungs-Sandboxes schreibgeschuetzt (--project-read-only); nur objects, refs, logs und der Git-Ordner einer verknuepften Arbeitskopie werden beschreibbar gebunden, config/hooks/info bleiben ro. Runner-Git-Aufrufe setzen core.hooksPath=/dev/null, core.fsmonitor=false, GIT_CONFIG_NOSYSTEM=1 und GIT_CONFIG_GLOBAL=/dev/null; ein Config-Digest blockiert den Merge nach einer waehrend des Pakets veraenderten P/.git/config. Groesse und SHA-256 von bin/vibe_runner.py, bin/vibe_runner_git.py und bin/vibe_sandbox.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173."
+  "grund": "GH-202: Das Projektverzeichnis P bleibt in Agenten-, Server- und Paketpruefungs-Sandboxes schreibgeschuetzt (--project-read-only); nur objects, refs, logs und der Git-Ordner einer verknuepften Arbeitskopie werden beschreibbar gebunden, config/hooks/info bleiben ro. Runner-Git-Aufrufe setzen core.hooksPath=/dev/null, core.fsmonitor=false, GIT_CONFIG_NOSYSTEM=1 und GIT_CONFIG_GLOBAL=/dev/null; ein Config-Digest blockiert den Merge nach einer waehrend des Pakets veraenderten P/.git/config. Groesse und SHA-256 von bin/vibe_runner.py, bin/vibe_runner_git.py und bin/vibe_sandbox.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173. Review-Runde 1: Der Git-Ordner einer verknuepften Arbeitskopie wird aus der Registrierung des gemeinsamen Repos (<common>/worktrees/<id>/gitdir) statt aus der agentenbeschreibbaren WT/.git-Verweisdatei abgeleitet, sodass ein umgeschriebener Verweis keinen fremden Git-Ordner rw bindet; der Config-Digest wird vor jedem Checkout geprueft und ein leerer Digest wird protokolliert."
  },
  {
   "arbeitspaket": "GH-201",
@@ -2153,9 +2153,9 @@
    "sha256": "8b4f5850bc31cb687e688169e6e92bfec34484867afcc60be5d83a7ea676f9c1"
   },
   {
-   "bytes": 109705,
+   "bytes": 110158,
    "path": "bin/vibe_runner.py",
-   "sha256": "22da41853fae2281978d627e75538563c2c381764f76011f2a2b839450d1a8bd"
+   "sha256": "a5429b670c8f034bad60e4aa41ba6b134a24c59f4ec0707afb296366b12a305a"
   },
   {
    "bytes": 5287,
@@ -2273,9 +2273,9 @@
    "sha256": "7dda7f5f3fe873e98e9fc9456c81ff67d7be2bcf3897506c236c714c9336236c"
   },
   {
-   "bytes": 52470,
+   "bytes": 53974,
    "path": "bin/vibe_sandbox.py",
-   "sha256": "f2c3723ac1e63936dbaff7aeac36830a261086791a5487ceda8ae41ba74070a8"
+   "sha256": "65610afe8d69f55a0d1e0477398e1bc307126405cca9abaf42240bdf5a82ba80"
   },
   {
    "bytes": 17143,

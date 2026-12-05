@@ -562,6 +562,49 @@ def git_common_dir(project):
     return os.path.realpath(path) if path else ""
 
 
+def _registered_worktree_git_dir(common, target):
+    """Git-Ordner einer Arbeitskopie aus der Registrierung des gemeinsamen Repos.
+
+    Eine Arbeitskopie verweist über ``.git`` nur auf ihren Git-Ordner; diese
+    Verweisdatei ist für den Agenten schreibbar. Deshalb wird der Git-Ordner
+    nicht aus ``git rev-parse --git-dir`` im Arbeitsverzeichnis abgeleitet,
+    sondern aus ``<common>/worktrees/<id>/gitdir`` gelesen. Diese Datei hält
+    den Pfad zur ``.git``-Verweisdatei der Arbeitskopie und wird vom
+    gemeinsamen Repo geführt. Zurückgegeben wird nur ein Git-Ordner direkt
+    unter ``<common>/worktrees``, dessen Eintrag auf ``target`` verweist;
+    sonst ``""`` (Hauptarbeitskopie oder einfacher Klon ohne eigenen Ordner).
+    """
+    base = os.path.join(common, "worktrees")
+    if not os.path.isdir(base):
+        return ""
+    base_real = os.path.realpath(base)
+    try:
+        entries = list(os.scandir(base))
+    except OSError:
+        return ""
+    for entry in entries:
+        try:
+            if not entry.is_dir(follow_symlinks=False):
+                continue
+        except OSError:
+            continue
+        pointer = os.path.join(entry.path, "gitdir")
+        try:
+            with open(pointer, encoding="utf-8") as handle:
+                registered = handle.read().strip()
+        except (OSError, UnicodeDecodeError):
+            continue
+        if not registered:
+            continue
+        if os.path.realpath(os.path.dirname(registered)) != target:
+            continue
+        candidate = os.path.realpath(entry.path)
+        if candidate != base_real and not candidate.startswith(base_real + os.sep):
+            continue
+        return candidate
+    return ""
+
+
 def git_write_dirs(project, chdir=None):
     """Nur die für Commits nötigen Git-Zustandsordner (AP9-T2).
 
@@ -572,6 +615,11 @@ def git_write_dirs(project, chdir=None):
     gemeinsamen Ordner sowie der Git-Ordner einer verknüpften Arbeitskopie
     (dort liegt der Index). Fehlende Verzeichnisse werden angelegt, damit
     bubblewrap sie binden kann. Kein Git-Repository: leere Liste.
+
+    Der Git-Ordner der Arbeitskopie stammt aus der Registrierung des
+    gemeinsamen Repos (``<common>/worktrees/<id>/gitdir``), nicht aus der
+    agentenbeschreibbaren ``.git``-Verweisdatei; ein umgeschriebener Verweis
+    bindet damit keinen fremden Git-Ordner schreibbar.
     """
     common = git_common_dir(project)
     if not common:
@@ -581,29 +629,10 @@ def git_write_dirs(project, chdir=None):
         os.path.join(common, "refs"),
         os.path.join(common, "logs"),
     ]
-    worktree_git_dir = ""
-    try:
-        checked = subprocess.run(
-            [
-                "git",
-                "-C",
-                os.path.realpath(chdir or project),
-                "rev-parse",
-                "--path-format=absolute",
-                "--git-dir",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if checked.returncode == 0:
-            worktree_git_dir = checked.stdout.strip()
-    except OSError:
-        worktree_git_dir = ""
-    if worktree_git_dir:
-        worktree_git_dir = os.path.realpath(worktree_git_dir)
-        if worktree_git_dir != common and worktree_git_dir not in result:
-            result.append(worktree_git_dir)
+    target = os.path.realpath(chdir or project)
+    worktree_git_dir = _registered_worktree_git_dir(common, target)
+    if worktree_git_dir and worktree_git_dir != common and worktree_git_dir not in result:
+        result.append(worktree_git_dir)
     for directory in result:
         try:
             os.makedirs(directory, exist_ok=True)

@@ -1531,6 +1531,21 @@ def ensure_mergeable_package():
 
 
 def merge_package():
+    # Checked before any checkout or diff: a tampered ``P/.git/config`` must
+    # block the merge before the runner touches files. The reconnect path
+    # re-snapshots the digest after the sandbox kept ``config`` read-only, so a
+    # continued package is covered as well.
+    if GIT_CONFIG_DIGEST and git_config_digest() != GIT_CONFIG_DIGEST:
+        tee(
+            "ABBRUCH: Die Git-Konfiguration von %s wurde während des Pakets "
+            "verändert; der Merge wird verweigert." % P
+        )
+        return False
+    if not GIT_CONFIG_DIGEST:
+        log_only(
+            "HINWEIS: Kein Git-Konfigurations-Digest für %s; die Prüfung vor "
+            "dem Merge entfällt." % P
+        )
     merge_files = git.diff_name_only(P, "HEAD", BRANCH, log=LOG)
     dirty_first = git.diff_name_only(P, log=LOG)
     dirty_second = git.diff_name_only(P, "--cached", log=LOG)
@@ -1558,12 +1573,6 @@ def merge_package():
                 "WARNUNG: Uncommittete Änderungen an Dateien werden für den "
                 "Merge verworfen:%s" % discarded
             )
-    if GIT_CONFIG_DIGEST and git_config_digest() != GIT_CONFIG_DIGEST:
-        tee(
-            "ABBRUCH: Die Git-Konfiguration von %s wurde während des Pakets "
-            "verändert; der Merge wird verweigert." % P
-        )
-        return False
     if not git.merge_ff_only(P, BRANCH, LOG):
         tee("FEHLT: Merge von %s nach %s fehlgeschlagen." % (BRANCH, BASE_BRANCH))
         return False

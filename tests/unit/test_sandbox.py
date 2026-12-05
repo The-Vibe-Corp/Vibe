@@ -440,6 +440,101 @@ class SandboxCommandTest(SandboxFixture):
                 path = os.path.join(common, read_only)
                 self.assertNotIn(("--bind", path, path), triples)
 
+    def _registered_worktree_gitdir(self, common, worktree):
+        """Registrierter Git-Ordner der Arbeitskopie unter ``<common>/worktrees``."""
+        target = os.path.realpath(str(worktree / ".git"))
+        base = Path(common) / "worktrees"
+        if not base.is_dir():
+            return ""
+        for entry in base.iterdir():
+            pointer = entry / "gitdir"
+            if not pointer.is_file():
+                continue
+            try:
+                registered = pointer.read_text(encoding="utf-8").strip()
+            except OSError:
+                continue
+            if os.path.realpath(registered) == target:
+                return os.path.realpath(str(entry))
+        return ""
+
+    def test_rewritten_worktree_git_pointer_does_not_bind_a_foreign_git_dir(self):
+        """Ein manipuliertes WT/.git darf keinen fremden Git-Ordner rw binden.
+
+        Der Agent kann ``WT/.git`` umschreiben. Die Sandbox darf den daraus
+        abgeleiteten Git-Ordner nicht vertrauen, sondern muss den bei P
+        registrierten Worktree-Git-Ordner binden.
+        """
+        self.write_env('SANDBOX=on\nSANDBOX_TOOLS="git"\n')
+        support.init_repo(self.project)
+        (self.project / "README.md").write_text("start\n", encoding="utf-8")
+        support.commit_all(self.project)
+        worktree = self.root / "worktree"
+        added = support.git(
+            self.project, "worktree", "add", "-q", "-b", "test-wt",
+            str(worktree))
+        self.assertEqual(0, added.returncode, added.stdout + added.stderr)
+
+        foreign = support.init_repo(self.root / "foreign")
+        (foreign / "README.md").write_text("foreign\n", encoding="utf-8")
+        support.commit_all(foreign)
+
+        common = os.path.realpath(
+            support.git(
+                self.project,
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-common-dir",
+            ).stdout.strip()
+        )
+        legitimate = self._registered_worktree_gitdir(common, worktree)
+        self.assertTrue(
+            legitimate,
+            "Die Arbeitskopie ist nicht bei P registriert: " + repr(common))
+
+        (worktree / ".git").write_text(
+            "gitdir: %s/.git\n" % foreign, encoding="utf-8")
+
+        argv = self.sandbox.bwrap_argv(
+            self.project,
+            ["/bin/true"],
+            bwrap="/usr/bin/bwrap",
+            chdir=str(worktree),
+            project_read_only=True,
+        )
+
+        triples = list(zip(argv, argv[1:], argv[2:]))
+        foreign_git = os.path.realpath(foreign / ".git")
+        self.assertNotIn(
+            ("--bind", foreign_git, foreign_git),
+            triples,
+            "Der fremde Git-Ordner wurde schreibbar gebunden",
+        )
+        self.assertNotIn(
+            ("--bind", os.path.join(foreign_git, "config"),
+             os.path.join(foreign_git, "config")),
+            triples,
+            "Die fremde Git-Konfiguration wurde schreibbar gebunden",
+        )
+        foreign_bindings = [
+            triple for triple in triples
+            if triple[0] in ("--bind", "--ro-bind", "--ro-bind-try")
+            and any(str(foreign) in str(part) for part in triple[1:])
+        ]
+        self.assertEqual(
+            [], foreign_bindings,
+            "Ein Pfad des fremden Repositories wurde gebunden: "
+            + repr(foreign_bindings))
+        for writable in ("objects", "refs", "logs"):
+            path = os.path.join(common, writable)
+            with self.subTest(writable=writable):
+                self.assertIn(("--bind", path, path), triples)
+        self.assertIn(
+            ("--bind", legitimate, legitimate),
+            triples,
+            "Der legitime Worktree-Git-Ordner wurde nicht gebunden",
+        )
+
     def test_print_command_accepts_project_read_only(self):
         """Die CLI kennt ``--project-read-only`` und bindet P dann nicht schreibbar."""
         self.write_env('SANDBOX=on\nSANDBOX_TOOLS="git"\n')
