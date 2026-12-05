@@ -1,7 +1,7 @@
 # Handbuch
 
 Stand: 2026-11-21
-Gilt für: vibe 0.18.0 (Repositorystand, siehe `VERSION`)
+Gilt für: vibe 0.20.0 (Repositorystand, siehe `VERSION`)
 
 Dieses Handbuch beschreibt die tägliche Bedienung von vibe über die
 Weboberfläche und die CLI. Technische Details zu Pfaden, Prozessen,

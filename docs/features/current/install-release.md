@@ -1,6 +1,6 @@
 # Installation, update, and release
 
-Status: current as of 2026-12-03 (vibe 0.18.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
+Status: current as of 2026-12-03 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
 History: see the ticket records linked at the end.
 
 Installation changes program files only. Runtime data, personal configuration,
@@ -59,6 +59,16 @@ like installation, runtime, and state (config key `data`, `profiles.<name>.data`
   outside the scope.
 - `scripts/build-release.py` builds a release from versioned files without
   personal data.
+
+## Version bump
+
+A version bump is a manual change:
+
+- Set `VERSION` to the new three-part `x.y.z` value.
+- Refresh the `VERSION` entry in `docs/import-manifest.json`: update `bytes`
+  and `sha256`, and add an `aenderungen` record for the change.
+- No test changes are required; `bash scripts/verify.sh quick` and
+  `bash scripts/verify.sh full` stay green.
 
 ## Bazzite starter and desktop entry
 

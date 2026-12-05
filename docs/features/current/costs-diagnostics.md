@@ -1,6 +1,6 @@
 # Costs, environment, and diagnostics
 
-Status: current as of 2026-11-26 (vibe 0.18.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
+Status: current as of 2026-11-26 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
 History: see the ticket records linked at the end.
 
 Vibe reports token usage and cost persisted on work packages. It also exposes
