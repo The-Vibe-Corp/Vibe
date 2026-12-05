@@ -24,6 +24,7 @@ import vibe_opencode
 import vibe_packages
 import vibe_paths
 import vibe_questions
+import vibe_remote
 import vibe_runs
 import vibe_storage
 import vibe_tickets
@@ -1475,6 +1476,25 @@ def cmd_new(name, typ, tpl=None, out=None):
     rc, output = _init_git(p)
     if rc != 0:
         print(col("y", "Git-Hinweis: " + output, stream=out), file=out)
+    else:
+        child = dict(os.environ)
+        child.update(get_paths().child_env())
+        try:
+            clone = vibe_remote.make_local_clone(p, environ=child)
+        except (ValueError, OSError) as error:
+            print(
+                col(
+                    "y",
+                    "Lokaler Remote-Hinweis: "
+                    + str(error)
+                    + " Das Projekt bleibt nutzbar; der Lauf richtet den Remote später ein.",
+                    stream=out,
+                ),
+                file=out,
+            )
+        else:
+            message = str(clone.get("message") or "Lokaler Remote eingerichtet.")
+            print(col("g", message, stream=out), file=out)
     _pm.clear()
     print(col("g", f"Projekt {name} ({typ}) angelegt: {p}", stream=out), file=out)
     print(
@@ -1516,6 +1536,55 @@ def cmd_clone(url, name=None, branch=None, out=None):
     print(col("g", "Projekt " + found + " ausgecheckt und eingerichtet."), file=out)
     print(summary, file=out)
     print("Änderungen am Arbeitsbaum liegen vor: bitte prüfen und selbst committen.", file=out)
+
+
+def _parse_remote_clone_cli(rest):
+    """CLI-Optionen für „vibe remote-clone <projekt|pfad> [--base <branch>]“."""
+    positional = []
+    base = None
+    index = 0
+    while index < len(rest):
+        token = rest[index]
+        if token == "--base":
+            if index + 1 >= len(rest):
+                raise ValueError("Option --base erwartet einen Branch-Namen")
+            base = rest[index + 1]
+            index += 1
+        else:
+            positional.append(token)
+        index += 1
+    if len(positional) > 1:
+        raise ValueError("Aufruf: vibe remote-clone <projekt|pfad> [--base <branch>]")
+    return (positional[0] if positional else None), base
+
+
+def _git_work_tree(path):
+    if not path or not os.path.isdir(path):
+        return False
+    rc, output = git_run(path, "rev-parse", "--is-inside-work-tree")
+    return rc == 0 and output.strip().splitlines()[-1:] == ["true"]
+
+
+def cmd_remote_clone(rest, out=None):
+    """CLI für „vibe remote-clone <projekt|pfad> [--base <branch>]“."""
+    out = out or sys.stdout
+    arguments = [rest] if isinstance(rest, str) else list(rest or [])
+    try:
+        argument, base = _parse_remote_clone_cli(arguments)
+    except ValueError as error:
+        sys.exit(str(error))
+    if not argument:
+        print(__doc__, file=out)
+        return
+    project = argument if _git_work_tree(argument) else ppath(argument)
+    child = dict(os.environ)
+    child.update(get_paths().child_env())
+    try:
+        result = vibe_remote.configure_clone_tracking(project, base=base, environ=child)
+    except (ValueError, OSError, vibe_storage.StorageError) as error:
+        sys.exit(str(error))
+    message = str(result.get("message") or "Klon-Verfolgung eingerichtet.")
+    print(col("g", message, stream=out), file=out)
 
 
 def cmd_agents():
@@ -2947,6 +3016,7 @@ def main():
             "clone": lambda: (lambda parsed: cmd_clone(parsed[0], parsed[1], branch=parsed[2]))(
                 _parse_clone_cli(r)
             ),
+            "remote-clone": lambda: cmd_remote_clone(r),
             "init": lambda: cmd_init(r[0], r[1] if len(r) > 1 else None),
             "roots": lambda: cmd_roots(r[0] if r else None, r[1] if len(r) > 1 else None),
             "scan": lambda: cmd_roots(),
