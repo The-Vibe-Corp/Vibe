@@ -7,8 +7,12 @@ HOME/VIBE-Pfade). Ein Projekt ohne ``origin`` wird in einem Lauf über den
 lokalen Bare-Remote abgeschlossen; es gibt keine Netz- oder Modellzugriffe.
 """
 
-import re
+import importlib.machinery
+import importlib.util
+import os
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -141,24 +145,248 @@ class LocalBaselineReconnectTest(RunnerFixtureMixin, AP9WiringFixture):
                         "Der Agent hat keine Baseline gesehen:\n" + log)
 
 
-class BaselineWiringTest(unittest.TestCase):
-    """Die Baseline wird Agent und Prüfung als zusätzliches Schreibziel gegeben."""
+RUNNER_MODULE = None
 
-    def test_runner_passes_the_baseline_as_an_additional_writable_directory(self):
-        text = RUNNER_SOURCE.read_text(encoding="utf-8")
 
-        # GH-150: Die Shell übergab ``--write-dir "$BASELINE"``; im
-        # Python-Läufer ist das ein Argumentlisten-Eintrag, gefolgt von der
-        # Baseline-Variablen (ggf. über ``str()``).
-        matches = re.findall(
-            r'"--write-dir"\s*,\s*(?:[A-Za-z_][\w.]*\(\s*)?'
-            r'[\w.]*baseline[\w]*',
-            text, re.IGNORECASE)
-        self.assertGreaterEqual(
-            len(matches), 2,
-            "Baseline muss an Agent und Verifikation als --write-dir gehen "
-            "(GH-161, F2-Korrektur: schreibbar).\nGefunden: " + repr(matches),
-        )
+def load_runner_module():
+    """Lädt ``bin/vibe_runner.py`` als Testunterlage (ohne Installation)."""
+    global RUNNER_MODULE
+    if RUNNER_MODULE is None:
+        loader = importlib.machinery.SourceFileLoader(
+            "vibe_runner_baseline_under_test", str(RUNNER_SOURCE))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[loader.name] = module
+        loader.exec_module(module)
+        RUNNER_MODULE = module
+    return RUNNER_MODULE
+
+
+def pairs(argv):
+    return [(argv[index], argv[index + 1])
+            for index in range(len(argv) - 1)]
+
+
+class PrivateServerBaselineSandboxTest(unittest.TestCase):
+    """Die Baseline gehört zum privaten Server-Sandbox und zu seinem Zustand.
+
+    Der private opencode-Server führt die Agentenwerkzeuge in seiner eigenen
+    Sandbox aus. Die Baseline ist deshalb nur nutzbar, wenn schon
+    ``start_private_server()`` sie als zusätzliches ``--write-dir`` bindet und
+    die Serverdatei die erzeugte Baseline festhält: Nach einem Reconnect
+    ersetzt ``ensure_baseline()`` das Verzeichnis durch einen neuen Inode, und
+    ein weiterlaufender Server würde sonst in die gelöschte Baseline schreiben.
+    """
+
+    def setUp(self):
+        self.module = load_runner_module()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.worktree = self.root / "worktree"
+        self.worktree.mkdir()
+        self.baseline = self.root / "worktree-baseline"
+        self.baseline.mkdir()
+        self.server_json = self.root / "worktree.log.server.json"
+        self.server_pid = self.root / "worktree.log.server.pid"
+        self.server_log = self.root / "worktree.log.server.log"
+        self.password = self.root / "opencode.password"
+        self.password.write_text("geheim\n", encoding="utf-8")
+        self.port = 43987
+        self._saved_globals = {}
+        for name, value in (
+            ("P", str(self.worktree)),
+            ("RUNTIME", str(self.root)),
+            ("BIN", str(REPO / "bin")),
+            ("SANDBOX_STATE", "on"),
+            ("BASELINE", str(self.baseline)),
+            ("SERVER_JSON", str(self.server_json)),
+            ("SERVER_PID_FILE", str(self.server_pid)),
+            ("SERVER_LOG", str(self.server_log)),
+            ("OPENCODE_SERVER_PASSWORD", "geheim"),
+            ("PASSWORD_FILE", str(self.password)),
+            ("PACKAGES_PY", str(REPO / "bin" / "vibe_packages.py")),
+            ("PACKAGE_BASE", "0" * 40),
+        ):
+            self._set_module_global(name, value)
+        self._saved_attributes = {}
+
+    def _set_module_global(self, name, value):
+        if name not in self._saved_globals:
+            self._saved_globals[name] = getattr(self.module, name)
+            self.addCleanup(
+                setattr, self.module, name, self._saved_globals[name])
+        setattr(self.module, name, value)
+
+    def _patch(self, owner, name, value):
+        key = (id(owner), name)
+        if key not in self._saved_attributes:
+            self._saved_attributes[key] = getattr(owner, name)
+            self.addCleanup(setattr, owner, name, self._saved_attributes[key])
+        setattr(owner, name, value)
+
+    def install_fakes(self):
+        """Ersetzt Portwahl, Health-Probe und Prozessstart durch Attrappen."""
+        self.launched = []
+        self._patch(self.module, "private_free_port", lambda: self.port)
+        self._patch(self.module, "_curl_ok", lambda argv: True)
+
+        def capture(argv, *args, **kwargs):
+            self.launched.append(list(argv))
+            return subprocess.CompletedProcess(argv, 0)
+
+        def capture_popen(argv, *args, **kwargs):
+            self.launched.append(list(argv))
+            return None
+
+        self._patch(self.module.subprocess, "run", capture)
+        self._patch(self.module.subprocess, "Popen", capture_popen)
+
+    def start_server(self):
+        self.install_fakes()
+        self.assertTrue(self.module.start_private_server(str(self.worktree)),
+                        "Der private Server wurde nicht gestartet")
+        self.assertTrue(self.launched, "Kein Serverstart beobachtet")
+
+    def test_server_sandbox_binds_the_worktree_and_the_baseline_writable(self):
+        """start_private_server übergibt die Baseline dem Sandbox-Wrapper.
+
+        Vorbedingung: Sandbox aktiv; Arbeitskopie und Baseline sind
+        existierende Verzeichnisse; Portwahl und Prozessstart sind Attrappen.
+        Aktion: ``start_private_server(<Arbeitskopie>)``.
+        Erwartung: Der Sandbox-Wrapper ``vibe_sandbox.py`` erhält
+        ``--write-dir <Arbeitskopie>`` und ``--write-dir <Baseline>``; der
+        bisherige Arbeitskopie-Schreibpfad bleibt also erhalten.
+        Fehlerfall: Die Baseline fehlt in der Bindliste und ist im
+        Agenten-Sandbox nur lesbar.
+        """
+        self.start_server()
+        launches = [argv for argv in self.launched
+                    if any(str(argument).endswith("vibe_sandbox.py")
+                           for argument in argv)]
+        self.assertTrue(
+            launches,
+            "Der private Server lief nicht hinter dem Sandbox-Wrapper: "
+            + repr(self.launched))
+        argv = launches[0]
+        writable = {(path, os.path.realpath(str(target)))
+                    for path, target in pairs(argv) if path == "--write-dir"}
+        self.assertIn(
+            ("--write-dir", os.path.realpath(str(self.worktree))),
+            writable,
+            "Arbeitskopie fehlt als Schreibziel: " + repr(argv))
+        self.assertIn(
+            ("--write-dir", os.path.realpath(str(self.baseline))),
+            writable,
+            "Baseline fehlt als Schreibziel der Server-Sandbox: " + repr(argv))
+
+    def test_server_started_against_the_current_baseline_is_reused(self):
+        """Ein Server mit passender Baseline bleibt gesund.
+
+        Vorbedingung: Server über ``start_private_server()`` gestartet;
+        Health-Probe und Prozessstart sind Attrappen.
+        Aktion: ``private_server_healthy(<Arbeitskopie>)``.
+        Erwartung: gesund — Kontrolle dafür, dass die Baseline-Prüfung nicht
+        jede Serverdatei verwirft.
+        Fehlerfall: Ein gültiger Server wird unnötig neu gestartet.
+        """
+        self.start_server()
+        self.assertTrue(
+            self.module.private_server_healthy(str(self.worktree)),
+            "Server mit aktueller Baseline gilt nicht als gesund")
+
+    def test_server_started_against_another_baseline_is_not_reused(self):
+        """Emphatic: fremde Baseline → ungesund.
+
+        Vorbedingung: Server für Baseline A gestartet.
+        Aktion: ``BASELINE`` zeigt auf ein anderes Verzeichnis B; Health prüfen.
+        Erwartung: ungesund, damit der nächste Server B bindet.
+        Fehlerfall: Der Server für A wird für B wiederverwendet.
+        """
+        self.start_server()
+        other = self.root / "other-baseline"
+        other.mkdir()
+        self.module.BASELINE = str(other)
+        self.assertFalse(
+            self.module.private_server_healthy(str(self.worktree)),
+            "Server für eine andere Baseline wurde als gesund gewertet")
+
+    def test_server_is_not_reused_when_the_baseline_inode_is_replaced(self):
+        """Reconnect: neuer Baseline-Inode → ungesund.
+
+        Vorbedingung: Server für Baseline A gestartet.
+        Aktion: A wird wie bei ``ensure_baseline()`` gelöscht und neu erzeugt
+        (gleicher Pfad, neuer Inode); Health prüfen.
+        Erwartung: ungesund, damit der nächste Server den neuen Inode bindet.
+        Fehlerfall: Ein weiterlaufender Server schreibt in die gelöschte
+        Baseline.
+        """
+        self.start_server()
+        old_inode = self.baseline.stat().st_ino
+        archived = self.root / "baseline-old"
+        os.rename(self.baseline, archived)
+        self.baseline.mkdir()
+        self.assertNotEqual(old_inode, self.baseline.stat().st_ino,
+                            "Vorbedingung: neuer Inode muss sich unterscheiden")
+        self.assertFalse(
+            self.module.private_server_healthy(str(self.worktree)),
+            "Server mit ersetztem Baseline-Inode wurde als gesund gewertet")
+
+    def test_server_without_baseline_is_not_reused_after_a_baseline_appears(self):
+        """Ohne Baseline gestartet, jetzt mit Baseline → ungesund.
+
+        Vorbedingung: ``BASELINE`` leer; Server gestartet.
+        Aktion: Arbeitspaket erhält eine Baseline; Health prüfen.
+        Erwartung: ungesund, damit der nächste Server die Baseline bindet.
+        Fehlerfall: Der Server ohne Baseline bleibt in Benutzung und die
+        Baseline ist dort nicht schreibbar.
+        """
+        self.module.BASELINE = ""
+        self.start_server()
+        self.module.BASELINE = str(self.baseline)
+        self.assertFalse(
+            self.module.private_server_healthy(str(self.worktree)),
+            "Server ohne Baseline wurde trotz vorhandener Baseline verwendet")
+
+    def test_server_with_baseline_is_not_reused_after_the_baseline_disappears(self):
+        """Mit Baseline gestartet, Baseline weg → ungesund.
+
+        Vorbedingung: Server für Baseline A gestartet.
+        Aktion: ``BASELINE`` leeren (keine Baseline mehr); Health prüfen.
+        Erwartung: ungesund; der nächste Server bindet keine Baseline.
+        Fehlerfall: Ein Server bindet weiter eine nicht mehr erwartete
+        Baseline.
+        """
+        self.start_server()
+        self.module.BASELINE = ""
+        self.assertFalse(
+            self.module.private_server_healthy(str(self.worktree)),
+            "Server mit Baseline wurde ohne Baseline weiterverwendet")
+
+    def test_recreating_the_baseline_invalidates_the_running_server(self):
+        """ensure_baseline() macht einen laufenden Server unbrauchbar.
+
+        Vorbedingung: Server für Baseline A gestartet.
+        Aktion: ``ensure_baseline()`` mit Attrappe, die die Baseline unter
+        demselben Pfad neu anlegt (neuer Inode).
+        Erwartung: ``ensure_baseline()`` gelingt und der alte Server gilt
+        danach nicht mehr als gesund; der nächste Start bindet den neuen
+        Inode.
+        Fehlerfall: Der Server bleibt nach der Baseline-Neuerzeugung in
+        Benutzung und schreibt in die gelöschte Baseline.
+        """
+        self.start_server()
+
+        def fake_logged(argv, cwd=None, env=None):
+            self.baseline.mkdir()
+            return 0
+
+        self._patch(self.module, "_run_logged", fake_logged)
+        self.assertTrue(self.module.ensure_baseline(),
+                        "Baseline-Neuerzeugung schlug fehl")
+        self.assertFalse(
+            self.module.private_server_healthy(str(self.worktree)),
+            "Der laufende Server blieb nach der Baseline-Neuerzeugung gesund")
 
 
 if __name__ == "__main__":

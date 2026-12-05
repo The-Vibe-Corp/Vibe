@@ -1,6 +1,15 @@
 {
  "aenderungen": [
  {
+  "arbeitspaket": "GH-199",
+  "dateien": [
+   "bin/vibe_runner.py",
+   "bin/vibe_harness.py"
+  ],
+  "datum": "2026-12-05",
+  "grund": "GH-199: Die Baseline des Paket-Startstands wird jetzt auch als beschreibbares Schreibziel an die private Server-Sandbox des Agenten gebunden und in der Serverdatei mit Pfad und Inode-Identitaet festgehalten, sodass ein neu erzeugter Baseline-Inode einen Neustart des privaten Servers erzwingt; Prompt und Runner-Dokumentation nennen den Paketbranch als Ziel fuer Commits, und der Plattformtext beschreibt die Baseline als Scratch-Flaeche. Groesse und SHA-256 von bin/vibe_runner.py und bin/vibe_harness.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173."
+ },
+ {
   "arbeitspaket": "GH-180",
   "dateien": [
    "bin/web/nova-project-actions.js",
@@ -2124,9 +2133,9 @@
    "sha256": "8b4f5850bc31cb687e688169e6e92bfec34484867afcc60be5d83a7ea676f9c1"
   },
   {
-   "bytes": 107912,
+   "bytes": 108600,
    "path": "bin/vibe_runner.py",
-   "sha256": "4b126fc023b87667afdcf1e64db6f0cb737f4ebb1a5e239f6b2c798ea20a7654"
+   "sha256": "d3e63d725902fc1e16e6be9f887d124549e480aaacb0dcb00f97ade9ab5debb7"
   },
   {
    "bytes": 4672,
@@ -2174,9 +2183,9 @@
    "sha256": "ebac1396795537f9aeea633744f250b87bcb43c437844f0cca06c3477bc4bbc7"
   },
   {
-   "bytes": 27999,
+   "bytes": 28538,
    "path": "bin/vibe_harness.py",
-   "sha256": "a266321b9ca4d68b6b44ac58817411b6c57c5ecefea22f8b9f70d8466f538224"
+   "sha256": "9a3923922aed0525eceb4c10132b14d63395f6041b9154713f2a3c7bf94ca1c4"
   },
   {
    "bytes": 20560,

@@ -549,6 +549,12 @@ These rules apply to runner-managed work. User templates and project instruction
 - Keep secrets, personal configuration, and temporary artifacts out of commits and reports. A test assignment does not authorize extra paid requests or actions against production systems.
 - Prefer the simplest solution that fully meets the requirements. Avoid unrelated changes and speculative abstractions.
 
+### Scratch baseline
+
+- A writable, ephemeral copy of the package start state sits next to the worktree as `<worktree>-baseline`. It contains the committed files without `.git` and `.vibe`, and it is the scratch space for tests.
+- Do not commit in the baseline. Its history is disposable; carry results into the package branch, where commits and the finished ticket belong.
+- The baseline is deleted at the end of the package. If the baseline is not writable, work in the worktree and report the limitation instead of changing the setup.
+
 ### Package evidence and review
 
 - Work on the supplied ticket. Record the acceptance evidence appropriate to the task. The project defines its testing method; a dedicated tester or test-first workflow is not a platform default.
