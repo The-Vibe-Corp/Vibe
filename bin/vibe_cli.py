@@ -391,7 +391,7 @@ def cmd_github(
 ):
     """CLI-Zugang zu den GitHub-Funktionen (optional, pro Projekt)."""
     if name is None:
-        print(__doc__)
+        print(vibe_core.__doc__)
         sys.exit(2)
     out = out or sys.stdout
 
@@ -1616,7 +1616,7 @@ def cmd_remote_clone(rest, out=None):
     except ValueError as error:
         sys.exit(str(error))
     if not argument:
-        print(__doc__, file=out)
+        print(vibe_core.__doc__, file=out)
         return
     project = argument if _git_work_tree(argument) else ppath(argument)
     child = dict(os.environ)
@@ -3102,4 +3102,4 @@ def main():
         }
         table[c]()
     except (KeyError, IndexError):
-        print(__doc__)
+        print(vibe_core.__doc__)
