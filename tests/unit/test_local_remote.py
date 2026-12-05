@@ -109,6 +109,44 @@ class LocalRemoteCase(unittest.TestCase):
         self.assertIsNotNone(bare, "Bare-Pfad muss auflösbar sein")
         return bare
 
+    def config_get(self, project, key):
+        result = git(project, "config", "--get", key, check=False)
+        return result.stdout.strip() if result.returncode == 0 else ""
+
+    def config_get_all(self, project, key):
+        result = git(project, "config", "--get-all", key, check=False)
+        if result.returncode != 0:
+            return []
+        return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+    def symbolic_ref(self, project, ref):
+        result = git(project, "symbolic-ref", ref, check=False)
+        return result.stdout.strip() if result.returncode == 0 else ""
+
+    def current_branch(self, project):
+        return self.symbolic_ref(project, "HEAD").rsplit("/", 1)[-1]
+
+    def assert_clone_tracking(self, project, base="main"):
+        """Klon-äquivalente Verfolgung: Refspec, Fern-Ref, Upstream, origin/HEAD."""
+        self.assertEqual(
+            "origin", self.config_get(project, "branch." + base + ".remote"))
+        self.assertEqual(
+            "refs/heads/" + base,
+            self.config_get(project, "branch." + base + ".merge"))
+        self.assertIn(
+            "+refs/heads/*:refs/remotes/origin/*",
+            self.config_get_all(project, "remote.origin.fetch"))
+        self.assertEqual(
+            "refs/remotes/origin/" + base,
+            self.symbolic_ref(project, "refs/remotes/origin/HEAD"))
+        remote_ref = git(
+            project, "rev-parse", "--verify", "--quiet",
+            "refs/remotes/origin/" + base, check=False)
+        self.assertEqual(
+            0, remote_ref.returncode, "refs/remotes/origin/" + base + " fehlt")
+        self.assertEqual(
+            git_out(project, "rev-parse", base), remote_ref.stdout.strip())
+
     def remote_commit(self, project, bare, filename, content, message="fern"):
         """Legt einen Commit auf dem Fern-Integrationsstand ab."""
         seed = self.root / "seed"
@@ -235,6 +273,37 @@ class PrepareLocalRemoteTest(LocalRemoteCase):
         self.assertIn(bare, origin.replace("file://", ""))
         self.assertTrue(str(result.get("message") or "").strip())
 
+    def test_bootstrap_establishes_clone_tracking_for_the_base(self):
+        project = make_project(self.root)
+
+        self.module.prepare_local_remote(project, "main", self.env)
+
+        self.assert_clone_tracking(project, "main")
+
+    def test_rerun_restores_missing_clone_tracking(self):
+        """Ein vor GH-201 vorbereitetes Projekt gewinnt die Verfolgung beim
+        nächsten Lauf: fehlende Refspec, Upstream und origin/HEAD werden
+        ergänzt."""
+        project = make_project(self.root)
+        self.module.prepare_local_remote(project, "main", self.env)
+        # Zustand eines vor GH-201 vorbereiteten Projekts nachstellen.
+        for key in (
+            "branch.main.remote",
+            "branch.main.merge",
+            "remote.origin.fetch",
+        ):
+            git(project, "config", "--unset-all", key, check=False)
+        git(project, "symbolic-ref", "--delete",
+            "refs/remotes/origin/HEAD", check=False)
+        self.assertEqual("", self.config_get(project, "branch.main.remote"))
+        self.assertEqual([], self.config_get_all(project, "remote.origin.fetch"))
+        self.assertEqual(
+            "", self.symbolic_ref(project, "refs/remotes/origin/HEAD"))
+
+        self.module.prepare_local_remote(project, "main", self.env)
+
+        self.assert_clone_tracking(project, "main")
+
     def test_bootstrap_is_idempotent(self):
         project = make_project(self.root)
 
@@ -247,6 +316,7 @@ class PrepareLocalRemoteTest(LocalRemoteCase):
             ["origin"],
         )
         self.assertEqual(self.bare_of(project), second["bare"])
+        self.assert_clone_tracking(project, "main")
 
     def test_missing_bare_is_recreated_and_reseeded(self):
         project = self.make_local_project()
@@ -270,11 +340,14 @@ class PrepareLocalRemoteTest(LocalRemoteCase):
             git_out(self.bare_of(project), "rev-parse", "dev"),
             git_out(project, "rev-parse", "dev"),
         )
+        # Die Verfolgung gilt dem angegebenen Basisbranch, nicht dem HEAD.
+        self.assert_clone_tracking(project, "dev")
 
     def test_foreign_origin_is_not_touched(self):
         project = make_project(self.root)
         foreign = "https://example.invalid/owner/name.git"
         git(project, "remote", "add", "origin", foreign)
+        fetch_before = self.config_get_all(project, "remote.origin.fetch")
 
         result = self.module.prepare_local_remote(project, "main", self.env)
 
@@ -284,6 +357,13 @@ class PrepareLocalRemoteTest(LocalRemoteCase):
         message = str(result.get("message") or "")
         self.assertTrue(message.strip())
         self.assertNotIn("fatal", message.lower())
+        # Ein fremdes origin bekommt keine Klon-Verfolgung untergeschoben
+        # und seine vorhandene Refspec bleibt unverändert.
+        self.assertEqual("", self.config_get(project, "branch.main.remote"))
+        self.assertEqual(
+            fetch_before, self.config_get_all(project, "remote.origin.fetch"))
+        self.assertEqual(
+            "", self.symbolic_ref(project, "refs/remotes/origin/HEAD"))
 
     def test_github_project_gets_no_local_bare_repo(self):
         project = make_project(self.root, github=True)
@@ -293,6 +373,146 @@ class PrepareLocalRemoteTest(LocalRemoteCase):
 
         self.assertEqual(result["mode"], "github")
         self.assertFalse((self.data / "git" / key).exists())
+
+
+class LocalCloneTest(LocalRemoteCase):
+    """``make_local_clone`` macht aus einem frischen Projekt einen echten
+    Klon des verwalteten Bare-Repos; Arbeitsbaum und .vibe bleiben erhalten."""
+
+    def test_make_local_clone_creates_a_real_clone_and_keeps_the_worktree(self):
+        project = make_project(self.root)
+        head = git_out(project, "rev-parse", "HEAD")
+
+        self.module.make_local_clone(project, "main", self.env)
+
+        bare = self.bare_of(project)
+        self.assertTrue(Path(bare).is_dir())
+        origin = git_out(project, "remote", "get-url", "origin")
+        self.assertEqual(
+            os.path.realpath(origin.replace("file://", "")),
+            os.path.realpath(bare),
+            "origin muss auf das verwaltete Bare-Repo zeigen",
+        )
+        self.assertEqual(git_out(project, "rev-parse", "HEAD"), head)
+        self.assertEqual(self.current_branch(project), "main")
+        upstream = git(
+            project, "rev-parse", "--abbrev-ref", "--symbolic-full-name",
+            "@{upstream}", check=False)
+        self.assertEqual(0, upstream.returncode,
+                         "Upstream von main fehlt: " + upstream.stderr)
+        self.assertEqual("origin/main", upstream.stdout.strip())
+        self.assert_clone_tracking(project, "main")
+        self.assertEqual(git_out(bare, "rev-parse", "main"), head)
+        self.assertEqual(
+            (project / "README.md").read_text(encoding="utf-8"), "Inhalt\n")
+        self.assertEqual(
+            (project / ".vibe" / "project.env").read_text(encoding="utf-8"),
+            "TYPE=generic\n",
+            "Die unversionierte .vibe-Laufzeitdatei muss den Klon überleben",
+        )
+        self.assertEqual("", git_out(project, "status", "--porcelain"),
+                         "Der Klon darf keine Arbeitsbaumänderung erzeugen")
+
+    def test_make_local_clone_is_safe_to_repeat_and_keeps_later_work(self):
+        project = make_project(self.root)
+        head = git_out(project, "rev-parse", "HEAD")
+        self.module.make_local_clone(project, "main", self.env)
+        (project / "notiz.txt").write_text("bleibt\n", encoding="utf-8")
+        (project / ".vibe" / "state.json").write_text("{}\n", encoding="utf-8")
+
+        self.module.make_local_clone(project, "main", self.env)
+
+        self.assertEqual(git_out(project, "rev-parse", "HEAD"), head)
+        self.assertEqual(
+            (project / "notiz.txt").read_text(encoding="utf-8"), "bleibt\n")
+        self.assertTrue((project / ".vibe" / "state.json").is_file())
+        self.assert_clone_tracking(project, "main")
+
+
+class ConfigureCloneTrackingTest(LocalRemoteCase):
+    """``configure_clone_tracking`` ist der manuelle Weg für bestehende
+    Projekte: Klon-Verfolgung ohne .git-Ersatz."""
+
+    def test_configure_tracking_bootstraps_a_project_without_origin(self):
+        project = make_project(self.root)
+        head = git_out(project, "rev-parse", "HEAD")
+
+        self.module.configure_clone_tracking(project, "main", self.env)
+
+        self.assertTrue(Path(self.bare_of(project)).is_dir())
+        self.assert_clone_tracking(project, "main")
+        self.assertEqual(git_out(project, "rev-parse", "HEAD"), head)
+        self.assertEqual(
+            (project / ".vibe" / "project.env").read_text(encoding="utf-8"),
+            "TYPE=generic\n",
+        )
+
+    def test_configure_tracking_keeps_local_branches_hooks_and_config(self):
+        project = self.make_local_project()
+        git(project, "branch", "lokal", "HEAD")
+        git(project, "config", "--local", "vibe.testwert", "bleibt")
+        hook = project / ".git" / "hooks" / "pre-commit"
+        hook.write_text("#!/bin/sh\n", encoding="utf-8")
+        (project / "notiz.txt").write_text("bleibt\n", encoding="utf-8")
+        for key in (
+            "branch.main.remote",
+            "branch.main.merge",
+            "remote.origin.fetch",
+        ):
+            git(project, "config", "--unset-all", key, check=False)
+        git(project, "symbolic-ref", "--delete",
+            "refs/remotes/origin/HEAD", check=False)
+
+        self.module.configure_clone_tracking(project, "main", self.env)
+
+        self.assert_clone_tracking(project, "main")
+        # Kein .git-Ersatz: lokale Branches, Hooks, Konfiguration und
+        # unversionierte Arbeit bleiben bestehen.
+        self.assertEqual(
+            git_out(project, "rev-parse", "lokal"),
+            git_out(project, "rev-parse", "main"),
+        )
+        self.assertTrue(hook.is_file())
+        self.assertEqual(self.config_get(project, "vibe.testwert"), "bleibt")
+        self.assertEqual(
+            (project / "notiz.txt").read_text(encoding="utf-8"), "bleibt\n")
+
+    def test_configure_tracking_refuses_a_foreign_origin(self):
+        project = make_project(self.root)
+        foreign = "https://example.invalid/owner/name.git"
+        git(project, "remote", "add", "origin", foreign)
+
+        with self.assertRaises(ValueError) as refused:
+            self.module.configure_clone_tracking(project, "main", self.env)
+
+        message = str(refused.exception)
+        self.assertTrue(message.strip())
+        self.assertNotIn("fatal", message.lower())
+        self.assertTrue("origin" in message.lower() or "fremd" in message.lower(),
+                        message)
+        self.assertEqual(git_out(project, "remote", "get-url", "origin"), foreign)
+        self.assertEqual("", self.config_get(project, "branch.main.remote"))
+
+    def test_configure_tracking_refuses_github_mode(self):
+        project = make_project(self.root, github=True)
+
+        with self.assertRaises(ValueError) as refused:
+            self.module.configure_clone_tracking(project, "main", self.env)
+
+        self.assertIn("github", str(refused.exception).lower())
+
+    def test_configure_tracking_refuses_without_a_data_root(self):
+        project = make_project(self.root)
+
+        with self.assertRaises(ValueError):
+            self.module.configure_clone_tracking(project, "main", {})
+
+    def test_configure_tracking_refuses_a_non_repository(self):
+        project = self.root / "kein-repo"
+        project.mkdir()
+
+        with self.assertRaises(ValueError):
+            self.module.configure_clone_tracking(project, "main", self.env)
 
 
 class CreateBaselineTest(LocalRemoteCase):
@@ -630,6 +850,86 @@ class LocalAdaptorDeliveryTest(LocalAdaptorCase):
 
 
 class LocalAdaptorPullTest(LocalAdaptorCase):
+    def _tracked_file(self, name="datei.txt", content="basis\n"):
+        path = self.project / name
+        path.write_text(content, encoding="utf-8")
+        git(self.project, "add", "-A")
+        git(self.project, "commit", "-q", "-m", "Basis " + name)
+        git(self.project, "push", "-q", self.bare, "main")
+        return path
+
+    def _incoming_change_on_dirty_file(self):
+        path = self._tracked_file()
+        path.write_text("lokal\n", encoding="utf-8")
+        self.remote_commit(self.project, self.bare, "datei.txt", "fern\n")
+        return path
+
+    def test_ff_pull_refuses_unstaged_changes_to_an_incoming_file(self):
+        path = self._incoming_change_on_dirty_file()
+        local_head = git_out(self.project, "rev-parse", "HEAD")
+
+        ok, message = self.adaptor.ff_pull("main")
+
+        self.assertFalse(ok)
+        self.assertEqual(path.read_text(encoding="utf-8"), "lokal\n",
+                         "Unstaged Änderung darf nicht verworfen werden")
+        self.assertEqual(git_out(self.project, "rev-parse", "HEAD"), local_head)
+        self.assertIn("datei.txt", message)
+        self.assertNotIn("verworfen", message.lower())
+        self.assertNotIn("fatal:", message)
+        self.assertIn(
+            "datei.txt", git_out(self.project, "diff", "--name-only"))
+
+    def test_ff_pull_refuses_staged_changes_to_an_incoming_file(self):
+        path = self._tracked_file()
+        path.write_text("lokal\n", encoding="utf-8")
+        git(self.project, "add", "datei.txt")
+        local_head = git_out(self.project, "rev-parse", "HEAD")
+        self.remote_commit(self.project, self.bare, "datei.txt", "fern\n")
+
+        ok, message = self.adaptor.ff_pull("main")
+
+        self.assertFalse(ok)
+        self.assertEqual(path.read_text(encoding="utf-8"), "lokal\n")
+        self.assertEqual(git_out(self.project, "rev-parse", "HEAD"), local_head)
+        self.assertIn(
+            "datei.txt", git_out(self.project, "diff", "--cached", "--name-only"),
+            "Auch die Staging-Änderung muss unangetastet bleiben")
+        self.assertIn("datei.txt", message)
+        self.assertNotIn("verworfen", message.lower())
+        self.assertNotIn("fatal:", message)
+
+    def test_ff_pull_keeps_changes_to_files_outside_the_incoming_base(self):
+        path = self._tracked_file()
+        path.write_text("lokal\n", encoding="utf-8")
+        tip = self.remote_commit(self.project, self.bare, "andere.txt", "fern\n")
+
+        ok, _message = self.adaptor.ff_pull("main")
+
+        self.assertTrue(ok)
+        self.assertEqual(git_out(self.project, "rev-parse", "HEAD"), tip)
+        self.assertEqual(path.read_text(encoding="utf-8"), "lokal\n",
+                         "Unbeteiligte Änderung muss der Fast-Forward behalten")
+        self.assertTrue((self.project / "andere.txt").is_file())
+
+    def test_divergent_ff_pull_keeps_dirty_incoming_files(self):
+        path = self._tracked_file()
+        path.write_text("lokal\n", encoding="utf-8")
+        (self.project / "lokal.txt").write_text("lokal\n", encoding="utf-8")
+        git(self.project, "add", "lokal.txt")
+        git(self.project, "commit", "-q", "-m", "lokal")
+        local_head = git_out(self.project, "rev-parse", "HEAD")
+        self.remote_commit(self.project, self.bare, "datei.txt", "fern\n")
+
+        ok, message = self.adaptor.ff_pull("main")
+
+        self.assertFalse(ok)
+        self.assertEqual(git_out(self.project, "rev-parse", "HEAD"), local_head)
+        self.assertEqual(path.read_text(encoding="utf-8"), "lokal\n",
+                         "Auch bei gescheitertem Fast-Forward kein Verwerfen")
+        self.assertNotIn("verworfen", message.lower())
+        self.assertNotIn("fatal:", message)
+
     def test_ff_pull_updates_the_integration_checkout(self):
         tip = self.remote_commit(
             self.project, self.bare, "remote.txt", "remote\n")
@@ -1061,6 +1361,76 @@ class RemoteSubcommandTest(LocalRemoteCase):
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(git_out(project, "rev-parse", "HEAD"), tip)
+
+
+class VibeCliRemoteCloneTest(LocalRemoteCase):
+    """Öffentlicher Befehl ``vibe remote-clone`` (manueller Klon-Zustand)."""
+
+    VIBE = REPO / "bin" / "vibe"
+
+    def run_vibe(self, *args):
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith("VIBE") and not key.startswith("GIT_")}
+        env.update(GIT_ENV)
+        env.update(self.env)
+        env.update({
+            "VIBE_NO_CONTAINER": "1",
+            "VIBE_CONFIG_FILE": str(
+                Path(self.env["HOME"]) / ".config" / "vibe" / "config.json"),
+            "VIBE_RUNTIME": str(Path(self.env["VIBE"]) / "_logs"),
+            "VIBE_STATE": str(Path(self.env["VIBE"]) / "_toolchain"),
+        })
+        return subprocess.run(
+            [sys.executable, str(self.VIBE), *[str(arg) for arg in args]],
+            env=env, capture_output=True, text=True, timeout=120, check=False,
+        )
+
+    def test_remote_clone_configures_an_existing_local_project(self):
+        project = make_project(self.root)
+
+        result = self.run_vibe("remote-clone", project, "--base", "main")
+
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertTrue(Path(self.bare_of(project)).is_dir())
+        self.assert_clone_tracking(project, "main")
+
+    def test_remote_clone_is_idempotent(self):
+        project = make_project(self.root)
+        first = self.run_vibe("remote-clone", project, "--base", "main")
+        self.assertEqual(0, first.returncode, first.stdout + first.stderr)
+        head = git_out(project, "rev-parse", "HEAD")
+
+        second = self.run_vibe("remote-clone", project, "--base", "main")
+
+        self.assertEqual(0, second.returncode, second.stdout + second.stderr)
+        self.assertEqual(git_out(project, "rev-parse", "HEAD"), head)
+        self.assert_clone_tracking(project, "main")
+
+    def test_remote_clone_refuses_a_foreign_origin_without_modifying_it(self):
+        project = make_project(self.root)
+        foreign = "https://example.invalid/owner/name.git"
+        git(project, "remote", "add", "origin", foreign)
+
+        result = self.run_vibe("remote-clone", project, "--base", "main")
+
+        combined = result.stdout + result.stderr
+        self.assertEqual(1, result.returncode, combined)
+        self.assertNotIn("Traceback", combined)
+        self.assertNotIn("fatal:", combined)
+        self.assertEqual(git_out(project, "remote", "get-url", "origin"), foreign)
+        self.assertEqual("", self.config_get(project, "branch.main.remote"))
+
+    def test_remote_clone_fails_friendly_outside_a_repository(self):
+        project = self.root / "kein-repo"
+        project.mkdir()
+
+        result = self.run_vibe("remote-clone", project, "--base", "main")
+
+        combined = result.stdout + result.stderr
+        self.assertEqual(1, result.returncode, combined)
+        self.assertNotIn("Traceback", combined)
+        self.assertNotIn("fatal:", combined)
+        self.assertTrue(combined.strip(), "Es muss eine verständliche Meldung geben")
 
 
 if __name__ == "__main__":

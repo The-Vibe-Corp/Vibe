@@ -1648,15 +1648,18 @@ class ScaffoldCase(unittest.TestCase):
             VIBE_RUNTIME=str(self.root / "_logs"),
             VIBE_STATE=str(self.root / "_toolchain"),
             VIBE_INSTALL=str(REPO),
+            VIBE_DATA=str(self.root / "_data"),
             GIT_CONFIG_GLOBAL=os.devnull,
             GIT_CONFIG_NOSYSTEM="1",
             GIT_TERMINAL_PROMPT="0",
         )
 
-    def run_cli(self, *args):
+    def run_cli(self, *args, extra_env=None):
+        env = self.env()
+        env.update(extra_env or {})
         return subprocess.run(
             [sys.executable, str(CLI), *args],
-            cwd=str(self.root), env=self.env(), stdin=subprocess.DEVNULL,
+            cwd=str(self.root), env=env, stdin=subprocess.DEVNULL,
             capture_output=True, text=True, timeout=180)
 
 
@@ -1782,6 +1785,108 @@ class GitignoreTest(ScaffoldCase):
 
         self.assertEqual(0, second.returncode, second.stdout + second.stderr)
         self.assertEqual(before, gitignore.read_bytes())
+
+
+class LocalCloneScaffoldTest(ScaffoldCase):
+    """``vibe new`` hinterlässt ein echtes Klon-Repo des lokalen Remotes."""
+
+    def git_try(self, cwd, *argv):
+        return subprocess.run(
+            ["git", *[str(arg) for arg in argv]], cwd=str(cwd),
+            env=self.env(), capture_output=True, text=True, timeout=60,
+            check=False)
+
+    def test_cmd_new_creates_a_tracking_clone_of_the_local_remote(self):
+        result = self.run_cli("new", "p1", "generic")
+
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        project = self.root / "p1"
+        branch = git_out(project, "symbolic-ref", "--short", "HEAD").strip()
+        origin = self.git_try(project, "remote", "get-url", "origin")
+        self.assertEqual(0, origin.returncode, "origin fehlt: " + origin.stderr)
+        origin_url = origin.stdout.strip()
+        bare = Path(origin_url.replace("file://", ""))
+        self.assertTrue(bare.is_dir(), "origin muss auf ein Bare-Repo zeigen")
+        self.assertTrue(
+            str(bare.resolve()).startswith(str((self.root / "_data").resolve())),
+            "Bare-Repo muss in der isolierten VIBE_DATA liegen: " + origin_url,
+        )
+        self.assertEqual(
+            "true", git_out(bare, "rev-parse", "--is-bare-repository").strip())
+        self.assertEqual(
+            git_out(project, "rev-parse", "HEAD").strip(),
+            git_out(bare, "rev-parse", branch).strip(),
+            "HEAD muss dem Basisstand des Bare-Repos entsprechen",
+        )
+        upstream = self.git_try(
+            project, "rev-parse", "--abbrev-ref", "--symbolic-full-name",
+            "@{upstream}")
+        self.assertEqual(0, upstream.returncode,
+                         "Upstream fehlt: " + upstream.stderr)
+        self.assertEqual("origin/" + branch, upstream.stdout.strip())
+        remote = self.git_try(
+            project, "config", "--get", "branch." + branch + ".remote")
+        self.assertEqual("origin", remote.stdout.strip(), remote.stderr)
+        merge = self.git_try(
+            project, "config", "--get", "branch." + branch + ".merge")
+        self.assertEqual(
+            "refs/heads/" + branch, merge.stdout.strip(), merge.stderr)
+        fetch = self.git_try(
+            project, "config", "--get-all", "remote.origin.fetch")
+        self.assertIn(
+            "+refs/heads/*:refs/remotes/origin/*", fetch.stdout)
+        head = self.git_try(
+            project, "symbolic-ref", "refs/remotes/origin/HEAD")
+        self.assertEqual(
+            "refs/remotes/origin/" + branch, head.stdout.strip(), head.stderr)
+        self.assertTrue(
+            any(word in result.stdout.lower()
+                for word in ("remote", "klon", "origin")),
+            "Die Ausgabe muss den lokalen Remote nennen: " + result.stdout,
+        )
+
+    def test_cmd_new_leaves_vibe_state_untracked_and_ignored(self):
+        result = self.run_cli("new", "p2", "generic")
+
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        project = self.root / "p2"
+        env_path = project / ".vibe" / "project.env"
+        self.assertTrue(env_path.is_file(),
+                        "Die Laufzeitdatei .vibe/project.env muss den Klon überleben")
+        self.assertIn("TYPE=generic", env_path.read_text(encoding="utf-8"))
+        tracked = git_out(project, "ls-files")
+        self.assertFalse(
+            [line for line in tracked.splitlines()
+             if line == ".vibe" or line.startswith(".vibe/")],
+            "Keine .vibe-Datei darf versioniert sein: " + tracked,
+        )
+        check = subprocess.run(
+            ["git", "-C", str(project), "check-ignore", "-q",
+             ".vibe/project.env"],
+            env=self.env(), capture_output=True, text=True)
+        self.assertEqual(0, check.returncode,
+                         ".vibe/project.env muss ignoriert bleiben")
+        status = subprocess.run(
+            ["git", "-C", str(project), "status", "--porcelain"],
+            env=self.env(), capture_output=True, text=True)
+        self.assertEqual("", status.stdout.strip(),
+                         "Ein frischer Klon muss sauber sein: " + status.stdout)
+
+    def test_cmd_new_survives_an_unusable_data_root(self):
+        """Ein kaputter Datenordner darf die Projektanlage nicht scheitern
+        lassen; das Projekt bleibt ohne lokalen Remote nutzbar."""
+        blocked = self.root / "blocked-data"
+        blocked.write_text("kein Ordner\n", encoding="utf-8")
+
+        result = self.run_cli("new", "p3", "generic",
+                              extra_env={"VIBE_DATA": str(blocked)})
+
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        project = self.root / "p3"
+        self.assertTrue((project / "AGENTS.md").is_file())
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual("", git_out(project, "remote").strip(),
+                         "Ohne Datenwurzel darf kein halber origin entstehen")
 
 
 class TemplateTest(unittest.TestCase):

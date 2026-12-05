@@ -38,8 +38,16 @@ metadata; it never runs builds, installations, or project commands.
 - `vibe init <name> [type]` copies `templates/common` and `templates/<type>`
   into an existing directory without overwriting files, ensures `.gitignore`
   excludes `.vibe/`, and does not commit.
-- `vibe new` creates the directory under the Vibe workspace and runs
-  `git init` plus an initial commit.
+- `vibe new` creates the directory under the Vibe workspace, runs
+  `git init` plus an initial commit, and then turns the repository into a real
+  clone of the managed local bare remote (`$VIBE_DATA`): `origin` points at the
+  bare repository, and the base branch tracks `origin` with `origin/HEAD` set.
+  The worktree and ignored `.vibe` files are preserved. If the data root is not
+  usable the project is still created; the next run prepares the remote.
+- `vibe remote-clone <project|path> [--base <branch>]` establishes the same
+  clone-equivalent tracking for an existing local project without replacing
+  `.git`, so local branches, hooks, and configuration survive. It refuses
+  GitHub projects, foreign origins, missing data roots, and non-repositories.
 - `vibe clone <url> [name] [--branch <branch>]` checks out a repository, adds
   missing template files, keeps non-managed environment keys, remaps project
   agents to local agents, and stores github.com repositories as
@@ -63,7 +71,8 @@ view has five tabs.
 
 ## Entry points
 
-- CLI: `vibe roots`, `vibe types`, `vibe init`, `vibe new`, `vibe clone`.
+- CLI: `vibe roots`, `vibe types`, `vibe init`, `vibe new`, `vibe clone`,
+  `vibe remote-clone`.
 - HTTP: `/api/roots`, `/api/init`, `/api/new`, `/api/types`, `/api/clone`,
   `/api/guide` (project assistant).
 - Files: `<state>/vibe.json`, `<project>/.vibe/project.env`,

@@ -1,6 +1,16 @@
 {
  "aenderungen": [
  {
+  "arbeitspaket": "GH-201",
+  "dateien": [
+   "bin/vibe",
+   "bin/vibe_cli.py",
+   "bin/vibe_remote.py"
+  ],
+  "datum": "2026-12-05",
+  "grund": "GH-201: Der lokale Git-Workflow bildet jetzt einen echten Klon des verwalteten Bare-Remotes ab: vibe new legt ueber make_local_clone einen tatsaechlichen Klon an (Arbeitsbaum und ignorierte .vibe-Dateien bleiben erhalten), prepare_local_remote und der neue Befehl vibe remote-clone richten Refspec, Upstream und origin/HEAD klon-aequivalent ein, ohne ein fremdes origin oder bestehende Projektkonfiguration zu ersetzen. F7: ff_pull verweigert den Fast-Forward bei uncommitteten Aenderungen an eingehenden Dateien, statt sie zu verwerfen. Groesse und SHA-256 von bin/vibe, bin/vibe_cli.py und bin/vibe_remote.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173."
+ },
+ {
   "arbeitspaket": "GH-199",
   "dateien": [
    "bin/vibe_runner.py",
@@ -2123,9 +2133,9 @@
    "sha256": "f5e9382967c9833066a55808829f3750fc8e1181b170cafd222c37048bb49a77"
   },
   {
-   "bytes": 5504,
+   "bytes": 5650,
    "path": "bin/vibe",
-   "sha256": "4d95ec8998d74286c352a40aeb7e36b8ba400be3affa1b3a4e6c42597d59c2d1"
+   "sha256": "13f38a1a9122db637b5b4fdfd5e93146b19c957f34d9087359097cbfe24af2e7"
   },
   {
    "bytes": 893,
@@ -2158,9 +2168,9 @@
    "sha256": "67786f599154a9d780ed134f5584ced5c7c3cfcd1f045b437767ba367dcacf5a"
   },
   {
-   "bytes": 113836,
+   "bytes": 116402,
    "path": "bin/vibe_cli.py",
-   "sha256": "bf40c0259929c763b3a437898c756a0f3494605ce58ddf14119c517c661826cc"
+   "sha256": "81b6b54280022cd8c823cb7ba32f99c3767481c0a065c4cd398b6c80df60e293"
   },
   {
    "bytes": 164208,
@@ -2243,9 +2253,9 @@
    "sha256": "ba9ff5c1816f042a0ef6c0703a4cc4314cbf98d3f20e2048a88db0c9c12a0460"
   },
   {
-   "bytes": 28537,
+   "bytes": 38656,
    "path": "bin/vibe_remote.py",
-   "sha256": "dd54daee93481ecac4831caf18165d01f4afcaab2fb5336cc5240ac238a912e7"
+   "sha256": "b3d2ba9d769efd10d76472b0cc767d64530b6d58e965580f258052f587d2234f"
   },
   {
    "bytes": 82011,

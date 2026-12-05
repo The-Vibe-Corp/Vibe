@@ -61,9 +61,17 @@ the integration checkout, and remove the worktree, branch, and baseline.
   `$VIBE_DATA/git/<project-key>/<project-key>.git`; `VIBE_DATA` defaults to
   `<workspace>/_data`. The runner sets `origin` to that path once, seeds a
   missing base branch from `HEAD`, and never overwrites a divergent base. A
-  missing bare repository or base branch is recreated on the next run. Existing
-  local projects need no command: the next package adds `origin` automatically;
-  manual migration and rollback steps are recorded with GH-161.
+  missing bare repository or base branch is recreated on the next run. Remote
+  preparation also establishes clone-equivalent tracking for the base branch
+  (`remote.origin.fetch`, `branch.<base>.remote/merge`, and symbolic
+  `origin/HEAD`) without touching a foreign origin. Existing local projects
+  gain this on the next package, or explicitly with
+  `vibe remote-clone <project|path> [--base <branch>]`; no migration is needed.
+- Before `remote-ff-pull` fast-forwards the integration checkout it compares
+  the incoming change set with staged and unstaged changes. If an incoming file
+  is dirty, the fast-forward is refused with the affected paths and HEAD,
+  worktree, and index stay untouched; dirty files outside the incoming set do
+  not block the update.
 - In local mode the runner publishes the accepted branch only after all gates
   pass: `github-complete` pushes the branch and fast-forwards the bare base,
   then `remote-ff-pull` fast-forwards the integration checkout. Divergence

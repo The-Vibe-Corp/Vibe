@@ -34,6 +34,7 @@ import tempfile
 
 DATA_ENV = "VIBE_DATA"
 REMOTE_NAME = "origin"
+CLONE_REFSPEC = "+refs/heads/*:refs/remotes/origin/*"
 GIT_TIMEOUT = 120
 
 
@@ -207,11 +208,49 @@ def _same_location(one, two):
     return os.path.realpath(_strip_file_url(one)) == os.path.realpath(two)
 
 
+def _config_values(project, key):
+    """Alle Werte eines mehrfach belegbaren Git-Schlüssels."""
+    completed = _git(project, "config", "--get-all", key)
+    if completed.returncode != 0:
+        return []
+    return [line.strip() for line in (completed.stdout or "").splitlines() if line.strip()]
+
+
+def _config_value(project, key):
+    """Einzelner Git-Konfigurationswert oder leer."""
+    completed = _git(project, "config", "--get", key)
+    if completed.returncode != 0:
+        return ""
+    return _output(completed)
+
+
+def _symbolic_ref(project, ref):
+    """Ziel eines symbolischen Refs oder leer."""
+    completed = _git(project, "symbolic-ref", "--quiet", ref)
+    if completed.returncode != 0:
+        return ""
+    return _output(completed)
+
+
 def _is_managed_origin(project, root=None):
     """Prüft, ob ``origin`` auf das verwaltete Bare-Repo zeigt."""
     origin = _origin_url(project)
     bare = bare_repo_path(project, root=root)
     return bool(origin and bare and _same_location(origin, bare))
+
+
+def _is_managed_clone(project, bare, base):
+    """Klon-äquivalenter Zustand für Basisbranch ``base`` liegt bereits vor."""
+    if not _same_location(_origin_url(project), bare):
+        return False
+    if _config_value(project, "branch." + base + ".remote") != REMOTE_NAME:
+        return False
+    if _config_value(project, "branch." + base + ".merge") != "refs/heads/" + base:
+        return False
+    remote_ref = "refs/remotes/origin/" + base
+    if _git(project, "rev-parse", "--verify", "--quiet", remote_ref).returncode != 0:
+        return False
+    return _symbolic_ref(project, "refs/remotes/origin/HEAD") == remote_ref
 
 
 def is_managed_local_remote(project, environ=None):
@@ -286,6 +325,229 @@ def _ensure_bare(project, base, bare):
         )
 
 
+def _ensure_tracking(project, bare, base):
+    """Richtet klon-äquivalente Verfolgung des Basisbranchs ``base`` ein.
+
+    Eine fremde ``origin``-URL wird nie angefasst: die Refspec wird nur
+    ergänzt, wenn sie fehlt, und der Abruf adressiert das validierte Bare-Repo
+    direkt. Liefert ``True``, wenn tatsächlich etwas ergänzt wurde."""
+    changed = False
+    if CLONE_REFSPEC not in _config_values(project, "remote.origin.fetch"):
+        added = _git(project, "config", "--add", "remote.origin.fetch", CLONE_REFSPEC)
+        if added.returncode != 0:
+            _detail("Refspec setzen", added)
+            raise RemoteError(
+                "Klon-Verfolgung konnte nicht eingerichtet werden "
+                "(remote.origin.fetch)."
+            )
+        changed = True
+    fetched = _git(project, "fetch", "--quiet", bare, CLONE_REFSPEC)
+    if fetched.returncode != 0:
+        _detail("Klon-Verfolgung abrufen", fetched)
+        raise RemoteError(
+            "Klon-Verfolgung konnte nicht eingerichtet werden: Abruf vom "
+            "lokalen Remote fehlgeschlagen."
+        )
+    remote_ref = "refs/remotes/origin/" + base
+    if _git(project, "rev-parse", "--verify", "--quiet", remote_ref).returncode != 0:
+        raise RemoteError(
+            "Basisbranch " + base + " ist im lokalen Remote nicht vorhanden."
+        )
+    settings = (
+        ("branch." + base + ".remote", REMOTE_NAME),
+        ("branch." + base + ".merge", "refs/heads/" + base),
+    )
+    for key, value in settings:
+        if _config_value(project, key) == value:
+            continue
+        configured = _git(project, "config", key, value)
+        if configured.returncode != 0:
+            _detail("Verfolgung setzen", configured)
+            raise RemoteError(
+                "Klon-Verfolgung konnte nicht eingerichtet werden (" + key + ")."
+            )
+        changed = True
+    if _symbolic_ref(project, "refs/remotes/origin/HEAD") != remote_ref:
+        linked = _git(project, "symbolic-ref", "refs/remotes/origin/HEAD", remote_ref)
+        if linked.returncode != 0:
+            _detail("origin/HEAD setzen", linked)
+            raise RemoteError(
+                "Klon-Verfolgung konnte nicht eingerichtet werden (origin/HEAD)."
+            )
+        changed = True
+    return changed
+
+
+def _require_work_tree(project):
+    if not _is_work_tree(project):
+        raise RemoteError(
+            project + " ist kein Git-Arbeitsbaum; ein lokaler Remote kann "
+            "nicht vorbereitet werden."
+        )
+
+
+def _resolve_base(project, base):
+    """Basisbranch: ausdrückliche Angabe vor dem aktuellen Branch."""
+    base_name = str(base or "").strip()
+    if base_name:
+        return base_name
+    current = _symbolic_branch(project)
+    if not current:
+        raise RemoteError("Kein Basisbranch angegeben und der Kopf ist nicht auf einem Branch.")
+    return current
+
+
+def _ensure_local_bare(project, base, environ):
+    """Validiert Arbeitsbaum und Datenwurzel und legt das Bare-Repo an."""
+    _require_work_tree(project)
+    root = data_root(environ)
+    if not root:
+        raise RemoteError(
+            "Keine Datenablage (VIBE_DATA): der lokale Remote ist nicht "
+            "verfügbar."
+        )
+    bare = bare_repo_path(project, root=root)
+    _ensure_bare(project, base, bare)
+    origin = _origin_url(project)
+    if origin and not _same_location(origin, bare):
+        raise RemoteError(
+            "Origin zeigt auf ein anderes Ziel (" + origin + "); der lokale "
+            "Klon-Zustand wird nicht eingerichtet."
+        )
+    return bare
+
+
+def make_local_clone(project, base=None, environ=None):
+    """Macht aus einem frischen Projekt einen echten Klon des Bare-Remotes.
+
+    Die Arbeitskopie bleibt unverändert (auch unversionierte und ignorierte
+    ``.vibe``-Dateien); nur ``.git`` wird durch das geklonte Repository
+    ersetzt. Ein bereits eingerichteter Klon wird nicht erneut getauscht."""
+    project = str(project)
+    _require_work_tree(project)
+    base_name = _resolve_base(project, base)
+    current = _symbolic_branch(project)
+    if current != base_name:
+        raise RemoteError(
+            "Der aktuelle Branch ("
+            + (current or "kein Branch")
+            + ") entspricht nicht dem Basisbranch "
+            + base_name
+            + "; ein Klon wird nicht angelegt."
+        )
+    project_real = os.path.realpath(project)
+    git_path = os.path.join(project_real, ".git")
+    if os.path.islink(git_path) or os.path.isfile(git_path):
+        raise RemoteError(
+            ".git ist eine Datei oder ein symbolischer Link; ein lokaler Klon "
+            "wird aus Sicherheitsgründen nicht angelegt."
+        )
+    if not os.path.isdir(git_path):
+        raise RemoteError(project + " hat kein .git-Verzeichnis.")
+    bare = _ensure_local_bare(project, base_name, environ)
+    head = _git(project, "rev-parse", "--verify", "HEAD")
+    if head.returncode != 0:
+        _detail("Projektstand lesen", head)
+        raise RemoteError("Der Projektstand konnte nicht gelesen werden.")
+    head_sha = _output(head)
+    if _is_managed_clone(project, bare, base_name):
+        changed = _ensure_tracking(project, bare, base_name)
+        message = "Klon des lokalen Remotes bereits eingerichtet: " + bare
+        if changed:
+            message = "Klon-Verfolgung ergänzt: " + bare
+        return {
+            "mode": "local",
+            "bare": bare,
+            "base": base_name,
+            "changed": changed,
+            "message": message,
+        }
+    parent = os.path.dirname(project_real)
+    try:
+        staging = tempfile.mkdtemp(prefix=".vibe-clone-", dir=parent)
+    except OSError as error:
+        raise RemoteError("Klon-Ordner konnte nicht angelegt werden: " + str(error)) from error
+    try:
+        clone_dir = os.path.join(staging, "clone")
+        cloned = _git(
+            parent,
+            "clone",
+            "--quiet",
+            "--no-hardlinks",
+            "--branch",
+            base_name,
+            bare,
+            clone_dir,
+        )
+        if cloned.returncode != 0:
+            _detail("Klon anlegen", cloned)
+            raise RemoteError(
+                "Projekt konnte nicht als Klon des lokalen Remotes angelegt werden."
+            )
+        clone_head = _git(clone_dir, "rev-parse", "--verify", "HEAD")
+        if clone_head.returncode != 0 or _output(clone_head) != head_sha:
+            raise RemoteError("Der Klon stimmt nicht mit dem Projektstand überein.")
+        retired = os.path.join(staging, "altes-git")
+        os.rename(git_path, retired)
+        try:
+            os.rename(os.path.join(clone_dir, ".git"), git_path)
+        except OSError:
+            os.rename(retired, git_path)
+            raise
+    except OSError as error:
+        raise RemoteError(
+            "Projekt konnte nicht als Klon des lokalen Remotes angelegt werden: "
+            + str(error)
+        ) from error
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    _ensure_tracking(project, bare, base_name)
+    return {
+        "mode": "local",
+        "bare": bare,
+        "base": base_name,
+        "changed": True,
+        "message": "Lokaler Klon des Remotes eingerichtet: " + bare,
+    }
+
+
+def configure_clone_tracking(project, base=None, environ=None):
+    """Richtet für ein bestehendes Projekt die Klon-Verfolgung ein.
+
+    Anders als :func:`make_local_clone` wird ``.git`` nicht ersetzt: lokale
+    Branches, Hooks und Konfiguration bleiben erhalten."""
+    project = str(project)
+    _require_work_tree(project)
+    root = data_root(environ)
+    if not root:
+        raise RemoteError(
+            "Keine Datenablage (VIBE_DATA): der lokale Remote ist nicht "
+            "verfügbar."
+        )
+    mode = remote_mode(project, environ)
+    if mode == "github":
+        raise RemoteError(
+            "GitHub ist für dieses Projekt aktiv; die lokale Klon-Verfolgung "
+            "wird nicht eingerichtet."
+        )
+    if mode == "foreign":
+        raise RemoteError(
+            "Origin zeigt auf ein fremdes Ziel; die lokale Klon-Verfolgung "
+            "wird nicht eingerichtet. Bitte die Herkunft prüfen."
+        )
+    base_name = _resolve_base(project, base)
+    bare = bare_repo_path(project, root=root)
+    _ensure_bare(project, base_name, bare)
+    changed = _ensure_tracking(project, bare, base_name)
+    return {
+        "mode": "local",
+        "bare": bare,
+        "base": base_name,
+        "changed": changed,
+        "message": "Klon-Verfolgung eingerichtet: " + bare,
+    }
+
+
 def prepare_local_remote(project, base, environ=None):
     """Bereitet den lokalen Bare-Remote vor und liefert einen Statusbericht.
 
@@ -323,6 +585,7 @@ def prepare_local_remote(project, base, environ=None):
         }
     bare = bare_repo_path(project, root=root)
     _ensure_bare(project, base, bare)
+    _ensure_tracking(project, bare, base)
     return {"mode": "local", "bare": bare, "message": "Lokaler Remote bereit: " + bare}
 
 
@@ -662,25 +925,27 @@ class LocalAdaptor(RemoteAdaptor):
             line.strip() for line in (incoming.stdout or "").splitlines() if line.strip()
         ]
         dirty = set()
-        for args in (("diff", "--name-only"), ("diff", "--name-only", "--cached")):
+        for args in (("diff", "--name-only", "--cached"), ("diff", "--name-only")):
             completed = _git(self.project, *args)
-            if completed.returncode == 0:
-                dirty.update(
-                    line.strip() for line in (completed.stdout or "").splitlines() if line.strip()
-                )
-        discarded = []
-        for name in incoming_files:
-            if name in dirty:
-                discarded.append(name)
-                _git(self.project, "checkout", "-q", "HEAD", "--", name)
+            if completed.returncode != 0:
+                _detail("Arbeitsbaum prüfen", completed)
+                return False, "Arbeitsbaum konnte nicht geprüft werden."
+            dirty.update(
+                line.strip() for line in (completed.stdout or "").splitlines() if line.strip()
+            )
+        blocked = [name for name in incoming_files if name in dirty]
+        if blocked:
+            return False, (
+                "Fast-Forward auf "
+                + reference
+                + " verweigert: uncommittete Änderungen würden überschrieben: "
+                + ", ".join(blocked)
+            )
         merged = _git(self.project, "merge", "--ff-only", reference)
         if merged.returncode != 0:
             _detail("Fast-Forward", merged)
             return False, "Fast-Forward auf " + reference + " nicht möglich."
-        message = "Integrationsstand auf " + reference + " nachgezogen."
-        if discarded:
-            message += " Uncommittete Änderungen verworfen: " + ", ".join(discarded)
-        return True, message
+        return True, "Integrationsstand auf " + reference + " nachgezogen."
 
 
 class GitHubAdaptor(RemoteAdaptor):
