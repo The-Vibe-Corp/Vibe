@@ -52,6 +52,15 @@ Zusätzlich gilt:
   lesend, damit ein Agent seine Sandbox-Konfiguration nicht für spätere Läufe
   verändern kann.
 
+Mit ``--project-read-only`` bleibt das Projektverzeichnis selbst schreibgeschützt
+(Agenten- und Paketläufe). Das Projekt bleibt dabei das Positional für
+Zustands- und opencode-Ablage; nur das Projekt selbst fällt aus den
+Schreibzielen. Vom Git-Zustand werden gezielt ``objects``, ``refs``, ``logs``
+und der Git-Ordner einer verknüpften Arbeitskopie beschreibbar gebunden, nicht
+der ganze gemeinsame Git-Ordner. Damit bleiben ``config``, ``hooks`` und
+``info`` schreibgeschützt, während Commits aus einer Arbeitskopie weiter
+funktionieren.
+
 Das Wurzeldateisystem wird nur lesend eingebunden. Netzwerk bleibt verfügbar,
 damit Modell- und MCP-Verbindungen funktionieren. Lesezugriffe auf das
 Dateisystem werden nicht eingeschränkt; deshalb ist die Sandbox eine
@@ -553,6 +562,56 @@ def git_common_dir(project):
     return os.path.realpath(path) if path else ""
 
 
+def git_write_dirs(project, chdir=None):
+    """Nur die für Commits nötigen Git-Zustandsordner (AP9-T2).
+
+    Der gemeinsame Git-Ordner enthält auch ``config``, ``hooks`` und ``info``.
+    Diese dürfen aus einer Sandbox nicht beschreibbar sein, weil ein Agent
+    sonst Hooks oder die Git-Konfiguration für den Runner-Merge verändern
+    könnte. Schreibbar bleiben nur ``objects``, ``refs`` und ``logs`` im
+    gemeinsamen Ordner sowie der Git-Ordner einer verknüpften Arbeitskopie
+    (dort liegt der Index). Fehlende Verzeichnisse werden angelegt, damit
+    bubblewrap sie binden kann. Kein Git-Repository: leere Liste.
+    """
+    common = git_common_dir(project)
+    if not common:
+        return []
+    result = [
+        os.path.join(common, "objects"),
+        os.path.join(common, "refs"),
+        os.path.join(common, "logs"),
+    ]
+    worktree_git_dir = ""
+    try:
+        checked = subprocess.run(
+            [
+                "git",
+                "-C",
+                os.path.realpath(chdir or project),
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-dir",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if checked.returncode == 0:
+            worktree_git_dir = checked.stdout.strip()
+    except OSError:
+        worktree_git_dir = ""
+    if worktree_git_dir:
+        worktree_git_dir = os.path.realpath(worktree_git_dir)
+        if worktree_git_dir != common and worktree_git_dir not in result:
+            result.append(worktree_git_dir)
+    for directory in result:
+        try:
+            os.makedirs(directory, exist_ok=True)
+        except OSError:
+            pass
+    return result
+
+
 def _cache_dirs(tools):
     result = []
     for tool in tools:
@@ -590,8 +649,13 @@ def _map_opencode_write_dir(directories):
     return result
 
 
-def status(project):
-    """Beschreibt die Sandbox-Konfiguration, ohne Programme zu starten."""
+def status(project, project_read_only=False):
+    """Beschreibt die Sandbox-Konfiguration, ohne Programme zu starten.
+
+    ``project_read_only`` nimmt das Projektverzeichnis selbst aus den
+    Schreibzielen; der Zustandsordner und die opencode-DB bleiben an das
+    Projekt gebunden.
+    """
     project = os.path.realpath(project)
     values = read_env_file(os.path.join(project, ".vibe", "project.env"))
     enabled = values.get("SANDBOX", "off").strip().lower() in (
@@ -619,12 +683,17 @@ def status(project):
             caches = []
             error = str(exception) if not error else error + "; " + str(exception)
         write_dirs = list(permitted)
-        for value in [project, normalize_dir(WRITE_DIRS_DEFAULT)] + caches + [state]:
+        defaults = [normalize_dir(WRITE_DIRS_DEFAULT)] + caches + [state]
+        if not project_read_only:
+            defaults.insert(0, project)
+        for value in defaults:
             if value not in write_dirs:
                 write_dirs.append(value)
     else:
         caches = []
         write_dirs = list(permitted)
+    if project_read_only:
+        write_dirs = [directory for directory in write_dirs if directory != project]
     write_dirs = _map_opencode_write_dir(write_dirs)
     bwrap = os.environ.get("VIBE_BWRAP") or shutil.which("bwrap")
     return {
@@ -902,7 +971,15 @@ def runtime_dir():
     return ""
 
 
-def bwrap_argv(project, command, bwrap=None, runtime=None, extra_write_dirs=(), chdir=None):
+def bwrap_argv(
+    project,
+    command,
+    bwrap=None,
+    runtime=None,
+    extra_write_dirs=(),
+    chdir=None,
+    project_read_only=False,
+):
     """Baut die bubblewrap-Argumentliste; verändert keine Projektdateien.
 
     ``runtime`` bindet ausschließlich den Rückfrageordner ``questions``
@@ -911,11 +988,14 @@ def bwrap_argv(project, command, bwrap=None, runtime=None, extra_write_dirs=(), 
     unerreichbar; ohne ``runtime`` entstehen keine Bindungen.
     ``extra_write_dirs`` sind zusätzlich beschreibbar (z. B. die Paket-
     Arbeitskopie), ``chdir`` überschreibt das Arbeitsverzeichnis der Sandbox.
-    Ohne die neuen Angaben bleibt die Argumentliste unverändert.
+    ``project_read_only`` nimmt das Projekt selbst aus den Schreibzielen und
+    bindet vom Git-Zustand nur ``objects``, ``refs``, ``logs`` und den
+    Git-Ordner einer verknüpften Arbeitskopie. Ohne die neuen Angaben bleibt
+    die Argumentliste unverändert.
     """
     if not command:
         raise ValueError("Kein Befehl angegeben")
-    state = status(project)
+    state = status(project, project_read_only=project_read_only)
     if not state["enabled"]:
         raise ValueError("Sandbox ist aus")
     if state["error"]:
@@ -952,10 +1032,12 @@ def bwrap_argv(project, command, bwrap=None, runtime=None, extra_write_dirs=(), 
     if state_path not in directories:
         directories.append(state_path)
     # In einer Arbeitskopie liegt der beschreibbare Git-Zustand im
-    # Integrationsprojekt; ohne diese Freigabe scheitert jeder Commit.
-    common = git_common_dir(project)
-    if common and common not in directories:
-        directories.append(common)
+    # Integrationsprojekt; ohne diese Freigabe scheitert jeder Commit. Gebunden
+    # werden gezielt nur die schreibbaren Teile (AP9-T2), nicht der ganze
+    # gemeinsame Ordner mit config/hooks/info.
+    for directory in git_write_dirs(project, chdir=chdir):
+        if directory not in directories:
+            directories.append(directory)
     for directory in directories:
         problem = _ensure_dir(directory)
         if problem:
@@ -1098,7 +1180,14 @@ def bwrap_argv(project, command, bwrap=None, runtime=None, extra_write_dirs=(), 
     return argv
 
 
-def run(project, command, runtime=None, extra_write_dirs=(), chdir=None):
+def run(
+    project,
+    command,
+    runtime=None,
+    extra_write_dirs=(),
+    chdir=None,
+    project_read_only=False,
+):
     """Führt den Befehl aus; bei aktiver Sandbox ausschließlich über bwrap."""
     if not command:
         print("Kein Befehl angegeben.", file=sys.stderr)
@@ -1135,6 +1224,7 @@ def run(project, command, runtime=None, extra_write_dirs=(), chdir=None):
             runtime=runtime,
             extra_write_dirs=extra_write_dirs,
             chdir=chdir,
+            project_read_only=project_read_only,
         )
     except ValueError as error:
         print(str(error), file=sys.stderr)
@@ -1191,6 +1281,7 @@ def main(argv=None):
     runtime_opt = None
     chdir_opt = None
     extra_dirs = []
+    project_read_only = False
     command = []
     while arguments:
         argument = arguments.pop(0)
@@ -1216,6 +1307,8 @@ def main(argv=None):
             enabled_only = True
         elif argument == "--print-command":
             print_command = True
+        elif argument == "--project-read-only":
+            project_read_only = True
         elif argument == "--remove-state":
             remove_state_only = True
         elif argument in ("-h", "--help"):
@@ -1242,7 +1335,7 @@ def main(argv=None):
         if not command:
             print("Kein Befehl angegeben.", file=sys.stderr)
             return 2
-        state = status(project)
+        state = status(project, project_read_only=project_read_only)
         runtime = runtime_opt if runtime_opt is not None else runtime_dir()
         if runtime:
             problem = _ensure_dir(
@@ -1261,6 +1354,7 @@ def main(argv=None):
                             runtime=runtime,
                             extra_write_dirs=extra_dirs,
                             chdir=chdir_opt,
+                            project_read_only=project_read_only,
                         )
                     )
                 )
@@ -1271,7 +1365,7 @@ def main(argv=None):
             return 2
         return 0
     if not command:
-        state = status(project)
+        state = status(project, project_read_only=project_read_only)
         if as_json:
             print(json.dumps(state, ensure_ascii=False, indent=1))
         else:
@@ -1283,6 +1377,7 @@ def main(argv=None):
         runtime=runtime_opt,
         extra_write_dirs=extra_dirs,
         chdir=chdir_opt,
+        project_read_only=project_read_only,
     )
 
 

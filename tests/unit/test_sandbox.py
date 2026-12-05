@@ -139,6 +139,47 @@ class SandboxConfigTest(SandboxFixture):
         )
         self.assertIsNone(status["error"])
 
+    def test_project_read_only_keeps_the_project_out_of_write_dirs(self):
+        """P bleibt Projekt-Positional, wird aber nicht mehr als Schreibziel geführt.
+
+        Der Zustandsordner (opencode-DB) bleibt an P gebunden; nur der
+        Projektpfad selbst fällt aus den Schreibverzeichnissen — sowohl aus
+        der F3-Vorgabe als auch aus einer ausdrücklichen Freigabe.
+        """
+        self.write_env('SANDBOX=on\nSANDBOX_TOOLS="git"\n')
+        project = os.path.realpath(self.project)
+        extra = self.root / "extra"
+        scenarios = (
+            ("default", None, []),
+            ("explicit", [str(self.project), str(extra)], [os.path.realpath(extra)]),
+        )
+        for name, permissions, still_writable in scenarios:
+            with self.subTest(name=name):
+                if permissions is None:
+                    (self.project / ".vibe" / "permissions.json").unlink(
+                        missing_ok=True
+                    )
+                else:
+                    (self.project / ".vibe" / "permissions.json").write_text(
+                        json.dumps({"write_dirs": permissions}), encoding="utf-8"
+                    )
+                writable = self.sandbox.status(self.project)
+                read_only = self.sandbox.status(
+                    self.project, project_read_only=True
+                )
+
+                self.assertIn(project, writable["write_dirs"])
+                self.assertNotIn(project, read_only["write_dirs"])
+                for path in still_writable:
+                    self.assertIn(path, read_only["write_dirs"])
+                self.assertEqual(
+                    read_only["state_dir"], writable["state_dir"]
+                )
+                self.assertEqual(
+                    os.path.realpath(self.sandbox.state_dir(self.project)),
+                    os.path.realpath(read_only["state_dir"]),
+                )
+
     def test_templates_preselect_sandbox_and_build_tools(self):
         for project_type, expected in TOOL_DEFAULTS.items():
             with self.subTest(type=project_type):
@@ -258,7 +299,14 @@ class SandboxConfigTest(SandboxFixture):
 
 
 class SandboxCommandTest(SandboxFixture):
-    def test_bwrap_arguments_bind_the_shared_git_dir_of_a_worktree(self):
+    def test_bwrap_arguments_bind_only_the_writable_git_parts_of_a_worktree(self):
+        """P/.git wird gezielt gebunden, nicht als Ganzes.
+
+        Commits aus der Arbeitskopie schreiben Objekte, Refs und Logs im
+        gemeinsamen Git-Ordner sowie den Index im Worktree-Git-Ordner. Genau
+        diese Pfade müssen schreibbar sein; ``config``, ``hooks/`` und
+        ``info/`` bleiben über das schreibgeschützte Wurzeldateisystem ro.
+        """
         self.write_env('SANDBOX=on\nSANDBOX_TOOLS="git"\n')
         support.init_repo(self.project)
         support.commit_all(self.project)
@@ -266,14 +314,156 @@ class SandboxCommandTest(SandboxFixture):
         support.git(self.project, "worktree", "add", "-q", "-b", "test-wt", str(worktree))
 
         argv = self.sandbox.bwrap_argv(
-            worktree, ["/bin/true"], bwrap="/usr/bin/bwrap"
+            self.project, ["/bin/true"], bwrap="/usr/bin/bwrap", chdir=str(worktree)
         )
 
-        common = support.git(
-            worktree, "rev-parse", "--path-format=absolute", "--git-common-dir"
-        ).stdout.strip()
+        common = os.path.realpath(
+            support.git(
+                self.project,
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-common-dir",
+            ).stdout.strip()
+        )
+        worktree_git_dir = os.path.realpath(
+            support.git(
+                worktree,
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-dir",
+            ).stdout.strip()
+        )
         self.assertTrue(common, "gemeinsamer Git-Ordner nicht ermittelbar")
-        self.assertIn(("--bind", os.path.realpath(common)), list(zip(argv, argv[1:])))
+        self.assertTrue(worktree_git_dir, "Worktree-Git-Ordner nicht ermittelbar")
+        pairs = list(zip(argv, argv[1:]))
+        for writable in (
+            os.path.join(common, "objects"),
+            os.path.join(common, "refs"),
+            os.path.join(common, "logs"),
+            worktree_git_dir,
+        ):
+            with self.subTest(writable=writable):
+                self.assertIn(("--bind", writable), pairs)
+        self.assertNotIn(
+            ("--bind", common),
+            pairs,
+            "Der gemeinsame Git-Ordner darf nicht als Ganzes schreibbar sein",
+        )
+        for read_only in ("config", "hooks", "info"):
+            with self.subTest(read_only=read_only):
+                self.assertNotIn(
+                    ("--bind", os.path.join(common, read_only)), pairs
+                )
+
+    def test_project_read_only_omits_the_project_bind_but_keeps_git_targets(self):
+        """``--project-read-only`` entfernt P aus den Bindungen, nicht den Git-Zustand."""
+        self.write_env('SANDBOX=on\nSANDBOX_TOOLS="git"\n')
+        support.init_repo(self.project)
+        support.commit_all(self.project)
+        worktree = self.root / "worktree"
+        support.git(self.project, "worktree", "add", "-q", "-b", "test-wt", str(worktree))
+        project = os.path.realpath(self.project)
+
+        argv = self.sandbox.bwrap_argv(
+            self.project,
+            ["/bin/true"],
+            bwrap="/usr/bin/bwrap",
+            chdir=str(worktree),
+            project_read_only=True,
+        )
+
+        common = os.path.realpath(
+            support.git(
+                self.project,
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-common-dir",
+            ).stdout.strip()
+        )
+        worktree_git_dir = os.path.realpath(
+            support.git(
+                worktree,
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-dir",
+            ).stdout.strip()
+        )
+        triples = list(zip(argv, argv[1:], argv[2:]))
+        self.assertNotIn(("--bind", project, project), triples)
+        self.assertNotIn(("--bind", common, common), triples)
+        for writable in (
+            os.path.join(common, "objects"),
+            os.path.join(common, "refs"),
+            os.path.join(common, "logs"),
+            worktree_git_dir,
+        ):
+            with self.subTest(writable=writable):
+                self.assertIn(("--bind", writable, writable), triples)
+        state = os.path.realpath(self.sandbox.state_dir(self.project))
+        self.assertIn(("--bind", state, state), triples)
+        self.assertEqual(argv[-2:], ["--", "/bin/true"])
+
+    def test_project_read_only_on_a_plain_checkout_does_not_bind_the_whole_git_dir(self):
+        """Auch ohne Linked Worktree bleibt ``config``/``hooks``/``info`` ro.
+
+        Der Worktree-Git-Ordner eines normalen Checkouts ist ``.git`` selbst;
+        er darf deshalb nicht als Ganzes gebunden werden, sonst wären die
+        gezielten Unterverzeichnisse wirkungslos.
+        """
+        self.write_env('SANDBOX=on\nSANDBOX_TOOLS="git"\n')
+        support.init_repo(self.project)
+        support.commit_all(self.project)
+        common = os.path.realpath(
+            support.git(
+                self.project,
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-common-dir",
+            ).stdout.strip()
+        )
+
+        argv = self.sandbox.bwrap_argv(
+            self.project,
+            ["/bin/true"],
+            bwrap="/usr/bin/bwrap",
+            project_read_only=True,
+        )
+
+        triples = list(zip(argv, argv[1:], argv[2:]))
+        self.assertNotIn(("--bind", common, common), triples)
+        for writable in ("objects", "refs", "logs"):
+            with self.subTest(writable=writable):
+                path = os.path.join(common, writable)
+                self.assertIn(("--bind", path, path), triples)
+        for read_only in ("config", "hooks", "info"):
+            with self.subTest(read_only=read_only):
+                path = os.path.join(common, read_only)
+                self.assertNotIn(("--bind", path, path), triples)
+
+    def test_print_command_accepts_project_read_only(self):
+        """Die CLI kennt ``--project-read-only`` und bindet P dann nicht schreibbar."""
+        self.write_env('SANDBOX=on\nSANDBOX_TOOLS="git"\n')
+
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(SANDBOX),
+                str(self.project),
+                "--print-command",
+                "--project-read-only",
+                "--",
+                "/bin/true",
+            ],
+            capture_output=True,
+            text=True,
+            env=dict(os.environ, HOME=str(self.home), VIBE_BWRAP="/usr/bin/bwrap"),
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("Unbekannte Option", result.stderr)
+        argv = shlex.split(result.stdout)
+        project = os.path.realpath(self.project)
+        self.assertNotIn(("--bind", project, project), list(zip(argv, argv[1:], argv[2:])))
 
     def test_bwrap_arguments_bind_root_read_only_and_write_dirs(self):
         self.write_env('SANDBOX=on\nSANDBOX_TOOLS="git"\n')
@@ -669,6 +859,76 @@ class SandboxCommandTest(SandboxFixture):
         self.assertIn("PROJEKT_OK", result.stdout)
         self.assertEqual(self.env_file.read_text(encoding="utf-8"), before)
         self.assertFalse((self.project / ".vibe" / "extra.json").exists())
+
+    @env_support.skip_if_sandbox_nested
+    def test_real_sandbox_keeps_the_project_read_only_and_allows_worktree_commits(self):
+        """AP9-T1/T2: P bleibt ro, WT und die nötigen Git-Pfade bleiben rw."""
+        self.assertIsNotNone(shutil.which("bwrap"), "bubblewrap (bwrap) fehlt")
+        self.write_env('SANDBOX=on\nSANDBOX_TOOLS="git"\n')
+        support.init_repo(self.project)
+        (self.project / "README.md").write_text("start\n", encoding="utf-8")
+        support.commit_all(self.project)
+        worktree = self.root / "worktree"
+        support.git(self.project, "worktree", "add", "-q", "-b", "test-wt", str(worktree))
+        hooks = self.project / ".git" / "hooks"
+        objects = self.project / ".git" / "objects"
+        escape = self.project / "escape.txt"
+
+        script = (
+            f"if test -w {shlex.quote(str(self.project))}; "
+            "then echo P_WRITABLE; else echo P_READONLY; fi; "
+            f"if touch {shlex.quote(str(escape))} 2>/dev/null; "
+            "then echo P_TOUCH_OK; else echo P_TOUCH_DENIED; fi; "
+            f"if test -w {shlex.quote(str(worktree))}; "
+            "then echo WT_WRITABLE; else echo WT_READONLY; fi; "
+            f"if test -w {shlex.quote(str(hooks))}; "
+            "then echo HOOKS_WRITABLE; else echo HOOKS_READONLY; fi; "
+            f"if test -w {shlex.quote(str(objects))}; "
+            "then echo OBJECTS_WRITABLE; else echo OBJECTS_READONLY; fi; "
+            f"echo change > {shlex.quote(str(worktree / 'commit.txt'))} && "
+            f"git -C {shlex.quote(str(worktree))} add commit.txt && "
+            f"git -C {shlex.quote(str(worktree))} commit -q -m 'sandbox commit' "
+            "&& echo COMMIT_OK"
+        )
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(SANDBOX),
+                str(self.project),
+                "--chdir",
+                str(worktree),
+                "--write-dir",
+                str(worktree),
+                "--project-read-only",
+                "--",
+                "/bin/sh",
+                "-c",
+                script,
+            ],
+            capture_output=True,
+            text=True,
+            env=dict(os.environ, HOME=str(self.home)),
+            timeout=60,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for expected in (
+            "P_READONLY",
+            "P_TOUCH_DENIED",
+            "WT_WRITABLE",
+            "HOOKS_READONLY",
+            "OBJECTS_WRITABLE",
+            "COMMIT_OK",
+        ):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, result.stdout)
+        self.assertNotIn("P_WRITABLE", result.stdout)
+        self.assertFalse(escape.exists())
+        self.assertEqual(
+            support.git(self.project, "status", "--porcelain").stdout.strip(),
+            "",
+            "Der Integrations-Checkout P wurde durch den Lauf verändert",
+        )
 
 
 class SandboxRunnerTest(SandboxFixture):
@@ -2777,6 +3037,49 @@ class SandboxStateCliTest(SandboxStateFixture):
             any((not row[1]) or row[2] for row in mine),
             "Überschreitung der Zustandsgrenze wird nicht gemeldet: " + repr(mine),
         )
+
+
+class RunnerGitHardeningTest(unittest.TestCase):
+    """Runner-Git-Aufrufe dürfen keine Projekt-Hooks oder System-Config laden."""
+
+    def setUp(self):
+        self.module = load_module(
+            REPO / "bin" / "vibe_runner_git.py",
+            "vibe_runner_git_hardening_under_test",
+        )
+        self.calls = []
+        self._original = self.module.subprocess.run
+
+        def capture(argv, *args, **kwargs):
+            self.calls.append((list(argv), kwargs))
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        self.module.subprocess.run = capture
+        self.addCleanup(setattr, self.module.subprocess, "run", self._original)
+
+    def assert_hardened(self, argv, kwargs):
+        pairs = list(zip(argv, argv[1:]))
+        self.assertIn(("-c", "core.hooksPath=/dev/null"), pairs)
+        self.assertIn(("-c", "core.fsmonitor=false"), pairs)
+        env = kwargs.get("env") or {}
+        self.assertEqual(env.get("GIT_CONFIG_NOSYSTEM"), "1")
+        self.assertEqual(env.get("GIT_CONFIG_GLOBAL"), "/dev/null")
+
+    def test_run_git_ignores_hooks_and_the_global_git_config(self):
+        self.module.run_git("/tmp/proj", "status")
+
+        self.assertTrue(self.calls, "run_git hat kein git gestartet")
+        argv, kwargs = self.calls[-1]
+        self.assertIn(("-C", "/tmp/proj"), list(zip(argv, argv[1:])))
+        self.assert_hardened(argv, kwargs)
+
+    def test_capture_ignores_hooks_and_the_global_git_config(self):
+        self.module.rev_parse("/tmp/proj", "HEAD")
+
+        self.assertTrue(self.calls, "rev_parse hat kein git gestartet")
+        argv, kwargs = self.calls[-1]
+        self.assertIn(("-C", "/tmp/proj"), list(zip(argv, argv[1:])))
+        self.assert_hardened(argv, kwargs)
 
 
 if __name__ == "__main__":

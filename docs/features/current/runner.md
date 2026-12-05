@@ -28,6 +28,15 @@ verification, review, and integration. Handoff and closure are separate steps.
   registered as a worktree and is deleted with the worktree at package end.
 - `.vibe/project.env` is copied read-only (`0444`) and never written back;
   `TICKET-<ID>.json` is the visible runtime ticket copy.
+- The integration project `P` is read-only in the agent, private-server, and
+  package-verification sandboxes. Only the worktree and baseline are writable;
+  from `P/.git` just `objects`, `refs`, `logs`, and the worktree Git directory
+  are bound, so commits work while `config`, `hooks`, and `info` stay
+  read-only. Runner-side Git calls disable project hooks and the user's global
+  configuration, and a changed `P/.git/config` blocks the merge.
+- Package verification (`VERIFY_PACKAGE`) runs against the worktree with `P`
+  read-only, so tests cannot change the integration checkout. Final
+  verification on `P` keeps `P` writable explicitly.
 - `AGENTS.md` is copied as a working note unless the project copy has
   uncommitted changes; then the package uses the committed version.
 
@@ -111,3 +120,4 @@ AP05.md's branch pattern and `TICKETS.md` gate are historical; the worktree, tic
 - [F22](../F22.md) — questions on failed preflight; [F27](../F27.md) — resume despite changes; [GH-58](../GH-58.md) — autonomous setting honored
 - [V-022](../V-022.md) — Git order rule; [V-023](../V-023.md) — merged packages recognized; [V-027](../V-027.md) — former limit behavior (removed by GH-99)
 - [GH-99](../GH-99.md) — package-owned sessions and costs; run-behaviour removal
+- [GH-199](../GH-199.md) — writable baseline; [GH-202](../GH-202.md) — read-only project and targeted Git writes

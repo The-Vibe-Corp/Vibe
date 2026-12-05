@@ -1,6 +1,16 @@
 {
  "aenderungen": [
  {
+  "arbeitspaket": "GH-202",
+  "dateien": [
+   "bin/vibe_runner.py",
+   "bin/vibe_runner_git.py",
+   "bin/vibe_sandbox.py"
+  ],
+  "datum": "2026-12-05",
+  "grund": "GH-202: Das Projektverzeichnis P bleibt in Agenten-, Server- und Paketpruefungs-Sandboxes schreibgeschuetzt (--project-read-only); nur objects, refs, logs und der Git-Ordner einer verknuepften Arbeitskopie werden beschreibbar gebunden, config/hooks/info bleiben ro. Runner-Git-Aufrufe setzen core.hooksPath=/dev/null, core.fsmonitor=false, GIT_CONFIG_NOSYSTEM=1 und GIT_CONFIG_GLOBAL=/dev/null; ein Config-Digest blockiert den Merge nach einer waehrend des Pakets veraenderten P/.git/config. Groesse und SHA-256 von bin/vibe_runner.py, bin/vibe_runner_git.py und bin/vibe_sandbox.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173."
+ },
+ {
   "arbeitspaket": "GH-201",
   "dateien": [
    "bin/vibe",
@@ -2143,14 +2153,14 @@
    "sha256": "8b4f5850bc31cb687e688169e6e92bfec34484867afcc60be5d83a7ea676f9c1"
   },
   {
-   "bytes": 108600,
+   "bytes": 109705,
    "path": "bin/vibe_runner.py",
-   "sha256": "d3e63d725902fc1e16e6be9f887d124549e480aaacb0dcb00f97ade9ab5debb7"
+   "sha256": "22da41853fae2281978d627e75538563c2c381764f76011f2a2b839450d1a8bd"
   },
   {
-   "bytes": 4672,
+   "bytes": 5287,
    "path": "bin/vibe_runner_git.py",
-   "sha256": "5d14d3ae5816784d5a10fe36bcf65c320a5f6783397793ab82805b5341a2bb9e"
+   "sha256": "f2992ebe639cb72f0ac527aaf9e8495e2cf803a7665fa6f85b966dca75910ff5"
   },
   {
    "bytes": 1796,
@@ -2263,9 +2273,9 @@
    "sha256": "7dda7f5f3fe873e98e9fc9456c81ff67d7be2bcf3897506c236c714c9336236c"
   },
   {
-   "bytes": 48945,
+   "bytes": 52470,
    "path": "bin/vibe_sandbox.py",
-   "sha256": "bb0db2b1cf4096280b746e03921cf8f5d9776d3f754bc76b3e29b6c3c34899c3"
+   "sha256": "f2c3723ac1e63936dbaff7aeac36830a261086791a5487ceda8ae41ba74070a8"
   },
   {
    "bytes": 17143,
