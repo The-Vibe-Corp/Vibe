@@ -432,6 +432,21 @@ def server_is_up():
     )
 
 
+def _baseline_identity():
+    """Identität der aktuellen Baseline für die Server-Wiederverwendung."""
+    if not BASELINE or not os.path.isdir(BASELINE):
+        return None
+    try:
+        info = os.stat(BASELINE)
+    except OSError:
+        return None
+    return {
+        "path": os.path.realpath(BASELINE),
+        "device": info.st_dev,
+        "inode": info.st_ino,
+    }
+
+
 def private_server_url():
     try:
         with open(SERVER_JSON, encoding="utf-8") as handle:
@@ -472,7 +487,9 @@ def private_server_healthy(directory):
     recorded = data.get("write_dir")
     if not isinstance(recorded, str) or not recorded:
         return False
-    return os.path.realpath(recorded) == os.path.realpath(directory)
+    if os.path.realpath(recorded) != os.path.realpath(directory):
+        return False
+    return data.get("baseline") == _baseline_identity()
 
 
 def private_free_port():
@@ -492,6 +509,7 @@ def private_server_file_write(url, port, directory):
         "port": int(port),
         "password_file": PASSWORD_FILE,
         "write_dir": os.path.realpath(directory),
+        "baseline": _baseline_identity(),
     }
     try:
         with open(SERVER_JSON, "w", encoding="utf-8") as handle:
@@ -543,6 +561,9 @@ def start_private_server(directory):
     url = "http://127.0.0.1:%s" % port
     wrap = []
     if SANDBOX_STATE == "on":
+        write_dirs = ["--write-dir", directory]
+        if BASELINE and os.path.isdir(BASELINE):
+            write_dirs.extend(["--write-dir", BASELINE])
         wrap = _python(
             os.path.join(BIN, "vibe_sandbox.py"),
             P,
@@ -550,8 +571,7 @@ def start_private_server(directory):
             RUNTIME,
             "--chdir",
             directory,
-            "--write-dir",
-            directory,
+            *write_dirs,
             "--",
         )
     for path in (SERVER_JSON, SERVER_PID_FILE):
@@ -974,7 +994,7 @@ def ensure_baseline():
                 os.unlink(BASELINE)
         except OSError:
             return False
-    return (
+    ok = (
         _run_logged(
             _python(
                 PACKAGES_PY,
@@ -989,6 +1009,9 @@ def ensure_baseline():
         )
         == 0
     )
+    if ok and SERVER_JSON:
+        stop_private_server()
+    return ok
 
 
 def _safe_component(value):
@@ -2629,7 +2652,7 @@ def _run_package_loop():
             "beschreibbare Baseline des Startstands (nur committete Dateien, "
             "ohne .vibe) liegt unter %s. Sie ist reine Scratch-Fläche für "
             "Tests, fließt nicht zurück und wird am Paketende gelöscht. "
-            "Committe dort mit dem Präfix '%s:'.\n"
+            "Committe im Paketbranch mit dem Präfix '%s:'.\n"
             "Vor dem Abschluss müssen im Paketbranch vorliegen: ein Commit mit "
             "Präfix '%s:', das Ticket in %s/TICKET-%s.json mit state \"done\" "
             "und ausgefüllten Feldern commit (Hash im Paketbranch) und test "
@@ -2674,8 +2697,7 @@ def _run_package_loop():
             if os.path.realpath(RESUME_WORKTREE) != os.path.realpath(WT):
                 tee(
                     "HINWEIS: Sitzungsarbeitskopie %s ist nicht der aktuelle "
-                    "Arbeitsbaum %s; die Sitzung wird nicht fortgesetzt."
-                    % (RESUME_WORKTREE, WT)
+                    "Arbeitsbaum %s; die Sitzung wird nicht fortgesetzt." % (RESUME_WORKTREE, WT)
                 )
                 RESUME_SESSION = ""
         if not RESUME_SESSION and HARNESS != "pi" and os.path.isfile(RUNS_PY):

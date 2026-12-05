@@ -22,10 +22,10 @@ verification, review, and integration. Handoff and closure are separate steps.
 - A writable, ephemeral baseline of the package start state sits next to the
   worktree (`<worktree>-baseline`). It is built with `git archive` from the
   committed base (registered `base_commit` on reconnect), so it contains no
-  `.git`, no `.vibe`, and no untracked or ignored files. The runner passes it
-  to the agent and to verification as an additional `--write-dir`; it is
-  scratch space only, is not registered as a worktree, and is deleted with the
-  worktree at package end.
+  `.git`, no `.vibe`, and no untracked or ignored files. The agent's private
+  server sandbox mounts it writable; nothing is committed there. It is scratch
+  space only: results and commits belong in the package branch. It is not
+  registered as a worktree and is deleted with the worktree at package end.
 - `.vibe/project.env` is copied read-only (`0444`) and never written back;
   `TICKET-<ID>.json` is the visible runtime ticket copy.
 - `AGENTS.md` is copied as a working note unless the project copy has

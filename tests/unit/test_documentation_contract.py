@@ -179,18 +179,22 @@ MARK_START = "<!-- vibe:general-rules -->"
 MARK_END = "<!-- /vibe:general-rules -->"
 PLATFORM_FILENAME = "platform_instructions.md"
 
-# The title heading plus the four section headings from the ticket's
-# platform suggestion.
+# The title heading plus the section headings of the platform text. The
+# scratch-baseline heading documents the ephemeral `<worktree>-baseline`
+# directory next to the package worktree.
 SECTION_HEADINGS = (
     "## Vibe platform instructions",
     "### Workspace and checks",
+    "### Scratch baseline",
     "### Package evidence and review",
     "### Commit and ticket handoff",
     "### Runner-owned Git operations",
 )
 
 # Meaningful, stable fragments the platform text must keep: the verdict gate,
-# review file name, ticket handoff file/fields and the runner-owned Git rule.
+# review file name, ticket handoff file/fields, the runner-owned Git rule and
+# the scratch-baseline contract (location, contents, no commits, end-of-package
+# deletion and the not-writable fallback).
 PLATFORM_FRAGMENTS = (
     "Verdict: PASS",
     "Verdict: CHANGES REQUIRED",
@@ -205,6 +209,13 @@ PLATFORM_FRAGMENTS = (
     "continue that merge",
     "Do not start another merge, abort, rebase, or choose one side wholesale.",
     "commits with a subject starting `<ID>:`",
+    "`<worktree>-baseline`",
+    "without `.git` and `.vibe`",
+    "scratch space for tests",
+    "Do not commit in the baseline",
+    "carry results into the package branch",
+    "deleted at the end of the package",
+    "If the baseline is not writable, work in the worktree and report",
 )
 
 GERMAN_RULE_HEADINGS = (
