@@ -1,6 +1,14 @@
 {
  "aenderungen": [
  {
+  "arbeitspaket": "GH-207",
+  "dateien": [
+   "VERSION"
+  ],
+  "datum": "2026-12-05",
+  "grund": "GH-207: Repository-Version auf 0.20.0 angehoben. Groesse und SHA-256 des VERSION-Eintrags wurden aktualisiert."
+ },
+ {
   "arbeitspaket": "GH-203",
   "dateien": [
    "bin/vibe",
@@ -2151,7 +2159,7 @@
   {
    "bytes": 7,
    "path": "VERSION",
-   "sha256": "f5e9382967c9833066a55808829f3750fc8e1181b170cafd222c37048bb49a77"
+   "sha256": "8da6a2ee5c36bb2770de645cbcd689209f5935b380d68729e107d0250a633b53"
   },
   {
    "bytes": 5771,
