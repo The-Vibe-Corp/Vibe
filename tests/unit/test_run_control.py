@@ -3314,15 +3314,27 @@ class SandboxWiringTest(RunnerFixture):
             chdir.startswith(str(self.runtime.resolve()) + os.sep + "worktrees"),
             "Der Agent läuft nicht in der Paket-Arbeitskopie: " + chdir,
         )
-        self.assertIn(("--bind", real_project, real_project), pairs,
-                      "Das Konfigurationsprojekt ist nicht schreibbar gebunden")
+        # GH-202: P ist im Agenten-Sandbox nur noch Konfigurationsanker. Das
+        # Wurzeldateisystem bleibt lesend gebunden, deshalb ist P/.vibe ohne
+        # eigene ro-Bindung lesbar, aber nicht schreibbar.
+        self.assertIn(("--ro-bind", os.sep, os.sep), pairs,
+                      "Das Wurzeldateisystem muss lesend gebunden sein")
+        self.assertNotIn(
+            ("--bind", real_project, real_project), pairs,
+            "Das Konfigurationsprojekt darf im Agenten-Sandbox nicht "
+            "schreibbar gebunden sein",
+        )
         self.assertIn(("--bind", chdir, chdir), pairs,
                       "Die Paket-Arbeitskopie ist nicht schreibbar gebunden")
         self.assertIn(
-            ("--ro-bind", os.path.join(real_project, ".vibe"),
+            ("--bind", chdir + "-baseline", chdir + "-baseline"), pairs,
+            "Die Baseline ist nicht schreibbar gebunden",
+        )
+        self.assertNotIn(
+            ("--bind", os.path.join(real_project, ".vibe"),
              os.path.join(real_project, ".vibe")),
             pairs,
-            "Die Sandbox liest die Konfiguration nicht aus dem Projekt",
+            "P/.vibe darf nicht schreibbar gebunden sein",
         )
 
     def test_package_and_final_verification_run_in_the_sandbox(self):
