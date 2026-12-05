@@ -335,6 +335,48 @@ def cmd_sandbox(name, action=None, value=None):
     )
 
 
+STORAGE_USAGE = "vibe storage prune-locks [--dry-run] [--older-than SEKUNDEN]"
+
+
+def _cmd_storage_prune_locks(args):
+    """Entfernt Storage-Sperrdateien ohne gehaltene Sperre (AP9-T6)."""
+    dry_run = False
+    older_than = 3600.0
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--dry-run":
+            dry_run = True
+            index += 1
+        elif arg == "--older-than":
+            if index + 1 >= len(args):
+                sys.exit(STORAGE_USAGE)
+            try:
+                older_than = float(args[index + 1])
+            except ValueError:
+                sys.exit(STORAGE_USAGE)
+            index += 2
+        else:
+            sys.exit(STORAGE_USAGE)
+    result = vibe_storage.prune_locks(max_age=older_than, dry_run=dry_run)
+    print(col("b", "Sperrdateien:"), result["directory"])
+    print(
+        f"  {len(result['removed'])} {'würden entfernt' if dry_run else 'entfernt'}, "
+        f"{len(result['kept'])} gehalten, {len(result['skipped'])} übersprungen"
+    )
+    for name in result["removed"]:
+        print("  " + ("würde entfernen: " if dry_run else "entfernt: ") + name)
+    if dry_run:
+        print(col("y", "Vorschau: --dry-run hat nichts entfernt."))
+
+
+def cmd_storage(args):
+    """CLI-Zugang zum Aufräumen der Storage-Sperrdateien (AP9-T6)."""
+    if not args or args[0] != "prune-locks":
+        sys.exit(STORAGE_USAGE)
+    _cmd_storage_prune_locks(args[1:])
+
+
 def cmd_github(
     name=None,
     action="status",
@@ -3034,6 +3076,7 @@ def main():
             "sandbox": lambda: cmd_sandbox(
                 r[0], r[1] if len(r) > 1 else None, r[2] if len(r) > 2 else None
             ),
+            "storage": lambda: cmd_storage(r),
             "models": lambda: cmd_models(r[0] if r else None),
             "model": lambda: cmd_model(r[0], r[1], r[2] if len(r) > 2 else "global"),
             "profile": lambda: cmd_profile(r[0] if r else "list", r[1] if len(r) > 1 else None),

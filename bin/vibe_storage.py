@@ -218,13 +218,137 @@ def check_expected(path: str, current: Snapshot, expected: Any) -> None:
         raise ConcurrentChangeError("Datei wurde zwischenzeitlich geändert: " + str(path))
 
 
+def _lock_uid() -> Any:
+    getuid = getattr(os, "getuid", None)
+    if getuid is None:
+        return "user"
+    try:
+        return getuid()
+    except OSError:  # pragma: no cover - getuid liefert auf POSIX immer eine Zahl
+        return "user"
+
+
+def _usable_lock_base(candidate: str) -> bool:
+    """Wahr, wenn ``candidate`` ein vorhandener, beschreibbarer Ordner ist."""
+    if not candidate or not os.path.isabs(candidate):
+        return False
+    try:
+        info = os.stat(candidate)
+    except OSError:
+        return False
+    if not stat.S_ISDIR(info.st_mode):
+        return False
+    return os.access(candidate, os.W_OK)
+
+
+def _lock_base(uid: Any) -> str:
+    """Erster brauchbarer Ablageort für Sperrdateien außerhalb des Arbeitsbaums."""
+    candidates = []
+    xdg = os.environ.get("XDG_RUNTIME_DIR")
+    if xdg:
+        candidates.append(xdg)
+    candidates.extend((f"/run/user/{uid}", "/dev/shm", "/tmp"))
+    for candidate in candidates:
+        if _usable_lock_base(candidate):
+            return candidate
+    return tempfile.gettempdir()
+
+
 def lock_dir() -> str:
-    """Ordner für Sperrdateien; per Umgebung überschreibbar (Tests)."""
+    """Ordner für Sperrdateien; per Umgebung überschreibbar (Tests).
+
+    Ohne ``VIBE_STORAGE_LOCK_DIR`` liegt der Ordner auf einem flüchtigen,
+    zentralen Dateisystem (``XDG_RUNTIME_DIR``, ``/run/user/<uid>``,
+    ``/dev/shm`` oder ``/tmp``) und nicht unter einem worktree-lokalen
+    ``TMPDIR``. Er verschwindet damit mit dem Reboot bzw. dem tmpfs.
+    """
     value = os.environ.get(LOCK_DIR_ENV)
     if value:
         return value
-    uid = getattr(os, "getuid", lambda: "user")()
-    return os.path.join(tempfile.gettempdir(), f"vibe-storage-locks-{uid}")
+    uid = _lock_uid()
+    return os.path.join(_lock_base(uid), f"vibe-storage-locks-{uid}")
+
+
+def prune_locks(max_age: Optional[float] = 3600.0, dry_run: bool = False) -> dict[str, Any]:
+    """Entfernt Sperrdateien, deren ``flock`` nicht gehalten wird.
+
+    Es werden ausschließlich reguläre Dateien mit der Endung ``.lock``
+    betrachtet. Eine Datei, deren Sperre nicht exklusiv und nicht blockierend
+    erworben werden kann, gilt als gehalten und bleibt unangetastet. Vor dem
+    Löschen wird geprüft, dass der Pfad noch auf denselben Inode zeigt wie der
+    geöffnete Deskriptor; eine zwischenzeitlich ersetzte Datei bleibt stehen.
+    ``max_age`` in Sekunden überspringt jüngere Dateien; ``None`` hebt die
+    Altersgrenze auf. ``dry_run`` meldet nur, ohne zu löschen.
+    """
+    directory = lock_dir()
+    result: dict[str, Any] = {
+        "directory": directory,
+        "dry_run": dry_run,
+        "removed": [],
+        "kept": [],
+        "skipped": [],
+    }
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return result
+    for name in sorted(names):
+        if not name.endswith(".lock"):
+            continue
+        path = os.path.join(directory, name)
+        try:
+            info = os.lstat(path)
+        except OSError:
+            continue
+        if not stat.S_ISREG(info.st_mode):
+            continue
+        if max_age is not None and time.time() - info.st_mtime < max_age:
+            result["skipped"].append(name)
+            continue
+        if dry_run:
+            result["removed"].append(name)
+            continue
+        if fcntl is None:
+            result["skipped"].append(name)
+            continue
+        try:
+            fd = os.open(path, os.O_RDWR)
+        except OSError:
+            continue
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                result["kept"].append(name)
+                continue
+            try:
+                current = os.lstat(path)
+                opened = os.fstat(fd)
+                same = (
+                    stat.S_ISREG(current.st_mode)
+                    and current.st_dev == opened.st_dev
+                    and current.st_ino == opened.st_ino
+                )
+                if not same:
+                    result["skipped"].append(name)
+                    continue
+                try:
+                    os.unlink(path)
+                except OSError:
+                    result["skipped"].append(name)
+                    continue
+                result["removed"].append(name)
+            finally:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+        finally:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+    return result
 
 
 @contextlib.contextmanager
@@ -244,22 +368,64 @@ def locked(path: str) -> Iterator[bool]:
         pass
     key = hashlib.sha256(os.path.realpath(path).encode("utf-8", "surrogateescape")).hexdigest()
     lock_path = os.path.join(directory, key + ".lock")
-    try:
-        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
-    except OSError:
+    if fcntl is None:
+        try:
+            fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        except OSError:
+            fd = None
+        try:
+            yield False
+        finally:
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+        return
+    fd: Optional[int] = None
+    held = False
+    for attempt in range(8):
+        try:
+            fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        except OSError:
+            fd = None
+            break
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        except OSError:
+            held = False
+            break
+        try:
+            current = os.stat(lock_path)
+            opened = os.fstat(fd)
+            same = current.st_dev == opened.st_dev and current.st_ino == opened.st_ino
+        except OSError:
+            same = False
+        if same:
+            held = True
+            break
+        # Die Datei wurde während des Wartens ersetzt oder entfernt; die
+        # Sperre auf dem alten Inode schützt keinen Schreiber mehr.
+        if attempt == 7:
+            # Best effort: nach acht Versuchen mit der letzten Sperre fortfahren.
+            held = True
+            break
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        fd = None
+    if fd is None:
         yield False
         return
-    held = False
-    try:
-        if fcntl is not None:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            held = True
-    except OSError:
-        held = False
     try:
         yield held
     finally:
-        if held and fcntl is not None:
+        if held:
             try:
                 fcntl.flock(fd, fcntl.LOCK_UN)
             except OSError:
