@@ -23,6 +23,7 @@ Aufruf:  vibe                 interaktives Menü
          vibe feedback <p>    neues Feedback-Ticket im Ticketspeicher anlegen
          vibe new <name> <typ> [vorlage]   Typen: vibe types
          vibe clone <url> [name] [--branch <b>]  Projekt aus Git/GitHub auschecken und mit den lokalen Einstellungen einrichten
+         vibe remote-clone <projekt|pfad> [--base <branch>]  lokalen Klon-Zustand (Upstream, origin/HEAD) für ein bestehendes Projekt einrichten
          vibe init <p> [typ]  vorhandenes Projekt für vibe vorbereiten (ergänzt fehlende Dateien)
          vibe roots [add <pfad>|rm <pfad>]  Entwicklungsordner verwalten und Projekte einlesen
          vibe agents          alle Agenten (global und projektspezifisch)

@@ -1,6 +1,15 @@
 {
  "aenderungen": [
  {
+  "arbeitspaket": "GH-208",
+  "dateien": [
+   "bin/vibe_cli.py",
+   "bin/vibe_core.py"
+  ],
+  "datum": "2026-12-05",
+  "grund": "GH-208: Die Hilfe-Fallbacks in bin/vibe_cli.py (unbekannter Befehl, vibe github ohne Projekt, vibe remote-clone ohne Argument) geben wieder die vollständige Befehlsübersicht aus. Einzige Quelle ist der Modul-Docstring von bin/vibe_core.py; der kurze Docstring von vibe_cli.py wird nicht mehr ausgegeben. Review-Runde 1: Der vibe_core-Docstring enthielt den bereits dispatchten Befehl vibe remote-clone nicht mehr; die Zeile wurde nach vibe clone ergaenzt, sodass die Uebersicht wieder mit bin/vibe uebereinstimmt. Groesse und SHA-256 von bin/vibe_cli.py und bin/vibe_core.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173."
+ },
+ {
   "arbeitspaket": "GH-207",
   "dateien": [
    "VERSION"
@@ -2197,14 +2206,14 @@
    "sha256": "67786f599154a9d780ed134f5584ced5c7c3cfcd1f045b437767ba367dcacf5a"
   },
   {
-   "bytes": 117894,
+   "bytes": 117924,
    "path": "bin/vibe_cli.py",
-   "sha256": "408d81bda16f2a27cf2c9967b626d5ef0d3a4390f79dfcd1d9191d67f1bf443f"
+   "sha256": "8cbb45bb416717dba24f9b4640e6080cad2c0a069f921114542b93947dc357d8"
   },
   {
-   "bytes": 164329,
+   "bytes": 164475,
    "path": "bin/vibe_core.py",
-   "sha256": "7a40ecbef80aa0d2b360cf8af58c88e12d3a4178d2e1d74565769252de245355"
+   "sha256": "99724fce34ed314ada4b83d266733d9abbbaddc687039d89b80eaadcbb54f2c1"
   },
   {
    "bytes": 10353,
