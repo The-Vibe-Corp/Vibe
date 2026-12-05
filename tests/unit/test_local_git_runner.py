@@ -280,6 +280,35 @@ class PrivateServerBaselineSandboxTest(unittest.TestCase):
             writable,
             "Baseline fehlt als Schreibziel der Server-Sandbox: " + repr(argv))
 
+    def test_server_sandbox_makes_the_project_read_only(self):
+        """AP9-T1: Der private Server setzt ``--project-read-only``.
+
+        Vorbedingung: Sandbox aktiv; Portwahl und Prozessstart sind Attrappen.
+        Aktion: ``start_private_server(<Arbeitskopie>)``.
+        Erwartung: Der Sandbox-Wrapper erhält ``--project-read-only``; P bleibt
+        Projekt-Positional und die Arbeitskopie bleibt beschreibbar.
+        Fehlerfall: P bleibt im Server-Sandbox beschreibbar.
+        """
+        self.start_server()
+        launches = [argv for argv in self.launched
+                    if any(str(argument).endswith("vibe_sandbox.py")
+                           for argument in argv)]
+        self.assertTrue(launches, "Kein Sandbox-Wrapper beobachtet: "
+                        + repr(self.launched))
+        argv = launches[0]
+        self.assertIn("--project-read-only", argv)
+        wrapper = [index for index, argument in enumerate(argv)
+                   if str(argument).endswith("vibe_sandbox.py")]
+        self.assertTrue(wrapper, "Sandbox-Wrapper fehlt: " + repr(argv))
+        self.assertEqual(
+            argv[wrapper[0] + 1], str(self.module.P),
+            "P muss Projekt-Positional bleiben: " + repr(argv))
+        self.assertIn(
+            ("--write-dir", os.path.realpath(str(self.worktree))),
+            {(path, os.path.realpath(str(target)))
+             for path, target in pairs(argv) if path == "--write-dir"},
+            "Die Arbeitskopie muss weiterhin beschreibbar bleiben: " + repr(argv))
+
     def test_server_started_against_the_current_baseline_is_reused(self):
         """Ein Server mit passender Baseline bleibt gesund.
 
@@ -387,6 +416,192 @@ class PrivateServerBaselineSandboxTest(unittest.TestCase):
         self.assertFalse(
             self.module.private_server_healthy(str(self.worktree)),
             "Der laufende Server blieb nach der Baseline-Neuerzeugung gesund")
+
+
+class RunnerModuleFixture(unittest.TestCase):
+    """Geladenes Läufermodul mit echter Integrationskopie und Arbeitskopie."""
+
+    def setUp(self):
+        self.module = load_runner_module()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.project = support.init_repo(self.root / "proj")
+        (self.project / "README.md").write_text("start\n", encoding="utf-8")
+        support.commit_all(self.project)
+        self.worktree = self.root / "worktree"
+        added = support.git(
+            self.project, "worktree", "add", "-q", "-b", "test-wt",
+            str(self.worktree))
+        self.assertEqual(0, added.returncode, added.stdout + added.stderr)
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.runtime = self.root / "runtime"
+        self.runtime.mkdir()
+        self.log_path = self.root / "runner.log"
+        self._saved_globals = {}
+        for name, value in (
+            ("P", str(self.project)),
+            ("WT", str(self.worktree)),
+            ("RUNTIME", str(self.runtime)),
+            ("BIN", str(self.bin)),
+            ("LOG", str(self.log_path)),
+            ("SANDBOX_STATE", "on"),
+            ("BASELINE", ""),
+            ("RUNS_PY", ""),
+            ("PACKAGES_PY", str(REPO / "bin" / "vibe_packages.py")),
+            ("NAME", "proj"),
+            ("ID", "F1"),
+            ("PACKAGE_BASE", support.git(
+                self.project, "rev-parse", "HEAD").stdout.strip()),
+            ("PRIVATE_SERVER", 0),
+            ("HARNESS", "opencode"),
+            ("SERVER_ARGS", []),
+            ("MODEL", ""),
+            ("MODEL_ARGS", []),
+            ("AGENT", "test-agent"),
+            ("RESUME_SESSION", ""),
+        ):
+            self._set_global(name, value)
+        self._saved_attributes = {}
+
+    def _set_global(self, name, value):
+        if name not in self._saved_globals:
+            self._saved_globals[name] = getattr(self.module, name)
+            self.addCleanup(
+                setattr, self.module, name, self._saved_globals[name])
+        setattr(self.module, name, value)
+
+    def _patch(self, owner, name, value):
+        key = (id(owner), name)
+        if key not in self._saved_attributes:
+            self._saved_attributes[key] = getattr(owner, name)
+            self.addCleanup(
+                setattr, owner, name, self._saved_attributes[key])
+        setattr(owner, name, value)
+
+
+class VerifyRunSandboxWiringTest(RunnerModuleFixture):
+    """AP9-T4: Paketprüfung ohne P-Schreibrecht, Abschlussprüfung auf P mit."""
+
+    def capture_run(self):
+        calls = []
+
+        def run(argv, *args, **kwargs):
+            calls.append(list(argv))
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        self._patch(self.module.subprocess, "run", run)
+        return calls
+
+    def test_package_verification_binds_only_the_worktree_writable(self):
+        calls = self.capture_run()
+
+        code, _output = self.module.verify_run(
+            str(self.worktree), "true", capture=True)
+
+        self.assertEqual(code, 0)
+        self.assertTrue(calls, "verify_run hat keinen Prozess gestartet")
+        argv = calls[-1]
+        self.assertIn("--project-read-only", argv)
+        pairs = list(zip(argv, argv[1:]))
+        self.assertIn(("--write-dir", str(self.worktree)), pairs)
+        self.assertNotIn(("--write-dir", str(self.project)), pairs)
+
+    def test_final_verification_keeps_the_project_writable(self):
+        calls = self.capture_run()
+
+        code, _output = self.module.verify_run(
+            str(self.project), "true", capture=True)
+
+        self.assertEqual(code, 0)
+        argv = calls[-1]
+        pairs = list(zip(argv, argv[1:]))
+        self.assertIn(("--write-dir", str(self.project)), pairs)
+
+
+class AgentSandboxWiringTest(RunnerModuleFixture):
+    """AP9-T1: Der Agentenlauf setzt P im Sandbox read-only."""
+
+    def test_run_agent_in_passes_project_read_only(self):
+        calls = []
+
+        class FakeAgent:
+            pid = 4242
+            stdout = None
+            returncode = 0
+
+            def wait(self):
+                return 0
+
+        def popen(argv, *args, **kwargs):
+            calls.append(list(argv))
+            return FakeAgent()
+
+        self._patch(self.module.subprocess, "Popen", popen)
+        self._patch(
+            self.module, "_stream_agent_output",
+            lambda agent, directory: 0)
+
+        code = self.module.run_agent_in(str(self.worktree), "prompt")
+
+        self.assertEqual(code, 0)
+        self.assertTrue(calls, "run_agent_in hat keinen Prozess gestartet")
+        argv = calls[-1]
+        self.assertIn("--project-read-only", argv)
+        pairs = list(zip(argv, argv[1:]))
+        self.assertIn(("--write-dir", str(self.worktree)), pairs)
+        self.assertNotIn(("--write-dir", str(self.project)), pairs)
+
+
+class MergePackageGitConfigGuardTest(RunnerModuleFixture):
+    """AP9-T2: Ein verändertes P/.git/config blockiert den Runner-Merge."""
+
+    def setUp(self):
+        super().setUp()
+        self.merge_calls = []
+        self._patch(
+            self.module, "_capture_stdout",
+            lambda *args, **kwargs: (0, "feature/test/f1"))
+
+        def fake_logged(argv, cwd=None, env=None):
+            os.makedirs(self.module.BASELINE, exist_ok=True)
+            return 0
+
+        self._patch(self.module, "_run_logged", fake_logged)
+        self._patch(self.module.git, "diff_name_only", lambda *a, **k: "")
+        self._patch(self.module.git, "checkout_head_file", lambda *a, **k: True)
+
+        def merge(project, branch, log=None):
+            self.merge_calls.append((project, branch))
+            return True
+
+        self._patch(self.module.git, "merge_ff_only", merge)
+
+    def create_worktree(self):
+        self.assertTrue(
+            self.module.create_worktree(),
+            "Arbeitskopie konnte nicht angelegt werden")
+
+    def test_unchanged_git_config_allows_the_merge(self):
+        self.create_worktree()
+
+        self.assertTrue(self.module.merge_package())
+        self.assertEqual(len(self.merge_calls), 1)
+
+    def test_changed_git_config_blocks_the_merge(self):
+        self.create_worktree()
+        config = self.project / ".git" / "config"
+        config.write_text(
+            config.read_text(encoding="utf-8")
+            + "\n[core]\n\thooksPath = /tmp/evil-hooks\n",
+            encoding="utf-8",
+        )
+
+        self.assertFalse(self.module.merge_package())
+        self.assertEqual(
+            self.merge_calls, [],
+            "Der Merge wurde trotz veränderter Git-Config ausgeführt")
 
 
 if __name__ == "__main__":

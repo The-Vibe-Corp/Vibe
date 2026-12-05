@@ -6,28 +6,51 @@ result means stays in ``vibe_runner.py``.  Commands always address the target
 repository explicitly with ``git -C`` and never use a shell.
 """
 
+import os
 import subprocess
+
+# Runner git calls must not execute project hooks or load the user's global
+# configuration: a prepared hook or a changed config could otherwise run
+# outside the package sandbox during the runner-side merge (AP9-T2).
+GIT_HARDENING_ARGS = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false")
+
+
+def _hardened_env():
+    environment = dict(os.environ)
+    environment["GIT_CONFIG_NOSYSTEM"] = "1"
+    environment["GIT_CONFIG_GLOBAL"] = "/dev/null"
+    return environment
+
+
+def _git_argv(project, args):
+    return [
+        "git",
+        "-C",
+        str(project),
+        *GIT_HARDENING_ARGS,
+        *[str(argument) for argument in args],
+    ]
 
 
 def run_git(project, *args, stdout=None, stderr=None, text=True):
     """Run one git command in ``project`` and return the completed process."""
-    argv = ["git", "-C", str(project)]
-    argv.extend(str(argument) for argument in args)
     return subprocess.run(
-        argv,
+        _git_argv(project, args),
         stdout=stdout,
         stderr=stderr,
         text=text,
+        env=_hardened_env(),
         check=False,
     )
 
 
 def _capture(project, args):
     return subprocess.run(
-        ["git", "-C", str(project), *[str(argument) for argument in args]],
+        _git_argv(project, args),
         capture_output=True,
         text=True,
         errors="replace",
+        env=_hardened_env(),
         check=False,
     )
 

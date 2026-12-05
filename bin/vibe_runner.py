@@ -140,6 +140,7 @@ BASELINE = ""
 REMOTE_MODE = ""
 REMOTE_OUT = ""
 PACKAGE_BASE = ""
+GIT_CONFIG_DIGEST = ""
 WT = ""
 BRANCH = ""
 RECONNECT = 0
@@ -571,6 +572,7 @@ def start_private_server(directory):
             RUNTIME,
             "--chdir",
             directory,
+            "--project-read-only",
             *write_dirs,
             "--",
         )
@@ -890,8 +892,7 @@ def verify_run(directory, command, capture=False):
                 directory,
                 "--write-dir",
                 directory,
-                "--write-dir",
-                P,
+                "--project-read-only",
             ),
             *baseline_write,
             "--",
@@ -1018,8 +1019,25 @@ def _safe_component(value):
     return re.sub(r"[^A-Za-z0-9_.-]", "-", value)
 
 
+def git_config_digest():
+    """SHA-256 of the project's shared git config, or ``""`` if unavailable.
+
+    The runner snapshots this value when the package worktree is created and
+    re-checks it before the merge. A changed ``P/.git/config`` (for example a
+    hook path) means the package altered the integration checkout's Git
+    configuration, so the merge is refused (AP9-T2).
+    """
+    common = git.rev_parse(P, "--path-format=absolute", "--git-common-dir")
+    if common.returncode != 0:
+        return ""
+    path = (common.stdout or "").strip()
+    if not path:
+        return ""
+    return package_file_hash(os.path.join(path, "config"))
+
+
 def create_worktree():
-    global WT, BRANCH, PACKAGE_BASE, BASELINE, RECONNECT
+    global WT, BRANCH, PACKAGE_BASE, BASELINE, RECONNECT, GIT_CONFIG_DIGEST
     safe_name = _safe_component(NAME)
     safe_id = _safe_component(ID)
     wt_root = os.path.join(RUNTIME, "worktrees")
@@ -1079,6 +1097,7 @@ def create_worktree():
                 tee(
                     "RECONNECT: Arbeitskopie %s (Branch %s) wird " "wiederverwendet." % (WT, BRANCH)
                 )
+                GIT_CONFIG_DIGEST = git_config_digest()
                 return True
             _run_logged(
                 _python(
@@ -1103,6 +1122,7 @@ def create_worktree():
         git.worktree_prune(P, LOG)
         shutil.rmtree(BASELINE, ignore_errors=True)
         return False
+    GIT_CONFIG_DIGEST = git_config_digest()
     return True
 
 
@@ -1173,6 +1193,7 @@ def run_agent_in(directory, prompt, title=None):
             directory,
             "--write-dir",
             directory,
+            "--project-read-only",
             *baseline_write,
             "--",
         )
@@ -1510,6 +1531,21 @@ def ensure_mergeable_package():
 
 
 def merge_package():
+    # Checked before any checkout or diff: a tampered ``P/.git/config`` must
+    # block the merge before the runner touches files. The reconnect path
+    # re-snapshots the digest after the sandbox kept ``config`` read-only, so a
+    # continued package is covered as well.
+    if GIT_CONFIG_DIGEST and git_config_digest() != GIT_CONFIG_DIGEST:
+        tee(
+            "ABBRUCH: Die Git-Konfiguration von %s wurde während des Pakets "
+            "verändert; der Merge wird verweigert." % P
+        )
+        return False
+    if not GIT_CONFIG_DIGEST:
+        log_only(
+            "HINWEIS: Kein Git-Konfigurations-Digest für %s; die Prüfung vor "
+            "dem Merge entfällt." % P
+        )
     merge_files = git.diff_name_only(P, "HEAD", BRANCH, log=LOG)
     dirty_first = git.diff_name_only(P, log=LOG)
     dirty_second = git.diff_name_only(P, "--cached", log=LOG)
