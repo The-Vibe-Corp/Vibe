@@ -47,6 +47,8 @@ LAUNCHER_FILES = (
 PACKAGE_FILES = (
     "__init__.py",
     "output.py",
+    # GH-238: gemeinsamer HTTP-Client für den lokalen opencode-Server.
+    "opencode_client.py",
     "vibe_runner.py",
     "vibe_runner_git.py",
     "vibe_runner_tmux.py",

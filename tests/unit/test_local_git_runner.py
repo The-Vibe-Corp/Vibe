@@ -236,7 +236,8 @@ class PrivateServerBaselineSandboxTest(unittest.TestCase):
         """Ersetzt Portwahl, Health-Probe und Prozessstart durch Attrappen."""
         self.launched = []
         self._patch(self.module, "private_free_port", lambda: self.port)
-        self._patch(self.module, "_curl_ok", lambda argv: True)
+        self._patch(
+            self.module, "_server_responds", lambda url, password=None: True)
 
         def capture(argv, *args, **kwargs):
             self.launched.append(list(argv))

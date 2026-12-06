@@ -83,12 +83,6 @@ class RunnerSessionEndTest(unittest.TestCase):
         self.verify.mkdir(parents=True)
         support.install_runner(self.root / "_toolchain")
         self.fakebin = support.install_fake_tools(self.root)
-        # B13: Der Lauf ohne erreichbaren gemeinsamen Server startet einen
-        # privaten opencode-Server, wenn die Kennwortdatei nichtleer ist
-        # (B3 legt sie an). Die Gesundheitsprüfung braucht eine curl-
-        # Attrappe, die den Aufruf wirklich ausführt; die tote Attrappe
-        # würde jeden Lauf abbrechen.
-        support.install_real_curl(self.fakebin)
         # Deterministisch toter „gemeinsamer“ Server: gebundener Socket
         # ohne listen(); Verbindungen werden zuverlässig abgewiesen. Der
         # gemeinsame Port darf nie vom Nutzerzustand (etwa einem produktiv

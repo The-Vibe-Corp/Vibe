@@ -3887,7 +3887,6 @@ class RunnerFixture(unittest.TestCase):
         self.install = self.root / "_toolchain"
         self.tool_bin = support.install_runner(self.install)
         self.fakebin = support.install_fake_tools(self.root)
-        support.install_real_curl(self.fakebin)
         self.impl = self.fakebin / "opencode_impl"
         self.impl.write_text(support.FAKE_OPENCODE, encoding="utf-8")
         self.impl.chmod(0o755)

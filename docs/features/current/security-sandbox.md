@@ -77,6 +77,11 @@ permissions and gates bound agent work, and a sandbox can limit writes.
 - The opencode server password is generated into `<runtime>/opencode.password`.
   An inherited `OPENCODE_PASSWORD` is unset before start so it cannot override
   the managed password (`fix-opencode-password-env`).
+- Health checks and server reuse ask the local opencode server through
+  `vibe.opencode_client`, which sends the password only as an
+  `Authorization: Basic …` header. No `curl` subprocess carries the password
+  on a command line, so it does not appear in `/proc/*/cmdline`
+  ([GH-238](../../GH-238.md)).
 - Project GitHub tokens are encrypted under `<state>/github-tokens/`; see
   [GitHub integration](github.md).
 

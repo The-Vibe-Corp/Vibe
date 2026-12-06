@@ -63,6 +63,7 @@ Living documentation: [Runner and package flow](current/runner.md)
 - [GH-232.md](GH-232.md) — explicit package-run state objects instead of module globals
 - [GH-233.md](GH-233.md) — package prepare/finish phases split into named sections
 - [GH-237.md](GH-237.md) — agent process lifecycle encapsulated in `AgentProcess`
+- [GH-238.md](GH-238.md) — opencode health checks use an HTTP client instead of curl
 - [V-022.md](V-022.md) — git order as general project rule
 - [V-023.md](V-023.md) — completion gate recognizes already merged packages
 - [V-027.md](V-027.md) — explicit global limit behavior
