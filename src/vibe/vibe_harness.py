@@ -327,8 +327,7 @@ def agent_prompt(project, agent, agents_dir=None):
             raise HarnessError(f"Agent '{agent}' hat keinen Prompt-Text: {path}")
         return body.strip()
     raise HarnessError(
-        f"Agent '{agent}' wurde für den Harness nicht gefunden "
-        f"(gesucht: {', '.join(candidates)})."
+        f"Agent '{agent}' wurde für den Harness nicht gefunden (gesucht: {', '.join(candidates)})."
     )
 
 

@@ -531,7 +531,7 @@ def _validate_branch_name(name):
         )
     if any(segment.startswith("-") or segment.endswith("-") for segment in segments):
         raise ValueError(
-            "Branch-Segment darf nicht mit einem Bindestrich beginnen oder " "enden: " + name
+            "Branch-Segment darf nicht mit einem Bindestrich beginnen oder enden: " + name
         )
 
 
@@ -851,9 +851,7 @@ def _assist_text(project_name, errors, intro=""):
 
 def _agent_instruction(errors):
     """Auftrag an den Agenten, der ohne Freitext aus den Befunden entsteht."""
-    lines = [
-        "Behebe die folgenden Befunde im Projektordner, ohne fremde Änderungen zu verwerfen:"
-    ]
+    lines = ["Behebe die folgenden Befunde im Projektordner, ohne fremde Änderungen zu verwerfen:"]
     for error in errors:
         lines.append("- " + str(error).replace("\n", "\n  "))
     return "\n".join(lines)
@@ -1247,8 +1245,7 @@ def mark_start(project, pid):
         return False, "Ticket " + pid + " ist bereits in Bearbeitung."
     if record.get("state") != "open":
         return False, (
-            "Ticket " + pid + " wird nicht gestartet "
-            "(nur offene Tickets beginnen die Bearbeitung)."
+            "Ticket " + pid + " wird nicht gestartet (nur offene Tickets beginnen die Bearbeitung)."
         )
 
     github = _github_module()
@@ -1310,7 +1307,7 @@ def gate_errors(project, pid, base):
     commit = ""
     if record is not None:
         if record.get("state") != "done":
-            errors.append("Ticket " + pid + " ist nicht erledigt " "(state muss 'done' sein).")
+            errors.append("Ticket " + pid + " ist nicht erledigt (state muss 'done' sein).")
         commit = record.get("commit") or ""
         if not record.get("test"):
             errors.append("Nachweis für " + pid + " fehlt: das test-Feld ist leer.")
@@ -1606,7 +1603,7 @@ def command_copy_notes(args):
     if transported:
         names = " und ".join(transported)
         if exclude_ok:
-            print("OK: " + names + " read-only in die Arbeitskopie " "übernommen.")
+            print("OK: " + names + " read-only in die Arbeitskopie übernommen.")
         else:
             print(
                 "WARNUNG: " + names + " wurde kopiert, aber der "

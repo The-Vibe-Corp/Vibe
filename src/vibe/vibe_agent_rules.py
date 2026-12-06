@@ -74,6 +74,7 @@ PERM_LABELS_PROJECT = dict(
 
 ROLE_NAMES = ("coder", "reviewer", "vibe", "tester", "analyst", "sonstiges", "content-creator")
 
+
 def _frontmatter_parts(text):
     """Zerlegt einen Agenten in Frontmatter, Prompt und Zeilen.
 
@@ -93,6 +94,7 @@ def _frontmatter_parts(text):
             raise ValueError("Feld '" + section["key"] + "' ist doppelt im Frontmatter.")
         seen.add(section["key"])
     return m, fm, body, lines
+
 
 def _front_sections(lines):
     """Top-Level-Felder mit ihren eingerückten Folgezeilen."""
@@ -114,6 +116,7 @@ def _front_sections(lines):
         out.append({"key": key, "inline": inline, "start": start, "end": i})
     return out
 
+
 def _unquote(value):
     value = (value or "").strip()
     if len(value) >= 2 and value[0] == value[-1] == '"':
@@ -125,6 +128,7 @@ def _unquote(value):
         # YAML maskiert ein einfaches Anführungszeichen durch Verdopplung.
         return value[1:-1].replace("''", "'")
     return value
+
 
 def _v2_rules(lines):
     """Geordnete Regeln eines v2-``permissions``-Blocks; ``None`` ohne Block.
@@ -150,6 +154,7 @@ def _v2_rules(lines):
     if current is not None:
         rules.append(current)
     return rules
+
 
 def _parse_agent_text(text):
     """Liest die bearbeitbaren Felder und die unbekannten Schlüssel."""
@@ -179,11 +184,13 @@ def _parse_agent_text(text):
     )
     return fields
 
+
 def _same_block(left, right):
     def normalized(value):
         return [line.rstrip() for line in value.splitlines() if line.strip()]
 
     return normalized(left) == normalized(right)
+
 
 def agent_fields(scope, text):
     """Strukturierte Sicht auf einen Agenten für den Editor.
@@ -212,6 +219,7 @@ def agent_fields(scope, text):
     parsed["permission_custom"] = has_block and not preset
     return parsed
 
+
 def _validate_agent_field(key, value):
     """Prüft ein einzelnes bearbeitbares Feld; gibt den bereinigten Wert zurück."""
     value = str(value if value is not None else "").strip()
@@ -224,9 +232,7 @@ def _validate_agent_field(key, value):
             )
     elif key == "mode":
         if value and value not in vibe_opencode.AGENT_MODES:
-            raise ValueError(
-                "mode muss " + ", ".join(vibe_opencode.AGENT_MODES) + " sein."
-            )
+            raise ValueError("mode muss " + ", ".join(vibe_opencode.AGENT_MODES) + " sein.")
     elif key == "model":
         if value and not re.match(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$", value):
             raise ValueError("Das Modell muss die Form 'anbieter/modell' ohne Leerzeichen haben.")
@@ -244,6 +250,7 @@ def _validate_agent_field(key, value):
                 raise ValueError("Max. Schritte muss eine ganze Zahl ab 1 sein.")
     return value
 
+
 def _front_value(value):
     value = str(value).strip()
     if "\n" in value or "\r" in value or "\x00" in value:
@@ -259,6 +266,7 @@ def _front_value(value):
     ):
         return json.dumps(value, ensure_ascii=False)
     return value
+
 
 def _apply_agent_fields(text, values, permission_lines=None):
     """Schreibt bekannte Felder in den Rohtext, ohne unbekannte zu verlieren."""
@@ -312,6 +320,7 @@ def _apply_agent_fields(text, values, permission_lines=None):
         new_body = sep + prompt + sep
     return text[: m.start(1)] + sep.join(lines) + text[m.end(1) : m.end()] + new_body
 
+
 def agent_render_fields(scope, text, values):
     """Wendet strukturierte Eingaben auf Rohtext an, ohne zu speichern."""
     if not isinstance(values, dict):
@@ -349,6 +358,7 @@ def agent_render_fields(scope, text, values):
     agent_validate(new_text)
     return new_text
 
+
 def _subagent_policy_to_v2(text, policy):
     """Ersetzt in einem v2-``permissions``-Block nur die ``subagent``-Regeln.
 
@@ -370,6 +380,7 @@ def _subagent_policy_to_v2(text, policy):
     lines[v2["start"] : v2["end"]] = ["permissions:"] + _rules_lines(rules)
     return text[: m.start(1)] + sep.join(lines) + text[m.end(1) :]
 
+
 def _subagent_policy(rules):
     """Wertet geordnete v2-``subagent``-Regeln aus; die letzte passende Regel gewinnt."""
     mode, allowed = "none", set()
@@ -389,6 +400,7 @@ def _subagent_policy(rules):
         return {"mode": "all", "allowed": []}
     unique = sorted(allowed)
     return {"mode": "custom" if unique else "none", "allowed": unique}
+
 
 def agent_task_policy(text):
     """Liest Subagenten-Rechte als Modus und erlaubte Namen.
@@ -450,6 +462,7 @@ def agent_task_policy(text):
     unique = sorted(set(allowed))
     return {"mode": "custom" if unique else "none", "allowed": unique}
 
+
 def _subagent_rules(allowed, allow_all=False):
     """Geordnete v2-``subagent``-Regeln für den gewünschten Freigabestand."""
     if allow_all:
@@ -458,6 +471,7 @@ def _subagent_rules(allowed, allow_all=False):
     if not names:
         return [("subagent", "*", "deny")]
     return [("subagent", "*", "deny")] + [("subagent", name, "allow") for name in names]
+
 
 def agent_render_task(scope, text, allowed, allow_all=False):
     """Schreibt Subagenten-Rechte (v2, sonst v1-Fallback) und erhält alles andere."""
@@ -537,6 +551,7 @@ def agent_render_task(scope, text, allowed, allow_all=False):
         lines[task_index:task_end] = task_lines
     return text[: m.start(1)] + sep.join(lines) + text[m.end(1) :]
 
+
 def agent_validate(text):
     parsed = _parse_agent_text(text)
     for key in AGENT_FIELDS:
@@ -548,6 +563,7 @@ def agent_validate(text):
     fm = {key: parsed[key] for key in AGENT_FIELDS if parsed.get(key)}
     vibe_opencode.validate_agent(fm, parsed["prompt"])
     return fm
+
 
 def _edit_grants_write(text):
     """True, wenn das Frontmatter Schreiben erlaubt (keine edit-Regel = Standard allow)."""
@@ -585,6 +601,7 @@ def _edit_grants_write(text):
         return False
     return True
 
+
 def _edit_rules(write_dirs):
     """edit-Regeln mit breiter Deny-Regel zuerst, dann je Verzeichnis allow."""
     rules = [("edit", "*", "deny")]
@@ -592,6 +609,7 @@ def _edit_rules(write_dirs):
         rules.append(("edit", directory, "allow"))
         rules.append(("edit", directory + "/**", "allow"))
     return rules
+
 
 def _permission_rules(perm="lesen", write_dirs=None):
     """Geordnete v2-Regeln einer Vorlage; 'voll' ggf. verzeichnisbeschränkt."""
@@ -603,6 +621,7 @@ def _permission_rules(perm="lesen", write_dirs=None):
         index = next((i for i, rule in enumerate(rules) if rule[0] == "edit"), len(rules))
         rules[index : index + 1] = edit
     return rules
+
 
 def _rewrite_edit_block(text, write_dirs):
     """Ersetzt im Frontmatter nur die edit-Regeln und erhält alle anderen Zeilen."""
@@ -651,6 +670,7 @@ def _rewrite_edit_block(text, write_dirs):
         lines[e_idx:e_end] = block
     return text[: m.start(1)] + sep.join(lines) + text[m.end(1) :]
 
+
 def _rule_lines(action, resource, effect):
     """Eine v2-Regel als drei eingerückte YAML-Zeilen."""
     return [
@@ -658,6 +678,7 @@ def _rule_lines(action, resource, effect):
         "    resource: " + json.dumps(resource, ensure_ascii=False),
         "    effect: " + effect,
     ]
+
 
 def _rules_lines(rules):
     lines = []
@@ -669,6 +690,7 @@ def _rules_lines(rules):
         lines += _rule_lines(action, resource, effect)
     return lines
 
+
 def _v1_edit_lines(write_dirs):
     """v1-Zeilen für edit-Rechte (Kompatibilität für v1-Bestandsblöcke)."""
     if not write_dirs:
@@ -676,9 +698,10 @@ def _v1_edit_lines(write_dirs):
     lines = ["  edit:"]
     for d in write_dirs:
         lines.append(f"    {json.dumps(d, ensure_ascii=False)}: allow")
-        lines.append(f'    {json.dumps(d + "/**", ensure_ascii=False)}: allow')
+        lines.append(f"    {json.dumps(d + '/**', ensure_ascii=False)}: allow")
     lines.append('    "*": deny')
     return lines
+
 
 def permission_block(perm="lesen", write_dirs=None):
     """v2-Regelblock als Zeichenkette (ohne die Kopfzeile ``permissions:``)."""

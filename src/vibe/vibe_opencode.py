@@ -315,9 +315,7 @@ def disabled_in_base(base):
     layout = detect_mcp_layout(data)
     if layout["layout"] == LAYOUT_UNKNOWN:
         return []
-    return sorted(
-        name for name, entry in layout["servers"].items() if not mcp_active(entry)
-    )
+    return sorted(name for name, entry in layout["servers"].items() if not mcp_active(entry))
 
 
 def _disabled_stub(entry):

@@ -141,9 +141,7 @@ def _managed_bare(project, environ=None):
     """Validiert den Bare-Pfad und prüft Umschreibungen vor jedem Zugriff."""
     bare = bare_repo_path(project, root=data_root(environ))
     if not bare:
-        raise RemoteError(
-            "Keine Datenablage (VIBE_DATA): der lokale Remote ist nicht " "verfügbar."
-        )
+        raise RemoteError("Keine Datenablage (VIBE_DATA): der lokale Remote ist nicht verfügbar.")
     _guard_bare_rewrites(project, bare)
     return bare
 
@@ -321,7 +319,7 @@ def _ensure_bare(project, base, bare):
     if seeded.returncode != 0:
         _detail("Basisbranch seeden", seeded)
         raise RemoteError(
-            "Basisbranch " + base + " konnte nicht in den lokalen Remote " "übertragen werden."
+            "Basisbranch " + base + " konnte nicht in den lokalen Remote übertragen werden."
         )
 
 
@@ -337,8 +335,7 @@ def _ensure_tracking(project, bare, base):
         if added.returncode != 0:
             _detail("Refspec setzen", added)
             raise RemoteError(
-                "Klon-Verfolgung konnte nicht eingerichtet werden "
-                "(remote.origin.fetch)."
+                "Klon-Verfolgung konnte nicht eingerichtet werden (remote.origin.fetch)."
             )
         changed = True
     fetched = _git(project, "fetch", "--quiet", bare, CLONE_REFSPEC)
@@ -350,9 +347,7 @@ def _ensure_tracking(project, bare, base):
         )
     remote_ref = "refs/remotes/origin/" + base
     if _git(project, "rev-parse", "--verify", "--quiet", remote_ref).returncode != 0:
-        raise RemoteError(
-            "Basisbranch " + base + " ist im lokalen Remote nicht vorhanden."
-        )
+        raise RemoteError("Basisbranch " + base + " ist im lokalen Remote nicht vorhanden.")
     settings = (
         ("branch." + base + ".remote", REMOTE_NAME),
         ("branch." + base + ".merge", "refs/heads/" + base),
@@ -363,17 +358,13 @@ def _ensure_tracking(project, bare, base):
         configured = _git(project, "config", key, value)
         if configured.returncode != 0:
             _detail("Verfolgung setzen", configured)
-            raise RemoteError(
-                "Klon-Verfolgung konnte nicht eingerichtet werden (" + key + ")."
-            )
+            raise RemoteError("Klon-Verfolgung konnte nicht eingerichtet werden (" + key + ").")
         changed = True
     if _symbolic_ref(project, "refs/remotes/origin/HEAD") != remote_ref:
         linked = _git(project, "symbolic-ref", "refs/remotes/origin/HEAD", remote_ref)
         if linked.returncode != 0:
             _detail("origin/HEAD setzen", linked)
-            raise RemoteError(
-                "Klon-Verfolgung konnte nicht eingerichtet werden (origin/HEAD)."
-            )
+            raise RemoteError("Klon-Verfolgung konnte nicht eingerichtet werden (origin/HEAD).")
         changed = True
     return changed
 
@@ -381,8 +372,7 @@ def _ensure_tracking(project, bare, base):
 def _require_work_tree(project):
     if not _is_work_tree(project):
         raise RemoteError(
-            project + " ist kein Git-Arbeitsbaum; ein lokaler Remote kann "
-            "nicht vorbereitet werden."
+            project + " ist kein Git-Arbeitsbaum; ein lokaler Remote kann nicht vorbereitet werden."
         )
 
 
@@ -402,10 +392,7 @@ def _ensure_local_bare(project, base, environ):
     _require_work_tree(project)
     root = data_root(environ)
     if not root:
-        raise RemoteError(
-            "Keine Datenablage (VIBE_DATA): der lokale Remote ist nicht "
-            "verfügbar."
-        )
+        raise RemoteError("Keine Datenablage (VIBE_DATA): der lokale Remote ist nicht verfügbar.")
     bare = bare_repo_path(project, root=root)
     _ensure_bare(project, base, bare)
     origin = _origin_url(project)
@@ -481,9 +468,7 @@ def make_local_clone(project, base=None, environ=None):
         )
         if cloned.returncode != 0:
             _detail("Klon anlegen", cloned)
-            raise RemoteError(
-                "Projekt konnte nicht als Klon des lokalen Remotes angelegt werden."
-            )
+            raise RemoteError("Projekt konnte nicht als Klon des lokalen Remotes angelegt werden.")
         clone_head = _git(clone_dir, "rev-parse", "--verify", "HEAD")
         if clone_head.returncode != 0 or _output(clone_head) != head_sha:
             raise RemoteError("Der Klon stimmt nicht mit dem Projektstand überein.")
@@ -496,8 +481,7 @@ def make_local_clone(project, base=None, environ=None):
             raise
     except OSError as error:
         raise RemoteError(
-            "Projekt konnte nicht als Klon des lokalen Remotes angelegt werden: "
-            + str(error)
+            "Projekt konnte nicht als Klon des lokalen Remotes angelegt werden: " + str(error)
         ) from error
     finally:
         shutil.rmtree(staging, ignore_errors=True)
@@ -520,10 +504,7 @@ def configure_clone_tracking(project, base=None, environ=None):
     _require_work_tree(project)
     root = data_root(environ)
     if not root:
-        raise RemoteError(
-            "Keine Datenablage (VIBE_DATA): der lokale Remote ist nicht "
-            "verfügbar."
-        )
+        raise RemoteError("Keine Datenablage (VIBE_DATA): der lokale Remote ist nicht verfügbar.")
     mode = remote_mode(project, environ)
     if mode == "github":
         raise RemoteError(
@@ -557,8 +538,7 @@ def prepare_local_remote(project, base, environ=None):
     project = str(project)
     if not _is_work_tree(project):
         raise RemoteError(
-            project + " ist kein Git-Arbeitsbaum; ein lokaler Remote kann "
-            "nicht vorbereitet werden."
+            project + " ist kein Git-Arbeitsbaum; ein lokaler Remote kann nicht vorbereitet werden."
         )
     mode = remote_mode(project, environ)
     root = data_root(environ)
@@ -572,7 +552,7 @@ def prepare_local_remote(project, base, environ=None):
         return {
             "mode": "skip",
             "bare": None,
-            "message": "Keine Datenablage (VIBE_DATA): lokaler Remote " "wird übersprungen.",
+            "message": "Keine Datenablage (VIBE_DATA): lokaler Remote wird übersprungen.",
         }
     if mode == "foreign":
         return {
@@ -846,7 +826,7 @@ class LocalAdaptor(RemoteAdaptor):
         completed = _git(self.project, "push", bare, branch)
         if completed.returncode != 0:
             _detail("Branch übertragen", completed)
-            return False, ("Branch " + branch + " konnte nicht übertragen " "werden.")
+            return False, ("Branch " + branch + " konnte nicht übertragen werden.")
         return True, "Branch " + branch + " zum lokalen Remote übertragen."
 
     def open_merge_request(self, branch, base=None, package_id=None):

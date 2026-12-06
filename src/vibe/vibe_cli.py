@@ -289,10 +289,7 @@ def _cmd_sandbox_prune(dry_run):
     kept = max(0, len(candidates) - len(removed))
     usage = sum(vibe_sandbox.state_usage(root) for root in vibe_sandbox.state_roots())
     print(col("b", "Sandbox-Zustände:"))
-    print(
-        f"  {len(removed)} {'würden entfernt' if dry_run else 'entfernt'}, "
-        + f"{kept} behalten"
-    )
+    print(f"  {len(removed)} {'würden entfernt' if dry_run else 'entfernt'}, " + f"{kept} behalten")
     for path in removed:
         print("  " + ("würde entfernen: " if dry_run else "entfernt: ") + str(path))
     if dry_run:
@@ -846,9 +843,7 @@ def cmd_runs(action="list"):
 
 def cmd_sessions(args, out=None, start_run=None):
     """AP19: Sessions auflisten, Standardlimit pflegen, eine Session fortsetzen."""
-    return vibe_cli_sessions.cmd_sessions(
-        args, out=out, start_run=start_run or cmd_run
-    )
+    return vibe_cli_sessions.cmd_sessions(args, out=out, start_run=start_run or cmd_run)
 
 
 def cmd_package_close(args):
@@ -940,8 +935,10 @@ def cmd_types():
     vibe_paths.current()
     print("Projekttypen (Ordner unter " + vibe_paths.current().templates + "):")
     for t in types():
-        e = vibe_storage.read_env_file(os.path.join(vibe_paths.current().templates, t, ".vibe", "project.env"))
-        print(f"  {t:10} quick: {e.get('VERIFY_QUICK','-')}")
+        e = vibe_storage.read_env_file(
+            os.path.join(vibe_paths.current().templates, t, ".vibe", "project.env")
+        )
+        print(f"  {t:10} quick: {e.get('VERIFY_QUICK', '-')}")
     print("Neuen Typ anlegen = Ordner templates/<typ>/ mit AGENTS.md und .vibe/project.env.")
 
 
@@ -981,9 +978,9 @@ def cmd_init(name, typ=None, out=None):
     typ = typ or ptype(name)
     if typ not in types():
         typ = "generic"
-    created = copy_tree(os.path.join(vibe_paths.current().templates, "common"), p, name) + copy_tree(
-        os.path.join(vibe_paths.current().templates, typ), p, name
-    )
+    created = copy_tree(
+        os.path.join(vibe_paths.current().templates, "common"), p, name
+    ) + copy_tree(os.path.join(vibe_paths.current().templates, typ), p, name)
     gitignore = ensure_gitignore(p)
     print(
         col("g", f"{name}: als '{typ}' vorbereitet.", stream=out)
@@ -1414,8 +1411,7 @@ def cmd_costs(name=None):
         print(
             col(
                 "b",
-                f"Kosten je Arbeitspaket — {name} "
-                f"({data['currency']}, Preise je 1 Mio. Tokens)",
+                f"Kosten je Arbeitspaket — {name} ({data['currency']}, Preise je 1 Mio. Tokens)",
             )
         )
         if not data["available"]:
@@ -1554,7 +1550,9 @@ def cmd_server(action="status", out=None):
         h = server_health()
         print(
             "opencode-Server:",
-            col("g", "läuft " + vibe_paths.current().opencode_url + " " + h, stream=out) if h else "aus",
+            col("g", "läuft " + vibe_paths.current().opencode_url + " " + h, stream=out)
+            if h
+            else "aus",
             file=out,
         )
 
@@ -1567,9 +1565,7 @@ def print_gates_status(project_name=None, out=None):
         project_dir = ppath(project_name)
     else:
         project_name, project_dir = project_for_cwd()
-    view = vibe_gates.gates_view(
-        vibe_paths.current().state, project_dir, project_name
-    )
+    view = vibe_gates.gates_view(vibe_paths.current().state, project_dir, project_name)
     print(
         col("b", "Wirksame Schranken des Läufers" + view["where"] + ":", stream=out),
         file=out,
@@ -2002,7 +1998,10 @@ def doctor_checks():
         r.append((label, bool(ok), hint if (warn or not ok) else ""))
 
     chk("im Container", in_container(), "distrobox enter " + vibe_paths.current().container)
-    chk(f"VIBE-Ordner beschreibbar ({vibe_paths.current().workspace})", os.access(vibe_paths.current().workspace, os.W_OK))
+    chk(
+        f"VIBE-Ordner beschreibbar ({vibe_paths.current().workspace})",
+        os.access(vibe_paths.current().workspace, os.W_OK),
+    )
     for tool, hint in (
         ("git", ""),
         ("tmux", "sudo dnf install -y tmux"),
@@ -2065,7 +2064,10 @@ def doctor_checks():
         "install.sh / install2.sh ausführen",
     )
     for a, role in sorted(profiles_load().get("rollen", {}).items()):
-        chk(f"Agent {a} ({role})", os.path.exists(os.path.join(vibe_paths.current().agents_dir, a + ".md")))
+        chk(
+            f"Agent {a} ({role})",
+            os.path.exists(os.path.join(vibe_paths.current().agents_dir, a + ".md")),
+        )
     catalog = models_info()
     chk("models.json (Modellkatalog)", bool(catalog.get("models")), "install-vibe.sh ausführen")
     chk(
@@ -2099,9 +2101,7 @@ def doctor_checks():
         chk(
             "Sandbox-Zustand " + project_name + ": " + _human_size(usage),
             usage <= limit,
-            ("über " + _human_size(limit) + "; vibe sandbox prune")
-            if usage > limit
-            else "",
+            ("über " + _human_size(limit) + "; vibe sandbox prune") if usage > limit else "",
             warn=usage > limit,
         )
     return r
@@ -2122,10 +2122,10 @@ def cmd_doctor():
     )
     for label, ok, hint in doctor_checks():
         if ok and hint:
-            print(f"  {col('y','HINW')} {label} -> {hint}")
+            print(f"  {col('y', 'HINW')} {label} -> {hint}")
         else:
             print(
-                f"  {col('g','OK  ') if ok else col('r','FEHL')} {label}"
+                f"  {col('g', 'OK  ') if ok else col('r', 'FEHL')} {label}"
                 + (f"  -> {hint}" if not ok and hint else "")
             )
 

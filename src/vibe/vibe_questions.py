@@ -49,7 +49,7 @@ def autonomous_message(project):
     """Meldung bei einer im autonomen Modus abgelehnten Rückfrage."""
     if project:
         return "Autonomer Modus aktiv für '" + project + "': Rückfragen sind nicht möglich."
-    return "Autonomer Modus aktiv (globale Voreinstellung): " "Rückfragen sind nicht möglich."
+    return "Autonomer Modus aktiv (globale Voreinstellung): Rückfragen sind nicht möglich."
 
 
 def question_dir(runtime):
