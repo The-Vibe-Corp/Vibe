@@ -179,6 +179,8 @@ NV.views.project = async function project(context, token) {
       api('/api/project?name=' + enc),
       api('/api/run-state?name=' + enc),
       api('/api/project-agents?name=' + enc),
+      /* GH-226: Teamwahl und effektive Modelle des Projekts. */
+      api('/api/project-team?name=' + enc),
       api('/api/guide?name=' + enc),
       api('/api/autonomous?name=' + enc),
       api('/api/sessions?name=' + enc),
@@ -194,10 +196,11 @@ NV.views.project = async function project(context, token) {
     view.data = results[0] || {};
     view.run = results[1] || {};
     view.agents = results[2] || {};
-    view.guide = results[3] || {};
-    view.autonomous = results[4] || {};
-    view.sessions = results[5] || {};
-    var cursor = 6;
+    view.project_team = results[3] || {};
+    view.guide = results[4] || {};
+    view.autonomous = results[5] || {};
+    view.sessions = results[6] || {};
+    var cursor = 7;
     view.priority = results[cursor++] || {};
     if (NV.feature('agentsfile')) view.agents_file = results[cursor++];
     view.global_agents = results[cursor++];
@@ -491,7 +494,7 @@ NV.views.project = async function project(context, token) {
   if (NV.feature('sandbox')) {
     panels.settings.append(nvpSandboxSection(name, token, data.sandbox));
   }
-  panels.settings.append(nvpTeamSection(name, token, view.agents));
+  panels.settings.append(nvpTeamSection(name, token, view.project_team));
   if (NV.feature('github')) panels.settings.append(nvpGithubSection(name, token, data.github));
   if (NV.feature('writeaccess')) panels.settings.append(nvpRightsSection(name, token, data));
   panels.settings.append(nvpSessionLimitSection(name, token, view.sessions));

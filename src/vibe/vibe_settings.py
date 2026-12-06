@@ -49,6 +49,7 @@ FEATURE_IDS = (
     "writeaccess",
     "models",
     "profiles",
+    "teams",
     "mcp",
     "harness",
     "gates",

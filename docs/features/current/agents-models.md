@@ -21,7 +21,8 @@ History: see the ticket records linked at the end.
 - The agents list keeps title, search and "New Agent" on one alignment line and
   places Edit/Delete at a common bottom offset on every card. Project
   assignments in the editor render one row per project with a visible project
-  name, an "Assign" checkbox label and the model override (`GH-109`).
+  name and an "Assign" checkbox label (`GH-109`). Per-project model overrides
+  were removed in `GH-226`; runtime models come from teams.
 
 ### AGENTS.md files
 
@@ -44,6 +45,31 @@ Roles are stored under `rollen` in `<state>/profiles.json` and map an agent to
 a role such as coder, reviewer, tester, or vibe. At most one agent has the
 `vibe` role; assigning it elsewhere removes the old holder, and the last vibe
 agent cannot be demoted.
+
+## Teams (GH-226)
+
+- Teams are global, named combinations of existing agents and are stored in
+  `<state>/teams.json`. There is always exactly one `default` team: it exists
+  even before the file is written, can be edited, and can never be deleted.
+- A saved team always contains at least one agent. New teams are seeded with the
+  vibe agent; that requires a vibe agent role.
+- The team editor is two-step: first the mandatory agent selection (plus the
+  opencode fixed agents), then optional per-agent model overrides. The shared
+  model combobox is used everywhere; an empty override means the agent's default
+  model.
+- `general` and `explore` are opencode-only fixed agents. They are fields of a
+  team, only shown when the active harness is opencode, disabled by default, and
+  require a model when enabled; the default is the vibe agent model.
+- A project selects one team in its settings (`.vibe/agents.json` key `team`,
+  default `default`). The optional `team_per_workpackage` flag, disabled by
+  default, allows a per-ticket team in the local `.vibe/tickets.json`; that value
+  is never synced to GitHub.
+- Runtime model resolution is: team on ticket > team on project > default team >
+  agent default model. The runner applies the resolved models to every team
+  member and to opencode `general`/`explore`, so an agent cannot choose another
+  model.
+- Legacy `.vibe/agents.json` keys (`aktiv`, `modelle`, `opencode`) remain readable
+  and apply only while no teams file exists.
 
 ## Model catalog and the settings model list
 
@@ -84,7 +110,7 @@ agent cannot be demoted.
   Axes combine with AND and
   with the configured-models toggle; a single reset clears all of them. The
   same shared filter state is available inside every model combobox (settings
-  profiles, agent wizard, agent project overrides, project team): the bar is
+  profiles, agent wizard, agent editor model, team model overrides): the bar is
   rendered inside the dropdown, the search query is applied before the filters,
   and a reset or change in any bar updates all the others immediately.
 

@@ -37,6 +37,16 @@ from vibe import vibe_opencode
 from vibe import vibe_runner_git as git
 from vibe import vibe_runner_tmux as tmux
 
+# GH-226: Der Läufer läuft auch in Testinstallationen und älteren Ständen, die
+# nur die bisherigen Läufermodule mitbringen. Fehlen Team-/Agentenmodule, bleibt
+# die Teamauflösung aus; der bestehende Projektpfad ist davon unberührt.
+try:
+    from vibe import vibe_agents, vibe_teams, vibe_tickets
+except ImportError:  # pragma: no cover - unvollständige Installation
+    vibe_agents = None
+    vibe_teams = None
+    vibe_tickets = None
+
 # B17: Produktivpfade gehören ausschließlich in den UI-/Service-Prozess.
 # Agenten und Prüfungen erhalten eine bereinigte Umgebung; Laufsteuerung wie
 # VIBE_LOGNAME bleibt erhalten. Der Laufzeitordner wird dereferenziert, damit
@@ -90,6 +100,10 @@ PRIVATE_SERVER = 0
 SANDBOX_STATE = "off"
 HAS_PROJECT_MODELS = 0
 HAS_MCP_OVERRIDES = 0
+BASE_OPENCODE_CONFIG_CONTENT = ""
+HOST_OPENCODE_CONFIG_CONTENT = ""
+BASE_MODEL = ""
+BASE_MODEL_ARGS: list[str] = []
 STREAM_FILTER = ["cat"]
 RUN_ID = ""
 RUN_SESSION = ""
@@ -1310,7 +1324,107 @@ def run_agent_in(directory, prompt, title=None):
     return code
 
 
+def _package_ticket_team(project, tid):
+    """Team des aktuellen Pakettickets oder ``""`` (nur lokal gespeichert)."""
+    if vibe_tickets is None:
+        return ""
+    try:
+        tickets = vibe_tickets.load(project)
+    except (OSError, ValueError):
+        return ""
+    record = vibe_tickets.find(tickets, tid)
+    if not record:
+        return ""
+    team = record.get("team")
+    return team if isinstance(team, str) else ""
+
+
+def _apply_package_team():
+    """Wendet die Teamauswahl des aktuellen Pakets erneut an (fail closed).
+
+    Liefert 0, wenn nichts zu tun ist oder die Konfiguration angewendet wurde,
+    sonst 2. In diesem Fall darf das Paket nicht mit einem falschen Modell
+    starten.
+    """
+    global MODEL_ARGS, MODEL
+    # Jeder Aufruf startet wieder vom Lauf-Baseline (Projekt bzw. Standard).
+    # Sonst bliebe das Ticket-Team des vorigen Pakets in MODEL, MODEL_ARGS und
+    # OPENCODE_CONFIG_CONTENT hängen, wenn das nächste Paket kein Team hat.
+    MODEL = BASE_MODEL
+    MODEL_ARGS = list(BASE_MODEL_ARGS)
+    os.environ["OPENCODE_CONFIG_CONTENT"] = BASE_OPENCODE_CONFIG_CONTENT
+    if (
+        HARNESS != "opencode"
+        or not STATE
+        or vibe_teams is None
+        or not vibe_teams.configured(STATE)
+    ):
+        return 0
+    config_path = os.path.join(P, ".vibe", "agents.json")
+    try:
+        project = _read_project_agents_config(config_path)
+    except ValueError as error:
+        log_only("Teamauswahl nicht lesbar: %s" % error)
+        return 2
+    if project.get("team_per_workpackage") is not True:
+        return 0
+    ticket_team = _package_ticket_team(P, ID)
+    if not ticket_team:
+        return 0
+    try:
+        team_name, team, resolved = _resolve_team_for_project(
+            STATE, project, ticket_team, HARNESS
+        )
+    except ValueError as error:
+        message = "Teamauswahl für %s ungültig: %s" % (ID, error)
+        log_only(message)
+        tee("ABBRUCH: " + message)
+        return 2
+    if AGENT not in {entry["name"] for entry in team["agents"]}:
+        message = (
+            "Agent '%s' ist nicht Mitglied des Teams '%s'; das Paket wird "
+            "nicht gestartet." % (AGENT, team_name)
+        )
+        log_only(message)
+        tee("ABBRUCH: " + message)
+        return 2
+    # Das Ticket-Team wird vom Host-Baseline neu zusammengeführt, nicht von der
+    # Projektkonfiguration. Sonst bliebe das Projekt-Team-Modell für Mitglieder
+    # ohne Ticket-Override in der Inline-Konfiguration stehen, obwohl das
+    # Ticket-Team für sie kein Modell auflöst. merge_project_config ergänzt
+    # Plattform-Anweisungen und MCP-Stubs erneut.
+    os.environ["OPENCODE_CONFIG_CONTENT"] = HOST_OPENCODE_CONFIG_CONTENT
+    merged, error = merge_project_config(
+        config_path,
+        PLATFORM_INSTRUCTIONS_PATH,
+        PROJECT_MODELS_FLAG,
+        teams_dir=STATE,
+        ticket_team=ticket_team,
+    )
+    try:
+        os.unlink(PROJECT_MODELS_FLAG)
+    except OSError:
+        pass
+    if error:
+        _append_text(LOG, error + "\n")
+    if not merged:
+        message = (
+            "Teamkonfiguration für %s konnte nicht angewendet werden; Details "
+            "im Protokoll %s." % (ID, LOG)
+        )
+        log_only(message)
+        tee("ABBRUCH: " + message)
+        return 2
+    os.environ["OPENCODE_CONFIG_CONTENT"] = merged
+    model = resolved["agents"].get(AGENT, "")
+    MODEL = model
+    MODEL_ARGS = ["--model", model] if model else []
+    return 0
+
+
 def run_agent():
+    if _apply_package_team() != 0:
+        return 2
     return run_agent_in(WT, PROMPT, "%s %s" % (NAME, ID))
 
 
@@ -1763,7 +1877,57 @@ def _disabled_mcp_requires_private_server():
     return bool(_mcp_disabled_stubs())
 
 
-def merge_project_config(config_path, platform_path, flag_path):
+def _read_project_agents_config(config_path):
+    """Liest die Projekt-Agentenauswahl als JSON-Objekt (Fehler als ValueError)."""
+    try:
+        with open(config_path, encoding="utf-8") as handle:
+            raw = handle.read()
+    except FileNotFoundError:
+        raw = "{}"
+    except OSError as error:
+        raise ValueError(
+            "Die Agentenauswahl " + config_path + " ist nicht lesbar."
+        ) from error
+    try:
+        project = json.loads(raw)
+    except ValueError as error:
+        raise ValueError(
+            "Die Agentenauswahl in " + config_path + " ist kein gültiges JSON."
+        ) from error
+    if not isinstance(project, dict):
+        raise ValueError("Die Agentenauswahl muss ein JSON-Objekt sein.")
+    return project
+
+
+def _resolve_team_for_project(teams_dir, project, ticket_team, harness):
+    """Wirksames Team und Modelle für ein Projekt (``ValueError`` bei Defekten)."""
+    agents = vibe_agents._global_agent_map()
+    project_team = project.get("team")
+    if not isinstance(project_team, str):
+        project_team = ""
+    per_workpackage = project.get("team_per_workpackage") is True
+    team_name = vibe_teams.resolve_team_name(
+        teams_dir,
+        project_team,
+        ticket_team if isinstance(ticket_team, str) else "",
+        per_workpackage,
+    )
+    teams = vibe_teams.list_teams(
+        teams_dir, list(agents), vibe_agents.vibe_agent_name()
+    )
+    team = next((entry for entry in teams if entry["name"] == team_name), None)
+    if team is None:
+        raise ValueError("Team '" + team_name + "' ist nicht definiert.")
+    defaults = {name: (info.get("model") or "") for name, info in agents.items()}
+    resolved = vibe_teams.resolve_models(
+        team, defaults, vibe_agents.vibe_agent_status().get("model", ""), harness
+    )
+    return team_name, team, resolved
+
+
+def merge_project_config(
+    config_path, platform_path, flag_path, teams_dir=None, ticket_team=""
+):
     """Lift the embedded merge script from vibe-run.sh into this module.
 
     Returns ``(merged_text, error_message)``. On success the effective flag
@@ -1775,71 +1939,93 @@ def merge_project_config(config_path, platform_path, flag_path):
         return None, message
 
     try:
-        with open(config_path, encoding="utf-8") as handle:
-            raw = handle.read()
-    except FileNotFoundError:
-        raw = "{}"
-    except OSError:
-        return fail("Die Agentenauswahl " + config_path + " ist nicht lesbar.")
-    try:
-        project = json.loads(raw)
-    except ValueError:
-        return fail("Die Agentenauswahl in " + config_path + " ist kein gültiges JSON.")
-    if not isinstance(project, dict):
-        return fail("Die Agentenauswahl muss ein JSON-Objekt sein.")
-    models = project.get("modelle", {})
-    if not isinstance(models, dict):
-        return fail(
-            "'modelle' in der Agentenauswahl muss ein Objekt mit Agentenname " "und Modell sein."
+        project = _read_project_agents_config(config_path)
+    except ValueError as error:
+        return fail(str(error))
+    team_mode = bool(teams_dir) and vibe_teams is not None and vibe_teams.configured(teams_dir)
+    team_disabled = []
+    if team_mode:
+        try:
+            _team_name, _team, resolved = _resolve_team_for_project(
+                teams_dir, project, ticket_team, "opencode"
+            )
+        except ValueError as error:
+            return fail(str(error))
+        clean = {
+            name: model for name, model in resolved["agents"].items() if model
+        }
+        opencode_models = {}
+        opencode_disabled = []
+        for name, entry in resolved["opencode"].items():
+            if entry["enabled"]:
+                if entry["model"]:
+                    opencode_models[name] = entry["model"]
+            else:
+                opencode_disabled.append(name)
+        # GH-226: Ein Team ist die vollständige Agentenmenge. Globale Agenten,
+        # die nicht Mitglied sind, dürfen nicht mit ihrem eigenen Modell laufen
+        # und werden deshalb deaktiviert. general/explore steuert die Team-
+        # konfiguration separat und bleibt hier unberührt.
+        members = {entry["name"] for entry in _team["agents"]}
+        team_disabled = sorted(
+            set(vibe_agents._global_agent_map())
+            - members
+            - set(vibe_teams.OPENCODE_AGENTS)
         )
-    clean = {}
-    for agent, model in models.items():
-        if not isinstance(agent, str) or not agent:
-            return fail("Ungültiger Agentenname in 'modelle' der Agentenauswahl.")
-        if not isinstance(model, str):
-            return fail("Das Modell in der Agentenauswahl muss eine Zeichenkette sein.")
-        value = model.strip()
-        if not value:
-            continue
-        if not _MODEL_RE.match(value):
-            return fail("Das Modell in der Agentenauswahl darf keine Leerzeichen " "enthalten.")
-        clean[agent] = value
-    opencode = project.get("opencode", {})
-    if opencode is None:
-        opencode = {}
-    if not isinstance(opencode, dict):
-        return fail("'opencode' in der Agentenauswahl muss ein Objekt mit " "general/explore sein.")
-    opencode_models = {}
-    opencode_disabled = []
-    for name in ("general", "explore"):
-        entry = opencode.get(name)
-        if entry is None:
-            continue
-        if not isinstance(entry, dict):
+    else:
+        models = project.get("modelle", {})
+        if not isinstance(models, dict):
             return fail(
-                "Der opencode-Eintrag '" + name + "' in der Agentenauswahl " "muss ein Objekt sein."
+                "'modelle' in der Agentenauswahl muss ein Objekt mit Agentenname " "und Modell sein."
             )
-        aktiv = entry.get("aktiv", True)
-        if not isinstance(aktiv, bool):
-            return fail("'aktiv' des opencode-Agenten '" + name + "' muss ein " "JSON-Bool sein.")
-        modell = entry.get("modell", "")
-        if modell is None:
-            modell = ""
-        if not isinstance(modell, str):
-            return fail(
-                "Das Modell des opencode-Agenten '" + name + "' muss eine " "Zeichenkette sein."
-            )
-        modell = modell.strip()
-        if modell and not _MODEL_RE.match(modell):
-            return fail(
-                "Das Modell des opencode-Agenten '" + name + "' in der "
-                "Agentenauswahl darf keine Leerzeichen enthalten."
-            )
-        if aktiv:
-            if modell:
-                opencode_models[name] = modell
-        else:
-            opencode_disabled.append(name)
+        clean = {}
+        for agent, model in models.items():
+            if not isinstance(agent, str) or not agent:
+                return fail("Ungültiger Agentenname in 'modelle' der Agentenauswahl.")
+            if not isinstance(model, str):
+                return fail("Das Modell in der Agentenauswahl muss eine Zeichenkette sein.")
+            value = model.strip()
+            if not value:
+                continue
+            if not _MODEL_RE.match(value):
+                return fail("Das Modell in der Agentenauswahl darf keine Leerzeichen " "enthalten.")
+            clean[agent] = value
+        opencode = project.get("opencode", {})
+        if opencode is None:
+            opencode = {}
+        if not isinstance(opencode, dict):
+            return fail("'opencode' in der Agentenauswahl muss ein Objekt mit " "general/explore sein.")
+        opencode_models = {}
+        opencode_disabled = []
+        for name in ("general", "explore"):
+            entry = opencode.get(name)
+            if entry is None:
+                continue
+            if not isinstance(entry, dict):
+                return fail(
+                    "Der opencode-Eintrag '" + name + "' in der Agentenauswahl " "muss ein Objekt sein."
+                )
+            aktiv = entry.get("aktiv", True)
+            if not isinstance(aktiv, bool):
+                return fail("'aktiv' des opencode-Agenten '" + name + "' muss ein " "JSON-Bool sein.")
+            modell = entry.get("modell", "")
+            if modell is None:
+                modell = ""
+            if not isinstance(modell, str):
+                return fail(
+                    "Das Modell des opencode-Agenten '" + name + "' muss eine " "Zeichenkette sein."
+                )
+            modell = modell.strip()
+            if modell and not _MODEL_RE.match(modell):
+                return fail(
+                    "Das Modell des opencode-Agenten '" + name + "' in der "
+                    "Agentenauswahl darf keine Leerzeichen enthalten."
+                )
+            if aktiv:
+                if modell:
+                    opencode_models[name] = modell
+            else:
+                opencode_disabled.append(name)
     if clean or opencode_models or opencode_disabled:
         try:
             with open(flag_path, "w", encoding="utf-8") as handle:
@@ -1893,6 +2079,10 @@ def merge_project_config(config_path, platform_path, flag_path):
             set_entry(ensure_map(merged, "agents"), name, "model", model)
         for name in opencode_disabled:
             set_entry(ensure_map(merged, "agents"), name, "disabled", True)
+        if team_disabled:
+            agents_map = ensure_map(merged, "agents")
+            for name in team_disabled:
+                set_entry(agents_map, name, "disabled", True)
         instructions = merged.get("instructions")
         if instructions is None:
             merged["instructions"] = [platform_path]
@@ -2512,9 +2702,14 @@ def _build_stream_filter(with_run=False, with_worktree=False):
 def _setup_environment():
     global SANDBOX_STATE, SERVER_ARGS, PRIVATE_SERVER, HAS_PROJECT_MODELS
     global STREAM_FILTER, PLATFORM_INSTRUCTIONS_PATH, PROJECT_MODELS_FLAG
-    global HAS_MCP_OVERRIDES
+    global HAS_MCP_OVERRIDES, BASE_OPENCODE_CONFIG_CONTENT
+    global HOST_OPENCODE_CONFIG_CONTENT
 
+    # Host-Baseline vor dem Projekt-Merge: nur sie ist frei von den Modellen
+    # des Projekt-Teams. Ein Ticket-Team wird später hierauf neu aufgebaut.
+    HOST_OPENCODE_CONFIG_CONTENT = os.environ.get("OPENCODE_CONFIG_CONTENT", "")
     if HARNESS == "opencode":
+        BASE_OPENCODE_CONFIG_CONTENT = os.environ.get("OPENCODE_CONFIG_CONTENT", "")
         rc, platform_output = _capture_stdout(
             _python(
                 os.path.join(BIN, "vibe_harness.py"),
@@ -2541,6 +2736,7 @@ def _setup_environment():
             os.path.join(P, ".vibe", "agents.json"),
             PLATFORM_INSTRUCTIONS_PATH,
             PROJECT_MODELS_FLAG,
+            teams_dir=STATE,
         )
         if error:
             _append_text(LOG, error + "\n")
@@ -3237,6 +3433,7 @@ def _main(argv):
     global BLOCK_REASON, WAITING_MERGE, VERIFIED_SQUASH, BASELINE
     global REMOTE_MODE, REMOTE_OUT, PREFLIGHT_RC, INTEGRATION_DIRTY
     global INTEGRATION_RC, VOUT, VRC, VIBE_ROOT, INSTALL
+    global BASE_OPENCODE_CONFIG_CONTENT, BASE_MODEL, BASE_MODEL_ARGS
 
     if not _setup_paths(argv):
         return 1
@@ -3251,6 +3448,14 @@ def _main(argv):
         return 2
     if not _setup_environment():
         return 2
+    # Lauf-Baseline einmal nach der Umgebung festhalten. _apply_package_team()
+    # stellt sie vor jedem Paket wieder her, damit ein Ticket-Team des vorigen
+    # Pakets nicht in ein Paket ohne eigenes Team leckt. Die Inline-Konfiguration
+    # enthält hier bereits die zusammengeführten Projekt-/Standardmodelle und
+    # die Plattform-Anweisungen.
+    BASE_OPENCODE_CONFIG_CONTENT = os.environ.get("OPENCODE_CONFIG_CONTENT", "")
+    BASE_MODEL = MODEL
+    BASE_MODEL_ARGS = list(MODEL_ARGS)
     _install_signal_handlers()
     PREFLIGHT_RC = preflight_with_assist("start", "")
     if PREFLIGHT_RC != 0:

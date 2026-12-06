@@ -623,8 +623,12 @@ async function nvAgentEditor(name, scope, data, token) {
     value: String(fields.description || '')});
   var mode = nvAgentSelect(NV_AGENT_MODES, fields.mode || '', tr('— nicht gesetzt —'));
   mode.setAttribute('data-nv-field', 'mode');
-  var model = nvAgentSelect(models, fields.model || '', tr('— Standardmodell —'));
-  model.setAttribute('data-nv-field', 'model');
+  /* GH-226: Auch das Standardmodell des Agenten nutzt überall dieselbe
+     Modell-Combobox; der Wert steht in data-nv-value des Containers. */
+  var model = NV.modelCombobox(models, fields.model || '',
+    {field: 'model', blank: tr('— Standardmodell —'),
+      quickFilterDetails: data.model_details || data.info || {}});
+  model.setAttribute('aria-label', tr('Modell'));
   var temperature = el('input', {'data-nv-field': 'temperature',
     'aria-label': tr('Temperatur'), placeholder: tr('z. B. 0.1'),
     value: String(fields.temperature == null ? '' : fields.temperature)});
@@ -645,7 +649,8 @@ async function nvAgentEditor(name, scope, data, token) {
     String(fields.prompt || ''));
 
   function structuredValues() {
-    return {description: description.value, mode: mode.value, model: model.value,
+    return {description: description.value, mode: mode.value,
+      model: model.getAttribute('data-nv-value') || '',
       temperature: temperature.value, steps: steps.value,
       permission: permissions.value, prompt: prompt.value};
   }
@@ -656,9 +661,10 @@ async function nvAgentEditor(name, scope, data, token) {
   var rawWrap = el('div', {class: 'nv-raw-wrap', hidden: ''}, rawText);
   var saveHint = el('p', {class: 'nv-muted', 'data-nv-save-hint': ''});
 
-  /* Projektzuordnung (2j):details steht geschlossen — die Zuordnungen und
-     die Modell-Overrides liegen in details[data-nv-assignments] und laden
-     beim ersten Öffnen parallel nach. */
+  /* Projektzuordnung (2j): details steht geschlossen — die Zuordnungen
+     liegen in details[data-nv-assignments] und laden beim ersten Öffnen
+     parallel nach. Die Modellwahl ist seit GH-226 ausschließlich den Teams
+     vorbehalten. */
   var assignmentRows = [];
   var assignmentsLoaded = false;
   var assignmentsDetails = el('details', {class: 'nv-assignments',
@@ -698,23 +704,14 @@ async function nvAgentEditor(name, scope, data, token) {
           toggle.checked = true;
           toggle.disabled = true;
         }
-        var overrideValues = models.slice();
-        if (row.override && overrideValues.indexOf(row.override) < 0) {
-          overrideValues.push(row.override);
-        }
-        var override = NV.modelCombobox(overrideValues, row.override || '',
-          {field: 'model', blank: tr('— Modell des Agentens verwenden —'),
-            quickFilterDetails: view.model_details || view.info
-              || data.model_details || {}});
-        override.setAttribute('data-nv-assign-model', project);
-        /* Eine Zeile je Projekt: sichtbarer Projektname, beschrifteter
-           Schalter und Modell-Override bleiben zusammen. */
+        /* GH-226: Die Modellwahl liegt ausschließlich bei den Teams. Die
+           Projektzuordnung bleibt ein reiner Zu-/Abschalter. */
         var toggleLabel = el('label', {class: 'nv-assign-toggle'},
           toggle, el('span', {}, tr('Zugewiesen')));
         var projectName = el('span', {class: 'nv-assign-project'}, project);
         var assignmentRow = el('div', {'data-nv-assign-row': project},
-          projectName, toggleLabel, override);
-        assignmentRows.push({project: project, toggle: toggle, model: override,
+          projectName, toggleLabel);
+        assignmentRows.push({project: project, toggle: toggle,
           node: assignmentRow});
       });
       renderAssignments();
@@ -774,8 +771,7 @@ async function nvAgentEditor(name, scope, data, token) {
         var item = assignmentRows[index];
         var assigned = await api('/api/project-agents', {
           name: item.project, agent: name,
-          selected: item.toggle.checked,
-          model: item.model.getAttribute('data-nv-value') || ''
+          selected: item.toggle.checked
         });
         if (!assigned.ok) { nvAgentError(errorBox, nvAgentMessage(assigned)); return; }
       }

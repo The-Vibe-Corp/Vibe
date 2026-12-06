@@ -51,6 +51,29 @@ def ticket_record(tid, title, type="task", state="open", **extra):
     return record
 
 
+def team_record(name, agents, general=None, explore=None):
+    """Team im GH-226-Format für die globalen Teamspeicher-Fixtures."""
+    return {
+        "name": name,
+        "agents": [{"name": agent, "model": model} for agent, model in agents],
+        "opencode": {
+            "general": dict(general or {"enabled": False, "model": ""}),
+            "explore": dict(explore or {"enabled": False, "model": ""}),
+        },
+    }
+
+
+def write_teams(state_dir, teams):
+    path = Path(state_dir) / "teams.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps({"version": 1, "teams": teams}, ensure_ascii=False, indent=1)
+        + "\n",
+        encoding="utf-8")
+    return path
+
+
+
 # GH-48: Ticketzustände kommen aus dem Speicher. Zwei offene Pakete, ein
 # blockiertes, ein erledigtes sowie zwei Feedback-Einträge.
 TICKETS = [
@@ -434,6 +457,7 @@ class AP22ProjectBrowserTest(unittest.TestCase):
             encoding="utf-8")
         for path in (
             self.project / ".vibe" / "agents.json",
+            self.state_dir / "teams.json",
             self.log_dir / f"{PROJECT}.pause-after",
             self.log_dir / "autonomous.json",
             self.log_dir / "runs.json",
@@ -896,151 +920,151 @@ class SettingsSectionsTest(AP22ProjectBrowserTest):
 
 
 class TeamTest(AP22ProjectBrowserTest):
-    def test_team_toggles_agent_and_saves_model_override(self):
-        """Vorbedingung: globale Agenten ``vibe-agent``, ``tester``, ``helper``.
+    def test_project_team_selection_switch_and_ticket_rows(self):
+        """GH-226: Projektteam statt per-Agent-Schalter und Modellmatrix.
 
-        Aktion: Tester aktivieren, ``opencode/helper-modell`` als
-        Überschreibung wählen, Seite neu laden.
-        Erwartung: ``/api/project-agents`` meldet ``selected=true`` und
-        ``override=opencode/helper-modell``; nach Reload sind Schalter und
-        Auswahl unverändert.
+        Vorbedingung: globale Teams ``default`` (tester) und ``fokus``
+        (helper mit Modellüberschreibung, opencode general aktiv).
+        Aktion: ``fokus`` als Projektteam wählen, Team je Arbeitspaket
+        einschalten und dem Paket AP-1 ``fokus`` zuweisen; danach neu laden.
+        Erwartung: Team-Combobox, Schalter und schreibgeschützte
+        Agenten-/Modellübersicht; pro Arbeitspaket genau eine Team-Combobox mit
+        gespeicherter Auswahl. Die früheren ``[data-nv-team-agent]``-Schalter
+        und ``[data-nv-agent-model]``-Comboboxen existieren nicht mehr.
         """
+        write_teams(
+            self.state_dir,
+            [
+                team_record("default", [("tester", "")]),
+                team_record(
+                    "fokus",
+                    [("helper", "opencode/helper-modell")],
+                    general={"enabled": True, "model": "opencode/vibe-modell"},
+                ),
+            ])
         self.open_project()
         self.open_tab("settings")
-        row = self.page.locator("[data-nv-team-agent='tester']").first
-        row.wait_for(state="visible", timeout=20000)
-        toggle = row.locator("input[data-nv-agent-toggle]")
-        self.assertEqual(1, toggle.count(),
-                         "Der Aktiv-Schalter des Agenten fehlt")
-        self.assertFalse(toggle.is_checked(),
-                         "Der Tester ist ohne Zutun bereits aktiv")
+
+        section = self.page.locator("[data-nv-psection='team']")
+        section.wait_for(state="visible", timeout=20000)
+        combo = section.locator(
+            "div[data-nv-combobox][data-nv-field='team']").first
+        combo.wait_for(state="visible", timeout=20000)
+        self.assertEqual(
+            "default", combo.get_attribute("data-nv-value"),
+            "Das Projekt startet nicht mit dem Standardteam")
+        self.assertEqual(
+            0, section.locator("[data-nv-team-agent]").count(),
+            "Die entfernten per-Agent-Zeilen sind noch vorhanden")
+        self.assertEqual(
+            0, section.locator("[data-nv-agent-toggle]").count(),
+            "Die entfernten Agent-Schalter sind noch vorhanden")
+        self.assertEqual(
+            0, section.locator("[data-nv-agent-model]").count(),
+            "Die entfernte Projekt-Modellmatrix ist noch vorhanden")
+        tester = section.locator("[data-nv-project-team-agent='tester']")
+        tester.wait_for(state="visible", timeout=20000)
+        self.assertIn("opencode/tester-modell", tester.inner_text(),
+                      "Die lesende Modellübersicht zeigt das Agentenmodell nicht")
+        self.assertEqual(
+            1, section.locator("[data-nv-project-team-switch]").count(),
+            "Der Schalter für die Teamauswahl je Arbeitspaket fehlt")
+
+        combo.locator("input[data-nv-combobox-input]").click()
+        combo.locator(
+            "li[data-nv-combobox-option]",
+            has_text=re.compile(r"^fokus$")).first.click()
+        self.wait_api(
+            f"/api/project-team?name={PROJECT}",
+            lambda data: data.get("team") == "fokus",
+            message="Die Projekt-Teamwahl wurde nicht gespeichert")
+        helper = self.page.locator("[data-nv-project-team-agent='helper']")
+        helper.wait_for(state="visible", timeout=20000)
+        self.assertIn("opencode/helper-modell", helper.inner_text(),
+                      "Die Überschreibung des Teammodells fehlt")
+        general = self.page.locator("[data-nv-project-team-opencode='general']")
+        general.wait_for(state="visible", timeout=20000)
+        self.assertIn("opencode/vibe-modell", general.inner_text(),
+                      "Der aktive opencode-Agent fehlt in der Übersicht")
+
+        toggle = section.locator(
+            "[data-nv-project-team-switch] input").first
         toggle.click()
         self.wait_api(
-            f"/api/project-agents?name={PROJECT}",
-            lambda data: any(
-                agent.get("name") == "tester" and agent.get("selected")
-                for agent in data.get("agents", [])),
-            message="Der Aktiv-Schalter wurde nicht gespeichert")
-
-        row = self.page.locator("[data-nv-team-agent='tester']").first
-        # F33 WP3: die Modellwahl ist eine Combobox (kein select); Bedienung
-        # über Eingabefeld und Optionsliste, Wert steht in data-nv-value.
-        model = row.locator(
-            "div[data-nv-combobox][data-nv-agent-model]").first
-        self.assertEqual(1, model.count(), "Die Modellwahl des Agenten fehlt")
-        model.locator("input[data-nv-combobox-input]").click()
-        option = model.locator("li[data-nv-combobox-option]",
-                               has_text="opencode/helper-modell")
-        self.wait_until(
-            lambda: option.count() == 1,
-            timeout=20,
-            message="Der Modellkatalog enthält das Ersatzmodell nicht")
-        option.first.click()
-        self.assertEqual(
-            "opencode/helper-modell", model.get_attribute("data-nv-value"),
-            "Die Modellauswahl wurde nicht übernommen")
+            f"/api/project-team?name={PROJECT}",
+            lambda data: data.get("per_workpackage") is True,
+            message="Der Schalter je Arbeitspaket wurde nicht gespeichert")
+        row = self.page.locator("[data-nv-project-team-ticket='AP-1']")
+        row.wait_for(state="visible", timeout=20000)
+        ticket_combo = row.locator(
+            "div[data-nv-combobox][data-nv-field='ticket-team']").first
+        ticket_combo.locator("input[data-nv-combobox-input]").click()
+        ticket_combo.locator(
+            "li[data-nv-combobox-option]",
+            has_text=re.compile(r"^fokus$")).first.click()
         self.wait_api(
-            f"/api/project-agents?name={PROJECT}",
+            f"/api/project-team?name={PROJECT}",
             lambda data: any(
-                agent.get("name") == "tester"
-                and agent.get("override") == "opencode/helper-modell"
-                for agent in data.get("agents", [])),
-            message="Die Modellüberschreibung wurde nicht gespeichert")
+                ticket.get("id") == "AP-1" and ticket.get("team") == "fokus"
+                for ticket in data.get("tickets", [])),
+            message="Das Team des Arbeitspakets wurde nicht gespeichert")
 
         self.page.reload()
         self.page.locator("main#nv-main[data-nv-view='project']").wait_for(
             state="visible", timeout=25000)
-        row = self.page.locator("[data-nv-team-agent='tester']").first
-        row.wait_for(state="visible", timeout=20000)
-        self.assertTrue(
-            row.locator("input[data-nv-agent-toggle]").is_checked(),
-            "Der Aktiv-Schalter ging beim Reload verloren")
-        # F33 WP3: der gespeicherte Wert steht am Combobox-Container.
+        self.open_tab("settings")
+        section = self.page.locator("[data-nv-psection='team']")
+        combo = section.locator(
+            "div[data-nv-combobox][data-nv-field='team']").first
+        combo.wait_for(state="visible", timeout=20000)
         self.assertEqual(
-            "opencode/helper-modell",
-            row.locator(
-                "div[data-nv-combobox][data-nv-agent-model]"
-            ).get_attribute("data-nv-value"),
-            "Die Modellüberschreibung ging beim Reload verloren")
+            "fokus", combo.get_attribute("data-nv-value"),
+            "Die Projekt-Teamwahl ging beim Reload verloren")
+        self.assertTrue(
+            section.locator("[data-nv-project-team-switch] input").is_checked(),
+            "Der Schalter je Arbeitspaket ging beim Reload verloren")
+        row = self.page.locator("[data-nv-project-team-ticket='AP-1']")
+        row.wait_for(state="visible", timeout=20000)
+        self.assertEqual(
+            "fokus",
+            row.locator("div[data-nv-combobox][data-nv-field='ticket-team']")
+            .first.get_attribute("data-nv-value"),
+            "Das Arbeitspaket-Team ging beim Reload verloren")
         self.assert_clean_page()
 
 
 class OpencodeTeamTest(AP22ProjectBrowserTest):
-    def test_opencode_team_agents_are_marked_toggleable_and_persisted(self):
-        """AK B5: general/explore sind als OpenCode markiert und bleiben wählbar.
+    def test_opencode_agents_are_read_only_and_only_enabled_entries_show(self):
+        """GH-226: general/explore erscheinen lesend nur, wenn das Team sie aktiviert.
 
-        Vorbedingung: globale Agenten; Projekt ``proj`` geöffnet.
-        Aktion: Team-Bereich öffnen, general abwählen, explore ein Modell
-        geben, Seite neu laden.
-        Erwartung: OpenCode-Kennzeichnung, gespeicherter Schalter und Modell
-        sind nach dem Reload unverändert sichtbar.
+        Vorbedingung: Team ``default`` mit tester, aktivem ``general`` und
+        deaktiviertem ``explore``.
+        Erwartung: ``general`` steht mit wirksamem Modell in der
+        Agentenübersicht; ``explore`` fehlt. Es gibt keine
+        ``[data-nv-agent-toggle]``-Schalter mehr.
         """
+        write_teams(
+            self.state_dir,
+            [team_record(
+                "default",
+                [("tester", "")],
+                general={"enabled": True, "model": "opencode/vibe-modell"},
+                explore={"enabled": False, "model": ""})])
         self.open_project()
         self.open_tab("settings")
 
-        general = self.page.locator("[data-nv-team-agent='general']").first
+        section = self.page.locator("[data-nv-psection='team']")
+        section.wait_for(state="visible", timeout=20000)
+        general = section.locator("[data-nv-project-team-opencode='general']")
         general.wait_for(state="visible", timeout=20000)
-        explore = self.page.locator("[data-nv-team-agent='explore']").first
-        explore.wait_for(state="visible", timeout=20000)
-        for row in (general, explore):
-            self.assertIn(
-                "opencode", row.inner_text().lower(),
-                "Der opencode-Agent ist im Team-Bereich nicht als OpenCode markiert")
-        self.assertIn(
-            "opencode",
-            self.page.locator("[data-nv-psection='team']").inner_text().lower(),
-            "Die OpenCode-Kennzeichnung fehlt im Team-Bereich")
-
-        toggle = general.locator("input[data-nv-agent-toggle]")
-        self.assertTrue(toggle.is_checked(),
-                        "Der opencode-Agent general ist nicht standardmäßig erlaubt")
-        toggle.click()
-        self.wait_api(
-            f"/api/project-agents?name={PROJECT}",
-            lambda data: any(
-                agent.get("name") == "general" and agent.get("configured") is False
-                for agent in data.get("agents", [])),
-            message="Der OpenCode-Toggle wurde nicht gespeichert")
-
-        # F33 WP3: die Modellwahl ist eine Combobox (kein select); Bedienung
-        # über Eingabefeld und Optionsliste, Wert steht in data-nv-value.
-        model = explore.locator(
-            "div[data-nv-combobox][data-nv-agent-model]").first
-        model.locator("input[data-nv-combobox-input]").click()
-        option = model.locator("li[data-nv-combobox-option]",
-                               has_text="opencode/helper-modell")
-        self.wait_until(
-            lambda: option.count() == 1,
-            timeout=20,
-            message="Der Modellkatalog enthält das Ersatzmodell nicht")
-        option.first.click()
+        self.assertIn("opencode/vibe-modell", general.inner_text(),
+                      "Das wirksame opencode-Modell fehlt")
         self.assertEqual(
-            "opencode/helper-modell", model.get_attribute("data-nv-value"),
-            "Die Modellauswahl wurde nicht übernommen")
-        self.wait_api(
-            f"/api/project-agents?name={PROJECT}",
-            lambda data: any(
-                agent.get("name") == "explore"
-                and agent.get("override") == "opencode/helper-modell"
-                for agent in data.get("agents", [])),
-            message="Das OpenCode-Modell wurde nicht gespeichert")
-
-        self.page.reload()
-        self.page.locator("main#nv-main[data-nv-view='project']").wait_for(
-            state="visible", timeout=25000)
-        general = self.page.locator("[data-nv-team-agent='general']").first
-        general.wait_for(state="visible", timeout=20000)
-        self.assertFalse(
-            general.locator("input[data-nv-agent-toggle]").is_checked(),
-            "Der OpenCode-Schalter ging beim Reload verloren")
-        explore = self.page.locator("[data-nv-team-agent='explore']").first
-        # F33 WP3: der gespeicherte Wert steht am Combobox-Container.
+            0, section.locator("[data-nv-project-team-opencode='explore']").count(),
+            "Ein deaktivierter opencode-Agent wird angezeigt")
         self.assertEqual(
-            "opencode/helper-modell",
-            explore.locator(
-                "div[data-nv-combobox][data-nv-agent-model]"
-            ).get_attribute("data-nv-value"),
-            "Das OpenCode-Modell ging beim Reload verloren")
+            0, section.locator("input[data-nv-agent-toggle]").count(),
+            "Die entfernten opencode-Schalter sind noch vorhanden")
         self.assert_clean_page()
 
 
@@ -1982,6 +2006,7 @@ class F33ProjectBrowserTest(unittest.TestCase):
             self.log_dir / f"{PROJECT}.pause-after",
             self.log_dir / "autonomous.json",
             self.project / ".vibe" / "agents.json",
+            self.state_dir / "teams.json",
         ):
             path.unlink(missing_ok=True)
         self.post_language("en")
@@ -3129,29 +3154,49 @@ class SettingsTabTest(F33ProjectBrowserTest):
             + repr(label.inner_text()))
         self.assert_clean_page()
 
-    def test_team_model_is_a_combobox(self):
-        """Vorbedingung: Team-Sektion mit Agent ``tester``.
+    def test_team_section_is_team_based(self):
+        """GH-226: Projektteam statt per-Agent-Modellmatrix.
 
-        Erwartung: Die Modellwahl ist keine ``select``-Liste mehr, sondern
-        eine Combobox; der Wert-Hook ``data-nv-agent-model`` liegt am
-        Combobox-Container.
+        Vorbedingung: globales Team ``default`` mit ``tester`` (Standardmodell)
+        und ``helper`` (überschriebenes Modell).
+        Erwartung: Team-Combobox und Schalter je Arbeitspaket; lesende
+        Agentenübersicht mit beiden Agenten, Überschreibungsmarker und
+        wirksamem Modell; keine ``[data-nv-team-agent]``-Zeilen und keine
+        ``[data-nv-agent-model]``-Comboboxen mehr.
         """
+        write_teams(
+            self.state_dir,
+            [team_record(
+                "default",
+                [("tester", ""), ("helper", "opencode/test-modell")])])
         self.open_settings()
-        self.section("team")
-        row = self.page.locator("[data-nv-team-agent='tester']")
-        row.wait_for(state="visible", timeout=20000)
+        section = self.section("team")
+        combo = section.locator(
+            "div[data-nv-combobox][data-nv-field='team']")
         self.assertEqual(
-            0, row.locator("select[data-nv-agent-model]").count(),
-            "Die Modellwahl ist weiterhin eine select-Liste")
-        container = row.locator("[data-nv-agent-model]")
-        self.assertEqual(1, container.count(),
-                         "Der Wert-Hook data-nv-agent-model fehlt am "
-                         "Combobox-Container")
-        is_combobox = container.evaluate(
-            """node => node.hasAttribute('data-nv-combobox')
-                 || !!node.querySelector("input[data-nv-combobox-input]")""")
-        self.assertTrue(is_combobox,
-                        "data-nv-agent-model liegt nicht an einer Combobox")
+            1, combo.count(), "Die Projekt-Team-Combobox fehlt")
+        self.assertEqual(
+            "default", combo.first.get_attribute("data-nv-value"),
+            "Das Standardteam ist nicht vorausgewählt")
+        self.assertEqual(
+            1, section.locator("[data-nv-project-team-switch]").count(),
+            "Der Schalter je Arbeitspaket fehlt")
+        tester = section.locator("[data-nv-project-team-agent='tester']")
+        helper = section.locator("[data-nv-project-team-agent='helper']")
+        tester.wait_for(state="visible", timeout=20000)
+        self.assertIn("opencode/tester-modell", tester.inner_text(),
+                      "Das Standardmodell des Agenten fehlt")
+        self.assertIn("opencode/test-modell", helper.inner_text(),
+                      "Das überschriebene Teammodell fehlt")
+        self.assertRegex(helper.inner_text() or "",
+                         r"(?i)overridden|überschrieben",
+                         "Der Überschreibungsmarker fehlt")
+        self.assertEqual(
+            0, section.locator("[data-nv-team-agent]").count(),
+            "Die entfernten per-Agent-Zeilen sind noch vorhanden")
+        self.assertEqual(
+            0, section.locator("[data-nv-agent-model]").count(),
+            "Die entfernte Projekt-Modellmatrix ist noch vorhanden")
         self.assert_clean_page()
 
     def test_there_is_no_own_pause_section(self):
@@ -3429,6 +3474,8 @@ class F34ProjectBrowserTest(unittest.TestCase):
     def setUp(self):
         self.write_fixtures()
         (self.log_dir / "autonomous.json").unlink(missing_ok=True)
+        (self.project / ".vibe" / "agents.json").unlink(missing_ok=True)
+        (self.state_dir / "teams.json").unlink(missing_ok=True)
         self.post_language("en")
         self.page_errors = []
         self.post_requests = []
@@ -5276,19 +5323,35 @@ class SettingsTest(F34ProjectBrowserTest):
         self.assert_clean_page()
 
     def test_team_section_rows(self):
-        """Vorbedingung: Einstellungen geöffnet (Agents tester/helper in HOME).
+        """Vorbedingung: Einstellungen geöffnet, globales Team ``default``.
 
-        Erwartung: ``section[data-nv-psection='team']`` mit
-        ``[data-nv-team-agent]``-Zeilen für tester und helper.
+        Erwartung: Team-Combobox und Schalter je Arbeitspaket; lesende
+        Agentenübersicht mit tester und helper. Die früheren
+        ``[data-nv-team-agent]``-Zeilen existieren nicht mehr.
         """
+        write_teams(
+            self.state_dir,
+            [team_record(
+                "default",
+                [("tester", ""), ("helper", "")])])
         panel = self.open_settings()
         section = panel.locator("section[data-nv-psection='team']")
         section.wait_for(state="visible", timeout=20000)
+        combo = section.locator(
+            "div[data-nv-combobox][data-nv-field='team']")
+        self.assertEqual(1, combo.count(), "Die Projekt-Team-Combobox fehlt")
+        self.assertEqual(
+            1, section.locator("[data-nv-project-team-switch]").count(),
+            "Der Schalter je Arbeitspaket fehlt")
         agents = section.evaluate(
-            """node => Array.from(node.querySelectorAll('[data-nv-team-agent]'))
-                 .map(row => row.getAttribute('data-nv-team-agent'))""")
+            """node => Array.from(
+                 node.querySelectorAll('[data-nv-project-team-agent]'))
+                 .map(row => row.getAttribute('data-nv-project-team-agent'))""")
         self.assertIn("tester", agents, "Vorbedingung: Agent tester fehlt")
         self.assertIn("helper", agents, "Vorbedingung: Agent helper fehlt")
+        self.assertEqual(
+            0, section.locator("[data-nv-team-agent]").count(),
+            "Die entfernten per-Agent-Zeilen sind noch vorhanden")
         self.assert_clean_page()
 
     def test_github_structure(self):

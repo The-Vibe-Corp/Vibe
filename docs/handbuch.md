@@ -68,7 +68,7 @@ Die Kopfzeile hat fünf Bereiche:
 | Agenten | globale und projektbezogene Agenten, Modellkatalog, Profile |
 | Aktivität | laufende und beendete Läufe, offene Rückfragen |
 | Auswertungen | Kosten, Laufregister, Umgebung |
-| Einstellungen | globale AGENTS.md, Darstellung, Zugriff, Schranken, Modelle, Profile, MCP, Harness |
+| Einstellungen | globale AGENTS.md, Darstellung, Zugriff, Schranken, Modelle, Profile, Teams, MCP, Harness |
 
 Eine statische Seitenleiste gibt es nicht. Ergänzende Inhalte – etwa das
 Postfach der Rückfragen, ein Bearbeitungsformular oder der Preis-Editor –
@@ -215,6 +215,21 @@ mehr in den Einstellungen, sondern unter „Auswertungen“.
   `vibe agent backups|restore` stellt sie wieder her.
 - Der Modellkatalog trennt Fakten, Messungen und Einschätzungen und nennt
   Quelle und Datum. „Unbekannt“ ist ein zulässiger Wert.
+- **Teams** bündeln globale Agenten und legen fest, welche Modelle ein Lauf
+  verwendet. Es gibt immer ein Standardteam `default`; es ist editierbar, aber
+  nie löschbar. Ein gespeichertes Team enthält mindestens einen Agenten. Die
+  Einrichtung ist zweistufig: zuerst die Agenten (Pflicht), dann optional je
+  Agent ein Modell. Leer bedeutet: Standardmodell des Agenten.
+- Ist opencode der Harness, kann ein Team zusätzlich die festen Agenten
+  `general` und `explore` aktivieren. Sie sind standardmäßig aus und benötigen
+  beim Aktivieren ein Modell; Vorgabe ist das Modell des Vibe-Agenten.
+- Jedes Projekt wählt in seinen Einstellungen ein Team (Vorgabe `default`).
+  Optional lässt sich dort die Teamauswahl je Arbeitspaket freischalten; die
+  Auswahl am Arbeitspaket wird nur lokal in `.vibe/tickets.json` gespeichert und
+  nicht mit GitHub abgeglichen.
+- Die Auflösung ist: Team am Arbeitspaket > Team am Projekt > Standardteam >
+  Standardmodell des Agenten. Der Läufer setzt die Modelle für alle
+  Teammitglieder durch; ein Agent kann kein anderes Modell wählen.
 - Modellprofile ordnen Modelle Rollen zu. Die transaktionale Anwendung mit
   vollständiger Vorvalidierung und Rollback ist noch nicht abgeschlossen
   (V-012); siehe `docs/grenzen.md`.

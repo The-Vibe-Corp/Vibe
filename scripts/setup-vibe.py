@@ -67,6 +67,7 @@ PACKAGE_FILES = (
     "vibe_ui_config.py",
     "vibe_settings.py",
     "vibe_storage.py",
+    "vibe_teams.py",
     "vibe_tickets.py",
     "vibe_usage.py",
     "vibe_guide.py",
@@ -94,7 +95,7 @@ WEB_FILES = (
     # bleibt ausdrücklich — es gibt keinen Wildcard-Zugriff.
     "nova.css", "nova-core.js", "nova-home.js",
     "nova-project.js", "nova-output.js", "nova-agents.js",
-    "nova-activity.js", "nova-settings.js",
+    "nova-activity.js", "nova-settings.js", "nova-settings-teams.js",
     # F34: Auswertungen (WP3 ersetzt den Platzhalter inhaltlich).
     "nova-evals.js",
     # F33: Combobox-Widget und Logo/Favicon (auch als /static/vibe.svg ausgeliefert).

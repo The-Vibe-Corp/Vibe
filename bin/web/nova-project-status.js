@@ -223,57 +223,154 @@ function nvpGuideAction(name, token, body) {
 
 /* ---------- Projekteinstellungen ---------- */
 
-function nvpTeamSection(name, token, agents) {
-  var rows = (agents && agents.agents) || [];
-  var models = (agents && agents.models) || [];
-  var body = el('div', {class: 'nv-list nv-team-grid',
-    style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));'
-      + 'gap:var(--nv-space-2, 8px);'});
+/* GH-226 — Projektteam: Auswahl aus den globalen Teams, optional je
+   Arbeitspaket, darunter eine lesende Modellübersicht. Die frühere
+   Agenten-/Modellmatrix entfällt; Laufzeitmodelle kommen nur noch aus Teams. */
+function nvpTeamSection(name, token, projectTeam) {
+  var info = projectTeam || {};
   var error = nvpErrorBox();
-  if (!rows.length) body.append(el('p', {class: 'nv-muted'}, tr('Keine Agenten vorhanden')));
-  rows.forEach(function (row) {
-    var agent = String(row.name || '');
-    var toggle = el('input', {type: 'checkbox', 'data-nv-agent-toggle': '',
-      checked: !!row.selected, 'aria-label': tr('Aktiv')});
-    toggle.addEventListener('change', function () {
-      api('/api/project-agents', {name: name, agent: agent, selected: toggle.checked})
-        .then(function (result) {
-          if (NV.stale(token)) return;
-          if (result && result.ok === false) nvpShowError(error, bt(result.message));
-          else toast(bt(result && result.message) || tr('Agentenauswahl gespeichert'));
-        })
-        .catch(function (e) { nvpShowError(error, String(e && e.message || e)); });
+  var body = el('div', {class: 'nv-stack', 'data-nv-project-team': ''});
+  var section = nvpSection('team', tr('Team'), [body, error]);
+
+  function teamNames() {
+    var names = [], seen = {};
+    (info.teams || []).forEach(function (team) {
+      var value = String(team && team.name || '');
+      if (value && !seen[value]) { seen[value] = true; names.push(value); }
     });
-    var values = [];
-    var seen = {};
-    models.forEach(function (m) {
-      var value = String(m && (m.id || m) || '');
-      if (value && !seen[value]) { seen[value] = true; values.push(value); }
-    });
-    var current = String(row.override || row.model || '');
-    if (current && !seen[current]) values.push(current);
-    var combo = NV.modelCombobox(values, current, {
-      quickFilterDetails: (agents && agents.info) || {},
+    var current = String(info.team || '');
+    if (current && !seen[current]) names.unshift(current);
+    if (!names.length) names.push('default');
+    return names;
+  }
+
+  function refresh(next) {
+    if (!next || next.ok === false) return;
+    info = next;
+    draw();
+  }
+
+  async function save(path, payload, successKey) {
+    try {
+      var result = await api(path, Object.assign({name: name}, payload));
+      if (NV.stale(token)) return null;
+      if (result && result.ok === false) {
+        nvpShowError(error, bt(result.message) || tr('Aktion fehlgeschlagen'));
+        return null;
+      }
+      nvpShowError(error, '');
+      toast(bt(result && result.message) || tr(successKey));
+      return result;
+    } catch (failure) {
+      if (!NV.stale(token)) {
+        nvpShowError(error, String(failure && failure.message || failure));
+      }
+      return null;
+    }
+  }
+
+  function draw() {
+    body.replaceChildren();
+    if (!info.teams && !info.team && !info.team_detail) {
+      body.append(el('p', {class: 'nv-muted'}, tr('Teamdaten werden geladen …')));
+      return;
+    }
+    var names = teamNames();
+    var current = String(info.team || names[0] || 'default');
+    var combo = NV.combobox(names, current, {
+      field: 'team',
+      placeholder: tr('Team suchen …'),
       onchange: function (value) {
-        api('/api/project-agents', {name: name, agent: agent, model: value})
-          .then(function (result) {
-            if (NV.stale(token)) return;
-            if (result && result.ok === false) nvpShowError(error, bt(result.message));
-            else toast(bt(result && result.message) || tr('Modell gespeichert'));
-          })
-          .catch(function (e) { nvpShowError(error, String(e && e.message || e)); });
+        save('/api/project-team', {team: value}, 'Teamzuordnung gespeichert')
+          .then(refresh);
       }
     });
-    combo.setAttribute('data-nv-agent-model', '');
-    combo.style.width = '100%';
-    body.append(el('div', {class: 'nv-row nv-team-row', 'data-nv-team-agent': agent,
-      style: 'gap:var(--nv-space-2, 8px);align-items:center;flex-wrap:wrap;'},
-      toggle,
-      el('span', {class: 'nv-team-name', style: 'flex:0 0 7rem;white-space:nowrap;'}, agent),
-      row.opencode ? el('span', {class: 'nv-tag'}, tr('OpenCode')) : null,
-      el('div', {style: 'flex:1 1 14rem;min-width:0;'}, combo)));
-  });
-  return nvpSection('team', tr('Team'), [body, error]);
+    body.append(nvpLabel(tr('Team des Projekts'), combo));
+
+    var perWorkpackage = !!info.per_workpackage;
+    var toggle = el('input', {type: 'checkbox',
+      'data-nv-project-team-per-workpackage': '',
+      'aria-label': tr('Teamauswahl je Arbeitspaket')});
+    toggle.checked = perWorkpackage;
+    toggle.addEventListener('change', function () {
+      save('/api/project-team', {per_workpackage: toggle.checked},
+        'Teamauswahl gespeichert').then(refresh);
+    });
+    body.append(el('label', {class: 'nv-switch-row',
+      'data-nv-project-team-switch': ''}, toggle,
+    el('span', {class: 'nv-switch-text'},
+      el('span', {}, tr('Team pro Arbeitspaket überschreiben')),
+      el('small', {}, tr('Die Auswahl wird nur lokal gespeichert.')))));
+
+    var detail = info.team_detail || {};
+    body.append(el('h4', {}, tr('Agenten des Teams')));
+    var agents = el('div', {class: 'nv-list',
+      'data-nv-project-team-agents': ''});
+    var rows = detail.agents || [];
+    if (!rows.length) {
+      agents.append(el('p', {class: 'nv-muted'}, tr('Keine Agenten im Team.')));
+    }
+    rows.forEach(function (agent) {
+      var label = String(agent.name || '');
+      var model = String(agent.effective_model || agent.default_model || '');
+      var row = el('div', {class: 'nv-row nv-team-row',
+        'data-nv-project-team-agent': label},
+      el('span', {class: 'nv-team-name'}, label),
+      el('span', {class: 'nv-muted'}, model || '-'));
+      if (agent.overridden) {
+        row.append(el('span', {class: 'nv-badge nv-primary'}, tr('überschrieben')));
+      }
+      agents.append(row);
+    });
+    var opencode = detail.opencode || {};
+    ['general', 'explore'].forEach(function (role) {
+      var entry = opencode[role] || {};
+      if (!entry.enabled) return;
+      agents.append(el('div', {class: 'nv-row nv-team-row',
+        'data-nv-project-team-opencode': role},
+      el('span', {class: 'nv-team-name'}, 'OpenCode ' + role),
+      el('span', {class: 'nv-tag'}, tr('OpenCode')),
+      el('span', {class: 'nv-muted'},
+        String(entry.effective_model || entry.model || '-'))));
+    });
+    body.append(agents);
+
+    if (!perWorkpackage) return;
+    body.append(el('h4', {}, tr('Team je Arbeitspaket')));
+    var tickets = info.tickets || [];
+    if (!tickets.length) {
+      body.append(el('p', {class: 'nv-muted'}, tr('Keine Arbeitspakete vorhanden.')));
+      return;
+    }
+    var ticketList = el('div', {class: 'nv-list',
+      'data-nv-project-team-tickets': ''});
+    tickets.forEach(function (ticket) {
+      var id = String(ticket.id || '');
+      var ticketCombo = NV.combobox(names, String(ticket.team || ''), {
+        field: 'ticket-team',
+        blank: tr('Projekt-Team ({{team}})', {team: current}),
+        placeholder: tr('Team suchen …'),
+        onchange: function (value) {
+          save('/api/ticket', {action: 'team', id: id, team: value},
+            'Arbeitspaket-Team gespeichert').then(function (result) {
+            if (result && result.ok !== false) ticket.team = value;
+          });
+        }
+      });
+      ticketList.append(el('div', {class: 'nv-row nv-team-row',
+        'data-nv-project-team-ticket': id},
+      el('span', {class: 'nv-team-name'},
+        id + (ticket.title ? ' · ' + String(ticket.title) : '')),
+      el('span', {class: 'nv-muted'},
+        String(ticket.type || '') + (ticket.state ? ' · ' + String(ticket.state) : '')),
+      el('div', {class: 'nv-team-ticket-team',
+        style: 'flex:1 1 14rem;min-width:0;'}, ticketCombo)));
+    });
+    body.append(ticketList);
+  }
+
+  draw();
+  return section;
 }
 
 window.NVP_TYPE_HELP = {
