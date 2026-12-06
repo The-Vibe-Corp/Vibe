@@ -131,7 +131,7 @@ current `PROJECT_AGENTS_VERSION` is 3.
 - [AP17](../AP17.md) — additional roles; [AP2-Korbat](../AP2-Korbat.md) — opencode v2 permissions
 - [B2](../B2.md) — AGENTS.md in the package; [B4](../B4.md) — Pi agent directory
 - [F17](../F17.md) — per-project agents; [F20](../F20.md) — Pi in the dashboard
-- [F21](../F21.md) — release UI agents; [F26](../F26.md) — no version blocking
+- [F21](../F21.md) — release UI agents; [F26](../F26.md) — newer opencode versions accepted (superseded by the version-free adapter, GH-224)
 - [F31](../F31.md) — edit free AGENTS.md parts; [GH-76](../GH-76.md) — hidden platform instructions
 - [GH-101](../GH-101.md) — AGENTS.md settings rework, scoped backups, managed block removed
 - [GH-109](../GH-109.md) — agents list/header/card layout, restore version selection, project assignment rows

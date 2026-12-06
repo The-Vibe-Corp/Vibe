@@ -97,6 +97,8 @@ def install_runner(install):
         # GH-76: Der Läufer erzeugt die Plattformanweisungen über dieses
         # Modul; es importiert vibe_opencode.
         "vibe_harness.py",
+        # GH-224: Der Läufer liest deaktivierte MCP-Server ebenfalls über
+        # vibe_opencode (nicht vibe_mcp) und ersetzt sie durch Stubs.
         "vibe_opencode.py",
     ):
         shutil.copy(PKG / name, package_dir / name)

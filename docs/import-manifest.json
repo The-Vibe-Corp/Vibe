@@ -1,6 +1,20 @@
 {
  "aenderungen": [
  {
+  "arbeitspaket": "GH-224",
+  "dateien": [
+   "src/vibe/vibe_cli.py",
+   "src/vibe/vibe_core.py",
+   "src/vibe/vibe_harness.py",
+   "src/vibe/vibe_mcp.py",
+   "src/vibe/vibe_opencode.py",
+   "src/vibe/vibe_runner.py",
+   "src/vibe/vibe_web.py"
+  ],
+  "datum": "2026-12-06",
+  "grund": "GH-224: Ein in vibe deaktivierter MCP-Server kann von Agenten nicht mehr aufgerufen werden. Der Laeufer liest deaktivierte Server aus globaler, Projekt- und Inline-Konfiguration und ersetzt sie in OPENCODE_CONFIG_CONTENT durch geheimnisfreie Stubs (lokal /bin/false, remote 127.0.0.1:1); er verwendet dann keinen gemeinsamen Server, und vibe mcp test verweigert deaktivierte Server vor jedem Prozess- oder HTTP-Aufruf. Der opencode-Adapter ist versionsfrei: TESTED_VERSION, PROFILES, probe, CompatibilityError und alle Versionshinweise sind entfernt; models/serve/Agentenregeln sind fest, das MCP-Schema wird nur aus der Datei erkannt, und enabled/disabled werden als dualer Zustand konsistent gefuehrt. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173. Nachreview-Aufraeumen: toter CONFIG_NAMES-Alias entfernt, doppelte Pfadermittlung zusammengefuehrt, Testnaht dokumentiert, unerwartete Stub-Fehler werden geloggt. Nachreview-Korrektur: mcp_disabled_stubs() behaelt spaeter-gewinnt ueber die Dateibasen, aber ein geerbter aktiver Eintrag in OPENCODE_CONFIG_CONTENT kann einen per globaler oder Projektkonfiguration deaktivierten Server nicht mehr reaktivieren; ein deaktivierter Inline-Eintrag fuegt weiterhin einen Stub hinzu. Groesse und SHA-256 von src/vibe/vibe_opencode.py wurden erneut aktualisiert."
+ },
+ {
   "arbeitspaket": "GH-190",
   "dateien": [
    "src/vibe/vibe_runner.py"
@@ -2624,9 +2638,9 @@
    "sha256": "43f66ea3d75320f293b193e4526171eff2ecb5232170a7fa26598b31ee5453ff"
   },
   {
-   "bytes": 99914,
+   "bytes": 99382,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "e768a444cbabd9abde2a9337e0753d65be424f18959c331640a63ef5837c80d0"
+   "sha256": "d71607614266a3c2e76827d9e0ccdb883bec1e30a6980cddec839349b2d7e499"
   },
   {
    "bytes": 9833,
@@ -2644,9 +2658,9 @@
    "sha256": "2c9adbee93cc0367010ef8c80228737820d2fca9133c316c1b44fada4baaa561"
   },
   {
-   "bytes": 160896,
+   "bytes": 159728,
    "path": "src/vibe/vibe_core.py",
-   "sha256": "c8411bc517572617bc5e85a674d9fdc165084f9242e22a5d30fedd6def9375f4"
+   "sha256": "905225ef643a3f1e29b5e0acac114bc8f358be345df8e81708ce6e08e63df29d"
   },
   {
    "bytes": 10096,
@@ -2664,9 +2678,9 @@
    "sha256": "725e7088c499cfa10130247d1d34657251ee4f985a7fd49deee452e5a1c77934"
   },
   {
-   "bytes": 28547,
+   "bytes": 28540,
    "path": "src/vibe/vibe_harness.py",
-   "sha256": "cb0a08d8e61e845ee38eaa05682efa8eaf3b0c11da090de686b748156b71e175"
+   "sha256": "da123fe3a42632da258c6105acd13c85965062882265ab2fb55e25d51a41e2ca"
   },
   {
    "bytes": 20564,
@@ -2679,9 +2693,9 @@
    "sha256": "47e8176af9a3f417ac4d8e546dbebdddb8ffa9da78ad47315b5ad47e666eac1e"
   },
   {
-   "bytes": 58611,
+   "bytes": 56997,
    "path": "src/vibe/vibe_mcp.py",
-   "sha256": "f62f1b2445c0e0a7a205dd84ae71e0198011b8f3d10697324520a5637965632e"
+   "sha256": "e88dd087386396ba0967a9deb4d9a7ad9519ea1a78fe0609d43fc873c56921d3"
   },
   {
    "bytes": 33756,
@@ -2689,9 +2703,9 @@
    "sha256": "7e893800897cb4b9ed8545dcf9bf5c64132f99fb7e11d83d776e6b97686c0a7a"
   },
   {
-   "bytes": 16854,
+   "bytes": 14326,
    "path": "src/vibe/vibe_opencode.py",
-   "sha256": "73d374e07c89cf6c851ea6ed66712cb7f0cedab39cdb6a15a245c1e0ce07c9e2"
+   "sha256": "07bda43de1e1b9323f84e15b600c82b10d9024e0832afa38dd22d57208912da4"
   },
   {
    "bytes": 85174,
@@ -2724,9 +2738,9 @@
    "sha256": "364328556513c7448fcf418347645f58d44e24b8d391789807db084c0497a910"
   },
   {
-   "bytes": 109071,
+   "bytes": 111213,
    "path": "src/vibe/vibe_runner.py",
-   "sha256": "7c8d125463f12921b771d76f207cf2c3701d6a4349761979f1142227752ceb64"
+   "sha256": "ff1180a8081a8b266b39d0fd097711cdbed9697cad2750e254512723e2ae3287"
   },
   {
    "bytes": 5287,
@@ -2784,9 +2798,9 @@
    "sha256": "b777921f9f8167349af87142135b2a892a878434053894e41b3c698c453b238a"
   },
   {
-   "bytes": 156247,
+   "bytes": 156116,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "a4e7761b815d3628f45c9186e42b9bf68e13cbd761d158af2125938f7fc9aa7e"
+   "sha256": "ac1300ce709ca40b3174b68fd640ac116725d6b1e4e779322b6d756d482eb39a"
   }
  ],
  "hinweis": "SHA-256 der übernommenen Programmdateien. Beabsichtigte Änderungen an diesen Dateien sind nur zulässig, wenn dieser Eintrag im selben Arbeitspaket aktualisiert und begründet wird. Laufzeitdaten, Sicherungen und Geheimnisse sind nicht Bestandteil des Imports.",

@@ -346,7 +346,7 @@ def run_argv(
 ):
     """Baut die Argumentliste für einen Agentenlauf.
 
-    opencode erhält unverändert die bisher geprüften Argumente. Pi läuft im
+    opencode erhält unverändert die bisherigen Argumente. Pi läuft im
     Print-Modus; der Prompt der Agentendatei wird der Aufgabe vorangestellt,
     weil Pi keine opencode-Agentendateien liest.
 

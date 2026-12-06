@@ -1440,11 +1440,8 @@ class DefaultSocketTest(CliModuleFixture):
             ),
         ), mock.patch.object(self.cli.time, "sleep", lambda seconds: None), \
                 mock.patch.object(
-                    self.cli.vibe_opencode, "probe",
-                    lambda: mock.Mock(checked=True, message="", version="2"),
-                ), mock.patch.object(
                     self.cli.vibe_opencode, "server_command",
-                    lambda port, info=None: ["opencode", "serve"],
+                    lambda port: ["opencode", "serve"],
                 ):
             self.cli.cmd_server("start")
 

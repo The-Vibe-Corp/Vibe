@@ -138,9 +138,6 @@ class AgentFixture(unittest.TestCase):
             "TYPE=generic\nAGENT=tester\n", encoding="utf-8"
         )
         self.cli = load_cli(self.root, self.home, self)
-        # Die Versionsprüfung wird je Test frisch ausgeführt, damit Attrappen
-        # nicht durch einen früheren Test verdeckt werden.
-        self.cli.vibe_core._AGENT_VERSION = None
         # Kein Modellaufruf und keine Anbieterabfrage in der Prüfung: das
         # Modelllisting gehört nicht zur Agentenverwaltung und würde je
         # Schreibvorgang einen opencode-Prozess starten.
@@ -507,20 +504,18 @@ class RestoreTest(AgentFixture):
 
 
 class VersionAndRoleTest(AgentFixture):
-    def test_agent_writes_warn_about_an_untested_version_instead_of_blocking(self):
-        """Agentenregeln gelten unabhängig von der erkannten opencode-Version.
+    def test_agent_write_has_no_opencode_version_warning(self):
+        """Agentenregeln gelten unabhängig von einer opencode-Zielversion.
 
-        V-007 hat die Regeln aus vorhandenen Agentendateien abgeleitet und
-        ausdrücklich nicht an die geprüfte Version gebunden. Ein harter
-        Versionsriegel würde die Agentenverwaltung nach jedem opencode-Update
-        ohne fachlichen Grund sperren; die Warnung macht den Unterschied
-        sichtbar, ohne die Datei unveränderbar zu machen.
+        Vibe bindet sich an keine opencode-Zielversion mehr. Ein gültiger
+        Agentenspeichervorgang darf deshalb auch dann ohne Versionshinweis
+        gelingen, wenn ``opencode --version`` gar nicht verfügbar ist. Nur
+        fachliche Hinweise (Modellverfügbarkeit, Dateisystem) bleiben erlaubt.
         """
-        info = self.cli.vibe_opencode.VersionInfo(
-            "unknown", "opencode 9.9.9 ist nicht geprüft (geprüft: 2.1.4)."
-        )
-        with mock.patch.object(self.cli.vibe_opencode, "probe", return_value=info):
-            self.cli.vibe_core._AGENT_VERSION = None
+        emptybin = self.root / "emptybin"
+        emptybin.mkdir()
+
+        with mock.patch.dict(os.environ, {"PATH": str(emptybin)}):
             warnings = self.cli.agent_write(
                 "global",
                 "tester",
@@ -531,47 +526,28 @@ class VersionAndRoleTest(AgentFixture):
 
         self.assertTrue(self.global_path().exists())
         self.assertEqual(self.global_path().read_text(encoding="utf-8"), AGENT_V1)
-        self.assertTrue(
-            any("nicht geprüft" in warning for warning in warnings), warnings
+        self.assertFalse(
+            any(
+                "agentenregeln" in warning.lower()
+                or "opencode" in warning.lower()
+                or "geprüft" in warning.lower()
+                or "version" in warning.lower()
+                for warning in warnings
+            ),
+            warnings,
         )
-        self.assertTrue(
-            any("Agentenregeln" in warning for warning in warnings), warnings
-        )
 
-    def test_agent_version_warning_warns_for_an_assumed_version(self):
-        """Auch eine als "assumed" behandelte Version wird als ungeprüft gemeldet.
+    def test_mode_validation_uses_the_fixed_agent_modes(self):
+        adapter = self.cli.vibe_opencode
+        self.assertEqual(tuple(adapter.AGENT_MODES), ("primary", "subagent", "all"))
 
-        Das Warnkriterium ist "nicht exakt geprüft", nicht das alte
-        "supported=False": Eine Version mit Fallback-Profil gilt als
-        unterstützt, darf aber nicht stillschweigend als geprüft gelten.
-        """
-        info = self.cli.vibe_opencode.VersionInfo(
-            "assumed",
-            "opencode 2.2.6 ist nicht geprüft (geprüft: 2.1.4).",
-            version="2.2.6",
-            profile=self.cli.vibe_opencode.PROFILES["2.1.4"],
-        )
-        with mock.patch.object(self.cli.vibe_opencode, "probe", return_value=info):
-            self.cli.vibe_core._AGENT_VERSION = None
+        for mode in adapter.AGENT_MODES:
+            adapter.validate_agent({"description": "Prüft", "mode": mode}, "Prompt.\n")
 
-            warning = self.cli.agent_version_warning()
+        with self.assertRaises(ValueError) as raised:
+            adapter.validate_agent({"description": "Prüft", "mode": "boese"}, "Prompt.\n")
 
-        self.assertIn("nicht geprüft", warning)
-        self.assertIn("2.2.6", warning)
-
-    def test_agent_version_warning_is_silent_for_the_checked_version(self):
-        info = self.cli.vibe_opencode.VersionInfo(
-            "supported",
-            "opencode 2.1.4 ist geprüft.",
-            version="2.1.4",
-            profile=self.cli.vibe_opencode.PROFILES["2.1.4"],
-        )
-        with mock.patch.object(self.cli.vibe_opencode, "probe", return_value=info):
-            self.cli.vibe_core._AGENT_VERSION = None
-
-            warning = self.cli.agent_version_warning()
-
-        self.assertEqual(warning, "")
+        self.assertIn("mode", str(raised.exception))
 
     def test_roles_are_configured_instead_of_hardcoded_core_names(self):
         self.assertFalse(hasattr(self.cli, "CORE_AGENTS"))
@@ -928,12 +904,9 @@ def _load_legacy_cli_surface(path, name, testcase=None):
     module.vibe_cli = module
     # Der frühere ``vibe_core.reset()`` leerte die prozessweiten Caches. Ohne
     # das würde die Projektzuordnung (``_pm``) das temporäre Projekt des
-    # vorigen Tests in den nächsten tragen; ``_AGENT_VERSION`` bleibt aus
-    # demselben Grund frisch.
+    # vorigen Tests in den nächsten tragen.
     if hasattr(vibe_core, "_pm"):
         vibe_core._pm.clear()
-    if hasattr(vibe_core, "_AGENT_VERSION"):
-        vibe_core._AGENT_VERSION = None
     if testcase is not None:
         pin_current_paths(testcase, module)
     return module
@@ -1091,7 +1064,6 @@ class Ap03Fixture(unittest.TestCase):
         self.project = self.make_project("proj")
         self.other = self.make_project("other")
         self.cli = load_cli_agent_files(self.root, self.home, self)
-        self.cli.vibe_core._AGENT_VERSION = None
         models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])
         models.start()
         self.addCleanup(models.stop)

@@ -1178,7 +1178,7 @@ def cmd_agents():
     print(
         col(
             "d",
-            "Projektagenten überschreiben gleichnamige globale Agenten (opencode 2.1.4). Rollen sind in profiles.json konfiguriert.",
+            "Projektagenten überschreiben gleichnamige globale Agenten. Rollen sind in profiles.json konfiguriert.",
         )
     )
 
@@ -1480,15 +1480,8 @@ def cmd_server(action="status", out=None):
                 sys.exit(f"tmux-Sitzung {session} gehört nicht zu vibe; nichts gestartet.")
             print("opencode-Server startet bereits (tmux attach -t " + session + ").", file=out)
             return
-        # F26: Die Version wird einmal erkannt und dem Adapter übergeben, so
-        # dass Startbefehl und Hinweis aus derselben Prüfung stammen.
-        version_info = vibe_opencode.probe()
-        try:
-            command = vibe_opencode.server_command(vibe_paths.current().opencode_port, info=version_info)
-        except vibe_opencode.CompatibilityError as error:
-            sys.exit(str(error))
-        if not version_info.checked:
-            print("Hinweis: " + version_info.message, file=out)
+        # Keine Versionsprüfung: der installierte opencode wird verwendet.
+        command = vibe_opencode.server_command(vibe_paths.current().opencode_port)
         # F19: Der Server erhält ein eigenes Kennwort für angemeldete
         # Zusatzanweisungen. Das Kennwort selbst steht nie in der Befehlszeile;
         # der Kindprozess liest es beim Start aus der Laufzeitdatei.
@@ -1995,20 +1988,15 @@ def doctor_checks():
             info["hint"],
         )
         if selected == "opencode":
-            version = vibe_opencode.probe()
-            if version.checked:
-                chk("opencode-Version " + version.version, True, "")
-            elif version.supported:
-                # F26: Vermutlich kompatibel über das Fallback-Profil; kein
-                # Fehler, aber sichtbarer Hinweis mit der ungeprüften Version.
-                chk(
-                    "opencode-Version " + version.version + " (nicht geprüft)",
-                    True,
-                    version.message,
-                    warn=True,
-                )
+            # Die installierte Version dient nur der Diagnose; vibe verlangt
+            # keine Zielversion. Eine unbekannte Version ist kein Fehler.
+            probe = vibe_harness.probe("opencode")
+            if probe["status"] == "ready":
+                chk("opencode-Version " + probe["version"], True, "")
+            elif probe["installed"]:
+                chk("opencode installiert", True, "")
             else:
-                chk("opencode-Version " + (version.version or "?"), False, version.message)
+                chk("opencode installiert", False, probe["message"])
         else:
             chk(
                 "node für " + info["name"] + " (22.19+)",

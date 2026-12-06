@@ -512,7 +512,7 @@ class SessionMarkerUnitTest(LifecycleFixture):
         ), mock.patch.object(
             module.vibe_opencode,
             "server_command",
-            lambda port, info=None: ["opencode", "serve"],
+            lambda port: ["opencode", "serve"],
         ):
             module.cmd_server("start")
 

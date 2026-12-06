@@ -217,22 +217,23 @@ class SchemaFieldsTest(McpConfigTestCase):
         self.assertIs(self.mcp.validate(local), local)
         self.assertIs(self.mcp.validate(remote), remote)
 
-    def test_unsupported_fields_are_rejected(self):
+    def test_unknown_fields_are_accepted_instead_of_being_rejected(self):
         cases = [
             {"type": "local", "command": ["echo"], "url": "https://example.test"},
             {"type": "remote", "url": "https://example.test", "command": ["echo"]},
             {"type": "local", "command": ["echo"], "oauth": False},
             {"type": "remote", "url": "https://example.test", "cwd": "/tmp"},
             {"type": "remote", "url": "https://example.test", "blind": True},
+            {"type": "local", "command": ["echo"], "codemode": {"enabled": True}},
+            {"type": "local", "command": ["echo"], "protocol": "stdio"},
+            {"type": "local", "command": ["echo"], "pool": {"size": 2}},
         ]
 
         for entry in cases:
             with self.subTest(entry=entry):
-                with self.assertRaises(ValueError) as raised:
-                    self.mcp.validate(entry)
-                self.assertIn("nicht unterstützt", str(raised.exception))
+                self.assertIs(self.mcp.validate(entry), entry)
 
-    def test_unknown_field_of_an_existing_entry_is_preserved_but_new_ones_are_rejected(self):
+    def test_unknown_field_of_an_existing_entry_is_preserved_and_new_ones_are_accepted(self):
         self.write(
             '{"mcp": {"servers": {"alt": {"type": "local", "command": ["echo"],'
             ' "x-custom": {"keep": true}}}}}\n'
@@ -245,15 +246,13 @@ class SchemaFieldsTest(McpConfigTestCase):
             data["mcp"]["servers"]["alt"]["x-custom"], {"keep": True}
         )
 
-        before = self.read()
-        with self.assertRaises(ValueError) as raised:
-            self.mcp.save(
-                "global",
-                "alt",
-                {"type": "local", "command": ["echo"], "blind": True},
-            )
-        self.assertIn("nicht unterstützt", str(raised.exception))
-        self.assertEqual(self.read(), before)
+        self.mcp.save(
+            "global",
+            "alt",
+            {"type": "local", "command": ["echo"], "blind": True},
+        )
+        data = self.mcp.jsonc_loads(self.read())
+        self.assertIs(data["mcp"]["servers"]["alt"]["blind"], True)
 
     def test_testing_an_existing_entry_keeps_its_unknown_fields_usable(self):
         self.write(
@@ -268,34 +267,328 @@ class SchemaFieldsTest(McpConfigTestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(calls[0]["x-custom"], {"keep": True})
 
-    def test_changing_an_existing_unknown_field_is_rejected(self):
+    def test_changed_unknown_field_is_saved(self):
         self.write(
             '{"mcp": {"servers": {"alt": {"type": "local", "command": ["echo"],'
             ' "x-custom": {"keep": true}}}}}\n'
         )
-        before = self.read()
 
-        with self.assertRaises(ValueError) as raised:
-            self.mcp.save(
-                "global",
-                "alt",
-                {"type": "local", "command": ["echo"], "x-custom": "geändert"},
-            )
+        self.mcp.save(
+            "global",
+            "alt",
+            {"type": "local", "command": ["echo"], "x-custom": "geändert"},
+        )
 
-        self.assertIn("nicht geändert", str(raised.exception))
-        self.assertEqual(self.read(), before)
+        data = self.mcp.jsonc_loads(self.read())
+        self.assertEqual(data["mcp"]["servers"]["alt"]["x-custom"], "geändert")
 
     def test_invalid_oauth_shape_is_rejected(self):
-        with self.assertRaises(ValueError) as raised:
-            self.mcp.validate(
-                {
-                    "type": "remote",
-                    "url": "https://example.test",
-                    "oauth": {"clientSecret": "x", "unbekannt": True},
-                }
-            )
+        cases = [
+            {"type": "remote", "url": "https://example.test", "oauth": True},
+            {"type": "remote", "url": "https://example.test", "oauth": "nein"},
+            {
+                "type": "remote",
+                "url": "https://example.test",
+                "oauth": {"clientId": 123},
+            },
+            {
+                "type": "remote",
+                "url": "https://example.test",
+                "oauth": {"callbackPort": 70000},
+            },
+        ]
 
-        self.assertIn("nicht unterstützt", str(raised.exception))
+        for entry in cases:
+            with self.subTest(entry=entry):
+                with self.assertRaises(ValueError):
+                    self.mcp.validate(entry)
+
+
+class EnabledStateNormalizationTest(McpConfigTestCase):
+    """Der Aktiv-Zustand ist layout-neutral: beide Schlüssel werden konsistent geführt."""
+
+    def test_entry_enabled_treats_either_raw_disabled_marker_as_off(self):
+        cases = [
+            ({}, True),
+            ({"enabled": True}, True),
+            ({"enabled": False}, False),
+            ({"disabled": False}, True),
+            ({"disabled": True}, False),
+            ({"enabled": True, "disabled": False}, True),
+            ({"enabled": False, "disabled": False}, False),
+            ({"enabled": True, "disabled": True}, False),
+        ]
+
+        for entry, expected in cases:
+            with self.subTest(entry=entry):
+                self.assertIs(self.mcp.entry_enabled(entry), expected)
+
+    def test_list_all_reports_disabled_from_either_key(self):
+        self.write(
+            '{"mcp": {"servers": {'
+            '"off-disabled": {"type": "local", "command": ["echo"], "disabled": true},'
+            '"off-enabled": {"type": "local", "command": ["echo"], "enabled": false},'
+            '"on-default": {"type": "local", "command": ["echo"]},'
+            '"on-disabled-false": {"type": "local", "command": ["echo"], "disabled": false},'
+            '"on-enabled": {"type": "local", "command": ["echo"], "enabled": true}'
+            "}}}\n"
+        )
+
+        rows = {row["name"]: row for row in self.mcp.list_all() if "name" in row}
+
+        expected = {
+            "off-disabled": False,
+            "off-enabled": False,
+            "on-default": True,
+            "on-disabled-false": True,
+            "on-enabled": True,
+        }
+        for name, enabled in expected.items():
+            with self.subTest(name=name):
+                self.assertIs(rows[name]["enabled"], enabled)
+                self.assertIs(rows[name]["disabled"], not enabled)
+
+    def test_get_entry_exposes_normalized_enabled_and_disabled_and_keeps_other_fields(self):
+        self.write(
+            '{"mcp": {"servers": {"srv": {'
+            '"type": "local", "command": ["echo"], "disabled": true,'
+            '"codemode": {"enabled": true}, "protocol": "stdio",'
+            '"pool": {"size": 2},'
+            '"timeout": {"startup": 1000, "execution": 5000},'
+            '"x-custom": {"keep": true}'
+            "}}}}\n"
+        )
+
+        entry = self.mcp.get_entry("global", "srv")["entry"]
+
+        self.assertIs(entry["enabled"], False)
+        self.assertIs(entry["disabled"], True)
+        self.assertEqual(entry["command"], ["echo"])
+        self.assertEqual(entry["codemode"], {"enabled": True})
+        self.assertEqual(entry["protocol"], "stdio")
+        self.assertEqual(entry["pool"], {"size": 2})
+        self.assertEqual(entry["timeout"], {"startup": 1000, "execution": 5000})
+        self.assertEqual(entry["x-custom"], {"keep": True})
+
+        self.write(
+            '{"mcp": {"servers": {"srv": {'
+            '"type": "local", "command": ["echo"], "disabled": false'
+            "}}}}\n"
+        )
+        entry = self.mcp.get_entry("global", "srv")["entry"]
+        self.assertIs(entry["enabled"], True)
+        self.assertIs(entry["disabled"], False)
+
+        self.write(
+            '{"mcp": {"servers": {"srv": {'
+            '"type": "local", "command": ["echo"], "enabled": false'
+            "}}}}\n"
+        )
+        entry = self.mcp.get_entry("global", "srv")["entry"]
+        self.assertIs(entry["enabled"], False)
+        self.assertIs(entry["disabled"], True)
+
+    def test_save_writes_both_flags_for_servers_layout(self):
+        self.write('{"mcp": {"servers": {}}}\n')
+
+        self.mcp.save(
+            "global", "off", {"type": "local", "command": ["echo"], "enabled": False}
+        )
+        off = self.mcp.load("global")[4]["off"]
+        self.assertIs(off.get("enabled"), False)
+        self.assertIs(off.get("disabled"), True)
+
+        self.mcp.save(
+            "global", "on", {"type": "local", "command": ["echo"], "enabled": True}
+        )
+        on = self.mcp.load("global")[4]["on"]
+        self.assertIs(on.get("enabled"), True)
+        self.assertIs(on.get("disabled"), False)
+
+    def test_save_writes_both_flags_for_classic_layout(self):
+        self.write(
+            '{"mcp": {"alt": {"type": "local", "command": ["echo"], "disabled": true}}}\n'
+        )
+
+        self.mcp.save(
+            "global",
+            "alt",
+            {"type": "local", "command": ["echo", "neu"], "enabled": True},
+        )
+        alt = self.mcp.load("global")[4]["alt"]
+        self.assertIs(alt.get("enabled"), True)
+        self.assertIs(alt.get("disabled"), False)
+
+        self.mcp.save(
+            "global",
+            "alt",
+            {"type": "local", "command": ["echo", "neu"], "enabled": False},
+        )
+        alt = self.mcp.load("global")[4]["alt"]
+        self.assertIs(alt.get("enabled"), False)
+        self.assertIs(alt.get("disabled"), True)
+
+    def test_toggle_writes_both_flags_in_servers_layout(self):
+        self.write(
+            '{"mcp": {"servers": {"srv": {"type": "local", "command": ["echo"]}}}}\n'
+        )
+
+        self.assertIs(self.mcp.toggle("global", "srv", False), False)
+        off = self.mcp.load("global")[4]["srv"]
+        self.assertIs(off.get("enabled"), False)
+        self.assertIs(off.get("disabled"), True)
+
+        self.assertIs(self.mcp.toggle("global", "srv", True), True)
+        on = self.mcp.load("global")[4]["srv"]
+        self.assertIs(on.get("enabled"), True)
+        self.assertIs(on.get("disabled"), False)
+
+    def test_toggle_writes_both_flags_in_classic_layout(self):
+        self.write(
+            '{"mcp": {"srv": {"type": "local", "command": ["echo"], "disabled": true}}}\n'
+        )
+
+        self.assertIs(self.mcp.toggle("global", "srv", True), True)
+        on = self.mcp.load("global")[4]["srv"]
+        self.assertIs(on.get("enabled"), True)
+        self.assertIs(on.get("disabled"), False)
+
+        self.assertIs(self.mcp.toggle("global", "srv", False), False)
+        off = self.mcp.load("global")[4]["srv"]
+        self.assertIs(off.get("enabled"), False)
+        self.assertIs(off.get("disabled"), True)
+
+    def test_save_preserves_existing_fields_not_supplied_by_the_client(self):
+        self.write(
+            '{"mcp": {"servers": {"keep": {'
+            '"type": "local", "command": ["echo", "alt"], "cwd": "/tmp",'
+            '"environment": {"A": "B"},'
+            '"timeout": {"startup": 1000, "catalog": 2000, "execution": 3000},'
+            '"codemode": {"enabled": true}, "protocol": "stdio",'
+            '"pool": {"size": 2}, "disabled": true,'
+            '"x-custom": {"keep": true}'
+            "}}}}\n"
+        )
+
+        self.mcp.save(
+            "global",
+            "keep",
+            {"type": "local", "command": ["echo", "neu"], "enabled": False},
+        )
+
+        keep = self.mcp.load("global")[4]["keep"]
+        self.assertEqual(keep["command"], ["echo", "neu"])
+        self.assertIs(keep.get("enabled"), False)
+        self.assertIs(keep.get("disabled"), True)
+        self.assertEqual(keep["cwd"], "/tmp")
+        self.assertEqual(keep["environment"], {"A": "B"})
+        self.assertEqual(
+            keep["timeout"],
+            {"startup": 1000, "catalog": 2000, "execution": 3000},
+        )
+        self.assertEqual(keep["codemode"], {"enabled": True})
+        self.assertEqual(keep["protocol"], "stdio")
+        self.assertEqual(keep["pool"], {"size": 2})
+        self.assertEqual(keep["x-custom"], {"keep": True})
+
+        # Ohne ``enabled``-Angabe bleibt der bestehende Zustand erhalten.
+        self.mcp.save("global", "keep", {"type": "local", "command": ["echo", "z"]})
+        keep = self.mcp.load("global")[4]["keep"]
+        self.assertIs(keep.get("enabled"), False)
+        self.assertIs(keep.get("disabled"), True)
+
+    def test_validate_accepts_unknown_and_current_schema_fields(self):
+        entries = [
+            {"type": "local", "command": ["echo"], "url": "https://example.test"},
+            {"type": "remote", "url": "https://example.test", "command": ["echo"]},
+            {"type": "local", "command": ["echo"], "oauth": False},
+            {"type": "remote", "url": "https://example.test", "cwd": "/tmp"},
+            {"type": "remote", "url": "https://example.test", "blind": True},
+            {"type": "local", "command": ["echo"], "disabled": True},
+            {"type": "local", "command": ["echo"], "enabled": False},
+            {"type": "local", "command": ["echo"], "codemode": {"enabled": True}},
+            {"type": "local", "command": ["echo"], "protocol": "stdio"},
+            {"type": "local", "command": ["echo"], "pool": {"size": 2}},
+        ]
+
+        for entry in entries:
+            with self.subTest(entry=entry):
+                self.assertIs(self.mcp.validate(entry), entry)
+
+    def test_validate_rejects_wrong_structural_types(self):
+        cases = [
+            "kein Objekt",
+            {"command": ["echo"]},
+            {"type": "websocket", "url": "https://example.test"},
+            {"type": "local"},
+            {"type": "local", "command": []},
+            {"type": "local", "command": "echo"},
+            {"type": "local", "command": ["echo", 3]},
+            {"type": "local", "command": ["echo", ""]},
+            {"type": "local", "command": ["echo"], "cwd": 3},
+            {"type": "local", "command": ["echo"], "environment": ["A", "B"]},
+            {"type": "local", "command": ["echo"], "environment": {"A": 1}},
+            {"type": "local", "command": ["echo"], "headers": {"A": 1}},
+            {"type": "remote", "url": "example.test"},
+            {"type": "remote", "url": "ftp://example.test/mcp"},
+            {"type": "remote", "url": "https://example.test", "oauth": True},
+            {"type": "remote", "url": "https://example.test", "oauth": "nein"},
+            {"type": "local", "command": ["echo"], "enabled": "yes"},
+            {"type": "local", "command": ["echo"], "disabled": "yes"},
+            {"type": "local", "command": ["echo"], "timeout": 0},
+            {"type": "local", "command": ["echo"], "timeout": -5},
+            {"type": "local", "command": ["echo"], "timeout": True},
+            {"type": "local", "command": ["echo"], "timeout": "100"},
+            {"type": "local", "command": ["echo"], "timeout": 1.5},
+            {"type": "local", "command": ["echo"], "timeout": {"startup": 0}},
+            {"type": "local", "command": ["echo"], "timeout": {"execution": "fast"}},
+            {"type": "local", "command": ["echo"], "timeout": {"startup": True}},
+        ]
+
+        for entry in cases:
+            with self.subTest(entry=entry):
+                with self.assertRaises(ValueError):
+                    self.mcp.validate(entry)
+
+    def test_timeout_for_handles_integer_and_object_timeouts(self):
+        cases = [
+            ({}, 90, 30.0),
+            ({"timeout": 10000}, 90, 10.0),
+            ({"timeout": 100}, 90, 5.0),
+            ({"timeout": 900000}, 60, 60.0),
+            ({"timeout": {"startup": 7000}}, 90, 7.0),
+            ({"timeout": {"catalog": 8000}}, 90, 8.0),
+            ({"timeout": {"execution": 9000}}, 90, 9.0),
+            (
+                {"timeout": {"startup": 7000, "catalog": 8000, "execution": 9000}},
+                90,
+                9.0,
+            ),
+            ({"timeout": {}}, 90, 30.0),
+            ({"timeout": {"execution": 1000}}, 90, 5.0),
+        ]
+
+        for entry, maximum, expected in cases:
+            with self.subTest(entry=entry, maximum=maximum):
+                self.assertAlmostEqual(
+                    self.mcp._timeout_for(entry, maximum), expected, places=3
+                )
+
+    def test_missing_or_empty_config_uses_servers_layout_without_opencode_probe(self):
+        empty_path = self.root / "kein-opencode"
+        empty_path.mkdir()
+        with mock.patch.dict(os.environ, {"PATH": str(empty_path)}, clear=False):
+            for index, content in enumerate((None, "")):
+                if self.config.exists():
+                    self.config.unlink()
+                if content is not None:
+                    self.write(content)
+                name = "neu-%d" % index
+                self.mcp.save(
+                    "global", name, {"type": "local", "command": ["echo"]}
+                )
+                data = self.mcp.jsonc_loads(self.read())
+                self.assertEqual(list(data["mcp"]["servers"]), [name])
 
 
 class ConfigFileSelectionTest(McpConfigTestCase):

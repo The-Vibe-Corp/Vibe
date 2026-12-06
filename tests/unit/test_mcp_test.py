@@ -536,6 +536,103 @@ class RemoteHandshakeTest(McpTestFixture):
         self.assertIn("opencode mcp auth", notes)
 
 
+class DisabledServerTest(McpTestFixture):
+    """Ein dauerhaft deaktivierter Server wird nicht verbunden."""
+
+    def write_config(self, data):
+        config_dir = self.home / ".config" / "opencode"
+        config_dir.mkdir(parents=True, exist_ok=True)
+        (config_dir / "opencode.json").write_text(
+            json.dumps(data), encoding="utf-8"
+        )
+
+    def test_persisted_disabled_server_is_refused_for_both_layouts(self):
+        cases = [
+            (
+                "servers",
+                {
+                    "mcp": {
+                        "servers": {
+                            "off": {
+                                "type": "local",
+                                "command": [sys.executable, "-c", "pass"],
+                                "disabled": True,
+                            }
+                        }
+                    }
+                },
+            ),
+            (
+                "classic",
+                {
+                    "mcp": {
+                        "off": {
+                            "type": "remote",
+                            "url": "https://example.test/mcp",
+                            "enabled": False,
+                        }
+                    }
+                },
+            ),
+            (
+                "dual-flags",
+                {
+                    "mcp": {
+                        "servers": {
+                            "off": {
+                                "type": "local",
+                                "command": [sys.executable, "-c", "pass"],
+                                "enabled": False,
+                                "disabled": True,
+                            }
+                        }
+                    }
+                },
+            ),
+        ]
+
+        for layout, data in cases:
+            with self.subTest(layout=layout):
+                self.write_config(data)
+                with mock.patch.object(self.mcp, "test_local") as local, mock.patch.object(
+                    self.mcp, "test_remote"
+                ) as remote:
+                    with self.assertRaises(ValueError) as raised:
+                        self.mcp.test("global", "off")
+
+                local.assert_not_called()
+                remote.assert_not_called()
+                self.assertRegex(
+                    str(raised.exception),
+                    "(?i)deaktiviert|disabled|ausgeschaltet|inaktiv|nicht aktiv",
+                )
+
+    def test_explicit_draft_entry_is_still_tested(self):
+        self.write_config(
+            {
+                "mcp": {
+                    "servers": {
+                        "off": {
+                            "type": "local",
+                            "command": [sys.executable, "-c", "pass"],
+                            "disabled": True,
+                        }
+                    }
+                }
+            }
+        )
+        draft = {"type": "local", "command": [sys.executable, "-c", "pass"]}
+
+        with mock.patch.object(
+            self.mcp, "test_local", return_value={"ok": True}
+        ) as local, mock.patch.object(self.mcp, "test_remote") as remote:
+            result = self.mcp.test("global", "off", draft)
+
+        self.assertTrue(result["ok"])
+        local.assert_called_once()
+        remote.assert_not_called()
+
+
 class TransportAndConfigTest(McpTestFixture):
     def test_unknown_transport_is_reported_without_calling_it_broken(self):
         result = self.mcp.test(
