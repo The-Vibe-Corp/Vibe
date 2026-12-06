@@ -21,7 +21,7 @@ from pathlib import Path
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
-CLI = REPO / "bin" / "vibe"
+CLI = REPO / "src" / "vibe" / "vibe_cli.py"
 WEB = REPO / "bin" / "vibe-web.py"
 RUNNER = REPO / "bin" / "vibe-run.sh"
 
@@ -107,12 +107,7 @@ def load_cli(vibe_root, home):
     os.environ.update(isolated_env(vibe_root, home))
     os.environ["VIBE_STORAGE_LOCK_DIR"] = str(Path(vibe_root) / "locks")
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_agent_management_under_test", str(CLI)
-        )
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = _load_legacy_cli_surface(CLI, "vibe_agent_management_under_test")
     finally:
         for key, value in old.items():
             if value is None:
@@ -904,9 +899,34 @@ from pathlib import Path
 from unittest import mock
 
 BIN = REPO / "bin"
-CLI_ap03 = BIN / "vibe"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+
+
+def _load_legacy_cli_surface(path, name):
+    """Lädt ein CLI-Modul und bildet den früheren Reexport-Namensraum nach."""
+    if str(SRC) not in sys.path:
+        sys.path.insert(0, str(SRC))
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    from vibe import vibe_core, vibe_permissions, vibe_projects, vibe_tmux
+
+    for source in (vibe_core, vibe_projects, vibe_tmux, vibe_permissions):
+        for attr, value in vars(source).items():
+            if not attr.startswith("__") and not hasattr(module, attr):
+                setattr(module, attr, value)
+    module.vibe_core = vibe_core
+    module.vibe_projects = vibe_projects
+    module.vibe_tmux = vibe_tmux
+    module.vibe_permissions = vibe_permissions
+    module.vibe_cli = module
+    vibe_core.reset()
+    return module
+CLI_ap03 = PKG / "vibe_cli.py"
 WEB_ap03 = BIN / "vibe-web.py"
-SERVICES = BIN / "vibe_services.py"
+SERVICES = PKG / "vibe_services.py"
 
 AGENT_BASE = """---
 description: Erste Beschreibung
@@ -994,12 +1014,7 @@ def load_cli_agent_files(vibe_root, home):
     os.environ.update(isolated_env_agent_files(vibe_root, home))
     os.environ["VIBE_STORAGE_LOCK_DIR"] = str(Path(vibe_root) / "locks")
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_ap03_under_test", str(CLI_ap03)
-        )
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = _load_legacy_cli_surface(CLI_ap03, "vibe_ap03_under_test")
     finally:
         for key, value in old.items():
             if value is None:
@@ -1011,7 +1026,7 @@ def load_cli_agent_files(vibe_root, home):
 
 def load_services():
     """Lädt bin/vibe_services.py mit den Modulen aus bin/."""
-    sys.path.insert(0, str(BIN))
+    sys.path.insert(0, str(SRC))
     try:
         loader = importlib.machinery.SourceFileLoader(
             "vibe_services_ap03_under_test", str(SERVICES)
@@ -1793,8 +1808,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-CLI_ap17 = BIN / "vibe"
-PACKAGES = BIN / "vibe_packages.py"
+CLI_ap17 = PKG / "vibe_cli.py"
+PACKAGES = PKG / "vibe_packages.py"
 
 NEW_ROLES = ("tester", "analyst", "sonstiges", "content-creator")
 EXISTING_ROLES = ("coder", "reviewer", "vibe")
@@ -1861,12 +1876,7 @@ def load_cli_roles(vibe_root, home):
     os.environ.update(isolated_env_roles(vibe_root, home))
     os.environ["VIBE_STORAGE_LOCK_DIR"] = str(Path(vibe_root) / "locks")
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_ap17_under_test", str(CLI_ap17)
-        )
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = _load_legacy_cli_surface(CLI_ap17, "vibe_ap17_under_test")
     finally:
         for key, value in old.items():
             if value is None:
@@ -2349,6 +2359,7 @@ class TesterRoleCliTest(PreflightFixture):
             capture_output=True,
             text=True,
             timeout=60,
+            env={**os.environ, "PYTHONPATH": str(SRC)},
         )
 
     def test_cli_preflight_resolves_tester_from_state_directory(self):
@@ -2401,7 +2412,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-CLI_ap2 = BIN / "vibe"
+CLI_ap2 = PKG / "vibe_cli.py"
+CLI_LAUNCHER_ap2 = BIN / "vibe"
 WEB_ap2 = BIN / "vibe-web.py"
 RUNNER_ap2 = BIN / "vibe-run.sh"
 
@@ -2458,12 +2470,29 @@ def load_cli_ap2(vibe_root, home):
     os.environ.update(isolated_env_ap2(vibe_root, home))
     os.environ["VIBE_STORAGE_LOCK_DIR"] = str(Path(vibe_root) / "locks")
     try:
+        if str(SRC) not in sys.path:
+            sys.path.insert(0, str(SRC))
         loader = importlib.machinery.SourceFileLoader(
             "vibe_ap2_under_test", str(CLI_ap2)
         )
         spec = importlib.util.spec_from_loader(loader.name, loader)
         module = importlib.util.module_from_spec(spec)
         loader.exec_module(module)
+        # Der frühere Einstiegspunkt reexportierte die Oberfläche von Kern,
+        # Projekten, tmux und Rechten. Für diese Tests bilden wir denselben
+        # Namensraum aus den Paketmodulen nach.
+        from vibe import vibe_core, vibe_permissions, vibe_projects, vibe_tmux
+
+        for source in (vibe_core, vibe_projects, vibe_tmux, vibe_permissions):
+            for name, value in vars(source).items():
+                if not name.startswith("__") and not hasattr(module, name):
+                    setattr(module, name, value)
+        module.vibe_core = vibe_core
+        module.vibe_projects = vibe_projects
+        module.vibe_tmux = vibe_tmux
+        module.vibe_permissions = vibe_permissions
+        module.vibe_cli = module
+        vibe_core.reset()
     finally:
         for key, value in old.items():
             if value is None:
@@ -3711,7 +3740,7 @@ class B7CliTest(CliFixture):
         )
 
         result = subprocess.run(
-            [sys.executable, str(CLI_ap2), "project-agents", "proj"],
+            [sys.executable, str(CLI_LAUNCHER_ap2), "project-agents", "proj"],
             cwd=str(self.root),
             env=isolated_env_ap2(self.root, self.home),
             capture_output=True,
@@ -4212,7 +4241,7 @@ import urllib.request
 from pathlib import Path
 from unittest import mock
 
-CLI_b7 = BIN / "vibe"
+CLI_b7 = PKG / "vibe_cli.py"
 WEB_b7 = BIN / "vibe-web.py"
 
 # Variablen der laufenden Instanz dürfen nie in einen Testprozess gelangen.
@@ -4267,12 +4296,7 @@ def load_cli_b7(vibe_root, home):
     os.environ.update(isolated_env_b7(vibe_root, home))
     os.environ["VIBE_STORAGE_LOCK_DIR"] = str(Path(vibe_root) / "locks")
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_b7_under_test", str(CLI_b7)
-        )
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = _load_legacy_cli_surface(CLI_b7, "vibe_b7_under_test")
     finally:
         for key, value in old.items():
             if value is None:
@@ -5205,7 +5229,7 @@ import urllib.request
 from pathlib import Path
 from unittest import mock
 
-CLI_f32 = BIN / "vibe"
+CLI_f32 = PKG / "vibe_cli.py"
 WEB_f32 = BIN / "vibe-web.py"
 
 
@@ -5260,12 +5284,7 @@ def load_cli_f32(vibe_root, home):
     os.environ.update(isolated_env_f32(vibe_root, home))
     os.environ["VIBE_STORAGE_LOCK_DIR"] = str(Path(vibe_root) / "locks")
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_f32_under_test", str(CLI_f32)
-        )
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = _load_legacy_cli_surface(CLI_f32, "vibe_f32_under_test")
     finally:
         for key, value in old.items():
             if value is None:
@@ -6379,11 +6398,7 @@ def load_cli_f33(vibe_root, home):
     os.environ.update(isolated_env_f33(vibe_root, home))
     os.environ["VIBE_STORAGE_LOCK_DIR"] = str(Path(vibe_root) / "locks")
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_f33_agent_backup_under_test", str(CLI))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = _load_legacy_cli_surface(CLI, "vibe_f33_agent_backup_under_test")
     finally:
         for key, value in old.items():
             if value is None:

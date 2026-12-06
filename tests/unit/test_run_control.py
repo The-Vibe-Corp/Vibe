@@ -18,8 +18,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.unit.package_support import load_cli_surface
+
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 CLI = BIN / "vibe"
 RUNNER = BIN / "vibe-run.sh"
 
@@ -38,6 +42,7 @@ def load_module(path, name):
 def clean_env(root, home, **extra):
     """Isolierte Umgebung ohne persönliche VIBE-, Sandbox- oder Prüfwerte."""
     env = os.environ.copy()
+    env["PYTHONPATH"] = str(SRC)
     for key in list(env):
         if key.startswith("VIBE_") or key.startswith("SANDBOX") or key in (
             "VIBE",
@@ -85,7 +90,7 @@ class CliFixture(unittest.TestCase):
                 "VIBE_NO_CONTAINER": "1",
             }
         )
-        self.cli = load_module(CLI, "vibe_run_control_under_test")
+        self.cli = load_cli_surface(CLI, "vibe_run_control_under_test")
         self.addCleanup(self.cleanup)
 
     def cleanup(self):
@@ -142,7 +147,7 @@ class RunIdentityTest(CliFixture):
         )
 
     def test_run_ids_are_unique_even_for_the_same_project_key(self):
-        runs = load_module(BIN / "vibe_runs.py", "vibe_runs_ids_under_test")
+        runs = load_module(PKG / "vibe_runs.py", "vibe_runs_ids_under_test")
         first = runs.new_run_id("proj")
         second = runs.new_run_id("proj")
         self.assertNotEqual(first, second)
@@ -154,7 +159,7 @@ class RunRegistryTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.runtime = Path(self.tmp.name) / "_logs"
-        self.runs = load_module(BIN / "vibe_runs.py", "vibe_runs_registry_under_test")
+        self.runs = load_module(PKG / "vibe_runs.py", "vibe_runs_registry_under_test")
         self.registry = self.runs.RunRegistry(str(self.runtime))
 
     def tearDown(self):
@@ -817,11 +822,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-RUNS = BIN / "vibe_runs.py"
+RUNS = PKG / "vibe_runs.py"
 SETUP = REPO / "scripts" / "setup-vibe.py"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(BIN))
+sys.path.insert(0, str(SRC))
 import runner_support as support
 
 DASHBOARD_SESSIONS = ("vibe-ui", "vibe-ui-dev", "vibe-server", "vibe-server-dev")
@@ -838,6 +843,7 @@ def load_cli_module(path, name):
 def isolated_env(root, home, state, install, runtime, profile="prod"):
     """Umgebung ohne persönliche VIBE-, Sandbox- oder Prüfwerte."""
     env = os.environ.copy()
+    env["PYTHONPATH"] = str(SRC)
     for key in list(env):
         if key.startswith("VIBE_") or key.startswith("SANDBOX") or key in (
             "VIBE",
@@ -913,7 +919,7 @@ class CliModuleFixture(unittest.TestCase):
         try:
             os.environ.clear()
             os.environ.update(env)
-            return load_cli_module(CLI, name)
+            return load_cli_surface(CLI, name)
         finally:
             os.environ.clear()
             os.environ.update(old)
@@ -1794,6 +1800,7 @@ class RegistryNoteTest(unittest.TestCase):
                 "ended",
                 *extra,
             ],
+            env=dict(os.environ, PYTHONPATH=str(SRC)),
             capture_output=True,
             text=True,
             timeout=30,
@@ -1843,7 +1850,7 @@ from pathlib import Path
 FIXTURES = Path(__file__).resolve().parent / "runner_fixtures"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(BIN))
+sys.path.insert(0, str(SRC))
 import runner_support as support
 
 # Großzügige Obergrenze: der Stopp muss „innerhalb weniger Sekunden“ greifen.
@@ -2337,7 +2344,7 @@ class StopEndpointRealTmuxTest(RunnerProcessFixture):
         try:
             os.environ.clear()
             os.environ.update(self.cli_env())
-            module = load_stop_module(CLI, "vibe_b11_stop_view_under_test")
+            module = load_cli_surface(CLI, "vibe_b11_stop_view_under_test")
             return module.run_state("proj")
         finally:
             os.environ.clear()
@@ -2650,7 +2657,7 @@ class StopAroundStartTest(RunnerProcessFixture):
                 self.stop_and_expect_death(signal.SIGHUP, "HUP", send=False)
 
 
-RUNNER_MODULE = BIN / "vibe_runner.py"
+RUNNER_MODULE = PKG / "vibe_runner.py"
 
 # GH-150: Die echte Python-Funktion wird in einem eigenen Prozess ausgeführt,
 # damit ein Fehlgriff nicht die Testgruppe trifft. Der Harness stellt die
@@ -2862,7 +2869,7 @@ class StopAgentGroupFallbackTest(unittest.TestCase):
                 str(self.tick),
                 str(self.victim_pid_file),
                 mode,
-                str(BIN),
+                str(SRC),
             ],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
@@ -2968,7 +2975,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import runner_support as support  # noqa: E402
 
-SANDBOX = REPO / "bin" / "vibe_sandbox.py"
+SANDBOX = REPO / "src" / "vibe" / "vibe_sandbox.py"
 
 PRODUCTIVE_KEYS = (
     "VIBE",
@@ -3059,7 +3066,7 @@ class RunnerFixture(unittest.TestCase):
         self.tool_bin = support.install_runner(self.install)
         (self.tool_bin / "vibe").write_text(support.FAKE_VIBE, encoding="utf-8")
         (self.tool_bin / "vibe").chmod(0o755)
-        (self.tool_bin / "vibe_sandbox.py").write_text(
+        (self.install / "src" / "vibe" / "vibe_sandbox.py").write_text(
             SANDBOX.read_text(encoding="utf-8"), encoding="utf-8"
         )
         self.runtime = self.root / "_logs"
@@ -3512,12 +3519,7 @@ def load_cli(vibe_root, home):
     ):
         os.environ.pop(key, None)
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_f27_under_test", str(CLI)
-        )
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_f27_under_test")
     finally:
         for key, value in old.items():
             if value is None:
@@ -3563,7 +3565,7 @@ class PreflightAllowDirtyTest(unittest.TestCase):
         self.agents = self.home / ".config" / "opencode" / "agents"
         support.write_agents(self.agents, "test-agent", "code-reviewer")
         self.packages = load_keep_changes_module(
-            BIN / "vibe_packages.py", "vibe_packages_f27_preflight"
+            PKG / "vibe_packages.py", "vibe_packages_f27_preflight"
         )
 
     def tearDown(self):

@@ -37,50 +37,47 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 SETUP = REPO / "scripts" / "setup-vibe.py"
 
-PROGRAM_FILES = (
+LAUNCHER_FILES = (
     "vibe",
-    "vibe_core.py",
     "vibe-run.sh",
-    # GH-150: Die ausgelagerte Läuferlogik gehört in den Installationssatz.
+    "vibe-web.py",
+)
+PACKAGE_FILES = (
+    "__init__.py",
+    "vibe_autonomous.py",
+    "vibe_cli.py",
+    "vibe_cli_github.py",
+    "vibe_cli_run.py",
+    "vibe_cli_sessions.py",
+    "vibe_core.py",
+    "vibe_gates.py",
+    "vibe_github.py",
+    "vibe_guide.py",
+    "vibe_harness.py",
+    "vibe_issues.py",
+    "vibe_keys.py",
+    "vibe_mcp.py",
+    "vibe_models.py",
+    "vibe_opencode.py",
+    "vibe_packages.py",
+    "vibe_paths.py",
+    "vibe_permissions.py",
+    "vibe_projects.py",
+    "vibe_questions.py",
+    "vibe_remote.py",
     "vibe_runner.py",
     "vibe_runner_git.py",
     "vibe_runner_tmux.py",
     "vibe_runs.py",
-    "vibe_packages.py",
-    "vibe-web.py",
-    "vibe_mcp.py",
-    "vibe_opencode.py",
-    "vibe_models.py",
     "vibe_sandbox.py",
-    "vibe_paths.py",
-    "vibe_ui_config.py",
-    "vibe_storage.py",
-    "vibe_guide.py",
-    "vibe_questions.py",
-    "vibe_autonomous.py",
-    "vibe_harness.py",
-    "vibe_keys.py",
-    "vibe_gates.py",
-    # GH-99: Nachfolger des entfernten vibe_limits.py (Reihenfolge wie in
-    # scripts/setup-vibe.py: gates vor usage).
-    "vibe_usage.py",
     "vibe_services.py",
-    "vibe_github.py",
-    "vibe_remote.py",
-    "vibe_issues.py",
-    # GH-122: bin/vibe-web.py importiert das Einstellungsmodul; das
-    # Testabbild muss den Programmstand von setup-vibe.py kennen.
     "vibe_settings.py",
+    "vibe_storage.py",
     "vibe_tickets.py",
-    # GH-152: Aus bin/vibe ausgelagerte Module, Spiegel von setup-vibe.py.
     "vibe_tmux.py",
-    "vibe_projects.py",
-    "vibe_permissions.py",
-    "vibe_cli.py",
-    # GH-184: Parser/Renderer/Handler der drei großen CLI-Befehle.
-    "vibe_cli_github.py",
-    "vibe_cli_run.py",
-    "vibe_cli_sessions.py",
+    "vibe_ui_config.py",
+    "vibe_usage.py",
+    "vibe_web.py",
 )
 WEB_FILES = (
     "index.html", "nova.css", "i18n.js",
@@ -104,9 +101,13 @@ def make_kit(root, version="0.18.0"):
     """Baut ein minimales Repository-Abbild mit Versionsdatei."""
     root = Path(root)
     (root / "bin").mkdir(parents=True)
-    for name in PROGRAM_FILES:
+    (root / "src" / "vibe").mkdir(parents=True)
+    for name in LAUNCHER_FILES:
         path = root / "bin" / name
         path.write_text(f"#!/usr/bin/env python3\n# {name}\n", encoding="utf-8")
+    for name in PACKAGE_FILES:
+        (root / "src" / "vibe" / name).write_text(
+            f'"""Testmodul {name}."""\n', encoding="utf-8")
     (root / "bin" / "web").mkdir()
     for name in WEB_FILES:
         (root / "bin" / "web" / name).write_text(f"/* {name} */\n", encoding="utf-8")
@@ -207,8 +208,9 @@ class PreviewTest(InstallLifecycleBase):
         self.toolchain.mkdir(parents=True)
         (self.toolchain / "bin").mkdir()
         (self.toolchain / "bin" / "vibe").write_text("ALT\n", encoding="utf-8")
-        (self.toolchain / "bin" / "vibe_questions.py").write_text(
-            (self.kit / "bin" / "vibe_questions.py").read_text(encoding="utf-8"),
+        (self.toolchain / "src" / "vibe").mkdir(parents=True)
+        (self.toolchain / "src" / "vibe" / "vibe_questions.py").write_text(
+            (self.kit / "src" / "vibe" / "vibe_questions.py").read_text(encoding="utf-8"),
             encoding="utf-8",
         )
         (self.toolchain / "models.json").write_text('{"models": [{"id": "lokal"}]}\n', encoding="utf-8")
@@ -216,8 +218,8 @@ class PreviewTest(InstallLifecycleBase):
         plan = setup.build_install_plan(self.kit, self.toolchain, mode="update")
         actions = {entry["path"]: entry["action"] for entry in plan["files"]}
         self.assertEqual(actions["bin/vibe"], "backup")
-        self.assertEqual(actions["bin/vibe_questions.py"], "skip")
-        self.assertEqual(actions["bin/vibe_storage.py"], "copy")
+        self.assertEqual(actions["src/vibe/vibe_questions.py"], "skip")
+        self.assertEqual(actions["src/vibe/vibe_storage.py"], "copy")
         self.assertEqual(actions["models.json"], "skip")
         self.assertEqual(plan["version"]["from"], None)
         self.assertEqual(plan["version"]["to"]["version"], "0.18.0")
@@ -244,20 +246,28 @@ class PreviewTest(InstallLifecycleBase):
 class FreshInstallTest(InstallLifecycleBase):
     def test_fresh_install_copies_all_program_modules_and_writes_version(self):
         self.assertEqual(
-            set(PROGRAM_FILES),
-            set(setup.PROGRAM_FILES),
-            "Testabbild und Setup müssen dieselben Programmmodule kennen",
+            set(LAUNCHER_FILES),
+            set(setup.LAUNCHER_FILES),
+            "Testabbild und Setup müssen dieselben Launcher kennen",
+        )
+        self.assertEqual(
+            set(PACKAGE_FILES),
+            set(setup.PACKAGE_FILES),
+            "Testabbild und Setup müssen dieselben Paketmodule kennen",
         )
         result = self.install()
-        for name in PROGRAM_FILES:
+        for name in LAUNCHER_FILES:
             self.assertTrue((self.toolchain / "bin" / name).is_file(), name)
+        for name in PACKAGE_FILES:
+            self.assertTrue((self.toolchain / "src" / "vibe" / name).is_file(), name)
         for name in WEB_FILES:
             self.assertTrue((self.toolchain / "bin" / "web" / name).is_file(), name)
         self.assertTrue((self.toolchain / "templates" / "generic" / "AGENTS.md").is_file())
         self.assertTrue((self.toolchain / "models.json").is_file())
         self.assertTrue((self.toolchain / "version.json").is_file())
         self.assertEqual(
-            len(result["copied"]), len(PROGRAM_FILES) + len(WEB_FILES) + 3
+            len(result["copied"]),
+            len(LAUNCHER_FILES) + len(PACKAGE_FILES) + len(WEB_FILES) + 3,
         )
 
     def test_verify_installation_reports_a_missing_web_asset(self):
@@ -950,10 +960,14 @@ def make_b4_kit(root, version="0.18.0"):
     """Baut ein minimales Repository-Abbild mit Versionsdatei."""
     root = Path(root)
     (root / "bin").mkdir(parents=True)
-    for name in PROGRAM_FILES:
+    (root / "src" / "vibe").mkdir(parents=True)
+    for name in LAUNCHER_FILES:
         (root / "bin" / name).write_text(
             f"#!/usr/bin/env python3\n# {name}\n", encoding="utf-8"
         )
+    for name in PACKAGE_FILES:
+        (root / "src" / "vibe" / name).write_text(
+            f'"""Testmodul {name}."""\n', encoding="utf-8")
     (root / "bin" / "web").mkdir()
     for name in WEB_FILES:
         (root / "bin" / "web" / name).write_text(f"/* {name} */\n", encoding="utf-8")
@@ -1363,10 +1377,14 @@ def make_b17_kit(root, version="0.18.0"):
     """Minimales Kit-Abbild; alle Programmdateien und Vorlagen sind vorhanden."""
     root = Path(root)
     (root / "bin").mkdir(parents=True)
-    for name in PROGRAM_FILES:
+    (root / "src" / "vibe").mkdir(parents=True)
+    for name in LAUNCHER_FILES:
         (root / "bin" / name).write_text(
             "#!/usr/bin/env python3\n# " + name + "\n", encoding="utf-8"
         )
+    for name in PACKAGE_FILES:
+        (root / "src" / "vibe" / name).write_text(
+            '"""Testmodul ' + name + '."""\n', encoding="utf-8")
     (root / "bin" / "web").mkdir()
     for name in WEB_FILES:
         (root / "bin" / "web" / name).write_text("/* " + name + " */\n", encoding="utf-8")

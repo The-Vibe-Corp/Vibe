@@ -40,6 +40,9 @@ def python_files(root):
             if not path.is_file() or path.suffix in {".pyc", ".pyo", ".sh"}:
                 continue
             files.append(path)
+    package = root / "src" / "vibe"
+    if package.is_dir():
+        files.extend(walk_files(package, {".py"}))
     for folder in ("scripts", "tests"):
         base = root / folder
         if base.is_dir():

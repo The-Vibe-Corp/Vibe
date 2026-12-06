@@ -14,6 +14,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.unit.package_support import load_cli_surface
+
 REPO = Path(__file__).resolve().parents[2]
 CLI = REPO / "bin" / "vibe"
 
@@ -25,12 +27,7 @@ def load_cli(vibe_root, home):
     os.environ["VIBE_NO_CONTAINER"] = "1"
     os.environ["HOME"] = str(home)
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_project_management_under_test", str(CLI)
-        )
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_project_management_under_test")
         return module
     finally:
         for key, value in old.items():
@@ -570,12 +567,7 @@ def load_cli_checkout(vibe_root, home):
         "VIBE_CONFIG_FILE": str(Path(home) / ".config" / "vibe" / "config.json"),
     })
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_ap8_github_checkout_under_test", str(CLI)
-        )
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_ap8_github_checkout_under_test")
     finally:
         for key, value in old.items():
             if value is None:
@@ -829,7 +821,7 @@ class LocalAdoptionTest(StorageFixture):
         typ = values.get("TYPE") or ""
         self.assertIn(typ, self.cli.types(), typ)
         template_values = self.cli.read_env(
-            os.path.join(self.cli.TPL, typ, ".vibe", "project.env")
+            os.path.join(self.cli.vibe_core.TPL, typ, ".vibe", "project.env")
         )
         for key in ("REVIEWER", "VERIFY_QUICK"):
             self.assertEqual(values.get(key), template_values.get(key),
@@ -932,7 +924,7 @@ class LocalAdoptionTest(StorageFixture):
         """Ein Schlüssel, der nicht zur verwalteten Menge gehört, bleibt beim
         mitgelieferten Wert — auch wenn die lokale Vorlage ihn ebenfalls kennt;
         abweichende verwaltete Schlüssel gehen auf den lokalen Stand."""
-        template = Path(self.cli.TPL) / "generic" / ".vibe" / "project.env"
+        template = Path(self.cli.vibe_core.TPL) / "generic" / ".vibe" / "project.env"
         template.write_text(
             template.read_text(encoding="utf-8") + "EXTRA_KEY=lokal-vorlage\n",
             encoding="utf-8",
@@ -1357,12 +1349,7 @@ def load_cli_ap5(vibe_root, home):
     os.environ["VIBE_NO_CONTAINER"] = "1"
     os.environ["HOME"] = str(home)
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_ap5_init_adopt_under_test", str(CLI)
-        )
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_ap5_init_adopt_under_test")
         return module
     finally:
         for key, value in old.items():
@@ -1600,6 +1587,8 @@ from pathlib import Path
 from tests.unit import env_support
 
 BIN = REPO / "bin"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 TEMPLATES = REPO / "templates"
 TEMPLATE_TYPES = ("generic", "android", "web", "docker", "rebuild")
 MARK = "<!-- vibe:general-rules -->"
@@ -1629,7 +1618,7 @@ def cli_module(root):
         VIBE_CONFIG_FILE=str(Path(root) / "home" / ".config" / "vibe"
                              / "config.json"),
     ):
-        return load_script(CLI, "vibe_gh48_scaffold_under_test")
+        return load_cli_surface(CLI, "vibe_gh48_scaffold_under_test")
 
 
 class ScaffoldCase(unittest.TestCase):
@@ -1917,8 +1906,8 @@ class GuideTest(unittest.TestCase):
     """Projektassistent kennt die alten Ledger nicht mehr."""
 
     def guide_module(self):
-        sys.path.insert(0, str(BIN))
-        return load_script(BIN / "vibe_guide.py",
+        sys.path.insert(0, str(SRC))
+        return load_script(PKG / "vibe_guide.py",
                            "vibe_guide_gh48_under_test")
 
     def test_files_list_has_no_tickets_or_feedback_ledger(self):

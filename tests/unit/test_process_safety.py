@@ -28,9 +28,15 @@ import time
 import unittest
 from pathlib import Path
 
+from tests.unit.package_support import load_cli_surface
+
 REPO = Path(__file__).resolve().parents[2]
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 CLI = REPO / "bin" / "vibe"
-MCP = REPO / "bin" / "vibe_mcp.py"
+MCP = PKG / "vibe_mcp.py"
 RUNNER = REPO / "bin" / "vibe-run.sh"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -55,7 +61,7 @@ def load_cli(vibe_root, home):
     os.environ["VIBE_NO_CONTAINER"] = "1"
     os.environ["HOME"] = str(home)
     try:
-        return load_module(CLI, "vibe_process_safety_under_test")
+        return load_cli_surface(CLI, "vibe_process_safety_under_test")
     finally:
         for key, value in old.items():
             if value is None:

@@ -37,11 +37,11 @@ REPO = Path(__file__).resolve().parents[2]
 STARTER = REPO / "scripts" / "vibe_starter.py"
 DESKTOP = REPO / "scripts" / "vibe-desktop.py"
 ICON = REPO / "scripts" / "vibe.svg"
-PATHS_MODULE = REPO / "bin" / "vibe_paths.py"
+PATHS_MODULE = REPO / "src" / "vibe" / "vibe_paths.py"
 CLI = REPO / "bin" / "vibe"
 
-if str(REPO / "bin") not in sys.path:
-    sys.path.insert(0, str(REPO / "bin"))
+if str(REPO / "src") not in sys.path:
+    sys.path.insert(0, str(REPO / "src"))
 
 
 def load(path, name):
@@ -598,10 +598,11 @@ class StarterCliTest(StarterFixture):
     def test_start_failure_is_reported_on_stderr_and_in_the_cleaned_log(self):
         prefix = self.root / "prefix"
         (prefix / "bin").mkdir(parents=True)
+        (prefix / "src" / "vibe").mkdir(parents=True)
         (prefix / "bin" / "vibe_starter.py").write_text(
             STARTER.read_text(encoding="utf-8"), encoding="utf-8"
         )
-        (prefix / "bin" / "vibe_paths.py").write_text(
+        (prefix / "src" / "vibe" / "vibe_paths.py").write_text(
             PATHS_MODULE.read_text(encoding="utf-8"), encoding="utf-8"
         )
         (prefix / "bin" / "vibe").write_text(

@@ -21,10 +21,15 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from tests.unit.package_support import load_cli_surface
+
 REPO = Path(__file__).resolve().parents[2]
+BIN = REPO / "bin"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 CLI = REPO / "bin" / "vibe"
-SANDBOX = REPO / "bin" / "vibe_sandbox.py"
-WEB = REPO / "bin" / "vibe-web.py"
+SANDBOX = REPO / "src" / "vibe" / "vibe_sandbox.py"
+WEB = BIN / "vibe-web.py"
 RUNNER = REPO / "bin" / "vibe-run.sh"
 TEMPLATES = REPO / "templates"
 
@@ -70,7 +75,7 @@ def load_cli(vibe_root):
     os.environ["VIBE_NO_CONTAINER"] = "1"
     os.environ["HOME"] = str(Path(vibe_root) / "home")
     try:
-        return load_module(CLI, "vibe_sandbox_cli_under_test")
+        return load_cli_surface(CLI, "vibe_sandbox_cli_under_test")
     finally:
         for key, value in old.items():
             if value is None:
@@ -1061,7 +1066,7 @@ class SandboxRunnerTest(SandboxFixture):
 
     def test_runner_without_sandbox_module_fails_closed_for_active_setting(self):
         env, args_file, escape = self.prepare_runner("on")
-        (self.root / "_toolchain" / "bin" / "vibe_sandbox.py").unlink()
+        (self.root / "_toolchain" / "src" / "vibe" / "vibe_sandbox.py").unlink()
 
         result = self.run_runner(env)
 
@@ -1072,7 +1077,7 @@ class SandboxRunnerTest(SandboxFixture):
 
     def test_runner_fails_closed_when_sandbox_module_is_broken(self):
         env, args_file, escape = self.prepare_runner("on")
-        (self.root / "_toolchain" / "bin" / "vibe_sandbox.py").write_text(
+        (self.root / "_toolchain" / "src" / "vibe" / "vibe_sandbox.py").write_text(
             "def kaputt(:\n", encoding="utf-8"
         )
 
@@ -1125,7 +1130,8 @@ class SandboxRunnerTest(SandboxFixture):
         curl.chmod(0o755)
 
         toolchain_bin = support.install_runner(self.root / "_toolchain")
-        shutil.copy2(SANDBOX, toolchain_bin / "vibe_sandbox.py")
+        sandbox_module = self.root / "_toolchain" / "src" / "vibe" / "vibe_sandbox.py"
+        shutil.copy2(SANDBOX, sandbox_module)
         verify = self.root / "_toolchain" / "verify"
         verify.mkdir(parents=True, exist_ok=True)
 
@@ -3123,7 +3129,7 @@ class SandboxStateCliTest(SandboxStateFixture):
         bin_dir = str((REPO / "bin"))
         if bin_dir not in sys.path:
             sys.path.insert(0, bin_dir)
-        import vibe_sandbox as cli_sandbox
+        from vibe import vibe_sandbox as cli_sandbox
 
         old = (cli_sandbox.SANDBOX_ROOT, cli_sandbox.SHORT_STATE_ROOT)
         cli_sandbox.SANDBOX_ROOT = str(self.state_root)
@@ -3221,7 +3227,7 @@ class RunnerGitHardeningTest(unittest.TestCase):
 
     def setUp(self):
         self.module = load_module(
-            REPO / "bin" / "vibe_runner_git.py",
+            REPO / "src" / "vibe" / "vibe_runner_git.py",
             "vibe_runner_git_hardening_under_test",
         )
         self.calls = []

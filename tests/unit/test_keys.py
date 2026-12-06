@@ -18,9 +18,9 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO / "bin"))
+sys.path.insert(0, str(REPO / "src"))
 
-import vibe_keys  # noqa: E402
+from vibe import vibe_keys  # noqa: E402
 
 
 class TestAP23Keys(unittest.TestCase):

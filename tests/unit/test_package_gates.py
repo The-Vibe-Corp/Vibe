@@ -17,7 +17,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import runner_support as support
 
 REPO = Path(__file__).resolve().parents[2]
-MODULE = REPO / "bin" / "vibe_packages.py"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+MODULE = PKG / "vibe_packages.py"
 
 
 def load_module():

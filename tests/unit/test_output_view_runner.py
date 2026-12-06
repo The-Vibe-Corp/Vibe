@@ -79,6 +79,7 @@ class RunnerFixture(unittest.TestCase):
 
     def env(self, subagents=False):
         env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC)
         for key in list(env):
             if (
                 key.startswith("VIBE")
@@ -293,12 +294,14 @@ import unittest
 from pathlib import Path
 
 BIN = REPO / "bin"
-RUNS = BIN / "vibe_runs.py"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+RUNS = PKG / "vibe_runs.py"
 # GH-150: Die Filterzuweisungen liegen im Python-Läufer.
-RUNNER_ap19 = BIN / "vibe_runner.py"
+RUNNER_ap19 = PKG / "vibe_runner.py"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(BIN))
+sys.path.insert(0, str(SRC))
 import runner_support as support  # noqa: E402
 
 MODULE = None
@@ -521,6 +524,7 @@ class StreamCaptureFixture(unittest.TestCase):
             self.stream_args(sessions=sessions, run_id=run_id,
                              attempt=attempt),
             input=payload,
+            env=dict(os.environ, PYTHONPATH=str(SRC)),
             capture_output=True,
             text=True,
             timeout=60,
@@ -688,6 +692,7 @@ class StreamCaptureTest(StreamCaptureFixture):
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
+            env=dict(os.environ, PYTHONPATH=str(SRC)),
             text=True,
         )
         try:
@@ -852,7 +857,7 @@ class RunnerCaptureFixture(unittest.TestCase):
         # Echte Harness-Schicht, damit der Läufer den Produktionspfad benutzt.
         for name in ("vibe_harness.py", "vibe_opencode.py", "vibe_storage.py"):
             (self.tool_bin / name).write_text(
-                (BIN / name).read_text(encoding="utf-8"), encoding="utf-8"
+                (PKG / name).read_text(encoding="utf-8"), encoding="utf-8"
             )
         (self.tool_bin / "vibe").write_text(support.FAKE_VIBE, encoding="utf-8")
         (self.tool_bin / "vibe").chmod(0o755)
@@ -874,6 +879,7 @@ class RunnerCaptureFixture(unittest.TestCase):
 
     def env(self, **extra):
         env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC)
         for key in list(env):
             if (
                 key.startswith("VIBE")
@@ -1001,9 +1007,9 @@ import time
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(BIN))
+sys.path.insert(0, str(SRC))
 
-import vibe_runs  # noqa: E402
+from vibe import vibe_runs  # noqa: E402
 
 MAIN_SESSION_b11 = "ses_main_b11"
 CHILD_A = "ses_kind_a"
@@ -1467,9 +1473,9 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-sys.path.insert(0, str(BIN))
+sys.path.insert(0, str(SRC))
 
-import vibe_runs  # noqa: E402
+from vibe import vibe_runs  # noqa: E402
 
 MAIN_SESSION_b12 = "ses_main_b12"
 AGENT = "code-reviewer"
@@ -1878,8 +1884,8 @@ class RevivalTest(TranslateFixture):
 # Teil 2: Dashboard-Herabstufung (/api/subagents, AK4)
 # ---------------------------------------------------------------------------
 
-WEB = REPO / "bin" / "vibe-web.py"
-RUNS_PY = REPO / "bin" / "vibe_runs.py"
+WEB = BIN / "vibe-web.py"
+RUNS_PY = REPO / "src" / "vibe" / "vibe_runs.py"
 
 
 def free_port():
@@ -2090,6 +2096,7 @@ class DashboardFixture(unittest.TestCase):
     @classmethod
     def build_env(cls):
         env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC)
         for key in list(env):
             if key.startswith("VIBE") or key.startswith("FAKE_") or key in (
                     "TMUX", "TMUX_PANE"):

@@ -25,16 +25,21 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from tests.unit.web_assets import i18n_regions
+from tests.unit.package_support import load_cli_surface
 
 REPO = Path(__file__).resolve().parents[2]
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 CLI = REPO / "bin" / "vibe"
 WEB = REPO / "bin" / "vibe-web.py"
 # Seit V-019 besteht die ausgelieferte Seite aus getrennten Dateien. Die
 # Hilfe folgt dem Modulgraphen (GH-149) und liest HTML und alle Skripte
 # zusammen, damit die Zusagen unverändert geprüft werden.
-QUESTIONS = REPO / "bin" / "vibe_questions.py"
+QUESTIONS = PKG / "vibe_questions.py"
 # GH-150: Der Hinweistext liegt im Python-Läufer.
-RUNNER_SOURCE = REPO / "bin" / "vibe_runner.py"
+RUNNER_SOURCE = PKG / "vibe_runner.py"
 
 # Die Prüfumgebung kann eine produktive vibe-Umgebung erben. Ohne diese Liste
 # würde das Dashboard den echten Agentenordner, Zustandsordner und die echte
@@ -99,7 +104,7 @@ def load_cli(vibe_root):
         os.environ.pop(key, None)
     os.environ.update(isolated_env(root, root / "home", 8787))
     try:
-        return load_module("vibe_questions_cli_under_test", CLI)
+        return load_cli_surface(CLI, "vibe_questions_cli_under_test")
     finally:
         for key, value in old.items():
             if value is None:
@@ -737,7 +742,7 @@ class AutonomousNotifyApiTest(unittest.TestCase):
         cls.token = token_file.read_text(encoding="utf-8").strip()
         cls.base = f"http://127.0.0.1:{cls.port}"
         cls.runs = load_module(
-            "vibe_runs_notify_under_test", REPO / "bin" / "vibe_runs.py"
+            "vibe_runs_notify_under_test", PKG / "vibe_runs.py"
         )
 
     @classmethod
@@ -904,7 +909,7 @@ class AutonomousModeTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.runtime = Path(self.tmp.name) / "_logs"
         self.mode = load_module(
-            "vibe_autonomous_under_test", REPO / "bin" / "vibe_autonomous.py"
+            "vibe_autonomous_under_test", PKG / "vibe_autonomous.py"
         )
 
     def tearDown(self):
@@ -954,7 +959,7 @@ class AutonomousGuardTest(unittest.TestCase):
         self.runtime = Path(self.tmp.name) / "_logs"
         self.questions = load_questions()
         self.mode = load_module(
-            "vibe_autonomous_guard_under_test", REPO / "bin" / "vibe_autonomous.py"
+            "vibe_autonomous_guard_under_test", PKG / "vibe_autonomous.py"
         )
 
     def tearDown(self):
@@ -1029,7 +1034,7 @@ class AutonomousCliTest(unittest.TestCase):
         self.cli = load_cli(self.root)
         self.runtime = self.root / "_logs"
         self.mode = load_module(
-            "vibe_autonomous_cli_under_test", REPO / "bin" / "vibe_autonomous.py"
+            "vibe_autonomous_cli_under_test", PKG / "vibe_autonomous.py"
         )
 
     def tearDown(self):
@@ -1241,10 +1246,10 @@ class WorktreeAutonomousTest(unittest.TestCase):
         self.worktree = self.runtime / "worktrees" / "gh58-wt"
         self.worktree.mkdir(parents=True)
         self.mode = load_module(
-            "vibe_autonomous_worktree_under_test", REPO / "bin" / "vibe_autonomous.py"
+            "vibe_autonomous_worktree_under_test", PKG / "vibe_autonomous.py"
         )
         self.runs = load_module(
-            "vibe_runs_worktree_under_test", REPO / "bin" / "vibe_runs.py"
+            "vibe_runs_worktree_under_test", PKG / "vibe_runs.py"
         )
         self.questions = load_questions()
 
@@ -1421,7 +1426,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-PACKAGES = REPO / "bin" / "vibe_packages.py"
+PACKAGES = PKG / "vibe_packages.py"
 
 ISOLATED_KEYS = (
     "VIBE",
@@ -1464,7 +1469,7 @@ class QuestionRuntimeTest(unittest.TestCase):
             "VIBE_NO_CONTAINER": "1",
         })
         try:
-            return load_module("vibe_cli_b17", CLI)
+            return load_cli_surface(CLI, "vibe_cli_b17")
         finally:
             for key, value in old.items():
                 if value is None:

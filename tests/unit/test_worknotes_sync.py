@@ -18,7 +18,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import runner_support as support
 
 REPO = Path(__file__).resolve().parents[2]
-MODULE = REPO / "bin" / "vibe_packages.py"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+MODULE = PKG / "vibe_packages.py"
 STAMP = "2026-01-01T00:00:00+00:00"
 
 ENV_TEXT = (
@@ -120,6 +124,7 @@ class WorkNotesTestCase(unittest.TestCase):
             "VIBE": str(self.root),
             "VIBE_STORAGE_LOCK_DIR": str(self.root / "locks"),
             "VIBE_NO_CONTAINER": "1",
+            "PYTHONPATH": str(SRC),
         })
         (self.root / "home").mkdir(exist_ok=True)
         return subprocess.run(
@@ -997,6 +1002,7 @@ class MarkStartedTest(RunnerCase):
             "VIBE": str(self.root),
             "VIBE_STORAGE_LOCK_DIR": str(self.root / "locks"),
             "VIBE_NO_CONTAINER": "1",
+            "PYTHONPATH": str(SRC),
         })
         return subprocess.run(
             [sys.executable, str(MODULE), *args],
@@ -1186,7 +1192,7 @@ class MarkStartedTest(RunnerCase):
         oder eine Fehlerbehandlung).
         Fehlerfall: kein Aufruf, falsche Reihenfolge oder blockierender
         Fehlschlag."""
-        text = (REPO / "bin" / "vibe_runner.py").read_text(encoding="utf-8")
+        text = (PKG / "vibe_runner.py").read_text(encoding="utf-8")
         start = text.find('"mark-start"')
         self.assertGreaterEqual(
             start, 0, "vibe_runner.py ruft kein mark-start auf")
@@ -1330,6 +1336,7 @@ class WorkCopyTest(RunnerCase):
             "VIBE": str(self.root),
             "VIBE_STORAGE_LOCK_DIR": str(self.root / "locks"),
             "VIBE_NO_CONTAINER": "1",
+            "PYTHONPATH": str(SRC),
         })
         (self.root / "home").mkdir(exist_ok=True)
 

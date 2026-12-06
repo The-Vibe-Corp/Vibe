@@ -21,8 +21,10 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 WEB = REPO / "bin" / "vibe-web.py"
-RUNS_PY = REPO / "bin" / "vibe_runs.py"
+RUNS_PY = PKG / "vibe_runs.py"
 
 PROJECT_ENV = (
     "TYPE=generic\n"
@@ -140,6 +142,7 @@ class Ap19SessionsApiFixture(unittest.TestCase):
     @classmethod
     def build_env(cls):
         env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC)
         for key in list(env):
             if key.startswith("VIBE") or key.startswith("FAKE_") or key.startswith(
                 "SANDBOX"

@@ -12,8 +12,8 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-GITHUB_MODULE = REPO / "bin" / "vibe_github.py"
-HARNESS = REPO / "bin" / "vibe_harness.py"
+GITHUB_MODULE = REPO / "src" / "vibe" / "vibe_github.py"
+HARNESS = REPO / "src" / "vibe" / "vibe_harness.py"
 SPEC = REPO / "SPEC.md"
 
 OLD_SPEC_HEADINGS = (
@@ -171,6 +171,12 @@ from pathlib import Path
 from tests.unit import env_support
 
 CLI = REPO / "bin" / "vibe"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+PLATFORM_MODULE = PKG / "vibe_harness.py"
+
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 TEMPLATES = REPO / "templates"
 AGENTS = REPO / "AGENTS.md"
 BASELINE_DOC = REPO / "docs" / "verification-baselines.md"
@@ -256,7 +262,7 @@ SYMLINKS_SUPPORTED = symlink_supported()
 
 
 def load_cli(vibe_root, home):
-    """Load ``bin/vibe`` with isolated VIBE/HOME (no main())."""
+    """Load the package platform module with isolated VIBE/HOME (no main())."""
     with env_support.isolated_process_environment(
         VIBE=str(vibe_root),
         VIBE_NO_CONTAINER="1",
@@ -267,7 +273,7 @@ def load_cli(vibe_root, home):
         VIBE_STORAGE_LOCK_DIR=str(vibe_root / "locks"),
     ):
         loader = importlib.machinery.SourceFileLoader(
-            "vibe_gh76_platform_under_test", str(CLI))
+            "vibe_gh76_platform_under_test", str(PLATFORM_MODULE))
         spec = importlib.util.spec_from_loader(loader.name, loader)
         module = importlib.util.module_from_spec(spec)
         loader.exec_module(module)
@@ -374,7 +380,7 @@ class PlatformInstructionsCommandTest(PlatformFixture):
         self.assertEqual(1, len(list(self.state.glob("platform_instructions*"))))
 
     def test_platform_constant_matches_the_written_file_without_markers(self):
-        """Precondition: ``bin/vibe`` exposes ``PLATFORM_INSTRUCTIONS``.
+        """Precondition: the package exposes ``PLATFORM_INSTRUCTIONS``.
         Action: compare the constant with the subcommand's file.
         Expected: byte-identical text; the constant carries no marker pair.
         Failure: two drifting sources or markers in the platform text.
@@ -383,7 +389,7 @@ class PlatformInstructionsCommandTest(PlatformFixture):
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         written = self.written_path().read_text(encoding="utf-8")
         self.assertTrue(hasattr(self.cli, "PLATFORM_INSTRUCTIONS"),
-                        "bin/vibe.PLATFORM_INSTRUCTIONS fehlt")
+                        "vibe.vibe_harness.PLATFORM_INSTRUCTIONS fehlt")
         self.assertEqual(written, self.cli.PLATFORM_INSTRUCTIONS)
         self.assertNotIn(MARK_START, self.cli.PLATFORM_INSTRUCTIONS)
         self.assertNotIn(MARK_END, self.cli.PLATFORM_INSTRUCTIONS)
