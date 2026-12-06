@@ -53,6 +53,7 @@ Aufruf:  vibe                 interaktives Menü
          vibe doctor          Umgebung prüfen
 """
 
+import base64
 import http.client
 import json
 import os
@@ -553,18 +554,19 @@ def port_in_use(host, port):
     except OSError:
         return False
 
-def http_get_json(host, port, path, timeout=2):
+def http_get_json(host, port, path, timeout=2, headers=None):
     """Liest eine JSON-Antwort per HTTP; nur 2xx und ein Objekt zählen.
 
     ``host`` darf eine IPv6-Adresse mit oder ohne Klammern sein; der Client
-    erwartet sie ohne Klammern. Fehler liefern ``None`` statt einer Ausnahme.
+    erwartet sie ohne Klammern. ``headers`` wird optional an den GET-Aufruf
+    weitergereicht. Fehler liefern ``None`` statt einer Ausnahme.
     """
     host = str(host)
     if host.startswith("[") and host.endswith("]"):
         host = host[1:-1]
     connection = http.client.HTTPConnection(host, port, timeout=timeout)
     try:
-        connection.request("GET", path)
+        connection.request("GET", path, headers=headers or {})
         response = connection.getresponse()
         body = response.read()
         if not 200 <= response.status < 300:
@@ -641,42 +643,46 @@ def _editor(path):
 def server_health():
     """Nur ein gesunder opencode-Server zählt; ein fremder 200er nicht.
 
-    opencode antwortet auf ``/global/health`` mit einem JSON-Objekt, das
-    ``healthy: true`` und eine Version enthält. Ein beliebiger Webserver auf
-    demselben Port darf nicht als laufender opencode-Server gelten.
+    Der Check nutzt den eigenen HTTP-Client; das Kennwort wird ausschließlich
+    als Basic-Auth-Header übertragen und erscheint nie in einer
+    Prozess-Kommandozeile. ``/global/health`` bleibt ohne Kennwort ein
+    Rückfall für ältere Installationen.
     """
     paths = vibe_paths.current()
-    argv = ["curl", "-sf", "--max-time", "2"]
     try:
         with open(opencode_password_path(), encoding="utf-8") as handle:
             password = handle.read().strip()
     except OSError:
         password = ""
+    headers = None
     if password:
         # Der lokale opencode-Server ist seit F19 mit Basic-Auth geschützt.
         # Ohne Anmeldung würde der Gesundheitscheck fälschlich "aus" melden.
-        argv.extend(["-u", "opencode:" + password])
+        token = base64.b64encode(
+            ("opencode:" + password).encode("utf-8")
+        ).decode("ascii")
+        headers = {"Authorization": "Basic " + token}
     # opencode v2 antwortet auf /api/info mit Version und Prozessdaten; der
     # frühere Endpunkt /global/health wird nur noch ohne Kennwort als
     # Rückfall für ältere Installationen geprüft.
-    endpoints = [(paths.opencode_url + "/api/info", True)]
+    endpoints = [("/api/info", True)]
     if not password:
-        endpoints.append((paths.opencode_url + "/global/health", False))
-    for url, modern in endpoints:
-        rc, out = run(argv + [url])
-        if rc != 0:
-            continue
-        try:
-            data = json.loads(out)
-        except ValueError:
-            continue
+        endpoints.append(("/global/health", False))
+    for path, modern in endpoints:
+        data = http_get_json(
+            "127.0.0.1",
+            paths.opencode_port,
+            path,
+            timeout=2,
+            headers=headers,
+        )
         if not isinstance(data, dict):
             continue
         version = data.get("version")
         if not isinstance(version, str) or not version.strip():
             continue
         if modern or data.get("healthy") is True:
-            return out
+            return json.dumps(data)
     return None
 
 def server_session():

@@ -2373,6 +2373,14 @@
    ],
    "datum": "2026-12-06",
    "grund": "GH-226: Die Agenten-Teams ersetzen die bisherige projektbezogene Agenten-/Modellmatrix. Neue globale Teamablage <Zustand>/teams.json (vibe_teams.py) mit genau einem editierbaren, nicht loeschbaren Standardteam, mindestens einem Agenten je Team und optionalen Modell-Ueberschreibungen inklusive der opencode-Agenten general/explore (nur bei opencode, standardmaessig aus). Projekte waehlen ein Team (.vibe/agents.json: team, team_per_workpackage); die Aufloesung ist Ticket-Team > Projekt-Team > Standardteam > Agentenstandard, und der Laeufer setzt die Modelle je Paket durch: Mitglieder erhalten ihr Team-Modell, Nicht-Mitglieder werden deaktiviert, und jede Paketausfuehrung startet vom Projekt-Baseline (kein Modell-Leck zwischen Paketen). Die Oberflaeche erhaelt die Teams-Sektion, den gemeinsamen Agent-Picker ohne Schnellfilter, die ausgerichtete Combobox-Suche und nutzt die Modell-Combobox auch fuer das Agentenstandardmodell. Groesse und SHA-256 der geaenderten und neuen Programmdateien wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-185/GH-224."
+  },
+  {
+   "arbeitspaket": "GH-231",
+   "dateien": [
+    "src/vibe/vibe_core.py"
+   ],
+   "datum": "2026-12-06",
+   "grund": "GH-231: Der opencode-Health-Check server_health startet kein curl mehr und uebergibt das Kennwort nicht mehr als Kommandozeilenargument. Er nutzt den vorhandenen HTTP-Client http_get_json (RUN-104/GH-229), der um optionale Header erweitert wurde, und sendet die Basic-Auth-Anmeldung als Authorization-Header. Der Rueckfall auf /global/health bleibt auf Installationen ohne Kennwort beschraenkt; die Validierung von version/healthy und der Rueckgabetyp (JSON-Text oder None) bleiben unveraendert. Groesse und SHA-256 von src/vibe/vibe_core.py wurden aktualisiert."
   }
  ],
  "files": [
@@ -2592,9 +2600,9 @@
    "sha256": "2c9adbee93cc0367010ef8c80228737820d2fca9133c316c1b44fada4baaa561"
   },
   {
-   "bytes": 22666,
+   "bytes": 22875,
    "path": "src/vibe/vibe_core.py",
-   "sha256": "b1bf7068f1ad7cdd90fb7a367a01377fa428d67a52a88b6286df4cba553883e6"
+   "sha256": "7749ee001b8ebbcf6da257f541fc5da6249113981359ca2c2c93a377f30ecfd2"
   },
   {
    "bytes": 19529,
