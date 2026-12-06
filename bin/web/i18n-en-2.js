@@ -222,7 +222,6 @@ export const en2 = {
 "Keine neuen Meldungen.": "No new notifications.",
 "Kennwort entfernt": "Password removed",
 "Kennwort gesetzt": "Password set",
-"Klassische Oberfläche öffnen": "Open the classic interface",
 "Lauf läuft": "Run in progress",
 "Limits": "Limits",
 "Menü": "Menu",

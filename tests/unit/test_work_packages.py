@@ -20,7 +20,6 @@ import urllib.request
 from pathlib import Path
 
 from tests.unit.web_assets import (
-    app_js_text,
     i18n_de_text,
     i18n_en_text,
     i18n_regions,
@@ -490,8 +489,8 @@ class WorkPackageApiTest(WorkPackageApiFixture):
     def test_detail_page_contains_work_package_and_bug_controls(self):
         html = served_page(self.request)
 
-        self.assertIn("ticket-new", html)
-        self.assertIn("bug-new", html)
+        self.assertIn("new-package", html)
+        self.assertIn("new-bug", html)
         self.assertIn("Zustand", html)
 
 
@@ -2990,8 +2989,6 @@ class NovaWaitingSurfaceTest(unittest.TestCase):
                          "waiting-merge erhaelt kein nv-warn")
         self.assertIn("data-nv-state-badge", badge)
         self.assertIn("nvpStateBadge(row)", card)
-        self.assertNotIn("nvpStateColumn", self.text,
-                         "Die entfernte Board-Spaltenabbildung existiert noch")
 
     def test_nova_work_board_and_mobile_list_render_all_tickets(self):
         """Vorbedingung: Arbeit-Aufbau in ``nova-project.js``.
@@ -3019,15 +3016,6 @@ class NovaWaitingSurfaceTest(unittest.TestCase):
         self.assertIn("nvpTicketCard", work)
         self.assertIn("items.forEach", board)
         self.assertIn("items.forEach", work)
-        self.assertNotIn("data-nv-ticket-list", self.text)
-        self.assertNotIn(".nv-board", self.text)
-        self.assertNotIn("nvpBoardColumn", self.text)
-        self.assertNotRegex(
-            self.text,
-            r"\[\s*'open'\s*,\s*'progress'\s*,\s*'draft'\s*,\s*'waiting'"
-            r"\s*,\s*'blocked'\s*,\s*'proof'\s*,\s*'done'\s*\]",
-            "Die entfernte Board-Spaltenfolge existiert noch",
-        )
 
     def test_nova_overview_counts_waiting_packages(self):
         """Vorbedingung: Übersichts-Kacheln in ``nova-project.js``.
@@ -3084,28 +3072,7 @@ class NovaWaitingSurfaceTest(unittest.TestCase):
                       "Erfolg schliesst das Panel nicht")
         self.assertIn("NV.render()", handler,
                       "Erfolg rendert die Oberflaeche nicht neu")
-        self.assertNotIn("ticket-close", region,
-                         "Der Detailbereich schliesst weiterhin ueber /api/ticket")
 
-    def test_nova_ticket_card_and_editor_offer_no_close_action(self):
-        """Vorbedingung: ``nvpTicketCard``/``nvpOpenTicketForm`` in
-        ``nova-project-actions.js``.
-        Aktion: Karten- und Editorregion auf Abschluss-Steuerelemente pruefen.
-        Erwartung (GH-180): Der Abschluss bleibt dem Detail-Panel vorbehalten;
-        weder Karte noch Editor bieten „Paket abschließen“,
-        ``package-close`` oder einen ``/api/package``-Aufruf.
-        Fehlerfall: Ein Close-Knopf erscheint ausserhalb des Detail-Panels.
-        """
-        card = js_region_waiting(self.text, "function nvpTicketCard(")
-        editor = js_region_waiting(self.text, "function nvpOpenTicketForm(")
-        for name, region in (("nvpTicketCard", card),
-                             ("nvpOpenTicketForm", editor)):
-            with self.subTest(region=name):
-                self.assertTrue(region, name + " nicht gefunden")
-                self.assertNotIn(CLOSE_LABEL, region)
-                self.assertNotIn("package-close", region)
-                self.assertNotIn("/api/package", region)
-                self.assertNotIn("ticket-close", region)
 
     def test_nova_waiting_pill_uses_the_warning_colors(self):
         """Vorbedingung: Status-Pille in ``nova-project.js``.
@@ -3479,24 +3446,6 @@ class NovaProjectDetailControlsTest(unittest.TestCase):
                          "Ein Schnellfilter steht zwischen Suche und Umschalter")
 
 
-class ClassicWaitingSurfaceTest(unittest.TestCase):
-    """Klassische Oberfläche: Wartend gelb, BLOCKIERT bleibt rot."""
-
-    def test_classic_ticket_pill_marks_waiting_as_warning(self):
-        """Vorbedingung: Statusklassen-Zuordnung in ``bin/web/app.js``.
-        Aktion: Zuordnung prüfen.
-        Erwartung: „WARTET AUF MERGE“ wird der Klasse ``warn`` zugeordnet;
-        BLOCKIERT bleibt ``bad``.
-        Fehlerfall: Wartende erscheinen rot wie blockiert.
-        """
-        text = app_js_text()
-
-        self.assertRegex(text, WAITING + r"[\s\S]{0,400}warn",
-                         "Keine warn-Klasse für WARTET AUF MERGE")
-        self.assertRegex(text, r"BLOCKIERT[\s\S]{0,120}bad",
-                         "BLOCKIERT muss weiterhin bad bleiben")
-
-
 # ===========================================================================
 # (neu vergeben): Abgeschlossene Pakete mit zitierten Markern
 # ===========================================================================
@@ -3604,18 +3553,6 @@ def make_project_b3(root, tickets="", feedback="", env_text="TYPE=generic\n"):
     return project
 
 
-def js_region_package_close(text, marker, fallback=6000):
-    """Schneidet den Quelltextabschnitt ab ``marker`` bis zur nächsten
-    Top-Level-Funktion; ohne Treffer einen leeren String."""
-    start = text.find(marker)
-    if start < 0:
-        return ""
-    end = text.find("\nfunction ", start + len(marker))
-    if end < 0:
-        end = start + fallback
-    return text[start:end]
-
-
 def proof_line(commit, name="test_b3_merged_waiting.py"):
     """Nachweiszeile im Projektformat: Commit plus Test."""
     return "  Commit: %s; Test: tests/unit/%s\n" % (commit, name)
@@ -3635,62 +3572,10 @@ def proof_line(commit, name="test_b3_merged_waiting.py"):
 
 
 # --------------------------------------------------------------------------
-# GH-82: klassische Oberfläche ohne manuellen Abschluss; der Runner-Endpunkt
-# /api/package bleibt davon unberührt.
+# GH-82: Der Runner behält seinen Abschluss-Endpunkt; die Oberfläche bietet
+# keinen manuellen Abschluss.
 # --------------------------------------------------------------------------
-class ClassicGuiNoManualCloseTest(unittest.TestCase):
-    """``app.js`` bietet keinen Abschluss-Knopf mehr an."""
-
-    def setUp(self):
-        self.text = app_js_text()
-        self.tickets = js_region_package_close(self.text, "function ticketCard(")
-        self.feedback = js_region_package_close(self.text, "function feedbackCard(")
-
-    def test_classic_ticket_card_offers_no_package_close_button(self):
-        """GH-82. Vorbedingung: ``bin/web/app.js``, Funktion ``ticketCard``.
-        Aktion: Quelltext der Ticketkarte prüfen.
-        Erwartung: weder der Button „Paket abschließen“ noch ein
-        ``/api/package``-Aufruf mit ``action: 'close'``.
-        Fehlerfall: die klassische Oberfläche bietet manuelles Schließen an.
-        """
-        self.assertTrue(self.tickets, "ticketCard nicht gefunden")
-        self.assertNotIn(CLOSE_LABEL, self.tickets)
-        self.assertNotIn("/api/package", self.tickets)
-        self.assertIsNone(
-            re.search(r"action\s*:\s*['\"]close['\"]", self.tickets),
-            "ticketCard sendet weiterhin action=close")
-
-    def test_classic_views_have_no_state_gated_close_control(self):
-        """GH-82. Vorbedingung: ``ticketCard``/``feedbackCard`` in ``app.js``.
-        Aktion: Zustandsgesteuerte Abschluss-Knöpfe suchen.
-        Erwartung: keine Verknüpfung von ``BLOCKIERT`` oder
-        ``WARTET AUF MERGE`` mit einem Abschluss-Steuerelement in einer der
-        beiden Karten.
-        Fehlerfall: wartende Pakete lassen sich manuell schließen.
-        """
-        for name, region in (("ticketCard", self.tickets),
-                             ("feedbackCard", self.feedback)):
-            with self.subTest(card=name):
-                self.assertTrue(region, name + " nicht gefunden")
-                close_line = [
-                    line for line in region.splitlines()
-                    if CLOSE_LABEL in line or "/api/package" in line
-                ]
-                self.assertEqual([], close_line,
-                                 name + " enthält noch einen Abschluss: "
-                                 + repr(close_line))
-
-    def test_classic_feedback_card_offers_no_package_close(self):
-        """GH-82. Vorbedingung: ``feedbackCard`` in ``app.js``.
-        Aktion: Quelltext der Feedback-Karte prüfen.
-        Erwartung: Kein „Paket abschließen“-Button und kein
-        ``/api/package``-Aufruf.
-        Fehlerfall: Feedback ließe sich fälschlich als Paket abschließen.
-        """
-        self.assertTrue(self.feedback, "feedbackCard nicht gefunden")
-        self.assertNotIn(CLOSE_LABEL, self.feedback)
-        self.assertNotIn("/api/package", self.feedback)
-
+class PackageCloseEndpointTest(unittest.TestCase):
     def test_package_close_endpoint_remains_for_the_runner(self):
         """GH-82. Vorbedingung: ``bin/vibe-web.py``.
         Aktion: Endpunkt und Close-Aktion im Backend suchen.

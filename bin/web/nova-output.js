@@ -10,8 +10,8 @@
  * Renderfunktion; ein zweiter Aufruf räumt Timer/Stream des ersten auf.
  *
  * Protokollinhalte werden ausschließlich als Textknoten gesetzt — nie als
- * innerHTML. Die Syntaxhervorhebung entspricht der klassischen Ansicht
- * (`renderLogChunk`/`hlLine` aus app.js, F19/AP16): nur `span`-Knoten mit
+ * innerHTML. Die Syntaxhervorhebung entspricht der bisherigen Ausgabe
+ * (`renderLogChunk`/`hlLine`, F19/AP16): nur `span`-Knoten mit
  * `hl-*`-Klassen, deren Farben nova.css für beide Themes definiert. Zeilen mit
  * Markup-Zeichen bleiben als ein einziger Textknoten wörtlich sichtbar.
  *

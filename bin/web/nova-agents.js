@@ -2,7 +2,7 @@
  *
  * Die Hooks folgen docs/features/F33.md und dem Moduldocstring von
  * tests/browser/test_f33_agents_ui.py. Die bestehende API wird unverändert
- * konsumiert (selbe Payloads wie die klassische Oberfläche in app.js).
+ * konsumiert (selbe Payloads wie die bisherige Oberfläche).
  */
 'use strict';
 
@@ -448,7 +448,7 @@ function nvAgentWizard(data, token, onCancel) {
       'data-nv-review-prompt': ''}, String(prompt.value || '')));
   }
 
-  /* Der Vorlagenknopf benutzt exakt denselben Request wie die klassische UI.
+  /* Der Vorlagenknopf benutzt exakt denselben Request wie die bisherige UI.
      Die Antwort enthält den fertigen Dateitext in "message" (API-Vertrag). */
   async function template() {
     nvAgentError(errorBox, '');

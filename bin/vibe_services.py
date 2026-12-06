@@ -367,8 +367,8 @@ def agents_info(vibe):
         enriched = vibe_models.enrich(catalog.get("models") or [], models.get("models") or [])
         details = enriched["info"]
         incomplete = enriched["info_unvollstaendig"]
-    # Katalogeinträge ohne aktuelles Live-Modell bleiben für die klassische
-    # Katalogansicht sichtbar (etwa als entfernt markierte Modelle).
+    # Katalogeinträge ohne aktuelles Live-Modell bleiben in der Detailansicht
+    # sichtbar (etwa als entfernt markierte Modelle).
     catalogue_models = catalog.get("models") or []
     extra_ids = [
         model["id"] for model in catalogue_models if model.get("id") and model["id"] not in details
@@ -405,10 +405,6 @@ def agents_info(vibe):
         "models": models["models"],
         "models_stand": models["stand"],
         "models_error": models["error"],
-        # Die klassische Oberfläche liest den Rohkatalog aus "info"; die
-        # angereicherten Live-Details stehen ausschließlich Nova unter
-        # "model_details" zur Verfügung.
-        "info": {model["id"]: model for model in catalogue_models if model.get("id")},
         "model_details": details,
         "info_unvollstaendig": list(incomplete),
         "configured_models": configured,

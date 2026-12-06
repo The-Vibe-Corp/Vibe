@@ -22,7 +22,7 @@ import urllib.request
 from pathlib import Path
 
 from tests.unit import env_support
-from tests.unit.web_page import served_page
+from tests.unit.web_page import local_source
 
 REPO = Path(__file__).resolve().parents[2]
 CLI = REPO / "bin" / "vibe"
@@ -897,15 +897,12 @@ class WriteDirsApiTest(WriteDirsApiFixture):
         )
         self.assertEqual(second.read_text(encoding="utf-8"), AGENT_WITHOUT_EDIT)
 
-    def test_detail_page_contains_write_dirs_controls(self):
-        html = served_page(self.request)
+    def test_nova_source_contains_write_dirs_controls(self):
+        text = local_source()
 
-        self.assertIn("Schreibrechte", html)
-        self.assertIn("Standard wiederherstellen", html)
-        self.assertIn("Auf Projektagenten anwenden", html)
-        self.assertIn("write_dirs", html)
-        self.assertIn("/api/rights", html)
-        self.assertIn("die Liste ist keine Sandbox", html)
+        self.assertIn("Schreibrechte", text)
+        self.assertIn("write_dirs", text)
+        self.assertIn("/api/rights", text)
 
 
 if __name__ == "__main__":

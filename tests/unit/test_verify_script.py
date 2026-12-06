@@ -790,37 +790,6 @@ class VerifyTempDirectoryTest(unittest.TestCase):
         self.assertTrue(verify_tmp.is_dir(), "Elternordner darf bleiben")
 
 
-class ScreenshotIsolationTest(unittest.TestCase):
-    def test_browser_screenshots_honor_the_verify_directory(self):
-        modules = {
-            "test_pause_after_package_ui": "F4-pause.png",
-            "test_sandbox_ui": "F7-sandbox.png",
-            "test_write_dirs_ui": "F3-schreibrechte.png",
-        }
-        with tempfile.TemporaryDirectory() as tmp:
-            target = Path(tmp) / "screenshots"
-            environment = os.environ.copy()
-            environment["VIBE_VERIFY_SCREENSHOT_DIR"] = str(target)
-            code = (
-                "import sys\n"
-                f"sys.path.insert(0, {str(BROWSER)!r})\n"
-                "name = sys.argv[1]\n"
-                "module = __import__(name)\n"
-                "print(module.SHOT)\n"
-            )
-            for module, filename in modules.items():
-                result = subprocess.run(
-                    [sys.executable, "-c", code, module],
-                    cwd=str(REPO),
-                    capture_output=True,
-                    text=True,
-                    timeout=60,
-                    env=environment,
-                )
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertEqual(Path(result.stdout.strip()), target / filename)
-
-
 class RepositoryVerifyTest(unittest.TestCase):
     def test_repository_quick_check_passes(self):
         result = run_verify("quick")

@@ -26,16 +26,11 @@ import time
 import unittest
 from pathlib import Path
 
-from tests.unit.web_page import classic_module_paths
+from tests.unit.web_page import module_paths
 
 REPO = Path(__file__).resolve().parents[2]
 WEB = REPO / "bin" / "vibe-web.py"
 SERVICES = REPO / "bin" / "vibe_services.py"
-# AP22: die klassische Oberfläche liegt unter /classic, die neue unter /.
-CLASSIC = REPO / "bin" / "web" / "classic.html"
-INDEX = REPO / "bin" / "web" / "index.html"
-CSS = REPO / "bin" / "web" / "styles.css"
-JS = REPO / "bin" / "web" / "app.js"
 
 services = None
 
@@ -192,22 +187,8 @@ class WebFixture(unittest.TestCase):
 
 
 class StaticAssetsTest(WebFixture):
-    def test_page_is_delivered_from_separate_static_files(self):
-        # AP22: die klassische Oberfläche liegt unter /classic; ihre Verdrahtung
-        # (styles.css/app.js) bleibt unverändert und wird hier weitergeprüft.
-        status, body, headers = self.request("GET", "/classic", token=False)
-        self.assertEqual(status, 200, body)
-        self.assertIn("text/html", headers.get("Content-Type", ""))
-        self.assertIn('href="/static/styles.css"', body)
-        self.assertIn('src="/static/app.js"', body)
-        self.assertIn('name="vibe-opencode-url"', body)
-        # Keine eingebetteten Styles oder Skripte mehr: die Oberfläche besteht
-        # aus getrennten Dateien, die der Server einzeln ausliefert.
-        self.assertNotIn("<style>", body)
-        self.assertNotIn("<script>", body)
-
     def test_new_shell_is_delivered_from_nova_files(self):
-        # AP22: die neue Standard-UI unter / lädt das Nova-Design-System und
+        # Die Standard-UI unter / lädt das Nova-Design-System und
         # den Nova-Kern aus getrennten statischen Dateien.
         status, body, headers = self.request("GET", "/", token=False)
         self.assertEqual(status, 200, body)
@@ -216,18 +197,17 @@ class StaticAssetsTest(WebFixture):
         self.assertIn('src="/static/nova-core.js"', body)
         self.assertIn('name="vibe-opencode-url"', body)
 
-    def test_styles_and_scripts_are_served_without_token(self):
-        status, css, headers = self.request("GET", "/static/styles.css", token=False)
+    def test_nova_styles_and_scripts_are_served_without_token(self):
+        status, css, headers = self.request("GET", "/static/nova.css", token=False)
         self.assertEqual(status, 200, css[:200])
         self.assertIn("text/css", headers.get("Content-Type", ""))
-        self.assertIn(".confirm{", css, "Inline-Bestätigung fehlt im Stylesheet")
 
-        # GH-149: classic.html lädt ES-Module; die Skriptzusagen gelten für
-        # den zusammengeführten Modulgraphen statt nur für app.js.
-        status, html, _ = self.request("GET", "/classic", token=False)
+        # GH-149: index.html lädt ES-Module; die Skriptzusagen gelten für
+        # den zusammengeführten Modulgraphen statt nur für nova-core.js.
+        status, html, _ = self.request("GET", "/", token=False)
         self.assertEqual(status, 200, html[:200])
         sources = []
-        for path in classic_module_paths(html):
+        for path in module_paths(html):
             status, js, headers = self.request("GET", path, token=False)
             self.assertEqual(status, 200, (path, js[:200]))
             self.assertIn(
@@ -235,8 +215,6 @@ class StaticAssetsTest(WebFixture):
                 path + " wird nicht als JavaScript ausgeliefert")
             sources.append(js)
         joined = "\n".join(sources)
-        self.assertIn("'aria-live':'polite'", joined,
-                      "Statusbereich fehlt im Skript")
         self.assertNotIn("__OPENCODE_URL__", joined,
                          "Platzhalter wurde nicht aufgelöst")
 

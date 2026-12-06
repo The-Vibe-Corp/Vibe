@@ -14,6 +14,28 @@
   "grund": "GH-184: cmd_github, cmd_run/cmd_run_cli und cmd_sessions sind in Parser, Handler und Renderer getrennt; die neuen Module vibe_cli_github.py, vibe_cli_run.py und vibe_cli_sessions.py tragen die Schnittstelle, bin/vibe_runs.py die Migrationsschleife (migrate_project_sessions) und bin/vibe_cli.py nur noch Dispatch und Orchestrierung. Ausgaben, Meldungen, Exit-Codes und Argumente bleiben unveraendert. scripts/setup-vibe.py fuehrt die neuen Programmdateien in PROGRAM_FILES. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
  },
  {
+  "arbeitspaket": "GH-210",
+  "dateien": [
+   "bin/vibe-web.py",
+   "bin/vibe_core.py",
+   "bin/vibe_models.py",
+   "bin/vibe_services.py",
+   "bin/web/app-api.js",
+   "bin/web/app-core.js",
+   "bin/web/app-router.js",
+   "bin/web/app-shell.js",
+   "bin/web/app-state.js",
+   "bin/web/app-ui.js",
+   "bin/web/app-views.js",
+   "bin/web/app.js",
+   "bin/web/classic.html",
+   "bin/web/styles.css",
+   "scripts/setup-vibe.py"
+  ],
+  "datum": "2026-12-06",
+  "grund": "GH-210: Die nicht mehr benoetigte klassische Weboberflaeche wurde entfernt: /classic-Route, classic.html, app*.js und styles.css sind geloescht; STATIC_FILES und WEB_FILES enthalten nur noch Nova-Dateien. Klassische Kompatibilitaetsfelder der AGENTS.md-Ansicht (before/after/managed) sowie das Rohkatalogfeld info in /api/agents entfallen. Groesse und SHA-256 der betroffenen Manifest-Dateien wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme; nach dem Merge mit origin/dev wurden die Pruefsummen an den zusammengefuehrten Stand angepasst."
+ },
+ {
   "arbeitspaket": "GH-208",
   "dateien": [
    "bin/vibe_cli.py",
@@ -2209,9 +2231,9 @@
    "sha256": "f7996a6e4d86ee48d5f90be1decea7af31c44e4424209a2be52dda66d60b89af"
   },
   {
-   "bytes": 158577,
+   "bytes": 156793,
    "path": "bin/vibe-web.py",
-   "sha256": "d353c8f742e604de087279570f7dcdaa9456ac1e6b7584041fe47195b4853b48"
+   "sha256": "a240002c59b10df0bb69318f718c199a7b0fcca0f1da20dbf5c8b99f6076164a"
   },
   {
    "bytes": 5148,
@@ -2239,9 +2261,9 @@
    "sha256": "0900c03b5e05f0879f0830160f745e05f7a0ec61757c6b6d2368f49e64b1d6e5"
   },
   {
-   "bytes": 164475,
+   "bytes": 163820,
    "path": "bin/vibe_core.py",
-   "sha256": "99724fce34ed314ada4b83d266733d9abbbaddc687039d89b80eaadcbb54f2c1"
+   "sha256": "513da1c6af1555aa5e415e16a0fc2074c715f060b95c40c32f7319a1b604c7ca"
   },
   {
    "bytes": 10353,
@@ -2284,9 +2306,9 @@
    "sha256": "7e49a3196cec95ca2108a9858d092d232eb5f86cf297cf87ac0de19940bab70b"
   },
   {
-   "bytes": 33760,
+   "bytes": 33756,
    "path": "bin/vibe_models.py",
-   "sha256": "93e236c66f4b257538f6aab35855333a1349a1635c8aab497d95780c5eec7207"
+   "sha256": "7e893800897cb4b9ed8545dcf9bf5c64132f99fb7e11d83d776e6b97686c0a7a"
   },
   {
    "bytes": 16849,
@@ -2334,9 +2356,9 @@
    "sha256": "65610afe8d69f55a0d1e0477398e1bc307126405cca9abaf42240bdf5a82ba80"
   },
   {
-   "bytes": 17143,
+   "bytes": 16854,
    "path": "bin/vibe_services.py",
-   "sha256": "204fc8aebdd5ce479dd6f2e094befccada0cc5ccf1b2789d4bac14f4b1bf4281"
+   "sha256": "b8d715831c5869cf431b6c50cc8771abf7913b8e5ed6e42c7852c0ce5f5e7cc0"
   },
   {
    "bytes": 12251,
@@ -2364,16 +2386,6 @@
    "sha256": "43b74a45563273151be1eec14eb4f676f17152e32e57c1a531e6f3b535de89f4"
   },
   {
-   "bytes": 1235,
-   "path": "bin/web/app.js",
-   "sha256": "11ea507ec0409b8768cf37bf0345a83d264ee20e5e819ec5c76ba255cb8198a5"
-  },
-  {
-   "bytes": 716,
-   "path": "bin/web/classic.html",
-   "sha256": "e69ed641c59d3b7a3c6a98984189351f2e80bfc3653db6c35abdb567350c9ffc"
-  },
-  {
    "bytes": 3441,
    "path": "bin/web/i18n.js",
    "sha256": "a71d1975ea8f67f7170dcc79dcd0385b34de6279f98f6313250d9a5d266b844d"
@@ -2389,14 +2401,14 @@
    "sha256": "25ec1850cdd7923d7d480d73a03d8f8e2430b961d6695868c28a51e07b5ce180"
   },
   {
-   "bytes": 43095,
+   "bytes": 43083,
    "path": "bin/web/nova-agents.js",
-   "sha256": "a06359d62a8fbe976e963b4006c682aceffb6927a83ab473ed794cb009eb41dc"
+   "sha256": "41e93147fc0287acb6264d4ecc980320fe59e5d8e62dba2f756e2a3592cd17e3"
   },
   {
-   "bytes": 431,
+   "bytes": 424,
    "path": "bin/web/nova-core.js",
-   "sha256": "c64d8a9159f0d877ed28d4884716d09626a5c14aa0d6fad4c1ab9ee07a28f3d4"
+   "sha256": "f2e2811c97466cefec7451c44cd1186eabf216b26cb03415fa208e71ff957594"
   },
   {
    "path": "bin/web/nova-evals.js",
@@ -2409,9 +2421,9 @@
    "sha256": "73082caafddfb60938ed0e74c738a217d8b46d3ab7b92b2395ad03068d812a77"
   },
   {
-   "bytes": 37864,
+   "bytes": 37852,
    "path": "bin/web/nova-output.js",
-   "sha256": "902c2db6cc492c00f375a881790554cbc4c57f77b9862ab8c0dd3513d30cd9ec"
+   "sha256": "a55523e510012153743b3c7f277125fe466a742c7e9ac0e230886a6586d2f1d6"
   },
   {
    "bytes": 36663,
@@ -2429,14 +2441,9 @@
    "sha256": "5153d258e7fdff9e4a6d37ff8042c9b93a0f7f2efff854b4f68c59d37bce7630"
   },
   {
-   "bytes": 85410,
+   "bytes": 85408,
    "path": "bin/web/nova.css",
-   "sha256": "31ca57e1a4bb3a7630d25333164486c7ded0d64cf06c51431355e98dc9d478de"
-  },
-  {
-   "bytes": 12751,
-   "path": "bin/web/styles.css",
-   "sha256": "daac654a2a524dd49561ba2580419bad6209ed8646670e993409b88f5cb0bb1e"
+   "sha256": "6df779f3f9c65a6d03ed9bdde4ec0e1049c46424fec6ef5969005e472456e671"
   },
   {
    "bytes": 332,
@@ -2454,9 +2461,9 @@
    "sha256": "9cfa27971f1d08d8f87ff46cefc7d927f49b27e22f2b24a6eade954da4b8a3ec"
   },
   {
-   "bytes": 80230,
+   "bytes": 80126,
    "path": "scripts/setup-vibe.py",
-   "sha256": "22d3115ee82f704a977dc4af3e9186d54b3971b9acf07d65171ec35ff6d87043"
+   "sha256": "33e9eec0d47886bdeccd6a63449fc34338e91202d4e89ecaa155a1df4b441702"
   },
   {
    "bytes": 377,
@@ -2599,69 +2606,34 @@
    "sha256": "0c30f4f34ce006f6f5dea5768ef2d3de726af2a08c9bed68b97cc7e2d3802e1a"
   },
   {
-   "bytes": 35095,
+   "bytes": 33963,
    "path": "bin/web/i18n-en-1.js",
-   "sha256": "ebeba182f2fbf46748401f8421ce8d294e0f62f8083cdb5d17be9f5f79a17d9f"
+   "sha256": "435a63f2db1b20ec931d59c4cbb253e8b4c71435aa41cf2a07ccf86fcb840148"
   },
   {
-   "bytes": 34480,
+   "bytes": 34416,
    "path": "bin/web/i18n-en-2.js",
-   "sha256": "43165cac2863c8d230cb2d0addf15de8858b17e292b78c080048e0b7fd64f832"
+   "sha256": "161655ccbc03bf95b1232617de9bee6e5f276185c24884a864246b1473359876"
   },
   {
-   "bytes": 33026,
+   "bytes": 31814,
    "path": "bin/web/i18n-de-1.js",
-   "sha256": "2347c15cbde79c6c4d685372323866e57b6eebbf1e2eca7ec9f7b80a80432e23"
+   "sha256": "411ba540323420512938956514a4b5df7e9b010f76845dbe8d3c04a916134993"
   },
   {
-   "bytes": 33216,
+   "bytes": 33148,
    "path": "bin/web/i18n-de-2.js",
-   "sha256": "937dd22815a1e5f1a2874a5e4d32d8078b2cbf3c479d75cfef8de6a833168a8b"
+   "sha256": "a320961b8efbf5eda6e7f9155134e1a239253101ec24f5af2a535af49653957c"
   },
   {
-   "bytes": 4497,
-   "path": "bin/web/app-core.js",
-   "sha256": "fc66e1d1654fa3db9dd4b1646617ee479cad3b83c8db8d943898ac2f333200d6"
-  },
-  {
-   "bytes": 8198,
-   "path": "bin/web/app-state.js",
-   "sha256": "301d50cf3fe21ad0f76744c087a439b54b558c25b8a78d879bf6f442e92f4ee1"
-  },
-  {
-   "bytes": 27669,
-   "path": "bin/web/app-ui.js",
-   "sha256": "c78ae531dcb7b5f7441cc851cadb430740096f9d97c0baea106289a5193244b4"
-  },
-  {
-   "bytes": 19115,
-   "path": "bin/web/app-api.js",
-   "sha256": "dbdd27b3ba5cc5138c19416ea2c2419e6c523c1110e403bc01d682697e7a4a8f"
-  },
-  {
-   "bytes": 38444,
-   "path": "bin/web/app-router.js",
-   "sha256": "5709e4161d5b492bbd3f6859feb247fb66ecb5f7e18f93e0568ed6d0f43b1960"
-  },
-  {
-   "bytes": 38449,
-   "path": "bin/web/app-views.js",
-   "sha256": "c42993b17807db7b7813db109dfbce54288f4624c3f430bb3cbd1fa8496ebec8"
-  },
-  {
-   "bytes": 21216,
-   "path": "bin/web/app-shell.js",
-   "sha256": "3087d3e64cc0ac54e860ce77603a7d747579099f289a0bb35f9a4378d43f8269"
-  },
-  {
-   "bytes": 25256,
+   "bytes": 25257,
    "path": "bin/web/nova-core-base.js",
-   "sha256": "e5d93f037f71d96d157734b44e5354af5013a75e24a1bfef952dd56f7e9278ea"
+   "sha256": "a4b6f6932713dda1f3920f22d9ed514e9ee791809f24ab1be2f6026ab13439da"
   },
   {
-   "bytes": 31616,
+   "bytes": 31605,
    "path": "bin/web/nova-core-shell.js",
-   "sha256": "f11ad53da24be123a980358048329ef68d676b51d9b518873c6b149b0516109f"
+   "sha256": "15af978655ad418212e99f05b1fc8d651ca5249b630563bbc5a9edc151c8fffd"
   },
   {
    "bytes": 15543,
@@ -2679,9 +2651,9 @@
    "sha256": "d3cc6beffa476014e5a938a9b8b3c978f9aef82638f6c2491f1036eeef1ed6c8"
   },
   {
-   "bytes": 32274,
+   "bytes": 32266,
    "path": "bin/web/nova-project-status.js",
-   "sha256": "9b7aaaa9bb95eaa39d0425a1cf8e636dd9bdb6fd1dd067c839a18172a553078d"
+   "sha256": "89031e33fc2770b7f15f3e70ae7e29ea1b9d9d71308d74c099971f7cd016f464"
   },
   {
    "bytes": 8510,
@@ -2689,19 +2661,19 @@
    "sha256": "d8b6ed29042fe0edf9fc0be0da0c4a9624b23deae1bc3755805943569e4d23f5"
   },
   {
-   "bytes": 47176,
+   "bytes": 47032,
    "path": "bin/web/nova-settings-base.js",
-   "sha256": "f545a6adb294c8e33c00860333b6e04dec320dcd93117808049db61809b3da4c"
+   "sha256": "d2d3e563bd3f64a785f3e856858bd3d3d8208f9ecc5d9f6ce1194fd35657512a"
   },
   {
-   "bytes": 21490,
+   "bytes": 21482,
    "path": "bin/web/nova-settings-models.js",
-   "sha256": "07d80779945e84bd094f1c3aa49aef71347466bc86719b9902c4275ed71da210"
+   "sha256": "e597cf2014f45fce2ef1687adfc67c9f914bb0b72b5614553c0a11cadc7e977f"
   },
   {
-   "bytes": 29732,
+   "bytes": 29662,
    "path": "bin/web/nova-settings-mcp.js",
-   "sha256": "973bd331df5b66d466b322591645697d7f6c8a7819516db6878324c7df7589a3"
+   "sha256": "eaff6cbbf6ea0eaaad627ed7bc3a236142054c5be7f58fe4d808c47e910efaa5"
   },
   {
    "bytes": 410,
@@ -2720,6 +2692,6 @@
   "setup-vibe.cmd",
   "VERSION"
  ],
- "stand": "2026-12-03",
+ "stand": "2026-12-06",
  "version": 1
 }

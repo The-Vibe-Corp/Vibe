@@ -788,7 +788,7 @@ class LoginFlowTest(AccessDashboardFixture):
         self.assertEqual(status, 200, page)
         self.assertIn("text/html", headers.get("Content-Type", ""))
 
-        status, asset, _ = self.request("GET", "/static/app.js", token=None)
+        status, asset, _ = self.request("GET", "/static/nova-core.js", token=None)
         self.assertEqual(status, 200, asset)
 
     def test_reads_without_credentials_are_rejected(self):

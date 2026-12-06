@@ -80,19 +80,18 @@ PROGRAM_FILES = (
     "vibe_issues.py",
 )
 WEB_FILES = (
-    "index.html", "styles.css", "app.js", "i18n.js",
-    # AP22: neue Standard-UI plus die dauerhaft erreichbare klassische Shell.
-    "classic.html", "nova.css", "nova-core.js", "nova-home.js",
+    "index.html", "i18n.js",
+    # Design-System und Ansichtsdateien der Oberfläche. Die Freigabeliste
+    # bleibt ausdrücklich — es gibt keinen Wildcard-Zugriff.
+    "nova.css", "nova-core.js", "nova-home.js",
     "nova-project.js", "nova-output.js", "nova-agents.js",
     "nova-activity.js", "nova-settings.js",
     # F34: Auswertungen (WP3 ersetzt den Platzhalter inhaltlich).
     "nova-evals.js",
     # F33: Combobox-Widget und Logo/Favicon (auch als /static/vibe.svg ausgeliefert).
     "nova-widgets.js", "vibe.svg",
-    # GH-149: ES-Module der aufgeteilten klassischen Skripte und Nova-Dateien.
+    # ES-Module der Sprachdateien und der aufgeteilten Nova-Dateien.
     "i18n-core.js", "i18n-en-1.js", "i18n-en-2.js", "i18n-de-1.js", "i18n-de-2.js",
-    "app-core.js", "app-state.js", "app-ui.js", "app-api.js", "app-router.js",
-    "app-views.js", "app-shell.js",
     "nova-core-base.js", "nova-core-shell.js",
     "nova-project-core.js", "nova-project-list.js", "nova-project-actions.js",
     "nova-project-status.js", "nova-project-detail.js",

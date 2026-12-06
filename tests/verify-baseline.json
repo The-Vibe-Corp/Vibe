@@ -41,7 +41,7 @@
         {
           "module": "tests.unit.test_code_quality",
           "class": "AssertionError",
-          "signature": "sha256:937aa3628461fce436ee4fc7eb47062bc3b496e3b7022cab837c0fae6195e067"
+          "signature": "sha256:eac96ab3fec76c60ac6ae803f9a4a1f3ceac1899a2070b64d11097ad64ca8255"
         },
         {
           "module": "tests.unit.test_github_issues",
@@ -65,8 +65,8 @@
         },
         {
           "module": "tests.unit.test_private_server",
-          "class": null,
-          "signature": "sha256:140ad7a05b5d917e1358d601e59e2d66ac538d3c877e24668221d1b4f08de555"
+          "class": "AssertionError",
+          "signature": "sha256:4898f355a9fb43ec8f45d52284a4b9c10371eae4b14f83fe18d2d817799c042b"
         },
         {
           "module": "tests.unit.test_project_guide",

@@ -29,7 +29,6 @@ REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
 WEB = REPO / "bin" / "vibe-web.py"
 INDEX_HTML = BIN / "web" / "index.html"
-CLASSIC_HTML = BIN / "web" / "classic.html"
 
 sys.path.insert(0, str(BIN))
 
@@ -625,7 +624,7 @@ class SettingsApiTest(unittest.TestCase):
         self.assertEqual(expected, view["settings"],
                          "Nach Update/Neustart müssen alle Einstellungen erhalten sein")
 
-    def test_index_embeds_escaped_settings_meta_classic_does_not(self):
+    def test_index_embeds_escaped_settings_meta(self):
         patch = {
             "theme": "dark",
             "accent": "pink",
@@ -653,25 +652,11 @@ class SettingsApiTest(unittest.TestCase):
             if isinstance(decoded, dict) else decoded
         self.assertEqual(saved, embedded)
 
-        # Die klassische Shell bleibt unverändert: kein Settings-Meta, kein
-        # Platzhalter und damit keine GH-117-Abhängigkeit in classic.html.
-        status, classic_html, _ = self.request("GET", "/classic", token=None)
-        self.assertEqual(200, status, classic_html[:400])
-        self.assertNotIn("vibe-settings", classic_html)
-        self.assertNotIn("__VIBE_SETTINGS__", classic_html)
-
     def test_templates_declare_the_settings_placeholder(self):
         self.assertTrue(INDEX_HTML.is_file(), f"{INDEX_HTML} fehlt")
         index_source = INDEX_HTML.read_text(encoding="utf-8")
         self.assertIn("__VIBE_SETTINGS__", index_source)
         self.assertIn('name="vibe-settings"', index_source)
-
-        # Vertrag der unveränderten klassischen Shell (byte-identisch zum
-        # Startstand): GH-117 darf dort weder Meta noch Platzhalter einbringen.
-        self.assertTrue(CLASSIC_HTML.is_file(), f"{CLASSIC_HTML} fehlt")
-        classic_source = CLASSIC_HTML.read_text(encoding="utf-8")
-        self.assertNotIn("__VIBE_SETTINGS__", classic_source)
-        self.assertNotIn("vibe-settings", classic_source)
 
 
 if __name__ == "__main__":

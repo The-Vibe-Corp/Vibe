@@ -418,7 +418,6 @@ var NV_SETTINGS_TEXTS = {
   'MCP-Server': 'MCP servers',
   'Harness': 'Harness',
   'Einstellungen': 'Settings',
-  'Klassische Oberfläche öffnen': 'Open classic interface',
   'Speichern': 'Save',
   'Abbrechen': 'Cancel',
   'Sichern': 'Back up',
@@ -630,6 +629,6 @@ var NV_SETTINGS_TEXTS = {
   VIBE_I18N.extend({en: en, de: de});
 })();
 
-/* ES-module bridge: publish the former classic-script globals for other files. */
+/* ES-module bridge: publish the shared script globals for other files. */
 export { nvParsePairs, fillMcp, fillHarness, NV_SETTINGS_TEXTS };
 Object.assign(window, { nvParsePairs, fillMcp, fillHarness, NV_SETTINGS_TEXTS });

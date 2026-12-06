@@ -166,9 +166,7 @@ NV.views.settings = async function settings(context, token) {
 
   main.replaceChildren(el('h2', {class: 'nv-page-title'}, tr('Einstellungen')),
     el('div', {class: 'nv-settings-layout', 'data-nv-settings-layout': ''},
-      nav, content),
-    el('p', {}, el('a', {class: 'nv-link', 'data-nv-classic-link': '',
-      href: '/classic'}, tr('Klassische Oberfläche öffnen'))));
+      nav, content));
 
   /* Die globale AGENTS.md baut ihr Gerüst sofort auf; alle anderen Bereiche
      folgen nach dem zentralen Datenabruf. */
@@ -1115,6 +1113,6 @@ function nvAssert(label, node) {
     el('span', {class: 'nv-muted'}, ' — ' + nvMsrc(node)));
 }
 
-/* ES-module bridge: publish the former classic-script globals for other files. */
+/* ES-module bridge: publish the shared script globals for other files. */
 export { NV_SETTINGS_SECTIONS, NV_SETTINGS_FEATURED, NV_SETTINGS_ACCENTS, NV_SETTINGS_FEATURE_GROUPS, NV_SETTINGS_FEATURE_HELP, NV_SETTINGS_GATE_HELP, settingsErrorBox, settingsError, nvText, nvBackend, nvField, nvActions, nvFoot, nvNativeScrollIntoView, nvSafeHref, nvInlineNodes, nvMarkdown, fillGlobalAgents, fillAppearance, fillAccess, restartDashboard, fillFeatures, gateOriginText, fillGates, nvMval, nvMsrc, nvAssert };
 Object.assign(window, { NV_SETTINGS_SECTIONS, NV_SETTINGS_FEATURED, NV_SETTINGS_ACCENTS, NV_SETTINGS_FEATURE_GROUPS, NV_SETTINGS_FEATURE_HELP, NV_SETTINGS_GATE_HELP, settingsErrorBox, settingsError, nvText, nvBackend, nvField, nvActions, nvFoot, nvNativeScrollIntoView, nvSafeHref, nvInlineNodes, nvMarkdown, fillGlobalAgents, fillAppearance, fillAccess, restartDashboard, fillFeatures, gateOriginText, fillGates, nvMval, nvMsrc, nvAssert });

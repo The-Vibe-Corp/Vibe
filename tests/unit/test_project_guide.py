@@ -28,7 +28,6 @@ from pathlib import Path
 from unittest import mock
 
 from tests.unit import env_support
-from tests.unit.web_page import served_page
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -862,12 +861,6 @@ class ProjectGuideApiTest(GuideApiFixture):
         status, body = self.request("/api/guide?name=proj", token=False)
 
         self.assertEqual(status, 403, body)
-
-    def test_dashboard_contains_the_project_assistant(self):
-        html = served_page(self.request)
-
-        self.assertIn("Projektassistent", html)
-        self.assertIn("Mit Agent entwerfen", html)
 
 
 if __name__ == "__main__":

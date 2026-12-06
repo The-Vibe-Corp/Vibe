@@ -1189,12 +1189,6 @@ class ModelsCatalogTest(ModelsCatalogDashboard):
         self.assertEqual(
             "OpenCode Zen",
             info["model_details"]["opencode/vibe-modell"]["anbieter"])
-        # Das klassische Dashboard behält den Rohkatalog; live hinzugekommene
-        # Modell-IDs wie 'opencode/neu' gehören nicht in dieses info-Feld.
-        self.assertEqual(
-            {"opencode/vibe-modell", "opencode/test-modell",
-             "opencode/veraltet"}, set(info["info"]),
-            "API info bleibt der Rohkatalog des klassischen Dashboards")
         self.assertEqual(
             calls_after_refresh, self.stub_calls(),
             "Die angereicherte Sicht kommt aus dem Cache, nicht live")

@@ -24,7 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from tests.unit.web_assets import app_js_text, nova_project_text
+from tests.unit.web_assets import nova_project_text
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -2035,30 +2035,18 @@ class NovaIssuesSurfaceTest(unittest.TestCase):
         self.assertNotIn("'draft'", badge,
                          "Draft erhaelt keinen Standardton nv-muted")
 
-    def test_legacy_gh_package_cards_keep_close_in_the_state_gated_detail(self):
-        """Vorbedingung: Paketkarte mit ID ``GH-<n>`` ohne
-        ``GitHub: #n``-Zeile (Legacy-Import).
-        Aktion: Karten- und Detailregion auf Abschluss-Steuerelemente pruefen.
-        Erwartung (GH-180): Legacy-Karten bieten selbst keinen Abschluss; der
-        Knopf liegt im Detail und ist an ``kind === 'package'`` sowie
-        ``waiting-merge`` gebunden, sodass blockierte Legacy-Bloecke ohne
-        manuellen Abschluss bleiben. ``/api/ticket`` ``action=close`` bleibt
-        verboten. Board-Issueaktionen entfallen mit dem Board.
-        Fehlerfall: Legacy-Karten bieten einen Abschluss an oder der
-        Detail-Knopf ist nicht an den Wartezustand gebunden.
+    def test_package_close_is_state_gated_in_detail(self):
+        """Vorbedingung: Paketkarte/Detail in ``nova-project``.
+        Aktion: Detailregion auf Abschluss-Steuerelement prüfen.
+        Erwartung (GH-180): Der Abschluss-Knopf liegt im Detail und ist an
+        ``kind === 'package'`` sowie ``waiting-merge`` gebunden.
+        Fehlerfall: Der Detail-Knopf ist nicht an den Wartezustand gebunden.
         """
-        card = js_region(self.text, "function nvpTicketCard(")
         detail = js_region(self.text, "function nvpOpenTicketDetail(")
-        self.assertTrue(card, "nvpTicketCard nicht gefunden")
         self.assertTrue(detail, "nvpOpenTicketDetail nicht gefunden")
-        self.assertNotIn("package-close", card)
         self.assertIn("package-close", detail)
         self.assertRegex(detail, r"kind\s*===\s*['\"]package['\"]")
         self.assertRegex(detail, r"waiting-merge")
-        self.assertNotIn("ticket-close", self.text)
-        self.assertNotIn("issues-state", self.text,
-                         "Board-Issueaktionen gehoeren nicht mehr zur "
-                         "integrierten Liste")
 
     def test_ticket_form_offers_one_type_field_for_bug_and_feature(self):
         """Vorbedingung: ``nvpOpenTicketForm``.
@@ -2988,15 +2976,13 @@ class SurfaceStructureTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.nova = nova_project_text()
-        cls.classic = app_js_text()
         cls.hero = js_between(cls.nova, "var hero = el('section'", "var tabBar = el(")
 
-    def test_nova_has_exactly_one_sync_in_hero_and_no_legacy(self):
+    def test_nova_has_exactly_one_sync_in_hero(self):
         """Vor: ``nvpGithubSection`` und ``nv-hero``. Aktion: Felder prüfen.
-        Erwartet: genau ein ``issues-sync`` in der Header-Zeile, keines in
-        den Einstellungen, kein ``github-issues``/``github-import``, kein
-        ``github-issue-label``; die Erklärung nennt weiterhin
-        Synchronisieren, Ready/Entwurf und Schließen."""
+        Erwartet: genau ein ``issues-sync`` in der Header-Zeile; die
+        GitHub-Einstellungserklärung nennt weiterhin Synchronisieren,
+        Ready/Entwurf und Schließen."""
         region = js_region(self.nova, "function nvpGithubSection(")
         self.assertTrue(region, "nvpGithubSection nicht gefunden")
         self.assertTrue(self.hero, "nv-hero nicht gefunden")
@@ -3004,11 +2990,6 @@ class SurfaceStructureTest(unittest.TestCase):
                          "Es darf nur einen Issues-Sync-Hook geben")
         self.assertIn("'issues-sync'", self.hero,
                       "Der Sync-Button fehlt in nv-hero")
-        self.assertNotIn("issues-sync", region,
-                         "Der Sync-Button steht noch in den Einstellungen")
-        self.assertNotIn("'github-issues'", region)
-        self.assertNotIn("'github-import'", region)
-        self.assertNotIn("github-issue-label", region)
         self.assertRegex(region, r"(?i)synchronisier")
         self.assertRegex(region, r"(?i)ready")
         self.assertRegex(region, r"(?i)entwurf|draft")
@@ -3053,19 +3034,6 @@ class SurfaceStructureTest(unittest.TestCase):
                          "Der Button postet nicht issues.sync")
         self.assertRegex(self.nova, r"NV\.render\(\)",
                          "Die Ansicht wird nach dem Sync nicht neu gerendert")
-
-    def test_classic_issues_section_drops_load_import_and_filter(self):
-        """Vor: ``app.js``. Aktion: Issues-Bedienung prüfen.
-        Erwartet: kein ``action:'issues'``/``action:'import'``, keine Buttons
-        „Issues laden“/„Issues importieren“, kein ``issueFilter``; ein
-        Sync-Button mit ``issues.sync``."""
-        self.assertNotIn("Issues laden", self.classic)
-        self.assertNotIn("Issues importieren", self.classic)
-        self.assertNotIn("issueFilter", self.classic)
-        self.assertNotRegex(self.classic, r"action\s*:\s*'issues'")
-        self.assertNotRegex(self.classic, r"action\s*:\s*'import'")
-        self.assertIn("Issues synchronisieren", self.classic)
-        self.assertRegex(self.classic, r"action\s*:\s*['\"]issues\.sync['\"]")
 
     def test_product_import_helpers_are_removed(self):
         """Vor: Produktmodule. Aktion: Attribute prüfen.

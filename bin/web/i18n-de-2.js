@@ -279,7 +279,6 @@ export const de2 = {
 "Keine neuen Meldungen.": "Keine neuen Meldungen.",
 "Kennwort entfernt": "Kennwort entfernt",
 "Kennwort gesetzt": "Kennwort gesetzt",
-"Klassische Oberfläche öffnen": "Klassische Oberfläche öffnen",
 "Lauf läuft": "Lauf läuft",
 "Limits": "Limits",
 "Menü": "Menü",
