@@ -1560,7 +1560,7 @@ def cmd_server(action="status", out=None):
 
 
 def print_gates_status(project_name=None, out=None):
-    """Gibt die wirksamen Schranken samt Herkunft aus (AP10)."""
+    """Gibt die wirksamen Schranken samt Herkunft aus."""
     out = out or sys.stdout
     project_dir = None
     if project_name is not None:

@@ -634,7 +634,7 @@ def dashboard_health(bind=None, port=None):
     """Health-Antwort des eigenen Dashboards; fremde Dienste zählen nicht.
 
     Der Health-Endpunkt ist absichtlich ohne Token lesbar. ``bind``/``port``
-    erlauben die Abfrage gegen erneut aufgelöste Werte (AP13: ui.json). Zusätzlich
+    erlauben die Abfrage gegen erneut aufgelöste Werte. Zusätzlich
     zur App-Kennung muss die Instanzkennung der laufenden Laufzeit entsprechen;
     ein fremder Dienst auf dem Port wird dadurch nicht für vibe gehalten.
     """
@@ -670,7 +670,7 @@ def server_health():
         password = ""
     headers = None
     if password:
-        # Der lokale opencode-Server ist seit F19 mit Basic-Auth geschützt.
+        # Der lokale opencode-Server ist mit Basic-Auth geschützt.
         # Ohne Anmeldung würde der Gesundheitscheck fälschlich "aus" melden.
         token = base64.b64encode(
             ("opencode:" + password).encode("utf-8")

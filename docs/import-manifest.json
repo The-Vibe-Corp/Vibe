@@ -1,6 +1,16 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-240",
+   "dateien": [
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_cli_usage.py",
+    "src/vibe/vibe_services.py"
+   ],
+   "datum": "2026-12-06",
+   "grund": "GH-240 (CORE-107): Interne Ticket- und Auditkennungen sind aus den Kommentaren und Docstrings der aus vibe_core hervorgegangenen Stellen entfernt: die Nutzungszeile fuer vibe github (AP9), der dashboard_health-Docstring (AP13) und der server_health-Kommentar (F19) in vibe_services sowie der print_gates_status-Docstring (AP10) in vibe_cli. Die beiden gleichnamigen Kennungen an den frueheren vibe_gates-/vibe_ui_config-Importriegeln entfielen bereits mit GH-236. Begruendungen bleiben inhaltlich erhalten; kein Verhalten aendert sich. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-236."
+  },
+  {
    "arbeitspaket": "GH-236",
    "dateien": [
     "src/vibe/vibe_agent_rules.py",
@@ -2628,9 +2638,9 @@
    "sha256": "43f66ea3d75320f293b193e4526171eff2ecb5232170a7fa26598b31ee5453ff"
   },
   {
-   "bytes": 100533,
+   "bytes": 100526,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "2c8fa85c6176aaef8969673915a2b61d652565d252fff2189a7cce45e86e5a2d"
+   "sha256": "c33bb2f1e1e6ddc5787ab1a10adee2ddab263070d6d04ab7d5b1fa17e2f63b8a"
   },
   {
    "bytes": 9915,
@@ -2648,9 +2658,9 @@
    "sha256": "2070d22350b5a9f8f7c06fa3253d3194c7e66a1c46a52807686ecbfefa4fcd46"
   },
   {
-   "bytes": 5792,
+   "bytes": 5786,
    "path": "src/vibe/vibe_cli_usage.py",
-   "sha256": "bcad5e950b96e1cb52fedbe2174805433fb01c4c31fd273bd193187a4107255d"
+   "sha256": "b1a24822683f2bc60b88da04896a3635ba693c32a53dbb6139889e2641cd2e5b"
   },
   {
    "bytes": 19529,
@@ -2763,9 +2773,9 @@
    "sha256": "32f836eb25023d2d82390427d1c35b20f260f8849fee5bd9c386a8cf1612eced"
   },
   {
-   "bytes": 27947,
+   "bytes": 27922,
    "path": "src/vibe/vibe_services.py",
-   "sha256": "a43876fdf64db2c9b51db5e75564533fec02f8d1579f5745f38fa050f81340d9"
+   "sha256": "ea923c852e1d2a09fc8449db3229ebe067254ace5fd4f68dbf13f3995dd9ced4"
   },
   {
    "bytes": 11533,
