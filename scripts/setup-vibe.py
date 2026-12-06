@@ -67,6 +67,10 @@ PROGRAM_FILES = (
     "vibe_questions.py",
     "vibe_autonomous.py",
     "vibe_cli.py",
+    # GH-184: Parser/Renderer/Handler der drei großen CLI-Befehle.
+    "vibe_cli_github.py",
+    "vibe_cli_run.py",
+    "vibe_cli_sessions.py",
     "vibe_permissions.py",
     "vibe_projects.py",
     "vibe_tmux.py",
