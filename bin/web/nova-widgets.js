@@ -1,0 +1,682 @@
+/* F33 WP2 — Kombobox-Widget (Combobox/Agenten/Wizard/Editor).
+ *
+ * NV.combobox(values, current, opts) liefert
+ * div.nv-combobox[data-nv-combobox][data-nv-field=<field>] mit
+ * input[data-nv-combobox-input] (role=combobox, aria-expanded,
+ * aria-controls) und ul[data-nv-combobox-list] (role=listbox) mit
+ * li[data-nv-combobox-option] (role=option, aria-selected).
+ *
+ * Verhalten: Klick auf das Eingabefeld öffnet die gefilterte Liste
+ * (Teilstring, case-insensitiv); Pfeiltasten navigieren; Enter/Klick
+ * wählt; Esc schließt; der Wert steht in data-nv-value am Container und
+ * im Eingabefeld. opts.blank erlaubt den leeren Wert (Anzeige opts.blank).
+ * opts.onchange bekommt den neuen Wert. Alle Zustände über [hidden] auf
+ * der Liste — keine display-Manipulation; DOM nur über el()/Textknoten.
+ */
+'use strict';
+
+var NV_COMBOBOX_SEQUENCE = 0;
+
+/* GH-131 — Schnellfilter über der Modellliste und in Modell-Comboboxen.
+ *
+ * Die Achsen entstehen aus den Modelldetails: Anbieter, Modellfamilie (ID vor
+ * dem Schrägstrich), Kontextfenster, maximale Ausgabe, Bild-Eingabe, Preis und
+ * Status. Assertion-Knoten (fakten.*) tragen ihren Wert in .wert. Leere und
+ * bedeutungslose Werte ("unbekannt", "n/a", "-" …) erzeugen keine Option; eine
+ * Achse erscheint erst ab zwei verschiedenen Werten. Die Auswahl gilt global
+ * je Achse: alle montierten Leisten spiegeln sie, matches() verknüpft sie als
+ * UND. Die Suche der Combobox läuft davor.
+ */
+var NV_QUICK_MEANINGLESS = {
+  '': true, 'unbekannt': true, 'unknown': true, 'keine angaben': true,
+  'keine daten': true, 'n/a': true, 'na': true, '-': true, '--': true,
+  '—': true, '–': true, 'null': true, 'none': true
+};
+
+var NV_QUICK_DIMENSIONS = [
+  {key: 'anbieter', label: 'Anbieter', value: function (id, model) {
+    return model.anbieter;
+  }},
+  {key: 'familie', label: 'Modellfamilie', value: function (id) {
+    var text = String(id || '');
+    var slash = text.indexOf('/');
+    return slash > 0 ? text.slice(0, slash) : '';
+  }},
+  {key: 'kontext', label: 'Kontext', value: function (id, model) {
+    return nvQuickFact(model, 'kontext');
+  }},
+  {key: 'ausgabe', label: 'Max. Ausgabe', value: function (id, model) {
+    /* models.dev liefert fakten.max_output, der ausgelieferte Katalog
+       fakten.ausgabe; beide plus das Top-Level-Feld abdecken. */
+    return nvQuickMeaningful(nvQuickFact(model, 'ausgabe'))
+      || nvQuickMeaningful(nvQuickFact(model, 'max_output'))
+      || nvQuickMeaningful(model && model.max_output);
+  }},
+  {key: 'bild', label: 'Bild-Eingabe', value: function (id, model) {
+    return nvQuickFact(model, 'bild');
+  }},
+  {key: 'preis', label: 'Preis', value: function (id, model) {
+    return model.preis && model.preis.status;
+  }},
+  {key: 'status', label: 'Status', value: function (id, model) {
+    return model.status;
+  }}
+];
+
+var NV_QUICK_STATE = {};
+var NV_QUICK_SUBSCRIBERS = [];
+
+function nvQuickFact(model, key) {
+  var node = model && model.fakten && model.fakten[key];
+  if (node && typeof node === 'object') return node.wert;
+  return node;
+}
+
+/* Ein Datenwert als Filteroption; '' heißt: keine verwertbare Angabe. */
+function nvQuickMeaningful(raw) {
+  if (raw === true) return 'ja';
+  if (raw === false) return 'nein';
+  if (raw == null || (typeof raw === 'object')) return '';
+  var text = String(raw).trim();
+  if (!text) return '';
+  return NV_QUICK_MEANINGLESS[text.toLowerCase()] ? '' : text;
+}
+
+function nvQuickValue(dimension, id, model) {
+  return nvQuickMeaningful(dimension.value(id || '', model || {}));
+}
+
+function nvQuickStateValue(key) {
+  return Object.prototype.hasOwnProperty.call(NV_QUICK_STATE, key)
+    ? NV_QUICK_STATE[key] : '';
+}
+
+/* Abgehängte Leisten werden beim nächsten Lauf aussortiert. Eine Leiste, die
+   noch nie verbunden war (Aufbau im losen Baum), bleibt registriert. */
+function nvQuickNotify() {
+  NV_QUICK_SUBSCRIBERS = NV_QUICK_SUBSCRIBERS.filter(function (entry) {
+    if (entry.node && entry.node.isConnected) entry.seen = true;
+    if (entry.node && entry.seen && !entry.node.isConnected) return false;
+    try {
+      entry.fn();
+    } catch (error) {
+      /* Eine defekte Leiste darf die übrigen nicht blockieren. */
+    }
+    return true;
+  });
+}
+
+function nvQuickSubscribe(fn, node) {
+  var entry = {fn: fn, node: node || null,
+    seen: !!(node && node.isConnected)};
+  NV_QUICK_SUBSCRIBERS.push(entry);
+  return function () {
+    var index = NV_QUICK_SUBSCRIBERS.indexOf(entry);
+    if (index >= 0) NV_QUICK_SUBSCRIBERS.splice(index, 1);
+  };
+}
+
+function nvQuickSet(key, value) {
+  key = String(key || '');
+  if (!key) return;
+  var text = String(value == null ? '' : value);
+  if (text) NV_QUICK_STATE[key] = text;
+  else delete NV_QUICK_STATE[key];
+  nvQuickNotify();
+}
+
+function nvQuickReset() {
+  NV_QUICK_STATE = {};
+  nvQuickNotify();
+}
+
+/* Achsen mit den tatsächlich vorkommenden Werten, dedupliziert und sortiert.
+   Sind verfügbare IDs übergeben, zählen nur diese Modelle; Katalogeinträge
+   ohne aktuelles Modell erzeugen damit keine Filter. */
+function nvQuickDimensions(details, availableIds) {
+  var map = details && typeof details === 'object' ? details : {};
+  var ids = Array.isArray(availableIds)
+    ? availableIds.map(function (id) { return String(id); })
+    : Object.keys(map);
+  var dimensions = [];
+  NV_QUICK_DIMENSIONS.forEach(function (dimension) {
+    var values = {};
+    ids.forEach(function (id) {
+      var value = nvQuickValue(dimension, id, map[id]);
+      if (value) values[value] = true;
+    });
+    var list = Object.keys(values).sort(function (a, b) {
+      return a.localeCompare(b);
+    });
+    if (list.length < 2) return;
+    dimensions.push({key: dimension.key, label: dimension.label,
+      values: list});
+  });
+  return dimensions;
+}
+
+function nvQuickMatches(id, details) {
+  var model = details || {};
+  var keys = Object.keys(NV_QUICK_STATE);
+  for (var i = 0; i < keys.length; i++) {
+    var wanted = NV_QUICK_STATE[keys[i]];
+    if (!wanted) continue;
+    var dimension = null;
+    for (var j = 0; j < NV_QUICK_DIMENSIONS.length; j++) {
+      if (NV_QUICK_DIMENSIONS[j].key === keys[i]) {
+        dimension = NV_QUICK_DIMENSIONS[j];
+        break;
+      }
+    }
+    if (!dimension) continue;
+    if (nvQuickValue(dimension, String(id || ''), model) !== wanted) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/* Eine Leiste mit je einem select[data-nv-quick-filter] pro Achse und einem
+   gemeinsamen Reset. Alle Leisten teilen den Zustand und werden nach Änderungen
+   einer anderen Leiste nachgezogen. */
+function nvQuickBar(details, availableIds) {
+  var dimensions = nvQuickDimensions(details, availableIds);
+  var bar = el('div', {class: 'nv-quick-filters',
+    'data-nv-quick-filters': '', role: 'group',
+    'aria-label': String(tr('Schnellfilter'))});
+  var selects = {};
+
+  dimensions.forEach(function (dimension) {
+    var select = el('select', {
+      'data-nv-quick-filter': dimension.key,
+      'aria-label': String(tr(dimension.label))
+    });
+    select.append(el('option', {value: ''}, String(tr('Alle'))));
+    dimension.values.forEach(function (value) {
+      select.append(el('option', {value: value}, value));
+    });
+    select.value = nvQuickStateValue(dimension.key);
+    select.addEventListener('change', function () {
+      nvQuickSet(dimension.key, select.value);
+    });
+    selects[dimension.key] = select;
+    bar.append(el('label', {class: 'nv-quick-filter'},
+      el('span', {class: 'nv-quick-filter-label'},
+        String(tr(dimension.label))), select));
+  });
+
+  var reset = el('button', {class: 'nv-btn nv-ghost nv-quick-filter-reset',
+    type: 'button', 'data-nv-quick-filter-reset': ''},
+    String(tr('Filter zurücksetzen')));
+  reset.addEventListener('click', function () { nvQuickReset(); });
+  bar.append(reset);
+
+  nvQuickSubscribe(function () {
+    Object.keys(selects).forEach(function (key) {
+      var select = selects[key];
+      var wanted = nvQuickStateValue(key);
+      var known = false;
+      for (var i = 0; i < select.options.length; i++) {
+        if (select.options[i].value === wanted) { known = true; break; }
+      }
+      select.value = known ? wanted : '';
+    });
+  }, bar);
+
+  if (!dimensions.length) bar.hidden = true;
+  return bar;
+}
+
+NV.quickFilters = {
+  bar: nvQuickBar,
+  set: nvQuickSet,
+  reset: nvQuickReset,
+  subscribe: nvQuickSubscribe,
+  matches: nvQuickMatches,
+  dimensions: nvQuickDimensions
+};
+
+NV.combobox = function (values, current, opts) {
+  var options = (values == null ? [] : values).map(function (value) {
+    return String(value);
+  });
+  var blank = opts && opts.blank != null ? String(opts.blank) : null;
+  var onchange = opts && typeof opts.onchange === 'function' ? opts.onchange : null;
+  var placeholder = (opts && opts.placeholder) || tr('Modell suchen …');
+
+  var list = el('ul', {class: 'nv-combobox-list',
+    'data-nv-combobox-list': '', role: 'listbox',
+    id: 'nv-combobox-' + (NV_COMBOBOX_SEQUENCE += 1), hidden: ''});
+  var input = el('input', {'data-nv-combobox-input': '', type: 'text',
+    role: 'combobox', 'aria-expanded': 'false', 'aria-controls': list.id,
+    placeholder: placeholder, 'aria-label': placeholder});
+  var icon = el('span', {class: 'nv-combobox-icon', 'aria-hidden': 'true'}, '⌕');
+  var container = el('div', {class: 'nv-combobox',
+    'data-nv-combobox': '', 'data-nv-field': opts && opts.field
+      ? String(opts.field) : ''}, icon, input, list);
+
+  /* GH-131: Dieselbe Schnellfilterleiste wie über der Modellliste, hier im
+     Dropdown vor der Optionsliste und nur bei offener Liste sichtbar. */
+  var quickDetails = opts && opts.quickFilterDetails;
+  var quickBar = quickDetails
+    ? NV.quickFilters.bar(quickDetails, opts.quickFilterIds)
+    : null;
+  if (quickBar) {
+    quickBar.hidden = true;
+    container.insertBefore(quickBar, list);
+  }
+
+  var selected = String(current == null ? '' : current);
+  var filter = '';
+  var active = -1;
+  var rendered = [];
+
+  function display() {
+    input.value = selected ? String(selected) : (blank || '');
+  }
+
+  function buildItems() {
+    var items = [];
+    if (blank != null) items.push('');
+    var needle = filter.toLowerCase();
+    options.forEach(function (value) {
+      /* Erst die Suche, dann die Schnellfilter: nur die Schnittmenge bleibt. */
+      if (needle && value.toLowerCase().indexOf(needle) < 0) return;
+      if (quickDetails && !NV.quickFilters.matches(value,
+          quickDetails[value] || {})) return;
+      items.push(value);
+    });
+    return items;
+  }
+
+  function isOpen() { return list.hidden !== true; }
+
+  function markActive() {
+    rendered.forEach(function (item, index) {
+      item.node.setAttribute('aria-selected', String(index === active));
+    });
+  }
+
+  function render() {
+    rendered = buildItems().map(function (value) {
+      var node = el('li', {class: 'nv-combobox-option',
+        'data-nv-combobox-option': '', role: 'option', 'aria-selected': 'false'});
+      node.append(document.createTextNode(value ? value : (blank || '')));
+      node.addEventListener('click', function () { select(value); });
+      return {value: value, node: node};
+    });
+    list.replaceChildren();
+    rendered.forEach(function (item) { list.append(item.node); });
+    if (active >= rendered.length) {
+      active = rendered.length ? 0 : -1;
+    } else if (active < 0 && rendered.length) {
+      active = 0;
+    }
+    markActive();
+  }
+
+  function open() {
+    if (isOpen()) return;
+    filter = '';
+    if (quickBar && quickBar.querySelector('select[data-nv-quick-filter]')) {
+      quickBar.hidden = false;
+    }
+    list.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+    render();
+    var wanted = -1;
+    for (var i = 0; i < rendered.length; i++) {
+      if (rendered[i].value === selected) { wanted = i; break; }
+    }
+    active = wanted >= 0 ? wanted : 0;
+    markActive();
+  }
+
+  function close() {
+    if (!isOpen()) return;
+    list.hidden = true;
+    if (quickBar) quickBar.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+    display();
+  }
+  /* Der globale Klick-außerhalb-Handler schließt über denselben Pfad, damit
+     das Eingabefeld wieder den gewählten Wert statt des Suchtexts zeigt. */
+  container.__nvComboboxClose = close;
+
+  function select(value) {
+    selected = value;
+    container.setAttribute('data-nv-value', value);
+    close();
+    display();
+    if (onchange) onchange(value);
+  }
+
+  /* Filteränderungen einer anderen Leiste ziehen die offene Liste sofort nach,
+     ohne den Suchtext im Eingabefeld zu verwerfen. */
+  if (quickBar) {
+    NV.quickFilters.subscribe(function () {
+      if (isOpen()) render();
+    }, quickBar);
+  }
+
+  /* F34: Fokus und Klick öffnen die Liste; ein offener Klick klappt sie nicht
+     wieder zu. Schließen über Escape oder Klick außerhalb. */
+  input.addEventListener('focus', function () { open(); });
+  input.addEventListener('click', function () { open(); });
+
+  input.addEventListener('input', function () {
+    if (!isOpen()) return;
+    filter = input.value;
+    render();
+  });
+
+
+  input.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape' && isOpen()) {
+      close();
+      return;
+    }
+    if (event.key === 'Enter' && isOpen()) {
+      if (active >= 0 && rendered[active]) {
+        event.preventDefault();
+        select(rendered[active].value);
+      }
+      return;
+    }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (!isOpen()) open();
+      active = event.key === 'ArrowDown'
+        ? Math.min(active + 1, Math.max(rendered.length - 1, 0))
+        : Math.max(active - 1, 0);
+      markActive();
+    }
+  });
+
+  container.setAttribute('data-nv-value', selected);
+  display();
+  return container;
+};
+
+document.addEventListener('click', function (event) {
+  document.querySelectorAll('[data-nv-combobox]').forEach(function (container) {
+    if (container.contains(event.target)) return;
+    var input = container.querySelector('[data-nv-combobox-input]');
+    if (!input || input.getAttribute('aria-expanded') !== 'true') return;
+    if (typeof container.__nvComboboxClose === 'function') {
+      container.__nvComboboxClose();
+      return;
+    }
+    var list = container.querySelector('[data-nv-combobox-list]');
+    if (list) list.hidden = true;
+    var bar = container.querySelector('[data-nv-quick-filters]');
+    if (bar) bar.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+  });
+});
+
+/* F34 — gemeinsame Rückfrage-Karte für Postfach und Aktivität.
+ * Antworten werden lokal gezeichnet (Karte entfernen, Toast, Zähler/Banner/
+ * Glocke über NV.questions aktualisieren); ein Voll-Neurender gibt es nicht.
+ */
+NV.questionCard = function (question, opts) {
+  var q = question || {};
+  var id = String(q.id || '');
+  var settings = opts || {};
+  var options = Array.isArray(q.options) ? q.options.map(String) : [];
+  var article = el('article', {class: 'nv-question-card',
+    'data-nv-question': '', 'data-nv-question-id': id});
+  var meta = [q.project, q.agent].filter(Boolean).map(String).join(' · ');
+  if (meta) article.append(el('div', {class: 'nv-question-meta'}, meta));
+  article.append(el('p', {class: 'nv-question-text'}, String(q.text || '')));
+
+  var error = el('p', {class: 'nv-form-error', 'data-nv-question-error': '', hidden: ''});
+  var fields = [];
+  var controls = [];
+
+  function setBusy(busy) {
+    if (busy) article.setAttribute('aria-busy', 'true');
+    else article.removeAttribute('aria-busy');
+    fields.forEach(function (field) { field.disabled = busy; });
+    controls.forEach(function (button) { button.disabled = busy; });
+  }
+
+  async function send(payload) {
+    if (article.getAttribute('aria-busy') === 'true') return;
+    error.hidden = true;
+    setBusy(true);
+    try {
+      var body = {action: 'answer', id: id};
+      Object.keys(payload).forEach(function (key) { body[key] = payload[key]; });
+      var result = await api('/api/questions', body);
+      if (result && result.ok === false) {
+        throw new Error(bt(result.message) || tr('Antwort nicht gespeichert.'));
+      }
+      var message = bt(result && result.message) || tr('Antwort gespeichert.');
+      article.remove();
+      if (NV.questions && typeof NV.questions.remove === 'function') {
+        NV.questions.remove(id);
+      }
+      toast(message);
+      if (typeof settings.onAnswered === 'function') settings.onAnswered(q, result);
+    } catch (e) {
+      error.hidden = false;
+      error.textContent = String(e && e.message || e);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (options.length) {
+    var choices = el('div', {class: 'nv-question-options'});
+    options.forEach(function (label, index) {
+      var button = el('button', {class: 'nv-btn nv-ghost', type: 'button',
+        'data-nv-answer': String(index + 1)}, String(label));
+      // Der Hook ist 1-basiert, das Backend erwartet den 0-basierten Index.
+      button.addEventListener('click', function () { send({option: index}); });
+      controls.push(button);
+      choices.append(button);
+    });
+    article.append(choices);
+  }
+
+  if (q.free_text !== false) {
+    var field = el('input', {type: 'text', 'data-nv-answer-field': '',
+      'data-nv-field': 'answer',
+      'aria-label': tr('Eigene Antwort …'), placeholder: tr('Eigene Antwort …')});
+    var sendButton = el('button', {class: 'nv-btn nv-primary', type: 'button',
+      'data-nv-answer-send': ''}, tr('Antwort senden'));
+    sendButton.addEventListener('click', function () {
+      var value = String(field.value || '').trim();
+      if (!value) {
+        error.hidden = false;
+        error.textContent = String(tr('Bitte eine Antwort eingeben.'));
+        field.focus();
+        return;
+      }
+      send({text: value});
+    });
+    field.addEventListener('keydown', function (event) {
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      sendButton.click();
+    });
+    fields.push(field);
+    controls.push(sendButton);
+    article.append(el('div', {class: 'nv-question-answer'}, field, sendButton));
+  }
+
+  article.append(error);
+  return article;
+};
+
+/* ------------------------------------------------------------------------- */
+/* GH-57 — gemeinsame Komponenten der Einstellungen                          */
+/* ------------------------------------------------------------------------- */
+
+/* Beliebige Inhalte in einen Container übernehmen (wie NV.context.fillNode,
+   aber lokal, damit die Komponenten unabhängig von der Kerndatei bleiben). */
+function nvWidgetFill(target, value) {
+  if (!target) return;
+  var holder = el('div', {}, value);
+  target.replaceChildren.apply(target, Array.prototype.slice.call(holder.childNodes));
+}
+
+var NV_EDITVIEW_WIDTH_KEY = 'nv-editview-width';
+var editView = document.querySelector('aside[data-nv-editview]');
+var editScrim = document.querySelector('[data-nv-editview-scrim]');
+var editViewMarker = null;
+
+function nvEditViewMarked() {
+  return !!(editView && editView.hasAttribute('data-nv-ticket-editor'));
+}
+
+function nvEditViewWidth() {
+  var ticket = nvEditViewMarked();
+  var minimum = ticket ? 480 : 352;
+  var stored = sessionStorage.getItem(NV_EDITVIEW_WIDTH_KEY);
+  var pixels = parseFloat(stored);
+  return isFinite(pixels) && pixels >= minimum
+    ? Math.min(pixels, window.innerWidth * 0.7) + 'px'
+    : ticket ? 'max(38vw, 30rem)' : 'max(30vw, 22rem)';
+}
+
+/* GH-56: Der Ticket-Editor markiert das geteilte Aside, damit CSS und
+   Breitenlogik ihn von den übrigen Bearbeitungsansichten unterscheiden. */
+function nvSetEditViewMarker(attribute) {
+  if (editViewMarker && editViewMarker !== attribute) {
+    editView.removeAttribute(editViewMarker);
+  }
+  editViewMarker = attribute || null;
+  if (editViewMarker) editView.setAttribute(editViewMarker, '');
+}
+
+var editViewSidebar = editView ? NV.sidebar.attach({
+  panel: editView,
+  scrim: editScrim,
+  bodyAttribute: 'data-nv-editview-open',
+  fill: function (opts) {
+    nvSetEditViewMarker(opts.marker || null);
+    nvWidgetFill(editView.querySelector('[data-nv-editview-title]'), opts.title);
+    nvWidgetFill(editView.querySelector('[data-nv-editview-body]'), opts.content);
+    nvWidgetFill(editView.querySelector('[data-nv-editview-foot]'), opts.footer);
+    editView.style.width = nvEditViewWidth();
+  },
+  onClose: function () { nvSetEditViewMarker(null); }
+}) : null;
+
+NV.editView = {
+  open: function (options) {
+    if (editViewSidebar) editViewSidebar.open(options);
+  },
+  close: function () {
+    if (editViewSidebar) editViewSidebar.close();
+  },
+  isOpen: function () { return !!editViewSidebar && editViewSidebar.isOpen(); }
+};
+
+if (editView) {
+  var editClose = editView.querySelector('[data-nv-editview-close]');
+  if (editClose) {
+    editClose.setAttribute('aria-label', tr('Bearbeitung schließen'));
+    editClose.setAttribute('title', tr('Bearbeitung schließen'));
+    editClose.addEventListener('click', function () { NV.editView.close(); });
+  }
+  editView.setAttribute('aria-label', tr('Bearbeitungsansicht'));
+
+  var resizeHandle = editView.querySelector('[data-nv-editview-resize]');
+  if (resizeHandle) {
+    resizeHandle.addEventListener('pointerdown', function (event) {
+      if (window.innerWidth <= 768) return;
+      event.preventDefault();
+      var startX = event.clientX;
+      var startWidth = editView.getBoundingClientRect().width;
+      var minimum = nvEditViewMarked() ? 480 : 352;
+      var limit = window.innerWidth * 0.7;
+      function move(moveEvent) {
+        var next = Math.min(limit, Math.max(minimum,
+          startWidth + startX - moveEvent.clientX));
+        editView.style.width = Math.round(next) + 'px';
+      }
+      function stop() {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', stop);
+        sessionStorage.setItem(NV_EDITVIEW_WIDTH_KEY,
+          String(Math.round(editView.getBoundingClientRect().width)));
+      }
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', stop);
+    });
+  }
+}
+
+/* Bestätigungen ohne window.confirm — immer im kleineren Kontext-Panel. */
+NV.confirmView = function (options) {
+  var opts = options || {};
+  var foot = el('div', {class: 'nv-form-actions'},
+    el('button', {class: 'nv-btn nv-primary' + (opts.danger ? ' nv-danger' : ''),
+      type: 'button',
+      on: {click: function () {
+        NV.context.close();
+        if (typeof opts.onConfirm === 'function') opts.onConfirm();
+      }}}, opts.confirmLabel || tr('Bestätigen')),
+    el('button', {class: 'nv-btn', type: 'button',
+      on: {click: function () { NV.context.close(); }}}, tr('Abbrechen')));
+  NV.context.open({title: opts.title || tr('Bestätigung'),
+    content: el('div', {class: 'nv-stack'},
+      opts.message || el('p', {}, ''), opts.content || null),
+    footer: foot});
+};
+
+/* Einheitlicher Modell-Auswahlkasten mit sichtbarer Default-Kette. */
+NV.modelCombobox = function (models, current, options) {
+  var opts = Object.assign({}, options || {});
+  var original = typeof opts.onchange === 'function' ? opts.onchange : null;
+  var resolve = typeof opts.resolveDefault === 'function' ? opts.resolveDefault : null;
+  var node, hint = null;
+
+  function update(value) {
+    if (!resolve) return;
+    var fallback = String(resolve() || '');
+    if (String(value || '') === '' && fallback) {
+      if (!hint) {
+        hint = el('small', {class: 'nv-default-hint',
+          'data-nv-default-hint': '', 'data-nv-profile-default-hint': ''});
+        node.append(hint);
+      }
+      hint.replaceChildren(document.createTextNode(
+        String(tr('Default')) + ' → ' + fallback));
+      hint.hidden = false;
+    } else if (hint) {
+      hint.hidden = true;
+    }
+  }
+
+  opts.onchange = function (value) {
+    update(value);
+    if (original) original(value);
+  };
+  /* GH-131: Nur die angebotenen Modelle (plus den aktuellen Wert) bestimmen
+     die Filterachsen; Katalogeinträge ohne Live-Modell bleiben außen vor. */
+  var quickIds = (models == null ? [] : models).map(function (value) {
+    return String(value);
+  });
+  var currentText = String(current == null ? '' : current);
+  if (currentText && quickIds.indexOf(currentText) < 0) {
+    quickIds.push(currentText);
+  }
+  opts.quickFilterIds = quickIds;
+  node = NV.combobox(models, current, opts);
+  update(String(current == null ? '' : current));
+  return node;
+};
+
+/* Status eines MCP-Servers / einer Installation — immer mit Text und Punkt. */
+NV.stateBadge = function (options) {
+  var opts = options || {};
+  var on = !!opts.on;
+  var label = on
+    ? (opts.labelOn || tr('Aktiv'))
+    : (opts.labelOff || tr('Inaktiv'));
+  return el('span', {class: 'nv-state-badge', 'data-nv-state-badge': '',
+    'data-on': String(on)}, label);
+};

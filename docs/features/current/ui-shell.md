@@ -1,0 +1,160 @@
+# Dashboard UI shell
+
+Status: current as of 2026-11-25 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
+History: see the ticket records linked at the end.
+
+The dashboard is a single-page app rendered by `bin/web/nova-*.js`. Its shell
+keeps global navigation, contextual panels, notifications, and answers visible
+without a static sidebar.
+
+## Header and navigation
+
+- The header has five areas: Start, Agenten, Aktivität, Auswertungen, and
+  Einstellungen. On narrow screens a menu button opens the same navigation.
+- There is no permanent sidebar. Context, editing, prices, and the question
+  mailbox open in a situational right-side panel. The shared controller
+  `NV.sidebar` closes a panel with ×, `Escape`, or a click on its background.
+- Dashboard and opencode status are shown in the header. There is exactly one
+  dashboard surface; the former legacy shell was removed (`GH-210`).
+
+<img src="../../screenshots/dashboard-light.png" alt="Vibe Home view in light theme with the five-area header and demo projects" width="700">
+
+*The header with its five areas above the Home view in the light theme, using fictional demo data.*
+
+## Notifications and questions
+
+- Notifications appear in exactly one place: transient toasts sit under the
+  bell, and persistent bell entries survive a reload. Each entry can be closed
+  individually; “Alle als gelesen” clears the stored list, and a counter shows
+  unread entries.
+- Agent questions appear as a banner below the header, a highlighted counter,
+  a bell entry, and a mailbox in the side panel. The answer is sent inline and
+  removes the question without reloading the page. The question behavior itself
+  is documented in [Agent runs and the output view](runs-output.md) (`F16`).
+
+## Language and settings
+
+- The interface is English by default and can be switched globally between
+  English and German under Einstellungen → Darstellung. The choice is saved in
+  `ui.json` through `/api/language` and applies to the whole interface (`AP21`).
+- Appearance and favorites are persisted in the local application state
+  directory (`<state>/settings.json`) through `/api/settings` (`GH-117`): theme
+  (`light`, `dark`, `auto`), accent (12 choices, `blue` default), enabled /
+  disabled features, favorite projects and favorite agents. The file is
+  versioned (`{"version": 1, "settings": {...}}`), written atomically and merged
+  per key. Unknown keys and a higher schema version are preserved; missing or
+  invalid values fall back individually to `light`, `blue`, no enabled features
+  and empty favorites without touching the other saved values. The server
+  injects the effective view as an HTML-escaped `vibe-settings` meta tag, so
+  settings are restored after a restart or an application update. Values already
+  in browser `localStorage` are migrated on first load and still mirrored there
+  for compatibility; the server file is authoritative once it exists.
+- Settings use their own responsive navigation with nine sections: global
+  AGENTS.md, appearance, access security, features, gates, models, profiles,
+  MCP servers, and harness (`AP7`, `GH-57`). The former "Run behaviour" section
+  and its toggle were removed; legacy `limits.json` files cannot reintroduce
+  them or influence runs (GH-99). Since GH-117 the appearance controls and the
+  project/agent pin buttons write through to `/api/settings`.
+- Section actions redraw only their own section. Harness selection reflects
+  what is installed: an uninstalled harness is disabled and cannot be saved;
+  the persisted `harness.json` remains the displayed state (`B18`).
+
+## Work view
+
+- The project detail has five tabs; the Work tab contains the ticket surface.
+  It shows a three-column board on desktop (draft, ready, in progress) and a
+  list on mobile, with shared filter and search controls. Completed tickets
+  appear in their own grid below it and stay behind the `Show done` toggle;
+  users can set only draft/open, while blocked and done belong to the runner.
+  A `waiting-merge` package offers `Paket abschließen` in the detail panel so
+  the owner can finish it after the manual merge (`GH-82`, `GH-108`,
+  `GH-180`). Native dropdowns share one Nova select style.
+- Since `GH-108`, the quick filters occupy a row above the search field, which
+  uses only its content width instead of the full panel; `Show done` sits
+  directly to its right. `Add package`, `Report bug`, and `Give feedback` live
+  permanently in the hero row on every tab, while `Check` and `Full
+  verification` are reachable through a collapsed `More actions` menu there.
+  `Start working` is disabled while a run is active, and the In Progress
+  `Continue` button is disabled while a session of the project is running. With
+  the GitHub feature and the project issue-sync opt-in enabled, `Sync issues`
+  is another action in the shared project header, visible above the Work
+  board; the settings section keeps only the opt-in and its explanation
+  (`GH-128`).
+- Since `GH-142`, the hero actions are grouped by purpose — run controls,
+  verification, create actions, and the optional issue sync — separated by a
+  thin vertical rule. All groups remain in the existing single action row, so
+  the header keeps its two rows and its height. The two quick-filter groups
+  above the work packages are separated in the same way, without a new row or
+  added height.
+- The editor and detail view open in the shared context panel. Status changes,
+  prioritization, and drag-and-drop update the ticket store without a full page
+  reload. In-progress tickets can be returned to draft or ready from the card
+  or the detail sidebar (`GH-108`); since `GH-133` they are no longer drag
+  sources and carry a locked *Running* badge. Ticket descriptions
+  render as formatted Markdown in detail view, and ticket form fields use the
+  full sidebar width (`GH-108`). Ticket semantics belong to
+  [Work packages](work-packages.md) (`GH-56`, `F33`, `F34`).
+- The project overview lists sessions grouped under their work package: the
+  package and project give orientation, while the technical session ID is
+  muted, truncated and equipped with a tooltip containing the full ID (GH-99).
+- `GH-67` consolidated the shared sidebar and cleaned up the work view: one
+  priority strip on mobile, localized labels, and a single card in the DOM.
+  The binding design contracts are in the
+  [GH-56 design notes](../GH-56-design-notes.md).
+- `GH-115` extends the mobile priority strip to the implementation order: it
+  lists every ticket that is not closed and not a draft — `in-progress` first,
+  then `open`/Ready, `blocked`, and `waiting-merge` — with priority only
+  ordering within a status group. Saved positions remain authoritative; the
+  strip no longer shows only Ready tickets.
+- `GH-133` makes the board and the mobile priority strip share one order state.
+  Both adopt the fresh `/api/priority` response in place after dragging,
+  saving, or changing a ticket's status; no full view re-render is needed for
+  those UI actions. A run-state transition observed by the poll renders the
+  Work view once in place, so an externally started run also shows the locked
+  badge. Running tickets cannot be reordered. Draft cards can be dragged and
+  reordered in the board but still have no rank badge or priority buttons in
+  either view, and the mobile priority strip continues to hide them (GH-160).
+
+## Visual style
+
+Since `GH-94`, Nova follows the “Precise Frames × Technical Density” reference stored at [`../style.html`](../style.html): matte light/dark palettes, 1 px frames, radii of 2–6 px, compact control heights, a 4/8/12/16/24/32 px spacing scale, and technical typography (Inter for UI text, JetBrains Mono for technical values). All styling lives in `bin/web/nova.css` and uses `--nv-*` custom properties. Theme and accent selection keep their visual contract (12 accents, `blue` default, attributes on `html`) but are now persisted server-side as described above (`GH-117`).
+
+The agents list applies the same header alignment to its title, search field
+and "New Agent" action, and its cards use a flex column so Edit/Delete stay on a
+common bottom line across cards of different content height (`GH-109`; details
+in [Agents, models, and profiles](agents-models.md)).
+
+The Home project search field shares one height and one vertical axis with its
+clear button. It uses the same frame, radius, background, and padding as the
+other Nova search fields instead of a shorter, unframed input (`GH-142`).
+
+<img src="../../screenshots/dashboard-dark.png" alt="Vibe Home view in dark theme showing the matte palette and 1 px frames" width="700">
+
+*The matte dark palette with 1 px frames and compact controls on the Home view, using fictional demo data.*
+
+## Verification note
+
+The shell behavior above was checked against `bin/web/nova-core.js`,
+`nova-settings.js`, `nova-project.js`, `nova-widgets.js`, and the handbook.
+Exact responsive breakpoints and visual styling were not verified here.
+
+## Entry points
+
+- Routes: `#/home`, `#/agents`, `#/activity`, `#/evaluations/<tab>`,
+  `#/settings`, `#/project/<name>/<tab>`.
+- HTTP: `/api/language`, `/api/settings`, `/api/security`, `/api/questions`,
+  `/api/ticket`.
+- Files: `bin/web/index.html`, `bin/web/nova-*.js`, `bin/web/nova.css`,
+  `bin/web/i18n.js`, `ui.json`, `settings.json`.
+
+## Records
+
+- Shell and settings: [AP7](../AP7.md), [GH-57](../GH-57.md),
+  [B18](../B18.md), [F11](../F11.md), [GH-117](../GH-117.md).
+- Language: [AP21](../AP21.md).
+- Work view: [F33](../F33.md), [F34](../F34.md), [GH-56](../GH-56.md),
+  [GH-56-design-notes](../GH-56-design-notes.md), [GH-67](../GH-67.md),
+  [GH-99](../GH-99.md), [GH-108](../GH-108.md), [GH-115](../GH-115.md).
+- Visual style: [GH-94](../GH-94.md), [GH-88](../GH-88.md).
+- Foundation: [AP22](../AP22.md).
+- Single dashboard surface: [GH-210](../GH-210.md).

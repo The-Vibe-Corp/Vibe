@@ -1,0 +1,2171 @@
+/* AP22 — Design-System der neuen Oberfläche.
+ * Reines CSS ohne Fremd-Schriften oder CDN. Alle Farben und Abstände kommen
+ * aus Custom Properties; der Dark-Mode überschreibt nur die Tokens. Motion
+ * wird ausschließlich bei data-animations="on" eingeschaltet und zusätzlich
+ * durch die System-Präferenz begrenzt.
+ */
+
+/* ---------- Tokens: heller Standard ---------- */
+:root {
+  /* GH-94: Designsystem "Precise Frames × Technical Density".
+     Inter für UI-Text, JetBrains Mono für technische Werte. Beide Stacks
+     nutzen ausschließlich lokale Schriften; es gibt keine Netzwerkanfrage. */
+  --nv-font: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --nv-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --nv-space-1: 4px;
+  --nv-space-2: 8px;
+  --nv-space-3: 12px;
+  --nv-space-4: 16px;
+  --nv-space-5: 24px;
+  --nv-space-6: 32px;
+  /* Kleine, technische Radien. Bestehende Namen bleiben die öffentliche API;
+     --nv-radius-md ist ein Alias auf denselben 4-px-Wert wie --nv-radius. */
+  --nv-radius-xs: 2px;
+  --nv-radius-sm: 3px;
+  --nv-radius: 4px;
+  --nv-radius-md: 4px;
+  --nv-radius-lg: 6px;
+  --nv-border-1: 1px;
+  --nv-border-2: 2px;
+  --nv-control-h-sm: 28px;
+  --nv-control-h-md: 34px;
+  --nv-control-h-lg: 40px;
+  /* Matte Flächen der Referenzpalette, hell. */
+  --nv-bg-canvas: #f4f3f0;
+  --nv-bg: #f4f3f0;
+  --nv-surface: #fbfaf8;
+  --nv-surface-2: #eceae6;
+  --nv-bg-raised: #ffffff;
+  --nv-bg-inset: #eceae6;
+  --nv-border: #d8d4cd;
+  --nv-border-strong: #b8b2a8;
+  --nv-divider: #e2ded8;
+  --nv-text: #26241f;
+  --nv-muted: #6b675f;
+  --nv-text-muted: #6b675f;
+  --nv-text-faint: #8d887e;
+  --nv-primary: #2457c5;
+  --nv-primary-text: #ffffff;
+  --nv-primary-hover: #1a45a3;
+  /* Primärknopf eigene Tokens: hell bleibt unverändert, dunkel ist eine
+     echte blaue Fläche (siehe Dark-Mode-Kommentar). */
+  --nv-btn-primary-bg: #2457c5;
+  --nv-btn-primary-fg: #ffffff;
+  --nv-btn-primary-border: #2457c5;
+  --nv-btn-primary-hover: #1a45a3;
+  --nv-success: #3f7d54;
+  --nv-success-subtle: #e5f0e8;
+  --nv-warning: #8a6a1f;
+  --nv-warning-subtle: #f5eeda;
+  --nv-danger: #a33a32;
+  --nv-danger-subtle: #f6e5e3;
+  --nv-danger-text: #ffffff;
+  --nv-warn-bg: #f5eeda;
+  --nv-warn-text: #8a6a1f;
+  --nv-ok-bg: #e5f0e8;
+  --nv-ok-text: #3f7d54;
+  --nv-info: #2e6f80;
+  --nv-info-bg: #e2eef2;
+  --nv-error-bg: #f6e5e3;
+  --nv-error-text: #a33a32;
+  --nv-shadow: 0 1px 2px rgba(38, 36, 31, 0.06);
+  --nv-shadow-2: 0 2px 8px rgba(38, 36, 31, 0.08);
+  --nv-top-bg: #fbfaf8;
+  --nv-focus: #1d4ed8;
+  --nv-speed: 200ms;
+  --nv-top-h: 4.25rem;
+  /* AP22/F19: Farben der Protokoll-Hervorhebung (Semantik wie die bisherige
+     Ansicht, an die helle Nova-Palette angepasst). */
+  --nv-hl-head: #2457c5;
+  --nv-hl-tool: #6d28d9;
+  --nv-hl-sub: #0f766e;
+  --nv-hl-code: #8a5a00;
+  --nv-hl-code-bg: #fff1cf;
+  --nv-hl-str: #166534;
+  --nv-hl-path: #1d4ed8;
+  --nv-hl-sha: #6d28d9;
+  --nv-hl-num: #b45309;
+}
+
+/* ---------- F33: 12 Akzentpaletten, hell (Material-You-Vorauswahl) ----------
+ * Jeder Block leitet dieselben Tokens ab. Geprüfte Paare (WCAG 2.1 AA,
+ * mammals geprüft mit dem Standard-Kontrastalgorithmus):
+ *   --nv-primary als Text auf #fff / auf --nv-info-bg,
+ *   --nv-primary-text auf --nv-btn-primary-bg (und -hover),
+ *   --nv-accent-soft-fg auf --nv-accent-soft-bg.
+ * Alle Paare >= 4.5:1. blue entspricht exakt dem AP22-Standard.
+ * Gelbe/helle Akzente (yellow, lime, amber) nutzen bewusst DUNKLE
+ * Primärtexte auf ihren hellen Primärflächen.
+ * ------------------------------------------------------------------------ */
+/* blue (Standard): 6.47 / 5.55 / 6.47 / 7.48 : 1 — Fokus 6.70:1. */
+html[data-accent="blue"] {
+  --nv-primary: #2457c5; --nv-primary-hover: #1a45a3;
+  --nv-info-bg: #e6eefc; --nv-primary-text: #ffffff;
+  --nv-btn-primary-bg: #2457c5; --nv-btn-primary-fg: #ffffff;
+  --nv-btn-primary-border: #2457c5; --nv-btn-primary-hover: #1a45a3;
+  --nv-focus: #1d4ed8;
+  --nv-accent-soft-bg: #e6eefc; --nv-accent-soft-fg: #1e40af;
+}
+/* teal: 5.47 / 4.86 / 5.47 / 6.73 : 1 — Fokus 3.74:1. */
+html[data-accent="teal"] {
+  --nv-primary: #0f766e; --nv-primary-hover: #115e59;
+  --nv-info-bg: #ccfbf1; --nv-primary-text: #ffffff;
+  --nv-btn-primary-bg: #0f766e; --nv-btn-primary-fg: #ffffff;
+  --nv-btn-primary-border: #0f766e; --nv-btn-primary-hover: #115e59;
+  --nv-focus: #0d9488;
+  --nv-accent-soft-bg: #ccfbf1; --nv-accent-soft-fg: #115e59;
+}
+/* cyan: Referenzpalette "Precise Frames" — #2e6f80 / #255d6b / #e2eef2. */
+html[data-accent="cyan"] {
+  --nv-primary: #2e6f80; --nv-primary-hover: #255d6b;
+  --nv-info-bg: #e2eef2; --nv-primary-text: #ffffff;
+  --nv-btn-primary-bg: #2e6f80; --nv-btn-primary-fg: #ffffff;
+  --nv-btn-primary-border: #2e6f80; --nv-btn-primary-hover: #255d6b;
+  --nv-focus: #2e6f80;
+  --nv-accent-soft-bg: #e2eef2; --nv-accent-soft-fg: #255d6b;
+}
+/* green: Referenzpalette "Precise Frames" — #3f7d54 / #346a46 / #e5f0e8. */
+html[data-accent="green"] {
+  --nv-primary: #3f7d54; --nv-primary-hover: #346a46;
+  --nv-info-bg: #e5f0e8; --nv-primary-text: #ffffff;
+  --nv-btn-primary-bg: #3f7d54; --nv-btn-primary-fg: #ffffff;
+  --nv-btn-primary-border: #3f7d54; --nv-btn-primary-hover: #346a46;
+  --nv-focus: #3f7d54;
+  --nv-accent-soft-bg: #e5f0e8; --nv-accent-soft-fg: #346a46;
+}
+/* lime: 4.99 / 4.60 / hell #bef264 mit #1a2e05 11.19 / 6.52 : 1. */
+html[data-accent="lime"] {
+  --nv-primary: #4d7c0f; --nv-primary-hover: #3f6212;
+  --nv-info-bg: #ecfccb; --nv-primary-text: #1a2e05;
+  --nv-btn-primary-bg: #bef264; --nv-btn-primary-fg: #1a2e05;
+  --nv-btn-primary-border: #84cc16; --nv-btn-primary-hover: #a3e635;
+  --nv-focus: #65a30d;
+  --nv-accent-soft-bg: #ecfccb; --nv-accent-soft-fg: #3f6212;
+}
+/* yellow: 6.85 / 6.38 / hell #facc15 mit #3b2a00 9.04 / 6.38 : 1. */
+html[data-accent="yellow"] {
+  --nv-primary: #854d0e; --nv-primary-hover: #713f12;
+  --nv-info-bg: #fef9c3; --nv-primary-text: #3b2a00;
+  --nv-btn-primary-bg: #facc15; --nv-btn-primary-fg: #3b2a00;
+  --nv-btn-primary-border: #ca8a04; --nv-btn-primary-hover: #eab308;
+  --nv-focus: #a16207;
+  --nv-accent-soft-bg: #fef9c3; --nv-accent-soft-fg: #854d0e;
+}
+/* amber: 5.02 / 4.51 / hell #fbbf24 mit #3b2600 8.60 / 6.37 : 1. */
+html[data-accent="amber"] {
+  --nv-primary: #b45309; --nv-primary-hover: #92400e;
+  --nv-info-bg: #fef3c7; --nv-primary-text: #3b2600;
+  --nv-btn-primary-bg: #fbbf24; --nv-btn-primary-fg: #3b2600;
+  --nv-btn-primary-border: #d97706; --nv-btn-primary-hover: #f59e0b;
+  --nv-focus: #d97706;
+  --nv-accent-soft-bg: #fef3c7; --nv-accent-soft-fg: #92400e;
+}
+/* orange: Referenzpalette "Precise Frames" — #a35a1f / #8a4c1a / #f5e9da. */
+html[data-accent="orange"] {
+  --nv-primary: #a35a1f; --nv-primary-hover: #8a4c1a;
+  --nv-info-bg: #f5e9da; --nv-primary-text: #ffffff;
+  --nv-btn-primary-bg: #a35a1f; --nv-btn-primary-fg: #ffffff;
+  --nv-btn-primary-border: #a35a1f; --nv-btn-primary-hover: #8a4c1a;
+  --nv-focus: #a35a1f;
+  --nv-accent-soft-bg: #f5e9da; --nv-accent-soft-fg: #8a4c1a;
+}
+/* red: 6.53 / 5.34 / 6.53 / 6.80 : 1 — Fokus 4.83:1. */
+html[data-accent="red"] {
+  --nv-primary: #b4232c; --nv-primary-hover: #991b1b;
+  --nv-info-bg: #fee2e2; --nv-primary-text: #ffffff;
+  --nv-btn-primary-bg: #b4232c; --nv-btn-primary-fg: #ffffff;
+  --nv-btn-primary-border: #b4232c; --nv-btn-primary-hover: #991b1b;
+  --nv-focus: #dc2626;
+  --nv-accent-soft-bg: #fee2e2; --nv-accent-soft-fg: #991b1b;
+}
+/* pink: 6.04 / 5.14 / 6.04 / 6.71 : 1 — Fokus 4.60:1. */
+html[data-accent="pink"] {
+  --nv-primary: #be185d; --nv-primary-hover: #9d174d;
+  --nv-info-bg: #fce7f3; --nv-primary-text: #ffffff;
+  --nv-btn-primary-bg: #be185d; --nv-btn-primary-fg: #ffffff;
+  --nv-btn-primary-border: #be185d; --nv-btn-primary-hover: #9d174d;
+  --nv-focus: #db2777;
+  --nv-accent-soft-bg: #fce7f3; --nv-accent-soft-fg: #9d174d;
+}
+/* violet: 7.10 / 5.98 / 7.10 / 7.57 : 1 — Fokus 5.70:1. */
+html[data-accent="violet"] {
+  --nv-primary: #6d28d9; --nv-primary-hover: #5b21b6;
+  --nv-info-bg: #ede9fe; --nv-primary-text: #ffffff;
+  --nv-btn-primary-bg: #6d28d9; --nv-btn-primary-fg: #ffffff;
+  --nv-btn-primary-border: #6d28d9; --nv-btn-primary-hover: #5b21b6;
+  --nv-focus: #7c3aed;
+  --nv-accent-soft-bg: #ede9fe; --nv-accent-soft-fg: #5b21b6;
+}
+/* indigo: Referenzpalette "Precise Frames" — #5b5bd6 / #4d4dc4 / #eaeafb. */
+html[data-accent="indigo"] {
+  --nv-primary: #5b5bd6; --nv-primary-hover: #4d4dc4;
+  --nv-info-bg: #eaeafb; --nv-primary-text: #ffffff;
+  --nv-btn-primary-bg: #5b5bd6; --nv-btn-primary-fg: #ffffff;
+  --nv-btn-primary-border: #5b5bd6; --nv-btn-primary-hover: #4d4dc4;
+  --nv-focus: #5b5bd6;
+  --nv-accent-soft-bg: #eaeafb; --nv-accent-soft-fg: #4d4dc4;
+}
+
+/* ---------- Tokens: dunkel ---------- */
+html[data-theme="dark"] {
+  --nv-bg-canvas: #161514;
+  --nv-bg: #161514;
+  --nv-surface: #1d1c1a;
+  --nv-surface-2: #141312;
+  --nv-bg-raised: #232220;
+  --nv-bg-inset: #141312;
+  --nv-border: #3b3833;
+  --nv-border-strong: #55504a;
+  --nv-divider: #2c2a27;
+  --nv-text: #e8e5df;
+  --nv-muted: #a29d94;
+  --nv-text-muted: #a29d94;
+  --nv-text-faint: #7d786f;
+  --nv-primary: #6f9dff;
+  --nv-primary-text: #101624;
+  --nv-primary-hover: #8bb2ff;
+  /* Sichtbare Primärfläche statt Ghost-Optik: Weiß auf #3b6fe0 ≈ 4.6:1,
+     der dunklere Hover #2f63d6 liegt darüber (beide ≥ 4.5:1). */
+  --nv-btn-primary-bg: #3b6fe0;
+  --nv-btn-primary-fg: #ffffff;
+  --nv-btn-primary-border: #3b6fe0;
+  --nv-btn-primary-hover: #2f63d6;
+  --nv-success: #79b591;
+  --nv-success-subtle: #1e2c23;
+  --nv-warning: #c9a35a;
+  --nv-warning-subtle: #2e281b;
+  --nv-danger: #d47a70;
+  --nv-danger-subtle: #32201d;
+  --nv-danger-text: #101018;
+  --nv-warn-bg: #2e281b;
+  --nv-warn-text: #c9a35a;
+  --nv-ok-bg: #1e2c23;
+  --nv-ok-text: #79b591;
+  --nv-info: #7fb0c0;
+  --nv-info-bg: #1b2a30;
+  --nv-error-bg: #32201d;
+  --nv-error-text: #d47a70;
+  --nv-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --nv-shadow-2: 0 2px 10px rgba(0, 0, 0, 0.4);
+  --nv-top-bg: #1d1c1a;
+  --nv-focus: #9dbaff;
+  /* AP22/F19: dunkle Entsprechung der Hervorhebungsfarben. */
+  --nv-hl-head: #8ab4f8;
+  --nv-hl-tool: #c9a7ff;
+  --nv-hl-sub: #7fd1c1;
+  --nv-hl-code: #e8c07d;
+  --nv-hl-code-bg: #232830;
+  --nv-hl-str: #a5d6a7;
+  --nv-hl-path: #9ecbff;
+  --nv-hl-sha: #c3a6ff;
+  --nv-hl-num: #f0a66a;
+}
+
+/* ---------- F33: 12 Akzentpaletten, dunkel ----------
+ * Höchst spezifisch (data-theme + data-accent), daher unabhängig von der
+ * Reihenfolge wirksam. Geprüfte Paare je Block:
+ *   --nv-primary auf --nv-surface (#1e2530) / --nv-surface-2 (#273140) /
+ *   --nv-info-bg, --nv-primary-text auf --nv-primary,
+ *   Weiß auf --nv-btn-primary-bg (und -hover),
+ *   --nv-accent-soft-fg auf --nv-accent-soft-bg. Alle >= 4.5:1.
+ * ------------------------------------------------------------------------ */
+/* blue (Standard): 5.83 / 4.97 / 4.77 / 6.83 / 4.63 / 5.95 : 1. */
+html[data-theme="dark"][data-accent="blue"] {
+  --nv-primary: #6f9dff; --nv-primary-hover: #8bb2ff;
+  --nv-info-bg: #213354; --nv-primary-text: #101624;
+  --nv-btn-primary-bg: #3b6fe0; --nv-btn-primary-fg: #ffffff;
+  --nv-btn-primary-border: #3b6fe0; --nv-btn-primary-hover: #2f63d6;
+  --nv-focus: #9dbaff;
+  --nv-accent-soft-bg: #213354; --nv-accent-soft-fg: #8bb2ff;
+}
+/* teal: 10.42 / 8.87 / 9.85 / 9.78 / 5.47 / 9.85 : 1. */
+html[data-theme="dark"][data-accent="teal"] {
+  --nv-primary: #5eead4; --nv-primary-hover: #99f6e4;
+  --nv-info-bg: #0c2e2b; --nv-primary-text: #042f2e;
+  --nv-btn-primary-bg: #0f766e; --nv-btn-primary-fg: #ffffff;
+  --nv-btn-primary-border: #0f766e; --nv-btn-primary-hover: #115e59;
+  --nv-focus: #5eead4;
+  --nv-accent-soft-bg: #0c2e2b; --nv-accent-soft-fg: #5eead4;
+}
+/* cyan dunkel: Referenzpalette — #7fb0c0 / #93bfcd / #1b2a30 / #101018. */
+html[data-theme="dark"][data-accent="cyan"] {
+  --nv-primary: #7fb0c0; --nv-primary-hover: #93bfcd;
+  --nv-info-bg: #1b2a30; --nv-primary-text: #101018;
+  --nv-btn-primary-bg: #7fb0c0; --nv-btn-primary-fg: #101018;
+  --nv-btn-primary-border: #7fb0c0; --nv-btn-primary-hover: #93bfcd;
+  --nv-focus: #7fb0c0;
+  --nv-accent-soft-bg: #1b2a30; --nv-accent-soft-fg: #7fb0c0;
+}
+/* green dunkel: Referenzpalette — #79b591 / #8bc4a1 / #1e2c23 / #101018. */
+html[data-theme="dark"][data-accent="green"] {
+  --nv-primary: #79b591; --nv-primary-hover: #8bc4a1;
+  --nv-info-bg: #1e2c23; --nv-primary-text: #101018;
+  --nv-btn-primary-bg: #79b591; --nv-btn-primary-fg: #101018;
+  --nv-btn-primary-border: #79b591; --nv-btn-primary-hover: #8bc4a1;
+  --nv-focus: #79b591;
+  --nv-accent-soft-bg: #1e2c23; --nv-accent-soft-fg: #79b591;
+}
+/* lime — dunkle Primärtexte auf hellem Akzent: 11.80 / 10.05 / 10.73 /
+   11.19 / 4.99 / 10.73 : 1. */
+html[data-theme="dark"][data-accent="lime"] {
+  --nv-primary: #bef264; --nv-primary-hover: #d9f99d;
+  --nv-info-bg: #22300f; --nv-primary-text: #1a2e05;
+  --nv-btn-primary-bg: #4d7c0f; --nv-btn-primary-fg: #ffffff;
+  --nv-btn-primary-border: #4d7c0f; --nv-btn-primary-hover: #3f6212;
+  --nv-focus: #bef264;
+  --nv-accent-soft-bg: #22300f; --nv-accent-soft-fg: #bef264;
+}
+/* yellow — dunkle Primärtexte: 11.69 / 9.96 / 10.89 / 12.44 / 6.85 /
+   10.89 : 1. */
+html[data-theme="dark"][data-accent="yellow"] {
+  --nv-primary: #fde047; --nv-primary-hover: #fef08a;
+  --nv-info-bg: #33290a; --nv-primary-text: #2b1d05;
+  --nv-btn-primary-bg: #854d0e; --nv-btn-primary-fg: #ffffff;
+  --nv-btn-primary-border: #854d0e; --nv-btn-primary-hover: #713f12;
+  --nv-focus: #fde047;
+  --nv-accent-soft-bg: #33290a; --nv-accent-soft-fg: #fde047;
+}
+/* amber — dunkle Primärtexte: 10.69 / 9.10 / 10.51 / 11.63 / 5.02 /
+   10.51 : 1. */
+html[data-theme="dark"][data-accent="amber"] {
+  --nv-primary: #fcd34d; --nv-primary-hover: #fde68a;
+  --nv-info-bg: #33230a; --nv-primary-text: #2b1a04;
+  --nv-btn-primary-bg: #b45309; --nv-btn-primary-fg: #ffffff;
+  --nv-btn-primary-border: #b45309; --nv-btn-primary-hover: #92400e;
+  --nv-focus: #fcd34d;
+  --nv-accent-soft-bg: #33230a; --nv-accent-soft-fg: #fcd34d;
+}
+/* orange dunkel: Referenzpalette — #d0925a / #dba56f / #2e231b / #101018. */
+html[data-theme="dark"][data-accent="orange"] {
+  --nv-primary: #d0925a; --nv-primary-hover: #dba56f;
+  --nv-info-bg: #2e231b; --nv-primary-text: #101018;
+  --nv-btn-primary-bg: #d0925a; --nv-btn-primary-fg: #101018;
+  --nv-btn-primary-border: #d0925a; --nv-btn-primary-hover: #dba56f;
+  --nv-focus: #d0925a;
+  --nv-accent-soft-bg: #2e231b; --nv-accent-soft-fg: #d0925a;
+}
+/* red: 8.12 / 6.92 / 8.88 / 9.72 / 6.53 / 8.88 : 1. */
+html[data-theme="dark"][data-accent="red"] {
+  --nv-primary: #fca5a5; --nv-primary-hover: #fecaca;
+  --nv-info-bg: #331316; --nv-primary-text: #2a080b;
+  --nv-btn-primary-bg: #b4232c; --nv-btn-primary-fg: #ffffff;
+  --nv-btn-primary-border: #b4232c; --nv-btn-primary-hover: #991b1b;
+  --nv-focus: #fca5a5;
+  --nv-accent-soft-bg: #331316; --nv-accent-soft-fg: #fca5a5;
+}
+/* pink: 8.50 / 7.24 / 9.19 / 9.97 / 6.04 / 9.19 : 1. */
+html[data-theme="dark"][data-accent="pink"] {
+  --nv-primary: #f9a8d4; --nv-primary-hover: #fbcfe8;
+  --nv-info-bg: #33122a; --nv-primary-text: #2a0a1f;
+  --nv-btn-primary-bg: #be185d; --nv-btn-primary-fg: #ffffff;
+  --nv-btn-primary-border: #be185d; --nv-btn-primary-hover: #9d174d;
+  --nv-focus: #f9a8d4;
+  --nv-accent-soft-bg: #33122a; --nv-accent-soft-fg: #f9a8d4;
+}
+/* violet: 8.35 / 7.11 / 9.00 / 8.66 / 7.10 / 9.00 : 1. */
+html[data-theme="dark"][data-accent="violet"] {
+  --nv-primary: #c4b5fd; --nv-primary-hover: #ddd6fe;
+  --nv-info-bg: #241640; --nv-primary-text: #1e1b4b;
+  --nv-btn-primary-bg: #6d28d9; --nv-btn-primary-fg: #ffffff;
+  --nv-btn-primary-border: #6d28d9; --nv-btn-primary-hover: #5b21b6;
+  --nv-focus: #c4b5fd;
+  --nv-accent-soft-bg: #241640; --nv-accent-soft-fg: #c4b5fd;
+}
+/* indigo dunkel: Referenzpalette — #8a8af0 / #9d9df5 / #2a2944 / #101018. */
+html[data-theme="dark"][data-accent="indigo"] {
+  --nv-primary: #8a8af0; --nv-primary-hover: #9d9df5;
+  --nv-info-bg: #2a2944; --nv-primary-text: #101018;
+  --nv-btn-primary-bg: #8a8af0; --nv-btn-primary-fg: #101018;
+  --nv-btn-primary-border: #8a8af0; --nv-btn-primary-hover: #9d9df5;
+  --nv-focus: #8a8af0;
+  --nv-accent-soft-bg: #2a2944; --nv-accent-soft-fg: #8a8af0;
+}
+
+/* ---------- Grundlagen und Typografie ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+html { color-scheme: light; }
+html[data-theme="dark"] { color-scheme: dark; }
+body {
+  margin: 0;
+  background: var(--nv-bg);
+  color: var(--nv-text);
+  font-family: var(--nv-font);
+  font-size: 14px;
+  line-height: 1.5;
+}
+[hidden] { display: none !important; }
+h1, h2, h3 { margin: 0 0 var(--nv-space-3); line-height: 1.25; }
+h1, .nv-page-title { font-size: 1.75rem; }
+h2 { font-size: 1.125rem; }
+h3 { font-size: 1rem; }
+p { margin: 0 0 var(--nv-space-3); }
+code, pre { font-family: var(--nv-mono); }
+
+/* AP22/AK4: Syntaxhervorhebung der Live-Ausgabe wie in der bisherigen UI.
+   nova-output.js setzt die Klassen DOM-only; der Text bleibt wörtlich. */
+.nv-log .hl-head { color: var(--nv-hl-head); font-weight: 600; }
+.nv-log .hl-err, .nv-log .hl-del { color: var(--nv-error-text); }
+.nv-log .hl-tool { color: var(--nv-hl-tool); }
+.nv-log .hl-sub { color: var(--nv-hl-sub); }
+.nv-log .hl-think { color: var(--nv-muted); font-style: italic; }
+.nv-log .hl-cmd { color: var(--nv-warn-text); }
+.nv-log .hl-add { color: var(--nv-ok-text); }
+.nv-log .hl-code { color: var(--nv-hl-code); background: var(--nv-hl-code-bg); border-radius: var(--nv-radius-sm); }
+.nv-log .hl-str { color: var(--nv-hl-str); }
+.nv-log .hl-path { color: var(--nv-hl-path); }
+.nv-log .hl-sha { color: var(--nv-hl-sha); }
+.nv-log .hl-num { color: var(--nv-hl-num); }
+
+a { color: var(--nv-primary); }
+:focus-visible { outline: 2px solid var(--nv-focus); outline-offset: 1px; }
+
+/* Skip-Link: nur beim Fokussieren sichtbar. */
+.nv-skip {
+  position: absolute;
+  left: var(--nv-space-3);
+  top: -100px;
+  z-index: 100;
+  padding: var(--nv-space-2) var(--nv-space-3);
+  background: var(--nv-surface);
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius-sm);
+}
+.nv-skip:focus { top: var(--nv-space-2); }
+
+/* ---------- Kopfleiste und Navigation ---------- */
+.nv-top {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: var(--nv-space-4);
+  padding: var(--nv-space-3) var(--nv-space-5);
+  background: var(--nv-top-bg);
+  border-bottom: 1px solid var(--nv-border);
+  box-shadow: var(--nv-shadow);
+}
+/* F33/3f: dezent eingebundenes Logo (Höhe 30px), kein eigener Rahmen/Schatten. */
+img.nv-logo[data-nv-logo] {
+  display: block;
+  height: 30px;
+  width: auto;
+  max-width: 130px;
+  object-fit: contain;
+}
+.nv-nav { display: flex; align-items: center; gap: var(--nv-space-1); }
+.nv-nav button {
+  border: 0;
+  border-left: 3px solid transparent;
+  background: transparent;
+  color: var(--nv-muted);
+  padding: var(--nv-space-2) var(--nv-space-3);
+  border-radius: var(--nv-radius-sm);
+  font: inherit;
+  cursor: pointer;
+}
+.nv-nav button[aria-current="page"] {
+  color: var(--nv-primary);
+  background: var(--nv-info-bg);
+  font-weight: 600;
+}
+.nv-nav-toggle {
+  display: none;
+  min-width: 44px;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--nv-border);
+  background: var(--nv-surface);
+  color: var(--nv-text);
+  border-radius: var(--nv-radius-sm);
+  font-size: 1.375rem;
+  cursor: pointer;
+}
+.nv-top-actions { display: flex; align-items: center; gap: var(--nv-space-1); margin-left: auto; }
+/* F33/3d: dezenter Ghost-Schalter — keine Primärfarbe, kein präsentes Symbol. */
+.nv-anim-switch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.15rem;
+  min-width: 44px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 var(--nv-space-2);
+  border: 1px solid transparent;
+  border-radius: var(--nv-radius-sm);
+  background: transparent;
+  color: var(--nv-muted);
+  cursor: pointer;
+}
+.nv-anim-switch:hover { background: var(--nv-surface-2); }
+.nv-anim-switch:has(input:not(:checked)) { opacity: 0.6; }
+.nv-anim-glyph { font-size: 1rem; line-height: 1; color: var(--nv-muted); opacity: 0.85; }
+.nv-icon-btn { min-width: 44px; min-height: 44px; padding: 0; font-size: 1.375rem; line-height: 1; }
+.nv-icon-btn.is-open { background: var(--nv-info-bg); color: var(--nv-primary); }
+.nv-bell-wrap { position: relative; }
+.nv-badge { position: absolute; top: 2px; right: 0; }
+
+/* ---------- Karten, Raster, Kacheln ---------- */
+.nv-main { max-width: 1600px; margin: 0 auto; padding: var(--nv-space-5); }
+/* F33: Sidebar existiert nur im Breitbild; darunter gilt die Kopf-Navigation
+   mit dem unveränderten data-nv-nav-toggle / nv-nav-scrim-Menü. */
+.nv-side { display: none; }
+.nv-section { margin-bottom: var(--nv-space-5); }
+.nv-card {
+  background: var(--nv-surface);
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius-lg);
+  box-shadow: var(--nv-shadow);
+  padding: var(--nv-space-4);
+  margin-bottom: var(--nv-space-4);
+}
+.nv-card-secondary { background: var(--nv-surface-2); box-shadow: none; }
+.nv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: var(--nv-space-4);
+}
+.nv-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--nv-space-3);
+}
+/* AP22: die Zahl ist die Hauptinformation einer Kachel — kräftig und im
+   kontrastreichsten Texttoken, das Label bleibt bewusst zurückhaltend. */
+.nv-tile-num { font-size: 1.75rem; font-weight: 700; line-height: 1.1; color: var(--nv-text); }
+.nv-tile-label { font-size: 0.875rem; color: var(--nv-muted); }
+.nv-board {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: var(--nv-space-3);
+  align-items: start;
+}
+.nv-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--nv-space-2); margin-bottom: var(--nv-space-2); }
+/* GH-99: Sitzungen stehen unter der Überschrift ihres Arbeitspakets. Die
+   technische Session-ID bleibt sichtbar, aber nachrangig und gekürzt. */
+.nv-session-group { margin-bottom: var(--nv-space-3); }
+.nv-session-group:last-child { margin-bottom: 0; }
+.nv-session-group-head {
+  font-size: 0.875rem; font-weight: 600; color: var(--nv-text);
+  padding-bottom: var(--nv-space-1);
+  border-bottom: 1px solid var(--nv-border);
+  margin-bottom: var(--nv-space-2);
+}
+.nv-session-row { margin-bottom: var(--nv-space-1); }
+.nv-session-id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* Ein langer Name kürzt sich mit Ellipse; die Badges bleiben rechts auf einer
+   Zeile und drücken sich gegenseitig nicht um. */
+.nv-agent .nv-row:first-child { flex-wrap: nowrap; }
+.nv-agent-name { flex: 1 1 auto; min-width: 0; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nv-agent .nv-row:first-child .nv-pill { flex: 0 0 auto; white-space: nowrap; }
+/* GH-109: Agentenkarten sind Spalten; die Aktionszeile sitzt am unteren
+   Rand, damit Bearbeiten/Löschen über alle Karten einer Reihe gleich
+   ausgerichtet sind — unabhängig von der Beschreibungslänge. */
+.nv-agent { display: flex; flex-direction: column; }
+.nv-agent .nv-agent-actions { margin-top: auto; margin-bottom: 0; }
+.nv-list { display: flex; flex-direction: column; gap: var(--nv-space-2); margin-bottom: var(--nv-space-3); }
+.nv-muted { color: var(--nv-muted); }
+.nv-note { color: var(--nv-muted); font-size: 0.8125rem; padding: var(--nv-space-2); background: var(--nv-surface-2); border-radius: var(--nv-radius-sm); }
+.nv-link { text-decoration: underline; }
+.nv-project-name { margin: 0; }
+.nv-project { cursor: pointer; }
+.nv-project-meta { margin-bottom: var(--nv-space-3); }
+
+/* AP22-Feinschliff: klare Zeilen statt zusammenlaufender Inline-Texte. */
+.nv-kv-list { display: flex; flex-direction: column; gap: var(--nv-space-2); margin: 0 0 var(--nv-space-3); }
+.nv-kv-row { display: flex; align-items: baseline; gap: var(--nv-space-3); }
+.nv-kv-row dt { color: var(--nv-muted); min-width: 4.5rem; }
+.nv-kv-row dd { margin: 0; overflow-wrap: anywhere; }
+.nv-ticket { display: flex; flex-direction: column; gap: var(--nv-space-2); }
+/* Kennung und Statusbadge teilen eine Grundlinie; baseline verhindert, dass
+   das kleinere Pilli optisch höher steht als die ID. */
+.nv-ticket-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: nowrap; gap: var(--nv-space-2); }
+.nv-ticket-title, .nv-feedback-title { font-weight: 600; }
+.nv-empty { padding: var(--nv-space-2) 0; }
+.nv-loading { padding: var(--nv-space-2) 0; }
+.nv-wizard-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--nv-space-3); }
+.nv-step-indicator { color: var(--nv-muted); font-size: 0.875rem; white-space: nowrap; --nv-step-fill: 1; }
+/* AP22: vier kleine Balken, gefüllt bis zum aktuellen Schritt — rein CSS und
+   ohne neue Hooks: die vorhandenen [data-nv-step]-Sektionen liefern über
+   :has() den Wert für --nv-step-fill (1…4). */
+.nv-wizard:has([data-nv-step="1"]:not([hidden])) .nv-step-indicator { --nv-step-fill: 1; }
+.nv-wizard:has([data-nv-step="2"]:not([hidden])) .nv-step-indicator { --nv-step-fill: 2; }
+.nv-wizard:has([data-nv-step="3"]:not([hidden])) .nv-step-indicator { --nv-step-fill: 3; }
+.nv-wizard:has([data-nv-step="4"]:not([hidden])) .nv-step-indicator { --nv-step-fill: 4; }
+.nv-step-indicator::after {
+  content: "";
+  display: block;
+  width: 76px;
+  height: 4px;
+  margin-top: var(--nv-space-2);
+  border-radius: var(--nv-radius-xs);
+  background: var(--nv-border);
+  /* Fortschritt ohne Gradient: ein inset-Schatten füllt den Track bis zum
+     aktuellen Schritt (4 Schritte à 19 px). */
+  box-shadow: inset calc(var(--nv-step-fill) * 19px) 0 0 var(--nv-primary);
+}
+
+/* ---------- Kompakte Bausteine ---------- */
+/* Kopfzeile und Chip-Zeile sind getrennt: die Chips dürfen umbrechen, das ×
+   bleibt rechts in der Kopfzeile und rutscht nie allein in eine neue Zeile. */
+.nv-guide { padding: var(--nv-space-3) var(--nv-space-4); }
+.nv-guide-head { display: flex; align-items: center; gap: var(--nv-space-3); }
+.nv-guide-head .nv-guide-close { margin-left: auto; }
+.nv-guide-label { color: var(--nv-primary); font-weight: 600; font-size: 0.875rem; }
+.nv-guide-steps { display: flex; flex-wrap: wrap; gap: var(--nv-space-2); margin-top: var(--nv-space-3); }
+.nv-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.6rem;
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius-xs);
+  background: var(--nv-info-bg);
+  color: var(--nv-text);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.nv-quick { border-style: dashed; }
+.nv-root-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--nv-space-2);
+  padding: var(--nv-space-2) 0;
+  border-bottom: 1px solid var(--nv-border);
+}
+.nv-root-path {
+  min-width: 0;
+  padding: 0.1rem 0.4rem;
+  border-radius: var(--nv-radius-sm);
+  background: var(--nv-bg-inset);
+  font-family: var(--nv-mono);
+  font-size: 0.8125rem;
+  /* Standardmäßig einzeilig mit Ellipse; der volle Pfad steht im title.
+     anywhere greift nur, falls ein Umbruch unvermeidbar ist. */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.nv-compact { min-width: 36px; padding: 0.25rem 0.5rem; }
+.nv-root-row > .nv-compact { flex: 0 0 auto; margin-left: auto; }
+
+/* Zugriff: Anmeldung vorn, Netzwerk als klar abgegrenzter Unterblock. */
+.nv-access-network { margin-bottom: var(--nv-space-4); }
+.nv-access-network h3 { margin-bottom: var(--nv-space-2); }
+.nv-access-network {
+  padding: var(--nv-space-3);
+  border: 1px dashed var(--nv-border);
+  border-radius: var(--nv-radius);
+  background: var(--nv-surface-2);
+}
+
+/* Feature-Schalter in Gruppen mit Kurzhilfe. */
+.nv-feature-group { margin-bottom: var(--nv-space-4); }
+.nv-feature-group h3 { color: var(--nv-muted); margin-bottom: var(--nv-space-2); }
+
+/* Reine CSS-Platzhalter für die noch kommenden Bereiche. */
+.nv-skeleton {
+  height: 0.85rem;
+  max-width: 34rem;
+  margin-bottom: var(--nv-space-2);
+  border-radius: var(--nv-radius-sm);
+  background: var(--nv-surface-2);
+}
+.nv-skeleton-short { max-width: 18rem; }
+html[data-animations="on"] .nv-skeleton {
+  background: var(--nv-info-bg);
+  animation: nv-pulse 1.8s ease-in-out infinite;
+}
+
+/* ---------- Formulare ---------- */
+/* GH-82: genau ein Stil für native Dropdowns in ganz Nova. */
+[data-nv-app] select {
+  width: 100%;
+  height: var(--nv-control-h-md);
+  padding: 0 10px;
+  border: 1px solid var(--nv-border-strong);
+  border-radius: var(--nv-radius-sm);
+  background: var(--nv-bg-raised);
+  color: var(--nv-text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+}
+.nv-card label { display: block; margin: var(--nv-space-3) 0 var(--nv-space-1); font-weight: 600; font-size: 0.875rem; }
+.nv-card input:not([type="checkbox"]), .nv-card textarea {
+  width: 100%;
+  padding: var(--nv-space-2) var(--nv-space-3);
+  border: 1px solid var(--nv-border-strong);
+  border-radius: var(--nv-radius-sm);
+  background: var(--nv-bg-raised);
+  color: var(--nv-text);
+  font: inherit;
+}
+.nv-card textarea { min-height: 6rem; resize: vertical; }
+.nv-switch-row { display: flex !important; align-items: flex-start !important; gap: var(--nv-space-2); font-weight: 400 !important; margin: var(--nv-space-2) 0 !important; }
+.nv-form-error {
+  margin-top: var(--nv-space-2);
+  padding: var(--nv-space-2) var(--nv-space-3);
+  border-radius: var(--nv-radius-sm);
+  background: var(--nv-error-bg);
+  color: var(--nv-error-text);
+}
+
+/* ---------- Buttons ---------- */
+/* Referenzmaß: 34 px Höhe (--control-h-md), 1-px-Rahmen, 3-px-Radius. */
+.nv-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--nv-space-2);
+  height: var(--nv-control-h-md);
+  padding: 0 14px;
+  border: 1px solid var(--nv-border-strong);
+  border-radius: var(--nv-radius-sm);
+  background: var(--nv-bg-raised);
+  color: var(--nv-text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  text-decoration: none;
+  cursor: pointer;
+}
+.nv-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.nv-btn:focus-visible { outline: 2px solid var(--nv-focus); outline-offset: 1px; }
+.nv-btn.nv-primary {
+  background: var(--nv-btn-primary-bg);
+  color: var(--nv-btn-primary-fg);
+  border-color: var(--nv-btn-primary-border);
+  font-weight: 600;
+}
+.nv-btn.nv-primary:hover:not(:disabled) { background: var(--nv-btn-primary-hover); }
+.nv-btn.nv-secondary { background: var(--nv-bg-raised); color: var(--nv-primary); border-color: var(--nv-border-strong); }
+.nv-btn.nv-danger { background: var(--nv-danger); color: var(--nv-danger-text); border-color: var(--nv-danger); }
+.nv-btn.nv-ghost { background: transparent; border-color: transparent; color: var(--nv-primary); padding: 0 var(--nv-space-2); }
+.nv-btn.nv-close { padding: 0 var(--nv-space-2); font-size: 1.25rem; }
+
+/* ---------- Pillen, Status und Abzeichen ---------- */
+/* Statusmarken der Referenz: 22 px hoch, 11 px Label, 2-px-Radius. */
+.nv-pill, .nv-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius-xs);
+  background: var(--nv-surface-2);
+  color: var(--nv-muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+.nv-pill[data-state="running"] { background: var(--nv-ok-bg); color: var(--nv-ok-text); border-color: var(--nv-ok-text); }
+.nv-pill[data-state="stopped"] { background: var(--nv-surface-2); border-color: var(--nv-border); }
+.nv-pill.nv-type { background: var(--nv-info-bg); color: var(--nv-primary); border-color: var(--nv-primary); }
+.nv-pill.nv-warn { background: var(--nv-warn-bg); color: var(--nv-warn-text); border-color: var(--nv-warn-text); }
+.nv-badge {
+  min-width: 1.2rem;
+  justify-content: center;
+  text-align: center;
+  background: var(--nv-danger);
+  color: var(--nv-danger-text);
+  border-color: var(--nv-danger);
+  margin-left: 0;
+}
+
+/* ---------- Tabs und Panel ---------- */
+.nv-tabs { display: flex; flex-wrap: wrap; gap: var(--nv-space-1); border-bottom: 1px solid var(--nv-border); margin-bottom: var(--nv-space-4); }
+.nv-tab {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--nv-muted);
+  padding: var(--nv-space-2) var(--nv-space-3);
+  font: inherit;
+  cursor: pointer;
+}
+.nv-tab[aria-selected="true"] { color: var(--nv-primary); border-bottom-color: var(--nv-primary); font-weight: 600; }
+
+/* ---------- Toasts und Benachrichtigungs-Schublade ---------- */
+/* F34: genau eine kurzfristige Stelle — oben rechts direkt unter der Glocke. */
+.nv-toasts { position: fixed; right: var(--nv-space-4); top: calc(var(--nv-top-h) + var(--nv-space-2)); bottom: auto; z-index: 60; display: flex; flex-direction: column; gap: var(--nv-space-2); max-width: min(380px, 90vw); }
+.nv-toast {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--nv-space-3);
+  padding: var(--nv-space-3);
+  background: var(--nv-surface);
+  border: 1px solid var(--nv-border);
+  border-left: 4px solid var(--nv-primary);
+  border-radius: var(--nv-radius-sm);
+  box-shadow: var(--nv-shadow);
+  word-break: break-word;
+}
+.nv-toast-close { margin-left: auto; border: 0; background: transparent; color: var(--nv-muted); cursor: pointer; font-size: 1.1rem; }
+.nv-drawer {
+  position: absolute;
+  right: 0;
+  top: calc(100% + var(--nv-space-2));
+  width: min(380px, 92vw);
+  max-height: 70vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: var(--nv-space-3);
+  background: var(--nv-surface);
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius);
+  box-shadow: var(--nv-shadow);
+  z-index: 50;
+}
+.nv-drawer-head { display: flex; align-items: center; justify-content: space-between; gap: var(--nv-space-2); margin-bottom: var(--nv-space-2); }
+.nv-drawer-title { font-weight: 700; font-size: 1rem; }
+.nv-drawer-head .nv-close { min-width: 44px; min-height: 44px; }
+.nv-bell-explain { margin: 0 0 var(--nv-space-2); color: var(--nv-muted); font-size: 0.8125rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nv-bell-clear { align-self: flex-start; margin-bottom: var(--nv-space-2); }
+.nv-bell-list { min-height: 0; overflow-y: auto; }
+.nv-bell-row { display: flex; align-items: flex-start; gap: var(--nv-space-2); padding: var(--nv-space-2) 0; border-bottom: 1px solid var(--nv-border); }
+.nv-bell-row-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.nv-bell-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
+.nv-bell-sub { color: var(--nv-muted); font-size: 0.75rem; }
+.nv-bell-link { color: var(--nv-primary); }
+.nv-bell-dismiss { flex: 0 0 auto; min-width: 32px; min-height: 32px; border: 0; border-radius: var(--nv-radius-sm); background: transparent; color: var(--nv-muted); cursor: pointer; font-size: 1.1rem; }
+.nv-bell-answer { align-self: flex-start; padding: 0 var(--nv-space-2); }
+.nv-bell-empty { margin: var(--nv-space-2) 0; font-size: 0.875rem; }
+
+/* GH-94: Kein Glas, kein Blur, keine Transparenz auf Nova-Flächen.
+ * Kopfleiste, Schublade, Toast und Karten bleiben matte, vollständig deckende
+ * Token-Flächen. Nur echte Overlay-Dimmer (Menü/Scrim) bleiben halbtransparent,
+ * weil sie den Inhalt dahinter sichtbar abdunkeln müssen. */
+
+/* ---------- Animationen (nur bei data-animations="on") ---------- */
+/* fill-mode "backwards" statt "both": ohne End-Fill bleibt kein animierter
+   Identity-Transform (matrix(1,0,0,1,0,0)) hängen. Der erzeugt einen
+   Stacking-Context und vergräbt z. B. Combobox-Optionen unter Nachbarkarten. */
+html[data-animations="on"] .nv-card,
+html[data-animations="on"] .nv-toast { animation: nv-slide-in var(--nv-speed) ease-out backwards; }
+html[data-animations="on"] .nv-btn,
+html[data-animations="on"] .nv-nav button,
+html[data-animations="on"] .nv-tab { transition: background-color var(--nv-speed) ease, color var(--nv-speed) ease, transform var(--nv-speed) ease; }
+html[data-animations="on"] .nv-btn:hover:not(:disabled),
+html[data-animations="on"] .nv-tab:hover { transform: translateY(-1px); }
+html[data-animations="on"] .nv-drawer { animation: nv-fade-in var(--nv-speed) ease-out both; }
+@keyframes nv-slide-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes nv-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes nv-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  html[data-animations="on"] .nv-card,
+  html[data-animations="on"] .nv-toast,
+  html[data-animations="on"] .nv-drawer,
+  html[data-animations="on"] .nv-skeleton { animation: none; }
+  html[data-animations="on"] .nv-btn,
+  html[data-animations="on"] .nv-nav button,
+  html[data-animations="on"] .nv-tab { transition: none; transform: none; }
+}
+
+/* ---------- Responsiv: Desktop / Tablet / Mobil ---------- */
+/* F34: keine statische Sidebar und kein Grid mit Navigation in der Aside.
+   Die fünf Kopfzeilen-Punkte bleiben auf jeder Breite sichtbar; die leere
+   aside.nv-side dient nur noch Bestands-Hooks. */
+@media (max-width: 1023px) {
+  .nv-top { padding: var(--nv-space-3) var(--nv-space-4); }
+  .nv-main { max-width: 768px; padding: var(--nv-space-5) var(--nv-space-4); }
+}
+@media (max-width: 639px) {
+  /* Die Navigation wird als Overlay unter der Kopfzeile eingeblendet; die
+     Aktions-Icons bleiben in der Headerzeile und wandern nicht mit. */
+  .nv-top { flex-wrap: nowrap; gap: var(--nv-space-2); padding: var(--nv-space-2) var(--nv-space-3); }
+  .nv-nav-toggle { display: inline-flex; }
+  .nv-nav {
+    display: none;
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    z-index: 19;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--nv-space-1);
+    padding: var(--nv-space-2) var(--nv-space-3) var(--nv-space-3);
+    background: var(--nv-top-bg);
+    border-bottom: 1px solid var(--nv-border);
+    box-shadow: var(--nv-shadow);
+  }
+  [data-nv-nav-toggle][aria-expanded="true"] ~ .nv-nav { display: flex; }
+  /* Dimmer, solange das Menü offen ist: innerhalb der Kopfzeile (z-index 20)
+     negativ gestapelt → über dem Inhalt, aber unter Kopfzeile und Navigation.
+     Tippen auf den Dimmer schließt das Menü (siehe nova-core.js). */
+  .nv-nav-scrim {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background: rgba(12, 18, 28, 0.55);
+  }
+  [data-nv-nav-toggle][aria-expanded="true"] ~ .nv-nav-scrim { display: block; }
+  .nv-nav button { min-height: 44px; text-align: left; justify-content: flex-start; }
+  .nv-nav button[aria-current="page"] { border-left-color: var(--nv-primary); }
+  .nv-top-actions { margin-left: auto; gap: 0; }
+  .nv-main { padding: var(--nv-space-4) var(--nv-space-3); }
+  .nv-grid, .nv-tiles, .nv-board { grid-template-columns: 1fr; }
+  .nv-toasts { right: var(--nv-space-2); top: calc(var(--nv-top-h) + var(--nv-space-2)); }
+}
+
+/* ===== F33 WP1 styles (Shell/Design/Home) — nur in diesem Block ergänzen ===== */
+/* Home: Suche + angeheftete Projekte bekommen eigene, ruhige Zeilen. */
+section[data-nv-pinned-projects] { margin-bottom: var(--nv-space-5); }
+section[data-nv-pinned-projects] > h2,
+section[data-nv-projects] > h2 { display: flex; align-items: center; gap: var(--nv-space-2); }
+p[data-nv-search-count] {
+  margin: calc(-1 * var(--nv-space-2)) 0 var(--nv-space-4);
+  color: var(--nv-muted);
+  font-size: 0.875rem;
+}
+/* GH-142: Das Projekt-Suchfeld teilt Höhe und Mittelachse mit dem
+   Clear-Knopf. Die Suche bleibt 24rem breit; das Feld füllt sie aus, statt
+   über eine eigene Obergrenze vom Knopf abzurücken. Die Regeln liegen
+   bewusst höher spezifisch als `.nv-search input[type="search"]`, damit die
+   spätere Grundregel die Geometrie nicht wieder überschreibt. */
+[data-nv-search-row] .nv-search { max-width: 24rem; }
+.nv-filter-bar > [data-nv-search-row] .nv-search input[type="search"] {
+  max-width: none;
+  margin: 0;
+  border: 1px solid var(--nv-border-strong);
+  border-radius: var(--nv-radius-sm);
+  background: var(--nv-bg-raised);
+  color: var(--nv-text);
+  font: inherit;
+  font-size: 13px;
+  box-sizing: border-box;
+  height: 36px;
+  padding: var(--nv-space-1) var(--nv-space-3) var(--nv-space-1)
+    calc(var(--nv-space-5) + var(--nv-space-1));
+}
+[data-nv-search-row] .nv-search-clear { height: 36px; }
+/* Anpinn-Knopf ★/☆: dezent, Zustand über aria-pressed erkennbar. */
+button[data-nv-action="project-pin"],
+button[data-nv-action="agent-pin"] {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 var(--nv-space-2);
+  border: 1px solid transparent;
+  border-radius: var(--nv-radius-sm);
+  background: transparent;
+  color: var(--nv-muted);
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+button[data-nv-action="project-pin"]:hover,
+button[data-nv-action="agent-pin"]:hover { background: var(--nv-surface-2); color: var(--nv-text); }
+button[data-nv-action="project-pin"][aria-pressed="true"],
+button[data-nv-action="agent-pin"][aria-pressed="true"] {
+  background: var(--nv-accent-soft-bg);
+  color: var(--nv-accent-soft-fg);
+  border-color: var(--nv-accent-soft-fg);
+}
+/* Toast-Karten mit Auto-Dismiss: dezenter Fortschrittsstrich, der die
+   verbleibende Zeit andeutet — rein dekorativ und nur bei Motion an. */
+.nv-toast[data-nv-toast-auto] { position: relative; overflow: hidden; padding-bottom: calc(var(--nv-space-3) + 4px); }
+.nv-toast[data-nv-toast-auto]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  width: 100%;
+  background: var(--nv-primary);
+  opacity: 0.55;
+}
+html[data-animations="on"] .nv-toast[data-nv-toast-auto]::after { animation: nv-toast-timer 6s linear both; }
+@keyframes nv-toast-timer { from { width: 100%; } to { width: 0; } }
+/* Dezenter Zustandswechsel der Sidebar (nur wenn Motion erwünscht). */
+html[data-animations="on"] .nv-main { transition: padding var(--nv-speed) ease; }
+/* ===== F33 WP2 styles (Combobox/Agenten/Wizard/Editor) — nur in diesem Block ergänzen ===== */
+/* Combobox: Eingabe + Liste, offen/geschlossen über [hidden] (JS). */
+.nv-combobox { position: relative; display: block; max-width: 32rem; }
+.nv-combobox-icon { position: absolute; left: var(--nv-space-3); top: 50%; transform: translateY(-50%); color: var(--nv-muted); pointer-events: none; }
+.nv-combobox input[data-nv-combobox-input] { width: 100%; padding: var(--nv-space-2) var(--nv-space-3) var(--nv-space-2) calc(var(--nv-space-5) + var(--nv-space-1)); }
+.nv-combobox ul[data-nv-combobox-list] {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 2px);
+  left: 0;
+  right: auto;
+  min-width: calc(100% + var(--nv-space-3));
+  width: max-content;
+  max-width: min(44rem, 92vw);
+  max-height: 24rem;
+  overflow-y: auto;
+  margin: 0;
+  padding: var(--nv-space-1);
+  list-style: none;
+  background: var(--nv-surface);
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius-sm);
+  box-shadow: var(--nv-shadow);
+}
+.nv-combobox li[data-nv-combobox-option] {
+  padding: var(--nv-space-3) var(--nv-space-4);
+  border-radius: calc(var(--nv-radius-sm) - 2px);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.nv-combobox li[data-nv-combobox-option][aria-selected="true"],
+.nv-combobox li[data-nv-combobox-option]:hover,
+.nv-combobox li[data-nv-combobox-option].is-active {
+  background: var(--nv-accent-soft-bg);
+  color: var(--nv-accent-soft-fg);
+}
+/* GH-131: Dynamische Schnellfilter über der Modellliste und in Comboboxen.
+   Die Leiste bricht auf schmalen Viewports um, bleibt im Viewport und
+   beschriftet jede Achse; die Werte sind unveränderte Katalogdaten. */
+div[data-nv-quick-filters] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--nv-space-2);
+  min-width: 0;
+  max-width: 100%;
+  margin: 0 0 var(--nv-space-2);
+}
+.nv-combobox div[data-nv-quick-filters] { margin: var(--nv-space-2) 0; }
+label.nv-quick-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 8rem;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  font-weight: 400;
+  font-size: inherit;
+}
+.nv-quick-filter-label {
+  color: var(--nv-muted);
+  font-size: 0.75rem;
+  line-height: 1.2;
+}
+label.nv-quick-filter select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+}
+.nv-quick-filter-reset {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  align-self: flex-end;
+}
+/* Tags stehen unter dem Namen, umbrechen und überblenden nichts. */
+h3.nv-agent-name { white-space: normal; overflow: visible; text-overflow: clip; }
+div[data-nv-agent-tags] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--nv-space-2);
+  margin-top: var(--nv-space-2);
+}
+div[data-nv-agent-tags] .nv-chip { background: var(--nv-accent-soft-bg); color: var(--nv-accent-soft-fg); }
+/* Tag-Filter-Chips mit aria-pressed-Zustand. */
+div[data-nv-agent-tag-filters] { display: flex; flex-wrap: wrap; gap: var(--nv-space-2); margin-bottom: var(--nv-space-4); }
+button[data-nv-tag-filter] {
+  padding: 0.3rem 0.7rem;
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius-xs);
+  background: var(--nv-surface);
+  color: var(--nv-muted);
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+button[data-nv-tag-filter]:hover { background: var(--nv-surface-2); color: var(--nv-text); }
+button[data-nv-tag-filter][aria-pressed="true"] {
+  background: var(--nv-accent-soft-bg);
+  border-color: var(--nv-accent-soft-fg);
+  color: var(--nv-accent-soft-fg);
+  font-weight: 600;
+}
+/* Wizard: Aktionsleiste bleibt ohne Scrollen erreichbar. */
+.nv-wizard-nav {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--nv-space-2);
+  margin: var(--nv-space-4) calc(-1 * var(--nv-space-4)) calc(-1 * var(--nv-space-4));
+  padding: var(--nv-space-3) var(--nv-space-4);
+  background: var(--nv-surface);
+  border-top: 1px solid var(--nv-border);
+}
+/* Review-Prompt: Leerzeichen/Umbrüche sichtbar, begrenzter Scroll-Kasten. */
+pre[data-nv-review-prompt] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  max-height: 18rem;
+  overflow: auto;
+  margin: 0 0 var(--nv-space-4);
+  padding: var(--nv-space-3) var(--nv-space-4);
+  background: var(--nv-surface-2);
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius-sm);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+/* Inline-Warnung beim Abbrechen: dezent rot/amber. */
+[data-nv-wizard-cancel-confirm],
+.nv-wizard-cancel-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--nv-space-3);
+  margin-bottom: var(--nv-space-3);
+  padding: var(--nv-space-3);
+  background: var(--nv-warn-bg);
+  color: var(--nv-warn-text);
+  border: 1px solid currentColor;
+  border-radius: var(--nv-radius-sm);
+}
+/* Editor: Projektzuordnungen kompakt in einem geschlossenen details. */
+details[data-nv-assignments] {
+  margin-top: var(--nv-space-4);
+  padding: var(--nv-space-3);
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius-sm);
+  background: var(--nv-surface-2);
+}
+details[data-nv-assignments] > summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 0.875rem;
+}
+details[data-nv-assignments][open] > summary { margin-bottom: var(--nv-space-3); }
+/* GH-109: Projektzuordnungen — eine Zeile je Projekt mit sichtbarem Namen,
+   beschriftetem Schalter und Modell-Override. */
+[data-nv-assign-row] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--nv-space-2) var(--nv-space-3);
+  padding: var(--nv-space-2) 0;
+  border-bottom: 1px solid var(--nv-divider);
+}
+[data-nv-assign-row]:last-child { border-bottom: 0; }
+.nv-assign-project {
+  flex: 1 1 8rem;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.nv-card details[data-nv-assignments] label.nv-assign-toggle {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--nv-space-1);
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 400;
+  cursor: pointer;
+}
+.nv-assign-toggle input[type="checkbox"] { margin: 0; }
+[data-nv-assign-row] .nv-combobox {
+  flex: 1 1 14rem;
+  min-width: 0;
+  max-width: none;
+}
+@media (max-width: 640px) {
+  .nv-assign-project,
+  [data-nv-assign-row] .nv-combobox { flex-basis: 100%; }
+}
+/* GH-109: Restore-Versionsauswahl. */
+.nv-restore-version select { width: 100%; max-width: 32rem; }
+.nv-restore-order { margin: var(--nv-space-1) 0 0; font-size: 0.8125rem; }
+/* ===== F33 WP3 styles (Projektdetail) — nur in diesem Block ergänzen ===== */
+/* F33 WP3-Zusätze: Filterung per [hidden] muss auch Karten mit display-Regeln
+   zuverlässig ausblenden; Drag-Griff und Switch brauchen echte Boxen. */
+[data-nv-ticket][hidden], [data-nv-feedback-item][hidden] { display: none !important; }
+button[data-nv-drag-handle]::before { content: "⋮⋮"; letter-spacing: -2px; }
+label.nv-switch-row { display: flex; flex-wrap: wrap; }
+.nv-guide-actions { flex-wrap: wrap; gap: var(--nv-space-2); margin-top: var(--nv-space-2); }
+.nv-priority-rows { display: flex; flex-direction: column; gap: var(--nv-space-2); }
+/* Beschreibung: zweispaltig ab Breitbild, einspaltig darunter. */
+.nv-guide-grid { display: grid; grid-template-columns: 1fr; gap: var(--nv-space-5); }
+@media (min-width: 1280px) {
+  .nv-guide-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+/* Status-Pillen klein und ruhig. */
+.nv-pill.nv-ok, span[data-nv-step-status].nv-ok {
+  background: var(--nv-ok-bg); color: var(--nv-ok-text);
+  font-size: 0.75rem; padding: 0.1rem 0.5rem;
+}
+.nv-pill.nv-warn, span[data-nv-step-status].nv-warn {
+  background: var(--nv-warn-bg); color: var(--nv-warn-text);
+  font-size: 0.75rem; padding: 0.1rem 0.5rem;
+}
+span[data-nv-pause-badge] { margin-left: var(--nv-space-2); }
+/* Großflächiger Schalter mit beschreibendem Text. */
+label.nv-switch-row {
+  align-items: flex-start !important;
+  gap: var(--nv-space-3) !important;
+  margin: var(--nv-space-3) 0 !important;
+  padding: var(--nv-space-3);
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius);
+  background: var(--nv-surface-2);
+}
+.nv-switch-row .nv-switch-text { display: flex; flex-direction: column; line-height: 1.35; }
+.nv-switch-row .nv-switch-text small { color: var(--nv-muted); font-size: 0.8125rem; }
+/* Technical-Density-Toggle: 42 × 12 px Track, 22 px Thumb.
+   Der aktive Thumb nutzt die Akzentfarbe; die Track-Fläche bleibt matte
+   Inset-Fläche wie in der Referenz. */
+.nv-switch-row input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex: 0 0 auto;
+  width: 42px;
+  height: 12px;
+  margin: 0;
+  border: 1px solid var(--nv-border-strong);
+  border-radius: var(--nv-radius-xs);
+  background: var(--nv-bg-inset);
+  cursor: pointer;
+}
+.nv-switch-row input[type="checkbox"]::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 2px;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--nv-border-strong);
+  border-radius: 50%;
+  background: var(--nv-bg-raised);
+  box-shadow: var(--nv-shadow);
+  transform: translateY(-50%);
+}
+.nv-switch-row input[type="checkbox"]:checked {
+  background: var(--nv-bg-inset);
+  border-color: var(--nv-border-strong);
+}
+.nv-switch-row input[type="checkbox"]:checked::before {
+  left: 18px;
+  background: var(--nv-primary);
+  border-color: var(--nv-primary);
+  transform: translateY(-50%);
+}
+html[data-animations="on"] .nv-switch-row input[type="checkbox"] { transition: background-color var(--nv-speed) ease, border-color var(--nv-speed) ease; }
+html[data-animations="on"] .nv-switch-row input[type="checkbox"]::before { transition: left var(--nv-speed) ease, background-color var(--nv-speed) ease, border-color var(--nv-speed) ease; }
+/* Klickbare Kosten-/Projektzeilen mit dezentem ▸-Muster. */
+tr.nv-clickable, tr[data-nv-cost-project], tr.nv-cost { cursor: pointer; }
+tr.nv-clickable:hover > td, tr[data-nv-cost-project]:hover > td, tr.nv-cost:hover > td { background: var(--nv-accent-soft-bg); }
+tr.nv-clickable td:first-child::before,
+tr[data-nv-cost-project] td:first-child::before,
+tr.nv-cost td:first-child::before {
+  content: "▸";
+  display: inline-block;
+  width: 1.1em;
+  color: var(--nv-accent-soft-fg);
+  opacity: 0;
+}
+tr.nv-clickable:hover td:first-child::before,
+tr[data-nv-cost-project]:hover td:first-child::before,
+tr.nv-cost:hover td:first-child::before { opacity: 1; }
+/* Lange Ticketbeschreibungen begrenzen; Aufklappen über data-nv-ticket-more. */
+.nv-ticket-desc { max-height: 7.5rem; overflow: hidden; }
+.nv-ticket:has([data-nv-ticket-more][aria-expanded="true"]) .nv-ticket-desc,
+.nv-ticket-desc.is-open { max-height: none; }
+/* Priorisierungsleiste mit Griffen und P1/P2-Badges. */
+.nv-priority-strip, [data-nv-priority-strip] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-2);
+  margin-bottom: var(--nv-space-4);
+  padding: var(--nv-space-3);
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius);
+  background: var(--nv-surface-2);
+}
+.nv-priority-row { display: flex; align-items: center; gap: var(--nv-space-2); }
+button[data-nv-drag-handle] {
+  min-width: 32px; min-height: 32px; padding: 0 var(--nv-space-2);
+  border: 1px solid var(--nv-border); border-radius: var(--nv-radius-sm);
+  background: var(--nv-surface); color: var(--nv-muted);
+  cursor: grab;
+}
+/* GH-133: Läuferzeilen bleiben sichtbar, bieten aber keinen Griff. */
+span.nv-priority-drag.nv-priority-locked {
+  min-width: 32px; min-height: 32px; display: inline-block;
+  border: 1px dashed var(--nv-border); border-radius: var(--nv-radius-sm);
+  background: var(--nv-surface-2);
+}
+span[data-nv-prio-badge] {
+  padding: 0.1rem 0.5rem; border-radius: var(--nv-radius-xs);
+  background: var(--nv-accent-soft-bg); color: var(--nv-accent-soft-fg);
+  font-size: 0.75rem; font-weight: 700;
+}
+/* Formular-Karte direkt unter der Aktionsleiste. */
+[data-nv-ticket-form] {
+  margin: var(--nv-space-3) 0 var(--nv-space-5);
+  padding: var(--nv-space-4);
+  background: var(--nv-surface);
+  border: 1px solid var(--nv-border);
+  border-left: 3px solid var(--nv-primary);
+  border-radius: var(--nv-radius);
+}
+/* GH-108: Felder in der Seitenleiste füllen die verfügbare Breite; die
+   32rem-Obergrenze gilt weiterhin nur für Formulare außerhalb dieses Editors. */
+[data-nv-ticket-form] label.nv-field input,
+[data-nv-ticket-form] label.nv-field select,
+[data-nv-ticket-form] label.nv-field textarea {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+/* ===== F33 WP4 styles (Ausgabe) — nur in diesem Block ergänzen ===== */
+/* Log bricht Zeilen um — keine horizontalen Überläufe über den Rahmen. */
+.nv-log {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+/* GH-100: Die Zusammenfassung ist ein umbruchfähiges Raster statt einer
+   horizontal scrollenden Zeile. Jede Zeile darf ihren Inhalt umbrechen,
+   damit auch schmale Ansichten ohne horizontalen Überlauf bleiben. */
+.nv-out-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: var(--nv-space-3);
+  align-items: start;
+  max-width: 100%;
+  min-width: 0;
+  padding-bottom: var(--nv-space-2);
+}
+.nv-out-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--nv-space-2);
+  padding: var(--nv-space-2) var(--nv-space-3);
+  text-align: left;
+  max-width: 100%;
+  min-width: 0;
+}
+/* GH-88/GH-100: gemeinsames, responsives Kartenraster. Jede
+   Hauptagentenkarte belegt eine eigene, volle Zeile; nur die Subagenten
+   teilen sich das Raster darunter. [data-nv-out-subs] bleibt als Container
+   erhalten und nimmt per display:contents direkt am Raster teil. */
+.nv-out-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  gap: var(--nv-space-4);
+  align-items: start;
+  min-width: 0;
+}
+.nv-out-subs { display: contents; }
+.nv-out-cards .nv-card {
+  margin-bottom: 0;
+  padding: var(--nv-space-4);
+  min-width: 0;
+}
+/* GH-100: Hauptkarten stehen vor [data-nv-out-subs] im DOM. Mit voller
+   Spaltenbreite beginnt jede von ihnen eine eigene Zeile, sodass im Raster
+   darunter ausschließlich Subagentenkarten bleiben. */
+.nv-out-main-wrap { grid-column: 1 / -1; }
+/* Live-Vorschaukarten erscheinen ohne Slide-in: bei schnellem Aufbau würden
+   Haupt- und Subkarten sonst für einen Moment versetzt im Raster stehen. */
+html[data-animations="on"] .nv-out-cards .nv-card { animation: none; }
+.nv-out-main-wrap,
+.nv-out-sub {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-3);
+}
+/* Kopfzeile: dezente Trennung vom Protokoll, kompakt und umbruchfähig. */
+.nv-out-main-head,
+.nv-out-sub-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--nv-space-2);
+  min-width: 0;
+  padding-bottom: var(--nv-space-2);
+  border-bottom: 1px solid var(--nv-border);
+}
+.nv-out-main-head > b,
+.nv-out-sub-head > b {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.nv-out-sub-name { color: var(--nv-text); }
+.nv-out-sub-role {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nv-out-session,
+.nv-out-sub-session {
+  min-width: 0;
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--nv-muted);
+  font-family: var(--nv-mono);
+  font-size: 0.8125rem;
+}
+.nv-out-spacer { flex: 1 1 auto; }
+/* GH-100: Feste, layoutabhängige Höhen. Die Höhe wächst nie mit dem
+   Protokollumfang; lange Ausgaben scrollen innerhalb ihres Fensters. */
+.nv-out-main { height: 22rem; overflow: auto; }
+.nv-out-sub-log { height: 16rem; overflow: auto; }
+@media (max-width: 900px) {
+  .nv-out-main { height: 18rem; }
+  .nv-out-sub-log { height: 13rem; }
+}
+@media (max-width: 600px) {
+  .nv-out-main { height: 16rem; }
+  .nv-out-sub-log { height: 12rem; }
+}
+/* Aufklappen/Fokus hebt die feste Höhe bewusst auf: die vergrößerte Fläche
+   füllt das Overlay, „Alles anzeigen“ zeigt weiterhin den ganzen Verlauf. */
+.nv-out-main.nv-out-log-open,
+.nv-out-sub-log.nv-out-log-open { height: auto; }
+/* Fokus/Vergrößern: reine Optik, Escape/aria-expanded liegt bei nova-output.js. */
+.nv-out-enlarged {
+  position: fixed;
+  inset: 8px;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: var(--nv-space-4);
+  background: var(--nv-surface);
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius-lg);
+  box-shadow: var(--nv-shadow-2);
+}
+.nv-out-enlarged .nv-log { flex: 1 1 auto; height: auto; max-height: none; overflow: auto; }
+/* Steuerzeile direkt unter der Statuszeile — ohne Scrollen erreichbar.
+   Der Selektor mit :has() findet die Zeile auch ohne neuen JS-Hook. */
+.nv-out-controls,
+.nv-panel :has(> input[data-nv-steer]),
+[data-nv-view] :has(> input[data-nv-steer]) {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  padding: var(--nv-space-2) 0;
+  background: var(--nv-surface);
+  border-bottom: 1px solid var(--nv-border);
+}
+/* GH-139: Fortsetzen und Stoppen schließen sich je nach Laufzustand aus.
+   Beide Aktionen bleiben kompakt und gleich breit, nie über die volle Zeile. */
+.nv-out-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--nv-space-2);
+}
+.nv-out-actions .nv-btn { min-width: 7rem; }
+.nv-out-continue {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+/* Subagenten-Anweisungen dezent und kompakt. */
+input[data-nv-sub-steer] {
+  width: auto;
+  min-width: 8rem;
+  max-width: 22rem;
+  padding: var(--nv-space-1) var(--nv-space-2);
+  font-size: 0.875rem;
+}
+button[data-nv-sub-steer-send] { padding: var(--nv-space-1) var(--nv-space-3); font-size: 0.875rem; }
+.nv-out-sub-steer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--nv-space-2); margin-top: var(--nv-space-2); }
+/* Vergrößerung: Seite dahinter fixieren. Bewusst keine .nv-out-enlarged am Body —
+   die vergrößerte Fläche bleibt dadurch genau ein Element. */
+body.nv-out-enlarged-open { overflow: hidden; }
+/* Die Slide-in-Animation lässt .nv-card eine Identitäts-Transformation behalten;
+   die macht das Panel zum Bezugssystem für position:fixed. Während der
+   Vergrößerung entfernen, damit die Fläche den Viewport wirklich füllt. */
+html[data-animations="on"] .nv-out-enlarged-open .nv-ppanel {
+  animation: none;
+  transform: none;
+}
+/* ===== F33 WP5 styles (Aktivität/Einstellungen) — nur in diesem Block ergänzen ===== */
+/* Funktionsgruppen im responsiven Raster. */
+.nv-feature-groups, [data-nv-feature-groups] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--nv-space-4);
+}
+.nv-feature-group { margin-bottom: 0; padding: var(--nv-space-3); border: 1px solid var(--nv-border); border-radius: var(--nv-radius); background: var(--nv-surface-2); }
+/* Auswertungs- und Bereinigungs-Badges: dezent, keine Einstellungs-Optik. */
+span[data-nv-eval-badge], span[data-nv-run-pruneable] {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  border-radius: var(--nv-radius-xs);
+  background: var(--nv-accent-soft-bg);
+  color: var(--nv-accent-soft-fg);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+span[data-nv-run-pruneable] { background: var(--nv-surface-2); color: var(--nv-muted); }
+small[data-nv-gate-help] {
+  display: block;
+  margin-top: var(--nv-space-1);
+  color: var(--nv-muted);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+/* Formularwesen: klare Abstände zwischen Label, Eingabe und Knöpfen. */
+.nv-card label.nv-field { display: block; margin: var(--nv-space-5) 0 var(--nv-space-2); }
+.nv-card label.nv-field:first-child { margin-top: 0; }
+.nv-card input, .nv-card select, .nv-card textarea { margin-bottom: var(--nv-space-2); }
+.nv-form-actions, [data-nv-form-actions] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--nv-space-2);
+  margin-top: var(--nv-space-5);
+}
+[data-nv-ssection] { margin-bottom: var(--nv-space-6); }
+/* Reduced Motion: neue Bewegung entfernen, Zustandsfeedback behalten. */
+@media (prefers-reduced-motion: reduce) {
+  html[data-animations="on"] .nv-toast[data-nv-toast-auto]::after { animation: none; width: 100%; opacity: 0.25; }
+  html[data-animations="on"] .nv-switch-row input[type="checkbox"],
+  html[data-animations="on"] .nv-switch-row input[type="checkbox"]::before,
+  html[data-animations="on"] .nv-main { transition: none; }
+}
+/* Ende der F33-Blöcke. */
+
+/* ===== F34 WP1: Shell, Rückfragen, Kontext-Panel, Basis-Komponenten ===== */
+.nv-questions-button { position: relative; min-height: 44px; gap: var(--nv-space-2); padding: 0 var(--nv-space-3); }
+.nv-questions-button .nv-badge { position: static; }
+.nv-questions-button.is-active { background: var(--nv-info-bg); color: var(--nv-primary); font-weight: 600; }
+.nv-question-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--nv-space-3);
+  padding: var(--nv-space-2) var(--nv-space-5);
+  background: var(--nv-warn-bg);
+  color: var(--nv-warn-text);
+  border-bottom: 1px solid var(--nv-border);
+}
+.nv-question-banner-count { font-weight: 700; white-space: nowrap; }
+.nv-question-banner-text { flex: 1 1 20rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nv-question-banner-meta { color: var(--nv-muted); font-size: 0.8125rem; }
+.nv-question-banner .nv-btn { padding: var(--nv-space-1) var(--nv-space-3); }
+
+.nv-context-scrim { position: fixed; inset: 0; z-index: 64; background: rgba(12, 18, 28, 0.45); }
+.nv-context {
+  position: fixed;
+  z-index: 65;
+  top: var(--nv-top-h);
+  right: 0;
+  width: min(92vw, 420px);
+  max-height: calc(100vh - var(--nv-top-h));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: var(--nv-space-4);
+  background: var(--nv-surface);
+  border-left: 1px solid var(--nv-border);
+  box-shadow: var(--nv-shadow);
+}
+.nv-context-head { display: flex; align-items: center; justify-content: space-between; gap: var(--nv-space-3); margin-bottom: var(--nv-space-3); }
+.nv-context-head h2 { margin: 0; font-size: 1.125rem; }
+.nv-context-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: var(--nv-space-1); }
+.nv-context-foot { flex: 0 0 auto; padding-top: var(--nv-space-3); }
+@media (min-width: 1600px) {
+  .nv-context-scrim { display: none !important; }
+  body[data-nv-context-open="true"] .nv-main { padding-right: calc(var(--nv-space-5) + 420px); }
+}
+
+/* Suche, Filterleiste und Standard-Komponenten. */
+.nv-search { position: relative; display: flex; align-items: center; gap: var(--nv-space-2); width: 100%; max-width: 32rem; }
+.nv-search-icon { position: absolute; left: var(--nv-space-3); color: var(--nv-muted); pointer-events: none; }
+.nv-search input[type="search"] { flex: 1 1 auto; width: 100%; min-width: 0; margin: 0; padding-left: calc(var(--nv-space-5) + var(--nv-space-1)); }
+.nv-search-clear { flex: 0 0 auto; min-width: 36px; min-height: 36px; border: 0; border-radius: var(--nv-radius-sm); background: transparent; color: var(--nv-muted); cursor: pointer; font-size: 1.1rem; }
+.nv-search-clear:disabled { opacity: 0.45; cursor: default; }
+.nv-filter-bar, .nv-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--nv-space-3); margin-bottom: var(--nv-space-4); }
+/* GH-109: Agenten-Kopfzeile — Titel, Suche und Aktion teilen eine
+   Mittelachse; die Titel-Margin zog die Elemente bisher aus der Mitte.
+   enhanceView() hüllt die Suche zusätzlich in .nv-filter-bar. */
+.nv-agents-toolbar > .nv-page-title,
+.nv-agents-toolbar > .nv-btn { flex: 0 0 auto; margin: 0; }
+.nv-agents-toolbar > .nv-filter-bar {
+  flex: 1 1 18rem;
+  min-width: 0;
+  max-width: 32rem;
+  margin: 0;
+}
+.nv-agents-toolbar [data-nv-agent-search] {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+}
+.nv-agents-toolbar .nv-search { width: 100%; max-width: none; }
+@media (max-width: 640px) {
+  .nv-agents-toolbar > .nv-filter-bar {
+    flex-basis: 100%;
+    max-width: none;
+  }
+}
+.nv-stack { display: flex; flex-direction: column; gap: var(--nv-space-3); }
+.nv-grid { gap: var(--nv-space-4); }
+.nv-table-wrap { width: 100%; overflow-x: auto; margin-bottom: var(--nv-space-4); }
+.nv-table { width: 100%; border-collapse: collapse; }
+.nv-table th, .nv-table td { padding: 9px 10px; border-bottom: 1px solid var(--nv-divider); text-align: left; vertical-align: top; }
+/* GH-124: Konfigurierte Modelle heben sich sichtbar von unkonfigurierten ab. */
+.nv-table tr[data-nv-configured] > td {
+  background: var(--nv-accent-soft-bg);
+  color: var(--nv-accent-soft-fg);
+  font-weight: 600;
+}
+.nv-models-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--nv-space-2); margin: 0 0 var(--nv-space-3); }
+.nv-models-toolbar > div[data-nv-quick-filters] { flex: 1 1 100%; margin: 0; }
+.nv-models-toolbar label { display: inline-flex; align-items: center; gap: var(--nv-space-2); }
+.nv-table th {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--nv-text-faint);
+}
+.nv-stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--nv-space-3); margin-bottom: var(--nv-space-4); }
+.nv-stat { padding: var(--nv-space-4); border: 1px solid var(--nv-border); border-radius: var(--nv-radius); background: var(--nv-surface-2); }
+.nv-stat strong { display: block; font-size: 1.5rem; }
+
+/* GH-114: Kostenübersicht kompakt — ein Projekt je Zeile, alle sieben Spalten
+   bleiben erhalten. Der Name kürzt sich mit Ellipse und trägt den vollen Wert
+   im title; schmale Viewports scrollen horizontal statt umzubrechen. */
+table[data-nv-cost-projects] { table-layout: fixed; min-width: 46rem; }
+table[data-nv-cost-projects] th,
+table[data-nv-cost-projects] tr[data-nv-cost-project] td {
+  padding: 4px 8px;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+table[data-nv-cost-projects] th:first-child,
+table[data-nv-cost-projects] tr[data-nv-cost-project] td:first-child { width: 32%; }
+/* Der dekorative ▸-Marker erzeugt sonst eine zusätzliche Inline-Zeile über dem
+   Blockinhalt und verdoppelt die Zeilenhöhe; der Aufklappknopf bleibt sichtbar. */
+table[data-nv-cost-projects] tr[data-nv-cost-project] td:first-child::before {
+  content: none;
+  display: none;
+}
+.nv-cost-project-cell { display: flex; align-items: center; gap: var(--nv-space-2); min-width: 0; }
+.nv-cost-project-cell > .nv-btn { flex: 0 0 auto; }
+.nv-cost-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* GH-114: Monatszusammenfassung als eigenes Feldraster; bei schmalen
+   Viewports wickeln die Felder, statt horizontal überzulaufen. */
+.nv-cost-month {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--nv-space-2) var(--nv-space-4);
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--nv-space-3);
+  margin-bottom: var(--nv-space-3);
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius);
+  background: var(--nv-surface-2);
+}
+.nv-cost-month-field { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.nv-cost-month-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--nv-text-faint);
+}
+.nv-cost-month-value { white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* GH-114: Preis-Editor als Kartenzeilen mit Rollen-Badges und Währungsfeldern. */
+.nv-price-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--nv-space-3);
+  padding: var(--nv-space-3);
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius);
+  background: var(--nv-surface);
+}
+.nv-price-model { flex: 1 1 14rem; min-width: 0; display: flex; flex-direction: column; gap: var(--nv-space-1); }
+.nv-price-model > b { overflow-wrap: anywhere; }
+.nv-price-agents { display: flex; flex-wrap: wrap; gap: var(--nv-space-1); }
+.nv-price-fields { display: flex; flex-wrap: wrap; gap: var(--nv-space-2); }
+.nv-price-field { display: flex; flex-direction: column; gap: 2px; font-size: 0.8125rem; color: var(--nv-muted); }
+.nv-price-field input { width: 9rem; min-width: 0; }
+.nv-kind-badge { display: inline-block; padding: 0.1rem 0.55rem; border-radius: var(--nv-radius-xs); background: var(--nv-surface-2); color: var(--nv-muted); font-size: 0.8125rem; font-weight: 600; }
+.nv-kind-badge[data-nv-kind="package"] { background: var(--nv-info-bg); color: var(--nv-primary); }
+.nv-kind-badge[data-nv-kind="bug"] { background: var(--nv-error-bg); color: var(--nv-error-text); }
+.nv-kind-badge[data-nv-kind="feedback"] { background: var(--nv-warn-bg); color: var(--nv-warn-text); }
+.nv-settings-layout { display: flex; flex-wrap: wrap; gap: var(--nv-space-5); align-items: flex-start; }
+.nv-settings-nav { display: flex; flex-wrap: wrap; gap: var(--nv-space-2); }
+.nv-settings-content { flex: 1 1 40rem; max-width: 980px; min-width: 0; }
+
+.nv-question-card { padding: var(--nv-space-4); border: 1px solid var(--nv-border); border-radius: var(--nv-radius); background: var(--nv-surface); margin-bottom: var(--nv-space-3); }
+.nv-question-meta { color: var(--nv-muted); font-size: 0.8125rem; margin-bottom: var(--nv-space-2); }
+.nv-question-text { white-space: pre-wrap; word-break: break-word; }
+.nv-question-options { display: flex; flex-wrap: wrap; gap: var(--nv-space-2); margin-bottom: var(--nv-space-3); }
+.nv-question-answer { display: flex; flex-wrap: wrap; gap: var(--nv-space-2); }
+.nv-question-answer input { flex: 1 1 16rem; min-width: 0; }
+.nv-question-card[aria-busy="true"] { opacity: 0.7; }
+
+/* ===== GH-57: Settings-Shell, Edit-View und Formularbausteine ===== */
+.nv-settings-layout { display: flex; flex-direction: row; flex-wrap: nowrap; align-items: flex-start; gap: var(--nv-space-5); }
+.nv-settings-nav {
+  position: sticky;
+  top: calc(var(--nv-top-h) + var(--nv-space-4));
+  align-self: flex-start;
+  flex: 0 0 15rem;
+  width: 15rem;
+  max-height: calc(100vh - var(--nv-top-h) - var(--nv-space-6));
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: var(--nv-space-1);
+  padding: var(--nv-space-2);
+  background: var(--nv-surface);
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius);
+  box-shadow: var(--nv-shadow);
+}
+.nv-settings-nav button { width: 100%; text-align: left; justify-content: flex-start; }
+.nv-settings-nav button[aria-current="true"] {
+  background: var(--nv-accent-soft-bg);
+  color: var(--nv-accent-soft-fg);
+  font-weight: 600;
+}
+.nv-settings-content { flex: 1 1 auto; min-width: 0; max-width: none; }
+[data-nv-ssection] { scroll-margin-top: calc(var(--nv-top-h) + var(--nv-space-6)); }
+[data-nv-ssection] > h2 { margin-bottom: var(--nv-space-2); }
+
+/* Der Limits-Schalter trägt den Vertragsselektor als Klassennamen. */
+[class="label.nv-switch-row"] {
+  display: flex !important;
+  align-items: flex-start !important;
+  gap: var(--nv-space-2);
+  font-weight: 400 !important;
+  margin: var(--nv-space-2) 0 !important;
+  cursor: pointer;
+}
+[class="label.nv-switch-row"] input[type="checkbox"] { margin-top: 0.15rem; }
+[class="label.nv-switch-row"] .nv-switch-text { display: flex; flex-direction: column; line-height: 1.35; }
+[class="label.nv-switch-row"] .nv-switch-text small { color: var(--nv-muted); font-size: 0.8125rem; }
+
+label.nv-field { display: block; margin: var(--nv-space-3) 0; }
+label.nv-field > span, label.nv-field > strong { display: block; margin-bottom: var(--nv-space-1); }
+label.nv-field input, label.nv-field select, label.nv-field textarea { max-width: 32rem; }
+.nv-default-hint { display: block; margin-top: var(--nv-space-1); color: var(--nv-muted); }
+.nv-empty {
+  padding: var(--nv-space-4);
+  color: var(--nv-muted);
+  background: var(--nv-surface-2);
+  border-radius: var(--nv-radius-sm);
+}
+
+/* Bestätigungen liegen über der Bearbeitungsansicht, damit NV.confirmView
+   auch aus deren Fuß erreichbar bleibt. */
+.nv-context-scrim { z-index: 68; }
+.nv-context { z-index: 69; }
+.nv-editview-scrim { position: fixed; inset: 0; z-index: 66; background: rgba(12, 18, 28, 0.45); }
+.nv-editview {
+  position: fixed;
+  z-index: 67;
+  top: var(--nv-top-h);
+  right: 0;
+  bottom: 0;
+  width: max(30vw, 22rem);
+  min-width: 22rem;
+  max-width: 70vw;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: var(--nv-space-4);
+  background: var(--nv-surface);
+  border-left: 1px solid var(--nv-border);
+  box-shadow: var(--nv-shadow);
+}
+.nv-editview:focus { outline: none; }
+.nv-editview-resize {
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  z-index: 2;
+  width: 10px;
+  cursor: ew-resize;
+}
+.nv-editview-resize:hover { background: var(--nv-accent-soft-bg); }
+.nv-editview-head { display: flex; align-items: center; justify-content: space-between; gap: var(--nv-space-3); margin-bottom: var(--nv-space-3); }
+.nv-editview-head h2 { margin: 0; font-size: 1.125rem; }
+.nv-editview-body { flex: 1 1 auto; min-height: 0; min-width: 0; overflow-y: auto; }
+.nv-editview .nv-stack { min-width: 0; }
+.nv-editview-body textarea { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; min-height: 18rem; font-family: var(--nv-mono); }
+.nv-editview-foot { flex: 0 0 auto; padding-top: var(--nv-space-3); border-top: 1px solid var(--nv-border); }
+
+/* GH-101: schreibgeschützte Markdown-Vorschau der globalen AGENTS.md. */
+[data-nv-agents-global-preview] {
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius-sm);
+  background: var(--nv-surface);
+}
+[data-nv-agents-global-preview] > summary {
+  padding: var(--nv-space-2) var(--nv-space-3);
+  cursor: pointer;
+  font-weight: 600;
+}
+[data-nv-agents-global-preview] > summary:focus-visible {
+  outline: 2px solid var(--nv-focus);
+  outline-offset: 1px;
+}
+[data-nv-agents-global-preview] > .nv-md {
+  border: 0;
+  border-top: 1px solid var(--nv-border);
+  border-radius: 0 0 var(--nv-radius-sm) var(--nv-radius-sm);
+  max-height: 20rem;
+  overflow-y: auto;
+}
+.nv-md {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-2);
+  padding: var(--nv-space-3);
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius-sm);
+  background: var(--nv-surface-2);
+  overflow-wrap: anywhere;
+}
+.nv-md > :first-child { margin-top: 0; }
+.nv-md h1, .nv-md h2, .nv-md h3, .nv-md h4, .nv-md h5, .nv-md h6 {
+  margin: 0;
+  line-height: 1.25;
+}
+.nv-md h1 { font-size: 1.15rem; }
+.nv-md h2 { font-size: 1.05rem; }
+.nv-md h3, .nv-md h4, .nv-md h5, .nv-md h6 { font-size: 1rem; }
+.nv-md p, .nv-md ul, .nv-md ol, .nv-md blockquote { margin: 0; }
+.nv-md ul, .nv-md ol { padding-left: 1.4rem; }
+.nv-md code {
+  font-family: var(--nv-mono);
+  font-size: 0.92em;
+  padding: 0 0.25rem;
+  border-radius: var(--nv-radius-xs);
+  background: var(--nv-surface);
+}
+.nv-md .nv-md-code {
+  padding: var(--nv-space-2);
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius-sm);
+  background: var(--nv-surface);
+  overflow-x: auto;
+}
+.nv-md .nv-md-code code {
+  display: block;
+  padding: 0;
+  background: transparent;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.nv-md blockquote {
+  padding-left: var(--nv-space-3);
+  border-left: 3px solid var(--nv-border-strong);
+  color: var(--nv-muted);
+}
+.nv-md a { color: var(--nv-primary); text-decoration: underline; }
+
+.nv-state-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--nv-space-2);
+  padding: 0.1rem 0.6rem;
+  border-radius: var(--nv-radius-xs);
+  background: var(--nv-surface-2);
+  color: var(--nv-muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.nv-state-badge::before { content: ""; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: currentColor; }
+.nv-state-badge[data-on="true"] { background: var(--nv-ok-bg); color: var(--nv-ok-text); }
+[data-nv-mcp-server] { display: flex; flex-direction: column; gap: var(--nv-space-2); }
+[data-nv-mcp-server] .nv-row { margin-bottom: 0; }
+
+@media (max-width: 1023px) {
+  .nv-settings-layout { flex-direction: column; gap: var(--nv-space-4); }
+  .nv-settings-nav {
+    position: sticky;
+    top: var(--nv-top-h);
+    z-index: 19;
+    align-self: stretch;
+    flex: 0 0 auto;
+    width: 100%;
+    max-width: 100%;
+    max-height: none;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+  }
+  .nv-settings-nav button { flex: 0 0 auto; min-height: 40px; white-space: nowrap; }
+  .nv-settings-content { width: 100%; }
+  [data-nv-ssection] { scroll-margin-top: calc(var(--nv-top-h) + 3.75rem); }
+}
+@media (max-width: 768px) {
+  .nv-editview { inset: 0; width: 100vw !important; height: 100vh; max-width: none; min-width: 0; border-left: 0; }
+  .nv-editview-resize { display: none; }
+}
+
+/* ===== GH-56: Projektansicht „Work" — Board, Liste und Ticket-Editor =====
+   Alle Abstände kommen aus dem bestehenden 4px-Raster (--nv-space-1..3),
+   damit Board, Filter, Karten und Editor dasselbe Grundraster teilen. */
+.nv-work-states { gap: var(--nv-space-1); }
+.nv-work-states .nv-btn[aria-pressed="true"] {
+  background: var(--nv-accent-soft-bg);
+  color: var(--nv-accent-soft-fg);
+  font-weight: 600;
+}
+/* GH-142: Zweckgruppen der Schnellfilter trennt eine dezente Linie, ohne
+   eine weitere Zeile oder Höhe zu belegen. */
+.nv-work-chips > [data-nv-work-states] {
+  border-left: 1px solid var(--nv-border);
+  padding-left: var(--nv-space-3);
+}
+/* GH-67: Suche und Schnellfilter teilen eine Zeile, brechen sauber um und
+   überlaufen auch auf schmalen Viewports nicht horizontal. */
+.nv-filter-bar > [data-nv-search],
+.nv-filter-bar > .nv-row {
+  margin-bottom: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+.nv-filter-bar > [data-nv-search] { flex: 1 1 18rem; }
+.nv-filter-bar [data-nv-search] input[type="search"] {
+  padding: var(--nv-space-1) var(--nv-space-3) var(--nv-space-1)
+    calc(var(--nv-space-5) + var(--nv-space-1));
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius-sm);
+  background: var(--nv-surface);
+  color: var(--nv-text);
+  font: inherit;
+}
+/* GH-108: Schnellfilter belegen eine eigene Zeile über der Suche; Suche und
+   Erledigt-Schalter teilen sich die Zeile darunter. */
+.nv-work-chips,
+.nv-work-search-row {
+  flex: 1 1 100%;
+  margin-bottom: 0;
+  min-width: 0;
+}
+.nv-work-search-row { flex-wrap: wrap; }
+/* Die Suche nimmt nur ihren Inhaltsanteil statt der vollen Breite ein und
+   schrumpft auf schmalen Viewports weiter. */
+.nv-work-search-row .nv-search {
+  flex: 0 1 20rem;
+  width: auto;
+  max-width: 24rem;
+}
+/* GH-108: „Weitere Aktionen“ klappt die Prüfknöpfe im Held auf, statt sie
+   als primäre Schaltflächen zu zeigen. */
+.nv-more-actions { position: relative; }
+.nv-more-actions > summary { list-style: none; }
+.nv-more-actions > summary::-webkit-details-marker { display: none; }
+.nv-more-actions .nv-more-menu {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-2);
+  margin-top: var(--nv-space-2);
+  padding: var(--nv-space-2);
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius-sm);
+  background: var(--nv-bg-raised);
+  box-shadow: var(--nv-shadow);
+}
+.nv-more-actions .nv-more-menu .nv-btn {
+  justify-content: flex-start;
+  white-space: nowrap;
+}
+/* GH-142: Die Kopf-Aktionen bleiben eine Zeile, sind aber nach Zweck
+   gruppiert. Jede weitere Gruppe trennt eine dezente Linie; Abstände bleiben
+   im 4px-Raster und erzeugen keine zusätzliche Höhe. */
+.nv-hero-actions { gap: var(--nv-space-2); }
+.nv-hero-action-group {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--nv-space-1);
+  min-width: 0;
+}
+.nv-hero-action-group + .nv-hero-action-group {
+  border-left: 1px solid var(--nv-border);
+  padding-left: var(--nv-space-3);
+}
+.nv-priority-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Kanban: drei gleichwertige Spalten, Karten als kompakte Kacheln. */
+[data-nv-board] {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--nv-space-3);
+  align-items: start;
+  margin-bottom: var(--nv-space-4);
+}
+.nv-board-col {
+  margin: 0;
+  padding: var(--nv-space-3);
+  background: var(--nv-surface-2);
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius);
+  min-height: 12rem;
+}
+[data-nv-col-head] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--nv-space-2);
+  margin-bottom: var(--nv-space-3);
+}
+.nv-col-title { margin: 0; font-size: 0.9375rem; line-height: 1.25; }
+[data-nv-col-cards] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-2);
+  min-height: var(--nv-space-6);
+}
+[data-nv-col-cards] > article[data-nv-ticket] {
+  margin: 0;
+  padding: var(--nv-space-3);
+  box-shadow: none;
+}
+[data-nv-col] .nv-empty { margin: 0; padding: var(--nv-space-2); }
+
+/* Karten: Titel zuerst, Badges danach, Aktionen zuletzt. */
+.nv-ticket-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.nv-ticket-actions {
+  margin: var(--nv-space-1) 0 0;
+  gap: var(--nv-space-1);
+}
+.nv-ticket-actions .nv-btn { min-height: 32px; }
+.nv-ticket-actions .nv-ghost { padding: 0 var(--nv-space-1); }
+
+/* Drag-Feedback: Zielspalte hervorheben, Platzhalter zeigen, Quelle dimmen. */
+[data-nv-col].nv-drop-target {
+  outline: 2px dashed var(--nv-primary);
+  outline-offset: 2px;
+  background: var(--nv-info-bg);
+}
+article[data-nv-ticket].nv-dragging { opacity: 0.4; }
+[data-nv-drop-marker] {
+  height: 4px;
+  margin: 0;
+  border-radius: var(--nv-radius-xs);
+  background: var(--nv-primary);
+}
+[data-nv-board-ghost] {
+  font-weight: 600;
+  color: var(--nv-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Mobile: Karten als Liste mit ausreichend großen Touch-Zielen. */
+[data-nv-work-list] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-2);
+  margin-bottom: var(--nv-space-4);
+}
+[data-nv-work-list] > article[data-nv-ticket] {
+  margin: 0;
+  padding: var(--nv-space-3);
+}
+[data-nv-work-list] .nv-ticket-title { white-space: normal; }
+
+/* GH-82: erledigte Tickets als eigenes Raster unterhalb von Board/Liste. */
+.nv-work-done { margin-bottom: var(--nv-space-4); }
+.nv-done-title {
+  margin: 0 0 var(--nv-space-3);
+  font-size: 0.9375rem;
+  line-height: 1.25;
+}
+[data-nv-work-done-grid][hidden] { display: none; }
+[data-nv-work-done-cards] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: var(--nv-space-3);
+  align-items: start;
+}
+[data-nv-work-done-cards] > article[data-nv-ticket] {
+  margin: 0;
+  padding: var(--nv-space-3);
+  box-shadow: none;
+}
+
+/* GH-56: Der Ticket-Editor ist breiter und beginnt oben (volle Höhe); die
+   übrigen Bearbeitungsansichten behalten ihre bisherige Position. */
+aside[data-nv-ticket-editor] {
+  top: 0;
+  bottom: 0;
+  height: 100vh;
+  min-width: 30rem;
+  max-width: 70vw;
+  padding: var(--nv-space-4);
+}
+aside[data-nv-ticket-editor] .nv-editview-body { padding-right: var(--nv-space-1); }
+
+@media (max-width: 1023px) {
+  [data-nv-board] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 768px) {
+  [data-nv-board] { grid-template-columns: 1fr; }
+  .nv-filter-bar > [data-nv-search] { flex-basis: 100%; }
+  [data-nv-work-list] .nv-btn,
+  [data-nv-work-list] .nv-ticket-actions .nv-btn { min-height: 44px; }
+  aside[data-nv-ticket-editor] {
+    inset: 0;
+    width: 100vw !important;
+    min-width: 0;
+    max-width: none;
+    height: 100vh;
+    border-left: 0;
+  }
+}

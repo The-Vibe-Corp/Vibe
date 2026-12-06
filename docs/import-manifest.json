@@ -1,0 +1,2669 @@
+{
+ "aenderungen": [
+ {
+  "arbeitspaket": "GH-210",
+  "dateien": [
+   "bin/vibe-web.py",
+   "bin/vibe_core.py",
+   "bin/vibe_models.py",
+   "bin/vibe_services.py",
+   "bin/web/app-api.js",
+   "bin/web/app-core.js",
+   "bin/web/app-router.js",
+   "bin/web/app-shell.js",
+   "bin/web/app-state.js",
+   "bin/web/app-ui.js",
+   "bin/web/app-views.js",
+   "bin/web/app.js",
+   "bin/web/classic.html",
+   "bin/web/styles.css",
+   "scripts/setup-vibe.py"
+  ],
+  "datum": "2026-12-06",
+  "grund": "GH-210: Die nicht mehr benoetigte klassische Weboberflaeche wurde entfernt: /classic-Route, classic.html, app*.js und styles.css sind geloescht; STATIC_FILES und WEB_FILES enthalten nur noch Nova-Dateien. Klassische Kompatibilitaetsfelder der AGENTS.md-Ansicht (before/after/managed) sowie das Rohkatalogfeld info in /api/agents entfallen. Groesse und SHA-256 der betroffenen Manifest-Dateien wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme; nach dem Merge mit origin/dev wurden die Pruefsummen an den zusammengefuehrten Stand angepasst."
+ },
+ {
+  "arbeitspaket": "GH-208",
+  "dateien": [
+   "bin/vibe_cli.py",
+   "bin/vibe_core.py"
+  ],
+  "datum": "2026-12-05",
+  "grund": "GH-208: Die Hilfe-Fallbacks in bin/vibe_cli.py (unbekannter Befehl, vibe github ohne Projekt, vibe remote-clone ohne Argument) geben wieder die vollständige Befehlsübersicht aus. Einzige Quelle ist der Modul-Docstring von bin/vibe_core.py; der kurze Docstring von vibe_cli.py wird nicht mehr ausgegeben. Review-Runde 1: Der vibe_core-Docstring enthielt den bereits dispatchten Befehl vibe remote-clone nicht mehr; die Zeile wurde nach vibe clone ergaenzt, sodass die Uebersicht wieder mit bin/vibe uebereinstimmt. Groesse und SHA-256 von bin/vibe_cli.py und bin/vibe_core.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173."
+ },
+ {
+  "arbeitspaket": "GH-207",
+  "dateien": [
+   "VERSION"
+  ],
+  "datum": "2026-12-05",
+  "grund": "GH-207: Repository-Version auf 0.20.0 angehoben. Groesse und SHA-256 des VERSION-Eintrags wurden aktualisiert."
+ },
+ {
+  "arbeitspaket": "GH-203",
+  "dateien": [
+   "bin/vibe",
+   "bin/vibe_cli.py",
+   "bin/vibe_core.py",
+   "bin/vibe_storage.py"
+  ],
+  "datum": "2026-12-05",
+  "grund": "GH-203: Sperrdateien der Storage-Schicht liegen standardmaessig nicht mehr unter einem worktree-lokalen TMPDIR, sondern auf einem fluechtigen, zentralen Dateisystem in der Reihenfolge XDG_RUNTIME_DIR, /run/user/<uid>, /dev/shm, /tmp (zuletzt tempfile.gettempdir()); VIBE_STORAGE_LOCK_DIR ueberschreibt unveraendert. Neue CLI vibe storage prune-locks [--dry-run] [--older-than SEKUNDEN] entfernt nur Dateien ohne gehaltenen flock und prueft vor dem Loeschen Geraet und Inode; locked() wiederholt nach dem Sperren die Inode-Pruefung und oeffnet bei einer waehrend des Wartens ersetzten Datei neu (hoechstens acht Versuche). Groesse und SHA-256 von bin/vibe, bin/vibe_cli.py, bin/vibe_core.py und bin/vibe_storage.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173."
+ },
+ {
+  "arbeitspaket": "GH-202",
+  "dateien": [
+   "bin/vibe_runner.py",
+   "bin/vibe_runner_git.py",
+   "bin/vibe_sandbox.py"
+  ],
+  "datum": "2026-12-05",
+  "grund": "GH-202: Das Projektverzeichnis P bleibt in Agenten-, Server- und Paketpruefungs-Sandboxes schreibgeschuetzt (--project-read-only); nur objects, refs, logs und der Git-Ordner einer verknuepften Arbeitskopie werden beschreibbar gebunden, config/hooks/info bleiben ro. Runner-Git-Aufrufe setzen core.hooksPath=/dev/null, core.fsmonitor=false, GIT_CONFIG_NOSYSTEM=1 und GIT_CONFIG_GLOBAL=/dev/null; ein Config-Digest blockiert den Merge nach einer waehrend des Pakets veraenderten P/.git/config. Groesse und SHA-256 von bin/vibe_runner.py, bin/vibe_runner_git.py und bin/vibe_sandbox.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173. Review-Runde 1: Der Git-Ordner einer verknuepften Arbeitskopie wird aus der Registrierung des gemeinsamen Repos (<common>/worktrees/<id>/gitdir) statt aus der agentenbeschreibbaren WT/.git-Verweisdatei abgeleitet, sodass ein umgeschriebener Verweis keinen fremden Git-Ordner rw bindet; der Config-Digest wird vor jedem Checkout geprueft und ein leerer Digest wird protokolliert."
+ },
+ {
+  "arbeitspaket": "GH-201",
+  "dateien": [
+   "bin/vibe",
+   "bin/vibe_cli.py",
+   "bin/vibe_remote.py"
+  ],
+  "datum": "2026-12-05",
+  "grund": "GH-201: Der lokale Git-Workflow bildet jetzt einen echten Klon des verwalteten Bare-Remotes ab: vibe new legt ueber make_local_clone einen tatsaechlichen Klon an (Arbeitsbaum und ignorierte .vibe-Dateien bleiben erhalten), prepare_local_remote und der neue Befehl vibe remote-clone richten Refspec, Upstream und origin/HEAD klon-aequivalent ein, ohne ein fremdes origin oder bestehende Projektkonfiguration zu ersetzen. F7: ff_pull verweigert den Fast-Forward bei uncommitteten Aenderungen an eingehenden Dateien, statt sie zu verwerfen. Groesse und SHA-256 von bin/vibe, bin/vibe_cli.py und bin/vibe_remote.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173."
+ },
+ {
+  "arbeitspaket": "GH-199",
+  "dateien": [
+   "bin/vibe_runner.py",
+   "bin/vibe_harness.py"
+  ],
+  "datum": "2026-12-05",
+  "grund": "GH-199: Die Baseline des Paket-Startstands wird jetzt auch als beschreibbares Schreibziel an die private Server-Sandbox des Agenten gebunden und in der Serverdatei mit Pfad und Inode-Identitaet festgehalten, sodass ein neu erzeugter Baseline-Inode einen Neustart des privaten Servers erzwingt; Prompt und Runner-Dokumentation nennen den Paketbranch als Ziel fuer Commits, und der Plattformtext beschreibt die Baseline als Scratch-Flaeche. Groesse und SHA-256 von bin/vibe_runner.py und bin/vibe_harness.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173."
+ },
+ {
+  "arbeitspaket": "GH-180",
+  "dateien": [
+   "bin/web/nova-project-actions.js",
+   "bin/web/i18n-en-2.js",
+   "bin/web/i18n-de-2.js"
+  ],
+  "datum": "2026-12-04",
+  "grund": "GH-180: Bei ausgeschaltetem Auto-Merge konnte der Eigentümer ein wartendes Paket nach dem manuellen Merge nicht in der Nova-UI abschließen. Das Detail-Panel bietet jetzt ausschließlich für Pakete im Rohzustand waiting-merge den Knopf „Paket abschließen“ (data-nv-action=package-close), fragt per window.confirm nach, POSTet /api/package mit action=close und zeigt fachliche Fehler im Fehlerkasten, ohne das Panel zu schließen; erst der Erfolg schließt das Panel und rendert neu. Der Läuferhinweis für blocked und waiting-merge bleibt erhalten; Karten, Editor und die klassische Oberfläche ändern sich nicht. Größe und SHA-256 der drei geänderten Web-Dateien wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173."
+ },
+ {
+  "arbeitspaket": "GH-179",
+  "dateien": [
+   "bin/vibe_runner.py"
+  ],
+  "datum": "2026-12-04",
+  "grund": "GH-179: Ein fortgesetzter Lauf setzte VIBE_CONTINUE_SESSION in jedem Arbeitspaket als RESUME_SESSION, sodass Folgepakete die Sitzung des vorigen Pakets erbten und opencode nach dem Löschen der zugehörigen Arbeitskopie mit \"Location not found\" scheiterte. Die Fortsetzung wird jetzt höchstens einmal angewendet und nur für das genannte Resume-Paket bzw. bei passender Sitzungsarbeitskopie; passt VIBE_RESUME_WORKTREE nicht zum aktuellen Arbeitsbaum, startet das Paket frisch und protokolliert einen Hinweis auf beide Pfade. Größe und SHA-256 von bin/vibe_runner.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173."
+ },
+ {
+  "arbeitspaket": "GH-177",
+  "dateien": [
+   "bin/vibe_core.py",
+   "bin/vibe_services.py",
+   "bin/vibe_github.py",
+   "bin/web/app-api.js"
+  ],
+  "datum": "2026-12-04",
+  "grund": "GH-177: Git-Polling der Weboberfläche gehärtet (AP6-B1/B2/B3). git_run begrenzt gleichzeitige Git-Unterprozesse prozessweit auf 2 (BoundedSemaphore) und reicht einen Timeout durch; git_info nutzt ihn für alle drei Aufrufe. vibe_services cached den Git-Status je Projekt 2 s, dedupliziert parallele Kaltaufrufe und liefert abgelaufene Werte sofort, während ein einzelner Daemon-Thread sie aktualisiert (Fehler mit Backoff). UI-Lesezugriffe nutzen 8 s (snapshot) bzw. 10 s (vibe_github lokal); Netzwerk-Git behält 120 s. app-api.js überspringt überlappende Poll-Ticks und Polls im Hintergrund-Tab. Größe und SHA-256 der geänderten Dateien wurden aktualisiert."
+ },
+ {
+  "arbeitspaket": "GH-176",
+  "dateien": [
+   "bin/vibe_runner.py"
+  ],
+  "datum": "2026-12-04",
+  "grund": "GH-176: Die Ausgabe des Hauptagenten erschien im Projekt-Tab Ausgabe erst nach dem Prozessende, waehrend Subagenten live vom opencode-Server kamen. bin/vibe_runner.py::_stream_agent_output las die Pipe mit read(65536); auf einem BufferedReader blockiert das bis zur angeforderten Bytezahl oder bis EOF, sodass das Laufprotokoll waehrend des Laufs nicht wuchs. read1(65536) mit sicherem Fallback auf read liefert jeden verfuegbaren Block sofort, und jede Zeile wird weiterhin nach stdout gespiegelt sowie unmittelbar in LOG geschrieben und geflusht. Filterprozess, _write_stdout_bytes, log_handle.flush(), Warten und Exit-Code sowie die finally-Aufraeumung bleiben unveraendert. Groesse und SHA-256 von bin/vibe_runner.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173/GH-150."
+ },
+ {
+  "arbeitspaket": "GH-175",
+  "dateien": [
+   "bin/vibe",
+   "bin/vibe_cli.py",
+   "bin/vibe_core.py",
+   "bin/vibe_packages.py",
+   "bin/vibe_permissions.py",
+   "bin/vibe_remote.py",
+   "bin/vibe_runner.py",
+   "bin/vibe_sandbox.py"
+  ],
+  "datum": "2026-12-04",
+  "grund": "GH-175: Der Sandbox-Zustand unter /dev/shm wird beim Paketabschluss und am Ende einer fortgesetzten Sitzung entfernt, verwaiste Zustände lassen sich per \"vibe sandbox prune\" aufräumen, tmp/ und cache/ werden alters- und größengrenzt getrimmt, und Status/Doctor weisen die Belegung je Projekt aus. Größe und SHA-256 der geänderten Programmdateien wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173."
+ },
+ {
+  "arbeitspaket": "GH-174",
+  "dateien": [
+   "scripts/setup-vibe.py"
+  ],
+  "datum": "2026-12-04",
+  "grund": "GH-174: Der Setup macht die Datenablage fuer lokale Git-Repos waehlbar. Ein neues --data akzeptiert einen eigenen Ordner, die interaktive Abfrage bietet den Standard <Workspace>/_data an, und profiles.prod.data wird nur bei Abweichung gespeichert; VIBE_DATA und ein vorhandener Konfigurationseintrag werden beruecksichtigt. Groesse und SHA-256 von scripts/setup-vibe.py wurden aktualisiert."
+ },
+ {
+  "arbeitspaket": "GH-173",
+  "dateien": [
+   "bin/vibe"
+  ],
+  "datum": "2026-12-04",
+  "grund": "GH-173: Der GH-171-Refactor hatte den Python-Shebang aus bin/vibe entfernt und die Datei als 100644 committet; direkte Aufrufe scheiterten dadurch mit ENOEXEC, und die aufrufende Shell interpretierte die Python-Datei als Shell-Code (Syntaxfehler in der Docstring-Zeile). bin/vibe beginnt wieder mit #!/usr/bin/env python3, ist im Arbeitsbaum und im Git-Index ausfuehrbar (100755), und Groesse sowie SHA-256 wurden aktualisiert."
+ },
+ {
+  "arbeitspaket": "GH-171",
+  "dateien": [
+   "bin/vibe",
+   "bin/vibe-web.py",
+   "bin/vibe_cli.py",
+   "bin/vibe_core.py",
+   "bin/vibe_mcp.py",
+   "bin/vibe_permissions.py",
+   "bin/vibe_projects.py",
+   "bin/vibe_tmux.py",
+   "scripts/setup-vibe.py"
+  ],
+  "datum": "2026-12-03",
+  "grund": "GH-171: Der GH-152-Antipattern (_bind_runtime mit types.FunctionType-Klonen und F821/F401-Ausnahmen) ist beseitigt. Der gemeinsame Laufzeitkern liegt jetzt importierbar in bin/vibe_core.py; die vier Domänenmodule importieren ihn sauber, bin/vibe ist ein dünner Entrypoint mit Re-Export der dokumentierten vibe.<name>-Oberfläche, und vibe_mcp.py sowie bin/vibe-web.py beziehen den Kern ohne import vibe. Größe und SHA-256 der geänderten Programmdateien sowie der neuen Kerndatei wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-152/GH-153."
+ },
+ {
+  "arbeitspaket": "GH-151",
+  "dateien": [
+   "bin/vibe_github.py"
+  ],
+  "datum": "2026-12-03",
+  "grund": "GH-151: Die projektbezogenen GitHub-Token werden für neue Einträge mit AES-256-GCM über die Bibliothek cryptography verschlüsselt (scrypt-Schlüsselableitung unverändert, 12-Byte-Nonce, GCM-Tag im Chiffrat). Version-1-Payloads mit HMAC-SHA256-Strom und Encrypt-then-MAC bleiben lesbar; die alten Helfer sind als veraltet markiert. Fehlt cryptography, bleibt der Modulimport und das Lesen von Version-1-Einträgen möglich, während neues Speichern eine klare Meldung liefert. Größe und SHA-256 der geänderten Programmdatei wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-153/GH-154."
+ },
+ {
+  "arbeitspaket": "GH-152",
+  "dateien": [
+   "bin/vibe",
+   "bin/vibe_cli.py",
+   "bin/vibe_permissions.py",
+   "bin/vibe_projects.py",
+   "bin/vibe_tmux.py",
+   "scripts/setup-vibe.py"
+  ],
+  "datum": "2026-12-03",
+  "grund": "GH-152: bin/vibe ist verhaltensneutral in die vier Module vibe_tmux.py, vibe_projects.py, vibe_permissions.py und vibe_cli.py aufgeteilt. Die Modulfunktionen werden beim Laden des Entrypoints per _bind_runtime als Kopien an dessen Namensraum gebunden; Konstanten und Zustand wie C, _pm, read_env und VerifyConfigError bleiben in bin/vibe, und kein Modul importiert vibe. scripts/setup-vibe.py fuehrt die neuen Programmdateien in PROGRAM_FILES. Groesse und SHA-256 der betroffenen Manifest-Dateien wurden aktualisiert."
+ },
+ {
+  "arbeitspaket": "GH-160",
+  "dateien": [
+   "bin/vibe_packages.py",
+   "bin/vibe-web.py",
+   "bin/web/nova-project.js"
+  ],
+  "datum": "2026-12-03",
+  "grund": "GH-160: Entwurfskarten im Arbeit-Board sind wieder ziehbar und in der Entwurfsspalte sowie zwischen Entwurf und Bereit umsortierbar; ihre gewaehlte Reihenfolge wird ueber /api/priority gespeichert. priority_view fuehrt konfigurierte Entwuerfe mit Status 'Entwurf' in order, normalize_order behaelt bekannte Entwurfs-IDs, und ein Statuswechsel nach Entwurf bereinigt PACKAGE_ORDER nicht mehr; Entwuerfe bleiben aus queue und Auswahl ausgeschlossen. Die Oberflaeche zeigt fuer Entwuerfe weiterhin kein Rang-Badge und keine Pfeilknoepfe, die Ready-Raenge zaehlen nur Nicht-Entwuerfe, und die mobile Priorisierungsleiste blendet Entwuerfe weiter aus. Eine Ready-Umordnung in dieser Leiste speichert die sichtbaren Ready-IDs in die gemeinsame Ordnung zurueck, sodass gespeicherte Entwuerfe ihre relative Reihenfolge und Laeufer ihre Ankerposition behalten. Laeufer bleiben gesperrt (keine Ziehquelle, kein Ziel, keine Umordnungsbedienung). Groesse und SHA-256 der betroffenen Manifest-Dateien wurden aktualisiert."
+ },
+ {
+  "arbeitspaket": "GH-161",
+  "dateien": [
+   "bin/vibe",
+   "bin/vibe-run.sh",
+   "bin/vibe_packages.py",
+   "bin/vibe_paths.py",
+   "bin/vibe_remote.py",
+   "scripts/setup-vibe.py"
+  ],
+  "datum": "2026-12-03",
+  "grund": "GH-161: Lokale Projekte schliessen ueber einen verwalteten Bare-Remote in der neuen Datenablage VIBE_DATA ab; der Laeufer erzeugt bei jedem Reconnect eine ephemere, beschreibbare Baseline neu aus dem committeten Basisstand (ein vorhandener Pfad oder Symlink wird vorher entfernt), zieht die Integration per Fast-Forward nach und raeumt Arbeitskopie, Branch und Baseline ueber den gemeinsamen Remote-Adaptor auf. GitHub nutzt denselben Lebenszyklus ueber seinen bestehenden PR-Ablauf. Reviewkorrekturen: Fetch/Push adressieren den verwalteten Bare-Pfad direkt, ein fremder remote.origin.pushurl bleibt unwirksam und eine den Bare-Pfad umleitende URL-Umschreibung wird fail-closed abgewiesen; die Baseline ueberspringt .vibe auch im committeten Stand, validiert das Ziel vor jeder Aenderung (kein Symlink, nicht im Projekt, Suffix -baseline, nicht vorhanden) und baut atomar aus einem Staging-Ordner; rohe Git-Ausgaben erscheinen nur als Detailzeile auf stderr, nutzerseitige Meldungen bleiben ohne fatal:/remote:/error:. Groesse und SHA-256 der betroffenen Manifest-Dateien wurden aktualisiert."
+ },
+ {
+  "arbeitspaket": "GH-154",
+  "dateien": [
+   "bin/vibe",
+   "bin/vibe_gates.py",
+   "bin/vibe_github.py",
+   "bin/vibe_storage.py"
+  ],
+  "datum": "2026-12-01",
+  "grund": "GH-154: Die drei fast identischen read_env-Varianten aus bin/vibe, bin/vibe_gates.py und bin/vibe_github.py sind in einer Funktion vibe_storage.read_env_file zusammengefuehrt; Verhaltensreferenz ist die ausfuehrliche Variante aus vibe_gates. bin/vibe und bin/vibe_gates.py behalten den Namen als Kompatibilitaetsalias fuer Tests und bin/vibe-web.py, das private _read_env_file in bin/vibe_github.py entfaellt. Groesse und SHA-256 der vier Programmdateien wurden aktualisiert."
+ },
+  {
+   "arbeitspaket": "GH-155",
+   "dateien": [
+    "bin/vibe_sandbox.py"
+   ],
+   "datum": "2026-12-01",
+   "grund": "GH-155: Die sandbox-lokale opencode-DB uebernimmt fehlende Host-Zugangszeilen jetzt bei jedem Start per INSERT OR IGNORE. Bisher wurde bei vorhandenen credential-Zeilen abgebrochen, sodass spaeter im Host hinzugefuegte Provider in der Sandbox fehlten und opencode 'Model unavailable' meldete. Vorhandene Sandbox-Zugangsdaten und Sitzungen bleiben unveraendert; bei abweichendem Ziel-Schema werden nur gemeinsame Spalten eingefuegt. Groesse und SHA-256 von bin/vibe_sandbox.py wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-141",
+   "dateien": [
+    "bin/web/i18n.js"
+   ],
+   "datum": "2026-11-29",
+   "grund": "Die fehlenden englischen UI-Uebersetzungen wurden ergaenzt, damit Bedienelemente und Spaltenbeschriftungen in den Screenshots englisch erscheinen."
+  },
+  {
+   "arbeitspaket": "GH-142",
+   "dateien": [
+    "bin/web/nova-project.js",
+    "bin/web/nova.css"
+   ],
+   "datum": "2026-11-29",
+   "grund": "GH-142: Drei rein darstellende Layoutkorrekturen. Das Projekt-Suchfeld der Startseite teilt Hoehe und Mittelachse mit dem Clear-Knopf (36 px, 24rem breite Suche, Rahmen/Hintergrund wie andere Suchfelder). Die Kopf-Aktionen der Projektansicht sind in einer Zeile nach Zweck gruppiert (Laufsteuerung, Pruefmenue, Anlegen, Issues-Sync) und durch dezente Trennlinien getrennt, ohne die Heldhoehe zu vergroessern. Die beiden Schnellfiltergruppen der Arbeit-Ansicht sind durch eine Linie getrennt, ohne eine neue Zeile zu belegen. Groesse und SHA-256 von bin/web/nova-project.js und bin/web/nova.css wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-139",
+   "dateien": [
+    "bin/web/nova-output.js",
+    "bin/web/nova.css"
+   ],
+   "datum": "2026-11-29",
+   "grund": "GH-139: In der Nova-Ausgabeansicht schliessen sich Fortsetzen und Stoppen je nach Laufzustand aus. Bei aktivem Lauf (starting/running) ist nur Stoppen sichtbar; bei beendetem, unterbrochenem oder fehlendem Lauf nur Fortsetzen, das ohne Sitzung sichtbar deaktiviert bleibt. Beide Knoepfe sind kompakt und gleich breit (min-width 7rem) statt ueber die volle Zeile zu laufen; die Fortsetzen-Hinweiszeile verschwindet mit dem Knopf. Groesse und SHA-256 der beiden Manifest-Dateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-128",
+   "dateien": [
+    "bin/web/nova-project.js",
+    "docs/features/GH-128.md"
+   ],
+   "datum": "2026-11-27",
+   "grund": "GH-128: Der eine Knopf 'Issues synchronisieren' wandert aus der Git-und-GitHub-Einstellung in die Kopf-Aktionszeile des Projekts (nv-hero-actions) ueber dem Arbeit-Tab. Er erscheint nur bei aktivem GitHub-Feature und gesetztem Projekt-Opt-in (issues_enabled), bleibt bis zum Laden der Projektdaten verborgen, postet weiterhin issues.sync gegen /api/github und rendert nach Erfolg neu. Die Einstellungen behalten Opt-in, Labels und Erklaertext; der zweite Sync-Knopf entfaellt. Groesse und SHA-256 von bin/web/nova-project.js wurden aktualisiert."
+  },
+ {
+  "arbeitspaket": "GH-98",
+  "dateien": [
+   "bin/vibe_guide.py",
+   "bin/web/app.js",
+   "docs/features/F9.md"
+  ],
+  "datum": "2026-11-27",
+  "grund": "Projektassistent: Die in SPEC.md geschriebenen Abschnittsueberschriften sind jetzt fest englisch (Product goal, Audience and use, Functional scope, Out of scope, Target environment, Quality and acceptance, Locked decisions, Open questions) und damit unabhaengig von der UI-Sprache; vorhandene SPEC.md-Abschnitte werden ueber genau diese Ueberschriften zurueck in die Felder gelesen. Die deutschen Schrittitel der Oberflaeche bleiben unveraendert; GUIDE_TEXT in bin/web/app.js uebersetzt die drei abweichenden Titel im englischen Modus auf exakt die neuen Dateiueberschriften. Groesse und SHA-256 von bin/vibe_guide.py und bin/web/app.js wurden aktualisiert."
+ },
+  {
+   "arbeitspaket": "GH-121",
+   "dateien": [
+    "bin/web/nova-project.js"
+   ],
+   "datum": "2026-11-27",
+   "grund": "Erledigt-Zaehler im Arbeit-Tab: Der Schalter 'Erledigte anzeigen' zaehlt erledigte Eintraege jetzt ueber alle Arten (Pakete, Bugs und Feedback) statt nur ueber Pakete. Die kombinierte Zahl wird einmal aus Paketen und Feedback berechnet und sowohl fuer das Startlabel als auch fuer die Filterverdrahtung verwendet, sodass sie auch nach dem Ein- und Ausschalten korrekt bleibt. Die Ueberblickskachel 'Erledigt' zaehlt weiterhin bewusst nur abgeschlossene Pakete mit Nachweis. Groesse und SHA-256 von bin/web/nova-project.js wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-124",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe_models.py",
+    "bin/vibe_services.py",
+    "bin/web/nova-settings.js",
+    "bin/web/nova.css"
+   ],
+   "datum": "2026-11-27",
+   "grund": "GH-124: Die Modellliste in den Einstellungen liegt jetzt im ausklappbaren Bereich, der Refresh speichert angereicherte Modelldetails aus dem lokalen Katalog im Modell-Cache, konfigurierte Modelle werden hervorgehoben und gefiltert, und der Nova-Modellkatalog-Bereich entfaellt. Groesse und SHA-256 der betroffenen Manifest-Dateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-122",
+   "dateien": [
+    "scripts/setup-vibe.py"
+   ],
+   "datum": "2026-11-27",
+   "grund": "Web-UI-Start nach Update: Das von GH-117 eingefuehrte Modul bin/vibe_settings.py wird von bin/vibe-web.py beim Start importiert, fehlte aber in PROGRAM_FILES des Setups. Ein Update kopierte dadurch zwar die neue vibe-web.py, nicht aber das benoetigte Modul; das Dashboard endete mit ModuleNotFoundError. PROGRAM_FILES enthaelt vibe_settings.py jetzt, und Regressionstests pruefen die Importe beider installierter Einstiegspunkte sowie den Start des installierten Dashboards. Groesse und SHA-256 von scripts/setup-vibe.py wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-117",
+   "dateien": [
+    "bin/vibe_settings.py",
+    "bin/vibe-web.py",
+    "bin/web/index.html",
+    "bin/web/classic.html",
+    "bin/web/nova-core.js",
+    "bin/web/nova-home.js",
+    "bin/web/nova-agents.js"
+   ],
+   "datum": "2026-11-26",
+   "grund": "Einstellungsspeicher: Die fuenf persoenlichen Einstellungen (Theme hell/dunkel/System, Akzent, ein-/ausgeschaltete Funktionen, Lieblingsprojekte, Lieblingsagenten) liegen jetzt versioniert unter <state>/settings.json und werden ueber /api/settings atomar und schluesselweise zusammengefuehrt gespeichert. Unbekannte Schluessel und eine hoehere Schemaversion bleiben erhalten; fehlende oder ungueltige Werte fallen einzeln auf sichere Defaults zurueck, ohne andere gespeicherte Werte zu verlieren. Beide HTML-Shells injizieren die wirksamen Werte als HTML-escaped vibe-settings-Meta; die Nova-Oberflaeche migriert vorhandene localStorage-Werte beim ersten Laden, spiegelt sie weiterhin und liest danach den Server als autoritative Quelle. Groesse und SHA-256 der betroffenen Manifest-Dateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-115",
+   "dateien": [
+    "bin/vibe_packages.py",
+    "bin/web/nova-project.js"
+   ],
+   "datum": "2026-11-26",
+   "grund": "Priorisierungsansicht auf kleinen Geraeten: Die mobile Priorisierungsleiste zeigt jetzt alle implementierbaren Tickets statt nur Ready/open. Neue Statusvorrangregel in bin/vibe_packages.py (STATUS_PRECEDENCE: in-progress vor open vor blocked vor waiting-merge, Prioritaet nur innerhalb der Statusgruppe, Speicherposition als Tie-Breaker); done ist ausgeschlossen, Entwuerfe bleiben in der Anzeige-Standardordnung sichtbar (Rang nach allen implementierbaren Status) und werden nie automatisch gewaehlt, waehrend die mobile Leiste sie ausblendet. priority_view.standard und der select_package-Fallback nutzen getrennte Sortierschluessel (standard_key bzw. processing_key); ein explizit gespeichertes PACKAGE_ORDER bleibt unveraendert verbindlich, und der _ready-Gate laesst weiterhin nur open/in-progress automatisch waehlen. Nova normalisiert zusaetzlich ready zu open, filtert die Leiste auf die zulaessigen Zustaende und zaehlt konfigurierte Eintraege entsprechend. Groesse und SHA-256 der geaenderten Manifest-Dateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-114",
+   "dateien": [
+    "bin/web/nova-evals.js",
+    "bin/web/nova.css"
+   ],
+   "datum": "2026-11-26",
+   "grund": "Kostenuebersicht: Projektliste zeigt je Projekt genau eine kompakte Zeile (Namenskuerzung mit Ellipse und Tooltip, alle sieben Spalten, horizontal scrollbar). Die Monatszusammenfassung ist ein strukturiertes Feldraster mit Monats-Pill und fuenf beschrifteten Feldern (Sitzungen, Eingabe, davon Cache, Ausgabe, Kosten), lokalisiert formatiert (de-DE/en-US) und bei schmalen Viewports umbrechend. Der Preis-Editor sammelt Modelle aus Preisen, Nutzung und /api/project-agents inklusive opencode-Subagenten, dedupliziert nach Modell-ID und zeigt Agentenrollen als Badges. Preisfelder sind Waehrungsfelder mit lokalisiertem Startwert; der Parser akzeptiert deutsche und englische Formate, Waehrungssymbole/-codes und NBSP, lehnt leere/negative/ungueltige Eingaben ohne POST ab und rechnet USD-Anzeigewerte vor dem Speichern in EUR um. Groesse und SHA-256 der geaenderten Manifest-Dateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-109",
+   "dateien": [
+    "bin/web/nova-agents.js",
+    "bin/web/nova.css",
+    "bin/web/i18n.js"
+   ],
+   "datum": "2026-11-26",
+   "grund": "Agents-UI: Die Kopfzeile richtet Titel, Suche und 'Neuer Agent' auf eine gemeinsame Mittelachse aus. Agentenkarten sind Spalten; Bearbeiten und Loeschen haengen am unteren Kartenrand. Die Restore-Bestaetigung bietet eine Versionsauswahl aller Sicherungen (neueste zuerst) und sendet die gewaehlte Datei als backup. Projektzuordnungen stehen in je einer Zeile mit sichtbarem Projektnamen, beschriftetem Schalter und Modell-Ueberschreibung. Groesse und SHA-256 der geaenderten Manifest-Dateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-108",
+   "dateien": [
+    "bin/web/nova-project.js",
+    "bin/web/nova.css",
+    "bin/web/i18n.js"
+   ],
+   "datum": "2026-11-26",
+   "grund": "Projektdetail-UX: 'Arbeit starten' bleibt gesperrt, solange ein Lauf aktiv ist (Poll und Klick-Waechter); Pruef- und Vollpruefknopf wandern in ein eingeklapptes 'Weitere Aktionen'-Menue; Paket/Bug/Feedback-Aktionen ziehen dauerhaft in die Headerzeile; Schnellfilter stehen ueber der schmaleren Suche, der Erledigt-Schalter direkt daneben; Ticketformularfelder fuellen die Seitenleiste und Ticketbeschreibungen werden mit dem sicheren Markdown-Renderer dargestellt; Fortsetzen auf In-Progress-Karten ist gesperrt, solange eine Projektsitzung laeuft; In-Progress-Tickets lassen sich per Karte, Drag-and-drop und Detailauswahl nach Entwurf oder Bereit zurueckstufen. Groesse und SHA-256 der geaenderten Manifest-Dateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-104",
+   "dateien": [
+    "bin/vibe_runs.py",
+    "bin/vibe-web.py"
+   ],
+   "datum": "2026-11-26",
+   "grund": "Subagenten-Lebenszyklus der Ausgabeansicht an der Wurzel korrigiert: Beendete Subagenten (completed, error, failed, cancelled, canceled) verlassen die aktive Liste sofort und wandern in einen begrenzten Verlauf (50 Eintraege) mit erhaltener Ausgabe; ein neuer Versuch im selben Lauf raeumt uebrige aktive Eintraege vor dem Ereignisstrom ab. Spaetere Ereignisse derselben Kind-Session holen ihren Verlaufseintrag samt Ausgabe zurueck; Geschwister bleiben unberuehrt. /api/subagents liefert nur aktive Eintraege, /api/subagent-output und /api/steer finden auch beendete Eintraege im Verlauf. Groesse und SHA-256 der geaenderten Manifest-Dateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-101",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py",
+    "bin/web/nova-settings.js",
+    "bin/web/nova-project.js",
+    "bin/web/nova.css",
+    "bin/web/i18n.js"
+   ],
+   "datum": "2026-11-26",
+   "grund": "AGENTS.md-Bereich neu aufgebaut: globale Datei als Standard, kompakte Projektauswahl ohne Zeilen je Projekt, ein breitenfüllender Editor in der Sidebar mit eingeklappter schreibgeschuetzter Markdown-Vorschau der globalen Datei im Projektmodus. Sicherungen und Wiederherstellung sind auf die jeweils ausgewaehlte Datei begrenzt; projektspezifische Sicherungen liegen im Projektordner unter .vibe/agents-backups. Verwaltete Bloecke sind aus Oberflaeche und Logik entfernt; vorhandener Dateiinhalt bleibt byte-identisch erhalten. Groesse und SHA-256 der geaenderten Manifest-Dateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-100",
+   "dateien": [
+    "bin/web/nova.css",
+    "bin/web/nova-output.js"
+   ],
+   "datum": "2026-11-26",
+   "grund": "Die GH-88-Ausgabekacheln werden korrigiert: Die kompakte Uebersicht ist ein umbruchfaehiges Raster ohne horizontalen Streifen, jede Hauptagenten-Karte belegt eine eigene volle Rasterzeile und nur Subagenten teilen sich das Raster darunter. Beide Raster nutzen die verfuegbare Breite ohne horizontale Scrollleiste und fallen unter der Lesbarkeitsgrenze auf eine Spalte zurueck. Alle grossen Ausgabefenster haben eine feste, an Layout-Breakpoints angepasste Hoehe; lange Ausgaben scrollen im Fenster, Aufklappen und Fokus heben die Hoehe weiterhin auf. Groesse und SHA-256 der geaenderten Manifest-Dateien wurden aktualisiert."  },
+  {
+   "arbeitspaket": "GH-96",
+   "dateien": [
+    "bin/vibe-run.sh",
+    "docs/features/B13.md",
+    "docs/features/B1.md"
+   ],
+   "datum": "2026-11-26",
+   "grund": "Gemeinsamer opencode-Server wird ohne wirksame Projektkonfiguration und mit nichtleerer Kennwortdatei wieder als --server-Ziel verwendet (B13/AK9). Das Merge-Skript meldet Modelle auch bei nur deaktivierten opencode-Eintraegen ueber eine Flag-Datei; ohne Kennwort bleibt es --standalone. Groesse und SHA-256 der geaenderten Manifest-Datei wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-82",
+   "dateien": [
+    "bin/vibe-web.py",
+    "bin/web/app.js",
+    "bin/web/nova-project.js",
+    "bin/web/nova.css"
+   ],
+   "datum": "2026-11-25",
+   "grund": "Erledigte Tickets verlaesst die Ready-Spalte und erscheint im eigenen responsiven Raster unterhalb von Board bzw. mobiler Liste (Show-done-Schalter, Suche und Typ-Filter bleiben wirksam, Karten nicht ziehbar). Nutzersteuerung fuer in-progress und done entfaellt in Nova-Detail/-Editor und in den klassischen Anlageformularen; /api/ticket action=close wird abgelehnt, WEB_TICKET_STATES ist auf draft/open begrenzt, interne Close-Pfade des Laeufers bleiben erhalten. Nova-Dropdowns folgen genau einem gemeinsamen Select-Stil unter [data-nv-app] select. Nachtrag Audit: Laeufer-Zustaende (in-progress, blocked, waiting-merge) zeigen im Detail nur einen schreibgeschuetzten Hinweis statt Zustandsauswahl; das Erledigt-Raster existiert immer im DOM; Kopien erledigter Karten nutzen alle Eintraege fuer den ID-Vorschlag; der klassische Abschluss-Knopf entfaellt. Groesse und SHA-256 der geaenderten Manifest-Dateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-89",
+   "dateien": [
+    "bin/vibe_sandbox.py",
+    "docs/features/B4.md",
+    "docs/features/F6.md",
+    "docs/features/F7.md",
+    "docs/import-manifest.json",
+    "install-vibe.sh",
+    "scripts/run-tests-parallel.py",
+    "scripts/setup-vibe.py"
+   ],
+   "datum": "2026-11-25",
+   "grund": "Testfehler aus dem F1-Audit: --yes unterdrueckt jetzt auch die Rueckfragen nach Installationsort, Logverzeichnis und Abhaengigkeiten; eine Installation in ein von profiles.prod abweichendes Ziel laesst die persoenliche Konfiguration unveraendert, sofern --set-default fehlt; Sandbox-Zustand und opencode-Ablage liegen instanzspezifisch unter /dev/shm (vibe-sandbox-<uid>, vsb-<uid>, vibe-opencode-<uid>), wobei die opencode-Ablage in der Sandbox als /tmp/opencode erscheint und der geteilte Host-Ordner nicht mehr beschrieben wird; der install-vibe.sh-Hinweis nennt den funktionierenden Aufruf; der Testlaeufer gibt Modulprozessen DEVNULL als stdin."
+  },
+  {
+   "arbeitspaket": "GH-87",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe-web.py",
+    "bin/vibe_paths.py",
+    "bin/web/app.js",
+    "bin/web/i18n.js",
+    "bin/web/nova-evals.js",
+    "scripts/setup-vibe.py",
+    "README.md",
+    "docs/baseline.md",
+    "docs/betrieb.md",
+    "docs/handbuch.md",
+    "docs/trilium-index.md",
+    "docs/features/README.md",
+    "docs/features/V-020.md",
+    "docs/features/current/costs-diagnostics.md",
+    "docs/import-manifest.json",
+    "bin/fritz-reconnect.py",
+    "docs/features/F5.md",
+    "docs/features/F18.md",
+    "docs/features/F5-fritz.png",
+    "tests/browser/test_activity_ui.py",
+    "tests/browser/test_fritz_ui.py",
+    "tests/browser/test_settings_ui.py",
+    "tests/unit/runner_support.py",
+    "tests/unit/test_code_quality.py",
+    "tests/unit/test_fritz_coordination.py",
+    "tests/unit/test_fritz_reconnect.py",
+    "tests/unit/test_install_lifecycle.py",
+    "tests/unit/test_limits.py",
+    "tests/unit/test_run_control.py",
+    "tests/unit/test_setup_vibe.py",
+    "tests/unit/test_verify_script.py",
+    "tests/unit/test_vibe_paths.py"
+   ],
+   "datum": "2026-11-25",
+   "grund": "Entfernt die legacy Router-Reconnect-Altintegration vollständig aus Code, UI und aktiver Dokumentation; die Funktion steht separat als MCP-Server bereit. Ältere Reviews und der Installations-Snapshot bleiben als Nachweis unverändert."
+  },
+  {
+   "arbeitspaket": "GH-67",
+   "dateien": [
+    "bin/vibe-web.py",
+    "bin/vibe_issues.py",
+    "bin/web/nova-core.js",
+    "bin/web/nova-project.js",
+    "bin/web/nova-widgets.js",
+    "bin/web/nova.css"
+   ],
+   "datum": "2026-11-24",
+   "grund": "UI Work Package 3: gemeinsame Sidebar-Steuerung NV.sidebar fuer Kontext-Panel und Bearbeitungsansicht; Priorisierungsansicht nur mobil und Zaehler als Schnittmenge aus konfigurierter Reihenfolge und echten Ready-Tickets mit Plural-i18n; vollstaendige Lokalisierung der Work-Ansicht; Category (feature/bug/feedback) von Ticket Type getrennt und bis zum Speichern aenderbar; Filterleiste mit Show-done ausserhalb der Schnellfilter und ohne Closed-Chip; Draft/Ready-Zuordnung korrigiert (doppelte nvpRawState-Definition entfernt), Statuswechsel als Partial-Update ohne Voll-Reload; automatischer Wechsel auf in-progress beim Oeffnen des Editors bestehender Draft-/Ready-Tickets; Close-Aktion eindeutig benannt."
+  },
+  {
+   "arbeitspaket": "F1",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py",
+    "templates/common/FEEDBACK.md"
+   ],
+   "datum": "2026-10-25",
+   "grund": "Feedback-Erfassung bietet nur noch Titel und Beschreibung; die Felder Schritte, Erwartet und Ist entfallen, Erwartet wird zu Beschreibung."
+  },
+  {
+   "arbeitspaket": "F2",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py"
+   ],
+   "datum": "2026-10-25",
+   "grund": "Projektdetail: vorhandene Feedback-Punkte bearbeiten und löschen, Live-Ausgabe pausierbar, bildschirmfüllend vergrößerbar und mit voller verfügbarer Höhe."
+  },
+  {
+   "arbeitspaket": "F3",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py"
+   ],
+   "datum": "2026-10-25",
+   "grund": "Dynamische Schreibrechte je Projekt: editierbare Verzeichnisliste mit Standard /tmp/opencode und Projektverzeichnis, Anwendung auf Projektagenten, CLI und Dashboard."
+  },
+  {
+   "arbeitspaket": "F4",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe-web.py"
+   ],
+   "datum": "2026-10-25",
+   "grund": "Pause nach dem aktuellen Arbeitspaket: einmalige Laufzeitmarkierung, die der Paket-Läufer zwischen zwei Paketen verbraucht; CLI, Dashboard und Projektstatus zeigen und schalten die Anforderung. Der Agent wird nicht unterbrochen."
+  },
+  {
+   "arbeitspaket": "F5",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe-web.py",
+    "install-vibe.sh"
+   ],
+   "datum": "2026-10-26",
+   "grund": "Fritzbox-Reconnect in der Oberfläche: Automatik (Standard aus) und manueller Reconnect im Tab Umgebung, CLI und Paket-Läufer nutzen dieselbe Einstellung; Reconnect-Helfer reproduzierbar im Repository und bei der Installation kopiert."
+  },
+  {
+   "arbeitspaket": "F6",
+   "dateien": [
+    "install-vibe.sh",
+    "scripts/setup-vibe.py",
+    "setup-vibe.cmd"
+   ],
+   "datum": "2026-10-26",
+   "grund": "Universeller, interaktiver Setup: plattformübergreifendes Python-Skript (Linux/Container/Windows), Werkzeugprüfung mit Zustimmung, Wiederverwendung oder Aktualisierung einer bestehenden Installation ohne Überschreiben von Laufzeitdaten, Windows-Einstieg; install-vibe.sh delegiert nur noch."
+  },
+  {
+   "arbeitspaket": "F7",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe-web.py",
+    "bin/vibe_sandbox.py",
+    "scripts/setup-vibe.py",
+    "templates/android/.vibe/project.env",
+    "templates/docker/.vibe/project.env",
+    "templates/generic/.vibe/project.env",
+    "templates/openwrt/.vibe/project.env",
+    "templates/web/.vibe/project.env"
+   ],
+   "datum": "2026-10-26",
+   "grund": "Optionale Shell-Sandbox je Projekt mit bubblewrap: Das Wurzeldateisystem wird nur lesend eingebunden, Schreibzugriffe sind auf die F3-Schreibverzeichnisse, konfigurierte Build-Tool-Caches und den opencode-Zustand begrenzt. CLI, Dashboard und Projektvorlagen schalten die Sandbox ein; ein sandboxed Lauf erzwingt --standalone. Fehlt bubblewrap, bricht der Start ab, statt ungeschützt zu laufen."
+  },
+  {
+   "arbeitspaket": "F9",
+   "dateien": [
+    "bin/vibe-web.py",
+    "bin/vibe_guide.py"
+   ],
+   "datum": "2026-10-26",
+   "grund": "Projektassistent für neue Projekte: führt in festen fachlichen Schritten durch Ziel, Nutzer, Umfang, Nicht-Umfang, Zielumgebung und Qualität; schreibt SPEC.md und ergänzt fehlende Grundlagen aus den Vorlagen, ohne vorhandene Dateien oder gefüllte Abschnitte zu überschreiben. Für fehlende Angaben kann ein Agent ausdrücklich einen Entwurf unter .vibe/guide/<schritt>.md erzeugen, der erst nach Bestätigung übernommen wird. Dashboard-Karte und Web-API, ohne CLI-Anbindung. Nachbesserung: Ein alter Entwurf wird vor dem Agentenstart beiseitegelegt statt danach gelöscht (kein Verlust eines frisch geschriebenen Entwurfs), innere ##-Überschriften eines Entwurfs werden eine Ebene tiefer gesetzt (sie erzeugen keine eigenen SPEC-Abschnitte), und die Karte zeigt die Ausgabe des letzten Agentenauftrags auch ohne Entwurf. Nachbesserung 2026-10-29: Zeilen innerhalb eingezäunter Codeblöcke eines Entwurfs bleiben beim Übernehmen wortgleich; nur echte ##-Überschriften werden eine Ebene tiefer gesetzt."
+  },
+  {
+   "arbeitspaket": "V-003",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe-web.py",
+    "bin/vibe_mcp.py"
+   ],
+   "datum": "2026-10-26",
+   "grund": "Prozessaufrufe abgesichert: externe Programme starten mit Argumentlisten statt über eine Shell; projektkonfigurierte Prüfbefehle laufen nur an einer ausdrücklich benannten Shellgrenze; Agenten-, Emulator- und Projektnamen werden vor dem Start geprüft; Leseaktionen rufen Git ohne Projekt-Hooks (core.fsmonitor) auf."
+  },
+  {
+   "arbeitspaket": "V-004",
+   "dateien": [
+    "bin/vibe-web.py"
+   ],
+   "datum": "2026-10-26",
+   "grund": "Web-API abgesichert: Bindung nur an Loopback (andere VIBE_UI_BIND-Werte brechen den Start ab), Health-Endpunkt mit vibe-/Instanzkennung ohne Geheimnisse, Host-/Origin-/Sec-Fetch-Site-Prüfung, Token nur per Header (Ausnahme EventSource-Stream), 1-MiB-Requestlimit, Pflicht zu application/json und Content-Length, strukturierte Fehler und tokenfreie Zugriffslogs."
+  },
+  {
+   "arbeitspaket": "V-005",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py",
+    "bin/vibe_mcp.py",
+    "bin/vibe_storage.py"
+   ],
+   "datum": "2026-10-26",
+   "grund": "Gemeinsame Storage-Schicht für Konfigurationen und Agenten: atomare Writes über temporäre Datei und os.replace, Sperrdatei und Prüfsummenkontrolle gegen konkurrierende Änderungen, kollisionsfreie Sicherungen mit O_EXCL, Wiederherstellung mit vorheriger Sicherung sowie ehrliche Einordnung von FUSE/NTFS (keine zugesicherte Atomarität oder Unix-Rechte). CLI und Dashboard liefern und prüfen Prüfsummen beim Speichern; Agenten- und MCP-Sicherungen sind über CLI auflistbar und wiederherstellbar."
+  },
+  {
+   "arbeitspaket": "F10",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe-web.py"
+   ],
+   "datum": "2026-10-29",
+   "grund": "Agentenlauf endet automatisch: Der Läufer beendet die tmux-Sitzung mit dem letzten Arbeitspaket und der Abschlussprüfung, statt auf Eingabe zu warten. Dadurch meldet vibe keinen aktiven Lauf mehr, obwohl der Agent fertig ist. Ergebnis und Fehlerhinweis stehen zusätzlich im Lauf-Log. Das Projektdetail fragt den Laufzustand regelmäßig ab und wechselt ohne Neuladen auf „gestoppt“."
+  },
+  {
+   "arbeitspaket": "F11",
+   "dateien": [
+    "bin/vibe-web.py"
+   ],
+   "datum": "2026-10-29",
+   "grund": "Weniger modale Browserdialoge: Rückmeldungen erscheinen als nicht blockierende Statusmeldungen in einem höflich angekündigten Bereich (role=status, aria-live=polite, höchstens vier Meldungen, automatisches Ausblenden nach acht Sekunden). Bestätigungen für Löschen, Zurücksetzen, Beenden und FRITZ!Box-Reconnect stehen als Inline-Gruppe direkt an der auslösenden Schaltfläche mit Abbrechen und Escape; alert, confirm und prompt werden nicht mehr verwendet."
+  },
+  {
+   "arbeitspaket": "F12",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py"
+   ],
+   "datum": "2026-10-29",
+   "grund": "Kostenermittlung je Arbeitspaket und Projekt: Die opencode-Sitzungsdatenbank wird ausschließlich lesend ausgewertet (Eingabe inklusive gecachter Tokens, Ausgabe inklusive Reasoning), je Arbeitspaket und Agent/Modell in Euro umgerechnet und in CLI, HTTP-API und Dashboard dargestellt. Unbekannte Preise werden mit 0 angesetzt; eigene Preise je Projekt werden in _toolchain/costs.json gespeichert und überschreiben systemische Preise."
+  },
+  {
+   "arbeitspaket": "F13",
+   "dateien": [
+    "bin/vibe-web.py"
+   ],
+   "datum": "2026-10-30",
+   "grund": "Projektdetail neu strukturiert: feste Kopfleiste mit Projektname, Laufzustand und den Hauptaktionen, Kennzahlenkacheln und vier Register (Arbeit, Ausgabe, Assistent, Einstellungen) mit Tastaturbedienung und ARIA-Verknüpfung. Weniger wichtige Bereiche sind nicht mehr gleichzeitig sichtbar; die Prüfungsausgabe wird im Register Ausgabe gestreamt."
+  },
+  {
+   "arbeitspaket": "V-006",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe-web.py",
+    "bin/vibe_mcp.py",
+    "bin/vibe_paths.py"
+   ],
+   "datum": "2026-10-30",
+   "grund": "Quellen, Installation, Laufzeit und Zustand sind getrennte Rollen mit eigener Konfiguration. Das Dev-Profil nutzt eigenen Arbeitsbereich, eigene Ports (Dashboard 8788, opencode 4097) und eigene tmux-Sitzungen und verweigert Pfade der produktiven Instanz. Persönliche Einstellungen (auch je Profil) überschreiben Defaults; Umgebung und ausdrückliche Übergaben überschreiben die Datei. Import von vibe und vibe-web legt keine Verzeichnisse oder Tokendateien an; Dashboard-Link und Paketläufer folgen den aufgelösten Ports und Pfaden."
+  },
+  {
+   "arbeitspaket": "V-007",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe_mcp.py",
+    "bin/vibe_opencode.py",
+    "scripts/setup-vibe.py"
+   ],
+   "datum": "2026-10-30",
+   "grund": "opencode-Kompatibilitätsadapter: Version, Modelllisting, Agentenregeln, MCP-Schema und Serverstart sind in bin/vibe_opencode.py gekapselt. Geprüft ist opencode 2.1.4; unbekannte Versionen werden gemeldet und versionabhängige Schreibvorgänge abgelehnt. Das MCP-Schema wird aus der vorhandenen Konfiguration erkannt; nur für die geprüfte Version darf eine leere Konfiguration das geprüfte Schema verwenden."
+  },
+  {
+   "arbeitspaket": "V-008",
+   "dateien": [
+    "bin/vibe"
+   ],
+   "datum": "2026-10-30",
+   "grund": "Projektverwaltung und Vorlagen regressionssicher: gleiche Projektnamen aus mehreren Entwicklungsordnern bleiben durch stabile, eindeutige Schlüssel unterscheidbar; Symlink-Aliase und doppelt eingelesene Wurzeln erzeugen keine Dubletten; nicht lesbare Ordner werden übersprungen. vibe init erhält vorhandene Dateien und folgt kaputten Symlinks nicht nach außerhalb des Projekts. Neue Vorlagentypen werden ohne Codeänderung erkannt."
+  },
+  {
+   "arbeitspaket": "V-009",
+   "dateien": [
+    "bin/vibe"
+   ],
+   "datum": "2026-10-30",
+   "grund": "Ticket- und Feedbackverarbeitung stabilisiert: HTML-Kommentare (auch mehrzeilig und mitten in einer Zeile) werden ignoriert, mehrzeilige Bloecke und defekte Checkboxen behalten ID und Titel, nur die exakte Schreibweise - [x] gilt als erledigt, BLOCKIERT bleibt offen, fehlende oder unbekannte Nachweise werden als 'ohne Nachweis' sichtbar. Neue Feedbackeintraege werden validiert, mehrzeilig eingerueckt und ueber die Storage-Schicht mit erwarteter Pruefsumme geschrieben; bei parallelem Zugriff wird die naechste freie ID neu bestimmt statt doppelt vergeben."
+  },
+  {
+   "arbeitspaket": "V-010",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe-web.py",
+    "bin/vibe_guide.py"
+   ],
+   "datum": "2026-10-30",
+   "grund": "Agentenverwaltung vervollständigt: Agentendateien werden geparst, validiert und ohne Verlust unbekannter Frontmatter-Felder geschrieben; globale und projektbezogene Agenten sind getrennt bearbeitbar, Namenskonflikte und die tatsächlich wirksame Priorität (Projekt überschreibt global) werden angezeigt. Das Dashboard bietet strukturierten und Rohtexteditor, Vorlagenentwurf, Kopieren mit Ablehnung vorhandener Ziele, Sicherungen und Wiederherstellung. Agentenschreibvorgänge warnen bei einer ungeprüften opencode-Version, sperren aber nicht; fest eingebaute Kernagentennamen entfallen, Rollen stammen aus profiles.json und der Läufer bricht ohne konfigurierten Agenten ab."
+  },
+  {
+   "arbeitspaket": "V-013",
+   "dateien": [
+    "bin/vibe_mcp.py",
+    "bin/vibe_opencode.py"
+   ],
+   "datum": "2026-10-30",
+   "grund": "MCP-Konfiguration verlustarm bearbeitet: JSONC-Kommentare, Trailing Commas und unbekannte Einstellungen bleiben beim Speichern erhalten, weil nur der betroffene Servereintrag und dessen geaenderte Felder ersetzt werden. Dateiprioritaet folgt opencode 2.1.4 (opencode.json vor opencode.jsonc vor .opencode/). Feldlisten stammen aus dem geprueften Schema; nicht unterstuetzte Felder werden abgelehnt, unbekannte Felder bestehender Eintraege bleiben erhalten. Maskierte Geheimnisse in Headern, Umgebungsvariablen, OAuth und URL-Parametern werden wiederhergestellt, sonst bricht der Schreibvorgang ab. Umbenennen auf vorhandene oder fehlende Namen wird abgelehnt."
+  },
+  {
+   "arbeitspaket": "V-011",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py",
+    "bin/vibe_models.py",
+    "data/models.json",
+    "scripts/setup-vibe.py"
+   ],
+   "datum": "2026-10-30",
+   "grund": "Modellkatalog auf Schema 2 mit belegten Fakten, getrennten Einschätzungen, Preisangaben mit Währung/Einheit/Stand sowie Liste nicht übernommener Altbestände; neues Modul vibe_models.py wird bei der Installation mitkopiert."
+  },
+  {
+   "arbeitspaket": "V-014",
+   "dateien": [
+    "bin/vibe_mcp.py",
+    "bin/vibe-web.py"
+   ],
+   "datum": "2026-10-30",
+   "grund": "MCP-Verbindungstests robust und begrenzt: nur initialize und tools/list ohne tools/call; unterstuetzte Transporte local/stdio und remote/Streamable HTTP werden ausgewiesen, unbekannte Transporte und Konfigurationsfehler getrennt gemeldet. Startwarnung, OAuth-Grenzen und Fehlerarten sind sichtbar; Zeit-, Ausgabe- und Werkzeuglimits sowie vollstaendiges Prozesscleanup inklusive Kindprozessen sind umgesetzt, Diagnosetexte werden von Geheimnissen befreit."
+  },
+  {
+   "arbeitspaket": "V-015",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe-web.py",
+    "bin/vibe_runs.py",
+    "scripts/setup-vibe.py"
+   ],
+   "datum": "2026-10-30",
+   "grund": "Agentenläufe und Projektprüfungen entkoppelt: neues Laufregister bin/vibe_runs.py mit eindeutigen Lauf-IDs, eigenem Zustand, atomarer Datei und Logrotation; Laufschlüssel verhindern Kollisionen gleich normalisierter Projektnamen bei Logs, tmux-Sitzungen und Pause-Markierungen. Der Paket-Läufer prüft Android-Abnahmedateien nur noch für TYPE=android, schreibt ein eigenes Prüfprotokoll, gibt den echten Exitcode der Prüfung zurück und begrenzt Wiederholungen über MAX_RETRIES. 'vibe stop' beendet genau einen Lauf; die Fritzbox-Automatik bleibt standardmäßig aus."
+  },
+  {
+   "arbeitspaket": "V-016",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py"
+   ],
+   "datum": "2026-10-31",
+   "grund": "Dashboard und opencode haben getrennte Lebenszyklen: Dashboard beenden stoppt weder Agentenläufe noch den opencode-Server, opencode stoppen beendet nicht das Dashboard. tmux-Sitzungen tragen die Markierung VIBE_MANAGED; nur markierte Sitzungen werden beendet, fremde Sitzungen und belegte Ports werden erkannt. Aktive SSE-Streams enden beim Beenden mit einer letzten Zeile, ein geschlossener Browser-Tab lässt die Hintergrundprozesse weiterlaufen."
+  },
+  {
+   "arbeitspaket": "F14",
+   "dateien": [
+    "bin/vibe_sandbox.py",
+    "templates/rebuild/.opencode/agents/rebuild-architecture.md",
+    "templates/rebuild/.opencode/agents/rebuild-ci.md",
+    "templates/rebuild/.opencode/agents/rebuild-discovery.md",
+    "templates/rebuild/.opencode/agents/rebuild-implementation.md",
+    "templates/rebuild/.opencode/agents/rebuild-orchestrator.md",
+    "templates/rebuild/.opencode/agents/rebuild-packaging.md",
+    "templates/rebuild/.opencode/agents/rebuild-parity.md",
+    "templates/rebuild/.opencode/agents/rebuild-reverse.md",
+    "templates/rebuild/.opencode/agents/rebuild-spec.md",
+    "templates/rebuild/.vibe/project.env",
+    "templates/rebuild/AGENTS.md",
+    "templates/rebuild/docs/parity.md",
+    "templates/rebuild/docs/reverse-engineering.md",
+    "templates/rebuild/scripts/rebuild-env.py"
+   ],
+   "datum": "2026-10-31",
+   "grund": "Neuer Projekttyp rebuild: Vorlage mit neun Projektagenten, Paritäts- und Speicherstandsregeln (fachlich 1:1, Originalformate lesen und schreiben), Werkzeugprüfer mit Pflicht- und optionalen Gruppen, Installationsplan und nur bestätigter Paketinstallation sowie Sandbox-Voreinstellungen für Wine, Java, Ghidra, Debugging und Packaging."
+  },
+  {
+   "arbeitspaket": "F15",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py"
+   ],
+   "datum": "2026-11-01",
+   "grund": "Arbeitspakete und Bugs aus der Oberfläche: Das Projektdetail listet TICKETS.md bearbeitbar (Anlegen mit eigener ID, Titel und Beschreibung ändern, Löschen), erhält eine eigene Bugmeldung als Feedback mit Art: Bug und zeigt Bugs in der Feedback-Liste. Markdown-Modell, HTTP-API und Browser-Oberfläche teilen dieselben Validierungs- und Konfliktschutzregeln wie das bestehende Feedback; erledigte Arbeitspakete bleiben schreibgeschützt."
+  },
+  {
+   "arbeitspaket": "F16",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe-web.py",
+    "bin/vibe_sandbox.py",
+    "bin/vibe_questions.py",
+    "bin/vibe_autonomous.py"
+   ],
+   "datum": "2026-11-01",
+   "grund": "Rückfragen von Agenten an den Nutzer: neue Module vibe_questions.py und vibe_autonomous.py speichert Fragen und Antworten als getrennte JSON-Dateien im Laufzeitordner (zweite Antwort unmöglich, enge ID-Prüfung, Längengrenzen). CLI um ask/questions/answer erweitert, Dashboard zeigt offene Rückfragen mit Auswahl und freier Antwort, API GET/POST /api/questions, Sandbox bindet nur den Unterordner questions beschreibbar ein, Laufhinweis nennt vibe ask."
+  },
+  {
+   "arbeitspaket": "F17",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe-web.py"
+   ],
+   "datum": "2026-11-02",
+   "grund": "Agentenverwaltung: geänderte strukturierte Felder werden beim Speichern übernommen; Agentenauswahl und Modellüberschreibung je Projekt in CLI, Läufer, HTTP-API und Dashboard."
+  },
+  {
+   "arbeitspaket": "F18",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh"
+   ],
+   "datum": "2026-11-02",
+   "grund": "Zentraler Internet-Reconnect: Läufe mehrerer Projekte teilen sich eine Sperre und ein Ergebnis im Zustandsordner; höchstens ein Reconnect läuft gleichzeitig, wartende Projekte werden informiert und setzen ihren Lauf fort. Der Paket-Läufer übergibt seinen Projektnamen an die zentrale Steuerung."
+  },
+  {
+   "arbeitspaket": "V-018",
+   "dateien": [
+    "scripts/setup-vibe.py",
+    "VERSION"
+   ],
+   "datum": "2026-11-03",
+   "grund": "Reproduzierbare Installation aus dem Repository: Vorschau, Versionskennung aus VERSION und Git-Commit, Sicherung ersetzter Programmdateien und geänderter Nutzervorlagen, Rollback, Uninstall ohne Projekt- und Laufzeitdatenverlust, Update-Sperre bei laufenden Agenten- oder Dashboard-Sitzungen. models.json bleibt als Laufzeitdatei unangetastet. Schlägt ein Schritt nach dem Schreiben der Programmdateien fehl (Startbefehl, Projektregistrierung), wird die Installation vollständig zurückgenommen; ein reiner --reuse-Lauf ohne Schreibzugriff lässt eine vorhandene Versionskennung unverändert."
+  },
+  {
+   "arbeitspaket": "V-021",
+   "dateien": [
+    "scripts/setup-vibe.py",
+    "templates/android/AGENTS.md",
+    "templates/docker/AGENTS.md",
+    "templates/generic/AGENTS.md",
+    "templates/openwrt/AGENTS.md",
+    "templates/rebuild/AGENTS.md",
+    "templates/web/AGENTS.md",
+    "bin/vibe"
+   ],
+   "datum": "2026-11-02",
+   "grund": "Setup installiert jedes vom Startbefehl importierte Modul, insbesondere vibe_autonomous.py; ein Regressionstest startet die frisch installierte CLI. Alle Projektvorlagen und vibe init tragen die allgemeinen Aufräumregeln für Projektordner nach, ohne vorhandene AGENTS.md-Inhalte zu überschreiben."
+  },
+  {
+   "arbeitspaket": "V-022",
+   "dateien": [
+    "bin/vibe",
+    "templates/android/AGENTS.md",
+    "templates/docker/AGENTS.md",
+    "templates/generic/AGENTS.md",
+    "templates/openwrt/AGENTS.md",
+    "templates/rebuild/AGENTS.md",
+    "templates/web/AGENTS.md"
+   ],
+   "datum": "2026-11-02",
+   "grund": "Allgemeine Git-Regeln für alle vibe-Projekte: Feature-Branch, zusammenhängende Commits, Prüfung von git status und Diff, keine fremden oder temporären Änderungen, keine History-Umschreibung. vibe init aktualisiert einen vorhandenen verwalteten Regelblock, ohne umgebende Inhalte zu verändern."
+  },
+  {
+   "arbeitspaket": "V-019",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py",
+    "bin/vibe_services.py",
+    "bin/web/index.html",
+    "bin/web/styles.css",
+    "bin/web/app.js",
+    "scripts/setup-vibe.py"
+   ],
+   "datum": "2026-11-03",
+   "grund": "Frontend und Backend schrittweise modularisiert: gemeinsame Dienste in bin/vibe_services.py, per-Aufruf-Ausgabestrom statt globaler stdout-Umleitung und getrennte statische Webdateien (HTML, CSS, JavaScript). Die Seite verhält sich unverändert; nur der Auslieferungsweg ist getrennt."
+  },
+  {
+   "arbeitspaket": "V-020",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py",
+    "bin/vibe_paths.py",
+    "bin/web/app.js"
+   ],
+   "datum": "2026-11-03",
+   "grund": "Releasebasis und Browserabnahme: gemeinsame Angabe von Version, Commit und Herkunft in bin/vibe_paths.py, Ausgabe in /api/health, in der Umgebungsansicht und in vibe doctor; reproduzierbarer Releasebau aus versionierten Dateien ohne persönliche Daten. Verhalten der Oberfläche ansonsten unverändert."
+  },
+  {
+   "arbeitspaket": "AP01",
+   "dateien": [
+    "bin/vibe",
+    "templates/android/AGENTS.md",
+    "templates/docker/AGENTS.md",
+    "templates/generic/AGENTS.md",
+    "templates/openwrt/AGENTS.md",
+    "templates/rebuild/AGENTS.md",
+    "templates/web/AGENTS.md"
+   ],
+   "datum": "2026-11-06",
+   "grund": "Verbindliche Leitlinien für Coding-Agenten (KISS, Clean Code, Caching nur mit Invalidierung) in den allgemeinen Projektregeln; neue und bestehende Projekte übernehmen sie über Vorlagen, vibe init und vor jedem Agentenlauf."
+  },
+  {
+   "arbeitspaket": "AP02",
+   "dateien": [
+    "bin/vibe",
+    "scripts/setup-vibe.py",
+    "templates/common/.opencode/agents/test-agent.md",
+    "templates/android/AGENTS.md",
+    "templates/android/.vibe/project.env",
+    "templates/docker/AGENTS.md",
+    "templates/docker/.vibe/project.env",
+    "templates/generic/AGENTS.md",
+    "templates/generic/.vibe/project.env",
+    "templates/openwrt/AGENTS.md",
+    "templates/openwrt/.vibe/project.env",
+    "templates/rebuild/AGENTS.md",
+    "templates/rebuild/.vibe/project.env",
+    "templates/web/AGENTS.md",
+    "templates/web/.vibe/project.env"
+   ],
+   "datum": "2026-11-06",
+   "grund": "Verpflichtender, unabhängiger Test-Agent für neue und bestehende Projekte: Agentenvorlage, TESTER-Konfiguration, verbindliche Regel, automatisches Anlegen über vibe init/new/run und die Projektregistrierung. Vorhandene Agentendateien und TESTER-Werte bleiben unverändert."
+  },
+  {
+   "arbeitspaket": "AP03",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py",
+    "bin/vibe_services.py",
+    "bin/web/app.js",
+    "bin/web/styles.css"
+   ],
+   "datum": "2026-11-07",
+   "grund": "Überarbeitung der Agentenverwaltung: Die allgemeine Ansicht zeigt und bearbeitet nur systemweite Agenten mit den Rollen coder, reviewer und vibe, Hierarchie und Subagenten-Rechten. Der Vibe-Agent ist der Standardagent jedes Projekts; ohne konfiguriertes Modell verweigert der Läufer den Start. Aufgaben- und Ergebnistexte werden getrennt in $VIBE_STATE/agent-meta.json gespeichert, Agentendateien bleiben unverändert. Projektansicht verwendet ausschließlich globale Agenten und erlaubt Modellüberschreibungen je Projekt; die Oberfläche bietet Rollenzuweisung und eine Vorlage für neue Agenten."
+  },
+  {
+   "arbeitspaket": "AP04",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe-web.py",
+    "bin/web/app.js",
+    "bin/vibe_harness.py",
+    "scripts/setup-vibe.py"
+   ],
+   "datum": "2026-11-07",
+   "grund": "Austauschbares Coding-Harness: bin/vibe_harness.py kapselt Auswahl, Diagnose, Einrichtung, Modellliste und Startbefehl. opencode bleibt Default; Pi (@earendil-works/pi-coding-agent) ist der erste alternative Harness und wird im Print-Modus ohne Sitzungsdatei gestartet. Auswahl über Setup (--harness, interaktive Erstinstallation), CLI (vibe harness) und Oberfläche (/api/harness); bestehende Installationen ohne Auswahl bleiben unverändert."
+  },
+  {
+   "arbeitspaket": "B1",
+   "dateien": [
+    "bin/vibe",
+    "bin/web/app.js"
+   ],
+   "datum": "2026-11-07",
+   "grund": "Kostentabelle aktualisiert sich nach jedem Arbeitspaket vollständig, ohne unveränderte Bereiche neu aufzubauen: Übersicht und Projektdetail fragen die Daten regelmäßig ab und ersetzen nur geänderte Projekt-, Paket- und Modellzeilen. Sitzungen unter gleichwertigen Pfadaliasen (zum Beispiel /run/host/... gegenüber dem Hostpfad) werden über die kanonischen opencode-Projektverzeichnisse dem richtigen Projekt zugeordnet. Zusätzlich liest die Kostenermittlung die opencode-Datenbank im Sandbox-Zustand jedes Projekts, weil Läufe mit eigenem XDG_DATA_HOME sonst gar nicht in der primären Datenbank erscheinen; Sitzungen werden über ihre ID einmal gezählt."
+  },
+  {
+   "arbeitspaket": "F19",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe-web.py",
+    "bin/vibe_runs.py",
+    "bin/web/app.js",
+    "bin/web/styles.css"
+   ],
+   "datum": "2026-11-07",
+   "grund": "Ausgabeansicht: Syntaxhervorhebung der Live-Ausgabe, Zusatzanweisungen an den laufenden Agenten über die opencode-Session (Basic-Auth mit Laufzeitkennwort, Kennzeile im Protokoll) und Übersicht erfasster Subagenten samt Ausgabe. Der Läufer liest opencode-JSON-Ereignisse und führt <log>.state.json."
+  },
+  {
+   "arbeitspaket": "AP05",
+   "dateien": [
+    "bin/vibe-run.sh",
+    "bin/vibe_packages.py",
+    "bin/vibe_sandbox.py",
+    "bin/vibe",
+    "scripts/setup-vibe.py",
+    "templates/android/.vibe/project.env",
+    "templates/docker/.vibe/project.env",
+    "templates/generic/.vibe/project.env",
+    "templates/openwrt/.vibe/project.env",
+    "templates/rebuild/.vibe/project.env",
+    "templates/web/.vibe/project.env",
+    ".vibe/project.env"
+   ],
+   "datum": "2026-11-07",
+   "grund": "Saubere Paketabwicklung: Preflight auf sauberem Git-Stand mit verfügbaren Test-/Review-Agenten und echtem Paketprüfbefehl, jedes Paket in eigener Arbeitskopie unter dem Laufzeitordner, Abschlussschranke für Commit, Ticket-Nachweis, Feature-Dokumentation und Review, Fehlerklassen (Quota/Auth sofort, Netz/sonstiges begrenzt wiederholt), Auswahl nach TICKETS/FEEDBACK mit Abhängigkeiten, Abschlussbericht je Paket, Aufräumen nur gemergter Arbeitskopien sowie Sandbox-Schreibfreigabe für den gemeinsamen Git-Ordner einer Arbeitskopie. Neue Logik in bin/vibe_packages.py, Verdrahtung in bin/vibe-run.sh; VERIFY_PACKAGE in den Projektvorlagen."
+  },
+  {
+   "arbeitspaket": "F21",
+   "dateien": [
+    "bin/vibe-run.sh",
+    "bin/vibe_packages.py",
+    "bin/vibe_runs.py"
+   ],
+   "datum": "2026-11-07",
+   "grund": "Preflight löst einen fehlenden REVIEWER aus der Rolle reviewer in profiles.json auf und bevorzugt dabei einen verfügbaren Agenten; der ausdrücklich gesetzte Reviewer bleibt vorrangig. Der Läufer übergibt den Zustandsordner an den Preflight. blocked ist ein gültiger Endzustand im Laufregister, damit ein vom Preflight abgebrochener Lauf nicht auf starting hängen bleibt."
+  },
+  {
+   "arbeitspaket": "F22",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe_packages.py"
+   ],
+   "datum": "2026-11-07",
+   "grund": "Ein nicht bestandener Preflight fragt im Produktpfad vibe run über F16 nach, statt sofort abzubrechen. Die Rückfrage nennt Projekt und konkrete Befunde, bietet Erneut prüfen oder Lauf abbrechen und erlaubt zusätzlich eine freie Anweisung an den Agenten, der die Befunde im Projektordner zu beheben versucht; danach wird der Preflight erneut geprüft. Ohne Assistenzvariable, bei aktivem autonomem Modus und nach Zeitlimit bleibt der bisherige Abbruch erhalten."
+  },
+  {
+   "arbeitspaket": "F25",
+   "dateien": [
+    "bin/vibe-run.sh",
+    "bin/vibe_runs.py"
+   ],
+   "datum": "2026-11-07",
+   "grund": "Sessions, die von einem vorübergehenden Fehler (Klassen network/other) unterbrochen wurden, werden bei der Wiederholung mit opencode --session <Session-ID> fortgesetzt statt neu zu beginnen. Der Protokollierungsfilter übernimmt eine von der bisherigen abweichende Hauptsession (zuletzt gewinnt) und protokolliert die Übernahme als [Session]-Zeile; der Läufer liest die Session-Kennung aus der Zustandsdatei <log>.state.json, gegen den Standabgleich vor dem Versuch. Ohne erfasste Session und für den Pi-Harness bleibt das bisherige Verhalten."
+  },
+  {
+   "arbeitspaket": "F20",
+   "dateien": [
+    "bin/vibe-web.py",
+    "bin/web/app.js"
+   ],
+   "datum": "2026-11-08",
+   "grund": "Dashboard stellt sich bei gewähltem Pi auf Pi um: /api/steer lehnt bei Pi wegen Print-Modus (--no-session, keine fortsetzbare Session) ab; die Oberfläche zeigt Pi-Hinweise in Kopfleiste, Projekt-Detail, Steuer- und Subagentenkarte, Agenten-/Modellansicht, Sandbox-Karte und MCP-Tab und blendet die opencode-Server-Steuerung sowie den opencode-Weblink aus."
+  },
+  {
+   "arbeitspaket": "B5",
+   "dateien": [
+    "bin/vibe_sandbox.py"
+   ],
+   "datum": "2026-11-08",
+   "grund": "Sandbox-Lücke und Zeichenlimit (Bug B5): /dev/shm ist bei aktiver Sandbox ohne ausdrückliche Freigabe in der Schreibrechte-Liste ein frisches, vom Host isoliertes tmpfs, damit Schreiben dorthin nicht das Host-Verzeichnis erreicht (je nach bubblewrap-Version zeigt --dev dort auf das Host-Verzeichnis). Der Sandbox-Zustandsort weicht bei zu langen Pfaden (lange NTFS-Arbeitsbäume, lang gesetztes VIBE_SANDBOX_ROOT) auf die kurze tmpfs-Wurzel /tmp/opencode/vsb aus, damit nachgeschaltete Werkzeug-Sockets die AF_UNIX-Grenze von 108 Zeichen nicht erreichen. Tool-Bindungen und die XDG/TMPDIR-Umleitung bleiben unverändert."
+  },
+  {
+   "arbeitspaket": "V-023",
+   "dateien": [
+    "bin/vibe_packages.py"
+   ],
+   "datum": "2026-11-08",
+   "grund": "Abschlussschranke erkennt bereits in den Integrationsstand gemergte Pakete: Gibt es seit der Basis keine neuen Commits, gilt das Paket als integriert, wenn der Nachweis-Commit Vorfahre der Basis ist und seine Betreffzeile das Paketpräfix trägt. Ein Paket, dessen [x]-Nachweis nur in der unversionierten Arbeitsnotiz stand, wird damit nach dem Merge nachgetragen, statt jeden Lauf erneut zu blockieren. Ticket, Feature-Doku, PASS-Review und sauberer Arbeitsbaum bleiben weiterhin Pflicht."
+  },
+  {
+   "arbeitspaket": "F24",
+   "dateien": [
+    "bin/vibe-web.py",
+    "bin/web/app.js",
+    "bin/web/styles.css"
+   ],
+   "datum": "2026-11-08",
+   "grund": "Ausgabenansicht nennt den aktuell arbeitenden Agenten (Agentenzeile in der Ausgabekarte) und zeigt die Ausgabe paralleler Agenten als Tabs: GET /api/subagents meldet den Agentennamen des aktiven Laufregistereintrags (Feld 'agent', ohne aktiven Lauf fehlt das Feld); das Dashboard zeigt je laufendem Subagenten einen Tab und lädt die Ausgabe beim Tabwechsel nach (/api/subagent-output), beendete Subagenten verlieren ihren Tab, bei einem einzelnen aktiven Agenten bleibt es tablos. Beendete Subagenten bleiben in der F19-Übersichtskarte sichtbar."
+  },
+  {
+   "arbeitspaket": "B4",
+   "dateien": [
+    "bin/vibe_sandbox.py",
+    "bin/vibe_harness.py"
+   ],
+   "datum": "2026-11-08",
+   "grund": "Pi-Harness in der Sandbox (Bug B4): Pi liest und schreibt sein Agentenverzeichnis unabhängig von XDG_* unter ~/.pi/agent (auch mit --no-session z. B. die Sperrdatei trust.json.lock beim Lesen der Vertrauensliste), während das Wurzel-Dateisystem der Sandbox nur lesend gebunden ist; der Lauf brach mit EROFS ab. Die Sandbox legt jetzt den beschreibbaren Pi-Agentenordner <Zustandsort>/pi/agent an, über --setenv PI_CODING_AGENT_DIR als dorthin umgeleitet und bindet die reale ~/.pi/agent/auth.json ausschließlich lesend ein, damit Modellprovider-Anmeldungen erhalten bleiben. Andere Verhalten (XDG/TMPDIR, Tool-Bindungen, /dev/shm, Zeichenlimit) bleiben unverändert."
+  },
+  {
+   "arbeitspaket": "V-025",
+   "dateien": [
+    "bin/vibe",
+    "templates/android/.vibe/project.env",
+    "templates/docker/.vibe/project.env",
+    "templates/generic/.vibe/project.env",
+    "templates/openwrt/.vibe/project.env",
+    "templates/rebuild/.vibe/project.env",
+    "templates/web/.vibe/project.env"
+   ],
+   "datum": "2026-11-08",
+   "grund": "Der in .vibe/project.env gespeicherte AGENT kann nach einer Umbenennung veraltet sein oder im Projekt nicht mehr aktiv sein. cmd_run prüft ihn jetzt gegen die systemweit vorhandenen und im Projekt aktiven Agenten, fällt auf den gültigen Vibe-Agenten zurück und korrigiert nur die AGENT-Zeile in project.env; ein ausdrücklich übergebenes Agentenargument bleibt unverändert. Ein Schreibfehler bei der Korrektur verhindert den Start mit dem Vibe-Agenten nicht. Die mitgelieferten Projektvorlagen enthalten keinen fest eingebauten AGENT-Namen mehr; neue Projekte verwenden damit den konfigurierten Vibe-Agenten, ohne beim ersten Start eine Korrektur zu benötigen."
+  },
+  {
+   "arbeitspaket": "AP6",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py",
+    "bin/vibe_services.py",
+    "bin/vibe_github.py",
+    "bin/web/app.js",
+    "templates/android/AGENTS.md",
+    "templates/docker/AGENTS.md",
+    "templates/generic/AGENTS.md",
+    "templates/openwrt/AGENTS.md",
+    "templates/rebuild/AGENTS.md",
+    "templates/web/AGENTS.md",
+    "scripts/setup-vibe.py"
+   ],
+   "datum": "2026-11-09",
+   "grund": "GitHub-Verknüpfung je Projekt als Einzelfeature (AP6): neues Modul bin/vibe_github.py für Konfiguration (GITHUB_ENABLED/GITHUB_REPO/GITHUB_LABEL/GITHUB_API), Git-Status/Branches (Ahead/Behind gegen aktuelles origin via ls-remote, gezielter Objekt-Nachzug), fetch/pull --ff-only/push mit Argumentlisten, Issues (Listen, Import in TICKETS.md, idempotent und atomar) und Merge-Request-Erstellung mit Freigabepflicht; Token nur aus der Umgebung (GITHUB_TOKEN/GH_TOKEN), nie gespeichert. CLI (vibe github), Web-API (/api/github), Projekt-Detail-Karte „Git & GitHub“ und Regel-Ergänzung für verständliche Commit-Meldungen in GENERAL_RULES, den Projektvorlagen und der Projekt-AGENTS.md."
+  },
+  {
+   "arbeitspaket": "F27",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe-web.py",
+    "bin/vibe_packages.py",
+    "bin/web/app.js"
+   ],
+   "datum": "2026-11-09",
+   "grund": "Unterbrochenen Lauf trotz nicht committeter Projektänderungen wieder anstoßen (F27): explizite Option --keep-changes/VIBE_KEEP_CHANGES=1 im CLI, Preflight --allow-dirty mit unveränderter Blockade anderer Befunde, API-Feld keep_changes und Dashboard-Aktion „Trotz Änderungen starten“ mit Bestätigung und Dateinennung; die Abschlussprüfung blockiert weiterhin einen unsauberen Integrationsstand. Zusätzlich überschreibt vibe eine uncommittet geänderte AGENTS.md nicht mehr, sondern warnt."
+  },
+  {
+   "arbeitspaket": "AP7",
+   "dateien": [
+    "bin/web/app.js",
+    "bin/web/styles.css"
+   ],
+   "datum": "2026-11-10",
+   "grund": "Einstellungs-Register im Projekt-Detail neu aufgebaut: Abschnittsleiste mit Zustandsanzeige und Sprungzielen, Agenten-Abschnitt dauerhaft offen, Schreibrechte/Sandbox/Git-GitHub als eingeklappte optionale Abschnitte; GitHub-Aktionen erscheinen nur bei aktiver Verknüpfung. Manifest zusätzlich gegen die bereits am Ausgangsstand abweichenden Einträge bin/vibe_github.py und bin/vibe_services.py (geändert in B8 ohne Manifest-Sync) abgeglichen."
+  },
+  {
+   "arbeitspaket": "F26",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py",
+    "bin/vibe_mcp.py",
+    "bin/vibe_opencode.py"
+   ],
+   "datum": "2026-11-10",
+   "grund": "opencode-Integration blockiert keine neueren Versionen mehr (F26): Eine lesbare, aber nicht exakt geprüfte opencode-Version (z. B. 2.2.6 nach einem Update) wird als assumed geführt und mit dem am besten passenden geprüften Profil behandelt (höchste geprüfte Version ≤ erkannt, sonst das älteste). Die Annahme wird nie stillschweigend getroffen: Doctor zeigt eine eigene HINW-Zeile mit der ungeprüften Version, die Agentenverwaltung warnt, das Modelllisting trägt eine Warnung, die MCP-Speicherung nennt den Hinweis in der Erfolgsmeldung und der Serverstart meldet vor dem Start. Fail-closed bleibt ohne lesbare Version (fehlendes Programm, Fehler, Zeitüberschreitung, unlesbare Ausgabe). Warnkriterium der Agentenverwaltung ist jetzt nicht exakt geprüft statt supported."
+  },
+  {
+   "arbeitspaket": "B7",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py",
+    "bin/vibe_services.py",
+    "bin/vibe_github.py",
+    "bin/web/app.js"
+   ],
+   "datum": "2026-11-10",
+   "grund": "GitHub-Authentifizierung als Bug B7: GitHub-Token über die Karte „Git & GitHub“ hinterlegen/entfernen (Datei im Zustandsordner VIBE_STATE, 0600 best effort, außerhalb jedes Git-Repositorys). Git-Aktionen bekommen URL-gültige Zugangsdaten für https://github.com über GIT_CONFIG_* + Prozessumgebung (x-access-token), niemals über argv; REST greift auf Umgebung oder gespeicherten Token zurück (gespeichert nur für api.github.com). Auth-Fehlerbilder (could not read Username, terminal prompts disabled, kaputtes askpass, Authentication failed) melden klaren Anweisungshinweis; fehlgeschlagene Karten-Aktionen bleiben in der Fehlerbox stehen statt nur als kurzlebiger Toast. CLI: vibe github <p> token [clear]."
+  },
+  {
+   "arbeitspaket": "B8",
+   "dateien": [
+    "bin/vibe_github.py"
+   ],
+   "datum": "2026-11-10",
+   "grund": "Review Runde 1 (docs/reviews/B8-review-1.md, Minor): Modul-Docstring beschreibt das B8-Standardverhalten der Status-Ebene (fernfrei ohne GITHUB_ENABLED und in der Projektansicht, ls-remote nur im Fern-Modus mit aktiver Verknüpfung) und dokumentiert die bewusste setdefault-Übersteuerbarkeit der promptfreien Git-Voreinstellung. Kein Verhaltensunterschied."
+  },
+  {
+   "arbeitspaket": "B9",
+   "dateien": [
+    "bin/vibe-run.sh",
+    "bin/vibe_packages.py"
+   ],
+   "datum": "2026-11-10",
+   "grund": "B9 behebt zwei belegte Blockaden: Die Abschlussschranke liest alle Commits einer (auch umbrochenen) Nachweiszeile und akzeptiert das Paket, wenn einer davon auf dem Paketbranch liegt. Preflight, Pakettest/Schranke und ein unsauberer Integrationsstand am Laufende bieten die F16-Option 'Agent behebt die Befunde'; Pakettest-/Schrankenbefunde werden bis zu zwei Runden im selben Arbeitsbaum mit den konkreten Befunden repariert, danach blockiert das Paket. Nach Review-Runde 1: Herkunft der Anweisung im Protokoll unterscheidbar, Quota/Auth beim Reparaturauftrag klassifiziert."
+  },
+  {
+   "arbeitspaket": "F28",
+   "dateien": [
+    "bin/vibe-web.py",
+    "bin/vibe_autonomous.py",
+    "bin/vibe_github.py",
+    "bin/vibe_guide.py",
+    "bin/vibe_harness.py",
+    "bin/vibe_mcp.py",
+    "bin/vibe_models.py",
+    "bin/vibe_opencode.py",
+    "bin/vibe_packages.py",
+    "bin/vibe_paths.py",
+    "bin/vibe_questions.py",
+    "bin/vibe_runs.py",
+    "bin/vibe_sandbox.py",
+    "bin/vibe_services.py",
+    "bin/vibe_storage.py"
+   ],
+   "datum": "2026-11-10",
+   "grund": "F28 überarbeitet die 16 Python-Module unter bin/ gemäß pylint-Bericht 4.0.5 (Kopie: docs/reviews/F28-nutzer-pylint-report_2026_11_10.txt; Baseline: docs/reviews/F28-pylint-baseline_2026_11_10.txt; zulässige Ausnahmen offen dokumentiert in tests/unit/test_f28_pylint_quality.py). Fehlende Docstrings ergänzt, Ausgaben mit %-Formatierung auf f-Strings gestellt, Ausnahmeketten mit 'from' notiert, Ausnahmen überwiegend verengt, encoding='utf-8' an offenen Textdateien, check=False an beabsichtigten Prozessprüfungen, Importe aufgeteilt/nach oben, drei echte Entflechtungen der duplicate-code-Paare (fsync_dir in vibe_storage, discard_quiet geteilt, run_command in vibe_opencode), Zeilenbezogene, deutsch begründete Disables nur an bewussten Fallback-Fängen, http.server-Vertragsnamen und spät gebundenen Importen. Kein Verhaltensunterschied (AK2); alle 16 Dateien sind im Manifest-Bereich 'bin', daher wurde Größe und SHA-256 dieses Eintrags aktualisiert und dadurch begründet."
+  },
+  {
+   "arbeitspaket": "AP8",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py",
+    "bin/vibe_github.py",
+    "bin/web/app.js"
+   ],
+   "datum": "2026-11-11",
+   "grund": "AP8 ermöglicht das Auschecken eines Projekts aus GitHub/Git und die Übernahme in den Projektordner mit lokalen vibe-Einstellungen: neue Funktion clone() in bin/vibe_github.py, checkout_from_github samt Helfern (_detect_project_type, _checkout_name, _ensure_local_test_agent, _adopt_project_env, _remap_project_agents, _adopt_checked_out_project) und CLI 'vibe clone' in bin/vibe, Webservice-Zweig /api/clone in bin/vibe-web.py, Auscheck-Karte im Dashboard in bin/web/app.js. Geänderte Dateien liegen im Bereich bin, daher wurden Größe und SHA-256 aktualisiert."
+  },
+  {
+   "arbeitspaket": "AP8",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe_github.py"
+   ],
+   "datum": "2026-11-11",
+   "grund": "AP8 Review-Runde 1 (docs/reviews/AP8-review-1.md): Medium-Befund behoben — clone() maskiert Zugangsdaten in Git-Fehlermeldungen (neu: mask_embedded_credentials); Minor-Befunde behoben — verwaltete Schlüssel als MANAGED_ENV_KEYS-Konstante (_adopt_project_env überschreibt nur diese), Markerliste als TYPE_MARKERS/type_from_markers mit ptype geteilt, Übernahmefehler räumen den frisch erzeugten Zielordner auf; Docstring zur GitHub-Verknüpfung präzisiert (kein REST-/Tokenbedarf, set-head fragt den Remote). Regressionstests vom Test-Agenten (Fixlauf 3, 33 Tests). Geänderte Dateien liegen im Bereich bin, daher wurden Größe und SHA-256 aktualisiert."
+  },
+  {
+   "arbeitspaket": "AP11",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe-web.py",
+    "bin/vibe_services.py",
+    "bin/vibe_packages.py",
+    "bin/web/app.js"
+   ],
+   "datum": "2026-11-11",
+   "grund": "Priorisierung der Abarbeitungsreihenfolge je Projekt (AP11): PACKAGE_ORDER in .vibe/project.env listet Kennungen in der gewünschten Reihenfolge; select_package wählt verbindlich den ersten offenen, bereiten Eintrag vor der Standardordnung (TICKETS vor FEEDBACK, Priorität), erledigte/gesperrte/abhängigkeitsgeblockte/unbekannte Einträge werden entnommen, die Skip-Liste bleibt wirksam, next-package.json vermerkt 'ordered'. CLI 'vibe priority <p> [list|set|clear]', Web-API GET/POST /api/priority und Einstellungsabschnitt 'Priorisierung' im Dashboard; der Läufer meldet die verbindliche Wahl im Protokoll. Geänderte Dateien liegen im Bereich bin, daher wurden Größe und SHA-256 aktualisiert."
+  },
+  {
+   "arbeitspaket": "F29",
+   "dateien": [
+    "bin/vibe-web.py",
+    "bin/vibe_packages.py",
+    "bin/web/app.js",
+    "bin/web/styles.css"
+   ],
+   "datum": "2026-11-11",
+   "grund": "Feedback zu AP11: POST /api/priority antwortet beim Speichern mit ok (UnboundLocalError behoben); die Reihenfolge der offenen Arbeitspakete wird per Drag&Drop am Handle direkt in der Maske Arbeit geändert und gespeichert statt im Einstellungs-Tab; die Standardordnungs-Anzeige folgt der Läufer-Standardordnung (TICKETS vor FEEDBACK, innerhalb der TICKETS nach Priorität)."
+  },
+  {
+   "arbeitspaket": "V-027",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe_limits.py"
+   ],
+   "datum": "2026-11-11",
+   "grund": "Limitverhalten ist eine ausdrückliche globale Einstellung (vibe limits stop|continue, <Zustand>/limits.json) statt einer fest verdrahteten Annahme. Die Voreinstellung bleibt stop: Quote und Anmeldefehler halten den Lauf sofort an. continue ist nur auf ausdrückliche Entscheidung wirksam, wird innerhalb der vorhandenen Wiederholungslimits erneut versucht und im Laufprotokoll als Hinweis vermerkt; eine defekte Einstellung wird gemeldet und nie still als continue ausgelegt."
+  },
+  {
+   "arbeitspaket": "V-026",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe_runs.py",
+    "scripts/setup-vibe.py"
+   ],
+   "datum": "2026-11-11",
+   "grund": "Ein Agentenlauf lebt auf einem eigenen tmux-Server, dessen Socket wie die Laufsitzung heißt; ein fremdes kill-server auf dem Standard-Server beendet damit weder Dashboard noch laufende Läufe. Der Läufer fängt HUP, TERM und INT ab und protokolliert Signal, Protokollzeile und Registerzustand statt spurlos zu enden. Die Startprüfung kennzeichnet verwaiste running-Einträge des eigenen Projekts als extern beendet (Zustand ended mit Notiz); fremde Projekte, laufende und nicht prüfbare Sitzungen bleiben unverändert, und es wird nie eine Sitzung beendet."
+  },
+  {
+   "arbeitspaket": "AP10",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe_packages.py",
+    "bin/vibe_gates.py",
+    "scripts/setup-vibe.py"
+   ],
+   "datum": "2026-11-12",
+   "grund": "Schranken des Paket-Läufers global (gates.json) und je Projekt (.vibe/project.env) konfigurierbar: neues Modul vibe_gates.py mit CLI vibe gates, wirksame Schranken samt Herkunft, defekte Werte als gemeldete Voreinstellung; der Läufer liest Reparatur-, Assistenz-, Wiederholungs- und Durchgangsschranken und fragt an blockierten Paketen mit override=ask über assist_barrier, wie weiter zu verfahren ist (überspringen, abbrechen, zusätzliche Reparaturrunde, Freitextanweisung, autonome Entscheidung). Nach Reviewrunde 1 protokolliert der Paket-Merge den Verwurf uncommitteter Arbeitsnotiz-Änderungen mit einer WARN-Zeile und dokumentiert die Datenfolge; `vibe gates` erkennt `--project` an beliebiger Argumentposition."
+  },
+  {
+   "arbeitspaket": "B9",
+   "dateien": [
+    "bin/vibe-run.sh",
+    "bin/vibe_packages.py"
+   ],
+   "datum": "2026-11-12",
+   "grund": "Autonome Preflight-Reparatur: Ist der autonome Modus aktiv, entsteht keine F16-Rückfrage mehr; die Assistenz liefert sofort einen aus den Befunden abgeleiteten Agentenauftrag (Herkunft 'autonomous', Protokoll: 'einer autonomen Entscheidung') und lässt ihn genau einmal ausführen, danach wird der Preflight erneut geprüft. Bleibt der Befund, blockiert der Lauf mit dem letzten Befund, statt erneut zu beauftragen. Wird der Modus erst während des Wartens eingeschaltet, endet das Warten sofort mit demselben Auftrag. Ohne nutzbare F16-Module bleibt der Zustand 'unavailable'. Da beide importierten Dateien geändert wurden, wurden Größe und SHA-256 der betreffenden files-Einträge aktualisiert und dadurch begründet."
+  },
+  {
+   "arbeitspaket": "AP13",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py",
+    "bin/vibe_paths.py",
+    "bin/web/app.js",
+    "bin/vibe_ui_config.py",
+    "scripts/setup-vibe.py"
+   ],
+   "datum": "2026-11-12",
+   "grund": "vibe über das lokale Netzwerk erreichbar machen: Port und Bind-Adresse über UI-Karte 'Zugriffssicherheit' und CLI (CLI überschreibt immer die Konfiguration), IP-Allowlist gegen nicht zugelassene Clients (Loopback bleibt immer zugelassen), Token-Anmeldung ergänzt durch Kennwort mit Session-Cookie statt dauerhaftem Token im Browser; DNS-Hostnamen werden als Bind-Adresse abgelehnt."
+  },
+  {
+   "arbeitspaket": "AP14",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe-web.py",
+    "bin/vibe_harness.py",
+    "bin/web/app.js",
+    "bin/web/styles.css"
+   ],
+   "datum": "2026-11-12",
+   "grund": "Ausgabe-Tab überarbeitet (AP14): Die Ausgabeansicht zeigt den Hauptagenten dauerhaft und laufende Subagenten als Agenten-Tabs mit vollständiger Ausgabe (bis 500 Nachrichten, Text, Reasoning und Werkzeugteile); beendete Subagenten werden aus der Agentenauswahl gefiltert (die Zustandsdatei behält die erfassten Einträge), das Abfrageintervall liegt bei 2 Sekunden. Zusatzanweisungen lassen sich über /api/steer mit optionalem Session-Feld gezielt an den Hauptagenten oder einen erfassten Subagenten des aktiven Laufs richten (fremde Sessions werden abgelehnt; Protokollmarker und Rückmeldung nennen das Ziel als <Agentenname> (<Session>) bzw. nur <Session>); der neue Endpunkt /api/continue setzt nur bei gestopptem Lauf mit erfasster Session und harnessfähigem Harness fort (vibe_harness.supports: opencode wahr für steer/continue, Pi und unbekannte Harnesses falsch). Der Startbefehl übergibt die geprüfte Fortsetzungskennung als VIBE_CONTINUE_SESSION an den Läufer, der RESUME_SESSION damit vorbesetzt, sodass auch der erste Versuch und Folgepakete desselben Laufs mit opencode --session in derselben Session laufen; der Pi-Zweig erhält nie --session. Geänderte Dateien liegen im Bereich bin (docs/compatibility.md liegt außerhalb des Manifests), daher wurden Größe und SHA-256 der betreffenden files-Einträge aktualisiert und dadurch begründet."
+  },
+  {
+   "arbeitspaket": "AP15",
+   "dateien": [
+    "bin/vibe_github.py",
+    "bin/vibe_services.py"
+   ],
+   "datum": "2026-11-12",
+   "grund": "Schnelles Öffnen der Projektansicht (AP15): Das Credential (scrypt-Key-Ableitung) wird je Dashboard-Anfrage genau einmal gelöst — neu credential_for_git() — und über einen eng begrenzten Durchgangskontext (thread-lokal, Lebensdauer nur innerhalb des Kontexts, kein Cache über Anfragen) an alle git()-Aufrufe von status() und branches() weitergereicht; remotes() wird je Durchgang einmal geprüft und für Ansichtsfeld und Fernprüfung (has_origin) wiederverwendet; token_status() prüft ein bereits gelöstes Credential (project_token), ohne den Projekt-Token erneut zu entschlüsseln. Die Credential-Kette (Umgebung > Projekt-Token > legacy globaler Token), die URL-Maskierung und der remote=True-Pfad bleiben unverändert. Die Weiterreichung läuft über den Kontext statt über ein Schlüsselwort an jedem git()-Aufruf, damit bestehende Läufer, die git durch einen Stub mit enger Signatur ersetzen, weiter funktionieren. Beide geänderten Dateien liegen im Bereich bin; Größe und SHA-256 der files-Einträge wurden aktualisiert und dadurch begründet."
+  },
+  {
+   "arbeitspaket": "B11",
+   "dateien": [
+    "bin/vibe-run.sh",
+    "bin/vibe-web.py",
+    "bin/vibe_runs.py",
+    "bin/web/app.js",
+    "bin/web/styles.css"
+   ],
+   "datum": "2026-11-13",
+   "grund": "Ausgabeansicht von Grund auf neu und Agentenstopp wirklich beenden: Der Stopp beendet die Agentenprozessgruppe (TERM, KILL-Eskalation) und hält den Registerzustand fest. Der Stream-Filter erfasst Subagenten live aus fremden Session-Ereignissen und begrenzt die Zustandsdatei auf 50 Einträge. Jeder Läuferaufruf übergibt dem Filter den Versuchskontext (--attempt); die erste Session des Laufs ist die Hauptsession, damit F25-Wiederholungen als neue Hauptsession fortgesetzt werden, ohne die B11-Kinderfassung zu verlieren. Die API liefert nur Einträge des aktuellen Laufs, neueste zuerst und ohne Prompt; die Subagenten-Ausgabe wird chronologisch mit order=asc abgerufen. Die neue Ausgabeansicht zeigt Hauptagent und alle laufenden Subagenten gleichzeitig, wählt das Steuerziel per Session und bietet Fortsetzen nur bei gestopptem Lauf. Geänderte Dateien liegen im Manifestbereich bin; Größe und SHA-256 der files-Einträge wurden aktualisiert und dadurch begründet. Review Runde 2 (Medium): stop_agent_group greift bei leerer AGENT_PID im Spawnfenster auf jobs -p zurueck, damit auch in diesem Fenster kein Waise zurueckbleibt; Groesse und SHA-256 des vibe-run.sh-Eintrags wurden erneut aktualisiert und dadurch begruendet. Review Runde 3 (Minor, rein kosmetisch): Die Datei liegt seither mit 2-Leerzeichen-Einrückung vor (aus dem fortgeführten Stand des abgebrochenen Laufs); der JSON-Inhalt ist unverändert, die Einrückung ist hiermit begründet und wird fuer zukuenftige Manifest-Diffs beibehalten."
+  },
+  {
+   "arbeitspaket": "B12",
+   "dateien": [
+    "bin/vibe-web.py",
+    "bin/vibe_runs.py"
+   ],
+   "datum": "2026-11-13",
+   "grund": "Subagenten in Ausgabe nicht sichtbar (Bug): opencode ≥ 2.3 liefert Hintergrund-Subagenten; das task-Werkzeug der Hauptsession ist sofort \"completed\", während die Werkzeug-Metadaten den tatsächlichen Zustand nennen. vibe_runs.py nutzt daher den Metadaten-Status als Authorität (Eintrag \"running\", ended=0), belebt abgeschlossene Einträge durch spätere Kind-Ereignisse wieder und behandelt bereits erfasste Kind-Sessions beim direkten Aufruf weiterhin als Kind. vibe-web.py stuft im Live-Abgleich laufend markierte Einträge auf \"completed\" herab, wenn der Server die Kind-Session kennt und sie nicht aktiv führt; ohne Server bleibt der Eintrag \"running\"."
+  },
+  {
+   "arbeitspaket": "AP16",
+   "dateien": [
+    "bin/web/app.js",
+    "bin/web/styles.css"
+   ],
+   "datum": "2026-11-13",
+   "grund": "Syntaxhervorhebung in der Agentenausgabe (AP16): Die seit B11/AP14 neu gebaute Ausgabeansicht (Hauptagent und laufende Subagenten) nutzt den bestehenden F19-Highlighter renderLogChunk() statt reinem textContent; die hl-*-Farben aus bin/web/styles.css gelten über gruppierte Selektoren unverändert auch in .bv-log. Es entsteht kein zweiter Highlighter, keine neue Bibliothek und kein HTML-Inhaltspfad (DOM-only). Zeilen mit Markup-Zeichen bleiben als ein Textknoten unangetastet, damit Protokollinhalt wörtlich sichtbar und nie als HTML interpretiert wird. Live-Pfad, Steuern/Fortsetzen und die Puffergrenze von 120000 Zeichen bleiben unverändert. Beide Dateien liegen im Bereich bin; Größe und SHA-256 der files-Einträge wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "F30",
+   "dateien": [
+    "bin/vibe-web.py",
+    "bin/web/app.js",
+    "bin/web/styles.css"
+   ],
+   "datum": "2026-11-13",
+   "grund": "Sub-Agent-Ansicht (Feedback F30): GET /api/subagent-output bevorzugt die Live-Ausgabe der Kind-Session (order=asc) und nutzt die erfasste Ausgabe der Zustandsdatei nur noch als Fallback, begrenzt auf den bestehenden 64-KiB-Tail. Die Subagenten-Karten starten bei 300 px Höhe, lassen sich per Knopf im Kartenkopf nahezu ansichtsfüllend vergrößern und wieder herstellen; das Ausgabepanel scrollt bei Bedarf. Die doppelte Anzeige war kein Fehler: zwei reale Kind-Sessions (test-agent und dokumentierter Fallback tester) werden unverändert als Realität gezeigt. Drei geänderte Dateien liegen im Bereich bin, daher wurden Größe und SHA-256 der files-Einträge aktualisiert."
+  },
+  {
+   "arbeitspaket": "B13",
+   "dateien": [
+    "bin/vibe-run.sh",
+    "bin/vibe-web.py"
+   ],
+   "datum": "2026-11-14",
+   "grund": "Anweisung senden gibt Fehler (Bug B13): Läufe ohne erreichbaren gemeinsamen Server starteten mit --standalone, sodass die Agentensitzung nur im Agentenprozess lebte und das Dashboard kein Zustellziel hatte. Der Paket-Läufer startet jetzt bei Harness opencode, nichtleerer Kennwortdatei und (Sandbox an oder kein gemeinsamer Server erreichbar) einen privaten opencode-Server auf einem freien 127.0.0.1-Port, prüft dessen Gesundheit vor dem ersten Agentenaufruf, verwendet ihn zwischen Paketen wieder, schreibt Ziel und Kennwortdatei nach <Laufprotokoll>.server.json und beendet ihn beim Laufende; Übergabedatei und PID-Datei werden entfernt. Das Dashboard liest das Ziel ausschließlich als Loopback-HTTP-URL aus dieser Serverdatei und das Kennwort aus der dort genannten Datei; defekte oder fremde Serverdateien werden ignoriert und der bisherige gemeinsame Server bleibt der Rückfall. Ein erreichbarer gemeinsamer Server und Pi-Läufe bleiben unverändert. Beide geänderten Dateien liegen im Bereich bin; Größe und SHA-256 der files-Einträge wurden aktualisiert und dadurch begründet."
+  },
+  {
+   "arbeitspaket": "B14",
+   "dateien": [
+    "bin/vibe-web.py"
+   ],
+   "datum": "2026-11-14",
+   "grund": "Subagenten-Ausgabe bleibt statisch (Bug B14): Das Dashboard fragte die Live-Ausgabe der Subagenten weiterhin am gemeinsamen opencode-Server (OC_URL) ab, während der Lauf seit B13 an seinem privaten Loopback-Server arbeitet, der nur über <Laufprotokoll>.server.json bekannt ist. Dadurch lieferte /api/subagent-output nur den einmal erfassten Ersttext und die Karte fror ein. GET /api/subagent-output, /api/subagents und die Live-Erkennung nutzen jetzt steer_endpoint(name): mit Projektkontext gehen Session- und Nachrichtenabfragen authentifiziert an den privaten Laufserver, ohne gültige Serverdatei bleibt der bisherige gemeinsame Server und die erfasste Ausgabe als Rückfall. Kennwörter erscheinen nicht in Antworten oder Protokollen. Eine geänderte Datei liegt im Bereich bin; Größe und SHA-256 des files-Eintrags wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "B14",
+   "dateien": [
+    "bin/vibe-web.py"
+   ],
+   "datum": "2026-11-15",
+   "grund": "Subagenten-Ausgabe weiterhin statisch (Bug B14, erneut geöffnet): live_subagent_output fragte /message?limit=500&order=asc ab. Echtes opencode begrenzt limit auf 200 und antwortet bei 500 mit HTTP 400 InvalidRequestError (Expected a value less than or equal to 200); dadurch blieb die Live-Ausgabe leer und die Karte fiel auf den erfassten Ersttext zurück. Am laufenden System verifiziert (limit=500 → HTTP 400, limit=200&order=asc → HTTP 200). Der Nachrichtenabruf verwendet jetzt limit=200; Tests und Fakes validieren das Limit streng wie opencode. Größe und SHA-256 des files-Eintrags wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "F31",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py",
+    "bin/web/app.js"
+   ],
+   "datum": "2026-11-14",
+   "grund": "AGENTS.md je Projekt in der Assistenten-Ansicht ansehen und in den freien Teilen bearbeiten: Ansicht/Anlegen/Speichern in bin/vibe mit Digest-Schutz, GET/POST /api/agents_file und eine Karte in der bestehenden Assistenten-Ansicht; der von vibe verwaltete Regelblock bleibt schreibgeschützt. Größe und SHA-256 der geänderten files-Einträge wurden aktualisiert. Zusätzlich wurde das Manifest gegen den überarbeiteten Vorlagenstand (ddd1d4d) abgeglichen: Prüfsummen/Größen von templates/* aktualisiert, gelöschte Dateien (templates/openwrt/*, templates/common/.opencode/agents/test-agent.md) aus dem Manifest entfernt — nach Anweisung des Nutzers im Arbeitspaket F31."
+  },
+  {
+   "arbeitspaket": "F31",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh"
+   ],
+   "datum": "2026-11-14",
+   "grund": "Geerbtes OPENCODE_PASSWORD blockierte den privaten opencode-Server (Defekt-Fix, Anlass Lauf vibe-20261114-192106-c11f59): opencode v2.3 steuert den Basic-Auth des Servers auch über OPENCODE_PASSWORD, und ein gesetzter Wert schlägt OPENCODE_SERVER_PASSWORD. Der Lauf erbte über Dashboard/tmux einen veralteten 16-Zeichen-Wert, während die Gesundheitsprüfung das Kennwort aus der Laufzeitdatei (32 Zeichen) sendete — dauerhaft 401, „nicht gesund“, Laufabbruch. Der Läufer entfernt OPENCODE_PASSWORD jetzt vor der Kennwortbehandlung des privaten Servers und erneut nach dem Einlesen von .vibe/project.env (set -a würde dort definierte Werte erneut exportieren); derselbe Schutz gilt im tmux-Innenbefehl des gemeinsamen Servers. Das Kennwort kommt weiterhin ausschließlich aus der Laufzeitdatei. Beide geänderten Dateien liegen im Bereich bin; Größe und SHA-256 der files-Einträge wurden aktualisiert und dadurch begründet."
+  },
+  {
+   "arbeitspaket": "F31",
+   "dateien": [
+    "templates/android/.vibe/project.env",
+    "templates/android/AGENTS.md",
+    "templates/common/.opencode/agents/test-agent.md",
+    "templates/docker/.vibe/project.env",
+    "templates/docker/AGENTS.md",
+    "templates/generic/.vibe/project.env",
+    "templates/generic/AGENTS.md",
+    "templates/openwrt/.vibe/project.env",
+    "templates/openwrt/AGENTS.md",
+    "templates/rebuild/.vibe/project.env",
+    "templates/rebuild/AGENTS.md",
+    "templates/web/.vibe/project.env",
+    "templates/web/AGENTS.md"
+   ],
+   "datum": "2026-11-14",
+   "grund": "Manifestsync nach der Vorlagenüberarbeitung (ddd1d4d): die Projektvorlagen enthalten keine Umgebungsspezifika mehr (REVIEWER- und TESTER-Zeilen entfernt, VERIFY_QUICK/VERIFY_PACKAGE/VERIFY_FULL je Projekt zu befüllen); die Vorlage templates/common/.opencode/agents/test-agent.md und der Projekttyp openwrt sind nicht mehr Teil des Bestands. Größe und SHA-256 der zehn geänderten Einträge aktualisiert, die drei gelöschten Einträge entfernt, dadurch begründet."
+  },
+  {
+   "arbeitspaket": "REPO-AUFRÄUMEN",
+   "dateien": [
+    "bin/vibe-web.py",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-11-14",
+   "grund": "Integrationsmerge für die GitHub-Veröffentlichung: der AP12/AP13-Integrationsstand (GitHub-Vorbereitung, Dashboard für lokales Netzwerk) und der master-Stand (F31-Manifestsync) wurden in den aktuellen Stand überführt; beide Änderungssätze bleiben erhalten. AP13s Erweiterungen an bin/vibe-web.py (Zugriffssicherheit) ergänzen die F31-/AP14-Funktionalität unverändert; Größe und SHA-256 des geänderten files-Eintrags wurden aktualisiert und dadurch begründet."
+  },
+  {
+   "arbeitspaket": "AP17",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe_packages.py",
+    "bin/web/app.js"
+   ],
+   "datum": "2026-11-15",
+   "grund": "Weitere Agentenrollen tester, analyst, sonstiges und content-creator: ROLE_NAMES erweitert, Rollenauswahl der Agentenliste ergänzt und der fehlende TESTER im Preflight analog zum REVIEWER über die Rolle tester aus profiles.json aufgelöst. Größe und SHA-256 der drei geänderten files-Einträge wurden aktualisiert und dadurch begründet; der files-Eintrag von bin/vibe wich bereits am Basiscommit 35233ff von der tatsächlichen Datei ab (Manifest 263019 Bytes/7f9982fbc228…, tatsächlich 257322 Bytes) und wurde durch die AP17-Aktualisierung mitkorrigiert."
+  },
+  {
+   "arbeitspaket": "B14",
+   "dateien": [
+    "bin/vibe",
+    "scripts/setup-vibe.py"
+   ],
+   "datum": "2026-11-15",
+   "grund": "Manifestsync für die Installer-/Läufer-Überarbeitung der Veröffentlichungs-Commits 67d53bc, f609a3c und 35233ff (Größe und SHA-256 neu berechnet): die Änderungen an bin/vibe und scripts/setup-vibe.py wurden dort ohne Manifestaktualisierung integriert; die Abweichungen ließen scripts/verify.sh quick und die Paketprüfung (check-import-manifest.py) unabhängig von B14 rot bleiben. Kein Inhaltswechsel an den beiden Dateien."
+  },
+  {
+   "arbeitspaket": "AP18",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py"
+   ],
+   "datum": "2026-11-17",
+   "grund": "Kennwort der WebUI über die CLI: `vibe ui password [set [--stdin]|clear|status]` verwaltet das Anmeldekennwort des Dashboards über dieselbe Fachlogik wie die Karte „Zugriffssicherheit“ (vibe_ui_config; Eingabe unsichtbar, nie als Kommandozeilenargument). vibe-web.py lädt ui.json vor der Kennwortprüfung der Anmeldung neu, damit ein per CLI gesetztes Kennwort im laufenden Betrieb ohne Neustart wirkt. Größe und SHA-256 der beiden geänderten files-Einträge wurden aktualisiert und dadurch begründet; vorbestehende Manifest-Defekte wurden mitkorrigiert (fehlendes Komma zwischen den AP17-/B14-Einträgen, veraltete Doppelfassung im files-Eintrag von bin/vibe), da sie jede Prüfung (JSONDecodeError) blockierten. Reviewrunde 1 (Minor) umgesetzt: --stdin ist nur mit der Unteraktion set gültig (vibe ui password --stdin/clear --stdin/status --stdin brechen mit der Usage-Meldung ab, ohne ui.json zu lesen oder zu ändern); der files-Eintrag von bin/vibe wurde dafür erneut aktualisiert."
+  },
+  {
+   "arbeitspaket": "F31",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py",
+    "bin/web/app.js",
+    "templates/android/AGENTS.md",
+    "templates/docker/AGENTS.md",
+    "templates/generic/AGENTS.md",
+    "templates/rebuild/AGENTS.md",
+    "templates/web/AGENTS.md"
+   ],
+   "datum": "2026-11-17",
+   "grund": "Test-Suite-Effizienz (F31): Prüfmodus package in scripts/verify.py samt VERIFY_MODES-Menü in bin/vibe und API/Button in bin/vibe-web.py und bin/web/app.js; gestufte Prüfregeln in den Projektvorlagen (templates/*/AGENTS.md) und neuer paralleler Testläufer scripts/run-tests-parallel.py. Größe und SHA-256 der acht geänderten files-Einträge wurden aktualisiert und dadurch begründet. scripts/verify.py und scripts/run-tests-parallel.py liegen außerhalb der Manifest-Bereiche (unter scripts/ führt das Manifest nur setup-vibe.py), daher werden sie nicht als files-Einträge geführt; dies folgt dem vorhandenen Muster. Sprachangleichung: Der verwaltete Regelabschnitt „Effizienz der Prüfungen (verbindlich)“ trägt ab nun exakt die Marker der neuen Vorlagen-/Regeltests („betroffene Testmodule“, kleingeschriebenes „während der Bearbeitung“) in bin/vibe und allen fünf templates/*/AGENTS.md; die Aussage bleibt inhaltlich und verbindlich unverändert. Größe und SHA-256 dieser sechs Einträge wurden erneut aktualisiert und dadurch begründet. Bereinigung der Vorlagen: In templates/android/AGENTS.md und templates/docker/AGENTS.md stand ein zweites, unpaariges <!-- vibe:general-rules --> ohne schließenden Marker vor dem echten verwalteten Block (docker zusätzlich mit veraltetem android-dev-Text); erst nach dem Entfernen dieses veralteten Duplikat-Blocks liegt der verwaltete Block genau einmal als Markenpaar vor, damit ensure_general_rules ihn korrekt aktualisiert — bei belassenem Zustand wäre alles bis zum ersten schließenden Marker als verwalteter Block behandelt worden und ein Regel-Update hätte die projektspezifischen Kopfzeilen verschluckt."
+  },
+  {
+   "arbeitspaket": "AP19",
+   "dateien": [
+    "bin/vibe_runs.py",
+    "bin/vibe-run.sh",
+    "bin/vibe",
+    "bin/vibe-web.py",
+    "bin/web/app.js"
+   ],
+   "datum": "2026-11-18",
+   "grund": "Session Management: sessions.json-Register mit Zustandsableitung aus dem Laufregister, Erfassung der Hauptsession im Protokollfilter (Preflight ohne, Paketlauf mit Lauf-ID), CLI vibe sessions (list/limit/resume), Web-API GET/POST /api/sessions und Sessions-Karte im Dashboard; Fortsetzen weiterhin über die unveränderte AP14-Mechanik. Reviewkorrekturen: Projektauflösung über die Projektkarte im Projektfilter, Kürzung des Registers nach last_seen statt Einfügereihenfolge, überspringen beschädigter Zeitwerte in der Übersicht und korrekter Erfolgs-Toast bei abgelehntem Fortsetzen. Lint-Kommentarnachziehung: pylint protected-access an der AP19-Session-Fortsetzungsstelle in bin/vibe-web.py. Boolesche Zeitwerte gelten als unlesbar."
+  },
+  {
+   "arbeitspaket": "F32",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py",
+    "bin/web/app.js"
+   ],
+   "datum": "2026-11-19",
+   "grund": "Subagenten-Parallelisierung: Agenten außer dem Vibe-Agenten können optional Subagenten ihres eigenen Typs erlauben (permission.task, Opt-in über die Agentenverwaltung, kein Standard); Hierarchieprüfung lässt Selbstaufruf zu, prüft Vibe-Rolle und eigenen Modus, Selbstkanten gelten nicht als Zyklus. Die Invariante gilt auch bei Rollenwechsel und Rohtext (zentrale Prüfung im Speicherpfad und in agent_role_set)."
+  },
+  {
+   "arbeitspaket": "B17",
+   "dateien": [
+    "install-vibe.sh",
+    "scripts/setup-vibe.py",
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe_sandbox.py",
+    "bin/vibe_packages.py",
+    "templates/android/AGENTS.md",
+    "templates/docker/AGENTS.md",
+    "templates/generic/AGENTS.md",
+    "templates/rebuild/AGENTS.md",
+    "templates/web/AGENTS.md"
+   ],
+   "datum": "2026-11-19",
+   "grund": "Architektur: Entwicklung und Verifikation verändern die laufende Instanz nicht. setup.main nimmt environ= entgegen und löst alle Pfade (inkl. Konfigurationspfad) aus dieser Umgebung auf; --source autorisiert ein Update ausdrücklich und wird in version.json.source vermerkt; ein Guard verweigert --update auf die implizit aufgelöste, vorhandene Installation ohne --source oder --install vor jedem Schreibzugriff (dry-run erklärt nur). --skip-deps überspringt die Abhängigkeitsprüfung vollständig (fehlende Werkzeuge werden gemeldet, aber nicht mit Exit 2 bestraft), damit isolierte Läufe nicht von bewusst verborgenen Werkzeugen abhängen. install-vibe.sh nennt --source \"$KIT\". bin/vibe unterstützt --runtime für Rückfragen. bin/vibe_sandbox.py bietet extra_write_dirs/chdir und bindet autonomous.json nur lesend. bin/vibe-run.sh bereinigt die sieben VIBE_*-Pfade für Agenten und Prüfungen, setzt VIBE_VERIFY_RUNTIME nur für die Dauer eines Prüfaufrufs und wrappt bei SANDBOX=on auch Paket-/Abschlussprüfung. Neue, identische Regel im verwalteten GENERAL_RULES-Block in bin/vibe und allen fünf templates/*/AGENTS.md. Prüfsummen und Größen der elf geänderten files-Einträge wurden aktualisiert; docs/betrieb.md liegt außerhalb der Manifest-Bereiche. Review Runde 1: Android-Abschlussprüfung über verify_run; Fortsetzungsmeldungen nennen --runtime; Guard greift auch bei explizitem --install auf die laufende Installation (VIBE_INSTALL aus environ). Review Runde 2: cmd_ask-Erzeugungsmeldung sowie PREFLIGHT- und BARRIER-Hinweise in vibe_packages.py nennen den effektiven Laufzeitordner als --runtime <pfad>."
+  },
+  {
+   "arbeitspaket": "AP20",
+   "dateien": [
+    "bin/web/app.js",
+    "bin/web/styles.css",
+    "docs/import-manifest.json",
+    "docs/features/AP20-ausgabe.png"
+   ],
+   "datum": "2026-11-19",
+   "grund": "UI-Verbesserungen Ausgabe (AP20): Neue kompakte Übersicht .bv-overview über alle aktiven Agenten mit Zähler („N Subagenten“), je Zeile Name, gekürzte Beschreibung, Status-Pille und Fokus-Knopf; ein einziger panelweiter Scrollbereich (.bv-root mit overflow-x:hidden und dünner Scrollbar), weil .bv-log im Normalmodus clippt; umbrechendes CSS-Raster .bv-subs mit repeat(auto-fit,minmax(320px,1fr)) ohne horizontalen Overflow auch bei 900 px; ein geteilter Fokus-Zustand für Karten-Vergrößern-Knopf, Übersichts-Fokus und Hauptagent (Escape oder zweiter Klick stellt zurück, aria-expanded wird gepflegt, Live-Updates laufen über setText/loadChild weiter). Der B11/F30-Vertrag bleibt unverändert (Panel, sieben gleichzeitige Agentenansichten, Zielauswahl, Anweisung, Senden/Fortsetzen, renderLogChunk/hlLine DOM-only, Karten ≥ 300 px, kein Modal, keine Tabliste). Geänderte Dateien liegen im Manifestbereich bin; Größe und SHA-256 von bin/web/app.js und bin/web/styles.css wurden aktualisiert und dadurch begründet. Review-Runde 1: Der Fokus-Knopf des Hauptagenten erhielt einen Klick-Handler auf toggleFocus(data-session), womit er exakt denselben geteilten Fokus-Zustand wie Karten- und Übersichts-Knöpfe schaltet (aria-label bleibt „Hauptagent fokussieren“, aria-expanded folgt dem Zustand); die Übersichtszeilen tragen ein title-Attribut „<Agent> — <vollständige Beschreibung>“, damit der per Ellipsis gekürzte, unterscheidende Text (testerD/E/F) per Hover/Tastatur-Tooltip verfügbar bleibt); der Leerzustand .bv-overview-empty richtet sich nach der Zahl laufender Subagenten (statt nach allen Zeilen inklusive Hauptagent) und trägt den zutreffenden Text „Keine laufenden Subagenten“. Der Screenshot der neuen Ansicht liegt unter docs/features/AP20-ausgabe.png (außerhalb der Manifest-Bereiche)."
+  },
+  {
+   "arbeitspaket": "AP21",
+   "dateien": [
+    "bin/web/app.js",
+    "bin/web/index.html",
+    "bin/web/i18n.js",
+    "bin/vibe-web.py"
+   ],
+   "datum": "2026-11-19",
+   "grund": "Vollständige Übersetzung der Web-UI auf Englisch und i18n-Infrastruktur: Neue Datei bin/web/i18n.js mit den Wörterbüchern en/de (englischer Standard, deutsch auswählbar, weitere Sprachen durch zusätzliches Wörterbuchobjekt ergänzbar), API available()/current()/set()/t()/locale() plus Formatierer; index.html lädt i18n.js vor app.js und startet mit lang=\"en\"; bin/web/app.js nutzt tr() mit German-Source-Keys für alle sichtbaren Strings, neuer Sprachabschnitt im Einstellungs-Tab mit select[aria-label=\"Language\"], sprachabhängige Zahlen-/Währungsformatierung und synchrone Neübersetzung des DOM bei set() ohne Reload; bin/vibe-web.py liefert /static/i18n.js aus. Die Panels und data-Attribute des AP20-Vertrags bleiben unverändert. Review-Nachbesserung: alle verbleibenden sichtbaren deutschen Restliterale in app.js nachgezogen; clientseitige Zuordnungen STATE_LABELS/DOCTOR_LABELS/MESSAGE_MAP/MESSAGE_PHRASES und bt() für Backend-Meldungen, Sitzungszustände, Doctor-Texte und Kataloghinweise (Server-API unverändert); markerbasierte Übersetzung nur an von tr() stammenden Knoten (el() markiert Text/Attribute), danach gezieltes Neu-Rendern der aktiven Ansicht inklusive zusammengesetzter Texte; CURRENT_PROJECT-Korrektur; DTABS/COSTS_HEAD/PACKAGE_HEAD ohne zwischengespeicherte tr()-Werte; Sprachoptionen aus I18N.available(); sessionTime() mit Intl.DateTimeFormat(I18N.locale()); Test-Key aus den Produktionswörterbüchern entfernt. Prüfsummen/Größen von app.js und i18n.js erneut aktualisiert. Review-Runde 3: Projektassistent (Titel/Fragen/Hilfen/Status aus bin/vibe_guide.py) wird ueber GUIDE_TEXT/gt() englisch dargestellt, Statusvergleiche gegen Rohwerte (gefuellt/offen/fehlt, unbekannt) statt uebersetzter Texte; dynamische Doctor-Labels ueber DOCTOR_PATTERNS/MESSAGE_PHRASES (Präfix- und Musterzuordnung) in bt(); rohe r.message-Toasts und weitere Platzhalter/aria-labels ueber tr()/bt(); Doku-Zahl der Browserfaelle auf 14 korrigiert. Prüfsummen/Größen von app.js und i18n.js erneut aktualisiert. Review-Runde 4: Modellbewertungen/Werte und -labels ueber Woerterbuch in en/de (sehr schnell->very fast, hoch->high, bedingt->conditional, aufwand->effort, daten->data usw.), modelLabel() mit tr()-Text, badge() tolle Verhalten auf Rohwert undAnzeige uebersetzt, zustand.rechte und mcp badge nutzen Rohkonstanten statt boxed Strings, MCP-Toasts ueber bt(), Doku-Zahl Browserfaelle auf 15 und Trilium-Notiz ID korrigiert. Pruefsummen/Größen von app.js und i18n.js erneut aktualisiert. Review-Runde 4: Modellbewertungen und Detail-Labels ueber tr()/Woerterbuch (ASSESSMENT-Werte wie sehr schnell/gut/bedingt, Aufwand/Daten/Bild/coder/reviewer/Staerken/Schwaechen, composite \" Aufwand, Daten \"); badge() erzeugt Pill-Ton aus Rohwert und Anzeige uebersetzt; boxed-String-Vergleiche (zustand.rechte, mcp ja/nein) auf Rohkonstanten umgestellt; MCP-Toasts ueber bt(); Doku auf 15 Browserfaelle und Trilium-Notiz Vh6mV66XMgcm korrigiert. Pruefsummen/Größen von app.js und i18n.js erneut aktualisiert. Review-Runde 5: Schreibrechte-Chip nutzt parametrierten Key {{count}} Verzeichnisse (EN \"N directories\", DE \"N Verzeichnisse\", auch beim Sprachwechsel ohne Reload); ID-Status-Werte bestaetigt/entfernt ueber Woerterbuch (confirmed/removed) mit unveraenderten Rohvergleichen; MESSAGE_PHRASES um testnamensspezifische und doppelte Eintraege bereinigt. Pruefsummen/Größen von app.js und i18n.js erneut aktualisiert. Review-Runde 5: Die DETAILZEILE \"Als entfernt geführt seit ...\" wurde als zusammengesetzter Textknoten beim Sprachwechsel nicht übersetzt; sie ist jetzt in einzelne von tr() markierte Textknoten zerlegt (Als entfernt geführt / seit / Quelle), sodass retranslateDOM sie ohne Neuladen korrekt umschaltet. Prüfsumme/Größe von app.js aktualisiert."
+  },
+  {
+   "arbeitspaket": "AP21",
+   "dateien": [
+    "bin/vibe-web.py",
+    "bin/vibe_ui_config.py",
+    "bin/web/app.js",
+    "bin/web/index.html",
+    "bin/web/i18n.js",
+    "scripts/setup-vibe.py"
+   ],
+   "datum": "2026-11-19",
+   "grund": "AP21 v2: Sprache ist eine GLOBALE vibe-Einstellung (ui.json `language`, Default `en`): neue globale Navigationsseite Settings mit `select[aria-label='Language']`, `GET/POST /api/language` + `<html lang>`/`<meta name=\"vibe-language\">` in `page()`; Sprachumschalter von Projekt-Einstellungs-Tab entfernt (es gibt keine per-Projekt-Einstellungen); `bin/vibe_ui_config.py`: LANGUAGES/DEFAULT_LANGUAGE/validate_language; `scripts/setup-vibe.py` liefert `bin/web/i18n.js` (Installation-Lücke); Render-Renn-Schutz in app.js (RENDER_TOKEN, renderStale-Guards in setTab/rerenderView/detail/settings/projects/agents/mcp/env/costs/security); Sprach-Texte in dictionaries (`Sprache gespeichert`, `Could not save the language:`, `(noch kein Commit)`); Tests: test_ap21_i18n.py (29 Fälle: Meta-Vorrang, /api/language, HTML-Injektion, ui_ui.json-Roundtrip), test_ap21_i18n_ui.py (25 Fälle: globale Sprachwahl, Persistenz über Reload/neuen Context, kein Projekt-Sprachschalter, POST-Fehler-Rückfall), Installation-Vollständigkeit (WEB_FILES == bin/web-Dateien incl. i18n.js; test_setup_vibe/test_install_lifecycle/test_b17_isolation/test_ap16_syntax_highlighting aktualisiert)."
+  },
+  {
+   "arbeitspaket": "B20",
+   "dateien": [
+    "bin/web/app.js",
+    "bin/web/styles.css",
+    "bin/web/i18n.js"
+   ],
+   "datum": "2026-11-20",
+   "grund": "Ausgabeansicht: Vorschaufenster (Haupt + Subs) in der Standardansicht scrollbar (overflow-y: auto), Autoscroll an den Fuße; Sub-Agenten-Toggles einheitlich 'Fokus'/'Fokus beenden' (Decision A); i18n-Schlüssel 'Subagent fokussieren' en/de; bewusste Contrakt-Änderung per B20 (AP20: Normalmodus clippt)."
+  },
+  {
+   "arbeitspaket": "AP1",
+   "dateien": [
+    "bin/vibe-run.sh",
+    "bin/vibe_sandbox.py",
+    "docs/features/AP1.md",
+    "docs/import-manifest.json",
+    "TICKETS.md"
+   ],
+   "datum": "2026-11-20",
+   "grund": "AP1: Der private opencode-Server merkt sich das Zielverzeichnis (realpath) in <log>.server.json; eine gesunde, aber für ein anderes Verzeichnis gestartete Instanz wird beendet und neu gestartet. Damit schreibt der Paketagent nach Preflight-Assistenz ($P) und beim Wechsel zwischen Arbeitskopien ($WT) in die richtige Sandbox. Die opencode-DB der Sandbox wird vor dem bwrap-Aufbau aus der Host-DB (XDG_DATA_HOME oder ~/.local/share/opencode) nur lesend vorbereitet: Schema aller Tabellen/Indizes sowie Zeilen aus credential, account, account_state, control_account und migration; keine Sitzungen, Nachrichten, Blobs oder kv-Modelle. Bestehende Sandbox-DB mit credential-Zeilen bleibt unverändert, eine leere credential-Tabelle wird in einer Transaktion ergänzt. Die Legacy-auth.json-Bindung bleibt erhalten. Größe und SHA-256 von bin/vibe-run.sh und bin/vibe_sandbox.py wurden aktualisiert und begründet."
+  },
+  {
+   "arbeitspaket": "B1",
+   "dateien": [
+    "bin/vibe-run.sh",
+    "docs/features/B1.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-11-20",
+   "grund": "B1 'Models in project config are ignored': bin/vibe-run.sh liest jetzt alle Modellüberschreibungen aus <Projekt>/.vibe/agents.json (modelle) und überträgt sie als OPENCODE_CONFIG_CONTENT an opencode run und den privaten opencode serve, damit auch vom Orchestrator gestartete Subagenten die Projektmodelle statt ihrer globalen Frontmatter-Modelle verwenden. Vorhandene JSON-/JSONC-Inline-Konfiguration wird semantisch erhalten (Kommentare und Trailing Commas zulässig, Strings mit '//' bleiben unangetastet); Projektmodelle gewinnen auch bei vorhandener agents-Map, das Legacy-Schema agent bleibt kompatibel. Ohne Projektmodelle bleiben OPENCODE_CONFIG_CONTENT und die bisherige Shared-Server-Wahl exakt unverändert; mit Projektmodellen wird kein gemeinsamer Server ohne Laufkonfiguration weiterverwendet (--standalone ohne Kennwortdatei, privater Server mit Kennwortdatei). Ungültige Projekt- oder Inline-Konfiguration scheitert verständlich vor dem Agentenstart, ohne Konfigurationsinhalte oder Geheimnisse zu protokollieren. Hauptagent --model, Pi, globale Agentendateien und agents.json bleiben unverändert; kein eval, keine neue Dependency und keine neue Installationsdatei. Review Runde 2: Nur FileNotFoundError gilt als 'keine Projektmodelle', ein sonst nicht lesbarer Projektpfad bricht verständlich ab; der Trailing-Comma-Lookahead überliest Kommentare (Kommentare werden beim Entfernen als Whitespace ersetzt), und ein nicht abgeschlossener /*-Blockkommentar bricht fail-closed ab statt bis zum Dateiende entfernt zu werden. Größe und SHA-256 von bin/vibe-run.sh wurden erneut aktualisiert und begründet."
+  },
+  {
+   "arbeitspaket": "AP22",
+   "dateien": [
+    "bin/vibe-web.py",
+    "bin/web/classic.html",
+    "bin/web/i18n.js",
+    "bin/web/index.html",
+    "bin/web/nova-activity.js",
+    "bin/web/nova-agents.js",
+    "bin/web/nova-core.js",
+    "bin/web/nova-home.js",
+    "bin/web/nova-output.js",
+    "bin/web/nova-project.js",
+    "bin/web/nova-settings.js",
+    "bin/web/nova.css",
+    "scripts/setup-vibe.py",
+    "tests/browser/test_ap22_home_ui.py",
+    "tests/browser/test_ap22_settings_ui.py",
+    "tests/browser/test_ap22_shell_ui.py",
+    "tests/unit/test_ap21_i18n.py",
+    "tests/unit/test_ap22_web_routes.py",
+    "tests/unit/test_b17_isolation.py",
+    "tests/unit/test_install_lifecycle.py",
+    "tests/unit/test_setup_vibe.py",
+    "tests/unit/test_web_modularization.py",
+    "tests/unit/test_web_ui_nonmodal.py",
+    "tests/unit/web_page.py"
+   ],
+   "datum": "2026-11-20",
+   "grund": "Neue Standard-UI unter / mit den nova-Dateien (Shell, Designsystem und Ansichten); die alte UI bleibt vollständig unter /classic erreichbar. Neue Paritäts-Endpunkte /api/limits, /api/gates, /api/runs, /api/emu und /api/paths über die bestehenden Dienste. WEB_FILES und Importmanifest ergänzt, Bestandstests auf /classic umgestellt."
+  },
+  {
+   "arbeitspaket": "AP22",
+   "datum": "2026-11-20",
+   "dateien": [
+    "bin/web/index.html",
+    "bin/web/nova.css",
+    "bin/web/nova-core.js",
+    "bin/web/nova-home.js",
+    "bin/web/nova-settings.js",
+    "bin/web/nova-project.js",
+    "bin/web/nova-activity.js",
+    "bin/web/nova-output.js",
+    "bin/web/nova-agents.js",
+    "bin/web/i18n.js",
+    "docs/import-manifest.json"
+   ],
+   "grund": "AP22 Design-Fix-Runde nach visueller Abnahme (website-vision): Glocken-Popover zeigte [object HTMLDivElement] (Knotenbau-Korrektur, echter Leerzustand, Schließen per Knopf/Escape, schließt bei Seitenwechsel, Marker-Reset); Theme-Umschalter und Einstellungs-Auswahl sind jetzt beidseitig synchron (auch auto); Primärknöpfe im Dunkelmodus tragen eigene Theme-Tokens und erreichen messbaren Kontrast (8,14:1) statt der früheren hellen Fläche; Mobile-Navigation als eigenes Overlay mit linksbündigen Einträgen und Akzentbalken statt der gebrochenen Vollzeile; Kopfleisten-Ziele >= 44px mit Beschriftung; Startseite zeigt Projekte zuerst, Einstiegshinweise als kompakte Chips, genau eine Primäraktion, Klartext 'Offene Arbeitspakete', Pfade gekürzt mit Vollpfad im Titel; Zugriffssicherheit trennt Anmeldung (prominent) von Netzwerk (experts, mit Neustart-Warnung); Feature-Schalter in drei Gruppen mit je einer Laien-Erklärung; Typo-/Radius-/Abstands-Skala vereinheitlicht, Fokus-Ringe in beiden Themes; Stub-Ansichten mit ehrlichem Leerzustand und Skeleton statt Meilenstein-Jargon. Sprache unveraendert (Englisch Standard, global umschaltbar, AP21). Alle A-Suites bleiben gruen (19 + 12 + 6 + 10); verify quick nach Manifest-Aktualisierung gruen."
+  },
+  {
+   "arbeitspaket": "AP22",
+   "datum": "2026-11-20",
+   "dateien": [
+    "bin/vibe-web.py",
+    "bin/web/i18n.js",
+    "bin/web/index.html",
+    "bin/web/nova-activity.js",
+    "bin/web/nova-agents.js",
+    "bin/web/nova-core.js",
+    "bin/web/nova-output.js",
+    "bin/web/nova-project.js",
+    "bin/web/nova-settings.js",
+    "bin/web/nova.css",
+    "tests/unit/test_ap22_web_routes.py"
+   ],
+   "grund": "AP22 Meilenstein B/C + Polier-Runde: vollstaendige Projektansicht (Held mit Laufsteuerung, Uebersicht, Arbeit-Board in vier Statusspalten, Assistent, Projekteinstellungen mit Team-Zuordnung und Feature-gefuhrten Bereichen), Live-Ausgabe mit Haupt-/Subagenten, Steuern, Fortsetzen und DOM-only-Syntaxhervorhebung (hl-*), Aktivitaet mit Laeufen/Sessions/Fragen, Agentenverwaltung mit 4-Schritt-Wizard und Ein-Seiten-Editor inkl. Rohmodus/Sicherungen/Projektzuordnung, erweiterte Einstellungen (Modellkatalog, Profile mit Vorschau, MCP mit maskierten Geheimnissen, Kosten, Harness, Umgebung mit Doctor/Pfaden/Fritz/Emulator/Server, Laufregister mit Prune). Session-Limit erhaelt CLI-Paritaet: POST /api/sessions action=limit (Validierung vor Schreibvorgang, SessionRegistry.set_limit). Shell-Chrome-Texte laufen ueber tr(), i18n-Duplikate bereinigt. Alle neun AP22-Browser-Suiten (85 Faelle) und die Unit-Routen gruen; verify quick nach Manifest-Aktualisierung gruen."
+  },
+  {
+   "arbeitspaket": "AP22",
+   "datum": "2026-11-20",
+   "dateien": [
+    "bin/web/index.html",
+    "bin/web/nova.css",
+    "bin/web/nova-core.js",
+    "bin/web/nova-home.js",
+    "bin/web/nova-project.js",
+    "bin/web/nova-agents.js",
+    "bin/web/nova-activity.js",
+    "bin/web/i18n.js"
+   ],
+   "grund": "AP22 Kosmetik-Runde nach visueller Endabnahme: Karten trennen Titel/Beschreibung sauber (Board/Feedback, Basics als Definitionsliste), leere Held-Badges versteckt (Verzweigung/Typ erst mit Wert), Uebersicht-Ladeskeleton statt leerem Bereich, Wizard-Schrittindikator (Schritt X von 4) mit deaktiviertem Zurueck und sekundaerem Abbrechen, freundliche Leerzustaende der Aktivitaet, Dunkel-Primarknopf als echte Flaeche (Weiss auf #3b6fe0, ~4,6:1), Guide-Schliessen in der Kopfzeile, Ordnerpfade mit Ellipsis (Vollpfad im Titel), Mobile-Scrim hinter der Navigation. Vier neue i18n-Schluessel, Duplikat-Scan 0. Alle Suiten gruen (21 Unit + 28 + 31 + 26 Browser), validiert in einem sauberen Referenz-Worktree."
+  },
+  {
+   "arbeitspaket": "AP22",
+   "datum": "2026-11-20",
+   "dateien": [
+    "bin/web/nova-project.js",
+    "bin/web/nova-core.js",
+    "bin/web/nova-agents.js",
+    "bin/web/nova-activity.js",
+    "bin/web/i18n.js",
+    "tests/browser/test_ap22_project_ui.py",
+    "tests/browser/test_ap22_activity_ui.py",
+    "tests/browser/test_ap22_agents_ui.py"
+   ],
+   "grund": "AP22 Review-Fix-Runde (5 Medium-Befunde aus docs/reviews/AP22-review-1.md, Testfirst mit dokumentierter Rotphase): Git-&-GitHub-Bereich vollstaendig (Aktivierung, Token speichern/loeschen mit maskiertem Status, Verbindungs-pruefung, Branchliste mit Checkout, Pull ff-only, Push mit Quell-/Ziel-Branch, Issues, Label-gefilterter Import, Merge-Request mit zweistufiger Bestaetigung — Spiegel der klassischen UI-Payloads); Glocke listet jetzt alle drei Vertragsquellen (offene Fragen, blockierte Pakete, fehlgeschlagene Läufe) mit Ziel-Links; Aktivitaet erhaelt Zusammenfassungs-Kacheln (running/questions/blocked) und zeilenlokales Stoppen; Agentenverwaltung ist Scope-faehig (Karten-Badges global/projekt, Editor-Route #/agents/<scope>/<name>, Laden/Speichern/Loeschen/Kopieren im gewaehlten Geltungsbereich, Karten-Loeschknopf mit Bestaetigung) — kein globaler Agent wird mehr bei projektbezogener Arbeit ueberschrieben. Alle 17 neuen Faelle gruen, alle 85 Bestandsfaelle unveraendert gruen; i18n ohne Duplikate (999 Schluessel je Sprache)."
+  },
+  {
+   "arbeitspaket": "AP22",
+   "datum": "2026-11-20",
+   "dateien": [
+    "bin/web/nova.css",
+    "bin/web/nova-activity.js",
+    "bin/web/i18n.js"
+   ],
+   "grund": "AP22 letzte Kosmetik-Runde nach visueller Bestaetigung: Agenten-Kopfzeile mit 16px Abstand, Ticket-ID und Status-Badge auf gemeinsamer Baseline (8px Gap), konditionale Session-Beschriftung (Neue Key ' Fuer dieses Projekt sind keine Sitzungen aufgezeichnet.'), Agentenname mit Ellipsis und nicht umbrechenden Badges, Board-Spalten min 280px (Mobil einspaltig unveraendert), Wizard-Schrittanzeige als CSS-Fuellbalken, Kachelzahlen mit vollem Kontrast/Gewicht, Scrim auf 0.55. Alle betroffenen Suiten gruen (70 Faelle), i18n ohne Duplikate (999/999)."
+  },
+  {
+   "arbeitspaket": "AP2-Korbat",
+   "datum": "2026-11-21",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/web/app.js",
+    "bin/web/i18n.js",
+    "bin/web/nova-project.js",
+    "templates/common/opencode.json",
+    "docs/import-manifest.json"
+   ],
+   "grund": "Agenten-Markdowns erzeugen opencode-v2-Berechtigungsblöcke (permissions-Regelliste, shell statt bash, subagent statt task); die opencode-eigenen Subagenten general/explore sind in der Projekt-Agentenauswahl umschaltbar und mit eigenem Modell belegbar (Projektdatei Version 3 mit opencode-Abschnitt); der Läufer mischt diese Einträge in OPENCODE_CONFIG_CONTENT (disabled nur in der agents-Map, nie in der Legacy-agent-Map)."
+  },
+  {
+   "arbeitspaket": "AP4-Korbat",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe-web.py",
+    "bin/vibe_github.py",
+    "bin/vibe_packages.py",
+    "bin/vibe_runs.py",
+    "bin/web/app.js",
+    "bin/web/nova-project.js",
+    "templates/android/AGENTS.md",
+    "templates/docker/AGENTS.md",
+    "templates/generic/AGENTS.md",
+    "templates/rebuild/AGENTS.md",
+    "templates/web/AGENTS.md"
+   ],
+   "datum": "2026-11-21",
+   "grund": "Arbeitspaket-Abschlussprozess für GitHub-verknüpfte Projekte überarbeitet: Runner-eigene Abschlussfolge mit ensure-mergeable, PR-only-Standard und per-Projekt-Auto-Merge (GITHUB_AUTO_MERGE) inklusive begrenzter Reparaturrunde, Worktree-Registry mit Reconnect, Session-Worktree-Anbindung, Pruning-Fetch, Upstream bei Verknüpfung, worktree-bewusstes Branch-Löschen, Kollisionsprüfung inkl. Remotes/Worktrees, Paketabschluss per 'vibe package close'; Regeldedupe im verwalteten AGENTS.md-Block und kanonischer Git-Workflow in SPEC.md; GUI: Auto-Merge-Checkbox, Nova-Link/Unlink/Fetch, Session- und Paketabschluss-Anzeige."
+  },
+  {
+   "arbeitspaket": "AP4-Korbat",
+   "datum": "2026-11-21",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py",
+    "bin/web/nova-project.js",
+    "docs/import-manifest.json"
+   ],
+   "grund": "Review-Runde 1 (docs/reviews/AP4-Korbat-review-1.md, 3 Minor-Befunde): POST /api/sessions action=continue reicht den Session-Worktree-/Paket-Anhang (resume_package/resume_worktree/resume_branch) an vibe.cmd_run weiter; resume_worktree/resume_branch werden im tmux-Startbefehl mit shlex.quote abgesichert; 'vibe github <projekt> status' zeigt Auto-Merge (ja/nein) an; Nova-Überblicks-Tab blendet den Paket-/Worktree-Anhang der Session ein. Da drei Programmdaten geändert wurden, sind Größe und SHA-256 der betreffenden files-Einträge aktualisiert und dadurch begründet."
+  },
+  {
+   "arbeitspaket": "B18",
+   "dateien": [
+    "bin/vibe_harness.py",
+    "bin/vibe-web.py",
+    "bin/web/nova-settings.js",
+    "bin/web/app.js",
+    "bin/web/i18n.js",
+    "docs/handbuch.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-11-21",
+   "grund": "Harness nur auswählbar, wenn installiert: POST /api/harness use prüft vor dem Speichern vibe_harness.probe(chosen); nicht installierte Harnesses (Pi) werden abgelehnt (400, „Auswahl nicht gespeichert.“). Neue action=install führt vibe_harness.install aus (Registry-Befehl aus setup_plan; npm install -g --ignore-scripts @earendil-works/pi-coding-agent für Pi) und meldet Code/Ausgabe/erneutes Probe zurück. Nova und Classic zeigen nicht installierte Optionen deaktiviert mit Suffix „ (nicht installiert)“ und einem Installieren-Knopf mit Feedback-Bereich; Übernehmen setzt die Auswahl auf den persistierten Wert zurück. Neue deutsche i18n-Schlüssel „Installieren“ und „ (nicht installiert)“; Handbuch: neuer Abschnitt Harness-Auswahl unter Umgebung und Release; Manifest: Größe/SHA-256 der fünf Programmdateien aktualisiert. Review-Runde 1 (4 Low-Befunde) eingearbeitet."
+  },
+  {
+   "arbeitspaket": "AP5-Korbat",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe_github.py",
+    "bin/vibe_packages.py",
+    "bin/web/app.js",
+    "bin/web/i18n.js",
+    "bin/web/nova-project.js",
+    "scripts/verify.py",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-11-21",
+   "grund": "NameError-Artefakte in init/Übernahme behoben (Meldung nur bei neu angelegter Test-Agent-Vorlage); read-only-Einwegtransport von .vibe/project.env in Arbeitskopien; VERIFY_PACKAGE_TESTS entkoppelt den Paketnachweis vom Vollmodus und der Verify-Tempfpfad ist kurz (vv-/VIBE_VERIFY_TMP); neuer Ticket-Zustand ‚WARTET AUF MERGE' (statt BLOCKIERT) für PR-only-Pakete inkl. GUI; ensure-mergeable löst das Git-Credential aus dem Projektpfad."
+  },
+  {
+   "arbeitspaket": "AP3-Korbat",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py",
+    "bin/vibe_github.py",
+    "bin/vibe_packages.py",
+    "bin/vibe_issues.py",
+    "bin/web/i18n.js",
+    "bin/web/nova-project.js",
+    "scripts/setup-vibe.py",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-11-22",
+   "grund": "GitHub-Issues-Sync (Opt-in nur bei exakt GITHUB_ISSUES_ENABLED='1'): neues Backbone bin/vibe_issues.py (REST ausschließlich über die vibe_github-Helper) mit Pull/Push/Close und State-Aktionen; Parser in bin/vibe liest Status/GitHub additiv, Draft-Auswahl in bin/vibe_packages.py, Web-API/CLI in bin/vibe-web.py und bin/vibe, Nova-Oberfläche in bin/web/nova-project.js mit i18n-Keys in bin/web/i18n.js. Review-Runde 1: scripts/setup-vibe.py installiert vibe_issues.py (sonst ModuleNotFoundError nach Installation); Beschreibungs-Folgezeilen aus Issue-Bodies werden beim Schreiben entschärft (Steuer-/Markerzeilen wie Status:/GitHub:/Art:/Priorität:/Abhängigkeiten:/BLOCKIERT:/WARTET AUF MERGE:/Commit: wirken nicht mehr als Metadaten); Nova zeigt die gelbe Pille auch für 'In Progress' und Zustandsaktionen für GH-<n>-Karten ohne Verweiszeile. Größe und SHA-256 der geänderten Manifest-Dateien aktualisiert und dadurch begründet."
+  },
+  {
+   "arbeitspaket": "B4",
+   "dateien": [
+    "scripts/setup-vibe.py"
+   ],
+   "datum": "2026-11-22",
+   "grund": "Installersperre blockiert Aktualisierung trotz leerem Laufregister (Bug B4): eine vorhandene, aber leere (oder nur aus Leerraum bestehende) runs.json wird wie eine fehlende Datei behandelt und sperrt nicht; nicht-leerer unlesbarer Inhalt bleibt konservativ ein Sperrgrund. Größe und SHA-256 des files-Eintrags von scripts/setup-vibe.py aktualisiert."
+  },
+  {
+   "arbeitspaket": "F33",
+   "datum": "2026-11-21",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py",
+    "bin/web/i18n.js",
+    "bin/web/nova.css",
+    "bin/web/index.html",
+    "bin/web/nova-core.js",
+    "bin/web/nova-home.js",
+    "bin/web/vibe.svg",
+    "bin/web/nova-agents.js",
+    "bin/web/nova-widgets.js",
+    "bin/web/nova-activity.js",
+    "bin/web/nova-settings.js",
+    "docs/import-manifest.json"
+   ],
+   "grund": "F33 (UI-Überarbeitung Nova) in Arbeit: Backend-Verträge umgesetzt (POST /api/agent action=backup ohne Versionswarnung, AGENTS.md-Sicherung/Wiederherstellung mit agents_file_backup_dir, GET/POST /api/global_agents_file, globale Modellpreise action=prices_global mit Rangfolge Projekt > global > Katalog und global_prices in Übersicht/Detail, STATIC_FILES-Einträge vibe.svg/nova-widgets.js); bin/web/nova.css vollständig überarbeitet (mattes Frosted Glass, 12 Akzentpaletten hell/dunkel, Sidebar-Breitbild ab 1280px, F33-Stilblöcke WP1-WP5); bin/web/i18n.js um F33-Koordinationsblöcke ergänzt. Da Programmdaten geändert wurden, sind Größe und SHA-256 der vier betreffenden files-Einträge aktualisiert und dadurch begründet. Merge origin/dev (AP5-Korbat 4cbf70d, B18 d53efa4): alle drei aenderungen-Datensaetze erhalten; Größe/SHA-256 von bin/vibe, bin/vibe-web.py und bin/web/i18n.js auf den gemergten Stand neu berechnet. CSS-Defektreparatur: backdrop-filter von Karten entfernt (Kompositierungs-/Timing-Defekt mit nv-slide-in und asynchronem Render belegt; Blur bleibt auf Header/Sidebar/Schublade/Toasts) und das Breitbild-Grid auf body:has(aside.nv-side) eingegrenzt — im sauberen HEAD-Vergleich validiert (AP22 Shell/Home/Settings/Activity grün)."
+  },
+  {
+   "arbeitspaket": "F33",
+   "datum": "2026-11-22",
+   "dateien": [
+    "bin/web/nova-agents.js",
+    "bin/web/nova-widgets.js",
+    "bin/web/nova-project.js",
+    "bin/web/nova-output.js",
+    "bin/web/nova.css",
+    "bin/web/i18n.js"
+   ],
+   "grund": "F33 (Nova-UI) abgeschlossen: WP2 Combobox/Agentenliste/Wizard/Editor (Combobox bin/web/nova-widgets.js überall, 5-Schritt-Wizard mit Rechte-Schritt und Einsatzart-Erklaerungen, primary nur ohne bestehenden Primaeragenten, Review einfach/formatiert mit stickyer Aktionsleiste, Abbruch-Inlinewarnung, Editor lazy Projektzuordnungen, dynamischer Rohtext-Umschalter mit Speichermodus-Hinweis, Backup ohne Versionswarnung, Kopieren mit Zielbestaetigung und Sprung, agent-back deterministisch zur Liste, animation-fill-mode backwards behebt den abgefangenen Combobox-Klick); WP3 Projektdetail (Uebersicht ohne Leitfaden-Link mit Autonom-Zeile und Pause-Pille im Held, Work mit Suche/Erledigte-Filter/Priorisierungsleiste (Drag/Pfeile/Reset/Badges)/Karten-Clamp/sichtbaren Bearbeiten-Loeschen-Knoepfen/bearbeitbarem Feedback/Kennungsvorschlag hoechsteNummer+1, Beschreibung-Tab ohne Notiz mit Status-Pillen und Antwort-Speichern ohne Voll-Neurender, Settings-Tab mit AGENTS.md-Sektion oben inkl. Backup/Restore und globalem readonly-Hinweis, Team-Modell-Combobox, GitHub-Branch-Erklaerungen, Auto-Merge-Schalter); WP4 Ausgabe (Fokus/Vergroessern statt Highlight mit Escape/Zweitklick-Ende, Steuerblock sticky unter der Statuszeile, Subagenten-Anweisung mit session, pre-wrap-Overflow); i18n-Zentralintegration (93 en-Uebersetzungen in den F33-Bloecken WP2-WP6, de-Dict unberuehrt nach Bestandskonvention). Bestandstests vertragsgemaess angeglichen (AP22 agents/project/settings, Shell-Race-Synchronisation, Playwright-Regex-Defekt, case-insensitive Label-Muster, flacher GET-/kanonischer Verwaltungsblock-Vertrag). Da Programmdaten geaendert wurden, sind Groesse und SHA-256 der fuenf betreffenden files-Eintraege aktualisiert und dadurch begruendet."
+  },
+  {
+   "arbeitspaket": "AP6-Korbat",
+   "dateien": [
+    "bin/vibe-run.sh",
+    "bin/vibe_packages.py",
+    "bin/vibe_sandbox.py",
+    "templates/web/.vibe/project.env",
+    "templates/docker/.vibe/project.env",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-11-22",
+   "grund": "Test-Hygiene und Vorlagen-Fix (Audit AP10): VIBE_CLEAN_ENV entfernt zusaetzlich VIBE_UI_BIND, VIBE_UI_PORT und GITHUB_AUTO_MERGE (HOME bleibt bewusst fuer git/opencode, Home-Isolation in den Test-Harnesses); vibe_sandbox.py setzt VIBE_SANDBOX_ACTIVE=1 per --setenv in jeden Sandbox-Start, damit die Endpruefung verschachtelte bwrap-Laeufe erkennt; die Vorlagen web und docker fuehren wieder ihre dokumentierten Standardwerkzeuge (web: git node npm, docker: git docker) statt der Merge-Artefakte aus generic. Groesse und SHA-256 der geaenderten Manifest-Dateien aktualisiert. Nachtrag: merge_package verwirft vor dem ff-Merge nur die lokal geaenderten Dateien der Merge-Differenz HEAD..Branch (AGENTS.md eingeschlossen) und protokolliert den Verwurf; dirty Notizen, die der Branch nicht anfasst, bleiben unangetastet. Root-Cause F27: copy_work_notes ueberspringt eine uncommittet geaenderte AGENTS.md (weder Paketbranch noch Abschluss-Merge), command_copy_notes meldet das als HINWEIS."
+  },
+  {
+   "arbeitspaket": "AP23",
+   "dateien": [
+    "bin/vibe_keys.py",
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "docs/features/AP23.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-11-22",
+   "grund": "Key Management umgesetzt: bin/vibe_keys.py (neu) enthaelt reines Python-AES-GCM, den 0600-Vault keys.json mit AAD-Bindung, add/select/list/remove sowie den atomaren opencode-auth-sync mit Reset; bin/vibe bietet vibe keys add/select/list/remove mit getpass-Eingabe; bin/vibe-run.sh synchronisiert vor dem Agentenstart und entfernt die Harness-Zugangsdaten nach wait wieder. Groesse und SHA-256 von bin/vibe und bin/vibe-run.sh aktualisiert, neuen files-Eintrag fuer bin/vibe_keys.py aufgenommen."
+  },
+  {
+   "arbeitspaket": "B6",
+   "dateien": [
+    "bin/vibe_packages.py",
+    "bin/vibe",
+    "docs/features/B6-statusmarken.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-11-22",
+   "grund": "Statusmarken (BLOCKIERT:/WARTET AUF MERGE:) zaehlen nur an Statuspositionen (letzte nichtleere Blockzeile oder Kopffeld vor Beschreibung:/Erwartet:); Freitext-Einfuegungen zaehlen nicht; spaeteste Position gewinnt, BLOCKIERT schlaegt WARTET im Kopffeld; Laeufer und Oberflaeche nutzen die gemeinsame Erkennung; Idempotenzpruefung der mark-Befehle strikt."
+  },
+  {
+   "arbeitspaket": "AP23",
+   "dateien": [
+    "bin/vibe_keys.py",
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "docs/features/AP23.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-11-22",
+   "grund": "Key Management umgesetzt: bin/vibe_keys.py (neu) enthaelt reines Python-AES-GCM, den 0600-Vault keys.json mit AAD-Bindung, add/select/list/remove sowie den atomaren opencode-auth-sync mit Reset; bin/vibe bietet vibe keys add/select/list/remove mit getpass-Eingabe; bin/vibe-run.sh synchronisiert vor dem Agentenstart und entfernt die Harness-Zugangsdaten nach wait wieder. Groesse und SHA-256 von bin/vibe und bin/vibe-run.sh aktualisiert, neuen files-Eintrag fuer bin/vibe_keys.py aufgenommen."
+  },
+  {
+   "arbeitspaket": "F34",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py",
+    "bin/vibe_runs.py",
+    "bin/vibe_ui_config.py",
+    "scripts/setup-vibe.py",
+    "bin/web/nova-evals.js"
+   ],
+   "datum": "2026-11-22",
+   "grund": "F34 WP7: Löschschutz für abgeschlossene Einträge, Sitzungslimit je Projekt und gesammelte Schranken per API, Monatswerte in den Kosten, Währung in ui.json samt /api/ui_settings, Bereinigung abgeschlossener Läufe sowie Registrierung des Platzhalters bin/web/nova-evals.js für die Auswertungen."
+  },
+  {
+   "arbeitspaket": "AP7-Korbat",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe_packages.py",
+    "scripts/verify.sh",
+    "scripts/verify.py",
+    "scripts/verify_engine.py",
+    "scripts/run-tests-parallel.py",
+    "tests/verify-baseline.json",
+    "templates/android/AGENTS.md",
+    "templates/docker/AGENTS.md",
+    "templates/generic/AGENTS.md",
+    "templates/rebuild/AGENTS.md",
+    "templates/web/AGENTS.md",
+    "docs/features/AP7-Korbat.md",
+    "docs/betrieb.md",
+    "docs/checkliste.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-11-23",
+   "grund": "verify.sh wird zur einzigen Prüfschnittstelle (Single Source of Truth): dünnes Frontend scripts/verify.sh, neuer Kern scripts/verify_engine.py (Isolation unverändert, Modi quick/package/full, Selbstreferenz-/Tiefenwächter, Baseline-Dreizustands-Auswertung mit Exit 0/3/5/6/7) und scripts/verify.py als Compat-Shim. run-tests-parallel.py liefert einen strukturierten --report-Bericht; tests/verify-baseline.json ist die kanonische Baseline (Schema v1, min_tests=2000, envs leer). vibe-run.sh erhält einen Hash-/Diff-Wächter für die transportierten .vibe-Dateien, vibe_packages.py transportiert zusätzlich .vibe/verify-baseline. GENERAL_RULES und alle fünf templates/*/AGENTS.md tragen die angepasste Effizienz-Sektion und die neue Baseline-Disziplin."
+  },
+  {
+   "arbeitspaket": "B7",
+   "dateien": [
+    "bin/vibe",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-11-23",
+   "grund": "Subagenten-Policy-Erhalt beim Vorlagen-Rendering (Bug B7): agent_render_fields liest vor dem Anwenden einer Rechte-Vorlage die Subagenten-Policy der Eingabedatei (agent_task_policy) und stellt sie nach dem Preset-Rendering im v2-permissions-Block wieder her; ohne vorhandene Freigabe bleibt der Vorlagen-Standard 'subagent * deny' unangetastet, damit der Block weiterhin als reine Vorlage erkennbar ist. Explizite Auswahl (task_all/task_allowed) gewinnt unverändert. Größe und SHA-256 des files-Eintrags von bin/vibe aktualisiert und dadurch begründet."
+  },
+  {
+   "arbeitspaket": "GH-46",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe_packages.py",
+    "templates/generic/AGENTS.md",
+    "templates/docker/AGENTS.md",
+    "templates/web/AGENTS.md",
+    "templates/rebuild/AGENTS.md",
+    "templates/android/AGENTS.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-11-23",
+   "grund": "generische GENERAL_RULES von projektspezifischen Test-Implementierungen befreit (verify.sh-Vertrag, Baseline-Disziplin) und auf die Prüfbefehle in .vibe/project.env zurückgeführt; Baseline-Transport und -Hashwächter für Arbeitskopien entfernt; erste committete Baseline für pi-aarch64-py3.14-namespaces"
+  },
+  {
+   "arbeitspaket": "GH-48",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe-web.py",
+    "bin/vibe_github.py",
+    "bin/vibe_guide.py",
+    "bin/vibe_issues.py",
+    "bin/vibe_packages.py",
+    "bin/vibe_tickets.py",
+    "bin/web/app.js",
+    "bin/web/nova-project.js",
+    "templates/android/AGENTS.md",
+    "templates/docker/AGENTS.md",
+    "templates/generic/AGENTS.md",
+    "templates/rebuild/AGENTS.md",
+    "templates/web/AGENTS.md",
+    "templates/common/FEEDBACK.md",
+    "templates/common/TICKETS.md"
+   ],
+   "datum": "2026-11-24",
+   "grund": "Ticketsystem auf einen maschinenlesbaren Speicher umgestellt: Arbeitspakete, Bugs und Feedback sind einheitliche Tickets in .vibe/tickets.json (Laufzeitstand, nie committet) mit Typ, Zustand und Nachweisfeldern; getrennte TICKETS.md/FEEDBACK.md entfallen. Der Runner transportiert nur das aktuelle Ticket als TICKET-<ID>.json in die Arbeitskopie und übernimmt den feldbasierten Abschluss (state/commit/test) in den Ticketspeicher."
+  },
+  {
+   "arbeitspaket": "GH-57",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py",
+    "bin/vibe_services.py",
+    "bin/web/index.html",
+    "bin/web/nova-agents.js",
+    "bin/web/nova-core.js",
+    "bin/web/nova-project.js",
+    "bin/web/nova-settings.js",
+    "bin/web/nova-widgets.js",
+    "bin/web/nova.css"
+   ],
+   "datum": "2026-11-24",
+   "grund": "UI-Ueberarbeitung Settings: responsive Shell mit sticky/floating Navigation und Scroll-Sync, gemeinsame Edit-View (>=30% Breite, mobil Vollbild), Modell-Combobox/Confirm/StateBadge als gemeinsame Komponenten, Sektionen AGENTS.md (Backup/Restore), Appearance, Access (Neustart-Knopf mit execv und Token-Erhalt), Features (Scroll-Erhalt), Limits (Schalter), Guards (Global-Kontext, Wirksam-Vorschau), Modelle (Refresh-Cache mit Stand), Profile (vier geschuetzte Standardprofile, Default-Kette, Backup/Restore), MCP (Hinzufuegen, Badge), Harness; toter Doppelcode in vibe-web.py entfernt."
+  },
+  {
+   "arbeitspaket": "GH-60",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py",
+    "bin/vibe_github.py",
+    "bin/vibe_opencode.py",
+    "bin/vibe_packages.py",
+    "bin/vibe_runs.py",
+    "bin/web/app.js",
+    "bin/web/nova-evals.js",
+    "bin/web/nova-project.js",
+    "bin/web/nova.css"
+   ],
+   "datum": "2026-11-24",
+   "grund": "Code Janitor Runde: vollstaendiger Scan des Produktstands durch sieben parallele Janitor-Agenten mit disjunktem Dateibesitz; belegte, verhaltensneutrale Altlasten entfernt (toter Code mit Repo-weit null Referenzen, ungenutzte Importe/Namen, exakt duplizierte Bloecke konsolidiert: Preisvalidierung bin/vibe, Register-Sperre bin/vibe_runs.py, Zielpfad-Map scripts/vibe-desktop.py, tote CSS-Selektoren nova.css). Alle Fix-Klassen verhaltensbewahrend, je gezielt vorhandene Testmodule gruen; Empfehlungen fuer verhaltensrelevante Funde liegen in docs/features/GH-60.md."
+  },
+  {
+   "arbeitspaket": "GH-58",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe-web.py",
+    "bin/vibe_packages.py",
+    "bin/vibe_questions.py",
+    "bin/web/app.js",
+    "bin/web/i18n.js",
+    "bin/web/nova-project.js"
+   ],
+   "datum": "2026-11-24",
+   "grund": "Autonomer Modus wird ignoriert (GH-58): zentraler Waechter in vibe_questions.create verhindert Rueckfragen im autonomen Modus (AutonomousActiveError, es entsteht keine Datei); cmd_ask loest das Projekt aus Arbeitskopien ueber die Worktree-Registry, behandelt ein leeres --project wie nicht angegeben (keine Waechter-Umgehung) und lehnt die Frage mit direkter Rueckmeldung ab (Exit 0); vibe autonomous liest --runtime; Preflight-/Schranken-Assistenz entscheidet im Wettlauf autonom statt abzubrechen; Laufhinweis und Dashboard (best-effort Steer, Zustellgrund im Laufprotokoll) informieren den Agenten ueber Moduswechsel; Erklaer- und Tooltip-Texte der Autonomiekarte (nova und classic) und des Autonom-entscheiden-Knopfs auf die neue Semantik umgestellt, i18n je Schluessel mit EN-Uebersetzung und de-Identitaetspaar."
+  },
+  {
+   "arbeitspaket": "GH-56",
+   "dateien": [
+    "bin/vibe-web.py",
+    "bin/vibe_tickets.py",
+    "bin/web/nova-core.js",
+    "bin/web/nova-project.js",
+    "bin/web/nova-widgets.js",
+    "bin/web/nova.css"
+   ],
+   "datum": "2026-11-24",
+   "grund": "Projektansicht Work: Kanban-Board (Draft/Ready/Running) mit Karten-Badges, Details/Resume, Drag-and-Drop mit Geist/Einfuegemarke/Rollback und persistenter Vertikalreihenfolge; mobil Liste statt Board und Priorisierung ausschliesslich fuer Ready; Zustands- und Typfilter samt Suche; vollhoeher Ticket-Editor mit sessionweiter Breite und mobil Vollbild; manuelles Schliessen mit Bestaetigungsdialog (eigene API-Aktion close, Done-Invariante bleibt fuer den Laeufer erhalten)."
+  },
+  {
+   "arbeitspaket": "GH-47",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py",
+    "bin/vibe_github.py",
+    "bin/vibe_issues.py",
+    "bin/vibe_packages.py",
+    "bin/vibe_tickets.py",
+    "bin/web/app.js",
+    "bin/web/i18n.js",
+    "bin/web/nova-project.js"
+   ],
+   "datum": "2026-11-24",
+   "grund": "GitHub-Issues-Sync-Verbesserung: genau ein Sync-Button statt dreier (Issues laden/importieren entfallen), verbundenes Löschen per Best-effort-Close mit Tombstone github_deletions, bidirektionaler Text-Sync mit lokal-gewinnt-Konflikt (gh_text-Basislinie), open-Ready-Label-Fix, Zustandssteuerung draft/open/in-progress und Draft-Laufdisziplin."
+  },
+  {
+   "arbeitspaket": "B1",
+   "dateien": [
+    "bin/vibe-run.sh",
+    "bin/vibe-web.py",
+    "bin/vibe_issues.py",
+    "bin/vibe_packages.py",
+    "bin/vibe_tickets.py",
+    "bin/web/i18n.js",
+    "bin/web/nova-project.js"
+   ],
+   "datum": "2026-11-24",
+   "grund": "B1 Ticketlogik: genau ein Tickettyp-Feld (feature/bug/feedback) statt doppelter Kategorie/Tickettyp ohne 'Paket'; Editor aendert nie den Zustand (nur explizite Wechsel); Anlage einheitlich ueber /api/ticket action=add mit type (verbunden: Issue zuerst, GH-<n>); Laeufer mark_start/mark-start (open -> in-progress, idempotent, nicht blockierend) mit GitHub-Label-Sync; feature teilt den AP-Auto-ID-Zaehler"
+  },
+  {
+   "arbeitspaket": "GH-76",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe_harness.py",
+    "bin/vibe-run.sh",
+    "bin/web/app.js",
+    "bin/web/i18n.js",
+    "templates/android/AGENTS.md",
+    "templates/docker/AGENTS.md",
+    "templates/generic/AGENTS.md",
+    "templates/rebuild/AGENTS.md",
+    "templates/web/AGENTS.md"
+   ],
+   "datum": "2026-11-25",
+   "grund": "Versteckte Plattform-Anweisungen statt eines sichtbaren AGENTS.md-Regelblocks: bin/vibe_harness.py enthaelt den englischen Plattformtext und schreibt ihn als platform_instructions.md in den Zustandsordner; bin/vibe delegiert das neue Subkommando und entfernt GENERAL_RULES/ensure_general_rules samt Aufrufen; bin/vibe-run.sh uebergibt die Datei jedem opencode-Lauf ueber OPENCODE_CONFIG_CONTENT.instructions und nutzt dafuer den privaten Server. Die fuenf Projektvorlagen verlieren den verwalteten Block. app.js und i18n.js machen blockfreie AGENTS.md-Dateien vollstaendig bearbeitbar und beschreiben die byte-identische Erhaltung eines Legacy-Blocks. Groesse und SHA-256 der betroffenen Dateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-80",
+   "dateien": [
+    "bin/vibe_harness.py"
+   ],
+   "datum": "2026-11-25",
+   "grund": "Nachtrag zum Manifest: die Aenderung der Plattform-Anweisungen in bin/vibe_harness.py aus PR #79 wurde nicht im Manifest erfasst; Groesse und SHA-256 werden nachgezogen."
+  },
+  {
+   "arbeitspaket": "GH-88",
+   "dateien": [
+    "bin/web/nova-output.js",
+    "bin/web/nova.css"
+   ],
+   "datum": "2026-11-25",
+   "grund": "Kleine UI-Verbesserungen der Ausgabe: Autoscroll folgt nur am Log-Ende, gemeinsames responsives Kartenraster fuer Haupt- und Subagentenkarten, CSS-Klassen statt Inline-Styles an den Vorschaukarten, Entfernen der Statuszeile. Groesse und SHA-256 der betroffenen Dateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-94",
+   "dateien": [
+    "bin/web/nova.css"
+   ],
+   "datum": "2026-11-25",
+   "grund": "Neue Oberflaeche auf das Designsystem \"Precise Frames x Technical Density\" umgestellt: der zugelieferte Style-Guide liegt unveraendert als docs/style.html bei (docs ist nicht im Manifest-Scope). Matte, deckende Token-Flaechen statt Glas/Blur/Transparenz, kleine Radien (2/3/4/6 px), 34-px-Controls, 22-px-Badges sowie 42x12-Toggle mit 22-px-Thumb, 11-px-uppercase-Tabellenkoepfe und 2-px-Fokus-Outline mit 1-px-Abstand. Inter/JetBrains-Mono-Stacks ohne Netzanfrage. Alle 12 Akzent-IDs und der Standard blau bleiben; indigo/cyan/green/orange nutzen die gedaempfte Referenzpalette in hell und dunkel. Klassische UI unveraendert. Groesse und SHA-256 von bin/web/nova.css wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-99",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe-web.py",
+    "bin/vibe_usage.py",
+    "bin/vibe_runs.py",
+    "bin/vibe_tickets.py",
+    "bin/web/nova-project.js",
+    "bin/web/nova-settings.js",
+    "bin/web/nova.css",
+    "scripts/setup-vibe.py"
+   ],
+   "datum": "2026-11-26",
+   "grund": "Arbeitspakete sind der dauerhafte Bezugspunkt fuer Sessions und Kosten: Zuordnung am Paket, Wiederaufnahme und Bereinigung nur bei Erfolg, persistierte Paketkosten und Entfernung des Einstellungs- und Executionspfads von Run behaviour. bin/vibe_limits.py entfaellt, bin/vibe_usage.py ist der neue lesende Verbrauchs-Flush. Groessen und SHA-256 der betroffenen Manifest-Dateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-130",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py",
+    "bin/vibe_models.py",
+    "bin/web/i18n.js",
+    "bin/web/nova-settings.js"
+   ],
+   "datum": "2026-11-29",
+   "grund": "GH-130: Der Modell-Refresh verwirft den alten Cache, fragt alle Modelle und Anbieter des Harness ab, laedt den models.dev-Katalog (auch per VIBE_MODELS_DEV_URL oder file://-URL), ordnet Details zu und schreibt den Cache atomar neu. Unbekannte IDs behalten einen erklaerenden Hinweis; models.dev-Felder gewinnen, lokale Katalogdaten fuellen Luecken. Fehler aller Quellen werden gesammelt und in einer Meldung zusammengefasst; Teilerfolge bleiben nutzbar, ein Lauf ohne Modelle schreibt nichts. Neu sind der taegliche Scheduler ab dem Web-Start, models_refresh_if_due sowie die aggregierte HTTP-Antwort und die Nova-Detailfelder mit Quelle und Datum. Groessen und SHA-256 der betroffenen Manifest-Dateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-131",
+   "dateien": [
+    "bin/web/i18n.js",
+    "bin/web/nova-agents.js",
+    "bin/web/nova-project.js",
+    "bin/web/nova-settings.js",
+    "bin/web/nova-widgets.js",
+    "bin/web/nova.css"
+   ],
+   "datum": "2026-11-29",
+   "grund": "GH-131: Ueber der Nova-Modellliste und in jeder Modell-Combobox stehen dynamische Schnellfilter. Die Achsen Anbieter, Modellfamilie, Kontext, maximale Ausgabe, Bild-Eingabe, Preis und Status entstehen aus den aktuell verfuegbaren Modellen und ihren Modelldetails; reine Katalogeintraege ohne Live-Modell bleiben aussen vor. Leere und bedeutungslose Werte erzeugen keine Option, eine Achse erscheint ab zwei Werten. Alle Leisten teilen den Zustand je Achse, filtern als UND, lassen sich gemeinsam zuruecksetzen und ziehen Liste wie Dropdown sofort nach. In Comboboxen wirkt zuerst die Suche, dann die Filter; der Suchtext bleibt beim Filtern erhalten. Groessen und SHA-256 der betroffenen Manifest-Dateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-133",
+   "dateien": [
+    "bin/vibe-web.py",
+    "bin/vibe_packages.py",
+    "bin/vibe_tickets.py",
+    "bin/web/i18n.js",
+    "bin/web/nova-project.js",
+    "bin/web/nova.css"
+   ],
+   "datum": "2026-11-29",
+   "grund": "GH-133: Laeufer-Tickets tragen ein eigenes Badge und sind von der Priorisierung ausgenommen; weder Board noch Priorisierungsleiste bieten fuer sie Ziehen oder Pfeilknoepfe. Entwuerfe haben keine Prioritaet mehr: normalize verwirft einen alten Wert, priority_view blendet Entwuerfe aus order aus, priority/standard_key ignorieren Legacy-Werte und normalize_order entfernt Entwurfs-IDs; ein Statuswechsel nach Entwurf bereinigt PACKAGE_ORDER sofort. Board und Leiste teilen eine Ordnung am Wurzelknoten der Arbeitsansicht: POST /api/priority liefert die frische Ansicht, die beide Darstellungen ohne NV.render uebernehmen; nach Statuswechseln wird /api/priority neu geladen und in place angewandt. Ein externer Laufstart oder -stopp wird von der Laufabfrage erkannt und laedt die Arbeitsansicht einmalig neu, damit Karten, Badges und Ziehbarkeit dem Store folgen. Groessen und SHA-256 der betroffenen Manifest-Dateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-153",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-web.py",
+    "docs/features/GH-153.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-03",
+   "grund": "AP-REFACTOR-02: Der Import von bin/vibe und bin/vibe-web.py löst keine Pfade mehr und führt keine Dateisystem- oder Konfigurationsarbeit aus. get_paths() löst genau einmal beim ersten Bedarf auf und füllt die abgeleiteten Modulnamen mit setdefault, damit Test-Overrides wie cli.TPL erhalten bleiben; ein PEP-562-__getattr__ hält PATHS/PORT für bestehende Aufrufer lesbar. Die beim Import nur gelesene Umgebung wird für die spätere Auflösung festgehalten, damit Test- und Neustartverhalten unverändert bleiben. Größe und SHA-256 der beiden geänderten Programmdateien wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-154."
+  },
+  {
+   "arbeitspaket": "GH-150",
+   "dateien": [
+    "bin/vibe-run.sh",
+    "bin/vibe_runner.py",
+    "bin/vibe_runner_git.py",
+    "bin/vibe_runner_tmux.py",
+    "scripts/setup-vibe.py"
+   ],
+   "datum": "2026-12-03",
+   "grund": "GH-150: Die Logik von bin/vibe-run.sh ist nach Python verlagert (vibe_runner.py, vibe_runner_git.py, vibe_runner_tmux.py); das Shell-Skript ist ein duenner Wrapper, der Python findet und den Exit-Code weitergibt. scripts/setup-vibe.py fuehrt die neuen Programmdateien in PROGRAM_FILES. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-153/GH-154."
+  },
+  {
+   "arbeitspaket": "GH-149",
+   "dateien": [
+    "bin/web/app.js",
+    "bin/web/classic.html",
+    "bin/web/i18n.js",
+    "bin/web/index.html",
+    "bin/web/nova-core.js",
+    "bin/web/nova-project.js",
+    "bin/web/nova-settings.js",
+    "bin/vibe-web.py",
+    "scripts/setup-vibe.py",
+    "bin/web/i18n-core.js",
+    "bin/web/i18n-en-1.js",
+    "bin/web/i18n-en-2.js",
+    "bin/web/i18n-de-1.js",
+    "bin/web/i18n-de-2.js",
+    "bin/web/app-core.js",
+    "bin/web/app-state.js",
+    "bin/web/app-ui.js",
+    "bin/web/app-api.js",
+    "bin/web/app-router.js",
+    "bin/web/app-views.js",
+    "bin/web/app-shell.js",
+    "bin/web/nova-core-base.js",
+    "bin/web/nova-core-shell.js",
+    "bin/web/nova-project-core.js",
+    "bin/web/nova-project-list.js",
+    "bin/web/nova-project-actions.js",
+    "bin/web/nova-project-status.js",
+    "bin/web/nova-project-detail.js",
+    "bin/web/nova-settings-base.js",
+    "bin/web/nova-settings-models.js",
+    "bin/web/nova-settings-mcp.js",
+    "bin/web/nova-boot.js"
+   ],
+   "datum": "2026-12-03",
+   "grund": "GH-149: Die klassischen Browserdateien i18n.js, app.js und nova-project.js sind verhaltensneutral in ES-Module aufgeteilt; ihre Top-Level-Namen bleiben über window-Bruecken und explizite window-Zuweisungen fuer mutablen Zustand erreichbar. Zusaetzlich wurden die beiden verbleibenden Dateien ueber 50 KB (nova-core.js, nova-settings.js) in Module zerlegt und die beiden HTML-Seiten laden alle Skripte als type=module in der bisherigen Reihenfolge; nova-boot.js startet die Nova-Shell erst nach allen Ansichtsmodulen. bin/vibe-web.py fuehrt die neuen Dateien in der expliziten STATIC_FILES-Freigabeliste, scripts/setup-vibe.py in WEB_FILES. Groesse und SHA-256 der betroffenen Manifest-Dateien wurden aktualisiert."
+  },
+ {
+  "arbeitspaket": "GH-148",
+  "dateien": [
+   "bin/vibe",
+   "bin/vibe_runner.py",
+   "bin/vibe_runner_git.py",
+   "bin/vibe_runner_tmux.py",
+   "bin/vibe-web.py",
+   "bin/vibe_autonomous.py",
+   "bin/vibe_cli.py",
+   "bin/vibe_gates.py",
+   "bin/vibe_github.py",
+   "bin/vibe_guide.py",
+   "bin/vibe_harness.py",
+   "bin/vibe_issues.py",
+   "bin/vibe_keys.py",
+   "bin/vibe_usage.py",
+   "bin/vibe_mcp.py",
+   "bin/vibe_models.py",
+   "bin/vibe_opencode.py",
+   "bin/vibe_packages.py",
+   "bin/vibe_paths.py",
+   "bin/vibe_permissions.py",
+   "bin/vibe_projects.py",
+   "bin/vibe_questions.py",
+   "bin/vibe_remote.py",
+   "bin/vibe_runs.py",
+   "bin/vibe_sandbox.py",
+   "bin/vibe_services.py",
+   "bin/vibe_settings.py",
+   "bin/vibe_storage.py",
+   "bin/vibe_tickets.py",
+   "bin/vibe_tmux.py",
+   "bin/vibe_ui_config.py"
+  ],
+  "datum": "2026-12-03",
+  "grund": "GH-148: Ruff, Black und mypy sind in pyproject.toml konfiguriert und auf die Python-Dateien in bin/ angewendet (einheitliche Formatierung, Importordnung, Type Hints), ohne funktionale Aenderungen; bin/web bleibt ausgenommen. Groesse und SHA-256 der 31 betroffenen Manifest-Dateien wurden aktualisiert. Die Manifest-Pflege ist die notwendige Paketausnahme."
+ }
+ ],
+ "files": [
+  {
+   "bytes": 7,
+   "path": "VERSION",
+   "sha256": "8da6a2ee5c36bb2770de645cbcd689209f5935b380d68729e107d0250a633b53"
+  },
+  {
+   "bytes": 5771,
+   "path": "bin/vibe",
+   "sha256": "14f4fbb3997a4a112d5af0b8918214564a52d9654d3006bc66c6edc43e936afe"
+  },
+  {
+   "bytes": 893,
+   "path": "bin/vibe-run.sh",
+   "sha256": "8b4f5850bc31cb687e688169e6e92bfec34484867afcc60be5d83a7ea676f9c1"
+  },
+  {
+   "bytes": 110158,
+   "path": "bin/vibe_runner.py",
+   "sha256": "a5429b670c8f034bad60e4aa41ba6b134a24c59f4ec0707afb296366b12a305a"
+  },
+  {
+   "bytes": 5287,
+   "path": "bin/vibe_runner_git.py",
+   "sha256": "f2992ebe639cb72f0ac527aaf9e8495e2cf803a7665fa6f85b966dca75910ff5"
+  },
+  {
+   "bytes": 1796,
+   "path": "bin/vibe_runner_tmux.py",
+   "sha256": "f7996a6e4d86ee48d5f90be1decea7af31c44e4424209a2be52dda66d60b89af"
+  },
+  {
+   "bytes": 156793,
+   "path": "bin/vibe-web.py",
+   "sha256": "a240002c59b10df0bb69318f718c199a7b0fcca0f1da20dbf5c8b99f6076164a"
+  },
+  {
+   "bytes": 5148,
+   "path": "bin/vibe_autonomous.py",
+   "sha256": "67786f599154a9d780ed134f5584ced5c7c3cfcd1f045b437767ba367dcacf5a"
+  },
+  {
+   "bytes": 117924,
+   "path": "bin/vibe_cli.py",
+   "sha256": "8cbb45bb416717dba24f9b4640e6080cad2c0a069f921114542b93947dc357d8"
+  },
+  {
+   "bytes": 163820,
+   "path": "bin/vibe_core.py",
+   "sha256": "513da1c6af1555aa5e415e16a0fc2074c715f060b95c40c32f7319a1b604c7ca"
+  },
+  {
+   "bytes": 10353,
+   "path": "bin/vibe_gates.py",
+   "sha256": "9bedb843c4f5d38eb6317e662330b2a0489b10547da1c908fc8100f5ce1c9be7"
+  },
+  {
+   "bytes": 79884,
+   "path": "bin/vibe_github.py",
+   "sha256": "163cd2767247e1fde899ca4fda7489433535d7036705432ebc619d49f79e0427"
+  },
+  {
+   "bytes": 27608,
+   "path": "bin/vibe_guide.py",
+   "sha256": "ebac1396795537f9aeea633744f250b87bcb43c437844f0cca06c3477bc4bbc7"
+  },
+  {
+   "bytes": 28538,
+   "path": "bin/vibe_harness.py",
+   "sha256": "9a3923922aed0525eceb4c10132b14d63395f6041b9154713f2a3c7bf94ca1c4"
+  },
+  {
+   "bytes": 20560,
+   "path": "bin/vibe_issues.py",
+   "sha256": "72251faa74d6773f84b95d0dbf319c0ee4ac6425403a385c0eef76f4901699fd"
+  },
+  {
+   "bytes": 22602,
+   "path": "bin/vibe_keys.py",
+   "sha256": "1caaab29f86093c78c84019ec5b91358c93f5a3a1f23e02834741db240e9a7bb"
+  },
+  {
+   "path": "bin/vibe_usage.py",
+   "bytes": 11532,
+   "sha256": "c1dcb921bdd2a626ab23d8888510ffd9c869df65d7d36788cfd46d2e56fb8edc"
+  },
+  {
+   "bytes": 58575,
+   "path": "bin/vibe_mcp.py",
+   "sha256": "7e49a3196cec95ca2108a9858d092d232eb5f86cf297cf87ac0de19940bab70b"
+  },
+  {
+   "bytes": 33756,
+   "path": "bin/vibe_models.py",
+   "sha256": "7e893800897cb4b9ed8545dcf9bf5c64132f99fb7e11d83d776e6b97686c0a7a"
+  },
+  {
+   "bytes": 16849,
+   "path": "bin/vibe_opencode.py",
+   "sha256": "a243aac28e837d29e0529d24da94f60917d2bfcaa9e965d492f5981278af0b96"
+  },
+  {
+   "bytes": 85434,
+   "path": "bin/vibe_packages.py",
+   "sha256": "51fb5a33133e10072ca7f05b356f2c9b5447f8219db8af9636ee6dd3b51de9a6"
+  },
+  {
+   "bytes": 22395,
+   "path": "bin/vibe_paths.py",
+   "sha256": "be44953b77248e238e8ecc700a346ce5a6c75e244a81d649249fa6c7a84905d8"
+  },
+  {
+   "bytes": 5731,
+   "path": "bin/vibe_permissions.py",
+   "sha256": "3260d890d8b16ff14c688022c9223e9a3cbc9dc00897bbbe4e0051dc23481ade"
+  },
+  {
+   "bytes": 5447,
+   "path": "bin/vibe_projects.py",
+   "sha256": "de9cd794d30786c5085a124d40242462b6785757ec093d916b015e3f2e739245"
+  },
+  {
+   "bytes": 12212,
+   "path": "bin/vibe_questions.py",
+   "sha256": "ba9ff5c1816f042a0ef6c0703a4cc4314cbf98d3f20e2048a88db0c9c12a0460"
+  },
+  {
+   "bytes": 38656,
+   "path": "bin/vibe_remote.py",
+   "sha256": "b3d2ba9d769efd10d76472b0cc767d64530b6d58e965580f258052f587d2234f"
+  },
+  {
+   "bytes": 82011,
+   "path": "bin/vibe_runs.py",
+   "sha256": "7dda7f5f3fe873e98e9fc9456c81ff67d7be2bcf3897506c236c714c9336236c"
+  },
+  {
+   "bytes": 53974,
+   "path": "bin/vibe_sandbox.py",
+   "sha256": "65610afe8d69f55a0d1e0477398e1bc307126405cca9abaf42240bdf5a82ba80"
+  },
+  {
+   "bytes": 16854,
+   "path": "bin/vibe_services.py",
+   "sha256": "b8d715831c5869cf431b6c50cc8771abf7913b8e5ed6e42c7852c0ce5f5e7cc0"
+  },
+  {
+   "bytes": 12251,
+   "path": "bin/vibe_settings.py",
+   "sha256": "55cf89f9fab792d169eb7c0454bfcf2753b0090fe69eeb26df2a48fcf1bfd3ed"
+  },
+  {
+   "bytes": 29577,
+   "path": "bin/vibe_storage.py",
+   "sha256": "966143e26dbd874f8c1293df0a76816c2cdef15ddff1bb149e071dfc5a944c21"
+  },
+  {
+   "bytes": 29788,
+   "path": "bin/vibe_tickets.py",
+   "sha256": "04b3836cbcd5130475898fc27cbbe39ec924a642d3702a49994aa047a29f8b60"
+  },
+  {
+   "bytes": 11471,
+   "path": "bin/vibe_tmux.py",
+   "sha256": "16bf74c119a7e80fa0b75d86518f59ef986f4ce79f80b75e05fd820dd3f712d4"
+  },
+  {
+   "bytes": 12404,
+   "path": "bin/vibe_ui_config.py",
+   "sha256": "43b74a45563273151be1eec14eb4f676f17152e32e57c1a531e6f3b535de89f4"
+  },
+  {
+   "bytes": 3441,
+   "path": "bin/web/i18n.js",
+   "sha256": "a71d1975ea8f67f7170dcc79dcd0385b34de6279f98f6313250d9a5d266b844d"
+  },
+  {
+   "bytes": 4548,
+   "path": "bin/web/index.html",
+   "sha256": "3b8336fe8751a0dd262a4b28e26702e91d3d499ce4e8f8ebe640b187b4fb2529"
+  },
+  {
+   "bytes": 8567,
+   "path": "bin/web/nova-activity.js",
+   "sha256": "25ec1850cdd7923d7d480d73a03d8f8e2430b961d6695868c28a51e07b5ce180"
+  },
+  {
+   "bytes": 43083,
+   "path": "bin/web/nova-agents.js",
+   "sha256": "41e93147fc0287acb6264d4ecc980320fe59e5d8e62dba2f756e2a3592cd17e3"
+  },
+  {
+   "bytes": 424,
+   "path": "bin/web/nova-core.js",
+   "sha256": "f2e2811c97466cefec7451c44cd1186eabf216b26cb03415fa208e71ff957594"
+  },
+  {
+   "path": "bin/web/nova-evals.js",
+   "bytes": 41634,
+   "sha256": "23da90c9c7b6087fb81b28a760fa2db28a21708c1b3749e50702debdcb49925d"
+  },
+  {
+   "bytes": 15427,
+   "path": "bin/web/nova-home.js",
+   "sha256": "73082caafddfb60938ed0e74c738a217d8b46d3ab7b92b2395ad03068d812a77"
+  },
+  {
+   "bytes": 37852,
+   "path": "bin/web/nova-output.js",
+   "sha256": "a55523e510012153743b3c7f277125fe466a742c7e9ac0e230886a6586d2f1d6"
+  },
+  {
+   "bytes": 36663,
+   "path": "bin/web/nova-project.js",
+   "sha256": "933d9e103cec00194b2a2ec87c425c5e060231ae5c223e9afd9f53b89a985348"
+  },
+  {
+   "bytes": 338,
+   "path": "bin/web/nova-settings.js",
+   "sha256": "d2b3a70398bfd8f61d450b5b2c35229770e3dc31b800e7d0bf791e2af682c41a"
+  },
+  {
+   "bytes": 24745,
+   "path": "bin/web/nova-widgets.js",
+   "sha256": "5153d258e7fdff9e4a6d37ff8042c9b93a0f7f2efff854b4f68c59d37bce7630"
+  },
+  {
+   "bytes": 85408,
+   "path": "bin/web/nova.css",
+   "sha256": "6df779f3f9c65a6d03ed9bdde4ec0e1049c46424fec6ef5969005e472456e671"
+  },
+  {
+   "bytes": 332,
+   "path": "bin/web/vibe.svg",
+   "sha256": "56b03e0b2fdb7960520d7f100b0bcf67e91b1c35f17bb5b9d892d653ce6c3faa"
+  },
+  {
+   "bytes": 34162,
+   "path": "data/models.json",
+   "sha256": "abdbe9d9b2c0896d6a632a5a8140c38bf7b61e9bf9b64a7cca03bd33a5ea6751"
+  },
+  {
+   "bytes": 404,
+   "path": "install-vibe.sh",
+   "sha256": "9cfa27971f1d08d8f87ff46cefc7d927f49b27e22f2b24a6eade954da4b8a3ec"
+  },
+  {
+   "bytes": 79981,
+   "path": "scripts/setup-vibe.py",
+   "sha256": "f47e5e2d314a48c62d9081cf466f5ce45ef1dac87e13ed9ade685e4025bfc8ce"
+  },
+  {
+   "bytes": 377,
+   "path": "setup-vibe.cmd",
+   "sha256": "eba97b935ea1d943c402c41cac96872d782a0f62e724f0e96f29e9e16a500c52"
+  },
+  {
+   "bytes": 359,
+   "path": "templates/android/.vibe/project.env",
+   "sha256": "b45ed5e95c842e67dbecf165bb6096ec9c513cc431ede7442cd4bbad9ed0e806"
+  },
+  {
+   "bytes": 958,
+   "path": "templates/android/AGENTS.md",
+   "sha256": "cad6aa1030e801cfdaeb25daccf90e6633728f8844c35a3ff3409d91192638fa"
+  },
+  {
+   "bytes": 522,
+   "path": "templates/android/scripts/emulator-start.sh",
+   "sha256": "70b7415a36c7c1409838ee998b22c3b2576d6965c1b09334fe5b917300235fa9"
+  },
+  {
+   "bytes": 87,
+   "path": "templates/android/scripts/emulator-stop.sh",
+   "sha256": "b9ebb326ec3a44655c9ab0ee4341a53e367d65d81fb103cb9206db15e533aee6"
+  },
+  {
+   "bytes": 138,
+   "path": "templates/android/scripts/verify.sh",
+   "sha256": "d9972b72b48d370baf15a0e495c7bc3bf5b44e53bc63332da7d31e7eb69287c5"
+  },
+  {
+   "bytes": 199,
+   "path": "templates/common/opencode.json",
+   "sha256": "c7b5f4e754661eabdf02ecf6a9c799e52c194126fa2df6dea2d725109d19e8b3"
+  },
+  {
+   "bytes": 348,
+   "path": "templates/docker/.vibe/project.env",
+   "sha256": "da366d196e69282f922723f0a0755f9cfe167d1dd210737668df0d8b76b71b8a"
+  },
+  {
+   "bytes": 572,
+   "path": "templates/docker/AGENTS.md",
+   "sha256": "301463bb243a18ae97923bd29ded6affe914037c8944ee65e03e39ccedcb1b56"
+  },
+  {
+   "bytes": 354,
+   "path": "templates/generic/.vibe/project.env",
+   "sha256": "63c0ebab49aa870ae5e5f731890cce3f0ce2859364152c00b64cb89e3e6d9ae5"
+  },
+  {
+   "bytes": 257,
+   "path": "templates/generic/AGENTS.md",
+   "sha256": "7d2d4688da0a03636adc2255ee18957d84300dd1c425c48cb90f8017334745e3"
+  },
+  {
+   "bytes": 670,
+   "path": "templates/rebuild/.opencode/agents/rebuild-architecture.md",
+   "sha256": "8ce7fa84467c6ed0d62db5a736902604958d382e9275a69fe15dd76113a866e2"
+  },
+  {
+   "bytes": 524,
+   "path": "templates/rebuild/.opencode/agents/rebuild-ci.md",
+   "sha256": "d7e19b8f5a447f93c303f5a4327ea0330e9f581e101b2a6d2814627c5cfafedd"
+  },
+  {
+   "bytes": 765,
+   "path": "templates/rebuild/.opencode/agents/rebuild-discovery.md",
+   "sha256": "99767a5b5ca1d9c3385309f83c853819d3969967c7d1254e7429512f9538d722"
+  },
+  {
+   "bytes": 659,
+   "path": "templates/rebuild/.opencode/agents/rebuild-implementation.md",
+   "sha256": "1d9b054e84fcd61464b373fbf82d1643895007f45f6643a5ea9f56abc43deef2"
+  },
+  {
+   "bytes": 818,
+   "path": "templates/rebuild/.opencode/agents/rebuild-orchestrator.md",
+   "sha256": "2528c921eb3aaba2d56726c7223dd1d69ec67d6a6fa63587a24217021202543e"
+  },
+  {
+   "bytes": 657,
+   "path": "templates/rebuild/.opencode/agents/rebuild-packaging.md",
+   "sha256": "e70b5b2a783e02d7aa3950d9976d4ea8ed134aa1bff853794f26426a32838a75"
+  },
+  {
+   "bytes": 733,
+   "path": "templates/rebuild/.opencode/agents/rebuild-parity.md",
+   "sha256": "7f84afa58539462e45f38ee938a70c6072fb2f2d4518eb981e224dea3f62c8ea"
+  },
+  {
+   "bytes": 767,
+   "path": "templates/rebuild/.opencode/agents/rebuild-reverse.md",
+   "sha256": "c4efc262aaf776517c1b862a4b57759e1459997f6a7a2b160ab2599817f54077"
+  },
+  {
+   "bytes": 767,
+   "path": "templates/rebuild/.opencode/agents/rebuild-spec.md",
+   "sha256": "0cce4ad3d5c047efc2cc070fa1808d8c940ba8b229a1de25623d14d83a59211c"
+  },
+  {
+   "bytes": 498,
+   "path": "templates/rebuild/.vibe/project.env",
+   "sha256": "db8026a75dd2f358a771be9e2fc2fd4ba88c6180f026078552c3259e5156360f"
+  },
+  {
+   "bytes": 3902,
+   "path": "templates/rebuild/AGENTS.md",
+   "sha256": "319a355c129dd996e0132222dddf15b4b8948d7973166a66feff8a06f56e0837"
+  },
+  {
+   "bytes": 1675,
+   "path": "templates/rebuild/docs/parity.md",
+   "sha256": "fe705d851e19067b479c6763e06a37cd3173c79e191565a2b0fd021e7f7ff25e"
+  },
+  {
+   "bytes": 1301,
+   "path": "templates/rebuild/docs/reverse-engineering.md",
+   "sha256": "f49ee59a97d45b58a989b32bc039fc9258edc36998ca71a0c68c2a014955cf5f"
+  },
+  {
+   "bytes": 13279,
+   "path": "templates/rebuild/scripts/rebuild-env.py",
+   "sha256": "d3ee44c1f74e2885b2e2700c57fc246269505ee272abe3fe3bcfec07db399b03"
+  },
+  {
+   "bytes": 347,
+   "path": "templates/web/.vibe/project.env",
+   "sha256": "84b60ea398f9969f924239023adf52eaa48410db66b3c7bcf9c6cc75fe624af4"
+  },
+  {
+   "bytes": 622,
+   "path": "templates/web/AGENTS.md",
+   "sha256": "250c63bccf5cacdeccce7b4dead7d31beb563001a08bd029acdb770f0ddae019"
+  },
+  {
+   "bytes": 3451,
+   "path": "bin/web/i18n-core.js",
+   "sha256": "0c30f4f34ce006f6f5dea5768ef2d3de726af2a08c9bed68b97cc7e2d3802e1a"
+  },
+  {
+   "bytes": 33963,
+   "path": "bin/web/i18n-en-1.js",
+   "sha256": "435a63f2db1b20ec931d59c4cbb253e8b4c71435aa41cf2a07ccf86fcb840148"
+  },
+  {
+   "bytes": 34416,
+   "path": "bin/web/i18n-en-2.js",
+   "sha256": "161655ccbc03bf95b1232617de9bee6e5f276185c24884a864246b1473359876"
+  },
+  {
+   "bytes": 31814,
+   "path": "bin/web/i18n-de-1.js",
+   "sha256": "411ba540323420512938956514a4b5df7e9b010f76845dbe8d3c04a916134993"
+  },
+  {
+   "bytes": 33148,
+   "path": "bin/web/i18n-de-2.js",
+   "sha256": "a320961b8efbf5eda6e7f9155134e1a239253101ec24f5af2a535af49653957c"
+  },
+  {
+   "bytes": 25257,
+   "path": "bin/web/nova-core-base.js",
+   "sha256": "a4b6f6932713dda1f3920f22d9ed514e9ee791809f24ab1be2f6026ab13439da"
+  },
+  {
+   "bytes": 31605,
+   "path": "bin/web/nova-core-shell.js",
+   "sha256": "15af978655ad418212e99f05b1fc8d651ca5249b630563bbc5a9edc151c8fffd"
+  },
+  {
+   "bytes": 15543,
+   "path": "bin/web/nova-project-core.js",
+   "sha256": "f4d47fc6e0645b295758fda39487623e802cba6bd22f15c06bd750941b33de79"
+  },
+  {
+   "bytes": 15319,
+   "path": "bin/web/nova-project-list.js",
+   "sha256": "a6b7d1b623aff5758dd1721d1ea1922a1664a7b429e8a5894beb9629a10c393b"
+  },
+  {
+   "bytes": 42766,
+   "path": "bin/web/nova-project-actions.js",
+   "sha256": "d3cc6beffa476014e5a938a9b8b3c978f9aef82638f6c2491f1036eeef1ed6c8"
+  },
+  {
+   "bytes": 32266,
+   "path": "bin/web/nova-project-status.js",
+   "sha256": "89031e33fc2770b7f15f3e70ae7e29ea1b9d9d71308d74c099971f7cd016f464"
+  },
+  {
+   "bytes": 8510,
+   "path": "bin/web/nova-project-detail.js",
+   "sha256": "d8b6ed29042fe0edf9fc0be0da0c4a9624b23deae1bc3755805943569e4d23f5"
+  },
+  {
+   "bytes": 47032,
+   "path": "bin/web/nova-settings-base.js",
+   "sha256": "d2d3e563bd3f64a785f3e856858bd3d3d8208f9ecc5d9f6ce1194fd35657512a"
+  },
+  {
+   "bytes": 21482,
+   "path": "bin/web/nova-settings-models.js",
+   "sha256": "e597cf2014f45fce2ef1687adfc67c9f914bb0b72b5614553c0a11cadc7e977f"
+  },
+  {
+   "bytes": 29662,
+   "path": "bin/web/nova-settings-mcp.js",
+   "sha256": "eaff6cbbf6ea0eaaad627ed7bc3a236142054c5be7f58fe4d808c47e910efaa5"
+  },
+  {
+   "bytes": 410,
+   "path": "bin/web/nova-boot.js",
+   "sha256": "bf13837872a803b76515325e3005c1be030e8eb466e0c0cd38c0ce5d9d1721a7"
+  }
+ ],
+ "hinweis": "SHA-256 der übernommenen Programmdateien. Beabsichtigte Änderungen an diesen Dateien sind nur zulässig, wenn dieser Eintrag im selben Arbeitspaket aktualisiert und begründet wird. Laufzeitdaten, Sicherungen und Geheimnisse sind nicht Bestandteil des Imports.",
+ "quelle": "Übernommener Programmstand aus der lokalen Installation unter $VIBE/_toolchain; die aktive Installation enthält zusätzlich lokale Geheimnis-Hooks (siehe docs/baseline.md, Abschnitt 3).",
+ "scopes": [
+  "install-vibe.sh",
+  "bin",
+  "data/models.json",
+  "templates",
+  "scripts/setup-vibe.py",
+  "setup-vibe.cmd",
+  "VERSION"
+ ],
+ "stand": "2026-12-06",
+ "version": 1
+}

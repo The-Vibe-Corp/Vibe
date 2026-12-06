@@ -1,0 +1,35 @@
+# Review Report — GH-149 (AP-REFACTOR-06), Round 1
+
+**Reviewed:** worktree `/var/log/custom/vibe-dev/worktrees/vibe-GH-149-mEpADG`, branch `feature/korbat/gh-149`, start commit `b02f6aa`, uncommitted change set (23 new `bin/web/*.js` modules; modified `app.js`, `i18n.js`, `nova-project.js`, `nova-core.js`, `nova-settings.js`, `classic.html`, `index.html`, `bin/vibe-web.py`, `scripts/setup-vibe.py`, `docs/import-manifest.json`, `docs/features/GH-149.md`, `tests/unit/web_assets.py` + test relocations).
+
+**Evidence gap (material, disclosed):** shell/git access was denied in this reviewer session, so I could not run `git diff` against `b02f6aa`, nor rerun `verify.sh quick/full`, `check-import-manifest.py`, or the browser suites. The review is based on direct inspection of the current files (read/glob/grep) plus the supplied check results, which I treated as supplied, not independently reproduced. Diff-level claims (exact function inventory 98/98 and 83/83, exact dictionary counts 1,129/1,028, byte-exact "pure move") therefore rest on supplied evidence; I compensated with the structural checks below, which all passed.
+
+## Acceptance criteria
+
+- **No bin/web JS file > 50 KB** — supported. `docs/import-manifest.json` lists bytes for all 34 JS files; largest is `nova-settings-base.js` 47,176 (matches claim and doc); entry files 431–36,663. The byte/SHA values are independently cross-pinned by `test_ui_style_reference.py:27-38`, whose ten SHA-256 values match the manifest exactly. Checker result (`OK: 102 Dateien`) is supplied. *Interpretation note:* literal wording "no file under bin/web/" is not met by `nova.css` (85,410 bytes per manifest); see Minor finding.
+- **ES modules used** — verified directly: `classic.html:7` loads `i18n.js` then `app.js` as `type="module"` in the original order; `index.html:67-78` loads the Nova files as modules ending with `nova-boot.js`; modules use `import`/`export`; no bundler, dynamic import, or new dependency (no package/lockfile changes in the set).
+- **All functions reachable** — verified structurally for every split module: each top-level declaration appears in its module's `export` + `Object.assign(window, ...)` publish block, with exact count matches (nova-project core/list/actions/status/detail: 32/14/23/10/4; all app modules; nova-core-base/shell; nova-settings base/models/mcp). Entry registrations preserved (`NV.views.project` in `nova-project.js:17`; extend block at `:506-709` guarded on `window.VIBE_I18N`). The `NV.views.evaluations` double assignment (nova-core-shell.js:66, nova-evals.js:867) resolves by document order exactly as before.
+- **Mutable-state bridge (focus 3)** — audited: `tab, es, timer, LOG, CURRENT_PROJECT, RENDER_TOKEN, qSeen, qSig, DTAB, AG, RERENDER_BUSY` (classic) and `RENDER_TOKEN, authorized, questionsState, lastPulse, nvpRunTimer, NVP_*` (nova) are initialized as `window.*` at their original execution points and thereafter read/written via bare identifiers, which resolve live against the global object in module scope. Grep found **no** module-scoped `let/const/var` shadowing these names; the two `var` hits (`nova-evals.js:872`, `nova-core-base.js:281`) are function-local, as originally. `settingsSaveSeq/Chain` are module-internal with no external bare readers. `boot()` is defined once per surface (`app-shell.js:134`, `nova-core-shell.js:777`) and called exactly once (`app.js:31`, `nova-boot.js:9`); no duplicate call remains in `nova-core-shell.js` (verified by grep).
+- **Load order / top-level statements (focus 2, 3)** — all top-level side effects in the new chunks are: the window initializations above, `window.addEventListener` ×2 and the guarded `Element.prototype.scrollIntoView` patch in `nova-settings-base.js:95-108`, and the entry wiring in `app.js`/`i18n.js`/`nova-boot.js`. `i18n.js` runs first on both pages, so `app-ui.js:8`'s top-level `tr()` resolves. No top-level calls into later modules exist.
+- **Strict-mode risk** — checked: no `with(...)`, no `arguments.callee`; the only `this` in app modules is an addEventListener handler (`app-api.js:95`), whose binding is DOM-defined and strict-safe. No undeclared-assignment paths that would newly throw.
+- **Page works unchanged** — supported by supplied browser results (5/5; 49 tests 1F/4E, 270 tests 10F/11E, 53 tests 1F — all remaining failures reproducing unchanged on a clean `git archive b02f6aa`; settings-section errors vanishing when run alone in both trees) and the Playwright smoke; consistent with the static findings above.
+- **Wiring/manifest completeness (focus 5)** — all 23 new modules are in `STATIC_FILES` (`bin/vibe-web.py:2831-2876`, still explicit, no wildcard), `WEB_FILES` (`scripts/setup-vibe.py:77-96`), and the GH-149 manifest entry (`docs/import-manifest.json:1948-1986`). `test_setup_vibe.py:355-392` machine-checks WEB_FILES against the real directory, so completeness is test-enforced.
+
+## Scope decision (judged)
+
+Option A is the minimal, defensible resolution. The literal "only bin/web/" rule is unsatisfiable: the server allowlist, the installer's explicit file list, and completeness tests all must name the new files, and several tests parse/execute the monoliths by path. The relocation pattern (concatenated module graph via `web_assets.py`/`web_page.py`) preserves the contracts; no assertion deletion, skip, or loosening was found in any inspected test (`test_i18n.py` ESM harnesses updated to the 6-file MODULES list with the same 8+6 cases; `test_ui_style_reference.py` baseline refresh is justified since the pre-refactor bytes are necessarily changed; glob-based contracts in `test_web_ui_nonmodal.py`, `test_output_view_api.py`, `test_screenshot_gallery.py` now scan the larger module set — strengthened, not weakened). The unanswered clarification is documented in the feature doc.
+
+## Blockers
+
+None.
+
+## Suggestions (non-blocking)
+
+1. **Minor (suggestion), `docs/features/GH-149.md:11-13`** — The doc records the size outcome for JavaScript assets only; `nova.css` (85,410 bytes per manifest) remains above the literal 50 KB criterion wording. Since the ticket targets scripts and CSS cannot be an ES module, the JS-scoped reading is defensible, but the deviation should be stated explicitly in one sentence (criterion applied to the scripts; stylesheet out of scope). No code change required.
+2. **Minor (suggestion), process note** — The exact inventory/key-count/byte claims could not be independently reproduced here (no shell/git in the reviewer session). They are consistent with the manifest, the refreshed SHA baseline test, and the structural checks; if the orchestrator wants belt-and-braces evidence, a one-line `git diff --stat b02f6aa` summary can be attached to the package evidence.
+
+## Satisfied criteria (grouped)
+
+- Size limit (JS), ES-module conversion, load-order preservation, window-bridge/live-binding correctness, single boot path, wiring/manifest/setup completeness, test relocation without weakening, scope exception A, documentation accuracy — all supported by direct inspection plus supplied check output as noted.
+
+Verdict: PASS

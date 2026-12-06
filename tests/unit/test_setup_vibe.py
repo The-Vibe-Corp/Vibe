@@ -1,0 +1,1703 @@
+"""Setup-Werkzeug: Harness-Prüfungen der Installation.
+
+Aufruf: python3 -m unittest tests.unit.test_setup_vibe -v
+"""
+
+
+def setUpModule():
+    global setup, harness
+    loader = importlib.machinery.SourceFileLoader("setup_vibe_under_test", str(SETUP))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    setup = module
+    loader = importlib.machinery.SourceFileLoader("setup_vibe_ap04", str(SETUP))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    setup = module
+
+    import sys
+    sys.path.insert(0, str(REPO / "bin"))
+    import vibe_harness
+    harness = vibe_harness
+
+
+import ast
+import contextlib
+import http.client
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from tests.unit import env_support
+
+REPO = Path(__file__).resolve().parents[2]
+SETUP = REPO / "scripts" / "setup-vibe.py"
+WRAPPER = REPO / "install-vibe.sh"
+CMD_WRAPPER = REPO / "setup-vibe.cmd"
+PROGRAM_FILES = (
+    "vibe",
+    "vibe_core.py",
+    "vibe-run.sh",
+    # GH-150: Die ausgelagerte Läuferlogik gehört in den Installationssatz.
+    "vibe_runner.py",
+    "vibe_runner_git.py",
+    "vibe_runner_tmux.py",
+    "vibe_runs.py",
+    "vibe_packages.py",
+    "vibe-web.py",
+    "vibe_mcp.py",
+    "vibe_opencode.py",
+    "vibe_models.py",
+    "vibe_sandbox.py",
+    "vibe_paths.py",
+    "vibe_ui_config.py",
+    "vibe_storage.py",
+    "vibe_guide.py",
+    "vibe_questions.py",
+    "vibe_autonomous.py",
+    # F34-Anpassung: AP23 liefert vibe_keys.py mit und setup-vibe.py
+    # installiert es; der Spiegel muss den vollständigen Programmsatz
+    # abbilden, sonst bricht make_kit() mit „Quellverzeichnis unvollständig“ ab.
+    "vibe_keys.py",
+    "vibe_harness.py",
+    "vibe_gates.py",
+    "vibe_services.py",
+    "vibe_github.py",
+    # GH-161: lokaler Bare-Remote und Baseline liegen in einem eigenen Modul.
+    "vibe_remote.py",
+    "vibe_issues.py",
+    # GH-48: Der Ticketspeicher ist ein eigenes Programmodul und gehört in
+    # den Installationssatz (bin/vibe importiert es beim Start).
+    "vibe_tickets.py",
+    # GH-99: Nachfolger des entfernten vibe_limits.py; Reihenfolge wie in
+    # scripts/setup-vibe.py (direkt nach vibe_tickets.py).
+    "vibe_usage.py",
+    # GH-122: bin/vibe-web.py importiert das Einstellungsmodul aus GH-117.
+    # Der Spiegel muss den vollständigen Programmsatz abbilden, sonst fehlt
+    # die Datei im Testabbild und make_kit() deckt den Fehler nicht auf.
+    "vibe_settings.py",
+    # GH-152: Die aus bin/vibe ausgelagerten Module gehören ebenfalls in den
+    # Installationssatz; der Spiegel folgt scripts/setup-vibe.py.
+    "vibe_tmux.py",
+    "vibe_projects.py",
+    "vibe_permissions.py",
+    "vibe_cli.py",
+)
+WEB_FILES = (
+    "index.html", "nova.css", "i18n.js",
+    "nova-core.js", "nova-home.js", "nova-project.js", "nova-output.js",
+    "nova-agents.js", "nova-activity.js", "nova-settings.js",
+    # F33: Web-Dateien-Einträge auf den Stand von scripts/setup-vibe.py bringen.
+    "nova-widgets.js", "vibe.svg",
+    # F34-Anpassung: WP3 legt nova-evals.js an; setup-vibe.py liefert sie als
+    # /static/nova-evals.js aus, also gehört sie in den Installationssatz.
+    "nova-evals.js",
+    # GH-149: ES-Module der Einstiegsdateien; folgen dem Modulgraphen.
+    "i18n-core.js", "i18n-en-1.js", "i18n-en-2.js", "i18n-de-1.js", "i18n-de-2.js",
+    "nova-core-base.js", "nova-core-shell.js",
+    "nova-project-core.js", "nova-project-list.js", "nova-project-actions.js",
+    "nova-project-status.js", "nova-project-detail.js",
+    "nova-settings-base.js", "nova-settings-models.js", "nova-settings-mcp.js",
+    "nova-boot.js",
+)
+
+
+ENTRY_POINTS = ("vibe", "vibe-web.py")
+
+
+def entry_point_sibling_modules(script):
+    """Module, die ``bin/<script>`` beim Start aus demselben Ordner importiert."""
+    tree = ast.parse((REPO / "bin" / script).read_text(encoding="utf-8"))
+    modules = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            names = [node.module]
+        else:
+            continue
+        for name in names:
+            if (REPO / "bin" / (name + ".py")).is_file():
+                modules.add(name)
+    return sorted(modules)
+
+
+def free_loopback_port():
+    """Reserviert einen freien Loopback-Port für einen Testserver."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+setup = None
+
+
+def make_kit(root, models=True):
+    """Baut ein minimales Repository-Abbild für Installationstests."""
+    root = Path(root)
+    (root / "bin").mkdir(parents=True)
+    for name in PROGRAM_FILES:
+        path = root / "bin" / name
+        path.write_text(f"#!/usr/bin/env python3\n# {name}\nprint({name!r})\n", encoding="utf-8")
+    (root / "bin" / "web").mkdir()
+    for name in WEB_FILES:
+        (root / "bin" / "web" / name).write_text(f"/* {name} */\n", encoding="utf-8")
+    templates = root / "templates" / "generic" / ".vibe"
+    templates.mkdir(parents=True)
+    (templates / "project.env").write_text("TYPE=generic\n", encoding="utf-8")
+    (root / "templates" / "generic" / "AGENTS.md").write_text("# generic\n", encoding="utf-8")
+    if models:
+        (root / "data").mkdir()
+        (root / "data" / "models.json").write_text('{"models": []}\n', encoding="utf-8")
+    return root
+
+
+def platform_info(**overrides):
+    base = {
+        "system": "Linux",
+        "os_release": {},
+        "exists": lambda path: False,
+        "env": {},
+        "proc_version": "",
+        "which": lambda name: None,
+    }
+    base.update(overrides)
+    return setup.detect_platform(**base)
+
+
+class PlatformDetectionTest(unittest.TestCase):
+    def test_ubuntu_uses_apt(self):
+        info = platform_info(os_release={"ID": "ubuntu", "VERSION_ID": "24.04", "NAME": "Ubuntu"})
+        self.assertEqual(info["os"], "linux")
+        self.assertEqual(info["family"], "debian")
+        self.assertEqual(info["manager"], "apt-get")
+        self.assertFalse(info["container"])
+        self.assertIn("Ubuntu", info["label"])
+
+    def test_fedora_uses_dnf(self):
+        info = platform_info(os_release={"ID": "fedora", "VERSION_ID": "44", "NAME": "Fedora Linux"})
+        self.assertEqual(info["family"], "fedora")
+        self.assertEqual(info["manager"], "dnf")
+        self.assertFalse(info["immutable"])
+
+    def test_bazzite_is_immutable_and_needs_a_container(self):
+        info = platform_info(
+            os_release={"ID": "bazzite", "VERSION_ID": "41", "NAME": "Bazzite"},
+            exists=lambda path: path == "/run/ostree-booted",
+        )
+        self.assertEqual(info["distro"], "bazzite")
+        self.assertEqual(info["family"], "fedora")
+        self.assertTrue(info["immutable"])
+        self.assertIsNone(info["manager"])
+
+    def test_docker_container_is_detected_but_keeps_its_family(self):
+        info = platform_info(
+            os_release={"ID": "debian", "VERSION_ID": "12", "NAME": "Debian GNU/Linux"},
+            exists=lambda path: path == "/.dockerenv",
+        )
+        self.assertTrue(info["container"])
+        self.assertEqual(info["family"], "debian")
+        self.assertEqual(info["manager"], "apt-get")
+        self.assertIn("Container", info["label"])
+
+    def test_windows_uses_winget_and_reports_wsl_availability(self):
+        info = platform_info(
+            system="Windows",
+            which=lambda name: r"C:\Windows\System32\wsl.exe" if name == "wsl.exe" else None,
+        )
+        self.assertEqual(info["os"], "windows")
+        self.assertEqual(info["family"], "windows")
+        self.assertEqual(info["manager"], "winget")
+        self.assertFalse(info["wsl"])
+        self.assertTrue(info["wsl_available"])
+
+    def test_wsl_is_detected_inside_linux(self):
+        info = platform_info(
+            os_release={"ID": "ubuntu", "VERSION_ID": "24.04"},
+            env={"WSL_DISTRO_NAME": "Ubuntu"},
+        )
+        self.assertEqual(info["os"], "linux")
+        self.assertTrue(info["wsl"])
+        self.assertEqual(info["family"], "debian")
+
+    def test_unknown_distribution_has_no_guessed_package_manager(self):
+        info = platform_info(os_release={"ID": "nixos", "NAME": "NixOS"})
+        self.assertIsNone(info["family"])
+        self.assertIsNone(info["manager"])
+
+
+class DependencyPlanTest(unittest.TestCase):
+    def ubuntu(self):
+        return platform_info(os_release={"ID": "ubuntu", "VERSION_ID": "24.04"})
+
+    def report(self, info, present=True):
+        return {
+            item["name"]: item
+            for item in setup.dependency_report(
+                info, which=(lambda name: "/usr/bin/" + name) if present else (lambda name: None)
+            )
+        }
+
+    def test_present_tools_need_no_installation(self):
+        info = self.ubuntu()
+        report = self.report(info)
+        self.assertTrue(all(item["present"] for item in report.values()))
+        self.assertEqual(setup.install_commands(info, [], ["sudo"]), [])
+
+    def test_missing_linux_tools_become_one_argument_list(self):
+        info = self.ubuntu()
+        report = self.report(info, present=False)
+        self.assertFalse(report["tmux"]["present"])
+        self.assertTrue(report["tmux"]["installable"])
+        self.assertEqual(
+            setup.install_commands(info, ["tmux", "flock"], ["sudo"]),
+            [["sudo", "apt-get", "install", "-y", "tmux", "util-linux"]],
+        )
+
+    def test_opencode_is_reported_but_never_installed_silently(self):
+        info = self.ubuntu()
+        report = self.report(info, present=False)
+        self.assertFalse(report["opencode"]["installable"])
+        self.assertIn("opencode.ai", report["opencode"]["hint"])
+        self.assertEqual(setup.install_commands(info, ["opencode"], ["sudo"]), [])
+
+    def test_opencode_is_installed_through_npm_when_npm_is_available(self):
+        info = platform_info(
+            os_release={"ID": "ubuntu", "VERSION_ID": "24.04"},
+            which=lambda name: "/usr/bin/npm" if name == "npm" else None,
+        )
+        report = {
+            item["name"]: item for item in setup.dependency_report(info, which=lambda name: None)
+        }
+        self.assertTrue(report["opencode"]["installable"])
+        self.assertEqual(
+            setup.install_commands(info, ["git", "opencode"], ["sudo"]),
+            [
+                ["sudo", "apt-get", "install", "-y", "git"],
+                ["sudo", "npm", "install", "-g", "opencode-ai"],
+            ],
+        )
+
+    def test_missing_privileges_prevent_package_installation(self):
+        info = self.ubuntu()
+        self.assertIsNone(setup.privilege_prefix(info, is_root=False, has_sudo=False))
+        self.assertEqual(setup.privilege_prefix(info, is_root=True, has_sudo=False), [])
+        self.assertEqual(setup.privilege_prefix(info, is_root=False, has_sudo=True), ["sudo"])
+        self.assertEqual(setup.install_commands(info, ["git"], None), [])
+
+    def test_windows_installs_git_but_needs_wsl_for_tmux(self):
+        info = platform_info(system="Windows")
+        report = self.report(info, present=False)
+        self.assertTrue(report["git"]["installable"])
+        self.assertFalse(report["tmux"]["installable"])
+        self.assertIn("WSL", report["tmux"]["hint"])
+        self.assertEqual(
+            setup.install_commands(info, ["git", "tmux", "flock"], []),
+            [["winget", "install", "--id", "Git.Git", "-e"]],
+        )
+
+    def test_bazzite_host_is_not_layered_but_points_to_distrobox(self):
+        info = platform_info(
+            os_release={"ID": "bazzite"},
+            exists=lambda path: path == "/run/ostree-booted",
+        )
+        report = self.report(info, present=False)
+        self.assertFalse(report["tmux"]["installable"])
+        self.assertIn("distrobox", report["tmux"]["hint"].lower())
+        self.assertIn("setup-vibe.py", report["tmux"]["hint"])
+        self.assertNotIn("setup-vibe.sh", report["tmux"]["hint"])
+        self.assertEqual(setup.install_commands(info, ["tmux"], ["sudo"]), [])
+
+    def test_bazzite_hint_names_an_existing_setup_script(self):
+        info = platform_info(
+            os_release={"ID": "bazzite"},
+            exists=lambda path: path == "/run/ostree-booted",
+        )
+        hint = self.report(info, present=False)["tmux"]["hint"]
+        self.assertIn("scripts/setup-vibe.py", hint)
+        referenced = re.findall(r"[\w./-]+\.(?:py|sh)", hint)
+        self.assertTrue(referenced, hint)
+        for relative in referenced:
+            self.assertTrue((REPO / relative).is_file(), f"{relative} fehlt im Repository")
+
+    def test_python_version_is_checked(self):
+        self.assertTrue(setup.python_ok((3, 8)))
+        self.assertTrue(setup.python_ok((3, 14)))
+        self.assertFalse(setup.python_ok((3, 7)))
+        self.assertFalse(setup.python_ok((2, 7)))
+
+
+class InstallFilesTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.kit = make_kit(self.root / "kit")
+        self.vibe = self.root / "Mein Vibe Ordner"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_web_files_cover_all_shipped_web_files(self):
+        """WEB_FILES installiert sämtliche Dateien aus ``bin/web``.
+
+        AP21 v2: ``i18n.js`` muss Teil des Installationssatzes sein — ohne
+        diesen fehlt ``/static/i18n.js`` im Dashboard und der Sprachumschalter
+        reagiert nicht. Der Vergleich ist auf den Verzeichnisinhalt von
+        ``bin/web`` (kein Datei fällt unter den Mangel).
+        """
+        shipped = sorted(p.name for p in (REPO / "bin" / "web").iterdir()
+                         if p.is_file())
+        self.assertEqual(shipped, sorted(WEB_FILES),
+                         "WEB_FILES stimmt nicht mit den Dateien von bin/web überein: "
+                         + repr((shipped, WEB_FILES)))
+
+    def test_program_files_cover_all_shipped_program_files(self):
+        """PROGRAM_FILES installiert sämtliche Programmdateien aus ``bin``.
+
+        GH-122: ``vibe_settings.py`` fehlte im Installationssatz, obwohl
+        ``bin/vibe-web.py`` es beim Start importiert. Der Vergleich mit dem
+        Verzeichnisinhalt verhindert, dass ein neues Programmodul erneut
+        vergessen wird. ``__pycache__`` ist kein Programm und bleibt außen vor.
+        """
+        shipped = sorted(
+            path.name for path in (REPO / "bin").iterdir()
+            if path.is_file() and path.name != "__pycache__"
+        )
+        self.assertEqual(
+            shipped, sorted(setup.PROGRAM_FILES),
+            "PROGRAM_FILES stimmt nicht mit den Dateien von bin/ überein: "
+            + repr((shipped, setup.PROGRAM_FILES)),
+        )
+
+    def test_fresh_install_copies_programs_templates_and_catalog(self):
+        result = setup.install_program_files(self.kit, self.vibe / "_toolchain", mode="update", timestamp="20261026-120000")
+        toolchain = self.vibe / "_toolchain"
+        for name in PROGRAM_FILES:
+            self.assertTrue((toolchain / "bin" / name).is_file(), name)
+        for name in WEB_FILES:
+            self.assertTrue((toolchain / "bin" / "web" / name).is_file(), name)
+        self.assertTrue(os.access(toolchain / "bin" / "vibe", os.X_OK))
+        self.assertTrue((toolchain / "templates" / "generic" / "AGENTS.md").is_file())
+        self.assertTrue((toolchain / "templates" / "generic" / ".vibe" / "project.env").is_file())
+        self.assertTrue((toolchain / "models.json").is_file())
+        self.assertIn("bin/vibe", result["copied"])
+        self.assertEqual(result["skipped"], [])
+
+    def test_every_module_imported_by_the_installed_entry_points_is_installed(self):
+        """Beide Startbefehle dürfen nach einer Installation kein Modul vermissen."""
+        launcher = entry_point_sibling_modules("vibe")
+        self.assertIn("vibe_core", launcher)
+        self.assertIn("vibe_settings", entry_point_sibling_modules("vibe-web.py"))
+        installed = set(setup.PROGRAM_FILES)
+        for script in ENTRY_POINTS:
+            expected = {name + ".py" for name in entry_point_sibling_modules(script)}
+            missing = sorted(expected - installed)
+            self.assertEqual(
+                missing, [],
+                f"Setup installiert für bin/{script} nicht: " + ", ".join(missing),
+            )
+
+    def test_installed_launcher_starts_with_all_options(self):
+        """Reproduziert den Startfehler nach einem Update mit dem echten Quellstand."""
+        setup.install_program_files(REPO, self.vibe / "_toolchain", mode="update", timestamp="20261026-120000")
+        installed = self.vibe / "_toolchain" / "bin"
+        home = self.root / "home"
+        home.mkdir()
+        env = {
+            "PATH": os.environ.get("PATH", ""),
+            "HOME": str(home),
+            "VIBE": str(self.vibe),
+            "VIBE_NO_CONTAINER": "1",
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+        result = subprocess.run(
+            [sys.executable, str(installed / "vibe"), "types"],
+            cwd=str(installed),
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("generic", result.stdout)
+
+    def test_installed_web_entry_point_starts_without_missing_modules(self):
+        """GH-122: Das installierte Dashboard startet ohne ModuleNotFoundError.
+
+        ``bin/vibe-web.py`` importiert ``vibe_settings``. Fehlt das Modul im
+        Installationssatz, endet der Prozess sofort beim Import und das
+        Dashboard ist nach einem Update nicht erreichbar. Der Test installiert
+        den echten Quellstand in einen Temp-Ordner und wartet auf
+        ``/api/health``; erst der laufende Server beweist den vollständigen
+        Satz installierter Programmodule.
+        """
+        setup.install_program_files(
+            REPO, self.vibe / "_toolchain", mode="update",
+            timestamp="20261026-120000",
+        )
+        installed = self.vibe / "_toolchain" / "bin"
+        home = self.root / "home"
+        home.mkdir()
+        runtime = self.vibe / "_logs"
+        runtime.mkdir(parents=True, exist_ok=True)
+        port = free_loopback_port()
+        # Ausschließlich Temp-Pfade: kein Produktiv-HOME, keine produktive
+        # Konfiguration, kein geerbter Port und kein Container-Eintritt.
+        env = env_support.isolated_environ(
+            HOME=str(home),
+            XDG_CONFIG_HOME=str(home / ".config"),
+            VIBE=str(self.vibe),
+            VIBE_INSTALL=str(self.vibe / "_toolchain"),
+            VIBE_STATE=str(self.vibe / "_toolchain"),
+            VIBE_RUNTIME=str(runtime),
+            VIBE_UI_PORT=str(port),
+            VIBE_UI_BIND="127.0.0.1",
+            VIBE_NO_CONTAINER="1",
+            PYTHONDONTWRITEBYTECODE="1",
+            # Kein Rückfall auf das Quell-``bin`` über eine geerbte Suchliste:
+            # der Test muss die installierten Dateien prüfen.
+            PYTHONPATH=None,
+            PYTHONHOME=None,
+        )
+        process = subprocess.Popen(
+            [sys.executable, str(installed / "vibe-web.py")],
+            cwd=str(installed),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+
+        def stop():
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+            if process.stdout is not None:
+                process.stdout.close()
+
+        self.addCleanup(stop)
+
+        deadline = time.time() + 30
+        health = None
+        while time.time() < deadline:
+            if process.poll() is not None:
+                output = process.communicate(timeout=5)[0]
+                self.assertNotIn(
+                    "ModuleNotFoundError", output,
+                    "Das installierte Dashboard beendet sich wegen eines "
+                    "fehlenden Moduls:\n" + output,
+                )
+                self.fail(
+                    "Das installierte Dashboard endete vor dem Health-Check "
+                    f"(Code {process.returncode}):\n{output}"
+                )
+            try:
+                connection = http.client.HTTPConnection(
+                    "127.0.0.1", port, timeout=1
+                )
+                connection.request("GET", "/api/health")
+                response = connection.getresponse()
+                body = response.read()
+                connection.close()
+            except OSError:
+                time.sleep(0.1)
+                continue
+            if response.status == 200:
+                health = json.loads(body)
+                break
+            time.sleep(0.1)
+
+        self.assertIsNotNone(
+            health, "Das installierte Dashboard wurde nicht erreichbar"
+        )
+        self.assertEqual(health.get("app"), "vibe")
+        self.assertEqual(health.get("port"), port)
+        self.assertTrue((runtime / "web.token").is_file())
+
+    def test_missing_catalog_is_a_warning_not_an_abort(self):
+        kit = make_kit(self.root / "kit_ohne_katalog", models=False)
+        result = setup.install_program_files(kit, self.vibe / "_toolchain", mode="update", timestamp="20261026-120000")
+        toolchain = self.vibe / "_toolchain"
+        self.assertTrue((toolchain / "bin" / "vibe").is_file())
+        self.assertFalse((toolchain / "models.json").exists())
+        self.assertTrue(any("models.json" in warning for warning in result["warnings"]))
+
+    def test_runtime_data_is_never_overwritten(self):
+        toolchain = self.vibe / "_toolchain"
+        toolchain.mkdir(parents=True)
+        (toolchain / "vibe.json").write_text('{"roots": ["/eigenes"]}\n', encoding="utf-8")
+        (toolchain / "models.json").write_text('{"models": [{"id": "lokal"}]}\n', encoding="utf-8")
+        (toolchain / "profiles.json").write_text('{"profile": {"eigen": true}}\n', encoding="utf-8")
+        (toolchain / "costs.json").write_text('{"rate": 1.25}\n', encoding="utf-8")
+        logs = self.vibe / "_logs"
+        logs.mkdir()
+        (logs / "projekt.log").write_text("lauf\n", encoding="utf-8")
+
+        setup.install_program_files(self.kit, self.vibe / "_toolchain", mode="update", timestamp="20261026-120000")
+
+        self.assertEqual((toolchain / "vibe.json").read_text(encoding="utf-8"), '{"roots": ["/eigenes"]}\n')
+        self.assertEqual((toolchain / "models.json").read_text(encoding="utf-8"), '{"models": [{"id": "lokal"}]}\n')
+        self.assertEqual((toolchain / "profiles.json").read_text(encoding="utf-8"), '{"profile": {"eigen": true}}\n')
+        self.assertEqual((toolchain / "costs.json").read_text(encoding="utf-8"), '{"rate": 1.25}\n')
+        self.assertEqual((logs / "projekt.log").read_text(encoding="utf-8"), "lauf\n")
+
+    def test_reuse_keeps_existing_programs_and_only_adds_missing_ones(self):
+        toolchain = self.vibe / "_toolchain"
+        (toolchain / "bin").mkdir(parents=True)
+        (toolchain / "bin" / "vibe").write_text("ALT\n", encoding="utf-8")
+
+        result = setup.install_program_files(self.kit, self.vibe / "_toolchain", mode="reuse", timestamp="20261026-120000")
+
+        self.assertEqual((toolchain / "bin" / "vibe").read_text(encoding="utf-8"), "ALT\n")
+        self.assertTrue((toolchain / "bin" / "vibe_mcp.py").is_file())
+        self.assertIn("bin/vibe", result["skipped"])
+        self.assertIn("bin/vibe_mcp.py", result["copied"])
+        self.assertFalse((toolchain / "backup-20261026-120000").exists())
+
+    def test_update_backs_up_changed_programs_and_templates(self):
+        toolchain = self.vibe / "_toolchain"
+        (toolchain / "bin").mkdir(parents=True)
+        (toolchain / "bin" / "vibe").write_text("ALT\n", encoding="utf-8")
+        (toolchain / "templates" / "generic").mkdir(parents=True)
+        (toolchain / "templates" / "generic" / "AGENTS.md").write_text("ALTE REGEL\n", encoding="utf-8")
+
+        result = setup.install_program_files(self.kit, self.vibe / "_toolchain", mode="update", timestamp="20261026-120000")
+
+        self.assertNotEqual((toolchain / "bin" / "vibe").read_text(encoding="utf-8"), "ALT\n")
+        backup = toolchain / "backup-20261026-120000"
+        self.assertEqual((backup / "bin" / "vibe").read_text(encoding="utf-8"), "ALT\n")
+        self.assertEqual((backup / "templates" / "generic" / "AGENTS.md").read_text(encoding="utf-8"), "ALTE REGEL\n")
+        self.assertIn("bin/vibe", result["backed_up"])
+        self.assertIn("templates/generic/AGENTS.md", result["backed_up"])
+
+    def test_no_temporary_files_remain(self):
+        setup.install_program_files(self.kit, self.vibe / "_toolchain", mode="update", timestamp="20261026-120000")
+        leftovers = [path for path in (self.vibe / "_toolchain").rglob("*") if ".vibe-setup-" in path.name]
+        self.assertEqual(leftovers, [])
+
+    def test_unknown_mode_is_rejected_before_writing(self):
+        with self.assertRaises(setup.SetupError):
+            setup.install_program_files(self.kit, self.vibe / "_toolchain", mode="kaputt", timestamp="20261026-120000")
+        self.assertFalse((self.vibe / "_toolchain").exists())
+
+
+class LauncherTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.vibe = self.root / "Vibe"
+        self.home = self.root / "home"
+        (self.vibe / "_toolchain" / "bin").mkdir(parents=True)
+        (self.vibe / "_toolchain" / "bin" / "vibe").write_text("#!/bin/sh\n", encoding="utf-8")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_posix_launcher_is_a_symlink_to_the_installed_program(self):
+        result = setup.install_launcher(
+            self.vibe / "_toolchain", self.home, platform_info(os_release={"ID": "ubuntu"}), timestamp="20261026-120000"
+        )
+        launcher = self.home / ".local" / "bin" / "vibe"
+        self.assertTrue(launcher.is_symlink())
+        self.assertEqual(launcher.resolve(), (self.vibe / "_toolchain" / "bin" / "vibe").resolve())
+        self.assertEqual(result["path"], str(launcher))
+
+    def test_existing_launcher_file_is_backed_up(self):
+        launcher = self.home / ".local" / "bin" / "vibe"
+        launcher.parent.mkdir(parents=True)
+        launcher.write_text("ALT\n", encoding="utf-8")
+
+        setup.install_launcher(
+            self.vibe / "_toolchain", self.home, platform_info(os_release={"ID": "ubuntu"}), timestamp="20261026-120000"
+        )
+
+        self.assertTrue(launcher.is_symlink())
+        backup = launcher.with_name("vibe.bak-20261026-120000")
+        self.assertEqual(backup.read_text(encoding="utf-8"), "ALT\n")
+
+    def test_windows_launcher_starts_the_python_program(self):
+        result = setup.install_launcher(
+            self.vibe / "_toolchain", self.home, platform_info(system="Windows"), timestamp="20261026-120000"
+        )
+        launcher = self.vibe / "_toolchain" / "vibe.cmd"
+        content = launcher.read_text(encoding="utf-8")
+        self.assertIn("py -3", content)
+        # Der Startbefehl liegt im Installationsort und ruft das dort
+        # installierte Programm über seinen eigenen Ordner (%~dp0) auf.
+        self.assertIn("%~dp0bin\\vibe", content)
+        self.assertFalse((self.vibe / "vibe.cmd").exists())
+        self.assertFalse((self.home / ".local" / "bin" / "vibe").exists())
+        self.assertEqual(result["path"], str(launcher))
+
+    def test_windows_launcher_is_not_rewritten_on_a_second_run(self):
+        setup.install_launcher(
+            self.vibe / "_toolchain", self.home, platform_info(system="Windows"), timestamp="20261026-120000"
+        )
+        second = setup.install_launcher(
+            self.vibe / "_toolchain", self.home, platform_info(system="Windows"), timestamp="20261026-130000"
+        )
+        self.assertIsNone(second["backed_up"])
+        self.assertEqual(
+            sorted(path.name for path in (self.vibe / "_toolchain").glob("vibe.cmd*")),
+            ["vibe.cmd"],
+        )
+
+
+class ProjectRegistrationTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.vibe = Path(self.tmp.name) / "Vibe"
+        self.vibe.mkdir()
+        (self.vibe / "_toolchain" / "templates" / "generic" / ".vibe").mkdir(parents=True)
+        (self.vibe / "_toolchain" / "templates" / "generic" / ".vibe" / "project.env").write_text(
+            "TYPE=generic\n", encoding="utf-8"
+        )
+        (self.vibe / "_toolchain" / "templates" / "android" / ".vibe").mkdir(parents=True)
+        (self.vibe / "_toolchain" / "templates" / "android" / ".vibe" / "project.env").write_text(
+            "TYPE=android\n", encoding="utf-8"
+        )
+        common_agent = (
+            self.vibe / "_toolchain" / "templates" / "common" / ".opencode" / "agents"
+        )
+        common_agent.mkdir(parents=True)
+        (common_agent / "test-agent.md").write_text(
+            "---\ndescription: Test-Agent\nmode: subagent\n---\n\nPrompt\n",
+            encoding="utf-8",
+        )
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_existing_project_configuration_is_kept_and_new_projects_are_registered(self):
+        existing = self.vibe / "bestand"
+        (existing / ".git").mkdir(parents=True)
+        (existing / ".vibe").mkdir()
+        (existing / ".vibe" / "project.env").write_text("TYPE=web\n", encoding="utf-8")
+
+        new = self.vibe / "neu"
+        (new / ".git").mkdir(parents=True)
+
+        worktree = self.vibe / "worktree"
+        worktree.mkdir()
+        (worktree / ".git").write_text("gitdir: /pfad\n", encoding="utf-8")
+
+        android = self.vibe / "app"
+        (android / ".git").mkdir(parents=True)
+        (android / "gradlew").write_text("#!/bin/sh\n", encoding="utf-8")
+
+        hidden = self.vibe / ".versteckt"
+        (hidden / ".git").mkdir(parents=True)
+        no_git = self.vibe / "ohne-git"
+        no_git.mkdir()
+
+        result = setup.register_projects(self.vibe, self.vibe / "_toolchain")
+
+        self.assertEqual((existing / ".vibe" / "project.env").read_text(encoding="utf-8"), "TYPE=web\n")
+        self.assertEqual((new / ".vibe" / "project.env").read_text(encoding="utf-8"), "TYPE=generic\n")
+        self.assertEqual((worktree / ".vibe" / "project.env").read_text(encoding="utf-8"), "TYPE=generic\n")
+        self.assertEqual((android / ".vibe" / "project.env").read_text(encoding="utf-8"), "TYPE=android\n")
+        self.assertFalse((hidden / ".vibe").exists())
+        self.assertFalse((no_git / ".vibe").exists())
+        names = {entry["project"] for entry in result["projects"]}
+        self.assertEqual(names, {"bestand", "neu", "worktree", "app"})
+        self.assertEqual(result["created"], ["app", "neu", "worktree"])
+
+    def test_registration_does_not_create_a_hardcoded_test_agent(self):
+        """35233ff: kein hartkodierter Test-Agent und kein TESTER beim Eintragen.
+
+        Der Installer legt nur fehlende ``.vibe/project.env`` an. Eine
+        Test-Agent-Vorlage im Installationsort darf nicht automatisch in
+        bestehende oder neue Projekte kopiert werden; das ist Aufgabe des
+        Projektstarts und nur, wenn eine Vorlage die Datei tatsächlich liefert.
+        """
+        existing = self.vibe / "bestand"
+        (existing / ".git").mkdir(parents=True)
+        (existing / ".vibe").mkdir()
+        (existing / ".vibe" / "project.env").write_text("TYPE=web\n", encoding="utf-8")
+        new = self.vibe / "neu"
+        (new / ".git").mkdir(parents=True)
+
+        result = setup.register_projects(self.vibe, self.vibe / "_toolchain")
+
+        for project in (existing, new):
+            self.assertFalse(
+                (project / ".opencode" / "agents" / "test-agent.md").exists(),
+                project,
+            )
+            env_text = (project / ".vibe" / "project.env").read_text(encoding="utf-8")
+            self.assertNotIn("TESTER=", env_text, project)
+        # Die vorhandene Projektkonfiguration bleibt unverändert.
+        self.assertEqual(
+            (existing / ".vibe" / "project.env").read_text(encoding="utf-8"),
+            "TYPE=web\n",
+        )
+        self.assertNotIn("test_agent_created", result)
+
+    def test_register_projects_keeps_an_existing_test_agent(self):
+        project = self.vibe / "bestand"
+        (project / ".git").mkdir(parents=True)
+        (project / ".vibe").mkdir()
+        (project / ".vibe" / "project.env").write_text("TYPE=web\n", encoding="utf-8")
+        agent = project / ".opencode" / "agents" / "test-agent.md"
+        agent.parent.mkdir(parents=True)
+        agent.write_text("# eigener Test-Agent\n", encoding="utf-8")
+
+        result = setup.register_projects(self.vibe, self.vibe / "_toolchain")
+
+        self.assertEqual(agent.read_text(encoding="utf-8"), "# eigener Test-Agent\n")
+        self.assertNotIn("test_agent_created", result)
+
+
+class TargetValidationTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.kit = make_kit(self.root / "kit")
+        self.home = self.root / "home"
+        self.home.mkdir()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_unsafe_targets_are_rejected(self):
+        for bad in ("/", "/usr", "/etc", str(self.home), str(self.kit)):
+            with self.assertRaises(setup.SetupError, msg=bad):
+                setup.validate_target(bad, self.kit, self.home)
+
+    def test_existing_file_as_target_is_rejected(self):
+        target = self.root / "datei"
+        target.write_text("x", encoding="utf-8")
+        with self.assertRaises(setup.SetupError):
+            setup.validate_target(str(target), self.kit, self.home)
+
+    def test_path_with_spaces_is_accepted(self):
+        target = self.root / "Mein Vibe Ordner"
+        result = setup.validate_target(str(target), self.kit, self.home)
+        self.assertEqual(Path(result), target.absolute())
+
+    def test_symlink_to_system_directory_is_rejected(self):
+        link = self.root / "usr-link"
+        link.symlink_to("/usr", target_is_directory=True)
+        with self.assertRaises(setup.SetupError):
+            setup.validate_target(str(link), self.kit, self.home)
+
+
+class CliFlowTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.kit = make_kit(self.root / "kit")
+        self.vibe = self.root / "Vibe"
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.platform = platform_info(os_release={"ID": "fedora", "VERSION_ID": "44"})
+        self.calls = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def runner(self, cmd, **kwargs):
+        self.calls.append((cmd, kwargs))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    def run_main(self, args, answers=None, which=None, interactive=True, runner=None):
+        out = io.StringIO()
+        answers = answers or {}
+        prompts = []
+        # B17: bereinigte Umgebung ohne VIBE_*-Variablen; alle Pfade liegen
+        # ausdrücklich unter dem Temp-Root des Tests.
+        environ = {"HOME": str(self.home), "PATH": os.environ.get("PATH", "")}
+
+        def input_fn(prompt):
+            prompts.append(prompt)
+            for needle, answer in answers.items():
+                if needle in prompt:
+                    return answer
+            return ""
+
+        with contextlib.redirect_stdout(out):
+            code = setup.main(
+                list(args) + [
+                    "--install", str(self.vibe / "_toolchain"),
+                    "--logs", str(self.vibe / "_logs"),
+                ],
+                input_fn=input_fn,
+                output=lambda text="": out.write(str(text) + "\n"),
+                which=which or (lambda name: None),
+                runner=runner or self.runner,
+                platform_info=self.platform,
+                home=self.home,
+                kit=self.kit,
+                interactive=interactive,
+                is_root=False,
+                has_sudo=True,
+                environ=environ,
+            )
+        return code, out.getvalue(), prompts
+
+    def test_non_interactive_mode_requires_yes(self):
+        code, output, _ = self.run_main(["--vibe", str(self.vibe)], interactive=False)
+        self.assertEqual(code, 1)
+        self.assertIn("--yes", output)
+        self.assertFalse(self.vibe.exists())
+
+    def test_dry_run_writes_nothing_and_runs_no_commands(self):
+        notes = platform_info(os_release={"ID": "ubuntu"})
+        out = io.StringIO()
+        code = setup.main(
+            ["--yes", "--dry-run", "--vibe", str(self.vibe),
+             "--install", str(self.vibe / "_toolchain"),
+             "--logs", str(self.vibe / "_logs")],
+            output=lambda text="": out.write(str(text) + "\n"),
+            which=lambda name: None,
+            runner=self.runner,
+            platform_info=notes,
+            home=self.home,
+            kit=self.kit,
+            interactive=False,
+            is_root=False,
+            has_sudo=True,
+            environ={"HOME": str(self.home), "PATH": os.environ.get("PATH", "")},
+        )
+        self.assertEqual(code, 0)
+        self.assertFalse(self.vibe.exists())
+        self.assertEqual(self.calls, [])
+        self.assertIn("apt-get", out.getvalue())
+
+    def test_declining_dependency_install_runs_no_command(self):
+        code, output, _ = self.run_main(
+            ["--vibe", str(self.vibe), "--no-register"],
+            answers={"installieren": "n"},
+        )
+        self.assertEqual(code, 2)
+        self.assertEqual(self.calls, [])
+        self.assertTrue((self.vibe / "_toolchain" / "bin" / "vibe").is_file())
+        self.assertIn("opencode.ai", output)
+
+    def test_consent_installs_dependencies_as_argument_lists(self):
+        code, output, _ = self.run_main(
+            ["--vibe", str(self.vibe), "--no-register"],
+            answers={"installieren": "j"},
+        )
+        self.assertEqual(code, 2)  # opencode bleibt manuell
+        self.assertTrue(self.calls)
+        command, kwargs = self.calls[0]
+        self.assertIsInstance(command, list)
+        self.assertEqual(command, ["sudo", "dnf", "install", "-y", "git", "tmux", "util-linux", "curl"])
+        self.assertNotIn("shell", kwargs)
+        self.assertTrue((self.vibe / "_toolchain" / "bin" / "vibe").is_file())
+
+    def test_failed_package_command_is_reported(self):
+        def failing(command, **kwargs):
+            self.calls.append((command, kwargs))
+            return subprocess.CompletedProcess(command, 1, "", "paket kaputt")
+
+        code, output, _ = self.run_main(
+            ["--vibe", str(self.vibe), "--no-register"],
+            answers={"installieren": "j"},
+            runner=failing,
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("endete mit Code 1", output)
+        self.assertIn("paket kaputt", output)
+
+    def test_missing_package_program_is_reported(self):
+        def raising(command, **kwargs):
+            self.calls.append((command, kwargs))
+            raise OSError("kein Programm")
+
+        code, output, _ = self.run_main(
+            ["--vibe", str(self.vibe), "--no-register"],
+            answers={"installieren": "j"},
+            runner=raising,
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("FEHLER beim Start", output)
+
+    def test_package_command_timeout_is_reported(self):
+        def timing_out(command, **kwargs):
+            self.calls.append((command, kwargs))
+            raise subprocess.TimeoutExpired(command, 1800)
+
+        code, output, _ = self.run_main(
+            ["--vibe", str(self.vibe), "--no-register"],
+            answers={"installieren": "j"},
+            runner=timing_out,
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("30 Minuten", output)
+
+    def test_install_deps_flag_works_without_terminal(self):
+        code, _, _ = self.run_main(
+            ["--yes", "--install-deps", "--no-register", "--vibe", str(self.vibe)],
+            interactive=False,
+        )
+        self.assertEqual(code, 2)
+        self.assertEqual(self.calls[0][0], ["sudo", "dnf", "install", "-y", "git", "tmux", "util-linux", "curl"])
+
+    def test_successful_install_with_all_tools_returns_zero(self):
+        code, output, _ = self.run_main(
+            ["--yes", "--no-register", "--vibe", str(self.vibe)],
+            which=lambda name: "/fake/" + name,
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("Fertig", output)
+        self.assertTrue((self.vibe / "_toolchain" / "bin" / "vibe").is_file())
+        self.assertEqual(self.calls, [])
+
+    def test_abort_on_mode_question_changes_nothing(self):
+        toolchain = self.vibe / "_toolchain" / "bin"
+        toolchain.mkdir(parents=True)
+        (toolchain / "vibe").write_text("ALT\n", encoding="utf-8")
+        code, output, _ = self.run_main(
+            ["--vibe", str(self.vibe)],
+            answers={"Bestehende": "q"},
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("abgebrochen", output.lower())
+        self.assertEqual((toolchain / "vibe").read_text(encoding="utf-8"), "ALT\n")
+
+    def test_reuse_is_default_for_existing_installation_without_terminal(self):
+        toolchain = self.vibe / "_toolchain" / "bin"
+        toolchain.mkdir(parents=True)
+        (toolchain / "vibe").write_text("ALT\n", encoding="utf-8")
+        code, _, _ = self.run_main(
+            ["--yes", "--no-register", "--vibe", str(self.vibe)],
+            which=lambda name: "/fake/" + name,
+            interactive=False,
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual((toolchain / "vibe").read_text(encoding="utf-8"), "ALT\n")
+
+
+class YesFlagPromptTest(unittest.TestCase):
+    """F1-5: ``--yes`` darf keine Rückfragen mehr auslösen.
+
+    Ursache des 120-s-Timeouts: ``setup-vibe.py`` fragte Installationsort,
+    Logverzeichnis und fehlende Abhängigkeiten ab, sobald stdin ein TTY war —
+    unabhängig von ``--yes``. Im Terminal blockierte das bis zum Testlimit,
+    ohne TTY brach der Lauf mit ``EOFError`` ab. Die Tests rufen ``main()``
+    deshalb mit ``interactive=True`` auf und zeichnen jeden ``input_fn``-Aufruf
+    auf; jede Rückfrage ist hier der Fehler.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.kit = make_kit(self.root / "kit")
+        self.vibe = self.root / "Vibe"
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.platform = platform_info(os_release={"ID": "fedora", "VERSION_ID": "44"})
+        self.calls = []
+        self.prompts = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def runner(self, command, **kwargs):
+        self.calls.append((command, kwargs))
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    def run_main(self, args, which=None, extra_paths=True):
+        out = io.StringIO()
+        args = list(args)
+        if extra_paths:
+            args += [
+                "--install", str(self.vibe / "_toolchain"),
+                "--logs", str(self.vibe / "_logs"),
+            ]
+
+        def input_fn(prompt):
+            self.prompts.append(prompt)
+            return ""
+
+        code = setup.main(
+            args,
+            input_fn=input_fn,
+            output=lambda text="": out.write(str(text) + "\n"),
+            which=which,
+            runner=self.runner,
+            platform_info=self.platform,
+            home=self.home,
+            kit=self.kit,
+            interactive=True,
+            is_root=False,
+            has_sudo=True,
+            environ={"HOME": str(self.home), "PATH": os.environ.get("PATH", "")},
+        )
+        return code, out.getvalue()
+
+    def test_yes_does_not_ask_for_install_or_log_directories(self):
+        # Ohne --install/--logs wären Installationsort und Logverzeichnis
+        # genau die beiden Rückfragen, die den Wrapper-Test blockierten.
+        code, output = self.run_main(
+            ["--yes", "--update", "--no-launcher", "--no-register",
+             "--vibe", str(self.vibe)],
+            which=lambda name: "/fake/" + name,
+            extra_paths=False,
+        )
+
+        self.assertEqual(self.prompts, [], "Rückfragen trotz --yes: " + repr(self.prompts))
+        self.assertEqual(code, 0, output)
+        self.assertTrue((self.vibe / "_toolchain" / "bin" / "vibe").is_file())
+
+    def test_yes_with_install_deps_installs_without_asking(self):
+        code, output = self.run_main(
+            ["--yes", "--install-deps", "--no-launcher", "--no-register",
+             "--vibe", str(self.vibe)],
+            which=lambda name: None,
+        )
+
+        self.assertEqual(self.prompts, [], "Rückfragen trotz --yes: " + repr(self.prompts))
+        # opencode bleibt manuell; die übrigen Werkzeuge werden installiert.
+        self.assertEqual(code, 2, output)
+        self.assertEqual(
+            [command for command, _ in self.calls],
+            [["sudo", "dnf", "install", "-y", "git", "tmux", "util-linux", "curl"]],
+        )
+
+    def test_yes_without_install_deps_neither_asks_nor_installs(self):
+        code, output = self.run_main(
+            ["--yes", "--no-launcher", "--no-register", "--vibe", str(self.vibe)],
+            which=lambda name: None,
+        )
+
+        self.assertEqual(self.prompts, [], "Rückfragen trotz --yes: " + repr(self.prompts))
+        self.assertEqual(self.calls, [], "--yes ohne --install-deps darf nichts installieren")
+        self.assertEqual(code, 2, output)
+
+
+class DefaultProfileProtectionTest(unittest.TestCase):
+    """F1-7: Ein eigenes Installationsziel darf ``profiles.prod`` nicht umschreiben.
+
+    Die persönliche Konfiguration gehört der laufenden Installation. Ein Setup
+    in ein anderes Ziel überschrieb ``profiles.prod`` bisher kommentarlos
+    (B17-Lücke). Ohne ``--set-default`` bleibt die Datei deshalb byte-gleich;
+    der Lauf endet erfolgreich und nennt den Ausweg. Ist das Ziel gleich oder
+    fehlt der ``install``-Eintrag, bleibt das bisherige Schreibverhalten.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.kit = make_kit(self.root / "kit")
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.config = self.home / ".config" / "vibe" / "config.json"
+        self.platform = platform_info(os_release={"ID": "fedora", "VERSION_ID": "44"})
+        self.configured_workspace = self.root / "Bestand" / "Workspace"
+        self.configured_install = self.root / "Bestand" / "Toolchain"
+        self.configured_runtime = self.root / "Bestand" / "Logs"
+        self.workspace = self.root / "Neu" / "Workspace"
+        self.install = self.root / "Neu" / "Toolchain"
+        self.logs = self.root / "Neu" / "Logs"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def seed_config(self, prod):
+        self.config.parent.mkdir(parents=True, exist_ok=True)
+        self.config.write_text(
+            json.dumps({"profiles": {"prod": prod}}, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
+    def seed_existing_installation(self):
+        self.seed_config(
+            {
+                "workspace": str(self.configured_workspace),
+                "install": str(self.configured_install),
+                "runtime": str(self.configured_runtime),
+            }
+        )
+
+    def prod(self):
+        return json.loads(self.config.read_text(encoding="utf-8"))["profiles"]["prod"]
+
+    def run_main(self, *extra):
+        out = io.StringIO()
+        prompts = []
+
+        def input_fn(prompt):
+            prompts.append(prompt)
+            return ""
+
+        code = setup.main(
+            ["--yes", "--update", "--no-launcher", "--no-register",
+             "--vibe", str(self.workspace),
+             "--install", str(self.install),
+             "--logs", str(self.logs), *extra],
+            input_fn=input_fn,
+            output=lambda text="": out.write(str(text) + "\n"),
+            which=lambda name: "/fake/" + name,
+            runner=lambda command, **kwargs: subprocess.CompletedProcess(
+                command, 0, "", ""
+            ),
+            platform_info=self.platform,
+            home=self.home,
+            kit=self.kit,
+            interactive=True,
+            is_root=False,
+            has_sudo=True,
+            environ={"HOME": str(self.home), "PATH": os.environ.get("PATH", "")},
+        )
+        return code, out.getvalue(), prompts
+
+    def test_a_different_install_target_leaves_the_default_profile_untouched(self):
+        self.seed_existing_installation()
+        before = self.config.read_bytes()
+
+        code, output, prompts = self.run_main()
+
+        self.assertEqual(prompts, [], "Rückfragen trotz --yes: " + repr(prompts))
+        self.assertEqual(code, 0, output)
+        self.assertEqual(
+            self.config.read_bytes(), before,
+            "profiles.prod wurde trotz abweichendem Installationsziel umgeschrieben",
+        )
+        # Auch keine Sicherungskopie anlegen: die Datei bleibt unangetastet.
+        self.assertEqual(
+            sorted(path.name for path in self.config.parent.iterdir()),
+            ["config.json"],
+        )
+        self.assertIn("nicht geändert", output)
+        self.assertIn("--set-default", output)
+
+    def test_set_default_repoints_the_default_profile(self):
+        self.seed_existing_installation()
+
+        code, output, _ = self.run_main("--set-default")
+
+        self.assertEqual(code, 0, output)
+        prod = self.prod()
+        self.assertEqual(prod["workspace"], str(self.workspace))
+        self.assertEqual(prod["install"], str(self.install))
+        self.assertEqual(prod["runtime"], str(self.logs))
+
+    def test_the_same_install_target_is_written_as_before(self):
+        self.seed_config(
+            {
+                "workspace": str(self.configured_workspace),
+                "install": str(self.install),
+                "runtime": str(self.configured_runtime),
+            }
+        )
+
+        code, output, _ = self.run_main()
+
+        self.assertEqual(code, 0, output)
+        prod = self.prod()
+        self.assertEqual(prod["workspace"], str(self.workspace))
+        self.assertEqual(prod["install"], str(self.install))
+        self.assertEqual(prod["runtime"], str(self.logs))
+
+    def test_a_profile_without_an_install_key_is_written(self):
+        self.seed_config({"workspace": str(self.configured_workspace)})
+
+        code, output, _ = self.run_main()
+
+        self.assertEqual(code, 0, output)
+        prod = self.prod()
+        self.assertEqual(prod["workspace"], str(self.workspace))
+        self.assertEqual(prod["install"], str(self.install))
+        self.assertEqual(prod["runtime"], str(self.logs))
+
+    def test_dry_run_states_that_the_default_profile_stays_unchanged(self):
+        self.seed_existing_installation()
+        before = self.config.read_bytes()
+
+        code, output, _ = self.run_main("--dry-run")
+
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.config.read_bytes(), before)
+        flat = " ".join(output.split())
+        self.assertIn("--set-default", flat)
+        self.assertIn(str(self.configured_install), flat)
+        self.assertTrue(
+            "unverändert" in flat or "nicht geändert" in flat,
+            "Vorschau verschweigt die unveränderte Konfiguration:\n" + output,
+        )
+
+
+class DataDirectorySetupTest(unittest.TestCase):
+    """GH-174: Die Datenablage ist wie Workspace, Installation und Logs wählbar.
+
+    Der Setup fragte bisher nur Workspace, Installationsort und Logverzeichnis
+    ab; ein abweichender Datenordner ließ sich nicht angeben. Die Datenablage
+    (``profiles.prod.data`` / ``VIBE_DATA``, Standard ``<Workspace>/_data``)
+    gehört zur Installation, weil dort die lokalen Git-Repos liegen.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.kit = make_kit(self.root / "kit")
+        self.vibe = self.root / "Vibe"
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.config = self.home / ".config" / "vibe" / "config.json"
+        self.platform = platform_info(os_release={"ID": "fedora", "VERSION_ID": "44"})
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def seed_config(self, prod, extra=None):
+        data = {"profiles": {"prod": prod}}
+        if extra:
+            data.update(extra)
+        self.config.parent.mkdir(parents=True, exist_ok=True)
+        self.config.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+    def prod(self):
+        return json.loads(self.config.read_text(encoding="utf-8"))["profiles"]["prod"]
+
+    def backups(self):
+        return sorted(path.name for path in self.config.parent.glob("config.json.bak-*"))
+
+    def run_main(self, args, answers=None, environ_extra=None, interactive=True):
+        out = io.StringIO()
+        prompts = []
+        answers = answers or {}
+        environ = {"HOME": str(self.home), "PATH": os.environ.get("PATH", "")}
+        if environ_extra:
+            environ.update(environ_extra)
+
+        def input_fn(prompt):
+            prompts.append(prompt)
+            for needle, answer in answers.items():
+                if needle in prompt:
+                    return answer
+            return ""
+
+        with contextlib.redirect_stdout(out):
+            code = setup.main(
+                list(args) + [
+                    "--install", str(self.vibe / "_toolchain"),
+                    "--logs", str(self.vibe / "_logs"),
+                ],
+                input_fn=input_fn,
+                output=lambda text="": out.write(str(text) + "\n"),
+                which=lambda name: "/fake/" + name,
+                runner=lambda command, **kwargs: subprocess.CompletedProcess(
+                    command, 0, "", ""
+                ),
+                platform_info=self.platform,
+                home=self.home,
+                kit=self.kit,
+                interactive=interactive,
+                is_root=False,
+                has_sudo=True,
+                environ=environ,
+            )
+        return code, out.getvalue(), prompts
+
+    def test_default_data_directory_is_created_but_not_written_to_the_configuration(self):
+        code, output, _ = self.run_main(
+            ["--yes", "--no-launcher", "--no-register", "--vibe", str(self.vibe)]
+        )
+
+        self.assertEqual(code, 0, output)
+        self.assertTrue((self.vibe / "_data").is_dir(), output)
+        self.assertIn(str(self.vibe / "_data"), output)
+        self.assertNotIn("data", self.prod(),
+                         "Der Standard <Workspace>/_data gehört nicht in die Konfiguration")
+
+    def test_custom_data_directory_is_persisted_with_backup_and_keeps_other_settings(self):
+        target = self.vibe / "_toolchain"
+        self.seed_config(
+            {
+                "workspace": str(self.vibe),
+                "install": str(target),
+                "eigene_einstellung": "bleibt",
+            }
+        )
+        custom = self.root / "Eigene Daten"
+
+        code, output, _ = self.run_main(
+            ["--yes", "--no-launcher", "--no-register",
+             "--vibe", str(self.vibe), "--data", str(custom)]
+        )
+
+        self.assertEqual(code, 0, output)
+        self.assertTrue(custom.is_dir(), output)
+        prod = self.prod()
+        self.assertEqual(Path(prod["data"]), custom)
+        self.assertEqual(prod["eigene_einstellung"], "bleibt")
+        self.assertEqual(len(self.backups()), 1,
+                         "Geänderte Konfiguration muss gesichert werden")
+
+    def test_choosing_the_default_removes_a_stale_data_entry(self):
+        target = self.vibe / "_toolchain"
+        self.seed_config(
+            {
+                "workspace": str(self.vibe),
+                "install": str(target),
+                "data": str(self.root / "alte Daten"),
+                "eigene_einstellung": "bleibt",
+            }
+        )
+
+        code, output, _ = self.run_main(
+            ["--yes", "--no-launcher", "--no-register",
+             "--vibe", str(self.vibe), "--data", str(self.vibe / "_data")]
+        )
+
+        self.assertEqual(code, 0, output)
+        prod = self.prod()
+        self.assertNotIn("data", prod, "Der Standard darf den alten Eintrag nicht behalten")
+        self.assertEqual(prod["eigene_einstellung"], "bleibt")
+        self.assertEqual(len(self.backups()), 1)
+
+    def test_configured_data_directory_is_honored_without_an_option(self):
+        target = self.vibe / "_toolchain"
+        configured = self.root / "Daten aus der Konfiguration"
+        self.seed_config(
+            {
+                "workspace": str(self.vibe),
+                "install": str(target),
+                "data": str(configured),
+            }
+        )
+
+        code, output, _ = self.run_main(
+            ["--yes", "--no-launcher", "--no-register", "--vibe", str(self.vibe)]
+        )
+
+        self.assertEqual(code, 0, output)
+        self.assertTrue(configured.is_dir(), output)
+        self.assertIn(str(configured), output)
+        self.assertEqual(Path(self.prod()["data"]), configured)
+
+    def test_vibe_data_is_honored_and_takes_precedence_over_the_configuration(self):
+        target = self.vibe / "_toolchain"
+        self.seed_config(
+            {
+                "workspace": str(self.vibe),
+                "install": str(target),
+                "data": str(self.root / "Daten aus der Konfiguration"),
+            }
+        )
+        from_environment = self.root / "Daten aus der Umgebung"
+
+        code, output, _ = self.run_main(
+            ["--yes", "--no-launcher", "--no-register", "--vibe", str(self.vibe)],
+            environ_extra={"VIBE_DATA": str(from_environment)},
+        )
+
+        self.assertEqual(code, 0, output)
+        self.assertTrue(from_environment.is_dir(), output)
+        self.assertEqual(Path(self.prod()["data"]), from_environment)
+
+    def test_vibe_data_override_is_reported(self):
+        chosen = self.root / "Gewählte Daten"
+        other = self.root / "Andere Daten"
+
+        code, output, _ = self.run_main(
+            ["--yes", "--no-launcher", "--no-register",
+             "--vibe", str(self.vibe), "--data", str(chosen)],
+            environ_extra={"VIBE_DATA": str(other)},
+        )
+
+        self.assertEqual(code, 0, output)
+        self.assertIn(
+            "VIBE_DATA", output,
+            "Abweichendes VIBE_DATA muss wie VIBE/VIBE_INSTALL/VIBE_RUNTIME gemeldet werden",
+        )
+
+    def test_empty_data_value_is_rejected(self):
+        code, output, _ = self.run_main(
+            ["--yes", "--no-launcher", "--no-register",
+             "--vibe", str(self.vibe), "--data", ""]
+        )
+
+        self.assertEqual(code, 1, output)
+        self.assertIn("FEHLER", output)
+        self.assertFalse((self.vibe / "_toolchain").exists())
+
+    def test_data_must_differ_from_workspace_install_logs_and_kit(self):
+        conflicting = {
+            "Workspace": self.vibe,
+            "Installationsort": self.vibe / "_toolchain",
+            "Logverzeichnis": self.vibe / "_logs",
+            "Quellordner": self.kit,
+        }
+        for label, path in conflicting.items():
+            with self.subTest(label=label):
+                code, output, _ = self.run_main(
+                    ["--yes", "--no-launcher", "--no-register",
+                     "--vibe", str(self.vibe), "--data", str(path)]
+                )
+                self.assertEqual(code, 1, output)
+                self.assertIn("FEHLER", output)
+        self.assertFalse((self.vibe / "_toolchain").exists())
+
+    def test_dry_run_reports_the_data_directory_and_writes_nothing(self):
+        code, output, _ = self.run_main(
+            ["--yes", "--dry-run", "--no-launcher", "--no-register",
+             "--vibe", str(self.vibe)]
+        )
+
+        self.assertEqual(code, 0, output)
+        self.assertIn(str(self.vibe / "_data"), output)
+        self.assertFalse((self.vibe / "_data").exists())
+        self.assertFalse((self.vibe / "_toolchain").exists())
+        self.assertFalse(self.config.exists())
+
+    def test_interactive_setup_asks_for_the_data_directory_with_its_default(self):
+        custom = self.root / "Eigene Daten"
+
+        code, output, prompts = self.run_main(
+            ["--no-launcher", "--no-register", "--vibe", str(self.vibe)],
+            answers={"Daten": str(custom)},
+        )
+
+        data_prompts = [prompt for prompt in prompts
+                        if "Datenablage" in prompt or "Daten" in prompt]
+        self.assertTrue(
+            data_prompts,
+            "Der interaktive Setup fragt die Datenablage nicht ab: " + repr(prompts),
+        )
+        self.assertIn(str(self.vibe / "_data"), " ".join(data_prompts),
+                      "Die Rückfrage muss den Standard anzeigen")
+        self.assertEqual(code, 0, output)
+        self.assertTrue(custom.is_dir(), output)
+        self.assertEqual(Path(self.prod()["data"]), custom)
+
+
+class WrapperTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.vibe = self.root / "Vibe"
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.fakebin = self.root / "fakebin"
+        self.fakebin.mkdir()
+        for name in ("git", "tmux", "flock", "curl", "opencode"):
+            path = self.fakebin / name
+            path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            path.chmod(0o755)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def wrapper_env(self):
+        """Bereinigte Umgebung: ausschließlich Temp-Pfade, kein Produktiv-VIBE."""
+        env = os.environ.copy()
+        # B17: Der Wrapper startet den echten Setup. Erbte der Test eine
+        # Produktivumgebung, würde install-vibe.sh die reale Installation
+        # aktualisieren. Deshalb ausschließlich Temp-Pfade übergeben.
+        for key in (
+            "VIBE", "VIBE_PROFILE", "VIBE_INSTALL", "VIBE_STATE",
+            "VIBE_RUNTIME", "VIBE_CONFIG_FILE", "VIBE_AGENTS_DIR",
+        ):
+            env.pop(key, None)
+        # Hermetik: vibe_paths.default_config_path respektiert XDG_CONFIG_HOME
+        # und VIBE_CONFIG_DIR. Geerbte Werte würden die Konfigurationsdatei
+        # außerhalb des Temp-HOME anlegen.
+        env.pop("XDG_CONFIG_HOME", None)
+        env.pop("VIBE_CONFIG_DIR", None)
+        env.update(
+            {
+                "VIBE": str(self.vibe),
+                "HOME": str(self.home),
+                "PATH": str(self.fakebin) + os.pathsep + env.get("PATH", ""),
+            }
+        )
+        env.pop("VIBE_NO_CONTAINER", None)
+        return env
+
+    def run_wrapper(self, env, timeout):
+        """Startet den Wrapper ohne stdin und meldet Timeouts mit Kindausgabe."""
+        try:
+            return subprocess.run(
+                ["bash", str(WRAPPER)],
+                cwd=str(REPO),
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired as error:
+            partial = "".join(
+                part.decode("utf-8", "replace") if isinstance(part, bytes) else (part or "")
+                for part in (error.stdout, error.stderr)
+            )
+            self.fail(
+                "install-vibe.sh hat blockiert (Zeitlimit "
+                f"{error.timeout} s); bisherige Ausgabe:\n{partial}"
+            )
+
+    def test_install_vibe_sh_uses_the_python_setup(self):
+        # F1-6: stdin ist kein TTY. Sonst fragte setup-vibe.py (trotz --yes)
+        # nach Installationsort und Logverzeichnis und liefe in den Timeout.
+        result = self.run_wrapper(self.wrapper_env(), timeout=120)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((self.vibe / "_toolchain" / "bin" / "vibe").is_file())
+        self.assertTrue((self.home / ".local" / "bin" / "vibe").is_symlink())
+
+    def test_install_vibe_sh_without_vibe_names_the_workspace_parameter(self):
+        # F1-4: Ohne VIBE bricht der Wrapper vor Python ab. Der Hinweis muss
+        # den tatsächlich funktionierenden Aufruf nennen; installiert wird
+        # nichts.
+        env = self.wrapper_env()
+        env.pop("VIBE", None)
+
+        result = self.run_wrapper(env, timeout=30)
+
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(
+            "VIBE=<workspace> bash install-vibe.sh", result.stderr,
+            result.stdout + result.stderr,
+        )
+        self.assertFalse((self.vibe / "_toolchain").exists())
+
+    def test_windows_wrapper_bootstraps_python_and_calls_the_setup(self):
+        self.assertTrue(CMD_WRAPPER.is_file())
+        content = CMD_WRAPPER.read_text(encoding="utf-8")
+        self.assertIn("py -3", content)
+        self.assertIn("scripts\\setup-vibe.py", content)
+        self.assertIn("winget install", content)
+
+
+# ===========================================================================
+# Tests für die Harness-Auswahl im Setup
+# ===========================================================================
+
+import importlib.machinery
+import importlib.util
+import io
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+
+harness = None
+
+
+def fake_which(name):
+    return "/tmp/" + name
+
+
+def platform_info_ap04():
+    return {
+        "os": "linux",
+        "distro": "ubuntu",
+        "family": "debian",
+        "manager": "apt-get",
+        "container": True,
+        "immutable": False,
+        "wsl": False,
+        "wsl_available": False,
+        "npm_available": True,
+        "label": "Test-Container",
+        "release": {},
+    }
+
+
+class SetupHarnessTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.target = self.root / "vibe"
+        self.home = self.root / "home"
+        self.home.mkdir()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_setup(self, *extra, which=fake_which):
+        # B17: Der Setup erhält eine bereinigte Umgebung ohne VIBE_*-Variablen
+        # und explizite Temp-Pfade. Ein geerbtes Produktiv-VIBE_* darf den
+        # Testlauf nicht mehr auf die echte Installation lenken.
+        output = io.StringIO()
+        environ = {"HOME": str(self.home), "PATH": os.environ.get("PATH", "")}
+        code = setup.main(
+            ["--vibe", str(self.target),
+             "--install", str(self.target / "_toolchain"),
+             "--logs", str(self.target / "_logs"),
+             "--yes", "--skip-deps", "--no-launcher",
+             "--no-register", *extra],
+            output=lambda text="": output.write(str(text) + "\n"),
+            which=which,
+            platform_info=platform_info_ap04(),
+            home=self.home,
+            kit=REPO,
+            interactive=False,
+            is_root=True,
+            has_sudo=False,
+            environ=environ,
+        )
+        return code, output.getvalue()
+
+    def test_dry_run_explains_pi_and_its_install_command(self):
+        code, output = self.run_setup("--dry-run", "--harness", "pi")
+
+        self.assertEqual(code, 0, output)
+        self.assertIn("Harness: pi", output)
+        self.assertIn("@earendil-works/pi-coding-agent", output)
+        self.assertFalse((self.target / "_toolchain").exists())
+
+    def test_first_install_stores_the_chosen_harness(self):
+        code, output = self.run_setup("--harness", "pi")
+
+        self.assertEqual(code, 0, output)
+        selection = self.target / "_toolchain" / "harness.json"
+        self.assertTrue(selection.is_file(), output)
+        self.assertEqual(harness.read_selection(self.target / "_toolchain", environ={}), "pi")
+
+    def test_update_without_a_new_choice_keeps_the_stored_harness(self):
+        first, output = self.run_setup("--harness", "pi")
+        self.assertEqual(first, 0, output)
+
+        second, output = self.run_setup("--update")
+
+        self.assertEqual(second, 0, output)
+        self.assertEqual(harness.read_selection(self.target / "_toolchain", environ={}), "pi")
+
+    def test_pi_is_the_required_dependency_only_for_the_pi_harness(self):
+        report = setup.dependency_report(platform_info_ap04(), which=lambda name: None, harness="pi")
+        required = {item["name"] for item in report if item["required"]}
+
+        self.assertIn("pi", required)
+        self.assertIn("node", required)
+        self.assertNotIn("opencode", required)
+
+    def test_opencode_stays_required_for_the_opencode_harness(self):
+        report = setup.dependency_report(platform_info_ap04(), which=lambda name: None, harness="opencode")
+        required = {item["name"] for item in report if item["required"]}
+
+        self.assertIn("opencode", required)
+        self.assertNotIn("pi", required)
+
+    def test_pi_install_command_is_an_argument_list(self):
+        commands = setup.install_commands(
+            platform_info_ap04(), ["pi"], prefix=[]
+        )
+
+        self.assertEqual(
+            commands,
+            [["npm", "install", "-g", "--ignore-scripts", "@earendil-works/pi-coding-agent"]],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

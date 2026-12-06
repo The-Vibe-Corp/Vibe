@@ -1,0 +1,670 @@
+/* Nova project status — filters, guide, team and project setting sections. */
+
+
+/* Live-Suche, Typ-Chips, Zustands-Chips und „Erledigte anzeigen“ teilen eine
+   Sichtbarkeitsfunktion. Zustands-Chips bilden die Board-Spalten ab; der
+   Erledigt-Schalter steuert die Sichtbarkeit des Rasters unterhalb. */
+function nvpWireWorkFilters(panel, toggle, doneCount, surface) {
+  var search = panel.querySelector('input[data-nv-work-search]');
+  if (!search) return;
+  var hideDone = true;
+  var kind = 'all';
+  var state = 'all';
+  var kindChips = panel.querySelectorAll('button[data-nv-work-kind]');
+  var stateChips = panel.querySelectorAll('button[data-nv-work-state]');
+
+  function cardState(card) {
+    var raw = String(card.getAttribute('data-nv-state') || '');
+    return raw === 'erledigt' ? 'done' : raw;
+  }
+  function chipOf(raw) {
+    if (raw === 'draft') return 'draft';
+    if (raw === 'in-progress') return 'running';
+    if (raw === 'done') return 'done';
+    return 'ready';
+  }
+  function cardText(card) {
+    var indexed = String(card.getAttribute('data-nv-search-text') || '');
+    if (indexed) return indexed;
+    var id = card.getAttribute('data-nv-ticket')
+      || card.getAttribute('data-nv-feedback-item') || '';
+    var title = nvpText(card.querySelector('.nv-ticket-title, .nv-feedback-title'));
+    var desc = nvpText(card.querySelector('.nv-ticket-desc, .nv-feedback-desc'));
+    return (id + ' ' + title + ' ' + desc).toLowerCase();
+  }
+  function apply() {
+    var query = String(search.value || '').trim().toLowerCase();
+    panel.querySelectorAll('[data-nv-ticket], [data-nv-feedback-item]').forEach(function (card) {
+      var raw = cardState(card);
+      var matches = !query || cardText(card).indexOf(query) >= 0;
+      var matchesKind = kind === 'all' || card.getAttribute('data-nv-kind') === kind;
+      var matchesState = state === 'all' || chipOf(raw) === state;
+      var hiddenDone = hideDone && raw === 'done';
+      var hide = !matches || !matchesKind || !matchesState || hiddenDone;
+      if (hide) card.setAttribute('hidden', '');
+      else card.removeAttribute('hidden');
+    });
+    toggle.setAttribute('aria-pressed', hideDone ? 'true' : 'false');
+    setTx(toggle, hideDone
+      ? tr('Erledigte anzeigen') + ' (' + String(doneCount) + ')'
+      : tr('Erledigte ausblenden'));
+    kindChips.forEach(function (chip) {
+      chip.setAttribute('aria-pressed',
+        chip.getAttribute('data-nv-work-kind') === kind ? 'true' : 'false');
+    });
+    stateChips.forEach(function (chip) {
+      chip.setAttribute('aria-pressed',
+        chip.getAttribute('data-nv-work-state') === state ? 'true' : 'false');
+    });
+    var doneGrid = panel.querySelector('[data-nv-work-done-grid]');
+    if (doneGrid) {
+      var visibleDone = Array.prototype.slice.call(
+        doneGrid.querySelectorAll('[data-nv-ticket]')).filter(function (card) {
+          return !card.hasAttribute('hidden');
+        }).length;
+      if (hideDone || !visibleDone) doneGrid.setAttribute('hidden', '');
+      else doneGrid.removeAttribute('hidden');
+    }
+    if (surface) nvpRefreshColumns(surface);
+  }
+  if (surface) surface.__nvApplyFilters = apply;
+  search.addEventListener('input', apply);
+  toggle.addEventListener('click', function () { hideDone = !hideDone; apply(); });
+  kindChips.forEach(function (chip) {
+    chip.addEventListener('click', function () {
+      kind = chip.getAttribute('data-nv-work-kind') || 'all';
+      apply();
+    });
+  });
+  stateChips.forEach(function (chip) {
+    chip.addEventListener('click', function () {
+      var next = chip.getAttribute('data-nv-work-state') || 'all';
+      state = state === next ? 'all' : next;
+      apply();
+    });
+  });
+  apply();
+}
+
+/* ---------- Überblick: autonomer Modus als große Karte ---------- */
+
+function nvpAutonomousCard(name, token, autonomous) {
+  var on = !!(autonomous && autonomous.enabled);
+  var input = el('input', {type: 'checkbox', 'data-nv-autonomous': '',
+    'aria-label': tr('Autonomer Modus')});
+  input.checked = on;
+  var state = el('span', {class: 'nv-pill ' + (on ? 'nv-ok' : 'nv-warn'),
+    'data-nv-autonomous-state': ''}, on ? tr('aktiv') : tr('inaktiv'));
+  input.addEventListener('change', function () {
+    var next = !!input.checked;
+    setTx(state, next ? tr('aktiv') : tr('inaktiv'));
+    state.classList.toggle('nv-ok', next);
+    state.classList.toggle('nv-warn', !next);
+    nvpPost(name, '/api/autonomous', {action: next ? 'on' : 'off'},
+      'Autonomer Modus', token);
+  });
+  return el('section', {class: 'nv-card nv-autonomous-card',
+    'data-nv-autonomous-card': '',
+    style: 'padding:var(--nv-space-5, 24px);border:2px solid var(--nv-primary, #2b6cb0);'
+      + 'display:flex;flex-wrap:wrap;align-items:center;gap:var(--nv-space-4, 16px);'},
+    el('div', {style: 'flex:1 1 24rem;min-width:0;'},
+      el('h3', {style: 'margin:0 0 8px;font-size:1.35rem;'}, tr('Autonomer Modus')),
+      el('p', {class: 'nv-muted', style: 'margin:0;'},
+        tr('Im autonomen Modus sind Rückfragen nicht möglich; der Agent entscheidet offene Punkte selbst'))),
+    state,
+    el('div', {class: 'nv-row nv-autonomous', 'data-nv-autonomous-row': ''},
+      el('small', {class: 'nv-muted'},
+        tr('Im autonomen Modus sind Rückfragen nicht möglich; der Agent entscheidet offene Punkte selbst')),
+      input));
+}
+
+/* ---------- Beschreibung: Leitfaden mit Schrittübersicht ---------- */
+
+/* Schrittüberschriften sind übersetzbare Quelltexte. Der Backend-Titel
+   „Produktziel“ erscheint im Deutschen als „Projektziel“. */
+function nvpGuideTitle(step) {
+  var raw = String(step && step.title || '');
+  if (raw === 'Produktziel') return tr('Projektziel');
+  return raw ? tr(raw) : tr('Schritt');
+}
+
+function nvpAssistantPanel(name, token, guide) {
+  var steps = (guide && guide.steps) || [];
+  var statusById = {};
+  steps.forEach(function (step) {
+    statusById[String(step.id || '')] = String(step && step.status || '');
+  });
+  function filledCount() {
+    return steps.filter(function (step) {
+      return statusById[String(step.id || '')] === 'gefüllt';
+    }).length;
+  }
+  function progressText(count) {
+    return String(count) + ' ' + tr('von') + ' ' + String(steps.length)
+      + ' ' + tr('ausgefüllt');
+  }
+  var progress = el('div', {class: 'nv-muted', 'data-nv-guide-progress': ''},
+    progressText(filledCount()));
+  var holder = el('div', {class: 'nv-card nv-assistant', 'data-nv-assistant': ''},
+    el('div', {class: 'nv-row', style: 'justify-content:space-between;flex-wrap:wrap;'},
+      el('h3', {}, tr('Projektleitfaden')),
+      progress));
+  var nav = el('nav', {'data-nv-guide-nav': '', 'aria-label': tr('Schrittübersicht'),
+    style: 'display:flex;flex-wrap:wrap;gap:var(--nv-space-2, 8px);'});
+  var content = el('div', {class: 'nv-guide-grid'});
+  if (!steps.length) {
+    content.append(el('p', {class: 'nv-muted'}, tr('Keine Schritte vorhanden')));
+  }
+  steps.forEach(function (step, index) {
+    var id = String(step.id || '');
+    var title = nvpGuideTitle(step);
+    var stepBox = el('section', {class: 'nv-guide-step',
+      'data-nv-guide-step-id': id, id: 'nv-guide-' + id,
+      style: 'scroll-margin-top: 96px;'},
+      el('h4', {}, String(index + 1) + '. ' + title),
+      el('p', {}, String(step.question || '')),
+      el('p', {class: 'nv-muted'}, String(step.help || '')),
+      el('textarea', {rows: '6', 'data-nv-answer-field': id,
+        'aria-label': tr('Antwort')}, String(step.value || '')));
+    nav.append(el('button', {class: 'nv-btn nv-ghost nv-compact', type: 'button',
+      'data-nv-guide-step': id,
+      'aria-label': tr('Zu Schritt {{n}}', {n: index + 1}),
+      on: {click: function () {
+        stepBox.scrollIntoView({behavior: 'smooth', block: 'start'});
+      }}}, title));
+    var buttons = [el('button', {class: 'nv-btn nv-secondary nv-compact', type: 'button',
+      on: {click: function () {
+        nvpGuideAction(name, token, {action: 'agent', step: id});
+      }}}, tr('Mit Agent entwerfen'))];
+    if (step.draft) {
+      buttons.push(el('button', {class: 'nv-btn nv-compact', type: 'button',
+        on: {click: function () { nvpGuideAction(name, token, {action: 'draft_apply', step: id}); }}},
+        tr('Entwurf übernehmen')));
+      buttons.push(el('button', {class: 'nv-btn nv-ghost nv-compact', type: 'button',
+        on: {click: function () { nvpGuideAction(name, token, {action: 'draft_discard', step: id}); }}},
+        tr('Entwurf verwerfen')));
+    }
+    buttons.push(el('button', {class: 'nv-btn nv-primary nv-compact', type: 'button',
+      'data-nv-answer-save': '',
+      on: {click: async function () {
+        var answers = {};
+        answers[id] = String(stepBox.querySelector('[data-nv-answer-field]').value || '');
+        try {
+          var result = await api('/api/guide', Object.assign(
+            {name: name, action: 'save', answers: answers}));
+          if (NV.stale(token)) return;
+          if (result && result.ok === false) { toast(bt(result.message)); return; }
+          toast(tr('Antwort gespeichert'));
+          statusById[id] = answers[id].trim() ? 'gefüllt' : 'offen';
+          setTx(progress, progressText(filledCount()));
+        } catch (e) {
+          toast(tr('Speichern fehlgeschlagen: ') + String(e && e.message || e));
+        }
+      }}}, tr('Antwort speichern')));
+    stepBox.append(el('div', {class: 'nv-row nv-guide-actions'}, buttons));
+    content.append(stepBox);
+  });
+  /* Desktop: Schritte links, Übersicht als rechte Spalte. Schmal: die Leiste
+     bricht um und liegt als horizontale Leiste über/unter den Schritten. */
+  holder.append(el('div', {
+    style: 'display:flex;flex-wrap:wrap;gap:var(--nv-space-5, 24px);align-items:flex-start;'
+  },
+    el('div', {style: 'flex:1 1 32rem;min-width:0;'}, content),
+    el('div', {style: 'flex:0 1 16rem;min-width:min(100%, 12rem);position:sticky;top:96px;'},
+      el('h4', {}, tr('Schrittübersicht')), nav)));
+  return holder;
+}
+
+function nvpGuideAction(name, token, body) {
+  nvpPost(name, '/api/guide', body, 'Gespeichert', token).then(function () {
+    if (!NV.stale(token)) NV.render();
+  });
+}
+
+/* ---------- Projekteinstellungen ---------- */
+
+function nvpTeamSection(name, token, agents) {
+  var rows = (agents && agents.agents) || [];
+  var models = (agents && agents.models) || [];
+  var body = el('div', {class: 'nv-list nv-team-grid',
+    style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));'
+      + 'gap:var(--nv-space-2, 8px);'});
+  var error = nvpErrorBox();
+  if (!rows.length) body.append(el('p', {class: 'nv-muted'}, tr('Keine Agenten vorhanden')));
+  rows.forEach(function (row) {
+    var agent = String(row.name || '');
+    var toggle = el('input', {type: 'checkbox', 'data-nv-agent-toggle': '',
+      checked: !!row.selected, 'aria-label': tr('Aktiv')});
+    toggle.addEventListener('change', function () {
+      api('/api/project-agents', {name: name, agent: agent, selected: toggle.checked})
+        .then(function (result) {
+          if (NV.stale(token)) return;
+          if (result && result.ok === false) nvpShowError(error, bt(result.message));
+          else toast(bt(result && result.message) || tr('Agentenauswahl gespeichert'));
+        })
+        .catch(function (e) { nvpShowError(error, String(e && e.message || e)); });
+    });
+    var values = [];
+    var seen = {};
+    models.forEach(function (m) {
+      var value = String(m && (m.id || m) || '');
+      if (value && !seen[value]) { seen[value] = true; values.push(value); }
+    });
+    var current = String(row.override || row.model || '');
+    if (current && !seen[current]) values.push(current);
+    var combo = NV.modelCombobox(values, current, {
+      quickFilterDetails: (agents && agents.info) || {},
+      onchange: function (value) {
+        api('/api/project-agents', {name: name, agent: agent, model: value})
+          .then(function (result) {
+            if (NV.stale(token)) return;
+            if (result && result.ok === false) nvpShowError(error, bt(result.message));
+            else toast(bt(result && result.message) || tr('Modell gespeichert'));
+          })
+          .catch(function (e) { nvpShowError(error, String(e && e.message || e)); });
+      }
+    });
+    combo.setAttribute('data-nv-agent-model', '');
+    combo.style.width = '100%';
+    body.append(el('div', {class: 'nv-row nv-team-row', 'data-nv-team-agent': agent,
+      style: 'gap:var(--nv-space-2, 8px);align-items:center;flex-wrap:wrap;'},
+      toggle,
+      el('span', {class: 'nv-team-name', style: 'flex:0 0 7rem;white-space:nowrap;'}, agent),
+      row.opencode ? el('span', {class: 'nv-tag'}, tr('OpenCode')) : null,
+      el('div', {style: 'flex:1 1 14rem;min-width:0;'}, combo)));
+  });
+  return nvpSection('team', tr('Team'), [body, error]);
+}
+
+window.NVP_TYPE_HELP = {
+  generic: 'Allgemeines Projekt ohne besondere Werkzeuge.',
+  android: 'Android-Projekt mit Emulator und Gradle-Werkzeugen.',
+  swift: 'Swift-Projekt für Apple-Plattformen.',
+  python: 'Python-Projekt mit virtueller Umgebung.',
+  node: 'Node- und TypeScript-Projekt mit npm-Werkzeugen.',
+  rust: 'Rust-Projekt mit Cargo-Werkzeugen.',
+  go: 'Go-Projekt mit den Go-Werkzeugen.'
+};
+
+function nvpBasicsSection(name, token, data) {
+  var type = String(data.type || '');
+  var prepared = !!data.init;
+  var typeSelect = el('select', {'data-nv-field': 'type', 'aria-label': tr('Typ')});
+  ['generic', 'android', 'swift', 'python', 'node', 'rust', 'go'].forEach(function (value) {
+    nvpOption(typeSelect, value, value === type);
+  });
+  if (type && !Array.prototype.some.call(typeSelect.options, function (o) { return o.value === type; })) {
+    nvpOption(typeSelect, type, true);
+  }
+  var typeHelp = el('small', {'data-nv-type-help': '', class: 'nv-muted'},
+    tr(NVP_TYPE_HELP[type] || NVP_TYPE_HELP.generic));
+  typeSelect.addEventListener('change', function () {
+    setTx(typeHelp, tr(NVP_TYPE_HELP[typeSelect.value] || NVP_TYPE_HELP.generic));
+    if (typeSelect.value !== type) confirmBox.removeAttribute('hidden');
+    else confirmBox.setAttribute('hidden', '');
+  });
+  var error = nvpErrorBox();
+  var confirmText = el('p', {class: 'nv-muted'}, '');
+  var confirmBox = el('div', {class: 'nv-confirm', 'data-nv-type-confirm': '', hidden: ''},
+    confirmText,
+    el('div', {class: 'nv-row'},
+      nvpButton(tr('Ja, Typ ändern'), 'type-confirm-yes', async function () {
+        try {
+          var result = await api('/api/init', {name: name, type: typeSelect.value});
+          if (NV.stale(token)) return;
+          if (result && result.ok === false) { nvpShowError(error, bt(result.message)); return; }
+          toast(bt(result && result.message) || tr('Projekttyp gespeichert'));
+          NV.render();
+        } catch (e) {
+          nvpShowError(error, tr('Speichern fehlgeschlagen: ') + String(e && e.message || e));
+        }
+      }, 'nv-primary'),
+      nvpButton(tr('Abbrechen'), 'type-confirm-no', function () {
+        typeSelect.value = type;
+        setTx(typeHelp, tr(NVP_TYPE_HELP[type] || NVP_TYPE_HELP.generic));
+        confirmBox.setAttribute('hidden', '');
+      })));
+  typeSelect.addEventListener('change', function () {
+    setTx(confirmText, tr('Den Projekttyp wirklich auf {{type}} ändern? '
+      + 'Bestehende Einstellungen bleiben erhalten.', {type: typeSelect.value}));
+  });
+  var init = prepared ? null : nvpButton(tr('Projekt vorbereiten'), 'init', function () {
+    nvpPost(name, '/api/init', {type: typeSelect.value}, 'Vorbereitung gestartet', token)
+      .then(function () { if (!NV.stale(token)) NV.render(); });
+  }, 'nv-primary');
+  return nvpSection('basics', tr('Grundlagen'), [
+    el('dl', {class: 'nv-kv nv-kv-list'},
+      el('div', {class: 'nv-kv-row'}, el('dt', {}, tr('Pfad')),
+        el('dd', {}, el('code', {}, String(data.path || '')))),
+      el('div', {class: 'nv-kv-row'}, el('dt', {}, tr('Typ')),
+        el('dd', {}, String(type || '-'))),
+      el('div', {class: 'nv-kv-row'}, el('dt', {}, '.vibe'),
+        el('dd', {}, String(prepared ? tr('Vorhanden') : tr('Fehlt'))))),
+    nvpLabel(tr('Typ'), typeSelect), typeHelp,
+    init ? el('div', {class: 'nv-row'}, init) : null,
+    confirmBox, error
+  ]);
+}
+
+/* Session-Limit ist eine projektspezifische Einstellung und steht nicht mehr
+   im Überblick. Der Wert gilt ausschließlich für dieses Projekt. */
+function nvpSessionLimitSection(name, token, sessions) {
+  var current = sessions && sessions.limit;
+  var input = el('input', {type: 'number', min: '1', max: '100',
+    'data-nv-session-limit': '',
+    value: current == null ? '' : String(current),
+    'aria-label': tr('Sitzungslimit für dieses Projekt')});
+  var error = nvpErrorBox();
+  var save = nvpButton(tr('Speichern'), 'session-limit-save', async function () {
+    nvpShowError(error, '');
+    var value = parseInt(String(input.value || '').trim(), 10);
+    if (!isFinite(value) || value < 1 || value > 100) {
+      nvpShowError(error, tr('Bitte ein Limit zwischen 1 und 100 angeben.'));
+      return;
+    }
+    try {
+      var result = await api('/api/sessions', {name: name, action: 'limit', limit: value});
+      if (NV.stale(token)) return;
+      if (result && result.ok === false) { nvpShowError(error, bt(result.message)); return; }
+      toast(bt(result && result.message) || tr('Sitzungslimit gespeichert'));
+    } catch (e) {
+      nvpShowError(error, String(e && e.message || e));
+    }
+  }, 'nv-primary');
+  return nvpSection('session-limit', tr('Sitzungslimit'), [
+    el('p', {class: 'nv-muted'}, tr('gilt nur für dieses Projekt')),
+    nvpLabel(tr('Sitzungslimit'), input),
+    el('div', {class: 'nv-row'}, save), error
+  ]);
+}
+
+/* Fehlerbehebung ist nur für Android-Projekte relevant. */
+function nvpTroubleshootingSection(name, token, data) {
+  if (String(data && data.type || '') !== 'android') return null;
+  return nvpSection('troubleshooting', tr('Fehlerbehebung'), [
+    el('details', {'data-nv-emulator': ''},
+      el('summary', {}, tr('Emulator')),
+      el('p', {class: 'nv-muted'},
+        tr('nur nötig, wenn etwas nicht funktioniert')),
+      el('div', {class: 'nv-row'},
+        nvpButton(tr('Emulator starten'), 'emulator-start', function () {
+          nvpPost(name, '/api/emu', {action: 'start'}, 'Emulator gestartet', token);
+        }, 'nv-primary'),
+        nvpButton(tr('Emulator stoppen'), 'emulator-stop', function () {
+          nvpPost(name, '/api/emu', {action: 'stop'}, 'Emulator gestoppt', token);
+        })))
+  ]);
+}
+
+/* Git & GitHub: vollständige CLI-Parität als bewusste Aktionen. Die Payloads
+   entsprechen eins zu eins der bisherigen Karte (githubBody); der
+   Zugriff ist je Projekt und der Token wird nie in den DOM geschrieben.
+   F34: fünf Blöcke Verbindung → Branches → Synchronisieren → Merge-Request
+   → Issues. */
+function nvpGithubSection(name, token, github) {
+  var g = github || {};
+  var error = nvpErrorBox();
+
+  function post(body, onResult) {
+    return api('/api/github', Object.assign({name: name}, body))
+      .then(function (result) {
+        if (NV.stale(token)) return result;
+        if (result && result.ok === false) nvpShowError(error, bt(result.message));
+        else nvpShowError(error, '');
+        if (onResult) onResult(result);
+        return result;
+      })
+      .catch(function (e) {
+        if (!NV.stale(token)) nvpShowError(error, String(e && e.message || e));
+        return null;
+      });
+  }
+
+  var branchNames = [];
+  (g.branches || []).forEach(function (branch) {
+    var value = String(branch && branch.name || '');
+    if (value && branchNames.indexOf(value) < 0) branchNames.push(value);
+  });
+  var currentBranch = String(g.branch || '');
+  if (currentBranch && currentBranch !== '-' && branchNames.indexOf(currentBranch) < 0) {
+    branchNames.unshift(currentBranch);
+  }
+  function branchSelect(hook, field, placeholder, selected) {
+    var select = el('select', {['data-nv-' + hook]: '', 'data-nv-field': field,
+      'aria-label': placeholder});
+    select.append(el('option', {value: ''}, placeholder));
+    branchNames.forEach(function (value) {
+      select.append(el('option', {value: value}, value));
+    });
+    if (selected) select.value = selected;
+    return select;
+  }
+
+  /* --- Block 1: Verbindung --- */
+  var enabled = el('input', {type: 'checkbox', 'data-nv-field': 'github-enabled',
+    'aria-label': tr('GitHub-Verknüpfung aktiv')});
+  enabled.checked = !!g.enabled;
+  var repo = el('input', {type: 'text', 'data-nv-field': 'repo',
+    value: String(g.repo || ''), placeholder: 'owner/name',
+    'aria-label': tr('Repository (owner/name)')});
+  var label = el('input', {type: 'text', 'data-nv-field': 'label',
+    value: String(g.label || ''), 'aria-label': tr('Label für vibe-Aufgaben')});
+  var apiBase = el('input', {type: 'text', 'data-nv-field': 'api',
+    value: String(g.api || ''), 'aria-label': tr('API-Adresse')});
+  var base = el('input', {type: 'text', 'data-nv-field': 'base',
+    value: String(g.base || ''), 'aria-label': tr('Basis-Branch (optional)')});
+  var autoMerge = el('input', {type: 'checkbox', 'data-nv-field': 'github-auto-merge',
+    'aria-label': tr('Auto-Merge aktivieren (Läufer mergt freigegebene Merge-Requests selbst)')});
+  autoMerge.checked = !!g.auto_merge;
+  var autoMergeRow = el('label', {class: 'nv-switch-row', 'data-nv-automerge-switch': ''},
+    autoMerge,
+    el('span', {class: 'nv-switch-text'},
+      el('span', {}, tr('Merge-Requests automatisch mergen')),
+      el('small', {}, tr('Merge-Requests automatisch mergen, wenn alle Schranken grün sind (sonst PR-only)'))));
+
+  var connectionState = el('span', {class: 'nv-pill',
+    'data-nv-github-connection-state': ''},
+    g.repo ? tr('Verknüpft') : tr('Nicht verknüpft'));
+  var tokenState = el('span', {class: 'nv-pill ' + (g.auth && g.auth.set ? 'nv-ok' : 'nv-warn'),
+    'data-nv-github-token-state': ''},
+  g.auth && g.auth.set ? tr('Token hinterlegt') : tr('Kein Token'));
+  function syncToken(result) {
+    var auth = result && (result.auth || (result.github && result.github.auth));
+    if (!auth) return;
+    var hasToken = !!auth.set;
+    setTx(tokenState, hasToken ? tr('Token hinterlegt') : tr('Kein Token'));
+    tokenState.classList.toggle('nv-ok', hasToken);
+    tokenState.classList.toggle('nv-warn', !hasToken);
+  }
+  var authLine = el('div', {class: 'nv-muted', 'data-nv-github-auth': ''},
+    g.auth && g.auth.set
+      ? tr('GitHub-Zugang eingerichtet.') : tr('Kein Token hinterlegt.'));
+  var tokenInput = el('input', {type: 'password', 'data-nv-field': 'github-token',
+    placeholder: tr('GitHub-Token einfügen'), 'aria-label': tr('GitHub-Token einfügen')});
+  var tokenSave = nvpButton(tr('Token speichern'), 'github-token-save', function () {
+    var value = String(tokenInput.value || '').trim();
+    if (!value) { nvpShowError(error, tr('Kein Token angegeben.')); return; }
+    post({action: 'token.save', token: value}, function (result) {
+      if (!result || result.ok === false) return;
+      tokenInput.value = '';
+      syncToken(result);
+      setTx(authLine, tr('GitHub-Zugang eingerichtet.'));
+      toast(bt(result.message) || tr('Token gespeichert'));
+    });
+  }, 'nv-primary');
+  var tokenClear = nvpButton(tr('Token entfernen'), 'github-token-clear', function () {
+    post({action: 'token.clear'}, function (result) {
+      if (!result || result.ok === false) return;
+      tokenInput.value = '';
+      syncToken(result);
+      setTx(authLine, tr('Kein Token hinterlegt.'));
+      toast(bt(result.message) || tr('Token entfernt'));
+    });
+  });
+  var connResult = el('div', {class: 'nv-muted', 'data-nv-github-connection': '', hidden: ''});
+  var connect = nvpButton(tr('Verbindung prüfen'), 'github-connection', function () {
+    post({action: 'connection'}, function (result) {
+      if (!result) return;
+      var view = result.connection || {};
+      var ok = !!(result.ok && view.ok);
+      connResult.setAttribute('data-nv-ok', ok ? 'true' : 'false');
+      setTx(connResult, tr('Verbindung: ') + (ok ? tr('OK') : tr('FEHLER'))
+        + ' — ' + String(result.message || view.message || ''));
+      connResult.removeAttribute('hidden');
+    });
+  });
+  var link = nvpButton(tr('Mit GitHub verknüpfen'), 'github-link', function () {
+    var value = String(repo.value || '').trim();
+    if (!value || value.indexOf('/') < 0) {
+      nvpShowError(error, tr('Repository in der Form owner/name angeben'));
+      return;
+    }
+    post({action: 'link', url: 'https://github.com/' + value + '.git'}, function (result) {
+      if (result && result.ok !== false) {
+        setTx(connectionState, tr('Verknüpft'));
+        NV.render();
+      }
+    });
+  });
+  var unlink = nvpButton(tr('Verknüpfung lösen'), 'github-unlink', function () {
+    post({action: 'unlink'}, function (result) {
+      if (result && result.ok !== false) {
+        setTx(connectionState, tr('Nicht verknüpft'));
+        NV.render();
+      }
+    });
+  });
+  var save = nvpButton(tr('Einstellungen speichern'), 'github-settings-save', function () {
+    post({action: 'settings', enabled: enabled.checked, repo: repo.value.trim(),
+      label: label.value.trim(), api: apiBase.value.trim(), base: base.value.trim(),
+      auto_merge: autoMerge.checked, issues_enabled: issuesEnabled.checked,
+      issues_in_progress: issuesInProgress.value.trim(),
+      issues_ready: issuesReady.value.trim(),
+      issues_assignee: issuesAssignee.value.trim()}, function (result) {
+      if (result && result.ok !== false) {
+        setTx(connectionState, repo.value.trim() ? tr('Verknüpft') : tr('Nicht verknüpft'));
+        toast(bt(result.message) || tr('Gespeichert'));
+      }
+    });
+  }, 'nv-primary');
+
+  /* --- Block 2: Branches --- */
+  var branchRows = el('div', {class: 'nv-list'});
+  (g.branches || []).forEach(function (branch) {
+    var branchName = String(branch.name || '');
+    branchRows.append(el('div', {class: 'nv-row',
+      'data-nv-github-branch': branchName},
+      el('span', {}, (branch.current ? '* ' : '') + branchName
+        + ' (' + tr('Ahead/Behind') + ' ' + (branch.ahead || 0) + '/' + (branch.behind || 0) + ')'),
+      nvpButton(tr('Auschecken'), 'github-checkout', function () {
+        post({action: 'checkout', branch: branchName}, function (result) {
+          if (result && result.ok !== false) NV.render();
+        });
+      })));
+  });
+  if (!(g.branches || []).length) {
+    branchRows.append(el('p', {class: 'nv-muted'}, tr('Keine lokalen Branches erkannt.')));
+  }
+  var pushBranch = branchSelect('github-push-branch', 'github-push-branch',
+    tr('Quell-Branch wählen'), currentBranch !== '-' ? currentBranch : '');
+  var pushTarget = branchSelect('github-push-target', 'github-push-target',
+    tr('Ziel-Branch wählen'), '');
+  var sourceHelp = el('small', {'data-nv-github-help-source': '', class: 'nv-muted'},
+    tr('Quell-Branch: der lokale Branch, dessen Stand übertragen wird'));
+  var targetHelp = el('small', {'data-nv-github-help-target': '', class: 'nv-muted'},
+    tr('Ziel-Branch: Remote-Branch, der den Stand erhält — leer lassen für denselben Namen'));
+
+  /* --- Block 3: Synchronisieren --- */
+  var pull = nvpButton(tr('Pull (aufholen, --ff-only)'), 'github-pull', function () {
+    post({action: 'pull'}, function (result) {
+      if (result && result.ok !== false) NV.render();
+    });
+  });
+  var fetch = nvpButton(tr('Abrufen (fetch, kein Merge)'), 'github-fetch', function () {
+    post({action: 'fetch'}, function (result) {
+      if (result && result.ok !== false) NV.render();
+    });
+  });
+  var push = nvpButton(tr('Push'), 'github-push', function () {
+    post({action: 'push', branch: String(pushBranch.value || '').trim(),
+      target: String(pushTarget.value || '').trim()}, function (result) {
+      if (result && result.ok !== false) NV.render();
+    });
+  }, 'nv-primary');
+
+  /* --- Block 5: Issues (Opt-in) --- */
+  var issuesEnabled = el('input', {type: 'checkbox', 'data-nv-field': 'github-issues-enabled',
+    'aria-label': tr('Issues-Sync aktivieren (GitHub als Quelle der Wahrheit)')});
+  issuesEnabled.checked = !!g.issues_enabled;
+  var issuesInProgress = el('input', {type: 'text', 'data-nv-field': 'issues_in_progress',
+    value: String(g.issues_in_progress_label || ''), 'aria-label': tr('In-Progress-Label')});
+  var issuesReady = el('input', {type: 'text', 'data-nv-field': 'issues_ready',
+    value: String(g.issues_ready_label || ''), 'aria-label': tr('Ready-Label')});
+  var issuesAssignee = el('input', {type: 'text', 'data-nv-field': 'issues_assignee',
+    value: String(g.issues_assignee || ''), 'aria-label': tr('Assignee (leer = alle)')});
+
+  /* --- Block 4: Merge-Request --- */
+  var prConfirm = el('div', {class: 'nv-confirm', 'data-nv-github-pr-confirm': '', hidden: ''},
+    el('p', {class: 'nv-muted'}, tr('Merge-Request wirklich stellen? Der aktuelle Branch wird nach origin gepusht und der Merge-Request über GitHub angelegt.')),
+    nvpButton(tr('Ja, bestätigen'), 'github-pr-confirm', function () {
+      post({action: 'pr', confirm: true}, function (result) {
+        if (!result) return;
+        prConfirm.setAttribute('hidden', '');
+        prResult.setAttribute('data-nv-ok', result.ok !== false ? 'true' : 'false');
+        setTx(prResult, String(bt(result.message) || tr('Kein Ergebnis zum Merge-Request')));
+        prResult.removeAttribute('hidden');
+      });
+    }, 'nv-primary'));
+  var prResult = el('div', {class: 'nv-muted', 'data-nv-github-pr-result': '', hidden: ''});
+  var pr = nvpButton(tr('Merge-Request stellen'), 'github-pr', function () {
+    prConfirm.removeAttribute('hidden');
+    prResult.setAttribute('hidden', '');
+  }, 'nv-primary');
+  var prExplain = el('p', {class: 'nv-muted'},
+    tr('Der aktuelle Branch {{source}} wird nach {{target}} übernommen.',
+      {source: currentBranch || '-', target: base.value.trim() || currentBranch || '-'}));
+
+  return nvpSection('github', tr('Git & GitHub'), [
+    el('h4', {}, tr('Verbindung')),
+    el('div', {class: 'nv-row'}, connectionState, tokenState),
+    nvpLabel(tr('Repository (owner/name)'), repo),
+    el('p', {class: 'nv-muted'}, tr('Status: ')
+      + (g.repo ? tr('Verknüpft') : tr('Nicht verknüpft'))
+      + (g.branch && g.branch !== '-' ? ' · ' + tr('Branch') + ': ' + currentBranch : '')),
+    authLine,
+    el('div', {class: 'nv-row'}, tokenInput, tokenSave, tokenClear),
+    el('div', {class: 'nv-row'}, connect, link, unlink),
+    connResult,
+    nvpLabel(tr('GitHub-Verknüpfung aktiv'), enabled),
+    nvpLabel(tr('Label für vibe-Aufgaben'), label),
+    nvpLabel(tr('API-Adresse'), apiBase),
+    nvpLabel(tr('Basis-Branch (optional)'), base),
+    autoMergeRow,
+    el('div', {class: 'nv-row'}, save),
+
+    el('h4', {}, tr('Branches')),
+    el('p', {class: 'nv-muted'}, tr('Aktueller Branch: ') + currentBranch),
+    branchRows,
+    nvpLabel(tr('Quell-Branch'), pushBranch), sourceHelp,
+    nvpLabel(tr('Ziel-Branch'), pushTarget), targetHelp,
+
+    el('h4', {}, tr('Synchronisieren')),
+    el('div', {class: 'nv-row'}, pull, fetch, push),
+
+    el('h4', {}, tr('Merge-Request')),
+    prExplain,
+    el('div', {class: 'nv-row'}, pr, prConfirm), prResult,
+
+    el('h4', {}, tr('Issues als Arbeitspakete')),
+    nvpLabel(tr('Issues-Sync aktivieren (GitHub als Quelle der Wahrheit)'), issuesEnabled),
+    el('p', {class: 'nv-muted'}, tr('Der einheitliche Sync synchronisiert beidseitig: zieht offene Issues samt Text, pusht neue Tickets, schließt gelöschte Tickets best effort auf GitHub und setzt erledigte Tickets über geschlossene Issues zurück. Ready-Label → offen/lauffähig, ohne Label → Entwurf.')),
+    nvpLabel(tr('In-Progress-Label'), issuesInProgress),
+    nvpLabel(tr('Ready-Label'), issuesReady),
+    nvpLabel(tr('Assignee (leer = alle)'), issuesAssignee),
+    error
+  ]);
+}
+
+/* ES-module bridge: keep the former cross-file bare globals working. */
+export { nvpWireWorkFilters, nvpAutonomousCard, nvpGuideTitle, nvpAssistantPanel, nvpGuideAction, nvpTeamSection, nvpBasicsSection, nvpSessionLimitSection, nvpTroubleshootingSection, nvpGithubSection };
+Object.assign(window, { nvpWireWorkFilters, nvpAutonomousCard, nvpGuideTitle, nvpAssistantPanel, nvpGuideAction, nvpTeamSection, nvpBasicsSection, nvpSessionLimitSection, nvpTroubleshootingSection, nvpGithubSection });

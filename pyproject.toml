@@ -1,0 +1,33 @@
+[tool.ruff]
+line-length = 100
+target-version = "py39"
+extend-exclude = ["bin/web"]
+# Der Entrypoint hat keine .py-Endung; ohne diese Zeile prüft Ruff ihn nicht.
+extend-include = ["bin/vibe"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP"]
+# E501: Black erzwingt 100 Spalten für Code; lange String-Literale und
+# Kommentare lassen sich nicht ohne Inhaltsänderung umbrechen.
+# UP031: printf-Formatierung ist in CLI-/Log-Texten bewusst; eine Umstellung
+# wäre verhaltenssensitiv (Tupel-/Mapping-Argumente).
+ignore = ["E501", "UP031"]
+
+[tool.ruff.lint.per-file-ignores]
+# Bewusstes sys.path-Setup vor Geschwisterimporten.
+"bin/vibe-web.py" = ["E402"]
+"bin/vibe_gates.py" = ["E402"]
+
+[tool.black]
+line-length = 100
+target-version = ["py39"]
+extend-exclude = "bin/web"
+
+[tool.mypy]
+python_version = "3.14"
+warn_return_any = true
+warn_unused_configs = true
+ignore_missing_imports = true
+exclude = ["bin/web"]
+# check_untyped_defs wird zurückgestellt, bis die verschobenen Module
+# vollständig annotiert sind (GH-171).

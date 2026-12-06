@@ -1,0 +1,130 @@
+# Work packages, feedback, and the ticket store
+
+Status: current as of 2026-11-25 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
+History: see the ticket records linked at the end.
+
+Tickets, work packages, bugs, and feedback share one local store per project.
+The store is not versioned and is the single source for the runner and the
+web interface.
+
+## Store
+
+- Path: `<project>/.vibe/tickets.json`. The document has `version` = 1 and a
+  `tickets` list; unknown document keys are preserved.
+- Writes are atomic and use an expected digest, so concurrent changes are
+  detected and retried rather than silently merged (`bin/vibe_tickets.py`).
+- States: `draft`, `open`, `in-progress`, `blocked`, `waiting-merge`, `done`.
+  The web interface lets a user set only the targets `draft` and `open`,
+  including moving an `in-progress` ticket back from the In Progress column by
+  card button or the detail sidebar. `blocked` and `done` stay owned by the
+  runner/GitHub sync, and the runner sets `waiting-merge`; a `waiting-merge`
+  package additionally offers the owner a close action in the detail panel
+  after the manual merge (GH-82, GH-180; GH-108 supersedes the earlier UI
+  restriction for the `in-progress` source state). Since GH-160, draft and
+  Ready cards are drag sources: drag-and-drop moves cards within Draft or
+  Ready and between the two columns. Running tickets stay locked (GH-133):
+  they are neither drag sources nor drop targets.
+- Types: `task`, `bug`, `feature`, `feedback`.
+- Automatic IDs: `task` and `feature` share the `AP<n>` counter, `bug` uses
+  `B<n>`, `feedback` uses `F<n>`. Allocation retries on collision.
+
+## Validation and protected records
+
+- `normalize()` enforces the closed state and type sets and the done
+  invariant: a done ticket needs a non-empty `test` plus a `commit` or a
+  `github` reference.
+- Done tickets are protected from title/description edits and from deletion.
+  The runner closes a ticket after a successful auto-merge. In PR-only mode the
+  owner merges the request manually and then closes the `waiting-merge` package
+  from the Nova detail (`Paket abschließen`) or with
+  `vibe package close <project> <id>`; the close path verifies the merge and
+  cleans up the worktree. The ticket API still rejects `action=close` (GH-82,
+  GH-180).
+- `mark-start`, `mark-blocked`, and `mark-waiting-merge` are idempotent. The
+  only automatic transition is `open` → `in-progress` when a package starts.
+
+## Working copy and handoff
+
+Each package worktree carries a runtime copy `TICKET-<ID>.json` and an
+`AGENTS.md` note. Both are runtime state and are not committed. When a package
+finishes, `sync_ticket` copies `state`, `commit`, `test`, and `pr_url` from the
+working copy into the store only if the record is complete and the commit
+exists.
+
+## Selection order
+
+- `PACKAGE_ORDER` in `.vibe/project.env` is binding first; an explicitly saved
+  order is never silently re-sorted.
+- Otherwise candidates (`open` and `in-progress`) are sorted by status
+  precedence first — `in-progress` always before `open`/Ready, regardless of
+  priority — then by priority `P0`–`P8` (unset last), then by position in the
+  store (GH-115).
+- The implementation view and the standard order also list `blocked` and
+  `waiting-merge` after `open`, in the fixed order `in-progress` → `open` →
+  `blocked` → `waiting-merge`, but they remain unavailable for automatic
+  selection until they become runnable. Drafts stay visible in the standard
+  order as `Entwurf` after all implementable states (GH-47), but are never
+  selected; the mobile priority strip hides them. `done` is closed and absent.
+- Since GH-160 drafts keep their user-chosen position in `PACKAGE_ORDER` and
+  appear at that place in `priority_view()["order"]` with status `Entwurf`;
+  `normalize_order()` keeps their IDs. They never enter `queue` and are never
+  selected, and moving a ticket to `draft` preserves its recorded position.
+  Drafts carry no priority at all: `normalize()` clears a legacy value on
+  write, the priority field is ignored when sorting `standard`, and no rank
+  badge is shown for a draft even when it is listed in the order. Running
+  (`in-progress`) tickets stay in the order but are immovable anchors; a
+  dedicated running badge marks them in both the board and the strip.
+- A package is only selected when all known dependencies are `done`.
+- `github_deletions` records issue numbers to close on the next GitHub sync.
+
+## Discrepancy note
+
+AP05.md's `TICKETS.md`/`FEEDBACK.md` gate and B6-statusmarken.md's marker
+states are historical; the machine-readable store and its states above are
+current.
+
+## Entry points
+
+- CLI: `vibe feedback`, `vibe priority`, `vibe package close`.
+- Package helpers in `bin/vibe_packages.py`: `select`, `preflight`, `gate`,
+  `status`, `mark-start`, `mark-blocked`, `mark-waiting-merge`, `sync-ticket`.
+- Web: Nova work board at `#/project/<name>/work`; `/api/ticket`,
+  `/api/feedback`, `/api/priority`. Completed tickets appear in a grid below
+  the board/list instead of the `ready` column and stay behind the
+  `Show done` toggle (GH-82). The `Show done` toggle now sits directly to the
+  right of the search field; quick filters are in a row above the search
+  (GH-108). Since GH-142 the kind and state chip groups in that row are
+  separated by a thin vertical rule, without a new row or added height.
+  Its number counts closed tickets of every type — packages, bugs,
+  and feedback — while the separate `Erledigt` overview tile remains a
+  package-only metric (GH-121). With the GitHub issue-sync opt-in, the
+  `Sync issues` action sits in the shared project header action row, visible
+  above the board, rather than in the settings section (GH-128). Board and
+  mobile priority strip share one order state and adopt the fresh
+  `/api/priority` response in place after reordering or status changes;
+  running tickets show a locked badge, while drafts can be dragged and
+  reordered but have no rank badge or priority controls, and the mobile
+  priority strip still hides them. Reordering Ready rows in the strip merges
+  the visible order into the full shared order, so saved draft positions and
+  running anchors survive (GH-133, GH-160).
+
+## Records
+
+- [F1](../F1.md) — feedback capture with title and description
+- [F8](../F8.md) — hide and protect completed feedback
+- [F15](../F15.md) — work packages and bugs from the UI
+- [F23](../F23.md) — automatic work-package IDs
+- [F29](../F29.md) — save and follow prioritization
+- [AP11](../AP11.md) — ordering of package processing
+- [GH-48](../GH-48.md) — unified machine-readable ticket store
+- [GH-82](../GH-82.md) — completed tickets below the board and runner-owned states
+- [V-009](../V-009.md) — stable ticket and feedback processing
+- [B1-ticketlogik](../B1-ticketlogik.md) — ticket logic cleanup
+- [worknotes-nachweis-sync](../worknotes-nachweis-sync.md) — writing the
+  ticket proof back without versioning it
+- [GH-108](../GH-108.md) — project detail controls and In Progress return paths
+- [GH-115](../GH-115.md) — status precedence in the implementation order and mobile prioritization strip
+- [GH-121](../GH-121.md) — closed-ticket count in the `Show done` toggle covers all ticket types
+- [GH-128](../GH-128.md) — issue sync action in the project header, above the Work board
+- [GH-133](../GH-133.md) — running badge and lock, synchronized board/strip order, no draft priority
+- [GH-160](../GH-160.md) — draft cards draggable and reorderable without priority labels
