@@ -59,7 +59,7 @@ class RepositoryManifestTest(unittest.TestCase):
             "bin/vibe",
             "bin/vibe-run.sh",
             "bin/vibe-web.py",
-            "bin/vibe_mcp.py",
+            "src/vibe/vibe_mcp.py",
             "data/models.json",
             "templates/android/.vibe/project.env",
             "templates/common/opencode.json",

@@ -30,10 +30,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
+from tests.unit.package_support import load_cli_surface
+
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 CLI = BIN / "vibe"
-MCP = BIN / "vibe_mcp.py"
+MCP = PKG / "vibe_mcp.py"
 
 INIT_RESULT = {
     "jsonrpc": "2.0",
@@ -74,7 +78,7 @@ class McpTestFixture(unittest.TestCase):
         self.env.start()
         self.addCleanup(self.env.stop)
         self.addCleanup(self.tmp.cleanup)
-        self.cli = load_module(CLI, "vibe_mcp_test_cli_under_test")
+        self.cli = load_cli_surface(CLI, "vibe_mcp_test_cli_under_test")
         self.mcp = load_module(MCP, "vibe_mcp_test_under_test")
 
     def write_server(self, body, name="fake-mcp.py"):

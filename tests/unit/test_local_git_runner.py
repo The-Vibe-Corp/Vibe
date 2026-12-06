@@ -18,7 +18,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 # GH-150: Der Läufer liegt als Python-Modul vor; der Wrapper ist nur Einstieg.
-RUNNER_SOURCE = REPO / "bin" / "vibe_runner.py"
+RUNNER_SOURCE = REPO / "src" / "vibe" / "vibe_runner.py"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import runner_support as support  # noqa: E402
@@ -167,6 +167,15 @@ def pairs(argv):
             for index in range(len(argv) - 1)]
 
 
+def sandbox_wrapper_index(argv):
+    """Position des Sandbox-Wrappers: Datei oder Paketmodul ``vibe.vibe_sandbox``."""
+    for index, argument in enumerate(argv):
+        text = str(argument)
+        if text.endswith("vibe_sandbox.py") or text == "vibe.vibe_sandbox":
+            return index
+    return None
+
+
 class PrivateServerBaselineSandboxTest(unittest.TestCase):
     """Die Baseline gehört zum privaten Server-Sandbox und zu seinem Zustand.
 
@@ -205,7 +214,7 @@ class PrivateServerBaselineSandboxTest(unittest.TestCase):
             ("SERVER_LOG", str(self.server_log)),
             ("OPENCODE_SERVER_PASSWORD", "geheim"),
             ("PASSWORD_FILE", str(self.password)),
-            ("PACKAGES_PY", str(REPO / "bin" / "vibe_packages.py")),
+            ("PACKAGES_PY", str(REPO / "src" / "vibe" / "vibe_packages.py")),
             ("PACKAGE_BASE", "0" * 40),
         ):
             self._set_module_global(name, value)
@@ -262,8 +271,7 @@ class PrivateServerBaselineSandboxTest(unittest.TestCase):
         """
         self.start_server()
         launches = [argv for argv in self.launched
-                    if any(str(argument).endswith("vibe_sandbox.py")
-                           for argument in argv)]
+                    if sandbox_wrapper_index(argv) is not None]
         self.assertTrue(
             launches,
             "Der private Server lief nicht hinter dem Sandbox-Wrapper: "
@@ -291,17 +299,15 @@ class PrivateServerBaselineSandboxTest(unittest.TestCase):
         """
         self.start_server()
         launches = [argv for argv in self.launched
-                    if any(str(argument).endswith("vibe_sandbox.py")
-                           for argument in argv)]
+                    if sandbox_wrapper_index(argv) is not None]
         self.assertTrue(launches, "Kein Sandbox-Wrapper beobachtet: "
                         + repr(self.launched))
         argv = launches[0]
         self.assertIn("--project-read-only", argv)
-        wrapper = [index for index, argument in enumerate(argv)
-                   if str(argument).endswith("vibe_sandbox.py")]
-        self.assertTrue(wrapper, "Sandbox-Wrapper fehlt: " + repr(argv))
+        wrapper = sandbox_wrapper_index(argv)
+        self.assertIsNotNone(wrapper, "Sandbox-Wrapper fehlt: " + repr(argv))
         self.assertEqual(
-            argv[wrapper[0] + 1], str(self.module.P),
+            argv[wrapper + 1], str(self.module.P),
             "P muss Projekt-Positional bleiben: " + repr(argv))
         self.assertIn(
             ("--write-dir", os.path.realpath(str(self.worktree))),
@@ -449,7 +455,7 @@ class RunnerModuleFixture(unittest.TestCase):
             ("SANDBOX_STATE", "on"),
             ("BASELINE", ""),
             ("RUNS_PY", ""),
-            ("PACKAGES_PY", str(REPO / "bin" / "vibe_packages.py")),
+            ("PACKAGES_PY", str(REPO / "src" / "vibe" / "vibe_packages.py")),
             ("NAME", "proj"),
             ("ID", "F1"),
             ("PACKAGE_BASE", support.git(

@@ -19,14 +19,18 @@ import time
 import unittest
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[2]
-WEB = REPO / "bin" / "vibe-web.py"
-BIN = REPO / "bin"
-if str(BIN) not in sys.path:
-    sys.path.insert(0, str(BIN))
+from tests.unit.package_support import load_cli_surface
 
-import vibe_gates  # noqa: E402
-import vibe_runs  # noqa: E402
+REPO = Path(__file__).resolve().parents[2]
+BIN = REPO / "bin"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+WEB = BIN / "vibe-web.py"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+from vibe import vibe_gates  # noqa: E402
+from vibe import vibe_runs  # noqa: E402
 
 ISOLATED_ENV = (
     "VIBE",
@@ -815,14 +819,14 @@ from pathlib import Path
 from tests.unit import env_support
 
 CLI = REPO / "bin" / "vibe"
-RUNS = REPO / "bin" / "vibe_runs.py"
+RUNS = REPO / "src" / "vibe" / "vibe_runs.py"
 
-if str(BIN) not in sys.path:
-    sys.path.insert(0, str(BIN))
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 
-import vibe_gates  # noqa: E402
-import vibe_runs  # noqa: E402
-import vibe_ui_config  # noqa: E402
+from vibe import vibe_gates  # noqa: E402
+from vibe import vibe_runs  # noqa: E402
+from vibe import vibe_ui_config  # noqa: E402
 
 # Expliziter Opt-out: Anfrage bewusst OHNE Token senden. Der Default aller
 # Helfer ist dagegen, den Token des isolierten Dashboards mitzusenden.
@@ -895,7 +899,7 @@ def _load_module(name, path):
 # GH-99: Monatsbuckets werden aus den persistierten Paketkosten gebildet. Der
 # optionale Schlüssel ``month`` im Session-Verbrauch ist die Zeitquelle dafür.
 TICKETS_COSTS = _load_module(
-    "vibe_tickets_costs_monthly", BIN / "vibe_tickets.py")
+    "vibe_tickets_costs_monthly", PKG / "vibe_tickets.py")
 
 
 def load_vibe_module(vibe_root):
@@ -908,11 +912,7 @@ def load_vibe_module(vibe_root):
         VIBE_STATE=str(vibe_root / "_toolchain"),
         VIBE_CONFIG_FILE=str(vibe_root / "home" / ".config" / "vibe" / "config.json"),
     ):
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_f34_under_test", str(CLI))
-        spec = importlib.util.spec_from_loader("vibe_f34_under_test", loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_f34_under_test")
     return module
 
 

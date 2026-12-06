@@ -26,11 +26,13 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
-RUNS_PY = BIN / "vibe_runs.py"
-PACKAGES = BIN / "vibe_packages.py"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+RUNS_PY = PKG / "vibe_runs.py"
+PACKAGES = PKG / "vibe_packages.py"
 CLI = BIN / "vibe"
 
-sys.path.insert(0, str(BIN))
+sys.path.insert(0, str(SRC))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 GIT_IDENTITY = {
@@ -98,6 +100,7 @@ def fresh_env(root=None, **extra):
         "NO_PROXY": "127.0.0.1,localhost",
     })
     env.update(GIT_IDENTITY)
+    env["PYTHONPATH"] = str(SRC)
     if root is not None:
         env["HOME"] = str(Path(root) / "home")
         env["VIBE_NO_CONTAINER"] = "1"
@@ -519,11 +522,11 @@ class BranchCollisionTest(unittest.TestCase):
             encoding="utf-8")
         real_git(self.project, "add", "-A")
         real_git(self.project, "commit", "-q", "-m", "tickets")
-        sys.path.insert(0, str(BIN))
+        sys.path.insert(0, str(SRC))
         try:
-            import vibe_packages  # noqa: PLC0415
+            from vibe import vibe_packages  # noqa: PLC0415
         finally:
-            sys.path.remove(str(BIN))
+            sys.path.remove(str(SRC))
         self.packages = vibe_packages
 
     def test_remote_only_branch_collision_gets_a_suffix(self):
@@ -718,8 +721,8 @@ class CleanupWiringTest(unittest.TestCase):
         Fehlerfall: Branch wird trotz Arbeitskopie gelöscht oder die Meldung
         ist unverständlich.
         """
-        runner = (BIN / "vibe_runner.py").read_text(encoding="utf-8")
-        remote_file = BIN / "vibe_remote.py"
+        runner = (PKG / "vibe_runner.py").read_text(encoding="utf-8")
+        remote_file = PKG / "vibe_remote.py"
         remote = remote_file.read_text(encoding="utf-8") if remote_file.is_file() else ""
         # GH-161: Der Adaptor ist der neue Eigentümer der Aufräumlogik. Solange
         # er fehlt, prüft der Test den bisherigen Läufertext (Rotstand).
@@ -743,7 +746,7 @@ class CleanupSandboxStateWiringTest(unittest.TestCase):
 
     def cleanup_arguments(self, continue_session):
         loader = importlib.machinery.SourceFileLoader(
-            "vibe_runner_cleanup_under_test", str(BIN / "vibe_runner.py"))
+            "vibe_runner_cleanup_under_test", str(PKG / "vibe_runner.py"))
         spec = importlib.util.spec_from_loader(loader.name, loader)
         module = importlib.util.module_from_spec(spec)
         loader.exec_module(module)
@@ -874,7 +877,7 @@ class SessionResumeHintsTest(SessionsCliFixture):
         Fehlerfall: Hints werden ignoriert; ein geschlossenes Paket blockiert
         die Fortsetzung ohne Erklärung.
         """
-        text = (BIN / "vibe_runner.py").read_text(encoding="utf-8")
+        text = (PKG / "vibe_runner.py").read_text(encoding="utf-8")
         self.assertIn("VIBE_RESUME_PACKAGE", text)
         self.assertRegex(
             text,
@@ -1200,7 +1203,7 @@ from tests.unit.test_sessions_api import Ap19SessionsApiFixture
 from tests.unit.test_web_routes import DashboardFixture
 from tests.unit.web_assets import nova_project_text
 
-WEB = REPO / "bin" / "vibe-web.py"
+WEB = REPO / "src" / "vibe" / "vibe_web.py"
 
 
 def js_region(text, marker, fallback=None):
@@ -1520,7 +1523,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import runner_support as support
 
-MODULE = REPO / "bin" / "vibe_packages.py"
+MODULE = REPO / "src" / "vibe" / "vibe_packages.py"
 
 ENV_TEXT = (
     "TYPE=generic\n"
@@ -1588,6 +1591,7 @@ class ProjectEnvTransportTest(unittest.TestCase):
         return subprocess.run(
             [sys.executable, str(MODULE), *args],
             cwd=str(self.root),
+            env=dict(os.environ, PYTHONPATH=str(SRC)),
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,

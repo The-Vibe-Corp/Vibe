@@ -40,13 +40,13 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 # Der Starter wird entweder direkt aus scripts/ (Quellbaum) oder zusammen mit
 # einer Kopie von vibe_paths.py im Benutzerdatenverzeichnis ausgeführt. In
 # beiden Fällen muss dasselbe Pfadmodul importierbar sein.
-for _candidate in (HERE, os.path.join(os.path.dirname(HERE), "bin")):
+for _candidate in (HERE, os.path.join(os.path.dirname(HERE), "src", "vibe")):
     if os.path.isfile(os.path.join(_candidate, "vibe_paths.py")):
         if _candidate not in sys.path:
             sys.path.insert(0, _candidate)
         break
 
-import vibe_paths
+import vibe_paths  # noqa: E402 - Quell- oder Benutzerdatenordner nach sys.path
 
 HEALTH_TIMEOUT = 2.0
 START_TIMEOUT = 30.0

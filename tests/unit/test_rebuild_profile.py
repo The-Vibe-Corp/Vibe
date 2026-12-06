@@ -20,6 +20,8 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
+from tests.unit.package_support import load_cli_surface
+
 REPO = Path(__file__).resolve().parents[2]
 CLI = REPO / "bin" / "vibe"
 TEMPLATES = REPO / "templates"
@@ -60,7 +62,7 @@ def load_cli(vibe_root, home):
     os.environ["VIBE_NO_CONTAINER"] = "1"
     os.environ["HOME"] = str(home)
     try:
-        return load_module(CLI, "vibe_rebuild_cli_under_test")
+        return load_cli_surface(CLI, "vibe_rebuild_cli_under_test")
     finally:
         for key, value in old.items():
             if value is None:

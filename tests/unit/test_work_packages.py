@@ -27,9 +27,17 @@ from tests.unit.web_assets import (
 )
 from tests.unit.web_page import served_page
 
+from tests.unit.package_support import load_cli_surface
+
 REPO = Path(__file__).resolve().parents[2]
+BIN = REPO / "bin"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 CLI = REPO / "bin" / "vibe"
-WEB = REPO / "bin" / "vibe-web.py"
+WEB = BIN / "vibe-web.py"
+WEB_MODULE = PKG / "vibe_web.py"
 STAMP = "2026-01-01T00:00:00+00:00"
 
 
@@ -88,11 +96,7 @@ def load_cli(vibe_root):
         os.environ.pop(key, None)
     os.environ.update(isolated_env(root, root / "home", 8787))
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_work_packages_under_test", str(CLI))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_work_packages_under_test")
     finally:
         for key, value in old.items():
             if value is None:
@@ -509,10 +513,12 @@ import unittest
 from pathlib import Path
 
 BIN = REPO / "bin"
-STORE_MODULE = BIN / "vibe_tickets.py"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+STORE_MODULE = PKG / "vibe_tickets.py"
 
-if str(BIN) not in sys.path:
-    sys.path.insert(0, str(BIN))
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 
 _CACHE = {}
 
@@ -625,7 +631,7 @@ class LoadSaveTest(StoreCase):
         Erwartet: ValueError (Konflikt), fremder Stand bleibt unverändert."""
         path = self.write_store({"version": 1, "tickets": [
             {"id": "AP1", "title": "Alt"}]})
-        import vibe_storage
+        from vibe import vibe_storage
 
         stale = vibe_storage.read_snapshot(str(path)).digest
         foreign = {"version": 1, "tickets": [{"id": "AP9", "title": "Fremd"}]}
@@ -1057,11 +1063,7 @@ def load_cli_gh48(vibe_root):
                              / "config.json"),
         GITHUB_TOKEN=FAKE_TOKEN,
     ):
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_gh48_surface_under_test", str(CLI))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_gh48_surface_under_test")
     return module
 
 
@@ -2162,7 +2164,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-PACKAGES = REPO / "bin" / "vibe_packages.py"
+PACKAGES = REPO / "src" / "vibe" / "vibe_packages.py"
 
 WAITING = "WARTET AUF MERGE"
 
@@ -2183,11 +2185,7 @@ def load_cli_b6(vibe_root, home):
     os.environ.update({"VIBE": str(vibe_root), "VIBE_NO_CONTAINER": "1",
                        "HOME": str(home)})
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_b6_states_cli_under_test", str(CLI))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_b6_states_cli_under_test")
         return module
     finally:
         for key, value in old.items():
@@ -2326,7 +2324,8 @@ class MarkCommandsSubprocessTest(StateCase):
     def run_cli(self, *args):
         return subprocess.run(
             [sys.executable, str(PACKAGES), *args],
-            cwd=str(self.root), stdin=subprocess.DEVNULL,
+            cwd=str(self.root), env=dict(os.environ, PYTHONPATH=str(SRC)),
+            stdin=subprocess.DEVNULL,
             capture_output=True, text=True, timeout=60)
 
     def test_mark_blocked_subcommand(self):
@@ -2504,7 +2503,7 @@ import unittest
 from pathlib import Path
 
 # GH-150: Der Läufer liegt als Python-Modul vor; der Wrapper ist nur Einstieg.
-RUNNER_SOURCE = REPO / "bin" / "vibe_runner.py"
+RUNNER_SOURCE = REPO / "src" / "vibe" / "vibe_runner.py"
 NOVA_CSS = REPO / "bin" / "web" / "nova.css"
 
 
@@ -2527,12 +2526,7 @@ def load_cli_ap5(vibe_root, home):
     os.environ["VIBE_NO_CONTAINER"] = "1"
     os.environ["HOME"] = str(home)
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_ap5_waiting_cli_under_test", str(CLI)
-        )
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_ap5_waiting_cli_under_test")
         return module
     finally:
         for key, value in old.items():
@@ -2641,7 +2635,8 @@ class MarkWaitingCommandTest(unittest.TestCase):
         return subprocess.run(
             [sys.executable, str(PACKAGES), "mark-waiting",
              "--project", str(self.project), "--id", "T1", "--note", note],
-            cwd=str(self.root), stdin=subprocess.DEVNULL,
+            cwd=str(self.root), env=dict(os.environ, PYTHONPATH=str(SRC)),
+            stdin=subprocess.DEVNULL,
             capture_output=True, text=True, timeout=60,
         )
 
@@ -3489,12 +3484,7 @@ def load_cli_b3(vibe_root, home):
     os.environ["VIBE_NO_CONTAINER"] = "1"
     os.environ["HOME"] = str(home)
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_b3_merged_waiting_cli_under_test", str(CLI)
-        )
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_b3_merged_waiting_cli_under_test")
         return module
     finally:
         for key, value in old.items():
@@ -3583,7 +3573,7 @@ class PackageCloseEndpointTest(unittest.TestCase):
         nur die Oberflächen-Knöpfe entfallen.
         Fehlerfall: der Runner verlöre seinen Abschluss-Endpunkt.
         """
-        backend = WEB.read_text(encoding="utf-8")
+        backend = WEB_MODULE.read_text(encoding="utf-8")
         self.assertIn("/api/package", backend)
         self.assertRegex(backend, r"act\s*==\s*['\"]close['\"]")
 

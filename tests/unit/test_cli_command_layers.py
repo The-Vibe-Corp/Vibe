@@ -38,9 +38,11 @@ from tests.unit import env_support
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(BIN))
+sys.path.insert(0, str(SRC))
 import runner_support as support  # noqa: E402
 
 GITHUB_MODULE = "vibe_cli_github.py"
@@ -156,8 +158,8 @@ class LayerFixture(unittest.TestCase):
             yield
 
     def module_path(self, name):
-        path = BIN / name
-        self.assertTrue(path.is_file(), f"bin/{name} fehlt")
+        path = PKG / name
+        self.assertTrue(path.is_file(), f"vibe/{name} fehlt")
         return path
 
     def load(self, name):
@@ -165,8 +167,8 @@ class LayerFixture(unittest.TestCase):
         if name in _CACHE:
             return _CACHE[name]
         path = self.module_path(name)
-        if str(BIN) not in sys.path:
-            sys.path.insert(0, str(BIN))
+        if str(SRC) not in sys.path:
+            sys.path.insert(0, str(SRC))
         module_name = "gh184_" + name.replace(".", "_").replace("-", "_")
         with self.isolated():
             loader = importlib.machinery.SourceFileLoader(module_name, str(path))
@@ -206,11 +208,11 @@ class ModuleLayoutTest(LayerFixture):
                 for node in ast.walk(tree):
                     if isinstance(node, ast.Import):
                         for alias in node.names:
-                            if alias.name == "vibe_cli" or alias.name.startswith("vibe."):
+                            if alias.name == "vibe_cli" or alias.name.startswith("vibe.vibe_cli"):
                                 offenders.append(alias.name)
                     elif isinstance(node, ast.ImportFrom):
                         module = node.module or ""
-                        if module == "vibe_cli" or module == "vibe" or module.startswith("vibe."):
+                        if module == "vibe_cli" or module.startswith("vibe.vibe_cli"):
                             offenders.append(module)
                 self.assertEqual(
                     offenders,
@@ -785,10 +787,10 @@ class MigrationServiceTest(LayerFixture):
     def load_runs(self):
         if "vibe_runs.py" in _CACHE:
             return _CACHE["vibe_runs.py"]
-        path = BIN / "vibe_runs.py"
+        path = PKG / "vibe_runs.py"
         self.assertTrue(path.is_file(), "bin/vibe_runs.py fehlt")
-        if str(BIN) not in sys.path:
-            sys.path.insert(0, str(BIN))
+        if str(SRC) not in sys.path:
+            sys.path.insert(0, str(SRC))
         with self.isolated():
             loader = importlib.machinery.SourceFileLoader(
                 "gh184_vibe_runs_service", str(path))
@@ -813,7 +815,7 @@ class MigrationServiceTest(LayerFixture):
                     "VIBE_NO_CONTAINER": "1",
                 },
             ))
-            core = sys.modules.get("vibe_core")
+            core = sys.modules.get("vibe.vibe_core") or sys.modules.get("vibe_core")
             if core is not None and hasattr(core, "LOGS"):
                 stack.enter_context(
                     mock.patch.object(core, "LOGS", str(self.runtime)))
@@ -850,9 +852,9 @@ def support_tickets():
     """Lädt ``vibe_tickets`` für die Speicherprüfung (kein Prozess)."""
     if "vibe_tickets.py" in _CACHE:
         return _CACHE["vibe_tickets.py"]
-    path = BIN / "vibe_tickets.py"
-    if str(BIN) not in sys.path:
-        sys.path.insert(0, str(BIN))
+    path = PKG / "vibe_tickets.py"
+    if str(SRC) not in sys.path:
+        sys.path.insert(0, str(SRC))
     loader = importlib.machinery.SourceFileLoader(
         "gh184_vibe_tickets_support", str(path))
     spec = importlib.util.spec_from_loader(loader.name, loader)

@@ -13,6 +13,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 
 
 def git(project, *args, env=None):
@@ -66,8 +68,12 @@ def install_runner(install):
     """
     bin_dir = install / "bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
+    package_dir = install / "src" / "vibe"
+    package_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy(PKG / "__init__.py", package_dir / "__init__.py")
+    for name in ("vibe-run.sh", "vibe-web.py"):
+        shutil.copy(BIN / name, bin_dir / name)
     for name in (
-        "vibe-run.sh",
         # GH-150: Die Läuferlogik liegt in eigenen Python-Modulen; der
         # Wrapper braucht sie in der Testinstallation.
         "vibe_runner.py",
@@ -87,27 +93,27 @@ def install_runner(install):
         "vibe_harness.py",
         "vibe_opencode.py",
     ):
-        shutil.copy(BIN / name, bin_dir / name)
+        shutil.copy(PKG / name, package_dir / name)
     # GH-48: Der Läufer transportiert und synchronisiert Tickets über den
     # projektlokalen Speicher. Vor der GH-48-Implementierung fehlt das Modul
     # noch; die Kopie bleibt dann aus, damit ältere Stände lauffähig sind.
-    tickets = BIN / "vibe_tickets.py"
+    tickets = PKG / "vibe_tickets.py"
     if tickets.is_file():
-        shutil.copy(tickets, bin_dir / tickets.name)
+        shutil.copy(tickets, package_dir / tickets.name)
     # GH-161: Lokaler Remote (Bare-Repo) und Baseline. Wie oben bleibt die
     # Kopie aus, solange das Modul in älteren Ständen fehlt.
-    remote = BIN / "vibe_remote.py"
+    remote = PKG / "vibe_remote.py"
     if remote.is_file():
-        shutil.copy(remote, bin_dir / remote.name)
+        shutil.copy(remote, package_dir / remote.name)
     # GH-99: Der Kostenleser für ``sessions finish-package`` liegt als eigenes
     # Modul vor und muss in der Testinstallation verfügbar sein.
-    usage = BIN / "vibe_usage.py"
+    usage = PKG / "vibe_usage.py"
     if usage.is_file():
-        shutil.copy(usage, bin_dir / usage.name)
+        shutil.copy(usage, package_dir / usage.name)
     # AP10: Die Schrankeneinstellungen liegen als eigenes Modul vor. Auch
     # hier bleiben ältere Stände ohne dieses Modul unverändert lauffähig.
-    for source in sorted(BIN.glob("vibe_gates*.py")):
-        shutil.copy(source, bin_dir / source.name)
+    for source in sorted(PKG.glob("vibe_gates*.py")):
+        shutil.copy(source, package_dir / source.name)
     return bin_dir
 
 

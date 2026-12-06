@@ -20,7 +20,11 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-PACKAGES = REPO / "bin" / "vibe_packages.py"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+PACKAGES = PKG / "vibe_packages.py"
 CLI = REPO / "bin" / "vibe"
 
 ISOLATED_ENV = (
@@ -418,6 +422,7 @@ class RunnerCommandTest(unittest.TestCase):
             [sys.executable, str(PACKAGES), "select",
              "--project", str(self.project), "--state", str(self.state),
              *extra],
+            env=dict(os.environ, PYTHONPATH=str(SRC)),
             capture_output=True, text=True, check=False, timeout=120)
 
     def test_select_command_honors_the_package_order(self):
@@ -463,6 +468,7 @@ class PriorityCommandLineTest(unittest.TestCase):
     def isolated_env(self):
         env = {key: value for key, value in os.environ.items()
                if key not in ISOLATED_ENV}
+        env["PYTHONPATH"] = str(SRC)
         env.update({
             "VIBE": str(self.workspace),
             "VIBE_NO_CONTAINER": "1",
@@ -489,6 +495,7 @@ class PriorityCommandLineTest(unittest.TestCase):
         return subprocess.run(
             [sys.executable, str(PACKAGES), "select",
              "--project", str(self.project)],
+            env=self.isolated_env(),
             capture_output=True, text=True, check=False, timeout=120)
 
     def read_env_file(self):
@@ -671,6 +678,7 @@ class F29PriorityApiTest(unittest.TestCase):
         cls.log_dir.mkdir()
         cls.port = free_port()
         env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC)
         for key in ISOLATED_ENV_f29:
             env.pop(key, None)
         env.update(

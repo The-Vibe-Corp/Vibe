@@ -26,15 +26,19 @@ from unittest import mock
 
 from tests.unit.web_assets import nova_project_text
 
+from tests.unit.package_support import load_cli_surface
+
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
-GITHUB_MODULE = BIN / "vibe_github.py"
-ISSUES_MODULE = BIN / "vibe_issues.py"
-PACKAGES_MODULE = BIN / "vibe_packages.py"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+GITHUB_MODULE = PKG / "vibe_github.py"
+ISSUES_MODULE = PKG / "vibe_issues.py"
+PACKAGES_MODULE = PKG / "vibe_packages.py"
 CLI = BIN / "vibe"
 
-if str(BIN) not in sys.path:
-    sys.path.insert(0, str(BIN))
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 
 FAKE_TOKEN = "ap3-korbat-fake-token-4711"
 
@@ -854,7 +858,7 @@ class IssuesSyncTest(GithubCase):
         Aktion: sync_issues. Erwartet: Konfliktmeldung, kein stilles
         Überschreiben."""
         import contextlib
-        import vibe_storage  # lokal: nur für diesen Konflikttest
+        from vibe import vibe_storage  # lokal: nur für diesen Konflikttest
 
         project = self.make_project(env_text=self.issues_env(self.server))
         module = issues_module()
@@ -1076,11 +1080,7 @@ class TicketStatusTest(GithubCase):
         os.environ.update({"VIBE": str(self.base), "VIBE_NO_CONTAINER": "1",
                            "HOME": str(self.home)})
         try:
-            loader = importlib.machinery.SourceFileLoader(
-                "vibe_ap3_status_cli_under_test", str(CLI))
-            spec = importlib.util.spec_from_loader(loader.name, loader)
-            module = importlib.util.module_from_spec(spec)
-            loader.exec_module(module)
+            module = load_cli_surface(CLI, "vibe_ap3_status_cli_under_test")
             return module
         finally:
             for key, value in old.items():
@@ -2080,11 +2080,11 @@ import sys
 import unittest
 from pathlib import Path
 
-if str(BIN) not in sys.path:
-    sys.path.insert(0, str(BIN))
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 
-import vibe_packages  # noqa: E402
-import vibe_tickets  # noqa: E402
+from vibe import vibe_packages  # noqa: E402
+from vibe import vibe_tickets  # noqa: E402
 
 
 STAT_KEYS = {
@@ -2136,7 +2136,7 @@ class Gh47Case(GithubCase):
 def vibe_packages_issues_module():
     if "gh47_issues" not in _CACHE:
         _CACHE["gh47_issues"] = load_module(
-            REPO / "bin" / "vibe_issues.py", "vibe_issues_gh47_under_test")
+            REPO / "src" / "vibe" / "vibe_issues.py", "vibe_issues_gh47_under_test")
     return _CACHE["gh47_issues"]
 
 
@@ -2490,8 +2490,13 @@ import unittest
 from pathlib import Path
 
 CLI_gh47 = REPO / "bin" / "vibe"
-if str(BIN) not in sys.path:
-    sys.path.insert(0, str(BIN))
+CLI_SOURCES_gh47 = (
+    PKG / "vibe_cli.py",
+    PKG / "vibe_core.py",
+    PKG / "vibe_cli_github.py",
+)
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 
 
 class Gh47WebCase(IssuesWebFixture):
@@ -2809,7 +2814,7 @@ class SyncMessageTest(Gh47WebCase):
         first = self.github({"action": "issues.sync"})
         self.assertTrue(first[1].get("ok"), first)
 
-        import vibe_tickets
+        from vibe import vibe_tickets
         vibe_tickets.update(str(self.project), "GH-201",
                             title="Lokal gewinnt", description="Lokal Body")
         self.server.httpd.issues[0]["title"] = "Remote anders"
@@ -2928,7 +2933,8 @@ class CliLegacyActionsTest(IssuesCliCase):
         """Vor: ``bin/vibe``. Aktion: Quelltext/Docstring prüfen.
         Erwartet: ``issues-import`` kommt nicht mehr vor; ``issues-sync`` und
         ``issues-state`` bleiben dokumentiert."""
-        source = CLI_gh47.read_text(encoding="utf-8")
+        source = "".join(
+            part.read_text(encoding="utf-8") for part in CLI_SOURCES_gh47)
 
         self.assertNotIn("issues-import", source)
         self.assertIn("issues-sync", source)
@@ -2953,7 +2959,7 @@ class CliSyncMessageTest(IssuesCliCase):
                          first.stdout + first.stderr)
         self.assertEqual({"GH-201", "GH-202"}, set(self.tickets()))
 
-        import vibe_tickets
+        from vibe import vibe_tickets
         vibe_tickets.update(str(self.project), "GH-201",
                             title="Lokal A", description="Lokal A Body")
         vibe_tickets.update(str(self.project), "GH-202",
@@ -3039,11 +3045,12 @@ class SurfaceStructureTest(unittest.TestCase):
         """Vor: Produktmodule. Aktion: Attribute prüfen.
         Erwartet: ``vibe_github.import_issues_into_tickets`` fehlt,
         ``list_issues`` bleibt; ``bin/vibe`` hat keine Legacy-Liste/Import."""
-        import vibe_github
+        from vibe import vibe_github
 
         self.assertFalse(hasattr(vibe_github, "import_issues_into_tickets"))
         self.assertTrue(callable(getattr(vibe_github, "list_issues", None)))
-        source = CLI_gh47.read_text(encoding="utf-8")
+        source = "".join(
+            part.read_text(encoding="utf-8") for part in CLI_SOURCES_gh47)
         self.assertNotRegex(source, r"(?m)^def github_issues\(")
         self.assertNotRegex(source, r"(?m)^def github_issues_import\(")
 

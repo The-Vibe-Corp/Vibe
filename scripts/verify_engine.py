@@ -813,7 +813,7 @@ def run_full(args, root, env_file, values, tools, environment, log, base):
             for failure in failures:
                 print(f"  {failure['module']}")
 
-    parts = [f"mode=full", f"tests={total}", f"failed_modules={len(failures)}"]
+    parts = ["mode=full", f"tests={total}", f"failed_modules={len(failures)}"]
     if baseline_ok:
         parts.append("baseline_ok=1")
         if label is not None:

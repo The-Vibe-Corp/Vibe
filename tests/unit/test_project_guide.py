@@ -31,11 +31,13 @@ from tests.unit import env_support
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 WEB = BIN / "vibe-web.py"
 
-sys.path.insert(0, str(BIN))
-guide = importlib.import_module("vibe_guide")
-sandbox = importlib.import_module("vibe_sandbox")
+sys.path.insert(0, str(SRC))
+guide = importlib.import_module("vibe.vibe_guide")
+sandbox = importlib.import_module("vibe.vibe_sandbox")
 
 
 def make_project(root, name="proj", env="TYPE=generic\nAGENT=test-agent\n"):

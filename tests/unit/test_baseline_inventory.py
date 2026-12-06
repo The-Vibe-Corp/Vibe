@@ -6,8 +6,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 BASELINE = REPO / "docs" / "baseline.md"
 # GH-152: Die Dispatch-Tabelle liegt seit der Aufteilung in vibe_cli.py.
-CLI_DISPATCH = REPO / "bin" / "vibe_cli.py"
-VIBE_WEB = REPO / "bin" / "vibe-web.py"
+CLI_DISPATCH = REPO / "src" / "vibe" / "vibe_cli.py"
+VIBE_WEB = REPO / "src" / "vibe" / "vibe_web.py"
 
 ALLOWED_STATUS = {
     "vorhanden und automatisiert geprüft",
@@ -26,7 +26,7 @@ ROW = re.compile(
 def cli_commands():
     text = CLI_DISPATCH.read_text(encoding="utf-8")
     if "table = {" not in text or "table[c]()" not in text:
-        raise AssertionError("CLI-Tabelle in bin/vibe_cli.py nicht gefunden")
+        raise AssertionError("CLI-Tabelle in src/vibe/vibe_cli.py nicht gefunden")
     block = text.split("table = {", 1)[1].split("table[c]()", 1)[0]
     return set(re.findall(r'"([a-z]+)": lambda', block))
 

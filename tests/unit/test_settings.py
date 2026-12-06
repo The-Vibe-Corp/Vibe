@@ -27,8 +27,14 @@ from unittest import mock
 
 from tests.unit import env_support
 
+from tests.unit.package_support import load_cli_surface
+
 REPO = Path(__file__).resolve().parents[2]
-WEB = REPO / "bin" / "vibe-web.py"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+WEB = PKG / "vibe_web.py"
 CLI = REPO / "bin" / "vibe"
 
 USE_TOKEN = object()
@@ -226,11 +232,7 @@ def load_vibe_cli(root, home, state, agents_dir):
         VIBE_GLOBAL_AGENTS=None,
         VIBE_WEB_KEEP_TOKEN=None,
     ):
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_gh57_under_test", str(CLI))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_gh57_under_test")
     return module
 
 
@@ -306,6 +308,7 @@ class Gh57Dashboard(unittest.TestCase):
             (cls.state / "ui.json").write_text(
                 json.dumps(cls.UI_JSON), encoding="utf-8")
         env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC)
         for key in ISOLATED_ENV:
             env.pop(key, None)
         env.update({

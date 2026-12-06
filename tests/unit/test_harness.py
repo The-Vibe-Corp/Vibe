@@ -17,11 +17,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests.unit.package_support import load_cli_surface
+
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
-sys.path.insert(0, str(BIN))
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+sys.path.insert(0, str(SRC))
 
-import vibe_harness  # noqa: E402  (bewusster Import nach sys.path-Anpassung)
+from vibe import vibe_harness  # noqa: E402  (bewusster Import nach sys.path-Anpassung)
 
 
 def write_fake(directory, name, body):
@@ -344,9 +348,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-HARNESS_PY = REPO / "bin" / "vibe_harness.py"
+HARNESS_PY = REPO / "src" / "vibe" / "vibe_harness.py"
 # vibe_harness importiert Schwestermodule aus bin; ohne Pfad bricht das Laden.
-sys.path.insert(0, str(REPO / "bin"))
+sys.path.insert(0, str(REPO / "src"))
 
 
 def load_module(name="vibe_harness_ap14_under_test"):
@@ -463,9 +467,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(BIN))
+sys.path.insert(0, str(SRC))
 
-import vibe_harness  # noqa: E402  (bewusster Import nach sys.path-Anpassung)
+from vibe import vibe_harness  # noqa: E402  (bewusster Import nach sys.path-Anpassung)
 
 PI_COMMAND = [
     "npm", "install", "-g", "--ignore-scripts",
@@ -582,9 +586,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(BIN))
+sys.path.insert(0, str(SRC))
 
-import vibe_harness  # noqa: E402
+from vibe import vibe_harness  # noqa: E402
 
 
 def write_script(directory, name, body):
@@ -732,6 +736,7 @@ class HarnessCliJsonFlagTest(HarnessArgvFixture):
         env.update({
             "PATH": str(self.fakebin()) + os.pathsep + env.get("PATH", ""),
             "FAKE_PI_ARGS_PATH": str(self.root / "pi.args"),
+            "PYTHONPATH": str(SRC),
             "PYTHONDONTWRITEBYTECODE": "1",
         })
         return env
@@ -752,7 +757,7 @@ class HarnessCliJsonFlagTest(HarnessArgvFixture):
 
     def cli(self, *extra):
         return subprocess.run(
-            [sys.executable, str(BIN / "vibe_harness.py"), "run",
+            [sys.executable, str(PKG / "vibe_harness.py"), "run",
              "--harness", "pi", "--project", str(self.project),
              "--agent", "coder", "--title", "proj B6",
              "--prompt", "Aufgabe von CLI", *extra],
@@ -819,12 +824,12 @@ import time
 import unittest
 from pathlib import Path
 
-RUNS_PY = BIN / "vibe_runs.py"
+RUNS_PY = PKG / "vibe_runs.py"
 WEB = BIN / "vibe-web.py"
 
-sys.path.insert(0, str(BIN))
+sys.path.insert(0, str(SRC))
 
-import vibe_runs  # noqa: E402
+from vibe import vibe_runs  # noqa: E402
 
 PI_SESSION = "ses-pi-4711"
 TOOL_CALL = "call_abc123"
@@ -1384,6 +1389,7 @@ class PiSubagentApiFixture(unittest.TestCase):
                 cls.root / "home" / ".config" / "vibe" / "config.json"),
             "TMPDIR": str(cls.root / "tmp"),
             "TMUX_TMPDIR": str(cls.tmux_dir),
+            "PYTHONPATH": str(SRC),
             "PYTHONDONTWRITEBYTECODE": "1",
         })
         (cls.root / "tmp").mkdir(parents=True)
@@ -1730,7 +1736,7 @@ class PiRunnerFixture(unittest.TestCase):
         # Harness-Schicht für den Pi-Zweig des Läufers:
         for name in ("vibe_harness.py", "vibe_opencode.py"):
             (self.tool_bin / name).write_text(
-                (BIN / name).read_text(encoding="utf-8"), encoding="utf-8")
+                (PKG / name).read_text(encoding="utf-8"), encoding="utf-8")
         # Harness-Auswahl: Pi gewählt (echter Auswahlstand des Läufers).
         (self.install / "harness.json").write_text(
             json.dumps({"harness": "pi"}, ensure_ascii=False) + "\n",
@@ -1998,8 +2004,8 @@ from pathlib import Path
 from tests.support.tmux_cleanup import cleanup_env
 
 CLI = REPO / "bin" / "vibe"
-WEB_f20 = REPO / "bin" / "vibe-web.py"
-RUNS_PY_f20 = REPO / "bin" / "vibe_runs.py"
+WEB_f20 = REPO / "src" / "vibe" / "vibe_web.py"
+RUNS_PY_f20 = REPO / "src" / "vibe" / "vibe_runs.py"
 
 MAIN_SESSION = "ses_main"
 STEER_TEXT = "Prüfe zuerst die Borderstellung"
@@ -2014,11 +2020,7 @@ SESSION_MISSING_MESSAGE = (
 
 def load_cli_module(name="vibe_f20_api_under_test"):
     """Lädt bin/vibe mit der aktuellen Umgebungsvariablen des Aufrufers."""
-    loader = importlib.machinery.SourceFileLoader(name, str(CLI))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    module = importlib.util.module_from_spec(spec)
-    loader.exec_module(module)
-    return module
+    return load_cli_surface(CLI, name)
 
 
 class _FakeOpenCodeHandler(BaseHTTPRequestHandler):
@@ -2183,6 +2185,7 @@ class ApiFixture(unittest.TestCase):
                 ),
                 "TMPDIR": str(tmp),
                 "TMUX_TMPDIR": str(cls.tmux_dir),
+                "PYTHONPATH": str(SRC),
                 "PYTHONDONTWRITEBYTECODE": "1",
             }
         )

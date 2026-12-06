@@ -21,10 +21,15 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from tests.unit.package_support import load_cli_surface
+
 REPO = Path(__file__).resolve().parents[2]
+BIN = REPO / "bin"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 CLI = REPO / "bin" / "vibe"
-SANDBOX = REPO / "bin" / "vibe_sandbox.py"
-WEB = REPO / "bin" / "vibe-web.py"
+SANDBOX = REPO / "src" / "vibe" / "vibe_sandbox.py"
+WEB = BIN / "vibe-web.py"
 RUNNER = REPO / "bin" / "vibe-run.sh"
 TEMPLATES = REPO / "templates"
 
@@ -70,7 +75,7 @@ def load_cli(vibe_root):
     os.environ["VIBE_NO_CONTAINER"] = "1"
     os.environ["HOME"] = str(Path(vibe_root) / "home")
     try:
-        return load_module(CLI, "vibe_sandbox_cli_under_test")
+        return load_cli_surface(CLI, "vibe_sandbox_cli_under_test")
     finally:
         for key, value in old.items():
             if value is None:
@@ -1061,7 +1066,7 @@ class SandboxRunnerTest(SandboxFixture):
 
     def test_runner_without_sandbox_module_fails_closed_for_active_setting(self):
         env, args_file, escape = self.prepare_runner("on")
-        (self.root / "_toolchain" / "bin" / "vibe_sandbox.py").unlink()
+        (self.root / "_toolchain" / "src" / "vibe" / "vibe_sandbox.py").unlink()
 
         result = self.run_runner(env)
 
@@ -1072,7 +1077,7 @@ class SandboxRunnerTest(SandboxFixture):
 
     def test_runner_fails_closed_when_sandbox_module_is_broken(self):
         env, args_file, escape = self.prepare_runner("on")
-        (self.root / "_toolchain" / "bin" / "vibe_sandbox.py").write_text(
+        (self.root / "_toolchain" / "src" / "vibe" / "vibe_sandbox.py").write_text(
             "def kaputt(:\n", encoding="utf-8"
         )
 
@@ -1125,7 +1130,8 @@ class SandboxRunnerTest(SandboxFixture):
         curl.chmod(0o755)
 
         toolchain_bin = support.install_runner(self.root / "_toolchain")
-        shutil.copy2(SANDBOX, toolchain_bin / "vibe_sandbox.py")
+        sandbox_module = self.root / "_toolchain" / "src" / "vibe" / "vibe_sandbox.py"
+        shutil.copy2(SANDBOX, sandbox_module)
         verify = self.root / "_toolchain" / "verify"
         verify.mkdir(parents=True, exist_ok=True)
 
@@ -1543,6 +1549,25 @@ class SandboxCredentialsTest(unittest.TestCase):
                     "SELECT name FROM sqlite_master WHERE type=?", (kind,))
             }
 
+    def add_session_inbox(self, path, wake_on_restart):
+        """Legt ``session_inbox`` an; ``wake_on_restart`` bildet den neueren Stand.
+
+        Diese Tabelle gehört nicht zu :data:`SCHEMA` (sie trägt keine
+        Zugangsdaten), wird aber von der Migrationszeile
+        ``..._inbox_wake_on_restart`` vorausgesetzt. ``False`` bildet darum den
+        älteren Sandbox-Stand ohne die neue Spalte nach.
+        """
+        columns = (
+            "`id` text PRIMARY KEY, `session_id` text, `type` text, "
+            "`payload` text, `delivery` text, `enqueued_seq` integer, "
+            "`time_created` integer NOT NULL"
+        )
+        if wake_on_restart:
+            columns += ", `wake_on_restart` integer DEFAULT false NOT NULL"
+        with contextlib.closing(sqlite3.connect(path)) as connection:
+            connection.execute("CREATE TABLE `session_inbox` (" + columns + ")")
+            connection.commit()
+
     def bind_pairs(self, argv):
         return [
             (argv[index], argv[index + 1], argv[index + 2])
@@ -1733,6 +1758,69 @@ class SandboxCredentialsTest(unittest.TestCase):
         self.assertEqual(
             [("sandbox-session", "source-project")],
             self.values(target, 'SELECT * FROM "session_v2"'),
+        )
+
+    def test_existing_db_does_not_record_a_migration_its_schema_cannot_support(self):
+        """GH-216: Eine alte Sandbox-DB übernimmt keine Migration, deren Spalte fehlt.
+
+        Quelle (Host) ist neuer: ``session_inbox`` kennt ``wake_on_restart`` und
+        der Migrations-Ledger enthält ``..._inbox_wake_on_restart``. Die
+        vorhandene Sandbox-DB ist älter: ihre ``session_inbox`` hat die Spalte
+        nicht, und ``_apply_auth_schema`` legt bei bestehenden Tabellen keine
+        fehlenden Spalten an. Würde vibe die Ledger-Zeile trotzdem einfügen,
+        hielte opencode die Migration für abgeschlossen, überspränge sie und
+        jeder Prompt-Insert scheiterte mit HTTP 500
+        (``table session_inbox has no column named wake_on_restart``).
+        """
+        wake_migration = "20261201211559_inbox_wake_on_restart"
+
+        source = self.write_db(
+            self.source_db(),
+            extra_credentials=[("host-only", "host-only", "host-token")],
+        )
+        self.add_session_inbox(source, wake_on_restart=True)
+        with contextlib.closing(sqlite3.connect(source)) as connection:
+            connection.execute(
+                'INSERT INTO "migration" VALUES (?, ?)',
+                (wake_migration, 1796493854312),
+            )
+            connection.commit()
+
+        target = self.write_db(
+            self.target_db(), credential_value="sandbox-token")
+        self.add_session_inbox(target, wake_on_restart=False)
+
+        self.sandbox.bwrap_argv(self.project, ["true"])
+
+        columns = {
+            row[1] for row in self.values(
+                target, 'PRAGMA table_info("session_inbox")')
+        }
+        migrations = {
+            row[0] for row in self.values(target, 'SELECT id FROM "migration"')
+        }
+        # Vertragsaussage: Eine Migration darf nur als abgeschlossen gelten,
+        # wenn das Ziel-Schema die von ihr vorausgesetzte Spalte trägt. Hier
+        # fehlt die Spalte, also darf die Ledger-Zeile nicht übernommen worden
+        # sein (das vorhandene Sandbox-Schema bleibt unangetastet).
+        self.assertTrue(
+            wake_migration not in migrations or "wake_on_restart" in columns,
+            "GH-216: Die Sandbox-DB meldet die Migration "
+            + wake_migration
+            + " als abgeschlossen, obwohl session_inbox die Spalte "
+            "wake_on_restart nicht besitzt; opencode überspringt die Migration "
+            "und jeder Prompt-Insert scheitert mit HTTP 500.",
+        )
+        # Der übrige Upgrade-Pfad bleibt: lokal vorhandene Zugangsdaten
+        # bleiben erhalten, ein nur im Host vorhandener Datensatz kommt hinzu.
+        self.assertEqual(
+            [
+                ("host-only", "host-only", "host-token"),
+                ("opencode-go", "opencode-go", "sandbox-token"),
+            ],
+            self.values(
+                target,
+                'SELECT id, integration_id, data FROM "credential" ORDER BY id'),
         )
 
     def test_ak4_missing_source_db_creates_no_target_and_does_not_abort(self):
@@ -3041,7 +3129,7 @@ class SandboxStateCliTest(SandboxStateFixture):
         bin_dir = str((REPO / "bin"))
         if bin_dir not in sys.path:
             sys.path.insert(0, bin_dir)
-        import vibe_sandbox as cli_sandbox
+        from vibe import vibe_sandbox as cli_sandbox
 
         old = (cli_sandbox.SANDBOX_ROOT, cli_sandbox.SHORT_STATE_ROOT)
         cli_sandbox.SANDBOX_ROOT = str(self.state_root)
@@ -3139,7 +3227,7 @@ class RunnerGitHardeningTest(unittest.TestCase):
 
     def setUp(self):
         self.module = load_module(
-            REPO / "bin" / "vibe_runner_git.py",
+            REPO / "src" / "vibe" / "vibe_runner_git.py",
             "vibe_runner_git_hardening_under_test",
         )
         self.calls = []

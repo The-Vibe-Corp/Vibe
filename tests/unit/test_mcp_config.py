@@ -24,10 +24,14 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.unit.package_support import load_cli_surface
+
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 CLI = BIN / "vibe"
-MCP = BIN / "vibe_mcp.py"
+MCP = PKG / "vibe_mcp.py"
 
 
 def load_module(path, name):
@@ -88,7 +92,7 @@ class McpConfigTestCase(unittest.TestCase):
         self.env.start()
         self.addCleanup(self.env.stop)
         self.addCleanup(self.tmp.cleanup)
-        self.cli = load_module(CLI, "vibe_mcp_config_cli_under_test")
+        self.cli = load_cli_surface(CLI, "vibe_mcp_config_cli_under_test")
         self.mcp = load_module(MCP, "vibe_mcp_config_under_test")
 
     def write(self, text, path=None):

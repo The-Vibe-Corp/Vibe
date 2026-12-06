@@ -18,8 +18,8 @@ def setUpModule():
     setup = module
 
     import sys
-    sys.path.insert(0, str(REPO / "bin"))
-    import vibe_harness
+    sys.path.insert(0, str(REPO / "src"))
+    from vibe import vibe_harness
     harness = vibe_harness
 
 
@@ -46,58 +46,47 @@ REPO = Path(__file__).resolve().parents[2]
 SETUP = REPO / "scripts" / "setup-vibe.py"
 WRAPPER = REPO / "install-vibe.sh"
 CMD_WRAPPER = REPO / "setup-vibe.cmd"
-PROGRAM_FILES = (
+LAUNCHER_FILES = (
     "vibe",
-    "vibe_core.py",
     "vibe-run.sh",
-    # GH-150: Die ausgelagerte Läuferlogik gehört in den Installationssatz.
+    "vibe-web.py",
+)
+PACKAGE_FILES = (
+    "__init__.py",
+    "vibe_autonomous.py",
+    "vibe_cli.py",
+    "vibe_cli_github.py",
+    "vibe_cli_run.py",
+    "vibe_cli_sessions.py",
+    "vibe_core.py",
+    "vibe_gates.py",
+    "vibe_github.py",
+    "vibe_guide.py",
+    "vibe_harness.py",
+    "vibe_issues.py",
+    "vibe_keys.py",
+    "vibe_mcp.py",
+    "vibe_models.py",
+    "vibe_opencode.py",
+    "vibe_packages.py",
+    "vibe_paths.py",
+    "vibe_permissions.py",
+    "vibe_projects.py",
+    "vibe_questions.py",
+    "vibe_remote.py",
     "vibe_runner.py",
     "vibe_runner_git.py",
     "vibe_runner_tmux.py",
     "vibe_runs.py",
-    "vibe_packages.py",
-    "vibe-web.py",
-    "vibe_mcp.py",
-    "vibe_opencode.py",
-    "vibe_models.py",
     "vibe_sandbox.py",
-    "vibe_paths.py",
-    "vibe_ui_config.py",
-    "vibe_storage.py",
-    "vibe_guide.py",
-    "vibe_questions.py",
-    "vibe_autonomous.py",
-    # F34-Anpassung: AP23 liefert vibe_keys.py mit und setup-vibe.py
-    # installiert es; der Spiegel muss den vollständigen Programmsatz
-    # abbilden, sonst bricht make_kit() mit „Quellverzeichnis unvollständig“ ab.
-    "vibe_keys.py",
-    "vibe_harness.py",
-    "vibe_gates.py",
     "vibe_services.py",
-    "vibe_github.py",
-    # GH-161: lokaler Bare-Remote und Baseline liegen in einem eigenen Modul.
-    "vibe_remote.py",
-    "vibe_issues.py",
-    # GH-48: Der Ticketspeicher ist ein eigenes Programmodul und gehört in
-    # den Installationssatz (bin/vibe importiert es beim Start).
-    "vibe_tickets.py",
-    # GH-99: Nachfolger des entfernten vibe_limits.py; Reihenfolge wie in
-    # scripts/setup-vibe.py (direkt nach vibe_tickets.py).
-    "vibe_usage.py",
-    # GH-122: bin/vibe-web.py importiert das Einstellungsmodul aus GH-117.
-    # Der Spiegel muss den vollständigen Programmsatz abbilden, sonst fehlt
-    # die Datei im Testabbild und make_kit() deckt den Fehler nicht auf.
     "vibe_settings.py",
-    # GH-152: Die aus bin/vibe ausgelagerten Module gehören ebenfalls in den
-    # Installationssatz; der Spiegel folgt scripts/setup-vibe.py.
+    "vibe_storage.py",
+    "vibe_tickets.py",
     "vibe_tmux.py",
-    "vibe_projects.py",
-    "vibe_permissions.py",
-    "vibe_cli.py",
-    # GH-184: Parser/Renderer/Handler der drei großen CLI-Befehle.
-    "vibe_cli_github.py",
-    "vibe_cli_run.py",
-    "vibe_cli_sessions.py",
+    "vibe_ui_config.py",
+    "vibe_usage.py",
+    "vibe_web.py",
 )
 WEB_FILES = (
     "index.html", "nova.css", "i18n.js",
@@ -118,24 +107,45 @@ WEB_FILES = (
 )
 
 
-ENTRY_POINTS = ("vibe", "vibe-web.py")
+ENTRY_POINTS = ("vibe_cli", "vibe_web")
 
 
-def entry_point_sibling_modules(script):
-    """Module, die ``bin/<script>`` beim Start aus demselben Ordner importiert."""
-    tree = ast.parse((REPO / "bin" / script).read_text(encoding="utf-8"))
+def package_imports(module_name):
+    """Paketmodule, die ``src/vibe/<module_name>.py`` importiert."""
+    tree = ast.parse(
+        (REPO / "src" / "vibe" / (module_name + ".py")).read_text(encoding="utf-8")
+    )
     modules = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            names = [alias.name for alias in node.names]
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            names = [node.module]
-        else:
+            for alias in node.names:
+                parts = alias.name.split(".")
+                if parts[0] == "vibe" and len(parts) > 1:
+                    modules.add(parts[1])
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                if node.module:
+                    modules.add(node.module.split(".")[0])
+                else:
+                    modules.update(alias.name.split(".")[0] for alias in node.names)
+            elif node.module == "vibe":
+                modules.update(alias.name.split(".")[0] for alias in node.names)
+            elif node.module and node.module.startswith("vibe."):
+                modules.add(node.module.split(".")[1])
+    return modules
+
+
+def installed_entry_closure():
+    """Alle Paketmodule, die von den beiden Launchern aus erreichbar sind."""
+    pending = list(ENTRY_POINTS)
+    seen = set()
+    while pending:
+        name = pending.pop()
+        if name in seen or not (REPO / "src" / "vibe" / (name + ".py")).is_file():
             continue
-        for name in names:
-            if (REPO / "bin" / (name + ".py")).is_file():
-                modules.add(name)
-    return sorted(modules)
+        seen.add(name)
+        pending.extend(sorted(package_imports(name) - seen))
+    return seen
 
 
 def free_loopback_port():
@@ -152,9 +162,13 @@ def make_kit(root, models=True):
     """Baut ein minimales Repository-Abbild für Installationstests."""
     root = Path(root)
     (root / "bin").mkdir(parents=True)
-    for name in PROGRAM_FILES:
+    (root / "src" / "vibe").mkdir(parents=True)
+    for name in LAUNCHER_FILES:
         path = root / "bin" / name
         path.write_text(f"#!/usr/bin/env python3\n# {name}\nprint({name!r})\n", encoding="utf-8")
+    for name in PACKAGE_FILES:
+        (root / "src" / "vibe" / name).write_text(
+            f'"""Testmodul {name}."""\n', encoding="utf-8")
     (root / "bin" / "web").mkdir()
     for name in WEB_FILES:
         (root / "bin" / "web" / name).write_text(f"/* {name} */\n", encoding="utf-8")
@@ -368,28 +382,38 @@ class InstallFilesTest(unittest.TestCase):
                          + repr((shipped, WEB_FILES)))
 
     def test_program_files_cover_all_shipped_program_files(self):
-        """PROGRAM_FILES installiert sämtliche Programmdateien aus ``bin``.
+        """Launcher- und Paketlisten decken den Quellstand vollständig ab.
 
-        GH-122: ``vibe_settings.py`` fehlte im Installationssatz, obwohl
-        ``bin/vibe-web.py`` es beim Start importiert. Der Vergleich mit dem
-        Verzeichnisinhalt verhindert, dass ein neues Programmodul erneut
-        vergessen wird. ``__pycache__`` ist kein Programm und bleibt außen vor.
+        GH-122: ``vibe_settings.py`` fehlte im Installationssatz, obwohl das
+        Dashboard es beim Start importiert. Der Vergleich mit den
+        Verzeichnisinhalten verhindert, dass ein neuer Launcher oder ein neues
+        Paketmodul erneut vergessen wird.
         """
-        shipped = sorted(
+        shipped_launchers = sorted(
             path.name for path in (REPO / "bin").iterdir()
             if path.is_file() and path.name != "__pycache__"
         )
         self.assertEqual(
-            shipped, sorted(setup.PROGRAM_FILES),
-            "PROGRAM_FILES stimmt nicht mit den Dateien von bin/ überein: "
-            + repr((shipped, setup.PROGRAM_FILES)),
+            shipped_launchers, sorted(setup.LAUNCHER_FILES),
+            "LAUNCHER_FILES stimmt nicht mit den Dateien von bin/ überein: "
+            + repr((shipped_launchers, setup.LAUNCHER_FILES)),
+        )
+        shipped_packages = sorted(
+            path.name for path in (REPO / "src" / "vibe").glob("*.py")
+        )
+        self.assertEqual(
+            shipped_packages, sorted(setup.PACKAGE_FILES),
+            "PACKAGE_FILES stimmt nicht mit src/vibe überein: "
+            + repr((shipped_packages, setup.PACKAGE_FILES)),
         )
 
     def test_fresh_install_copies_programs_templates_and_catalog(self):
         result = setup.install_program_files(self.kit, self.vibe / "_toolchain", mode="update", timestamp="20261026-120000")
         toolchain = self.vibe / "_toolchain"
-        for name in PROGRAM_FILES:
+        for name in LAUNCHER_FILES:
             self.assertTrue((toolchain / "bin" / name).is_file(), name)
+        for name in PACKAGE_FILES:
+            self.assertTrue((toolchain / "src" / "vibe" / name).is_file(), name)
         for name in WEB_FILES:
             self.assertTrue((toolchain / "bin" / "web" / name).is_file(), name)
         self.assertTrue(os.access(toolchain / "bin" / "vibe", os.X_OK))
@@ -400,18 +424,16 @@ class InstallFilesTest(unittest.TestCase):
         self.assertEqual(result["skipped"], [])
 
     def test_every_module_imported_by_the_installed_entry_points_is_installed(self):
-        """Beide Startbefehle dürfen nach einer Installation kein Modul vermissen."""
-        launcher = entry_point_sibling_modules("vibe")
-        self.assertIn("vibe_core", launcher)
-        self.assertIn("vibe_settings", entry_point_sibling_modules("vibe-web.py"))
-        installed = set(setup.PROGRAM_FILES)
-        for script in ENTRY_POINTS:
-            expected = {name + ".py" for name in entry_point_sibling_modules(script)}
-            missing = sorted(expected - installed)
-            self.assertEqual(
-                missing, [],
-                f"Setup installiert für bin/{script} nicht: " + ", ".join(missing),
-            )
+        """Beide Launcher dürfen nach einer Installation kein Modul vermissen."""
+        closure = installed_entry_closure()
+        self.assertIn("vibe_core", closure)
+        self.assertIn("vibe_settings", closure)
+        installed = set(setup.PACKAGE_FILES)
+        missing = sorted({name + ".py" for name in closure} - installed)
+        self.assertEqual(
+            missing, [],
+            "Setup installiert für die Launcher nicht: " + ", ".join(missing),
+        )
 
     def test_installed_launcher_starts_with_all_options(self):
         """Reproduziert den Startfehler nach einem Update mit dem echten Quellstand."""
@@ -568,9 +590,9 @@ class InstallFilesTest(unittest.TestCase):
         result = setup.install_program_files(self.kit, self.vibe / "_toolchain", mode="reuse", timestamp="20261026-120000")
 
         self.assertEqual((toolchain / "bin" / "vibe").read_text(encoding="utf-8"), "ALT\n")
-        self.assertTrue((toolchain / "bin" / "vibe_mcp.py").is_file())
+        self.assertTrue((toolchain / "src" / "vibe" / "vibe_mcp.py").is_file())
         self.assertIn("bin/vibe", result["skipped"])
-        self.assertIn("bin/vibe_mcp.py", result["copied"])
+        self.assertIn("src/vibe/vibe_mcp.py", result["copied"])
         self.assertFalse((toolchain / "backup-20261026-120000").exists())
 
     def test_update_backs_up_changed_programs_and_templates(self):

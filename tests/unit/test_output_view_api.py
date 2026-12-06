@@ -22,10 +22,14 @@ from pathlib import Path
 
 from tests.support.tmux_cleanup import cleanup_env
 
+from tests.unit.package_support import load_cli_surface
+
 REPO = Path(__file__).resolve().parents[2]
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 CLI = REPO / "bin" / "vibe"
 WEB = REPO / "bin" / "vibe-web.py"
-RUNS_PY = REPO / "bin" / "vibe_runs.py"
+RUNS_PY = PKG / "vibe_runs.py"
 
 MAIN_SESSION = "ses_main"
 CHILD_SESSION = "ses_child"
@@ -68,11 +72,7 @@ def free_port():
 
 def load_cli_module(name="vibe_f19_api_under_test"):
     """Lädt bin/vibe mit der aktuellen Umgebungsvariablen des Aufrufers."""
-    loader = importlib.machinery.SourceFileLoader(name, str(CLI))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    module = importlib.util.module_from_spec(spec)
-    loader.exec_module(module)
-    return module
+    return load_cli_surface(CLI, name)
 
 
 class _FakeOpenCodeHandler(BaseHTTPRequestHandler):
@@ -218,6 +218,7 @@ class ApiFixture(unittest.TestCase):
     @classmethod
     def build_env(cls):
         env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC)
         for key in list(env):
             if key.startswith("VIBE") or key.startswith("SANDBOX") or key in (
                 "TMUX", "TMUX_PANE",
@@ -421,6 +422,7 @@ class ApiFixture(unittest.TestCase):
 
     def env_clean(self):
         env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC)
         for key in list(env):
             if key.startswith("VIBE") or key.startswith("SANDBOX") or key in (
                 "TMUX", "TMUX_PANE",
@@ -1037,6 +1039,7 @@ class Ap14ApiFixture(unittest.TestCase):
     @classmethod
     def build_env(cls):
         env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC)
         for key in list(env):
             if key.startswith("VIBE") or key.startswith("FAKE_") or key in (
                 "TMUX", "TMUX_PANE",
@@ -1790,6 +1793,7 @@ class B11ApiFixture(unittest.TestCase):
     @classmethod
     def build_env(cls):
         env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC)
         for key in list(env):
             if key.startswith("VIBE") or key.startswith("FAKE_") or key in (
                     "TMUX", "TMUX_PANE"):
@@ -2387,6 +2391,7 @@ class ActiveAgentApiFixture(unittest.TestCase):
         cls.tmux_dir.mkdir(parents=True)
         cls.port = free_port()
         env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC)
         for key in list(env):
             if key.startswith("VIBE") or key.startswith("SANDBOX") or key in (
                 "TMUX", "TMUX_PANE",
@@ -2805,6 +2810,7 @@ class F30ApiFixture(unittest.TestCase):
     @classmethod
     def build_env(cls):
         env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC)
         for key in list(env):
             if key.startswith("VIBE") or key.startswith("FAKE_") or key in (
                     "TMUX", "TMUX_PANE"):
@@ -3436,6 +3442,7 @@ class B14ApiFixture(unittest.TestCase):
     @classmethod
     def build_env(cls):
         env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC)
         for key in list(env):
             if key.startswith("VIBE") or key.startswith("FAKE_") or key in (
                     "TMUX", "TMUX_PANE"):

@@ -21,11 +21,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import runner_support as support
 
+from tests.unit.package_support import load_cli_surface
+
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
-PACKAGES = BIN / "vibe_packages.py"
-RUNS = BIN / "vibe_runs.py"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+PACKAGES = PKG / "vibe_packages.py"
+RUNS = PKG / "vibe_runs.py"
 RUNNER = BIN / "vibe-run.sh"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 
 
 def load_module(path, name):
@@ -284,6 +290,7 @@ class PreflightCliTest(unittest.TestCase):
                 "test-agent",
                 *state_args,
             ],
+            env=dict(os.environ, PYTHONPATH=str(SRC)),
             capture_output=True,
             text=True,
             timeout=60,
@@ -366,6 +373,7 @@ class RunStateBlockedTest(unittest.TestCase):
                 "--state",
                 "blocked",
             ],
+            env=dict(os.environ, PYTHONPATH=str(SRC)),
             capture_output=True,
             text=True,
             timeout=60,
@@ -390,6 +398,7 @@ class RunStateBlockedTest(unittest.TestCase):
                 "--state",
                 "kaputt",
             ],
+            env=dict(os.environ, PYTHONPATH=str(SRC)),
             capture_output=True,
             text=True,
             timeout=60,
@@ -439,6 +448,7 @@ class RunnerPreflightProfilesTest(unittest.TestCase):
 
     def env(self, **extra):
         env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC)
         for key in list(env):
             if key.startswith("VIBE") or key.startswith("FAKE_"):
                 env.pop(key, None)
@@ -594,12 +604,7 @@ def load_cli(vibe_root, home):
     ):
         os.environ.pop(key, None)
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_f22_under_test", str(CLI)
-        )
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_f22_under_test")
     finally:
         for key, value in old.items():
             if value is None:
@@ -651,6 +656,7 @@ class PreflightAssistFixture(unittest.TestCase):
     # -- Umgebung und Start ------------------------------------------------
     def env(self, **extra):
         env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC)
         for key in list(env):
             if key.startswith("VIBE") or key.startswith("FAKE_"):
                 env.pop(key, None)
@@ -881,7 +887,7 @@ class PreflightAssistFixture(unittest.TestCase):
         result = subprocess.run(
             [
                 sys.executable,
-                str(self.tool_bin / "vibe_runs.py"),
+                str(self.install / "src" / "vibe" / "vibe_runs.py"),
                 "start",
                 "--runtime",
                 str(self.runtime),
@@ -900,6 +906,7 @@ class PreflightAssistFixture(unittest.TestCase):
                 "--state",
                 "starting",
             ],
+            env=dict(os.environ, PYTHONPATH=str(SRC)),
             capture_output=True,
             text=True,
             timeout=30,
@@ -1359,12 +1366,11 @@ class AutonomousRaceTest(unittest.TestCase):
         self.dirty = self.project / "unfertig.txt"
         self.dirty.write_text("unfertig\n", encoding="utf-8")
 
-        bin_dir = str(REPO / "bin")
-        if bin_dir not in sys.path:
-            sys.path.insert(0, bin_dir)
-        self.packages = importlib.import_module("vibe_packages")
-        self.questions = importlib.import_module("vibe_questions")
-        self.autonomous = importlib.import_module("vibe_autonomous")
+        if str(SRC) not in sys.path:
+            sys.path.insert(0, str(SRC))
+        self.packages = importlib.import_module("vibe.vibe_packages")
+        self.questions = importlib.import_module("vibe.vibe_questions")
+        self.autonomous = importlib.import_module("vibe.vibe_autonomous")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -1596,9 +1602,9 @@ import runner_support as support
 
 
 # ``vibe_packages`` lädt für die Assistenz die F16-Module aus ``bin``.
-if str(BIN) not in sys.path:
-    sys.path.insert(0, str(BIN))
-import vibe_questions  # noqa: E402  (Pfad wird oben ergänzt)
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+from vibe import vibe_questions  # noqa: E402  (Pfad wird oben ergänzt)
 
 PROJECT_ENV_b9 = """TYPE=generic
 AGENT=test-agent
@@ -2064,6 +2070,7 @@ class B9RunnerFixture(unittest.TestCase):
 
     def env(self, project, **extra):
         env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC)
         for key in list(env):
             if key.startswith("VIBE") or key.startswith("FAKE_") \
                     or key.startswith("B9_"):

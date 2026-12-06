@@ -23,8 +23,11 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 CLI = BIN / "vibe"
 
+sys.path.insert(0, str(SRC))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import runner_support as support  # noqa: E402
 
@@ -171,7 +174,7 @@ class GatesModuleTest(unittest.TestCase):
         self.state.mkdir()
         self._old_env = os.environ.pop("VIBE_MAX_PACKAGES", None)
         self.module = load_module(
-            BIN / "vibe_gates.py", "vibe_gates_ap10_%d" % id(self))
+            PKG / "vibe_gates.py", "vibe_gates_ap10_%d" % id(self))
 
     def tearDown(self):
         if self._old_env is None:
@@ -939,7 +942,7 @@ class BarrierInterfaceTest(unittest.TestCase):
 
     def test_assist_barrier_is_available_in_vibe_packages(self):
         module = load_module(
-            BIN / "vibe_packages.py", "vibe_packages_ap10_barrier")
+            PKG / "vibe_packages.py", "vibe_packages_ap10_barrier")
         self.assertTrue(
             callable(getattr(module, "assist_barrier")),
             "assist_barrier fehlt in bin/vibe_packages.py",
@@ -1111,8 +1114,8 @@ class BarrierDecisionTest(RunnerFixture):
         self.assertIn("Blockiert: F1", combined, combined)
 
     def test_without_question_modules_the_run_aborts_like_before(self):
-        (self.tool_bin / "vibe_questions.py").unlink()
-        (self.tool_bin / "vibe_autonomous.py").unlink()
+        (self.tool_bin.parent / "src" / "vibe" / "vibe_questions.py").unlink()
+        (self.tool_bin.parent / "src" / "vibe" / "vibe_autonomous.py").unlink()
         project = self.make_project(
             env_text=write_project_env_text(), feedback=FEEDBACK_TWO)
 

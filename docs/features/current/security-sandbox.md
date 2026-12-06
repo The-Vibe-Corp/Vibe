@@ -63,13 +63,17 @@ permissions and gates bound agent work, and a sandbox can limit writes.
 
 ## Secrets
 
-- The sandbox gets its own opencode database. On every start, provider
-  credentials missing from that database are copied from the host opencode
-  database with `INSERT OR IGNORE`: existing sandbox rows keep their values,
-  newly connected providers become available inside the sandbox, and sessions
-  are never touched. Schema drift inserts only the common columns. The host
-  provider selection itself has no influence on Vibe behavior
-  ([GH-155](../GH-155.md)).
+- The sandbox gets its own opencode database. A missing database is created as
+  an atomic full schema clone including the credential tables and the migration
+  ledger. An existing database keeps its schema and ledger entirely under
+  opencode's control; on every start, provider credentials missing from that
+  database are copied from the host opencode database with `INSERT OR IGNORE`
+  into already-present credential tables: existing sandbox rows keep their
+  values, newly connected providers become available inside the sandbox, and
+  sessions are never touched. Schema drift inserts only the common columns and
+  Vibe never records a migration whose column the sandbox schema lacks
+  ([GH-216](../GH-216.md), [GH-155](../GH-155.md)). The host provider
+  selection itself has no influence on Vibe behavior.
 - The opencode server password is generated into `<runtime>/opencode.password`.
   An inherited `OPENCODE_PASSWORD` is unset before start so it cannot override
   the managed password (`fix-opencode-password-env`).
