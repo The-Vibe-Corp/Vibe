@@ -30,6 +30,9 @@ SRC = REPO / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import runner_support as support  # noqa: E402
+
 from vibe import (  # noqa: E402
     vibe_agents,
     vibe_models,
@@ -938,16 +941,17 @@ class RunnerTeamsTest(TeamsFixture):
     def merge(self, ticket_team="", extra_env=None):
         env = dict(extra_env or {})
         with mock.patch.dict(os.environ, env, clear=False):
-            merged, error = vibe_runner.merge_project_config(
+            result = vibe_runner.merge_project_config(
                 str(self.project_agents_path()),
                 str(self.platform),
                 str(self.flag),
                 teams_dir=str(self.state),
                 ticket_team=ticket_team,
             )
-        self.assertEqual(error, "", "merge_project_config meldet einen Fehler")
-        self.assertIsNotNone(merged)
-        return json.loads(merged)
+        self.assertEqual(
+            result.error, "", "merge_project_config meldet einen Fehler")
+        self.assertIsNotNone(result.merged)
+        return json.loads(result.merged)
 
     def test_team_models_win_over_existing_inline_configuration(self):
         self.write_vibe_agent()
@@ -1082,14 +1086,15 @@ class RunnerTeamsTest(TeamsFixture):
         self.write_project_agents(modelle={"coder": "legacy/coder"})
 
         with mock.patch.dict(os.environ, {}, clear=False):
-            merged, error = vibe_runner.merge_project_config(
+            result = vibe_runner.merge_project_config(
                 str(self.project_agents_path()),
                 str(self.platform),
                 str(self.flag),
             )
 
-        self.assertEqual(error, "")
-        self.assertEqual(_effective_model(json.loads(merged), "coder"), "legacy/coder")
+        self.assertEqual(result.error, "")
+        self.assertEqual(
+            _effective_model(json.loads(result.merged), "coder"), "legacy/coder")
 
 
 # ===========================================================================
@@ -1124,27 +1129,28 @@ class PackageTeamIsolationTest(TeamsFixture):
         self.baseline_config = json.dumps(
             {"agent": {"coder": {"model": "baseline/model"}}}
         )
-        self._set_runner_globals(
-            BASE_MODEL="baseline/model",
-            BASE_MODEL_ARGS=["--model", "baseline/model"],
-            BASE_OPENCODE_CONFIG_CONTENT=self.baseline_config,
-            PLATFORM_INSTRUCTIONS_PATH=str(self.platform),
-            PROJECT_MODELS_FLAG=str(self.flag),
-            STATE=str(self.state),
-            P=str(self.project),
-            HARNESS="opencode",
-            AGENT="coder",
-        )
         for name in ("log_only", "tee"):
             patcher = mock.patch.object(vibe_runner, name, lambda *a, **k: None)
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def _set_runner_globals(self, **values):
-        for name, value in values.items():
-            old = getattr(vibe_runner, name)
-            setattr(vibe_runner, name, value)
-            self.addCleanup(setattr, vibe_runner, name, old)
+    def runner_config(self, **overrides):
+        values = dict(
+            project=str(self.project),
+            state_dir=str(self.state),
+            harness="opencode",
+            agent="coder",
+            base_model="baseline/model",
+            base_model_args=("--model", "baseline/model"),
+            base_opencode_config_content=self.baseline_config,
+            platform_instructions_path=str(self.platform),
+            project_models_flag=str(self.flag),
+        )
+        values.update(overrides)
+        return support.runner_config(vibe_runner, **values)
+
+    def runner_state(self, **overrides):
+        return support.runner_state(vibe_runner, **overrides)
 
     def test_ticket_team_without_override_drops_the_project_team_model(self):
         """Ein Ticket-Team ohne Override baut auf der Host-Baseline neu auf.
@@ -1167,24 +1173,26 @@ class PackageTeamIsolationTest(TeamsFixture):
             {"agent": {"coder": {"model": "team/project-model",
                                   "description": "host-baseline"}}}
         )
-        self._set_runner_globals(
-            HOST_OPENCODE_CONFIG_CONTENT=host_config,
-            BASE_OPENCODE_CONFIG_CONTENT=project_config,
-            BASE_MODEL="team/project-model",
-            BASE_MODEL_ARGS=["--model", "team/project-model"],
+        config = self.runner_config(
+            host_opencode_config_content=host_config,
+            base_opencode_config_content=project_config,
+            base_model="team/project-model",
+            base_model_args=("--model", "team/project-model"),
+        )
+        state = self.runner_state(
+            package_id="AP-1",
+            model="team/project-model",
+            model_args=["--model", "team/project-model"],
         )
 
         with mock.patch.dict(
             os.environ, {"OPENCODE_CONFIG_CONTENT": project_config}
         ):
-            vibe_runner.ID = "AP-1"
-            vibe_runner.MODEL = "team/project-model"
-            vibe_runner.MODEL_ARGS = ["--model", "team/project-model"]
+            self.assertEqual(
+                0, vibe_runner._apply_package_team(config, state))
 
-            self.assertEqual(0, vibe_runner._apply_package_team())
-
-            self.assertEqual("", vibe_runner.MODEL)
-            self.assertEqual([], vibe_runner.MODEL_ARGS)
+            self.assertEqual("", state.model)
+            self.assertEqual([], state.model_args)
             merged = json.loads(os.environ["OPENCODE_CONFIG_CONTENT"])
             self.assertNotIn(
                 "team/project-model",
@@ -1194,27 +1202,32 @@ class PackageTeamIsolationTest(TeamsFixture):
             )
 
     def test_ticket_team_does_not_leak_into_the_next_package(self):
+        config = self.runner_config()
+        first = self.runner_state(
+            package_id="AP-1",
+            model="leak/previous",
+            model_args=["--model", "leak/previous"],
+        )
+        second = self.runner_state(package_id="AP-2")
+
         with mock.patch.dict(
             os.environ, {"OPENCODE_CONFIG_CONTENT": self.baseline_config}
         ):
-            vibe_runner.ID = "AP-1"
-            vibe_runner.MODEL = "leak/previous"
-            vibe_runner.MODEL_ARGS = ["--model", "leak/previous"]
-
-            self.assertEqual(0, vibe_runner._apply_package_team())
-            self.assertEqual("team/ticket", vibe_runner.MODEL)
             self.assertEqual(
-                ["--model", "team/ticket"], vibe_runner.MODEL_ARGS
+                0, vibe_runner._apply_package_team(config, first))
+            self.assertEqual("team/ticket", first.model)
+            self.assertEqual(
+                ["--model", "team/ticket"], first.model_args
             )
             self.assertIn(
                 "team/ticket", os.environ["OPENCODE_CONFIG_CONTENT"]
             )
 
-            vibe_runner.ID = "AP-2"
-            self.assertEqual(0, vibe_runner._apply_package_team())
-            self.assertEqual("baseline/model", vibe_runner.MODEL)
             self.assertEqual(
-                ["--model", "baseline/model"], vibe_runner.MODEL_ARGS
+                0, vibe_runner._apply_package_team(config, second))
+            self.assertEqual("baseline/model", second.model)
+            self.assertEqual(
+                ["--model", "baseline/model"], second.model_args
             )
             self.assertEqual(
                 self.baseline_config,

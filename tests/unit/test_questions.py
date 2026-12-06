@@ -432,7 +432,12 @@ class RunnerPromptTest(unittest.TestCase):
         self.assertIn("vibe autonomous status", text)
         # Die Hinweiszeile darf im Python-Quelltext umbrochen sein; für die
         # inhaltliche Verbindung zählt der zusammengefasste Hinweistext.
-        hint_region = re.sub(r"\s+", " ", text[text.find("QUESTION_HINT"):])
+        # GH-232: Der Hinweis liegt im RunConfig-Feld ``question_hint``; der
+        # unveränderliche Präfix ``_QUESTION_BASE`` bleibt der stabile Anker.
+        anchor = text.find("_QUESTION_BASE")
+        self.assertGreaterEqual(
+            anchor, 0, "Der Fragehinweis-Anker _QUESTION_BASE fehlt")
+        hint_region = re.sub(r"\s+", " ", text[anchor:])
         self.assertRegex(
             hint_region,
             r"(?i)autonom[^.]{0,200}nicht möglich",

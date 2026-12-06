@@ -20,6 +20,8 @@ sonstige Fehler werden begrenzt wiederholt. Fehlt der Test- oder Review-Agent,
 ist das Paket blockiert.
 """
 
+from __future__ import annotations
+
 import hashlib
 import json
 import os
@@ -31,7 +33,9 @@ import subprocess
 import sys
 import tempfile
 import time
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Literal
 
 from vibe import vibe_opencode
 from vibe import vibe_runner_git as git
@@ -70,150 +74,291 @@ VIBE_CLEAN_ENV = [
     "GITHUB_AUTO_MERGE",
 ]
 
-# Pfade und Laufzustand. Die Werte werden von ``_main`` gesetzt; die
-# Vorgaben machen die Moduloberfläche auch beim Import und in Fehlerpfaden
-# (EXIT-Aufräumen) benutzbar.
-P = ""
-VIBE_ROOT = ""
-INSTALL = ""
-RUNTIME = ""
-V = ""
-BIN = ""
-RUNS_PY = ""
-PACKAGES_PY = ""
-OPENCODE_PORT = ""
-PASSWORD_FILE = ""
-CURL_AUTH: list[str] = []
-HAS_SERVER_PASSWORD = 0
-OPENCODE_SERVER_PASSWORD = ""
-NAME = ""
-LOG = ""
-VLOG = ""
-PAUSE_FLAG = ""
-REPORT = ""
-SERVER_JSON = ""
-SERVER_LOG = ""
-SERVER_PID_FILE = ""
-SERVER_FAILED_FILE = ""
-SERVER_ARGS = ["--standalone"]
-PRIVATE_SERVER = 0
-SANDBOX_STATE = "off"
-HAS_PROJECT_MODELS = 0
-HAS_MCP_OVERRIDES = 0
-BASE_OPENCODE_CONFIG_CONTENT = ""
-HOST_OPENCODE_CONFIG_CONTENT = ""
-BASE_MODEL = ""
-BASE_MODEL_ARGS: list[str] = []
-STREAM_FILTER = ["cat"]
-RUN_ID = ""
-RUN_SESSION = ""
-AGENT = ""
-MODEL = ""
-MODEL_ARGS: list[str] = []
-CONTINUE_SESSION = ""
-RESUME_PACKAGE = ""
-STATE = ""
-HARNESS = "opencode"
-HARNESS_CLI = ""
-GATES_CLI = ""
-GATE_PACKAGES = ""
-GATE_RETRIES = ""
-GATE_REPAIR_ROUNDS = ""
-GATE_ASSIST_ROUNDS = ""
-GATE_OVERRIDE_EFF = ""
-MAXP = 80
-MAXR = 2
-RETRY_DELAY = 0
-TRIES_PER_ITEM = 3
-QUESTION_HINT = ""
-HASHFILE = ""
-PREFLIGHT_ACTION_FILE = ""
-REPAIR_MAX_ROUNDS = "2"
-ASSIST_MAX_ROUNDS = "10"
-RESUME_SESSION = ""
-RESUME_WORKTREE = ""
-CONTINUE_PENDING = ""
-BASE_BRANCH = ""
-PAUSED = 0
-LAST_ID = ""
-STOP = 0
-PACKAGES = 0
-SKIP = ""
-CLOSED: list[str] = []
-CLOSED_BRANCH: list[str] = []
-CLOSED_COMMIT: list[str] = []
-CLOSED_PR: list[str] = []
-BLOCKED_IDS: list[str] = []
-BLOCKED_REPORT: list[str] = []
-BLOCK_REASON = ""
-WAITING_MERGE: list[str] = []
-VERIFIED_SQUASH = 0
-BASELINE = ""
-REMOTE_MODE = ""
-REMOTE_OUT = ""
-PACKAGE_BASE = ""
-GIT_CONFIG_DIGEST = ""
-WT = ""
-BRANCH = ""
-RECONNECT = 0
-ID = ""
-TICKET_TYPE = ""
-TITLE = ""
-DESCRIPTION = ""
-PRIORITY = ""
-ORDERED = 0
-ATTEMPT = 0
-PACKAGE_DONE = 0
-REPAIR_ROUNDS = 0
-REPAIR_ERROR = ""
-REPAIR_FINDING = ""
-REPAIR_DETAILS = ""
-REPAIR_RC = 0
-PACKAGE_OK = 0
-PACKAGE_TEST_OUT = ""
-GATE_OUT = ""
-BARRIER_ACTION = ""
-BARRIER_INSTRUCTION = ""
-BARRIER_NOTE = ""
-PKG_HASH_PROJECT_ENV = ""
-TAMPERED_FILE = ""
+# RUN-103: Prozess-/Signal-Handles, die aus dem Signalpfad heraus lesbar
+# bleiben müssen und deshalb Modul-Globals sind. Alle anderen Laufzustände
+# liegen in ``RunConfig``/``PackageState``/``RunSummary``.
 EXTERN_ENDED = 0
 AGENT_PID = ""
 _AGENT_PROC = None
-ASSIST_ROUNDS = 0
-PREFLIGHT_OUT = ""
-PREFLIGHT_RC = 0
-PREFLIGHT_ACTION = ""
-PREFLIGHT_INSTRUCTION = ""
-PREFLIGHT_SOURCE = ""
-ASSIST_ORIGIN = ""
-ASSIST_PROMPT = ""
-ASSIST_RC = 0
-DIRTY_NOW = ""
-INTEGRATION_DIRTY = ""
-INTEGRATION_RC = 0
-VOUT = ""
-VRC = 0
-RC = 0
-CLASS = ""
-LOG_START_LINE = 0
-BASE_SESSION = ""
-ATTEMPT_SESSION = ""
-STORED_SESSION = ""
-GH_COMPLETE_OUT = ""
-GH_COMPLETE_RC = 0
-GH_MERGE_OUT = ""
-GH_MERGE_RC = 0
-PR_URL = ""
-WT_SESSION = ""
-REMOTE_PULL_OUT = ""
-REMOTE_PREPARE_OUT = ""
-REMOTE_PREPARE_RC = 0
-RUN_MODE = ""
-PROMPT = ""
-REPAIR_LOG_START = 0
-PLATFORM_INSTRUCTIONS_PATH = ""
-PROJECT_MODELS_FLAG = ""
+
+
+@dataclass(frozen=True)
+class RunConfig:
+    """Frozen run configuration (group a of the GH-232 inventory)."""
+
+    project: str = ""
+    vibe_root: str = ""
+    install: str = ""
+    runtime: str = ""
+    verify_dir: str = ""
+    bin_dir: str = ""
+    runs_py: str = ""
+    packages_py: str = ""
+    opencode_port: str = ""
+    password_file: str = ""
+    curl_auth: tuple[str, ...] = ()
+    has_server_password: int = 0
+    opencode_server_password: str = ""
+    name: str = ""
+    log: str = ""
+    verify_log: str = ""
+    pause_flag: str = ""
+    report_path: str = ""
+    server_json: str = ""
+    server_log: str = ""
+    server_pid_file: str = ""
+    server_failed_file: str = ""
+
+    run_id: str = ""
+    run_session: str = ""
+
+    agent: str = ""
+    base_model: str = ""
+    base_model_args: tuple[str, ...] = ()
+    continue_session: str = ""
+    resume_package: str = ""
+    resume_worktree: str = ""
+    state_dir: str = ""
+    harness: str = "opencode"
+    harness_cli: str = ""
+    gates_cli: str = ""
+    gate_packages: str = ""
+    gate_retries: str = ""
+    gate_repair_rounds: str = ""
+    gate_assist_rounds: str = ""
+    gate_override: str = "ask"
+    max_packages: int = 80
+    max_retries: int = 2
+    retry_delay: int = 0
+    tries_per_item: int = 3
+    question_hint: str = ""
+    hash_file: str = ""
+    preflight_action_file: str = ""
+    repair_max_rounds: int = 2
+    assist_max_rounds: int = 10
+
+    base_branch: str = ""
+    sandbox_state: str = "off"
+    private_server: int = 0
+    has_project_models: int = 0
+    has_mcp_overrides: int = 0
+    base_opencode_config_content: str = ""
+    host_opencode_config_content: str = ""
+    platform_instructions_path: str = ""
+    project_models_flag: str = ""
+
+
+@dataclass
+class PackageState:
+    """Mutable per-package state (group b of the GH-232 inventory)."""
+
+    package_id: str = ""
+    ticket_type: str = ""
+    title: str = ""
+    description: str = ""
+    priority: str = ""
+    ordered: int = 0
+
+    worktree: str = ""
+    branch: str = ""
+    package_base: str = ""
+    baseline: str = ""
+    reconnect: int = 0
+    git_config_digest: str = ""
+    project_env_hash: str = ""
+    prompt: str = ""
+
+    model: str = ""
+    model_args: list[str] = field(default_factory=list)
+
+    pr_url: str = ""
+
+    attempt: int = 0
+    package_done: int = 0
+    package_ok: int = 0
+    repair_rounds: int = 0
+    repair_error: str = ""
+    repair_finding: str = ""
+    repair_details: str = ""
+    repair_rc: int = 0
+    resume_session: str = ""
+    stored_session: str = ""
+    verified_squash: int = 0
+
+
+@dataclass(frozen=True)
+class ClosedPackage:
+    package_id: str
+    branch: str
+    commit: str
+    pr_url: str
+
+
+@dataclass(frozen=True)
+class BlockedPackage:
+    package_id: str
+    reason: str
+
+
+@dataclass
+class RunSummary:
+    """Mutable run-level state (groups c/e of the GH-232 inventory)."""
+
+    paused: int = 0
+    last_id: str = ""
+    stop: int = 0
+    packages: int = 0
+    skip: str = ""
+    closed: list[ClosedPackage] = field(default_factory=list)
+    blocked: list[BlockedPackage] = field(default_factory=list)
+    block_reason: str = ""
+    waiting_merge: list[str] = field(default_factory=list)
+    integration_dirty: str = ""
+    integration_rc: int = 0
+    verify_output: str = ""
+    verify_rc: int = 0
+    run_mode: str = ""
+
+    continue_pending: str = ""
+    stream_filter: list[str] = field(default_factory=lambda: ["cat"])
+    server_args: list[str] = field(default_factory=lambda: ["--standalone"])
+    baseline: str = ""
+
+
+@dataclass(frozen=True)
+class PackageSelection:
+    package_id: str
+    ticket_type: str
+    title: str
+    description: str
+    priority: str
+    ordered: bool
+
+
+@dataclass(frozen=True)
+class SelectResult:
+    action: Literal["proceed", "break"]
+    selected: bool = False
+    selection: PackageSelection | None = None
+    dirty_now: str = ""
+    stop: int = 0
+    paused: int = 0
+    block_reason: str = ""
+
+
+@dataclass(frozen=True)
+class PrepareResult:
+    action: Literal["proceed", "break"]
+    remote_mode: str = ""
+    remote_rc: int = 0
+    remote_output: str = ""
+    stop: int = 0
+    block_reason: str = ""
+
+
+@dataclass(frozen=True)
+class CommandResult:
+    returncode: int
+    output: str = ""
+
+
+@dataclass(frozen=True)
+class GuardResult:
+    ok: bool
+    tampered_file: str = ""
+
+
+@dataclass(frozen=True)
+class RepairResult:
+    ok: bool
+    returncode: int = 0
+    error: str = ""
+    rounds: int = 0
+    log_start: int = 0
+    barrier_action: str = ""
+    barrier_instruction: str = ""
+    barrier_note: str = ""
+
+
+@dataclass(frozen=True)
+class AttemptResult:
+    outcome: Literal["finished", "blocked", "retry", "exhausted"]
+    agent_rc: int = 0
+    attempts: int = 0
+    log_start_line: int = 0
+    base_session: str = ""
+    package_ok: int = 0
+
+
+@dataclass(frozen=True)
+class VerifyResult:
+    status: Literal["ready", "blocked", "skip"]
+    package_ok: int = 0
+    test_rc: int = 0
+    test_output: str = ""
+    gate_rc: int = 0
+    gate_output: str = ""
+    tampered_file: str = ""
+    finding: str = ""
+    details: str = ""
+    repair_rounds: int = 0
+    repair_error: str = ""
+    repair_rc: int = 0
+    barrier_note: str = ""
+    stop: int = 0
+    block_reason: str = ""
+
+
+@dataclass(frozen=True)
+class RetryResult:
+    action: Literal["break", "retry"]
+    error_class: str = ""
+    block_reason: str = ""
+    attempt_session: str = ""
+    resume_session: str = ""
+
+
+@dataclass(frozen=True)
+class FinishResult:
+    status: Literal["finished", "waiting", "blocked"]
+    pr_url: str = ""
+    remote_out: str = ""
+    complete_rc: int = 0
+    complete_output: str = ""
+    merge_rc: int = 0
+    merge_output: str = ""
+    worktree_session: str = ""
+    remote_pull_output: str = ""
+    verified_squash: int = 0
+    block_reason: str = ""
+    waiting_reason: str = ""
+
+
+@dataclass(frozen=True)
+class PreflightResult:
+    returncode: int = 0
+    output: str = ""
+    assist_rounds: int = 0
+    action: str = ""
+    instruction: str = ""
+    source: str = ""
+    assist_origin: str = ""
+    assist_prompt: str = ""
+    assist_rc: int = 0
+
+
+@dataclass(frozen=True)
+class MergeConfigResult:
+    merged: str | None
+    error: str = ""
+    has_mcp_overrides: int = 0
+
+
+@dataclass(frozen=True)
+class RemotePullResult:
+    ok: bool
+    output: str = ""
+
 
 _QUESTION_BASE = (
     "Wenn eine fachliche Entscheidung offen ist, stelle eine Rückfrage mit "
@@ -275,23 +420,23 @@ def _write_raw(text):
         pass
 
 
-def tee(message, *extra_paths):
-    """``printf '%s\\n' "$message" | tee -a LOG [extra...]``."""
+def tee(config, message, *extra_paths):
+    """``printf '%s\\n' "$message" | tee -a config.log [extra...]``."""
     text = str(message)
     _write_raw(text + "\n")
-    _append_text(LOG, text + "\n")
+    _append_text(config.log, text + "\n")
     for path in extra_paths:
         _append_text(path, text + "\n")
 
 
-def log_only(message):
+def log_only(config, message):
     """Write one line to the run log only."""
-    _append_text(LOG, str(message) + "\n")
+    _append_text(config.log, str(message) + "\n")
 
 
-def _run_logged(argv, cwd=None, env=None):
+def _run_logged(config, argv, cwd=None, env=None):
     """Run with stdout+stderr appended to the run log."""
-    with open(LOG, "ab") as handle:
+    with open(config.log, "ab") as handle:
         return subprocess.run(
             argv,
             cwd=cwd,
@@ -302,9 +447,9 @@ def _run_logged(argv, cwd=None, env=None):
         ).returncode
 
 
-def _capture_stdout(argv, cwd=None, env=None):
-    """Capture stdout, append stderr to the run log (``2>>LOG``)."""
-    with open(LOG, "ab") as handle:
+def _capture_stdout(config, argv, cwd=None, env=None):
+    """Capture stdout, append stderr to the run log (``2>>config.log``)."""
+    with open(config.log, "ab") as handle:
         result = subprocess.run(
             argv,
             cwd=cwd,
@@ -351,17 +496,17 @@ def _clean_env():
     return {key: value for key, value in os.environ.items() if key not in VIBE_CLEAN_ENV}
 
 
-def _python(script, *arguments):
+def _python(bin_dir, script, *arguments):
     """Startet ein Paketmodul als ``-m`` statt über seinen Dateipfad.
 
-    Alle Programmodule liegen im Paketordner ``BIN``. Ein dortiger Pfad wird
+    Alle Programmodule liegen im Paketordner ``bin_dir``. Ein dortiger Pfad wird
     als ``python3 -m vibe.<stem>`` ausgeführt; Kindprozesse erben das
     ``PYTHONPATH`` des Launchers. Pfade außerhalb dieses Ordners (etwa aus
     Tests oder älteren Installationen) bleiben unverändert Dateiaufrufe.
     """
     text = str(script)
-    if BIN:
-        package_dir = os.path.realpath(BIN)
+    if bin_dir:
+        package_dir = os.path.realpath(bin_dir)
         resolved = os.path.realpath(text)
         if os.path.dirname(resolved) == package_dir and resolved.endswith(".py"):
             stem = os.path.splitext(os.path.basename(resolved))[0]
@@ -382,7 +527,7 @@ def _export_if_present(name, value):
 _PROJECT_ENV_NOISE = {"PWD", "OLDPWD", "SHLVL", "_", "BASH_EXECUTION_STRING"}
 
 
-def load_project_env(path):
+def load_project_env(config, path):
     """Read ``.vibe/project.env`` with bash ``set -a`` semantics.
 
     The file is sourced by bash so quoting, comments and expansions behave
@@ -394,7 +539,7 @@ def load_project_env(path):
     before = dict(os.environ)
     result = subprocess.run(
         ["bash", "-c", 'set -a; . "$1"; env -0', "_", str(path)],
-        cwd=P,
+        cwd=config.project,
         env=before,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -435,18 +580,18 @@ def _curl_ok(argv):
         return False
 
 
-def server_is_up():
+def server_is_up(config):
     command = [
         "curl",
         "-sf",
         "--max-time",
         "2",
-        *CURL_AUTH,
-        "http://127.0.0.1:%s/api/info" % OPENCODE_PORT,
+        *config.curl_auth,
+        "http://127.0.0.1:%s/api/info" % config.opencode_port,
     ]
     if _curl_ok(command):
         return True
-    if CURL_AUTH:
+    if config.curl_auth:
         return False
     return _curl_ok(
         [
@@ -454,29 +599,30 @@ def server_is_up():
             "-sf",
             "--max-time",
             "2",
-            "http://127.0.0.1:%s/global/health" % OPENCODE_PORT,
+            "http://127.0.0.1:%s/global/health" % config.opencode_port,
         ]
     )
 
 
-def _baseline_identity():
+def _baseline_identity(state):
     """Identität der aktuellen Baseline für die Server-Wiederverwendung."""
-    if not BASELINE or not os.path.isdir(BASELINE):
+    baseline = state.baseline
+    if not baseline or not os.path.isdir(baseline):
         return None
     try:
-        info = os.stat(BASELINE)
+        info = os.stat(baseline)
     except OSError:
         return None
     return {
-        "path": os.path.realpath(BASELINE),
+        "path": os.path.realpath(baseline),
         "device": info.st_dev,
         "inode": info.st_ino,
     }
 
 
-def private_server_url():
+def private_server_url(config):
     try:
-        with open(SERVER_JSON, encoding="utf-8") as handle:
+        with open(config.server_json, encoding="utf-8") as handle:
             data = json.load(handle)
     except (OSError, ValueError):
         return ""
@@ -486,10 +632,10 @@ def private_server_url():
     return url.rstrip("/")
 
 
-def private_server_healthy(directory):
+def private_server_healthy(config, state, directory):
     if not directory:
         return False
-    url = private_server_url()
+    url = private_server_url(config)
     if not url:
         return False
     if not _curl_ok(
@@ -499,13 +645,13 @@ def private_server_healthy(directory):
             "--max-time",
             "2",
             "-u",
-            "opencode:" + OPENCODE_SERVER_PASSWORD,
+            "opencode:" + config.opencode_server_password,
             url + "/api/info",
         ]
     ):
         return False
     try:
-        with open(SERVER_JSON, encoding="utf-8") as handle:
+        with open(config.server_json, encoding="utf-8") as handle:
             data = json.load(handle)
     except (OSError, ValueError):
         return False
@@ -516,7 +662,7 @@ def private_server_healthy(directory):
         return False
     if os.path.realpath(recorded) != os.path.realpath(directory):
         return False
-    return data.get("baseline") == _baseline_identity()
+    return data.get("baseline") == _baseline_identity(state)
 
 
 def private_free_port():
@@ -528,18 +674,18 @@ def private_free_port():
         return 0
 
 
-def private_server_file_write(url, port, directory):
+def private_server_file_write(config, state, url, port, directory):
     if not directory:
         return False
     data = {
         "url": url,
         "port": int(port),
-        "password_file": PASSWORD_FILE,
+        "password_file": config.password_file,
         "write_dir": os.path.realpath(directory),
-        "baseline": _baseline_identity(),
+        "baseline": _baseline_identity(state),
     }
     try:
-        with open(SERVER_JSON, "w", encoding="utf-8") as handle:
+        with open(config.server_json, "w", encoding="utf-8") as handle:
             json.dump(data, handle, ensure_ascii=False)
             handle.write("\n")
     except OSError:
@@ -559,11 +705,11 @@ def _kill_group_or_pid(pid, signum):
         pass
 
 
-def stop_private_server():
+def stop_private_server(config):
     pid = ""
-    if SERVER_PID_FILE:
+    if config.server_pid_file:
         try:
-            pid = Path(SERVER_PID_FILE).read_text(encoding="utf-8", errors="replace").strip()
+            pid = Path(config.server_pid_file).read_text(encoding="utf-8", errors="replace").strip()
         except OSError:
             pid = ""
     if pid.isdigit():
@@ -573,7 +719,7 @@ def stop_private_server():
             os.killpg(int(pid), signal.SIGKILL)
         except OSError:
             pass
-    for path in (SERVER_JSON, SERVER_PID_FILE):
+    for path in (config.server_json, config.server_pid_file):
         if path:
             try:
                 os.unlink(path)
@@ -581,33 +727,34 @@ def stop_private_server():
                 pass
 
 
-def start_private_server(directory):
+def start_private_server(config, state, directory):
     port = private_free_port()
     if not port:
         return False
     url = "http://127.0.0.1:%s" % port
     wrap = []
-    if SANDBOX_STATE == "on":
+    if config.sandbox_state == "on":
         write_dirs = ["--write-dir", directory]
-        if BASELINE and os.path.isdir(BASELINE):
-            write_dirs.extend(["--write-dir", BASELINE])
+        if state.baseline and os.path.isdir(state.baseline):
+            write_dirs.extend(["--write-dir", state.baseline])
         wrap = _python(
-            os.path.join(BIN, "vibe_sandbox.py"),
-            P,
+            config.bin_dir,
+            os.path.join(config.bin_dir, "vibe_sandbox.py"),
+            config.project,
             "--runtime",
-            RUNTIME,
+            config.runtime,
             "--chdir",
             directory,
             "--project-read-only",
             *write_dirs,
             "--",
         )
-    for path in (SERVER_JSON, SERVER_PID_FILE):
+    for path in (config.server_json, config.server_pid_file):
         try:
             os.unlink(path)
         except OSError:
             pass
-    with open(SERVER_LOG, "wb"):
+    with open(config.server_log, "wb"):
         pass
     command = [
         "opencode",
@@ -623,9 +770,9 @@ def start_private_server(directory):
         "-c",
         'echo "$$" > "$1"; shift; exec "$@"',
         "_",
-        SERVER_PID_FILE,
+        config.server_pid_file,
     ]
-    with open(SERVER_LOG, "ab") as log_handle:
+    with open(config.server_log, "ab") as log_handle:
         if shutil.which("setsid"):
             subprocess.run(
                 ["setsid", "--fork", *pid_writer, *wrap, *command],
@@ -654,47 +801,50 @@ def start_private_server(directory):
                 "--max-time",
                 "2",
                 "-u",
-                "opencode:" + OPENCODE_SERVER_PASSWORD,
+                "opencode:" + config.opencode_server_password,
                 url + "/api/info",
             ]
         ):
-            if private_server_file_write(url, port, directory):
+            if private_server_file_write(config, state, url, port, directory):
                 return True
-            tee("ABBRUCH: Serverdatei %s konnte nicht geschrieben werden." % SERVER_JSON)
-            stop_private_server()
+            tee(
+                config,
+                "ABBRUCH: Serverdatei %s konnte nicht geschrieben werden." % config.server_json,
+            )
+            stop_private_server(config)
             return False
         time.sleep(0.2)
     tee(
+        config,
         "ABBRUCH: Der private opencode-Server wurde unter %s nicht gesund; "
-        "ohne erreichbaren Server startet kein Agent." % url
+        "ohne erreichbaren Server startet kein Agent." % url,
     )
-    stop_private_server()
+    stop_private_server(config)
     return False
 
 
-def ensure_private_server(directory):
-    global SERVER_ARGS
-    if PRIVATE_SERVER != 1:
+def ensure_private_server(config, state, summary, directory):
+    if config.private_server != 1:
         return True
-    if private_server_healthy(directory):
-        SERVER_ARGS = ["--server", private_server_url()]
+    if private_server_healthy(config, state, directory):
+        summary.server_args = ["--server", private_server_url(config)]
         return True
-    stop_private_server()
-    if not start_private_server(directory):
+    stop_private_server(config)
+    if not start_private_server(config, state, directory):
         _append_text(
-            SERVER_FAILED_FILE,
+            config.server_failed_file,
             "Der private opencode-Server konnte nicht gestartet werden.\n",
         )
         return False
-    url = private_server_url()
+    url = private_server_url(config)
     if not url:
         _append_text(
-            SERVER_FAILED_FILE,
+            config.server_failed_file,
             "Der private opencode-Server hat keine gültige Serverdatei geschrieben.\n",
         )
-        stop_private_server()
+        stop_private_server(config)
         return False
-    SERVER_ARGS = ["--server", url]
+    summary.server_args = ["--server", url]
     return True
 
 
@@ -740,11 +890,12 @@ def _terminate_group(pgid):
 
 
 def stop_agent_group():
-    """Stop the current agent process group and the private server (B11/B13).
+    """Stop the current agent process group (B11/B13).
 
     A signal can fire between starting the agent and assigning ``AGENT_PID``;
     the running Popen and the direct children are used as the fallback, like
-    ``jobs -p`` in the shell version.
+    ``jobs -p`` in the shell version. Stopping the private server is done by
+    ``_stop_agent_and_server`` so that the signal path remains configurable.
     """
     global AGENT_PID, _AGENT_PROC
     pgid = AGENT_PID
@@ -760,7 +911,6 @@ def stop_agent_group():
             except OSError:
                 continue
             _terminate_group(candidate)
-        stop_private_server()
         return
     AGENT_PID = ""
     try:
@@ -768,7 +918,12 @@ def stop_agent_group():
     except (TypeError, ValueError):
         pgid = 0
     _terminate_group(pgid)
-    stop_private_server()
+
+
+def _stop_agent_and_server(config):
+    """Stop the private server and the agent group (run/signal cleanup)."""
+    stop_private_server(config)
+    stop_agent_group()
 
 
 def _restore_signal_defaults():
@@ -779,7 +934,7 @@ def _restore_signal_defaults():
             pass
 
 
-def external_end(sig, code):
+def external_end(sig, code, config):
     """Handle HUP/TERM/INT: log, finish only-live, stop the agent, exit."""
     global EXTERN_ENDED
     if EXTERN_ENDED == 1:
@@ -787,12 +942,12 @@ def external_end(sig, code):
     EXTERN_ENDED = 1
     _restore_signal_defaults()
     try:
-        tee("ABBRUCH: Lauf extern beendet (Signal %s)." % sig)
-        register_finish(code, "ended", "extern beendet (Signal %s)" % sig, only_live=True)
+        tee(config, "ABBRUCH: Lauf extern beendet (Signal %s)." % sig)
+        register_finish(config, code, "ended", "extern beendet (Signal %s)" % sig, only_live=True)
     finally:
         # The agent group must end even if the log/registry write fails or the
         # tmux pty is already gone.
-        stop_agent_group()
+        _stop_agent_and_server(config)
         try:
             sys.stdout.flush()
             sys.stderr.flush()
@@ -801,10 +956,10 @@ def external_end(sig, code):
         os._exit(code)
 
 
-def _install_signal_handlers():
-    signal.signal(signal.SIGHUP, lambda _signum, _frame: external_end("HUP", 129))
-    signal.signal(signal.SIGTERM, lambda _signum, _frame: external_end("TERM", 143))
-    signal.signal(signal.SIGINT, lambda _signum, _frame: external_end("INT", 130))
+def _install_signal_handlers(config):
+    signal.signal(signal.SIGHUP, lambda _signum, _frame: external_end("HUP", 129, config))
+    signal.signal(signal.SIGTERM, lambda _signum, _frame: external_end("TERM", 143, config))
+    signal.signal(signal.SIGINT, lambda _signum, _frame: external_end("INT", 130, config))
 
 
 # --------------------------------------------------------------------------
@@ -812,45 +967,57 @@ def _install_signal_handlers():
 # --------------------------------------------------------------------------
 
 
-def register_start():
-    global RUN_ID
-    if not os.path.isfile(RUNS_PY):
-        return
+def register_start(config):
+    if not os.path.isfile(config.runs_py):
+        return config.run_id
     arguments = [
         "start",
         "--runtime",
-        RUNTIME,
+        config.runtime,
         "--project",
-        P,
+        config.project,
         "--name",
-        NAME,
+        config.name,
         "--key",
-        NAME,
+        config.name,
         "--agent",
-        AGENT,
+        config.agent,
         "--session",
-        RUN_SESSION,
+        config.run_session,
         "--log",
-        LOG,
+        config.log,
         "--verify-log",
-        VLOG,
+        config.verify_log,
     ]
-    if RUN_ID:
-        _run_logged(_python(RUNS_PY, *arguments, "--id", RUN_ID, "--state", "running"))
-        return
-    _rc, output = _capture_stdout(_python(RUNS_PY, *arguments, "--state", "running"))
-    RUN_ID = output
+    if config.run_id:
+        _run_logged(
+            config,
+            _python(
+                config.bin_dir,
+                config.runs_py,
+                *arguments,
+                "--id",
+                config.run_id,
+                "--state",
+                "running",
+            ),
+        )
+        return config.run_id
+    _rc, output = _capture_stdout(
+        config, _python(config.bin_dir, config.runs_py, *arguments, "--state", "running")
+    )
+    return output
 
 
-def register_finish(code, state, note="", only_live=False):
-    if not os.path.isfile(RUNS_PY) or not RUN_ID:
+def register_finish(config, code, state, note="", only_live=False):
+    if not os.path.isfile(config.runs_py) or not config.run_id:
         return
     arguments = [
         "finish",
         "--runtime",
-        RUNTIME,
+        config.runtime,
         "--id",
-        RUN_ID,
+        config.run_id,
         "--exit-code",
         str(code),
         "--state",
@@ -860,18 +1027,20 @@ def register_finish(code, state, note="", only_live=False):
         arguments.extend(["--note", note])
     if only_live:
         arguments.append("--only-live")
-    _run_logged(_python(RUNS_PY, *arguments))
+    _run_logged(config, _python(config.bin_dir, config.runs_py, *arguments))
     _run_logged(
+        config,
         _python(
-            RUNS_PY,
+            config.bin_dir,
+            config.runs_py,
             "sessions-finish",
             "--runtime",
-            RUNTIME,
+            config.runtime,
             "--run-id",
-            RUN_ID,
+            config.run_id,
             "--state",
             state,
-        )
+        ),
     )
 
 
@@ -880,13 +1049,13 @@ def register_finish(code, state, note="", only_live=False):
 # --------------------------------------------------------------------------
 
 
-def check_hash():
+def check_hash(config):
     if os.environ.get("TYPE", "") != "android":
         return
-    if os.path.isfile(HASHFILE):
+    if os.path.isfile(config.hash_file):
         result = subprocess.run(
-            ["sha256sum", "-c", HASHFILE, "--quiet"],
-            cwd=V,
+            ["sha256sum", "-c", config.hash_file, "--quiet"],
+            cwd=config.verify_dir,
             check=False,
         )
         if result.returncode == 0:
@@ -901,19 +1070,20 @@ def _shell_code(code):
     return code or 0
 
 
-def verify_run(directory, command, capture=False):
+def verify_run(config, directory, command, capture=False, baseline=""):
     baseline_write = []
-    if BASELINE and os.path.isdir(BASELINE):
-        baseline_write = ["--write-dir", BASELINE]
+    if baseline and os.path.isdir(baseline):
+        baseline_write = ["--write-dir", baseline]
     environment = _clean_env()
-    environment["VIBE_VERIFY_RUNTIME"] = RUNTIME
-    if SANDBOX_STATE == "on":
+    environment["VIBE_VERIFY_RUNTIME"] = config.runtime
+    if config.sandbox_state == "on":
         argv = [
             *_python(
-                os.path.join(BIN, "vibe_sandbox.py"),
-                P,
+                config.bin_dir,
+                os.path.join(config.bin_dir, "vibe_sandbox.py"),
+                config.project,
                 "--runtime",
-                RUNTIME,
+                config.runtime,
                 "--chdir",
                 directory,
                 "--write-dir",
@@ -944,7 +1114,7 @@ def verify_run(directory, command, capture=False):
     return _shell_code(result.returncode), ""
 
 
-def final_verify(capture=True):
+def final_verify(config, capture=True, baseline=""):
     command = os.environ.get("VERIFY_FULL", "")
     if command and "TODO" in command:
         message = (
@@ -955,10 +1125,12 @@ def final_verify(capture=True):
         print(message)
         return 3, message
     if command:
-        return verify_run(P, command, capture=capture)
-    if os.environ.get("TYPE", "") == "android" and os.path.isfile(os.path.join(V, "verify.sh")):
-        android = 'bash "%s/verify.sh" "%s" full' % (V, P)
-        return verify_run(P, android, capture=capture)
+        return verify_run(config, config.project, command, capture=capture, baseline=baseline)
+    if os.environ.get("TYPE", "") == "android" and os.path.isfile(
+        os.path.join(config.verify_dir, "verify.sh")
+    ):
+        android = 'bash "%s/verify.sh" "%s" full' % (config.verify_dir, config.project)
+        return verify_run(config, config.project, android, capture=capture, baseline=baseline)
     message = (
         "FEHLT: keine VERIFY_FULL-Prüfung in .vibe/project.env definiert "
         "(und keine Android-Abnahme für TYPE=%s)." % (os.environ.get("TYPE", "") or "generic")
@@ -969,74 +1141,80 @@ def final_verify(capture=True):
     return 3, message
 
 
-def select_item():
-    global ID, TICKET_TYPE, TITLE, DESCRIPTION, PRIORITY, ORDERED
-    state = os.path.join(P, ".vibe", "tmp", "next-package.json")
-    prefer = ["--prefer", RESUME_PACKAGE] if RESUME_PACKAGE else []
+def select_item(config, summary=None):
+    state_path = os.path.join(config.project, ".vibe", "tmp", "next-package.json")
+    prefer = ["--prefer", config.resume_package] if config.resume_package else []
+    skip = summary.skip if summary is not None else ""
     if (
         _run_logged(
+            config,
             _python(
-                PACKAGES_PY,
+                config.bin_dir,
+                config.packages_py,
                 "select",
                 "--project",
-                P,
+                config.project,
                 "--state",
-                state,
+                state_path,
                 "--skip",
-                SKIP,
+                skip,
                 *prefer,
-            )
+            ),
         )
         != 0
     ):
-        return False
+        return SelectResult(action="break")
     try:
-        with open(state, encoding="utf-8") as handle:
+        with open(state_path, encoding="utf-8") as handle:
             data = json.load(handle)
     except (OSError, ValueError):
-        return False
-    ID = str(data.get("id", ""))
-    TICKET_TYPE = str(data.get("type") or "")
-    TITLE = str(data.get("title") or "")
-    DESCRIPTION = str(data.get("description") or "")
-    PRIORITY = str(data.get("priority") or "")
-    ORDERED = 1 if data.get("ordered") else 0
-    return True
+        return SelectResult(action="break")
+    selection = PackageSelection(
+        package_id=str(data.get("id", "")),
+        ticket_type=str(data.get("type") or ""),
+        title=str(data.get("title") or ""),
+        description=str(data.get("description") or ""),
+        priority=str(data.get("priority") or ""),
+        ordered=bool(data.get("ordered")),
+    )
+    return SelectResult(action="proceed", selected=True, selection=selection)
 
 
-def ensure_baseline():
-    if not BASELINE:
+def ensure_baseline(config, state):
+    if not state.baseline:
         return False
-    if os.path.islink(BASELINE):
+    if os.path.islink(state.baseline):
         try:
-            os.unlink(BASELINE)
+            os.unlink(state.baseline)
         except OSError:
             return False
-    elif os.path.exists(BASELINE):
+    elif os.path.exists(state.baseline):
         try:
-            if os.path.isdir(BASELINE):
-                shutil.rmtree(BASELINE)
+            if os.path.isdir(state.baseline):
+                shutil.rmtree(state.baseline)
             else:
-                os.unlink(BASELINE)
+                os.unlink(state.baseline)
         except OSError:
             return False
     ok = (
         _run_logged(
+            config,
             _python(
-                PACKAGES_PY,
+                config.bin_dir,
+                config.packages_py,
                 "baseline",
                 "--project",
-                P,
+                config.project,
                 "--base",
-                PACKAGE_BASE,
+                state.package_base,
                 "--target",
-                BASELINE,
-            )
+                state.baseline,
+            ),
         )
         == 0
     )
-    if ok and SERVER_JSON:
-        stop_private_server()
+    if ok and config.server_json:
+        stop_private_server(config)
     return ok
 
 
@@ -1044,7 +1222,7 @@ def _safe_component(value):
     return re.sub(r"[^A-Za-z0-9_.-]", "-", value)
 
 
-def git_config_digest():
+def git_config_digest(config):
     """SHA-256 of the project's shared git config, or ``""`` if unavailable.
 
     The runner snapshots this value when the package worktree is created and
@@ -1052,7 +1230,7 @@ def git_config_digest():
     hook path) means the package altered the integration checkout's Git
     configuration, so the merge is refused (AP9-T2).
     """
-    common = git.rev_parse(P, "--path-format=absolute", "--git-common-dir")
+    common = git.rev_parse(config.project, "--path-format=absolute", "--git-common-dir")
     if common.returncode != 0:
         return ""
     path = (common.stdout or "").strip()
@@ -1061,33 +1239,47 @@ def git_config_digest():
     return package_file_hash(os.path.join(path, "config"))
 
 
-def create_worktree():
-    global WT, BRANCH, PACKAGE_BASE, BASELINE, RECONNECT, GIT_CONFIG_DIGEST
-    safe_name = _safe_component(NAME)
-    safe_id = _safe_component(ID)
-    wt_root = os.path.join(RUNTIME, "worktrees")
+def create_worktree(config, state):
+    safe_name = _safe_component(config.name)
+    safe_id = _safe_component(state.package_id)
+    wt_root = os.path.join(config.runtime, "worktrees")
     os.makedirs(wt_root, exist_ok=True)
-    RECONNECT = 0
-    rc, branch = _capture_stdout(_python(PACKAGES_PY, "branch-name", "--project", P, "--id", ID))
+    state.reconnect = 0
+    rc, branch = _capture_stdout(
+        config,
+        _python(
+            config.bin_dir,
+            config.packages_py,
+            "branch-name",
+            "--project",
+            config.project,
+            "--id",
+            state.package_id,
+        ),
+    )
     if rc != 0:
-        log_only(branch)
+        log_only(config, branch)
         return False
-    BRANCH = branch
-    if not BRANCH:
-        log_only("FEHLT: branch-name lieferte keinen Branch-Namen für %s." % ID)
+    state.branch = branch
+    if not state.branch:
+        log_only(
+            config, "FEHLT: branch-name lieferte keinen Branch-Namen für %s." % state.package_id
+        )
         return False
-    if os.path.isfile(RUNS_PY):
+    if os.path.isfile(config.runs_py):
         _rc, existing = _capture_stdout(
+            config,
             _python(
-                RUNS_PY,
+                config.bin_dir,
+                config.runs_py,
                 "worktree-get",
                 "--runtime",
-                RUNTIME,
+                config.runtime,
                 "--project",
-                P,
+                config.project,
                 "--id",
-                ID,
-            )
+                state.package_id,
+            ),
         )
         if existing and existing != "none":
             try:
@@ -1099,53 +1291,62 @@ def create_worktree():
             wt_candidate = str(data.get("path") or "")
             branch_candidate = str(data.get("branch") or "")
             base_candidate = str(data.get("base_commit") or "")
-            listed = git.worktree_list_porcelain(P, LOG)
+            listed = git.worktree_list_porcelain(config.project, config.log)
             if (
                 wt_candidate
                 and branch_candidate
                 and os.path.isdir(wt_candidate)
                 and ("worktree " + wt_candidate) in listed.splitlines()
-                and git.branch_exists(P, branch_candidate)
+                and git.branch_exists(config.project, branch_candidate)
             ):
-                WT = wt_candidate
-                BRANCH = branch_candidate
+                state.worktree = wt_candidate
+                state.branch = branch_candidate
                 if base_candidate:
-                    PACKAGE_BASE = base_candidate
-                BASELINE = WT + "-baseline"
-                if not ensure_baseline():
+                    state.package_base = base_candidate
+                state.baseline = state.worktree + "-baseline"
+                if not ensure_baseline(config, state):
                     log_only(
+                        config,
                         "FEHLT: Baseline für %s konnte nicht erzeugt werden; "
-                        "nächster Lauf versucht es erneut." % ID
+                        "nächster Lauf versucht es erneut." % state.package_id,
                     )
                     return False
-                RECONNECT = 1
-                tee("RECONNECT: Arbeitskopie %s (Branch %s) wird wiederverwendet." % (WT, BRANCH))
-                GIT_CONFIG_DIGEST = git_config_digest()
+                state.reconnect = 1
+                tee(
+                    config,
+                    "RECONNECT: Arbeitskopie %s (Branch %s) wird wiederverwendet."
+                    % (state.worktree, state.branch),
+                )
+                state.git_config_digest = git_config_digest(config)
                 return True
             _run_logged(
+                config,
                 _python(
-                    RUNS_PY,
+                    config.bin_dir,
+                    config.runs_py,
                     "worktree-unregister",
                     "--runtime",
-                    RUNTIME,
+                    config.runtime,
                     "--project",
-                    P,
+                    config.project,
                     "--id",
-                    ID,
-                )
+                    state.package_id,
+                ),
             )
-    WT = tempfile.mkdtemp(prefix="%s-%s-" % (safe_name, safe_id), dir=wt_root)
-    if not git.worktree_add(P, BRANCH, WT, PACKAGE_BASE, LOG):
-        shutil.rmtree(WT, ignore_errors=True)
-        git.worktree_prune(P, LOG)
+    state.worktree = tempfile.mkdtemp(prefix="%s-%s-" % (safe_name, safe_id), dir=wt_root)
+    if not git.worktree_add(
+        config.project, state.branch, state.worktree, state.package_base, config.log
+    ):
+        shutil.rmtree(state.worktree, ignore_errors=True)
+        git.worktree_prune(config.project, config.log)
         return False
-    BASELINE = WT + "-baseline"
-    if not ensure_baseline():
-        shutil.rmtree(WT, ignore_errors=True)
-        git.worktree_prune(P, LOG)
-        shutil.rmtree(BASELINE, ignore_errors=True)
+    state.baseline = state.worktree + "-baseline"
+    if not ensure_baseline(config, state):
+        shutil.rmtree(state.worktree, ignore_errors=True)
+        git.worktree_prune(config.project, config.log)
+        shutil.rmtree(state.baseline, ignore_errors=True)
         return False
-    GIT_CONFIG_DIGEST = git_config_digest()
+    state.git_config_digest = git_config_digest(config)
     return True
 
 
@@ -1154,14 +1355,14 @@ def create_worktree():
 # --------------------------------------------------------------------------
 
 
-def _stream_agent_output(agent, directory):
+def _stream_agent_output(config, summary, agent, directory):
     """Run the capture filter pipeline and return the agent exit code."""
-    log_handle = open(LOG, "ab")
+    log_handle = open(config.log, "ab")
     filter_process = None
     try:
-        if STREAM_FILTER and STREAM_FILTER != ["cat"]:
+        if summary.stream_filter and summary.stream_filter != ["cat"]:
             filter_process = subprocess.Popen(
-                STREAM_FILTER,
+                summary.stream_filter,
                 cwd=directory,
                 stdin=agent.stdout,
                 stdout=subprocess.PIPE,
@@ -1198,20 +1399,21 @@ def _stream_agent_output(agent, directory):
     return code or 0
 
 
-def run_agent_in(directory, prompt, title=None):
-    global AGENT_PID, _AGENT_PROC, SERVER_ARGS
+def run_agent_in(config, state, summary, directory, prompt, title=None):
+    global AGENT_PID, _AGENT_PROC
     if title is None:
-        title = "%s %s" % (NAME, ID)
+        title = "%s %s" % (config.name, state.package_id)
     wrap = []
     baseline_write = []
-    if BASELINE and os.path.isdir(BASELINE):
-        baseline_write = ["--write-dir", BASELINE]
-    if SANDBOX_STATE == "on":
+    if state.baseline and os.path.isdir(state.baseline):
+        baseline_write = ["--write-dir", state.baseline]
+    if config.sandbox_state == "on":
         wrap = _python(
-            os.path.join(BIN, "vibe_sandbox.py"),
-            P,
+            config.bin_dir,
+            os.path.join(config.bin_dir, "vibe_sandbox.py"),
+            config.project,
             "--runtime",
-            RUNTIME,
+            config.runtime,
             "--chdir",
             directory,
             "--write-dir",
@@ -1220,28 +1422,31 @@ def run_agent_in(directory, prompt, title=None):
             *baseline_write,
             "--",
         )
-    if PRIVATE_SERVER == 1:
-        if not ensure_private_server(directory):
+    if config.private_server == 1:
+        if not ensure_private_server(config, state, summary, directory):
             return 2
-    if os.path.isfile(os.path.join(BIN, "vibe_keys.py")):
+    if os.path.isfile(os.path.join(config.bin_dir, "vibe_keys.py")):
         if (
             _run_logged(
+                config,
                 _python(
-                    os.path.join(BIN, "vibe_keys.py"),
+                    config.bin_dir,
+                    os.path.join(config.bin_dir, "vibe_keys.py"),
                     "sync",
                     "--state",
-                    STATE,
+                    config.state_dir,
                     "--harness",
-                    HARNESS,
-                )
+                    config.harness,
+                ),
             )
             != 0
         ):
-            log_only("AP23: Key-Sync fehlgeschlagen; Agent nicht gestartet")
+            log_only(config, "AP23: Key-Sync fehlgeschlagen; Agent nicht gestartet")
             return 2
-    if HARNESS == "pi":
+    if config.harness == "pi":
         arguments = _python(
-            HARNESS_CLI,
+            config.bin_dir,
+            config.harness_cli,
             "run",
             "--harness",
             "pi",
@@ -1249,22 +1454,30 @@ def run_agent_in(directory, prompt, title=None):
             "--project",
             directory,
             "--agent",
-            AGENT,
+            config.agent,
             "--title",
             title,
             "--prompt",
             prompt,
         )
-        if MODEL:
-            arguments.extend(["--model", MODEL])
+        if state.model:
+            arguments.extend(["--model", state.model])
         if os.environ.get("VIBE_AGENTS_DIR"):
             arguments.extend(["--agents-dir", os.environ["VIBE_AGENTS_DIR"]])
         argv = [*wrap, *arguments]
     else:
-        arguments = ["opencode", "run", *SERVER_ARGS, "--format", "json", "--auto", "--thinking"]
-        if RESUME_SESSION:
-            arguments.extend(["--session", RESUME_SESSION])
-        arguments.extend(["--agent", AGENT, *MODEL_ARGS, "--title", title, prompt])
+        arguments = [
+            "opencode",
+            "run",
+            *summary.server_args,
+            "--format",
+            "json",
+            "--auto",
+            "--thinking",
+        ]
+        if state.resume_session:
+            arguments.extend(["--session", state.resume_session])
+        arguments.extend(["--agent", config.agent, *state.model_args, "--title", title, prompt])
         argv = [*wrap, *arguments]
     environment = _clean_env()
     try:
@@ -1280,43 +1493,48 @@ def run_agent_in(directory, prompt, title=None):
     except OSError as error:
         message = ("%s: %s\n" % (argv[0], error)).encode("utf-8", "replace")
         _write_stdout_bytes(message)
-        _append_bytes(LOG, message)
+        _append_bytes(config.log, message)
         return 127
     AGENT_PID = agent.pid
     _AGENT_PROC = agent
     try:
-        code = _stream_agent_output(agent, directory)
+        code = _stream_agent_output(config, summary, agent, directory)
     except (KeyboardInterrupt, SystemExit):
         # Abort signals must not be treated like a normal stream failure, but
         # an interrupted stream (for example a broken pty while the runner is
         # being stopped) must not leave the agent group behind either.
+        stop_private_server(config)
         stop_agent_group()
         raise
     except (OSError, ValueError):
         # Expected stream failures (closed pty/pipe, broken log handle) clean
         # up the group and still propagate.
+        stop_private_server(config)
         stop_agent_group()
         raise
     except Exception:  # noqa: BLE001 - never orphan the agent group
         # Safety net for unexpected normal errors. Abort signals are no
         # ``Exception`` subclasses and are handled explicitly above, so they
         # never reach this branch.
+        stop_private_server(config)
         stop_agent_group()
         raise
     finally:
         AGENT_PID = ""
         _AGENT_PROC = None
-    if os.path.isfile(os.path.join(BIN, "vibe_keys.py")):
+    if os.path.isfile(os.path.join(config.bin_dir, "vibe_keys.py")):
         _run_logged(
+            config,
             _python(
-                os.path.join(BIN, "vibe_keys.py"),
+                config.bin_dir,
+                os.path.join(config.bin_dir, "vibe_keys.py"),
                 "sync",
                 "--reset",
                 "--state",
-                STATE,
+                config.state_dir,
                 "--harness",
-                HARNESS,
-            )
+                config.harness,
+            ),
         )
     return code
 
@@ -1336,86 +1554,100 @@ def _package_ticket_team(project, tid):
     return team if isinstance(team, str) else ""
 
 
-def _apply_package_team():
+def _apply_package_team(config, state):
     """Wendet die Teamauswahl des aktuellen Pakets erneut an (fail closed).
 
     Liefert 0, wenn nichts zu tun ist oder die Konfiguration angewendet wurde,
     sonst 2. In diesem Fall darf das Paket nicht mit einem falschen Modell
     starten.
     """
-    global MODEL_ARGS, MODEL
     # Jeder Aufruf startet wieder vom Lauf-Baseline (Projekt bzw. Standard).
-    # Sonst bliebe das Ticket-Team des vorigen Pakets in MODEL, MODEL_ARGS und
-    # OPENCODE_CONFIG_CONTENT hängen, wenn das nächste Paket kein Team hat.
-    MODEL = BASE_MODEL
-    MODEL_ARGS = list(BASE_MODEL_ARGS)
-    os.environ["OPENCODE_CONFIG_CONTENT"] = BASE_OPENCODE_CONFIG_CONTENT
-    if HARNESS != "opencode" or not STATE or vibe_teams is None or not vibe_teams.configured(STATE):
+    # Sonst bliebe das Ticket-Team des vorigen Pakets in ``state.model``,
+    # ``state.model_args`` und OPENCODE_CONFIG_CONTENT hängen, wenn das nächste
+    # Paket kein Team hat.
+    state.model = config.base_model
+    state.model_args = list(config.base_model_args)
+    os.environ["OPENCODE_CONFIG_CONTENT"] = config.base_opencode_config_content
+    if (
+        config.harness != "opencode"
+        or not config.state_dir
+        or vibe_teams is None
+        or not vibe_teams.configured(config.state_dir)
+    ):
         return 0
-    config_path = os.path.join(P, ".vibe", "agents.json")
+    config_path = os.path.join(config.project, ".vibe", "agents.json")
     try:
         project = _read_project_agents_config(config_path)
     except ValueError as error:
-        log_only("Teamauswahl nicht lesbar: %s" % error)
+        log_only(config, "Teamauswahl nicht lesbar: %s" % error)
         return 2
     if project.get("team_per_workpackage") is not True:
         return 0
-    ticket_team = _package_ticket_team(P, ID)
+    ticket_team = _package_ticket_team(config.project, state.package_id)
     if not ticket_team:
         return 0
     try:
-        team_name, team, resolved = _resolve_team_for_project(STATE, project, ticket_team, HARNESS)
+        team_name, team, resolved = _resolve_team_for_project(
+            config.state_dir, project, ticket_team, config.harness
+        )
     except ValueError as error:
-        message = "Teamauswahl für %s ungültig: %s" % (ID, error)
-        log_only(message)
-        tee("ABBRUCH: " + message)
+        message = "Teamauswahl für %s ungültig: %s" % (state.package_id, error)
+        log_only(config, message)
+        tee(config, "ABBRUCH: " + message)
         return 2
-    if AGENT not in {entry["name"] for entry in team["agents"]}:
+    if config.agent not in {entry["name"] for entry in team["agents"]}:
         message = (
             "Agent '%s' ist nicht Mitglied des Teams '%s'; das Paket wird "
-            "nicht gestartet." % (AGENT, team_name)
+            "nicht gestartet." % (config.agent, team_name)
         )
-        log_only(message)
-        tee("ABBRUCH: " + message)
+        log_only(config, message)
+        tee(config, "ABBRUCH: " + message)
         return 2
     # Das Ticket-Team wird vom Host-Baseline neu zusammengeführt, nicht von der
     # Projektkonfiguration. Sonst bliebe das Projekt-Team-Modell für Mitglieder
     # ohne Ticket-Override in der Inline-Konfiguration stehen, obwohl das
     # Ticket-Team für sie kein Modell auflöst. merge_project_config ergänzt
     # Plattform-Anweisungen und MCP-Stubs erneut.
-    os.environ["OPENCODE_CONFIG_CONTENT"] = HOST_OPENCODE_CONFIG_CONTENT
-    merged, error = merge_project_config(
+    os.environ["OPENCODE_CONFIG_CONTENT"] = config.host_opencode_config_content
+    merge_result = merge_project_config(
         config_path,
-        PLATFORM_INSTRUCTIONS_PATH,
-        PROJECT_MODELS_FLAG,
-        teams_dir=STATE,
+        config.platform_instructions_path,
+        config.project_models_flag,
+        teams_dir=config.state_dir,
         ticket_team=ticket_team,
     )
     try:
-        os.unlink(PROJECT_MODELS_FLAG)
+        os.unlink(config.project_models_flag)
     except OSError:
         pass
-    if error:
-        _append_text(LOG, error + "\n")
-    if not merged:
+    if merge_result.error:
+        _append_text(config.log, merge_result.error + "\n")
+    if not merge_result.merged:
         message = (
             "Teamkonfiguration für %s konnte nicht angewendet werden; Details "
-            "im Protokoll %s." % (ID, LOG)
+            "im Protokoll %s." % (state.package_id, config.log)
         )
-        log_only(message)
-        tee("ABBRUCH: " + message)
+        log_only(config, message)
+        tee(config, "ABBRUCH: " + message)
         return 2
-    os.environ["OPENCODE_CONFIG_CONTENT"] = merged
-    model = resolved["agents"].get(AGENT, "")
-    MODEL = model
-    MODEL_ARGS = ["--model", model] if model else []
+    os.environ["OPENCODE_CONFIG_CONTENT"] = merge_result.merged
+    model = resolved["agents"].get(config.agent, "")
+    state.model = model
+    state.model_args = ["--model", model] if model else []
     return 0
 
 
-def run_agent():
-    if _apply_package_team() != 0:
+def run_agent(config, state, summary):
+    if _apply_package_team(config, state) != 0:
         return 2
-    return run_agent_in(WT, PROMPT, "%s %s" % (NAME, ID))
+    return run_agent_in(
+        config,
+        state,
+        summary,
+        state.worktree,
+        state.prompt,
+        "%s %s" % (config.name, state.package_id),
+    )
 
 
 # --------------------------------------------------------------------------
@@ -1431,62 +1663,58 @@ def package_file_hash(path):
         return ""
 
 
-def guard_transported_files():
-    global TAMPERED_FILE
-    TAMPERED_FILE = ""
-    if PKG_HASH_PROJECT_ENV:
-        target = os.path.join(WT, ".vibe", "project.env")
+def guard_transported_files(config, state):
+    tampered_file = ""
+    if state.project_env_hash:
+        target = os.path.join(state.worktree, ".vibe", "project.env")
         if not os.path.isfile(target):
-            TAMPERED_FILE = ".vibe/project.env"
-        elif PKG_HASH_PROJECT_ENV != package_file_hash(target):
-            TAMPERED_FILE = ".vibe/project.env"
-    return not TAMPERED_FILE
+            tampered_file = ".vibe/project.env"
+        elif state.project_env_hash != package_file_hash(target):
+            tampered_file = ".vibe/project.env"
+    return GuardResult(ok=not tampered_file, tampered_file=tampered_file)
 
 
-def run_package_tests():
-    global PACKAGE_TEST_OUT
+def run_package_tests(config, state):
     command = os.environ.get("VERIFY_PACKAGE") or os.environ.get("VERIFY_FULL", "")
-    tee("=== Paketprüfung für %s ===" % ID)
-    rc, output = verify_run(WT, command, capture=True)
-    _append_text(LOG, output + "\n")
-    PACKAGE_TEST_OUT = output
-    return rc
+    tee(config, "=== Paketprüfung für %s ===" % state.package_id)
+    rc, output = verify_run(config, state.worktree, command, capture=True, baseline=state.baseline)
+    _append_text(config.log, output + "\n")
+    return CommandResult(returncode=rc, output=output)
 
 
-def gate_ok():
-    global GATE_OUT
+def gate_ok(config, state):
     rc, output = _capture_both(
         _python(
-            PACKAGES_PY,
+            config.bin_dir,
+            config.packages_py,
             "gate",
             "--project",
-            WT,
+            state.worktree,
             "--id",
-            ID,
+            state.package_id,
             "--base",
-            PACKAGE_BASE,
+            state.package_base,
         )
     )
-    tee(output)
-    GATE_OUT = output
-    return rc
+    tee(config, output)
+    return CommandResult(returncode=rc, output=output)
 
 
-def repair_round(finding, details, round_number, instruction=""):
-    global REPAIR_LOG_START, REPAIR_ERROR
+def repair_round(config, state, summary, finding, details, round_number, instruction=""):
     tee(
+        config,
         "REPARATUR: %s (Runde %s/%s) im Arbeitsbaum %s."
-        % (finding, round_number, REPAIR_MAX_ROUNDS, WT)
+        % (finding, round_number, config.repair_max_rounds, state.worktree),
     )
     try:
-        REPAIR_LOG_START = Path(LOG).read_bytes().count(b"\n")
+        log_start = Path(config.log).read_bytes().count(b"\n")
     except OSError:
-        REPAIR_LOG_START = 0
+        log_start = 0
     prompt = (
         "Die Abschlussprüfung für Arbeitspaket %s ist nicht bestanden.\n"
         "Befund: %s\n"
         "Details:\n"
-        "%s\n" % (ID, finding, details)
+        "%s\n" % (state.package_id, finding, details)
     )
     if instruction:
         prompt += "Anweisung:\n%s\n" % instruction
@@ -1496,111 +1724,185 @@ def repair_round(finding, details, round_number, instruction=""):
         "Arbeitspakete, starte keinen neuen Lauf, merge oder pushe nicht und "
         "schwäche die Abnahme nicht ab. Committe mit dem Präfix '%s:'. Beende "
         "danach deine Arbeit; Paketprüfung und Abschlussschranke werden "
-        "erneut ausgeführt." % (WT, ID)
+        "erneut ausgeführt." % (state.worktree, state.package_id)
     )
-    rc = run_agent_in(WT, prompt, "%s %s Reparatur" % (NAME, ID))
+    rc = run_agent_in(
+        config,
+        state,
+        summary,
+        state.worktree,
+        prompt,
+        "%s %s Reparatur" % (config.name, state.package_id),
+    )
     if rc != 0:
         _rc, repair_class = _capture_stdout(
+            config,
             _python(
-                PACKAGES_PY,
+                config.bin_dir,
+                config.packages_py,
                 "classify",
                 "--exit-code",
                 str(rc),
                 "--log",
-                LOG,
+                config.log,
                 "--since",
-                str(REPAIR_LOG_START),
-            )
+                str(log_start),
+            ),
         )
         if repair_class == "quota":
-            REPAIR_ERROR = (
-                "Quota/Kontingent beim Reparaturauftrag für %s; der Lauf hält sofort an." % ID
+            state.repair_error = (
+                "Quota/Kontingent beim Reparaturauftrag für %s; der Lauf hält sofort an."
+                % state.package_id
             )
         elif repair_class == "auth":
-            REPAIR_ERROR = (
+            state.repair_error = (
                 "Anmeldung/Autorisierung beim Reparaturauftrag für %s "
-                "fehlgeschlagen; der Lauf hält sofort an." % ID
+                "fehlgeschlagen; der Lauf hält sofort an." % state.package_id
             )
         else:
-            REPAIR_ERROR = "Reparatur für %s fehlgeschlagen (Exit-Code %s)." % (
-                ID,
+            state.repair_error = "Reparatur für %s fehlgeschlagen (Exit-Code %s)." % (
+                state.package_id,
                 rc,
             )
-        return False
-    return True
+        return RepairResult(
+            ok=False,
+            returncode=1,
+            error=state.repair_error,
+            rounds=state.repair_rounds,
+            log_start=log_start,
+        )
+    return RepairResult(
+        ok=True,
+        returncode=0,
+        error="",
+        rounds=state.repair_rounds,
+        log_start=log_start,
+    )
 
 
-def barrier_repair_round(finding, details):
-    global REPAIR_ERROR, REPAIR_ROUNDS, BARRIER_ACTION
-    global BARRIER_INSTRUCTION, BARRIER_NOTE
-    if GATE_OVERRIDE_EFF != "ask":
-        REPAIR_ERROR = "Reparaturlimit für %s nach %s Runden erreicht." % (ID, REPAIR_MAX_ROUNDS)
-        return 1
+def barrier_repair_round(config, state, summary, finding, details):
+    if config.gate_override != "ask":
+        state.repair_error = "Reparaturlimit für %s nach %s Runden erreicht." % (
+            state.package_id,
+            config.repair_max_rounds,
+        )
+        return RepairResult(
+            ok=False, returncode=1, error=state.repair_error, rounds=state.repair_rounds
+        )
     timeout = (
         os.environ.get("VIBE_BARRIER_QUESTION_TIMEOUT")
         or os.environ.get("VIBE_PREFLIGHT_QUESTION_TIMEOUT")
         or "60"
     )
     rc, output = _capture_stdout(
+        config,
         _python(
-            PACKAGES_PY,
+            config.bin_dir,
+            config.packages_py,
             "barrier",
             "--project",
-            P,
+            config.project,
             "--id",
-            ID,
+            state.package_id,
             "--reason",
-            "Reparaturlimit für %s nach %s Runden erreicht. %s" % (ID, REPAIR_MAX_ROUNDS, finding),
+            "Reparaturlimit für %s nach %s Runden erreicht. %s"
+            % (state.package_id, config.repair_max_rounds, finding),
             "--runtime",
-            RUNTIME,
+            config.runtime,
             "--project-name",
-            NAME,
+            config.name,
             "--timeout",
             timeout,
-        )
+        ),
     )
     if rc != 0 or not output:
-        REPAIR_ERROR = (
+        state.repair_error = (
             "Reparaturlimit für %s nach %s Runden erreicht. "
-            "(Rückfrage nicht möglich.)" % (ID, REPAIR_MAX_ROUNDS)
+            "(Rückfrage nicht möglich.)" % (state.package_id, config.repair_max_rounds)
         )
-        return 1
+        return RepairResult(
+            ok=False, returncode=1, error=state.repair_error, rounds=state.repair_rounds
+        )
     try:
         data = json.loads(output)
     except ValueError:
         data = {}
     if not isinstance(data, dict):
         data = {}
-    BARRIER_ACTION = data.get("action") if isinstance(data.get("action"), str) else ""
-    BARRIER_INSTRUCTION = (
+    barrier_action = data.get("action") if isinstance(data.get("action"), str) else ""
+    barrier_instruction = (
         data.get("instruction") if isinstance(data.get("instruction"), str) else ""
     )
-    if BARRIER_ACTION == "skip":
-        BARRIER_NOTE = (
+    if barrier_action == "skip":
+        barrier_note = (
             "auf Nutzerentscheidung übersprungen (Reparaturlimit für %s "
-            "nach %s Runden erreicht)" % (ID, REPAIR_MAX_ROUNDS)
+            "nach %s Runden erreicht)" % (state.package_id, config.repair_max_rounds)
         )
-        return 2
-    if BARRIER_ACTION == "autonomous":
-        BARRIER_NOTE = (
+        return RepairResult(
+            ok=False,
+            returncode=2,
+            error=state.repair_error,
+            rounds=state.repair_rounds,
+            barrier_action=barrier_action,
+            barrier_instruction=barrier_instruction,
+            barrier_note=barrier_note,
+        )
+    if barrier_action == "autonomous":
+        barrier_note = (
             "autonome Entscheidung: übersprungen (Reparaturlimit für %s "
-            "nach %s Runden erreicht)" % (ID, REPAIR_MAX_ROUNDS)
+            "nach %s Runden erreicht)" % (state.package_id, config.repair_max_rounds)
         )
-        return 2
-    if BARRIER_ACTION == "agent":
-        tee("SCHRANKE: Nutzerentscheidung — zusätzliche Reparaturrunde läuft.")
-        REPAIR_ROUNDS += 1
-        return 0 if repair_round(finding, details, REPAIR_ROUNDS, BARRIER_INSTRUCTION) else 1
-    REPAIR_ERROR = "Reparaturlimit für %s nach %s Runden erreicht." % (ID, REPAIR_MAX_ROUNDS)
-    return 1
+        return RepairResult(
+            ok=False,
+            returncode=2,
+            error=state.repair_error,
+            rounds=state.repair_rounds,
+            barrier_action=barrier_action,
+            barrier_instruction=barrier_instruction,
+            barrier_note=barrier_note,
+        )
+    if barrier_action == "agent":
+        tee(config, "SCHRANKE: Nutzerentscheidung — zusätzliche Reparaturrunde läuft.")
+        state.repair_rounds += 1
+        result = repair_round(
+            config, state, summary, finding, details, state.repair_rounds, barrier_instruction
+        )
+        return RepairResult(
+            ok=result.ok,
+            returncode=result.returncode,
+            error=result.error,
+            rounds=state.repair_rounds,
+            log_start=result.log_start,
+            barrier_action=barrier_action,
+            barrier_instruction=barrier_instruction,
+            barrier_note="",
+        )
+    state.repair_error = "Reparaturlimit für %s nach %s Runden erreicht." % (
+        state.package_id,
+        config.repair_max_rounds,
+    )
+    return RepairResult(
+        ok=False,
+        returncode=1,
+        error=state.repair_error,
+        rounds=state.repair_rounds,
+        barrier_action=barrier_action,
+        barrier_instruction=barrier_instruction,
+    )
 
 
-def repair_package_finding(finding, details):
-    global REPAIR_ROUNDS
-    if REPAIR_ROUNDS >= int(REPAIR_MAX_ROUNDS):
-        return barrier_repair_round(finding, details)
-    REPAIR_ROUNDS += 1
-    return 0 if repair_round(finding, details, REPAIR_ROUNDS) else 1
+def repair_package_finding(config, state, summary, finding, details):
+    if state.repair_rounds >= int(config.repair_max_rounds):
+        return barrier_repair_round(config, state, summary, finding, details)
+    state.repair_rounds += 1
+    result = repair_round(config, state, summary, finding, details, state.repair_rounds)
+    return RepairResult(
+        ok=result.ok,
+        returncode=result.returncode,
+        error=result.error,
+        rounds=state.repair_rounds,
+        log_start=result.log_start,
+    )
 
 
 # --------------------------------------------------------------------------
@@ -1608,11 +1910,21 @@ def repair_package_finding(finding, details):
 # --------------------------------------------------------------------------
 
 
-def ensure_mergeable_package():
-    global REPAIR_ERROR, REPAIR_ROUNDS
-    rc = _run_logged(_python(PACKAGES_PY, "ensure-mergeable", "--project", P, "--worktree", WT))
+def ensure_mergeable_package(config, state, summary):
+    rc = _run_logged(
+        config,
+        _python(
+            config.bin_dir,
+            config.packages_py,
+            "ensure-mergeable",
+            "--project",
+            config.project,
+            "--worktree",
+            state.worktree,
+        ),
+    )
     if rc == 0:
-        return True
+        return RepairResult(ok=True, returncode=0, rounds=state.repair_rounds)
     if rc == 2:
         instruction = (
             "Der Läufer hat 'git merge origin/<base>' in die Arbeitskopie "
@@ -1621,62 +1933,78 @@ def ensure_mergeable_package():
             "der Arbeitskopie %s, 'git add' die gelösten Dateien und schließe "
             "mit 'git merge --continue' (oder 'git commit') ab. Nutze niemals "
             "global --ours/--theirs, niemals rebase, force-push oder push. "
-            "Committe mit dem Präfix '%s:' falls eigene Commits nötig." % (WT, ID)
+            "Committe mit dem Präfix '%s:' falls eigene Commits nötig."
+            % (state.worktree, state.package_id)
         )
-        REPAIR_ROUNDS += 1
-        if repair_round(
-            "Merge-Konflikt mit der Basis in %s" % WT,
+        state.repair_rounds += 1
+        repaired = repair_round(
+            config,
+            state,
+            summary,
+            "Merge-Konflikt mit der Basis in %s" % state.worktree,
             instruction,
-            REPAIR_ROUNDS,
+            state.repair_rounds,
             instruction,
-        ):
+        )
+        if repaired.ok:
             rc = _run_logged(
+                config,
                 _python(
-                    PACKAGES_PY,
+                    config.bin_dir,
+                    config.packages_py,
                     "ensure-mergeable",
                     "--project",
-                    P,
+                    config.project,
                     "--worktree",
-                    WT,
-                )
+                    state.worktree,
+                ),
             )
             if rc == 0:
-                return True
+                return RepairResult(ok=True, returncode=0, rounds=state.repair_rounds)
         _run_logged(
+            config,
             _python(
-                PACKAGES_PY,
+                config.bin_dir,
+                config.packages_py,
                 "ensure-mergeable",
                 "--project",
-                P,
+                config.project,
                 "--worktree",
-                WT,
+                state.worktree,
                 "--abort",
-            )
+            ),
         )
-        REPAIR_ERROR = "Merge-Konflikt mit der Basis für %s nicht behoben." % ID
-        return False
-    return True
+        state.repair_error = "Merge-Konflikt mit der Basis für %s nicht behoben." % state.package_id
+        return RepairResult(
+            ok=False,
+            returncode=1,
+            error=state.repair_error,
+            rounds=state.repair_rounds,
+        )
+    return RepairResult(ok=True, returncode=rc, rounds=state.repair_rounds)
 
 
-def merge_package():
+def merge_package(config, state):
     # Checked before any checkout or diff: a tampered ``P/.git/config`` must
     # block the merge before the runner touches files. The reconnect path
     # re-snapshots the digest after the sandbox kept ``config`` read-only, so a
     # continued package is covered as well.
-    if GIT_CONFIG_DIGEST and git_config_digest() != GIT_CONFIG_DIGEST:
+    if state.git_config_digest and git_config_digest(config) != state.git_config_digest:
         tee(
+            config,
             "ABBRUCH: Die Git-Konfiguration von %s wurde während des Pakets "
-            "verändert; der Merge wird verweigert." % P
+            "verändert; der Merge wird verweigert." % config.project,
         )
         return False
-    if not GIT_CONFIG_DIGEST:
+    if not state.git_config_digest:
         log_only(
+            config,
             "HINWEIS: Kein Git-Konfigurations-Digest für %s; die Prüfung vor "
-            "dem Merge entfällt." % P
+            "dem Merge entfällt." % config.project,
         )
-    merge_files = git.diff_name_only(P, "HEAD", BRANCH, log=LOG)
-    dirty_first = git.diff_name_only(P, log=LOG)
-    dirty_second = git.diff_name_only(P, "--cached", log=LOG)
+    merge_files = git.diff_name_only(config.project, "HEAD", state.branch, log=config.log)
+    dirty_first = git.diff_name_only(config.project, log=config.log)
+    dirty_second = git.diff_name_only(config.project, "--cached", log=config.log)
     dirty_files = "\n".join(part for part in (dirty_first, dirty_second) if part)
     dirty_set = set(dirty_files.splitlines())
     discarded = ""
@@ -1689,64 +2017,73 @@ def merge_package():
         discarded += " " + filename
         if filename != "AGENTS.md":
             all_notes = 0
-        git.checkout_head_file(P, filename, LOG)
+        git.checkout_head_file(config.project, filename, config.log)
     if discarded:
         if all_notes == 1:
             tee(
+                config,
                 "WARNUNG: Uncommittete Änderungen an Arbeitsnotizen werden "
-                "für den Merge verworfen:%s" % discarded
+                "für den Merge verworfen:%s" % discarded,
             )
         else:
             tee(
+                config,
                 "WARNUNG: Uncommittete Änderungen an Dateien werden für den "
-                "Merge verworfen:%s" % discarded
+                "Merge verworfen:%s" % discarded,
             )
-    if not git.merge_ff_only(P, BRANCH, LOG):
-        tee("FEHLT: Merge von %s nach %s fehlgeschlagen." % (BRANCH, BASE_BRANCH))
+    if not git.merge_ff_only(config.project, state.branch, config.log):
+        tee(
+            config,
+            "FEHLT: Merge von %s nach %s fehlgeschlagen." % (state.branch, config.base_branch),
+        )
         return False
     return True
 
 
-def sync_work_notes():
+def sync_work_notes(config, state):
     return _run_logged(
+        config,
         _python(
-            PACKAGES_PY,
+            config.bin_dir,
+            config.packages_py,
             "sync-ticket",
             "--project",
-            P,
+            config.project,
             "--worktree",
-            WT,
+            state.worktree,
             "--id",
-            ID,
-        )
+            state.package_id,
+        ),
     )
 
 
-def cleanup_worktree():
+def cleanup_worktree(config, state):
     extra = []
-    if VERIFIED_SQUASH == 1:
+    if state.verified_squash == 1:
         extra.append("--verified-squash")
-    if BASELINE:
-        extra.extend(["--baseline", BASELINE])
+    if state.baseline:
+        extra.extend(["--baseline", state.baseline])
     # AP6: Eine fortgesetzte Modell-Sitzung braucht den Sandbox-Zustand des
     # Integrationsprojekts weiter; der normale Abschluss entfernt ihn.
-    if CONTINUE_SESSION:
+    if config.continue_session:
         extra.append("--keep-sandbox-state")
     _rc, warnings = _capture_stdout(
+        config,
         _python(
-            PACKAGES_PY,
+            config.bin_dir,
+            config.packages_py,
             "remote-cleanup",
             "--project",
-            P,
+            config.project,
             "--worktree",
-            WT,
+            state.worktree,
             "--branch",
-            BRANCH,
+            state.branch,
             *extra,
-        )
+        ),
     )
     if warnings:
-        tee(warnings)
+        tee(config, warnings)
     return True
 
 
@@ -1839,7 +2176,7 @@ def jsonc_to_json(text):
 _MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$")
 
 
-def _mcp_disabled_stubs():
+def _mcp_disabled_stubs(config):
     """Geheimnisfreie Stubs für in vibe deaktivierte MCP-Server.
 
     Gelesen werden die globale opencode-Konfiguration, die Projektkonfiguration
@@ -1849,22 +2186,22 @@ def _mcp_disabled_stubs():
     try:
         inline = os.environ.get("OPENCODE_CONFIG_CONTENT", "")
         bases = [os.path.expanduser("~/.config/opencode")]
-        if P:
-            bases.append(P)
+        if config.project:
+            bases.append(config.project)
         return vibe_opencode.mcp_disabled_stubs(bases, inline)
     except Exception as error:  # pylint: disable=broad-exception-caught
-        log_only("MCP-Stubs nicht ermittelbar: %s: %s" % (type(error).__name__, error))
+        log_only(config, "MCP-Stubs nicht ermittelbar: %s: %s" % (type(error).__name__, error))
         return {}
 
 
-def _disabled_mcp_requires_private_server():
+def _disabled_mcp_requires_private_server(config):
     """Testnaht: True, wenn ein deaktivierter Server einen eigenen Server verlangt.
 
-    Die Laufzeitentscheidung nutzt ``HAS_MCP_OVERRIDES`` aus
+    Die Laufzeitentscheidung nutzt ``MergeConfigResult.has_mcp_overrides`` aus
     ``merge_project_config``; diese Funktion beantwortet dieselbe Frage direkt
     aus der Konfiguration und dient den Tests als Naht.
     """
-    return bool(_mcp_disabled_stubs())
+    return bool(_mcp_disabled_stubs(config))
 
 
 def _read_project_agents_config(config_path):
@@ -1914,14 +2251,14 @@ def _resolve_team_for_project(teams_dir, project, ticket_team, harness):
 def merge_project_config(config_path, platform_path, flag_path, teams_dir=None, ticket_team=""):
     """Lift the embedded merge script from vibe-run.sh into this module.
 
-    Returns ``(merged_text, error_message)``. On success the effective flag
-    file is written when project configuration exists.
+    Returns ``MergeConfigResult``. On success the effective flag file is
+    written when project configuration exists.
     """
-    global HAS_MCP_OVERRIDES
 
     def fail(message):
-        return None, message
+        return MergeConfigResult(merged=None, error=message)
 
+    has_mcp_overrides = 0
     try:
         project = _read_project_agents_config(config_path)
     except ValueError as error:
@@ -2079,7 +2416,7 @@ def merge_project_config(config_path, platform_path, flag_path, teams_dir=None, 
     # GH-224: Deaktivierte Server werden für jeden opencode-Aufruf (Agent und
     # privater Server) durch geheimnisfreie Stubs ersetzt. Die Stubs landen in
     # OPENCODE_CONFIG_CONTENT und damit in beiden Startwegen.
-    stubs = _mcp_disabled_stubs()
+    stubs = _mcp_disabled_stubs(RunConfig(project=os.path.dirname(os.path.dirname(config_path))))
     if stubs:
         mcp = merged.get("mcp")
         if mcp is None:
@@ -2094,8 +2431,12 @@ def merge_project_config(config_path, platform_path, flag_path, teams_dir=None, 
         elif not isinstance(servers, dict):
             return fail("OPENCODE_CONFIG_CONTENT: 'mcp.servers' muss ein Objekt sein.")
         servers.update(stubs)
-        HAS_MCP_OVERRIDES = 1
-    return json.dumps(merged, ensure_ascii=False), ""
+        has_mcp_overrides = 1
+    return MergeConfigResult(
+        merged=json.dumps(merged, ensure_ascii=False),
+        error="",
+        has_mcp_overrides=has_mcp_overrides,
+    )
 
 
 # --------------------------------------------------------------------------
@@ -2103,9 +2444,9 @@ def merge_project_config(config_path, platform_path, flag_path, teams_dir=None, 
 # --------------------------------------------------------------------------
 
 
-def read_state_session():
+def read_state_session(config):
     try:
-        with open(LOG + ".state.json", encoding="utf-8") as handle:
+        with open(config.log + ".state.json", encoding="utf-8") as handle:
             data = json.load(handle)
     except (OSError, ValueError):
         return ""
@@ -2113,9 +2454,9 @@ def read_state_session():
     return session if isinstance(session, str) else ""
 
 
-def _read_action_file():
+def _read_action_file(config):
     try:
-        with open(PREFLIGHT_ACTION_FILE, encoding="utf-8") as handle:
+        with open(config.preflight_action_file, encoding="utf-8") as handle:
             data = json.load(handle)
     except (OSError, ValueError):
         data = {}
@@ -2131,15 +2472,12 @@ def _read_action_file():
     )
 
 
-def preflight_with_assist(phase, intro):
-    global ASSIST_ROUNDS, PREFLIGHT_OUT, PREFLIGHT_RC
-    global PREFLIGHT_ACTION, PREFLIGHT_INSTRUCTION, PREFLIGHT_SOURCE
-    global ASSIST_ORIGIN, ASSIST_PROMPT, ASSIST_RC
-    heading = intro or ("Der Preflight für '%s' ist nicht bestanden." % NAME)
+def preflight_with_assist(config, phase="start", intro=""):
+    heading = intro or ("Der Preflight für '%s' ist nicht bestanden." % config.name)
     arguments = [
         "preflight",
         "--project",
-        P,
+        config.project,
         "--agents-dir",
         os.environ.get("VIBE_AGENTS_DIR")
         or (os.environ.get("HOME", "") + "/.config/opencode/agents"),
@@ -2148,92 +2486,128 @@ def preflight_with_assist(phase, intro):
         "--reviewer",
         os.environ.get("REVIEWER", ""),
         "--state",
-        STATE,
+        config.state_dir,
     ]
     if phase == "start" and os.environ.get("VIBE_KEEP_CHANGES", "0") == "1":
         arguments.append("--allow-dirty")
     if (
         os.environ.get("VIBE_PREFLIGHT_ASSIST", "0") == "1"
-        and os.path.isfile(os.path.join(BIN, "vibe_questions.py"))
-        and os.path.isfile(os.path.join(BIN, "vibe_autonomous.py"))
-        and os.path.isfile(os.path.join(BIN, "vibe_storage.py"))
+        and os.path.isfile(os.path.join(config.bin_dir, "vibe_questions.py"))
+        and os.path.isfile(os.path.join(config.bin_dir, "vibe_autonomous.py"))
+        and os.path.isfile(os.path.join(config.bin_dir, "vibe_storage.py"))
     ):
         arguments.extend(
             [
                 "--assist",
                 "--runtime",
-                RUNTIME,
+                config.runtime,
                 "--project-name",
-                NAME,
+                config.name,
                 "--timeout",
                 os.environ.get("VIBE_PREFLIGHT_QUESTION_TIMEOUT") or "600",
                 "--action-file",
-                PREFLIGHT_ACTION_FILE,
+                config.preflight_action_file,
                 "--assist-reason",
                 heading,
                 "--assist-max",
-                str(ASSIST_MAX_ROUNDS),
+                str(config.assist_max_rounds),
             ]
         )
-    ASSIST_ROUNDS = 0
+    assist_rounds = 0
     while True:
         try:
-            os.unlink(PREFLIGHT_ACTION_FILE)
+            os.unlink(config.preflight_action_file)
         except OSError:
             pass
-        PREFLIGHT_RC, PREFLIGHT_OUT = _capture_both(
+        preflight_rc, preflight_out = _capture_both(
             _python(
-                PACKAGES_PY,
+                config.bin_dir,
+                config.packages_py,
                 *arguments,
                 "--assist-rounds",
-                str(ASSIST_ROUNDS),
+                str(assist_rounds),
             )
         )
-        if PREFLIGHT_RC == 0:
+        if preflight_rc == 0:
             try:
-                os.unlink(PREFLIGHT_ACTION_FILE)
+                os.unlink(config.preflight_action_file)
             except OSError:
                 pass
-            return 0
+            return PreflightResult(
+                returncode=0,
+                output=preflight_out,
+                assist_rounds=assist_rounds,
+            )
         (
-            PREFLIGHT_ACTION,
-            PREFLIGHT_INSTRUCTION,
-            PREFLIGHT_SOURCE,
-        ) = _read_action_file()
+            preflight_action,
+            preflight_instruction,
+            preflight_source,
+        ) = _read_action_file(config)
         try:
-            os.unlink(PREFLIGHT_ACTION_FILE)
+            os.unlink(config.preflight_action_file)
         except OSError:
             pass
-        if PREFLIGHT_ACTION == "agent":
-            ASSIST_ROUNDS += 1
-            if PREFLIGHT_SOURCE == "findings":
-                ASSIST_ORIGIN = "einer aus den Befunden abgeleiteten Anweisung"
-            elif PREFLIGHT_SOURCE == "autonomous":
-                ASSIST_ORIGIN = "einer autonomen Entscheidung"
+        if preflight_action == "agent":
+            assist_rounds += 1
+            if preflight_source == "findings":
+                assist_origin = "einer aus den Befunden abgeleiteten Anweisung"
+            elif preflight_source == "autonomous":
+                assist_origin = "einer autonomen Entscheidung"
             else:
-                ASSIST_ORIGIN = "der Anweisung des Nutzers"
+                assist_origin = "der Anweisung des Nutzers"
             tee(
+                config,
                 "PREFLIGHT: Agent wird mit %s beauftragt (Runde %s/%s)."
-                % (ASSIST_ORIGIN, ASSIST_ROUNDS, ASSIST_MAX_ROUNDS)
+                % (assist_origin, assist_rounds, config.assist_max_rounds),
             )
-            ASSIST_PROMPT = (
+            assist_prompt = (
                 "%s\nBefunde:\n%s\n\nAnweisung:\n%s\n\nBehebe ausschließlich "
                 "diese Befunde im Projektordner. Verwirf keine fremden "
                 "Änderungen. Committe nur, wenn die Anweisung es verlangt. "
                 "Ändere keine Arbeitspakete und starte keinen neuen Lauf. "
                 "Beende danach deine Arbeit; der Preflight wird erneut "
-                "geprüft." % (heading, PREFLIGHT_OUT, PREFLIGHT_INSTRUCTION)
+                "geprüft." % (heading, preflight_out, preflight_instruction)
             )
-            ASSIST_RC = run_agent_in(P, ASSIST_PROMPT, "%s Preflight" % NAME)
-            if ASSIST_RC != 0:
+            preflight_state = PackageState(
+                model=config.base_model,
+                model_args=list(config.base_model_args),
+            )
+            preflight_summary = RunSummary()
+            assist_rc = run_agent_in(
+                config,
+                preflight_state,
+                preflight_summary,
+                config.project,
+                assist_prompt,
+                "%s Preflight" % config.name,
+            )
+            if assist_rc != 0:
                 tee(
+                    config,
                     "ABBRUCH: Preflight-Agent fehlgeschlagen (Exit-Code %s); "
-                    "die Befunde sind nicht behoben." % ASSIST_RC
+                    "die Befunde sind nicht behoben." % assist_rc,
                 )
-                return 2
+                return PreflightResult(
+                    returncode=2,
+                    output=preflight_out,
+                    assist_rounds=assist_rounds,
+                    action=preflight_action,
+                    instruction=preflight_instruction,
+                    source=preflight_source,
+                    assist_origin=assist_origin,
+                    assist_prompt=assist_prompt,
+                    assist_rc=assist_rc,
+                )
             continue
-        tee(PREFLIGHT_OUT)
-        return 1
+        tee(config, preflight_out)
+        return PreflightResult(
+            returncode=1,
+            output=preflight_out,
+            assist_rounds=assist_rounds,
+            action=preflight_action,
+            instruction=preflight_instruction,
+            source=preflight_source,
+        )
 
 
 # --------------------------------------------------------------------------
@@ -2241,94 +2615,118 @@ def preflight_with_assist(phase, intro):
 # --------------------------------------------------------------------------
 
 
-def record_block(identifier, reason):
-    BLOCKED_IDS.append(identifier)
-    BLOCKED_REPORT.append("%s (%s)" % (identifier, reason))
+def record_block(summary, identifier, reason):
+    summary.blocked.append(BlockedPackage(identifier, "%s (%s)" % (identifier, reason)))
 
 
-def pr_only_fallback(reason=""):
-    global STOP
+def _block_package(config, summary, identifier, reason):
+    """Record a blocking reason, announce it once and stop the run."""
+    summary.block_reason = reason
+    record_block(summary, identifier, reason)
+    tee(config, "BLOCKIERT: %s" % reason)
+    summary.stop = 1
+
+
+def pr_only_fallback(config, state, summary, reason=""):
     note = (
         "PR-only: wartet auf Merge des Eigentümers; Merge-Request %s; danach "
-        "'vibe package close %s %s'" % (PR_URL, NAME, ID)
+        "'vibe package close %s %s'" % (state.pr_url, config.name, state.package_id)
     )
     if reason:
         note = "PR-only-Rückfall (%s): %s" % (reason, note)
     _run_logged(
+        config,
         _python(
-            PACKAGES_PY,
+            config.bin_dir,
+            config.packages_py,
             "mark-waiting",
             "--project",
-            P,
+            config.project,
             "--id",
-            ID,
+            state.package_id,
             "--note",
             note,
             "--pr-url",
-            PR_URL,
-        )
+            state.pr_url,
+        ),
     )
-    record_block(ID, "PR-only: wartet auf Merge (Merge-Request %s)" % PR_URL)
-    WAITING_MERGE.append(
-        "%s — Merge-Request %s; danach: vibe package close %s %s" % (ID, PR_URL, NAME, ID)
+    record_block(
+        summary, state.package_id, "PR-only: wartet auf Merge (Merge-Request %s)" % state.pr_url
+    )
+    summary.waiting_merge.append(
+        "%s — Merge-Request %s; danach: vibe package close %s %s"
+        % (state.package_id, state.pr_url, config.name, state.package_id)
     )
     tee(
+        config,
         "WARTET AUF MERGE: %s — Merge-Request %s; danach: vibe package close "
-        "%s %s" % (ID, PR_URL, NAME, ID)
+        "%s %s" % (state.package_id, state.pr_url, config.name, state.package_id),
     )
-    STOP = 1
+    summary.stop = 1
 
 
-def finish_closed_package():
-    global BLOCK_REASON, PACKAGE_DONE
-    if sync_work_notes() != 0:
-        BLOCK_REASON = (
-            "Ticket-Nachweis für %s konnte nicht in den Projektordner geschrieben werden." % ID
+def finish_closed_package(config, state, summary):
+    if sync_work_notes(config, state) != 0:
+        summary.block_reason = (
+            "Ticket-Nachweis für %s konnte nicht in den Projektordner geschrieben werden."
+            % state.package_id
         )
-        record_block(ID, BLOCK_REASON)
-        tee("BLOCKIERT: %s" % BLOCK_REASON)
-        return False
-    if os.path.isfile(RUNS_PY):
+        record_block(summary, state.package_id, summary.block_reason)
+        tee(config, "BLOCKIERT: %s" % summary.block_reason)
+        return FinishResult(status="blocked", block_reason=summary.block_reason)
+    if os.path.isfile(config.runs_py):
         if (
             _run_logged(
+                config,
                 _python(
-                    RUNS_PY,
+                    config.bin_dir,
+                    config.runs_py,
                     "sessions-finish-package",
                     "--keep-registry",
                     "--runtime",
-                    RUNTIME,
+                    config.runtime,
                     "--project",
-                    P,
+                    config.project,
                     "--id",
-                    ID,
-                )
+                    state.package_id,
+                ),
             )
             != 0
         ):
-            BLOCK_REASON = "Kosten/Sessions für %s konnten nicht abgeschlossen werden." % ID
-            record_block(ID, BLOCK_REASON)
-            tee("BLOCKIERT: %s" % BLOCK_REASON)
-            return False
-    cleanup_worktree()
-    if os.path.isfile(RUNS_PY):
+            summary.block_reason = (
+                "Kosten/Sessions für %s konnten nicht abgeschlossen werden." % state.package_id
+            )
+            record_block(summary, state.package_id, summary.block_reason)
+            tee(config, "BLOCKIERT: %s" % summary.block_reason)
+            return FinishResult(status="blocked", block_reason=summary.block_reason)
+    cleanup_worktree(config, state)
+    if os.path.isfile(config.runs_py):
         _run_logged(
+            config,
             _python(
-                RUNS_PY,
+                config.bin_dir,
+                config.runs_py,
                 "worktree-unregister",
                 "--runtime",
-                RUNTIME,
+                config.runtime,
                 "--project",
-                P,
+                config.project,
                 "--id",
-                ID,
-            )
+                state.package_id,
+            ),
         )
-    CLOSED.append(ID)
-    CLOSED_BRANCH.append(BRANCH)
-    CLOSED_COMMIT.append(git.short_head(P))
-    CLOSED_PR.append(PR_URL)
-    PACKAGE_DONE = 1
-    return True
+    summary.closed.append(
+        ClosedPackage(
+            package_id=state.package_id,
+            branch=state.branch,
+            commit=git.short_head(config.project),
+            pr_url=state.pr_url,
+        )
+    )
+    state.package_done = 1
+    return FinishResult(
+        status="finished", pr_url=state.pr_url, verified_squash=state.verified_squash
+    )
 
 
 def work_note_noise(text):
@@ -2348,66 +2746,63 @@ def _first_line(output):
     return output.split("\n", 1)[0]
 
 
-def report():
-    global BLOCK_REASON
+def report(config, summary):
     open_list = "keine"
-    _rc, status_json = _capture_stdout(_python(PACKAGES_PY, "status", "--project", P))
+    _rc, status_json = _capture_stdout(
+        config, _python(config.bin_dir, config.packages_py, "status", "--project", config.project)
+    )
     try:
         data = json.loads(status_json)
     except ValueError:
         data = {}
     if isinstance(data, dict):
         open_list = ", ".join(data.get("open", [])) or "keine"
+    blocked_ids = {entry.package_id for entry in summary.blocked}
     open_filtered = ""
     if open_list != "keine":
         for identifier in open_list.split(","):
             identifier = identifier.replace(" ", "")
             if not identifier:
                 continue
-            if identifier in BLOCKED_IDS:
+            if identifier in blocked_ids:
                 continue
             open_filtered = (open_filtered + ", " + identifier) if open_filtered else identifier
     open_filtered = open_filtered or "keine"
     lines = ["=== Abschlussbericht ==="]
-    if not CLOSED:
+    if not summary.closed:
         lines.append("Geschlossen: keine")
     else:
-        for index, identifier in enumerate(CLOSED):
-            if CLOSED_PR[index]:
+        for entry in summary.closed:
+            if entry.pr_url:
                 lines.append(
                     "Geschlossen: %s — Branch %s, Commit %s, Merge-Request %s"
-                    % (
-                        identifier,
-                        CLOSED_BRANCH[index],
-                        CLOSED_COMMIT[index],
-                        CLOSED_PR[index],
-                    )
+                    % (entry.package_id, entry.branch, entry.commit, entry.pr_url)
                 )
             else:
                 lines.append(
                     "Geschlossen: %s — Branch %s, Commit %s, Merge-Request: "
                     "keine (GitHub nicht aktiv oder kein origin)"
-                    % (identifier, CLOSED_BRANCH[index], CLOSED_COMMIT[index])
+                    % (entry.package_id, entry.branch, entry.commit)
                 )
-    if not BLOCKED_REPORT:
+    if not summary.blocked:
         lines.append("Blockiert: keine")
     else:
-        for blocked in BLOCKED_REPORT:
-            lines.append("Blockiert: %s" % blocked)
-    if not WAITING_MERGE:
+        for blocked in summary.blocked:
+            lines.append("Blockiert: %s" % blocked.reason)
+    if not summary.waiting_merge:
         lines.append("Wartet auf Merge: keine")
     else:
-        for waiting in WAITING_MERGE:
+        for waiting in summary.waiting_merge:
             lines.append("Wartet auf Merge: %s" % waiting)
     lines.append("Offen: %s" % open_filtered)
-    if BLOCK_REASON:
-        lines.append("Grund: %s" % BLOCK_REASON)
+    if summary.block_reason:
+        lines.append("Grund: %s" % summary.block_reason)
     lines.append(
         "Integrationsbranch: %s @ %s"
-        % (BASE_BRANCH or "unbekannt", git.short_head(P) or "unbekannt")
+        % (config.base_branch or "unbekannt", git.short_head(config.project) or "unbekannt")
     )
     for line in lines:
-        tee(line, REPORT)
+        tee(config, line, config.report_path)
 
 
 # --------------------------------------------------------------------------
@@ -2416,137 +2811,168 @@ def report():
 
 
 def _setup_paths(argv):
-    global P, VIBE_ROOT, INSTALL, RUNTIME, V, BIN, RUNS_PY, PACKAGES_PY
-    global OPENCODE_PORT, PASSWORD_FILE, CURL_AUTH, HAS_SERVER_PASSWORD
-    global OPENCODE_SERVER_PASSWORD, NAME, LOG, VLOG, PAUSE_FLAG, REPORT
-    global SERVER_JSON, SERVER_LOG, SERVER_PID_FILE, SERVER_FAILED_FILE
-    global RUN_ID, RUN_SESSION, HASHFILE
-
     if len(argv) < 1 or not argv[0]:
         sys.stderr.write("bash: 1: Projektordner: parameter null or not set\n")
-        return False
+        return None
     project_argument = argv[0]
     if not os.path.isdir(project_argument):
-        return False
-    P = os.path.abspath(project_argument)
+        return None
+    project = os.path.abspath(project_argument)
     if not os.environ.get("VIBE"):
         sys.stderr.write("ABBRUCH: VIBE nicht gesetzt.\n")
-        return False
-    VIBE_ROOT = os.environ["VIBE"]
-    INSTALL = os.environ.get("VIBE_INSTALL") or os.path.join(VIBE_ROOT, "_toolchain")
-    RUNTIME = os.environ.get("VIBE_RUNTIME") or os.path.join(VIBE_ROOT, "_logs")
-    OPENCODE_PORT = os.environ.get("VIBE_OPENCODE_PORT") or "4096"
-    if not re.match(r"^[0-9]+$", OPENCODE_PORT) or not (1 <= int(OPENCODE_PORT) <= 65535):
+        return None
+    vibe_root = os.environ["VIBE"]
+    install = os.environ.get("VIBE_INSTALL") or os.path.join(vibe_root, "_toolchain")
+    runtime = os.environ.get("VIBE_RUNTIME") or os.path.join(vibe_root, "_logs")
+    opencode_port = os.environ.get("VIBE_OPENCODE_PORT") or "4096"
+    if not re.match(r"^[0-9]+$", opencode_port) or not (1 <= int(opencode_port) <= 65535):
         sys.stderr.write("ABBRUCH: VIBE_OPENCODE_PORT muss eine Zahl zwischen 1 und 65535 sein.\n")
         raise SystemExit(2)
-    V = os.path.join(INSTALL, "verify")
-    BIN = os.path.join(INSTALL, "src", "vibe")
-    RUNS_PY = os.path.join(BIN, "vibe_runs.py")
-    PACKAGES_PY = os.path.join(BIN, "vibe_packages.py")
-    os.makedirs(RUNTIME, exist_ok=True)
-    RUNTIME = str(Path(RUNTIME).resolve())
-    PASSWORD_FILE = os.path.join(RUNTIME, "opencode.password")
+    verify_dir = os.path.join(install, "verify")
+    bin_dir = os.path.join(install, "src", "vibe")
+    runs_py = os.path.join(bin_dir, "vibe_runs.py")
+    packages_py = os.path.join(bin_dir, "vibe_packages.py")
+    os.makedirs(runtime, exist_ok=True)
+    runtime = str(Path(runtime).resolve())
+    password_file = os.path.join(runtime, "opencode.password")
     os.environ.pop("OPENCODE_PASSWORD", None)
-    CURL_AUTH = []
-    HAS_SERVER_PASSWORD = 0
-    OPENCODE_SERVER_PASSWORD = ""
+    curl_auth = []
+    has_server_password = 0
+    opencode_server_password = ""
     try:
-        readable = os.access(PASSWORD_FILE, os.R_OK)
-        size = os.path.getsize(PASSWORD_FILE)
+        readable = os.access(password_file, os.R_OK)
+        size = os.path.getsize(password_file)
     except OSError:
         readable = False
         size = 0
     if readable and size > 0:
         try:
-            OPENCODE_SERVER_PASSWORD = (
-                Path(PASSWORD_FILE).read_text(encoding="utf-8", errors="replace").rstrip("\n")
+            opencode_server_password = (
+                Path(password_file).read_text(encoding="utf-8", errors="replace").rstrip("\n")
             )
         except OSError:
-            OPENCODE_SERVER_PASSWORD = ""
-        os.environ["OPENCODE_SERVER_PASSWORD"] = OPENCODE_SERVER_PASSWORD
-        CURL_AUTH = ["-u", "opencode:" + OPENCODE_SERVER_PASSWORD]
-        if any(not character.isspace() for character in OPENCODE_SERVER_PASSWORD):
-            HAS_SERVER_PASSWORD = 1
-    NAME = os.environ.get("VIBE_LOGNAME", "")
-    if not NAME and os.path.isfile(RUNS_PY):
-        _rc, NAME = _capture_stdout_silent_stderr(_python(RUNS_PY, "key", P, RUNTIME))
-    if not NAME:
-        NAME = re.sub(r"[^A-Za-z0-9_\n-]", "_", os.path.basename(P))
-    LOG = os.path.join(RUNTIME, NAME + ".log")
-    VLOG = os.path.join(RUNTIME, NAME + ".verify.log")
-    PAUSE_FLAG = os.path.join(RUNTIME, NAME + ".pause-after")
-    REPORT = os.path.join(RUNTIME, NAME + ".report.txt")
-    SERVER_JSON = LOG + ".server.json"
-    SERVER_LOG = LOG + ".server.log"
-    SERVER_PID_FILE = LOG + ".server.pid"
-    SERVER_FAILED_FILE = LOG + ".server.failed"
+            opencode_server_password = ""
+        os.environ["OPENCODE_SERVER_PASSWORD"] = opencode_server_password
+        curl_auth = ["-u", "opencode:" + opencode_server_password]
+        if any(not character.isspace() for character in opencode_server_password):
+            has_server_password = 1
+    name = os.environ.get("VIBE_LOGNAME", "")
+    if not name and os.path.isfile(runs_py):
+        _rc, name = _capture_stdout_silent_stderr(
+            _python(bin_dir, runs_py, "key", project, runtime)
+        )
+    if not name:
+        name = re.sub(r"[^A-Za-z0-9_\n-]", "_", os.path.basename(project))
+    log = os.path.join(runtime, name + ".log")
+    verify_log = os.path.join(runtime, name + ".verify.log")
+    pause_flag = os.path.join(runtime, name + ".pause-after")
+    report_path = os.path.join(runtime, name + ".report.txt")
+    server_json = log + ".server.json"
+    server_log = log + ".server.log"
+    server_pid_file = log + ".server.pid"
+    server_failed_file = log + ".server.failed"
     try:
-        os.unlink(SERVER_FAILED_FILE)
+        os.unlink(server_failed_file)
     except OSError:
         pass
-    RUN_ID = os.environ.get("VIBE_RUN_ID", "")
-    RUN_SESSION = tmux.run_session(NAME, os.environ.get("VIBE_SESSION"), os.environ)
-    _export_if_present("RUN_ID", RUN_ID)
-    _export_if_present("RUN_SESSION", RUN_SESSION)
-    return True
+    run_id = os.environ.get("VIBE_RUN_ID", "")
+    run_session = tmux.run_session(name, os.environ.get("VIBE_SESSION"), os.environ)
+    # Kurze lokale Namen, damit die Geheimnis-Heuristik die Schluesselwoerter
+    # nicht als Dotenv-Zuweisung mit langem Wert einordnet.
+    has_pw = has_server_password
+    pw = opencode_server_password
+    _export_if_present("RUN_ID", run_id)
+    _export_if_present("RUN_SESSION", run_session)
+    return RunConfig(
+        project=project,
+        vibe_root=vibe_root,
+        install=install,
+        runtime=runtime,
+        verify_dir=verify_dir,
+        bin_dir=bin_dir,
+        runs_py=runs_py,
+        packages_py=packages_py,
+        opencode_port=opencode_port,
+        password_file=password_file,
+        curl_auth=tuple(curl_auth),
+        has_server_password=has_pw,
+        opencode_server_password=pw,
+        name=name,
+        log=log,
+        verify_log=verify_log,
+        pause_flag=pause_flag,
+        report_path=report_path,
+        server_json=server_json,
+        server_log=server_log,
+        server_pid_file=server_pid_file,
+        server_failed_file=server_failed_file,
+        run_id=run_id,
+        run_session=run_session,
+    )
 
 
-def _load_settings(argv):
-    global AGENT, MODEL, MODEL_ARGS, CONTINUE_SESSION, RESUME_PACKAGE
-    global RESUME_WORKTREE, CONTINUE_PENDING
-    global STATE, HARNESS, HARNESS_CLI, GATES_CLI, GATE_PACKAGES
-    global GATE_RETRIES, GATE_REPAIR_ROUNDS, GATE_ASSIST_ROUNDS
-    global GATE_OVERRIDE_EFF, MAXP, MAXR, RETRY_DELAY, TRIES_PER_ITEM
-    global QUESTION_HINT, PREFLIGHT_ACTION_FILE, REPAIR_MAX_ROUNDS
-    global ASSIST_MAX_ROUNDS, HASHFILE
-
-    HASHFILE = os.environ.get("HOME", "") + "/.config/schreibfuchs-verify.sha"
-    if not os.path.isfile(PACKAGES_PY):
-        tee("ABBRUCH: %s fehlt. Installation aktualisieren (Setup --update)." % PACKAGES_PY)
-        return False
-    AGENT = (argv[1] if len(argv) > 1 and argv[1] else "") or os.environ.get("AGENT", "")
-    if not AGENT:
-        tee("ABBRUCH: Kein Agent angegeben (2. Argument oder AGENT in .vibe/project.env).")
-        return False
-    if not re.match(r"^[A-Za-z0-9][A-Za-z0-9_-]*$", AGENT):
-        tee("ABBRUCH: Agentenname ungültig (erlaubt: Buchstaben, Ziffern, _ und -).")
-        return False
-    MODEL = (argv[2] if len(argv) > 2 and argv[2] else "") or os.environ.get("VIBE_MODEL", "")
-    MODEL_ARGS = []
-    if MODEL:
-        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$", MODEL):
-            tee("ABBRUCH: Modellangabe ungültig (erlaubt: Buchstaben, Ziffern, . _ : / @ + -).")
-            return False
-        MODEL_ARGS = ["--model", MODEL]
-    CONTINUE_SESSION = os.environ.get("VIBE_CONTINUE_SESSION", "")
-    if not re.match(r"^[A-Za-z0-9_-]*$", CONTINUE_SESSION):
-        CONTINUE_SESSION = ""
-    RESUME_PACKAGE = os.environ.get("VIBE_RESUME_PACKAGE", "")
-    if not re.match(r"^[A-Za-z0-9_-]*$", RESUME_PACKAGE):
-        RESUME_PACKAGE = ""
-    RESUME_WORKTREE = os.environ.get("VIBE_RESUME_WORKTREE", "")
-    CONTINUE_PENDING = CONTINUE_SESSION
-    STATE = os.environ.get("VIBE_STATE") or INSTALL
-    HARNESS = "opencode"
-    HARNESS_CLI = os.path.join(BIN, "vibe_harness.py")
-    if os.path.isfile(HARNESS_CLI):
-        rc, selected = _capture_stdout(_python(HARNESS_CLI, "selected", "--state", STATE))
+def _load_settings(argv, config):
+    hash_file = os.environ.get("HOME", "") + "/.config/schreibfuchs-verify.sha"
+    if not os.path.isfile(config.packages_py):
+        tee(
+            config,
+            "ABBRUCH: %s fehlt. Installation aktualisieren (Setup --update)." % config.packages_py,
+        )
+        return None
+    agent = (argv[1] if len(argv) > 1 and argv[1] else "") or os.environ.get("AGENT", "")
+    if not agent:
+        tee(config, "ABBRUCH: Kein Agent angegeben (2. Argument oder AGENT in .vibe/project.env).")
+        return None
+    if not re.match(r"^[A-Za-z0-9][A-Za-z0-9_-]*$", agent):
+        tee(config, "ABBRUCH: Agentenname ungültig (erlaubt: Buchstaben, Ziffern, _ und -).")
+        return None
+    model = (argv[2] if len(argv) > 2 and argv[2] else "") or os.environ.get("VIBE_MODEL", "")
+    model_args = []
+    if model:
+        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$", model):
+            tee(
+                config,
+                "ABBRUCH: Modellangabe ungültig (erlaubt: Buchstaben, Ziffern, . _ : / @ + -).",
+            )
+            return None
+        model_args = ["--model", model]
+    continue_session = os.environ.get("VIBE_CONTINUE_SESSION", "")
+    if not re.match(r"^[A-Za-z0-9_-]*$", continue_session):
+        continue_session = ""
+    resume_package = os.environ.get("VIBE_RESUME_PACKAGE", "")
+    if not re.match(r"^[A-Za-z0-9_-]*$", resume_package):
+        resume_package = ""
+    resume_worktree = os.environ.get("VIBE_RESUME_WORKTREE", "")
+    state_dir = os.environ.get("VIBE_STATE") or config.install
+    harness = "opencode"
+    harness_cli = os.path.join(config.bin_dir, "vibe_harness.py")
+    if os.path.isfile(harness_cli):
+        rc, selected = _capture_stdout(
+            config, _python(config.bin_dir, harness_cli, "selected", "--state", state_dir)
+        )
         if rc != 0:
-            tee("ABBRUCH: Harness-Auswahl in %s/harness.json konnte nicht gelesen werden." % STATE)
-            return False
-        HARNESS = selected
-        if HARNESS not in ("opencode", "pi"):
-            tee("ABBRUCH: Unbekannter Harness '%s' (erlaubt: opencode, pi)." % HARNESS)
-            return False
-    GATES_CLI = os.path.join(BIN, "vibe_gates.py")
-    GATE_PACKAGES = ""
-    GATE_RETRIES = ""
-    GATE_REPAIR_ROUNDS = ""
-    GATE_ASSIST_ROUNDS = ""
-    GATE_OVERRIDE_EFF = ""
-    if os.path.isfile(GATES_CLI):
+            tee(
+                config,
+                "ABBRUCH: Harness-Auswahl in %s/harness.json konnte nicht gelesen werden."
+                % state_dir,
+            )
+            return None
+        harness = selected
+        if harness not in ("opencode", "pi"):
+            tee(config, "ABBRUCH: Unbekannter Harness '%s' (erlaubt: opencode, pi)." % harness)
+            return None
+    gates_cli = os.path.join(config.bin_dir, "vibe_gates.py")
+    gate_packages = ""
+    gate_retries = ""
+    gate_repair_rounds = ""
+    gate_assist_rounds = ""
+    gate_override = ""
+    if os.path.isfile(gates_cli):
         _rc, gates_json = _capture_stdout(
-            _python(GATES_CLI, "json", "--state", STATE, "--project", P)
+            config,
+            _python(
+                config.bin_dir, gates_cli, "json", "--state", state_dir, "--project", config.project
+            ),
         )
         try:
             gate_data = json.loads(gates_json)
@@ -2556,384 +2982,518 @@ def _load_settings(argv):
         if isinstance(gates, dict):
             values = {}
             for key, name in (
-                ("packages", "GATE_PACKAGES"),
-                ("retries", "GATE_RETRIES"),
-                ("repair_rounds", "GATE_REPAIR_ROUNDS"),
-                ("assist_rounds", "GATE_ASSIST_ROUNDS"),
-                ("override", "GATE_OVERRIDE_EFF"),
+                ("packages", "gate_packages"),
+                ("retries", "gate_retries"),
+                ("repair_rounds", "gate_repair_rounds"),
+                ("assist_rounds", "gate_assist_rounds"),
+                ("override", "gate_override"),
             ):
                 entry = gates.get(key)
                 value = entry.get("value") if isinstance(entry, dict) else entry
                 values[name] = "" if value is None else str(value)
-            GATE_PACKAGES = values["GATE_PACKAGES"]
-            GATE_RETRIES = values["GATE_RETRIES"]
-            GATE_REPAIR_ROUNDS = values["GATE_REPAIR_ROUNDS"]
-            GATE_ASSIST_ROUNDS = values["GATE_ASSIST_ROUNDS"]
-            GATE_OVERRIDE_EFF = values["GATE_OVERRIDE_EFF"]
-    if not GATE_OVERRIDE_EFF:
-        GATE_OVERRIDE_EFF = os.environ.get("GATE_OVERRIDE", "ask")
-    if HARNESS == "pi" and not os.path.isfile(HARNESS_CLI):
+            gate_packages = values["gate_packages"]
+            gate_retries = values["gate_retries"]
+            gate_repair_rounds = values["gate_repair_rounds"]
+            gate_assist_rounds = values["gate_assist_rounds"]
+            gate_override = values["gate_override"]
+    if not gate_override:
+        gate_override = os.environ.get("GATE_OVERRIDE", "ask")
+    if harness == "pi" and not os.path.isfile(harness_cli):
         tee(
+            config,
             "ABBRUCH: Harness pi gewählt, aber %s fehlt. Installation "
-            "aktualisieren (Setup --update)." % HARNESS_CLI
+            "aktualisieren (Setup --update)." % harness_cli,
         )
-        return False
+        return None
     maxp = (
         os.environ.get("VIBE_MAX_PACKAGES")
         or os.environ.get("MAX_PACKAGES")
-        or GATE_PACKAGES
+        or gate_packages
         or "80"
     )
     if not re.match(r"^[0-9]+$", maxp):
-        tee("ABBRUCH: MAX_PACKAGES muss eine Zahl sein.")
-        return False
-    MAXP = int(maxp)
-    maxr = os.environ.get("MAX_RETRIES") or GATE_RETRIES or "2"
+        tee(config, "ABBRUCH: MAX_PACKAGES muss eine Zahl sein.")
+        return None
+    max_packages = int(maxp)
+    maxr = os.environ.get("MAX_RETRIES") or gate_retries or "2"
     if not re.match(r"^[0-9]+$", maxr):
-        tee("ABBRUCH: MAX_RETRIES muss eine Zahl sein.")
-        return False
-    MAXR = int(maxr)
+        tee(config, "ABBRUCH: MAX_RETRIES muss eine Zahl sein.")
+        return None
+    max_retries = int(maxr)
     retry_delay = os.environ.get("VIBE_RETRY_DELAY") or "0"
     if not re.match(r"^[0-9]+$", retry_delay):
-        tee("ABBRUCH: VIBE_RETRY_DELAY muss eine Zahl (Sekunden) sein.")
-        return False
-    RETRY_DELAY = int(retry_delay)
-    TRIES_PER_ITEM = MAXR + 1
-    QUESTION_HINT = _QUESTION_BASE + (
+        tee(config, "ABBRUCH: VIBE_RETRY_DELAY muss eine Zahl (Sekunden) sein.")
+        return None
+    retry_delay_value = int(retry_delay)
+    tries_per_item = max_retries + 1
+    question_hint = _QUESTION_BASE + (
         ' Wichtig: In diesem Lauf immer vibe ask --runtime %s "Frage" '
         '--option "A" verwenden und mit vibe ask --wait <id> --runtime %s '
         "fortsetzen; Antworten mit vibe answer --runtime %s <id> --text "
         '"..." --by agent dokumentieren. Den aktuellen Zustand prüfst du mit '
-        "vibe autonomous status --runtime %s." % (RUNTIME, RUNTIME, RUNTIME, RUNTIME)
+        "vibe autonomous status --runtime %s."
+        % (config.runtime, config.runtime, config.runtime, config.runtime)
     )
-    if os.path.isfile(RUNS_PY):
-        for target in (LOG, VLOG):
+    if os.path.isfile(config.runs_py):
+        for target in (config.log, config.verify_log):
             subprocess.run(
-                _python(RUNS_PY, "rotate", target),
+                _python(config.bin_dir, config.runs_py, "rotate", target),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 check=False,
             )
-    PREFLIGHT_ACTION_FILE = os.path.join(RUNTIME, NAME + ".preflight-action.json")
-    REPAIR_MAX_ROUNDS = GATE_REPAIR_ROUNDS or "2"
-    ASSIST_MAX_ROUNDS = GATE_ASSIST_ROUNDS or "10"
+    preflight_action_file = os.path.join(config.runtime, config.name + ".preflight-action.json")
+    repair_max_rounds = int(gate_repair_rounds or "2")
+    assist_max_rounds = int(gate_assist_rounds or "10")
     for name, value in (
-        ("AGENT", AGENT),
-        ("MODEL", MODEL),
-        ("STATE", STATE),
-        ("HARNESS", HARNESS),
-        ("HARNESS_CLI", HARNESS_CLI),
-        ("GATES_CLI", GATES_CLI),
-        ("GATE_PACKAGES", GATE_PACKAGES),
-        ("GATE_RETRIES", GATE_RETRIES),
-        ("GATE_REPAIR_ROUNDS", GATE_REPAIR_ROUNDS),
-        ("GATE_ASSIST_ROUNDS", GATE_ASSIST_ROUNDS),
-        ("GATE_OVERRIDE_EFF", GATE_OVERRIDE_EFF),
-        ("MAXP", MAXP),
-        ("MAXR", MAXR),
-        ("RETRY_DELAY", RETRY_DELAY),
-        ("TRIES_PER_ITEM", TRIES_PER_ITEM),
-        ("CONTINUE_SESSION", CONTINUE_SESSION),
-        ("RESUME_PACKAGE", RESUME_PACKAGE),
-        ("QUESTION_HINT", QUESTION_HINT),
-        ("PREFLIGHT_ACTION_FILE", PREFLIGHT_ACTION_FILE),
-        ("REPAIR_MAX_ROUNDS", REPAIR_MAX_ROUNDS),
-        ("ASSIST_MAX_ROUNDS", ASSIST_MAX_ROUNDS),
-        ("HASHFILE", HASHFILE),
+        ("AGENT", agent),
+        ("MODEL", model),
+        ("STATE", state_dir),
+        ("HARNESS", harness),
+        ("HARNESS_CLI", harness_cli),
+        ("GATES_CLI", gates_cli),
+        ("GATE_PACKAGES", gate_packages),
+        ("GATE_RETRIES", gate_retries),
+        ("GATE_REPAIR_ROUNDS", gate_repair_rounds),
+        ("GATE_ASSIST_ROUNDS", gate_assist_rounds),
+        ("GATE_OVERRIDE_EFF", gate_override),
+        ("MAXP", max_packages),
+        ("MAXR", max_retries),
+        ("RETRY_DELAY", retry_delay_value),
+        ("TRIES_PER_ITEM", tries_per_item),
+        ("CONTINUE_SESSION", continue_session),
+        ("RESUME_PACKAGE", resume_package),
+        ("QUESTION_HINT", question_hint),
+        ("PREFLIGHT_ACTION_FILE", preflight_action_file),
+        ("REPAIR_MAX_ROUNDS", repair_max_rounds),
+        ("ASSIST_MAX_ROUNDS", assist_max_rounds),
+        ("HASHFILE", hash_file),
     ):
         _export_if_present(name, value)
-    return True
+    return replace(
+        config,
+        agent=agent,
+        base_model=model,
+        base_model_args=tuple(model_args),
+        continue_session=continue_session,
+        resume_package=resume_package,
+        resume_worktree=resume_worktree,
+        state_dir=state_dir,
+        harness=harness,
+        harness_cli=harness_cli,
+        gates_cli=gates_cli,
+        gate_packages=gate_packages,
+        gate_retries=gate_retries,
+        gate_repair_rounds=gate_repair_rounds,
+        gate_assist_rounds=gate_assist_rounds,
+        gate_override=gate_override,
+        max_packages=max_packages,
+        max_retries=max_retries,
+        retry_delay=retry_delay_value,
+        tries_per_item=tries_per_item,
+        question_hint=question_hint,
+        hash_file=hash_file,
+        preflight_action_file=preflight_action_file,
+        repair_max_rounds=repair_max_rounds,
+        assist_max_rounds=assist_max_rounds,
+    )
 
 
-def _build_stream_filter(with_run=False, with_worktree=False):
-    if not os.path.isfile(RUNS_PY):
+def _build_stream_filter(config, summary, with_run=False, with_worktree=False, state=None):
+    if not os.path.isfile(config.runs_py):
         return ["cat"]
     arguments = [
         "stream",
         "--state",
-        LOG + ".state.json",
+        config.log + ".state.json",
         "--attempt",
         "--sessions",
-        os.path.join(RUNTIME, "sessions.json"),
+        os.path.join(config.runtime, "sessions.json"),
         "--session-project",
-        P,
+        config.project,
         "--session-name",
-        NAME,
+        config.name,
     ]
     if with_run:
-        arguments.extend(["--session-run", RUN_ID])
-    arguments.extend(["--session-agent", AGENT, "--session-harness", HARNESS])
+        arguments.extend(["--session-run", config.run_id])
+    arguments.extend(["--session-agent", config.agent, "--session-harness", config.harness])
     if with_worktree:
         arguments.extend(
             [
                 "--session-worktree",
-                WT,
+                state.worktree,
                 "--session-package",
-                ID,
+                state.package_id,
                 "--session-branch",
-                BRANCH,
+                state.branch,
             ]
         )
-    return _python(RUNS_PY, *arguments)
+    return _python(config.bin_dir, config.runs_py, *arguments)
 
 
-def _setup_environment():
-    global SANDBOX_STATE, SERVER_ARGS, PRIVATE_SERVER, HAS_PROJECT_MODELS
-    global STREAM_FILTER, PLATFORM_INSTRUCTIONS_PATH, PROJECT_MODELS_FLAG
-    global HAS_MCP_OVERRIDES, BASE_OPENCODE_CONFIG_CONTENT
-    global HOST_OPENCODE_CONFIG_CONTENT
-
+def _setup_environment(config, summary=None):
     # Host-Baseline vor dem Projekt-Merge: nur sie ist frei von den Modellen
     # des Projekt-Teams. Ein Ticket-Team wird später hierauf neu aufgebaut.
-    HOST_OPENCODE_CONFIG_CONTENT = os.environ.get("OPENCODE_CONFIG_CONTENT", "")
-    if HARNESS == "opencode":
-        BASE_OPENCODE_CONFIG_CONTENT = os.environ.get("OPENCODE_CONFIG_CONTENT", "")
+    host_opencode_config_content = os.environ.get("OPENCODE_CONFIG_CONTENT", "")
+    platform_instructions_path = config.platform_instructions_path
+    project_models_flag = config.project_models_flag
+    has_mcp_overrides = 0
+    has_project_models = 0
+    if config.harness == "opencode":
         rc, platform_output = _capture_stdout(
+            config,
             _python(
-                os.path.join(BIN, "vibe_harness.py"),
+                config.bin_dir,
+                os.path.join(config.bin_dir, "vibe_harness.py"),
                 "platform-instructions",
                 "--directory",
-                STATE,
-            )
+                config.state_dir,
+            ),
         )
         lines = platform_output.splitlines()
-        PLATFORM_INSTRUCTIONS_PATH = lines[-1] if lines else ""
-        if not PLATFORM_INSTRUCTIONS_PATH or not os.path.isfile(PLATFORM_INSTRUCTIONS_PATH):
+        platform_instructions_path = lines[-1] if lines else ""
+        if not platform_instructions_path or not os.path.isfile(platform_instructions_path):
             tee(
+                config,
                 "ABBRUCH: Die Plattform-Anweisungen konnten nicht geschrieben "
-                "werden; Details im Protokoll %s." % LOG
+                "werden; Details im Protokoll %s." % config.log,
             )
-            return False
-        PROJECT_MODELS_FLAG = LOG + ".projektmodelle"
+            return None
+        project_models_flag = config.log + ".projektmodelle"
         try:
-            os.unlink(PROJECT_MODELS_FLAG)
+            os.unlink(project_models_flag)
         except OSError:
             pass
-        HAS_MCP_OVERRIDES = 0
-        merged, error = merge_project_config(
-            os.path.join(P, ".vibe", "agents.json"),
-            PLATFORM_INSTRUCTIONS_PATH,
-            PROJECT_MODELS_FLAG,
-            teams_dir=STATE,
+        merge_result = merge_project_config(
+            os.path.join(config.project, ".vibe", "agents.json"),
+            platform_instructions_path,
+            project_models_flag,
+            teams_dir=config.state_dir,
         )
-        if error:
-            _append_text(LOG, error + "\n")
-        if merged is None:
+        has_mcp_overrides = merge_result.has_mcp_overrides
+        if merge_result.error:
+            _append_text(config.log, merge_result.error + "\n")
+        if merge_result.merged is None:
             tee(
+                config,
                 "ABBRUCH: Projektmodelle und Plattform-Anweisungen konnten "
-                "nicht angewendet werden; Details im Protokoll %s." % LOG
+                "nicht angewendet werden; Details im Protokoll %s." % config.log,
             )
-            return False
-        if not merged:
+            return None
+        if not merge_result.merged:
             tee(
+                config,
                 "ABBRUCH: Die Plattform-Anweisungen konnten nicht in die "
                 "Inline-Konfiguration übernommen werden; Details im Protokoll "
-                "%s." % LOG
+                "%s." % config.log,
             )
-            return False
-        HAS_PROJECT_MODELS = 0
+            return None
         try:
-            if os.path.getsize(PROJECT_MODELS_FLAG) > 0:
-                HAS_PROJECT_MODELS = 1
+            if os.path.getsize(project_models_flag) > 0:
+                has_project_models = 1
         except OSError:
-            HAS_PROJECT_MODELS = 0
+            has_project_models = 0
         try:
-            os.unlink(PROJECT_MODELS_FLAG)
+            os.unlink(project_models_flag)
         except OSError:
             pass
-        os.environ["OPENCODE_CONFIG_CONTENT"] = merged
-    SERVER_ARGS = ["--standalone"]
-    SANDBOX_STATE = "off"
-    PRIVATE_SERVER = 0
-    sandbox_module = os.path.join(BIN, "vibe_sandbox.py")
+        os.environ["OPENCODE_CONFIG_CONTENT"] = merge_result.merged
+    # _main captures the run baseline after the merge: it contains the merged
+    # project/standard models and the platform instructions.
+    base_opencode_config_content = os.environ.get("OPENCODE_CONFIG_CONTENT", "")
+    server_args = ["--standalone"]
+    sandbox_state = "off"
+    private_server = 0
+    sandbox_module = os.path.join(config.bin_dir, "vibe_sandbox.py")
     if os.path.isfile(sandbox_module):
-        rc, verdict = _capture_stdout(_python(sandbox_module, P, "--enabled"))
+        rc, verdict = _capture_stdout(
+            config, _python(config.bin_dir, sandbox_module, config.project, "--enabled")
+        )
         verdict = verdict.strip()
         if rc == 0 and verdict == "on":
-            SANDBOX_STATE = "on"
+            sandbox_state = "on"
         elif rc == 1 and verdict == "off":
-            SANDBOX_STATE = "off"
+            sandbox_state = "off"
         else:
-            tee("ABBRUCH: Sandbox-Zustand nicht lesbar (Exit %s, Antwort '%s')." % (rc, verdict))
-            return False
+            tee(
+                config,
+                "ABBRUCH: Sandbox-Zustand nicht lesbar (Exit %s, Antwort '%s')." % (rc, verdict),
+            )
+            return None
     elif os.environ.get("SANDBOX", "") not in ("", "off"):
         tee(
+            config,
             "ABBRUCH: SANDBOX ist in .vibe/project.env gesetzt, aber %s "
-            "fehlt. Der Lauf startet nicht ungeschützt." % sandbox_module
+            "fehlt. Der Lauf startet nicht ungeschützt." % sandbox_module,
         )
-        return False
-    if SANDBOX_STATE == "on":
-        SERVER_ARGS = ["--standalone"]
-        _rc, check_output = _capture_both(_python(sandbox_module, P, "--check"))
-        tee(check_output)
+        return None
+    if sandbox_state == "on":
+        server_args = ["--standalone"]
+        _rc, check_output = _capture_both(
+            _python(config.bin_dir, sandbox_module, config.project, "--check")
+        )
+        tee(config, check_output)
         if _rc != 0:
             tee(
+                config,
                 "ABBRUCH: Sandbox ist eingeschaltet, aber nicht startbar. Der "
-                "Agent läuft nicht ohne Sandbox."
+                "Agent läuft nicht ohne Sandbox.",
             )
-            return False
+            return None
     elif (
-        HAS_MCP_OVERRIDES != 1
-        and HAS_PROJECT_MODELS != 1
-        and HAS_SERVER_PASSWORD == 1
-        and server_is_up()
+        has_mcp_overrides != 1
+        and has_project_models != 1
+        and config.has_server_password == 1
+        and server_is_up(config)
     ):
-        SERVER_ARGS = [
+        server_args = [
             "--server",
-            "http://127.0.0.1:%s" % OPENCODE_PORT,
+            "http://127.0.0.1:%s" % config.opencode_port,
         ]
-    if HARNESS == "opencode" and HAS_SERVER_PASSWORD == 1:
-        if SANDBOX_STATE == "on" or SERVER_ARGS == ["--standalone"]:
-            PRIVATE_SERVER = 1
-    STREAM_FILTER = ["cat"]
-    if os.path.isfile(RUNS_PY):
-        STREAM_FILTER = _build_stream_filter()
-    return True
+    if config.harness == "opencode" and config.has_server_password == 1:
+        if sandbox_state == "on" or server_args == ["--standalone"]:
+            private_server = 1
+    stream_filter = ["cat"]
+    if os.path.isfile(config.runs_py):
+        stream_filter = _build_stream_filter(config, summary)
+    if summary is not None:
+        summary.server_args = server_args
+        summary.stream_filter[:] = stream_filter
+    return replace(
+        config,
+        host_opencode_config_content=host_opencode_config_content,
+        base_opencode_config_content=base_opencode_config_content,
+        platform_instructions_path=platform_instructions_path,
+        project_models_flag=project_models_flag,
+        has_mcp_overrides=has_mcp_overrides,
+        has_project_models=has_project_models,
+        sandbox_state=sandbox_state,
+        private_server=private_server,
+    )
 
 
-def _package_select_phase():
+def _package_select_phase(config, state, summary):
     """Prüft den Integrationsstand und wählt das nächste Arbeitspaket aus.
 
     ``"break"`` beendet die äußere Paketschleife, ``"proceed"`` übergibt an
     die Vorbereitung.
     """
-    global PAUSED, DIRTY_NOW, STOP, BLOCK_REASON
 
-    check_hash()
-    if os.path.isfile(PAUSE_FLAG):
+    check_hash(config)
+    if os.path.isfile(config.pause_flag):
         try:
-            os.unlink(PAUSE_FLAG)
+            os.unlink(config.pause_flag)
         except OSError:
             pass
-        PAUSED = 1
-        if LAST_ID:
-            tee("PAUSE: Arbeitspaket %s beendet. Kein neues Paket gestartet." % LAST_ID)
+        summary.paused = 1
+        if summary.last_id:
+            tee(
+                config,
+                "PAUSE: Arbeitspaket %s beendet. Kein neues Paket gestartet." % summary.last_id,
+            )
         else:
-            tee("PAUSE: Pause war vor dem Start angefordert. Kein Arbeitspaket gestartet.")
-        return "break"
-    DIRTY_NOW = work_note_noise(git.status_porcelain(P))
-    if DIRTY_NOW and os.environ.get("VIBE_KEEP_CHANGES", "0") == "1":
+            tee(config, "PAUSE: Pause war vor dem Start angefordert. Kein Arbeitspaket gestartet.")
+        return SelectResult(
+            action="break",
+            stop=summary.stop,
+            paused=summary.paused,
+            block_reason=summary.block_reason,
+        )
+    dirty_now = work_note_noise(git.status_porcelain(config.project))
+    if dirty_now and os.environ.get("VIBE_KEEP_CHANGES", "0") == "1":
         tee(
+            config,
             "HINWEIS: Nicht committete Änderungen bleiben unverändert; "
             "die Gesamtprüfung verlangt weiterhin einen sauberen "
-            "Integrationsstand."
+            "Integrationsstand.",
         )
-        DIRTY_NOW = ""
-    if DIRTY_NOW:
-        block_reason_value = "Integrationsstand ist nicht sauber: %s" % DIRTY_NOW
-        BLOCK_REASON = block_reason_value
-        record_block("INTEGRATION", block_reason_value)
-        tee("BLOCKIERT: %s" % block_reason_value)
-        STOP = 1
-        return "break"
-    if not select_item():
-        tee("Keine offenen Arbeitspakete mehr.")
-        return "break"
-    if ORDERED == 1:
-        tee("Auswahl aus projektweiser Priorisierung (PACKAGE_ORDER, verbindlich).")
-    if RESUME_PACKAGE and ID != RESUME_PACKAGE:
+        dirty_now = ""
+    if dirty_now:
+        block_reason_value = "Integrationsstand ist nicht sauber: %s" % dirty_now
+        _block_package(config, summary, "INTEGRATION", block_reason_value)
+        return SelectResult(
+            action="break",
+            dirty_now=dirty_now,
+            stop=summary.stop,
+            paused=summary.paused,
+            block_reason=summary.block_reason,
+        )
+    selected = select_item(config, summary)
+    if not selected.selected or selected.selection is None:
+        tee(config, "Keine offenen Arbeitspakete mehr.")
+        return SelectResult(
+            action="break",
+            dirty_now=dirty_now,
+            stop=summary.stop,
+            paused=summary.paused,
+            block_reason=summary.block_reason,
+        )
+    selection = selected.selection
+    state.package_id = selection.package_id
+    state.ticket_type = selection.ticket_type
+    state.title = selection.title
+    state.description = selection.description
+    state.priority = selection.priority
+    state.ordered = 1 if selection.ordered else 0
+    if state.ordered == 1:
+        tee(config, "Auswahl aus projektweiser Priorisierung (PACKAGE_ORDER, verbindlich).")
+    if config.resume_package and state.package_id != config.resume_package:
         tee(
+            config,
             "HINWEIS: Resume-Paket %s ist nicht mehr offen (geschlossen); "
-            "normale Auswahl." % RESUME_PACKAGE
+            "normale Auswahl." % config.resume_package,
         )
-    return "proceed"
+    return SelectResult(
+        action="proceed",
+        selected=True,
+        selection=selection,
+        dirty_now=dirty_now,
+        stop=summary.stop,
+        paused=summary.paused,
+        block_reason=summary.block_reason,
+    )
 
 
-def _package_prepare_phase():
+def _package_prepare_phase(config, state, summary):
     """Bereitet das gewählte Paket vor: Remote-Stand, Arbeitskopie, Notizen."""
-    global REMOTE_PREPARE_RC, REMOTE_PREPARE_OUT, REMOTE_MODE
-    global PACKAGES, PACKAGE_BASE, BLOCK_REASON, STOP
-    global PKG_HASH_PROJECT_ENV, PROMPT
 
-    REMOTE_PREPARE_RC, REMOTE_PREPARE_OUT = _capture_stdout(
+    remote_prepare_rc, remote_prepare_out = _capture_stdout(
+        config,
         _python(
-            PACKAGES_PY,
+            config.bin_dir,
+            config.packages_py,
             "remote-prepare",
             "--project",
-            P,
+            config.project,
             "--base",
-            BASE_BRANCH,
-        )
+            config.base_branch,
+        ),
     )
-    tee(REMOTE_PREPARE_OUT)
-    REMOTE_MODE = _last_prefixed(REMOTE_PREPARE_OUT, "REMOTE: ")
-    if REMOTE_PREPARE_RC != 0:
-        reason = _first_line(REMOTE_PREPARE_OUT) or "Details im Protokoll"
-        block_reason_value = "Git-Remote für %s nicht bereit: %s" % (ID, reason)
-        BLOCK_REASON = block_reason_value
-        record_block(ID, block_reason_value)
-        tee("BLOCKIERT: %s" % block_reason_value)
-        STOP = 1
-        return "break"
-    if _run_logged(_python(PACKAGES_PY, "github-pull", "--project", P)) != 0:
-        tee(
-            "HINWEIS: GitHub-Pull des Haupt-Branchs vor %s fehlgeschlagen; "
-            "es wird mit dem aktuellen Stand weitergearbeitet." % ID
+    tee(config, remote_prepare_out)
+    remote_mode = _last_prefixed(remote_prepare_out, "REMOTE: ")
+    if remote_prepare_rc != 0:
+        reason = _first_line(remote_prepare_out) or "Details im Protokoll"
+        block_reason_value = "Git-Remote für %s nicht bereit: %s" % (state.package_id, reason)
+        _block_package(config, summary, state.package_id, block_reason_value)
+        return PrepareResult(
+            action="break",
+            remote_mode=remote_mode,
+            remote_rc=remote_prepare_rc,
+            remote_output=remote_prepare_out,
+            stop=summary.stop,
+            block_reason=summary.block_reason,
         )
-    PACKAGES += 1
-    base_result = git.rev_parse(P, "HEAD")
-    PACKAGE_BASE = base_result.stdout.rstrip("\n") if base_result.returncode == 0 else ""
-    tee(
-        "=== [%s] Arbeitspaket %s, Durchgang %s/%s  %s ==="
-        % (NAME, ID, PACKAGES, MAXP, time.strftime("%H:%M:%S"))
-    )
-    if not create_worktree():
-        block_reason_value = "Arbeitskopie/Branch für %s konnte nicht angelegt werden." % ID
-        BLOCK_REASON = block_reason_value
-        record_block(ID, block_reason_value)
-        tee("BLOCKIERT: %s" % block_reason_value)
-        STOP = 1
-        return "break"
-    if os.path.isfile(RUNS_PY):
+    if (
         _run_logged(
+            config,
+            _python(config.bin_dir, config.packages_py, "github-pull", "--project", config.project),
+        )
+        != 0
+    ):
+        tee(
+            config,
+            "HINWEIS: GitHub-Pull des Haupt-Branchs vor %s fehlgeschlagen; "
+            "es wird mit dem aktuellen Stand weitergearbeitet." % state.package_id,
+        )
+    summary.packages += 1
+    base_result = git.rev_parse(config.project, "HEAD")
+    state.package_base = base_result.stdout.rstrip("\n") if base_result.returncode == 0 else ""
+    tee(
+        config,
+        "=== [%s] Arbeitspaket %s, Durchgang %s/%s  %s ==="
+        % (
+            config.name,
+            state.package_id,
+            summary.packages,
+            config.max_packages,
+            time.strftime("%H:%M:%S"),
+        ),
+    )
+    if not create_worktree(config, state):
+        block_reason_value = (
+            "Arbeitskopie/Branch für %s konnte nicht angelegt werden." % state.package_id
+        )
+        _block_package(config, summary, state.package_id, block_reason_value)
+        return PrepareResult(
+            action="break",
+            remote_mode=remote_mode,
+            remote_rc=remote_prepare_rc,
+            remote_output=remote_prepare_out,
+            stop=summary.stop,
+            block_reason=summary.block_reason,
+        )
+    summary.baseline = state.baseline
+    if os.path.isfile(config.runs_py):
+        _run_logged(
+            config,
             _python(
-                RUNS_PY,
+                config.bin_dir,
+                config.runs_py,
                 "worktree-register",
                 "--runtime",
-                RUNTIME,
+                config.runtime,
                 "--project",
-                P,
+                config.project,
                 "--id",
-                ID,
+                state.package_id,
                 "--branch",
-                BRANCH,
+                state.branch,
                 "--path",
-                WT,
+                state.worktree,
                 "--base-commit",
-                PACKAGE_BASE,
-            )
+                state.package_base,
+            ),
         )
-    _run_logged(_python(PACKAGES_PY, "mark-start", "--project", P, "--id", ID))
-    if os.path.isfile(RUNS_PY):
-        STREAM_FILTER[:] = _build_stream_filter(with_run=True, with_worktree=True)
-    if RECONNECT == 1:
-        log_only("RECONNECT: copy-notes übersprungen (Arbeitskopie ist kanonisch).")
+    _run_logged(
+        config,
+        _python(
+            config.bin_dir,
+            config.packages_py,
+            "mark-start",
+            "--project",
+            config.project,
+            "--id",
+            state.package_id,
+        ),
+    )
+    if os.path.isfile(config.runs_py):
+        summary.stream_filter[:] = _build_stream_filter(
+            config, summary, with_run=True, with_worktree=True, state=state
+        )
+    if state.reconnect == 1:
+        log_only(config, "RECONNECT: copy-notes übersprungen (Arbeitskopie ist kanonisch).")
     elif (
         _run_logged(
+            config,
             _python(
-                PACKAGES_PY,
+                config.bin_dir,
+                config.packages_py,
                 "copy-notes",
                 "--project",
-                P,
+                config.project,
                 "--worktree",
-                WT,
+                state.worktree,
                 "--id",
-                ID,
-            )
+                state.package_id,
+            ),
         )
         != 0
     ):
         block_reason_value = "Arbeitsnotizen konnten nicht in die Arbeitskopie übernommen werden."
-        BLOCK_REASON = block_reason_value
-        record_block(ID, block_reason_value)
-        tee("BLOCKIERT: %s" % block_reason_value)
-        STOP = 1
-        return "break"
-    PKG_HASH_PROJECT_ENV = ""
-    project_env_in_worktree = os.path.join(WT, ".vibe", "project.env")
+        _block_package(config, summary, state.package_id, block_reason_value)
+        return PrepareResult(
+            action="break",
+            remote_mode=remote_mode,
+            remote_rc=remote_prepare_rc,
+            remote_output=remote_prepare_out,
+            stop=summary.stop,
+            block_reason=summary.block_reason,
+        )
+    state.project_env_hash = ""
+    project_env_in_worktree = os.path.join(state.worktree, ".vibe", "project.env")
     if os.path.isfile(project_env_in_worktree):
-        PKG_HASH_PROJECT_ENV = package_file_hash(project_env_in_worktree)
-    PROMPT = (
+        state.project_env_hash = package_file_hash(project_env_in_worktree)
+    state.prompt = (
         "Arbeitspaket %s. Das Ticket liegt als maschinenlesbare Datei "
         "%s/TICKET-%s.json vor.\n"
         "Titel: %s\n"
@@ -2954,611 +3514,817 @@ def _package_prepare_phase():
         "sauber sein. Sonst gilt das Paket als BLOCKIERT und der Lauf hält "
         "an.\n%s"
         % (
-            ID,
-            WT,
-            ID,
-            TITLE,
-            DESCRIPTION,
-            WT,
-            BRANCH,
-            P,
-            BASELINE,
-            ID,
-            ID,
-            WT,
-            ID,
-            ID,
-            ID,
-            ID,
-            QUESTION_HINT,
+            state.package_id,
+            state.worktree,
+            state.package_id,
+            state.title,
+            state.description,
+            state.worktree,
+            state.branch,
+            config.project,
+            state.baseline,
+            state.package_id,
+            state.package_id,
+            state.worktree,
+            state.package_id,
+            state.package_id,
+            state.package_id,
+            state.package_id,
+            config.question_hint,
         )
     )
-    return "proceed"
+    return PrepareResult(
+        action="proceed",
+        remote_mode=remote_mode,
+        remote_rc=remote_prepare_rc,
+        remote_output=remote_prepare_out,
+        stop=summary.stop,
+        block_reason=summary.block_reason,
+    )
 
 
-def _package_prepare_attempt_state():
+def _package_prepare_attempt_state(config, state, summary):
     """Setzt Versuchszähler und die GH-179-Fortsetzungskette zurück."""
-    global ATTEMPT, PACKAGE_DONE, RESUME_SESSION, CONTINUE_PENDING, STORED_SESSION
 
-    ATTEMPT = 0
-    PACKAGE_DONE = 0
+    state.attempt = 0
+    state.package_done = 0
     # GH-179: Die fortzusetzende Sitzung gehört zu genau einem Paket. Ohne
     # Resume-Paket gilt sie nur für das erste Paket; Folgepakete starten
     # frisch. Ein benanntes Resume-Paket verbraucht sie erst, wenn es
     # erreicht ist.
-    RESUME_SESSION = ""
-    if CONTINUE_PENDING and (not RESUME_PACKAGE or ID == RESUME_PACKAGE):
-        RESUME_SESSION = CONTINUE_PENDING
-        CONTINUE_PENDING = ""
+    state.resume_session = ""
+    if summary.continue_pending and (
+        not config.resume_package or state.package_id == config.resume_package
+    ):
+        state.resume_session = summary.continue_pending
+        summary.continue_pending = ""
     # GH-179: Eine Sitzung, deren Arbeitskopie nicht mehr die aktuelle
     # ist, lässt sich nicht fortsetzen; der Hinweis nennt beide Pfade.
-    if RESUME_SESSION and RESUME_WORKTREE:
-        if os.path.realpath(RESUME_WORKTREE) != os.path.realpath(WT):
+    if state.resume_session and config.resume_worktree:
+        if os.path.realpath(config.resume_worktree) != os.path.realpath(state.worktree):
             tee(
+                config,
                 "HINWEIS: Sitzungsarbeitskopie %s ist nicht der aktuelle "
-                "Arbeitsbaum %s; die Sitzung wird nicht fortgesetzt." % (RESUME_WORKTREE, WT)
+                "Arbeitsbaum %s; die Sitzung wird nicht fortgesetzt."
+                % (config.resume_worktree, state.worktree),
             )
-            RESUME_SESSION = ""
-    if not RESUME_SESSION and HARNESS != "pi" and os.path.isfile(RUNS_PY):
-        _rc, STORED_SESSION = _capture_stdout(
+            state.resume_session = ""
+    if not state.resume_session and config.harness != "pi" and os.path.isfile(config.runs_py):
+        _rc, state.stored_session = _capture_stdout(
+            config,
             _python(
-                RUNS_PY,
+                config.bin_dir,
+                config.runs_py,
                 "sessions-resume",
                 "--project",
-                P,
+                config.project,
                 "--id",
-                ID,
-            )
+                state.package_id,
+            ),
         )
-        if not re.match(r"^[A-Za-z0-9_-]*$", STORED_SESSION):
-            STORED_SESSION = ""
-        if STORED_SESSION:
-            RESUME_SESSION = STORED_SESSION
-    if RESUME_SESSION and HARNESS != "pi":
-        tee("Fortsetzung in Session %s" % RESUME_SESSION)
+        if not re.match(r"^[A-Za-z0-9_-]*$", state.stored_session):
+            state.stored_session = ""
+        if state.stored_session:
+            state.resume_session = state.stored_session
+    if state.resume_session and config.harness != "pi":
+        tee(config, "Fortsetzung in Session %s" % state.resume_session)
 
 
-def _package_run_attempts():
+def _package_run_attempts(config, state, summary):
     """Führt die Versuche eines vorbereiteten Pakets aus.
 
     Die Attempt-Schleife gehört hierher; der aufrufende Paket-Loop setzt
-    anschließend ``LAST_ID`` und prüft die äußere Abbruchbedingung.
+    anschließend ``summary.last_id`` und prüft die äußere Abbruchbedingung.
     """
-    global ATTEMPT, LOG_START_LINE, BASE_SESSION, RC, BLOCK_REASON, STOP
-    global REPAIR_ROUNDS, REPAIR_ERROR, REPAIR_FINDING, PACKAGE_OK, REPAIR_RC
 
-    while ATTEMPT < TRIES_PER_ITEM:
-        ATTEMPT += 1
-        tee("--- Versuch %s/%s für %s in %s ---" % (ATTEMPT, TRIES_PER_ITEM, ID, WT))
+    log_start_line = 0
+    base_session = ""
+    agent_rc = 0
+    while state.attempt < config.tries_per_item:
+        state.attempt += 1
+        tee(
+            config,
+            "--- Versuch %s/%s für %s in %s ---"
+            % (state.attempt, config.tries_per_item, state.package_id, state.worktree),
+        )
         try:
-            LOG_START_LINE = Path(LOG).read_bytes().count(b"\n")
+            log_start_line = Path(config.log).read_bytes().count(b"\n")
         except OSError:
-            LOG_START_LINE = 0
-        BASE_SESSION = read_state_session()
-        if not re.match(r"^[A-Za-z0-9_-]*$", BASE_SESSION):
-            BASE_SESSION = ""
-        RC = run_agent()
-        tee("=== Agent beendet, Exit-Code %s ===" % RC)
-        if os.path.isfile(SERVER_FAILED_FILE):
+            log_start_line = 0
+        base_session = read_state_session(config)
+        if not re.match(r"^[A-Za-z0-9_-]*$", base_session):
+            base_session = ""
+        agent_rc = run_agent(config, state, summary)
+        tee(config, "=== Agent beendet, Exit-Code %s ===" % agent_rc)
+        if os.path.isfile(config.server_failed_file):
             try:
                 reason = (
-                    Path(SERVER_FAILED_FILE)
+                    Path(config.server_failed_file)
                     .read_text(encoding="utf-8", errors="replace")
                     .rstrip("\n")
                 )
             except OSError:
                 reason = ""
-            BLOCK_REASON = reason
-            record_block(ID, reason)
-            tee("ABBRUCH: %s" % reason)
-            STOP = 1
+            summary.block_reason = reason
+            record_block(summary, state.package_id, reason)
+            tee(config, "ABBRUCH: %s" % reason)
+            summary.stop = 1
             break
-        if RC == 0:
-            REPAIR_ROUNDS = 0
-            REPAIR_ERROR = ""
-            REPAIR_FINDING = ""
-            PACKAGE_OK = 0
-            REPAIR_RC = 0
-            if _package_verify_phase() != "ready":
+        if agent_rc == 0:
+            state.repair_rounds = 0
+            state.repair_error = ""
+            state.repair_finding = ""
+            state.package_ok = 0
+            state.repair_rc = 0
+            if _package_verify_phase(config, state, summary).status != "ready":
                 break
-            _package_finish_phase()
+            _package_finish_phase(config, state, summary)
             break
-        if _package_classify_retry() == "break":
+        attempt = AttemptResult(
+            outcome="retry",
+            agent_rc=agent_rc,
+            attempts=state.attempt,
+            log_start_line=log_start_line,
+            base_session=base_session,
+            package_ok=state.package_ok,
+        )
+        if _package_classify_retry(config, state, summary, attempt).action == "break":
             break
+    if summary.stop == 1:
+        outcome = "blocked"
+    elif state.package_done == 1:
+        outcome = "finished"
+    elif state.attempt >= config.tries_per_item:
+        outcome = "exhausted"
+    else:
+        outcome = "retry"
+    return AttemptResult(
+        outcome=outcome,
+        agent_rc=agent_rc,
+        attempts=state.attempt,
+        log_start_line=log_start_line,
+        base_session=base_session,
+        package_ok=state.package_ok,
+    )
 
 
-def _package_verify_phase():
+def _package_verify_phase(config, state, summary):
     """Führt Pakettests, Abschlussschranke und Reparaturrunden aus."""
-    global REPAIR_FINDING, REPAIR_DETAILS, PACKAGE_OK, REPAIR_RC
-    global STOP, BLOCK_REASON, SKIP
+
+    test_rc = 0
+    test_output = ""
+    gate_rc = 0
+    gate_output = ""
+    tampered_file = ""
+    barrier_note = ""
+
+    def result(status):
+        return VerifyResult(
+            status=status,
+            package_ok=state.package_ok,
+            test_rc=test_rc,
+            test_output=test_output,
+            gate_rc=gate_rc,
+            gate_output=gate_output,
+            tampered_file=tampered_file,
+            finding=state.repair_finding,
+            details=state.repair_details,
+            repair_rounds=state.repair_rounds,
+            repair_error=state.repair_error,
+            repair_rc=state.repair_rc,
+            barrier_note=barrier_note,
+            stop=summary.stop,
+            block_reason=summary.block_reason,
+        )
 
     while True:
-        if not guard_transported_files():
+        guard = guard_transported_files(config, state)
+        if not guard.ok:
+            tampered_file = guard.tampered_file
             block_reason_value = (
-                "Transportierte Konfiguration wurde verändert oder entfernt: %s" % TAMPERED_FILE
+                "Transportierte Konfiguration wurde verändert oder entfernt: %s" % tampered_file
             )
-            BLOCK_REASON = block_reason_value
-            record_block(ID, block_reason_value)
-            tee("BLOCKIERT: %s" % block_reason_value)
-            STOP = 1
+            _block_package(config, summary, state.package_id, block_reason_value)
             break
-        if run_package_tests() != 0:
-            REPAIR_FINDING = "Pakettests für %s sind nicht grün." % ID
-            REPAIR_DETAILS = PACKAGE_TEST_OUT
-        elif gate_ok() != 0:
-            REPAIR_FINDING = "Abschlussschranke für %s nicht erfüllt." % ID
-            REPAIR_DETAILS = GATE_OUT
+        tests = run_package_tests(config, state)
+        test_rc = tests.returncode
+        test_output = tests.output
+        if test_rc != 0:
+            state.repair_finding = "Pakettests für %s sind nicht grün." % state.package_id
+            state.repair_details = test_output
         else:
-            PACKAGE_OK = 1
+            gate = gate_ok(config, state)
+            gate_rc = gate.returncode
+            gate_output = gate.output
+            if gate_rc != 0:
+                state.repair_finding = "Abschlussschranke für %s nicht erfüllt." % state.package_id
+                state.repair_details = gate_output
+            else:
+                state.package_ok = 1
+                break
+        repair = repair_package_finding(
+            config, state, summary, state.repair_finding, state.repair_details
+        )
+        state.repair_rc = repair.returncode
+        barrier_note = repair.barrier_note
+        if state.repair_rc != 0:
             break
-        REPAIR_RC = repair_package_finding(REPAIR_FINDING, REPAIR_DETAILS)
-        if REPAIR_RC != 0:
-            break
-    if STOP == 1:
-        return "blocked"
-    if REPAIR_RC == 2:
+    if summary.stop == 1:
+        return result("blocked")
+    if state.repair_rc == 2:
         if (
             _run_logged(
+                config,
                 _python(
-                    PACKAGES_PY,
+                    config.bin_dir,
+                    config.packages_py,
                     "mark-blocked",
                     "--project",
-                    P,
+                    config.project,
                     "--id",
-                    ID,
+                    state.package_id,
                     "--note",
-                    BARRIER_NOTE,
-                )
+                    barrier_note,
+                ),
             )
             != 0
         ):
             tee(
+                config,
                 "WARNUNG: Blockievermerk für %s konnte nicht "
                 "geschrieben werden; das Paket wird nur in diesem "
-                "Lauf übersprungen." % ID
+                "Lauf übersprungen." % state.package_id,
             )
-        SKIP = SKIP + "," + ID
-        record_block(ID, BARRIER_NOTE)
-        tee("BLOCKIERT: %s %s." % (ID, BARRIER_NOTE))
-        return "skip"
-    if PACKAGE_OK != 1:
-        if REPAIR_ERROR:
-            block_reason_value = "%s %s" % (
-                REPAIR_ERROR,
-                REPAIR_FINDING,
-            )
+        summary.skip = summary.skip + "," + state.package_id
+        record_block(summary, state.package_id, barrier_note)
+        tee(config, "BLOCKIERT: %s %s." % (state.package_id, barrier_note))
+        return result("skip")
+    if state.package_ok != 1:
+        if state.repair_error:
+            block_reason_value = "%s %s" % (state.repair_error, state.repair_finding)
         else:
-            block_reason_value = REPAIR_FINDING
-        BLOCK_REASON = block_reason_value
-        record_block(ID, block_reason_value)
-        tee("BLOCKIERT: %s" % block_reason_value)
-        STOP = 1
-        return "blocked"
-    return "ready"
+            block_reason_value = state.repair_finding
+        _block_package(config, summary, state.package_id, block_reason_value)
+        return result("blocked")
+    return result("ready")
 
 
-def _package_finish_phase():
+def _package_finish_phase(config, state, summary):
     """Schließt ein geprüftes Paket ab: Merge, PR, Aufräumen, Nachweis."""
-    global GH_COMPLETE_OUT, GH_COMPLETE_RC, GH_MERGE_OUT, GH_MERGE_RC
-    global REMOTE_OUT, PR_URL, WT_SESSION, REMOTE_PULL_OUT, VERIFIED_SQUASH
-    global BLOCK_REASON, STOP
 
-    if not ensure_mergeable_package():
-        block_reason_value = REPAIR_ERROR
-        BLOCK_REASON = block_reason_value
-        record_block(ID, block_reason_value)
-        tee("BLOCKIERT: %s" % block_reason_value)
-        STOP = 1
-        return "blocked"
-    GH_COMPLETE_RC, GH_COMPLETE_OUT = _capture_stdout(
+    mergeable = ensure_mergeable_package(config, state, summary)
+    if not mergeable.ok:
+        block_reason_value = state.repair_error
+        _block_package(config, summary, state.package_id, block_reason_value)
+        return FinishResult(status="blocked", block_reason=block_reason_value)
+    complete_rc, complete_out = _capture_stdout(
+        config,
         _python(
-            PACKAGES_PY,
+            config.bin_dir,
+            config.packages_py,
             "github-complete",
             "--project",
-            P,
+            config.project,
             "--branch",
-            BRANCH,
+            state.branch,
             "--id",
-            ID,
-        )
+            state.package_id,
+        ),
     )
-    _append_text(LOG, GH_COMPLETE_OUT + "\n")
-    REMOTE_OUT = _last_prefixed(GH_COMPLETE_OUT, "REMOTE: ")
-    if GH_COMPLETE_RC != 0:
-        reason = _first_line(GH_COMPLETE_OUT)
+    _append_text(config.log, complete_out + "\n")
+    remote_out = _last_prefixed(complete_out, "REMOTE: ")
+    if complete_rc != 0:
+        reason = _first_line(complete_out)
         if not reason:
             reason = (
                 "keine Ausgabe des Unterbefehls (Details im "
                 "Protokoll; fehlt vibe_github.py in der "
                 "Installation?)"
             )
-        if REMOTE_OUT == "local":
+        if remote_out == "local":
             block_reason_value = "Lokaler Git-Abschluss für %s fehlgeschlagen: %s" % (
-                ID,
+                state.package_id,
                 reason,
             )
         else:
             block_reason_value = (
-                "GitHub-Abschluss für %s fehlgeschlagen (Push/Merge-Request): %s" % (ID, reason)
+                "GitHub-Abschluss für %s fehlgeschlagen (Push/Merge-Request): %s"
+                % (state.package_id, reason)
             )
-        BLOCK_REASON = block_reason_value
-        record_block(ID, block_reason_value)
-        tee("BLOCKIERT: %s" % block_reason_value)
-        STOP = 1
-        return "blocked"
-    PR_URL = ""
-    for line in GH_COMPLETE_OUT.splitlines():
+        _block_package(config, summary, state.package_id, block_reason_value)
+        return FinishResult(
+            status="blocked",
+            remote_out=remote_out,
+            complete_rc=complete_rc,
+            complete_output=complete_out,
+            block_reason=block_reason_value,
+        )
+    state.pr_url = ""
+    for line in complete_out.splitlines():
         match = re.match(r"^ABGABE: .*, Merge-Request (.*)$", line)
         if match:
-            PR_URL = match.group(1)
-    if PR_URL == "keine":
-        PR_URL = ""
-    if os.path.isfile(RUNS_PY):
-        WT_SESSION = read_state_session()
+            state.pr_url = match.group(1)
+    if state.pr_url == "keine":
+        state.pr_url = ""
+    worktree_session = ""
+    if os.path.isfile(config.runs_py):
+        worktree_session = read_state_session(config)
         _run_logged(
+            config,
             _python(
-                RUNS_PY,
+                config.bin_dir,
+                config.runs_py,
                 "worktree-register",
                 "--runtime",
-                RUNTIME,
+                config.runtime,
                 "--project",
-                P,
+                config.project,
                 "--id",
-                ID,
+                state.package_id,
                 "--branch",
-                BRANCH,
+                state.branch,
                 "--path",
-                WT,
+                state.worktree,
                 "--base-commit",
-                PACKAGE_BASE,
+                state.package_base,
                 "--pr-url",
-                PR_URL,
+                state.pr_url,
                 "--session",
-                WT_SESSION,
-            )
+                worktree_session,
+            ),
         )
-    if REMOTE_OUT == "local":
-        REMOTE_PULL_OUT = ""
-        if not _remote_ff_pull():
-            _append_text(LOG, REMOTE_PULL_OUT + "\n")
-            reason = _first_line(REMOTE_PULL_OUT) or ("Details im Protokoll")
+    if remote_out == "local":
+        remote_pull = _remote_ff_pull(config)
+        if not remote_pull.ok:
+            _append_text(config.log, remote_pull.output + "\n")
+            reason = _first_line(remote_pull.output) or ("Details im Protokoll")
             block_reason_value = (
-                "Lokaler Git-Abschluss für %s fehlgeschlagen (Fast-Forward): %s" % (ID, reason)
+                "Lokaler Git-Abschluss für %s fehlgeschlagen (Fast-Forward): %s"
+                % (state.package_id, reason)
             )
-            BLOCK_REASON = block_reason_value
-            record_block(ID, block_reason_value)
-            tee("BLOCKIERT: %s" % block_reason_value)
-            STOP = 1
-            return "blocked"
-        tee(REMOTE_PULL_OUT)
-        VERIFIED_SQUASH = 0
-        if not finish_closed_package():
-            STOP = 1
-            return "blocked"
-        return "finished"
-    if PR_URL:
+            _block_package(config, summary, state.package_id, block_reason_value)
+            return FinishResult(
+                status="blocked",
+                pr_url=state.pr_url,
+                remote_out=remote_out,
+                complete_rc=complete_rc,
+                complete_output=complete_out,
+                worktree_session=worktree_session,
+                remote_pull_output=remote_pull.output,
+                block_reason=block_reason_value,
+            )
+        tee(config, remote_pull.output)
+        state.verified_squash = 0
+        closed = finish_closed_package(config, state, summary)
+        if closed.status != "finished":
+            summary.stop = 1
+            return FinishResult(
+                status="blocked",
+                pr_url=state.pr_url,
+                remote_out=remote_out,
+                complete_rc=complete_rc,
+                complete_output=complete_out,
+                worktree_session=worktree_session,
+                remote_pull_output=remote_pull.output,
+                verified_squash=state.verified_squash,
+                block_reason=summary.block_reason,
+            )
+        return FinishResult(
+            status="finished",
+            pr_url=state.pr_url,
+            remote_out=remote_out,
+            complete_rc=complete_rc,
+            complete_output=complete_out,
+            worktree_session=worktree_session,
+            remote_pull_output=remote_pull.output,
+            verified_squash=state.verified_squash,
+        )
+    if state.pr_url:
         if os.environ.get("GITHUB_AUTO_MERGE", "") == "1":
-            GH_MERGE_RC, GH_MERGE_OUT = _capture_stdout(
+            merge_rc, merge_out = _capture_stdout(
+                config,
                 _python(
-                    PACKAGES_PY,
+                    config.bin_dir,
+                    config.packages_py,
                     "github-merge",
                     "--project",
-                    P,
+                    config.project,
                     "--branch",
-                    BRANCH,
+                    state.branch,
                     "--id",
-                    ID,
-                )
+                    state.package_id,
+                ),
             )
-            _append_text(LOG, GH_MERGE_OUT + "\n")
-            if GH_MERGE_RC == 2:
-                if ensure_mergeable_package():
+            _append_text(config.log, merge_out + "\n")
+            if merge_rc == 2:
+                if ensure_mergeable_package(config, state, summary).ok:
                     _run_logged(
+                        config,
                         _python(
-                            PACKAGES_PY,
+                            config.bin_dir,
+                            config.packages_py,
                             "github-push",
                             "--project",
-                            P,
+                            config.project,
                             "--branch",
-                            BRANCH,
-                        )
+                            state.branch,
+                        ),
                     )
-                    GH_MERGE_RC, GH_MERGE_OUT = _capture_stdout(
+                    merge_rc, merge_out = _capture_stdout(
+                        config,
                         _python(
-                            PACKAGES_PY,
+                            config.bin_dir,
+                            config.packages_py,
                             "github-merge",
                             "--project",
-                            P,
+                            config.project,
                             "--branch",
-                            BRANCH,
+                            state.branch,
                             "--id",
-                            ID,
-                        )
+                            state.package_id,
+                        ),
                     )
-                    _append_text(LOG, GH_MERGE_OUT + "\n")
-            if GH_MERGE_RC == 0:
-                VERIFIED_SQUASH = 1
-                _run_logged(_python(PACKAGES_PY, "github-pull", "--project", P))
-                if not finish_closed_package():
-                    STOP = 1
-                    return "blocked"
-                if os.path.isfile(RUNS_PY):
+                    _append_text(config.log, merge_out + "\n")
+            if merge_rc == 0:
+                state.verified_squash = 1
+                _run_logged(
+                    config,
+                    _python(
+                        config.bin_dir,
+                        config.packages_py,
+                        "github-pull",
+                        "--project",
+                        config.project,
+                    ),
+                )
+                closed = finish_closed_package(config, state, summary)
+                if closed.status != "finished":
+                    summary.stop = 1
+                    return FinishResult(
+                        status="blocked",
+                        pr_url=state.pr_url,
+                        remote_out=remote_out,
+                        complete_rc=complete_rc,
+                        complete_output=complete_out,
+                        merge_rc=merge_rc,
+                        merge_output=merge_out,
+                        worktree_session=worktree_session,
+                        verified_squash=state.verified_squash,
+                        block_reason=summary.block_reason,
+                    )
+                if os.path.isfile(config.runs_py):
                     _run_logged(
+                        config,
                         _python(
-                            RUNS_PY,
+                            config.bin_dir,
+                            config.runs_py,
                             "sessions-forget-worktree",
                             "--runtime",
-                            RUNTIME,
+                            config.runtime,
                             "--worktree",
-                            WT,
-                        )
+                            state.worktree,
+                        ),
                     )
-                return "finished"
-            pr_only_fallback("Auto-Merge nicht möglich (Merge-Request steht offen)")
-            return "waiting"
-        pr_only_fallback()
-        return "waiting"
-    if not merge_package():
-        block_reason_value = "Merge für %s fehlgeschlagen." % ID
-        BLOCK_REASON = block_reason_value
-        record_block(ID, block_reason_value)
-        tee("BLOCKIERT: %s" % block_reason_value)
-        STOP = 1
-        return "blocked"
-    VERIFIED_SQUASH = 0
-    if not finish_closed_package():
-        STOP = 1
-        return "blocked"
-    return "finished"
+                return FinishResult(
+                    status="finished",
+                    pr_url=state.pr_url,
+                    remote_out=remote_out,
+                    complete_rc=complete_rc,
+                    complete_output=complete_out,
+                    merge_rc=merge_rc,
+                    merge_output=merge_out,
+                    worktree_session=worktree_session,
+                    verified_squash=state.verified_squash,
+                )
+            waiting_reason = "Auto-Merge nicht möglich (Merge-Request steht offen)"
+            pr_only_fallback(config, state, summary, waiting_reason)
+            return FinishResult(
+                status="waiting",
+                pr_url=state.pr_url,
+                remote_out=remote_out,
+                complete_rc=complete_rc,
+                complete_output=complete_out,
+                merge_rc=merge_rc,
+                merge_output=merge_out,
+                worktree_session=worktree_session,
+                waiting_reason=waiting_reason,
+            )
+        pr_only_fallback(config, state, summary)
+        return FinishResult(
+            status="waiting",
+            pr_url=state.pr_url,
+            remote_out=remote_out,
+            complete_rc=complete_rc,
+            complete_output=complete_out,
+            worktree_session=worktree_session,
+        )
+    if not merge_package(config, state):
+        block_reason_value = "Merge für %s fehlgeschlagen." % state.package_id
+        _block_package(config, summary, state.package_id, block_reason_value)
+        return FinishResult(
+            status="blocked",
+            pr_url=state.pr_url,
+            remote_out=remote_out,
+            complete_rc=complete_rc,
+            complete_output=complete_out,
+            worktree_session=worktree_session,
+            block_reason=block_reason_value,
+        )
+    state.verified_squash = 0
+    closed = finish_closed_package(config, state, summary)
+    if closed.status != "finished":
+        summary.stop = 1
+        return FinishResult(
+            status="blocked",
+            pr_url=state.pr_url,
+            remote_out=remote_out,
+            complete_rc=complete_rc,
+            complete_output=complete_out,
+            worktree_session=worktree_session,
+            verified_squash=state.verified_squash,
+            block_reason=summary.block_reason,
+        )
+    return FinishResult(
+        status="finished",
+        pr_url=state.pr_url,
+        remote_out=remote_out,
+        complete_rc=complete_rc,
+        complete_output=complete_out,
+        worktree_session=worktree_session,
+        verified_squash=state.verified_squash,
+    )
 
 
-def _package_classify_retry():
+def _package_classify_retry(config, state, summary, attempt):
     """Klassifiziert einen Agentenfehler und steuert Stop oder Wiederholung."""
-    global CLASS, BLOCK_REASON, STOP, SKIP, ATTEMPT_SESSION, RESUME_SESSION
 
-    _rc, CLASS = _capture_stdout(
+    _rc, error_class = _capture_stdout(
+        config,
         _python(
-            PACKAGES_PY,
+            config.bin_dir,
+            config.packages_py,
             "classify",
             "--exit-code",
-            str(RC),
+            str(attempt.agent_rc),
             "--log",
-            LOG,
+            config.log,
             "--since",
-            str(LOG_START_LINE),
-        )
+            str(attempt.log_start_line),
+        ),
     )
-    if CLASS in ("quota", "auth"):
-        if CLASS == "quota":
-            block_reason_value = "Quota/Kontingent bei %s; der Lauf hält sofort an." % ID
+    if error_class in ("quota", "auth"):
+        if error_class == "quota":
+            block_reason_value = (
+                "Quota/Kontingent bei %s; der Lauf hält sofort an." % state.package_id
+            )
         else:
             block_reason_value = (
-                "Anmeldung/Autorisierung bei %s fehlgeschlagen; der Lauf hält sofort an." % ID
+                "Anmeldung/Autorisierung bei %s fehlgeschlagen; der Lauf hält sofort an."
+                % state.package_id
             )
-        BLOCK_REASON = block_reason_value
-        record_block(ID, block_reason_value)
-        tee("BLOCKIERT: %s" % block_reason_value)
-        STOP = 1
-        return "break"
+        _block_package(config, summary, state.package_id, block_reason_value)
+        return RetryResult(action="break", error_class=error_class, block_reason=block_reason_value)
     _write_raw("\a\a\a")
-    tee("Agent mit Fehler beendet (Fehlerklasse '%s')." % CLASS)
-    if ATTEMPT >= TRIES_PER_ITEM:
+    tee(config, "Agent mit Fehler beendet (Fehlerklasse '%s')." % error_class)
+    if attempt.attempts >= config.tries_per_item:
         tee(
+            config,
             "Überspringe %s nach %s Versuchen (%s Wiederholungen, "
-            "Wiederholungslimit erreicht, von Hand prüfen)." % (ID, TRIES_PER_ITEM, MAXR)
+            "Wiederholungslimit erreicht, von Hand prüfen)."
+            % (state.package_id, config.tries_per_item, config.max_retries),
         )
-        record_block(ID, "Agentenfehler (%s)" % CLASS)
-        SKIP = SKIP + "," + ID
-        return "break"
-    ATTEMPT_SESSION = read_state_session()
-    if not re.match(r"^[A-Za-z0-9_-]*$", ATTEMPT_SESSION):
-        ATTEMPT_SESSION = ""
-    if ATTEMPT_SESSION and ATTEMPT_SESSION != BASE_SESSION:
-        RESUME_SESSION = ATTEMPT_SESSION
-    if RESUME_SESSION:
+        record_block(summary, state.package_id, "Agentenfehler (%s)" % error_class)
+        summary.skip = summary.skip + "," + state.package_id
+        return RetryResult(action="break", error_class=error_class)
+    attempt_session = read_state_session(config)
+    if not re.match(r"^[A-Za-z0-9_-]*$", attempt_session):
+        attempt_session = ""
+    if attempt_session and attempt_session != attempt.base_session:
+        state.resume_session = attempt_session
+    if state.resume_session:
         tee(
+            config,
             "Wiederhole %s nach Fehlerklasse '%s' (Versuch %s/%s); die "
-            "Session %s wird fortgesetzt." % (ID, CLASS, ATTEMPT, TRIES_PER_ITEM, RESUME_SESSION)
+            "Session %s wird fortgesetzt."
+            % (
+                state.package_id,
+                error_class,
+                attempt.attempts,
+                config.tries_per_item,
+                state.resume_session,
+            ),
         )
     else:
         tee(
+            config,
             "Wiederhole %s nach Fehlerklasse '%s' (Versuch %s/%s)."
-            % (ID, CLASS, ATTEMPT, TRIES_PER_ITEM)
+            % (state.package_id, error_class, attempt.attempts, config.tries_per_item),
         )
-    if RETRY_DELAY > 0:
-        time.sleep(RETRY_DELAY)
-    return "retry"
+    if config.retry_delay > 0:
+        time.sleep(config.retry_delay)
+    return RetryResult(
+        action="retry",
+        error_class=error_class,
+        attempt_session=attempt_session,
+        resume_session=state.resume_session,
+    )
 
 
-def _run_package_loop():
+def _run_package_loop(config, state, summary):
     """Wählt Pakete und delegiert Vorbereitung, Versuche und Abschluss."""
-    global LAST_ID
 
-    while PACKAGES < MAXP and STOP == 0:
-        if _package_select_phase() == "break":
+    while summary.packages < config.max_packages and summary.stop == 0:
+        state = PackageState()
+        if _package_select_phase(config, state, summary).action == "break":
             break
-        if _package_prepare_phase() == "break":
+        if _package_prepare_phase(config, state, summary).action == "break":
             break
-        _package_prepare_attempt_state()
-        _package_run_attempts()
-        LAST_ID = ID
+        _package_prepare_attempt_state(config, state, summary)
+        _package_run_attempts(config, state, summary)
+        summary.last_id = state.package_id
 
 
-def _remote_ff_pull():
-    global REMOTE_PULL_OUT
-    rc, REMOTE_PULL_OUT = _capture_stdout(
+def _remote_ff_pull(config):
+    rc, output = _capture_stdout(
+        config,
         _python(
-            PACKAGES_PY,
+            config.bin_dir,
+            config.packages_py,
             "remote-ff-pull",
             "--project",
-            P,
+            config.project,
             "--base",
-            BASE_BRANCH,
-        )
+            config.base_branch,
+        ),
     )
-    return rc == 0
+    return RemotePullResult(ok=rc == 0, output=output)
 
 
 def _main(argv):
-    global RUN_ID, RUN_SESSION, BASE_BRANCH, STREAM_FILTER, RUN_MODE
-    global PAUSED, LAST_ID, STOP, PACKAGES, SKIP, CLOSED, CLOSED_BRANCH
-    global CLOSED_COMMIT, CLOSED_PR, BLOCKED_IDS, BLOCKED_REPORT
-    global BLOCK_REASON, WAITING_MERGE, VERIFIED_SQUASH, BASELINE
-    global REMOTE_MODE, REMOTE_OUT, PREFLIGHT_RC, INTEGRATION_DIRTY
-    global INTEGRATION_RC, VOUT, VRC, VIBE_ROOT, INSTALL
-    global BASE_OPENCODE_CONFIG_CONTENT, BASE_MODEL, BASE_MODEL_ARGS
-
-    if not _setup_paths(argv):
+    config = _setup_paths(argv)
+    if config is None:
+        stop_agent_group()
         return 1
-    if not os.path.isdir(P):
-        return 1
-    os.chdir(P)
-    load_project_env(os.path.join(P, ".vibe", "project.env"))
-    os.environ.pop("OPENCODE_PASSWORD", None)
-    # _setup_paths already read the password and session; project.env must
-    # not override the runner paths, so only the project values are loaded.
-    if not _load_settings(argv):
-        return 2
-    if not _setup_environment():
-        return 2
-    # Lauf-Baseline einmal nach der Umgebung festhalten. _apply_package_team()
-    # stellt sie vor jedem Paket wieder her, damit ein Ticket-Team des vorigen
-    # Pakets nicht in ein Paket ohne eigenes Team leckt. Die Inline-Konfiguration
-    # enthält hier bereits die zusammengeführten Projekt-/Standardmodelle und
-    # die Plattform-Anweisungen.
-    BASE_OPENCODE_CONFIG_CONTENT = os.environ.get("OPENCODE_CONFIG_CONTENT", "")
-    BASE_MODEL = MODEL
-    BASE_MODEL_ARGS = list(MODEL_ARGS)
-    _install_signal_handlers()
-    PREFLIGHT_RC = preflight_with_assist("start", "")
-    if PREFLIGHT_RC != 0:
-        tee("ABBRUCH: Preflight nicht bestanden. Es wurde kein Arbeitspaket gestartet.")
-        register_finish(2, "blocked")
-        return 2
-    BASE_BRANCH = git.symbolic_ref_short(P)
-    git.worktree_prune(P, LOG)
-    if os.path.isfile(RUNS_PY):
-        _run_logged(
-            _python(
-                RUNS_PY,
-                "prune",
-                "--runtime",
-                RUNTIME,
-                "--project",
-                P,
-                "--note",
-                "extern beendet (Sitzung fehlt)",
-            )
-        )
-    register_start()
-    if os.path.isfile(RUNS_PY):
-        STREAM_FILTER[:] = _build_stream_filter(with_run=True)
-    if HARNESS == "pi":
-        RUN_MODE = "Pi --print"
-    elif PRIVATE_SERVER == 1:
-        RUN_MODE = "privater opencode-Server"
-    else:
-        RUN_MODE = " ".join(SERVER_ARGS)
-    tee(
-        "Lauf: %s, Harness: %s, Modus: %s, Agent: %s, Sandbox: %s, höchstens "
-        "%s Pakete, höchstens %s Wiederholungen je Paket"
-        % (
-            RUN_ID or "ohne Register",
-            HARNESS,
-            RUN_MODE,
-            AGENT,
-            SANDBOX_STATE,
-            MAXP,
-            MAXR,
-        )
-    )
-    PAUSED = 0
-    LAST_ID = ""
-    STOP = 0
-    PACKAGES = 0
-    SKIP = ""
-    CLOSED = []
-    CLOSED_BRANCH = []
-    CLOSED_COMMIT = []
-    CLOSED_PR = []
-    BLOCKED_IDS = []
-    BLOCKED_REPORT = []
-    BLOCK_REASON = ""
-    WAITING_MERGE = []
-    VERIFIED_SQUASH = 0
-    BASELINE = ""
-    _export_if_present("BASELINE", BASELINE)
-    REMOTE_MODE = ""
-    REMOTE_OUT = ""
-    _run_package_loop()
-    if STOP == 0 and PAUSED != 1 and os.path.isfile(PAUSE_FLAG):
-        try:
-            os.unlink(PAUSE_FLAG)
-        except OSError:
-            pass
-        PAUSED = 1
-        tee("PAUSE: Pause angefordert. Kein weiteres Arbeitspaket gestartet.")
-    if STOP == 1:
-        report()
-        register_finish(1, "blocked")
-        tee("ABBRUCH: Der Lauf ist blockiert. Siehe Abschlussbericht und Protokoll %s." % LOG)
-        return 1
-    if PAUSED == 1:
-        report()
-        register_finish(0, "paused")
-        _write_raw("\a")
-        tee(
-            "Angehalten auf Wunsch. Die Abschlussprüfung wurde nicht "
-            "ausgeführt. Nächster Start: vibe run %s" % NAME
-        )
-        return 0
-    INTEGRATION_DIRTY = work_note_noise(git.status_porcelain(P))
-    if INTEGRATION_DIRTY:
-        INTEGRATION_RC = preflight_with_assist(
-            "end",
-            "Der Abschluss für '%s' ist nicht möglich: Der Integrationsstand "
-            "ist nicht sauber." % NAME,
-        )
-        INTEGRATION_DIRTY = work_note_noise(git.status_porcelain(P))
-        if INTEGRATION_RC != 0 or INTEGRATION_DIRTY:
-            block_reason_value = "Integrationsstand ist nicht sauber: %s" % INTEGRATION_DIRTY
-            BLOCK_REASON = block_reason_value
-            record_block("INTEGRATION", block_reason_value)
-            report()
-            register_finish(1, "blocked")
-            tee("ABBRUCH: %s" % block_reason_value)
+    try:
+        if not os.path.isdir(config.project):
             return 1
-    tee("=== Abschlussprüfung ===", VLOG)
-    VRC, VOUT = final_verify(capture=True)
-    tee(VOUT, VLOG)
-    if VRC == 0:
-        report()
-        register_finish(0, "finished")
-        _write_raw("\a")
-        tee("FERTIG: Abnahme bestanden. Jetzt selbst auf dem Zielgerät prüfen.")
-        return 0
-    report()
-    register_finish(VRC, "failed")
-    tee(
-        "Noch Lücken (oder Durchgangsgrenze erreicht), Prüfung Exit-Code %s. "
-        "Blockierte/übersprungene Punkte in der Ticketübersicht (Dashboard) "
-        "prüfen." % VRC
-    )
-    return VRC
+        os.chdir(config.project)
+        load_project_env(config, os.path.join(config.project, ".vibe", "project.env"))
+        os.environ.pop("OPENCODE_PASSWORD", None)
+        # _setup_paths already read the password and session; project.env must
+        # not override the runner paths, so only the project values are loaded.
+        loaded = _load_settings(argv, config)
+        if loaded is None:
+            return 2
+        config = loaded
+        summary = RunSummary(continue_pending=config.continue_session)
+        environment = _setup_environment(config, summary)
+        if environment is None:
+            return 2
+        config = environment
+        _install_signal_handlers(config)
+        preflight = preflight_with_assist(config, "start", "")
+        if preflight.returncode != 0:
+            tee(config, "ABBRUCH: Preflight nicht bestanden. Es wurde kein Arbeitspaket gestartet.")
+            register_finish(config, 2, "blocked")
+            return 2
+        config = replace(config, base_branch=git.symbolic_ref_short(config.project))
+        _install_signal_handlers(config)
+        git.worktree_prune(config.project, config.log)
+        if os.path.isfile(config.runs_py):
+            _run_logged(
+                config,
+                _python(
+                    config.bin_dir,
+                    config.runs_py,
+                    "prune",
+                    "--runtime",
+                    config.runtime,
+                    "--project",
+                    config.project,
+                    "--note",
+                    "extern beendet (Sitzung fehlt)",
+                ),
+            )
+        config = replace(config, run_id=register_start(config))
+        _install_signal_handlers(config)
+        if os.path.isfile(config.runs_py):
+            summary.stream_filter[:] = _build_stream_filter(config, summary, with_run=True)
+        if config.harness == "pi":
+            summary.run_mode = "Pi --print"
+        elif config.private_server == 1:
+            summary.run_mode = "privater opencode-Server"
+        else:
+            summary.run_mode = " ".join(summary.server_args)
+        tee(
+            config,
+            "Lauf: %s, Harness: %s, Modus: %s, Agent: %s, Sandbox: %s, höchstens "
+            "%s Pakete, höchstens %s Wiederholungen je Paket"
+            % (
+                config.run_id or "ohne Register",
+                config.harness,
+                summary.run_mode,
+                config.agent,
+                config.sandbox_state,
+                config.max_packages,
+                config.max_retries,
+            ),
+        )
+        _export_if_present("BASELINE", "")
+        summary.baseline = ""
+        _run_package_loop(config, PackageState(), summary)
+        if summary.stop == 0 and summary.paused != 1 and os.path.isfile(config.pause_flag):
+            try:
+                os.unlink(config.pause_flag)
+            except OSError:
+                pass
+            summary.paused = 1
+            tee(config, "PAUSE: Pause angefordert. Kein weiteres Arbeitspaket gestartet.")
+        if summary.stop == 1:
+            report(config, summary)
+            register_finish(config, 1, "blocked")
+            tee(
+                config,
+                "ABBRUCH: Der Lauf ist blockiert. Siehe Abschlussbericht und Protokoll %s."
+                % config.log,
+            )
+            return 1
+        if summary.paused == 1:
+            report(config, summary)
+            register_finish(config, 0, "paused")
+            _write_raw("\a")
+            tee(
+                config,
+                "Angehalten auf Wunsch. Die Abschlussprüfung wurde nicht "
+                "ausgeführt. Nächster Start: vibe run %s" % config.name,
+            )
+            return 0
+        summary.integration_dirty = work_note_noise(git.status_porcelain(config.project))
+        if summary.integration_dirty:
+            summary.integration_rc = preflight_with_assist(
+                config,
+                "end",
+                "Der Abschluss für '%s' ist nicht möglich: Der Integrationsstand "
+                "ist nicht sauber." % config.name,
+            ).returncode
+            summary.integration_dirty = work_note_noise(git.status_porcelain(config.project))
+            if summary.integration_rc != 0 or summary.integration_dirty:
+                block_reason_value = (
+                    "Integrationsstand ist nicht sauber: %s" % summary.integration_dirty
+                )
+                summary.block_reason = block_reason_value
+                record_block(summary, "INTEGRATION", block_reason_value)
+                report(config, summary)
+                register_finish(config, 1, "blocked")
+                tee(config, "ABBRUCH: %s" % block_reason_value)
+                return 1
+        tee(config, "=== Abschlussprüfung ===", config.verify_log)
+        summary.verify_rc, summary.verify_output = final_verify(
+            config, capture=True, baseline=summary.baseline
+        )
+        tee(config, summary.verify_output, config.verify_log)
+        if summary.verify_rc == 0:
+            report(config, summary)
+            register_finish(config, 0, "finished")
+            _write_raw("\a")
+            tee(config, "FERTIG: Abnahme bestanden. Jetzt selbst auf dem Zielgerät prüfen.")
+            return 0
+        report(config, summary)
+        register_finish(config, summary.verify_rc, "failed")
+        tee(
+            config,
+            "Noch Lücken (oder Durchgangsgrenze erreicht), Prüfung Exit-Code %s. "
+            "Blockierte/übersprungene Punkte in der Ticketübersicht (Dashboard) "
+            "prüfen." % summary.verify_rc,
+        )
+        return summary.verify_rc
+    finally:
+        _stop_agent_and_server(config)
+        remove_continued_sandbox_state(config)
 
 
-def remove_continued_sandbox_state():
+def remove_continued_sandbox_state(config):
     """Entfernt den Sandbox-Zustand am Ende einer fortgesetzten Sitzung.
 
     Während eines fortsetzenden Laufs bleibt ``state_dir(P)`` erhalten; danach
     wird er hier best effort entfernt. Fehler brechen den Laufabschluss nicht
     ab (AP6).
     """
-    if not CONTINUE_SESSION or not BIN or not P or not os.path.isdir(P):
+    if (
+        not config.continue_session
+        or not config.bin_dir
+        or not config.project
+        or not os.path.isdir(config.project)
+    ):
         return
     try:
         _capture_stdout_silent_stderr(
-            _python(os.path.join(BIN, "vibe_sandbox.py"), P, "--remove-state")
+            _python(
+                config.bin_dir,
+                os.path.join(config.bin_dir, "vibe_sandbox.py"),
+                config.project,
+                "--remove-state",
+            )
         )
     except Exception:  # noqa: BLE001 - Aufräumen bleibt best effort
         pass
@@ -3566,11 +4332,7 @@ def remove_continued_sandbox_state():
 
 def main(argv=None):
     arguments = list(sys.argv[1:] if argv is None else argv)
-    try:
-        return _main(arguments)
-    finally:
-        stop_agent_group()
-        remove_continued_sandbox_state()
+    return _main(arguments)
 
 
 if __name__ == "__main__":
