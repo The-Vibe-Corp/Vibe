@@ -4,7 +4,7 @@ The UI polls the project list every 5 s and the project detail every 2 s. Under
 load, overlapping polls used to start one synchronous git subprocess per
 project and request. These tests pin the server-side hardening:
 
-* at most ``vibe_core.GIT_MAX_CONCURRENCY`` git subprocesses run at once,
+* at most ``vibe_git.GIT_MAX_CONCURRENCY`` git subprocesses run at once,
 * UI git calls use a short timeout instead of the 60/120 s CLI defaults,
 * ``vibe_services`` caches the per-project git tuple for a short TTL,
   computes a cold value only once for parallel callers and serves a stale
@@ -28,7 +28,7 @@ PKG = SRC / "vibe"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from vibe import vibe_core  # noqa: E402 - path must be on sys.path first
+from vibe import vibe_git  # noqa: E402 - path must be on sys.path first
 from vibe import vibe_github  # noqa: E402 - shares the same bin/ modules
 from vibe import vibe_services  # noqa: E402
 
@@ -117,11 +117,11 @@ class _RefreshingVibe:
 
 
 # ---------------------------------------------------------------------------
-# Bounded concurrency in vibe_core
+# Bounded concurrency in vibe_git
 # ---------------------------------------------------------------------------
 class GitRunConcurrencyTest(unittest.TestCase):
     def test_concurrent_git_run_never_exceeds_max_concurrency(self):
-        limit = vibe_core.GIT_MAX_CONCURRENCY
+        limit = vibe_git.GIT_MAX_CONCURRENCY
         self.assertGreaterEqual(limit, 1)
 
         active = 0
@@ -145,11 +145,11 @@ class GitRunConcurrencyTest(unittest.TestCase):
         def worker():
             try:
                 start.wait(timeout=5)
-                vibe_core.git_run("/tmp/project", "status", "--porcelain")
+                vibe_git.git_run("/tmp/project", "status", "--porcelain")
             except BaseException as error:  # noqa: BLE001 - reported below
                 errors.append(error)
 
-        with mock.patch.object(vibe_core, "run", fake_run):
+        with mock.patch.object(vibe_git, "run", fake_run):
             threads = [threading.Thread(target=worker) for _ in range(12)]
             for thread in threads:
                 thread.start()
@@ -171,10 +171,10 @@ class GitRunConcurrencyTest(unittest.TestCase):
             seen.append(timeout)
             return 0, ""
 
-        with mock.patch.object(vibe_core, "run", fake_run):
+        with mock.patch.object(vibe_git, "run", fake_run):
             self.assertEqual((0, ""),
-                             vibe_core.git_run("/tmp/project", "status",
-                                               timeout=3))
+                             vibe_git.git_run("/tmp/project", "status",
+                                              timeout=3))
 
         self.assertEqual([3], seen,
                          "git_run must pass its timeout to the subprocess call")
@@ -183,7 +183,7 @@ class GitRunConcurrencyTest(unittest.TestCase):
         # Existing run() contract used by the UI paths: a hanging git call
         # cannot hold a request for minutes once a short timeout is passed.
         started = time.monotonic()
-        code, message = vibe_core.run(["sleep", "5"], timeout=0.2)
+        code, message = vibe_git.run(["sleep", "5"], timeout=0.2)
         elapsed = time.monotonic() - started
 
         self.assertEqual(124, code, message)
@@ -192,7 +192,7 @@ class GitRunConcurrencyTest(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# vibe_core.git_info forwards its timeout to every git call
+# vibe_git.git_info forwards its timeout to every git call
 # ---------------------------------------------------------------------------
 class GitInfoTimeoutTest(unittest.TestCase):
     def _patched_git_info(self, **call_kwargs):
@@ -206,9 +206,9 @@ class GitInfoTimeoutTest(unittest.TestCase):
                 return 0, ""
             return 0, "abc1234 initial (1 day ago)"
 
-        with mock.patch.object(vibe_core, "git_run", fake_git_run), \
-                mock.patch.object(vibe_core, "ppath", return_value="/tmp/proj"):
-            info = vibe_core.git_info("proj", **call_kwargs)
+        with mock.patch.object(vibe_git, "git_run", fake_git_run), \
+                mock.patch.object(vibe_git, "ppath", return_value="/tmp/proj"):
+            info = vibe_git.git_info("proj", **call_kwargs)
         return info, seen
 
     def test_git_info_forwards_explicit_timeout_to_all_git_run_calls(self):

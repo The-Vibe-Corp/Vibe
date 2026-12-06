@@ -140,16 +140,16 @@ class AgentFixture(unittest.TestCase):
         self.cli = load_cli(self.root, self.home, self)
         # Die Versionsprüfung wird je Test frisch ausgeführt, damit Attrappen
         # nicht durch einen früheren Test verdeckt werden.
-        self.cli.vibe_core._AGENT_VERSION = None
+        self.cli.vibe_agents._AGENT_VERSION = None
         # Kein Modellaufruf und keine Anbieterabfrage in der Prüfung: das
         # Modelllisting gehört nicht zur Agentenverwaltung und würde je
         # Schreibvorgang einen opencode-Prozess starten.
-        models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])
+        models = mock.patch.object(self.cli.vibe_agents, "models_list", return_value=[])
         models.start()
         self.addCleanup(models.stop)
 
     def tearDown(self):
-        self.cli.vibe_core._AGENT_VERSION = None
+        self.cli.vibe_agents._AGENT_VERSION = None
         self.tmp.cleanup()
 
     def global_path(self, name="tester"):
@@ -520,7 +520,7 @@ class VersionAndRoleTest(AgentFixture):
             "unknown", "opencode 9.9.9 ist nicht geprüft (geprüft: 2.1.4)."
         )
         with mock.patch.object(self.cli.vibe_opencode, "probe", return_value=info):
-            self.cli.vibe_core._AGENT_VERSION = None
+            self.cli.vibe_agents._AGENT_VERSION = None
             warnings = self.cli.agent_write(
                 "global",
                 "tester",
@@ -552,7 +552,7 @@ class VersionAndRoleTest(AgentFixture):
             profile=self.cli.vibe_opencode.PROFILES["2.1.4"],
         )
         with mock.patch.object(self.cli.vibe_opencode, "probe", return_value=info):
-            self.cli.vibe_core._AGENT_VERSION = None
+            self.cli.vibe_agents._AGENT_VERSION = None
 
             warning = self.cli.agent_version_warning()
 
@@ -567,7 +567,7 @@ class VersionAndRoleTest(AgentFixture):
             profile=self.cli.vibe_opencode.PROFILES["2.1.4"],
         )
         with mock.patch.object(self.cli.vibe_opencode, "probe", return_value=info):
-            self.cli.vibe_core._AGENT_VERSION = None
+            self.cli.vibe_agents._AGENT_VERSION = None
 
             warning = self.cli.agent_version_warning()
 
@@ -914,7 +914,7 @@ def _load_legacy_cli_surface(path, name, testcase=None):
     spec = importlib.util.spec_from_loader(loader.name, loader)
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
-    from vibe import vibe_core, vibe_paths, vibe_permissions, vibe_projects, vibe_tmux
+    from vibe import vibe_agents, vibe_core, vibe_paths, vibe_permissions, vibe_projects, vibe_tmux
 
     for source in (vibe_core, vibe_projects, vibe_tmux, vibe_permissions):
         for attr, value in vars(source).items():
@@ -925,6 +925,9 @@ def _load_legacy_cli_surface(path, name, testcase=None):
     module.vibe_projects = vibe_projects
     module.vibe_tmux = vibe_tmux
     module.vibe_permissions = vibe_permissions
+    # CORE-001: ``_AGENT_VERSION`` lebt in vibe_agents; die Fassade hält nur
+    # eine wertlose Kopie.
+    module.vibe_agents = vibe_agents
     module.vibe_cli = module
     # Der frühere ``vibe_core.reset()`` leerte die prozessweiten Caches. Ohne
     # das würde die Projektzuordnung (``_pm``) das temporäre Projekt des
@@ -932,8 +935,8 @@ def _load_legacy_cli_surface(path, name, testcase=None):
     # demselben Grund frisch.
     if hasattr(vibe_core, "_pm"):
         vibe_core._pm.clear()
-    if hasattr(vibe_core, "_AGENT_VERSION"):
-        vibe_core._AGENT_VERSION = None
+    if hasattr(vibe_agents, "_AGENT_VERSION"):
+        vibe_agents._AGENT_VERSION = None
     if testcase is not None:
         pin_current_paths(testcase, module)
     return module
@@ -1091,13 +1094,13 @@ class Ap03Fixture(unittest.TestCase):
         self.project = self.make_project("proj")
         self.other = self.make_project("other")
         self.cli = load_cli_agent_files(self.root, self.home, self)
-        self.cli.vibe_core._AGENT_VERSION = None
-        models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])
+        self.cli.vibe_agents._AGENT_VERSION = None
+        models = mock.patch.object(self.cli.vibe_agents, "models_list", return_value=[])
         models.start()
         self.addCleanup(models.stop)
 
     def tearDown(self):
-        self.cli.vibe_core._AGENT_VERSION = None
+        self.cli.vibe_agents._AGENT_VERSION = None
         self.tmp.cleanup()
 
     def make_project(self, name):
@@ -1939,13 +1942,13 @@ class RoleCatalogTest(unittest.TestCase):
             "TYPE=generic\n", encoding="utf-8"
         )
         self.cli = load_cli_roles(self.root, self.home, self)
-        self.cli.vibe_core._AGENT_VERSION = None
-        models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])
+        self.cli.vibe_agents._AGENT_VERSION = None
+        models = mock.patch.object(self.cli.vibe_agents, "models_list", return_value=[])
         models.start()
         self.addCleanup(models.stop)
 
     def tearDown(self):
-        self.cli.vibe_core._AGENT_VERSION = None
+        self.cli.vibe_agents._AGENT_VERSION = None
         self.tmp.cleanup()
 
     def write_global(self, name, text=AGENT_BASE_ap17):
@@ -2494,7 +2497,14 @@ def load_cli_ap2(vibe_root, home, testcase=None):
         # Der frühere Einstiegspunkt reexportierte die Oberfläche von Kern,
         # Projekten, tmux und Rechten. Für diese Tests bilden wir denselben
         # Namensraum aus den Paketmodulen nach.
-        from vibe import vibe_core, vibe_paths, vibe_permissions, vibe_projects, vibe_tmux
+        from vibe import (
+            vibe_agents,
+            vibe_core,
+            vibe_paths,
+            vibe_permissions,
+            vibe_projects,
+            vibe_tmux,
+        )
 
         for source in (vibe_core, vibe_projects, vibe_tmux, vibe_permissions):
             for name, value in vars(source).items():
@@ -2505,13 +2515,16 @@ def load_cli_ap2(vibe_root, home, testcase=None):
         module.vibe_projects = vibe_projects
         module.vibe_tmux = vibe_tmux
         module.vibe_permissions = vibe_permissions
+        # CORE-001: Agentenversion und Modellliste der Agentenpfade liegen in
+        # vibe_agents; die Fassade hält nur Kopien.
+        module.vibe_agents = vibe_agents
         module.vibe_cli = module
         # Wie in ``_load_legacy_cli_surface``: die früheren Caches leeren,
         # damit die Projektzuordnung nicht aus dem vorigen Test stammt.
         if hasattr(vibe_core, "_pm"):
             vibe_core._pm.clear()
-        if hasattr(vibe_core, "_AGENT_VERSION"):
-            vibe_core._AGENT_VERSION = None
+        if hasattr(vibe_agents, "_AGENT_VERSION"):
+            vibe_agents._AGENT_VERSION = None
         if testcase is not None:
             pin_current_paths(testcase, module)
     finally:
@@ -2735,13 +2748,13 @@ class CliFixture(unittest.TestCase):
         self.project = self.make_project("proj")
         self.other = self.make_project("other")
         self.cli = load_cli_ap2(self.root, self.home, self)
-        self.cli.vibe_core._AGENT_VERSION = None
-        models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])
+        self.cli.vibe_agents._AGENT_VERSION = None
+        models = mock.patch.object(self.cli.vibe_agents, "models_list", return_value=[])
         models.start()
         self.addCleanup(models.stop)
 
     def tearDown(self):
-        self.cli.vibe_core._AGENT_VERSION = None
+        self.cli.vibe_agents._AGENT_VERSION = None
         self.tmp.cleanup()
 
     def make_project(self, name):
@@ -4577,14 +4590,14 @@ class SubagentPermissionFixture(unittest.TestCase):
         self.agents.mkdir(parents=True)
         self.project = self.make_project("proj")
         self.cli = load_cli_b7(self.root, self.home, self)
-        self.cli.vibe_core._AGENT_VERSION = None
+        self.cli.vibe_agents._AGENT_VERSION = None
         # Kein opencode-Prozess und keine Anbieterabfrage in der Prüfung.
-        models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])
+        models = mock.patch.object(self.cli.vibe_agents, "models_list", return_value=[])
         models.start()
         self.addCleanup(models.stop)
 
     def tearDown(self):
-        self.cli.vibe_core._AGENT_VERSION = None
+        self.cli.vibe_agents._AGENT_VERSION = None
         self.tmp.cleanup()
 
     def make_project(self, name):
@@ -4976,7 +4989,7 @@ class SubagentPermissionApiTest(unittest.TestCase):
         cls.token = token_file.read_text(encoding="utf-8").strip()
         # Nur zum Auswerten von ``agent_task_policy``; der Server läuft separat.
         cls.cli = load_cli_b7(cls.root, cls.home, cls)
-        cls.cli.vibe_core._AGENT_VERSION = None
+        cls.cli.vibe_agents._AGENT_VERSION = None
 
     @classmethod
     def tearDownClass(cls):
@@ -5327,13 +5340,13 @@ class F32Fixture(unittest.TestCase):
         self.project = self.make_project("proj")
         self.other = self.make_project("other")
         self.cli = load_cli_f32(self.root, self.home, self)
-        self.cli.vibe_core._AGENT_VERSION = None
-        models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])
+        self.cli.vibe_agents._AGENT_VERSION = None
+        models = mock.patch.object(self.cli.vibe_agents, "models_list", return_value=[])
         models.start()
         self.addCleanup(models.stop)
 
     def tearDown(self):
-        self.cli.vibe_core._AGENT_VERSION = None
+        self.cli.vibe_agents._AGENT_VERSION = None
         self.tmp.cleanup()
 
     def make_project(self, name):
@@ -6443,14 +6456,14 @@ class AgentBackupFixture(unittest.TestCase):
         (self.proj / ".vibe" / "project.env").write_text(
             "TYPE=generic\nAGENT=tester\n", encoding="utf-8")
         self.cli = load_cli_f33(self.root, self.home, self)
-        self.cli.vibe_core._AGENT_VERSION = None
+        self.cli.vibe_agents._AGENT_VERSION = None
         # Kein Modelllisting: die Sicherung gehört nicht zur Modellprüfung.
-        models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])
+        models = mock.patch.object(self.cli.vibe_agents, "models_list", return_value=[])
         models.start()
         self.addCleanup(models.stop)
 
     def tearDown(self):
-        self.cli.vibe_core._AGENT_VERSION = None
+        self.cli.vibe_agents._AGENT_VERSION = None
         self.tmp.cleanup()
 
     def global_path(self, name="tester"):

@@ -48,6 +48,13 @@ MODULE = [
     "vibe_storage.py",
 ]
 
+# CORE-001: Die neuen Domänenmodule (``vibe_git``, ``vibe_agent_rules``,
+# ``vibe_agents``, ``vibe_costs``) bleiben bewusst außerhalb dieser Liste.
+# pylint meldet dort Befunde außerhalb der Ausnahmeliste (u. a.
+# missing-function-docstring, protected-access, raise-missing-from); sie hier
+# aufzunehmen würde das bestehende Gate ohne vorherige Bereinigung rot machen.
+# ``ruff check src/vibe`` prüft sie bereits.
+
 # Der Kern trug die dynamische Importreihenfolge (sys.path.insert plus
 # Kopfimporte der Geschwistermodule). Nach dem Umzug in ein Paket darf es
 # diese Unterdrückung nicht mehr geben.

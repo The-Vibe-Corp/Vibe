@@ -65,6 +65,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -1893,3 +1894,134 @@ def _remote_branch_exists(project, branch):
 def quote(value):
     """Sicherer Pfad-Anteil in GitHub-URLs (owner/name bleibt lesbar)."""
     return urllib.parse.quote(str(value), safe="/")
+
+
+def github_env_path(name):
+    """Pfad der Projektkonfiguration (``.vibe/project.env``)."""
+    from vibe.vibe_projects import ppath  # pylint: disable=import-outside-toplevel
+
+    return os.path.join(ppath(name), ".vibe", "project.env")
+
+def github_status(name):
+    """Zustandsansicht mit bewusstem Fern-Abgleich: ls-remote (kein Merge)."""
+    from vibe.vibe_projects import ppath  # pylint: disable=import-outside-toplevel
+
+    return status(ppath(name))
+
+def github_branches(name):
+    """Branch-Übersicht des Projekts."""
+    from vibe.vibe_projects import ppath  # pylint: disable=import-outside-toplevel
+
+    return branches(ppath(name))
+
+def github_link(name, url):
+    """Neue/aktualisierte GitHub-Verknüpfung: Remote origin + Konfiguration."""
+    from vibe.vibe_projects import ppath, set_env_values  # pylint: disable=import-outside-toplevel
+
+    slug = parse_remote_url(url)
+    rc, out = git(ppath(name), "remote", "get-url", "origin")
+    if rc == 0:
+        rc, out = git(ppath(name), "remote", "set-url", "origin", url)
+    else:
+        rc, out = git(ppath(name), "remote", "add", "origin", url)
+    if rc != 0:
+        raise ValueError("Git-Remote konnte nicht gesetzt werden: " + (out or "unbekannt"))
+    # origin/HEAD gleich mit versorgen, damit der Merge-Request-Fluss
+    # (auch aus der Oberfläche) ohne Vorarbeit eine Basis kennt.
+    set_head_default(ppath(name))
+    # AP4 (T-G3): Upstream für lokale Branches mit origin-Pendant best effort
+    # setzen; Fehler werden gesammelt und sind nicht fatal.
+    upstream_errors = []
+    rc, out = git(
+        ppath(name), "for-each-ref", "refs/heads", "--format=%(refname:short)"
+    )
+    if rc == 0:
+        for local_branch in out.splitlines():
+            local_branch = local_branch.strip()
+            if not local_branch:
+                continue
+            rc_remote, _ = git(
+                ppath(name),
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                "refs/remotes/origin/" + local_branch,
+            )
+            if rc_remote != 0:
+                continue
+            rc_set, set_out = git(
+                ppath(name), "branch", "--set-upstream-to", "origin/" + local_branch, local_branch
+            )
+            if rc_set != 0:
+                upstream_errors.append(local_branch + ": " + (set_out or "unbekannter Fehler"))
+    for error in upstream_errors:
+        print("WARNUNG: Upstream konnte nicht gesetzt werden: " + error, file=sys.stderr)
+    values = {"GITHUB_ENABLED": "1"}
+    if slug:
+        values["GITHUB_REPO"] = slug
+    set_env_values(name, values)
+    return github_status(name)
+
+def github_unlink(name):
+    """Löst die GitHub-Verknüpfung (Remote origin + Schlüssel) ohne Fremdänderungen."""
+    from vibe.vibe_projects import ppath, set_env_values  # pylint: disable=import-outside-toplevel
+
+    rc, out = git(ppath(name), "remote", "remove", "origin")
+    if rc != 0 and "No such remote" not in out:
+        raise ValueError("Git-Remote konnte nicht entfernt werden: " + (out or "unbekannt"))
+    set_env_values(name, {"GITHUB_ENABLED": "", "GITHUB_REPO": ""})
+    return github_status(name)
+
+def github_pr(name, title=None, base=None, branch=None, confirm=False):
+    """Merge-Request stellen; Push und API nur mit ausdrücklicher Freigabe."""
+    from vibe.vibe_projects import ppath  # pylint: disable=import-outside-toplevel
+
+    config = read_config(github_env_path(name))
+    if not config["enabled"]:
+        raise ValueError("GitHub ist für dieses Projekt nicht aktiv (GITHUB_ENABLED=1)")
+    if not config["repo"]:
+        raise ValueError("Kein Repository verknüpft: GITHUB_REPO fehlt")
+    project = ppath(name)
+    branch = (branch or current_branch(project)).strip()
+    if not branch:
+        raise ValueError("Kein Branch ausgecheckt: Merge-Request verweigert")
+    if not confirm:
+        planned_base = (
+            base
+            or config["base"]
+            or default_base(project)
+            or "(unbekannt; --base angeben)"
+        )
+        return {
+            "ok": False,
+            "planned": branch + " -> " + planned_base,
+            "message": "Vorgesehener Merge-Request: "
+            + branch
+            + " -> "
+            + planned_base
+            + "  (ausführen mit --confirm bzw. Bestätigung in der Oberfläche)",
+        }
+    ok, message = push(project, branch)
+    if not ok:
+        raise ValueError(message)
+    if not (base or config["base"]) and not default_base(project):
+        # Bewusster, einmaliger Nachversuch in der bestätigten Aktion:
+        # origin/HEAD nachziehen, statt mit unbekannter Basis zu scheitern.
+        set_head_default(project)
+    request = create_pull_request(
+        project,
+        config["repo"],
+        branch,
+        base=base or config["base"] or None,
+        title=title or ("Merge-Request: " + branch),
+        body=None,
+        api=config["api"],
+    )
+    return {
+        "ok": True,
+        "branch": branch,
+        "base": request.get("base"),
+        "number": request.get("number"),
+        "url": request.get("url"),
+        "message": "Merge-Request erstellt: " + (request.get("url") or branch),
+    }
