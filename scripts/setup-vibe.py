@@ -59,6 +59,9 @@ PACKAGE_FILES = (
     "vibe_mcp.py",
     "vibe_opencode.py",
     "vibe_models.py",
+    # GH-185: Modell-Laufzeit, Kosten und Git-Domäne aus dem Kern ausgelagert.
+    "vibe_costs.py",
+    "vibe_git.py",
     "vibe_sandbox.py",
     "vibe_paths.py",
     "vibe_ui_config.py",
@@ -76,6 +79,9 @@ PACKAGE_FILES = (
     "vibe_cli_sessions.py",
     "vibe_permissions.py",
     "vibe_projects.py",
+    # GH-185: Agentenregeln und Agentenverwaltung als eigene Domänenmodule.
+    "vibe_agent_rules.py",
+    "vibe_agents.py",
     "vibe_tmux.py",
     "vibe_services.py",
     "vibe_github.py",

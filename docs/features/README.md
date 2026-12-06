@@ -224,6 +224,7 @@ No living documentation yet.
 - [GH-70.md](GH-70.md) — feature documentation index and living docs
 - [GH-145.md](GH-145.md) — unit-test baseline cleanup and stale-contract migration
 - [GH-159.md](GH-159.md) — prune dead baseline entries and de-flake a preflight timing bound
+- [GH-185.md](GH-185.md) — split the `vibe_core` god module into domain modules with a thin facade
 
 ## Reused ticket IDs and naming collisions
 

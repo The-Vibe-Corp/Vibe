@@ -1010,7 +1010,7 @@ class AgentRemapTest(StorageFixture):
             self.assertEqual(sorted(stored["aktiv"]), ["vibe-agent"])
             self.assertEqual(stored.get("modelle") or {}, {})
         else:
-            with mock.patch.object(self.cli.vibe_core, "models_list", return_value=[]):
+            with mock.patch.object(self.cli.vibe_agents, "models_list", return_value=[]):
                 rows = self.cli.project_agent_rows("ohne-farbe")
             konfiguriert = sorted(row["name"] for row in rows if row.get("configured"))
             # AP2-Korbat: Die opencode-eigenen Agenten general/explore sind
@@ -1082,7 +1082,7 @@ class ErrorCaseTest(StorageFixture):
         Projekt zurück; die Meldung benennt die Ursache."""
         url = self.seed_bare("scheiteruebernahme", {"README.md": "scheitert\n"})
 
-        with mock.patch.object(self.cli.vibe_core, "copy_tree",
+        with mock.patch.object(self.cli.vibe_git, "copy_tree",
                                side_effect=OSError("gesperrt")):
             exception = self.expect_error(url)
 

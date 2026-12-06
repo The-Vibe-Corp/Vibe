@@ -32,7 +32,18 @@ def load_cli_surface(path=None, name="vibe_cli_surface"):
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
 
-    from vibe import vibe_core, vibe_paths, vibe_permissions, vibe_projects, vibe_tmux
+    from vibe import (
+        vibe_agent_rules,
+        vibe_agents,
+        vibe_core,
+        vibe_costs,
+        vibe_git,
+        vibe_models,
+        vibe_paths,
+        vibe_permissions,
+        vibe_projects,
+        vibe_tmux,
+    )
 
     for source in (vibe_core, vibe_projects, vibe_tmux, vibe_permissions):
         for attr, value in vars(source).items():
@@ -43,15 +54,24 @@ def load_cli_surface(path=None, name="vibe_cli_surface"):
     module.vibe_projects = vibe_projects
     module.vibe_tmux = vibe_tmux
     module.vibe_permissions = vibe_permissions
+    # CORE-001: Domänenmodule, deren Zustand oder Bindings Tests gezielt
+    # ansprechen (Agentenversion, Modellliste, Git-Ausführung, Kosten).
+    module.vibe_agent_rules = vibe_agent_rules
+    module.vibe_agents = vibe_agents
+    module.vibe_costs = vibe_costs
+    module.vibe_git = vibe_git
+    module.vibe_models = vibe_models
     module.vibe_cli = module
 
     # ARCH-002: Die Pfade kommen aus dem gemeinsamen Accessor. Die früheren
     # prozessweiten Caches bleiben privat; hier wird nur der Modulladezustand
     # zurückgesetzt, damit ein neuer Test nicht den vorigen sieht.
-    if hasattr(vibe_core, "_pm"):
-        vibe_core._pm.clear()
-    if hasattr(vibe_core, "_AGENT_VERSION"):
-        vibe_core._AGENT_VERSION = None
+    if hasattr(vibe_projects, "_pm"):
+        vibe_projects._pm.clear()
+    # CORE-001: ``_AGENT_VERSION`` lebt jetzt in vibe_agents; ein Reset über
+    # die vibe_core-Fassade wäre nur eine wertlose Kopie.
+    if hasattr(vibe_agents, "_AGENT_VERSION"):
+        vibe_agents._AGENT_VERSION = None
     # ARCH-002: Die Pfade werden wie früher beim CLI-Laden festgehalten. Die
     # meisten Test-Loader stellen ihre isolierte Umgebung nach dem Laden
     # wieder her; ohne diese Bindung würde ``current()`` später die

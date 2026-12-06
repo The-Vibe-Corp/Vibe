@@ -1,13 +1,315 @@
-"""Projekt-Discovery, Roots, Pfade und Ticketspeicher.
+"""Projekt-Discovery, Roots, Pfade, Projekttypen und Ticketspeicher.
 
-Die Funktionen lesen den gemeinsamen Laufzeitzustand aus ``vibe_core``.
+Dieses Modul ist die Quelle des veränderlichen Projekt-Caches (``_pm``) und
+der Root-/Pfadlogik. Es importiert ``vibe_core`` nicht; ``vibe_core``
+re-exportiert die Namen als Fassade.
 """
 
 import json
 import os
+import re
+import sys
+import time
+from typing import Any
 
 from vibe import vibe_paths, vibe_storage, vibe_tickets
-from vibe.vibe_core import BAD_ROOTS, _pm, _real, conf_extra, ppath
+
+BAD_ROOTS = {
+    "/",
+    "/usr",
+    "/etc",
+    "/bin",
+    "/sbin",
+    "/lib",
+    "/lib64",
+    "/proc",
+    "/sys",
+    "/dev",
+    "/boot",
+    "/root",
+    "/run",
+    "/var",
+    "/tmp",
+    "/home",
+    "/opt",
+    "/mnt",
+    "/media",
+}
+
+TYPE_MARKERS = (
+    ("gradlew", "android"),
+    ("pubspec.yaml", "flutter"),
+    ("package.json", "web"),
+    ("pyproject.toml", "python"),
+    ("docker-compose.yml", "docker"),
+    ("compose.yaml", "docker"),
+)
+
+WRITE_DIRS_DEFAULT = "/tmp/opencode"
+
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+
+_pm: dict[str, Any] = {}
+
+def safe(name):
+    return re.sub(r"[^A-Za-z0-9_-]", "_", name)
+
+def _real(path):
+    """Vergleichspfad für Verzeichnisse; Symlink-Aliase gelten als gleich."""
+    return os.path.realpath(os.path.abspath(os.path.expanduser(path)))
+
+def conf_extra():
+    paths = vibe_paths.current()
+    try:
+        with open(paths.conf_file, encoding="utf-8") as f:
+            return [str(x) for x in json.load(f).get("roots", [])]
+    except Exception:
+        return []
+
+def roots():
+    paths = vibe_paths.current()
+    out = [paths.workspace]
+    seen = {_real(paths.workspace)}
+    for r in conf_extra():
+        p = os.path.abspath(os.path.expanduser(r))
+        real = _real(p)
+        if real in seen or not os.path.isdir(p):
+            continue
+        seen.add(real)
+        out.append(p)
+    return out
+
+def _project_rank(path, name):
+    """Bevorzugt den echten Projektpfad gegenüber einem Symlink-Alias."""
+    return (os.path.islink(path), os.path.basename(os.path.realpath(path)) != name)
+
+def _project_candidates(root):
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        return
+    for n in names:
+        if n.startswith(("_", ".")):
+            continue
+        p = os.path.join(root, n)
+        try:
+            if not os.path.isdir(p):
+                continue
+            if not (
+                os.path.exists(os.path.join(p, ".git")) or os.path.isdir(os.path.join(p, ".vibe"))
+            ):
+                continue
+            real = os.path.realpath(p)
+        except OSError:
+            continue
+        yield n, p, real
+
+def _project_key(name, root, taken):
+    """Macht gleiche Projektnamen aus mehreren Wurzeln eindeutig und stabil."""
+    if name not in taken:
+        return name
+    base = os.path.basename(os.path.normpath(root)) or "root"
+    key = f"{name}@{base}"
+    counter = 2
+    while key in taken:
+        key = f"{name}@{base}-{counter}"
+        counter += 1
+    return key
+
+def project_map():
+    if _pm.get("t", 0) > time.time() - 2:
+        return _pm["m"]
+    found = {}
+    for root in roots():
+        for name, path, real in _project_candidates(root):
+            current = found.get(real)
+            if current is None or _project_rank(path, name) < _project_rank(current[0], current[1]):
+                found[real] = (path, name, root)
+    m = {}
+    for real in sorted(found, key=lambda item: (found[item][1], found[item][2], item)):
+        path, name, root = found[real]
+        m[_project_key(name, root, m)] = path
+    _pm["t"], _pm["m"] = time.time(), m
+    return m
+
+def projects():
+    return list(project_map())
+
+def ppath(name):
+    p = project_map().get(name)
+    if not p:
+        sys.exit(f"Projekt '{name}' nicht gefunden. Entwicklungsordner: {', '.join(roots())}")
+    return p
+
+def penv(name):
+    return vibe_storage.read_env_file(os.path.join(ppath(name), ".vibe", "project.env"))
+
+def ptype(name):
+    p = ppath(name)
+    t = penv(name).get("TYPE")
+    if t:
+        return t
+    return type_from_markers(p)
+
+def type_from_markers(project):
+    """Erkennt den Projekttyp anhand von Datei-Markern im Projektordner."""
+    for f, ty in TYPE_MARKERS:
+        if os.path.exists(os.path.join(project, f)):
+            return ty
+    return "generic"
+
+def project_for_cwd():
+    """Name und Pfad des Projekts, in dem der Aufruf läuft (oder None, None).
+
+    Ein Projekt gilt als gefunden, wenn der aktuelle Ordner der registrierte
+    Projektpfad ist oder darin liegt. So zeigt `vibe gates status` im
+    Projektordner automatisch dessen abweichende Werte.
+    """
+    cwd = os.path.realpath(os.getcwd())
+    for name, path in project_map().items():
+        real = os.path.realpath(path)
+        if cwd == real or cwd.startswith(real + os.sep):
+            return name, real
+    return None, None
+
+def set_env_values(name, values, quote=True):
+    """Ersetzt oder ergänzt Schlüssel in .vibe/project.env und erhält alle anderen Zeilen.
+
+    ``quote=False`` schreibt die Werte ohne Anführungszeichen (AP10-Schranken:
+    reine Zahlen und ``ask``/``off`` brauchen keine Quotierung und der
+    Abnahmetest verlangt die Zeilenform ``SCHLUESSEL=WERT``).
+    """
+    fp = os.path.join(ppath(name), ".vibe", "project.env")
+    snapshot = vibe_storage.read_snapshot(fp)
+    if not snapshot.exists:
+        raise ValueError("Nicht für vibe vorbereitet: " + fp)
+    text = snapshot.text
+    newline = "\r\n" if "\r\n" in text else "\n"
+    lines = text.splitlines(True)
+    for key, value in values.items():
+        if not re.fullmatch(r"[A-Z_]+", key):
+            raise ValueError("Ungültiger Einstellungsschlüssel: " + key)
+        if value is None:
+            # AP10: Ein leerer Projektwert entfernt die Zeile vollständig,
+            # damit die Schranke wieder als „nicht gesetzt“ gilt.
+            pattern = re.compile(r"^\s*" + re.escape(key) + r"\s*=")
+            lines = [line for line in lines if not pattern.match(line)]
+            continue
+        text_value = str(value)
+        if any(c in text_value for c in ("\x00", "\n", "\r")):
+            raise ValueError("Einstellung enthält unerlaubte Steuerzeichen: " + key)
+        if quote:
+            line = f'{key}="{text_value}"' if text_value else f'{key}=""'
+        else:
+            line = f"{key}={text_value}"
+        pattern = re.compile(r"^\s*" + re.escape(key) + r"\s*=")
+        replaced = False
+        target = None
+        for i, current in enumerate(lines):
+            if pattern.match(current):
+                target = i
+        if target is not None:
+            current = lines[target]
+            ending = (
+                "\r\n" if current.endswith("\r\n") else ("\n" if current.endswith("\n") else "")
+            )
+            lines[target] = line + ending
+            replaced = True
+        if not replaced:
+            if lines and not lines[-1].endswith(("\n", "\r")):
+                lines[-1] += newline
+            lines.append(line + newline)
+    _write_text_atomic(fp, "".join(lines), expected=snapshot.digest)
+
+def copy_tree(src, dst, name):
+    created = []
+    if not os.path.isdir(src):
+        return created
+    for root, _, files in os.walk(src):
+        for f in files:
+            s = os.path.join(root, f)
+            rel = os.path.relpath(s, src)
+            d = os.path.join(dst, rel)
+            # lexists erhält auch kaputte Symlinks; ein normales exists würde
+            # beim Schreiben dem Link nach außerhalb des Projekts folgen.
+            if os.path.lexists(d):
+                continue
+            os.makedirs(os.path.dirname(d), exist_ok=True)
+            with open(s, encoding="utf-8") as source:
+                content = source.read().replace("{{NAME}}", name)
+            with open(d, "w", encoding="utf-8") as target:
+                target.write(content)
+            if f.endswith(".sh"):
+                os.chmod(d, 0o755)
+            created.append(rel)
+    return created
+
+def _write_text_atomic(path, text, expected=None):
+    """Schreibt über die gemeinsame Storage-Schicht (V-005), nie halb geschrieben."""
+    return vibe_storage.write_text(path, text, expected=expected)
+
+def ensure_gitignore(project):
+    """Stellt sicher, dass ``.vibe/`` nicht versioniert wird (GH-48).
+
+    Eine fehlende ``.gitignore`` wird mit der Zeile ``.vibe/`` angelegt; eine
+    vorhandene Datei wird nie überschrieben, sondern nur ergänzt, wenn weder
+    ``.vibe/`` noch ``/.vibe/`` noch ``.vibe`` als (gestrippte) Zeile vorhanden
+    ist. Liefert ``"created"``, ``"appended"`` oder ``False``. Symlinks werden
+    nicht verfolgt, damit nichts außerhalb des Projekts geschrieben wird.
+    """
+    path = os.path.join(project, ".gitignore")
+    if os.path.islink(path):
+        return False
+    if not os.path.isfile(path):
+        _write_text_atomic(path, ".vibe/\n", expected=vibe_storage.MISSING)
+        return "created"
+    try:
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+    except UnicodeDecodeError:
+        # Kein UTF-8: lieber unverändert lassen als ungültige Bytes ersetzen.
+        return False
+    stripped = {line.strip() for line in text.splitlines()}
+    if stripped & {".vibe/", "/.vibe/", ".vibe"}:
+        return False
+    expected = vibe_storage.file_digest(path)
+    updated = text if text.endswith("\n") else text + "\n"
+    updated += ".vibe/\n"
+    _write_text_atomic(path, updated, expected=expected)
+    return "appended"
+
+def _detect_project_type(project):
+    """Erkennt den Projekttyp anhand von Markern (ohne project.env)."""
+    return type_from_markers(project)
+
+MANAGED_ENV_KEYS = (
+    "TYPE",
+    "REVIEWER",
+    "TESTER",
+    "SANDBOX",
+    "SANDBOX_TOOLS",
+    "VERIFY_QUICK",
+    "VERIFY_PACKAGE",
+    "VERIFY_FULL",
+)
+
+def types():
+    paths = vibe_paths.current()
+    return (
+        sorted(
+            t
+            for t in os.listdir(paths.templates)
+            if t != "common" and os.path.isdir(os.path.join(paths.templates, t))
+        )
+        if os.path.isdir(paths.templates)
+        else []
+    )
+
+def write_dirs(name):
+    """Erlaubte Schreibverzeichnisse des Projekts; ohne Datei gelten die Standards."""
+    from vibe import vibe_sandbox
+
+    return vibe_sandbox.project_write_dirs(ppath(name))
 
 
 def _ticket_row(record):
