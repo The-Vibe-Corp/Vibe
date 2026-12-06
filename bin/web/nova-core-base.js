@@ -2,7 +2,7 @@
 /* AP22 — neue Shell: Boot, Auth, Router, Präferenzen, Toasts, Glocke.
  *
  * Bewusst als gewöhnliches Skript ohne Build-Schritt: die Helfer el/tr/bt/api
- * entsprechen den Bestandsmustern aus app.js. Die Ansichtsdateien registrieren
+ * entsprechen den bestehenden Mustern der Oberfläche. Die Ansichtsdateien registrieren
  * ihre Renderer in NV.views; dieser Kern dispatched nur und schützt den Render
  * mit einem Token gegen Rennbedingungen. Der Token aus #t= bleibt nur im
  * Speicher und wird beim Boot gegen einen Session-Cookie getauscht.
@@ -675,6 +675,6 @@ function bootSettings() {
   NV.saveSettings(patch);
 }
 
-/* ES-module bridge: publish the former classic-script globals for other files. */
+/* ES-module bridge: publish the shared script globals for other files. */
 export { OC_URL, T, NV, ACCENT_IDS, errText, api, el, i18n, tr, setTx, setAttrTx, setAttrTxVars, setAnimLabel, setChromeLabel, NEWS_PHRASES, bt, NOTIFICATIONS_KEY, MAX_NOTIFICATIONS, toastBox, readJSON, readSessionJSON, saveSessionJSON, readNotifications, saveNotifications, persistNotification, toast, TOAST_AUTO_MS, startToastTimer, SETTINGS_THEMES, SETTINGS_FEATURE_IDS, SETTINGS_MAX_TEXT, SETTINGS_MAX_LIST, defaultFeatureSettings, defaultSettings, normalizeFeatures, normalizeNames, normalizeAgents, normalizeSettings, legacyValue, legacyFeatures, legacyNames, legacyAgents, mirrorSettings, settingsSaveSeq, settingsSaveChain, media, resolvedTheme, applyTheme, applyAnimations, featureMap, applyAccent, readSettingsMeta, legacySettingsPatch, bootSettings };
 Object.assign(window, { OC_URL, T, NV, ACCENT_IDS, errText, api, el, i18n, tr, setTx, setAttrTx, setAttrTxVars, setAnimLabel, setChromeLabel, NEWS_PHRASES, bt, NOTIFICATIONS_KEY, MAX_NOTIFICATIONS, toastBox, readJSON, readSessionJSON, saveSessionJSON, readNotifications, saveNotifications, persistNotification, toast, TOAST_AUTO_MS, startToastTimer, SETTINGS_THEMES, SETTINGS_FEATURE_IDS, SETTINGS_MAX_TEXT, SETTINGS_MAX_LIST, defaultFeatureSettings, defaultSettings, normalizeFeatures, normalizeNames, normalizeAgents, normalizeSettings, legacyValue, legacyFeatures, legacyNames, legacyAgents, mirrorSettings, settingsSaveSeq, settingsSaveChain, media, resolvedTheme, applyTheme, applyAnimations, featureMap, applyAccent, readSettingsMeta, legacySettingsPatch, bootSettings });

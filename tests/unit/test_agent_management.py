@@ -4853,7 +4853,7 @@ class TemplateRegressionTest(SubagentPermissionFixture):
 
 
 # --------------------------------------------------------------------------
-# 4. End-to-end über die Web-API mit der Payload-Sequenz der klassischen UI
+# 4. End-to-end über die Web-API mit einer typischen Payload-Sequenz
 # --------------------------------------------------------------------------
 
 FAKE_OPENCODE_b7 = """#!/usr/bin/env bash
@@ -4877,7 +4877,7 @@ class SubagentPermissionApiTest(unittest.TestCase):
 
     Der Server läuft als Subprozess mit isoliertem VIBE/HOME und einer
     opencode-Attrappe. Die Payloads der Speicher- und Vorschaufälle
-    entsprechen der klassischen UI (``bin/web/app.js``): ``save`` sendet nur
+    entsprechen der Web-API-Aufruffolge von Nova: ``save`` sendet nur
     geänderte strukturierte Felder plus Prüfsumme, ``render`` sendet alle
     Formularwerte.
     """
@@ -5011,7 +5011,7 @@ class SubagentPermissionApiTest(unittest.TestCase):
         """Gemeldeter Fall end-to-end: save ``voll`` ohne task-Felder.
 
         Vorher: globale v1-Datei ``orchestrator`` mit ``task: allow``.
-        Aktion: klassische UI-Sequenz — GET (Prüfsumme), dann POST
+        Aktion: Web-API-Sequenz — GET (Prüfsumme), dann POST
         ``action=save`` mit ``values:{permission:'voll'}`` und ohne
         ``task_all``/``task_allowed``.
         Erwartet: HTTP 200, Datei im v2-Format, Subagenten weiterhin erlaubt.
@@ -5041,7 +5041,7 @@ class SubagentPermissionApiTest(unittest.TestCase):
         """„In Rohtext übernehmen“ (render) mit allen Formularwerten.
 
         Vorher: v1-Datei mit ``task: allow``. Aktion: POST ``action=render``
-        mit derselben Werte-Menge wie ``app.js`` (Beschreibung, Modus,
+        mit derselben Werte-Menge wie die Web-Oberfläche (Beschreibung, Modus,
         Modell, Temperatur, Schritte, Rechte-Vorlage ``voll``, Prompt).
         Erwartet: Vorschau enthält Subagenten-Freigabe; die Datei bleibt
         unverändert (render schreibt nie).

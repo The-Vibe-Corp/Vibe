@@ -180,43 +180,31 @@ class AgentsFileFixture(unittest.TestCase):
 
     # ---------- AK1: Ansicht (GH-101: kein Split, kein verwalteter Block) ----------
 
-    def test_view_returns_full_text_without_managed_block(self):
+    def test_view_returns_the_full_text(self):
         """GH-101: Die Ansicht liefert den vollständigen Dateiinhalt als
         ``text``; ein vorhandener Legacy-Block bleibt darin byte-identisch,
-        wird aber nicht mehr als verwalteter Block ausgewiesen. ``before``
-        (vollständiger Text) und ``after`` (leer) existieren nur noch als
-        Kompatibilitätsfelder für die eingefrorene klassische UI.
+        wird aber nicht mehr als verwalteter Block ausgewiesen.
         """
         text = self.with_block("Kopfteil-F31\n", "\nFußteil-F31\n")
         self.write_agents(text)
         view = self.cli.agents_file_view("proj")
         self.assertTrue(view["exists"])
         self.assertEqual(view["text"], text)
-        self.assertIsNone(view["managed"])
-        # Kompatibilität: kein Split mehr, sondern Gesamttext + leeres after.
-        self.assertEqual(view["before"], text)
-        self.assertEqual(view["after"], "")
         self.assertTrue(view["digest"], "Digest fehlt in der Ansicht")
         self.assertIn("backups", view)
 
-    def test_view_without_legacy_block_returns_text_and_empty_compat_after(self):
+    def test_view_without_legacy_block_returns_text(self):
         text = "Nur freier Text, keine Marker.\n"
         self.write_agents(text)
         view = self.cli.agents_file_view("proj")
         self.assertTrue(view["exists"])
         self.assertEqual(view["text"], text)
-        self.assertIsNone(view["managed"])
-        self.assertEqual(view["before"], text)
-        self.assertEqual(view["after"], "")
         self.assertTrue(view["digest"])
 
     def test_view_missing_file_reports_empty_view(self):
         view = self.cli.agents_file_view("proj")
         self.assertFalse(view["exists"])
         self.assertEqual(view["text"], "")
-        self.assertEqual(view["before"], "")
-        self.assertIsNone(view["managed"])
-        self.assertEqual(view["after"], "")
         self.assertEqual(view["digest"], "")
 
     # ---------- AK3: Bearbeiten und Speichern (GH-101: text statt Split) ----------
@@ -262,7 +250,6 @@ class AgentsFileFixture(unittest.TestCase):
         text = self.read_agents()
         self.assertNotIn(MARK, text)
         self.assertNotIn(MARK_END, text)
-        self.assertIsNone(self.cli.agents_file_view("proj")["managed"])
 
     def test_save_writes_unpaired_marker_text_verbatim(self):
         """GH-101: Die Marker-/Blockprüfung wurde aus der Logik entfernt; auch
@@ -274,18 +261,6 @@ class AgentsFileFixture(unittest.TestCase):
         self.cli.agents_file_save("proj", replacement, view["digest"])
         self.assertEqual(self.agents_path().read_bytes(),
                          replacement.encode("utf-8"))
-
-    def test_save_accepts_legacy_before_after_for_frozen_classic_ui(self):
-        """Die eingefrorene klassische UI sendet weiter before/after. Ohne
-        ``text`` werden diese Teile wörtlich konkateniert.
-        """
-        self.write_agents("Alter Inhalt ohne Marker.\n")
-        view = self.cli.agents_file_view("proj")
-        self.cli.agents_file_save(
-            "proj", None, view["digest"],
-            before="Neuer oberer Teil.\n", after="Neuer unterer Teil.\n")
-        self.assertEqual(self.read_agents(),
-                         "Neuer oberer Teil.\nNeuer unterer Teil.\n")
 
     # ---------- AK4: Gleichzeitigkeit ----------
 
@@ -357,9 +332,6 @@ class AgentsFileFixture(unittest.TestCase):
         # Der Symlink zählt als fehlende Datei; der Link-Zielinhalt wird
         # nicht als AGENTS.md-Inhalt ausgespielt.
         self.assertFalse(view["exists"])
-        self.assertEqual(view["before"], "")
-        self.assertIsNone(view["managed"])
-        self.assertEqual(view["after"], "")
         self.assertEqual(view["digest"], "")
         # Das Link-Ziel bleibt unverändert.
         self.assertEqual(
@@ -739,15 +711,11 @@ class AgentsFileBackupApiTest(unittest.TestCase):
     def assert_view(self, payload):
         view = payload.get("agents_file")
         self.assertIsInstance(view, dict, payload)
-        for key in ("exists", "text", "before", "managed", "after", "digest"):
+        for key in ("exists", "text", "digest"):
             self.assertIn(key, view, "agents_file-Ansicht ohne " + key
                           + ": " + repr(view))
         self.assertTrue(view["exists"], view)
-        # GH-101: keine verwalteten Blockdaten mehr in der API-Ansicht.
-        self.assertIsNone(view["managed"], view)
         self.assertEqual(view["text"], self.path.read_text(encoding="utf-8"))
-        self.assertEqual(view["before"], view["text"])
-        self.assertEqual(view["after"], "")
 
     def test_backup_reports_the_exact_message_and_view(self):
         """Vorbedingung: Projekt-AGENTS.md.

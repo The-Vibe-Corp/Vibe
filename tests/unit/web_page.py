@@ -1,15 +1,11 @@
 """Hilfe für Tests der ausgelieferten Weboberfläche (V-019).
 
-Seit V-019 besteht die Oberfläche aus getrennten statischen Dateien
-(``bin/web/index.html``, ``styles.css``, ``app.js``). Seit AP22 liegt die
-alte Oberfläche unter ``/classic`` (Datei ``bin/web/classic.html``); dieser
-Helfer liefert deshalb die klassische Seite.
-
-GH-149 teilt ``app.js`` und ``i18n.js`` in ES-Module. ``classic.html`` lädt
-nur noch die Einstiegsdateien; die eigentlichen Skripte kommen über
-relative ``import``-Anweisungen. Die Helfer folgen deshalb dem Modulgraphen
-und fügen den Quelltext aller erreichbaren Module zusammen — genau das, was
-der Browser ausführt.
+Die Nova-Oberfläche unter ``/`` besteht aus getrennten statischen Dateien
+(``bin/web/index.html``, ``nova.css`` und den ``nova-*.js``-Modulen). Seit
+GH-149 lädt ``index.html`` nur die Einstiegsdateien; die eigentlichen Skripte
+kommen über relative ``import``-Anweisungen. Die Helfer folgen deshalb dem
+Modulgraphen und fügen den Quelltext aller erreichbaren Module zusammen —
+genau das, was der Browser ausführt.
 """
 import posixpath
 import re
@@ -17,8 +13,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 WEB = REPO / "bin" / "web"
-CLASSIC_HTML = WEB / "classic.html"
-STYLE_PATH = "/static/styles.css"
+INDEX_HTML = WEB / "index.html"
+STYLE_PATH = "/static/nova.css"
 
 SCRIPT_SRC = re.compile(r"""<script[^>]*\bsrc=["']([^"']+)["']""")
 IMPORT_FROM = re.compile(
@@ -60,7 +56,7 @@ def _fetch_graph(request, start_path):
 
 
 def served_page(request):
-    """Liefert HTML, Stylesheet und alle Skriptmodule der klassischen Seite.
+    """Liefert HTML, Stylesheet und alle Skriptmodule der Nova-Oberfläche.
 
     ``request`` ist die Anfragehilfe des jeweiligen Tests und liefert
     ``(status, text)``. Die Seite und jedes erreichbare Skriptmodul müssen
@@ -71,9 +67,9 @@ def served_page(request):
     die Wörterbuchschlüssel sind mit den UI-Quelltexten identisch und würden
     Textprüfungen der Oberfläche sonst verdecken.
     """
-    status, html = request("/classic", token=False)
+    status, html = request("/", token=False)
     if status != 200:
-        raise AssertionError("Klassische Seite nicht ausgeliefert: HTTP %s" % status)
+        raise AssertionError("Nova-Seite nicht ausgeliefert: HTTP %s" % status)
     parts = [html]
     graphs = []
     for src in SCRIPT_SRC.findall(html):
@@ -88,24 +84,24 @@ def served_page(request):
     return "\n".join(parts)
 
 
-def classic_local_source():
+def local_source():
     """Liest HTML, Stylesheet und alle Skriptmodule direkt aus ``bin/web``.
 
     Für Tests ohne laufenden Server; nutzt denselben Modulgraphen wie
     :func:`served_page`.
     """
-    html = CLASSIC_HTML.read_text(encoding="utf-8")
+    html = INDEX_HTML.read_text(encoding="utf-8")
     parts = [html]
-    for path in classic_module_paths(html):
+    for path in module_paths(html):
         parts.append((WEB / path.rsplit("/", 1)[-1]).read_text(encoding="utf-8"))
-    parts.append((WEB / "styles.css").read_text(encoding="utf-8"))
+    parts.append((WEB / "nova.css").read_text(encoding="utf-8"))
     return "\n".join(parts)
 
 
-def classic_module_paths(html=None):
+def module_paths(html=None):
     """Return the ordered ``/static/*.js`` paths reachable from the page."""
     if html is None:
-        html = CLASSIC_HTML.read_text(encoding="utf-8")
+        html = INDEX_HTML.read_text(encoding="utf-8")
     paths = []
     seen = set()
     queue = ["/static/" + src.rsplit("/", 1)[-1]

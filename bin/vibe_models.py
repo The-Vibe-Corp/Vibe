@@ -678,8 +678,8 @@ def _enriched_entry(model_id, model, heute):
     price["quelle"] = price_quelle
     return {
         "info": {
-            # Die klassische Oberfläche liest weiterhin Katalogfelder wie
-            # Name, id_status und id_beleg aus dieser Ansicht.
+            # Angereicherte Katalogfelder für die Detailansicht (etwa Name,
+            # id_status und id_beleg) in dieser Ansicht.
             "id": model_id,
             "name": _text(model.get("name")) or model_id,
             "anbieter": anbieter,

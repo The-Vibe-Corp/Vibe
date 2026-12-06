@@ -1,8 +1,8 @@
 """Helpers for reading the split web asset modules (GH-149).
 
-The classic surface and the Nova views are assembled from several ES modules
-that import one another. Tests that used to read a single file now read the
-entry module plus the chunks it pulls in. The helpers keep the concatenation
+The Nova views are assembled from several ES modules that import one another.
+Tests that used to read a single file now read the entry module plus the
+chunks it pulls in. The helpers keep the concatenation
 order deterministic: the entry module first, then the remaining chunks sorted
 by name, so snippets such as ``NV.views.project`` appear before the functions
 they call.
@@ -24,11 +24,6 @@ def _entry_first(entry_name, pattern):
         key=lambda path: path.name,
     )
     return "\n".join(_read(path) for path in [entry] + chunks)
-
-
-def app_js_text():
-    """``app.js`` plus every ``app-*.js`` chunk, entry first."""
-    return _entry_first("app.js", "app*.js")
 
 
 def nova_project_text():

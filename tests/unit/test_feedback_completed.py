@@ -26,7 +26,6 @@ import urllib.request
 from pathlib import Path
 
 from tests.unit import env_support
-from tests.unit.web_page import served_page
 
 REPO = Path(__file__).resolve().parents[2]
 CLI = REPO / "bin" / "vibe"
@@ -381,12 +380,6 @@ class FeedbackCompletedApiTest(FeedbackCompletedApiFixture):
         self.assertNotIn("F2", records)
         self.assertEqual("done", records["F1"]["state"],
                          "Das Löschen des offenen Punkts entfernte den Nachweis")
-
-    def test_detail_page_mentions_completed_toggle(self):
-        html = served_page(self.request)
-
-        self.assertIn("Abgeschlossene anzeigen", html)
-        self.assertIn("nicht bearbeitbar", html)
 
 
 if __name__ == "__main__":

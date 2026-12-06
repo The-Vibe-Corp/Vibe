@@ -79,16 +79,13 @@ PROGRAM_FILES = (
     "vibe_cli.py",
 )
 WEB_FILES = (
-    "index.html", "styles.css", "app.js", "i18n.js",
-    "classic.html", "nova.css", "nova-core.js", "nova-home.js",
-    "nova-project.js", "nova-output.js", "nova-agents.js",
-    "nova-activity.js", "nova-settings.js", "nova-evals.js",
+    "index.html", "nova.css", "i18n.js",
+    "nova-core.js", "nova-home.js", "nova-project.js", "nova-output.js",
+    "nova-agents.js", "nova-activity.js", "nova-settings.js", "nova-evals.js",
     # F33: Web-Dateien-Einträge auf den Stand von scripts/setup-vibe.py bringen.
     "nova-widgets.js", "vibe.svg",
-    # GH-149: ES-Module der aufgeteilten klassischen Skripte und Nova-Dateien.
+    # GH-149: ES-Module der Einstiegsdateien; folgen dem Modulgraphen.
     "i18n-core.js", "i18n-en-1.js", "i18n-en-2.js", "i18n-de-1.js", "i18n-de-2.js",
-    "app-core.js", "app-state.js", "app-ui.js", "app-api.js", "app-router.js",
-    "app-views.js", "app-shell.js",
     "nova-core-base.js", "nova-core-shell.js",
     "nova-project-core.js", "nova-project-list.js", "nova-project-actions.js",
     "nova-project-status.js", "nova-project-detail.js",
@@ -261,7 +258,7 @@ class FreshInstallTest(InstallLifecycleBase):
 
     def test_verify_installation_reports_a_missing_web_asset(self):
         self.install()
-        (self.toolchain / "bin" / "web" / "app.js").unlink()
+        (self.toolchain / "bin" / "web" / "nova-output.js").unlink()
 
         failed = [
             check["label"]
@@ -269,7 +266,7 @@ class FreshInstallTest(InstallLifecycleBase):
             if not check["ok"]
         ]
 
-        self.assertIn("Webdatei bin/web/app.js", failed)
+        self.assertIn("Webdatei bin/web/nova-output.js", failed)
 
     def test_fresh_install_keeps_existing_runtime_data(self):
         self.toolchain.mkdir(parents=True)
@@ -471,7 +468,7 @@ class AbortTest(InstallLifecycleBase):
         self.assertIn("nichts geändert", output)
         self.assertFalse((self.toolchain / "version.json").exists())
         self.assertFalse((self.toolchain / "bin" / "vibe").exists())
-        self.assertFalse((self.toolchain / "bin" / "web" / "app.js").exists())
+        self.assertFalse((self.toolchain / "bin" / "web" / "nova-output.js").exists())
         self.assertFalse((self.toolchain / "bin" / "web").exists())
         self.assertFalse((self.toolchain / "templates").exists())
         self.assertFalse(self.toolchain.exists(), "leerer _toolchain-Ordner bleibt zurück")

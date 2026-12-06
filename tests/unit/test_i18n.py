@@ -24,7 +24,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 I18N_JS = REPO / "bin" / "web" / "i18n.js"
-CLASSIC_HTML = REPO / "bin" / "web" / "classic.html"
+INDEX_HTML = REPO / "bin" / "web" / "index.html"
 NODE = shutil.which("node")
 
 HARNESS = r"""
@@ -214,22 +214,22 @@ class I18nModuleTest(unittest.TestCase):
             "Die i18n-API ist unvollständig: "
             + repr(data.get("functions")))
 
-    def test_classic_html_loads_i18n_before_app(self):
-        """Fall 2: classic.html lädt /static/i18n.js vor /static/app.js."""
+    def test_index_html_loads_i18n_before_nova_core(self):
+        """Fall 2: index.html lädt /static/i18n.js vor /static/nova-core.js."""
         self.assertTrue(
-            CLASSIC_HTML.is_file(), "bin/web/classic.html fehlt")
-        html = CLASSIC_HTML.read_text(encoding="utf-8")
+            INDEX_HTML.is_file(), "bin/web/index.html fehlt")
+        html = INDEX_HTML.read_text(encoding="utf-8")
         i18n_pos = html.find('/static/i18n.js')
-        app_pos = html.find('/static/app.js')
+        app_pos = html.find('/static/nova-core.js')
         self.assertNotEqual(
             -1, i18n_pos,
-            "classic.html lädt /static/i18n.js nicht")
+            "index.html lädt /static/i18n.js nicht")
         self.assertNotEqual(
             -1, app_pos,
-            "classic.html lädt /static/app.js nicht")
+            "index.html lädt /static/nova-core.js nicht")
         self.assertLess(
             i18n_pos, app_pos,
-            "classic.html lädt i18n.js erst nach app.js: "
+            "index.html lädt i18n.js erst nach nova-core.js: "
             + repr(html[max(0, min(i18n_pos, app_pos) - 40):
                         max(i18n_pos, app_pos) + 40]))
 

@@ -4259,7 +4259,7 @@ from pathlib import Path
 WEB_DIR = REPO / "bin" / "web"
 WEB_FILES = (
     tuple(sorted(WEB_DIR.glob("*.js"), key=lambda path: path.name))
-    + (WEB_DIR / "index.html", WEB_DIR / "styles.css")
+    + (WEB_DIR / "index.html",)
 )
 # Echte Injektionsaufrufe; der erläuternde F19-Kommentar („kein innerHTML“)
 # soll nicht als Treffer zählen.
@@ -4284,13 +4284,13 @@ class AP16WebUiHighlightingTest(unittest.TestCase):
             "darf nie als HTML interpretiert werden: " + repr(found))
 
     def test_f19_highlight_classes_remain_scoped_to_the_run_log(self):
-        styles = (REPO / "bin" / "web" / "styles.css").read_text(
+        styles = (REPO / "bin" / "web" / "nova.css").read_text(
             encoding="utf-8")
         for name in REQUIRED_HL_CLASSES:
             self.assertIn(
-                f"pre#log .{name}", styles,
+                f".nv-log .{name}", styles,
                 f"Der dokumentierte F19-Vertrag fehlt: Regel für {name} "
-                "ist nicht an pre#log gebunden")
+                "ist nicht an den Nova-Log gebunden")
 
 
 if __name__ == "__main__":

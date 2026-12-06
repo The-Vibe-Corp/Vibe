@@ -1198,7 +1198,7 @@ from pathlib import Path
 
 from tests.unit.test_sessions_api import Ap19SessionsApiFixture
 from tests.unit.test_web_routes import DashboardFixture
-from tests.unit.web_assets import app_js_text, nova_project_text
+from tests.unit.web_assets import nova_project_text
 
 WEB = REPO / "bin" / "vibe-web.py"
 
@@ -1215,52 +1215,6 @@ def js_region(text, marker, fallback=None):
     if end < 0:
         end = len(text) if fallback is None else start + fallback
     return text[start:end]
-
-
-class ClassicSurfaceTest(unittest.TestCase):
-    """AK 17(a)/(c): klassische Oberfläche spiegelt Auto-Merge und Anhang."""
-
-    def setUp(self):
-        self.text = app_js_text()
-        self.github = js_region(self.text, "function githubBody(")
-        self.sessions = js_region(self.text, "function sessionsCard(")
-
-    def test_github_body_has_an_auto_merge_checkbox_in_the_settings_payload(self):
-        """Vorbedingung: ``bin/web/app.js``, ``githubBody``.
-        Aktion: GitHub-Einstellungskarte und Speicher-Payload prüfen.
-        Erwartung: ein ``auto_merge``-Feld wird mit den Einstellungen
-        gesendet; eine Auto-Merge-Checkbox existiert in ``githubBody``.
-        Fehlerfall: Checkbox fehlt oder der Wert wird nicht übertragen.
-        """
-        self.assertTrue(self.github, "githubBody nicht gefunden")
-        self.assertIn("auto_merge", self.github)
-        self.assertRegex(self.github, r"(?i)auto(matis(ch)?)?[ _-]?merge",
-                         "Keine Auto-Merge-Beschriftung im klassischen "
-                         "GitHub-Body")
-
-    def test_github_hint_describes_pr_only_default_and_auto_merge(self):
-        """Vorbedingung: Hilfetext der klassischen GitHub-Karte.
-        Aktion: Text nach dem Abschlussverhalten durchsuchen.
-        Erwartung: Der Hinweis nennt die Auto-Merge-Checkbox und ihren
-        Standard (aus/PR-only); die alte Aussage „das Zusammenführen bleibt
-        manuell“ ist ersetzt.
-        Fehlerfall: Hinweis beschreibt weiterhin nur manuelles Mergen.
-        """
-        self.assertNotIn("das Zusammenführen bleibt manuell", self.text.lower())
-        self.assertRegex(self.text, r"(?i)auto(matis(ch)?)?[ _-]?merge")
-        self.assertRegex(self.text,
-                         r"(?i)(pr-only|standardmäßig aus|standard: aus|default off)")
-
-    def test_session_rows_show_worktree_and_package_attachment(self):
-        """Vorbedingung: Session-Karte in ``app.js`` (``sessionsCard``).
-        Aktion: Darstellung der Session-Zeilen prüfen.
-        Erwartung: ``worktree_path`` und ``package_id`` werden angezeigt,
-        wenn vorhanden.
-        Fehlerfall: Anhang ist in der klassischen Oberfläche unsichtbar.
-        """
-        self.assertTrue(self.sessions, "sessionsCard nicht gefunden")
-        self.assertIn("worktree_path", self.sessions)
-        self.assertIn("package_id", self.sessions)
 
 
 class NovaSurfaceTest(unittest.TestCase):
@@ -1288,9 +1242,8 @@ class NovaSurfaceTest(unittest.TestCase):
         """Vorbedingung: Nova-GitHub-Karte.
         Aktion: Aktionen und Beschriftungen suchen.
         Erwartung: link mit ``url``, unlink und fetch sind über
-        ``/api/github`` verdrahtet; die Beschriftungen entsprechen der
-        klassischen Karte.
-        Fehlerfall: Parität fehlt.
+        ``/api/github`` verdrahtet; die Beschriftungen sind sprechend.
+        Fehlerfall: Aktionen oder Beschriftungen fehlen.
         """
         self.assertTrue(self.github, "nvpGithubSection nicht gefunden")
         self.assertIn("/api/github", self.github)
