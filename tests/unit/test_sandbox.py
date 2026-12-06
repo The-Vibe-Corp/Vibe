@@ -1543,6 +1543,25 @@ class SandboxCredentialsTest(unittest.TestCase):
                     "SELECT name FROM sqlite_master WHERE type=?", (kind,))
             }
 
+    def add_session_inbox(self, path, wake_on_restart):
+        """Legt ``session_inbox`` an; ``wake_on_restart`` bildet den neueren Stand.
+
+        Diese Tabelle gehört nicht zu :data:`SCHEMA` (sie trägt keine
+        Zugangsdaten), wird aber von der Migrationszeile
+        ``..._inbox_wake_on_restart`` vorausgesetzt. ``False`` bildet darum den
+        älteren Sandbox-Stand ohne die neue Spalte nach.
+        """
+        columns = (
+            "`id` text PRIMARY KEY, `session_id` text, `type` text, "
+            "`payload` text, `delivery` text, `enqueued_seq` integer, "
+            "`time_created` integer NOT NULL"
+        )
+        if wake_on_restart:
+            columns += ", `wake_on_restart` integer DEFAULT false NOT NULL"
+        with contextlib.closing(sqlite3.connect(path)) as connection:
+            connection.execute("CREATE TABLE `session_inbox` (" + columns + ")")
+            connection.commit()
+
     def bind_pairs(self, argv):
         return [
             (argv[index], argv[index + 1], argv[index + 2])
@@ -1733,6 +1752,69 @@ class SandboxCredentialsTest(unittest.TestCase):
         self.assertEqual(
             [("sandbox-session", "source-project")],
             self.values(target, 'SELECT * FROM "session_v2"'),
+        )
+
+    def test_existing_db_does_not_record_a_migration_its_schema_cannot_support(self):
+        """GH-216: Eine alte Sandbox-DB übernimmt keine Migration, deren Spalte fehlt.
+
+        Quelle (Host) ist neuer: ``session_inbox`` kennt ``wake_on_restart`` und
+        der Migrations-Ledger enthält ``..._inbox_wake_on_restart``. Die
+        vorhandene Sandbox-DB ist älter: ihre ``session_inbox`` hat die Spalte
+        nicht, und ``_apply_auth_schema`` legt bei bestehenden Tabellen keine
+        fehlenden Spalten an. Würde vibe die Ledger-Zeile trotzdem einfügen,
+        hielte opencode die Migration für abgeschlossen, überspränge sie und
+        jeder Prompt-Insert scheiterte mit HTTP 500
+        (``table session_inbox has no column named wake_on_restart``).
+        """
+        wake_migration = "20261201211559_inbox_wake_on_restart"
+
+        source = self.write_db(
+            self.source_db(),
+            extra_credentials=[("host-only", "host-only", "host-token")],
+        )
+        self.add_session_inbox(source, wake_on_restart=True)
+        with contextlib.closing(sqlite3.connect(source)) as connection:
+            connection.execute(
+                'INSERT INTO "migration" VALUES (?, ?)',
+                (wake_migration, 1796493854312),
+            )
+            connection.commit()
+
+        target = self.write_db(
+            self.target_db(), credential_value="sandbox-token")
+        self.add_session_inbox(target, wake_on_restart=False)
+
+        self.sandbox.bwrap_argv(self.project, ["true"])
+
+        columns = {
+            row[1] for row in self.values(
+                target, 'PRAGMA table_info("session_inbox")')
+        }
+        migrations = {
+            row[0] for row in self.values(target, 'SELECT id FROM "migration"')
+        }
+        # Vertragsaussage: Eine Migration darf nur als abgeschlossen gelten,
+        # wenn das Ziel-Schema die von ihr vorausgesetzte Spalte trägt. Hier
+        # fehlt die Spalte, also darf die Ledger-Zeile nicht übernommen worden
+        # sein (das vorhandene Sandbox-Schema bleibt unangetastet).
+        self.assertTrue(
+            wake_migration not in migrations or "wake_on_restart" in columns,
+            "GH-216: Die Sandbox-DB meldet die Migration "
+            + wake_migration
+            + " als abgeschlossen, obwohl session_inbox die Spalte "
+            "wake_on_restart nicht besitzt; opencode überspringt die Migration "
+            "und jeder Prompt-Insert scheitert mit HTTP 500.",
+        )
+        # Der übrige Upgrade-Pfad bleibt: lokal vorhandene Zugangsdaten
+        # bleiben erhalten, ein nur im Host vorhandener Datensatz kommt hinzu.
+        self.assertEqual(
+            [
+                ("host-only", "host-only", "host-token"),
+                ("opencode-go", "opencode-go", "sandbox-token"),
+            ],
+            self.values(
+                target,
+                'SELECT id, integration_id, data FROM "credential" ORDER BY id'),
         )
 
     def test_ak4_missing_source_db_creates_no_target_and_does_not_abort(self):

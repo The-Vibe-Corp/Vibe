@@ -23,14 +23,18 @@ Die Sandbox begrenzt Schreibzugriffe auf:
 - eine sandbox-lokale opencode-Datenbank mit Schema und nur den Zugangsdaten
   (AP1): Quelle ist die Host-DB aus ``$XDG_DATA_HOME/opencode/opencode.db``
   oder ``~/.local/share/opencode/opencode.db`` (jeweils vor dem Setzen des
-  Sandbox-``XDG_DATA_HOME`` gesehen). Kopiert werden ``credential``,
-  ``account``, ``account_state``, ``control_account`` und ``migration``;
+  Sandbox-``XDG_DATA_HOME`` gesehen). Fehlt die Sandbox-DB, entsteht sie
+  atomar als vollständige Kopie des Host-Schemas; danach werden die
+  Zugangsdatentabellen ``credential``, ``account``, ``account_state`` und
+  ``control_account`` samt dem Migrations-Ledger ``migration`` übernommen,
+  damit opencode bereits angewandte Migrationen nicht erneut ausführt.
   Sitzungen, Nachrichten, Blobs und der kv-Katalog bleiben außen vor. Bei
-  jedem Start werden fehlende Host-Zugangszeilen per ``INSERT OR IGNORE`` in
-  die bestehende Sandbox-DB übernommen; vorhandene Sandbox-Zugangsdaten und
-  Sitzungen bleiben unverändert. Die Quelle wird nur lesend geöffnet; ein
-  Fehler führt zu einer Warnung, nicht zum Abbruch, und die
-  Legacy-``auth.json``-Bindung bleibt unverändert.
+  einer bereits vorhandenen Sandbox-DB bleiben Schema und Migrations-Ledger
+  allein opencode überlassen; vibe zieht nur fehlende Host-Zugangszeilen per
+  ``INSERT OR IGNORE`` in vorhandene Zugangsdatentabellen nach. Vorhandene
+  Sandbox-Zugangsdaten und Sitzungen bleiben in beiden Fällen unverändert.
+  Die Quelle wird nur lesend geöffnet; ein Fehler führt zu einer Warnung,
+  nicht zum Abbruch, und die Legacy-``auth.json``-Bindung bleibt unverändert.
 - der eigene, beschreibbare Pi-Agentenordner über ``PI_CODING_AGENT_DIR``
   (Bug B4: Pi liest und schreibt ``~/.pi/agent`` unabhängig von XDG_* —
   auch mit ``--no-session``, zum Beispiel die Sperrdatei
@@ -751,16 +755,20 @@ def _ensure_dir(path):
         return f"Verzeichnis nicht anlegbar ({path}): {error}"
 
 
-# AP1: Nur diese Tabellen dürfen Zeilen aus der Host-DB übernehmen. Das
-# Schema aller Tabellen/Indizes wird kopiert, damit opencode seine DB öffnen
-# kann, ohne dass Sitzungen oder der Modellkatalog wandern.
-AUTH_TABLES = (
+# AP1: Nur diese Tabellen tragen Zugangsdaten aus der Host-DB; Sitzungen,
+# Nachrichten, Blobs und der kv-Katalog bleiben außen vor.
+CREDENTIAL_TABLES = (
     "credential",
     "account",
     "account_state",
     "control_account",
-    "migration",
 )
+# Der Migrations-Ledger wird nur in eine neu angelegte Sandbox-DB kopiert,
+# damit opencode bereits angewandte Migrationen nicht erneut ausführt. In
+# eine bestehende DB schreibt vibe keine Ledger-Zeilen (siehe
+# _seed_opencode_credentials): opencode vertraut dem Ledger und seine
+# Spaltenmigrationen sind ungeschützte ``ALTER TABLE ADD COLUMN``.
+AUTH_TABLES = CREDENTIAL_TABLES + ("migration",)
 
 
 def _sql_name(name):
@@ -786,14 +794,18 @@ def _apply_auth_schema(connection, schema, existing):
         connection.execute(sql)
 
 
-def _apply_auth_rows(connection, payload):
+def _apply_auth_rows(connection, payload, tables=None):
     """Fügt nur Zugangszeilen ein; vorhandene Zeilen bleiben erhalten.
 
-    Weicht das Ziel-Schema vom Quellschema ab (ältere Sandbox-DB), werden
-    nur die gemeinsamen Spalten eingefügt; ohne gemeinsame Spalte bleibt die
-    Tabelle unangetastet.
+    ``tables`` beschränkt die Übernahme auf die genannten Tabellen; eine
+    bestehende Sandbox-DB erhält damit nur Zugangsdaten, keinen
+    Migrations-Ledger. Weicht das Ziel-Schema vom Quellschema ab (ältere
+    Sandbox-DB), werden nur die gemeinsamen Spalten eingefügt; ohne
+    gemeinsame Spalte bleibt die Tabelle unangetastet.
     """
     for table, (columns, rows) in payload.items():
+        if tables is not None and table not in tables:
+            continue
         if not rows:
             continue
         target_columns = {
@@ -823,12 +835,14 @@ def _apply_auth_rows(connection, payload):
 def _seed_opencode_credentials(data_home):
     """Kopiert Zugangsdaten in die sandbox-lokale opencode-DB (AP1).
 
-    Neue DB: atomar über Tempdatei mit Modus 0600. Bestehende DB: fehlende
-    Host-Zugangszeilen werden bei jedem Start per INSERT OR IGNORE
-    nachgezogen, ohne sandbox-lokale Zugangsdaten oder Sitzungen zu
-    verändern. Alle Fehler werden auf stderr gemeldet; die Sandbox läuft
-    ohne Zugangsdaten weiter (der Agent sieht dann nur die frei verfügbaren
-    Modelle).
+    Neue DB: atomar über Tempdatei mit Modus 0600 als vollständige
+    Schema-Kopie; danach werden alle :data:`AUTH_TABLES` inklusive des
+    Migrations-Ledgers übernommen. Bestehende DB: Schema und Ledger bleiben
+    opencode überlassen; fehlende Host-Zugangszeilen werden bei jedem Start
+    per INSERT OR IGNORE in vorhandene Zugangsdatentabellen nachgezogen, ohne
+    sandbox-lokale Zugangsdaten oder Sitzungen zu verändern. Alle Fehler
+    werden auf stderr gemeldet; die Sandbox läuft ohne Zugangsdaten weiter
+    (der Agent sieht dann nur die frei verfügbaren Modelle).
     """
     target_dir = os.path.join(data_home, "opencode")
     problem = _ensure_dir(target_dir)
@@ -868,12 +882,20 @@ def _seed_opencode_credentials(data_home):
                 )
 
         if os.path.isfile(target):
+            # Bestehende Sandbox-DB: Schema und Migrations-Ledger gehören
+            # opencode. Würde vibe eine Ledger-Zeile nachziehen, ohne die von
+            # ihr vorausgesetzte Spalte anzulegen, hielte opencode die
+            # Migration für erledigt, überspränge sie und Prompt-Inserts
+            # scheiterten (z. B. "table session_inbox has no column named
+            # wake_on_restart"). Auch das Anlegen fehlender Tabellen ist
+            # unsicher, weil opencode-Migrationen plain ``CREATE TABLE``
+            # enthalten; deshalb bleibt das Schema ganz bei opencode. Vibe
+            # zieht nur fehlende Host-Zugangszeilen in bereits vorhandene
+            # Zugangsdatentabellen nach.
             with closing(sqlite3.connect(target)) as dst:
-                existing = {row[0] for row in dst.execute("SELECT name FROM sqlite_master")}
                 dst.execute("BEGIN")
                 try:
-                    _apply_auth_schema(dst, schema, existing)
-                    _apply_auth_rows(dst, payload)
+                    _apply_auth_rows(dst, payload, tables=CREDENTIAL_TABLES)
                     dst.commit()
                 except Exception:
                     dst.rollback()

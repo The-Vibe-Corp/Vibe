@@ -1,6 +1,14 @@
 {
  "aenderungen": [
  {
+  "arbeitspaket": "GH-216",
+  "dateien": [
+   "bin/vibe_sandbox.py"
+  ],
+  "datum": "2026-12-06",
+  "grund": "GH-216: Eine bestehende Sandbox-opencode-DB wird nicht mehr schemaseitig veraendert und erhaelt keine Migrations-Ledger-Zeilen aus der Host-DB. Bisher kopierte _apply_auth_rows alle AUTH_TABLES inklusive migration, waehrend _apply_auth_schema vorhandene Tabellen nicht um fehlende Spalten ergaenzte; eine alte Sandbox-DB meldete dadurch Migrationen als erledigt, die opencode wegen der fehlenden Spalte uebersprang (HTTP 500: table session_inbox has no column named wake_on_restart). Neue Sandbox-DB: unveraendert vollstaendige Schema-Kopie plus alle AUTH_TABLES inklusive Ledger. Bestehende DB: Schema und Ledger bleiben opencode ueberlassen, vibe zieht nur fehlende Host-Zugangszeilen in vorhandene Zugangsdatentabellen nach. Groesse und SHA-256 von bin/vibe_sandbox.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-155/GH-202."
+ },
+ {
   "arbeitspaket": "GH-184",
   "dateien": [
    "bin/vibe_cli.py",
@@ -2351,9 +2359,9 @@
    "sha256": "a6ebaddf54b7960e1aee3ca74d5a4a7546ead4cad235ccbc59beb660d4e31557"
   },
   {
-   "bytes": 53974,
+   "bytes": 55661,
    "path": "bin/vibe_sandbox.py",
-   "sha256": "65610afe8d69f55a0d1e0477398e1bc307126405cca9abaf42240bdf5a82ba80"
+   "sha256": "97e751c359d9b987abbb3640bd41b79ae87bb8e64f18423a654dc3fde4c39d1a"
   },
   {
    "bytes": 16854,

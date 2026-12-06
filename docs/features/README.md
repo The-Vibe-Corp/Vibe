@@ -150,6 +150,7 @@ Living documentation: [Security, permissions, and sandbox](current/security-sand
 - [B7-subagent-permissions.md](B7-subagent-permissions.md) — subagent rights in template rendering
 - [F3.md](F3.md) — dynamic write permissions per project
 - [F7.md](F7.md) — sandbox for shell and build tools
+- [GH-216.md](GH-216.md) — existing sandbox DB no longer inherits unsupported migrations
 - [V-003.md](V-003.md) — secure process calls and inputs
 - [V-004.md](V-004.md) — secure web API, add health endpoint
 - [V-005.md](V-005.md) — atomic file access and safe backups
