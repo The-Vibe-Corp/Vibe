@@ -22,6 +22,7 @@ ist das Paket blockiert.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -37,7 +38,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
-from vibe import opencode_client, vibe_opencode
+from vibe import opencode_client, vibe_opencode, vibe_paths
 from vibe import vibe_runner_git as git
 from vibe import vibe_runner_tmux as tmux
 
@@ -372,6 +373,45 @@ class MergeConfigResult:
     merged: str | None
     error: str = ""
     has_mcp_overrides: int = 0
+
+
+@dataclass(frozen=True)
+class ProjectConfigLayer:
+    """Validierter Projektlayer der Agentenauswahl (GH-239)."""
+
+    models: dict
+    opencode_models: dict
+    opencode_disabled: tuple
+    team_disabled: tuple
+    platform_path: str = ""
+    mcp_stubs: dict = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class PlatformConfigResult:
+    """Ergebnis der Host-Baseline, Plattformanweisungen und des Merges."""
+
+    host_opencode_config_content: str
+    base_opencode_config_content: str
+    platform_instructions_path: str
+    project_models_flag: str
+    has_mcp_overrides: int
+    has_project_models: int
+
+
+@dataclass(frozen=True)
+class SandboxSetup:
+    """Erkanntes und geprueftes Sandbox-Setup der Laufumgebung."""
+
+    sandbox_state: str
+
+
+@dataclass(frozen=True)
+class ServerSetup:
+    """Serverargumente und Private-Server-Entscheidung des Laufs."""
+
+    server_args: list[str]
+    private_server: int
 
 
 @dataclass(frozen=True)
@@ -1612,7 +1652,7 @@ def _apply_package_team(config, state):
         return 0
     config_path = os.path.join(config.project, ".vibe", "agents.json")
     try:
-        project = _read_project_agents_config(config_path)
+        project = read_project_env(config_path)
     except ValueError as error:
         log_only(config, "Teamauswahl nicht lesbar: %s" % error)
         return 2
@@ -2239,7 +2279,7 @@ def _disabled_mcp_requires_private_server(config):
     return bool(_mcp_disabled_stubs(config))
 
 
-def _read_project_agents_config(config_path):
+def read_project_env(config_path):
     """Liest die Projekt-Agentenauswahl als JSON-Objekt (Fehler als ValueError)."""
     try:
         with open(config_path, encoding="utf-8") as handle:
@@ -2283,194 +2323,242 @@ def _resolve_team_for_project(teams_dir, project, ticket_team, harness):
     return team_name, team, resolved
 
 
-def merge_project_config(config_path, platform_path, flag_path, teams_dir=None, ticket_team=""):
-    """Lift the embedded merge script from vibe-run.sh into this module.
-
-    Returns ``MergeConfigResult``. On success the effective flag file is
-    written when project configuration exists.
-    """
-
-    def fail(message):
-        return MergeConfigResult(merged=None, error=message)
-
-    has_mcp_overrides = 0
+def read_global_settings(environ=None):
+    """Liest OPENCODE_CONFIG_CONTENT als mergefähiges JSON-Objekt (JSONC)."""
+    source = os.environ if environ is None else environ
+    existing = source.get("OPENCODE_CONFIG_CONTENT", "")
+    if not existing.strip():
+        return {}
     try:
-        project = _read_project_agents_config(config_path)
+        settings = json.loads(jsonc_to_json(existing))
     except ValueError as error:
-        return fail(str(error))
+        raise ValueError(
+            "OPENCODE_CONFIG_CONTENT ist keine mergefähige Inline-Konfiguration."
+        ) from error
+    if not isinstance(settings, dict):
+        raise ValueError("OPENCODE_CONFIG_CONTENT muss ein JSON-Objekt sein.")
+    return settings
+
+
+def _validate_team_config(project, teams_dir, ticket_team):
+    """Prüft die Projekt-Agentenauswahl im Team-Modus."""
+    _team_name, team, resolved = _resolve_team_for_project(
+        teams_dir, project, ticket_team, "opencode"
+    )
+    models = {name: model for name, model in resolved["agents"].items() if model}
+    opencode_models = {}
+    opencode_disabled = []
+    for name, entry in resolved["opencode"].items():
+        if entry["enabled"]:
+            if entry["model"]:
+                opencode_models[name] = entry["model"]
+        else:
+            opencode_disabled.append(name)
+    # GH-226: Ein Team ist die vollständige Agentenmenge. Globale Agenten,
+    # die nicht Mitglied sind, dürfen nicht mit ihrem eigenen Modell laufen
+    # und werden deshalb deaktiviert. general/explore steuert die Team-
+    # konfiguration separat und bleibt hier unberührt.
+    members = {entry["name"] for entry in team["agents"]}
+    team_disabled = sorted(
+        set(vibe_agents._global_agent_map()) - members - set(vibe_teams.OPENCODE_AGENTS)
+    )
+    return models, opencode_models, opencode_disabled, team_disabled
+
+
+def _validate_legacy_models(project):
+    """Prüft den Legacy-Zweig ohne Teams und liefert die Modellabbildung."""
+    models = project.get("modelle", {})
+    if not isinstance(models, dict):
+        raise ValueError(
+            "'modelle' in der Agentenauswahl muss ein Objekt mit Agentenname und Modell sein."
+        )
+    clean = {}
+    for agent, model in models.items():
+        if not isinstance(agent, str) or not agent:
+            raise ValueError("Ungültiger Agentenname in 'modelle' der Agentenauswahl.")
+        if not isinstance(model, str):
+            raise ValueError("Das Modell in der Agentenauswahl muss eine Zeichenkette sein.")
+        value = model.strip()
+        if not value:
+            continue
+        if not _MODEL_RE.match(value):
+            raise ValueError("Das Modell in der Agentenauswahl darf keine Leerzeichen enthalten.")
+        clean[agent] = value
+    return clean
+
+
+def _validate_legacy_opencode(project):
+    """Prüft den Legacy-Zweig ohne Teams und liefert Modelle und Deaktivierungen."""
+    opencode = project.get("opencode", {})
+    if opencode is None:
+        opencode = {}
+    if not isinstance(opencode, dict):
+        raise ValueError(
+            "'opencode' in der Agentenauswahl muss ein Objekt mit general/explore sein."
+        )
+    opencode_models = {}
+    opencode_disabled = []
+    for name in ("general", "explore"):
+        entry = opencode.get(name)
+        if entry is None:
+            continue
+        if not isinstance(entry, dict):
+            raise ValueError(
+                "Der opencode-Eintrag '" + name + "' in der Agentenauswahl muss ein Objekt sein."
+            )
+        aktiv = entry.get("aktiv", True)
+        if not isinstance(aktiv, bool):
+            raise ValueError("'aktiv' des opencode-Agenten '" + name + "' muss ein JSON-Bool sein.")
+        modell = entry.get("modell", "")
+        if modell is None:
+            modell = ""
+        if not isinstance(modell, str):
+            raise ValueError(
+                "Das Modell des opencode-Agenten '" + name + "' muss eine Zeichenkette sein."
+            )
+        modell = modell.strip()
+        if modell and not _MODEL_RE.match(modell):
+            raise ValueError(
+                "Das Modell des opencode-Agenten '" + name + "' in der "
+                "Agentenauswahl darf keine Leerzeichen enthalten."
+            )
+        if aktiv:
+            if modell:
+                opencode_models[name] = modell
+        else:
+            opencode_disabled.append(name)
+    return opencode_models, opencode_disabled
+
+
+def validate_config(project, teams_dir=None, ticket_team=""):
+    """Prüft die Projekt-Agentenauswahl und liefert den Projektlayer."""
     team_mode = bool(teams_dir) and vibe_teams is not None and vibe_teams.configured(teams_dir)
     team_disabled = []
     if team_mode:
-        try:
-            _team_name, _team, resolved = _resolve_team_for_project(
-                teams_dir, project, ticket_team, "opencode"
-            )
-        except ValueError as error:
-            return fail(str(error))
-        clean = {name: model for name, model in resolved["agents"].items() if model}
-        opencode_models = {}
-        opencode_disabled = []
-        for name, entry in resolved["opencode"].items():
-            if entry["enabled"]:
-                if entry["model"]:
-                    opencode_models[name] = entry["model"]
-            else:
-                opencode_disabled.append(name)
-        # GH-226: Ein Team ist die vollständige Agentenmenge. Globale Agenten,
-        # die nicht Mitglied sind, dürfen nicht mit ihrem eigenen Modell laufen
-        # und werden deshalb deaktiviert. general/explore steuert die Team-
-        # konfiguration separat und bleibt hier unberührt.
-        members = {entry["name"] for entry in _team["agents"]}
-        team_disabled = sorted(
-            set(vibe_agents._global_agent_map()) - members - set(vibe_teams.OPENCODE_AGENTS)
+        models, opencode_models, opencode_disabled, team_disabled = _validate_team_config(
+            project, teams_dir, ticket_team
         )
     else:
-        models = project.get("modelle", {})
-        if not isinstance(models, dict):
-            return fail(
-                "'modelle' in der Agentenauswahl muss ein Objekt mit Agentenname und Modell sein."
-            )
-        clean = {}
-        for agent, model in models.items():
-            if not isinstance(agent, str) or not agent:
-                return fail("Ungültiger Agentenname in 'modelle' der Agentenauswahl.")
-            if not isinstance(model, str):
-                return fail("Das Modell in der Agentenauswahl muss eine Zeichenkette sein.")
-            value = model.strip()
-            if not value:
+        models = _validate_legacy_models(project)
+        opencode_models, opencode_disabled = _validate_legacy_opencode(project)
+    return ProjectConfigLayer(
+        models=models,
+        opencode_models=opencode_models,
+        opencode_disabled=tuple(opencode_disabled),
+        team_disabled=tuple(team_disabled),
+    )
+
+
+def _merge_ensure_map(config, key):
+    entry = config.get(key)
+    if entry is None:
+        entry = {}
+        config[key] = entry
+    elif not isinstance(entry, dict):
+        raise ValueError("OPENCODE_CONFIG_CONTENT: '" + key + "' muss ein Objekt sein.")
+    return entry
+
+
+def _merge_set_entry(mapping, name, key, value):
+    entry = mapping.get(name)
+    if entry is None:
+        entry = {}
+        mapping[name] = entry
+    elif not isinstance(entry, dict):
+        raise ValueError(
+            "OPENCODE_CONFIG_CONTENT: Eintrag für '" + name + "' muss ein Objekt sein."
+        )
+    entry[key] = value
+
+
+def merge_layers(defaults, global_layer, project_layer):
+    """Führt Standard-, globale und Projektlage rein zusammen (GH-239).
+
+    Es gibt keinen Dateisystem- und keinen Umgebungszugriff; die Eingaben
+    werden nicht verändert.
+    """
+    merged = copy.deepcopy(defaults)
+    for key, value in global_layer.items():
+        merged[key] = copy.deepcopy(value)
+    if "agent" in merged or "agents" in merged:
+        agent_map = _merge_ensure_map(merged, "agent") if "agent" in merged else None
+        agents_map = _merge_ensure_map(merged, "agents") if "agents" in merged else None
+    else:
+        agent_map = _merge_ensure_map(merged, "agent") if project_layer.models else None
+        agents_map = None
+    for agent, model in project_layer.models.items():
+        for mapping in (agent_map, agents_map):
+            if mapping is None:
                 continue
-            if not _MODEL_RE.match(value):
-                return fail("Das Modell in der Agentenauswahl darf keine Leerzeichen enthalten.")
-            clean[agent] = value
-        opencode = project.get("opencode", {})
-        if opencode is None:
-            opencode = {}
-        if not isinstance(opencode, dict):
-            return fail(
-                "'opencode' in der Agentenauswahl muss ein Objekt mit general/explore sein."
-            )
-        opencode_models = {}
-        opencode_disabled = []
-        for name in ("general", "explore"):
-            entry = opencode.get(name)
-            if entry is None:
-                continue
-            if not isinstance(entry, dict):
-                return fail(
-                    "Der opencode-Eintrag '" + name + "' in der Agentenauswahl "
-                    "muss ein Objekt sein."
-                )
-            aktiv = entry.get("aktiv", True)
-            if not isinstance(aktiv, bool):
-                return fail("'aktiv' des opencode-Agenten '" + name + "' muss ein JSON-Bool sein.")
-            modell = entry.get("modell", "")
-            if modell is None:
-                modell = ""
-            if not isinstance(modell, str):
-                return fail(
-                    "Das Modell des opencode-Agenten '" + name + "' muss eine Zeichenkette sein."
-                )
-            modell = modell.strip()
-            if modell and not _MODEL_RE.match(modell):
-                return fail(
-                    "Das Modell des opencode-Agenten '" + name + "' in der "
-                    "Agentenauswahl darf keine Leerzeichen enthalten."
-                )
-            if aktiv:
-                if modell:
-                    opencode_models[name] = modell
-            else:
-                opencode_disabled.append(name)
-    if clean or opencode_models or opencode_disabled:
-        try:
-            with open(flag_path, "w", encoding="utf-8") as handle:
-                handle.write("1\n")
-        except OSError:
-            return fail("Die wirksame Projektkonfiguration konnte nicht vermerkt werden.")
-    merged = {}
-    existing = os.environ.get("OPENCODE_CONFIG_CONTENT", "")
-    if existing.strip():
-        try:
-            merged = json.loads(jsonc_to_json(existing))
-        except ValueError:
-            return fail("OPENCODE_CONFIG_CONTENT ist keine mergefähige Inline-Konfiguration.")
-        if not isinstance(merged, dict):
-            return fail("OPENCODE_CONFIG_CONTENT muss ein JSON-Objekt sein.")
-
-    def ensure_map(config, key):
-        entry = config.get(key)
-        if entry is None:
-            entry = {}
-            config[key] = entry
-        elif not isinstance(entry, dict):
-            raise ValueError("OPENCODE_CONFIG_CONTENT: '" + key + "' muss ein Objekt sein.")
-        return entry
-
-    def set_entry(mapping, name, key, value):
-        entry = mapping.get(name)
-        if entry is None:
-            entry = {}
-            mapping[name] = entry
-        elif not isinstance(entry, dict):
-            raise ValueError(
-                "OPENCODE_CONFIG_CONTENT: Eintrag für '" + name + "' muss ein Objekt sein."
-            )
-        entry[key] = value
-
-    try:
-        if "agent" in merged or "agents" in merged:
-            agent_map = ensure_map(merged, "agent") if "agent" in merged else None
-            agents_map = ensure_map(merged, "agents") if "agents" in merged else None
-        else:
-            agent_map = ensure_map(merged, "agent") if clean else None
-            agents_map = None
-        for agent, model in clean.items():
-            for mapping in (agent_map, agents_map):
-                if mapping is None:
-                    continue
-                set_entry(mapping, agent, "model", model)
-        for name, model in opencode_models.items():
-            set_entry(ensure_map(merged, "agent"), name, "model", model)
-            set_entry(ensure_map(merged, "agents"), name, "model", model)
-        for name in opencode_disabled:
-            set_entry(ensure_map(merged, "agents"), name, "disabled", True)
-        if team_disabled:
-            agents_map = ensure_map(merged, "agents")
-            for name in team_disabled:
-                set_entry(agents_map, name, "disabled", True)
-        instructions = merged.get("instructions")
-        if instructions is None:
-            merged["instructions"] = [platform_path]
-        elif isinstance(instructions, list):
-            if platform_path not in instructions:
-                merged["instructions"] = instructions + [platform_path]
-        else:
-            return fail("OPENCODE_CONFIG_CONTENT: 'instructions' muss eine Liste sein.")
-    except ValueError as error:
-        return fail(str(error))
-    # GH-224: Deaktivierte Server werden für jeden opencode-Aufruf (Agent und
-    # privater Server) durch geheimnisfreie Stubs ersetzt. Die Stubs landen in
-    # OPENCODE_CONFIG_CONTENT und damit in beiden Startwegen.
-    stubs = _mcp_disabled_stubs(RunConfig(project=os.path.dirname(os.path.dirname(config_path))))
-    if stubs:
+            _merge_set_entry(mapping, agent, "model", model)
+    for name, model in project_layer.opencode_models.items():
+        _merge_set_entry(_merge_ensure_map(merged, "agent"), name, "model", model)
+        _merge_set_entry(_merge_ensure_map(merged, "agents"), name, "model", model)
+    for name in project_layer.opencode_disabled:
+        _merge_set_entry(_merge_ensure_map(merged, "agents"), name, "disabled", True)
+    if project_layer.team_disabled:
+        agents_map = _merge_ensure_map(merged, "agents")
+        for name in project_layer.team_disabled:
+            _merge_set_entry(agents_map, name, "disabled", True)
+    instructions = merged.get("instructions")
+    if instructions is None:
+        merged["instructions"] = [project_layer.platform_path]
+    elif isinstance(instructions, list):
+        if project_layer.platform_path not in instructions:
+            merged["instructions"] = instructions + [project_layer.platform_path]
+    else:
+        raise ValueError("OPENCODE_CONFIG_CONTENT: 'instructions' muss eine Liste sein.")
+    if project_layer.mcp_stubs:
         mcp = merged.get("mcp")
         if mcp is None:
             mcp = {}
             merged["mcp"] = mcp
         elif not isinstance(mcp, dict):
-            return fail("OPENCODE_CONFIG_CONTENT: 'mcp' muss ein Objekt sein.")
+            raise ValueError("OPENCODE_CONFIG_CONTENT: 'mcp' muss ein Objekt sein.")
         servers = mcp.get("servers")
         if servers is None:
             servers = {}
             mcp["servers"] = servers
         elif not isinstance(servers, dict):
-            return fail("OPENCODE_CONFIG_CONTENT: 'mcp.servers' muss ein Objekt sein.")
-        servers.update(stubs)
-        has_mcp_overrides = 1
+            raise ValueError("OPENCODE_CONFIG_CONTENT: 'mcp.servers' muss ein Objekt sein.")
+        servers.update(copy.deepcopy(project_layer.mcp_stubs))
+    return merged
+
+
+def merge_project_config(config_path, platform_path, flag_path, teams_dir=None, ticket_team=""):
+    """Fassade: liest, validiert und führt die Projektkonfiguration zusammen.
+
+    Returns ``MergeConfigResult``. On success the effective flag file is
+    written when project configuration exists.
+    """
+    try:
+        project = read_project_env(config_path)
+        layer = validate_config(project, teams_dir, ticket_team)
+    except ValueError as error:
+        return MergeConfigResult(merged=None, error=str(error))
+    if layer.models or layer.opencode_models or layer.opencode_disabled:
+        try:
+            with open(flag_path, "w", encoding="utf-8") as handle:
+                handle.write("1\n")
+        except OSError:
+            return MergeConfigResult(
+                merged=None,
+                error="Die wirksame Projektkonfiguration konnte nicht vermerkt werden.",
+            )
+    try:
+        global_layer = read_global_settings()
+    except ValueError as error:
+        return MergeConfigResult(merged=None, error=str(error))
+    stubs = _mcp_disabled_stubs(RunConfig(project=os.path.dirname(os.path.dirname(config_path))))
+    layer = replace(layer, platform_path=platform_path, mcp_stubs=stubs)
+    try:
+        merged = merge_layers({}, global_layer, layer)
+    except ValueError as error:
+        return MergeConfigResult(merged=None, error=str(error))
     return MergeConfigResult(
         merged=json.dumps(merged, ensure_ascii=False),
         error="",
-        has_mcp_overrides=has_mcp_overrides,
+        has_mcp_overrides=1 if stubs else 0,
     )
 
 
@@ -2849,6 +2937,57 @@ def report(config, summary):
 # --------------------------------------------------------------------------
 
 
+def _read_opencode_password(password_file):
+    """Liest das Server-Kennwort und setzt die Laufzeitumgebung."""
+    os.environ.pop("OPENCODE_PASSWORD", None)
+    try:
+        readable = os.access(password_file, os.R_OK)
+        size = os.path.getsize(password_file)
+    except OSError:
+        readable = False
+        size = 0
+    has_server_password = 0
+    opencode_server_password = ""
+    if readable and size > 0:
+        try:
+            opencode_server_password = (
+                Path(password_file).read_text(encoding="utf-8", errors="replace").rstrip("\n")
+            )
+        except OSError:
+            opencode_server_password = ""
+        os.environ["OPENCODE_SERVER_PASSWORD"] = opencode_server_password
+        if any(not character.isspace() for character in opencode_server_password):
+            has_server_password = 1
+    return has_server_password, opencode_server_password
+
+
+def _run_name(project, runtime, runs_py, bin_dir):
+    """Ermittelt den Laufnamen wie bisher (VIBE_LOGNAME, runs key, Projekt)."""
+    name = os.environ.get("VIBE_LOGNAME", "")
+    if not name and os.path.isfile(runs_py):
+        _rc, name = _capture_stdout_silent_stderr(
+            _python(bin_dir, runs_py, "key", project, runtime)
+        )
+    if not name:
+        name = re.sub(r"[^A-Za-z0-9_\n-]", "_", os.path.basename(project))
+    return name
+
+
+def _run_log_files(runtime, name):
+    """Leitet die bisherigen Log-, Server- und Meldedateien ab."""
+    log = os.path.join(runtime, name + ".log")
+    return {
+        "log": log,
+        "verify_log": os.path.join(runtime, name + ".verify.log"),
+        "pause_flag": os.path.join(runtime, name + ".pause-after"),
+        "report_path": os.path.join(runtime, name + ".report.txt"),
+        "server_json": log + ".server.json",
+        "server_log": log + ".server.log",
+        "server_pid_file": log + ".server.pid",
+        "server_failed_file": log + ".server.failed",
+    }
+
+
 def _setup_paths(argv):
     if len(argv) < 1 or not argv[0]:
         sys.stderr.write("bash: 1: Projektordner: parameter null or not set\n")
@@ -2861,55 +3000,23 @@ def _setup_paths(argv):
         sys.stderr.write("ABBRUCH: VIBE nicht gesetzt.\n")
         return None
     vibe_root = os.environ["VIBE"]
-    install = os.environ.get("VIBE_INSTALL") or os.path.join(vibe_root, "_toolchain")
-    runtime = os.environ.get("VIBE_RUNTIME") or os.path.join(vibe_root, "_logs")
-    opencode_port = os.environ.get("VIBE_OPENCODE_PORT") or "4096"
-    if not re.match(r"^[0-9]+$", opencode_port) or not (1 <= int(opencode_port) <= 65535):
-        sys.stderr.write("ABBRUCH: VIBE_OPENCODE_PORT muss eine Zahl zwischen 1 und 65535 sein.\n")
+    try:
+        paths = vibe_paths.current()
+    except vibe_paths.ConfigError as error:
+        sys.stderr.write("ABBRUCH: %s\n" % error)
         raise SystemExit(2)
-    verify_dir = os.path.join(install, "verify")
-    bin_dir = os.path.join(install, "src", "vibe")
-    runs_py = os.path.join(bin_dir, "vibe_runs.py")
-    packages_py = os.path.join(bin_dir, "vibe_packages.py")
+    install = paths.install
+    runtime = paths.runtime
     os.makedirs(runtime, exist_ok=True)
     runtime = str(Path(runtime).resolve())
+    bin_dir = os.path.join(install, "src", "vibe")
+    runs_py = os.path.join(bin_dir, "vibe_runs.py")
     password_file = os.path.join(runtime, "opencode.password")
-    os.environ.pop("OPENCODE_PASSWORD", None)
-    has_server_password = 0
-    opencode_server_password = ""
+    has_server_password, opencode_server_password = _read_opencode_password(password_file)
+    name = _run_name(project, runtime, runs_py, bin_dir)
+    run_files = _run_log_files(runtime, name)
     try:
-        readable = os.access(password_file, os.R_OK)
-        size = os.path.getsize(password_file)
-    except OSError:
-        readable = False
-        size = 0
-    if readable and size > 0:
-        try:
-            opencode_server_password = (
-                Path(password_file).read_text(encoding="utf-8", errors="replace").rstrip("\n")
-            )
-        except OSError:
-            opencode_server_password = ""
-        os.environ["OPENCODE_SERVER_PASSWORD"] = opencode_server_password
-        if any(not character.isspace() for character in opencode_server_password):
-            has_server_password = 1
-    name = os.environ.get("VIBE_LOGNAME", "")
-    if not name and os.path.isfile(runs_py):
-        _rc, name = _capture_stdout_silent_stderr(
-            _python(bin_dir, runs_py, "key", project, runtime)
-        )
-    if not name:
-        name = re.sub(r"[^A-Za-z0-9_\n-]", "_", os.path.basename(project))
-    log = os.path.join(runtime, name + ".log")
-    verify_log = os.path.join(runtime, name + ".verify.log")
-    pause_flag = os.path.join(runtime, name + ".pause-after")
-    report_path = os.path.join(runtime, name + ".report.txt")
-    server_json = log + ".server.json"
-    server_log = log + ".server.log"
-    server_pid_file = log + ".server.pid"
-    server_failed_file = log + ".server.failed"
-    try:
-        os.unlink(server_failed_file)
+        os.unlink(run_files["server_failed_file"])
     except OSError:
         pass
     run_id = os.environ.get("VIBE_RUN_ID", "")
@@ -2925,36 +3032,23 @@ def _setup_paths(argv):
         vibe_root=vibe_root,
         install=install,
         runtime=runtime,
-        verify_dir=verify_dir,
+        verify_dir=os.path.join(install, "verify"),
         bin_dir=bin_dir,
         runs_py=runs_py,
-        packages_py=packages_py,
-        opencode_port=opencode_port,
+        packages_py=os.path.join(bin_dir, "vibe_packages.py"),
+        opencode_port=str(paths.opencode_port),
         password_file=password_file,
         has_server_password=has_pw,
         opencode_server_password=pw,
         name=name,
-        log=log,
-        verify_log=verify_log,
-        pause_flag=pause_flag,
-        report_path=report_path,
-        server_json=server_json,
-        server_log=server_log,
-        server_pid_file=server_pid_file,
-        server_failed_file=server_failed_file,
         run_id=run_id,
         run_session=run_session,
+        **run_files,
     )
 
 
-def _load_settings(argv, config):
-    hash_file = os.environ.get("HOME", "") + "/.config/schreibfuchs-verify.sha"
-    if not os.path.isfile(config.packages_py):
-        tee(
-            config,
-            "ABBRUCH: %s fehlt. Installation aktualisieren (Setup --update)." % config.packages_py,
-        )
-        return None
+def _validate_agent_and_model(config, argv):
+    """Liest und prüft Agenten- und Modellangabe (Abbruch via tee, None)."""
     agent = (argv[1] if len(argv) > 1 and argv[1] else "") or os.environ.get("AGENT", "")
     if not agent:
         tee(config, "ABBRUCH: Kein Agent angegeben (2. Argument oder AGENT in .vibe/project.env).")
@@ -2972,6 +3066,11 @@ def _load_settings(argv, config):
             )
             return None
         model_args = ["--model", model]
+    return agent, model, model_args
+
+
+def _sanitize_resume_values():
+    """Bereinigt die Fortsetzungs- und Wiederaufnahmewerte aus der Umgebung."""
     continue_session = os.environ.get("VIBE_CONTINUE_SESSION", "")
     if not re.match(r"^[A-Za-z0-9_-]*$", continue_session):
         continue_session = ""
@@ -2979,7 +3078,11 @@ def _load_settings(argv, config):
     if not re.match(r"^[A-Za-z0-9_-]*$", resume_package):
         resume_package = ""
     resume_worktree = os.environ.get("VIBE_RESUME_WORKTREE", "")
-    state_dir = os.environ.get("VIBE_STATE") or config.install
+    return continue_session, resume_package, resume_worktree
+
+
+def _read_harness_selection(config, state_dir):
+    """Liest die Harness-Auswahl; None bedeutet Abbruch."""
     harness = "opencode"
     harness_cli = os.path.join(config.bin_dir, "vibe_harness.py")
     if os.path.isfile(harness_cli):
@@ -2997,6 +3100,11 @@ def _load_settings(argv, config):
         if harness not in ("opencode", "pi"):
             tee(config, "ABBRUCH: Unbekannter Harness '%s' (erlaubt: opencode, pi)." % harness)
             return None
+    return harness, harness_cli
+
+
+def _read_gate_values(config, state_dir):
+    """Liest die Schrankenwerte; fehlende Werte bleiben leere Zeichenketten."""
     gates_cli = os.path.join(config.bin_dir, "vibe_gates.py")
     gate_packages = ""
     gate_retries = ""
@@ -3034,13 +3142,18 @@ def _load_settings(argv, config):
             gate_override = values["gate_override"]
     if not gate_override:
         gate_override = os.environ.get("GATE_OVERRIDE", "ask")
-    if harness == "pi" and not os.path.isfile(harness_cli):
-        tee(
-            config,
-            "ABBRUCH: Harness pi gewählt, aber %s fehlt. Installation "
-            "aktualisieren (Setup --update)." % harness_cli,
-        )
-        return None
+    return {
+        "gates_cli": gates_cli,
+        "gate_packages": gate_packages,
+        "gate_retries": gate_retries,
+        "gate_repair_rounds": gate_repair_rounds,
+        "gate_assist_rounds": gate_assist_rounds,
+        "gate_override": gate_override,
+    }
+
+
+def _validate_limits(config, gate_packages, gate_retries):
+    """Prüft die Zahlenlimits; None bedeutet Abbruch."""
     maxp = (
         os.environ.get("VIBE_MAX_PACKAGES")
         or os.environ.get("MAX_PACKAGES")
@@ -3061,8 +3174,12 @@ def _load_settings(argv, config):
         tee(config, "ABBRUCH: VIBE_RETRY_DELAY muss eine Zahl (Sekunden) sein.")
         return None
     retry_delay_value = int(retry_delay)
-    tries_per_item = max_retries + 1
-    question_hint = _QUESTION_BASE + (
+    return max_packages, max_retries, retry_delay_value, max_retries + 1
+
+
+def _build_question_hint(config):
+    """Baut den Rückfrage-Hinweis des Laufs."""
+    return _QUESTION_BASE + (
         ' Wichtig: In diesem Lauf immer vibe ask --runtime %s "Frage" '
         '--option "A" verwenden und mit vibe ask --wait <id> --runtime %s '
         "fortsetzen; Antworten mit vibe answer --runtime %s <id> --text "
@@ -3070,69 +3187,110 @@ def _load_settings(argv, config):
         "vibe autonomous status --runtime %s."
         % (config.runtime, config.runtime, config.runtime, config.runtime)
     )
-    if os.path.isfile(config.runs_py):
-        for target in (config.log, config.verify_log):
-            subprocess.run(
-                _python(config.bin_dir, config.runs_py, "rotate", target),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=False,
-            )
-    preflight_action_file = os.path.join(config.runtime, config.name + ".preflight-action.json")
-    repair_max_rounds = int(gate_repair_rounds or "2")
-    assist_max_rounds = int(gate_assist_rounds or "10")
-    for name, value in (
-        ("AGENT", agent),
-        ("MODEL", model),
-        ("STATE", state_dir),
-        ("HARNESS", harness),
-        ("HARNESS_CLI", harness_cli),
-        ("GATES_CLI", gates_cli),
-        ("GATE_PACKAGES", gate_packages),
-        ("GATE_RETRIES", gate_retries),
-        ("GATE_REPAIR_ROUNDS", gate_repair_rounds),
-        ("GATE_ASSIST_ROUNDS", gate_assist_rounds),
-        ("GATE_OVERRIDE_EFF", gate_override),
-        ("MAXP", max_packages),
-        ("MAXR", max_retries),
-        ("RETRY_DELAY", retry_delay_value),
-        ("TRIES_PER_ITEM", tries_per_item),
-        ("CONTINUE_SESSION", continue_session),
-        ("RESUME_PACKAGE", resume_package),
-        ("QUESTION_HINT", question_hint),
-        ("PREFLIGHT_ACTION_FILE", preflight_action_file),
-        ("REPAIR_MAX_ROUNDS", repair_max_rounds),
-        ("ASSIST_MAX_ROUNDS", assist_max_rounds),
-        ("HASHFILE", hash_file),
+
+
+def _rotate_run_logs(config):
+    """Rotiert die Laufprotokolle wie bisher, sofern das Läufermodul vorliegt."""
+    if not os.path.isfile(config.runs_py):
+        return
+    for target in (config.log, config.verify_log):
+        subprocess.run(
+            _python(config.bin_dir, config.runs_py, "rotate", target),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+
+
+def _export_settings(settings):
+    """Exportiert die Laufwerte in der bisherigen Reihenfolge."""
+    for name, field_name in (
+        ("AGENT", "agent"),
+        ("MODEL", "base_model"),
+        ("STATE", "state_dir"),
+        ("HARNESS", "harness"),
+        ("HARNESS_CLI", "harness_cli"),
+        ("GATES_CLI", "gates_cli"),
+        ("GATE_PACKAGES", "gate_packages"),
+        ("GATE_RETRIES", "gate_retries"),
+        ("GATE_REPAIR_ROUNDS", "gate_repair_rounds"),
+        ("GATE_ASSIST_ROUNDS", "gate_assist_rounds"),
+        ("GATE_OVERRIDE_EFF", "gate_override"),
+        ("MAXP", "max_packages"),
+        ("MAXR", "max_retries"),
+        ("RETRY_DELAY", "retry_delay"),
+        ("TRIES_PER_ITEM", "tries_per_item"),
+        ("CONTINUE_SESSION", "continue_session"),
+        ("RESUME_PACKAGE", "resume_package"),
+        ("QUESTION_HINT", "question_hint"),
+        ("PREFLIGHT_ACTION_FILE", "preflight_action_file"),
+        ("REPAIR_MAX_ROUNDS", "repair_max_rounds"),
+        ("ASSIST_MAX_ROUNDS", "assist_max_rounds"),
+        ("HASHFILE", "hash_file"),
     ):
-        _export_if_present(name, value)
-    return replace(
-        config,
-        agent=agent,
-        base_model=model,
-        base_model_args=tuple(model_args),
-        continue_session=continue_session,
-        resume_package=resume_package,
-        resume_worktree=resume_worktree,
-        state_dir=state_dir,
-        harness=harness,
-        harness_cli=harness_cli,
-        gates_cli=gates_cli,
-        gate_packages=gate_packages,
-        gate_retries=gate_retries,
-        gate_repair_rounds=gate_repair_rounds,
-        gate_assist_rounds=gate_assist_rounds,
-        gate_override=gate_override,
-        max_packages=max_packages,
-        max_retries=max_retries,
-        retry_delay=retry_delay_value,
-        tries_per_item=tries_per_item,
-        question_hint=question_hint,
-        hash_file=hash_file,
-        preflight_action_file=preflight_action_file,
-        repair_max_rounds=repair_max_rounds,
-        assist_max_rounds=assist_max_rounds,
-    )
+        _export_if_present(name, settings[field_name])
+
+
+def _load_settings(argv, config):
+    hash_file = os.environ.get("HOME", "") + "/.config/schreibfuchs-verify.sha"
+    if not os.path.isfile(config.packages_py):
+        tee(
+            config,
+            "ABBRUCH: %s fehlt. Installation aktualisieren (Setup --update)." % config.packages_py,
+        )
+        return None
+    if (credentials := _validate_agent_and_model(config, argv)) is None:
+        return None
+    agent, model, model_args = credentials
+    continue_session, resume_package, resume_worktree = _sanitize_resume_values()
+    state_dir = os.environ.get("VIBE_STATE") or config.install
+    harness_selection = _read_harness_selection(config, state_dir)
+    if harness_selection is None:
+        return None
+    harness, harness_cli = harness_selection
+    gates = _read_gate_values(config, state_dir)
+    if harness == "pi" and not os.path.isfile(harness_cli):
+        tee(
+            config,
+            "ABBRUCH: Harness pi gewählt, aber %s fehlt. Installation "
+            "aktualisieren (Setup --update)." % harness_cli,
+        )
+        return None
+    limits = _validate_limits(config, gates["gate_packages"], gates["gate_retries"])
+    if limits is None:
+        return None
+    max_packages, max_retries, retry_delay_value, tries_per_item = limits
+    question_hint = _build_question_hint(config)
+    _rotate_run_logs(config)
+    preflight_action_file = os.path.join(config.runtime, config.name + ".preflight-action.json")
+    settings = {
+        "agent": agent,
+        "base_model": model,
+        "base_model_args": tuple(model_args),
+        "continue_session": continue_session,
+        "resume_package": resume_package,
+        "resume_worktree": resume_worktree,
+        "state_dir": state_dir,
+        "harness": harness,
+        "harness_cli": harness_cli,
+        "gates_cli": gates["gates_cli"],
+        "gate_packages": gates["gate_packages"],
+        "gate_retries": gates["gate_retries"],
+        "gate_repair_rounds": gates["gate_repair_rounds"],
+        "gate_assist_rounds": gates["gate_assist_rounds"],
+        "gate_override": gates["gate_override"],
+        "max_packages": max_packages,
+        "max_retries": max_retries,
+        "retry_delay": retry_delay_value,
+        "tries_per_item": tries_per_item,
+        "question_hint": question_hint,
+        "hash_file": hash_file,
+        "preflight_action_file": preflight_action_file,
+        "repair_max_rounds": int(gates["gate_repair_rounds"] or "2"),
+        "assist_max_rounds": int(gates["gate_assist_rounds"] or "10"),
+    }
+    _export_settings(settings)
+    return replace(config, **settings)
 
 
 def _build_stream_filter(config, summary, with_run=False, with_worktree=False, state=None):
@@ -3167,79 +3325,107 @@ def _build_stream_filter(config, summary, with_run=False, with_worktree=False, s
     return _python(config.bin_dir, config.runs_py, *arguments)
 
 
-def _setup_environment(config, summary=None):
-    # Host-Baseline vor dem Projekt-Merge: nur sie ist frei von den Modellen
-    # des Projekt-Teams. Ein Ticket-Team wird später hierauf neu aufgebaut.
+def _apply_platform_instructions(config):
+    """Schreibt die Plattform-Anweisungen und liefert den Pfad (None = Abbruch)."""
+    _rc, platform_output = _capture_stdout(
+        config,
+        _python(
+            config.bin_dir,
+            os.path.join(config.bin_dir, "vibe_harness.py"),
+            "platform-instructions",
+            "--directory",
+            config.state_dir,
+        ),
+    )
+    lines = platform_output.splitlines()
+    platform_instructions_path = lines[-1] if lines else ""
+    if not platform_instructions_path or not os.path.isfile(platform_instructions_path):
+        tee(
+            config,
+            "ABBRUCH: Die Plattform-Anweisungen konnten nicht geschrieben "
+            "werden; Details im Protokoll %s." % config.log,
+        )
+        return None
+    return platform_instructions_path
+
+
+def _merge_project_into_environment(config, platform_instructions_path, project_models_flag):
+    """Führt die Projektkonfiguration zusammen und liefert die Merge-Merker.
+
+    Ein Rückgabewert ``None`` bedeutet Abbruch. Sonst gilt
+    ``(has_mcp_overrides, has_project_models)``.
+    """
+    merge_result = merge_project_config(
+        os.path.join(config.project, ".vibe", "agents.json"),
+        platform_instructions_path,
+        project_models_flag,
+        teams_dir=config.state_dir,
+    )
+    has_mcp_overrides = merge_result.has_mcp_overrides
+    if merge_result.error:
+        _append_text(config.log, merge_result.error + "\n")
+    if merge_result.merged is None:
+        tee(
+            config,
+            "ABBRUCH: Projektmodelle und Plattform-Anweisungen konnten "
+            "nicht angewendet werden; Details im Protokoll %s." % config.log,
+        )
+        return None
+    if not merge_result.merged:
+        tee(
+            config,
+            "ABBRUCH: Die Plattform-Anweisungen konnten nicht in die "
+            "Inline-Konfiguration übernommen werden; Details im Protokoll "
+            "%s." % config.log,
+        )
+        return None
+    try:
+        has_project_models = 1 if os.path.getsize(project_models_flag) > 0 else 0
+    except OSError:
+        has_project_models = 0
+    try:
+        os.unlink(project_models_flag)
+    except OSError:
+        pass
+    os.environ["OPENCODE_CONFIG_CONTENT"] = merge_result.merged
+    return has_mcp_overrides, has_project_models
+
+
+def prepare_platform_config(config):
+    """Host-Baseline, Plattformanweisungen und Projekt-Merge."""
     host_opencode_config_content = os.environ.get("OPENCODE_CONFIG_CONTENT", "")
     platform_instructions_path = config.platform_instructions_path
     project_models_flag = config.project_models_flag
     has_mcp_overrides = 0
     has_project_models = 0
     if config.harness == "opencode":
-        rc, platform_output = _capture_stdout(
-            config,
-            _python(
-                config.bin_dir,
-                os.path.join(config.bin_dir, "vibe_harness.py"),
-                "platform-instructions",
-                "--directory",
-                config.state_dir,
-            ),
-        )
-        lines = platform_output.splitlines()
-        platform_instructions_path = lines[-1] if lines else ""
-        if not platform_instructions_path or not os.path.isfile(platform_instructions_path):
-            tee(
-                config,
-                "ABBRUCH: Die Plattform-Anweisungen konnten nicht geschrieben "
-                "werden; Details im Protokoll %s." % config.log,
-            )
+        platform_instructions_path = _apply_platform_instructions(config)
+        if platform_instructions_path is None:
             return None
         project_models_flag = config.log + ".projektmodelle"
         try:
             os.unlink(project_models_flag)
         except OSError:
             pass
-        merge_result = merge_project_config(
-            os.path.join(config.project, ".vibe", "agents.json"),
-            platform_instructions_path,
-            project_models_flag,
-            teams_dir=config.state_dir,
+        applied = _merge_project_into_environment(
+            config, platform_instructions_path, project_models_flag
         )
-        has_mcp_overrides = merge_result.has_mcp_overrides
-        if merge_result.error:
-            _append_text(config.log, merge_result.error + "\n")
-        if merge_result.merged is None:
-            tee(
-                config,
-                "ABBRUCH: Projektmodelle und Plattform-Anweisungen konnten "
-                "nicht angewendet werden; Details im Protokoll %s." % config.log,
-            )
+        if applied is None:
             return None
-        if not merge_result.merged:
-            tee(
-                config,
-                "ABBRUCH: Die Plattform-Anweisungen konnten nicht in die "
-                "Inline-Konfiguration übernommen werden; Details im Protokoll "
-                "%s." % config.log,
-            )
-            return None
-        try:
-            if os.path.getsize(project_models_flag) > 0:
-                has_project_models = 1
-        except OSError:
-            has_project_models = 0
-        try:
-            os.unlink(project_models_flag)
-        except OSError:
-            pass
-        os.environ["OPENCODE_CONFIG_CONTENT"] = merge_result.merged
-    # _main captures the run baseline after the merge: it contains the merged
-    # project/standard models and the platform instructions.
-    base_opencode_config_content = os.environ.get("OPENCODE_CONFIG_CONTENT", "")
-    server_args = ["--standalone"]
+        has_mcp_overrides, has_project_models = applied
+    return PlatformConfigResult(
+        host_opencode_config_content=host_opencode_config_content,
+        base_opencode_config_content=os.environ.get("OPENCODE_CONFIG_CONTENT", ""),
+        platform_instructions_path=platform_instructions_path,
+        project_models_flag=project_models_flag,
+        has_mcp_overrides=has_mcp_overrides,
+        has_project_models=has_project_models,
+    )
+
+
+def prepare_sandbox(config):
+    """Erkennt und prüft den Sandbox-Zustand; None bedeutet Abbruch."""
     sandbox_state = "off"
-    private_server = 0
     sandbox_module = os.path.join(config.bin_dir, "vibe_sandbox.py")
     if os.path.isfile(sandbox_module):
         rc, verdict = _capture_stdout(
@@ -3264,7 +3450,6 @@ def _setup_environment(config, summary=None):
         )
         return None
     if sandbox_state == "on":
-        server_args = ["--standalone"]
         _rc, check_output = _capture_both(
             _python(config.bin_dir, sandbox_module, config.project, "--check")
         )
@@ -3276,9 +3461,16 @@ def _setup_environment(config, summary=None):
                 "Agent läuft nicht ohne Sandbox.",
             )
             return None
-    elif (
-        has_mcp_overrides != 1
-        and has_project_models != 1
+    return SandboxSetup(sandbox_state=sandbox_state)
+
+
+def prepare_server(config, sandbox_setup):
+    """Bestimmt Serverargumente und die Private-Server-Entscheidung."""
+    server_args = ["--standalone"]
+    private_server = 0
+    if sandbox_setup.sandbox_state != "on" and (
+        config.has_mcp_overrides != 1
+        and config.has_project_models != 1
         and config.has_server_password == 1
         and server_is_up(config)
     ):
@@ -3287,24 +3479,40 @@ def _setup_environment(config, summary=None):
             "http://127.0.0.1:%s" % config.opencode_port,
         ]
     if config.harness == "opencode" and config.has_server_password == 1:
-        if sandbox_state == "on" or server_args == ["--standalone"]:
+        if sandbox_setup.sandbox_state == "on" or server_args == ["--standalone"]:
             private_server = 1
+    return ServerSetup(server_args=server_args, private_server=private_server)
+
+
+def _setup_environment(config, summary=None):
+    platform = prepare_platform_config(config)
+    if platform is None:
+        return None
+    config = replace(
+        config,
+        host_opencode_config_content=platform.host_opencode_config_content,
+        base_opencode_config_content=platform.base_opencode_config_content,
+        platform_instructions_path=platform.platform_instructions_path,
+        project_models_flag=platform.project_models_flag,
+        has_mcp_overrides=platform.has_mcp_overrides,
+        has_project_models=platform.has_project_models,
+    )
+    sandbox_setup = prepare_sandbox(config)
+    if sandbox_setup is None:
+        return None
+    server = prepare_server(config, sandbox_setup)
+    if server is None:
+        return None
     stream_filter = ["cat"]
     if os.path.isfile(config.runs_py):
         stream_filter = _build_stream_filter(config, summary)
     if summary is not None:
-        summary.server_args = server_args
+        summary.server_args = server.server_args
         summary.stream_filter[:] = stream_filter
     return replace(
         config,
-        host_opencode_config_content=host_opencode_config_content,
-        base_opencode_config_content=base_opencode_config_content,
-        platform_instructions_path=platform_instructions_path,
-        project_models_flag=project_models_flag,
-        has_mcp_overrides=has_mcp_overrides,
-        has_project_models=has_project_models,
-        sandbox_state=sandbox_state,
-        private_server=private_server,
+        sandbox_state=sandbox_setup.sandbox_state,
+        private_server=server.private_server,
     )
 
 
