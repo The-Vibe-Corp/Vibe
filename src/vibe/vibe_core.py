@@ -68,7 +68,6 @@ from vibe import (
     vibe_github,
     vibe_harness,
     vibe_issues,
-    vibe_models,
     vibe_paths,
     vibe_storage,
 )
@@ -541,15 +540,6 @@ MANAGED_VAR = "VIBE_MANAGED"
 
 PLATFORM_INSTRUCTIONS = vibe_harness.PLATFORM_INSTRUCTIONS
 
-C = {
-    "g": "\033[32m",
-    "r": "\033[31m",
-    "y": "\033[33m",
-    "b": "\033[1m",
-    "d": "\033[2m",
-    "0": "\033[0m",
-}
-
 read_env = vibe_storage.read_env_file
 
 def in_container():
@@ -648,82 +638,6 @@ def _editor(path):
     ed = os.environ.get("EDITOR") or shutil.which("nano") or shutil.which("vi") or "vi"
     subprocess.run([ed, path])
 
-def _model_value(model, section, key):
-    node = (model.get(section) or {}).get(key)
-    return vibe_models.assertion_text(node)
-
-def _model_sources(info):
-    """Eindeutige Quellen mit Datum aus Katalogkopf und Angaben."""
-    rows, seen = [], set()
-    for item in info.get("quellen") or []:
-        if not isinstance(item, dict):
-            continue
-        name, datum = str(item.get("name") or "").strip(), str(item.get("datum") or "").strip()
-        if name and (name, datum) not in seen:
-            seen.add((name, datum))
-            rows.append((name, datum))
-    if rows:
-        return rows
-    for model in info.get("models") or []:
-        for section in ("fakten", "einschaetzungen"):
-            for node in (model.get(section) or {}).values():
-                if not isinstance(node, dict):
-                    continue
-                name, datum = (
-                    str(node.get("quelle") or "").strip(),
-                    str(node.get("datum") or "").strip(),
-                )
-                if name and (name, datum) not in seen:
-                    seen.add((name, datum))
-                    rows.append((name, datum))
-    return rows
-
-def _model_detail(model):
-    print(col("b", model.get("name") or model.get("id")) + "  " + col("d", model.get("id", "")))
-    print(
-        "Anbieter:",
-        model.get("anbieter") or "unbekannt",
-        "| ID-Status:",
-        model.get("id_status") or "unbekannt",
-    )
-    beleg = model.get("id_beleg") or {}
-    if beleg:
-        print(col("d", f"  ID-Beleg: {beleg.get('quelle', '?')} ({beleg.get('datum', '?')})"))
-    price = model.get("preis") or {}
-    line = "Preis: " + vibe_models.price_text(price)
-    if price.get("status") != "unbekannt":
-        line += f" | Quelle: {price.get('quelle', '?')} | Stand: {price.get('stand', '?')}"
-    elif price.get("grund"):
-        line += " | Grund: " + str(price.get("grund"))
-    print(line)
-    print("Fakten:")
-    for key, node in (model.get("fakten") or {}).items():
-        text = vibe_models.assertion_text(node)
-        if vibe_models.is_unknown(node.get("wert") if isinstance(node, dict) else None):
-            print(f"  {key}: {text}")
-        else:
-            print(
-                f"  {key}: {text} [{node.get('art', '?')}] Quelle: {node.get('quelle', '?')}, Datum: {node.get('datum', '?')}"
-            )
-    print("Einschätzungen:")
-    for key, node in (model.get("einschaetzungen") or {}).items():
-        text = vibe_models.assertion_text(node)
-        if vibe_models.is_unknown(node.get("wert") if isinstance(node, dict) else None):
-            print(f"  {key}: {text}")
-        else:
-            print(
-                f"  {key}: {text} [{node.get('art', '?')}] Quelle: {node.get('quelle', '?')}, Datum: {node.get('datum', '?')}"
-            )
-    for key, label in (("staerken", "Stärken"), ("schwaechen", "Schwächen")):
-        rows = model.get(key) or []
-        print(label + ":")
-        if not rows:
-            print("  keine Angaben")
-        for node in rows:
-            print(
-                f"  - {vibe_models.assertion_text(node)} [{node.get('art', '?')}] Quelle: {node.get('quelle', '?')}, Datum: {node.get('datum', '?')}"
-            )
-
 def server_health():
     """Nur ein gesunder opencode-Server zählt; ein fremder 200er nicht.
 
@@ -806,23 +720,6 @@ GATES_USAGE = (
     else "Aufruf: vibe gates — vibe_gates.py fehlt in der Installation"
 )
 
-def _gates_show(project_name=None):
-    """Zeigt die wirksamen Schranken samt Herkunft (AP10)."""
-    if vibe_gates is None:
-        sys.exit("vibe_gates.py fehlt in der Installation; " "bitte Setup --update ausführen.")
-    project_dir = None
-    if project_name is not None:
-        project_dir = ppath(project_name)
-    else:
-        project_name, project_dir = project_for_cwd()
-    result = vibe_gates.effective(vibe_paths.current().state, project_dir)
-    where = f" (Projekt: {project_name})" if project_name else ""
-    print(col("b", "Wirksame Schranken des Läufers" + where + ":"))
-    for key, entry in result["gates"].items():
-        print(f"  {key:<14}{str(entry['value']):<6}{entry['origin']}")
-    for message in result["problems"]:
-        print(col("y", "Hinweis: " + message))
-
 def ui_session():
     return profile_session("vibe-ui")
 
@@ -834,9 +731,6 @@ ASK_AUTONOMOUS_HINT = (
     "Der Nutzer ist nicht erreichbar. Entscheide selbst und "
     "dokumentiere die Entscheidung in deinem Abschlussbericht."
 )
-
-def col(c, s, stream=None):
-    return f"{C[c]}{s}{C['0']}" if (stream or sys.stdout).isatty() else s
 
 def profile_session(base):
     """Eigene tmux-Sitzung je Profil, damit Dev und Prod parallel laufen."""

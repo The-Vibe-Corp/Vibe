@@ -18,6 +18,7 @@ import urllib.request
 # Oberfläche nur weiter. Der Import ist damit statisch auflösbar.
 from vibe import vibe_core as vibe
 from vibe import vibe_opencode, vibe_paths, vibe_storage
+from vibe.output import col
 
 SECRET_MASK = "***"
 NAME_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
@@ -1393,16 +1394,16 @@ def cli(action="list", name=None, scope="global", backup=None):
             if not rows:
                 print("Keine MCP-Server konfiguriert.")
                 return
-            print(vibe.col("b", f"{'Name':22}{'Geltung':16}{'Typ':8}{'aktiv':7}Ziel"))
+            print(col("b", f"{'Name':22}{'Geltung':16}{'Typ':8}{'aktiv':7}Ziel"))
             for r in rows:
                 if r.get("error"):
-                    print(vibe.col("r", f"{r['scope']}: Konfiguration nicht lesbar: {r['error']}"))
+                    print(col("r", f"{r['scope']}: Konfiguration nicht lesbar: {r['error']}"))
                     continue
                 print(
                     f"{r['name'][:21]:22}{('global' if r['scope'] == 'global' else r['scope'])[:15]:16}{r['type']:8}{('ja' if r['enabled'] else 'nein'):7}{r['target'][:60]}"
                 )
             print(
-                vibe.col(
+                col(
                     "d",
                     "Echten Status: 'opencode mcp list'. Geheimnisse werden hier maskiert.",
                 )
@@ -1425,28 +1426,28 @@ def cli(action="list", name=None, scope="global", backup=None):
                 if not rows:
                     print("Keine Sicherung für Konfiguration von", target_scope)
                     return
-                print(vibe.col("b", f"Sicherungen für {cfg_path(target_scope)}:"))
+                print(col("b", f"Sicherungen für {cfg_path(target_scope)}:"))
                 for row in reversed(rows):
                     print("  " + row)
                 print(
-                    vibe.col(
+                    col(
                         "d", "Wiederherstellen: vibe mcp restore " + target_scope + " <sicherung>"
                     )
                 )
                 return
             result = restore(target_scope, chosen)
             print(
-                vibe.col(
+                col(
                     "g", "Wiederhergestellt: " + cfg_path(target_scope) + " aus " + result["backup"]
                 )
             )
             if result["safety"]:
                 print("Vorheriger Stand gesichert:", result["safety"])
         elif action == "test":
-            print(vibe.col("y", "Hinweis: " + TEST_WARNING))
+            print(col("y", "Hinweis: " + TEST_WARNING))
             r = test(scope, name)
             print(
-                (vibe.col("g", "OK") if r["ok"] else vibe.col("r", "FEHLER")),
+                (col("g", "OK") if r["ok"] else col("r", "FEHLER")),
                 name,
                 r.get("server") or "",
             )
@@ -1460,9 +1461,9 @@ def cli(action="list", name=None, scope="global", backup=None):
             for t in r["tools"]:
                 print(f"   - {t['name']}: {t['description']}")
             if r["error"]:
-                print(vibe.col("r", "  " + r["error"]))
+                print(col("r", "  " + r["error"]))
             if r["hint"]:
-                print(vibe.col("y", "  Hinweis: " + r["hint"]))
+                print(col("y", "  Hinweis: " + r["hint"]))
         elif action in ("on", "off"):
             toggle(scope, name, action == "on")
             print(name, "aktiviert" if action == "on" else "deaktiviert")

@@ -30,6 +30,7 @@ CLI = BIN / "vibe"
 sys.path.insert(0, str(SRC))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import runner_support as support  # noqa: E402
+import tty_support  # noqa: E402
 
 GATE_KEYS = ("repair_rounds", "assist_rounds", "retries", "packages", "override")
 DEFAULTS = {
@@ -299,6 +300,115 @@ class GatesModuleTest(unittest.TestCase):
             json_contains(data, "override", "off"), data)
 
 
+class GatesViewTest(unittest.TestCase):
+    """``gates_view`` liefert die Anzeigedaten ohne Ausgabe (GH-230)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.state = self.root / "state"
+        self.state.mkdir()
+        self.project = self.root / "proj"
+        (self.project / ".vibe").mkdir(parents=True)
+        self._old_env = os.environ.pop("VIBE_MAX_PACKAGES", None)
+        self.module = load_module(
+            PKG / "vibe_gates.py", "vibe_gates_view_%d" % id(self))
+
+    def tearDown(self):
+        if self._old_env is None:
+            os.environ.pop("VIBE_MAX_PACKAGES", None)
+        else:
+            os.environ["VIBE_MAX_PACKAGES"] = self._old_env
+        self.tmp.cleanup()
+
+    def view(self, **kwargs):
+        kwargs.setdefault("state", str(self.state))
+        return self.module.gates_view(**kwargs)
+
+    def test_defaults_use_the_standard_origin_without_a_project(self):
+        result = self.view()
+
+        self.assertEqual(
+            dict(DEFAULTS),
+            {key: entry["value"] for key, entry in result["gates"].items()},
+        )
+        for key in GATE_KEYS:
+            self.assertEqual(
+                "Standard", result["gates"][key]["origin"], (key, result))
+        self.assertEqual([], result["problems"], result)
+        self.assertFalse(result["where"], result)
+        self.assertFalse(result["project"], result)
+
+    def test_global_file_overrides_the_standard_origin(self):
+        (self.state / "gates.json").write_text(
+            json.dumps({"repair_rounds": 3}), encoding="utf-8")
+
+        result = self.view()
+
+        self.assertEqual(3, result["gates"]["repair_rounds"]["value"], result)
+        self.assertEqual(
+            "global", result["gates"]["repair_rounds"]["origin"], result)
+        self.assertEqual("Standard", result["gates"]["retries"]["origin"], result)
+
+    def test_project_file_wins_and_where_names_the_project(self):
+        (self.project / ".vibe" / "project.env").write_text(
+            "REPAIR_ROUNDS=1\n", encoding="utf-8")
+
+        result = self.view(project=str(self.project), project_name="proj")
+
+        self.assertEqual(1, result["gates"]["repair_rounds"]["value"], result)
+        self.assertEqual(
+            "projekt", result["gates"]["repair_rounds"]["origin"], result)
+        self.assertEqual("Standard", result["gates"]["assist_rounds"]["origin"])
+        self.assertEqual("proj", result["project"], result)
+        self.assertEqual(" (Projekt: proj)", result["where"], result)
+
+    def test_defects_are_reported_while_defaults_stay_effective(self):
+        (self.state / "gates.json").write_text("{ kaputt\n", encoding="utf-8")
+
+        result = self.view()
+
+        self.assertTrue(result["problems"], result)
+        self.assertEqual(
+            DEFAULTS["repair_rounds"],
+            result["gates"]["repair_rounds"]["value"],
+            result,
+        )
+        self.assertEqual(
+            "Standard", result["gates"]["repair_rounds"]["origin"], result)
+
+
+# Byte-Snapshots von ``vibe gates status`` mit leerem Zustandsordner. Die
+# Erwartung ist das Verhalten vor der Auslagerung aus ``vibe_core``; ANSI-Codes
+# (1 = fett) erscheinen nur auf einem TTY.
+GATES_STATUS_PLAIN = (
+    "Wirksame Schranken des Läufers:\n"
+    "  repair_rounds 2     Standard\n"
+    "  assist_rounds 10    Standard\n"
+    "  retries       2     Standard\n"
+    "  packages      80    Standard\n"
+    "  override      ask   Standard\n"
+).encode()
+
+GATES_STATUS_TTY = (
+    "\033[1mWirksame Schranken des Läufers:\033[0m\n"
+    "  repair_rounds 2     Standard\n"
+    "  assist_rounds 10    Standard\n"
+    "  retries       2     Standard\n"
+    "  packages      80    Standard\n"
+    "  override      ask   Standard\n"
+).encode()
+
+GATES_STATUS_PROJECT_PLAIN = (
+    "Wirksame Schranken des Läufers (Projekt: proj):\n"
+    "  repair_rounds 5     projekt\n"
+    "  assist_rounds 10    Standard\n"
+    "  retries       2     Standard\n"
+    "  packages      80    Standard\n"
+    "  override      ask   Standard\n"
+).encode()
+
+
 class GatesCliTest(unittest.TestCase):
     """``vibe gates`` zeigt, setzt und entfernt Schrankenwerte."""
 
@@ -357,6 +467,44 @@ class GatesCliTest(unittest.TestCase):
             text=True,
             timeout=90,
         )
+
+    def run_cli_bytes(self, *args, cwd=None):
+        return subprocess.run(
+            [sys.executable, str(CLI), *args],
+            cwd=str(cwd or self.root),
+            env=self.isolated_env(),
+            capture_output=True,
+            timeout=90,
+        )
+
+    def run_cli_tty(self, *args, cwd=None):
+        return tty_support.run_in_pty(
+            [sys.executable, str(CLI), *args],
+            self.isolated_env(),
+            cwd or self.root,
+        )
+
+    def test_status_output_without_tty_is_byte_stable(self):
+        result = self.run_cli_bytes("gates", "status")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(b"", result.stderr)
+        self.assertEqual(GATES_STATUS_PLAIN, result.stdout)
+
+    def test_status_output_with_tty_keeps_text_and_adds_ansi(self):
+        code, output = self.run_cli_tty("gates", "status")
+
+        self.assertEqual(code, 0, output)
+        self.assertEqual(GATES_STATUS_TTY, output)
+
+    def test_status_with_project_names_the_project_in_the_header(self):
+        self.make_project_env("TYPE=generic\nREPAIR_ROUNDS=5\n")
+
+        result = self.run_cli_bytes(
+            "gates", "status", "--project", "proj")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(GATES_STATUS_PROJECT_PLAIN, result.stdout)
 
     def real_output(self, result, context=""):
         """Ausgabe ohne die allgemeine Aufrufhilfe.

@@ -38,6 +38,10 @@ CLI = BIN / "vibe"
 SHIPPED = REPO / "data" / "models.json"
 HEUTE = date(2026, 10, 30)
 
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+from tests.unit import tty_support  # noqa: E402
+
 
 def load_module(path, name):
     loader = importlib.machinery.SourceFileLoader(name, str(path))
@@ -365,17 +369,61 @@ class ShippedCatalogTest(unittest.TestCase):
         self.assertTrue(daten["datum"])
 
 
+# Byte-Snapshots von ``vibe models <id>`` mit dem festen Testkatalog. Die
+# Erwartung ist das Verhalten vor der Auslagerung aus ``vibe_core``; ANSI-Codes
+# (1 = fett, 2 = gedimmt) erscheinen nur auf einem TTY.
+MODEL_DETAIL_PLAIN = (
+    "Test Free  opencode/test-free\n"
+    "Anbieter: OpenCode Zen | ID-Status: bestaetigt\n"
+    "  ID-Beleg: opencode models --standalone, opencode 2.2.2 (2026-10-30)\n"
+    "Preis: kostenlos (Eingabe 0,00 / Ausgabe 0,00 USD je 1 Mio. Tokens)"
+    " | Quelle: models.dev, Anbieter opencode | Stand: 2026-10-30\n"
+    "Fakten:\n"
+    "  kontext: 200000 Token [fakt] Quelle: models.dev, Datum: 2026-10-30\n"
+    "  bild: nein [fakt] Quelle: models.dev, Datum: 2026-10-30\n"
+    "  daten: unbekannt\n"
+    "Einschätzungen:\n"
+    "  tempo: schnell [einschaetzung] Quelle: Altkatalog 2026-10-25,"
+    " Datum: 2026-10-25\n"
+    "Stärken:\n"
+    "  - Schnell im Test [messung] Quelle: bigiron.cc-Test 2026-10-19,"
+    " Datum: 2026-10-19\n"
+    "Schwächen:\n"
+    "  keine Angaben\n"
+).encode()
+
+MODEL_DETAIL_TTY = (
+    "\033[1mTest Free\033[0m  \033[2mopencode/test-free\033[0m\n"
+    "Anbieter: OpenCode Zen | ID-Status: bestaetigt\n"
+    "\033[2m  ID-Beleg: opencode models --standalone, opencode 2.2.2"
+    " (2026-10-30)\033[0m\n"
+    "Preis: kostenlos (Eingabe 0,00 / Ausgabe 0,00 USD je 1 Mio. Tokens)"
+    " | Quelle: models.dev, Anbieter opencode | Stand: 2026-10-30\n"
+    "Fakten:\n"
+    "  kontext: 200000 Token [fakt] Quelle: models.dev, Datum: 2026-10-30\n"
+    "  bild: nein [fakt] Quelle: models.dev, Datum: 2026-10-30\n"
+    "  daten: unbekannt\n"
+    "Einschätzungen:\n"
+    "  tempo: schnell [einschaetzung] Quelle: Altkatalog 2026-10-25,"
+    " Datum: 2026-10-25\n"
+    "Stärken:\n"
+    "  - Schnell im Test [messung] Quelle: bigiron.cc-Test 2026-10-19,"
+    " Datum: 2026-10-19\n"
+    "Schwächen:\n"
+    "  keine Angaben\n"
+).encode()
+
+
 class CatalogCliTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.models = load_module(MODULE, "vibe_models")
 
-    def run_cli(self, root, *args):
+    def cli_env(self, root):
         env = os.environ.copy()
-        for key in ("VIBE", "VIBE_STATE", "VIBE_INSTALL", "VIBE_RUNTIME",
-                    "VIBE_AGENTS_DIR", "VIBE_CONFIG_FILE", "SANDBOX",
-                    "SANDBOX_TOOLS", "VIBE_UI_PORT"):
-            env.pop(key, None)
+        for key in list(env):
+            if key.startswith("VIBE") or key.startswith("SANDBOX"):
+                env.pop(key, None)
         env.update({
             "VIBE": str(root),
             "VIBE_STATE": str(Path(root) / "_toolchain"),
@@ -383,9 +431,44 @@ class CatalogCliTest(unittest.TestCase):
             "HOME": str(Path(root) / "home"),
             "PATH": "/usr/bin:/bin",
         })
+        return env
+
+    def write_catalog(self, root):
+        (root / "_toolchain").mkdir()
+        (root / "_toolchain" / "models.json").write_text(
+            json.dumps(catalog(), ensure_ascii=False), encoding="utf-8")
+
+    def run_cli(self, root, *args):
         return subprocess.run(
             [sys.executable, str(CLI), "models", *args],
-            env=env, text=True, capture_output=True, timeout=60)
+            env=self.cli_env(root), text=True, capture_output=True, timeout=60)
+
+    def run_cli_bytes(self, root, *args):
+        return subprocess.run(
+            [sys.executable, str(CLI), "models", *args],
+            env=self.cli_env(root), capture_output=True, timeout=60)
+
+    def run_cli_tty(self, root, *args):
+        return tty_support.run_in_pty(
+            [sys.executable, str(CLI), "models", *args],
+            self.cli_env(root), root)
+
+    def test_detail_output_without_tty_is_byte_stable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.write_catalog(root)
+            result = self.run_cli_bytes(root, "opencode/test-free")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(b"", result.stderr)
+        self.assertEqual(MODEL_DETAIL_PLAIN, result.stdout)
+
+    def test_detail_output_with_tty_keeps_text_and_adds_ansi(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.write_catalog(root)
+            code, output = self.run_cli_tty(root, "opencode/test-free")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(MODEL_DETAIL_TTY, output)
 
     def test_cli_lists_sources_and_dates(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -417,6 +500,123 @@ class CatalogCliTest(unittest.TestCase):
             result = self.run_cli(Path(tmp))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("kein modellkatalog", result.stdout.lower())
+
+
+class ModelDetailDataTest(unittest.TestCase):
+    """Modelldetails als reine Daten, getrennt von der Ausgabe (GH-230)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.models = load_module(MODULE, "vibe_models_detail_data")
+
+    def model(self):
+        return self.models.view(catalog())["models"][0]
+
+    def test_model_value_returns_the_visible_fact_and_assessment(self):
+        model = self.model()
+        self.assertEqual(
+            "200000 Token",
+            self.models.model_value(model, "fakten", "kontext"))
+        self.assertEqual(
+            "schnell",
+            self.models.model_value(model, "einschaetzungen", "tempo"))
+
+    def test_model_value_names_missing_and_unknown_values(self):
+        model = self.model()
+        self.assertEqual(
+            "unbekannt", self.models.model_value(model, "fakten", "daten"))
+        self.assertEqual(
+            "unbekannt", self.models.model_value(model, "fakten", "fehlt"))
+        self.assertEqual(
+            "unbekannt", self.models.model_value(model, "fehlt", "x"))
+
+    def test_model_sources_fall_back_to_the_evidence_of_each_assertion(self):
+        info = self.models.view(catalog())
+        self.assertEqual(
+            [("models.dev", "2026-10-30"),
+             ("Altkatalog 2026-10-25", "2026-10-25")],
+            self.models.model_sources(info))
+
+    def test_model_sources_prefer_the_catalog_header_and_deduplicate(self):
+        info = {
+            "quellen": [
+                {"name": "models.dev", "datum": "2026-10-30"},
+                {"name": "models.dev", "datum": "2026-10-30"},
+                {"name": "Anbieter", "datum": "2026-10-29"},
+                {"datum": "2026-10-28"},
+                "kein objekt",
+            ],
+            "models": [self.model()],
+        }
+        self.assertEqual(
+            [("models.dev", "2026-10-30"), ("Anbieter", "2026-10-29")],
+            self.models.model_sources(info))
+
+    def test_model_sources_are_empty_without_evidence(self):
+        info = {"models": [{"fakten": {"kontext": {"wert": "unbekannt"}},
+                            "einschaetzungen": {}}]}
+        self.assertEqual([], self.models.model_sources(info))
+
+    def test_model_detail_lines_render_facts_and_assessments_separately(self):
+        self.assertEqual(
+            [
+                "Test Free  opencode/test-free",
+                "Anbieter: OpenCode Zen | ID-Status: bestaetigt",
+                "  ID-Beleg: opencode models --standalone, opencode 2.2.2"
+                " (2026-10-30)",
+                "Preis: kostenlos (Eingabe 0,00 / Ausgabe 0,00 USD je 1 Mio."
+                " Tokens) | Quelle: models.dev, Anbieter opencode"
+                " | Stand: 2026-10-30",
+                "Fakten:",
+                "  kontext: 200000 Token [fakt] Quelle: models.dev,"
+                " Datum: 2026-10-30",
+                "  bild: nein [fakt] Quelle: models.dev, Datum: 2026-10-30",
+                "  daten: unbekannt",
+                "Einschätzungen:",
+                "  tempo: schnell [einschaetzung] Quelle: Altkatalog 2026-10-25,"
+                " Datum: 2026-10-25",
+                "Stärken:",
+                "  - Schnell im Test [messung] Quelle: bigiron.cc-Test"
+                " 2026-10-19, Datum: 2026-10-19",
+                "Schwächen:",
+                "  keine Angaben",
+            ],
+            self.models.model_detail_lines(self.model()),
+        )
+
+    def test_model_detail_lines_contain_no_ansi_escapes(self):
+        lines = self.models.model_detail_lines(self.model())
+        self.assertTrue(lines)
+        for line in lines:
+            self.assertNotIn("\033", line)
+
+    def test_model_detail_lines_name_unknown_price_and_empty_lists(self):
+        model = {
+            "id": "opencode/minimal",
+            "name": "Minimal",
+            "anbieter": "",
+            "id_status": "",
+            "id_beleg": {},
+            "preis": {"status": "unbekannt", "grund": "kein Preis im Katalog"},
+            "fakten": {},
+            "einschaetzungen": {},
+            "staerken": [],
+            "schwaechen": [],
+        }
+        self.assertEqual(
+            [
+                "Minimal  opencode/minimal",
+                "Anbieter: unbekannt | ID-Status: unbekannt",
+                "Preis: unbekannt | Grund: kein Preis im Katalog",
+                "Fakten:",
+                "Einschätzungen:",
+                "Stärken:",
+                "  keine Angaben",
+                "Schwächen:",
+                "  keine Angaben",
+            ],
+            self.models.model_detail_lines(model),
+        )
 
 
 # ---------------------------------------------------------------------------

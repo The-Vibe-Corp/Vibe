@@ -10,8 +10,8 @@ import sys
 from dataclasses import dataclass
 
 from vibe import vibe_core, vibe_github
+from vibe.output import col
 from vibe.vibe_core import (
-    col,
     github_branches,
     github_issues_state,
     github_issues_sync,

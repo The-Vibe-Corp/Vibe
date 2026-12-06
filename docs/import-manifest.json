@@ -1,6 +1,23 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-230",
+   "dateien": [
+    "scripts/setup-vibe.py",
+    "src/vibe/output.py",
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_cli_github.py",
+    "src/vibe/vibe_cli_run.py",
+    "src/vibe/vibe_core.py",
+    "src/vibe/vibe_gates.py",
+    "src/vibe/vibe_mcp.py",
+    "src/vibe/vibe_models.py",
+    "src/vibe/vibe_web.py"
+   ],
+   "datum": "2026-12-06",
+   "grund": "GH-230: Konsolenausgabe und Darstellung wurden aus src/vibe/vibe_core.py in die CLI-Schicht verlagert. Neue ANSI-Tabelle und col-Funktion in src/vibe/output.py; reine Anzeigedaten liefern vibe_models.model_value/model_sources/model_detail_lines und vibe_gates.gates_view, und das Web-Dashboard nutzt gates_view als Datenbasis. vibe_core enthaelt keine print-Aufrufe und keine Darstellungshelfer mehr; vibe models <id> und vibe gates status bleiben byte-gleich mit und ohne TTY. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-229. Das neue Modul output.py ist zusaetzlich in PACKAGE_FILES von scripts/setup-vibe.py eingetragen, damit die Installation es mitkopiert; die Test-Spiegellisten pflegt der Tester."
+  },
+  {
    "arbeitspaket": "GH-229",
    "dateien": [
     "src/vibe/vibe_core.py"
@@ -2535,6 +2552,11 @@
    "sha256": "899e089b624656883acad31bf5fba7b9d3f30abaccb4c3cf9aaa91e16b9967cb"
   },
   {
+   "bytes": 534,
+   "path": "src/vibe/output.py",
+   "sha256": "66febb95048423fa0fd2510190310e44b1f0055a1593cfbd6eee68685ce2a782"
+  },
+  {
    "bytes": 28612,
    "path": "src/vibe/vibe_agent_rules.py",
    "sha256": "97c5d7058516bd1ec24181d83855effa7dd50d9c22397739d899392f627b0eb4"
@@ -2550,19 +2572,19 @@
    "sha256": "43f66ea3d75320f293b193e4526171eff2ecb5232170a7fa26598b31ee5453ff"
   },
   {
-   "bytes": 99382,
+   "bytes": 100906,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "d71607614266a3c2e76827d9e0ccdb883bec1e30a6980cddec839349b2d7e499"
+   "sha256": "55aede7f1222253efff4f4ce8247527593f78b831aefa28b6b51fe64b7255093"
   },
   {
-   "bytes": 9833,
+   "bytes": 9852,
    "path": "src/vibe/vibe_cli_github.py",
-   "sha256": "ed2e2a36f87b794e7c94496ab27edee33a7d6581001944310925fb65f77b11fc"
+   "sha256": "3d1045d4fb50c649e1c6437115d1fe488981f4fbaef47fe7314f001f4ad07966"
   },
   {
-   "bytes": 4782,
+   "bytes": 4779,
    "path": "src/vibe/vibe_cli_run.py",
-   "sha256": "39264c5e6d9d65c66ebf87e5d532ce06d371143f7bac4b3f241e9eaf11ae8f4c"
+   "sha256": "ae918308e5704d4a581c8d7149fbaf195450501754e346f7e6c35ed5f37b443d"
   },
   {
    "bytes": 11037,
@@ -2570,9 +2592,9 @@
    "sha256": "2c9adbee93cc0367010ef8c80228737820d2fca9133c316c1b44fada4baaa561"
   },
   {
-   "bytes": 26924,
+   "bytes": 22666,
    "path": "src/vibe/vibe_core.py",
-   "sha256": "ad91c43ede63949afab682314f42a428d200f0138218a348d8f47be8ec19b9fa"
+   "sha256": "b1bf7068f1ad7cdd90fb7a367a01377fa428d67a52a88b6286df4cba553883e6"
   },
   {
    "bytes": 19529,
@@ -2580,9 +2602,9 @@
    "sha256": "7fe89bc021a37862a574c3f8d7e5464baf2aea44818056d5b0510de336c7817b"
   },
   {
-   "bytes": 10096,
+   "bytes": 10702,
    "path": "src/vibe/vibe_gates.py",
-   "sha256": "d8951790e0a79e52440f2bc153e458e0edca27357419d53b9c2cc067546b47cd"
+   "sha256": "ffa419d7d94ac15fee0424ae009905b6e9c5127cab9684d5606bd8c7f80f8527"
   },
   {
    "bytes": 10641,
@@ -2615,14 +2637,14 @@
    "sha256": "47e8176af9a3f417ac4d8e546dbebdddb8ffa9da78ad47315b5ad47e666eac1e"
   },
   {
-   "bytes": 56997,
+   "bytes": 56970,
    "path": "src/vibe/vibe_mcp.py",
-   "sha256": "e88dd087386396ba0967a9deb4d9a7ad9519ea1a78fe0609d43fc873c56921d3"
+   "sha256": "767985871bbc8b21d24e7fa55176f84be1e043fe86fac1bdd589226a2fe173ad"
   },
   {
-   "bytes": 48115,
+   "bytes": 51636,
    "path": "src/vibe/vibe_models.py",
-   "sha256": "06b9dba60a2de9dfd6ce80204df3dd0dcde13ae31b8bb9303ee5e0e83dad0d20"
+   "sha256": "1280199927bf3ec8ee7dd73353ac65f1b7545182808a9f6fd887118b2055fe46"
   },
   {
    "bytes": 14326,
@@ -2725,9 +2747,9 @@
    "sha256": "b777921f9f8167349af87142135b2a892a878434053894e41b3c698c453b238a"
   },
   {
-   "bytes": 161965,
+   "bytes": 161966,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "7d3b566f8dad38ea3e042f035ec17595a049143d05dd89f18a446140369b2fc3"
+   "sha256": "55b1741bcef20a6886b6207d204147cdff408c10a16fb5b037960a922dfc9246"
   },
   {
    "bytes": 34162,
@@ -2865,9 +2887,9 @@
    "sha256": "250c63bccf5cacdeccce7b4dead7d31beb563001a08bd029acdb770f0ddae019"
   },
   {
-   "bytes": 82173,
+   "bytes": 82190,
    "path": "scripts/setup-vibe.py",
-   "sha256": "8d4ac5f5750dc9e6c43838a9f91711801fb547bedf77b5935fb409d0f134f453"
+   "sha256": "fe51891bee96442f3dae45a1be735907f643c394b9ee92ab930b1cf0cf28bdc9"
   },
   {
    "bytes": 377,

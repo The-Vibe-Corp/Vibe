@@ -9,7 +9,7 @@ import re
 import shlex
 from dataclasses import dataclass
 
-from vibe.vibe_core import col
+from vibe.output import col
 from vibe.vibe_tmux import child_exports
 
 RESUME_ID_RE = re.compile(r"[A-Za-z0-9_-]+")

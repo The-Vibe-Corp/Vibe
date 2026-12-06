@@ -1262,3 +1262,92 @@ def models_info():
 def models_info_map():
     """Modellkatalog nach Modell-ID für die Kostenrechnung."""
     return {m["id"]: m for m in models_info().get("models", [])}
+
+
+def model_value(model, section, key):
+    """Sichtbarer Wert einer Angabe aus Fakten oder Einschätzungen."""
+    node = (model.get(section) or {}).get(key)
+    return assertion_text(node)
+
+
+def model_sources(info):
+    """Eindeutige Quellen mit Datum aus Katalogkopf und Angaben."""
+    rows, seen = [], set()
+    for item in info.get("quellen") or []:
+        if not isinstance(item, dict):
+            continue
+        name, datum = str(item.get("name") or "").strip(), str(item.get("datum") or "").strip()
+        if name and (name, datum) not in seen:
+            seen.add((name, datum))
+            rows.append((name, datum))
+    if rows:
+        return rows
+    for model in info.get("models") or []:
+        for section in ("fakten", "einschaetzungen"):
+            for node in (model.get(section) or {}).values():
+                if not isinstance(node, dict):
+                    continue
+                name, datum = (
+                    str(node.get("quelle") or "").strip(),
+                    str(node.get("datum") or "").strip(),
+                )
+                if name and (name, datum) not in seen:
+                    seen.add((name, datum))
+                    rows.append((name, datum))
+    return rows
+
+
+def model_detail_lines(model):
+    """Detaildarstellung eines Modells als reine Zeilen ohne ANSI.
+
+    Die Rückgabe enthält keinen abschließenden Zeilenumbruch; die Färbung
+    übernimmt die CLI-Schicht.
+    """
+    model_id = model.get("id", "")
+    lines = [f"{model.get('name') or model.get('id')}  {model_id}"]
+    lines.append(
+        "Anbieter: "
+        + str(model.get("anbieter") or "unbekannt")
+        + " | ID-Status: "
+        + str(model.get("id_status") or "unbekannt")
+    )
+    beleg = model.get("id_beleg") or {}
+    if beleg:
+        lines.append(
+            f"  ID-Beleg: {beleg.get('quelle', '?')} ({beleg.get('datum', '?')})"
+        )
+    price = model.get("preis") or {}
+    line = "Preis: " + price_text(price)
+    if price.get("status") != "unbekannt":
+        line += f" | Quelle: {price.get('quelle', '?')} | Stand: {price.get('stand', '?')}"
+    elif price.get("grund"):
+        line += " | Grund: " + str(price.get("grund"))
+    lines.append(line)
+    lines.append("Fakten:")
+    for key, node in (model.get("fakten") or {}).items():
+        text = assertion_text(node)
+        if is_unknown(node.get("wert") if isinstance(node, dict) else None):
+            lines.append(f"  {key}: {text}")
+        else:
+            lines.append(
+                f"  {key}: {text} [{node.get('art', '?')}] Quelle: {node.get('quelle', '?')}, Datum: {node.get('datum', '?')}"
+            )
+    lines.append("Einschätzungen:")
+    for key, node in (model.get("einschaetzungen") or {}).items():
+        text = assertion_text(node)
+        if is_unknown(node.get("wert") if isinstance(node, dict) else None):
+            lines.append(f"  {key}: {text}")
+        else:
+            lines.append(
+                f"  {key}: {text} [{node.get('art', '?')}] Quelle: {node.get('quelle', '?')}, Datum: {node.get('datum', '?')}"
+            )
+    for key, label in (("staerken", "Stärken"), ("schwaechen", "Schwächen")):
+        rows = model.get(key) or []
+        lines.append(label + ":")
+        if not rows:
+            lines.append("  keine Angaben")
+        for node in rows:
+            lines.append(
+                f"  - {assertion_text(node)} [{node.get('art', '?')}] Quelle: {node.get('quelle', '?')}, Datum: {node.get('datum', '?')}"
+            )
+    return lines
