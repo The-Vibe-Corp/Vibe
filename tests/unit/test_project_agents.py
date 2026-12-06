@@ -148,14 +148,14 @@ class ProjectAgentsFixture(unittest.TestCase):
         self.project = self.make_project("proj")
         self.other = self.make_project("other")
         self.cli = load_cli(self.root, self.home)
-        self.cli.vibe_core._AGENT_VERSION = None
+        self.cli.vibe_agents._AGENT_VERSION = None
         # Kein opencode-Prozess und keine Anbieterabfrage in der Prüfung.
-        models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])
+        models = mock.patch.object(self.cli.vibe_agents, "models_list", return_value=[])
         models.start()
         self.addCleanup(models.stop)
 
     def tearDown(self):
-        self.cli.vibe_core._AGENT_VERSION = None
+        self.cli.vibe_agents._AGENT_VERSION = None
         self.tmp.cleanup()
 
     def make_project(self, name):
@@ -852,13 +852,13 @@ class AgentStartRepairFixture(unittest.TestCase):
         self.agents.mkdir(parents=True)
         self.project = self.make_project("proj")
         self.cli = load_cli_for_start_repair(self.root, self.home)
-        self.cli.vibe_core._AGENT_VERSION = None
-        models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])
+        self.cli.vibe_agents._AGENT_VERSION = None
+        models = mock.patch.object(self.cli.vibe_agents, "models_list", return_value=[])
         models.start()
         self.addCleanup(models.stop)
 
     def tearDown(self):
-        self.cli.vibe_core._AGENT_VERSION = None
+        self.cli.vibe_agents._AGENT_VERSION = None
         self.tmp.cleanup()
 
     def make_project(self, name):
@@ -937,7 +937,7 @@ class AgentStartRepairFixture(unittest.TestCase):
             )
         )
         stack.enter_context(
-            mock.patch.object(self.cli.vibe_core, "changed_file", return_value=False)
+            mock.patch.object(self.cli.vibe_git, "changed_file", return_value=False)
         )
         stack.enter_context(
             mock.patch.object(

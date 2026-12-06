@@ -2288,7 +2288,7 @@ class B3RunFixture(unittest.TestCase):
                     os.environ.pop(key, None)
                 else:
                     os.environ[key] = value
-        models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])
+        models = mock.patch.object(self.cli.vibe_agents, "models_list", return_value=[])
         models.start()
         self.addCleanup(models.stop)
 
@@ -2515,7 +2515,7 @@ class SteerAfterAutoSetupTest(B3RunFixture):
                     os.environ.pop(key, None)
                 else:
                     os.environ[key] = value
-        models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])
+        models = mock.patch.object(self.cli.vibe_agents, "models_list", return_value=[])
         models.start()
         self.addCleanup(models.stop)
 

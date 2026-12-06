@@ -53,13 +53,17 @@ LAUNCHER_FILES = (
 )
 PACKAGE_FILES = (
     "__init__.py",
+    "vibe_agent_rules.py",
+    "vibe_agents.py",
     "vibe_autonomous.py",
     "vibe_cli.py",
     "vibe_cli_github.py",
     "vibe_cli_run.py",
     "vibe_cli_sessions.py",
     "vibe_core.py",
+    "vibe_costs.py",
     "vibe_gates.py",
+    "vibe_git.py",
     "vibe_github.py",
     "vibe_guide.py",
     "vibe_harness.py",

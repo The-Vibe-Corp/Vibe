@@ -37,13 +37,17 @@ RUNNER_SH = BIN / "vibe-run.sh"
 # the importable module ``vibe_web.py``; every other name already is a valid
 # module name.
 PACKAGE_MODULES = (
+    "vibe_agent_rules",
+    "vibe_agents",
     "vibe_autonomous",
     "vibe_cli",
     "vibe_cli_github",
     "vibe_cli_run",
     "vibe_cli_sessions",
     "vibe_core",
+    "vibe_costs",
     "vibe_gates",
+    "vibe_git",
     "vibe_github",
     "vibe_guide",
     "vibe_harness",
