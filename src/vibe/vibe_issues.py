@@ -27,6 +27,7 @@ import re
 import urllib.parse
 
 from vibe import vibe_github, vibe_tickets
+from vibe.vibe_projects import ppath
 
 ISSUE_STATES = ("draft", "ready", "in-progress", "open")
 
@@ -508,3 +509,37 @@ def add_ticket_connected(project_path, config, title, description, ttype, draft)
     state = "draft" if draft else "open"
     vibe_tickets._insert(project, _gh_ticket(number, title, description, ttype, state))
     return "GH-" + str(number)
+
+
+def github_issues_sync(name):
+    """Führt den Issues-Sync aus (Pull + Push + Close); Opt-in-Pflicht."""
+    project = ppath(name)
+    config = vibe_github.read_config(vibe_github.github_env_path(name))
+    if not config["issues_enabled"]:
+        raise ValueError(
+            "Issues-Sync ist für dieses Projekt nicht aktiv "
+            + "(GITHUB_ISSUES_ENABLED=1)."
+        )
+    stats = sync_issues(project, config)
+    return True, sync_message(stats)
+
+
+def github_issues_state(name, ticket_id, state):
+    """Setzt den Issues-Zustand (draft/ready/in-progress/open)."""
+    project = ppath(name)
+    config = vibe_github.read_config(vibe_github.github_env_path(name))
+    if not config["issues_enabled"]:
+        raise ValueError(
+            "Issues-Sync ist für dieses Projekt nicht aktiv "
+            + "(GITHUB_ISSUES_ENABLED=1)."
+        )
+    number = set_issue_state(project, config, ticket_id, state)
+    return True, (
+        "Zustand von "
+        + str(ticket_id)
+        + " (Issue #"
+        + str(number)
+        + ") auf "
+        + str(state)
+        + " gesetzt."
+    )

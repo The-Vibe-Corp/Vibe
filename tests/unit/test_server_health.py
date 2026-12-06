@@ -29,7 +29,7 @@ SRC = REPO / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from vibe import vibe_core, vibe_paths  # noqa: E402
+from vibe import vibe_core, vibe_paths, vibe_services  # noqa: E402
 
 
 def _free_port():
@@ -310,10 +310,10 @@ class ServerHealthTest(unittest.TestCase):
         )
         with mock.patch.object(vibe_core, "run", side_effect=refusal):
             with mock.patch.object(
-                vibe_core.subprocess, "run", side_effect=refusal
+                vibe_services.subprocess, "run", side_effect=refusal
             ):
                 with mock.patch.object(
-                    vibe_core.subprocess, "Popen", side_effect=refusal
+                    vibe_services.subprocess, "Popen", side_effect=refusal
                 ):
                     result = vibe_core.server_health()
 
@@ -336,7 +336,7 @@ class ServerHealthTest(unittest.TestCase):
             )
 
         with mock.patch.object(
-            vibe_core.subprocess, "run", side_effect=record_process
+            vibe_services.subprocess, "run", side_effect=record_process
         ):
             result = vibe_core.server_health()
 

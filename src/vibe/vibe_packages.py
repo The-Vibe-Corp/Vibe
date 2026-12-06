@@ -32,6 +32,13 @@ EXIT_NONE = 1
 EXIT_USAGE = 2
 
 
+class VerifyConfigError(ValueError):
+    """Prüfkonfiguration ist unvollständig oder nur ein Platzhalter."""
+
+
+VERIFY_MODES = ("quick", "package", "full")
+
+
 def _github_module():
     """Lädt die GitHub-Ebene träge (AP9).
 

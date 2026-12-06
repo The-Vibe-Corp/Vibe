@@ -51,24 +51,16 @@ Aufruf:  vibe                 interaktives Menü
          vibe types           verfügbare Projekttypen
          vibe platform-instructions --directory <ordner>  versteckte Plattform-Regeln für Agentenläufe schreiben
          vibe doctor          Umgebung prüfen
+
+Als Fassade hält dieses Modul keinen eigenen Pfadzustand; Pfade und Ports
+löst die Domänenschicht über das Pfadmodul auf.
 """
 
-import base64
-import http.client
-import json
-import os
-import secrets
-import shutil
-import socket
-import subprocess
-import sys
 from types import ModuleType
 from typing import Optional
 
 from vibe import (
-    vibe_github,
     vibe_harness,
-    vibe_issues,
     vibe_paths,
     vibe_storage,
 )
@@ -180,6 +172,13 @@ from vibe.vibe_agents import (
     vibe_agent_name,
     vibe_agent_status,
 )
+from vibe.vibe_cli_usage import (
+    ASK_AUTONOMOUS_HINT,
+    ASK_DEFAULT_TIMEOUT,
+    GATES_USAGE,
+    UI_PASSWORD_USAGE,
+    _editor,
+)
 from vibe.vibe_costs import (
     COSTS_CURRENCY,
     COSTS_MAX_PRICE,
@@ -241,6 +240,10 @@ from vibe.vibe_github import (
     github_status,
     github_unlink,
 )
+from vibe.vibe_issues import (
+    github_issues_state,
+    github_issues_sync,
+)
 from vibe.vibe_models import (
     _cache_age_seconds,
     _merge_model_details,
@@ -256,6 +259,7 @@ from vibe.vibe_models import (
     models_start_refresh_scheduler,
     models_state,
 )
+from vibe.vibe_packages import VERIFY_MODES, VerifyConfigError
 from vibe.vibe_projects import (
     BAD_ROOTS,
     MANAGED_ENV_KEYS,
@@ -284,6 +288,18 @@ from vibe.vibe_projects import (
     type_from_markers,
     types,
     write_dirs,
+)
+from vibe.vibe_services import (
+    dashboard_health,
+    ensure_opencode_password,
+    http_get_json,
+    in_container,
+    opencode_password_path,
+    port_in_use,
+    profile_session,
+    server_health,
+    server_session,
+    ui_session,
 )
 from vibe.vibe_teams import (
     DEFAULT_TEAM,
@@ -534,6 +550,27 @@ __all__ = [
     "costs_overview",
     "_num",
     "_euro",
+    # CORE-104: bewusste Re-Exports aus den Domänen- und Oberflächenmodulen.
+    "vibe_paths",
+    "github_issues_sync",
+    "github_issues_state",
+    "in_container",
+    "port_in_use",
+    "http_get_json",
+    "dashboard_health",
+    "server_health",
+    "opencode_password_path",
+    "ensure_opencode_password",
+    "profile_session",
+    "ui_session",
+    "server_session",
+    "GATES_USAGE",
+    "UI_PASSWORD_USAGE",
+    "ASK_DEFAULT_TIMEOUT",
+    "ASK_AUTONOMOUS_HINT",
+    "_editor",
+    "VERIFY_MODES",
+    "VerifyConfigError",
 ]
 
 
@@ -543,202 +580,3 @@ PLATFORM_INSTRUCTIONS = vibe_harness.PLATFORM_INSTRUCTIONS
 
 read_env = vibe_storage.read_env_file
 
-def in_container():
-    return os.path.exists("/run/.containerenv") or bool(os.environ.get("CONTAINER_ID"))
-
-def port_in_use(host, port):
-    """Erkennt einen bereits lauschenden Dienst auf einem Loopback-Port."""
-    try:
-        with socket.create_connection((str(host), int(port)), timeout=0.5):
-            return True
-    except OSError:
-        return False
-
-def http_get_json(host, port, path, timeout=2, headers=None):
-    """Liest eine JSON-Antwort per HTTP; nur 2xx und ein Objekt zählen.
-
-    ``host`` darf eine IPv6-Adresse mit oder ohne Klammern sein; der Client
-    erwartet sie ohne Klammern. ``headers`` wird optional an den GET-Aufruf
-    weitergereicht. Fehler liefern ``None`` statt einer Ausnahme.
-    """
-    host = str(host)
-    if host.startswith("[") and host.endswith("]"):
-        host = host[1:-1]
-    connection = http.client.HTTPConnection(host, port, timeout=timeout)
-    try:
-        connection.request("GET", path, headers=headers or {})
-        response = connection.getresponse()
-        body = response.read()
-        if not 200 <= response.status < 300:
-            return None
-        data = json.loads(body.decode("utf-8"))
-        return data if isinstance(data, dict) else None
-    except (OSError, http.client.HTTPException, ValueError):
-        return None
-    finally:
-        connection.close()
-
-def dashboard_health(bind=None, port=None):
-    """Health-Antwort des eigenen Dashboards; fremde Dienste zählen nicht.
-
-    Der Health-Endpunkt ist absichtlich ohne Token lesbar. ``bind``/``port``
-    erlauben die Abfrage gegen erneut aufgelöste Werte (AP13: ui.json). Zusätzlich
-    zur App-Kennung muss die Instanzkennung der laufenden Laufzeit entsprechen;
-    ein fremder Dienst auf dem Port wird dadurch nicht für vibe gehalten.
-    """
-    paths = vibe_paths.current()
-    bind = paths.ui_bind if bind is None else bind
-    port = paths.ui_port if port is None else port
-    data = http_get_json(bind, port, "/api/health", timeout=2)
-    if not isinstance(data, dict) or data.get("app") != "vibe":
-        return None
-    try:
-        with open(paths.web_instance, encoding="utf-8") as handle:
-            expected = handle.read().strip()
-    except OSError:
-        expected = ""
-    if expected and data.get("instance") != expected:
-        return None
-    return data
-
-def github_issues_sync(name):
-    """Führt den Issues-Sync aus (Pull + Push + Close); Opt-in-Pflicht."""
-    project = ppath(name)
-    config = vibe_github.read_config(github_env_path(name))
-    if not config["issues_enabled"]:
-        raise ValueError(
-            "Issues-Sync ist für dieses Projekt nicht aktiv " "(GITHUB_ISSUES_ENABLED=1)."
-        )
-    stats = vibe_issues.sync_issues(project, config)
-    return True, vibe_issues.sync_message(stats)
-
-def github_issues_state(name, ticket_id, state):
-    """Setzt den Issues-Zustand (draft/ready/in-progress/open)."""
-    project = ppath(name)
-    config = vibe_github.read_config(github_env_path(name))
-    if not config["issues_enabled"]:
-        raise ValueError(
-            "Issues-Sync ist für dieses Projekt nicht aktiv " "(GITHUB_ISSUES_ENABLED=1)."
-        )
-    number = vibe_issues.set_issue_state(project, config, ticket_id, state)
-    return True, (
-        "Zustand von "
-        + str(ticket_id)
-        + " (Issue #"
-        + str(number)
-        + ") auf "
-        + str(state)
-        + " gesetzt."
-    )
-
-class VerifyConfigError(ValueError):
-    """Prüfkonfiguration ist unvollständig oder nur ein Platzhalter."""
-
-VERIFY_MODES = ("quick", "package", "full")
-
-def _editor(path):
-    ed = os.environ.get("EDITOR") or shutil.which("nano") or shutil.which("vi") or "vi"
-    subprocess.run([ed, path])
-
-def server_health():
-    """Nur ein gesunder opencode-Server zählt; ein fremder 200er nicht.
-
-    Der Check nutzt den eigenen HTTP-Client; das Kennwort wird ausschließlich
-    als Basic-Auth-Header übertragen und erscheint nie in einer
-    Prozess-Kommandozeile. ``/global/health`` bleibt ohne Kennwort ein
-    Rückfall für ältere Installationen.
-    """
-    paths = vibe_paths.current()
-    try:
-        with open(opencode_password_path(), encoding="utf-8") as handle:
-            password = handle.read().strip()
-    except OSError:
-        password = ""
-    headers = None
-    if password:
-        # Der lokale opencode-Server ist seit F19 mit Basic-Auth geschützt.
-        # Ohne Anmeldung würde der Gesundheitscheck fälschlich "aus" melden.
-        token = base64.b64encode(
-            ("opencode:" + password).encode("utf-8")
-        ).decode("ascii")
-        headers = {"Authorization": "Basic " + token}
-    # opencode v2 antwortet auf /api/info mit Version und Prozessdaten; der
-    # frühere Endpunkt /global/health wird nur noch ohne Kennwort als
-    # Rückfall für ältere Installationen geprüft.
-    endpoints = [("/api/info", True)]
-    if not password:
-        endpoints.append(("/global/health", False))
-    for path, modern in endpoints:
-        data = http_get_json(
-            "127.0.0.1",
-            paths.opencode_port,
-            path,
-            timeout=2,
-            headers=headers,
-        )
-        if not isinstance(data, dict):
-            continue
-        version = data.get("version")
-        if not isinstance(version, str) or not version.strip():
-            continue
-        if modern or data.get("healthy") is True:
-            return json.dumps(data)
-    return None
-
-def server_session():
-    return profile_session("vibe-server")
-
-def opencode_password_path():
-    paths = vibe_paths.current()
-    return os.path.join(paths.runtime, "opencode.password")
-
-def ensure_opencode_password():
-    """Legt das Kennwort des lokalen opencode-Servers an oder liest es.
-
-    Das Kennwort bleibt in der Laufzeit; es wird nie als Argument übergeben.
-    Der Serverprozess liest es beim Start über eine Datei-Referenz. Auf
-    FUSE/NTFS sind Unix-Rechte nicht garantiert; die Datei wird trotzdem mit
-    restriktiven Rechten angelegt, soweit das Dateisystem sie trägt.
-    """
-    paths = vibe_paths.current()
-    path = opencode_password_path()
-    try:
-        with open(path, encoding="utf-8") as handle:
-            existing = handle.read().strip()
-    except OSError:
-        existing = ""
-    if existing:
-        return path
-    value = secrets.token_urlsafe(24)
-    try:
-        os.makedirs(paths.runtime, exist_ok=True)
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(value + "\n")
-    except OSError as error:
-        sys.exit("opencode-Kennwort konnte nicht angelegt werden: " + str(error))
-    return path
-
-GATES_USAGE = (
-    "Aufruf: vibe gates [--project <projekt>] [status] "
-    "[<schranke> <wert>]  Schranken: " + ", ".join(vibe_gates.DEFAULTS)
-    if vibe_gates
-    else "Aufruf: vibe gates — vibe_gates.py fehlt in der Installation"
-)
-
-def ui_session():
-    return profile_session("vibe-ui")
-
-UI_PASSWORD_USAGE = "Aufruf: vibe ui password [set [--stdin]|clear|status]"
-
-ASK_DEFAULT_TIMEOUT = 90.0
-
-ASK_AUTONOMOUS_HINT = (
-    "Der Nutzer ist nicht erreichbar. Entscheide selbst und "
-    "dokumentiere die Entscheidung in deinem Abschlussbericht."
-)
-
-def profile_session(base):
-    """Eigene tmux-Sitzung je Profil, damit Dev und Prod parallel laufen."""
-    profile = vibe_paths.current().profile
-    return base if profile == "prod" else base + "-" + profile

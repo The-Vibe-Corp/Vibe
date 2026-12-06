@@ -316,19 +316,14 @@ def opencode_request(path, timeout=3, url=None, password=None):
     host = target.hostname or "127.0.0.1"
     port = target.port or 80
     credential = base64.b64encode(("opencode:" + password).encode("utf-8")).decode("ascii")
-    connection = http.client.HTTPConnection(host, port, timeout=timeout)
-    try:
-        connection.request("GET", path, headers={"Authorization": "Basic " + credential})
-        response = connection.getresponse()
-        body = response.read()
-        if not 200 <= response.status < 300:
-            return None
-        data = json.loads(body.decode("utf-8"))
-        return data if isinstance(data, dict) else None
-    except (OSError, http.client.HTTPException, ValueError):
-        return None
-    finally:
-        connection.close()
+    # CORE-104: derselbe HTTP-Lesehelfer wie der Gesundheitscheck.
+    return vibe_services.http_get_json(
+        host,
+        port,
+        path,
+        timeout=timeout,
+        headers={"Authorization": "Basic " + credential},
+    )
 
 
 def _seconds(value):
