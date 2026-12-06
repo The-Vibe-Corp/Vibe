@@ -32,7 +32,7 @@ if str(SRC) not in sys.path:
 
 from vibe import (  # noqa: E402
     vibe_agents,
-    vibe_core,
+    vibe_models,
     vibe_projects,
     vibe_runner,
     vibe_services,
@@ -40,6 +40,30 @@ from vibe import (  # noqa: E402
     vibe_teams,
     vibe_tickets,
 )
+
+
+class _ServiceSurface:
+    """Modulähnliche Sicht für die Servicefunktionen (ersetzt ``vibe_core``).
+
+    ``vibe_services.teams_info`` und ``project_team_info`` behalten ihren
+    ersten Parameter; er muss weiterhin ``agents_all``, ``models_list``,
+    ``models_info``, ``models_info_map`` und ``vibe_agent_status`` anbieten.
+    Die Attribute werden dynamisch aufgelöst, damit Patches auf
+    ``vibe_models`` bzw. ``vibe_agents`` greifen.
+    """
+
+    _MODULES = (vibe_agents, vibe_models)
+
+    def __getattr__(self, name):
+        for module in self._MODULES:
+            try:
+                return getattr(module, name)
+            except AttributeError:
+                continue
+        raise AttributeError(name)
+
+
+SERVICE_SURFACE = _ServiceSurface()
 
 ISOLATED_ENV = (
     "VIBE",
@@ -1214,16 +1238,16 @@ class ServicesTeamsTest(TeamsFixture):
         self.write_vibe_agent()
         self.write_agent("coder", "opencode/coder-default")
         self._models = [
-            mock.patch.object(vibe_core, "models_list", return_value=[]),
-            mock.patch.object(vibe_core, "models_info", return_value={}),
-            mock.patch.object(vibe_core, "models_info_map", return_value={}),
+            mock.patch.object(vibe_models, "models_list", return_value=[]),
+            mock.patch.object(vibe_models, "models_info", return_value={}),
+            mock.patch.object(vibe_models, "models_info_map", return_value={}),
         ]
         for patcher in self._models:
             patcher.start()
             self.addCleanup(patcher.stop)
 
     def test_teams_info_synthesizes_default_team_without_a_file(self):
-        view = vibe_services.teams_info(vibe_core)
+        view = vibe_services.teams_info(SERVICE_SURFACE)
 
         self.assertTrue(view["ok"])
         self.assertFalse(view["stored"])
@@ -1246,7 +1270,7 @@ class ServicesTeamsTest(TeamsFixture):
     def test_teams_info_reports_stored_teams(self):
         self.store_team(_team("default", [("coder", "team/coder")]))
 
-        view = vibe_services.teams_info(vibe_core)
+        view = vibe_services.teams_info(SERVICE_SURFACE)
 
         self.assertTrue(view["stored"])
         row = view["teams"][0]["agents"][0]
@@ -1269,7 +1293,7 @@ class ServicesTeamsTest(TeamsFixture):
             ]
         )
 
-        view = vibe_services.project_team_info(vibe_core, "proj")
+        view = vibe_services.project_team_info(SERVICE_SURFACE, "proj")
 
         self.assertTrue(view["ok"])
         self.assertEqual(view["project"], "proj")

@@ -529,7 +529,7 @@ class ImportSideEffectTest(unittest.TestCase):
         env = {"VIBE": self.workspace, "HOME": self.home, "VIBE_NO_CONTAINER": "1"}
         with clean_environment(env), mock.patch("subprocess.Popen") as popen, \
                 mock.patch("subprocess.run") as run, mock.patch("os.execvp") as execvp:
-            module = load_module(PKG / "vibe_core.py", "vibe_import_v006")
+            module = load_module(PKG / "vibe_cli.py", "vibe_import_v006")
             paths = module.vibe_paths.current()
 
         self.assertEqual(paths.workspace, str(self.workspace))
@@ -815,11 +815,8 @@ class StatePathUsageTest(unittest.TestCase):
             "VIBE_NO_CONTAINER": "1",
         }
         with clean_environment(env):
-            vibe = load_module(PKG / "vibe_core.py", "vibe_state_v006")
+            vibe = load_module(PKG / "vibe_agents.py", "vibe_state_v006")
             mcp = load_module(MCP, "vibe_mcp_state_v006")
-            # Der geladene MCP-Quelltext bindet ``vibe_core`` als ``vibe``;
-            # im Test muss dieselbe aufgelöste Kerninstanz gelten.
-            mcp.vibe = vibe
             paths = vibe.vibe_paths.current()
             agent_backup = vibe.agent_backup_dir("global")
             config_backup = mcp.backup_dir()

@@ -889,24 +889,52 @@ def _load_legacy_cli_surface(path, name, testcase=None):
     spec = importlib.util.spec_from_loader(loader.name, loader)
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
-    from vibe import vibe_agents, vibe_core, vibe_paths, vibe_permissions, vibe_projects, vibe_tmux
+    from vibe import (
+        vibe_agent_rules,
+        vibe_agents,
+        vibe_cli_usage,
+        vibe_costs,
+        vibe_git,
+        vibe_github,
+        vibe_issues,
+        vibe_models,
+        vibe_packages,
+        vibe_paths,
+        vibe_permissions,
+        vibe_projects,
+        vibe_services,
+        vibe_teams,
+        vibe_tmux,
+    )
 
-    for source in (vibe_core, vibe_projects, vibe_tmux, vibe_permissions):
+    for source in (
+        vibe_projects,
+        vibe_tmux,
+        vibe_permissions,
+        vibe_agent_rules,
+        vibe_agents,
+        vibe_cli_usage,
+        vibe_costs,
+        vibe_git,
+        vibe_github,
+        vibe_issues,
+        vibe_models,
+        vibe_packages,
+        vibe_services,
+        vibe_teams,
+    ):
         for attr, value in vars(source).items():
             if not attr.startswith("__") and not hasattr(module, attr):
                 setattr(module, attr, value)
-    module.vibe_core = vibe_core
     module.vibe_paths = vibe_paths
     module.vibe_projects = vibe_projects
     module.vibe_tmux = vibe_tmux
     module.vibe_permissions = vibe_permissions
     module.vibe_agents = vibe_agents
     module.vibe_cli = module
-    # Der frühere ``vibe_core.reset()`` leerte die prozessweiten Caches. Ohne
-    # das würde die Projektzuordnung (``_pm``) das temporäre Projekt des
-    # vorigen Tests in den nächsten tragen.
-    if hasattr(vibe_core, "_pm"):
-        vibe_core._pm.clear()
+    # Die früheren Caches leeren, damit die Projektzuordnung (``_pm``) nicht
+    # das temporäre Projekt des vorigen Tests in den nächsten trägt.
+    vibe_projects._pm.clear()
     if testcase is not None:
         pin_current_paths(testcase, module)
     return module
@@ -2460,35 +2488,57 @@ def load_cli_ap2(vibe_root, home, testcase=None):
         spec = importlib.util.spec_from_loader(loader.name, loader)
         module = importlib.util.module_from_spec(spec)
         loader.exec_module(module)
-        # Der frühere Einstiegspunkt reexportierte die Oberfläche von Kern,
-        # Projekten, tmux und Rechten. Für diese Tests bilden wir denselben
-        # Namensraum aus den Paketmodulen nach.
+        # Der frühere Einstiegspunkt reexportierte die Oberfläche der
+        # Domänenmodule; für diese Tests bilden wir denselben Namensraum aus
+        # den Paketmodulen nach.
         from vibe import (
+            vibe_agent_rules,
             vibe_agents,
-            vibe_core,
+            vibe_cli_usage,
+            vibe_costs,
+            vibe_git,
+            vibe_github,
+            vibe_issues,
+            vibe_models,
+            vibe_packages,
             vibe_paths,
             vibe_permissions,
             vibe_projects,
+            vibe_services,
+            vibe_teams,
             vibe_tmux,
         )
 
-        for source in (vibe_core, vibe_projects, vibe_tmux, vibe_permissions):
+        for source in (
+            vibe_projects,
+            vibe_tmux,
+            vibe_permissions,
+            vibe_agent_rules,
+            vibe_agents,
+            vibe_cli_usage,
+            vibe_costs,
+            vibe_git,
+            vibe_github,
+            vibe_issues,
+            vibe_models,
+            vibe_packages,
+            vibe_services,
+            vibe_teams,
+        ):
             for name, value in vars(source).items():
                 if not name.startswith("__") and not hasattr(module, name):
                     setattr(module, name, value)
-        module.vibe_core = vibe_core
         module.vibe_paths = vibe_paths
         module.vibe_projects = vibe_projects
         module.vibe_tmux = vibe_tmux
         module.vibe_permissions = vibe_permissions
         # CORE-001: Agentenversion und Modellliste der Agentenpfade liegen in
-        # vibe_agents; die Fassade hält nur Kopien.
+        # vibe_agents.
         module.vibe_agents = vibe_agents
         module.vibe_cli = module
         # Wie in ``_load_legacy_cli_surface``: die früheren Caches leeren,
         # damit die Projektzuordnung nicht aus dem vorigen Test stammt.
-        if hasattr(vibe_core, "_pm"):
-            vibe_core._pm.clear()
+        vibe_projects._pm.clear()
         if testcase is not None:
             pin_current_paths(testcase, module)
     finally:

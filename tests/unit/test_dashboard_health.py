@@ -1,6 +1,6 @@
 """Dashboard-Health-Check ohne Subprozess (CORE-101).
 
-``vibe_core.dashboard_health`` fragt ``/api/health`` der eigenen Oberfläche ab
+``vibe_services.dashboard_health`` fragt ``/api/health`` der eigenen Oberfläche ab
 und akzeptiert nur eine Antwort mit ``app == "vibe"`` und passender
 Instanzkennung. Geprüft wird das Verhalten gegen einen lokalen Fake-Server
 auf Loopback: gültige Antwort, fremde ``app``, fremde Instanz, fehlende
@@ -26,7 +26,7 @@ SRC = REPO / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from vibe import vibe_core, vibe_paths  # noqa: E402
+from vibe import vibe_paths, vibe_services  # noqa: E402
 
 
 def _free_port():
@@ -133,7 +133,7 @@ class DashboardHealthTest(unittest.TestCase):
             container="",
         )
         self.current = mock.patch.object(
-            vibe_core.vibe_paths, "current", side_effect=lambda: self.paths
+            vibe_paths, "current", side_effect=lambda: self.paths
         )
         self.current.start()
         self.addCleanup(self.current.stop)
@@ -151,7 +151,7 @@ class DashboardHealthTest(unittest.TestCase):
         payload = {"ok": True, "app": "vibe", "instance": "inst-1"}
         server = self.start_server(payload)
 
-        data = vibe_core.dashboard_health("127.0.0.1", server.port)
+        data = vibe_services.dashboard_health("127.0.0.1", server.port)
 
         self.assertEqual(data, payload)
 
@@ -159,13 +159,13 @@ class DashboardHealthTest(unittest.TestCase):
         self.write_instance("inst-1")
         server = self.start_server({"app": "other", "instance": "inst-1"})
 
-        self.assertIsNone(vibe_core.dashboard_health("127.0.0.1", server.port))
+        self.assertIsNone(vibe_services.dashboard_health("127.0.0.1", server.port))
 
     def test_foreign_instance_is_rejected(self):
         self.write_instance("expected")
         server = self.start_server({"app": "vibe", "instance": "other"})
 
-        self.assertIsNone(vibe_core.dashboard_health("127.0.0.1", server.port))
+        self.assertIsNone(vibe_services.dashboard_health("127.0.0.1", server.port))
 
     def test_missing_instance_file_accepts_valid_app(self):
         # Bestehendes Verhalten: ohne Datei ist ``expected`` leer und die
@@ -174,14 +174,14 @@ class DashboardHealthTest(unittest.TestCase):
         server = self.start_server(payload)
 
         self.assertEqual(
-            vibe_core.dashboard_health("127.0.0.1", server.port), payload
+            vibe_services.dashboard_health("127.0.0.1", server.port), payload
         )
 
     def test_no_server_returns_none(self):
         self.write_instance("inst-1")
 
         started = time.monotonic()
-        data = vibe_core.dashboard_health("127.0.0.1", _free_port())
+        data = vibe_services.dashboard_health("127.0.0.1", _free_port())
         elapsed = time.monotonic() - started
 
         self.assertIsNone(data)
@@ -192,26 +192,27 @@ class DashboardHealthTest(unittest.TestCase):
         server = self.start_server({"app": "vibe", "instance": "inst-1"}, delay=5.0)
 
         started = time.monotonic()
-        data = vibe_core.dashboard_health("127.0.0.1", server.port)
+        data = vibe_services.dashboard_health("127.0.0.1", server.port)
         elapsed = time.monotonic() - started
 
         self.assertIsNone(data)
         self.assertLess(elapsed, 5.0, "Health-Check muss nach ~2 s aufgeben")
 
     def test_does_not_start_subprocess(self):
-        # Der Nachweis der Umstellung: ``run`` darf für den Health-Check
-        # nicht mehr aufgerufen werden. Auf dem alten curl-Stand schlägt
+        # Der Nachweis der Umstellung: Für den Health-Check darf kein
+        # Subprozess gestartet werden. Auf dem alten curl-Stand schlägt
         # dieser Fall mit der AssertionError aus dem Mock fehl.
         self.write_instance("inst-1")
         payload = {"ok": True, "app": "vibe", "instance": "inst-1"}
         server = self.start_server(payload)
 
+        refusal = AssertionError("dashboard_health darf keinen Subprozess starten")
         with mock.patch.object(
-            vibe_core,
-            "run",
-            side_effect=AssertionError("dashboard_health darf keinen Subprozess starten"),
+            vibe_services.subprocess, "run", side_effect=refusal
+        ), mock.patch.object(
+            vibe_services.subprocess, "Popen", side_effect=refusal
         ):
-            data = vibe_core.dashboard_health("127.0.0.1", server.port)
+            data = vibe_services.dashboard_health("127.0.0.1", server.port)
 
         self.assertEqual(data, payload)
 
@@ -221,7 +222,7 @@ class DashboardHealthTest(unittest.TestCase):
         payload = {"ok": True, "app": "vibe", "instance": "inst-1"}
         server = self.start_server(payload, family=socket.AF_INET6)
 
-        data = vibe_core.dashboard_health("::1", server.port)
+        data = vibe_services.dashboard_health("::1", server.port)
 
         self.assertEqual(data, payload)
 
@@ -233,7 +234,7 @@ class DashboardHealthTest(unittest.TestCase):
         payload = {"ok": True, "app": "vibe", "instance": "inst-1"}
         server = self.start_server(payload, family=socket.AF_INET6)
 
-        data = vibe_core.dashboard_health("[::1]", server.port)
+        data = vibe_services.dashboard_health("[::1]", server.port)
 
         self.assertEqual(data, payload)
 

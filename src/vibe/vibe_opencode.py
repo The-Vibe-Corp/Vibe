@@ -42,7 +42,7 @@ def _short(text, limit=SHORT_LIMIT):
     return value if len(value) <= limit else value[: limit - 1] + "…"
 
 
-# ---------- JSONC lesen: auch der Läufer braucht die Auswertung ohne vibe_core ----------
+# ---------- JSONC lesen: auch der Läufer braucht die Auswertung ohne die CLI ----------
 def _skip_ws(t, i):
     n = len(t)
     while i < n:

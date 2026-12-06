@@ -47,7 +47,6 @@ LAUNCHER_FILES = (
 PACKAGE_FILES = (
     "__init__.py",
     "output.py",
-    "vibe_core.py",
     "vibe_runner.py",
     "vibe_runner_git.py",
     "vibe_runner_tmux.py",

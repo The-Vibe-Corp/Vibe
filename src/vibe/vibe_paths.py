@@ -646,7 +646,7 @@ def current() -> Paths:
     """Liefert die zur aktuellen Umgebung gehörenden Pfade (gecacht).
 
     Der Aufruf ist der gemeinsame Ersatz für die früheren prozessweiten
-    Modul-Globals in ``vibe_core`` und ``vibe_web``. Eine ungültige
+    Modul-Globals in ``vibe_web``. Eine ungültige
     Konfiguration wird als :class:`ConfigError` weitergereicht; die CLI
     übersetzt sie in den gewohnten ``Pfadkonfiguration: ...``-Abbruch.
     """

@@ -22,15 +22,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
 from vibe import (
+    vibe_agent_rules,
+    vibe_agents,
     vibe_autonomous,
     vibe_cli,
-    vibe_core,
+    vibe_costs,
     vibe_gates,
     vibe_github,
     vibe_guide,
     vibe_harness,
     vibe_issues,
     vibe_mcp,
+    vibe_models,
     vibe_packages,
     vibe_paths,
     vibe_permissions,
@@ -40,6 +43,7 @@ from vibe import (
     vibe_services,
     vibe_settings,
     vibe_storage,
+    vibe_teams,
     vibe_tmux,
     vibe_ui_config,
 )
@@ -52,10 +56,21 @@ HERE = os.path.join(
 
 
 class _VibeSurface(types.ModuleType):  # pylint: disable=too-few-public-methods
-    """Historischer ``vibe``-Namensraum: Kern und Domänenmodule, nur lesend."""
+    """Historischer ``vibe``-Namensraum: Domänen- und Oberflächenmodule, nur lesend."""
 
     def __getattr__(self, name):
-        for module in (vibe_core, vibe_projects, vibe_permissions, vibe_tmux, vibe_cli):
+        for module in (
+            vibe_agent_rules,
+            vibe_agents,
+            vibe_costs,
+            vibe_github,
+            vibe_models,
+            vibe_teams,
+            vibe_projects,
+            vibe_permissions,
+            vibe_tmux,
+            vibe_cli,
+        ):
             try:
                 return getattr(module, name)
             except AttributeError:

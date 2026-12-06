@@ -10,6 +10,7 @@ import importlib.machinery
 import importlib.util
 import io
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,7 +19,12 @@ from unittest import mock
 from tests.unit.package_support import load_cli_surface, pin_current_paths
 
 REPO = Path(__file__).resolve().parents[2]
+SRC = REPO / "src"
 CLI = REPO / "bin" / "vibe"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+from vibe import vibe_projects  # noqa: E402
 
 
 def load_cli(vibe_root, home, testcase=None):
@@ -79,7 +85,7 @@ class ProjectFixture(unittest.TestCase):
         )
 
     def clear_cache(self):
-        self.cli.vibe_core._pm.clear()
+        vibe_projects._pm.clear()
 
     def make_project(self, parent, name, git_kind="dir"):
         project = Path(parent) / name
@@ -681,7 +687,7 @@ class StorageFixture(unittest.TestCase):
         git(bare, "init", "-q", "--bare")
         git(work, "push", "-q", str(bare), "main")
         git(bare, "symbolic-ref", "HEAD", "refs/heads/main")
-        self.cli.vibe_core._pm.clear()
+        vibe_projects._pm.clear()
         return "file://" + str(bare)
 
     # --------------------------------------------- hilfreiche Projekte
@@ -1052,7 +1058,7 @@ class ErrorCaseTest(StorageFixture):
         (existing / ".git").mkdir()
         env_text = "TYPE=generic\nTESTER=eigener-tester\n"
         (existing / ".vibe" / "project.env").write_text(env_text, encoding="utf-8")
-        self.cli.vibe_core._pm.clear()
+        vibe_projects._pm.clear()
 
         exception = self.expect_error(url, name="belegt")
 
@@ -1440,7 +1446,7 @@ class InitAdoptFixture(unittest.TestCase):
         project = self.workspace / name
         (project / ".vibe").mkdir(parents=True)
         (project / ".vibe" / "project.env").write_text(env_text, encoding="utf-8")
-        self.cli.vibe_core._pm.clear()
+        vibe_projects._pm.clear()
         return project
 
     def init_project(self):

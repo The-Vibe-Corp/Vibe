@@ -62,7 +62,6 @@ PACKAGE_FILES = (
     "vibe_cli_run.py",
     "vibe_cli_sessions.py",
     "vibe_cli_usage.py",
-    "vibe_core.py",
     "vibe_costs.py",
     "vibe_gates.py",
     "vibe_git.py",
@@ -434,7 +433,6 @@ class InstallFilesTest(unittest.TestCase):
     def test_every_module_imported_by_the_installed_entry_points_is_installed(self):
         """Beide Launcher dürfen nach einer Installation kein Modul vermissen."""
         closure = installed_entry_closure()
-        self.assertIn("vibe_core", closure)
         self.assertIn("vibe_settings", closure)
         installed = set(setup.PACKAGE_FILES)
         missing = sorted({name + ".py" for name in closure} - installed)

@@ -53,7 +53,6 @@ PACKAGE_FILES = (
     "vibe_cli_run.py",
     "vibe_cli_sessions.py",
     "vibe_cli_usage.py",
-    "vibe_core.py",
     "vibe_costs.py",
     "vibe_gates.py",
     "vibe_git.py",

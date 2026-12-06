@@ -2492,7 +2492,7 @@ from pathlib import Path
 CLI_gh47 = REPO / "bin" / "vibe"
 CLI_SOURCES_gh47 = (
     PKG / "vibe_cli.py",
-    PKG / "vibe_core.py",
+    PKG / "vibe_cli_usage.py",
     PKG / "vibe_cli_github.py",
 )
 if str(SRC) not in sys.path:

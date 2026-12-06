@@ -1,8 +1,7 @@
 """Projekt-Discovery, Roots, Pfade, Projekttypen und Ticketspeicher.
 
 Dieses Modul ist die Quelle des veränderlichen Projekt-Caches (``_pm``) und
-der Root-/Pfadlogik. Es importiert ``vibe_core`` nicht; ``vibe_core``
-re-exportiert die Namen als Fassade.
+der Root-/Pfadlogik. Die Aufrufer importieren die Namen direkt von hier.
 """
 
 import json

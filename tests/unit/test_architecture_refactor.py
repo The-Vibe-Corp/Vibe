@@ -9,9 +9,8 @@ importable ``src/vibe`` package while keeping the established behavior:
 * package modules do not load the ``bin`` launcher themselves,
 * the import graph between the package modules is acyclic,
 * the ``tmux_has`` alias is the same object as ``tmux_has_session``,
-* all dispatch commands and the documented ``vibe.<name>`` surface stay
-  reachable through the package,
-* importing the core performs no process or filesystem work,
+* all dispatch commands and ``main`` stay reachable through the CLI module,
+* importing the CLI performs no process or filesystem work,
 * ``bin/vibe`` still launches through the kernel and reports the repository as
   its source.
 
@@ -286,7 +285,7 @@ class TmuxAliasTest(unittest.TestCase):
 
 
 class CliSurfaceTest(unittest.TestCase):
-    """R1: all commands and the documented ``vibe.<name>`` surface survive."""
+    """R1: all commands and the CLI entry points survive."""
 
     def test_all_dispatch_commands_are_reachable(self):
         targets = cli_dispatch_targets()
@@ -297,24 +296,13 @@ class CliSurfaceTest(unittest.TestCase):
                 if not callable(getattr(module, target, None)):
                     missing.append(f"{command} -> {target}")
             self.assertEqual(missing, [])
-
-    def test_documented_surface_names_are_reachable(self):
-        with isolated_package_import("vibe_core", "vibe_cli", fresh=True) as (core, cli):
-            for name in ("run", "ppath", "project_map", "write_dirs"):
-                self.assertTrue(callable(getattr(core, name, None)), name)
-            for name in ("cmd_run", "main"):
-                self.assertTrue(callable(getattr(cli, name, None)), name)
-            # ARCH-002: Pfade kommen aus dem gemeinsamen Accessor, nicht mehr
-            # aus Modul-Globals oder einem dynamischen ``__getattr__``.
-            self.assertFalse(hasattr(core, "PATHS"), "PATHS ist kein Modulglobales mehr")
-            self.assertFalse(hasattr(core, "get_paths"), "get_paths wurde entfernt")
-            self.assertTrue(callable(getattr(core.vibe_paths, "current", None)))
+            self.assertTrue(callable(getattr(module, "main", None)), "main")
 
 
-class CoreImportSideEffectTest(unittest.TestCase):
-    """GH-153/GH-171: importing the core stays free of side effects."""
+class CliImportSideEffectTest(unittest.TestCase):
+    """GH-153/GH-171: importing the CLI stays free of side effects."""
 
-    def test_importing_the_core_starts_no_process_and_writes_nothing(self):
+    def test_importing_the_cli_starts_no_process_and_writes_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             workspace = root / "vibe"
@@ -330,7 +318,7 @@ class CoreImportSideEffectTest(unittest.TestCase):
                 mock.patch("subprocess.run") as run,
                 mock.patch("os.execvp") as execvp,
             ):
-                module = load_package_module("vibe_core", fresh=True)
+                module = load_package_module("vibe_cli", fresh=True)
 
             self.assertTrue(callable(getattr(module.vibe_paths, "current", None)))
             self.assertFalse(hasattr(module, "get_paths"))
@@ -346,23 +334,22 @@ class CoreImportSideEffectTest(unittest.TestCase):
 class PathStateRefactorTest(unittest.TestCase):
     """ARCH-002: one shared ``Paths`` object replaces duplicated module globals."""
 
-    def test_core_and_web_hold_no_duplicated_path_state(self):
-        for path in (PACKAGE / "vibe_core.py", PACKAGE / "vibe_web.py"):
-            with self.subTest(module=path.name):
-                tree = parse(path)
-                functions = {
-                    node.name
-                    for node in tree.body
-                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-                }
-                assignments = module_scope_assignments(tree)
-                text = path.read_text(encoding="utf-8")
+    def test_web_holds_no_duplicated_path_state(self):
+        path = PACKAGE / "vibe_web.py"
+        tree = parse(path)
+        functions = {
+            node.name
+            for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        }
+        assignments = module_scope_assignments(tree)
+        text = path.read_text(encoding="utf-8")
 
-                self.assertFalse(functions & set(PATH_STATE_FUNCTIONS), functions)
-                self.assertFalse(assignments & set(PATH_STATE_GLOBALS), assignments)
-                self.assertFalse(assignments & set(PATH_STATE_PRIVATE), assignments)
-                self.assertNotIn("_PATH_GLOBALS", text)
-                self.assertNotIn("_init_path_globals", text)
+        self.assertFalse(functions & set(PATH_STATE_FUNCTIONS), functions)
+        self.assertFalse(assignments & set(PATH_STATE_GLOBALS), assignments)
+        self.assertFalse(assignments & set(PATH_STATE_PRIVATE), assignments)
+        self.assertNotIn("_PATH_GLOBALS", text)
+        self.assertNotIn("_init_path_globals", text)
 
     def test_path_resolution_uses_the_shared_accessor(self):
         web_source = (PACKAGE / "vibe_web.py").read_text(encoding="utf-8")
@@ -372,23 +359,11 @@ class PathStateRefactorTest(unittest.TestCase):
             "vibe_web must keep resolving paths through vibe_paths.current()",
         )
 
-        # A facade must not resolve paths itself. Checking the raw source also
-        # rejects a docstring-only ``vibe_paths.current(`` claim that exists
-        # merely to satisfy an architecture text search; removing it is the
-        # real fix.
-        core_source = (PACKAGE / "vibe_core.py").read_text(encoding="utf-8")
-        self.assertNotIn(
-            "vibe_paths.current(",
-            core_source,
-            "vibe_core must not claim or perform its own path resolution; "
-            "it only exposes the shared vibe_paths module",
-        )
-
-        with isolated_package_import("vibe_core", "vibe_paths") as (core, paths):
+        with isolated_package_import("vibe_web", "vibe_paths") as (web, paths):
             self.assertIs(
-                core.vibe_paths,
+                web.vibe_paths,
                 paths,
-                "vibe_core.vibe_paths must be the shared vibe.vibe_paths module",
+                "vibe_web.vibe_paths must be the shared vibe.vibe_paths module",
             )
 
 
