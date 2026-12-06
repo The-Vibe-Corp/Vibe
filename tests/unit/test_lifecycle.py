@@ -34,10 +34,14 @@ from urllib.parse import quote
 
 from tests.unit import env_support
 
+from tests.unit.package_support import load_cli_surface
+
 REPO = Path(__file__).resolve().parents[2]
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 CLI = REPO / "bin" / "vibe"
 WEB = REPO / "bin" / "vibe-web.py"
-RUNS = REPO / "bin" / "vibe_runs.py"
+RUNS = PKG / "vibe_runs.py"
 
 FAKE_OPENCODE = """#!/usr/bin/env bash
 if [ "$1" = "--version" ]; then
@@ -117,6 +121,7 @@ class LifecycleFixture(unittest.TestCase):
         # tmux akzeptiert TMUX_TMPDIR nur ohne fremde Schreibrechte.
         self.tmux_dir.chmod(0o700)
         self.env = env_support.isolated_environ()
+        self.env["PYTHONPATH"] = str(SRC)
         for key in ("TMUX", "TMUX_PANE"):
             self.env.pop(key, None)
         self.env.update(
@@ -317,12 +322,7 @@ class LifecycleFixture(unittest.TestCase):
         old = {key: os.environ.get(key) for key in self.env}
         os.environ.update(self.env)
         try:
-            loader = importlib.machinery.SourceFileLoader(
-                "vibe_lifecycle_under_test", str(CLI)
-            )
-            spec = importlib.util.spec_from_loader(loader.name, loader)
-            module = importlib.util.module_from_spec(spec)
-            loader.exec_module(module)
+            module = load_cli_surface(CLI, "vibe_lifecycle_under_test")
             return module
         finally:
             for key, value in old.items():

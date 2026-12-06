@@ -19,13 +19,17 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests.unit.package_support import load_cli_surface
+
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 CLI = REPO / "bin" / "vibe"
 RUNNER = REPO / "bin" / "vibe-run.sh"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(BIN))
+sys.path.insert(0, str(SRC))
 import runner_support as support  # noqa: E402
 
 CONTINUE_SESSION = "ses_continue"
@@ -152,7 +156,7 @@ class CliContinueExportTest(unittest.TestCase):
         )
         os.environ.clear()
         os.environ.update(env)
-        cls.module = load_module(CLI, "vibe_ap14_cli_under_test")
+        cls.module = load_cli_surface(CLI, "vibe_ap14_cli_under_test")
         cls.addClassCleanup(cls._restore_env)
 
     @classmethod
@@ -243,7 +247,7 @@ class RunnerContinueChainFixture(unittest.TestCase):
         # liegen deshalb nebeneinander in $INSTALL/bin.
         for name in ("vibe_harness.py", "vibe_opencode.py", "vibe_storage.py"):
             (self.tool_bin / name).write_text(
-                (BIN / name).read_text(encoding="utf-8"), encoding="utf-8"
+                (PKG / name).read_text(encoding="utf-8"), encoding="utf-8"
             )
         (self.tool_bin / "vibe").write_text(support.FAKE_VIBE, encoding="utf-8")
         (self.tool_bin / "vibe").chmod(0o755)
@@ -664,10 +668,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-RUNS = REPO / "bin" / "vibe_runs.py"
+RUNS = REPO / "src" / "vibe" / "vibe_runs.py"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(BIN))
+sys.path.insert(0, str(SRC))
 import runner_support as support
 
 
@@ -1054,7 +1058,7 @@ class PlainRepeatTest(RunnerSessionContinueFixture):
     """Ohne erfasste Session verhält sich die Wiederholung wie bisher."""
 
     def test_retry_without_stream_module_repeats_without_session(self):
-        (self.tool_bin / "vibe_runs.py").unlink()
+        (self.install / "src" / "vibe" / "vibe_runs.py").unlink()
 
         result = self.run_runner(FAKE_MODE_SEQUENCE="fail,complete")
 

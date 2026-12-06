@@ -28,13 +28,17 @@ from unittest import mock
 
 from tests.unit import env_support
 
+from tests.unit.package_support import load_cli_surface
+
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 CLI = BIN / "vibe"
 WEB = BIN / "vibe-web.py"
-sys.path.insert(0, str(BIN))
+sys.path.insert(0, str(SRC))
 
-import vibe_storage  # noqa: E402
+from vibe import vibe_storage  # noqa: E402
 
 
 AGENT_V1 = """---
@@ -111,10 +115,7 @@ def load_cli(vibe_root, home):
     os.environ["VIBE_NO_CONTAINER"] = "1"
     os.environ["HOME"] = str(home)
     try:
-        loader = importlib.machinery.SourceFileLoader("vibe_storage_under_test", str(CLI))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_storage_under_test")
     finally:
         for key, value in old.items():
             if value is None:
@@ -125,7 +126,7 @@ def load_cli(vibe_root, home):
 
 
 def load_mcp():
-    spec = importlib.util.spec_from_file_location("vibe_mcp_storage_under_test", BIN / "vibe_mcp.py")
+    spec = importlib.util.spec_from_file_location("vibe_mcp_storage_under_test", PKG / "vibe_mcp.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -199,7 +200,7 @@ class StorageWriteTest(unittest.TestCase):
     def test_write_error_keeps_original_and_removes_the_temp_file(self):
         vibe_storage.write_text(self.path, "alt")
 
-        with mock.patch("vibe_storage.os.replace", side_effect=OSError(28, "Kein Platz")):
+        with mock.patch("vibe.vibe_storage.os.replace", side_effect=OSError(28, "Kein Platz")):
             with self.assertRaises(OSError):
                 vibe_storage.write_text(self.path, "neu")
 
@@ -211,13 +212,13 @@ class StorageWriteTest(unittest.TestCase):
         code = (
             "import os,sys\n"
             "sys.path.insert(0, sys.argv[1])\n"
-            "import vibe_storage\n"
+            "from vibe import vibe_storage\n"
             "staged = vibe_storage.stage_text(sys.argv[2], 'halb geschrieben')\n"
             "print(staged, flush=True)\n"
             "os._exit(9)\n"
         )
         proc = subprocess.run(
-            [sys.executable, "-c", code, str(BIN), str(self.path)],
+            [sys.executable, "-c", code, str(SRC), str(self.path)],
             capture_output=True, text=True, timeout=30,
         )
 
@@ -275,7 +276,7 @@ class StorageBackupTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_backups_in_the_same_microsecond_do_not_collide(self):
-        with mock.patch("vibe_storage.secrets.token_hex", return_value="abcd"):
+        with mock.patch("vibe.vibe_storage.secrets.token_hex", return_value="abcd"):
             first = vibe_storage.backup_bytes(
                 self.target, b"eins", self.backups, label="agent", now=1700000000.123456
             )

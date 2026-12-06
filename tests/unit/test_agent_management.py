@@ -21,12 +21,13 @@ from pathlib import Path
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
-CLI = REPO / "bin" / "vibe"
+CLI = REPO / "src" / "vibe" / "vibe_cli.py"
 WEB = REPO / "bin" / "vibe-web.py"
 RUNNER = REPO / "bin" / "vibe-run.sh"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import runner_support as support
+from tests.unit.package_support import pin_current_paths
 
 AGENT_V1 = """---
 description: Erste Beschreibung
@@ -99,7 +100,7 @@ def isolated_env(root, home, port=None):
     return env
 
 
-def load_cli(vibe_root, home):
+def load_cli(vibe_root, home, testcase=None):
     """Lädt bin/vibe mit isoliertem VIBE/HOME, ohne main() auszuführen."""
     old = {key: os.environ.get(key) for key in ISOLATED_ENV}
     for key in ISOLATED_ENV:
@@ -107,12 +108,9 @@ def load_cli(vibe_root, home):
     os.environ.update(isolated_env(vibe_root, home))
     os.environ["VIBE_STORAGE_LOCK_DIR"] = str(Path(vibe_root) / "locks")
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_agent_management_under_test", str(CLI)
+        module = _load_legacy_cli_surface(
+            CLI, "vibe_agent_management_under_test", testcase
         )
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
     finally:
         for key, value in old.items():
             if value is None:
@@ -139,7 +137,7 @@ class AgentFixture(unittest.TestCase):
         (self.other / ".vibe" / "project.env").write_text(
             "TYPE=generic\nAGENT=tester\n", encoding="utf-8"
         )
-        self.cli = load_cli(self.root, self.home)
+        self.cli = load_cli(self.root, self.home, self)
         # Die Versionsprüfung wird je Test frisch ausgeführt, damit Attrappen
         # nicht durch einen früheren Test verdeckt werden.
         self.cli.vibe_core._AGENT_VERSION = None
@@ -904,9 +902,44 @@ from pathlib import Path
 from unittest import mock
 
 BIN = REPO / "bin"
-CLI_ap03 = BIN / "vibe"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+
+
+def _load_legacy_cli_surface(path, name, testcase=None):
+    """Lädt ein CLI-Modul und bildet den früheren Reexport-Namensraum nach."""
+    if str(SRC) not in sys.path:
+        sys.path.insert(0, str(SRC))
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    from vibe import vibe_core, vibe_paths, vibe_permissions, vibe_projects, vibe_tmux
+
+    for source in (vibe_core, vibe_projects, vibe_tmux, vibe_permissions):
+        for attr, value in vars(source).items():
+            if not attr.startswith("__") and not hasattr(module, attr):
+                setattr(module, attr, value)
+    module.vibe_core = vibe_core
+    module.vibe_paths = vibe_paths
+    module.vibe_projects = vibe_projects
+    module.vibe_tmux = vibe_tmux
+    module.vibe_permissions = vibe_permissions
+    module.vibe_cli = module
+    # Der frühere ``vibe_core.reset()`` leerte die prozessweiten Caches. Ohne
+    # das würde die Projektzuordnung (``_pm``) das temporäre Projekt des
+    # vorigen Tests in den nächsten tragen; ``_AGENT_VERSION`` bleibt aus
+    # demselben Grund frisch.
+    if hasattr(vibe_core, "_pm"):
+        vibe_core._pm.clear()
+    if hasattr(vibe_core, "_AGENT_VERSION"):
+        vibe_core._AGENT_VERSION = None
+    if testcase is not None:
+        pin_current_paths(testcase, module)
+    return module
+CLI_ap03 = PKG / "vibe_cli.py"
 WEB_ap03 = BIN / "vibe-web.py"
-SERVICES = BIN / "vibe_services.py"
+SERVICES = PKG / "vibe_services.py"
 
 AGENT_BASE = """---
 description: Erste Beschreibung
@@ -986,7 +1019,7 @@ def isolated_env_agent_files(root, home, port=None):
     return env
 
 
-def load_cli_agent_files(vibe_root, home):
+def load_cli_agent_files(vibe_root, home, testcase=None):
     """Lädt bin/vibe mit isoliertem VIBE/HOME, ohne main() auszuführen."""
     old = {key: os.environ.get(key) for key in ISOLATED_ENV_ap03}
     for key in ISOLATED_ENV_ap03:
@@ -994,12 +1027,7 @@ def load_cli_agent_files(vibe_root, home):
     os.environ.update(isolated_env_agent_files(vibe_root, home))
     os.environ["VIBE_STORAGE_LOCK_DIR"] = str(Path(vibe_root) / "locks")
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_ap03_under_test", str(CLI_ap03)
-        )
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = _load_legacy_cli_surface(CLI_ap03, "vibe_ap03_under_test", testcase)
     finally:
         for key, value in old.items():
             if value is None:
@@ -1011,7 +1039,7 @@ def load_cli_agent_files(vibe_root, home):
 
 def load_services():
     """Lädt bin/vibe_services.py mit den Modulen aus bin/."""
-    sys.path.insert(0, str(BIN))
+    sys.path.insert(0, str(SRC))
     try:
         loader = importlib.machinery.SourceFileLoader(
             "vibe_services_ap03_under_test", str(SERVICES)
@@ -1062,7 +1090,7 @@ class Ap03Fixture(unittest.TestCase):
         self.agents.mkdir(parents=True)
         self.project = self.make_project("proj")
         self.other = self.make_project("other")
-        self.cli = load_cli_agent_files(self.root, self.home)
+        self.cli = load_cli_agent_files(self.root, self.home, self)
         self.cli.vibe_core._AGENT_VERSION = None
         models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])
         models.start()
@@ -1678,7 +1706,7 @@ class VibeAgentApiTest(unittest.TestCase):
         else:
             raise AssertionError("vibe-web ist nicht erreichbar")
         cls.token = token_file.read_text(encoding="utf-8").strip()
-        cls.cli = load_cli_agent_files(cls.root, cls.home)
+        cls.cli = load_cli_agent_files(cls.root, cls.home, cls)
 
     @classmethod
     def tearDownClass(cls):
@@ -1793,8 +1821,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-CLI_ap17 = BIN / "vibe"
-PACKAGES = BIN / "vibe_packages.py"
+CLI_ap17 = PKG / "vibe_cli.py"
+PACKAGES = PKG / "vibe_packages.py"
 
 NEW_ROLES = ("tester", "analyst", "sonstiges", "content-creator")
 EXISTING_ROLES = ("coder", "reviewer", "vibe")
@@ -1853,7 +1881,7 @@ def isolated_env_roles(root, home):
     return env
 
 
-def load_cli_roles(vibe_root, home):
+def load_cli_roles(vibe_root, home, testcase=None):
     """Lädt bin/vibe mit isoliertem VIBE/HOME, ohne main() auszuführen."""
     old = {key: os.environ.get(key) for key in ISOLATED_ENV_ap17}
     for key in ISOLATED_ENV_ap17:
@@ -1861,12 +1889,7 @@ def load_cli_roles(vibe_root, home):
     os.environ.update(isolated_env_roles(vibe_root, home))
     os.environ["VIBE_STORAGE_LOCK_DIR"] = str(Path(vibe_root) / "locks")
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_ap17_under_test", str(CLI_ap17)
-        )
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = _load_legacy_cli_surface(CLI_ap17, "vibe_ap17_under_test", testcase)
     finally:
         for key, value in old.items():
             if value is None:
@@ -1915,7 +1938,7 @@ class RoleCatalogTest(unittest.TestCase):
         (self.project / ".vibe" / "project.env").write_text(
             "TYPE=generic\n", encoding="utf-8"
         )
-        self.cli = load_cli_roles(self.root, self.home)
+        self.cli = load_cli_roles(self.root, self.home, self)
         self.cli.vibe_core._AGENT_VERSION = None
         models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])
         models.start()
@@ -2349,6 +2372,7 @@ class TesterRoleCliTest(PreflightFixture):
             capture_output=True,
             text=True,
             timeout=60,
+            env={**os.environ, "PYTHONPATH": str(SRC)},
         )
 
     def test_cli_preflight_resolves_tester_from_state_directory(self):
@@ -2401,7 +2425,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-CLI_ap2 = BIN / "vibe"
+CLI_ap2 = PKG / "vibe_cli.py"
+CLI_LAUNCHER_ap2 = BIN / "vibe"
 WEB_ap2 = BIN / "vibe-web.py"
 RUNNER_ap2 = BIN / "vibe-run.sh"
 
@@ -2450,7 +2475,7 @@ def isolated_env_ap2(root, home, port=None):
     return env
 
 
-def load_cli_ap2(vibe_root, home):
+def load_cli_ap2(vibe_root, home, testcase=None):
     """Lädt bin/vibe mit isoliertem VIBE/HOME, ohne main() auszuführen."""
     old = {key: os.environ.get(key) for key in ISOLATED_ENV_ap2}
     for key in ISOLATED_ENV_ap2:
@@ -2458,12 +2483,37 @@ def load_cli_ap2(vibe_root, home):
     os.environ.update(isolated_env_ap2(vibe_root, home))
     os.environ["VIBE_STORAGE_LOCK_DIR"] = str(Path(vibe_root) / "locks")
     try:
+        if str(SRC) not in sys.path:
+            sys.path.insert(0, str(SRC))
         loader = importlib.machinery.SourceFileLoader(
             "vibe_ap2_under_test", str(CLI_ap2)
         )
         spec = importlib.util.spec_from_loader(loader.name, loader)
         module = importlib.util.module_from_spec(spec)
         loader.exec_module(module)
+        # Der frühere Einstiegspunkt reexportierte die Oberfläche von Kern,
+        # Projekten, tmux und Rechten. Für diese Tests bilden wir denselben
+        # Namensraum aus den Paketmodulen nach.
+        from vibe import vibe_core, vibe_paths, vibe_permissions, vibe_projects, vibe_tmux
+
+        for source in (vibe_core, vibe_projects, vibe_tmux, vibe_permissions):
+            for name, value in vars(source).items():
+                if not name.startswith("__") and not hasattr(module, name):
+                    setattr(module, name, value)
+        module.vibe_core = vibe_core
+        module.vibe_paths = vibe_paths
+        module.vibe_projects = vibe_projects
+        module.vibe_tmux = vibe_tmux
+        module.vibe_permissions = vibe_permissions
+        module.vibe_cli = module
+        # Wie in ``_load_legacy_cli_surface``: die früheren Caches leeren,
+        # damit die Projektzuordnung nicht aus dem vorigen Test stammt.
+        if hasattr(vibe_core, "_pm"):
+            vibe_core._pm.clear()
+        if hasattr(vibe_core, "_AGENT_VERSION"):
+            vibe_core._AGENT_VERSION = None
+        if testcase is not None:
+            pin_current_paths(testcase, module)
     finally:
         for key, value in old.items():
             if value is None:
@@ -2684,7 +2734,7 @@ class CliFixture(unittest.TestCase):
         self.agents.mkdir(parents=True)
         self.project = self.make_project("proj")
         self.other = self.make_project("other")
-        self.cli = load_cli_ap2(self.root, self.home)
+        self.cli = load_cli_ap2(self.root, self.home, self)
         self.cli.vibe_core._AGENT_VERSION = None
         models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])
         models.start()
@@ -3711,7 +3761,7 @@ class B7CliTest(CliFixture):
         )
 
         result = subprocess.run(
-            [sys.executable, str(CLI_ap2), "project-agents", "proj"],
+            [sys.executable, str(CLI_LAUNCHER_ap2), "project-agents", "proj"],
             cwd=str(self.root),
             env=isolated_env_ap2(self.root, self.home),
             capture_output=True,
@@ -4212,7 +4262,7 @@ import urllib.request
 from pathlib import Path
 from unittest import mock
 
-CLI_b7 = BIN / "vibe"
+CLI_b7 = PKG / "vibe_cli.py"
 WEB_b7 = BIN / "vibe-web.py"
 
 # Variablen der laufenden Instanz dürfen nie in einen Testprozess gelangen.
@@ -4259,7 +4309,7 @@ def isolated_env_b7(root, home, port=None):
     return env
 
 
-def load_cli_b7(vibe_root, home):
+def load_cli_b7(vibe_root, home, testcase=None):
     """Lädt bin/vibe mit isoliertem VIBE/HOME, ohne main() auszuführen."""
     old = {key: os.environ.get(key) for key in ISOLATED_ENV_b7}
     for key in ISOLATED_ENV_b7:
@@ -4267,12 +4317,7 @@ def load_cli_b7(vibe_root, home):
     os.environ.update(isolated_env_b7(vibe_root, home))
     os.environ["VIBE_STORAGE_LOCK_DIR"] = str(Path(vibe_root) / "locks")
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_b7_under_test", str(CLI_b7)
-        )
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = _load_legacy_cli_surface(CLI_b7, "vibe_b7_under_test", testcase)
     finally:
         for key, value in old.items():
             if value is None:
@@ -4531,7 +4576,7 @@ class SubagentPermissionFixture(unittest.TestCase):
         self.agents = self.home / ".config" / "opencode" / "agents"
         self.agents.mkdir(parents=True)
         self.project = self.make_project("proj")
-        self.cli = load_cli_b7(self.root, self.home)
+        self.cli = load_cli_b7(self.root, self.home, self)
         self.cli.vibe_core._AGENT_VERSION = None
         # Kein opencode-Prozess und keine Anbieterabfrage in der Prüfung.
         models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])
@@ -4930,7 +4975,7 @@ class SubagentPermissionApiTest(unittest.TestCase):
             raise AssertionError("vibe-web ist nicht erreichbar")
         cls.token = token_file.read_text(encoding="utf-8").strip()
         # Nur zum Auswerten von ``agent_task_policy``; der Server läuft separat.
-        cls.cli = load_cli_b7(cls.root, cls.home)
+        cls.cli = load_cli_b7(cls.root, cls.home, cls)
         cls.cli.vibe_core._AGENT_VERSION = None
 
     @classmethod
@@ -5205,7 +5250,7 @@ import urllib.request
 from pathlib import Path
 from unittest import mock
 
-CLI_f32 = BIN / "vibe"
+CLI_f32 = PKG / "vibe_cli.py"
 WEB_f32 = BIN / "vibe-web.py"
 
 
@@ -5252,7 +5297,7 @@ def isolated_env_f32(root, home, port=None):
     return env
 
 
-def load_cli_f32(vibe_root, home):
+def load_cli_f32(vibe_root, home, testcase=None):
     """Lädt bin/vibe mit isoliertem VIBE/HOME, ohne main() auszuführen."""
     old = {key: os.environ.get(key) for key in ISOLATED_ENV_f32}
     for key in ISOLATED_ENV_f32:
@@ -5260,12 +5305,7 @@ def load_cli_f32(vibe_root, home):
     os.environ.update(isolated_env_f32(vibe_root, home))
     os.environ["VIBE_STORAGE_LOCK_DIR"] = str(Path(vibe_root) / "locks")
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_f32_under_test", str(CLI_f32)
-        )
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = _load_legacy_cli_surface(CLI_f32, "vibe_f32_under_test", testcase)
     finally:
         for key, value in old.items():
             if value is None:
@@ -5286,7 +5326,7 @@ class F32Fixture(unittest.TestCase):
         self.agents.mkdir(parents=True)
         self.project = self.make_project("proj")
         self.other = self.make_project("other")
-        self.cli = load_cli_f32(self.root, self.home)
+        self.cli = load_cli_f32(self.root, self.home, self)
         self.cli.vibe_core._AGENT_VERSION = None
         models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])
         models.start()
@@ -5653,7 +5693,7 @@ class AgentSelfSpawnApiTest(unittest.TestCase):
         else:
             raise AssertionError("vibe-web ist nicht erreichbar")
         cls.token = token_file.read_text(encoding="utf-8").strip()
-        cls.cli = load_cli_f32(cls.root, cls.home)
+        cls.cli = load_cli_f32(cls.root, cls.home, cls)
 
     @classmethod
     def tearDownClass(cls):
@@ -5995,7 +6035,7 @@ class VibeInvariantApiTest(unittest.TestCase):
         else:
             raise AssertionError("vibe-web ist nicht erreichbar")
         cls.token = token_file.read_text(encoding="utf-8").strip()
-        cls.cli = load_cli_f32(cls.root, cls.home)
+        cls.cli = load_cli_f32(cls.root, cls.home, cls)
 
     @classmethod
     def tearDownClass(cls):
@@ -6371,7 +6411,7 @@ def isolated_env_f33(root, home, port=None):
     return env
 
 
-def load_cli_f33(vibe_root, home):
+def load_cli_f33(vibe_root, home, testcase=None):
     """Lädt bin/vibe mit isoliertem VIBE/HOME, ohne main() auszuführen."""
     old = {key: os.environ.get(key) for key in ISOLATED_ENV_f33}
     for key in ISOLATED_ENV_f33:
@@ -6379,11 +6419,9 @@ def load_cli_f33(vibe_root, home):
     os.environ.update(isolated_env_f33(vibe_root, home))
     os.environ["VIBE_STORAGE_LOCK_DIR"] = str(Path(vibe_root) / "locks")
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_f33_agent_backup_under_test", str(CLI))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = _load_legacy_cli_surface(
+            CLI, "vibe_f33_agent_backup_under_test", testcase
+        )
     finally:
         for key, value in old.items():
             if value is None:
@@ -6404,7 +6442,7 @@ class AgentBackupFixture(unittest.TestCase):
         (self.proj / ".vibe").mkdir(parents=True)
         (self.proj / ".vibe" / "project.env").write_text(
             "TYPE=generic\nAGENT=tester\n", encoding="utf-8")
-        self.cli = load_cli_f33(self.root, self.home)
+        self.cli = load_cli_f33(self.root, self.home, self)
         self.cli.vibe_core._AGENT_VERSION = None
         # Kein Modelllisting: die Sicherung gehört nicht zur Modellprüfung.
         models = mock.patch.object(self.cli.vibe_core, "models_list", return_value=[])

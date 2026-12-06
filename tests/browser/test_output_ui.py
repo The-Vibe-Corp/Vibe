@@ -28,8 +28,10 @@ if not _BROWSERS:
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 WEB = REPO / "bin" / "vibe-web.py"
-RUNS_PY = REPO / "bin" / "vibe_runs.py"
+RUNS_PY = PKG / "vibe_runs.py"
 
 AGENT = "vibe-agent"
 
@@ -132,6 +134,7 @@ class AP22OutputBrowserTest(unittest.TestCase):
         cls._fake_thread.start()
 
         env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC)
         for key in list(env):
             if key.startswith("VIBE") or key.startswith("SANDBOX") or key in (
                     "TMUX", "TMUX_PANE"):
@@ -721,6 +724,7 @@ class F33OutputBrowserTest(unittest.TestCase):
         cls._fake_thread.start()
 
         env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC)
         for key in list(env):
             if key.startswith("VIBE") or key.startswith("SANDBOX") or key in (
                     "TMUX", "TMUX_PANE"):
@@ -1304,6 +1308,7 @@ class F34OutputBrowserTest(unittest.TestCase):
         cls._fake_thread.start()
 
         env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC)
         for key in list(env):
             if key.startswith("VIBE") or key.startswith("SANDBOX") or key in (
                     "TMUX", "TMUX_PANE"):

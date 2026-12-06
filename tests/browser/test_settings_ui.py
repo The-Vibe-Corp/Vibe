@@ -32,6 +32,8 @@ if not _BROWSERS:
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 WEB = REPO / "bin" / "vibe-web.py"
 
 # Echte Feature-Schalter (Vertrag F34.md WP4, ``NV_SETTINGS_FEATURE_GROUPS``);
@@ -279,6 +281,7 @@ class AP22AdvancedBrowserTest(unittest.TestCase):
         cls._fake_thread.start()
 
         env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC)
         for key in list(env):
             if key.startswith("VIBE") or key.startswith("SANDBOX") or key in (
                     "TMUX", "TMUX_PANE"):
@@ -1271,6 +1274,7 @@ class AP22SettingsBrowserTest(unittest.TestCase):
         cls._fake_thread.daemon = True
         cls._fake_thread.start()
         env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC)
         for key in list(env):
             if key.startswith("VIBE") or key.startswith("SANDBOX") or key in (
                     "TMUX", "TMUX_PANE"):
@@ -1861,7 +1865,7 @@ if not _BROWSERS:
 
 from playwright.sync_api import sync_playwright  # noqa: E402
 
-RUNS_PY = REPO / "bin" / "vibe_runs.py"
+RUNS_PY = PKG / "vibe_runs.py"
 
 PROJECT = "proj"
 OTHER = "zweit"
@@ -1934,6 +1938,7 @@ class F33SettingsBrowserTest(unittest.TestCase):
 
         cls.port = free_port()
         env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC)
         for key in list(env):
             if key.startswith("VIBE") or key.startswith("SANDBOX") or key in (
                     "TMUX", "TMUX_PANE"):
@@ -2836,6 +2841,7 @@ class F34SettingsBrowserTest(unittest.TestCase):
         cls._fake_thread.daemon = True
         cls._fake_thread.start()
         env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC)
         for key in list(env):
             if key.startswith("VIBE") or key.startswith("SANDBOX") or key in (
                     "TMUX", "TMUX_PANE"):
@@ -4086,6 +4092,7 @@ class GH57SettingsBrowserTest(unittest.TestCase):
         cls._fake_thread.start()
 
         env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC)
         for key in list(env):
             if key.startswith("VIBE") or key.startswith("SANDBOX") or key in (
                     "TMUX", "TMUX_PANE", "GH57_FAKE_MODELS_FILE"):

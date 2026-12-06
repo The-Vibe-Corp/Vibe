@@ -20,8 +20,10 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 
-sys.path.insert(0, str(BIN))
+sys.path.insert(0, str(SRC))
 
 # Annahme (im Bericht hervorgehoben): ``observe`` heißt wie in der
 # Auftragsbeschreibung und akzeptiert die Schlüsselwortargumente session,
@@ -35,7 +37,7 @@ def load_runs_module():
     global RUNTIME_MODULE
     if RUNTIME_MODULE is None:
         loader = importlib.machinery.SourceFileLoader(
-            "vibe_runs_ap19_under_test", str(BIN / "vibe_runs.py")
+            "vibe_runs_ap19_under_test", str(PKG / "vibe_runs.py")
         )
         spec = importlib.util.spec_from_loader(loader.name, loader)
         module = importlib.util.module_from_spec(spec)

@@ -20,10 +20,12 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 CLI = BIN / "vibe"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(BIN))
+sys.path.insert(0, str(SRC))
 import runner_support as support  # noqa: E402
 
 
@@ -36,8 +38,8 @@ def load_module(path, name):
     return module
 
 
-TICKETS = load_module(BIN / "vibe_tickets.py", "vibe_tickets_gh99_pkg_sessions")
-RUNS = load_module(BIN / "vibe_runs.py", "vibe_runs_gh99_pkg_sessions")
+TICKETS = load_module(PKG / "vibe_tickets.py", "vibe_tickets_gh99_pkg_sessions")
+RUNS = load_module(PKG / "vibe_runs.py", "vibe_runs_gh99_pkg_sessions")
 
 # Same strict class the harness registry uses for harness session IDs.
 INVALID_SESSION_IDS = ("", None, 17, "ses;rm", "ses x", "ses/../x",

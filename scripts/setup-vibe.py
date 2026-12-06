@@ -35,15 +35,18 @@ from pathlib import Path
 
 KIT = Path(__file__).resolve().parent.parent
 MIN_PYTHON = (3, 8)
-if str(KIT / "bin") not in sys.path:
-    sys.path.insert(0, str(KIT / "bin"))
-import vibe_harness
-import vibe_paths
+if str(KIT / "src") not in sys.path:
+    sys.path.insert(0, str(KIT / "src"))
+from vibe import vibe_harness, vibe_paths  # noqa: E402 - KIT/src nach sys.path
 
-PROGRAM_FILES = (
+LAUNCHER_FILES = (
     "vibe",
-    "vibe_core.py",
     "vibe-run.sh",
+    "vibe-web.py",
+)
+PACKAGE_FILES = (
+    "__init__.py",
+    "vibe_core.py",
     "vibe_runner.py",
     "vibe_runner_git.py",
     "vibe_runner_tmux.py",
@@ -52,7 +55,7 @@ PROGRAM_FILES = (
     "vibe_gates.py",
     "vibe_runs.py",
     "vibe_packages.py",
-    "vibe-web.py",
+    "vibe_web.py",
     "vibe_mcp.py",
     "vibe_opencode.py",
     "vibe_models.py",
@@ -67,6 +70,10 @@ PROGRAM_FILES = (
     "vibe_questions.py",
     "vibe_autonomous.py",
     "vibe_cli.py",
+    # GH-184: Parser/Renderer/Handler der drei großen CLI-Befehle.
+    "vibe_cli_github.py",
+    "vibe_cli_run.py",
+    "vibe_cli_sessions.py",
     "vibe_permissions.py",
     "vibe_projects.py",
     "vibe_tmux.py",
@@ -605,15 +612,22 @@ def validate_target(value, kit, home):
 def detect_existing(vibe_root):
     """Erfasst eine vorhandene Installation, ohne etwas zu verändern."""
     toolchain = Path(vibe_root)
-    programs = [name for name in PROGRAM_FILES if (toolchain / "bin" / name).is_file()]
+    launchers = [name for name in LAUNCHER_FILES if (toolchain / "bin" / name).is_file()]
+    packages = [
+        name for name in PACKAGE_FILES if (toolchain / "src" / "vibe" / name).is_file()
+    ]
     web = [name for name in WEB_FILES if (toolchain / "bin" / "web" / name).is_file()]
     runtime = [name for name in RUNTIME_FILES if (toolchain / name).is_file()]
     return {
         "toolchain": toolchain.is_dir(),
-        "programs": programs,
+        "launchers": launchers,
+        "packages": packages,
+        "programs": launchers + packages,
         "web": web,
         "runtime": runtime,
-        "complete": len(programs) == len(PROGRAM_FILES) and len(web) == len(WEB_FILES),
+        "complete": len(launchers) == len(LAUNCHER_FILES)
+        and len(packages) == len(PACKAGE_FILES)
+        and len(web) == len(WEB_FILES),
     }
 
 
@@ -676,8 +690,10 @@ def _version_payload(kit, mode, timestamp, runner=None):
 
 def _install_sources(kit):
     """Liefert (relativer Pfad, Quelldatei, ausführbar) für alle Programmdateien."""
-    for name in PROGRAM_FILES:
+    for name in LAUNCHER_FILES:
         yield f"bin/{name}", Path(kit) / "bin" / name, True
+    for name in PACKAGE_FILES:
+        yield f"src/vibe/{name}", Path(kit) / "src" / "vibe" / name, False
     for name in WEB_FILES:
         yield f"bin/web/{name}", Path(kit) / "bin" / "web" / name, False
     templates = Path(kit) / "templates"
@@ -1155,11 +1171,30 @@ def uninstall(vibe_root, home=None, remove_launcher=False, timestamp=None):
                 f"Vorlagen konnten nicht gesichert werden; nichts entfernt: {error}"
             ) from error
         report["backup"] = str(backup_root)
-    for name in PROGRAM_FILES:
+    for name in LAUNCHER_FILES:
         path = toolchain / "bin" / name
         if path.is_file() or path.is_symlink():
             path.unlink()
             report["removed"].append(f"bin/{name}")
+    for name in PACKAGE_FILES:
+        path = toolchain / "src" / "vibe" / name
+        if path.is_file() or path.is_symlink():
+            path.unlink()
+            report["removed"].append(f"src/vibe/{name}")
+    package_dir = toolchain / "src" / "vibe"
+    if package_dir.is_dir():
+        try:
+            package_dir.rmdir()
+            report["removed"].append("src/vibe")
+        except OSError:
+            pass
+    source_dir = toolchain / "src"
+    if source_dir.is_dir():
+        try:
+            source_dir.rmdir()
+            report["removed"].append("src")
+        except OSError:
+            pass
     for name in WEB_FILES:
         path = toolchain / "bin" / "web" / name
         if path.is_file() or path.is_symlink():
@@ -1381,9 +1416,24 @@ def verify_installation(vibe_root):
     """Prüft die installierten Dateien und die Python-Version."""
     toolchain = Path(vibe_root)
     checks = []
-    for name in PROGRAM_FILES:
+    for name in LAUNCHER_FILES:
         path = toolchain / "bin" / name
-        checks.append({"label": f"Programm bin/{name}", "ok": path.is_file(), "hint": "Setup erneut ausführen"})
+        checks.append(
+            {
+                "label": f"Launcher bin/{name}",
+                "ok": path.is_file(),
+                "hint": "Setup erneut ausführen",
+            }
+        )
+    for name in PACKAGE_FILES:
+        path = toolchain / "src" / "vibe" / name
+        checks.append(
+            {
+                "label": f"Paketmodul src/vibe/{name}",
+                "ok": path.is_file(),
+                "hint": "Setup erneut ausführen",
+            }
+        )
     for name in WEB_FILES:
         path = toolchain / "bin" / "web" / name
         checks.append({"label": f"Webdatei bin/web/{name}", "ok": path.is_file(), "hint": "Setup erneut ausführen"})
@@ -1612,7 +1662,14 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
     if options.uninstall:
         if options.dry_run:
             toolchain = target
-            removable = [f"bin/{name}" for name in PROGRAM_FILES if (toolchain / "bin" / name).exists()]
+            removable = [
+                f"bin/{name}" for name in LAUNCHER_FILES if (toolchain / "bin" / name).exists()
+            ]
+            removable += [
+                f"src/vibe/{name}"
+                for name in PACKAGE_FILES
+                if (toolchain / "src" / "vibe" / name).exists()
+            ]
             if (toolchain / "templates").is_dir():
                 removable.append("templates")
             if (toolchain / VERSION_META).is_file():
@@ -1700,7 +1757,9 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
             runtime = ", ".join(existing["runtime"]) or "-"
             output(
                 "Bestehende Installation gefunden: "
-                f"{len(existing['programs'])}/{len(PROGRAM_FILES)} Programme, Laufzeitdaten: {runtime}"
+                f"{len(existing['launchers'])}/{len(LAUNCHER_FILES)} Launcher, "
+                f"{len(existing['packages'])}/{len(PACKAGE_FILES)} Paketmodule, "
+                f"Laufzeitdaten: {runtime}"
             )
             answer = input_fn(
                 "Bestehende Installation [w]iederverwenden, [a]ktualisieren oder [q] abbrechen? [w]: "

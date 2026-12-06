@@ -5,6 +5,7 @@ Aufruf: python3 -m unittest tests.unit.test_project_management -v
 
 
 import contextlib
+import dataclasses
 import importlib.machinery
 import importlib.util
 import io
@@ -14,23 +15,22 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.unit.package_support import load_cli_surface, pin_current_paths
+
 REPO = Path(__file__).resolve().parents[2]
 CLI = REPO / "bin" / "vibe"
 
 
-def load_cli(vibe_root, home):
+def load_cli(vibe_root, home, testcase=None):
     """Lädt ``bin/vibe`` als Modul mit isoliertem VIBE und HOME."""
     old = {key: os.environ.get(key) for key in ("VIBE", "VIBE_NO_CONTAINER", "HOME")}
     os.environ["VIBE"] = str(vibe_root)
     os.environ["VIBE_NO_CONTAINER"] = "1"
     os.environ["HOME"] = str(home)
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_project_management_under_test", str(CLI)
-        )
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_project_management_under_test")
+        if testcase is not None:
+            pin_current_paths(testcase, module)
         return module
     finally:
         for key, value in old.items():
@@ -56,7 +56,7 @@ class ProjectFixture(unittest.TestCase):
         self.workspace.mkdir()
         self.home = self.base / "home"
         self.home.mkdir()
-        self.cli = load_cli(self.workspace, self.home)
+        self.cli = load_cli(self.workspace, self.home, self)
         self.templates = self.base / "templates"
         write_template(
             self.templates,
@@ -71,7 +71,12 @@ class ProjectFixture(unittest.TestCase):
                 ".vibe/project.env": "TYPE=generic\n",
             },
         )
-        self.cli.vibe_core.TPL = str(self.templates)
+        # ``Paths.templates`` leitet sich als ``install/templates`` ab; die
+        # Vorlagen liegen bereits unter ``self.templates``, also ist deren
+        # Elternordner die Installation.
+        self.cli.test_paths = dataclasses.replace(
+            self.cli.test_paths, install=str(self.templates.parent)
+        )
 
     def clear_cache(self):
         self.cli.vibe_core._pm.clear()
@@ -557,7 +562,7 @@ def git_out(cwd, *argv):
                           capture_output=True, text=True, timeout=60).stdout
 
 
-def load_cli_checkout(vibe_root, home):
+def load_cli_checkout(vibe_root, home, testcase=None):
     """Lädt ``bin/vibe`` als Modul mit isoliertem VIBE und HOME."""
     old = {key: os.environ.get(key) for key in ISOLATED_ENV}
     for key in ISOLATED_ENV:
@@ -570,19 +575,16 @@ def load_cli_checkout(vibe_root, home):
         "VIBE_CONFIG_FILE": str(Path(home) / ".config" / "vibe" / "config.json"),
     })
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_ap8_github_checkout_under_test", str(CLI)
-        )
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_ap8_github_checkout_under_test")
+        if testcase is not None:
+            pin_current_paths(testcase, module)
+        return module
     finally:
         for key, value in old.items():
             if value is None:
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = value
-    return module
 
 
 def write_checkout_templates(templates, typ, files):
@@ -616,7 +618,7 @@ class StorageFixture(unittest.TestCase):
         })
         environment.start()
         self.addCleanup(environment.stop)
-        self.cli = load_cli_checkout(self.workspace, self.home)
+        self.cli = load_cli_checkout(self.workspace, self.home, self)
         self.build_local_templates()
         self.build_local_agents()
 
@@ -643,7 +645,12 @@ class StorageFixture(unittest.TestCase):
                 "VERIFY_FULL=" + LOKALE_FULL + "\n"
             ),
         })
-        self.cli.vibe_core.TPL = str(templates)
+        # ``Paths.templates`` leitet sich als ``install/templates`` ab; die
+        # Vorlagen liegen bereits unter ``templates``, also ist deren
+        # Elternordner die Installation.
+        self.cli.test_paths = dataclasses.replace(
+            self.cli.test_paths, install=str(templates.parent)
+        )
 
     def build_local_agents(self):
         """Lokal konfigurierte globale Agenten: „tester“ plus Vibe-Agent."""
@@ -829,7 +836,7 @@ class LocalAdoptionTest(StorageFixture):
         typ = values.get("TYPE") or ""
         self.assertIn(typ, self.cli.types(), typ)
         template_values = self.cli.read_env(
-            os.path.join(self.cli.TPL, typ, ".vibe", "project.env")
+            os.path.join(self.cli.test_paths.templates, typ, ".vibe", "project.env")
         )
         for key in ("REVIEWER", "VERIFY_QUICK"):
             self.assertEqual(values.get(key), template_values.get(key),
@@ -932,7 +939,7 @@ class LocalAdoptionTest(StorageFixture):
         """Ein Schlüssel, der nicht zur verwalteten Menge gehört, bleibt beim
         mitgelieferten Wert — auch wenn die lokale Vorlage ihn ebenfalls kennt;
         abweichende verwaltete Schlüssel gehen auf den lokalen Stand."""
-        template = Path(self.cli.TPL) / "generic" / ".vibe" / "project.env"
+        template = Path(self.cli.test_paths.templates) / "generic" / ".vibe" / "project.env"
         template.write_text(
             template.read_text(encoding="utf-8") + "EXTRA_KEY=lokal-vorlage\n",
             encoding="utf-8",
@@ -1350,19 +1357,16 @@ from pathlib import Path
 TEST_AGENT_PATH = ".opencode/agents/test-agent.md"
 
 
-def load_cli_ap5(vibe_root, home):
+def load_cli_ap5(vibe_root, home, testcase=None):
     """Lädt ``bin/vibe`` als Modul mit isoliertem VIBE und HOME."""
     old = {key: os.environ.get(key) for key in ("VIBE", "VIBE_NO_CONTAINER", "HOME")}
     os.environ["VIBE"] = str(vibe_root)
     os.environ["VIBE_NO_CONTAINER"] = "1"
     os.environ["HOME"] = str(home)
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_ap5_init_adopt_under_test", str(CLI)
-        )
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_ap5_init_adopt_under_test")
+        if testcase is not None:
+            pin_current_paths(testcase, module)
         return module
     finally:
         for key, value in old.items():
@@ -1391,7 +1395,7 @@ class InitAdoptFixture(unittest.TestCase):
         self.home = self.base / "home"
         self.home.mkdir()
         self.templates = self.base / "templates"
-        self.cli = load_cli_ap5(self.workspace, self.home)
+        self.cli = load_cli_ap5(self.workspace, self.home, self)
         write_init_template(
             self.templates,
             "common",
@@ -1408,7 +1412,12 @@ class InitAdoptFixture(unittest.TestCase):
                 ".vibe/project.env": "TYPE=generic\n",
             },
         )
-        self.cli.vibe_core.TPL = str(self.templates)
+        # ``Paths.templates`` leitet sich als ``install/templates`` ab; die
+        # Vorlagen liegen bereits unter ``self.templates``, also ist deren
+        # Elternordner die Installation.
+        self.cli.test_paths = dataclasses.replace(
+            self.cli.test_paths, install=str(self.templates.parent)
+        )
 
     def add_test_agent_template(self, content=None):
         """Legt die optionale Test-Agent-Vorlage in ``templates/common`` an."""
@@ -1600,6 +1609,8 @@ from pathlib import Path
 from tests.unit import env_support
 
 BIN = REPO / "bin"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 TEMPLATES = REPO / "templates"
 TEMPLATE_TYPES = ("generic", "android", "web", "docker", "rebuild")
 MARK = "<!-- vibe:general-rules -->"
@@ -1618,7 +1629,7 @@ def load_script(path, name):
     return _CACHE[name]
 
 
-def cli_module(root):
+def cli_module(root, testcase=None):
     """Lädt ``bin/vibe`` mit temporären Pfaden (für GENERAL_RULES)."""
     with env_support.isolated_process_environment(
         VIBE=str(root),
@@ -1629,7 +1640,10 @@ def cli_module(root):
         VIBE_CONFIG_FILE=str(Path(root) / "home" / ".config" / "vibe"
                              / "config.json"),
     ):
-        return load_script(CLI, "vibe_gh48_scaffold_under_test")
+        module = load_cli_surface(CLI, "vibe_gh48_scaffold_under_test")
+        if testcase is not None:
+            pin_current_paths(testcase, module)
+        return module
 
 
 class ScaffoldCase(unittest.TestCase):
@@ -1638,7 +1652,7 @@ class ScaffoldCase(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         (self.root / "home").mkdir()
-        self.cli = cli_module(self.root)
+        self.cli = cli_module(self.root, self)
 
     def env(self):
         return env_support.isolated_environ(
@@ -1917,8 +1931,8 @@ class GuideTest(unittest.TestCase):
     """Projektassistent kennt die alten Ledger nicht mehr."""
 
     def guide_module(self):
-        sys.path.insert(0, str(BIN))
-        return load_script(BIN / "vibe_guide.py",
+        sys.path.insert(0, str(SRC))
+        return load_script(PKG / "vibe_guide.py",
                            "vibe_guide_gh48_under_test")
 
     def test_files_list_has_no_tickets_or_feedback_ledger(self):

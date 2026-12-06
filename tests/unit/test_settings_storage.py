@@ -27,18 +27,20 @@ from tests.unit import env_support
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
-WEB = REPO / "bin" / "vibe-web.py"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+WEB = BIN / "vibe-web.py"
 INDEX_HTML = BIN / "web" / "index.html"
 
-sys.path.insert(0, str(BIN))
+sys.path.insert(0, str(SRC))
 
 try:
-    import vibe_settings  # noqa: E402
+    from vibe import vibe_settings  # noqa: E402
 except ImportError:  # Der rote Lauf vor der Implementierung ist aussagekräftig.
     vibe_settings = None
 
 try:
-    import vibe_storage  # noqa: E402
+    from vibe import vibe_storage  # noqa: E402
 except ImportError:  # pragma: no cover - Storage ist Bestandscode.
     vibe_storage = None
 
@@ -376,7 +378,7 @@ class SettingsStorageTest(unittest.TestCase):
         before = target.read_bytes()
         mode_before = stat.S_IMODE(target.stat().st_mode)
 
-        with mock.patch("vibe_storage.os.replace", side_effect=OSError(28, "Kein Platz")):
+        with mock.patch("vibe.vibe_storage.os.replace", side_effect=OSError(28, "Kein Platz")):
             try:
                 self.settings.update(self.state, {"theme": "auto"})
             except OSError:

@@ -18,6 +18,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.unit.package_support import load_cli_surface
+
 REPO = Path(__file__).resolve().parents[2]
 CLI = REPO / "bin" / "vibe"
 
@@ -113,12 +115,7 @@ def load_cli(vibe_root, home):
     os.environ.update(isolated_env(vibe_root, home))
     os.environ["VIBE_STORAGE_LOCK_DIR"] = str(Path(vibe_root) / "locks")
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_f31_agents_file_under_test", str(CLI)
-        )
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_f31_agents_file_under_test")
     finally:
         for key, value in old.items():
             if value is None:
@@ -435,11 +432,7 @@ def load_cli_f33(vibe_root, home):
     os.environ.update(isolated_env_f33(vibe_root, home))
     os.environ["VIBE_STORAGE_LOCK_DIR"] = str(Path(vibe_root) / "locks")
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_f33_agents_file_backup_under_test", str(CLI))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_f33_agents_file_backup_under_test")
     finally:
         for key, value in old.items():
             if value is None:
@@ -933,11 +926,7 @@ def load_cli_f332(vibe_root, home):
     })
     os.environ["VIBE_STORAGE_LOCK_DIR"] = str(Path(vibe_root) / "locks")
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_f33_global_agents_under_test", str(CLI))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_f33_global_agents_under_test")
     finally:
         for key, value in old.items():
             if value is None:

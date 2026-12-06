@@ -18,6 +18,7 @@ Geprüft wird das Modul ``bin/vibe_paths.py`` und seine Verwendung in
 """
 import ast
 import contextlib
+import dataclasses
 import hashlib
 import http.client
 import importlib.machinery
@@ -37,13 +38,18 @@ from unittest import mock
 REPO = Path(__file__).resolve().parents[2]
 CLI = REPO / "bin" / "vibe"
 WEB = REPO / "bin" / "vibe-web.py"
-MCP = REPO / "bin" / "vibe_mcp.py"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+WEB_MODULE = PKG / "vibe_web.py"
+MCP = REPO / "src" / "vibe" / "vibe_mcp.py"
 RUNNER = REPO / "bin" / "vibe-run.sh"
 # GH-150: Die Umgebungsbereinigung des Läufers liegt im Python-Modul.
-RUNNER_SOURCE = REPO / "bin" / "vibe_runner.py"
-PATHS_MODULE = REPO / "bin" / "vibe_paths.py"
+RUNNER_SOURCE = REPO / "src" / "vibe" / "vibe_runner.py"
+PATHS_MODULE = REPO / "src" / "vibe" / "vibe_paths.py"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 import runner_support as support
 
 ENV_KEYS = (
@@ -523,10 +529,11 @@ class ImportSideEffectTest(unittest.TestCase):
         env = {"VIBE": self.workspace, "HOME": self.home, "VIBE_NO_CONTAINER": "1"}
         with clean_environment(env), mock.patch("subprocess.Popen") as popen, \
                 mock.patch("subprocess.run") as run, mock.patch("os.execvp") as execvp:
-            module = load_module(CLI, "vibe_import_v006")
+            module = load_module(PKG / "vibe_core.py", "vibe_import_v006")
+            paths = module.vibe_paths.current()
 
-        self.assertEqual(module.PATHS.workspace, str(self.workspace))
-        self.assertEqual(module.PATHS.ui_port, 8787)
+        self.assertEqual(paths.workspace, str(self.workspace))
+        self.assertEqual(paths.ui_port, 8787)
         popen.assert_not_called()
         run.assert_not_called()
         execvp.assert_not_called()
@@ -540,10 +547,11 @@ class ImportSideEffectTest(unittest.TestCase):
                 mock.patch("subprocess.run") as run, mock.patch("os.execvp") as execvp, \
                 mock.patch("http.server.ThreadingHTTPServer.__init__",
                            side_effect=AssertionError("Server darf beim Import nicht starten")):
-            module = load_module(WEB, "vibe_web_import_v006")
+            module = load_module(WEB_MODULE, "vibe_web_import_v006")
+            paths = module.vibe_paths.current()
 
-        self.assertEqual(module.PATHS.workspace, str(self.workspace))
-        self.assertEqual(module.PORT, 8787)
+        self.assertEqual(paths.workspace, str(self.workspace))
+        self.assertEqual(paths.ui_port, 8787)
         self.assertIsNone(module.SRV)
         self.assertIsNone(module.TOKEN)
         self.assertIsNone(module.INSTANCE)
@@ -565,6 +573,126 @@ class ImportSideEffectTest(unittest.TestCase):
         popen.assert_not_called()
         run.assert_not_called()
         execvp.assert_not_called()
+
+
+class PathsValueObjectTest(unittest.TestCase):
+    """ARCH-002: one immutable ``Paths`` value object with derived locations."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.home = self.root / "home"
+        self.workspace = self.root / "workspace"
+        self.paths = load_paths_module()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def resolve(self, **environ):
+        environment = {"HOME": str(self.home), "VIBE": str(self.workspace)}
+        environment.update(environ)
+        return self.paths.resolve(environ=environment)
+
+    def test_paths_is_a_frozen_dataclass(self):
+        self.assertTrue(dataclasses.is_dataclass(self.paths.Paths))
+        self.assertTrue(self.paths.Paths.__dataclass_params__.frozen)
+        result = self.resolve()
+
+        with self.assertRaises(dataclasses.FrozenInstanceError):
+            result.workspace = str(self.root / "anders")
+        with self.assertRaises(dataclasses.FrozenInstanceError):
+            result.ui_port = 9999
+
+    def test_derived_locations_follow_the_resolved_roles(self):
+        install = self.root / "install"
+        state = self.root / "state"
+        runtime = self.root / "runtime"
+        result = self.resolve(
+            VIBE_INSTALL=str(install),
+            VIBE_STATE=str(state),
+            VIBE_RUNTIME=str(runtime),
+        )
+
+        self.assertEqual(result.templates, str(install / "templates"))
+        self.assertEqual(result.verify_dir, str(install / "verify"))
+        self.assertEqual(result.conf_file, str(state / "vibe.json"))
+        self.assertEqual(result.models_file, str(install / "models.json"))
+        self.assertEqual(result.profiles_file, str(state / "profiles.json"))
+        self.assertEqual(result.agent_backups, str(state / "agent-backups"))
+        self.assertEqual(result.web_instance, str(runtime / "web.instance"))
+        self.assertEqual(result.web_token, str(runtime / "web.token"))
+        self.assertEqual(result.agent_meta_file, str(state / "agent-meta.json"))
+        self.assertEqual(result.models_cache_file, str(state / "models-cache.json"))
+        self.assertEqual(result.costs_file, str(install / "costs.json"))
+        self.assertEqual(result.prices_file, str(install / "prices.json"))
+        self.assertEqual(
+            result.global_prices_file, str(state / "global-prices.json")
+        )
+        self.assertEqual(result.opencode_url, "http://127.0.0.1:4096")
+        self.assertEqual(result.as_dict()["workspace"], str(self.workspace))
+        self.assertEqual(result.child_env()["VIBE_STATE"], str(state))
+
+    def test_derived_locations_follow_the_install_default_state(self):
+        result = self.resolve()
+
+        self.assertEqual(result.state, result.install)
+        self.assertEqual(result.conf_file, str(Path(result.install) / "vibe.json"))
+        self.assertEqual(
+            result.agent_backups, str(Path(result.state) / "agent-backups")
+        )
+
+
+class CurrentPathsAccessorTest(unittest.TestCase):
+    """ARCH-002: ``vibe_paths.current()`` is the one shared lazy accessor."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.home = self.root / "home"
+        self.first = self.root / "first"
+        self.second = self.root / "second"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_same_environment_yields_the_same_immutable_object(self):
+        module = load_paths_module()
+        with clean_environment({"HOME": str(self.home), "VIBE": str(self.first)}):
+            first = module.current()
+            second = module.current()
+
+        self.assertIs(first, second)
+        self.assertEqual(first.workspace, str(self.first))
+        with self.assertRaises(dataclasses.FrozenInstanceError):
+            first.workspace = str(self.second)
+
+    def test_different_environment_resolves_independently(self):
+        module = load_paths_module()
+        with clean_environment({"HOME": str(self.home), "VIBE": str(self.first)}):
+            first = module.current()
+        with clean_environment({"HOME": str(self.home), "VIBE": str(self.second)}):
+            second = module.current()
+
+        self.assertIsNot(first, second)
+        self.assertEqual(first.workspace, str(self.first))
+        self.assertEqual(second.workspace, str(self.second))
+        self.assertEqual(second.install, str(self.second / "_toolchain"))
+
+    def test_current_is_lazy_and_import_has_no_side_effects(self):
+        module = load_paths_module()
+        with clean_environment({"HOME": str(self.home), "VIBE": str(self.first)}):
+            # Der Import legt nichts an und löst noch nichts auf.
+            self.assertFalse(self.first.exists())
+            self.assertFalse(self.home.exists())
+
+        with clean_environment(
+            {"HOME": str(self.home), "VIBE": str(self.first), "VIBE_UI_PORT": "70000"}
+        ):
+            broken = load_paths_module()
+            with self.assertRaises(broken.ConfigError):
+                broken.current()
+
+        self.assertFalse(self.first.exists())
 
 
 class CommandLinePathsTest(unittest.TestCase):
@@ -650,6 +778,13 @@ class CommandLinePathsTest(unittest.TestCase):
         self.assertIn("Port", completed.stderr)
         self.assertEqual(completed.stdout.strip(), "")
 
+    def test_cli_reports_a_configuration_error_with_the_established_prefix(self):
+        completed = self.run_cli("--json", env={"VIBE_UI_PORT": "70000"})
+
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("Pfadkonfiguration:", completed.stderr)
+        self.assertEqual(completed.stdout.strip(), "")
+
     def test_cli_rejects_an_unknown_argument(self):
         completed = self.run_cli("--json", "unbekannt")
 
@@ -680,15 +815,21 @@ class StatePathUsageTest(unittest.TestCase):
             "VIBE_NO_CONTAINER": "1",
         }
         with clean_environment(env):
-            vibe = load_module(CLI, "vibe_state_v006")
+            vibe = load_module(PKG / "vibe_core.py", "vibe_state_v006")
             mcp = load_module(MCP, "vibe_mcp_state_v006")
+            # Der geladene MCP-Quelltext bindet ``vibe_core`` als ``vibe``;
+            # im Test muss dieselbe aufgelöste Kerninstanz gelten.
+            mcp.vibe = vibe
+            paths = vibe.vibe_paths.current()
+            agent_backup = vibe.agent_backup_dir("global")
+            config_backup = mcp.backup_dir()
 
-        self.assertEqual(vibe.CONF, str(self.state / "vibe.json"))
-        self.assertEqual(vibe.PROFILES_FILE, str(self.state / "profiles.json"))
+        self.assertEqual(paths.conf_file, str(self.state / "vibe.json"))
+        self.assertEqual(paths.profiles_file, str(self.state / "profiles.json"))
         self.assertEqual(
-            vibe.agent_backup_dir("global"), str(self.state / "agent-backups" / "global")
+            agent_backup, str(self.state / "agent-backups" / "global")
         )
-        self.assertEqual(mcp.backup_dir(), str(self.state / "config-backups"))
+        self.assertEqual(config_backup, str(self.state / "config-backups"))
         self.assertFalse(
             self.state.exists(), "Import darf den Zustandsordner nicht anlegen"
         )
@@ -958,21 +1099,29 @@ class UiSessionTest(unittest.TestCase):
             **environment,
         }
         with clean_environment(env):
-            return load_module(CLI, "vibe_ui_session_v006")
+            module = load_module(PKG / "vibe_cli.py", "vibe_ui_session_v006")
+            paths = module.vibe_paths.current()
+            patcher = mock.patch.object(
+                module.vibe_paths, "current", return_value=paths
+            )
+            patcher.start()
+            self.addCleanup(patcher.stop)
+            module.test_paths = paths
+            return module
 
     def test_production_profile_keeps_the_original_session_name(self):
         module = self.load_cli(VIBE=str(self.root / "prod"))
 
         self.assertEqual(module.ui_session(), "vibe-ui")
         self.assertEqual(module.sess("proj"), "vibe-proj")
-        self.assertEqual(module.PATHS.profile, "prod")
+        self.assertEqual(module.test_paths.profile, "prod")
 
     def test_dev_profile_uses_its_own_session_and_child_environment(self):
         dev = self.root / "dev"
         module = self.load_cli(VIBE_PROFILE="dev", VIBE=str(dev))
 
         self.assertEqual(module.ui_session(), "vibe-ui-dev")
-        child = module.PATHS.child_env()
+        child = module.test_paths.child_env()
         self.assertEqual(child["VIBE"], str(dev))
         self.assertEqual(child["VIBE_PROFILE"], "dev")
         self.assertEqual(child["VIBE_RUNTIME"], str(dev / "_logs"))
@@ -993,9 +1142,10 @@ class UiSessionTest(unittest.TestCase):
 
         # V-016: cmd_stop beendet nur markierte Sitzungen. Die Attrappe liefert
         # keine Umgebungsauskunft; die Markierung wird deshalb hier gesetzt.
-        with mock.patch.object(module.vibe_cli, "run", side_effect=record), \
-                mock.patch.object(module.vibe_tmux, "run", side_effect=record), \
-                mock.patch.object(module.vibe_cli, "session_marker", return_value="run"):
+        tmux_module = sys.modules[module.sess.__module__]
+        with mock.patch.object(module, "run", side_effect=record), \
+                mock.patch.object(tmux_module, "run", side_effect=record), \
+                mock.patch.object(module, "session_marker", return_value="run"):
             module.cmd_stop("proj")
 
         self.assertTrue(calls, "cmd_stop hat kein tmux-Kommando ausgeführt")

@@ -31,12 +31,17 @@ from unittest import mock
 
 from tests.unit import env_support
 
+from tests.unit.package_support import load_cli_surface, pin_current_paths
+
 REPO = Path(__file__).resolve().parents[2]
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 CLI = REPO / "bin" / "vibe"
+CLI_MODULE = PKG / "vibe_cli.py"
 WEB = REPO / "bin" / "vibe-web.py"
 
 
-def load_cli(vibe_root):
+def load_cli(vibe_root, testcase=None):
     with env_support.isolated_process_environment(
         VIBE=str(vibe_root),
         VIBE_NO_CONTAINER="1",
@@ -46,11 +51,9 @@ def load_cli(vibe_root):
         VIBE_CONFIG_FILE=str(Path(vibe_root) / "home" / ".config" / "vibe"
                              / "config.json"),
     ):
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_ticket_feedback_under_test", str(CLI))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_ticket_feedback_under_test")
+        if testcase is not None:
+            pin_current_paths(testcase, module)
     return module
 
 
@@ -70,7 +73,7 @@ class FeedbackFixture(unittest.TestCase):
             "TYPE=generic\n", encoding="utf-8")
         self.old_lock_dir = os.environ.get("VIBE_STORAGE_LOCK_DIR")
         os.environ["VIBE_STORAGE_LOCK_DIR"] = str(self.root / "locks")
-        self.cli = load_cli(self.root)
+        self.cli = load_cli(self.root, self)
         self.store = self.project / ".vibe" / "tickets.json"
 
     def tearDown(self):
@@ -218,10 +221,11 @@ class ConcurrentIdTest(FeedbackFixture):
                                  / "config.json"),
             VIBE_STORAGE_LOCK_DIR=self.root / "locks",
         )
+        env["PYTHONPATH"] = str(SRC)
         start = time.time() + 1.5
         processes = [
             subprocess.Popen(
-                [sys.executable, "-c", worker, str(self.root), str(CLI),
+                [sys.executable, "-c", worker, str(self.root), str(CLI_MODULE),
                  f"{start:.6f}", f"Parallel {index}"],
                 env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True)

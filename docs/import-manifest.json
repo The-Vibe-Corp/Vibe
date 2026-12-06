@@ -3,10 +3,56 @@
  {
   "arbeitspaket": "GH-190",
   "dateien": [
-   "bin/vibe_runner.py"
+   "src/vibe/vibe_runner.py"
   ],
   "datum": "2026-12-06",
-  "grund": "GH-190: Der Stream-Block in run_agent_in faengt keine BaseException mehr. KeyboardInterrupt und SystemExit werden explizit behandelt und nach stop_agent_group() weitergereicht; erwartete OSError/ValueError sowie ein Exception-Sicherheitsnetz raeumen die Agentengruppe ebenfalls auf. Groesse und SHA-256 von bin/vibe_runner.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173."
+  "grund": "GH-190: Der Stream-Block in run_agent_in faengt keine BaseException mehr. KeyboardInterrupt und SystemExit werden explizit behandelt und nach stop_agent_group() weitergereicht; erwartete OSError/ValueError sowie ein Exception-Sicherheitsnetz raeumen die Agentengruppe ebenfalls auf. Groesse und SHA-256 von src/vibe/vibe_runner.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173."
+ },
+ {
+  "arbeitspaket": "GH-183",
+  "dateien": [
+   "src/vibe/vibe_cli.py",
+   "src/vibe/vibe_cli_sessions.py",
+   "src/vibe/vibe_core.py",
+   "src/vibe/vibe_mcp.py",
+   "src/vibe/vibe_paths.py",
+   "src/vibe/vibe_projects.py",
+   "src/vibe/vibe_runs.py",
+   "src/vibe/vibe_services.py",
+   "src/vibe/vibe_tmux.py",
+   "src/vibe/vibe_web.py"
+  ],
+  "datum": "2026-12-06",
+  "grund": "GH-183: Der duplizierte Pfadzustand in vibe_core.py und vibe_web.py (_PATHS, _PATH_GLOBALS, _init_path_globals, get_paths, __getattr__, reset und die 21 None-Platzhalter) wurde entfernt. Ein gemeinsames, unveraenderliches Paths-Dataclass in vibe_paths.py traegt die 14 Felder und abgeleitete Orte als Eigenschaften; der umgebungsgekeyte Accessor current() loest pro Umgebung genau einmal auf. Web-Port/Bind/Token werden explizit uebergeben. Aufrufer in CLI, Projekten, tmux, Sessions, Laeufen, Diensten und MCP nutzen vibe_paths.current(); eine ungueltige Konfiguration bleibt ConfigError und wird in der CLI als 'Pfadkonfiguration: ...' ausgegeben. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-184."
+ },
+ {
+  "arbeitspaket": "GH-189",
+  "dateien": [
+   "src/vibe/vibe_runner.py"
+  ],
+  "datum": "2026-12-06",
+  "grund": "GH-189: _run_package_loop() in src/vibe/vibe_runner.py ist in klar benannte Phasen zerlegt (Auswahl, Vorbereitung, Versuchssteuerung, Pruefung/Reparatur, Abschluss, Fehlerklassifikation); die aeussere Paket- und die Versuchsschleife behalten ihre Abbruchziele, Statusstrings ersetzen die frueheren Spruenge, und Meldungstexte, Reihenfolgen, Retry-/Pause-/Stop-Semantik sowie alle Modul-Globals bleiben unveraendert. Groesse und SHA-256 von src/vibe/vibe_runner.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173/GH-150."
+ },
+ {
+  "arbeitspaket": "GH-216",
+  "dateien": [
+   "bin/vibe_sandbox.py"
+  ],
+  "datum": "2026-12-06",
+  "grund": "GH-216: Eine bestehende Sandbox-opencode-DB wird nicht mehr schemaseitig veraendert und erhaelt keine Migrations-Ledger-Zeilen aus der Host-DB. Bisher kopierte _apply_auth_rows alle AUTH_TABLES inklusive migration, waehrend _apply_auth_schema vorhandene Tabellen nicht um fehlende Spalten ergaenzte; eine alte Sandbox-DB meldete dadurch Migrationen als erledigt, die opencode wegen der fehlenden Spalte uebersprang (HTTP 500: table session_inbox has no column named wake_on_restart). Neue Sandbox-DB: unveraendert vollstaendige Schema-Kopie plus alle AUTH_TABLES inklusive Ledger. Bestehende DB: Schema und Ledger bleiben opencode ueberlassen, vibe zieht nur fehlende Host-Zugangszeilen in vorhandene Zugangsdatentabellen nach. Groesse und SHA-256 von bin/vibe_sandbox.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-155/GH-202."
+ },
+ {
+  "arbeitspaket": "GH-184",
+  "dateien": [
+   "bin/vibe_cli.py",
+   "bin/vibe_cli_github.py",
+   "bin/vibe_cli_run.py",
+   "bin/vibe_cli_sessions.py",
+   "bin/vibe_runs.py",
+   "scripts/setup-vibe.py"
+  ],
+  "datum": "2026-12-06",
+  "grund": "GH-184: cmd_github, cmd_run/cmd_run_cli und cmd_sessions sind in Parser, Handler und Renderer getrennt; die neuen Module vibe_cli_github.py, vibe_cli_run.py und vibe_cli_sessions.py tragen die Schnittstelle, bin/vibe_runs.py die Migrationsschleife (migrate_project_sessions) und bin/vibe_cli.py nur noch Dispatch und Orchestrierung. Ausgaben, Meldungen, Exit-Codes und Argumente bleiben unveraendert. scripts/setup-vibe.py fuehrt die neuen Programmdateien in PROGRAM_FILES. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
  },
  {
   "arbeitspaket": "GH-210",
@@ -388,7 +434,8 @@
     "bin/web/nova-output.js"
    ],
    "datum": "2026-11-26",
-   "grund": "Die GH-88-Ausgabekacheln werden korrigiert: Die kompakte Uebersicht ist ein umbruchfaehiges Raster ohne horizontalen Streifen, jede Hauptagenten-Karte belegt eine eigene volle Rasterzeile und nur Subagenten teilen sich das Raster darunter. Beide Raster nutzen die verfuegbare Breite ohne horizontale Scrollleiste und fallen unter der Lesbarkeitsgrenze auf eine Spalte zurueck. Alle grossen Ausgabefenster haben eine feste, an Layout-Breakpoints angepasste Hoehe; lange Ausgaben scrollen im Fenster, Aufklappen und Fokus heben die Hoehe weiterhin auf. Groesse und SHA-256 der geaenderten Manifest-Dateien wurden aktualisiert."  },
+   "grund": "Die GH-88-Ausgabekacheln werden korrigiert: Die kompakte Uebersicht ist ein umbruchfaehiges Raster ohne horizontalen Streifen, jede Hauptagenten-Karte belegt eine eigene volle Rasterzeile und nur Subagenten teilen sich das Raster darunter. Beide Raster nutzen die verfuegbare Breite ohne horizontale Scrollleiste und fallen unter der Lesbarkeitsgrenze auf eine Spalte zurueck. Alle grossen Ausgabefenster haben eine feste, an Layout-Breakpoints angepasste Hoehe; lange Ausgaben scrollen im Fenster, Aufklappen und Fokus heben die Hoehe weiterhin auf. Groesse und SHA-256 der geaenderten Manifest-Dateien wurden aktualisiert."
+  },
   {
    "arbeitspaket": "GH-96",
    "dateien": [
@@ -2192,7 +2239,58 @@
   ],
   "datum": "2026-12-03",
   "grund": "GH-148: Ruff, Black und mypy sind in pyproject.toml konfiguriert und auf die Python-Dateien in bin/ angewendet (einheitliche Formatierung, Importordnung, Type Hints), ohne funktionale Aenderungen; bin/web bleibt ausgenommen. Groesse und SHA-256 der 31 betroffenen Manifest-Dateien wurden aktualisiert. Die Manifest-Pflege ist die notwendige Paketausnahme."
- }
+ },
+  {
+   "arbeitspaket": "GH-182",
+   "dateien": [
+    "bin/vibe",
+    "bin/vibe-run.sh",
+    "bin/vibe-web.py",
+    "pyproject.toml",
+    "src/vibe/__init__.py",
+    "src/vibe/vibe_autonomous.py",
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_cli_github.py",
+    "src/vibe/vibe_cli_run.py",
+    "src/vibe/vibe_cli_sessions.py",
+    "src/vibe/vibe_core.py",
+    "src/vibe/vibe_gates.py",
+    "src/vibe/vibe_github.py",
+    "src/vibe/vibe_guide.py",
+    "src/vibe/vibe_harness.py",
+    "src/vibe/vibe_issues.py",
+    "src/vibe/vibe_keys.py",
+    "src/vibe/vibe_mcp.py",
+    "src/vibe/vibe_models.py",
+    "src/vibe/vibe_opencode.py",
+    "src/vibe/vibe_packages.py",
+    "src/vibe/vibe_paths.py",
+    "src/vibe/vibe_permissions.py",
+    "src/vibe/vibe_projects.py",
+    "src/vibe/vibe_questions.py",
+    "src/vibe/vibe_remote.py",
+    "src/vibe/vibe_runner.py",
+    "src/vibe/vibe_runner_git.py",
+    "src/vibe/vibe_runner_tmux.py",
+    "src/vibe/vibe_runs.py",
+    "src/vibe/vibe_sandbox.py",
+    "src/vibe/vibe_services.py",
+    "src/vibe/vibe_settings.py",
+    "src/vibe/vibe_storage.py",
+    "src/vibe/vibe_tickets.py",
+    "src/vibe/vibe_tmux.py",
+    "src/vibe/vibe_ui_config.py",
+    "src/vibe/vibe_usage.py",
+    "src/vibe/vibe_web.py",
+    "scripts/check-syntax.py",
+    "scripts/setup-vibe.py",
+    "scripts/vibe-desktop.py",
+    "scripts/vibe_starter.py",
+    "scripts/build-release.py"
+   ],
+   "datum": "2026-12-06",
+   "grund": "GH-182: Die Anwendungsmodule sind aus bin/ in das importierbare Paket src/vibe/ verschoben (bin/vibe-web.py heisst dort vibe_web.py); bin/ behaelt nur die duennen Launcher und die Web-Assets. Regulaere Paketimporte ersetzen sys.path-Manipulation und SourceFileLoader-Ausnahmen, pyproject.toml deklariert das PEP-621-Projekt, und Setup, Release, Syntaxpruefung und Starter folgen dem neuen Layout. Groesse und SHA-256 der betroffenen Manifest-Dateien wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme."
+  }
  ],
  "files": [
   {
@@ -2201,169 +2299,19 @@
    "sha256": "8da6a2ee5c36bb2770de645cbcd689209f5935b380d68729e107d0250a633b53"
   },
   {
-   "bytes": 5771,
+   "bytes": 767,
    "path": "bin/vibe",
-   "sha256": "14f4fbb3997a4a112d5af0b8918214564a52d9654d3006bc66c6edc43e936afe"
+   "sha256": "7fe9c8e73830f12009f41f690c55a3fe53a91a16976d31f2394b4b2a697eb9a5"
   },
   {
-   "bytes": 893,
+   "bytes": 1019,
    "path": "bin/vibe-run.sh",
-   "sha256": "8b4f5850bc31cb687e688169e6e92bfec34484867afcc60be5d83a7ea676f9c1"
+   "sha256": "75a0948db956139ba5d9a4fe8b95636e98f2cac82b788f1d14fe43aa250c8f42"
   },
   {
-   "bytes": 110752,
-   "path": "bin/vibe_runner.py",
-   "sha256": "ab0759e84dd13852ff1957071b19761bac3e5a9811a37f780cb0a4ad417db6d1"
-  },
-  {
-   "bytes": 5287,
-   "path": "bin/vibe_runner_git.py",
-   "sha256": "f2992ebe639cb72f0ac527aaf9e8495e2cf803a7665fa6f85b966dca75910ff5"
-  },
-  {
-   "bytes": 1796,
-   "path": "bin/vibe_runner_tmux.py",
-   "sha256": "f7996a6e4d86ee48d5f90be1decea7af31c44e4424209a2be52dda66d60b89af"
-  },
-  {
-   "bytes": 156793,
+   "bytes": 567,
    "path": "bin/vibe-web.py",
-   "sha256": "a240002c59b10df0bb69318f718c199a7b0fcca0f1da20dbf5c8b99f6076164a"
-  },
-  {
-   "bytes": 5148,
-   "path": "bin/vibe_autonomous.py",
-   "sha256": "67786f599154a9d780ed134f5584ced5c7c3cfcd1f045b437767ba367dcacf5a"
-  },
-  {
-   "bytes": 117924,
-   "path": "bin/vibe_cli.py",
-   "sha256": "8cbb45bb416717dba24f9b4640e6080cad2c0a069f921114542b93947dc357d8"
-  },
-  {
-   "bytes": 163820,
-   "path": "bin/vibe_core.py",
-   "sha256": "513da1c6af1555aa5e415e16a0fc2074c715f060b95c40c32f7319a1b604c7ca"
-  },
-  {
-   "bytes": 10353,
-   "path": "bin/vibe_gates.py",
-   "sha256": "9bedb843c4f5d38eb6317e662330b2a0489b10547da1c908fc8100f5ce1c9be7"
-  },
-  {
-   "bytes": 79884,
-   "path": "bin/vibe_github.py",
-   "sha256": "163cd2767247e1fde899ca4fda7489433535d7036705432ebc619d49f79e0427"
-  },
-  {
-   "bytes": 27608,
-   "path": "bin/vibe_guide.py",
-   "sha256": "ebac1396795537f9aeea633744f250b87bcb43c437844f0cca06c3477bc4bbc7"
-  },
-  {
-   "bytes": 28538,
-   "path": "bin/vibe_harness.py",
-   "sha256": "9a3923922aed0525eceb4c10132b14d63395f6041b9154713f2a3c7bf94ca1c4"
-  },
-  {
-   "bytes": 20560,
-   "path": "bin/vibe_issues.py",
-   "sha256": "72251faa74d6773f84b95d0dbf319c0ee4ac6425403a385c0eef76f4901699fd"
-  },
-  {
-   "bytes": 22602,
-   "path": "bin/vibe_keys.py",
-   "sha256": "1caaab29f86093c78c84019ec5b91358c93f5a3a1f23e02834741db240e9a7bb"
-  },
-  {
-   "path": "bin/vibe_usage.py",
-   "bytes": 11532,
-   "sha256": "c1dcb921bdd2a626ab23d8888510ffd9c869df65d7d36788cfd46d2e56fb8edc"
-  },
-  {
-   "bytes": 58575,
-   "path": "bin/vibe_mcp.py",
-   "sha256": "7e49a3196cec95ca2108a9858d092d232eb5f86cf297cf87ac0de19940bab70b"
-  },
-  {
-   "bytes": 33756,
-   "path": "bin/vibe_models.py",
-   "sha256": "7e893800897cb4b9ed8545dcf9bf5c64132f99fb7e11d83d776e6b97686c0a7a"
-  },
-  {
-   "bytes": 16849,
-   "path": "bin/vibe_opencode.py",
-   "sha256": "a243aac28e837d29e0529d24da94f60917d2bfcaa9e965d492f5981278af0b96"
-  },
-  {
-   "bytes": 85434,
-   "path": "bin/vibe_packages.py",
-   "sha256": "51fb5a33133e10072ca7f05b356f2c9b5447f8219db8af9636ee6dd3b51de9a6"
-  },
-  {
-   "bytes": 22395,
-   "path": "bin/vibe_paths.py",
-   "sha256": "be44953b77248e238e8ecc700a346ce5a6c75e244a81d649249fa6c7a84905d8"
-  },
-  {
-   "bytes": 5731,
-   "path": "bin/vibe_permissions.py",
-   "sha256": "3260d890d8b16ff14c688022c9223e9a3cbc9dc00897bbbe4e0051dc23481ade"
-  },
-  {
-   "bytes": 5447,
-   "path": "bin/vibe_projects.py",
-   "sha256": "de9cd794d30786c5085a124d40242462b6785757ec093d916b015e3f2e739245"
-  },
-  {
-   "bytes": 12212,
-   "path": "bin/vibe_questions.py",
-   "sha256": "ba9ff5c1816f042a0ef6c0703a4cc4314cbf98d3f20e2048a88db0c9c12a0460"
-  },
-  {
-   "bytes": 38656,
-   "path": "bin/vibe_remote.py",
-   "sha256": "b3d2ba9d769efd10d76472b0cc767d64530b6d58e965580f258052f587d2234f"
-  },
-  {
-   "bytes": 82011,
-   "path": "bin/vibe_runs.py",
-   "sha256": "7dda7f5f3fe873e98e9fc9456c81ff67d7be2bcf3897506c236c714c9336236c"
-  },
-  {
-   "bytes": 53974,
-   "path": "bin/vibe_sandbox.py",
-   "sha256": "65610afe8d69f55a0d1e0477398e1bc307126405cca9abaf42240bdf5a82ba80"
-  },
-  {
-   "bytes": 16854,
-   "path": "bin/vibe_services.py",
-   "sha256": "b8d715831c5869cf431b6c50cc8771abf7913b8e5ed6e42c7852c0ce5f5e7cc0"
-  },
-  {
-   "bytes": 12251,
-   "path": "bin/vibe_settings.py",
-   "sha256": "55cf89f9fab792d169eb7c0454bfcf2753b0090fe69eeb26df2a48fcf1bfd3ed"
-  },
-  {
-   "bytes": 29577,
-   "path": "bin/vibe_storage.py",
-   "sha256": "966143e26dbd874f8c1293df0a76816c2cdef15ddff1bb149e071dfc5a944c21"
-  },
-  {
-   "bytes": 29788,
-   "path": "bin/vibe_tickets.py",
-   "sha256": "04b3836cbcd5130475898fc27cbbe39ec924a642d3702a49994aa047a29f8b60"
-  },
-  {
-   "bytes": 11471,
-   "path": "bin/vibe_tmux.py",
-   "sha256": "16bf74c119a7e80fa0b75d86518f59ef986f4ce79f80b75e05fd820dd3f712d4"
-  },
-  {
-   "bytes": 12404,
-   "path": "bin/vibe_ui_config.py",
-   "sha256": "43b74a45563273151be1eec14eb4f676f17152e32e57c1a531e6f3b535de89f4"
+   "sha256": "223596afc12162724284cbe7d413dabdecccc9638372e4a3d5d29ff042bd7512"
   },
   {
    "bytes": 3441,
@@ -2391,8 +2339,8 @@
    "sha256": "f2e2811c97466cefec7451c44cd1186eabf216b26cb03415fa208e71ff957594"
   },
   {
-   "path": "bin/web/nova-evals.js",
    "bytes": 41634,
+   "path": "bin/web/nova-evals.js",
    "sha256": "23da90c9c7b6087fb81b28a760fa2db28a21708c1b3749e50702debdcb49925d"
   },
   {
@@ -2441,9 +2389,9 @@
    "sha256": "9cfa27971f1d08d8f87ff46cefc7d927f49b27e22f2b24a6eade954da4b8a3ec"
   },
   {
-   "bytes": 79981,
+   "bytes": 81880,
    "path": "scripts/setup-vibe.py",
-   "sha256": "f47e5e2d314a48c62d9081cf466f5ce45ef1dac87e13ed9ade685e4025bfc8ce"
+   "sha256": "1d3de81a0796150bed7276044fa2e8bdb9c9c6b5ec8ef23cdcebadfec19bfaf1"
   },
   {
    "bytes": 377,
@@ -2659,6 +2607,186 @@
    "bytes": 410,
    "path": "bin/web/nova-boot.js",
    "sha256": "bf13837872a803b76515325e3005c1be030e8eb466e0c0cd38c0ce5d9d1721a7"
+  },
+  {
+   "bytes": 1321,
+   "path": "pyproject.toml",
+   "sha256": "9f317b2f8adaefc5763a28350baf5ec6f9502886e70133e233ad7a012ed9a881"
+  },
+  {
+   "bytes": 185,
+   "path": "src/vibe/__init__.py",
+   "sha256": "899e089b624656883acad31bf5fba7b9d3f30abaccb4c3cf9aaa91e16b9967cb"
+  },
+  {
+   "bytes": 5158,
+   "path": "src/vibe/vibe_autonomous.py",
+   "sha256": "43f66ea3d75320f293b193e4526171eff2ecb5232170a7fa26598b31ee5453ff"
+  },
+  {
+   "bytes": 99914,
+   "path": "src/vibe/vibe_cli.py",
+   "sha256": "e768a444cbabd9abde2a9337e0753d65be424f18959c331640a63ef5837c80d0"
+  },
+  {
+   "bytes": 9833,
+   "path": "src/vibe/vibe_cli_github.py",
+   "sha256": "ed2e2a36f87b794e7c94496ab27edee33a7d6581001944310925fb65f77b11fc"
+  },
+  {
+   "bytes": 4782,
+   "path": "src/vibe/vibe_cli_run.py",
+   "sha256": "39264c5e6d9d65c66ebf87e5d532ce06d371143f7bac4b3f241e9eaf11ae8f4c"
+  },
+  {
+   "bytes": 11037,
+   "path": "src/vibe/vibe_cli_sessions.py",
+   "sha256": "2c9adbee93cc0367010ef8c80228737820d2fca9133c316c1b44fada4baaa561"
+  },
+  {
+   "bytes": 160896,
+   "path": "src/vibe/vibe_core.py",
+   "sha256": "c8411bc517572617bc5e85a674d9fdc165084f9242e22a5d30fedd6def9375f4"
+  },
+  {
+   "bytes": 10096,
+   "path": "src/vibe/vibe_gates.py",
+   "sha256": "d8951790e0a79e52440f2bc153e458e0edca27357419d53b9c2cc067546b47cd"
+  },
+  {
+   "bytes": 79316,
+   "path": "src/vibe/vibe_github.py",
+   "sha256": "438b2145deddf0b1ba97a2a7046f4e3ce459bb069252fe657d45e5474ce0aa65"
+  },
+  {
+   "bytes": 27625,
+   "path": "src/vibe/vibe_guide.py",
+   "sha256": "725e7088c499cfa10130247d1d34657251ee4f985a7fd49deee452e5a1c77934"
+  },
+  {
+   "bytes": 28547,
+   "path": "src/vibe/vibe_harness.py",
+   "sha256": "cb0a08d8e61e845ee38eaa05682efa8eaf3b0c11da090de686b748156b71e175"
+  },
+  {
+   "bytes": 20564,
+   "path": "src/vibe/vibe_issues.py",
+   "sha256": "c446c71d66648b3de78c05a530b35344588ec9ac4d5dfd0db495f1971f81e165"
+  },
+  {
+   "bytes": 22607,
+   "path": "src/vibe/vibe_keys.py",
+   "sha256": "47e8176af9a3f417ac4d8e546dbebdddb8ffa9da78ad47315b5ad47e666eac1e"
+  },
+  {
+   "bytes": 58611,
+   "path": "src/vibe/vibe_mcp.py",
+   "sha256": "f62f1b2445c0e0a7a205dd84ae71e0198011b8f3d10697324520a5637965632e"
+  },
+  {
+   "bytes": 33756,
+   "path": "src/vibe/vibe_models.py",
+   "sha256": "7e893800897cb4b9ed8545dcf9bf5c64132f99fb7e11d83d776e6b97686c0a7a"
+  },
+  {
+   "bytes": 16854,
+   "path": "src/vibe/vibe_opencode.py",
+   "sha256": "73d374e07c89cf6c851ea6ed66712cb7f0cedab39cdb6a15a245c1e0ce07c9e2"
+  },
+  {
+   "bytes": 85174,
+   "path": "src/vibe/vibe_packages.py",
+   "sha256": "7fe808c0982cf2ff3893e3500fac655804952e4ce23544ddda1a6d029aa34b41"
+  },
+  {
+   "bytes": 26354,
+   "path": "src/vibe/vibe_paths.py",
+   "sha256": "849d350a09faccdab02a0301e5e771fd156788d75b1f1345e60276ae2f532b9f"
+  },
+  {
+   "bytes": 5816,
+   "path": "src/vibe/vibe_permissions.py",
+   "sha256": "f28a21209aaaec61c647abacb451f9ff633afda5e5f3b24bed033d865842edfb"
+  },
+  {
+   "bytes": 5572,
+   "path": "src/vibe/vibe_projects.py",
+   "sha256": "8aa6122e5ff6d427ef3060f79fbac70d4fc8bc2b226b8499d1d6ca17a574d011"
+  },
+  {
+   "bytes": 12216,
+   "path": "src/vibe/vibe_questions.py",
+   "sha256": "b706b482c251b6526d62a807f5f3d76c64419c4b8c028102cd4d16e8f741ad1e"
+  },
+  {
+   "bytes": 38686,
+   "path": "src/vibe/vibe_remote.py",
+   "sha256": "364328556513c7448fcf418347645f58d44e24b8d391789807db084c0497a910"
+  },
+  {
+   "bytes": 109071,
+   "path": "src/vibe/vibe_runner.py",
+   "sha256": "7c8d125463f12921b771d76f207cf2c3701d6a4349761979f1142227752ceb64"
+  },
+  {
+   "bytes": 5287,
+   "path": "src/vibe/vibe_runner_git.py",
+   "sha256": "f2992ebe639cb72f0ac527aaf9e8495e2cf803a7665fa6f85b966dca75910ff5"
+  },
+  {
+   "bytes": 1796,
+   "path": "src/vibe/vibe_runner_tmux.py",
+   "sha256": "f7996a6e4d86ee48d5f90be1decea7af31c44e4424209a2be52dda66d60b89af"
+  },
+  {
+   "bytes": 83487,
+   "path": "src/vibe/vibe_runs.py",
+   "sha256": "d33fc4f79f9e862b1ee6400be7d66d6fe549172d19b226bc4c62287b1cfd23b3"
+  },
+  {
+   "bytes": 55704,
+   "path": "src/vibe/vibe_sandbox.py",
+   "sha256": "32f836eb25023d2d82390427d1c35b20f260f8849fee5bd9c386a8cf1612eced"
+  },
+  {
+   "bytes": 16952,
+   "path": "src/vibe/vibe_services.py",
+   "sha256": "b01391a621647178d802e3dd2568e312ce3280b0b2896f9c1b5b4064b35761f3"
+  },
+  {
+   "bytes": 11520,
+   "path": "src/vibe/vibe_settings.py",
+   "sha256": "ab9841f396f960aee94b9b3d1ac8b6165681e0e02f9729358efe995a223f73a9"
+  },
+  {
+   "bytes": 30189,
+   "path": "src/vibe/vibe_storage.py",
+   "sha256": "228a18794a999e2f7d8386884cef21896e009f33df557df88ec075c7c654f3f7"
+  },
+  {
+   "bytes": 29798,
+   "path": "src/vibe/vibe_tickets.py",
+   "sha256": "8b0c2c39df393c3a6b334df8b1eac40e52b0aa38f576007027469e47c74e1e7a"
+  },
+  {
+   "bytes": 11611,
+   "path": "src/vibe/vibe_tmux.py",
+   "sha256": "2a9bd8e958781d636bb0806ab8e129086a6306246f05502e6cb8e4a8987e7dc1"
+  },
+  {
+   "bytes": 11635,
+   "path": "src/vibe/vibe_ui_config.py",
+   "sha256": "c1aee03e32ece050199fae9b379a51bad90706f67f5e3ab7c39a85ef50d4ef80"
+  },
+  {
+   "bytes": 11552,
+   "path": "src/vibe/vibe_usage.py",
+   "sha256": "b777921f9f8167349af87142135b2a892a878434053894e41b3c698c453b238a"
+  },
+  {
+   "bytes": 156247,
+   "path": "src/vibe/vibe_web.py",
+   "sha256": "a4e7761b815d3628f45c9186e42b9bf68e13cbd761d158af2125938f7fc9aa7e"
   }
  ],
  "hinweis": "SHA-256 der übernommenen Programmdateien. Beabsichtigte Änderungen an diesen Dateien sind nur zulässig, wenn dieser Eintrag im selben Arbeitspaket aktualisiert und begründet wird. Laufzeitdaten, Sicherungen und Geheimnisse sind nicht Bestandteil des Imports.",
@@ -2666,11 +2794,13 @@
  "scopes": [
   "install-vibe.sh",
   "bin",
+  "src/vibe",
   "data/models.json",
   "templates",
   "scripts/setup-vibe.py",
   "setup-vibe.cmd",
-  "VERSION"
+  "VERSION",
+  "pyproject.toml"
  ],
  "stand": "2026-12-06",
  "version": 1

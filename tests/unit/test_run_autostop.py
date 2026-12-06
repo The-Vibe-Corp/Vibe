@@ -18,6 +18,8 @@ import time
 import unittest
 from pathlib import Path
 
+from tests.unit.package_support import load_cli_surface
+
 REPO = Path(__file__).resolve().parents[2]
 CLI = REPO / "bin" / "vibe"
 
@@ -32,10 +34,7 @@ def load_cli(vibe_root):
     os.environ["VIBE_NO_CONTAINER"] = "1"
     os.environ["HOME"] = str(Path(vibe_root) / "home")
     try:
-        loader = importlib.machinery.SourceFileLoader("vibe_autostop_under_test", str(CLI))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_autostop_under_test")
     finally:
         for key, value in old.items():
             if value is None:

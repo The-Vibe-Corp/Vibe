@@ -31,11 +31,13 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
-RUNS_PY = BIN / "vibe_runs.py"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+RUNS_PY = PKG / "vibe_runs.py"
 WEB = BIN / "vibe-web.py"
 
-sys.path.insert(0, str(BIN))
-import vibe_runs  # noqa: E402
+sys.path.insert(0, str(SRC))
+from vibe import vibe_runs  # noqa: E402
 
 MAIN = "ses_main_gh104"
 TICKET_1 = "ses_ticket_eins_gh104"
@@ -321,6 +323,7 @@ class OutputApiFixture(unittest.TestCase):
             "TMPDIR": str(cls.root / "tmp"),
             "TMUX_TMPDIR": str(cls.root / "tmux"),
             "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTHONPATH": str(SRC),
         })
         cls.env = env
         cls.server_log = open(cls.root / "web-server.log", "w", encoding="utf-8")

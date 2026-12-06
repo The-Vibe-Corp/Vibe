@@ -7,6 +7,7 @@ echte CLI, den Agentenvalidator und den Werkzeugprüfer; sie installieren
 nichts und rufen keine externen Werkzeuge oder Netze auf.
 """
 import contextlib
+import dataclasses
 import importlib.machinery
 import importlib.util
 import io
@@ -19,6 +20,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+
+from tests.unit.package_support import load_cli_surface, pin_current_paths
 
 REPO = Path(__file__).resolve().parents[2]
 CLI = REPO / "bin" / "vibe"
@@ -54,13 +57,16 @@ def load_module(path, name):
     return module
 
 
-def load_cli(vibe_root, home):
+def load_cli(vibe_root, home, testcase=None):
     old = {key: os.environ.get(key) for key in ("VIBE", "VIBE_NO_CONTAINER", "HOME")}
     os.environ["VIBE"] = str(vibe_root)
     os.environ["VIBE_NO_CONTAINER"] = "1"
     os.environ["HOME"] = str(home)
     try:
-        return load_module(CLI, "vibe_rebuild_cli_under_test")
+        module = load_cli_surface(CLI, "vibe_rebuild_cli_under_test")
+        if testcase is not None:
+            pin_current_paths(testcase, module)
+        return module
     finally:
         for key, value in old.items():
             if value is None:
@@ -87,8 +93,13 @@ class ProfileTest(unittest.TestCase):
             workspace.mkdir()
             home = root / "home"
             home.mkdir()
-            cli = load_cli(workspace, home)
-            cli.vibe_core.TPL = str(TEMPLATES)
+            cli = load_cli(workspace, home, self)
+            # ``Paths.templates`` leitet sich als ``install/templates`` ab;
+            # ``TEMPLATES`` ist bereits das Vorlagenverzeichnis, also ist
+            # dessen Elternordner die Installation.
+            cli.test_paths = dataclasses.replace(
+                cli.test_paths, install=str(TEMPLATES.parent)
+            )
             self.assertIn("rebuild", cli.types())
 
             output = io.StringIO()

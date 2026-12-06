@@ -1,0 +1,93 @@
+"""Testhilfen für den früheren ``vibe``-Einstiegs-Namensraum.
+
+``bin/vibe`` ist seit ARCH-001 ein dünner Starter; die Tests laden aber
+weiterhin eine CLI-Oberfläche als Modul. Diese Hilfe lädt ``src/vibe/vibe_cli.py``
+und bildet den früheren Reexport-Namensraum (Kern, Projekte, tmux, Rechte,
+CLI) nach. Die Modulidentität bleibt die echte Paketinstanz, damit
+``mock.patch.object`` auf ``vibe_core``, ``vibe_cli`` und ``vibe_tmux`` wirkt.
+"""
+
+import importlib.machinery
+import importlib.util
+import os
+import sys
+from pathlib import Path
+from unittest import mock
+
+REPO = Path(__file__).resolve().parents[2]
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+
+
+def load_cli_surface(path=None, name="vibe_cli_surface"):
+    """Lädt eine CLI-Quelldatei und ergänzt den alten Reexport-Namensraum."""
+    if str(SRC) not in sys.path:
+        sys.path.insert(0, str(SRC))
+    given = Path(path) if path is not None else PKG / "vibe_cli.py"
+    # ``bin/vibe`` ist nur noch ein Starter; die CLI-Oberfläche liegt im Paket.
+    if given.name == "vibe" or given.suffix != ".py":
+        given = PKG / "vibe_cli.py"
+    loader = importlib.machinery.SourceFileLoader(name, str(given))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+
+    from vibe import vibe_core, vibe_paths, vibe_permissions, vibe_projects, vibe_tmux
+
+    for source in (vibe_core, vibe_projects, vibe_tmux, vibe_permissions):
+        for attr, value in vars(source).items():
+            if not attr.startswith("__") and not hasattr(module, attr):
+                setattr(module, attr, value)
+    module.vibe_core = vibe_core
+    module.vibe_paths = vibe_paths
+    module.vibe_projects = vibe_projects
+    module.vibe_tmux = vibe_tmux
+    module.vibe_permissions = vibe_permissions
+    module.vibe_cli = module
+
+    # ARCH-002: Die Pfade kommen aus dem gemeinsamen Accessor. Die früheren
+    # prozessweiten Caches bleiben privat; hier wird nur der Modulladezustand
+    # zurückgesetzt, damit ein neuer Test nicht den vorigen sieht.
+    if hasattr(vibe_core, "_pm"):
+        vibe_core._pm.clear()
+    if hasattr(vibe_core, "_AGENT_VERSION"):
+        vibe_core._AGENT_VERSION = None
+    # ARCH-002: Die Pfade werden wie früher beim CLI-Laden festgehalten. Die
+    # meisten Test-Loader stellen ihre isolierte Umgebung nach dem Laden
+    # wieder her; ohne diese Bindung würde ``current()`` später die
+    # Läuferumgebung sehen. Ein späterer Load ersetzt die Bindung, und eine
+    # ausdrückliche ``pin_current_paths(testcase, ...)`` stapelt darüber.
+    pin_current_paths(None, module)
+    return module
+
+
+def pin_current_paths(testcase, module=None):
+    """Bindet ``vibe_paths.current()`` an die Pfade der aktuellen Umgebung.
+
+    Viele Tests laden die CLI unter einer isolierten Umgebung und stellen die
+    Umgebung danach wieder her. Produktiver Code löst ``current()`` erst beim
+    Aufruf auf; diese Bindung hält die Aufrufe für die Testdauer auf den
+    isolierten Pfaden. ``resolve()`` wird direkt verwendet, damit eine bereits
+    aktive Bindung die neue Auflösung nicht verfälscht.
+
+    ``testcase=None`` lässt die Bindung bewusst für den Prozess aktiv (der
+    nächste Load ersetzt sie); sonst wird sie am Testende zurückgenommen.
+    """
+    from vibe import vibe_paths
+
+    paths = vibe_paths.resolve(environ=dict(os.environ))
+    if module is not None:
+        module.test_paths = paths
+    patcher = mock.patch.object(
+        vibe_paths,
+        "current",
+        side_effect=lambda: module.test_paths if module is not None else paths,
+    )
+    patcher.start()
+    if testcase is None:
+        return paths
+    if isinstance(testcase, type):
+        testcase.addClassCleanup(patcher.stop)
+    else:
+        testcase.addCleanup(patcher.stop)
+    return paths

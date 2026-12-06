@@ -34,8 +34,10 @@ from tests.unit.test_costs import (
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 CLI = BIN / "vibe"
-SANDBOX = BIN / "vibe_sandbox.py"
+SANDBOX = PKG / "vibe_sandbox.py"
 
 PROJECT_DDL = """
 CREATE TABLE `project` (

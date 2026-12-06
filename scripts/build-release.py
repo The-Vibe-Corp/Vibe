@@ -64,6 +64,7 @@ REQUIRED_PATHS = (
     "AGENTS.md",
     "bin/vibe",
     "bin/vibe-web.py",
+    "src/vibe/__init__.py",
     "scripts/setup-vibe.py",
     "scripts/verify.sh",
     "tests",

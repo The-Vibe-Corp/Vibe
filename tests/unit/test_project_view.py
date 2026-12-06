@@ -20,11 +20,15 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.unit.package_support import load_cli_surface, pin_current_paths
+
 REPO = Path(__file__).resolve().parents[2]
 CLI = REPO / "bin" / "vibe"
 BIN = REPO / "bin"
-GITHUB_MODULE = REPO / "bin" / "vibe_github.py"
-SERVICES_MODULE = REPO / "bin" / "vibe_services.py"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+GITHUB_MODULE = REPO / "src" / "vibe" / "vibe_github.py"
+SERVICES_MODULE = REPO / "src" / "vibe" / "vibe_services.py"
 
 STORED_TOKEN = "ap15-gespeicherter-projekt-token"
 ENV_TOKEN = "ap15-umgebungs-token"
@@ -58,8 +62,8 @@ def github_module():
 
 def services_module():
     """Lädt ``bin/vibe_services.py`` mit bin/ im Modulpfad."""
-    if str(BIN) not in sys.path:
-        sys.path.insert(0, str(BIN))
+    if str(SRC) not in sys.path:
+        sys.path.insert(0, str(SRC))
     loader = importlib.machinery.SourceFileLoader(
         "vibe_services_ap15_under_test", str(SERVICES_MODULE))
     spec = importlib.util.spec_from_loader(loader.name, loader)
@@ -69,18 +73,16 @@ def services_module():
     return module
 
 
-def load_cli(vibe_root, home):
+def load_cli(vibe_root, home, testcase=None):
     """Lädt ``bin/vibe`` als Modul mit isoliertem VIBE und HOME (V-008-Muster)."""
     old = {key: os.environ.get(key) for key in ("VIBE", "VIBE_NO_CONTAINER", "HOME")}
     os.environ["VIBE"] = str(vibe_root)
     os.environ["VIBE_NO_CONTAINER"] = "1"
     os.environ["HOME"] = str(home)
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_ap15_cli_under_test", str(CLI))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_ap15_cli_under_test")
+        if testcase is not None:
+            pin_current_paths(testcase, module)
         return module
     finally:
         for key, value in old.items():
@@ -386,12 +388,12 @@ class DerivationOncePerPassTest(AP15Case):
         branches-Durchgang zusammen genau einmal ab."""
         project, _ahead, _behind = self.make_many_branch_project()
         self.store_project_token(project)
-        cli = load_cli(self.ws, self.home)
+        cli = load_cli(self.ws, self.home, self)
         services = services_module()
         counter = ScryptCounter()
         calls = []
         with counter.patch(), mock.patch("subprocess.run", subprocess_spy(calls)):
-            data = services.project_detail(cli, cli.PATHS, project.name)
+            data = services.project_detail(cli, cli.vibe_paths.current(), project.name)
 
         self.assertEqual(1 + BRANCH_COUNT, len(data["github"]["branches"]),
                          "Die Ansicht muss alle Branches liefern")
@@ -631,9 +633,9 @@ class BrokenTokenTest(AP15Case):
         rows = self.gh.branches(str(project), remote=False)  # wirft nicht
         self.assertIn("main", [row["name"] for row in rows])
 
-        cli = load_cli(self.ws, self.home)
+        cli = load_cli(self.ws, self.home, self)
         services = services_module()
-        data = services.project_detail(cli, cli.PATHS, project.name)
+        data = services.project_detail(cli, cli.vibe_paths.current(), project.name)
         self.assertIn("branches", data["github"])
         self.assertIn("main",
                       [row["name"] for row in data["github"]["branches"]],
@@ -682,7 +684,7 @@ from unittest import mock
 
 from tests.unit import env_support
 
-WEB = REPO / "bin" / "vibe-web.py"
+WEB = BIN / "vibe-web.py"
 
 FAKE_TOKEN_ENV = "b8-short-env-token"
 FAKE_TOKEN_STORED = "b8-short-stored-t"
@@ -717,8 +719,8 @@ def github_module_b8():
 
 def services_module_b8():
     """Lädt ``bin/vibe_services.py`` mit bin/ im Modulpfad."""
-    if str(BIN) not in sys.path:
-        sys.path.insert(0, str(BIN))
+    if str(SRC) not in sys.path:
+        sys.path.insert(0, str(SRC))
     loader = importlib.machinery.SourceFileLoader(
         "vibe_services_b8_under_test", str(SERVICES_MODULE))
     spec = importlib.util.spec_from_loader(loader.name, loader)
@@ -728,17 +730,16 @@ def services_module_b8():
     return module
 
 
-def load_cli_b8(vibe_root, home):
+def load_cli_b8(vibe_root, home, testcase=None):
     """Lädt ``bin/vibe`` als Modul mit isoliertem VIBE und HOME (V-008-Muster)."""
     old = {key: os.environ.get(key) for key in ("VIBE", "VIBE_NO_CONTAINER", "HOME")}
     os.environ["VIBE"] = str(vibe_root)
     os.environ["VIBE_NO_CONTAINER"] = "1"
     os.environ["HOME"] = str(home)
     try:
-        loader = importlib.machinery.SourceFileLoader("vibe_b8_cli_under_test", str(CLI))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_b8_cli_under_test")
+        if testcase is not None:
+            pin_current_paths(testcase, module)
         return module
     finally:
         for key, value in old.items():
@@ -1011,9 +1012,9 @@ class ProjectDetailLocalModeTest(B8Case):
 
     def setUp(self):
         super().setUp()
-        self.cli = load_cli_b8(self.ws, self.home)
+        self.cli = load_cli_b8(self.ws, self.home, self)
         self.services = services_module_b8()
-        self.paths = self.cli.PATHS
+        self.paths = self.cli.vibe_paths.current()
 
     def test_project_detail_fragt_origin_trotz_github_enabled_nicht_an(self):
         bare = self.make_bare("upstream.git")
@@ -1337,11 +1338,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-if str(BIN) not in sys.path:
-    sys.path.insert(0, str(BIN))
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 
-import vibe_github  # noqa: E402 - Pfad muss zuerst gesetzt sein
-import vibe_services  # noqa: E402 - nutzt dasselbe vibe_github-Modul
+from vibe import vibe_github  # noqa: E402 - Pfad muss zuerst gesetzt sein
+from vibe import vibe_services  # noqa: E402 - nutzt dasselbe vibe_github-Modul
 
 UNREACHABLE_ORIGIN = "https://192.0.2.1/b8/nie-erreichbar.git"
 NETWORK_GIT = ("ls-remote", "fetch")

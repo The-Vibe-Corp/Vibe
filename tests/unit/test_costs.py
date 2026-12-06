@@ -23,12 +23,16 @@ from pathlib import Path
 
 from tests.unit import env_support
 
+from tests.unit.package_support import load_cli_surface, pin_current_paths
+
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 CLI = BIN / "vibe"
 WEB = BIN / "vibe-web.py"
-if str(BIN) not in sys.path:
-    sys.path.insert(0, str(BIN))
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 
 
 def load_module(path, name):
@@ -40,7 +44,7 @@ def load_module(path, name):
     return module
 
 
-TICKETS = load_module(BIN / "vibe_tickets.py", "vibe_tickets_cost_contract")
+TICKETS = load_module(PKG / "vibe_tickets.py", "vibe_tickets_cost_contract")
 
 
 def record_usage(project, package_id, session_id, input_tokens=0,
@@ -164,7 +168,7 @@ CREATE INDEX `message_session_time_created_id_idx` ON `message` (`session_id`, `
 """
 
 
-def load_cli(vibe_root):
+def load_cli(vibe_root, testcase=None):
     """Lädt bin/vibe als Modul mit isoliertem VIBE und HOME."""
     keys = ("VIBE", "VIBE_NO_CONTAINER", "HOME")
     old = {key: os.environ.get(key) for key in keys}
@@ -172,10 +176,9 @@ def load_cli(vibe_root):
     os.environ["VIBE_NO_CONTAINER"] = "1"
     os.environ["HOME"] = str(Path(vibe_root) / "home")
     try:
-        loader = importlib.machinery.SourceFileLoader("vibe_costs_under_test", str(CLI))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_costs_under_test")
+        if testcase is not None:
+            pin_current_paths(testcase, module)
     finally:
         for key, value in old.items():
             if value is None:
@@ -275,7 +278,7 @@ class CostFixture(unittest.TestCase):
         ])
         (self.root / "_toolchain").mkdir()
         self.db = self.root / "opencode.db"
-        self.cli = load_cli(self.root)
+        self.cli = load_cli(self.root, self)
         self.cli._pm.clear()
         self.old_db = os.environ.get("VIBE_OPENCODE_DB")
         os.environ["VIBE_OPENCODE_DB"] = str(self.db)
@@ -800,7 +803,7 @@ def isolated_env(root, home, port=None):
     return env
 
 
-def load_global_price_cli(vibe_root, home):
+def load_global_price_cli(vibe_root, home, testcase=None):
     """Lädt bin/vibe mit isoliertem VIBE/HOME, ohne main() auszuführen."""
     old = {key: os.environ.get(key) for key in ISOLATED_ENV}
     for key in ISOLATED_ENV:
@@ -808,11 +811,9 @@ def load_global_price_cli(vibe_root, home):
     os.environ.update(isolated_env(vibe_root, home))
     os.environ["VIBE_STORAGE_LOCK_DIR"] = str(Path(vibe_root) / "locks")
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_f33_costs_global_under_test", str(CLI))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_f33_costs_global_under_test")
+        if testcase is not None:
+            pin_current_paths(testcase, module)
     finally:
         for key, value in old.items():
             if value is None:
@@ -848,7 +849,7 @@ class GlobalPriceFixture(unittest.TestCase):
         (self.root / "_toolchain").mkdir()
         (self.root / "_state").mkdir()
         self.db = self.root / "opencode.db"
-        self.cli = load_global_price_cli(self.root, self.home)
+        self.cli = load_global_price_cli(self.root, self.home, self)
         self.cli._pm.clear()
         old = os.environ.get("VIBE_OPENCODE_DB")
         os.environ["VIBE_OPENCODE_DB"] = str(self.db)

@@ -23,6 +23,10 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 I18N_JS = REPO / "bin" / "web" / "i18n.js"
 INDEX_HTML = REPO / "bin" / "web" / "index.html"
 NODE = shutil.which("node")
@@ -444,8 +448,8 @@ class I18nMetaPriorityTest(unittest.TestCase):
 
 
 def _load_ui_config():
-    """Laedt bin/vibe_ui_config.py direkt (bin/ liegt nicht im sys.path)."""
-    path = REPO / "bin" / "vibe_ui_config.py"
+    """Laedt src/vibe/vibe_ui_config.py direkt."""
+    path = PKG / "vibe_ui_config.py"
     loader = importlib.machinery.SourceFileLoader("vibe_ui_config_ap21", str(path))
     spec = importlib.util.spec_from_loader(loader.name, loader)
     module = importlib.util.module_from_spec(spec)

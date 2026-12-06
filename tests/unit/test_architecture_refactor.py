@@ -1,27 +1,28 @@
-"""Architecture contract for the GH-171 refactor.
+"""Architecture contract for the ``src/vibe`` package (ARCH-001).
 
 GH-152 split ``bin/vibe`` into four modules that were bound to the
-entrypoint's globals at runtime by ``_bind_runtime``. GH-171 replaces that
-mechanism with a real importable core (``bin/vibe_core.py``). These tests pin
-the resulting architecture:
+entrypoint's globals at runtime by ``_bind_runtime``. GH-171 replaced that
+mechanism with a real importable core. ARCH-001 moves those modules into the
+importable ``src/vibe`` package while keeping the established behavior:
 
 * no ``_bind_runtime`` helper and no ``types.FunctionType`` cloning,
-* no module imports or loads the ``vibe`` entrypoint,
-* the import graph between the core and the four modules is acyclic,
+* package modules do not load the ``bin`` launcher themselves,
+* the import graph between the package modules is acyclic,
 * the ``tmux_has`` alias is the same object as ``tmux_has_session``,
 * all dispatch commands and the documented ``vibe.<name>`` surface stay
-  reachable,
-* importing the core performs no process or filesystem work.
+  reachable through the package,
+* importing the core performs no process or filesystem work,
+* ``bin/vibe`` still launches through the kernel and reports the repository as
+  its source.
 
 The tests are structural: they read the sources as text/AST and load the
-entrypoint only to inspect its public surface. They do not change production
-code.
+package modules only to inspect their public surface. They do not change
+production code.
 """
 
 import ast
 import contextlib
-import importlib.machinery
-import importlib.util
+import importlib
 import json
 import os
 import re
@@ -37,22 +38,13 @@ from tests.unit import env_support
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
+SRC = REPO / "src"
+PACKAGE = SRC / "vibe"
 CLI = BIN / "vibe"
-CORE = BIN / "vibe_core.py"
-CLI_DISPATCH = BIN / "vibe_cli.py"
-
-DOMAIN_MODULES = {
-    "vibe_projects": BIN / "vibe_projects.py",
-    "vibe_tmux": BIN / "vibe_tmux.py",
-    "vibe_permissions": BIN / "vibe_permissions.py",
-    "vibe_cli": BIN / "vibe_cli.py",
-}
-CORE_MODULES = {"vibe_core": CORE, **DOMAIN_MODULES}
-# The entrypoint and every module that used to be bound into it.
-REFACTORED_FILES = [CLI, CORE, *DOMAIN_MODULES.values()]
+CLI_DISPATCH = PACKAGE / "vibe_cli.py"
 
 # Same table parsing as tests/unit/test_baseline_inventory.py: the dispatch
-# table lives in bin/vibe_cli.py between ``table = {`` and ``table[c]()``.
+# table lives in src/vibe/vibe_cli.py between ``table = {`` and ``table[c]()``.
 COMMAND_RE = re.compile(r'"([a-z]+)":\s*lambda:')
 TARGET_RE = re.compile(r"\b(cmd_[A-Za-z0-9_]+|github_cli)\s*\(")
 
@@ -61,20 +53,82 @@ def parse(path):
     return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
 
 
-def load_module(path, name):
-    """Loads a ``bin`` file under ``name`` without touching ``sys.modules``."""
-    if str(BIN) not in sys.path:
-        sys.path.insert(0, str(BIN))
-    loader = importlib.machinery.SourceFileLoader(name, str(path))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    module = importlib.util.module_from_spec(spec)
-    loader.exec_module(module)
-    return module
+# ARCH-002: Die früher duplizierte Pfadzustands-Oberfläche in vibe_core und
+# vibe_web. Ein gemeinsames, unveränderliches ``Paths``-Objekt ersetzt sie.
+PATH_STATE_FUNCTIONS = ("get_paths", "_init_path_globals", "reset", "__getattr__")
+PATH_STATE_GLOBALS = (
+    "VIBE",
+    "TOOLS",
+    "BIN",
+    "TPL",
+    "VERIFY",
+    "CONF",
+    "MODELS_FILE",
+    "PROFILES_FILE",
+    "BACKUPS",
+    "LOGS",
+    "INSTFILE",
+    "AGENTS_DIR",
+    "CONTAINER",
+    "OC_URL",
+    "UI_PORT",
+    "UI_BIND",
+    "AGENT_META_FILE",
+    "MODELS_CACHE_FILE",
+    "COSTS_FILE",
+    "PRICES_FILE",
+    "GLOBAL_PRICES_FILE",
+    "PORT",
+    "BIND",
+    "TOKFILE",
+)
+PATH_STATE_PRIVATE = ("_PATHS", "_PATHS_CACHE", "_PATHS_ENVIRON", "_PATH_GLOBALS")
+
+
+def module_scope_assignments(tree):
+    """Sammelt Zuweisungsnamen auf Modulebene (ohne Funktions-/Klassenkörper)."""
+    names = set()
+
+    def visit(body):
+        for node in body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        names.add(target.id)
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                names.add(node.target.id)
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, ast.stmt):
+                    visit([child])
+            for handler in getattr(node, "handlers", []) or []:
+                visit(handler.body)
+
+    visit(tree.body)
+    return names
+
+
+def load_package_module(name, fresh=False):
+    """Imports ``vibe.<name>`` from the working tree.
+
+    ``src`` is added to ``sys.path`` so the package resolves to the checkout
+    under test, never to an installed copy. ``fresh`` re-executes the module
+    top level, which lets the side-effect test observe a real import.
+    """
+    if str(SRC) not in sys.path:
+        sys.path.insert(0, str(SRC))
+    full_name = f"vibe.{name}"
+    if fresh:
+        if full_name in sys.modules:
+            return importlib.reload(sys.modules[full_name])
+        # Importing reloads nothing yet; fall through to a regular import.
+    return importlib.import_module(full_name)
 
 
 @contextlib.contextmanager
-def loaded_entrypoint():
-    """Loads ``bin/vibe`` in an isolated environment and temp workspace."""
+def isolated_package_import(*names, fresh=False):
+    """Loads package modules inside a temporary workspace and HOME."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         workspace = root / "vibe"
@@ -85,20 +139,20 @@ def loaded_entrypoint():
             HOME=str(home),
             VIBE_NO_CONTAINER="1",
         ):
-            yield load_module(CLI, "vibe_architecture_entry")
+            yield tuple(load_package_module(name, fresh=fresh) for name in names)
 
 
 def cli_dispatch_targets():
     """Maps every dispatch command to the callable it invokes.
 
     Reuses the parsing approach of ``test_baseline_inventory``: the table is
-    read from ``bin/vibe_cli.py``. The target is the first ``cmd_*`` (or
+    read from ``src/vibe/vibe_cli.py``. The target is the first ``cmd_*`` (or
     ``github_cli``) call in the entry body, which also covers multi-line
     entries such as ``clone`` and ``run``.
     """
     text = CLI_DISPATCH.read_text(encoding="utf-8")
     if "table = {" not in text or "table[c]()" not in text:
-        raise AssertionError("CLI table in bin/vibe_cli.py not found")
+        raise AssertionError("CLI table in src/vibe/vibe_cli.py not found")
     block = text.split("table = {", 1)[1].split("table[c]()", 1)[0]
     starts = list(COMMAND_RE.finditer(block))
     targets = {}
@@ -117,10 +171,10 @@ class RuntimeRebindingRemovedTest(unittest.TestCase):
     """R1/R8: the runtime rebinding antipattern is gone."""
 
     def test_no_bind_runtime_helper_or_function_cloning(self):
-        for path in REFACTORED_FILES:
-            self.assertTrue(path.is_file(), f"{path} fehlt")
+        files = sorted(PACKAGE.glob("*.py"))
+        self.assertTrue(files, f"{PACKAGE} enthält keine Module")
         offenders = []
-        for path in REFACTORED_FILES:
+        for path in files:
             for node in ast.walk(parse(path)):
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     if node.name == "_bind_runtime":
@@ -138,24 +192,12 @@ class RuntimeRebindingRemovedTest(unittest.TestCase):
         self.assertEqual(offenders, [])
 
 
-class NoEntrypointImportTest(unittest.TestCase):
-    """R1: no module imports or loads the ``vibe`` entrypoint."""
+class LauncherIsolationTest(unittest.TestCase):
+    """R1: no package module imports or loads the ``bin`` launcher."""
 
-    def test_no_bin_module_imports_the_entrypoint(self):
-        offenders = []
-        for path in sorted(BIN.glob("*.py")) + [CLI]:
-            for node in ast.walk(parse(path)):
-                if isinstance(node, ast.Import):
-                    for alias in node.names:
-                        if alias.name == "vibe" or alias.name.startswith("vibe."):
-                            offenders.append(f"{path.name}:{node.lineno} imports {alias.name}")
-                elif isinstance(node, ast.ImportFrom):
-                    module = node.module or ""
-                    if module == "vibe" or module.startswith("vibe."):
-                        offenders.append(f"{path.name}:{node.lineno} imports from {module}")
-        self.assertEqual(offenders, [])
-
-    def test_no_bin_module_loads_the_entrypoint_by_path(self):
+    def test_no_package_module_loads_the_launcher_by_path(self):
+        files = sorted(PACKAGE.glob("*.py"))
+        self.assertTrue(files, f"{PACKAGE} enthält keine Module")
         offenders = []
         patterns = (
             'SourceFileLoader("vibe"',
@@ -163,35 +205,58 @@ class NoEntrypointImportTest(unittest.TestCase):
             'spec_from_loader("vibe"',
             "spec_from_loader('vibe'",
         )
-        for path in sorted(BIN.glob("*.py")) + [CLI]:
+        for path in files:
             text = path.read_text(encoding="utf-8")
             for pattern in patterns:
                 if pattern in text:
-                    offenders.append(f"{path.name} loads the entrypoint via {pattern}")
+                    offenders.append(f"{path.name} loads the launcher via {pattern}")
         self.assertEqual(offenders, [])
 
 
-class ImportGraphTest(unittest.TestCase):
-    """R1: the core and the four modules form an acyclic import graph."""
+def package_dependencies(path, module_names):
+    """Returns the package modules imported by ``path``.
 
-    def test_import_graph_is_acyclic_and_does_not_import_the_entrypoint(self):
-        for name, path in CORE_MODULES.items():
-            self.assertTrue(path.is_file(), f"{path} fehlt")
-        graph = {name: set() for name in CORE_MODULES}
-        for name, path in CORE_MODULES.items():
-            for node in ast.walk(parse(path)):
-                if isinstance(node, ast.Import):
+    Accepts package-qualified imports (``import vibe.x``,
+    ``from vibe import x``, ``from vibe.x import y``) and relative imports
+    (``from . import x``, ``from .x import y``). Bare sibling imports are
+    included so the graph also reflects code that still needs adapting.
+    """
+    dependencies = set()
+    for node in ast.walk(parse(path)):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                parts = alias.name.split(".")
+                if parts[0] == "vibe" and len(parts) > 1:
+                    dependencies.add(parts[1])
+                elif alias.name in module_names:
+                    dependencies.add(alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                if node.module:
+                    dependencies.add(node.module.split(".")[0])
+                else:
                     for alias in node.names:
-                        if alias.name in CORE_MODULES:
-                            graph[name].add(alias.name)
-                        if alias.name == "vibe":
-                            self.fail(f"{path.name} imports the entrypoint")
-                elif isinstance(node, ast.ImportFrom):
-                    module = node.module or ""
-                    if module in CORE_MODULES:
-                        graph[name].add(module)
-                    if module == "vibe":
-                        self.fail(f"{path.name} imports the entrypoint")
+                        dependencies.add(alias.name.split(".")[0])
+            elif node.module == "vibe":
+                for alias in node.names:
+                    dependencies.add(alias.name.split(".")[0])
+            elif node.module and node.module.startswith("vibe."):
+                dependencies.add(node.module.split(".")[1])
+            elif node.module in module_names:
+                dependencies.add(node.module)
+    return dependencies & module_names
+
+
+class ImportGraphTest(unittest.TestCase):
+    """R1: the package modules form an acyclic import graph."""
+
+    def test_import_graph_is_acyclic_and_does_not_import_the_launcher(self):
+        paths = {
+            path.stem: path for path in sorted(PACKAGE.glob("*.py")) if path.name != "__init__.py"
+        }
+        self.assertTrue(paths, f"{PACKAGE} enthält keine Module")
+        module_names = set(paths)
+        graph = {name: package_dependencies(path, module_names) for name, path in paths.items()}
 
         visiting = set()
         visited = set()
@@ -216,8 +281,8 @@ class TmuxAliasTest(unittest.TestCase):
     """R8: the alias is not cloned into a second function object."""
 
     def test_tmux_has_is_the_same_object_as_tmux_has_session(self):
-        with loaded_entrypoint() as module:
-            self.assertIs(module.tmux_has, module.tmux_has_session)
+        module = load_package_module("vibe_tmux")
+        self.assertIs(module.tmux_has, module.tmux_has_session)
 
 
 class CliSurfaceTest(unittest.TestCase):
@@ -226,7 +291,7 @@ class CliSurfaceTest(unittest.TestCase):
     def test_all_dispatch_commands_are_reachable(self):
         targets = cli_dispatch_targets()
         self.assertEqual(len(targets), 42, f"expected 42 commands, got {sorted(targets)}")
-        with loaded_entrypoint() as module:
+        with isolated_package_import("vibe_cli") as (module,):
             missing = []
             for command, target in sorted(targets.items()):
                 if not callable(getattr(module, target, None)):
@@ -234,17 +299,16 @@ class CliSurfaceTest(unittest.TestCase):
             self.assertEqual(missing, [])
 
     def test_documented_surface_names_are_reachable(self):
-        with loaded_entrypoint() as module:
-            for name in (
-                "run",
-                "ppath",
-                "project_map",
-                "write_dirs",
-                "cmd_run",
-                "main",
-            ):
-                self.assertTrue(callable(getattr(module, name, None)), name)
-            self.assertTrue(hasattr(module, "PATHS"), "PATHS")
+        with isolated_package_import("vibe_core", "vibe_cli", fresh=True) as (core, cli):
+            for name in ("run", "ppath", "project_map", "write_dirs"):
+                self.assertTrue(callable(getattr(core, name, None)), name)
+            for name in ("cmd_run", "main"):
+                self.assertTrue(callable(getattr(cli, name, None)), name)
+            # ARCH-002: Pfade kommen aus dem gemeinsamen Accessor, nicht mehr
+            # aus Modul-Globals oder einem dynamischen ``__getattr__``.
+            self.assertFalse(hasattr(core, "PATHS"), "PATHS ist kein Modulglobales mehr")
+            self.assertFalse(hasattr(core, "get_paths"), "get_paths wurde entfernt")
+            self.assertTrue(callable(getattr(core.vibe_paths, "current", None)))
 
 
 class CoreImportSideEffectTest(unittest.TestCase):
@@ -266,15 +330,45 @@ class CoreImportSideEffectTest(unittest.TestCase):
                 mock.patch("subprocess.run") as run,
                 mock.patch("os.execvp") as execvp,
             ):
-                module = load_module(CORE, "vibe_core_import_side_effect")
+                module = load_package_module("vibe_core", fresh=True)
 
-            self.assertTrue(callable(getattr(module, "get_paths", None)))
+            self.assertTrue(callable(getattr(module.vibe_paths, "current", None)))
+            self.assertFalse(hasattr(module, "get_paths"))
+            self.assertFalse(hasattr(module, "PATHS"))
             popen.assert_not_called()
             run.assert_not_called()
             execvp.assert_not_called()
             self.assertFalse((workspace / "_logs").exists())
             self.assertFalse((workspace / "_toolchain").exists())
             self.assertFalse(home.exists())
+
+
+class PathStateRefactorTest(unittest.TestCase):
+    """ARCH-002: one shared ``Paths`` object replaces duplicated module globals."""
+
+    def test_core_and_web_hold_no_duplicated_path_state(self):
+        for path in (PACKAGE / "vibe_core.py", PACKAGE / "vibe_web.py"):
+            with self.subTest(module=path.name):
+                tree = parse(path)
+                functions = {
+                    node.name
+                    for node in tree.body
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                }
+                assignments = module_scope_assignments(tree)
+                text = path.read_text(encoding="utf-8")
+
+                self.assertFalse(functions & set(PATH_STATE_FUNCTIONS), functions)
+                self.assertFalse(assignments & set(PATH_STATE_GLOBALS), assignments)
+                self.assertFalse(assignments & set(PATH_STATE_PRIVATE), assignments)
+                self.assertNotIn("_PATH_GLOBALS", text)
+                self.assertNotIn("_init_path_globals", text)
+
+    def test_both_modules_resolve_paths_through_the_shared_accessor(self):
+        for path in (PACKAGE / "vibe_core.py", PACKAGE / "vibe_web.py"):
+            with self.subTest(module=path.name):
+                text = path.read_text(encoding="utf-8")
+                self.assertIn("vibe_paths.current(", text)
 
 
 class EntrypointLaunchContractTest(unittest.TestCase):

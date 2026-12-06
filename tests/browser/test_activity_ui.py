@@ -29,8 +29,10 @@ if not _BROWSERS:
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 WEB = REPO / "bin" / "vibe-web.py"
-RUNS_PY = REPO / "bin" / "vibe_runs.py"
+RUNS_PY = PKG / "vibe_runs.py"
 PROJECT = "proj"
 TMUX_SESSION = "vibe-" + PROJECT
 QUESTION_ID = "qaaaaaaaaaaaa"
@@ -85,6 +87,7 @@ class AP22ActivityBrowserTest(unittest.TestCase):
         cls.port = free_port()
         cls.oc_port = free_port()
         env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC)
         for key in list(env):
             if key.startswith("VIBE") or key.startswith("SANDBOX") or key in (
                     "TMUX", "TMUX_PANE"):
@@ -1000,10 +1003,9 @@ if not _BROWSERS:
 
 from playwright.sync_api import sync_playwright  # noqa: E402
 
-BIN = REPO / "bin"
-if str(BIN) not in sys.path:
-    sys.path.insert(0, str(BIN))
-import vibe_questions  # noqa: E402  (Import nach sys.path-Anpassung)
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+from vibe import vibe_questions  # noqa: E402  (Import nach sys.path-Anpassung)
 
 QUESTION_TEXT_f34 = "F34-Rückfrage 4711: Soll die Schaltfläche blau werden?"
 FREE_TEXT_QUESTION = "F34-FREITEXT 4711: Wie soll die Begrüßung lauten?"
@@ -1121,6 +1123,7 @@ class F34ActivityEvalsBrowserTest(unittest.TestCase):
         cls.port = free_port()
         cls.oc_port = free_port()
         env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC)
         for key in list(env):
             if key.startswith("VIBE") or key.startswith("SANDBOX") or key in (
                     "TMUX", "TMUX_PANE"):

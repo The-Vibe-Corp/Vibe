@@ -21,13 +21,15 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 
 
 def remote_module():
     """Lädt ``bin/vibe_remote.py``; fehlt es, ist das der erwartete Rotstand."""
-    if str(BIN) not in sys.path:
-        sys.path.insert(0, str(BIN))
-    import vibe_remote  # noqa: PLC0415
+    if str(SRC) not in sys.path:
+        sys.path.insert(0, str(SRC))
+    from vibe import vibe_remote  # noqa: PLC0415
 
     return vibe_remote
 
@@ -1042,9 +1044,9 @@ class SandboxStateCleanupCase(LocalAdaptorCase):
         self.addCleanup(restore)
 
     def state_dir(self, path):
-        if str(BIN) not in sys.path:
-            sys.path.insert(0, str(BIN))
-        import vibe_sandbox  # noqa: PLC0415
+        if str(SRC) not in sys.path:
+            sys.path.insert(0, str(SRC))
+        from vibe import vibe_sandbox  # noqa: PLC0415
 
         return Path(vibe_sandbox.state_dir(path))
 
@@ -1094,7 +1096,7 @@ class GitHubAdaptorDelegationTest(LocalRemoteCase):
         adaptor = adaptor_module.adaptor(project, base="main", environ=self.env)
         self.assertIsInstance(adaptor, adaptor_module.GitHubAdaptor)
 
-        import vibe_github  # noqa: PLC0415
+        from vibe import vibe_github  # noqa: PLC0415
 
         applied = {"conflict": False, "paths": []}
         with mock.patch.object(
@@ -1141,13 +1143,14 @@ class GitHubAdaptorDelegationTest(LocalRemoteCase):
 class RemoteSubcommandTest(LocalRemoteCase):
     """Öffentliche CLI der neuen Remote-Unterbefehle (GH-161)."""
 
-    PACKAGES = BIN / "vibe_packages.py"
+    PACKAGES = PKG / "vibe_packages.py"
 
     def run_cli(self, *args, extra_env=None):
         env = {key: value for key, value in os.environ.items()
                if not key.startswith("VIBE") and not key.startswith("GIT_")}
         env.update(GIT_ENV)
         env.update(self.env)
+        env["PYTHONPATH"] = str(SRC)
         env.update(extra_env or {})
         return subprocess.run(
             [sys.executable, str(self.PACKAGES), *[str(arg) for arg in args]],
@@ -1282,9 +1285,9 @@ class RemoteSubcommandTest(LocalRemoteCase):
         return root
 
     def make_state(self, root, path, payload="probe"):
-        if str(BIN) not in sys.path:
-            sys.path.insert(0, str(BIN))
-        import vibe_sandbox  # noqa: PLC0415
+        if str(SRC) not in sys.path:
+            sys.path.insert(0, str(SRC))
+        from vibe import vibe_sandbox  # noqa: PLC0415
 
         with mock.patch.dict(os.environ, {"VIBE_SANDBOX_ROOT": str(root)}):
             state = Path(vibe_sandbox.state_dir(path))
@@ -1379,6 +1382,7 @@ class VibeCliRemoteCloneTest(LocalRemoteCase):
                 Path(self.env["HOME"]) / ".config" / "vibe" / "config.json"),
             "VIBE_RUNTIME": str(Path(self.env["VIBE"]) / "_logs"),
             "VIBE_STATE": str(Path(self.env["VIBE"]) / "_toolchain"),
+            "PYTHONPATH": str(SRC),
         })
         return subprocess.run(
             [sys.executable, str(self.VIBE), *[str(arg) for arg in args]],
