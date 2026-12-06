@@ -18,6 +18,14 @@
   "grund": "GH-183: Der duplizierte Pfadzustand in vibe_core.py und vibe_web.py (_PATHS, _PATH_GLOBALS, _init_path_globals, get_paths, __getattr__, reset und die 21 None-Platzhalter) wurde entfernt. Ein gemeinsames, unveraenderliches Paths-Dataclass in vibe_paths.py traegt die 14 Felder und abgeleitete Orte als Eigenschaften; der umgebungsgekeyte Accessor current() loest pro Umgebung genau einmal auf. Web-Port/Bind/Token werden explizit uebergeben. Aufrufer in CLI, Projekten, tmux, Sessions, Laeufen, Diensten und MCP nutzen vibe_paths.current(); eine ungueltige Konfiguration bleibt ConfigError und wird in der CLI als 'Pfadkonfiguration: ...' ausgegeben. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-184."
  },
  {
+  "arbeitspaket": "GH-189",
+  "dateien": [
+   "src/vibe/vibe_runner.py"
+  ],
+  "datum": "2026-12-06",
+  "grund": "GH-189: _run_package_loop() in src/vibe/vibe_runner.py ist in klar benannte Phasen zerlegt (Auswahl, Vorbereitung, Versuchssteuerung, Pruefung/Reparatur, Abschluss, Fehlerklassifikation); die aeussere Paket- und die Versuchsschleife behalten ihre Abbruchziele, Statusstrings ersetzen die frueheren Spruenge, und Meldungstexte, Reihenfolgen, Retry-/Pause-/Stop-Semantik sowie alle Modul-Globals bleiben unveraendert. Groesse und SHA-256 von src/vibe/vibe_runner.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173/GH-150."
+ },
+ {
   "arbeitspaket": "GH-216",
   "dateien": [
    "bin/vibe_sandbox.py"
@@ -2708,9 +2716,9 @@
    "sha256": "364328556513c7448fcf418347645f58d44e24b8d391789807db084c0497a910"
   },
   {
-   "bytes": 110779,
+   "bytes": 108477,
    "path": "src/vibe/vibe_runner.py",
-   "sha256": "d6c285a5ff6b28bd68927ad08d58875446ac4aeead2b184981e1d8f631466108"
+   "sha256": "6a9b6f243ff9b7fe0a91da2d9962cc6feb5c7d87510764534740232d63dc25a6"
   },
   {
    "bytes": 5287,
