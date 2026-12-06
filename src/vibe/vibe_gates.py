@@ -106,11 +106,6 @@ def load(state: Optional[str] = None) -> tuple[dict[str, Any], str]:
     return data, ""
 
 
-# GH-154: zentrale Implementierung in vibe_storage; der Name bleibt als
-# Kompatibilitätsalias erhalten (src/vibe/vibe_web.py ruft vibe_gates.read_env auf).
-read_env = vibe_storage.read_env_file
-
-
 def parse_numeric(key: str, raw: Any) -> tuple[Optional[int], Optional[str]]:
     """Wert einer Zählschranke: ``(wert, problem)``; ``None`` bei Defekt."""
     if isinstance(raw, bool) or not isinstance(raw, (int, str)):

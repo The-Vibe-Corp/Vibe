@@ -18,6 +18,7 @@ import time
 from vibe import (
     vibe_autonomous,
     vibe_cli_sessions,
+    vibe_gates,
     vibe_github,  # noqa: F401 - Modulattribut für Tests und Reexport
     vibe_harness,
     vibe_keys,
@@ -29,6 +30,7 @@ from vibe import (
     vibe_remote,
     vibe_runs,
     vibe_storage,
+    vibe_ui_config,
 )
 from vibe.output import col
 from vibe.vibe_agents import (
@@ -147,16 +149,6 @@ from vibe.vibe_tmux import (
     tmux_session_exists,
     tmux_session_state,
 )
-
-try:  # AP10: Ältere Installationen ohne vibe_gates.py dürfen weiterhin starten.
-    from vibe import vibe_gates
-except ImportError:  # pragma: no cover - unvollständige Installation
-    vibe_gates = None
-
-try:  # AP13: Ältere Installationen ohne vibe_ui_config.py dürfen weiterhin starten.
-    from vibe import vibe_ui_config
-except ImportError:  # pragma: no cover - unvollständige Installation
-    vibe_ui_config = None
 
 
 def cmd_roots(action=None, path=None):
@@ -1570,8 +1562,6 @@ def cmd_server(action="status", out=None):
 def print_gates_status(project_name=None, out=None):
     """Gibt die wirksamen Schranken samt Herkunft aus (AP10)."""
     out = out or sys.stdout
-    if vibe_gates is None:
-        sys.exit("vibe_gates.py fehlt in der Installation; " "bitte Setup --update ausführen.")
     project_dir = None
     if project_name is not None:
         project_dir = ppath(project_name)
@@ -1600,8 +1590,6 @@ def cmd_gates(rest=None):
     leerer Wert entfernt ihn. Unbekannte Schranken und ungültige Werte
     werden ohne Schreibvorgang mit Fehler abgewiesen.
     """
-    if vibe_gates is None:
-        sys.exit("vibe_gates.py fehlt in der Installation; " "bitte Setup --update ausführen.")
     args = list(rest or [])
     project_name = None
     # --project <name> wird in jeder Position erkannt, auch nach "status",
@@ -1757,8 +1745,6 @@ def _ui_password(sub, use_stdin=False):
     Prüfung. Ein laufendes Dashboard liest ui.json vor jeder Kennwort-
     Anmeldung neu, daher ist kein Neustart nötig.
     """
-    if vibe_ui_config is None:
-        sys.exit("vibe_ui_config.py fehlt in der Installation; " "bitte Setup --update ausführen.")
     if sub == "status":
         try:
             data = vibe_ui_config.load(vibe_paths.current().state)
@@ -1887,11 +1873,10 @@ def cmd_ui(arguments=None):
         print("Dashboard beendet.")
         return
     extra_config = {}
-    if vibe_ui_config is not None:
-        try:
-            extra_config = vibe_ui_config.config_extra(vibe_paths.current().state)
-        except (vibe_ui_config.ConfigError, vibe_paths.ConfigError) as error:
-            sys.exit("Dashboard-Konfiguration: " + str(error))
+    try:
+        extra_config = vibe_ui_config.config_extra(vibe_paths.current().state)
+    except (vibe_ui_config.ConfigError, vibe_paths.ConfigError) as error:
+        sys.exit("Dashboard-Konfiguration: " + str(error))
     try:
         paths = (
             vibe_paths.current()
