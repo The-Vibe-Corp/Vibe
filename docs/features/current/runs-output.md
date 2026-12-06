@@ -1,6 +1,6 @@
 # Agent runs and the output view
 
-Status: current as of 2026-11-25 (vibe 0.18.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
+Status: current as of 2026-11-25 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
 History: see the ticket records linked at the end.
 
 A run executes a work package through the selected harness in tmux and is recorded for CLI and dashboard control.

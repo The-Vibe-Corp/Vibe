@@ -20,7 +20,24 @@
    "scripts/setup-vibe.py"
   ],
   "datum": "2026-12-06",
-  "grund": "GH-210: Die nicht mehr benoetigte klassische Weboberflaeche wurde entfernt: /classic-Route, classic.html, app*.js und styles.css sind geloescht; STATIC_FILES und WEB_FILES enthalten nur noch Nova-Dateien. Klassische Kompatibilitaetsfelder der AGENTS.md-Ansicht (before/after/managed) sowie das Rohkatalogfeld info in /api/agents entfallen. Groesse und SHA-256 der betroffenen Manifest-Dateien wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme."
+  "grund": "GH-210: Die nicht mehr benoetigte klassische Weboberflaeche wurde entfernt: /classic-Route, classic.html, app*.js und styles.css sind geloescht; STATIC_FILES und WEB_FILES enthalten nur noch Nova-Dateien. Klassische Kompatibilitaetsfelder der AGENTS.md-Ansicht (before/after/managed) sowie das Rohkatalogfeld info in /api/agents entfallen. Groesse und SHA-256 der betroffenen Manifest-Dateien wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme; nach dem Merge mit origin/dev wurden die Pruefsummen an den zusammengefuehrten Stand angepasst."
+ },
+ {
+  "arbeitspaket": "GH-208",
+  "dateien": [
+   "bin/vibe_cli.py",
+   "bin/vibe_core.py"
+  ],
+  "datum": "2026-12-05",
+  "grund": "GH-208: Die Hilfe-Fallbacks in bin/vibe_cli.py (unbekannter Befehl, vibe github ohne Projekt, vibe remote-clone ohne Argument) geben wieder die vollständige Befehlsübersicht aus. Einzige Quelle ist der Modul-Docstring von bin/vibe_core.py; der kurze Docstring von vibe_cli.py wird nicht mehr ausgegeben. Review-Runde 1: Der vibe_core-Docstring enthielt den bereits dispatchten Befehl vibe remote-clone nicht mehr; die Zeile wurde nach vibe clone ergaenzt, sodass die Uebersicht wieder mit bin/vibe uebereinstimmt. Groesse und SHA-256 von bin/vibe_cli.py und bin/vibe_core.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173."
+ },
+ {
+  "arbeitspaket": "GH-207",
+  "dateien": [
+   "VERSION"
+  ],
+  "datum": "2026-12-05",
+  "grund": "GH-207: Repository-Version auf 0.20.0 angehoben. Groesse und SHA-256 des VERSION-Eintrags wurden aktualisiert."
  },
  {
   "arbeitspaket": "GH-203",
@@ -2173,7 +2190,7 @@
   {
    "bytes": 7,
    "path": "VERSION",
-   "sha256": "f5e9382967c9833066a55808829f3750fc8e1181b170cafd222c37048bb49a77"
+   "sha256": "8da6a2ee5c36bb2770de645cbcd689209f5935b380d68729e107d0250a633b53"
   },
   {
    "bytes": 5771,
@@ -2211,14 +2228,14 @@
    "sha256": "67786f599154a9d780ed134f5584ced5c7c3cfcd1f045b437767ba367dcacf5a"
   },
   {
-   "bytes": 117894,
+   "bytes": 117924,
    "path": "bin/vibe_cli.py",
-   "sha256": "408d81bda16f2a27cf2c9967b626d5ef0d3a4390f79dfcd1d9191d67f1bf443f"
+   "sha256": "8cbb45bb416717dba24f9b4640e6080cad2c0a069f921114542b93947dc357d8"
   },
   {
-   "bytes": 163674,
+   "bytes": 163820,
    "path": "bin/vibe_core.py",
-   "sha256": "416382375e86c10f69c36aae5a086b7f6ce82fa5e229dc9c7d3e2cb4ca69f01b"
+   "sha256": "513da1c6af1555aa5e415e16a0fc2074c715f060b95c40c32f7319a1b604c7ca"
   },
   {
    "bytes": 10353,

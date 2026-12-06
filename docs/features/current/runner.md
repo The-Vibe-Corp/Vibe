@@ -1,6 +1,6 @@
 # Runner and package flow
 
-Status: current as of 2026-12-03 (vibe 0.18.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
+Status: current as of 2026-12-03 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
 History: see the ticket records linked at the end.
 
 The runner takes one package at a time through preflight, isolated execution,

@@ -1,7 +1,7 @@
 # Bekannte Grenzen
 
 Stand: 2026-11-03
-Gilt für: vibe 0.18.0 (Repositorystand, siehe `VERSION`)
+Gilt für: vibe 0.20.0 (Repositorystand, siehe `VERSION`)
 
 Diese Datei veröffentlicht Grenzen, die für den Betrieb wichtig sind. Sie
 ersetzt keine Tickets: offene Tickets bleiben im Dashboard und im Ticketspeicher (`.vibe/tickets.json`) sichtbar.

@@ -1,7 +1,7 @@
 # Betrieb und Diagnose
 
 Stand: 2026-11-19
-Gilt für: vibe 0.18.0 (Repositorystand, siehe `VERSION`)
+Gilt für: vibe 0.20.0 (Repositorystand, siehe `VERSION`)
 
 Diese Anleitung beschreibt Pfade, Prozesse, Ports, Sicherungen, Installation,
 Release und die Diagnose. Die tägliche Bedienung steht in `docs/handbuch.md`;
@@ -115,7 +115,7 @@ Home-Pfade und die Muster der Geheimnisprüfung untersucht.
 
 ```
 python3 scripts/build-release.py --output /tmp/vibe-release
-python3 scripts/build-release.py verify /tmp/vibe-release/vibe-0.18.0-<commit>.tar.gz
+python3 scripts/build-release.py verify /tmp/vibe-release/vibe-0.20.0-<commit>.tar.gz
 ```
 
 Eigenschaften:

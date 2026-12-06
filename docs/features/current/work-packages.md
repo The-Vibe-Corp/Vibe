@@ -1,6 +1,6 @@
 # Work packages, feedback, and the ticket store
 
-Status: current as of 2026-11-25 (vibe 0.18.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
+Status: current as of 2026-11-25 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
 History: see the ticket records linked at the end.
 
 Tickets, work packages, bugs, and feedback share one local store per project.
