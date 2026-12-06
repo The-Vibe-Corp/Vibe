@@ -54,6 +54,8 @@ PERMS = {
     ],
 }
 
+# GH-236/CORE-012: v1 permission blocks can still be migrated to v2, so these
+# presets stay until v1 support ends.
 V1_PERMS = {
     "voll": "  read: allow\n  glob: allow\n  grep: allow\n  list: allow\n  edit: allow\n  bash: allow\n  webfetch: deny\n  websearch: deny",
     "lesen": "  read: allow\n  glob: allow\n  grep: allow\n  list: allow\n  edit: deny\n  bash: deny\n  task: deny\n  webfetch: deny\n  websearch: deny",

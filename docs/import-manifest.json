@@ -1,6 +1,18 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-236",
+   "dateien": [
+    "src/vibe/vibe_agent_rules.py",
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_cli_usage.py",
+    "src/vibe/vibe_gates.py",
+    "src/vibe/vibe_web.py"
+   ],
+   "datum": "2026-12-06",
+   "grund": "GH-236 (CORE-106): Kompatibilitaetsreste aus der Zeit vor dem Paketlayout sind entfernt. vibe_gates und vibe_ui_config werden normal importiert; die try/except-ImportError-Riegel, die Optional[ModuleType]-Deklarationen und die None-/Truthiness-Zweige in vibe_cli und vibe_cli_usage entfallen. GATES_USAGE wird als ein Ausdruck aus vibe_gates.DEFAULTS gebildet; der Fallback 'fehlt in der Installation' ist weg. Der Alias vibe_gates.read_env entfaellt, vibe_web liest .vibe/project.env ueber vibe_storage.read_env_file. V1_PERMS bleibt fuer die weiterhin unterstuetzte v1-zu-v2-Rechte-Migration erhalten (Kommentar im Modul). Fuer alte Teilinstallationen ohne das Paket ist das eine bewusste, im Delivery-Record dokumentierte Verhaltensaenderung. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-235."
+  },
+  {
    "arbeitspaket": "GH-235",
    "dateien": [
     "scripts/setup-vibe.py",
@@ -2601,9 +2613,9 @@
    "sha256": "66febb95048423fa0fd2510190310e44b1f0055a1593cfbd6eee68685ce2a782"
   },
   {
-   "bytes": 28612,
+   "bytes": 28728,
    "path": "src/vibe/vibe_agent_rules.py",
-   "sha256": "97c5d7058516bd1ec24181d83855effa7dd50d9c22397739d899392f627b0eb4"
+   "sha256": "bc5bffd049192283d86f59d3d604d79c9284ae908bb5fffe350adc5518ae306b"
   },
   {
    "bytes": 56241,
@@ -2616,9 +2628,9 @@
    "sha256": "43f66ea3d75320f293b193e4526171eff2ecb5232170a7fa26598b31ee5453ff"
   },
   {
-   "bytes": 101358,
+   "bytes": 100533,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "5d3b4e61c384fe4639abea20c8659519fac063820d5f2b2c4039281adc147fd0"
+   "sha256": "2c8fa85c6176aaef8969673915a2b61d652565d252fff2189a7cce45e86e5a2d"
   },
   {
    "bytes": 9915,
@@ -2636,9 +2648,9 @@
    "sha256": "2070d22350b5a9f8f7c06fa3253d3194c7e66a1c46a52807686ecbfefa4fcd46"
   },
   {
-   "bytes": 6251,
+   "bytes": 5792,
    "path": "src/vibe/vibe_cli_usage.py",
-   "sha256": "3e9318fbf96c6d99576a9b76d8293e7bdefc8fe5736b1f085faa15542c8f9a42"
+   "sha256": "bcad5e950b96e1cb52fedbe2174805433fb01c4c31fd273bd193187a4107255d"
   },
   {
    "bytes": 19529,
@@ -2646,9 +2658,9 @@
    "sha256": "7fe89bc021a37862a574c3f8d7e5464baf2aea44818056d5b0510de336c7817b"
   },
   {
-   "bytes": 10702,
+   "bytes": 10504,
    "path": "src/vibe/vibe_gates.py",
-   "sha256": "ffa419d7d94ac15fee0424ae009905b6e9c5127cab9684d5606bd8c7f80f8527"
+   "sha256": "ba3a1e2140524908958549150e2467ade935205db478773763ee7f3aa3753d72"
   },
   {
    "bytes": 10656,
@@ -2791,9 +2803,9 @@
    "sha256": "b777921f9f8167349af87142135b2a892a878434053894e41b3c698c453b238a"
   },
   {
-   "bytes": 161946,
+   "bytes": 161985,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "b2ff82018b32de06aea1e17118db95e4fe8330637d73d2eb60b55f96b8aa64f6"
+   "sha256": "313c112bd6a0314009bb77ba65da89ad760098c4969ac1d798cb60f1a0aedbbc"
   },
   {
    "bytes": 34162,

@@ -2,21 +2,13 @@
 """Nutzungstexte, Zeitgrenzen und Editor-Aufruf der CLI (CORE-104).
 
 Die Texte gehören zur Kommandooberfläche und nicht in die Domänenmodule.
-``vibe_gates`` bleibt optional, damit eine Teilinstallation ohne dieses
-Modul weiterhin startet.
 """
 
 import os
 import shutil
 import subprocess
-from types import ModuleType
-from typing import Optional
 
-vibe_gates: Optional[ModuleType]
-try:  # AP10: Ältere Installationen ohne vibe_gates.py dürfen weiterhin starten.
-    from vibe import vibe_gates
-except ImportError:  # pragma: no cover - unvollständige Installation
-    vibe_gates = None
+from vibe import vibe_gates
 
 USAGE: str = """vibe — zentrale Steuerung für alle Vibe-Coding-Projekte (nur Python-Standardbibliothek).
 
@@ -75,8 +67,6 @@ Aufruf:  vibe                 interaktives Menü
 GATES_USAGE = (
     "Aufruf: vibe gates [--project <projekt>] [status] "
     "[<schranke> <wert>]  Schranken: " + ", ".join(vibe_gates.DEFAULTS)
-    if vibe_gates
-    else "Aufruf: vibe gates — vibe_gates.py fehlt in der Installation"
 )
 
 UI_PASSWORD_USAGE = "Aufruf: vibe ui password [set [--stdin]|clear|status]"

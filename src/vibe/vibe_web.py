@@ -1060,7 +1060,11 @@ def _gates_view(project=None):
     folder = vibe.ppath(project) if project else None
     result = vibe_gates.gates_view(vibe_paths.current().state, folder)
     global_data, _problem = vibe_gates.load(vibe_paths.current().state)
-    env_data = vibe_gates.read_env(os.path.join(folder, ".vibe", "project.env")) if folder else {}
+    env_data = (
+        vibe_storage.read_env_file(os.path.join(folder, ".vibe", "project.env"))
+        if folder
+        else {}
+    )
     gates, defaults, overrides, globals_ = {}, {}, {}, {}
     for key, default in vibe_gates.DEFAULTS.items():
         entry = dict(result["gates"][key])
