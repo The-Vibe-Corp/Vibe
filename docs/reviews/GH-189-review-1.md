@@ -1,6 +1,6 @@
 ## Summary
 
-Read-only review of GH-189 in `/home/vibe/vibe-logs/worktrees/vibe-GH-189-mf0kic_i` (branch `feature/m0p/gh-189`, start commit `621e57c`). Reviewed inputs: `AGENTS.md`, `docs/AGENTS.md`, `TICKET-GH-189.json`, `docs/features/GH-189.md`, `git status --short`, `git diff --stat`, full `git diff --unified=5 -- bin/vibe_runner.py`, and the full diffs for `docs/import-manifest.json` and `tests/verify-baseline.json`. I also inspected the resulting function boundaries in `bin/vibe_runner.py` (lines 2541/2589/2726/2768/2817/2888/3065/3125/3139) and the test-relevant source bindings (`worktree-register`/`mark-start`/`copy-notes` order at 2638/2653/2662, `QUESTION_HINT` at 2720, `pr_only_fallback` at 2004/3047/3049, two `STREAM_FILTER[:]` mutations at 2655/3198, `VIBE_RESUME_PACKAGE` at 2281, `remote-cleanup` at 1610, `VIBE_CLEAN_ENV` at 52).
+Read-only review of GH-189 in the package worktree (branch `feature/m0p/gh-189`, start commit `621e57c`). Reviewed inputs: `AGENTS.md`, `docs/AGENTS.md`, `TICKET-GH-189.json`, `docs/features/GH-189.md`, `git status --short`, `git diff --stat`, full `git diff --unified=5 -- bin/vibe_runner.py`, and the full diffs for `docs/import-manifest.json` and `tests/verify-baseline.json`. I also inspected the resulting function boundaries in `bin/vibe_runner.py` (lines 2541/2589/2726/2768/2817/2888/3065/3125/3139) and the test-relevant source bindings (`worktree-register`/`mark-start`/`copy-notes` order at 2638/2653/2662, `QUESTION_HINT` at 2720, `pr_only_fallback` at 2004/3047/3049, two `STREAM_FILTER[:]` mutations at 2655/3198, `VIBE_RESUME_PACKAGE` at 2281, `remote-cleanup` at 1610, `VIBE_CLEAN_ENV` at 52).
 
 Shell execution was permission-denied in this review session (`python3 scripts/check-import-manifest.py` / `ruff check ...` could not be rerun by me); I therefore relied on the coordinator-reported check results plus static inspection.
 
@@ -26,7 +26,7 @@ None.
 
 ## Reviewed change set / limits
 
-- Reviewed revision/change set: worktree `/home/vibe/vibe-logs/worktrees/vibe-GH-189-mf0kic_i`, start commit `621e57c`, uncommitted changes in `bin/vibe_runner.py`, `docs/import-manifest.json`, `tests/verify-baseline.json`, and untracked `docs/features/GH-189.md`.
+- Reviewed revision/change set: the GH-189 package worktree, start commit `621e57c`, uncommitted changes in `bin/vibe_runner.py`, `docs/import-manifest.json`, `tests/verify-baseline.json`, and untracked `docs/features/GH-189.md`.
 - Limits: read-only static review only. I did not execute tests, ruff, quick/full verify, or `scripts/check-import-manifest.py` because shell commands were permission-denied in this session. I also did not verify the updated `bin/vibe_runner.py` SHA-256/byte count by recomputation; the manifest JSON structure and the coordinator-reported quick check are consistent with a valid update. No files were modified.
 
 Verdict: PASS
