@@ -1,6 +1,14 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-229",
+   "dateien": [
+    "src/vibe/vibe_core.py"
+   ],
+   "datum": "2026-12-06",
+   "grund": "GH-229: dashboard_health fragt /api/health per http.client statt curl ab (kein Subprozess), liest die Instanzdatei mit with-open und akzeptiert IPv6-Bind mit oder ohne Klammern; Verhalten und 2-s-Grenze bleiben unveraendert. Groesse und SHA-256 von src/vibe/vibe_core.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-224."
+  },
+  {
    "arbeitspaket": "GH-224",
    "dateien": [
     "src/vibe/vibe_cli.py",
@@ -2562,9 +2570,9 @@
    "sha256": "2c9adbee93cc0367010ef8c80228737820d2fca9133c316c1b44fada4baaa561"
   },
   {
-   "bytes": 26141,
+   "bytes": 26924,
    "path": "src/vibe/vibe_core.py",
-   "sha256": "3fb618cf41e98f28c22ea14b19b4bbded5883b995c16ef869874c19d3bbb7da7"
+   "sha256": "ad91c43ede63949afab682314f42a428d200f0138218a348d8f47be8ec19b9fa"
   },
   {
    "bytes": 19529,

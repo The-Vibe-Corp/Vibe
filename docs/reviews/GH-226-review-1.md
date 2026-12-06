@@ -31,6 +31,6 @@ Optional suggestions (do not block):
 
 ## Revision and verification limits
 
-Reviewed revision: worktree `/home/vibe/vibe-logs/worktrees/vibe-GH-226-uv4pi9v2`, branch `feature/m0p/gh-226`, change set = all uncommitted diffs since 119d0ab plus untracked files. Test execution via shell was permission-denied in this session, so no checks were rerun; all test results are supplied evidence, not my own reruns: `verify.sh quick` OK; full run on the pre-fix state (3137 tests, 10 failed modules, 3 new regressions since fixed and focused-verified OK, remainder baseline-known); focused bundle 395 unit tests OK, 26 browser tests OK, import-manifest check OK, `node --check` OK, no secrets; legacy `test_project_agents` (249) green.
+Reviewed revision: worktree `/home/nutzer/vibe-logs/worktrees/vibe-GH-226-uv4pi9v2`, branch `feature/m0p/gh-226`, change set = all uncommitted diffs since 119d0ab plus untracked files. Test execution via shell was permission-denied in this session, so no checks were rerun; all test results are supplied evidence, not my own reruns: `verify.sh quick` OK; full run on the pre-fix state (3137 tests, 10 failed modules, 3 new regressions since fixed and focused-verified OK, remainder baseline-known); focused bundle 395 unit tests OK, 26 browser tests OK, import-manifest check OK, `node --check` OK, no secrets; legacy `test_project_agents` (249) green.
 
 Verdict: PASS
