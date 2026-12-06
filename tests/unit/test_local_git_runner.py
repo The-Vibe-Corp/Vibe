@@ -7,6 +7,7 @@ HOME/VIBE-Pfade). Ein Projekt ohne ``origin`` wird in einem Lauf über den
 lokalen Bare-Remote abgeschlossen; es gibt keine Netz- oder Modellzugriffe.
 """
 
+import ast
 import importlib.machinery
 import importlib.util
 import os
@@ -558,6 +559,221 @@ class AgentSandboxWiringTest(RunnerModuleFixture):
         pairs = list(zip(argv, argv[1:]))
         self.assertIn(("--write-dir", str(self.worktree)), pairs)
         self.assertNotIn(("--write-dir", str(self.project)), pairs)
+
+
+class RunAgentInSignalHandlingTest(RunnerModuleFixture):
+    """Abbruchsignale im Agentenlauf räumen auf und propagieren.
+
+    GH-190: Früher fing ``except BaseException`` im Stream-Block auch
+    ``KeyboardInterrupt`` und ``SystemExit``. Die Prozessgruppe muss trotzdem
+    gezielt gestoppt werden, die Signale dürfen aber nicht als normaler
+    Agentenfehler verschluckt werden.
+    """
+
+    def _start_agent_and_record_stop(self):
+        """Startet den Läufer mit Attrappen und zählt stop_agent_group-Aufrufe."""
+
+        class FakeAgent:
+            pid = 4242
+            stdout = None
+            returncode = 0
+
+            def wait(self):
+                return 0
+
+        self._patch(
+            self.module.subprocess, "Popen", lambda *args, **kwargs: FakeAgent())
+        stop_calls = []
+        self._patch(
+            self.module, "stop_agent_group",
+            lambda: stop_calls.append("stop"))
+        return stop_calls
+
+    def _assert_stream_error_cleans_up_and_reraises(self, error, error_type):
+        stop_calls = self._start_agent_and_record_stop()
+
+        def stream(agent, directory):
+            raise error
+
+        self._patch(self.module, "_stream_agent_output", stream)
+        with self.assertRaises(error_type):
+            self.module.run_agent_in(str(self.worktree), "prompt")
+        self.assertEqual(
+            ["stop"], stop_calls,
+            "stop_agent_group muss im Fehlerpfad genau einmal laufen")
+        self.assertEqual(
+            "", self.module.AGENT_PID,
+            "AGENT_PID bleibt nach dem Fehler gesetzt")
+        self.assertIsNone(
+            self.module._AGENT_PROC,
+            "_AGENT_PROC bleibt nach dem Fehler gesetzt")
+
+    def test_keyboard_interrupt_stops_the_agent_group_and_propagates(self):
+        """KeyboardInterrupt während des Streams räumt auf und propagiert.
+
+        Vorbedingung: Agentenstart und ``stop_agent_group`` sind Attrappen.
+        Aktion: ``_stream_agent_output`` wirft ``KeyboardInterrupt``.
+        Erwartung: ``stop_agent_group`` läuft genau einmal, die Ausnahme
+        erreicht den Aufrufer, ``AGENT_PID``/``_AGENT_PROC`` sind zurückgesetzt.
+        Fehlerfall: Der Abbruch wird verschluckt oder die Prozessgruppe bleibt
+        zurück, weil eine zu breite Ausnahme die Signale mitfängt.
+        """
+        self._assert_stream_error_cleans_up_and_reraises(
+            KeyboardInterrupt(), KeyboardInterrupt)
+
+    def test_system_exit_stops_the_agent_group_and_propagates(self):
+        """SystemExit während des Streams räumt auf und propagiert.
+
+        Vorbedingung: Agentenstart und ``stop_agent_group`` sind Attrappen.
+        Aktion: ``_stream_agent_output`` wirft ``SystemExit``.
+        Erwartung: ``stop_agent_group`` läuft genau einmal, die Ausnahme
+        erreicht den Aufrufer, ``AGENT_PID``/``_AGENT_PROC`` sind zurückgesetzt.
+        Fehlerfall: Der Abbruch wird verschluckt oder die Prozessgruppe bleibt
+        zurück, weil eine zu breite Ausnahme die Signale mitfängt.
+        """
+        self._assert_stream_error_cleans_up_and_reraises(
+            SystemExit(3), SystemExit)
+
+    def test_stream_oserror_stops_the_agent_group_and_propagates(self):
+        """OSError beim Streamen räumt auf und propagiert.
+
+        Vorbedingung: Agentenstart und ``stop_agent_group`` sind Attrappen.
+        Aktion: ``_stream_agent_output`` wirft ``OSError`` (z. B. eine
+        geschlossene Pty).
+        Erwartung: ``stop_agent_group`` läuft genau einmal, der Fehler erreicht
+        den Aufrufer, die Globals sind zurückgesetzt.
+        Fehlerfall: Ein echter Streamfehler lässt die Prozessgruppe zurück.
+        """
+        self._assert_stream_error_cleans_up_and_reraises(
+            OSError("pty weg"), OSError)
+
+    def test_stream_value_error_stops_the_agent_group_and_propagates(self):
+        """ValueError beim Streamen räumt auf und propagiert.
+
+        Vorbedingung: Agentenstart und ``stop_agent_group`` sind Attrappen.
+        Aktion: ``_stream_agent_output`` wirft ``ValueError``.
+        Erwartung: ``stop_agent_group`` läuft genau einmal, der Fehler erreicht
+        den Aufrufer, die Globals sind zurückgesetzt.
+        Fehlerfall: Ein echter Streamfehler lässt die Prozessgruppe zurück.
+        """
+        self._assert_stream_error_cleans_up_and_reraises(
+            ValueError("kaputter Stream"), ValueError)
+
+    def test_returning_stream_keeps_the_agent_group_and_resets_globals(self):
+        """Der Normalpfad stoppt die Prozessgruppe nicht.
+
+        Vorbedingung: Agentenstart und ``stop_agent_group`` sind Attrappen.
+        Aktion: ``_stream_agent_output`` liefert einen Exitcode zurück.
+        Erwartung: ``run_agent_in`` liefert den Code, ``stop_agent_group`` läuft
+        nicht, ``AGENT_PID``/``_AGENT_PROC`` sind zurückgesetzt.
+        Fehlerfall: Der Normalfall beendet die Prozessgruppe oder liefert einen
+        falschen Code.
+        """
+        stop_calls = self._start_agent_and_record_stop()
+        self._patch(
+            self.module, "_stream_agent_output",
+            lambda agent, directory: 7)
+
+        code = self.module.run_agent_in(str(self.worktree), "prompt")
+
+        self.assertEqual(7, code)
+        self.assertEqual(
+            [], stop_calls,
+            "stop_agent_group darf im Normalpfad nicht aufgerufen werden")
+        self.assertEqual("", self.module.AGENT_PID)
+        self.assertIsNone(self.module._AGENT_PROC)
+
+    def _stream_try_node(self):
+        """Liefert den AST-Try-Knoten um ``_stream_agent_output``."""
+        tree = ast.parse(RUNNER_SOURCE.read_text(encoding="utf-8"))
+        run_agent_in = next(
+            (node for node in ast.walk(tree)
+             if isinstance(node, ast.FunctionDef)
+             and node.name == "run_agent_in"),
+            None,
+        )
+        self.assertIsNotNone(
+            run_agent_in, "run_agent_in fehlt in " + str(RUNNER_SOURCE))
+        for try_node in ast.walk(run_agent_in):
+            if not isinstance(try_node, ast.Try):
+                continue
+            for statement in try_node.body:
+                for inner in ast.walk(statement):
+                    if (
+                        isinstance(inner, ast.Call)
+                        and isinstance(inner.func, ast.Name)
+                        and inner.func.id == "_stream_agent_output"
+                    ):
+                        return try_node
+        self.fail(
+            "run_agent_in enthält keinen try-Block um _stream_agent_output")
+
+    def test_stream_failure_handling_does_not_catch_base_exception(self):
+        """Der Stream-Block fängt keine ``BaseException`` mehr.
+
+        Vorbedingung: ``run_agent_in`` aus ``src/vibe/vibe_runner.py``.
+        Aktion: Der Try-Knoten um ``_stream_agent_output`` wird per AST geprüft.
+        Erwartung: Kein Handler nennt ``BaseException`` und es gibt kein
+        nacktes ``except:``; beide fangen ``KeyboardInterrupt``/``SystemExit``.
+        Fehlerfall: Abbruchsignale werden wie normale Streamfehler behandelt.
+        """
+        try_node = self._stream_try_node()
+        self.assertTrue(
+            try_node.handlers, "Der Stream-try-Block hat keinen Handler")
+        for handler in try_node.handlers:
+            if handler.type is None:
+                self.fail(
+                    "Ein nacktes 'except:' fängt auch "
+                    "KeyboardInterrupt/SystemExit")
+            names = {
+                node.id for node in ast.walk(handler.type)
+                if isinstance(node, ast.Name)
+            }
+            self.assertNotIn(
+                "BaseException", names,
+                "except BaseException fängt KeyboardInterrupt/SystemExit")
+
+    def test_stream_failure_handling_names_abort_signals_and_cleans_up(self):
+        """Signal-Handler nennen die Signale und rufen ``stop_agent_group``.
+
+        Vorbedingung: ``run_agent_in`` aus ``src/vibe/vibe_runner.py``.
+        Aktion: Die Handler des Try-Blocks um ``_stream_agent_output`` werden
+        per AST nach ``KeyboardInterrupt``/``SystemExit`` und
+        ``stop_agent_group`` durchsucht.
+        Erwartung: Beide Signalnamen kommen vor; der Fehlerpfad des Blocks
+        (Handler oder ``finally``) ruft ``stop_agent_group()`` auf. Wann genau
+        aufgeräumt wird, sichern die Verhaltenstests ab.
+        Fehlerfall: Signale werden nur über eine fremde/zu breite Ausnahme
+        behandelt und die Prozessgruppe wird nicht gezielt gestoppt.
+        """
+        try_node = self._stream_try_node()
+        all_names = set()
+        for handler in try_node.handlers:
+            if handler.type is None:
+                continue
+            names = {
+                node.id for node in ast.walk(handler.type)
+                if isinstance(node, ast.Name)
+            }
+            all_names |= names
+        self.assertIn(
+            "KeyboardInterrupt", all_names,
+            "KeyboardInterrupt wird nicht ausdrücklich behandelt")
+        self.assertIn(
+            "SystemExit", all_names,
+            "SystemExit wird nicht ausdrücklich behandelt")
+        cleanup_scopes = [*try_node.handlers, *try_node.finalbody]
+        cleaned = [
+            inner
+            for scope in cleanup_scopes
+            for inner in ast.walk(scope)
+            if isinstance(inner, ast.Call)
+            and isinstance(inner.func, ast.Name)
+            and inner.func.id == "stop_agent_group"
+        ]
+        self.assertTrue(
+            cleaned,
+            "Der Fehlerpfad muss stop_agent_group() aufrufen")
 
 
 class MergePackageGitConfigGuardTest(RunnerModuleFixture):
