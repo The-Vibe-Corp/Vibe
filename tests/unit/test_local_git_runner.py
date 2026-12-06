@@ -681,6 +681,44 @@ class RunAgentInSignalHandlingTest(RunnerModuleFixture):
         self._assert_stream_error_cleans_up_and_reraises(
             ValueError("kaputter Stream"), ValueError)
 
+    def test_stream_subprocess_error_stops_the_agent_group_logs_and_propagates(
+            self):
+        """SubprocessError beim Streamen räumt auf, loggt und propagiert.
+
+        Vorbedingung: Agentenstart und ``AgentProcess.stop`` sind Attrappen.
+        Aktion: ``_stream_agent_output`` wirft ``subprocess.SubprocessError``.
+        Erwartung: ``agent.stop()`` läuft genau einmal, der Fehler steht im
+        Laufprotokoll, die Exception erreicht den Aufrufer und die
+        Agentenfelder sind zurückgesetzt.
+        Fehlerfall: RUN-106: Der erwartete Prozessfehler wird pauschal
+        behandelt und bleibt ohne Logeintrag.
+        """
+        agent = self._start_agent_and_record_stop()
+        error = subprocess.SubprocessError("kaputte Prozess-Pipe")
+
+        def stream(*args, **kwargs):
+            raise error
+
+        self._patch(self.module, "_stream_agent_output", stream)
+        with self.assertRaises(subprocess.SubprocessError):
+            self.module.run_agent_in(
+                self.config, self.state, self.summary,
+                str(self.worktree), "prompt")
+
+        self.assertEqual(
+            ["stop"], agent.stops,
+            "agent.stop() muss im Fehlerpfad genau einmal laufen")
+        self.assertIsNone(agent.proc)
+        self.assertEqual("", agent.pid)
+        self.assertEqual("", agent.group)
+        self.assertTrue(
+            self.log_path.is_file(),
+            "Der Streamfehler wurde nicht protokolliert")
+        self.assertIn(
+            str(error),
+            self.log_path.read_text(encoding="utf-8", errors="replace"),
+            "Der Fehlertext fehlt im Laufprotokoll")
+
     def test_returning_stream_keeps_the_agent_group_and_resets_state(self):
         """Der Normalpfad stoppt die Prozessgruppe nicht.
 

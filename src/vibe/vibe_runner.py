@@ -75,6 +75,13 @@ VIBE_CLEAN_ENV = [
     "GITHUB_AUTO_MERGE",
 ]
 
+# GH-241 (RUN-106): Benannte Exit- und Wartewerte statt Magic Numbers im
+# Agentenlauf. Ein Signalende folgt der Shell-Konvention 128 + Signalnummer.
+SIGNAL_EXIT_BASE = 128
+COMMAND_NOT_FOUND_EXIT = 127
+STREAM_CHUNK_SIZE = 65536
+SERVER_START_POLL_SECONDS = 0.2
+
 # RUN-103/GH-237: Der Prozess-/Signalzustand des Agenten liegt in der Instanz
 # ``AgentProcess`` (Modul-Singleton ``_active_agent``). Alle übrigen
 # Laufzustände liegen in ``RunConfig``/``PackageState``/``RunSummary``.
@@ -831,7 +838,7 @@ def start_private_server(config, state, directory):
             )
             stop_private_server(config)
             return False
-        time.sleep(0.2)
+        time.sleep(SERVER_START_POLL_SECONDS)
     tee(
         config,
         "ABBRUCH: Der private opencode-Server wurde unter %s nicht gesund; "
@@ -1016,9 +1023,18 @@ def external_end(sig, code, config):
 
 
 def _install_signal_handlers(config):
-    signal.signal(signal.SIGHUP, lambda _signum, _frame: external_end("HUP", 129, config))
-    signal.signal(signal.SIGTERM, lambda _signum, _frame: external_end("TERM", 143, config))
-    signal.signal(signal.SIGINT, lambda _signum, _frame: external_end("INT", 130, config))
+    signal.signal(
+        signal.SIGHUP,
+        lambda _signum, _frame: external_end("HUP", SIGNAL_EXIT_BASE + signal.SIGHUP, config),
+    )
+    signal.signal(
+        signal.SIGTERM,
+        lambda _signum, _frame: external_end("TERM", SIGNAL_EXIT_BASE + signal.SIGTERM, config),
+    )
+    signal.signal(
+        signal.SIGINT,
+        lambda _signum, _frame: external_end("INT", SIGNAL_EXIT_BASE + signal.SIGINT, config),
+    )
 
 
 # --------------------------------------------------------------------------
@@ -1125,7 +1141,7 @@ def check_hash(config):
 
 def _shell_code(code):
     if code is not None and code < 0:
-        return 128 + (-code)
+        return SIGNAL_EXIT_BASE + (-code)
     return code or 0
 
 
@@ -1499,14 +1515,14 @@ def _open_log(config):
 
 
 def _spawn(agent, argv, env, log_path, cwd):
-    """Start the agent; report a failed start and return 127, else 0."""
+    """Start the agent; report a failed start and return COMMAND_NOT_FOUND_EXIT."""
     try:
         agent.start(argv, env, log_path, cwd=cwd)
     except OSError as error:
         message = ("%s: %s\n" % (argv[0], error)).encode("utf-8", "replace")
         _write_stdout_bytes(message)
         _append_bytes(log_path, message)
-        return 127
+        return COMMAND_NOT_FOUND_EXIT
     return 0
 
 
@@ -1521,17 +1537,15 @@ def _wait_and_collect(config, summary, agent, directory, log_handle):
         stop_private_server(config)
         agent.stop()
         raise
-    except (OSError, ValueError):
-        # Expected stream failures (closed pty/pipe, broken log handle) clean
-        # up the group and still propagate.
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        # Expected stream failures (closed pty/pipe, broken process pipe, broken
+        # log handle) clean up the group, are recorded and still propagate.
         stop_private_server(config)
         agent.stop()
-        raise
-    except Exception:  # noqa: BLE001 - never orphan the agent group
-        # Safety net for unexpected normal errors. Abort signals are not
-        # ``Exception`` subclasses and are handled explicitly above.
-        stop_private_server(config)
-        agent.stop()
+        log_only(
+            config,
+            "Agenten-Streamfehler: %s: %s" % (type(error).__name__, error),
+        )
         raise
     finally:
         agent.proc = None
@@ -1567,7 +1581,7 @@ def _stream_agent_output(config, summary, agent, directory, log_handle):
         read = getattr(source, "read1", None) or source.read
         try:
             while True:
-                chunk = read(65536)
+                chunk = read(STREAM_CHUNK_SIZE)
                 if not chunk:
                     break
                 _write_stdout_bytes(chunk)
@@ -1581,7 +1595,7 @@ def _stream_agent_output(config, summary, agent, directory, log_handle):
     finally:
         code = agent.wait()
     if code is not None and code < 0:
-        code = 128 + (-code)
+        code = SIGNAL_EXIT_BASE + (-code)
     return code or 0
 
 
@@ -1595,7 +1609,7 @@ def run_agent_in(config, state, summary, directory, prompt, title=None):
     environment = _clean_env()
     with _open_log(config) as log_handle:
         if _spawn(agent, argv, environment, config.log, directory) != 0:
-            return 127
+            return COMMAND_NOT_FOUND_EXIT
         code = _wait_and_collect(config, summary, agent, directory, log_handle)
     if os.path.isfile(os.path.join(config.bin_dir, "vibe_keys.py")):
         _run_logged(
@@ -2264,8 +2278,11 @@ def _mcp_disabled_stubs(config):
         if config.project:
             bases.append(config.project)
         return vibe_opencode.mcp_disabled_stubs(bases, inline)
-    except Exception as error:  # pylint: disable=broad-exception-caught
-        log_only(config, "MCP-Stubs nicht ermittelbar: %s: %s" % (type(error).__name__, error))
+    except (OSError, ValueError, RecursionError, TypeError) as error:
+        log_only(
+            config,
+            "MCP-Stubs nicht ermittelbar: %s: %s" % (type(error).__name__, error),
+        )
         return {}
 
 
@@ -4635,8 +4652,8 @@ def remove_continued_sandbox_state(config):
     """Entfernt den Sandbox-Zustand am Ende einer fortgesetzten Sitzung.
 
     Während eines fortsetzenden Laufs bleibt ``state_dir(P)`` erhalten; danach
-    wird er hier best effort entfernt. Fehler brechen den Laufabschluss nicht
-    ab (AP6).
+    wird er hier best effort entfernt. Fehler beim Entfernen werden per
+    ``log_only`` protokolliert und brechen den Laufabschluss nicht ab (AP6).
     """
     if (
         not config.continue_session
@@ -4654,8 +4671,11 @@ def remove_continued_sandbox_state(config):
                 "--remove-state",
             )
         )
-    except Exception:  # noqa: BLE001 - Aufräumen bleibt best effort
-        pass
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        log_only(
+            config,
+            "Sandbox-Zustand nicht entfernt: %s: %s" % (type(error).__name__, error),
+        )
 
 
 def main(argv=None):

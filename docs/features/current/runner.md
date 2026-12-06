@@ -58,6 +58,9 @@ The gate reads `TICKET-<ID>.json` and requires:
 - Network and other tool failures are retried up to `MAX_RETRIES`.
 - Gate repair rounds are limited by `GATE_REPAIR_ROUNDS`; an exhausted budget
   blocks or skips the package instead of looping forever.
+- A failed `vibe_sandbox.py --remove-state` at the end of a continued session
+  is written to the run log (`Sandbox-Zustand nicht entfernt: ...`) and does
+  not abort the run; cleanup stays best effort.
 
 ## Agent process lifecycle
 
@@ -68,9 +71,18 @@ The gate reads `TICKET-<ID>.json` and requires:
   While the PID is not yet assigned it falls back to the running handle and the
   direct children. The private opencode server is stopped separately.
 - SIGTERM/SIGHUP/SIGINT during a run log `ABBRUCH`, finish the live run record,
-  stop server and agent group, and exit with the signal-specific code.
+  stop server and agent group, and exit with the signal-specific code
+  (`SIGNAL_EXIT_BASE + signal number`).
+- Expected stream/process failures (`OSError`, `ValueError`,
+  `subprocess.SubprocessError`) stop server and agent group, are logged as
+  `Agenten-Streamfehler: ...`, and still propagate.
+- Unexpected exceptions in that path are not cleaned up locally by the narrow
+  handler; they still propagate and are stopped by the run-level `finally`
+  (`_stop_agent_and_server`). This is the ticket-intended narrowing of the
+  former broad safety net.
 - `run_agent_in` only orchestrates command building, log opening, spawn, and
-  stream collection; the log handle is closed on a failed spawn as well.
+  stream collection; the log handle is closed on a failed spawn as well. A
+  failed start returns `COMMAND_NOT_FOUND_EXIT` (127).
 
 ## Integration
 
@@ -136,3 +148,4 @@ AP05.md's branch pattern and `TICKETS.md` gate are historical; the worktree, tic
 - [GH-199](../GH-199.md) — writable baseline; [GH-202](../GH-202.md) — read-only project and targeted Git writes
 - [GH-237](../GH-237.md) — agent process lifecycle encapsulated in `AgentProcess`
 - [GH-239](../GH-239.md) — configuration loading, merging and validation split into testable functions
+- [GH-241](../GH-241.md) — remaining broad exceptions narrowed, cleanup failures logged, named exit/stream constants

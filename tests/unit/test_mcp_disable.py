@@ -366,6 +366,61 @@ class RunnerDisabledMcpPreferenceTest(DisabledConfigFixture):
             },
         )
 
+    def prepare_stub_failure(self, error):
+        """Patcht die Stub-Ermittlung und legt das Laufprotokoll an."""
+        Path(self.config.log).parent.mkdir(parents=True, exist_ok=True)
+        Path(self.config.log).unlink(missing_ok=True)
+        patcher = mock.patch.object(
+            self.runner.vibe_opencode,
+            "mcp_disabled_stubs",
+            side_effect=error,
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def stub_failure_log(self):
+        path = Path(self.config.log)
+        return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+
+    def assert_stub_failure_returns_empty_and_logs(self, error):
+        """Die Stub-Ermittlung bleibt best effort und hinterlässt eine Logzeile."""
+        self.prepare_stub_failure(error)
+
+        self.assertEqual(self.disabled_stubs(), {})
+
+        text = self.stub_failure_log()
+        self.assertIn(
+            "MCP-Stubs", text,
+            "Der Fehler der MCP-Stub-Ermittlung fehlt im Laufprotokoll: "
+            + repr(text))
+        self.assertIn(
+            str(error), text,
+            "Der Fehlertext fehlt im Laufprotokoll: " + repr(text))
+
+    def test_stub_lookup_oserror_returns_empty_and_is_logged(self):
+        """OSError bei der Stub-Ermittlung liefert ``{}`` und eine Logzeile.
+
+        Vorbedingung: ``vibe_opencode.mcp_disabled_stubs`` wirft ``OSError``.
+        Aktion: Der Läufer ermittelt die MCP-Stubs.
+        Erwartung: Rückgabe ``{}``, keine Ausnahme, config.log nennt den Fehler.
+        Fehlerfall: Eine unlesbare Konfiguration verhindert den Agentenlauf
+        oder bleibt lautlos.
+        """
+        self.assert_stub_failure_returns_empty_and_logs(
+            OSError("MCP-Konfiguration unlesbar"))
+
+    def test_stub_lookup_value_error_returns_empty_and_is_logged(self):
+        """ValueError bei der Stub-Ermittlung liefert ``{}`` und eine Logzeile.
+
+        Vorbedingung: ``vibe_opencode.mcp_disabled_stubs`` wirft ``ValueError``.
+        Aktion: Der Läufer ermittelt die MCP-Stubs.
+        Erwartung: Rückgabe ``{}``, keine Ausnahme, config.log nennt den Fehler.
+        Fehlerfall: Eine kaputte Konfiguration verhindert den Agentenlauf
+        oder bleibt lautlos.
+        """
+        self.assert_stub_failure_returns_empty_and_logs(
+            ValueError("MCP-Konfiguration ist kein Objekt"))
+
 
 if __name__ == "__main__":
     unittest.main()
