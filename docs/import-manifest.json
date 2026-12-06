@@ -1,6 +1,14 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-239",
+   "dateien": [
+    "src/vibe/vibe_runner.py"
+   ],
+   "datum": "2026-12-06",
+   "grund": "GH-239 (RUN-105): Die vier groessten Nicht-Phasenfunktionen sind verhaltensbewahrend in kleine, einzeln pruefbare Teile zerlegt. merge_project_config ist eine Fassade um read_project_env (bisher _read_project_agents_config), read_global_settings (OPENCODE_CONFIG_CONTENT als JSONC), validate_config (Legacy- und Team-Zweig, weiterhin ueber _resolve_team_for_project) und die reine Funktion merge_layers (Standard < global < Projekt, ohne Dateisystem- oder Umgebungszugriff). _load_settings delegiert Dateilesen und Validierung an benannte Helfer (_read_harness_selection, _read_gate_values, _validate_agent_and_model, _sanitize_resume_values, _validate_limits, _build_question_hint, _rotate_run_logs, _export_settings) bei unveraenderter Pruefreihenfolge, Fehlertexten und Exportreihenfolge. _setup_paths nutzt vibe_paths.current() fuer Installation, Laufzeit und opencode-Port und behaelt die bisherigen Ableitungen bei; ein vibe_paths.ConfigError bricht weiterhin mit Exit 2 ab. _setup_environment delegiert an prepare_platform_config, prepare_sandbox und prepare_server. Alle vier Zielfunktionen bleiben unter 60 Zeilen. Zusaetzlich sind validate_config strukturell in _validate_team_config/_validate_legacy_models/_validate_legacy_opencode und prepare_platform_config in _apply_platform_instructions/_merge_project_into_environment zerlegt, ohne Aenderung von Texten, Reihenfolgen oder Rueckgabefeldern. Groesse und SHA-256 von src/vibe/vibe_runner.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-238."
+  },
+  {
    "arbeitspaket": "GH-238",
    "dateien": [
     "scripts/setup-vibe.py",
@@ -2813,9 +2821,9 @@
    "sha256": "8e4f257ceda3e17e63189930d5b181edf9db6220db630fa1c87111e0864fd361"
   },
   {
-   "bytes": 153150,
+   "bytes": 159640,
    "path": "src/vibe/vibe_runner.py",
-   "sha256": "b422f0969f52d968b90cdd833d33f4176cdeca48f7621af4a0879e1f878c27b6"
+   "sha256": "0d1b5adae07612c8e415eb05fe83d2a5906dd009fa956deef58b59059aa46feb"
   },
   {
    "bytes": 5287,

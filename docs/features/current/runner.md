@@ -135,3 +135,4 @@ AP05.md's branch pattern and `TICKETS.md` gate are historical; the worktree, tic
 - [GH-99](../GH-99.md) — package-owned sessions and costs; run-behaviour removal
 - [GH-199](../GH-199.md) — writable baseline; [GH-202](../GH-202.md) — read-only project and targeted Git writes
 - [GH-237](../GH-237.md) — agent process lifecycle encapsulated in `AgentProcess`
+- [GH-239](../GH-239.md) — configuration loading, merging and validation split into testable functions
