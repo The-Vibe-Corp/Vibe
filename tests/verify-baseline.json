@@ -84,6 +84,11 @@
           "signature": "sha256:140ad7a05b5d917e1358d601e59e2d66ac538d3c877e24668221d1b4f08de555"
         },
         {
+          "module": "tests.unit.test_private_server",
+          "class": "AssertionError",
+          "signature": "sha256:7675639a61ae9f422f13554b5dd3cca5651ad885b20aea4cd5d3c77f62f6eef2"
+        },
+        {
           "module": "tests.unit.test_project_guide",
           "class": "AssertionError",
           "signature": "sha256:00df2859e24cd4e39b2bdf020dc399805e5f05c1c472107aa524c650b767294d"
