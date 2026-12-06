@@ -79,6 +79,7 @@ PACKAGE_FILES = (
     "vibe_cli_github.py",
     "vibe_cli_run.py",
     "vibe_cli_sessions.py",
+    "vibe_cli_usage.py",
     "vibe_permissions.py",
     "vibe_projects.py",
     # GH-185: Agentenregeln und Agentenverwaltung als eigene Domänenmodule.

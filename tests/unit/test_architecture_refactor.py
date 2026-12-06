@@ -364,11 +364,32 @@ class PathStateRefactorTest(unittest.TestCase):
                 self.assertNotIn("_PATH_GLOBALS", text)
                 self.assertNotIn("_init_path_globals", text)
 
-    def test_both_modules_resolve_paths_through_the_shared_accessor(self):
-        for path in (PACKAGE / "vibe_core.py", PACKAGE / "vibe_web.py"):
-            with self.subTest(module=path.name):
-                text = path.read_text(encoding="utf-8")
-                self.assertIn("vibe_paths.current(", text)
+    def test_path_resolution_uses_the_shared_accessor(self):
+        web_source = (PACKAGE / "vibe_web.py").read_text(encoding="utf-8")
+        self.assertIn(
+            "vibe_paths.current(",
+            web_source,
+            "vibe_web must keep resolving paths through vibe_paths.current()",
+        )
+
+        # A facade must not resolve paths itself. Checking the raw source also
+        # rejects a docstring-only ``vibe_paths.current(`` claim that exists
+        # merely to satisfy an architecture text search; removing it is the
+        # real fix.
+        core_source = (PACKAGE / "vibe_core.py").read_text(encoding="utf-8")
+        self.assertNotIn(
+            "vibe_paths.current(",
+            core_source,
+            "vibe_core must not claim or perform its own path resolution; "
+            "it only exposes the shared vibe_paths module",
+        )
+
+        with isolated_package_import("vibe_core", "vibe_paths") as (core, paths):
+            self.assertIs(
+                core.vibe_paths,
+                paths,
+                "vibe_core.vibe_paths must be the shared vibe.vibe_paths module",
+            )
 
 
 class EntrypointLaunchContractTest(unittest.TestCase):

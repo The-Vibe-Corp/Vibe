@@ -4,6 +4,11 @@ CORE-001 splits the former god module ``vibe_core`` into focused domain
 modules and keeps ``vibe_core`` as a thin re-exporting facade so the existing
 ``from vibe.vibe_core import ...`` surface keeps working.
 
+CORE-104 moves the remaining definitions out of the core: GitHub issues into
+``vibe_issues``, health/process/session helpers into ``vibe_services``, CLI
+usage text and ``_editor`` into ``vibe_cli_usage``, and the verification
+contract into ``vibe_packages``. The facade only re-exports them.
+
 The checks are structural: module sources are read as text/AST, and the facade
 is imported only to compare object identity. Importing the package must stay
 side-effect free (pinned by ``test_architecture_refactor``); the import graph
@@ -90,7 +95,32 @@ MOVED_FROM_CORE = (
     "project_map",
     "models_list",
     "github_status",
+    # CORE-104: GitHub issues, services and CLI helpers.
+    "github_issues_sync",
+    "github_issues_state",
+    "in_container",
+    "port_in_use",
+    "http_get_json",
+    "dashboard_health",
+    "server_health",
+    "opencode_password_path",
+    "ensure_opencode_password",
+    "profile_session",
+    "ui_session",
+    "server_session",
+    "_editor",
 )
+
+# CORE-104: the only names ``vibe_core`` may still assign at module scope. The
+# remaining surface is re-exported through imports, not defined in the core.
+CORE_ALLOWED_ASSIGNMENTS = {
+    "MANAGED_VAR",
+    "PLATFORM_INSTRUCTIONS",
+    "read_env",
+    "__all__",
+    "vibe_gates",
+    "vibe_ui_config",
+}
 
 # GH-230: rendering moved to the CLI layer and the data helpers to their domain
 # modules. ``vibe_core`` must not define these names or call ``print`` anymore.
@@ -119,6 +149,30 @@ FACADE_IDENTITIES = {
     "models_refresh": "vibe_models",
     "costs_project": "vibe_costs",
     "costs_overview": "vibe_costs",
+    # CORE-104: moved issue handlers, services, CLI helpers and the verify
+    # contract. The issue handlers belong to ``vibe_issues``: it already
+    # imports ``vibe_github`` (one-way ``vibe_issues -> vibe_github``), so an
+    # import in the other direction would create the cycle the ticket names as
+    # a risk. ``vibe_core`` re-exports the handlers from there.
+    "github_issues_sync": "vibe_issues",
+    "github_issues_state": "vibe_issues",
+    "in_container": "vibe_services",
+    "port_in_use": "vibe_services",
+    "http_get_json": "vibe_services",
+    "dashboard_health": "vibe_services",
+    "server_health": "vibe_services",
+    "opencode_password_path": "vibe_services",
+    "ensure_opencode_password": "vibe_services",
+    "profile_session": "vibe_services",
+    "ui_session": "vibe_services",
+    "server_session": "vibe_services",
+    "GATES_USAGE": "vibe_cli_usage",
+    "UI_PASSWORD_USAGE": "vibe_cli_usage",
+    "ASK_DEFAULT_TIMEOUT": "vibe_cli_usage",
+    "ASK_AUTONOMOUS_HINT": "vibe_cli_usage",
+    "_editor": "vibe_cli_usage",
+    "VERIFY_MODES": "vibe_packages",
+    "VerifyConfigError": "vibe_packages",
 }
 
 MAX_CORE_LINES = 1200
@@ -131,6 +185,14 @@ def module_functions(path):
         node.name
         for node in tree.body
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+
+
+def module_classes(path):
+    """Names of classes defined directly at module scope."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    return {
+        node.name for node in tree.body if isinstance(node, ast.ClassDef)
     }
 
 
@@ -182,6 +244,31 @@ class CoreFacadeSourceTest(unittest.TestCase):
             [],
             offenders,
             "vibe_core still defines moved domain functions: "
+            + ", ".join(offenders),
+        )
+
+    def test_core_defines_no_functions_or_classes(self):
+        self.assertEqual(
+            set(),
+            module_functions(CORE),
+            "vibe_core still defines functions: "
+            + ", ".join(sorted(module_functions(CORE))),
+        )
+        self.assertEqual(
+            set(),
+            module_classes(CORE),
+            "vibe_core still defines classes: "
+            + ", ".join(sorted(module_classes(CORE))),
+        )
+
+    def test_core_module_assignments_stay_within_the_allowed_names(self):
+        offenders = sorted(
+            module_assignments(CORE) - CORE_ALLOWED_ASSIGNMENTS
+        )
+        self.assertEqual(
+            [],
+            offenders,
+            "vibe_core assigns names outside the facade contract: "
             + ", ".join(offenders),
         )
 
@@ -250,6 +337,27 @@ class FacadeReexportTest(unittest.TestCase):
                     getattr(self.core, attribute),
                     getattr(domain, attribute),
                     f"vibe_core.{attribute} is not {module_name}.{attribute}",
+                )
+
+    def test_moved_objects_are_defined_by_their_domain_module(self):
+        """A re-export chain must end in the domain that defines the object."""
+        for attribute, module_name in sorted(FACADE_IDENTITIES.items()):
+            with self.subTest(attribute=attribute, module=module_name):
+                path = PKG / f"{module_name}.py"
+                self.assertTrue(
+                    path.is_file(),
+                    f"{module_name}.py fehlt; {attribute} muss dort definiert sein",
+                )
+                defined = (
+                    module_functions(path)
+                    | module_assignments(path)
+                    | module_classes(path)
+                )
+                self.assertIn(
+                    attribute,
+                    defined,
+                    f"{module_name}.py does not define {attribute} itself; "
+                    "a pure pass-through is not a completed move",
                 )
 
     def test_project_cache_is_the_same_mutable_dict(self):
