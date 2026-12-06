@@ -1,6 +1,6 @@
 # Review Report — GH-232 / RUN-101: package-run state as explicit objects
 
-**Reviewed change set:** working tree of `/home/vibe/vibe-logs/worktrees/vibe-GH-232-9nikamsh` (branch `feature/m0p/gh-232`) against starting commit `b4f7d93` — 11 modified files (`src/vibe/vibe_runner.py`, `docs/import-manifest.json`, `docs/features/README.md`, `tests/unit/runner_support.py`, 7 runner test modules) plus 2 new files (`docs/features/GH-232.md`, `tests/unit/test_runner_package_phases.py`, 40 tests). Nothing committed yet; reviewed as the complete working-tree change set.
+**Reviewed change set:** working tree of the GH-232 package worktree (branch `feature/m0p/gh-232`) against starting commit `b4f7d93` — 11 modified files (`src/vibe/vibe_runner.py`, `docs/import-manifest.json`, `docs/features/README.md`, `tests/unit/runner_support.py`, 7 runner test modules) plus 2 new files (`docs/features/GH-232.md`, `tests/unit/test_runner_package_phases.py`, 40 tests). Nothing committed yet; reviewed as the complete working-tree change set.
 
 **Verification limits:** all Git/shell commands were denied (`Permission denied: shell`), so I could not run `git diff b4f7d93`, compute the SHA-256 of `vibe_runner.py`, or rerun any suite myself. The change set was reconstructed by full reads of the current state of every listed file plus targeted greps; diff identity relies on the supplied evidence. Check results below marked "supplied" are the coordinator's runs on this exact state; static file:line evidence is my own.
 

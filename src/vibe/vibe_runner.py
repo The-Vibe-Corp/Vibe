@@ -257,6 +257,30 @@ class PrepareResult:
 
 
 @dataclass(frozen=True)
+class PrepareStepResult:
+    ok: bool
+    message: str = ""
+    remote_mode: str = ""
+    remote_rc: int = 0
+    remote_output: str = ""
+
+
+@dataclass(frozen=True)
+class FinishStepResult:
+    ok: bool
+    message: str = ""
+    waiting: bool = False
+    remote_out: str = ""
+    complete_rc: int = 0
+    complete_output: str = ""
+    merge_rc: int = 0
+    merge_output: str = ""
+    worktree_session: str = ""
+    remote_pull_output: str = ""
+    waiting_reason: str = ""
+
+
+@dataclass(frozen=True)
 class CommandResult:
     returncode: int
     output: str = ""
@@ -2699,6 +2723,10 @@ def finish_closed_package(config, state, summary):
             record_block(summary, state.package_id, summary.block_reason)
             tee(config, "BLOCKIERT: %s" % summary.block_reason)
             return FinishResult(status="blocked", block_reason=summary.block_reason)
+    # Reihenfolge: erst die Arbeitskopie entfernen, dann den Branch abmelden.
+    # Das Aufräumen braucht den noch registrierten Worktree; umgekehrt bliebe
+    # ein toter Worktree-Eintrag zurück. Die Reihenfolge Worktree vor Branch
+    # gehört deshalb zum Abschlussvertrag (GH-233).
     cleanup_worktree(config, state)
     if os.path.isfile(config.runs_py):
         _run_logged(
@@ -3354,10 +3382,10 @@ def _package_select_phase(config, state, summary):
     )
 
 
-def _package_prepare_phase(config, state, summary):
-    """Bereitet das gewählte Paket vor: Remote-Stand, Arbeitskopie, Notizen."""
+def _prepare_remote(config, state, summary):
+    """Bereitet den Remote-Stand vor und zieht den Haupt-Branch nach."""
 
-    remote_prepare_rc, remote_prepare_out = _capture_stdout(
+    remote_rc, remote_output = _capture_stdout(
         config,
         _python(
             config.bin_dir,
@@ -3369,24 +3397,32 @@ def _package_prepare_phase(config, state, summary):
             config.base_branch,
         ),
     )
-    tee(config, remote_prepare_out)
-    remote_mode = _last_prefixed(remote_prepare_out, "REMOTE: ")
-    if remote_prepare_rc != 0:
-        reason = _first_line(remote_prepare_out) or "Details im Protokoll"
-        block_reason_value = "Git-Remote für %s nicht bereit: %s" % (state.package_id, reason)
+    tee(config, remote_output)
+    remote_mode = _last_prefixed(remote_output, "REMOTE: ")
+    if remote_rc != 0:
+        reason = _first_line(remote_output) or "Details im Protokoll"
+        block_reason_value = "Git-Remote für %s nicht bereit: %s" % (
+            state.package_id,
+            reason,
+        )
         _block_package(config, summary, state.package_id, block_reason_value)
-        return PrepareResult(
-            action="break",
+        return PrepareStepResult(
+            ok=False,
+            message=block_reason_value,
             remote_mode=remote_mode,
-            remote_rc=remote_prepare_rc,
-            remote_output=remote_prepare_out,
-            stop=summary.stop,
-            block_reason=summary.block_reason,
+            remote_rc=remote_rc,
+            remote_output=remote_output,
         )
     if (
         _run_logged(
             config,
-            _python(config.bin_dir, config.packages_py, "github-pull", "--project", config.project),
+            _python(
+                config.bin_dir,
+                config.packages_py,
+                "github-pull",
+                "--project",
+                config.project,
+            ),
         )
         != 0
     ):
@@ -3395,6 +3431,17 @@ def _package_prepare_phase(config, state, summary):
             "HINWEIS: GitHub-Pull des Haupt-Branchs vor %s fehlgeschlagen; "
             "es wird mit dem aktuellen Stand weitergearbeitet." % state.package_id,
         )
+    return PrepareStepResult(
+        ok=True,
+        remote_mode=remote_mode,
+        remote_rc=remote_rc,
+        remote_output=remote_output,
+    )
+
+
+def _prepare_worktree(config, state, summary):
+    """Zählt das Paket, bestimmt die Basis und legt die Arbeitskopie an."""
+
     summary.packages += 1
     base_result = git.rev_parse(config.project, "HEAD")
     state.package_base = base_result.stdout.rstrip("\n") if base_result.returncode == 0 else ""
@@ -3414,14 +3461,7 @@ def _package_prepare_phase(config, state, summary):
             "Arbeitskopie/Branch für %s konnte nicht angelegt werden." % state.package_id
         )
         _block_package(config, summary, state.package_id, block_reason_value)
-        return PrepareResult(
-            action="break",
-            remote_mode=remote_mode,
-            remote_rc=remote_prepare_rc,
-            remote_output=remote_prepare_out,
-            stop=summary.stop,
-            block_reason=summary.block_reason,
-        )
+        return PrepareStepResult(ok=False, message=block_reason_value)
     summary.baseline = state.baseline
     if os.path.isfile(config.runs_py):
         _run_logged(
@@ -3460,8 +3500,17 @@ def _package_prepare_phase(config, state, summary):
         summary.stream_filter[:] = _build_stream_filter(
             config, summary, with_run=True, with_worktree=True, state=state
         )
+    return PrepareStepResult(ok=True)
+
+
+def _prepare_notes(config, state, summary):
+    """Übernimmt Arbeitsnotizen und merkt den Hash der Projektdatei."""
+
     if state.reconnect == 1:
-        log_only(config, "RECONNECT: copy-notes übersprungen (Arbeitskopie ist kanonisch).")
+        log_only(
+            config,
+            "RECONNECT: copy-notes übersprungen (Arbeitskopie ist kanonisch).",
+        )
     elif (
         _run_logged(
             config,
@@ -3481,18 +3530,17 @@ def _package_prepare_phase(config, state, summary):
     ):
         block_reason_value = "Arbeitsnotizen konnten nicht in die Arbeitskopie übernommen werden."
         _block_package(config, summary, state.package_id, block_reason_value)
-        return PrepareResult(
-            action="break",
-            remote_mode=remote_mode,
-            remote_rc=remote_prepare_rc,
-            remote_output=remote_prepare_out,
-            stop=summary.stop,
-            block_reason=summary.block_reason,
-        )
+        return PrepareStepResult(ok=False, message=block_reason_value)
     state.project_env_hash = ""
     project_env_in_worktree = os.path.join(state.worktree, ".vibe", "project.env")
     if os.path.isfile(project_env_in_worktree):
         state.project_env_hash = package_file_hash(project_env_in_worktree)
+    return PrepareStepResult(ok=True)
+
+
+def _prepare_prompt(config, state):
+    """Baut den Agentenauftrag aus Ticket, Arbeitskopie und Abschlussregeln."""
+
     state.prompt = (
         "Arbeitspaket %s. Das Ticket liegt als maschinenlesbare Datei "
         "%s/TICKET-%s.json vor.\n"
@@ -3533,11 +3581,25 @@ def _package_prepare_phase(config, state, summary):
             config.question_hint,
         )
     )
+    return PrepareStepResult(ok=True)
+
+
+def _package_prepare_phase(config, state, summary):
+    """Bereitet das gewählte Paket vor: Remote-Stand, Arbeitskopie, Notizen."""
+
+    remote = _prepare_remote(config, state, summary)
+    ok = remote.ok
+    if ok:
+        ok = _prepare_worktree(config, state, summary).ok
+    if ok:
+        ok = _prepare_notes(config, state, summary).ok
+    if ok:
+        ok = _prepare_prompt(config, state).ok
     return PrepareResult(
-        action="proceed",
-        remote_mode=remote_mode,
-        remote_rc=remote_prepare_rc,
-        remote_output=remote_prepare_out,
+        action="proceed" if ok else "break",
+        remote_mode=remote.remote_mode,
+        remote_rc=remote.remote_rc,
+        remote_output=remote.remote_output,
         stop=summary.stop,
         block_reason=summary.block_reason,
     )
@@ -3769,15 +3831,21 @@ def _package_verify_phase(config, state, summary):
     return result("ready")
 
 
-def _package_finish_phase(config, state, summary):
-    """Schließt ein geprüftes Paket ab: Merge, PR, Aufräumen, Nachweis."""
+def _finish_integration_state(config, state, summary):
+    """Stellt sicher, dass der Paketbranch mit der Basis mergebar ist."""
 
     mergeable = ensure_mergeable_package(config, state, summary)
     if not mergeable.ok:
         block_reason_value = state.repair_error
         _block_package(config, summary, state.package_id, block_reason_value)
-        return FinishResult(status="blocked", block_reason=block_reason_value)
-    complete_rc, complete_out = _capture_stdout(
+        return FinishStepResult(ok=False, message=block_reason_value)
+    return FinishStepResult(ok=True)
+
+
+def _finish_delivery(config, state, summary):
+    """Schließt die Abgabe ab und liest Merge-Request und Sitzung aus."""
+
+    complete_rc, complete_output = _capture_stdout(
         config,
         _python(
             config.bin_dir,
@@ -3791,10 +3859,10 @@ def _package_finish_phase(config, state, summary):
             state.package_id,
         ),
     )
-    _append_text(config.log, complete_out + "\n")
-    remote_out = _last_prefixed(complete_out, "REMOTE: ")
+    _append_text(config.log, complete_output + "\n")
+    remote_out = _last_prefixed(complete_output, "REMOTE: ")
     if complete_rc != 0:
-        reason = _first_line(complete_out)
+        reason = _first_line(complete_output)
         if not reason:
             reason = (
                 "keine Ausgabe des Unterbefehls (Details im "
@@ -3812,15 +3880,15 @@ def _package_finish_phase(config, state, summary):
                 % (state.package_id, reason)
             )
         _block_package(config, summary, state.package_id, block_reason_value)
-        return FinishResult(
-            status="blocked",
+        return FinishStepResult(
+            ok=False,
+            message=block_reason_value,
             remote_out=remote_out,
             complete_rc=complete_rc,
-            complete_output=complete_out,
-            block_reason=block_reason_value,
+            complete_output=complete_output,
         )
     state.pr_url = ""
-    for line in complete_out.splitlines():
+    for line in complete_output.splitlines():
         match = re.match(r"^ABGABE: .*, Merge-Request (.*)$", line)
         if match:
             state.pr_url = match.group(1)
@@ -3853,204 +3921,248 @@ def _package_finish_phase(config, state, summary):
                 worktree_session,
             ),
         )
-    if remote_out == "local":
-        remote_pull = _remote_ff_pull(config)
-        if not remote_pull.ok:
-            _append_text(config.log, remote_pull.output + "\n")
-            reason = _first_line(remote_pull.output) or ("Details im Protokoll")
-            block_reason_value = (
-                "Lokaler Git-Abschluss für %s fehlgeschlagen (Fast-Forward): %s"
-                % (state.package_id, reason)
-            )
-            _block_package(config, summary, state.package_id, block_reason_value)
-            return FinishResult(
-                status="blocked",
-                pr_url=state.pr_url,
-                remote_out=remote_out,
-                complete_rc=complete_rc,
-                complete_output=complete_out,
-                worktree_session=worktree_session,
-                remote_pull_output=remote_pull.output,
-                block_reason=block_reason_value,
-            )
-        tee(config, remote_pull.output)
-        state.verified_squash = 0
-        closed = finish_closed_package(config, state, summary)
-        if closed.status != "finished":
-            summary.stop = 1
-            return FinishResult(
-                status="blocked",
-                pr_url=state.pr_url,
-                remote_out=remote_out,
-                complete_rc=complete_rc,
-                complete_output=complete_out,
-                worktree_session=worktree_session,
-                remote_pull_output=remote_pull.output,
-                verified_squash=state.verified_squash,
-                block_reason=summary.block_reason,
-            )
-        return FinishResult(
-            status="finished",
-            pr_url=state.pr_url,
-            remote_out=remote_out,
-            complete_rc=complete_rc,
-            complete_output=complete_out,
-            worktree_session=worktree_session,
-            remote_pull_output=remote_pull.output,
-            verified_squash=state.verified_squash,
+    return FinishStepResult(
+        ok=True,
+        remote_out=remote_out,
+        complete_rc=complete_rc,
+        complete_output=complete_output,
+        worktree_session=worktree_session,
+    )
+
+
+def _finish_local_integration(config, state, summary):
+    """Zieht den lokalen Abschluss per Fast-Forward nach und schließt ab."""
+
+    remote_pull = _remote_ff_pull(config)
+    if not remote_pull.ok:
+        _append_text(config.log, remote_pull.output + "\n")
+        reason = _first_line(remote_pull.output) or ("Details im Protokoll")
+        block_reason_value = "Lokaler Git-Abschluss für %s fehlgeschlagen (Fast-Forward): %s" % (
+            state.package_id,
+            reason,
         )
-    if state.pr_url:
-        if os.environ.get("GITHUB_AUTO_MERGE", "") == "1":
-            merge_rc, merge_out = _capture_stdout(
-                config,
-                _python(
-                    config.bin_dir,
-                    config.packages_py,
-                    "github-merge",
-                    "--project",
-                    config.project,
-                    "--branch",
-                    state.branch,
-                    "--id",
-                    state.package_id,
-                ),
-            )
-            _append_text(config.log, merge_out + "\n")
-            if merge_rc == 2:
-                if ensure_mergeable_package(config, state, summary).ok:
-                    _run_logged(
-                        config,
-                        _python(
-                            config.bin_dir,
-                            config.packages_py,
-                            "github-push",
-                            "--project",
-                            config.project,
-                            "--branch",
-                            state.branch,
-                        ),
-                    )
-                    merge_rc, merge_out = _capture_stdout(
-                        config,
-                        _python(
-                            config.bin_dir,
-                            config.packages_py,
-                            "github-merge",
-                            "--project",
-                            config.project,
-                            "--branch",
-                            state.branch,
-                            "--id",
-                            state.package_id,
-                        ),
-                    )
-                    _append_text(config.log, merge_out + "\n")
-            if merge_rc == 0:
-                state.verified_squash = 1
+        _block_package(config, summary, state.package_id, block_reason_value)
+        return FinishStepResult(
+            ok=False,
+            message=block_reason_value,
+            remote_pull_output=remote_pull.output,
+        )
+    tee(config, remote_pull.output)
+    state.verified_squash = 0
+    closed = finish_closed_package(config, state, summary)
+    if closed.status != "finished":
+        summary.stop = 1
+        return FinishStepResult(
+            ok=False,
+            message=summary.block_reason,
+            remote_pull_output=remote_pull.output,
+        )
+    return FinishStepResult(ok=True, remote_pull_output=remote_pull.output)
+
+
+def _finish_github_merge(config, state):
+    """Führt github-merge aus und protokolliert die Ausgabe."""
+
+    merge_rc, merge_output = _capture_stdout(
+        config,
+        _python(
+            config.bin_dir,
+            config.packages_py,
+            "github-merge",
+            "--project",
+            config.project,
+            "--branch",
+            state.branch,
+            "--id",
+            state.package_id,
+        ),
+    )
+    _append_text(config.log, merge_output + "\n")
+    return merge_rc, merge_output
+
+
+def _finish_merge_request(config, state, summary):
+    """Führt den Auto-Merge aus oder lässt den Merge-Request offen."""
+
+    if os.environ.get("GITHUB_AUTO_MERGE", "") == "1":
+        merge_rc, merge_output = _finish_github_merge(config, state)
+        if merge_rc == 2:
+            if ensure_mergeable_package(config, state, summary).ok:
                 _run_logged(
                     config,
                     _python(
                         config.bin_dir,
                         config.packages_py,
-                        "github-pull",
+                        "github-push",
                         "--project",
                         config.project,
+                        "--branch",
+                        state.branch,
                     ),
                 )
-                closed = finish_closed_package(config, state, summary)
-                if closed.status != "finished":
-                    summary.stop = 1
-                    return FinishResult(
-                        status="blocked",
-                        pr_url=state.pr_url,
-                        remote_out=remote_out,
-                        complete_rc=complete_rc,
-                        complete_output=complete_out,
-                        merge_rc=merge_rc,
-                        merge_output=merge_out,
-                        worktree_session=worktree_session,
-                        verified_squash=state.verified_squash,
-                        block_reason=summary.block_reason,
-                    )
-                if os.path.isfile(config.runs_py):
-                    _run_logged(
-                        config,
-                        _python(
-                            config.bin_dir,
-                            config.runs_py,
-                            "sessions-forget-worktree",
-                            "--runtime",
-                            config.runtime,
-                            "--worktree",
-                            state.worktree,
-                        ),
-                    )
-                return FinishResult(
-                    status="finished",
-                    pr_url=state.pr_url,
-                    remote_out=remote_out,
-                    complete_rc=complete_rc,
-                    complete_output=complete_out,
-                    merge_rc=merge_rc,
-                    merge_output=merge_out,
-                    worktree_session=worktree_session,
-                    verified_squash=state.verified_squash,
-                )
-            waiting_reason = "Auto-Merge nicht möglich (Merge-Request steht offen)"
-            pr_only_fallback(config, state, summary, waiting_reason)
-            return FinishResult(
-                status="waiting",
-                pr_url=state.pr_url,
-                remote_out=remote_out,
-                complete_rc=complete_rc,
-                complete_output=complete_out,
-                merge_rc=merge_rc,
-                merge_output=merge_out,
-                worktree_session=worktree_session,
-                waiting_reason=waiting_reason,
+                merge_rc, merge_output = _finish_github_merge(config, state)
+        if merge_rc == 0:
+            state.verified_squash = 1
+            _run_logged(
+                config,
+                _python(
+                    config.bin_dir,
+                    config.packages_py,
+                    "github-pull",
+                    "--project",
+                    config.project,
+                ),
             )
-        pr_only_fallback(config, state, summary)
-        return FinishResult(
-            status="waiting",
-            pr_url=state.pr_url,
-            remote_out=remote_out,
-            complete_rc=complete_rc,
-            complete_output=complete_out,
-            worktree_session=worktree_session,
+            closed = finish_closed_package(config, state, summary)
+            if closed.status != "finished":
+                summary.stop = 1
+                return FinishStepResult(
+                    ok=False,
+                    message=summary.block_reason,
+                    merge_rc=merge_rc,
+                    merge_output=merge_output,
+                )
+            if os.path.isfile(config.runs_py):
+                _run_logged(
+                    config,
+                    _python(
+                        config.bin_dir,
+                        config.runs_py,
+                        "sessions-forget-worktree",
+                        "--runtime",
+                        config.runtime,
+                        "--worktree",
+                        state.worktree,
+                    ),
+                )
+            return FinishStepResult(ok=True, merge_rc=merge_rc, merge_output=merge_output)
+        waiting_reason = "Auto-Merge nicht möglich (Merge-Request steht offen)"
+        pr_only_fallback(config, state, summary, waiting_reason)
+        return FinishStepResult(
+            ok=True,
+            waiting=True,
+            merge_rc=merge_rc,
+            merge_output=merge_output,
+            waiting_reason=waiting_reason,
         )
+    pr_only_fallback(config, state, summary)
+    return FinishStepResult(ok=True, waiting=True)
+
+
+def _finish_direct_merge(config, state, summary):
+    """Mergt den Paketbranch lokal und schließt das Paket ab."""
+
     if not merge_package(config, state):
         block_reason_value = "Merge für %s fehlgeschlagen." % state.package_id
         _block_package(config, summary, state.package_id, block_reason_value)
-        return FinishResult(
-            status="blocked",
-            pr_url=state.pr_url,
-            remote_out=remote_out,
-            complete_rc=complete_rc,
-            complete_output=complete_out,
-            worktree_session=worktree_session,
-            block_reason=block_reason_value,
-        )
+        return FinishStepResult(ok=False, message=block_reason_value)
     state.verified_squash = 0
     closed = finish_closed_package(config, state, summary)
     if closed.status != "finished":
         summary.stop = 1
+        return FinishStepResult(ok=False, message=summary.block_reason)
+    return FinishStepResult(ok=True)
+
+
+def _finish_compose(
+    status,
+    delivery,
+    pr_url="",
+    merge=None,
+    local=None,
+    verified_squash=0,
+    block_reason="",
+):
+    """Setzt ein FinishResult aus Abgabe- und Folgeschritt zusammen."""
+
+    return FinishResult(
+        status=status,
+        pr_url=pr_url,
+        remote_out=delivery.remote_out,
+        complete_rc=delivery.complete_rc,
+        complete_output=delivery.complete_output,
+        worktree_session=delivery.worktree_session,
+        merge_rc=merge.merge_rc if merge is not None else 0,
+        merge_output=merge.merge_output if merge is not None else "",
+        waiting_reason=merge.waiting_reason if merge is not None else "",
+        remote_pull_output=local.remote_pull_output if local is not None else "",
+        verified_squash=verified_squash,
+        block_reason=block_reason,
+    )
+
+
+def _package_finish_phase(config, state, summary):
+    """Schließt ein geprüftes Paket ab: Merge, PR, Aufräumen, Nachweis."""
+
+    integration = _finish_integration_state(config, state, summary)
+    if not integration.ok:
         return FinishResult(
             status="blocked",
-            pr_url=state.pr_url,
-            remote_out=remote_out,
-            complete_rc=complete_rc,
-            complete_output=complete_out,
-            worktree_session=worktree_session,
-            verified_squash=state.verified_squash,
-            block_reason=summary.block_reason,
+            block_reason=integration.message or summary.block_reason,
         )
-    return FinishResult(
-        status="finished",
+    delivery = _finish_delivery(config, state, summary)
+    if not delivery.ok:
+        return _finish_compose(
+            "blocked",
+            delivery,
+            block_reason=delivery.message or summary.block_reason,
+        )
+    if delivery.remote_out == "local":
+        local = _finish_local_integration(config, state, summary)
+        if not local.ok:
+            return _finish_compose(
+                "blocked",
+                delivery,
+                pr_url=state.pr_url,
+                local=local,
+                verified_squash=state.verified_squash,
+                block_reason=local.message or summary.block_reason,
+            )
+        return _finish_compose(
+            "finished",
+            delivery,
+            pr_url=state.pr_url,
+            local=local,
+            verified_squash=state.verified_squash,
+        )
+    if state.pr_url:
+        merge_request = _finish_merge_request(config, state, summary)
+        if merge_request.waiting:
+            return _finish_compose(
+                "waiting",
+                delivery,
+                pr_url=state.pr_url,
+                merge=merge_request,
+            )
+        if not merge_request.ok:
+            return _finish_compose(
+                "blocked",
+                delivery,
+                pr_url=state.pr_url,
+                merge=merge_request,
+                verified_squash=state.verified_squash,
+                block_reason=merge_request.message or summary.block_reason,
+            )
+        return _finish_compose(
+            "finished",
+            delivery,
+            pr_url=state.pr_url,
+            merge=merge_request,
+            verified_squash=state.verified_squash,
+        )
+    direct = _finish_direct_merge(config, state, summary)
+    if not direct.ok:
+        return _finish_compose(
+            "blocked",
+            delivery,
+            pr_url=state.pr_url,
+            verified_squash=state.verified_squash,
+            block_reason=direct.message or summary.block_reason,
+        )
+    return _finish_compose(
+        "finished",
+        delivery,
         pr_url=state.pr_url,
-        remote_out=remote_out,
-        complete_rc=complete_rc,
-        complete_output=complete_out,
-        worktree_session=worktree_session,
         verified_squash=state.verified_squash,
     )
 
