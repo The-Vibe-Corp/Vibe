@@ -30,6 +30,7 @@ from vibe import (
     vibe_runs,
     vibe_storage,
 )
+from vibe.output import col
 from vibe.vibe_cli_github import cmd_github, github_cli  # noqa: F401 - Dispatch-Namen
 from vibe.vibe_cli_run import (
     parse_run_args,
@@ -52,11 +53,7 @@ from vibe.vibe_core import (
     VerifyConfigError,
     _editor,
     _euro,
-    _gates_show,
     _init_git,
-    _model_detail,
-    _model_sources,
-    _model_value,
     _num,
     _pm,
     _real,
@@ -72,7 +69,6 @@ from vibe.vibe_core import (
     agent_write,
     agents_all,
     checkout_from_github,
-    col,
     copy_tree,
     costs_overview,
     costs_project,
@@ -1276,13 +1272,29 @@ def cmd_agent(action, name, scope="global", backup=None):
         sys.exit(str(e))
 
 
+def print_model_detail(model, out=None):
+    """Gibt die Detailzeilen eines Modells mit den bisherigen Farben aus."""
+    out = out or sys.stdout
+    lines = vibe_models.model_detail_lines(model)
+    name = model.get("name") or model.get("id")
+    model_id = model.get("id", "")
+    print(col("b", name, stream=out) + "  " + col("d", model_id, stream=out), file=out)
+    print(lines[1], file=out)
+    index = 2
+    if model.get("id_beleg"):
+        print(col("d", lines[2], stream=out), file=out)
+        index = 3
+    for line in lines[index:]:
+        print(line, file=out)
+
+
 def cmd_models(model_id=None):
     vibe_paths.current()
     info = models_info()
     mp = {m["id"]: m for m in info.get("models", [])}
     if model_id:
         if model_id in mp:
-            _model_detail(mp[model_id])
+            print_model_detail(mp[model_id])
             return
         print("Unbekanntes Modell:", model_id, "(kein Katalogeintrag, keine Einschätzung)")
         return
@@ -1319,9 +1331,9 @@ def cmd_models(model_id=None):
         )
         price = vibe_models.price_text(m.get("preis") or {})[:40]
         print(
-            f"{(mid + mark)[:33]:34}{price:46}{_model_value(m, 'einschaetzungen', 'tempo')[:12]:13}"
-            f"{_model_value(m, 'fakten', 'daten')[:11]:12}{_model_value(m, 'einschaetzungen', 'coder')[:13]:14}"
-            f"{_model_value(m, 'einschaetzungen', 'reviewer')}"
+            f"{(mid + mark)[:33]:34}{price:46}{vibe_models.model_value(m, 'einschaetzungen', 'tempo')[:12]:13}"
+            f"{vibe_models.model_value(m, 'fakten', 'daten')[:11]:12}{vibe_models.model_value(m, 'einschaetzungen', 'coder')[:13]:14}"
+            f"{vibe_models.model_value(m, 'einschaetzungen', 'reviewer')}"
         )
     print(
         col(
@@ -1329,7 +1341,7 @@ def cmd_models(model_id=None):
             f"\nStand {info.get('stand') or '?'}. Katalog {info.get('version') or '?'}. {info.get('hinweis', '')}",
         )
     )
-    sources = _model_sources(info)
+    sources = vibe_models.model_sources(info)
     if sources:
         print(
             col(
@@ -1536,6 +1548,29 @@ def cmd_server(action="status", out=None):
         )
 
 
+def print_gates_status(project_name=None, out=None):
+    """Gibt die wirksamen Schranken samt Herkunft aus (AP10)."""
+    out = out or sys.stdout
+    if vibe_core.vibe_gates is None:
+        sys.exit("vibe_gates.py fehlt in der Installation; " "bitte Setup --update ausführen.")
+    project_dir = None
+    if project_name is not None:
+        project_dir = ppath(project_name)
+    else:
+        project_name, project_dir = vibe_core.project_for_cwd()
+    view = vibe_core.vibe_gates.gates_view(
+        vibe_paths.current().state, project_dir, project_name
+    )
+    print(
+        col("b", "Wirksame Schranken des Läufers" + view["where"] + ":", stream=out),
+        file=out,
+    )
+    for key, entry in view["gates"].items():
+        print(f"  {key:<14}{str(entry['value']):<6}{entry['origin']}", file=out)
+    for message in view["problems"]:
+        print(col("y", "Hinweis: " + message, stream=out), file=out)
+
+
 def cmd_gates(rest=None):
     """Zeigt oder setzt die Läufer-Schranken (AP10).
 
@@ -1560,7 +1595,7 @@ def cmd_gates(rest=None):
         project_name = args[index + 1]
         args = args[:index] + args[index + 2 :]
     if not args or args[0] == "status":
-        _gates_show(project_name)
+        print_gates_status(project_name)
         return
     if len(args) != 2:
         sys.exit(GATES_USAGE)
@@ -1577,7 +1612,7 @@ def cmd_gates(rest=None):
         except (OSError, ValueError) as error:
             sys.exit("Projektschranke nicht entfernt: " + str(error))
         print(f"Projektschranke entfernt ({project_name}): {gate_env}")
-        _gates_show(project_name)
+        print_gates_status(project_name)
         return
     try:
         parsed = vibe_core.vibe_gates.validate(key, value)
@@ -1596,7 +1631,7 @@ def cmd_gates(rest=None):
         except (OSError, ValueError) as error:
             sys.exit("Projektschranke nicht gespeichert: " + str(error))
         print(f"Gespeichert (Projekt {project_name}): {gate_env}={parsed}")
-    _gates_show(project_name)
+    print_gates_status(project_name)
 
 
 def cmd_harness(action="status", name=None, out=None):

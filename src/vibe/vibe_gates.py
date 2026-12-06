@@ -211,6 +211,25 @@ def effective(state: Optional[str] = None, project: Optional[str] = None) -> dic
     }
 
 
+def gates_view(
+    state: Optional[str] = None,
+    project: Optional[str] = None,
+    project_name: Optional[str] = None,
+) -> dict[str, Any]:
+    """Reine Anzeigedaten der wirksamen Schranken; keine Ausgabe.
+
+    ``effective`` wird genau einmal ausgewertet. ``where`` ist der Zusatz für
+    die Überschrift und leer, wenn kein Projektname angegeben ist.
+    """
+    result = effective(state, project)
+    return {
+        "project": project_name,
+        "where": f" (Projekt: {project_name})" if project_name else "",
+        "gates": result["gates"],
+        "problems": result["problems"],
+    }
+
+
 def save(state: Optional[str], key: str, value: Any) -> Any:
     """Schreibt eine globale Schranke atomar und liefert den normierten Wert.
 

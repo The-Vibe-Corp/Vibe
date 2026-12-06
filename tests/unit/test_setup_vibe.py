@@ -53,6 +53,7 @@ LAUNCHER_FILES = (
 )
 PACKAGE_FILES = (
     "__init__.py",
+    "output.py",
     "vibe_agent_rules.py",
     "vibe_agents.py",
     "vibe_autonomous.py",

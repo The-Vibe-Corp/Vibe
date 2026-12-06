@@ -92,6 +92,16 @@ MOVED_FROM_CORE = (
     "github_status",
 )
 
+# GH-230: rendering moved to the CLI layer and the data helpers to their domain
+# modules. ``vibe_core`` must not define these names or call ``print`` anymore.
+MOVED_DISPLAY_FUNCTIONS = (
+    "_model_detail",
+    "_model_sources",
+    "_model_value",
+    "_gates_show",
+    "col",
+)
+
 # ``vibe_core`` re-export -> the domain module that owns the object.
 FACADE_IDENTITIES = {
     "run": "vibe_git",
@@ -122,6 +132,22 @@ def module_functions(path):
         for node in tree.body
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
     }
+
+
+def module_assignments(path):
+    """Names assigned directly at module scope (not imports)."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    names = set()
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            names.update(
+                target.id
+                for target in node.targets
+                if isinstance(target, ast.Name)
+            )
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            names.add(node.target.id)
+    return names
 
 
 def load(name):
@@ -165,6 +191,37 @@ class CoreFacadeSourceTest(unittest.TestCase):
             line_count,
             MAX_CORE_LINES,
             f"vibe_core.py has {line_count} lines; the facade ceiling is {MAX_CORE_LINES}",
+        )
+
+    def test_core_source_has_no_print_calls(self):
+        hits = [
+            f"{number}: {line.strip()}"
+            for number, line in enumerate(
+                CORE.read_text(encoding="utf-8").splitlines(), start=1)
+            if "print(" in line
+        ]
+        self.assertEqual(
+            [],
+            hits,
+            "vibe_core must not write to the console; rendering belongs to "
+            "the CLI layer (GH-230)",
+        )
+
+    def test_core_no_longer_defines_moved_display_helpers(self):
+        offenders = sorted(set(MOVED_DISPLAY_FUNCTIONS) & module_functions(CORE))
+        self.assertEqual(
+            [],
+            offenders,
+            "vibe_core still defines moved display helpers: "
+            + ", ".join(offenders),
+        )
+
+    def test_core_no_longer_defines_the_ansi_table(self):
+        self.assertNotIn(
+            "C",
+            module_assignments(CORE),
+            "vibe_core still defines the ANSI table C; it belongs to the "
+            "output module (GH-230)",
         )
 
 

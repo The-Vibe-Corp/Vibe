@@ -1048,7 +1048,7 @@ def _gates_view(project=None):
     zusätzlich ``default``, ``global`` und ``override`` je Schranke.
     """
     folder = vibe.ppath(project) if project else None
-    result = vibe_gates.effective(vibe_paths.current().state, folder)
+    result = vibe_gates.gates_view(vibe_paths.current().state, folder)
     global_data, _problem = vibe_gates.load(vibe_paths.current().state)
     env_data = vibe_gates.read_env(os.path.join(folder, ".vibe", "project.env")) if folder else {}
     gates, defaults, overrides, globals_ = {}, {}, {}, {}
