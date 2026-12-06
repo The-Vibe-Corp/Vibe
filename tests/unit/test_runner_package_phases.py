@@ -2172,7 +2172,9 @@ class RunnerArchitectureGuardTest(unittest.TestCase):
         "_package_verify_phase",
         "_package_finish_phase",
     )
-    GLOBALS = {"AGENT_PID", "_AGENT_PROC", "EXTERN_ENDED"}
+    # GH-237: Der Prozesszustand lebt in ``AgentProcess``; es bleibt keine
+    # zulässige ``global``-Anweisung mehr im Läufermodul.
+    GLOBALS = set()
     SECTION_FUNCTIONS = (
         "_prepare_remote",
         "_prepare_worktree",
@@ -2245,7 +2247,7 @@ class RunnerArchitectureGuardTest(unittest.TestCase):
                 self.assertIn("config", arguments, name)
                 self.assertIn("state", arguments, name)
 
-    def test_only_documented_process_handles_are_global(self):
+    def test_module_declares_no_global_statements(self):
         declared = set()
         for node in ast.walk(self.tree):
             if isinstance(node, ast.Global):

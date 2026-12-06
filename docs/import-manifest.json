@@ -2480,6 +2480,14 @@
    ],
    "datum": "2026-12-06",
    "grund": "GH-231: Der opencode-Health-Check server_health startet kein curl mehr und uebergibt das Kennwort nicht mehr als Kommandozeilenargument. Er nutzt den vorhandenen HTTP-Client http_get_json (RUN-104/GH-229), der um optionale Header erweitert wurde, und sendet die Basic-Auth-Anmeldung als Authorization-Header. Der Rueckfall auf /global/health bleibt auf Installationen ohne Kennwort beschraenkt; die Validierung von version/healthy und der Rueckgabetyp (JSON-Text oder None) bleiben unveraendert. Groesse und SHA-256 von src/vibe/vibe_core.py wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-237",
+   "dateien": [
+    "src/vibe/vibe_runner.py"
+   ],
+   "datum": "2026-12-06",
+   "grund": "GH-237 (RUN-103): Der Prozesslebenszyklus des Agenten liegt in der Klasse AgentProcess mit dem Modul-Singleton _active_agent; die Modul-Globals AGENT_PID, _AGENT_PROC und EXTERN_ENDED entfallen, der Signalpfad setzt _active_agent.ended. stop() beendet die Gruppe TERM -> AGENT_TERM_WAIT_SECONDS -> KILL und setzt den Handle zurueck. run_agent_in ist auf hoechstens 50 Zeilen reduziert und delegiert an _build_agent_command, _open_log, _spawn und _wait_and_collect; das Log-Handle wird per with auch bei einem Startfehler geschlossen. Verhalten, Sandbox-Argumente, Logtexte und Exitcodes bleiben unveraendert. Groesse und SHA-256 von src/vibe/vibe_runner.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme."
   }
  ],
  "files": [
@@ -2789,9 +2797,9 @@
    "sha256": "8e4f257ceda3e17e63189930d5b181edf9db6220db630fa1c87111e0864fd361"
   },
   {
-   "bytes": 151917,
+   "bytes": 153876,
    "path": "src/vibe/vibe_runner.py",
-   "sha256": "f62809f07b4ac5cec348da1a8ad073a93ddf9188559b3a3e90d9f881a968aace"
+   "sha256": "ab562b435a8724ceed10d6c9eab201620e91ce11006d192bf95ca4a442290a14"
   },
   {
    "bytes": 5287,

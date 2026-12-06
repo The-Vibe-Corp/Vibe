@@ -2662,10 +2662,10 @@ RUNNER_MODULE = PKG / "vibe_runner.py"
 # damit ein Fehlgriff nicht die Testgruppe trifft. Der Harness stellt die
 # Rennfenster-Lage her: ein signalignorierender Auftrag läuft in eigener
 # Prozessgruppe, während die aufgezeichnete Agentenkennung leer ist.
+# GH-237: Der Stopp läuft über eine echte ``AgentProcess``-Instanz.
 STOP_HARNESS = r'''#!/usr/bin/env python3
 import importlib.machinery
 import importlib.util
-import inspect
 import os
 import signal
 import subprocess
@@ -2690,41 +2690,10 @@ try:
 except Exception as error:  # noqa: BLE001 - Diagnose im Harness
     note("IMPORT_ERROR=%r" % (error,))
     raise SystemExit(2)
-func = getattr(module, "stop_agent_group", None)
-if not callable(func):
-    note("NO_STOP_FUNCTION")
+agent_class = getattr(module, "AgentProcess", None)
+if not isinstance(agent_class, type):
+    note("NO_AGENT_PROCESS_CLASS")
     raise SystemExit(2)
-params = list(inspect.signature(func).parameters)
-
-
-def set_agent_state(value):
-    for name in dir(module):
-        lower = name.lower()
-        if "agent" in lower and ("pid" in lower or "pgid" in lower):
-            current = getattr(module, name)
-            if isinstance(current, list):
-                setattr(module, name, [])
-            elif current is None or isinstance(current, (int, str)):
-                setattr(module, name, value)
-
-
-def set_running_job(popen):
-    found = False
-    for name in dir(module):
-        lower = name.lower()
-        current = getattr(module, name)
-        if isinstance(current, list) and "agent" in lower:
-            if "pid" in lower:
-                setattr(module, name, [popen.pid])
-            else:
-                setattr(module, name, [popen])
-            found = True
-        elif "agent" in lower and any(
-                token in lower for token in ("proc", "process", "job", "popen")):
-            setattr(module, name, popen)
-            found = True
-    return found
-
 
 victim = None
 if mode != "empty":
@@ -2739,28 +2708,22 @@ if mode != "empty":
             break
         time.sleep(0.02)
 
-running_handle = False
+agent = agent_class()
 if mode == "assigned":
-    set_agent_state(victim.pid)
+    agent.pid = victim.pid
+    agent.group = victim.pid
 elif mode == "fallback":
-    set_agent_state(None)
-    running_handle = set_running_job(victim)
+    agent.proc = victim
 
 try:
-    if params:
-        if mode == "assigned":
-            func(victim.pid)
-        elif mode == "fallback" and not running_handle:
-            # Der Aufrufer hat den Auftrag im Rennfenster entdeckt und reicht
-            # die PGID weiter; die aufgezeichnete Kennung bleibt leer.
-            func(victim.pid)
-        else:
-            func(None)
-    else:
-        func()
+    agent.stop()
     note("STOP_RC=0")
 except Exception as error:  # noqa: BLE001 - Diagnose im Harness
     note("STOP_ERROR=%r" % (error,))
+
+note("AFTER_PID=%r" % (agent.pid,))
+note("AFTER_GROUP=%r" % (agent.group,))
+note("AFTER_PROC_NONE=%d" % (1 if agent.proc is None else 0))
 
 alive = False
 if victim is not None:
@@ -2790,14 +2753,14 @@ class StopAgentGroupFallbackTest(unittest.TestCase):
     """Review Medium 2 (Runde 2): Stopp im Rennfenster nach dem Auftragsstart.
 
     Zwischen dem Start des Auftrags und der Zuweisung der Agentenkennung kann
-    ein Signal-Trap feuern; ``stop_agent_group`` sieht dann eine leere
-    Kennung. Kehrt sie in dieser Lage wirkungslos zurück, läuft die bereits
-    gestartete Agentengruppe als Waise weiter — der vom Arbeitspaket
+    ein Signal-Trap feuern; die ``AgentProcess``-Instanz sieht dann eine leere
+    Kennung. Kehrt ``stop()`` in dieser Lage wirkungslos zurück, läuft die
+    bereits gestartete Agentengruppe als Waise weiter — der vom Arbeitspaket
     ausgeschlossene Zustand. Das Mikrosekunden-Fenster selbst ist von außen
     nicht steuerbar (dafür bleibt ``StopAroundStartTest`` der
     E2E-Verhaltensanker); diese Fälle prüfen die deterministisch prüfbare
-    Schnittstelle der echten Python-Funktion ``stop_agent_group`` aus
-    ``bin/vibe_runner.py``: Auftrag läuft in eigener Prozessgruppe, die
+    Schnittstelle der echten Klasse ``AgentProcess`` aus
+    ``src/vibe/vibe_runner.py``: Auftrag läuft in eigener Prozessgruppe, die
     aufgezeichnete Kennung ist leer, der Stopp wird ausgelöst.
 
     Der Opferprozess ignoriert HUP und TERM, schreibt Lebenszeichen und
@@ -2859,7 +2822,7 @@ class StopAgentGroupFallbackTest(unittest.TestCase):
         return [int(value)] if value.isdigit() else []
 
     def run_harness(self, mode, timeout=40):
-        """Startet den Python-Harness mit der echten ``stop_agent_group``."""
+        """Startet den Python-Harness mit der echten ``AgentProcess``."""
         self.process = subprocess.Popen(
             [
                 sys.executable,
@@ -2908,12 +2871,13 @@ class StopAgentGroupFallbackTest(unittest.TestCase):
     def test_stop_with_unassigned_agent_pid_kills_the_running_job(self):
         """Leere Kennung bei laufendem Auftrag: die Gruppe endet trotzdem.
 
-        Vorbedingung: echte ``stop_agent_group`` aus ``vibe_runner.py``; ein
+        Vorbedingung: echte ``AgentProcess`` aus ``vibe_runner.py``; ein
         signalignorierender Auftrag läuft in eigener Prozessgruppe; die
-        aufgezeichnete Kennung ist leer (Rennfenster-Simulation).
-        Aktion: Stopp im Fenster auslösen.
+        aufgezeichnete Kennung ist leer, nur der Prozess-Handle ist gesetzt
+        (Rennfenster-Simulation).
+        Aktion: ``AgentProcess.stop()`` im Fenster auslösen.
         Erwartung: Der Auftrag endet vollständig (TERM genügt nicht,
-        KILL-Eskalation beendet).
+        KILL-Eskalation beendet); die Instanz ist danach zurückgesetzt.
         Fehlerfall: Der Auftrag überlebt als Waise, oder der Stopp greift
         nicht.
         """
@@ -2921,16 +2885,19 @@ class StopAgentGroupFallbackTest(unittest.TestCase):
 
         self.assertIn("STOP_RC=0", output, output)
         self.assertIn("VICTIM_ALIVE=0", output, output)
+        self.assertIn("AFTER_PROC_NONE=1", output, output)
+        self.assertIn("AFTER_PID=''", output, output)
+        self.assertIn("AFTER_GROUP=''", output, output)
         self.wait_victim_dead(self.job_pid_of(output))
 
     def test_stop_with_unassigned_agent_pid_and_no_jobs_is_harmless(self):
         """Leere Kennung ohne laufende Aufträge: wirkungslos und fehlerfrei.
 
-        Vorbedingung: echte ``stop_agent_group``; die Kennung ist leer; keine
+        Vorbedingung: echte ``AgentProcess``; die Kennung ist leer; keine
         Hintergrundaufträge.
-        Aktion: direkter Aufruf von ``stop_agent_group`` (derselbe Einstieg,
+        Aktion: direkter Aufruf von ``AgentProcess.stop()`` (derselbe Einstieg,
         den der Trap mit leerer Kennung nimmt).
-        Erwartung: Die Funktion kehrt ohne Fehler zurück; der aufrufende
+        Erwartung: Die Methode kehrt ohne Fehler zurück; der aufrufende
         Prozess läuft weiter und bleibt unangetastet.
         Fehlerfall: Abbruch oder Selbstverletzung der eigenen Gruppe.
         """
@@ -2938,16 +2905,19 @@ class StopAgentGroupFallbackTest(unittest.TestCase):
 
         self.assertEqual(self.process.returncode, 0, output)
         self.assertIn("STOP_RC=0", output, output)
+        self.assertIn("AFTER_PROC_NONE=1", output, output)
+        self.assertIn("AFTER_PID=''", output, output)
+        self.assertIn("AFTER_GROUP=''", output, output)
         self.assertIn("AFTER_MARKER", output, output)
 
     def test_stop_with_assigned_agent_pid_kills_that_group(self):
         """Normalpfad mit gesetzter Kennung endet die Auftragsguppe weiter.
 
-        Vorbedingung: echte ``stop_agent_group``; der Auftrag läuft und ist
+        Vorbedingung: echte ``AgentProcess``; der Auftrag läuft und ist
         als Agentenkennung eingetragen (Lage nach der Zuweisung).
-        Aktion: direkter Aufruf von ``stop_agent_group``.
+        Aktion: direkter Aufruf von ``AgentProcess.stop()``.
         Erwartung: Die Gruppe endet trotz ignorierter TERM-Signale; die
-        Funktion meldet Erfolg.
+        Methode meldet Erfolg und setzt die Kennung zurück.
         Fehlerfall: Überlebender Auftrag oder gebrochener Normalpfad durch
         eine künftige Fallback-Änderung.
         """
@@ -2956,6 +2926,8 @@ class StopAgentGroupFallbackTest(unittest.TestCase):
         self.assertEqual(self.process.returncode, 0, output)
         self.assertIn("STOP_RC=0", output, output)
         self.assertIn("VICTIM_ALIVE=0", output, output)
+        self.assertIn("AFTER_PID=''", output, output)
+        self.assertIn("AFTER_GROUP=''", output, output)
         self.wait_victim_dead(self.job_pid_of(output))
 
 # ===========================================================================
