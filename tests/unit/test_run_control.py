@@ -2685,6 +2685,7 @@ try:
         "vibe_runner_stop_under_test", runner_path)
     spec = importlib.util.spec_from_loader(loader.name, loader)
     module = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = module
     loader.exec_module(module)
 except Exception as error:  # noqa: BLE001 - Diagnose im Harness
     note("IMPORT_ERROR=%r" % (error,))

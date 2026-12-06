@@ -135,6 +135,75 @@ def write_agents(agents_dir, *names):
         )
 
 
+# GH-232: Laufzustand ist ein explizites Objekt. Diese Baufunktionen liefern
+# einen vollständigen ``RunConfig``/``PackageState``/``RunSummary`` aus dem
+# geladenen Läufermodul, damit Tests keine Modul-Globals mehr setzen müssen.
+RUN_CONFIG_REQUIRED = (
+    "project",
+    "vibe_root",
+    "install",
+    "runtime",
+    "verify_dir",
+    "bin_dir",
+    "runs_py",
+    "packages_py",
+    "opencode_port",
+    "password_file",
+    "curl_auth",
+    "has_server_password",
+    "opencode_server_password",
+    "name",
+    "log",
+    "verify_log",
+    "pause_flag",
+    "report_path",
+    "server_json",
+    "server_log",
+    "server_pid_file",
+    "server_failed_file",
+)
+
+
+def runner_config(module, **overrides):
+    """Baut den unveränderlichen Lauf-Kontext des geladenen Läufermoduls."""
+    values = {
+        "project": "",
+        "vibe_root": "",
+        "install": "",
+        "runtime": "",
+        "verify_dir": "",
+        "bin_dir": "",
+        "runs_py": "",
+        "packages_py": "",
+        "opencode_port": "4096",
+        "password_file": "",
+        "curl_auth": (),
+        "has_server_password": 0,
+        "opencode_server_password": "",
+        "name": "",
+        "log": "",
+        "verify_log": "",
+        "pause_flag": "",
+        "report_path": "",
+        "server_json": "",
+        "server_log": "",
+        "server_pid_file": "",
+        "server_failed_file": "",
+    }
+    values.update(overrides)
+    return module.RunConfig(**values)
+
+
+def runner_state(module, **overrides):
+    """Baut den pro Paket veränderlichen Zustand."""
+    return module.PackageState(**overrides)
+
+
+def runner_summary(module, **overrides):
+    """Baut den laufweiten Zustand und Zähler."""
+    return module.RunSummary(**overrides)
+
+
 STAMP = "2026-01-01T00:00:00+00:00"
 
 

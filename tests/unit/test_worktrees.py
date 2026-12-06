@@ -749,20 +749,29 @@ class CleanupSandboxStateWiringTest(unittest.TestCase):
             "vibe_runner_cleanup_under_test", str(PKG / "vibe_runner.py"))
         spec = importlib.util.spec_from_loader(loader.name, loader)
         module = importlib.util.module_from_spec(spec)
+        sys.modules[loader.name] = module
         loader.exec_module(module)
-        module.P = "/projekt"
-        module.WT = "/arbeitskopie"
-        module.BRANCH = "feature/test/f1"
-        module.PACKAGES_PY = "/toolchain/bin/vibe_packages.py"
-        module.CONTINUE_SESSION = continue_session
+        config = support.runner_config(
+            module,
+            project="/projekt",
+            packages_py="/toolchain/bin/vibe_packages.py",
+            continue_session=continue_session,
+        )
+        state = support.runner_state(
+            module,
+            worktree="/arbeitskopie",
+            branch="feature/test/f1",
+        )
         recorded = {}
 
-        def capture(argv, cwd=None, env=None):
+        def capture(*args, **kwargs):
+            argv = next(
+                (value for value in args if isinstance(value, list)), [])
             recorded["argv"] = list(argv)
             return 0, ""
 
         module._capture_stdout = capture
-        module.cleanup_worktree()
+        module.cleanup_worktree(config, state)
         return recorded["argv"]
 
     def test_continuing_a_session_keeps_the_sandbox_state(self):

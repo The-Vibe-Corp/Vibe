@@ -10,6 +10,7 @@ lokalen Bare-Remote abgeschlossen; es gibt keine Netz- oder Modellzugriffe.
 import ast
 import importlib.machinery
 import importlib.util
+import inspect
 import os
 import subprocess
 import sys
@@ -203,30 +204,26 @@ class PrivateServerBaselineSandboxTest(unittest.TestCase):
         self.password = self.root / "opencode.password"
         self.password.write_text("geheim\n", encoding="utf-8")
         self.port = 43987
-        self._saved_globals = {}
-        for name, value in (
-            ("P", str(self.worktree)),
-            ("RUNTIME", str(self.root)),
-            ("BIN", str(REPO / "bin")),
-            ("SANDBOX_STATE", "on"),
-            ("BASELINE", str(self.baseline)),
-            ("SERVER_JSON", str(self.server_json)),
-            ("SERVER_PID_FILE", str(self.server_pid)),
-            ("SERVER_LOG", str(self.server_log)),
-            ("OPENCODE_SERVER_PASSWORD", "geheim"),
-            ("PASSWORD_FILE", str(self.password)),
-            ("PACKAGES_PY", str(REPO / "src" / "vibe" / "vibe_packages.py")),
-            ("PACKAGE_BASE", "0" * 40),
-        ):
-            self._set_module_global(name, value)
+        self.config = support.runner_config(
+            self.module,
+            project=str(self.worktree),
+            runtime=str(self.root),
+            bin_dir=str(REPO / "bin"),
+            sandbox_state="on",
+            server_json=str(self.server_json),
+            server_pid_file=str(self.server_pid),
+            server_log=str(self.server_log),
+            opencode_server_password="geheim",
+            password_file=str(self.password),
+            packages_py=str(REPO / "src" / "vibe" / "vibe_packages.py"),
+        )
+        self.state = support.runner_state(
+            self.module,
+            worktree=str(self.worktree),
+            baseline=str(self.baseline),
+            package_base="0" * 40,
+        )
         self._saved_attributes = {}
-
-    def _set_module_global(self, name, value):
-        if name not in self._saved_globals:
-            self._saved_globals[name] = getattr(self.module, name)
-            self.addCleanup(
-                setattr, self.module, name, self._saved_globals[name])
-        setattr(self.module, name, value)
 
     def _patch(self, owner, name, value):
         key = (id(owner), name)
@@ -252,11 +249,29 @@ class PrivateServerBaselineSandboxTest(unittest.TestCase):
         self._patch(self.module.subprocess, "run", capture)
         self._patch(self.module.subprocess, "Popen", capture_popen)
 
+    def _call_with_optional_state(self, function, directory):
+        """Ruft eine Serverfunktion mit ``config`` und optional ``state`` auf.
+
+        Die Server-Helfer lesen die Baseline; der Vertrag nennt sie mit
+        ``config`` und Verzeichnis, die Baseline liegt aber im Paketzustand.
+        Solange diese Zuordnung offen ist, toleriert der Test beide Formen.
+        """
+        parameters = inspect.signature(function).parameters
+        if "state" in parameters:
+            return function(self.config, self.state, str(directory))
+        return function(self.config, str(directory))
+
     def start_server(self):
         self.install_fakes()
-        self.assertTrue(self.module.start_private_server(str(self.worktree)),
-                        "Der private Server wurde nicht gestartet")
+        self.assertTrue(
+            self._call_with_optional_state(
+                self.module.start_private_server, self.worktree),
+            "Der private Server wurde nicht gestartet")
         self.assertTrue(self.launched, "Kein Serverstart beobachtet")
+
+    def server_healthy(self, directory=None):
+        return self._call_with_optional_state(
+            self.module.private_server_healthy, directory or self.worktree)
 
     def test_server_sandbox_binds_the_worktree_and_the_baseline_writable(self):
         """start_private_server übergibt die Baseline dem Sandbox-Wrapper.
@@ -308,7 +323,7 @@ class PrivateServerBaselineSandboxTest(unittest.TestCase):
         wrapper = sandbox_wrapper_index(argv)
         self.assertIsNotNone(wrapper, "Sandbox-Wrapper fehlt: " + repr(argv))
         self.assertEqual(
-            argv[wrapper + 1], str(self.module.P),
+            argv[wrapper + 1], self.config.project,
             "P muss Projekt-Positional bleiben: " + repr(argv))
         self.assertIn(
             ("--write-dir", os.path.realpath(str(self.worktree))),
@@ -328,7 +343,7 @@ class PrivateServerBaselineSandboxTest(unittest.TestCase):
         """
         self.start_server()
         self.assertTrue(
-            self.module.private_server_healthy(str(self.worktree)),
+            self.server_healthy(),
             "Server mit aktueller Baseline gilt nicht als gesund")
 
     def test_server_started_against_another_baseline_is_not_reused(self):
@@ -342,9 +357,9 @@ class PrivateServerBaselineSandboxTest(unittest.TestCase):
         self.start_server()
         other = self.root / "other-baseline"
         other.mkdir()
-        self.module.BASELINE = str(other)
+        self.state.baseline = str(other)
         self.assertFalse(
-            self.module.private_server_healthy(str(self.worktree)),
+            self.server_healthy(),
             "Server für eine andere Baseline wurde als gesund gewertet")
 
     def test_server_is_not_reused_when_the_baseline_inode_is_replaced(self):
@@ -365,7 +380,7 @@ class PrivateServerBaselineSandboxTest(unittest.TestCase):
         self.assertNotEqual(old_inode, self.baseline.stat().st_ino,
                             "Vorbedingung: neuer Inode muss sich unterscheiden")
         self.assertFalse(
-            self.module.private_server_healthy(str(self.worktree)),
+            self.server_healthy(),
             "Server mit ersetztem Baseline-Inode wurde als gesund gewertet")
 
     def test_server_without_baseline_is_not_reused_after_a_baseline_appears(self):
@@ -377,11 +392,11 @@ class PrivateServerBaselineSandboxTest(unittest.TestCase):
         Fehlerfall: Der Server ohne Baseline bleibt in Benutzung und die
         Baseline ist dort nicht schreibbar.
         """
-        self.module.BASELINE = ""
+        self.state.baseline = ""
         self.start_server()
-        self.module.BASELINE = str(self.baseline)
+        self.state.baseline = str(self.baseline)
         self.assertFalse(
-            self.module.private_server_healthy(str(self.worktree)),
+            self.server_healthy(),
             "Server ohne Baseline wurde trotz vorhandener Baseline verwendet")
 
     def test_server_with_baseline_is_not_reused_after_the_baseline_disappears(self):
@@ -394,9 +409,9 @@ class PrivateServerBaselineSandboxTest(unittest.TestCase):
         Baseline.
         """
         self.start_server()
-        self.module.BASELINE = ""
+        self.state.baseline = ""
         self.assertFalse(
-            self.module.private_server_healthy(str(self.worktree)),
+            self.server_healthy(),
             "Server mit Baseline wurde ohne Baseline weiterverwendet")
 
     def test_recreating_the_baseline_invalidates_the_running_server(self):
@@ -418,10 +433,10 @@ class PrivateServerBaselineSandboxTest(unittest.TestCase):
             return 0
 
         self._patch(self.module, "_run_logged", fake_logged)
-        self.assertTrue(self.module.ensure_baseline(),
+        self.assertTrue(self.module.ensure_baseline(self.config, self.state),
                         "Baseline-Neuerzeugung schlug fehl")
         self.assertFalse(
-            self.module.private_server_healthy(str(self.worktree)),
+            self.server_healthy(),
             "Der laufende Server blieb nach der Baseline-Neuerzeugung gesund")
 
 
@@ -446,38 +461,28 @@ class RunnerModuleFixture(unittest.TestCase):
         self.runtime = self.root / "runtime"
         self.runtime.mkdir()
         self.log_path = self.root / "runner.log"
-        self._saved_globals = {}
-        for name, value in (
-            ("P", str(self.project)),
-            ("WT", str(self.worktree)),
-            ("RUNTIME", str(self.runtime)),
-            ("BIN", str(self.bin)),
-            ("LOG", str(self.log_path)),
-            ("SANDBOX_STATE", "on"),
-            ("BASELINE", ""),
-            ("RUNS_PY", ""),
-            ("PACKAGES_PY", str(REPO / "src" / "vibe" / "vibe_packages.py")),
-            ("NAME", "proj"),
-            ("ID", "F1"),
-            ("PACKAGE_BASE", support.git(
-                self.project, "rev-parse", "HEAD").stdout.strip()),
-            ("PRIVATE_SERVER", 0),
-            ("HARNESS", "opencode"),
-            ("SERVER_ARGS", []),
-            ("MODEL", ""),
-            ("MODEL_ARGS", []),
-            ("AGENT", "test-agent"),
-            ("RESUME_SESSION", ""),
-        ):
-            self._set_global(name, value)
+        self.config = support.runner_config(
+            self.module,
+            project=str(self.project),
+            runtime=str(self.runtime),
+            bin_dir=str(self.bin),
+            log=str(self.log_path),
+            sandbox_state="on",
+            packages_py=str(REPO / "src" / "vibe" / "vibe_packages.py"),
+            name="proj",
+            private_server=0,
+            harness="opencode",
+            agent="test-agent",
+        )
+        self.state = support.runner_state(
+            self.module,
+            package_id="F1",
+            worktree=str(self.worktree),
+            package_base=support.git(
+                self.project, "rev-parse", "HEAD").stdout.strip(),
+        )
+        self.summary = support.runner_summary(self.module, server_args=[])
         self._saved_attributes = {}
-
-    def _set_global(self, name, value):
-        if name not in self._saved_globals:
-            self._saved_globals[name] = getattr(self.module, name)
-            self.addCleanup(
-                setattr, self.module, name, self._saved_globals[name])
-        setattr(self.module, name, value)
 
     def _patch(self, owner, name, value):
         key = (id(owner), name)
@@ -505,7 +510,7 @@ class VerifyRunSandboxWiringTest(RunnerModuleFixture):
         calls = self.capture_run()
 
         code, _output = self.module.verify_run(
-            str(self.worktree), "true", capture=True)
+            self.config, str(self.worktree), "true", capture=True)
 
         self.assertEqual(code, 0)
         self.assertTrue(calls, "verify_run hat keinen Prozess gestartet")
@@ -519,7 +524,7 @@ class VerifyRunSandboxWiringTest(RunnerModuleFixture):
         calls = self.capture_run()
 
         code, _output = self.module.verify_run(
-            str(self.project), "true", capture=True)
+            self.config, str(self.project), "true", capture=True)
 
         self.assertEqual(code, 0)
         argv = calls[-1]
@@ -546,11 +551,10 @@ class AgentSandboxWiringTest(RunnerModuleFixture):
             return FakeAgent()
 
         self._patch(self.module.subprocess, "Popen", popen)
-        self._patch(
-            self.module, "_stream_agent_output",
-            lambda agent, directory: 0)
+        self._patch(self.module, "_stream_agent_output", lambda *args: 0)
 
-        code = self.module.run_agent_in(str(self.worktree), "prompt")
+        code = self.module.run_agent_in(
+            self.config, self.state, self.summary, str(self.worktree), "prompt")
 
         self.assertEqual(code, 0)
         self.assertTrue(calls, "run_agent_in hat keinen Prozess gestartet")
@@ -592,12 +596,14 @@ class RunAgentInSignalHandlingTest(RunnerModuleFixture):
     def _assert_stream_error_cleans_up_and_reraises(self, error, error_type):
         stop_calls = self._start_agent_and_record_stop()
 
-        def stream(agent, directory):
+        def stream(*args, **kwargs):
             raise error
 
         self._patch(self.module, "_stream_agent_output", stream)
         with self.assertRaises(error_type):
-            self.module.run_agent_in(str(self.worktree), "prompt")
+            self.module.run_agent_in(
+                self.config, self.state, self.summary,
+                str(self.worktree), "prompt")
         self.assertEqual(
             ["stop"], stop_calls,
             "stop_agent_group muss im Fehlerpfad genau einmal laufen")
@@ -670,11 +676,10 @@ class RunAgentInSignalHandlingTest(RunnerModuleFixture):
         falschen Code.
         """
         stop_calls = self._start_agent_and_record_stop()
-        self._patch(
-            self.module, "_stream_agent_output",
-            lambda agent, directory: 7)
+        self._patch(self.module, "_stream_agent_output", lambda *args: 7)
 
-        code = self.module.run_agent_in(str(self.worktree), "prompt")
+        code = self.module.run_agent_in(
+            self.config, self.state, self.summary, str(self.worktree), "prompt")
 
         self.assertEqual(7, code)
         self.assertEqual(
@@ -786,8 +791,8 @@ class MergePackageGitConfigGuardTest(RunnerModuleFixture):
             self.module, "_capture_stdout",
             lambda *args, **kwargs: (0, "feature/test/f1"))
 
-        def fake_logged(argv, cwd=None, env=None):
-            os.makedirs(self.module.BASELINE, exist_ok=True)
+        def fake_logged(*args, **kwargs):
+            os.makedirs(self.state.baseline, exist_ok=True)
             return 0
 
         self._patch(self.module, "_run_logged", fake_logged)
@@ -802,13 +807,13 @@ class MergePackageGitConfigGuardTest(RunnerModuleFixture):
 
     def create_worktree(self):
         self.assertTrue(
-            self.module.create_worktree(),
+            self.module.create_worktree(self.config, self.state),
             "Arbeitskopie konnte nicht angelegt werden")
 
     def test_unchanged_git_config_allows_the_merge(self):
         self.create_worktree()
 
-        self.assertTrue(self.module.merge_package())
+        self.assertTrue(self.module.merge_package(self.config, self.state))
         self.assertEqual(len(self.merge_calls), 1)
 
     def test_changed_git_config_blocks_the_merge(self):
@@ -820,7 +825,7 @@ class MergePackageGitConfigGuardTest(RunnerModuleFixture):
             encoding="utf-8",
         )
 
-        self.assertFalse(self.module.merge_package())
+        self.assertFalse(self.module.merge_package(self.config, self.state))
         self.assertEqual(
             self.merge_calls, [],
             "Der Merge wurde trotz veränderter Git-Config ausgeführt")

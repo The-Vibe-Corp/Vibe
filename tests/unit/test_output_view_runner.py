@@ -386,20 +386,15 @@ class AgentOutputStreamingTest(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.log_path = self.root / "vibe.log"
         self.module = load_runner_module()
-        self.old_log = self.module.LOG
-        self.old_filter = self.module.STREAM_FILTER
-        self.addCleanup(self._restore_module_state)
-        self.module.LOG = str(self.log_path)
+        self.config = support.runner_config(
+            self.module, log=str(self.log_path))
         # Einfacher Pfad: keine Filter-Pipeline, die Pipe wird direkt gelesen.
-        self.module.STREAM_FILTER = ["cat"]
+        self.summary = support.runner_summary(
+            self.module, stream_filter=["cat"])
         # _stream_agent_output spiegelt jede Zeile zusätzlich nach stdout.
         self.stdout = StringIO()
         self.addCleanup(setattr, sys, "stdout", sys.stdout)
         sys.stdout = self.stdout
-
-    def _restore_module_state(self):
-        self.module.LOG = self.old_log
-        self.module.STREAM_FILTER = self.old_filter
 
     def _log_bytes(self):
         try:
@@ -435,7 +430,7 @@ class AgentOutputStreamingTest(unittest.TestCase):
         def stream_output():
             try:
                 result["code"] = self.module._stream_agent_output(
-                    agent, str(self.root))
+                    self.config, self.summary, agent, str(self.root))
             except BaseException as exc:  # noqa: BLE001 - im Thread sichtbar machen
                 result["error"] = exc
 
@@ -732,115 +727,98 @@ class StreamCaptureTest(StreamCaptureFixture):
         self.assertEqual("läuft", overview[0].get("state_label"), overview[0])
 
 
-class RunnerWiringTextTest(unittest.TestCase):
-    """AK5: ``bin/vibe_runner.py`` übergibt die Erfassungsargumente richtig."""
+class RunnerWiringTest(unittest.TestCase):
+    """AK5: ``_build_stream_filter(config, summary, ...)`` liefert die
+    Erfassungsargumente als Verhalten, nicht als Quelltextmuster."""
 
-    @classmethod
-    def setUpClass(cls):
-        cls.text = RUNNER_ap19.read_text(encoding="utf-8")
-        start = cls.text.find("def _build_stream_filter(")
-        if start < 0:
-            cls.builder = ""
-        else:
-            end = cls.text.find("\ndef ", start + 1)
-            cls.builder = cls.text[start:end if end >= 0 else len(cls.text)]
-        cls.calls = [
-            match.start()
-            for match in re.finditer(
-                r"(?m)^\s*STREAM_FILTER(?:\[:\])?\s*=\s*"
-                r"_build_stream_filter\(",
-                cls.text)
-        ]
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.runs_py = self.root / "vibe_runs.py"
+        self.runs_py.write_text("", encoding="utf-8")
+        self.module = load_runner_module()
+        self.config = self.build_config()
+        self.summary = support.runner_summary(self.module)
 
-    def test_filter_is_configured_twice(self):
-        """Vorbedingung: Läufermodul gelesen.
-        Aktion: Zuweisungen an ``STREAM_FILTER`` zählen.
-        Erwartung: mindestens zwei — vor und nach ``register_start``.
-        Fehlerfall: nur ein Filteraufruf, Paketsessions blieben ohne Lauf-ID.
-        """
-        self.assertTrue(self.builder, "_build_stream_filter fehlt")
-        self.assertGreaterEqual(
-            len(self.calls), 2,
-            "STREAM_FILTER wird nur einmal aus _build_stream_filter gesetzt; "
-            "nach register_start fehlt die Lauf-ID: " + repr(self.calls),
+    def build_config(self, **overrides):
+        values = dict(
+            project="/projekt",
+            runtime="/laufzeit",
+            name="proj",
+            agent="test-agent",
+            harness="opencode",
+            run_id="lauf-4711",
+            log="/laufzeit/proj.log",
+            runs_py=str(self.runs_py),
         )
+        values.update(overrides)
+        return support.runner_config(self.module, **values)
+
+    def pairs(self, argv):
+        return dict(zip(argv, argv[1:]))
 
     def test_preflight_filter_captures_without_run_id(self):
-        """Vorbedingung: Filterbau und erste Zuweisung (Start-Preflight).
-        Aktion: Argumente und Aufruf prüfen.
+        """Vorbedingung: ``with_run=False`` ohne Arbeitskopie.
+        Aktion: Filter bauen.
         Erwartung: ``--sessions`` samt ``sessions.json`` sowie Projekt,
-        Name, Agent und Harness; ``--session-run`` nur bei ``with_run``;
-        der erste Aufruf steht vor ``register_start`` und übergibt keine
-        Lauf-ID.
+        Name, Agent und Harness; keine Lauf-ID.
         Fehlerfall: Preflight-Sessions tragen eine falsche/fehlende Zuordnung
         oder werden gar nicht erfasst.
         """
-        self.assertRegex(
-            self.builder,
-            r'"--sessions"\s*,\s*os\.path\.join\(\s*RUNTIME\s*,\s*'
-            r'"sessions\.json"\s*\)',
-            "--sessions nutzt nicht RUNTIME/sessions.json: "
-            + self.builder[:800])
-        for flag, variable in (
-            ("--session-project", "P"),
-            ("--session-name", "NAME"),
-            ("--session-agent", "AGENT"),
-            ("--session-harness", "HARNESS"),
-        ):
-            self.assertRegex(
-                self.builder,
-                r'"%s"\s*,\s*%s\b' % (re.escape(flag), variable),
-                f"{flag} ist nicht mit {variable} verdrahtet: "
-                + self.builder[:800])
-        self.assertEqual(
-            self.builder.count('"--session-run"'), 1,
-            "Der Filterbau darf --session-run nur an einer Stelle führen")
-        self.assertRegex(
-            self.builder,
-            r'if with_run:\s*\n\s*arguments\.extend\('
-            r'\["--session-run",\s*RUN_ID\]\)',
-            "--session-run ist nicht an with_run gebunden: "
-            + self.builder[:800])
-        register = re.search(r"(?m)^\s*register_start\(", self.text)
-        self.assertIsNotNone(
-            register, "Aufruf 'register_start' fehlt im Läufermodul")
-        self.assertLess(
-            self.calls[0], register.start(),
-            "Die erste Filterzuweisung steht nach register_start")
-        first_call = self.text[self.calls[0]:self.calls[1]]
-        self.assertNotIn(
-            "with_run=True", first_call,
-            "Der Start-Preflight übergibt eine Lauf-ID: " + first_call)
+        argv = self.module._build_stream_filter(self.config, self.summary)
 
-    def test_package_filter_runs_after_register_start_with_the_run_id(self):
-        """Vorbedingung: Filterbau und Aufruf nach ``register_start``.
-        Aktion: Position und Argumente prüfen.
-        Erwartung: nach ``register_start`` wird der Filter mit
-        ``with_run=True`` neu gesetzt und enthält ``--session-run`` samt
-        ``RUN_ID`` sowie ``--sessions``.
+        pairs = self.pairs(argv)
+        self.assertEqual(
+            os.path.join("/laufzeit", "sessions.json"),
+            pairs.get("--sessions"),
+            "--sessions nutzt nicht RUNTIME/sessions.json: " + repr(argv),
+        )
+        self.assertEqual("/projekt", pairs.get("--session-project"), argv)
+        self.assertEqual("proj", pairs.get("--session-name"), argv)
+        self.assertEqual("test-agent", pairs.get("--session-agent"), argv)
+        self.assertEqual("opencode", pairs.get("--session-harness"), argv)
+        self.assertNotIn("--session-run", argv)
+
+    def test_package_filter_contains_the_run_id_when_asked(self):
+        """Vorbedingung: ``with_run=True``.
+        Aktion: Filter bauen.
+        Erwartung: ``--session-run`` samt Lauf-ID.
         Fehlerfall: Paketsessions bleiben ohne Lauf-ID (Zustand „unbekannt“).
         """
-        register = re.search(r"(?m)^\s*register_start\(", self.text)
-        self.assertIsNotNone(
-            register, "Aufruf 'register_start' fehlt im Läufermodul")
-        after = [position for position in self.calls
-                 if position > register.start()]
-        self.assertTrue(
-            after,
-            "Nach register_start fehlt die Filterzuweisung; ohne sie tragen "
-            "Paketsessions keine Lauf-ID")
-        second = self.text[after[0]:after[1] if len(after) > 1 else len(self.text)]
-        self.assertIn(
-            "with_run=True", second,
-            "Der Paketfilter übergibt keine Lauf-ID: " + second[:600])
-        self.assertIn(
-            "--session-run", self.builder,
-            "Der Filterbau kennt --session-run nicht: " + self.builder[:600])
-        self.assertRegex(
-            self.builder, r'"--session-run"\s*,\s*RUN_ID',
-            "--session-run ist nicht mit RUN_ID verdrahtet: "
-            + self.builder[:600])
-        self.assertIn("--sessions", self.builder, self.builder[:600])
+        argv = self.module._build_stream_filter(
+            self.config, self.summary, with_run=True)
+
+        self.assertEqual("lauf-4711", self.pairs(argv).get("--session-run"), argv)
+
+    def test_worktree_filter_binds_the_package_context(self):
+        """Vorbedingung: ``with_worktree=True`` und ein Paketzustand.
+        Aktion: Filter bauen.
+        Erwartung: Arbeitskopie, Paket und Branch stehen im Filteraufruf.
+        Fehlerfall: Paketsessions landen ohne Arbeitskopie im Register.
+        """
+        state = support.runner_state(
+            self.module,
+            package_id="F1",
+            worktree="/arbeitskopie",
+            branch="feature/test/f1",
+        )
+
+        argv = self.module._build_stream_filter(
+            self.config, self.summary, with_run=True, with_worktree=True,
+            state=state)
+
+        pairs = self.pairs(argv)
+        self.assertEqual("/arbeitskopie", pairs.get("--session-worktree"), argv)
+        self.assertEqual("F1", pairs.get("--session-package"), argv)
+        self.assertEqual("feature/test/f1", pairs.get("--session-branch"), argv)
+
+    def test_missing_run_registry_keeps_the_plain_cat_filter(self):
+        """Ohne ``vibe_runs.py`` bleibt der Filter ``cat``."""
+        config = self.build_config(runs_py=str(self.root / "fehlt.py"))
+
+        self.assertEqual(
+            ["cat"], self.module._build_stream_filter(config, self.summary))
 
 
 class RunnerCaptureFixture(unittest.TestCase):

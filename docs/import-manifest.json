@@ -1,5 +1,13 @@
 {
  "aenderungen": [
+ {
+  "arbeitspaket": "GH-232",
+  "dateien": [
+   "src/vibe/vibe_runner.py"
+  ],
+  "datum": "2026-12-06",
+  "grund": "GH-232 (RUN-101): Der Zustand eines Paketlaufs liegt nicht mehr in 137 Modul-Globals, sondern in expliziten Objekten. RunConfig (frozen) traegt die einmalige Laufkonfiguration, PackageState den veraenderlichen Paketzustand, RunSummary den laufweiten Zustand und die Zaehler; Phasen- und Hilfsergebnisse sind eigene frozen Dataclasses (SelectResult, PrepareResult, AttemptResult, VerifyResult, RepairResult, FinishResult, PreflightResult, MergeConfigResult, RemotePullResult). Alle sechs _package_*_phase-Funktionen und _package_classify_retry nehmen (config, state, summary) und enthalten kein global; nur die RUN-103-Prozess-/Signal-Handles AGENT_PID, _AGENT_PROC und EXTERN_ENDED bleiben Modul-Globals, die vier unveraenderlichen Konstanten (VIBE_CLEAN_ENV, _QUESTION_BASE, _PROJECT_ENV_NOISE, _MODEL_RE) bleiben ebenfalls. Logtexte, Report, Zustandsdateien, Befehlsreihenfolgen, PR_URL-Auswertung, HASHFILE, _python-Realpath-Behandlung, tee-Schreibreihenfolge und register_finish(only_live=True) sind unveraendert; SERVER_ARGS, STREAM_FILTER und CONTINUE_PENDING liegen jetzt in RunSummary. Groesse und SHA-256 von src/vibe/vibe_runner.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-190/GH-189."
+ },
   {
    "arbeitspaket": "GH-240",
    "dateien": [
@@ -2773,9 +2781,9 @@
    "sha256": "8e4f257ceda3e17e63189930d5b181edf9db6220db630fa1c87111e0864fd361"
   },
   {
-   "bytes": 119099,
+   "bytes": 149786,
    "path": "src/vibe/vibe_runner.py",
-   "sha256": "3b8047b8b75247cae9c3a82278d4404d2324422d2656116288c2f159e6f8f280"
+   "sha256": "c98fc497feb30e95dc9a4d1eed9c0ac78802883ed254e2f8596c4f16ec14a575"
   },
   {
    "bytes": 5287,

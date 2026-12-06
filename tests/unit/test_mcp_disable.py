@@ -23,6 +23,9 @@ SRC = REPO / "src"
 MCP = SRC / "vibe" / "vibe_mcp.py"
 RUNNER = SRC / "vibe" / "vibe_runner.py"
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import runner_support as support  # noqa: E402
+
 LOCAL = {"type": "local", "command": ["echo"]}
 REMOTE = {"type": "remote", "url": "https://example.test/mcp"}
 
@@ -31,6 +34,9 @@ def load_module(path, name):
     loader = importlib.machinery.SourceFileLoader(name, str(path))
     spec = importlib.util.spec_from_loader(loader.name, loader)
     module = importlib.util.module_from_spec(spec)
+    # Dataclasses lösen ``sys.modules[cls.__module__]`` auf; das Modul muss
+    # deshalb vor dem Ausführen registriert sein.
+    sys.modules[loader.name] = module
     loader.exec_module(module)
     return module
 
@@ -159,16 +165,19 @@ class RunnerDisabledMcpPreferenceTest(DisabledConfigFixture):
     def setUp(self):
         super().setUp()
         self.runner = load_module(RUNNER, "vibe_runner_disable_under_test")
-        self.runner.P = str(self.project)
-        self.runner.VIBE_ROOT = str(self.vibe_root)
-        self.runner.RUNTIME = str(self.root / "runtime")
-        self.runner.LOG = str(self.root / "runtime" / "projekt.log")
+        self.config = support.runner_config(
+            self.runner,
+            project=str(self.project),
+            vibe_root=str(self.vibe_root),
+            runtime=str(self.root / "runtime"),
+            log=str(self.root / "runtime" / "projekt.log"),
+        )
 
     def prefer_private_server(self):
-        return self.runner._disabled_mcp_requires_private_server()
+        return self.runner._disabled_mcp_requires_private_server(self.config)
 
     def disabled_stubs(self):
-        return self.runner._mcp_disabled_stubs()
+        return self.runner._mcp_disabled_stubs(self.config)
 
     def test_preference_is_false_without_disabled_servers(self):
         self.write_config(self.global_base(), {"g-on": dict(LOCAL)})
