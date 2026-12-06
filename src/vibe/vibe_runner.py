@@ -1273,9 +1273,21 @@ def run_agent_in(directory, prompt, title=None):
     _AGENT_PROC = agent
     try:
         code = _stream_agent_output(agent, directory)
-    except BaseException:
-        # An interrupted stream (for example a broken pty while the runner is
-        # being stopped) must not leave the agent group behind.
+    except (KeyboardInterrupt, SystemExit):
+        # Abort signals must not be treated like a normal stream failure, but
+        # an interrupted stream (for example a broken pty while the runner is
+        # being stopped) must not leave the agent group behind either.
+        stop_agent_group()
+        raise
+    except (OSError, ValueError):
+        # Expected stream failures (closed pty/pipe, broken log handle) clean
+        # up the group and still propagate.
+        stop_agent_group()
+        raise
+    except Exception:  # noqa: BLE001 - never orphan the agent group
+        # Safety net for unexpected normal errors. Abort signals are no
+        # ``Exception`` subclasses and are handled explicitly above, so they
+        # never reach this branch.
         stop_agent_group()
         raise
     finally:

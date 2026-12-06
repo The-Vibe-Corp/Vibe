@@ -1,6 +1,14 @@
 {
  "aenderungen": [
  {
+  "arbeitspaket": "GH-190",
+  "dateien": [
+   "src/vibe/vibe_runner.py"
+  ],
+  "datum": "2026-12-06",
+  "grund": "GH-190: Der Stream-Block in run_agent_in faengt keine BaseException mehr. KeyboardInterrupt und SystemExit werden explizit behandelt und nach stop_agent_group() weitergereicht; erwartete OSError/ValueError sowie ein Exception-Sicherheitsnetz raeumen die Agentengruppe ebenfalls auf. Groesse und SHA-256 von src/vibe/vibe_runner.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173."
+ },
+ {
   "arbeitspaket": "GH-183",
   "dateien": [
    "src/vibe/vibe_cli.py",
@@ -2716,9 +2724,9 @@
    "sha256": "364328556513c7448fcf418347645f58d44e24b8d391789807db084c0497a910"
   },
   {
-   "bytes": 108477,
+   "bytes": 109071,
    "path": "src/vibe/vibe_runner.py",
-   "sha256": "6a9b6f243ff9b7fe0a91da2d9962cc6feb5c7d87510764534740232d63dc25a6"
+   "sha256": "7c8d125463f12921b771d76f207cf2c3701d6a4349761979f1142227752ceb64"
   },
   {
    "bytes": 5287,
