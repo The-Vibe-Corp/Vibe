@@ -51,6 +51,12 @@ from typing import Any
 # ist sys.path[0]); aus ihr kommt die gemeinsame Verzeichnis-Fsync-Hilfe.
 import vibe_storage
 
+vibe_core: Any
+try:  # Ohne vollständige Installation bleibt vibe_runs lauffähig.
+    import vibe_core
+except ImportError:  # pragma: no cover - Installation ohne vibe_core
+    vibe_core = None
+
 vibe_tickets: Any
 try:  # Neues Modul: ohne Installation bleibt vibe_runs importierbar.
     import vibe_tickets
@@ -1511,6 +1517,39 @@ def finish_package(project, package_id, runtime, forget=True):
     if forget:
         SessionRegistry(runtime).forget_sessions(sessions)
     return sessions
+
+
+def migrate_project_sessions(project, runtime=None):
+    """Übernimmt eindeutige Sessionregister-Einträge in ein Projekt (GH-184).
+
+    Ein Eintrag wird nur übernommen, wenn er zum Projekt gehört, eine
+    Paketkennung trägt und das Paket im Projekt existiert. Mehrdeutige,
+    fremde und nicht zuordenbare Einträge landen in ``skipped``; ihre
+    Reihenfolge entspricht dem Register. ``runtime`` ist der Laufzeitordner
+    des Registers (Standard: ``vibe_core.LOGS``).
+    """
+    if runtime is None:
+        runtime = vibe_core.LOGS
+    project_real = os.path.realpath(project)
+    adopted, skipped = [], []
+    for entry in SessionRegistry(runtime).all():
+        session = str(entry.get("session") or "")
+        pid = str(entry.get("package_id") or "")
+        owner = os.path.realpath(str(entry.get("project") or ""))
+        if owner != project_real or not pid:
+            skipped.append(session)
+            continue
+        record = vibe_tickets.find(vibe_tickets.load(project), pid)
+        if record is None:
+            skipped.append(session)
+            continue
+        try:
+            vibe_tickets.attach_session(project, pid, session)
+        except (OSError, ValueError):
+            skipped.append(session)
+            continue
+        adopted.append(session)
+    return adopted, skipped
 
 
 def resume_session_for_package(project, package_id):
