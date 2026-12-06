@@ -44,6 +44,11 @@
           "signature": "sha256:eac96ab3fec76c60ac6ae803f9a4a1f3ceac1899a2070b64d11097ad64ca8255"
         },
         {
+          "module": "tests.unit.test_github",
+          "class": "ValueError",
+          "signature": "sha256:f662ed9c5247e723191b650bd6b47c582222d77b92f0ac3541b3ca6a99725cb4"
+        },
+        {
           "module": "tests.unit.test_github_issues",
           "class": "AssertionError",
           "signature": "sha256:05d45da93c4fb248cda2d6762db77f114cc70f49644010a07c5f3e0d98c886b5"
@@ -52,6 +57,11 @@
           "module": "tests.unit.test_github_runner",
           "class": "AssertionError",
           "signature": "sha256:530eef00e6f7a4e8a706f94cb7b40cd310a39be3710270424f354719ee214b46"
+        },
+        {
+          "module": "tests.unit.test_github_runner",
+          "class": "ValueError",
+          "signature": "sha256:907f5a446d107ac8838d22c9e4bcae0339e339b00076171023198ec7293c3090"
         },
         {
           "module": "tests.unit.test_install_lifecycle",
@@ -69,6 +79,11 @@
           "signature": "sha256:4898f355a9fb43ec8f45d52284a4b9c10371eae4b14f83fe18d2d817799c042b"
         },
         {
+          "module": "tests.unit.test_private_server",
+          "class": null,
+          "signature": "sha256:140ad7a05b5d917e1358d601e59e2d66ac538d3c877e24668221d1b4f08de555"
+        },
+        {
           "module": "tests.unit.test_project_guide",
           "class": "AssertionError",
           "signature": "sha256:00df2859e24cd4e39b2bdf020dc399805e5f05c1c472107aa524c650b767294d"
@@ -77,6 +92,11 @@
           "module": "tests.unit.test_project_management",
           "class": "FileNotFoundError",
           "signature": "sha256:9c8a9d2f8da2fb1abb52cce4b0fb7247f9eaae582508025a93db0bc5fafe7a0f"
+        },
+        {
+          "module": "tests.unit.test_project_view",
+          "class": "ValueError",
+          "signature": "sha256:8f1ac5ef5131f922e07280e7cc4c4435f5ce69464968623e52ca86e2e8008b93"
         },
         {
           "module": "tests.unit.test_rebuild_profile",

@@ -1,6 +1,14 @@
 {
  "aenderungen": [
  {
+  "arbeitspaket": "GH-189",
+  "dateien": [
+   "bin/vibe_runner.py"
+  ],
+  "datum": "2026-12-06",
+  "grund": "GH-189: _run_package_loop() in bin/vibe_runner.py ist in klar benannte Phasen zerlegt (Auswahl, Vorbereitung, Versuchssteuerung, Pruefung/Reparatur, Abschluss, Fehlerklassifikation); die aeussere Paket- und die Versuchsschleife behalten ihre Abbruchziele, Statusstrings ersetzen die frueheren Spruenge, und Meldungstexte, Reihenfolgen, Retry-/Pause-/Stop-Semantik sowie alle Modul-Globals bleiben unveraendert. Groesse und SHA-256 von bin/vibe_runner.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173/GH-150."
+ },
+  {
   "arbeitspaket": "GH-210",
   "dateien": [
    "bin/vibe-web.py",
@@ -2203,9 +2211,9 @@
    "sha256": "8b4f5850bc31cb687e688169e6e92bfec34484867afcc60be5d83a7ea676f9c1"
   },
   {
-   "bytes": 110158,
+   "bytes": 107856,
    "path": "bin/vibe_runner.py",
-   "sha256": "a5429b670c8f034bad60e4aa41ba6b134a24c59f4ec0707afb296366b12a305a"
+   "sha256": "7d558a891381e6eb8902aed34a8d44b306363a7c9d3e7f090988326030dd770e"
   },
   {
    "bytes": 5287,

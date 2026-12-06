@@ -2538,538 +2538,601 @@ def _setup_environment():
     return True
 
 
-def _run_package_loop():
-    global PACKAGES, STOP, PAUSED, LAST_ID, SKIP, RC, CLASS
-    global LOG_START_LINE, BASE_SESSION, ATTEMPT_SESSION, STORED_SESSION
-    global ATTEMPT, PACKAGE_DONE, REPAIR_ROUNDS, REPAIR_ERROR
-    global REPAIR_FINDING, REPAIR_DETAILS, REPAIR_RC, PACKAGE_OK
-    global GH_COMPLETE_OUT, GH_COMPLETE_RC, GH_MERGE_OUT, GH_MERGE_RC
-    global PR_URL, WT_SESSION, REMOTE_PULL_OUT, REMOTE_OUT, REMOTE_MODE
-    global REMOTE_PREPARE_OUT, REMOTE_PREPARE_RC, PACKAGE_BASE
-    global DIRTY_NOW, RESUME_SESSION, CONTINUE_PENDING, PKG_HASH_PROJECT_ENV
-    global PROMPT
+def _package_select_phase():
+    """Prüft den Integrationsstand und wählt das nächste Arbeitspaket aus.
 
-    while PACKAGES < MAXP and STOP == 0:
-        check_hash()
-        if os.path.isfile(PAUSE_FLAG):
-            try:
-                os.unlink(PAUSE_FLAG)
-            except OSError:
-                pass
-            PAUSED = 1
-            if LAST_ID:
-                tee("PAUSE: Arbeitspaket %s beendet. Kein neues Paket " "gestartet." % LAST_ID)
-            else:
-                tee("PAUSE: Pause war vor dem Start angefordert. Kein " "Arbeitspaket gestartet.")
-            break
-        DIRTY_NOW = work_note_noise(git.status_porcelain(P))
-        if DIRTY_NOW and os.environ.get("VIBE_KEEP_CHANGES", "0") == "1":
-            tee(
-                "HINWEIS: Nicht committete Änderungen bleiben unverändert; "
-                "die Gesamtprüfung verlangt weiterhin einen sauberen "
-                "Integrationsstand."
-            )
-            DIRTY_NOW = ""
-        if DIRTY_NOW:
-            block_reason_value = "Integrationsstand ist nicht sauber: %s" % DIRTY_NOW
-            globals()["BLOCK_REASON"] = block_reason_value
-            record_block("INTEGRATION", block_reason_value)
-            tee("BLOCKIERT: %s" % block_reason_value)
-            STOP = 1
-            break
-        if not select_item():
-            tee("Keine offenen Arbeitspakete mehr.")
-            break
-        if ORDERED == 1:
-            tee("Auswahl aus projektweiser Priorisierung (PACKAGE_ORDER, " "verbindlich).")
-        if RESUME_PACKAGE and ID != RESUME_PACKAGE:
-            tee(
-                "HINWEIS: Resume-Paket %s ist nicht mehr offen (geschlossen); "
-                "normale Auswahl." % RESUME_PACKAGE
-            )
-        REMOTE_PREPARE_RC, REMOTE_PREPARE_OUT = _capture_stdout(
+    ``"break"`` beendet die äußere Paketschleife, ``"proceed"`` übergibt an
+    die Vorbereitung.
+    """
+    global PAUSED, DIRTY_NOW, STOP, BLOCK_REASON
+
+    check_hash()
+    if os.path.isfile(PAUSE_FLAG):
+        try:
+            os.unlink(PAUSE_FLAG)
+        except OSError:
+            pass
+        PAUSED = 1
+        if LAST_ID:
+            tee("PAUSE: Arbeitspaket %s beendet. Kein neues Paket " "gestartet." % LAST_ID)
+        else:
+            tee("PAUSE: Pause war vor dem Start angefordert. Kein " "Arbeitspaket gestartet.")
+        return "break"
+    DIRTY_NOW = work_note_noise(git.status_porcelain(P))
+    if DIRTY_NOW and os.environ.get("VIBE_KEEP_CHANGES", "0") == "1":
+        tee(
+            "HINWEIS: Nicht committete Änderungen bleiben unverändert; "
+            "die Gesamtprüfung verlangt weiterhin einen sauberen "
+            "Integrationsstand."
+        )
+        DIRTY_NOW = ""
+    if DIRTY_NOW:
+        block_reason_value = "Integrationsstand ist nicht sauber: %s" % DIRTY_NOW
+        BLOCK_REASON = block_reason_value
+        record_block("INTEGRATION", block_reason_value)
+        tee("BLOCKIERT: %s" % block_reason_value)
+        STOP = 1
+        return "break"
+    if not select_item():
+        tee("Keine offenen Arbeitspakete mehr.")
+        return "break"
+    if ORDERED == 1:
+        tee("Auswahl aus projektweiser Priorisierung (PACKAGE_ORDER, " "verbindlich).")
+    if RESUME_PACKAGE and ID != RESUME_PACKAGE:
+        tee(
+            "HINWEIS: Resume-Paket %s ist nicht mehr offen (geschlossen); "
+            "normale Auswahl." % RESUME_PACKAGE
+        )
+    return "proceed"
+
+
+def _package_prepare_phase():
+    """Bereitet das gewählte Paket vor: Remote-Stand, Arbeitskopie, Notizen."""
+    global REMOTE_PREPARE_RC, REMOTE_PREPARE_OUT, REMOTE_MODE
+    global PACKAGES, PACKAGE_BASE, BLOCK_REASON, STOP
+    global PKG_HASH_PROJECT_ENV, PROMPT
+
+    REMOTE_PREPARE_RC, REMOTE_PREPARE_OUT = _capture_stdout(
+        _python(
+            PACKAGES_PY,
+            "remote-prepare",
+            "--project",
+            P,
+            "--base",
+            BASE_BRANCH,
+        )
+    )
+    tee(REMOTE_PREPARE_OUT)
+    REMOTE_MODE = _last_prefixed(REMOTE_PREPARE_OUT, "REMOTE: ")
+    if REMOTE_PREPARE_RC != 0:
+        reason = _first_line(REMOTE_PREPARE_OUT) or "Details im Protokoll"
+        block_reason_value = "Git-Remote für %s nicht bereit: %s" % (ID, reason)
+        BLOCK_REASON = block_reason_value
+        record_block(ID, block_reason_value)
+        tee("BLOCKIERT: %s" % block_reason_value)
+        STOP = 1
+        return "break"
+    if _run_logged(_python(PACKAGES_PY, "github-pull", "--project", P)) != 0:
+        tee(
+            "HINWEIS: GitHub-Pull des Haupt-Branchs vor %s fehlgeschlagen; "
+            "es wird mit dem aktuellen Stand weitergearbeitet." % ID
+        )
+    PACKAGES += 1
+    base_result = git.rev_parse(P, "HEAD")
+    PACKAGE_BASE = base_result.stdout.rstrip("\n") if base_result.returncode == 0 else ""
+    tee(
+        "=== [%s] Arbeitspaket %s, Durchgang %s/%s  %s ==="
+        % (NAME, ID, PACKAGES, MAXP, time.strftime("%H:%M:%S"))
+    )
+    if not create_worktree():
+        block_reason_value = "Arbeitskopie/Branch für %s konnte nicht angelegt werden." % ID
+        BLOCK_REASON = block_reason_value
+        record_block(ID, block_reason_value)
+        tee("BLOCKIERT: %s" % block_reason_value)
+        STOP = 1
+        return "break"
+    if os.path.isfile(RUNS_PY):
+        _run_logged(
             _python(
-                PACKAGES_PY,
-                "remote-prepare",
+                RUNS_PY,
+                "worktree-register",
+                "--runtime",
+                RUNTIME,
                 "--project",
                 P,
-                "--base",
-                BASE_BRANCH,
+                "--id",
+                ID,
+                "--branch",
+                BRANCH,
+                "--path",
+                WT,
+                "--base-commit",
+                PACKAGE_BASE,
             )
         )
-        tee(REMOTE_PREPARE_OUT)
-        REMOTE_MODE = _last_prefixed(REMOTE_PREPARE_OUT, "REMOTE: ")
-        if REMOTE_PREPARE_RC != 0:
-            reason = _first_line(REMOTE_PREPARE_OUT) or "Details im Protokoll"
-            block_reason_value = "Git-Remote für %s nicht bereit: %s" % (ID, reason)
-            globals()["BLOCK_REASON"] = block_reason_value
-            record_block(ID, block_reason_value)
-            tee("BLOCKIERT: %s" % block_reason_value)
-            STOP = 1
-            break
-        if _run_logged(_python(PACKAGES_PY, "github-pull", "--project", P)) != 0:
+    _run_logged(_python(PACKAGES_PY, "mark-start", "--project", P, "--id", ID))
+    if os.path.isfile(RUNS_PY):
+        STREAM_FILTER[:] = _build_stream_filter(with_run=True, with_worktree=True)
+    if RECONNECT == 1:
+        log_only("RECONNECT: copy-notes übersprungen (Arbeitskopie ist " "kanonisch).")
+    elif (
+        _run_logged(
+            _python(
+                PACKAGES_PY,
+                "copy-notes",
+                "--project",
+                P,
+                "--worktree",
+                WT,
+                "--id",
+                ID,
+            )
+        )
+        != 0
+    ):
+        block_reason_value = "Arbeitsnotizen konnten nicht in die Arbeitskopie " "übernommen werden."
+        BLOCK_REASON = block_reason_value
+        record_block(ID, block_reason_value)
+        tee("BLOCKIERT: %s" % block_reason_value)
+        STOP = 1
+        return "break"
+    PKG_HASH_PROJECT_ENV = ""
+    project_env_in_worktree = os.path.join(WT, ".vibe", "project.env")
+    if os.path.isfile(project_env_in_worktree):
+        PKG_HASH_PROJECT_ENV = package_file_hash(project_env_in_worktree)
+    PROMPT = (
+        "Arbeitspaket %s. Das Ticket liegt als maschinenlesbare Datei "
+        "%s/TICKET-%s.json vor.\n"
+        "Titel: %s\n"
+        "Beschreibung: %s\n"
+        "Bearbeite NUR dieses Arbeitspaket gemäß deinem Workflow. Du "
+        "arbeitest in der isolierten Arbeitskopie %s auf dem Branch %s; "
+        "der Integrationsstand %s bleibt unberührt. Eine ephemere, "
+        "beschreibbare Baseline des Startstands (nur committete Dateien, "
+        "ohne .vibe) liegt unter %s. Sie ist reine Scratch-Fläche für "
+        "Tests, fließt nicht zurück und wird am Paketende gelöscht. "
+        "Committe im Paketbranch mit dem Präfix '%s:'.\n"
+        "Vor dem Abschluss müssen im Paketbranch vorliegen: ein Commit mit "
+        "Präfix '%s:', das Ticket in %s/TICKET-%s.json mit state \"done\" "
+        "und ausgefüllten Feldern commit (Hash im Paketbranch) und test "
+        "(Methode oder Datei), docs/features/%s.md und ein Review unter "
+        "docs/reviews/%s-review-*.md mit 'Verdict: PASS'. TICKET-%s.json "
+        "ist Laufzeitstand und wird nie committet; die Arbeitskopie muss "
+        "sauber sein. Sonst gilt das Paket als BLOCKIERT und der Lauf hält "
+        "an.\n%s"
+        % (
+            ID,
+            WT,
+            ID,
+            TITLE,
+            DESCRIPTION,
+            WT,
+            BRANCH,
+            P,
+            BASELINE,
+            ID,
+            ID,
+            WT,
+            ID,
+            ID,
+            ID,
+            ID,
+            QUESTION_HINT,
+        )
+    )
+    return "proceed"
+
+
+def _package_prepare_attempt_state():
+    """Setzt Versuchszähler und die GH-179-Fortsetzungskette zurück."""
+    global ATTEMPT, PACKAGE_DONE, RESUME_SESSION, CONTINUE_PENDING, STORED_SESSION
+
+    ATTEMPT = 0
+    PACKAGE_DONE = 0
+    # GH-179: Die fortzusetzende Sitzung gehört zu genau einem Paket. Ohne
+    # Resume-Paket gilt sie nur für das erste Paket; Folgepakete starten
+    # frisch. Ein benanntes Resume-Paket verbraucht sie erst, wenn es
+    # erreicht ist.
+    RESUME_SESSION = ""
+    if CONTINUE_PENDING and (not RESUME_PACKAGE or ID == RESUME_PACKAGE):
+        RESUME_SESSION = CONTINUE_PENDING
+        CONTINUE_PENDING = ""
+    # GH-179: Eine Sitzung, deren Arbeitskopie nicht mehr die aktuelle
+    # ist, lässt sich nicht fortsetzen; der Hinweis nennt beide Pfade.
+    if RESUME_SESSION and RESUME_WORKTREE:
+        if os.path.realpath(RESUME_WORKTREE) != os.path.realpath(WT):
             tee(
-                "HINWEIS: GitHub-Pull des Haupt-Branchs vor %s fehlgeschlagen; "
-                "es wird mit dem aktuellen Stand weitergearbeitet." % ID
+                "HINWEIS: Sitzungsarbeitskopie %s ist nicht der aktuelle "
+                "Arbeitsbaum %s; die Sitzung wird nicht fortgesetzt." % (RESUME_WORKTREE, WT)
             )
-        PACKAGES += 1
-        base_result = git.rev_parse(P, "HEAD")
-        PACKAGE_BASE = base_result.stdout.rstrip("\n") if base_result.returncode == 0 else ""
-        tee(
-            "=== [%s] Arbeitspaket %s, Durchgang %s/%s  %s ==="
-            % (NAME, ID, PACKAGES, MAXP, time.strftime("%H:%M:%S"))
+            RESUME_SESSION = ""
+    if not RESUME_SESSION and HARNESS != "pi" and os.path.isfile(RUNS_PY):
+        _rc, STORED_SESSION = _capture_stdout(
+            _python(
+                RUNS_PY,
+                "sessions-resume",
+                "--project",
+                P,
+                "--id",
+                ID,
+            )
         )
-        if not create_worktree():
-            block_reason_value = "Arbeitskopie/Branch für %s konnte nicht angelegt werden." % ID
-            globals()["BLOCK_REASON"] = block_reason_value
+        if not re.match(r"^[A-Za-z0-9_-]*$", STORED_SESSION):
+            STORED_SESSION = ""
+        if STORED_SESSION:
+            RESUME_SESSION = STORED_SESSION
+    if RESUME_SESSION and HARNESS != "pi":
+        tee("Fortsetzung in Session %s" % RESUME_SESSION)
+
+
+def _package_run_attempts():
+    """Führt die Versuche eines vorbereiteten Pakets aus.
+
+    Die Attempt-Schleife gehört hierher; der aufrufende Paket-Loop setzt
+    anschließend ``LAST_ID`` und prüft die äußere Abbruchbedingung.
+    """
+    global ATTEMPT, LOG_START_LINE, BASE_SESSION, RC, BLOCK_REASON, STOP
+    global REPAIR_ROUNDS, REPAIR_ERROR, REPAIR_FINDING, PACKAGE_OK, REPAIR_RC
+
+    while ATTEMPT < TRIES_PER_ITEM:
+        ATTEMPT += 1
+        tee("--- Versuch %s/%s für %s in %s ---" % (ATTEMPT, TRIES_PER_ITEM, ID, WT))
+        try:
+            LOG_START_LINE = Path(LOG).read_bytes().count(b"\n")
+        except OSError:
+            LOG_START_LINE = 0
+        BASE_SESSION = read_state_session()
+        if not re.match(r"^[A-Za-z0-9_-]*$", BASE_SESSION):
+            BASE_SESSION = ""
+        RC = run_agent()
+        tee("=== Agent beendet, Exit-Code %s ===" % RC)
+        if os.path.isfile(SERVER_FAILED_FILE):
+            try:
+                reason = (
+                    Path(SERVER_FAILED_FILE)
+                    .read_text(encoding="utf-8", errors="replace")
+                    .rstrip("\n")
+                )
+            except OSError:
+                reason = ""
+            BLOCK_REASON = reason
+            record_block(ID, reason)
+            tee("ABBRUCH: %s" % reason)
+            STOP = 1
+            break
+        if RC == 0:
+            REPAIR_ROUNDS = 0
+            REPAIR_ERROR = ""
+            REPAIR_FINDING = ""
+            PACKAGE_OK = 0
+            REPAIR_RC = 0
+            if _package_verify_phase() != "ready":
+                break
+            _package_finish_phase()
+            break
+        if _package_classify_retry() == "break":
+            break
+
+
+def _package_verify_phase():
+    """Führt Pakettests, Abschlussschranke und Reparaturrunden aus."""
+    global REPAIR_FINDING, REPAIR_DETAILS, PACKAGE_OK, REPAIR_RC
+    global STOP, BLOCK_REASON, SKIP
+
+    while True:
+        if not guard_transported_files():
+            block_reason_value = (
+                "Transportierte Konfiguration wurde verändert oder "
+                "entfernt: %s" % TAMPERED_FILE
+            )
+            BLOCK_REASON = block_reason_value
             record_block(ID, block_reason_value)
             tee("BLOCKIERT: %s" % block_reason_value)
             STOP = 1
             break
-        if os.path.isfile(RUNS_PY):
-            _run_logged(
-                _python(
-                    RUNS_PY,
-                    "worktree-register",
-                    "--runtime",
-                    RUNTIME,
-                    "--project",
-                    P,
-                    "--id",
-                    ID,
-                    "--branch",
-                    BRANCH,
-                    "--path",
-                    WT,
-                    "--base-commit",
-                    PACKAGE_BASE,
-                )
-            )
-        _run_logged(_python(PACKAGES_PY, "mark-start", "--project", P, "--id", ID))
-        if os.path.isfile(RUNS_PY):
-            STREAM_FILTER[:] = _build_stream_filter(with_run=True, with_worktree=True)
-        if RECONNECT == 1:
-            log_only("RECONNECT: copy-notes übersprungen (Arbeitskopie ist " "kanonisch).")
-        elif (
+        if run_package_tests() != 0:
+            REPAIR_FINDING = "Pakettests für %s sind nicht grün." % ID
+            REPAIR_DETAILS = PACKAGE_TEST_OUT
+        elif gate_ok() != 0:
+            REPAIR_FINDING = "Abschlussschranke für %s nicht erfüllt." % ID
+            REPAIR_DETAILS = GATE_OUT
+        else:
+            PACKAGE_OK = 1
+            break
+        REPAIR_RC = repair_package_finding(REPAIR_FINDING, REPAIR_DETAILS)
+        if REPAIR_RC != 0:
+            break
+    if STOP == 1:
+        return "blocked"
+    if REPAIR_RC == 2:
+        if (
             _run_logged(
                 _python(
                     PACKAGES_PY,
-                    "copy-notes",
+                    "mark-blocked",
                     "--project",
                     P,
-                    "--worktree",
-                    WT,
                     "--id",
                     ID,
+                    "--note",
+                    BARRIER_NOTE,
                 )
             )
             != 0
         ):
-            block_reason_value = (
-                "Arbeitsnotizen konnten nicht in die Arbeitskopie " "übernommen werden."
+            tee(
+                "WARNUNG: Blockievermerk für %s konnte nicht "
+                "geschrieben werden; das Paket wird nur in diesem "
+                "Lauf übersprungen." % ID
             )
-            globals()["BLOCK_REASON"] = block_reason_value
+        SKIP = SKIP + "," + ID
+        record_block(ID, BARRIER_NOTE)
+        tee("BLOCKIERT: %s %s." % (ID, BARRIER_NOTE))
+        return "skip"
+    if PACKAGE_OK != 1:
+        if REPAIR_ERROR:
+            block_reason_value = "%s %s" % (
+                REPAIR_ERROR,
+                REPAIR_FINDING,
+            )
+        else:
+            block_reason_value = REPAIR_FINDING
+        BLOCK_REASON = block_reason_value
+        record_block(ID, block_reason_value)
+        tee("BLOCKIERT: %s" % block_reason_value)
+        STOP = 1
+        return "blocked"
+    return "ready"
+
+
+def _package_finish_phase():
+    """Schließt ein geprüftes Paket ab: Merge, PR, Aufräumen, Nachweis."""
+    global GH_COMPLETE_OUT, GH_COMPLETE_RC, GH_MERGE_OUT, GH_MERGE_RC
+    global REMOTE_OUT, PR_URL, WT_SESSION, REMOTE_PULL_OUT, VERIFIED_SQUASH
+    global BLOCK_REASON, STOP
+
+    if not ensure_mergeable_package():
+        block_reason_value = REPAIR_ERROR
+        BLOCK_REASON = block_reason_value
+        record_block(ID, block_reason_value)
+        tee("BLOCKIERT: %s" % block_reason_value)
+        STOP = 1
+        return "blocked"
+    GH_COMPLETE_RC, GH_COMPLETE_OUT = _capture_stdout(
+        _python(
+            PACKAGES_PY,
+            "github-complete",
+            "--project",
+            P,
+            "--branch",
+            BRANCH,
+            "--id",
+            ID,
+        )
+    )
+    _append_text(LOG, GH_COMPLETE_OUT + "\n")
+    REMOTE_OUT = _last_prefixed(GH_COMPLETE_OUT, "REMOTE: ")
+    if GH_COMPLETE_RC != 0:
+        reason = _first_line(GH_COMPLETE_OUT)
+        if not reason:
+            reason = (
+                "keine Ausgabe des Unterbefehls (Details im "
+                "Protokoll; fehlt vibe_github.py in der "
+                "Installation?)"
+            )
+        if REMOTE_OUT == "local":
+            block_reason_value = "Lokaler Git-Abschluss für %s fehlgeschlagen: %s" % (
+                ID,
+                reason,
+            )
+        else:
+            block_reason_value = (
+                "GitHub-Abschluss für %s fehlgeschlagen "
+                "(Push/Merge-Request): %s" % (ID, reason)
+            )
+        BLOCK_REASON = block_reason_value
+        record_block(ID, block_reason_value)
+        tee("BLOCKIERT: %s" % block_reason_value)
+        STOP = 1
+        return "blocked"
+    PR_URL = ""
+    for line in GH_COMPLETE_OUT.splitlines():
+        match = re.match(r"^ABGABE: .*, Merge-Request (.*)$", line)
+        if match:
+            PR_URL = match.group(1)
+    if PR_URL == "keine":
+        PR_URL = ""
+    if os.path.isfile(RUNS_PY):
+        WT_SESSION = read_state_session()
+        _run_logged(
+            _python(
+                RUNS_PY,
+                "worktree-register",
+                "--runtime",
+                RUNTIME,
+                "--project",
+                P,
+                "--id",
+                ID,
+                "--branch",
+                BRANCH,
+                "--path",
+                WT,
+                "--base-commit",
+                PACKAGE_BASE,
+                "--pr-url",
+                PR_URL,
+                "--session",
+                WT_SESSION,
+            )
+        )
+    if REMOTE_OUT == "local":
+        REMOTE_PULL_OUT = ""
+        if not _remote_ff_pull():
+            _append_text(LOG, REMOTE_PULL_OUT + "\n")
+            reason = _first_line(REMOTE_PULL_OUT) or ("Details im Protokoll")
+            block_reason_value = (
+                "Lokaler Git-Abschluss für %s fehlgeschlagen "
+                "(Fast-Forward): %s" % (ID, reason)
+            )
+            BLOCK_REASON = block_reason_value
             record_block(ID, block_reason_value)
             tee("BLOCKIERT: %s" % block_reason_value)
             STOP = 1
-            break
-        PKG_HASH_PROJECT_ENV = ""
-        project_env_in_worktree = os.path.join(WT, ".vibe", "project.env")
-        if os.path.isfile(project_env_in_worktree):
-            PKG_HASH_PROJECT_ENV = package_file_hash(project_env_in_worktree)
-        PROMPT = (
-            "Arbeitspaket %s. Das Ticket liegt als maschinenlesbare Datei "
-            "%s/TICKET-%s.json vor.\n"
-            "Titel: %s\n"
-            "Beschreibung: %s\n"
-            "Bearbeite NUR dieses Arbeitspaket gemäß deinem Workflow. Du "
-            "arbeitest in der isolierten Arbeitskopie %s auf dem Branch %s; "
-            "der Integrationsstand %s bleibt unberührt. Eine ephemere, "
-            "beschreibbare Baseline des Startstands (nur committete Dateien, "
-            "ohne .vibe) liegt unter %s. Sie ist reine Scratch-Fläche für "
-            "Tests, fließt nicht zurück und wird am Paketende gelöscht. "
-            "Committe im Paketbranch mit dem Präfix '%s:'.\n"
-            "Vor dem Abschluss müssen im Paketbranch vorliegen: ein Commit mit "
-            "Präfix '%s:', das Ticket in %s/TICKET-%s.json mit state \"done\" "
-            "und ausgefüllten Feldern commit (Hash im Paketbranch) und test "
-            "(Methode oder Datei), docs/features/%s.md und ein Review unter "
-            "docs/reviews/%s-review-*.md mit 'Verdict: PASS'. TICKET-%s.json "
-            "ist Laufzeitstand und wird nie committet; die Arbeitskopie muss "
-            "sauber sein. Sonst gilt das Paket als BLOCKIERT und der Lauf hält "
-            "an.\n%s"
-            % (
-                ID,
-                WT,
-                ID,
-                TITLE,
-                DESCRIPTION,
-                WT,
-                BRANCH,
-                P,
-                BASELINE,
-                ID,
-                ID,
-                WT,
-                ID,
-                ID,
-                ID,
-                ID,
-                QUESTION_HINT,
-            )
-        )
-        ATTEMPT = 0
-        PACKAGE_DONE = 0
-        # GH-179: Die fortzusetzende Sitzung gehört zu genau einem Paket. Ohne
-        # Resume-Paket gilt sie nur für das erste Paket; Folgepakete starten
-        # frisch. Ein benanntes Resume-Paket verbraucht sie erst, wenn es
-        # erreicht ist.
-        RESUME_SESSION = ""
-        if CONTINUE_PENDING and (not RESUME_PACKAGE or ID == RESUME_PACKAGE):
-            RESUME_SESSION = CONTINUE_PENDING
-            CONTINUE_PENDING = ""
-        # GH-179: Eine Sitzung, deren Arbeitskopie nicht mehr die aktuelle
-        # ist, lässt sich nicht fortsetzen; der Hinweis nennt beide Pfade.
-        if RESUME_SESSION and RESUME_WORKTREE:
-            if os.path.realpath(RESUME_WORKTREE) != os.path.realpath(WT):
-                tee(
-                    "HINWEIS: Sitzungsarbeitskopie %s ist nicht der aktuelle "
-                    "Arbeitsbaum %s; die Sitzung wird nicht fortgesetzt." % (RESUME_WORKTREE, WT)
-                )
-                RESUME_SESSION = ""
-        if not RESUME_SESSION and HARNESS != "pi" and os.path.isfile(RUNS_PY):
-            _rc, STORED_SESSION = _capture_stdout(
+            return "blocked"
+        tee(REMOTE_PULL_OUT)
+        VERIFIED_SQUASH = 0
+        if not finish_closed_package():
+            STOP = 1
+            return "blocked"
+        return "finished"
+    if PR_URL:
+        if os.environ.get("GITHUB_AUTO_MERGE", "") == "1":
+            GH_MERGE_RC, GH_MERGE_OUT = _capture_stdout(
                 _python(
-                    RUNS_PY,
-                    "sessions-resume",
+                    PACKAGES_PY,
+                    "github-merge",
                     "--project",
                     P,
+                    "--branch",
+                    BRANCH,
                     "--id",
                     ID,
                 )
             )
-            if not re.match(r"^[A-Za-z0-9_-]*$", STORED_SESSION):
-                STORED_SESSION = ""
-            if STORED_SESSION:
-                RESUME_SESSION = STORED_SESSION
-        if RESUME_SESSION and HARNESS != "pi":
-            tee("Fortsetzung in Session %s" % RESUME_SESSION)
-        while ATTEMPT < TRIES_PER_ITEM:
-            ATTEMPT += 1
-            tee("--- Versuch %s/%s für %s in %s ---" % (ATTEMPT, TRIES_PER_ITEM, ID, WT))
-            try:
-                LOG_START_LINE = Path(LOG).read_bytes().count(b"\n")
-            except OSError:
-                LOG_START_LINE = 0
-            BASE_SESSION = read_state_session()
-            if not re.match(r"^[A-Za-z0-9_-]*$", BASE_SESSION):
-                BASE_SESSION = ""
-            RC = run_agent()
-            tee("=== Agent beendet, Exit-Code %s ===" % RC)
-            if os.path.isfile(SERVER_FAILED_FILE):
-                try:
-                    reason = (
-                        Path(SERVER_FAILED_FILE)
-                        .read_text(encoding="utf-8", errors="replace")
-                        .rstrip("\n")
+            _append_text(LOG, GH_MERGE_OUT + "\n")
+            if GH_MERGE_RC == 2:
+                if ensure_mergeable_package():
+                    _run_logged(
+                        _python(
+                            PACKAGES_PY,
+                            "github-push",
+                            "--project",
+                            P,
+                            "--branch",
+                            BRANCH,
+                        )
                     )
-                except OSError:
-                    reason = ""
-                globals()["BLOCK_REASON"] = reason
-                record_block(ID, reason)
-                tee("ABBRUCH: %s" % reason)
-                STOP = 1
-                break
-            if RC == 0:
-                REPAIR_ROUNDS = 0
-                REPAIR_ERROR = ""
-                REPAIR_FINDING = ""
-                PACKAGE_OK = 0
-                REPAIR_RC = 0
-                while True:
-                    if not guard_transported_files():
-                        block_reason_value = (
-                            "Transportierte Konfiguration wurde verändert oder "
-                            "entfernt: %s" % TAMPERED_FILE
-                        )
-                        globals()["BLOCK_REASON"] = block_reason_value
-                        record_block(ID, block_reason_value)
-                        tee("BLOCKIERT: %s" % block_reason_value)
-                        STOP = 1
-                        break
-                    if run_package_tests() != 0:
-                        REPAIR_FINDING = "Pakettests für %s sind nicht grün." % ID
-                        REPAIR_DETAILS = PACKAGE_TEST_OUT
-                    elif gate_ok() != 0:
-                        REPAIR_FINDING = "Abschlussschranke für %s nicht erfüllt." % ID
-                        REPAIR_DETAILS = GATE_OUT
-                    else:
-                        PACKAGE_OK = 1
-                        break
-                    REPAIR_RC = repair_package_finding(REPAIR_FINDING, REPAIR_DETAILS)
-                    if REPAIR_RC != 0:
-                        break
-                if STOP == 1:
-                    break
-                if REPAIR_RC == 2:
-                    if (
-                        _run_logged(
-                            _python(
-                                PACKAGES_PY,
-                                "mark-blocked",
-                                "--project",
-                                P,
-                                "--id",
-                                ID,
-                                "--note",
-                                BARRIER_NOTE,
-                            )
-                        )
-                        != 0
-                    ):
-                        tee(
-                            "WARNUNG: Blockievermerk für %s konnte nicht "
-                            "geschrieben werden; das Paket wird nur in diesem "
-                            "Lauf übersprungen." % ID
-                        )
-                    SKIP = SKIP + "," + ID
-                    record_block(ID, BARRIER_NOTE)
-                    tee("BLOCKIERT: %s %s." % (ID, BARRIER_NOTE))
-                    break
-                if PACKAGE_OK != 1:
-                    if REPAIR_ERROR:
-                        block_reason_value = "%s %s" % (
-                            REPAIR_ERROR,
-                            REPAIR_FINDING,
-                        )
-                    else:
-                        block_reason_value = REPAIR_FINDING
-                    globals()["BLOCK_REASON"] = block_reason_value
-                    record_block(ID, block_reason_value)
-                    tee("BLOCKIERT: %s" % block_reason_value)
-                    STOP = 1
-                    break
-                if not ensure_mergeable_package():
-                    block_reason_value = REPAIR_ERROR
-                    globals()["BLOCK_REASON"] = block_reason_value
-                    record_block(ID, block_reason_value)
-                    tee("BLOCKIERT: %s" % block_reason_value)
-                    STOP = 1
-                    break
-                GH_COMPLETE_RC, GH_COMPLETE_OUT = _capture_stdout(
-                    _python(
-                        PACKAGES_PY,
-                        "github-complete",
-                        "--project",
-                        P,
-                        "--branch",
-                        BRANCH,
-                        "--id",
-                        ID,
-                    )
-                )
-                _append_text(LOG, GH_COMPLETE_OUT + "\n")
-                REMOTE_OUT = _last_prefixed(GH_COMPLETE_OUT, "REMOTE: ")
-                if GH_COMPLETE_RC != 0:
-                    reason = _first_line(GH_COMPLETE_OUT)
-                    if not reason:
-                        reason = (
-                            "keine Ausgabe des Unterbefehls (Details im "
-                            "Protokoll; fehlt vibe_github.py in der "
-                            "Installation?)"
-                        )
-                    if REMOTE_OUT == "local":
-                        block_reason_value = "Lokaler Git-Abschluss für %s fehlgeschlagen: %s" % (
+                    GH_MERGE_RC, GH_MERGE_OUT = _capture_stdout(
+                        _python(
+                            PACKAGES_PY,
+                            "github-merge",
+                            "--project",
+                            P,
+                            "--branch",
+                            BRANCH,
+                            "--id",
                             ID,
-                            reason,
                         )
-                    else:
-                        block_reason_value = (
-                            "GitHub-Abschluss für %s fehlgeschlagen "
-                            "(Push/Merge-Request): %s" % (ID, reason)
-                        )
-                    globals()["BLOCK_REASON"] = block_reason_value
-                    record_block(ID, block_reason_value)
-                    tee("BLOCKIERT: %s" % block_reason_value)
+                    )
+                    _append_text(LOG, GH_MERGE_OUT + "\n")
+            if GH_MERGE_RC == 0:
+                VERIFIED_SQUASH = 1
+                _run_logged(_python(PACKAGES_PY, "github-pull", "--project", P))
+                if not finish_closed_package():
                     STOP = 1
-                    break
-                PR_URL = ""
-                for line in GH_COMPLETE_OUT.splitlines():
-                    match = re.match(r"^ABGABE: .*, Merge-Request (.*)$", line)
-                    if match:
-                        PR_URL = match.group(1)
-                if PR_URL == "keine":
-                    PR_URL = ""
+                    return "blocked"
                 if os.path.isfile(RUNS_PY):
-                    WT_SESSION = read_state_session()
                     _run_logged(
                         _python(
                             RUNS_PY,
-                            "worktree-register",
+                            "sessions-forget-worktree",
                             "--runtime",
                             RUNTIME,
-                            "--project",
-                            P,
-                            "--id",
-                            ID,
-                            "--branch",
-                            BRANCH,
-                            "--path",
+                            "--worktree",
                             WT,
-                            "--base-commit",
-                            PACKAGE_BASE,
-                            "--pr-url",
-                            PR_URL,
-                            "--session",
-                            WT_SESSION,
                         )
                     )
-                if REMOTE_OUT == "local":
-                    REMOTE_PULL_OUT = ""
-                    if not _remote_ff_pull():
-                        _append_text(LOG, REMOTE_PULL_OUT + "\n")
-                        reason = _first_line(REMOTE_PULL_OUT) or ("Details im Protokoll")
-                        block_reason_value = (
-                            "Lokaler Git-Abschluss für %s fehlgeschlagen "
-                            "(Fast-Forward): %s" % (ID, reason)
-                        )
-                        globals()["BLOCK_REASON"] = block_reason_value
-                        record_block(ID, block_reason_value)
-                        tee("BLOCKIERT: %s" % block_reason_value)
-                        STOP = 1
-                        break
-                    tee(REMOTE_PULL_OUT)
-                    globals()["VERIFIED_SQUASH"] = 0
-                    if not finish_closed_package():
-                        STOP = 1
-                        break
-                    break
-                if PR_URL:
-                    if os.environ.get("GITHUB_AUTO_MERGE", "") == "1":
-                        GH_MERGE_RC, GH_MERGE_OUT = _capture_stdout(
-                            _python(
-                                PACKAGES_PY,
-                                "github-merge",
-                                "--project",
-                                P,
-                                "--branch",
-                                BRANCH,
-                                "--id",
-                                ID,
-                            )
-                        )
-                        _append_text(LOG, GH_MERGE_OUT + "\n")
-                        if GH_MERGE_RC == 2:
-                            if ensure_mergeable_package():
-                                _run_logged(
-                                    _python(
-                                        PACKAGES_PY,
-                                        "github-push",
-                                        "--project",
-                                        P,
-                                        "--branch",
-                                        BRANCH,
-                                    )
-                                )
-                                GH_MERGE_RC, GH_MERGE_OUT = _capture_stdout(
-                                    _python(
-                                        PACKAGES_PY,
-                                        "github-merge",
-                                        "--project",
-                                        P,
-                                        "--branch",
-                                        BRANCH,
-                                        "--id",
-                                        ID,
-                                    )
-                                )
-                                _append_text(LOG, GH_MERGE_OUT + "\n")
-                        if GH_MERGE_RC == 0:
-                            globals()["VERIFIED_SQUASH"] = 1
-                            _run_logged(_python(PACKAGES_PY, "github-pull", "--project", P))
-                            if not finish_closed_package():
-                                STOP = 1
-                                break
-                            if os.path.isfile(RUNS_PY):
-                                _run_logged(
-                                    _python(
-                                        RUNS_PY,
-                                        "sessions-forget-worktree",
-                                        "--runtime",
-                                        RUNTIME,
-                                        "--worktree",
-                                        WT,
-                                    )
-                                )
-                            break
-                        pr_only_fallback("Auto-Merge nicht möglich (Merge-Request steht " "offen)")
-                        break
-                    pr_only_fallback()
-                    break
-                if not merge_package():
-                    block_reason_value = "Merge für %s fehlgeschlagen." % ID
-                    globals()["BLOCK_REASON"] = block_reason_value
-                    record_block(ID, block_reason_value)
-                    tee("BLOCKIERT: %s" % block_reason_value)
-                    STOP = 1
-                    break
-                globals()["VERIFIED_SQUASH"] = 0
-                if not finish_closed_package():
-                    STOP = 1
-                    break
-                break
-            _rc, CLASS = _capture_stdout(
-                _python(
-                    PACKAGES_PY,
-                    "classify",
-                    "--exit-code",
-                    str(RC),
-                    "--log",
-                    LOG,
-                    "--since",
-                    str(LOG_START_LINE),
-                )
+                return "finished"
+            pr_only_fallback("Auto-Merge nicht möglich (Merge-Request steht " "offen)")
+            return "waiting"
+        pr_only_fallback()
+        return "waiting"
+    if not merge_package():
+        block_reason_value = "Merge für %s fehlgeschlagen." % ID
+        BLOCK_REASON = block_reason_value
+        record_block(ID, block_reason_value)
+        tee("BLOCKIERT: %s" % block_reason_value)
+        STOP = 1
+        return "blocked"
+    VERIFIED_SQUASH = 0
+    if not finish_closed_package():
+        STOP = 1
+        return "blocked"
+    return "finished"
+
+
+def _package_classify_retry():
+    """Klassifiziert einen Agentenfehler und steuert Stop oder Wiederholung."""
+    global CLASS, BLOCK_REASON, STOP, SKIP, ATTEMPT_SESSION, RESUME_SESSION
+
+    _rc, CLASS = _capture_stdout(
+        _python(
+            PACKAGES_PY,
+            "classify",
+            "--exit-code",
+            str(RC),
+            "--log",
+            LOG,
+            "--since",
+            str(LOG_START_LINE),
+        )
+    )
+    if CLASS in ("quota", "auth"):
+        if CLASS == "quota":
+            block_reason_value = "Quota/Kontingent bei %s; der Lauf hält sofort an." % ID
+        else:
+            block_reason_value = (
+                "Anmeldung/Autorisierung bei %s fehlgeschlagen; der "
+                "Lauf hält sofort an." % ID
             )
-            if CLASS in ("quota", "auth"):
-                if CLASS == "quota":
-                    block_reason_value = "Quota/Kontingent bei %s; der Lauf hält sofort an." % ID
-                else:
-                    block_reason_value = (
-                        "Anmeldung/Autorisierung bei %s fehlgeschlagen; der "
-                        "Lauf hält sofort an." % ID
-                    )
-                globals()["BLOCK_REASON"] = block_reason_value
-                record_block(ID, block_reason_value)
-                tee("BLOCKIERT: %s" % block_reason_value)
-                STOP = 1
-                break
-            _write_raw("\a\a\a")
-            tee("Agent mit Fehler beendet (Fehlerklasse '%s')." % CLASS)
-            if ATTEMPT >= TRIES_PER_ITEM:
-                tee(
-                    "Überspringe %s nach %s Versuchen (%s Wiederholungen, "
-                    "Wiederholungslimit erreicht, von Hand prüfen)." % (ID, TRIES_PER_ITEM, MAXR)
-                )
-                record_block(ID, "Agentenfehler (%s)" % CLASS)
-                SKIP = SKIP + "," + ID
-                break
-            ATTEMPT_SESSION = read_state_session()
-            if not re.match(r"^[A-Za-z0-9_-]*$", ATTEMPT_SESSION):
-                ATTEMPT_SESSION = ""
-            if ATTEMPT_SESSION and ATTEMPT_SESSION != BASE_SESSION:
-                RESUME_SESSION = ATTEMPT_SESSION
-            if RESUME_SESSION:
-                tee(
-                    "Wiederhole %s nach Fehlerklasse '%s' (Versuch %s/%s); die "
-                    "Session %s wird fortgesetzt."
-                    % (ID, CLASS, ATTEMPT, TRIES_PER_ITEM, RESUME_SESSION)
-                )
-            else:
-                tee(
-                    "Wiederhole %s nach Fehlerklasse '%s' (Versuch %s/%s)."
-                    % (ID, CLASS, ATTEMPT, TRIES_PER_ITEM)
-                )
-            if RETRY_DELAY > 0:
-                time.sleep(RETRY_DELAY)
+        BLOCK_REASON = block_reason_value
+        record_block(ID, block_reason_value)
+        tee("BLOCKIERT: %s" % block_reason_value)
+        STOP = 1
+        return "break"
+    _write_raw("\a\a\a")
+    tee("Agent mit Fehler beendet (Fehlerklasse '%s')." % CLASS)
+    if ATTEMPT >= TRIES_PER_ITEM:
+        tee(
+            "Überspringe %s nach %s Versuchen (%s Wiederholungen, "
+            "Wiederholungslimit erreicht, von Hand prüfen)." % (ID, TRIES_PER_ITEM, MAXR)
+        )
+        record_block(ID, "Agentenfehler (%s)" % CLASS)
+        SKIP = SKIP + "," + ID
+        return "break"
+    ATTEMPT_SESSION = read_state_session()
+    if not re.match(r"^[A-Za-z0-9_-]*$", ATTEMPT_SESSION):
+        ATTEMPT_SESSION = ""
+    if ATTEMPT_SESSION and ATTEMPT_SESSION != BASE_SESSION:
+        RESUME_SESSION = ATTEMPT_SESSION
+    if RESUME_SESSION:
+        tee(
+            "Wiederhole %s nach Fehlerklasse '%s' (Versuch %s/%s); die "
+            "Session %s wird fortgesetzt."
+            % (ID, CLASS, ATTEMPT, TRIES_PER_ITEM, RESUME_SESSION)
+        )
+    else:
+        tee(
+            "Wiederhole %s nach Fehlerklasse '%s' (Versuch %s/%s)."
+            % (ID, CLASS, ATTEMPT, TRIES_PER_ITEM)
+        )
+    if RETRY_DELAY > 0:
+        time.sleep(RETRY_DELAY)
+    return "retry"
+
+
+def _run_package_loop():
+    """Wählt Pakete und delegiert Vorbereitung, Versuche und Abschluss."""
+    global LAST_ID
+
+    while PACKAGES < MAXP and STOP == 0:
+        if _package_select_phase() == "break":
+            break
+        if _package_prepare_phase() == "break":
+            break
+        _package_prepare_attempt_state()
+        _package_run_attempts()
         LAST_ID = ID
 
 
