@@ -364,12 +364,11 @@ class BlockingPipeAgent:
 
     def __init__(self, stdout):
         self.stdout = stdout
-        self.returncode = 0
         self.waited = False
 
     def wait(self):
         self.waited = True
-        return self.returncode
+        return 0
 
 
 class AgentOutputStreamingTest(unittest.TestCase):
@@ -429,8 +428,10 @@ class AgentOutputStreamingTest(unittest.TestCase):
 
         def stream_output():
             try:
-                result["code"] = self.module._stream_agent_output(
-                    self.config, self.summary, agent, str(self.root))
+                with open(self.log_path, "ab") as log_handle:
+                    result["code"] = self.module._stream_agent_output(
+                        self.config, self.summary, agent, str(self.root),
+                        log_handle)
             except BaseException as exc:  # noqa: BLE001 - im Thread sichtbar machen
                 result["error"] = exc
 
@@ -444,8 +445,9 @@ class AgentOutputStreamingTest(unittest.TestCase):
                 appeared,
                 "Die Ausgabe des Hauptagenten muss schon während des Laufs im "
                 "Protokoll stehen (Datei %s), nicht erst beim Prozessende; "
-                "sonst bleibt die Ausgabeansicht leer. Bisher im Protokoll: %r"
-                % (self.log_path, self._log_bytes()),
+                "sonst bleibt die Ausgabeansicht leer. Bisher im Protokoll: %r "
+                "(Stream-Ergebnis: %r)"
+                % (self.log_path, self._log_bytes(), result),
             )
         finally:
             os.close(write_fd)

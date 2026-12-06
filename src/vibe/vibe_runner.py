@@ -74,12 +74,9 @@ VIBE_CLEAN_ENV = [
     "GITHUB_AUTO_MERGE",
 ]
 
-# RUN-103: Prozess-/Signal-Handles, die aus dem Signalpfad heraus lesbar
-# bleiben müssen und deshalb Modul-Globals sind. Alle anderen Laufzustände
-# liegen in ``RunConfig``/``PackageState``/``RunSummary``.
-EXTERN_ENDED = 0
-AGENT_PID = ""
-_AGENT_PROC = None
+# RUN-103/GH-237: Der Prozess-/Signalzustand des Agenten liegt in der Instanz
+# ``AgentProcess`` (Modul-Singleton ``_active_agent``). Alle übrigen
+# Laufzustände liegen in ``RunConfig``/``PackageState``/``RunSummary``.
 
 
 @dataclass(frozen=True)
@@ -876,6 +873,11 @@ def ensure_private_server(config, state, summary, directory):
 # Agentengruppe und Signalende
 # --------------------------------------------------------------------------
 
+# GH-237: Wartezeit zwischen SIGTERM und SIGKILL für die Agentengruppe. Der Wert
+# ist eine Modulkonstante, damit ``_terminate_group`` ihn bei jedem Stopp zur
+# Laufzeit liest.
+AGENT_TERM_WAIT_SECONDS = 1.0
+
 
 def _child_pids():
     """Direct child PIDs of this process (``jobs -p`` analogue, Linux)."""
@@ -903,7 +905,7 @@ def _terminate_group(pgid):
             os.kill(pgid, signal.SIGTERM)
         except OSError:
             return
-    time.sleep(1)
+    time.sleep(AGENT_TERM_WAIT_SECONDS)
     try:
         os.killpg(pgid, signal.SIGKILL)
     except OSError:
@@ -913,41 +915,78 @@ def _terminate_group(pgid):
             pass
 
 
-def stop_agent_group():
-    """Stop the current agent process group (B11/B13).
+class AgentProcess:
+    """Lebenszyklus des Agentenprozesses (GH-237).
 
-    A signal can fire between starting the agent and assigning ``AGENT_PID``;
-    the running Popen and the direct children are used as the fallback, like
-    ``jobs -p`` in the shell version. Stopping the private server is done by
-    ``_stop_agent_and_server`` so that the signal path remains configurable.
+    Prozess-Handle, Kennungen und das Signal-Reentry-Flag liegen in dieser
+    Instanz. Signal- und Fehlerpfad arbeiten auf dem Modul-Singleton
+    ``_active_agent``, ohne Modul-Globals neu zuzuweisen.
     """
-    global AGENT_PID, _AGENT_PROC
-    pgid = AGENT_PID
-    if not pgid and _AGENT_PROC is not None:
-        try:
-            pgid = _AGENT_PROC.pid
-        except AttributeError:
-            pgid = ""
-    if not pgid:
-        for pid in _child_pids():
+
+    def __init__(self):
+        self.proc = None
+        self.pid = ""
+        self.group = ""
+        self.ended = False
+
+    def start(self, argv, env, log_path, *, cwd=None):
+        """Start the agent in its own session and remember the handle.
+
+        ``log_path`` is kept for the call contract only: ``run_agent_in`` owns
+        the already-open log handle, so spawning does not touch the file.
+        """
+        proc = subprocess.Popen(
+            argv,
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        self.proc = proc
+        self.pid = proc.pid
+        self.group = proc.pid
+
+    def wait(self):
+        return self.proc.wait()
+
+    def stop(self):
+        """Stop the agent group TERM → wait → KILL and reset the handle.
+
+        A signal can fire between starting the agent and assigning the
+        identifiers; the running Popen and the direct children are used as the
+        fallback, like ``jobs -p`` in the shell version. ``stop`` is idempotent
+        and leaves ``ended`` untouched.
+        """
+        pgid = self.group or self.pid
+        if not pgid and self.proc is not None:
+            pgid = getattr(self.proc, "pid", "")
+        if pgid:
             try:
-                candidate = os.getpgid(pid)
-            except OSError:
-                continue
-            _terminate_group(candidate)
-        return
-    AGENT_PID = ""
-    try:
-        pgid = int(pgid)
-    except (TypeError, ValueError):
-        pgid = 0
-    _terminate_group(pgid)
+                group = int(pgid)
+            except (TypeError, ValueError):
+                group = 0
+            _terminate_group(group)
+        else:
+            for pid in _child_pids():
+                try:
+                    candidate = os.getpgid(pid)
+                except OSError:
+                    continue
+                _terminate_group(candidate)
+        self.proc = None
+        self.pid = ""
+        self.group = ""
+
+
+_active_agent = AgentProcess()
 
 
 def _stop_agent_and_server(config):
     """Stop the private server and the agent group (run/signal cleanup)."""
     stop_private_server(config)
-    stop_agent_group()
+    _active_agent.stop()
 
 
 def _restore_signal_defaults():
@@ -960,10 +999,9 @@ def _restore_signal_defaults():
 
 def external_end(sig, code, config):
     """Handle HUP/TERM/INT: log, finish only-live, stop the agent, exit."""
-    global EXTERN_ENDED
-    if EXTERN_ENDED == 1:
+    if _active_agent.ended:
         return
-    EXTERN_ENDED = 1
+    _active_agent.ended = True
     _restore_signal_defaults()
     try:
         tee(config, "ABBRUCH: Lauf extern beendet (Signal %s)." % sig)
@@ -1379,9 +1417,138 @@ def create_worktree(config, state):
 # --------------------------------------------------------------------------
 
 
-def _stream_agent_output(config, summary, agent, directory):
-    """Run the capture filter pipeline and return the agent exit code."""
-    log_handle = open(config.log, "ab")
+def _build_agent_command(config, state, summary, directory, prompt, title):
+    """Build the agent argv; ``None`` means a precondition failed (exit 2)."""
+    wrap = []
+    baseline_write = []
+    if state.baseline and os.path.isdir(state.baseline):
+        baseline_write = ["--write-dir", state.baseline]
+    if config.sandbox_state == "on":
+        wrap = _python(
+            config.bin_dir,
+            os.path.join(config.bin_dir, "vibe_sandbox.py"),
+            config.project,
+            "--runtime",
+            config.runtime,
+            "--chdir",
+            directory,
+            "--write-dir",
+            directory,
+            "--project-read-only",
+            *baseline_write,
+            "--",
+        )
+    if config.private_server == 1:
+        if not ensure_private_server(config, state, summary, directory):
+            return None
+    if os.path.isfile(os.path.join(config.bin_dir, "vibe_keys.py")):
+        if (
+            _run_logged(
+                config,
+                _python(
+                    config.bin_dir,
+                    os.path.join(config.bin_dir, "vibe_keys.py"),
+                    "sync",
+                    "--state",
+                    config.state_dir,
+                    "--harness",
+                    config.harness,
+                ),
+            )
+            != 0
+        ):
+            log_only(config, "AP23: Key-Sync fehlgeschlagen; Agent nicht gestartet")
+            return None
+    if config.harness == "pi":
+        arguments = _python(
+            config.bin_dir,
+            config.harness_cli,
+            "run",
+            "--harness",
+            "pi",
+            "--json",
+            "--project",
+            directory,
+            "--agent",
+            config.agent,
+            "--title",
+            title,
+            "--prompt",
+            prompt,
+        )
+        if state.model:
+            arguments.extend(["--model", state.model])
+        if os.environ.get("VIBE_AGENTS_DIR"):
+            arguments.extend(["--agents-dir", os.environ["VIBE_AGENTS_DIR"]])
+        return [*wrap, *arguments]
+    arguments = [
+        "opencode",
+        "run",
+        *summary.server_args,
+        "--format",
+        "json",
+        "--auto",
+        "--thinking",
+    ]
+    if state.resume_session:
+        arguments.extend(["--session", state.resume_session])
+    arguments.extend(["--agent", config.agent, *state.model_args, "--title", title, prompt])
+    return [*wrap, *arguments]
+
+
+def _open_log(config):
+    """Open the run log; the surrounding ``with`` closes it, even on start failure."""
+    return open(config.log, "ab")
+
+
+def _spawn(agent, argv, env, log_path, cwd):
+    """Start the agent; report a failed start and return 127, else 0."""
+    try:
+        agent.start(argv, env, log_path, cwd=cwd)
+    except OSError as error:
+        message = ("%s: %s\n" % (argv[0], error)).encode("utf-8", "replace")
+        _write_stdout_bytes(message)
+        _append_bytes(log_path, message)
+        return 127
+    return 0
+
+
+def _wait_and_collect(config, summary, agent, directory, log_handle):
+    """Stream the agent output and clean up on errors (same exit codes)."""
+    try:
+        code = _stream_agent_output(config, summary, agent.proc, directory, log_handle)
+    except (KeyboardInterrupt, SystemExit):
+        # Abort signals must not be treated like a normal stream failure, but
+        # an interrupted stream (for example a broken pty while the runner is
+        # being stopped) must not leave the agent group behind either.
+        stop_private_server(config)
+        agent.stop()
+        raise
+    except (OSError, ValueError):
+        # Expected stream failures (closed pty/pipe, broken log handle) clean
+        # up the group and still propagate.
+        stop_private_server(config)
+        agent.stop()
+        raise
+    except Exception:  # noqa: BLE001 - never orphan the agent group
+        # Safety net for unexpected normal errors. Abort signals are not
+        # ``Exception`` subclasses and are handled explicitly above.
+        stop_private_server(config)
+        agent.stop()
+        raise
+    finally:
+        agent.proc = None
+        agent.pid = ""
+        agent.group = ""
+    return code
+
+
+def _stream_agent_output(config, summary, agent, directory, log_handle):
+    """Run the capture filter pipeline and return the agent exit code.
+
+    ``log_handle`` belongs to the caller; this function writes into it and never
+    opens or closes it.
+    """
     filter_process = None
     try:
         if summary.stream_filter and summary.stream_filter != ["cat"]:
@@ -1415,137 +1582,24 @@ def _stream_agent_output(config, summary, agent, directory):
             if source is not None:
                 source.close()
     finally:
-        log_handle.close()
-        agent.wait()
-    code = agent.returncode
+        code = agent.wait()
     if code is not None and code < 0:
         code = 128 + (-code)
     return code or 0
 
 
 def run_agent_in(config, state, summary, directory, prompt, title=None):
-    global AGENT_PID, _AGENT_PROC
+    agent = _active_agent
     if title is None:
         title = "%s %s" % (config.name, state.package_id)
-    wrap = []
-    baseline_write = []
-    if state.baseline and os.path.isdir(state.baseline):
-        baseline_write = ["--write-dir", state.baseline]
-    if config.sandbox_state == "on":
-        wrap = _python(
-            config.bin_dir,
-            os.path.join(config.bin_dir, "vibe_sandbox.py"),
-            config.project,
-            "--runtime",
-            config.runtime,
-            "--chdir",
-            directory,
-            "--write-dir",
-            directory,
-            "--project-read-only",
-            *baseline_write,
-            "--",
-        )
-    if config.private_server == 1:
-        if not ensure_private_server(config, state, summary, directory):
-            return 2
-    if os.path.isfile(os.path.join(config.bin_dir, "vibe_keys.py")):
-        if (
-            _run_logged(
-                config,
-                _python(
-                    config.bin_dir,
-                    os.path.join(config.bin_dir, "vibe_keys.py"),
-                    "sync",
-                    "--state",
-                    config.state_dir,
-                    "--harness",
-                    config.harness,
-                ),
-            )
-            != 0
-        ):
-            log_only(config, "AP23: Key-Sync fehlgeschlagen; Agent nicht gestartet")
-            return 2
-    if config.harness == "pi":
-        arguments = _python(
-            config.bin_dir,
-            config.harness_cli,
-            "run",
-            "--harness",
-            "pi",
-            "--json",
-            "--project",
-            directory,
-            "--agent",
-            config.agent,
-            "--title",
-            title,
-            "--prompt",
-            prompt,
-        )
-        if state.model:
-            arguments.extend(["--model", state.model])
-        if os.environ.get("VIBE_AGENTS_DIR"):
-            arguments.extend(["--agents-dir", os.environ["VIBE_AGENTS_DIR"]])
-        argv = [*wrap, *arguments]
-    else:
-        arguments = [
-            "opencode",
-            "run",
-            *summary.server_args,
-            "--format",
-            "json",
-            "--auto",
-            "--thinking",
-        ]
-        if state.resume_session:
-            arguments.extend(["--session", state.resume_session])
-        arguments.extend(["--agent", config.agent, *state.model_args, "--title", title, prompt])
-        argv = [*wrap, *arguments]
+    argv = _build_agent_command(config, state, summary, directory, prompt, title)
+    if argv is None:
+        return 2
     environment = _clean_env()
-    try:
-        agent = subprocess.Popen(
-            argv,
-            cwd=directory,
-            env=environment,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-    except OSError as error:
-        message = ("%s: %s\n" % (argv[0], error)).encode("utf-8", "replace")
-        _write_stdout_bytes(message)
-        _append_bytes(config.log, message)
-        return 127
-    AGENT_PID = agent.pid
-    _AGENT_PROC = agent
-    try:
-        code = _stream_agent_output(config, summary, agent, directory)
-    except (KeyboardInterrupt, SystemExit):
-        # Abort signals must not be treated like a normal stream failure, but
-        # an interrupted stream (for example a broken pty while the runner is
-        # being stopped) must not leave the agent group behind either.
-        stop_private_server(config)
-        stop_agent_group()
-        raise
-    except (OSError, ValueError):
-        # Expected stream failures (closed pty/pipe, broken log handle) clean
-        # up the group and still propagate.
-        stop_private_server(config)
-        stop_agent_group()
-        raise
-    except Exception:  # noqa: BLE001 - never orphan the agent group
-        # Safety net for unexpected normal errors. Abort signals are no
-        # ``Exception`` subclasses and are handled explicitly above, so they
-        # never reach this branch.
-        stop_private_server(config)
-        stop_agent_group()
-        raise
-    finally:
-        AGENT_PID = ""
-        _AGENT_PROC = None
+    with _open_log(config) as log_handle:
+        if _spawn(agent, argv, environment, config.log, directory) != 0:
+            return 127
+        code = _wait_and_collect(config, summary, agent, directory, log_handle)
     if os.path.isfile(os.path.join(config.bin_dir, "vibe_keys.py")):
         _run_logged(
             config,
@@ -4275,7 +4329,7 @@ def _remote_ff_pull(config):
 def _main(argv):
     config = _setup_paths(argv)
     if config is None:
-        stop_agent_group()
+        _active_agent.stop()
         return 1
     try:
         if not os.path.isdir(config.project):

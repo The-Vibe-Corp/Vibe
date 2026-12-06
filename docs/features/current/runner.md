@@ -59,6 +59,19 @@ The gate reads `TICKET-<ID>.json` and requires:
 - Gate repair rounds are limited by `GATE_REPAIR_ROUNDS`; an exhausted budget
   blocks or skips the package instead of looping forever.
 
+## Agent process lifecycle
+
+- The running agent is one `AgentProcess` instance (process handle, PID, process
+  group, and the signal-reentry flag). The agent starts in its own session, so
+  a stop ends the whole group.
+- `stop()` sends SIGTERM, waits `AGENT_TERM_WAIT_SECONDS` (1 s), then SIGKILL.
+  While the PID is not yet assigned it falls back to the running handle and the
+  direct children. The private opencode server is stopped separately.
+- SIGTERM/SIGHUP/SIGINT during a run log `ABBRUCH`, finish the live run record,
+  stop server and agent group, and exit with the signal-specific code.
+- `run_agent_in` only orchestrates command building, log opening, spawn, and
+  stream collection; the log handle is closed on a failed spawn as well.
+
 ## Integration
 
 The runner selects one remote adaptor per package. Local projects and GitHub
@@ -121,3 +134,4 @@ AP05.md's branch pattern and `TICKETS.md` gate are historical; the worktree, tic
 - [V-022](../V-022.md) — Git order rule; [V-023](../V-023.md) — merged packages recognized; [V-027](../V-027.md) — former limit behavior (removed by GH-99)
 - [GH-99](../GH-99.md) — package-owned sessions and costs; run-behaviour removal
 - [GH-199](../GH-199.md) — writable baseline; [GH-202](../GH-202.md) — read-only project and targeted Git writes
+- [GH-237](../GH-237.md) — agent process lifecycle encapsulated in `AgentProcess`

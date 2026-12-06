@@ -572,29 +572,44 @@ class RunAgentInSignalHandlingTest(RunnerModuleFixture):
     ``KeyboardInterrupt`` und ``SystemExit``. Die Prozessgruppe muss trotzdem
     gezielt gestoppt werden, die Signale dürfen aber nicht als normaler
     Agentenfehler verschluckt werden.
+
+    GH-237: Die Prozessgruppe lebt in ``AgentProcess``; der Fehlerpfad ruft
+    ``agent.stop()`` auf der aktiven Instanz auf, nicht mehr eine Modulfunktion.
     """
 
     def _start_agent_and_record_stop(self):
-        """Startet den Läufer mit Attrappen und zählt stop_agent_group-Aufrufe."""
+        """Startet den Läufer mit Attrappen und zählt Stopps der Agenteninstanz."""
 
-        class FakeAgent:
-            pid = 4242
-            stdout = None
-            returncode = 0
+        class FakeAgentProcess:
+            def __init__(self):
+                self.proc = object()
+                self.pid = 4242
+                self.group = 4242
+                self.ended = False
+                self.stops = []
+                self.starts = []
+
+            def start(self, argv, env, log_path, *, cwd=None):
+                self.starts.append((argv, env, log_path, cwd))
 
             def wait(self):
                 return 0
 
-        self._patch(
-            self.module.subprocess, "Popen", lambda *args, **kwargs: FakeAgent())
-        stop_calls = []
-        self._patch(
-            self.module, "stop_agent_group",
-            lambda: stop_calls.append("stop"))
-        return stop_calls
+            def stop(self):
+                self.stops.append("stop")
+
+        agent = FakeAgentProcess()
+        self._patch(self.module, "_active_agent", agent)
+        self._patch(self.module, "AgentProcess", lambda: agent)
+
+        def no_real_popen(*args, **kwargs):
+            raise OSError("Im Test wird kein echter Agent gestartet")
+
+        self._patch(self.module.subprocess, "Popen", no_real_popen)
+        return agent
 
     def _assert_stream_error_cleans_up_and_reraises(self, error, error_type):
-        stop_calls = self._start_agent_and_record_stop()
+        agent = self._start_agent_and_record_stop()
 
         def stream(*args, **kwargs):
             raise error
@@ -605,22 +620,22 @@ class RunAgentInSignalHandlingTest(RunnerModuleFixture):
                 self.config, self.state, self.summary,
                 str(self.worktree), "prompt")
         self.assertEqual(
-            ["stop"], stop_calls,
-            "stop_agent_group muss im Fehlerpfad genau einmal laufen")
-        self.assertEqual(
-            "", self.module.AGENT_PID,
-            "AGENT_PID bleibt nach dem Fehler gesetzt")
+            ["stop"], agent.stops,
+            "agent.stop() muss im Fehlerpfad genau einmal laufen")
         self.assertIsNone(
-            self.module._AGENT_PROC,
-            "_AGENT_PROC bleibt nach dem Fehler gesetzt")
+            agent.proc, "proc bleibt nach dem Fehler gesetzt")
+        self.assertEqual(
+            "", agent.pid, "pid bleibt nach dem Fehler gesetzt")
+        self.assertEqual(
+            "", agent.group, "group bleibt nach dem Fehler gesetzt")
 
     def test_keyboard_interrupt_stops_the_agent_group_and_propagates(self):
         """KeyboardInterrupt während des Streams räumt auf und propagiert.
 
-        Vorbedingung: Agentenstart und ``stop_agent_group`` sind Attrappen.
+        Vorbedingung: Agentenstart und ``AgentProcess.stop`` sind Attrappen.
         Aktion: ``_stream_agent_output`` wirft ``KeyboardInterrupt``.
-        Erwartung: ``stop_agent_group`` läuft genau einmal, die Ausnahme
-        erreicht den Aufrufer, ``AGENT_PID``/``_AGENT_PROC`` sind zurückgesetzt.
+        Erwartung: ``agent.stop()`` läuft genau einmal, die Ausnahme erreicht
+        den Aufrufer, die Agentenfelder sind zurückgesetzt.
         Fehlerfall: Der Abbruch wird verschluckt oder die Prozessgruppe bleibt
         zurück, weil eine zu breite Ausnahme die Signale mitfängt.
         """
@@ -630,10 +645,10 @@ class RunAgentInSignalHandlingTest(RunnerModuleFixture):
     def test_system_exit_stops_the_agent_group_and_propagates(self):
         """SystemExit während des Streams räumt auf und propagiert.
 
-        Vorbedingung: Agentenstart und ``stop_agent_group`` sind Attrappen.
+        Vorbedingung: Agentenstart und ``AgentProcess.stop`` sind Attrappen.
         Aktion: ``_stream_agent_output`` wirft ``SystemExit``.
-        Erwartung: ``stop_agent_group`` läuft genau einmal, die Ausnahme
-        erreicht den Aufrufer, ``AGENT_PID``/``_AGENT_PROC`` sind zurückgesetzt.
+        Erwartung: ``agent.stop()`` läuft genau einmal, die Ausnahme erreicht
+        den Aufrufer, die Agentenfelder sind zurückgesetzt.
         Fehlerfall: Der Abbruch wird verschluckt oder die Prozessgruppe bleibt
         zurück, weil eine zu breite Ausnahme die Signale mitfängt.
         """
@@ -643,11 +658,11 @@ class RunAgentInSignalHandlingTest(RunnerModuleFixture):
     def test_stream_oserror_stops_the_agent_group_and_propagates(self):
         """OSError beim Streamen räumt auf und propagiert.
 
-        Vorbedingung: Agentenstart und ``stop_agent_group`` sind Attrappen.
+        Vorbedingung: Agentenstart und ``AgentProcess.stop`` sind Attrappen.
         Aktion: ``_stream_agent_output`` wirft ``OSError`` (z. B. eine
         geschlossene Pty).
-        Erwartung: ``stop_agent_group`` läuft genau einmal, der Fehler erreicht
-        den Aufrufer, die Globals sind zurückgesetzt.
+        Erwartung: ``agent.stop()`` läuft genau einmal, der Fehler erreicht
+        den Aufrufer, die Agentenfelder sind zurückgesetzt.
         Fehlerfall: Ein echter Streamfehler lässt die Prozessgruppe zurück.
         """
         self._assert_stream_error_cleans_up_and_reraises(
@@ -656,26 +671,26 @@ class RunAgentInSignalHandlingTest(RunnerModuleFixture):
     def test_stream_value_error_stops_the_agent_group_and_propagates(self):
         """ValueError beim Streamen räumt auf und propagiert.
 
-        Vorbedingung: Agentenstart und ``stop_agent_group`` sind Attrappen.
+        Vorbedingung: Agentenstart und ``AgentProcess.stop`` sind Attrappen.
         Aktion: ``_stream_agent_output`` wirft ``ValueError``.
-        Erwartung: ``stop_agent_group`` läuft genau einmal, der Fehler erreicht
-        den Aufrufer, die Globals sind zurückgesetzt.
+        Erwartung: ``agent.stop()`` läuft genau einmal, der Fehler erreicht
+        den Aufrufer, die Agentenfelder sind zurückgesetzt.
         Fehlerfall: Ein echter Streamfehler lässt die Prozessgruppe zurück.
         """
         self._assert_stream_error_cleans_up_and_reraises(
             ValueError("kaputter Stream"), ValueError)
 
-    def test_returning_stream_keeps_the_agent_group_and_resets_globals(self):
+    def test_returning_stream_keeps_the_agent_group_and_resets_state(self):
         """Der Normalpfad stoppt die Prozessgruppe nicht.
 
-        Vorbedingung: Agentenstart und ``stop_agent_group`` sind Attrappen.
+        Vorbedingung: Agentenstart und ``AgentProcess.stop`` sind Attrappen.
         Aktion: ``_stream_agent_output`` liefert einen Exitcode zurück.
-        Erwartung: ``run_agent_in`` liefert den Code, ``stop_agent_group`` läuft
-        nicht, ``AGENT_PID``/``_AGENT_PROC`` sind zurückgesetzt.
+        Erwartung: ``run_agent_in`` liefert den Code, ``agent.stop()`` läuft
+        nicht, die Agentenfelder sind zurückgesetzt.
         Fehlerfall: Der Normalfall beendet die Prozessgruppe oder liefert einen
         falschen Code.
         """
-        stop_calls = self._start_agent_and_record_stop()
+        agent = self._start_agent_and_record_stop()
         self._patch(self.module, "_stream_agent_output", lambda *args: 7)
 
         code = self.module.run_agent_in(
@@ -683,23 +698,27 @@ class RunAgentInSignalHandlingTest(RunnerModuleFixture):
 
         self.assertEqual(7, code)
         self.assertEqual(
-            [], stop_calls,
-            "stop_agent_group darf im Normalpfad nicht aufgerufen werden")
-        self.assertEqual("", self.module.AGENT_PID)
-        self.assertIsNone(self.module._AGENT_PROC)
+            [], agent.stops,
+            "agent.stop() darf im Normalpfad nicht aufgerufen werden")
+        self.assertIsNone(agent.proc)
+        self.assertEqual("", agent.pid)
+        self.assertEqual("", agent.group)
+
+    def _agent_run_nodes(self):
+        tree = ast.parse(RUNNER_SOURCE.read_text(encoding="utf-8"))
+        nodes = {
+            node.name: node for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef)
+        }
+        for name in ("run_agent_in", "_wait_and_collect"):
+            self.assertIn(
+                name, nodes, "%s fehlt in %s" % (name, RUNNER_SOURCE))
+        return nodes
 
     def _stream_try_node(self):
         """Liefert den AST-Try-Knoten um ``_stream_agent_output``."""
-        tree = ast.parse(RUNNER_SOURCE.read_text(encoding="utf-8"))
-        run_agent_in = next(
-            (node for node in ast.walk(tree)
-             if isinstance(node, ast.FunctionDef)
-             and node.name == "run_agent_in"),
-            None,
-        )
-        self.assertIsNotNone(
-            run_agent_in, "run_agent_in fehlt in " + str(RUNNER_SOURCE))
-        for try_node in ast.walk(run_agent_in):
+        wait_and_collect = self._agent_run_nodes()["_wait_and_collect"]
+        for try_node in ast.walk(wait_and_collect):
             if not isinstance(try_node, ast.Try):
                 continue
             for statement in try_node.body:
@@ -711,12 +730,13 @@ class RunAgentInSignalHandlingTest(RunnerModuleFixture):
                     ):
                         return try_node
         self.fail(
-            "run_agent_in enthält keinen try-Block um _stream_agent_output")
+            "_wait_and_collect enthält keinen try-Block um "
+            "_stream_agent_output")
 
     def test_stream_failure_handling_does_not_catch_base_exception(self):
         """Der Stream-Block fängt keine ``BaseException`` mehr.
 
-        Vorbedingung: ``run_agent_in`` aus ``src/vibe/vibe_runner.py``.
+        Vorbedingung: ``_wait_and_collect`` aus ``src/vibe/vibe_runner.py``.
         Aktion: Der Try-Knoten um ``_stream_agent_output`` wird per AST geprüft.
         Erwartung: Kein Handler nennt ``BaseException`` und es gibt kein
         nacktes ``except:``; beide fangen ``KeyboardInterrupt``/``SystemExit``.
@@ -739,14 +759,14 @@ class RunAgentInSignalHandlingTest(RunnerModuleFixture):
                 "except BaseException fängt KeyboardInterrupt/SystemExit")
 
     def test_stream_failure_handling_names_abort_signals_and_cleans_up(self):
-        """Signal-Handler nennen die Signale und rufen ``stop_agent_group``.
+        """Signal-Handler nennen die Signale und rufen ``agent.stop()``.
 
-        Vorbedingung: ``run_agent_in`` aus ``src/vibe/vibe_runner.py``.
+        Vorbedingung: ``_wait_and_collect`` aus ``src/vibe/vibe_runner.py``.
         Aktion: Die Handler des Try-Blocks um ``_stream_agent_output`` werden
-        per AST nach ``KeyboardInterrupt``/``SystemExit`` und
-        ``stop_agent_group`` durchsucht.
+        per AST nach ``KeyboardInterrupt``/``SystemExit`` und einem
+        ``.stop()``-Aufruf durchsucht.
         Erwartung: Beide Signalnamen kommen vor; der Fehlerpfad des Blocks
-        (Handler oder ``finally``) ruft ``stop_agent_group()`` auf. Wann genau
+        (Handler oder ``finally``) ruft ``agent.stop()`` auf. Wann genau
         aufgeräumt wird, sichern die Verhaltenstests ab.
         Fehlerfall: Signale werden nur über eine fremde/zu breite Ausnahme
         behandelt und die Prozessgruppe wird nicht gezielt gestoppt.
@@ -773,12 +793,31 @@ class RunAgentInSignalHandlingTest(RunnerModuleFixture):
             for scope in cleanup_scopes
             for inner in ast.walk(scope)
             if isinstance(inner, ast.Call)
-            and isinstance(inner.func, ast.Name)
-            and inner.func.id == "stop_agent_group"
+            and isinstance(inner.func, ast.Attribute)
+            and inner.func.attr == "stop"
         ]
         self.assertTrue(
             cleaned,
-            "Der Fehlerpfad muss stop_agent_group() aufrufen")
+            "Der Fehlerpfad muss agent.stop() aufrufen")
+
+    def test_agent_run_functions_declare_no_globals(self):
+        """Agentenlauf und Aufräumpfad kommen ohne ``global`` aus.
+
+        Vorbedingung: ``run_agent_in``/``_wait_and_collect`` aus
+        ``src/vibe/vibe_runner.py``.
+        Aktion: Beide Funktionen werden per AST auf ``global``-Anweisungen
+        geprüft.
+        Erwartung: Keine ``global``-Anweisung; der Prozesszustand liegt in der
+        ``AgentProcess``-Instanz.
+        Fehlerfall: Signal-Handler und Lauf greifen wieder über Modul-Globals
+        auf Prozesszustand zu.
+        """
+        nodes = self._agent_run_nodes()
+        for name in ("run_agent_in", "_wait_and_collect"):
+            self.assertFalse(
+                [inner for inner in ast.walk(nodes[name])
+                 if isinstance(inner, ast.Global)],
+                "%s enthält eine globale Anweisung" % name)
 
 
 class MergePackageGitConfigGuardTest(RunnerModuleFixture):
