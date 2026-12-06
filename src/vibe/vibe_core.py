@@ -53,6 +53,7 @@ Aufruf:  vibe                 interaktives Menü
          vibe doctor          Umgebung prüfen
 """
 
+import http.client
 import json
 import os
 import secrets
@@ -562,6 +563,29 @@ def port_in_use(host, port):
     except OSError:
         return False
 
+def http_get_json(host, port, path, timeout=2):
+    """Liest eine JSON-Antwort per HTTP; nur 2xx und ein Objekt zählen.
+
+    ``host`` darf eine IPv6-Adresse mit oder ohne Klammern sein; der Client
+    erwartet sie ohne Klammern. Fehler liefern ``None`` statt einer Ausnahme.
+    """
+    host = str(host)
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    connection = http.client.HTTPConnection(host, port, timeout=timeout)
+    try:
+        connection.request("GET", path)
+        response = connection.getresponse()
+        body = response.read()
+        if not 200 <= response.status < 300:
+            return None
+        data = json.loads(body.decode("utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, http.client.HTTPException, ValueError):
+        return None
+    finally:
+        connection.close()
+
 def dashboard_health(bind=None, port=None):
     """Health-Antwort des eigenen Dashboards; fremde Dienste zählen nicht.
 
@@ -573,17 +597,12 @@ def dashboard_health(bind=None, port=None):
     paths = vibe_paths.current()
     bind = paths.ui_bind if bind is None else bind
     port = paths.ui_port if port is None else port
-    rc, out = run(["curl", "-sf", "--max-time", "2", f"http://{bind}:{port}/api/health"])
-    if rc != 0:
-        return None
-    try:
-        data = json.loads(out)
-    except ValueError:
-        return None
+    data = http_get_json(bind, port, "/api/health", timeout=2)
     if not isinstance(data, dict) or data.get("app") != "vibe":
         return None
     try:
-        expected = open(paths.web_instance, encoding="utf-8").read().strip()
+        with open(paths.web_instance, encoding="utf-8") as handle:
+            expected = handle.read().strip()
     except OSError:
         expected = ""
     if expected and data.get("instance") != expected:
