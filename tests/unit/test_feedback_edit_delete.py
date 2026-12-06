@@ -21,7 +21,6 @@ import urllib.request
 from pathlib import Path
 
 from tests.unit import env_support
-from tests.unit.web_page import served_page
 
 REPO = Path(__file__).resolve().parents[2]
 CLI = REPO / "bin" / "vibe"
@@ -490,20 +489,6 @@ class FeedbackApiTest(FeedbackApiFixture):
         self.assertEqual(status, 400, body)
         self.assertIn("Unbekannte Aktion", body)
         self.assertEqual(self.feedback_text(), before)
-
-    def test_detail_page_contains_feedback_and_log_controls(self):
-        html = served_page(self.request)
-
-        self.assertIn("Feedback (", html)
-        self.assertIn("action:'update'", html)
-        self.assertIn("action:'delete'", html)
-        self.assertIn("'Bearbeiten'", html)
-        self.assertIn("'Löschen'", html)
-        self.assertIn("Pause", html)
-        self.assertIn("Vergrößern", html)
-        self.assertIn("logcard", html)
-        self.assertIn("logPaused", html)
-        self.assertNotIn("height:420px", html)
 
 
 if __name__ == "__main__":

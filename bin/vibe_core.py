@@ -630,11 +630,9 @@ def agents_file_view(name):
     """Ansicht der AGENTS.md eines Projekts (F31, GH-101).
 
     Liefert den vollständigen Dateiinhalt als ``text`` samt Prüfsumme für das
-    spätere Speichern. ``before``, ``after`` und ``managed`` bleiben nur als
-    Kompatibilitätsfelder für die eingefrorene klassische UI erhalten:
-    ``before`` ist der Gesamttext, ``after`` leer und ``managed`` immer
-    ``None``. Eine fehlende Datei oder ein Symlink ergibt ``exists=False``; es
-    wird nichts gelesen, was außerhalb des Projekts liegen könnte.
+    spätere Speichern. Die Rückgabe enthält ``exists``, ``text``, ``digest`` und
+    ``backups``. Eine fehlende Datei oder ein Symlink ergibt ``exists=False``;
+    es wird nichts gelesen, was außerhalb des Projekts liegen könnte.
     """
     path = os.path.join(ppath(name), "AGENTS.md")
     backups = agents_file_backups(name)
@@ -643,9 +641,6 @@ def agents_file_view(name):
             "exists": False,
             "digest": "",
             "text": "",
-            "before": "",
-            "managed": None,
-            "after": "",
             "backups": backups,
         }
     digest = vibe_storage.file_digest(path)
@@ -658,30 +653,20 @@ def agents_file_view(name):
         "exists": True,
         "digest": digest,
         "text": text,
-        "before": text,
-        "managed": None,
-        "after": "",
         "backups": backups,
     }
 
 
-def agents_file_save(name, text, digest, before=None, after=None):
+def agents_file_save(name, text, digest):
     """Schreibt die AGENTS.md wörtlich mit Digest-Schutz (F31, GH-101).
 
-    ``text`` ist der vollständige neue Inhalt. Fehlt ``text`` (``None``),
-    werden ``before`` und ``after`` für die eingefrorene klassische UI wörtlich
-    konkateniert. Es gibt keinen verwalteten Block mehr: Marker werden weder
-    erkannt noch erzeugt, aktualisiert oder abgelehnt. Der Digest-Schutz der
-    Speicherschicht verhindert, dass eine zwischenzeitliche fremde Änderung
-    überschrieben wird; bei jeder Ablehnung bleibt die Datei unverändert.
+    ``text`` ist der vollständige neue Inhalt und muss eine Zeichenkette sein.
+    Es gibt keinen verwalteten Block mehr: Marker werden weder erkannt noch
+    erzeugt, aktualisiert oder abgelehnt. Der Digest-Schutz der Speicherschicht
+    verhindert, dass eine zwischenzeitliche fremde Änderung überschrieben wird;
+    bei jeder Ablehnung bleibt die Datei unverändert.
     """
-    if text is None:
-        if not isinstance(before, str) or not isinstance(after, str):
-            raise ValueError("Ohne Text müssen vorheriger und nachfolgender Teil Text sein.")
-        content = before + after
-    elif isinstance(text, str):
-        content = text
-    else:
+    if not isinstance(text, str):
         raise ValueError("Der Inhalt der AGENTS.md muss Text sein.")
     if not isinstance(digest, str) or not digest:
         raise ValueError("Prüfsumme fehlt. Bitte die Ansicht neu laden.")
@@ -697,7 +682,7 @@ def agents_file_save(name, text, digest, before=None, after=None):
             handle.read()
     except UnicodeDecodeError as error:
         raise ValueError("AGENTS.md ist nicht UTF-8 kodiert: " + str(error)) from error
-    vibe_storage.write_text(path, content, expected=digest)
+    vibe_storage.write_text(path, text, expected=digest)
 
 
 def agents_file_create(name):

@@ -25,7 +25,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from tests.unit.web_assets import i18n_regions
-from tests.unit.web_page import classic_local_source
 
 REPO = Path(__file__).resolve().parents[2]
 CLI = REPO / "bin" / "vibe"
@@ -1349,28 +1348,11 @@ class WorktreeAutonomousTest(unittest.TestCase):
         self.assertIn("aktiv", text)
 
 
-class ServedPageTest(unittest.TestCase):
-    def test_served_page_contains_the_question_region_and_polling(self):
-        text = classic_local_source()
-
-        self.assertIn('id="questions"', text)
-        # Seit AP21 ist Englisch Standard: die Classic-Shell traegt das
-        # woertliche aria-label="Questions"; das deutsche Literal existiert
-        # nur noch als tr()-Quellschluessel in app.js/i18n.js.
-        self.assertIn("aria-label=\"Questions\"", text)
-        self.assertIn("/api/questions", text)
-        self.assertIn("pollQuestions", text)
-        self.assertIn("'Neue Rückfrage'", text)
-        self.assertIn("/api/autonomous", text)
-        self.assertIn("Autonomer Modus", text)
-        self.assertIn("Autonom entscheiden", text)
-
-
 class AutonomousTextI18nTest(unittest.TestCase):
     """GH-58: Die neuen Autonomie-Texte sind auch auf Deutsch gedeckt.
 
     ``t()`` in ``bin/web/i18n.js`` fällt bei fehlendem ``de``-Schlüssel auf
-    ``DICTS[DEFAULT_LANG]`` (Englisch) zurück. Beide Oberflächen holen ihre
+    ``DICTS[DEFAULT_LANG]`` (Englisch) zurück. Die Nova-Oberfläche holt ihre
     Texte über ``tr()`` ab; ohne deutsches Identitätspaar zeigt die deutsche
     Oberfläche deshalb englische Sätze. Geprüft wird reiner Dateitext, ohne
     Browser und ohne Server.
@@ -1382,13 +1364,6 @@ class AutonomousTextI18nTest(unittest.TestCase):
     CARD_TEXT = (
         "Im autonomen Modus sind Rückfragen nicht möglich; der Agent "
         "entscheidet offene Punkte selbst"
-    )
-    CLASSIC_TEXT = (
-        "Im autonomen Modus sind Rückfragen nicht möglich; der Agent entscheidet "
-        "offene Punkte selbst. Rückfragen, die vor dem Einschalten entstanden "
-        "sind, beantwortet der Agent selbst und dokumentiert die Entscheidung. "
-        "Die Einstellung lässt sich auch während eines Laufs ändern und gilt "
-        "nur für dieses Projekt."
     )
 
     def regions(self):
@@ -1414,24 +1389,6 @@ class AutonomousTextI18nTest(unittest.TestCase):
             "Deutsches Identitätspaar für die Kartenerklärung fehlt in DICTS.de",
         )
 
-    def test_german_dictionary_defines_the_classic_description(self):
-        """Vorbedingung: ``bin/web/i18n.js``; ``app.js`` beschreibt den
-        autonomen Modus in der klassischen Oberfläche über ``tr()``.
-        Aktion: Nur den ``de``-Bereich ab ``de: {`` prüfen.
-        Erwartung: ``DICTS.de`` enthält für den langen GH-58-Schlüssel das
-        Identitätspaar mit demselben Text als Wert.
-        Fehlerfall: ``tr()`` fällt bei deutscher Oberfläche auf den englischen
-        Default zurück; die Classic-Karte zeigt einen englischen Absatz.
-        """
-        _, de_region = self.regions()
-        escaped = re.escape(self.CLASSIC_TEXT)
-
-        self.assertRegex(
-            de_region,
-            r'"' + escaped + r'"\s*:\s*"' + escaped + r'"',
-            "Deutsches Identitätspaar für den Classic-Text fehlt in DICTS.de",
-        )
-
     def test_english_dictionary_translates_the_card_explanation(self):
         """Vorbedingung: ``bin/web/i18n.js`` mit ``DICTS.en``.
         Aktion: Bereich vor ``de: {`` prüfen.
@@ -1447,23 +1404,6 @@ class AutonomousTextI18nTest(unittest.TestCase):
             en_region,
             r'"' + escaped + r'"\s*:\s*"(?!' + escaped + r'")[^"]+"',
             "Englischer Eintrag für die Kartenerklärung fehlt",
-        )
-
-    def test_english_dictionary_translates_the_classic_description(self):
-        """Vorbedingung: ``bin/web/i18n.js`` mit ``DICTS.en``.
-        Aktion: Bereich vor ``de: {`` prüfen.
-        Erwartung: Der lange Classic-Schlüssel existiert dort mit einem Wert,
-        der vom Schlüssel abweicht.
-        Fehlerfall: Der englische Default fehlt; die englische Oberfläche
-        zeigt den deutschen Absatz.
-        """
-        en_region, _ = self.regions()
-        escaped = re.escape(self.CLASSIC_TEXT)
-
-        self.assertRegex(
-            en_region,
-            r'"' + escaped + r'"\s*:\s*"(?!' + escaped + r'")[^"]+"',
-            "Englischer Eintrag für den Classic-Text fehlt",
         )
 
 

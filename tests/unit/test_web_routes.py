@@ -215,7 +215,7 @@ class DashboardFixture(unittest.TestCase):
 
 
 class ShellRoutingTest(DashboardFixture):
-    """Seiten und statische Dateien: neue Shell, /classic, 404, Guard."""
+    """Seiten und statische Dateien: Nova-Shell, 404, Guard."""
 
     @classmethod
     def setUpClass(cls):
@@ -224,67 +224,39 @@ class ShellRoutingTest(DashboardFixture):
     def test_root_serves_the_new_shell_without_auth(self):
         """Vorbedingung: laufendes Dashboard. Aktion: GET / ohne Token.
 
-        Erwartung: 200 text/html; der Rumpf trägt ``data-nv-app`` und nicht
-        mehr den alten Navigationsmarker ``<nav id="nav">``.
+        Erwartung: 200 text/html; der Rumpf trägt ``data-nv-app``.
         """
         status, body, headers = self.request("GET", "/", token=None)
         self.assertEqual(200, status, body)
         self.assertIn("text/html", headers.get("Content-Type", ""))
         self.assertIn(
             "data-nv-app", body,
-            "Die neue Shell (data-nv-app) wird unter / nicht ausgeliefert")
-        self.assertNotIn(
-            '<nav id="nav">', body,
-            "Unter / erscheint noch der alte Navigationsmarker der alten UI")
-
-    def test_classic_serves_the_old_shell_without_auth(self):
-        """Vorbedingung: laufendes Dashboard. Aktion: GET /classic ohne Token.
-
-        Erwartung: 200 text/html; der Rumpf trägt die alten Marker
-        ``id="nav"`` und ``/static/app.js`` und nicht ``data-nv-app``.
-        """
-        status, body, headers = self.request("GET", "/classic", token=None)
-        self.assertEqual(200, status, body)
-        self.assertIn("text/html", headers.get("Content-Type", ""))
-        self.assertIn(
-            'id="nav"', body,
-            "Die klassische Shell (id=\"nav\") wird unter /classic nicht ausgeliefert")
-        self.assertIn(
-            "/static/app.js", body,
-            "Die klassische Shell lädt nicht mehr /static/app.js")
-        self.assertNotIn(
-            "data-nv-app", body,
-            "Unter /classic erscheint die neue Shell statt der alten")
+            "Die Nova-Shell (data-nv-app) wird unter / nicht ausgeliefert")
 
     def test_unknown_path_stays_not_found(self):
         """Vorbedingung: laufendes Dashboard. Aktion: GET unbekannter Pfad
         mit Token.
 
-        Erwartung: 404; die Einführung von /classic öffnet keinen Wildcard-
-        Pfad. (Mit Token, damit die Antwort die Wegfindung und nicht die
-        Tokenpflicht prüft.)
+        Erwartung: 404; die Wegfindung öffnet keinen Wildcard-Pfad. (Mit
+        Token, damit die Antwort die Wegfindung und nicht die Tokenpflicht
+        prüft.)
         """
-        for path in ("/nicht-vorhanden", "/classic/mehr"):
-            with self.subTest(path=path):
-                status, body, _ = self.request(
-                    "GET", path, token=self.token)
-                self.assertEqual(404, status, body)
+        status, body, _ = self.request(
+            "GET", "/nicht-vorhanden", token=self.token)
+        self.assertEqual(404, status, body)
 
-    def test_both_pages_keep_the_host_guard(self):
-        """Vorbedingung: laufendes Dashboard. Aktion: GET / und /classic mit
-        fremdem Host-Header.
+    def test_page_keeps_the_host_guard(self):
+        """Vorbedingung: laufendes Dashboard. Aktion: GET / mit fremdem
+        Host-Header.
 
-        Erwartung: je 403 ``forbidden_host`` (Host-/Origin-Guard unverändert,
+        Erwartung: 403 ``forbidden_host`` (Host-/Origin-Guard unverändert,
         AP13).
         """
-        for path in ("/", "/classic"):
-            with self.subTest(path=path):
-                status, body, _ = self.request(
-                    "GET", path, token=None, host=f"vibe.example:{self.port}"
-                )
-                self.assertEqual(403, status, body)
-                self.assertEqual(
-                    "forbidden_host", json.loads(body)["error"]["code"], body)
+        status, body, _ = self.request(
+            "GET", "/", token=None, host=f"vibe.example:{self.port}")
+        self.assertEqual(403, status, body)
+        self.assertEqual(
+            "forbidden_host", json.loads(body)["error"]["code"], body)
 
     def test_static_map_serves_all_nova_files(self):
         """Vorbedingung: laufendes Dashboard. Aktion: GET der Nova-Assets.

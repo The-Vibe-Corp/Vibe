@@ -497,6 +497,6 @@ async function fillProfiles(section, agentsData, token) {
   if (NV.stale(token)) return;
 }
 
-/* ES-module bridge: publish the former classic-script globals for other files. */
+/* ES-module bridge: publish the shared script globals for other files. */
 export { fillModels, standardProfiles, profileLabel, fillProfiles };
 Object.assign(window, { fillModels, standardProfiles, profileLabel, fillProfiles });

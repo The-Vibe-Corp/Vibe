@@ -111,7 +111,7 @@ aborted, failed, paused, blocked or finished run — and when no run entry
 exists — only **Continue** is visible. Continue keeps its session title and
 hint, stays disabled without a recorded session, and hides its hint together
 with the button. Both actions use one compact shared minimum width and never
-stretch across the control row. The classic view already followed this rule.
+stretch across the control row.
 
 ## Entry points
 

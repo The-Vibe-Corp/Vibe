@@ -14,8 +14,8 @@ without a static sidebar.
 - There is no permanent sidebar. Context, editing, prices, and the question
   mailbox open in a situational right-side panel. The shared controller
   `NV.sidebar` closes a panel with ×, `Escape`, or a click on its background.
-- Dashboard and opencode status are shown in the header. The classic interface
-  remains reachable from settings.
+- Dashboard and opencode status are shown in the header. There is exactly one
+  dashboard surface; the former legacy shell was removed (`GH-210`).
 
 <img src="../../screenshots/dashboard-light.png" alt="Vibe Home view in light theme with the five-area header and demo projects" width="700">
 
@@ -117,7 +117,7 @@ without a static sidebar.
 
 ## Visual style
 
-Since `GH-94`, Nova follows the “Precise Frames × Technical Density” reference stored at [`../style.html`](../style.html): matte light/dark palettes, 1 px frames, radii of 2–6 px, compact control heights, a 4/8/12/16/24/32 px spacing scale, and technical typography (Inter for UI text, JetBrains Mono for technical values). All styling lives in `bin/web/nova.css` and uses `--nv-*` custom properties. Theme and accent selection keep their visual contract (12 accents, `blue` default, attributes on `html`) but are now persisted server-side as described above (`GH-117`), and the classic interface keeps its own stylesheet.
+Since `GH-94`, Nova follows the “Precise Frames × Technical Density” reference stored at [`../style.html`](../style.html): matte light/dark palettes, 1 px frames, radii of 2–6 px, compact control heights, a 4/8/12/16/24/32 px spacing scale, and technical typography (Inter for UI text, JetBrains Mono for technical values). All styling lives in `bin/web/nova.css` and uses `--nv-*` custom properties. Theme and accent selection keep their visual contract (12 accents, `blue` default, attributes on `html`) but are now persisted server-side as described above (`GH-117`).
 
 The agents list applies the same header alignment to its title, search field
 and "New Agent" action, and its cards use a flex column so Edit/Delete stay on a
@@ -157,3 +157,4 @@ Exact responsive breakpoints and visual styling were not verified here.
   [GH-99](../GH-99.md), [GH-108](../GH-108.md), [GH-115](../GH-115.md).
 - Visual style: [GH-94](../GH-94.md), [GH-88](../GH-88.md).
 - Foundation: [AP22](../AP22.md).
+- Single dashboard surface: [GH-210](../GH-210.md).

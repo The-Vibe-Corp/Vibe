@@ -576,28 +576,6 @@ class BellTest(AP22BrowserTest):
             "Der Glocken-Zähler ist ohne Meldungen sichtbar")
 
 
-class ClassicRouteTest(AP22BrowserTest):
-    def test_classic_serves_the_old_ui(self):
-        """Vorbedingung: frischer Kontext. Aktion: ``/classic#t=<Token>``.
-
-        Erwartung: ``nav#nav``, ``main#main`` und der alte Tab
-        ``data-t="projects"`` sind sichtbar; ``body`` trägt kein
-        ``data-nv-app``.
-        """
-        self.page.goto(self.base + "/classic#t=" + self.token)
-        self.page.locator("#nav button[data-t='projects']").wait_for(
-            state="visible", timeout=25000)
-        self.assertEqual(
-            1, self.page.locator("#nav").count(),
-            "Die klassische Navigation nav#nav fehlt unter /classic")
-        self.assertEqual(
-            1, self.page.locator("main#main").count(),
-            "Der klassische Hauptbereich main#main fehlt unter /classic")
-        self.assertEqual(
-            0, self.page.locator("body[data-nv-app]").count(),
-            "Unter /classic erscheint die neue Shell")
-
-
 class RouterTest(AP22BrowserTest):
     def test_direct_hash_routes_render_the_matching_views(self):
         """Vorbedingung: angemeldet (Cookie aus dem Boot). Aktion: Hash-Routen

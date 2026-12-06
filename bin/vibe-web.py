@@ -1470,11 +1470,6 @@ class H(BaseHTTPRequestHandler):
             return None
         if u.path == "/":
             return self._send(200, page(), "text/html")
-        if u.path == "/classic":
-            # AP22: die alte Oberfläche bleibt dauerhaft erreichbar; gleiche
-            # Platzhalter und derselbe Host-Guard wie unter / (liegt daher vor
-            # der Tokenpflicht). Unbekannte Pfade bleiben 404.
-            return self._send(200, classic_page(), "text/html")
         if u.path.startswith("/static/"):
             data, ctype = static_asset(u.path)
             if data is None:
@@ -2631,8 +2626,6 @@ class H(BaseHTTPRequestHandler):
                             name,
                             body.get("text"),
                             body.get("digest"),
-                            body.get("before", ""),
-                            body.get("after", ""),
                         )
                         ok, msg = True, "AGENTS.md gespeichert"
                     except ValueError as e:
@@ -3197,11 +3190,9 @@ class H(BaseHTTPRequestHandler):
 
 
 STATIC_FILES = {
-    "/static/styles.css": ("web/styles.css", "text/css"),
     "/static/i18n.js": ("web/i18n.js", "application/javascript"),
-    "/static/app.js": ("web/app.js", "application/javascript"),
-    # AP22: Design-System und Ansichtsdateien der neuen Oberfläche. Die
-    # Freigabeliste bleibt ausdrücklich — es gibt keinen Wildcard-Zugriff.
+    # Design-System und Ansichtsdateien der Oberfläche. Die Freigabeliste
+    # bleibt ausdrücklich — es gibt keinen Wildcard-Zugriff.
     "/static/nova.css": ("web/nova.css", "text/css"),
     "/static/nova-core.js": ("web/nova-core.js", "application/javascript"),
     "/static/nova-home.js": ("web/nova-home.js", "application/javascript"),
@@ -3216,20 +3207,13 @@ STATIC_FILES = {
     # Ein fehlendes Ziel führt in static_asset zu None und damit zum normalen 404.
     "/static/vibe.svg": ("web/vibe.svg", "image/svg+xml"),
     "/static/nova-widgets.js": ("web/nova-widgets.js", "application/javascript"),
-    # GH-149: ES-Module der aufgeteilten klassischen Skripte und der beiden
-    # großen Nova-Dateien. Weiterhin eine explizite Freigabeliste.
+    # ES-Module der Sprachdateien und der aufgeteilten Nova-Dateien.
+    # Weiterhin eine explizite Freigabeliste.
     "/static/i18n-core.js": ("web/i18n-core.js", "application/javascript"),
     "/static/i18n-en-1.js": ("web/i18n-en-1.js", "application/javascript"),
     "/static/i18n-en-2.js": ("web/i18n-en-2.js", "application/javascript"),
     "/static/i18n-de-1.js": ("web/i18n-de-1.js", "application/javascript"),
     "/static/i18n-de-2.js": ("web/i18n-de-2.js", "application/javascript"),
-    "/static/app-core.js": ("web/app-core.js", "application/javascript"),
-    "/static/app-state.js": ("web/app-state.js", "application/javascript"),
-    "/static/app-ui.js": ("web/app-ui.js", "application/javascript"),
-    "/static/app-api.js": ("web/app-api.js", "application/javascript"),
-    "/static/app-router.js": ("web/app-router.js", "application/javascript"),
-    "/static/app-views.js": ("web/app-views.js", "application/javascript"),
-    "/static/app-shell.js": ("web/app-shell.js", "application/javascript"),
     "/static/nova-core-base.js": ("web/nova-core-base.js", "application/javascript"),
     "/static/nova-core-shell.js": ("web/nova-core-shell.js", "application/javascript"),
     "/static/nova-project-core.js": ("web/nova-project-core.js", "application/javascript"),
@@ -3281,22 +3265,6 @@ def page():
 
 
 page.cache = None  # type: ignore[attr-defined]  # Cache am Funktionsobjekt
-
-
-def classic_page():
-    """AP22: alte Shell aus web/classic.html (eigener Cache, gleiche Platzhalter)."""
-    if classic_page.cache is None:
-        with open(os.path.join(HERE, "web", "classic.html"), encoding="utf-8") as handle:
-            classic_page.cache = handle.read()
-    language = language_data()["language"]
-    # GH-117: Die klassische Shell bleibt byte-identisch zur Baseline und
-    # lädt kein nova-core.js; Einstellungen gehören zur Nova-Oberfläche.
-    return classic_page.cache.replace("__OPENCODE_URL__", vibe.OC_URL).replace(
-        "__VIBE_LANG__", language
-    )
-
-
-classic_page.cache = None  # type: ignore[attr-defined]  # Cache am Funktionsobjekt
 
 
 def static_asset(path):

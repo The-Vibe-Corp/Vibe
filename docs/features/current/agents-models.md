@@ -36,7 +36,7 @@ History: see the ticket records linked at the end.
   backup from another project or from the global store cannot be applied here.
 - Managed blocks no longer exist in the UI or backend. An existing legacy block is ordinary
   file content and is preserved byte-identically; nothing is generated, updated or deleted.
-  The frozen classic UI reads inert compatibility fields from the view.
+  The view exposes only the full text, digest, existence flag and backups (`GH-210`).
 
 ## Roles
 
@@ -74,9 +74,8 @@ agent cannot be demoted.
 - In the Nova settings the model table lives inside the `details[data-nv-models]`
   expandable, which is collapsed by default. Models assigned to agents, role
   defaults or profiles are marked as configured and can be shown exclusively
-  with a filter toggle. The Nova "Model Catalogue" section was removed;
-  the classic dashboard keeps its catalogue view (`GH-124`) and stays frozen:
-  `bin/web/app.js` is unchanged by the refresh rework (`GH-130`).
+  with a filter toggle. The Nova "Model Catalogue" section was removed (`GH-124`);
+  the separate dashboard catalogue view no longer exists (`GH-210`).
 - Quick filters sit directly above that table (`GH-131`). Their axes and values
   are derived from the currently available `model_details` — provider, model
   family, context, output, image input, price status and availability — and are

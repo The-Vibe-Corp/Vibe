@@ -397,7 +397,7 @@ function nvpTroubleshootingSection(name, token, data) {
 }
 
 /* Git & GitHub: vollständige CLI-Parität als bewusste Aktionen. Die Payloads
-   entsprechen eins zu eins der klassischen Karte (app.js githubBody); der
+   entsprechen eins zu eins der bisherigen Karte (githubBody); der
    Zugriff ist je Projekt und der Token wird nie in den DOM geschrieben.
    F34: fünf Blöcke Verbindung → Branches → Synchronisieren → Merge-Request
    → Issues. */

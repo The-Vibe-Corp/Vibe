@@ -559,7 +559,7 @@ NV.questions = {
 };
 
 /* Sprachwechsel: nur von tr() stammende Knoten/Attribute umschalten; Daten
-   aus Protokollen und Nutzereingaben bleiben unberührt (wie in app.js). */
+   aus Protokollen und Nutzereingaben bleiben unberührt (wie bisher). */
 function retranslateDOM() {
   var walk = function (node) {
     if (node.nodeType === 3) {
@@ -797,6 +797,6 @@ async function boot() {
   }
 }
 
-/* ES-module bridge: publish the former classic-script globals for other files. */
+/* ES-module bridge: publish the shared script globals for other files. */
 export { route, render, NAV_KEYS, initChrome, showLogin, doLogin, closeBellPanel, LIVE_KEY, readDismissedLive, saveDismissedLive, liveRows, renderBell, refreshBell, SEEN_KEY, readSeenQuestions, saveSeenQuestions, updateQuestionUI, loadQuestions, retranslateDOM, fillNode, contextPanel, contextScrim, contextSidebar, enhanceView, boot };
 Object.assign(window, { route, render, NAV_KEYS, initChrome, showLogin, doLogin, closeBellPanel, LIVE_KEY, readDismissedLive, saveDismissedLive, liveRows, renderBell, refreshBell, SEEN_KEY, readSeenQuestions, saveSeenQuestions, updateQuestionUI, loadQuestions, retranslateDOM, fillNode, contextPanel, contextScrim, contextSidebar, enhanceView, boot });

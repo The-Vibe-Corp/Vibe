@@ -74,7 +74,7 @@
   --nv-focus: #1d4ed8;
   --nv-speed: 200ms;
   --nv-top-h: 4.25rem;
-  /* AP22/F19: Farben der Protokoll-Hervorhebung (Semantik wie die klassische
+  /* AP22/F19: Farben der Protokoll-Hervorhebung (Semantik wie die bisherige
      Ansicht, an die helle Nova-Palette angepasst). */
   --nv-hl-head: #2457c5;
   --nv-hl-tool: #6d28d9;
@@ -401,7 +401,7 @@ h3 { font-size: 1rem; }
 p { margin: 0 0 var(--nv-space-3); }
 code, pre { font-family: var(--nv-mono); }
 
-/* AP22/AK4: Syntaxhervorhebung der Live-Ausgabe wie in der klassischen UI.
+/* AP22/AK4: Syntaxhervorhebung der Live-Ausgabe wie in der bisherigen UI.
    nova-output.js setzt die Klassen DOM-only; der Text bleibt wörtlich. */
 .nv-log .hl-head { color: var(--nv-hl-head); font-weight: 600; }
 .nv-log .hl-err, .nv-log .hl-del { color: var(--nv-error-text); }

@@ -96,19 +96,16 @@ PROGRAM_FILES = (
     "vibe_cli.py",
 )
 WEB_FILES = (
-    "index.html", "styles.css", "app.js", "i18n.js",
-    "classic.html", "nova.css", "nova-core.js", "nova-home.js",
-    "nova-project.js", "nova-output.js", "nova-agents.js",
-    "nova-activity.js", "nova-settings.js",
+    "index.html", "nova.css", "i18n.js",
+    "nova-core.js", "nova-home.js", "nova-project.js", "nova-output.js",
+    "nova-agents.js", "nova-activity.js", "nova-settings.js",
     # F33: Web-Dateien-Einträge auf den Stand von scripts/setup-vibe.py bringen.
     "nova-widgets.js", "vibe.svg",
     # F34-Anpassung: WP3 legt nova-evals.js an; setup-vibe.py liefert sie als
     # /static/nova-evals.js aus, also gehört sie in den Installationssatz.
     "nova-evals.js",
-    # GH-149: ES-Module der aufgeteilten klassischen Skripte und Nova-Dateien.
+    # GH-149: ES-Module der Einstiegsdateien; folgen dem Modulgraphen.
     "i18n-core.js", "i18n-en-1.js", "i18n-en-2.js", "i18n-de-1.js", "i18n-de-2.js",
-    "app-core.js", "app-state.js", "app-ui.js", "app-api.js", "app-router.js",
-    "app-views.js", "app-shell.js",
     "nova-core-base.js", "nova-core-shell.js",
     "nova-project-core.js", "nova-project-list.js", "nova-project-actions.js",
     "nova-project-status.js", "nova-project-detail.js",

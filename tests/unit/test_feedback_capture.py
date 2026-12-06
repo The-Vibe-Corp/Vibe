@@ -9,7 +9,6 @@ import importlib.machinery
 import importlib.util
 import json
 import os
-import re
 import socket
 import subprocess
 import sys
@@ -22,7 +21,6 @@ from pathlib import Path
 from unittest import mock
 
 from tests.unit import env_support
-from tests.unit.web_page import served_page
 
 REPO = Path(__file__).resolve().parents[2]
 CLI = REPO / "bin" / "vibe"
@@ -277,28 +275,6 @@ class FeedbackApiTest(unittest.TestCase):
         self.assertEqual(status, 400, body)
         self.assertIn("Titel fehlt", body)
         self.assertEqual({}, self.records())
-
-    def test_detail_page_offers_only_title_and_description(self):
-        html = served_page(self.request)
-
-        # GH-149: Das Formular liegt in ``feedbackFormCard`` (app-ui.js).
-        # Der Modulname grenzt die Karte präzise ab, seit die frühere
-        # Nachbarkarte „Live-Ausgabe“ in einem anderen Modul liegt.
-        start = html.index("function feedbackFormCard(")
-        end = html.index("function ", start + len("function feedbackFormCard("))
-        card = html[start:end]
-        # AP21: Beschriftungen laufen über tr('…'); ältere Stände schrieben
-        # den Text direkt. Beide Formen werden erkannt, die Aussage bleibt:
-        # genau die Felder Titel und Beschreibung.
-        labels = re.findall(
-            r"el\('label',\{\},(?:tr\()?'([^']+)'", card
-        )
-        # GH-48: Das Formular bietet zusätzlich die Zustandswahl an.
-        self.assertEqual(labels, ["Titel", "Beschreibung", "Zustand"])
-        self.assertIn("description:f.", card)
-        self.assertIn("state", card)
-        for removed in ("steps", "expected", "ist:"):
-            self.assertNotIn(removed, card)
 
 
 if __name__ == "__main__":
