@@ -221,9 +221,9 @@ def _validate_agent_field(key, value):
                 "Bitte die Beschreibung (description) anpassen, sie ist noch der Platzhalter."
             )
     elif key == "mode":
-        if value and value not in vibe_opencode.TESTED_PROFILE["agent_modes"]:
+        if value and value not in vibe_opencode.AGENT_MODES:
             raise ValueError(
-                "mode muss " + ", ".join(vibe_opencode.TESTED_PROFILE["agent_modes"]) + " sein."
+                "mode muss " + ", ".join(vibe_opencode.AGENT_MODES) + " sein."
             )
     elif key == "model":
         if value and not re.match(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$", value):

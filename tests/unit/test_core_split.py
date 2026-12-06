@@ -66,7 +66,6 @@ DOMAIN_ENTRY_POINTS = {
         "profiles_load",
         "profile_apply",
         "default_agent",
-        "agent_version",
     ),
     "vibe_models": (
         "models_list",

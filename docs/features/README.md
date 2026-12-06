@@ -93,6 +93,7 @@ Living documentation: [MCP servers](current/mcp.md)
 - [V-007.md](V-007.md) — opencode compatibility adapter
 - [V-013.md](V-013.md) — lossless MCP configuration editing
 - [V-014.md](V-014.md) — robust bounded MCP connection tests
+- [GH-224.md](GH-224.md) — disabled MCP servers cannot be called; version-free adapter
 
 ### Agent runs and output
 

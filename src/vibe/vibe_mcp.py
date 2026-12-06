@@ -24,91 +24,13 @@ NAME_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 
 
 # ---------- JSONC: lesen und gezielt schreiben (Kommentare außerhalb des mcp-Blocks bleiben erhalten) ----------
-def _skip_ws(t, i):
-    n = len(t)
-    while i < n:
-        if t[i] in " \t\r\n":
-            i += 1
-        elif t.startswith("//", i):
-            j = t.find("\n", i)
-            i = n if j < 0 else j + 1
-        elif t.startswith("/*", i):
-            j = t.find("*/", i + 2)
-            i = n if j < 0 else j + 2
-        else:
-            break
-    return i
-
-
-def _string_end(t, i):
-    i += 1
-    while i < len(t):
-        if t[i] == "\\":
-            i += 2
-            continue
-        if t[i] == '"':
-            return i + 1
-        i += 1
-    raise ValueError("Nicht beendeter String in der Konfiguration")
-
-
-def _skip_value(t, i):
-    n = len(t)
-    if i >= n:
-        raise ValueError("Unerwartetes Ende der Konfiguration")
-    c = t[i]
-    if c == '"':
-        return _string_end(t, i)
-    if c in "{[":
-        close = "}" if c == "{" else "]"
-        i += 1
-        while True:
-            i = _skip_ws(t, i)
-            if i >= n:
-                raise ValueError("Klammer nicht geschlossen")
-            if t[i] == close:
-                return i + 1
-            if t[i] == ",":
-                i += 1
-                continue
-            if c == "{":
-                i = _string_end(t, i)
-                i = _skip_ws(t, i)
-                if t[i] != ":":
-                    raise ValueError("':' erwartet")
-                i = _skip_ws(t, i + 1)
-            i = _skip_value(t, i)
-    j = i
-    while j < n and t[j] not in ",}] \t\r\n" and not t.startswith(("//", "/*"), j):
-        j += 1
-    return j
-
-
-def jsonc_loads(text):
-    """JSONC-Text (JSON mit Kommentaren) als Python-Wert einlesen."""
-    out, i, n = [], 0, len(text)
-
-    def strip_trailing(i):
-        j = _skip_ws(text, i)
-        return j < n and text[j] in "}]"
-
-    while i < n:
-        c = text[i]
-        if c == '"':
-            j = _string_end(text, i)
-            out.append(text[i:j])
-            i = j
-        elif text.startswith("//", i) or text.startswith("/*", i):
-            i = _skip_ws(text, i)
-        elif c == ",":
-            if not strip_trailing(i + 1):
-                out.append(c)
-            i += 1
-        else:
-            out.append(c)
-            i += 1
-    s = "".join(out)
-    return json.loads(s) if s.strip() else {}
+# Der Leser liegt im versionsunabhängigen Adapter, damit der Läufer ihn ohne
+# vibe_core nutzen kann. Die Modul-Attribute bleiben für den verlustfreien
+# Schreiber und bestehende Aufrufer erhalten.
+jsonc_loads = vibe_opencode.jsonc_loads
+_skip_ws = vibe_opencode._skip_ws  # pylint: disable=protected-access
+_string_end = vibe_opencode._string_end  # pylint: disable=protected-access
+_skip_value = vibe_opencode._skip_value  # pylint: disable=protected-access
 
 
 def _object_members(t, start):
@@ -246,30 +168,24 @@ def jsonc_set_top(text, key, value):
 
 
 # ---------- Konfigurationsdateien ----------
-CONFIG_NAMES = ("opencode.json", "opencode.jsonc")
+def _base(scope):
+    """Basisordner der opencode-Konfiguration für einen Geltungsbereich."""
+    return os.path.expanduser("~/.config/opencode") if scope == "global" else vibe.ppath(scope)
 
 
 def cfg_candidates(scope):
-    """Konfigurationsdateien in der Reihenfolge, die opencode 2.1.4 verwendet.
+    """Konfigurationsdateien in der Reihenfolge, die opencode verwendet.
 
-    ``opencode mcp add`` sucht zuerst ``opencode.json``, dann
-    ``opencode.jsonc``, danach dieselben Namen unter ``.opencode/`` und legt
-    ohne Treffer ``opencode.json`` an. vibe bearbeitet genau die Datei, die
-    opencode tatsächlich zuerst liest.
+    Zuerst ``opencode.json``, dann ``opencode.jsonc``, danach dieselben Namen
+    unter ``.opencode/``. vibe bearbeitet genau die Datei, die opencode
+    tatsächlich zuerst liest.
     """
-    base = os.path.expanduser("~/.config/opencode") if scope == "global" else vibe.ppath(scope)
-    return [os.path.join(base, name) for name in CONFIG_NAMES] + [
-        os.path.join(base, ".opencode", name) for name in CONFIG_NAMES
-    ]
+    return vibe_opencode.config_candidates(_base(scope))
 
 
 def cfg_path(scope):
     """Arbeitskonfiguration wählen: erste vorhandene Datei, sonst der erste Kandidat (beim Schreiben angelegt)."""
-    candidates = cfg_candidates(scope)
-    for path in candidates:
-        if os.path.exists(path):
-            return path
-    return candidates[0]
+    return vibe_opencode.config_path(_base(scope))
 
 
 def load(scope):
@@ -278,11 +194,9 @@ def load(scope):
     snapshot = vibe_storage.read_snapshot(p)
     text = snapshot.text if snapshot.exists else ""
     data = jsonc_loads(text)
-    # Das Schema wird aus der vorhandenen Konfiguration erkannt. Eine leere
-    # Datei bekommt das Schema aus dem Profil der geprüften Version; seit F26
-    # auch über das Fallback-Profil einer lesbaren, nicht exakt geprüften
-    # Version (version_notice in der Erfolgsmeldung). Unlesbare Versionen
-    # bleiben unbekannt und Schreibvorgänge werden abgelehnt (V-007, F26).
+    # Das Schema wird ausschließlich aus der vorhandenen Konfiguration
+    # erkannt; eine leere Datei verwendet mcp.servers. Es wird keine
+    # opencode-Version vorausgesetzt.
     layout_info = vibe_opencode.detect_mcp_layout(data)
     layout, servers = layout_info["layout"], layout_info["servers"]
     digest = snapshot.digest if snapshot.exists else vibe_storage.MISSING
@@ -292,20 +206,13 @@ def load(scope):
 def _require_known_layout(layout):
     if layout == vibe_opencode.LAYOUT_UNKNOWN:
         raise ValueError(
-            "MCP-Schema nicht feststellbar; die installierte opencode-Version ist nicht geprüft. "
-            f"Geprüft ist opencode {vibe_opencode.TESTED_VERSION}. Die Konfiguration wird nicht verändert."
+            "MCP-Schema nicht feststellbar; die Konfiguration wird nicht verändert."
         )
 
 
-def version_notice(info=None):
-    """Meldung, wenn die erkannte opencode-Version nicht exakt geprüft ist (F26).
-
-    Schreibvorgänge laufen über das Fallback-Profil weiter; die ungeprüfte
-    Version wird aber nicht stillschweigend behandelt, sondern der
-    Erfolgsmeldung beigefügt. Jeder Aufruf erkennt die Version frisch.
-    """
-    info = info or vibe_opencode.probe()
-    return "" if info.checked else info.message
+def disabled_in_base(base):
+    """Namen deaktivierter Server in der ersten vorhandenen Konfiguration."""
+    return vibe_opencode.disabled_in_base(base)
 
 
 def backup_dir():
@@ -315,8 +222,7 @@ def backup_dir():
 
 def backup_label(scope, p):
     """Label einer Konfigurationssicherung: Geltungsbereich plus Dateiname relativ zum Basisordner."""
-    base = os.path.expanduser("~/.config/opencode") if scope == "global" else vibe.ppath(scope)
-    relative = os.path.relpath(p, base)
+    relative = os.path.relpath(p, _base(scope))
     name = (
         os.path.basename(p)
         if os.path.dirname(relative) in ("", ".")
@@ -524,6 +430,11 @@ def merge_masked(new, old):
 
 
 # ---------- Anzeigen, anlegen, bearbeiten ----------
+def entry_enabled(entry):
+    """Aktiv-Zustand eines Eintrags; ``enabled`` und ``disabled`` gelten gleichwertig."""
+    return vibe_opencode.mcp_active(entry)
+
+
 def list_all():
     """Alle MCP-Server aller Geltungsbereiche mit maskierten Geheimnissen; unlesbare Konfigurationen erscheinen mit Fehlermeldung."""
     out = []
@@ -544,6 +455,7 @@ def list_all():
             continue
         for name, e in servers.items():
             me = mask_entry(e)
+            active = entry_enabled(e)
             target = (
                 " ".join(me.get("command", [])) if me.get("type") == "local" else me.get("url", "")
             )
@@ -552,7 +464,8 @@ def list_all():
                     "scope": scope,
                     "name": name,
                     "type": me.get("type", "?"),
-                    "enabled": me.get("enabled", True) is not False,
+                    "enabled": active,
+                    "disabled": not active,
                     "target": target,
                     "layout": layout,
                     "path": p,
@@ -566,8 +479,12 @@ def get_entry(scope, name):
     _, _, _, layout, servers, digest = load(scope)
     if name not in servers:
         raise ValueError("MCP-Server nicht gefunden: " + name)
+    entry = mask_entry(servers[name])
+    active = entry_enabled(servers[name])
+    entry["enabled"] = active
+    entry["disabled"] = not active
     return {
-        "entry": mask_entry(servers[name]),
+        "entry": entry,
         "layout": layout,
         "path": cfg_path(scope),
         "digest": None if digest is vibe_storage.MISSING else digest,
@@ -579,16 +496,6 @@ def _check_oauth(oauth):
         return
     if not isinstance(oauth, dict):
         raise ValueError("'oauth' muss false oder ein Objekt sein.")
-    allowed = set(vibe_opencode.mcp_oauth_fields())
-    unknown = sorted(set(oauth) - allowed)
-    if unknown:
-        raise ValueError(
-            "OAuth-Feld wird von opencode "
-            + vibe_opencode.TESTED_VERSION
-            + " nicht unterstützt: "
-            + ", ".join(unknown)
-            + "."
-        )
     for key in ("clientId", "clientSecret", "scope", "redirectUri"):
         if key in oauth and not isinstance(oauth[key], str):
             raise ValueError(f"'oauth.{key}' muss Text sein.")
@@ -598,25 +505,30 @@ def _check_oauth(oauth):
             raise ValueError("'oauth.callbackPort' muss eine Portnummer zwischen 1 und 65535 sein.")
 
 
-def validate(entry, extra_keys=()):
-    """Eintrag gegen die vom geprüften opencode-Schema erlaubten Felder und Werttypen prüfen."""
+def _timeout_valid(value):
+    """Positiver Millisekundenwert (int, kein bool) oder Objekt mit positiven Werten."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return value >= 1
+    if isinstance(value, dict):
+        for key in ("startup", "catalog", "execution"):
+            if key not in value:
+                continue
+            item = value[key]
+            if isinstance(item, bool) or not isinstance(item, int) or item < 1:
+                return False
+        return True
+    return False
+
+
+def validate(entry):
+    """Eintrag strukturell prüfen; unbekannte Felder bleiben erlaubt."""
     if not isinstance(entry, dict):
         raise ValueError("Eintrag ungültig")
     t = entry.get("type")
     if t not in ("local", "remote"):
         raise ValueError("type muss 'local' oder 'remote' sein.")
-    allowed = set(vibe_opencode.mcp_entry_fields(t))
-    unknown = sorted(set(entry) - allowed - set(extra_keys))
-    if unknown:
-        raise ValueError(
-            "Feld wird von opencode "
-            + vibe_opencode.TESTED_VERSION
-            + " für "
-            + t
-            + " nicht unterstützt: "
-            + ", ".join(unknown)
-            + ". Die Konfiguration wird nicht verändert."
-        )
     if t == "local":
         c = entry.get("command")
         if not (isinstance(c, list) and c and all(isinstance(x, str) and x for x in c)):
@@ -637,21 +549,15 @@ def validate(entry, extra_keys=()):
             and all(isinstance(a, str) and isinstance(b, str) for a, b in entry[k].items())
         ):
             raise ValueError(f"'{k}' muss ein Objekt aus Text-Paaren sein.")
-    if "enabled" in entry and not isinstance(entry["enabled"], bool):
-        raise ValueError("'enabled' muss true oder false sein.")
-    if "timeout" in entry and (
-        isinstance(entry["timeout"], bool)
-        or not isinstance(entry["timeout"], int)
-        or entry["timeout"] < 1
-    ):
-        raise ValueError("'timeout' muss eine positive Zahl (Millisekunden) sein.")
+    for k in ("enabled", "disabled"):
+        if k in entry and not isinstance(entry[k], bool):
+            raise ValueError(f"'{k}' muss true oder false sein.")
+    if "timeout" in entry and not _timeout_valid(entry["timeout"]):
+        raise ValueError(
+            "'timeout' muss eine positive Zahl (Millisekunden) oder ein Objekt mit "
+            "positiven Werten für startup/catalog/execution sein."
+        )
     return entry
-
-
-def _unknown_old_fields(old):
-    if not isinstance(old, dict):
-        return set()
-    return set(old) - set(vibe_opencode.mcp_entry_fields(old.get("type")))
 
 
 def save(scope, name, entry, old_name=None, create=False, expected=None):
@@ -673,22 +579,30 @@ def save(scope, name, entry, old_name=None, create=False, expected=None):
             raise ValueError(f"'{name}' existiert schon.")
     elif create and name in servers:
         raise ValueError(f"'{name}' existiert schon. Zum Ändern bearbeiten statt neu anlegen.")
+    for key in ("enabled", "disabled"):
+        if key in entry and not isinstance(entry[key], bool):
+            raise ValueError(f"'{key}' muss true oder false sein.")
+    # Der Aktiv-Zustand folgt der ausdrücklichen Client-Angabe: zuerst
+    # ``enabled``, dann ``disabled``, sonst der bisherige Zustand (neu: aktiv).
+    if isinstance(entry.get("enabled"), bool):
+        active = entry["enabled"]
+    elif isinstance(entry.get("disabled"), bool):
+        active = not entry["disabled"]
+    elif old is not None:
+        active = entry_enabled(old)
+    else:
+        active = True
     entry = merge_masked(entry, old)
-    # Unbekannte Felder eines bestehenden Eintrags sind Teil der Datei und
-    # werden beim Bearbeiten erhalten. Neue, vom Schema nicht unterstützte
-    # Felder werden dagegen abgelehnt.
-    preserved = set()
+    # Jedes fehlende Feld des bisherigen Eintrags bleibt erhalten; das gilt
+    # auch für unbekannte und aktuelle Schemafelder wie ein Objekt-Timeout,
+    # codemode, protocol oder pool. Der Aktiv-Zustand wird danach konsistent
+    # in beiden Schlüsseln geschrieben.
     if old and old.get("type") == entry.get("type"):
-        for key in _unknown_old_fields(old):
-            preserved.add(key)
-            if key not in entry:
-                entry[key] = old[key]
-            elif entry[key] != old[key]:
-                raise ValueError(
-                    f"Unbekanntes Feld '{key}' kann nicht geändert werden; "
-                    "die Konfiguration wird nicht verändert."
-                )
-    entry = validate(entry, extra_keys=preserved)
+        for key, value in old.items():
+            entry.setdefault(key, value)
+    entry["enabled"] = active
+    entry["disabled"] = not active
+    entry = validate(entry)
     if old_name and old_name != name:
         servers.pop(old_name)
     servers[name] = entry
@@ -733,7 +647,9 @@ def toggle(scope, name, enabled=None, expected=None):
         raise ValueError("MCP-Server nicht gefunden: " + name)
     old_servers = json.loads(json.dumps(servers))
     e = servers[name]
-    e["enabled"] = (e.get("enabled", True) is False) if enabled is None else bool(enabled)
+    active = entry_enabled(e) if enabled is None else bool(enabled)
+    e["enabled"] = active
+    e["disabled"] = not active
     _store(
         scope,
         p,
@@ -744,7 +660,7 @@ def toggle(scope, name, enabled=None, expected=None):
         expected=expected if expected is not None else digest,
         old_servers=old_servers,
     )
-    return e["enabled"]
+    return active
 
 
 # ---------- Testen: MCP-Handshake (initialize, tools/list) ----------
@@ -831,7 +747,20 @@ def _fail(res, category, error, hint=""):
 
 
 def _timeout_for(entry, maximum):
-    return max(MIN_TIMEOUT, min((entry.get("timeout") or 30000) / 1000.0, maximum))
+    """Zeitlimit in Sekunden aus int- oder objektförmigem Timeout."""
+    value = None
+    timeout = entry.get("timeout")
+    if isinstance(timeout, int) and not isinstance(timeout, bool):
+        value = timeout
+    elif isinstance(timeout, dict):
+        for key in ("execution", "catalog", "startup"):
+            item = timeout.get(key)
+            if isinstance(item, int) and not isinstance(item, bool):
+                value = item
+                break
+    if value is None:
+        value = 30000
+    return max(MIN_TIMEOUT, min(value / 1000.0, maximum))
 
 
 def _payload(message):
@@ -1407,6 +1336,11 @@ def test(scope, name=None, entry=None):
     old = load(scope)[4].get(name) if name else None
     if entry is None:
         entry = old
+        if entry is not None and not entry_enabled(entry):
+            raise ValueError(
+                "MCP-Server ist deaktiviert; es wird keine Verbindung hergestellt "
+                "und kein Werkzeug aufgerufen. Zuerst aktivieren."
+            )
     else:
         entry = merge_masked(entry, old)
     if not entry:
@@ -1436,7 +1370,7 @@ def test(scope, name=None, entry=None):
             )
             return _finish(res, _secret_values(entry))
     try:
-        validate(entry, extra_keys=_unknown_old_fields(old))
+        validate(entry)
     except ValueError as ex:
         res = _result(SUPPORTED_TRANSPORTS.get(transport, transport))
         _fail(
@@ -1470,7 +1404,7 @@ def cli(action="list", name=None, scope="global", backup=None):
             print(
                 vibe.col(
                     "d",
-                    "Echten Status je nach opencode-Version: 'opencode mcp list'. Geheimnisse werden hier maskiert.",
+                    "Echten Status: 'opencode mcp list'. Geheimnisse werden hier maskiert.",
                 )
             )
         elif action == "show":

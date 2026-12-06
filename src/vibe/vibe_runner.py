@@ -33,6 +33,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from vibe import vibe_opencode
 from vibe import vibe_runner_git as git
 from vibe import vibe_runner_tmux as tmux
 
@@ -88,6 +89,7 @@ SERVER_ARGS = ["--standalone"]
 PRIVATE_SERVER = 0
 SANDBOX_STATE = "off"
 HAS_PROJECT_MODELS = 0
+HAS_MCP_OVERRIDES = 0
 STREAM_FILTER = ["cat"]
 RUN_ID = ""
 RUN_SESSION = ""
@@ -1733,12 +1735,41 @@ def jsonc_to_json(text):
 _MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$")
 
 
+def _mcp_disabled_stubs():
+    """Geheimnisfreie Stubs für in vibe deaktivierte MCP-Server.
+
+    Gelesen werden die globale opencode-Konfiguration, die Projektkonfiguration
+    und eine bereits gesetzte ``OPENCODE_CONFIG_CONTENT``. Die Auswertung ist
+    best effort: Fehler dürfen den Agentenlauf nicht verhindern.
+    """
+    try:
+        inline = os.environ.get("OPENCODE_CONFIG_CONTENT", "")
+        bases = [os.path.expanduser("~/.config/opencode")]
+        if P:
+            bases.append(P)
+        return vibe_opencode.mcp_disabled_stubs(bases, inline)
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        log_only("MCP-Stubs nicht ermittelbar: %s: %s" % (type(error).__name__, error))
+        return {}
+
+
+def _disabled_mcp_requires_private_server():
+    """Testnaht: True, wenn ein deaktivierter Server einen eigenen Server verlangt.
+
+    Die Laufzeitentscheidung nutzt ``HAS_MCP_OVERRIDES`` aus
+    ``merge_project_config``; diese Funktion beantwortet dieselbe Frage direkt
+    aus der Konfiguration und dient den Tests als Naht.
+    """
+    return bool(_mcp_disabled_stubs())
+
+
 def merge_project_config(config_path, platform_path, flag_path):
     """Lift the embedded merge script from vibe-run.sh into this module.
 
     Returns ``(merged_text, error_message)``. On success the effective flag
     file is written when project configuration exists.
     """
+    global HAS_MCP_OVERRIDES
 
     def fail(message):
         return None, message
@@ -1872,6 +1903,25 @@ def merge_project_config(config_path, platform_path, flag_path):
             return fail("OPENCODE_CONFIG_CONTENT: 'instructions' muss eine Liste sein.")
     except ValueError as error:
         return fail(str(error))
+    # GH-224: Deaktivierte Server werden für jeden opencode-Aufruf (Agent und
+    # privater Server) durch geheimnisfreie Stubs ersetzt. Die Stubs landen in
+    # OPENCODE_CONFIG_CONTENT und damit in beiden Startwegen.
+    stubs = _mcp_disabled_stubs()
+    if stubs:
+        mcp = merged.get("mcp")
+        if mcp is None:
+            mcp = {}
+            merged["mcp"] = mcp
+        elif not isinstance(mcp, dict):
+            return fail("OPENCODE_CONFIG_CONTENT: 'mcp' muss ein Objekt sein.")
+        servers = mcp.get("servers")
+        if servers is None:
+            servers = {}
+            mcp["servers"] = servers
+        elif not isinstance(servers, dict):
+            return fail("OPENCODE_CONFIG_CONTENT: 'mcp.servers' muss ein Objekt sein.")
+        servers.update(stubs)
+        HAS_MCP_OVERRIDES = 1
     return json.dumps(merged, ensure_ascii=False), ""
 
 
@@ -2462,6 +2512,7 @@ def _build_stream_filter(with_run=False, with_worktree=False):
 def _setup_environment():
     global SANDBOX_STATE, SERVER_ARGS, PRIVATE_SERVER, HAS_PROJECT_MODELS
     global STREAM_FILTER, PLATFORM_INSTRUCTIONS_PATH, PROJECT_MODELS_FLAG
+    global HAS_MCP_OVERRIDES
 
     if HARNESS == "opencode":
         rc, platform_output = _capture_stdout(
@@ -2485,6 +2536,7 @@ def _setup_environment():
             os.unlink(PROJECT_MODELS_FLAG)
         except OSError:
             pass
+        HAS_MCP_OVERRIDES = 0
         merged, error = merge_project_config(
             os.path.join(P, ".vibe", "agents.json"),
             PLATFORM_INSTRUCTIONS_PATH,
@@ -2546,7 +2598,12 @@ def _setup_environment():
                 "Agent läuft nicht ohne Sandbox."
             )
             return False
-    elif HAS_PROJECT_MODELS != 1 and HAS_SERVER_PASSWORD == 1 and server_is_up():
+    elif (
+        HAS_MCP_OVERRIDES != 1
+        and HAS_PROJECT_MODELS != 1
+        and HAS_SERVER_PASSWORD == 1
+        and server_is_up()
+    ):
         SERVER_ARGS = [
             "--server",
             "http://127.0.0.1:%s" % OPENCODE_PORT,

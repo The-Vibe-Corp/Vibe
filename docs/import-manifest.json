@@ -1,6 +1,20 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-224",
+   "dateien": [
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_core.py",
+    "src/vibe/vibe_harness.py",
+    "src/vibe/vibe_mcp.py",
+    "src/vibe/vibe_opencode.py",
+    "src/vibe/vibe_runner.py",
+    "src/vibe/vibe_web.py"
+   ],
+   "datum": "2026-12-06",
+   "grund": "GH-224: Ein in vibe deaktivierter MCP-Server kann von Agenten nicht mehr aufgerufen werden. Der Laeufer liest deaktivierte Server aus globaler, Projekt- und Inline-Konfiguration und ersetzt sie in OPENCODE_CONFIG_CONTENT durch geheimnisfreie Stubs (lokal /bin/false, remote 127.0.0.1:1); er verwendet dann keinen gemeinsamen Server, und vibe mcp test verweigert deaktivierte Server vor jedem Prozess- oder HTTP-Aufruf. Der opencode-Adapter ist versionsfrei: TESTED_VERSION, PROFILES, probe, CompatibilityError und alle Versionshinweise sind entfernt; models/serve/Agentenregeln sind fest, das MCP-Schema wird nur aus der Datei erkannt, und enabled/disabled werden als dualer Zustand konsistent gefuehrt. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173. Nachreview-Aufraeumen: toter CONFIG_NAMES-Alias entfernt, doppelte Pfadermittlung zusammengefuehrt, Testnaht dokumentiert, unerwartete Stub-Fehler werden geloggt. Nachreview-Korrektur: mcp_disabled_stubs() behaelt spaeter-gewinnt ueber die Dateibasen, aber ein geerbter aktiver Eintrag in OPENCODE_CONFIG_CONTENT kann einen per globaler oder Projektkonfiguration deaktivierten Server nicht mehr reaktivieren; ein deaktivierter Inline-Eintrag fuegt weiterhin einen Stub hinzu. Groesse und SHA-256 von src/vibe/vibe_opencode.py wurden erneut aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-190",
    "dateien": [
     "src/vibe/vibe_runner.py"
@@ -2506,13 +2520,13 @@
   },
   {
    "path": "src/vibe/vibe_agent_rules.py",
-   "sha256": "63299aa31be77856fc18e4961853c4837036017cbefa98ffa8cfcff4250ba533",
-   "bytes": 28648
+   "sha256": "97c5d7058516bd1ec24181d83855effa7dd50d9c22397739d899392f627b0eb4",
+   "bytes": 28612
   },
   {
    "path": "src/vibe/vibe_agents.py",
-   "sha256": "aacec01800057e20e40ec7899eedf9e4628427d1c018766ce00576ffd7f8e867",
-   "bytes": 53842
+   "sha256": "13a5e2aea97ded5de4a28308dd21bc0b5701b04421ad268f4f73af75a8c7b93f",
+   "bytes": 52711
   },
   {
    "path": "src/vibe/vibe_autonomous.py",
@@ -2521,8 +2535,8 @@
   },
   {
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "e768a444cbabd9abde2a9337e0753d65be424f18959c331640a63ef5837c80d0",
-   "bytes": 99914
+   "sha256": "d71607614266a3c2e76827d9e0ccdb883bec1e30a6980cddec839349b2d7e499",
+   "bytes": 99382
   },
   {
    "path": "src/vibe/vibe_cli_github.py",
@@ -2541,8 +2555,8 @@
   },
   {
    "path": "src/vibe/vibe_core.py",
-   "sha256": "bfc6ae5488fed40ce936025670945e0e72764c3c9149d7c6831dfdd0f27715ff",
-   "bytes": 25523
+   "sha256": "7c4049f5830909a05f8d4182a8be63dedd1c46512239f94b46517c56a49e3601",
+   "bytes": 25427
   },
   {
    "path": "src/vibe/vibe_costs.py",
@@ -2571,8 +2585,8 @@
   },
   {
    "path": "src/vibe/vibe_harness.py",
-   "sha256": "cb0a08d8e61e845ee38eaa05682efa8eaf3b0c11da090de686b748156b71e175",
-   "bytes": 28547
+   "sha256": "da123fe3a42632da258c6105acd13c85965062882265ab2fb55e25d51a41e2ca",
+   "bytes": 28540
   },
   {
    "path": "src/vibe/vibe_issues.py",
@@ -2586,8 +2600,8 @@
   },
   {
    "path": "src/vibe/vibe_mcp.py",
-   "sha256": "f62f1b2445c0e0a7a205dd84ae71e0198011b8f3d10697324520a5637965632e",
-   "bytes": 58611
+   "sha256": "e88dd087386396ba0967a9deb4d9a7ad9519ea1a78fe0609d43fc873c56921d3",
+   "bytes": 56997
   },
   {
    "path": "src/vibe/vibe_models.py",
@@ -2596,8 +2610,8 @@
   },
   {
    "path": "src/vibe/vibe_opencode.py",
-   "sha256": "73d374e07c89cf6c851ea6ed66712cb7f0cedab39cdb6a15a245c1e0ce07c9e2",
-   "bytes": 16854
+   "sha256": "07bda43de1e1b9323f84e15b600c82b10d9024e0832afa38dd22d57208912da4",
+   "bytes": 14326
   },
   {
    "path": "src/vibe/vibe_packages.py",
@@ -2631,8 +2645,8 @@
   },
   {
    "path": "src/vibe/vibe_runner.py",
-   "sha256": "7c8d125463f12921b771d76f207cf2c3701d6a4349761979f1142227752ceb64",
-   "bytes": 109071
+   "sha256": "ff1180a8081a8b266b39d0fd097711cdbed9697cad2750e254512723e2ae3287",
+   "bytes": 111213
   },
   {
    "path": "src/vibe/vibe_runner_git.py",
@@ -2691,8 +2705,8 @@
   },
   {
    "path": "src/vibe/vibe_web.py",
-   "sha256": "a4e7761b815d3628f45c9186e42b9bf68e13cbd761d158af2125938f7fc9aa7e",
-   "bytes": 156247
+   "sha256": "ac1300ce709ca40b3174b68fd640ac116725d6b1e4e779322b6d756d482eb39a",
+   "bytes": 156116
   },
   {
    "path": "templates/android/.vibe/project.env",

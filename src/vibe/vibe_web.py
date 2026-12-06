@@ -2925,12 +2925,10 @@ class H(BaseHTTPRequestHandler):
                             bool(body.get("create")),
                             expected=body.get("expected"),
                         )
-                        notice = vibe_mcp.version_notice()
                         ok, msg = True, (
                             "Gespeichert in "
                             + p
                             + " (Sicherung in config-backups). opencode liest die Konfiguration beim nächsten Start."
-                            + (" Hinweis: " + notice if notice else "")
                         )
                     elif act == "delete":
                         vibe_mcp.delete(scope, name)

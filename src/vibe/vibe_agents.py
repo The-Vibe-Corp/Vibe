@@ -33,8 +33,6 @@ from vibe.vibe_projects import (
     write_dirs,
 )
 
-_AGENT_VERSION = None
-
 AGENT_META_KEYS = ("agents",)
 
 AGENT_META_ENTRY_KEYS = ("result",)
@@ -559,38 +557,13 @@ def agent_prompt_scaffold(aufgabe, ergebnis, grenzen=""):
         "seinen eigenen Bereich und trifft keine Entscheidungen außerhalb davon.\n"
     )
 
-def agent_version(refresh=False):
-    """Erkennt die opencode-Version einmal je Prozess."""
-    global _AGENT_VERSION
-    if refresh or _AGENT_VERSION is None:
-        _AGENT_VERSION = vibe_opencode.probe()
-    return _AGENT_VERSION
-
-def agent_version_warning():
-    """Hinweis, wenn die installierte opencode-Version nicht exakt geprüft ist.
-
-    Die Agentenregeln und das Verzeichnis ``.opencode/agents`` gelten
-    unabhängig von der erkannten Version (V-007). Ein harter Riegel würde die
-    Agentenverwaltung nach jedem opencode-Update ohne fachlichen Grund sperren;
-    deshalb wird der Unterschied nur gemeldet (F26). Auch eine über ein
-    Fallback-Profil behandelte Version (assumed) bleibt eine ungeprüfte
-    Version und wird gemeldet.
-    """
-    info = agent_version()
-    if info.checked:
-        return ""
-    return (
-        info.message + " Die Agentenregeln gelten unverändert; "
-        "der Schreibvorgang wird nicht gesperrt."
-    )
-
 def _agent_overlay(rows):
     """Konflikte und wirksame Priorität je Agentenname.
 
-    Geprüfte opencode-Priorität (2.1.4): Ein Projektagent überschreibt einen
-    gleichnamigen globalen Agenten. Der globale Agent bleibt in allen anderen
-    Projekten wirksam. Gleichnamige Projektagenten verschiedener Projekte
-    überschneiden sich nicht und sind deshalb kein Konflikt.
+    Ein Projektagent überschreibt einen gleichnamigen globalen Agenten. Der
+    globale Agent bleibt in allen anderen Projekten wirksam. Gleichnamige
+    Projektagenten verschiedener Projekte überschneiden sich nicht und sind
+    deshalb kein Konflikt.
     """
     scopes = {}
     for row in rows:
@@ -1120,9 +1093,6 @@ def agent_write(scope, name, text, create=False, expected=None):
         expected=snapshot.digest if snapshot.exists else vibe_storage.MISSING,
     )
     warn = []
-    version_warning = agent_version_warning()
-    if version_warning:
-        warn.append(version_warning)
     ml = models_list()
     if fm.get("model") and ml and fm["model"] not in ml:
         warn.append(
