@@ -37,7 +37,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
-from vibe import vibe_opencode
+from vibe import opencode_client, vibe_opencode
 from vibe import vibe_runner_git as git
 from vibe import vibe_runner_tmux as tmux
 
@@ -93,7 +93,6 @@ class RunConfig:
     packages_py: str = ""
     opencode_port: str = ""
     password_file: str = ""
-    curl_auth: tuple[str, ...] = ()
     has_server_password: int = 0
     opencode_server_password: str = ""
     name: str = ""
@@ -586,43 +585,21 @@ def load_project_env(config, path):
 # --------------------------------------------------------------------------
 
 
-def _curl_ok(argv):
-    try:
-        return (
-            subprocess.run(
-                argv,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=False,
-            ).returncode
-            == 0
-        )
-    except OSError:
-        return False
+def _server_responds(url, password=None):
+    """Prüft einen opencode-Endpunkt über den HTTP-Client auf 2xx."""
+    status, _body = opencode_client.request("GET", url, password=password or None, timeout=2)
+    return 200 <= status < 300
 
 
 def server_is_up(config):
-    command = [
-        "curl",
-        "-sf",
-        "--max-time",
-        "2",
-        *config.curl_auth,
+    if _server_responds(
         "http://127.0.0.1:%s/api/info" % config.opencode_port,
-    ]
-    if _curl_ok(command):
+        config.opencode_server_password,
+    ):
         return True
-    if config.curl_auth:
+    if config.opencode_server_password:
         return False
-    return _curl_ok(
-        [
-            "curl",
-            "-sf",
-            "--max-time",
-            "2",
-            "http://127.0.0.1:%s/global/health" % config.opencode_port,
-        ]
-    )
+    return _server_responds("http://127.0.0.1:%s/global/health" % config.opencode_port)
 
 
 def _baseline_identity(state):
@@ -659,17 +636,7 @@ def private_server_healthy(config, state, directory):
     url = private_server_url(config)
     if not url:
         return False
-    if not _curl_ok(
-        [
-            "curl",
-            "-sf",
-            "--max-time",
-            "2",
-            "-u",
-            "opencode:" + config.opencode_server_password,
-            url + "/api/info",
-        ]
-    ):
+    if not _server_responds(url + "/api/info", config.opencode_server_password):
         return False
     try:
         with open(config.server_json, encoding="utf-8") as handle:
@@ -815,17 +782,7 @@ def start_private_server(config, state, directory):
             )
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
-        if _curl_ok(
-            [
-                "curl",
-                "-sf",
-                "--max-time",
-                "2",
-                "-u",
-                "opencode:" + config.opencode_server_password,
-                url + "/api/info",
-            ]
-        ):
+        if _server_responds(url + "/api/info", config.opencode_server_password):
             if private_server_file_write(config, state, url, port, directory):
                 return True
             tee(
@@ -2918,7 +2875,6 @@ def _setup_paths(argv):
     runtime = str(Path(runtime).resolve())
     password_file = os.path.join(runtime, "opencode.password")
     os.environ.pop("OPENCODE_PASSWORD", None)
-    curl_auth = []
     has_server_password = 0
     opencode_server_password = ""
     try:
@@ -2935,7 +2891,6 @@ def _setup_paths(argv):
         except OSError:
             opencode_server_password = ""
         os.environ["OPENCODE_SERVER_PASSWORD"] = opencode_server_password
-        curl_auth = ["-u", "opencode:" + opencode_server_password]
         if any(not character.isspace() for character in opencode_server_password):
             has_server_password = 1
     name = os.environ.get("VIBE_LOGNAME", "")
@@ -2976,7 +2931,6 @@ def _setup_paths(argv):
         packages_py=packages_py,
         opencode_port=opencode_port,
         password_file=password_file,
-        curl_auth=tuple(curl_auth),
         has_server_password=has_pw,
         opencode_server_password=pw,
         name=name,

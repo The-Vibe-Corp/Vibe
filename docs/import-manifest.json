@@ -1,6 +1,17 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-238",
+   "dateien": [
+    "scripts/setup-vibe.py",
+    "src/vibe/opencode_client.py",
+    "src/vibe/vibe_runner.py",
+    "src/vibe/vibe_services.py"
+   ],
+   "datum": "2026-12-06",
+   "grund": "GH-238 (RUN-104): Das Kennwort des lokalen opencode-Servers wird nicht mehr als curl-Argument uebergeben. Neues Standardmodul src/vibe/opencode_client.py kapselt HTTP-Anfragen ueber http.client.HTTPConnection (URL ueber urlsplit, Basic-Auth-Header aus dem Kennwort, Transportfehler als (0, b\"\")), ohne Subprozess und ohne Kennwort in argv, Protokoll oder Fehlermeldung. vibe_services.http_get_json und server_health nutzen den Client; vibe_runner ersetzt _curl_ok durch _server_responds, entfernt das Feld curl_auth aus RunConfig und nutzt den Client fuer server_is_up, private_server_healthy und die Startwarteschleife. Die im Ticket genannte Datei src/vibe/vibe_core.py existiert seit GH-234 nicht mehr; umgesetzt wurde der aktuelle Stand in vibe_services/vibe_runner. scripts/setup-vibe.py nimmt opencode_client.py in PACKAGE_FILES auf. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-231/GH-240."
+  },
+  {
    "arbeitspaket": "GH-232",
    "dateien": [
     "src/vibe/vibe_runner.py"
@@ -2667,6 +2678,11 @@
    "sha256": "899e089b624656883acad31bf5fba7b9d3f30abaccb4c3cf9aaa91e16b9967cb"
   },
   {
+   "bytes": 2204,
+   "path": "src/vibe/opencode_client.py",
+   "sha256": "1349ce2c5e73d3e97fbedb396419ec98662220e26a0e447a44a408995fbd4fe6"
+  },
+  {
    "bytes": 534,
    "path": "src/vibe/output.py",
    "sha256": "66febb95048423fa0fd2510190310e44b1f0055a1593cfbd6eee68685ce2a782"
@@ -2797,9 +2813,9 @@
    "sha256": "8e4f257ceda3e17e63189930d5b181edf9db6220db630fa1c87111e0864fd361"
   },
   {
-   "bytes": 153876,
+   "bytes": 153150,
    "path": "src/vibe/vibe_runner.py",
-   "sha256": "ab562b435a8724ceed10d6c9eab201620e91ce11006d192bf95ca4a442290a14"
+   "sha256": "b422f0969f52d968b90cdd833d33f4176cdeca48f7621af4a0879e1f878c27b6"
   },
   {
    "bytes": 5287,
@@ -2822,9 +2838,9 @@
    "sha256": "2401eaa4d3abfc9db60bdbf8153737b4b019982aec03039270840350364b89e1"
   },
   {
-   "bytes": 27824,
+   "bytes": 27743,
    "path": "src/vibe/vibe_services.py",
-   "sha256": "2a04aca00fc5977836490c742a3b5940e60169c4a73891500e51defa61f6c829"
+   "sha256": "af8b94531f5d8bda6c56296746ec14eb13a9d59c2f231ec6fc4076ab7e61775b"
   },
   {
    "bytes": 11533,
@@ -3002,9 +3018,9 @@
    "sha256": "250c63bccf5cacdeccce7b4dead7d31beb563001a08bd029acdb770f0ddae019"
   },
   {
-   "bytes": 82195,
+   "bytes": 82293,
    "path": "scripts/setup-vibe.py",
-   "sha256": "ce60b538df207c6ac2e84ec9c1a6e3185f7d13d304dfaecbbeccba083a5ec1b0"
+   "sha256": "ea54139e845e958ea2b800eb83d18bf852c3dfc1f237a3af32f3b57cd8a9e0a8"
   },
   {
    "bytes": 377,

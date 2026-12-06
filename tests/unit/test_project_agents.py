@@ -1339,7 +1339,6 @@ class B1RunnerFixture(unittest.TestCase):
         self.install = self.root / "_toolchain"
         self.tool_bin = support.install_runner(self.install)
         self.fakebin = support.install_fake_tools(self.root)
-        support.install_real_curl(self.fakebin)
         # Die eigentliche Attrappe liegt daneben; der Name ``opencode`` im
         # PATH gehört der protokollierenden Hülle.
         self.impl = self.fakebin / "opencode_impl"

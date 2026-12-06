@@ -26,6 +26,7 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 from tests.unit.package_support import load_cli_surface, pin_current_paths
 
@@ -59,6 +60,23 @@ def load_sandbox_module():
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
     return module
+
+
+RUNNER_MODULE = None
+
+
+def load_runner_module():
+    """Lädt ``src/vibe/vibe_runner.py`` als Testunterlage (ohne Installation)."""
+    global RUNNER_MODULE
+    if RUNNER_MODULE is None:
+        loader = importlib.machinery.SourceFileLoader(
+            "vibe_runner_health_under_test", str(PKG / "vibe_runner.py"))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[loader.name] = module
+        loader.exec_module(module)
+        RUNNER_MODULE = module
+    return RUNNER_MODULE
 
 
 def read_jsonl(path):
@@ -146,7 +164,7 @@ class SharedFakeOpenCode:
 
 
 class B13RunnerFixture(unittest.TestCase):
-    """Läufer-Installation, Projekt-Attrappe, opencode-/curl-Attrappen."""
+    """Läufer-Installation, Projekt-Attrappe, opencode-Attrappen."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -159,7 +177,6 @@ class B13RunnerFixture(unittest.TestCase):
         self.install = self.root / "_toolchain"
         self.tool_bin = support.install_runner(self.install)
         self.fakebin = support.install_fake_tools(self.root)
-        support.install_real_curl(self.fakebin)
         self.project = self.root / "proj"
         support.write_project(
             self.project,
@@ -1928,11 +1945,6 @@ sys.stderr.write("unerwarteter Aufruf: %s\n" % " ".join(args))
 sys.exit(2)
 """
 
-FAKE_CURL_DEAD = """#!/usr/bin/env bash
-exit 7
-"""
-
-
 class SharedServerIgnoresInheritedPasswordTest(unittest.TestCase):
     """AK3: ``vibe server start`` vererbt kein OPENCODE_PASSWORD.
 
@@ -1962,9 +1974,6 @@ class SharedServerIgnoresInheritedPasswordTest(unittest.TestCase):
         opencode = self.fakebin / "opencode"
         opencode.write_text(FAKE_VIBE_OPENCODE, encoding="utf-8")
         opencode.chmod(0o755)
-        curl = self.fakebin / "curl"
-        curl.write_text(FAKE_CURL_DEAD, encoding="utf-8")
-        curl.chmod(0o755)
         self.tmux_dir = self.root / "tmux"
         self.tmux_dir.mkdir()
         # tmux akzeptiert TMUX_TMPDIR nur ohne fremde Schreibrechte.
@@ -2633,6 +2642,94 @@ class SteerAfterAutoSetupTest(B3RunFixture):
                 except OSError:
                     continue
                 self.assertNotIn(credential, content, f"Kennwort in {path}")
+
+
+class RunnerHealthCheckProcessTest(unittest.TestCase):
+    """RUN-104: Die Gesundheitsprüfung des Läufers nutzt HTTP, keinen Prozess.
+
+    Das Kennwort des privaten Servers darf nicht mehr als ``curl -u``-Argument
+    auf einer Prozess-Kommandozeile landen. Die Prüfung muss den Fake-Server
+    direkt per HTTP erreichen, ein falsches Kennwort ablehnen und bei
+    fehlendem Server ohne Subprozess schnell ``False`` liefern.
+    """
+
+    def setUp(self):
+        self.module = load_runner_module()
+        self.tmp = tempfile.TemporaryDirectory(prefix="run104-health-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.password_path = self.root / "opencode.password"
+        self.password_path.write_text(PASSWORD + "\n", encoding="utf-8")
+        self.port = free_port()
+        self.server = SharedFakeOpenCode(
+            self.port, self.password_path).start()
+        self.addCleanup(self.server.stop)
+        self.config = support.runner_config(
+            self.module,
+            opencode_port=str(self.port),
+            opencode_server_password=PASSWORD,
+            password_file=str(self.password_path),
+        )
+        self.url = "http://127.0.0.1:%d/api/info" % self.port
+
+    def _refuse_subprocesses(self):
+        """Patcht Prozessstarts; jede Ausführung ist ein Testfehler."""
+        started = []
+
+        def refuse(*args, **kwargs):
+            argv = args[0] if args else kwargs.get("args", [])
+            if isinstance(argv, (str, bytes)):
+                argv = [argv]
+            started.append([str(argument) for argument in argv])
+            raise AssertionError(
+                "Die Gesundheitsprüfung darf keinen Subprozess starten"
+            )
+
+        patchers = [
+            mock.patch.object(subprocess, "run", refuse),
+            mock.patch.object(subprocess, "Popen", refuse),
+        ]
+        for patcher in patchers:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return started
+
+    def test_health_check_reaches_the_server_without_a_subprocess(self):
+        self.assertFalse(
+            hasattr(self.module, "_curl_ok"),
+            "Der curl-Helfer muss durch den HTTP-Client ersetzt sein",
+        )
+        started = self._refuse_subprocesses()
+
+        self.assertTrue(self.module._server_responds(self.url, PASSWORD))
+        self.assertTrue(self.module.server_is_up(self.config))
+        self.assertFalse(
+            self.module._server_responds(self.url, "falsches-kennwort"),
+            "Ein falsches Kennwort darf nicht als gesund gelten",
+        )
+
+        self.assertEqual(
+            [], started, "Es darf kein Prozess gestartet werden")
+        flattened = " ".join(
+            argument for argv in started for argument in argv
+        )
+        self.assertNotIn(
+            "opencode:",
+            flattened,
+            "Kein argv darf eine opencode:<Kennwort>-Angabe enthalten",
+        )
+
+    def test_missing_server_is_reported_false_quickly_without_a_subprocess(self):
+        started = self._refuse_subprocesses()
+        url = "http://127.0.0.1:%d/api/info" % free_port()
+
+        began = time.monotonic()
+        healthy = self.module._server_responds(url, PASSWORD)
+        elapsed = time.monotonic() - began
+
+        self.assertFalse(healthy)
+        self.assertLess(elapsed, 5.0, "Die Prüfung muss nach ~2 s aufgeben")
+        self.assertEqual([], started)
 
 
 if __name__ == "__main__":

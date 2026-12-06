@@ -221,7 +221,12 @@ class RunStateModelTest(unittest.TestCase):
         self.assertEqual(2, config.max_retries)
         self.assertEqual(3, config.tries_per_item)
         self.assertEqual(0, config.retry_delay)
-        self.assertEqual((), config.curl_auth)
+        # RUN-104: Das Kennwort gehört nicht in eine curl-Kommandozeile;
+        # RunConfig trägt deshalb kein Authentifizierungsargument mehr.
+        self.assertFalse(
+            hasattr(config, "curl_auth"),
+            "RunConfig darf kein curl-Authentifizierungsargument tragen",
+        )
         self.assertEqual((), config.base_model_args)
 
     def test_package_state_has_independent_mutable_defaults(self):

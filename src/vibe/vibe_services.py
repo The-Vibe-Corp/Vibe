@@ -15,7 +15,6 @@ CLI-Moduls und lässt sich mit einem Ersatzmodul testen.
 """
 
 import base64
-import http.client
 import io
 import json
 import os
@@ -28,6 +27,7 @@ import threading
 import time
 
 from vibe import (
+    opencode_client,
     vibe_agents,
     vibe_autonomous,
     vibe_github,
@@ -606,19 +606,17 @@ def http_get_json(host, port, path, timeout=2, headers=None):
     host = str(host)
     if host.startswith("[") and host.endswith("]"):
         host = host[1:-1]
-    connection = http.client.HTTPConnection(host, port, timeout=timeout)
-    try:
-        connection.request("GET", path, headers=headers or {})
-        response = connection.getresponse()
-        body = response.read()
-        if not 200 <= response.status < 300:
-            return None
-        data = json.loads(body.decode("utf-8"))
-        return data if isinstance(data, dict) else None
-    except (OSError, http.client.HTTPException, ValueError):
+    if ":" in host:
+        host = "[" + host + "]"
+    url = f"http://{host}:{port}{path}"
+    status, body = opencode_client.request("GET", url, timeout=timeout, headers=headers)
+    if not 200 <= status < 300:
         return None
-    finally:
-        connection.close()
+    try:
+        data = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def dashboard_health(bind=None, port=None):
@@ -648,10 +646,10 @@ def dashboard_health(bind=None, port=None):
 def server_health():
     """Nur ein gesunder opencode-Server zählt; ein fremder 200er nicht.
 
-    Der Check nutzt den eigenen HTTP-Client; das Kennwort wird ausschließlich
-    als Basic-Auth-Header übertragen und erscheint nie in einer
-    Prozess-Kommandozeile. ``/global/health`` bleibt ohne Kennwort ein
-    Rückfall für ältere Installationen.
+    Der Check nutzt den gemeinsamen HTTP-Client ``opencode_client``; das
+    Kennwort wird ausschließlich als Basic-Auth-Header übertragen und erscheint
+    nie in einer Prozess-Kommandozeile. ``/global/health`` bleibt ohne Kennwort
+    ein Rückfall für ältere Installationen.
     """
     paths = vibe_paths.current()
     try:
