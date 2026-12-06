@@ -70,10 +70,15 @@ def _subcommand(argv):
         "ensure-mergeable",
         "classify",
         "remote-ff-pull",
+        "sessions-forget-worktree",
     ):
         if name in argv:
             return name
     return ""
+
+
+def _flag_value(argv, flag):
+    return argv[argv.index(flag) + 1] if flag in argv else None
 
 
 class PackagePhaseTestCase(unittest.TestCase):
@@ -251,6 +256,8 @@ class RunStateModelTest(unittest.TestCase):
                 ("F1", "task", "Titel", "Text", "hoch", True), {}),
             "SelectResult": ((), {"action": "proceed"}),
             "PrepareResult": ((), {"action": "proceed"}),
+            "PrepareStepResult": ((), {"ok": True}),
+            "FinishStepResult": ((), {"ok": True}),
             "CommandResult": ((0, "aus"), {}),
             "GuardResult": ((), {"ok": True}),
             "RepairResult": ((), {"ok": True}),
@@ -445,6 +452,502 @@ class PreparePhaseTest(PackagePhaseTestCase):
         self.assertEqual(1, self.summary.stop)
         self.assertIn("Arbeitsnotizen", self.block_reason(result))
         self.assertIn("F1", self.blocked_ids())
+
+
+class PrepareTestBase(PackagePhaseTestCase):
+    """Gemeinsame Attrappen für die Vorbereitungs-Abschnitte."""
+
+    def setUp(self):
+        super().setUp()
+        self.worktree = self.root / "worktree"
+        self.worktree.mkdir()
+        self.created = []
+        self.rev_parse_calls = []
+        self.patch(
+            self.module, "create_worktree", self.fake_create_worktree)
+        self.patch(self.module.git, "rev_parse", self.fake_rev_parse)
+
+    def fake_create_worktree(self, *args, **kwargs):
+        self.created.append("create")
+        state = args[1]
+        state.worktree = str(self.worktree)
+        state.branch = "feature/test/f1"
+        state.baseline = str(self.worktree) + "-baseline"
+        return True
+
+    def fake_rev_parse(self, project, *args, **kwargs):
+        self.rev_parse_calls.append((project,) + args)
+        return subprocess.CompletedProcess([], 0, stdout="abc123\n", stderr="")
+
+    def log_text(self):
+        try:
+            return Path(self.config.log).read_text(encoding="utf-8")
+        except OSError:
+            return ""
+
+
+class PrepareSectionTest(PrepareTestBase):
+    """Die Vorbereitungsphase ist in benannte Abschnitte zerlegt."""
+
+    # -- _prepare_remote -------------------------------------------------
+
+    def test_remote_section_records_mode_and_runs_github_pull(self):
+        self.patch_argv_helpers(
+            capture=lambda argv: (0, "REMOTE: local"))
+
+        result = self.module._prepare_remote(
+            self.config, self.state, self.summary)
+
+        self.assertTrue(result.ok)
+        self.assertEqual("local", result.remote_mode)
+        self.assertEqual(0, result.remote_rc)
+        self.assertEqual("REMOTE: local", result.remote_output)
+        self.assertEqual(
+            ["remote-prepare"],
+            [_subcommand(argv) for argv in self.capture_calls])
+        self.assertEqual(["github-pull"], self.logged_subcommands())
+        self.assertEqual(0, self.summary.stop)
+        self.assertEqual([], self.summary.blocked)
+
+    def test_remote_prepare_failure_blocks_before_github_pull(self):
+        self.patch_argv_helpers(
+            capture=lambda argv: (
+                1, "REMOTE-FEHLER: kaputt\nweitere Zeile"))
+
+        result = self.module._prepare_remote(
+            self.config, self.state, self.summary)
+
+        self.assertFalse(result.ok)
+        self.assertEqual(1, result.remote_rc)
+        self.assertEqual(1, self.summary.stop)
+        self.assertEqual(
+            "Git-Remote für F1 nicht bereit: REMOTE-FEHLER: kaputt",
+            self.summary.block_reason)
+        self.assertEqual(["F1"], self.blocked_ids())
+        self.assertNotIn("github-pull", self.logged_subcommands())
+
+    def test_github_pull_failure_only_warns_and_continues(self):
+        self.patch_argv_helpers(
+            capture=lambda argv: (0, "REMOTE: local"),
+            logged=lambda argv: 1 if "github-pull" in argv else 0)
+
+        result = self.module._prepare_remote(
+            self.config, self.state, self.summary)
+
+        self.assertTrue(result.ok)
+        self.assertEqual(0, self.summary.stop)
+        self.assertEqual([], self.summary.blocked)
+        self.assertIn("HINWEIS", self.log_text())
+        self.assertIn("GitHub-Pull", self.log_text())
+
+    # -- _prepare_worktree -----------------------------------------------
+
+    def worktree_config(self):
+        runs_py = self.root / "vibe_runs.py"
+        runs_py.write_text("", encoding="utf-8")
+        self.config = self.build_config(runs_py=str(runs_py))
+
+    def test_worktree_section_creates_registers_and_builds_filter(self):
+        self.worktree_config()
+        self.patch_argv_helpers()
+        self.patch(
+            self.module, "_build_stream_filter",
+            lambda *args, **kwargs: ["cat"])
+
+        result = self.module._prepare_worktree(
+            self.config, self.state, self.summary)
+
+        self.assertTrue(result.ok)
+        self.assertEqual(["create"], self.created)
+        self.assertEqual(1, self.summary.packages)
+        self.assertEqual("abc123", self.state.package_base)
+        self.assertEqual(
+            str(self.worktree) + "-baseline", self.summary.baseline)
+        self.assertEqual((self.config.project, "HEAD"), self.rev_parse_calls[0])
+        self.assertEqual(["cat"], self.summary.stream_filter)
+        self.assertEqual(0, self.summary.stop)
+        subcommands = self.logged_subcommands()
+        self.assertIn("worktree-register", subcommands)
+        self.assertIn("mark-start", subcommands)
+        self.assertLess(
+            subcommands.index("worktree-register"),
+            subcommands.index("mark-start"))
+        self.assertIn("Arbeitspaket F1", self.log_text())
+
+    def test_worktree_creation_failure_blocks_after_counting_the_package(self):
+        self.patch(self.module, "create_worktree", lambda *args, **kwargs: False)
+        self.patch_argv_helpers()
+
+        result = self.module._prepare_worktree(
+            self.config, self.state, self.summary)
+
+        self.assertFalse(result.ok)
+        self.assertEqual(1, self.summary.stop)
+        self.assertEqual(1, self.summary.packages)
+        self.assertEqual(
+            "Arbeitskopie/Branch für F1 konnte nicht angelegt werden.",
+            self.summary.block_reason)
+        self.assertEqual(["F1"], self.blocked_ids())
+        self.assertNotIn("worktree-register", self.logged_subcommands())
+        self.assertNotIn("mark-start", self.logged_subcommands())
+
+    # -- _prepare_notes --------------------------------------------------
+
+    def prepare_env(self, content="VIBE=1\n"):
+        vibe = self.worktree / ".vibe"
+        vibe.mkdir(exist_ok=True)
+        (vibe / "project.env").write_text(content, encoding="utf-8")
+        return content
+
+    def test_notes_section_copies_notes_and_hashes_project_env(self):
+        self.state.worktree = str(self.worktree)
+        content = self.prepare_env()
+        self.patch_argv_helpers()
+        self.patch(
+            self.module, "package_file_hash", lambda path: "hash-1")
+
+        result = self.module._prepare_notes(
+            self.config, self.state, self.summary)
+
+        self.assertTrue(result.ok)
+        self.assertEqual(["copy-notes"], self.logged_subcommands())
+        self.assertEqual("hash-1", self.state.project_env_hash)
+        self.assertEqual(0, self.summary.stop)
+        self.assertEqual(content, (self.worktree / ".vibe" / "project.env")
+                         .read_text(encoding="utf-8"))
+
+    def test_reconnect_skips_copy_notes_but_still_hashes_project_env(self):
+        self.state.worktree = str(self.worktree)
+        self.state.reconnect = 1
+        self.prepare_env()
+        self.patch_argv_helpers()
+        self.patch(
+            self.module, "package_file_hash", lambda path: "hash-2")
+
+        result = self.module._prepare_notes(
+            self.config, self.state, self.summary)
+
+        self.assertTrue(result.ok)
+        self.assertNotIn("copy-notes", self.logged_subcommands())
+        self.assertIn("RECONNECT", self.log_text())
+        self.assertIn("copy-notes übersprungen", self.log_text())
+        self.assertEqual("hash-2", self.state.project_env_hash)
+
+    def test_notes_failure_blocks_the_package(self):
+        self.state.worktree = str(self.worktree)
+        self.patch_argv_helpers(
+            logged=lambda argv: 1 if "copy-notes" in argv else 0)
+
+        result = self.module._prepare_notes(
+            self.config, self.state, self.summary)
+
+        self.assertFalse(result.ok)
+        self.assertEqual(1, self.summary.stop)
+        self.assertEqual(
+            "Arbeitsnotizen konnten nicht in die Arbeitskopie "
+            "übernommen werden.",
+            self.summary.block_reason)
+        self.assertEqual(["F1"], self.blocked_ids())
+
+    def test_notes_without_project_env_leave_the_hash_empty(self):
+        self.state.worktree = str(self.worktree)
+        self.patch_argv_helpers()
+
+        result = self.module._prepare_notes(
+            self.config, self.state, self.summary)
+
+        self.assertTrue(result.ok)
+        self.assertEqual("", self.state.project_env_hash)
+
+    # -- _prepare_prompt -------------------------------------------------
+
+    def test_prompt_section_builds_the_agent_contract_only(self):
+        self.config = self.build_config(question_hint="FRAGE-HINWEIS")
+        self.state.title = "Titel"
+        self.state.description = "Beschreibung"
+        self.state.worktree = str(self.worktree)
+        self.state.branch = "feature/test/f1"
+        self.state.baseline = str(self.worktree) + "-baseline"
+        self.state.prompt = ""
+
+        result = self.module._prepare_prompt(self.config, self.state)
+
+        self.assertTrue(result.ok)
+        prompt = self.state.prompt
+        for fragment in (
+            "Arbeitspaket F1",
+            "Titel",
+            "Beschreibung",
+            str(self.worktree) + "/TICKET-F1.json",
+            self.state.branch,
+            self.config.project,
+            self.state.baseline,
+            "docs/features/F1.md",
+            "docs/reviews/F1-review",
+            "FRAGE-HINWEIS",
+        ):
+            self.assertIn(fragment, prompt)
+        self.assertEqual("F1", self.state.package_id)
+        self.assertEqual("Titel", self.state.title)
+        self.assertNotEqual("", self.state.prompt)
+
+
+# ===========================================================================
+# Frühe Abbruchpfade der beiden alten Phasenfunktionen
+# ===========================================================================
+
+# Jede Zeile steht für einen ``return``-Pfad der alten Funktionen. Die Tests
+# unten prüfen je Zeile dieselben beobachtbaren Statusübergänge, unabhängig
+# davon, in welchen Abschnitt der Code verschoben wurde.
+EARLY_RETURN_PATHS = (
+    {
+        "name": "prepare_remote_failure",
+        "phase": "prepare",
+        "arrange": "arrange_prepare_remote_failure",
+        "expected": {
+            "action": "break",
+            "stop": 1,
+            "blocked": ["F1"],
+            "block_reason_exact":
+                "Git-Remote für F1 nicht bereit: REMOTE-FEHLER: kaputt",
+            "waiting_merge": [],
+            "package_done": 0,
+        },
+    },
+    {
+        "name": "prepare_worktree_failure",
+        "phase": "prepare",
+        "arrange": "arrange_prepare_worktree_failure",
+        "expected": {
+            "action": "break",
+            "stop": 1,
+            "blocked": ["F1"],
+            "block_reason_exact":
+                "Arbeitskopie/Branch für F1 konnte nicht angelegt werden.",
+            "waiting_merge": [],
+            "package_done": 0,
+        },
+    },
+    {
+        "name": "prepare_copy_notes_failure",
+        "phase": "prepare",
+        "arrange": "arrange_prepare_copy_notes_failure",
+        "expected": {
+            "action": "break",
+            "stop": 1,
+            "blocked": ["F1"],
+            "block_reason_exact":
+                "Arbeitsnotizen konnten nicht in die Arbeitskopie "
+                "übernommen werden.",
+            "waiting_merge": [],
+            "package_done": 0,
+        },
+    },
+    {
+        "name": "finish_integration_failure",
+        "phase": "finish",
+        "arrange": "arrange_finish_integration_failure",
+        "expected": {
+            "status": "blocked",
+            "stop": 1,
+            "blocked": ["F1"],
+            "block_reason_exact": "Merge-Konflikt mit der Basis",
+            "waiting_merge": [],
+            "package_done": 0,
+        },
+    },
+    {
+        "name": "finish_complete_local_failure",
+        "phase": "finish",
+        "arrange": "arrange_finish_complete_local_failure",
+        "expected": {
+            "status": "blocked",
+            "stop": 1,
+            "blocked": ["F1"],
+            "block_reason_exact":
+                "Lokaler Git-Abschluss für F1 fehlgeschlagen: "
+                "Lokaler Git-Abschluss kaputt",
+            "waiting_merge": [],
+            "package_done": 0,
+        },
+    },
+    {
+        "name": "finish_complete_github_failure",
+        "phase": "finish",
+        "arrange": "arrange_finish_complete_github_failure",
+        "expected": {
+            "status": "blocked",
+            "stop": 1,
+            "blocked": ["F1"],
+            "block_reason_exact":
+                "GitHub-Abschluss für F1 fehlgeschlagen "
+                "(Push/Merge-Request): Push abgelehnt",
+            "waiting_merge": [],
+            "package_done": 0,
+        },
+    },
+    {
+        "name": "finish_local_ff_pull_failure",
+        "phase": "finish",
+        "arrange": "arrange_finish_local_ff_pull_failure",
+        "expected": {
+            "status": "blocked",
+            "stop": 1,
+            "blocked": ["F1"],
+            "block_reason_exact":
+                "Lokaler Git-Abschluss für F1 fehlgeschlagen "
+                "(Fast-Forward): FF-PULL kaputt",
+            "waiting_merge": [],
+            "package_done": 0,
+        },
+    },
+    {
+        "name": "finish_local_close_failure",
+        "phase": "finish",
+        "arrange": "arrange_finish_local_close_failure",
+        "expected": {
+            "status": "blocked",
+            "stop": 1,
+            "blocked": ["F1"],
+            "block_reason_exact":
+                "Ticket-Nachweis für F1 konnte nicht in den Projektordner "
+                "geschrieben werden.",
+            "waiting_merge": [],
+            "package_done": 0,
+        },
+    },
+    {
+        "name": "finish_auto_merge_close_failure",
+        "phase": "finish",
+        "arrange": "arrange_finish_auto_merge_close_failure",
+        "env": {"GITHUB_AUTO_MERGE": "1"},
+        "expected": {
+            "status": "blocked",
+            "stop": 1,
+            "blocked": ["F1"],
+            "block_reason_exact":
+                "Kosten/Sessions für F1 konnten nicht abgeschlossen werden.",
+            "waiting_merge": [],
+            "package_done": 0,
+        },
+    },
+    {
+        "name": "finish_auto_merge_waiting",
+        "phase": "finish",
+        "arrange": "arrange_finish_auto_merge_waiting",
+        "env": {"GITHUB_AUTO_MERGE": "1"},
+        "expected": {
+            "status": "waiting",
+            "stop": 1,
+            "blocked": ["F1"],
+            "waiting_merge_contains": ["F1"],
+            "package_done": 0,
+        },
+    },
+    {
+        "name": "finish_no_auto_merge_waiting",
+        "phase": "finish",
+        "arrange": "arrange_finish_no_auto_merge_waiting",
+        "env": {"GITHUB_AUTO_MERGE": ""},
+        "expected": {
+            "status": "waiting",
+            "stop": 1,
+            "blocked": ["F1"],
+            "waiting_merge_contains": ["F1"],
+            "package_done": 0,
+        },
+    },
+    {
+        "name": "finish_direct_merge_failure",
+        "phase": "finish",
+        "arrange": "arrange_finish_direct_merge_failure",
+        "expected": {
+            "status": "blocked",
+            "stop": 1,
+            "blocked": ["F1"],
+            "block_reason_exact": "Merge für F1 fehlgeschlagen.",
+            "waiting_merge": [],
+            "package_done": 0,
+        },
+    },
+    {
+        "name": "finish_direct_close_failure",
+        "phase": "finish",
+        "arrange": "arrange_finish_direct_close_failure",
+        "expected": {
+            "status": "blocked",
+            "stop": 1,
+            "blocked": ["F1"],
+            "block_reason_exact":
+                "Ticket-Nachweis für F1 konnte nicht in den Projektordner "
+                "geschrieben werden.",
+            "waiting_merge": [],
+            "package_done": 0,
+        },
+    },
+)
+
+
+def early_return_cases(phase):
+    return tuple(
+        case for case in EARLY_RETURN_PATHS if case["phase"] == phase)
+
+
+def _assert_status_case(testcase, case, result):
+    expected = case["expected"]
+    if "action" in expected:
+        testcase.assertEqual(expected["action"], result.action)
+    if "status" in expected:
+        testcase.assertEqual(expected["status"], result.status)
+    testcase.assertEqual(expected["stop"], testcase.summary.stop)
+    testcase.assertEqual(expected["blocked"], testcase.blocked_ids())
+    if "block_reason_exact" in expected:
+        testcase.assertEqual(
+            expected["block_reason_exact"], testcase.summary.block_reason)
+    if "waiting_merge" in expected:
+        testcase.assertEqual(
+            expected["waiting_merge"], testcase.summary.waiting_merge)
+    for fragment in expected.get("waiting_merge_contains", ()):
+        testcase.assertTrue(
+            any(fragment in entry for entry in testcase.summary.waiting_merge),
+            "%r fehlt in %r" % (fragment, testcase.summary.waiting_merge))
+    testcase.assertEqual(expected["package_done"], testcase.state.package_done)
+
+
+class PrepareEarlyReturnPathTest(PrepareTestBase):
+    """Tabellenzeilen: jeder frühe Abbruch der Vorbereitung bleibt erhalten."""
+
+    def run_case(self, name):
+        case = next(
+            entry for entry in early_return_cases("prepare")
+            if entry["name"] == name)
+        getattr(self, case["arrange"])()
+        result = self.module._package_prepare_phase(
+            self.config, self.state, self.summary)
+        _assert_status_case(self, case, result)
+
+    def arrange_prepare_remote_failure(self):
+        self.patch_argv_helpers(
+            capture=lambda argv: (1, "REMOTE-FEHLER: kaputt"))
+
+    def arrange_prepare_worktree_failure(self):
+        self.patch_argv_helpers(
+            capture=lambda argv: (0, "REMOTE: local"))
+        self.patch(self.module, "create_worktree", lambda *args, **kwargs: False)
+
+    def arrange_prepare_copy_notes_failure(self):
+        self.patch_argv_helpers(
+            capture=lambda argv: (0, "REMOTE: local"),
+            logged=lambda argv: 1 if "copy-notes" in argv else 0)
+
+    def test_prepare_remote_failure(self):
+        self.run_case("prepare_remote_failure")
+
+    def test_prepare_worktree_failure(self):
+        self.run_case("prepare_worktree_failure")
+
+    def test_prepare_copy_notes_failure(self):
+        self.run_case("prepare_copy_notes_failure")
 
 
 # ===========================================================================
@@ -799,6 +1302,775 @@ class FinishPhaseTest(PackagePhaseTestCase):
         self.assertEqual([], self.finished)
 
 
+class FinishTestBase(PackagePhaseTestCase):
+    """Gemeinsame Attrappen für die Abschluss-Abschnitte."""
+
+    def setUp(self):
+        super().setUp()
+        self.finished = []
+        self.fallbacks = []
+        self.ensure_calls = 0
+        self.merge_calls = []
+        self.session = ""
+        self.finish_status = "finished"
+        self.finish_block_reason = ""
+        self.ensure_result = self.module.RepairResult(ok=True)
+        self.ensure_results = []
+        self.remote_pull_result = self.module.RemotePullResult(
+            ok=True, output="REMOTE: local")
+        self.merge_result = True
+        self.patch(self.module, "_append_text", lambda *args, **kwargs: None)
+        self.patch(self.module, "ensure_mergeable_package", self.fake_ensure)
+        self.patch(self.module, "finish_closed_package", self.fake_finish_closed)
+        self.patch(self.module, "pr_only_fallback", self.fake_pr_only_fallback)
+        self.patch(self.module, "_remote_ff_pull", self.fake_remote_pull)
+        self.patch(self.module, "merge_package", self.fake_merge)
+        self.patch(
+            self.module, "read_state_session",
+            lambda *args, **kwargs: self.session)
+
+    def fake_ensure(self, config, state, summary):
+        self.ensure_calls += 1
+        if self.ensure_results:
+            return self.ensure_results.pop(0)
+        return self.ensure_result
+
+    def fake_finish_closed(self, config, state, summary):
+        self.finished.append("closed")
+        if self.finish_status == "finished":
+            state.package_done = 1
+            return self.module.FinishResult(
+                status="finished", pr_url=state.pr_url,
+                verified_squash=state.verified_squash)
+        summary.block_reason = self.finish_block_reason
+        self.module.record_block(
+            summary, state.package_id, summary.block_reason)
+        return self.module.FinishResult(
+            status="blocked", block_reason=summary.block_reason)
+
+    def fake_pr_only_fallback(self, config, state, summary, reason=""):
+        self.fallbacks.append(reason)
+        self.module.record_block(
+            summary, state.package_id, "PR-only: wartet auf Merge")
+        summary.waiting_merge.append(
+            "%s — Merge-Request %s" % (state.package_id, state.pr_url))
+        summary.stop = 1
+
+    def fake_remote_pull(self, config):
+        return self.remote_pull_result
+
+    def fake_merge(self, config, state):
+        self.merge_calls.append("merge")
+        return self.merge_result
+
+    def runs_config(self):
+        runs_py = self.root / "vibe_runs.py"
+        runs_py.write_text("", encoding="utf-8")
+        self.config = self.build_config(runs_py=str(runs_py))
+
+    def capture_sequence(self, sequences):
+        queues = {name: list(values) for name, values in sequences.items()}
+
+        def fake(*args, **kwargs):
+            argv = _argv(args)
+            queue = queues.get(_subcommand(argv))
+            if queue:
+                return queue.pop(0)
+            return 0, ""
+
+        self.patch_argv_helpers(capture=fake)
+
+
+class FinishSectionTest(FinishTestBase):
+    """Die Abschlussphase ist in benannte Abschnitte zerlegt."""
+
+    # -- _finish_integration_state ---------------------------------------
+
+    def test_integration_section_passes_when_mergeable(self):
+        result = self.module._finish_integration_state(
+            self.config, self.state, self.summary)
+
+        self.assertTrue(result.ok)
+        self.assertEqual(1, self.ensure_calls)
+        self.assertEqual(0, self.summary.stop)
+        self.assertEqual([], self.summary.blocked)
+
+    def test_integration_section_blocks_with_the_repair_error(self):
+        self.state.repair_error = "Merge-Konflikt mit der Basis"
+        self.ensure_result = self.module.RepairResult(ok=False)
+
+        result = self.module._finish_integration_state(
+            self.config, self.state, self.summary)
+
+        self.assertFalse(result.ok)
+        self.assertEqual(1, self.summary.stop)
+        self.assertEqual(
+            "Merge-Konflikt mit der Basis", self.summary.block_reason)
+        self.assertEqual(["F1"], self.blocked_ids())
+
+    # -- _finish_delivery ------------------------------------------------
+
+    def test_delivery_section_reports_the_local_completion(self):
+        self.patch_argv_helpers(
+            capture=lambda argv: (0, "REMOTE: local"))
+
+        result = self.module._finish_delivery(
+            self.config, self.state, self.summary)
+
+        self.assertTrue(result.ok)
+        self.assertEqual("local", result.remote_out)
+        self.assertEqual(0, result.complete_rc)
+        self.assertEqual("REMOTE: local", result.complete_output)
+        self.assertEqual("", result.worktree_session)
+        self.assertEqual("", self.state.pr_url)
+        self.assertEqual([], self.summary.blocked)
+
+    def test_delivery_section_parses_merge_requests_and_keeps_none_empty(self):
+        cases = (
+            ("ABGABE: Paket fertig, Merge-Request https://example.test/pr/7",
+             "https://example.test/pr/7"),
+            ("ABGABE: Paket fertig, Merge-Request keine", ""),
+            ("ABGABE: Paket fertig, Merge-Request https://example.test/pr/1\n"
+             "ABGABE: Paket fertig, Merge-Request https://example.test/pr/2",
+             "https://example.test/pr/2"),
+        )
+        for output, expected in cases:
+            with self.subTest(output=output):
+                self.state = self.module.PackageState(package_id="F1")
+                self.summary = self.module.RunSummary()
+                self.patch_argv_helpers(
+                    capture=lambda argv, value=output: (0, value))
+
+                result = self.module._finish_delivery(
+                    self.config, self.state, self.summary)
+
+                self.assertTrue(result.ok)
+                self.assertEqual(expected, self.state.pr_url)
+
+    def test_delivery_section_blocks_local_failures_with_the_local_text(self):
+        self.patch_argv_helpers(
+            capture=lambda argv: (
+                1, "Lokaler Git-Abschluss kaputt\nREMOTE: local"))
+
+        result = self.module._finish_delivery(
+            self.config, self.state, self.summary)
+
+        self.assertFalse(result.ok)
+        self.assertEqual("local", result.remote_out)
+        self.assertEqual(1, result.complete_rc)
+        self.assertEqual(1, self.summary.stop)
+        self.assertEqual(
+            "Lokaler Git-Abschluss für F1 fehlgeschlagen: "
+            "Lokaler Git-Abschluss kaputt",
+            self.summary.block_reason)
+        self.assertEqual(["F1"], self.blocked_ids())
+
+    def test_delivery_section_blocks_github_failures_with_the_github_text(self):
+        self.patch_argv_helpers(
+            capture=lambda argv: (1, "Push abgelehnt\nREMOTE: github"))
+
+        result = self.module._finish_delivery(
+            self.config, self.state, self.summary)
+
+        self.assertFalse(result.ok)
+        self.assertEqual("github", result.remote_out)
+        self.assertEqual(
+            "GitHub-Abschluss für F1 fehlgeschlagen "
+            "(Push/Merge-Request): Push abgelehnt",
+            self.summary.block_reason)
+
+    def test_delivery_section_explains_an_empty_failure_output(self):
+        self.patch_argv_helpers(capture=lambda argv: (1, ""))
+
+        result = self.module._finish_delivery(
+            self.config, self.state, self.summary)
+
+        self.assertFalse(result.ok)
+        self.assertEqual(1, result.complete_rc)
+        self.assertEqual("", result.complete_output)
+        self.assertIn("keine Ausgabe des Unterbefehls", self.summary.block_reason)
+        self.assertIn("vibe_github.py", self.summary.block_reason)
+
+    def test_delivery_section_registers_worktree_with_session_and_pr_url(self):
+        self.runs_config()
+        self.session = "ses_42"
+        url = "https://example.test/pr/9"
+        self.state.worktree = str(self.root / "worktree")
+        self.state.branch = "feature/test/f1"
+        self.state.package_base = "abc123"
+        self.patch_argv_helpers(
+            capture=lambda argv: (
+                0, "REMOTE: github\nABGABE: Paket fertig, Merge-Request "
+                + url))
+
+        result = self.module._finish_delivery(
+            self.config, self.state, self.summary)
+
+        self.assertTrue(result.ok)
+        self.assertEqual(url, self.state.pr_url)
+        self.assertEqual("ses_42", result.worktree_session)
+        registration = next(
+            argv for argv in self.logged_calls
+            if "worktree-register" in argv)
+        self.assertEqual(url, _flag_value(registration, "--pr-url"))
+        self.assertEqual("ses_42", _flag_value(registration, "--session"))
+        self.assertEqual(
+            self.state.branch, _flag_value(registration, "--branch"))
+        self.assertEqual(
+            self.state.worktree, _flag_value(registration, "--path"))
+        self.assertEqual(
+            self.state.package_base, _flag_value(registration, "--base-commit"))
+
+    # -- _finish_local_integration ---------------------------------------
+
+    def test_local_integration_fast_forwards_and_closes(self):
+        self.state.verified_squash = 1
+        self.remote_pull_result = self.module.RemotePullResult(
+            ok=True, output="REMOTE: local")
+
+        result = self.module._finish_local_integration(
+            self.config, self.state, self.summary)
+
+        self.assertTrue(result.ok)
+        self.assertEqual("REMOTE: local", result.remote_pull_output)
+        self.assertEqual(0, self.state.verified_squash)
+        self.assertEqual(["closed"], self.finished)
+        self.assertEqual(1, self.state.package_done)
+        self.assertEqual(0, self.summary.stop)
+
+    def test_local_integration_blocks_when_the_fast_forward_fails(self):
+        self.remote_pull_result = self.module.RemotePullResult(
+            ok=False, output="FF-PULL kaputt")
+
+        result = self.module._finish_local_integration(
+            self.config, self.state, self.summary)
+
+        self.assertFalse(result.ok)
+        self.assertEqual(1, self.summary.stop)
+        self.assertEqual(
+            "Lokaler Git-Abschluss für F1 fehlgeschlagen (Fast-Forward): "
+            "FF-PULL kaputt",
+            self.summary.block_reason)
+        self.assertEqual(["F1"], self.blocked_ids())
+        self.assertEqual([], self.finished)
+
+    def test_local_integration_propagates_a_blocked_close_without_second_block(self):
+        self.finish_status = "blocked"
+        self.finish_block_reason = (
+            "Ticket-Nachweis für F1 konnte nicht in den Projektordner "
+            "geschrieben werden.")
+
+        result = self.module._finish_local_integration(
+            self.config, self.state, self.summary)
+
+        self.assertFalse(result.ok)
+        self.assertEqual(1, self.summary.stop)
+        self.assertEqual(self.finish_block_reason, self.summary.block_reason)
+        self.assertEqual(["F1"], self.blocked_ids())
+        self.assertEqual(["closed"], self.finished)
+        self.assertEqual(0, self.state.package_done)
+
+    # -- _finish_merge_request -------------------------------------------
+
+    def merge_request_env(self, value="1"):
+        return mock.patch.dict(os.environ, {"GITHUB_AUTO_MERGE": value})
+
+    def test_auto_merge_success_pulls_closes_and_forgets_the_worktree(self):
+        self.runs_config()
+        self.state.pr_url = "https://example.test/pr/1"
+        self.patch_argv_helpers(capture=lambda argv: {
+            "github-merge": (0, "Merge ok"),
+            "github-pull": (0, ""),
+        }.get(_subcommand(argv), (0, "")))
+
+        with self.merge_request_env():
+            result = self.module._finish_merge_request(
+                self.config, self.state, self.summary)
+
+        self.assertTrue(result.ok)
+        self.assertFalse(result.waiting)
+        self.assertEqual(0, result.merge_rc)
+        self.assertEqual("Merge ok", result.merge_output)
+        self.assertEqual(1, self.state.verified_squash)
+        self.assertEqual(["closed"], self.finished)
+        subcommands = self.logged_subcommands()
+        self.assertIn("github-pull", subcommands)
+        self.assertIn("sessions-forget-worktree", subcommands)
+        self.assertEqual(0, self.summary.stop)
+
+    def test_auto_merge_close_failure_stops_without_forgetting(self):
+        self.runs_config()
+        self.state.pr_url = "https://example.test/pr/1"
+        self.finish_status = "blocked"
+        self.finish_block_reason = (
+            "Kosten/Sessions für F1 konnten nicht abgeschlossen werden.")
+        self.patch_argv_helpers(capture=lambda argv: {
+            "github-merge": (0, "Merge ok"),
+            "github-pull": (0, ""),
+        }.get(_subcommand(argv), (0, "")))
+
+        with self.merge_request_env():
+            result = self.module._finish_merge_request(
+                self.config, self.state, self.summary)
+
+        self.assertFalse(result.ok)
+        self.assertFalse(result.waiting)
+        self.assertEqual(1, self.summary.stop)
+        self.assertEqual(1, self.state.verified_squash)
+        self.assertEqual(self.finish_block_reason, self.summary.block_reason)
+        self.assertNotIn(
+            "sessions-forget-worktree", self.logged_subcommands())
+
+    def test_auto_merge_conflict_retries_once_after_a_push(self):
+        self.runs_config()
+        self.state.pr_url = "https://example.test/pr/1"
+        self.capture_sequence({
+            "github-merge": [(2, "Merge-Konflikt"), (0, "Merge ok")],
+            "github-pull": [(0, "")],
+        })
+
+        with self.merge_request_env():
+            result = self.module._finish_merge_request(
+                self.config, self.state, self.summary)
+
+        self.assertTrue(result.ok)
+        self.assertEqual(0, result.merge_rc)
+        self.assertEqual("Merge ok", result.merge_output)
+        self.assertEqual(1, self.state.verified_squash)
+        self.assertEqual(1, self.ensure_calls)
+        self.assertEqual(
+            2, [_subcommand(argv) for argv in self.capture_calls].count(
+                "github-merge"))
+        subcommands = self.logged_subcommands()
+        self.assertIn("github-push", subcommands)
+        self.assertIn("github-pull", subcommands)
+        self.assertIn("sessions-forget-worktree", subcommands)
+
+    def test_auto_merge_still_unmergeable_falls_back_to_waiting(self):
+        self.state.pr_url = "https://example.test/pr/1"
+        self.ensure_result = self.module.RepairResult(ok=False)
+        self.capture_sequence({"github-merge": [(2, "Merge-Konflikt")]})
+
+        with self.merge_request_env():
+            result = self.module._finish_merge_request(
+                self.config, self.state, self.summary)
+
+        reason = "Auto-Merge nicht möglich (Merge-Request steht offen)"
+        self.assertTrue(result.waiting)
+        self.assertEqual(reason, result.waiting_reason)
+        self.assertEqual([reason], self.fallbacks)
+        self.assertEqual(2, result.merge_rc)
+        self.assertEqual(1, self.summary.stop)
+        self.assertEqual(1, len(self.summary.waiting_merge))
+        self.assertIn("F1", self.summary.waiting_merge[0])
+        self.assertIn(
+            "https://example.test/pr/1", self.summary.waiting_merge[0])
+        self.assertNotIn("github-push", self.logged_subcommands())
+        self.assertNotIn(
+            "sessions-forget-worktree", self.logged_subcommands())
+
+    def test_auto_merge_other_returncode_falls_back_to_waiting(self):
+        self.state.pr_url = "https://example.test/pr/1"
+        self.capture_sequence({"github-merge": [(1, "GitHub-Merge kaputt")]})
+
+        with self.merge_request_env():
+            result = self.module._finish_merge_request(
+                self.config, self.state, self.summary)
+
+        reason = "Auto-Merge nicht möglich (Merge-Request steht offen)"
+        self.assertTrue(result.waiting)
+        self.assertEqual(reason, result.waiting_reason)
+        self.assertEqual(1, result.merge_rc)
+        self.assertEqual("GitHub-Merge kaputt", result.merge_output)
+        self.assertEqual([reason], self.fallbacks)
+        self.assertNotIn("github-push", self.logged_subcommands())
+
+    def test_without_auto_merge_the_open_request_waits(self):
+        self.state.pr_url = "https://example.test/pr/1"
+        self.patch_argv_helpers()
+
+        with self.merge_request_env(""):
+            result = self.module._finish_merge_request(
+                self.config, self.state, self.summary)
+
+        self.assertTrue(result.waiting)
+        self.assertEqual("", result.waiting_reason)
+        self.assertEqual([""], self.fallbacks)
+        self.assertEqual(1, len(self.summary.waiting_merge))
+        self.assertIn("F1", self.summary.waiting_merge[0])
+        self.assertIn(
+            "https://example.test/pr/1", self.summary.waiting_merge[0])
+        self.assertEqual(1, self.summary.stop)
+        self.assertEqual([], self.capture_calls)
+
+    # -- _finish_direct_merge --------------------------------------------
+
+    def test_direct_merge_closes_the_package(self):
+        self.state.verified_squash = 1
+
+        result = self.module._finish_direct_merge(
+            self.config, self.state, self.summary)
+
+        self.assertTrue(result.ok)
+        self.assertEqual(["merge"], self.merge_calls)
+        self.assertEqual(0, self.state.verified_squash)
+        self.assertEqual(["closed"], self.finished)
+        self.assertEqual(1, self.state.package_done)
+        self.assertEqual(0, self.summary.stop)
+
+    def test_direct_merge_failure_blocks(self):
+        self.merge_result = False
+
+        result = self.module._finish_direct_merge(
+            self.config, self.state, self.summary)
+
+        self.assertFalse(result.ok)
+        self.assertEqual(1, self.summary.stop)
+        self.assertEqual(
+            "Merge für F1 fehlgeschlagen.", self.summary.block_reason)
+        self.assertEqual(["F1"], self.blocked_ids())
+        self.assertEqual([], self.finished)
+
+    def test_direct_merge_close_failure_stops_without_second_block(self):
+        self.finish_status = "blocked"
+        self.finish_block_reason = (
+            "Ticket-Nachweis für F1 konnte nicht in den Projektordner "
+            "geschrieben werden.")
+
+        result = self.module._finish_direct_merge(
+            self.config, self.state, self.summary)
+
+        self.assertFalse(result.ok)
+        self.assertEqual(1, self.summary.stop)
+        self.assertEqual(self.finish_block_reason, self.summary.block_reason)
+        self.assertEqual(["F1"], self.blocked_ids())
+        self.assertEqual(0, self.state.package_done)
+
+
+class FinishEarlyReturnPathTest(FinishTestBase):
+    """Tabellenzeilen: jeder frühe Abschluss der Finish-Phase bleibt erhalten."""
+
+    def run_case(self, name):
+        case = next(
+            entry for entry in early_return_cases("finish")
+            if entry["name"] == name)
+        getattr(self, case["arrange"])()
+        with mock.patch.dict(os.environ, case.get("env", {})):
+            result = self.module._package_finish_phase(
+                self.config, self.state, self.summary)
+        _assert_status_case(self, case, result)
+
+    def arrange_finish_integration_failure(self):
+        self.state.repair_error = "Merge-Konflikt mit der Basis"
+        self.ensure_result = self.module.RepairResult(ok=False)
+
+    def arrange_finish_complete_local_failure(self):
+        self.patch_argv_helpers(
+            capture=lambda argv: (
+                1, "Lokaler Git-Abschluss kaputt\nREMOTE: local"))
+
+    def arrange_finish_complete_github_failure(self):
+        self.patch_argv_helpers(
+            capture=lambda argv: (1, "Push abgelehnt\nREMOTE: github"))
+
+    def arrange_finish_local_ff_pull_failure(self):
+        self.patch_argv_helpers(capture=lambda argv: (0, "REMOTE: local"))
+        self.remote_pull_result = self.module.RemotePullResult(
+            ok=False, output="FF-PULL kaputt")
+
+    def arrange_finish_local_close_failure(self):
+        self.patch_argv_helpers(capture=lambda argv: (0, "REMOTE: local"))
+        self.finish_status = "blocked"
+        self.finish_block_reason = (
+            "Ticket-Nachweis für F1 konnte nicht in den Projektordner "
+            "geschrieben werden.")
+
+    def arrange_finish_auto_merge_close_failure(self):
+        self.state.pr_url = "https://example.test/pr/1"
+        self.patch_argv_helpers(capture=lambda argv: {
+            "github-complete": (
+                0, "REMOTE: github\nABGABE: Paket fertig, Merge-Request "
+                "https://example.test/pr/1"),
+            "github-merge": (0, "Merge ok"),
+            "github-pull": (0, ""),
+        }.get(_subcommand(argv), (0, "")))
+        self.finish_status = "blocked"
+        self.finish_block_reason = (
+            "Kosten/Sessions für F1 konnten nicht abgeschlossen werden.")
+
+    def arrange_finish_auto_merge_waiting(self):
+        self.state.pr_url = "https://example.test/pr/1"
+        self.ensure_results = [
+            self.module.RepairResult(ok=True),
+            self.module.RepairResult(ok=False),
+        ]
+        self.capture_sequence({
+            "github-complete": [(
+                0, "REMOTE: github\nABGABE: Paket fertig, Merge-Request "
+                "https://example.test/pr/1")],
+            "github-merge": [(2, "Merge-Konflikt")],
+        })
+
+    def arrange_finish_no_auto_merge_waiting(self):
+        self.state.pr_url = "https://example.test/pr/1"
+        self.patch_argv_helpers(capture=lambda argv: {
+            "github-complete": (
+                0, "REMOTE: github\nABGABE: Paket fertig, Merge-Request "
+                "https://example.test/pr/1"),
+        }.get(_subcommand(argv), (0, "")))
+
+    def arrange_finish_direct_merge_failure(self):
+        self.patch_argv_helpers(capture=lambda argv: (0, "REMOTE: github"))
+        self.merge_result = False
+
+    def arrange_finish_direct_close_failure(self):
+        self.patch_argv_helpers(capture=lambda argv: (0, "REMOTE: github"))
+        self.finish_status = "blocked"
+        self.finish_block_reason = (
+            "Ticket-Nachweis für F1 konnte nicht in den Projektordner "
+            "geschrieben werden.")
+
+    def test_finish_integration_failure(self):
+        self.run_case("finish_integration_failure")
+
+    def test_finish_complete_local_failure(self):
+        self.run_case("finish_complete_local_failure")
+
+    def test_finish_complete_github_failure(self):
+        self.run_case("finish_complete_github_failure")
+
+    def test_finish_local_ff_pull_failure(self):
+        self.run_case("finish_local_ff_pull_failure")
+
+    def test_finish_local_close_failure(self):
+        self.run_case("finish_local_close_failure")
+
+    def test_finish_auto_merge_close_failure(self):
+        self.run_case("finish_auto_merge_close_failure")
+
+    def test_finish_auto_merge_waiting(self):
+        self.run_case("finish_auto_merge_waiting")
+
+    def test_finish_no_auto_merge_waiting(self):
+        self.run_case("finish_no_auto_merge_waiting")
+
+    def test_finish_direct_merge_failure(self):
+        self.run_case("finish_direct_merge_failure")
+
+    def test_finish_direct_close_failure(self):
+        self.run_case("finish_direct_close_failure")
+
+
+# ===========================================================================
+# Abschnittsreihenfolge der beiden Phasen-Orchestratoren
+# ===========================================================================
+
+
+class PreparePhaseOrchestrationTest(PackagePhaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.calls = []
+
+    def section(self, name, result):
+        def fake(*args, **kwargs):
+            self.calls.append(name)
+            return result
+        self.patch(self.module, name, fake)
+
+    def test_sections_run_in_order_and_remote_fields_survive(self):
+        self.section(
+            "_prepare_remote",
+            self.module.PrepareStepResult(
+                ok=True, remote_mode="local", remote_rc=0,
+                remote_output="REMOTE: local"))
+        self.section("_prepare_worktree", self.module.PrepareStepResult(ok=True))
+        self.section("_prepare_notes", self.module.PrepareStepResult(ok=True))
+        self.section("_prepare_prompt", self.module.PrepareStepResult(ok=True))
+
+        result = self.module._package_prepare_phase(
+            self.config, self.state, self.summary)
+
+        self.assertEqual(
+            ["_prepare_remote", "_prepare_worktree", "_prepare_notes",
+             "_prepare_prompt"],
+            self.calls)
+        self.assertEqual("proceed", result.action)
+        self.assertEqual("local", result.remote_mode)
+        self.assertEqual(0, result.remote_rc)
+        self.assertEqual("REMOTE: local", result.remote_output)
+        self.assertEqual(0, self.summary.stop)
+
+    def test_a_failing_remote_section_stops_the_orchestrator(self):
+        def remote_failure(config, state, summary):
+            self.calls.append("_prepare_remote")
+            summary.block_reason = "Git-Remote kaputt"
+            summary.stop = 1
+            return self.module.PrepareStepResult(
+                ok=False, message="Git-Remote kaputt", remote_rc=1)
+
+        self.patch(self.module, "_prepare_remote", remote_failure)
+        self.section("_prepare_worktree", self.module.PrepareStepResult(ok=True))
+        self.section("_prepare_notes", self.module.PrepareStepResult(ok=True))
+        self.section("_prepare_prompt", self.module.PrepareStepResult(ok=True))
+
+        result = self.module._package_prepare_phase(
+            self.config, self.state, self.summary)
+
+        self.assertEqual(["_prepare_remote"], self.calls)
+        self.assertEqual("break", result.action)
+        self.assertEqual(1, self.summary.stop)
+        self.assertEqual("Git-Remote kaputt", self.summary.block_reason)
+
+    def test_a_failing_worktree_section_stops_the_orchestrator(self):
+        self.section("_prepare_remote", self.module.PrepareStepResult(ok=True))
+
+        def worktree_failure(config, state, summary):
+            self.calls.append("_prepare_worktree")
+            summary.block_reason = "Arbeitskopie kaputt"
+            summary.stop = 1
+            return self.module.PrepareStepResult(
+                ok=False, message="Arbeitskopie kaputt")
+
+        self.patch(self.module, "_prepare_worktree", worktree_failure)
+        self.section("_prepare_notes", self.module.PrepareStepResult(ok=True))
+        self.section("_prepare_prompt", self.module.PrepareStepResult(ok=True))
+
+        result = self.module._package_prepare_phase(
+            self.config, self.state, self.summary)
+
+        self.assertEqual(
+            ["_prepare_remote", "_prepare_worktree"], self.calls)
+        self.assertEqual("break", result.action)
+        self.assertEqual(1, self.summary.stop)
+
+
+class FinishPhaseOrchestrationTest(PackagePhaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.calls = []
+
+    def section(self, name, result):
+        def fake(*args, **kwargs):
+            self.calls.append(name)
+            return result
+        self.patch(self.module, name, fake)
+
+    def prepare(self, delivery_result):
+        self.section(
+            "_finish_integration_state",
+            self.module.FinishStepResult(ok=True))
+        self.section("_finish_delivery", delivery_result)
+
+    def test_local_path_closes_and_maps_the_result_fields(self):
+        self.state.pr_url = ""
+        self.state.verified_squash = 0
+        self.prepare(self.module.FinishStepResult(
+            ok=True, remote_out="local", complete_rc=0,
+            complete_output="REMOTE: local", worktree_session="ses_1"))
+        self.section("_finish_local_integration", self.module.FinishStepResult(
+            ok=True, remote_pull_output="REMOTE: local"))
+
+        result = self.module._package_finish_phase(
+            self.config, self.state, self.summary)
+
+        self.assertEqual(
+            ["_finish_integration_state", "_finish_delivery",
+             "_finish_local_integration"],
+            self.calls)
+        self.assertEqual("finished", result.status)
+        self.assertEqual("local", result.remote_out)
+        self.assertEqual(0, result.complete_rc)
+        self.assertEqual("REMOTE: local", result.complete_output)
+        self.assertEqual("ses_1", result.worktree_session)
+        self.assertEqual("REMOTE: local", result.remote_pull_output)
+        self.assertEqual(0, result.verified_squash)
+        self.assertEqual("", result.pr_url)
+
+    def test_pr_path_reports_waiting(self):
+        url = "https://example.test/pr/7"
+        self.state.pr_url = url
+        self.prepare(self.module.FinishStepResult(
+            ok=True, remote_out="github", complete_rc=0,
+            complete_output="REMOTE: github"))
+        self.section("_finish_merge_request", self.module.FinishStepResult(
+            ok=True, waiting=True, merge_rc=2, merge_output="Merge-Konflikt",
+            waiting_reason="Auto-Merge nicht möglich"))
+
+        result = self.module._package_finish_phase(
+            self.config, self.state, self.summary)
+
+        self.assertEqual(
+            ["_finish_integration_state", "_finish_delivery",
+             "_finish_merge_request"],
+            self.calls)
+        self.assertEqual("waiting", result.status)
+        self.assertEqual(url, result.pr_url)
+        self.assertEqual(2, result.merge_rc)
+        self.assertEqual("Merge-Konflikt", result.merge_output)
+        self.assertEqual("Auto-Merge nicht möglich", result.waiting_reason)
+
+    def test_direct_path_closes_without_a_merge_request(self):
+        self.state.pr_url = ""
+        self.state.verified_squash = 0
+        self.prepare(self.module.FinishStepResult(
+            ok=True, remote_out="github", complete_rc=0,
+            complete_output="REMOTE: github"))
+        self.section("_finish_direct_merge", self.module.FinishStepResult(
+            ok=True))
+
+        result = self.module._package_finish_phase(
+            self.config, self.state, self.summary)
+
+        self.assertEqual(
+            ["_finish_integration_state", "_finish_delivery",
+             "_finish_direct_merge"],
+            self.calls)
+        self.assertEqual("finished", result.status)
+        self.assertEqual("", result.pr_url)
+
+    def test_integration_failure_stops_before_delivery(self):
+        def integration_failure(config, state, summary):
+            self.calls.append("_finish_integration_state")
+            summary.block_reason = "Merge-Konflikt"
+            summary.stop = 1
+            return self.module.FinishStepResult(
+                ok=False, message="Merge-Konflikt")
+
+        self.patch(self.module, "_finish_integration_state", integration_failure)
+        self.section("_finish_delivery", self.module.FinishStepResult(ok=True))
+
+        result = self.module._package_finish_phase(
+            self.config, self.state, self.summary)
+
+        self.assertEqual(["_finish_integration_state"], self.calls)
+        self.assertEqual("blocked", result.status)
+        self.assertEqual("Merge-Konflikt", result.block_reason)
+
+    def test_delivery_failure_stops_before_the_completion_step(self):
+        self.section(
+            "_finish_integration_state",
+            self.module.FinishStepResult(ok=True))
+
+        def delivery_failure(config, state, summary):
+            self.calls.append("_finish_delivery")
+            summary.block_reason = "GitHub-Abschluss kaputt"
+            summary.stop = 1
+            return self.module.FinishStepResult(
+                ok=False, message="GitHub-Abschluss kaputt",
+                remote_out="github", complete_rc=1)
+
+        self.patch(self.module, "_finish_delivery", delivery_failure)
+        self.section("_finish_direct_merge", self.module.FinishStepResult(ok=True))
+
+        result = self.module._package_finish_phase(
+            self.config, self.state, self.summary)
+
+        self.assertEqual(
+            ["_finish_integration_state", "_finish_delivery"], self.calls)
+        self.assertEqual("blocked", result.status)
+        self.assertEqual("GitHub-Abschluss kaputt", result.block_reason)
+
+
 # ===========================================================================
 # Fehlerklassifikation und Wiederholung
 # ===========================================================================
@@ -901,6 +2173,19 @@ class RunnerArchitectureGuardTest(unittest.TestCase):
         "_package_finish_phase",
     )
     GLOBALS = {"AGENT_PID", "_AGENT_PROC", "EXTERN_ENDED"}
+    SECTION_FUNCTIONS = (
+        "_prepare_remote",
+        "_prepare_worktree",
+        "_prepare_notes",
+        "_prepare_prompt",
+        "_finish_integration_state",
+        "_finish_delivery",
+        "_finish_local_integration",
+        "_finish_merge_request",
+        "_finish_direct_merge",
+    )
+    SECTION_PREFIXES = ("_package_", "_prepare_", "_finish_")
+    MAX_PHASE_LINES = 100
 
     @classmethod
     def setUpClass(cls):
@@ -935,6 +2220,30 @@ class RunnerArchitectureGuardTest(unittest.TestCase):
             [inner for inner in ast.walk(node)
              if isinstance(inner, ast.Global)],
             "_package_classify_retry enthält eine globale Anweisung")
+
+    def test_package_phase_and_section_functions_stay_at_most_100_lines(self):
+        oversized = []
+        for name, node in self.top_level.items():
+            if not name.startswith(self.SECTION_PREFIXES):
+                continue
+            length = node.end_lineno - node.lineno + 1
+            if length > self.MAX_PHASE_LINES:
+                oversized.append((name, length))
+        self.assertEqual(
+            [], oversized,
+            "Paketphasenfunktionen über %s Zeilen: %s"
+            % (self.MAX_PHASE_LINES, oversized))
+
+    def test_named_section_functions_exist(self):
+        for name in self.SECTION_FUNCTIONS:
+            with self.subTest(section=name):
+                self.assertIn(
+                    name, self.top_level,
+                    "%s fehlt als Funktion auf Modulebene" % name)
+                node = self.top_level[name]
+                arguments = [argument.arg for argument in node.args.args]
+                self.assertIn("config", arguments, name)
+                self.assertIn("state", arguments, name)
 
     def test_only_documented_process_handles_are_global(self):
         declared = set()
