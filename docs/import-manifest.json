@@ -8,7 +8,20 @@
   "datum": "2026-12-06",
   "grund": "GH-189: _run_package_loop() in bin/vibe_runner.py ist in klar benannte Phasen zerlegt (Auswahl, Vorbereitung, Versuchssteuerung, Pruefung/Reparatur, Abschluss, Fehlerklassifikation); die aeussere Paket- und die Versuchsschleife behalten ihre Abbruchziele, Statusstrings ersetzen die frueheren Spruenge, und Meldungstexte, Reihenfolgen, Retry-/Pause-/Stop-Semantik sowie alle Modul-Globals bleiben unveraendert. Groesse und SHA-256 von bin/vibe_runner.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-173/GH-150."
  },
-  {
+ {
+  "arbeitspaket": "GH-184",
+  "dateien": [
+   "bin/vibe_cli.py",
+   "bin/vibe_cli_github.py",
+   "bin/vibe_cli_run.py",
+   "bin/vibe_cli_sessions.py",
+   "bin/vibe_runs.py",
+   "scripts/setup-vibe.py"
+  ],
+  "datum": "2026-12-06",
+  "grund": "GH-184: cmd_github, cmd_run/cmd_run_cli und cmd_sessions sind in Parser, Handler und Renderer getrennt; die neuen Module vibe_cli_github.py, vibe_cli_run.py und vibe_cli_sessions.py tragen die Schnittstelle, bin/vibe_runs.py die Migrationsschleife (migrate_project_sessions) und bin/vibe_cli.py nur noch Dispatch und Orchestrierung. Ausgaben, Meldungen, Exit-Codes und Argumente bleiben unveraendert. scripts/setup-vibe.py fuehrt die neuen Programmdateien in PROGRAM_FILES. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+ },
+ {
   "arbeitspaket": "GH-210",
   "dateien": [
    "bin/vibe-web.py",
@@ -2236,9 +2249,24 @@
    "sha256": "67786f599154a9d780ed134f5584ced5c7c3cfcd1f045b437767ba367dcacf5a"
   },
   {
-   "bytes": 117924,
+   "bytes": 98611,
    "path": "bin/vibe_cli.py",
-   "sha256": "8cbb45bb416717dba24f9b4640e6080cad2c0a069f921114542b93947dc357d8"
+   "sha256": "b8391aec30c3fefc3d22ed1117636aa902ac9fdeaaed0047ade3550735281a90"
+  },
+  {
+   "bytes": 9824,
+   "path": "bin/vibe_cli_github.py",
+   "sha256": "5cc51b94b75ed45b322efed555ad086fd5189f502bc12ae98ed935fd790ed249"
+  },
+  {
+   "bytes": 4772,
+   "path": "bin/vibe_cli_run.py",
+   "sha256": "cee77ea7f6eea63ba278edefb25df5bfff4b64d541f21f75a08d9a9a828e47c2"
+  },
+  {
+   "bytes": 10943,
+   "path": "bin/vibe_cli_sessions.py",
+   "sha256": "0900c03b5e05f0879f0830160f745e05f7a0ec61757c6b6d2368f49e64b1d6e5"
   },
   {
    "bytes": 163820,
@@ -2326,9 +2354,9 @@
    "sha256": "b3d2ba9d769efd10d76472b0cc767d64530b6d58e965580f258052f587d2234f"
   },
   {
-   "bytes": 82011,
+   "bytes": 83525,
    "path": "bin/vibe_runs.py",
-   "sha256": "7dda7f5f3fe873e98e9fc9456c81ff67d7be2bcf3897506c236c714c9336236c"
+   "sha256": "a6ebaddf54b7960e1aee3ca74d5a4a7546ead4cad235ccbc59beb660d4e31557"
   },
   {
    "bytes": 53974,
@@ -2441,9 +2469,9 @@
    "sha256": "9cfa27971f1d08d8f87ff46cefc7d927f49b27e22f2b24a6eade954da4b8a3ec"
   },
   {
-   "bytes": 79981,
+   "bytes": 80126,
    "path": "scripts/setup-vibe.py",
-   "sha256": "f47e5e2d314a48c62d9081cf466f5ce45ef1dac87e13ed9ade685e4025bfc8ce"
+   "sha256": "33e9eec0d47886bdeccd6a63449fc34338e91202d4e89ecaa155a1df4b441702"
   },
   {
    "bytes": 377,

@@ -15,8 +15,9 @@ import tempfile
 import time
 
 import vibe_autonomous
+import vibe_cli_sessions
 import vibe_core
-import vibe_github
+import vibe_github  # noqa: F401 - Modulattribut für Tests und Reexport
 import vibe_harness
 import vibe_keys
 import vibe_models
@@ -27,7 +28,18 @@ import vibe_questions
 import vibe_remote
 import vibe_runs
 import vibe_storage
-import vibe_tickets
+from vibe_cli_github import cmd_github, github_cli  # noqa: F401 - Dispatch-Namen
+from vibe_cli_run import (
+    parse_run_args,
+    render_already_running,
+    render_pause_requested,
+    render_pending_changes,
+    render_start_failed,
+    render_started,
+    render_watch,
+    runner_inner,
+    validate_resume_ids,
+)
 from vibe_core import (
     ASK_AUTONOMOUS_HINT,
     ASK_DEFAULT_TIMEOUT,
@@ -69,13 +81,6 @@ from vibe_core import (
     get_paths,
     git_info,
     git_run,
-    github_branches,
-    github_issues_state,
-    github_issues_sync,
-    github_link,
-    github_pr,
-    github_status,
-    github_unlink,
     in_container,
     models_info,
     models_list,
@@ -377,219 +382,6 @@ def cmd_storage(args):
     _cmd_storage_prune_locks(args[1:])
 
 
-def cmd_github(
-    name=None,
-    action="status",
-    value=None,
-    label=None,
-    title=None,
-    base=None,
-    branch=None,
-    confirm=False,
-    out=None,
-    state=None,
-):
-    """CLI-Zugang zu den GitHub-Funktionen (optional, pro Projekt)."""
-    if name is None:
-        print(vibe_core.__doc__)
-        sys.exit(2)
-    out = out or sys.stdout
-
-    def line(*parts):
-        print(*parts, file=out)
-
-    try:
-        if action in (None, "", "status"):
-            st = github_status(name)
-            state = "verknüpft mit " + st["repo"] if st["repo"] else "nicht verknüpft"
-            line(col("b", "GitHub für " + name + ": ") + state)
-            line(
-                "Aktiv:",
-                "ja" if st["enabled"] else "nein",
-                " Label:",
-                st["label"],
-                " API:",
-                st["api"],
-            )
-            line(
-                "Branch:",
-                st["branch"],
-                "Ahead/Behind: %d/%d" % (st["ahead"], st["behind"]),
-                "(ungesendete Commits)" if st["unpushed"] else "",
-            )
-            for remote in st["remotes"]:
-                line("Remote " + remote["name"] + ": " + remote["url"])
-            auth = st.get("auth") or {}
-            line(
-                "Zugangstoken:",
-                (auth.get("source") or "-")
-                + (" (hinterlegt)" if auth.get("set") else "(kein Token)"),
-            )
-            line(
-                "Auto-Merge:",
-                (
-                    "ja (Läufer mergt freigegebene Merge-Requests selbst)"
-                    if st["auto_merge"]
-                    else "nein (PR-only: Eigentümer mergt und schließt mit 'vibe package close')"
-                ),
-            )
-            line(
-                "Issues-Sync:",
-                (
-                    "aktiv (Label: "
-                    + st.get("issues_in_progress_label", "in-progress")
-                    + ", Ready: "
-                    + st.get("issues_ready_label", "ready")
-                    + ")"
-                    if st.get("issues_enabled")
-                    else "aus (GITHUB_ISSUES_ENABLED=1)"
-                ),
-            )
-            line("Branchübersicht: vibe github " + name + " branches")
-        elif action == "link":
-            if not value:
-                raise ValueError(
-                    "URL fehlt: vibe github <projekt> link https://github.com/owner/name.git"
-                )
-            github_link(name, value)
-            line("Verknüpft: " + vibe_github.mask_url(value))
-        elif action == "unlink":
-            github_unlink(name)
-            line("Verknüpfung gelöst (Remote origin entfernt)")
-        elif action == "branches":
-            rows = github_branches(name)
-            if not rows:
-                line("Keine lokalen Branches.")
-            for row in rows:
-                mark = "*" if row["current"] else " "
-                line(
-                    f"{mark} {row['name']:24} Ahead/Behind: {row['ahead']}/{row['behind']}  {row['last'][:60]}"
-                )
-        elif action == "fetch":
-            ok, message = vibe_github.fetch(ppath(name))
-            line(message)
-            sys.exit(0 if ok else 1)
-        elif action == "pull":
-            ok, message = vibe_github.pull(ppath(name))
-            line(message)
-            sys.exit(0 if ok else 1)
-        elif action == "push":
-            ok, message = vibe_github.push(ppath(name), branch=value or "")
-            line(message)
-            sys.exit(0 if ok else 1)
-        elif action == "checkout":  # AP9: bewusster Branch-Wechsel
-            if not value:
-                raise ValueError("Branch fehlt: vibe github <projekt> checkout <branch>")
-            ok, message = vibe_github.checkout_branch(ppath(name), value)
-            line(message)
-            sys.exit(0 if ok else 1)
-        elif action == "test":  # AP9: Verbindungsprüfung für den Nutzer
-            view = vibe_github.connection(ppath(name))
-            line("Verbindung: " + ("OK" if view["ok"] else "FEHLER"))
-            line(str(view["message"] or ""))
-            sys.exit(0 if view["ok"] else 1)
-        elif action == "token":  # B7/AP9: Token je Projekt (nicht als Argument)
-            if value in ("clear", "--clear"):
-                vibe_github.delete_project_token(ppath(name))
-                line("GitHub-Token für dieses Projekt entfernt")
-            elif value in (None, ""):
-                if sys.stdin.isatty():
-                    import getpass
-
-                    token = getpass.getpass(
-                        "GitHub-Token für dieses Projekt (Eingabe bleibt unsichtbar): "
-                    )
-                else:
-                    # Nicht-interaktive Nutzung (Skripte/Tests): Eine Zeile
-                    # aus der Standardeingabe; der Inhalt wird nie echoen.
-                    token = sys.stdin.readline().rstrip("\r\n")
-                vibe_github.save_project_token(ppath(name), token)
-                line("GitHub-Token für dieses Projekt gespeichert (verschlüsselt)")
-            else:
-                raise ValueError(
-                    "Token nie als Argument angeben. Befehle: "
-                    '"vibe github <projekt> token" (Eingabe, unsichtbar) '
-                    'oder "vibe github <projekt> token clear"'
-                )
-        elif action == "issues-sync":
-            ok, message = github_issues_sync(name)
-            line(message)
-            sys.exit(0 if ok else 1)
-        elif action == "issues-state":
-            if value is None or state is None:
-                raise ValueError(
-                    "ID und Zustand fehlen: vibe github <projekt> "
-                    "issues-state <id> draft|ready|in-progress|open"
-                )
-            ok, message = github_issues_state(name, value, state)
-            line(message)
-            sys.exit(0 if ok else 1)
-        elif action == "pr":
-            result = github_pr(name, title=title, base=base, branch=branch, confirm=confirm)
-            line(result["message"])
-        else:
-            raise ValueError(
-                'Aktion unbekannt: "%s" (status|link|unlink|branches|'
-                "fetch|pull|push|checkout|test|"
-                "issues-sync|issues-state|token|pr)" % action
-            )
-    except ValueError as e:
-        sys.exit(str(e))
-    except Exception as e:  # GitHubError u. a.: verständlich, ohne Token
-        sys.exit(str(e))
-
-
-def _parse_github_cli(rest):
-    """CLI-Optionen (--confirm, --label/--title/--base/--branch Wert, Position)."""
-    options = {"label": None, "title": None, "base": None, "branch": None, "confirm_on": False}
-    positional = []
-    index = 0
-    while index < len(rest):
-        token = rest[index]
-        if token == "--confirm":
-            options["confirm_on"] = True
-        elif token in ("--label", "--title", "--base", "--branch"):
-            if index + 1 >= len(rest):
-                raise ValueError("Option " + token + " erwartet einen Wert")
-            options[
-                {"--label": "label", "--title": "title", "--base": "base", "--branch": "branch"}[
-                    token
-                ]
-            ] = rest[index + 1]
-            index += 1
-        else:
-            positional.append(token)
-        index += 1
-    if len(positional) < 1:
-        raise ValueError("Projekt fehlt: vibe github <projekt> [aktion]")
-    return (
-        positional[0],
-        (positional[1] if len(positional) > 1 else "status"),
-        (positional[2] if len(positional) > 2 else None),
-        (positional[3] if len(positional) > 3 else None),
-        options,
-    )
-
-
-def github_cli(rest):
-    """CLI-Dispatch: vibe github <projekt> [aktion|optionen]."""
-    try:
-        name, action, value, state, options = _parse_github_cli(rest)
-    except ValueError as e:
-        sys.exit(str(e))
-    cmd_github(
-        name,
-        action,
-        value,
-        label=options["label"],
-        title=options["title"],
-        base=options["base"],
-        branch=options["branch"],
-        confirm=options["confirm_on"],
-        state=state,
-    )
-
-
 def cmd_pause(name, action=None):
     ppath(name)
     released = False
@@ -691,34 +483,13 @@ def cmd_status(name):
         print("Log:", lg, time.strftime("(%d.%m. %H:%M)", time.localtime(os.path.getmtime(lg))))
 
 
-def cmd_run(
-    name,
-    agent=None,
-    out=None,
-    keep_changes=False,
-    continue_session=None,
-    resume_package=None,
-    resume_worktree=None,
-    resume_branch=None,
-):
-    get_paths()
-    out = out or sys.stdout
-    p = ppath(name)
-    # AP14: Fortsetzung in derselben Modell-Session. Die Kennung reist als
-    # Umgebungsvariable zum Läufer und wird vor der Übergabe rigoros
-    # geprüft, damit sie nie als zusätzliches Kommando ausgewertet wird.
-    if continue_session is not None and not re.fullmatch(r"[A-Za-z0-9_-]+", continue_session):
-        sys.exit("Ungültige Session-Kennung für die Fortsetzung: " + continue_session)
-    # AP4 (T-W1): Resume-Hinweise auf den Worktree-Anhang. Die Paket-Kennung
-    # unterliegt derselben harten Zeichenklasse wie die Session-Kennung; die
-    # übrigen Werte werden als reine Umgebungsvariablen durchgereicht.
-    if resume_package is not None and not re.fullmatch(r"[A-Za-z0-9_-]+", resume_package):
-        sys.exit("Ungültige Paket-Kennung für die Fortsetzung: " + resume_package)
+def _run_preflight(name, p, agent, keep_changes, out):
+    """Prüft die Startvoraussetzungen; ``False`` heißt: Läuft bereits."""
     if agent is not None:
         require_agent(agent)
     if tmux_has(name):
-        print("Läuft bereits. vibe attach", name, file=out)
-        return
+        print(render_already_running(name), file=out)
+        return False
     if not is_init(name):
         sys.exit("Projekt ist nicht für vibe vorbereitet: vibe init " + name)
     # F27: Ein ausdrücklich angeforderter Neustart darf vorhandene Änderungen
@@ -726,14 +497,7 @@ def cmd_run(
     # wiederhergestellt; der Preflight lässt ausschließlich diesen Befund zu.
     pending = pending_changes(p) if keep_changes else ""
     if pending:
-        print(
-            col(
-                "y",
-                "Lauf startet trotz nicht committeter Änderungen; sie bleiben unverändert:\n"
-                + pending,
-            ),
-            file=out,
-        )
+        print(render_pending_changes(pending), file=out)
     # GH-76: AGENTS.md gehört dem Projekt und wird bei einem Lauf weder
     # angelegt noch verändert. Die verbindlichen Läuferregeln liefert der
     # Läufer aus einer versteckten Plattformdatei.
@@ -743,18 +507,13 @@ def cmd_run(
         if not checked["ok"]:
             sys.exit(checked["message"])
     if pause_after_active(name):
-        print(
-            col(
-                "y",
-                "Pause angefordert: der Lauf startet kein Arbeitspaket. Aufheben: vibe pause "
-                + name
-                + " off",
-                out,
-            ),
-            file=out,
-        )
+        print(render_pause_requested(name, out), file=out)
     os.makedirs(vibe_core.LOGS, exist_ok=True)
-    env = penv(name)
+    return True
+
+
+def _resolve_run_agent(name, agent, env, out):
+    """Bestimmt den Agenten und korrigiert einen veralteten Projekteintrag."""
     # Der Vibe-Agent ist der Standardagent. Eine Coder-Rolle greift nur noch,
     # solange kein Vibe-Agent definiert ist; damit bleibt ein Altbestand ohne
     # Rollenzuweisung startbar, ohne den Standardagenten zu verdrängen.
@@ -809,7 +568,33 @@ def cmd_run(
         sys.exit(
             "Kein Vibe-Agent definiert. In der Agentenverwaltung muss ein Agent die Rolle 'vibe' erhalten."
         )
-    agent = require_agent(agent)
+    return require_agent(agent)
+
+
+def cmd_run(
+    name,
+    agent=None,
+    out=None,
+    keep_changes=False,
+    continue_session=None,
+    resume_package=None,
+    resume_worktree=None,
+    resume_branch=None,
+):
+    get_paths()
+    out = out or sys.stdout
+    p = ppath(name)
+    # AP14: Fortsetzung in derselben Modell-Session. Die Kennung reist als
+    # Umgebungsvariable zum Läufer und wird vor der Übergabe rigoros
+    # geprüft, damit sie nie als zusätzliches Kommando ausgewertet wird.
+    try:
+        validate_resume_ids(continue_session, resume_package)
+    except ValueError as error:
+        sys.exit(str(error))
+    if not _run_preflight(name, p, agent, keep_changes, out):
+        return
+    env = penv(name)
+    agent = _resolve_run_agent(name, agent, env, out)
     # B3: Zusatzanweisungen (F19) brauchen die Kennwortdatei <runtime>/opencode.password.
     # Nur "vibe server start" legte sie bisher an; jeder andere Einstieg (Dashboard,
     # autonome Läufe) endete beim Senden mit "Kennwortdatei fehlt". Der Laufstart
@@ -854,31 +639,12 @@ def cmd_run(
     # F22: Nur der Produktpfad aktiviert die Rückfrage-Assistenz im Preflight.
     # F27: Die ausdrückliche Neustart-Absicht reist als Umgebungsvariable zum
     # Läufer; sie wird nie als Positionsargument ausgewertet.
-    keep_export = " export VIBE_KEEP_CHANGES=1;" if keep_changes else ""
-    # AP14: Fortsetzung in derselben Session nur als geprüfte Umgebungs-
-    # variable übergeben; sie wird im Läufer nie als Kommando ausgewertet.
-    continue_export = (
-        " export VIBE_CONTINUE_SESSION=" + continue_session + ";" if continue_session else ""
-    )
-    # AP4 (T-W1): Worktree-Anhang als Resume-Hinweise übergeben. Die Werte
-    # stammen aus dem Session-Register und werden im Läufer erneut geprüft;
-    # Pfad/Branch werden zusätzlich shell-sicher quotiert, damit Leer- oder
-    # Sonderzeichen den Export-Befehl nicht zerreißen. Paket-/Session-Kennung
-    # unterliegen bereits der harten Zeichenklasse weiter oben.
-    resume_export = ""
-    if resume_worktree:
-        resume_export += " export VIBE_RESUME_WORKTREE=" + shlex.quote(resume_worktree) + ";"
-    if resume_package:
-        resume_export += " export VIBE_RESUME_PACKAGE=" + resume_package + ";"
-    if resume_branch:
-        resume_export += " export VIBE_RESUME_BRANCH=" + shlex.quote(resume_branch) + ";"
-    inner = (
-        "source ~/.bashrc; "
-        + child_exports()
-        + keep_export
-        + continue_export
-        + resume_export
-        + ' export VIBE_PREFLIGHT_ASSIST=1 VIBE_LOGNAME="$1" VIBE_RUN_ID="$2" VIBE_SESSION="$3" VIBE_MODEL="$7"; bash "$4" "$5" "$6" "$7"'
+    inner = runner_inner(
+        keep_changes,
+        continue_session,
+        resume_package,
+        resume_worktree,
+        resume_branch,
     )
     rc, output = run(
         tmux_argv(
@@ -907,10 +673,10 @@ def cmd_run(
     )
     if rc != 0:
         registry.finish(run_id, exit_code=None, state="failed")
-        print(col("r", output, stream=out), file=out)
+        print(render_start_failed(output, out), file=out)
         return
-    print(col("g", f"Gestartet: Lauf {run_id}, tmux-Sitzung {session}, Agent {agent}"), file=out)
-    print("Zuschauen: vibe attach", name, "| Log: vibe logs", name, file=out)
+    print(render_started(run_id, session, agent), file=out)
+    print(render_watch(name), file=out)
 
 
 def cmd_run_cli(args):
@@ -919,25 +685,14 @@ def cmd_run_cli(args):
     Die Option darf vor oder nach dem Agenten stehen. Unbekannte Optionen
     werden abgelehnt, statt als Agentenname zu gelten.
     """
-    keep_changes = False
-    positional = []
-    for arg in args:
-        if arg == "--keep-changes":
-            if keep_changes:
-                sys.exit("--keep-changes darf nur einmal angegeben werden.")
-            keep_changes = True
-        elif arg.startswith("-"):
-            sys.exit("Unbekannte Option für vibe run: " + arg)
-        else:
-            positional.append(arg)
-    if not positional:
-        sys.exit("Projektname fehlt: vibe run <projekt> [agent] [--keep-changes]")
-    if len(positional) > 2:
-        sys.exit("Aufruf: vibe run <projekt> [agent] [--keep-changes]")
+    try:
+        command = parse_run_args(args)
+    except ValueError as error:
+        sys.exit(str(error))
     cmd_run(
-        positional[0],
-        positional[1] if len(positional) > 1 else None,
-        keep_changes=keep_changes,
+        command.name,
+        command.agent,
+        keep_changes=command.keep_changes,
     )
 
 
@@ -1081,240 +836,11 @@ def cmd_runs(action="list"):
     print(f"{ended} verwaiste Einträge beendet, {running} laufen weiter, {unknown} nicht prüfbar.")
 
 
-def cmd_sessions(args):
-    """AP19: Sessions auflisten, Standardlimit pflegen, eine Session fortsetzen.
-
-    Jede Ablehnung bricht mit einer verständlichen Meldung ab, bevor ein Lauf
-    gestartet wird. Die eigentliche Fortsetzung läuft über die unveränderte
-    AP14-Mechanik ``cmd_run(..., continue_session=...)``.
-    """
-    get_paths()
-    args = list(args or [])
-    if args and args[0] == "list":
-        action, rest = "list", list(args[1:])
-    elif args and not str(args[0]).startswith("-"):
-        action, rest = args[0], list(args[1:])
-    else:
-        action, rest = "list", list(args)
-    usage = (
-        "vibe sessions [list] [--limit N] [--project NAME] [suchtext]\n"
-        "       vibe sessions limit [N]\n"
-        "       vibe sessions resume <projekt> (--session ID | --last | --aborted)\n"
-        "       vibe sessions attach <projekt> <paket> <session>\n"
-        "       vibe sessions for-package <projekt> <paket>\n"
-        "       vibe sessions finish-package <projekt> <paket>\n"
-        "       vibe sessions migrate <projekt>"
+def cmd_sessions(args, out=None, start_run=None):
+    """AP19: Sessions auflisten, Standardlimit pflegen, eine Session fortsetzen."""
+    return vibe_cli_sessions.cmd_sessions(
+        args, out=out, start_run=start_run or cmd_run
     )
-    if action not in (
-        "list",
-        "limit",
-        "resume",
-        "attach",
-        "for-package",
-        "finish-package",
-        "migrate",
-    ):
-        sys.exit(usage)
-
-    if action in ("attach", "for-package", "finish-package"):
-        expected = 3 if action == "attach" else 2
-        if len(rest) != expected:
-            sys.exit(usage)
-        name, pid = rest[0], rest[1]
-        project = ppath(name)
-        try:
-            if action == "attach":
-                # Die CLI setzt die aktive Session des Pakets: eine frühere
-                # Zuordnung wird erst nach vollständiger Prüfung durch die neue
-                # ersetzt. Der Stream-Filter nutzt dagegen attach_session direkt
-                # und sammelt mehrere.
-                sessions = vibe_tickets.replace_sessions(project, pid, rest[2])
-                print("Session " + rest[2] + " ist Paket " + pid + " zugeordnet.")
-                for session in sessions:
-                    print(session)
-            elif action == "for-package":
-                sessions = vibe_tickets.sessions_of(
-                    vibe_tickets.find(vibe_tickets.load(project), pid) or {}
-                )
-                if not sessions:
-                    print("Keine Sessions für Paket " + pid + ".")
-                for session in sessions:
-                    print(session)
-            else:
-                sessions = vibe_runs.finish_package(project, pid, vibe_core.LOGS)
-                print(
-                    "Paket "
-                    + pid
-                    + " abgeschlossen; "
-                    + str(len(sessions))
-                    + " Session(s) bereinigt."
-                )
-        except ValueError as error:
-            sys.exit(str(error))
-        return
-
-    if action == "migrate":
-        if len(rest) != 1:
-            sys.exit(usage)
-        name = rest[0]
-        project = ppath(name)
-        project_real = os.path.realpath(project)
-        adopted, skipped = [], []
-        for entry in vibe_runs.SessionRegistry(vibe_core.LOGS).all():
-            session = str(entry.get("session") or "")
-            pid = str(entry.get("package_id") or "")
-            owner = os.path.realpath(str(entry.get("project") or ""))
-            if owner != project_real or not pid:
-                skipped.append(session)
-                continue
-            record = vibe_tickets.find(vibe_tickets.load(project), pid)
-            if record is None:
-                skipped.append(session)
-                continue
-            try:
-                vibe_tickets.attach_session(project, pid, session)
-            except (OSError, ValueError):
-                skipped.append(session)
-                continue
-            adopted.append(session)
-        for session in adopted:
-            print("Übernommen: " + session)
-        for session in skipped:
-            print("Nicht übernommen (mehrdeutig oder fremd): " + session)
-        print(f"Migration: {len(adopted)} übernommen, " f"{len(skipped)} nicht übernommen.")
-        return
-
-    if action == "limit":
-        if len(rest) > 1:
-            sys.exit("vibe sessions limit [N]")
-        registry = vibe_runs.SessionRegistry(vibe_core.LOGS)
-        if not rest:
-            print(f"Standardlimit für Sessions: {registry.limit()}")
-            return
-        try:
-            value = int(rest[0])
-        except ValueError:
-            sys.exit(
-                f"Ungültiges Session-Limit: {rest[0]!r} "
-                f"(erlaubt: 1..{vibe_runs.SESSION_LIMIT_MAX})"
-            )
-        try:
-            registry.set_limit(value)
-        except ValueError as error:
-            sys.exit(str(error))
-        print(f"Standardlimit für Sessions: {registry.limit()}")
-        return
-
-    if action == "resume":
-        if not rest:
-            sys.exit(usage)
-        name = rest[0]
-        project = ppath(name)
-        options = rest[1:]
-        if "--session" in options:
-            position = options.index("--session")
-            if position + 1 >= len(options):
-                sys.exit("--session braucht eine Session-Kennung")
-            session_id = options[position + 1]
-            entry = vibe_runs.SessionRegistry(vibe_core.LOGS).get(session_id)
-            if not entry or os.path.realpath(str(entry.get("project") or "")) != os.path.realpath(
-                project
-            ):
-                sys.exit(f"Session '{session_id}' ist für Projekt '{name}' nicht im Register.")
-        elif "--last" in options or "--aborted" in options:
-            candidates = vibe_runs.session_overview(
-                vibe_core.LOGS, project=project, limit=vibe_runs.SESSION_LIMIT_MAX
-            )
-            if "--aborted" in options:
-                candidates = [item for item in candidates if item.get("state") == "aborted"]
-                label = "abgebrochene"
-            else:
-                label = "jüngste"
-            if not candidates:
-                sys.exit(f"Keine {label} Session für Projekt '{name}' im Register.")
-            session_id = candidates[0]["session"]
-            entry = candidates[0]
-        else:
-            sys.exit("--session, --last oder --aborted angeben")
-
-        # Reihenfolge: aktiver Lauf (Register oder Sitzung) vor der Frage, ob
-        # der Harness überhaupt fortsetzen kann.
-        active = tmux_has(name)
-        if not active:
-            real = os.path.realpath(project)
-            active = any(
-                str(record.get("state")) in vibe_runs.LIVE_STATES
-                and os.path.realpath(os.path.abspath(str(record.get("project") or ""))) == real
-                for record in run_registry().all()
-            )
-        if active:
-            sys.exit(
-                f"Für Projekt '{name}' läuft bereits ein Lauf; "
-                "Fortsetzen ist erst nach Stoppen möglich."
-            )
-        try:
-            selected = vibe_harness.read_selection(get_paths().state)
-        except vibe_harness.HarnessError:
-            selected = "opencode"
-        if not vibe_harness.supports(selected, "continue"):
-            sys.exit(
-                "Fortsetzen ist bei Pi nicht möglich: Pi läuft im "
-                "Print-Modus (--no-session) ohne fortsetzbare Session."
-            )
-        # AP4 (T-W1): Worktree-Anhang der Session als Resume-Hinweis an den
-        # Läufer weiterreichen; continue_session bleibt die AP14-Mechanik.
-        resume_package = str(entry.get("package_id") or "") if entry else ""
-        resume_worktree = str(entry.get("worktree_path") or "") if entry else ""
-        resume_branch = str(entry.get("branch") or "") if entry else ""
-        cmd_run(
-            name,
-            continue_session=session_id,
-            resume_package=resume_package or None,
-            resume_worktree=resume_worktree or None,
-            resume_branch=resume_branch or None,
-        )
-        return
-
-    limit = None
-    project = None
-    search = []
-    position = 0
-    while position < len(rest):
-        value = rest[position]
-        if value in ("--limit", "--project"):
-            position += 1
-            if position >= len(rest):
-                sys.exit(f"{value} braucht einen Wert")
-            if value == "--project":
-                # AP19/Review M1: --project ist ein Projektname aus der
-                # Projektkarte, kein Pfad relativ zum aktuellen Verzeichnis.
-                # ppath meldet einen unbekannten Namen klar und bricht ab.
-                project = ppath(rest[position])
-            else:
-                try:
-                    limit = int(rest[position])
-                except ValueError:
-                    sys.exit(f"Ungültiges Session-Limit: {rest[position]!r}")
-        elif str(value).startswith("-"):
-            sys.exit(f"Unbekannte Option für vibe sessions: {value}")
-        else:
-            search.append(str(value))
-        position += 1
-    try:
-        entries = vibe_runs.session_overview(
-            vibe_core.LOGS, project=project, limit=limit, text=" ".join(search) or None
-        )
-    except ValueError as error:
-        sys.exit(str(error))
-    if not entries:
-        print("Keine Sessions im Register.")
-        return
-    for entry in entries:
-        print(
-            f"{entry['session']}  {entry['state_label']}  "
-            f"{entry.get('agent') or '?'}  "
-            f"{entry.get('name') or entry.get('project') or '?'}"
-        )
 
 
 def cmd_package_close(args):
