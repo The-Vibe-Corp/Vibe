@@ -27,7 +27,12 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from tests.unit.package_support import load_cli_surface
+
 REPO = Path(__file__).resolve().parents[2]
+BIN = REPO / "bin"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 RUNNER = REPO / "bin" / "vibe-run.sh"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -49,7 +54,7 @@ def free_port():
 def load_sandbox_module():
     """Lädt bin/vibe_sandbox.py als Modul (für state_dir-Berechnung)."""
     loader = importlib.machinery.SourceFileLoader(
-        "vibe_sandbox_under_test_b13", str(REPO / "bin" / "vibe_sandbox.py"))
+        "vibe_sandbox_under_test_b13", str(REPO / "src" / "vibe" / "vibe_sandbox.py"))
     spec = importlib.util.spec_from_loader(loader.name, loader)
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
@@ -648,7 +653,7 @@ class SandboxPrivateServerTest(B13RunnerFixture):
         commit_changed_fixture_state(self.project)
         # vibe_sandbox.py gehört zur Installation; der Läufer bricht sonst
         # ab, sobald SANDBOX gesetzt ist.
-        shutil.copy(REPO / "bin" / "vibe_sandbox.py",
+        shutil.copy(REPO / "src" / "vibe" / "vibe_sandbox.py",
                     self.tool_bin / "vibe_sandbox.py")
         # Kontrollierte, kurze Sandbox-Wurzel unter /dev/shm: Der
         # Zustandsordner ist damit deterministisch berechenbar, hängt nicht
@@ -839,10 +844,10 @@ class PiNoPrivateServerTest(B13RunnerFixture):
             encoding="utf-8")
         support.commit_all(self.project)
         (self.tool_bin / "vibe_harness.py").write_text(
-            (REPO / "bin" / "vibe_harness.py").read_text(encoding="utf-8"),
+            (REPO / "src" / "vibe" / "vibe_harness.py").read_text(encoding="utf-8"),
             encoding="utf-8")
         (self.tool_bin / "vibe_opencode.py").write_text(
-            (REPO / "bin" / "vibe_opencode.py").read_text(encoding="utf-8"),
+            (REPO / "src" / "vibe" / "vibe_opencode.py").read_text(encoding="utf-8"),
             encoding="utf-8")
         (self.fakebin / "pi").write_text(
             b6_support.FAKE_PI, encoding="utf-8")
@@ -928,8 +933,8 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-WEB = REPO / "bin" / "vibe-web.py"
-RUNS_PY = REPO / "bin" / "vibe_runs.py"
+WEB = BIN / "vibe-web.py"
+RUNS_PY = REPO / "src" / "vibe" / "vibe_runs.py"
 
 MAIN_SESSION_b13 = "ses_main"
 CHILD_SESSION = "ses_child"
@@ -1968,6 +1973,7 @@ class SharedServerIgnoresInheritedPasswordTest(unittest.TestCase):
         (self.runtime / "opencode.password").write_text(
             SHARED_PASSWORD + "\n", encoding="utf-8")
         self.env = os.environ.copy()
+        self.env["PYTHONPATH"] = str(SRC)
         for key in ("TMUX", "TMUX_PANE"):
             self.env.pop(key, None)
         self.env.update({
@@ -2081,9 +2087,11 @@ from pathlib import Path
 from unittest import mock
 
 BIN = REPO / "bin"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 CLI_b3 = BIN / "vibe"
-WEB_b3 = BIN / "vibe-web.py"
-RUNS_PY_b3 = BIN / "vibe_runs.py"
+WEB_b3 = PKG / "vibe_web.py"
+RUNS_PY_b3 = PKG / "vibe_runs.py"
 
 PASSWORD_NAME = "opencode.password"
 BESTAND_PASSWORD = "bestands-kennwort-fuer-b3-unveraendert"
@@ -2133,6 +2141,7 @@ ISOLATED_ENV = (
 def isolated_env(root, home, ui_port=None, opencode_port=None):
     """Umgebung, die ausschließlich im Prüfverzeichnis arbeitet."""
     env = os.environ.copy()
+    env["PYTHONPATH"] = str(SRC)
     for key in list(env):
         if key.startswith("VIBE") or key.startswith("SANDBOX") or key in (
             "TMUX", "TMUX_PANE",
@@ -2161,11 +2170,7 @@ def isolated_env(root, home, ui_port=None, opencode_port=None):
 
 def load_cli(name="vibe_b3_under_test"):
     """Lädt bin/vibe mit der aktuellen Umgebungsvariablen des Aufrufers."""
-    loader = importlib.machinery.SourceFileLoader(name, str(CLI_b3))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    module = importlib.util.module_from_spec(spec)
-    loader.exec_module(module)
-    return module
+    return load_cli_surface(CLI_b3, name)
 
 
 def modes_supported(directory):

@@ -37,13 +37,18 @@ from unittest import mock
 REPO = Path(__file__).resolve().parents[2]
 CLI = REPO / "bin" / "vibe"
 WEB = REPO / "bin" / "vibe-web.py"
-MCP = REPO / "bin" / "vibe_mcp.py"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+WEB_MODULE = PKG / "vibe_web.py"
+MCP = REPO / "src" / "vibe" / "vibe_mcp.py"
 RUNNER = REPO / "bin" / "vibe-run.sh"
 # GH-150: Die Umgebungsbereinigung des Läufers liegt im Python-Modul.
-RUNNER_SOURCE = REPO / "bin" / "vibe_runner.py"
-PATHS_MODULE = REPO / "bin" / "vibe_paths.py"
+RUNNER_SOURCE = REPO / "src" / "vibe" / "vibe_runner.py"
+PATHS_MODULE = REPO / "src" / "vibe" / "vibe_paths.py"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 import runner_support as support
 
 ENV_KEYS = (
@@ -523,7 +528,7 @@ class ImportSideEffectTest(unittest.TestCase):
         env = {"VIBE": self.workspace, "HOME": self.home, "VIBE_NO_CONTAINER": "1"}
         with clean_environment(env), mock.patch("subprocess.Popen") as popen, \
                 mock.patch("subprocess.run") as run, mock.patch("os.execvp") as execvp:
-            module = load_module(CLI, "vibe_import_v006")
+            module = load_module(PKG / "vibe_core.py", "vibe_import_v006")
 
         self.assertEqual(module.PATHS.workspace, str(self.workspace))
         self.assertEqual(module.PATHS.ui_port, 8787)
@@ -540,7 +545,7 @@ class ImportSideEffectTest(unittest.TestCase):
                 mock.patch("subprocess.run") as run, mock.patch("os.execvp") as execvp, \
                 mock.patch("http.server.ThreadingHTTPServer.__init__",
                            side_effect=AssertionError("Server darf beim Import nicht starten")):
-            module = load_module(WEB, "vibe_web_import_v006")
+            module = load_module(WEB_MODULE, "vibe_web_import_v006")
 
         self.assertEqual(module.PATHS.workspace, str(self.workspace))
         self.assertEqual(module.PORT, 8787)
@@ -680,8 +685,13 @@ class StatePathUsageTest(unittest.TestCase):
             "VIBE_NO_CONTAINER": "1",
         }
         with clean_environment(env):
-            vibe = load_module(CLI, "vibe_state_v006")
+            vibe = load_module(PKG / "vibe_core.py", "vibe_state_v006")
+            vibe.reset()
+            vibe.get_paths()
             mcp = load_module(MCP, "vibe_mcp_state_v006")
+            # Der geladene MCP-Quelltext bindet ``vibe_core`` als ``vibe``;
+            # im Test muss dieselbe aufgelöste Kerninstanz gelten.
+            mcp.vibe = vibe
 
         self.assertEqual(vibe.CONF, str(self.state / "vibe.json"))
         self.assertEqual(vibe.PROFILES_FILE, str(self.state / "profiles.json"))
@@ -958,21 +968,24 @@ class UiSessionTest(unittest.TestCase):
             **environment,
         }
         with clean_environment(env):
-            return load_module(CLI, "vibe_ui_session_v006")
+            module = load_module(PKG / "vibe_cli.py", "vibe_ui_session_v006")
+            module.vibe_core.reset()
+            module.vibe_core.get_paths()
+            return module
 
     def test_production_profile_keeps_the_original_session_name(self):
         module = self.load_cli(VIBE=str(self.root / "prod"))
 
         self.assertEqual(module.ui_session(), "vibe-ui")
         self.assertEqual(module.sess("proj"), "vibe-proj")
-        self.assertEqual(module.PATHS.profile, "prod")
+        self.assertEqual(module.vibe_core.PATHS.profile, "prod")
 
     def test_dev_profile_uses_its_own_session_and_child_environment(self):
         dev = self.root / "dev"
         module = self.load_cli(VIBE_PROFILE="dev", VIBE=str(dev))
 
         self.assertEqual(module.ui_session(), "vibe-ui-dev")
-        child = module.PATHS.child_env()
+        child = module.vibe_core.PATHS.child_env()
         self.assertEqual(child["VIBE"], str(dev))
         self.assertEqual(child["VIBE_PROFILE"], "dev")
         self.assertEqual(child["VIBE_RUNTIME"], str(dev / "_logs"))
@@ -993,9 +1006,10 @@ class UiSessionTest(unittest.TestCase):
 
         # V-016: cmd_stop beendet nur markierte Sitzungen. Die Attrappe liefert
         # keine Umgebungsauskunft; die Markierung wird deshalb hier gesetzt.
-        with mock.patch.object(module.vibe_cli, "run", side_effect=record), \
-                mock.patch.object(module.vibe_tmux, "run", side_effect=record), \
-                mock.patch.object(module.vibe_cli, "session_marker", return_value="run"):
+        tmux_module = sys.modules[module.sess.__module__]
+        with mock.patch.object(module, "run", side_effect=record), \
+                mock.patch.object(tmux_module, "run", side_effect=record), \
+                mock.patch.object(module, "session_marker", return_value="run"):
             module.cmd_stop("proj")
 
         self.assertTrue(calls, "cmd_stop hat kein tmux-Kommando ausgeführt")

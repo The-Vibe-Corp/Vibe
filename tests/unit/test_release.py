@@ -2,7 +2,7 @@
 
 Geprüft wird zweierlei:
 
-* ``bin/vibe_paths.release_info`` nennt Version und Commit des laufenden
+* ``src/vibe/vibe_paths.release_info`` nennt Version und Commit des laufenden
   Stands, ohne bei fehlenden Angaben zu raten.
 * ``scripts/build-release.py`` erzeugt aus einem Git-Stand eine
   byte-identische Quellrelease, nimmt keine unversionierten Laufzeit- oder
@@ -24,7 +24,7 @@ from types import SimpleNamespace
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts" / "build-release.py"
-PATHS_MODULE = REPO / "bin" / "vibe_paths.py"
+PATHS_MODULE = REPO / "src" / "vibe" / "vibe_paths.py"
 
 MINIMAL_FILES = {
     "VERSION": "0.18.0\n",
@@ -33,6 +33,7 @@ MINIMAL_FILES = {
     "AGENTS.md": "# AGENTS\n",
     "bin/vibe": "#!/usr/bin/env python3\nprint('vibe')\n",
     "bin/vibe-web.py": "print('web')\n",
+    "src/vibe/__init__.py": '"""vibe."""\n',
     "scripts/setup-vibe.py": "print('setup')\n",
     "scripts/verify.sh": "#!/usr/bin/env bash\nexit 0\n",
     "tests/unit/test_x.py": "import unittest\n",

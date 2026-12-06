@@ -32,6 +32,9 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+REPO = Path(__file__).resolve().parents[2]
+WEB = REPO / "bin" / "vibe-web.py"
+
 _BROWSERS = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
 if not _BROWSERS:
     _DEFAULT = Path.home() / ".cache" / "ms-playwright"

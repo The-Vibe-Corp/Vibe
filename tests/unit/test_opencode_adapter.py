@@ -46,11 +46,15 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.unit.package_support import load_cli_surface
+
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
-ADAPTER = BIN / "vibe_opencode.py"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+ADAPTER = PKG / "vibe_opencode.py"
 CLI = BIN / "vibe"
-MCP = BIN / "vibe_mcp.py"
+MCP = PKG / "vibe_mcp.py"
 WEB = BIN / "vibe-web.py"
 
 
@@ -541,7 +545,7 @@ class McpIntegrationTest(unittest.TestCase):
         self.env.start()
         self.addCleanup(self.env.stop)
         self.addCleanup(self.tmp.cleanup)
-        self.cli = load_module(CLI, "vibe_opencode_mcp_under_test")
+        self.cli = load_cli_surface(CLI, "vibe_opencode_mcp_under_test")
         self.mcp = load_module(MCP, "vibe_mcp_opencode_under_test")
 
     def test_classic_config_is_read_without_assuming_servers(self):
@@ -622,7 +626,7 @@ class VibeCliTestCase(unittest.TestCase):
         self.env.start()
         self.addCleanup(self.env.stop)
         self.addCleanup(self.tmp.cleanup)
-        self.cli = load_module(CLI, "vibe_opencode_cli_under_test")
+        self.cli = load_cli_surface(CLI, "vibe_opencode_cli_under_test")
 
 
 class VibeIntegrationTest(VibeCliTestCase):

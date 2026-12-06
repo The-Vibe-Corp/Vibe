@@ -1,6 +1,28 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vibe"
+dynamic = ["version"]
+description = "Vibe coding workspace control and dashboard"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+vibe = "vibe.vibe_cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+packages = ["vibe"]
+
+[tool.setuptools.dynamic]
+version = {file = ["VERSION"]}
+
 [tool.ruff]
 line-length = 100
 target-version = "py39"
+src = ["src"]
 extend-exclude = ["bin/web"]
 # Der Entrypoint hat keine .py-Endung; ohne diese Zeile prüft Ruff ihn nicht.
 extend-include = ["bin/vibe"]
@@ -13,11 +35,6 @@ select = ["E", "F", "W", "I", "N", "UP"]
 # wäre verhaltenssensitiv (Tupel-/Mapping-Argumente).
 ignore = ["E501", "UP031"]
 
-[tool.ruff.lint.per-file-ignores]
-# Bewusstes sys.path-Setup vor Geschwisterimporten.
-"bin/vibe-web.py" = ["E402"]
-"bin/vibe_gates.py" = ["E402"]
-
 [tool.black]
 line-length = 100
 target-version = ["py39"]
@@ -25,6 +42,7 @@ extend-exclude = "bin/web"
 
 [tool.mypy]
 python_version = "3.14"
+mypy_path = "src"
 warn_return_any = true
 warn_unused_configs = true
 ignore_missing_imports = true

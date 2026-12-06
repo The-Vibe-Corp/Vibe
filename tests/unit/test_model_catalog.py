@@ -31,7 +31,9 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
-MODULE = BIN / "vibe_models.py"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+MODULE = PKG / "vibe_models.py"
 CLI = BIN / "vibe"
 SHIPPED = REPO / "data" / "models.json"
 HEUTE = date(2026, 10, 30)

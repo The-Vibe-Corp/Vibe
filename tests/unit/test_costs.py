@@ -23,12 +23,16 @@ from pathlib import Path
 
 from tests.unit import env_support
 
+from tests.unit.package_support import load_cli_surface
+
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 CLI = BIN / "vibe"
 WEB = BIN / "vibe-web.py"
-if str(BIN) not in sys.path:
-    sys.path.insert(0, str(BIN))
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 
 
 def load_module(path, name):
@@ -40,7 +44,7 @@ def load_module(path, name):
     return module
 
 
-TICKETS = load_module(BIN / "vibe_tickets.py", "vibe_tickets_cost_contract")
+TICKETS = load_module(PKG / "vibe_tickets.py", "vibe_tickets_cost_contract")
 
 
 def record_usage(project, package_id, session_id, input_tokens=0,
@@ -172,10 +176,7 @@ def load_cli(vibe_root):
     os.environ["VIBE_NO_CONTAINER"] = "1"
     os.environ["HOME"] = str(Path(vibe_root) / "home")
     try:
-        loader = importlib.machinery.SourceFileLoader("vibe_costs_under_test", str(CLI))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_costs_under_test")
     finally:
         for key, value in old.items():
             if value is None:
@@ -808,11 +809,7 @@ def load_global_price_cli(vibe_root, home):
     os.environ.update(isolated_env(vibe_root, home))
     os.environ["VIBE_STORAGE_LOCK_DIR"] = str(Path(vibe_root) / "locks")
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_f33_costs_global_under_test", str(CLI))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_f33_costs_global_under_test")
     finally:
         for key, value in old.items():
             if value is None:

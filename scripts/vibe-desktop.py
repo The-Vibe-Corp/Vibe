@@ -209,7 +209,7 @@ def _sources(starter_source=None, paths_source=None, icon_source=None):
     elif (here / PATHS_NAME).is_file():
         paths = here / PATHS_NAME
     else:
-        paths = here.parent / "bin" / PATHS_NAME
+        paths = here.parent / "src" / "vibe" / PATHS_NAME
     icon = Path(icon_source) if icon_source else here / ICON_NAME
     for label, source in (
         ("Starter", starter),

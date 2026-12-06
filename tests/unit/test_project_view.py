@@ -20,11 +20,15 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from tests.unit.package_support import load_cli_surface
+
 REPO = Path(__file__).resolve().parents[2]
 CLI = REPO / "bin" / "vibe"
 BIN = REPO / "bin"
-GITHUB_MODULE = REPO / "bin" / "vibe_github.py"
-SERVICES_MODULE = REPO / "bin" / "vibe_services.py"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+GITHUB_MODULE = REPO / "src" / "vibe" / "vibe_github.py"
+SERVICES_MODULE = REPO / "src" / "vibe" / "vibe_services.py"
 
 STORED_TOKEN = "ap15-gespeicherter-projekt-token"
 ENV_TOKEN = "ap15-umgebungs-token"
@@ -58,8 +62,8 @@ def github_module():
 
 def services_module():
     """Lädt ``bin/vibe_services.py`` mit bin/ im Modulpfad."""
-    if str(BIN) not in sys.path:
-        sys.path.insert(0, str(BIN))
+    if str(SRC) not in sys.path:
+        sys.path.insert(0, str(SRC))
     loader = importlib.machinery.SourceFileLoader(
         "vibe_services_ap15_under_test", str(SERVICES_MODULE))
     spec = importlib.util.spec_from_loader(loader.name, loader)
@@ -76,11 +80,7 @@ def load_cli(vibe_root, home):
     os.environ["VIBE_NO_CONTAINER"] = "1"
     os.environ["HOME"] = str(home)
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_ap15_cli_under_test", str(CLI))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_ap15_cli_under_test")
         return module
     finally:
         for key, value in old.items():
@@ -682,7 +682,7 @@ from unittest import mock
 
 from tests.unit import env_support
 
-WEB = REPO / "bin" / "vibe-web.py"
+WEB = BIN / "vibe-web.py"
 
 FAKE_TOKEN_ENV = "b8-short-env-token"
 FAKE_TOKEN_STORED = "b8-short-stored-t"
@@ -717,8 +717,8 @@ def github_module_b8():
 
 def services_module_b8():
     """Lädt ``bin/vibe_services.py`` mit bin/ im Modulpfad."""
-    if str(BIN) not in sys.path:
-        sys.path.insert(0, str(BIN))
+    if str(SRC) not in sys.path:
+        sys.path.insert(0, str(SRC))
     loader = importlib.machinery.SourceFileLoader(
         "vibe_services_b8_under_test", str(SERVICES_MODULE))
     spec = importlib.util.spec_from_loader(loader.name, loader)
@@ -735,10 +735,7 @@ def load_cli_b8(vibe_root, home):
     os.environ["VIBE_NO_CONTAINER"] = "1"
     os.environ["HOME"] = str(home)
     try:
-        loader = importlib.machinery.SourceFileLoader("vibe_b8_cli_under_test", str(CLI))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_b8_cli_under_test")
         return module
     finally:
         for key, value in old.items():
@@ -1337,11 +1334,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-if str(BIN) not in sys.path:
-    sys.path.insert(0, str(BIN))
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 
-import vibe_github  # noqa: E402 - Pfad muss zuerst gesetzt sein
-import vibe_services  # noqa: E402 - nutzt dasselbe vibe_github-Modul
+from vibe import vibe_github  # noqa: E402 - Pfad muss zuerst gesetzt sein
+from vibe import vibe_services  # noqa: E402 - nutzt dasselbe vibe_github-Modul
 
 UNREACHABLE_ORIGIN = "https://192.0.2.1/b8/nie-erreichbar.git"
 NETWORK_GIT = ("ls-remote", "fetch")

@@ -18,12 +18,16 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests.unit.package_support import load_cli_surface
+
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 CLI = BIN / "vibe"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(BIN))
+sys.path.insert(0, str(SRC))
 import runner_support as support  # noqa: E402
 from tests.unit.test_costs import DDL_V2, add_message  # noqa: E402
 
@@ -36,7 +40,7 @@ def load_module(path, name):
     return module
 
 
-TICKETS = load_module(BIN / "vibe_tickets.py", "vibe_tickets_gh99_pkg_costs")
+TICKETS = load_module(PKG / "vibe_tickets.py", "vibe_tickets_gh99_pkg_costs")
 
 PROJECT_ENV = (
     "TYPE=generic\n"
@@ -105,7 +109,7 @@ class CostFixture(unittest.TestCase):
             "PYTHONDONTWRITEBYTECODE": "1",
         })
         try:
-            return load_module(CLI, "vibe_gh99_package_costs_under_test")
+            return load_cli_surface(CLI, "vibe_gh99_package_costs_under_test")
         finally:
             for key, value in old.items():
                 if value is None:

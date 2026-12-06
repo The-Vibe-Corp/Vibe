@@ -30,14 +30,14 @@ from tests.unit.web_page import module_paths
 
 REPO = Path(__file__).resolve().parents[2]
 WEB = REPO / "bin" / "vibe-web.py"
-SERVICES = REPO / "bin" / "vibe_services.py"
+SERVICES = REPO / "src" / "vibe" / "vibe_services.py"
 
 services = None
 
 
 def setUpModule():
     global services
-    sys.path.insert(0, str(REPO / "bin"))
+    sys.path.insert(0, str(REPO / "src"))
     loader = importlib.machinery.SourceFileLoader("vibe_services_under_test", str(SERVICES))
     spec = importlib.util.spec_from_loader(loader.name, loader)
     module = importlib.util.module_from_spec(spec)

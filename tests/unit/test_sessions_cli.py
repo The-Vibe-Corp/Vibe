@@ -19,8 +19,10 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 CLI = BIN / "vibe"
-RUNS_PY = BIN / "vibe_runs.py"
+RUNS_PY = PKG / "vibe_runs.py"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import runner_support as support  # noqa: E402
@@ -126,6 +128,7 @@ class SessionsCliFixture(unittest.TestCase):
 
     def env(self, **extra):
         env = os.environ.copy()
+        env["PYTHONPATH"] = str(SRC)
         for key in list(env):
             if (
                 key.startswith("VIBE")

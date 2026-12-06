@@ -31,8 +31,13 @@ from unittest import mock
 
 from tests.unit import env_support
 
+from tests.unit.package_support import load_cli_surface
+
 REPO = Path(__file__).resolve().parents[2]
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 CLI = REPO / "bin" / "vibe"
+CLI_MODULE = PKG / "vibe_cli.py"
 WEB = REPO / "bin" / "vibe-web.py"
 
 
@@ -46,11 +51,7 @@ def load_cli(vibe_root):
         VIBE_CONFIG_FILE=str(Path(vibe_root) / "home" / ".config" / "vibe"
                              / "config.json"),
     ):
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_ticket_feedback_under_test", str(CLI))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_ticket_feedback_under_test")
     return module
 
 
@@ -218,10 +219,11 @@ class ConcurrentIdTest(FeedbackFixture):
                                  / "config.json"),
             VIBE_STORAGE_LOCK_DIR=self.root / "locks",
         )
+        env["PYTHONPATH"] = str(SRC)
         start = time.time() + 1.5
         processes = [
             subprocess.Popen(
-                [sys.executable, "-c", worker, str(self.root), str(CLI),
+                [sys.executable, "-c", worker, str(self.root), str(CLI_MODULE),
                  f"{start:.6f}", f"Parallel {index}"],
                 env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True)

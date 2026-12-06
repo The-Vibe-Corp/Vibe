@@ -23,12 +23,14 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
-if str(BIN) not in sys.path:
-    sys.path.insert(0, str(BIN))
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 
-import vibe_core  # noqa: E402 - path must be on sys.path first
-import vibe_github  # noqa: E402 - shares the same bin/ modules
-import vibe_services  # noqa: E402
+from vibe import vibe_core  # noqa: E402 - path must be on sys.path first
+from vibe import vibe_github  # noqa: E402 - shares the same bin/ modules
+from vibe import vibe_services  # noqa: E402
 
 _MISSING = object()
 

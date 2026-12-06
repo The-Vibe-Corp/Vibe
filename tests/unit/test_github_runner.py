@@ -22,9 +22,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
+from tests.unit.package_support import load_cli_surface
+
 REPO = Path(__file__).resolve().parents[2]
-GITHUB_MODULE = REPO / "bin" / "vibe_github.py"
-PACKAGES = REPO / "bin" / "vibe_packages.py"
+if str(REPO / "src") not in sys.path:
+    sys.path.insert(0, str(REPO / "src"))
+GITHUB_MODULE = REPO / "src" / "vibe" / "vibe_github.py"
+PACKAGES = REPO / "src" / "vibe" / "vibe_packages.py"
 
 FAKE_TOKEN = "ap9-runner-env-token-777"
 
@@ -449,6 +453,7 @@ class SubcommandExitCodesTest(AP9RunnerCase):
         env = {key: value for key, value in os.environ.items()
                if key not in ISOLATED_ENV}
         env.update({
+            "PYTHONPATH": str(SRC),
             "VIBE_STATE": str(self.state),
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_CONFIG_SYSTEM": os.devnull,
@@ -908,9 +913,11 @@ from pathlib import Path
 from unittest import mock
 
 BIN = REPO / "bin"
-GITHUB_MODULE_ap4 = BIN / "vibe_github.py"
-PACKAGES_ap4 = BIN / "vibe_packages.py"
-RUNS_PY = BIN / "vibe_runs.py"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+GITHUB_MODULE_ap4 = PKG / "vibe_github.py"
+PACKAGES_ap4 = PKG / "vibe_packages.py"
+RUNS_PY = PKG / "vibe_runs.py"
 CLI = BIN / "vibe"
 
 FAKE_TOKEN_ap4 = "ap4-korbat-env-token-0815"
@@ -956,11 +963,7 @@ def load_cli(vibe_root, home):
     os.environ["VIBE_NO_CONTAINER"] = "1"
     os.environ["HOME"] = str(home)
     try:
-        loader = importlib.machinery.SourceFileLoader(
-            "vibe_ap4_github_cli_under_test", str(CLI))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_ap4_github_cli_under_test")
         return module
     finally:
         for key, value in old.items():
@@ -1120,8 +1123,8 @@ class EnsureMergeableTest(GithubCase):
         return subprocess.run(
             [sys.executable, str(PACKAGES_ap4), "ensure-mergeable",
              "--project", str(project), "--base", base],
-            cwd=str(REPO), env=fresh_env(), capture_output=True,
-            text=True, timeout=120, check=False,
+            cwd=str(REPO), env=dict(fresh_env(), PYTHONPATH=str(SRC)),
+            capture_output=True, text=True, timeout=120, check=False,
         )
 
     def feature_project(self, name, conflicting=False):
@@ -1775,11 +1778,11 @@ class RunnerFixtureMixin:
         return real_git_out(bare, "rev-parse", "main")
 
     def worktree_registry(self):
-        sys.path.insert(0, str(BIN))
+        sys.path.insert(0, str(SRC))
         try:
-            from vibe_runs import WorktreeRegistry  # noqa: PLC0415
+            from vibe.vibe_runs import WorktreeRegistry  # noqa: PLC0415
         finally:
-            sys.path.remove(str(BIN))
+            sys.path.remove(str(SRC))
         return WorktreeRegistry(str(self.runtime))
 
 
@@ -2330,6 +2333,7 @@ class GithubCompleteCliTest(B16Case):
         env = {key: value for key, value in os.environ.items()
                if key not in ISOLATED_ENV}
         env.update({
+            "PYTHONPATH": str(SRC),
             "VIBE_STATE": str(self.state),
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_CONFIG_SYSTEM": os.devnull,

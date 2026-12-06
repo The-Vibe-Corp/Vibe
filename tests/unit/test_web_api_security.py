@@ -19,8 +19,15 @@ from urllib.parse import quote
 
 from tests.unit import env_support
 
+from tests.unit.package_support import load_cli_surface
+
 REPO = Path(__file__).resolve().parents[2]
-WEB = REPO / "bin" / "vibe-web.py"
+BIN = REPO / "bin"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+WEB = BIN / "vibe-web.py"
 
 MAX_BODY = 1024 * 1024
 
@@ -1381,8 +1388,10 @@ import unittest
 from pathlib import Path
 
 BIN = REPO / "bin"
-PATHS_MODULE = BIN / "vibe_paths.py"
-UI_CONFIG_MODULE = BIN / "vibe_ui_config.py"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+PATHS_MODULE = PKG / "vibe_paths.py"
+UI_CONFIG_MODULE = PKG / "vibe_ui_config.py"
 CLI = BIN / "vibe"
 
 ENV_KEYS = (
@@ -2049,7 +2058,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-WEB_ap18 = BIN / "vibe-web.py"
+WEB_ap18 = PKG / "vibe_web.py"
 
 ENV_KEYS_ap18 = (
     "VIBE",
@@ -2715,7 +2724,7 @@ class CmdUiStringCompatibilityTest(CliSandbox):
         try:
             os.environ.clear()
             os.environ.update(self.env())
-            module = load_module(CLI, "vibe_ap18_cli_compat_under_test")
+            module = load_cli_surface(CLI, "vibe_ap18_cli_compat_under_test")
         finally:
             os.environ.clear()
             os.environ.update(saved)
@@ -2751,6 +2760,7 @@ class PasswordCliDashboardFixture(unittest.TestCase):
         cls.state = cls.toolchain
         cls.port = free_port()
         cls.environment = os.environ.copy()
+        cls.environment["PYTHONPATH"] = str(SRC)
         for key in ENV_KEYS_ap18:
             cls.environment.pop(key, None)
         cls.environment.update(

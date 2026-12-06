@@ -24,9 +24,17 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
+from tests.unit.package_support import load_cli_surface
+
 REPO = Path(__file__).resolve().parents[2]
+BIN = REPO / "bin"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
 CLI = REPO / "bin" / "vibe"
-GITHUB_MODULE = REPO / "bin" / "vibe_github.py"
+GITHUB_MODULE = REPO / "src" / "vibe" / "vibe_github.py"
+
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 
 OFFICIAL_API = "https://api.github.com"
 DEFAULT_LABEL = "vibe"
@@ -146,7 +154,7 @@ class FakeGitHubServer:
 _GITHUB_CACHE = {}
 
 
-STORAGE_MODULE = REPO / "bin" / "vibe_storage.py"
+STORAGE_MODULE = REPO / "src" / "vibe" / "vibe_storage.py"
 
 
 def storage_module():
@@ -184,10 +192,7 @@ def load_cli(vibe_root, home):
     os.environ["VIBE_NO_CONTAINER"] = "1"
     os.environ["HOME"] = str(home)
     try:
-        loader = importlib.machinery.SourceFileLoader("vibe_ap06_under_test", str(CLI))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
+        module = load_cli_surface(CLI, "vibe_ap06_under_test")
         return module
     finally:
         for key, value in old.items():
@@ -2121,7 +2126,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-WEB = REPO / "bin" / "vibe-web.py"
+WEB = BIN / "vibe-web.py"
 
 FAKE_TOKEN_b7 = "b7-unit-fake-token-123"
 ENV_TOKEN_b7 = "b7-unit-env-token-456"
@@ -3066,7 +3071,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-PACKAGES = REPO / "bin" / "vibe_packages.py"
+PACKAGES = REPO / "src" / "vibe" / "vibe_packages.py"
 
 # Umgebungsvariablen, die für Prozessaufrufe isoliert werden müssen, damit
 # weder die produktive Installation noch persönliche Konfigurationen erreicht
@@ -3172,6 +3177,7 @@ class BranchNameCase(unittest.TestCase):
         env = {key: value for key, value in os.environ.items()
                if key not in ISOLATED_ENV_b16}
         env.update({
+            "PYTHONPATH": str(SRC),
             "VIBE_STATE": str(self.state),
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_CONFIG_SYSTEM": os.devnull,
