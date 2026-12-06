@@ -2,9 +2,11 @@
 
 ``bin/vibe`` ist seit ARCH-001 ein dünner Starter; die Tests laden aber
 weiterhin eine CLI-Oberfläche als Modul. Diese Hilfe lädt ``src/vibe/vibe_cli.py``
-und bildet den früheren Reexport-Namensraum (Kern, Projekte, tmux, Rechte,
-CLI) nach. Die Modulidentität bleibt die echte Paketinstanz, damit
-``mock.patch.object`` auf ``vibe_core``, ``vibe_cli`` und ``vibe_tmux`` wirkt.
+und bildet den früheren Reexport-Namensraum (Domänenmodule, tmux, Rechte, CLI)
+nach. Die Modulidentität bleibt die echte Paketinstanz, damit
+``mock.patch.object`` auf ``vibe_cli`` und ``vibe_tmux`` wirkt. Die
+``vibe_core``-Fassade gibt es seit GH-235 nicht mehr; ihre verbliebenen
+Komfortnamen werden direkt an das zuständige Domänenmodul gebunden.
 """
 
 import importlib.machinery
@@ -35,21 +37,48 @@ def load_cli_surface(path=None, name="vibe_cli_surface"):
     from vibe import (
         vibe_agent_rules,
         vibe_agents,
-        vibe_core,
+        vibe_cli_usage,
         vibe_costs,
         vibe_git,
+        vibe_github,
+        vibe_harness,
+        vibe_issues,
         vibe_models,
+        vibe_packages,
         vibe_paths,
         vibe_permissions,
         vibe_projects,
+        vibe_services,
+        vibe_storage,
+        vibe_teams,
         vibe_tmux,
     )
 
-    for source in (vibe_core, vibe_projects, vibe_tmux, vibe_permissions):
+    # Die frühere Fassade re-exportierte fast alle Domänenfunktionen. Tests, die
+    # diese Oberfläche laden, sprechen sie weiterhin über ``self.cli`` an.
+    for source in (
+        vibe_projects,
+        vibe_tmux,
+        vibe_permissions,
+        vibe_agent_rules,
+        vibe_agents,
+        vibe_cli_usage,
+        vibe_costs,
+        vibe_git,
+        vibe_github,
+        vibe_issues,
+        vibe_models,
+        vibe_packages,
+        vibe_services,
+        vibe_teams,
+    ):
         for attr, value in vars(source).items():
             if not attr.startswith("__") and not hasattr(module, attr):
                 setattr(module, attr, value)
-    module.vibe_core = vibe_core
+    # Die Fassade band diese beiden Namen an die zuständigen Module; Tests,
+    # die die CLI-Oberfläche laden, erwarten sie weiterhin hier.
+    module.read_env = vibe_storage.read_env_file
+    module.PLATFORM_INSTRUCTIONS = vibe_harness.PLATFORM_INSTRUCTIONS
     module.vibe_paths = vibe_paths
     module.vibe_projects = vibe_projects
     module.vibe_tmux = vibe_tmux
@@ -69,7 +98,7 @@ def load_cli_surface(path=None, name="vibe_cli_surface"):
     if hasattr(vibe_projects, "_pm"):
         vibe_projects._pm.clear()
     # CORE-001: ``_AGENT_VERSION`` lebt jetzt in vibe_agents; ein Reset über
-    # die vibe_core-Fassade wäre nur eine wertlose Kopie.
+    # die entfallene Fassade wäre nur eine wertlose Kopie.
     if hasattr(vibe_agents, "_AGENT_VERSION"):
         vibe_agents._AGENT_VERSION = None
     # ARCH-002: Die Pfade werden wie früher beim CLI-Laden festgehalten. Die

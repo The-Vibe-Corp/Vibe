@@ -2,7 +2,7 @@
 
 Stellt den subprozessfreien Ausführungshelfer (``run``), die begrenzte
 Git-Ausführung (``git_run``) und die Projektübernahme nach dem Auschecken
-bereit. Das Modul importiert ``vibe_core`` nicht.
+bereit. Das Modul gehört zur Domänenschicht unterhalb der CLI.
 """
 
 import os

@@ -1,6 +1,6 @@
 """opencode-Health-Check ohne curl und ohne Kennwort in der Kommandozeile (CORE-103).
 
-``vibe_core.server_health`` fragt ``/api/info`` per HTTP-Client mit
+``vibe_services.server_health`` fragt ``/api/info`` per HTTP-Client mit
 Basic-Auth-Header ab. Der frühere Endpunkt ``/global/health`` bleibt nur ohne
 Kennwort ein Rückfall. Geprüft wird das Verhalten gegen einen lokalen
 Fake-Server auf Loopback: Erfolg ohne Kennwort, exakter
@@ -29,7 +29,7 @@ SRC = REPO / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from vibe import vibe_core, vibe_paths, vibe_services  # noqa: E402
+from vibe import vibe_paths, vibe_services  # noqa: E402
 
 
 def _free_port():
@@ -165,7 +165,7 @@ class ServerHealthTest(unittest.TestCase):
             container="",
         )
         patcher = mock.patch.object(
-            vibe_core.vibe_paths, "current", side_effect=lambda: paths
+            vibe_paths, "current", side_effect=lambda: paths
         )
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -191,7 +191,7 @@ class ServerHealthTest(unittest.TestCase):
         payload = {"version": "1.0.4", "pid": 123}
         server = self.start_server({"/api/info": (200, payload)})
 
-        result = vibe_core.server_health()
+        result = vibe_services.server_health()
 
         self.assert_json_text(result, payload)
         self.assertEqual(
@@ -207,7 +207,7 @@ class ServerHealthTest(unittest.TestCase):
             {"/api/info": (200, payload)}, required_password=password
         )
 
-        result = vibe_core.server_health()
+        result = vibe_services.server_health()
 
         self.assert_json_text(result, payload)
         self.assertEqual(len(server.requests), 1)
@@ -223,7 +223,7 @@ class ServerHealthTest(unittest.TestCase):
             required_password="richtiges-kennwort",
         )
 
-        self.assertIsNone(vibe_core.server_health())
+        self.assertIsNone(vibe_services.server_health())
 
     def test_missing_password_is_rejected_by_auth_required_server(self):
         server = self.start_server(
@@ -231,7 +231,7 @@ class ServerHealthTest(unittest.TestCase):
             required_password="geheim",
         )
 
-        self.assertIsNone(vibe_core.server_health())
+        self.assertIsNone(vibe_services.server_health())
         self.assertEqual(server.requests[0]["authorization"], "")
 
     # --- /global/health (Rückfall für ältere Installationen) -----------
@@ -243,7 +243,7 @@ class ServerHealthTest(unittest.TestCase):
             "/global/health": (200, payload),
         })
 
-        result = vibe_core.server_health()
+        result = vibe_services.server_health()
 
         self.assert_json_text(result, payload)
         self.assertEqual(
@@ -262,7 +262,7 @@ class ServerHealthTest(unittest.TestCase):
                 payload["healthy"] = healthy
             with self.subTest(healthy=healthy):
                 server.route("/global/health", 200, payload)
-                self.assertIsNone(vibe_core.server_health())
+                self.assertIsNone(vibe_services.server_health())
 
     def test_legacy_global_health_is_not_queried_with_password(self):
         password = "streng-geheim"
@@ -276,7 +276,7 @@ class ServerHealthTest(unittest.TestCase):
             required_password=password,
         )
 
-        self.assertIsNone(vibe_core.server_health())
+        self.assertIsNone(vibe_services.server_health())
 
         requested = [request["path"] for request in server.requests]
         self.assertNotIn("/global/health", requested)
@@ -297,7 +297,7 @@ class ServerHealthTest(unittest.TestCase):
         ):
             with self.subTest(payload=payload):
                 server.route("/api/info", 200, payload)
-                self.assertIsNone(vibe_core.server_health())
+                self.assertIsNone(vibe_services.server_health())
 
     # --- Kein Subprozess, kein Kennwort in der Kommandozeile ------------
 
@@ -308,14 +308,13 @@ class ServerHealthTest(unittest.TestCase):
         refusal = AssertionError(
             "server_health darf keinen Subprozess starten"
         )
-        with mock.patch.object(vibe_core, "run", side_effect=refusal):
+        with mock.patch.object(
+            vibe_services.subprocess, "run", side_effect=refusal
+        ):
             with mock.patch.object(
-                vibe_services.subprocess, "run", side_effect=refusal
+                vibe_services.subprocess, "Popen", side_effect=refusal
             ):
-                with mock.patch.object(
-                    vibe_services.subprocess, "Popen", side_effect=refusal
-                ):
-                    result = vibe_core.server_health()
+                result = vibe_services.server_health()
 
         self.assert_json_text(result, payload)
 
@@ -338,7 +337,7 @@ class ServerHealthTest(unittest.TestCase):
         with mock.patch.object(
             vibe_services.subprocess, "run", side_effect=record_process
         ):
-            result = vibe_core.server_health()
+            result = vibe_services.server_health()
 
         self.assert_json_text(result, payload)
         flattened = " ".join(
@@ -359,7 +358,7 @@ class ServerHealthTest(unittest.TestCase):
         self.use_port(_free_port())
 
         started = time.monotonic()
-        result = vibe_core.server_health()
+        result = vibe_services.server_health()
         elapsed = time.monotonic() - started
 
         self.assertIsNone(result)
@@ -371,7 +370,7 @@ class ServerHealthTest(unittest.TestCase):
         )
 
         started = time.monotonic()
-        result = vibe_core.server_health()
+        result = vibe_services.server_health()
         elapsed = time.monotonic() - started
 
         self.assertIsNone(result)
@@ -386,7 +385,7 @@ class ServerHealthTest(unittest.TestCase):
             {"/api/info": (200, payload)}, required_password=password
         )
 
-        data = vibe_core.http_get_json(
+        data = vibe_services.http_get_json(
             "127.0.0.1",
             server.port,
             "/api/info",
@@ -400,7 +399,7 @@ class ServerHealthTest(unittest.TestCase):
         server = self.start_server({"/api/info": (500, {"error": "kaputt"})})
 
         self.assertIsNone(
-            vibe_core.http_get_json(
+            vibe_services.http_get_json(
                 "127.0.0.1", server.port, "/api/info", timeout=2
             )
         )
@@ -409,7 +408,7 @@ class ServerHealthTest(unittest.TestCase):
         server = self.start_server({"/api/info": (200, "kein-json")})
 
         self.assertIsNone(
-            vibe_core.http_get_json(
+            vibe_services.http_get_json(
                 "127.0.0.1", server.port, "/api/info", timeout=2
             )
         )

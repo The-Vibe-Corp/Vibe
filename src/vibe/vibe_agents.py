@@ -1,7 +1,8 @@
 """Agentenverwaltung, Rollen, Metadaten, Projektauswahl und Profile.
 
 Bündelt die datei- und zustandsbezogenen Agentenfunktionen oberhalb der
-Textregeln aus ``vibe_agent_rules``. Das Modul importiert ``vibe_core`` nicht.
+Textregeln aus ``vibe_agent_rules``. Das Modul gehört zur Domänenschicht
+unterhalb der CLI.
 """
 
 import json

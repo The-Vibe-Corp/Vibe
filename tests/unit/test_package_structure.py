@@ -45,7 +45,6 @@ PACKAGE_MODULES = (
     "vibe_cli_run",
     "vibe_cli_sessions",
     "vibe_cli_usage",
-    "vibe_core",
     "vibe_costs",
     "vibe_gates",
     "vibe_git",

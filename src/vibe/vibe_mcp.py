@@ -14,11 +14,9 @@ import time
 import urllib.error
 import urllib.request
 
-# Der gemeinsame Laufzeitkern liegt in vibe_core.py; bin/vibe reicht dessen
-# Oberfläche nur weiter. Der Import ist damit statisch auflösbar.
-from vibe import vibe_core as vibe
 from vibe import vibe_opencode, vibe_paths, vibe_storage
 from vibe.output import col
+from vibe.vibe_projects import ppath, projects, safe
 
 SECRET_MASK = "***"
 NAME_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
@@ -26,7 +24,7 @@ NAME_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 
 # ---------- JSONC: lesen und gezielt schreiben (Kommentare außerhalb des mcp-Blocks bleiben erhalten) ----------
 # Der Leser liegt im versionsunabhängigen Adapter, damit der Läufer ihn ohne
-# vibe_core nutzen kann. Die Modul-Attribute bleiben für den verlustfreien
+# die CLI nutzen kann. Die Modul-Attribute bleiben für den verlustfreien
 # Schreiber und bestehende Aufrufer erhalten.
 jsonc_loads = vibe_opencode.jsonc_loads
 _skip_ws = vibe_opencode._skip_ws  # pylint: disable=protected-access
@@ -171,7 +169,7 @@ def jsonc_set_top(text, key, value):
 # ---------- Konfigurationsdateien ----------
 def _base(scope):
     """Basisordner der opencode-Konfiguration für einen Geltungsbereich."""
-    return os.path.expanduser("~/.config/opencode") if scope == "global" else vibe.ppath(scope)
+    return os.path.expanduser("~/.config/opencode") if scope == "global" else ppath(scope)
 
 
 def cfg_candidates(scope):
@@ -229,7 +227,7 @@ def backup_label(scope, p):
         if os.path.dirname(relative) in ("", ".")
         else relative.replace(os.sep, "_")
     )
-    return f"{vibe.safe(scope)}-{name}"
+    return f"{safe(scope)}-{name}"
 
 
 def backups(scope):
@@ -439,7 +437,7 @@ def entry_enabled(entry):
 def list_all():
     """Alle MCP-Server aller Geltungsbereiche mit maskierten Geheimnissen; unlesbare Konfigurationen erscheinen mit Fehlermeldung."""
     out = []
-    for scope in ["global"] + vibe.projects():
+    for scope in ["global"] + projects():
         try:
             p, _, _, layout, servers, _digest = load(scope)
         # Einzelne unlesbare Konfigurationen erscheinen als Zeile mit Fehler,
@@ -1381,7 +1379,7 @@ def test(scope, name=None, entry=None):
             "Den Eintrag korrigieren; es wurde nichts verändert oder gestartet.",
         )
         return _finish(res, _secret_values(entry))
-    cwd = vibe.ppath(scope) if scope != "global" else os.path.expanduser("~")
+    cwd = ppath(scope) if scope != "global" else os.path.expanduser("~")
     return test_local(entry, cwd) if transport == "local" else test_remote(entry, name)
 
 
@@ -1420,7 +1418,7 @@ def cli(action="list", name=None, scope="global", backup=None):
                 else (scope if scope not in (None, "", "global") else None)
             )
             if target_scope != "global":
-                vibe.ppath(target_scope)
+                ppath(target_scope)
             rows = backups(target_scope)
             if action == "backups":
                 if not rows:

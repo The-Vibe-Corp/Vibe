@@ -55,10 +55,10 @@ MODULE = [
 # aufzunehmen würde das bestehende Gate ohne vorherige Bereinigung rot machen.
 # ``ruff check src/vibe`` prüft sie bereits.
 
-# Der Kern trug die dynamische Importreihenfolge (sys.path.insert plus
-# Kopfimporte der Geschwistermodule). Nach dem Umzug in ein Paket darf es
-# diese Unterdrückung nicht mehr geben.
-KERN_MODULE = ("vibe_core.py", "vibe_web.py")
+# Das Webmodul trug die dynamische Importreihenfolge (sys.path.insert plus
+# Kopfimporte der Geschwistermodule). Nach dem Umzug in ein Paket und dem
+# Abbau der vibe_core-Fassade darf es diese Unterdrückung nicht mehr geben.
+KERN_MODULE = ("vibe_web.py",)
 
 # Offene Ausnahmeliste (siehe Moduldokumentation):
 AUSNAHMEN_SYMBOLE = {
@@ -141,7 +141,7 @@ class F28PylintQualitaet(unittest.TestCase):
         src/vibe/, Lauf mit derselben Modulliste und demselben
         Arbeitsverzeichnis wie die Baseline.
         Aktion: Exit-Code, Befundmenge und Nachweis prüfen, dass der Kern
-        (``vibe_core.py``, ``vibe_web.py``) Teil des Laufs war und von pylint
+        (``vibe_web.py``) Teil des Laufs war und von pylint
         gelesen wurde.
         Erwartet: rc im Befundberbereich (1,2,3,4,8,16,31,32), >= 1 Befund
         im Qualitätslauf, kein ``fatal``-Befund (der entsteht bei einer
@@ -227,10 +227,10 @@ class F28PylintQualitaet(unittest.TestCase):
     def test_ak1_kein_wrong_import_position_im_kern(self):
         """ARCH-001: Der Kern braucht keine Importreihenfolge-Ausnahme mehr.
 
-        ``vibe_core.py`` und ``vibe_web.py`` importierten Geschwistermodule
-        erst nach ``sys.path.insert`` und unterdrückten dafür
-        ``wrong-import-position``. Im Paket sind die Importe gewöhnlich; jeder
-        verbleibende Befund ist ein Rückschritt.
+        ``vibe_web.py`` importierte Geschwistermodule erst nach
+        ``sys.path.insert`` und unterdrückte dafür ``wrong-import-position``.
+        Im Paket sind die Importe gewöhnlich; jeder verbleibende Befund ist
+        ein Rückschritt.
         """
         treffer = [
             befund

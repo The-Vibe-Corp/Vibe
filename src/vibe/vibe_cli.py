@@ -1,6 +1,7 @@
 """Argumentparsing, Befehls-Dispatch und CLI-Hilfen.
 
-Die Funktionen lesen den gemeinsamen Laufzeitzustand aus ``vibe_core``.
+Die Funktionen beziehen ihren Zustand direkt aus den Domänen- und
+Dienstmodulen unterhalb der CLI.
 """
 
 import getpass
@@ -17,7 +18,6 @@ import time
 from vibe import (
     vibe_autonomous,
     vibe_cli_sessions,
-    vibe_core,
     vibe_github,  # noqa: F401 - Modulattribut für Tests und Reexport
     vibe_harness,
     vibe_keys,
@@ -31,6 +31,28 @@ from vibe import (
     vibe_storage,
 )
 from vibe.output import col
+from vibe.vibe_agents import (
+    agent_backup_dir,
+    agent_backups,
+    agent_delete,
+    agent_path,
+    agent_read,
+    agent_restore,
+    agent_snapshot,
+    agent_template,
+    agent_write,
+    agents_all,
+    default_agent,
+    profile_apply,
+    profiles_load,
+    project_agent_inventory,
+    project_agent_rows,
+    project_agents_load,
+    repair_project_agent,
+    require_agent,
+    run_agent_selection,
+    vibe_agent_status,
+)
 from vibe.vibe_cli_github import cmd_github, github_cli  # noqa: F401 - Dispatch-Namen
 from vibe.vibe_cli_run import (
     parse_run_args,
@@ -43,69 +65,26 @@ from vibe.vibe_cli_run import (
     runner_inner,
     validate_resume_ids,
 )
-from vibe.vibe_core import (
+from vibe.vibe_cli_usage import (
     ASK_AUTONOMOUS_HINT,
     ASK_DEFAULT_TIMEOUT,
     GATES_USAGE,
-    MANAGED_VAR,
     UI_PASSWORD_USAGE,
-    VERIFY_MODES,
-    VerifyConfigError,
+    USAGE,
     _editor,
-    _euro,
+)
+from vibe.vibe_costs import _euro, _num, costs_overview, costs_project
+from vibe.vibe_git import (
     _init_git,
-    _num,
-    _pm,
-    _real,
     _test_agent_created,
-    agent_backup_dir,
-    agent_backups,
-    agent_delete,
-    agent_path,
-    agent_read,
-    agent_restore,
-    agent_snapshot,
-    agent_template,
-    agent_write,
-    agents_all,
     checkout_from_github,
-    copy_tree,
-    costs_overview,
-    costs_project,
-    dashboard_health,
-    default_agent,
-    ensure_gitignore,
-    ensure_opencode_password,
     git_info,
     git_run,
-    in_container,
-    models_info,
-    models_list,
     pending_changes,
-    penv,
-    port_in_use,
-    ppath,
-    profile_apply,
-    profiles_load,
-    project_agent_inventory,
-    project_agent_rows,
-    project_agents_load,
-    project_map,
-    projects,
-    ptype,
-    repair_project_agent,
-    require_agent,
-    roots,
     run,
-    run_agent_selection,
-    server_health,
-    server_session,
-    set_env_values,
-    types,
-    ui_session,
-    vibe_agent_status,
-    write_dirs,
 )
+from vibe.vibe_models import models_info, models_list
+from vibe.vibe_packages import VERIFY_MODES, VerifyConfigError
 from vibe.vibe_permissions import (
     sandbox_check,
     sandbox_prune,
@@ -118,8 +97,38 @@ from vibe.vibe_permissions import (
     write_dirs_remove,
     write_dirs_reset,
 )
-from vibe.vibe_projects import add_feedback, is_init, open_items, root_add, root_remove
+from vibe.vibe_projects import (
+    _pm,
+    _real,
+    add_feedback,
+    copy_tree,
+    ensure_gitignore,
+    is_init,
+    open_items,
+    penv,
+    ppath,
+    project_for_cwd,
+    project_map,
+    projects,
+    ptype,
+    root_add,
+    root_remove,
+    roots,
+    set_env_values,
+    types,
+    write_dirs,
+)
+from vibe.vibe_services import (
+    dashboard_health,
+    ensure_opencode_password,
+    in_container,
+    port_in_use,
+    server_health,
+    server_session,
+    ui_session,
+)
 from vibe.vibe_tmux import (
+    MANAGED_VAR,
     child_exports,
     logpath,
     package_close,
@@ -138,6 +147,16 @@ from vibe.vibe_tmux import (
     tmux_session_exists,
     tmux_session_state,
 )
+
+try:  # AP10: Ältere Installationen ohne vibe_gates.py dürfen weiterhin starten.
+    from vibe import vibe_gates
+except ImportError:  # pragma: no cover - unvollständige Installation
+    vibe_gates = None
+
+try:  # AP13: Ältere Installationen ohne vibe_ui_config.py dürfen weiterhin starten.
+    from vibe import vibe_ui_config
+except ImportError:  # pragma: no cover - unvollständige Installation
+    vibe_ui_config = None
 
 
 def cmd_roots(action=None, path=None):
@@ -1139,7 +1158,7 @@ def cmd_remote_clone(rest, out=None):
     except ValueError as error:
         sys.exit(str(error))
     if not argument:
-        print(vibe_core.__doc__, file=out)
+        print(USAGE, file=out)
         return
     project = argument if _git_work_tree(argument) else ppath(argument)
     child = dict(os.environ)
@@ -1551,14 +1570,14 @@ def cmd_server(action="status", out=None):
 def print_gates_status(project_name=None, out=None):
     """Gibt die wirksamen Schranken samt Herkunft aus (AP10)."""
     out = out or sys.stdout
-    if vibe_core.vibe_gates is None:
+    if vibe_gates is None:
         sys.exit("vibe_gates.py fehlt in der Installation; " "bitte Setup --update ausführen.")
     project_dir = None
     if project_name is not None:
         project_dir = ppath(project_name)
     else:
-        project_name, project_dir = vibe_core.project_for_cwd()
-    view = vibe_core.vibe_gates.gates_view(
+        project_name, project_dir = project_for_cwd()
+    view = vibe_gates.gates_view(
         vibe_paths.current().state, project_dir, project_name
     )
     print(
@@ -1581,7 +1600,7 @@ def cmd_gates(rest=None):
     leerer Wert entfernt ihn. Unbekannte Schranken und ungültige Werte
     werden ohne Schreibvorgang mit Fehler abgewiesen.
     """
-    if vibe_core.vibe_gates is None:
+    if vibe_gates is None:
         sys.exit("vibe_gates.py fehlt in der Installation; " "bitte Setup --update ausführen.")
     args = list(rest or [])
     project_name = None
@@ -1604,7 +1623,7 @@ def cmd_gates(rest=None):
         # Leerer Wert entfernt den Projektwert (set_env_values löscht die
         # Zeile); der Schlüssel wird trotzdem gegen die bekannten Schranken
         # geprüft, damit Tippfehler nicht still durchlaufen.
-        gate_env = vibe_core.vibe_gates.PROJECT_ENV_KEYS.get(key)
+        gate_env = vibe_gates.PROJECT_ENV_KEYS.get(key)
         if gate_env is None:
             sys.exit("Unbekannte Schranke: " + key)
         try:
@@ -1615,17 +1634,17 @@ def cmd_gates(rest=None):
         print_gates_status(project_name)
         return
     try:
-        parsed = vibe_core.vibe_gates.validate(key, value)
+        parsed = vibe_gates.validate(key, value)
     except ValueError as error:
         sys.exit(str(error))
     if project_name is None:
         try:
-            vibe_core.vibe_gates.save(vibe_paths.current().state, key, parsed)
+            vibe_gates.save(vibe_paths.current().state, key, parsed)
         except OSError as error:
             sys.exit("Schranke nicht gespeichert: " + str(error))
         print(f"Gespeichert (global): {key}={parsed}")
     else:
-        gate_env = vibe_core.vibe_gates.PROJECT_ENV_KEYS[key]
+        gate_env = vibe_gates.PROJECT_ENV_KEYS[key]
         try:
             set_env_values(project_name, {gate_env: str(parsed)}, quote=False)
         except (OSError, ValueError) as error:
@@ -1738,12 +1757,12 @@ def _ui_password(sub, use_stdin=False):
     Prüfung. Ein laufendes Dashboard liest ui.json vor jeder Kennwort-
     Anmeldung neu, daher ist kein Neustart nötig.
     """
-    if vibe_core.vibe_ui_config is None:
+    if vibe_ui_config is None:
         sys.exit("vibe_ui_config.py fehlt in der Installation; " "bitte Setup --update ausführen.")
     if sub == "status":
         try:
-            data = vibe_core.vibe_ui_config.load(vibe_paths.current().state)
-        except (vibe_core.vibe_ui_config.ConfigError, vibe_paths.ConfigError) as error:
+            data = vibe_ui_config.load(vibe_paths.current().state)
+        except (vibe_ui_config.ConfigError, vibe_paths.ConfigError) as error:
             sys.exit("Dashboard-Konfiguration: " + str(error))
         if data.get("password_hash"):
             print("Dashboard-Kennwort: gesetzt")
@@ -1752,8 +1771,8 @@ def _ui_password(sub, use_stdin=False):
         return
     if sub == "clear":
         try:
-            removed = vibe_core.vibe_ui_config.clear_password(vibe_paths.current().state)
-        except (vibe_core.vibe_ui_config.ConfigError, vibe_paths.ConfigError) as error:
+            removed = vibe_ui_config.clear_password(vibe_paths.current().state)
+        except (vibe_ui_config.ConfigError, vibe_paths.ConfigError) as error:
             sys.exit("Dashboard-Kennwort nicht entfernt: " + str(error))
         print(
             "Dashboard-Kennwort entfernt."
@@ -1778,8 +1797,8 @@ def _ui_password(sub, use_stdin=False):
         if password != getpass.getpass("Dashboard-Kennwort (Wiederholung): "):
             sys.exit("Die Eingaben stimmen nicht überein; nichts geändert.")
     try:
-        vibe_core.vibe_ui_config.set_password(vibe_paths.current().state, password)
-    except (vibe_core.vibe_ui_config.ConfigError, vibe_paths.ConfigError) as error:
+        vibe_ui_config.set_password(vibe_paths.current().state, password)
+    except (vibe_ui_config.ConfigError, vibe_paths.ConfigError) as error:
         sys.exit("Dashboard-Kennwort nicht gesetzt: " + str(error))
     print(
         "Dashboard-Kennwort gesetzt; Anmeldung im Dashboard mit diesem "
@@ -1868,10 +1887,10 @@ def cmd_ui(arguments=None):
         print("Dashboard beendet.")
         return
     extra_config = {}
-    if vibe_core.vibe_ui_config is not None:
+    if vibe_ui_config is not None:
         try:
-            extra_config = vibe_core.vibe_ui_config.config_extra(vibe_paths.current().state)
-        except (vibe_core.vibe_ui_config.ConfigError, vibe_paths.ConfigError) as error:
+            extra_config = vibe_ui_config.config_extra(vibe_paths.current().state)
+        except (vibe_ui_config.ConfigError, vibe_paths.ConfigError) as error:
             sys.exit("Dashboard-Konfiguration: " + str(error))
     try:
         paths = (
@@ -2659,7 +2678,7 @@ def _main():
         }
         table[c]()
     except (KeyError, IndexError):
-        print(vibe_core.__doc__)
+        print(USAGE)
 
 
 def main():

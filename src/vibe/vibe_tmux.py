@@ -1,23 +1,19 @@
 """tmux-Sitzungen, Läufe und Laufzeitpfade.
 
-Die Funktionen lesen den gemeinsamen Laufzeitzustand aus ``vibe_core``.
+Die Funktionen beziehen ihren Zustand direkt aus ``vibe_projects``,
+``vibe_git``, ``vibe_github`` und ``vibe_services``.
 """
 
 import os
 import shlex
 
 from vibe import vibe_github, vibe_packages, vibe_paths, vibe_runs
-from vibe.vibe_core import (
-    MANAGED_VAR,
-    _real,
-    _write_text_atomic,
-    github_env_path,
-    ppath,
-    profile_session,
-    project_map,
-    run,
-    safe,
-)
+from vibe.vibe_git import run
+from vibe.vibe_github import github_env_path
+from vibe.vibe_projects import _real, _write_text_atomic, ppath, project_map, safe
+from vibe.vibe_services import profile_session
+
+MANAGED_VAR = "VIBE_MANAGED"
 
 
 def _worktree_branch_held(project, branch):

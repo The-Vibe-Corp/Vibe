@@ -1,23 +1,23 @@
 """Schreibrechte, ``write_dirs`` und Sandbox-Werkzeuge.
 
-Die Funktionen lesen den gemeinsamen Laufzeitzustand aus ``vibe_core``.
+Die Funktionen beziehen ihren Zustand direkt aus ``vibe_projects``,
+``vibe_agent_rules`` und ``vibe_agents``.
 """
 
 import json
 import os
 
 from vibe import vibe_storage
-from vibe.vibe_core import (
-    NAME_RE,
+from vibe.vibe_agent_rules import (
     _edit_grants_write,
     _edit_rules,
     _rewrite_edit_block,
     _rules_lines,
-    agent_backup_dir,
-    agent_dir,
-    agent_path,
-    agent_read,
     agent_validate,
+)
+from vibe.vibe_agents import agent_backup_dir, agent_dir, agent_path, agent_read
+from vibe.vibe_projects import (
+    NAME_RE,
     penv,
     ppath,
     project_map,

@@ -9,18 +9,18 @@ import getpass
 import sys
 from dataclasses import dataclass
 
-from vibe import vibe_core, vibe_github
+from vibe import vibe_github
 from vibe.output import col
-from vibe.vibe_core import (
+from vibe.vibe_cli_usage import USAGE
+from vibe.vibe_github import (
     github_branches,
-    github_issues_state,
-    github_issues_sync,
     github_link,
     github_pr,
     github_status,
     github_unlink,
-    ppath,
 )
+from vibe.vibe_issues import github_issues_state, github_issues_sync
+from vibe.vibe_projects import ppath
 
 
 @dataclass
@@ -267,7 +267,7 @@ def cmd_github(
 ):
     """CLI-Zugang zu den GitHub-Funktionen (optional, pro Projekt)."""
     if name is None:
-        print(vibe_core.__doc__)
+        print(USAGE)
         sys.exit(2)
     out = out or sys.stdout
     command = GithubCommand(

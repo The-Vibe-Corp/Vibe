@@ -50,6 +50,20 @@ RUN_MODULE = "vibe_cli_run.py"
 SESSIONS_MODULE = "vibe_cli_sessions.py"
 NEW_MODULES = (GITHUB_MODULE, RUN_MODULE, SESSIONS_MODULE)
 
+# GH-235: Der Usage-Text lebt als Blattmodul unterhalb der CLI-Schicht.
+# ``vibe_cli_github`` darf ihn lesen, ohne die Dispatch-Schicht ``vibe_cli``
+# oder eine ihrer Geschwistermodule zu importieren.
+SHARED_CLI_TEXT_MODULES = ("vibe_cli_usage", "vibe.vibe_cli_usage")
+
+
+def imports_cli_layer(module_name):
+    """True für ``vibe_cli`` und seine Geschwister, nicht für den Usage-Text."""
+    if module_name in SHARED_CLI_TEXT_MODULES:
+        return False
+    return module_name in ("vibe_cli", "vibe.vibe_cli") or module_name.startswith(
+        "vibe.vibe_cli"
+    )
+
 # Symbole, die das jeweilige Modul auf oberster Ebene bereitstellt.
 MODULE_SYMBOLS = {
     GITHUB_MODULE: {
@@ -208,11 +222,11 @@ class ModuleLayoutTest(LayerFixture):
                 for node in ast.walk(tree):
                     if isinstance(node, ast.Import):
                         for alias in node.names:
-                            if alias.name == "vibe_cli" or alias.name.startswith("vibe.vibe_cli"):
+                            if imports_cli_layer(alias.name):
                                 offenders.append(alias.name)
                     elif isinstance(node, ast.ImportFrom):
                         module = node.module or ""
-                        if module == "vibe_cli" or module.startswith("vibe.vibe_cli"):
+                        if imports_cli_layer(module):
                             offenders.append(module)
                 self.assertEqual(
                     offenders,
@@ -815,10 +829,6 @@ class MigrationServiceTest(LayerFixture):
                     "VIBE_NO_CONTAINER": "1",
                 },
             ))
-            core = sys.modules.get("vibe.vibe_core") or sys.modules.get("vibe_core")
-            if core is not None and hasattr(core, "LOGS"):
-                stack.enter_context(
-                    mock.patch.object(core, "LOGS", str(self.runtime)))
             if len(parameters) >= 2 and parameters[1].name in (
                 "runtime", "logs", "log_dir", "runtime_dir"
             ):

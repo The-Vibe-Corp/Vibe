@@ -9,7 +9,7 @@ import sys
 from dataclasses import dataclass
 
 from vibe import vibe_harness, vibe_paths, vibe_runs, vibe_tickets
-from vibe.vibe_core import ppath
+from vibe.vibe_projects import ppath
 from vibe.vibe_tmux import run_registry, tmux_has
 
 SESSIONS_USAGE = (
