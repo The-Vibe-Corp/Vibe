@@ -27,7 +27,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from tests.unit.package_support import load_cli_surface
+from tests.unit.package_support import load_cli_surface, pin_current_paths
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -2281,6 +2281,7 @@ class B3RunFixture(unittest.TestCase):
         os.environ.update(isolated_env(self.root, self.home))
         try:
             self.cli = load_cli()
+            pin_current_paths(self, self.cli)
         finally:
             for key, value in self.saved_env.items():
                 if value is None:
@@ -2349,7 +2350,7 @@ class AutoSetupOnRunStartTest(B3RunFixture):
         self.assertTrue(value, "Angelegte Kennwortdatei ist leer")
         # Laufzeitdatei (VIBE_RUNTIME/_logs), nicht das Repository oder VIBE selbst.
         self.assertEqual(self.password_path, self.root / "_logs" / PASSWORD_NAME)
-        self.assertEqual(str(self.cli.LOGS), str(self.root / "_logs"))
+        self.assertEqual(str(self.cli.vibe_paths.current().runtime), str(self.root / "_logs"))
         # 0600, soweit das Dateisystem Unix-Rechte trägt (FUSE/NTFS-Toleranz).
         if modes_supported(self.root / "_logs"):
             self.assertEqual(
@@ -2507,6 +2508,7 @@ class SteerAfterAutoSetupTest(B3RunFixture):
         os.environ.update(self.env)
         try:
             self.cli = load_cli("vibe_b3_run_under_test")
+            pin_current_paths(self, self.cli)
         finally:
             for key, value in self.saved_env.items():
                 if value is None:

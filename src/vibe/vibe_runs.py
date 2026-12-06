@@ -47,15 +47,9 @@ import tempfile
 import time
 from typing import Any
 
-# Die Gemeinschaftsschicht liegt als Paketmodul ``vibe.vibe_storage``; aus
-# ihr kommt die gemeinsame Verzeichnis-Fsync-Hilfe.
-from vibe import vibe_storage
-
-vibe_core: Any
-try:  # Ohne vollständige Installation bleibt vibe_runs lauffähig.
-    from vibe import vibe_core
-except ImportError:  # pragma: no cover - Installation ohne vibe_core
-    vibe_core = None
+# Gemeinsame Paketmodule: ``vibe_storage`` liefert die Verzeichnis-Fsync-Hilfe,
+# ``vibe_paths`` das gemeinsame Pfadmodell.
+from vibe import vibe_paths, vibe_storage
 
 vibe_tickets: Any
 try:  # Neues Modul: ohne Installation bleibt vibe_runs importierbar.
@@ -1524,10 +1518,12 @@ def migrate_project_sessions(project, runtime=None):
     Paketkennung trägt und das Paket im Projekt existiert. Mehrdeutige,
     fremde und nicht zuordenbare Einträge landen in ``skipped``; ihre
     Reihenfolge entspricht dem Register. ``runtime`` ist der Laufzeitordner
-    des Registers (Standard: ``vibe_core.LOGS``).
+    des Registers (Standard: ``vibe_paths.current().runtime``).
     """
     if runtime is None:
-        runtime = vibe_core.LOGS
+        # Der Läufer übergibt seinen Laufzeitordner immer ausdrücklich; nur
+        # beim direkten Aufruf wird das gemeinsame Pfadmodell benötigt.
+        runtime = vibe_paths.current().runtime
     project_real = os.path.realpath(project)
     adopted, skipped = [], []
     for entry in SessionRegistry(runtime).all():

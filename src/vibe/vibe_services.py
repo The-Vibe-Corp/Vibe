@@ -21,7 +21,14 @@ import subprocess
 import threading
 import time
 
-from vibe import vibe_autonomous, vibe_github, vibe_guide, vibe_models, vibe_packages
+from vibe import (
+    vibe_autonomous,
+    vibe_github,
+    vibe_guide,
+    vibe_models,
+    vibe_packages,
+    vibe_paths,
+)
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
@@ -267,7 +274,9 @@ def guide_info(vibe, name):
     """Zustand des Projektassistenten inklusive laufendem Agentenauftrag."""
     path = vibe.ppath(name)
     data = vibe_guide.state(path, name=name)
-    status = vibe_guide.agent_status(path, name=name, log_dir=vibe.LOGS)
+    status = vibe_guide.agent_status(
+        path, name=name, log_dir=vibe_paths.current().runtime
+    )
     data["agent"] = {
         "session": status["session"],
         "running": status["running"],
@@ -305,7 +314,7 @@ def roots_info(vibe):
         rows.append(
             {
                 "path": root,
-                "fixed": root == vibe.VIBE,
+                "fixed": root == vibe_paths.current().workspace,
                 "projects": [
                     key for key, value in project_map.items() if os.path.dirname(value) == root
                 ],

@@ -92,80 +92,6 @@ try:  # AP13: Ältere Installationen ohne vibe_ui_config.py dürfen weiterhin st
 except ImportError:  # pragma: no cover - unvollständige Installation
     vibe_ui_config = None
 
-# Quellen (BIN), Installation (TOOLS), Laufzeit (LOGS) und Zustand (CONF,
-# PROFILES_FILE, BACKUPS) sind getrennte Rollen; siehe src/vibe/vibe_paths.py.
-# state bleibt standardmäßig der Installationsordner, damit bestehende
-# Installationen ihre Einstellungen und Sicherungen wiederfinden.
-#
-# AP-REFACTOR-02: Der Import dieses Moduls löst keine Pfade und führt keine
-# Dateisystem- oder Konfigurationsarbeit aus. ``get_paths()`` löst genau
-# einmal auf und legt die abgeleiteten Namen im Modulnamensraum ab; bereits
-# gesetzte Werte (etwa ``vibe_core.TPL`` aus Tests) bleiben dabei erhalten.
-_PATHS = None
-# Die Umgebung wird beim Import nur gelesen (kein Pfad, keine Datei): Die
-# spätere Auflösung sieht damit dieselben Variablen wie zuvor die Auflösung
-# im Modulkopf. Das hält Test- und Neustartverhalten unverändert.
-_PATHS_ENVIRON = dict(os.environ)
-_PATH_GLOBALS = {
-    "VIBE": lambda paths: paths.workspace,
-    "TOOLS": lambda paths: paths.install,
-    "BIN": lambda paths: paths.code_bin,
-    "TPL": lambda paths: os.path.join(paths.install, "templates"),
-    "VERIFY": lambda paths: os.path.join(paths.install, "verify"),
-    "CONF": lambda paths: os.path.join(paths.state, "vibe.json"),
-    "MODELS_FILE": lambda paths: os.path.join(paths.install, "models.json"),
-    "PROFILES_FILE": lambda paths: os.path.join(paths.state, "profiles.json"),
-    "BACKUPS": lambda paths: os.path.join(paths.state, "agent-backups"),
-    "LOGS": lambda paths: paths.runtime,
-    "INSTFILE": lambda paths: os.path.join(paths.runtime, "web.instance"),
-    "AGENTS_DIR": lambda paths: paths.agents_dir,
-    "CONTAINER": lambda paths: paths.container,
-    "OC_URL": lambda paths: paths.opencode_url,
-    "UI_PORT": lambda paths: paths.ui_port,
-    "UI_BIND": lambda paths: paths.ui_bind,
-    "AGENT_META_FILE": lambda paths: os.path.join(paths.state, "agent-meta.json"),
-    "MODELS_CACHE_FILE": lambda paths: os.path.join(paths.state, "models-cache.json"),
-    "COSTS_FILE": lambda paths: os.path.join(paths.install, "costs.json"),
-    "PRICES_FILE": lambda paths: os.path.join(paths.install, "prices.json"),
-    "GLOBAL_PRICES_FILE": lambda paths: os.path.join(paths.state, "global-prices.json"),
-}
-# Statische Startwerte, damit die abgeleiteten Pfadnamen für Ruff und mypy
-# sichtbar sind. ``None`` bedeutet "noch nicht aufgelöst"; ``get_paths()``
-# ersetzt nur diese Werte und lässt bereits gesetzte Testwerte stehen.
-VIBE = TOOLS = BIN = TPL = VERIFY = CONF = None
-MODELS_FILE = PROFILES_FILE = BACKUPS = LOGS = INSTFILE = AGENTS_DIR = None
-CONTAINER = OC_URL = UI_PORT = UI_BIND = AGENT_META_FILE = None
-MODELS_CACHE_FILE = COSTS_FILE = PRICES_FILE = GLOBAL_PRICES_FILE = None
-
-
-def _init_path_globals():
-    for name, derive in _PATH_GLOBALS.items():
-        if globals().get(name) is None:
-            globals()[name] = derive(_PATHS)
-
-
-def get_paths():
-    """Löst die Pfade beim ersten Bedarf auf und liefert sie danach gecacht."""
-    global _PATHS
-    if _PATHS is None:
-        try:
-            _PATHS = vibe_paths.resolve(environ=_PATHS_ENVIRON)
-        except vibe_paths.ConfigError as error:
-            sys.exit("Pfadkonfiguration: " + str(error))
-        _init_path_globals()
-    return _PATHS
-
-
-def __getattr__(name):
-    """PEP 562: PATHS und abgeleitete Namen bleiben ohne Import-Nebenwirkung lesbar."""
-    if name == "PATHS":
-        return get_paths()
-    if name in _PATH_GLOBALS:
-        get_paths()
-        return globals()[name]
-    raise AttributeError(name)
-
-
 MANAGED_VAR = "VIBE_MANAGED"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 # GH-76: Die code-gewirkten Vorgaben für laufzeitgesteuerte Agentenarbeit
@@ -268,9 +194,9 @@ def dashboard_health(bind=None, port=None):
     zur App-Kennung muss die Instanzkennung der laufenden Laufzeit entsprechen;
     ein fremder Dienst auf dem Port wird dadurch nicht für vibe gehalten.
     """
-    get_paths()
-    bind = UI_BIND if bind is None else bind
-    port = UI_PORT if port is None else port
+    paths = vibe_paths.current()
+    bind = paths.ui_bind if bind is None else bind
+    port = paths.ui_port if port is None else port
     rc, out = run(["curl", "-sf", "--max-time", "2", f"http://{bind}:{port}/api/health"])
     if rc != 0:
         return None
@@ -281,7 +207,7 @@ def dashboard_health(bind=None, port=None):
     if not isinstance(data, dict) or data.get("app") != "vibe":
         return None
     try:
-        expected = open(INSTFILE, encoding="utf-8").read().strip()
+        expected = open(paths.web_instance, encoding="utf-8").read().strip()
     except OSError:
         expected = ""
     if expected and data.get("instance") != expected:
@@ -314,17 +240,6 @@ BAD_ROOTS = {
 
 
 _pm: dict[str, Any] = {}
-
-
-def reset():
-    """Setzt den prozessweiten Laufzeitzustand zurück (Tests laden den Entrypoint mehrfach)."""
-    global _PATHS, _PATHS_ENVIRON, _AGENT_VERSION
-    _PATHS = None
-    _PATHS_ENVIRON = dict(os.environ)
-    _AGENT_VERSION = None
-    _pm.clear()
-    for name in _PATH_GLOBALS:
-        globals().pop(name, None)
 
 
 # GH-154: zentrale Implementierung in vibe_storage; der Name bleibt als
@@ -695,7 +610,7 @@ def agents_file_create(name):
     die Vorlage ``generic``. Geschrieben wird atomar; eine zwischenzeitlich
     angelegte Datei wird nicht überschrieben.
     """
-    get_paths()
+    paths = vibe_paths.current()
     project = ppath(name)
     path = os.path.join(project, "AGENTS.md")
     if os.path.islink(path):
@@ -705,7 +620,7 @@ def agents_file_create(name):
     typ = ptype(name)
     if typ not in types():
         typ = "generic"
-    template = os.path.join(TPL, typ, "AGENTS.md")
+    template = os.path.join(paths.templates, typ, "AGENTS.md")
     try:
         with open(template, encoding="utf-8") as handle:
             content = handle.read().replace("{{NAME}}", name)
@@ -803,7 +718,7 @@ def global_agents_path(environ=None):
 
 def global_agents_backup_dir():
     """Ablage der Sicherungen der universellen AGENTS.md."""
-    return os.path.join(get_paths().state, "global-agents-backups")
+    return os.path.join(vibe_paths.current().state, "global-agents-backups")
 
 
 def global_agents_view():
@@ -939,13 +854,13 @@ def checkout_from_github(url, name=None, branch=None):
     Remote-Standard-Branch fragt den Git-Remote selbst ab. Andere Remotes
     bleiben ohne GitHub-Schlüssel.
     """
-    get_paths()
+    paths = vibe_paths.current()
     url = str(url or "").strip()
     if not url:
         raise ValueError("Remote-Adresse fehlt")
     slug = vibe_github.parse_remote_url(url)
     name = _checkout_name(url, name)
-    target = os.path.join(VIBE, name)
+    target = os.path.join(paths.workspace, name)
     _pm.clear()
     if os.path.lexists(target):
         raise ValueError("Zielordner existiert bereits: " + target + " — anderen Namen wählen")
@@ -1034,8 +949,8 @@ PERM_LABELS_PROJECT = dict(
 
 
 def agent_dir(scope):
-    get_paths()
-    return AGENTS_DIR if scope == "global" else vibe_opencode.agent_directory(ppath(scope))
+    paths = vibe_paths.current()
+    return paths.agents_dir if scope == "global" else vibe_opencode.agent_directory(ppath(scope))
 
 
 # ---------- Agenten-Metadaten (AP03) ----------
@@ -1076,28 +991,30 @@ def _agent_meta_check(data):
 
 def agent_meta_load():
     """Liest die Agenten-Metadaten; eine fehlende Datei ist der leere Zustand."""
-    get_paths()
-    snapshot = vibe_storage.read_snapshot(AGENT_META_FILE)
+    paths = vibe_paths.current()
+    snapshot = vibe_storage.read_snapshot(paths.agent_meta_file)
     if not snapshot.exists:
         return {"agents": {}}
     try:
         data = json.loads(snapshot.text)
     except (TypeError, ValueError):
-        raise ValueError("Die Agenten-Metadaten sind kein gültiges JSON: " + AGENT_META_FILE)
+        raise ValueError(
+            "Die Agenten-Metadaten sind kein gültiges JSON: " + paths.agent_meta_file
+        )
     return _agent_meta_check(data)
 
 
 def agent_meta_save(data, expected=None):
     """Schreibt die Agenten-Metadaten atomar und prüft eine erwartete Prüfsumme."""
-    get_paths()
+    paths = vibe_paths.current()
     config = _agent_meta_check(data)
-    snapshot = vibe_storage.read_snapshot(AGENT_META_FILE)
+    snapshot = vibe_storage.read_snapshot(paths.agent_meta_file)
     if expected is not None:
-        vibe_storage.check_expected(AGENT_META_FILE, snapshot, expected)
-    os.makedirs(get_paths().state, exist_ok=True)
+        vibe_storage.check_expected(paths.agent_meta_file, snapshot, expected)
+    os.makedirs(paths.state, exist_ok=True)
     text = json.dumps(config, indent=1, ensure_ascii=False, sort_keys=True) + "\n"
     vibe_storage.write_text(
-        AGENT_META_FILE,
+        paths.agent_meta_file,
         text,
         expected=snapshot.digest if snapshot.exists else vibe_storage.MISSING,
     )
@@ -2339,8 +2256,8 @@ def agent_validate(text):
 
 
 def agent_backup_dir(scope):
-    get_paths()
-    return os.path.join(BACKUPS, safe(scope))
+    paths = vibe_paths.current()
+    return os.path.join(paths.agent_backups, safe(scope))
 
 
 def agent_backups(scope, name):
@@ -2490,8 +2407,8 @@ def agent_template(
 
 def _models_cache():
     """Gelesener Modell-Cache oder ``None`` (fehlend/unlesbar)."""
-    get_paths()
-    snapshot = vibe_storage.read_snapshot(MODELS_CACHE_FILE)
+    paths = vibe_paths.current()
+    snapshot = vibe_storage.read_snapshot(paths.models_cache_file)
     if not snapshot.exists:
         return None
     try:
@@ -2523,7 +2440,7 @@ def models_list():
     cached = _models_cache()
     if cached is not None:
         return list(cached["models"])
-    return vibe_harness.list_models(state_dir=get_paths().state)["models"]
+    return vibe_harness.list_models(state_dir=vibe_paths.current().state)["models"]
 
 
 def models_state():
@@ -2539,7 +2456,7 @@ def models_state():
             "info_unvollstaendig": list(cached["info_unvollstaendig"]),
         }
     try:
-        result = vibe_harness.list_models(state_dir=get_paths().state)
+        result = vibe_harness.list_models(state_dir=vibe_paths.current().state)
     except vibe_harness.HarnessError as error:
         return {
             "models": [],
@@ -2710,13 +2627,13 @@ def models_refresh():
     brauchbare Harness-Daten bleiben erhalten. Nur ein Lauf mit Modellen
     schreibt.
     """
-    get_paths()
+    paths = vibe_paths.current()
     previous = _models_cache()
     errors = []
     models = []
     harness_providers = []
     try:
-        result = vibe_harness.list_models(state_dir=get_paths().state)
+        result = vibe_harness.list_models(state_dir=paths.state)
     except Exception as error:  # pylint: disable=broad-exception-caught
         result = None
         errors.append("Harness: " + (str(error) or type(error).__name__))
@@ -2773,7 +2690,7 @@ def models_refresh():
     }
     persisted = False
     try:
-        vibe_storage.write_text(MODELS_CACHE_FILE, json.dumps(payload, ensure_ascii=False))
+        vibe_storage.write_text(paths.models_cache_file, json.dumps(payload, ensure_ascii=False))
         persisted = True
     except (OSError, vibe_storage.StorageError) as error:
         errors.append("Cache: " + str(error))
@@ -2854,8 +2771,7 @@ def models_start_refresh_scheduler(interval_seconds=86400, on_tick=None):
 
 def models_info():
     """Modellkatalog als normalisierte Sicht inklusive Prüfbefunden."""
-    get_paths()
-    return vibe_models.load(MODELS_FILE)
+    return vibe_models.load(vibe_paths.current().models_file)
 
 
 def models_info_map():
@@ -2960,8 +2876,8 @@ DEFAULT_PROFILES = {
 
 
 def profiles_load(return_snapshot=False):
-    get_paths()
-    snapshot = vibe_storage.read_snapshot(PROFILES_FILE)
+    paths = vibe_paths.current()
+    snapshot = vibe_storage.read_snapshot(paths.profiles_file)
     try:
         d = (
             json.loads(snapshot.text)
@@ -2985,16 +2901,16 @@ def profiles_load(return_snapshot=False):
 
 
 def profiles_save(d, expected=None):
-    get_paths()
-    os.makedirs(get_paths().state, exist_ok=True)
+    paths = vibe_paths.current()
+    os.makedirs(paths.state, exist_ok=True)
     vibe_storage.write_text(
-        PROFILES_FILE, json.dumps(d, indent=1, ensure_ascii=False), expected=expected
+        paths.profiles_file, json.dumps(d, indent=1, ensure_ascii=False), expected=expected
     )
 
 
 def profile_backup_dir():
     """Ablage der Sicherungen von profiles.json."""
-    return os.path.join(get_paths().state, "profile-backups")
+    return os.path.join(vibe_paths.current().state, "profile-backups")
 
 
 def default_role_models():
@@ -3191,16 +3107,18 @@ def _normalize_price(price):
 
 def _costs_data():
     """Nutzerpreise lesen; liefert (Daten, Snapshot) ohne still zu reparieren."""
-    get_paths()
-    snapshot = vibe_storage.read_snapshot(COSTS_FILE)
+    paths = vibe_paths.current()
+    snapshot = vibe_storage.read_snapshot(paths.costs_file)
     if not snapshot.exists:
         return {"version": 1, "projects": {}}, snapshot
     try:
         data = json.loads(snapshot.text)
     except ValueError:
-        raise ValueError("Preisdatei ist nicht lesbar (kein gültiges JSON): " + COSTS_FILE)
+        raise ValueError(
+            "Preisdatei ist nicht lesbar (kein gültiges JSON): " + paths.costs_file
+        )
     if not isinstance(data, dict) or not isinstance(data.get("projects", {}), dict):
-        raise ValueError("Preisdatei hat ein unbekanntes Format: " + COSTS_FILE)
+        raise ValueError("Preisdatei hat ein unbekanntes Format: " + paths.costs_file)
     data.setdefault("version", 1)
     data.setdefault("projects", {})
     return data, snapshot
@@ -3260,7 +3178,7 @@ def costs_set_prices(name, prices, expected=None):
     Wert ``None`` entfernt die Nutzereingabe, sodass wieder der systemische
     Preis gilt. Ungültige Eingaben ändern die Datei nicht.
     """
-    get_paths()
+    paths = vibe_paths.current()
     _known_project(name)
     normalized = _normalize_prices(prices)
     data, snapshot = _costs_data()
@@ -3282,9 +3200,9 @@ def costs_set_prices(name, prices, expected=None):
         data["projects"].pop(name, None)
     if expected is None:
         expected = snapshot.digest if snapshot.exists else vibe_storage.MISSING
-    os.makedirs(TOOLS, exist_ok=True)
+    os.makedirs(paths.install, exist_ok=True)
     vibe_storage.write_text(
-        COSTS_FILE, json.dumps(data, indent=1, ensure_ascii=False) + "\n", expected=expected
+        paths.costs_file, json.dumps(data, indent=1, ensure_ascii=False) + "\n", expected=expected
     )
     return project_prices(name)
 
@@ -3296,11 +3214,12 @@ def costs_set_global_prices(prices):
     ``None``-Wert entfernt den Eintrag. Ungültige Eingaben lösen
     ``ValueError`` aus und schreiben nichts. Liefert ``global_prices()``.
     """
-    get_paths()
+    paths = vibe_paths.current()
     normalized = _normalize_prices(prices)
     kept = {model: price for model, price in normalized.items() if price is not None}
     vibe_storage.write_text(
-        GLOBAL_PRICES_FILE, json.dumps(kept, indent=1, ensure_ascii=False, sort_keys=True) + "\n"
+        paths.global_prices_file,
+        json.dumps(kept, indent=1, ensure_ascii=False, sort_keys=True) + "\n",
     )
     return global_prices()
 
@@ -3311,18 +3230,21 @@ def global_prices():
     Fehlende Datei ist das leere Objekt. Rangfolge bei der Berechnung:
     Projektpreise > globale Nutzerpreise > Katalog.
     """
-    get_paths()
-    snapshot = vibe_storage.read_snapshot(GLOBAL_PRICES_FILE)
+    paths = vibe_paths.current()
+    snapshot = vibe_storage.read_snapshot(paths.global_prices_file)
     if not snapshot.exists:
         return {}
     try:
         data = json.loads(snapshot.text)
     except ValueError:
         raise ValueError(
-            "Globale Preise sind nicht lesbar (kein gültiges JSON): " + GLOBAL_PRICES_FILE
+            "Globale Preise sind nicht lesbar (kein gültiges JSON): "
+            + paths.global_prices_file
         )
     if not isinstance(data, dict):
-        raise ValueError("Globale Preise haben ein unbekanntes Format: " + GLOBAL_PRICES_FILE)
+        raise ValueError(
+            "Globale Preise haben ein unbekanntes Format: " + paths.global_prices_file
+        )
     out = {}
     for model, price in data.items():
         try:
@@ -3345,9 +3267,9 @@ def _system_prices():
     Eine andere Währung wird nicht als Euro ausgegeben; solche Einträge gelten
     als unbekannt. Ungültige Einzelpreise werden übersprungen.
     """
-    get_paths()
+    paths = vibe_paths.current()
     try:
-        with open(PRICES_FILE, encoding="utf-8") as handle:
+        with open(paths.prices_file, encoding="utf-8") as handle:
             data = json.load(handle)
     except (OSError, ValueError):
         return {}
@@ -3613,7 +3535,7 @@ def server_health():
     ``healthy: true`` und eine Version enthält. Ein beliebiger Webserver auf
     demselben Port darf nicht als laufender opencode-Server gelten.
     """
-    get_paths()
+    paths = vibe_paths.current()
     argv = ["curl", "-sf", "--max-time", "2"]
     try:
         with open(opencode_password_path(), encoding="utf-8") as handle:
@@ -3627,9 +3549,9 @@ def server_health():
     # opencode v2 antwortet auf /api/info mit Version und Prozessdaten; der
     # frühere Endpunkt /global/health wird nur noch ohne Kennwort als
     # Rückfall für ältere Installationen geprüft.
-    endpoints = [(OC_URL + "/api/info", True)]
+    endpoints = [(paths.opencode_url + "/api/info", True)]
     if not password:
-        endpoints.append((OC_URL + "/global/health", False))
+        endpoints.append((paths.opencode_url + "/global/health", False))
     for url, modern in endpoints:
         rc, out = run(argv + [url])
         if rc != 0:
@@ -3653,8 +3575,8 @@ def server_session():
 
 
 def opencode_password_path():
-    get_paths()
-    return os.path.join(LOGS, "opencode.password")
+    paths = vibe_paths.current()
+    return os.path.join(paths.runtime, "opencode.password")
 
 
 def ensure_opencode_password():
@@ -3665,7 +3587,7 @@ def ensure_opencode_password():
     FUSE/NTFS sind Unix-Rechte nicht garantiert; die Datei wird trotzdem mit
     restriktiven Rechten angelegt, soweit das Dateisystem sie trägt.
     """
-    get_paths()
+    paths = vibe_paths.current()
     path = opencode_password_path()
     try:
         with open(path, encoding="utf-8") as handle:
@@ -3676,7 +3598,7 @@ def ensure_opencode_password():
         return path
     value = secrets.token_urlsafe(24)
     try:
-        os.makedirs(LOGS, exist_ok=True)
+        os.makedirs(paths.runtime, exist_ok=True)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(value + "\n")
@@ -3707,7 +3629,7 @@ def _gates_show(project_name=None):
         project_dir = ppath(project_name)
     else:
         project_name, project_dir = project_for_cwd()
-    result = vibe_gates.effective(get_paths().state, project_dir)
+    result = vibe_gates.effective(vibe_paths.current().state, project_dir)
     where = f" (Projekt: {project_name})" if project_name else ""
     print(col("b", "Wirksame Schranken des Läufers" + where + ":"))
     for key, entry in result["gates"].items():
@@ -3735,9 +3657,9 @@ ASK_AUTONOMOUS_HINT = (
 
 
 def conf_extra():
-    get_paths()
+    paths = vibe_paths.current()
     try:
-        with open(CONF, encoding="utf-8") as f:
+        with open(paths.conf_file, encoding="utf-8") as f:
             return [str(x) for x in json.load(f).get("roots", [])]
     except Exception:
         return []
@@ -3749,9 +3671,9 @@ def _real(path):
 
 
 def roots():
-    get_paths()
-    out = [VIBE]
-    seen = {_real(VIBE)}
+    paths = vibe_paths.current()
+    out = [paths.workspace]
+    seen = {_real(paths.workspace)}
     for r in conf_extra():
         p = os.path.abspath(os.path.expanduser(r))
         real = _real(p)
@@ -4067,13 +3989,13 @@ def write_dirs(name):
 
 def _adopt_checked_out_project(project, name):
     """Bringt die vibe-Einstellungen des Projekts auf den lokalen Stand."""
-    get_paths()
+    paths = vibe_paths.current()
     notes = []
     typ = _detect_project_type(project)
     if typ not in types():
         typ = "generic"
-    created = copy_tree(os.path.join(TPL, "common"), project, name) + copy_tree(
-        os.path.join(TPL, typ), project, name
+    created = copy_tree(os.path.join(paths.templates, "common"), project, name) + copy_tree(
+        os.path.join(paths.templates, typ), project, name
     )
     if created:
         notes.append("Fehlende Vorlagedateien ergänzt: " + ", ".join(created))
@@ -4108,13 +4030,13 @@ def _adopt_project_env(project, name, typ):
     lokalen Vorlagewerte gesetzt; identische Zeilen bleiben im bisherigen
     Format, sonstige Schlüssel und Kommentare bleiben erhalten.
     """
-    get_paths()
+    paths = vibe_paths.current()
     env_path = os.path.join(project, ".vibe", "project.env")
     if not os.path.isfile(env_path):
         os.makedirs(os.path.dirname(env_path), exist_ok=True)
         vibe_storage.write_text(env_path, "TYPE=" + typ + "\n")
         return "Projekteinstellungen angelegt (Typ " + typ + ")"
-    template_env = os.path.join(TPL, typ, ".vibe", "project.env")
+    template_env = os.path.join(paths.templates, typ, ".vibe", "project.env")
     values = vibe_storage.read_env_file(template_env) if os.path.isfile(template_env) else {}
     values["TYPE"] = typ
     current = vibe_storage.read_env_file(env_path)
@@ -4206,14 +4128,19 @@ def col(c, s, stream=None):
 
 
 def types():
-    get_paths()
+    paths = vibe_paths.current()
     return (
-        sorted(t for t in os.listdir(TPL) if t != "common" and os.path.isdir(os.path.join(TPL, t)))
-        if os.path.isdir(TPL)
+        sorted(
+            t
+            for t in os.listdir(paths.templates)
+            if t != "common" and os.path.isdir(os.path.join(paths.templates, t))
+        )
+        if os.path.isdir(paths.templates)
         else []
     )
 
 
 def profile_session(base):
     """Eigene tmux-Sitzung je Profil, damit Dev und Prod parallel laufen."""
-    return base if get_paths().profile == "prod" else base + "-" + get_paths().profile
+    profile = vibe_paths.current().profile
+    return base if profile == "prod" else base + "-" + profile

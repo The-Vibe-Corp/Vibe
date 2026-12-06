@@ -18,7 +18,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.unit.package_support import load_cli_surface
+from tests.unit.package_support import load_cli_surface, pin_current_paths
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -919,7 +919,9 @@ class CliModuleFixture(unittest.TestCase):
         try:
             os.environ.clear()
             os.environ.update(env)
-            return load_cli_surface(CLI, name)
+            module = load_cli_surface(CLI, name)
+            pin_current_paths(self, module)
+            return module
         finally:
             os.environ.clear()
             os.environ.update(old)
@@ -1006,7 +1008,7 @@ class RunSessionSocketTest(CliModuleFixture):
 
     def test_dev_profile_appends_dev_to_session_and_socket(self):
         module = self.load_cli("dev", "vibe_v026_dev_under_test")
-        self.assertEqual(module.PATHS.profile, "dev")
+        self.assertEqual(module.vibe_paths.current().profile, "dev")
         self.assertEqual(module.sess("proj"), "vibe-proj-dev")
 
         argv = self.new_session_call(self.invoke_cmd_run(module))
@@ -3488,7 +3490,7 @@ def load_keep_changes_module(path, name):
     return module
 
 
-def load_cli(vibe_root, home):
+def load_cli(vibe_root, home, testcase=None):
     """Lädt ``bin/vibe`` als Modul mit isoliertem VIBE, HOME und XDG."""
     keys = (
         "VIBE",
@@ -3520,13 +3522,15 @@ def load_cli(vibe_root, home):
         os.environ.pop(key, None)
     try:
         module = load_cli_surface(CLI, "vibe_f27_under_test")
+        if testcase is not None:
+            pin_current_paths(testcase, module)
+        return module
     finally:
         for key, value in old.items():
             if value is None:
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = value
-    return module
 
 
 def module_env(root, home):
@@ -3988,7 +3992,7 @@ class KeepChangesCliFixture(unittest.TestCase):
         support.write_project(self.project, PROJECT_ENV, feedback=FEEDBACK)
         support.commit_all(self.project, "Ausgangsstand")
         self.runtime = self.root / "_logs"
-        self.cli = load_cli(self.root, self.home)
+        self.cli = load_cli(self.root, self.home, self)
 
     def tearDown(self):
         self.tmp.cleanup()

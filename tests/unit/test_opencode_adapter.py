@@ -665,7 +665,7 @@ class VibeIntegrationTest(VibeCliTestCase):
         inner = new_sessions[0][-1]
         self.assertIn("opencode serve", inner)
         self.assertIn("--hostname 127.0.0.1", inner)
-        self.assertIn("--port " + str(self.cli.PATHS.opencode_port), inner)
+        self.assertIn("--port " + str(self.cli.vibe_paths.current().opencode_port), inner)
 
     def test_server_start_allows_an_assumed_version(self):
         write_fake_opencode(self.fakebin, version="opencode v9.9.9")
@@ -688,7 +688,7 @@ class VibeIntegrationTest(VibeCliTestCase):
         self.assertEqual(len(new_sessions), 1, calls)
         inner = new_sessions[0][-1]
         self.assertIn("opencode serve", inner)
-        self.assertIn("--port " + str(self.cli.PATHS.opencode_port), inner)
+        self.assertIn("--port " + str(self.cli.vibe_paths.current().opencode_port), inner)
 
     def test_server_start_names_an_assumed_version_before_starting(self):
         write_fake_opencode(self.fakebin, version="opencode v9.9.9")

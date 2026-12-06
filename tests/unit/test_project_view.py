@@ -20,7 +20,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.unit.package_support import load_cli_surface
+from tests.unit.package_support import load_cli_surface, pin_current_paths
 
 REPO = Path(__file__).resolve().parents[2]
 CLI = REPO / "bin" / "vibe"
@@ -73,7 +73,7 @@ def services_module():
     return module
 
 
-def load_cli(vibe_root, home):
+def load_cli(vibe_root, home, testcase=None):
     """Lädt ``bin/vibe`` als Modul mit isoliertem VIBE und HOME (V-008-Muster)."""
     old = {key: os.environ.get(key) for key in ("VIBE", "VIBE_NO_CONTAINER", "HOME")}
     os.environ["VIBE"] = str(vibe_root)
@@ -81,6 +81,8 @@ def load_cli(vibe_root, home):
     os.environ["HOME"] = str(home)
     try:
         module = load_cli_surface(CLI, "vibe_ap15_cli_under_test")
+        if testcase is not None:
+            pin_current_paths(testcase, module)
         return module
     finally:
         for key, value in old.items():
@@ -386,12 +388,12 @@ class DerivationOncePerPassTest(AP15Case):
         branches-Durchgang zusammen genau einmal ab."""
         project, _ahead, _behind = self.make_many_branch_project()
         self.store_project_token(project)
-        cli = load_cli(self.ws, self.home)
+        cli = load_cli(self.ws, self.home, self)
         services = services_module()
         counter = ScryptCounter()
         calls = []
         with counter.patch(), mock.patch("subprocess.run", subprocess_spy(calls)):
-            data = services.project_detail(cli, cli.PATHS, project.name)
+            data = services.project_detail(cli, cli.vibe_paths.current(), project.name)
 
         self.assertEqual(1 + BRANCH_COUNT, len(data["github"]["branches"]),
                          "Die Ansicht muss alle Branches liefern")
@@ -631,9 +633,9 @@ class BrokenTokenTest(AP15Case):
         rows = self.gh.branches(str(project), remote=False)  # wirft nicht
         self.assertIn("main", [row["name"] for row in rows])
 
-        cli = load_cli(self.ws, self.home)
+        cli = load_cli(self.ws, self.home, self)
         services = services_module()
-        data = services.project_detail(cli, cli.PATHS, project.name)
+        data = services.project_detail(cli, cli.vibe_paths.current(), project.name)
         self.assertIn("branches", data["github"])
         self.assertIn("main",
                       [row["name"] for row in data["github"]["branches"]],
@@ -728,7 +730,7 @@ def services_module_b8():
     return module
 
 
-def load_cli_b8(vibe_root, home):
+def load_cli_b8(vibe_root, home, testcase=None):
     """Lädt ``bin/vibe`` als Modul mit isoliertem VIBE und HOME (V-008-Muster)."""
     old = {key: os.environ.get(key) for key in ("VIBE", "VIBE_NO_CONTAINER", "HOME")}
     os.environ["VIBE"] = str(vibe_root)
@@ -736,6 +738,8 @@ def load_cli_b8(vibe_root, home):
     os.environ["HOME"] = str(home)
     try:
         module = load_cli_surface(CLI, "vibe_b8_cli_under_test")
+        if testcase is not None:
+            pin_current_paths(testcase, module)
         return module
     finally:
         for key, value in old.items():
@@ -1008,9 +1012,9 @@ class ProjectDetailLocalModeTest(B8Case):
 
     def setUp(self):
         super().setUp()
-        self.cli = load_cli_b8(self.ws, self.home)
+        self.cli = load_cli_b8(self.ws, self.home, self)
         self.services = services_module_b8()
-        self.paths = self.cli.PATHS
+        self.paths = self.cli.vibe_paths.current()
 
     def test_project_detail_fragt_origin_trotz_github_enabled_nicht_an(self):
         bare = self.make_bare("upstream.git")

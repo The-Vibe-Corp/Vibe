@@ -27,7 +27,7 @@ from tests.unit.web_assets import (
 )
 from tests.unit.web_page import served_page
 
-from tests.unit.package_support import load_cli_surface
+from tests.unit.package_support import load_cli_surface, pin_current_paths
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -89,7 +89,7 @@ def isolated_env(root, home, port):
     return env
 
 
-def load_cli(vibe_root):
+def load_cli(vibe_root, testcase=None):
     root = Path(vibe_root)
     old = {key: os.environ.get(key) for key in ISOLATED_ENV}
     for key in ISOLATED_ENV:
@@ -97,6 +97,8 @@ def load_cli(vibe_root):
     os.environ.update(isolated_env(root, root / "home", 8787))
     try:
         module = load_cli_surface(CLI, "vibe_work_packages_under_test")
+        if testcase is not None:
+            pin_current_paths(testcase, module)
     finally:
         for key, value in old.items():
             if value is None:
@@ -127,7 +129,7 @@ class WorkPackageFixture(unittest.TestCase):
         (self.project / ".vibe").mkdir(parents=True)
         (self.project / ".vibe" / "project.env").write_text(
             "TYPE=generic\n", encoding="utf-8")
-        self.cli = load_cli(self.root)
+        self.cli = load_cli(self.root, self)
         self.store = self.project / ".vibe" / "tickets.json"
 
     def tearDown(self):
@@ -1050,7 +1052,7 @@ GITHUB_ENV_KEYS = (
 )
 
 
-def load_cli_gh48(vibe_root):
+def load_cli_gh48(vibe_root, testcase=None):
     """Lädt ``bin/vibe`` als Modul mit vollständig temporären Pfaden."""
     with env_support.isolated_process_environment(
         VIBE=str(vibe_root),
@@ -1064,6 +1066,8 @@ def load_cli_gh48(vibe_root):
         GITHUB_TOKEN=FAKE_TOKEN,
     ):
         module = load_cli_surface(CLI, "vibe_gh48_surface_under_test")
+        if testcase is not None:
+            pin_current_paths(testcase, module)
     return module
 
 
@@ -1243,7 +1247,7 @@ class SurfaceCase(unittest.TestCase):
         self.env = self.project / ".vibe" / "project.env"
         self.env.write_text("TYPE=generic\n", encoding="utf-8")
         self.store = self.project / ".vibe" / "tickets.json"
-        self.cli = load_cli_gh48(self.root)
+        self.cli = load_cli_gh48(self.root, self)
 
     def restore_env(self):
         for key, value in self.saved_env.items():
@@ -2179,13 +2183,15 @@ def load_packages():
     return module
 
 
-def load_cli_b6(vibe_root, home):
+def load_cli_b6(vibe_root, home, testcase=None):
     old = {key: os.environ.get(key)
            for key in ("VIBE", "VIBE_NO_CONTAINER", "HOME")}
     os.environ.update({"VIBE": str(vibe_root), "VIBE_NO_CONTAINER": "1",
                        "HOME": str(home)})
     try:
         module = load_cli_surface(CLI, "vibe_b6_states_cli_under_test")
+        if testcase is not None:
+            pin_current_paths(testcase, module)
         return module
     finally:
         for key, value in old.items():
@@ -2422,7 +2428,7 @@ class ReportAndSelectionTest(StateCase):
         workspace.mkdir()
         home = self.root / "home"
         home.mkdir()
-        cli = load_cli_b6(workspace, home)
+        cli = load_cli_b6(workspace, home, self)
         make_project(workspace, [ticket_record_b6(
             "T1", "Fertig", state="done", commit="abcdef1", test="test_t1",
             waiting_note="PR alt")])
@@ -2442,7 +2448,7 @@ class TicketStatusDisplayTest(StateCase):
         workspace.mkdir()
         home = self.root / "home"
         home.mkdir()
-        cli = load_cli_b6(workspace, home)
+        cli = load_cli_b6(workspace, home, self)
         make_project(workspace, [
             ticket_record_b6("T1", "Blockiert", state="blocked",
                           blocked_reason="extern"),
@@ -2466,7 +2472,7 @@ class TicketStatusDisplayTest(StateCase):
         workspace.mkdir()
         home = self.root / "home"
         home.mkdir()
-        cli = load_cli_b6(workspace, home)
+        cli = load_cli_b6(workspace, home, self)
         make_project(
             workspace,
             [ticket_record_b6("T1", "Wartet", state="waiting-merge",
@@ -2519,7 +2525,7 @@ def load_packages_ap5():
     return module
 
 
-def load_cli_ap5(vibe_root, home):
+def load_cli_ap5(vibe_root, home, testcase=None):
     """Lädt ``bin/vibe`` als Modul mit isoliertem VIBE und HOME."""
     old = {key: os.environ.get(key) for key in ("VIBE", "VIBE_NO_CONTAINER", "HOME")}
     os.environ["VIBE"] = str(vibe_root)
@@ -2527,6 +2533,8 @@ def load_cli_ap5(vibe_root, home):
     os.environ["HOME"] = str(home)
     try:
         module = load_cli_surface(CLI, "vibe_ap5_waiting_cli_under_test")
+        if testcase is not None:
+            pin_current_paths(testcase, module)
         return module
     finally:
         for key, value in old.items():
@@ -2822,7 +2830,7 @@ class TicketStatusWaitingTest(unittest.TestCase):
         self.workspace.mkdir()
         self.home = self.base / "home"
         self.home.mkdir()
-        self.cli = load_cli_ap5(self.workspace, self.home)
+        self.cli = load_cli_ap5(self.workspace, self.home, self)
 
     def project(self, tickets=None, feedback=None):
         project = make_project_ap5(self.workspace, tickets=tickets, feedback=feedback)
@@ -2899,7 +2907,7 @@ class PriorityCommandWaitingTest(unittest.TestCase):
         self.workspace.mkdir()
         self.home = self.base / "home"
         self.home.mkdir()
-        self.cli = load_cli_ap5(self.workspace, self.home)
+        self.cli = load_cli_ap5(self.workspace, self.home, self)
 
     def test_priority_list_names_a_waiting_package(self):
         """Vorbedingung: ``PACKAGE_ORDER="T1,T2"``; T1 wartet auf Merge, T2
@@ -3476,7 +3484,7 @@ def load_packages_b3():
     return module
 
 
-def load_cli_b3(vibe_root, home):
+def load_cli_b3(vibe_root, home, testcase=None):
     """Lädt ``bin/vibe`` als Modul mit isoliertem VIBE und HOME."""
     old = {key: os.environ.get(key)
            for key in ("VIBE", "VIBE_NO_CONTAINER", "HOME")}
@@ -3485,6 +3493,8 @@ def load_cli_b3(vibe_root, home):
     os.environ["HOME"] = str(home)
     try:
         module = load_cli_surface(CLI, "vibe_b3_merged_waiting_cli_under_test")
+        if testcase is not None:
+            pin_current_paths(testcase, module)
         return module
     finally:
         for key, value in old.items():

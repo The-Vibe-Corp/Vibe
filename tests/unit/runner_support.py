@@ -79,6 +79,12 @@ def install_runner(install):
         "vibe_runner.py",
         "vibe_runner_git.py",
         "vibe_runner_tmux.py",
+        # GH-183: ``vibe_runs.migrate_project_sessions`` greift ohne
+        # ausdrückliche Laufzeit auf ``vibe_paths.current().runtime`` zurück,
+        # und ``vibe_github`` löst seinen Zustandsordner ebenfalls über
+        # ``vibe_paths`` auf. Beide kopierten Module brauchen das Pfadmodul
+        # deshalb in der Testinstallation.
+        "vibe_paths.py",
         "vibe_runs.py",
         "vibe_packages.py",
         "vibe_questions.py",

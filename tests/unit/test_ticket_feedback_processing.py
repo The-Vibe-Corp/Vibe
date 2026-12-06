@@ -31,7 +31,7 @@ from unittest import mock
 
 from tests.unit import env_support
 
-from tests.unit.package_support import load_cli_surface
+from tests.unit.package_support import load_cli_surface, pin_current_paths
 
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src"
@@ -41,7 +41,7 @@ CLI_MODULE = PKG / "vibe_cli.py"
 WEB = REPO / "bin" / "vibe-web.py"
 
 
-def load_cli(vibe_root):
+def load_cli(vibe_root, testcase=None):
     with env_support.isolated_process_environment(
         VIBE=str(vibe_root),
         VIBE_NO_CONTAINER="1",
@@ -52,6 +52,8 @@ def load_cli(vibe_root):
                              / "config.json"),
     ):
         module = load_cli_surface(CLI, "vibe_ticket_feedback_under_test")
+        if testcase is not None:
+            pin_current_paths(testcase, module)
     return module
 
 
@@ -71,7 +73,7 @@ class FeedbackFixture(unittest.TestCase):
             "TYPE=generic\n", encoding="utf-8")
         self.old_lock_dir = os.environ.get("VIBE_STORAGE_LOCK_DIR")
         os.environ["VIBE_STORAGE_LOCK_DIR"] = str(self.root / "locks")
-        self.cli = load_cli(self.root)
+        self.cli = load_cli(self.root, self)
         self.store = self.project / ".vibe" / "tickets.json"
 
     def tearDown(self):

@@ -8,8 +8,8 @@ import os
 import sys
 from dataclasses import dataclass
 
-from vibe import vibe_core, vibe_harness, vibe_runs, vibe_tickets
-from vibe.vibe_core import get_paths, ppath
+from vibe import vibe_harness, vibe_paths, vibe_runs, vibe_tickets
+from vibe.vibe_core import ppath
 from vibe.vibe_tmux import run_registry, tmux_has
 
 SESSIONS_USAGE = (
@@ -148,7 +148,7 @@ def _handle_sessions_packages(action, rest, out):
         )
         lines = render_package_sessions(package_id, sessions)
     else:
-        sessions = vibe_runs.finish_package(project, package_id, vibe_core.LOGS)
+        sessions = vibe_runs.finish_package(project, package_id, vibe_paths.current().runtime)
         lines = render_finish_package(package_id, sessions)
     for line in lines:
         print(line, file=out)
@@ -158,7 +158,7 @@ def _handle_sessions_migrate(rest, out):
     if len(rest) != 1:
         raise ValueError(SESSIONS_USAGE)
     project = ppath(rest[0])
-    adopted, skipped = vibe_runs.migrate_project_sessions(project, vibe_core.LOGS)
+    adopted, skipped = vibe_runs.migrate_project_sessions(project, vibe_paths.current().runtime)
     for line in render_migrated(adopted, skipped):
         print(line, file=out)
 
@@ -166,7 +166,7 @@ def _handle_sessions_migrate(rest, out):
 def _handle_sessions_limit(rest, out):
     if len(rest) > 1:
         raise ValueError("vibe sessions limit [N]")
-    registry = vibe_runs.SessionRegistry(vibe_core.LOGS)
+    registry = vibe_runs.SessionRegistry(vibe_paths.current().runtime)
     if not rest:
         print(render_limit(registry.limit()), file=out)
         return
@@ -187,7 +187,7 @@ def _resume_entry(name, project, options):
         if position + 1 >= len(options):
             raise ValueError("--session braucht eine Session-Kennung")
         session_id = options[position + 1]
-        entry = vibe_runs.SessionRegistry(vibe_core.LOGS).get(session_id)
+        entry = vibe_runs.SessionRegistry(vibe_paths.current().runtime).get(session_id)
         if not entry or os.path.realpath(str(entry.get("project") or "")) != os.path.realpath(
             project
         ):
@@ -195,7 +195,7 @@ def _resume_entry(name, project, options):
         return session_id, entry
     if "--last" in options or "--aborted" in options:
         candidates = vibe_runs.session_overview(
-            vibe_core.LOGS, project=project, limit=vibe_runs.SESSION_LIMIT_MAX
+            vibe_paths.current().runtime, project=project, limit=vibe_runs.SESSION_LIMIT_MAX
         )
         if "--aborted" in options:
             candidates = [item for item in candidates if item.get("state") == "aborted"]
@@ -232,7 +232,7 @@ def _handle_sessions_resume(rest, out, start_run):
             "Fortsetzen ist erst nach Stoppen möglich."
         )
     try:
-        selected = vibe_harness.read_selection(get_paths().state)
+        selected = vibe_harness.read_selection(vibe_paths.current().state)
     except vibe_harness.HarnessError:
         selected = "opencode"
     if not vibe_harness.supports(selected, "continue"):
@@ -257,7 +257,7 @@ def _handle_sessions_resume(rest, out, start_run):
 def _handle_sessions_list(rest, out):
     limit, project, search = parse_sessions_list(rest)
     entries = vibe_runs.session_overview(
-        vibe_core.LOGS, project=project, limit=limit, text=" ".join(search) or None
+        vibe_paths.current().runtime, project=project, limit=limit, text=" ".join(search) or None
     )
     if not entries:
         print("Keine Sessions im Register.", file=out)
@@ -292,7 +292,7 @@ def cmd_sessions(args, out=None, start_run=None):
     gestartet wird. Die eigentliche Fortsetzung läuft über den übergebenen
     ``start_run`` (in der CLI ``cmd_run``).
     """
-    get_paths()
+    vibe_paths.current()
     try:
         command = parse_sessions_command(args)
     except ValueError as error:
