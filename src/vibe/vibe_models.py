@@ -923,6 +923,7 @@ def _models_cache():
         "info_unvollstaendig": [str(model) for model in incomplete],
     }
 
+
 def models_list():
     """Alle Modelle des aktiven Harness; ein vorhandener Cache hat Vorrang."""
     from vibe import vibe_harness, vibe_paths  # pylint: disable=import-outside-toplevel
@@ -931,6 +932,7 @@ def models_list():
     if cached is not None:
         return list(cached["models"])
     return vibe_harness.list_models(state_dir=vibe_paths.current().state)["models"]
+
 
 def models_state():
     """Modelle samt Cache-Stand, Details und Fehlermeldung des Live-Laufs."""
@@ -968,6 +970,7 @@ def models_state():
         "info_unvollstaendig": enriched["info_unvollstaendig"],
     }
 
+
 def _model_providers(models, harness_providers=None):
     """Anbieter aus Harness-Antwort und Modell-ID-Präfixen, ohne Duplikate."""
     providers = []
@@ -982,6 +985,7 @@ def _model_providers(models, harness_providers=None):
         if name and name not in providers:
             providers.append(name)
     return providers
+
 
 def _seed_previous_details(enriched, previous, live, details):
     """Übernimmt zuvor gespeicherte Details für Modelle ohne frische Daten.
@@ -1030,6 +1034,7 @@ def _seed_previous_details(enriched, previous, live, details):
             incomplete.append(model_id)
     return seeded
 
+
 def _merge_model_details(enriched, details, live, seed_ids=()):
     """models.dev-Felder gewinnen; lokale Katalogdaten füllen Lücken."""
     info = dict(enriched.get("info") or {})
@@ -1070,6 +1075,7 @@ def _merge_model_details(enriched, details, live, seed_ids=()):
         info[model_id] = base
     return info, incomplete
 
+
 def _models_refresh_message(persisted, models, providers, incomplete, errors, stand):
     """Deutschsprachige Zusammenfassung des Refresh-Ergebnisses."""
     if persisted:
@@ -1103,6 +1109,7 @@ def _models_refresh_message(persisted, models, providers, incomplete, errors, st
     else:
         text += " Keine Modelle vom Harness erhalten."
     return text
+
 
 def models_refresh():
     """Holt alle Modelle und Anbieter live und schreibt den Cache neu.
@@ -1193,6 +1200,7 @@ def models_refresh():
         "message": _models_refresh_message(persisted, models, providers, incomplete, errors, stand),
     }
 
+
 def _cache_age_seconds(cache, now=None):
     """Alter des Cache-Stands in Sekunden; ``None`` bei fehlendem Datum."""
     stand = str((cache or {}).get("stand") or "")
@@ -1206,6 +1214,7 @@ def _cache_age_seconds(cache, now=None):
     if now.tzinfo is None:
         now = now.replace(tzinfo=datetime.timezone.utc)
     return (now - moment).total_seconds()
+
 
 def models_refresh_if_due(force=False, now=None, max_age_seconds=86400):
     """Aktualisiert nur bei fehlendem, unlesbarem oder zu altem Cache."""
@@ -1226,6 +1235,7 @@ def models_refresh_if_due(force=False, now=None, max_age_seconds=86400):
     result = dict(models_refresh())
     result["skipped"] = False
     return result
+
 
 def models_start_refresh_scheduler(interval_seconds=86400, on_tick=None):
     """Startet den täglichen Modell-Refresh als Daemon und liefert das Stop-Event."""
@@ -1253,11 +1263,13 @@ def models_start_refresh_scheduler(interval_seconds=86400, on_tick=None):
     threading.Thread(target=run, daemon=True, name="vibe-models-refresh").start()
     return stop
 
+
 def models_info():
     """Modellkatalog als normalisierte Sicht inklusive Prüfbefunden."""
     from vibe import vibe_paths  # pylint: disable=import-outside-toplevel
 
     return load(vibe_paths.current().models_file)
+
 
 def models_info_map():
     """Modellkatalog nach Modell-ID für die Kostenrechnung."""
@@ -1313,9 +1325,7 @@ def model_detail_lines(model):
     )
     beleg = model.get("id_beleg") or {}
     if beleg:
-        lines.append(
-            f"  ID-Beleg: {beleg.get('quelle', '?')} ({beleg.get('datum', '?')})"
-        )
+        lines.append(f"  ID-Beleg: {beleg.get('quelle', '?')} ({beleg.get('datum', '?')})")
     price = model.get("preis") or {}
     line = "Preis: " + price_text(price)
     if price.get("status") != "unbekannt":

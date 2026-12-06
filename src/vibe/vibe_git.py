@@ -52,9 +52,11 @@ def run(argv, cwd=None, timeout=60, env=None):
     except OSError as error:
         return 126, f"Programm nicht ausführbar: {argv[0]}: {error}"
 
+
 GIT_MAX_CONCURRENCY = 2
 
 _GIT_SEMAPHORE = threading.BoundedSemaphore(GIT_MAX_CONCURRENCY)
+
 
 def git_run(root, *args, timeout=60):
     """Liest Git-Informationen, ohne Projekt-Hooks (core.fsmonitor) auszuführen.
@@ -69,6 +71,7 @@ def git_run(root, *args, timeout=60):
             cwd=root,
             timeout=timeout,
         )
+
 
 def git_info(name, timeout=60):
     """Kurzstatus aus Branch, Änderungen und letztem Commit.
@@ -85,14 +88,17 @@ def git_info(name, timeout=60):
     last = last[:70] if rc == 0 and last else "(noch kein Commit)"
     return br, dirty, last
 
+
 def pending_changes(project):
     """Nicht committete Projektänderungen ohne die verwalteten Arbeitsnotizen."""
     return vibe_packages.dirty_report(project)
+
 
 def changed_file(project, name):
     """True, wenn genau diese Datei nicht committete Änderungen hat."""
     result = vibe_packages.run_git(project, "status", "--porcelain", "--", name)
     return result.returncode == 0 and bool(result.stdout.strip())
+
 
 def _init_git(p):
     """Legt das Projekt-Repository an; jeder Schritt ist ein eigener Aufruf."""
@@ -113,7 +119,9 @@ def _init_git(p):
             break
     return rc, out
 
+
 TEST_AGENT_REL = os.path.join(".opencode", "agents", "test-agent.md")
+
 
 def checkout_from_github(url, name=None, branch=None):
     """Checkt ein Repository aus und richtet es als neues Projekt ein.
@@ -168,6 +176,7 @@ def checkout_from_github(url, name=None, branch=None):
         raise ValueError("Übernahme fehlgeschlagen, Zielordner entfernt: " + str(error)) from None
     return name, "; ".join(notes) if notes else "Projekt übernommen (keine Anpassungen nötig)"
 
+
 def _adopt_checked_out_project(project, name):
     """Bringt die vibe-Einstellungen des Projekts auf den lokalen Stand."""
     paths = vibe_paths.current()
@@ -201,6 +210,7 @@ def _adopt_checked_out_project(project, name):
         ) from None
     return notes
 
+
 def _adopt_project_env(project, name, typ):
     """Vereinheitlicht .vibe/project.env auf die lokale Vorlage.
 
@@ -232,6 +242,7 @@ def _adopt_project_env(project, name, typ):
         set_env_values(name, diff)
     return "Projekteinstellungen auf den lokalen Stand gebracht (Typ " + typ + ")"
 
+
 def _checkout_name(url, name):
     """Prüft einen gegebenen Namen oder leitet ihn aus der Adresse ab."""
     name = str(name or "").strip()
@@ -253,6 +264,7 @@ def _checkout_name(url, name):
             "Namen angeben (" + vibe_github.mask_url(url) + ")"
         )
     return part
+
 
 def _test_agent_created(created):
     """C5: True, wenn die Vorlage den Test-Agent neu angelegt hat."""

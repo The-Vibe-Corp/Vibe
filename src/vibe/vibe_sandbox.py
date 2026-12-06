@@ -373,9 +373,7 @@ def remove_state(project):
     """
     target = state_dir(project)
     target_real = os.path.realpath(target)
-    allowed = any(
-        os.path.dirname(target_real) == os.path.realpath(root) for root in state_roots()
-    )
+    allowed = any(os.path.dirname(target_real) == os.path.realpath(root) for root in state_roots())
     if not allowed:
         return False
     if os.path.islink(target) or not os.path.isdir(target):
@@ -430,11 +428,7 @@ def _live_state_paths(project_paths):
 def orphan_state_dirs(project_paths, roots=None):
     """Zustandsordner ohne registriertes Projekt oder zugehörige Arbeitskopie."""
     live = _live_state_paths(project_paths)
-    return [
-        path
-        for path in state_dir_candidates(roots)
-        if os.path.realpath(path) not in live
-    ]
+    return [path for path in state_dir_candidates(roots) if os.path.realpath(path) not in live]
 
 
 def prune(project_paths, roots=None):

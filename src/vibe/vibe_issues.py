@@ -517,8 +517,7 @@ def github_issues_sync(name):
     config = vibe_github.read_config(vibe_github.github_env_path(name))
     if not config["issues_enabled"]:
         raise ValueError(
-            "Issues-Sync ist für dieses Projekt nicht aktiv "
-            + "(GITHUB_ISSUES_ENABLED=1)."
+            "Issues-Sync ist für dieses Projekt nicht aktiv " + "(GITHUB_ISSUES_ENABLED=1)."
         )
     stats = sync_issues(project, config)
     return True, sync_message(stats)
@@ -530,8 +529,7 @@ def github_issues_state(name, ticket_id, state):
     config = vibe_github.read_config(vibe_github.github_env_path(name))
     if not config["issues_enabled"]:
         raise ValueError(
-            "Issues-Sync ist für dieses Projekt nicht aktiv "
-            + "(GITHUB_ISSUES_ENABLED=1)."
+            "Issues-Sync ist für dieses Projekt nicht aktiv " + "(GITHUB_ISSUES_ENABLED=1)."
         )
     number = set_issue_state(project, config, ticket_id, state)
     return True, (

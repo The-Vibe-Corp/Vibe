@@ -56,11 +56,13 @@ DEFAULT_PROFILES = {
     "profile": {"default": {}, "free": {}, "mid": {}, "high": {}},
 }
 
+
 def require_agent(agent):
     """Bricht bei Agentennamen ab, die keine Shell als ein Wort sehen würde."""
     if not NAME_RE.match(agent or ""):
         sys.exit("Agentenname: nur a-z, 0-9, _ und - (keine Leerzeichen oder Shellzeichen)")
     return agent
+
 
 def agents_file_view(name):
     """Ansicht der AGENTS.md eines Projekts (F31, GH-101).
@@ -92,6 +94,7 @@ def agents_file_view(name):
         "backups": backups,
     }
 
+
 def agents_file_save(name, text, digest):
     """Schreibt die AGENTS.md wörtlich mit Digest-Schutz (F31, GH-101).
 
@@ -108,7 +111,7 @@ def agents_file_save(name, text, digest):
     path = os.path.join(ppath(name), "AGENTS.md")
     if os.path.islink(path) or not os.path.isfile(path):
         raise ValueError(
-            "AGENTS.md fehlt oder ist ein Symlink; bitte zuerst aus der " "Vorlage anlegen."
+            "AGENTS.md fehlt oder ist ein Symlink; bitte zuerst aus der Vorlage anlegen."
         )
     try:
         # Nur zur Wahrung der bisherigen UTF-8-Fehlerbehandlung lesen; der
@@ -118,6 +121,7 @@ def agents_file_save(name, text, digest):
     except UnicodeDecodeError as error:
         raise ValueError("AGENTS.md ist nicht UTF-8 kodiert: " + str(error)) from error
     vibe_storage.write_text(path, text, expected=digest)
+
 
 def agents_file_create(name):
     """Legt eine fehlende AGENTS.md aus der Typ-Vorlage an (F31).
@@ -146,9 +150,11 @@ def agents_file_create(name):
     vibe_storage.write_text(path, content, expected=vibe_storage.MISSING)
     return "created"
 
+
 def agents_file_backup_dir(name):
     """Verzeichnis der AGENTS.md-Sicherungen im Projekt (``.vibe/agents-backups``)."""
     return os.path.join(ppath(name), ".vibe", "agents-backups")
+
 
 def agents_file_backups(name):
     """Vorhandene AGENTS.md-Sicherungen dieses Projekts, neueste zuerst.
@@ -164,6 +170,7 @@ def agents_file_backups(name):
     )
     return [{"name": item} for item in items]
 
+
 def agents_file_backup(name):
     """Sichert die AGENTS.md des Projekts; die Datei bleibt unverändert.
 
@@ -173,6 +180,7 @@ def agents_file_backup(name):
     """
     target = os.path.join(ppath(name), "AGENTS.md")
     return vibe_storage.backup_file(target, agents_file_backup_dir(name), label="AGENTS.md")
+
 
 def agents_file_restore(name, backup_name):
     """Stellt genau die benannte AGENTS.md-Sicherung des Projekts wieder her.
@@ -190,6 +198,7 @@ def agents_file_restore(name, backup_name):
         raise ValueError("AGENTS.md-Sicherung nicht gefunden: " + backup_name)
     target = os.path.join(ppath(name), "AGENTS.md")
     return vibe_storage.restore_backup(directory, backup_name, target, label="AGENTS.md")
+
 
 def global_agents_path(environ=None):
     """Ort der universellen AGENTS.md im opencode-Konfigurationsordner (WP6.3).
@@ -211,9 +220,11 @@ def global_agents_path(environ=None):
     )
     return os.path.join(base, "opencode", "AGENTS.md")
 
+
 def global_agents_backup_dir():
     """Ablage der Sicherungen der universellen AGENTS.md."""
     return os.path.join(vibe_paths.current().state, "global-agents-backups")
+
 
 def global_agents_view():
     """Ansicht der universellen AGENTS.md: ``exists``, ``digest``, ``text``, ``path_hint``.
@@ -248,6 +259,7 @@ def global_agents_view():
         "backups": backups,
     }
 
+
 def global_agents_save(text, digest):
     """Schreibt die universelle AGENTS.md atomar mit Digest-Schutz.
 
@@ -255,7 +267,7 @@ def global_agents_save(text, digest):
     werden nicht verfolgt. Liefert ``{"ok", "message", "digest"}``.
     """
     if not isinstance(text, str) or not isinstance(digest, str) or not digest:
-        raise ValueError("Speichern der globalen AGENTS.md verlangt Text und " "Prüfsumme.")
+        raise ValueError("Speichern der globalen AGENTS.md verlangt Text und Prüfsumme.")
     path = global_agents_path(None)
     if os.path.islink(path):
         raise ValueError("Symlink wird nicht überschrieben.")
@@ -265,6 +277,7 @@ def global_agents_save(text, digest):
         "message": "Gespeichert",
         "digest": vibe_storage.digest_bytes(text.encode("utf-8")),
     }
+
 
 def global_agents_create():
     """Legt eine minimale universelle AGENTS.md an, falls die Datei fehlt.
@@ -280,9 +293,11 @@ def global_agents_create():
     vibe_storage.write_text(path, _GLOBAL_AGENTS_TEMPLATE, expected=vibe_storage.MISSING)
     return "created"
 
+
 def agent_dir(scope):
     paths = vibe_paths.current()
     return paths.agents_dir if scope == "global" else vibe_opencode.agent_directory(ppath(scope))
+
 
 def _agent_meta_check(data):
     """Prüft und normalisiert die Metadaten ohne sie zu schreiben."""
@@ -310,6 +325,7 @@ def _agent_meta_check(data):
             clean[name] = {"result": result}
     return {"agents": dict(sorted(clean.items()))}
 
+
 def agent_meta_load():
     """Liest die Agenten-Metadaten; eine fehlende Datei ist der leere Zustand."""
     paths = vibe_paths.current()
@@ -319,10 +335,9 @@ def agent_meta_load():
     try:
         data = json.loads(snapshot.text)
     except (TypeError, ValueError):
-        raise ValueError(
-            "Die Agenten-Metadaten sind kein gültiges JSON: " + paths.agent_meta_file
-        )
+        raise ValueError("Die Agenten-Metadaten sind kein gültiges JSON: " + paths.agent_meta_file)
     return _agent_meta_check(data)
+
 
 def agent_meta_save(data, expected=None):
     """Schreibt die Agenten-Metadaten atomar und prüft eine erwartete Prüfsumme."""
@@ -340,11 +355,13 @@ def agent_meta_save(data, expected=None):
     )
     return config
 
+
 def agent_result(name):
     """Ergebnis eines Agenten oder ein leerer Wert."""
     if not NAME_RE.match(name or ""):
         raise ValueError("Name: nur a-z, 0-9, _ und -")
     return agent_meta_load()["agents"].get(name, {}).get("result", "")
+
 
 def agent_result_set(name, result):
     """Setzt oder entfernt das Ergebnis eines Agenten."""
@@ -360,6 +377,7 @@ def agent_result_set(name, result):
         agents.pop(name, None)
     agent_meta_save({"agents": agents})
     return result
+
 
 def agent_role_set(name, role):
     """Setzt die Rolle eines globalen Agenten; genau ein Agent trägt 'vibe'."""
@@ -409,12 +427,14 @@ def agent_role_set(name, role):
     profiles_save(data, expected=before.digest if before.exists else vibe_storage.MISSING)
     return roles
 
+
 def vibe_agent_name():
     """Name des globalen Agenten mit der reservierten Rolle 'vibe' oder ''."""
     for name, role in profiles_load().get("rollen", {}).items():
         if role == "vibe":
             return name
     return ""
+
 
 def vibe_agent_status():
     """Zustand des Vibe-Agenten für Start und Oberfläche."""
@@ -429,6 +449,7 @@ def vibe_agent_status():
         pass
     configured = bool(model)
     return {"name": name, "model": model, "configured": configured, "missing_model": not configured}
+
 
 def _global_agent_map():
     """Alle systemweiten Agenten mit Rohtext; projektlokale bleiben außen vor."""
@@ -457,6 +478,7 @@ def _global_agent_map():
             "text": text,
         }
     return agents
+
 
 def agent_validate_hierarchy(name, allowed, own_text=None, vibe_agent=None):
     """Prüft erlaubte Subagenten auf Existenz, Modus und Zyklen.
@@ -540,6 +562,7 @@ def agent_validate_hierarchy(name, allowed, own_text=None, vibe_agent=None):
             )
     return sorted(set(allowed))
 
+
 def agent_prompt_scaffold(aufgabe, ergebnis, grenzen=""):
     """Gerüst, das die Aufgabe in den Mittelpunkt stellt und sie abkapselt."""
     aufgabe = str(aufgabe or "").strip()
@@ -557,6 +580,7 @@ def agent_prompt_scaffold(aufgabe, ergebnis, grenzen=""):
         "Die Aufgabe ist abzukapseln: Der Agent bearbeitet ausschließlich "
         "seinen eigenen Bereich und trifft keine Entscheidungen außerhalb davon.\n"
     )
+
 
 def _agent_overlay(rows):
     """Konflikte und wirksame Priorität je Agentenname.
@@ -581,6 +605,7 @@ def _agent_overlay(rows):
             "overridden_in": project_scopes if has_global else [],
         }
     return result
+
 
 def agents_all():
     out, scopes = [], ["global"] + projects()
@@ -646,6 +671,7 @@ def agents_all():
             )
     return out
 
+
 PROJECT_AGENTS_VERSION = 3
 
 PROJECT_AGENTS_KEYS = ("version", "aktiv", "modelle", "opencode", "team", "team_per_workpackage")
@@ -659,9 +685,11 @@ OPENCODE_AGENT_DESCRIPTIONS = {
     "explore": "Schneller Subagent, der Codebestände gezielt durchsucht (Dateien, Muster, Begriffe).",
 }
 
+
 def project_agents_path(name):
     """Ablage der projektspezifischen Agentenauswahl."""
     return os.path.join(ppath(name), ".vibe", "agents.json")
+
 
 def _project_agents_check(data):
     """Prüft und normalisiert die Projektkonfiguration ohne sie zu schreiben."""
@@ -750,8 +778,10 @@ def _project_agents_check(data):
         "team_per_workpackage": per_workpackage,
     }
 
+
 def _default_opencode():
     return {name: {"aktiv": True, "modell": ""} for name in OPENCODE_AGENTS}
+
 
 def _project_agents_default():
     vibe = vibe_agent_name()
@@ -763,6 +793,7 @@ def _project_agents_default():
         "team": vibe_teams.DEFAULT_TEAM,
         "team_per_workpackage": False,
     }
+
 
 def _project_agents_read(snapshot):
     """Liest die Agentenauswahl aus einem Snapshot; fehlend heißt Standardzustand."""
@@ -798,10 +829,12 @@ def _project_agents_read(snapshot):
         data.setdefault("opencode", _default_opencode())
     return _project_agents_check(data)
 
+
 def project_agents_load(name, snapshot=None):
     """Liefert (Konfiguration, Snapshot); eine fehlende Datei bleibt unverändert."""
     snapshot = snapshot or vibe_storage.read_snapshot(project_agents_path(name))
     return _project_agents_read(snapshot), snapshot
+
 
 def project_agents_save(name, data, expected=None):
     """Schreibt die Agentenauswahl atomar und prüft eine erwartete Prüfsumme."""
@@ -850,12 +883,14 @@ def project_team_set(name, team=None, per_workpackage=None):
         "per_workpackage": config["team_per_workpackage"],
     }
 
+
 def project_agent_inventory(name):
     """Verfügbare Agenten eines Projekts: ausschließlich systemweite Agenten."""
     return {
         agent: {key: value for key, value in info.items() if key != "text"}
         for agent, info in _global_agent_map().items()
     }
+
 
 def project_agent_rows(name):
     """Agenten eines Projekts mit Auswahl, Überschreibung und wirksamem Modell."""
@@ -918,6 +953,7 @@ def project_agent_rows(name):
         )
     return rows
 
+
 def project_agent_set(name, agent, selected=None, model=None):
     """Ändert Auswahl oder Modellüberschreibung genau eines Agenten.
 
@@ -974,6 +1010,7 @@ def project_agent_set(name, agent, selected=None, model=None):
         expected=snapshot.digest if snapshot.exists else vibe_storage.MISSING,
     )
 
+
 def _opencode_agent_set(name, agent, selected, model):
     """Schreibt nur den opencode-Abschnitt für general/explore."""
     config, snapshot = project_agents_load(name)
@@ -1006,6 +1043,7 @@ def _opencode_agent_set(name, agent, selected, model):
         name, new_config, expected=snapshot.digest if snapshot.exists else vibe_storage.MISSING
     )
 
+
 def run_agent_selection(name, agent):
     """Prüft die Team- bzw. Projektauswahl und liefert das wirksame Modell.
 
@@ -1017,9 +1055,7 @@ def run_agent_selection(name, agent):
     state = vibe_paths.current().state
     if vibe_teams.configured(state):
         config, _snapshot = project_agents_load(name)
-        team_name = vibe_teams.resolve_team_name(
-            state, config["team"], per_workpackage=False
-        )
+        team_name = vibe_teams.resolve_team_name(state, config["team"], per_workpackage=False)
         agents = _global_agent_map()
         teams = vibe_teams.list_teams(state, list(agents), vibe_agent_name())
         team = next((entry for entry in teams if entry["name"] == team_name), None)
@@ -1027,11 +1063,7 @@ def run_agent_selection(name, agent):
             raise ValueError("Team '" + team_name + "' ist nicht definiert.")
         if agent not in {entry["name"] for entry in team["agents"]}:
             raise ValueError(
-                "Agent '"
-                + agent
-                + "' ist nicht Mitglied des gewählten Teams '"
-                + team_name
-                + "'."
+                "Agent '" + agent + "' ist nicht Mitglied des gewählten Teams '" + team_name + "'."
             )
         defaults = {member: (info.get("model") or "") for member, info in agents.items()}
         resolved = vibe_teams.resolve_models(
@@ -1048,6 +1080,7 @@ def run_agent_selection(name, agent):
                 f"Agent '{agent}' ist für dieses Projekt nicht ausgewählt oder nicht konfiguriert."
             )
     return config["modelle"].get(agent, "")
+
 
 def repair_project_agent(name, agent):
     """Setzt AGENT in .vibe/project.env ohne Anführungszeichen und erhält alle anderen Zeilen.
@@ -1079,6 +1112,7 @@ def repair_project_agent(name, agent):
         return
     vibe_storage.write_text(fp, updated, expected=snapshot.digest)
 
+
 def effective_agent(name, scope="global"):
     """Bereich, dessen Datei für einen Agentennamen tatsächlich gilt."""
     if not NAME_RE.match(name or ""):
@@ -1089,10 +1123,12 @@ def effective_agent(name, scope="global"):
         return "global"
     raise ValueError("Agent nicht gefunden: " + name)
 
+
 def agent_path(scope, name):
     if not NAME_RE.match(name or ""):
         raise ValueError("Name: nur a-z, 0-9, _ und -")
     return os.path.join(agent_dir(scope), name + ".md")
+
 
 def agent_read(scope, name):
     p = agent_path(scope, name)
@@ -1101,9 +1137,11 @@ def agent_read(scope, name):
     with open(p, encoding="utf-8") as fh:
         return fh.read()
 
+
 def agent_backup_dir(scope):
     paths = vibe_paths.current()
     return os.path.join(paths.agent_backups, safe(scope))
+
 
 def agent_backups(scope, name):
     """Vorhandene Sicherungen eines Agenten, älteste zuerst."""
@@ -1119,6 +1157,7 @@ def agent_backups(scope, name):
         if pattern.match(item)
     ]
 
+
 def agent_backup(scope, name):
     """Sichert die unveränderte Agentendatei im Bereichssicherungsordner.
 
@@ -1129,6 +1168,7 @@ def agent_backup(scope, name):
     if not vibe_storage.read_snapshot(p).exists:
         raise ValueError("Agent nicht gefunden: " + str(name))
     return vibe_storage.backup_file(p, agent_backup_dir(scope), label=name)
+
 
 def agent_restore(scope, name, backup=None):
     """Stellt eine Sicherung wieder her; ohne Angabe die neueste."""
@@ -1145,6 +1185,7 @@ def agent_restore(scope, name, backup=None):
         agent_backup_dir(scope), chosen, p, expected=expected, label=name
     )
 
+
 def agent_snapshot(scope, name):
     """Inhalt und Prüfsumme eines Agenten für konfliktfreies Speichern."""
     p = agent_path(scope, name)
@@ -1152,6 +1193,7 @@ def agent_snapshot(scope, name):
     if not snapshot.exists:
         raise ValueError("Agent nicht gefunden: " + name)
     return snapshot
+
 
 def agent_write(scope, name, text, create=False, expected=None):
     fm = agent_validate(text)
@@ -1180,6 +1222,7 @@ def agent_write(scope, name, text, create=False, expected=None):
         warn.append(notes["warning"])
     return warn
 
+
 def agent_delete(scope, name):
     p = agent_path(scope, name)
     # Sicherung und Löschen unter derselben Sperre: kein Speichervorgang kann
@@ -1191,6 +1234,7 @@ def agent_delete(scope, name):
         vibe_storage.backup_bytes(p, snapshot.data, agent_backup_dir(scope), label=name)
         os.remove(p)
 
+
 def agent_copy(scope, name, to_scope):
     if scope == to_scope:
         raise ValueError("Quelle und Ziel sind gleich.")
@@ -1198,6 +1242,7 @@ def agent_copy(scope, name, to_scope):
     if to_scope != "global" and _edit_grants_write(text):
         text = _rewrite_edit_block(text, write_dirs(to_scope))
     return agent_write(to_scope, name, text, create=True, expected=vibe_storage.MISSING)
+
 
 def agent_template(
     description,
@@ -1239,6 +1284,7 @@ def agent_template(
     ]
     return "\n".join(lines) + "\n"
 
+
 def profiles_load(return_snapshot=False):
     paths = vibe_paths.current()
     snapshot = vibe_storage.read_snapshot(paths.profiles_file)
@@ -1263,6 +1309,7 @@ def profiles_load(return_snapshot=False):
         d["aktiv"] = "default"
     return (d, snapshot) if return_snapshot else d
 
+
 def profiles_save(d, expected=None):
     paths = vibe_paths.current()
     os.makedirs(paths.state, exist_ok=True)
@@ -1270,9 +1317,11 @@ def profiles_save(d, expected=None):
         paths.profiles_file, json.dumps(d, indent=1, ensure_ascii=False), expected=expected
     )
 
+
 def profile_backup_dir():
     """Ablage der Sicherungen von profiles.json."""
     return os.path.join(vibe_paths.current().state, "profile-backups")
+
 
 def default_role_models():
     """Rolle → Modell des ersten globalen Agenten mit dieser Rolle.
@@ -1290,6 +1339,7 @@ def default_role_models():
         model = row.get("model") or ""
         result[role] = "" if model == "-" else model
     return result
+
 
 def profile_apply(name):
     d, before = profiles_load(return_snapshot=True)
@@ -1332,12 +1382,14 @@ def profile_apply(name):
     profiles_save(d, expected=before.digest if before.exists else vibe_storage.MISSING)
     return done, skipped
 
+
 def default_agent():
     """Erster global konfigurierter Agent mit der Rolle coder, sonst leer."""
     for agent, role in profiles_load().get("rollen", {}).items():
         if role == "coder":
             return agent
     return ""
+
 
 def _remap_project_agents(name, project):
     """Bildet die aktiven Agenten des Projekts auf lokale Agenten ab.

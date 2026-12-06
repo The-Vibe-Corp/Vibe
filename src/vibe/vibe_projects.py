@@ -50,12 +50,15 @@ NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 _pm: dict[str, Any] = {}
 
+
 def safe(name):
     return re.sub(r"[^A-Za-z0-9_-]", "_", name)
+
 
 def _real(path):
     """Vergleichspfad für Verzeichnisse; Symlink-Aliase gelten als gleich."""
     return os.path.realpath(os.path.abspath(os.path.expanduser(path)))
+
 
 def conf_extra():
     paths = vibe_paths.current()
@@ -64,6 +67,7 @@ def conf_extra():
             return [str(x) for x in json.load(f).get("roots", [])]
     except Exception:
         return []
+
 
 def roots():
     paths = vibe_paths.current()
@@ -78,9 +82,11 @@ def roots():
         out.append(p)
     return out
 
+
 def _project_rank(path, name):
     """Bevorzugt den echten Projektpfad gegenüber einem Symlink-Alias."""
     return (os.path.islink(path), os.path.basename(os.path.realpath(path)) != name)
+
 
 def _project_candidates(root):
     try:
@@ -103,6 +109,7 @@ def _project_candidates(root):
             continue
         yield n, p, real
 
+
 def _project_key(name, root, taken):
     """Macht gleiche Projektnamen aus mehreren Wurzeln eindeutig und stabil."""
     if name not in taken:
@@ -114,6 +121,7 @@ def _project_key(name, root, taken):
         key = f"{name}@{base}-{counter}"
         counter += 1
     return key
+
 
 def project_map():
     if _pm.get("t", 0) > time.time() - 2:
@@ -131,8 +139,10 @@ def project_map():
     _pm["t"], _pm["m"] = time.time(), m
     return m
 
+
 def projects():
     return list(project_map())
+
 
 def ppath(name):
     p = project_map().get(name)
@@ -140,8 +150,10 @@ def ppath(name):
         sys.exit(f"Projekt '{name}' nicht gefunden. Entwicklungsordner: {', '.join(roots())}")
     return p
 
+
 def penv(name):
     return vibe_storage.read_env_file(os.path.join(ppath(name), ".vibe", "project.env"))
+
 
 def ptype(name):
     p = ppath(name)
@@ -150,12 +162,14 @@ def ptype(name):
         return t
     return type_from_markers(p)
 
+
 def type_from_markers(project):
     """Erkennt den Projekttyp anhand von Datei-Markern im Projektordner."""
     for f, ty in TYPE_MARKERS:
         if os.path.exists(os.path.join(project, f)):
             return ty
     return "generic"
+
 
 def project_for_cwd():
     """Name und Pfad des Projekts, in dem der Aufruf läuft (oder None, None).
@@ -170,6 +184,7 @@ def project_for_cwd():
         if cwd == real or cwd.startswith(real + os.sep):
             return name, real
     return None, None
+
 
 def set_env_values(name, values, quote=True):
     """Ersetzt oder ergänzt Schlüssel in .vibe/project.env und erhält alle anderen Zeilen.
@@ -220,6 +235,7 @@ def set_env_values(name, values, quote=True):
             lines.append(line + newline)
     _write_text_atomic(fp, "".join(lines), expected=snapshot.digest)
 
+
 def copy_tree(src, dst, name):
     created = []
     if not os.path.isdir(src):
@@ -243,9 +259,11 @@ def copy_tree(src, dst, name):
             created.append(rel)
     return created
 
+
 def _write_text_atomic(path, text, expected=None):
     """Schreibt über die gemeinsame Storage-Schicht (V-005), nie halb geschrieben."""
     return vibe_storage.write_text(path, text, expected=expected)
+
 
 def ensure_gitignore(project):
     """Stellt sicher, dass ``.vibe/`` nicht versioniert wird (GH-48).
@@ -277,9 +295,11 @@ def ensure_gitignore(project):
     _write_text_atomic(path, updated, expected=expected)
     return "appended"
 
+
 def _detect_project_type(project):
     """Erkennt den Projekttyp anhand von Markern (ohne project.env)."""
     return type_from_markers(project)
+
 
 MANAGED_ENV_KEYS = (
     "TYPE",
@@ -292,6 +312,7 @@ MANAGED_ENV_KEYS = (
     "VERIFY_FULL",
 )
 
+
 def types():
     paths = vibe_paths.current()
     return (
@@ -303,6 +324,7 @@ def types():
         if os.path.isdir(paths.templates)
         else []
     )
+
 
 def write_dirs(name):
     """Erlaubte Schreibverzeichnisse des Projekts; ohne Datei gelten die Standards."""

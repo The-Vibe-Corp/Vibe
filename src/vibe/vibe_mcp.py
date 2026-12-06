@@ -204,9 +204,7 @@ def load(scope):
 
 def _require_known_layout(layout):
     if layout == vibe_opencode.LAYOUT_UNKNOWN:
-        raise ValueError(
-            "MCP-Schema nicht feststellbar; die Konfiguration wird nicht verändert."
-        )
+        raise ValueError("MCP-Schema nicht feststellbar; die Konfiguration wird nicht verändert.")
 
 
 def disabled_in_base(base):
@@ -1428,9 +1426,7 @@ def cli(action="list", name=None, scope="global", backup=None):
                 for row in reversed(rows):
                     print("  " + row)
                 print(
-                    col(
-                        "d", "Wiederherstellen: vibe mcp restore " + target_scope + " <sicherung>"
-                    )
+                    col("d", "Wiederherstellen: vibe mcp restore " + target_scope + " <sicherung>")
                 )
                 return
             result = restore(target_scope, chosen)

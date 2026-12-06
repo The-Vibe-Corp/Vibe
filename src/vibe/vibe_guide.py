@@ -495,8 +495,7 @@ def _project_agent(project):
         raise ValueError("Kein Agent konfiguriert: AGENT in .vibe/project.env setzen.")
     if not NAME_RE.match(agent):
         raise ValueError(
-            "Agentenname: nur Buchstaben, Ziffern, _ und - "
-            "(keine Leerzeichen oder Shellzeichen)."
+            "Agentenname: nur Buchstaben, Ziffern, _ und - (keine Leerzeichen oder Shellzeichen)."
         )
     return agent
 
@@ -645,8 +644,7 @@ def start_agent(
     agent = agent or _project_agent(project)
     if not NAME_RE.match(agent or ""):
         raise ValueError(
-            "Agentenname: nur Buchstaben, Ziffern, _ und - "
-            "(keine Leerzeichen oder Shellzeichen)."
+            "Agentenname: nur Buchstaben, Ziffern, _ und - (keine Leerzeichen oder Shellzeichen)."
         )
     prompt = agent_prompt(project, step_id, name=name, note=note)
     session = _session(name)

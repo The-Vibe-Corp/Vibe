@@ -2019,8 +2019,7 @@ def main(argv=None):
     if args.command == "prune":
         ended, running, unknown = prune_orphans(args.runtime, args.project or None, args.note)
         print(
-            f"{ended} verwaiste Einträge beendet, {running} laufen weiter, "
-            f"{unknown} nicht prüfbar."
+            f"{ended} verwaiste Einträge beendet, {running} laufen weiter, {unknown} nicht prüfbar."
         )
         return 0
     if args.command == "rotate":

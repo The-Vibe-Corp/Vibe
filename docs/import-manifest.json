@@ -1,6 +1,41 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-240",
+   "dateien": [
+    "src/vibe/vibe_agent_rules.py",
+    "src/vibe/vibe_agents.py",
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_cli_usage.py",
+    "src/vibe/vibe_costs.py",
+    "src/vibe/vibe_gates.py",
+    "src/vibe/vibe_git.py",
+    "src/vibe/vibe_github.py",
+    "src/vibe/vibe_guide.py",
+    "src/vibe/vibe_harness.py",
+    "src/vibe/vibe_issues.py",
+    "src/vibe/vibe_mcp.py",
+    "src/vibe/vibe_models.py",
+    "src/vibe/vibe_opencode.py",
+    "src/vibe/vibe_packages.py",
+    "src/vibe/vibe_paths.py",
+    "src/vibe/vibe_projects.py",
+    "src/vibe/vibe_questions.py",
+    "src/vibe/vibe_remote.py",
+    "src/vibe/vibe_runner.py",
+    "src/vibe/vibe_runs.py",
+    "src/vibe/vibe_sandbox.py",
+    "src/vibe/vibe_services.py",
+    "src/vibe/vibe_storage.py",
+    "src/vibe/vibe_teams.py",
+    "src/vibe/vibe_tickets.py",
+    "src/vibe/vibe_tmux.py",
+    "src/vibe/vibe_web.py"
+   ],
+   "datum": "2026-12-06",
+   "grund": "GH-240 (CORE-107): Interne Ticket- und Auditkennungen sind aus den Kommentaren und Docstrings der aus vibe_core hervorgegangenen Stellen entfernt: die Nutzungszeile fuer vibe github (AP9), der dashboard_health-Docstring (AP13) und der server_health-Kommentar (F19) in vibe_services sowie der print_gates_status-Docstring (AP10) in vibe_cli. Die beiden gleichnamigen Kennungen an den frueheren vibe_gates-/vibe_ui_config-Importriegeln entfielen bereits mit GH-236. Begruendungen bleiben inhaltlich erhalten; kein Verhalten aendert sich. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-236. Zusaetzlich ist das Paket src/vibe mit dem bereits konfigurierten ruff format (line-length 100) einheitlich formatiert, rein weissraumbezogen ohne inhaltliche Aenderung; 'ruff format --check src/vibe' laeuft ueber die Paket-/Full-Pruefung und den Unit-Test, bewusst ohne eigenen Workflow, damit der Branch keine Workflow-Datei beruehrt."
+  },
+  {
    "arbeitspaket": "GH-236",
    "dateien": [
     "src/vibe/vibe_agent_rules.py",
@@ -2613,14 +2648,14 @@
    "sha256": "66febb95048423fa0fd2510190310e44b1f0055a1593cfbd6eee68685ce2a782"
   },
   {
-   "bytes": 28728,
+   "bytes": 28723,
    "path": "src/vibe/vibe_agent_rules.py",
-   "sha256": "bc5bffd049192283d86f59d3d604d79c9284ae908bb5fffe350adc5518ae306b"
+   "sha256": "0b520f14471f6727f215c8c50b14d3453ac110ca470efcf0433e9cef2ba5572e"
   },
   {
-   "bytes": 56241,
+   "bytes": 56187,
    "path": "src/vibe/vibe_agents.py",
-   "sha256": "ad0de9a3859d9d585ca6d5cc58c4882f32e976f7cf96f2a91ff85b0f4493b6c4"
+   "sha256": "8a7ca5a3814446d8578e9065c3ecdbad6a06e1878807ba634ad3f3dc4ef14a3c"
   },
   {
    "bytes": 5158,
@@ -2628,9 +2663,9 @@
    "sha256": "43f66ea3d75320f293b193e4526171eff2ecb5232170a7fa26598b31ee5453ff"
   },
   {
-   "bytes": 100533,
+   "bytes": 100540,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "2c8fa85c6176aaef8969673915a2b61d652565d252fff2189a7cce45e86e5a2d"
+   "sha256": "28c5c61ae8e5ad73f04bdfc13893042094cd245446127e6c655abc0b840f898a"
   },
   {
    "bytes": 9915,
@@ -2648,44 +2683,44 @@
    "sha256": "2070d22350b5a9f8f7c06fa3253d3194c7e66a1c46a52807686ecbfefa4fcd46"
   },
   {
-   "bytes": 5792,
+   "bytes": 5786,
    "path": "src/vibe/vibe_cli_usage.py",
-   "sha256": "bcad5e950b96e1cb52fedbe2174805433fb01c4c31fd273bd193187a4107255d"
+   "sha256": "b1a24822683f2bc60b88da04896a3635ba693c32a53dbb6139889e2641cd2e5b"
   },
   {
-   "bytes": 19529,
+   "bytes": 19504,
    "path": "src/vibe/vibe_costs.py",
-   "sha256": "7fe89bc021a37862a574c3f8d7e5464baf2aea44818056d5b0510de336c7817b"
+   "sha256": "4c00cf2d9bbf15b551d9b9d7f984dc49a640f7f05b6877174ffec0351b49d498"
   },
   {
-   "bytes": 10504,
+   "bytes": 10479,
    "path": "src/vibe/vibe_gates.py",
-   "sha256": "ba3a1e2140524908958549150e2467ade935205db478773763ee7f3aa3753d72"
+   "sha256": "62a42ee8653b2fdbae092e64511cdc38d2095087614119de876b0cb6b7170808"
   },
   {
-   "bytes": 10656,
+   "bytes": 10668,
    "path": "src/vibe/vibe_git.py",
-   "sha256": "8a040976c987cb53823a122820125ae08689dd0a04dcc2cab2cadb5271c9925a"
+   "sha256": "d96073559a8a86fb242ed447f0ccdfe52df83533e48d21f72f9b5d8e2c676158"
   },
   {
-   "bytes": 84519,
+   "bytes": 84385,
    "path": "src/vibe/vibe_github.py",
-   "sha256": "216b1c662dfdd64f98a84a6c4ea99678a1d64b2154842213f8de5f8a788459c6"
+   "sha256": "68fe38756089e1bf6f57040b9bb8e365471b2c9ecaca479308f42f318928259a"
   },
   {
-   "bytes": 27625,
+   "bytes": 27595,
    "path": "src/vibe/vibe_guide.py",
-   "sha256": "725e7088c499cfa10130247d1d34657251ee4f985a7fd49deee452e5a1c77934"
+   "sha256": "f4df5f86a418d8e3b35e2e7f223de3ca4a48e6716eff1512d9bb920b7664be72"
   },
   {
-   "bytes": 28540,
+   "bytes": 28528,
    "path": "src/vibe/vibe_harness.py",
-   "sha256": "da123fe3a42632da258c6105acd13c85965062882265ab2fb55e25d51a41e2ca"
+   "sha256": "ba20b411ecc060f3e6d9eb2cbe91a9c1858206ad48a7106fa6c0a87aa6a16657"
   },
   {
-   "bytes": 21702,
+   "bytes": 21678,
    "path": "src/vibe/vibe_issues.py",
-   "sha256": "4ef8e3cd42191aca41e3a405858355e64df8a62645da9d76fe5f595bbcd5a3e6"
+   "sha256": "fd7931b262e1d234be5fe981cad0d0045198ef2880ae0549c87e9eff98bfc23b"
   },
   {
    "bytes": 22607,
@@ -2693,29 +2728,29 @@
    "sha256": "47e8176af9a3f417ac4d8e546dbebdddb8ffa9da78ad47315b5ad47e666eac1e"
   },
   {
-   "bytes": 56817,
+   "bytes": 56749,
    "path": "src/vibe/vibe_mcp.py",
-   "sha256": "d638b51e9112318885e6a6412e8c7c88cc661e01823dacf8381f806a65d850bb"
+   "sha256": "5922915859bea98942c9bb7d9ae39abe7835b8498448f58cc5b1b5adc222fd0b"
   },
   {
-   "bytes": 51636,
+   "bytes": 51626,
    "path": "src/vibe/vibe_models.py",
-   "sha256": "1280199927bf3ec8ee7dd73353ac65f1b7545182808a9f6fd887118b2055fe46"
+   "sha256": "3c617ecd76298fa106348c0262cf2368a697fa7f90a08450a0c06e948c165773"
   },
   {
-   "bytes": 14324,
+   "bytes": 14310,
    "path": "src/vibe/vibe_opencode.py",
-   "sha256": "6de3c81e788f32e285f06595806fc905a0f96a5d04ea2293167a95d61b55a2b4"
+   "sha256": "5db25b165171d68f4051af0ff045a23bc805e6e217bc46d0616d2d8dc5c80a84"
   },
   {
-   "bytes": 85333,
+   "bytes": 85295,
    "path": "src/vibe/vibe_packages.py",
-   "sha256": "26f4348e0ea2e74238f85250075603cd24bb57642eb355cb74e328ca756af029"
+   "sha256": "32dd296b950ef7f11f1f49043436f11377386ed374caa1e2df58a855cda79a26"
   },
   {
-   "bytes": 26336,
+   "bytes": 26307,
    "path": "src/vibe/vibe_paths.py",
-   "sha256": "4b07d9f4cbc113bcb8e76e7e2466803d6ed85c57cef3712a0ea1a79ab3072da4"
+   "sha256": "fcccd0d313c3cba9c4cab4a7a2192989668f69c8b992dad97b7405a6b27b49d4"
   },
   {
    "bytes": 5908,
@@ -2723,24 +2758,24 @@
    "sha256": "d1ef1377ad67d57ddbc1acc7af5f62f53ff54b99e7ef9dfab0b52fc2d1449dbc"
   },
   {
-   "bytes": 15737,
+   "bytes": 15759,
    "path": "src/vibe/vibe_projects.py",
-   "sha256": "fa96e28ae9941138641352cddc9e3fe620eaa5a1d79209d0bdeaf1c31bf39113"
+   "sha256": "64bf7a6300c76e5cb72eecb8c027bed243dc5feb3db4c26a9d728bdd69c69365"
   },
   {
-   "bytes": 12216,
+   "bytes": 12213,
    "path": "src/vibe/vibe_questions.py",
-   "sha256": "b706b482c251b6526d62a807f5f3d76c64419c4b8c028102cd4d16e8f741ad1e"
+   "sha256": "5dba87e0ad64408053e0410d1c8f34f7bce53c01b9e77190d2c7473e467aa3cd"
   },
   {
-   "bytes": 38686,
+   "bytes": 38405,
    "path": "src/vibe/vibe_remote.py",
-   "sha256": "364328556513c7448fcf418347645f58d44e24b8d391789807db084c0497a910"
+   "sha256": "8e4f257ceda3e17e63189930d5b181edf9db6220db630fa1c87111e0864fd361"
   },
   {
-   "bytes": 119489,
+   "bytes": 119099,
    "path": "src/vibe/vibe_runner.py",
-   "sha256": "502b52639f2d2fe8256481f3e8d4026424b53ad2925647d4921395f8d766d733"
+   "sha256": "3b8047b8b75247cae9c3a82278d4404d2324422d2656116288c2f159e6f8f280"
   },
   {
    "bytes": 5287,
@@ -2753,19 +2788,19 @@
    "sha256": "f7996a6e4d86ee48d5f90be1decea7af31c44e4424209a2be52dda66d60b89af"
   },
   {
-   "bytes": 83487,
+   "bytes": 83471,
    "path": "src/vibe/vibe_runs.py",
-   "sha256": "d33fc4f79f9e862b1ee6400be7d66d6fe549172d19b226bc4c62287b1cfd23b3"
+   "sha256": "6e7de23ec6d5d9d04562b016ce0eb9deeef42e89e416a079106e8f8dd82178a1"
   },
   {
-   "bytes": 55704,
+   "bytes": 55660,
    "path": "src/vibe/vibe_sandbox.py",
-   "sha256": "32f836eb25023d2d82390427d1c35b20f260f8849fee5bd9c386a8cf1612eced"
+   "sha256": "2401eaa4d3abfc9db60bdbf8153737b4b019982aec03039270840350364b89e1"
   },
   {
-   "bytes": 27947,
+   "bytes": 27824,
    "path": "src/vibe/vibe_services.py",
-   "sha256": "a43876fdf64db2c9b51db5e75564533fec02f8d1579f5745f38fa050f81340d9"
+   "sha256": "2a04aca00fc5977836490c742a3b5940e60169c4a73891500e51defa61f6c829"
   },
   {
    "bytes": 11533,
@@ -2773,24 +2808,24 @@
    "sha256": "af457e116af374c2409e8b3bef13e7df1befa6307a1c82b744d29ea0c41a1847"
   },
   {
-   "bytes": 30189,
+   "bytes": 30190,
    "path": "src/vibe/vibe_storage.py",
-   "sha256": "228a18794a999e2f7d8386884cef21896e009f33df557df88ec075c7c654f3f7"
+   "sha256": "856749f3fcd0af3a299b205f6a633b0ce613a197d0194ae9e940a139a5bb85f7"
   },
   {
-   "bytes": 14578,
+   "bytes": 14526,
    "path": "src/vibe/vibe_teams.py",
-   "sha256": "666795c87c56f3d064c06af6113c7afa61f63616534328588640921777812252"
+   "sha256": "ff0380d7ecf3565a124f7547ffa165a6b5a70edb4dd017bd6196dae9e5dce4b8"
   },
   {
-   "bytes": 30267,
+   "bytes": 30246,
    "path": "src/vibe/vibe_tickets.py",
-   "sha256": "a8f9671bbe710cb5928b6e4d996695e8ed8aede324d6132e5c0020d4d80b8be8"
+   "sha256": "fcc00004ebdfebde11ed46fb9d9749f19cb7850e31e352088ad82c5fb6d4135e"
   },
   {
-   "bytes": 11723,
+   "bytes": 11732,
    "path": "src/vibe/vibe_tmux.py",
-   "sha256": "c17cf371c82ebd76374b3be77f236e921739b2097a6ea782bd679a5f123cd95b"
+   "sha256": "1b61d90316e108df7167a9b5c6def831b6cdbc9037eb43954b09279e8563aea2"
   },
   {
    "bytes": 11635,
@@ -2803,9 +2838,9 @@
    "sha256": "b777921f9f8167349af87142135b2a892a878434053894e41b3c698c453b238a"
   },
   {
-   "bytes": 161985,
+   "bytes": 163525,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "313c112bd6a0314009bb77ba65da89ad760098c4969ac1d798cb60f1a0aedbbc"
+   "sha256": "fe656a83d7a6f35edcc36b5d49d3232c7660ab9f0b096dc56539a0cda05606de"
   },
   {
    "bytes": 34162,

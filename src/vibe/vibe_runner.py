@@ -690,7 +690,7 @@ def ensure_private_server(directory):
     if not url:
         _append_text(
             SERVER_FAILED_FILE,
-            "Der private opencode-Server hat keine gültige Serverdatei " "geschrieben.\n",
+            "Der private opencode-Server hat keine gültige Serverdatei geschrieben.\n",
         )
         stop_private_server()
         return False
@@ -948,8 +948,7 @@ def final_verify(capture=True):
     command = os.environ.get("VERIFY_FULL", "")
     if command and "TODO" in command:
         message = (
-            "ABBRUCH: VERIFY_FULL ist nur ein Platzhalter (TODO); es wird "
-            "keine Prüfung ausgeführt."
+            "ABBRUCH: VERIFY_FULL ist nur ein Platzhalter (TODO); es wird keine Prüfung ausgeführt."
         )
         if capture:
             return 3, message
@@ -1120,9 +1119,7 @@ def create_worktree():
                     )
                     return False
                 RECONNECT = 1
-                tee(
-                    "RECONNECT: Arbeitskopie %s (Branch %s) wird " "wiederverwendet." % (WT, BRANCH)
-                )
+                tee("RECONNECT: Arbeitskopie %s (Branch %s) wird wiederverwendet." % (WT, BRANCH))
                 GIT_CONFIG_DIGEST = git_config_digest()
                 return True
             _run_logged(
@@ -1353,12 +1350,7 @@ def _apply_package_team():
     MODEL = BASE_MODEL
     MODEL_ARGS = list(BASE_MODEL_ARGS)
     os.environ["OPENCODE_CONFIG_CONTENT"] = BASE_OPENCODE_CONFIG_CONTENT
-    if (
-        HARNESS != "opencode"
-        or not STATE
-        or vibe_teams is None
-        or not vibe_teams.configured(STATE)
-    ):
+    if HARNESS != "opencode" or not STATE or vibe_teams is None or not vibe_teams.configured(STATE):
         return 0
     config_path = os.path.join(P, ".vibe", "agents.json")
     try:
@@ -1372,9 +1364,7 @@ def _apply_package_team():
     if not ticket_team:
         return 0
     try:
-        team_name, team, resolved = _resolve_team_for_project(
-            STATE, project, ticket_team, HARNESS
-        )
+        team_name, team, resolved = _resolve_team_for_project(STATE, project, ticket_team, HARNESS)
     except ValueError as error:
         message = "Teamauswahl für %s ungültig: %s" % (ID, error)
         log_only(message)
@@ -1524,7 +1514,7 @@ def repair_round(finding, details, round_number, instruction=""):
         )
         if repair_class == "quota":
             REPAIR_ERROR = (
-                "Quota/Kontingent beim Reparaturauftrag für %s; der Lauf " "hält sofort an." % ID
+                "Quota/Kontingent beim Reparaturauftrag für %s; der Lauf hält sofort an." % ID
             )
         elif repair_class == "auth":
             REPAIR_ERROR = (
@@ -1798,7 +1788,7 @@ def _strip_comments(text):
                 index += 1
             if index + 1 >= length:
                 raise ValueError(
-                    "Nicht abgeschlossener Blockkommentar in der " "Inline-Konfiguration."
+                    "Nicht abgeschlossener Blockkommentar in der Inline-Konfiguration."
                 )
             index += 2
             result.append(" ")
@@ -1885,9 +1875,7 @@ def _read_project_agents_config(config_path):
     except FileNotFoundError:
         raw = "{}"
     except OSError as error:
-        raise ValueError(
-            "Die Agentenauswahl " + config_path + " ist nicht lesbar."
-        ) from error
+        raise ValueError("Die Agentenauswahl " + config_path + " ist nicht lesbar.") from error
     try:
         project = json.loads(raw)
     except ValueError as error:
@@ -1912,9 +1900,7 @@ def _resolve_team_for_project(teams_dir, project, ticket_team, harness):
         ticket_team if isinstance(ticket_team, str) else "",
         per_workpackage,
     )
-    teams = vibe_teams.list_teams(
-        teams_dir, list(agents), vibe_agents.vibe_agent_name()
-    )
+    teams = vibe_teams.list_teams(teams_dir, list(agents), vibe_agents.vibe_agent_name())
     team = next((entry for entry in teams if entry["name"] == team_name), None)
     if team is None:
         raise ValueError("Team '" + team_name + "' ist nicht definiert.")
@@ -1925,9 +1911,7 @@ def _resolve_team_for_project(teams_dir, project, ticket_team, harness):
     return team_name, team, resolved
 
 
-def merge_project_config(
-    config_path, platform_path, flag_path, teams_dir=None, ticket_team=""
-):
+def merge_project_config(config_path, platform_path, flag_path, teams_dir=None, ticket_team=""):
     """Lift the embedded merge script from vibe-run.sh into this module.
 
     Returns ``(merged_text, error_message)``. On success the effective flag
@@ -1951,9 +1935,7 @@ def merge_project_config(
             )
         except ValueError as error:
             return fail(str(error))
-        clean = {
-            name: model for name, model in resolved["agents"].items() if model
-        }
+        clean = {name: model for name, model in resolved["agents"].items() if model}
         opencode_models = {}
         opencode_disabled = []
         for name, entry in resolved["opencode"].items():
@@ -1968,15 +1950,13 @@ def merge_project_config(
         # konfiguration separat und bleibt hier unberührt.
         members = {entry["name"] for entry in _team["agents"]}
         team_disabled = sorted(
-            set(vibe_agents._global_agent_map())
-            - members
-            - set(vibe_teams.OPENCODE_AGENTS)
+            set(vibe_agents._global_agent_map()) - members - set(vibe_teams.OPENCODE_AGENTS)
         )
     else:
         models = project.get("modelle", {})
         if not isinstance(models, dict):
             return fail(
-                "'modelle' in der Agentenauswahl muss ein Objekt mit Agentenname " "und Modell sein."
+                "'modelle' in der Agentenauswahl muss ein Objekt mit Agentenname und Modell sein."
             )
         clean = {}
         for agent, model in models.items():
@@ -1988,13 +1968,15 @@ def merge_project_config(
             if not value:
                 continue
             if not _MODEL_RE.match(value):
-                return fail("Das Modell in der Agentenauswahl darf keine Leerzeichen " "enthalten.")
+                return fail("Das Modell in der Agentenauswahl darf keine Leerzeichen enthalten.")
             clean[agent] = value
         opencode = project.get("opencode", {})
         if opencode is None:
             opencode = {}
         if not isinstance(opencode, dict):
-            return fail("'opencode' in der Agentenauswahl muss ein Objekt mit " "general/explore sein.")
+            return fail(
+                "'opencode' in der Agentenauswahl muss ein Objekt mit general/explore sein."
+            )
         opencode_models = {}
         opencode_disabled = []
         for name in ("general", "explore"):
@@ -2003,17 +1985,18 @@ def merge_project_config(
                 continue
             if not isinstance(entry, dict):
                 return fail(
-                    "Der opencode-Eintrag '" + name + "' in der Agentenauswahl " "muss ein Objekt sein."
+                    "Der opencode-Eintrag '" + name + "' in der Agentenauswahl "
+                    "muss ein Objekt sein."
                 )
             aktiv = entry.get("aktiv", True)
             if not isinstance(aktiv, bool):
-                return fail("'aktiv' des opencode-Agenten '" + name + "' muss ein " "JSON-Bool sein.")
+                return fail("'aktiv' des opencode-Agenten '" + name + "' muss ein JSON-Bool sein.")
             modell = entry.get("modell", "")
             if modell is None:
                 modell = ""
             if not isinstance(modell, str):
                 return fail(
-                    "Das Modell des opencode-Agenten '" + name + "' muss eine " "Zeichenkette sein."
+                    "Das Modell des opencode-Agenten '" + name + "' muss eine Zeichenkette sein."
                 )
             modell = modell.strip()
             if modell and not _MODEL_RE.match(modell):
@@ -2031,14 +2014,14 @@ def merge_project_config(
             with open(flag_path, "w", encoding="utf-8") as handle:
                 handle.write("1\n")
         except OSError:
-            return fail("Die wirksame Projektkonfiguration konnte nicht vermerkt " "werden.")
+            return fail("Die wirksame Projektkonfiguration konnte nicht vermerkt werden.")
     merged = {}
     existing = os.environ.get("OPENCODE_CONFIG_CONTENT", "")
     if existing.strip():
         try:
             merged = json.loads(jsonc_to_json(existing))
         except ValueError:
-            return fail("OPENCODE_CONFIG_CONTENT ist keine mergefähige " "Inline-Konfiguration.")
+            return fail("OPENCODE_CONFIG_CONTENT ist keine mergefähige Inline-Konfiguration.")
         if not isinstance(merged, dict):
             return fail("OPENCODE_CONFIG_CONTENT muss ein JSON-Objekt sein.")
 
@@ -2058,7 +2041,7 @@ def merge_project_config(
             mapping[name] = entry
         elif not isinstance(entry, dict):
             raise ValueError(
-                "OPENCODE_CONFIG_CONTENT: Eintrag für '" + name + "' muss " "ein Objekt sein."
+                "OPENCODE_CONFIG_CONTENT: Eintrag für '" + name + "' muss ein Objekt sein."
             )
         entry[key] = value
 
@@ -2300,7 +2283,7 @@ def finish_closed_package():
     global BLOCK_REASON, PACKAGE_DONE
     if sync_work_notes() != 0:
         BLOCK_REASON = (
-            "Ticket-Nachweis für %s konnte nicht in den Projektordner " "geschrieben werden." % ID
+            "Ticket-Nachweis für %s konnte nicht in den Projektordner geschrieben werden." % ID
         )
         record_block(ID, BLOCK_REASON)
         tee("BLOCKIERT: %s" % BLOCK_REASON)
@@ -2454,9 +2437,7 @@ def _setup_paths(argv):
     RUNTIME = os.environ.get("VIBE_RUNTIME") or os.path.join(VIBE_ROOT, "_logs")
     OPENCODE_PORT = os.environ.get("VIBE_OPENCODE_PORT") or "4096"
     if not re.match(r"^[0-9]+$", OPENCODE_PORT) or not (1 <= int(OPENCODE_PORT) <= 65535):
-        sys.stderr.write(
-            "ABBRUCH: VIBE_OPENCODE_PORT muss eine Zahl zwischen 1 und 65535 " "sein.\n"
-        )
+        sys.stderr.write("ABBRUCH: VIBE_OPENCODE_PORT muss eine Zahl zwischen 1 und 65535 sein.\n")
         raise SystemExit(2)
     V = os.path.join(INSTALL, "verify")
     BIN = os.path.join(INSTALL, "src", "vibe")
@@ -2525,16 +2506,16 @@ def _load_settings(argv):
         return False
     AGENT = (argv[1] if len(argv) > 1 and argv[1] else "") or os.environ.get("AGENT", "")
     if not AGENT:
-        tee("ABBRUCH: Kein Agent angegeben (2. Argument oder AGENT in " ".vibe/project.env).")
+        tee("ABBRUCH: Kein Agent angegeben (2. Argument oder AGENT in .vibe/project.env).")
         return False
     if not re.match(r"^[A-Za-z0-9][A-Za-z0-9_-]*$", AGENT):
-        tee("ABBRUCH: Agentenname ungültig (erlaubt: Buchstaben, Ziffern, _ " "und -).")
+        tee("ABBRUCH: Agentenname ungültig (erlaubt: Buchstaben, Ziffern, _ und -).")
         return False
     MODEL = (argv[2] if len(argv) > 2 and argv[2] else "") or os.environ.get("VIBE_MODEL", "")
     MODEL_ARGS = []
     if MODEL:
         if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$", MODEL):
-            tee("ABBRUCH: Modellangabe ungültig (erlaubt: Buchstaben, Ziffern, " ". _ : / @ + -).")
+            tee("ABBRUCH: Modellangabe ungültig (erlaubt: Buchstaben, Ziffern, . _ : / @ + -).")
             return False
         MODEL_ARGS = ["--model", MODEL]
     CONTINUE_SESSION = os.environ.get("VIBE_CONTINUE_SESSION", "")
@@ -2551,10 +2532,7 @@ def _load_settings(argv):
     if os.path.isfile(HARNESS_CLI):
         rc, selected = _capture_stdout(_python(HARNESS_CLI, "selected", "--state", STATE))
         if rc != 0:
-            tee(
-                "ABBRUCH: Harness-Auswahl in %s/harness.json konnte nicht "
-                "gelesen werden." % STATE
-            )
+            tee("ABBRUCH: Harness-Auswahl in %s/harness.json konnte nicht gelesen werden." % STATE)
             return False
         HARNESS = selected
         if HARNESS not in ("opencode", "pi"):
@@ -2776,7 +2754,7 @@ def _setup_environment():
         elif rc == 1 and verdict == "off":
             SANDBOX_STATE = "off"
         else:
-            tee("ABBRUCH: Sandbox-Zustand nicht lesbar (Exit %s, Antwort " "'%s')." % (rc, verdict))
+            tee("ABBRUCH: Sandbox-Zustand nicht lesbar (Exit %s, Antwort '%s')." % (rc, verdict))
             return False
     elif os.environ.get("SANDBOX", "") not in ("", "off"):
         tee(
@@ -2829,9 +2807,9 @@ def _package_select_phase():
             pass
         PAUSED = 1
         if LAST_ID:
-            tee("PAUSE: Arbeitspaket %s beendet. Kein neues Paket " "gestartet." % LAST_ID)
+            tee("PAUSE: Arbeitspaket %s beendet. Kein neues Paket gestartet." % LAST_ID)
         else:
-            tee("PAUSE: Pause war vor dem Start angefordert. Kein " "Arbeitspaket gestartet.")
+            tee("PAUSE: Pause war vor dem Start angefordert. Kein Arbeitspaket gestartet.")
         return "break"
     DIRTY_NOW = work_note_noise(git.status_porcelain(P))
     if DIRTY_NOW and os.environ.get("VIBE_KEEP_CHANGES", "0") == "1":
@@ -2852,7 +2830,7 @@ def _package_select_phase():
         tee("Keine offenen Arbeitspakete mehr.")
         return "break"
     if ORDERED == 1:
-        tee("Auswahl aus projektweiser Priorisierung (PACKAGE_ORDER, " "verbindlich).")
+        tee("Auswahl aus projektweiser Priorisierung (PACKAGE_ORDER, verbindlich).")
     if RESUME_PACKAGE and ID != RESUME_PACKAGE:
         tee(
             "HINWEIS: Resume-Paket %s ist nicht mehr offen (geschlossen); "
@@ -2929,7 +2907,7 @@ def _package_prepare_phase():
     if os.path.isfile(RUNS_PY):
         STREAM_FILTER[:] = _build_stream_filter(with_run=True, with_worktree=True)
     if RECONNECT == 1:
-        log_only("RECONNECT: copy-notes übersprungen (Arbeitskopie ist " "kanonisch).")
+        log_only("RECONNECT: copy-notes übersprungen (Arbeitskopie ist kanonisch).")
     elif (
         _run_logged(
             _python(
@@ -2945,7 +2923,7 @@ def _package_prepare_phase():
         )
         != 0
     ):
-        block_reason_value = "Arbeitsnotizen konnten nicht in die Arbeitskopie " "übernommen werden."
+        block_reason_value = "Arbeitsnotizen konnten nicht in die Arbeitskopie übernommen werden."
         BLOCK_REASON = block_reason_value
         record_block(ID, block_reason_value)
         tee("BLOCKIERT: %s" % block_reason_value)
@@ -3097,8 +3075,7 @@ def _package_verify_phase():
     while True:
         if not guard_transported_files():
             block_reason_value = (
-                "Transportierte Konfiguration wurde verändert oder "
-                "entfernt: %s" % TAMPERED_FILE
+                "Transportierte Konfiguration wurde verändert oder entfernt: %s" % TAMPERED_FILE
             )
             BLOCK_REASON = block_reason_value
             record_block(ID, block_reason_value)
@@ -3202,8 +3179,7 @@ def _package_finish_phase():
             )
         else:
             block_reason_value = (
-                "GitHub-Abschluss für %s fehlgeschlagen "
-                "(Push/Merge-Request): %s" % (ID, reason)
+                "GitHub-Abschluss für %s fehlgeschlagen (Push/Merge-Request): %s" % (ID, reason)
             )
         BLOCK_REASON = block_reason_value
         record_block(ID, block_reason_value)
@@ -3247,8 +3223,7 @@ def _package_finish_phase():
             _append_text(LOG, REMOTE_PULL_OUT + "\n")
             reason = _first_line(REMOTE_PULL_OUT) or ("Details im Protokoll")
             block_reason_value = (
-                "Lokaler Git-Abschluss für %s fehlgeschlagen "
-                "(Fast-Forward): %s" % (ID, reason)
+                "Lokaler Git-Abschluss für %s fehlgeschlagen (Fast-Forward): %s" % (ID, reason)
             )
             BLOCK_REASON = block_reason_value
             record_block(ID, block_reason_value)
@@ -3319,7 +3294,7 @@ def _package_finish_phase():
                         )
                     )
                 return "finished"
-            pr_only_fallback("Auto-Merge nicht möglich (Merge-Request steht " "offen)")
+            pr_only_fallback("Auto-Merge nicht möglich (Merge-Request steht offen)")
             return "waiting"
         pr_only_fallback()
         return "waiting"
@@ -3358,8 +3333,7 @@ def _package_classify_retry():
             block_reason_value = "Quota/Kontingent bei %s; der Lauf hält sofort an." % ID
         else:
             block_reason_value = (
-                "Anmeldung/Autorisierung bei %s fehlgeschlagen; der "
-                "Lauf hält sofort an." % ID
+                "Anmeldung/Autorisierung bei %s fehlgeschlagen; der Lauf hält sofort an." % ID
             )
         BLOCK_REASON = block_reason_value
         record_block(ID, block_reason_value)
@@ -3384,8 +3358,7 @@ def _package_classify_retry():
     if RESUME_SESSION:
         tee(
             "Wiederhole %s nach Fehlerklasse '%s' (Versuch %s/%s); die "
-            "Session %s wird fortgesetzt."
-            % (ID, CLASS, ATTEMPT, TRIES_PER_ITEM, RESUME_SESSION)
+            "Session %s wird fortgesetzt." % (ID, CLASS, ATTEMPT, TRIES_PER_ITEM, RESUME_SESSION)
         )
     else:
         tee(
@@ -3459,7 +3432,7 @@ def _main(argv):
     _install_signal_handlers()
     PREFLIGHT_RC = preflight_with_assist("start", "")
     if PREFLIGHT_RC != 0:
-        tee("ABBRUCH: Preflight nicht bestanden. Es wurde kein Arbeitspaket " "gestartet.")
+        tee("ABBRUCH: Preflight nicht bestanden. Es wurde kein Arbeitspaket gestartet.")
         register_finish(2, "blocked")
         return 2
     BASE_BRANCH = git.symbolic_ref_short(P)
@@ -3528,7 +3501,7 @@ def _main(argv):
     if STOP == 1:
         report()
         register_finish(1, "blocked")
-        tee("ABBRUCH: Der Lauf ist blockiert. Siehe Abschlussbericht und " "Protokoll %s." % LOG)
+        tee("ABBRUCH: Der Lauf ist blockiert. Siehe Abschlussbericht und Protokoll %s." % LOG)
         return 1
     if PAUSED == 1:
         report()

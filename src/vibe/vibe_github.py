@@ -130,6 +130,7 @@ SCRYPT_R = 8
 SCRYPT_P = 1
 MAC_INFO = b"vibe-github-token-mac"
 
+
 # Gültige Branch-Namen (Git-Refname-Teilmenge): kein führendes "-", keine
 # Punkte-Sequenz, kein ".lock"-Ende, keine Leer- oder Steuerzeichen.
 def branch_name(value):
@@ -1012,7 +1013,7 @@ def checkout_branch(project_path, branch):
             project, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/" + branch
         )
         if rc_remote != 0:
-            raise ValueError("Branch nicht gefunden (lokal oder als " "origin/<branch>): " + branch)
+            raise ValueError("Branch nicht gefunden (lokal oder als origin/<branch>): " + branch)
         rc, out = git(project, "checkout", "-b", branch, "origin/" + branch)
     if rc != 0:
         return False, _auth_guidance(mask_embedded_credentials(out or "unbekannter Fehler"))
@@ -1181,8 +1182,7 @@ def integration_state(project_path, branch=None, base=None):
             branch = current_branch(project)
             if not branch:
                 state["message"] = (
-                    "Kein Branch ausgecheckt (detached HEAD): kein Abschluss "
-                    "auf veraltetem Stand."
+                    "Kein Branch ausgecheckt (detached HEAD): kein Abschluss auf veraltetem Stand."
                 )
                 return state
             base_ref = "origin/" + branch
@@ -1404,10 +1404,7 @@ def complete_package(project_path, branch, package_id=None, title=None):
             return (
                 True,
                 False,
-                (
-                    "Branch " + branch + " übertragen; "
-                    "Merge-Request fehlgeschlagen: " + str(error)
-                ),
+                ("Branch " + branch + " übertragen; Merge-Request fehlgeschlagen: " + str(error)),
                 result,
             )
         result["pr_url"] = request.get("url") or ""
@@ -1590,7 +1587,7 @@ def merge_pull_request(project_path, branch, package_id=None):  # pylint: disabl
                 result,
             )
         result["sha"] = str(merged.get("sha") or "")
-        return True, ("Merge-Request #" + str(number) + " automatisch gemergt " "(squash)."), result
+        return True, ("Merge-Request #" + str(number) + " automatisch gemergt (squash)."), result
     except Exception as error:  # noqa: BLE001; pylint: disable=broad-exception-caught
         return (
             False,
@@ -1902,17 +1899,20 @@ def github_env_path(name):
 
     return os.path.join(ppath(name), ".vibe", "project.env")
 
+
 def github_status(name):
     """Zustandsansicht mit bewusstem Fern-Abgleich: ls-remote (kein Merge)."""
     from vibe.vibe_projects import ppath  # pylint: disable=import-outside-toplevel
 
     return status(ppath(name))
 
+
 def github_branches(name):
     """Branch-Übersicht des Projekts."""
     from vibe.vibe_projects import ppath  # pylint: disable=import-outside-toplevel
 
     return branches(ppath(name))
+
 
 def github_link(name, url):
     """Neue/aktualisierte GitHub-Verknüpfung: Remote origin + Konfiguration."""
@@ -1932,9 +1932,7 @@ def github_link(name, url):
     # AP4 (T-G3): Upstream für lokale Branches mit origin-Pendant best effort
     # setzen; Fehler werden gesammelt und sind nicht fatal.
     upstream_errors = []
-    rc, out = git(
-        ppath(name), "for-each-ref", "refs/heads", "--format=%(refname:short)"
-    )
+    rc, out = git(ppath(name), "for-each-ref", "refs/heads", "--format=%(refname:short)")
     if rc == 0:
         for local_branch in out.splitlines():
             local_branch = local_branch.strip()
@@ -1962,6 +1960,7 @@ def github_link(name, url):
     set_env_values(name, values)
     return github_status(name)
 
+
 def github_unlink(name):
     """Löst die GitHub-Verknüpfung (Remote origin + Schlüssel) ohne Fremdänderungen."""
     from vibe.vibe_projects import ppath, set_env_values  # pylint: disable=import-outside-toplevel
@@ -1971,6 +1970,7 @@ def github_unlink(name):
         raise ValueError("Git-Remote konnte nicht entfernt werden: " + (out or "unbekannt"))
     set_env_values(name, {"GITHUB_ENABLED": "", "GITHUB_REPO": ""})
     return github_status(name)
+
 
 def github_pr(name, title=None, base=None, branch=None, confirm=False):
     """Merge-Request stellen; Push und API nur mit ausdrücklicher Freigabe."""
@@ -1987,10 +1987,7 @@ def github_pr(name, title=None, base=None, branch=None, confirm=False):
         raise ValueError("Kein Branch ausgecheckt: Merge-Request verweigert")
     if not confirm:
         planned_base = (
-            base
-            or config["base"]
-            or default_base(project)
-            or "(unbekannt; --base angeben)"
+            base or config["base"] or default_base(project) or "(unbekannt; --base angeben)"
         )
         return {
             "ok": False,

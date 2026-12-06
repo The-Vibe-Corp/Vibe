@@ -50,7 +50,8 @@ def child_exports(paths=None):
 def logpath(name, kind="run"):
     vibe_paths.current()
     return os.path.join(
-        vibe_paths.current().runtime, run_key(name) + (".verify.log" if kind == "verify" else ".log")
+        vibe_paths.current().runtime,
+        run_key(name) + (".verify.log" if kind == "verify" else ".log"),
     )
 
 

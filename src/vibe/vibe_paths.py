@@ -145,8 +145,7 @@ def validate_bind(value: Any) -> str:
         ) from exc
     if address.version != 4:
         raise ConfigError(
-            "IPv6-Bind-Adressen werden nicht unterstützt; der Heimnetz-"
-            f"Betrieb ist IPv4: {text!r}"
+            f"IPv6-Bind-Adressen werden nicht unterstützt; der Heimnetz-Betrieb ist IPv4: {text!r}"
         )
     return str(address)
 
@@ -636,9 +635,7 @@ _CURRENT_ENV_KEYS = (
 @functools.cache
 def _resolve_current(key: tuple[Optional[str], ...]) -> Paths:
     """Löst einen Umgebungsschlüssel genau einmal zu Pfaden auf."""
-    environ = {
-        name: value for name, value in zip(_CURRENT_ENV_KEYS, key) if value is not None
-    }
+    environ = {name: value for name, value in zip(_CURRENT_ENV_KEYS, key) if value is not None}
     return resolve(environ=environ)
 
 

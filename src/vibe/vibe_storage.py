@@ -64,6 +64,7 @@ def valid_branch_name(value):
         and not text.endswith((".lock", "/", "."))
     )
 
+
 # Dateisysteme, bei denen eine Ersetzung im selben Ordner als atomar gilt und
 # Unix-Dateirechte wirken (lokale Linux-Dateisysteme).
 ATOMIC_FILESYSTEMS = {

@@ -22,12 +22,15 @@ COSTS_MAX_PRICE = 1_000_000.0
 
 PRICE_FIELDS = ("input", "cached_input", "output")
 
+
 def _zero_tokens():
     return {"input": 0, "cached": 0, "output": 0}
+
 
 def _add_tokens(target, source):
     for field in ("input", "cached", "output"):
         target[field] += source[field]
+
 
 def _month_key(epoch):
     """Kalendermonat (YYYY-MM, UTC) einer Sitzung; unlesbare Zeit bleibt leer."""
@@ -39,9 +42,11 @@ def _month_key(epoch):
         return ""
     return time.strftime("%Y-%m", time.gmtime(value))
 
+
 def _month_bucket():
     """Zähler für einen Monat: Tokens, Kosten, Sitzungen."""
     return {"tokens": _zero_tokens(), "cost": 0.0, "sessions": 0}
+
 
 def _add_month(target, month, tokens, cost=0.0, sessions=0):
     """Fügt einem Monatszähler Tokens, Kosten und Sitzungen hinzu."""
@@ -50,11 +55,13 @@ def _add_month(target, month, tokens, cost=0.0, sessions=0):
     bucket["cost"] += cost
     bucket["sessions"] += sessions
 
+
 def _month_rows(months):
     """Monatsliste, neueste zuerst (additiv zu den bestehenden Feldern)."""
     return [
         dict(month=month, **_month_view(months[month])) for month in sorted(months, reverse=True)
     ]
+
 
 def _month_view(bucket):
     """Kopie eines Monatszählers ohne interne Referenzen."""
@@ -64,6 +71,7 @@ def _month_view(bucket):
         "sessions": bucket["sessions"],
     }
 
+
 def _int_tokens(value):
     """Nichtnegative Ganzzahl; kaputte Werte zählen als 0."""
     try:
@@ -71,6 +79,7 @@ def _int_tokens(value):
     except (TypeError, ValueError):
         return 0
     return number if number > 0 else 0
+
 
 def package_catalog(name):
     """Bekannte Paket-IDs mit Kurztitel aus dem Ticketspeicher.
@@ -88,8 +97,10 @@ def package_catalog(name):
             found.setdefault(pid, (record.get("title") or "")[:80])
     return found
 
+
 def package_ids(name):
     return set(package_catalog(name))
+
 
 def package_for_title(title, ids):
     """Ordnet einen Sitzungstitel dem genannten Paket zu.
@@ -109,6 +120,7 @@ def package_for_title(title, ids):
         if best is None or key < best[0]:
             best = (key, pid)
     return best[1] if best else ""
+
 
 def _normalize_price(price):
     """Prüft einen Preis (Euro je 1 Mio. Tokens) und liefert ihn als Zahlen."""
@@ -132,6 +144,7 @@ def _normalize_price(price):
         out[field] = number
     return out
 
+
 def _costs_data():
     """Nutzerpreise lesen; liefert (Daten, Snapshot) ohne still zu reparieren."""
     paths = vibe_paths.current()
@@ -141,14 +154,13 @@ def _costs_data():
     try:
         data = json.loads(snapshot.text)
     except ValueError:
-        raise ValueError(
-            "Preisdatei ist nicht lesbar (kein gültiges JSON): " + paths.costs_file
-        )
+        raise ValueError("Preisdatei ist nicht lesbar (kein gültiges JSON): " + paths.costs_file)
     if not isinstance(data, dict) or not isinstance(data.get("projects", {}), dict):
         raise ValueError("Preisdatei hat ein unbekanntes Format: " + paths.costs_file)
     data.setdefault("version", 1)
     data.setdefault("projects", {})
     return data, snapshot
+
 
 def _project_prices_from(data, name):
     entry = data["projects"].get(name)
@@ -165,15 +177,18 @@ def _project_prices_from(data, name):
             continue
     return out
 
+
 def project_prices(name):
     data, _ = _costs_data()
     return _project_prices_from(data, name)
+
 
 def _known_project(name):
     path = project_map().get(name)
     if not path:
         raise ValueError("Unbekanntes Projekt: " + str(name))
     return path
+
 
 def _normalize_prices(prices):
     """Validiert eine Preis-Map und liefert ``Modell-ID → Preis oder None``.
@@ -192,6 +207,7 @@ def _normalize_prices(prices):
             raise ValueError("Modellname ist ungültig: " + model[:60])
         normalized[model] = None if price is None else _normalize_price(price)
     return normalized
+
 
 def costs_set_prices(name, prices, expected=None):
     """Speichert Nutzerpreise für genau ein Projekt.
@@ -228,6 +244,7 @@ def costs_set_prices(name, prices, expected=None):
     )
     return project_prices(name)
 
+
 def costs_set_global_prices(prices):
     """Speichert persönliche globale Modellpreise im Zustandsordner.
 
@@ -244,6 +261,7 @@ def costs_set_global_prices(prices):
     )
     return global_prices()
 
+
 def global_prices():
     """Globale Nutzerpreise: Modell → ``{input, cached_input, output}``.
 
@@ -258,13 +276,10 @@ def global_prices():
         data = json.loads(snapshot.text)
     except ValueError:
         raise ValueError(
-            "Globale Preise sind nicht lesbar (kein gültiges JSON): "
-            + paths.global_prices_file
+            "Globale Preise sind nicht lesbar (kein gültiges JSON): " + paths.global_prices_file
         )
     if not isinstance(data, dict):
-        raise ValueError(
-            "Globale Preise haben ein unbekanntes Format: " + paths.global_prices_file
-        )
+        raise ValueError("Globale Preise haben ein unbekanntes Format: " + paths.global_prices_file)
     out = {}
     for model, price in data.items():
         try:
@@ -273,11 +288,13 @@ def global_prices():
             continue
     return out
 
+
 def _global_user_prices(name):
     """Nutzerpreise mit globalen Preisen: Projekt überlagert global."""
     merged = global_prices()
     merged.update(project_prices(name))
     return merged
+
 
 def _system_prices():
     """Optionale systemische Preise in Euro aus ``_toolchain/prices.json``.
@@ -307,6 +324,7 @@ def _system_prices():
             continue
     return out
 
+
 def _price_for(model, user_prices, system_prices, catalog):
     """Preis und Herkunft: Nutzer vor systemisch vor kostenlos vor unbekannt."""
     if model in user_prices:
@@ -318,6 +336,7 @@ def _price_for(model, user_prices, system_prices, catalog):
         return {"input": 0.0, "cached_input": 0.0, "output": 0.0}, "kostenlos"
     return {"input": 0.0, "cached_input": 0.0, "output": 0.0}, "unbekannt"
 
+
 def _cost_of(tokens, price):
     """Euro-Kosten; gecachte Eingabe wird zum Cachepreis gerechnet."""
     uncached = max(tokens["input"] - tokens["cached"], 0)
@@ -326,6 +345,7 @@ def _cost_of(tokens, price):
         + tokens["cached"] / COSTS_UNIT_TOKENS * price["cached_input"]
         + tokens["output"] / COSTS_UNIT_TOKENS * price["output"]
     )
+
 
 def _session_month(usage, costs, session_id):
     """Monat einer Session: gespeicherter Monat, sonst Flush-Zeitpunkt."""
@@ -338,6 +358,7 @@ def _session_month(usage, costs, session_id):
         if isinstance(fallback, str) and re.fullmatch(r"\d{4}-\d{2}", fallback):
             return fallback
     return ""
+
 
 def _project_stats(name, tickets, user_prices, system_prices, catalog):
     """Paket- und Modellstatistik aus den persistierten Paketkosten (GH-99).
@@ -459,10 +480,12 @@ def _project_stats(name, tickets, user_prices, system_prices, catalog):
         "monthly": _month_rows(total_months),
     }
 
+
 def _natural_key(value):
     return [
         int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", value or "")
     ]
+
 
 def costs_project(name):
     """Kostenübersicht eines Projekts aus den persistierten Paketkosten."""
@@ -486,6 +509,7 @@ def costs_project(name):
         "user_prices": project_prices(name),
         "global_prices": global_prices(),
     }
+
 
 def costs_overview():
     """Kostenübersicht aller Projekte aus den persistierten Paketkosten."""
@@ -527,8 +551,10 @@ def costs_overview():
         "global_prices": global_prices(),
     }
 
+
 def _num(value):
     return f"{int(value):,}".replace(",", ".")
+
 
 def _euro(value):
     return f"{value:,.4f}".replace(",", "X").replace(".", ",").replace("X", ".") + " €"

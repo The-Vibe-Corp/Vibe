@@ -102,9 +102,7 @@ def normalize_team(team):
     for position, entry in enumerate(agents):
         clean = _normalize_agent(entry, position)
         if clean["name"] in seen:
-            raise ValueError(
-                "Agent '" + clean["name"] + "' ist im Team '" + name + "' doppelt."
-            )
+            raise ValueError("Agent '" + clean["name"] + "' ist im Team '" + name + "' doppelt.")
         seen.add(clean["name"])
         clean_agents.append(clean)
     opencode = team.get("opencode", {})
@@ -132,7 +130,9 @@ def normalize_team(team):
             )
         enabled = entry.get("enabled", False)
         if not isinstance(enabled, bool):
-            raise ValueError("'enabled' des opencode-Agenten '" + agent + "' muss ein JSON-Bool sein.")
+            raise ValueError(
+                "'enabled' des opencode-Agenten '" + agent + "' muss ein JSON-Bool sein."
+            )
         clean_opencode[agent] = {
             "enabled": enabled,
             "model": _clean_model(entry.get("model", ""), "von '" + agent + "'"),
@@ -194,9 +194,7 @@ def save(state_dir, teams):
 
 def _synthesized_default(vibe_agent_name=""):
     agents = [{"name": vibe_agent_name, "model": ""}] if vibe_agent_name else []
-    return normalize_team(
-        {"name": DEFAULT_TEAM, "agents": agents, "opencode": _default_opencode()}
-    )
+    return normalize_team({"name": DEFAULT_TEAM, "agents": agents, "opencode": _default_opencode()})
 
 
 def list_teams(state_dir, agent_names, vibe_agent_name=""):
@@ -252,9 +250,7 @@ def save_team(state_dir, team, agent_names, vibe_model=""):
     for agent, entry in clean["opencode"].items():
         if entry["enabled"] and not entry["model"]:
             if not vibe_model:
-                raise ValueError(
-                    "Für den opencode-Agenten '" + agent + "' fehlt ein Modell."
-                )
+                raise ValueError("Für den opencode-Agenten '" + agent + "' fehlt ein Modell.")
             entry["model"] = vibe_model
     document = load(state_dir)
     teams = document["teams"]

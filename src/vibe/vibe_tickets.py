@@ -504,8 +504,7 @@ def normalize(record, require_done_proof=True):
         has_github = out["github"] is not None
         if not has_test or not (has_commit or has_github):
             raise ValueError(
-                "Erledigt erfordert das test-Feld sowie commit oder github-Bezug "
-                "(ID " + tid + ")"
+                "Erledigt erfordert das test-Feld sowie commit oder github-Bezug (ID " + tid + ")"
             )
 
     return out
@@ -762,7 +761,7 @@ def mark_github_deletion(project, number):
     """Vermerkt eine Issue-Nummer als Tombstone (dedupliziert, atomar)."""
     number = int(number)
     _mutate_deletions(
-        project, lambda current: (current + [number] if number not in current else current)
+        project, lambda current: current + [number] if number not in current else current
     )
 
 

@@ -100,9 +100,7 @@ def load(state: Optional[str] = None) -> tuple[dict[str, Any], str]:
     except (OSError, ValueError) as error:
         return {}, "Schrankeneinstellung %s ist ungültig: %s" % (target, error)
     if not isinstance(data, dict):
-        return {}, (
-            "Schrankeneinstellung %s ist ungültig: erwartet wird ein " "JSON-Objekt." % target
-        )
+        return {}, ("Schrankeneinstellung %s ist ungültig: erwartet wird ein JSON-Objekt." % target)
     return data, ""
 
 

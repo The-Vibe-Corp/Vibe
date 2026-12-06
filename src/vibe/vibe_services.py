@@ -233,8 +233,7 @@ def project_detail(vibe, paths, name):
         data["team_error"] = str(error)
     try:
         data["teams"] = [
-            team["name"]
-            for team in vibe_teams.list_teams(vibe_paths.current().state, [], "")
+            team["name"] for team in vibe_teams.list_teams(vibe_paths.current().state, [], "")
         ]
     except Exception as error:  # noqa: BLE001; pylint: disable=broad-exception-caught
         data["teams_error"] = str(error)
@@ -302,9 +301,7 @@ def guide_info(vibe, name):
     """Zustand des Projektassistenten inklusive laufendem Agentenauftrag."""
     path = vibe.ppath(name)
     data = vibe_guide.state(path, name=name)
-    status = vibe_guide.agent_status(
-        path, name=name, log_dir=vibe_paths.current().runtime
-    )
+    status = vibe_guide.agent_status(path, name=name, log_dir=vibe_paths.current().runtime)
     data["agent"] = {
         "session": status["session"],
         "running": status["running"],
@@ -386,9 +383,7 @@ def _global_agent_rows(vibe):
         rows = vibe.agents_all()
     except Exception:  # noqa: BLE001; pylint: disable=broad-exception-caught
         return []
-    return [
-        row for row in rows if isinstance(row, dict) and row.get("scope") == "global"
-    ]
+    return [row for row in rows if isinstance(row, dict) and row.get("scope") == "global"]
 
 
 def teams_info(vibe):
@@ -420,9 +415,7 @@ def teams_info(vibe):
         agent_status = vibe.vibe_agent_status()
     except Exception:  # noqa: BLE001; pylint: disable=broad-exception-caught
         agent_status = {}
-    return vibe_teams.team_view(
-        state, inventory, models, details, agent_status, harness
-    )
+    return vibe_teams.team_view(state, inventory, models, details, agent_status, harness)
 
 
 def project_team_info(vibe, name):
@@ -457,9 +450,7 @@ def project_team_info(vibe, name):
             {"name": team["name"], "is_default": team["name"] == vibe_teams.DEFAULT_TEAM}
             for team in view["teams"]
         ]
-        detail = next(
-            (team for team in view["teams"] if team["name"] == settings["team"]), None
-        )
+        detail = next((team for team in view["teams"] if team["name"] == settings["team"]), None)
         harness = view["harness"]
         try:
             records = vibe_tickets.load(vibe.ppath(name))
@@ -634,7 +625,7 @@ def dashboard_health(bind=None, port=None):
     """Health-Antwort des eigenen Dashboards; fremde Dienste zählen nicht.
 
     Der Health-Endpunkt ist absichtlich ohne Token lesbar. ``bind``/``port``
-    erlauben die Abfrage gegen erneut aufgelöste Werte (AP13: ui.json). Zusätzlich
+    erlauben die Abfrage gegen erneut aufgelöste Werte. Zusätzlich
     zur App-Kennung muss die Instanzkennung der laufenden Laufzeit entsprechen;
     ein fremder Dienst auf dem Port wird dadurch nicht für vibe gehalten.
     """
@@ -670,11 +661,9 @@ def server_health():
         password = ""
     headers = None
     if password:
-        # Der lokale opencode-Server ist seit F19 mit Basic-Auth geschützt.
+        # Der lokale opencode-Server ist mit Basic-Auth geschützt.
         # Ohne Anmeldung würde der Gesundheitscheck fälschlich "aus" melden.
-        token = base64.b64encode(
-            ("opencode:" + password).encode("utf-8")
-        ).decode("ascii")
+        token = base64.b64encode(("opencode:" + password).encode("utf-8")).decode("ascii")
         headers = {"Authorization": "Basic " + token}
     # opencode v2 antwortet auf /api/info mit Version und Prozessdaten; der
     # frühere Endpunkt /global/health wird nur noch ohne Kennwort als

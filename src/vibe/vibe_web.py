@@ -827,8 +827,7 @@ def start_continue(name):
     session = str(state.get("session") or "").strip()
     if not session:
         return False, (
-            "Keine erfasste Session zum Fortsetzen: Der letzte Lauf hat "
-            "keine Session hinterlassen."
+            "Keine erfasste Session zum Fortsetzen: Der letzte Lauf hat keine Session hinterlassen."
         )
     try:
         selected = vibe_harness.read_selection(vibe_paths.current().state)
@@ -984,15 +983,11 @@ def team_names():
         agents = [
             row["name"]
             for row in vibe.agents_all()
-            if isinstance(row, dict)
-            and row.get("scope") == "global"
-            and row.get("name")
+            if isinstance(row, dict) and row.get("scope") == "global" and row.get("name")
         ]
         return [
             team["name"]
-            for team in vibe.list_teams(
-                vibe_paths.current().state, agents, vibe.vibe_agent_name()
-            )
+            for team in vibe.list_teams(vibe_paths.current().state, agents, vibe.vibe_agent_name())
         ]
     except Exception:  # noqa: BLE001; pylint: disable=broad-exception-caught
         return [vibe.DEFAULT_TEAM]
@@ -1061,9 +1056,7 @@ def _gates_view(project=None):
     result = vibe_gates.gates_view(vibe_paths.current().state, folder)
     global_data, _problem = vibe_gates.load(vibe_paths.current().state)
     env_data = (
-        vibe_storage.read_env_file(os.path.join(folder, ".vibe", "project.env"))
-        if folder
-        else {}
+        vibe_storage.read_env_file(os.path.join(folder, ".vibe", "project.env")) if folder else {}
     )
     gates, defaults, overrides, globals_ = {}, {}, {}, {}
     for key, default in vibe_gates.DEFAULTS.items():
@@ -1167,7 +1160,7 @@ def _runs_cleanup():
     return {
         "ok": True,
         **result,
-        "message": f"{removed} abgeschlossene Läufe entfernt, " f"{remaining} bleiben im Register",
+        "message": f"{removed} abgeschlossene Läufe entfernt, {remaining} bleiben im Register",
     }
 
 
@@ -1204,7 +1197,7 @@ def _runs_prune():
         lines.append(f"Verwaist beendet: {run_id} (Sitzung {session} fehlt)")
         ended += 1
     lines.append(
-        f"{ended} verwaiste Einträge beendet, {running} laufen weiter, " f"{unknown} nicht prüfbar."
+        f"{ended} verwaiste Einträge beendet, {running} laufen weiter, {unknown} nicht prüfbar."
     )
     return {"ok": True, "ended": ended, "running": running, "unknown": unknown, "lines": lines}
 
@@ -1222,9 +1215,7 @@ def _sessions_set(action, limit, project=None):
     if action != "limit":
         return {
             "ok": False,
-            "message": (
-                "Unbekannte Aktion für /api/sessions: 'continue' oder 'limit' " "erwartet."
-            ),
+            "message": ("Unbekannte Aktion für /api/sessions: 'continue' oder 'limit' erwartet."),
         }
     if (
         isinstance(limit, bool)
@@ -1233,9 +1224,7 @@ def _sessions_set(action, limit, project=None):
     ):
         return {
             "ok": False,
-            "message": (
-                f"Session-Limit muss 1 bis {vibe_runs.SESSION_LIMIT_MAX} sein: " f"{limit!r}"
-            ),
+            "message": (f"Session-Limit muss 1 bis {vibe_runs.SESSION_LIMIT_MAX} sein: {limit!r}"),
         }
     try:
         registry = vibe_runs.SessionRegistry(vibe_paths.current().runtime)
@@ -1649,9 +1638,7 @@ class H(BaseHTTPRequestHandler):
             if u.path == "/api/project":
                 return self._send(
                     200,
-                    vibe_services.project_detail(
-                        vibe, vibe_paths.current(), known(q["name"][0])
-                    ),
+                    vibe_services.project_detail(vibe, vibe_paths.current(), known(q["name"][0])),
                 )
             if u.path == "/api/roots":
                 return self._send(200, vibe_services.roots_info(vibe))
@@ -1662,9 +1649,7 @@ class H(BaseHTTPRequestHandler):
             if u.path == "/api/teams":
                 return self._send(200, vibe_services.teams_info(vibe))
             if u.path == "/api/project-team":
-                return self._send(
-                    200, vibe_services.project_team_info(vibe, known(q["name"][0]))
-                )
+                return self._send(200, vibe_services.project_team_info(vibe, known(q["name"][0])))
             if u.path == "/api/costs":
                 n = q.get("name", [""])[0]
                 return self._send(200, vibe.costs_project(known(n)) if n else vibe.costs_overview())
@@ -1945,9 +1930,7 @@ class H(BaseHTTPRequestHandler):
                     per_workpackage = body.get("per_workpackage")
                     if per_workpackage is not None and not isinstance(per_workpackage, bool):
                         raise ValueError("'per_workpackage' muss wahr oder falsch sein.")
-                    vibe.project_team_set(
-                        name, team=team, per_workpackage=per_workpackage
-                    )
+                    vibe.project_team_set(name, team=team, per_workpackage=per_workpackage)
                     result = vibe_services.project_team_info(vibe, name)
                     result["message"] = "Teamauswahl gespeichert"
                     return self._send(200, result)
@@ -2004,7 +1987,7 @@ class H(BaseHTTPRequestHandler):
                     result = {
                         "ok": False,
                         "message": (
-                            "Unbekannte Aktion für /api/package: nur 'close' " "wird unterstützt."
+                            "Unbekannte Aktion für /api/package: nur 'close' wird unterstützt."
                         ),
                     }
                 else:
@@ -2103,7 +2086,9 @@ class H(BaseHTTPRequestHandler):
                             vibe_ui_config.clear_password(vibe_paths.current().state)
                             msg = "Kennwort entfernt"
                         else:
-                            vibe_ui_config.set_password(vibe_paths.current().state, body.get("password"))
+                            vibe_ui_config.set_password(
+                                vibe_paths.current().state, body.get("password")
+                            )
                             msg = "Kennwort gesetzt"
                     else:
                         ok, msg = False, "Unbekannte Aktion"
@@ -2130,26 +2115,34 @@ class H(BaseHTTPRequestHandler):
                 # fremde oder während eines aktiven Laufs.
                 session = str(body.get("session") or "")
                 if body.get("action") != "continue":
-                    ok, msg = False, (
-                        "Unbekannte Aktion für /api/sessions: nur 'continue' wird unterstützt."
+                    ok, msg = (
+                        False,
+                        ("Unbekannte Aktion für /api/sessions: nur 'continue' wird unterstützt."),
                     )
                 else:
                     entry = vibe_runs.SessionRegistry(vibe_paths.current().runtime).get(session)
                     project = vibe._real(vibe.ppath(name))  # pylint: disable=protected-access
                     if not entry or os.path.realpath(str(entry.get("project") or "")) != project:
-                        ok, msg = False, (
-                            f"Session '{session}' ist für Projekt '{name}' " "nicht im Register."
+                        ok, msg = (
+                            False,
+                            (f"Session '{session}' ist für Projekt '{name}' nicht im Register."),
                         )
                     elif run_is_active(name):
-                        ok, msg = False, (
-                            "Fortsetzen ist nur bei gestopptem Lauf möglich; "
-                            "für dieses Projekt läuft bereits ein Lauf."
+                        ok, msg = (
+                            False,
+                            (
+                                "Fortsetzen ist nur bei gestopptem Lauf möglich; "
+                                "für dieses Projekt läuft bereits ein Lauf."
+                            ),
                         )
                     elif not session_resume_supported():
-                        ok, msg = False, (
-                            "Fortsetzen ist bei Pi nicht möglich: Pi läuft im "
-                            "Print-Modus (--no-session) ohne fortsetzbare "
-                            "Session; es wurde nichts gestartet."
+                        ok, msg = (
+                            False,
+                            (
+                                "Fortsetzen ist bei Pi nicht möglich: Pi läuft im "
+                                "Print-Modus (--no-session) ohne fortsetzbare "
+                                "Session; es wurde nichts gestartet."
+                            ),
                         )
                     else:
                         # AP4 (T-W1): Worktree-Anhang der Session an den
@@ -2180,12 +2173,15 @@ class H(BaseHTTPRequestHandler):
             elif u.path == "/api/verify":
                 mode = body.get("mode")
                 if mode not in vibe.VERIFY_MODES:
-                    ok, msg = False, (
-                        "Unbekannter Prüfmodus: "
-                        + str(mode)
-                        + " (erlaubt: "
-                        + ", ".join(vibe.VERIFY_MODES)
-                        + ")"
+                    ok, msg = (
+                        False,
+                        (
+                            "Unbekannter Prüfmodus: "
+                            + str(mode)
+                            + " (erlaubt: "
+                            + ", ".join(vibe.VERIFY_MODES)
+                            + ")"
+                        ),
                     )
                 else:
                     ok, msg = vibe_services.verify_bg(vibe, name, mode)
@@ -2367,10 +2363,13 @@ class H(BaseHTTPRequestHandler):
                         for k, v in pm.items()
                         if p and os.path.dirname(v) == os.path.abspath(os.path.expanduser(p))
                     ]
-                    ok, msg = True, (
-                        f"{len(found)} Projekt(e) in {p}: {', '.join(found) or '-'}"
-                        if act == "add"
-                        else "OK"
+                    ok, msg = (
+                        True,
+                        (
+                            f"{len(found)} Projekt(e) in {p}: {', '.join(found) or '-'}"
+                            if act == "add"
+                            else "OK"
+                        ),
                     )
                 except ValueError as e:
                     ok, msg = False, str(e)
@@ -2643,8 +2642,9 @@ class H(BaseHTTPRequestHandler):
                             text=body.get("text") or "",
                             by="web",
                         )
-                        ok, msg = True, "Antwort gespeichert: " + (
-                            answer["option_text"] or answer["text"]
+                        ok, msg = (
+                            True,
+                            "Antwort gespeichert: " + (answer["option_text"] or answer["text"]),
                         )
                     else:
                         ok, msg = False, "Unbekannte Aktion"
@@ -2656,10 +2656,14 @@ class H(BaseHTTPRequestHandler):
                 state = None
                 try:
                     if act == "on":
-                        state = vibe_autonomous.set_enabled(vibe_paths.current().runtime, name, True)
+                        state = vibe_autonomous.set_enabled(
+                            vibe_paths.current().runtime, name, True
+                        )
                         ok, msg = True, "Autonomer Modus für " + name + " aktiviert"
                     elif act == "off":
-                        state = vibe_autonomous.set_enabled(vibe_paths.current().runtime, name, False)
+                        state = vibe_autonomous.set_enabled(
+                            vibe_paths.current().runtime, name, False
+                        )
                         ok, msg = True, "Autonomer Modus für " + name + " ausgeschaltet"
                     else:
                         ok, msg = False, "Unbekannte Aktion"
@@ -2722,7 +2726,10 @@ class H(BaseHTTPRequestHandler):
                         extra["agent"] = started
                     elif act == "draft_apply":
                         result = vibe_guide.draft_apply(
-                            path, body.get("step", ""), name=name, templates_dir=vibe_paths.current().templates
+                            path,
+                            body.get("step", ""),
+                            name=name,
+                            templates_dir=vibe_paths.current().templates,
                         )
                         ok, msg = True, "Entwurf übernommen. " + result["message"]
                         extra["guide"] = result
@@ -2768,10 +2775,13 @@ class H(BaseHTTPRequestHandler):
                 elif act == "create":
                     try:
                         created = vibe.agents_file_create(name)
-                        ok, msg = True, (
-                            "AGENTS.md aus der Vorlage angelegt"
-                            if created != "kept"
-                            else "AGENTS.md war bereits vorhanden"
+                        ok, msg = (
+                            True,
+                            (
+                                "AGENTS.md aus der Vorlage angelegt"
+                                if created != "kept"
+                                else "AGENTS.md war bereits vorhanden"
+                            ),
                         )
                     except ValueError as e:
                         ok, msg = False, str(e)
@@ -2792,10 +2802,13 @@ class H(BaseHTTPRequestHandler):
                 elif act == "create":
                     try:
                         created = vibe.global_agents_create()
-                        ok, msg = True, (
-                            "Vorlage angelegt"
-                            if created != "kept"
-                            else "Vorlage war bereits vorhanden"
+                        ok, msg = (
+                            True,
+                            (
+                                "Vorlage angelegt"
+                                if created != "kept"
+                                else "Vorlage war bereits vorhanden"
+                            ),
                         )
                     except ValueError as e:
                         ok, msg = False, str(e)
@@ -2843,10 +2856,13 @@ class H(BaseHTTPRequestHandler):
                         )
                         vibe.set_env_values(name, {vibe_packages.ORDER_KEY: " ".join(order)})
                         # F29: ok gehört zur Antwort, sonst UnboundLocalError.
-                        ok, msg = True, (
-                            "Priorisierung gespeichert"
-                            if order
-                            else "Leere Priorisierung gespeichert (Standardordnung)"
+                        ok, msg = (
+                            True,
+                            (
+                                "Priorisierung gespeichert"
+                                if order
+                                else "Leere Priorisierung gespeichert (Standardordnung)"
+                            ),
                         )
                     elif act == "clear":
                         vibe.set_env_values(name, {vibe_packages.ORDER_KEY: ""})
@@ -2876,15 +2892,18 @@ class H(BaseHTTPRequestHandler):
             elif u.path == "/api/agent_template":
                 scope = known_scope(body.get("scope", "global"))
                 dirs = vibe.write_dirs(scope) if scope != "global" else None
-                ok, msg = True, vibe.agent_template(
-                    body.get("description", ""),
-                    body.get("mode", "subagent"),
-                    body.get("model", ""),
-                    body.get("temperature", ""),
-                    body.get("steps", ""),
-                    body.get("perm", "lesen"),
-                    body.get("prompt", ""),
-                    write_dirs=dirs,
+                ok, msg = (
+                    True,
+                    vibe.agent_template(
+                        body.get("description", ""),
+                        body.get("mode", "subagent"),
+                        body.get("model", ""),
+                        body.get("temperature", ""),
+                        body.get("steps", ""),
+                        body.get("perm", "lesen"),
+                        body.get("prompt", ""),
+                        write_dirs=dirs,
+                    ),
                 )
             elif u.path == "/api/agent":
                 act = body.get("action")
@@ -2996,8 +3015,9 @@ class H(BaseHTTPRequestHandler):
                         snapshot = vibe.agent_snapshot(scope, an)
                         extra["text"] = snapshot.text
                         extra["digest"] = snapshot.digest
-                        ok, msg = True, "Gespeichert" + (
-                            " – Hinweis: " + " ".join(warn) if warn else ""
+                        ok, msg = (
+                            True,
+                            "Gespeichert" + (" – Hinweis: " + " ".join(warn) if warn else ""),
                         )
                     elif act == "backup":
                         vibe.agent_backup(scope, an)
@@ -3030,10 +3050,13 @@ class H(BaseHTTPRequestHandler):
                     elif act == "scaffold":
                         # AP03: Prompt-Gerüst für Aufgabe, Ergebnis und Grenzen.
                         # Es wird nur zurückgegeben, nie geschrieben.
-                        ok, msg = True, vibe.agent_prompt_scaffold(
-                            body.get("aufgabe", ""),
-                            body.get("ergebnis", ""),
-                            body.get("grenzen", ""),
+                        ok, msg = (
+                            True,
+                            vibe.agent_prompt_scaffold(
+                                body.get("aufgabe", ""),
+                                body.get("ergebnis", ""),
+                                body.get("grenzen", ""),
+                            ),
                         )
                     elif act == "restore":
                         vibe.agent_restore(scope, an, body.get("backup") or None)
@@ -3061,10 +3084,13 @@ class H(BaseHTTPRequestHandler):
                             bool(body.get("create")),
                             expected=body.get("expected"),
                         )
-                        ok, msg = True, (
-                            "Gespeichert in "
-                            + p
-                            + " (Sicherung in config-backups). opencode liest die Konfiguration beim nächsten Start."
+                        ok, msg = (
+                            True,
+                            (
+                                "Gespeichert in "
+                                + p
+                                + " (Sicherung in config-backups). opencode liest die Konfiguration beim nächsten Start."
+                            ),
                         )
                     elif act == "delete":
                         vibe_mcp.delete(scope, name)
@@ -3091,9 +3117,12 @@ class H(BaseHTTPRequestHandler):
                         data = body.get("data") or {}
                         new_profiles = data.get("profile")
                         if isinstance(new_profiles, dict) and new_profiles.get("default"):
-                            ok, msg = False, (
-                                "Das Default-Profil bildet die Agent-Einstellungen "
-                                "ab und ist nicht direkt editierbar."
+                            ok, msg = (
+                                False,
+                                (
+                                    "Das Default-Profil bildet die Agent-Einstellungen "
+                                    "ab und ist nicht direkt editierbar."
+                                ),
                             )
                         else:
                             if isinstance(new_profiles, dict):
@@ -3104,20 +3133,29 @@ class H(BaseHTTPRequestHandler):
                             ok, msg = True, "Profile gespeichert"
                     elif act == "use":
                         done, skipped = vibe.profile_apply(body.get("profile", ""))
-                        ok, msg = True, "Angewendet: " + "; ".join(done) + (
-                            " | übersprungen: " + "; ".join(skipped) if skipped else ""
+                        ok, msg = (
+                            True,
+                            "Angewendet: "
+                            + "; ".join(done)
+                            + (" | übersprungen: " + "; ".join(skipped) if skipped else ""),
                         )
                     elif act == "create":
                         name = str(body.get("name") or "")
                         if not re.fullmatch(r"[A-Za-z0-9 _-]{1,40}", name):
-                            ok, msg = False, (
-                                "Profilname: 1–40 Zeichen aus Buchstaben, Ziffern, "
-                                "Leerzeichen, _ und -."
+                            ok, msg = (
+                                False,
+                                (
+                                    "Profilname: 1–40 Zeichen aus Buchstaben, Ziffern, "
+                                    "Leerzeichen, _ und -."
+                                ),
                             )
                         elif name in vibe.STANDARD_PROFILES:
-                            ok, msg = False, (
-                                "'" + name + "' ist ein Standardprofil und kann "
-                                "nicht angelegt werden."
+                            ok, msg = (
+                                False,
+                                (
+                                    "'" + name + "' ist ein Standardprofil und kann "
+                                    "nicht angelegt werden."
+                                ),
                             )
                         else:
                             d = vibe.profiles_load()
@@ -3131,9 +3169,12 @@ class H(BaseHTTPRequestHandler):
                         name = str(body.get("name") or "")
                         d = vibe.profiles_load()
                         if name in vibe.STANDARD_PROFILES:
-                            ok, msg = False, (
-                                "'" + name + "' ist ein Standardprofil und kann "
-                                "nicht gelöscht werden."
+                            ok, msg = (
+                                False,
+                                (
+                                    "'" + name + "' ist ein Standardprofil und kann "
+                                    "nicht gelöscht werden."
+                                ),
                             )
                         elif name not in d["profile"]:
                             ok, msg = False, "Unbekanntes Profil: " + name
@@ -3448,14 +3489,10 @@ if __name__ == "__main__":
         # GH-57: gleiche CLI/Umgebung, aber der geplante Port/Bind aus
         # ui.json muss Vorrang vor der ursprünglichen Umgebung erhalten.
         planned_port = (
-            UI_DATA.get("ui_port")
-            if UI_DATA.get("ui_port") is not None
-            else RESOLVED.ui_port
+            UI_DATA.get("ui_port") if UI_DATA.get("ui_port") is not None else RESOLVED.ui_port
         )
         planned_bind = (
-            UI_DATA.get("ui_bind")
-            if UI_DATA.get("ui_bind") is not None
-            else RESOLVED.ui_bind
+            UI_DATA.get("ui_bind") if UI_DATA.get("ui_bind") is not None else RESOLVED.ui_bind
         )
         os.environ["VIBE_UI_PORT"] = str(planned_port)
         os.environ["VIBE_UI_BIND"] = str(planned_bind)
