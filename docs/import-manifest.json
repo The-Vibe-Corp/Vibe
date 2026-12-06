@@ -1,6 +1,23 @@
 {
  "aenderungen": [
  {
+  "arbeitspaket": "GH-183",
+  "dateien": [
+   "src/vibe/vibe_cli.py",
+   "src/vibe/vibe_cli_sessions.py",
+   "src/vibe/vibe_core.py",
+   "src/vibe/vibe_mcp.py",
+   "src/vibe/vibe_paths.py",
+   "src/vibe/vibe_projects.py",
+   "src/vibe/vibe_runs.py",
+   "src/vibe/vibe_services.py",
+   "src/vibe/vibe_tmux.py",
+   "src/vibe/vibe_web.py"
+  ],
+  "datum": "2026-12-06",
+  "grund": "GH-183: Der duplizierte Pfadzustand in vibe_core.py und vibe_web.py (_PATHS, _PATH_GLOBALS, _init_path_globals, get_paths, __getattr__, reset und die 21 None-Platzhalter) wurde entfernt. Ein gemeinsames, unveraenderliches Paths-Dataclass in vibe_paths.py traegt die 14 Felder und abgeleitete Orte als Eigenschaften; der umgebungsgekeyte Accessor current() loest pro Umgebung genau einmal auf. Web-Port/Bind/Token werden explizit uebergeben. Aufrufer in CLI, Projekten, tmux, Sessions, Laeufen, Diensten und MCP nutzen vibe_paths.current(); eine ungueltige Konfiguration bleibt ConfigError und wird in der CLI als 'Pfadkonfiguration: ...' ausgegeben. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-184."
+ },
+ {
   "arbeitspaket": "GH-189",
   "dateien": [
    "src/vibe/vibe_runner.py"
@@ -2599,9 +2616,9 @@
    "sha256": "43f66ea3d75320f293b193e4526171eff2ecb5232170a7fa26598b31ee5453ff"
   },
   {
-   "bytes": 98824,
+   "bytes": 99914,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "2c5b2f57d682868a0764b85867d63bb2de97967cfa47d63d3d03f97a85412345"
+   "sha256": "e768a444cbabd9abde2a9337e0753d65be424f18959c331640a63ef5837c80d0"
   },
   {
    "bytes": 9833,
@@ -2614,14 +2631,14 @@
    "sha256": "39264c5e6d9d65c66ebf87e5d532ce06d371143f7bac4b3f241e9eaf11ae8f4c"
   },
   {
-   "bytes": 10945,
+   "bytes": 11037,
    "path": "src/vibe/vibe_cli_sessions.py",
-   "sha256": "776f16ad619d48bd2cbb2810fe5519ba7df134b8235f1b8e4eb61ba7274424a6"
+   "sha256": "2c9adbee93cc0367010ef8c80228737820d2fca9133c316c1b44fada4baaa561"
   },
   {
-   "bytes": 163799,
+   "bytes": 160896,
    "path": "src/vibe/vibe_core.py",
-   "sha256": "c3b753f2e110c2b5da1be34afe6f8d102301c4e4553a69dc81b87d27bd0432d3"
+   "sha256": "c8411bc517572617bc5e85a674d9fdc165084f9242e22a5d30fedd6def9375f4"
   },
   {
    "bytes": 10096,
@@ -2654,9 +2671,9 @@
    "sha256": "47e8176af9a3f417ac4d8e546dbebdddb8ffa9da78ad47315b5ad47e666eac1e"
   },
   {
-   "bytes": 58589,
+   "bytes": 58611,
    "path": "src/vibe/vibe_mcp.py",
-   "sha256": "c4d8096b6d9a03ad191a6178aea597859d19da27be44814ecf4aaffd6c313167"
+   "sha256": "f62f1b2445c0e0a7a205dd84ae71e0198011b8f3d10697324520a5637965632e"
   },
   {
    "bytes": 33756,
@@ -2674,9 +2691,9 @@
    "sha256": "7fe808c0982cf2ff3893e3500fac655804952e4ce23544ddda1a6d029aa34b41"
   },
   {
-   "bytes": 22655,
+   "bytes": 26354,
    "path": "src/vibe/vibe_paths.py",
-   "sha256": "d2200869f89076c6724b16042225336d21d4fd196ce584cd945bd5121a6a5e2f"
+   "sha256": "849d350a09faccdab02a0301e5e771fd156788d75b1f1345e60276ae2f532b9f"
   },
   {
    "bytes": 5816,
@@ -2684,9 +2701,9 @@
    "sha256": "f28a21209aaaec61c647abacb451f9ff633afda5e5f3b24bed033d865842edfb"
   },
   {
-   "bytes": 5450,
+   "bytes": 5572,
    "path": "src/vibe/vibe_projects.py",
-   "sha256": "c38111035f203ba0c0a119eeda57ff53d81a5e6cd1266b1a07c2e730bfa48f0b"
+   "sha256": "8aa6122e5ff6d427ef3060f79fbac70d4fc8bc2b226b8499d1d6ca17a574d011"
   },
   {
    "bytes": 12216,
@@ -2714,9 +2731,9 @@
    "sha256": "f7996a6e4d86ee48d5f90be1decea7af31c44e4424209a2be52dda66d60b89af"
   },
   {
-   "bytes": 83505,
+   "bytes": 83487,
    "path": "src/vibe/vibe_runs.py",
-   "sha256": "a6276bee418223eec627b0ed9928710da1cf15b8106e04a1dedf988c8229d9ab"
+   "sha256": "d33fc4f79f9e862b1ee6400be7d66d6fe549172d19b226bc4c62287b1cfd23b3"
   },
   {
    "bytes": 55704,
@@ -2724,9 +2741,9 @@
    "sha256": "32f836eb25023d2d82390427d1c35b20f260f8849fee5bd9c386a8cf1612eced"
   },
   {
-   "bytes": 16857,
+   "bytes": 16952,
    "path": "src/vibe/vibe_services.py",
-   "sha256": "c9e6a920d8dfbed87a8adf414f672ab947917a1040da125bfca481e54b888fd4"
+   "sha256": "b01391a621647178d802e3dd2568e312ce3280b0b2896f9c1b5b4064b35761f3"
   },
   {
    "bytes": 11520,
@@ -2744,9 +2761,9 @@
    "sha256": "8b0c2c39df393c3a6b334df8b1eac40e52b0aa38f576007027469e47c74e1e7a"
   },
   {
-   "bytes": 11473,
+   "bytes": 11611,
    "path": "src/vibe/vibe_tmux.py",
-   "sha256": "9af8751a2b2634df2ea38cca0159e1db7dfd853a52bb0553af3e7bc53023c230"
+   "sha256": "2a9bd8e958781d636bb0806ab8e129086a6306246f05502e6cb8e4a8987e7dc1"
   },
   {
    "bytes": 11635,
@@ -2759,9 +2776,9 @@
    "sha256": "b777921f9f8167349af87142135b2a892a878434053894e41b3c698c453b238a"
   },
   {
-   "bytes": 156319,
+   "bytes": 156247,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "395449fbcd1ce77cc535f81b9adbd388f8f2d910cd25b84342b6674c86c910d3"
+   "sha256": "a4e7761b815d3628f45c9186e42b9bf68e13cbd761d158af2125938f7fc9aa7e"
   }
  ],
  "hinweis": "SHA-256 der übernommenen Programmdateien. Beabsichtigte Änderungen an diesen Dateien sind nur zulässig, wenn dieser Eintrag im selben Arbeitspaket aktualisiert und begründet wird. Laufzeitdaten, Sicherungen und Geheimnisse sind nicht Bestandteil des Imports.",

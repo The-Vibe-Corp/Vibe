@@ -17,7 +17,7 @@ import urllib.request
 # Der gemeinsame Laufzeitkern liegt in vibe_core.py; bin/vibe reicht dessen
 # Oberfläche nur weiter. Der Import ist damit statisch auflösbar.
 from vibe import vibe_core as vibe
-from vibe import vibe_opencode, vibe_storage
+from vibe import vibe_opencode, vibe_paths, vibe_storage
 
 SECRET_MASK = "***"
 NAME_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
@@ -310,7 +310,7 @@ def version_notice(info=None):
 
 def backup_dir():
     """Ordner, in dem vibe Sicherungen der Konfigurationen ablegt."""
-    return os.path.join(vibe.PATHS.state, "config-backups")
+    return os.path.join(vibe_paths.current().state, "config-backups")
 
 
 def backup_label(scope, p):

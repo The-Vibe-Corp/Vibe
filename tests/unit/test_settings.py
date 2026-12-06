@@ -27,7 +27,7 @@ from unittest import mock
 
 from tests.unit import env_support
 
-from tests.unit.package_support import load_cli_surface
+from tests.unit.package_support import load_cli_surface, pin_current_paths
 
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src"
@@ -218,8 +218,14 @@ def _find_values(obj, key):
     return found
 
 
-def load_vibe_cli(root, home, state, agents_dir):
-    """Lädt bin/vibe als In-Prozess-Modul mit isoliertem VIBE/HOME."""
+def load_vibe_cli(root, home, state, agents_dir, testcase=None):
+    """Lädt bin/vibe als In-Prozess-Modul mit isoliertem VIBE/HOME.
+
+    ``vibe_paths.current()`` löst die Pfade erst beim Aufruf auf; nach dem
+    Verlassen des isolierten Umgebungsblocks würde es sonst die
+    Läuferumgebung sehen. ``pin_current_paths`` hält die Aufrufe für die
+    Testdauer auf den hier aufgelösten Pfaden.
+    """
     with env_support.isolated_process_environment(
         VIBE=str(root),
         VIBE_NO_CONTAINER="1",
@@ -233,6 +239,8 @@ def load_vibe_cli(root, home, state, agents_dir):
         VIBE_WEB_KEEP_TOKEN=None,
     ):
         module = load_cli_surface(CLI, "vibe_gh57_under_test")
+        if testcase is not None:
+            pin_current_paths(testcase, module)
     return module
 
 
@@ -256,6 +264,9 @@ def load_web_module(runtime_dir):
         spec = importlib.util.spec_from_loader(loader.name, loader)
         module = importlib.util.module_from_spec(spec)
         loader.exec_module(module)
+        # ``resolve`` statt ``current``: Eine bereits aktive Bindung aus einem
+        # früheren CLI-Load würde sonst die Pfade dieses Blocks verdecken.
+        module.test_paths = module.vibe_paths.resolve(environ=dict(os.environ))
     return module
 
 
@@ -511,7 +522,7 @@ class Gh57CliFixture(unittest.TestCase):
         self.agents.mkdir(parents=True)
         self.state = self.root / "_toolchain"
         self.state.mkdir()
-        self.cli = load_vibe_cli(self.root, self.home, self.state, self.agents)
+        self.cli = load_vibe_cli(self.root, self.home, self.state, self.agents, self)
         # Kein echter Modellaufruf: Profil- und Rollenleselogik ruft den
         # Harness nicht; falls eine künftige Implementierung doch, gilt
         # diese feste Liste statt eines Binary-Aufrufs.
@@ -1346,7 +1357,7 @@ class ModelsRefreshBackendFixture(unittest.TestCase):
         self.agents.mkdir(parents=True)
         self.state = self.root / "_toolchain"
         self.state.mkdir()
-        self.cli = load_vibe_cli(self.root, self.home, self.state, self.agents)
+        self.cli = load_vibe_cli(self.root, self.home, self.state, self.agents, self)
         self.cache = self.state / "models-cache.json"
         self.addCleanup(self.tmp.cleanup)
         harness_patcher = mock.patch.object(
@@ -1426,7 +1437,7 @@ class ModelsRefreshContractTest(ModelsRefreshBackendFixture):
         refreshed = self.cli.models_refresh()
         cache = json.loads(self.cache.read_text(encoding="utf-8"))
 
-        fresh = load_vibe_cli(self.root, self.home, self.state, self.agents)
+        fresh = load_vibe_cli(self.root, self.home, self.state, self.agents, self)
         with mock.patch.object(fresh.vibe_harness, "list_models",
                                side_effect=AssertionError("kein Live-Lauf")):
             state = fresh.models_state()
@@ -1898,7 +1909,7 @@ class PrepareRuntimeTokenTest(unittest.TestCase):
         self.token_path().write_text("BESTAND-TOKEN", encoding="utf-8")
 
         with mock.patch.dict(os.environ, {"VIBE_WEB_KEEP_TOKEN": "1"}):
-            token, _instance = self.web.prepare_runtime()
+            token, _instance = self.web.prepare_runtime(self.web.test_paths)
 
         self.assertEqual("BESTAND-TOKEN", token)
         self.assertEqual(
@@ -1908,7 +1919,7 @@ class PrepareRuntimeTokenTest(unittest.TestCase):
     def test_generates_a_new_token_without_the_flag(self):
         self.token_path().write_text("BESTAND-TOKEN", encoding="utf-8")
 
-        token, _instance = self.web.prepare_runtime()
+        token, _instance = self.web.prepare_runtime(self.web.test_paths)
 
         self.assertNotEqual("BESTAND-TOKEN", token)
         self.assertEqual(

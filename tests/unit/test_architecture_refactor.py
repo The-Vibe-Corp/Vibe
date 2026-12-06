@@ -53,6 +53,62 @@ def parse(path):
     return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
 
 
+# ARCH-002: Die früher duplizierte Pfadzustands-Oberfläche in vibe_core und
+# vibe_web. Ein gemeinsames, unveränderliches ``Paths``-Objekt ersetzt sie.
+PATH_STATE_FUNCTIONS = ("get_paths", "_init_path_globals", "reset", "__getattr__")
+PATH_STATE_GLOBALS = (
+    "VIBE",
+    "TOOLS",
+    "BIN",
+    "TPL",
+    "VERIFY",
+    "CONF",
+    "MODELS_FILE",
+    "PROFILES_FILE",
+    "BACKUPS",
+    "LOGS",
+    "INSTFILE",
+    "AGENTS_DIR",
+    "CONTAINER",
+    "OC_URL",
+    "UI_PORT",
+    "UI_BIND",
+    "AGENT_META_FILE",
+    "MODELS_CACHE_FILE",
+    "COSTS_FILE",
+    "PRICES_FILE",
+    "GLOBAL_PRICES_FILE",
+    "PORT",
+    "BIND",
+    "TOKFILE",
+)
+PATH_STATE_PRIVATE = ("_PATHS", "_PATHS_CACHE", "_PATHS_ENVIRON", "_PATH_GLOBALS")
+
+
+def module_scope_assignments(tree):
+    """Sammelt Zuweisungsnamen auf Modulebene (ohne Funktions-/Klassenkörper)."""
+    names = set()
+
+    def visit(body):
+        for node in body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        names.add(target.id)
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                names.add(node.target.id)
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, ast.stmt):
+                    visit([child])
+            for handler in getattr(node, "handlers", []) or []:
+                visit(handler.body)
+
+    visit(tree.body)
+    return names
+
+
 def load_package_module(name, fresh=False):
     """Imports ``vibe.<name>`` from the working tree.
 
@@ -248,7 +304,11 @@ class CliSurfaceTest(unittest.TestCase):
                 self.assertTrue(callable(getattr(core, name, None)), name)
             for name in ("cmd_run", "main"):
                 self.assertTrue(callable(getattr(cli, name, None)), name)
-            self.assertTrue(hasattr(core, "PATHS"), "PATHS")
+            # ARCH-002: Pfade kommen aus dem gemeinsamen Accessor, nicht mehr
+            # aus Modul-Globals oder einem dynamischen ``__getattr__``.
+            self.assertFalse(hasattr(core, "PATHS"), "PATHS ist kein Modulglobales mehr")
+            self.assertFalse(hasattr(core, "get_paths"), "get_paths wurde entfernt")
+            self.assertTrue(callable(getattr(core.vibe_paths, "current", None)))
 
 
 class CoreImportSideEffectTest(unittest.TestCase):
@@ -272,13 +332,43 @@ class CoreImportSideEffectTest(unittest.TestCase):
             ):
                 module = load_package_module("vibe_core", fresh=True)
 
-            self.assertTrue(callable(getattr(module, "get_paths", None)))
+            self.assertTrue(callable(getattr(module.vibe_paths, "current", None)))
+            self.assertFalse(hasattr(module, "get_paths"))
+            self.assertFalse(hasattr(module, "PATHS"))
             popen.assert_not_called()
             run.assert_not_called()
             execvp.assert_not_called()
             self.assertFalse((workspace / "_logs").exists())
             self.assertFalse((workspace / "_toolchain").exists())
             self.assertFalse(home.exists())
+
+
+class PathStateRefactorTest(unittest.TestCase):
+    """ARCH-002: one shared ``Paths`` object replaces duplicated module globals."""
+
+    def test_core_and_web_hold_no_duplicated_path_state(self):
+        for path in (PACKAGE / "vibe_core.py", PACKAGE / "vibe_web.py"):
+            with self.subTest(module=path.name):
+                tree = parse(path)
+                functions = {
+                    node.name
+                    for node in tree.body
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                }
+                assignments = module_scope_assignments(tree)
+                text = path.read_text(encoding="utf-8")
+
+                self.assertFalse(functions & set(PATH_STATE_FUNCTIONS), functions)
+                self.assertFalse(assignments & set(PATH_STATE_GLOBALS), assignments)
+                self.assertFalse(assignments & set(PATH_STATE_PRIVATE), assignments)
+                self.assertNotIn("_PATH_GLOBALS", text)
+                self.assertNotIn("_init_path_globals", text)
+
+    def test_both_modules_resolve_paths_through_the_shared_accessor(self):
+        for path in (PACKAGE / "vibe_core.py", PACKAGE / "vibe_web.py"):
+            with self.subTest(module=path.name):
+                text = path.read_text(encoding="utf-8")
+                self.assertIn("vibe_paths.current(", text)
 
 
 class EntrypointLaunchContractTest(unittest.TestCase):

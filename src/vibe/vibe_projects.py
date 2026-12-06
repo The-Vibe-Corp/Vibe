@@ -6,8 +6,8 @@ Die Funktionen lesen den gemeinsamen Laufzeitzustand aus ``vibe_core``.
 import json
 import os
 
-from vibe import vibe_core, vibe_storage, vibe_tickets
-from vibe.vibe_core import BAD_ROOTS, _pm, _real, conf_extra, get_paths, ppath
+from vibe import vibe_paths, vibe_storage, vibe_tickets
+from vibe.vibe_core import BAD_ROOTS, _pm, _real, conf_extra, ppath
 
 
 def _ticket_row(record):
@@ -89,7 +89,7 @@ def open_items(name):
 
 
 def root_add(path):
-    get_paths()
+    vibe_paths.current()
     text = (path or "").strip() if isinstance(path, str) else ""
     if not text:
         raise ValueError("Pfad fehlt")
@@ -99,16 +99,16 @@ def root_add(path):
         raise ValueError("Pfad zu allgemein, bitte einen Entwicklungsordner wählen: " + p)
     if not os.path.isdir(p):
         raise ValueError("Ordner existiert nicht: " + p)
-    if real == _real(vibe_core.VIBE):
+    if real == _real(vibe_paths.current().workspace):
         _pm.clear()
-        return vibe_core.VIBE
+        return vibe_paths.current().workspace
     extra = conf_extra()
     for existing in extra:
         existing_path = os.path.abspath(os.path.expanduser(existing))
         if _real(existing_path) == real:
             _pm.clear()
             return existing_path
-    before = vibe_storage.read_snapshot(vibe_core.CONF)
+    before = vibe_storage.read_snapshot(vibe_paths.current().conf_file)
     extra.append(p)
     roots_save(extra, expected=before.digest if before.exists else vibe_storage.MISSING)
     _pm.clear()
@@ -116,15 +116,15 @@ def root_add(path):
 
 
 def root_remove(path):
-    get_paths()
+    vibe_paths.current()
     text = (path or "").strip() if isinstance(path, str) else ""
     if not text:
         raise ValueError("Pfad fehlt")
     p = os.path.abspath(os.path.expanduser(text))
     real = _real(p)
-    if real == _real(vibe_core.VIBE):
+    if real == _real(vibe_paths.current().workspace):
         raise ValueError("Der Standardordner kann nicht entfernt werden.")
-    before = vibe_storage.read_snapshot(vibe_core.CONF)
+    before = vibe_storage.read_snapshot(vibe_paths.current().conf_file)
     extra = conf_extra()
     remaining = [x for x in extra if _real(x) != real]
     if remaining != extra:
@@ -133,10 +133,10 @@ def root_remove(path):
 
 
 def roots_save(extra, expected=None):
-    get_paths()
-    os.makedirs(get_paths().state, exist_ok=True)
+    vibe_paths.current()
+    os.makedirs(vibe_paths.current().state, exist_ok=True)
     vibe_storage.write_text(
-        vibe_core.CONF, json.dumps({"roots": extra}, indent=1), expected=expected
+        vibe_paths.current().conf_file, json.dumps({"roots": extra}, indent=1), expected=expected
     )
 
 

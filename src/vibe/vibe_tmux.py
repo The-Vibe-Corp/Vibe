@@ -6,12 +6,11 @@ Die Funktionen lesen den gemeinsamen Laufzeitzustand aus ``vibe_core``.
 import os
 import shlex
 
-from vibe import vibe_core, vibe_github, vibe_packages, vibe_runs
+from vibe import vibe_github, vibe_packages, vibe_paths, vibe_runs
 from vibe.vibe_core import (
     MANAGED_VAR,
     _real,
     _write_text_atomic,
-    get_paths,
     github_env_path,
     ppath,
     profile_session,
@@ -48,14 +47,14 @@ def child_exports(paths=None):
     """
     return " ".join(
         f"export {key}={shlex.quote(value)};"
-        for key, value in (paths or get_paths()).child_env().items()
+        for key, value in (paths or vibe_paths.current()).child_env().items()
     )
 
 
 def logpath(name, kind="run"):
-    get_paths()
+    vibe_paths.current()
     return os.path.join(
-        vibe_core.LOGS, run_key(name) + (".verify.log" if kind == "verify" else ".log")
+        vibe_paths.current().runtime, run_key(name) + (".verify.log" if kind == "verify" else ".log")
     )
 
 
@@ -68,12 +67,12 @@ def package_close(name, pid):
     Worktree/Branch/Registry und vergisst die Sessions. Liefert
     ``(ok, message)`` und wirft niemals.
     """
-    get_paths()
+    vibe_paths.current()
     pid = str(pid or "").strip()
     if not pid:
         return False, "Paket-Kennung fehlt."
     project = ppath(name)
-    registry = vibe_runs.WorktreeRegistry(vibe_core.LOGS)
+    registry = vibe_runs.WorktreeRegistry(vibe_paths.current().runtime)
     entry = registry.get(project, pid)
     if not entry:
         return False, (
@@ -111,7 +110,7 @@ def package_close(name, pid):
     # Paket-Sessions bereinigt und vergessen. Scheitert das Spülen, bleibt
     # alles erhalten.
     try:
-        vibe_runs.finish_package(project, pid, vibe_core.LOGS)
+        vibe_runs.finish_package(project, pid, vibe_paths.current().runtime)
     except (OSError, ValueError) as error:
         return False, "Kosten/Sessions nicht abschließbar: " + str(error)
     # Cleanup: Arbeitskopie, Branch (ggf. -D nach Squash-Merge), Registry,
@@ -124,7 +123,7 @@ def package_close(name, pid):
             # ohne Abstammung; -d scheitert dann zu Recht und -D ist erlaubt.
             vibe_github.git(project, "branch", "-D", branch)
     registry.unregister(project, pid)
-    vibe_runs.SessionRegistry(vibe_core.LOGS).forget_worktree(path)
+    vibe_runs.SessionRegistry(vibe_paths.current().runtime).forget_worktree(path)
     return True, (
         "Paket "
         + pid
@@ -154,14 +153,14 @@ def pause_after_cancel(name):
 
 def pause_after_path(name):
     """Markierung im Laufzeitordner; sie gilt für genau einen Lauf."""
-    get_paths()
-    return os.path.join(vibe_core.LOGS, run_key(name) + ".pause-after")
+    vibe_paths.current()
+    return os.path.join(vibe_paths.current().runtime, run_key(name) + ".pause-after")
 
 
 def pause_after_request(name):
     """Fordert an, nach dem laufenden Arbeitspaket kein neues zu starten."""
-    get_paths()
-    os.makedirs(vibe_core.LOGS, exist_ok=True)
+    vibe_paths.current()
+    os.makedirs(vibe_paths.current().runtime, exist_ok=True)
     try:
         _write_text_atomic(pause_after_path(name), "Pause nach dem aktuellen Arbeitspaket\n")
     except OSError as error:
@@ -191,8 +190,8 @@ def run_key(name):
 
 def run_registry():
     """Register aller Läufe im Laufzeitordner (siehe src/vibe/vibe_runs.py)."""
-    get_paths()
-    return vibe_runs.RunRegistry(vibe_core.LOGS)
+    vibe_paths.current()
+    return vibe_runs.RunRegistry(vibe_paths.current().runtime)
 
 
 def run_socket(session):

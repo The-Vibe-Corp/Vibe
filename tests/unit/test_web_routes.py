@@ -19,7 +19,7 @@ import time
 import unittest
 from pathlib import Path
 
-from tests.unit.package_support import load_cli_surface
+from tests.unit.package_support import load_cli_surface, pin_current_paths
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -902,8 +902,13 @@ TICKETS_COSTS = _load_module(
     "vibe_tickets_costs_monthly", PKG / "vibe_tickets.py")
 
 
-def load_vibe_module(vibe_root):
-    """Lädt bin/vibe als Modul mit isoliertem VIBE/HOME (für Delete-/Cost-Fälle)."""
+def load_vibe_module(vibe_root, testcase=None):
+    """Lädt bin/vibe als Modul mit isoliertem VIBE/HOME (für Delete-/Cost-Fälle).
+
+    ``vibe_paths.current()`` löst die Pfade erst beim Aufruf auf; nach dem
+    Umgebungsblock würde es sonst die Läuferumgebung sehen. ``pin_current_paths``
+    hält die Aufrufe für die Testdauer auf den hier aufgelösten Pfaden.
+    """
     with env_support.isolated_process_environment(
         VIBE=str(vibe_root),
         VIBE_NO_CONTAINER="1",
@@ -913,6 +918,8 @@ def load_vibe_module(vibe_root):
         VIBE_CONFIG_FILE=str(vibe_root / "home" / ".config" / "vibe" / "config.json"),
     ):
         module = load_cli_surface(CLI, "vibe_f34_under_test")
+        if testcase is not None:
+            pin_current_paths(testcase, module)
     return module
 
 
@@ -1125,7 +1132,7 @@ class DeleteProtectionTest(unittest.TestCase):
         (self.project / ".vibe" / "project.env").write_text(
             "TYPE=generic\n", encoding="utf-8")
         self.commit = _init_git_repo(self.root)
-        self.cli = load_vibe_module(self.root)
+        self.cli = load_vibe_module(self.root, self)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -1427,7 +1434,7 @@ class CostsMonthlyTest(unittest.TestCase):
             encoding="utf-8")
         self.root.joinpath("_toolchain").mkdir()
         self.db = self.root / "opencode.db"
-        self.cli = load_vibe_module(self.root)
+        self.cli = load_vibe_module(self.root, self)
         self.cli._pm.clear()
         os.environ["VIBE_OPENCODE_DB"] = str(self.db)
 

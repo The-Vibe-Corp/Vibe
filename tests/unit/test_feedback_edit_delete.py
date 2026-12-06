@@ -22,7 +22,7 @@ from pathlib import Path
 
 from tests.unit import env_support
 
-from tests.unit.package_support import load_cli_surface
+from tests.unit.package_support import load_cli_surface, pin_current_paths
 
 REPO = Path(__file__).resolve().parents[2]
 CLI = REPO / "bin" / "vibe"
@@ -49,7 +49,7 @@ BASELINE = [
 ]
 
 
-def load_cli(vibe_root):
+def load_cli(vibe_root, testcase=None):
     """Lädt bin/vibe als Modul, ohne main() auszuführen, isoliert.
 
     ``HOME`` und die Pfadquellen werden mitgesetzt, damit keine geerbte
@@ -66,6 +66,8 @@ def load_cli(vibe_root):
         ),
     ):
         module = load_cli_surface(CLI, "vibe_feedback_edit_under_test")
+        if testcase is not None:
+            pin_current_paths(testcase, module)
     return module
 
 
@@ -112,7 +114,7 @@ class FeedbackEditModelTest(unittest.TestCase):
             "TYPE=generic\n", encoding="utf-8"
         )
         self.commit = init_git_repo(self.root)
-        self.cli = load_cli(self.root)
+        self.cli = load_cli(self.root, self)
         self.store = self.project / ".vibe" / "tickets.json"
 
     def tearDown(self):

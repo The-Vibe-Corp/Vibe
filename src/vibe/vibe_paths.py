@@ -43,11 +43,13 @@ legt die ausdrücklich benötigten Ordner an. Dieses Modul startet niemals
 Prozesse und schreibt beim Import keine Dateien.
 """
 
+import functools
 import ipaddress
 import json
 import os
 from collections.abc import Mapping
-from typing import Any, Optional
+from dataclasses import dataclass
+from typing import Any, ClassVar, Optional
 
 DEFAULT_PROFILE = "prod"
 PROFILES = ("prod", "dev")
@@ -287,6 +289,7 @@ def _resolve_profile(
     return profile
 
 
+@dataclass(frozen=True)
 class Paths:  # pylint: disable=too-many-instance-attributes
     """Aufgelöste Pfade, Ports und Profile für einen vibe-Aufruf.
 
@@ -296,9 +299,31 @@ class Paths:  # pylint: disable=too-many-instance-attributes
     in Unterobjekten würde das Kernmodell der Auflösung verkomplizieren
     (KISS): Aufrufer greifen überall direkt auf die Felder wie
     ``paths.runtime`` oder ``paths.ui_port`` zu.
+
+    Das Objekt ist unveränderlich (``frozen``): Ein einmal aufgelöster
+    Zustand wird nicht mehr verändert, sondern geteilt. Abgeleitete Orte
+    (Vorlagen, Zustandsdateien, Laufzeitkennungen) sind schreibgeschützte
+    Eigenschaften aus diesen Feldern.
     """
 
-    FIELDS = (
+    profile: str
+    workspace: str
+    source: str
+    install: str
+    runtime: str
+    state: str
+    data: str
+    code_bin: str
+    config_file: str
+    agents_dir: str
+    ui_port: int
+    opencode_port: int
+    ui_bind: str
+    container: str
+
+    # ``ClassVar`` hält die Feldliste aus der Dataclass-Definition heraus;
+    # sie beschreibt die Werte nur für ``as_dict()`` und ``__repr__``.
+    FIELDS: ClassVar[tuple[str, ...]] = (
         "profile",
         "workspace",
         "source",
@@ -315,26 +340,75 @@ class Paths:  # pylint: disable=too-many-instance-attributes
         "container",
     )
 
-    def __init__(self, **values: Any) -> None:
-        self.profile = values["profile"]
-        self.workspace = values["workspace"]
-        self.source = values["source"]
-        self.install = values["install"]
-        self.runtime = values["runtime"]
-        self.state = values["state"]
-        self.data = values["data"]
-        self.code_bin = values["code_bin"]
-        self.config_file = values["config_file"]
-        self.agents_dir = values["agents_dir"]
-        self.ui_port = values["ui_port"]
-        self.opencode_port = values["opencode_port"]
-        self.ui_bind = values["ui_bind"]
-        self.container = values["container"]
-
     @property
     def opencode_url(self) -> str:
         """Basis-URL des opencode-Servers für dieses Profil."""
         return f"http://127.0.0.1:{self.opencode_port}"
+
+    @property
+    def templates(self) -> str:
+        """Vorlagen des installierten Stands."""
+        return os.path.join(self.install, "templates")
+
+    @property
+    def verify_dir(self) -> str:
+        """Prüfskripte des installierten Stands."""
+        return os.path.join(self.install, "verify")
+
+    @property
+    def conf_file(self) -> str:
+        """Persönliche Einstellungen (``vibe.json``) im Zustandsordner."""
+        return os.path.join(self.state, "vibe.json")
+
+    @property
+    def models_file(self) -> str:
+        """Mitgelieferter Modellkatalog des installierten Stands."""
+        return os.path.join(self.install, "models.json")
+
+    @property
+    def profiles_file(self) -> str:
+        """Modellprofile im Zustandsordner."""
+        return os.path.join(self.state, "profiles.json")
+
+    @property
+    def agent_backups(self) -> str:
+        """Ablage der Agentensicherungen im Zustandsordner."""
+        return os.path.join(self.state, "agent-backups")
+
+    @property
+    def web_instance(self) -> str:
+        """Instanzkennung des laufenden Dashboards in der Laufzeit."""
+        return os.path.join(self.runtime, "web.instance")
+
+    @property
+    def web_token(self) -> str:
+        """Zugriffstoken des laufenden Dashboards in der Laufzeit."""
+        return os.path.join(self.runtime, "web.token")
+
+    @property
+    def agent_meta_file(self) -> str:
+        """Agenten-Metadaten im Zustandsordner."""
+        return os.path.join(self.state, "agent-meta.json")
+
+    @property
+    def models_cache_file(self) -> str:
+        """Modell-Cache im Zustandsordner."""
+        return os.path.join(self.state, "models-cache.json")
+
+    @property
+    def costs_file(self) -> str:
+        """Nutzerpreise je Projekt im installierten Stand."""
+        return os.path.join(self.install, "costs.json")
+
+    @property
+    def prices_file(self) -> str:
+        """Systemische Preise im installierten Stand."""
+        return os.path.join(self.install, "prices.json")
+
+    @property
+    def global_prices_file(self) -> str:
+        """Persönliche globale Modellpreise im Zustandsordner."""
+        return os.path.join(self.state, "global-prices.json")
 
     def as_dict(self) -> dict[str, Any]:
         """Werte aller Felder als freigabefähiges Wörterbuch (enthält URL)."""
@@ -534,6 +608,50 @@ def resolve(
         ui_bind=ui_bind,
         container=container,
     )
+
+
+# ARCH-002: Die eine gemeinsame Auflösung für den laufenden Prozess. Der
+# Schlüssel ist die Umgebung, nicht der Zeitpunkt: Dieselbe Umgebung liefert
+# dasselbe unveränderliche ``Paths``-Objekt, eine andere Umgebung löst
+# unabhängig auf. Es wird nichts beim Import aufgelöst.
+_CURRENT_ENV_KEYS = (
+    "VIBE",
+    "VIBE_PROFILE",
+    "VIBE_INSTALL",
+    "VIBE_RUNTIME",
+    "VIBE_STATE",
+    "VIBE_DATA",
+    "VIBE_UI_PORT",
+    "VIBE_OPENCODE_PORT",
+    "VIBE_UI_BIND",
+    "VIBE_CONTAINER",
+    "VIBE_AGENTS_DIR",
+    "VIBE_CONFIG_FILE",
+    "VIBE_CONFIG_DIR",
+    "XDG_CONFIG_HOME",
+    "HOME",
+)
+
+
+@functools.cache
+def _resolve_current(key: tuple[Optional[str], ...]) -> Paths:
+    """Löst einen Umgebungsschlüssel genau einmal zu Pfaden auf."""
+    environ = {
+        name: value for name, value in zip(_CURRENT_ENV_KEYS, key) if value is not None
+    }
+    return resolve(environ=environ)
+
+
+def current() -> Paths:
+    """Liefert die zur aktuellen Umgebung gehörenden Pfade (gecacht).
+
+    Der Aufruf ist der gemeinsame Ersatz für die früheren prozessweiten
+    Modul-Globals in ``vibe_core`` und ``vibe_web``. Eine ungültige
+    Konfiguration wird als :class:`ConfigError` weitergereicht; die CLI
+    übersetzt sie in den gewohnten ``Pfadkonfiguration: ...``-Abbruch.
+    """
+    key = tuple(os.environ.get(name) for name in _CURRENT_ENV_KEYS)
+    return _resolve_current(key)
 
 
 def ensure(paths: Paths, *roles: str) -> list[str]:
