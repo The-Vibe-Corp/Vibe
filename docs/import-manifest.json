@@ -1,6 +1,14 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-241",
+   "dateien": [
+    "src/vibe/vibe_runner.py"
+   ],
+   "datum": "2026-12-06",
+   "grund": "GH-241 (RUN-106): Die drei verbliebenen breiten Ausnahmebehandler im Paketlaeufer sind auf benannte erwartete Fehler eingegrenzt und protokollieren per log_only; das Verhalten beim Abbruch bleibt unveraendert. _wait_and_collect nennt OSError, ValueError und subprocess.SubprocessError, _mcp_disabled_stubs OSError/ValueError/RecursionError/TypeError und remove_continued_sandbox_state OSError/subprocess.SubprocessError/ValueError. Signal-Exitcodes (SIGNAL_EXIT_BASE 128), COMMAND_NOT_FOUND_EXIT 127, STREAM_CHUNK_SIZE 65536 und SERVER_START_POLL_SECONDS 0.2 sind benannte Modulkonstanten. Groesse und SHA-256 von src/vibe/vibe_runner.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme analog GH-239."
+  },
+  {
    "arbeitspaket": "GH-239",
    "dateien": [
     "src/vibe/vibe_runner.py"
@@ -2821,9 +2829,9 @@
    "sha256": "8e4f257ceda3e17e63189930d5b181edf9db6220db630fa1c87111e0864fd361"
   },
   {
-   "bytes": 159640,
+   "bytes": 160292,
    "path": "src/vibe/vibe_runner.py",
-   "sha256": "0d1b5adae07612c8e415eb05fe83d2a5906dd009fa956deef58b59059aa46feb"
+   "sha256": "5a46fc3f8eda22cae8c38029412f099a1b4825ce94899fc46552bae118d94db1"
   },
   {
    "bytes": 5287,
