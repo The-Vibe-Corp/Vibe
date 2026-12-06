@@ -835,5 +835,53 @@ class QuickFiltersBrowserTest(unittest.TestCase):
         self.assert_no_page_errors()
 
 
+    def test_agent_picker_is_searchable_without_quick_filters(self):
+        """GH-226: NV.agentPicker hat Suche, aber keine Schnellfilter.
+
+        Erwartung: Ein Picker mit drei Agenten zeigt Checkboxen, filtert die
+        Optionen über das Suchfeld und enthält weder
+        ``div[data-nv-quick-filters]`` noch ``select[data-nv-quick-filter]``.
+        """
+        self.open_settings()
+        self.page.evaluate(
+            """() => {
+                 var picker = NV.agentPicker(
+                   ['alpha', 'beta', 'gamma'], ['beta'],
+                   {field: 'agent-picker-probe'});
+                 NV.editView.open({title: 'Agentenauswahl', content: picker});
+               }""")
+        aside = self.page.locator("aside[data-nv-editview]")
+        aside.wait_for(state="visible", timeout=15000)
+        picker = aside.locator("[data-nv-agent-picker]").first
+        picker.wait_for(state="visible", timeout=15000)
+        self.assertEqual(
+            0, picker.locator("div[data-nv-quick-filters]").count(),
+            "Der Agenten-Picker enthält Schnellfilter")
+        self.assertEqual(
+            0, picker.locator("select[data-nv-quick-filter]").count(),
+            "Der Agenten-Picker enthält Schnellfilter-Selects")
+        self.assertEqual(
+            3, picker.locator("[data-nv-agent-option]").count(),
+            "Der Agenten-Picker zeigt nicht alle Agenten")
+        self.assertTrue(
+            picker.locator(
+                "[data-nv-agent-option='beta'] input[type='checkbox']").is_checked(),
+            "Die vorausgewählte Checkbox fehlt")
+
+        search = picker.locator("[data-nv-agent-picker-search]")
+        search.fill("bet")
+        self.assertEqual(
+            1, picker.locator("[data-nv-agent-option]:visible").count(),
+            "Die Suche filtert den Agenten-Picker nicht")
+        self.assertTrue(
+            picker.locator("[data-nv-agent-option='beta']").is_visible(),
+            "Der Suchtreffer beta ist nicht sichtbar")
+        search.fill("")
+        self.assertEqual(
+            3, picker.locator("[data-nv-agent-option]:visible").count(),
+            "Das Leeren der Suche stellt die Agentenliste nicht wieder her")
+        self.assert_no_page_errors()
+
+
 if __name__ == "__main__":
     unittest.main()

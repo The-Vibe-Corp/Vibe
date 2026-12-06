@@ -87,6 +87,7 @@ PACKAGE_FILES = (
     "vibe_settings.py",
     "vibe_storage.py",
     "vibe_tickets.py",
+    "vibe_teams.py",
     "vibe_tmux.py",
     "vibe_ui_config.py",
     "vibe_usage.py",
@@ -107,6 +108,7 @@ WEB_FILES = (
     "nova-project-core.js", "nova-project-list.js", "nova-project-actions.js",
     "nova-project-status.js", "nova-project-detail.js",
     "nova-settings-base.js", "nova-settings-models.js", "nova-settings-mcp.js",
+    "nova-settings-teams.js",
     "nova-boot.js",
 )
 

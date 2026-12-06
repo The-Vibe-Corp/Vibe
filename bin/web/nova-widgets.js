@@ -236,6 +236,87 @@ NV.quickFilters = {
   dimensions: nvQuickDimensions
 };
 
+/* GH-226 — gemeinsame Agentenauswahl: eine beschriftete Checkbox je Agent,
+ * darüber ein Suchfeld. Anders als die Modell-Combobox gibt es hier bewusst
+ * keine Schnellfilter; die Auswahl bleibt als Liste im DOM sichtbar. Der
+ * Container meldet `opts.onchange(liste)` in Optionsreihenfolge.
+ *
+ * Hooks: [data-nv-agent-picker], [data-nv-agent-picker-search],
+ * [data-nv-agent-option].
+ */
+NV.agentPicker = function (options, selected, opts) {
+  var settings = opts || {};
+  var names = [];
+  var seen = {};
+  (options == null ? [] : options).forEach(function (value) {
+    var name = String(value == null ? '' : value);
+    if (!name || seen[name]) return;
+    seen[name] = true;
+    names.push(name);
+  });
+  var picked = {};
+  function mark(values) {
+    picked = {};
+    (values == null ? [] : values).forEach(function (value) {
+      var name = String(value && typeof value === 'object'
+        ? value.name : value == null ? '' : value);
+      if (seen[name]) picked[name] = true;
+    });
+  }
+  mark(selected);
+
+  var onchange = typeof settings.onchange === 'function' ? settings.onchange : null;
+  var placeholder = settings.placeholder || tr('Agenten suchen …');
+  var search = el('input', {type: 'search',
+    'data-nv-agent-picker-search': '', class: 'nv-agent-picker-search',
+    placeholder: placeholder, 'aria-label': placeholder});
+  var list = el('div', {class: 'nv-agent-picker-list', role: 'group',
+    'aria-label': String(tr('Agenten'))});
+  var rows = [];
+  var container = el('div', {class: 'nv-agent-picker',
+    'data-nv-agent-picker': '',
+    'data-nv-field': settings.field == null ? '' : String(settings.field)},
+    search, list);
+
+  function value() {
+    return names.filter(function (name) { return picked[name]; });
+  }
+
+  function notify() {
+    container.setAttribute('data-nv-value', value().join(','));
+    if (onchange) onchange(value());
+  }
+
+  names.forEach(function (name) {
+    var box = el('input', {type: 'checkbox', value: name,
+      'data-nv-agent-checkbox': '', 'aria-label': name});
+    box.checked = !!picked[name];
+    box.addEventListener('change', function () {
+      if (box.checked) picked[name] = true;
+      else delete picked[name];
+      notify();
+    });
+    var row = el('label', {class: 'nv-agent-option',
+      'data-nv-agent-option': name}, box,
+      el('span', {class: 'nv-agent-option-name'}, name));
+    rows.push({name: name, node: row});
+    list.append(row);
+  });
+  if (!names.length) {
+    list.append(el('p', {class: 'nv-muted'}, tr('Keine Agenten vorhanden')));
+  }
+
+  search.addEventListener('input', function () {
+    var needle = String(search.value || '').trim().toLowerCase();
+    rows.forEach(function (row) {
+      row.node.hidden = !!needle && row.name.toLowerCase().indexOf(needle) < 0;
+    });
+  });
+
+  container.setAttribute('data-nv-value', value().join(','));
+  return container;
+};
+
 NV.combobox = function (values, current, opts) {
   var options = (values == null ? [] : values).map(function (value) {
     return String(value);
@@ -251,9 +332,13 @@ NV.combobox = function (values, current, opts) {
     role: 'combobox', 'aria-expanded': 'false', 'aria-controls': list.id,
     placeholder: placeholder, 'aria-label': placeholder});
   var icon = el('span', {class: 'nv-combobox-icon', 'aria-hidden': 'true'}, '⌕');
+  /* Das Suchsymbol gehört zur Eingabezeile, nicht zum ganzen Container: die
+     Schnellfilterleiste wächst beim Öffnen unter der Zeile und darf die
+     vertikale Ausrichtung der Lupe nicht verschieben. */
+  var field = el('div', {class: 'nv-combobox-field'}, icon, input);
   var container = el('div', {class: 'nv-combobox',
     'data-nv-combobox': '', 'data-nv-field': opts && opts.field
-      ? String(opts.field) : ''}, icon, input, list);
+      ? String(opts.field) : ''}, field, list);
 
   /* GH-131: Dieselbe Schnellfilterleiste wie über der Modellliste, hier im
      Dropdown vor der Optionsliste und nur bei offener Liste sichtbar. */

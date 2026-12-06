@@ -51,7 +51,7 @@ EXPECTED_ACCENTS = (
     "amber", "orange", "red", "pink", "violet", "indigo",
 )
 EXPECTED_FEATURES = (
-    "github", "agentsfile", "writeaccess", "models", "profiles",
+    "github", "agentsfile", "writeaccess", "models", "profiles", "teams",
     "mcp", "harness", "gates", "sandbox", "priority",
 )
 EXPECTED_DEFAULTS = {

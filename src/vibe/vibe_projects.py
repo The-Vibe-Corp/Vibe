@@ -456,6 +456,17 @@ def ticket_items(name):
     ]
 
 
-def ticket_update(name, fid, title, description=""):
-    """Ändert Titel und Beschreibung eines vorhandenen Arbeitspakets."""
-    vibe_tickets.update(ppath(name), fid, title=title, description=description)
+def ticket_update(name, fid, title=None, description="", team=None):
+    """Ändert Titel/Beschreibung und optional das Team eines Tickets.
+
+    Ohne ``title`` bleibt der Text unverändert (GH-226: Teamauswahl je
+    Arbeitspaket über dieselbe Funktion).
+    """
+    fields = {}
+    if title is not None:
+        fields["title"] = title
+        fields["description"] = description
+    if team is not None:
+        fields["team"] = team
+    if fields:
+        vibe_tickets.update(ppath(name), fid, **fields)

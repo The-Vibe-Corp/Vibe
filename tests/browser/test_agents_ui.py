@@ -763,7 +763,7 @@ class StructuredEditorTest(Ap22AgentsBrowserTest):
         expected = {
             "description": "input",
             "mode": "select",
-            "model": "select",
+            "model": "div[data-nv-combobox]",
             "temperature": "input",
             "steps": "input",
             "permissions": "select",
@@ -1104,18 +1104,15 @@ class StructuredEditorTest(Ap22AgentsBrowserTest):
 
 
 class AssignmentTest(Ap22AgentsBrowserTest):
-    def test_project_toggle_and_model_override_are_saved(self):
-        """Vorbedingung: Projekt ``proj`` (generic), Agent ``tester`` noch
-        nicht zugeordnet.
+    def test_project_assignment_is_saved_without_a_model_override(self):
+        """GH-226: Die Projektzuordnung ist nur noch ein Schalter.
 
-        Aktion: Im Editor den Schalter ``[data-nv-assign="proj"]`` aktivieren,
-        im Modell-Override ``div[data-nv-assign-model="proj"]`` ein Modell
-        wählen und speichern. Erwartung: ``GET /api/project-agents?name=proj``
-        führt ``tester`` als gewählt (``selected``) und mit
-        ``override=opencode/test-modell``; nach dem Reload sind Schalter und
-        Override weiterhin gesetzt. Die Zuordnungen liegen vertragsgemäß im
-        standardmäßig geschlossenen ``details[data-nv-assignments]`` und
-        werden beim Aufklappen nachgeladen.
+        Vorbedingung: Projekt ``proj`` (generic), Agent ``tester`` noch nicht
+        zugeordnet. Aktion: Schalter ``[data-nv-assign="proj"]`` aktivieren und
+        speichern. Erwartung: ``GET /api/project-agents?name=proj`` führt
+        ``tester`` als gewählt und ohne ``override``; nach dem Reload bleibt
+        der Schalter gesetzt. Eine Modellauswahl ``[data-nv-assign-model]``
+        existiert im Editor nicht mehr — Laufzeitmodelle kommen aus Teams.
         """
         self.open_editor("tester")
         editor = self.page.locator("[data-nv-agent-editor]")
@@ -1124,26 +1121,19 @@ class AssignmentTest(Ap22AgentsBrowserTest):
         details.locator("summary").click()
         toggle = editor.locator("[data-nv-assign='proj']")
         toggle.wait_for(state="visible", timeout=15000)
+        self.assertEqual(
+            0, editor.locator("[data-nv-assign-model]").count(),
+            "Die entfernte Projekt-Modellauswahl ist noch vorhanden")
         if not toggle.is_checked():
             toggle.check()
-        # F33 WP2: der Override ist eine Combobox (kein select).
-        override = editor.locator(
-            "div[data-nv-combobox][data-nv-assign-model='proj']")
-        override.wait_for(state="visible", timeout=15000)
-        override.locator("input[data-nv-combobox-input]").click()
-        override.locator("li[data-nv-combobox-option]",
-                         has_text="opencode/test-modell").first.click()
-        self.assertEqual(
-            "opencode/test-modell", override.get_attribute("data-nv-value"),
-            "Die Modellüberschreibung wurde nicht übernommen")
         editor.locator("[data-nv-action='agent-save']").click()
 
         def assigned():
             data = self.api_json("/api/project-agents?name=proj")
             rows = {row.get("name"): row for row in data.get("agents") or []}
             row = rows.get("tester") or {}
-            return row.get("selected") is True and row.get(
-                "override") == "opencode/test-modell"
+            return (row.get("selected") is True
+                    and not row.get("override"))
 
         self.wait_until(assigned, timeout=20000,
                         message="Die Projektzuordnung wurde nicht gespeichert")
@@ -1159,12 +1149,9 @@ class AssignmentTest(Ap22AgentsBrowserTest):
         self.assertTrue(
             toggle.is_checked(),
             "Nach dem Reload ist der Projekt-Schalter nicht mehr gesetzt")
-        override = editor.locator(
-            "div[data-nv-combobox][data-nv-assign-model='proj']")
-        override.wait_for(state="visible", timeout=15000)
         self.assertEqual(
-            "opencode/test-modell", override.get_attribute("data-nv-value"),
-            "Nach dem Reload fehlt die Modellüberschreibung")
+            0, editor.locator("[data-nv-assign-model]").count(),
+            "Nach dem Reload erscheint wieder eine Projekt-Modellauswahl")
 
     def test_assignment_checkbox_has_an_explicit_assign_label(self):
         """Vorbedingung: Editor ``tester``, Projektzuordnungen aufgeklappt.
@@ -1218,10 +1205,9 @@ class AssignmentLayoutTest(Ap22AgentsBrowserTest):
         ``tester`` mit aufgeklappten Projektzuordnungen.
 
         Aktion: Die Zuordnungszeilen im DOM untersuchen. Erwartung: Genau eine
-        Zeile pro Projekt; diese Zeile enthält genau eine Checkbox und die
-        zugehörige Modell-Auswahl; der Projektname ist in der Zeile sichtbar.
-        Checkbox und Modell dürfen nicht als getrennte Geschwister in einer
-        gemeinsamen Liste landen.
+        Zeile pro Projekt; diese Zeile enthält genau eine Checkbox und keine
+        Modell-Auswahl (GH-226: Laufzeitmodelle kommen aus Teams); der
+        Projektname ist in der Zeile sichtbar.
         """
         self.open_editor("tester")
         editor = self.page.locator("[data-nv-agent-editor]")
@@ -1235,15 +1221,14 @@ class AssignmentLayoutTest(Ap22AgentsBrowserTest):
         info = list_node.evaluate("""(node) => {
           return Array.from(node.querySelectorAll('[data-nv-assign]')).map(cb => {
             const project = cb.getAttribute('data-nv-assign');
-            const model = node.querySelector(
-              '[data-nv-assign-model="' + project + '"]');
             const row = cb.closest('[data-nv-assign-row]') || cb.parentElement;
             return {
               project: project,
               rowText: row ? row.textContent.trim() : '',
               checkboxesInRow: row
                 ? row.querySelectorAll('[data-nv-assign]').length : -1,
-              modelInRow: !!(row && model && row.contains(model))
+              modelsInRow: row
+                ? row.querySelectorAll('[data-nv-assign-model]').length : -1
             };
           });
         }""")
@@ -1258,14 +1243,17 @@ class AssignmentLayoutTest(Ap22AgentsBrowserTest):
                 1, row["checkboxesInRow"],
                 f"Projekt {row['project']!r} hat nicht genau eine eigene Zeile: "
                 + repr(info))
-            self.assertTrue(
-                row["modelInRow"],
-                f"Die Modell-Auswahl von {row['project']!r} steht nicht in "
-                "derselben Zeile wie die Checkbox: " + repr(info))
+            self.assertEqual(
+                0, row["modelsInRow"],
+                f"Projekt {row['project']!r} hat noch eine Modell-Auswahl: "
+                + repr(info))
             self.assertIn(
                 row["project"], row["rowText"],
                 f"Der Projektname {row['project']!r} ist nicht sichtbar: "
                 + repr(info))
+        self.assertEqual(
+            0, editor.locator("[data-nv-assign-model]").count(),
+            "Die entfernte Projekt-Modellauswahl ist noch vorhanden")
         self.assert_clean_page()
 
 
@@ -1369,7 +1357,9 @@ class ProjectScopeTest(Ap22AgentsBrowserTest):
             "der projektbezogenen")
         self.assertEqual(
             "opencode/test-modell",
-            editor.locator("select[data-nv-field='model']").input_value(),
+            editor.locator(
+                "div[data-nv-combobox][data-nv-field='model']"
+            ).get_attribute("data-nv-value"),
             "Der Editor zeigt das Modell des globalen Agenten statt des "
             "projektbezogenen")
         self.assertIn(

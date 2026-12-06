@@ -9,7 +9,7 @@ import os
 import re
 import sys
 
-from vibe import vibe_opencode, vibe_paths, vibe_storage
+from vibe import vibe_opencode, vibe_paths, vibe_storage, vibe_teams
 from vibe.vibe_agent_rules import (
     PERMS,
     ROLE_NAMES,
@@ -647,7 +647,7 @@ def agents_all():
 
 PROJECT_AGENTS_VERSION = 3
 
-PROJECT_AGENTS_KEYS = ("version", "aktiv", "modelle", "opencode")
+PROJECT_AGENTS_KEYS = ("version", "aktiv", "modelle", "opencode", "team", "team_per_workpackage")
 
 PROJECT_AGENT_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$")
 
@@ -734,11 +734,19 @@ def _project_agents_check(data):
             clean_opencode[name] = {"aktiv": aktiv, "modell": value}
         else:
             clean_opencode[name] = {"aktiv": aktiv, "modell": ""}
+    team = data.get("team", vibe_teams.DEFAULT_TEAM)
+    if not isinstance(team, str) or not vibe_teams.TEAM_NAME_RE.match(team):
+        raise ValueError("'team' muss ein gültiger Teamname sein: " + repr(team))
+    per_workpackage = data.get("team_per_workpackage", False)
+    if not isinstance(per_workpackage, bool):
+        raise ValueError("'team_per_workpackage' muss ein JSON-Bool sein.")
     return {
         "version": PROJECT_AGENTS_VERSION,
         "aktiv": sorted(set(active)),
         "modelle": dict(sorted(clean_models.items())),
         "opencode": clean_opencode,
+        "team": team,
+        "team_per_workpackage": per_workpackage,
     }
 
 def _default_opencode():
@@ -751,6 +759,8 @@ def _project_agents_default():
         "aktiv": [vibe] if vibe else [],
         "modelle": {},
         "opencode": _default_opencode(),
+        "team": vibe_teams.DEFAULT_TEAM,
+        "team_per_workpackage": False,
     }
 
 def _project_agents_read(snapshot):
@@ -798,6 +808,46 @@ def project_agents_save(name, data, expected=None):
     text = json.dumps(config, indent=1, ensure_ascii=False, sort_keys=True) + "\n"
     vibe_storage.write_text(project_agents_path(name), text, expected=expected)
     return config
+
+
+def project_team_settings(name):
+    """Teamauswahl eines Projekts: ``{"team", "per_workpackage"}``."""
+    config, _snapshot = project_agents_load(name)
+    return {
+        "team": config["team"],
+        "per_workpackage": config["team_per_workpackage"],
+    }
+
+
+def project_team_set(name, team=None, per_workpackage=None):
+    """Speichert die Teamauswahl eines Projekts atomar und liefert sie zurück.
+
+    Die Existenz des Teams wird hier nicht geprüft; das erledigt die
+    Weboberfläche gegen ``vibe_teams.list_teams``. Ohne Änderung wird nicht
+    geschrieben.
+    """
+    config, snapshot = project_agents_load(name)
+    changed = False
+    if team is not None:
+        if not isinstance(team, str) or not vibe_teams.TEAM_NAME_RE.match(team):
+            raise ValueError("'team' muss ein gültiger Teamname sein: " + repr(team))
+        if config["team"] != team:
+            config["team"] = team
+            changed = True
+    if per_workpackage is not None:
+        if not isinstance(per_workpackage, bool):
+            raise ValueError("'per_workpackage' muss wahr oder falsch sein.")
+        if config["team_per_workpackage"] != per_workpackage:
+            config["team_per_workpackage"] = per_workpackage
+            changed = True
+    if changed:
+        project_agents_save(
+            name, config, expected=snapshot.digest if snapshot.exists else vibe_storage.MISSING
+        )
+    return {
+        "team": config["team"],
+        "per_workpackage": config["team_per_workpackage"],
+    }
 
 def project_agent_inventory(name):
     """Verfügbare Agenten eines Projekts: ausschließlich systemweite Agenten."""
@@ -917,6 +967,8 @@ def project_agent_set(name, agent, selected=None, model=None):
             "aktiv": sorted(active),
             "modelle": models,
             "opencode": config.get("opencode", {}),
+            "team": config.get("team", vibe_teams.DEFAULT_TEAM),
+            "team_per_workpackage": config.get("team_per_workpackage", False),
         },
         expected=snapshot.digest if snapshot.exists else vibe_storage.MISSING,
     )
@@ -954,13 +1006,37 @@ def _opencode_agent_set(name, agent, selected, model):
     )
 
 def run_agent_selection(name, agent):
-    """Prüft die Projektauswahl und liefert die Modellüberschreibung (oder '').
+    """Prüft die Team- bzw. Projektauswahl und liefert das wirksame Modell.
 
-    Erst mit einem definierten Vibe-Agenten gilt die Projektauswahl. Solange
-    keiner eingerichtet ist, bleibt ein ausdrücklich gewählter systemweiter
-    Agent lauffähig; so starten bestehende Installationen vor der
-    Rollenzuweisung weiterhin.
+    Sobald eine Teamdatei vorhanden ist, ist das Team maßgeblich: Der Agent
+    muss Mitglied des für das Projekt gewählten Teams sein, und es gilt dessen
+    Modell (Überschreibung, sonst Agentenstandard). Ohne Teamdatei bleibt das
+    bisherige Verhalten der Projektauswahl unverändert.
     """
+    state = vibe_paths.current().state
+    if vibe_teams.configured(state):
+        config, _snapshot = project_agents_load(name)
+        team_name = vibe_teams.resolve_team_name(
+            state, config["team"], per_workpackage=False
+        )
+        agents = _global_agent_map()
+        teams = vibe_teams.list_teams(state, list(agents), vibe_agent_name())
+        team = next((entry for entry in teams if entry["name"] == team_name), None)
+        if team is None:
+            raise ValueError("Team '" + team_name + "' ist nicht definiert.")
+        if agent not in {entry["name"] for entry in team["agents"]}:
+            raise ValueError(
+                "Agent '"
+                + agent
+                + "' ist nicht Mitglied des gewählten Teams '"
+                + team_name
+                + "'."
+            )
+        defaults = {member: (info.get("model") or "") for member, info in agents.items()}
+        resolved = vibe_teams.resolve_models(
+            team, defaults, vibe_agent_status().get("model", ""), ""
+        )
+        return resolved["agents"].get(agent, "")
     config, _snapshot = project_agents_load(name)
     active = set(config["aktiv"])
     vibe = vibe_agent_name()
@@ -1289,6 +1365,8 @@ def _remap_project_agents(name, project):
         "aktiv": sorted(set(active)),
         "modelle": models,
         "opencode": config.get("opencode", {}),
+        "team": config.get("team", vibe_teams.DEFAULT_TEAM),
+        "team_per_workpackage": config.get("team_per_workpackage", False),
     }
     if clean == config:
         return (

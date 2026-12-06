@@ -22,12 +22,16 @@ import threading
 import time
 
 from vibe import (
+    vibe_agents,
     vibe_autonomous,
     vibe_github,
     vibe_guide,
+    vibe_harness,
     vibe_models,
     vibe_packages,
     vibe_paths,
+    vibe_teams,
+    vibe_tickets,
 )
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -210,6 +214,24 @@ def project_detail(vibe, paths, name):
     except ValueError:
         data["verify_cmd"] = False
     data["env"] = vibe.penv(name)
+    # GH-226: Die Teamauswahl gehört zur Projektansicht; sie wird defensiv
+    # ergänzt, damit ein defekter Agentenzustand das Dashboard nicht abbricht.
+    data["team"] = vibe_teams.DEFAULT_TEAM
+    data["team_per_workpackage"] = False
+    data["teams"] = [vibe_teams.DEFAULT_TEAM]
+    try:
+        settings = vibe_agents.project_team_settings(name)
+        data["team"] = settings["team"]
+        data["team_per_workpackage"] = settings["per_workpackage"]
+    except Exception as error:  # noqa: BLE001; pylint: disable=broad-exception-caught
+        data["team_error"] = str(error)
+    try:
+        data["teams"] = [
+            team["name"]
+            for team in vibe_teams.list_teams(vibe_paths.current().state, [], "")
+        ]
+    except Exception as error:  # noqa: BLE001; pylint: disable=broad-exception-caught
+        data["teams_error"] = str(error)
     try:
         data["write_dirs"] = vibe.write_dirs(name)
         data["write_dirs_error"] = None
@@ -350,6 +372,117 @@ def project_agents_info(vibe, name):
         # gültiger Zustand; die Oberfläche zeigt die leere Liste an.
         data["models"] = []
     return data
+
+
+def _global_agent_rows(vibe):
+    """Systemweite Dateiagenten für Teamansichten; Fehler ergeben eine leere Liste."""
+    try:
+        rows = vibe.agents_all()
+    except Exception:  # noqa: BLE001; pylint: disable=broad-exception-caught
+        return []
+    return [
+        row for row in rows if isinstance(row, dict) and row.get("scope") == "global"
+    ]
+
+
+def teams_info(vibe):
+    """Globale Teams samt Agenten, Modellen und opencode-Einträgen."""
+    state = vibe_paths.current().state
+    try:
+        harness = vibe_harness.read_selection(state)
+    except vibe_harness.HarnessError:
+        harness = vibe_harness.DEFAULT_HARNESS
+    inventory = _global_agent_rows(vibe)
+    try:
+        models = vibe.models_list()
+    except Exception:  # noqa: BLE001; pylint: disable=broad-exception-caught
+        models = []
+    try:
+        details = vibe.models_info_map()
+    except Exception:  # noqa: BLE001; pylint: disable=broad-exception-caught
+        details = {}
+    if not details:
+        try:
+            details = {
+                model["id"]: model
+                for model in (vibe.models_info().get("models") or [])
+                if isinstance(model, dict) and model.get("id")
+            }
+        except Exception:  # noqa: BLE001; pylint: disable=broad-exception-caught
+            details = {}
+    try:
+        agent_status = vibe.vibe_agent_status()
+    except Exception:  # noqa: BLE001; pylint: disable=broad-exception-caught
+        agent_status = {}
+    return vibe_teams.team_view(
+        state, inventory, models, details, agent_status, harness
+    )
+
+
+def project_team_info(vibe, name):
+    """Teamauswahl eines Projekts samt Teamdetails und allen Tickets.
+
+    Die Projektansicht lädt diesen Aufruf in einem ``Promise.all``. Eine
+    defekte ``.vibe/agents.json`` oder Teamdatei darf deshalb nicht die ganze
+    Ansicht ausfallen lassen: Beide Reads werden einzeln abgefangen und durch
+    eine minimale Standardansicht ersetzt; ``error`` nennt die Ursache.
+    """
+    errors = []
+    try:
+        settings = vibe_agents.project_team_settings(name)
+    except Exception as error:  # noqa: BLE001; pylint: disable=broad-exception-caught
+        settings = {"team": vibe_teams.DEFAULT_TEAM, "per_workpackage": False}
+        errors.append("Teamauswahl: " + str(error))
+    try:
+        view = teams_info(vibe)
+    except Exception as error:  # noqa: BLE001; pylint: disable=broad-exception-caught
+        view = None
+        errors.append("Teamansicht: " + str(error))
+    if errors or view is None:
+        # Eine defekte Datei macht die Auswahl unbrauchbar; die Ansicht bleibt
+        # aber nutzbar und zeigt das sichere Standardteam ohne Ticketbezug.
+        settings = {"team": vibe_teams.DEFAULT_TEAM, "per_workpackage": False}
+        teams = [{"name": vibe_teams.DEFAULT_TEAM, "is_default": True}]
+        detail = None
+        harness = vibe_harness.DEFAULT_HARNESS
+        tickets = []
+    else:
+        teams = [
+            {"name": team["name"], "is_default": team["name"] == vibe_teams.DEFAULT_TEAM}
+            for team in view["teams"]
+        ]
+        detail = next(
+            (team for team in view["teams"] if team["name"] == settings["team"]), None
+        )
+        harness = view["harness"]
+        try:
+            records = vibe_tickets.load(vibe.ppath(name))
+        except (OSError, ValueError):
+            records = []
+        tickets = [
+            {
+                "id": str(record.get("id") or ""),
+                "title": str(record.get("title") or ""),
+                "type": str(record.get("type") or "task"),
+                "state": str(record.get("state") or "open"),
+                "team": str(record.get("team") or ""),
+            }
+            for record in records
+            if isinstance(record, dict)
+        ]
+    answer = {
+        "ok": True,
+        "project": name,
+        "team": settings["team"],
+        "per_workpackage": settings["per_workpackage"],
+        "teams": teams,
+        "team_detail": detail,
+        "harness": harness,
+        "tickets": tickets,
+    }
+    if errors:
+        answer["error"] = "; ".join(errors)
+    return answer
 
 
 def agents_info(vibe):

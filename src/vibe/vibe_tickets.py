@@ -38,6 +38,8 @@ _PRIORITY_RE = re.compile(r"^P[0-8]$")
 # GH-99: Harness-Session-Kennungen werden nur unverändert übernommen, wenn sie
 # aus dem engen Zeichenvorrat bestehen; alles andere wird abgelehnt.
 _SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+# GH-226: Teamnamen werden lokal am Ticket gespeichert und nie synchronisiert.
+_TEAM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$")
 _MONTH_RE = re.compile(r"^\d{4}-\d{2}$")
 COSTS_VERSION = 1
 
@@ -454,6 +456,15 @@ def normalize(record, require_done_proof=True):
     out["pr_url"] = out.get("pr_url") or ""
     out["blocked_reason"] = out.get("blocked_reason") or ""
     out["waiting_note"] = out.get("waiting_note") or ""
+
+    team = out.get("team", "")
+    if team is None:
+        team = ""
+    if not isinstance(team, str):
+        raise ValueError("Team muss eine Zeichenkette sein (ID " + tid + ")")
+    if team and not _TEAM_RE.match(team):
+        raise ValueError("Ungültiger Teamname (ID " + tid + "): " + repr(team))
+    out["team"] = team
 
     commit = out.get("commit") or ""
     if commit and not _COMMIT_RE.match(commit):

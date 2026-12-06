@@ -968,6 +968,40 @@ def known_scope(s):
     return s
 
 
+def team_names():
+    """Namen der globalen Teams für Prüfungen und Auswahlfelder."""
+    try:
+        agents = [
+            row["name"]
+            for row in vibe.agents_all()
+            if isinstance(row, dict)
+            and row.get("scope") == "global"
+            and row.get("name")
+        ]
+        return [
+            team["name"]
+            for team in vibe.list_teams(
+                vibe_paths.current().state, agents, vibe.vibe_agent_name()
+            )
+        ]
+    except Exception:  # noqa: BLE001; pylint: disable=broad-exception-caught
+        return [vibe.DEFAULT_TEAM]
+
+
+def team_result(ok, message):
+    """Antwort der Team-Endpunkte: Status und aktuelle Teamansicht."""
+    answer = {"ok": bool(ok), "message": str(message)}
+    try:
+        answer.update(vibe_services.teams_info(vibe))
+    except Exception as error:  # noqa: BLE001; pylint: disable=broad-exception-caught
+        if ok:
+            return {"ok": False, "message": "Teamansicht nicht lesbar: " + str(error)}
+        return answer
+    answer["ok"] = bool(ok)
+    answer["message"] = str(message)
+    return answer
+
+
 # ---------- AP22: Paritäts-Endpunkte über den bestehenden Diensten ----------
 # Die neuen Endpunkte lesen und schreiben ausschließlich über vibe_gates, das
 # Laufregister und die bestehende Projekt-/Emulatorlogik. Sie ändern kein
@@ -1611,6 +1645,12 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, vibe_services.agents_info(vibe))
             if u.path == "/api/project-agents":
                 return self._send(200, vibe_services.project_agents_info(vibe, known(q["name"][0])))
+            if u.path == "/api/teams":
+                return self._send(200, vibe_services.teams_info(vibe))
+            if u.path == "/api/project-team":
+                return self._send(
+                    200, vibe_services.project_team_info(vibe, known(q["name"][0]))
+                )
             if u.path == "/api/costs":
                 n = q.get("name", [""])[0]
                 return self._send(200, vibe.costs_project(known(n)) if n else vibe.costs_overview())
@@ -1840,6 +1880,88 @@ class H(BaseHTTPRequestHandler):
             return self._send(
                 200, _sessions_set(body.get("action"), body.get("limit"), session_name or None)
             )
+        if u.path in ("/api/teams", "/api/project-team") or (
+            u.path == "/api/ticket" and body.get("action") == "team"
+        ):
+            # GH-226: Team-Endpunkte melden Fachfehler wie /api/gates als
+            # 200 {"ok": false, "message": …}; der Generic-Pfad darunter bleibt
+            # unverändert (dort bedeutet ok:false weiterhin HTTP 400).
+            if u.path == "/api/teams":
+                state = vibe_paths.current().state
+                action = body.get("action")
+                try:
+                    agents = [
+                        row["name"]
+                        for row in vibe.agents_all()
+                        if row.get("scope") == "global" and row.get("name")
+                    ]
+                    if action == "create":
+                        created = vibe.create_team(
+                            state,
+                            str(body.get("name") or ""),
+                            agents,
+                            vibe.vibe_agent_name(),
+                        )
+                        ok, message = True, f"Team '{created['name']}' angelegt"
+                    elif action == "save":
+                        saved = vibe.save_team(
+                            state,
+                            body.get("team"),
+                            agents,
+                            vibe.vibe_agent_status().get("model", ""),
+                        )
+                        ok, message = True, f"Team '{saved['name']}' gespeichert"
+                    elif action == "delete":
+                        deleted = str(body.get("name") or "")
+                        vibe.delete_team(state, deleted)
+                        ok, message = True, f"Team '{deleted}' gelöscht"
+                    else:
+                        ok, message = False, "Unbekannte Aktion"
+                except Exception as error:  # noqa: BLE001; pylint: disable=broad-exception-caught
+                    ok, message = False, str(error)
+                return self._send(200, team_result(ok, message))
+            if u.path == "/api/project-team":
+                try:
+                    name = known(str(body.get("name") or ""))
+                    team = body.get("team")
+                    if team is not None:
+                        team = str(team)
+                        if team not in team_names():
+                            raise ValueError("Unbekanntes Team: " + team)
+                    per_workpackage = body.get("per_workpackage")
+                    if per_workpackage is not None and not isinstance(per_workpackage, bool):
+                        raise ValueError("'per_workpackage' muss wahr oder falsch sein.")
+                    vibe.project_team_set(
+                        name, team=team, per_workpackage=per_workpackage
+                    )
+                    result = vibe_services.project_team_info(vibe, name)
+                    result["message"] = "Teamauswahl gespeichert"
+                    return self._send(200, result)
+                except Exception as error:  # noqa: BLE001; pylint: disable=broad-exception-caught
+                    return self._send(200, {"ok": False, "message": str(error)})
+            try:
+                name = known(str(body.get("name") or ""))
+                if not vibe.project_team_settings(name)["per_workpackage"]:
+                    raise ValueError(
+                        "Teamauswahl je Arbeitspaket ist für dieses Projekt nicht aktiviert."
+                    )
+                team = str(body.get("team") or "")
+                if team and team not in team_names():
+                    raise ValueError("Unbekanntes Team: " + team)
+                tid = str(body.get("id") or "").strip()
+                if not tid:
+                    raise ValueError("ID fehlt")
+                vibe.ticket_update(name, tid, team=team)
+                return self._send(
+                    200,
+                    {
+                        "ok": True,
+                        "message": f"{tid}: Team gespeichert",
+                        "project_team": vibe_services.project_team_info(vibe, name),
+                    },
+                )
+            except Exception as error:  # noqa: BLE001; pylint: disable=broad-exception-caught
+                return self._send(200, {"ok": False, "message": str(error)})
         # AP22: neue schreibende Paritäts-Endpunkte. Fachfehler werden bewusst
         # als 200 {"ok": false, "message": …} geliefert (Vertrag der neuen UI),
         # ohne den Generic-Pfad darunter zu verändern (dort bedeutet ok:false
@@ -3201,6 +3323,7 @@ STATIC_FILES = {
     "/static/nova-settings-base.js": ("web/nova-settings-base.js", "application/javascript"),
     "/static/nova-settings-models.js": ("web/nova-settings-models.js", "application/javascript"),
     "/static/nova-settings-mcp.js": ("web/nova-settings-mcp.js", "application/javascript"),
+    "/static/nova-settings-teams.js": ("web/nova-settings-teams.js", "application/javascript"),
     "/static/nova-boot.js": ("web/nova-boot.js", "application/javascript"),
 }
 

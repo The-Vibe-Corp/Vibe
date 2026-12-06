@@ -992,9 +992,62 @@ html[data-animations="on"] .nv-toast[data-nv-toast-auto]::after { animation: nv-
 html[data-animations="on"] .nv-main { transition: padding var(--nv-speed) ease; }
 /* ===== F33 WP2 styles (Combobox/Agenten/Wizard/Editor) — nur in diesem Block ergänzen ===== */
 /* Combobox: Eingabe + Liste, offen/geschlossen über [hidden] (JS). */
-.nv-combobox { position: relative; display: block; max-width: 32rem; }
-.nv-combobox-icon { position: absolute; left: var(--nv-space-3); top: 50%; transform: translateY(-50%); color: var(--nv-muted); pointer-events: none; }
+.nv-combobox { position: relative; display: block; width: 100%; max-width: 32rem; }
+/* GH-226: Die Lupe sitzt in einer eigenen Eingabezeile und wird dort per
+   Flexbox mittig gehalten; das gilt auch schmal und bei offener Filterleiste. */
+.nv-combobox-field { position: relative; display: block; min-width: 0; }
+.nv-combobox-icon {
+  position: absolute;
+  left: var(--nv-space-1);
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--nv-space-5);
+  line-height: 1;
+  color: var(--nv-muted);
+  pointer-events: none;
+}
 .nv-combobox input[data-nv-combobox-input] { width: 100%; padding: var(--nv-space-2) var(--nv-space-3) var(--nv-space-2) calc(var(--nv-space-5) + var(--nv-space-1)); }
+/* GH-226: gemeinsame Agentenauswahl — Checkboxliste mit Suche, ohne
+   Schnellfilter. Die Liste bleibt im Fluss, damit der Editor scrollbar ist. */
+.nv-agent-picker { display: flex; flex-direction: column; gap: var(--nv-space-2); min-width: 0; }
+.nv-agent-picker-search { width: 100%; }
+.nv-agent-picker-list { display: flex; flex-direction: column; gap: 2px; max-height: 16rem; overflow-y: auto; }
+.nv-agent-option { display: flex; align-items: center; gap: var(--nv-space-2); margin: 0; padding: var(--nv-space-1) var(--nv-space-2); border-radius: var(--nv-radius-sm); font-weight: 400; cursor: pointer; }
+.nv-agent-option:hover { background: var(--nv-accent-soft-bg); color: var(--nv-accent-soft-fg); }
+.nv-agent-option input[type="checkbox"] { margin: 0; flex: 0 0 auto; }
+/* GH-226: Teamliste und zweistufiger Editor der Einstellungen. */
+.nv-team-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 18rem) minmax(0, 1fr);
+  gap: var(--nv-space-5);
+  align-items: start;
+}
+.nv-team-side { display: flex; flex-direction: column; gap: var(--nv-space-2); min-width: 0; }
+.nv-team-list { display: flex; flex-direction: column; gap: var(--nv-space-1); }
+.nv-team-list-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--nv-space-2);
+  padding: var(--nv-space-2);
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius-sm);
+}
+.nv-team-list-row small { flex-basis: 100%; }
+.nv-team-select {
+  flex: 1 1 auto;
+  justify-content: flex-start;
+  text-align: left;
+}
+.nv-team-editor { min-width: 0; }
+.nv-team-steps { display: flex; gap: var(--nv-space-2); margin: var(--nv-space-3) 0; }
+.nv-team-model-state { gap: var(--nv-space-2); align-items: center; }
+@media (max-width: 900px) {
+  .nv-team-layout { grid-template-columns: 1fr; }
+}
 .nv-combobox ul[data-nv-combobox-list] {
   position: absolute;
   z-index: 30;
@@ -1180,14 +1233,8 @@ details[data-nv-assignments][open] > summary { margin-bottom: var(--nv-space-3);
   cursor: pointer;
 }
 .nv-assign-toggle input[type="checkbox"] { margin: 0; }
-[data-nv-assign-row] .nv-combobox {
-  flex: 1 1 14rem;
-  min-width: 0;
-  max-width: none;
-}
 @media (max-width: 640px) {
-  .nv-assign-project,
-  [data-nv-assign-row] .nv-combobox { flex-basis: 100%; }
+  .nv-assign-project { flex-basis: 100%; }
 }
 /* GH-109: Restore-Versionsauswahl. */
 .nv-restore-version select { width: 100%; max-width: 32rem; }
