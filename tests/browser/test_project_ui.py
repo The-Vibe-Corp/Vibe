@@ -920,17 +920,20 @@ class SettingsSectionsTest(AP22ProjectBrowserTest):
 
 
 class TeamTest(AP22ProjectBrowserTest):
-    def test_project_team_selection_switch_and_ticket_rows(self):
-        """GH-226: Projektteam statt per-Agent-Schalter und Modellmatrix.
+    def test_project_team_selection_switch_without_ticket_rows(self):
+        """GH-257: Projektteam-Auswahl bleibt, die Ticket-Zuordnung entfällt.
 
         Vorbedingung: globale Teams ``default`` (tester) und ``fokus``
         (helper mit Modellüberschreibung, opencode general aktiv).
         Aktion: ``fokus`` als Projektteam wählen, Team je Arbeitspaket
-        einschalten und dem Paket AP-1 ``fokus`` zuweisen; danach neu laden.
-        Erwartung: Team-Combobox, Schalter und schreibgeschützte
-        Agenten-/Modellübersicht; pro Arbeitspaket genau eine Team-Combobox mit
-        gespeicherter Auswahl. Die früheren ``[data-nv-team-agent]``-Schalter
-        und ``[data-nv-agent-model]``-Comboboxen existieren nicht mehr.
+        einschalten; danach neu laden.
+        Erwartung: Team-Combobox, Schalter je Arbeitspaket
+        (``[data-nv-project-team-per-workpackage]``) und schreibgeschützte
+        Agenten-/Modellübersicht bleiben. Die früheren Zuordnungszeilen
+        ``[data-nv-project-team-ticket]`` und die Combobox
+        ``field='ticket-team'`` in den Einstellungen existieren auch bei
+        aktivem Schalter nicht mehr. Die Zuordnung je Arbeitspaket liegt jetzt
+        auf der Arbeit-Karte (abgedeckt in ``test_teams_ui``).
         """
         write_teams(
             self.state_dir,
@@ -969,6 +972,10 @@ class TeamTest(AP22ProjectBrowserTest):
         self.assertEqual(
             1, section.locator("[data-nv-project-team-switch]").count(),
             "Der Schalter für die Teamauswahl je Arbeitspaket fehlt")
+        self.assertEqual(
+            1, section.locator(
+                "[data-nv-project-team-per-workpackage]").count(),
+            "Der Schalter [data-nv-project-team-per-workpackage] fehlt")
 
         combo.locator("input[data-nv-combobox-input]").click()
         combo.locator(
@@ -988,26 +995,21 @@ class TeamTest(AP22ProjectBrowserTest):
                       "Der aktive opencode-Agent fehlt in der Übersicht")
 
         toggle = section.locator(
-            "[data-nv-project-team-switch] input").first
+            "[data-nv-project-team-per-workpackage]").first
         toggle.click()
         self.wait_api(
             f"/api/project-team?name={PROJECT}",
             lambda data: data.get("per_workpackage") is True,
             message="Der Schalter je Arbeitspaket wurde nicht gespeichert")
-        row = self.page.locator("[data-nv-project-team-ticket='AP-1']")
-        row.wait_for(state="visible", timeout=20000)
-        ticket_combo = row.locator(
-            "div[data-nv-combobox][data-nv-field='ticket-team']").first
-        ticket_combo.locator("input[data-nv-combobox-input]").click()
-        ticket_combo.locator(
-            "li[data-nv-combobox-option]",
-            has_text=re.compile(r"^fokus$")).first.click()
-        self.wait_api(
-            f"/api/project-team?name={PROJECT}",
-            lambda data: any(
-                ticket.get("id") == "AP-1" and ticket.get("team") == "fokus"
-                for ticket in data.get("tickets", [])),
-            message="Das Team des Arbeitspakets wurde nicht gespeichert")
+        self.assertEqual(
+            0, self.page.locator("[data-nv-project-team-ticket]").count(),
+            "GH-257: Die Ticket-Zuordnungszeilen sind in den Einstellungen "
+            "noch vorhanden")
+        self.assertEqual(
+            0, section.locator(
+                "div[data-nv-combobox][data-nv-field='ticket-team']").count(),
+            "GH-257: Die Ticket-Team-Combobox ist in den Einstellungen noch "
+            "vorhanden")
 
         self.page.reload()
         self.page.locator("main#nv-main[data-nv-view='project']").wait_for(
@@ -1021,15 +1023,13 @@ class TeamTest(AP22ProjectBrowserTest):
             "fokus", combo.get_attribute("data-nv-value"),
             "Die Projekt-Teamwahl ging beim Reload verloren")
         self.assertTrue(
-            section.locator("[data-nv-project-team-switch] input").is_checked(),
+            section.locator(
+                "[data-nv-project-team-per-workpackage]").is_checked(),
             "Der Schalter je Arbeitspaket ging beim Reload verloren")
-        row = self.page.locator("[data-nv-project-team-ticket='AP-1']")
-        row.wait_for(state="visible", timeout=20000)
         self.assertEqual(
-            "fokus",
-            row.locator("div[data-nv-combobox][data-nv-field='ticket-team']")
-            .first.get_attribute("data-nv-value"),
-            "Das Arbeitspaket-Team ging beim Reload verloren")
+            0, self.page.locator("[data-nv-project-team-ticket]").count(),
+            "GH-257: Die Ticket-Zuordnungszeilen sind nach dem Reload noch "
+            "vorhanden")
         self.assert_clean_page()
 
 

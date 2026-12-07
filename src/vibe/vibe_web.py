@@ -33,6 +33,7 @@ from vibe import (
     vibe_harness,
     vibe_issues,
     vibe_mcp,
+    vibe_migrations,
     vibe_models,
     vibe_packages,
     vibe_paths,
@@ -3462,6 +3463,8 @@ if __name__ == "__main__":
     # Defaults < ui.json < Umgebung < CLI-Übergabe (vibe_paths.resolve).
     UI_DATA, RESOLVED = _startup_config()
     TOKEN, INSTANCE = prepare_runtime(RESOLVED)
+    # GH-257: einmalige Datenmigration (Profile/Teams) vor dem Ausliefern.
+    vibe_migrations.apply(RESOLVED.state)
     # GH-130: Modell-Cache beim Start und danach täglich aktualisieren.
     vibe.models_start_refresh_scheduler()
     # Selber Testpin wie oben: SRV bleibt Modulattribut (tests/unit).

@@ -63,6 +63,7 @@ PACKAGE_FILES = (
     "vibe_issues.py",
     "vibe_keys.py",
     "vibe_mcp.py",
+    "vibe_migrations.py",
     "vibe_models.py",
     "vibe_opencode.py",
     "vibe_packages.py",

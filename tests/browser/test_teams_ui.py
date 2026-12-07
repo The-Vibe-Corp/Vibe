@@ -1,10 +1,11 @@
-"""Browserabnahme der globalen Teams und der Projekt-Teamauswahl (GH-226).
+"""Browserabnahme der Agents-&-Teams-Ansicht und der Teamauswahl je Arbeitspaket.
 
 Die Tests starten das echte Nova-Dashboard mit isoliertem HOME/VIBE/Zustand,
-einer opencode-Attrappe und einem vorbereiteten ``teams.json``. Sie prüfen die
-zwei Teams-Schritte in den Einstellungen sowie die team-basierte
-Projektsektion (Auswahl, Schalter je Arbeitspaket, schreibgeschützte
-Agenten-/Modellübersicht und Zeilen je Ticket).
+einer opencode-Attrappe sowie vorbereiteten ``teams.json`` und
+``tickets.json``. Sie prüfen den Reiter ``Teams`` in der Agents-Ansicht
+(Karten, Detail-Sidebar, zweistufiger Editor, Anlegen/Bearbeiten/Löschen),
+die bereinigten Projekteinstellungen und die Teamauswahl auf den
+Arbeitskarten der Projekt-Work-Ansicht.
 
 Aufruf: python3 -m unittest tests.browser.test_teams_ui -v
 """
@@ -29,6 +30,7 @@ if not _BROWSERS:
     if _DEFAULT.is_dir():
         os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(_DEFAULT)
 
+from playwright.sync_api import Error as PlaywrightError  # noqa: E402
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
@@ -87,23 +89,27 @@ exit 2
 """
 
 STAMP = "2026-01-01T00:00:00+00:00"
+
+
+def ticket_record(tid, title, type="task", state="open"):
+    return {
+        "id": tid, "title": title, "type": type, "state": state,
+        "description": "", "github": None, "pr_url": "", "commit": "",
+        "test": "", "blocked_reason": "", "waiting_note": "",
+        "priority": "", "dependencies": [], "created": STAMP, "updated": STAMP,
+    }
+
+
+# Gemischte Zustände für die Arbeitskarten: Entwurf und Bereit tragen die
+# Teamauswahl, In Progress und Erledigt nicht; Bugs/Feedback sind keine
+# Arbeitspakete und tragen sie ebenfalls nicht.
 TICKETS = [
-    {"id": "AP-1", "title": "Offenes Paket", "type": "task",
-     "state": "open", "description": "", "github": None, "pr_url": "",
-     "commit": "", "test": "", "blocked_reason": "", "waiting_note": "",
-     "priority": "", "dependencies": [], "created": STAMP, "updated": STAMP},
-    {"id": "B-2", "title": "Fehler", "type": "bug",
-     "state": "open", "description": "", "github": None, "pr_url": "",
-     "commit": "", "test": "", "blocked_reason": "", "waiting_note": "",
-     "priority": "", "dependencies": [], "created": STAMP, "updated": STAMP},
-    {"id": "AP-3", "title": "Feature", "type": "feature",
-     "state": "open", "description": "", "github": None, "pr_url": "",
-     "commit": "", "test": "", "blocked_reason": "", "waiting_note": "",
-     "priority": "", "dependencies": [], "created": STAMP, "updated": STAMP},
-    {"id": "F-3", "title": "Feedback", "type": "feedback",
-     "state": "open", "description": "", "github": None, "pr_url": "",
-     "commit": "", "test": "", "blocked_reason": "", "waiting_note": "",
-     "priority": "", "dependencies": [], "created": STAMP, "updated": STAMP},
+    ticket_record("AP-1", "Offenes Paket", state="draft"),
+    ticket_record("AP-3", "Bereites Paket", state="open"),
+    ticket_record("AP-5", "Laufendes Paket", state="in-progress"),
+    ticket_record("AP-4", "Fertiges Paket", state="done"),
+    ticket_record("B-2", "Fehler", type="bug", state="open"),
+    ticket_record("F-3", "Feedback", type="feedback", state="open"),
 ]
 
 
@@ -260,6 +266,8 @@ class TeamsBrowserTest(unittest.TestCase):
                        ensure_ascii=False, indent=1) + "\n",
             encoding="utf-8")
         (self.project / ".vibe" / "agents.json").unlink(missing_ok=True)
+        # Die Agent→Rollen-Zuordnung bleibt auch nach der GH-257-Migration
+        # erhalten und bestimmt den Vibe-Agenten samt Vibe-Modell.
         (self.state_dir / "profiles.json").write_text(
             json.dumps({
                 "aktiv": "default",
@@ -269,6 +277,7 @@ class TeamsBrowserTest(unittest.TestCase):
         self.write_teams(default_teams())
         self.api_post("/api/language", {"language": "en"})
         self.page_errors = []
+        self.ticket_posts = []
         self.context = self.browser.new_context(
             viewport={"width": 1500, "height": 1100})
         self.context.add_init_script(
@@ -277,6 +286,8 @@ class TeamsBrowserTest(unittest.TestCase):
         self.page = self.context.new_page()
         self.page.on("pageerror",
                      lambda error: self.page_errors.append(str(error)))
+        self.page.on("dialog", lambda dialog: dialog.accept())
+        self.page.on("request", self._capture_request)
 
     def tearDown(self):
         self.page.close()
@@ -293,6 +304,11 @@ class TeamsBrowserTest(unittest.TestCase):
     def read_teams(self):
         return json.loads(
             (self.state_dir / "teams.json").read_text(encoding="utf-8"))
+
+    def read_tickets(self):
+        return json.loads(
+            (self.project / ".vibe" / "tickets.json").read_text(
+                encoding="utf-8"))
 
     def wait_until(self, predicate, timeout=20,
                    message="Bedingung nicht erfüllt"):
@@ -344,14 +360,28 @@ class TeamsBrowserTest(unittest.TestCase):
         self.page.locator("main#nv-main[data-nv-view='home']").wait_for(
             state="visible", timeout=25000)
 
-    def open_settings(self):
+    def open_agents(self):
         self.boot()
-        self.page.goto(self.base + "/#/settings")
-        self.page.locator("main#nv-main[data-nv-view='settings']").wait_for(
+        self.page.goto(self.base + "/#/agents")
+        self.page.locator("main#nv-main[data-nv-view='agents']").wait_for(
             state="visible", timeout=25000)
-        section = self.page.locator("section[data-nv-ssection='teams']")
-        section.wait_for(state="visible", timeout=25000)
-        return section
+        self.page.locator("[data-nv-agents-tabs]").wait_for(
+            state="visible", timeout=20000)
+        return self.page.locator("[data-nv-agent-list]")
+
+    def open_teams(self):
+        self.open_agents()
+        self.page.locator("[data-nv-agents-tab='teams']").click()
+        view = self.page.locator("[data-nv-teams-view]")
+        view.wait_for(state="visible", timeout=25000)
+        return view
+
+    def open_teams_route(self):
+        self.boot()
+        self.page.goto(self.base + "/#/teams")
+        view = self.page.locator("[data-nv-teams-view]")
+        view.wait_for(state="visible", timeout=25000)
+        return view
 
     def open_project_settings(self):
         self.boot()
@@ -365,104 +395,414 @@ class TeamsBrowserTest(unittest.TestCase):
         section.wait_for(state="visible", timeout=20000)
         return section
 
-    def select_team(self, combo, name):
+    def open_project_work(self):
+        self.boot()
+        self.page.locator("[data-nv-action='open-project']").first.click()
+        self.page.locator("main#nv-main[data-nv-view='project']").wait_for(
+            state="visible", timeout=25000)
+        self.page.locator("[data-nv-ptab='work']").click()
+        panel = self.page.locator("section[data-nv-ppanel='work']")
+        panel.wait_for(state="visible", timeout=20000)
+        return panel
+
+    def set_project_team(self, team=None, per_workpackage=None):
+        payload = {"name": PROJECT}
+        if team is not None:
+            payload["team"] = team
+        if per_workpackage is not None:
+            payload["per_workpackage"] = per_workpackage
+        status, body = self.api_post("/api/project-team", payload)
+        self.assertEqual(200, status, body)
+        data = json.loads(body)
+        self.assertNotEqual(False, data.get("ok", True), body)
+        return data
+
+    def select_combobox(self, combo, value):
         combo.locator("input[data-nv-combobox-input]").click()
         combo.locator(
             "li[data-nv-combobox-option]",
-            has_text=re.compile(r"^" + re.escape(name) + r"$")).first.click()
+            has_text=re.compile(r"^" + re.escape(value) + r"$")).first.click()
+
+    def close_comboboxes(self, scope):
+        """Schließt offene Combobox-Listen im Bereich ohne Tastatur-Escape.
+
+        Escape würde über den gemeinsamen Sidebar-Handler auch die
+        Bearbeitungsansicht schließen; der eigene Close-Hook blendet nur die
+        Optionsliste aus.
+        """
+        scope.evaluate(
+            """node => {
+                 node.querySelectorAll('[data-nv-combobox]').forEach(
+                   function (combo) {
+                     if (typeof combo.__nvComboboxClose === 'function') {
+                       combo.__nvComboboxClose();
+                     }
+                   });
+               }""")
+
+    def ticket_team_combo(self, card):
+        """Liefert die Team-Combobox einer Arbeitskarte.
+
+        Der Vertragshook ``[data-nv-ticket-team]`` markiert die Auswahl. Die
+        Combobox selbst trägt ``data-nv-field='ticket-team'``; sie darf direkt
+        das markierte Element sein oder darin liegen.
+        """
+        marker = card.locator("[data-nv-ticket-team]").first
+        marker.wait_for(state="visible", timeout=20000)
+        nested = marker.locator(
+            "div[data-nv-combobox][data-nv-field='ticket-team']")
+        if nested.count():
+            return nested.first
+        if marker.get_attribute("data-nv-field") == "ticket-team":
+            return marker
+        self.fail("Die Teamauswahl trägt nicht field='ticket-team'")
+
+    def confirm_context_if_shown(self):
+        aside = self.page.locator("aside[data-nv-context]")
+        try:
+            aside.wait_for(state="visible", timeout=3000)
+        except PlaywrightError:
+            return
+        button = aside.locator(
+            "[data-nv-context-foot] button.nv-primary").first
+        if button.count() and button.is_visible():
+            button.click()
+
+    def assert_default_delete_protected(self, card):
+        delete = card.locator("[data-nv-action='team-delete']")
+        if delete.count():
+            self.assertTrue(
+                delete.first.is_disabled(),
+                "Das Standardteam kann gelöscht werden")
+
+    def _capture_request(self, request):
+        if request.method != "POST" or "/api/ticket" not in request.url:
+            return
+        raw = request.post_data
+        try:
+            payload = json.loads(raw) if raw else {}
+        except ValueError:
+            payload = {}
+        self.ticket_posts.append(payload)
 
     def assert_clean_page(self):
         self.assertEqual(
             [], self.page_errors, "Die Oberfläche erzeugte JavaScript-Fehler")
 
-    # ---------- Einstellungen: Teams ----------
+    # ---------- A: Navigation und Agents-Ansicht ----------
 
-    def test_default_team_is_listed_and_marked_and_delete_is_disabled(self):
-        section = self.open_settings()
+    def test_agents_view_has_tab_bar_and_agents_tab_is_default(self):
+        """#/agents zeigt standardmäßig die Agentenliste mit unverändertem Kopf.
+
+        Erwartung: Reiterleiste ``[data-nv-agents-tabs]`` mit den Reitern
+        ``agents`` und ``teams``; die Leiste trägt nicht die Klasse
+        ``nv-toolbar``. Im Agenten-Reiter existiert genau eine
+        ``div.nv-toolbar`` mit ``[data-nv-action='agent-new']``; Liste
+        ``div[data-nv-agent-list]`` und Suche bleiben vorhanden. Die
+        Teams-Ansicht ist zunächst nicht sichtbar.
+        """
+        agent_list = self.open_agents()
+        tabs = self.page.locator("[data-nv-agents-tabs]")
+        self.assertEqual(1, tabs.count(), "Die Reiterleiste fehlt")
+        classes = (tabs.get_attribute("class") or "").split()
+        self.assertNotIn(
+            "nv-toolbar", classes,
+            "Die Reiterleiste darf nicht die Klasse nv-toolbar tragen")
+        self.assertEqual(
+            1, tabs.locator("[data-nv-agents-tab='agents']").count(),
+            "Der Agenten-Reiter fehlt")
+        self.assertEqual(
+            1, tabs.locator("[data-nv-agents-tab='teams']").count(),
+            "Der Teams-Reiter fehlt")
+
+        agent_list.wait_for(state="visible", timeout=20000)
+        self.assertEqual(
+            1, self.page.locator("div.nv-toolbar").count(),
+            "Der Agenten-Reiter hat nicht genau eine div.nv-toolbar")
+        self.assertEqual(
+            1,
+            self.page.locator(
+                "div.nv-toolbar [data-nv-action='agent-new']").count(),
+            "Der „Neuer Agent“-Knopf fehlt in div.nv-toolbar")
+        self.assertGreaterEqual(
+            self.page.locator("input[data-nv-search-input]").count(), 1,
+            "Die Agentensuche fehlt")
+        teams_view = self.page.locator("[data-nv-teams-view]")
+        self.assertFalse(
+            teams_view.is_visible() if teams_view.count() else False,
+            "Die Teams-Ansicht ist im Agenten-Reiter sichtbar")
+
+        tabs.locator("[data-nv-agents-tab='teams']").click()
+        self.page.locator("[data-nv-teams-view]").wait_for(
+            state="visible", timeout=20000)
+        tabs.locator("[data-nv-agents-tab='agents']").click()
+        self.page.locator("[data-nv-agent-list]").wait_for(
+            state="visible", timeout=20000)
+        self.assert_clean_page()
+
+    def test_teams_route_renders_teams_view(self):
+        """Die Route #/teams zeigt direkt die Teams-Ansicht."""
+        view = self.open_teams_route()
+        view.locator("[data-nv-team-list]").wait_for(
+            state="visible", timeout=20000)
+        self.assert_clean_page()
+
+    # ---------- B: Teams-Reiter ----------
+
+    def test_team_cards_mark_default_and_protect_delete(self):
+        """Teamkarten nennen die wichtigsten Fakten und schützen das Standardteam.
+
+        Erwartung: ``[data-nv-team-list]`` enthält je Team ein
+        ``article[data-nv-team]``; das Standardteam trägt
+        ``data-nv-team-default="true"`` und einen Standard-Badge und ist nicht
+        löschbar. Das Nicht-Standardteam bietet Öffnen, Bearbeiten und Löschen
+        und zeigt Mitglieder sowie die Zahl der Modellüberschreibungen.
+        """
+        view = self.open_teams()
+        team_list = view.locator("[data-nv-team-list]")
+        team_list.wait_for(state="visible", timeout=20000)
         self.wait_until(
-            lambda: section.locator("[data-nv-team]").count() == 2,
+            lambda: team_list.locator("article[data-nv-team]").count() == 2,
             timeout=20, message="Die Teamliste wurde nicht gefüllt")
-        default = section.locator("[data-nv-team='default']")
+
+        default = team_list.locator("article[data-nv-team='default']")
         self.assertEqual(
             "true", default.get_attribute("data-nv-team-default"),
             "Das Standardteam ist nicht markiert")
-        self.assertRegex(default.inner_text() or "", r"(?i)default|standard",
-                         "Das Standardteam ist nicht als Standard beschriftet")
-        delete = section.locator("[data-nv-action='team-delete']")
-        self.assertTrue(delete.is_disabled(),
-                        "Das Standardteam kann gelöscht werden")
-        section.locator("[data-nv-team-select='fokus']").click()
-        self.wait_until(
-            lambda: not section.locator(
-                "[data-nv-action='team-delete']").is_disabled(),
-            timeout=10, message="Ein normales Team lässt sich nicht löschen")
+        self.assertRegex(
+            default.inner_text() or "", r"(?i)default|standard",
+            "Das Standardteam ist nicht als Standard beschriftet")
+        self.assertIn("tester", default.inner_text() or "",
+                      "Die Standardkarte nennt den Agenten tester nicht")
+        self.assert_default_delete_protected(default)
+
+        fokus = team_list.locator("article[data-nv-team='fokus']")
+        fokus.wait_for(state="visible", timeout=20000)
+        for action in ("team-open", "team-edit", "team-delete"):
+            self.assertEqual(
+                1, fokus.locator(f"[data-nv-action='{action}']").count(),
+                f"Der Nicht-Standardkarte fehlt die Aktion {action}")
+        delete = fokus.locator("[data-nv-action='team-delete']")
+        self.assertFalse(
+            delete.first.is_disabled(),
+            "Ein normales Team lässt sich nicht löschen")
+        text = fokus.inner_text() or ""
+        self.assertIn("helper", text,
+                      "Die Karte nennt den Agenten helper nicht")
+        self.assertRegex(
+            text, r"(?i)überschrieben|overridden",
+            "Die Karte nennt die Modellüberschreibung nicht: " + repr(text))
+        self.assertRegex(
+            text, r"\b1\b",
+            "Die Karte nennt die Zahl der Überschreibungen nicht: "
+            + repr(text))
         self.assert_clean_page()
 
-    def test_two_step_editor_requires_agents_and_saves_model_override(self):
-        section = self.open_settings()
-        editor = section.locator("[data-nv-team-editor]")
+    def test_team_details_open_in_context_sidebar(self):
+        """team-open öffnet die Detailansicht im dynamischen Kontext-Panel."""
+        view = self.open_teams()
+        fokus = view.locator("article[data-nv-team='fokus']")
+        fokus.wait_for(state="visible", timeout=20000)
+        fokus.locator("[data-nv-action='team-open']").click()
+
+        aside = self.page.locator("aside[data-nv-context]")
+        aside.wait_for(state="visible", timeout=20000)
+        detail = aside.locator("[data-nv-team-detail='fokus']")
+        detail.wait_for(state="visible", timeout=20000)
+        member = aside.locator("[data-nv-team-member='helper']")
+        member.wait_for(state="visible", timeout=20000)
+        member_text = member.inner_text() or ""
+        self.assertIn(
+            "opencode/helper-modell", member_text,
+            "Die Mitgliedszeile nennt das effektive Modell nicht: "
+            + repr(member_text))
+        self.assertRegex(
+            member_text, r"(?i)überschrieben|overridden",
+            "Der Überschreibungsmarker fehlt in der Mitgliedszeile: "
+            + repr(member_text))
+        self.assert_clean_page()
+
+    def test_team_create_two_step_requires_agent_and_adds_card(self):
+        """Anlegen ist zweistufig, verlangt mindestens einen Agenten und speichert.
+
+        Schritt 1: Name ``[data-nv-team-name]`` (editierbar), Agenten-Picker
+        ``[data-nv-agent-picker]`` mit Suche und allen globalen Agenten,
+        opencode-Zeilen. Ohne Auswahl meldet ``[data-nv-form-error]`` die
+        Pflicht und der Editor bleibt in Schritt 1. Mit Auswahl führt
+        ``[data-nv-team-next]`` zu Schritt 2; dort setzt die Modell-Combobox
+        ``[data-nv-team-agent-model]`` eine Überschreibung (Marker
+        ``[data-nv-team-override]``). Speichern legt das Team an und zeigt die
+        neue Karte.
+        """
+        view = self.open_teams()
+        view.locator("[data-nv-action='team-new']").click()
+        aside = self.page.locator("aside[data-nv-editview]")
+        aside.wait_for(state="visible", timeout=20000)
+        editor = aside.locator("[data-nv-team-editor]")
+        editor.wait_for(state="visible", timeout=20000)
         editor.locator("[data-nv-team-step='agents']").wait_for(
             state="visible", timeout=20000)
+
+        name_input = editor.locator("[data-nv-team-name]")
+        name_input.wait_for(state="visible", timeout=20000)
+        self.assertFalse(name_input.is_disabled(),
+                         "Das Namensfeld ist beim Anlegen gesperrt")
+        self.assertIsNone(name_input.get_attribute("readonly"),
+                          "Das Namensfeld ist beim Anlegen nur lesbar")
+
         picker = editor.locator("[data-nv-agent-picker]")
         picker.wait_for(state="visible", timeout=20000)
         self.assertEqual(
-            0, picker.locator("div[data-nv-quick-filters]").count(),
-            "Der Agenten-Picker enthält Schnellfilter")
-        tester = picker.locator(
-            "[data-nv-agent-option='tester'] input[type='checkbox']")
-        self.assertTrue(tester.is_checked(),
-                        "Das Standardteam enthält den Tester nicht")
+            1, picker.locator("[data-nv-agent-picker-search]").count(),
+            "Dem Agenten-Picker fehlt die Suche")
+        for agent in ("tester", "helper", "vibe-agent"):
+            self.assertEqual(
+                1, picker.locator(f"[data-nv-agent-option='{agent}']").count(),
+                f"Der Agenten-Picker listet {agent!r} nicht")
+        self.assertEqual(
+            1,
+            editor.locator(
+                "[data-nv-team-opencode-toggle='general']").count(),
+            "Die opencode-Zeile general fehlt im Agenten-Schritt")
 
-        tester.uncheck()
         editor.locator("[data-nv-team-next]").click()
-        error = section.locator("[data-nv-form-error]")
+        error = editor.locator("[data-nv-form-error]")
         self.wait_until(
             lambda: error.is_visible(), timeout=10,
             message="Die Pflicht zur Agentenauswahl wird nicht gemeldet")
-        self.assertRegex(error.inner_text() or "",
-                         r"(?i)at least one agent|mindestens einen Agenten",
-                         "Die Meldung nennt die Pflichtauswahl nicht")
+        self.assertRegex(
+            error.inner_text() or "",
+            r"(?i)at least one agent|mindestens einen Agenten",
+            "Die Meldung nennt die Pflichtauswahl nicht")
         self.assertEqual(
             1, editor.locator("[data-nv-team-step='agents']").count(),
             "Der Editor wechselt trotz leerer Auswahl zu Schritt 2")
 
-        tester.check()
+        name_input.fill("neu")
+        picker.locator(
+            "[data-nv-agent-option='tester'] input[type='checkbox']").check()
         editor.locator("[data-nv-team-next]").click()
         editor.locator("[data-nv-team-step='models']").wait_for(
-            state="visible", timeout=15000)
+            state="visible", timeout=20000)
+
         model = editor.locator("[data-nv-team-agent-model='tester']")
-        model.wait_for(state="visible", timeout=15000)
+        model.wait_for(state="visible", timeout=20000)
+        self.select_combobox(model, "opencode/tester-modell")
         marker = editor.locator("[data-nv-team-override='tester']")
-        self.assertFalse(marker.is_visible(),
-                         "Der Überschreibungsmarker steht ohne Modell sichtbar")
-        model.locator("input[data-nv-combobox-input]").click()
-        model.locator(
-            "li[data-nv-combobox-option]",
-            has_text=re.compile(r"^opencode/tester-modell$")).first.click()
         self.wait_until(
             lambda: marker.is_visible(), timeout=10,
             message="Der Überschreibungsmarker erscheint nicht")
-        self.page.keyboard.press("Escape")
+        self.close_comboboxes(editor)
         editor.locator("[data-nv-team-save]").click()
 
         def saved():
             teams = self.read_teams()["teams"]
-            default = next(t for t in teams if t["name"] == "default")
-            return default["agents"] == [
-                {"name": "tester", "model": "opencode/tester-modell"}]
+            return any(team.get("name") == "neu" for team in teams)
 
-        self.wait_until(saved, timeout=15,
-                        message="Die Modellüberschreibung wurde nicht gespeichert")
+        self.wait_until(saved, timeout=20,
+                        message="Das neue Team wurde nicht gespeichert")
+        neu = next(team for team in self.read_teams()["teams"]
+                   if team.get("name") == "neu")
+        self.assertEqual(
+            [{"name": "tester", "model": "opencode/tester-modell"}],
+            neu.get("agents"),
+            "Die Agentenauswahl samt Modell wurde nicht gespeichert")
+        self.wait_until(
+            lambda: view.locator(
+                "[data-nv-team-list] article[data-nv-team='neu']").count() == 1,
+            timeout=20, message="Die neue Teamkarte erscheint nicht")
         self.assert_clean_page()
 
-    def test_opencode_agents_are_shown_only_for_opencode_with_prefilled_model(self):
-        section = self.open_settings()
-        section.locator("[data-nv-team-select='fokus']").click()
-        editor = section.locator("[data-nv-team-editor]")
+    def test_team_edit_updates_state_and_name_is_readonly(self):
+        """Bearbeiten übernimmt Änderungen und sperrt den Teamnamen.
+
+        Vorbedingung: Team ``fokus`` mit ``helper`` und Modellüberschreibung.
+        Erwartung: Auf dem Agenten-Schritt ist der Name nicht änderbar
+        (Feld fehlt oder ist schreibgeschützt); die Auswahl ist vorbelegt. Nach
+        Wechsel zu Schritt 2 ändert die Modell-Combobox das Modell, und
+        Speichern schreibt es nach ``teams.json``.
+        """
+        view = self.open_teams()
+        fokus = view.locator("article[data-nv-team='fokus']")
+        fokus.wait_for(state="visible", timeout=20000)
+        fokus.locator("[data-nv-action='team-edit']").click()
+
+        aside = self.page.locator("aside[data-nv-editview]")
+        aside.wait_for(state="visible", timeout=20000)
+        editor = aside.locator("[data-nv-team-editor]")
         editor.locator("[data-nv-team-step='agents']").wait_for(
             state="visible", timeout=20000)
-        general = editor.locator(
-            "[data-nv-team-opencode-toggle='general']")
+
+        name_input = editor.locator("[data-nv-team-name]")
+        if name_input.count():
+            first = name_input.first
+            self.assertTrue(
+                first.is_disabled()
+                or first.get_attribute("readonly") is not None,
+                "Der Teamname ist beim Bearbeiten änderbar")
+
+        helper = editor.locator(
+            "[data-nv-agent-option='helper'] input[type='checkbox']")
+        self.assertTrue(helper.is_checked(),
+                        "Die Agentenauswahl ist beim Bearbeiten nicht vorbelegt")
+        editor.locator("[data-nv-team-next]").click()
+        editor.locator("[data-nv-team-step='models']").wait_for(
+            state="visible", timeout=20000)
+
+        model = editor.locator("[data-nv-team-agent-model='helper']")
+        model.wait_for(state="visible", timeout=20000)
+        self.select_combobox(model, "opencode/vibe-modell")
+        self.close_comboboxes(editor)
+        editor.locator("[data-nv-team-save]").click()
+
+        def updated():
+            teams = self.read_teams()["teams"]
+            current = next(
+                (team for team in teams if team.get("name") == "fokus"), {})
+            return current.get("agents") == [
+                {"name": "helper", "model": "opencode/vibe-modell"}]
+
+        self.wait_until(updated, timeout=20,
+                        message="Die Bearbeitung wurde nicht gespeichert")
+        self.assert_clean_page()
+
+    def test_team_delete_removes_card_and_keeps_default(self):
+        """Löschen entfernt ein Nicht-Standardteam, das Standardteam bleibt."""
+        view = self.open_teams()
+        fokus = view.locator("article[data-nv-team='fokus']")
+        fokus.wait_for(state="visible", timeout=20000)
+        fokus.locator("[data-nv-action='team-delete']").click()
+        self.confirm_context_if_shown()
+
+        self.wait_until(
+            lambda: view.locator(
+                "[data-nv-team-list] article[data-nv-team='fokus']").count() == 0,
+            timeout=20, message="Das gelöschte Team bleibt als Karte sichtbar")
+        names = [team.get("name") for team in self.read_teams()["teams"]]
+        self.assertNotIn("fokus", names,
+                         "Das gelöschte Team steht noch in teams.json")
+        self.assertIn("default", names,
+                      "Das Standardteam wurde beim Löschen entfernt")
+        self.assert_clean_page()
+
+    def test_team_editor_shows_opencode_rows_for_opencode_harness(self):
+        """Die opencode-Zeilen verhalten sich wie bisher.
+
+        Vorbedingung: Team ``fokus`` mit aktivem general. Erwartung: general
+        ist aktiviert und mit dem Vibe-Modell vorbelegt; explore ist
+        deaktiviert und zeigt kein Modellfeld, bis es aktiviert wird; dann
+        erbt es das Vibe-Modell.
+        """
+        view = self.open_teams()
+        fokus = view.locator("article[data-nv-team='fokus']")
+        fokus.wait_for(state="visible", timeout=20000)
+        fokus.locator("[data-nv-action='team-edit']").click()
+
+        editor = self.page.locator(
+            "aside[data-nv-editview] [data-nv-team-editor]")
+        editor.locator("[data-nv-team-step='agents']").wait_for(
+            state="visible", timeout=20000)
+        general = editor.locator("[data-nv-team-opencode-toggle='general']")
         self.assertTrue(general.is_checked(),
                         "Das aktive Team zeigt general nicht als aktiviert")
         general_model = editor.locator(
@@ -472,56 +812,69 @@ class TeamsBrowserTest(unittest.TestCase):
             "opencode/vibe-modell",
             general_model.get_attribute("data-nv-value"),
             "Das Modell des opencode-Agenten ist nicht vorbelegt")
-        explore = editor.locator(
-            "[data-nv-team-opencode-toggle='explore']")
+
+        explore = editor.locator("[data-nv-team-opencode-toggle='explore']")
         self.assertFalse(explore.is_checked(),
                          "explore ist unerwartet aktiviert")
         self.assertFalse(
-            editor.locator("[data-nv-team-opencode-model='explore']").is_visible(),
+            editor.locator(
+                "[data-nv-team-opencode-model='explore']").is_visible(),
             "Das Modellfeld von explore ist ohne Aktivierung sichtbar")
         explore.check()
         self.wait_until(
             lambda: editor.locator(
-                "[data-nv-team-opencode-model-input='explore']"
-            ).count() == 1,
+                "[data-nv-team-opencode-model-input='explore']").count() == 1,
             timeout=10, message="Das Modellfeld von explore erscheint nicht")
         self.assertEqual(
             "opencode/vibe-modell",
-            editor.locator("[data-nv-team-opencode-model-input='explore']")
+            editor.locator(
+                "[data-nv-team-opencode-model-input='explore']")
             .get_attribute("data-nv-value"),
             "Das aktivierte explore-Modell erbt nicht das Vibe-Modell")
         self.assert_clean_page()
 
-    def test_opencode_rows_are_hidden_when_the_harness_is_not_opencode(self):
-        self.open_settings()
-        view = self.api_json("/api/teams")
-        view["opencode_supported"] = False
-        view["harness"] = "pi"
+    def test_opencode_rows_hidden_for_non_opencode_harness(self):
+        """Bei einem anderen Harness fehlen die opencode-Zeilen im Editor."""
+        view = self.open_teams()
+        api_view = self.api_json("/api/teams")
+        api_view["opencode_supported"] = False
+        api_view["harness"] = "pi"
 
         def serve_variant(route, request):
             route.fulfill(status=200, content_type="application/json",
-                          body=json.dumps(view, ensure_ascii=False))
+                          body=json.dumps(api_view, ensure_ascii=False))
 
         self.page.route("**/api/teams", serve_variant)
         self.page.reload()
-        main = self.page.locator("main#nv-main[data-nv-view='settings']")
-        main.wait_for(state="visible", timeout=25000)
-        section = self.page.locator("section[data-nv-ssection='teams']")
-        section.wait_for(state="visible", timeout=25000)
+        view = self.page.locator("[data-nv-teams-view]")
+        view.wait_for(state="visible", timeout=25000)
         self.wait_until(
-            lambda: section.locator("[data-nv-team-select]").count() == 2,
+            lambda: view.locator(
+                "article[data-nv-team='fokus']").count() == 1,
             timeout=20, message="Die Teamliste fehlt nach dem Reload")
-        section.locator("[data-nv-team-select='fokus']").click()
-        section.locator("[data-nv-team-editor]").wait_for(
-            state="visible", timeout=15000)
+        view.locator(
+            "article[data-nv-team='fokus'] [data-nv-action='team-edit']").click()
+        editor = self.page.locator(
+            "aside[data-nv-editview] [data-nv-team-editor]")
+        editor.locator("[data-nv-team-step='agents']").wait_for(
+            state="visible", timeout=20000)
         self.assertEqual(
-            0, section.locator("[data-nv-team-opencode-row]").count(),
+            0, editor.locator("[data-nv-team-opencode-row]").count(),
             "opencode-Agenten erscheinen bei einem anderen Harness")
         self.assert_clean_page()
 
-    # ---------- Projektseite ----------
+    # ---------- D: Projekteinstellungen ----------
 
-    def test_project_team_selection_and_summary_are_persisted(self):
+    def test_project_settings_team_combobox_toggle_and_no_ticket_rows(self):
+        """Projektteam und Schalter bleiben, die Ticket-Zuordnung entfällt.
+
+        Erwartung: Team-Combobox (``field='team'``), Schalter
+        ``[data-nv-project-team-per-workpackage]`` und lesende
+        Agentenübersicht. Nach Aktivieren des Schalters existieren keine
+        Zeilen ``[data-nv-project-team-ticket]`` und keine Combobox
+        ``field='ticket-team'`` in der Sektion. Teamwahl und Schalter werden
+        gespeichert und überleben den Reload.
+        """
         section = self.open_project_settings()
         combo = section.locator(
             "div[data-nv-combobox][data-nv-field='team']").first
@@ -529,32 +882,41 @@ class TeamsBrowserTest(unittest.TestCase):
         self.assertEqual(
             "default", combo.get_attribute("data-nv-value"),
             "Das Projekt startet nicht mit dem Standardteam")
-        self.assertEqual(
-            0, section.locator("[data-nv-team-agent]").count(),
-            "Die entfernten Agent-Schalter sind noch vorhanden")
+        tester = section.locator("[data-nv-project-team-agent='tester']")
+        tester.wait_for(state="visible", timeout=20000)
         self.assertIn(
-            "opencode/tester-modell",
-            section.locator("[data-nv-project-team-agent='tester']")
-            .inner_text(),
-            "Das Standardmodell des Agenten fehlt")
+            "opencode/tester-modell", tester.inner_text(),
+            "Die lesende Modellübersicht zeigt das Agentenmodell nicht")
+        toggle = section.locator("[data-nv-project-team-per-workpackage]")
+        self.assertEqual(
+            1, toggle.count(),
+            "Der Schalter [data-nv-project-team-per-workpackage] fehlt")
 
-        self.select_team(combo, "fokus")
+        self.select_combobox(combo, "fokus")
+        self.close_comboboxes(section)
         self.wait_api(
             f"/api/project-team?name={PROJECT}",
             lambda data: data.get("team") == "fokus",
             message="Die Projekt-Teamwahl wurde nicht gespeichert")
-        helper = self.page.locator("[data-nv-project-team-agent='helper']")
+        helper = section.locator("[data-nv-project-team-agent='helper']")
         helper.wait_for(state="visible", timeout=20000)
         self.assertIn("opencode/helper-modell", helper.inner_text(),
                       "Das überschriebene Teammodell fehlt")
-        self.assertRegex(helper.inner_text() or "",
-                         r"(?i)overridden|überschrieben",
-                         "Der Überschreibungsmarker fehlt")
-        general = self.page.locator(
-            "[data-nv-project-team-opencode='general']")
-        general.wait_for(state="visible", timeout=20000)
-        self.assertIn("opencode/vibe-modell", general.inner_text(),
-                      "Der opencode-Agent general fehlt in der Übersicht")
+
+        toggle = section.locator("[data-nv-project-team-per-workpackage]")
+        toggle.click()
+        self.wait_api(
+            f"/api/project-team?name={PROJECT}",
+            lambda data: data.get("per_workpackage") is True,
+            message="Der Schalter je Arbeitspaket wurde nicht gespeichert")
+        self.assertEqual(
+            0, self.page.locator("[data-nv-project-team-ticket]").count(),
+            "Die Ticket-Zuordnungszeilen sind trotz aktivem Schalter vorhanden")
+        self.assertEqual(
+            0,
+            section.locator(
+                "div[data-nv-combobox][data-nv-field='ticket-team']").count(),
+            "Die Ticket-Team-Combobox ist in den Einstellungen vorhanden")
 
         self.page.reload()
         self.page.locator("main#nv-main[data-nv-view='project']").wait_for(
@@ -568,35 +930,131 @@ class TeamsBrowserTest(unittest.TestCase):
         self.assertEqual(
             "fokus", combo.get_attribute("data-nv-value"),
             "Die Projekt-Teamwahl ging beim Reload verloren")
+        self.assertTrue(
+            section.locator(
+                "[data-nv-project-team-per-workpackage]").is_checked(),
+            "Der Schalter je Arbeitspaket ging beim Reload verloren")
+        self.assertEqual(
+            0, self.page.locator("[data-nv-project-team-ticket]").count(),
+            "Die Ticket-Zuordnungszeilen sind nach dem Reload vorhanden")
         self.assert_clean_page()
 
-    def test_per_workpackage_switch_shows_and_saves_ticket_rows(self):
-        section = self.open_project_settings()
-        toggle = section.locator("[data-nv-project-team-switch] input").first
-        toggle.click()
-        self.wait_api(
-            f"/api/project-team?name={PROJECT}",
-            lambda data: data.get("per_workpackage") is True,
-            message="Der Schalter je Arbeitspaket wurde nicht gespeichert")
-        for ticket_id in ("AP-1", "AP-3", "B-2", "F-3"):
-            self.page.locator(
-                f"[data-nv-project-team-ticket='{ticket_id}']").wait_for(
-                    state="visible", timeout=20000)
-        row = self.page.locator("[data-nv-project-team-ticket='AP-1']")
-        combo = row.locator(
-            "div[data-nv-combobox][data-nv-field='ticket-team']").first
-        self.select_team(combo, "fokus")
+    # ---------- E: Teamauswahl auf den Arbeitskarten ----------
+
+    def test_work_cards_have_no_team_dropdown_without_per_workpackage(self):
+        """Ohne „Team pro Arbeitspaket“ tragen die Karten keine Teamauswahl."""
+        panel = self.open_project_work()
+        panel.locator("article[data-nv-ticket='AP-1']").wait_for(
+            state="visible", timeout=20000)
+        self.assertEqual(
+            0, panel.locator("[data-nv-ticket-team]").count(),
+            "Ohne aktivierten Schalter erscheint eine Teamauswahl auf den "
+            "Arbeitskarten")
+        self.assert_clean_page()
+
+    def test_work_cards_show_team_dropdown_only_for_draft_and_ready(self):
+        """Nur Entwurf- und Bereit-Karten tragen die Teamauswahl.
+
+        Erwartung: ``article[data-nv-ticket='AP-1']`` (Entwurf) und
+        ``article[data-nv-ticket='AP-3']`` (Bereit) enthalten
+        ``[data-nv-ticket-team]`` mit ``data-nv-field='ticket-team'`` und dem
+        Projekt-Standardteam als Wert; die Auswahl steht zwischen
+        ``.nv-ticket-title`` und ``.nv-ticket-actions``. In Progress,
+        Erledigt sowie Bug-/Feedback-Karten tragen keine Auswahl.
+        """
+        self.set_project_team(team="default", per_workpackage=True)
+        panel = self.open_project_work()
+        draft = panel.locator("article[data-nv-ticket='AP-1']")
+        ready = panel.locator("article[data-nv-ticket='AP-3']")
+        draft.wait_for(state="visible", timeout=20000)
+        ready.wait_for(state="visible", timeout=20000)
+
+        for card, label in ((draft, "Entwurf"), (ready, "Bereit")):
+            self.assertEqual(
+                1, card.locator("[data-nv-ticket-team]").count(),
+                f"Die {label}-Karte hat keine Teamauswahl")
+            combo = self.ticket_team_combo(card)
+            self.assertEqual(
+                "ticket-team", combo.get_attribute("data-nv-field"),
+                f"Die {label}-Teamauswahl hat nicht field='ticket-team'")
+            self.assertEqual(
+                "default", combo.get_attribute("data-nv-value"),
+                f"Die {label}-Teamauswahl zeigt nicht das Projektteam")
+            in_order = card.evaluate(
+                """node => {
+                     const title = node.querySelector('.nv-ticket-title');
+                     const team = node.querySelector('[data-nv-ticket-team]');
+                     const actions = node.querySelector('.nv-ticket-actions');
+                     if (!title || !team || !actions) return false;
+                     const following = Node.DOCUMENT_POSITION_FOLLOWING;
+                     return !!(title.compareDocumentPosition(team) & following)
+                       && !!(team.compareDocumentPosition(actions) & following);
+                   }""")
+            self.assertTrue(
+                in_order,
+                f"Die {label}-Teamauswahl steht nicht zwischen Titel und "
+                "Aktionen")
+
+        for selector, label in (
+                ("article[data-nv-ticket='AP-5']", "In Progress"),
+                ("article[data-nv-ticket='AP-4']", "Erledigt"),
+                ("article[data-nv-ticket='B-2']", "Bug"),
+                ("article[data-nv-ticket='F-3']", "Feedback")):
+            card = panel.locator(selector)
+            self.assertEqual(
+                1, card.count(), f"Die {label}-Karte fehlt im DOM")
+            self.assertEqual(
+                0, card.locator("[data-nv-ticket-team]").count(),
+                f"Die {label}-Karte trägt unerwartet eine Teamauswahl")
+        self.assert_clean_page()
+
+    def test_work_card_team_selection_posts_and_persists_locally(self):
+        """Die Auswahl einer anderen Mannschaft wird lokal gespeichert.
+
+        Erwartung: Das Wählen von ``fokus`` an ``AP-1`` sendet
+        ``POST /api/ticket`` mit ``action='team'``, ``name='proj'``,
+        ``id='AP-1'`` und ``team='fokus'``, schreibt das Team in die lokale
+        ``.vibe/tickets.json`` und zeigt den neuen Wert in der Auswahl.
+        """
+        self.set_project_team(team="default", per_workpackage=True)
+        panel = self.open_project_work()
+        card = panel.locator("article[data-nv-ticket='AP-1']")
+        card.wait_for(state="visible", timeout=20000)
+        combo = self.ticket_team_combo(card)
+        self.assertEqual("default", combo.get_attribute("data-nv-value"),
+                         "Die Auswahl startet nicht beim Projektteam")
+
+        self.select_combobox(combo, "fokus")
         self.wait_api(
             f"/api/project-team?name={PROJECT}",
             lambda data: any(
                 ticket.get("id") == "AP-1" and ticket.get("team") == "fokus"
                 for ticket in data.get("tickets", [])),
             message="Das Team des Arbeitspakets wurde nicht gespeichert")
-        stored = json.loads(
-            (self.project / ".vibe" / "tickets.json").read_text(encoding="utf-8"))
+
+        stored = self.read_tickets()
         by_id = {ticket["id"]: ticket for ticket in stored["tickets"]}
-        self.assertEqual("fokus", by_id["AP-1"].get("team"),
-                         "Das Arbeitspaket-Team fehlt im Ticketspeicher")
+        self.assertEqual(
+            "fokus", by_id["AP-1"].get("team"),
+            "Das Arbeitspaket-Team fehlt im lokalen Ticketspeicher")
+        def shows_fokus():
+            nested = card.locator(
+                "[data-nv-ticket-team] "
+                "div[data-nv-combobox][data-nv-field='ticket-team']")
+            return bool(nested.count()) and nested.first.get_attribute(
+                "data-nv-value") == "fokus"
+
+        self.wait_until(
+            shows_fokus, timeout=15,
+            message="Die Auswahl zeigt den neuen Wert nicht")
+        self.assertTrue(
+            any(post.get("action") == "team"
+                and post.get("name") == PROJECT
+                and post.get("id") == "AP-1"
+                and post.get("team") == "fokus"
+                for post in self.ticket_posts),
+            "Der POST /api/ticket {action:'team'} wurde nicht beobachtet: "
+            + repr(self.ticket_posts))
         self.assert_clean_page()
 
 

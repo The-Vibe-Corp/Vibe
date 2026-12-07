@@ -1,6 +1,6 @@
-# Agents, models, and profiles
+# Agents, models, and teams
 
-Status: current as of 2026-11-25 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
+Status: current as of 2026-12-07 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
 History: see the ticket records linked at the end.
 
 ## Agent files
@@ -46,24 +46,33 @@ a role such as coder, reviewer, tester, or vibe. At most one agent has the
 `vibe` role; assigning it elsewhere removes the old holder, and the last vibe
 agent cannot be demoted.
 
-## Teams (GH-226)
+## Teams (GH-226, revised in GH-257)
 
 - Teams are global, named combinations of existing agents and are stored in
   `<state>/teams.json`. There is always exactly one `default` team: it exists
   even before the file is written, can be edited, and can never be deleted.
 - A saved team always contains at least one agent. New teams are seeded with the
   vibe agent; that requires a vibe agent role.
-- The team editor is two-step: first the mandatory agent selection (plus the
-  opencode fixed agents), then optional per-agent model overrides. The shared
-  model combobox is used everywhere; an empty override means the agent's default
-  model.
+- The **Agents & Teams** view is the home of both agents and teams. Agents stay
+  the primary tab and keep their list, filters, wizard and editor. The Teams tab
+  shows every team as a card with its members, member count, model overrides and
+  active opencode agents (`GH-257`).
+- Team details open in the shared context sidebar. Creating and editing use the
+  two-step editor in the edit sidebar: first the team name and the mandatory,
+  filterable agent selection (plus the opencode fixed agents), then an optional
+  per-agent model override step. The shared model combobox is used everywhere;
+  an empty override means the agent's default model.
 - `general` and `explore` are opencode-only fixed agents. They are fields of a
   team, only shown when the active harness is opencode, disabled by default, and
   require a model when enabled; the default is the vibe agent model.
-- A project selects one team in its settings (`.vibe/agents.json` key `team`,
-  default `default`). The optional `team_per_workpackage` flag, disabled by
-  default, allows a per-ticket team in the local `.vibe/tickets.json`; that value
-  is never synced to GitHub.
+- A project selects one default team in its settings (`.vibe/agents.json` key
+  `team`, default `default`) and may enable the `team_per_workpackage` flag
+  (disabled by default). The ticket→team assignment was removed from the project
+  settings; when the flag is enabled, work-package cards in draft or ready show a
+  team dropdown between the title and the actions. The dropdown starts at the
+  project default team and stores the selection in the local, unversioned
+  `.vibe/tickets.json`; it is never synced to GitHub. Cards in progress or done,
+  and bug/feedback cards, have no dropdown (`GH-257`).
 - Runtime model resolution is: team on ticket > team on project > default team >
   agent default model. The runner applies the resolved models to every team
   member and to opencode `general`/`explore`, so an agent cannot choose another
@@ -99,8 +108,8 @@ agent cannot be demoted.
   refresh can be retried safely.
 - In the Nova settings the model table lives inside the `details[data-nv-models]`
   expandable, which is collapsed by default. Models assigned to agents, role
-  defaults or profiles are marked as configured and can be shown exclusively
-  with a filter toggle. The Nova "Model Catalogue" section was removed (`GH-124`);
+  defaults or team overrides are marked as configured and can be shown
+  exclusively with a filter toggle. The Nova "Model Catalogue" section was removed (`GH-124`);
   the separate dashboard catalogue view no longer exists (`GH-210`).
 - Quick filters sit directly above that table (`GH-131`). Their axes and values
   are derived from the currently available `model_details` — provider, model
@@ -109,21 +118,21 @@ agent cannot be demoted.
   entries produce no options. Missing or unknown values never produce an option.
   Axes combine with AND and
   with the configured-models toggle; a single reset clears all of them. The
-  same shared filter state is available inside every model combobox (settings
-  profiles, agent wizard, agent editor model, team model overrides): the bar is
+  same shared filter state is available inside every model combobox (agent
+  wizard, agent editor model, team model overrides): the bar is
   rendered inside the dropdown, the search query is applied before the filters,
   and a reset or change in any bar updates all the others immediately.
 
-## Profiles
+## Profiles removed (GH-257)
 
-- `default`, `free`, `mid`, and `high` are protected standard profiles; user
-  profiles can be added. Profiles assign models per role.
-- Applying a profile resolves each role through the chain: profile value →
-  default role model → model of the vibe agent.
-- All resolved models are checked against the live list before the first agent file is written; an empty profile reports nothing as applied.
-- The writes are sequential and have no rollback. Prevalidation prevents an
-  unknown model, but a later filesystem error can leave earlier agents updated.
-  This remains a gap against the spec's transactional-or-reversible rule.
+The Settings **Profiles** component was removed together with the Teams
+component; teams now own runtime model selection. On the first start after this
+update a one-time migration clears the saved model profiles in
+`<state>/profiles.json` (`profile` becomes empty, `aktiv` returns to `default`)
+and deletes `<state>/profile-backups`. The agent→role mapping under `rollen` is
+preserved because it identifies the Vibe agent and role assignments. The legacy
+`vibe profile` CLI and `/api/profiles` endpoint remain for compatibility, but the
+dashboard no longer exposes them.
 
 ## Harness
 
@@ -147,8 +156,10 @@ current `PROJECT_AGENTS_VERSION` is 3.
 ## Entry points
 
 - CLI: `vibe agents`, `vibe agent new|edit|show|rm|backups|restore`,
-  `vibe models`, `vibe profile list|use`, `vibe harness status|list|use|setup`.
-- HTTP: `/api/agents`, `/api/profiles`, `/api/harness`.
+  `vibe models`, `vibe harness status|list|use|setup`; the legacy
+  `vibe profile list|use` remains but is no longer exposed in the dashboard.
+- HTTP: `/api/agents`, `/api/teams`, `/api/harness`; `/api/profiles` remains a
+  legacy compatibility endpoint without dashboard UI.
 
 ## Records
 
@@ -162,6 +173,7 @@ current `PROJECT_AGENTS_VERSION` is 3.
 - [GH-101](../GH-101.md) — AGENTS.md settings rework, scoped backups, managed block removed
 - [GH-109](../GH-109.md) — agents list/header/card layout, restore version selection, project assignment rows
 - [GH-124](../GH-124.md) — expandable model list, persisted local detail lookup, configured highlight/filter, Nova catalogue section removed
+- [GH-257](../GH-257.md) — Agents & Teams view, team cards/detail sidebar, per-work-package dropdown, Profiles/Settings cleanup and migration
 - [GH-130](../GH-130.md) — startup/daily/manual model refresh, models.dev matching, persisted cache, aggregated errors
 - [V-010](../V-010.md) — complete agent management; [V-011](../V-011.md) — evidence-based catalog
 - [V-025](../V-025.md) — invalid start agent in the project selection

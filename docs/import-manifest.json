@@ -1,6 +1,26 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-257",
+   "dateien": [
+    "bin/web/nova-agents.js",
+    "bin/web/nova-core-base.js",
+    "bin/web/nova-core-shell.js",
+    "bin/web/nova-project-list.js",
+    "bin/web/nova-project-status.js",
+    "bin/web/nova-settings-base.js",
+    "bin/web/nova-settings-models.js",
+    "bin/web/nova-settings-teams.js",
+    "bin/web/nova-settings.js",
+    "scripts/setup-vibe.py",
+    "src/vibe/vibe_migrations.py",
+    "src/vibe/vibe_settings.py",
+    "src/vibe/vibe_web.py"
+   ],
+   "datum": "2026-12-07",
+   "grund": "GH-257 (Team Feature revision): Die Agentenansicht heißt \"Agenten & Teams\" und enthält neben dem primären Agenten-Reiter einen Teams-Reiter mit Karten, Detail-Kontextpanel und zweistufigem Anlegen/Bearbeiten. Die Einstellungen verlieren die Bereiche Profile und Teams. Projekte wählen weiterhin ein Standardteam und können Teams je Arbeitspaket freischalten; die Ticket-Zuordnung wandert als Dropdown auf Entwurf-/Bereit-Arbeitskarten und bleibt lokal. src/vibe/vibe_migrations.py räumt gespeicherte Modellprofile und Profil-Sicherungen einmalig auf, entfernt die Legacy-Feature-Schalter und bewahrt die Agent-Rollen. Größe und SHA-256 der geänderten Programmdateien sowie des neuen Migrationsmoduls wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-241",
    "dateien": [
     "src/vibe/vibe_runner.py"
@@ -2579,9 +2599,9 @@
    "sha256": "25ec1850cdd7923d7d480d73a03d8f8e2430b961d6695868c28a51e07b5ce180"
   },
   {
-   "bytes": 42830,
+   "bytes": 44073,
    "path": "bin/web/nova-agents.js",
-   "sha256": "92f3968279c2ffcec5033378ce4f91d3c666c1c181c791decf1000de141fb6e5"
+   "sha256": "19e3228707e0be92956366ac3673aa0840e4c309c0f4515a27ecb9d99223c984"
   },
   {
    "bytes": 410,
@@ -2589,14 +2609,14 @@
    "sha256": "bf13837872a803b76515325e3005c1be030e8eb466e0c0cd38c0ce5d9d1721a7"
   },
   {
-   "bytes": 25266,
+   "bytes": 25245,
    "path": "bin/web/nova-core-base.js",
-   "sha256": "34ca7b8f925526694a7bafbb4d3650f0cab20332d877f2050409a6ad0b58c34e"
+   "sha256": "a04b62994b3fab4d76b7b6fefe6b2091684c75a1c3e2cf662f6aedd2c7106bc4"
   },
   {
-   "bytes": 31605,
+   "bytes": 31968,
    "path": "bin/web/nova-core-shell.js",
-   "sha256": "15af978655ad418212e99f05b1fc8d651ca5249b630563bbc5a9edc151c8fffd"
+   "sha256": "0aaa180f59beacefae1f7d177363defe465fc55bddc90a18ba870e5e74814d0c"
   },
   {
    "bytes": 424,
@@ -2634,14 +2654,14 @@
    "sha256": "d8b6ed29042fe0edf9fc0be0da0c4a9624b23deae1bc3755805943569e4d23f5"
   },
   {
-   "bytes": 15319,
+   "bytes": 19187,
    "path": "bin/web/nova-project-list.js",
-   "sha256": "a6b7d1b623aff5758dd1721d1ea1922a1664a7b429e8a5894beb9629a10c393b"
+   "sha256": "921fe2999c5a28ccc8a4467165e33a5a8644167f249a8740bb47e476eeb35ece"
   },
   {
-   "bytes": 35419,
+   "bytes": 34286,
    "path": "bin/web/nova-project-status.js",
-   "sha256": "19b052999b86be8ef840721e9ebaa6b32250d7edfbf335a0d334530a1e59c602"
+   "sha256": "9b6136ec3d8918bd6c1c1bb2dec85cfefae237028f5dc6f73b93014b37bcaaf8"
   },
   {
    "bytes": 36820,
@@ -2649,9 +2669,9 @@
    "sha256": "0a560a8c347e9e33f76f08fb76be126138dd69bd19e31b6b23fe9cd71cc919df"
   },
   {
-   "bytes": 47284,
+   "bytes": 46777,
    "path": "bin/web/nova-settings-base.js",
-   "sha256": "0dc0bb93932092e6c11b8d42bd9dc85bcf576e4f2222d84b66674f3691e05547"
+   "sha256": "d5087710ce0dd0cd247970940b0623e26859b67ce6a795effb964e5fdf584b4c"
   },
   {
    "bytes": 29662,
@@ -2659,19 +2679,19 @@
    "sha256": "eaff6cbbf6ea0eaaad627ed7bc3a236142054c5be7f58fe4d808c47e910efaa5"
   },
   {
-   "bytes": 21482,
+   "bytes": 8642,
    "path": "bin/web/nova-settings-models.js",
-   "sha256": "e597cf2014f45fce2ef1687adfc67c9f914bb0b72b5614553c0a11cadc7e977f"
+   "sha256": "4ff9cf6952fc01b6def952c7bf283130b816d1a5d64fc5bcf77f3306bf7ae9fa"
   },
   {
-   "bytes": 15496,
+   "bytes": 22715,
    "path": "bin/web/nova-settings-teams.js",
-   "sha256": "abcd69f91f4b66ed872619e5742da1ecf3641b76bedc6b31ab45ce8434871ca4"
+   "sha256": "9ef47a62b5e392b074e9fcec2409b2ed7782763a49e43eec83cfc96bab7887da"
   },
   {
-   "bytes": 373,
+   "bytes": 338,
    "path": "bin/web/nova-settings.js",
-   "sha256": "9e4cec3a745bc30aa41138ed991d861ab408a5d3e32b04920b3375c44164fb40"
+   "sha256": "d2b3a70398bfd8f61d450b5b2c35229770e3dc31b800e7d0bf791e2af682c41a"
   },
   {
    "bytes": 27895,
@@ -2859,9 +2879,9 @@
    "sha256": "af8b94531f5d8bda6c56296746ec14eb13a9d59c2f231ec6fc4076ab7e61775b"
   },
   {
-   "bytes": 11533,
+   "bytes": 11504,
    "path": "src/vibe/vibe_settings.py",
-   "sha256": "af457e116af374c2409e8b3bef13e7df1befa6307a1c82b744d29ea0c41a1847"
+   "sha256": "307775f7e176d85b383610ad1c0fa1746737780158637683fdb94a63756f1405"
   },
   {
    "bytes": 30190,
@@ -2894,9 +2914,9 @@
    "sha256": "b777921f9f8167349af87142135b2a892a878434053894e41b3c698c453b238a"
   },
   {
-   "bytes": 163525,
+   "bytes": 163663,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "fe656a83d7a6f35edcc36b5d49d3232c7660ab9f0b096dc56539a0cda05606de"
+   "sha256": "fd00aadac9cc0ecc23de1a0d6c0e67a86b532e6c4826e6b03b69ba20f49e922b"
   },
   {
    "bytes": 34162,
@@ -3034,9 +3054,9 @@
    "sha256": "250c63bccf5cacdeccce7b4dead7d31beb563001a08bd029acdb770f0ddae019"
   },
   {
-   "bytes": 82293,
+   "bytes": 82319,
    "path": "scripts/setup-vibe.py",
-   "sha256": "ea54139e845e958ea2b800eb83d18bf852c3dfc1f237a3af32f3b57cd8a9e0a8"
+   "sha256": "1ddd2b72673607df10cda731fc3efe54d75dfaccb7e0fd2f5ae1c8b5aae88748"
   },
   {
    "bytes": 377,
@@ -3052,6 +3072,11 @@
    "bytes": 1321,
    "path": "pyproject.toml",
    "sha256": "9f317b2f8adaefc5763a28350baf5ec6f9502886e70133e233ad7a012ed9a881"
+  },
+  {
+   "bytes": 5481,
+   "path": "src/vibe/vibe_migrations.py",
+   "sha256": "d443f477989cd34d5137f62496e64fe2377ee23538b769d8b196a90b65211960"
   }
  ],
  "hinweis": "SHA-256 der übernommenen Programmdateien. Beabsichtigte Änderungen an diesen Dateien sind nur zulässig, wenn dieser Eintrag im selben Arbeitspaket aktualisiert und begründet wird. Laufzeitdaten, Sicherungen und Geheimnisse sind nicht Bestandteil des Imports.",

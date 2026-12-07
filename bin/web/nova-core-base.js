@@ -321,7 +321,7 @@ function startToastTimer(card) {
 
 var SETTINGS_THEMES = ['light', 'dark', 'auto'];
 var SETTINGS_FEATURE_IDS = ['github', 'agentsfile', 'writeaccess', 'models',
-  'profiles', 'teams', 'mcp', 'harness', 'gates', 'sandbox', 'priority'];
+  'mcp', 'harness', 'gates', 'sandbox', 'priority'];
 /* Dieselben Grenzen wie im Backend (bin/vibe_settings.py): sonst würde die
    Oberfläche einen Wert optimistisch spiegeln, den der Server verwirft. */
 var SETTINGS_MAX_TEXT = 200;

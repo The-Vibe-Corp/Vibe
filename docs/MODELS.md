@@ -1,6 +1,6 @@
-# Models and model profiles
+# Models and teams
 
-Vibe manages models from multiple providers and enables role-based assignment through model profiles. A **model profile** maps models to roles, such as coder and reviewer.
+Vibe manages models from multiple providers. Agents carry a default model; **teams** are named combinations of agents that may override the model of individual members. A project selects a default team and may allow a team per work package.
 
 ## Model overview
 
@@ -56,23 +56,16 @@ Stale information is marked as stale. Old assessments or prices are not copied w
 
 Prices specify currency, unit, input and output rates, and effective date. Cache pricing, tiers, and surcharges are displayed separately.
 
-## Model profiles
+## Teams and model selection
 
-Model profiles can be created, edited, copied, deleted, and applied. They support configurable roles, including at least coder and reviewer, mapped to global or project agents.
+Teams are managed in the **Agents & Teams** view. A team contains at least one agent and may override the model of each member; an empty override means the agent's default model. Teams can be created, viewed, edited, and deleted; the default team always exists and cannot be deleted.
 
-When applying a profile:
+Runtime resolution is: team on the work package > project team > default team > agent default model. The runner applies the resolved models to every team member, so an agent cannot choose a different model for a run.
 
-- The exact changes are previewed before writing.
-- All target agents and models are validated before the first write.
-- Applying a profile is transactional or fully reversible after partial failure.
-- An empty profile must not report successful application.
-
-## Detecting drift
-
-If later manual edits cause agents to differ from a profile, Vibe makes that visible.
+The former model-profile administration was removed from the dashboard in GH-257. A one-time migration clears saved model profiles while preserving agent role assignments; the legacy CLI and API remain for compatibility.
 
 ## Cost and paid models
 
-Paid profiles are clearly identified. Vibe never automatically switches from a free model to a paid model.
+Vibe never automatically switches from a free model to a paid model.
 
 Credentials do not belong in agent files or this repository. Vibe distinguishes between a listed model and a model the user is authorized to use.

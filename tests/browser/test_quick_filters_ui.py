@@ -620,32 +620,23 @@ class QuickFiltersBrowserTest(unittest.TestCase):
             message="Der Reset in der Combobox löscht die Listenfilter nicht")
         self.assert_no_page_errors()
 
-    def test_profile_combobox_in_settings_has_the_same_filters(self):
-        """Auch die echte Rollen-Combobox der Profile trägt die Schnellfilter."""
+    def test_profiles_section_is_removed_from_settings(self):
+        """GH-257: Die Profiles-Sektion ist aus den Einstellungen entfernt.
+
+        Die ehemalige Rollen-Combobox mit Schnellfiltern wird nicht mehr
+        geprüft. Stattdessen bleibt belegt, dass die Sektion und ihre
+        Profilauswahl auch bei aktivem Legacy-Feature nicht mehr gerendert
+        werden.
+        """
         self.open_settings()
-        select = self.page.locator("select[data-nv-profiles-select]")
-        select.wait_for(state="visible", timeout=20000)
-        select.select_option("qf")
-        combo = self.page.locator("[data-nv-profile-role='coder']")
-        combo.wait_for(state="visible", timeout=20000)
-        bar = combo.locator("div[data-nv-quick-filters]")
-        self.wait_until(
-            lambda: bar.count() == 1, timeout=5,
-            message="Die Rollen-Combobox der Profile hat keine Schnellfilter")
-        for value in ("Alpha AI", "Beta Labs", "kostenlos"):
-            self.assertIsNotNone(
-                self.find_filter(bar, value),
-                "Der Profil-Combobox fehlt der Wert %r: %r"
-                % (value, self.options(bar)))
-        self.open_combo(combo)
-        self.assertEqual(set(ALL_IDS), self.combo_ids(combo),
-                         "Die Profil-Combobox bietet nicht dieselben Modelle an")
-        self.set_filter_value(bar, "Beta Labs")
-        self.wait_until(
-            lambda: self.combo_ids(combo) == {"qf/beta", "qf/gamma"},
-            timeout=5,
-            message="Der Filter in der Profil-Combobox wirkt nicht: %r"
-            % self.combo_ids(combo))
+        self.assertEqual(
+            0,
+            self.page.locator("section[data-nv-ssection='profiles']").count(),
+            "GH-257: Die entfernte Profiles-Sektion ist noch vorhanden")
+        self.assertEqual(
+            0,
+            self.page.locator("select[data-nv-profiles-select]").count(),
+            "GH-257: Die entfernte Profilauswahl ist noch vorhanden")
         self.assert_no_page_errors()
 
     def test_quick_filters_stay_usable_on_a_narrow_viewport(self):

@@ -67,6 +67,7 @@ PACKAGE_FILES = (
     "vibe_sandbox.py",
     "vibe_paths.py",
     "vibe_ui_config.py",
+    "vibe_migrations.py",
     "vibe_settings.py",
     "vibe_storage.py",
     "vibe_teams.py",

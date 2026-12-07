@@ -13,16 +13,13 @@ var NV_SETTINGS_SECTIONS = [
   ['features', 'Funktionen', 'Technische Bereiche ein- oder ausblenden.'],
   ['gates', 'Schranken', 'Qualitäts-Schranken global und je Projekt setzen.'],
   ['models', 'Modelle', 'Modelle des aktiven Harness und ihre Details.'],
-  ['profiles', 'Profile', 'Modellzuordnungen je Rolle verwalten und anwenden.'],
-  ['teams', 'Teams', 'Agenten zu Teams kombinieren und Laufzeitmodelle festlegen.'],
   ['mcp', 'MCP-Server', 'Zusätzliche Werkzeuge für Agenten einrichten.'],
   ['harness', 'Harness', 'Installationsstatus und Auswahl des Agenten-Harness.']
 ];
 
 /* Diese Sektionen gehören zu schaltbaren Funktionen. */
 var NV_SETTINGS_FEATURED = {
-  gates: true, models: true, profiles: true, teams: true, mcp: true,
-  harness: true
+  gates: true, models: true, mcp: true, harness: true
 };
 
 var NV_SETTINGS_ACCENTS = [
@@ -42,7 +39,7 @@ var NV_SETTINGS_ACCENTS = [
 
 var NV_SETTINGS_FEATURE_GROUPS = [
   {title: 'Git & Code', ids: ['github', 'agentsfile', 'writeaccess']},
-  {title: 'Modelle & Agenten-Extras', ids: ['models', 'profiles', 'teams', 'mcp', 'harness']},
+  {title: 'Modelle & Agenten-Extras', ids: ['models', 'mcp', 'harness']},
   {title: 'Schranken & Steuerung', ids: ['gates', 'sandbox', 'priority']}
 ];
 
@@ -51,8 +48,6 @@ var NV_SETTINGS_FEATURE_HELP = {
   agentsfile: 'Die AGENTS.md eines Projekts bearbeiten.',
   writeaccess: 'Schreibrechte für jedes Projekt festlegen.',
   models: 'Modellkatalog und Modellauswahl anzeigen.',
-  profiles: 'Gespeicherte Profile ansehen und übernehmen.',
-  teams: 'Agenten zu Teams kombinieren und Laufzeitmodelle festlegen.',
   mcp: 'Zusätzliche MCP-Werkzeuge verwalten.',
   harness: 'Harness-Status und Auswahl anzeigen.',
   gates: 'Qualitäts-Schranken global und je Projekt setzen.',
@@ -192,8 +187,6 @@ NV.views.settings = async function settings(context, token) {
     'features': function () { fillFeatures(sections.features); },
     'gates': function () { return fillGates(sections.gates, token); },
     'models': function () { fillModels(sections.models, agentsData); },
-    'profiles': function () { fillProfiles(sections.profiles, agentsData, token); },
-    'teams': function () { return fillTeams(sections.teams, token); },
     'mcp': function () { return fillMcp(sections.mcp, token); },
     'harness': function () { return fillHarness(sections.harness, token); }
   };

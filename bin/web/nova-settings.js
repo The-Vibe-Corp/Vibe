@@ -6,5 +6,4 @@
  */
 import './nova-settings-base.js';
 import './nova-settings-models.js';
-import './nova-settings-teams.js';
 import './nova-settings-mcp.js';

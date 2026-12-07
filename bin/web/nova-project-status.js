@@ -299,7 +299,7 @@ function nvpTeamSection(name, token, projectTeam) {
     body.append(el('label', {class: 'nv-switch-row',
       'data-nv-project-team-switch': ''}, toggle,
     el('span', {class: 'nv-switch-text'},
-      el('span', {}, tr('Team pro Arbeitspaket überschreiben')),
+      el('span', {}, tr('Teams pro Arbeitspaket')),
       el('small', {}, tr('Die Auswahl wird nur lokal gespeichert.')))));
 
     var detail = info.team_detail || {};
@@ -334,39 +334,6 @@ function nvpTeamSection(name, token, projectTeam) {
         String(entry.effective_model || entry.model || '-'))));
     });
     body.append(agents);
-
-    if (!perWorkpackage) return;
-    body.append(el('h4', {}, tr('Team je Arbeitspaket')));
-    var tickets = info.tickets || [];
-    if (!tickets.length) {
-      body.append(el('p', {class: 'nv-muted'}, tr('Keine Arbeitspakete vorhanden.')));
-      return;
-    }
-    var ticketList = el('div', {class: 'nv-list',
-      'data-nv-project-team-tickets': ''});
-    tickets.forEach(function (ticket) {
-      var id = String(ticket.id || '');
-      var ticketCombo = NV.combobox(names, String(ticket.team || ''), {
-        field: 'ticket-team',
-        blank: tr('Projekt-Team ({{team}})', {team: current}),
-        placeholder: tr('Team suchen …'),
-        onchange: function (value) {
-          save('/api/ticket', {action: 'team', id: id, team: value},
-            'Arbeitspaket-Team gespeichert').then(function (result) {
-            if (result && result.ok !== false) ticket.team = value;
-          });
-        }
-      });
-      ticketList.append(el('div', {class: 'nv-row nv-team-row',
-        'data-nv-project-team-ticket': id},
-      el('span', {class: 'nv-team-name'},
-        id + (ticket.title ? ' · ' + String(ticket.title) : '')),
-      el('span', {class: 'nv-muted'},
-        String(ticket.type || '') + (ticket.state ? ' · ' + String(ticket.state) : '')),
-      el('div', {class: 'nv-team-ticket-team',
-        style: 'flex:1 1 14rem;min-width:0;'}, ticketCombo)));
-    });
-    body.append(ticketList);
   }
 
   draw();
@@ -760,6 +727,18 @@ function nvpGithubSection(name, token, github) {
     nvpLabel(tr('Assignee (leer = alle)'), issuesAssignee),
     error
   ]);
+}
+
+/* GH-257: neue Texte der Projektteam-Einstellungen. */
+if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
+  VIBE_I18N.extend({
+    en: {
+      'Teams pro Arbeitspaket': 'Teams per work package'
+    },
+    de: {
+      'Teams pro Arbeitspaket': 'Teams pro Arbeitspaket'
+    }
+  });
 }
 
 /* ES-module bridge: keep the former cross-file bare globals working. */

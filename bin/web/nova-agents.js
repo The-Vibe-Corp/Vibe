@@ -6,6 +6,8 @@
  */
 'use strict';
 
+import { nvTeamsView } from './nova-settings-teams.js';
+
 /* F33 WP2: falls WP1 den <script>-Tag in index.html noch nicht ergänzt hat,
    wird nova-widgets.js beim Start nachgeladen, damit NV.combobox sofort
    verfügbar ist. Dynamisch eingefügte Skripte blockieren das Load-Event
@@ -66,19 +68,47 @@ function nvAgentSelect(values, current, blank) {
   return select;
 }
 
-/* ---------- Einstieg: Liste oder Editor je Route ---------- */
+/* ---------- Einstieg: Tabs, Liste oder Editor je Route ---------- */
+
+/* GH-257: Die Agentenansicht ist die gemeinsame Heimat von Agenten und Teams.
+   Die Tab-Leiste ist bewusst kein nv-toolbar — die Agentenliste behält genau
+   eine Werkzeugleiste. */
+function nvAgentsTabBar(active) {
+  function tab(id, label) {
+    return el('button', {class: 'nv-tab', type: 'button',
+      'data-nv-agents-tab': id,
+      'aria-selected': active === id ? 'true' : 'false',
+      on: {click: function () {
+        NV.navigate(id === 'teams' ? '#/teams' : '#/agents');
+      }}}, tr(label));
+  }
+  return el('div', {class: 'nv-tabs', 'data-nv-agents-tabs': ''},
+    tab('agents', 'Agenten'), tab('teams', 'Teams'));
+}
 
 NV.views.agents = async function agents(context, token) {
   var main = document.getElementById('nv-main');
   var route = nvAgentRoute();
+  var tab = context && context.tab === 'teams' && !route.name
+    ? 'teams' : 'agents';
   var wanted = {wizard: false};
+  var tabBar = nvAgentsTabBar(tab);
+  var host = el('div', {class: 'nv-stack', 'data-nv-agents-content': ''});
+  main.replaceChildren(tabBar, host);
+
+  if (tab === 'teams') {
+    nvTeamsView(host, token);
+    if (!NV.stale(token)) NV.refreshBell();
+    return;
+  }
+
   if (!route.name) {
     /* Der Rahmen steht sofort: Die Route ist mit dem data-nv-view-Attribut
        sichtbar, bevor die API-Antwort eintrifft. Ohne diesen Rahmen greift
        ein Test (oder ein Nutzer) in einen noch leeren Views-Container. */
-    main.replaceChildren(
+    host.replaceChildren(
       el('div', {class: 'nv-toolbar nv-agents-toolbar'},
-        el('h2', {class: 'nv-page-title'}, tr('Agenten')),
+        el('h2', {class: 'nv-page-title'}, tr('Agenten & Teams')),
         el('button', {class: 'nv-btn nv-primary', type: 'button',
           'data-nv-action': 'agent-new', on: {click: function () {
             wanted.wizard = true;
@@ -92,8 +122,8 @@ NV.views.agents = async function agents(context, token) {
     data = await api('/api/agents');
   } catch (error) {
     if (NV.stale(token)) return;
-    main.replaceChildren(el('section', {class: 'nv-card'},
-      el('h2', {class: 'nv-page-title'}, tr('Agenten')),
+    host.replaceChildren(el('section', {class: 'nv-card'},
+      el('h2', {class: 'nv-page-title'}, tr('Agenten & Teams')),
       el('p', {class: 'nv-form-error', 'data-nv-form-error': ''},
         tr('Agenten konnten nicht geladen werden: ')
           + String(error && error.message || error))));
@@ -102,7 +132,7 @@ NV.views.agents = async function agents(context, token) {
   }
   if (NV.stale(token)) return;
   if (route.name) await nvAgentEditor(route.name, route.scope, data, token);
-  else nvAgentList(data, token, wanted);
+  else nvAgentList(data, token, wanted, host);
   if (!NV.stale(token)) NV.refreshBell();
 };
 
@@ -116,8 +146,12 @@ function nvAgentPinStore(items) {
   NV.setFavoriteAgents(items);
 }
 
-function nvAgentList(data, token, wanted) {
+function nvAgentList(data, token, wanted, host) {
   var main = document.getElementById('nv-main');
+  if (!host) {
+    host = el('div', {class: 'nv-stack', 'data-nv-agents-content': ''});
+    main.replaceChildren(nvAgentsTabBar('agents'), host);
+  }
   var rows = data.agents || [];
   var searchQuery = '';
   var activeFilters = [];
@@ -134,7 +168,7 @@ function nvAgentList(data, token, wanted) {
       renderList();
     }});
   var toolbar = el('div', {class: 'nv-toolbar nv-agents-toolbar'},
-    el('h2', {class: 'nv-page-title'}, tr('Agenten')),
+    el('h2', {class: 'nv-page-title'}, tr('Agenten & Teams')),
     el('div', {'data-nv-agent-search': ''}, searchBox),
     el('button', {class: 'nv-btn nv-primary', type: 'button',
       'data-nv-action': 'agent-new', on: {click: showWizard}}, tr('Neuer Agent')));
@@ -323,7 +357,7 @@ function nvAgentList(data, token, wanted) {
       [el('h3', {class: 'nv-page-title'}, tr('Angeheftete Agenten'))]
         .concat(pinnedRows.map(nvAgentCard)));
     pinnedSection.hidden = !pinnedRows.length;
-    main.replaceChildren(toolbar, pinnedSection, listSection, wizard);
+    host.replaceChildren(toolbar, pinnedSection, listSection, wizard);
   }
 
   function showList() {

@@ -34,14 +34,14 @@ WEB = REPO / "bin" / "vibe-web.py"
 
 NAV_LABELS_EN = {
     "home": "Home",
-    "agents": "Agents",
+    "agents": "Agents & Teams",
     "activity": "Activity",
     "evaluations": "Evaluations",
     "settings": "Settings",
 }
 NAV_LABELS_DE = {
     "home": "Start",
-    "agents": "Agenten",
+    "agents": "Agenten & Teams",
     "activity": "Aktivität",
     "evaluations": "Auswertungen",
     "settings": "Einstellungen",
@@ -473,7 +473,7 @@ class LanguageTest(AP22BrowserTest):
 
         Erwartung: ``lang="en"`` und die fünf englischen Vertragslabels; nach
         der Wahl ``lang="de"`` und
-        ``Start``/``Agenten``/``Aktivität``/``Auswertungen``/
+        ``Start``/``Agenten & Teams``/``Aktivität``/``Auswertungen``/
         ``Einstellungen``; ein Reload hält Deutsch (serverseitig, AP21).
         """
         self.boot()

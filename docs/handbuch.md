@@ -65,10 +65,10 @@ Die Kopfzeile hat fünf Bereiche:
 | Bereich | Inhalt |
 | --- | --- |
 | Start | Projektliste, angeheftete Projekte, Entwicklungsordner, neues Projekt |
-| Agenten | globale und projektbezogene Agenten, Modellkatalog, Profile |
+| Agenten & Teams | Agenten (primärer Reiter) sowie Teams als Karten mit Details, Anlegen und Bearbeiten |
 | Aktivität | laufende und beendete Läufe, offene Rückfragen |
 | Auswertungen | Kosten, Laufregister, Umgebung |
-| Einstellungen | globale AGENTS.md, Darstellung, Zugriff, Schranken, Modelle, Profile, Teams, MCP, Harness |
+| Einstellungen | globale AGENTS.md, Darstellung, Zugriff, Schranken, Modelle, MCP, Harness |
 
 Eine statische Seitenleiste gibt es nicht. Ergänzende Inhalte – etwa das
 Postfach der Rückfragen, ein Bearbeitungsformular oder der Preis-Editor –
@@ -187,7 +187,7 @@ Prüfumgebung: `docs/betrieb.md`, Abschnitt „Prüfungen und Nachweise“.
 ## Einstellungen
 
 Die Einstellungen nutzen den verfügbaren Platz über eine eigene Navigation und
-gliedern sich in zehn Bereiche:
+gliedern sich in acht Bereiche:
 
 | Bereich | Inhalt |
 | --- | --- |
@@ -197,15 +197,19 @@ gliedern sich in zehn Bereiche:
 | Funktionen | optionale Funktionsschalter |
 | Schranken | Werte global oder je Projekt, mit Herkunft und Abweichung |
 | Modelle | Katalog, Preise und Quellen, aufklappbar |
-| Profile | Rollen je Profil, anwenden mit Vorschau |
 | MCP-Server | Karten mit Status, Umschalter, Test, Bearbeiten im Panel |
 | Harness | Auswahl opencode oder Pi |
+
+Die früheren Bereiche „Profile“ und „Teams“ wurden entfernt. Teams werden im
+Bereich „Agenten & Teams“ verwaltet; gespeicherte Modellprofile werden beim
+ersten Start nach dem Update einmalig gelöscht (die Agent-Rollen bleiben
+erhalten).
 
 „Schranken“ speichert alle Werte einer Ansicht gemeinsam und atomar; ein
 ungültiger Wert ändert nichts. Kosten, Laufregister und Umgebung liegen nicht
 mehr in den Einstellungen, sondern unter „Auswertungen“.
 
-## Agenten, Modelle und Profile
+## Agenten, Modelle und Teams
 
 - Globale Agenten liegen unter `~/.config/opencode/agents`, Projektagenten
   unter `<projekt>/.opencode/agents`. Projektagenten überschreiben gleichnamige
@@ -216,23 +220,31 @@ mehr in den Einstellungen, sondern unter „Auswertungen“.
 - Der Modellkatalog trennt Fakten, Messungen und Einschätzungen und nennt
   Quelle und Datum. „Unbekannt“ ist ein zulässiger Wert.
 - **Teams** bündeln globale Agenten und legen fest, welche Modelle ein Lauf
-  verwendet. Es gibt immer ein Standardteam `default`; es ist editierbar, aber
-  nie löschbar. Ein gespeichertes Team enthält mindestens einen Agenten. Die
-  Einrichtung ist zweistufig: zuerst die Agenten (Pflicht), dann optional je
-  Agent ein Modell. Leer bedeutet: Standardmodell des Agenten.
+  verwendet. Sie liegen im Bereich „Agenten & Teams“ unter dem Reiter „Teams“.
+  Jedes Team erscheint als Karte mit Mitgliedern, Anzahl, Modellüberschreibungen
+  und aktiven opencode-Agenten. Details öffnen im Kontext-Panel; Anlegen und
+  Bearbeiten laufen zweistufig in der Bearbeitungsansicht. Es gibt immer ein
+  Standardteam `default`; es ist editierbar, aber nie löschbar. Ein gespeichertes
+  Team enthält mindestens einen Agenten. Stufe 1 wählt Name und Agenten
+  (Pflicht, filterbar), Stufe 2 optional je Agent ein Modell. Leer bedeutet:
+  Standardmodell des Agenten.
 - Ist opencode der Harness, kann ein Team zusätzlich die festen Agenten
   `general` und `explore` aktivieren. Sie sind standardmäßig aus und benötigen
   beim Aktivieren ein Modell; Vorgabe ist das Modell des Vibe-Agenten.
-- Jedes Projekt wählt in seinen Einstellungen ein Team (Vorgabe `default`).
-  Optional lässt sich dort die Teamauswahl je Arbeitspaket freischalten; die
-  Auswahl am Arbeitspaket wird nur lokal in `.vibe/tickets.json` gespeichert und
-  nicht mit GitHub abgeglichen.
+- Jedes Projekt wählt in seinen Einstellungen ein Standardteam (Vorgabe
+  `default`) und kann dort „Teams pro Arbeitspaket“ freischalten. Ist der
+  Schalter aktiv, tragen Arbeitspaket-Karten in Entwurf oder Bereit eine
+  Teamauswahl zwischen Titel und Aktionen; Vorgabe ist das Projektteam. Die
+  Auswahl wird nur lokal in `.vibe/tickets.json` gespeichert und nicht mit
+  GitHub abgeglichen. Karten in Umsetzung oder Erledigt sowie Bugs und Feedback
+  haben keine Auswahl.
 - Die Auflösung ist: Team am Arbeitspaket > Team am Projekt > Standardteam >
   Standardmodell des Agenten. Der Läufer setzt die Modelle für alle
   Teammitglieder durch; ein Agent kann kein anderes Modell wählen.
-- Modellprofile ordnen Modelle Rollen zu. Die transaktionale Anwendung mit
-  vollständiger Vorvalidierung und Rollback ist noch nicht abgeschlossen
-  (V-012); siehe `docs/grenzen.md`.
+- Die frühere Profilverwaltung ist aus der Oberfläche entfernt. Beim ersten
+  Start nach dem Update werden gespeicherte Modellprofile einmalig gelöscht; die
+  Agent-Rollen bleiben erhalten. Die Legacy-Befehle `vibe profile` und
+  `/api/profiles` bestehen ohne Dashboard-Oberfläche fort.
 
 ### AGENTS.md (Regeln für Agenten)
 
