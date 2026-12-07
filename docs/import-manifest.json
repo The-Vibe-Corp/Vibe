@@ -1,6 +1,14 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-188",
+   "dateien": [
+    "src/vibe/vibe_paths.py"
+   ],
+   "datum": "2026-12-07",
+   "grund": "GH-188: resolve() in src/vibe/vibe_paths.py ist aus einer 133-zeiligen Funktion in getrennte Stufen zerlegt: _load_layers (Konfigurationsdatei, Laden, Profilauswahl, profiles-Abschnitt und ui.json-Merge), _resolve_path_roles (workspace/install/runtime/state/data), _refuse_productive_overlap (Dev-Profil-Konfliktprüfung) und _validate_settings (Ports, Bindung, Container, Agenten- und Quellordner). resolve() bleibt die einzige öffentliche Fassade und konstruiert das unveränderliche Paths; Reihenfolge, Meldungen, Fehlertypen und Schichtpriorität sind unverändert. Größe und SHA-256 von src/vibe/vibe_paths.py wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-187",
    "dateien": [
     "src/vibe/vibe_mcp.py"
@@ -2860,9 +2868,9 @@
    "sha256": "32dd296b950ef7f11f1f49043436f11377386ed374caa1e2df58a855cda79a26"
   },
   {
-   "bytes": 26307,
+   "bytes": 28793,
    "path": "src/vibe/vibe_paths.py",
-   "sha256": "fcccd0d313c3cba9c4cab4a7a2192989668f69c8b992dad97b7405a6b27b49d4"
+   "sha256": "c701a170f32b5dd5485b5408f48349d3937dac8f9126b38302e6aa5b167c4b28"
   },
   {
    "bytes": 5908,
