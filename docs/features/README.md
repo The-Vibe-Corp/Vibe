@@ -163,6 +163,7 @@ Living documentation: [Security, permissions, and sandbox](current/security-sand
 - [V-003.md](V-003.md) — secure process calls and inputs
 - [V-004.md](V-004.md) — secure web API, add health endpoint
 - [V-005.md](V-005.md) — atomic file access and safe backups
+- [GH-192.md](GH-192.md) — storage failure paths cleaned up in `finally`, no broad handlers
 - [fix-opencode-password-env.md](fix-opencode-password-env.md) — inherited password blocked private server
 
 ### Installation, update, and release
