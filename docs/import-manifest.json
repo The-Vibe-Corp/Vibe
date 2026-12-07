@@ -16,6 +16,14 @@
    "grund": "GH-264 (Move model list): Die Modellliste zieht aus den Einstellungen in den neuen Reiter #/models von Agenten & Teams. bin/web/nova-settings-models.js heisst jetzt bin/web/nova-models.js; der Import wandert von nova-settings.js zu nova-agents.js, die Static-Route und WEB_FILES folgen der Umbenennung. Die Einstellungen verlieren Sektion und Navigationslink models; der Feature-Schalter models steuert den Reiter. Werkzeugleiste, Stand-Zeile, Schnellfilter, Bestandsfilter und horizontal scrollbare Tabelle sind in der neuen Ansicht sichtbar. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
   },
   {
+   "arbeitspaket": "GH-193",
+   "dateien": [
+    "src/vibe/vibe_web.py"
+   ],
+   "datum": "2026-12-07",
+   "grund": "GH-193 (WEB-001): src/vibe/vibe_web.py ist in Routentabellen und je Route einen Handler, nach Fachbereich gruppiert, zerlegt. Die neuen Modul-Literale GET_ROUTES und POST_ROUTES bilden feste /api-Pfade auf Methoden an H ab; do_GET und do_POST sind nur noch dünne Dispatcher mit zentraler Allowlist-, Host-/Origin- und Tokenprüfung vor dem Routenzugriff. Die Fachhandler sind nach Anmeldung, Einstellungen/System, Projekte/Teams, Tickets/Feedback, Läufe/Sitzungen, Agenten/Profile, MCP, GitHub und Diagnose gruppiert; öffentliche Routen (GET /, GET /static, GET /api/health, POST /api/login), das Query-Token für GET /api/stream sowie Logout ohne JSON-Body bleiben unverändert. Die generische (ok, message, extra)-Antwort wird im Dispatcher gebaut, Spezialendpunkte behalten ihre eigene Antwort. Routen, Statuscodes, Payloads, Meldungen, Header, Validierungsreihenfolge und Seiteneffekte sind unverändert; zwei frühere Absturzpfade (unbekanntes Projekt bei einer Nicht-continue-Session-Aktion sowie unerwartete Fehler in GET / bzw. GET /api/health) werden jetzt strukturiert als 400 bzw. 404/500 beantwortet. docs/baseline.md dokumentiert die bisher fehlenden Routen GET /api/run-state sowie GET/POST /api/project-agents. Größe und SHA-256 von src/vibe/vibe_web.py wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-192",
    "dateien": [
     "src/vibe/vibe_storage.py"
@@ -2989,9 +2997,9 @@
    "sha256": "b777921f9f8167349af87142135b2a892a878434053894e41b3c698c453b238a"
   },
   {
-   "bytes": 163645,
+   "bytes": 155410,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "627a1bfe03d2aa3e9b0816a579f1a93d5427d20cf93cd0456fecaabc808c433c"
+   "sha256": "aca1442e4915820b26448ffe37df39645648bf4cc36c2ecf3fa260b4cb797bf1"
   },
   {
    "bytes": 34162,
