@@ -1,8 +1,34 @@
-/* Nova settings models — model catalog section. */
+/* Nova models — model catalogue view in Agents & Teams (GH-264).
+ *
+ * The list used to be a settings section behind details[data-nv-models]. In
+ * its own tab the list is always visible: toolbar with title and refresh,
+ * last-update line, quick filters plus the configured-models toggle, and the
+ * horizontally scrollable table. The data source and API actions stay the
+ * same as before.
+ */
 
+/* Modell-Detailwerte: Fakten und Einschätzungen liegen als Objekte mit
+   Wert/Quelle vor; die Helfer formatieren sie für die Detailansicht. */
+function nvMval(node) {
+  if (node && typeof node === 'object') {
+    return nvText(node.wert != null ? node.wert : (node.text != null ? node.text : tr('unbekannt')));
+  }
+  return String(tr('unbekannt'));
+}
 
-function fillModels(section, agentsData) {
-  var data = agentsData;
+function nvMsrc(node) {
+  if (!node || !node.quelle) return String(tr('unbekannt'));
+  return nvText(node.quelle) + (node.datum ? ' (' + node.datum + ')' : '');
+}
+
+function nvAssert(label, node) {
+  return el('div', {class: 'nv-muted'},
+    el('b', {}, String(tr(label)) + ': '), nvMval(node),
+    el('span', {class: 'nv-muted'}, ' — ' + nvMsrc(node)));
+}
+
+function nvModelsView(host, token) {
+  var data = {};
   var filterKey = 'nv-models-configured-filter';
   function readFilter() {
     try {
@@ -30,13 +56,13 @@ function fillModels(section, agentsData) {
       writeFilter(filterConfigured);
       applyFilter();
     }}});
-  var toolbar = el('div', {class: 'nv-models-toolbar'},
+  var filters = el('div', {class: 'nv-models-filters', 'data-nv-models-filters': ''},
     el('label', {class: 'nv-muted'},
       configuredBox, ' ' + tr('Nur konfigurierte Modelle')));
   var quickBar = null;
   var quickUnsubscribe = null;
 
-  /* GH-131: Die Schnellfilter stehen als erste Zeile der Werkzeugleiste und
+  /* GH-131: Die Schnellfilter stehen als erste Zeile der Filterleiste und
      damit vor der Tabelle. Die Achsen entstehen bei jedem Neuzeichnen aus den
      aktuell verfügbaren Modellen und ihren Modelldetails; alle Leisten teilen
      den Filterzustand. */
@@ -44,16 +70,14 @@ function fillModels(section, agentsData) {
     if (quickUnsubscribe) quickUnsubscribe();
     var next = NV.quickFilters.bar(data.model_details || {},
       data.models || []);
-    if (quickBar && quickBar.parentNode === toolbar) {
-      toolbar.replaceChild(next, quickBar);
+    if (quickBar && quickBar.parentNode === filters) {
+      filters.replaceChild(next, quickBar);
     } else {
-      toolbar.insertBefore(next, toolbar.firstChild);
+      filters.insertBefore(next, filters.firstChild);
     }
     quickBar = next;
     quickUnsubscribe = NV.quickFilters.subscribe(applyFilter, next);
   }
-  var details = el('details', {class: 'nv-card', 'data-nv-models': ''},
-    el('summary', {}, tr('Modellliste')), toolbar, holder);
   var refresh = el('button', {class: 'nv-btn nv-primary', type: 'button',
     'data-nv-action': 'models-refresh', on: {click: async function () {
       try {
@@ -70,7 +94,6 @@ function fillModels(section, agentsData) {
           return;
         }
         data = answer.models != null ? answer : data;
-        details.open = true;
         draw();
         var total = (data.models || []).length;
         var incomplete = (answer.info_unvollstaendig || []).length;
@@ -89,6 +112,8 @@ function fillModels(section, agentsData) {
           + String(failure && failure.message || failure));
       }
     }}}, tr('Aktualisieren'));
+  var toolbar = el('div', {class: 'nv-toolbar'},
+    el('h2', {class: 'nv-page-title'}, tr('Modelle')), refresh);
 
   function applyFilter() {
     var models = data.model_details || {};
@@ -162,7 +187,6 @@ function fillModels(section, agentsData) {
     stand.replaceChildren(document.createTextNode(
       String(tr('Letzte Aktualisierung')) + ': ' + (source || '—')));
     if (!ids.length) {
-      details.open = true;
       holder.replaceChildren(el('div', {class: 'nv-empty',
         'data-nv-models-empty': ''},
         tr('Keine Modelle vorhanden. Mit „Aktualisieren“ werden die Modelle des Harness geladen.'),
@@ -194,13 +218,23 @@ function fillModels(section, agentsData) {
     holder.replaceChildren(table);
     applyFilter();
   }
-  draw();
 
-  var head = nvActions();
-  head.append(refresh);
-  section.append(head, stand, details);
+  var view = el('div', {class: 'nv-stack', 'data-nv-models-view': ''},
+    toolbar, stand, filters, holder);
+  host.replaceChildren(view);
+
+  api('/api/agents').then(function (answer) {
+    if (NV.stale(token)) return;
+    data = answer || {};
+    draw();
+  }).catch(function (error) {
+    if (NV.stale(token)) return;
+    data = {models: [], model_details: {}, configured_models: [],
+      models_error: String(error && error.message || error)};
+    draw();
+  });
 }
 
 /* ES-module bridge: publish the shared script globals for other files. */
-export { fillModels };
-Object.assign(window, { fillModels });
+export { nvModelsView };
+Object.assign(window, { nvModelsView });

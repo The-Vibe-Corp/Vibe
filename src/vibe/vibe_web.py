@@ -3565,7 +3565,7 @@ STATIC_FILES = {
     "/static/nova-project-status.js": ("web/nova-project-status.js", "application/javascript"),
     "/static/nova-project-detail.js": ("web/nova-project-detail.js", "application/javascript"),
     "/static/nova-settings-base.js": ("web/nova-settings-base.js", "application/javascript"),
-    "/static/nova-settings-models.js": ("web/nova-settings-models.js", "application/javascript"),
+    "/static/nova-models.js": ("web/nova-models.js", "application/javascript"),
     "/static/nova-settings-mcp.js": ("web/nova-settings-mcp.js", "application/javascript"),
     "/static/nova-settings-teams.js": ("web/nova-settings-teams.js", "application/javascript"),
     "/static/nova-boot.js": ("web/nova-boot.js", "application/javascript"),

@@ -12,14 +12,13 @@ var NV_SETTINGS_SECTIONS = [
   ['access', 'Zugriffssicherheit', 'Anmeldung und Netzwerk des Dashboards.'],
   ['features', 'Funktionen', 'Technische Bereiche ein- oder ausblenden.'],
   ['gates', 'Schranken', 'Qualitäts-Schranken global und je Projekt setzen.'],
-  ['models', 'Modelle', 'Modelle des aktiven Harness und ihre Details.'],
   ['mcp', 'MCP-Server', 'Zusätzliche Werkzeuge für Agenten einrichten.'],
   ['harness', 'Harness', 'Installationsstatus und Auswahl des Agenten-Harness.']
 ];
 
 /* Diese Sektionen gehören zu schaltbaren Funktionen. */
 var NV_SETTINGS_FEATURED = {
-  gates: true, models: true, mcp: true, harness: true
+  gates: true, mcp: true, harness: true
 };
 
 var NV_SETTINGS_ACCENTS = [
@@ -166,8 +165,8 @@ NV.views.settings = async function settings(context, token) {
     el('div', {class: 'nv-settings-layout', 'data-nv-settings-layout': ''},
       nav, content));
 
-  /* Die globale AGENTS.md baut ihr Gerüst sofort auf; alle anderen Bereiche
-     folgen nach dem zentralen Datenabruf. */
+  /* Die globale AGENTS.md baut ihr Gerüst sofort auf; Darstellung und Zugriff
+     folgen direkt. Weitere Bereiche lädt syncFeatures beim Sichtbarwerden. */
   fillGlobalAgents(sections['global-agents'], token);
   loaded['global-agents'] = true;
   fillAccess(sections.access, token);
@@ -175,18 +174,12 @@ NV.views.settings = async function settings(context, token) {
   fillAppearance(sections.appearance, token);
   loaded.appearance = true;
 
-  var agentsData = {};
-  try { agentsData = await api('/api/agents') || {}; }
-  catch (error) { agentsData = {}; }
-  if (NV.stale(token)) return;
-
   var loaders = {
     'global-agents': function () { return fillGlobalAgents(sections['global-agents'], token); },
     'appearance': function () { return fillAppearance(sections.appearance, token); },
     'access': function () { fillAccess(sections.access, token); },
     'features': function () { fillFeatures(sections.features); },
     'gates': function () { return fillGates(sections.gates, token); },
-    'models': function () { fillModels(sections.models, agentsData); },
     'mcp': function () { return fillMcp(sections.mcp, token); },
     'harness': function () { return fillHarness(sections.harness, token); }
   };
@@ -1088,28 +1081,6 @@ async function fillGates(section, token) {
   section.append(host);
 }
 
-/* ------------------------------------------------------------------------- */
-/* 7. Modelle                                                                 */
-/* ------------------------------------------------------------------------- */
-
-function nvMval(node) {
-  if (node && typeof node === 'object') {
-    return nvText(node.wert != null ? node.wert : (node.text != null ? node.text : tr('unbekannt')));
-  }
-  return String(tr('unbekannt'));
-}
-
-function nvMsrc(node) {
-  if (!node || !node.quelle) return String(tr('unbekannt'));
-  return nvText(node.quelle) + (node.datum ? ' (' + node.datum + ')' : '');
-}
-
-function nvAssert(label, node) {
-  return el('div', {class: 'nv-muted'},
-    el('b', {}, String(tr(label)) + ': '), nvMval(node),
-    el('span', {class: 'nv-muted'}, ' — ' + nvMsrc(node)));
-}
-
 /* ES-module bridge: publish the shared script globals for other files. */
-export { NV_SETTINGS_SECTIONS, NV_SETTINGS_FEATURED, NV_SETTINGS_ACCENTS, NV_SETTINGS_FEATURE_GROUPS, NV_SETTINGS_FEATURE_HELP, NV_SETTINGS_GATE_HELP, settingsErrorBox, settingsError, nvText, nvBackend, nvField, nvActions, nvFoot, nvNativeScrollIntoView, nvSafeHref, nvInlineNodes, nvMarkdown, fillGlobalAgents, fillAppearance, fillAccess, restartDashboard, fillFeatures, gateOriginText, fillGates, nvMval, nvMsrc, nvAssert };
-Object.assign(window, { NV_SETTINGS_SECTIONS, NV_SETTINGS_FEATURED, NV_SETTINGS_ACCENTS, NV_SETTINGS_FEATURE_GROUPS, NV_SETTINGS_FEATURE_HELP, NV_SETTINGS_GATE_HELP, settingsErrorBox, settingsError, nvText, nvBackend, nvField, nvActions, nvFoot, nvNativeScrollIntoView, nvSafeHref, nvInlineNodes, nvMarkdown, fillGlobalAgents, fillAppearance, fillAccess, restartDashboard, fillFeatures, gateOriginText, fillGates, nvMval, nvMsrc, nvAssert });
+export { NV_SETTINGS_SECTIONS, NV_SETTINGS_FEATURED, NV_SETTINGS_ACCENTS, NV_SETTINGS_FEATURE_GROUPS, NV_SETTINGS_FEATURE_HELP, NV_SETTINGS_GATE_HELP, settingsErrorBox, settingsError, nvText, nvBackend, nvField, nvActions, nvFoot, nvNativeScrollIntoView, nvSafeHref, nvInlineNodes, nvMarkdown, fillGlobalAgents, fillAppearance, fillAccess, restartDashboard, fillFeatures, gateOriginText, fillGates };
+Object.assign(window, { NV_SETTINGS_SECTIONS, NV_SETTINGS_FEATURED, NV_SETTINGS_ACCENTS, NV_SETTINGS_FEATURE_GROUPS, NV_SETTINGS_FEATURE_HELP, NV_SETTINGS_GATE_HELP, settingsErrorBox, settingsError, nvText, nvBackend, nvField, nvActions, nvFoot, nvNativeScrollIntoView, nvSafeHref, nvInlineNodes, nvMarkdown, fillGlobalAgents, fillAppearance, fillAccess, restartDashboard, fillFeatures, gateOriginText, fillGates });

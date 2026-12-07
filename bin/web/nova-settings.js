@@ -5,5 +5,4 @@
  * view through NV.views.settings as before.
  */
 import './nova-settings-base.js';
-import './nova-settings-models.js';
 import './nova-settings-mcp.js';

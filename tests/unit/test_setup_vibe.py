@@ -110,7 +110,7 @@ WEB_FILES = (
     "nova-core-base.js", "nova-core-shell.js",
     "nova-project-core.js", "nova-project-list.js", "nova-project-actions.js",
     "nova-project-status.js", "nova-project-detail.js",
-    "nova-settings-base.js", "nova-settings-models.js", "nova-settings-mcp.js",
+    "nova-settings-base.js", "nova-models.js", "nova-settings-mcp.js",
     "nova-settings-teams.js",
     "nova-boot.js",
 )

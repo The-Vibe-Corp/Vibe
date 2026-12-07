@@ -2671,5 +2671,42 @@ class EditorTest(F33AgentsTest):
         self.assert_no_page_errors()
 
 
+class TabNavigationTest(Ap22AgentsBrowserTest):
+    def test_models_route_falls_back_to_agent_list_without_feature(self):
+        """Ohne Feature models bleibt es bei den Reitern agents und teams.
+
+        Erwartung: ``#/agents`` zeigt genau zwei Reiter; ``#/models``
+        rendert die Agentenliste statt einer Modellansicht, und der
+        Agenten-Reiter ist aktiv.
+        """
+        self.boot()
+        self.page.goto(self.base + "/#/agents")
+        self.page.locator("[data-nv-agent-list]").wait_for(
+            state="visible", timeout=25000)
+        ids = self.page.evaluate(
+            """() => Array.from(document.querySelectorAll(
+                 '[data-nv-agents-tabs] [data-nv-agents-tab]')).map(
+                   tab => tab.getAttribute('data-nv-agents-tab'))""")
+        self.assertEqual(
+            ["agents", "teams"], ids,
+            "Ohne Feature models erscheint ein zusätzlicher Reiter: "
+            + repr(ids))
+        self.page.goto(self.base + "/#/models")
+        self.page.locator("main#nv-main[data-nv-view='agents']").wait_for(
+            state="visible", timeout=25000)
+        self.page.locator("[data-nv-agent-list]").wait_for(
+            state="visible", timeout=25000)
+        self.assertEqual(
+            0, self.page.locator("[data-nv-models-view]").count(),
+            "Ohne Feature models wird trotzdem die Modellansicht gerendert")
+        self.assertEqual(
+            "true",
+            self.page.get_attribute(
+                "[data-nv-agents-tab='agents']", "aria-selected"),
+            "Der Agenten-Reiter ist beim Rückfall nicht aktiv")
+        self.assertEqual(
+            [], self.page_errors, "Die Oberfläche erzeugte JavaScript-Fehler")
+
+
 if __name__ == "__main__":
     unittest.main()

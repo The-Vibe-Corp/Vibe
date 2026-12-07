@@ -21,6 +21,9 @@ function route() {
       return {view: 'agents', tab: 'agents',
         name: parts[1] ? decodeURIComponent(parts[1]) : null};
     }
+    if (head === 'models') {
+      return {view: 'agents', tab: 'models'};
+    }
     if (head === 'activity') return {view: 'activity'};
     if (head === 'evaluations') return {view: 'evaluations'};
     if (head === 'settings') return {view: 'settings'};

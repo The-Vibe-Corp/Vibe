@@ -1811,9 +1811,15 @@ small[data-nv-gate-help] {
   color: var(--nv-accent-soft-fg);
   font-weight: 600;
 }
-.nv-models-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--nv-space-2); margin: 0 0 var(--nv-space-3); }
-.nv-models-toolbar > div[data-nv-quick-filters] { flex: 1 1 100%; margin: 0; }
-.nv-models-toolbar label { display: inline-flex; align-items: center; gap: var(--nv-space-2); }
+.nv-models-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--nv-space-2); margin: 0 0 var(--nv-space-3); }
+.nv-models-filters > div[data-nv-quick-filters] { flex: 1 1 100%; margin: 0; }
+.nv-models-filters label { display: inline-flex; align-items: center; gap: var(--nv-space-2); }
+/* GH-264: Die Modellliste lebt im eigenen Reiter untereinander — Werkzeugleiste,
+   Stand-Zeile, Filterleiste und horizontal scrollbare Tabelle. */
+div[data-nv-models-view] { width: 100%; }
+div[data-nv-models-view] > .nv-toolbar,
+div[data-nv-models-view] > .nv-models-filters,
+div[data-nv-models-view] > [data-nv-models-stand] { margin: 0; }
 .nv-table th {
   font-size: 11px;
   font-weight: 600;
