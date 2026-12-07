@@ -1,4 +1,7 @@
-"""Einstellungen: Shell, Profile, Modelle, MCP, Limits, Gates, Harness, Sicherheit und Sprache.
+"""Einstellungen: Shell, MCP, Gates, Harness, Sicherheit und Sprache.
+
+Die Modellliste lebt seit GH-264 in Agenten & Teams und wird von
+tests/browser/test_models_ui.py abgenommen.
 
 Aufruf: python3 -m unittest tests.browser.test_settings_ui -v
 """
@@ -77,57 +80,6 @@ case "$1" in
 esac
 exit 2
 """
-
-MODELS_CATALOG = {
-    "schema": 2,
-    "version": "2026-11-20.1",
-    "stand": "2026-11-20",
-    "waehrung": "USD",
-    "einheit": "1 Mio. Tokens",
-    "hinweis": "Testkatalog für die AP22-Paritätsabnahme.",
-    "quellen": [
-        {"name": "opencode models", "datum": "2026-11-20",
-         "zweck": "Modell-IDs"},
-        {"name": "models.dev API", "datum": "2026-11-20",
-         "zweck": "Fakten und Preise"},
-    ],
-    "modelle": [
-        {
-            "id": "opencode/vibe-modell",
-            "name": "Vibe Modell",
-            "anbieter": "OpenCode Zen",
-            "id_status": "bestaetigt",
-            "id_beleg": {"quelle": "opencode models", "datum": "2026-11-20"},
-            "preis": {
-                "status": "bekannt", "waehrung": "USD",
-                "einheit": "1 Mio. Tokens", "stand": "2026-11-20",
-                "quelle": "models.dev API",
-                "tarife": {"eingabe": 0.15, "ausgabe": 0.5,
-                           "cache_lesen": 0.03},
-            },
-            "fakten": {
-                "kontext": {"wert": "200.000 Token", "art": "fakt",
-                            "quelle": "models.dev API",
-                            "datum": "2026-11-20"},
-            },
-            "einschaetzungen": {
-                "tempo": {"wert": "schnell", "art": "einschaetzung",
-                          "quelle": "Altkatalog 2026-11-20",
-                          "datum": "2026-11-20"},
-            },
-        },
-        {
-            "id": "opencode/test-modell",
-            "name": "Test Modell",
-            "anbieter": "OpenCode Zen",
-            "id_status": "bestaetigt",
-            "id_beleg": {"quelle": "opencode models", "datum": "2026-11-20"},
-            "preis": {"status": "unbekannt", "grund": "kein belegter Preis"},
-            "fakten": {},
-            "einschaetzungen": {},
-        },
-    ],
-}
 
 MCP_CONFIG = {
     "mcp": {
@@ -259,9 +211,6 @@ class AP22AdvancedBrowserTest(unittest.TestCase):
             path.write_text(text, encoding="utf-8")
             path.chmod(0o755)
         cls.fake_bin = fake_bin
-
-        (cls.install / "models.json").write_text(
-            json.dumps(MODELS_CATALOG, ensure_ascii=False), encoding="utf-8")
 
         cls.mcp_config = cls.home / ".config" / "opencode" / "opencode.json"
         cls.closed_port = free_port()
@@ -579,97 +528,6 @@ class AP22AdvancedBrowserTest(unittest.TestCase):
     def assert_no_page_errors(self):
         self.assertEqual(
             [], self.page_errors, "Die Oberfläche erzeugte JavaScript-Fehler")
-
-
-class ModelsTest(AP22AdvancedBrowserTest):
-    def test_model_row_opens_editview_with_separated_facts_and_assessments(self):
-        """GH-57 (models): Modellzeile öffnet die Edit-View statt Detailzeile.
-
-        Vorbedingung: Testkatalog in ``<install>/models.json``, Feature
-        ``models`` an. Aktion: ``details[data-nv-models]`` über ``summary``
-        aufklappen, Modellzeile
-        ``tr[data-nv-model='opencode/vibe-modell']`` anklicken.
-        Erwartung: ``aside[data-nv-editview]`` zeigt
-        ``[data-nv-model-detail]`` mit Anbieter/Preis/Status, getrennten
-        Blöcken „Fakten“ (200.000 Token, Quelle ``models.dev API``) und
-        „Einschätzungen“ (``schnell``, Quelle ``Altkatalog``) sowie der
-        Preisquelle; in der Sektion existiert keine eingebettete Detailzeile
-        ``tr[data-nv-model-detail]``. Kein JS-Fehler.
-
-        Ersetzt den F34-Stand (eingebettete ``td > div``-Detailzeile in der
-        Sektion), der dem GH-57-Vertrag widerspricht; die Fachprüfung
-        (Fakten/Einschätzungen getrennt, Preisquelle) bleibt vollständig.
-        """
-        self.boot()
-        self.enable_features("models")
-        models = self.section("models")
-
-        details = models.locator("details[data-nv-models]")
-        details.wait_for(state="attached", timeout=20000)
-        if not details.evaluate("node => node.open"):
-            details.locator("summary").click()
-            self.wait_until(
-                lambda: details.evaluate("node => node.open"),
-                timeout=10000,
-                message="details[data-nv-models] ließ sich nicht aufklappen")
-
-        row = models.locator("tr[data-nv-model='opencode/vibe-modell']")
-        row.wait_for(state="visible", timeout=30000)
-        row.click()
-
-        aside = self.page.locator("aside[data-nv-editview]")
-        aside.wait_for(state="visible", timeout=20000)
-        detail = aside.locator("[data-nv-model-detail]")
-        detail.wait_for(state="visible", timeout=20000)
-        detail_text = detail.inner_text() or ""
-        for label in ("Anbieter", "Preis", "Status", "Fakten",
-                      "Einschätzungen", "Preisquelle"):
-            with self.subTest(label=label):
-                self.assertIn(
-                    label, detail_text,
-                    "Die Modelldetail-Ansicht nennt %r nicht: %r"
-                    % (label, detail_text))
-
-        blocks = detail.evaluate(
-            """node => {
-                 const result = {};
-                 Array.from(node.children).forEach(child => {
-                   if (child.tagName !== 'DIV') return;
-                   const label = child.querySelector(':scope > b');
-                   if (label) result[label.textContent.trim()] = child.innerText;
-                 });
-                 return result;
-               }""")
-        facts_text = blocks.get("Fakten", "")
-        assessments_text = blocks.get("Einschätzungen", "")
-        self.assertIn(
-            "200.000 Token", facts_text,
-            "Der Faktenblock nennt den Kontextwert nicht: %r" % facts_text)
-        self.assertIn(
-            "models.dev API", facts_text,
-            "Der Faktenblock nennt die Faktenquelle nicht: %r" % facts_text)
-        self.assertIn(
-            "schnell", assessments_text,
-            "Der Einschätzungsblock nennt die Einschätzung nicht: %r"
-            % assessments_text)
-        self.assertIn(
-            "Altkatalog", assessments_text,
-            "Der Einschätzungsblock nennt die Einschätzungsquelle nicht: %r"
-            % assessments_text)
-        self.assertNotIn(
-            "Altkatalog", facts_text,
-            "Fakten und Einschätzungen sind vermischt: %r" % facts_text)
-        self.assertNotIn(
-            "200.000 Token", assessments_text,
-            "Fakten und Einschätzungen sind vermischt: %r" % assessments_text)
-        self.assertRegex(
-            detail_text, r"Preisquelle:\s*models\.dev API",
-            "Die Preisquelle fehlt in der Detailansicht: %r" % detail_text)
-        self.assertEqual(
-            0, models.locator("tr[data-nv-model-detail]").count(),
-            "Die Modelldetails liegen weiterhin als eingebettete Zeile")
-        self.page.keyboard.press("Escape")
-        self.assert_no_page_errors()
 
 
 class McpTest(AP22AdvancedBrowserTest):
@@ -2204,20 +2062,23 @@ class ActivityOrderTest(F33SettingsBrowserTest):
 class SettingsStructureTest(F33SettingsBrowserTest):
     SETTINGS_SECTIONS = [
         "global-agents", "appearance", "access", "features", "gates",
-        "models", "mcp", "harness"]
+        "mcp", "harness"]
 
     def test_settings_sections_in_contract_order(self):
         """Vorbedingung: Einstellungen offen.
 
         Erwartung: Die Sektionen ``section[data-nv-ssection]`` stehen in
         Vertragsreihenfolge (global-agents, appearance, access, features,
-        gates, models, mcp, harness); die lokale Navigation
+        gates, mcp, harness); die lokale Navigation
         ``nav[data-nv-settings-nav]`` in der gleichen Reihenfolge. Absence:
         ``section[data-nv-ssection='language']``, die F33-Sektionen
         ``[data-nv-advanced='costs'|'runs'|'env']`` und GH-99
         ``[data-nv-ssection='limits']``. GH-257 entfernt zudem die
         Sektionen und Navigationslinks ``profiles`` und ``teams`` aus den
-        Einstellungen (Teams leben in der Agents-Ansicht).
+        Einstellungen (Teams leben in der Agents-Ansicht). GH-264 verschiebt
+        die Modellliste nach ``#/models`` in Agenten & Teams: Sektion und
+        Navigationslink ``models`` entfallen, der Feature-Schalter ``models``
+        bleibt in der Funktionen-Sektion.
         """
         self.open_settings()
         ids = self.page.evaluate(
@@ -2238,14 +2099,23 @@ class SettingsStructureTest(F33SettingsBrowserTest):
         for hook in ("section[data-nv-ssection='language']",
                      "section[data-nv-ssection='profiles']",
                      "section[data-nv-ssection='teams']",
+                     "section[data-nv-ssection='models']",
                      "[data-nv-ssection-link='profiles']",
                      "[data-nv-ssection-link='teams']",
+                     "[data-nv-ssection-link='models']",
                      "[data-nv-advanced='costs']", "[data-nv-advanced='runs']",
                      "[data-nv-advanced='env']"):
             self.assertEqual(
                 0, self.page.locator(hook).count(),
                 f"{hook} existiert in den Einstellungen, ist in F34 aber "
                 "entfernt")
+        models_toggle = self.page.locator(
+            "section[data-nv-ssection='features'] "
+            "input[data-nv-feature='models']")
+        self.assertEqual(
+            1, models_toggle.count(),
+            "GH-264: Der Feature-Schalter models fehlt in der "
+            "Funktionen-Sektion")
         self.assert_no_page_errors()
 
     def test_network_advanced_is_collapsed_and_opens(self):
@@ -2299,25 +2169,30 @@ class SettingsStructureTest(F33SettingsBrowserTest):
     def test_every_visible_gate_has_a_help_text(self):
         """Vorbedingung: Schranken sind geliefert (GET /api/gates).
 
-        Erwartung: Die Sektion ``section[data-nv-ssection='gates']`` ist
-        immer sichtbar (vor dem Einschalten noch ohne Tabelle); nach
-        Einschalten des Feature-Schalters ``input[data-nv-feature='gates']``
-        zeigt die Tabelle ``table[data-nv-gates-table]`` je Schranke eine
-        Zeile ``tr[data-nv-gate]`` mit nichtleerem
-        ``small[data-nv-gate-help]``.
+        Erwartung: ``section[data-nv-ssection='gates']`` ist nur bei aktivem
+        Feature sichtbar (``NV_SETTINGS_FEATURED.gates`` blendet sie sonst
+        aus); vor dem Einschalten des Feature-Schalters
+        ``input[data-nv-feature='gates']`` liegt dort noch keine Tabelle.
+        Nach dem Einschalten ist die Sektion sichtbar und
+        ``table[data-nv-gates-table]`` zeigt je Schranke eine Zeile
+        ``tr[data-nv-gate]`` mit nichtleerem ``small[data-nv-gate-help]``.
         """
         self.open_settings()
         section = self.page.locator("section[data-nv-ssection='gates']")
-        section.wait_for(state="visible", timeout=20000)
-        # Vertrag: die Sektion ist immer vorhanden; die Tabelle kommt
-        # erst mit dem Funktionsschalter gates (nova-settings.js:137).
-        self.assertEqual(
-            0, section.locator("table[data-nv-gates-table]").count(),
-            "Vor dem Einschalten muss die Gates-Tabelle noch nicht liegen")
         toggle = self.page.locator("input[data-nv-feature='gates']")
         toggle.wait_for(state="visible", timeout=20000)
         if not toggle.is_checked():
+            # Vertrag: die Sektion existiert, ist ohne Feature aber
+            # ausgeblendet; die Tabelle kommt erst mit dem Schalter.
+            self.wait_until(
+                lambda: not section.is_visible(), timeout=20,
+                message="Die Gates-Sektion ist trotz deaktiviertem Feature "
+                        "sichtbar")
+            self.assertEqual(
+                0, section.locator("table[data-nv-gates-table]").count(),
+                "Vor dem Einschalten muss die Gates-Tabelle noch nicht liegen")
             toggle.check()
+        section.wait_for(state="visible", timeout=20000)
         table = section.locator("table[data-nv-gates-table]")
         table.wait_for(state="visible", timeout=20000)
         gates_view = self.api_json("/api/gates")
@@ -3375,8 +3250,8 @@ class SettingsNavigationTest(F34SettingsBrowserTest):
         nav.wait_for(state="visible", timeout=20000)
         links = nav.locator("[data-nv-ssection-link]")
         self.assertGreaterEqual(
-            links.count(), 8, "Die lokale Einstellungs-Navigation hat nicht "
-                               "mindestens 8 Sektionen")
+            links.count(), 7, "Die lokale Einstellungs-Navigation hat nicht "
+                               "mindestens 7 Sektionen")
         layout = self.page.locator("div.nv-settings-layout")
         layout.wait_for(state="visible", timeout=20000)
         content = self.page.locator("div.nv-settings-content")
@@ -3673,43 +3548,6 @@ class GatesTest(F34SettingsBrowserTest):
         self.assert_no_page_errors()
 
 
-class ModelsLayoutTest(F34SettingsBrowserTest):
-    def test_models_collapsed_refresh_in_head_and_no_catalogue_section(self):
-        """Die Modellliste ist eingeklappt; Refresh bleibt im Kopf sichtbar.
-
-        details[data-nv-models] ist standardmäßig EINGEKLAPPT (kein open),
-        der Aktualisieren-Knopf steht im Sektionskopf und ist auch
-        eingeklappt sichtbar; die Katalog-Beschreibung
-        (data-nv-models-hint / „Referenz“-Text) ist entfallen. Der frühere
-        „Model Catalogue“-Bereich (data-nv-model-catalog, models-prices)
-        ist vollständig entfernt. Ersetzt den GH-57-Stand, der den Katalog
-        noch als eigene Sektion erwartete."""
-        self.boot()
-        self.open_settings()
-        self.enable_features("models")
-        section = self.page.locator("section[data-nv-ssection='models']")
-        section.wait_for(state="visible", timeout=20000)
-        models = section.locator("details[data-nv-models]")
-        models.wait_for(state="attached", timeout=20000)
-        self.assertFalse(models.evaluate("node => node.open"),
-                         "details[data-nv-models] ist standardmäßig offen")
-        refresh = section.locator("button[data-nv-action='models-refresh']")
-        self.assertTrue(refresh.is_visible(),
-                        "Der Aktualisieren-Knopf ist eingeklappt unsichtbar")
-        self.assertEqual(0, section.locator("[data-nv-models-hint]").count(),
-                         "Die Katalog-Beschreibung ist nicht entfallen")
-        self.assertEqual(1, section.locator(
-            "[data-nv-models-stand]").count(),
-            "Die Zeile mit dem Aktualisierungsstand fehlt")
-        self.assertEqual(
-            0, section.locator("details[data-nv-model-catalog]").count(),
-            "Der entfernte 'Model Catalogue'-Bereich ist noch vorhanden")
-        self.assertEqual(
-            0, section.locator("button[data-nv-action='models-prices']").count(),
-            "Die Aktion des entfernten Katalogs ist noch vorhanden")
-        self.assert_no_page_errors()
-
-
 class McpLayoutTest(F34SettingsBrowserTest):
     def test_mcp_cards_show_state_toggle_and_no_entry_button(self):
         """Vorbedingung: Feature ``mcp`` an.
@@ -3901,56 +3739,6 @@ exit 2
 # Isolierter Lokalkatalog für die Modelldetail-Abnahme: ein vollständiger
 # Eintrag, ein Eintrag mit unbekanntem Preis und ein Harness-Modell ohne
 # Eintrag. Damit sind genau zwei von drei Modellen unvollständig.
-BROWSER_MODEL_CATALOG = {
-    "schema": 2,
-    "version": "2026-11-27.1",
-    "stand": "2026-11-27",
-    "waehrung": "USD",
-    "einheit": "1 Mio. Tokens",
-    "hinweis": "Testkatalog für die Browserabnahme der Modellliste.",
-    "quellen": [
-        {"name": "opencode models", "datum": "2026-11-27",
-         "zweck": "Modell-IDs"},
-        {"name": "models.dev API", "datum": "2026-11-27",
-         "zweck": "Fakten und Preise"},
-    ],
-    "modelle": [
-        {
-            "id": "opencode/vibe-modell",
-            "name": "Vibe Modell",
-            "anbieter": "OpenCode Zen",
-            "id_status": "bestaetigt",
-            "id_beleg": {"quelle": "opencode models", "datum": "2026-11-27"},
-            "preis": {
-                "status": "bekannt", "waehrung": "USD",
-                "einheit": "1 Mio. Tokens", "stand": "2026-11-27",
-                "quelle": "models.dev API",
-                "tarife": {"eingabe": 0.15, "ausgabe": 0.5},
-            },
-            "fakten": {
-                "kontext": {"wert": "200.000 Token", "art": "fakt",
-                            "quelle": "models.dev API",
-                            "datum": "2026-11-27"},
-            },
-            "einschaetzungen": {
-                "tempo": {"wert": "schnell", "art": "einschaetzung",
-                          "quelle": "Altkatalog", "datum": "2026-11-27"},
-            },
-        },
-        {
-            "id": "opencode/test-modell",
-            "name": "Test Modell",
-            "anbieter": "OpenCode Zen",
-            "id_status": "bestaetigt",
-            "id_beleg": {"quelle": "opencode models", "datum": "2026-11-27"},
-            "preis": {"status": "unbekannt", "grund": "kein belegter Preis"},
-            "fakten": {},
-            "einschaetzungen": {},
-        },
-    ],
-}
-
-
 class _FakeOpenCodeHandler_gh57(BaseHTTPRequestHandler):
     """opencode-Server-Attrappe: antwortet leer, startet keine Modelle."""
 
@@ -4321,7 +4109,7 @@ class ShellAndEditViewTest(GH57SettingsBrowserTest):
         nav = self.page.locator("nav[data-nv-settings-nav]")
         nav.wait_for(state="visible", timeout=20000)
         self.assertGreaterEqual(
-            nav.locator("[data-nv-ssection-link]").count(), 8,
+            nav.locator("[data-nv-ssection-link]").count(), 7,
             "Die mobile Navigation bietet nicht alle Sektionen")
         scrollable = nav.evaluate(
             """node => ({sw: node.scrollWidth, cw: node.clientWidth,
@@ -4422,14 +4210,14 @@ class ShellAndEditViewTest(GH57SettingsBrowserTest):
         self.boot()
         self.open_settings()
         self.page.evaluate(
-            "document.querySelector(\"section[data-nv-ssection='models']\")"
+            "document.querySelector(\"section[data-nv-ssection='access']\")"
             ".scrollIntoView({block: 'start'})")
         link = self.page.locator(
-            "nav[data-nv-settings-nav] [data-nv-ssection-link='models']")
+            "nav[data-nv-settings-nav] [data-nv-ssection-link='access']")
         self.wait_until(
             lambda: link.get_attribute("aria-current") == "true",
             timeout=15,
-            message="Der Scroll-Sync markiert die sichtbare Sektion models "
+            message="Der Scroll-Sync markiert die sichtbare Sektion access "
                     "nicht mit aria-current")
         self.assert_no_page_errors()
 
@@ -5127,538 +4915,6 @@ class GatesSectionTest(GH57SettingsBrowserTest):
         self.assert_no_page_errors()
 
 
-class ModelsSectionTest(GH57SettingsBrowserTest):
-    def test_details_collapsed_refresh_always_visible_and_stand_date_after_refresh(self):
-        """Eingeklappt, Aktualisieren immer sichtbar, Stand-Datum nach Refresh."""
-        self.boot()
-        self.open_settings()
-        section = self.section("models")
-        details = section.locator("details[data-nv-models]")
-        details.wait_for(state="attached", timeout=20000)
-        self.assertFalse(
-            details.evaluate("node => node.open"),
-            "details[data-nv-models] ist standardmäßig aufgeklappt")
-        refresh = section.locator(
-            "button[data-nv-action='models-refresh']")
-        self.assertTrue(
-            refresh.is_visible(),
-            "Der Aktualisieren-Knopf ist im eingeklappten Zustand nicht "
-            "sichtbar (Sektionskopf)")
-        self.assertEqual(
-            0, section.locator("[data-nv-models-hint]").count(),
-            "Der Beschreibungstext zum Katalog ist nicht entfallen")
-        section_text = section.inner_text() or ""
-        self.assertNotRegex(
-            section_text, re.compile(r"referenz", re.I),
-            "Die Katalog-Beschreibung („Der Katalog ist nur eine Referenz…“) "
-            "existiert weiterhin")
-        stand = section.locator("[data-nv-models-stand]")
-        stand.wait_for(state="attached", timeout=20000)
-
-        cache = self.state_dir / "models-cache.json"
-        self.assertFalse(
-            cache.exists(), "Vorbedingung: der Modell-Cache existiert bereits")
-        refresh.click()
-        self.wait_for_post(
-            "/api/agents", lambda p: p.get("action") == "refresh_models",
-            message="Der Aktualisieren-Knopf sendet kein POST "
-                    "{action:'refresh_models'}")
-        self.wait_until(
-            lambda: cache.exists(), timeout=30,
-            message="Der Modell-Cache models-cache.json wurde nicht geschrieben")
-        cache_data = json.loads(cache.read_text(encoding="utf-8"))
-        self.assertTrue(
-            cache_data.get("stand"), "Der Cache trägt kein „stand“-Datum")
-        self.wait_until(
-            lambda: any(ch.isdigit()
-                        for ch in (stand.inner_text() or "")),
-            timeout=20,
-            message="[data-nv-models-stand] zeigt nach der Aktualisierung "
-                    "kein Datum: " + repr(stand.inner_text()))
-        self.assert_no_page_errors()
-
-    def test_model_row_opens_editview_detail(self):
-        """Modellzeile öffnet die Edit-View-Detailansicht, keine Detailzeile."""
-        self.boot()
-        self.open_settings()
-        section = self.section("models")
-        refresh = section.locator("button[data-nv-action='models-refresh']")
-        refresh.click()
-        rows = section.locator("table[data-nv-models-table] tr[data-nv-model]")
-        self.wait_until(
-            lambda: rows.count() >= 1, timeout=30,
-            message="Nach dem Refresh erscheinen keine Modellzeilen")
-        rows.first.click()
-        aside = self.page.locator("aside[data-nv-editview]")
-        aside.wait_for(state="visible", timeout=20000)
-        detail = aside.locator("[data-nv-model-detail]")
-        detail.wait_for(state="visible", timeout=20000)
-        self.assertTrue(
-            (detail.inner_text() or "").strip(),
-            "Die Modelldetail-Ansicht ist leer")
-        self.assertEqual(
-            0, section.locator("tr[data-nv-model-detail]").count(),
-            "Die Modelldetails liegen weiterhin als eingebettete Zeile")
-        self.page.keyboard.press("Escape")
-
-    def test_empty_state_without_model_data(self):
-        """Ohne Modelldaten: leerer Zustand mit Hinweis auf Aktualisieren."""
-        try:
-            self.models_source.write_text("", encoding="utf-8")
-            (self.state_dir / "models-cache.json").unlink(missing_ok=True)
-            self.boot()
-            self.open_settings()
-            section = self.section("models")
-            empty = section.locator("[data-nv-models-empty]")
-            empty.wait_for(state="visible", timeout=30000)
-            self.assertTrue(
-                (empty.inner_text() or "").strip(),
-                "Der leere Zustand erklärt nichts")
-            self.assertTrue(
-                section.locator(
-                    "button[data-nv-action='models-refresh']").is_visible(),
-                "Der Aktualisieren-Knopf fehlt im leeren Zustand")
-        finally:
-            self.models_source.write_text(FAKE_MODELS, encoding="utf-8")
-
-    def test_model_table_lives_inside_details_and_follows_the_toggle(self):
-        """Die Tabelle liegt im details-Bereich und ist nur geöffnet sichtbar."""
-        self.boot()
-        self.open_settings()
-        section = self.section("models")
-        details = section.locator("details[data-nv-models]")
-        details.wait_for(state="attached", timeout=20000)
-        table = details.locator("table[data-nv-models-table]")
-        self.wait_until(
-            lambda: table.count() == 1, timeout=30,
-            message="Die Modelldetails-Tabelle fehlt im details-Bereich")
-        self.assertEqual(
-            1, section.locator("table[data-nv-models-table]").count(),
-            "Die Modelldetails-Tabelle liegt zusätzlich außerhalb des details")
-        self.assertFalse(
-            details.evaluate("node => node.open"),
-            "details[data-nv-models] ist nicht eingeklappt")
-        self.assertFalse(
-            table.is_visible(),
-            "Die Modellliste bleibt eingeklappt unterhalb des details sichtbar")
-        details.locator("summary").click()
-        self.wait_until(
-            lambda: details.evaluate("node => node.open"),
-            timeout=10, message="Der details-Bereich lässt sich nicht öffnen")
-        self.assertTrue(
-            table.is_visible(),
-            "Die Modellliste ist im geöffneten details-Bereich unsichtbar")
-        details.locator("summary").click()
-        self.wait_until(
-            lambda: not details.evaluate("node => node.open"),
-            timeout=10, message="Der details-Bereich lässt sich nicht schließen")
-        self.assertFalse(
-            table.is_visible(),
-            "Die Modellliste bleibt nach dem Schließen sichtbar")
-        self.assert_no_page_errors()
-
-    def test_model_catalogue_section_is_removed(self):
-        """Der frühere 'Model Catalogue'-Bereich existiert nicht mehr."""
-        self.boot()
-        self.open_settings()
-        section = self.section("models")
-        section.wait_for(state="visible", timeout=20000)
-        self.assertEqual(
-            0, section.locator("details[data-nv-model-catalog]").count(),
-            "Der entfernte Modellkatalog ist noch in der Sektion")
-        self.assertEqual(
-            0, section.locator("button[data-nv-action='models-prices']").count(),
-            "Die Aktion des entfernten Modellkatalogs ist noch vorhanden")
-        self.assertNotRegex(
-            section.inner_text() or "",
-            re.compile(r"model catalogue|modellkatalog", re.I),
-            "Die Sektion nennt weiterhin den entfernten Modellkatalog")
-        self.assert_no_page_errors()
-
-
-class ModelsCatalogSectionTest(GH57SettingsBrowserTest):
-    """Modelldetails aus einem isolierten Lokalkatalog (GH-124)."""
-
-    def setUp(self):
-        super().setUp()
-        install = self.root / "_toolchain"
-        install.mkdir(exist_ok=True)
-        self.catalog_path = install / "models.json"
-        self.catalog_path.write_text(
-            json.dumps(BROWSER_MODEL_CATALOG, ensure_ascii=False),
-            encoding="utf-8")
-
-    def tearDown(self):
-        self.catalog_path.unlink(missing_ok=True)
-        super().tearDown()
-
-    def open_models(self):
-        """Öffnet die Einstellungen und klappt die Modellliste auf."""
-        self.open_settings()
-        section = self.section("models")
-        section.wait_for(state="visible", timeout=20000)
-        details = section.locator("details[data-nv-models]")
-        details.wait_for(state="attached", timeout=20000)
-        if not details.evaluate("node => node.open"):
-            details.locator("summary").click()
-        self.wait_until(
-            lambda: section.locator("tr[data-nv-model]").count() >= 3,
-            timeout=30, message="Nach dem Öffnen fehlen Modellzeilen")
-        return section
-
-    def configured_ids(self, section):
-        """IDs der als konfiguriert markierten Modellzeilen."""
-        return section.evaluate(
-            """section => Array.from(section.querySelectorAll('tr[data-nv-model]'))
-                 .filter(row => row.hasAttribute('data-nv-configured')
-                   || row.classList.contains('nv-configured'))
-                 .map(row => row.getAttribute('data-nv-model'))""")
-
-    def visible_ids(self, section):
-        """IDs der tatsächlich sichtbaren Modellzeilen."""
-        return section.evaluate(
-            """section => Array.from(section.querySelectorAll('tr[data-nv-model]'))
-                 .filter(row => {
-                   const rect = row.getBoundingClientRect();
-                   const style = getComputedStyle(row);
-                   return rect.width > 0 && rect.height > 0
-                     && style.display !== 'none' && style.visibility !== 'hidden';
-                 })
-                 .map(row => row.getAttribute('data-nv-model'))""")
-
-    def row_style(self, section, model_id):
-        """Sichtbare Stilmerkmale einer Modellzeile für den Hervorhebungscheck."""
-        return section.locator("tr[data-nv-model='%s']" % model_id).evaluate(
-            """node => {
-                 const style = getComputedStyle(node);
-                 const cell = node.querySelector('td');
-                 const cellStyle = cell ? getComputedStyle(cell) : style;
-                 return [style.backgroundColor, style.outlineColor,
-                   style.outlineStyle, style.boxShadow, style.borderLeftColor,
-                   cellStyle.backgroundColor, cellStyle.fontWeight,
-                   cellStyle.color].join('|');
-               }""")
-
-    def set_configured_filter(self, section, enabled):
-        """Schaltet den Filter für konfigurierte Modelle um."""
-        box = section.locator("input[data-nv-models-filter='configured']")
-        button = section.locator(
-            "button[data-nv-action='models-filter-configured']")
-        if box.count():
-            if enabled:
-                box.check()
-            else:
-                box.uncheck()
-            return
-        self.assertTrue(
-            button.count(),
-            "Es fehlt ein umschaltbarer Filter für konfigurierte Modelle")
-        button.click()
-
-    def test_configured_models_are_highlighted_and_filter_toggles(self):
-        """Konfigurierte Modelle sind markiert; der Filter zeigt nur diese."""
-        self.boot()
-        section = self.open_models()
-
-        self.assertIn(
-            "OpenCode Zen",
-            section.locator("tr[data-nv-model='opencode/vibe-modell']").inner_text(),
-            "Vorbedingung: der lokale Katalog liefert echte Modelldaten")
-        configured = set(self.configured_ids(section))
-        self.assertIn("opencode/test-modell", configured)
-        self.assertIn("opencode/vibe-modell", configured)
-        self.assertNotIn("opencode/neu", configured)
-        self.assertNotEqual(
-            self.row_style(section, "opencode/test-modell"),
-            self.row_style(section, "opencode/neu"),
-            "Konfigurierte Modellzeilen sind nicht visuell hervorgehoben")
-
-        self.set_configured_filter(section, True)
-        self.wait_until(
-            lambda: set(self.visible_ids(section)) == configured,
-            timeout=15,
-            message="Der Filter zeigt nicht nur konfigurierte Modelle: %r"
-                    % (self.visible_ids(section),))
-        self.set_configured_filter(section, False)
-        self.wait_until(
-            lambda: len(self.visible_ids(section)) >= 3, timeout=15,
-            message="Der Filter lässt sich nicht wieder ausschalten")
-        self.assertIn("opencode/neu", self.visible_ids(section))
-        self.assert_no_page_errors()
-
-    def test_highlight_and_filter_follow_config_change_reload_and_refresh(self):
-        """Nach Konfigurationswechsel, Reload und Refresh bleibt die Markierung korrekt."""
-        self.boot()
-        section = self.open_models()
-        self.assertNotIn("opencode/neu", self.configured_ids(section))
-
-        tester = (self.root / "home" / ".config" / "opencode" / "agents"
-                  / "tester.md")
-        tester.write_text(
-            TESTER_AGENT.replace("opencode/test-modell", "opencode/neu"),
-            encoding="utf-8")
-        self.page.reload()
-        section = self.open_models()
-        self.wait_until(
-            lambda: "opencode/neu" in self.configured_ids(section),
-            timeout=30, message="Der Konfigurationswechsel erscheint nicht "
-                                "nach dem Reload")
-        self.assertNotIn("opencode/test-modell", self.configured_ids(section))
-        configured = set(self.configured_ids(section))
-        self.set_configured_filter(section, True)
-        self.wait_until(
-            lambda: set(self.visible_ids(section)) == configured,
-            timeout=15, message="Der Filter ist nach dem Reload falsch")
-        self.set_configured_filter(section, False)
-
-        section.locator(
-            "button[data-nv-action='models-refresh']").click()
-        self.wait_for_post(
-            "/api/agents", lambda p: p.get("action") == "refresh_models",
-            message="Der Refresh wurde nicht ausgelöst")
-        self.wait_until(
-            lambda: "opencode/neu" in self.configured_ids(section),
-            timeout=30, message="Nach dem Refresh fehlt die Markierung")
-        self.assertNotIn("opencode/test-modell", self.configured_ids(section))
-        self.set_configured_filter(section, True)
-        self.wait_until(
-            lambda: set(self.visible_ids(section)) == configured,
-            timeout=15, message="Der Filter ist nach dem Refresh falsch")
-        self.assert_no_page_errors()
-
-    def test_configured_filter_state_survives_page_reload(self):
-        """Der Filter für konfigurierte Modelle bleibt nach einem Reload aktiv."""
-        self.boot()
-        section = self.open_models()
-        configured = set(self.configured_ids(section))
-        self.assertIn("opencode/test-modell", configured)
-        self.assertNotIn("opencode/neu", configured)
-        all_models = {"opencode/test-modell", "opencode/vibe-modell",
-                      "opencode/neu"}
-        self.assertEqual(
-            all_models, set(self.visible_ids(section)),
-            "Vorbedingung: anfangs sind alle Modelle sichtbar")
-
-        box = section.locator("input[data-nv-models-filter='configured']")
-        self.assertEqual(
-            1, box.count(), "Der Filter für konfigurierte Modelle fehlt")
-        self.set_configured_filter(section, True)
-        self.wait_until(
-            lambda: set(self.visible_ids(section)) == configured,
-            timeout=15, message="Der Filter zeigt nicht nur konfigurierte Modelle")
-        self.assertTrue(box.is_checked(),
-                        "Vorbedingung: der Filter ist eingeschaltet")
-
-        self.page.reload()
-        section = self.open_models()
-        box = section.locator("input[data-nv-models-filter='configured']")
-        self.assertTrue(
-            box.is_checked(),
-            "Der eingeschaltete Filter ist nach dem Reload nicht mehr aktiv")
-        self.wait_until(
-            lambda: set(self.visible_ids(section)) == configured,
-            timeout=15,
-            message="Nach dem Reload sind nicht nur konfigurierte Modelle sichtbar")
-
-        self.set_configured_filter(section, False)
-        self.wait_until(
-            lambda: set(self.visible_ids(section)) == all_models,
-            timeout=15, message="Nach dem Abschalten fehlen Modelle wieder")
-        self.assert_no_page_errors()
-
-    def test_refresh_feedback_names_incomplete_catalogue_data(self):
-        """Die Refresh-Meldung nennt die Anzahl Modelle ohne vollständige Daten."""
-        self.boot()
-        section = self.open_models()
-        section.locator(
-            "button[data-nv-action='models-refresh']").click()
-        self.wait_for_post(
-            "/api/agents", lambda p: p.get("action") == "refresh_models",
-            message="Der Refresh wurde nicht ausgelöst")
-        self.wait_until(
-            lambda: bool(self.toast_text().strip()), timeout=20,
-            message="Der Refresh gibt keine Rückmeldung")
-        toast = self.toast_text()
-        numbers = [int(value) for value in re.findall(r"\d+", toast)]
-        self.assertIn(2, numbers,
-                      "Zwei der drei Modelle haben unvollständige Daten: " + toast)
-        self.assertRegex(
-            toast, r"unvollständig|fehl|ohne|kein|unbekannt|Angaben|incomplete",
-            "Die Meldung erklärt die unvollständigen Daten: " + toast)
-        self.assert_no_page_errors()
-
-    def test_missing_catalogue_entry_explains_its_reason(self):
-        """Ein Modell ohne Katalogeintrag zeigt einen Grund statt leerer Werte."""
-        self.boot()
-        section = self.open_models()
-        section.locator("tr[data-nv-model='opencode/neu']").click()
-        aside = self.page.locator("aside[data-nv-editview]")
-        aside.wait_for(state="visible", timeout=20000)
-        detail = aside.locator("[data-nv-model-detail]")
-        detail.wait_for(state="visible", timeout=20000)
-        text = detail.inner_text() or ""
-        self.assertRegex(
-            text,
-            r"catalogue|katalog|entry|eintrag|veraltet|stale|unvollständig|"
-            r"incomplete|no details|keine daten|grund|reason",
-            "Die Detailansicht erklärt den fehlenden Eintrag: %r" % text)
-        self.page.keyboard.press("Escape")
-        self.assert_no_page_errors()
-
-
-class ModelsRefreshNovaTest(GH57SettingsBrowserTest):
-    """Nova-Modellliste: Neutralisierung, Aggregation und neue Detailfelder."""
-
-    INITIAL_AGENTS = {
-        "ok": True,
-        "models": ["opencode/alt", "opencode/test-modell"],
-        "model_details": {
-            "opencode/alt": {"name": "Alt", "anbieter": "Alt Anbieter",
-                             "preis": {"text": "unbekannt"}, "fakten": {},
-                             "einschaetzungen": {}},
-            "opencode/test-modell": {"name": "Test", "anbieter": "Alt Anbieter",
-                                     "preis": {"text": "unbekannt"}, "fakten": {},
-                                     "einschaetzungen": {}},
-        },
-        "configured_models": ["opencode/test-modell"],
-        "info_unvollstaendig": [],
-        "models_stand": "2026-11-28T10:00:00Z",
-        "models_error": "",
-    }
-
-    def intercept(self, refresh_answers):
-        """Liefert feste API-Antworten; der Refresh-Antwortqueue folgen."""
-        state = {"posts": [], "index": 0}
-
-        def handle(route, request):
-            if request.method == "POST":
-                try:
-                    payload = json.loads(request.post_data or "{}")
-                except ValueError:
-                    payload = {}
-                state["posts"].append(payload)
-                index = min(state["index"], len(refresh_answers) - 1)
-                state["index"] += 1
-                body = refresh_answers[index]
-            else:
-                body = self.INITIAL_AGENTS
-            route.fulfill(status=200, content_type="application/json",
-                          body=json.dumps(body, ensure_ascii=False))
-
-        self.page.route("**/api/agents", handle)
-        return state
-
-    def open_refresh(self):
-        self.boot()
-        self.open_settings()
-        section = self.section("models")
-        section.locator(
-            "button[data-nv-action='models-refresh']").click()
-        return section
-
-    def test_refresh_redraws_from_models_only_and_drops_removed_models(self):
-        stale_detail = {"name": "Alt", "anbieter": "Alt Anbieter",
-                        "preis": {"text": "unbekannt"}, "fakten": {},
-                        "einschaetzungen": {}}
-        answer = {
-            "ok": True, "message": "Modelle aktualisiert", "errors": [],
-            "models": ["opencode/test-modell", "opencode/neu"],
-            "model_details": {
-                "opencode/alt": stale_detail,
-                "opencode/test-modell": stale_detail,
-                "opencode/neu": {"name": "Neu", "anbieter": "Neu Anbieter",
-                                 "preis": {"text": "unbekannt"}, "fakten": {},
-                                 "einschaetzungen": {}},
-            },
-            "configured_models": ["opencode/test-modell"],
-            "info_unvollstaendig": [], "models_stand": "2026-11-29T10:00:00Z",
-        }
-        state = self.intercept([answer])
-        section = self.open_refresh()
-
-        self.wait_until(
-            lambda: section.locator("tr[data-nv-model='opencode/neu']").count() == 1,
-            timeout=20, message="Ein neues Harness-Modell fehlt nach dem Refresh")
-        self.assertEqual(
-            0, section.locator("tr[data-nv-model='opencode/alt']").count(),
-            "Ein entferntes Modell bleibt als model_details-Schlüssel sichtbar")
-        self.assertEqual(
-            1, section.locator("tr[data-nv-model='opencode/test-modell']").count())
-        self.assertTrue(any(p.get("action") == "refresh_models"
-                            for p in state["posts"]))
-        self.assert_no_page_errors()
-
-    def test_error_refresh_shows_one_toast_with_the_aggregated_errors(self):
-        # Das Backend bettet alle Fehler bereits in die Zusammenfassung ein
-        # (``_models_refresh_message``); die Antwort attrappe bildet das nach.
-        answer = {
-            "ok": False,
-            "message": ("Modellaktualisierung fehlgeschlagen. Fehler: "
-                        "Harness: kein Anbieter verbunden"
-                        " | models.dev: Zeitüberschreitung"),
-            "errors": ["Harness: kein Anbieter verbunden",
-                       "models.dev: Zeitüberschreitung"],
-        }
-        self.intercept([answer])
-        self.open_refresh()
-
-        self.wait_until(
-            lambda: self.page.locator("#nv-toasts .nv-toast").count() >= 1,
-            timeout=20, message="Der Fehler-Refresh zeigt keine Meldung")
-        self.page.wait_for_timeout(200)
-        toasts = self.page.locator("#nv-toasts .nv-toast")
-        self.assertEqual(
-            1, toasts.count(), "Es erscheint mehr als eine Toast-Karte")
-        text = toasts.first.inner_text() or ""
-        self.assertIn("Harness: kein Anbieter verbunden", text)
-        self.assertIn("models.dev: Zeitüberschreitung", text)
-        self.assertEqual(
-            1, text.count("Harness: kein Anbieter verbunden"),
-            "Ein Fehler erscheint mehrfach in derselben Meldung: " + text)
-        self.assertEqual(
-            1, text.count("models.dev: Zeitüberschreitung"),
-            "Ein Fehler erscheint mehrfach in derselben Meldung: " + text)
-        self.assert_no_page_errors()
-
-    def test_refresh_detail_shows_models_dev_values_with_source_and_date(self):
-        answer = {
-            "ok": True, "message": "Modelle aktualisiert", "errors": [],
-            "models": ["openai/gpt-x"],
-            "model_details": {
-                "openai/gpt-x": {
-                    "name": "GPT X", "anbieter": "openai", "status": "stable",
-                    "preis": {"status": "bekannt", "text": "0,15 USD",
-                              "quelle": "models.dev", "stand": "2026-10-01"},
-                    "fakten": {"kontext": {"wert": "200.000 Token",
-                                           "art": "fakt", "quelle": "models.dev",
-                                           "datum": "2026-10-01"}},
-                    "einschaetzungen": {},
-                    "quelldaten": {"name": "models.dev", "datum": "2026-11-29"},
-                },
-            },
-            "configured_models": [], "info_unvollstaendig": [],
-            "models_stand": "2026-11-29T10:00:00Z",
-        }
-        self.intercept([answer])
-        section = self.open_refresh()
-        row = section.locator("tr[data-nv-model='openai/gpt-x']")
-        self.wait_until(lambda: row.count() == 1, timeout=20,
-                        message="Das neue Modell erscheint nicht in der Liste")
-        row.click()
-        aside = self.page.locator("aside[data-nv-editview]")
-        aside.wait_for(state="visible", timeout=20000)
-        detail = aside.locator("[data-nv-model-detail]")
-        detail.wait_for(state="visible", timeout=20000)
-        text = detail.inner_text() or ""
-        self.assertIn("200.000 Token", text)
-        self.assertIn("stable", text)
-        self.assertIn("models.dev", text)
-        self.assertIn("2026-11-29", text,
-                      "Die Quelle mit Datum aus quelldaten fehlt: " + text)
-        self.page.keyboard.press("Escape")
-        self.assert_no_page_errors()
-
-
 class McpSectionTest(GH57SettingsBrowserTest):
     MCP_FIELDS = (
         "[data-nv-mcp-name]", "[data-nv-mcp-scope]", "[data-nv-mcp-type]",
@@ -5819,33 +5075,6 @@ class I18nTest(GH57SettingsBrowserTest):
             "Der MCP-Hinzufügen-Knopf ist nicht englisch beschriftet: "
             + repr(add.inner_text()))
 
-        section = self.section("models")
-        stand = section.locator("[data-nv-models-stand]")
-        stand.wait_for(state="attached", timeout=20000)
-        section.locator(
-            "button[data-nv-action='models-refresh']").click()
-        self.wait_until(
-            lambda: any(ch.isdigit() for ch in (stand.inner_text() or "")),
-            timeout=30, message="Vorbedingung: kein Stand-Datum nach Refresh")
-        text_en = (stand.inner_text() or "").strip()
-        self.assertRegex(
-            text_en, re.compile(r"updated|last", re.I),
-            "Die Aktualisierungs-Zeile ist nicht englisch: " + repr(text_en))
-        try:
-            self.api_post("/api/language", {"language": "de"})
-            self.page.reload()
-            self.open_settings()
-            text_de = (
-                self.section("models").locator(
-                    "[data-nv-models-stand]").inner_text() or "").strip()
-        finally:
-            self.api_post("/api/language", {"language": "en"})
-        self.assertRegex(
-            text_de, re.compile(r"aktualisier|stand", re.I),
-            "Die Aktualisierungs-Zeile ist nicht deutsch: " + repr(text_de))
-        self.assertNotEqual(
-            text_en, text_de,
-            "Die Aktualisierungs-Zeile ist nicht übersetzt")
         self.assert_no_page_errors()
 
 

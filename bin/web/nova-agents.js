@@ -7,6 +7,7 @@
 'use strict';
 
 import { nvTeamsView } from './nova-settings-teams.js';
+import { nvModelsView } from './nova-models.js';
 
 /* F33 WP2: falls WP1 den <script>-Tag in index.html noch nicht ergänzt hat,
    wird nova-widgets.js beim Start nachgeladen, damit NV.combobox sofort
@@ -74,27 +75,41 @@ function nvAgentSelect(values, current, blank) {
    Die Tab-Leiste ist bewusst kein nv-toolbar — die Agentenliste behält genau
    eine Werkzeugleiste. */
 function nvAgentsTabBar(active) {
-  function tab(id, label) {
+  function tab(id, label, hash) {
     return el('button', {class: 'nv-tab', type: 'button',
       'data-nv-agents-tab': id,
       'aria-selected': active === id ? 'true' : 'false',
       on: {click: function () {
-        NV.navigate(id === 'teams' ? '#/teams' : '#/agents');
+        NV.navigate(hash);
       }}}, tr(label));
   }
-  return el('div', {class: 'nv-tabs', 'data-nv-agents-tabs': ''},
-    tab('agents', 'Agenten'), tab('teams', 'Teams'));
+  var tabs = [
+    tab('agents', 'Agenten', '#/agents'),
+    tab('teams', 'Teams', '#/teams')
+  ];
+  if (NV.feature('models')) {
+    tabs.push(tab('models', 'Modelle', '#/models'));
+  }
+  return el('div', {class: 'nv-tabs', 'data-nv-agents-tabs': ''}, ...tabs);
 }
 
 NV.views.agents = async function agents(context, token) {
   var main = document.getElementById('nv-main');
   var route = nvAgentRoute();
-  var tab = context && context.tab === 'teams' && !route.name
-    ? 'teams' : 'agents';
+  var modelsTab = context && context.tab === 'models' && !route.name
+    && NV.feature('models');
+  var tab = modelsTab ? 'models'
+    : (context && context.tab === 'teams' && !route.name ? 'teams' : 'agents');
   var wanted = {wizard: false};
   var tabBar = nvAgentsTabBar(tab);
   var host = el('div', {class: 'nv-stack', 'data-nv-agents-content': ''});
   main.replaceChildren(tabBar, host);
+
+  if (tab === 'models') {
+    nvModelsView(host, token);
+    if (!NV.stale(token)) NV.refreshBell();
+    return;
+  }
 
   if (tab === 'teams') {
     nvTeamsView(host, token);

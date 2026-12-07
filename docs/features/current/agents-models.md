@@ -80,7 +80,7 @@ agent cannot be demoted.
 - Legacy `.vibe/agents.json` keys (`aktiv`, `modelle`, `opencode`) remain readable
   and apply only while no teams file exists.
 
-## Model catalog and the settings model list
+## Model catalog and the Agents & Teams model list
 
 - `data/models.json` uses schema 2. `validate()` requires a source and date for
   every non-unknown value and marks prices older than 90 days as stale.
@@ -88,7 +88,9 @@ agent cannot be demoted.
   `pi --list-models`); it determines what can actually be selected.
 - The list is refreshed on application startup, once per day through a
   background scheduler, and when the user presses the refresh button in the
-  Nova settings model list (`GH-130`).
+  Nova model list (`GH-130`). Since `GH-264` this list is the **Modelle** tab
+  in the Agents & Teams view (`#/models`); the former Settings section no
+  longer exists.
 - Every refresh starts from scratch: it queries all models and providers from
   the configured harness, fetches the detailed catalogue from
   `https://models.dev/api.json` (the underlying catalogue when that is
@@ -106,11 +108,15 @@ agent cannot be demoted.
 - Errors from all refresh steps are collected into one aggregated notification.
   Data from steps that succeeded is still persisted and displayed, and a failed
   refresh can be retried safely.
-- In the Nova settings the model table lives inside the `details[data-nv-models]`
-  expandable, which is collapsed by default. Models assigned to agents, role
-  defaults or team overrides are marked as configured and can be shown
-  exclusively with a filter toggle. The Nova "Model Catalogue" section was removed (`GH-124`);
-  the separate dashboard catalogue view no longer exists (`GH-210`).
+- In Agents & Teams the model table lives in its own **Modelle** tab
+  (`#/models`). The list is always visible: the toolbar with title and refresh
+  sits on top, followed by the last-update line, the filter bar and the
+  horizontally scrollable table. The tab only appears while the `models`
+  feature is enabled; without it the Agents tab remains the only fallback.
+- Models assigned to agents, role defaults or team overrides are marked as
+  configured and can be shown exclusively with a filter toggle. The Nova
+  "Model Catalogue" section was removed (`GH-124`); the separate dashboard
+  catalogue view no longer exists (`GH-210`).
 - Quick filters sit directly above that table (`GH-131`). Their axes and values
   are derived from the currently available `model_details` — provider, model
   family, context, output, image input, price status and availability — and are

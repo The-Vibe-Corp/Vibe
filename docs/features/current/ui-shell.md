@@ -12,7 +12,8 @@ without a static sidebar.
 - The header has five areas: Start, Agenten & Teams, Aktivität, Auswertungen,
   and Einstellungen. On narrow screens a menu button opens the same navigation.
   The former Agents area was renamed in `GH-257`; it now hosts the primary
-  Agents tab and a Teams tab.
+  Agents tab, a Teams tab, and — while the `models` feature is enabled — a
+  Models tab (`GH-264`).
 - There is no permanent sidebar. Context, editing, prices, and the question
   mailbox open in a situational right-side panel. The shared controller
   `NV.sidebar` closes a panel with ×, `Escape`, or a click on its background.
@@ -51,14 +52,17 @@ without a static sidebar.
   settings are restored after a restart or an application update. Values already
   in browser `localStorage` are migrated on first load and still mirrored there
   for compatibility; the server file is authoritative once it exists.
-- Settings use their own responsive navigation with eight sections: global
-  AGENTS.md, appearance, access security, features, gates, models, MCP servers,
-  and harness (`AP7`, `GH-57`). `GH-257` removed the Teams and Profiles sections;
-  teams now live in the Agents & Teams view and saved model profiles are cleared
-  by a one-time migration. The former "Run behaviour" section
-  and its toggle were removed; legacy `limits.json` files cannot reintroduce
-  them or influence runs (GH-99). Since GH-117 the appearance controls and the
-  project/agent pin buttons write through to `/api/settings`.
+- Settings use their own responsive navigation with seven sections: global
+  AGENTS.md, appearance, access security, features, gates, MCP servers, and
+  harness (`AP7`, `GH-57`). `GH-257` removed the Teams and Profiles sections;
+  `GH-264` moved the model list out of Settings into the Agents & Teams Models
+  tab, so the `models` section and navigation link are gone while the `models`
+  feature toggle stays in the Functions section. Teams now live in the Agents &
+  Teams view and saved model profiles are cleared by a one-time migration. The
+  former "Run behaviour" section and its toggle were removed; legacy
+  `limits.json` files cannot reintroduce them or influence runs (GH-99). Since
+  GH-117 the appearance controls and the project/agent pin buttons write through
+  to `/api/settings`.
 - Section actions redraw only their own section. Harness selection reflects
   what is installed: an uninstalled harness is disabled and cannot be saved;
   the persisted `harness.json` remains the displayed state (`B18`).

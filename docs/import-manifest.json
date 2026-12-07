@@ -1,6 +1,21 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-264",
+   "dateien": [
+    "bin/web/nova-agents.js",
+    "bin/web/nova-core-shell.js",
+    "bin/web/nova-models.js",
+    "bin/web/nova-settings-base.js",
+    "bin/web/nova-settings.js",
+    "bin/web/nova.css",
+    "scripts/setup-vibe.py",
+    "src/vibe/vibe_web.py"
+   ],
+   "datum": "2026-12-07",
+   "grund": "GH-264 (Move model list): Die Modellliste zieht aus den Einstellungen in den neuen Reiter #/models von Agenten & Teams. bin/web/nova-settings-models.js heisst jetzt bin/web/nova-models.js; der Import wandert von nova-settings.js zu nova-agents.js, die Static-Route und WEB_FILES folgen der Umbenennung. Die Einstellungen verlieren Sektion und Navigationslink models; der Feature-Schalter models steuert den Reiter. Werkzeugleiste, Stand-Zeile, Schnellfilter, Bestandsfilter und horizontal scrollbare Tabelle sind in der neuen Ansicht sichtbar. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-186",
    "dateien": [
     "src/vibe/vibe_github.py"
@@ -2627,9 +2642,9 @@
    "sha256": "25ec1850cdd7923d7d480d73a03d8f8e2430b961d6695868c28a51e07b5ce180"
   },
   {
-   "bytes": 43943,
+   "bytes": 44346,
    "path": "bin/web/nova-agents.js",
-   "sha256": "71f423d2aee9bef7fd9bcde6abddbc2f4f2c87ee3db4b95c4a41ede4caff1663"
+   "sha256": "1968de3409bdb1b7cf2b897280eeadb86db6fb85a974467626518270014389a7"
   },
   {
    "bytes": 410,
@@ -2642,9 +2657,9 @@
    "sha256": "a04b62994b3fab4d76b7b6fefe6b2091684c75a1c3e2cf662f6aedd2c7106bc4"
   },
   {
-   "bytes": 31968,
+   "bytes": 32049,
    "path": "bin/web/nova-core-shell.js",
-   "sha256": "0aaa180f59beacefae1f7d177363defe465fc55bddc90a18ba870e5e74814d0c"
+   "sha256": "951bf3ab70200ef460b7eac939b4ac752f057231f0df2d9edfe824330d78225e"
   },
   {
    "bytes": 424,
@@ -2697,9 +2712,9 @@
    "sha256": "0a560a8c347e9e33f76f08fb76be126138dd69bd19e31b6b23fe9cd71cc919df"
   },
   {
-   "bytes": 46777,
+   "bytes": 45644,
    "path": "bin/web/nova-settings-base.js",
-   "sha256": "d5087710ce0dd0cd247970940b0623e26859b67ce6a795effb964e5fdf584b4c"
+   "sha256": "0fe9cf125fa78d22af81f4a7348e9562afd0e5fc2b8017e24c65d2cad98441eb"
   },
   {
    "bytes": 29662,
@@ -2707,9 +2722,9 @@
    "sha256": "eaff6cbbf6ea0eaaad627ed7bc3a236142054c5be7f58fe4d808c47e910efaa5"
   },
   {
-   "bytes": 8642,
-   "path": "bin/web/nova-settings-models.js",
-   "sha256": "4ff9cf6952fc01b6def952c7bf283130b816d1a5d64fc5bcf77f3306bf7ae9fa"
+   "bytes": 10010,
+   "path": "bin/web/nova-models.js",
+   "sha256": "a2011cd0b9a7bab2d34c6d6f6c60aa0c40780eaf77e185a960e9720f4b277a52"
   },
   {
    "bytes": 22599,
@@ -2717,9 +2732,9 @@
    "sha256": "e2bdcbfeedc92840ecaf0272ab7ef6dbba6da01e0c54c5391ea477aca63a4fcc"
   },
   {
-   "bytes": 338,
+   "bytes": 302,
    "path": "bin/web/nova-settings.js",
-   "sha256": "d2b3a70398bfd8f61d450b5b2c35229770e3dc31b800e7d0bf791e2af682c41a"
+   "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
    "bytes": 36051,
@@ -2727,9 +2742,9 @@
    "sha256": "7584556a9bc4a0a612e3eaf8d94fd4826d5a48a02403d9e1d4f1a3e4b94ef0eb"
   },
   {
-   "bytes": 90620,
+   "bytes": 90965,
    "path": "bin/web/nova.css",
-   "sha256": "2eaad455582ea595bda8e548fb5d10ddc5cf7e60bee828ab448cbf8fa1c966f5"
+   "sha256": "ed496175233dd6a35d4f79d2b9eb0d52d58d98364f5733e92b4e18536c2f5a87"
   },
   {
    "bytes": 332,
@@ -2942,9 +2957,9 @@
    "sha256": "b777921f9f8167349af87142135b2a892a878434053894e41b3c698c453b238a"
   },
   {
-   "bytes": 163663,
+   "bytes": 163645,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "fd00aadac9cc0ecc23de1a0d6c0e67a86b532e6c4826e6b03b69ba20f49e922b"
+   "sha256": "627a1bfe03d2aa3e9b0816a579f1a93d5427d20cf93cd0456fecaabc808c433c"
   },
   {
    "bytes": 34162,
@@ -3082,9 +3097,9 @@
    "sha256": "250c63bccf5cacdeccce7b4dead7d31beb563001a08bd029acdb770f0ddae019"
   },
   {
-   "bytes": 82319,
+   "bytes": 82310,
    "path": "scripts/setup-vibe.py",
-   "sha256": "1ddd2b72673607df10cda731fc3efe54d75dfaccb7e0fd2f5ae1c8b5aae88748"
+   "sha256": "c3fe517b98813887f5ff8fbfd40736893e2058a34156f522e499e65295d343a0"
   },
   {
    "bytes": 377,

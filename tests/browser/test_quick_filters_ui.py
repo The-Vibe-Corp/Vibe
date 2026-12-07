@@ -318,18 +318,13 @@ class QuickFiltersBrowserTest(unittest.TestCase):
             self.page.wait_for_timeout(100)
         self.fail(message)
 
-    def model_section(self):
-        section = self.page.locator("section[data-nv-ssection='models']")
-        section.wait_for(state="visible", timeout=20000)
-        return section
-
     def open_models(self, timeout=10):
-        self.open_settings()
-        section = self.model_section()
-        details = section.locator("details[data-nv-models]")
-        details.wait_for(state="attached", timeout=20000)
-        if not details.evaluate("node => node.open"):
-            details.locator("summary").click()
+        """Öffnet die Modellliste im Reiter ``#/models`` von Agenten & Teams."""
+        self.page.goto(self.base + "/#/models")
+        self.page.locator("main#nv-main[data-nv-view='agents']").wait_for(
+            state="visible", timeout=25000)
+        section = self.page.locator("[data-nv-models-view]")
+        section.wait_for(state="visible", timeout=20000)
         self.wait_until(
             lambda: section.locator("tr[data-nv-model]").count() == len(ALL_IDS),
             timeout=20, message="Die synthetischen Modellzeilen fehlen")
