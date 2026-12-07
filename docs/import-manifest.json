@@ -1,6 +1,16 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-209",
+   "dateien": [
+    "src/vibe/vibe_issues.py",
+    "docs/features/GH-209.md",
+    "docs/features/AP3-Korbat.md"
+   ],
+   "datum": "2026-12-07",
+   "grund": "GH-209: src/vibe/vibe_issues.py liest Issues seitenweise (per_page=100 plus page, PR-Filter erst nach dem Paging, Seitengroesse aus der Rohantwort), damit der Assignee-Bereich vollstaendig ist. sync_issues entfernt mit explizitem GITHUB_ISSUES_ASSIGNEE nach dem Pull lokale, nicht erledigte Tickets mit GitHub-Bezug, deren Issue nicht mehr in der gefilterten Remote-Liste steht (umgehaengt oder geloescht), zaehlt sie als neues Statistikfeld removed und nutzt den normalen Loeschpfad ohne GitHub-Tombstone, damit eine spaetere Neuzuweisung das Ticket wieder anlegt. Done-Tickets und Tombstones bleiben unangetastet; ohne Assignee-Filter wird nicht bereinigt. sync_message nennt den Entfernt-Anteil auf Deutsch. docs/features/GH-209.md dokumentiert Ergebnis und Grenzen; docs/features/AP3-Korbat.md verweist darauf. Groesse und SHA-256 von src/vibe/vibe_issues.py wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-193",
    "dateien": [
     "src/vibe/vibe_web.py"
@@ -2862,9 +2872,9 @@
    "sha256": "ba20b411ecc060f3e6d9eb2cbe91a9c1858206ad48a7106fa6c0a87aa6a16657"
   },
   {
-   "bytes": 21678,
+   "bytes": 24687,
    "path": "src/vibe/vibe_issues.py",
-   "sha256": "fd7931b262e1d234be5fe981cad0d0045198ef2880ae0549c87e9eff98bfc23b"
+   "sha256": "f44541f39bc174e8dcab3df8b452aa278e82b52b663ec4f9960d625bc58bb6f0"
   },
   {
    "bytes": 22607,
