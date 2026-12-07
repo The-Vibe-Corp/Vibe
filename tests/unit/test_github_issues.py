@@ -288,6 +288,11 @@ class _IssuesHandler(BaseHTTPRequestHandler):
                 items = [item for item in items if any(
                     entry.get("login") == assignee
                     for entry in item.get("assignees", []))]
+            page_size = self.server.page_size
+            if page_size:
+                page = max(1, int(query.get("page", ["1"])[0] or 1))
+                start = (page - 1) * page_size
+                items = items[start:start + page_size]
             self._respond(200, items)
             return
         if "/issues/" in path:
@@ -369,7 +374,7 @@ class FakeIssuesServer:
     """Loopback-REST-Fake fuer GitHub-Issues und Merge-Requests."""
 
     def __init__(self, issues=None, next_number=200, fail_create=False,
-                 fail_patch_numbers=None):
+                 fail_patch_numbers=None, page_size=None):
         self.requests = []
         self.issues = [dict(item) for item in (issues if issues is not None
                                               else DEFAULT_ISSUES)]
@@ -385,6 +390,7 @@ class FakeIssuesServer:
         self.httpd.next_number = self.next_number
         self.httpd.fail_create = self.fail_create
         self.httpd.fail_patch_numbers = set(fail_patch_numbers or ())
+        self.httpd.page_size = page_size
         self.httpd.base = self.base
         self.thread = threading.Thread(target=self.httpd.serve_forever,
                                        daemon=True)
@@ -852,6 +858,122 @@ class IssuesSyncTest(GithubCase):
         posts = self.server.by_path("POST", "/issues")
         self.assertEqual(1, len(posts), posts)
         self.assertEqual(["alice"], posts[0]["body"].get("assignees"), posts)
+
+    def test_reassigned_issue_is_removed_inside_the_assignee_scope(self):
+        """Vor: Assignee alice; GH-101 offen und Issue 101 an bob umgehängt,
+        GH-102 offen und weiter an alice.
+        Aktion: sync_issues.
+        Erwartet: GH-101 ist lokal gelöscht, GH-102 bleibt; Statistik nennt
+        ``removed`` = 1.
+        Fehlerfall: Das umgehängte Ticket bleibt als lokale Waise bestehen.
+        """
+        self.server.httpd.issues[:] = [
+            issue(101, "Nun bob", labels=["ready"], assignees=["bob"]),
+            issue(102, "Weiter alice", labels=["ready"], assignees=["alice"]),
+        ]
+        project = self.make_project(
+            env_text=self.issues_env(self.server, GITHUB_ISSUES_ASSIGNEE="alice"))
+        self.write_store(project, [
+            ticket_record("GH-101", "Nun bob", github=101),
+            ticket_record("GH-102", "Weiter alice", github=102),
+        ])
+
+        stats = self.sync(project)
+
+        records = self.records(project)
+        self.assertNotIn("GH-101", records)
+        self.assertIn("GH-102", records)
+        self.assertEqual(1, stat_count(stats.get("removed")), stats)
+
+    def test_reassigned_issue_reappears_when_assigned_back(self):
+        """Vor: Assignee alice; GH-101 offen, Issue 101 an bob umgehängt.
+        Aktion: sync, danach Issue 101 wieder an alice zuweisen und erneut sync.
+        Erwartet: GH-101 wird nach der ersten Runde gelöscht und in der zweiten
+        aus dem Remote-Issue neu angelegt (kein Tombstone).
+        Fehlerfall: Die Löschung blockiert die spätere Neuanlage dauerhaft.
+        """
+        self.server.httpd.issues[:] = [
+            issue(101, "Wieder alice", labels=["ready"], assignees=["bob"]),
+            issue(102, "Weiter alice", labels=["ready"], assignees=["alice"]),
+        ]
+        project = self.make_project(
+            env_text=self.issues_env(self.server, GITHUB_ISSUES_ASSIGNEE="alice"))
+        self.write_store(project, [
+            ticket_record("GH-101", "Wieder alice", github=101),
+            ticket_record("GH-102", "Weiter alice", github=102),
+        ])
+
+        self.sync(project)
+        self.assertNotIn("GH-101", self.records(project))
+
+        self.server.httpd.issues[0]["assignees"] = [{"login": "alice"}]
+        self.sync(project)
+
+        records = self.records(project)
+        self.assertIn("GH-101", records)
+        self.assertEqual(101, records["GH-101"]["github"])
+
+    def test_done_ticket_linked_to_a_reassigned_issue_is_kept(self):
+        """Vor: Assignee alice; GH-103 lokal erledigt, Issue 103 an bob
+        umgehängt (und geschlossen).
+        Aktion: sync_issues.
+        Erwartet: GH-103 bleibt als Nachweis erhalten; ``removed`` = 0.
+        Fehlerfall: Ein erledigtes Ticket wird durch die Bereinigung gelöscht.
+        """
+        self.server.httpd.issues[:] = [
+            issue(103, "Nun bob", state="closed", assignees=["bob"]),
+            issue(102, "Weiter alice", labels=["ready"], assignees=["alice"]),
+        ]
+        project = self.make_project(
+            env_text=self.issues_env(self.server, GITHUB_ISSUES_ASSIGNEE="alice"))
+        self.write_store(project, [
+            ticket_record("GH-103", "Nachweis", state="done", github=103,
+                          commit="abcdef1", test="test_gh_103"),
+            ticket_record("GH-102", "Weiter alice", github=102),
+        ])
+
+        stats = self.sync(project)
+
+        records = self.records(project)
+        self.assertIn("GH-103", records)
+        self.assertEqual("done", records["GH-103"]["state"])
+        self.assertEqual(0, stat_count(stats.get("removed")), stats)
+
+    def test_linked_ticket_outside_the_remote_list_survives_without_assignee_scope(self):
+        """Vor: kein Assignee-Filter; GH-999 verweist auf Issue 999, das der
+        Fake nicht führt.
+        Aktion: sync_issues.
+        Erwartet: GH-999 bleibt unangetastet (keine Bereinigung ohne
+        ausdrücklichen Assignee-Bereich).
+        Fehlerfall: Die Bereinigung löscht auch ohne Assignee-Filter.
+        """
+        project = self.make_project(env_text=self.issues_env(self.server))
+        self.write_store(project, [
+            ticket_record("GH-999", "Nicht remote", github=999)])
+
+        self.sync(project)
+
+        self.assertIn("GH-999", self.records(project))
+
+    def test_list_issues_follows_pages(self):
+        """Vor: Fake mit ``page_size`` 2 und drei Issues.
+        Aktion: ``list_issues`` direkt aufrufen.
+        Erwartet: alle drei Issue-Nummern aus den zwei Seiten.
+        Fehlerfall: nur die erste Seite wird gelesen.
+        """
+        self.server.httpd.page_size = 2
+        self.server.httpd.issues[:] = [
+            issue(101, "Eins", labels=["ready"], assignees=["alice"]),
+            issue(102, "Zwei", labels=["ready"], assignees=["alice"]),
+            issue(103, "Drei", labels=["ready"], assignees=["alice"]),
+        ]
+        project = self.make_project(env_text=self.issues_env(self.server))
+
+        items = issues_module().list_issues(
+            self.config_for(project), str(project))
+
+        numbers = sorted(int(item["number"]) for item in items)
+        self.assertEqual([101, 102, 103], numbers)
 
     def test_conflicting_ticket_change_is_reported_not_overwritten(self):
         """Vor: Speicherschreiben meldet beim ersten Versuch einen Konflikt.
@@ -1423,7 +1545,7 @@ class IssuesSyncApiTest(IssuesWebFixture):
         stats = stats_dict(data)
         contract = ("created", "updated", "closed", "pushed",
                     "text_pushed", "text_pulled", "conflicts",
-                    "closed_remote")
+                    "closed_remote", "removed")
         for key in contract:
             self.assertIn(key, stats, data)
         self.assertEqual(set(contract), set(stats), data)
@@ -2090,6 +2212,7 @@ from vibe import vibe_tickets  # noqa: E402
 STAT_KEYS = {
     "created", "updated", "closed", "pushed",
     "text_pushed", "text_pulled", "conflicts", "closed_remote",
+    "removed",
 }
 
 
@@ -2141,11 +2264,11 @@ def vibe_packages_issues_module():
 
 
 class StatsContractTest(Gh47Case):
-    """Statistikvertrag: vier bestehende plus vier neue Zähler."""
+    """Statistikvertrag: vier bestehende plus fünf neue Zähler."""
 
     def test_sync_statistics_use_the_contract_keys(self):
         """Vor: Remote-Ready-Issue. Aktion: sync.
-        Erwartet: genau die acht Vertragsschlüssel, alle ganzzahlig."""
+        Erwartet: genau die neun Vertragsschlüssel, alle ganzzahlig."""
         self.server.httpd.issues[:] = [
             issue(201, "Titel", labels=["ready"], body="Beschreibung")]
         project = self.project()
@@ -2806,7 +2929,7 @@ class SyncMessageTest(Gh47WebCase):
     def test_conflict_is_reported_in_message_and_statistics(self):
         """Vor: Baseline für GH-201, danach beide Seiten geändert.
         Aktion: issues.sync. Erwartet: Meldung nennt Konflikt; Statistik hat
-        die acht Vertragsschlüssel mit conflicts=1; lokale Fassung bleibt."""
+        die neun Vertragsschlüssel mit conflicts=1; lokale Fassung bleibt."""
         self.write_env(GITHUB_ISSUES_ENABLED="1")
         self.server.httpd.issues[:] = [
             issue(201, "Titel", labels=["ready"], body="Beschreibung")]

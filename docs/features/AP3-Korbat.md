@@ -36,7 +36,12 @@ AP3-Korbat macht GitHub Issues für verknüpfte Projekte zur führenden Quelle
    Vormerkzustand vor der Freigabe.
 4. **Nur zugewiesene Tickets:** mit `GITHUB_ISSUES_ASSIGNEE` führt der lokale
    Hub ausschließlich dem Nutzer zugewiesene Issues; neue Issues werden
-   diesem Nutzer zugewiesen.
+   diesem Nutzer zugewiesen. Seit GH-209 gleicht der Sync in diesem Modus den
+   lokalen Bestand gegen die vollständige, seitenweise gelesene Assignee-Liste
+   ab: nicht erledigte Tickets, deren Issue nicht mehr enthalten ist
+   (umgehängt oder gelöscht), werden lokal gelöscht; erledigte Tickets bleiben
+   als Nachweis. Ohne Assignee-Filter findet diese Bereinigung nicht statt
+   (siehe [GH-209](GH-209.md)).
 5. **PR schließt das Ticket:** der Runner-Pfad (`complete_package`) hängt bei
    Issue-Bezug automatisch `Closes #<n>` an den Merge-Request; GitHub schließt
    das Issue beim Merge, der nächste Sync schließt den lokalen Block.
@@ -252,5 +257,6 @@ Loopback-Fakes).
    GitHub-v3-Syntax und sind über Loopback-Fakes verifiziert.
 - Der Runner setzt kein In-Progress-Label automatisch beim Paketstart
    (bewusste Grenze, §3.9).
-- Issues-Paginierung über 100 Einträge hinaus erfolgt nicht
-   (`per_page=100`, kein Link-Header-Folgeabruf) — dokumentierte Grenze.
+- Issues-Paginierung: seit GH-209 werden alle Seiten gelesen (`per_page=100`
+   plus `page`); die frühere Grenze „nur die erste Seite“ ist behoben (siehe
+   [GH-209](GH-209.md)).

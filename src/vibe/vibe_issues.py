@@ -9,17 +9,26 @@ ausschließlich über die bestehenden Helpers von ``vibe_github``
 ``mask_embedded_credentials``); Tokens erscheinen nie in Meldungen oder Logs.
 
 GitHub ist die Quelle der Wahrheit: Der Sync zieht alle Issues
-(``state=all``, ohne Pull-Requests, optional mit Assignee-Filter) und
-aktualisiert Titel und Zustand der lokalen Tickets im Ticketspeicher, legt
-neue Tickets als ``GH-<n>`` an und setzt lokale Tickets, deren Issue auf
-GitHub geschlossen wurde, auf ``done``. Offene lokale Pakete ohne
-GitHub-Bezug werden als Issue angelegt und erhalten danach ``github=<n>``.
-Zustände sind mindestens Open, In Progress (Label) und Closed; Entwürfe
-bleiben ohne Ready-Label und werden vom Läufer übersprungen. Der
-Ticketspeicher (``.vibe/tickets.json``) wird ausschließlich über
-``vibe_tickets``/``vibe_storage`` geschrieben (erwartete Prüfsumme);
+(``state=all``, ohne Pull-Requests, seitenweise gelesen, optional mit
+Assignee-Filter) und aktualisiert Titel und Zustand der lokalen Tickets im
+Ticketspeicher, legt neue Tickets als ``GH-<n>`` an und setzt lokale Tickets,
+deren Issue auf GitHub geschlossen wurde, auf ``done``. Offene lokale Pakete
+ohne GitHub-Bezug werden als Issue angelegt und erhalten danach
+``github=<n>``. Zustände sind mindestens Open, In Progress (Label) und
+Closed; Entwürfe bleiben ohne Ready-Label und werden vom Läufer
+übersprungen. Der Ticketspeicher (``.vibe/tickets.json``) wird ausschließlich
+über ``vibe_tickets``/``vibe_storage`` geschrieben (erwartete Prüfsumme);
 kollidierende Änderungen werden als Konflikt gemeldet, nie still
 überschrieben.
+
+Mit ausdrücklichem Assignee-Filter gleicht der Sync den lokalen Bestand gegen
+die gefilterte Remote-Liste ab: Ein lokales, nicht erledigtes Ticket mit
+GitHub-Bezug, dessen Issue nicht mehr in der Liste erscheint (an eine andere
+Person umgehängt oder gelöscht), wird lokal gelöscht. Erledigte Tickets
+bleiben als Nachweis erhalten; ohne Assignee-Filter findet keine solche
+Bereinigung statt. Die Löschung nutzt den normalen Ticket-Löschpfad
+(``vibe_tickets.delete``) und keinen GitHub-Tombstone, damit ein später
+wieder zugewiesenes Issue beim nächsten Sync neu angelegt werden kann.
 """
 
 import hashlib
@@ -63,23 +72,48 @@ def list_issues(config, project_path=None, state="all"):
     """Alle GitHub-Issues (ohne Pull-Requests, optional Assignee-Filter).
 
     ``state`` ist ``all`` (Sync braucht auch geschlossene Issues); der
-    Legacy-Label-Filter ``GITHUB_LABEL`` greift hier bewusst nicht.
+    Legacy-Label-Filter ``GITHUB_LABEL`` greift hier bewusst nicht. Gelesen
+    wird seitenweise (``per_page=100`` plus ``page``), bis eine Rohseite
+    kürzer als die zuvor beobachtete Seitengröße ist oder keine neuen
+    Einträge mehr liefert. Pull-Requests werden erst nach dem Paging
+    aussortiert, damit die Seitengröße die Rohantwort zählt und nicht die
+    gefilterte Liste.
     """
     repo = _repo(config)
     api = _api(config)
-    query = {"state": state, "per_page": "100"}
     assignee = str(config.get("issues_assignee") or "").strip()
-    if assignee:
-        query["assignee"] = assignee
-    url = api + "/repos/" + vibe_github.quote(repo) + "/issues?" + urllib.parse.urlencode(query)
-    results = vibe_github._http_json("GET", url, token=_token(config, project_path))
-    if not isinstance(results, list):
-        raise vibe_github.GitHubError("GitHub-Antwort für Issues ist ungewöhnlich.")
     issues = []
-    for item in results:
-        if not isinstance(item, dict) or item.get("pull_request"):
-            continue  # Pull-Requests erscheinen auch in der Issue-Liste
-        issues.append(item)
+    seen = set()
+    page = 1
+    page_size = None
+    while True:
+        query = {"state": state, "per_page": "100", "page": str(page)}
+        if assignee:
+            query["assignee"] = assignee
+        url = api + "/repos/" + vibe_github.quote(repo) + "/issues?" + urllib.parse.urlencode(query)
+        results = vibe_github._http_json("GET", url, token=_token(config, project_path))
+        if not isinstance(results, list):
+            raise vibe_github.GitHubError("GitHub-Antwort für Issues ist ungewöhnlich.")
+        if not results:
+            break
+        if page_size is None:
+            page_size = len(results)
+        fresh = 0
+        for item in results:
+            if not isinstance(item, dict):
+                continue
+            number = item.get("number")
+            if number is not None:
+                if number in seen:
+                    continue
+                seen.add(number)
+            fresh += 1
+            if item.get("pull_request"):
+                continue  # Pull-Requests erscheinen auch in der Issue-Liste
+            issues.append(item)
+        if len(results) < page_size or not fresh:
+            break
+        page += 1
     return issues
 
 
@@ -231,8 +265,8 @@ def sync_issues(project_path, config):
     """Zentrale Dienstfunktion: Pull + Push + Close + Tombstone-Nacharbeiten.
 
     Liefert die Statistik ``created``/``updated``/``closed``/``pushed`` plus
-    ``text_pushed``/``text_pulled``/``conflicts``/``closed_remote``. Wirft bei
-    einem Konflikt der Storage-Schicht ``ValueError`` (nie stilles
+    ``text_pushed``/``text_pulled``/``conflicts``/``closed_remote``/``removed``.
+    Wirft bei einem Konflikt der Storage-Schicht ``ValueError`` (nie stilles
     Überschreiben) und bei REST-Fehlern ``vibe_github.GitHubError``.
 
     Bewusste Entscheidung: Ein lokal bereits erledigtes Ticket bleibt
@@ -240,6 +274,14 @@ def sync_issues(project_path, config):
     wurde (kein Text-/Zustandssync in keine Richtung). Der Textabgleich ist
     bidirektional über ``gh_text``; bei beidseitiger Änderung oder fehlender
     Basislinie mit unterschiedlichen Texten gewinnt die lokale Fassung.
+
+    Mit ausdrücklichem Assignee-Filter werden nach dem Pull lokale, nicht
+    erledigte Tickets mit GitHub-Bezug entfernt, deren Issue nicht mehr in
+    der gefilterten Remote-Liste vorkommt (umgehängt oder gelöscht). Das
+    zählt ``removed``; erledigte Tickets bleiben als Nachweis erhalten und
+    ohne Assignee-Filter wird nicht bereinigt. Die Löschung läuft über
+    ``vibe_tickets.delete`` (kein Tombstone), damit das Issue später wieder
+    angelegt werden kann.
     """
     project = str(project_path)
     in_progress = config["issues_in_progress_label"]
@@ -255,6 +297,7 @@ def sync_issues(project_path, config):
         "text_pulled": 0,
         "conflicts": 0,
         "closed_remote": 0,
+        "removed": 0,
     }
 
     remote = list_issues(config, project, state="all")
@@ -318,6 +361,25 @@ def sync_issues(project_path, config):
             )
             stats["created"] += 1
 
+    # Phase A2 (Assignee-Abgleich): Mit ausdrücklichem Assignee-Filter werden
+    # lokale Tickets entfernt, deren Issue nicht mehr in der gefilterten
+    # Remote-Liste steht (umgehängt oder gelöscht). Erledigte Tickets bleiben
+    # als Nachweis; Tombstones werden von Phase C nachgearbeitet. Die Löschung
+    # nutzt den normalen lokalen Pfad, damit eine spätere Neuzuweisung das
+    # Ticket wieder anlegen kann.
+    if assignee:
+        for record in vibe_tickets.load(project):
+            number = record.get("github")
+            if number is None:
+                continue
+            number = int(number)
+            if number in by_number or number in tombstones:
+                continue
+            if record.get("state") == "done":
+                continue
+            vibe_tickets.delete(project, str(record.get("id") or ""))
+            stats["removed"] += 1
+
     # Phase B (Push): offene lokale Tickets ohne GitHub-Bezug als Issue anlegen.
     # Bewusste Änderung (GH-48): blocked/waiting-merge werden nicht gepusht;
     # nur open/in-progress (draft wird ohnehin nie gepusht).
@@ -372,7 +434,7 @@ def sync_issues(project_path, config):
 
 
 def sync_message(stats):
-    """Deutsche Sync-Meldung; nennt Text-/Konflikt-/Close-Anteile bei Werten > 0."""
+    """Deutsche Sync-Meldung; nennt Text-/Konflikt-/Close-/Entfernungsanteile."""
     parts = [
         "%d angelegt" % stats["created"],
         "%d aktualisiert" % stats["updated"],
@@ -387,6 +449,8 @@ def sync_message(stats):
         parts.append("%d Konflikte (lokale Fassung gewinnt)" % stats["conflicts"])
     if stats.get("closed_remote"):
         parts.append("%d entfernte Issues geschlossen" % stats["closed_remote"])
+    if stats.get("removed"):
+        parts.append("%d nicht mehr zugewiesen entfernt" % stats["removed"])
     return "Issues synchronisiert: " + ", ".join(parts) + "."
 
 
