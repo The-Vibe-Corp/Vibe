@@ -65,10 +65,10 @@ Die Kopfzeile hat fünf Bereiche:
 | Bereich | Inhalt |
 | --- | --- |
 | Start | Projektliste, angeheftete Projekte, Entwicklungsordner, neues Projekt |
-| Agenten & Teams | Agenten (primärer Reiter) sowie Teams als Karten mit Details, Anlegen und Bearbeiten |
+| Agenten & Teams | Agenten (primärer Reiter), Teams als Karten mit Details, Anlegen und Bearbeiten sowie bei aktivem Funktionsschalter der Modellkatalog |
 | Aktivität | laufende und beendete Läufe, offene Rückfragen |
 | Auswertungen | Kosten, Laufregister, Umgebung |
-| Einstellungen | globale AGENTS.md, Darstellung, Zugriff, Schranken, Modelle, MCP, Harness |
+| Einstellungen | globale AGENTS.md, Darstellung, Zugriff, Schranken, MCP, Harness |
 
 Eine statische Seitenleiste gibt es nicht. Ergänzende Inhalte – etwa das
 Postfach der Rückfragen, ein Bearbeitungsformular oder der Preis-Editor –
@@ -187,7 +187,7 @@ Prüfumgebung: `docs/betrieb.md`, Abschnitt „Prüfungen und Nachweise“.
 ## Einstellungen
 
 Die Einstellungen nutzen den verfügbaren Platz über eine eigene Navigation und
-gliedern sich in acht Bereiche:
+gliedern sich in sieben Bereiche:
 
 | Bereich | Inhalt |
 | --- | --- |
@@ -196,7 +196,6 @@ gliedern sich in acht Bereiche:
 | Zugriffssicherheit | Anmeldung, Token und Kennwort |
 | Funktionen | optionale Funktionsschalter |
 | Schranken | Werte global oder je Projekt, mit Herkunft und Abweichung |
-| Modelle | Katalog, Preise und Quellen, aufklappbar |
 | MCP-Server | Karten mit Status, Umschalter, Test, Bearbeiten im Panel |
 | Harness | Auswahl opencode oder Pi |
 
@@ -217,8 +216,13 @@ mehr in den Einstellungen, sondern unter „Auswertungen“.
 - Der Agenteneditor bietet strukturierte Felder und Rohtext. Ungültige Eingaben
   verändern die bestehende Datei nicht. Vor Änderungen entstehen Sicherungen;
   `vibe agent backups|restore` stellt sie wieder her.
-- Der Modellkatalog trennt Fakten, Messungen und Einschätzungen und nennt
-  Quelle und Datum. „Unbekannt“ ist ein zulässiger Wert.
+- Der Modellkatalog liegt im Bereich „Agenten & Teams“ unter dem Reiter
+  „Modelle“ (`#/models`); er erscheint nur bei aktivem Funktionsschalter
+  `models` unter „Einstellungen → Funktionen“. Die Werkzeugleiste enthält den
+  Aktualisieren-Knopf, darunter folgen Schnellfilter, der Filter „Nur
+  konfigurierte Modelle“ und die Modelltabelle. Der Katalog trennt Fakten,
+  Messungen und Einschätzungen und nennt Quelle und Datum. „Unbekannt“ ist ein
+  zulässiger Wert.
 - **Teams** bündeln globale Agenten und legen fest, welche Modelle ein Lauf
   verwendet. Sie liegen im Bereich „Agenten & Teams“ unter dem Reiter „Teams“.
   Jedes Team erscheint als Karte mit Mitgliedern, Anzahl, Modellüberschreibungen

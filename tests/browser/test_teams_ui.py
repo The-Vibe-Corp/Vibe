@@ -514,6 +514,9 @@ class TeamsBrowserTest(unittest.TestCase):
         self.assertEqual(
             1, tabs.locator("[data-nv-agents-tab='teams']").count(),
             "Der Teams-Reiter fehlt")
+        self.assertEqual(
+            0, tabs.locator("[data-nv-agents-tab='models']").count(),
+            "Der Modelle-Reiter erscheint ohne Feature models")
 
         agent_list.wait_for(state="visible", timeout=20000)
         self.assertEqual(
@@ -539,6 +542,56 @@ class TeamsBrowserTest(unittest.TestCase):
         self.page.locator("[data-nv-agent-list]").wait_for(
             state="visible", timeout=20000)
         self.assert_clean_page()
+
+    def test_models_tab_appears_only_with_the_models_feature(self):
+        """Der Reiter Modelle erscheint erst mit aktivem Feature models.
+
+        Erwartung: Mit aktivem Feature ``models`` zeigt die Reiterleiste die
+        Reihenfolge agents, teams, models; ein Klick auf models öffnet
+        ``#/models`` mit ``[data-nv-models-view]`` und markiert den Reiter als
+        aktiv. Ohne das Feature bleibt es bei genau zwei Reitern (siehe
+        Standardfall ``test_agents_view_has_tab_bar_and_agents_tab_is_default``).
+        """
+        status, body = self.api_post(
+            "/api/settings", {"features": {"models": True}})
+        self.assertEqual(200, status, body)
+        context = self.browser.new_context(
+            viewport={"width": 1500, "height": 1100})
+        try:
+            page = context.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(self.base + "/#t=" + self.token)
+            page.locator("main#nv-main[data-nv-view='home']").wait_for(
+                state="visible", timeout=25000)
+            page.goto(self.base + "/#/agents")
+            page.locator("[data-nv-agents-tabs]").wait_for(
+                state="visible", timeout=20000)
+            ids = page.evaluate(
+                """() => Array.from(document.querySelectorAll(
+                     '[data-nv-agents-tabs] [data-nv-agents-tab]')).map(
+                       tab => tab.getAttribute('data-nv-agents-tab'))""")
+            self.assertEqual(
+                ["agents", "teams", "models"], ids,
+                "Die Reiter stehen nicht in der Reihenfolge agents, teams, "
+                "models: " + repr(ids))
+            page.locator("[data-nv-agents-tab='models']").click()
+            page.locator("[data-nv-models-view]").wait_for(
+                state="visible", timeout=25000)
+            self.assertTrue(
+                page.url.endswith("#/models"),
+                "Der Modelle-Reiter navigiert nicht auf #/models: " + page.url)
+            self.assertEqual(
+                "true", page.get_attribute(
+                    "[data-nv-agents-tab='models']", "aria-selected"),
+                "Der Modelle-Reiter ist nach dem Klick nicht aktiv")
+            self.assertEqual(
+                [], errors, "Die Oberfläche erzeugte JavaScript-Fehler")
+        finally:
+            context.close()
+            status, body = self.api_post(
+                "/api/settings", {"features": {"models": False}})
+            self.assertEqual(200, status, body)
 
     def test_teams_route_renders_teams_view(self):
         """Die Route #/teams zeigt direkt die Teams-Ansicht."""

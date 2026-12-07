@@ -26,7 +26,8 @@ Unknown values are explicitly marked as unknown. Vibe does not invent model IDs 
 ## Keeping model data current
 
 Model data is refreshed on application startup, once per day, and whenever you
-press the refresh button in the Nova settings model list.
+press the refresh button in the model list toolbar of the **Models** tab in
+**Agents & Teams** (`#/models`, shown when the `models` feature is enabled).
 
 Each refresh rebuilds the list from scratch:
 
