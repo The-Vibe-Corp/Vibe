@@ -1,6 +1,14 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-192",
+   "dateien": [
+    "src/vibe/vibe_storage.py"
+   ],
+   "datum": "2026-12-07",
+   "grund": "GH-192: Die vier breiten Ausnahmebehandler (except BaseException) in src/vibe/vibe_storage.py sind entfernt: _stage_bytes, commit_staged, _commit_locked und backup_bytes raeumen nur noch in einem bedingten finally mit Erfolgs-Flag und dem best-effort-Helfer discard_quiet auf. Es wird keine Ausnahme mehr gefangen; OSError, KeyboardInterrupt, SystemExit und Programmierfehler propagieren unveraendert, ein Aufraeumfehler verdeckt den Originalfehler nicht. Rueckgabewerte, Zielinhalte, Sperr- und Erwartungslogik sowie das Verhalten bei os._exit bleiben unveraendert. Groesse und SHA-256 von src/vibe/vibe_storage.py wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-191",
    "dateien": [
     "src/vibe/vibe_sandbox.py"
@@ -2936,9 +2944,9 @@
    "sha256": "307775f7e176d85b383610ad1c0fa1746737780158637683fdb94a63756f1405"
   },
   {
-   "bytes": 30190,
+   "bytes": 31431,
    "path": "src/vibe/vibe_storage.py",
-   "sha256": "856749f3fcd0af3a299b205f6a633b0ce613a197d0194ae9e940a139a5bb85f7"
+   "sha256": "46a792f263e597e99489c7d4d319761e995ca0af177f3a29c8e50377f9218e75"
   },
   {
    "bytes": 14526,
