@@ -26,7 +26,6 @@ from pathlib import Path
 from unittest import mock
 
 from tests.unit import env_support
-
 from tests.unit.package_support import load_cli_surface, pin_current_paths
 
 REPO = Path(__file__).resolve().parents[2]
@@ -1263,8 +1262,8 @@ class ModelsCatalogTest(ModelsCatalogDashboard):
         """Ein fehlgeschlagener Refresh lässt den angereicherten Cache stehen."""
         self.post("/api/agents", {"action": "refresh_models"})
         cache_path = self.state / "models-cache.json"
-        before = cache_path.read_text(encoding="utf-8")
-        info_before = json.loads(before).get("info")
+        before = json.loads(cache_path.read_text(encoding="utf-8"))
+        info_before = before.get("info")
         self.assertTrue(info_before,
                         "Vorbedingung: der Refresh speichert angereicherte Details")
         stub = self.fake_bin / "opencode"
@@ -1275,8 +1274,16 @@ class ModelsCatalogTest(ModelsCatalogDashboard):
                 "action": "refresh_models"})
             self.assertFalse(body["ok"], str(body))
             self.assertTrue(body.get("message"), str(body))
+            # vibe_web startet models_start_refresh_scheduler(); dessen
+            # Daemon-Thread kann den Cache mit einem neuen "stand" schreiben.
+            # Nur dieser flüchtige Zeitstempel wird ausgelassen, alle übrigen
+            # Inhalte (models, info, info_unvollstaendig, providers, ...)
+            # werden exakt verglichen.
             self.assertEqual(
-                before, cache_path.read_text(encoding="utf-8"),
+                {key: value for key, value in before.items() if key != "stand"},
+                {key: value for key, value in
+                 json.loads(cache_path.read_text(encoding="utf-8")).items()
+                 if key != "stand"},
                 "Ein fehlgeschlagener Refresh überschreibt den Cache nicht")
             self.assertEqual(
                 info_before, json.loads(
