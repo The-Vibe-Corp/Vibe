@@ -90,6 +90,7 @@ Living documentation: [Agents, models, and profiles](current/agents-models.md)
 - [V-010.md](V-010.md) — complete agent management
 - [V-011.md](V-011.md) — clean and document model catalog
 - [V-025.md](V-025.md) — invalid start agent in project selection
+- [GH-258.md](GH-258.md) — reworked, searchable model selection picker
 
 ### MCP servers
 

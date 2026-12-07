@@ -1,4 +1,4 @@
-"""Browserabnahme der Schnellfilter für Modellliste und Modell-Comboboxen (GH-131).
+"""Browserabnahme der Schnellfilter über der Modellliste (GH-131).
 
 Der Test startet das echte Nova-Dashboard auf einem eigenen Port, sperrt die
 ``/api/agents``-Antwort auf einen synthetischen Modellkatalog und prüft:
@@ -8,9 +8,8 @@ Der Test startet das echte Nova-Dashboard auf einem eigenen Port, sperrt die
 * Filter schließen Zeilen aus, verknüpfen sich per UND und mit dem
   Bestandsfilter „Nur konfigurierte Modelle“,
 * Zurücksetzen löscht alle Schnellfilter,
-* jede Modell-Combobox trägt die Filter innerhalb ihres Dropdowns,
-* die Suche wirkt vor den Filtern (Schnittmenge),
-* Listenfilter und Combobox-Filter teilen denselben Zustand,
+* die Modell-Combobox (GH-258) trägt keine Schnellfilter mehr und filtert
+  weiterhin über die Volltextsuche,
 * die Bedienung funktioniert auf schmalen Viewports.
 
 Aufruf: python3 -m unittest tests.browser.test_quick_filters_ui -v
@@ -403,15 +402,17 @@ class QuickFiltersBrowserTest(unittest.TestCase):
             state="visible", timeout=10_000)
 
     def mount_sidebar_combo(self):
-        """Hängt eine Modell-Combobox mit denselben Details in die Edit-View."""
+        """Hängt eine Modell-Combobox in die Edit-View.
+
+        GH-258: Der frühere Optionsparameter ``quickFilterDetails`` ist
+        entfallen; die Modell-Combobox trägt keine Schnellfilter mehr.
+        """
         self.page.evaluate(
-            """payload => {
-                 var combo = NV.modelCombobox(payload.models, '', {
-                   quickFilterDetails: payload.details
-                 });
+            """models => {
+                 var combo = NV.modelCombobox(models, '');
                  NV.editView.open({title: 'Modellfilter', content: combo});
                }""",
-            {"models": ALL_IDS, "details": MODEL_DETAILS})
+            ALL_IDS)
         aside = self.page.locator("aside[data-nv-editview]")
         aside.wait_for(state="visible", timeout=15000)
         combo = aside.locator("div[data-nv-combobox]").first
@@ -514,36 +515,28 @@ class QuickFiltersBrowserTest(unittest.TestCase):
             "Nach dem Reset sind noch Filter gesetzt: %r" % values)
         self.assert_no_page_errors()
 
-    def test_sidebar_combobox_carries_the_filters_inside_its_dropdown(self):
-        """Die Edit-View-Combobox trägt dieselben Filter innerhalb des Dropdowns."""
+    def test_model_combobox_has_no_quick_filters(self):
+        """GH-258: Die Modell-Combobox trägt keine Schnellfilter mehr."""
         self.open_settings()
         aside, combo = self.mount_sidebar_combo()
-        bar = combo.locator("div[data-nv-quick-filters]")
-        self.assertTrue(bar.count() == 1,
-                        "Die Combobox in der Seitenleiste hat keine Schnellfilter")
-        inside = bar.evaluate(
-            """(bar, list) => !!(bar.compareDocumentPosition(list)
-                 & Node.DOCUMENT_POSITION_FOLLOWING)""",
-            combo.locator("ul[data-nv-combobox-list]").element_handle())
-        self.assertTrue(inside,
-                        "Die Filter liegen nicht vor der Optionsliste der Combobox")
-        for value in ("Alpha AI", "Beta Labs", "kostenlos", "128.000 Token"):
-            self.assertIsNotNone(
-                self.find_filter(bar, value),
-                "Der Combobox-Filter bietet %r nicht an: %r"
-                % (value, self.options(bar)))
+        self.assertEqual(
+            0, combo.locator("div[data-nv-quick-filters]").count(),
+            "Die Modell-Combobox enthält noch Schnellfilter-Boxen")
+        self.assertEqual(
+            0, combo.locator("select[data-nv-quick-filter]").count(),
+            "Die Modell-Combobox enthält noch Schnellfilter-Selects")
+        self.assertIsNotNone(
+            combo.get_attribute("data-nv-model-picker"),
+            "Die Modell-Combobox nutzt nicht den neuen Modell-Picker")
         self.open_combo(combo)
         self.assertEqual(set(ALL_IDS), self.combo_ids(combo),
                          "Die Combobox zeigt nicht dieselben Modelle")
         self.assert_no_page_errors()
 
-    def test_search_runs_before_quick_filters(self):
-        """Erst die Suche, dann die Filter: nur die Schnittmenge bleibt sichtbar."""
+    def test_model_combobox_search_filters_the_options(self):
+        """Die Modell-Combobox filtert ihre Liste weiterhin über die Suche."""
         self.open_settings()
         aside, combo = self.mount_sidebar_combo()
-        bar = combo.locator("div[data-nv-quick-filters]")
-        self.assertTrue(bar.count() == 1,
-                        "Die Combobox hat keine Schnellfilter im Dropdown")
         self.open_combo(combo)
         combo.locator("input[data-nv-combobox-input]").fill("qf/b")
         self.wait_until(
@@ -551,73 +544,6 @@ class QuickFiltersBrowserTest(unittest.TestCase):
             timeout=5,
             message="Die ID-Teilzeichenfolge 'qf/b' filtert die Modellliste "
                     "nicht auf qf/beta: %r" % self.combo_ids(combo))
-
-        self.set_filter_value(bar, "Alpha AI")
-        self.wait_until(
-            lambda: self.combo_ids(combo) == set(),
-            timeout=5,
-            message="Ein Modell ohne Treffer in der Suche bleibt trotz Filter "
-                    "sichtbar: %r" % self.combo_ids(combo))
-        self.set_filter_value(bar, "Beta Labs")
-        self.wait_until(
-            lambda: self.combo_ids(combo) == {"qf/beta"},
-            timeout=5,
-            message="Das Modell, das Suche und Filter erfüllt, fehlt: %r"
-            % self.combo_ids(combo))
-        self.set_filter_value(bar, "200.000 Token")
-        self.wait_until(
-            lambda: self.combo_ids(combo) == {"qf/beta"},
-            timeout=5,
-            message="Ein zweiter Filter wird in der Combobox nicht verknüpft: %r"
-            % self.combo_ids(combo))
-        self.assert_no_page_errors()
-
-    def test_list_and_combobox_share_one_filter_state(self):
-        """Dieselbe Achse ist in Liste und Combobox synchron und resetbar."""
-        section, bar = self.open_models()
-        aside, combo = self.mount_sidebar_combo()
-        combo_bar = combo.locator("div[data-nv-quick-filters]")
-        self.assertTrue(combo_bar.count() == 1,
-                        "Die Combobox hat keine Schnellfilter im Dropdown")
-
-        key = self.set_filter_value(bar, "Beta Labs")
-        self.wait_until(
-            lambda: self.visible_ids(section) == {"qf/beta", "qf/gamma"},
-            message="Der Listenfilter wirkt nicht")
-
-        list_value = bar.locator(
-            "select[data-nv-quick-filter='%s']" % key).input_value()
-
-        def combo_synced():
-            node = combo_bar.locator("select[data-nv-quick-filter='%s']" % key)
-            return node.count() == 1 and node.input_value() == list_value
-
-        self.wait_until(
-            combo_synced, timeout=5,
-            message="Der Combobox-Filter spiegelt den Listenfilter nicht")
-        self.open_combo(combo)
-        self.assertEqual(
-            {"qf/beta", "qf/gamma"}, self.combo_ids(combo),
-            "Die Combobox ignorent den gemeinsamen Filterzustand")
-
-        self.set_filter_value(combo_bar, "Alpha AI")
-        self.wait_until(
-            lambda: self.visible_ids(section) == {"qf/alpha"},
-            message="Ein Filterwechsel in der Combobox aktualisiert die Liste nicht")
-        self.assertEqual(
-            combo_bar.locator(
-                "select[data-nv-quick-filter='%s']" % key).input_value(),
-            bar.locator(
-                "select[data-nv-quick-filter='%s']" % key).input_value(),
-            "Die Liste spiegelt den Combobox-Filter nicht")
-
-        combo_reset = combo_bar.locator("button[data-nv-quick-filter-reset]")
-        self.assertTrue(combo_reset.count() == 1,
-                        "Die Combobox bietet keinen gemeinsamen Reset")
-        combo_reset.click()
-        self.wait_until(
-            lambda: set(ALL_IDS) == self.visible_ids(section),
-            message="Der Reset in der Combobox löscht die Listenfilter nicht")
         self.assert_no_page_errors()
 
     def test_profiles_section_is_removed_from_settings(self):
@@ -713,32 +639,6 @@ class QuickFiltersBrowserTest(unittest.TestCase):
                 self.find_filter(bar, value),
                 "Ein Filterwert eines verfügbaren Modells fehlt: %r — %r"
                 % (value, self.options(bar)))
-
-        self.page.evaluate(
-            """variant => {
-                 var combo = NV.modelCombobox(variant.models, '', {
-                   quickFilterDetails: variant.details
-                 });
-                 NV.editView.open({title: 'Modellfilter', content: combo});
-               }""",
-            {"models": ALL_IDS, "details": details})
-        aside = self.page.locator("aside[data-nv-editview]")
-        aside.wait_for(state="visible", timeout=15000)
-        combo = aside.locator("div[data-nv-combobox]").first
-        combo.wait_for(state="visible", timeout=15000)
-        combo_bar = combo.locator("div[data-nv-quick-filters]")
-        self.wait_until(
-            lambda: combo_bar.count() == 1, timeout=5,
-            message="Die Combobox in der Seitenleiste hat keine Schnellfilter")
-        self.assertFalse(
-            has_ghost_value(combo_bar),
-            "Die Combobox bietet Werte eines nicht verfügbaren Modells an: %r"
-            % self.options(combo_bar))
-        for value in ("Alpha AI", "128.000 Token"):
-            self.assertIsNotNone(
-                self.find_filter(combo_bar, value),
-                "Der Combobox fehlen Filterwerte verfügbarer Modelle: %r — %r"
-                % (value, self.options(combo_bar)))
         self.assert_no_page_errors()
 
     def test_max_output_axis_reads_backend_shaped_values(self):
@@ -801,28 +701,6 @@ class QuickFiltersBrowserTest(unittest.TestCase):
                 message="Der Ausgabefilter %r zeigt nicht %r, sondern %r"
                 % (value, sorted(expected), sorted(self.visible_ids(section))))
             self.set_filter(bar, found["key"], "")
-
-        self.page.evaluate(
-            """variant => {
-                 var combo = NV.modelCombobox(variant.models, '', {
-                   quickFilterDetails: variant.details
-                 });
-                 NV.editView.open({title: 'Modellfilter', content: combo});
-               }""",
-            {"models": ALL_IDS, "details": details})
-        aside = self.page.locator("aside[data-nv-editview]")
-        aside.wait_for(state="visible", timeout=15000)
-        combo = aside.locator("div[data-nv-combobox]").first
-        combo.wait_for(state="visible", timeout=15000)
-        combo_bar = combo.locator("div[data-nv-quick-filters]")
-        self.wait_until(
-            lambda: combo_bar.count() == 1, timeout=5,
-            message="Die Combobox in der Seitenleiste hat keine Schnellfilter")
-        for value in outputs:
-            self.assertIsNotNone(
-                self.find_filter(combo_bar, value),
-                "Der Combobox fehlt der Ausgabewert %r aus Backend-Daten: %r"
-                % (value, self.options(combo_bar)))
         self.assert_no_page_errors()
 
 

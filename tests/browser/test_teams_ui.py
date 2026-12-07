@@ -687,6 +687,18 @@ class TeamsBrowserTest(unittest.TestCase):
 
         model = editor.locator("[data-nv-team-agent-model='tester']")
         model.wait_for(state="visible", timeout=20000)
+        self.assertIsNotNone(
+            model.get_attribute("data-nv-model-picker"),
+            "GH-258: Die Team-Modellüberschreibung nutzt nicht den "
+            "neuen Modell-Picker")
+        self.assertEqual(
+            0, model.locator("div[data-nv-quick-filters]").count(),
+            "GH-258: Die Team-Modellüberschreibung enthält noch "
+            "Quick-Filter-Boxen")
+        self.assertEqual(
+            0, model.locator("select[data-nv-quick-filter]").count(),
+            "GH-258: Die Team-Modellüberschreibung enthält noch "
+            "Quick-Filter-Selects")
         self.select_combobox(model, "opencode/tester-modell")
         marker = editor.locator("[data-nv-team-override='tester']")
         self.wait_until(
@@ -831,6 +843,21 @@ class TeamsBrowserTest(unittest.TestCase):
                 "[data-nv-team-opencode-model-input='explore']")
             .get_attribute("data-nv-value"),
             "Das aktivierte explore-Modell erbt nicht das Vibe-Modell")
+        for role, locator in (("general", general_model),
+                              ("explore", editor.locator(
+                                  "[data-nv-team-opencode-model-input='explore']"))):
+            self.assertIsNotNone(
+                locator.get_attribute("data-nv-model-picker"),
+                "GH-258: Die opencode-Modellauswahl %r nutzt nicht den "
+                "neuen Modell-Picker" % role)
+            self.assertEqual(
+                0, locator.locator("div[data-nv-quick-filters]").count(),
+                "GH-258: Die opencode-Modellauswahl %r enthält noch "
+                "Quick-Filter-Boxen" % role)
+            self.assertEqual(
+                0, locator.locator("select[data-nv-quick-filter]").count(),
+                "GH-258: Die opencode-Modellauswahl %r enthält noch "
+                "Quick-Filter-Selects" % role)
         self.assert_clean_page()
 
     def test_opencode_rows_hidden_for_non_opencode_harness(self):

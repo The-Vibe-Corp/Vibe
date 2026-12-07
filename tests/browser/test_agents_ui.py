@@ -620,6 +620,15 @@ class WizardCreateTest(Ap22AgentsBrowserTest):
         self.assertIn("opencode/vibe-modell", options,
                       "Die Modell-Combobox bietet die verbundenen Modelle "
                       "nicht an: " + repr(options))
+        self.assertIsNotNone(
+            model.get_attribute("data-nv-model-picker"),
+            "GH-258: Die Wizard-Modellauswahl nutzt nicht den neuen Modell-Picker")
+        self.assertEqual(
+            0, model.locator("div[data-nv-quick-filters]").count(),
+            "GH-258: Die Wizard-Modellauswahl enthält noch Quick-Filter-Boxen")
+        self.assertEqual(
+            0, model.locator("select[data-nv-quick-filter]").count(),
+            "GH-258: Die Wizard-Modellauswahl enthält noch Quick-Filter-Selects")
 
     def test_prompt_template_fills_the_prompt_field(self):
         """Vorbedingung: Wizard mit Name und Beschreibung.
@@ -784,6 +793,42 @@ class StructuredEditorTest(Ap22AgentsBrowserTest):
             "Globaler Prompt.",
             editor.locator("textarea[data-nv-field='prompt']").input_value(),
             "Der Editor zeigt den Prompt nicht")
+
+    def test_editor_model_combobox_has_no_quick_filters_and_filters(self):
+        """GH-258: Auch die Editor-Modellauswahl ist ein reiner Modell-Picker.
+
+        Erwartung: Die Combobox trägt ``data-nv-model-picker``, enthält weder
+        ``div[data-nv-quick-filters]`` noch ``select[data-nv-quick-filter]``
+        und filtert ihre Optionsliste weiterhin über die Volltextsuche.
+        """
+        self.open_editor("tester")
+        editor = self.page.locator("[data-nv-agent-editor]")
+        model = editor.locator(
+            "div[data-nv-combobox][data-nv-field='model']")
+        model.wait_for(state="visible", timeout=20000)
+        self.assertIsNotNone(
+            model.get_attribute("data-nv-model-picker"),
+            "Die Editor-Modellauswahl nutzt nicht den neuen Modell-Picker")
+        self.assertEqual(
+            0, model.locator("div[data-nv-quick-filters]").count(),
+            "Die Editor-Modellauswahl enthält noch Quick-Filter-Boxen")
+        self.assertEqual(
+            0, model.locator("select[data-nv-quick-filter]").count(),
+            "Die Editor-Modellauswahl enthält noch Quick-Filter-Selects")
+
+        model.locator("input[data-nv-combobox-input]").click()
+        model.locator("input[data-nv-combobox-input]").fill("schnell")
+
+        def only_schnell():
+            texts = [text.strip() for text in model.locator(
+                "li[data-nv-combobox-option]").all_inner_texts()]
+            offered = [text for text in texts if text.startswith("opencode/")]
+            return offered == ["opencode/schnell-modell"]
+
+        self.wait_until(
+            only_schnell, timeout=10,
+            message="Die Editor-Modellauswahl filtert nicht über die Suche")
+        self.assert_clean_page()
 
     def test_save_persists_the_description_across_reload(self):
         """Vorbedingung: Editor ``tester``.
