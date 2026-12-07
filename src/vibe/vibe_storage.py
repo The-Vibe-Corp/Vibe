@@ -473,17 +473,26 @@ def fsync_dir(directory: str) -> None:
 
 
 def _stage_bytes(directory: str, data: bytes, mode: int) -> str:
+    """Schreibt ``data`` in eine temporäre Datei und liefert deren Pfad.
+
+    Fängt keine Ausnahme; ein Fehler propagiert unverändert. Scheitert der
+    Aufbau, entfernt das ``finally`` die temporäre Datei best effort über
+    :func:`discard_quiet`; ein Aufräumfehler verdeckt den Originalfehler
+    nicht.
+    """
     fd, tmp = tempfile.mkstemp(prefix=TMP_PREFIX, suffix=TMP_SUFFIX, dir=directory)
+    ok = False
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
         os.chmod(tmp, mode)
+        ok = True
         return tmp
-    except BaseException:  # Bewusst auch bei Abbrüchen aufräumen.
-        discard_quiet(tmp)
-        raise
+    finally:
+        if not ok:
+            discard_quiet(tmp)
 
 
 def discard_quiet(target: str) -> None:
@@ -533,17 +542,25 @@ def discard_staged(staged: str) -> None:
 
 
 def commit_staged(staged: str, path: str, expected: Any = None, fsync: bool = True) -> Snapshot:
-    """Ersetzt ``path`` durch eine zuvor geschriebene temporäre Datei."""
+    """Ersetzt ``path`` durch eine zuvor geschriebene temporäre Datei.
+
+    Fängt keine Ausnahme; scheitert ``os.replace``, propagiert der Fehler
+    unverändert und das ``finally`` entfernt die gestagte Datei best effort
+    über :func:`discard_quiet`; ein Aufräumfehler verdeckt den Originalfehler
+    nicht.
+    """
     path = os.fspath(path)
     directory = os.path.dirname(os.path.abspath(path))
     with locked(path):
         current = read_snapshot(path)
         check_expected(path, current, expected)
+        replaced = False
         try:
             os.replace(staged, path)
-        except BaseException:
-            discard_staged(staged)
-            raise
+            replaced = True
+        finally:
+            if not replaced:
+                discard_quiet(staged)
         if fsync:
             fsync_dir(directory)
     return read_snapshot(path)
@@ -552,20 +569,28 @@ def commit_staged(staged: str, path: str, expected: Any = None, fsync: bool = Tr
 def _commit_locked(
     path: str, data: Any, expected: Any, mode: Optional[int]
 ) -> tuple[Snapshot, Snapshot]:
-    """Ersetzen, während ``locked(path)`` bereits gehalten wird."""
+    """Ersetzen, während ``locked(path)`` bereits gehalten wird.
+
+    Fängt keine Ausnahme; scheitert die erneute Erwartungsprüfung oder
+    ``os.replace``, propagiert der Fehler unverändert und das ``finally``
+    entfernt die gestagte Datei best effort über :func:`discard_quiet`; ein
+    Aufräumfehler verdeckt den Originalfehler nicht.
+    """
     directory = os.path.dirname(os.path.abspath(path))
     current = read_snapshot(path)
     check_expected(path, current, expected)
     if mode is None:
         mode = current.mode if current.exists and current.mode is not None else 0o644
     staged = _stage_bytes(directory, bytes(data), mode)
+    replaced = False
     try:
         # Erneut prüfen: Auch ein Schreiber ohne diese Sperre wird erkannt.
         check_expected(path, read_snapshot(path), expected)
         os.replace(staged, path)
-    except BaseException:
-        discard_staged(staged)
-        raise
+        replaced = True
+    finally:
+        if not replaced:
+            discard_quiet(staged)
     fsync_dir(directory)
     return read_snapshot(path), current
 
@@ -656,6 +681,11 @@ def backup_bytes(
     Datei wird mit ``O_CREAT|O_EXCL`` angelegt; bei einer Kollision (gleicher
     Name) wird mit einem Zähler erneut versucht. ``mode=0600`` ist eine
     bestmögliche Einschränkung, keine Garantie auf FUSE/NTFS.
+
+    Fängt keine Ausnahme; scheitert das Schreiben, propagiert der Fehler
+    unverändert und das ``finally`` entfernt den Sicherungskandidaten best
+    effort über :func:`discard_quiet`; ein Aufräumfehler verdeckt den
+    Originalfehler nicht.
     """
     backup_dir = os.fspath(backup_dir)
     os.makedirs(backup_dir, exist_ok=True)
@@ -675,6 +705,7 @@ def backup_bytes(
             continue
         except OSError as error:
             raise BackupError(f"Sicherung nicht möglich ({backup_dir}): {error}") from error
+        written = False
         try:
             with os.fdopen(fd, "wb") as handle:
                 handle.write(bytes(data))
@@ -684,9 +715,10 @@ def backup_bytes(
                 os.chmod(candidate, mode)
             except OSError:
                 pass
-        except BaseException:
-            discard_staged(candidate)
-            raise
+            written = True
+        finally:
+            if not written:
+                discard_quiet(candidate)
         fsync_dir(backup_dir)
         return candidate
     raise BackupError("Keine freie Sicherungsdatei nach 100 Versuchen in " + backup_dir)

@@ -75,7 +75,7 @@ class DashboardFixture(unittest.TestCase):
 
     @classmethod
     def start_server(cls):
-        cls.tmp = tempfile.TemporaryDirectory()
+        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         cls.root = Path(cls.tmp.name)
         cls.project = cls.root / "proj"
         (cls.project / ".vibe").mkdir(parents=True)
@@ -937,7 +937,7 @@ class BackendContractsDashboard(unittest.TestCase):
 
     @classmethod
     def start_server(cls):
-        cls.tmp = tempfile.TemporaryDirectory()
+        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         cls.root = Path(cls.tmp.name)
         cls.project = cls.root / "proj"
         (cls.project / ".vibe").mkdir(parents=True)

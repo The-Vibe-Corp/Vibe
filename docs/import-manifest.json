@@ -16,6 +16,38 @@
    "grund": "GH-264 (Move model list): Die Modellliste zieht aus den Einstellungen in den neuen Reiter #/models von Agenten & Teams. bin/web/nova-settings-models.js heisst jetzt bin/web/nova-models.js; der Import wandert von nova-settings.js zu nova-agents.js, die Static-Route und WEB_FILES folgen der Umbenennung. Die Einstellungen verlieren Sektion und Navigationslink models; der Feature-Schalter models steuert den Reiter. Werkzeugleiste, Stand-Zeile, Schnellfilter, Bestandsfilter und horizontal scrollbare Tabelle sind in der neuen Ansicht sichtbar. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
   },
   {
+   "arbeitspaket": "GH-192",
+   "dateien": [
+    "src/vibe/vibe_storage.py"
+   ],
+   "datum": "2026-12-07",
+   "grund": "GH-192: Die vier breiten Ausnahmebehandler (except BaseException) in src/vibe/vibe_storage.py sind entfernt: _stage_bytes, commit_staged, _commit_locked und backup_bytes raeumen nur noch in einem bedingten finally mit Erfolgs-Flag und dem best-effort-Helfer discard_quiet auf. Es wird keine Ausnahme mehr gefangen; OSError, KeyboardInterrupt, SystemExit und Programmierfehler propagieren unveraendert, ein Aufraeumfehler verdeckt den Originalfehler nicht. Rueckgabewerte, Zielinhalte, Sperr- und Erwartungslogik sowie das Verhalten bei os._exit bleiben unveraendert. Groesse und SHA-256 von src/vibe/vibe_storage.py wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-191",
+   "dateien": [
+    "src/vibe/vibe_sandbox.py"
+   ],
+   "datum": "2026-12-07",
+   "grund": "GH-191: bwrap_argv in src/vibe/vibe_sandbox.py ist aus einer 207-zeiligen Funktion in eine kurze Orchestrierungsfassade (51 Zeilen inkl. Signatur und Docstring) zerlegt. Die drei sicherheitsrelevanten Belange sind getrennt: Pfadvalidierung (_runtime_paths, _write_directories, _state_homes), Toolfreigaben (_tool_devices, _device_bindings) und Argumentaufbau (_base_arguments, _write_bindings, _runtime_bindings, _guard_bindings, _credential_bindings, _environment_arguments). Signatur, Reihenfolge der Seiteneffekte, erzeugte Argumentliste, Fehlertypen und Meldungen bleiben unverändert. Größe und SHA-256 von src/vibe/vibe_sandbox.py wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-188",
+   "dateien": [
+    "src/vibe/vibe_paths.py"
+   ],
+   "datum": "2026-12-07",
+   "grund": "GH-188: resolve() in src/vibe/vibe_paths.py ist aus einer 133-zeiligen Funktion in getrennte Stufen zerlegt: _load_layers (Konfigurationsdatei, Laden, Profilauswahl, profiles-Abschnitt und ui.json-Merge), _resolve_path_roles (workspace/install/runtime/state/data), _refuse_productive_overlap (Dev-Profil-Konfliktprüfung) und _validate_settings (Ports, Bindung, Container, Agenten- und Quellordner). resolve() bleibt die einzige öffentliche Fassade und konstruiert das unveränderliche Paths; Reihenfolge, Meldungen, Fehlertypen und Schichtpriorität sind unverändert. Größe und SHA-256 von src/vibe/vibe_paths.py wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-187",
+   "dateien": [
+    "src/vibe/vibe_mcp.py"
+   ],
+   "datum": "2026-12-07",
+   "grund": "GH-187: test_local und test_remote in src/vibe/vibe_mcp.py sind in getrennte Helfer für Transport, MCP-Handshake und Diagnose aufgeteilt (lokaler _LocalTransport mit _local_initialize/_local_tools/_local_no_reply; entfernter _RemoteTransport mit _remote_initialize/_remote_tools und _remote_http_failure/_remote_url_failure/_remote_failure). Alle Ergebniswerte, Meldungen, Reihenfolgen und die Redaktions-/Kürzungsregeln bleiben unverändert. Größe und SHA-256 von src/vibe/vibe_mcp.py wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-186",
    "dateien": [
     "src/vibe/vibe_github.py"
@@ -2847,9 +2879,9 @@
    "sha256": "47e8176af9a3f417ac4d8e546dbebdddb8ffa9da78ad47315b5ad47e666eac1e"
   },
   {
-   "bytes": 56749,
+   "bytes": 58825,
    "path": "src/vibe/vibe_mcp.py",
-   "sha256": "5922915859bea98942c9bb7d9ae39abe7835b8498448f58cc5b1b5adc222fd0b"
+   "sha256": "3dc09a7a38608cf13037d882cbfa9c0986819197443ebbdfc073b204e53739ca"
   },
   {
    "bytes": 51999,
@@ -2867,9 +2899,9 @@
    "sha256": "32dd296b950ef7f11f1f49043436f11377386ed374caa1e2df58a855cda79a26"
   },
   {
-   "bytes": 26307,
+   "bytes": 28793,
    "path": "src/vibe/vibe_paths.py",
-   "sha256": "fcccd0d313c3cba9c4cab4a7a2192989668f69c8b992dad97b7405a6b27b49d4"
+   "sha256": "c701a170f32b5dd5485b5408f48349d3937dac8f9126b38302e6aa5b167c4b28"
   },
   {
    "bytes": 5908,
@@ -2912,9 +2944,9 @@
    "sha256": "6e7de23ec6d5d9d04562b016ce0eb9deeef42e89e416a079106e8f8dd82178a1"
   },
   {
-   "bytes": 55660,
+   "bytes": 58101,
    "path": "src/vibe/vibe_sandbox.py",
-   "sha256": "2401eaa4d3abfc9db60bdbf8153737b4b019982aec03039270840350364b89e1"
+   "sha256": "5252d227f14b2a5f3a5957f417a0becaeecfb78c9106cec80c0f76dd5e58d03f"
   },
   {
    "bytes": 27743,
@@ -2927,9 +2959,9 @@
    "sha256": "307775f7e176d85b383610ad1c0fa1746737780158637683fdb94a63756f1405"
   },
   {
-   "bytes": 30190,
+   "bytes": 31431,
    "path": "src/vibe/vibe_storage.py",
-   "sha256": "856749f3fcd0af3a299b205f6a633b0ce613a197d0194ae9e940a139a5bb85f7"
+   "sha256": "46a792f263e597e99489c7d4d319761e995ca0af177f3a29c8e50377f9218e75"
   },
   {
    "bytes": 14526,

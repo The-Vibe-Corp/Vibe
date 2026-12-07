@@ -434,6 +434,42 @@ class PathResolutionTest(unittest.TestCase):
         self.assertEqual(result.ui_port, 9303)
         self.assertEqual(result.runtime, str(self.root / "runtime"))
 
+    def test_profile_selection_follows_the_configuration_priority(self):
+        write_config(self.home / ".config" / "vibe" / "config.json", {"profile": "dev"})
+
+        from_config = self.resolve(environ={"VIBE": str(self.root / "config-dev")})
+        self.assertEqual(from_config.profile, "dev")
+
+        from_env = self.resolve(environ={"VIBE": str(self.workspace), "VIBE_PROFILE": "prod"})
+        self.assertEqual(from_env.profile, "prod")
+
+        explicit = self.resolve(
+            environ={"VIBE": str(self.root / "explicit-dev"), "VIBE_PROFILE": "prod"},
+            profile="dev",
+        )
+        self.assertEqual(explicit.profile, "dev")
+
+    def test_unknown_profile_is_rejected(self):
+        for environ, kwargs in (
+            ({"VIBE_PROFILE": "staging"}, {}),
+            ({"VIBE": str(self.workspace)}, {"profile": "staging"}),
+        ):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(self.paths.ConfigError) as raised:
+                    self.resolve(environ=environ, **kwargs)
+                self.assertIn("Profil", str(raised.exception))
+
+    def test_invalid_container_and_path_values_are_rejected(self):
+        for environ, message in (
+            ({"VIBE_CONTAINER": "zwei worte"}, "Container-Name"),
+            ({"VIBE_AGENTS_DIR": "   "}, "Agentenordner"),
+            ({"VIBE": "zeile\numbruch"}, "Arbeitsbereich"),
+        ):
+            with self.subTest(environ=environ):
+                with self.assertRaises(self.paths.ConfigError) as raised:
+                    self.resolve(environ={"VIBE": str(self.workspace), **environ})
+                self.assertIn(message, str(raised.exception))
+
     def test_dev_profile_does_not_touch_the_productive_workspace(self):
         prod = self.root / "prod"
         prod_runtime = prod / "_logs"

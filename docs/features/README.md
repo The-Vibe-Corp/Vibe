@@ -100,6 +100,7 @@ Living documentation: [MCP servers](current/mcp.md)
 - [V-013.md](V-013.md) — lossless MCP configuration editing
 - [V-014.md](V-014.md) — robust bounded MCP connection tests
 - [GH-224.md](GH-224.md) — disabled MCP servers cannot be called; version-free adapter
+- [GH-187.md](GH-187.md) — separate transport, handshake, and diagnostics in the MCP test code
 
 ### Agent runs and output
 
@@ -157,10 +158,12 @@ Living documentation: [Security, permissions, and sandbox](current/security-sand
 - [B7-subagent-permissions.md](B7-subagent-permissions.md) — subagent rights in template rendering
 - [F3.md](F3.md) — dynamic write permissions per project
 - [F7.md](F7.md) — sandbox for shell and build tools
+- [GH-191.md](GH-191.md) — separate argument construction, path validation, and tool permissions in `bwrap_argv`
 - [GH-216.md](GH-216.md) — existing sandbox DB no longer inherits unsupported migrations
 - [V-003.md](V-003.md) — secure process calls and inputs
 - [V-004.md](V-004.md) — secure web API, add health endpoint
 - [V-005.md](V-005.md) — atomic file access and safe backups
+- [GH-192.md](GH-192.md) — storage failure paths cleaned up in `finally`, no broad handlers
 - [fix-opencode-password-env.md](fix-opencode-password-env.md) — inherited password blocked private server
 
 ### Installation, update, and release
@@ -232,6 +235,7 @@ No living documentation yet.
 - [GH-145.md](GH-145.md) — unit-test baseline cleanup and stale-contract migration
 - [GH-159.md](GH-159.md) — prune dead baseline entries and de-flake a preflight timing bound
 - [GH-185.md](GH-185.md) — split the `vibe_core` god module into domain modules with a thin facade
+- [GH-188.md](GH-188.md) — separate loading, profile resolution, and validation in `vibe_paths.resolve()`
 
 ## Reused ticket IDs and naming collisions
 

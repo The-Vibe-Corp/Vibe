@@ -474,6 +474,172 @@ def _productive_reference(
     return workspace, install, runtime, state, data
 
 
+@dataclass(frozen=True)
+class _ConfigLayers:
+    """Geladene Konfiguration: Datei, Grundwerte, Profil und zusammengeführte Werte."""
+
+    config_file: str
+    base_config: Mapping[str, Any]
+    profile: str
+    config: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class _PathRoles:
+    """Die fünf aufgelösten Pfadrollen eines Aufrufs."""
+
+    workspace: str
+    install: str
+    runtime: str
+    state: str
+    data: str
+
+
+@dataclass(frozen=True)
+class _Settings:
+    """Validierte Ports, Bind-Adresse, Container, Agenten- und Quellordner."""
+
+    ui_port: int
+    opencode_port: int
+    ui_bind: str
+    container: str
+    agents_dir: str
+    source: str
+
+
+def _load_layers(
+    overrides: Mapping[str, Any],
+    environ: Mapping[str, str],
+    extra_config: Optional[Mapping[str, Any]],
+    home: str,
+) -> _ConfigLayers:
+    """Lädt die Konfigurationsschichten in der dokumentierten Priorität.
+
+    Defaults und die persönliche Datei bilden die Grundlage; der
+    Profilabschnitt wird darübergelegt und ``ui.json`` (``extra_config``)
+    zuletzt, aber noch unter Umgebung und ausdrücklichen Übergaben.
+    """
+    config_file = (
+        _path(overrides["config_file"], "config_file", home)
+        if _given(overrides.get("config_file"))
+        else default_config_path(environ)
+    )
+    base_config = load_config(config_file, environ)
+    selected = _resolve_profile(overrides, environ, base_config)
+    config = _profile_config(base_config, selected, config_file)
+    if extra_config:
+        # AP13: ui.json liegt zwischen persönlicher Datei und Umgebung. Der
+        # Merge berührt nur die Arbeitskopie; base_config (Referenz für die
+        # Dev-Profil-Konfliktprüfung) bleibt unverändert.
+        config = {**config, **extra_config}
+    return _ConfigLayers(config_file, base_config, selected, config)
+
+
+def _resolve_path_roles(
+    layers: _ConfigLayers,
+    overrides: Mapping[str, Any],
+    environ: Mapping[str, str],
+    home: str,
+) -> _PathRoles:
+    """Löst Arbeitsbereich, Installation, Laufzeit, Zustand und Datenablage auf."""
+    workspace_default = (
+        default_dev_workspace(environ) if layers.profile == "dev" else default_workspace(environ)
+    )
+    workspace = _path(
+        _pick("workspace", overrides, environ, layers.config, workspace_default),
+        "Arbeitsbereich",
+        home,
+    )
+    install = _path(
+        _pick("install", overrides, environ, layers.config, os.path.join(workspace, "_toolchain")),
+        "Installationsordner",
+        home,
+    )
+    runtime = _path(
+        _pick("runtime", overrides, environ, layers.config, os.path.join(workspace, "_logs")),
+        "Laufzeitordner",
+        home,
+    )
+    state = _path(
+        _pick("state", overrides, environ, layers.config, install),
+        "Zustandsordner",
+        home,
+    )
+    data = _path(
+        _pick("data", overrides, environ, layers.config, os.path.join(workspace, "_data")),
+        "Datenablage",
+        home,
+    )
+    return _PathRoles(workspace, install, runtime, state, data)
+
+
+def _refuse_productive_overlap(
+    layers: _ConfigLayers,
+    roles: _PathRoles,
+    environ: Mapping[str, str],
+) -> None:
+    """Verhindert, dass ein Dev-Lauf Pfade der produktiven Instanz mitbenutzt."""
+    if layers.profile != "dev":
+        return
+    prod_workspace, prod_install, prod_runtime, prod_state, prod_data = _productive_reference(
+        layers.base_config, environ, layers.config_file
+    )
+    conflicts = [
+        f"{label} ({dev_path}, {variable})"
+        for label, dev_path, prod_path, variable in (
+            ("Installation", roles.install, prod_install, "VIBE_INSTALL"),
+            ("Laufzeit", roles.runtime, prod_runtime, "VIBE_RUNTIME"),
+            ("Zustand", roles.state, prod_state, "VIBE_STATE"),
+            ("Datenablage", roles.data, prod_data, "VIBE_DATA"),
+        )
+        if dev_path == prod_path
+    ]
+    if conflicts:
+        raise ConfigError(
+            "Das Dev-Profil würde Pfade des produktiven Arbeitsbereichs "
+            f"{prod_workspace} verwenden: "
+            + "; ".join(conflicts)
+            + f"; eigene Pfade in {layers.config_file} (profiles.dev) oder über die "
+            "genannten Umgebungsvariablen setzen"
+        )
+
+
+def _validate_settings(
+    layers: _ConfigLayers,
+    overrides: Mapping[str, Any],
+    environ: Mapping[str, str],
+    home: str,
+    source: Optional[str],
+) -> _Settings:
+    """Prüft Ports, Bindung, Container sowie Agenten- und Quellordner."""
+    ui_port = validate_port(
+        _pick("ui_port", overrides, environ, layers.config, PROFILE_UI_PORTS[layers.profile])
+    )
+    opencode_port = validate_port(
+        _pick(
+            "opencode_port",
+            overrides,
+            environ,
+            layers.config,
+            PROFILE_OPENCODE_PORTS[layers.profile],
+        )
+    )
+    ui_bind = validate_bind(_pick("ui_bind", overrides, environ, layers.config, DEFAULT_UI_BIND))
+    container = str(
+        _pick("container", overrides, environ, layers.config, DEFAULT_CONTAINER)
+    ).strip()
+    if not container or any(char.isspace() for char in container):
+        raise ConfigError(f"Container-Name ist leer oder enthält Leerraum: {container!r}")
+    agents_default = os.path.join(home, ".config", "opencode", "agents")
+    agents_dir = _path(
+        _pick("agents_dir", overrides, environ, layers.config, agents_default),
+        "Agentenordner",
+        home,
+    )
+    source_dir = _path(source if source is not None else source_root(), "Quellordner", home)
+    return _Settings(ui_port, opencode_port, ui_bind, container, agents_dir, source_dir)
+
+
 def resolve(
     profile: Optional[str] = None,
     overrides: Optional[Mapping[str, Any]] = None,
@@ -501,111 +667,26 @@ def resolve(
     if profile is not None:
         overrides["profile"] = profile
 
-    config_file = (
-        _path(overrides["config_file"], "config_file", home)
-        if _given(overrides.get("config_file"))
-        else default_config_path(environ)
-    )
-    base_config = load_config(config_file, environ)
-    selected = _resolve_profile(overrides, environ, base_config)
-    config = _profile_config(base_config, selected, config_file)
-    if extra_config:
-        # AP13: ui.json liegt zwischen persönlicher Datei und Umgebung. Der
-        # Merge berührt nur die Arbeitskopie; base_config (Referenz für die
-        # Dev-Profil-Konfliktprüfung) bleibt unverändert.
-        config = {**config, **extra_config}
-
-    workspace_default = (
-        default_dev_workspace(environ) if selected == "dev" else default_workspace(environ)
-    )
-    workspace = _path(
-        _pick("workspace", overrides, environ, config, workspace_default),
-        "Arbeitsbereich",
-        home,
-    )
-    install = _path(
-        _pick("install", overrides, environ, config, os.path.join(workspace, "_toolchain")),
-        "Installationsordner",
-        home,
-    )
-    runtime = _path(
-        _pick("runtime", overrides, environ, config, os.path.join(workspace, "_logs")),
-        "Laufzeitordner",
-        home,
-    )
-    state = _path(
-        _pick("state", overrides, environ, config, install),
-        "Zustandsordner",
-        home,
-    )
-    data = _path(
-        _pick("data", overrides, environ, config, os.path.join(workspace, "_data")),
-        "Datenablage",
-        home,
-    )
-
-    if selected == "dev":
-        prod_workspace, prod_install, prod_runtime, prod_state, prod_data = _productive_reference(
-            base_config, environ, config_file
-        )
-        conflicts = [
-            f"{label} ({dev_path}, {variable})"
-            for label, dev_path, prod_path, variable in (
-                ("Installation", install, prod_install, "VIBE_INSTALL"),
-                ("Laufzeit", runtime, prod_runtime, "VIBE_RUNTIME"),
-                ("Zustand", state, prod_state, "VIBE_STATE"),
-                ("Datenablage", data, prod_data, "VIBE_DATA"),
-            )
-            if dev_path == prod_path
-        ]
-        if conflicts:
-            raise ConfigError(
-                "Das Dev-Profil würde Pfade des produktiven Arbeitsbereichs "
-                f"{prod_workspace} verwenden: "
-                + "; ".join(conflicts)
-                + f"; eigene Pfade in {config_file} (profiles.dev) oder über die "
-                "genannten Umgebungsvariablen setzen"
-            )
-
-    ui_port = validate_port(
-        _pick("ui_port", overrides, environ, config, PROFILE_UI_PORTS[selected])
-    )
-    opencode_port = validate_port(
-        _pick(
-            "opencode_port",
-            overrides,
-            environ,
-            config,
-            PROFILE_OPENCODE_PORTS[selected],
-        )
-    )
-    ui_bind = validate_bind(_pick("ui_bind", overrides, environ, config, DEFAULT_UI_BIND))
-    container = str(_pick("container", overrides, environ, config, DEFAULT_CONTAINER)).strip()
-    if not container or any(char.isspace() for char in container):
-        raise ConfigError(f"Container-Name ist leer oder enthält Leerraum: {container!r}")
-    agents_default = os.path.join(home, ".config", "opencode", "agents")
-    agents_dir = _path(
-        _pick("agents_dir", overrides, environ, config, agents_default),
-        "Agentenordner",
-        home,
-    )
-    source_dir = _path(source if source is not None else source_root(), "Quellordner", home)
+    layers = _load_layers(overrides, environ, extra_config, home)
+    roles = _resolve_path_roles(layers, overrides, environ, home)
+    _refuse_productive_overlap(layers, roles, environ)
+    settings = _validate_settings(layers, overrides, environ, home, source)
 
     return Paths(
-        profile=selected,
-        workspace=workspace,
-        source=source_dir,
-        install=install,
-        runtime=runtime,
-        state=state,
-        data=data,
-        code_bin=os.path.join(source_dir, "bin"),
-        config_file=config_file,
-        agents_dir=agents_dir,
-        ui_port=ui_port,
-        opencode_port=opencode_port,
-        ui_bind=ui_bind,
-        container=container,
+        profile=layers.profile,
+        workspace=roles.workspace,
+        source=settings.source,
+        install=roles.install,
+        runtime=roles.runtime,
+        state=roles.state,
+        data=roles.data,
+        code_bin=os.path.join(settings.source, "bin"),
+        config_file=layers.config_file,
+        agents_dir=settings.agents_dir,
+        ui_port=settings.ui_port,
+        opencode_port=settings.opencode_port,
+        ui_bind=settings.ui_bind,
+        container=settings.container,
     )
 
 
