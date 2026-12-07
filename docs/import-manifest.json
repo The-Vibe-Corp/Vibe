@@ -2547,6 +2547,14 @@
    ],
    "datum": "2026-12-06",
    "grund": "GH-237 (RUN-103): Der Prozesslebenszyklus des Agenten liegt in der Klasse AgentProcess mit dem Modul-Singleton _active_agent; die Modul-Globals AGENT_PID, _AGENT_PROC und EXTERN_ENDED entfallen, der Signalpfad setzt _active_agent.ended. stop() beendet die Gruppe TERM -> AGENT_TERM_WAIT_SECONDS -> KILL und setzt den Handle zurueck. run_agent_in ist auf hoechstens 50 Zeilen reduziert und delegiert an _build_agent_command, _open_log, _spawn und _wait_and_collect; das Log-Handle wird per with auch bei einem Startfehler geschlossen. Verhalten, Sandbox-Argumente, Logtexte und Exitcodes bleiben unveraendert. Groesse und SHA-256 von src/vibe/vibe_runner.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme."
+  },
+  {
+   "arbeitspaket": "GH-261",
+   "dateien": [
+    "src/vibe/vibe_models.py"
+   ],
+   "datum": "2026-12-07",
+   "grund": "GH-261 (Modellliste in den Einstellungen): load_models_dev sendet im Standard-urllib-Pfad jetzt ein urllib.request.Request mit explizitem User-Agent (Modulkonstante MODELS_DEV_USER_AGENT), weil models.dev ohne User-Agent mit HTTP 403 antwortet und sonst die Detaildaten fehlen (die Modellliste zeigt dann ueberwiegend 'unbekannt'). Der Fetcher-Hook fetcher(url, timeout) bleibt unveraendert, file://-URLs funktionieren weiter, Zeitlimit und Fehlersammlung bleiben gleich. Der Import des Moduls liest weiterhin keine Dateien. Groesse und SHA-256 von src/vibe/vibe_models.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme."
   }
  ],
  "files": [
@@ -2821,9 +2829,9 @@
    "sha256": "5922915859bea98942c9bb7d9ae39abe7835b8498448f58cc5b1b5adc222fd0b"
   },
   {
-   "bytes": 51626,
+   "bytes": 51999,
    "path": "src/vibe/vibe_models.py",
-   "sha256": "3c617ecd76298fa106348c0262cf2368a697fa7f90a08450a0c06e948c165773"
+   "sha256": "c04ac0ae9cc236ef45af39e1b22242805b1dad7099c98ab883517dd5d5ffccf0"
   },
   {
    "bytes": 14310,
