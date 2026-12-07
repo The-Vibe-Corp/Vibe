@@ -896,232 +896,281 @@ def _close_process(proc, pgid):
             pass
 
 
-def test_local(entry, cwd):
-    """Verbindungstest für lokale Server: Prozess starten und MCP-Handshake über stdio führen."""
-    res = _result(SUPPORTED_TRANSPORTS["local"])
-    secrets = _secret_values(entry)
-    timeout = _timeout_for(entry, MAX_TIMEOUT_LOCAL)
-    res["limits"]["timeout_s"] = timeout
-    cmd = [_resolve(x) for x in entry["command"]]
-    env = dict(os.environ)
-    env.update({k: _resolve(v) for k, v in (entry.get("environment") or {}).items()})
-    wd = entry.get("cwd") or cwd
-    if wd and not os.path.isabs(wd):
-        wd = os.path.join(cwd, wd)
-    if wd and not os.path.isdir(wd):
-        _fail(
-            res,
-            "config",
-            f"Arbeitsordner nicht gefunden: {wd}",
-            "Der Arbeitsordner muss existieren; 'cwd' prüfen oder leer lassen.",
-        )
-        return _finish(res, secrets)
-    kwargs = {"start_new_session": True} if os.name == "posix" else {}
-    # Der Prozess lebt über den Handshake hinaus; das Aufräumen übernimmt
-    # _close_process im finally-Block. Ein with-Block würde ihn zu früh schließen.
-    try:
-        # Prozess läuft über mehrere Handshake-Schritte; Beenden im finally.
-        proc = subprocess.Popen(  # pylint: disable=consider-using-with
-            cmd,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            cwd=wd or None,
-            env=env,
-            text=True,
-            bufsize=1,
-            **kwargs,
-        )
-    except FileNotFoundError:
-        _fail(
-            res,
-            "program",
-            f"Programm nicht gefunden: {cmd[0]}",
-            "Ist es im Container installiert (z. B. npx über nodejs/npm)? Pfad oder Installation prüfen.",
-        )
-        return _finish(res, secrets)
-    # Der Programmstart kann grundsätzlich vielfältig scheitern; die
-    # Fehlerursache landet in der Meldung.
-    except Exception as ex:  # pylint: disable=broad-exception-caught
-        _fail(res, "program", f"Start fehlgeschlagen: {ex}")
-        return _finish(res, secrets)
-    try:
-        pgid = os.getpgid(proc.pid) if os.name == "posix" else None
-    except OSError:
-        pgid = None
-    q, errbuf = queue.Queue(maxsize=1000), []
-    state = {"stdout": 0, "stderr": 0, "truncated": False}
+_LOCAL_EXIT_HINTS = {
+    "initialize": "Der Server hat den Handshake nicht beantwortet.",
+    "tools/list": "Der Server beendet sich nach dem Handshake ohne Werkzeugliste.",
+}
 
-    def read_stdout():
-        for line in proc.stdout:
-            state["stdout"] += len(line)
-            if state["stdout"] > MAX_STDIO_BYTES or len(line) > MAX_STDIO_BYTES:
-                state["truncated"] = True
+
+def _local_no_reply(res, transport, stage, timeout):
+    """Diagnose, wenn der lokale Server auf einen Handshake-Schritt nicht antwortet."""
+    tail = transport.stderr_tail()
+    tail_text = " Letzte Fehlerausgabe: " + tail if tail else ""
+    code = transport.proc.poll()
+    if code is not None:
+        _fail(
+            res,
+            "protocol",
+            f"Keine Antwort auf '{stage}' (Prozess beendet, Code {code})",
+            _LOCAL_EXIT_HINTS[stage] + tail_text,
+        )
+        return
+    if stage == "initialize":
+        hint = (
+            "Beim ersten Start lädt npx Pakete nach, das kann länger dauern: "
+            "einmal manuell starten oder 'timeout' erhöhen."
+        )
+    else:
+        hint = (
+            f"Der Server beantwortet den Handshake, aber nicht die Werkzeugliste "
+            f"innerhalb von {int(timeout)} s."
+        )
+    hint += tail_text
+    if transport.truncated:
+        hint += (
+            f" Die Ausgabe überschritt das Ausgabelimit von {MAX_STDIO_BYTES} Byte;"
+            " weitere Zeilen wurden verworfen."
+        )
+    _fail(
+        res,
+        "timeout",
+        f"Keine Antwort auf '{stage}' innerhalb von {int(timeout)} s (Zeitlimit)",
+        hint,
+    )
+
+
+class _LocalTransport:  # pylint: disable=too-many-instance-attributes
+    """Lokaler stdio-Transport: Prozess starten, leiten und auf Antworten warten."""
+
+    def __init__(self, entry, cwd, timeout):
+        self.timeout = timeout
+        self.cmd = []
+        self.proc = None
+        self.pgid = None
+        self.queue = queue.Queue(maxsize=1000)
+        self.error_lines = []
+        self.state = {"stdout": 0, "stderr": 0, "truncated": False}
+        self._entry = entry
+        self._cwd = cwd
+
+    def start(self, res):
+        """Startet den Prozess; meldet Konfigurations- und Startfehler in ``res``."""
+        cmd = [_resolve(x) for x in self._entry["command"]]
+        env = dict(os.environ)
+        env.update({k: _resolve(v) for k, v in (self._entry.get("environment") or {}).items()})
+        wd = self._entry.get("cwd") or self._cwd
+        if wd and not os.path.isabs(wd):
+            wd = os.path.join(self._cwd, wd)
+        if wd and not os.path.isdir(wd):
+            _fail(
+                res,
+                "config",
+                f"Arbeitsordner nicht gefunden: {wd}",
+                "Der Arbeitsordner muss existieren; 'cwd' prüfen oder leer lassen.",
+            )
+            return False
+        kwargs = {"start_new_session": True} if os.name == "posix" else {}
+        # Der Prozess lebt über den Handshake hinaus; das Aufräumen übernimmt
+        # _close_process beim Schließen. Ein with-Block würde ihn zu früh schließen.
+        try:
+            self.proc = subprocess.Popen(  # pylint: disable=consider-using-with
+                cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                cwd=wd or None,
+                env=env,
+                text=True,
+                bufsize=1,
+                **kwargs,
+            )
+        except FileNotFoundError:
+            _fail(
+                res,
+                "program",
+                f"Programm nicht gefunden: {cmd[0]}",
+                "Ist es im Container installiert (z. B. npx über nodejs/npm)? Pfad oder Installation prüfen.",
+            )
+            return False
+        # Der Programmstart kann grundsätzlich vielfältig scheitern; die
+        # Fehlerursache landet in der Meldung.
+        except Exception as ex:  # pylint: disable=broad-exception-caught
+            _fail(res, "program", f"Start fehlgeschlagen: {ex}")
+            return False
+        self.cmd = cmd
+        try:
+            self.pgid = os.getpgid(self.proc.pid) if os.name == "posix" else None
+        except OSError:
+            self.pgid = None
+        threading.Thread(target=self._read_stdout, daemon=True).start()
+        threading.Thread(target=self._read_stderr, daemon=True).start()
+        return True
+
+    def _read_stdout(self):
+        """Liest JSON-Zeilen aus stdout und verwirft übrige Ausgabe begrenzt."""
+        for line in self.proc.stdout:
+            self.state["stdout"] += len(line)
+            if self.state["stdout"] > MAX_STDIO_BYTES or len(line) > MAX_STDIO_BYTES:
+                self.state["truncated"] = True
                 continue
             if not line.lstrip().startswith("{"):
                 continue
             try:
-                q.put_nowait(line)
+                self.queue.put_nowait(line)
             except queue.Full:
-                state["truncated"] = True
+                self.state["truncated"] = True
 
-    def read_stderr():
-        for line in proc.stderr:
-            room = MAX_STDERR_CHARS - state["stderr"]
+    def _read_stderr(self):
+        """Sammelt die letzten stderr-Zeichen bis zum Ausgabelimit."""
+        for line in self.proc.stderr:
+            room = MAX_STDERR_CHARS - self.state["stderr"]
             if room > 0:
                 piece = line[:room]
-                errbuf.append(piece)
-                state["stderr"] += len(piece)
+                self.error_lines.append(piece)
+                self.state["stderr"] += len(piece)
             if len(line) > max(room, 0):
-                state["truncated"] = True
+                self.state["truncated"] = True
 
-    threading.Thread(target=read_stdout, daemon=True).start()
-    threading.Thread(target=read_stderr, daemon=True).start()
+    def send(self, obj):
+        """Schreibt ein JSON-RPC-Objekt als Zeile in stdin."""
+        self.proc.stdin.write(json.dumps(obj) + "\n")
+        self.proc.stdin.flush()
 
-    def send(o):
-        proc.stdin.write(json.dumps(o) + "\n")
-        proc.stdin.flush()
-
-    def wait(id_):
-        end = time.time() + timeout
+    def wait(self, wanted_id):
+        """Wartet bis zum Zeitlimit auf die Antwort mit ``wanted_id``."""
+        end = time.time() + self.timeout
         while True:
             remaining = end - time.time()
             if remaining <= 0:
                 return None
-            if proc.poll() is not None:
+            if self.proc.poll() is not None:
                 # Dem Lesethread kurz Zeit geben, die letzte Zeile einzuordnen.
                 try:
-                    line = q.get(timeout=min(0.2, remaining))
+                    line = self.queue.get(timeout=min(0.2, remaining))
                 except queue.Empty:
                     return None
             else:
                 try:
-                    line = q.get(timeout=min(0.5, remaining))
+                    line = self.queue.get(timeout=min(0.5, remaining))
                 except queue.Empty:
                     continue
             try:
                 message = json.loads(line)
             except (ValueError, RecursionError):
                 continue
-            if message.get("id") == id_:
+            if message.get("id") == wanted_id:
                 return message
 
+    def stderr_tail(self):
+        """Letzte stderr-Ausgabe für Diagnosehinweise."""
+        return _stderr_tail(self.error_lines)
+
+    def stderr_text(self):
+        """Gesamte bisher gesammelte stderr-Ausgabe."""
+        return "".join(self.error_lines)
+
+    @property
+    def truncated(self):
+        """True, sobald eine Ausgabegrenze erreicht wurde."""
+        return self.state["truncated"]
+
+    def close(self):
+        """Beendet den Prozess samt Kindprozessen und schließt die Rohre."""
+        _close_process(self.proc, self.pgid)
+
+
+def _local_initialize(res, transport, timeout):
+    """initialize senden und prüfen; bei Erfolg die Folgeschritte einleiten."""
+    transport.send(INIT)
+    message = transport.wait(1)
+    if not message:
+        _local_no_reply(res, transport, "initialize", timeout)
+        return False
+    if "error" in message:
+        _fail(
+            res,
+            "protocol",
+            "initialize abgelehnt: " + json.dumps(message["error"])[:200],
+            "Der Server lehnt den MCP-Handshake ab; Konfiguration und Serverversion prüfen.",
+        )
+        return False
+    payload = _payload(message)
+    if payload is None:
+        _fail(
+            res,
+            "protocol",
+            "initialize liefert kein gültiges Ergebnis (result fehlt oder ist kein Objekt)",
+            "Der Server antwortet nicht nach MCP; Serverversion und Protokoll prüfen.",
+        )
+        return False
+    res["server"] = _server_info(payload)
+    res["steps"].append("initialize ok")
+    transport.send(INITIALIZED)
+    transport.send(TOOLS_LIST)
+    return True
+
+
+def _local_tools(res, transport, timeout):
+    """tools/list-Antwort prüfen, Werkzeuge begrenzt übernehmen und Abschluss vermerken."""
+    message = transport.wait(2)
+    if not message:
+        _local_no_reply(res, transport, "tools/list", timeout)
+        return
+    if "error" in message:
+        _fail(
+            res,
+            "protocol",
+            "tools/list abgelehnt: " + json.dumps(message["error"])[:200],
+            "Der Server verweigert die Werkzeugliste; Rechte oder Serverversion prüfen.",
+        )
+        return
+    payload = _payload(message)
+    if payload is None:
+        _fail(
+            res,
+            "protocol",
+            "tools/list liefert kein gültiges Ergebnis (result fehlt oder ist kein Objekt)",
+            "Der Server beantwortet den Handshake, liefert aber keine Werkzeugliste.",
+        )
+        return
+    all_tools = payload.get("tools") or []
+    res["tools"] = _tools_from(message)
+    res["steps"].append(f"tools/list ok: {len(res['tools'])} Werkzeuge")
+    if len(all_tools) > MAX_TOOLS:
+        res["steps"].append(
+            f"Werkzeugliste auf {MAX_TOOLS} von {len(all_tools)} Einträgen begrenzt."
+        )
+    if transport.truncated:
+        res["steps"].append(
+            f"Ausgabe wurde auf {MAX_STDIO_BYTES} Byte stdout "
+            f"und {MAX_STDERR_CHARS} Zeichen stderr begrenzt."
+        )
+    res["ok"] = True
+
+
+def test_local(entry, cwd):
+    """Verbindungstest für lokale Server: Prozess starten und MCP-Handshake über stdio führen."""
+    res = _result(SUPPORTED_TRANSPORTS["local"])
+    secrets = _secret_values(entry)
+    timeout = _timeout_for(entry, MAX_TIMEOUT_LOCAL)
+    res["limits"]["timeout_s"] = timeout
+    transport = _LocalTransport(entry, cwd, timeout)
+    if not transport.start(res):
+        return _finish(res, secrets)
     try:
         res["steps"].append("Transport: " + SUPPORTED_TRANSPORTS["local"])
-        res["steps"].append("Prozess gestartet: " + " ".join(cmd)[:120])
-        send(INIT)
-        message = wait(1)
-        if not message:
-            tail = _stderr_tail(errbuf)
-            if proc.poll() is not None:
-                _fail(
-                    res,
-                    "protocol",
-                    f"Keine Antwort auf 'initialize' (Prozess beendet, Code {proc.poll()})",
-                    "Der Server hat den Handshake nicht beantwortet."
-                    + (" Letzte Fehlerausgabe: " + tail if tail else ""),
-                )
-            else:
-                hint = (
-                    "Beim ersten Start lädt npx Pakete nach, das kann länger dauern: einmal manuell starten oder 'timeout' erhöhen."
-                    + (" Letzte Fehlerausgabe: " + tail if tail else "")
-                )
-                if state["truncated"]:
-                    hint += (
-                        f" Die Ausgabe überschritt das Ausgabelimit von {MAX_STDIO_BYTES} Byte;"
-                        " weitere Zeilen wurden verworfen."
-                    )
-                _fail(
-                    res,
-                    "timeout",
-                    f"Keine Antwort auf 'initialize' innerhalb von {int(timeout)} s (Zeitlimit)",
-                    hint,
-                )
-            return _finish(res, secrets)
-        if "error" in message:
-            _fail(
-                res,
-                "protocol",
-                "initialize abgelehnt: " + json.dumps(message["error"])[:200],
-                "Der Server lehnt den MCP-Handshake ab; Konfiguration und Serverversion prüfen.",
-            )
-            return _finish(res, secrets)
-        payload = _payload(message)
-        if payload is None:
-            _fail(
-                res,
-                "protocol",
-                "initialize liefert kein gültiges Ergebnis (result fehlt oder ist kein Objekt)",
-                "Der Server antwortet nicht nach MCP; Serverversion und Protokoll prüfen.",
-            )
-            return _finish(res, secrets)
-        res["server"] = _server_info(payload)
-        res["steps"].append("initialize ok")
-        send(INITIALIZED)
-        send(TOOLS_LIST)
-        message = wait(2)
-        if not message:
-            tail = _stderr_tail(errbuf)
-            if proc.poll() is not None:
-                _fail(
-                    res,
-                    "protocol",
-                    f"Keine Antwort auf 'tools/list' (Prozess beendet, Code {proc.poll()})",
-                    "Der Server beendet sich nach dem Handshake ohne Werkzeugliste."
-                    + (" Letzte Fehlerausgabe: " + tail if tail else ""),
-                )
-            else:
-                hint = (
-                    f"Der Server beantwortet den Handshake, aber nicht die Werkzeugliste "
-                    f"innerhalb von {int(timeout)} s."
-                    + (" Letzte Fehlerausgabe: " + tail if tail else "")
-                )
-                if state["truncated"]:
-                    hint += (
-                        f" Die Ausgabe überschritt das Ausgabelimit von {MAX_STDIO_BYTES} Byte;"
-                        " weitere Zeilen wurden verworfen."
-                    )
-                _fail(
-                    res,
-                    "timeout",
-                    f"Keine Antwort auf 'tools/list' innerhalb von {int(timeout)} s (Zeitlimit)",
-                    hint,
-                )
-            return _finish(res, secrets)
-        if "error" in message:
-            _fail(
-                res,
-                "protocol",
-                "tools/list abgelehnt: " + json.dumps(message["error"])[:200],
-                "Der Server verweigert die Werkzeugliste; Rechte oder Serverversion prüfen.",
-            )
-            return _finish(res, secrets)
-        payload = _payload(message)
-        if payload is None:
-            _fail(
-                res,
-                "protocol",
-                "tools/list liefert kein gültiges Ergebnis (result fehlt oder ist kein Objekt)",
-                "Der Server beantwortet den Handshake, liefert aber keine Werkzeugliste.",
-            )
-            return _finish(res, secrets)
-        all_tools = payload.get("tools") or []
-        res["tools"] = _tools_from(message)
-        res["steps"].append(f"tools/list ok: {len(res['tools'])} Werkzeuge")
-        if len(all_tools) > MAX_TOOLS:
-            res["steps"].append(
-                f"Werkzeugliste auf {MAX_TOOLS} von {len(all_tools)} Einträgen begrenzt."
-            )
-        if state["truncated"]:
-            res["steps"].append(
-                f"Ausgabe wurde auf {MAX_STDIO_BYTES} Byte stdout "
-                f"und {MAX_STDERR_CHARS} Zeichen stderr begrenzt."
-            )
-        res["ok"] = True
+        res["steps"].append("Prozess gestartet: " + " ".join(transport.cmd)[:120])
+        if _local_initialize(res, transport, timeout):
+            _local_tools(res, transport, timeout)
     except BrokenPipeError:
-        _fail(res, "protocol", "Prozess hat die Verbindung geschlossen", "".join(errbuf)[-300:])
+        _fail(
+            res,
+            "protocol",
+            "Prozess hat die Verbindung geschlossen",
+            transport.stderr_text()[-300:],
+        )
     finally:
-        _close_process(proc, pgid)
+        transport.close()
     return _finish(res, secrets)
 
 
@@ -1172,159 +1221,203 @@ def _read_http(resp, wanted_id, deadline):
     return _parse_json_message(text, wanted_id), text, False
 
 
-def test_remote(entry, name):
-    """Verbindungstest für entfernte Server: Streamable HTTP mit initialize und tools/list."""
-    res = _result(SUPPORTED_TRANSPORTS["remote"])
-    secrets = _secret_values(entry)
-    timeout = _timeout_for(entry, MAX_TIMEOUT_REMOTE)
-    res["limits"]["timeout_s"] = timeout
-    url = _resolve(entry["url"])
-    headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
-    headers.update({k: _resolve(v) for k, v in (entry.get("headers") or {}).items()})
-    if entry.get("oauth") is not False:
-        res["notes"].append(
-            "OAuth: vibe führt keine Anmeldung durch und liest keine Tokens. "
-            f"Für OAuth-Server zuerst 'opencode mcp auth {name or '<name>'}' ausführen."
-        )
+def _remote_protocol_hint(body):
+    """Hinweistext, wenn die HTTP-Antwort kein gültiges MCP-Ergebnis liefert."""
+    return (
+        "Geprüft wird Streamable HTTP (POST mit JSON oder Server-Sent Events). "
+        "Klassische SSE-Transporte (GET /sse) und andere Transporte werden nicht getestet und sind kein Hinweis auf einen defekten Server. "
+        + ("Antwort: " + body[:300] if body else "")
+    )
 
-    def post(body, h2=None, wanted_id=None, max_wait=None):
-        h = dict(headers)
-        h.update(h2 or {})
-        rq = urllib.request.Request(url, data=json.dumps(body).encode(), headers=h, method="POST")
-        wait = min(timeout, max_wait) if max_wait else timeout
+
+class _RemoteTransport:  # pylint: disable=too-few-public-methods
+    """Entfernter Streamable-HTTP-Transport: baut URL/Kopfzeilen und liest begrenzt."""
+
+    def __init__(self, entry, timeout):
+        self.timeout = timeout
+        self.url = _resolve(entry["url"])
+        self.headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+        }
+        self.headers.update({k: _resolve(v) for k, v in (entry.get("headers") or {}).items()})
+
+    def post(self, body, extra_headers=None, wanted_id=None, max_wait=None):
+        """Sendet einen JSON-RPC-Aufruf per POST und liest die begrenzte Antwort."""
+        headers = dict(self.headers)
+        headers.update(extra_headers or {})
+        request = urllib.request.Request(
+            self.url, data=json.dumps(body).encode(), headers=headers, method="POST"
+        )
+        wait = min(self.timeout, max_wait) if max_wait else self.timeout
         deadline = time.time() + wait
-        with urllib.request.urlopen(rq, timeout=wait) as response:
+        with urllib.request.urlopen(request, timeout=wait) as response:
             message, text, truncated = _read_http(response, wanted_id, deadline)
             return response.status, response.headers, message, text, truncated
 
-    try:
-        res["steps"].append("Transport: " + SUPPORTED_TRANSPORTS["remote"])
-        status, response_headers, message, body, truncated = post(INIT, wanted_id=1)
-        payload = _payload(message)
-        if payload is None:
-            _fail(
-                res,
-                "protocol",
-                "initialize liefert kein gültiges Ergebnis (result fehlt oder ist kein Objekt; kein MCP-Streamable-HTTP-Server?)",
-                "Geprüft wird Streamable HTTP (POST mit JSON oder Server-Sent Events). "
-                "Klassische SSE-Transporte (GET /sse) und andere Transporte werden nicht getestet und sind kein Hinweis auf einen defekten Server. "
-                + ("Antwort: " + body[:300] if body else ""),
-            )
-            return _finish(res, secrets)
-        res["server"] = _server_info(payload)
-        res["steps"].append(f"initialize ok (HTTP {status})")
-        session_id = response_headers.get("Mcp-Session-Id") or response_headers.get(
-            "mcp-session-id"
-        )
-        follow = {"MCP-Protocol-Version": payload.get("protocolVersion", PROTO)}
-        if session_id:
-            follow["Mcp-Session-Id"] = session_id
-            res["steps"].append("Sitzungskennung erhalten")
-        try:
-            post(INITIALIZED, follow, max_wait=5)
-        except (urllib.error.HTTPError, OSError, TimeoutError):
-            res["notes"].append(
-                "Die initialized-Benachrichtigung wurde nicht bestätigt; tools/list wird dennoch versucht."
-            )
-        status, response_headers, message, body, truncated = post(TOOLS_LIST, follow, wanted_id=2)
-        payload = _payload(message)
-        if payload is None:
-            _fail(
-                res,
-                "protocol",
-                "tools/list liefert kein gültiges Ergebnis (result fehlt oder ist kein Objekt)",
-                "Geprüft wird Streamable HTTP (POST mit JSON oder Server-Sent Events). "
-                "Klassische SSE-Transporte (GET /sse) und andere Transporte werden nicht getestet und sind kein Hinweis auf einen defekten Server. "
-                + ("Antwort: " + body[:300] if body else ""),
-            )
-            return _finish(res, secrets)
-        all_tools = payload.get("tools") or []
-        res["tools"] = _tools_from(message)
-        res["steps"].append(f"tools/list ok: {len(res['tools'])} Werkzeuge")
-        if len(all_tools) > MAX_TOOLS:
-            res["steps"].append(
-                f"Werkzeugliste auf {MAX_TOOLS} von {len(all_tools)} Einträgen begrenzt."
-            )
-        if truncated:
-            res["steps"].append(f"HTTP-Antwort wurde nach {MAX_HTTP_BYTES} Byte begrenzt.")
-        res["ok"] = True
-    except urllib.error.HTTPError as ex:
-        detail = ""
-        try:
-            detail = ex.read(2048).decode("utf-8", "replace")
-        except OSError:
-            pass
-        finally:
-            try:
-                ex.close()
-            except OSError:
-                pass
+
+def _remote_initialize(res, transport):
+    """initialize senden, Serverinfo/Sitzung übernehmen und initialized nachreichen."""
+    status, response_headers, message, body, _truncated = transport.post(INIT, wanted_id=1)
+    payload = _payload(message)
+    if payload is None:
         _fail(
             res,
-            "auth" if ex.code in (401, 403) else "http",
-            f"HTTP {ex.code} {ex.reason}",
-            (
-                (
-                    "Anmeldung nötig. vibe führt keine Anmeldung durch und liest keine Tokens. "
-                    f"Mit OAuth zuerst 'opencode mcp auth {name or '<name>'}' ausführen. "
-                    "Mit Schlüssel: 'headers' (z. B. Authorization) setzen und 'oauth': false."
-                )
-                if ex.code in (401, 403)
-                else (
-                    "URL prüfen (Pfad, z. B. /mcp)."
-                    if ex.code == 404
-                    else "Der Server antwortet mit einem HTTP-Fehler; URL, Proxy und Serverprotokoll prüfen."
-                )
-            ),
+            "protocol",
+            "initialize liefert kein gültiges Ergebnis (result fehlt oder ist kein Objekt; kein MCP-Streamable-HTTP-Server?)",
+            _remote_protocol_hint(body),
         )
-        if detail:
-            res["error"] += " – " + detail[:300]
-    except TimeoutError:
+        return None
+    res["server"] = _server_info(payload)
+    res["steps"].append(f"initialize ok (HTTP {status})")
+    session_id = response_headers.get("Mcp-Session-Id") or response_headers.get("mcp-session-id")
+    follow = {"MCP-Protocol-Version": payload.get("protocolVersion", PROTO)}
+    if session_id:
+        follow["Mcp-Session-Id"] = session_id
+        res["steps"].append("Sitzungskennung erhalten")
+    try:
+        transport.post(INITIALIZED, follow, max_wait=5)
+    except (urllib.error.HTTPError, OSError, TimeoutError):
+        res["notes"].append(
+            "Die initialized-Benachrichtigung wurde nicht bestätigt; tools/list wird dennoch versucht."
+        )
+    return follow
+
+
+def _remote_tools(res, transport, follow):
+    """tools/list senden, Werkzeuge begrenzt übernehmen und Abschluss vermerken."""
+    _status, _headers, message, body, truncated = transport.post(TOOLS_LIST, follow, wanted_id=2)
+    payload = _payload(message)
+    if payload is None:
+        _fail(
+            res,
+            "protocol",
+            "tools/list liefert kein gültiges Ergebnis (result fehlt oder ist kein Objekt)",
+            _remote_protocol_hint(body),
+        )
+        return
+    all_tools = payload.get("tools") or []
+    res["tools"] = _tools_from(message)
+    res["steps"].append(f"tools/list ok: {len(res['tools'])} Werkzeuge")
+    if len(all_tools) > MAX_TOOLS:
+        res["steps"].append(
+            f"Werkzeugliste auf {MAX_TOOLS} von {len(all_tools)} Einträgen begrenzt."
+        )
+    if truncated:
+        res["steps"].append(f"HTTP-Antwort wurde nach {MAX_HTTP_BYTES} Byte begrenzt.")
+    res["ok"] = True
+
+
+def _remote_http_failure(res, ex, name):
+    """Füllt ``res`` für einen HTTP-Fehler des entfernten Tests."""
+    detail = ""
+    try:
+        detail = ex.read(2048).decode("utf-8", "replace")
+    except OSError:
+        pass
+    finally:
+        try:
+            ex.close()
+        except OSError:
+            pass
+    _fail(
+        res,
+        "auth" if ex.code in (401, 403) else "http",
+        f"HTTP {ex.code} {ex.reason}",
+        (
+            (
+                "Anmeldung nötig. vibe führt keine Anmeldung durch und liest keine Tokens. "
+                f"Mit OAuth zuerst 'opencode mcp auth {name or '<name>'}' ausführen. "
+                "Mit Schlüssel: 'headers' (z. B. Authorization) setzen und 'oauth': false."
+            )
+            if ex.code in (401, 403)
+            else (
+                "URL prüfen (Pfad, z. B. /mcp)."
+                if ex.code == 404
+                else "Der Server antwortet mit einem HTTP-Fehler; URL, Proxy und Serverprotokoll prüfen."
+            )
+        ),
+    )
+    if detail:
+        res["error"] += " – " + detail[:300]
+
+
+def _remote_url_failure(res, ex, timeout):
+    """Füllt ``res`` für einen URLError nach Ursache (Timeout, DNS, TLS, Netz)."""
+    reason = getattr(ex, "reason", ex)
+    if isinstance(reason, TimeoutError):
         _fail(
             res,
             "timeout",
             f"Zeitlimit von {int(timeout)} s überschritten",
             "Erreichbarkeit, Proxy und URL prüfen oder 'timeout' erhöhen.",
         )
-    except urllib.error.URLError as ex:
-        reason = getattr(ex, "reason", ex)
-        if isinstance(reason, TimeoutError):
-            _fail(
-                res,
-                "timeout",
-                f"Zeitlimit von {int(timeout)} s überschritten",
-                "Erreichbarkeit, Proxy und URL prüfen oder 'timeout' erhöhen.",
-            )
-        elif isinstance(reason, socket.gaierror):
-            _fail(
-                res,
-                "dns",
-                f"Name nicht auflösbar: {reason}",
-                "DNS, Netzwerk und Schreibweise der URL prüfen.",
-            )
-        elif isinstance(reason, ssl.SSLError):
-            _fail(
-                res,
-                "tls",
-                f"TLS-Fehler: {reason}",
-                "Zertifikat, Proxy und URL prüfen; vibe prüft Zertifikate.",
-            )
-        else:
-            _fail(
-                res,
-                "network",
-                f"{type(reason).__name__}: {reason}",
-                "Erreichbarkeit, Proxy und URL prüfen.",
-            )
-    # Bewusster Auffang-Fang: jede übrig gebliebene Störung der Antwort wird
-    # diagnostiziert und dem Nutzer als Kategorie 'protocol' gemeldet.
-    except Exception as ex:  # pylint: disable=broad-exception-caught
+    elif isinstance(reason, socket.gaierror):
+        _fail(
+            res,
+            "dns",
+            f"Name nicht auflösbar: {reason}",
+            "DNS, Netzwerk und Schreibweise der URL prüfen.",
+        )
+    elif isinstance(reason, ssl.SSLError):
+        _fail(
+            res,
+            "tls",
+            f"TLS-Fehler: {reason}",
+            "Zertifikat, Proxy und URL prüfen; vibe prüft Zertifikate.",
+        )
+    else:
+        _fail(
+            res,
+            "network",
+            f"{type(reason).__name__}: {reason}",
+            "Erreichbarkeit, Proxy und URL prüfen.",
+        )
+
+
+def _remote_failure(res, ex, timeout, name):
+    """Ordnet eine Ausnahme des entfernten Tests einer Diagnosekategorie zu."""
+    if isinstance(ex, urllib.error.HTTPError):
+        _remote_http_failure(res, ex, name)
+    elif isinstance(ex, TimeoutError):
+        _fail(
+            res,
+            "timeout",
+            f"Zeitlimit von {int(timeout)} s überschritten",
+            "Erreichbarkeit, Proxy und URL prüfen oder 'timeout' erhöhen.",
+        )
+    elif isinstance(ex, urllib.error.URLError):
+        _remote_url_failure(res, ex, timeout)
+    else:
         _fail(
             res,
             "protocol",
             f"{type(ex).__name__}: {ex}",
             "Antwort des Servers prüfen; erwartet wird MCP über Streamable HTTP.",
         )
+
+
+def test_remote(entry, name):
+    """Verbindungstest für entfernte Server: Streamable HTTP mit initialize und tools/list."""
+    res = _result(SUPPORTED_TRANSPORTS["remote"])
+    secrets = _secret_values(entry)
+    timeout = _timeout_for(entry, MAX_TIMEOUT_REMOTE)
+    res["limits"]["timeout_s"] = timeout
+    transport = _RemoteTransport(entry, timeout)
+    if entry.get("oauth") is not False:
+        res["notes"].append(
+            "OAuth: vibe führt keine Anmeldung durch und liest keine Tokens. "
+            f"Für OAuth-Server zuerst 'opencode mcp auth {name or '<name>'}' ausführen."
+        )
+    try:
+        res["steps"].append("Transport: " + SUPPORTED_TRANSPORTS["remote"])
+        follow = _remote_initialize(res, transport)
+        if follow is not None:
+            _remote_tools(res, transport, follow)
+    # Bewusster Auffang-Fang: jede übrig gebliebene Störung der Antwort wird
+    # diagnostiziert und dem Nutzer als Kategorie 'protocol' gemeldet.
+    except Exception as ex:  # pylint: disable=broad-exception-caught
+        _remote_failure(res, ex, timeout, name)
     return _finish(res, secrets)
 
 

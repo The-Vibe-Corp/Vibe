@@ -1,6 +1,14 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-187",
+   "dateien": [
+    "src/vibe/vibe_mcp.py"
+   ],
+   "datum": "2026-12-07",
+   "grund": "GH-187: test_local und test_remote in src/vibe/vibe_mcp.py sind in getrennte Helfer für Transport, MCP-Handshake und Diagnose aufgeteilt (lokaler _LocalTransport mit _local_initialize/_local_tools/_local_no_reply; entfernter _RemoteTransport mit _remote_initialize/_remote_tools und _remote_http_failure/_remote_url_failure/_remote_failure). Alle Ergebniswerte, Meldungen, Reihenfolgen und die Redaktions-/Kürzungsregeln bleiben unverändert. Größe und SHA-256 von src/vibe/vibe_mcp.py wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-186",
    "dateien": [
     "src/vibe/vibe_github.py"
@@ -2832,9 +2840,9 @@
    "sha256": "47e8176af9a3f417ac4d8e546dbebdddb8ffa9da78ad47315b5ad47e666eac1e"
   },
   {
-   "bytes": 56749,
+   "bytes": 58825,
    "path": "src/vibe/vibe_mcp.py",
-   "sha256": "5922915859bea98942c9bb7d9ae39abe7835b8498448f58cc5b1b5adc222fd0b"
+   "sha256": "3dc09a7a38608cf13037d882cbfa9c0986819197443ebbdfc073b204e53739ca"
   },
   {
    "bytes": 51999,
