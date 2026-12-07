@@ -57,6 +57,18 @@ are unchanged.
   the close path verifies the merge before it removes the worktree and branch
   (`GH-180`).
 
+## Failure handling
+
+- Expected operational failures are returned as findings, not raised:
+  `integration_state` and `ensure_mergeable` block with a message,
+  `complete_package` and `merge_pull_request` report `ok=False`,
+  `merged_pull_request` reports `found=False`, and an unresolvable state
+  directory falls back to `<home>/.local/state/vibe`. Messages stay masked;
+  no token is disclosed.
+- Unexpected programming errors are not converted into findings. They
+  propagate to the caller so a defect stays visible instead of looking like a
+  normal result (`GH-186`).
+
 ## Issues
 
 - `vibe github issues-sync` performs one bidirectional sync (`GH-47`). It
@@ -94,3 +106,4 @@ in [Runner and package flow](runner.md), not to GitHub mode.
 - Tokens and authentication: [AP9](../AP9.md), [B7](../B7.md).
 - Finished packages: [B16](../B16.md).
 - Issues: [AP3-Korbat](../AP3-Korbat.md), [GH-47](../GH-47.md).
+- Exception handling in the GitHub module: [GH-186](../GH-186.md).
