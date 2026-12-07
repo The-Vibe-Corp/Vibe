@@ -600,6 +600,106 @@ class SandboxCommandTest(SandboxFixture):
         self.assertIn(("--ro-bind", vibe_dir), list(zip(argv, argv[1:])))
         self.assertEqual(argv[-2:], ["--", "/bin/true"])
 
+    def test_base_arguments_mount_root_read_only_and_private_devices(self):
+        """Der feste Kopf bindet / nur lesend und ersetzt /dev, /proc und /tmp.
+
+        bubblewrap stapelt Mounts in Argumentreihenfolge: Das Wurzeldateisystem
+        muss zuerst lesend gebunden sein, danach die privaten Geräte- und
+        tmpfs-Mounts, bevor Schreibziele folgen. Die Reihenfolge ist Teil des
+        Vertrags, weil ein späterer Mount frühere Bindungen überschattet.
+        """
+        self.write_env('SANDBOX=on\nSANDBOX_TOOLS="git"\n')
+
+        argv = self.sandbox.bwrap_argv(
+            self.project, ["/bin/true"], bwrap="/usr/bin/bwrap"
+        )
+
+        expected = [
+            "/usr/bin/bwrap",
+            "--ro-bind", "/", "/",
+            "--dev", "/dev",
+            "--proc", "/proc",
+            "--tmpfs", "/tmp",
+            "--tmpfs", "/dev/shm",
+            "--unshare-pid",
+            "--die-with-parent",
+            "--new-session",
+            "--chdir", os.path.realpath(self.project),
+        ]
+        self.assertEqual(argv[:len(expected)], expected)
+
+    def test_opencode_extra_write_dir_uses_the_instance_backing(self):
+        """Ein freigegebenes /tmp/opencode bindet die instanzeigene Ablage.
+
+        Quelle und Ziel müssen auseinanderfallen: Der Agent sieht den festen
+        CLI-Pfad ``/tmp/opencode``, geschrieben wird aber ausschließlich in
+        ``OPENCODE_STATE_ROOT``. Eine Bindung des geteilten Host-Ordners auf
+        sich selbst wäre der Defekt.
+        """
+        self.write_env('SANDBOX=on\nSANDBOX_TOOLS="git"\n')
+
+        argv = self.sandbox.bwrap_argv(
+            self.project,
+            ["/bin/true"],
+            bwrap="/usr/bin/bwrap",
+            extra_write_dirs=["/tmp/opencode"],
+        )
+
+        triples = list(zip(argv, argv[1:], argv[2:]))
+        backing = os.path.realpath(OPENCODE_STATE_ROOT)
+        self.assertEqual(
+            triples.count(("--bind", backing, "/tmp/opencode")), 1,
+            "Die instanzeigene Ablage muss genau einmal gebunden sein",
+        )
+        self.assertNotIn(("--bind", "/tmp/opencode", "/tmp/opencode"), triples)
+
+    def test_duplicate_and_aliased_write_dirs_bind_once(self):
+        """Redundante, wiederholte und verlinkte Schreibziele ergeben eine Bindung.
+
+        Die Freigabe darf weder doppelte Einhängepunkte erzeugen noch einen
+        symbolischen Verweis als eigenes Ziel binden; gebunden wird der reale
+        Pfad, und zwar unabhängig davon, ob er aus den Rechten oder aus
+        ``extra_write_dirs`` stammt.
+        """
+        self.write_env('SANDBOX=on\nSANDBOX_TOOLS="git"\n')
+        copy = self.root / "paket-arbeitskopie"
+        copy.mkdir()
+        alias = self.home / "projekt-verweis"
+        alias.symlink_to(self.project)
+        (self.project / ".vibe" / "permissions.json").write_text(
+            json.dumps(
+                {
+                    "write_dirs": [
+                        str(self.project),
+                        str(self.project) + "/",
+                        str(alias),
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        argv = self.sandbox.bwrap_argv(
+            self.project,
+            ["/bin/true"],
+            bwrap="/usr/bin/bwrap",
+            extra_write_dirs=[
+                str(copy),
+                str(copy) + "/",
+                str(copy) + "/.",
+                str(self.project),
+            ],
+        )
+
+        triples = list(zip(argv, argv[1:], argv[2:]))
+        project = os.path.realpath(self.project)
+        self.assertEqual(triples.count(("--bind", project, project)), 1)
+        self.assertEqual(triples.count(("--bind", str(copy), str(copy))), 1)
+        self.assertNotIn(("--bind", str(alias), str(alias)), triples)
+        self.assertNotIn(
+            ("--bind", str(self.project) + "/", str(self.project) + "/"), triples
+        )
+
     def test_runtime_question_folder_is_writable_but_not_the_whole_runtime(self):
         """F16: Der Agent schreibt Rückfragen nur in den eigenen Unterordner."""
         self.write_env('SANDBOX=on\nSANDBOX_TOOLS="git"\n')
@@ -780,6 +880,16 @@ class SandboxCommandTest(SandboxFixture):
                 self.assertIn(("--dev-bind-try", device), pairs)
         self.assertIn(("--dev-bind-try", "/dev/kvm"), pairs)
         self.assertEqual(pairs.count(("--dev-bind-try", "/dev/kvm")), 1)
+
+    def test_tools_without_device_permissions_add_no_device_binding(self):
+        """Werkzeuge ohne Geräteeintrag erhalten keine ``--dev-bind-try``-Paare."""
+        self.write_env('SANDBOX=on\nSANDBOX_TOOLS="git python3 npm"\n')
+
+        argv = self.sandbox.bwrap_argv(
+            self.project, ["/bin/true"], bwrap="/usr/bin/bwrap"
+        )
+
+        self.assertNotIn("--dev-bind-try", argv)
 
     def test_missing_bwrap_fails_closed_without_running_the_command(self):
         self.write_env("SANDBOX=on\nSANDBOX_TOOLS=\"git\"\n")

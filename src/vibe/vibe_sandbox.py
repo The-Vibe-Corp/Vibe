@@ -1016,6 +1016,232 @@ def runtime_dir():
     return ""
 
 
+def _runtime_paths(runtime):
+    """Ermittelt Rückfrageordner und Autonomiedatei; legt den Ordner an (F16)."""
+    if not runtime:
+        return "", ""
+    runtime_base = os.path.abspath(os.path.expanduser(str(runtime)))
+    questions = os.path.join(runtime_base, "questions")
+    autonomous = os.path.join(runtime_base, "autonomous.json")
+    problem = _ensure_dir(questions)
+    if problem:
+        raise ValueError(problem)
+    return questions, autonomous
+
+
+def _write_directories(state, project, chdir, extra_write_dirs):
+    """Sammelt, normalisiert und entdoppelt alle beschreibbaren Verzeichnisse."""
+    directories = []
+    opencode_target = normalize_dir(SANDBOX_OPENCODE_DIR)
+    opencode_backing = normalize_dir(OPENCODE_STATE_ROOT)
+    for value in extra_write_dirs:
+        directory = os.path.abspath(os.path.expanduser(str(value)))
+        if os.path.realpath(directory) == opencode_target:
+            directory = opencode_backing
+        if directory not in directories:
+            directories.append(directory)
+    for value in state["write_dirs"]:
+        directory = os.path.realpath(os.path.abspath(os.path.expanduser(value)))
+        if directory not in directories:
+            directories.append(directory)
+    state_path = state["state_dir"]
+    if state_path not in directories:
+        directories.append(state_path)
+    # In einer Arbeitskopie liegt der beschreibbare Git-Zustand im
+    # Integrationsprojekt; ohne diese Freigabe scheitert jeder Commit. Gebunden
+    # werden gezielt nur die schreibbaren Teile (AP9-T2), nicht der ganze
+    # gemeinsame Ordner mit config/hooks/info.
+    for directory in git_write_dirs(project, chdir=chdir):
+        if directory not in directories:
+            directories.append(directory)
+    for directory in directories:
+        problem = _ensure_dir(directory)
+        if problem:
+            raise ValueError(problem)
+    return directories
+
+
+def _state_homes(state_path):
+    """Legt Daten-, Cache-, Zustands- und Temporärordner der Sandbox an."""
+    data_home = os.path.join(state_path, "data")
+    cache_home = os.path.join(state_path, "cache")
+    state_home = os.path.join(state_path, "state")
+    tmp_home = os.path.join(state_path, "tmp")
+    for directory in (data_home, cache_home, state_home, tmp_home):
+        problem = _ensure_dir(directory)
+        if problem:
+            raise ValueError(problem)
+    return data_home, cache_home, state_home, tmp_home
+
+
+def _tool_devices(tools):
+    """Listet die von den Werkzeugen benötigten Geräte ohne Wiederholungen."""
+    devices = []
+    for tool in tools:
+        for device in TOOL_DEVICES.get(tool, []):
+            if device not in devices:
+                devices.append(device)
+    return devices
+
+
+def _base_arguments(executable, directories, project, chdir):
+    """Fester Kopf: Lesewurzel, private Geräte, Isolation und Arbeitsverzeichnis."""
+    argv = [
+        executable,
+        "--ro-bind",
+        "/",
+        "/",
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "--tmpfs",
+        "/tmp",
+    ]
+    # /dev/shm (Bug B5) vor allen Bindungen: bubblewrap stapelt Mounts in
+    # Argumentreihenfolge. Bindungen auf Pfade unter /dev/shm (z. B. ein
+    # Rückfrageordner oder ein Projekt im Prüf-tmpfs) müssen in der
+    # isolierten Ansicht ansetzen, sonst überschattet der frische Mount die
+    # Bindung. Ohne Freigabe bleibt das Host-Verzeichnis aus (der Agent
+    # konnte dort außerhalb der erlaubten Verzeichnisse schreiben); mit
+    # Freigabe übernimmt die Bindungsschleife unten die Rolle.
+    if "/dev/shm" not in directories:
+        argv += ["--tmpfs", "/dev/shm"]
+    argv += [
+        "--unshare-pid",
+        "--die-with-parent",
+        "--new-session",
+        "--chdir",
+        os.path.abspath(os.path.expanduser(str(chdir))) if chdir else project,
+    ]
+    return argv
+
+
+def _write_bindings(directories):
+    """Bindet die Schreibziele; die opencode-Ablage erscheint als ``/tmp/opencode``."""
+    opencode_target = normalize_dir(SANDBOX_OPENCODE_DIR)
+    opencode_backing = normalize_dir(OPENCODE_STATE_ROOT)
+    argv = []
+    for directory in directories:
+        if os.path.realpath(directory) == opencode_backing:
+            # Die opencode-CLI erwartet den festen Pfad /tmp/opencode; die
+            # Quelle liegt aber pro Instanz unter /dev/shm (Quelle != Ziel),
+            # damit kein geteilter Host-Ordner beschrieben wird (F1-1/F1-2).
+            # Listet jemand die Backing-Wurzel selbst als Schreibverzeichnis,
+            # erscheint sie in der Sandbox unter /tmp/opencode (Alias, nicht
+            # an ihrem Host-Pfad).
+            argv += ["--bind", opencode_backing, opencode_target]
+        else:
+            argv += ["--bind", directory, directory]
+    return argv
+
+
+def _runtime_bindings(questions, autonomous, directories):
+    """Bindet den Rückfrageordner schreibbar; der Autonomiezustand bleibt lesbar."""
+    argv = []
+    # Rückfragen des Agenten (F16): nur der eigene Unterordner ist
+    # beschreibbar, nicht der Laufzeitordner mit Token, Protokollen und
+    # Laufregister. Die Bindung steht vor dem Schreibschutz von /tmp, weil
+    # bubblewrap den Einhängepunkt im privaten tmpfs anlegen muss; ein
+    # Laufzeitordner unter /tmp bleibt dadurch erreichbar, während der übrige
+    # Inhalt von /tmp schreibgeschützt wird.
+    if questions and questions not in directories:
+        argv += ["--bind", questions, questions]
+    # Der Autonomiezustand steuert das Warten des Agenten; er bleibt lesbar,
+    # darf aber aus der Sandbox nicht verändert werden (B17).
+    if autonomous:
+        argv += ["--ro-bind-try", autonomous, autonomous]
+    return argv
+
+
+def _guard_bindings(directories, project):
+    """Schützt ``/tmp`` und die projektseitige Sandbox-Konfiguration vor Schreiben."""
+    argv = []
+    # /tmp ist ein privater tmpfs, aber kein erlaubtes Schreibziel. Nach dem
+    # Binden der erlaubten Verzeichnisse wird er wieder schreibgeschützt;
+    # Werkzeuge legen Temporärdateien über TMPDIR im Zustandsordner ab.
+    if "/tmp" not in directories:
+        argv += ["--remount-ro", "/tmp"]
+    # .vibe/project.env und .vibe/permissions.json steuern die Sandbox des
+    # nächsten Laufs. Ein schreibender Agent dürfte sie nicht ändern, sonst
+    # könnte er seine eigene Grenze für spätere Läufe aufheben.
+    vibe_dir = os.path.join(project, ".vibe")
+    if project in directories and os.path.isdir(vibe_dir):
+        argv += ["--ro-bind", vibe_dir, vibe_dir]
+    return argv
+
+
+def _device_bindings(devices):
+    """Bindet die für die Werkzeuge nötigen Geräte, sofern der Host sie hat."""
+    argv = []
+    for device in devices:
+        argv += ["--dev-bind-try", device, device]
+    return argv
+
+
+def _credential_bindings(data_home, state_path):
+    """Bindet Anmeldedaten lesend und richtet Pis beschreibbaren Agentenordner ein."""
+    argv = []
+    auth = os.path.expanduser("~/.local/share/opencode/auth.json")
+    if os.path.isfile(auth):
+        target = os.path.join(data_home, "opencode", "auth.json")
+        problem = _ensure_dir(os.path.dirname(target))
+        if problem:
+            raise ValueError(problem)
+        argv += ["--ro-bind", auth, target]
+    # Pi folgt nicht XDG_*: Es liest und schreibt sein Agentenverzeichnis
+    # unter ``~/.pi/agent`` — auch im Print-Modus mit ``--no-session``
+    # (Sperrdatei ``trust.json.lock`` beim Lesen der Vertrauensliste;
+    # Bug B4). Das Wurzel-Dateisystem der Sandbox ist nur lesend; Pi
+    # erhält deshalb hier den eigenen, beschreibbaren Agentenordner unter
+    # dem Zustandsort. Die Umgebungsvariable ``PI_CODING_AGENT_DIR`` ist
+    # die von Pi auswertbare Umleitung. Eine bereits umgebungsseitig
+    # gesetzte Belegung überschreibt die Sandbox bewusst, damit die
+    # Schreibgrenze deterministisch bleibt.
+    pi_agent = os.path.join(state_path, "pi", "agent")
+    problem = _ensure_dir(pi_agent)
+    if problem:
+        raise ValueError(problem)
+    argv += ["--setenv", "PI_CODING_AGENT_DIR", pi_agent]
+    # Anmeldedaten der Modellprovider liegen in ``~/.pi/agent/auth.json``.
+    # Ohne Lesegabe bleibt Pi ohne Provider; die Datei wird in den
+    # Agentenordner nur lesend gebunden, damit Pi sie nicht über die
+    # Sandbox-Grenze hinaus verändern kann. Fehlt sie, startet Pi ohne
+    # Anmeldung; der Lauf endet dann sichtbar mit der Meldung von Pi, dass
+    # keine Modelle verfügbar sind.
+    pi_auth = os.path.expanduser("~/.pi/agent/auth.json")
+    if os.path.isfile(pi_auth):
+        argv += ["--ro-bind", pi_auth, os.path.join(pi_agent, "auth.json")]
+    return argv
+
+
+def _environment_arguments(data_home, cache_home, state_home, tmp_home):
+    """Setzt die Sandbox-Umgebung und schließt die Optionen mit ``--`` ab."""
+    # AP6 (T-BR2): Marker für jeden in der Sandbox gestarteten Prozess. Die
+    # Endprüfung erkennt damit eine verschachtelte Sandbox (bwrap kann in
+    # dieser Umgebung keine weitere Benutzernamensraum anlegen) und überspringt
+    # bwrap-abhängige Fälle mit Begründung. Nur innerhalb der Sandbox gesetzt;
+    # außerhalb bleibt die Variable unberührt, das Verhalten ändert sich nicht.
+    return [
+        "--setenv",
+        "VIBE_SANDBOX_ACTIVE",
+        "1",
+        "--setenv",
+        "XDG_DATA_HOME",
+        data_home,
+        "--setenv",
+        "XDG_CACHE_HOME",
+        cache_home,
+        "--setenv",
+        "XDG_STATE_HOME",
+        state_home,
+        "--setenv",
+        "TMPDIR",
+        tmp_home,
+        "--",
+    ]
+
+
 def bwrap_argv(
     project,
     command,
@@ -1051,176 +1277,20 @@ def bwrap_argv(
             "bubblewrap (bwrap) fehlt oder ist nicht ausführbar; "
             "die Sandbox bricht ab, statt ohne Schutz zu starten."
         )
-    questions = ""
-    autonomous = ""
-    if runtime:
-        runtime_base = os.path.abspath(os.path.expanduser(str(runtime)))
-        questions = os.path.join(runtime_base, "questions")
-        autonomous = os.path.join(runtime_base, "autonomous.json")
-        problem = _ensure_dir(questions)
-        if problem:
-            raise ValueError(problem)
-    directories = []
-    opencode_target = normalize_dir(SANDBOX_OPENCODE_DIR)
-    opencode_backing = normalize_dir(OPENCODE_STATE_ROOT)
-    for value in extra_write_dirs:
-        directory = os.path.abspath(os.path.expanduser(str(value)))
-        if os.path.realpath(directory) == opencode_target:
-            directory = opencode_backing
-        if directory not in directories:
-            directories.append(directory)
-    for value in state["write_dirs"]:
-        directory = os.path.realpath(os.path.abspath(os.path.expanduser(value)))
-        if directory not in directories:
-            directories.append(directory)
-    state_path = state["state_dir"]
-    if state_path not in directories:
-        directories.append(state_path)
-    # In einer Arbeitskopie liegt der beschreibbare Git-Zustand im
-    # Integrationsprojekt; ohne diese Freigabe scheitert jeder Commit. Gebunden
-    # werden gezielt nur die schreibbaren Teile (AP9-T2), nicht der ganze
-    # gemeinsame Ordner mit config/hooks/info.
-    for directory in git_write_dirs(project, chdir=chdir):
-        if directory not in directories:
-            directories.append(directory)
-    for directory in directories:
-        problem = _ensure_dir(directory)
-        if problem:
-            raise ValueError(problem)
-    data_home = os.path.join(state_path, "data")
-    cache_home = os.path.join(state_path, "cache")
-    state_home = os.path.join(state_path, "state")
-    tmp_home = os.path.join(state_path, "tmp")
-    for directory in (data_home, cache_home, state_home, tmp_home):
-        problem = _ensure_dir(directory)
-        if problem:
-            raise ValueError(problem)
+    questions, autonomous = _runtime_paths(runtime)
+    directories = _write_directories(state, project, chdir, extra_write_dirs)
+    data_home, cache_home, state_home, tmp_home = _state_homes(state["state_dir"])
     # AP1: Vor dem bwrap-Aufbau die sandbox-lokale opencode-DB vorbereiten.
     # Die Host-DB bleibt readonly; die Sandbox schreibt in ihre eigene Kopie.
     _seed_opencode_credentials(data_home)
 
-    argv = [
-        executable,
-        "--ro-bind",
-        "/",
-        "/",
-        "--dev",
-        "/dev",
-        "--proc",
-        "/proc",
-        "--tmpfs",
-        "/tmp",
-    ]
-    # /dev/shm (Bug B5) vor allen Bindungen: bubblewrap stapelt Mounts in
-    # Argumentreihenfolge. Bindungen auf Pfade unter /dev/shm (z. B. ein
-    # Rückfrageordner oder ein Projekt im Prüf-tmpfs) müssen in der
-    # isolierten Ansicht ansetzen, sonst überschattet der frische Mount die
-    # Bindung. Ohne Freigabe bleibt das Host-Verzeichnis aus (der Agent
-    # konnte dort außerhalb der erlaubten Verzeichnisse schreiben); mit
-    # Freigabe übernimmt die Bindungsschleife unten die Rolle.
-    if "/dev/shm" not in directories:
-        argv += ["--tmpfs", "/dev/shm"]
-    argv += [
-        "--unshare-pid",
-        "--die-with-parent",
-        "--new-session",
-        "--chdir",
-        os.path.abspath(os.path.expanduser(str(chdir))) if chdir else state["project"],
-    ]
-    for directory in directories:
-        if os.path.realpath(directory) == opencode_backing:
-            # Die opencode-CLI erwartet den festen Pfad /tmp/opencode; die
-            # Quelle liegt aber pro Instanz unter /dev/shm (Quelle != Ziel),
-            # damit kein geteilter Host-Ordner beschrieben wird (F1-1/F1-2).
-            # Listet jemand die Backing-Wurzel selbst als Schreibverzeichnis,
-            # erscheint sie in der Sandbox unter /tmp/opencode (Alias, nicht
-            # an ihrem Host-Pfad).
-            argv += ["--bind", opencode_backing, opencode_target]
-        else:
-            argv += ["--bind", directory, directory]
-    # Rückfragen des Agenten (F16): nur der eigene Unterordner ist
-    # beschreibbar, nicht der Laufzeitordner mit Token, Protokollen und
-    # Laufregister. Die Bindung steht vor dem Schreibschutz von /tmp, weil
-    # bubblewrap den Einhängepunkt im privaten tmpfs anlegen muss; ein
-    # Laufzeitordner unter /tmp bleibt dadurch erreichbar, während der übrige
-    # Inhalt von /tmp schreibgeschützt wird.
-    if questions and questions not in directories:
-        argv += ["--bind", questions, questions]
-    # Der Autonomiezustand steuert das Warten des Agenten; er bleibt lesbar,
-    # darf aber aus der Sandbox nicht verändert werden (B17).
-    if autonomous:
-        argv += ["--ro-bind-try", autonomous, autonomous]
-    # /tmp ist ein privater tmpfs, aber kein erlaubtes Schreibziel. Nach dem
-    # Binden der erlaubten Verzeichnisse wird er wieder schreibgeschützt;
-    # Werkzeuge legen Temporärdateien über TMPDIR im Zustandsordner ab.
-    if "/tmp" not in directories:
-        argv += ["--remount-ro", "/tmp"]
-    # .vibe/project.env und .vibe/permissions.json steuern die Sandbox des
-    # nächsten Laufs. Ein schreibender Agent dürfte sie nicht ändern, sonst
-    # könnte er seine eigene Grenze für spätere Läufe aufheben.
-    vibe_dir = os.path.join(state["project"], ".vibe")
-    if state["project"] in directories and os.path.isdir(vibe_dir):
-        argv += ["--ro-bind", vibe_dir, vibe_dir]
-    devices = []
-    for tool in state["tools"]:
-        for device in TOOL_DEVICES.get(tool, []):
-            if device not in devices:
-                devices.append(device)
-    for device in devices:
-        argv += ["--dev-bind-try", device, device]
-    auth = os.path.expanduser("~/.local/share/opencode/auth.json")
-    if os.path.isfile(auth):
-        target = os.path.join(data_home, "opencode", "auth.json")
-        problem = _ensure_dir(os.path.dirname(target))
-        if problem:
-            raise ValueError(problem)
-        argv += ["--ro-bind", auth, target]
-    # Pi folgt nicht XDG_*: Es liest und schreibt sein Agentenverzeichnis
-    # unter ``~/.pi/agent`` — auch im Print-Modus mit ``--no-session``
-    # (Sperrdatei ``trust.json.lock`` beim Lesen der Vertrauensliste;
-    # Bug B4). Das Wurzel-Dateisystem der Sandbox ist nur lesend; Pi
-    # erhält deshalb hier den eigenen, beschreibbaren Agentenordner unter
-    # dem Zustandsort. Die Umgebungsvariable ``PI_CODING_AGENT_DIR`` ist
-    # die von Pi auswertbare Umleitung. Eine bereits umgebungsseitig
-    # gesetzte Belegung überschreibt die Sandbox bewusst, damit die
-    # Schreibgrenze deterministisch bleibt.
-    pi_agent = os.path.join(state_path, "pi", "agent")
-    problem = _ensure_dir(pi_agent)
-    if problem:
-        raise ValueError(problem)
-    argv += ["--setenv", "PI_CODING_AGENT_DIR", pi_agent]
-    # Anmeldedaten der Modellprovider liegen in ``~/.pi/agent/auth.json``.
-    # Ohne Lesegabe bleibt Pi ohne Provider; die Datei wird in den
-    # Agentenordner nur lesend gebunden, damit Pi sie nicht über die
-    # Sandbox-Grenze hinaus verändern kann. Fehlt sie, startet Pi ohne
-    # Anmeldung; der Lauf endet dann sichtbar mit der Meldung von Pi, dass
-    # keine Modelle verfügbar sind.
-    pi_auth = os.path.expanduser("~/.pi/agent/auth.json")
-    if os.path.isfile(pi_auth):
-        argv += ["--ro-bind", pi_auth, os.path.join(pi_agent, "auth.json")]
-    # AP6 (T-BR2): Marker für jeden in der Sandbox gestarteten Prozess. Die
-    # Endprüfung erkennt damit eine verschachtelte Sandbox (bwrap kann in
-    # dieser Umgebung keine weitere Benutzernamensraum anlegen) und überspringt
-    # bwrap-abhängige Fälle mit Begründung. Nur innerhalb der Sandbox gesetzt;
-    # außerhalb bleibt die Variable unberührt, das Verhalten ändert sich nicht.
-    argv += [
-        "--setenv",
-        "VIBE_SANDBOX_ACTIVE",
-        "1",
-        "--setenv",
-        "XDG_DATA_HOME",
-        data_home,
-        "--setenv",
-        "XDG_CACHE_HOME",
-        cache_home,
-        "--setenv",
-        "XDG_STATE_HOME",
-        state_home,
-        "--setenv",
-        "TMPDIR",
-        tmp_home,
-        "--",
-    ]
+    argv = _base_arguments(executable, directories, state["project"], chdir)
+    argv += _write_bindings(directories)
+    argv += _runtime_bindings(questions, autonomous, directories)
+    argv += _guard_bindings(directories, state["project"])
+    argv += _device_bindings(_tool_devices(state["tools"]))
+    argv += _credential_bindings(data_home, state["state_dir"])
+    argv += _environment_arguments(data_home, cache_home, state_home, tmp_home)
     argv += list(command)
     return argv
 
