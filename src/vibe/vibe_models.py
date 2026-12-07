@@ -26,6 +26,10 @@ SCHEMA_VERSION = 2
 MAX_PREIS_ALTER_TAGE = 90
 MODELS_DEV_URL = "https://models.dev/api.json"
 MODELS_DEV_MAX_BYTES = 32 * 1024 * 1024
+# models.dev antwortet ohne User-Agent mit HTTP 403; der Standardpfad sendet
+# deshalb immer diesen Header. Der Wert wird statisch gehalten, damit der
+# Modulimport weiterhin keine Dateien liest.
+MODELS_DEV_USER_AGENT = "vibe/1.0 (+https://github.com/The-Vibe-Corp/Vibe)"
 
 PREIS_STATUS = ("kostenlos", "bekannt", "unbekannt")
 ID_STATUS = ("bestaetigt", "entfernt")
@@ -718,7 +722,8 @@ def load_models_dev(url=None, timeout=10, fetcher=None):
         if fetcher is not None:
             payload = fetcher(target, timeout)
         else:
-            with urllib.request.urlopen(target, timeout=timeout) as response:
+            request = urllib.request.Request(target, headers={"User-Agent": MODELS_DEV_USER_AGENT})
+            with urllib.request.urlopen(request, timeout=timeout) as response:
                 payload = response.read(MODELS_DEV_MAX_BYTES + 1)
         if isinstance(payload, str):
             payload = payload.encode("utf-8")
