@@ -25,6 +25,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.error
+import urllib.request
 from datetime import date
 from pathlib import Path
 from unittest import mock
@@ -731,6 +733,45 @@ class ModelsDevLoadTest(unittest.TestCase):
                 self.assertFalse(result["ok"])
                 self.assertEqual({}, result["providers"])
                 self.assertIn(str(error), result["error"])
+
+    def test_default_urllib_path_sends_request_with_user_agent_and_timeout(self):
+        """models.dev liefert ohne User-Agent HTTP 403; der Standardpfad muss
+        deshalb ein ``Request``-Objekt mit gesetztem User-Agent übergeben."""
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.return_value = json.dumps(
+            MODELS_DEV_ANTWORT).encode("utf-8")
+        response.__exit__.return_value = False
+
+        with mock.patch.object(urllib.request, "urlopen",
+                               return_value=response) as urlopen:
+            result = self.models.load_models_dev(
+                url="https://example.invalid/api.json", timeout=7)
+
+        self.assertTrue(result["ok"], str(result))
+        self.assertEqual(1, urlopen.call_count)
+        args, kwargs = urlopen.call_args
+        self.assertEqual(1, len(args),
+                         f"urlopen erhält genau ein Zielobjekt, bekam {args!r}")
+        request = args[0]
+        self.assertIsInstance(request, urllib.request.Request,
+                              "Standardpfad übergibt ein urllib Request statt einer URL")
+        headers = {name.lower(): value for name, value in request.header_items()}
+        user_agent = (headers.get("user-agent") or "").strip()
+        self.assertTrue(user_agent, "Request trägt einen nichtleeren User-Agent")
+        self.assertEqual(7, kwargs.get("timeout"),
+                         "Zeitlimit wird an urlopen weitergegeben")
+
+    def test_http_error_is_collected_instead_of_raised(self):
+        error = urllib.error.HTTPError(
+            "https://example.invalid/api.json", 403, "Forbidden", {}, None)
+
+        with mock.patch.object(urllib.request, "urlopen", side_effect=error):
+            result = self.models.load_models_dev(
+                url="https://example.invalid/api.json", timeout=5)
+
+        self.assertFalse(result["ok"])
+        self.assertEqual({}, result["providers"])
+        self.assertIn("403", result["error"])
 
 
 class ModelsDevMatchTest(unittest.TestCase):
