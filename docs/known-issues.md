@@ -60,22 +60,3 @@ an accepted signature only for the named environment.
   worktree writable.
 - **Next step:** Treat as a known boundary of the sandbox; revisit only if a
   stronger isolation model is adopted.
-
-## Flaky models-cache timestamp comparison under full-run load
-
-- **Observation:** `tests.unit.test_settings.ModelsCatalogTest.test_failed_refresh_keeps_persisted_enriched_info`
-  compares the whole `models-cache.json` before and after a deliberately
-  failed refresh. Under full-run load the file timestamp (`st`) can differ by
-  one second, producing
-  `AssertionError` with signature
-  `sha256:56fc66af3df5997926789a1e1a93dfd2e50e629e56d3769a0d0b61dd85c179a2`.
-- **Impact:** The case passed 3/3 in isolation and the whole
-  `tests.unit.test_settings` module passed in isolation; the failure is a
-  timing race, not a GH-203 regression. The models-cache path is unchanged by
-  GH-203, and `test_settings.py` sets `VIBE_STORAGE_LOCK_DIR` explicitly.
-- **Evidence:** Full run on 2026-12-05 reported the module as a new regression;
-  the same test and module were green in isolation immediately afterwards. The
-  message shows only the `st` timestamp differing (`…:27:51Z` vs `…:27:52Z`).
-- **Next step:** Make the assertion deterministic (compare the parsed cache
-  without the volatile timestamp, or freeze the clock) in a separate test
-  change; do not add it to the verification baseline.

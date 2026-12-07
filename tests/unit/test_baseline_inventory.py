@@ -1,4 +1,5 @@
 """Tests für die Bestandsaufnahme: CLI-, API- und UI-Funktionen müssen in docs/baseline.md stehen (V-001)."""
+import ast
 import re
 import unittest
 from pathlib import Path
@@ -31,13 +32,40 @@ def cli_commands():
     return set(re.findall(r'"([a-z]+)": lambda', block))
 
 
+def route_table_paths(tree, name):
+    """Pfade einer Modul-Routentabelle aus dem AST (WEB-001)."""
+    for node in tree.body:
+        target = None
+        if isinstance(node, ast.Assign):
+            names = [item for item in node.targets if isinstance(item, ast.Name)]
+            target = next((item for item in names if item.id == name), None)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            target = node.target if node.target.id == name else None
+        if target is None or node.value is None:
+            continue
+        if not isinstance(node.value, ast.Dict):
+            raise AssertionError(
+                f"{name} in src/vibe/vibe_web.py ist kein dict-Literal"
+            )
+        paths = set()
+        for key in node.value.keys:
+            if not isinstance(key, ast.Constant) or not isinstance(key.value, str):
+                raise AssertionError(
+                    f"{name} enthält einen Eintrag ohne konstanten Pfad"
+                )
+            paths.add(key.value)
+        return paths
+    raise AssertionError(f"Routentabelle {name} in src/vibe/vibe_web.py nicht gefunden")
+
+
 def api_routes():
-    text = VIBE_WEB.read_text(encoding="utf-8")
-    get_src = text.split("def do_GET", 1)[1].split("def do_POST", 1)[0]
-    post_src = text.split("def do_POST", 1)[1].split("def stream", 1)[0]
-    get = {("GET", path) for path in re.findall(r'"(/api/[a-z_]+)"', get_src)}
-    post = {("POST", path) for path in re.findall(r'"(/api/[a-z_]+)"', post_src)}
-    return get | post
+    tree = ast.parse(VIBE_WEB.read_text(encoding="utf-8"), filename=str(VIBE_WEB))
+    routes = set()
+    for table, method in (("GET_ROUTES", "GET"), ("POST_ROUTES", "POST")):
+        for path in route_table_paths(tree, table):
+            if path.startswith("/api/"):
+                routes.add((method, path))
+    return routes
 
 
 class BaselineInventoryTest(unittest.TestCase):
