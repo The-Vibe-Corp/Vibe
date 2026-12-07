@@ -1,6 +1,14 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-191",
+   "dateien": [
+    "src/vibe/vibe_sandbox.py"
+   ],
+   "datum": "2026-12-07",
+   "grund": "GH-191: bwrap_argv in src/vibe/vibe_sandbox.py ist aus einer 207-zeiligen Funktion in eine kurze Orchestrierungsfassade (51 Zeilen inkl. Signatur und Docstring) zerlegt. Die drei sicherheitsrelevanten Belange sind getrennt: Pfadvalidierung (_runtime_paths, _write_directories, _state_homes), Toolfreigaben (_tool_devices, _device_bindings) und Argumentaufbau (_base_arguments, _write_bindings, _runtime_bindings, _guard_bindings, _credential_bindings, _environment_arguments). Signatur, Reihenfolge der Seiteneffekte, erzeugte Argumentliste, Fehlertypen und Meldungen bleiben unverändert. Größe und SHA-256 von src/vibe/vibe_sandbox.py wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-188",
    "dateien": [
     "src/vibe/vibe_paths.py"
@@ -2913,9 +2921,9 @@
    "sha256": "6e7de23ec6d5d9d04562b016ce0eb9deeef42e89e416a079106e8f8dd82178a1"
   },
   {
-   "bytes": 55660,
+   "bytes": 58101,
    "path": "src/vibe/vibe_sandbox.py",
-   "sha256": "2401eaa4d3abfc9db60bdbf8153737b4b019982aec03039270840350364b89e1"
+   "sha256": "5252d227f14b2a5f3a5957f417a0becaeecfb78c9106cec80c0f76dd5e58d03f"
   },
   {
    "bytes": 27743,
