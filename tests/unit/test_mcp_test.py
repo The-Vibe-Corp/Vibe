@@ -21,11 +21,14 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import socket
+import ssl
 import sys
 import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -506,6 +509,57 @@ class RemoteHandshakeTest(McpTestFixture):
         self.assertFalse(result["ok"])
         self.assertEqual(result["category"], "protocol")
         self.assertIn("kein gültiges Ergebnis", result["error"])
+
+    def test_http_error_is_a_transport_error(self):
+        def respond(handler, body):
+            data = b"interner Fehler"
+            handler.send_response(500)
+            handler.send_header("Content-Type", "text/plain")
+            handler.send_header("Content-Length", str(len(data)))
+            handler.end_headers()
+            handler.wfile.write(data)
+
+        handler_class = self.handler(respond)
+        url = self.start_http(handler_class)
+
+        result = self.mcp.test_remote(
+            {"type": "remote", "url": url, "timeout": 10000}, "mock"
+        )
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["category"], "http")
+        self.assertIn("URL", result["hint"])
+        self.assertIn("Proxy", result["hint"])
+        self.assertIn("protokoll", result["hint"].lower())
+
+    def test_unresolvable_host_is_a_dns_error(self):
+        failure = urllib.error.URLError(socket.gaierror(-2, "Name or service not known"))
+
+        with mock.patch.object(self.mcp.urllib.request, "urlopen", side_effect=failure):
+            result = self.mcp.test_remote(
+                {"type": "remote", "url": "https://unresolvable.invalid/mcp", "timeout": 1000},
+                "mock",
+            )
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["category"], "dns")
+
+    def test_tls_failure_is_a_tls_error(self):
+        geheimnis = "s3cr3t-tls-value"
+        failure = urllib.error.URLError(ssl.SSLError("bad certificate"))
+        entry = {
+            "type": "remote",
+            "url": "https://unresolvable.invalid/mcp",
+            "headers": {"Authorization": "Bearer " + geheimnis},
+            "timeout": 1000,
+        }
+
+        with mock.patch.object(self.mcp.urllib.request, "urlopen", side_effect=failure):
+            result = self.mcp.test_remote(entry, "mock")
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["category"], "tls")
+        self.assertNotIn(geheimnis, json.dumps(result, ensure_ascii=False))
 
     def test_oauth_is_not_performed_and_the_limit_is_visible(self):
         def respond(handler, body):
