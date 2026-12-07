@@ -1,6 +1,14 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-186",
+   "dateien": [
+    "src/vibe/vibe_github.py"
+   ],
+   "datum": "2026-12-07",
+   "grund": "GH-186: Acht breite Ausnahmebehandler in src/vibe/vibe_github.py fangen nur noch erwartete Betriebsfehler (ImportError/OSError/ValueError, im Integrationsstand zusätzlich IndexError); die noqa-/pylint-Ausnahmen und ihre Kommentare sind entfernt. Unerwartete Programmierfehler erreichen den Aufrufer, Ergebnisformen und Meldungen der erwarteten Fehler bleiben unverändert. Größe und SHA-256 von src/vibe/vibe_github.py wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-258",
    "dateien": [
     "bin/web/nova-widgets.js",
@@ -2791,9 +2799,9 @@
    "sha256": "d96073559a8a86fb242ed447f0ccdfe52df83533e48d21f72f9b5d8e2c676158"
   },
   {
-   "bytes": 84385,
+   "bytes": 85920,
    "path": "src/vibe/vibe_github.py",
-   "sha256": "68fe38756089e1bf6f57040b9bb8e365471b2c9ecaca479308f42f318928259a"
+   "sha256": "e33506d5f05d5c94fd17c2f22b8e7c2b3fbe7ee8af172ff4192fa98e59c74819"
   },
   {
    "bytes": 27595,

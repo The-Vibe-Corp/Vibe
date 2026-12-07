@@ -333,9 +333,10 @@ def token_state_dir(environ=None):
         from vibe import vibe_paths  # pylint: disable=import-outside-toplevel
 
         return os.path.abspath(vibe_paths.resolve().state)
-    # Bewusste Ausnahme (broad-exception-caught): bestandssicherer Ausweichpfad,
-    # auch unter isolierten Tests nie stoppend.
-    except Exception:  # noqa: BLE001; pylint: disable=broad-exception-caught
+    # Erwartet sind ein fehlendes optionales Pfadmodul (ImportError) sowie
+    # nicht auflösbare Zustandsordner (OSError, ValueError): dann greift der
+    # Ausweichpfad unten. Unerwartete Programmierfehler erreichen den Aufrufer.
+    except (ImportError, OSError, ValueError):
         return os.path.join(os.path.expanduser("~"), ".local", "state", "vibe")
 
 
@@ -1166,17 +1167,19 @@ def integration_state(project_path, branch=None, base=None):
     (``base`` oder dessen Voreinstellung aus der Projektkonfiguration) geprüft
     (B5): Damit wird die Abschlussschranke am Paketbranch gemessen und nicht am
     Integrationsbranch, der während eines Laufs legitimerweise hinter origin
-    zurückliegen kann. Liefert immer ``{"ok", "message", "ahead", "behind"}``
-    und wirft niemals. Ein fehlgeschlagener Fetch, detached HEAD und ein
+    zurückliegen kann. Liefert ``{"ok", "message", "ahead", "behind"}``;
+    erwartete Betriebsfehler (OSError, ValueError, IndexError) werden als
+    Befund gemeldet und brechen den Lauf nie ab, unerwartete Programmierfehler
+    erreichen den Aufrufer. Ein fehlgeschlagener Fetch, detached HEAD und ein
     zurückliegender Stand (``behind > 0``) blockieren; eine
     Erstveröffentlichung ohne Fern-Branch ist zulässig.
     """
     state = {"ok": False, "message": "", "ahead": 0, "behind": 0}
     project = str(project_path)
     package_mode = branch is not None
-    # Bewusste Ausnahme (broad-exception-caught): Diese Prüfung ist eine
-    # Schranke und darf unter keiner Umständen einen Lauf mit einer Exception
-    # abbrechen; alle Befunde stehen im Ergebnisdict.
+    # Diese Prüfung ist eine Schranke: erwartete Betriebsfehler (OSError,
+    # ValueError, IndexError) landen als Befund im Ergebnisdict, unerwartete
+    # Programmierfehler erreichen dagegen den Aufrufer.
     try:
         if branch is None:
             branch = current_branch(project)
@@ -1192,10 +1195,13 @@ def integration_state(project_path, branch=None, base=None):
                 state["message"] = "Branch fehlt: kein Abschluss auf veraltetem Stand."
                 return state
             if base is None:
+                # Unlesbare oder ungültige Projektkonfiguration (OSError,
+                # ValueError) fällt auf die Voreinstellung zurück; unerwartete
+                # Programmierfehler erreichen den Aufrufer.
                 try:
                     config = read_config(os.path.join(project, ".vibe", "project.env"))
                     base = config.get("base") if isinstance(config, dict) else None
-                except Exception:  # noqa: BLE001; pylint: disable=broad-exception-caught
+                except (OSError, ValueError):
                     base = None
             if not base:
                 base = default_base(project)
@@ -1277,7 +1283,7 @@ def integration_state(project_path, branch=None, base=None):
                 "kein Abschluss auf veraltetem Stand."
             )
         return state
-    except Exception as error:  # noqa: BLE001; pylint: disable=broad-exception-caught
+    except (OSError, ValueError, IndexError) as error:
         state["message"] = "Integrationsstand nicht prüfbar: " + mask_embedded_credentials(
             str(error)
         )
@@ -1316,7 +1322,9 @@ def complete_package(project_path, branch, package_id=None, title=None):
     liefert das 4-Tupel ``(performed, ok, message, result)`` mit ``result``
     als Dict mit ``branch`` und ``pr_url``. Bei einer blockierten Integrations-
     lage wird weder gepusht noch ein Merge-Request gestellt; Push- und
-    Request-Fehler melden ``ok=False``. Diese Funktion wirft niemals.
+    Request-Fehler melden ``ok=False``. Erwartete Betriebsfehler (OSError,
+    ValueError) werden als ``ok=False`` gemeldet und brechen den Lauf nie ab,
+    unerwartete Programmierfehler erreichen den Aufrufer.
 
     Seit AP3 wird bei einem Issue-Bezug des Pakets ``Closes #<n>`` an den
     PR-Body angehängt (ID ``GH-<n>`` oder Verweiszeile ``GitHub: #<n>``),
@@ -1324,8 +1332,9 @@ def complete_package(project_path, branch, package_id=None, title=None):
     der Body unverändert."""
     project = str(project_path)
     result = {"branch": str(branch or "").strip(), "pr_url": ""}
-    # Bewusste Ausnahme (broad-exception-caught): Der Abschluss ist eine
-    # Schranke und darf niemals mit einer Exception abbrechen.
+    # Der Abschluss ist eine Schranke: erwartete Betriebsfehler (OSError,
+    # ValueError) werden als ``ok=False`` gemeldet; unerwartete
+    # Programmierfehler erreichen den Aufrufer.
     try:
         config = read_config(os.path.join(project, ".vibe", "project.env"))
         if not config["enabled"]:
@@ -1421,7 +1430,7 @@ def complete_package(project_path, branch, package_id=None, title=None):
             ),
             result,
         )
-    except Exception as error:  # noqa: BLE001; pylint: disable=broad-exception-caught
+    except (OSError, ValueError) as error:
         return (
             True,
             False,
@@ -1464,11 +1473,15 @@ def merged_pull_request(project_path, branch):
     """Sucht den Merge-Request eines Branches und prüft, ob er gemergt ist.
 
     Ohne aktivierte Verknüpfung, ohne Repository oder bei Fehlern bleibt
-    ``found=False``. Liefert immer ``{found, state, merged, url, number}``
-    und wirft niemals. ``merged`` und ``state`` kommen zuverlässig aus der
+    ``found=False``. Liefert ``{found, state, merged, url, number}``;
+    erwartete Betriebsfehler (OSError, ValueError) bleiben ``found=False``
+    und brechen den Lauf nie ab, unerwartete Programmierfehler erreichen den
+    Aufrufer. ``merged`` und ``state`` kommen zuverlässig aus der
     Detailabfrage (``GET /pulls/<n>``), wenn diese verfügbar ist."""
     result = {"found": False, "state": "", "merged": False, "url": "", "number": None}
     project = str(project_path)
+    # Erwartete Betriebsfehler (OSError, ValueError, etwa GitHubError) bleiben
+    # ``found=False``; unerwartete Programmierfehler erreichen den Aufrufer.
     try:
         config = read_config(os.path.join(project, ".vibe", "project.env"))
         if not config["enabled"] or not config["repo"]:
@@ -1501,14 +1514,16 @@ def merged_pull_request(project_path, branch):
             result["merged"] = bool(detail.get("merged"))
             result["url"] = str(detail.get("html_url") or result["url"])
         return result
-    except Exception:  # noqa: BLE001; pylint: disable=broad-exception-caught
+    except (OSError, ValueError):
         return result
 
 
 def merge_pull_request(project_path, branch, package_id=None):  # pylint: disable=unused-argument
     """Mergt den offenen Merge-Request des Branches per REST (squash).
 
-    Wirft niemals; liefert ``(ok, message, result)``. ``result`` trägt
+    Liefert ``(ok, message, result)``; erwartete Betriebsfehler (OSError,
+    ValueError) werden als ``ok=False`` gemeldet und brechen den Lauf nie ab,
+    unerwartete Programmierfehler erreichen den Aufrufer. ``result`` trägt
     ``branch``, ``number``, ``sha``, ``pr_url`` und bei einem Konflikt
     ``conflict=True`` (405/409 bzw. ``merged=false``), damit der Läufer den
     begrenzten Reparaturpfad erkennt. Ohne Token wird der Versuch trotzdem
@@ -1522,6 +1537,8 @@ def merge_pull_request(project_path, branch, package_id=None):  # pylint: disabl
         "pr_url": "",
         "conflict": False,
     }
+    # Erwartete Betriebsfehler (OSError, ValueError, etwa GitHubError) werden
+    # als Befund gemeldet; unerwartete Programmierfehler erreichen den Aufrufer.
     try:
         config = read_config(os.path.join(project, ".vibe", "project.env"))
         if not config["enabled"]:
@@ -1588,7 +1605,7 @@ def merge_pull_request(project_path, branch, package_id=None):  # pylint: disabl
             )
         result["sha"] = str(merged.get("sha") or "")
         return True, ("Merge-Request #" + str(number) + " automatisch gemergt (squash)."), result
-    except Exception as error:  # noqa: BLE001; pylint: disable=broad-exception-caught
+    except (OSError, ValueError) as error:
         return (
             False,
             ("Automatischer Merge fehlgeschlagen: " + mask_embedded_credentials(str(error))),
@@ -1599,12 +1616,16 @@ def merge_pull_request(project_path, branch, package_id=None):  # pylint: disabl
 def _ensure_mergeable(worktree, base_ref):
     """Fetch --prune origin und Merge von ``base_ref`` nach HEAD (--no-ff).
 
-    Niederstufige Operation (T-G7): läuft ausschließlich im ``worktree`` und
-    wirft niemals. Liefert ``(ok, message, result)``; ``result`` trägt bei
+    Niederstufige Operation (T-G7): läuft ausschließlich im ``worktree``.
+    Liefert ``(ok, message, result)``; erwartete Betriebsfehler (OSError,
+    ValueError) werden als ``ok=False`` gemeldet und brechen den Lauf nie ab,
+    unerwartete Programmierfehler erreichen den Aufrufer. ``result`` trägt bei
     einem Konflikt ``conflict=True`` und die konfliktbehafteten ``paths``.
     Ein Push findet nicht statt."""
     result = {"conflict": False, "paths": []}
     wt = str(worktree)
+    # Erwartete Betriebsfehler (OSError, ValueError) werden als Befund
+    # gemeldet; unerwartete Programmierfehler erreichen den Aufrufer.
     try:
         rc, out = git(wt, "fetch", "--quiet", "--prune", "origin")
         if rc != 0:
@@ -1635,7 +1656,7 @@ def _ensure_mergeable(worktree, base_ref):
             ),
             result,
         )
-    except Exception as error:  # noqa: BLE001; pylint: disable=broad-exception-caught
+    except (OSError, ValueError) as error:
         return False, mask_embedded_credentials("Merge nicht durchführbar: " + str(error)), result
 
 
@@ -1646,13 +1667,17 @@ def ensure_mergeable(project_path_config, worktree, base=""):
     ``project_path_config/.vibe/project.env``; Git läuft ausschließlich im
     ``worktree``. Ohne aktivierte Verknüpfung oder ohne origin wird bewusst
     übersprungen. Ist ``base`` ausdrücklich angegeben (voller Ref, z. B.
-    ``origin/main``), gilt er unmittelbar. Liefert ``(ok, message, result)``
-    und wirft niemals; ``result`` trägt ``conflict``/``paths`` (Konflikt),
+    ``origin/main``), gilt er unmittelbar. Liefert ``(ok, message, result)``;
+    erwartete Betriebsfehler (OSError, ValueError) werden als ``ok=False``
+    gemeldet und brechen den Lauf nie ab, unerwartete Programmierfehler
+    erreichen den Aufrufer. ``result`` trägt ``conflict``/``paths`` (Konflikt),
     sonst ``performed``.
     """
     result = {"conflict": False, "paths": []}
     project = str(project_path_config)
     wt = str(worktree)
+    # Erwartete Betriebsfehler (OSError, ValueError) werden als Befund
+    # gemeldet; unerwartete Programmierfehler erreichen den Aufrufer.
     try:
         if not str(base or "").strip():
             config = read_config(os.path.join(project, ".vibe", "project.env"))
@@ -1687,7 +1712,7 @@ def ensure_mergeable(project_path_config, worktree, base=""):
         sub["performed"] = True
         result.update(sub)
         return ok, message, result
-    except Exception as error:  # noqa: BLE001; pylint: disable=broad-exception-caught
+    except (OSError, ValueError) as error:
         return False, mask_embedded_credentials("Mergeability nicht prüfbar: " + str(error)), result
 
 
