@@ -14,8 +14,12 @@ function route() {
     if (head === 'project' && parts[1]) {
       return {view: 'project', name: decodeURIComponent(parts[1]), tab: parts[2] || 'overview'};
     }
+    if (head === 'teams') {
+      return {view: 'agents', tab: 'teams'};
+    }
     if (head === 'agents') {
-      return {view: 'agents', name: parts[1] ? decodeURIComponent(parts[1]) : null};
+      return {view: 'agents', tab: 'agents',
+        name: parts[1] ? decodeURIComponent(parts[1]) : null};
     }
     if (head === 'activity') return {view: 'activity'};
     if (head === 'evaluations') return {view: 'evaluations'};
@@ -56,8 +60,16 @@ NV.render = render;
 
 /* ---------- Kopfzeile, Anmeldung und Benachrichtigungen ---------- */
 
-var NAV_KEYS = {home: 'Start', agents: 'Agenten', activity: 'Aktivität',
+var NAV_KEYS = {home: 'Start', agents: 'Agenten & Teams', activity: 'Aktivität',
   evaluations: 'Auswertungen', settings: 'Einstellungen'};
+
+/* GH-257: Die Agentenansicht heißt „Agenten & Teams“. */
+if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
+  VIBE_I18N.extend({
+    en: {'Agenten & Teams': 'Agents & Teams'},
+    de: {'Agenten & Teams': 'Agenten & Teams'}
+  });
+}
 
 /* F34: Die fünf Navigationspunkte bleiben dauerhaft in der Kopfzeile. Die
    leere aside.nv-side wird nicht mehr als Nav-Container verwendet. */

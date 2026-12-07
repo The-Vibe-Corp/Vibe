@@ -15,6 +15,10 @@ In the dashboard, you can:
 
 Editing covers description, mode, model, permissions, and prompt, either through structured fields or raw text.
 
+## Managing teams
+
+The **Agents & Teams** view has an Agents tab (primary) and a Teams tab. A team is a named combination of global agents. Teams are shown as cards; details open in the context sidebar, and create/edit is a two-step flow: team name and members first, then optional per-member model overrides. Each project selects a default team and may enable a per-work-package team dropdown on draft/ready work-package cards. That selection is stored locally in `.vibe/tickets.json` and is never synced to GitHub.
+
 <img src="screenshots/agents-light.png" alt="Agents view in Vibe with agent cards showing scope, role badge, model and edit actions" width="700">
 
 *The agents view: demo agents with their scope, role badge, model, and edit/delete actions, using fictional demo data.*
@@ -43,7 +47,7 @@ Agents can use models from available providers. Vibe distinguishes between a lis
 - Paid test requests require prior notice and consent.
 - Model IDs and capabilities are not invented.
 
-See [docs/MODELS.md](docs/MODELS.md) for model and model-profile details.
+See [docs/MODELS.md](docs/MODELS.md) for model details. Model profiles were removed from the dashboard in GH-257; teams now own runtime model selection.
 
 ## Agent runs
 

@@ -34,7 +34,7 @@ Diagnostics determine support for the actual operating system, containers, Pytho
 - **Global agent:** An agent available to all projects.
 - **Project agent:** An agent available only within one project.
 - **MCP server:** A service that provides tools through MCP.
-- **Model profile:** A mapping of models to roles.
+- **Agent team:** A named combination of agents with optional per-member model overrides.
 - **Agent run:** Execution of a work package through a harness supported by Vibe.
 - **Dashboard:** The Vibe web application.
 - **Runner:** The Vibe-managed process that coordinates work packages, Git workspaces, verification, and closing actions.
@@ -115,15 +115,14 @@ Previous user confirmation establishes basic usability, not full conformity with
 - Prices specify currency, unit, input and output rates, and effective date. Show cache pricing, tiers, and surcharges separately.
 - Mark stale information. Do not copy old assessments or prices without verification.
 
-### Model profiles
+### Agent teams
 
-- Create, edit, copy, delete, and apply profiles.
-- Support configurable roles, including at least coder and reviewer, mapped to global or project agents.
-- Preview the exact changes before applying a profile.
-- Validate all target agents and models before the first write. Applying a profile must be transactional or fully reversible after partial failure.
-- An empty profile must not report successful application.
-- Show when later manual edits cause agents to differ from the profile.
-- Clearly identify paid profiles. Never switch automatically from a free model to a paid model.
+- Create, view, edit, and delete teams. There is always a default team; it can be edited but never deleted.
+- A team contains at least one agent and may override the model of individual members.
+- Support configurable roles, including at least coder and reviewer, mapped to agents. Never switch automatically from a free model to a paid model.
+- A project selects a default team. Optionally it enables a team per work package; that selection is stored locally in the ticket store and is never synced to GitHub.
+- Runtime model resolution is: team on the work package > project team > default team > agent default model.
+- The former model-profile administration is removed from the dashboard. A one-time migration clears saved model profiles while preserving agent role assignments.
 
 ### MCP management
 
@@ -204,7 +203,7 @@ Previous user confirmation establishes basic usability, not full conformity with
 Decouple the application incrementally:
 
 - Keep the CLI and web API thin.
-- Share domain services for projects, agents, profiles, and MCP.
+- Share domain services for projects, agents, teams, and MCP.
 - Put file access behind testable repository and storage functions.
 - Return structured results from business logic rather than capturing stdout.
 - Keep static frontend files separate from Python code.

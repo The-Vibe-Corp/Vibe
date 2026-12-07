@@ -51,7 +51,7 @@ EXPECTED_ACCENTS = (
     "amber", "orange", "red", "pink", "violet", "indigo",
 )
 EXPECTED_FEATURES = (
-    "github", "agentsfile", "writeaccess", "models", "profiles", "teams",
+    "github", "agentsfile", "writeaccess", "models",
     "mcp", "harness", "gates", "sandbox", "priority",
 )
 EXPECTED_DEFAULTS = {
@@ -243,6 +243,36 @@ class SettingsStorageTest(unittest.TestCase):
         self.assertEqual("keep-me", on_disk["settings"]["features"]["bogus"],
                          "Unbekannte Feature-IDs müssen im File erhalten bleiben")
         self.assertNotIn("bogus", updated["settings"]["features"])
+
+    def test_legacy_profile_and_team_features_stay_on_disk_but_not_in_view(self):
+        """GH-257: alte Feature-IDs sind keine gültigen Features mehr.
+
+        Eine bestehende Datei bleibt lesbar, die Schlüssel bleiben bei einem
+        unabhängigen Schreiben erhalten (Vorwärtskompatibilität), erscheinen
+        aber nicht in der effektiven Ansicht.
+        """
+        self.write_raw(json.dumps({
+            "version": 1,
+            "settings": {
+                "theme": "dark",
+                "accent": "violet",
+                "features": {"profiles": True, "teams": True, "github": True},
+            },
+        }))
+
+        effective = self.settings.view(self.state)["settings"]
+        self.assertNotIn("profiles", effective["features"])
+        self.assertNotIn("teams", effective["features"])
+        self.assertTrue(effective["features"]["github"])
+        self.assertEqual("dark", effective["theme"])
+
+        self.settings.update(self.state, {"accent": "teal"})
+        on_disk = self.raw()
+        self.assertTrue(on_disk["settings"]["features"]["profiles"],
+                        "Alte Feature-IDs müssen im File erhalten bleiben")
+        self.assertTrue(on_disk["settings"]["features"]["teams"],
+                        "Alte Feature-IDs müssen im File erhalten bleiben")
+        self.assertEqual("teal", on_disk["settings"]["accent"])
 
     def test_newer_version_keys_are_ignored_in_view_but_preserved_on_write(self):
         self.write_raw(json.dumps({

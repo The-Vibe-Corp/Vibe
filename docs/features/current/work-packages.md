@@ -1,6 +1,6 @@
 # Work packages, feedback, and the ticket store
 
-Status: current as of 2026-11-25 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
+Status: current as of 2026-12-07 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
 History: see the ticket records linked at the end.
 
 Tickets, work packages, bugs, and feedback share one local store per project.
@@ -27,6 +27,11 @@ web interface.
 - Types: `task`, `bug`, `feature`, `feedback`.
 - Automatic IDs: `task` and `feature` share the `AP<n>` counter, `bug` uses
   `B<n>`, `feedback` uses `F<n>`. Allocation retries on collision.
+- A ticket may carry a local `team` field. It is written only when the project
+  enables teams per work package and is never synced to GitHub. Since `GH-257`
+  the assignment lives on the Work card: draft/ready work-package cards show a
+  team dropdown between title and actions, defaulting to the project team.
+  Project settings no longer list ticket assignments.
 
 ## Validation and protected records
 

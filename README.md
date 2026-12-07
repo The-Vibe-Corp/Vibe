@@ -36,7 +36,7 @@ Vibe is designed for consultants, product owners, project managers, and anyone w
 | **Projects** | Manage development directories, recognize projects through Git metadata or Vibe configuration, and show status, branch, changes, open work packages, run status, and the latest commit. |
 | **Work packages** | Manage tickets, bugs, feedback, and work packages locally, including status, acceptance criteria, evidence, and integration. |
 | **Agents** | Create, edit, copy, and delete global and project-specific agents, and assign them through configurable roles. |
-| **Models** | Manage and assess models from multiple providers and assign them to roles through model profiles. |
+| **Models** | Manage and assess models from multiple providers and assign them to agents and team members. |
 | **MCP servers** | Manage local and remote MCP servers, test connections, and inspect available tools. |
 | **Agent runs** | Start, observe, attach to, selectively stop, and run agents concurrently across projects. |
 | **Verification** | Configure package and integration verification as separate gates and document supporting evidence. |
@@ -94,9 +94,9 @@ After starting Vibe, open the local dashboard in your browser. By default, the w
 | Document | Contents |
 |---|---|
 | [Installation](docs/INSTALLATION.md) | Installation, updates, workspace, Windows, Linux, and containers |
-| [Configuration](docs/CONFIGURATION.md) | Workspace, runtime data, projects, profiles, and migration |
+| [Configuration](docs/CONFIGURATION.md) | Workspace, runtime data, projects, teams, and migration |
 | [Agents](docs/AGENTS.md) | Global and project agents, roles, permissions, prompts, and runs |
-| [Models](docs/MODELS.md) | Providers, model profiles, pricing, availability, and assessment principles |
+| [Models](docs/MODELS.md) | Providers, model selection, pricing, availability, and assessment principles |
 | [MCP servers](docs/MCP.md) | Local and remote MCP servers, connection checks, transports, and secrets |
 | [Workflows](docs/WORKFLOWS.md) | Tickets, work packages, agent runs, verification, and integration |
 | [Screenshots](docs/SCREENSHOTS.md) | Gallery of projects, work packages, runs, agents, models, MCP, activity, and costs in light and dark themes with demo data |
@@ -124,7 +124,7 @@ Core concepts:
 | **Global agent** | An agent available to all projects |
 | **Project agent** | An agent available only within one project |
 | **MCP server** | A service that provides tools through MCP |
-| **Model profile** | A mapping of models to roles |
+| **Agent team** | A named combination of agents with optional per-member model overrides |
 | **Agent run** | Execution of a work package through a harness supported by Vibe |
 | **Dashboard** | The Vibe web application |
 | **Runner** | The Vibe-managed process that coordinates work packages, Git workspaces, verification, and closing actions |

@@ -40,8 +40,10 @@ WEB = REPO / "bin" / "vibe-web.py"
 # ``costs``/``env``/``runs`` entfallen — die Bereiche stehen unter
 # ``#/evaluations`` (Tabs costs/runs/environment). GH-99 entfernt ``limits``
 # („Laufverhalten“/„Run behaviour“) vollständig: kein Schalter, keine Sektion.
+# GH-257 entfernt ``profiles`` und ``teams`` (Teams leben in der
+# Agents-Ansicht, Profile entfallen samt Migration).
 FEATURE_IDS = (
-    "github", "agentsfile", "writeaccess", "models", "profiles", "mcp",
+    "github", "agentsfile", "writeaccess", "models", "mcp",
     "harness", "gates", "sandbox", "priority",
 )
 PROJECT_FEATURES = ("github", "writeaccess", "sandbox", "agentsfile",
@@ -670,60 +672,6 @@ class ModelsTest(AP22AdvancedBrowserTest):
         self.assert_no_page_errors()
 
 
-class ProfilesTest(AP22AdvancedBrowserTest):
-    def test_profiles_select_preview_then_apply(self):
-        """GH-57 (profiles): Auswahl über select[data-nv-profiles-select] und
-        [data-nv-profile-selected]-Anzeige statt article-Karten (F34-Stand
-        widerspricht dem Vertrag docs/features/GH-57.md); Anwenden zeigt die
-        NV.context-Vorschau und schreibt nach Bestätigen ``aktiv`` und das
-        Agentenmodell. Altbestand (kostenlos/guenstig/stark) bleibt als
-        nutzerdefinierte Profile auswählbar."""
-        tester = self.home / ".config" / "opencode" / "agents" / "tester.md"
-        tester.write_text(
-            "---\ndescription: Testet\nmode: subagent\n"
-            "model: opencode/schnell-modell\n---\n\nTeste.\n",
-            encoding="utf-8")
-        self.boot()
-        self.enable_features("profiles")
-        profiles = self.section("profiles")
-        select = profiles.locator("select[data-nv-profiles-select]")
-        select.wait_for(state="visible", timeout=25000)
-        values = select.evaluate(
-            "node => Array.from(node.options).map(o => o.value)")
-        for name in ("kostenlos", "guenstig", "stark"):
-            self.assertIn(name, values, f"Profil {name!r} fehlt in der Auswahl")
-        select.select_option("kostenlos")
-        display = profiles.locator("[data-nv-profile-selected]")
-        self.wait_until(
-            lambda: display.count() >= 1
-            and "kostenlos" in (display.first.inner_text() or ""),
-            timeout=20000, message="Die Auswahl zeigt das Profil nicht an")
-        self.assertGreaterEqual(
-            profiles.locator("[data-nv-profile-role]").count(), 1,
-            "Dem Profil fehlen die Rollen-Comboboxen")
-        self.assertEqual(
-            "kostenlos",
-            self.json_file(self.state_dir / "profiles.json").get("aktiv"),
-            "Die Auswahl hat das aktive Profil verändert")
-        profiles.locator("[data-nv-action='profile-apply']").click()
-        context = self.page.locator("aside[data-nv-context]")
-        context.wait_for(state="visible", timeout=20000)
-        confirm = context.locator(
-            "[data-nv-context-foot] button", has_text="Bestätigen")
-        confirm.wait_for(state="visible", timeout=20000)
-        confirm.click()
-        self.wait_until(
-            lambda: "opencode/vibe-modell" in tester.read_text(
-                encoding="utf-8"),
-            timeout=30, message="Das Profil hat das Agentenmodell nicht "
-                                "angewendet")
-        self.assertEqual(
-            "kostenlos", self.json_file(
-                self.state_dir / "profiles.json").get("aktiv"),
-            "Das Profil wurde nicht als aktiv gespeichert")
-        self.assert_no_page_errors()
-
-
 class McpTest(AP22AdvancedBrowserTest):
     def test_mcp_masks_secrets_toggles_and_reports_test_failure(self):
         """Vorbedingung: globale MCP-Konfiguration mit lokalem stdio-Server
@@ -1109,8 +1057,9 @@ class ParityTest(AP22AdvancedBrowserTest):
         prüfen; die Projektfunktionen einschalten und
         ``#/project/proj/settings`` öffnen.
 
-        Erwartung: Alle 10 Schalter existieren (Vertrag F34.md WP4;
-        ``costs``/``env``/``runs`` und GH-99 ``limits`` entfallen); die
+        Erwartung: Alle 9 Schalter existieren (Vertrag F34.md WP4;
+        ``costs``/``env``/``runs``, GH-99 ``limits`` und GH-257
+        ``profiles``/``teams`` entfallen); die
         Projektsektionen github, writeaccess, sandbox, agentsfile erscheinen
         (``[data-nv-psection]``);
         bei agentsfile ist die echte Struktur ``details[data-nv-agents-
@@ -1715,7 +1664,7 @@ class SettingsTest(AP22SettingsBrowserTest):
                 self.assertFalse(
                     toggle.is_checked(),
                     f"Feature {feature!r} ist standardmäßig eingeschaltet")
-        for feature in ("costs", "env", "runs", "limits"):
+        for feature in ("costs", "env", "runs", "limits", "profiles", "teams"):
             with self.subTest(absent=feature):
                 self.assertEqual(
                     0, self.page.locator(
@@ -2255,18 +2204,20 @@ class ActivityOrderTest(F33SettingsBrowserTest):
 class SettingsStructureTest(F33SettingsBrowserTest):
     SETTINGS_SECTIONS = [
         "global-agents", "appearance", "access", "features", "gates",
-        "models", "profiles", "mcp", "harness"]
+        "models", "mcp", "harness"]
 
     def test_settings_sections_in_contract_order(self):
         """Vorbedingung: Einstellungen offen.
 
         Erwartung: Die Sektionen ``section[data-nv-ssection]`` stehen in
         Vertragsreihenfolge (global-agents, appearance, access, features,
-        gates, models, profiles, mcp, harness); die lokale Navigation
+        gates, models, mcp, harness); die lokale Navigation
         ``nav[data-nv-settings-nav]`` in der gleichen Reihenfolge. Absence:
         ``section[data-nv-ssection='language']``, die F33-Sektionen
         ``[data-nv-advanced='costs'|'runs'|'env']`` und GH-99
-        ``[data-nv-ssection='limits']``.
+        ``[data-nv-ssection='limits']``. GH-257 entfernt zudem die
+        Sektionen und Navigationslinks ``profiles`` und ``teams`` aus den
+        Einstellungen (Teams leben in der Agents-Ansicht).
         """
         self.open_settings()
         ids = self.page.evaluate(
@@ -2285,6 +2236,10 @@ class SettingsStructureTest(F33SettingsBrowserTest):
             "Die lokale Navigation steht nicht in Vertragsreihenfolge: "
             + repr(links))
         for hook in ("section[data-nv-ssection='language']",
+                     "section[data-nv-ssection='profiles']",
+                     "section[data-nv-ssection='teams']",
+                     "[data-nv-ssection-link='profiles']",
+                     "[data-nv-ssection-link='teams']",
                      "[data-nv-advanced='costs']", "[data-nv-advanced='runs']",
                      "[data-nv-advanced='env']"):
             self.assertEqual(
@@ -3752,36 +3707,6 @@ class ModelsLayoutTest(F34SettingsBrowserTest):
         self.assertEqual(
             0, section.locator("button[data-nv-action='models-prices']").count(),
             "Die Aktion des entfernten Katalogs ist noch vorhanden")
-        self.assert_no_page_errors()
-
-
-class ProfilesLayoutTest(F34SettingsBrowserTest):
-    def test_profiles_select_with_role_comboboxes_and_actions(self):
-        """GH-57 (profiles): Profilauswahl select[data-nv-profiles-select]
-        statt article[data-nv-profile]-Karten; Zuordnungen mit
-        [data-nv-profile-role]-Comboboxen; Aktionsknöpfe save/cancel/apply/
-        backup vorhanden. Ersetzt den F34-Stand (Profilkarten), der dem
-        GH-57-Vertrag widerspricht; Tiefe in test_gh57_settings_ui."""
-        self.boot()
-        self.open_settings()
-        self.enable_features("profiles")
-        section = self.page.locator("section[data-nv-ssection='profiles']")
-        section.wait_for(state="visible", timeout=20000)
-        select = section.locator("select[data-nv-profiles-select]")
-        select.wait_for(state="visible", timeout=20000)
-        self.assertEqual(0, section.locator("article[data-nv-profile]").count(),
-                         "Die Profile erscheinen weiterhin als Karten")
-        roles_box = section.locator("[data-nv-profile-roles]")
-        roles_box.wait_for(state="visible", timeout=20000)
-        self.assertGreaterEqual(
-            section.locator("[data-nv-profile-role]").count(), 1,
-            "Es gibt keine Rollen-Combobox")
-        for action in ("profile-save", "profile-cancel", "profile-apply",
-                       "profile-backup"):
-            self.assertEqual(
-                1, section.locator(
-                    f"button[data-nv-action='{action}']").count(),
-                f"Der Knopf {action} fehlt")
         self.assert_no_page_errors()
 
 
@@ -5731,240 +5656,6 @@ class ModelsRefreshNovaTest(GH57SettingsBrowserTest):
         self.assertIn("2026-11-29", text,
                       "Die Quelle mit Datum aus quelldaten fehlt: " + text)
         self.page.keyboard.press("Escape")
-        self.assert_no_page_errors()
-
-
-class ProfilesSectionTest(GH57SettingsBrowserTest):
-    def profiles_select(self):
-        select = self.page.locator("select[data-nv-profiles-select]")
-        select.wait_for(state="visible", timeout=20000)
-        return select
-
-    def choose_profile(self, name):
-        select = self.profiles_select()
-        select.select_option(name)
-        display = self.page.locator("[data-nv-profile-selected]")
-        self.wait_until(
-            lambda: display.count() >= 1
-            and name in (display.first.inner_text() or ""),
-            timeout=15,
-            message="Die Auswahl zeigt das gewählte Profil nicht an")
-
-    def role_combobox(self, role):
-        return self.page.locator(f"[data-nv-profile-role='{role}']")
-
-    def open_role_list(self, role):
-        combo = self.role_combobox(role)
-        combo.wait_for(state="visible", timeout=20000)
-        combo.locator("input[data-nv-combobox-input]").click()
-        options = self.page.locator("li[data-nv-combobox-option]")
-        options.first.wait_for(state="visible", timeout=10000)
-        return combo, options
-
-    def choose_role_model(self, role, value):
-        combo, options = self.open_role_list(role)
-        option = self.page.locator(
-            "li[data-nv-combobox-option]", has_text=value).first
-        option.click()
-        self.wait_until(
-            lambda: combo.get_attribute("data-nv-value") == value,
-            timeout=10, message="Die Combobox übernahm %r nicht" % value)
-
-    def test_select_lists_standard_and_custom_profiles_with_badges(self):
-        """Auswahl führt Standard- und Nutzerprofile; Marker und Badges."""
-        self.boot()
-        self.open_settings()
-        select = self.profiles_select()
-        values = select.evaluate(
-            "node => Array.from(node.options).map(o => o.value)")
-        for name in ("default", "free", "mid", "high", "meins"):
-            self.assertIn(
-                name, values,
-                f"Die Profilauswahl bietet {name!r} nicht an: " + repr(values))
-        self.choose_profile("default")
-        section = self.section("profiles")
-        self.assertGreaterEqual(
-            section.locator("[data-nv-profile-standard]").count(), 1,
-            "Das Standardprofil trägt keinen Standard-Badge")
-        self.assertGreaterEqual(
-            section.locator("[data-nv-profile-active]").count(), 1,
-            "Das aktive Profil trägt keinen Aktiv-Badge")
-        self.assertEqual(
-            0, section.locator("article[data-nv-profile]").count(),
-            "Die Profile erscheinen weiterhin als Karten")
-        self.assert_no_page_errors()
-
-    def test_role_comboboxes_with_default_option_and_default_hint(self):
-        """Rollen-Comboboxen mit erster Option „Default“ und Modell-Hinweis."""
-        self.boot()
-        self.open_settings()
-        self.choose_profile("free")
-        roles = self.page.locator("[data-nv-profile-roles]")
-        roles.wait_for(state="visible", timeout=20000)
-        combo, options = self.open_role_list("coder")
-        first_text = (options.first.inner_text() or "").strip()
-        self.assertRegex(
-            first_text, re.compile(r"default", re.I),
-            "Die erste Combobox-Option heißt nicht „Default“: "
-            + repr(first_text))
-        options.first.click()
-        hint = self.role_combobox("coder").locator(
-            "[data-nv-profile-default-hint]")
-        hint.wait_for(state="visible", timeout=15000)
-        self.assertIn(
-            "opencode/test-modell", hint.inner_text(),
-            "Der Default-Hinweis nennt nicht das Modell der "
-            "Agent-Einstellungen (Default-Kette): "
-            + repr(hint.inner_text()))
-
-    def test_default_profile_is_readonly(self):
-        """Default-Profil: keine Comboboxen, lesende Spiegelung, Lösch-Schutz."""
-        self.boot()
-        self.open_settings()
-        self.choose_profile("default")
-        section = self.section("profiles")
-        self.wait_until(
-            lambda: section.locator("[data-nv-profile-role]").count() == 0,
-            timeout=15,
-            message="Das Default-Profil bietet editierbare Comboboxen an")
-        self.assertIn(
-            "opencode/test-modell", section.inner_text(),
-            "Das Default-Profil spiegelt die Agent-Einstellungen nicht lesend")
-        delete = section.locator("button[data-nv-action='profile-delete']")
-        self.assertTrue(
-            delete.count() == 0 or delete.first.is_disabled(),
-            "Das Standardprofil darf nicht löschbar sein")
-
-    def test_create_and_delete_custom_profile(self):
-        """Nutzerprofil anlegen und entfernen; Standardprofile bleiben."""
-        self.boot()
-        self.open_settings()
-        section = self.section("profiles")
-        name_field = section.locator("[data-nv-profile-name]")
-        name_field.wait_for(state="visible", timeout=20000)
-        name_field.fill("Sonderprofil")
-        section.locator("button[data-nv-action='profile-new']").click()
-        self.wait_for_post(
-            "/api/profiles", lambda p: p.get("action") == "create",
-            message="Das Anlegen sendet kein POST {action:'create'}")
-        select = self.profiles_select()
-        self.wait_until(
-            lambda: "Sonderprofil" in select.evaluate(
-                "node => Array.from(node.options).map(o => o.value)"),
-            timeout=15, message="Das neue Profil erscheint nicht in der Auswahl")
-        select.select_option("Sonderprofil")
-        delete = section.locator("button[data-nv-action='profile-delete']")
-        self.wait_until(
-            lambda: delete.count() == 1 and delete.first.is_enabled(),
-            timeout=15, message="Das eigene Profil bietet kein aktives Löschen")
-        delete.first.click()
-        self.assertTrue(
-            self.confirm_in_context(),
-            "Das Löschen fragt nicht über NV.confirmView ab")
-        self.wait_for_post(
-            "/api/profiles",
-            lambda p: p.get("action") == "delete"
-            and p.get("name") == "Sonderprofil",
-            message="Das Löschen sendet keinen POST {action:'delete'}")
-        self.wait_until(
-            lambda: "Sonderprofil" not in select.evaluate(
-                "node => Array.from(node.options).map(o => o.value)"),
-            timeout=15, message="Das gelöschte Profil bleibt in der Auswahl")
-
-    def test_save_sends_only_selected_profile_and_cancel_discards(self):
-        """Save-POST trägt nur das gewählte Profil; Abbrechen verwirft."""
-        self.boot()
-        self.open_settings()
-        self.choose_profile("meins")
-        self.choose_role_model("coder", "opencode/neu")
-        save = self.section("profiles").locator(
-            "button[data-nv-action='profile-save']")
-        save.click()
-        self.wait_for_post(
-            "/api/profiles", lambda p: p.get("action") == "save",
-            message="Das Speichern sendet keinen POST {action:'save'}")
-        payload = [p for p in self.posts_to("/api/profiles")
-                   if p.get("action") == "save"][-1]
-        data = payload.get("data") or {}
-        self.assertEqual(
-            {"meins"}, set((data.get("profile") or {}).keys()),
-            "Der Save-POST enthält nicht genau das gewählte Profil: "
-            + repr(payload))
-        self.assertIn("rollen", data,
-                      "Der Save-POST trägt die Rollen nicht: " + repr(payload))
-
-        self.choose_role_model("coder", "opencode/test-modell")
-        cancel = self.section("profiles").locator(
-            "button[data-nv-action='profile-cancel']")
-        cancel.click()
-        self.wait_until(
-            lambda: self.role_combobox("coder").get_attribute(
-                "data-nv-value") == "opencode/neu",
-            timeout=15, message="Abbrechen stellt den gespeicherten Wert "
-                                "nicht wieder her")
-        saves = [p for p in self.posts_to("/api/profiles")
-                 if p.get("action") == "save"]
-        self.assertEqual(
-            1, len(saves), "Abbrechen hat einen weiteren Save-POST gesendet")
-
-    def test_backup_restore_and_apply_with_preview(self):
-        """Backup/Restore mit Bestätigung; Anwenden mit Vorschau und Wirkung."""
-        self.boot()
-        self.open_settings()
-        self.choose_profile("meins")
-        section = self.section("profiles")
-        section.locator("button[data-nv-action='profile-backup']").click()
-        self.wait_for_post(
-            "/api/profiles", lambda p: p.get("action") == "backup",
-            message="Backup sendet keinen POST {action:'backup'}")
-        select = section.locator("[data-nv-profile-restore-select]")
-        self.wait_until(
-            lambda: select.count() == 1 and select.evaluate(
-                "node => node.options.length") >= 1,
-            timeout=20, message="Die Restore-Auswahl bleibt leer")
-        select.select_option(index=0)
-        section.locator("button[data-nv-action='profile-restore']").click()
-        self.assertTrue(
-            self.confirm_in_context(),
-            "Der Restore fragt nicht über NV.confirmView ab")
-        self.wait_for_post(
-            "/api/profiles",
-            lambda p: p.get("action") == "restore"
-            and p.get("confirm") is True,
-            message="Der Restore sendet keinen bestätigten POST")
-
-        section.locator("button[data-nv-action='profile-apply']").click()
-        context_panel = self.page.locator("aside[data-nv-context]")
-        self.wait_until(
-            lambda: context_panel.count() == 1 and context_panel.is_visible(),
-            timeout=15, message="Das Anwenden zeigt keine Vorschau")
-        preview_text = context_panel.inner_text() or ""
-        self.assertIn(
-            "opencode/", preview_text,
-            "Die Vorschau nennt kein aufgelöstes Modell: " + repr(preview_text))
-        self.assertTrue(
-            self.confirm_in_context(),
-            "Die Vorschau bietet kein Bestätigen an")
-
-        def applied():
-            try:
-                path = self.state_dir / "profiles.json"
-                return json.loads(path.read_text(encoding="utf-8")).get(
-                    "aktiv") == "meins"
-            except (OSError, ValueError):
-                return False
-
-        self.wait_until(
-            applied, timeout=30,
-            message="Nach Bestätigen ist „meins“ nicht aktiv")
-        self.wait_for_post(
-            "/api/profiles", lambda p: p.get("action") == "use",
-            message="Das Anwenden sendet keinen POST {action:'use'}")
-        self.wait_until(
-            lambda: "opencode/vibe-modell"
-            in self.tester_agent.read_text(encoding="utf-8"),
-            timeout=30, message="Der Tester-Agent hat das Profilmodell "
-                                "nicht erhalten")
         self.assert_no_page_errors()
 
 

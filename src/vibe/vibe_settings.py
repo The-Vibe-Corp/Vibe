@@ -48,8 +48,6 @@ FEATURE_IDS = (
     "agentsfile",
     "writeaccess",
     "models",
-    "profiles",
-    "teams",
     "mcp",
     "harness",
     "gates",

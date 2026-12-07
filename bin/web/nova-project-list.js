@@ -3,10 +3,83 @@
 
 /* ---------- Arbeit: Board, Liste, Kontext-Panel, Editor ---------- */
 
+/* GH-257: Teamauswahl je Arbeitspaket. Die Namen stammen aus der
+   Projektteam-Ansicht; das Projektteam ist immer eine gültige Option. */
+function nvpTeamNames(info) {
+  var names = [], seen = {};
+  ((info && info.teams) || []).forEach(function (team) {
+    var value = String(team && team.name || '');
+    if (value && !seen[value]) { seen[value] = true; names.push(value); }
+  });
+  var fallback = String((info && (info.team || info.default_team)) || '');
+  if (fallback && !seen[fallback]) { seen[fallback] = true; names.unshift(fallback); }
+  return names;
+}
+
+function nvpTicketTeamValue(info, row) {
+  var id = String(row && row.id || '');
+  var current = String(row && row.team || '');
+  if (!current) {
+    ((info && info.tickets) || []).some(function (ticket) {
+      if (String(ticket && ticket.id || '') !== id) return false;
+      current = String(ticket.team || '');
+      return true;
+    });
+  }
+  if (!current) {
+    current = String((info && (info.team || info.default_team)) || 'default');
+  }
+  return current;
+}
+
+function nvpSaveTicketTeam(name, token, row, id, value) {
+  return api('/api/ticket', {action: 'team', name: name, id: id, team: value})
+    .then(function (result) {
+      if (NV.stale(token)) return;
+      if (!result || result.ok === false) {
+        toast(bt(result && result.message) || tr('Speichern fehlgeschlagen'));
+        return;
+      }
+      row.team = value;
+      toast(bt(result.message) || tr('Team gespeichert'));
+    })
+    .catch(function (error) {
+      if (NV.stale(token)) return;
+      toast(tr('Speichern fehlgeschlagen: ')
+        + String(error && error.message || error));
+    });
+}
+
+function nvpTicketTeamDropdown(name, token, row, info) {
+  var id = String(row.id || '');
+  var names = nvpTeamNames(info);
+  var current = nvpTicketTeamValue(info, row);
+  if (current && names.indexOf(current) < 0) names.unshift(current);
+  var wrapper = el('div', {class: 'nv-ticket-team',
+    'data-nv-ticket-team': '', 'data-nv-field': 'ticket-team',
+    'data-nv-value': current, draggable: 'false'});
+  var combo = NV.combobox(names, current, {
+    field: 'ticket-team',
+    placeholder: tr('Team suchen …'),
+    onchange: function (value) {
+      wrapper.setAttribute('data-nv-value', String(value));
+      nvpSaveTicketTeam(name, token, row, id, value);
+    }
+  });
+  wrapper.append(combo);
+  /* Klick und Ziehen auf dem Dropdown dürfen weder die Detailseitenleiste
+     öffnen noch das Board-DnD der Karte starten. */
+  ['click', 'mousedown'].forEach(function (type) {
+    wrapper.addEventListener(type, function (event) { event.stopPropagation(); });
+  });
+  return wrapper;
+}
+
 /* Eine Karte für Board und mobile Liste. Titel zuerst, Status-Badge nur bei
    Bedarf, danach die Aktionen. Die Karte trägt den Rohzustand als
    data-nv-state, damit Filter und Spaltenzuordnung eindeutig sind. */
-function nvpTicketCard(name, token, row, rank, sessions, rows, sessionBusy) {
+function nvpTicketCard(name, token, row, rank, sessions, rows, sessionBusy,
+    teamInfo) {
   var id = String(row.id || '');
   var kind = nvpRowKind(row);
   var raw = nvpRawState(row);
@@ -93,15 +166,26 @@ function nvpTicketCard(name, token, row, rank, sessions, rows, sessionBusy) {
       }}}, tr('Kopieren')));
   }
 
-  card.append(
+  var children = [
     el('div', {class: 'nv-ticket-head'},
       nvpKindBadge(kind),
       el('span', {class: 'nv-ticket-id'}, id),
       rank ? el('span', {'data-nv-prio-badge': ''}, 'P' + String(rank)) : null,
       nvpStateBadge(row),
       raw === 'in-progress' ? nvpRunningBadge() : null),
-    el('div', {class: 'nv-ticket-title'}, title),
-    actions);
+    el('div', {class: 'nv-ticket-title'}, title)
+  ];
+  /* GH-257: Nur echte Arbeitspakete in Entwurf/Bereit erhalten die
+     Teamauswahl; der Projektstandard ist die Vorauswahl. */
+  var teamAvailable = !!(teamInfo && (teamInfo.per_workpackage === true)
+    && nvpTeamNames(teamInfo).length
+    && nvpRowKind(row) === 'package'
+    && (raw === 'draft' || raw === 'open'));
+  if (teamAvailable) {
+    children.push(nvpTicketTeamDropdown(name, token, row, teamInfo));
+  }
+  children.push(actions);
+  card.append.apply(card, children);
   card.addEventListener('click', function () {
     nvpOpenTicketDetail(name, token, row, kind);
   });
@@ -111,7 +195,7 @@ function nvpTicketCard(name, token, row, rank, sessions, rows, sessionBusy) {
 /* Board mit drei Spalten (Entwurf, Bereit, In Umsetzung). Karten liegen genau
    einmal im DOM; die Spaltenzuordnung kommt aus dem Rohzustand. Erledigte
    Tickets liefert der Aufrufer nicht mehr an das Board (GH-82). */
-function nvpWorkBoard(name, token, items, ranks, sessions, sessionBusy) {
+function nvpWorkBoard(name, token, items, ranks, sessions, sessionBusy, teamInfo) {
   var columns = [
     ['draft', tr('Entwurf')],
     ['ready', tr('Bereit zur Implementierung')],
@@ -132,7 +216,7 @@ function nvpWorkBoard(name, token, items, ranks, sessions, sessionBusy) {
   });
   items.forEach(function (row) {
     var card = nvpTicketCard(name, token, row, ranks[String(row.id || '')],
-      sessions, items, sessionBusy);
+      sessions, items, sessionBusy, teamInfo);
     /* GH-160: Draft- und Bereit-Karten sind Ziehquellen; Läufer bleiben
        unbeweglich. */
     if (nvpIsMovableRow(row)) card.setAttribute('draggable', 'true');
@@ -144,11 +228,11 @@ function nvpWorkBoard(name, token, items, ranks, sessions, sessionBusy) {
 }
 
 /* Mobile Liste mit denselben Karten; Touch-Ziele kommen aus dem CSS. */
-function nvpWorkList(name, token, items, ranks, sessions, sessionBusy) {
+function nvpWorkList(name, token, items, ranks, sessions, sessionBusy, teamInfo) {
   var list = el('div', {class: 'nv-work-list', 'data-nv-work-list': ''});
   items.forEach(function (row) {
     list.append(nvpTicketCard(name, token, row,
-      ranks[String(row.id || '')], sessions, items, sessionBusy));
+      ranks[String(row.id || '')], sessions, items, sessionBusy, teamInfo));
   });
   if (!items.length) {
     list.append(el('p', {class: 'nv-muted'}, tr('Keine Einträge')));
@@ -159,12 +243,13 @@ function nvpWorkList(name, token, items, ranks, sessions, sessionBusy) {
 /* GH-82: Erledigte Tickets stehen in einem eigenen responsiven Raster
    unterhalb des Boards bzw. der mobilen Liste. Die Karten bleiben dieselben
    data-*-Hooks, sind aber nicht ziehbar. */
-function nvpWorkDoneGrid(name, token, items, ranks, sessions, rows, sessionBusy) {
+function nvpWorkDoneGrid(name, token, items, ranks, sessions, rows, sessionBusy,
+    teamInfo) {
   var cards = el('div', {class: 'nv-work-done-cards',
     'data-nv-work-done-cards': ''});
   items.forEach(function (row) {
     cards.append(nvpTicketCard(name, token, row,
-      ranks[String(row.id || '')], sessions, rows, sessionBusy));
+      ranks[String(row.id || '')], sessions, rows, sessionBusy, teamInfo));
   });
   return el('section', {class: 'nv-work-done', 'data-nv-work-done-grid': ''},
     el('h3', {class: 'nv-done-title'}, tr('Abgeschlossen')), cards);
@@ -190,9 +275,10 @@ function nvpWorkView(name, token, view, items) {
   });
   var desktop = !!(window.matchMedia
     && window.matchMedia('(min-width: 769px)').matches);
+  var teamInfo = (view && view.project_team) || {};
   var surface = desktop
-    ? nvpWorkBoard(name, token, openItems, ranks, sessions, sessionBusy)
-    : nvpWorkList(name, token, openItems, ranks, sessions, sessionBusy);
+    ? nvpWorkBoard(name, token, openItems, ranks, sessions, sessionBusy, teamInfo)
+    : nvpWorkList(name, token, openItems, ranks, sessions, sessionBusy, teamInfo);
   var children = [];
   var strip = null;
   /* GH-67: Die Priorisierungsleiste ist eine mobile Ansicht; auf Desktop
@@ -203,7 +289,7 @@ function nvpWorkView(name, token, view, items) {
   }
   children.push(surface);
   children.push(nvpWorkDoneGrid(name, token, doneItems, ranks, sessions,
-    ordered, sessionBusy));
+    ordered, sessionBusy, teamInfo));
   var root = el('div', {class: 'nv-work-view', 'data-nv-work-view': ''},
     children);
   /* GH-133: Eine gemeinsame Ordnung für Board/Liste und Leiste. Beide
@@ -354,6 +440,24 @@ function nvpFindCard(id) {
     }
   }
   return null;
+}
+
+/* GH-257: Texte der Teamauswahl an Arbeitspaket-Karten. */
+if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
+  VIBE_I18N.extend({
+    en: {
+      'Team suchen …': 'Search teams …',
+      'Team gespeichert': 'Team saved',
+      'Speichern fehlgeschlagen': 'Saving failed',
+      'Speichern fehlgeschlagen: ': 'Save failed: '
+    },
+    de: {
+      'Team suchen …': 'Team suchen …',
+      'Team gespeichert': 'Team gespeichert',
+      'Speichern fehlgeschlagen': 'Speichern fehlgeschlagen',
+      'Speichern fehlgeschlagen: ': 'Speichern fehlgeschlagen: '
+    }
+  });
 }
 
 /* ES-module bridge: keep the former cross-file bare globals working. */

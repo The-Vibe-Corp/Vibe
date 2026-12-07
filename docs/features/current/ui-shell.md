@@ -1,6 +1,6 @@
 # Dashboard UI shell
 
-Status: current as of 2026-11-25 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
+Status: current as of 2026-12-07 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
 History: see the ticket records linked at the end.
 
 The dashboard is a single-page app rendered by `bin/web/nova-*.js`. Its shell
@@ -9,8 +9,10 @@ without a static sidebar.
 
 ## Header and navigation
 
-- The header has five areas: Start, Agenten, Aktivität, Auswertungen, and
-  Einstellungen. On narrow screens a menu button opens the same navigation.
+- The header has five areas: Start, Agenten & Teams, Aktivität, Auswertungen,
+  and Einstellungen. On narrow screens a menu button opens the same navigation.
+  The former Agents area was renamed in `GH-257`; it now hosts the primary
+  Agents tab and a Teams tab.
 - There is no permanent sidebar. Context, editing, prices, and the question
   mailbox open in a situational right-side panel. The shared controller
   `NV.sidebar` closes a panel with ×, `Escape`, or a click on its background.
@@ -49,9 +51,11 @@ without a static sidebar.
   settings are restored after a restart or an application update. Values already
   in browser `localStorage` are migrated on first load and still mirrored there
   for compatibility; the server file is authoritative once it exists.
-- Settings use their own responsive navigation with nine sections: global
-  AGENTS.md, appearance, access security, features, gates, models, profiles,
-  MCP servers, and harness (`AP7`, `GH-57`). The former "Run behaviour" section
+- Settings use their own responsive navigation with eight sections: global
+  AGENTS.md, appearance, access security, features, gates, models, MCP servers,
+  and harness (`AP7`, `GH-57`). `GH-257` removed the Teams and Profiles sections;
+  teams now live in the Agents & Teams view and saved model profiles are cleared
+  by a one-time migration. The former "Run behaviour" section
   and its toggle were removed; legacy `limits.json` files cannot reintroduce
   them or influence runs (GH-99). Since GH-117 the appearance controls and the
   project/agent pin buttons write through to `/api/settings`.
@@ -69,6 +73,11 @@ without a static sidebar.
   A `waiting-merge` package offers `Paket abschließen` in the detail panel so
   the owner can finish it after the manual merge (`GH-82`, `GH-108`,
   `GH-180`). Native dropdowns share one Nova select style.
+- When a project enables teams per work package, each work-package card in draft
+  or ready gets a team dropdown between its title and its actions. It starts at
+  the project default team, writes the selection locally to
+  `.vibe/tickets.json` and is never synced to GitHub. Cards in progress or done,
+  and bug/feedback cards, have no dropdown (`GH-257`).
 - Since `GH-108`, the quick filters occupy a row above the search field, which
   uses only its content width instead of the full panel; `Show done` sits
   directly to its right. `Add package`, `Report bug`, and `Give feedback` live
@@ -122,7 +131,7 @@ Since `GH-94`, Nova follows the “Precise Frames × Technical Density” refere
 The agents list applies the same header alignment to its title, search field
 and "New Agent" action, and its cards use a flex column so Edit/Delete stay on a
 common bottom line across cards of different content height (`GH-109`; details
-in [Agents, models, and profiles](agents-models.md)).
+in [Agents, models, and teams](agents-models.md)).
 
 The Home project search field shares one height and one vertical axis with its
 clear button. It uses the same frame, radius, background, and padding as the
