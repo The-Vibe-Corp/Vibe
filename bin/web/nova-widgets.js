@@ -12,12 +12,16 @@
  * im Eingabefeld. opts.blank erlaubt den leeren Wert (Anzeige opts.blank).
  * opts.onchange bekommt den neuen Wert. Alle Zustände über [hidden] auf
  * der Liste — keine display-Manipulation; DOM nur über el()/Textknoten.
+ *
+ * NV.modelCombobox nutzt seit GH-258 den schlanken NV.modelPicker mit
+ * Volltextsuche, Anbieterfilter und „Zuletzt verwendet“ statt der früheren
+ * Schnellfilter-Boxen. NV.combobox (Agenten-/Teamnamen) bleibt generisch.
  */
 'use strict';
 
 var NV_COMBOBOX_SEQUENCE = 0;
 
-/* GH-131 — Schnellfilter über der Modellliste und in Modell-Comboboxen.
+/* GH-131 — Schnellfilter über der Modellliste in den Einstellungen.
  *
  * Die Achsen entstehen aus den Modelldetails: Anbieter, Modellfamilie (ID vor
  * dem Schrägstrich), Kontextfenster, maximale Ausgabe, Bild-Eingabe, Preis und
@@ -25,7 +29,8 @@ var NV_COMBOBOX_SEQUENCE = 0;
  * bedeutungslose Werte ("unbekannt", "n/a", "-" …) erzeugen keine Option; eine
  * Achse erscheint erst ab zwei verschiedenen Werten. Die Auswahl gilt global
  * je Achse: alle montierten Leisten spiegeln sie, matches() verknüpft sie als
- * UND. Die Suche der Combobox läuft davor.
+ * UND. GH-258 entfernte die Leisten aus den Modell-Comboboxen; die
+ * Modelltabelle nutzt das Modul unverändert weiter.
  */
 var NV_QUICK_MEANINGLESS = {
   '': true, 'unbekannt': true, 'unknown': true, 'keine angaben': true,
@@ -332,24 +337,10 @@ NV.combobox = function (values, current, opts) {
     role: 'combobox', 'aria-expanded': 'false', 'aria-controls': list.id,
     placeholder: placeholder, 'aria-label': placeholder});
   var icon = el('span', {class: 'nv-combobox-icon', 'aria-hidden': 'true'}, '⌕');
-  /* Das Suchsymbol gehört zur Eingabezeile, nicht zum ganzen Container: die
-     Schnellfilterleiste wächst beim Öffnen unter der Zeile und darf die
-     vertikale Ausrichtung der Lupe nicht verschieben. */
   var field = el('div', {class: 'nv-combobox-field'}, icon, input);
   var container = el('div', {class: 'nv-combobox',
     'data-nv-combobox': '', 'data-nv-field': opts && opts.field
       ? String(opts.field) : ''}, field, list);
-
-  /* GH-131: Dieselbe Schnellfilterleiste wie über der Modellliste, hier im
-     Dropdown vor der Optionsliste und nur bei offener Liste sichtbar. */
-  var quickDetails = opts && opts.quickFilterDetails;
-  var quickBar = quickDetails
-    ? NV.quickFilters.bar(quickDetails, opts.quickFilterIds)
-    : null;
-  if (quickBar) {
-    quickBar.hidden = true;
-    container.insertBefore(quickBar, list);
-  }
 
   var selected = String(current == null ? '' : current);
   var filter = '';
@@ -365,10 +356,7 @@ NV.combobox = function (values, current, opts) {
     if (blank != null) items.push('');
     var needle = filter.toLowerCase();
     options.forEach(function (value) {
-      /* Erst die Suche, dann die Schnellfilter: nur die Schnittmenge bleibt. */
       if (needle && value.toLowerCase().indexOf(needle) < 0) return;
-      if (quickDetails && !NV.quickFilters.matches(value,
-          quickDetails[value] || {})) return;
       items.push(value);
     });
     return items;
@@ -403,9 +391,6 @@ NV.combobox = function (values, current, opts) {
   function open() {
     if (isOpen()) return;
     filter = '';
-    if (quickBar && quickBar.querySelector('select[data-nv-quick-filter]')) {
-      quickBar.hidden = false;
-    }
     list.hidden = false;
     input.setAttribute('aria-expanded', 'true');
     render();
@@ -420,7 +405,6 @@ NV.combobox = function (values, current, opts) {
   function close() {
     if (!isOpen()) return;
     list.hidden = true;
-    if (quickBar) quickBar.hidden = true;
     input.setAttribute('aria-expanded', 'false');
     display();
   }
@@ -434,14 +418,6 @@ NV.combobox = function (values, current, opts) {
     close();
     display();
     if (onchange) onchange(value);
-  }
-
-  /* Filteränderungen einer anderen Leiste ziehen die offene Liste sofort nach,
-     ohne den Suchtext im Eingabefeld zu verwerfen. */
-  if (quickBar) {
-    NV.quickFilters.subscribe(function () {
-      if (isOpen()) render();
-    }, quickBar);
   }
 
   /* F34: Fokus und Klick öffnen die Liste; ein offener Klick klappt sie nicht
@@ -493,8 +469,6 @@ document.addEventListener('click', function (event) {
     }
     var list = container.querySelector('[data-nv-combobox-list]');
     if (list) list.hidden = true;
-    var bar = container.querySelector('[data-nv-quick-filters]');
-    if (bar) bar.hidden = true;
     input.setAttribute('aria-expanded', 'false');
   });
 });
@@ -712,6 +686,286 @@ NV.confirmView = function (options) {
     footer: foot});
 };
 
+/* GH-258 — schlanker Modell-Picker: gestyltes Dropdown mit Volltextsuche,
+ * optionalem Anbieterfilter und „Zuletzt verwendet“. Öffentliche Hooks:
+ * div[data-nv-combobox][data-nv-model-picker], input[data-nv-combobox-input],
+ * [data-nv-model-panel], ul[data-nv-combobox-list] und
+ * [data-nv-model-providers]. Die alte Optionsliste mit Schnellfiltern entfällt.
+ */
+var NV_MODEL_RECENT_KEY = 'nv-model-recent';
+var NV_MODEL_RECENT_LIMIT = 3;
+
+function nvModelProviderPrefix(value) {
+  var text = String(value == null ? '' : value);
+  var slash = text.indexOf('/');
+  return slash > 0 ? text.slice(0, slash) : '';
+}
+
+function nvModelReadRecent() {
+  try {
+    var raw = window.localStorage.getItem(NV_MODEL_RECENT_KEY);
+    var parsed = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map(function (value) { return String(value); });
+  } catch (error) {
+    return [];
+  }
+}
+
+function nvModelRemember(value) {
+  if (!value) return;
+  var entries = nvModelReadRecent().filter(function (entry) {
+    return entry !== value;
+  });
+  entries.unshift(String(value));
+  try {
+    window.localStorage.setItem(NV_MODEL_RECENT_KEY,
+      JSON.stringify(entries.slice(0, NV_MODEL_RECENT_LIMIT)));
+  } catch (error) {
+    /* Ohne Speicher bleibt die Auswahl trotzdem gültig. */
+  }
+}
+
+NV.modelPicker = function (models, current, opts) {
+  var settings = opts || {};
+  var options = (models == null ? [] : models).map(function (value) {
+    return String(value);
+  });
+  var blank = settings.blank != null ? String(settings.blank) : null;
+  var onchange = typeof settings.onchange === 'function' ? settings.onchange : null;
+  var placeholder = settings.placeholder || tr('Modell suchen …');
+
+  var selected = String(current == null ? '' : current);
+  var filter = '';
+  var provider = '';
+  var active = -1;
+  var mainRows = [];
+
+  var listId = 'nv-model-list-' + (NV_COMBOBOX_SEQUENCE += 1);
+  var mainList = el('ul', {class: 'nv-combobox-list nv-model-list',
+    'data-nv-combobox-list': '', role: 'listbox', id: listId});
+  var input = el('input', {'data-nv-combobox-input': '', type: 'text',
+    role: 'combobox', 'aria-expanded': 'false', 'aria-controls': listId,
+    placeholder: placeholder, 'aria-label': placeholder});
+  var icon = el('span', {class: 'nv-combobox-icon', 'aria-hidden': 'true'}, '⌕');
+  var field = el('div', {class: 'nv-combobox-field'}, icon, input);
+
+  var recentSection = el('section', {class: 'nv-model-recent',
+    'data-nv-model-recent': '', hidden: ''});
+  var recentList = el('ul', {class: 'nv-model-recent-list'});
+  recentSection.append(
+    el('div', {class: 'nv-model-section-title'}, tr('Zuletzt verwendet')),
+    recentList);
+  var noResults = el('p', {class: 'nv-model-empty',
+    'data-nv-model-empty': '', hidden: ''}, tr('Keine Modelle gefunden'));
+  var listArea = el('div', {class: 'nv-model-list-area'},
+    recentSection, mainList, noResults);
+
+  /* Anbieterleiste nur ab zwei verschiedenen Präfixen und nur, wenn
+     mindestens eine ID einen Schrägstrich trägt. */
+  var prefixSeen = {};
+  options.forEach(function (value) {
+    var prefix = nvModelProviderPrefix(value);
+    if (prefix) prefixSeen[prefix] = true;
+  });
+  var prefixes = Object.keys(prefixSeen).sort();
+  var providersBar = null;
+  var providerButtons = [];
+  if (prefixes.length >= 2) {
+    providersBar = el('div', {class: 'nv-model-providers',
+      'data-nv-model-providers': '', role: 'group',
+      'aria-label': tr('Anbieter')});
+    [{key: '', label: tr('Alle')}].concat(prefixes.map(function (prefix) {
+      return {key: prefix, label: prefix};
+    })).forEach(function (entry) {
+      var attrs = {type: 'button', class: 'nv-model-provider',
+        'data-nv-provider': entry.key,
+        'aria-pressed': String(entry.key === '')};
+      if (entry.key) attrs['data-nv-model-provider'] = '';
+      var button = el('button', attrs, entry.label);
+      button.addEventListener('click', function (event) {
+        event.preventDefault();
+        setProvider(entry.key);
+      });
+      providersBar.append(button);
+      providerButtons.push({key: entry.key, node: button});
+    });
+  }
+
+  var panelBody = el('div', {class: 'nv-model-panel-body'});
+  if (providersBar) panelBody.append(providersBar);
+  panelBody.append(listArea);
+  var panel = el('div', {class: 'nv-model-panel',
+    'data-nv-model-panel': '', hidden: ''}, panelBody);
+
+  var container = el('div', {class: 'nv-combobox nv-model-combobox',
+    'data-nv-combobox': '', 'data-nv-model-picker': '',
+    'data-nv-field': settings.field == null ? '' : String(settings.field)},
+    field, panel);
+
+  function isOpen() { return panel.hidden !== true; }
+
+  function display() {
+    input.value = selected ? String(selected) : (blank || '');
+  }
+
+  function matchesProvider(value) {
+    if (!provider) return true;
+    return nvModelProviderPrefix(value) === provider;
+  }
+
+  function matchesSearch(value) {
+    var needle = filter.trim().toLowerCase();
+    return !needle || value.toLowerCase().indexOf(needle) >= 0;
+  }
+
+  function addRow(list, value, text, recent) {
+    var attrs = {class: 'nv-combobox-option nv-model-option',
+      'data-nv-combobox-option': '', role: 'option', 'aria-selected': 'false'};
+    if (recent) attrs['data-nv-recent'] = '';
+    var node = el('li', attrs);
+    node.append(document.createTextNode(text));
+    node.addEventListener('click', function () { select(value); });
+    list.append(node);
+    return node;
+  }
+
+  function renderMain() {
+    mainList.replaceChildren();
+    mainRows = [];
+    if (blank != null) {
+      mainRows.push({value: '', node: addRow(mainList, '', blank, false)});
+    }
+    options.forEach(function (value) {
+      if (!matchesProvider(value) || !matchesSearch(value)) return;
+      mainRows.push({value: value,
+        node: addRow(mainList, value, value, false)});
+    });
+    if (active >= mainRows.length) active = mainRows.length ? 0 : -1;
+    else if (active < 0 && mainRows.length) active = 0;
+    markActive();
+    noResults.hidden = mainRows.length > 0;
+  }
+
+  function renderRecent() {
+    recentList.replaceChildren();
+    var offered = {};
+    options.forEach(function (value) { offered[value] = true; });
+    var seen = {};
+    var items = [];
+    nvModelReadRecent().forEach(function (value) {
+      if (items.length >= NV_MODEL_RECENT_LIMIT) return;
+      if (!offered[value] || value === selected || seen[value]) return;
+      if (!matchesProvider(value)) return;
+      seen[value] = true;
+      items.push(value);
+    });
+    items.forEach(function (value) {
+      addRow(recentList, value, value, true);
+    });
+    recentSection.hidden = !items.length || !!filter.trim();
+  }
+
+  function render() {
+    renderMain();
+    renderRecent();
+  }
+
+  function markActive() {
+    mainRows.forEach(function (row, index) {
+      row.node.setAttribute('aria-selected', String(index === active));
+    });
+  }
+
+  function open(selectAll) {
+    if (isOpen()) return;
+    filter = '';
+    panel.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+    render();
+    var wanted = -1;
+    for (var i = 0; i < mainRows.length; i++) {
+      if (mainRows[i].value === selected) { wanted = i; break; }
+    }
+    active = wanted >= 0 ? wanted : (mainRows.length ? 0 : -1);
+    markActive();
+    if (selectAll) {
+      try { input.select(); } catch (error) { /* Auswahl ist nur Komfort. */ }
+    }
+  }
+
+  function close() {
+    if (!isOpen()) return;
+    panel.hidden = true;
+    filter = '';
+    input.setAttribute('aria-expanded', 'false');
+    display();
+  }
+  container.__nvComboboxClose = close;
+
+  function select(value) {
+    selected = String(value == null ? '' : value);
+    container.setAttribute('data-nv-value', selected);
+    nvModelRemember(selected);
+    close();
+    display();
+    if (onchange) onchange(selected);
+  }
+
+  function setProvider(key) {
+    provider = String(key || '');
+    providerButtons.forEach(function (entry) {
+      entry.node.setAttribute('aria-pressed',
+        String(entry.key === provider));
+    });
+    active = mainRows.length ? 0 : -1;
+    render();
+  }
+
+  input.addEventListener('focus', function () { open(true); });
+  input.addEventListener('click', function () { open(true); });
+  input.addEventListener('input', function () {
+    /* Nach Escape/Klick außerhalb ohne select-all öffnen, damit der frisch
+       getippte Text nicht durch die Markierung des Anzeigewerts verloren geht. */
+    if (!isOpen()) open(false);
+    filter = input.value;
+    render();
+  });
+  input.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape' && isOpen()) {
+      event.stopPropagation();
+      close();
+      return;
+    }
+    if (event.key === 'Enter' && isOpen()) {
+      if (active >= 0 && mainRows[active]) {
+        event.preventDefault();
+        select(mainRows[active].value);
+      }
+      return;
+    }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (!isOpen()) open(false);
+      active = event.key === 'ArrowDown'
+        ? Math.min(active + 1, Math.max(mainRows.length - 1, 0))
+        : Math.max(active - 1, 0);
+      markActive();
+    }
+    /* Eine geschlossene Liste tippt nach Escape/Klick außerhalb weiter: den
+       alten Anzeigewert vor der Standard-Einfügung leeren, damit der
+       input-Handler nur die neue Suche sieht. */
+    if (!isOpen() && event.key.length === 1 && !event.ctrlKey
+        && !event.metaKey && !event.altKey) {
+      input.value = '';
+    }
+  });
+
+  container.setAttribute('data-nv-value', selected);
+  display();
+  return container;
+};
+
 /* Einheitlicher Modell-Auswahlkasten mit sichtbarer Default-Kette. */
 NV.modelCombobox = function (models, current, options) {
   var opts = Object.assign({}, options || {});
@@ -740,17 +994,7 @@ NV.modelCombobox = function (models, current, options) {
     update(value);
     if (original) original(value);
   };
-  /* GH-131: Nur die angebotenen Modelle (plus den aktuellen Wert) bestimmen
-     die Filterachsen; Katalogeinträge ohne Live-Modell bleiben außen vor. */
-  var quickIds = (models == null ? [] : models).map(function (value) {
-    return String(value);
-  });
-  var currentText = String(current == null ? '' : current);
-  if (currentText && quickIds.indexOf(currentText) < 0) {
-    quickIds.push(currentText);
-  }
-  opts.quickFilterIds = quickIds;
-  node = NV.combobox(models, current, opts);
+  node = NV.modelPicker(models, current, opts);
   update(String(current == null ? '' : current));
   return node;
 };

@@ -114,14 +114,33 @@ agent cannot be demoted.
 - Quick filters sit directly above that table (`GH-131`). Their axes and values
   are derived from the currently available `model_details` — provider, model
   family, context, output, image input, price status and availability — and are
-  restricted to the ids the list or combobox actually offers, so catalogue-only
-  entries produce no options. Missing or unknown values never produce an option.
-  Axes combine with AND and
-  with the configured-models toggle; a single reset clears all of them. The
-  same shared filter state is available inside every model combobox (agent
-  wizard, agent editor model, team model overrides): the bar is
-  rendered inside the dropdown, the search query is applied before the filters,
-  and a reset or change in any bar updates all the others immediately.
+  restricted to the ids the list actually offers, so catalogue-only entries
+  produce no options. Missing or unknown values never produce an option. Axes
+  combine with AND and with the configured-models toggle; a single reset clears
+  all of them. Since `GH-258` these filters belong to the table only and are no
+  longer shown inside the model selection dropdown.
+
+## Model selection (GH-258)
+
+- Every model field in the dashboard uses the shared model picker
+  `NV.modelCombobox`: the agent wizard, the agent editor and the team step for
+  per-agent, `general` and `explore` model overrides. There are no separate
+  native model selects.
+- The picker is a styled dropdown sized to the viewport, so long model ids stay
+  readable; the options wrap instead of being cut off and never force horizontal
+  page scrolling.
+- The visible field is a full-text search. Typing filters the options by a
+  case-insensitive substring of the model id; the empty/default option stays
+  first, and `onchange`/`data-nv-value` carry the selected id.
+- Two options help find models quickly: a "Recently used" section with up to
+  three last selected ids (persisted in browser `localStorage` under
+  `nv-model-recent`, newest first, deduplicated, only ids the harness currently
+  offers, hidden while searching) and a provider filter to the left of the list.
+  The provider filter derives its values from the id prefix before the first
+  `/`, appears only when at least two providers are offered, combines with the
+  search, and offers an explicit "All" entry.
+- The content still comes from the active harness; the picker only groups and
+  filters the raw ids and does not assume a normalized catalogue structure.
 
 ## Profiles removed (GH-257)
 

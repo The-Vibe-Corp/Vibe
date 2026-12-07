@@ -1,6 +1,18 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-258",
+   "dateien": [
+    "bin/web/nova-widgets.js",
+    "bin/web/nova-agents.js",
+    "bin/web/nova-settings-teams.js",
+    "bin/web/nova.css",
+    "bin/web/i18n.js"
+   ],
+   "datum": "2026-12-07",
+   "grund": "GH-258 (Modellauswahl): Die Modell-Combobox ist durch einen schlanken, gestylten Modell-Picker ersetzt. Die Volltextsuche filtert die Liste live; ein optionaler Anbieterfilter links neben der Liste und der Abschnitt 'Zuletzt verwendet' aus localStorage['nv-model-recent'] ergaenzen die Auswahl. Die vier Quick-Filter-Boxen im Modell-Dropdown entfallen; NV.quickFilters bleibt fuer die Modelltabelle erhalten. NV.modelCombobox nutzt den Picker an allen Modell-Auswahlstellen, die Aufrufer in nova-agents.js und nova-settings-teams.js geben quickFilterDetails nicht mehr weiter. Die Panelbreite ist in der klippenden Bearbeitungs-Seitenleiste auf den Picker begrenzt, damit lange Modell-IDs auch dort umbrechen statt am Rand abgeschnitten zu werden. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert. Nach der Review-Korrektur startet die Texteingabe nach Escape oder Klick ausserhalb eine frische Suche, und ein Anbieterwechsel aktiviert die erste sichtbare Modellzeile fuer Enter."
+  },
+  {
    "arbeitspaket": "GH-257",
    "dateien": [
     "bin/web/nova-agents.js",
@@ -2584,9 +2596,9 @@
    "sha256": "3d58ec549e19cd04cab8a7c9d0844e10bdf99ec32065a77f08827be17219cf05"
   },
   {
-   "bytes": 3441,
+   "bytes": 3702,
    "path": "bin/web/i18n.js",
-   "sha256": "a71d1975ea8f67f7170dcc79dcd0385b34de6279f98f6313250d9a5d266b844d"
+   "sha256": "ec130d1d701806d679ec799753becb4dd9844c738f16cbba85be82129022a64a"
   },
   {
    "bytes": 4548,
@@ -2599,9 +2611,9 @@
    "sha256": "25ec1850cdd7923d7d480d73a03d8f8e2430b961d6695868c28a51e07b5ce180"
   },
   {
-   "bytes": 44073,
+   "bytes": 43943,
    "path": "bin/web/nova-agents.js",
-   "sha256": "19e3228707e0be92956366ac3673aa0840e4c309c0f4515a27ecb9d99223c984"
+   "sha256": "71f423d2aee9bef7fd9bcde6abddbc2f4f2c87ee3db4b95c4a41ede4caff1663"
   },
   {
    "bytes": 410,
@@ -2684,9 +2696,9 @@
    "sha256": "4ff9cf6952fc01b6def952c7bf283130b816d1a5d64fc5bcf77f3306bf7ae9fa"
   },
   {
-   "bytes": 22715,
+   "bytes": 22599,
    "path": "bin/web/nova-settings-teams.js",
-   "sha256": "9ef47a62b5e392b074e9fcec2409b2ed7782763a49e43eec83cfc96bab7887da"
+   "sha256": "e2bdcbfeedc92840ecaf0272ab7ef6dbba6da01e0c54c5391ea477aca63a4fcc"
   },
   {
    "bytes": 338,
@@ -2694,14 +2706,14 @@
    "sha256": "d2b3a70398bfd8f61d450b5b2c35229770e3dc31b800e7d0bf791e2af682c41a"
   },
   {
-   "bytes": 27895,
+   "bytes": 36051,
    "path": "bin/web/nova-widgets.js",
-   "sha256": "8063cb0ad32dfd6635b18292da37f24f03e914bed0ad3de2acb1b5661f058105"
+   "sha256": "7584556a9bc4a0a612e3eaf8d94fd4826d5a48a02403d9e1d4f1a3e4b94ef0eb"
   },
   {
-   "bytes": 87411,
+   "bytes": 90620,
    "path": "bin/web/nova.css",
-   "sha256": "ce5546d64719e4dd137f94ad623dfb27864dc42fe5c390d3d7589fd45c11330c"
+   "sha256": "2eaad455582ea595bda8e548fb5d10ddc5cf7e60bee828ab448cbf8fa1c966f5"
   },
   {
    "bytes": 332,
@@ -3092,6 +3104,6 @@
   "VERSION",
   "pyproject.toml"
  ],
- "stand": "2026-12-06",
+ "stand": "2026-12-07",
  "version": 1
 }

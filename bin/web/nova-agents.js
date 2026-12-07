@@ -405,8 +405,7 @@ function nvAgentWizard(data, token, onCancel) {
   /* Modell als Combobox (WP2): leerer Standardwert über opts.blank. */
   var modelValues = (data.models || []).slice();
   var model = NV.modelCombobox(modelValues, '',
-    {field: 'model', blank: tr('— Standardmodell —'),
-      quickFilterDetails: data.model_details || data.info || {}});
+    {field: 'model', blank: tr('— Standardmodell —')});
   model.setAttribute('aria-label', tr('Modell'));
 
   /* Einsatzart: erklärte Selects; „primary“ entfällt, sobald ein
@@ -660,8 +659,7 @@ async function nvAgentEditor(name, scope, data, token) {
   /* GH-226: Auch das Standardmodell des Agenten nutzt überall dieselbe
      Modell-Combobox; der Wert steht in data-nv-value des Containers. */
   var model = NV.modelCombobox(models, fields.model || '',
-    {field: 'model', blank: tr('— Standardmodell —'),
-      quickFilterDetails: data.model_details || data.info || {}});
+    {field: 'model', blank: tr('— Standardmodell —')});
   model.setAttribute('aria-label', tr('Modell'));
   var temperature = el('input', {'data-nv-field': 'temperature',
     'aria-label': tr('Temperatur'), placeholder: tr('z. B. 0.1'),

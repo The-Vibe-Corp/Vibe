@@ -345,7 +345,6 @@ function nvTeamsView(host, token) {
         var combo = NV.modelCombobox(
           modelValues([current, vibeModel()]), current, {
             field: role,
-            quickFilterDetails: data.model_details || {},
             onchange: function (value) { entry.model = String(value || ''); }
           });
         combo.setAttribute('data-nv-team-opencode-model-input', role);
@@ -418,7 +417,6 @@ function nvTeamsView(host, token) {
             field: 'agent-model',
             blank: tr('Agent-Standard ({{model}})',
               {model: fallback || tr('Standard')}),
-            quickFilterDetails: data.model_details || {},
             resolveDefault: function () { return fallback; },
             onchange: function (value) {
               agent.model = String(value || '');
