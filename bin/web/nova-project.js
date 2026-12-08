@@ -9,6 +9,7 @@ import './nova-project-list.js';
 import './nova-project-actions.js';
 import './nova-project-status.js';
 import './nova-project-detail.js';
+import './nova-project-verify.js';
 
 
 
@@ -301,13 +302,22 @@ NV.views.project = async function project(context, token) {
     ? lastId + ' · ' + String(lastEntry && lastEntry.title || lastId)
       + ' · ' + nvpStateLabel(lastEntry && (lastEntry.state || lastEntry.status))
     : tr('Kein offenes Arbeitspaket');
+  /* GH-272: Die fehlende Paketprüfung ist von hier aus erreichbar; der
+     Knopf wechselt in die Einstellungen zum Verifikationsbereich. */
+  var verifyInfo = data.verify_scripts || {};
+  var verifyRow = el('div', {}, el('strong', {}, tr('Prüfung') + ': '),
+    String(verifyInfo.package_ok ? tr('Verfügbar') : tr('Nicht konfiguriert')));
+  if (verifyInfo.warning !== false) {
+    verifyRow.append(' ', el('button', {class: 'nv-btn nv-compact', type: 'button',
+      'data-nv-action': 'verify-goto',
+      on: {click: nvpVerifyGoto}}, tr('Prüfbefehle einrichten')));
+  }
   panels.overview.append(el('section', {class: 'nv-card nv-kv', 'data-nv-state-card': ''},
     el('h3', {}, tr('Zustand')),
     el('div', {}, el('strong', {}, tr('Letztes Arbeitspaket') + ': '), lastText),
     el('div', {}, el('strong', {}, tr('Letzter Commit') + ': '),
       el('code', {}, String(data.last || tr('Kein Commit vorhanden')))),
-    el('div', {}, el('strong', {}, tr('Prüfung') + ': '),
-      String(data.verify_cmd ? tr('Verfügbar') : tr('Nicht konfiguriert')))));
+    verifyRow));
 
   var sessionBox = el('section', {class: 'nv-card nv-sessions-card'},
     el('h3', {}, tr('Sitzungen')),
@@ -491,6 +501,7 @@ NV.views.project = async function project(context, token) {
     panels.settings.append(nvpAgentsFileSection(name, token, view));
   }
   panels.settings.append(nvpBasicsSection(name, token, data));
+  panels.settings.append(nvpVerifySection(name, token, data.verify_scripts));
   if (NV.feature('sandbox')) {
     panels.settings.append(nvpSandboxSection(name, token, data.sandbox));
   }

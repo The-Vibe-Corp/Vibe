@@ -92,6 +92,9 @@ PACKAGE_FILES = (
     "vibe_github.py",
     "vibe_remote.py",
     "vibe_issues.py",
+    # GH-272: Prüf-Makros und KI-Hilfe der Projekt-Einstellungen.
+    "vibe_verify_scripts.py",
+    "vibe_verify_ai.py",
 )
 WEB_FILES = (
     "index.html", "i18n.js",
@@ -108,7 +111,7 @@ WEB_FILES = (
     "i18n-core.js", "i18n-en-1.js", "i18n-en-2.js", "i18n-de-1.js", "i18n-de-2.js",
     "nova-core-base.js", "nova-core-shell.js",
     "nova-project-core.js", "nova-project-list.js", "nova-project-actions.js",
-    "nova-project-status.js", "nova-project-detail.js",
+    "nova-project-status.js", "nova-project-detail.js", "nova-project-verify.js",
     "nova-settings-base.js", "nova-models.js", "nova-settings-mcp.js",
     "nova-boot.js",
 )

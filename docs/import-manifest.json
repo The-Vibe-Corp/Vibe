@@ -2628,13 +2628,29 @@
    ],
    "datum": "2026-12-07",
    "grund": "GH-261 (Modellliste in den Einstellungen): load_models_dev sendet im Standard-urllib-Pfad jetzt ein urllib.request.Request mit explizitem User-Agent (Modulkonstante MODELS_DEV_USER_AGENT), weil models.dev ohne User-Agent mit HTTP 403 antwortet und sonst die Detaildaten fehlen (die Modellliste zeigt dann ueberwiegend 'unbekannt'). Der Fetcher-Hook fetcher(url, timeout) bleibt unveraendert, file://-URLs funktionieren weiter, Zeitlimit und Fehlersammlung bleiben gleich. Der Import des Moduls liest weiterhin keine Dateien. Groesse und SHA-256 von src/vibe/vibe_models.py wurden aktualisiert; die Manifest-Pflege ist die notwendige Paketausnahme."
+  },
+  {
+   "arbeitspaket": "GH-272",
+   "dateien": [
+    "bin/web/nova-project-verify.js",
+    "bin/web/nova-project.js",
+    "bin/web/nova.css",
+    "scripts/setup-vibe.py",
+    "src/vibe/vibe_packages.py",
+    "src/vibe/vibe_services.py",
+    "src/vibe/vibe_verify_ai.py",
+    "src/vibe/vibe_verify_scripts.py",
+    "src/vibe/vibe_web.py"
+   ],
+   "datum": "2026-12-08",
+   "grund": "GH-272 (verify scripts of project): Neue Projekt-Einstellungssektion Verifikation pflegt VERIFY_QUICK/VERIFY_PACKAGE/VERIFY_FULL in .vibe/project.env (Validierung, Typvorlagen, KI-Hilfe mit Vorschau ohne Auto-Speichern). Die Änderungen wurden in docs/features/GH-272.md dokumentiert; Größe und SHA-256 der geänderten Programmdateien sind aktualisiert."
   }
  ],
  "files": [
   {
-   "bytes": 404,
-   "path": "install-vibe.sh",
-   "sha256": "9cfa27971f1d08d8f87ff46cefc7d927f49b27e22f2b24a6eade954da4b8a3ec"
+   "bytes": 7,
+   "path": "VERSION",
+   "sha256": "8da6a2ee5c36bb2770de645cbcd689209f5935b380d68729e107d0250a633b53"
   },
   {
    "bytes": 767,
@@ -2727,6 +2743,11 @@
    "sha256": "73082caafddfb60938ed0e74c738a217d8b46d3ab7b92b2395ad03068d812a77"
   },
   {
+   "bytes": 10010,
+   "path": "bin/web/nova-models.js",
+   "sha256": "a2011cd0b9a7bab2d34c6d6f6c60aa0c40780eaf77e185a960e9720f4b277a52"
+  },
+  {
    "bytes": 37852,
    "path": "bin/web/nova-output.js",
    "sha256": "a55523e510012153743b3c7f277125fe466a742c7e9ac0e230886a6586d2f1d6"
@@ -2757,9 +2778,14 @@
    "sha256": "9b6136ec3d8918bd6c1c1bb2dec85cfefae237028f5dc6f73b93014b37bcaaf8"
   },
   {
-   "bytes": 36820,
+   "bytes": 17150,
+   "path": "bin/web/nova-project-verify.js",
+   "sha256": "6a480d6f32a10060e9bd099e7ec1d3e7a7eac35fde8d324fa6f3e1757685860c"
+  },
+  {
+   "bytes": 37388,
    "path": "bin/web/nova-project.js",
-   "sha256": "0a560a8c347e9e33f76f08fb76be126138dd69bd19e31b6b23fe9cd71cc919df"
+   "sha256": "740fbf643ab78f8aedca92747821482584eb9291e89c1b240f6d0b177ce57063"
   },
   {
    "bytes": 45644,
@@ -2770,11 +2796,6 @@
    "bytes": 29662,
    "path": "bin/web/nova-settings-mcp.js",
    "sha256": "eaff6cbbf6ea0eaaad627ed7bc3a236142054c5be7f58fe4d808c47e910efaa5"
-  },
-  {
-   "bytes": 10010,
-   "path": "bin/web/nova-models.js",
-   "sha256": "a2011cd0b9a7bab2d34c6d6f6c60aa0c40780eaf77e185a960e9720f4b277a52"
   },
   {
    "bytes": 22599,
@@ -2792,14 +2813,39 @@
    "sha256": "7584556a9bc4a0a612e3eaf8d94fd4826d5a48a02403d9e1d4f1a3e4b94ef0eb"
   },
   {
-   "bytes": 90965,
+   "bytes": 92068,
    "path": "bin/web/nova.css",
-   "sha256": "ed496175233dd6a35d4f79d2b9eb0d52d58d98364f5733e92b4e18536c2f5a87"
+   "sha256": "edafa2cc0bd12ec5d96f23788f4213332c8b4df4fd3704463a1f739dcaa9690c"
   },
   {
    "bytes": 332,
    "path": "bin/web/vibe.svg",
    "sha256": "56b03e0b2fdb7960520d7f100b0bcf67e91b1c35f17bb5b9d892d653ce6c3faa"
+  },
+  {
+   "bytes": 34162,
+   "path": "data/models.json",
+   "sha256": "abdbe9d9b2c0896d6a632a5a8140c38bf7b61e9bf9b64a7cca03bd33a5ea6751"
+  },
+  {
+   "bytes": 404,
+   "path": "install-vibe.sh",
+   "sha256": "9cfa27971f1d08d8f87ff46cefc7d927f49b27e22f2b24a6eade954da4b8a3ec"
+  },
+  {
+   "bytes": 1321,
+   "path": "pyproject.toml",
+   "sha256": "9f317b2f8adaefc5763a28350baf5ec6f9502886e70133e233ad7a012ed9a881"
+  },
+  {
+   "bytes": 82458,
+   "path": "scripts/setup-vibe.py",
+   "sha256": "f7f2629f9d48d24ab5c5534929bf1ee1ba57bb6cd6dbddfd2eb5c1c60622542e"
+  },
+  {
+   "bytes": 377,
+   "path": "setup-vibe.cmd",
+   "sha256": "eba97b935ea1d943c402c41cac96872d782a0f62e724f0e96f29e9e16a500c52"
   },
   {
    "bytes": 185,
@@ -2902,6 +2948,11 @@
    "sha256": "3dc09a7a38608cf13037d882cbfa9c0986819197443ebbdfc073b204e53739ca"
   },
   {
+   "bytes": 5481,
+   "path": "src/vibe/vibe_migrations.py",
+   "sha256": "d443f477989cd34d5137f62496e64fe2377ee23538b769d8b196a90b65211960"
+  },
+  {
    "bytes": 51999,
    "path": "src/vibe/vibe_models.py",
    "sha256": "c04ac0ae9cc236ef45af39e1b22242805b1dad7099c98ab883517dd5d5ffccf0"
@@ -2912,9 +2963,9 @@
    "sha256": "5db25b165171d68f4051af0ff045a23bc805e6e217bc46d0616d2d8dc5c80a84"
   },
   {
-   "bytes": 85295,
+   "bytes": 85453,
    "path": "src/vibe/vibe_packages.py",
-   "sha256": "32dd296b950ef7f11f1f49043436f11377386ed374caa1e2df58a855cda79a26"
+   "sha256": "3ffb9e845d794598131879699d67383dc8aa09b601f97e759e2527f6c36f3819"
   },
   {
    "bytes": 28793,
@@ -2967,9 +3018,9 @@
    "sha256": "5252d227f14b2a5f3a5957f417a0becaeecfb78c9106cec80c0f76dd5e58d03f"
   },
   {
-   "bytes": 27743,
+   "bytes": 28500,
    "path": "src/vibe/vibe_services.py",
-   "sha256": "af8b94531f5d8bda6c56296746ec14eb13a9d59c2f231ec6fc4076ab7e61775b"
+   "sha256": "a2478df8f7eb9a46921a7367933ebcbd3833ba8875298668cf5273716d761ff1"
   },
   {
    "bytes": 11504,
@@ -3007,14 +3058,19 @@
    "sha256": "b777921f9f8167349af87142135b2a892a878434053894e41b3c698c453b238a"
   },
   {
-   "bytes": 155410,
-   "path": "src/vibe/vibe_web.py",
-   "sha256": "aca1442e4915820b26448ffe37df39645648bf4cc36c2ecf3fa260b4cb797bf1"
+   "bytes": 6031,
+   "path": "src/vibe/vibe_verify_ai.py",
+   "sha256": "c890183d6532b52290a43d7b88a5b8519d9dc72c730197952ce32c7bfa4758ae"
   },
   {
-   "bytes": 34162,
-   "path": "data/models.json",
-   "sha256": "abdbe9d9b2c0896d6a632a5a8140c38bf7b61e9bf9b64a7cca03bd33a5ea6751"
+   "bytes": 14116,
+   "path": "src/vibe/vibe_verify_scripts.py",
+   "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
+  },
+  {
+   "bytes": 157282,
+   "path": "src/vibe/vibe_web.py",
+   "sha256": "2c3b08532af52aa1643a5be99b2d97b03475720432c2c81a22849a45fd9c8bcc"
   },
   {
    "bytes": 359,
@@ -3145,31 +3201,6 @@
    "bytes": 622,
    "path": "templates/web/AGENTS.md",
    "sha256": "250c63bccf5cacdeccce7b4dead7d31beb563001a08bd029acdb770f0ddae019"
-  },
-  {
-   "bytes": 82310,
-   "path": "scripts/setup-vibe.py",
-   "sha256": "c3fe517b98813887f5ff8fbfd40736893e2058a34156f522e499e65295d343a0"
-  },
-  {
-   "bytes": 377,
-   "path": "setup-vibe.cmd",
-   "sha256": "eba97b935ea1d943c402c41cac96872d782a0f62e724f0e96f29e9e16a500c52"
-  },
-  {
-   "bytes": 7,
-   "path": "VERSION",
-   "sha256": "8da6a2ee5c36bb2770de645cbcd689209f5935b380d68729e107d0250a633b53"
-  },
-  {
-   "bytes": 1321,
-   "path": "pyproject.toml",
-   "sha256": "9f317b2f8adaefc5763a28350baf5ec6f9502886e70133e233ad7a012ed9a881"
-  },
-  {
-   "bytes": 5481,
-   "path": "src/vibe/vibe_migrations.py",
-   "sha256": "d443f477989cd34d5137f62496e64fe2377ee23538b769d8b196a90b65211960"
   }
  ],
  "hinweis": "SHA-256 der übernommenen Programmdateien. Beabsichtigte Änderungen an diesen Dateien sind nur zulässig, wenn dieser Eintrag im selben Arbeitspaket aktualisiert und begründet wird. Laufzeitdaten, Sicherungen und Geheimnisse sind nicht Bestandteil des Imports.",

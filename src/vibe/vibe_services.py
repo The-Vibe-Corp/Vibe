@@ -38,6 +38,7 @@ from vibe import (
     vibe_paths,
     vibe_teams,
     vibe_tickets,
+    vibe_verify_scripts,
 )
 
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -220,6 +221,22 @@ def project_detail(vibe, paths, name):
     except ValueError:
         data["verify_cmd"] = False
     data["env"] = vibe.penv(name)
+    # GH-272: Prüf-Makros und die Warnung der Abschlussschranke in einer
+    # gemeinsamen Ansicht; ein defekter Zustand darf das Dashboard nicht
+    # abbrechen, deshalb bleibt der Fehler als Text in der Ansicht.
+    try:
+        data["verify_scripts"] = vibe_verify_scripts.view(vibe.ppath(name))
+    except Exception as error:  # noqa: BLE001; pylint: disable=broad-exception-caught
+        data["verify_scripts"] = {
+            "detected_type": "",
+            "detected_marker": None,
+            "detected_source": "unknown",
+            "defaults": {"quick": "", "package": "", "full": ""},
+            "scripts": {},
+            "package_ok": False,
+            "warning": True,
+            "error": str(error),
+        }
     # GH-226: Die Teamauswahl gehört zur Projektansicht; sie wird defensiv
     # ergänzt, damit ein defekter Agentenzustand das Dashboard nicht abbricht.
     data["team"] = vibe_teams.DEFAULT_TEAM

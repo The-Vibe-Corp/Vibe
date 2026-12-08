@@ -48,6 +48,8 @@ from vibe import (
     vibe_teams,
     vibe_tmux,
     vibe_ui_config,
+    vibe_verify_ai,
+    vibe_verify_scripts,
 )
 
 # Statische Dateien liegen weiterhin im Nachbarordner ``bin/web``:
@@ -1361,6 +1363,7 @@ POST_ROUTES = {
     "/api/run": Route("_post_run"),
     "/api/stop": Route("_post_stop"),
     "/api/verify": Route("_post_verify"),
+    "/api/verify-scripts": Route("_post_verify_scripts"),
     "/api/init": Route("_post_init"),
     "/api/feedback": Route("_post_feedback"),
     "/api/new": Route("_post_new"),
@@ -2687,6 +2690,48 @@ class H(BaseHTTPRequestHandler):
             ok, msg = vibe_services.verify_bg(vibe, name, mode)
         return ok, msg, {}
 
+    def _post_verify_scripts(self, body):
+        """Verwaltet die Prüf-Makros eines Projekts und die KI-Hilfe.
+
+        ``save`` schreibt genau ein Makro, ``ai_start`` startet den Vibe-Agenten,
+        ``ai_status`` fragt dessen Zustand ab und ``ai_cancel`` bricht ihn ab.
+        Kein Zweig führt ein gespeichertes Makro aus.
+        """
+        name = body.get("name", "")
+        known(name)
+        project = vibe.ppath(name)
+        action = body.get("action")
+        if action == "save":
+            try:
+                view = vibe_verify_scripts.save_script(
+                    project, body.get("script"), body.get("value", "")
+                )
+            except ValueError as error:
+                return False, str(error), {}
+            return True, "Prüfbefehl gespeichert", {"verify_scripts": view}
+        if action == "ai_start":
+            try:
+                job = vibe_verify_ai.start(project, body.get("script"), body.get("text", ""))
+            except ValueError as error:
+                return False, str(error), {}
+            return (
+                True,
+                "KI-Hilfe gestartet",
+                {
+                    "job": job,
+                    "ai": vibe_verify_ai.status(job),
+                },
+            )
+        if action in ("ai_status", "ai_cancel"):
+            job = str(body.get("job") or "")
+            if not job:
+                return False, "Auftragskennung fehlt", {}
+            result = (
+                vibe_verify_ai.cancel(job) if action == "ai_cancel" else vibe_verify_ai.status(job)
+            )
+            return True, "", {"ai": result}
+        return False, "Unbekannte Aktion", {}
+
     def _post_init(self, body):
         name = body.get("name", "")
         known(name)
@@ -3564,6 +3609,7 @@ STATIC_FILES = {
     "/static/nova-project-actions.js": ("web/nova-project-actions.js", "application/javascript"),
     "/static/nova-project-status.js": ("web/nova-project-status.js", "application/javascript"),
     "/static/nova-project-detail.js": ("web/nova-project-detail.js", "application/javascript"),
+    "/static/nova-project-verify.js": ("web/nova-project-verify.js", "application/javascript"),
     "/static/nova-settings-base.js": ("web/nova-settings-base.js", "application/javascript"),
     "/static/nova-models.js": ("web/nova-models.js", "application/javascript"),
     "/static/nova-settings-mcp.js": ("web/nova-settings-mcp.js", "application/javascript"),

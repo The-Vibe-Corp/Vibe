@@ -5144,8 +5144,10 @@ class SettingsTest(F34ProjectBrowserTest):
     def test_settings_section_order(self):
         """Vorbedingung: Einstellungen geöffnet (generisches Projekt).
 
-        Erwartung: Sektionen in der Reihenfolge agentsfile, basics, sandbox,
-        team, github, writeaccess, session-limit (Fehlerbehebung nur Android).
+        Erwartung: Sektionen in der Reihenfolge agentsfile, basics,
+        verification, sandbox, team, github, writeaccess, session-limit
+        (Fehlerbehebung nur Android). GH-272 ergänzt den Verifikationsbereich
+        direkt nach den Grunddaten.
         """
         panel = self.open_settings()
         order = panel.evaluate(
@@ -5153,7 +5155,7 @@ class SettingsTest(F34ProjectBrowserTest):
                 'section[data-nv-psection]'))
                  .map(section => section.getAttribute('data-nv-psection'))""")
         self.assertEqual(
-            ["agentsfile", "basics", "sandbox", "team", "github",
+            ["agentsfile", "basics", "verification", "sandbox", "team", "github",
              "writeaccess", "session-limit"], order,
             "Die Einstellungen sind nicht in der vertraglichen Reihenfolge: "
             + repr(order))
