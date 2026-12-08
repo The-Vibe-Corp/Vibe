@@ -125,6 +125,10 @@ def install_runner(install):
     # hier bleiben ältere Stände ohne dieses Modul unverändert lauffähig.
     for source in sorted(PKG.glob("vibe_gates*.py")):
         shutil.copy(source, package_dir / source.name)
+    # GH-272: vibe_packages nutzt die gemeinsame Warnregel der Prüf-Makros.
+    verify_scripts = PKG / "vibe_verify_scripts.py"
+    if verify_scripts.is_file():
+        shutil.copy(verify_scripts, package_dir / verify_scripts.name)
     return bin_dir
 
 

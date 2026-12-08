@@ -25,7 +25,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from vibe import vibe_tickets
+from vibe import vibe_tickets, vibe_verify_scripts
 
 EXIT_OK = 0
 EXIT_NONE = 1
@@ -803,8 +803,11 @@ def preflight_errors(project, agents_dir, tester, reviewer, state_dir=None, allo
     elif not agent_available(reviewer, project, agents_dir):
         errors.append("REVIEWER '" + reviewer + "' ist nicht verfügbar (Agentendatei fehlt).")
 
-    check_command = env.get("VERIFY_PACKAGE") or env.get("VERIFY_FULL") or ""
-    if not check_command.strip() or "TODO" in check_command:
+    # Dieselbe Regel wie die Verifikationsansicht im Dashboard (GH-272):
+    # VERIFY_PACKAGE hat Vorrang, TODO bleibt ein Platzhalter.
+    if not vibe_verify_scripts.package_check(
+        {"package": env.get("VERIFY_PACKAGE", ""), "full": env.get("VERIFY_FULL", "")}
+    ):
         errors.append(
             "Paketprüfung fehlt: VERIFY_PACKAGE oder VERIFY_FULL muss in "
             ".vibe/project.env einen echten Prüfbefehl enthalten (TODO ersetzen)."

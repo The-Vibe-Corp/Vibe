@@ -179,10 +179,17 @@ vibe answer <id> --option 1 --by nutzer
 
 ## Prüfungen
 
-Pro Projekt sind `quick` und `full` konfiguriert (`.vibe/project.env`). Die
-Ausgabe erscheint im Register „Ausgabe“. Exitcodes werden unverändert
-angezeigt; ein fehlender Prüfbefehl ist ein Fehler, kein Erfolg. Details zur
-Prüfumgebung: `docs/betrieb.md`, Abschnitt „Prüfungen und Nachweise“.
+Pro Projekt sind `VERIFY_QUICK`, `VERIFY_PACKAGE` und `VERIFY_FULL` in
+`.vibe/project.env` konfiguriert. Die Ausgabe erscheint im Register „Ausgabe“.
+Exitcodes werden unverändert angezeigt; ein fehlender Prüfbefehl ist ein
+Fehler, kein Erfolg. Im Dashboard pflegt der Bereich „Verifikation“ der
+Projekteinstellungen die drei Makros: Status je Stufe, Vorlage aus dem
+erkannten Projekttyp, mehrzeiliger Editor und eine KI-Hilfe, deren Vorschlag
+erst nach ausdrücklicher Übernahme gespeichert wird. Leere Werte und
+TODO-Platzhalter werden abgelehnt. Sobald `VERIFY_PACKAGE` oder `VERIFY_FULL`
+einen echten Befehl enthält, verschwindet die Warnung der Paketprüfung.
+Details zur Prüfumgebung: `docs/betrieb.md`, Abschnitt „Prüfungen und
+Nachweise“.
 
 ## Einstellungen
 

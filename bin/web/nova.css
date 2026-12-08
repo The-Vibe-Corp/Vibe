@@ -2346,3 +2346,40 @@ aside[data-nv-ticket-editor] .nv-editview-body { padding-right: var(--nv-space-1
     border-left: 0;
   }
 }
+
+/* GH-272: Prüf-Makros in den Projekteinstellungen */
+.nv-callout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--nv-space-2, 8px);
+  flex-wrap: wrap;
+  padding: var(--nv-space-2, 8px) var(--nv-space-3, 12px);
+  border: 1px solid var(--nv-warn, #d9a400);
+  border-radius: var(--nv-radius, 8px);
+  background: var(--nv-warn-bg, #fff7dd);
+}
+.nv-verify-row { padding: var(--nv-space-2, 8px) 0; border-bottom: 1px solid var(--nv-border, #e5e5e5); }
+.nv-verify-row:last-child { border-bottom: 0; }
+.nv-verify-value {
+  display: block;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-family: var(--nv-mono);
+  font-size: 0.85rem;
+}
+.nv-verify-diff {
+  margin: 0;
+  padding: var(--nv-space-2, 8px);
+  max-height: 16rem;
+  overflow: auto;
+  border-radius: var(--nv-radius, 8px);
+  background: var(--nv-surface-2, #f4f4f4);
+  font-family: var(--nv-mono);
+  font-size: 0.85rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.nv-diff-remove { color: var(--nv-danger-text, #a33); }
+.nv-diff-add { color: var(--nv-ok-text, #1a7f37); }
