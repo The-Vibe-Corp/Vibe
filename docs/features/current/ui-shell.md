@@ -13,7 +13,9 @@ without a static sidebar.
   and Einstellungen. On narrow screens a menu button opens the same navigation.
   The former Agents area was renamed in `GH-257`; it now hosts the primary
   Agents tab, a Teams tab, and — while the `models` feature is enabled — a
-  Models tab (`GH-264`).
+  Models tab (`GH-264`). The Agents tab's own page heading reads `Agenten`
+  (`Agents`); only the main navigation keeps the view name `Agenten & Teams`
+  (`GH-275`).
 - There is no permanent sidebar. Context, editing, prices, and the question
   mailbox open in a situational right-side panel. The shared controller
   `NV.sidebar` closes a panel with ×, `Escape`, or a click on its background.
@@ -62,7 +64,10 @@ without a static sidebar.
   former "Run behaviour" section and its toggle were removed; legacy
   `limits.json` files cannot reintroduce them or influence runs (GH-99). Since
   GH-117 the appearance controls and the project/agent pin buttons write through
-  to `/api/settings`.
+  to `/api/settings`. The Schranken table shows the global value, the project
+  override and its deviation badge; the always-empty origin column and the
+  effective-value column that duplicated the project value were removed in
+  `GH-275`.
 - Section actions redraw only their own section. Harness selection reflects
   what is installed: an uninstalled harness is disabled and cannot be saved;
   the persisted `harness.json` remains the displayed state (`B18`).
@@ -92,7 +97,9 @@ without a static sidebar.
   the GitHub feature and the project issue-sync opt-in enabled, `Sync issues`
   is another action in the shared project header, visible above the Work
   board; the settings section keeps only the opt-in and its explanation
-  (`GH-128`).
+  (`GH-128`). In a GitHub-linked project every work-package card carries a
+  small issue link behind its ticket number, independent of type and status
+  (`GH-275`).
 - Since `GH-142`, the hero actions are grouped by purpose — run controls,
   verification, create actions, and the optional issue sync — separated by a
   thin vertical rule. All groups remain in the existing single action row, so
@@ -139,7 +146,15 @@ in [Agents, models, and teams](agents-models.md)).
 
 The Home project search field shares one height and one vertical axis with its
 clear button. It uses the same frame, radius, background, and padding as the
-other Nova search fields instead of a shorter, unframed input (`GH-142`).
+other Nova search fields instead of a shorter, unframed input (`GH-142`). Its
+hit counter sits below the field without overlapping it (`GH-275`).
+
+Form controls share one Nova style across the interface (`GH-275`): text
+inputs, textareas and native selects in the settings edit view and in agent
+question cards follow the same frame, radius, background, padding and font as
+fields inside cards. Two deliberate exceptions remain: the combobox keeps a
+larger left padding for its search icon, and edit-view textareas keep their
+monospace font for code and Markdown editing.
 
 <img src="../../screenshots/dashboard-dark.png" alt="Vibe Home view in dark theme showing the matte palette and 1 px frames" width="700">
 

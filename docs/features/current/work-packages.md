@@ -104,7 +104,9 @@ current.
   and feedback — while the separate `Erledigt` overview tile remains a
   package-only metric (GH-121). With the GitHub issue-sync opt-in, the
   `Sync issues` action sits in the shared project header action row, visible
-  above the board, rather than in the settings section (GH-128). Board and
+  above the board, rather than in the settings section (GH-128). In a
+  GitHub-linked project each card's ticket number is followed by a small issue
+  link (GH-275). Board and
   mobile priority strip share one order state and adopt the fresh
   `/api/priority` response in place after reordering or status changes;
   running tickets show a locked badge, while drafts can be dragged and

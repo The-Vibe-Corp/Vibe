@@ -2963,6 +2963,37 @@ class SettingsTabTest(F33ProjectBrowserTest):
             "Datei")
         self.assert_clean_page()
 
+    def test_agents_file_textarea_uses_full_section_width(self):
+        """GH-275: Das AGENTS.md-Textfeld nutzt die gesamte verfügbare Breite.
+
+        Vorbedingung: Einstellungen geöffnet, AGENTS.md-Sektion sichtbar
+        (Viewport 1500 px, also deutlich breiter als die alte 32rem-Grenze).
+        Aktion: Breite von ``textarea[data-nv-agents-text]`` und seines
+        umgebenden ``label.nv-field`` messen.
+        Erwartung: Textfeldbreite ≥ Labelbreite − 1 px; die frühere
+        Begrenzung ``max-width: 32rem`` wirkt nicht mehr.
+        """
+        self.open_settings()
+        section = self.section("agentsfile")
+        textarea = section.locator("textarea[data-nv-agents-text]").first
+        textarea.wait_for(state="visible", timeout=20000)
+        metrics = textarea.evaluate("""node => {
+          const label = node.closest('label') || node.parentElement;
+          const style = getComputedStyle(node);
+          return {
+            width: node.getBoundingClientRect().width,
+            labelWidth: label ? label.getBoundingClientRect().width : 0,
+            maxWidth: style.maxWidth
+          };
+        }""")
+        self.assertGreater(
+            metrics["labelWidth"], 32 * 16,
+            "Vorbedingung: Die Sektion ist schmaler als die alte 32rem-Grenze")
+        self.assertGreaterEqual(
+            metrics["width"], metrics["labelWidth"] - 1,
+            "Das AGENTS.md-Textfeld nutzt nicht die volle Breite: "
+            + repr(metrics))
+
     def test_agents_file_save_posts_text_and_preserves_legacy_block(self):
         """Vorbedingung: AGENTS.md mit Legacy-Block vorhanden.
 
@@ -4279,6 +4310,120 @@ class WorkTest(F34ProjectBrowserTest):
         self.assertEqual(
             0, self.page.locator("details[data-nv-feedback-box]").count(),
             "Es gibt eine separate Feedback-Sektion (details[data-nv-feedback-box])")
+        self.assert_clean_page()
+
+    def set_ticket_github_numbers(self, numbers):
+        """Setzt ``github`` an vorhandenen Fixture-Tickets (keine neuen).
+
+        ``numbers`` bildet Ticket-ID auf die GitHub-Issue-Nummer ab; alle
+        übrigen Einträge bleiben ohne Nummer. So bleiben Karten- und
+        Zähler-Erwartungen der anderen Fälle unverändert.
+        """
+        path = self.project / ".vibe" / "tickets.json"
+        document = json.loads(path.read_text(encoding="utf-8"))
+        for row in document["tickets"]:
+            row["github"] = numbers.get(row["id"])
+        path.write_text(
+            json.dumps(document, ensure_ascii=False, indent=1) + "\n",
+            encoding="utf-8")
+
+    def assert_github_link(self, card, ident, number):
+        """Prüft das GitHub-Icon hinter der Ticketnummer einer Karte."""
+        id_span = card.locator("span.nv-ticket-id").first
+        self.assertEqual(1, id_span.count(),
+                         f"span.nv-ticket-id fehlt an {ident}")
+        self.assertTrue(
+            (id_span.inner_text() or "").strip().startswith(ident),
+            f"Die Ticketnummer {ident} steht nicht im Kartenkopf")
+        anchor = id_span.locator("a[data-nv-ticket-gh]")
+        self.assertEqual(
+            1, anchor.count(),
+            f"GitHub-Icon a[data-nv-ticket-gh] fehlt hinter der Ticketnummer "
+            f"von {ident}")
+        self.assertTrue(anchor.is_visible(),
+                        f"GitHub-Icon an {ident} ist unsichtbar")
+        self.assertEqual(
+            f"https://github.com/owner/name/issues/{number}",
+            anchor.get_attribute("href"),
+            f"GitHub-Link von {ident} zeigt nicht auf das Issue")
+        self.assertEqual(
+            "_blank", anchor.get_attribute("target"),
+            f"GitHub-Link von {ident} öffnet nicht in einem neuen Tab")
+        self.assertRegex(
+            anchor.get_attribute("rel") or "", r"noopener",
+            f"GitHub-Link von {ident} trägt kein rel=noopener")
+        self.assertTrue(
+            (anchor.get_attribute("aria-label") or "").strip(),
+            f"GitHub-Link von {ident} hat kein aria-label")
+
+    def test_work_cards_link_their_github_issue(self):
+        """GH-275: Hinter der Ticketnummer verlinkt jede Karte ihr GitHub-Ticket.
+
+        Vorbedingung: Projekt mit ``GITHUB_ENABLED=1`` und
+        ``GITHUB_REPO="owner/name"``; F1 (offen), F5 (Entwurf), B7 (Bug) und
+        FB-1 (erledigtes Feedback) tragen eine GitHub-Nummer, F7 nicht.
+        Aktion: Arbeit öffnen, Karten der genannten Einträge prüfen.
+        Erwartung: ``span.nv-ticket-id a[data-nv-ticket-gh]`` mit
+        ``href="https://github.com/owner/name/issues/<n>"``,
+        ``target="_blank"``, ``rel`` mit ``noopener`` und nichtleerem
+        ``aria-label``; F7 hat keinen Link.
+        """
+        self.set_ticket_github_numbers(
+            {"F1": 101, "F5": 105, "B7": 107, "FB-1": 111})
+        self.open_work()
+        for ident, number in (("F1", 101), ("F5", 105), ("B7", 107)):
+            with self.subTest(ticket=ident):
+                card = self.page.locator(self.card_selector(ident)).first
+                card.wait_for(state="visible", timeout=20000)
+                self.assert_github_link(card, ident, number)
+        # Ohne GitHub-Nummer bleibt die Ticketnummer ohne Link.
+        f7 = self.page.locator(self.card_selector("F7")).first
+        f7.wait_for(state="visible", timeout=20000)
+        self.assertEqual(
+            0, f7.locator("a[data-nv-ticket-gh]").count(),
+            "F7 hat keine GitHub-Nummer, zeigt aber ein GitHub-Icon")
+        # Erledigte Karten im Done-Raster (Feedback) erhalten denselben Link.
+        self.page.locator("button[data-nv-work-hide-done]").click()
+        fb1 = self.page.locator(
+            "[data-nv-work-done-grid] [data-nv-feedback-item='FB-1']").first
+        self.wait_until(lambda: fb1.is_visible(), timeout=15,
+                        message="Das erledigte Feedback FB-1 bleibt unsichtbar")
+        self.assert_github_link(fb1, "FB-1", 111)
+        self.assert_clean_page()
+
+    def test_github_issue_link_click_keeps_ticket_detail_closed(self):
+        """GH-275: Das GitHub-Icon öffnet nur das Issue, nicht die Detailseitenleiste.
+
+        Vorbedingung: F1 trägt GitHub-Nummer 101; die externe Navigation zum
+        github.com-Ziel ist per Route abgefangen.
+        Aktion: ``a[data-nv-ticket-gh]`` an der Karte klicken.
+        Erwartung: ``aside[data-nv-context]`` bleibt geschlossen, es gibt
+        keine ``[data-nv-ticket-detail='F1']``, und die Dashboard-Seite
+        navigiert nicht.
+        """
+        self.set_ticket_github_numbers({"F1": 101})
+        self.open_work()
+        anchor = self.page.locator(
+            self.card_selector("F1")).first.locator(
+                "span.nv-ticket-id a[data-nv-ticket-gh]")
+        self.assertEqual(1, anchor.count(), "GitHub-Icon fehlt an F1")
+        self.context.route(
+            "https://github.com/**",
+            lambda route: route.abort())
+        self.context.on("page", lambda popup: popup.close())
+        url_before = self.page.url
+        anchor.click()
+        self.page.wait_for_timeout(500)
+        aside = self.page.locator("aside[data-nv-context]")
+        self.assertTrue(
+            aside.count() == 0 or aside.is_hidden(),
+            "Der GitHub-Link öffnet stattdessen die Detailseitenleiste")
+        self.assertEqual(
+            0, self.page.locator("[data-nv-ticket-detail='F1']").count(),
+            "Der GitHub-Link öffnet die Ticket-Details")
+        self.assertEqual(
+            url_before, self.page.url,
+            "Der GitHub-Link navigiert die Dashboard-Seite")
         self.assert_clean_page()
 
     def test_work_search_finds_done_and_filters(self):

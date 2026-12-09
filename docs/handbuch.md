@@ -202,7 +202,7 @@ gliedern sich in sieben Bereiche:
 | Darstellung | Akzentfarbe (Farbmuster mit Vorschau), Sprache, Währung und Kurs |
 | Zugriffssicherheit | Anmeldung, Token und Kennwort |
 | Funktionen | optionale Funktionsschalter |
-| Schranken | Werte global oder je Projekt, mit Herkunft und Abweichung |
+| Schranken | Werte global oder je Projekt, mit Abweichungsanzeige |
 | MCP-Server | Karten mit Status, Umschalter, Test, Bearbeiten im Panel |
 | Harness | Auswahl opencode oder Pi |
 
@@ -308,6 +308,10 @@ unter „Einstellungen → Darstellung“ gewählt. Unbekannte Preise bleiben
 unbekannt; eingegebene Preise überschreiben sie nachvollziehbar. Der Katalog
 enthält keine erfundenen Preise. Die Werte stammen aus den gespeicherten
 Kosten der Arbeitspakete; mehrere Sitzungen eines Pakets werden zusammengefasst.
+Die Monatssummen sind aufklappbar: Paket- und Sitzungszeilen erscheinen gruppiert
+unter ihrem Monat erst nach dem Aufklappen, die Monatszeile selbst bleibt
+unverändert. Pakete ohne Monat stehen in einer abschließenden Gruppe „Ohne
+Monat“.
 Nach erfolgreichem Abschluss eines Pakets bleiben seine Kosten erhalten, auch
 wenn die zugehörigen Sitzungen entfernt wurden. Nicht eindeutig zuzuordnende
 Altdaten übernimmt `vibe sessions migrate <Projekt>` nicht; die Ausgabe nennt

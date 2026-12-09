@@ -1270,6 +1270,29 @@ class F34ActivityEvalsBrowserTest(unittest.TestCase):
         self.page.locator("main#nv-main[data-nv-view='evaluations']").wait_for(
             state="visible", timeout=25000)
 
+    def expand_cost_months(self):
+        """Klappt alle Monatsgruppen der Kosten-Detailansicht auf.
+
+        Seit GH-275 liegen die Paketzeilen unter aufklappbaren Monatsgruppen
+        (``button[data-nv-cost-month-expand]``). Das Detail wird asynchron
+        nachgeladen; der Helfer wartet deshalb begrenzt auf die erste Gruppe,
+        bevor er die Gruppen öffnet.
+        """
+        self.wait_until(
+            lambda: self.page.locator(
+                "button[data-nv-cost-month-expand]").count() >= 1,
+            timeout=25,
+            message="Keine Monatsgruppe in der Kosten-Detailansicht: "
+                    "button[data-nv-cost-month-expand] erschien nicht")
+        for _ in range(12):
+            toggle = self.page.locator(
+                "button[data-nv-cost-month-expand][aria-expanded='false']").first
+            if toggle.count() == 0:
+                return
+            toggle.click()
+            self.page.wait_for_timeout(100)
+        self.fail("Monatsgruppen ließen sich nicht vollständig aufklappen")
+
     @classmethod
     def post_json(cls, path, body):
         conn = http.client.HTTPConnection("127.0.0.1", cls.port, timeout=10)
@@ -1553,6 +1576,7 @@ class CostsTest(F34ActivityEvalsBrowserTest):
         table = self.page.locator("[data-nv-cost-projects]").first
         table.wait_for(state="visible", timeout=20000)
         self.page.locator("[data-nv-cost-projects] [data-nv-cost-expand]").first.click()
+        self.expand_cost_months()
         self.wait_until(lambda: self.page.locator("[data-nv-cost-missing]").count() == 1,
                         timeout=25,
                         message="Der fehlende Preis meldet sich nicht in der Detail-Tabelle")
@@ -1794,19 +1818,85 @@ class CostsOverviewUiTest(F34ActivityEvalsBrowserTest):
         self.assertIn(cost_number, cost_text,
                       "Kosten haben nicht vier Nachkommastellen: " + repr(cost_text))
 
+    def cost_month_groups(self):
+        """Liest die Monatsgruppen der Kosten-Detailansicht in DOM-Reihenfolge.
+
+        Eine Gruppe beginnt mit ``div[data-nv-cost-month]``; ein weiterer
+        ``button[data-nv-cost-month-expand]`` ohne neue Monatszeile beginnt
+        die abschließende Ohne-Monat-Gruppe. Je Gruppe werden Text und
+        Feldzahl der Monatszeile, Toggle-Zustand und Text des Zeilencontainers
+        erfasst; ``rows_visible`` misst die tatsächliche Sichtbarkeit.
+        """
+        return self.page.evaluate("""() => {
+          const root = document.querySelector('[data-nv-cost-months]');
+          if (!root) return null;
+          const nodes = [...root.querySelectorAll(
+            '[data-nv-cost-month], [data-nv-cost-month-expand],'
+            + ' [data-nv-cost-month-rows]')];
+          const visible = node => {
+            const rect = node.getBoundingClientRect();
+            return !node.hidden && rect.width > 0 && rect.height > 0
+              && getComputedStyle(node).display !== 'none';
+          };
+          const groups = [];
+          let group = null;
+          nodes.forEach(node => {
+            if (node.hasAttribute('data-nv-cost-month')) {
+              group = {month: node.getAttribute('data-nv-cost-month'),
+                fields: node.querySelectorAll(
+                  '[data-nv-cost-month-field]').length,
+                text: node.innerText, toggle: null, rows: null};
+              groups.push(group);
+              return;
+            }
+            if (node.hasAttribute('data-nv-cost-month-expand')) {
+              if (!group || group.toggle) {
+                group = {month: null, fields: 0, text: '',
+                  toggle: null, rows: null};
+                groups.push(group);
+              }
+              group.toggle = {
+                expanded: node.getAttribute('aria-expanded'),
+                label: ((node.innerText || '') + ' '
+                  + (node.getAttribute('aria-label') || '')).trim()};
+              return;
+            }
+            if (!group || group.rows) {
+              group = {month: null, fields: 0, text: '',
+                toggle: null, rows: null};
+              groups.push(group);
+            }
+            group.rows = {visible: visible(node),
+              text: node.textContent || ''};
+          });
+          return groups;
+        }""")
+
     def month_fixture(self):
-        """Persistierte Monatswerte für die Detailansicht von ``proj``."""
+        """Persistierte Monatswerte für die Detailansicht von ``proj``.
+
+        Zwei Monate (2026-11 und 2026-10) mit je einem Paket, damit die
+        Monatsgruppierung der Kostenzeilen eindeutig prüfbar ist.
+        """
         tokens = self.cost_tokens()
+        previous = {"input": 2000, "cached": 1000, "output": 500}
         detail = {
             "available": True, "project": PROJECT,
-            "packages": [{
-                "id": "F34-TEST", "title": "WP zum Test", "month": "2026-11",
-                "sessions": 1234, "tokens": tokens, "cost": 0.042,
-                "models": [{"price_source": "system"}],
-            }],
-            "total": {"tokens": tokens, "cost": 0.042, "sessions": 1234},
-            "monthly": [{"month": "2026-11", "sessions": 1234,
-                         "tokens": tokens, "cost": 0.042}],
+            "packages": [
+                {"id": "F34-TEST", "title": "WP zum Test", "month": "2026-11",
+                 "sessions": 1234, "tokens": tokens, "cost": 0.042,
+                 "models": [{"price_source": "system"}]},
+                {"id": "F34-ALT", "title": "WP im Vormonat", "month": "2026-10",
+                 "sessions": 7, "tokens": previous, "cost": 0.011,
+                 "models": [{"price_source": "system"}]},
+            ],
+            "total": {"tokens": tokens, "cost": 0.053, "sessions": 1241},
+            "monthly": [
+                {"month": "2026-11", "sessions": 1234, "tokens": tokens,
+                 "cost": 0.042},
+                {"month": "2026-10", "sessions": 7, "tokens": previous,
+                 "cost": 0.011},
+            ],
             "user_prices": {}, "global_prices": {},
         }
         overview = {
@@ -1964,6 +2054,171 @@ class CostsOverviewUiTest(F34ActivityEvalsBrowserTest):
         finally:
             self.post_json("/api/language", {"language": "de"})
 
+    def test_cost_months_group_package_rows_and_collapse(self):
+        """GH-275: Kosten werden je Monat gruppiert und sind einklappbar.
+
+        Vorbedingung: ``/api/costs`` liefert zwei Monate (2026-11, 2026-10)
+        mit je einem Paket (F34-TEST, F34-ALT); deutsche Sprache.
+        Aktion: Projekt aufklappen, Monatszeilen prüfen, Gruppe 2026-11 ein-
+        und wieder ausklappen.
+        Erwartung: ``div[data-nv-cost-month]`` bleibt unverändert und
+        eindeutig (genau fünf ``[data-nv-cost-month-field]``); die
+        Projektzeile meldet ``aria-expanded`` korrekt; je Monat gibt es
+        ``button[data-nv-cost-month-expand]`` mit ``aria-expanded="false"``
+        und einen verborgenen ``div[data-nv-cost-month-rows]``; Gruppe
+        2026-11 enthält F34-TEST, Gruppe 2026-10 F34-ALT; nach dem Klick
+        sind die Zeilen sichtbar, nach dem zweiten Klick wieder verborgen.
+        """
+        overview, detail = self.month_fixture()
+        self.route_costs(overview, detail)
+        self.open_evaluations("costs")
+        expand = self.page.locator(
+            "[data-nv-cost-projects] [data-nv-cost-expand]").first
+        expand.wait_for(state="visible", timeout=20000)
+        self.assertEqual(
+            "false", expand.get_attribute("aria-expanded"),
+            "Die Projektzeile ist nicht standardmäßig eingeklappt")
+        expand.click()
+        self.wait_until(
+            lambda: expand.get_attribute("aria-expanded") == "true",
+            timeout=20,
+            message="Die Projektzeile meldet nach dem Aufklappen kein "
+                    "aria-expanded=true")
+        self.wait_until(
+            lambda: self.page.locator("div[data-nv-cost-months]").count() == 1,
+            timeout=25, message="Das Detail lädt nicht")
+        # Die Monatszeilen bleiben inhaltlich unverändert.
+        self.assert_summary_fields(
+            "2026-11",
+            ("Sitzungen", "Eingabe", "davon Cache", "Ausgabe", "Kosten"),
+            ("1.234", "15.505.947", "15.212.032", "76.311", "0,0420"),
+            "0,0420")
+        self.assert_summary_fields(
+            "2026-10",
+            ("Sitzungen", "Eingabe", "davon Cache", "Ausgabe", "Kosten"),
+            ("7", "2.000", "1.000", "500", "0,0110"),
+            "0,0110")
+        groups = self.cost_month_groups()
+        self.assertEqual(
+            ["2026-11", "2026-10"],
+            [group["month"] for group in groups if group["month"]],
+            "Die Monatsgruppen sind nicht absteigend sortiert")
+        month_text = self.month_summary("2026-11").inner_text()
+        for month, package, other in (("2026-11", "F34-TEST", "F34-ALT"),
+                                      ("2026-10", "F34-ALT", "F34-TEST")):
+            with self.subTest(month=month):
+                group = next(g for g in groups if g["month"] == month)
+                self.assertEqual(5, group["fields"],
+                                 "Die Monatszeile hat nicht genau fünf Felder")
+                self.assertIsNotNone(group["toggle"],
+                                     f"Monats-Toggle für {month} fehlt")
+                self.assertEqual("false", group["toggle"]["expanded"],
+                                 f"Monatsgruppe {month} ist nicht eingeklappt")
+                self.assertIsNotNone(group["rows"],
+                                     f"Zeilencontainer für {month} fehlt")
+                self.assertFalse(
+                    group["rows"]["visible"],
+                    f"Paketzeilen von {month} sind standardmäßig sichtbar")
+                self.assertIn(package, group["rows"]["text"],
+                              f"Paket {package} liegt nicht unter {month}")
+                self.assertNotIn(other, group["rows"]["text"],
+                                 f"Paket {other} liegt unter dem falschen Monat")
+        # Ein- und wieder ausklappen.
+        toggles = self.page.locator("button[data-nv-cost-month-expand]")
+        self.assertGreaterEqual(
+            toggles.count(), 2,
+            "Es gibt keine Monats-Toggles in der Detailansicht")
+        toggle = toggles.first
+        rows = self.page.locator("div[data-nv-cost-month-rows]").first
+        toggle.click()
+        self.wait_until(lambda: rows.is_visible(), timeout=15,
+                        message="Die Monatsgruppe klappt nicht auf")
+        self.assertEqual("true", toggle.get_attribute("aria-expanded"),
+                         "aria-expanded bleibt beim Aufklappen false")
+        self.assertIn(
+            "2026-11", toggle.inner_text() or "",
+            "Der Monats-Toggle verliert nach dem Aufklappen sein Monatslabel: "
+            + repr(toggle.inner_text()))
+        self.assertIn("F34-TEST", rows.text_content() or "",
+                      "Die aufgeklappte Gruppe zeigt ihre Paketzeile nicht")
+        self.assertEqual(
+            month_text, self.month_summary("2026-11").inner_text(),
+            "Das Aufklappen verändert die Monatszeile")
+        self.assertEqual(
+            1, self.page.locator('div[data-nv-cost-month="2026-11"]').count(),
+            "Die Monatszeile ist nicht mehr eindeutig")
+        toggle.click()
+        self.wait_until(lambda: not rows.is_visible(), timeout=15,
+                        message="Die Monatsgruppe klappt nicht wieder zu")
+        self.assertEqual("false", toggle.get_attribute("aria-expanded"),
+                         "aria-expanded bleibt beim Zuklappen true")
+        self.assertIn(
+            "2026-11", toggle.inner_text() or "",
+            "Der Monats-Toggle verliert nach dem Zuklappen sein Monatslabel: "
+            + repr(toggle.inner_text()))
+
+    def test_cost_group_without_month_is_final_and_collapsible(self):
+        """GH-275: Pakete ohne Monat liegen in einer abschließenden Gruppe.
+
+        Vorbedingung: ``/api/costs`` liefert die zwei Monate aus
+        ``month_fixture`` plus das Paket F34-OHNE ohne Monat.
+        Aktion: Projekt aufklappen, letzte Gruppe prüfen und aufklappen.
+        Erwartung: Nach den Monatsgruppen folgt eine Gruppe mit der
+        Beschriftung „Ohne Monat“, ``aria-expanded="false"`` und verborgenen
+        Zeilen; nach dem Klick sind die Zeilen sichtbar und enthalten
+        F34-OHNE. F34-OHNE erscheint in keiner Monatsgruppe.
+        """
+        overview, detail = self.month_fixture()
+        detail["packages"].append({
+            "id": "F34-OHNE", "title": "WP ohne Monat", "month": "",
+            "sessions": 2, "tokens": {"input": 10, "cached": 5, "output": 2},
+            "cost": 0.001, "models": [{"price_source": "system"}]})
+        self.route_costs(overview, detail)
+        self.open_evaluations("costs")
+        self.page.locator(
+            "[data-nv-cost-projects] [data-nv-cost-expand]").first.click()
+        self.wait_until(
+            lambda: self.page.locator("div[data-nv-cost-months]").count() == 1,
+            timeout=25, message="Das Detail lädt nicht")
+        groups = self.cost_month_groups()
+        last = groups[-1]
+        self.assertFalse(
+            last["month"],
+            "Die letzte Gruppe ist keine Ohne-Monat-Gruppe: " + repr(last))
+        self.assertIsNotNone(last["toggle"], "Der Ohne-Monat-Toggle fehlt")
+        self.assertEqual("false", last["toggle"]["expanded"],
+                         "Die Ohne-Monat-Gruppe ist nicht eingeklappt")
+        self.assertFalse(last["rows"]["visible"],
+                         "Die Ohne-Monat-Zeilen sind standardmäßig sichtbar")
+        self.assertIn("F34-OHNE", last["rows"]["text"],
+                      "Das monatslose Paket fehlt in der Ohne-Monat-Gruppe")
+        self.assertRegex(
+            self.page.locator("div[data-nv-cost-months]").inner_text(),
+            r"(?i)ohne monat",
+            "Die abschließende Gruppe ist nicht „Ohne Monat“ beschriftet")
+        for group in groups[:-1]:
+            self.assertNotIn(
+                "F34-OHNE", (group["rows"] or {}).get("text", ""),
+                "Das monatslose Paket liegt in einer Monatsgruppe")
+        toggles = self.page.locator("button[data-nv-cost-month-expand]")
+        rows = self.page.locator("div[data-nv-cost-month-rows]")
+        toggles.last.click()
+        self.wait_until(lambda: rows.last.is_visible(), timeout=15,
+                        message="Die Ohne-Monat-Gruppe klappt nicht auf")
+        self.assertIn("F34-OHNE", rows.last.text_content() or "",
+                      "Die aufgeklappte Ohne-Monat-Gruppe zeigt das Paket nicht")
+        self.assertRegex(
+            toggles.last.inner_text() or "", r"(?i)ohne monat",
+            "Der Ohne-Monat-Toggle verliert nach dem Aufklappen seine "
+            "Beschriftung: " + repr(toggles.last.inner_text()))
+        toggles.last.click()
+        self.wait_until(lambda: not rows.last.is_visible(), timeout=15,
+                        message="Die Ohne-Monat-Gruppe klappt nicht wieder zu")
+        self.assertRegex(
+            toggles.last.inner_text() or "", r"(?i)ohne monat",
+            "Der Ohne-Monat-Toggle verliert nach dem Zuklappen seine "
+            "Beschriftung: " + repr(toggles.last.inner_text()))
+
     # ---------- 3: alle Modelle inkl. Subagenten ----------
 
     def test_price_editor_lists_each_used_model_once_with_subagent_roles(self):
@@ -2029,6 +2284,7 @@ class CostsOverviewUiTest(F34ActivityEvalsBrowserTest):
             body=json.dumps(agents, ensure_ascii=False)))
         self.open_evaluations("costs")
         self.page.locator("[data-nv-cost-projects] [data-nv-cost-expand]").first.click()
+        self.expand_cost_months()
         self.wait_until(
             lambda: self.page.locator("[data-nv-cost-missing]").count() == 1,
             timeout=25, message="Der fehlende Preis erscheint nicht")
@@ -2152,6 +2408,7 @@ class CostsOverviewUiTest(F34ActivityEvalsBrowserTest):
         self.page.route("**/api/costs*", handle)
         self.open_evaluations("costs")
         self.page.locator("[data-nv-cost-projects] [data-nv-cost-expand]").first.click()
+        self.expand_cost_months()
         self.wait_until(
             lambda: self.page.locator("[data-nv-cost-price-link]").count() == 1,
             timeout=25, message="Preis-Link fehlt")
@@ -2267,6 +2524,7 @@ class CostsOverviewUiTest(F34ActivityEvalsBrowserTest):
             self.open_evaluations("costs")
             self.page.locator(
                 "[data-nv-cost-projects] [data-nv-cost-expand]").first.click()
+            self.expand_cost_months()
             self.wait_until(
                 lambda: self.page.locator("[data-nv-cost-price-link]").count() == 1,
                 timeout=25, message="Preis-Link fehlt")
@@ -2356,6 +2614,7 @@ class CostsOverviewUiTest(F34ActivityEvalsBrowserTest):
             self.open_evaluations("costs")
             self.page.locator(
                 "[data-nv-cost-projects] [data-nv-cost-expand]").first.click()
+            self.expand_cost_months()
             self.wait_until(
                 lambda: self.page.locator("[data-nv-cost-price-link]").count() == 1,
                 timeout=25, message="Preis-Link fehlt")

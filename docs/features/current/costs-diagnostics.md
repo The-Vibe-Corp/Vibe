@@ -36,6 +36,11 @@ resolved paths and environment checks.
   sessions, input, cached input, output and cost. Token counts and monetary
   values follow the active UI locale (`de-DE` or `en-US`); costs keep four
   decimals and the configured currency symbol (GH-114).
+- Since GH-275 the month rows are collapsible: the package/session rows are
+  grouped below their month and stay hidden until the month is expanded. The
+  month row itself keeps its five summary fields unchanged. Packages without
+  a month appear in a final "Without month" group. All month groups start
+  collapsed.
 - The project price editor lists every model used in the project, including
   subagent models from `/api/project-agents` (`general`, `explore`). One row
   per model shows agent-role badges and existing prices. Price fields are

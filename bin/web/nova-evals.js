@@ -252,6 +252,8 @@ function nvEvalLoadCosts(panel, token) {
   var ui = {currency: 'EUR', usd_rate: 1};
   var detailCache = {};
   var expanded = {};
+  var expandedMonths = {};
+  var monthRowSeq = 0;
   var editorOpen = false;
   var editorProject = '';
   var projectAgents = {};
@@ -321,58 +323,120 @@ function nvEvalLoadCosts(panel, token) {
       });
       return;
     }
-    var months = el('div', {'data-nv-cost-months': ''});
-    (data.monthly || []).forEach(function (entry) {
-      var tokens = entry.tokens || {};
-      var month = el('div', {class: 'nv-cost-month',
-        'data-nv-cost-month': nvEvalText(entry.month)},
-        el('span', {class: 'nv-pill nv-type'}, nvEvalText(entry.month)),
-        nvEvalMonthField('sessions', tr('Sitzungen'), nvEvalInt(entry.sessions)),
-        nvEvalMonthField('input', tr('Eingabe'), nvEvalInt(tokens.input)),
-        nvEvalMonthField('cached', tr('davon Cache'), nvEvalInt(tokens.cached)),
-        nvEvalMonthField('output', tr('Ausgabe'), nvEvalInt(tokens.output)),
-        nvEvalMonthField('cost', tr('Kosten'), money(entry.cost)));
-      months.append(month);
-    });
-    var packages = el('table', {class: 'nv-table', 'data-nv-cost-packages': ''});
-    packages.append(el('tr', {},
-      el('th', {}, tr('Kennung')), el('th', {}, tr('Titel')),
-      el('th', {}, tr('Monat')), el('th', {}, tr('Sitzungen')),
-      el('th', {}, tr('Eingabe')), el('th', {}, tr('davon Cache')),
-      el('th', {}, tr('Ausgabe')), el('th', {}, tr('Kosten')),
-      el('th', {}, tr('Preisquelle'))));
-    (data.packages || []).forEach(function (item) {
-      var tokens = item.tokens || {};
-      var models = item.models || [];
-      var missing = models.some(function (model) {
-        return String(model && model.price_source) === 'unbekannt';
-      });
-      var source = el('td', {});
-      if (missing) {
-        source.append(el('span', {class: 'nv-pill nv-warn', 'data-nv-cost-missing': ''},
-          tr('Preis fehlt')), ' ');
-        var link = el('button', {class: 'nv-btn nv-ghost', type: 'button',
-          'data-nv-cost-price-link': ''}, tr('Preise hinterlegen'));
-        link.addEventListener('click', function () { openEditor(name); });
-        source.append(link);
-      } else {
-        var known = models.filter(function (model) {
-          return model && model.price_source;
-        })[0];
-        source.append(nvEvalText(known && known.price_source || '—'));
-      }
+    /* GH-275: Paketzeilen liegen unter aufklappbaren Monatsgruppen. Die
+       Monatszeilen bleiben unverändert; der Aufklappzustand überlebt einen
+       drawTable-Neurender über ``expandedMonths``. */
+    function packageTable(items) {
+      var packages = el('table', {class: 'nv-table', 'data-nv-cost-packages': ''});
       packages.append(el('tr', {},
-        el('td', {}, nvEvalText(item.id || '—')),
-        el('td', {}, nvEvalText(item.title || '—')),
-        el('td', {}, nvEvalText(item.month || '—')),
-        el('td', {}, nvEvalInt(item.sessions)),
-        el('td', {}, nvEvalInt(tokens.input)),
-        el('td', {}, nvEvalInt(tokens.cached)),
-        el('td', {}, nvEvalInt(tokens.output)),
-        el('td', {}, money(item.cost)),
-        source));
+        el('th', {}, tr('Kennung')), el('th', {}, tr('Titel')),
+        el('th', {}, tr('Monat')), el('th', {}, tr('Sitzungen')),
+        el('th', {}, tr('Eingabe')), el('th', {}, tr('davon Cache')),
+        el('th', {}, tr('Ausgabe')), el('th', {}, tr('Kosten')),
+        el('th', {}, tr('Preisquelle'))));
+      (items || []).forEach(function (item) {
+        var tokens = item.tokens || {};
+        var models = item.models || [];
+        var missing = models.some(function (model) {
+          return String(model && model.price_source) === 'unbekannt';
+        });
+        var source = el('td', {});
+        if (missing) {
+          source.append(el('span', {class: 'nv-pill nv-warn', 'data-nv-cost-missing': ''},
+            tr('Preis fehlt')), ' ');
+          var link = el('button', {class: 'nv-btn nv-ghost', type: 'button',
+            'data-nv-cost-price-link': ''}, tr('Preise hinterlegen'));
+          link.addEventListener('click', function () { openEditor(name); });
+          source.append(link);
+        } else {
+          var known = models.filter(function (model) {
+            return model && model.price_source;
+          })[0];
+          source.append(nvEvalText(known && known.price_source || '—'));
+        }
+        packages.append(el('tr', {},
+          el('td', {}, nvEvalText(item.id || '—')),
+          el('td', {}, nvEvalText(item.title || '—')),
+          el('td', {}, nvEvalText(item.month || '—')),
+          el('td', {}, nvEvalInt(item.sessions)),
+          el('td', {}, nvEvalInt(tokens.input)),
+          el('td', {}, nvEvalInt(tokens.cached)),
+          el('td', {}, nvEvalInt(tokens.output)),
+          el('td', {}, money(item.cost)),
+          source));
+      });
+      return packages;
+    }
+
+    var months = el('div', {'data-nv-cost-months': ''});
+    var monthlyByMonth = {};
+    (data.monthly || []).forEach(function (entry) {
+      var key = nvEvalText(entry.month);
+      if (key) monthlyByMonth[key] = entry;
     });
-    cell.replaceChildren(months, packages);
+    var packagesByMonth = {};
+    var noMonth = [];
+    (data.packages || []).forEach(function (item) {
+      var key = String(item.month || '');
+      if (!key) { noMonth.push(item); return; }
+      if (!packagesByMonth[key]) packagesByMonth[key] = [];
+      packagesByMonth[key].push(item);
+    });
+    var monthKeys = {};
+    Object.keys(monthlyByMonth).forEach(function (key) { monthKeys[key] = true; });
+    Object.keys(packagesByMonth).forEach(function (key) { monthKeys[key] = true; });
+    var orderedMonths = Object.keys(monthKeys).sort().reverse();
+
+    function appendGroup(key, entry, items, label) {
+      if (entry) {
+        var tokens = entry.tokens || {};
+        months.append(el('div', {class: 'nv-cost-month',
+          'data-nv-cost-month': nvEvalText(entry.month)},
+          el('span', {class: 'nv-pill nv-type'}, nvEvalText(entry.month)),
+          nvEvalMonthField('sessions', tr('Sitzungen'), nvEvalInt(entry.sessions)),
+          nvEvalMonthField('input', tr('Eingabe'), nvEvalInt(tokens.input)),
+          nvEvalMonthField('cached', tr('davon Cache'), nvEvalInt(tokens.cached)),
+          nvEvalMonthField('output', tr('Ausgabe'), nvEvalInt(tokens.output)),
+          nvEvalMonthField('cost', tr('Kosten'), money(entry.cost))));
+      }
+      /* GH-275: Der Aufklappzustand ist je Projekt und Monat getrennt, damit
+         die Gruppen eines anderen Projekts nicht vorab geöffnet erscheinen. */
+      var stateKey = name + '\u0000' + key;
+      var isOpen = !!expandedMonths[stateKey];
+      var rowsId = 'nv-cost-month-rows-' + (++monthRowSeq);
+      var labelNode = el('span', {class: 'nv-cost-month-toggle-label'}, label);
+      var arrow = el('span', {class: 'nv-cost-month-toggle-arrow',
+        'aria-hidden': 'true'}, isOpen ? '▾' : '▸');
+      var toggle = el('button', {class: 'nv-btn nv-ghost nv-cost-month-toggle',
+        type: 'button', 'data-nv-cost-month-expand': '',
+        'aria-expanded': isOpen ? 'true' : 'false',
+        'aria-controls': rowsId}, labelNode, ' ', arrow);
+      var rows = el('div', {'data-nv-cost-month-rows': '', id: rowsId});
+      if (!isOpen) rows.setAttribute('hidden', '');
+      rows.append(packageTable(items));
+      toggle.addEventListener('click', function () {
+        var next = !expandedMonths[stateKey];
+        expandedMonths[stateKey] = next;
+        toggle.setAttribute('aria-expanded', next ? 'true' : 'false');
+        if (next) rows.removeAttribute('hidden');
+        else rows.setAttribute('hidden', '');
+        arrow.textContent = next ? '▾' : '▸';
+      });
+      months.append(toggle, rows);
+    }
+
+    orderedMonths.forEach(function (key) {
+      appendGroup(key, monthlyByMonth[key], packagesByMonth[key] || [],
+        key);
+    });
+    if (noMonth.length) {
+      appendGroup('', null, noMonth, tr('Ohne Monat'));
+    } else if (!orderedMonths.length) {
+      /* Leere Detaildaten behalten die bisherige Pakettabelle (Kopfzeile). */
+      cell.replaceChildren(months, packageTable([]));
+      return;
+    }
+    cell.replaceChildren(months);
   }
 
   function drawTable() {
@@ -936,6 +1000,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
         'Amounts in USD: EUR value × {{rate}} (rate from settings).',
       'Details': 'Details',
       'Details schließen': 'Hide details',
+      'Ohne Monat': 'Without month',
       'Details werden geladen …': 'Loading details …',
       'Kennung': 'ID',
       'Titel': 'Title',
@@ -993,6 +1058,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
         'Beträge in USD: EUR-Wert × {{rate}} (Kurs aus den Einstellungen).',
       'Details': 'Details',
       'Details schließen': 'Details schließen',
+      'Ohne Monat': 'Ohne Monat',
       'Details werden geladen …': 'Details werden geladen …',
       'Kennung': 'Kennung',
       'Titel': 'Titel',

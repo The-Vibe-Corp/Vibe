@@ -971,6 +971,40 @@ class HomeProjectSearchTest(F34HomeAgentsTest):
             + repr(metrics))
         self.assert_no_page_errors()
 
+    def test_search_count_does_not_overlap_the_project_search_input(self):
+        """GH-275: die Trefferzahl liegt unter dem Suchfeld, nicht darauf.
+
+        Vorbedingung: Startseite mit Projekten, Suchfeld leer.
+        Aktion: Geometrie von ``input[data-nv-project-search]`` und
+        ``p[data-nv-search-count]`` messen.
+        Erwartung: Die Trefferzahl ist sichtbar, nennt „n von total ·
+        Treffer n“ und beginnt erst unterhalb des Suchfelds. Vor der
+        Korrektur schiebt ``margin-top: -8px`` (nova.css) sie in das Feld.
+        """
+        self.boot()
+        search_input = self.page.locator("input[data-nv-project-search]")
+        search_input.wait_for(state="visible", timeout=20000)
+        count = self.page.locator("p[data-nv-search-count]")
+        count.wait_for(state="visible", timeout=20000)
+        text = (count.inner_text() or "").strip()
+        self.assertRegex(
+            text, r"\d+ (von|of) \d+ · (Treffer|hits) \d+",
+            "Die Trefferzahl nennt nicht „n von total · Treffer n“: "
+            + repr(text))
+        input_box = search_input.bounding_box()
+        count_box = count.bounding_box()
+        self.assertIsNotNone(input_box,
+                             "Das Suchfeld hat keine messbare Position")
+        self.assertIsNotNone(count_box,
+                             "Die Trefferzahl hat keine messbare Position")
+        input_bottom = input_box["y"] + input_box["height"]
+        self.assertGreaterEqual(
+            count_box["y"], input_bottom - 0.5,
+            "Die Trefferzahl überlappt das Suchfeld: Unterkante Suchfeld "
+            + repr(input_bottom) + ", Oberkante Trefferzahl "
+            + repr(count_box["y"]))
+        self.assert_no_page_errors()
+
 
 class HomeProjectPinTest(F34HomeAgentsTest):
     def test_project_pin_sets_aria_pressed_and_persists(self):

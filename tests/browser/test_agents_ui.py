@@ -512,6 +512,52 @@ class ListTest(Ap22AgentsBrowserTest):
             f"Titel→Suche {gap_title_search}, Suche→Knopf {gap_search_new}")
         self.assert_clean_page()
 
+    def test_agents_heading_names_only_the_agents_tab(self):
+        """GH-275: die Überschrift der Unteransicht „Agenten“ heißt nur
+        „Agenten“ (en: „Agents“), nicht „Agenten & Teams“.
+
+        Vorbedingung: ``#/agents`` geöffnet; der Agenten-Tab der
+        Unteransicht ist aktiv.
+        Aktion: Text von ``h2.nv-page-title`` in der Werkzeugleiste mit der
+        Beschriftung von ``button[data-nv-agents-tab='agents']`` vergleichen.
+        Erwartung: Beide Texte sind gleich; die Überschrift enthält nicht
+        „Teams“. Der Navigations-Eintrag der Hauptnavigation bleibt davon
+        unberührt.
+        """
+        self.open_agents()
+        title = self.page.locator(".nv-toolbar h2.nv-page-title")
+        title.wait_for(state="visible", timeout=20000)
+        tab = self.page.locator("button[data-nv-agents-tab='agents']")
+        tab.wait_for(state="visible", timeout=20000)
+        tab_label = (tab.inner_text() or "").strip()
+        self.assertIn(tab_label, ("Agenten", "Agents"),
+                      "Der Agenten-Tab trägt eine unerwartete Beschriftung: "
+                      + repr(tab_label))
+        heading = (title.inner_text() or "").strip()
+        with self.subTest(check="Überschrift"):
+            self.assertEqual(
+                tab_label, heading,
+                "Die Agenten-Überschrift entspricht nicht der "
+                "Tab-Beschriftung: " + repr(heading) + " statt "
+                + repr(tab_label))
+            self.assertNotIn(
+                "Teams", heading,
+                "Die Agenten-Überschrift nennt weiterhin „Agenten & Teams“: "
+                + repr(heading))
+        # Die Hauptnavigation behält den gemeinsamen Eintrag für Agenten und
+        # Teams; nur die Unteransicht ist umbenannt.
+        with self.subTest(check="Hauptnavigation"):
+            nav_entry = self.page.locator(
+                "nav[data-nv-navs] [data-nv-nav='agents']")
+            self.assertEqual(
+                1, nav_entry.count(),
+                "Der Hauptnavigations-Eintrag data-nv-nav=agents fehlt")
+            self.assertIn(
+                "Teams", (nav_entry.inner_text() or ""),
+                "Der Hauptnavigations-Eintrag „Agenten & Teams“ wurde "
+                "umbenannt")
+        self.assert_clean_page()
+
     def test_agent_card_action_buttons_are_bottom_aligned_across_cards(self):
         """Vorbedingung: Agentenliste mit mindestens zwei Karten
         unterschiedlicher Inhaltshöhe (u. a. ``vibe-agent`` mit extra Chip).

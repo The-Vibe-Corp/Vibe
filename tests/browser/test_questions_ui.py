@@ -342,6 +342,48 @@ class F34QuestionsTest(unittest.TestCase):
         self.assertEqual(
             [], self.page_errors, "Die Oberfläche erzeugte JavaScript-Fehler")
 
+    INPUT_STYLE_PROPERTIES = (
+        "border-top-color", "border-top-width", "border-radius",
+        "background-color", "padding-top", "padding-right",
+        "padding-bottom", "padding-left", "font-size", "font-family")
+
+    def assert_shares_nova_input_style(self, locator, label):
+        """Vergleicht ein Eingabefeld mit dem gemeinsamen ``.nv-card``-Stil.
+
+        Die Referenz ist ein frisch eingefügtes Textfeld in einem
+        ``.nv-card`` derselben Seite, damit die geerbte Schrift vergleichbar
+        bleibt. Die Breite ist bewusst nicht Teil des Vergleichs.
+        """
+        locator.first.wait_for(state="visible", timeout=20000)
+        styles = locator.first.evaluate(
+            """(node, properties) => {
+              const card = document.createElement('div');
+              card.className = 'nv-card';
+              card.style.cssText = 'position:fixed;left:-10000px;top:0;';
+              const reference = document.createElement('input');
+              reference.type = 'text';
+              card.appendChild(reference);
+              document.body.appendChild(card);
+              const read = element => {
+                const style = getComputedStyle(element);
+                const values = {};
+                properties.forEach(property => {
+                  values[property] = style.getPropertyValue(property);
+                });
+                return values;
+              };
+              const result = {target: read(node), reference: read(reference)};
+              card.remove();
+              return result;
+            }""", list(self.INPUT_STYLE_PROPERTIES))
+        for prop in self.INPUT_STYLE_PROPERTIES:
+            with self.subTest(input=label, property=prop):
+                self.assertEqual(
+                    styles["reference"][prop], styles["target"][prop],
+                    f"{label} folgt nicht dem gemeinsamen Nova-Eingabestil "
+                    f"({prop}): {styles['target'][prop]!r} statt "
+                    f"{styles['reference'][prop]!r}")
+
     # ---------- Fälle ----------
 
     def test_question_banner_and_header_counter_show_two_open_questions(self):
@@ -562,6 +604,27 @@ class F34QuestionInboxAnswerTest(F34QuestionsTest):
         self.assertTrue(
             self.page.locator("button[data-nv-questions-button]").first.is_visible(),
             "Der Kopfzahlen-Knopf muss nach Antworten bestehen bleiben")
+        self.assert_no_page_errors()
+
+    def test_free_text_answer_field_uses_the_shared_nova_input_style(self):
+        """GH-275: Das Freitext-Antwortfeld folgt dem gemeinsamen Nova-Stil.
+
+        Vorbedingung: Postfach offen, Frage 2 hat nur ein Freitextfeld.
+        Aktion: ``input[data-nv-answer-field]`` gegen ein
+        ``.nv-card``-Referenzfeld derselben Seite messen (Rand, Radius,
+        Hintergrund, Innenabstand, Schrift).
+        Erwartung: alle Werte stimmen überein; die Breite ist nicht Teil des
+        Vertrags.
+        """
+        self.boot()
+        self.open_inbox_from_banner()
+        card = self.page.locator(
+            "article[data-nv-question][data-nv-question-id='q0f1e2d3c4b5a']")
+        card.wait_for(state="visible", timeout=20000)
+        field = card.locator("input[data-nv-answer-field]")
+        field.wait_for(state="visible", timeout=10000)
+        self.assert_shares_nova_input_style(
+            field, "input[data-nv-answer-field]")
         self.assert_no_page_errors()
 
 

@@ -78,6 +78,10 @@ are unchanged.
 - Done tickets are not reopened by remote labels. In status reporting, a
   package with completed proof is reported as done rather than blocked or
   waiting for merge (`B3-wartet-auf-merge`).
+- Since GH-275, work-package cards of a GitHub-linked project show a small
+  link icon behind the ticket number that opens the corresponding issue in a
+  new tab, for every package type and status. The issue number comes from the
+  ticket's `github` field or from a `GH-<n>` ID.
 - In the Nova UI the single `Sync issues` button is a top action of the project
   detail view, next to the ticket-creation actions (`GH-128`). The header is
   shared by all project tabs, so the button is visible above the Work board as
