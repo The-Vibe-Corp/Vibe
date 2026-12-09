@@ -571,6 +571,9 @@ img.nv-logo[data-nv-logo] {
 .nv-list { display: flex; flex-direction: column; gap: var(--nv-space-2); margin-bottom: var(--nv-space-3); }
 .nv-muted { color: var(--nv-muted); }
 .nv-note { color: var(--nv-muted); font-size: 0.8125rem; padding: var(--nv-space-2); background: var(--nv-surface-2); border-radius: var(--nv-radius-sm); }
+/* GH-275: Der AGENTS.md-Hinweis belegt eine eigene Zeile, damit sein
+   Innenabstand nicht die folgende Zustandszeile überlappt. */
+[data-nv-global-agents-hint] { display: block; margin-bottom: var(--nv-space-2); }
 .nv-link { text-decoration: underline; }
 .nv-project-name { margin: 0; }
 .nv-project { cursor: pointer; }
@@ -585,6 +588,8 @@ img.nv-logo[data-nv-logo] {
 /* Kennung und Statusbadge teilen eine Grundlinie; baseline verhindert, dass
    das kleinere Pilli optisch höher steht als die ID. */
 .nv-ticket-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: nowrap; gap: var(--nv-space-2); }
+.nv-ticket-gh { color: var(--nv-muted); text-decoration: none; font-size: 0.8125rem; }
+.nv-ticket-gh:hover { color: var(--nv-primary); }
 .nv-ticket-title, .nv-feedback-title { font-weight: 600; }
 .nv-empty { padding: var(--nv-space-2) 0; }
 .nv-loading { padding: var(--nv-space-2) 0; }
@@ -660,6 +665,7 @@ img.nv-logo[data-nv-logo] {
 .nv-access-network { margin-bottom: var(--nv-space-4); }
 .nv-access-network h3 { margin-bottom: var(--nv-space-2); }
 .nv-access-network {
+  margin-top: var(--nv-space-3);
   padding: var(--nv-space-3);
   border: 1px dashed var(--nv-border);
   border-radius: var(--nv-radius);
@@ -709,6 +715,23 @@ html[data-animations="on"] .nv-skeleton {
   font: inherit;
 }
 .nv-card textarea { min-height: 6rem; resize: vertical; }
+/* GH-275: Edit-View und Freitext-Antworten folgen demselben Nova-Eingabestil
+   wie Formularfelder in .nv-card. Die bewusst abweichenden Stellen — die
+   Monospace-Schrift der Edit-View-Textareas und der größere linke
+   Innenabstand der Combobox für das Suchsymbol — bleiben erhalten, weil ihre
+   Regeln später (bzw. spezifischer) folgen. */
+.nv-editview-body input:not([type="checkbox"]),
+.nv-editview-body textarea,
+.nv-question-card input[type="text"],
+.nv-question-card textarea {
+  width: 100%;
+  padding: var(--nv-space-2) var(--nv-space-3);
+  border: 1px solid var(--nv-border-strong);
+  border-radius: var(--nv-radius-sm);
+  background: var(--nv-bg-raised);
+  color: var(--nv-text);
+  font: inherit;
+}
 .nv-switch-row { display: flex !important; align-items: flex-start !important; gap: var(--nv-space-2); font-weight: 400 !important; margin: var(--nv-space-2) 0 !important; }
 .nv-form-error {
   margin-top: var(--nv-space-2);
@@ -926,7 +949,7 @@ section[data-nv-pinned-projects] { margin-bottom: var(--nv-space-5); }
 section[data-nv-pinned-projects] > h2,
 section[data-nv-projects] > h2 { display: flex; align-items: center; gap: var(--nv-space-2); }
 p[data-nv-search-count] {
-  margin: calc(-1 * var(--nv-space-2)) 0 var(--nv-space-4);
+  margin: var(--nv-space-2) 0 var(--nv-space-4);
   color: var(--nv-muted);
   font-size: 0.875rem;
 }
@@ -1961,6 +1984,13 @@ table[data-nv-cost-projects] tr[data-nv-cost-project] td:first-child::before {
 label.nv-field { display: block; margin: var(--nv-space-3) 0; }
 label.nv-field > span, label.nv-field > strong { display: block; margin-bottom: var(--nv-space-1); }
 label.nv-field input, label.nv-field select, label.nv-field textarea { max-width: 32rem; }
+/* GH-275: Das AGENTS.md-Textfeld der Projekt-Einstellungen füllt die Sektion;
+   die 32rem-Grenze bleibt für die übrigen Formularfelder bestehen. */
+label.nv-field textarea[data-nv-agents-text] {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
 .nv-default-hint { display: block; margin-top: var(--nv-space-1); color: var(--nv-muted); }
 .nv-empty {
   padding: var(--nv-space-4);

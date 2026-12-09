@@ -123,7 +123,7 @@ NV.views.agents = async function agents(context, token) {
        ein Test (oder ein Nutzer) in einen noch leeren Views-Container. */
     host.replaceChildren(
       el('div', {class: 'nv-toolbar nv-agents-toolbar'},
-        el('h2', {class: 'nv-page-title'}, tr('Agenten & Teams')),
+        el('h2', {class: 'nv-page-title'}, tr('Agenten')),
         el('button', {class: 'nv-btn nv-primary', type: 'button',
           'data-nv-action': 'agent-new', on: {click: function () {
             wanted.wizard = true;
@@ -138,7 +138,7 @@ NV.views.agents = async function agents(context, token) {
   } catch (error) {
     if (NV.stale(token)) return;
     host.replaceChildren(el('section', {class: 'nv-card'},
-      el('h2', {class: 'nv-page-title'}, tr('Agenten & Teams')),
+      el('h2', {class: 'nv-page-title'}, tr('Agenten')),
       el('p', {class: 'nv-form-error', 'data-nv-form-error': ''},
         tr('Agenten konnten nicht geladen werden: ')
           + String(error && error.message || error))));
@@ -183,7 +183,7 @@ function nvAgentList(data, token, wanted, host) {
       renderList();
     }});
   var toolbar = el('div', {class: 'nv-toolbar nv-agents-toolbar'},
-    el('h2', {class: 'nv-page-title'}, tr('Agenten & Teams')),
+    el('h2', {class: 'nv-page-title'}, tr('Agenten')),
     el('div', {'data-nv-agent-search': ''}, searchBox),
     el('button', {class: 'nv-btn nv-primary', type: 'button',
       'data-nv-action': 'agent-new', on: {click: showWizard}}, tr('Neuer Agent')));

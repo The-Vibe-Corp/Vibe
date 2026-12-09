@@ -9,6 +9,7 @@ Aufruf: python3 -m unittest tests.browser.test_verify_scripts_ui -v
 import unittest
 
 from tests.browser.test_project_ui import AP22ProjectBrowserTest
+from tests.browser.test_settings_ui import assert_shared_input_style
 
 
 class VerifyScriptsUiTest(AP22ProjectBrowserTest):
@@ -62,6 +63,43 @@ class VerifyScriptsUiTest(AP22ProjectBrowserTest):
         self.assertIn("VERIFY_PACKAGE='python3 -m pytest -q'", text)
         self.assertIn('VERIFY_QUICK="true"', text)
         self.assert_clean_page()
+
+    def test_verify_editor_fields_use_shared_input_style(self):
+        """GH-275: Textfeld und KI-Eingabe der Prüfbefehl-Bearbeitung folgen
+        dem gemeinsamen Nova-Eingabestil.
+
+        Vorbedingung: Projektansicht, Tab Einstellungen, Prüfbereich sichtbar.
+        Aktion: „Bearbeiten“ öffnet die Edit-View; berechnete Stile von
+        ``textarea[data-nv-verify-editor]`` und ``input[data-nv-verify-ai-text]``
+        mit Referenzen aus ``.nv-card textarea`` bzw. ``.nv-card input``
+        vergleichen.
+        Erwartung: Rand, Radius, Hintergrund, Innenabstand und Schriftgröße
+        sind identisch; die KI-Eingabe stimmt auch in der Schriftart überein,
+        die Textarea behält ihre Monospace-Schrift als Code-Editor (Breite
+        wird bewusst nicht geprüft).
+        """
+        self.open_project()
+        self.open_tab("settings")
+        section = self.page.locator("[data-nv-psection='verification']")
+        section.wait_for(state="visible", timeout=20000)
+        section.locator(
+            "[data-nv-action='verify-edit']"
+            "[data-nv-verify-script='package']").click()
+        aside = self.page.locator("aside[data-nv-editview]")
+        aside.wait_for(state="visible", timeout=20000)
+        fields = (
+            ("[data-nv-verify-editor]", "textarea"),
+            ("[data-nv-verify-ai-text]", "input"),
+        )
+        for selector, tag in fields:
+            with self.subTest(field=selector):
+                aside.locator(selector).wait_for(
+                    state="visible", timeout=20000)
+                assert_shared_input_style(
+                    self, self.page,
+                    f"aside[data-nv-editview] {selector}",
+                    "section[data-nv-psection='verification']",
+                    reference_tag=tag)
 
 
 if __name__ == "__main__":

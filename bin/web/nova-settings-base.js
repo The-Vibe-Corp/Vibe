@@ -442,7 +442,9 @@ async function fillGlobalAgents(section, token) {
     }
     var label = selected ? (tr('Projekt') + ': ' + selected)
       : (globalView.exists ? tr('Vorhanden') : tr('Datei fehlt'));
-    stateBox.replaceChildren(el('span', {class: 'nv-muted'}, label), button);
+    var pillClass = 'nv-pill';
+    if (!selected && !globalView.exists) pillClass += ' nv-warn';
+    stateBox.replaceChildren(el('span', {class: pillClass}, label), button);
   }
 
   async function openEditor() {
@@ -920,13 +922,6 @@ function fillFeatures(section) {
 /* 5. Schranken                                                               */
 /* ------------------------------------------------------------------------- */
 
-function gateOriginText(origin) {
-  var key = ({'Standard': 'Standard', 'global': 'Global',
-    'projekt': 'Projekt', 'Umgebung': 'Umgebung'})[String(origin)]
-    || String(origin || 'Standard');
-  return String(tr(key));
-}
-
 async function fillGates(section, token) {
   var view = {gates: {}};
   var projects = [];
@@ -977,13 +972,11 @@ async function fillGates(section, token) {
     var table = el('table', {class: 'nv-table', 'data-nv-gates-table': ''});
     if (select.value === 'global') {
       table.append(el('tr', {}, el('th', {}, tr('Schranke')),
-        el('th', {}, tr('Wirkung')), el('th', {}, tr('Wert')),
-        el('th', {}, tr('Herkunft'))));
+        el('th', {}, tr('Wirkung')), el('th', {}, tr('Wert'))));
     } else {
       table.append(el('tr', {}, el('th', {}, tr('Schranke')),
         el('th', {}, tr('Wirkung')), el('th', {}, tr('Globaler Wert')),
-        el('th', {}, tr('Projektwert')), el('th', {}, tr('Wirksam')),
-        el('th', {}, tr('Herkunft'))));
+        el('th', {}, tr('Projektwert'))));
     }
 
     Object.keys(view.gates || {}).forEach(function (key) {
@@ -1005,10 +998,6 @@ async function fillGates(section, token) {
         var override = el('input', {'data-nv-gate-override': '', type: 'text',
           value: nvText(entry.override),
           placeholder: tr('leer = globaler Wert'), 'aria-label': tr('Projektwert')});
-        var effective = el('span', {'data-nv-gate-effective': ''},
-          nvText(entry.value));
-        var origin = el('span', {class: 'nv-badge', 'data-nv-gate-origin': ''},
-          gateOriginText(entry.origin));
         var overrideCell = el('td', {}, override);
         function syncOverrideBadge(typed) {
           var badge = overrideCell.querySelector('[data-nv-gate-override-badge]');
@@ -1020,19 +1009,10 @@ async function fillGates(section, token) {
         }
         override.addEventListener('input', function () {
           var typed = String(override.value || '').trim();
-          effective.textContent = typed || globalValue;
-          origin.textContent = gateOriginText(typed ? 'projekt'
-            : (entry.global ? 'global' : 'Standard'));
           syncOverrideBadge(typed);
         });
-        cells.push(el('td', {}, readonly), overrideCell,
-          el('td', {}, effective),
-          el('td', {}, origin));
+        cells.push(el('td', {}, readonly), overrideCell);
         syncOverrideBadge(nvText(entry.override));
-      }
-      if (select.value === 'global') {
-        cells.push(el('td', {}, el('span', {class: 'nv-badge',
-          'data-nv-gate-origin': ''}, gateOriginText(entry.origin))));
       }
       table.append(el('tr', {'data-nv-gate': key}, ...cells));
     });
@@ -1082,5 +1062,5 @@ async function fillGates(section, token) {
 }
 
 /* ES-module bridge: publish the shared script globals for other files. */
-export { NV_SETTINGS_SECTIONS, NV_SETTINGS_FEATURED, NV_SETTINGS_ACCENTS, NV_SETTINGS_FEATURE_GROUPS, NV_SETTINGS_FEATURE_HELP, NV_SETTINGS_GATE_HELP, settingsErrorBox, settingsError, nvText, nvBackend, nvField, nvActions, nvFoot, nvNativeScrollIntoView, nvSafeHref, nvInlineNodes, nvMarkdown, fillGlobalAgents, fillAppearance, fillAccess, restartDashboard, fillFeatures, gateOriginText, fillGates };
-Object.assign(window, { NV_SETTINGS_SECTIONS, NV_SETTINGS_FEATURED, NV_SETTINGS_ACCENTS, NV_SETTINGS_FEATURE_GROUPS, NV_SETTINGS_FEATURE_HELP, NV_SETTINGS_GATE_HELP, settingsErrorBox, settingsError, nvText, nvBackend, nvField, nvActions, nvFoot, nvNativeScrollIntoView, nvSafeHref, nvInlineNodes, nvMarkdown, fillGlobalAgents, fillAppearance, fillAccess, restartDashboard, fillFeatures, gateOriginText, fillGates });
+export { NV_SETTINGS_SECTIONS, NV_SETTINGS_FEATURED, NV_SETTINGS_ACCENTS, NV_SETTINGS_FEATURE_GROUPS, NV_SETTINGS_FEATURE_HELP, NV_SETTINGS_GATE_HELP, settingsErrorBox, settingsError, nvText, nvBackend, nvField, nvActions, nvFoot, nvNativeScrollIntoView, nvSafeHref, nvInlineNodes, nvMarkdown, fillGlobalAgents, fillAppearance, fillAccess, restartDashboard, fillFeatures, fillGates };
+Object.assign(window, { NV_SETTINGS_SECTIONS, NV_SETTINGS_FEATURED, NV_SETTINGS_ACCENTS, NV_SETTINGS_FEATURE_GROUPS, NV_SETTINGS_FEATURE_HELP, NV_SETTINGS_GATE_HELP, settingsErrorBox, settingsError, nvText, nvBackend, nvField, nvActions, nvFoot, nvNativeScrollIntoView, nvSafeHref, nvInlineNodes, nvMarkdown, fillGlobalAgents, fillAppearance, fillAccess, restartDashboard, fillFeatures, fillGates });

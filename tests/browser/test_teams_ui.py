@@ -440,6 +440,56 @@ class TeamsBrowserTest(unittest.TestCase):
                    });
                }""")
 
+    INPUT_STYLE_PROPERTIES = (
+        "border-top-color", "border-top-width", "border-radius",
+        "background-color", "padding-top", "padding-right",
+        "padding-bottom", "padding-left", "font-size", "font-family")
+
+    def assert_shares_nova_input_style(self, locator, label, properties=None):
+        """Vergleicht ein Eingabefeld mit dem gemeinsamen ``.nv-card``-Stil.
+
+        Die Referenz ist ein frisch eingefügtes Textfeld in einem
+        ``.nv-card`` derselben Seite und im selben Kontext wie das Prüfobjekt,
+        damit geerbte Schriftgrößen vergleichbar bleiben. Die Breite ist
+        bewusst nicht Teil des Vergleichs.
+
+        ``properties`` erlaubt den gezielten Ausschluss einzelner Merkmale:
+        Combobox-Eingaben tragen links ein absolut positioniertes Suchsymbol
+        (``.nv-combobox-icon``) und halten deshalb bewusst einen größeren
+        linken Innenabstand; alle übrigen Merkmale bleiben Vertrag.
+        """
+        properties = list(properties or self.INPUT_STYLE_PROPERTIES)
+        locator.first.wait_for(state="visible", timeout=20000)
+        styles = locator.first.evaluate(
+            """(node, properties) => {
+              const host = node.closest('aside') || document.body;
+              const card = document.createElement('div');
+              card.className = 'nv-card';
+              card.style.cssText = 'position:fixed;left:-10000px;top:0;';
+              const reference = document.createElement('input');
+              reference.type = 'text';
+              card.appendChild(reference);
+              host.appendChild(card);
+              const read = element => {
+                const style = getComputedStyle(element);
+                const values = {};
+                properties.forEach(property => {
+                  values[property] = style.getPropertyValue(property);
+                });
+                return values;
+              };
+              const result = {target: read(node), reference: read(reference)};
+              card.remove();
+              return result;
+            }""", properties)
+        for prop in properties:
+            with self.subTest(input=label, property=prop):
+                self.assertEqual(
+                    styles["reference"][prop], styles["target"][prop],
+                    f"{label} folgt nicht dem gemeinsamen Nova-Eingabestil "
+                    f"({prop}): {styles['target'][prop]!r} statt "
+                    f"{styles['reference'][prop]!r}")
+
     def ticket_team_combo(self, card):
         """Liefert die Team-Combobox einer Arbeitskarte.
 
@@ -911,6 +961,53 @@ class TeamsBrowserTest(unittest.TestCase):
                 0, locator.locator("select[data-nv-quick-filter]").count(),
                 "GH-258: Die opencode-Modellauswahl %r enthält noch "
                 "Quick-Filter-Selects" % role)
+        self.assert_clean_page()
+
+    def test_editor_inputs_share_the_common_nova_input_style(self):
+        """GH-275: Eingabefelder im Team-Editor folgen dem gemeinsamen Stil.
+
+        Vorbedingung: Teams-Ansicht, Editor für Team ``fokus`` geöffnet
+        (opencode general aktiv).
+        Aktion: Name-, Agenten-Picker-, opencode-Modell- und
+        Agenten-Modellfeld gegen ein ``.nv-card``-Referenzfeld derselben
+        Seite messen (Rand, Radius, Hintergrund, Innenabstand, Schrift).
+        Erwartung: alle genannten Werte stimmen überein; die Breite ist nicht
+        Teil des Vertrags. Combobox-Eingaben tragen links ein Suchsymbol und
+        halten deshalb bewusst einen größeren linken Innenabstand - für sie
+        entfällt nur ``padding-left``, alle anderen Merkmale bleiben Vertrag.
+        """
+        view = self.open_teams()
+        fokus = view.locator("article[data-nv-team='fokus']")
+        fokus.wait_for(state="visible", timeout=20000)
+        fokus.locator("[data-nv-action='team-edit']").click()
+        aside = self.page.locator("aside[data-nv-editview]")
+        editor = aside.locator("[data-nv-team-editor]")
+        editor.locator("[data-nv-team-step='agents']").wait_for(
+            state="visible", timeout=20000)
+        combobox_properties = [
+            prop for prop in self.INPUT_STYLE_PROPERTIES
+            if prop != "padding-left"]
+
+        self.assert_shares_nova_input_style(
+            editor.locator("[data-nv-team-name]"), "[data-nv-team-name]")
+        self.assert_shares_nova_input_style(
+            editor.locator("[data-nv-agent-picker-search]"),
+            "[data-nv-agent-picker-search]")
+        general_model = editor.locator(
+            "[data-nv-team-opencode-model-input='general']")
+        general_model.wait_for(state="visible", timeout=15000)
+        self.assert_shares_nova_input_style(
+            general_model.locator("input[data-nv-combobox-input]"),
+            "opencode-Modellfeld general", combobox_properties)
+
+        editor.locator("[data-nv-team-next]").click()
+        editor.locator("[data-nv-team-step='models']").wait_for(
+            state="visible", timeout=20000)
+        agent_model = editor.locator("[data-nv-team-agent-model='helper']")
+        agent_model.wait_for(state="visible", timeout=20000)
+        self.assert_shares_nova_input_style(
+            agent_model.locator("input[data-nv-combobox-input]"),
+            "Agenten-Modellfeld helper", combobox_properties)
         self.assert_clean_page()
 
     def test_opencode_rows_hidden_for_non_opencode_harness(self):

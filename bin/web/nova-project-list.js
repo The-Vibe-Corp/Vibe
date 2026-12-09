@@ -75,11 +75,55 @@ function nvpTicketTeamDropdown(name, token, row, info) {
   return wrapper;
 }
 
+/* GH-275: Ein Projekt ist GitHub-verknüpft, wenn das Feature aktiv ist und
+   ``view.data.github`` eine Verbindung mit Repository meldet. */
+function nvpGithubRepo(view) {
+  if (typeof NV === 'undefined' || typeof NV.feature !== 'function'
+      || !NV.feature('github')) return '';
+  var github = (view && view.data && view.data.github) || {};
+  var enabled = github.enabled === true || github.enabled === 'true';
+  var repo = String(github.repo || '').trim();
+  return enabled && repo ? repo : '';
+}
+
+/* GH-275: Issue-Nummer einer Zeile: ``row.github`` als ganze Zahl oder eine
+   Kennung der Form ``GH-<n>``. Andere Identifier bleiben ohne Link. */
+function nvpGithubIssueNumber(row) {
+  var value = row && row.github;
+  if (typeof value === 'number' && isFinite(value)
+      && Math.floor(value) === value) return value;
+  if (typeof value === 'string' && /^\d+$/.test(value.trim())) {
+    return parseInt(value.trim(), 10);
+  }
+  var match = /^GH-(\d+)$/.exec(String(row && row.id || ''));
+  return match ? parseInt(match[1], 10) : null;
+}
+
+function nvpGithubIssueLink(row, repo) {
+  if (!repo) return null;
+  var number = nvpGithubIssueNumber(row);
+  if (number == null) return null;
+  var anchor = el('a', {class: 'nv-ticket-gh', 'data-nv-ticket-gh': '',
+    href: 'https://github.com/' + repo + '/issues/' + number,
+    target: '_blank', rel: 'noopener noreferrer'}, '↗');
+  /* GH-275: Label über den i18n-Schlüssel mit Platzhalter setzen, damit die
+     Übersetzungsbox (Key + Variablen) beim Sprachwechsel erhalten bleibt. */
+  setAttrTxVars(anchor, 'aria-label', 'GitHub-Issue öffnen #{{number}}',
+    {number: number});
+  setAttrTxVars(anchor, 'title', 'GitHub-Issue öffnen #{{number}}',
+    {number: number});
+  /* Der Link gehört zur Karte, darf aber nicht die Detailseitenleiste öffnen. */
+  anchor.addEventListener('click', function (event) {
+    event.stopPropagation();
+  });
+  return anchor;
+}
+
 /* Eine Karte für Board und mobile Liste. Titel zuerst, Status-Badge nur bei
    Bedarf, danach die Aktionen. Die Karte trägt den Rohzustand als
    data-nv-state, damit Filter und Spaltenzuordnung eindeutig sind. */
 function nvpTicketCard(name, token, row, rank, sessions, rows, sessionBusy,
-    teamInfo) {
+    teamInfo, githubRepo) {
   var id = String(row.id || '');
   var kind = nvpRowKind(row);
   var raw = nvpRawState(row);
@@ -166,10 +210,13 @@ function nvpTicketCard(name, token, row, rank, sessions, rows, sessionBusy,
       }}}, tr('Kopieren')));
   }
 
+  var idSpan = el('span', {class: 'nv-ticket-id'}, id);
+  var ghLink = nvpGithubIssueLink(row, githubRepo);
+  if (ghLink) { idSpan.append(' ', ghLink); }
   var children = [
     el('div', {class: 'nv-ticket-head'},
       nvpKindBadge(kind),
-      el('span', {class: 'nv-ticket-id'}, id),
+      idSpan,
       rank ? el('span', {'data-nv-prio-badge': ''}, 'P' + String(rank)) : null,
       nvpStateBadge(row),
       raw === 'in-progress' ? nvpRunningBadge() : null),
@@ -195,7 +242,8 @@ function nvpTicketCard(name, token, row, rank, sessions, rows, sessionBusy,
 /* Board mit drei Spalten (Entwurf, Bereit, In Umsetzung). Karten liegen genau
    einmal im DOM; die Spaltenzuordnung kommt aus dem Rohzustand. Erledigte
    Tickets liefert der Aufrufer nicht mehr an das Board (GH-82). */
-function nvpWorkBoard(name, token, items, ranks, sessions, sessionBusy, teamInfo) {
+function nvpWorkBoard(name, token, items, ranks, sessions, sessionBusy, teamInfo,
+    githubRepo) {
   var columns = [
     ['draft', tr('Entwurf')],
     ['ready', tr('Bereit zur Implementierung')],
@@ -216,7 +264,7 @@ function nvpWorkBoard(name, token, items, ranks, sessions, sessionBusy, teamInfo
   });
   items.forEach(function (row) {
     var card = nvpTicketCard(name, token, row, ranks[String(row.id || '')],
-      sessions, items, sessionBusy, teamInfo);
+      sessions, items, sessionBusy, teamInfo, githubRepo);
     /* GH-160: Draft- und Bereit-Karten sind Ziehquellen; Läufer bleiben
        unbeweglich. */
     if (nvpIsMovableRow(row)) card.setAttribute('draggable', 'true');
@@ -228,11 +276,13 @@ function nvpWorkBoard(name, token, items, ranks, sessions, sessionBusy, teamInfo
 }
 
 /* Mobile Liste mit denselben Karten; Touch-Ziele kommen aus dem CSS. */
-function nvpWorkList(name, token, items, ranks, sessions, sessionBusy, teamInfo) {
+function nvpWorkList(name, token, items, ranks, sessions, sessionBusy, teamInfo,
+    githubRepo) {
   var list = el('div', {class: 'nv-work-list', 'data-nv-work-list': ''});
   items.forEach(function (row) {
     list.append(nvpTicketCard(name, token, row,
-      ranks[String(row.id || '')], sessions, items, sessionBusy, teamInfo));
+      ranks[String(row.id || '')], sessions, items, sessionBusy, teamInfo,
+      githubRepo));
   });
   if (!items.length) {
     list.append(el('p', {class: 'nv-muted'}, tr('Keine Einträge')));
@@ -244,12 +294,13 @@ function nvpWorkList(name, token, items, ranks, sessions, sessionBusy, teamInfo)
    unterhalb des Boards bzw. der mobilen Liste. Die Karten bleiben dieselben
    data-*-Hooks, sind aber nicht ziehbar. */
 function nvpWorkDoneGrid(name, token, items, ranks, sessions, rows, sessionBusy,
-    teamInfo) {
+    teamInfo, githubRepo) {
   var cards = el('div', {class: 'nv-work-done-cards',
     'data-nv-work-done-cards': ''});
   items.forEach(function (row) {
     cards.append(nvpTicketCard(name, token, row,
-      ranks[String(row.id || '')], sessions, rows, sessionBusy, teamInfo));
+      ranks[String(row.id || '')], sessions, rows, sessionBusy, teamInfo,
+      githubRepo));
   });
   return el('section', {class: 'nv-work-done', 'data-nv-work-done-grid': ''},
     el('h3', {class: 'nv-done-title'}, tr('Abgeschlossen')), cards);
@@ -276,9 +327,12 @@ function nvpWorkView(name, token, view, items) {
   var desktop = !!(window.matchMedia
     && window.matchMedia('(min-width: 769px)').matches);
   var teamInfo = (view && view.project_team) || {};
+  var githubRepo = nvpGithubRepo(view);
   var surface = desktop
-    ? nvpWorkBoard(name, token, openItems, ranks, sessions, sessionBusy, teamInfo)
-    : nvpWorkList(name, token, openItems, ranks, sessions, sessionBusy, teamInfo);
+    ? nvpWorkBoard(name, token, openItems, ranks, sessions, sessionBusy, teamInfo,
+      githubRepo)
+    : nvpWorkList(name, token, openItems, ranks, sessions, sessionBusy, teamInfo,
+      githubRepo);
   var children = [];
   var strip = null;
   /* GH-67: Die Priorisierungsleiste ist eine mobile Ansicht; auf Desktop
@@ -289,7 +343,7 @@ function nvpWorkView(name, token, view, items) {
   }
   children.push(surface);
   children.push(nvpWorkDoneGrid(name, token, doneItems, ranks, sessions,
-    ordered, sessionBusy, teamInfo));
+    ordered, sessionBusy, teamInfo, githubRepo));
   var root = el('div', {class: 'nv-work-view', 'data-nv-work-view': ''},
     children);
   /* GH-133: Eine gemeinsame Ordnung für Board/Liste und Leiste. Beide
@@ -449,13 +503,15 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Team suchen …': 'Search teams …',
       'Team gespeichert': 'Team saved',
       'Speichern fehlgeschlagen': 'Saving failed',
-      'Speichern fehlgeschlagen: ': 'Save failed: '
+      'Speichern fehlgeschlagen: ': 'Save failed: ',
+      'GitHub-Issue öffnen #{{number}}': 'Open GitHub issue #{{number}}'
     },
     de: {
       'Team suchen …': 'Team suchen …',
       'Team gespeichert': 'Team gespeichert',
       'Speichern fehlgeschlagen': 'Speichern fehlgeschlagen',
-      'Speichern fehlgeschlagen: ': 'Speichern fehlgeschlagen: '
+      'Speichern fehlgeschlagen: ': 'Speichern fehlgeschlagen: ',
+      'GitHub-Issue öffnen #{{number}}': 'GitHub-Issue öffnen #{{number}}'
     }
   });
 }

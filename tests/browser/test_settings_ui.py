@@ -160,6 +160,71 @@ def free_port():
         return sock.getsockname()[1]
 
 
+# GH-275: Eigenschaften des gemeinsamen Nova-Eingabestils
+# (.nv-card input:not([type=checkbox]), .nv-card textarea).
+SHARED_INPUT_PROPERTIES = (
+    "border-top-color", "border-top-width", "border-radius",
+    "background-color", "padding", "font-size", "font-family")
+
+
+def shared_input_style_diff(page, target_selector, card_selector,
+                           reference_tag="input"):
+    """Vergleicht ein Eingabefeld mit der gemeinsamen .nv-card-Grundregel.
+
+    Der Referenzknoten (input/textarea) wird in eine vorhandene .nv-card
+    eingehängt, gemessen und wieder entfernt. Rückgabe: je Eigenschaft
+    ``{"target": …, "reference": …}`` oder ``None``, wenn Ziel/Karte fehlt.
+    """
+    return page.evaluate(
+        """([targetSelector, cardSelector, tag, properties]) => {
+             const target = document.querySelector(targetSelector);
+             const card = document.querySelector(cardSelector);
+             if (!target || !card) return null;
+             const reference = document.createElement(tag);
+             if (tag === 'input') reference.type = 'text';
+             card.appendChild(reference);
+             const read = node => {
+               const style = getComputedStyle(node);
+               const values = {};
+               properties.forEach(p => {
+                 values[p] = style.getPropertyValue(p);
+               });
+               return values;
+             };
+             const result = {
+               target: read(target),
+               reference: read(reference)
+             };
+             reference.remove();
+             return result;
+           }""",
+        [target_selector, card_selector, reference_tag,
+         list(SHARED_INPUT_PROPERTIES)])
+
+
+def assert_shared_input_style(case, page, target_selector, card_selector,
+                              reference_tag="input"):
+    measured = shared_input_style_diff(
+        page, target_selector, card_selector, reference_tag)
+    case.assertIsNotNone(
+        measured,
+        f"Ziel {target_selector!r} oder .nv-card-Referenz "
+        f"{card_selector!r} fehlt")
+    # Textareas in der Edit-View bearbeiten Code/Markdown und behalten bewusst
+    # die Monospace-Schrift (``.nv-editview-body textarea``); verglichen wird
+    # für sie alles außer ``font-family``. Text-Inputs bleiben vollständig.
+    properties = [
+        prop for prop in SHARED_INPUT_PROPERTIES
+        if not (reference_tag == "textarea" and prop == "font-family")]
+    for prop in properties:
+        with case.subTest(property=prop, target=target_selector):
+            case.assertEqual(
+                measured["reference"][prop], measured["target"][prop],
+                f"{target_selector} folgt nicht dem gemeinsamen "
+                f"Eingabestil: {prop} ist {measured['target'][prop]!r}, "
+                f"erwartet {measured['reference'][prop]!r}")
+
+
 class _FakeOpenCodeHandler(BaseHTTPRequestHandler):
     """Gesunder opencode-Server: /api/info nennt eine Version."""
 
@@ -746,9 +811,10 @@ class GatesOverrideTest(AP22AdvancedBrowserTest):
 
         Erwartung: Tabelle ``table[data-nv-gates-table]`` benennt die
         Schranken (``tr[data-nv-gate]``, ``small[data-nv-gate-help]``,
-        ``[data-nv-gate-value]``, ``span[data-nv-gate-origin]``); global gilt
-        ``retries`` 4 (``origin`` global); der Projektwert gilt nur für
-        ``proj`` (``origin`` projekt) und verschwindet nach dem Leeren wieder
+        ``[data-nv-gate-value]``); die Spalten „Herkunft“ und „Wirksam“
+        entfallen (kein ``[data-nv-gate-origin]``/``[data-nv-gate-effective]``);
+        global gilt ``retries`` 4; der Projektwert gilt nur für
+        ``proj`` und verschwindet nach dem Leeren wieder
         (Rückfall auf Standard 2). Speichern: ein vorher gesetztes
         DOM-Merkmal der Sektion bleibt (kein Voll-Neurender).
         """
@@ -762,6 +828,13 @@ class GatesOverrideTest(AP22AdvancedBrowserTest):
         self.wait_until(
             lambda: rows.count() >= 1,
             timeout=20000, message="Die Gates-Tabelle hat keine Zeilen")
+        headers = [text.strip().lower()
+                   for text in table.locator("th").all_inner_texts()]
+        for forbidden in ("herkunft", "origin", "wirksam", "effective"):
+            self.assertFalse(
+                any(forbidden in header for header in headers),
+                f"Die Gates-Tabelle hat weiterhin eine Spalte "
+                f"{forbidden!r}: {headers}")
         for key in view["gates"]:
             with self.subTest(gate=key):
                 row = table.locator(f"tr[data-nv-gate='{key}']")
@@ -777,8 +850,11 @@ class GatesOverrideTest(AP22AdvancedBrowserTest):
                     1, row.locator("[data-nv-gate-value]").count(),
                     f"Die Schranke {key!r} hat kein Wert-Feld")
                 self.assertEqual(
-                    1, row.locator("span[data-nv-gate-origin]").count(),
-                    f"Die Schranke {key!r} hat kein Herkunfts-Badge")
+                    0, row.locator("[data-nv-gate-origin]").count(),
+                    f"Die Schranke {key!r} hat noch ein Herkunfts-Badge")
+                self.assertEqual(
+                    0, row.locator("[data-nv-gate-effective]").count(),
+                    f"Die Schranke {key!r} hat noch eine Wirksam-Spalte")
 
         # Global (default): Auf „global" schalten, auf das abgeschlossene
         # Redraw warten, retries = 4 setzen, speichern.
@@ -1535,8 +1611,9 @@ class SettingsTest(AP22SettingsBrowserTest):
 
         Erwartung: Sektion ``section[data-nv-ssection='gates']``; die
         Schrankenschlüssel aus ``GET /api/gates`` je Zeile
-        ``tr[data-nv-gate]`` benannt mit ``small[data-nv-gate-help]``,
-        ``[data-nv-gate-value]`` und ``span[data-nv-gate-origin]``;
+        ``tr[data-nv-gate]`` benannt mit ``small[data-nv-gate-help]`` und
+        ``[data-nv-gate-value]``; die Spalten „Herkunft“ und „Wirksam“
+        entfallen (kein ``[data-nv-gate-origin]``/``[data-nv-gate-effective]``);
         ``select[data-nv-gates-project]`` bietet ``global`` + Projekte,
         bietet kein Freitextfeld (``input[data-nv-gates-project]`` == 0);
         ``button[data-nv-action='gates-reset']`` vorhanden; nach dem
@@ -1550,13 +1627,20 @@ class SettingsTest(AP22SettingsBrowserTest):
         self.assertTrue(gates_view.get("ok"), gates_view)
 
         section = self.page.locator("[data-nv-ssection='gates']")
-        section.wait_for(state="visible", timeout=15000)
         self.page.locator("input[data-nv-feature='gates']").wait_for(
             state="visible", timeout=15000)
         self.page.locator("input[data-nv-feature='gates']").check()
+        section.wait_for(state="visible", timeout=15000)
 
         table = section.locator("[data-nv-gates-table]")
         table.wait_for(state="visible", timeout=20000)
+        headers = [text.strip().lower()
+                   for text in table.locator("th").all_inner_texts()]
+        for forbidden in ("herkunft", "origin", "wirksam", "effective"):
+            self.assertFalse(
+                any(forbidden in header for header in headers),
+                f"Die Gates-Tabelle hat weiterhin eine Spalte "
+                f"{forbidden!r}: {headers}")
         for key in gates_view["gates"]:
             with self.subTest(gate=key):
                 row = table.locator(f"tr[data-nv-gate='{key}']")
@@ -1571,11 +1655,12 @@ class SettingsTest(AP22SettingsBrowserTest):
                 self.assertEqual(
                     1, row.locator("[data-nv-gate-value]").count(),
                     f"Die Schranke {key!r} hat kein Wert-Feld")
-                # GH-57: Der Vertrag pinnt den Herkunfts-Hook ohne Element-Typ
-                # vor (keine Schwächung — das Feld bleibt gefordert).
                 self.assertEqual(
-                    1, row.locator("[data-nv-gate-origin]").count(),
-                    f"Die Schranke {key!r} hat kein Herkunfts-Badge")
+                    0, row.locator("[data-nv-gate-origin]").count(),
+                    f"Die Schranke {key!r} hat noch ein Herkunfts-Badge")
+                self.assertEqual(
+                    0, row.locator("[data-nv-gate-effective]").count(),
+                    f"Die Schranke {key!r} hat noch eine Wirksam-Spalte")
 
         project_select = section.locator("select[data-nv-gates-project]")
         self.assertEqual(
@@ -2175,7 +2260,9 @@ class SettingsStructureTest(F33SettingsBrowserTest):
         ``input[data-nv-feature='gates']`` liegt dort noch keine Tabelle.
         Nach dem Einschalten ist die Sektion sichtbar und
         ``table[data-nv-gates-table]`` zeigt je Schranke eine Zeile
-        ``tr[data-nv-gate]`` mit nichtleerem ``small[data-nv-gate-help]``.
+        ``tr[data-nv-gate]`` mit nichtleerem ``small[data-nv-gate-help]``;
+        die Spalten „Herkunft“ und „Wirksam“ entfallen (kein
+        ``[data-nv-gate-origin]``/``[data-nv-gate-effective]``).
         """
         self.open_settings()
         section = self.page.locator("section[data-nv-ssection='gates']")
@@ -2195,6 +2282,19 @@ class SettingsStructureTest(F33SettingsBrowserTest):
         section.wait_for(state="visible", timeout=20000)
         table = section.locator("table[data-nv-gates-table]")
         table.wait_for(state="visible", timeout=20000)
+        headers = [text.strip().lower()
+                   for text in table.locator("th").all_inner_texts()]
+        for forbidden in ("herkunft", "origin", "wirksam", "effective"):
+            self.assertFalse(
+                any(forbidden in header for header in headers),
+                f"Die Gates-Tabelle hat weiterhin eine Spalte "
+                f"{forbidden!r}: {headers}")
+        self.assertEqual(
+            0, table.locator("[data-nv-gate-origin]").count(),
+            "Die Gates-Tabelle zeigt weiterhin eine Herkunfts-Spalte")
+        self.assertEqual(
+            0, table.locator("[data-nv-gate-effective]").count(),
+            "Die Gates-Tabelle zeigt weiterhin eine Wirksam-Spalte")
         gates_view = self.api_json("/api/gates")
         self.assertTrue(gates_view.get("ok"), gates_view)
         keys = list(gates_view["gates"])
@@ -3015,6 +3115,85 @@ class GlobalAgentsLayoutTest(F34SettingsBrowserTest):
             " || node.rows")
         self.assertGreaterEqual(rows, 16, "Editor hat weniger als 16 rows")
 
+    def test_global_agents_hint_clears_state_row_and_state_is_a_pill(self):
+        """GH-275: der Hinweis überlappt nicht den Zustandsbereich, und der
+        Zustand „Vorhanden“ ist als Nova-Pille gestaltet.
+
+        Vorbedingung: globale AGENTS.md vorhanden, Einstellungen offen.
+        Aktion: Geometrie von ``[data-nv-global-agents-hint]`` und
+        ``div[data-nv-global-agents-state]`` samt Bearbeiten-Knopf messen;
+        Klassen des Zustandsetiketts lesen.
+        Erwartung: Der Hinweis endet oberhalb der Zustandszeile (kein
+        Überlappen durch das Inline-Padding von ``.nv-note``), und das
+        Etikett folgt dem Pillen-Stil ``.nv-pill`` statt eines
+        unscheinbaren ``span.nv-muted``.
+        """
+        self.global_agents.write_text(GLOBAL_AGENTS_TEXT, encoding="utf-8")
+        self.boot()
+        self.open_settings()
+        section = self.page.locator("section[data-nv-ssection='global-agents']")
+        section.wait_for(state="visible", timeout=20000)
+        hint = section.locator("[data-nv-global-agents-hint]")
+        hint.wait_for(state="visible", timeout=20000)
+        state_row = section.locator("div[data-nv-global-agents-state]")
+        state_row.wait_for(state="visible", timeout=20000)
+        button = state_row.locator("button[data-nv-action='global-agents-edit']")
+        button.wait_for(state="visible", timeout=20000)
+        hint_box = hint.bounding_box()
+        row_box = state_row.bounding_box()
+        button_box = button.bounding_box()
+        for name, box in (("Hinweis", hint_box), ("Zustandszeile", row_box),
+                          ("Bearbeiten-Knopf", button_box)):
+            self.assertIsNotNone(box, f"{name} hat keine messbare Position")
+        hint_bottom = hint_box["y"] + hint_box["height"]
+        with self.subTest(check="kein Überlappen"):
+            self.assertLessEqual(
+                hint_bottom, row_box["y"] + 0.5,
+                "Der Hinweis überlappt die Zustandszeile: Hinweis-Unterkante "
+                + repr(hint_bottom) + ", Zeilen-Oberkante "
+                + repr(row_box["y"]))
+            self.assertLessEqual(
+                hint_bottom, button_box["y"] + 0.5,
+                "Der Hinweis überlappt den Bearbeiten-Knopf: "
+                "Hinweis-Unterkante " + repr(hint_bottom)
+                + ", Knopf-Oberkante " + repr(button_box["y"]))
+        with self.subTest(check="Pillen-Stil"):
+            pill = state_row.locator(".nv-pill")
+            self.assertEqual(
+                1, pill.count(),
+                "Das Zustandsetikett folgt nicht dem Nova-Pillen-Stil: es "
+                "gibt kein .nv-pill in der Zustandszeile")
+            self.assertTrue(
+                (pill.first.inner_text() or "").strip(),
+                "Die Zustands-Pille hat keinen Text")
+
+    def test_global_agents_editor_textarea_uses_shared_input_style(self):
+        """GH-275: das Textfeld der AGENTS.md-Bearbeitung folgt dem
+        gemeinsamen Nova-Eingabestil.
+
+        Vorbedingung: globale AGENTS.md vorhanden, Edit-View geöffnet.
+        Aktion: berechnete Stile von ``textarea[data-nv-agents-text]`` mit
+        einer Referenz aus der gemeinsamen Regel
+        ``.nv-card textarea`` vergleichen.
+        Erwartung: Rand, Radius, Hintergrund, Innenabstand und Schriftgröße
+        sind identisch; die Monospace-Schrift der Textarea bleibt als
+        Code-/Markdown-Editor erhalten (Breite wird bewusst nicht geprüft).
+        """
+        self.global_agents.write_text(GLOBAL_AGENTS_TEXT, encoding="utf-8")
+        self.boot()
+        self.open_settings()
+        section = self.page.locator("section[data-nv-ssection='global-agents']")
+        section.wait_for(state="visible", timeout=20000)
+        section.locator(
+            "button[data-nv-action='global-agents-edit']").click()
+        aside = self.page.locator("aside[data-nv-editview]")
+        aside.wait_for(state="visible", timeout=20000)
+        aside.locator("textarea[data-nv-agents-text]").wait_for(
+            state="visible", timeout=20000)
+        assert_shared_input_style(
+            self, self.page, "aside[data-nv-editview] textarea[data-nv-agents-text]",
+            "section[data-nv-ssection='global-agents']", reference_tag="textarea")
+
     def test_missing_global_agents_file_shows_create_only_when_missing(self):
         """GH-57: Anlegen-Knopf nur bei fehlender Datei; Klick legt die Datei
         an und öffnet den Editor in der Edit-View (statt Inline-Editor)."""
@@ -3284,13 +3463,12 @@ class SettingsNavigationTest(F34SettingsBrowserTest):
 
 class GatesTest(F34SettingsBrowserTest):
     def test_gates_project_select_table_and_override(self):
-        """GH-57 (gates): Global-Kontext (Standard) hat vier Spalten (Name,
-        Wirkung, editierbarer Wert, Herkunft); der Projektkontext zeigt den
-        globalen Wert nur-lesend [data-nv-gate-global] und den Projektwert
-        editierbar [data-nv-gate-override]. Die Abweichungs-Badge-Logik
-        („Weicht ab“ nur bei abweichendem Projektwert) bleibt unverändert.
-        Ersetzt die F34-Fünfspalten-Erwartung (Projektzelle „—“), die dem
-        GH-57-Vertrag widerspricht."""
+        """GH-57 (gates) / GH-275: Global-Kontext (Standard) hat drei Spalten
+        (Name, Wirkung, editierbarer Wert) ohne „Herkunft“; der Projektkontext
+        zeigt den globalen Wert nur-lesend [data-nv-gate-global] und den
+        Projektwert editierbar [data-nv-gate-override], ohne die Spalten
+        „Wirksam“ und „Herkunft“. Die Abweichungs-Badge-Logik („Weicht ab“
+        nur bei abweichendem Projektwert) bleibt unverändert."""
         self.boot()
         self.open_settings()
         self.enable_features("gates")
@@ -3303,7 +3481,14 @@ class GatesTest(F34SettingsBrowserTest):
         rows = table.locator("tr[data-nv-gate]")
         self.wait_until(lambda: rows.count() >= 1, timeout=20,
                         message="Die Gates-Tabelle hat keine Zeilen")
-        # Global-Kontext (Standard): editierbarer Wert, Herkunft, kein Override.
+        headers = [text.strip().lower()
+                   for text in table.locator("th").all_inner_texts()]
+        for forbidden in ("herkunft", "origin", "wirksam", "effective"):
+            self.assertFalse(
+                any(forbidden in header for header in headers),
+                f"Die Gates-Tabelle hat weiterhin eine Spalte "
+                f"{forbidden!r}: {headers}")
+        # Global-Kontext (Standard): editierbarer Wert, kein Override.
         for index in range(rows.count()):
             row = rows.nth(index)
             with self.subTest(gate=row.get_attribute("data-nv-gate")):
@@ -3313,9 +3498,12 @@ class GatesTest(F34SettingsBrowserTest):
                 self.assertEqual(1, row.locator(
                     "[data-nv-gate-value]").count(),
                     "Eine Gates-Zeile hat kein Wert-Feld")
-                self.assertEqual(1, row.locator(
+                self.assertEqual(0, row.locator(
                     "[data-nv-gate-origin]").count(),
-                    "Eine Gates-Zeile hat kein Herkunfts-Feld")
+                    "Eine Gates-Zeile hat noch ein Herkunfts-Feld")
+                self.assertEqual(0, row.locator(
+                    "[data-nv-gate-effective]").count(),
+                    "Eine Gates-Zeile hat noch eine Wirksam-Spalte")
                 self.assertEqual(0, row.locator(
                     "[data-nv-gate-override]").count(),
                     "Im Global-Kontext gibt es ein Override-Feld")
@@ -3343,6 +3531,12 @@ class GatesTest(F34SettingsBrowserTest):
         self.assertTrue(
             first.locator("[data-nv-gate-global]").count() >= 1,
             "Im Projektkontext fehlt der nur-lesende globale Wert")
+        self.assertEqual(
+            0, first.locator("[data-nv-gate-origin]").count(),
+            "Im Projektkontext erscheint weiterhin die Herkunfts-Spalte")
+        self.assertEqual(
+            0, first.locator("[data-nv-gate-effective]").count(),
+            "Im Projektkontext erscheint weiterhin die Wirksam-Spalte")
         gate_key = first.get_attribute("data-nv-gate")
         badge = "span[data-nv-gate-override-badge]"
         deviation = self.gate_value_differing_from(
@@ -3427,6 +3621,12 @@ class GatesTest(F34SettingsBrowserTest):
         self.wait_until(
             lambda: rows.count() >= 2, timeout=20,
             message="Die Gates-Tabelle hat weniger als zwei Zeilen")
+        self.assertEqual(
+            0, gates.locator("[data-nv-gate-origin]").count(),
+            "Die Gates-Tabelle zeigt weiterhin die Herkunfts-Spalte")
+        self.assertEqual(
+            0, gates.locator("[data-nv-gate-effective]").count(),
+            "Die Gates-Tabelle zeigt weiterhin die Wirksam-Spalte")
 
         # In mehreren Zeilen abweichende Werte eintragen; die Nutzlast muss
         # danach ALLE Zeilenschlüssel mit genau diesen Werten tragen.
@@ -4715,6 +4915,49 @@ class AccessSectionTest(GH57SettingsBrowserTest):
             "Der Server wurde trotz Abfangens des POSTs beendet")
         self.assert_no_page_errors()
 
+    def test_restart_actions_clear_the_network_details_section(self):
+        """GH-275: zwischen „Dashboard neu starten“ und „Netzwerk
+        (erweitert)“ liegt ein sichtbarer vertikaler Abstand.
+
+        Vorbedingung: Einstellungen offen, Sektion Zugriffssicherheit.
+        Aktion: Geometrie der Neustart-Aktionszeile (``.nv-form-actions`` um
+        ``button[data-nv-action='dashboard-restart']``) und von
+        ``details.nv-access-network`` (Summary „Netzwerk (erweitert)“)
+        messen.
+        Erwartung: Der vertikale Abstand zwischen Aktionszeile und
+        Netzwerk-Sektion ist mindestens 8 px (Korrektur: ``margin-top`` auf
+        ``.nv-access-network``).
+        """
+        self.boot()
+        self.open_settings()
+        section = self.section("access")
+        restart = section.locator(
+            "button[data-nv-action='dashboard-restart']")
+        restart.wait_for(state="visible", timeout=20000)
+        network = section.locator("details.nv-access-network")
+        network.wait_for(state="visible", timeout=20000)
+        summary = network.locator("summary")
+        self.assertRegex(
+            (summary.inner_text() or "").strip(),
+            re.compile(r"Netzwerk|Network", re.I),
+            "Die Netzwerk-Sektion trägt nicht die Summary "
+            "„Netzwerk (erweitert)“")
+        actions_box = restart.evaluate(
+            """node => {
+                 const row = node.closest('.nv-form-actions') || node;
+                 const box = row.getBoundingClientRect();
+                 return {top: box.top, bottom: box.bottom};
+               }""")
+        network_box = network.bounding_box()
+        self.assertIsNotNone(
+            network_box, "Die Netzwerk-Sektion hat keine messbare Position")
+        gap = network_box["y"] - actions_box["bottom"]
+        self.assertGreaterEqual(
+            gap, 8,
+            "Der Abstand zwischen Neustart-Aktionen und „Netzwerk "
+            "(erweitert)“ ist zu klein: " + repr(gap) + " px")
+        self.assert_no_page_errors()
+
 
 class FeaturesSectionTest(GH57SettingsBrowserTest):
     def test_feature_toggle_keeps_scroll_position_and_render_count(self):
@@ -4756,8 +4999,8 @@ class FeaturesSectionTest(GH57SettingsBrowserTest):
 
 
 class GatesSectionTest(GH57SettingsBrowserTest):
-    def test_global_context_is_default_with_editable_values_and_translated_origin(self):
-        """Standardkontext global; Werte editierbar; Herkunft übersetzt."""
+    def test_global_context_is_default_with_editable_values_and_no_origin_column(self):
+        """Standardkontext global; Werte editierbar; keine Herkunfts-Spalte."""
         self.boot()
         self.open_settings()
         section = self.section("gates")
@@ -4772,6 +5015,13 @@ class GatesSectionTest(GH57SettingsBrowserTest):
         self.wait_until(
             lambda: rows.count() >= 1, timeout=20,
             message="Die Gates-Tabelle hat keine Zeilen")
+        headers = [text.strip().lower()
+                   for text in table.locator("th").all_inner_texts()]
+        for forbidden in ("herkunft", "origin", "wirksam", "effective"):
+            self.assertFalse(
+                any(forbidden in header for header in headers),
+                f"Die Gates-Tabelle hat weiterhin eine Spalte "
+                f"{forbidden!r}: {headers}")
         for index in range(rows.count()):
             row = rows.nth(index)
             with self.subTest(gate=row.get_attribute("data-nv-gate")):
@@ -4784,12 +5034,12 @@ class GatesSectionTest(GH57SettingsBrowserTest):
                         " || node.tagName === 'SELECT')"
                         " && !node.readOnly && !node.disabled"),
                     "Der Wert im Global-Kontext ist nicht editierbar")
-                origin = row.locator("[data-nv-gate-origin]")
                 self.assertEqual(
-                    1, origin.count(), "Eine Zeile hat keine Herkunft")
-                self.assertTrue(
-                    (origin.first.inner_text() or "").strip(),
-                    "Die Origin-Spalte ist leer (alter Fehler)")
+                    0, row.locator("[data-nv-gate-origin]").count(),
+                    "Eine Zeile hat noch eine Herkunft")
+                self.assertEqual(
+                    0, row.locator("[data-nv-gate-effective]").count(),
+                    "Eine Zeile hat noch eine Wirksam-Spalte")
 
         widths = self.page.evaluate(
             """() => {
@@ -4805,33 +5055,8 @@ class GatesSectionTest(GH57SettingsBrowserTest):
             widths["table"], 0.9 * widths["inner"],
             "Die Gates-Tabelle nutzt nicht die volle Breite: " + repr(widths))
 
-        origins_en = [
-            (rows.nth(i).locator("[data-nv-gate-origin]").first.inner_text()
-             or "").strip() for i in range(rows.count())]
-        self.api_post("/api/language", {"language": "de"})
-        try:
-            self.page.reload()
-            self.open_settings()
-            rows = self.section("gates").locator(
-                "table[data-nv-gates-table] tr[data-nv-gate]")
-            self.wait_until(
-                lambda: rows.count() >= 1, timeout=20,
-                message="Die Gates-Tabelle fehlt nach dem Sprachwechsel")
-            origins_de = [
-                (rows.nth(i).locator("[data-nv-gate-origin]").first.inner_text()
-                 or "").strip() for i in range(rows.count())]
-        finally:
-            self.api_post("/api/language", {"language": "en"})
-        self.assertTrue(
-            any(text for text in origins_de),
-            "Die Herkunft ist im Deutschen leer")
-        self.assertTrue(
-            any(a != b for a, b in zip(origins_en, origins_de)),
-            "Die Herkunft wird nicht übersetzt: en=%r de=%r"
-            % (origins_en, origins_de))
-
-    def test_project_context_readonly_global_effective_preview_and_save_under_table(self):
-        """Projektkontext: global nur-lesend, Wirksam-Vorschau, Aktionen unten."""
+    def test_project_context_readonly_global_and_save_under_table(self):
+        """Projektkontext: global nur-lesend, kein Wirksam/Herkunft, Aktionen unten."""
         self.boot()
         self.open_settings()
         section = self.section("gates")
@@ -4858,30 +5083,19 @@ class GatesSectionTest(GH57SettingsBrowserTest):
                             "node => node.readOnly || node.disabled"),
                         "Der globale Wert ist im Projektkontext editierbar")
                 self.assertEqual(
-                    1, row.locator("[data-nv-gate-effective]").count(),
-                    "Eine Zeile hat keine Wirksam-Vorschau")
+                    0, row.locator("[data-nv-gate-effective]").count(),
+                    "Eine Zeile hat noch eine Wirksam-Spalte")
                 self.assertEqual(
-                    1, row.locator("[data-nv-gate-origin]").count(),
-                    "Eine Zeile hat keine Herkunft")
+                    0, row.locator("[data-nv-gate-origin]").count(),
+                    "Eine Zeile hat noch eine Herkunft")
 
         retries = table.locator("tr[data-nv-gate='retries']")
         override = retries.locator("[data-nv-gate-override]")
-        effective_before = (
-            retries.locator("[data-nv-gate-effective]").inner_text() or "")
         posts_before = len(self.posts_to("/api/gates"))
         override.fill("5")
-        self.wait_until(
-            lambda: "5" in (retries.locator(
-                "[data-nv-gate-effective]").inner_text() or ""),
-            timeout=10,
-            message="Die Wirksam-Vorschau zeigt den getipsten Wert nicht sofort")
         self.assertEqual(
             posts_before, len(self.posts_to("/api/gates")),
             "Das Tippen des Projektwerts sendet bereits einen POST")
-        self.assertNotEqual(
-            effective_before,
-            retries.locator("[data-nv-gate-effective]").inner_text(),
-            "Die Wirksam-Vorschau ändert sich beim Tippen nicht")
 
         expected_values = {}
         for index in range(rows.count()):
@@ -4973,6 +5187,45 @@ class McpSectionTest(GH57SettingsBrowserTest):
                 "article[data-nv-mcp-server='gh57-server']").count() == 1,
             timeout=20, message="Die neue Server-Karte erscheint nicht")
         self.assert_no_page_errors()
+
+    def test_mcp_editview_form_fields_use_shared_input_style(self):
+        """GH-275: die Eingabefelder des MCP-Formulars in der Edit-View
+        folgen dem gemeinsamen Nova-Eingabestil.
+
+        Vorbedingung: Feature ``mcp`` an, Einstellungen offen.
+        Aktion: „Hinzufügen“ öffnet das Formular; berechnete Stile der
+        Text-/Textarea-Felder mit Referenzen aus ``.nv-card input`` bzw.
+        ``.nv-card textarea`` vergleichen.
+        Erwartung: Rand, Radius, Hintergrund, Innenabstand und Schriftgröße
+        sind für jedes Feld identisch; Text-Inputs stimmen auch in der
+        Schriftart überein, Textareas behalten ihre Monospace-Schrift
+        (Breite wird bewusst nicht geprüft).
+        """
+        self.boot()
+        self.open_settings()
+        section = self.section("mcp")
+        add = section.locator("button[data-nv-action='mcp-add']")
+        add.wait_for(state="visible", timeout=20000)
+        add.click()
+        aside = self.page.locator("aside[data-nv-editview]")
+        aside.wait_for(state="visible", timeout=20000)
+        fields = (
+            ("[data-nv-mcp-name]", "input"),
+            ("[data-nv-mcp-command]", "textarea"),
+            ("[data-nv-mcp-env]", "textarea"),
+            ("[data-nv-mcp-cwd]", "input"),
+            ("[data-nv-mcp-url]", "input"),
+            ("[data-nv-mcp-headers]", "textarea"),
+            ("[data-nv-mcp-timeout]", "input"),
+        )
+        for selector, tag in fields:
+            with self.subTest(field=selector):
+                aside.locator(selector).wait_for(
+                    state="visible", timeout=20000)
+                assert_shared_input_style(
+                    self, self.page,
+                    f"aside[data-nv-editview] {selector}",
+                    "section[data-nv-ssection='mcp']", reference_tag=tag)
 
     def test_state_badge_visible_on_mobile_without_overlap(self):
         """Mobil: Status-Badge immer sichtbar und ohne Überlappung."""

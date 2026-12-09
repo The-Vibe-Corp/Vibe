@@ -1,6 +1,18 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-275",
+   "dateien": [
+    "bin/web/nova-agents.js",
+    "bin/web/nova-evals.js",
+    "bin/web/nova-project-list.js",
+    "bin/web/nova-settings-base.js",
+    "bin/web/nova.css"
+   ],
+   "datum": "2026-12-10",
+   "grund": "GH-275 (UI-Anpassungen): Startseite - Trefferzahl ueberlappt das Suchfeld nicht mehr (negativer Rand entfernt). Agenten-Unterseite - Ueberschrift heisst \"Agenten\" statt \"Agenten & Teams\"; die Hauptnavigation bleibt. Arbeitskarten - bei GitHub-verknuepftem Projekt verlinkt ein kleines Symbol hinter der Ticketnummer das zugehoerige GitHub-Issue fuer alle Typen und Zustaende. Projekt-Einstellungen - das AGENTS.md-Textfeld nutzt die volle Sektionsbreite. Edit-View und Freitext-Antworten folgen dem gemeinsamen Nova-Eingabestil; bewusst abweichende Stellen (Combobox-Suchsymbol, Monospace in Edit-View-Textareas) bleiben. Auswertungen -> Kosten - Paket-/Sitzungszeilen liegen unter aufklappbaren Monatsgruppen (standardmaessig eingeklappt, Monatszeilen unveraendert, Rest \"Ohne Monat\"). Globale AGENTS.md - Hinweis belegt eine eigene Zeile, der Zustand ist eine Nova-Pille. Zugriffssicherheit - Abstand zwischen Neustart-Aktionen und \"Netzwerk (erweitert)\". Schranken - die Spalten \"Herkunft\" (leer) und \"Wirksam\" (doppelt zum Projektwert) sind entfernt. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-264",
    "dateien": [
     "bin/web/nova-agents.js",
@@ -2708,9 +2720,9 @@
    "sha256": "25ec1850cdd7923d7d480d73a03d8f8e2430b961d6695868c28a51e07b5ce180"
   },
   {
-   "bytes": 44346,
+   "bytes": 44322,
    "path": "bin/web/nova-agents.js",
-   "sha256": "1968de3409bdb1b7cf2b897280eeadb86db6fb85a974467626518270014389a7"
+   "sha256": "b889d59d7ebd83cdc1691606f0e3d27b7c3761f5f21acaceae907a04ea6e4071"
   },
   {
    "bytes": 410,
@@ -2733,9 +2745,9 @@
    "sha256": "f2e2811c97466cefec7451c44cd1186eabf216b26cb03415fa208e71ff957594"
   },
   {
-   "bytes": 41634,
+   "bytes": 44579,
    "path": "bin/web/nova-evals.js",
-   "sha256": "23da90c9c7b6087fb81b28a760fa2db28a21708c1b3749e50702debdcb49925d"
+   "sha256": "dd9fc1a933b2cc33acf8c8123f5cb27beafee4d3347eddda20ddf3315691cf95"
   },
   {
    "bytes": 15427,
@@ -2768,9 +2780,9 @@
    "sha256": "d8b6ed29042fe0edf9fc0be0da0c4a9624b23deae1bc3755805943569e4d23f5"
   },
   {
-   "bytes": 19187,
+   "bytes": 21578,
    "path": "bin/web/nova-project-list.js",
-   "sha256": "921fe2999c5a28ccc8a4467165e33a5a8644167f249a8740bb47e476eeb35ece"
+   "sha256": "339e6aa0956cc051d2ba9b27d2c193518b43aa0ac2eafbfe585d15038abfcbc8"
   },
   {
    "bytes": 34286,
@@ -2788,9 +2800,9 @@
    "sha256": "740fbf643ab78f8aedca92747821482584eb9291e89c1b240f6d0b177ce57063"
   },
   {
-   "bytes": 45644,
+   "bytes": 44735,
    "path": "bin/web/nova-settings-base.js",
-   "sha256": "0fe9cf125fa78d22af81f4a7348e9562afd0e5fc2b8017e24c65d2cad98441eb"
+   "sha256": "dea9c19513186b2078e6b317cdea156e5abe0d51548befc347a8b8fdfac6f464"
   },
   {
    "bytes": 29662,
@@ -2813,9 +2825,9 @@
    "sha256": "7584556a9bc4a0a612e3eaf8d94fd4826d5a48a02403d9e1d4f1a3e4b94ef0eb"
   },
   {
-   "bytes": 92068,
+   "bytes": 93427,
    "path": "bin/web/nova.css",
-   "sha256": "edafa2cc0bd12ec5d96f23788f4213332c8b4df4fd3704463a1f739dcaa9690c"
+   "sha256": "4073b00f391ba85db249ba2a1345398336db13f5669d2afa26708d12fde65c68"
   },
   {
    "bytes": 332,
@@ -3216,6 +3228,6 @@
   "VERSION",
   "pyproject.toml"
  ],
- "stand": "2026-12-07",
+ "stand": "2026-12-10",
  "version": 1
 }
