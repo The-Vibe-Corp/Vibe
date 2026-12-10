@@ -128,6 +128,38 @@ function nvpGuideTitle(step) {
   return raw ? tr(raw) : tr('Schritt');
 }
 
+/* GH-278: Ist der Support-Chat verfügbar, entwirft der Vibe-Agent den
+   Leitfaden-Schritt sichtbar im Chat; sonst bleibt der bisherige Weg. */
+function nvpGuideChatAvailable() {
+  return !!(window.NV && NV.chat && typeof NV.chat.assist === 'function'
+    && typeof NV.chat.available === 'function' && NV.chat.available());
+}
+
+function nvpGuideChatPrompt(name, step) {
+  var title = nvpGuideTitle(step);
+  return [
+    tr('Entwirf den Abschnitt „{{title}}“ für die SPEC.md des Projekts {{project}}.',
+      {title: title, project: name}),
+    tr('Leitfrage: ') + String((step && step.question) || ''),
+    tr('Bisheriger Stand:'),
+    String((step && step.value) || '') || tr('(noch leer)'),
+    tr('Erfinde keine Tatsachen und keine Anforderungen. Markiere Unbelegtes ausdrücklich als "UNBEKANNT". Schreibe nur den Fließtext des Abschnitts, ohne Überschrift und ohne Codeblock.')
+  ].join('\n');
+}
+
+function nvpGuideDraftInChat(name, step, stepBox) {
+  NV.chat.assist({
+    kind: 'guide',
+    prompt: nvpGuideChatPrompt(name, step),
+    apply: function (text) {
+      var field = stepBox.querySelector('[data-nv-answer-field]');
+      if (!field) return;
+      field.value = String(text || '');
+      field.focus();
+    }
+  });
+}
+
 function nvpAssistantPanel(name, token, guide) {
   var steps = (guide && guide.steps) || [];
   var statusById = {};
@@ -174,6 +206,10 @@ function nvpAssistantPanel(name, token, guide) {
       }}}, title));
     var buttons = [el('button', {class: 'nv-btn nv-secondary nv-compact', type: 'button',
       on: {click: function () {
+        if (nvpGuideChatAvailable()) {
+          nvpGuideDraftInChat(name, step, stepBox);
+          return;
+        }
         nvpGuideAction(name, token, {action: 'agent', step: id});
       }}}, tr('Mit Agent entwerfen'))];
     if (step.draft) {
@@ -733,10 +769,24 @@ function nvpGithubSection(name, token, github) {
 if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
   VIBE_I18N.extend({
     en: {
-      'Teams pro Arbeitspaket': 'Teams per work package'
+      'Teams pro Arbeitspaket': 'Teams per work package',
+      'Entwirf den Abschnitt „{{title}}“ für die SPEC.md des Projekts {{project}}.':
+        'Draft the “{{title}}” section for the SPEC.md of the project {{project}}.',
+      'Leitfrage: ': 'Guiding question: ',
+      'Bisheriger Stand:': 'Current state:',
+      '(noch leer)': '(still empty)',
+      'Erfinde keine Tatsachen und keine Anforderungen. Markiere Unbelegtes ausdrücklich als "UNBEKANNT". Schreibe nur den Fließtext des Abschnitts, ohne Überschrift und ohne Codeblock.':
+        'Do not invent facts or requirements. Mark anything unproven explicitly as "UNKNOWN". Write only the body text of the section, without a heading and without a code block.'
     },
     de: {
-      'Teams pro Arbeitspaket': 'Teams pro Arbeitspaket'
+      'Teams pro Arbeitspaket': 'Teams pro Arbeitspaket',
+      'Entwirf den Abschnitt „{{title}}“ für die SPEC.md des Projekts {{project}}.':
+        'Entwirf den Abschnitt „{{title}}“ für die SPEC.md des Projekts {{project}}.',
+      'Leitfrage: ': 'Leitfrage: ',
+      'Bisheriger Stand:': 'Bisheriger Stand:',
+      '(noch leer)': '(noch leer)',
+      'Erfinde keine Tatsachen und keine Anforderungen. Markiere Unbelegtes ausdrücklich als "UNBEKANNT". Schreibe nur den Fließtext des Abschnitts, ohne Überschrift und ohne Codeblock.':
+        'Erfinde keine Tatsachen und keine Anforderungen. Markiere Unbelegtes ausdrücklich als "UNBEKANNT". Schreibe nur den Fließtext des Abschnitts, ohne Überschrift und ohne Codeblock.'
     }
   });
 }

@@ -26,6 +26,7 @@ from vibe import (
     vibe_agent_rules,
     vibe_agents,
     vibe_autonomous,
+    vibe_chat,
     vibe_cli,
     vibe_costs,
     vibe_gates,
@@ -1333,6 +1334,7 @@ GET_ROUTES = {
     "/api/priority": Route("_get_priority"),
     "/api/doctor": Route("_get_doctor"),
     "/api/questions": Route("_get_questions"),
+    "/api/chat": Route("_get_chat"),
     "/api/autonomous": Route("_get_autonomous"),
     "/api/harness": Route("_get_harness"),
     "/api/gates": Route("_get_gates"),
@@ -1375,6 +1377,7 @@ POST_ROUTES = {
     "/api/pause": Route("_post_pause"),
     "/api/costs": Route("_post_costs"),
     "/api/questions": Route("_post_questions"),
+    "/api/chat": Route("_post_chat"),
     "/api/autonomous": Route("_post_autonomous"),
     "/api/guide": Route("_post_guide"),
     "/api/agents_file": Route("_post_agents_file"),
@@ -1908,6 +1911,22 @@ class H(BaseHTTPRequestHandler):
     def _get_questions(self, _q):
         return self._send(
             200, {"questions": vibe_questions.open_questions(vibe_paths.current().runtime)}
+        )
+
+    def _get_chat(self, q):
+        runtime = vibe_paths.current().runtime
+        sid = q.get("session", [""])[0]
+        record = vibe_chat.load_session(runtime, sid) if sid else None
+        return self._send(
+            200,
+            {
+                "ok": True,
+                "available": vibe_chat.available(),
+                "vibe_agent": vibe_chat.agent_view(),
+                "sessions": vibe_chat.list_sessions(runtime),
+                "session": vibe_chat.public_session(record),
+                "job": vibe_chat.job_view(sid) if sid else None,
+            },
         )
 
     def _get_autonomous(self, q):
@@ -2482,6 +2501,77 @@ class H(BaseHTTPRequestHandler):
         except ValueError as e:
             ok, msg = False, str(e)
         extra["questions"] = vibe_questions.open_questions(vibe_paths.current().runtime)
+        return ok, msg, extra
+
+    def _post_chat(self, body):
+        """Führt eine Chat-Aktion aus und liefert ``(ok, message, extra)``.
+
+        Erfolgsmeldungen bleiben für die API-Kompatibilität deutsch; jede
+        Ablehnung ergänzt ``extra["code"]`` und ``extra["params"]``, damit die
+        Oberfläche sie unabhängig von der Meldung lokalisieren kann.
+        """
+        runtime = vibe_paths.current().runtime
+        action = str(body.get("action") or "")
+        sid = str(body.get("session") or "")
+        extra = {}
+
+        def fail(code, message, params=None):
+            extra["code"] = code
+            extra["params"] = dict(params or {})
+            return False, message, extra
+
+        try:
+            if action == "new":
+                record = vibe_chat.new_session(runtime)
+                ok, msg = True, "Neue Chat-Session gestartet."
+                extra["session"] = vibe_chat.public_session(record)
+                extra["sessions"] = vibe_chat.list_sessions(runtime)
+            elif action == "select":
+                record = vibe_chat.load_session(runtime, sid)
+                if record is None:
+                    return fail(
+                        "chat.session_unknown",
+                        "Chat-Session nicht gefunden: " + sid,
+                        {"id": sid},
+                    )
+                ok, msg = True, "Chat-Session geladen."
+                extra["session"] = vibe_chat.public_session(record)
+                extra["sessions"] = vibe_chat.list_sessions(runtime)
+            elif action == "send":
+                text = body.get("text")
+                if not vibe_chat.available():
+                    return fail("chat.no_agent", "Kein Vibe-Agent konfiguriert.")
+                if not isinstance(text, str) or not text.strip():
+                    return fail("chat.text_missing", "Nachricht fehlt.")
+                if len(text) > vibe_chat.MAX_TEXT:
+                    return fail("chat.text_too_long", "Nachricht ist zu lang.")
+                current = vibe_chat.job_view(sid)
+                if current is not None and current["state"] == "running":
+                    return fail(
+                        "chat.job_running",
+                        "Für diese Chat-Session läuft bereits ein Auftrag.",
+                    )
+                if vibe_chat.load_session(runtime, sid) is None:
+                    return fail(
+                        "chat.session_unknown",
+                        "Chat-Session nicht gefunden: " + sid,
+                        {"id": sid},
+                    )
+                vibe_chat.append_message(runtime, sid, "user", text.strip())
+                job = vibe_chat.start_job(runtime, sid, text.strip())
+                ok, msg = True, "Nachricht gesendet."
+                extra["session"] = vibe_chat.public_session(vibe_chat.load_session(runtime, sid))
+                extra["job"] = job
+            elif action == "cancel":
+                job = vibe_chat.cancel_job(sid)
+                if job is None:
+                    return fail("chat.no_job", "Kein Auftrag für diese Chat-Session.")
+                ok, msg = True, "Auftrag abgebrochen."
+                extra["job"] = job
+            else:
+                return fail("chat.action_unknown", "Unbekannte Aktion")
+        except ValueError as error:
+            return False, str(error), extra
         return ok, msg, extra
 
     def _post_priority(self, body):
@@ -3615,6 +3705,7 @@ STATIC_FILES = {
     "/static/nova-settings-mcp.js": ("web/nova-settings-mcp.js", "application/javascript"),
     "/static/nova-settings-teams.js": ("web/nova-settings-teams.js", "application/javascript"),
     "/static/nova-boot.js": ("web/nova-boot.js", "application/javascript"),
+    "/static/nova-chat.js": ("web/nova-chat.js", "application/javascript"),
 }
 
 

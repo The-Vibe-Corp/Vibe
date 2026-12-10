@@ -69,6 +69,25 @@ function nvpVerifyDiff(current, proposed) {
   return box;
 }
 
+/* GH-278: Sofern der Support-Chat verfügbar ist, läuft die KI-Hilfe sichtbar
+   über den Chat; der bisherige Backend-Auftrag bleibt der Rückfallweg. */
+function nvpVerifyChatAvailable() {
+  return !!(window.NV && NV.chat && typeof NV.chat.assist === 'function'
+    && typeof NV.chat.available === 'function' && NV.chat.available());
+}
+
+function nvpVerifyAiPrompt(name, key, info, task) {
+  var meta = NVP_VERIFY_META[key];
+  var type = String((info || {}).detected_type || 'generic');
+  return [
+    tr('Entwirf den Prüfbefehl {{env}} für das Projekt {{project}} (Typ: {{type}}).',
+      {env: meta.env, project: name, type: type}),
+    tr('Aufgabe: ') + (String(task || '').trim() || tr('Keine Aufgabe angegeben.')),
+    tr('Gib ausschließlich den fertigen Shell-Befehl in einem Codeblock aus. Das Skript läuft im Projektwurzelverzeichnis und muss bei Fehlern mit einem Exit-Code ungleich 0 enden.'),
+    tr('Höhere Stufen rufen die niedrigeren auf, statt Befehle zu duplizieren. Verwende keine Zugangsdaten, Tokens oder Kennwörter.')
+  ].join('\n');
+}
+
 function nvpVerifyEditor(name, token, key, info) {
   var meta = NVP_VERIFY_META[key];
   var row = ((info || {}).scripts || {})[key] || {};
@@ -197,6 +216,20 @@ function nvpVerifyEditor(name, token, key, info) {
   }
 
   function startAi() {
+    if (nvpVerifyChatAvailable()) {
+      var task = String(aiText.value || '').trim();
+      preview.setAttribute('hidden', '');
+      NV.chat.assist({
+        kind: 'verify',
+        prompt: nvpVerifyAiPrompt(name, key, info, task),
+        apply: function (text) {
+          textarea.value = String(text || '');
+          textarea.dispatchEvent(new Event('input'));
+          toast(tr('Vorschlag in den Editor übernommen.'));
+        }
+      });
+      return;
+    }
     stopPolling();
     aiStart.setAttribute('disabled', '');
     aiCancel.removeAttribute('hidden');
@@ -368,7 +401,16 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Verifikation': 'Verification',
       'Die drei Prüfstufen laufen im Projektordner und enden bei Fehlern mit einem Exit-Code ungleich 0. Höhere Stufen rufen die niedrigeren auf.':
         'The three check levels run in the project root and exit non-zero on failure. Higher levels call the lower ones.',
-      'Prüfbefehle einrichten': 'Set up check commands'
+      'Prüfbefehle einrichten': 'Set up check commands',
+      'Entwirf den Prüfbefehl {{env}} für das Projekt {{project}} (Typ: {{type}}).':
+        'Draft the check command {{env}} for the project {{project}} (type: {{type}}).',
+      'Aufgabe: ': 'Task: ',
+      'Keine Aufgabe angegeben.': 'No task provided.',
+      'Gib ausschließlich den fertigen Shell-Befehl in einem Codeblock aus. Das Skript läuft im Projektwurzelverzeichnis und muss bei Fehlern mit einem Exit-Code ungleich 0 enden.':
+        'Output only the finished shell command in a code block. The script runs in the project root and must exit non-zero on failure.',
+      'Höhere Stufen rufen die niedrigeren auf, statt Befehle zu duplizieren. Verwende keine Zugangsdaten, Tokens oder Kennwörter.':
+        'Higher levels call the lower ones instead of duplicating commands. Do not use credentials, tokens, or passwords.',
+      'Vorschlag in den Editor übernommen.': 'Suggestion applied to the editor.'
     },
     de: {
       'Quick-Prüfung': 'Quick-Prüfung',
@@ -378,7 +420,16 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
         'Erkannter Projekttyp: {{type}} ({{source}})',
       'aus den Einstellungen': 'aus den Einstellungen',
       'aus Markerdatei {{marker}}': 'aus Markerdatei {{marker}}',
-      'Prüfbefehle einrichten': 'Prüfbefehle einrichten'
+      'Prüfbefehle einrichten': 'Prüfbefehle einrichten',
+      'Entwirf den Prüfbefehl {{env}} für das Projekt {{project}} (Typ: {{type}}).':
+        'Entwirf den Prüfbefehl {{env}} für das Projekt {{project}} (Typ: {{type}}).',
+      'Aufgabe: ': 'Aufgabe: ',
+      'Keine Aufgabe angegeben.': 'Keine Aufgabe angegeben.',
+      'Gib ausschließlich den fertigen Shell-Befehl in einem Codeblock aus. Das Skript läuft im Projektwurzelverzeichnis und muss bei Fehlern mit einem Exit-Code ungleich 0 enden.':
+        'Gib ausschließlich den fertigen Shell-Befehl in einem Codeblock aus. Das Skript läuft im Projektwurzelverzeichnis und muss bei Fehlern mit einem Exit-Code ungleich 0 enden.',
+      'Höhere Stufen rufen die niedrigeren auf, statt Befehle zu duplizieren. Verwende keine Zugangsdaten, Tokens oder Kennwörter.':
+        'Höhere Stufen rufen die niedrigeren auf, statt Befehle zu duplizieren. Verwende keine Zugangsdaten, Tokens oder Kennwörter.',
+      'Vorschlag in den Editor übernommen.': 'Vorschlag in den Editor übernommen.'
     }
   });
 }

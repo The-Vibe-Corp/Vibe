@@ -1,0 +1,721 @@
+"""Chat-Oberfläche: Nova als schwebender Support-Chat.
+
+Aufruf: PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright \
+        python3 -m unittest tests.browser.test_chat_ui -v
+
+Der Chat ist nur sichtbar, wenn ein globaler Agent die reservierte Rolle
+``vibe`` trägt (GH-278). Die Abnahme startet das echte Dashboard mit
+isoliertem HOME/VIBE, hängt eine ``opencode``-Attrappe in den PATH und prüft
+die DOM-Zusagen des Vertrags (``data-nv-chat-*``): Öffnen, Minimieren,
+Antwort mit Markdown/Hervorhebung/ internem Link, Sitzungsliste, Fragekarte
+und Lokalisierung.
+"""
+
+import socket
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+WEB = REPO / "bin" / "vibe-web.py"
+
+REASONING_SENTINEL = "INTERNER-DENK-SENTINEL-278"
+
+# Antwort der opencode-Attrappe: Markdown mit fenced bash-Code (Zahlen,
+# Pfad und Zeichenkette liefern Hervorhebungs-Token) und internem Link.
+REPLY_TEXT = (
+    "Hier ist **Nova**, dein Vibe-Support.\n\n"
+    "```bash\n"
+    'echo "hallo" > /tmp/notiz.txt && vibe verify --jobs 4\n'
+    "```\n\n"
+    "Mehr unter [Einstellungen](#/settings)."
+)
+
+FAKE_OPENCODE_TEMPLATE = '''#!/usr/bin/env python3
+"""opencode-Attrappe der Chat-Abnahme: liefert JSON-Ereignisse, kein Netz."""
+import json
+import os
+import sys
+
+REPLY = __REPLY__
+
+
+def record(argv):
+    target = os.environ.get("FAKE_OPENCODE_CALLS", "")
+    if target:
+        with open(target, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(argv, ensure_ascii=False) + "\\n")
+
+
+def emit(event):
+    sys.stdout.write(json.dumps(event, ensure_ascii=False) + "\\n")
+    sys.stdout.flush()
+
+
+def main(argv):
+    record(argv)
+    if argv[:1] == ["--version"]:
+        print("opencode v2.1.4")
+        return 0
+    if argv[:1] == ["models"]:
+        print("opencode/vibe-modell")
+        return 0
+    if argv[:1] != ["run"]:
+        return 2
+    session = "ses_chat_fake"
+    emit({"type": "reasoning",
+          "part": {"text": "__SENTINEL__"},
+          "sessionID": session})
+    emit({"type": "text", "part": {"text": REPLY}, "sessionID": session})
+    flag = os.environ.get("FAKE_OPENCODE_ERROR_FLAG", "")
+    if flag and os.path.exists(flag):
+        return 3
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
+'''
+
+FAKE_OPENCODE = (
+    FAKE_OPENCODE_TEMPLATE.replace("__REPLY__", repr(REPLY_TEXT)).replace(
+        "__SENTINEL__", REASONING_SENTINEL
+    )
+)
+
+VIBE_AGENT = """---
+description: Vibe-Support-Chat
+mode: primary
+model: opencode/vibe-modell
+---
+
+Du bist Nova, der Support-Chat von Vibe.
+"""
+
+
+def free_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+import http.client  # noqa: E402
+import json  # noqa: E402
+import os  # noqa: E402
+import signal  # noqa: E402
+import subprocess  # noqa: E402
+import sys  # noqa: E402
+import tempfile  # noqa: E402
+import time  # noqa: E402
+import unittest  # noqa: E402
+
+_BROWSERS = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+if not _BROWSERS:
+    _DEFAULT = Path.home() / ".cache" / "ms-playwright"
+    if _DEFAULT.is_dir():
+        os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(_DEFAULT)
+
+from playwright.sync_api import Error as PlaywrightError  # noqa: E402
+from playwright.sync_api import sync_playwright  # noqa: E402
+
+CHAT_WAIT = 15
+REPLY_WAIT = 25
+
+
+class ChatUiTest(unittest.TestCase):
+    """Dashboard, Browser, opencode-Attrappe, isoliertes VIBE-Root."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.root = Path(cls.tmp.name)
+        cls.home = cls.root / "home"
+        cls.agents_dir = cls.home / ".config" / "opencode" / "agents"
+        cls.agents_dir.mkdir(parents=True)
+        cls.state = cls.root / "_state"
+        cls.state.mkdir()
+        cls.log_dir = cls.root / "_logs"
+        cls.log_dir.mkdir()
+        cls.fakebin = cls.root / "fakebin"
+        cls.fakebin.mkdir()
+        cls.calls = cls.fakebin / "opencode.calls.jsonl"
+        fake = cls.fakebin / "opencode"
+        fake.write_text(FAKE_OPENCODE, encoding="utf-8")
+        fake.chmod(0o755)
+        (cls.root / "tmp").mkdir()
+        (cls.root / "tmux").mkdir()
+
+        cls.port = free_port()
+        env = os.environ.copy()
+        for key in list(env):
+            if key.startswith("VIBE") or key.startswith("SANDBOX") or key in (
+                    "TMUX", "TMUX_PANE"):
+                env.pop(key, None)
+        env.update({
+            "VIBE": str(cls.root),
+            "VIBE_NO_CONTAINER": "1",
+            "VIBE_UI_PORT": str(cls.port),
+            "VIBE_STATE": str(cls.state),
+            "VIBE_RUNTIME": str(cls.log_dir),
+            "HOME": str(cls.home),
+            "TMPDIR": str(cls.root / "tmp"),
+            "TMUX_TMPDIR": str(cls.root / "tmux"),
+            "VIBE_CONFIG_FILE": str(
+                cls.home / ".config" / "vibe" / "config.json"),
+            "PATH": str(cls.fakebin) + os.pathsep + env.get("PATH", ""),
+            "FAKE_OPENCODE_CALLS": str(cls.calls),
+            "FAKE_OPENCODE_ERROR_FLAG": str(cls.fakebin / "error.flag"),
+            "PYTHONDONTWRITEBYTECODE": "1",
+        })
+        cls.env = env
+        cls.server_log = open(cls.root / "web-server.log", "w", encoding="utf-8")
+        cls.proc = subprocess.Popen(
+            [sys.executable, str(WEB)], env=env,
+            stdout=cls.server_log, stderr=subprocess.STDOUT, text=True,
+            start_new_session=True)
+        cls.pgid = os.getpgid(cls.proc.pid)
+        token_file = cls.log_dir / "web.token"
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            if token_file.exists():
+                try:
+                    with socket.create_connection(
+                            ("127.0.0.1", cls.port), timeout=0.5):
+                        break
+                except OSError:
+                    pass
+            if cls.proc.poll() is not None:
+                raise AssertionError(
+                    "vibe-web wurde vorzeitig beendet: "
+                    + (cls.root / "web-server.log").read_text(
+                        encoding="utf-8", errors="replace"))
+            time.sleep(0.05)
+        else:
+            raise AssertionError("vibe-web ist nicht erreichbar")
+        cls.token = token_file.read_text(encoding="utf-8").strip()
+        cls.base = f"http://127.0.0.1:{cls.port}"
+        cls.playwright = sync_playwright().start()
+        cls.browser = cls.playwright.chromium.launch(headless=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        try:
+            cls.browser.close()
+            cls.playwright.stop()
+        finally:
+            if cls.proc.poll() is None:
+                cls.proc.terminate()
+                try:
+                    cls.proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    cls.proc.kill()
+                    cls.proc.wait()
+            try:
+                os.killpg(cls.pgid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            cls.server_log.close()
+            cls.tmp.cleanup()
+
+    # ---------- Umgebung je Test ----------
+
+    def setUp(self):
+        self._reset_fixture()
+        self.page_errors = []
+        self.context = self.browser.new_context(
+            viewport={"width": 1400, "height": 900})
+        self.page = self.context.new_page()
+        self.page.on("pageerror",
+                     lambda error: self.page_errors.append(str(error)))
+
+    def tearDown(self):
+        self.page.close()
+        self.context.close()
+
+    def _reset_fixture(self):
+        """Agenten-, Profil- und Laufzeit-Fixture neu schreiben."""
+        for item in self.agents_dir.glob("*.md"):
+            item.unlink()
+        (self.agents_dir / "vibe-agent.md").write_text(
+            VIBE_AGENT, encoding="utf-8")
+        self.write_profiles({"vibe-agent": "vibe"})
+        for folder in (self.log_dir / "chat", self.log_dir / "questions"):
+            if folder.exists():
+                for item in folder.iterdir():
+                    if item.is_file():
+                        item.unlink()
+        if self.calls.exists():
+            self.calls.unlink()
+        if (self.fakebin / "error.flag").exists():
+            (self.fakebin / "error.flag").unlink()
+
+    # ---------- Helfer ----------
+
+    def write_profiles(self, rollen):
+        (self.state / "profiles.json").write_text(
+            json.dumps({"rollen": rollen}, ensure_ascii=False), encoding="utf-8")
+
+    def write_session(self, sid, title, mtime, messages=None):
+        """Sitzungsdatei im vertraglichen Laufzeitformat anlegen."""
+        folder = self.log_dir / "chat"
+        folder.mkdir(parents=True, exist_ok=True)
+        record = {
+            "id": sid,
+            "title": title,
+            "created": "2026-12-10T09:00:00Z",
+            "updated": "2026-12-10T09:05:00Z",
+            "opencode_session": "",
+            "messages": messages or [],
+        }
+        path = folder / (sid + ".json")
+        path.write_text(
+            json.dumps(record, ensure_ascii=False, indent=1) + "\n",
+            encoding="utf-8")
+        os.utime(path, (mtime, mtime))
+
+    def write_question(self, qid, text, options, free_text=True):
+        folder = self.log_dir / "questions"
+        folder.mkdir(parents=True, exist_ok=True)
+        record = {
+            "id": qid,
+            "project": "proj",
+            "agent": "vibe-agent",
+            "text": text,
+            "options": options,
+            "free_text": free_text,
+            "created": "2026-12-10T09:00:00Z",
+        }
+        (folder / (qid + ".json")).write_text(
+            json.dumps(record, ensure_ascii=False, indent=1) + "\n",
+            encoding="utf-8")
+
+    def answer_file(self, qid):
+        return self.log_dir / "questions" / (qid + ".answer.json")
+
+    def chat_sessions(self):
+        folder = self.log_dir / "chat"
+        return sorted(folder.glob("c*.json")) if folder.exists() else []
+
+    def chat_root(self):
+        return self.page.locator("div.nv-chat[data-nv-chat]")
+
+    def chat_state(self):
+        root = self.chat_root()
+        if root.count() == 0:
+            return None
+        return root.get_attribute("data-nv-chat-state")
+
+    def session_select(self):
+        return self.page.locator("select[data-nv-chat-sessions]")
+
+    def messages(self):
+        return self.page.locator(
+            "article.nv-chat-msg[data-nv-chat-message]")
+
+    def messages_text(self):
+        area = self.page.locator("[data-nv-chat-messages]")
+        return area.inner_text() if area.count() else ""
+
+    def wait_until(self, predicate, timeout=CHAT_WAIT,
+                   message="Bedingung nicht erfüllt"):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                if predicate():
+                    return
+            except PlaywrightError:
+                pass
+            self.page.wait_for_timeout(100)
+        self.fail(message)
+
+    def boot(self):
+        self.page.goto(self.base + "/#t=" + self.token)
+        self.page.locator("main#nv-main[data-nv-view='home']").wait_for(
+            state="visible", timeout=25000)
+
+    def wait_for_text(self, locator, expected, timeout=CHAT_WAIT, message=""):
+        """Wartet auf ``expected`` im Text; der Fehler nennt den letzten Stand."""
+        deadline = time.time() + timeout
+        last = ""
+        while time.time() < deadline:
+            try:
+                if locator.count():
+                    last = locator.first.inner_text() or ""
+                    if expected in last:
+                        return last
+            except PlaywrightError:
+                pass
+            self.page.wait_for_timeout(100)
+        self.fail(
+            (message or "Text nicht erschienen")
+            + ": erwartet " + repr(expected) + ", zuletzt " + repr(last))
+
+    def open_chat(self):
+        """Startseite öffnen und den Chat sicher im Zustand ``open`` halten."""
+        self.boot()
+        self.ensure_chat_open()
+
+    def ensure_chat_open(self):
+        """Chat nach einem bereits geladenen Dokument öffnen (oder offen lassen)."""
+        self.chat_root().wait_for(state="attached", timeout=CHAT_WAIT * 1000)
+        if self.chat_state() != "open":
+            launcher = self.page.locator("button[data-nv-chat-launcher]")
+            launcher.wait_for(state="visible", timeout=CHAT_WAIT * 1000)
+            launcher.click()
+        self.wait_until(
+            lambda: self.chat_state() == "open",
+            timeout=CHAT_WAIT,
+            message="Der Chat öffnet sich nicht (data-nv-chat-state != open)")
+
+    def send(self, text):
+        field = self.page.locator("textarea[data-nv-chat-input]")
+        field.wait_for(state="visible", timeout=CHAT_WAIT * 1000)
+        field.fill(text)
+        self.page.locator("button[data-nv-chat-send]").click()
+
+    def post_language(self, lang):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.request(
+                "POST", "/api/language",
+                body=json.dumps({"language": lang}).encode("utf-8"),
+                headers={
+                    "Host": f"127.0.0.1:{self.port}",
+                    "X-Token": self.token,
+                    "Content-Type": "application/json",
+                })
+            conn.getresponse().read()
+        finally:
+            conn.close()
+
+    def chat_texts(self):
+        """Sichtbare, lokalisierte Chat-Texte für den Sprachvergleich."""
+        title = self.page.locator("[data-nv-chat-title]")
+        launcher = self.page.locator("button[data-nv-chat-launcher]")
+        field = self.page.locator("textarea[data-nv-chat-input]")
+        return {
+            "title": title.inner_text().strip() if title.count() else "",
+            "launcher": (launcher.get_attribute("aria-label") or "").strip()
+                        if launcher.count() else "",
+            "placeholder": (field.get_attribute("placeholder") or "").strip()
+                           if field.count() else "",
+        }
+
+    def assert_no_page_errors(self):
+        self.assertEqual(
+            [], self.page_errors, "Die Oberfläche erzeugte JavaScript-Fehler")
+
+    # ---------- Fälle ----------
+
+    def test_chat_is_hidden_without_a_vibe_agent(self):
+        """Vorbedingung: profiles.json enthält keine Rolle ``vibe``.
+
+        Aktion: Oberfläche starten.
+
+        Erwartung: Die Chat-Wurzel ``div.nv-chat[data-nv-chat]`` existiert,
+        ist aber ``hidden`` und im Zustand ``closed``; der Launcher ist nicht
+        sichtbar und es wird keine Chat-Sitzung angelegt. Ohne den universellen
+        Vibe-Agenten steht der Chat nicht zur Verfügung (Ticket).
+        """
+        self.write_profiles({})
+
+        self.boot()
+
+        root = self.chat_root()
+        root.wait_for(state="attached", timeout=CHAT_WAIT * 1000)
+        self.assertEqual("closed", root.get_attribute("data-nv-chat-state") or "closed")
+        self.assertIsNotNone(
+            root.get_attribute("hidden"),
+            "Ohne Vibe-Agenten muss die Chat-Wurzel verborgen sein")
+        self.assertFalse(
+            self.page.locator("button[data-nv-chat-launcher]").is_visible(),
+            "Ohne Vibe-Agenten darf der Launcher nicht sichtbar sein")
+        self.assertEqual([], self.chat_sessions(), "Ohne Agent darf keine Sitzung entstehen")
+        self.assert_no_page_errors()
+
+    def test_launcher_is_visible_with_a_vibe_agent_and_open_starts_a_session(self):
+        """Vorbedingung: globaler Agent ``vibe-agent`` mit Rolle ``vibe``.
+
+        Aktion: Startseite öffnen und den Launcher klicken.
+
+        Erwartung: Der Launcher ``button[data-nv-chat-launcher]`` ist sichtbar,
+        der Zustand wechselt zu ``open``, das Panel erscheint, und genau eine
+        neue Chat-Sitzung liegt in ``<runtime>/chat`` samt Sitzungsauswahl.
+        """
+        self.boot()
+
+        launcher = self.page.locator("button[data-nv-chat-launcher]")
+        launcher.wait_for(state="visible", timeout=CHAT_WAIT * 1000)
+        self.assertEqual("closed", self.chat_state() or "closed")
+
+        launcher.click()
+
+        self.wait_until(lambda: self.chat_state() == "open")
+        self.assertTrue(
+            self.page.locator("section[data-nv-chat-panel]").is_visible(),
+            "Das Chat-Panel ist nicht sichtbar")
+        self.wait_until(
+            lambda: len(self.chat_sessions()) == 1,
+            message="Das Öffnen startet keine neue Chat-Sitzung")
+        select = self.session_select()
+        self.wait_until(
+            lambda: select.locator("option").count() == 1,
+            message="Die Sitzungsauswahl zeigt die neue Sitzung nicht")
+        self.assert_no_page_errors()
+
+    def test_minimize_and_maximize_keep_the_messages(self):
+        """Vorbedingung: Chat offen mit einer gesendeten Nachricht.
+
+        Aktion: Minimieren ``button[data-nv-chat-minimize]``, dann über den
+        Launcher wieder öffnen.
+
+        Erwartung: Der Zustand geht ``open`` → ``min`` → ``open``; die Zahl der
+        Nachrichten und der Bestand der Chat-Sitzungen bleiben unverändert
+        (keine neue Sitzung, kein Verlust).
+        """
+        self.open_chat()
+        self.send("Bitte hilf mir")
+        self.wait_until(
+            lambda: self.messages().count() >= 2,
+            timeout=REPLY_WAIT,
+            message="Die Antwort erscheint nicht")
+        before_messages = self.messages().count()
+        before_sessions = [path.name for path in self.chat_sessions()]
+
+        self.page.locator("button[data-nv-chat-minimize]").click()
+        self.wait_until(lambda: self.chat_state() == "min")
+
+        launcher = self.page.locator("button[data-nv-chat-launcher]")
+        launcher.wait_for(state="visible", timeout=CHAT_WAIT * 1000)
+        launcher.click()
+        self.wait_until(lambda: self.chat_state() == "open")
+
+        self.assertEqual(before_messages, self.messages().count())
+        self.assertEqual(before_sessions, [path.name for path in self.chat_sessions()])
+        self.assert_no_page_errors()
+
+    def test_send_shows_reply_with_highlighting_link_and_without_reasoning(self):
+        """Vorbedingung: Chat offen, opencode-Attrappe liefert Reasoning- und
+        Text-Ereignis.
+
+        Aktion: Nachricht senden, Antwort abwarten, Code und Link prüfen, den
+        internen Link ``#/settings`` klicken.
+
+        Erwartung: Die Assistenten-Antwort ist lesbarer Markdown mit
+        ``pre.nv-chat-code > code`` und mindestens einem ``hl-*``-Span; der
+        Link ``a[data-nv-chat-link]`` navigiert zur Einstellungsansicht; der
+        Reasoning-Sentinel erscheint nirgends. Der opencode-Aufruf nutzt den
+        vertraglichen Befehl (``--format json``, ``--agent``), ohne
+        ``--session`` beim ersten Auftrag.
+        """
+        self.open_chat()
+
+        self.send("Wie prüfe ich das?")
+
+        self.wait_until(
+            lambda: "Wie prüfe ich das?" in self.messages_text(),
+            message="Die gesendete Nachricht erscheint nicht")
+        self.wait_until(
+            lambda: "Hier ist" in self.messages_text(),
+            timeout=REPLY_WAIT,
+            message="Die Antwort der Attrappe erscheint nicht")
+        assistant = self.page.locator(
+            "article.nv-chat-msg[data-nv-chat-message][data-role='assistant']")
+        self.assertGreaterEqual(assistant.count(), 1)
+
+        code = self.page.locator("pre.nv-chat-code > code")
+        code.first.wait_for(state="visible", timeout=CHAT_WAIT * 1000)
+        spans = code.first.locator("span")
+        self.assertGreater(spans.count(), 0, "Der Codeblock ist nicht hervorgehoben")
+        classes = spans.evaluate_all("nodes => nodes.map(node => node.className)")
+        self.assertTrue(
+            any(name.startswith("hl-")
+                for value in classes for name in value.split()),
+            "Kein Hervorhebungs-Token (hl-*) im Codeblock: " + repr(classes))
+
+        link = self.page.locator("a[data-nv-chat-link][href='#/settings']")
+        link.first.wait_for(state="visible", timeout=CHAT_WAIT * 1000)
+        link.first.click()
+        self.page.locator(
+            "main#nv-main[data-nv-view='settings']").wait_for(
+                state="visible", timeout=25000)
+        self.assertIn("#/settings", self.page.evaluate("() => location.hash"))
+        self.assertTrue(
+            self.chat_root().is_visible(),
+            "Der Chat verschwindet beim Ansichtswechsel")
+
+        self.assertNotIn(
+            REASONING_SENTINEL, self.messages_text(),
+            "Reasoning wurde in der Oberfläche angezeigt")
+
+        calls = [
+            json.loads(line)
+            for line in self.calls.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        runs = [argv for argv in calls if argv[:1] == ["run"]]
+        self.assertEqual(1, len(runs), "Es wurde nicht genau ein Agentenlauf gestartet")
+        argv = runs[0]
+        self.assertIn("--format", argv)
+        self.assertEqual("json", argv[argv.index("--format") + 1])
+        self.assertIn("--agent", argv)
+        self.assertEqual("vibe-agent", argv[argv.index("--agent") + 1])
+        self.assertNotIn("--session", argv)
+        self.assert_no_page_errors()
+
+    def test_session_list_keeps_only_the_last_five_sessions(self):
+        """Vorbedingung: sechs ältere Sitzungsdateien mit gestaffelter Zeit.
+
+        Aktion: Chat öffnen (legt die neueste Sitzung an).
+
+        Erwartung: ``select[data-nv-chat-sessions]`` bietet genau fünf Optionen;
+        die zwei ältesten Titel fehlen, der neueste alte Titel ist vorhanden.
+        Die letzten fünf Sitzungen bleiben gespeichert, ältere werden
+        aufgeräumt (Ticket).
+        """
+        now = time.time()
+        for index in range(1, 7):
+            self.write_session(
+                "c%012x" % index,
+                "Alt-" + str(index),
+                now - 1000 + index,
+                [{"id": "m1", "role": "user", "text": "x", "at": ""}],
+            )
+
+        self.open_chat()
+
+        select = self.session_select()
+        self.wait_until(
+            lambda: select.locator("option").count() == 5,
+            message="Die Sitzungsauswahl zeigt nicht genau fünf Sitzungen")
+        titles = " | ".join(select.locator("option").all_inner_texts())
+        self.assertNotIn("Alt-1", titles)
+        self.assertNotIn("Alt-2", titles)
+        self.assertIn("Alt-6", titles)
+        self.assert_no_page_errors()
+
+    def test_question_card_shows_options_and_free_text_and_answers_via_api(self):
+        """Vorbedingung: zwei offene Rückfragen im Laufzeitordner (eine mit
+        Auswahl, eine nur mit Freitext).
+
+        Aktion: Chat öffnen, Option ``data-option-index=1`` klicken, danach die
+        Freitext-Antwort eingeben und senden.
+
+        Erwartung: ``div[data-nv-chat-question]`` zeigt je eine
+        ``button[data-nv-chat-option]`` pro Auswahl sowie
+        ``input[data-nv-chat-answer]`` und ``button[data-nv-chat-answer-send]``;
+        beide Antworten landen über ``POST /api/questions`` als
+        ``<id>.answer.json`` (Option 1 = „Blau“, Freitext wörtlich).
+        """
+        first = "qab12cd34ef56"
+        second = "q0f1e2d3c4b5a"
+        self.write_question(first, "Welche Farbe?", ["Rot", "Blau"])
+
+        self.open_chat()
+
+        card = self.page.locator(
+            f"div[data-nv-chat-question][data-question-id='{first}']")
+        card.wait_for(state="visible", timeout=CHAT_WAIT * 1000)
+        options = card.locator("button[data-nv-chat-option]")
+        self.assertEqual(2, options.count())
+        self.assertEqual(
+            ["0", "1"],
+            options.evaluate_all(
+                "nodes => nodes.map(node => node.getAttribute('data-option-index'))"))
+        self.assertTrue(
+            card.locator("input[data-nv-chat-answer]").is_visible(),
+            "Das Freitextfeld der Frage fehlt")
+        self.assertTrue(
+            card.locator("button[data-nv-chat-answer-send]").is_visible(),
+            "Der Senden-Knopf der Freitext-Antwort fehlt")
+
+        options.nth(1).click()
+        self.wait_until(
+            self.answer_file(first).exists,
+            message="Die Options-Antwort wurde nicht über die API gespeichert")
+        answer = json.loads(self.answer_file(first).read_text(encoding="utf-8"))
+        self.assertEqual(1, answer["option"])
+        self.assertEqual("Blau", answer["option_text"])
+
+        self.write_question(second, "Wie lautet der Name?", [], free_text=True)
+        second_card = self.page.locator(
+            f"div[data-nv-chat-question][data-question-id='{second}']")
+        second_card.wait_for(state="visible", timeout=REPLY_WAIT * 1000)
+        second_card.locator("input[data-nv-chat-answer]").fill("Willkommen")
+        second_card.locator("button[data-nv-chat-answer-send]").click()
+        self.wait_until(
+            self.answer_file(second).exists,
+            message="Die Freitext-Antwort wurde nicht über die API gespeichert")
+        self.assertEqual(
+            "Willkommen",
+            json.loads(self.answer_file(second).read_text(encoding="utf-8"))["text"])
+        self.assert_no_page_errors()
+
+    def test_chat_texts_switch_between_german_and_english(self):
+        """Vorbedingung: Chat verfügbar, Sprache Englisch gespeichert.
+
+        Aktion: Chat öffnen, Texte lesen; Sprache auf Deutsch stellen und neu
+        laden; erneut lesen.
+
+        Erwartung: Alle erfassten Texte sind gefüllt und mindestens einer
+        unterscheidet sich zwischen Englisch und Deutsch (vollständige
+        Lokalisierung, Ticket).
+        """
+        self.post_language("en")
+        self.open_chat()
+        english = self.chat_texts()
+
+        self.post_language("de")
+        # Nach dem ersten Laden ist der Token-Hash verbraucht; ein erneutes
+        # goto mit anderem Fragment wäre nur eine Same-Document-Navigation
+        # ohne Neuladen. Deshalb ausdrücklich neu laden und den Chat erneut
+        # öffnen, bevor die deutschen Texte gelesen werden.
+        self.page.reload()
+        self.page.locator("main#nv-main[data-nv-view='home']").wait_for(
+            state="visible", timeout=25000)
+        self.ensure_chat_open()
+        german = self.chat_texts()
+
+        for key, value in english.items():
+            with self.subTest(language="en", text=key):
+                self.assertTrue(value, f"Englischer Text fehlt: {key}")
+        for key, value in german.items():
+            with self.subTest(language="de", text=key):
+                self.assertTrue(value, f"Deutscher Text fehlt: {key}")
+        self.assertNotEqual(
+            english, german,
+            "Die Chat-Texte unterscheiden sich nicht zwischen Englisch und "
+            "Deutsch: " + repr((english, german)))
+        self.assert_no_page_errors()
+
+    def test_english_error_statuses_are_localized(self):
+        """Vorbedingung: Sprache Englisch; Chat verfügbar.
+
+        Aktion: Zuerst eine Nachricht über ``MAX_TEXT`` (8000 Zeichen) senden
+        (POST-Ablehnung), dann mit gesetzter Fehlermarkierung erneut senden,
+        sodass die opencode-Attrappe mit Code 3 endet.
+
+        Erwartung: ``[data-nv-chat-status]`` zeigt englische Texte
+        („Message is too long.“, „The agent exited with an error (exit 3).“)
+        und nicht die deutschen Quelltexte. Damit ist die Lokalisierung auch
+        auf Fehlerpfaden belegt, nicht nur beim normalen Rendern (Review,
+        Medium).
+        """
+        self.post_language("en")
+        self.open_chat()
+        status = self.page.locator("[data-nv-chat-status]")
+
+        self.send("x" * 8001)
+        text = self.wait_for_text(status, "Message is too long.")
+        self.assertNotIn("Nachricht ist zu lang.", text)
+
+        flag = self.fakebin / "error.flag"
+        flag.write_text("1", encoding="utf-8")
+        self.addCleanup(lambda: flag.unlink(missing_ok=True))
+        self.send("Bitte prüfen")
+        text = self.wait_for_text(
+            status, "The agent exited with an error (exit 3).", timeout=REPLY_WAIT)
+        self.assertNotIn("Der Agent endete mit Fehler", text)
+        self.assert_no_page_errors()
+
+
+if __name__ == "__main__":
+    unittest.main()

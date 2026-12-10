@@ -1,0 +1,96 @@
+# Support chat
+
+Status: current as of 2026-12-10 (vibe 0.21.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
+History: see the ticket records linked at the end.
+
+The dashboard embeds a floating support chat that talks to the universal Vibe agent.
+It is a global overlay, not a view: it lives next to `#nv-main` and keeps its
+conversation, size and scroll position when the user switches views.
+
+## Availability
+
+- The chat exists only while a global agent holds the reserved `vibe` role
+  (`vibe_agents.vibe_agent_name()`). Without that agent the widget is hidden and
+  the API reports `available: false`; no session is created.
+- The agent's configured model is used for the chat. A missing model is reported
+  by the agent status but does not invent a model ID.
+
+## Layout and interaction
+
+- A launcher button sits at the bottom right. Opening it from the closed state
+  starts a new session; minimizing keeps the session and reduces the widget to a
+  compact pill, so as little UI as possible is covered.
+- The panel has a header (title, new session, minimize, close), a session
+  selector, the message log, open questions, an optional apply area, the
+  composer, and a status line.
+- The widget is styled with the Nova design tokens and follows light, dark and
+  accent themes. The chat is fully localized (German source keys, English
+  translations).
+
+## Sessions
+
+- Each conversation is one JSON file under `<runtime>/chat/<id>.json`.
+- The last five sessions are kept; older ones are deleted automatically when a
+  session is listed or created.
+- Opening the chat from the closed state starts a new session. The user can
+  start another one with the new-session button or resume one of the stored
+  sessions from the selector.
+- A session remembers the opencode session ID, so continuing a stored session
+  continues the agent conversation instead of starting from scratch.
+
+## Agent jobs
+
+- Sending a message starts `opencode run --standalone --auto --thinking
+  --format json --agent <vibe agent> [--model ...] [--session ...] <text>` in the
+  runtime directory as a background job.
+- Only one job runs per chat session. The job has a timeout and is stopped as a
+  process group; a cancel action is available through the API.
+- The JSON event stream is parsed line by line. Only `text` and `error` parts
+  are stored as assistant messages. Reasoning/thinking parts are discarded and
+  never reach the transcript or the UI.
+- The agent process inherits the runtime environment, so it can use the same
+  Vibe configuration and ask questions through the existing question store.
+
+## Questions and answers
+
+- Open agent questions from `$VIBE_RUNTIME/questions` appear inside the chat.
+- Each question renders its suggested options as buttons plus a free-text field
+  when the question allows free text. Answers use the existing
+  `POST /api/questions` endpoint (zero-based option index or text).
+- Answered questions disappear from the chat and from the shared question
+  banner/mailbox.
+
+## Rendering
+
+- Assistant messages are rendered as Markdown: headings, paragraphs, lists,
+  blockquotes, inline code, bold/italic and links.
+- Fenced code blocks are highlighted locally by a small tokenizer for bash,
+  Python, JavaScript, JSON and a generic fallback. Everything is built from DOM
+  text nodes and spans; agent output is never interpreted as HTML.
+- Internal Vibe links (`#/settings`, `#/project/<name>/...`, ...) navigate in
+  the dashboard via `NV.navigate`. External links open in a new tab.
+- A `[Denken]`/`[Thinking]` line is filtered client-side as a second guard.
+
+## AI-assisted UI functions
+
+- Existing AI-assisted entry points run through the chat when it is available:
+  the verify-script suggestion in the project verification settings and the
+  "draft with agent" step of the project assistant.
+- The chat shows the running task, and when the reply is complete an apply
+  button transfers the proposal (preferring the last code block) back to the
+  originating field. The old backend job remains the fallback when the chat is
+  not available.
+
+## Limits
+
+- Messages are limited to 8000 characters, jobs time out after 300 seconds, and
+  a session has at most one running job.
+- Chat session files are written with owner-only permissions through the shared
+  storage layer; prompts and model credentials are never returned by the API.
+- The chat does not run Vibe commands on its own; it can only do what the
+  configured Vibe agent is allowed to do.
+
+## History
+
+- `GH-278` introduced the floating support chat, its session store, the chat API
+  and the routing of existing AI-assisted fields through the chat.

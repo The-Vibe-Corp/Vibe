@@ -57,6 +57,8 @@ PACKAGE_FILES = (
     "vibe_gates.py",
     "vibe_runs.py",
     "vibe_packages.py",
+    # GH-278: Support-Chat als eigenes Backend-Modul hinter /api/chat.
+    "vibe_chat.py",
     "vibe_web.py",
     "vibe_mcp.py",
     "vibe_opencode.py",
@@ -113,6 +115,7 @@ WEB_FILES = (
     "nova-project-core.js", "nova-project-list.js", "nova-project-actions.js",
     "nova-project-status.js", "nova-project-detail.js", "nova-project-verify.js",
     "nova-settings-base.js", "nova-models.js", "nova-settings-mcp.js",
+    "nova-chat.js",
     "nova-boot.js",
 )
 RUNTIME_FILES = ("vibe.json", "models.json", "profiles.json", "costs.json")

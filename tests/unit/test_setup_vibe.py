@@ -58,6 +58,7 @@ PACKAGE_FILES = (
     "vibe_agent_rules.py",
     "vibe_agents.py",
     "vibe_autonomous.py",
+    "vibe_chat.py",
     "vibe_cli.py",
     "vibe_cli_github.py",
     "vibe_cli_run.py",
@@ -115,6 +116,8 @@ WEB_FILES = (
     "nova-project-verify.js",
     "nova-settings-base.js", "nova-models.js", "nova-settings-mcp.js",
     "nova-settings-teams.js",
+    # GH-278: der Support-Chat wird als eigene Webdatei ausgeliefert.
+    "nova-chat.js",
     "nova-boot.js",
 )
 
