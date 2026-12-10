@@ -1,6 +1,7 @@
-"""English i18n coverage for the dashboard web assets.
+"""i18n coverage for the dashboard web assets.
 
-Every literal ``tr('German source text')`` call in ``bin/web/*.js`` must have
+English coverage (``EnglishTranslationCoverageTest``): every literal
+``tr('German source text')`` call in ``bin/web/*.js`` must have
 an entry in the *effective* English dictionary. Dynamic/non-literal tr()
 calls are deliberately skipped. The check is static (no Node VM, no browser)
 and stays stable when translations or views are added.
@@ -19,6 +20,15 @@ technical terms such as URL, Status, Header, Default, Agent, Git); most of
 them already exist as identity entries in the dictionary above and therefore
 need no special treatment. Only strings that are genuinely absent from every
 English source and must stay identical are listed in ALLOW_LIST.
+
+German coverage of the verify-scripts module
+(``VerifyModuleGermanCoverageTest``): every German source key in the module's
+``VIBE_I18N.extend`` ``en`` object must also have an entry in the same block's
+``de`` object, so German mode never falls back to the English dictionary
+(``t()`` in ``bin/web/i18n-core.js`` uses English as its fallback). A ``de``
+value must not be empty, and where ``en`` contains a real English translation
+(``en[key] != key``) the ``de`` value must not be that English text. German
+rewording is allowed; only English leakage and empty values are rejected.
 
 Call: python3 -m unittest tests.unit.test_i18n_coverage -v
 """
@@ -214,6 +224,30 @@ def _set_attr_tx_keys():
     return used
 
 
+VERIFY_MODULE = "nova-project-verify.js"
+
+
+def _verify_extend_entries():
+    """Return the ``en`` and ``de`` key/value maps of the verify extend block.
+
+    ``nova-project-verify.js`` registers its texts through a single
+    ``VIBE_I18N.extend({ en: {...}, de: {...} })`` call near the end of the
+    file. Both objects are parsed from that same call, so the check stays
+    scoped to this module and ignores every other German dictionary.
+    """
+    text = (WEB / VERIFY_MODULE).read_text(encoding="utf-8")
+    for call in re.finditer(r"(?:VIBE_I18N\.)?extend\s*\(\s*\{", text):
+        tail = text[call.end():]
+        en_marker = re.search(r"\ben\s*:\s*\{", tail)
+        de_marker = re.search(r"\bde\s*:\s*\{", tail)
+        if not en_marker or not de_marker:
+            continue
+        en_entries = dict(_pairs(_object_after(tail, en_marker.start())))
+        de_entries = dict(_pairs(_object_after(tail, de_marker.start())))
+        return en_entries, de_entries
+    return {}, {}
+
+
 class EnglishTranslationCoverageTest(unittest.TestCase):
     """Literal UI strings used by the web app resolve in English mode."""
 
@@ -272,6 +306,49 @@ class EnglishTranslationCoverageTest(unittest.TestCase):
         self.assertEqual(
             [], missing,
             "setAttrTx keys without an English entry:\n" + "\n".join(missing),
+        )
+
+
+class VerifyModuleGermanCoverageTest(unittest.TestCase):
+    """Verify-scripts UI strings resolve in German mode."""
+
+    def test_every_verify_english_key_has_a_german_entry(self):
+        """Precondition: the verify module's single VIBE_I18N.extend block.
+        Action: compare the keys and values of that block's ``en`` and ``de``
+        objects.
+        Expected: every German source key in ``en`` also has an entry in the
+        same block's ``de`` object. This also applies to keys that already
+        exist in a base German dictionary, because the test checks the
+        module's own block. No ``de`` value is empty, and for keys with a real
+        English translation (``en[key] != key``) the ``de`` value is not that
+        English text. German rewording remains allowed.
+        Failure: a verify UI string falls back to English in German mode,
+        renders empty, or its German entry was replaced by the English text.
+        """
+        en_entries, de_entries = _verify_extend_entries()
+        self.assertGreater(
+            len(en_entries), 0,
+            "verify module extend block not found or has no English entries",
+        )
+        missing = [key for key in en_entries if key not in de_entries]
+        self.assertEqual(
+            [], missing,
+            "verify module strings without a German entry:\n" + "\n".join(missing),
+        )
+        empty = [key for key in en_entries if not de_entries[key].strip()]
+        self.assertEqual(
+            [], empty,
+            "verify module strings with an empty German value:\n" + "\n".join(empty),
+        )
+        english = [
+            "%r: de=%r, en=%r" % (key, de_entries[key], en_entries[key])
+            for key in sorted(en_entries)
+            if en_entries[key] != key and de_entries[key] == en_entries[key]
+        ]
+        self.assertEqual(
+            [], english,
+            "verify module German values equal to the English text:\n"
+            + "\n".join(english),
         )
 
 

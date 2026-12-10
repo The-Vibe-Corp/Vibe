@@ -416,10 +416,61 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Quick-Prüfung': 'Quick-Prüfung',
       'Paketprüfung': 'Paketprüfung',
       'Vollprüfung': 'Vollprüfung',
+      'Sekunden bis wenige Minuten: Lint, Format, Typprüfung, Unit-Tests.':
+        'Sekunden bis wenige Minuten: Lint, Format, Typprüfung, Unit-Tests.',
+      'Quick plus das Lieferergebnis bauen und auf Gültigkeit prüfen.':
+        'Quick plus das Lieferergebnis bauen und auf Gültigkeit prüfen.',
+      'Package plus Integration, E2E, Sicherheits-Audit und Coverage.':
+        'Package plus Integration, E2E, Sicherheits-Audit und Coverage.',
+      'gültig': 'gültig',
+      'TODO-Platzhalter': 'TODO-Platzhalter',
+      'fehlt': 'fehlt',
+      'Der Prüfbefehl darf nicht leer sein.': 'Der Prüfbefehl darf nicht leer sein.',
+      'Der Prüfbefehl enthält noch einen TODO-Platzhalter.':
+        'Der Prüfbefehl enthält noch einen TODO-Platzhalter.',
+      'Vorschlag aus dem Projekttyp übernommen; du kannst ihn bearbeiten oder verwerfen.':
+        'Vorschlag aus dem Projekttyp übernommen; du kannst ihn bearbeiten oder verwerfen.',
+      'Unbekannter Projekttyp: Es gibt keinen Vorschlag. Bitte den Befehl manuell eingeben.':
+        'Unbekannter Projekttyp: Es gibt keinen Vorschlag. Bitte den Befehl manuell eingeben.',
+      'Noch nicht gesetzt.': 'Noch nicht gesetzt.',
+      'Speichern': 'Speichern',
+      'Zurücksetzen': 'Zurücksetzen',
+      'Abbrechen': 'Abbrechen',
+      'Speichern fehlgeschlagen': 'Speichern fehlgeschlagen',
+      'Prüfbefehl gespeichert': 'Prüfbefehl gespeichert',
+      'z. B. Docker-Image bauen und Smoke-Tests ausführen':
+        'z. B. Docker-Image bauen und Smoke-Tests ausführen',
+      'Aufgabe für die KI-Hilfe': 'Aufgabe für die KI-Hilfe',
+      'KI-Vorschlag': 'KI-Vorschlag',
+      'KI abbrechen': 'KI abbrechen',
+      'fertig': 'fertig',
+      'läuft': 'läuft',
+      'abgebrochen': 'abgebrochen',
+      'Fehler': 'Fehler',
+      'In den Editor übernehmen': 'In den Editor übernehmen',
+      'Der Vibe-Agent erstellt einen Vorschlag …':
+        'Der Vibe-Agent erstellt einen Vorschlag …',
+      'Die KI-Hilfe konnte nicht gestartet werden.':
+        'Die KI-Hilfe konnte nicht gestartet werden.',
+      'Abgebrochen.': 'Abgebrochen.',
+      'KI-Hilfe': 'KI-Hilfe',
+      'Beschreibe die Aufgabe; der Vibe-Agent schlägt einen Befehl vor.':
+        'Beschreibe die Aufgabe; der Vibe-Agent schlägt einen Befehl vor.',
+      'Aufgabe': 'Aufgabe',
+      'Bearbeiten': 'Bearbeiten',
+      'nicht gesetzt': 'nicht gesetzt',
+      'Unbekannter Projekttyp: keine Vorlage verfügbar.':
+        'Unbekannter Projekttyp: keine Vorlage verfügbar.',
       'Erkannter Projekttyp: {{type}} ({{source}})':
         'Erkannter Projekttyp: {{type}} ({{source}})',
       'aus den Einstellungen': 'aus den Einstellungen',
       'aus Markerdatei {{marker}}': 'aus Markerdatei {{marker}}',
+      'Paketprüfung fehlt: VERIFY_PACKAGE oder VERIFY_FULL muss einen echten Prüfbefehl enthalten.':
+        'Paketprüfung fehlt: VERIFY_PACKAGE oder VERIFY_FULL muss einen echten Prüfbefehl enthalten.',
+      'Zu den Prüfbefehlen': 'Zu den Prüfbefehlen',
+      'Verifikation': 'Verifikation',
+      'Die drei Prüfstufen laufen im Projektordner und enden bei Fehlern mit einem Exit-Code ungleich 0. Höhere Stufen rufen die niedrigeren auf.':
+        'Die drei Prüfstufen laufen im Projektordner und enden bei Fehlern mit einem Exit-Code ungleich 0. Höhere Stufen rufen die niedrigeren auf.',
       'Prüfbefehle einrichten': 'Prüfbefehle einrichten',
       'Entwirf den Prüfbefehl {{env}} für das Projekt {{project}} (Typ: {{type}}).':
         'Entwirf den Prüfbefehl {{env}} für das Projekt {{project}} (Typ: {{type}}).',
