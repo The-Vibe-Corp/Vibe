@@ -13,6 +13,11 @@ das Secret einmalig mit dem Vault-Key, ``sync`` kann es danach auch dann in die
 Harness-Config übernehmen, wenn der Läufer die VIBE_*-Umgebung bereinigt hat.
 ``sync-reset`` entfernt diese Datei wieder. Ist ein Vault-Key verfügbar, wird
 bei ``sync`` grundsätzlich frisch aus dem Vault entschlüsselt.
+
+Seit GH-290/Spike S2 kann ``sync`` den Zugang zusätzlich über die Server-API
+``POST /api/credential`` ablegen; ``auth.json`` bleibt für ältere
+OpenCode-Versionen erhalten. ``sync-reset`` löscht dort nur die von vibe
+angelegten Einträge (``label`` ``vibe``).
 """
 
 import argparse
@@ -28,7 +33,9 @@ import sys
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
+from vibe import opencode_client
 from vibe.vibe_packages import write_text_atomic
 
 VAULT_NAME = "keys.json"
@@ -528,8 +535,127 @@ def _selected_secret(state_dir, entry, environ, runner):
     return None
 
 
-def sync(state_dir, harness, environ=None, runner=None, auth_path=None):
-    """Überträgt die Auswahl in die opencode-auth.json (0600, atomar)."""
+def _server_request(method, url, password, body):
+    """Standard-Serveraufruf für Credential-Aktionen.
+
+    Der optionale ``body`` kann das Secret enthalten; er wird nur an den
+    HTTP-Client gereicht und nie protokolliert.
+    """
+    return opencode_client.request(method, url, password=password, body=body)
+
+
+def _credential_url(server_url, suffix=""):
+    return str(server_url).rstrip("/") + "/api/credential" + suffix
+
+
+def _credential_entries(body):
+    """Liest die Credential-Liste ohne den Antwortrumpf nach außen zu geben."""
+    if isinstance(body, (bytes, bytearray)):
+        text = bytes(body).decode("utf-8", errors="replace")
+    else:
+        text = str(body or "")
+    text = text.strip()
+    if not text:
+        return []
+    try:
+        data = json.loads(text)
+    except ValueError:
+        # Ältere Server oder Vorschalttexte liefern kein reines JSON. Ab dem
+        # ersten Strukturzeichen wird gelesen; der Rest bleibt unberücksichtigt.
+        start = min(
+            (index for index in (text.find("["), text.find("{")) if index >= 0),
+            default=-1,
+        )
+        if start < 0:
+            raise ValueError("Serverantwort enthält keine Credential-Liste") from None
+        try:
+            data, _end = json.JSONDecoder().raw_decode(text[start:])
+        except ValueError as error:
+            raise ValueError("Serverantwort ist kein gültiges JSON") from error
+    if isinstance(data, dict):
+        for key in ("data", "credentials", "entries", "items"):
+            value = data.get(key)
+            if isinstance(value, list):
+                data = value
+                break
+        else:
+            return []
+    if not isinstance(data, list):
+        raise ValueError("Serverantwort enthält keine Credential-Liste")
+    return [item for item in data if isinstance(item, dict)]
+
+
+def _sync_server_credential(server_url, server_password, provider, secret, request):
+    """Legt den Zugang über ``POST /api/credential`` im Server ab."""
+    payload = json.dumps(
+        {
+            "integrationID": provider,
+            "label": "vibe",
+            "value": {"type": "key", "key": secret.decode("utf-8", errors="replace")},
+            "activate": True,
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
+    status, _body = request("POST", _credential_url(server_url), server_password, payload)
+    if 200 <= status < 300:
+        return True, "Zugang im opencode-Server gespeichert"
+    if status in (404, 405):
+        return (
+            True,
+            "Hinweis: Der opencode-Server kennt die Credential-API nicht "
+            f"(HTTP {status}); auth.json bleibt",
+        )
+    return False, f"Server-Sync fehlgeschlagen (HTTP {status}); auth.json bleibt"
+
+
+def _reset_server_credentials(server_url, server_password, provider, request):
+    """Löscht ausschließlich die von vibe angelegten Server-Credentials."""
+    status, body = request("GET", _credential_url(server_url), server_password, None)
+    if status == 404:
+        return True, "Hinweis: Der opencode-Server kennt die Credential-API nicht (HTTP 404)"
+    if not 200 <= status < 300:
+        return False, f"Server-Credential-Liste nicht lesbar (HTTP {status})"
+    try:
+        entries = _credential_entries(body)
+    except ValueError:
+        return False, "Server-Credential-Liste nicht lesbar"
+    removed = 0
+    for item in entries:
+        if item.get("integrationID") != provider or item.get("label") != "vibe":
+            continue
+        credential_id = item.get("id") or item.get("credentialID")
+        if not credential_id:
+            continue
+        delete_status, _body = request(
+            "DELETE",
+            _credential_url(server_url, "/" + quote(str(credential_id), safe="")),
+            server_password,
+            None,
+        )
+        if delete_status == 404:
+            continue
+        if not 200 <= delete_status < 300:
+            return False, f"Server-Credential konnte nicht entfernt werden (HTTP {delete_status})"
+        removed += 1
+    return True, f"{removed} Vibe-Credential(s) im opencode-Server entfernt"
+
+
+def sync(
+    state_dir,
+    harness,
+    environ=None,
+    runner=None,
+    auth_path=None,
+    server_url=None,
+    server_password=None,
+    server_request=None,
+):
+    """Überträgt die Auswahl in auth.json und optional in den opencode-Server.
+
+    ``auth.json`` bleibt für ältere OpenCode-Versionen der Abwärtskompatibilität
+    erhalten. Mit ``server_url`` kommt der dokumentierte Credential-Endpunkt
+    hinzu; das Secret steht nur im POST-Rumpf, nie in einer Meldung.
+    """
     if harness not in SUPPORTED_HARNESSES:
         return False, f"Harness '{harness}' wird für den Key-Sync nicht unterstützt (nur opencode)"
     entry = selected_entry(state_dir)
@@ -546,11 +672,27 @@ def sync(state_dir, harness, environ=None, runner=None, auth_path=None):
     data = _read_json(path, {})
     data[entry["provider"]] = {"type": "api", "key": secret.decode("utf-8", errors="replace")}
     _write_private_json(path, data)
-    return True, f"Provider '{entry['provider']}' in {path} synchronisiert"
+    message = f"Provider '{entry['provider']}' in {path} synchronisiert"
+    if not server_url:
+        return True, message
+    request = server_request or _server_request
+    ok, server_message = _sync_server_credential(
+        server_url, server_password, entry["provider"], secret, request
+    )
+    return ok, f"{message}; {server_message}"
 
 
-def sync_reset(state_dir, harness, environ=None, runner=None, auth_path=None):
-    """Entfernt den synchronisierten Provider und die Sitzungsauswahl."""
+def sync_reset(
+    state_dir,
+    harness,
+    environ=None,
+    runner=None,
+    auth_path=None,
+    server_url=None,
+    server_password=None,
+    server_request=None,
+):
+    """Entfernt den synchronisierten Provider, die Sitzungsauswahl und Server-Credentials."""
     if harness not in SUPPORTED_HARNESSES:
         return False, f"Harness '{harness}' wird für den Key-Sync nicht unterstützt (nur opencode)"
     entry = selected_entry(state_dir)
@@ -564,12 +706,39 @@ def sync_reset(state_dir, harness, environ=None, runner=None, auth_path=None):
     session = _session_path(state_dir)
     if session.exists() and _read_json(session, {}).get("name") == entry["name"]:
         session.unlink()
-    return True, f"Provider '{entry['provider']}' aus {path} entfernt"
+    message = f"Provider '{entry['provider']}' aus {path} entfernt"
+    if not server_url:
+        return True, message
+    request = server_request or _server_request
+    ok, server_message = _reset_server_credentials(
+        server_url, server_password, entry["provider"], request
+    )
+    return ok, f"{message}; {server_message}"
 
 
 # ---------------------------------------------------------------------------
 # Kommandozeile (vom Läufer und direkt aufrufbar)
 # ---------------------------------------------------------------------------
+
+
+def _read_server_password(password_file):
+    """Liest das Server-Kennwort ausschließlich aus der Datei.
+
+    Fehlende, unlesbare oder leere Dateien sind ein Fehler; der Dateiinhalt
+    erscheint nie in der Meldung.
+    """
+    if not password_file:
+        return None
+    try:
+        text = Path(password_file).read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError as error:
+        raise ValueError("Server-Passwortdatei fehlt") from error
+    except OSError as error:
+        raise ValueError("Server-Passwortdatei ist nicht lesbar") from error
+    password = text.rstrip("\r\n")
+    if not password.strip():
+        raise ValueError("Server-Passwortdatei ist leer")
+    return password
 
 
 def main(argv=None):
@@ -583,15 +752,36 @@ def main(argv=None):
         command.add_argument("--state", required=True, help="Zustandsordner mit keys.json")
         command.add_argument("--harness", default="opencode", help="Ziel-Harness (nur opencode)")
         command.add_argument("--auth-path", default=None, help="Pfad zur auth.json")
+        command.add_argument(
+            "--server-url", default=None, help="URL des laufenden opencode-Servers"
+        )
+        command.add_argument(
+            "--server-password-file",
+            default=None,
+            help="Datei mit dem Server-Kennwort (nie als Argument)",
+        )
         if name == "sync":
             command.add_argument("--reset", action="store_true", help="sync-reset ausführen")
     args = parser.parse_args(argv)
     reset = args.command == "sync-reset" or args.reset
     try:
+        password = _read_server_password(args.server_password_file)
         if reset:
-            ok, message = sync_reset(args.state, args.harness, auth_path=args.auth_path)
+            ok, message = sync_reset(
+                args.state,
+                args.harness,
+                auth_path=args.auth_path,
+                server_url=args.server_url,
+                server_password=password,
+            )
         else:
-            ok, message = sync(args.state, args.harness, auth_path=args.auth_path)
+            ok, message = sync(
+                args.state,
+                args.harness,
+                auth_path=args.auth_path,
+                server_url=args.server_url,
+                server_password=password,
+            )
     except (OSError, ValueError) as error:
         print(f"FEHLT: {error}", file=sys.stderr)
         return 2

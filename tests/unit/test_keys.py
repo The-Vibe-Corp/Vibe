@@ -9,6 +9,8 @@ Aufruf: python3 -m unittest tests.unit.test_keys -v
 # ===========================================================================
 
 import base64
+import contextlib
+import io
 import json
 import os
 import stat
@@ -16,6 +18,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "src"))
@@ -266,6 +269,218 @@ class TestAP23Keys(unittest.TestCase):
         auth_path = self.tmp / "opencode8" / "auth.json"
         rc = vibe_keys.main(["sync", "--state", str(state2), "--harness", "opencode", "--auth-path", str(auth_path)])
         self.assertEqual(rc, 0)
+
+
+class TestS2ServerSync(unittest.TestCase):
+    """GH-290/S2: optionaler OpenCode-Serverweg ohne Netz und echten Server.
+
+    ``server_request`` ist eine Attrappe: sie protokolliert Aufrufe und
+    liefert vorbereitete Antworten. Der Tresor bleibt echt, aber liegt in
+    einem temporären Zustandsordner mit künstlichem Schlüssel.
+    """
+
+    SERVER = "http://127.0.0.1:4096"
+    PASSWORD = "s2pw"
+    PROVIDER = "p"
+    SECRET = b"ghp_s2_placeholder_secret_000001"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.root = Path(self.tmp.name)
+        self.state = self.root / "state"
+        self.state.mkdir()
+        self.auth_path = self.root / "opencode" / "auth.json"
+        self.environ = {
+            "VIBE_KEYS_VAULT_KEY": base64.b64encode(os.urandom(32)).decode("ascii")
+        }
+        vibe_keys.add_entry(
+            self.state, "n", self.PROVIDER, self.SECRET, environ=self.environ
+        )
+        vibe_keys.select_entry(self.state, "n", environ=self.environ)
+        self.addCleanup(self.tmp.cleanup)
+
+    def server(self, answers):
+        """Attrappe mit protokollierten Aufrufen und fester Antwortfolge."""
+        calls = []
+        remaining = list(answers)
+
+        def request(method, url, password, body):
+            calls.append((method, url, password, body))
+            if not remaining:
+                return 200, b"[]"
+            return remaining.pop(0)
+
+        return request, calls
+
+    @staticmethod
+    def body_text(body):
+        return body.decode("utf-8") if isinstance(body, (bytes, bytearray)) else str(body)
+
+    def sync(self, answers, **extra):
+        request, calls = self.server(answers)
+        result = vibe_keys.sync(
+            self.state,
+            "opencode",
+            environ=self.environ,
+            auth_path=self.auth_path,
+            server_url=self.SERVER,
+            server_password=self.PASSWORD,
+            server_request=request,
+            **extra,
+        )
+        return result, calls
+
+    def test_server_sync_posts_credential_and_keeps_auth_json(self):
+        """Vorbedingung: ausgewählter Tresoreintrag, Server antwortet 200.
+
+        Aktion: ``sync`` mit server_url. Erwartung: genau ein POST auf
+        ``/api/credential`` mit dem dokumentierten JSON-Body, weiterhin eine
+        gefüllte auth.json und kein Secret in Ergebnis oder Meldung.
+        """
+        (ok, message), calls = self.sync([(200, b'{"id":"cred-1"}')])
+
+        self.assertTrue(ok, message)
+        self.assertEqual(1, len(calls))
+        method, url, password, body = calls[0]
+        self.assertEqual("POST", method)
+        self.assertEqual(self.SERVER + "/api/credential", url)
+        self.assertEqual(self.PASSWORD, password)
+        payload = json.loads(self.body_text(body))
+        self.assertEqual(self.PROVIDER, payload["integrationID"])
+        self.assertEqual("vibe", payload["label"])
+        self.assertEqual("key", payload["value"]["type"])
+        self.assertEqual(self.SECRET.decode(), payload["value"]["key"])
+        self.assertIs(True, payload["activate"])
+        data = json.loads(self.auth_path.read_text(encoding="utf-8"))
+        self.assertEqual(self.SECRET.decode(), data[self.PROVIDER]["key"])
+        self.assertNotIn(self.SECRET.decode(), message)
+        self.assertNotIn(self.SECRET.decode(), json.dumps((ok, message)))
+
+    def test_server_404_is_success_with_hint_and_auth_json_stays(self):
+        """Vorbedingung: älterer OpenCode ohne ``/api/credential``."""
+        (ok, message), calls = self.sync([(404, b"not found")])
+
+        self.assertTrue(ok, message)
+        self.assertEqual("POST", calls[0][0])
+        self.assertTrue(message)
+        self.assertIn("404", message)
+        self.assertNotIn(self.SECRET.decode(), message)
+        self.assertTrue(self.auth_path.exists())
+
+    def test_server_500_fails_without_echoing_secret_or_response(self):
+        """Vorbedingung: Serverfehler, dessen Rumpf das Secret enthält."""
+        body = ("internal error: " + self.SECRET.decode()).encode("utf-8")
+        (ok, message), _calls = self.sync([(500, body)])
+
+        self.assertFalse(ok)
+        self.assertIn("500", message)
+        self.assertNotIn(self.SECRET.decode(), message)
+        self.assertNotIn("internal error", message)
+
+    def test_reset_deletes_only_vibe_credentials_and_hides_response_body(self):
+        """Vorbedingung: Serverliste mit einem Vibe- und einem fremden Eintrag.
+
+        Aktion: ``sync_reset`` mit server_url. Erwartung: GET der Liste und
+        genau ein DELETE für den Eintrag mit passender ``integrationID`` und
+        ``label == 'vibe'``; der fremde Eintrag desselben Providers bleibt.
+        """
+        self.auth_path.parent.mkdir(parents=True, exist_ok=True)
+        self.auth_path.write_text(
+            json.dumps({self.PROVIDER: {"type": "api", "key": self.SECRET.decode()}}),
+            encoding="utf-8",
+        )
+        listing = [
+            {"id": "cred-vibe", "integrationID": self.PROVIDER, "label": "vibe"},
+            {"id": "cred-other", "integrationID": self.PROVIDER, "label": "manually-added"},
+        ]
+        server, calls = self.server([
+            (200, (self.SECRET.decode() + " " + json.dumps(listing)).encode("utf-8")),
+            (200, b"ok"),
+        ])
+        ok, message = vibe_keys.sync_reset(
+            self.state,
+            "opencode",
+            environ=self.environ,
+            auth_path=self.auth_path,
+            server_url=self.SERVER,
+            server_password=self.PASSWORD,
+            server_request=server,
+        )
+
+        self.assertTrue(ok, message)
+        self.assertEqual("GET", calls[0][0])
+        self.assertEqual(self.SERVER + "/api/credential", calls[0][1])
+        deletes = [call for call in calls if call[0] == "DELETE"]
+        self.assertEqual(1, len(deletes), repr(calls))
+        self.assertEqual(
+            self.SERVER + "/api/credential/cred-vibe", deletes[0][1]
+        )
+        self.assertNotIn(self.SECRET.decode(), message)
+        self.assertNotIn("manually-added", message)
+        self.assertNotIn(self.PROVIDER, json.loads(
+            self.auth_path.read_text(encoding="utf-8")
+        ))
+
+    def test_cli_reads_password_from_file_and_never_prints_it(self):
+        """Vorbedingung: Passwortdatei statt Passwort in argv.
+
+        Aktion: CLI ``sync`` mit ``--server-url`` und
+        ``--server-password-file``; der dokumentierte Standard-Serveraufruf
+        wird durch eine Attrappe ersetzt. Erwartung: das Passwort kommt beim
+        Server an und erscheint weder in argv noch in der Ausgabe.
+        """
+        password_file = self.root / "server.password"
+        password_file.write_text(self.PASSWORD + "\n", encoding="utf-8")
+        request, calls = self.server([(200, b'{"id":"cred-1"}')])
+        patched = None
+        for name in (
+            "server_request",
+            "_server_request",
+            "opencode_server_request",
+            "http_request",
+        ):
+            if hasattr(vibe_keys, name):
+                patched = mock.patch.object(vibe_keys, name, request)
+                break
+        if patched is None:
+            self.fail("Kein dokumentierter Standard-Serveraufruf in vibe_keys vorhanden")
+
+        argv = [
+            "sync",
+            "--state", str(self.state),
+            "--harness", "opencode",
+            "--auth-path", str(self.auth_path),
+            "--server-url", self.SERVER,
+            "--server-password-file", str(password_file),
+        ]
+        output = io.StringIO()
+        with patched, mock.patch.dict(os.environ, self.environ), contextlib.redirect_stdout(output):
+            code = vibe_keys.main(argv)
+
+        self.assertEqual(0, code, output.getvalue())
+        self.assertEqual(1, len(calls))
+        self.assertEqual(self.PASSWORD, calls[0][2])
+        self.assertNotIn(self.PASSWORD, output.getvalue())
+        self.assertNotIn(self.PASSWORD, " ".join(argv))
+
+    def test_missing_vault_key_stays_an_error_with_server_url(self):
+        """Vorbedingung: Tresorschlüssel fehlt, server_url ist gesetzt."""
+        request, calls = self.server([])
+        ok, message = vibe_keys.sync(
+            self.state,
+            "opencode",
+            environ={},
+            runner=lambda command: type("R", (), {"stdout": ""})(),
+            auth_path=self.auth_path,
+            server_url=self.SERVER,
+            server_password=self.PASSWORD,
+            server_request=request,
+        )
+
+        self.assertFalse(ok)
+        self.assertIn("Vault", message)
+        self.assertEqual([], calls, "Ohne Schlüssel darf kein Serveraufruf erfolgen")
+        self.assertNotIn(self.SECRET.decode(), message)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,1020 @@
+#!/usr/bin/env python3
+"""OpenCode-Schritt des Erststart-Assistenten (GH-290 / ON-2).
+
+Dieses Modul berechnet den Zustandsautomaten A–F (plus X für eine ungültige
+Harness-Auswahl) für den OpenCode-Schritt und führt die zugehörigen
+Schreibaktionen aus. Es macht keinen Modellaufruf, außer wenn ``test_request``
+ausdrücklich mit Zustimmung angefordert wird.
+
+Sicherheit:
+
+* Zugangsdaten werden nie zurückgegeben, protokolliert oder in Meldungen
+  eingesetzt. ``add_key`` nimmt das Secret nur aus dem POST-Body entgegen.
+* Installations- und Prüfbefehle laufen als Argumentliste ohne Shell.
+* Alle Ausgaben werden begrenzt, damit Antworten klein bleiben.
+
+Abhängigkeiten sind injizierbar, damit Tests ohne Netz, Modelle oder echte
+Nutzerkonfiguration laufen. ``deps`` darf folgende Schlüssel überschreiben:
+
+``probe(name, state_dir)``, ``models_state()``, ``auth_list()``,
+``vault_key()``, ``vault_entries()``, ``vault_selected()``, ``which(name)``,
+``harness_selection()``, ``selected_model()``, ``install(name)``,
+``run_command(argv, timeout)``, ``apply_model(model, names)``,
+``add_entry(name, provider, secret)`` und ``select_entry(name)``.
+"""
+
+import json
+import re
+import shutil
+
+from vibe import (
+    vibe_agents,
+    vibe_harness,
+    vibe_keys,
+    vibe_models,
+    vibe_opencode,
+    vibe_paths,
+    vibe_teams,
+)
+
+STEP_ID = "opencode"
+HARNESS_ID = "opencode"
+SUPPORTED_HARNESSES = ("opencode",)
+SHORT_LIMIT = 400
+OUTPUT_LIMIT = 4000
+AUTH_TIMEOUT = 10
+TEST_TIMEOUT = 60
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+MODEL_RE = re.compile(r"^model:[ \t]*(\S+)", re.M)
+AUTH_COMMAND = ("auth", "list", "--standalone", "--format", "json")
+TEST_PROMPT = "Reply with OK."
+SECRET_FIELD_RE = re.compile(r'(?i)("(?:key|secret|token|api[_-]?key|apikey)"\s*:\s*")[^"]*(")')
+SECRET_PREFIX_RE = re.compile(r"\bsk-[A-Za-z0-9._-]{8,}\b")
+SECRET_LONG_RE = re.compile(r"\b[A-Za-z0-9+/=_-]{32,}\b")
+REDACTED = "[entfernt]"
+
+PROBE_STATUSES = ("ready", "missing", "timeout", "error", "unknown", "assumed")
+
+# Dokumentierte Standardagenten, die die Modellwahl anlegt, wenn noch keine
+# coder-/reviewer-Datei existiert. Beschreibung und Prompt bleiben knapp; die
+# Nutzer können sie anschließend in der Agentenverwaltung anpassen.
+DEFAULT_AGENTS = {
+    "coder": (
+        "Setzt Aufgaben um und meldet knapp, was geändert wurde.",
+        "Du setzt die übertragene Aufgabe um, prüfst das Ergebnis und meldest "
+        "knapp, welche Dateien du geändert hast.",
+    ),
+    "reviewer": (
+        "Prüft Änderungen unabhängig und belegt Befunde.",
+        "Du prüfst die Änderungen unabhängig, belegst jeden Befund mit Datei "
+        "und Stelle und änderst selbst keinen Code.",
+    ),
+}
+
+STATE_CODES = {
+    "A": "opencode_missing",
+    "B": "opencode_unreadable",
+    "C": "opencode_assumed",
+    "D": "access_missing",
+    "E": "model_missing",
+    "F": "ready",
+    "X": "harness_error",
+}
+
+STATE_MESSAGES = {
+    "A": "OpenCode ist nicht installiert.",
+    "B": "OpenCode antwortet nicht. Vibe arbeitet deshalb nicht damit.",
+    "C": "Diese OpenCode-Version ist neuer als die getestete. "
+    "Vibe nutzt das nächstpassende Profil.",
+    "D": "Noch kein Modellanbieter verbunden.",
+    "E": "Wähle ein Modell.",
+    "F": "OpenCode ist bereit.",
+    "X": "Die Harness-Auswahl ist ungültig.",
+}
+
+
+class SetupOpenCodeError(Exception):
+    """Fachlicher Fehler der OpenCode-Einrichtung mit stabilem Code."""
+
+    def __init__(self, status, code, message):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+        self.message = message
+
+
+# ---------- Hilfsfunktionen ----------
+def _redact_secrets(text):
+    """Entfernt typische Geheimnismuster aus Ausgaben und Fehlermeldungen."""
+    value = SECRET_FIELD_RE.sub(r"\1" + REDACTED + r"\2", str(text or ""))
+    value = SECRET_PREFIX_RE.sub(REDACTED, value)
+    return SECRET_LONG_RE.sub(REDACTED, value)
+
+
+def _short(text, limit=SHORT_LIMIT):
+    """Begrenzt eine bereinigte Ausgabe auf ``limit`` Zeichen."""
+    value = _redact_secrets(text).strip()
+    return value if len(value) <= limit else value[: limit - 1] + "…"
+
+
+def _call(dependency, *args, **kwargs):
+    """Ruft eine injizierte Abhängigkeit auf oder liefert ihren festen Wert."""
+    if callable(dependency):
+        return dependency(*args, **kwargs)
+    return dependency
+
+
+def _text(value):
+    """Sichere Zeichenkette ohne ``None``."""
+    return value if isinstance(value, str) else ""
+
+
+def _provider_of(model_id):
+    """Anbieterkennung aus einer Modell-ID ``anbieter/modell``."""
+    value = _text(model_id)
+    if "/" not in value:
+        return ""
+    return value.split("/", 1)[0].strip()
+
+
+def _model_name(model_id, detail):
+    """Anzeigename eines Modells, sonst der letzte ID-Abschnitt."""
+    name = _text(detail.get("name")) if isinstance(detail, dict) else ""
+    if name:
+        return name
+    value = _text(model_id)
+    return value.split("/", 1)[-1] if "/" in value else value
+
+
+def _role_agent_names():
+    """Konventionelle coder-/reviewer-Agenten und ihre Rollenzuordnungen.
+
+    Die Dateinamen ``coder`` und ``reviewer`` sind die dokumentierten
+    Standardziele; zusätzlich werden global zugeordnete Agenten derselben
+    Rollen geschrieben, wenn sie existieren.
+    """
+    names = ["coder", "reviewer"]
+    try:
+        roles = vibe_agents.profiles_load().get("rollen") or {}
+    except Exception:  # pylint: disable=broad-exception-caught
+        return names
+    for role in ("coder", "reviewer"):
+        for agent, value in roles.items():
+            if value == role and agent not in names:
+                names.append(agent)
+    return names
+
+
+def _selected_model_default(paths):
+    """Erstes gesetztes Modell aus coder, reviewer, Vibe-Agent, Standardteam."""
+    try:
+        rows = [row for row in vibe_agents.agents_all() if row.get("scope") == "global"]
+    except Exception:  # pylint: disable=broad-exception-caught
+        rows = []
+
+    def first_role(role):
+        # Rollenzuordnung aus profiles.json, sonst der dokumentierte
+        # Standarddateiname coder/reviewer.
+        for row in rows:
+            if row.get("role") == role or row.get("name") == role:
+                model = _text(row.get("model"))
+                if model and model != "-":
+                    return model
+        return ""
+
+    for role in ("coder", "reviewer"):
+        model = first_role(role)
+        if model:
+            return {"selected": model, "provider": _provider_of(model), "source": role}
+
+    vibe_model = ""
+    for row in rows:
+        if row.get("is_vibe"):
+            value = _text(row.get("model"))
+            vibe_model = value if value != "-" else ""
+            if vibe_model:
+                return {
+                    "selected": vibe_model,
+                    "provider": _provider_of(vibe_model),
+                    "source": "vibe",
+                }
+            break
+
+    if vibe_teams.configured(paths.state):
+        try:
+            teams = vibe_teams.load(paths.state)["teams"]
+        except (OSError, ValueError):
+            teams = []
+        for team in teams:
+            if team.get("name") != vibe_teams.DEFAULT_TEAM:
+                continue
+            defaults = {
+                row.get("name"): _text(row.get("model"))
+                for row in rows
+                if _text(row.get("model")) and row.get("model") != "-"
+            }
+            resolved = vibe_teams.resolve_models(team, defaults, vibe_model, HARNESS_ID)
+            for entry in team.get("agents") or []:
+                model = resolved["agents"].get(entry.get("name"), "")
+                if model:
+                    return {
+                        "selected": model,
+                        "provider": _provider_of(model),
+                        "source": "team",
+                    }
+            for agent in vibe_teams.OPENCODE_AGENTS:
+                model = (resolved["opencode"].get(agent) or {}).get("model", "")
+                if model:
+                    return {
+                        "selected": model,
+                        "provider": _provider_of(model),
+                        "source": "team",
+                    }
+    return {"selected": "", "provider": "", "source": "none"}
+
+
+def _apply_model_default(paths):
+    """Schreibt ein Modell in Rollen-Agenten und das Standardteam."""
+
+    def create_agent(agent, model):
+        """Legt den dokumentierten Standardagenten coder/reviewer an."""
+        description, prompt = DEFAULT_AGENTS[agent]
+        # Der Coder ist der arbeitende Hauptagent und darf schreiben und die
+        # Shell nutzen; der Reviewer bleibt subagent und rein lesend.
+        mode = "primary" if agent == "coder" else "subagent"
+        perm = "voll" if agent == "coder" else "lesen"
+        text = vibe_agents.agent_template(
+            description, mode=mode, model=model, perm=perm, prompt=prompt
+        )
+        vibe_agents.agent_write("global", agent, text, create=True)
+
+    def apply(model, names):
+        if isinstance(names, str):
+            names = [names]
+        updated = []
+        for agent in names or []:
+            try:
+                snapshot = vibe_agents.agent_snapshot("global", agent)
+            except ValueError:
+                if agent in DEFAULT_AGENTS:
+                    create_agent(agent, model)
+                    updated.append(agent)
+                continue
+            text = snapshot.text
+            match = MODEL_RE.search(text)
+            if match:
+                new_text = text[: match.start(1)] + model + text[match.end(1) :]
+            else:
+                new_text = text.replace("\n---", "\nmodel: " + model + "\n---", 1)
+            if new_text != text:
+                vibe_agents.agent_write("global", agent, new_text, expected=snapshot.digest)
+            if agent not in updated:
+                updated.append(agent)
+
+        if names and vibe_teams.configured(paths.state):
+            try:
+                document = vibe_teams.load(paths.state)
+            except (OSError, ValueError):
+                document = None
+            if document is not None:
+                changed = False
+                wanted = set(names)
+                for team in document["teams"]:
+                    if team.get("name") != vibe_teams.DEFAULT_TEAM:
+                        continue
+                    for entry in team.get("agents") or []:
+                        if entry.get("name") in wanted and entry.get("model") != model:
+                            entry["model"] = model
+                            changed = True
+                if changed:
+                    vibe_teams.save(paths.state, document["teams"])
+        return updated
+
+    return apply
+
+
+def _harness_selection_default(paths):
+    """Liest die aktive Harness-Auswahl; die Schicht meldet Fehler selbst."""
+    return {
+        "selected": vibe_harness.read_selection(paths.state),
+        "supported": list(SUPPORTED_HARNESSES),
+        "error": "",
+    }
+
+
+def _providers_from_entry(item):
+    """Liest eine Anbieterkennung aus einem Eintrag der Auth-Ausgabe."""
+    if isinstance(item, str):
+        value = item.strip()
+        return value if value and not any(part.isspace() for part in value) else ""
+    if isinstance(item, dict):
+        for key in ("id", "provider", "providerID", "provider_id", "name"):
+            value = item.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    return ""
+
+
+def _parse_auth_output(output):
+    """Liest Anbieter konservativ aus JSON oder zeilenweiser Klartextausgabe."""
+    text = ANSI_RE.sub("", str(output or ""))
+    stripped = text.strip()
+    providers = []
+
+    def add(value):
+        if value and value not in providers:
+            providers.append(value)
+
+    if stripped.startswith("["):
+        try:
+            data = json.loads(stripped)
+        except ValueError:
+            data = None
+        if isinstance(data, list):
+            for item in data:
+                add(_providers_from_entry(item))
+            return providers
+
+    for line in text.splitlines():
+        token = line.strip().split()[0] if line.strip() else ""
+        token = token.strip(",;:")
+        if not token:
+            continue
+        if token.startswith(("{", "[", "]", "}")):
+            continue
+        if token.lower() in ("no", "none", "not", "keine"):
+            continue
+        add(token)
+    return providers
+
+
+def _auth_list_default(deps):
+    """Führt ``opencode auth list`` ohne Modellaufruf aus und liest Anbieter."""
+    code, output = _call(deps["run_command"], [HARNESS_ID] + list(AUTH_COMMAND), AUTH_TIMEOUT)
+    result = {
+        "providers": [],
+        "error": "",
+        "output": _short(output, OUTPUT_LIMIT),
+    }
+    if code == 127:
+        result["error"] = "OpenCode wurde nicht gefunden (PATH prüfen oder installieren)."
+    elif code == 124:
+        result["error"] = (
+            "Zeitüberschreitung: 'opencode auth list' antwortet nicht innerhalb von "
+            + str(AUTH_TIMEOUT)
+            + " s."
+        )
+    elif code != 0:
+        result["error"] = (
+            "'opencode auth list' endete mit Exit " + str(code) + ": " + _short(output)
+        )
+    else:
+        result["providers"] = _parse_auth_output(output)
+    return result
+
+
+def _resolve_deps(paths, overrides=None):
+    """Ergänzt injizierte Abhängigkeiten um produktive Standardwerte."""
+    deps = dict(overrides or {})
+    deps.setdefault("run_command", vibe_opencode.run_command)
+    deps.setdefault("which", shutil.which)
+    deps.setdefault("models_state", vibe_models.models_state)
+    deps.setdefault("vault_key", vibe_keys.vault_key)
+    deps.setdefault("probe", vibe_harness.probe)
+    deps.setdefault("install", vibe_harness.install)
+    deps.setdefault("harness_selection", lambda: _harness_selection_default(paths))
+    deps.setdefault("auth_list", lambda: _auth_list_default(deps))
+    deps.setdefault("vault_entries", lambda: vibe_keys.list_entries(paths.state))
+    deps.setdefault("vault_selected", lambda: vibe_keys.selected_entry(paths.state))
+    deps.setdefault("selected_model", lambda: _selected_model_default(paths))
+    deps.setdefault(
+        "add_entry",
+        lambda name, provider, secret: vibe_keys.add_entry(paths.state, name, provider, secret),
+    )
+    deps.setdefault("select_entry", lambda name: vibe_keys.select_entry(paths.state, name))
+    deps.setdefault("apply_model", _apply_model_default(paths))
+    return deps
+
+
+# ---------- GET-Zustand ----------
+def _harness_view(deps):
+    """Harness-Auswahl; ein Fehler wird gemeldet, nie still ersetzt."""
+    try:
+        data = _call(deps["harness_selection"])
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        return {
+            "selected": "",
+            "supported": list(SUPPORTED_HARNESSES),
+            "error": _short(error),
+        }
+    if not isinstance(data, dict):
+        return {
+            "selected": "",
+            "supported": list(SUPPORTED_HARNESSES),
+            "error": "Die Harness-Auswahl ist unlesbar.",
+        }
+    selected = _text(data.get("selected"))
+    error = _text(data.get("error"))
+    if not error and selected != HARNESS_ID:
+        error = (
+            "Der Assistent unterstützt nur OpenCode. Aktiver Harness: "
+            + (selected or "unbekannt")
+            + "."
+        )
+    return {
+        "selected": selected,
+        "supported": list(SUPPORTED_HARNESSES),
+        "error": _short(error),
+    }
+
+
+def _probe_view(deps, paths):
+    """Normalisiert das OpenCode-Probe-Ergebnis für die API."""
+    try:
+        raw = _call(deps["probe"], HARNESS_ID, paths.state)
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        raw = {
+            "status": "error",
+            "message": "OpenCode konnte nicht geprüft werden: " + str(error),
+        }
+    if not isinstance(raw, dict):
+        raw = {"status": "error", "message": "OpenCode lieferte keine Prüfantwort."}
+    status = _text(raw.get("status"))
+    if status not in PROBE_STATUSES:
+        status = "error"
+    installed = bool(raw.get("installed"))
+    if status in ("ready", "assumed", "unknown"):
+        installed = True
+    version = _text(raw.get("version"))
+    assumed = status == "assumed" or bool(raw.get("assumed"))
+    message = _text(raw.get("message"))
+    if status == "missing":
+        message = "OpenCode ist nicht installiert."
+    elif status == "assumed":
+        message = STATE_MESSAGES["C"]
+    elif status == "ready":
+        message = message or (
+            "OpenCode " + version + " ist vorhanden."
+            if version
+            else "OpenCode ist vorhanden, die Version ist aber nicht lesbar."
+        )
+    elif not message:
+        message = "OpenCode antwortet nicht."
+    return {
+        "installed": installed,
+        "version": version,
+        "status": status,
+        "message": _short(message, OUTPUT_LIMIT),
+        "assumed": assumed,
+        "_raw_message": _short(raw.get("message"), OUTPUT_LIMIT),
+    }
+
+
+def _vault_view(deps):
+    """Tresorstatus ohne Schlüssel oder Chiffrat."""
+    try:
+        key = _call(deps["vault_key"])
+    except ValueError as error:
+        key = None
+        key_error = str(error)
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        key = None
+        key_error = str(error)
+    else:
+        key_error = ""
+
+    entries = []
+    error = key_error
+    try:
+        for entry in _call(deps["vault_entries"]) or []:
+            if not isinstance(entry, dict):
+                continue
+            entries.append(
+                {
+                    "name": _text(entry.get("name")),
+                    "provider": _text(entry.get("provider")),
+                    "masked": _text(entry.get("masked")),
+                }
+            )
+    except Exception as caught:  # pylint: disable=broad-exception-caught
+        error = error or str(caught)
+
+    selected = None
+    try:
+        raw = _call(deps["vault_selected"])
+        if isinstance(raw, dict):
+            selected = {
+                "name": _text(raw.get("name")),
+                "provider": _text(raw.get("provider")),
+            }
+    except Exception as caught:  # pylint: disable=broad-exception-caught
+        error = error or str(caught)
+
+    return {
+        "available": bool(key),
+        "entries": entries,
+        "selected": selected,
+        "error": _short(error),
+    }
+
+
+def _access_view(auth, vault, models_state):
+    """Anbieterliste und Zugangsquelle ohne Geheimnisse."""
+    auth_providers = [
+        value for value in (auth.get("providers") or []) if isinstance(value, str) and value
+    ]
+    selected = vault.get("selected")
+    vault_provider = _text(selected.get("provider")) if isinstance(selected, dict) else ""
+    model_providers = []
+    for model_id in models_state.get("models") or []:
+        provider = _provider_of(model_id)
+        if provider and provider not in model_providers:
+            model_providers.append(provider)
+
+    ids = []
+
+    def add(provider):
+        if provider and provider not in ids:
+            ids.append(provider)
+
+    add(HARNESS_ID)
+    for provider in auth_providers:
+        add(provider)
+    add(vault_provider)
+    for provider in model_providers:
+        add(provider)
+
+    connected = set(auth_providers)
+    if vault_provider and vault.get("available"):
+        # Ein gesperrter Tresor kann den Schlüssel nicht an den Läufer
+        # weitergeben; der Provider gilt dann nicht als verbunden.
+        connected.add(vault_provider)
+
+    rows = []
+    for provider in ids:
+        rows.append(
+            {
+                "id": provider,
+                "label": "OpenCode Zen" if provider == HARNESS_ID else provider,
+                "connected": provider in connected,
+                "oauth": provider in auth_providers,
+            }
+        )
+
+    if selected and vault.get("available"):
+        source = "vault"
+    elif auth_providers:
+        source = "opencode"
+    else:
+        source = "none"
+
+    return {
+        "connected": bool(connected),
+        "providers": rows,
+        "source": source,
+        "selected_key": dict(selected) if isinstance(selected, dict) else None,
+        "auth_error": _short(auth.get("error")),
+    }
+
+
+def _models_view(models_state, connected):
+    """Modellzeilen mit Verfügbarkeit, Nutzbarkeit, Preis und Datenbedingungen."""
+    info = models_state.get("info") if isinstance(models_state.get("info"), dict) else {}
+    live = [str(model) for model in (models_state.get("models") or [])]
+    live_set = set(live)
+    rows = []
+    for model_id in live:
+        detail = info.get(model_id) if isinstance(info.get(model_id), dict) else {}
+        provider = _provider_of(model_id)
+        price = detail.get("preis") if isinstance(detail.get("preis"), dict) else {}
+        price_unknown = (
+            not price
+            or _text(price.get("status")) in ("", "unbekannt")
+            or _text(price.get("text")) in ("", "unbekannt")
+        )
+        price_label = (
+            _text(price.get("text")) or vibe_models.price_text(price) if price else "unbekannt"
+        )
+        data_terms = vibe_models.model_value(detail, "fakten", "daten") if detail else "unbekannt"
+        id_status = _text(detail.get("id_status")) or _text(detail.get("status"))
+        provider_connected = provider in connected
+        available = model_id in live_set or not live
+        usable = provider_connected and id_status != "entfernt" and available
+        reason = ""
+        if not provider_connected:
+            reason = "provider_not_connected"
+        elif id_status == "entfernt":
+            reason = "model_removed"
+        elif not available:
+            reason = "model_unavailable"
+        rows.append(
+            {
+                "id": model_id,
+                "provider": provider,
+                "name": _model_name(model_id, detail),
+                "provider_connected": provider_connected,
+                "available": available,
+                "usable": usable,
+                "free": vibe_models.is_free(detail) if detail else False,
+                "price": price_label,
+                "price_unknown": price_unknown,
+                "data_terms": data_terms or "unbekannt",
+                "reason": reason,
+            }
+        )
+    return rows
+
+
+def _install_view(deps, probe):
+    """Installationsstatus und -befehl als Argumentliste."""
+    try:
+        npm = bool(_call(deps["which"], "npm"))
+    except Exception:  # pylint: disable=broad-exception-caught
+        npm = False
+    try:
+        plan = vibe_harness.setup_plan(
+            HARNESS_ID, which=lambda binary: _call(deps["which"], binary)
+        )
+        command = [str(part) for part in (plan.get("install_command") or [])]
+    except Exception:  # pylint: disable=broad-exception-caught
+        command = [] if probe.get("installed") else ["npm", "install", "-g", "opencode-ai"]
+    message = ""
+    if not npm:
+        message = "npm ist nicht verfügbar. Installiere OpenCode als Systempaket (siehe Handbuch)."
+    return {"npm": npm, "command": command, "message": message}
+
+
+def state(paths=None, deps=None):
+    """Berechnet den OpenCode-Zustand read-only (keine Schreibvorgänge)."""
+    resolved = paths or vibe_paths.current()
+    resolved_deps = _resolve_deps(resolved, deps)
+    harness = _harness_view(resolved_deps)
+    probe = _probe_view(resolved_deps, resolved)
+
+    try:
+        auth = _call(resolved_deps["auth_list"])
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        auth = {"providers": [], "error": str(error), "output": ""}
+    if not isinstance(auth, dict):
+        auth = {"providers": [], "error": "Auth-Ausgabe unlesbar.", "output": ""}
+
+    vault = _vault_view(resolved_deps)
+    try:
+        models_state = _call(resolved_deps["models_state"])
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        models_state = {"models": [], "providers": [], "stand": "", "error": str(error)}
+    if not isinstance(models_state, dict):
+        models_state = {"models": [], "providers": [], "stand": "", "error": ""}
+
+    access = _access_view(auth, vault, models_state)
+    connected = {row["id"] for row in access["providers"] if row.get("connected")}
+    models = _models_view(models_state, connected)
+
+    try:
+        selected = _call(resolved_deps["selected_model"])
+    except Exception:  # pylint: disable=broad-exception-caught
+        selected = {"selected": "", "provider": "", "source": "none"}
+    if not isinstance(selected, dict):
+        selected = {"selected": "", "provider": "", "source": "none"}
+    selected_model = _text(selected.get("selected"))
+    model_view = {
+        "selected": selected_model,
+        "provider": _text(selected.get("provider")) or _provider_of(selected_model),
+        "source": _text(selected.get("source")) or ("none" if not selected_model else ""),
+    }
+
+    install = _install_view(resolved_deps, probe)
+
+    if harness["error"]:
+        letter = "X"
+    elif probe["status"] == "missing":
+        letter = "A"
+    elif probe["status"] in ("timeout", "error", "unknown"):
+        letter = "B"
+    elif probe["status"] in ("ready", "assumed") and not probe["version"]:
+        letter = "B"
+    elif not access["connected"]:
+        letter = "D"
+    elif not selected_model:
+        letter = "E"
+    elif probe["assumed"]:
+        letter = "C"
+    else:
+        letter = "F"
+
+    hints = ["only_opencode"]
+    if access["source"] == "opencode":
+        hints.append("oauth_sandbox")
+    if not vault["available"]:
+        hints.append("vault_key_missing")
+    if letter == "A" and not install["npm"]:
+        hints.append("install_without_npm")
+    if probe["assumed"]:
+        hints.append("version_assumed")
+
+    opencode = {
+        "installed": probe["installed"],
+        "version": probe["version"],
+        "status": probe["status"],
+        "message": probe["message"],
+        "assumed": probe["assumed"],
+    }
+    if letter == "X":
+        message = harness["error"]
+    elif letter in ("A", "B", "C"):
+        message = opencode["message"]
+    else:
+        message = STATE_MESSAGES[letter]
+
+    # Grund für eine leere Modellliste an die Oberfläche weiterreichen. Die
+    # bestehenden Felder bleiben unverändert.
+    models_error = _short(models_state.get("error"), OUTPUT_LIMIT)
+    models_warning = _short(
+        models_state.get("warning") or models_state.get("hinweis"), OUTPUT_LIMIT
+    )
+
+    return {
+        "ok": True,
+        "state": letter,
+        "state_code": STATE_CODES[letter],
+        "harness": harness,
+        "opencode": opencode,
+        "access": access,
+        "model": model_view,
+        "models": models,
+        "models_error": models_error,
+        "models_warning": models_warning,
+        "vault": vault,
+        "install": install,
+        "hints": hints,
+        "original": {
+            "opencode": _short(probe["_raw_message"]),
+            "auth": _short(auth.get("output")),
+            "npm": "",
+        },
+        "message": message,
+    }
+
+
+# ---------- POST-Aktionen ----------
+def _success(name, paths, resolved_deps, message, extra=None):
+    """Baut die Erfolgsantwort mit frischem GET-Zustand."""
+    payload = {
+        "ok": True,
+        "action": name,
+        "state": state(paths, resolved_deps),
+        "message": message,
+    }
+    if extra:
+        payload.update(extra)
+    return payload
+
+
+def _require_consent(body):
+    """Zustimmung ist nur bei ausdrücklichem JSON-Bool ``true`` erteilt."""
+    if body.get("consent") is not True:
+        raise SetupOpenCodeError(
+            400,
+            "consent_required",
+            "Diese Aktion braucht deine ausdrückliche Zustimmung.",
+        )
+
+
+def _action_install(paths, resolved_deps, body):
+    _require_consent(body)
+    try:
+        npm = bool(_call(resolved_deps["which"], "npm"))
+    except Exception:  # pylint: disable=broad-exception-caught
+        npm = False
+    if not npm:
+        raise SetupOpenCodeError(
+            400,
+            "npm_missing",
+            "npm ist nicht installiert. Installiere OpenCode als Systempaket.",
+        )
+    result = _call(resolved_deps["install"], HARNESS_ID)
+    if not isinstance(result, dict):
+        result = {}
+    code = result.get("code")
+    if result.get("already"):
+        message = "OpenCode ist bereits installiert."
+    elif code == 0:
+        message = "OpenCode wurde installiert."
+    else:
+        message = "Installation fehlgeschlagen (Exit " + str(code) + ")."
+    return _success(
+        "install",
+        paths,
+        resolved_deps,
+        message,
+        {"output": _short(result.get("output"), OUTPUT_LIMIT)},
+    )
+
+
+def _action_add_key(paths, resolved_deps, body):
+    provider = _text(body.get("provider")).strip()
+    current = state(paths, resolved_deps)
+    known = {row["id"] for row in current["access"]["providers"]}
+    if not provider or provider not in known:
+        raise SetupOpenCodeError(
+            400,
+            "invalid_provider",
+            "Unbekannter Anbieter: " + (provider or "(leer)"),
+        )
+    secret = body.get("secret")
+    if not isinstance(secret, str) or not secret:
+        raise SetupOpenCodeError(400, "invalid_secret", "Der Schlüssel darf nicht leer sein.")
+    try:
+        key = _call(resolved_deps["vault_key"])
+    except Exception:  # pylint: disable=broad-exception-caught
+        key = None
+    if not key:
+        raise SetupOpenCodeError(
+            400,
+            "vault_key_missing",
+            "Kein Tresorschlüssel verfügbar. Richte zuerst den Schlüsseltresor ein.",
+        )
+
+    existing = {entry.get("name") for entry in current["vault"]["entries"] if entry.get("name")}
+    name = provider
+    counter = 2
+    while name in existing:
+        name = provider + "-" + str(counter)
+        counter += 1
+    try:
+        _call(resolved_deps["add_entry"], name, provider, secret)
+        _call(resolved_deps["select_entry"], name)
+    except SetupOpenCodeError:
+        raise
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        raise SetupOpenCodeError(
+            400, "key_error", "Der Schlüssel konnte nicht gespeichert werden."
+        ) from error
+    return _success(
+        "add_key",
+        paths,
+        resolved_deps,
+        "Schlüssel gespeichert und ausgewählt.",
+        {"name": name, "provider": provider},
+    )
+
+
+def _action_select_key(paths, resolved_deps, body):
+    name = _text(body.get("name")).strip()
+    if not name:
+        raise SetupOpenCodeError(400, "unknown_key", "Diesen Schlüssel gibt es nicht.")
+    try:
+        _call(resolved_deps["select_entry"], name)
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        raise SetupOpenCodeError(400, "unknown_key", "Diesen Schlüssel gibt es nicht.") from error
+    return _success("select_key", paths, resolved_deps, "Schlüssel ausgewählt.")
+
+
+def _action_select_model(paths, resolved_deps, body):
+    model = _text(body.get("model")).strip()
+    if not model:
+        raise SetupOpenCodeError(400, "invalid_model", "Es wurde kein Modell gewählt.")
+    current = state(paths, resolved_deps)
+    rows = {row["id"]: row for row in current["models"]}
+    row = rows.get(model)
+    if row is None:
+        raise SetupOpenCodeError(400, "invalid_model", "Unbekanntes Modell: " + _short(model, 80))
+    if not row.get("usable"):
+        raise SetupOpenCodeError(
+            400,
+            "model_not_usable",
+            "Modell '"
+            + _short(model, 80)
+            + "' ist nicht nutzbar ("
+            + (row.get("reason") or "unbekannt")
+            + ").",
+        )
+    names = _role_agent_names()
+    try:
+        updated = _call(resolved_deps["apply_model"], model, names)
+    except (OSError, ValueError) as error:
+        raise SetupOpenCodeError(
+            500, "write_failed", "Modell konnte nicht gespeichert werden: " + str(error)
+        ) from error
+    if not isinstance(updated, list):
+        updated = []
+    return _success(
+        "select_model",
+        paths,
+        resolved_deps,
+        "Modell gespeichert.",
+        {"updated": [str(name) for name in updated]},
+    )
+
+
+def _action_test_auth(paths, resolved_deps, _body):
+    try:
+        auth = _call(resolved_deps["auth_list"])
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        auth = {"providers": [], "error": str(error), "output": ""}
+    if not isinstance(auth, dict):
+        auth = {"providers": [], "error": "Auth-Ausgabe unlesbar.", "output": ""}
+    providers = [
+        value for value in (auth.get("providers") or []) if isinstance(value, str) and value
+    ]
+    message = "Anmeldung gefunden." if providers else "Keine Anmeldung gefunden."
+    return _success(
+        "test_auth",
+        paths,
+        resolved_deps,
+        message,
+        {
+            "authenticated": bool(providers),
+            "providers": providers,
+            "output": _short(auth.get("output"), OUTPUT_LIMIT),
+        },
+    )
+
+
+def _classify_test(code, output):
+    """Klassifiziert eine Testanfrage ohne Geheimnisse oder Modellaufruf."""
+    if code == 0:
+        return "ok"
+    if code == 124:
+        return "timeout"
+    text = str(output or "").lower()
+    if (
+        "auth" in text
+        or "unauthorized" in text
+        or "forbidden" in text
+        or "api key" in text
+        or "apikey" in text
+        or "401" in text
+        or "403" in text
+    ):
+        return "auth_error"
+    if "model" in text and (
+        "not found" in text or "unknown" in text or "invalid" in text or "not available" in text
+    ):
+        return "model_error"
+    if (
+        "network" in text
+        or "connection" in text
+        or "econn" in text
+        or "dns" in text
+        or "offline" in text
+        or "timed out" in text
+    ):
+        return "network_error"
+    return "unknown_error"
+
+
+TEST_MESSAGES = {
+    "ok": "Die Testanfrage war erfolgreich.",
+    "auth_error": "Die Anmeldung wurde abgelehnt.",
+    "model_error": "Das Modell ist nicht verfügbar.",
+    "timeout": "Die Testanfrage hat das Zeitlimit überschritten.",
+    "network_error": "Netzwerkfehler bei der Testanfrage.",
+    "unknown_error": "Die Testanfrage ist fehlgeschlagen.",
+}
+
+
+def _action_test_request(paths, resolved_deps, body):
+    _require_consent(body)
+    current = state(paths, resolved_deps)
+    model = current["model"]["selected"]
+    if not model:
+        raise SetupOpenCodeError(400, "model_missing", "Es ist kein Modell ausgewählt.")
+    argv = [HARNESS_ID, "run", "--standalone", "--auto", "--model", model, TEST_PROMPT]
+    try:
+        code, output = _call(resolved_deps["run_command"], argv, TEST_TIMEOUT)
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        code, output = 1, str(error)
+    result = _classify_test(code, output)
+    return _success(
+        "test_request",
+        paths,
+        resolved_deps,
+        TEST_MESSAGES[result],
+        {"result": result, "output": _short(output, OUTPUT_LIMIT)},
+    )
+
+
+_ACTIONS = {
+    "install": _action_install,
+    "add_key": _action_add_key,
+    "select_key": _action_select_key,
+    "select_model": _action_select_model,
+    "test_auth": _action_test_auth,
+    "test_request": _action_test_request,
+}
+
+
+def action(name, body, paths=None, deps=None):
+    """Führt eine POST-Aktion aus und liefert die Erfolgsantwort.
+
+    Fehler werden als :class:`SetupOpenCodeError` mit HTTP-Status und stabilem
+    Code geworfen; die Web-Schicht übersetzt sie in ``_error``.
+    """
+    resolved = paths or vibe_paths.current()
+    resolved_deps = _resolve_deps(resolved, deps)
+    body = body if isinstance(body, dict) else {}
+    handler = _ACTIONS.get(name)
+    if handler is None:
+        raise SetupOpenCodeError(400, "unknown_action", "Unbekannte Aktion: " + _short(name, 80))
+    return handler(resolved, resolved_deps, body)

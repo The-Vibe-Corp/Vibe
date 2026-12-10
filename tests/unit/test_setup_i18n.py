@@ -104,6 +104,47 @@ def _placeholders(value):
     return tuple(sorted(PLACEHOLDER.findall(value)))
 
 
+OPENCODE_CONSTANTS = (
+    "NV_OPENCODE_STATE_MESSAGES",
+    "NV_OPENCODE_HINT_MESSAGES",
+    "NV_OPENCODE_REASONS",
+    "NV_OPENCODE_TEST_RESULTS",
+    "NV_OPENCODE_ERRORS",
+)
+
+# Die ON-2-Tabellen haben nackte Schlüssel (``A: '...'``), keine
+# Zeichenketten-Schlüssel wie der Extend-Block.
+BARE_PAIR = re.compile(
+    r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([\"'])((?:\\.|(?!\2).)*)\2",
+    re.MULTILINE | re.DOTALL,
+)
+
+
+def _bare_pairs(body):
+    for match in BARE_PAIR.finditer(body):
+        yield (match.group(1),
+               _unescape_js_string(match.group(2), match.group(3)))
+
+
+def _opencode_constant_entries():
+    """German source texts referenced as ``tr(VAR[key])`` in the setup module.
+
+    These values are identifiers at the call site, not string literals, so the
+    literal-pair scan in ``_setup_extend_entries`` cannot see them.
+    """
+    if not SETUP_JS.is_file():
+        return []
+    text = SETUP_JS.read_text(encoding="utf-8")
+    entries = []
+    for name in OPENCODE_CONSTANTS:
+        marker = re.search(r"\b" + re.escape(name) + r"\s*=\s*\{", text)
+        if marker is None:
+            continue
+        for key, value in _bare_pairs(_object_after(text, marker.end() - 1)):
+            entries.append((name, key, value))
+    return entries
+
+
 class SetupI18nCoverageTest(unittest.TestCase):
     """Setup strings resolve in both languages with matching placeholders."""
 
@@ -199,6 +240,37 @@ class SetupI18nCoverageTest(unittest.TestCase):
             "Unterschiedliche Platzhalter in Setup-Übersetzungen:\n"
             + "\n".join(mismatches),
         )
+
+
+    def test_opencode_constant_texts_are_registered_in_both_languages(self):
+        """Precondition: the five ON-2 message dictionaries in ``nova-setup.js``.
+
+        Action: collect every string value and look it up as a key of the
+        module's ``VIBE_I18N.extend`` block. Expected: en and de each contain
+        every key, so ``tr(CONSTANTS[key])`` resolves in both languages.
+        Failure: a state code, reason, test result or error code renders as
+        its raw key in one language.
+        """
+        entries = _opencode_constant_entries()
+        found = {name for name, _key, _value in entries}
+        self.assertEqual(
+            set(OPENCODE_CONSTANTS), found,
+            "ON-2-Nachrichtentabellen fehlen: "
+            + ", ".join(sorted(set(OPENCODE_CONSTANTS) - found)),
+        )
+        self.assertGreater(len(entries), 0, "Keine ON-2-Texte gefunden")
+
+        en_entries, de_entries = _setup_extend_entries()
+        for lang, translations in (("en", en_entries), ("de", de_entries)):
+            missing = sorted(
+                "%s.%s: %r" % (name, key, value)
+                for name, key, value in entries
+                if value not in translations
+            )
+            self.assertEqual(
+                [], missing,
+                "ON-2-Texte ohne " + lang + "-Eintrag:\n" + "\n".join(missing),
+            )
 
 
 if __name__ == "__main__":

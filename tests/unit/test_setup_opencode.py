@@ -1,0 +1,843 @@
+"""ON-2 OpenCode-Schritt: Zustandsautomat und Aktionen mit Attrappen.
+
+Aufruf: python3 -m unittest tests.unit.test_setup_opencode -v
+
+Alle Fälle laufen hermetisch. ``probe``, ``auth_list``, ``models_state``,
+Tresor, Installations- und Modellschreibzugriff sind injizierte Attrappen;
+es gibt keinen Prozess-, Netz- oder Modellaufruf. Der einzige echte
+Dateizugriff ist der verschlüsselte Tresor im temporären Zustandsordner
+(die Fälle, die ``add_key``/``select_key`` prüfen).
+
+Die Attrappen akzeptieren bewusst ``*args/**kwargs``: der Layer darf seine
+Abhängigkeiten mit zusätzlichen Kontextargumenten aufrufen, ohne dass die
+Tests an eine bestimmte Aufrufsignatur gekoppelt werden.
+"""
+
+import base64
+import json
+import os
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO = Path(__file__).resolve().parents[2]
+SRC = REPO / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+from tests.unit import env_support  # noqa: E402
+from vibe import vibe_harness  # noqa: E402
+from vibe import vibe_keys  # noqa: E402
+from vibe import vibe_paths  # noqa: E402
+from vibe import vibe_setup_opencode  # noqa: E402
+
+# Zusammengesetzt, damit diese Testdatei selbst kein Geheimnis trägt.
+SECRET = "sk-" + "Q7mZ4tR9xL" + "2pV8nB6kZa" + "ertyuiop12"
+VAULT_KEY = base64.b64encode(b"v" * 32).decode("ascii")
+
+FREE_MODEL = "opencode/free-test"
+PAID_MODEL = "opencode/paid-test"
+FOREIGN_MODEL = "openai/foreign-test"
+REMOVED_MODEL = "opencode/removed-test"
+
+
+class AuthResult(dict):
+    """Attrappen-Ergebnis der Anmeldeliste im Layer-Format."""
+
+    def __init__(self, providers, output="", error=""):
+        super().__init__(providers=list(providers), output=output, error=error)
+        self.providers = list(providers)
+        self.output = output
+        self.error = error
+
+
+class SelectedModel(dict):
+    """Attrappen-Ergebnis der Modellauswahl im Layer-Format."""
+
+    def __init__(self, model, source):
+        provider = model.split("/", 1)[0] if "/" in model else ""
+        super().__init__(selected=model, model=model, provider=provider, source=source)
+
+
+class Recorder:
+    """Sammelt Aufrufe einer injizierten Abhängigkeit."""
+
+    def __init__(self, result=None):
+        self.calls = []
+        self.result = result
+
+    def __call__(self, *args, **kwargs):
+        self.calls.append((args, kwargs))
+        if callable(self.result):
+            return self.result(*args, **kwargs)
+        return self.result
+
+    def strings(self):
+        """Alle Zeichenketten aus allen Aufrufen (für Agenten/Modell-IDs)."""
+        values = []
+        for args, kwargs in self.calls:
+            for value in list(args) + list(kwargs.values()):
+                if isinstance(value, str):
+                    values.append(value)
+                elif isinstance(value, (list, tuple)):
+                    values.extend(item for item in value if isinstance(item, str))
+        return values
+
+
+def _paths(root):
+    """Isolierte Paths ohne ``os.environ`` oder den current()-Cache zu berühren."""
+    home = root / "home"
+    environ = {
+        "HOME": str(home),
+        "VIBE": str(root),
+        "VIBE_INSTALL": str(root / "_toolchain"),
+        "VIBE_RUNTIME": str(root / "_logs"),
+        "VIBE_STATE": str(root / "_toolchain"),
+        "VIBE_DATA": str(root / "_data"),
+        "VIBE_KEYS_VAULT_KEY": VAULT_KEY,
+        "VIBE_CONFIG_FILE": str(home / ".config" / "vibe" / "config.json"),
+    }
+    return vibe_paths.resolve(environ=environ)
+
+
+def _probe(status="ready", version="2.1.4", installed=None, message="", assumed=False):
+    """Deterministische Harness-Probe im Vertragsrückgabemuster."""
+    if installed is None:
+        installed = status not in ("missing",)
+    payload = {
+        "harness": "opencode",
+        "name": "OpenCode",
+        "binary": "opencode",
+        "installed": installed,
+        "status": status,
+        "version": version if status not in ("missing",) else "",
+        "message": message,
+    }
+    if assumed:
+        payload["assumed"] = True
+    return payload
+
+
+def _detail(anbieter="opencode", preis="unbekannt", daten="unbekannt", status="aktiv"):
+    """Modell Detail im ``models_state.info``-Format."""
+    preise = {
+        "frei": {"status": "kostenlos", "text": "kostenlos"},
+        "bezahlt": {"status": "bezahlt", "text": "1,00 / 2,00 EUR je 1M Token"},
+        "unbekannt": {"status": "unbekannt", "text": "unbekannt"},
+    }
+    return {
+        "anbieter": anbieter,
+        "preis": preise[preis],
+        "fakten": {"daten": {"wert": daten, "quelle": "", "datum": "", "art": "altbestand"}},
+        "id_status": status,
+        "hinweis": "",
+    }
+
+
+def _models_state(ids=None, info=None, error=""):
+    """Deterministischer Modellkatalog; ``ids`` ist die Live-Liste."""
+    ids = list(ids or [])
+    info = dict(info or {})
+    providers = sorted({value.split("/", 1)[0] for value in ids if "/" in value})
+    return {
+        "models": ids,
+        "providers": providers,
+        "stand": "",
+        "error": error,
+        "info": info,
+        "info_unvollstaendig": [],
+    }
+
+
+def _deps(**overrides):
+    """Standard-Attrappen; ``None`` bedeutet 'Abhängigkeit nicht überschreiben'."""
+    deps = {
+        "probe": lambda *a, **k: _probe(),
+        "harness_selection": lambda *a, **k: {"selected": "opencode", "error": ""},
+        "auth_list": lambda *a, **k: AuthResult([]),
+        "models_state": lambda *a, **k: _models_state(),
+        "vault_key": lambda *a, **k: b"v" * 32,
+        "vault_entries": lambda *a, **k: [],
+        "vault_selected": lambda *a, **k: None,
+        # opencode ist noch nicht installiert, sonst wäre der Installations-
+        # befehl leer. Die Probe kommt aus der injizierten Attrappe.
+        "which": lambda name, *a, **k: (
+            "/usr/bin/" + str(name) if str(name) == "npm" else None
+        ),
+        "selected_model": lambda *a, **k: None,
+        "install": lambda *a, **k: {
+            "harness": "opencode", "code": 0, "output": "added 1 package",
+            "already": False, "probe": _probe(),
+        },
+        "run_command": lambda argv, timeout=None, **k: (0, "OK"),
+        "apply_model": lambda *a, **k: [],
+    }
+    for key, value in overrides.items():
+        if value is None:
+            deps.pop(key, None)
+        else:
+            deps[key] = value
+    return deps
+
+
+def _error_code(error):
+    code = getattr(error, "code", None)
+    if code is None and error.args:
+        code = error.args[0]
+    return code
+
+
+def _payload(result):
+    """GET-Teil einer Aktionsantwort (je nach Layer unter ``state``)."""
+    return result.get("state", result)
+
+
+class OpencodeFixture(unittest.TestCase):
+    """Gemeinsamer, isolierter Zustandsordner und echter Tresor-Schlüssel."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.root = Path(self.tmp.name)
+        (self.root / "home").mkdir()
+        self.paths = _paths(self.root)
+        patcher = mock.patch.dict(os.environ, {"VIBE_KEYS_VAULT_KEY": VAULT_KEY})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.tmp.cleanup)
+
+    def model_deps(self, selected=None):
+        """Attrappen für verbundenen Anbieter und drei Modelltöne."""
+        info = {
+            FREE_MODEL: _detail(preis="frei"),
+            PAID_MODEL: _detail(preis="bezahlt"),
+            FOREIGN_MODEL: _detail(anbieter="openai", preis="bezahlt"),
+        }
+        return {
+            "auth_list": lambda *a, **k: AuthResult(["opencode"]),
+            "models_state": lambda *a, **k: _models_state(
+                [FREE_MODEL, PAID_MODEL, FOREIGN_MODEL], info
+            ),
+            "selected_model": lambda *a, **k: selected,
+        }
+
+    def state(self, **overrides):
+        return vibe_setup_opencode.state(paths=self.paths, deps=_deps(**overrides))
+
+    def action(self, name, body, **overrides):
+        return vibe_setup_opencode.action(
+            name, body, paths=self.paths, deps=_deps(**overrides)
+        )
+
+    def error_code(self, name, body, **overrides):
+        with self.assertRaises(Exception) as caught:
+            self.action(name, body, **overrides)
+        return _error_code(caught.exception)
+
+
+class ProbeStateTest(OpencodeFixture):
+    """Zustandsautomat A/B/C/D/E/F/X aus der Probe und dem Zugang."""
+
+    def test_missing_opencode_reports_state_a_with_install_command(self):
+        """Vorbedingung: Probe meldet 'missing', npm ist im PATH.
+
+        Aktion: Zustand berechnen. Erwartung: Zustand A, Code
+        ``opencode_missing``, Installationsbefehl als Argumentliste und der
+        Hinweis ``only_opencode``. Fehlerfall: Deploy ohne Installation oder
+        ein Befehl mit Shell.
+        """
+        result = self.state(probe=lambda *a, **k: _probe(status="missing", installed=False))
+
+        self.assertEqual("A", result["state"])
+        self.assertEqual("opencode_missing", result["state_code"])
+        self.assertFalse(result["opencode"]["installed"])
+        self.assertTrue(result["install"]["npm"])
+        self.assertEqual(
+            ["npm", "install", "-g", "opencode-ai"],
+            list(result["install"]["command"]),
+        )
+        self.assertIn("only_opencode", result["hints"])
+        self.assertNotIn("install_without_npm", result["hints"])
+
+    def test_missing_npm_adds_the_install_without_npm_hint(self):
+        """Vorbedingung: OpenCode fehlt und npm fehlt ebenfalls."""
+        result = self.state(
+            probe=lambda *a, **k: _probe(status="missing", installed=False),
+            which=lambda name, *a, **k: None,
+        )
+
+        self.assertEqual("A", result["state"])
+        self.assertIn("install_without_npm", result["hints"])
+
+    def test_timeout_error_and_unknown_versions_fail_closed_in_state_b(self):
+        """Vorbedingung: Programm vorhanden, Version aber nicht lesbar.
+
+        Aktion: Zustand für timeout/error/unknown berechnen. Erwartung:
+        durchgängig Zustand B mit Code ``opencode_unreadable``; die
+        Meldung der Versionsabfrage bleibt sichtbar. Fehlerfall: Weiter trotz
+        unlesbarer Version.
+        """
+        for status in ("timeout", "error", "unknown"):
+            with self.subTest(status=status):
+                result = self.state(
+                    probe=lambda *a, **k: _probe(
+                        status=status, version="", message=" keine Version "
+                    ),
+                )
+
+                self.assertEqual("B", result["state"])
+                self.assertEqual("opencode_unreadable", result["state_code"])
+                self.assertTrue(result["message"])
+                self.assertNotEqual("F", result["state"])
+
+    def test_assumed_version_with_ready_access_and_model_is_state_c(self):
+        """Vorbedingung: Probe 'assumed', Anmeldung und Modell vorhanden."""
+        result = self.state(
+            probe=lambda *a, **k: _probe(status="assumed", assumed=True),
+            auth_list=lambda *a, **k: AuthResult(["opencode"]),
+            selected_model=lambda *a, **k: SelectedModel(FREE_MODEL, "coder"),
+            models_state=lambda *a, **k: _models_state(
+                [FREE_MODEL], {FREE_MODEL: _detail(preis="frei")}
+            ),
+        )
+
+        self.assertEqual("C", result["state"])
+        self.assertTrue(result["opencode"]["assumed"])
+        self.assertIn("version_assumed", result["hints"])
+
+    def test_assumed_version_without_access_stays_in_state_d(self):
+        """Vorbedingung: Probe 'assumed', aber keine Anmeldung und kein Modell."""
+        result = self.state(probe=lambda *a, **k: _probe(status="assumed", assumed=True))
+
+        self.assertEqual("D", result["state"])
+        self.assertEqual("access_missing", result["state_code"])
+        self.assertTrue(result["opencode"]["assumed"])
+
+    def test_ready_with_access_and_model_reports_state_f(self):
+        """Vorbedingung: lesbare Version, Anbieter verbunden, Modell gewählt."""
+        result = self.state(
+            auth_list=lambda *a, **k: AuthResult(["opencode"]),
+            selected_model=lambda *a, **k: SelectedModel(FREE_MODEL, "coder"),
+            models_state=lambda *a, **k: _models_state(
+                [FREE_MODEL], {FREE_MODEL: _detail(preis="frei")}
+            ),
+        )
+
+        self.assertEqual("F", result["state"])
+        self.assertEqual("ready", result["state_code"])
+        self.assertEqual(FREE_MODEL, result["model"]["selected"])
+        self.assertEqual("coder", result["model"]["source"])
+
+    def test_ready_without_model_reports_state_e(self):
+        """Vorbedingung: Zugang da, aber kein Modell auf Rollen/Team gesetzt."""
+        result = self.state(auth_list=lambda *a, **k: AuthResult(["opencode"]))
+
+        self.assertEqual("E", result["state"])
+        self.assertEqual("model_missing", result["state_code"])
+
+    def test_empty_auth_list_has_no_connected_provider(self):
+        """Vorbedingung: ``opencode auth list`` liefert eine leere Liste."""
+        result = self.state(auth_list=lambda *a, **k: AuthResult([]))
+
+        self.assertEqual("D", result["state"])
+        self.assertFalse(result["access"]["connected"])
+        self.assertIsNone(result["access"]["selected_key"])
+        known = {entry["id"]: entry for entry in result["access"]["providers"]}
+        self.assertIn("opencode", known)
+        self.assertFalse(known["opencode"]["connected"])
+
+    def test_filled_auth_list_connects_the_provider_and_adds_oauth_hint(self):
+        """Vorbedingung: Anmeldeliste enthält einen Anbieter."""
+        result = self.state(auth_list=lambda *a, **k: AuthResult(["opencode"]))
+
+        self.assertTrue(result["access"]["connected"])
+        self.assertEqual("opencode", result["access"]["source"])
+        self.assertIn("oauth_sandbox", result["hints"])
+
+    def test_selected_vault_entry_connects_access_without_oauth_hint(self):
+        """Vorbedingung: keine OpenCode-Anmeldung, aber ein gewählter Tresoreintrag."""
+        entry = {"id": "key-1", "name": "opencode", "provider": "opencode",
+                 "created": "2026-01-01", "masked": "sk-***"}
+        result = self.state(
+            auth_list=lambda *a, **k: AuthResult([]),
+            vault_entries=lambda *a, **k: [entry],
+            vault_selected=lambda *a, **k: dict(entry),
+        )
+
+        self.assertTrue(result["access"]["connected"])
+        self.assertEqual("vault", result["access"]["source"])
+        self.assertEqual("opencode", result["vault"]["selected"]["name"])
+        self.assertNotIn("oauth_sandbox", result["hints"])
+
+    def test_missing_vault_key_is_explained_instead_of_aborting(self):
+        """Vorbedingung: kein OS-Keyring und keine Umgebungsvariable."""
+        def no_key(*args, **kwargs):
+            raise ValueError("VIBE_KEYS_VAULT_KEY nicht gesetzt")
+
+        result = self.state(vault_key=no_key)
+
+        self.assertIn("vault_key_missing", result["hints"])
+        self.assertFalse(result["vault"]["available"])
+        self.assertTrue(result["vault"]["error"])
+
+    def test_selected_vault_entry_without_unlockable_key_is_not_access(self):
+        """Vorbedingung: Tresoreintrag gewählt, aber kein Tresorschlüssel.
+
+        Aktion: Zustand mit leerer Anmeldeliste berechnen. Erwartung: der
+        Eintrag zählt nicht als verbundener Zugang; Zustand D mit Hinweis
+        ``vault_key_missing``, kein E oder F. Fehlerfall: ein gesperrter
+        Tresor wird als Zugang gewertet und Weiter erlaubt.
+        """
+        entry = {"id": "key-1", "name": "opencode", "provider": "opencode",
+                 "created": "2026-01-01", "masked": "sk-***"}
+
+        def no_key(*args, **kwargs):
+            raise ValueError("VIBE_KEYS_VAULT_KEY nicht gesetzt")
+
+        result = self.state(
+            vault_key=no_key,
+            vault_entries=lambda *a, **k: [entry],
+            vault_selected=lambda *a, **k: dict(entry),
+        )
+
+        self.assertEqual("D", result["state"])
+        self.assertFalse(result["access"]["connected"])
+        self.assertEqual("none", result["access"]["source"])
+        self.assertIn("vault_key_missing", result["hints"])
+        self.assertEqual("opencode", result["vault"]["selected"]["name"])
+
+    def test_invalid_harness_selection_is_surfaced_as_state_x(self):
+        """Vorbedingung: Harness-Auswahl unlesbar.
+
+        Aktion: Probe/Anmeldung/Modelle zählen mit. Erwartung: Zustand X,
+        Code ``harness_error`` und die Meldung des Harness-Layers in
+        ``harness.error``; es wird nicht still auf OpenCode zurückgefallen.
+        """
+        def broken(*args, **kwargs):
+            raise vibe_harness.HarnessError("harness.json ist unlesbar")
+
+        result = self.state(
+            harness_selection=broken,
+            probe=lambda *a, **k: _probe(),
+            auth_list=lambda *a, **k: AuthResult(["opencode"]),
+            models_state=lambda *a, **k: _models_state(),
+        )
+
+        self.assertEqual("X", result["state"])
+        self.assertEqual("harness_error", result["state_code"])
+        self.assertIn("harness.json", result["harness"]["error"])
+        self.assertEqual(["opencode"], list(result["harness"]["supported"]))
+        # Die Attrappen dürfen für die Anzeige laufen; sie dürfen den
+        # Zustand X aber nicht überschreiben (kein stiller Rückfall).
+        self.assertNotEqual("F", result["state"])
+
+
+class ModelStateTest(OpencodeFixture):
+    """Modelle: Verbindung, Preis, Datenbedingungen, Frei-Kennzeichnung."""
+
+    def _connected_state(self, ids, info):
+        return self.state(
+            auth_list=lambda *a, **k: AuthResult(["opencode"]),
+            models_state=lambda *a, **k: _models_state(ids, info),
+            selected_model=lambda *a, **k: SelectedModel(FREE_MODEL, "coder"),
+        )
+
+    def test_only_models_of_connected_providers_are_usable(self):
+        """Vorbedingung: 'opencode' verbunden, 'openai' nicht."""
+        info = {FREE_MODEL: _detail(), FOREIGN_MODEL: _detail(anbieter="openai")}
+        result = self._connected_state([FREE_MODEL, FOREIGN_MODEL], info)
+        rows = {row["id"]: row for row in result["models"]}
+
+        self.assertTrue(rows[FREE_MODEL]["usable"])
+        self.assertTrue(rows[FREE_MODEL]["provider_connected"])
+        self.assertFalse(rows[FOREIGN_MODEL]["usable"])
+        self.assertFalse(rows[FOREIGN_MODEL]["provider_connected"])
+        self.assertTrue(rows[FOREIGN_MODEL]["reason"])
+
+    def test_unknown_price_and_data_terms_stay_unbekannt(self):
+        """Vorbedingung: Katalog nennt weder Preis noch Datenbedingungen."""
+        result = self._connected_state([FREE_MODEL], {FREE_MODEL: _detail()})
+        row = result["models"][0]
+
+        self.assertEqual("unbekannt", row["price"])
+        self.assertTrue(row["price_unknown"])
+        self.assertEqual("unbekannt", row["data_terms"])
+
+    def test_free_model_flag_follows_the_catalog_price(self):
+        """Vorbedingung: Katalog meldet ``status: kostenlos``."""
+        result = self._connected_state(
+            [FREE_MODEL], {FREE_MODEL: _detail(preis="frei")}
+        )
+
+        self.assertTrue(result["models"][0]["free"])
+
+    def test_paid_model_is_not_marked_free(self):
+        """Vorbedingung: bezahltes Modell mit belegtem Preis."""
+        result = self._connected_state(
+            [PAID_MODEL], {PAID_MODEL: _detail(preis="bezahlt")}
+        )
+        row = result["models"][0]
+
+        self.assertFalse(row["free"])
+        self.assertNotEqual("unbekannt", row["price"])
+
+    def test_removed_model_is_listed_but_not_usable(self):
+        """Vorbedingung: Modell-ID ist ``id_status: entfernt``."""
+        info = {REMOVED_MODEL: _detail(status="entfernt")}
+        result = self._connected_state([REMOVED_MODEL], info)
+        row = result["models"][0]
+
+        self.assertEqual(REMOVED_MODEL, row["id"])
+        self.assertFalse(row["usable"])
+        self.assertTrue(row["reason"])
+
+
+class ActionTest(OpencodeFixture):
+    """Aktionen: Zustimmung, Validierung, Schlüssel und Modellwahl."""
+
+    def test_install_requires_consent_and_does_not_run_without_it(self):
+        """Vorbedingung: Aktion ``install`` ohne ``consent``."""
+        install = Recorder({"harness": "opencode", "code": 0, "output": "",
+                            "probe": _probe()})
+
+        code = self.error_code("install", {"action": "install"}, install=install)
+
+        self.assertEqual("consent_required", code)
+        self.assertEqual([], install.calls)
+
+    def test_install_with_consent_uses_a_plain_argument_list(self):
+        """Vorbedingung: ``consent: true`` und ein Attrappen-Installer."""
+        install = Recorder({"harness": "opencode", "code": 0,
+                            "output": "added 1 package", "already": False,
+                            "probe": _probe()})
+
+        result = self.action(
+            "install", {"action": "install", "consent": True}, install=install
+        )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(1, len(install.calls))
+        self.assertIn("opencode", install.calls[0][0] or install.calls[0][1].values())
+        self.assertNotIn("shell", install.calls[0][1])
+        self.assertEqual("added 1 package", result["output"])
+
+    def test_test_request_requires_consent_and_does_not_call_a_model(self):
+        """Vorbedingung: Aktion ``test_request`` ohne Zustimmung."""
+        run = Recorder((0, "OK"))
+
+        code = self.error_code(
+            "test_request",
+            {"action": "test_request"},
+            run_command=run,
+            **self.model_deps(SelectedModel(FREE_MODEL, "coder")),
+        )
+
+        self.assertEqual("consent_required", code)
+        self.assertEqual([], run.calls)
+
+    def test_test_request_without_a_selected_model_is_rejected(self):
+        """Vorbedingung: Zustimmung ja, aber kein Modell gewählt."""
+        code = self.error_code(
+            "test_request",
+            {"action": "test_request", "consent": True},
+            **self.model_deps(None),
+        )
+
+        self.assertEqual("model_missing", code)
+
+    def test_test_request_uses_the_documented_command_and_timeout(self):
+        """Vorbedingung: Zustimmung und ein freies Modell gewählt.
+
+        Aktion: Testanfrage mit Attrappen-Runner. Erwartung: exakt der
+        Dokumentierte Befehl als Argumentliste, Timeout 60 und die
+        Klassifikation ``ok``. Fehlerfall: Shell, anderes Modell oder ein
+        echter Modellaufruf.
+        """
+        run = Recorder((0, "OK\n"))
+
+        result = self.action(
+            "test_request", {"action": "test_request", "consent": True},
+            run_command=run,
+            **self.model_deps(SelectedModel(FREE_MODEL, "coder")),
+        )
+
+        self.assertEqual(1, len(run.calls))
+        argv = list(run.calls[0][0][0])
+        self.assertEqual(
+            ["opencode", "run", "--standalone", "--auto", "--model", FREE_MODEL,
+             "Reply with OK."],
+            argv,
+        )
+        timeout = (
+            run.calls[0][1].get("timeout")
+            if run.calls[0][1]
+            else (run.calls[0][0][1] if len(run.calls[0][0]) > 1 else None)
+        )
+        self.assertEqual(60, timeout)
+        self.assertEqual("ok", result["result"])
+
+    def test_invalid_provider_is_rejected_without_echoing_the_secret(self):
+        """Vorbedingung: Anbieter kommt in keiner Liste vor."""
+        code = self.error_code(
+            "add_key",
+            {"action": "add_key", "provider": "unknown-provider-xyz", "secret": SECRET},
+        )
+
+        self.assertEqual("invalid_provider", code)
+
+    def test_invalid_secret_is_rejected_without_echoing_it(self):
+        """Vorbedingung: leerer Schlüssel bei bekanntem Anbieter."""
+        code = self.error_code(
+            "add_key",
+            {"action": "add_key", "provider": "opencode", "secret": ""},
+        )
+        self.assertEqual("invalid_secret", code)
+
+    def test_add_key_without_vault_key_reports_vault_key_missing(self):
+        """Vorbedingung: kein Tresorschlüssel verfügbar."""
+        def no_key(*args, **kwargs):
+            raise ValueError("VIBE_KEYS_VAULT_KEY nicht gesetzt")
+
+        code = self.error_code(
+            "add_key",
+            {"action": "add_key", "provider": "opencode", "secret": SECRET},
+            vault_key=no_key,
+        )
+
+        self.assertEqual("vault_key_missing", code)
+
+    def test_add_key_selects_the_new_entry_and_never_returns_the_secret(self):
+        """Vorbedingung: gültiger Anbieter, Tresorschlüssel und Geheimnis.
+
+        Aktion: ``add_key`` gegen den echten, isolierten Tresor. Erwartung:
+        der neue Eintrag ist ausgewählt, die Antwort enthält nur den Namen
+        und niemals das Geheimnis. Fehlerfall: Schlüssel in Antwort/Status.
+        """
+        result = self.action(
+            "add_key",
+            {"action": "add_key", "provider": "opencode", "secret": SECRET},
+            vault_key=None, vault_entries=None, vault_selected=None,
+        )
+
+        self.assertTrue(result["ok"])
+        selected = vibe_keys.selected_entry(self.paths.state)
+        self.assertIsNotNone(selected)
+        self.assertEqual("opencode", selected["name"])
+        self.assertEqual("opencode", _payload(result)["vault"]["selected"]["name"])
+        self.assertNotIn(SECRET, json.dumps(result, ensure_ascii=False))
+
+    def test_select_key_rejects_an_unknown_name(self):
+        """Vorbedingung: Tresor enthält einen Eintrag, angefragt wird ein anderer."""
+        vibe_keys.add_entry(self.paths.state, "opencode", "opencode", SECRET)
+        code = self.error_code(
+            "select_key", {"action": "select_key", "name": "gibtsnicht"},
+            vault_key=None, vault_entries=None, vault_selected=None,
+        )
+
+        self.assertEqual("unknown_key", code)
+
+    def test_select_model_writes_coder_and_reviewer(self):
+        """Vorbedingung: Zustand E mit wählbarem freiem Modell.
+
+        Aktion: ``select_model``. Erwartung: coder und reviewer erhalten das
+        Modell über ``apply_model``; kein anderes Modell wird geschrieben.
+        """
+        write = Recorder(lambda model, names: list(names))
+
+        result = self.action(
+            "select_model", {"action": "select_model", "model": FREE_MODEL},
+            apply_model=write, **self.model_deps(None),
+        )
+
+        self.assertTrue(result["ok"])
+        applied = set(write.strings()) & {"coder", "reviewer", "vibe"}
+        self.assertEqual({"coder", "reviewer"}, applied)
+        self.assertTrue(all(
+            FREE_MODEL in str(call) for call in write.calls
+        ), "Es wurde ein anderes Modell geschrieben: " + repr(write.calls))
+        self.assertTrue(result.get("updated"))
+
+    def test_select_model_never_auto_upgrades_a_free_model_to_paid(self):
+        """Vorbedingung: ein freies Modell ist gesetzt, ein bezahltes steht bereit.
+
+        Aktion: Zustand berechnen und das freie Modell erneut wählen.
+        Erwartung: ohne Benutzerwahl wird nichts geschrieben; die Wahl
+        schreibt ausschließlich das gewählte freie Modell. Fehlerfall:
+        automatischer Wechsel auf ein bezahltes Modell.
+        """
+        write = Recorder([])
+        deps = self.model_deps(SelectedModel(FREE_MODEL, "coder"))
+
+        self.state(apply_model=write, **deps)
+        self.assertEqual([], write.calls, "Der Zustand darf nicht schreiben")
+
+        self.action(
+            "select_model", {"action": "select_model", "model": FREE_MODEL},
+            apply_model=write, **deps,
+        )
+        for args, kwargs in write.calls:
+            text = json.dumps({"args": args, "kwargs": kwargs}, ensure_ascii=False,
+                              default=str)
+            self.assertNotIn(PAID_MODEL, text)
+            self.assertNotIn(FOREIGN_MODEL, text)
+
+    def test_invalid_or_unusable_model_is_rejected_without_writes(self):
+        """Vorbedingung: Modell nicht im Katalog oder nicht verbunden."""
+        write = Recorder([])
+        for model in ("unknown-provider-xyz/model", FOREIGN_MODEL, REMOVED_MODEL):
+            with self.subTest(model=model):
+                with self.assertRaises(Exception) as caught:
+                    self.action(
+                        "select_model", {"action": "select_model", "model": model},
+                        apply_model=write, **self.model_deps(None),
+                    )
+                self.assertIn(
+                    _error_code(caught.exception),
+                    ("invalid_model", "model_not_usable"),
+                )
+        self.assertEqual([], write.calls)
+
+    def test_auth_check_has_no_model_call_and_returns_the_provider(self):
+        """Vorbedingung: Anmeldeliste mit einem Anbieter."""
+        run = Recorder((0, "[]"))
+
+        result = self.action(
+            "test_auth", {"action": "test_auth"},
+            auth_list=lambda *a, **k: AuthResult(["opencode"], output="[]"),
+            run_command=run,
+        )
+
+        self.assertTrue(result["authenticated"])
+        self.assertIn("opencode", list(result["providers"]))
+        self.assertEqual([], run.calls)
+
+
+class SecretTest(OpencodeFixture):
+    """Ein Platzhalter-Geheimnis darf in keiner Antwort auftauchen."""
+
+    def test_secret_is_absent_from_every_action_result_and_message(self):
+        """Vorbedingung: Platzhalter-Geheimnis im POST-Body von ``add_key``.
+
+        Aktion: mehrere Aktionen nacheinander. Erwartung: das Geheimnis
+        erscheint in keiner Antwort und keiner Meldung. Originalausgaben
+        von Werkzeugen werden absichtlich nicht mit Geheimnissen gefüllt:
+        der Vertrag verlangt ihre unveränderte Rückgabe.
+        """
+        auth_output = '[{"provider":"opencode"}]'
+        run = Recorder((0, "OK"))
+        actions = [
+            ("add_key", {"action": "add_key", "provider": "opencode",
+                         "secret": SECRET}),
+            ("select_key", {"action": "select_key", "name": "opencode"}),
+            ("test_auth", {"action": "test_auth"}),
+            ("test_request", {"action": "test_request", "consent": True}),
+        ]
+        for name, body in actions:
+            with self.subTest(action=name):
+                deps = self.model_deps(SelectedModel(FREE_MODEL, "coder"))
+                deps.update({
+                    "auth_list": lambda *a, **k: AuthResult(["opencode"], output=auth_output),
+                    "run_command": run,
+                    "install": Recorder({"harness": "opencode", "code": 0,
+                                         "output": "added 1 package",
+                                         "probe": _probe()}),
+                })
+                result = self.action(name, body, **deps)
+                self.assertNotIn(
+                    SECRET,
+                    json.dumps(result, ensure_ascii=False, default=str),
+                    "Geheimnis in der Antwort von " + name,
+                )
+                self.assertNotIn(SECRET, str(result.get("message", "")))
+
+
+class DefaultApplyModelTest(OpencodeFixture):
+    """Echte Standardwirkung von ``select_model`` ohne vorhandene Agenten."""
+
+    @staticmethod
+    def frontmatter_value(text, key):
+        """Wert eines Frontmatter-Felds aus einer Agentendatei lesen."""
+        frontmatter = text.split("---", 2)[1] if text.count("---") >= 2 else ""
+        match = re.search(r"^\s*" + re.escape(key) + r"\s*:\s*(\S+)", frontmatter, re.M)
+        return match.group(1) if match else ""
+
+    def isolated_current(self):
+        """``vibe_paths.current()`` auf denselben temporären Ordner lenken.
+
+        ``_apply_model_default`` und ``_selected_model_default`` greifen über
+        ``vibe_paths.current()`` auf Agentendateien zu. Ohne diese Umleitung
+        würden die Standardagenten in die laufende Instanz geschrieben.
+        """
+        return env_support.isolated_process_environment(
+            VIBE=str(self.root),
+            VIBE_INSTALL=str(self.root / "_toolchain"),
+            VIBE_RUNTIME=str(self.root / "_logs"),
+            VIBE_STATE=str(self.root / "_toolchain"),
+            VIBE_DATA=str(self.root / "_data"),
+            VIBE_AGENTS_DIR=str(self.paths.agents_dir),
+            VIBE_CONFIG_FILE=str(
+                self.root / "home" / ".config" / "vibe" / "config.json"
+            ),
+            HOME=str(self.root / "home"),
+        )
+
+    def test_select_model_creates_coder_writable_and_reviewer_readonly(self):
+        """Vorbedingung: leeres Profil, kein coder.md und kein reviewer.md.
+
+        Aktion: ``select_model`` mit der echten Standardfunktion (kein
+        ``apply_model`` injiziert). Erwartung: beide Standardagenten werden
+        mit dem gewählten Modell angelegt; der Coder erhält ``edit`` und
+        ``shell`` mit ``allow``, der Reviewer mit ``deny``. Fehlerfall:
+        stilles Überspringen der Dateien oder vertauschte Rechte.
+        """
+        agents = Path(self.paths.agents_dir)
+        self.assertFalse((agents / "coder.md").exists())
+        self.assertFalse((agents / "reviewer.md").exists())
+        deps = {
+            "probe": lambda *a, **k: _probe(),
+            "auth_list": lambda *a, **k: AuthResult(["opencode"]),
+            "models_state": lambda *a, **k: _models_state(
+                [FREE_MODEL], {FREE_MODEL: _detail(preis="frei")}
+            ),
+        }
+
+        with self.isolated_current():
+            result = vibe_setup_opencode.action(
+                "select_model",
+                {"action": "select_model", "model": FREE_MODEL},
+                paths=self.paths, deps=deps,
+            )
+            coder = (agents / "coder.md").read_text(encoding="utf-8")
+            reviewer = (agents / "reviewer.md").read_text(encoding="utf-8")
+
+        self.assertEqual({"coder", "reviewer"}, set(result["updated"]))
+        self.assertEqual("F", result["state"]["state"])
+        for name, text in (("coder", coder), ("reviewer", reviewer)):
+            self.assertIn("model: " + FREE_MODEL, text, name + " trägt kein Modell")
+        self.assertEqual(
+            "primary", self.frontmatter_value(coder, "mode"),
+            "Der Coder muss primary sein, damit er Aufgaben ausführen kann",
+        )
+        self.assertEqual(
+            "subagent", self.frontmatter_value(reviewer, "mode"),
+            "Der Reviewer bleibt ein lesender Subagent",
+        )
+        for action in ("edit", "shell"):
+            coder_rule = re.search(
+                r"- action: " + action + r"\s*\n\s*resource:\s*\"\*\"\s*\n\s*effect:\s*allow",
+                coder,
+            )
+            reviewer_rule = re.search(
+                r"- action: " + action + r"\s*\n\s*resource:\s*\"\*\"\s*\n\s*effect:\s*deny",
+                reviewer,
+            )
+            self.assertIsNotNone(coder_rule, "coder darf " + action + " nicht ausführen")
+            self.assertIsNotNone(
+                reviewer_rule, "reviewer muss " + action + " verweigern"
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

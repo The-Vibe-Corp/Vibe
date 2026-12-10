@@ -2720,6 +2720,21 @@
    ],
    "datum": "2026-12-10",
    "grund": "GH-289 (ON-1 Erststart-Assistent): Neues Modul src/vibe/vibe_setup.py berechnet den Zustand von sechs Einrichtungsschritten (Systemcheck, OpenCode, Sicherheit/Sandbox, Entwicklungsordner, erstes Projekt, erstes Arbeitspaket) aus der Umgebung und speichert nur die Schritt-Zustaende done/skipped, Zeitstempel und die erkannte OpenCode-Version in <Daten>/setup.json (vibe_storage.write_text, Modus 0600, eingebettete SHA-256-Pruefsumme gegen fremde Aenderungen). src/vibe/vibe_web.py erhaelt GET/POST /api/setup (Aktionen skip, reset, sync, seen), die statische Freigabe fuer nova-setup.js und die Routentabellen-Eintraege. Die Startseite bin/web/nova-home.js zeigt statt des statischen Chip-Banners eine Fortschrittskarte, leitet nur beim allerersten Start auf #/setup um und behaelt das Schliessen per localStorage. bin/web/nova-setup.js ist die neue barrierefreie Assistentenansicht (tablist mit Pfeiltasten/Home/End, roving tabindex, Sync beim Oeffnen und bei visibilitychange, DE/EN ueber VIBE_I18N), nova-core-shell.js liefert die Route #/setup und den Header-Zugang, nova.css die responsive Gestaltung. Groesse und SHA-256 aller geaenderten Programmdateien wurden aktualisiert. scripts/setup-vibe.py führt vibe_setup.py in PACKAGE_FILES und nova-setup.js in WEB_FILES, damit die Installation beide neuen Dateien ausliefert."
+  },
+  {
+   "arbeitspaket": "GH-290",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "bin/web/nova.css",
+    "scripts/setup-vibe.py",
+    "src/vibe/opencode_client.py",
+    "src/vibe/vibe_keys.py",
+    "src/vibe/vibe_runner.py",
+    "src/vibe/vibe_setup_opencode.py",
+    "src/vibe/vibe_web.py"
+   ],
+   "datum": "2026-12-10",
+   "grund": "GH-290 (ON-2 OpenCode einrichten): src/vibe/vibe_setup_opencode.py ist neu und berechnet den OpenCode-Schritt des Erststart-Assistenten als Zustandsautomat A-F (plus X fuer eine ungueltige Harness-Auswahl) aus Harness-Probe, opencode auth list, Modellliste und Schluesseltresor; POST-Aktionen installieren nach Zustimmung, speichern API-Schluessel ausschliesslich im verschluesselten Tresor, waehlen Schluessel und Modell, pruefen die Anmeldung ohne Modellaufruf und senden eine Testanfrage nur mit Zustimmung. Geheimnisse werden nie zurueckgegeben; Kommandos laufen als Argumentliste ohne Shell. src/vibe/vibe_web.py erhaelt GET/POST /api/setup/opencode mit Token-, Host-, Origin- und CSRF-Schutz des Dispatchers. bin/web/nova-setup.js und bin/web/nova.css zeigen im OpenCode-Schritt Kopf, Statusleiste, Zustaende A-F, Anbieterkarten, maskierte Schluesseleingabe, Modelltabelle mit ausgegrauten fremden Anbietern, Zustimmungsdialoge und Originalmeldungen; alle Texte sind zweisprachig (DE/EN) und bei 390 px ohne horizontales Scrollen. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert. scripts/setup-vibe.py fuehrt das neue Modul in PACKAGE_FILES, damit eine Installation den OpenCode-Schritt vollstaendig mitkopiert. src/vibe/opencode_client.py kann optional einen Request-Rumpf senden; src/vibe/vibe_keys.py synchronisiert den gewaehlten Tresorschluessel zusaetzlich ueber die OpenCode-Server-API /api/credential (nur label vibe) und entfernt ihn beim Reset wieder; src/vibe/vibe_runner.py reicht dafuer Server-URL und Passwortdatei weiter, ohne das Passwort als Argument zu zeigen."
   }
  ],
  "files": [
@@ -2889,9 +2904,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 20788,
+   "bytes": 73275,
    "path": "bin/web/nova-setup.js",
-   "sha256": "95c1f5356c65fd8b4fb413391460fad7ac56b5d9a25f7558137ad8760469c0c6"
+   "sha256": "ffc5ef4767936479c21d829ec0ebe1b380a4adeabbe939bf0e0c5bcab6b067fd"
   },
   {
    "bytes": 36051,
@@ -2899,9 +2914,9 @@
    "sha256": "7584556a9bc4a0a612e3eaf8d94fd4826d5a48a02403d9e1d4f1a3e4b94ef0eb"
   },
   {
-   "bytes": 104682,
+   "bytes": 113736,
    "path": "bin/web/nova.css",
-   "sha256": "006ae3d322b9708bb52d47407ecb84fe02ea0d8170ed47079783d04378dabab5"
+   "sha256": "020922b305621a34e3efbc8598be08a58d45b2a4c12e679b9b03f7e302534820"
   },
   {
    "bytes": 332,
@@ -2924,9 +2939,9 @@
    "sha256": "9f317b2f8adaefc5763a28350baf5ec6f9502886e70133e233ad7a012ed9a881"
   },
   {
-   "bytes": 82607,
+   "bytes": 82720,
    "path": "scripts/setup-vibe.py",
-   "sha256": "b063379a0608b1807776e8e2e9c5d0ff1ceb4e75cf5c97413a52c983f31025f9"
+   "sha256": "8ffdd14752e690d326bfac15906aea8f66e1f16794e9791ec44d476b468051b8"
   },
   {
    "bytes": 377,
@@ -2939,9 +2954,9 @@
    "sha256": "899e089b624656883acad31bf5fba7b9d3f30abaccb4c3cf9aaa91e16b9967cb"
   },
   {
-   "bytes": 2204,
+   "bytes": 2676,
    "path": "src/vibe/opencode_client.py",
-   "sha256": "1349ce2c5e73d3e97fbedb396419ec98662220e26a0e447a44a408995fbd4fe6"
+   "sha256": "54f322524cc4d4d79eac04e078f4ed8137154c5ba184b89e5c6ed37c2f0b5d2a"
   },
   {
    "bytes": 534,
@@ -3029,9 +3044,9 @@
    "sha256": "f44541f39bc174e8dcab3df8b452aa278e82b52b663ec4f9960d625bc58bb6f0"
   },
   {
-   "bytes": 22607,
+   "bytes": 29416,
    "path": "src/vibe/vibe_keys.py",
-   "sha256": "47e8176af9a3f417ac4d8e546dbebdddb8ffa9da78ad47315b5ad47e666eac1e"
+   "sha256": "29fef145439169e461886454e39f72b33adc839bfe8183d7a6c0ba7879b6c00c"
   },
   {
    "bytes": 58825,
@@ -3084,9 +3099,9 @@
    "sha256": "8e4f257ceda3e17e63189930d5b181edf9db6220db630fa1c87111e0864fd361"
   },
   {
-   "bytes": 160292,
+   "bytes": 161474,
    "path": "src/vibe/vibe_runner.py",
-   "sha256": "5a46fc3f8eda22cae8c38029412f099a1b4825ce94899fc46552bae118d94db1"
+   "sha256": "395899c6c296800bc271096f977352c15ac45ac66da573694f174fc020e608a6"
   },
   {
    "bytes": 5287,
@@ -3122,6 +3137,11 @@
    "bytes": 16676,
    "path": "src/vibe/vibe_setup.py",
    "sha256": "0e3e33c27bcf5eee971a78af8c859476316d58a36f13eceb9973b77f14366868"
+  },
+  {
+   "path": "src/vibe/vibe_setup_opencode.py",
+   "sha256": "48e4eabf548b93e87fa9f5c2eca0a4bc956e68f8e25ec51876f79b3112687538",
+   "bytes": 35983
   },
   {
    "bytes": 31431,
@@ -3164,9 +3184,9 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "bytes": 163117,
+   "bytes": 164199,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "d0b1f90c2fadcc0eabcf7e42a0f0bfde34143ff711882f10c3916bcf90dd09f9"
+   "sha256": "2fc45932dc0a52d07708669650b5d926f6108b04c573cc5acedcf82594929f36"
   },
   {
    "bytes": 359,

@@ -1430,6 +1430,33 @@ def create_worktree(config, state):
 # --------------------------------------------------------------------------
 
 
+def _key_sync_server_args(config, summary):
+    """Serveroptionen für den Key-Sync; ohne erreichbaren Server leer.
+
+    Der private Server liefert seine URL über ``summary.server_args``. Sonst
+    wird der lokale opencode-Port nur verwendet, wenn dort ein Server
+    antwortet. Das Kennwort bleibt in ``config.password_file`` und wird nie
+    als Argument übergeben.
+    """
+    url = ""
+    if config.private_server == 1:
+        server_args = getattr(summary, "server_args", None) or []
+        for index, value in enumerate(server_args[:-1]):
+            if value == "--server":
+                candidate = str(server_args[index + 1]).strip()
+                if candidate.startswith("http://"):
+                    url = candidate.rstrip("/")
+                break
+    if not url and server_is_up(config):
+        url = "http://127.0.0.1:%s" % config.opencode_port
+    if not url:
+        return []
+    options = ["--server-url", url]
+    if config.password_file:
+        options.extend(["--server-password-file", config.password_file])
+    return options
+
+
 def _build_agent_command(config, state, summary, directory, prompt, title):
     """Build the agent argv; ``None`` means a precondition failed (exit 2)."""
     wrap = []
@@ -1466,6 +1493,7 @@ def _build_agent_command(config, state, summary, directory, prompt, title):
                     config.state_dir,
                     "--harness",
                     config.harness,
+                    *_key_sync_server_args(config, summary),
                 ),
             )
             != 0
@@ -1623,6 +1651,7 @@ def run_agent_in(config, state, summary, directory, prompt, title=None):
                 config.state_dir,
                 "--harness",
                 config.harness,
+                *_key_sync_server_args(config, summary),
             ),
         )
     return code

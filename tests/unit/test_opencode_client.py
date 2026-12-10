@@ -53,10 +53,13 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def _handle(self):
         server = self.server
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length else b""
         server.requests.append({
             "method": self.command,
             "path": self.path,
             "headers": dict(self.headers.items()),
+            "body": raw,
         })
         if server.delay:
             # Der langsame Server wartet, bis der Client aufgibt oder der
@@ -220,6 +223,38 @@ class OpenCodeClientRequestTest(unittest.TestCase):
             "Authorization", server.requests[0]["headers"],
             "Ein Server ohne Auth-Anforderung bekommt keinen Auth-Header",
         )
+
+    def test_post_body_arrives_exactly_with_matching_content_length(self):
+        """Vorbedingung: Loopback-Fake-Server mit POST-Route.
+
+        Aktion: POST mit ``bytes``-Rumpf und mit ``str``-Rumpf (UTF-8).
+        Erwartung: der Rumpf kommt bytegenau an und ``Content-Length`` ist
+        die Byte-Länge, nicht die Zeichenzahl. Fehlerfall: gesendeter Rumpf
+        weicht ab oder die Länge ist falsch.
+        """
+        server = self.start_server(
+            {"/api/credential": (200, b'{"ok":true}')}
+        )
+        cases = (
+            (b'{"a": 1}', b'{"a": 1}'),
+            ('{"name": "Grüße"}', '{"name": "Grüße"}'.encode("utf-8")),
+        )
+        for body, expected in cases:
+            with self.subTest(body=body):
+                before = len(server.requests)
+
+                status, received = opencode_client.request(
+                    "POST", server.url("/api/credential"), body=body
+                )
+
+                self.assertEqual((200, b'{"ok":true}'), (status, received))
+                self.assertEqual(before + 1, len(server.requests))
+                seen = server.requests[-1]
+                self.assertEqual("POST", seen["method"])
+                self.assertEqual(expected, seen["body"])
+                self.assertEqual(
+                    str(len(expected)), seen["headers"].get("Content-Length")
+                )
 
     def test_no_server_returns_transport_failure_quickly(self):
         url = "http://127.0.0.1:%d/api/info" % _free_port()
