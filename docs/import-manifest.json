@@ -1,6 +1,14 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-277",
+   "dateien": [
+    "bin/web/nova-project-verify.js"
+   ],
+   "datum": "2026-12-10",
+   "grund": "GH-277 (Verify Scripts ueber UI - Lokalisierung): Das de-Woerterbuch im VIBE_I18N.extend-Block von bin/web/nova-project-verify.js wurde vervollstaendigt, sodass jeder Schluessel des en-Objekts einen deutschen Eintrag besitzt. Die Uebersetzungen der Verify-Scripts-Oberflaeche erscheinen damit im deutschen Modus vollstaendig auf Deutsch und fallen nicht mehr auf Englisch zurueck (z. B. Zuruecksetzen, KI-Hilfe, Verifikation, Status-Pillen). Es aendert sich nur das Woerterbuch, keine JavaScript-Logik. Groesse und SHA-256 der geaenderten Programmdatei wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-284",
    "dateien": [
     "src/vibe/vibe_chat.py"
@@ -2836,9 +2844,9 @@
    "sha256": "214853038c876549ccd7687af049983504f4ee15d10ce73eaed6c999b2f1f41a"
   },
   {
-   "bytes": 20608,
+   "bytes": 23730,
    "path": "bin/web/nova-project-verify.js",
-   "sha256": "66ea8b25813088290254222eaed4940dd4ba8404de163442eae48e82d7da5c12"
+   "sha256": "f33f2b145f73644ca6e9fb67b736d67b1a7f24e945551518948d3ab19b5ef275"
   },
   {
    "bytes": 37388,
