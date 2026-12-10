@@ -1,0 +1,44 @@
+## Independent Review — GH-278 "Vibe Agent als Support Chatbot in der UI"
+
+### Summary
+
+Complete implementation of the floating support chat was inspected: new backend (`src/vibe/vibe_chat.py`), new frontend module (`bin/web/nova-chat.js`), web routes/handlers, CSS, AI-entry-point wiring, setup/install lists, both new test files, delivery/living docs, and the Trillium page. The architecture is clean, the DOM renderer is genuinely DOM-only, reasoning is filtered on both server and client, and the browser test exercises the end-to-end happy path. One acceptance criterion is not fully met: chat status/error messages coming from the backend remain German in English mode, and the existing localization checks do not cover that path.
+
+**Finding counts:** Critical 0 · High 0 · Medium 1 · Minor 2 (both optional suggestions).
+
+### Acceptance criteria
+
+| Criterion | Status | Location / verification evidence |
+|---|---|---|
+| Floating, minimizable/maximizable, minimal covered area, Vibe style | PASS | `nova-chat.js:89–143,204–219,879–893`; `nova.css:2417–2644` (tokens, fixed bottom-right, min pill, narrow-screen, animations). Browser test `test_minimize_and_maximize_keep_the_messages` asserts `open→min→open` preserves messages/sessions. |
+| Complete localization | **NOT MET** (Medium finding 1) | `nova-chat.js:28–86` covers all `tr()` keys; i18n coverage test OK (reported). However backend status/error strings are shown verbatim/German in English mode — see Finding 1. Browser i18n test only checks title/launcher/placeholder, not error paths. |
+| Question/answer module: options + free text | PASS | `nova-chat.js:496–579` builds option buttons and free-text input, answers via `POST /api/questions`. `test_chat_ui.py:572–627` checks both option index `1` and literal free text saved as `<id>.answer.json`. |
+| Sessions: auto-new on trigger, manual new, last 5 kept/resumable, older deleted | PASS | `vibe_chat.py:141–198` (`prune`, `new_session`), `219–229` (`set_opencode_session`), `480–497` (`--session` on follow-up); `vibe_web.py:2512–2523`. Browser tests cover auto-new on open and pruning to 5 (`test_launcher...`, `test_session_list_keeps_only_the_last_five_sessions`); unit tests cover resume via stored opencode session. Manual-new/select UI path is not browser-asserted but is covered by the same POST actions exercised via open/select flows; acceptable per contract. |
+| Readable output, syntax highlighting, links into Vibe UI, state consistent across view changes | PASS | `nova-chat.js:649–875` (DOM-only Markdown, `hl-*` spans), `737–777` (safe links, `NV.navigate`), root appended to `document.body:941`. `test_chat_ui.py:472–539` asserts `hl-*` span, `#/settings` navigation, chat still visible. |
+| AI-assisted UI functions routed through chat | PASS (with documented scope limit) | `nova-project-verify.js:72–89,218–232` and `nova-project-status.js:131–161,207–214` call `NV.chat.assist` with apply callbacks when available, keep backend fallback otherwise. Scope limited to verify scripts + guide step, matching the binding contract; limitation disclosed in `docs/features/GH-278.md:94–96`. |
+| No thinking shown | PASS | `vibe_chat.py:297–338,421–441` returns reasoning as a distinct kind and persists only `text`/`error`; `nova-chat.js:245–265` filters `[Denken]`/`[Thinking]` as a second guard. Unit test asserts sentinel absent from stored JSON; browser test asserts absent from rendered messages. |
+| Available only with universal Vibe agent | PASS | `vibe_chat.py:240–242` = `bool(vibe_agents.vibe_agent_name())`; `nova-chat.js:940–959` hides root and makes no session on boot; `test_chat_ui.py:385–409` checks hidden, closed, no launcher, no session without role `vibe`. |
+| Security/data integrity (no untrusted `innerHTML`, ID validation, process handling, secrets, permissions, input limits) | PASS | No `innerHTML` in `nova-chat.js`; `el()` uses text nodes (`nova-core-base.js:59–89`). `_valid_sid`/`SESSION_ID_RE` (`vibe_chat.py:29,51–58`); `start_new_session=True` + `killpg` of the child's own group (`:351–363,467–477`); `mode=0o600` through `vibe_storage.write_text` (`:65–69`); `MAX_TEXT` enforced in `_post_chat:2524–2531`. Minor coverage suggestion below. |
+| Architecture: thin handlers, acyclic imports, storage via `vibe_storage`, no duplication | PASS | `_get_chat`/`_post_chat` only delegate (`vibe_web.py:1916–1930,2506–2552`); `vibe_chat.py:24` imports only `vibe_agents` + `vibe_storage` + stdlib, no `vibe_web`. Local Markdown renderer is explicitly required by contract. |
+| Tests meaningful, browser core workflow, i18n coverage | PASS with gap noted in Finding 1 | Unit tests assert real invariants (prune actually deletes files, reasoning not stored, argv shape, state transitions); browser test uses a fake `opencode` and real server/browser. Gap: no assertion for localized error/status text. |
+| Docs: delivery record, living doc, Trillium | PASS with Minor doc defect 2 | `docs/features/GH-278.md` and `docs/features/current/support-chat.md` are accurate and feature-oriented. Trillium note `44NcIHaYQaTx` exists in German with scope and how-to (verified read-only). `docs/baseline.md:233` has an incorrect HTTP status claim — Finding 2. |
+
+### Required fix
+
+**Medium 1 — "Vollständig lokalisiert" is not met for chat status/error paths**
+
+- **Evidence:** The POST handler returns German literals (`vibe_web.py:2520,2527,2529,2531,2534,2536,2545,2549`), and job failures produce German text (`vibe_chat.py:434,439,461–463`). The UI forwards these through `bt()`/`String` without translation (`nova-chat.js:191,310,405,544,548`). `bt()` (`nova-core-base.js:158–168`) only maps exact dictionary keys or the fixed `NEWS_PHRASES` list; a grep of all `bin/web/*.js` found no entry for these chat messages. Consequences in English mode: "Nachricht ist zu lang.", "Für diese Chat-Session läuft bereits ein Auftrag.", "Der Agent endete mit Fehler (Exit 2)." are shown in German; worse, `NEWS_PHRASES` partially rewrites "…ist fehlgeschlagen" / "Antwort gespeichert" into mixed-language text such as "Antwort saved: Blau". The reported `test_i18n_coverage` only collects literal `tr()` keys, and `test_chat_texts_switch_between_german_and_english` only checks title, launcher label and placeholder, so the gap is untested.
+- **Required fix:** Give every chat backend message an English mapping (effective `VIBE_I18N` English dictionary entry, or an explicit neutral code resolved client-side through `tr()`) so status, error, timeout and answer-toast text is fully localized; extend `tests/browser/test_chat_ui.py` to assert an English error/status string after switching to English. Do not weaken the existing i18n coverage check.
+
+### Optional suggestions (non-blocking)
+
+- **Minor 2 — `docs/baseline.md:233` states POST `/api/chat` Fachfehler are HTTP 200 `{"ok":false}`, but `do_POST` dispatch sends HTTP 400 for `ok:false` (`vibe_web.py:1636–1642`), which is what the contract requires. Correct the baseline text to HTTP 400 so API consumers are not misled.
+- **Minor 3 — The process-group stop path is not exercised: `FakeProcess` in `tests/unit/test_chat.py:66–93` has no `pid`, so `_stop` always takes the `terminate()` fallback. The production code is correct (`start_new_session=True` + `killpg` of the child's own group), but adding a focused check with a real short-lived child would substantiate SPEC.md:165 ("tests must check that unrelated processes are not stopped"). |
+
+### Verification section
+
+- **Reviewed change set:** worktree `vibe-GH-278-mfvtf2zv`, branch `feature/m0p/gh-278`, starting commit `49512dc`, as scoped by `gh278-contract.md` and `docs/features/GH-278.md`. Files inspected in full: `vibe_chat.py`, `nova-chat.js`, `test_chat.py`, `test_chat_ui.py`, `docs/features/GH-278.md`, `docs/features/current/support-chat.md`; plus integration points in `vibe_web.py`, `nova.css`, `index.html`, `nova-project-verify.js`, `nova-project-status.js`, `setup-vibe.py`, `vibe_storage.py`, `vibe_agents.py`, `nova-core-base.js`, `test_i18n_coverage.py`, `docs/baseline.md`, `docs/import-manifest.json`, and the Trillium page.
+- **Check evidence:** The reported results (28 unit chat tests, 7 browser tests, i18n coverage, `verify.sh full` → BASELINE-OK/exit 0, import-manifest check) are **supplied by the coordinator**; I did not re-run them. Per the read-only reviewer role I ran no tests and no `verify.sh`.
+- **Limits:** The `shell` tool was permission-denied, so I could not execute `git status --short` or `git diff 49512dc -- .`; the change set was reconstructed from the supplied file list, the contract, and read/grep of the repository. I therefore cannot rule out modifications outside the named files. Static findings above are based on the inspected sources only; browser behavior claims rely on the supplied test-run evidence plus inspection of the test assertions.
+
+Verdict: CHANGES REQUIRED
