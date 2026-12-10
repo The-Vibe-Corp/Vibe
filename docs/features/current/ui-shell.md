@@ -26,6 +26,34 @@ without a static sidebar.
 
 *The header with its five areas above the Home view in the light theme, using fictional demo data.*
 
+## Setup assistant
+
+- `#/setup` (`ON-1`, `GH-289`) is a guided, reopenable six-step checklist from
+  a fresh installation to the first started run: System check, OpenCode,
+  Security (sandbox), Development folder, First project, First work package.
+- The state of every step is recomputed from the real environment whenever the
+  view opens and again when the browser tab becomes visible
+  (`visibilitychange`): `open`, `done`, `skipped`, `error`, or `waiting` for an
+  external action. A later OpenCode installation or a newly created project
+  corrects the progress automatically. Skipping is available for every step.
+- Progress is stored server-side in `<data>/setup.json` through
+  `vibe_storage.write_text` (atomic replace, mode `0600`, embedded SHA-256
+  checksum). It contains only `done`/`skipped` states, timestamps, the `seen`
+  flag, and the detected OpenCode version - never credentials.
+- The Home view shows a progress card (`Einrichtung: n von 6 Schritten
+  erledigt`) with clickable step chips and the `Weiter einrichten` button; the
+  existing dismiss control stays local (`nv-guide-dismissed`). Only the very
+  first start (no progress file and no project) redirects to `#/setup`; the
+  redirect marks the start as `seen` and never repeats.
+- Entry points: a header button (`data-nv-setup-link`) and a quick action on
+  the Home view. The step rail is a `tablist` with roving `tabindex`,
+  Arrow/Home/End keys, and a visible focus; the layout works at 390 px without
+  horizontal page scrolling in German and English.
+- API: `GET /api/setup` returns the recalculated state; `POST /api/setup`
+  accepts `skip`, `reset`, `sync`, and `seen`. Both routes require the
+  dashboard token; unknown steps/actions answer 400 and a checksum conflict
+  409.
+
 ## Notifications and questions
 
 - Notifications appear in exactly one place: transient toasts sit under the

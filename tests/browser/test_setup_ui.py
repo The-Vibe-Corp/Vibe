@@ -1,0 +1,634 @@
+"""ON-1 Erststart-Assistent: Browserabnahme der Route ``#/setup``.
+
+Der Test startet eine isolierte vibe-web-Instanz mit eigenem Port, temporärem
+``VIBE`` und einer opencode-Attrappe (HTTP + ausführbares ``opencode`` im PATH).
+Es werden keine echten Modelle oder MCP-Werkzeuge aufgerufen.
+
+Aufruf: python3 -m unittest tests.browser.test_setup_ui -v
+"""
+
+import http.client
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+_BROWSERS = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+if not _BROWSERS:
+    _DEFAULT = Path.home() / ".cache" / "ms-playwright"
+    if _DEFAULT.is_dir():
+        os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(_DEFAULT)
+
+from playwright.sync_api import sync_playwright  # noqa: E402
+
+REPO = Path(__file__).resolve().parents[2]
+WEB = REPO / "bin" / "vibe-web.py"
+
+STEP_IDS = ("systemcheck", "opencode", "security", "workspace", "project", "package")
+FAKE_VERSION = "9.8.7"
+
+# Die Attrappe ist ab Startup im PATH, liefert aber nur dann eine Version,
+# wenn der Marker existiert. So kann derselbe Server both Zustände
+# ("opencode fehlt" / "opencode bereit") hermetisch abdecken.
+FAKE_OPENCODE = """#!/usr/bin/env bash
+if [ -z "${VIBE_FAKE_OPENCODE_READY:-}" ] || [ ! -f "$VIBE_FAKE_OPENCODE_READY" ]; then
+  exit 127
+fi
+if [ "$1" = "--version" ]; then
+  printf 'opencode v9.8.7\\n'
+  exit 0
+fi
+exit 2
+"""
+
+
+def free_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def step_state(payload, step_id):
+    """Zustand eines Schritts aus der ``state()``-Antwort (stabil, nicht Text)."""
+    for step in payload.get("steps") or []:
+        if step.get("id") == step_id:
+            return step.get("state")
+    return None
+
+
+class _FakeOpenCodeHandler(BaseHTTPRequestHandler):
+    """opencode-Attrappe: antwortet leer, startet keine Modelle."""
+
+    def log_message(self, *args):
+        return
+
+    def _send_json(self, status, payload):
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        self._send_json(200, {"data": []})
+
+
+class SetupUIBase(unittest.TestCase):
+    """Gemeinsamer, isolierter vibe-web-Prozess für die Assistenten-Cases."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.root = Path(cls.tmp.name)
+        cls.data_dir = cls.root / "_data"
+        cls.data_dir.mkdir()
+        cls.state_dir = cls.root / "_state"
+        cls.state_dir.mkdir()
+        cls.log_dir = cls.root / "_logs"
+        cls.log_dir.mkdir()
+        cls.tmux_dir = cls.root / "tmux"
+        cls.tmux_dir.mkdir()
+        (cls.root / "tmp").mkdir()
+        (cls.root / "home" / ".config" / "opencode" / "agents").mkdir(parents=True)
+        toolchain = cls.root / "_install"
+        template = toolchain / "templates" / "generic"
+        (template / ".vibe").mkdir(parents=True)
+        (template / ".vibe" / "project.env").write_text("TYPE=generic\n", encoding="utf-8")
+        (template / "AGENTS.md").write_text("# AGENTS\n", encoding="utf-8")
+        (toolchain / "templates" / "common").mkdir(parents=True, exist_ok=True)
+
+        cls.bin_dir = cls.root / "_bin"
+        cls.bin_dir.mkdir()
+        cls.fake_binary = cls.bin_dir / "opencode"
+        cls.fake_binary.write_text(FAKE_OPENCODE, encoding="utf-8")
+        cls.fake_binary.chmod(0o755)
+        cls.ready_marker = cls.root / "opencode.ready"
+
+        cls.port = free_port()
+        cls.oc_port = free_port()
+        cls._fake_http = ThreadingHTTPServer(
+            ("127.0.0.1", cls.oc_port), _FakeOpenCodeHandler)
+        cls._fake_http.daemon_threads = True
+        cls._fake_thread = threading.Thread(target=cls._fake_http.serve_forever)
+        cls._fake_thread.daemon = True
+        cls._fake_thread.start()
+
+        env = os.environ.copy()
+        for key in list(env):
+            if key.startswith("VIBE") or key.startswith("SANDBOX") or key in (
+                    "TMUX", "TMUX_PANE"):
+                env.pop(key, None)
+        env.update({
+            "VIBE": str(cls.root),
+            "VIBE_DATA": str(cls.data_dir),
+            "VIBE_NO_CONTAINER": "1",
+            "VIBE_UI_PORT": str(cls.port),
+            "VIBE_OPENCODE_PORT": str(cls.oc_port),
+            "VIBE_INSTALL": str(toolchain),
+            "VIBE_STATE": str(cls.state_dir),
+            "VIBE_RUNTIME": str(cls.log_dir),
+            "HOME": str(cls.root / "home"),
+            "TMPDIR": str(cls.root / "tmp"),
+            "TMUX_TMPDIR": str(cls.tmux_dir),
+            "VIBE_CONFIG_FILE": str(
+                cls.root / "home" / ".config" / "vibe" / "config.json"),
+            "VIBE_FAKE_OPENCODE_READY": str(cls.ready_marker),
+            "PATH": str(cls.bin_dir) + os.pathsep + env.get("PATH", ""),
+            "PYTHONDONTWRITEBYTECODE": "1",
+        })
+        cls.env = env
+        cls.server_log = open(cls.root / "web-server.log", "w", encoding="utf-8")
+        cls.proc = subprocess.Popen(
+            [sys.executable, str(WEB)], env=env,
+            stdout=cls.server_log, stderr=subprocess.STDOUT, text=True)
+        token_file = cls.log_dir / "web.token"
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            if token_file.exists():
+                try:
+                    with socket.create_connection(
+                            ("127.0.0.1", cls.port), timeout=0.5):
+                        break
+                except OSError:
+                    pass
+            if cls.proc.poll() is not None:
+                raise AssertionError(
+                    "vibe-web wurde vorzeitig beendet: "
+                    + (cls.root / "web-server.log").read_text(
+                        encoding="utf-8", errors="replace"))
+            time.sleep(0.05)
+        else:
+            raise AssertionError("vibe-web ist nicht erreichbar")
+        cls.token = token_file.read_text(encoding="utf-8").strip()
+        cls.base = f"http://127.0.0.1:{cls.port}"
+        cls.playwright = sync_playwright().start()
+        cls.browser = cls.playwright.chromium.launch(headless=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        try:
+            cls.browser.close()
+            cls.playwright.stop()
+        finally:
+            try:
+                cls._fake_http.shutdown()
+                cls._fake_http.server_close()
+                cls._fake_thread.join(timeout=5)
+            except Exception:
+                pass
+            if cls.proc.poll() is None:
+                cls.proc.terminate()
+                try:
+                    cls.proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    cls.proc.kill()
+                    cls.proc.wait()
+            cls.server_log.close()
+            cls.tmp.cleanup()
+
+    def setUp(self):
+        # Jeder Fall beginnt ohne gespeicherten Fortschritt und ohne Projekt.
+        (self.data_dir / "setup.json").unlink(missing_ok=True)
+        self.ready_marker.unlink(missing_ok=True)
+        self.project_dir = self.root / "setupproj"
+        if self.project_dir.exists():
+            shutil.rmtree(self.project_dir)
+        self.post_language("en")
+        self.page_errors = []
+        self.context = self.browser.new_context(
+            viewport={"width": 1400, "height": 900})
+        self.page = self.context.new_page()
+        self.page.on("pageerror",
+                     lambda error: self.page_errors.append(str(error)))
+
+    def tearDown(self):
+        self.page.close()
+        self.context.close()
+
+    # ---------- Helfer ----------
+
+    def request(self, method, path, body=None, token=None):
+        if body is not None and not isinstance(body, (bytes, bytearray)):
+            body = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        headers = {"Host": f"127.0.0.1:{self.port}"}
+        if token is not None:
+            headers["X-Token"] = token
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.request(method, path, body=body, headers=headers)
+            response = conn.getresponse()
+            return response.status, response.read().decode("utf-8", "replace")
+        finally:
+            conn.close()
+
+    def post_language(self, lang):
+        self.request("POST", "/api/language", {"language": lang}, self.token)
+
+    def get_setup(self):
+        status, body = self.request("GET", "/api/setup", token=self.token)
+        self.assertEqual(200, status, "GET /api/setup lieferte HTTP " + str(status))
+        return json.loads(body or "{}")
+
+    def post_setup(self, action, step=None):
+        payload = {"action": action}
+        if step is not None:
+            payload["step"] = step
+        return self.request("POST", "/api/setup", payload, self.token)
+
+    def wait_until(self, predicate, timeout=20,
+                   message="Bedingung nicht erfüllt"):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if predicate():
+                return
+            self.page.wait_for_timeout(100)
+        self.fail(message)
+
+    def wait_server(self, predicate, timeout=15,
+                    message="Serverzustand nicht erreicht"):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                if predicate(self.get_setup()):
+                    return
+            except (AssertionError, ValueError, KeyError, OSError):
+                pass
+            time.sleep(0.2)
+        self.fail(message)
+
+    def boot(self):
+        self.page.goto(self.base + "/#t=" + self.token)
+        # Bei einem frischen Profil leitet die Shell sofort nach #/setup um;
+        # die Anmeldung ist in beiden Fällen abgeschlossen, sobald eine der
+        # beiden Ansichten sichtbar ist.
+        self.wait_until(
+            lambda: self.page.locator(
+                "main#nv-main[data-nv-view='home'],"
+                " main#nv-main[data-nv-view='setup']").count() > 0,
+            timeout=25, message="Die Shell wurde nicht authentifiziert")
+
+    def open_setup(self):
+        self.boot()
+        self.page.goto(self.base + "/#/setup")
+        self.page.locator("main#nv-main[data-nv-view='setup']").wait_for(
+            state="visible", timeout=25000)
+        self.page.locator("[data-nv-setup]").wait_for(
+            state="visible", timeout=20000)
+
+    def tabs(self):
+        return self.page.locator(
+            "[role='tablist'][data-nv-setup-steps] [role='tab'][data-nv-step]")
+
+    def select_step(self, step_id):
+        tab = self.page.locator(f"[role='tab'][data-nv-step='{step_id}']")
+        tab.wait_for(state="visible", timeout=20000)
+        if tab.get_attribute("aria-selected") != "true":
+            tab.click()
+        self.wait_until(
+            lambda: tab.get_attribute("aria-selected") == "true",
+            timeout=10, message="Schritt " + step_id + " wurde nicht ausgewählt")
+
+    def state_text(self, step_id):
+        """Sichtbare Zustandsindikatoren eines Schritts (Tab + Panel)."""
+        parts = []
+        tab = self.page.locator(f"[role='tab'][data-nv-step='{step_id}']")
+        if tab.count():
+            parts.append(tab.get_attribute("data-state") or "")
+            parts.append(tab.get_attribute("aria-label") or "")
+        panel = self.page.locator("[role='tabpanel'][data-nv-setup-panel]")
+        if panel.count():
+            parts.append(panel.inner_text() or "")
+        return " ".join(parts).lower()
+
+    def visible_setup_text(self):
+        selectors = (
+            "[data-nv-setup] h1", "[data-nv-setup] h2",
+            "[role='tab'][data-nv-step]", "[data-nv-setup-progress]",
+            "[role='tabpanel'][data-nv-setup-panel]",
+            "[data-nv-setup-run]", "[data-nv-setup-skip]",
+        )
+        parts = []
+        for selector in selectors:
+            for node in self.page.locator(selector).all():
+                if node.is_visible():
+                    parts.append((node.inner_text() or "").strip())
+        return "\n".join(parts)
+
+    def focus_info(self, locator):
+        return locator.evaluate("""node => {
+          const style = getComputedStyle(node);
+          return {
+            active: document.activeElement === node,
+            focusVisible: !!node.matches(':focus-visible'),
+            outline: style.outlineStyle !== 'none'
+              && parseFloat(style.outlineWidth || '0') > 0,
+            shadow: !!style.boxShadow && style.boxShadow !== 'none'
+          };
+        }""")
+
+    def assert_no_page_errors(self):
+        self.assertEqual([], self.page_errors,
+                         "Die Oberfläche erzeugte JavaScript-Fehler")
+
+    # ---------- Fälle ----------
+
+    def test_00_fresh_install_redirects_to_setup_only_once(self):
+        """Vorbedingung: kein Fortschritt, kein Projekt, frisches Browserprofil.
+
+        Aktion: Startseite mit Token öffnen; danach die Basis-URL erneut laden.
+        Erwartung: der erste Besuch landet auf ``#/setup`` und setzt ``seen``;
+        der zweite Besuch bleibt auf der Startseite (kein erneutes Redirect).
+        """
+        self.wait_server(
+            lambda data: data.get("first_run") is True,
+            timeout=12,
+            message="Der Server meldet keinen frischen Erststart")
+        self.page.goto(self.base + "/#t=" + self.token)
+        self.wait_until(
+            lambda: "#/setup" in self.page.url,
+            timeout=25,
+            message="Die frische Installation leitete nicht nach #/setup um")
+        self.page.locator("main#nv-main[data-nv-view='setup']").wait_for(
+            state="visible", timeout=25000)
+        self.assertTrue(self.get_setup().get("seen"),
+                        "Der Erststart wurde nicht als gesehen markiert")
+
+        self.page.goto(self.base + "/")
+        self.page.locator("main#nv-main[data-nv-view='home']").wait_for(
+            state="visible", timeout=25000)
+        self.assertNotIn(
+            "#/setup", self.page.url,
+            "Die Startseite leitete nach dem Neuladen erneut nach #/setup um")
+        self.assert_no_page_errors()
+
+    def test_six_tabs_keyboard_navigation_and_visible_focus(self):
+        """Vorbedingung: Assistent geöffnet.
+
+        Aktion: Tablist prüfen und mit Home/ArrowRight/ArrowLeft/End navigieren.
+        Erwartung: sechs Tabs in Vertragsreihenfolge, ein ausgewählter Tab mit
+        roving tabindex, Pfeiltasten/Home/End übernehmen Fokus und Auswahl, der
+        Fokus ist sichtbar.
+        """
+        self.open_setup()
+        tablist = self.page.locator(
+            "[role='tablist'][data-nv-setup-steps]")
+        self.assertEqual(1, tablist.count(), "Die Tabliste fehlt")
+        tabs = self.tabs()
+        self.assertEqual(6, tabs.count(), "Es gibt nicht sechs Schritt-Tabs")
+        self.assertEqual(
+            list(STEP_IDS),
+            tabs.evaluate_all(
+                "nodes => nodes.map(node => node.getAttribute('data-nv-step'))"),
+            "Die Reihenfolge der Schritte entspricht nicht dem Vertrag")
+        selected = [index for index in range(6)
+                    if tabs.nth(index).get_attribute("aria-selected") == "true"]
+        self.assertEqual(1, len(selected),
+                         "Es ist nicht genau ein Tab ausgewählt")
+        for index in range(6):
+            self.assertEqual(
+                "0" if index == selected[0] else "-1",
+                tabs.nth(index).get_attribute("tabindex"),
+                "Der roving tabindex ist falsch")
+        panel = self.page.locator("[role='tabpanel'][data-nv-setup-panel]")
+        self.assertEqual(1, panel.count(), "Das Tabpanel fehlt")
+        self.assertTrue(panel.get_attribute("aria-labelledby"),
+                        "Das Tabpanel ist nicht mit einem Tab verknüpft")
+
+        tabs.first.focus()
+        self.page.keyboard.press("Home")
+        self.wait_until(
+            lambda: tabs.nth(0).get_attribute("aria-selected") == "true",
+            message="Home wählte nicht den ersten Schritt")
+        info = self.focus_info(tabs.nth(0))
+        self.assertTrue(info["active"], "Der erste Tab hat keinen Fokus")
+        self.assertTrue(
+            info["focusVisible"] or info["outline"] or info["shadow"],
+            "Der Fokus auf dem ersten Tab ist nicht sichtbar: " + repr(info))
+
+        self.page.keyboard.press("ArrowRight")
+        self.wait_until(
+            lambda: tabs.nth(1).get_attribute("aria-selected") == "true",
+            message="ArrowRight wählte nicht den nächsten Schritt")
+        info = self.focus_info(tabs.nth(1))
+        self.assertTrue(info["active"], "ArrowRight setzte den Fokus nicht")
+        self.assertTrue(
+            info["focusVisible"] or info["outline"] or info["shadow"],
+            "Der Fokus nach ArrowRight ist nicht sichtbar: " + repr(info))
+
+        self.page.keyboard.press("ArrowLeft")
+        self.wait_until(
+            lambda: tabs.nth(0).get_attribute("aria-selected") == "true",
+            message="ArrowLeft wählte nicht den vorherigen Schritt")
+        self.assertTrue(self.focus_info(tabs.nth(0))["active"],
+                        "ArrowLeft setzte den Fokus nicht zurück")
+
+        self.page.keyboard.press("End")
+        self.wait_until(
+            lambda: tabs.nth(5).get_attribute("aria-selected") == "true",
+            message="End wählte nicht den letzten Schritt")
+        self.assertTrue(self.focus_info(tabs.nth(5))["active"],
+                        "End setzte den Fokus nicht auf den letzten Tab")
+
+        self.page.keyboard.press("Home")
+        self.wait_until(
+            lambda: tabs.nth(0).get_attribute("aria-selected") == "true",
+            message="Home wählte nicht wieder den ersten Schritt")
+        self.assert_no_page_errors()
+
+    def test_no_horizontal_page_scroll_at_390px_in_de_and_en(self):
+        """Vorbedingung: authentifizierte Session, Viewport 390 x 844 px.
+
+        Aktion: Sprache DE/EN setzen und den Assistenten mit Token/Session
+        öffnen.
+        Erwartung: in beiden Sprachen gibt es kein horizontales Seiten-Scrollen;
+        die Schrittleiste darf höchstens intern scrollen.
+        """
+        for lang in ("de", "en"):
+            with self.subTest(language=lang):
+                self.post_language(lang)
+                self.page.set_viewport_size({"width": 390, "height": 844})
+                self.open_setup()
+                self.page.wait_for_timeout(250)
+                metrics = self.page.evaluate("""() => ({
+                  docScroll: document.documentElement.scrollWidth,
+                  docClient: document.documentElement.clientWidth,
+                  bodyScroll: document.body.scrollWidth,
+                  inner: window.innerWidth
+                })""")
+                self.assertEqual(390, metrics["inner"],
+                                 "Der Viewport ist nicht 390 px breit")
+                self.assertLessEqual(
+                    metrics["docScroll"], metrics["docClient"] + 1,
+                    "Die Seite scrollt horizontal in " + lang + ": " + repr(metrics))
+                self.assertLessEqual(
+                    metrics["bodyScroll"], metrics["inner"] + 1,
+                    "Der Seiteninhalt ragt über den Viewport in " + lang
+                    + ": " + repr(metrics))
+        self.assert_no_page_errors()
+
+    def test_skipped_step_is_visible_and_survives_reload(self):
+        """Vorbedingung: Assistent, Schritt 6 ist offen.
+
+        Aktion: ``Überspringen`` für ``package`` klicken und neu laden.
+        Erwartung: der Schritt zeigt sichtbar ``skipped`` und bleibt auch nach
+        dem Neuladen im Serverzustand und in der Oberfläche übersprungen.
+        """
+        self.open_setup()
+        self.select_step("package")
+        self.page.locator("[data-nv-setup-skip]").click()
+        self.wait_until(
+            lambda: "skipped" in self.state_text("package")
+            or "übersprungen" in self.state_text("package"),
+            timeout=15, message="Der übersprungene Schritt zeigt keinen Status")
+        self.assertEqual(
+            "skipped", step_state(self.get_setup(), "package"),
+            "Der Server speicherte den Sprung nicht")
+
+        self.page.reload()
+        self.page.locator("main#nv-main[data-nv-view='setup']").wait_for(
+            state="visible", timeout=25000)
+        self.select_step("package")
+        self.wait_until(
+            lambda: "skipped" in self.state_text("package")
+            or "übersprungen" in self.state_text("package"),
+            timeout=15, message="Der Sprung ging nach dem Reload verloren")
+        self.assertEqual(
+            "skipped", step_state(self.get_setup(), "package"),
+            "Der Server verlor den Sprung nach dem Reload")
+        self.assert_no_page_errors()
+
+    def test_created_project_marks_step_five_done_on_reopen(self):
+        """Vorbedingung: kein Projekt, Schritt 5 offen.
+
+        Aktion: Projekt im temporären VIBE anlegen und den Assistenten erneut
+        öffnen.
+        Erwartung: Schritt 5 wird beim Öffnen neu berechnet und als ``done``
+        angezeigt.
+        """
+        self.open_setup()
+        self.assertNotEqual(
+            "done", step_state(self.get_setup(), "project"),
+            "Schritt 5 war ohne Projekt bereits erledigt")
+
+        (self.project_dir / ".vibe").mkdir(parents=True)
+        (self.project_dir / ".vibe" / "project.env").write_text(
+            "TYPE=generic\n", encoding="utf-8")
+        (self.project_dir / "FEEDBACK.md").write_text("# FEEDBACK\n", encoding="utf-8")
+
+        self.wait_server(
+            lambda data: step_state(data, "project") == "done",
+            timeout=15, message="Das neue Projekt wurde nicht erkannt")
+        self.page.goto(self.base + "/#/setup/project")
+        self.page.locator("main#nv-main[data-nv-view='setup']").wait_for(
+            state="visible", timeout=25000)
+        self.select_step("project")
+        self.wait_until(
+            lambda: "done" in self.state_text("project")
+            or "erledigt" in self.state_text("project"),
+            timeout=15, message="Schritt 5 zeigt nicht 'done'")
+        self.assert_no_page_errors()
+
+    def test_opencode_version_is_detected_and_run_button_toggles(self):
+        """Vorbedingung: Placeholder für ``opencode`` ohne echte Installation.
+
+        Aktion: Assistent öffnen, dann Attrappen-Marker setzen und neu öffnen.
+        Erwartung: ohne opencode ist ``Run starten`` deaktiviert und verweist
+        auf Schritt 2; mit Version im PATH ist Schritt 2 ``done``, die Version
+        gespeichert/angezeigt und der Run-Knopf aktiviert.
+        """
+        self.open_setup()
+        self.select_step("opencode")
+        run = self.page.locator("[data-nv-setup-run]")
+        self.assertEqual(1, run.count(), "Der Run-Knopf fehlt")
+        self.assertTrue(run.is_disabled(),
+                        "Run starten ist ohne opencode bereits aktiviert")
+        hint = self.page.locator("[data-nv-setup-run-hint]")
+        self.assertEqual(1, hint.count(), "Der Hinweis zu Schritt 2 fehlt")
+        self.assertTrue(hint.is_visible(),
+                        "Der Hinweis zu Schritt 2 ist nicht sichtbar")
+        hint_text = " ".join((
+            hint.inner_text() or "",
+            hint.get_attribute("href") or "",
+            hint.get_attribute("data-nv-step") or "",
+        )).lower()
+        self.assertTrue(
+            "opencode" in hint_text or "2" in hint_text,
+            "Der Hinweis verweist nicht auf Schritt 2: " + repr(hint_text))
+        self.assertNotEqual(
+            "done", step_state(self.get_setup(), "opencode"),
+            "Schritt 2 war ohne opencode bereits erledigt")
+
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.page.reload()
+        self.page.locator("main#nv-main[data-nv-view='setup']").wait_for(
+            state="visible", timeout=25000)
+        self.wait_until(
+            lambda: not run.is_disabled(),
+            timeout=20, message="Run starten blieb ohne opencode deaktiviert")
+        status, data = self.request("GET", "/api/setup", token=self.token)
+        self.assertEqual(200, status)
+        data = json.loads(data or "{}")
+        self.assertEqual("done", step_state(data, "opencode"),
+                         "Schritt 2 wurde nicht als erledigt erkannt")
+        self.assertEqual(FAKE_VERSION, data.get("opencode_version"),
+                         "Die erkannte Version fehlt im API-Zustand")
+        saved = json.loads((self.data_dir / "setup.json").read_text(
+            encoding="utf-8"))
+        self.assertEqual(FAKE_VERSION, saved.get("opencode_version"),
+                         "Die Version wurde nicht in setup.json gespeichert")
+        self.select_step("opencode")
+        self.assertIn(
+            FAKE_VERSION,
+            self.page.locator("[role='tabpanel'][data-nv-setup-panel]").inner_text(),
+            "Die Version wird im Schritt 2 nicht angezeigt")
+        self.assert_no_page_errors()
+
+    def test_language_switch_changes_visible_texts_and_keeps_progress(self):
+        """Vorbedingung: Assistent mit übersprungenem Schritt 6, Sprache EN.
+
+        Aktion: Sprache im laufenden Ablauf auf DE umstellen.
+        Erwartung: alle sichtbaren Assistenten-Texte wechseln sofort, ohne
+        Fortschritt zu verlieren.
+        """
+        self.open_setup()
+        self.select_step("package")
+        self.page.locator("[data-nv-setup-skip]").click()
+        self.wait_until(
+            lambda: "skipped" in self.state_text("package")
+            or "übersprungen" in self.state_text("package"),
+            timeout=15, message="Der Sprung wurde nicht sichtbar")
+        en_text = self.visible_setup_text()
+        self.assertIn("System check", en_text,
+                      "Englische Schrittnamen fehlen: " + repr(en_text))
+        self.assertIn("First project", en_text,
+                      "Englische Schrittnamen fehlen: " + repr(en_text))
+
+        self.page.evaluate("() => window.VIBE_I18N && VIBE_I18N.set('de')")
+        self.wait_until(
+            lambda: "Systemcheck" in self.visible_setup_text(),
+            timeout=15, message="Der Sprachwechsel aktualisierte die Texte nicht")
+        de_text = self.visible_setup_text()
+        self.assertIn("Erstes Projekt", de_text,
+                      "Deutsche Schrittnamen fehlen: " + repr(de_text))
+        self.assertNotEqual(en_text, de_text,
+                            "Der Sprachwechsel änderte keine sichtbaren Texte")
+        self.assertTrue(
+            "skipped" in self.state_text("package")
+            or "übersprungen" in self.state_text("package"),
+            "Der Sprachwechsel verlor den gespeicherten Fortschritt")
+        self.assert_no_page_errors()
+
+
+if __name__ == "__main__":
+    unittest.main()

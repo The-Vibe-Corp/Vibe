@@ -1,0 +1,577 @@
+"""Setup-Assistent: Schrittzustände, Fortschritt und Web-API (ON-1).
+
+Aufruf: python3 -m unittest tests.unit.test_setup -v
+
+Die Unit-Fälle injizieren für jeden Schritt einen Probe; sie laufen ohne Netz,
+ohne echten opencode und ohne Modellaufruf. Die API-Fälle starten ein eigenes
+vibe-web auf einem freien Port mit isoliertem VIBE/HOME.
+"""
+
+import datetime
+import http.client
+import importlib.util
+import json
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from tests.unit import env_support
+
+REPO = Path(__file__).resolve().parents[2]
+SRC = REPO / "src"
+WEB = REPO / "bin" / "vibe-web.py"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+from vibe import vibe_paths  # noqa: E402
+from vibe import vibe_setup  # noqa: E402
+
+STEP_IDS = ("systemcheck", "opencode", "security", "workspace", "project", "package")
+STEP_STATES = ("open", "done", "skipped", "error", "waiting")
+
+NO_TOKEN = object()
+USE_TOKEN = object()
+
+
+def _load_secret_patterns():
+    """Die Muster des Repo-Scanners für die Fortschrittsdatei wiederverwenden."""
+    spec = importlib.util.spec_from_file_location(
+        "vibe_check_no_secrets", REPO / "scripts" / "check-no-secrets.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.PATTERNS
+
+
+SECRET_PATTERNS = _load_secret_patterns()
+
+
+def _free_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def _paths(root):
+    """Isolierte Paths ohne ``os.environ`` oder den current()-Cache zu berühren."""
+    home = root / "home"
+    environ = {
+        "HOME": str(home),
+        "VIBE": str(root),
+        "VIBE_INSTALL": str(root / "_toolchain"),
+        "VIBE_RUNTIME": str(root / "_logs"),
+        "VIBE_STATE": str(root / "_toolchain"),
+        "VIBE_DATA": str(root / "_data"),
+        "VIBE_CONFIG_FILE": str(home / ".config" / "vibe" / "config.json"),
+    }
+    return vibe_paths.resolve(environ=environ)
+
+
+def _probe(state, code="", params=None, message="", hint=""):
+    """Baut einen deterministischen Probe mit dem Vertragsrückgabemuster."""
+    payload = {
+        "state": state,
+        "code": code or "probe_" + state,
+        "params": dict(params or {}),
+        "message": message,
+        "hint": hint,
+    }
+
+    def probe(_paths_for_probe):
+        return dict(payload)
+
+    return probe
+
+
+def _probes(**overrides):
+    probes = {step: _probe("open") for step in STEP_IDS}
+    probes.update(overrides)
+    return probes
+
+
+def _step(result, step_id):
+    for step in result["steps"]:
+        if step["id"] == step_id:
+            return step
+    raise AssertionError("Schritt fehlt in der Antwort: " + step_id + " " + repr(result))
+
+
+def _error_code(error):
+    code = getattr(error, "code", None)
+    if code is None and error.args:
+        code = error.args[0]
+    return code
+
+
+def _is_iso_timestamp(value):
+    if not isinstance(value, str) or not value:
+        return False
+    try:
+        datetime.datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _fake_secrets():
+    """Zusammengesetzt, damit diese Testdatei selbst kein Geheimnis trägt."""
+    return (
+        "ghp_" + "ABCDEFGHIJ" + "KLMNOPQRST" + "UVWXYZabcd",
+        "sk-" + "Q7mZ4tR9xL" + "2pV8nB6kZa" + "ertyuiop12",
+        "password" + "=\"" + "geheimwert" + "1234567890" + "\"",
+    )
+
+
+class SetupFixture(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.root = Path(self.tmp.name)
+        (self.root / "home").mkdir()
+        self.paths = _paths(self.root)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def progress_file(self):
+        return Path(vibe_setup.progress_path(self.paths))
+
+
+class StepStateTest(SetupFixture):
+    """Zustandsberechnung je Schritt aus injizierten Probes."""
+
+    def test_constants_match_the_six_step_contract(self):
+        self.assertEqual(STEP_IDS, tuple(vibe_setup.STEP_IDS))
+        self.assertEqual(STEP_STATES, tuple(vibe_setup.STEP_STATES))
+
+    def test_each_step_reports_injected_state_code_and_params(self):
+        for step_id in STEP_IDS:
+            for state in STEP_STATES:
+                with self.subTest(step=step_id, state=state):
+                    probes = _probes(
+                        **{step_id: _probe(state, code="probe_" + state,
+                                          params={"wert": state})}
+                    )
+                    result = vibe_setup.state(paths=self.paths, probes=probes)
+                    entry = _step(result, step_id)
+                    self.assertEqual(state, entry["state"])
+                    self.assertEqual("probe_" + state, entry["code"])
+                    self.assertEqual({"wert": state}, entry["params"])
+
+    def test_probe_exception_becomes_step_error(self):
+        for step_id in STEP_IDS:
+            with self.subTest(step=step_id):
+                marker = "kaputt-" + step_id
+
+                def broken(_paths_for_probe, marker=marker):
+                    raise RuntimeError(marker)
+
+                probes = _probes(**{step_id: broken})
+                result = vibe_setup.state(paths=self.paths, probes=probes)
+                entry = _step(result, step_id)
+                self.assertEqual("error", entry["state"])
+                self.assertEqual(step_id + "_error", entry["code"])
+                self.assertIn(marker, json.dumps(entry["params"], ensure_ascii=False))
+
+    def test_state_shape_order_and_counts(self):
+        probes = _probes(**{step: _probe("done") for step in STEP_IDS})
+        result = vibe_setup.state(paths=self.paths, probes=probes)
+
+        for key in ("ok", "saved", "seen", "first_run", "conflict", "done",
+                    "total", "opencode_version", "steps"):
+            self.assertIn(key, result)
+        self.assertTrue(result["ok"])
+        self.assertEqual(STEP_IDS, tuple(step["id"] for step in result["steps"]))
+        self.assertEqual(6, result["total"])
+        self.assertEqual(6, result["done"])
+
+    def test_state_does_not_write_a_progress_file(self):
+        probes = _probes(**{step: _probe("done") for step in STEP_IDS})
+
+        vibe_setup.state(paths=self.paths, probes=probes)
+
+        self.assertFalse(self.progress_file().exists())
+
+
+class DetectionTest(SetupFixture):
+    """Erkennung gewinnt über gespeichertem Zustand; Umgebung wird neu gelesen."""
+
+    def test_stored_skip_stays_skipped_until_detection_is_done(self):
+        open_probes = _probes()
+        vibe_setup.update("skip", step="opencode", paths=self.paths, probes=open_probes)
+
+        stored = vibe_setup.state(paths=self.paths, probes=open_probes)
+        self.assertEqual("skipped", _step(stored, "opencode")["state"])
+
+        done_probes = _probes(
+            opencode=_probe("done", code="opencode_ready",
+                            params={"version": "1.2.3"})
+        )
+        detected = vibe_setup.state(paths=self.paths, probes=done_probes)
+        self.assertEqual("done", _step(detected, "opencode")["state"])
+        self.assertEqual("opencode_ready", _step(detected, "opencode")["code"])
+        self.assertEqual("1.2.3", detected["opencode_version"])
+
+    def test_changed_environment_recomputes_a_stored_done_step(self):
+        done_probes = _probes(
+            opencode=_probe("done", params={"version": "2.0.0"})
+        )
+        vibe_setup.update("sync", paths=self.paths, probes=done_probes)
+
+        waiting = _probes(opencode=_probe("waiting", code="opencode_missing"))
+        result = vibe_setup.state(paths=self.paths, probes=waiting)
+
+        self.assertEqual("waiting", _step(result, "opencode")["state"])
+        self.assertEqual("opencode_missing", _step(result, "opencode")["code"])
+
+    def test_skip_of_a_detected_done_step_stays_done(self):
+        probes = _probes(
+            project=_probe("done", code="project_ok", params={"count": 1})
+        )
+
+        vibe_setup.update("skip", step="project", paths=self.paths, probes=probes)
+        result = vibe_setup.state(paths=self.paths, probes=probes)
+
+        self.assertEqual("done", _step(result, "project")["state"])
+
+
+class PersistenceTest(SetupFixture):
+    """Fortschritt übersteht einen frischen state()-Aufruf (Server-Neustart)."""
+
+    def test_load_progress_tolerates_a_missing_or_corrupt_file(self):
+        missing = vibe_setup.load_progress(paths=self.paths)
+        self.assertIsInstance(missing, dict)
+        self.assertFalse(missing.get("steps"))
+
+        self.progress_file().write_text("kein json", encoding="utf-8")
+        corrupt = vibe_setup.load_progress(paths=self.paths)
+        self.assertIsInstance(corrupt, dict)
+        self.assertFalse(corrupt.get("steps"))
+
+    def test_progress_round_trip_after_a_fresh_state_call(self):
+        probes = _probes(
+            security=_probe("done", code="security_ok"),
+            opencode=_probe("done", code="opencode_ready",
+                            params={"version": "1.2.3"}),
+        )
+        vibe_setup.update("sync", paths=self.paths, probes=probes)
+
+        self.assertTrue(self.progress_file().exists())
+        stored = json.loads(self.progress_file().read_text(encoding="utf-8"))
+        self.assertEqual(1, stored["schema"])
+        self.assertEqual("1.2.3", stored["opencode_version"])
+        self.assertTrue(stored["checksum"].startswith("sha256:"))
+        self.assertTrue(_is_iso_timestamp(stored["updated"]))
+        for step_id in ("security", "opencode"):
+            self.assertIn(step_id, stored["steps"])
+            self.assertEqual("done", stored["steps"][step_id]["state"])
+            self.assertTrue(_is_iso_timestamp(stored["steps"][step_id]["updated"]))
+
+        fresh = vibe_setup.state(paths=self.paths, probes=probes)
+        self.assertEqual("1.2.3", fresh["opencode_version"])
+        self.assertEqual("done", _step(fresh, "security")["state"])
+        self.assertEqual("done", _step(fresh, "opencode")["state"])
+        self.assertTrue(_is_iso_timestamp(_step(fresh, "security")["updated"]))
+
+
+class ConflictTest(SetupFixture):
+    """Prüfsummenkonflikt nach fremder Änderung der Fortschrittsdatei."""
+
+    def _tamper(self, probes):
+        vibe_setup.update("sync", paths=self.paths, probes=probes)
+        data = json.loads(self.progress_file().read_text(encoding="utf-8"))
+        data["steps"]["workspace"] = {
+            "state": "done",
+            "updated": "2020-01-01T00:00:00+00:00",
+        }
+        self.progress_file().write_text(
+            json.dumps(data, ensure_ascii=False), encoding="utf-8"
+        )
+
+    def test_foreign_change_is_reported_and_its_steps_are_ignored(self):
+        probes = _probes()
+        self._tamper(probes)
+
+        result = vibe_setup.state(paths=self.paths, probes=probes)
+
+        self.assertTrue(result["conflict"])
+        self.assertEqual("open", _step(result, "workspace")["state"])
+
+    def test_skip_sync_and_seen_are_refused_on_conflict(self):
+        probes = _probes()
+        self._tamper(probes)
+        before = self.progress_file().read_bytes()
+
+        for action, step in (("skip", "project"), ("sync", None), ("seen", None)):
+            with self.subTest(action=action):
+                with self.assertRaises(vibe_setup.SetupError) as raised:
+                    vibe_setup.update(
+                        action, step=step, paths=self.paths, probes=probes
+                    )
+                self.assertEqual("progress_conflict", _error_code(raised.exception))
+
+        self.assertEqual(before, self.progress_file().read_bytes())
+
+    def test_reset_may_overwrite_a_conflicted_file(self):
+        probes = _probes()
+        self._tamper(probes)
+
+        vibe_setup.update("reset", paths=self.paths, probes=probes)
+
+        result = vibe_setup.state(paths=self.paths, probes=probes)
+        self.assertFalse(result["conflict"])
+        data = json.loads(self.progress_file().read_text(encoding="utf-8"))
+        self.assertEqual(1, data["schema"])
+        self.assertEqual({}, data["steps"])
+
+
+class FirstRunTest(SetupFixture):
+    """Auto-Redirect nur beim allerersten Start."""
+
+    def test_first_run_needs_no_file_and_no_project(self):
+        open_probes = _probes()
+        self.assertTrue(
+            vibe_setup.state(paths=self.paths, probes=open_probes)["first_run"]
+        )
+
+        project_done = _probes(
+            project=_probe("done", code="project_ok", params={"count": 1})
+        )
+        self.assertFalse(
+            vibe_setup.state(paths=self.paths, probes=project_done)["first_run"]
+        )
+        self.assertFalse(self.progress_file().exists(), "state() darf nicht schreiben")
+
+    def test_first_run_is_false_after_seen(self):
+        probes = _probes()
+        result = vibe_setup.update("seen", paths=self.paths, probes=probes)
+
+        self.assertTrue(result["seen"])
+        self.assertFalse(result["first_run"])
+        self.assertTrue(json.loads(self.progress_file().read_text())["seen"])
+        fresh = vibe_setup.state(paths=self.paths, probes=probes)
+        self.assertTrue(fresh["seen"])
+        self.assertFalse(fresh["first_run"])
+
+    def test_first_run_is_false_once_a_progress_file_exists(self):
+        probes = _probes()
+        vibe_setup.update("skip", step="systemcheck", paths=self.paths, probes=probes)
+
+        self.assertFalse(
+            vibe_setup.state(paths=self.paths, probes=probes)["first_run"]
+        )
+
+    def test_reset_without_step_writes_a_valid_file_and_stops_auto_redirect(self):
+        probes = _probes()
+        vibe_setup.update("skip", step="security", paths=self.paths, probes=probes)
+        self.assertTrue(self.progress_file().exists())
+
+        vibe_setup.update("reset", paths=self.paths, probes=probes)
+
+        data = json.loads(self.progress_file().read_text(encoding="utf-8"))
+        self.assertEqual(1, data["schema"])
+        self.assertEqual({}, data["steps"])
+        self.assertFalse(data["seen"])
+        result = vibe_setup.state(paths=self.paths, probes=probes)
+        self.assertFalse(result["conflict"])
+        self.assertFalse(result["first_run"])
+
+
+class NoSecretsTest(SetupFixture):
+    """Die Fortschrittsdatei enthält keine Tokens, Schlüssel oder Passwörter."""
+
+    def test_progress_file_contains_no_secret_patterns(self):
+        secrets = _fake_secrets()
+        detail = " ".join(secrets)
+        probes = _probes(
+            **{
+                step: _probe(
+                    "done",
+                    code="opencode_ready" if step == "opencode" else "probe_ok",
+                    params={"version": "1.2.3"} if step == "opencode"
+                    else {"detail": detail},
+                    message=detail,
+                    hint=detail,
+                )
+                for step in STEP_IDS
+            }
+        )
+
+        vibe_setup.update("sync", paths=self.paths, probes=probes)
+        vibe_setup.update("skip", step="project", paths=self.paths, probes=probes)
+
+        text = self.progress_file().read_text(encoding="utf-8")
+        for label, pattern in SECRET_PATTERNS:
+            with self.subTest(pattern=label):
+                self.assertIsNone(
+                    pattern.search(text),
+                    "Fortschrittsdatei enthält " + label + ": " + text,
+                )
+        stored = json.loads(text)
+        self.assertEqual(
+            {"schema", "steps", "opencode_version", "seen", "updated", "checksum"},
+            set(stored),
+        )
+        for entry in stored["steps"].values():
+            self.assertTrue(set(entry) <= {"state", "updated"}, entry)
+
+
+class SetupApiTest(unittest.TestCase):
+    """Echtes vibe-web auf eigenem Port, isoliertem VIBE und Token."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.root = Path(cls.tmp.name)
+        cls.home = cls.root / "home"
+        (cls.home / ".config" / "opencode" / "agents").mkdir(parents=True)
+        cls.toolchain = cls.root / "_toolchain"
+        cls.toolchain.mkdir()
+        cls.runtime = cls.root / "_logs"
+        cls.runtime.mkdir()
+        cls.data = cls.root / "_data"
+        cls.data.mkdir()
+        cls.port = _free_port()
+        env = env_support.isolated_environ(
+            VIBE=str(cls.root),
+            VIBE_NO_CONTAINER="1",
+            VIBE_UI_PORT=str(cls.port),
+            VIBE_INSTALL=str(cls.toolchain),
+            VIBE_STATE=str(cls.toolchain),
+            VIBE_RUNTIME=str(cls.runtime),
+            VIBE_DATA=str(cls.data),
+            VIBE_AGENTS_DIR=str(cls.home / ".config" / "opencode" / "agents"),
+            VIBE_CONFIG_FILE=str(cls.home / ".config" / "vibe" / "config.json"),
+            VIBE_STORAGE_LOCK_DIR=str(cls.root / "locks"),
+            HOME=str(cls.home),
+            PYTHONDONTWRITEBYTECODE="1",
+        )
+        cls.log_path = cls.root / "server.log"
+        cls.log_file = open(cls.log_path, "w", encoding="utf-8")
+        cls.proc = subprocess.Popen(
+            [sys.executable, str(WEB)],
+            env=env,
+            stdout=cls.log_file,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        token_file = cls.runtime / "web.token"
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            if token_file.exists():
+                try:
+                    with socket.create_connection(("127.0.0.1", cls.port), timeout=0.5):
+                        break
+                except OSError:
+                    pass
+            if cls.proc.poll() is not None:
+                raise AssertionError("vibe-web vorzeitig beendet: " + cls.server_log())
+            time.sleep(0.05)
+        else:
+            raise AssertionError("vibe-web nicht erreichbar: " + cls.server_log())
+        cls.token = token_file.read_text(encoding="utf-8").strip()
+
+    @classmethod
+    def server_log(cls):
+        try:
+            return cls.log_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+
+    @classmethod
+    def tearDownClass(cls):
+        if cls.proc.poll() is None:
+            cls.proc.terminate()
+            try:
+                cls.proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                cls.proc.kill()
+                cls.proc.wait()
+        cls.log_file.close()
+        cls.tmp.cleanup()
+
+    def setUp(self):
+        (self.data / "setup.json").unlink(missing_ok=True)
+
+    def request(self, method, path, body=None, token=USE_TOKEN):
+        if token is USE_TOKEN:
+            token = self.token
+        data = (
+            json.dumps(body, ensure_ascii=False).encode("utf-8")
+            if body is not None else None
+        )
+        headers = {"Host": "127.0.0.1:" + str(self.port)}
+        if token is not NO_TOKEN:
+            headers["X-Token"] = token
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+            headers["Origin"] = "http://127.0.0.1:" + str(self.port)
+            headers["Sec-Fetch-Site"] = "same-origin"
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            connection.request(method, path, body=data, headers=headers)
+            response = connection.getresponse()
+            return response.status, response.read().decode("utf-8", "replace")
+        finally:
+            connection.close()
+
+    def test_get_setup_requires_token(self):
+        status, body = self.request("GET", "/api/setup", token=NO_TOKEN)
+
+        self.assertEqual(403, status, body)
+        self.assertEqual("unauthorized", json.loads(body)["error"]["code"])
+
+    def test_post_setup_requires_token(self):
+        status, body = self.request(
+            "POST", "/api/setup", {"action": "sync"}, token=NO_TOKEN
+        )
+
+        self.assertEqual(403, status, body)
+        self.assertEqual("unauthorized", json.loads(body)["error"]["code"])
+
+    def test_get_setup_returns_the_state_shape(self):
+        status, body = self.request("GET", "/api/setup")
+
+        self.assertEqual(200, status, body)
+        data = json.loads(body)
+        for key in ("ok", "steps", "total", "conflict", "first_run"):
+            self.assertIn(key, data)
+        self.assertEqual(6, data["total"])
+        self.assertEqual(6, len(data["steps"]))
+
+    def test_post_sync_succeeds_with_token(self):
+        status, body = self.request("POST", "/api/setup", {"action": "sync"})
+
+        self.assertEqual(200, status, body)
+        data = json.loads(body)
+        self.assertTrue(data["ok"], body)
+        self.assertIn("message", data)
+        self.assertEqual(6, len(data["steps"]))
+        self.assertTrue((self.data / "setup.json").exists())
+
+    def test_post_setup_rejects_unknown_step(self):
+        status, body = self.request(
+            "POST", "/api/setup", {"action": "skip", "step": "gibtsnicht"}
+        )
+
+        self.assertEqual(400, status, body)
+        error = json.loads(body)["error"]
+        self.assertEqual("unknown_step", error["code"])
+        self.assertTrue(error["message"])
+
+    def test_post_setup_rejects_unknown_action(self):
+        status, body = self.request(
+            "POST", "/api/setup", {"action": "gibtsnicht"}
+        )
+
+        self.assertEqual(400, status, body)
+        error = json.loads(body)["error"]
+        self.assertEqual("unknown_action", error["code"])
+        self.assertTrue(error["message"])
+
+
+if __name__ == "__main__":
+    unittest.main()

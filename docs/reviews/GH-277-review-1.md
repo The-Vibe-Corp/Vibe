@@ -17,7 +17,7 @@ Finding counts: Critical 0 - High 0 - Medium 1 - Minor 2
 
 ### Required fixes
 
-- **Medium - Required Trillium documentation page missing.** Project rule (`/home/vibe/.config/opencode/AGENTS.md`, "Review and documentation") requires a German Trillium page describing the realized scope of every work package. Two read-only searches (`GH-277`, and `Verify Scripts ueber UI Lokalisierung de-Woerterbuch`) returned no GH-277 note; all comparable packages (GH-272, GH-275, GH-278, GH-257) have one under *Features*. Consequence: the package is incomplete against a binding documentation rule even though repo docs are present. Recommendation: have the coder/orchestrator create a German Trillium page under *Features* summarizing the completed `de` dictionary, the effective behavior in German mode, and verification evidence, then report its ID/status.
+- **Medium - Required Trillium documentation page missing.** Project rule (`~/.config/opencode/AGENTS.md`, "Review and documentation") requires a German Trillium page describing the realized scope of every work package. Two read-only searches (`GH-277`, and `Verify Scripts ueber UI Lokalisierung de-Woerterbuch`) returned no GH-277 note; all comparable packages (GH-272, GH-275, GH-278, GH-257) have one under *Features*. Consequence: the package is incomplete against a binding documentation rule even though repo docs are present. Recommendation: have the coder/orchestrator create a German Trillium page under *Features* summarizing the completed `de` dictionary, the effective behavior in German mode, and verification evidence, then report its ID/status.
 
 ### Optional suggestions (non-blocking)
 
