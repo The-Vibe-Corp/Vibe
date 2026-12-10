@@ -1,6 +1,15 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-280",
+   "dateien": [
+    "bin/web/nova.css",
+    "src/vibe/vibe_guide.py"
+   ],
+   "datum": "2026-12-10",
+   "grund": "GH-280 (Agent Chat): Projektassistent loest den Agenten ausschliesslich ueber die globale Vibe-Rolle (vibe_agents.vibe_agent_name()) auf; AGENT aus .vibe/project.env wird nicht mehr gelesen, die Fehlermeldung verweist auf die globale Rolle statt auf project.env, und die tmux-Innenzeile entfernt AGENT nach dem Laden der Projektumgebung. bin/web/nova.css legt den Chat mit z-index 70 ueber Edit-View (67) und Kontext-Panel (69), damit die KI-Hilfe im Verifikations-Editor sichtbar und bedienbar bleibt. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-278",
    "dateien": [
     "bin/web/index.html",
@@ -2847,7 +2856,7 @@
   {
    "bytes": 100762,
    "path": "bin/web/nova.css",
-   "sha256": "d7ac86d832050c43db4f1f3fe9bcbcea498f312161ff86bce83b40cca19e14cc"
+   "sha256": "5bc1a5254f85bffd1576fd3361f8b6a562d65ce67601261c2a4dd67dc16ba8cc"
   },
   {
    "bytes": 332,
@@ -2960,9 +2969,9 @@
    "sha256": "e33506d5f05d5c94fd17c2f22b8e7c2b3fbe7ee8af172ff4192fa98e59c74819"
   },
   {
-   "bytes": 27595,
+   "bytes": 27781,
    "path": "src/vibe/vibe_guide.py",
-   "sha256": "f4df5f86a418d8e3b35e2e7f223de3ca4a48e6716eff1512d9bb920b7664be72"
+   "sha256": "5c4bec9aa2be646ae70bbd8bd70128d6557d02a69f5fa124265e2f2c9d730dbb"
   },
   {
    "bytes": 28528,

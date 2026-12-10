@@ -354,9 +354,27 @@ class ProjectGuideAgentTest(unittest.TestCase):
         self.logs = self.root / "logs"
         self.logs.mkdir()
         self.calls = []
+        # Der Assistent läuft mit dem globalen Vibe-Agenten (GH-280), nicht
+        # mit AGENT aus .vibe/project.env. Die Fixture stellt ihn bereit;
+        # einzelne Fälle überschreiben ihn ausdrücklich.
+        self.set_global_vibe_agent("vibe-agent")
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def set_global_vibe_agent(self, name):
+        """Setzt den globalen Vibe-Agenten unabhängig von der Importform."""
+        patcher = mock.patch(
+            "vibe.vibe_agents.vibe_agent_name", return_value=name
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        if hasattr(guide, "vibe_agent_name"):
+            patcher = mock.patch.object(
+                guide, "vibe_agent_name", return_value=name
+            )
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def runner(self, argv):
         self.calls.append(list(argv))
@@ -395,11 +413,123 @@ class ProjectGuideAgentTest(unittest.TestCase):
         argv = self.calls[0]
         self.assertEqual(argv[0], "tmux")
         self.assertIn("new-session", argv)
-        self.assertIn("test-agent", argv)
+        self.assertIn("vibe-agent", argv)
+        self.assertNotIn("test-agent", argv)
+        self.assertIn("unset AGENT", " ".join(argv))
+        self.assertEqual("vibe-agent", started["agent"])
         self.assertEqual(started["session"], "vibe-guide~proj")
         self.assertTrue(self.project.joinpath(".vibe", "guide").is_dir())
         self.assertTrue(any("Entwirf ausschließlich den Abschnitt" in arg for arg in argv))
         self.assertIn(str(self.logs), started["log"])
+
+    def test_start_agent_prefers_the_global_vibe_agent_over_the_project_agent(self):
+        """GH-280: Auch mit anderem AGENT in project.env läuft der globale Vibe-Agent.
+
+        Vorbedingung: project.env nennt ``project-agent``, die globale Vibe-Rolle
+        trägt ``global-vibe``.
+        Aktion: ``start_agent`` ohne ausdrücklichen Agenten.
+        Erwartung: Der Agentenlauf und das Ergebnis nennen ``global-vibe``;
+        ``project-agent`` taucht weder im Befehl noch im Ergebnis auf.
+        """
+        (self.project / ".vibe" / "project.env").write_text(
+            "TYPE=generic\nAGENT=project-agent\n", encoding="utf-8"
+        )
+        self.set_global_vibe_agent("global-vibe")
+
+        started = guide.start_agent(
+            self.project,
+            "ziel",
+            name="proj",
+            log_dir=self.logs,
+            runner=self.runner,
+            tmux_has=lambda session: False,
+        )
+
+        argv = self.calls[0]
+        self.assertIn("global-vibe", argv)
+        self.assertNotIn("project-agent", argv)
+        self.assertEqual("global-vibe", started["agent"])
+
+    def test_start_agent_without_global_vibe_agent_ignores_the_project_agent(self):
+        """GH-280: Ohne globalen Vibe-Agenten darf project.env nicht einspringen.
+
+        Vorbedingung: project.env enthält weiterhin ``AGENT=test-agent``, die
+        globale Vibe-Rolle ist leer.
+        Aktion: ``start_agent`` ohne ausdrücklichen Agenten.
+        Erwartung: ValueError mit Verweis auf die globale Vibe-Rolle, kein
+        Hinweis auf ``AGENT in .vibe/project.env`` und kein Agentenlauf.
+        """
+        self.set_global_vibe_agent("")
+
+        with self.assertRaises(ValueError) as raised:
+            guide.start_agent(
+                self.project,
+                "ziel",
+                name="proj",
+                log_dir=self.logs,
+                runner=self.runner,
+                tmux_has=lambda session: False,
+            )
+
+        message = str(raised.exception)
+        self.assertNotIn("project.env", message)
+        self.assertNotIn("AGENT in", message)
+        self.assertIn("vibe", message.lower())
+        self.assertTrue(
+            "global" in message.lower() or "rolle" in message.lower(), message
+        )
+        self.assertEqual([], self.calls, "Es wurde trotzdem ein Agent gestartet")
+
+    def test_start_agent_error_names_the_global_role_when_project_agent_is_missing(self):
+        """GH-280: Die alte Fehlermeldung nannte fälschlich .vibe/project.env.
+
+        Vorbedingung: project.env hat keinen AGENT, globale Vibe-Rolle ist leer.
+        Aktion: ``start_agent`` ohne ausdrücklichen Agenten.
+        Erwartung: Die Meldung verweist auf die globale Vibe-Rolle und nicht
+        auf ``AGENT in .vibe/project.env``.
+        """
+        (self.project / ".vibe" / "project.env").write_text(
+            "TYPE=generic\n", encoding="utf-8"
+        )
+        self.set_global_vibe_agent("")
+
+        with self.assertRaises(ValueError) as raised:
+            guide.start_agent(
+                self.project,
+                "ziel",
+                name="proj",
+                log_dir=self.logs,
+                runner=self.runner,
+                tmux_has=lambda session: False,
+            )
+
+        message = str(raised.exception)
+        self.assertNotIn("project.env", message)
+        self.assertNotIn("AGENT in", message)
+        self.assertIn("vibe", message.lower())
+        self.assertTrue(
+            "global" in message.lower() or "rolle" in message.lower(), message
+        )
+        self.assertEqual([], self.calls)
+
+    def test_agent_status_reports_the_global_vibe_agent(self):
+        """GH-280: agent_status meldet den globalen Agenten, nicht AGENT aus project.env."""
+        status = guide.agent_status(
+            self.project, name="proj", tmux_has=lambda session: False
+        )
+
+        self.assertEqual("vibe-agent", status["agent"])
+        self.assertNotEqual("test-agent", status["agent"])
+
+    def test_agent_status_without_global_vibe_agent_reports_no_agent(self):
+        """GH-280: Ohne globale Vibe-Rolle meldet agent_status keinen Agenten."""
+        self.set_global_vibe_agent("")
+
+        status = guide.agent_status(
+            self.project, name="proj", tmux_has=lambda session: False
+        )
+
+        self.assertEqual("", status["agent"])
 
     def test_default_runner_reports_a_missing_program_without_shell(self):
         code, output = guide._default_runner(["gibt-es-nicht-f9", "a;b"])
@@ -571,16 +701,16 @@ class ProjectGuideAgentTest(unittest.TestCase):
 
         self.assertEqual(self.calls, [])
 
-    def test_start_agent_rejects_an_invalid_agent_name(self):
-        (self.project / ".vibe" / "project.env").write_text(
-            "TYPE=generic\nAGENT=boese shell; rm -rf /\n", encoding="utf-8"
-        )
-
+    def test_start_agent_rejects_an_invalid_explicit_agent_name(self):
+        # GH-280: AGENT aus .vibe/project.env wird nicht mehr gelesen. Die
+        # Namensprüfung gilt weiterhin für einen ausdrücklich übergebenen
+        # Agenten (und für den globalen Vibe-Agenten).
         with self.assertRaisesRegex(ValueError, "Agentenname"):
             guide.start_agent(
                 self.project,
                 "ziel",
                 name="proj",
+                agent="boese shell; rm -rf /",
                 log_dir=self.logs,
                 runner=self.runner,
                 tmux_has=lambda session: False,
@@ -677,6 +807,26 @@ class GuideApiFixture(unittest.TestCase):
         toolchain = cls.root / "_toolchain"
         toolchain.mkdir()
         shutil.copytree(REPO / "templates", toolchain / "templates")
+        # GH-280: Die Agentenhilfe nutzt ausschließlich den globalen Agenten
+        # mit der reservierten Rolle ``vibe``. Der isolierte Zustand und das
+        # isolierte HOME erhalten daher einen solchen Agenten. AGENT in
+        # project.env bleibt bewusst auf einen anderen Namen gesetzt, damit
+        # die Tests nicht von der Projektkonfiguration abhängen.
+        agents_dir = cls.root / "home" / ".config" / "opencode" / "agents"
+        agents_dir.mkdir(parents=True)
+        (agents_dir / "vibe-agent.md").write_text(
+            "---\n"
+            "description: Vibe-Standardagent\n"
+            "mode: primary\n"
+            "model: opencode/vibe-modell\n"
+            "---\n\n"
+            "Du unterstützt den Nutzer.\n",
+            encoding="utf-8",
+        )
+        (toolchain / "profiles.json").write_text(
+            json.dumps({"rollen": {"vibe-agent": "vibe"}}, ensure_ascii=False),
+            encoding="utf-8",
+        )
         cls.log_dir = cls.root / "_logs"
         cls.log_dir.mkdir()
         cls.port = free_port()

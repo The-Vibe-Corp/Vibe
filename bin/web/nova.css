@@ -2419,7 +2419,7 @@ aside[data-nv-ticket-editor] .nv-editview-body { padding-right: var(--nv-space-1
   position: fixed;
   right: var(--nv-space-4, 16px);
   bottom: var(--nv-space-4, 16px);
-  z-index: 58;
+  z-index: 70;
   display: flex;
   flex-direction: column;
   align-items: flex-end;

@@ -27,7 +27,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from vibe import vibe_storage
+from vibe import vibe_agents, vibe_storage
 
 # Die Sandbox gehört zur selben Installation (Paketmodul ``vibe_sandbox``).
 # Fehlt sie in einer unvollständigen Kopie, läuft der Assistent unverändert
@@ -42,7 +42,6 @@ GUIDE_MARK = "<!-- vibe-guide:generated -->"
 PLACEHOLDER = "Noch offen – im Projektassistenten ergänzen."
 DRAFT_DIR = ".vibe/guide"
 DRAFT_REL = DRAFT_DIR + "/{step}.md"
-DEFAULT_AGENT = ""
 # Das Zeichen "~" kann in einer Paketlauf-Sitzung ("vibe-" + safe(name), nur
 # A-Za-z0-9_-) nie vorkommen. Damit kollidiert ein Projekt "proj" nicht mit
 # dem Paketlauf eines Projekts "guide-proj".
@@ -487,12 +486,19 @@ def apply(project, answers, replace=(), name=None, templates_dir=None):
 # ---------- Agentenunterstützung ----------
 
 
-def _project_agent(project):
-    text = _read(os.path.join(project, ".vibe", "project.env"))
-    match = re.search(r"(?m)^\s*AGENT\s*=\s*(.*)$", text)
-    agent = (match.group(1).strip().strip("\"'") if match else "") or DEFAULT_AGENT
+def _vibe_agent():
+    """Name des globalen Vibe-Agenten (Rolle ``vibe``); ohne ihn kein Lauf.
+
+    Der in ``.vibe/project.env`` konfigurierte Projekt-Agent ist bewusst
+    keine Quelle für den Assistenten. Er steuert den Paketlauf, nicht die
+    Agentenhilfe dieses Projekts.
+    """
+    agent = vibe_agents.vibe_agent_name()
     if not agent:
-        raise ValueError("Kein Agent konfiguriert: AGENT in .vibe/project.env setzen.")
+        raise ValueError(
+            "Kein Vibe-Agent konfiguriert: Ordne einem globalen Agenten die Rolle "
+            "'vibe' zu, bevor du die Agentenhilfe verwendest."
+        )
     if not NAME_RE.match(agent):
         raise ValueError(
             "Agentenname: nur Buchstaben, Ziffern, _ und - (keine Leerzeichen oder Shellzeichen)."
@@ -641,7 +647,7 @@ def start_agent(
     project = _project(project)
     name = name or os.path.basename(project)
     step(step_id)
-    agent = agent or _project_agent(project)
+    agent = agent or _vibe_agent()
     if not NAME_RE.match(agent or ""):
         raise ValueError(
             "Agentenname: nur Buchstaben, Ziffern, _ und - (keine Leerzeichen oder Shellzeichen)."
@@ -665,6 +671,7 @@ def start_agent(
     inner = (
         "source ~/.bashrc; "
         "if [ -f .vibe/project.env ]; then set -a; . ./.vibe/project.env; set +a; fi; "
+        "unset AGENT; "
         'log="$1"; shift; "$@" 2>&1 | tee -a "$log"'
     )
     argv = [
@@ -728,7 +735,7 @@ def agent_status(project, name=None, log_dir=None, tmux_has=None):
     session = _session(name)
     has = tmux_has or _tmux_has
     try:
-        agent = _project_agent(project)
+        agent = _vibe_agent()
     except ValueError:
         agent = ""
     log = _log_path(project, name, log_dir)
