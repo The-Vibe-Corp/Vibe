@@ -6,6 +6,7 @@ Paketbefehl.
 
 Aufruf: python3 -m unittest tests.browser.test_verify_scripts_ui -v
 """
+import json
 import unittest
 
 from tests.browser.test_project_ui import AP22ProjectBrowserTest
@@ -100,6 +101,84 @@ class VerifyScriptsUiTest(AP22ProjectBrowserTest):
                     f"aside[data-nv-editview] {selector}",
                     "section[data-nv-psection='verification']",
                     reference_tag=tag)
+
+    def test_verify_ai_chat_is_visible_and_clickable_over_the_edit_view(self):
+        """GH-280: Der KI-Vorschlag öffnet den Chat über der offenen Edit-View.
+
+        Vorbedingung: globaler Agent mit der Rolle ``vibe``, Projektansicht,
+        Tab Einstellungen, Prüfbereich, Edit-View für den Paketbefehl offen.
+        Aktion: ``KI-Vorschlag`` klicken; Chat-Panel-Mitte und Eingabefeld
+        mit ``document.elementFromPoint`` auf Treffer prüfen.
+        Erwartung: Der Chat wechselt in den Zustand ``open`` und liegt über
+        der Edit-View — der Hit-Test landet im Chat statt im Scrim oder in der
+        Edit-View. Die Edit-View bleibt dabei sichtbar.
+        """
+        profiles = self.state_dir / "profiles.json"
+        previous = profiles.read_text(encoding="utf-8") if profiles.exists() else None
+
+        def restore_profiles():
+            if previous is None:
+                profiles.unlink(missing_ok=True)
+            else:
+                profiles.write_text(previous, encoding="utf-8")
+
+        self.addCleanup(restore_profiles)
+        profiles.write_text(
+            json.dumps({"rollen": {"vibe-agent": "vibe"}}, ensure_ascii=False),
+            encoding="utf-8")
+
+        self.open_project()
+        self.open_tab("settings")
+        section = self.page.locator("[data-nv-psection='verification']")
+        section.wait_for(state="visible", timeout=20000)
+        section.locator(
+            "[data-nv-action='verify-edit'][data-nv-verify-script='package']").click()
+        aside = self.page.locator("aside[data-nv-editview]").first
+        aside.wait_for(state="visible", timeout=20000)
+
+        chat = self.page.locator("div.nv-chat[data-nv-chat]")
+        chat.wait_for(state="attached", timeout=20000)
+        self.assertIsNone(
+            chat.get_attribute("hidden"), "Der Chat ist ohne Vibe-Agenten verborgen")
+
+        aside.locator("[data-nv-action='verify-ai-start']").click()
+
+        self.wait_until(
+            lambda: (chat.get_attribute("data-nv-chat-state") or "closed") == "open",
+            timeout=20,
+            message="KI-Vorschlag öffnet den Chat nicht (data-nv-chat-state)")
+        panel = self.page.locator("section[data-nv-chat-panel]")
+        self.assertTrue(panel.is_visible(), "Das Chat-Panel bleibt verborgen")
+        self.assertTrue(aside.is_visible(), "Die Edit-View wurde unerwartet geschlossen")
+
+        hits = self.page.evaluate("""() => {
+          function hit(selector) {
+            const node = document.querySelector(selector);
+            if (!node) return {found: false};
+            const box = node.getBoundingClientRect();
+            const el = document.elementFromPoint(box.left + box.width / 2,
+                                                 box.top + box.height / 2);
+            return {
+              found: true,
+              inside: !!(el && (node === el || node.contains(el))),
+              tag: el ? el.tagName + '.' + (el.className || '') : null
+            };
+          }
+          return {
+            panel: hit('section[data-nv-chat-panel]'),
+            input: hit('textarea[data-nv-chat-input]'),
+            zChat: getComputedStyle(document.querySelector('.nv-chat')).zIndex,
+            zEdit: getComputedStyle(document.querySelector('.nv-editview')).zIndex
+          };
+        }""")
+        self.assertTrue(hits["panel"]["found"], "Das Chat-Panel fehlt im DOM")
+        self.assertTrue(
+            hits["panel"]["inside"],
+            "Die Chat-Panel-Mitte ist von der Edit-View verdeckt: " + repr(hits))
+        self.assertTrue(
+            hits["input"]["found"] and hits["input"]["inside"],
+            "Das Chat-Eingabefeld ist nicht anklickbar: " + repr(hits))
+        self.assert_clean_page()
 
 
 if __name__ == "__main__":

@@ -76,10 +76,16 @@ conversation, size and scroll position when the user switches views.
 - Existing AI-assisted entry points run through the chat when it is available:
   the verify-script suggestion in the project verification settings and the
   "draft with agent" step of the project assistant.
+- All of these flows use the global Vibe agent (role `vibe`) only. The
+  project-local `AGENT` in `.vibe/project.env` never selects the assistant
+  agent; it belongs to the work-package runner.
 - The chat shows the running task, and when the reply is complete an apply
   button transfers the proposal (preferring the last code block) back to the
   originating field. The old backend job remains the fallback when the chat is
   not available.
+- The chat is a global overlay above the edit and context panels, so an AI
+  assist started from a form in the edit view stays visible and usable while
+  that form remains open.
 
 ## Limits
 
@@ -94,3 +100,6 @@ conversation, size and scroll position when the user switches views.
 
 - `GH-278` introduced the floating support chat, its session store, the chat API
   and the routing of existing AI-assisted fields through the chat.
+- `GH-280` made every AI-assisted flow use the global Vibe agent only (never the
+  project `AGENT`), corrected the missing-agent message, and moved the chat
+  above the edit and context panels so assists started from a form stay usable.
