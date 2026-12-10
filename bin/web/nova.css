@@ -2479,6 +2479,8 @@ aside[data-nv-ticket-editor] .nv-editview-body { padding-right: var(--nv-space-1
   text-overflow: ellipsis;
 }
 .nv-chat-header-spacer { flex: 1 1 auto; }
+.nv-chat-position,
+.nv-chat-size-toggle,
 .nv-chat-new,
 .nv-chat-minimize,
 .nv-chat-close {
@@ -2543,6 +2545,27 @@ h2.nv-chat-heading { font-size: 1.1rem; }
   font-size: 0.85em;
 }
 .nv-chat-msg a { color: var(--nv-primary); }
+/* GH-282: internal assistant links render as navigation chips. */
+.nv-chat-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--nv-space-1, 4px);
+  margin: 0 2px;
+  padding: 1px var(--nv-space-2, 8px);
+  border: 1px solid var(--nv-border);
+  border-radius: 999px;
+  background: var(--nv-surface-2);
+  color: var(--nv-primary);
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+.nv-chat-nav:hover { border-color: var(--nv-primary); }
+.nv-chat-nav:focus-visible {
+  outline: 2px solid var(--nv-focus);
+  outline-offset: 1px;
+}
 .nv-chat-code {
   margin: var(--nv-space-2, 8px) 0;
   padding: var(--nv-space-2, 8px) var(--nv-space-3, 12px);
@@ -2622,11 +2645,42 @@ h2.nv-chat-heading { font-size: 1.1rem; }
 .nv-chat-status[hidden] { display: none; }
 .nv-chat-status[data-state="error"] { color: var(--nv-error-text, #a33a32); }
 .nv-chat-status[data-state="running"] { color: var(--nv-primary); }
+/* GH-282: layout switches — side and size of the floating chat root. */
+.nv-chat[data-nv-chat-side="left"] {
+  left: var(--nv-space-4, 16px);
+  right: auto;
+  align-items: flex-start;
+}
+.nv-chat[data-nv-chat-size="full"][data-nv-chat-state="open"] {
+  inset: 0;
+  align-items: stretch;
+  gap: 0;
+}
+.nv-chat[data-nv-chat-size="full"][data-nv-chat-state="open"] .nv-chat-panel {
+  width: 100vw;
+  height: 100vh;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
 @media (max-width: 520px) {
   .nv-chat { right: 0.5rem; bottom: 0.5rem; }
+  .nv-chat[data-nv-chat-side="left"] { left: 0.5rem; right: auto; }
   .nv-chat-panel {
     width: calc(100vw - 1rem);
     height: min(640px, 85vh);
+  }
+  .nv-chat[data-nv-chat-size="full"][data-nv-chat-state="open"] {
+    left: 0;
+    right: 0;
+    top: 0;
+    bottom: 0;
+  }
+  .nv-chat[data-nv-chat-size="full"][data-nv-chat-state="open"] .nv-chat-panel {
+    width: 100vw;
+    height: 100vh;
+    border-radius: 0;
   }
 }
 html[data-animations="on"] .nv-chat-launcher {

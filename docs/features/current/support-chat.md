@@ -20,6 +20,12 @@ conversation, size and scroll position when the user switches views.
 - A launcher button sits at the bottom right. Opening it from the closed state
   starts a new session; minimizing keeps the session and reduces the widget to a
   compact pill, so as little UI as possible is covered.
+- A position toggle in the header moves the widget between the bottom right and
+  the bottom left. A size toggle switches the panel between its windows size and
+  a full-screen view (analogous to the output focus mode); Escape leaves the
+  full-screen view without closing the conversation. Both layout preferences are
+  stored in `localStorage` and survive a reload, while the open/minimized state
+  stays in `sessionStorage`.
 - The panel has a header (title, new session, minimize, close), a session
   selector, the message log, open questions, an optional apply area, the
   composer, and a status line.
@@ -67,8 +73,10 @@ conversation, size and scroll position when the user switches views.
 - Fenced code blocks are highlighted locally by a small tokenizer for bash,
   Python, JavaScript, JSON and a generic fallback. Everything is built from DOM
   text nodes and spans; agent output is never interpreted as HTML.
-- Internal Vibe links (`#/settings`, `#/project/<name>/...`, ...) navigate in
-  the dashboard via `NV.navigate`. External links open in a new tab.
+- Internal Vibe links (`#/settings`, `#/project/<name>/...`, `#/agents/<name>`,
+  ...) are rendered as navigation chips (buttons) and navigate in the dashboard
+  via `NV.navigate`; each link keeps its own target even when a paragraph
+  contains several links. External links open in a new tab.
 - A `[Denken]`/`[Thinking]` line is filtered client-side as a second guard.
 
 ## AI-assisted UI functions
@@ -103,3 +111,7 @@ conversation, size and scroll position when the user switches views.
 - `GH-280` made every AI-assisted flow use the global Vibe agent only (never the
   project `AGENT`), corrected the missing-agent message, and moved the chat
   above the edit and context panels so assists started from a form stay usable.
+- `GH-282` added the position and full-screen toggles with persisted layout
+  preferences and turned internal assistant links into navigation buttons
+  (project and agent views included); it also fixed a closure bug that made
+  several links in one paragraph share the last parsed target.
