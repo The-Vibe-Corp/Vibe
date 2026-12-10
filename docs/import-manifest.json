@@ -2705,6 +2705,21 @@
    ],
    "datum": "2026-12-08",
    "grund": "GH-272 (verify scripts of project): Neue Projekt-Einstellungssektion Verifikation pflegt VERIFY_QUICK/VERIFY_PACKAGE/VERIFY_FULL in .vibe/project.env (Validierung, Typvorlagen, KI-Hilfe mit Vorschau ohne Auto-Speichern). Die Änderungen wurden in docs/features/GH-272.md dokumentiert; Größe und SHA-256 der geänderten Programmdateien sind aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-289",
+   "dateien": [
+    "bin/web/index.html",
+    "bin/web/nova-core-shell.js",
+    "bin/web/nova-home.js",
+    "bin/web/nova-setup.js",
+    "bin/web/nova.css",
+    "src/vibe/vibe_web.py",
+    "src/vibe/vibe_setup.py",
+    "scripts/setup-vibe.py"
+   ],
+   "datum": "2026-12-10",
+   "grund": "GH-289 (ON-1 Erststart-Assistent): Neues Modul src/vibe/vibe_setup.py berechnet den Zustand von sechs Einrichtungsschritten (Systemcheck, OpenCode, Sicherheit/Sandbox, Entwicklungsordner, erstes Projekt, erstes Arbeitspaket) aus der Umgebung und speichert nur die Schritt-Zustaende done/skipped, Zeitstempel und die erkannte OpenCode-Version in <Daten>/setup.json (vibe_storage.write_text, Modus 0600, eingebettete SHA-256-Pruefsumme gegen fremde Aenderungen). src/vibe/vibe_web.py erhaelt GET/POST /api/setup (Aktionen skip, reset, sync, seen), die statische Freigabe fuer nova-setup.js und die Routentabellen-Eintraege. Die Startseite bin/web/nova-home.js zeigt statt des statischen Chip-Banners eine Fortschrittskarte, leitet nur beim allerersten Start auf #/setup um und behaelt das Schliessen per localStorage. bin/web/nova-setup.js ist die neue barrierefreie Assistentenansicht (tablist mit Pfeiltasten/Home/End, roving tabindex, Sync beim Oeffnen und bei visibilitychange, DE/EN ueber VIBE_I18N), nova-core-shell.js liefert die Route #/setup und den Header-Zugang, nova.css die responsive Gestaltung. Groesse und SHA-256 aller geaenderten Programmdateien wurden aktualisiert. scripts/setup-vibe.py führt vibe_setup.py in PACKAGE_FILES und nova-setup.js in WEB_FILES, damit die Installation beide neuen Dateien ausliefert."
   }
  ],
  "files": [
@@ -2759,9 +2774,9 @@
    "sha256": "ec130d1d701806d679ec799753becb4dd9844c738f16cbba85be82129022a64a"
   },
   {
-   "bytes": 4607,
+   "bytes": 4777,
    "path": "bin/web/index.html",
-   "sha256": "344a0d6946ce3b8d4c5cb6c71cbd577ff4b7fa0581659e5cde91b53fa8ba4f4b"
+   "sha256": "d0f2c0823bc926fda0a237975a812612a53f8fa1270ccf02f7e60fe727f3adc7"
   },
   {
    "bytes": 8567,
@@ -2789,9 +2804,9 @@
    "sha256": "a04b62994b3fab4d76b7b6fefe6b2091684c75a1c3e2cf662f6aedd2c7106bc4"
   },
   {
-   "bytes": 32049,
+   "bytes": 32436,
    "path": "bin/web/nova-core-shell.js",
-   "sha256": "951bf3ab70200ef460b7eac939b4ac752f057231f0df2d9edfe824330d78225e"
+   "sha256": "e67b7a344b9ca2b17f7c449d5dae46e7cdd106aac2f72329f681f525d8d331bf"
   },
   {
    "bytes": 424,
@@ -2804,9 +2819,9 @@
    "sha256": "dd9fc1a933b2cc33acf8c8123f5cb27beafee4d3347eddda20ddf3315691cf95"
   },
   {
-   "bytes": 15427,
+   "bytes": 18134,
    "path": "bin/web/nova-home.js",
-   "sha256": "73082caafddfb60938ed0e74c738a217d8b46d3ab7b92b2395ad03068d812a77"
+   "sha256": "4c3055540a0fecbead2aa5bc8d5dcd62ddedffbb8d30721a0423e9bf8cac7e7c"
   },
   {
    "bytes": 10010,
@@ -2874,14 +2889,19 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
+   "bytes": 20788,
+   "path": "bin/web/nova-setup.js",
+   "sha256": "95c1f5356c65fd8b4fb413391460fad7ac56b5d9a25f7558137ad8760469c0c6"
+  },
+  {
    "bytes": 36051,
    "path": "bin/web/nova-widgets.js",
    "sha256": "7584556a9bc4a0a612e3eaf8d94fd4826d5a48a02403d9e1d4f1a3e4b94ef0eb"
   },
   {
-   "bytes": 102203,
+   "bytes": 104682,
    "path": "bin/web/nova.css",
-   "sha256": "aaf52ba311bca4f912125c6969dd506126e42c8c7e09086b85b125b0d80ed0c6"
+   "sha256": "006ae3d322b9708bb52d47407ecb84fe02ea0d8170ed47079783d04378dabab5"
   },
   {
    "bytes": 332,
@@ -2904,9 +2924,9 @@
    "sha256": "9f317b2f8adaefc5763a28350baf5ec6f9502886e70133e233ad7a012ed9a881"
   },
   {
-   "bytes": 82569,
+   "bytes": 82607,
    "path": "scripts/setup-vibe.py",
-   "sha256": "89532070e1f63a950e3ff5f79dd43e85a7a08fa90f5890eefa3522b1146f6c36"
+   "sha256": "b063379a0608b1807776e8e2e9c5d0ff1ceb4e75cf5c97413a52c983f31025f9"
   },
   {
    "bytes": 377,
@@ -3099,6 +3119,11 @@
    "sha256": "307775f7e176d85b383610ad1c0fa1746737780158637683fdb94a63756f1405"
   },
   {
+   "bytes": 16676,
+   "path": "src/vibe/vibe_setup.py",
+   "sha256": "0e3e33c27bcf5eee971a78af8c859476316d58a36f13eceb9973b77f14366868"
+  },
+  {
    "bytes": 31431,
    "path": "src/vibe/vibe_storage.py",
    "sha256": "46a792f263e597e99489c7d4d319761e995ca0af177f3a29c8e50377f9218e75"
@@ -3139,9 +3164,9 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "bytes": 161422,
+   "bytes": 163117,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "eaaa55dec12b245d0bfaaaf7c9b1d3289d529f8dbf03850795f135f4fec09a06"
+   "sha256": "d0b1f90c2fadcc0eabcf7e42a0f0bfde34143ff711882f10c3916bcf90dd09f9"
   },
   {
    "bytes": 359,

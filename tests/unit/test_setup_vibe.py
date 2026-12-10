@@ -89,6 +89,7 @@ PACKAGE_FILES = (
     "vibe_sandbox.py",
     "vibe_services.py",
     "vibe_settings.py",
+    "vibe_setup.py",
     "vibe_storage.py",
     "vibe_tickets.py",
     "vibe_teams.py",
@@ -101,7 +102,7 @@ PACKAGE_FILES = (
 )
 WEB_FILES = (
     "index.html", "nova.css", "i18n.js",
-    "nova-core.js", "nova-home.js", "nova-project.js", "nova-output.js",
+    "nova-core.js", "nova-setup.js", "nova-home.js", "nova-project.js", "nova-output.js",
     "nova-agents.js", "nova-activity.js", "nova-settings.js",
     # F33: Web-Dateien-Einträge auf den Stand von scripts/setup-vibe.py bringen.
     "nova-widgets.js", "vibe.svg",

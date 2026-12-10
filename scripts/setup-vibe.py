@@ -71,6 +71,7 @@ PACKAGE_FILES = (
     "vibe_ui_config.py",
     "vibe_migrations.py",
     "vibe_settings.py",
+    "vibe_setup.py",
     "vibe_storage.py",
     "vibe_teams.py",
     "vibe_tickets.py",
@@ -102,7 +103,7 @@ WEB_FILES = (
     "index.html", "i18n.js",
     # Design-System und Ansichtsdateien der Oberfläche. Die Freigabeliste
     # bleibt ausdrücklich — es gibt keinen Wildcard-Zugriff.
-    "nova.css", "nova-core.js", "nova-home.js",
+    "nova.css", "nova-core.js", "nova-setup.js", "nova-home.js",
     "nova-project.js", "nova-output.js", "nova-agents.js",
     "nova-activity.js", "nova-settings.js", "nova-settings-teams.js",
     # F34: Auswertungen (WP3 ersetzt den Platzhalter inhaltlich).

@@ -25,6 +25,7 @@ function route() {
       return {view: 'agents', tab: 'models'};
     }
     if (head === 'activity') return {view: 'activity'};
+    if (head === 'setup') return {view: 'setup', step: parts[1] || null};
     if (head === 'evaluations') return {view: 'evaluations'};
     if (head === 'settings') return {view: 'settings'};
   } catch (e) { /* defekter Hash fällt auf home zurück */ }
@@ -124,6 +125,13 @@ function initChrome() {
   if (themeToggle) {
     setChromeLabel(themeToggle, 'Darstellung wechseln', '◐');
     themeToggle.addEventListener('click', function () { NV.toggleTheme(); });
+  }
+  var setupLink = document.querySelector('[data-nv-setup-link]');
+  if (setupLink) {
+    setTx(setupLink, '⚙');
+    setAttrTx(setupLink, 'aria-label', 'Einrichtung');
+    setAttrTx(setupLink, 'title', 'Einrichtung öffnen');
+    setupLink.addEventListener('click', function () { NV.navigate('#/setup'); });
   }
   var questionsButton = document.querySelector('[data-nv-questions-button]');
   if (questionsButton) {

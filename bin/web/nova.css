@@ -2696,3 +2696,70 @@ html[data-animations="on"] .nv-chat-panel {
 @media (prefers-reduced-motion: reduce) {
   html[data-animations="on"] .nv-chat-panel { animation: none; }
 }
+
+/* ---------- ON-1: Erststart-Assistent (#/setup) ---------- */
+/* Die Schrittleiste bricht um, statt die Seite breit zu machen; auf schmalen
+   Viewports stehen zwei Schritte je Zeile. Der Fokus ist auch bei Klick
+   sichtbar, nicht nur bei Tastaturbedienung. */
+.nv-setup { min-width: 0; }
+.nv-setup-progress { color: var(--nv-muted); font-size: 0.9375rem; }
+.nv-setup-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--nv-space-1);
+  margin: 0 0 var(--nv-space-4);
+  padding: 0;
+  border-bottom: 1px solid var(--nv-border);
+}
+.nv-setup-step {
+  flex: 1 1 auto;
+  max-width: 100%;
+  min-height: 44px;
+  padding: var(--nv-space-2) var(--nv-space-3);
+  border: 1px solid transparent;
+  border-bottom: 3px solid transparent;
+  border-radius: var(--nv-radius-sm) var(--nv-radius-sm) 0 0;
+  background: transparent;
+  color: var(--nv-muted);
+  font: inherit;
+  font-size: 0.875rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.nv-setup-step[aria-selected="true"] {
+  background: var(--nv-surface-2);
+  border-bottom-color: var(--nv-primary);
+  color: var(--nv-text);
+  font-weight: 600;
+}
+.nv-setup-step[data-state="done"] { color: var(--nv-ok-text); }
+.nv-setup-step[data-state="error"] { color: var(--nv-error-text); }
+.nv-setup-step:focus {
+  outline: 2px solid var(--nv-focus);
+  outline-offset: -2px;
+}
+.nv-setup-panel { min-width: 0; }
+.nv-setup-panel h2,
+.nv-setup-panel p { overflow-wrap: anywhere; }
+.nv-setup-state { margin: 0 0 var(--nv-space-2); }
+.nv-setup-pill[data-state="done"] { background: var(--nv-ok-bg); color: var(--nv-ok-text); border-color: var(--nv-ok-text); }
+.nv-setup-pill[data-state="error"] { background: var(--nv-error-bg); color: var(--nv-error-text); border-color: var(--nv-error-text); }
+.nv-setup-pill[data-state="waiting"] { background: var(--nv-warn-bg); color: var(--nv-warn-text); border-color: var(--nv-warn-text); }
+.nv-setup-actions,
+.nv-setup-run {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--nv-space-2);
+  margin-top: var(--nv-space-3);
+}
+.nv-setup-run-hint { color: var(--nv-muted); font-size: 0.875rem; }
+.nv-setup-updated { font-size: 0.8125rem; }
+.nv-setup-chip[data-state="done"] { border-color: var(--nv-ok-text); color: var(--nv-ok-text); }
+.nv-setup-chip[data-state="skipped"] { color: var(--nv-muted); }
+@media (max-width: 639px) {
+  .nv-setup-step { flex: 1 1 calc(50% - var(--nv-space-1)); }
+  .nv-setup-actions .nv-btn,
+  .nv-setup-run .nv-btn { flex: 1 1 auto; }
+}

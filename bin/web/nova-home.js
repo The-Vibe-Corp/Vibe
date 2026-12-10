@@ -18,13 +18,19 @@ NV.views.home = async function home(context, token) {
   var projects = [];
   var types = [];
   var roots = [];
+  var setup = null;
   try {
+    /* ON-1: Der Einrichtungszustand lädt parallel mit den übrigen
+       Startseitendaten; ein Fehler dort lässt die Startseite intakt und
+       fällt auf das bisherige statische Banner zurück. */
     var data = await Promise.all([
-      api('/api/projects'), api('/api/types'), api('/api/roots')
+      api('/api/projects'), api('/api/types'), api('/api/roots'),
+      api('/api/setup').catch(function () { return null; })
     ]);
     projects = data[0] || [];
     types = data[1] || [];
     roots = data[2] || [];
+    setup = data[3] || null;
   } catch (error) {
     if (NV.stale(token)) return;
     document.getElementById('nv-main').replaceChildren(
@@ -34,6 +40,16 @@ NV.views.home = async function home(context, token) {
     return;
   }
   if (NV.stale(token)) return;
+
+  /* Frische Installation: einmalig den Assistenten öffnen und als gesehen
+     markieren. Danach leitet die Startseite nie wieder automatisch um. */
+  if (setup && setup.first_run) {
+    try { await api('/api/setup', {action: 'seen'}); }
+    catch (error) { /* Redirect bleibt trotzdem der nächste sinnvolle Schritt */ }
+    if (NV.stale(token)) return;
+    NV.navigate('#/setup');
+    return;
+  }
 
   var main = document.getElementById('nv-main');
 
@@ -137,24 +153,56 @@ NV.views.home = async function home(context, token) {
   var projectsSection = el('section', {class: 'nv-section nv-projects-section',
     'data-nv-projects': ''}, el('h2', {}, tr('Projekte')), grid);
 
-  /* Einstiegshinweis: kompaktes Banner mit Schritt-Chips, dauerhaft schließbar
-     über einen echten kleinen Knopf (nicht über einen Text-Link). */
+  /* ON-1: Das Banner ist jetzt eine Fortschrittskarte. Ist der
+     Einrichtungszustand nicht verfügbar, bleibt das bisherige statische
+     Banner als Fallback erhalten. Schließen wirkt weiter über
+     ``nv-guide-dismissed``. */
   var guideCard = null;
   if (!localStorage.getItem('nv-guide-dismissed')) {
-    guideCard = el('section', {class: 'nv-card nv-guide', 'data-nv-guide': ''},
-      el('div', {class: 'nv-guide-head'},
-        el('span', {class: 'nv-guide-label'}, tr('Erste Schritte')),
-        el('button', {class: 'nv-btn nv-ghost nv-close nv-guide-close', type: 'button',
-          'data-nv-guide-dismiss': '',
-          'aria-label': tr('Hinweis schließen'), title: tr('Hinweis schließen'),
-          on: {click: function () {
-            localStorage.setItem('nv-guide-dismissed', '1');
-            if (guideCard) guideCard.remove();
-          }}}, '×')),
-      el('div', {class: 'nv-guide-steps'},
-        el('span', {class: 'nv-chip'}, tr('Projektordner verbinden')),
-        el('span', {class: 'nv-chip'}, tr('Projekt anlegen oder öffnen')),
-        el('span', {class: 'nv-chip'}, tr('Arbeit starten'))));
+    var dismissGuide = el('button', {class: 'nv-btn nv-ghost nv-close nv-guide-close',
+      type: 'button', 'data-nv-guide-dismiss': '',
+      'aria-label': tr('Hinweis schließen'), title: tr('Hinweis schließen'),
+      on: {click: function () {
+        localStorage.setItem('nv-guide-dismissed', '1');
+        if (guideCard) guideCard.remove();
+      }}}, '×');
+    if (setup && Array.isArray(setup.steps) && setup.steps.length) {
+      var guideSteps = {};
+      setup.steps.forEach(function (entry) {
+        if (entry && entry.id) guideSteps[entry.id] = entry;
+      });
+      var stepIds = NV.setup ? NV.setup.stepIds() :
+        setup.steps.map(function (entry) { return String(entry && entry.id || ''); });
+      var chips = stepIds.filter(Boolean).map(function (id) {
+        var entry = guideSteps[id] || {state: 'open'};
+        var name = NV.setup ? NV.setup.stepLabel(id) : id;
+        var stateLabel = NV.setup ? NV.setup.stateLabel(entry.state) : String(entry.state || '');
+        return el('a', {class: 'nv-chip nv-setup-chip', 'data-nv-setup-chip': id,
+          'data-state': String(entry.state || 'open'), href: '#/setup/' + id,
+          'aria-label': String(name) + ': ' + String(stateLabel)}, String(name));
+      });
+      guideCard = el('section', {class: 'nv-card nv-guide', 'data-nv-guide': ''},
+        el('div', {class: 'nv-guide-head'},
+          el('span', {class: 'nv-guide-label'}, tr('Einrichtung')), dismissGuide),
+        el('p', {class: 'nv-setup-progress', 'data-nv-setup-progress': ''},
+          NV.setup ? NV.setup.progress(setup, true)
+            : tr('Einrichtung: {{n}} von {{total}} Schritten erledigt',
+              {n: setup.done || 0, total: setup.total || 0})),
+        el('div', {class: 'nv-guide-steps'}, chips),
+        el('div', {class: 'nv-row nv-guide-actions'},
+          el('button', {class: 'nv-btn nv-secondary', type: 'button',
+            'data-nv-setup-continue': '',
+            on: {click: function () { NV.navigate('#/setup'); }}},
+            tr('Weiter einrichten'))));
+    } else {
+      guideCard = el('section', {class: 'nv-card nv-guide', 'data-nv-guide': ''},
+        el('div', {class: 'nv-guide-head'},
+          el('span', {class: 'nv-guide-label'}, tr('Erste Schritte')), dismissGuide),
+        el('div', {class: 'nv-guide-steps'},
+          el('span', {class: 'nv-chip'}, tr('Projektordner verbinden')),
+          el('span', {class: 'nv-chip'}, tr('Projekt anlegen oder öffnen')),
+          el('span', {class: 'nv-chip'}, tr('Arbeit starten'))));
+    }
   }
 
   /* Schnellaktionen: unter den Projekten und bewusst secondary gehalten,
@@ -162,6 +210,10 @@ NV.views.home = async function home(context, token) {
   var quickCard = el('section', {class: 'nv-card nv-card-secondary nv-quick', 'data-nv-quick': ''},
     el('h2', {}, tr('Schnellaktionen')),
     el('div', {class: 'nv-row'},
+      el('button', {class: 'nv-btn nv-ghost', type: 'button',
+        'data-nv-action': 'setup',
+        on: {click: function () { NV.navigate('#/setup'); }}},
+        tr('Einrichtung öffnen')),
       el('button', {class: 'nv-btn nv-secondary', type: 'button', on: {click: function () {
         var input = main.querySelector('[data-nv-new-project] input[data-nv-field="name"]');
         if (input) { input.focus(); input.scrollIntoView({block: 'center'}); }

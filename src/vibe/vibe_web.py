@@ -45,6 +45,7 @@ from vibe import (
     vibe_runs,
     vibe_services,
     vibe_settings,
+    vibe_setup,
     vibe_storage,
     vibe_teams,
     vibe_tmux,
@@ -1337,6 +1338,7 @@ GET_ROUTES = {
     "/api/chat": Route("_get_chat"),
     "/api/autonomous": Route("_get_autonomous"),
     "/api/harness": Route("_get_harness"),
+    "/api/setup": Route("_get_setup"),
     "/api/gates": Route("_get_gates"),
     "/api/runs": Route("_get_runs"),
     "/api/paths": Route("_get_paths"),
@@ -1391,6 +1393,7 @@ POST_ROUTES = {
     "/api/model": Route("_post_model"),
     "/api/server": Route("_post_server"),
     "/api/harness": Route("_post_harness"),
+    "/api/setup": Route("_post_setup", envelope=False),
     "/api/shutdown": Route("_post_shutdown"),
 }
 
@@ -1940,6 +1943,11 @@ class H(BaseHTTPRequestHandler):
         data["supported"] = vibe_harness.harness_ids()
         return self._send(200, data)
 
+    def _get_setup(self, _q):
+        # ON-1: Der Assistent berechnet den Zustand beim Öffnen neu; GET ist
+        # schreibfrei und speichert keinen Fortschritt.
+        return self._send(200, vibe_setup.state())
+
     def _get_gates(self, q):
         name = q.get("name", [""])[0]
         if name:
@@ -2171,6 +2179,31 @@ class H(BaseHTTPRequestHandler):
         except vibe_harness.HarnessError as error:
             ok, msg = False, str(error)
         return ok, msg, extra
+
+    def _post_setup(self, body):
+        # ON-1: Fortschritt serverseitig ändern. Unbekannte Schritte und
+        # Aktionen werden mit stabilem Code abgelehnt; ein Prüfsummenkonflikt
+        # ist ein Konflikt (409) und überschreibt die fremde Datei nicht.
+        action = body.get("action")
+        step = body.get("step")
+        if isinstance(step, str) and not step:
+            step = None
+        if step is not None and step not in vibe_setup.STEP_IDS:
+            return self._error(400, "unknown_step", f"Unbekannter Schritt: {step}")
+        if action not in vibe_setup.ACTIONS:
+            return self._error(400, "unknown_action", f"Unbekannte Aktion: {action}")
+        try:
+            result = vibe_setup.update(action, step=step)
+        except vibe_setup.SetupError as error:
+            status = 409 if error.code == "progress_conflict" else 400
+            return self._error(status, error.code, error.message)
+        messages = {
+            "sync": "Einrichtung aktualisiert.",
+            "skip": "Schritt übersprungen.",
+            "reset": "Einrichtung zurückgesetzt." if step is None else "Schritt zurückgesetzt.",
+            "seen": "Einrichtung als gesehen markiert.",
+        }
+        return self._send(200, {**result, "message": messages[action]})
 
     def _post_shutdown(self, _body):
         # Zuerst Streams und Handler informieren, dann die Antwort
@@ -3673,6 +3706,7 @@ STATIC_FILES = {
     # bleibt ausdrücklich — es gibt keinen Wildcard-Zugriff.
     "/static/nova.css": ("web/nova.css", "text/css"),
     "/static/nova-core.js": ("web/nova-core.js", "application/javascript"),
+    "/static/nova-setup.js": ("web/nova-setup.js", "application/javascript"),
     "/static/nova-home.js": ("web/nova-home.js", "application/javascript"),
     "/static/nova-project.js": ("web/nova-project.js", "application/javascript"),
     "/static/nova-output.js": ("web/nova-output.js", "application/javascript"),

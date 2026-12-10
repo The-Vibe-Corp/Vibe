@@ -86,6 +86,21 @@ Postfach im situativen Panel. Antworten erfolgen per Option oder Freitext und
 entfernen die Frage, ohne die Ansicht neu zu laden. Rechts oben stehen
 opencode- und Dashboard-Zustand.
 
+
+## Einrichtungsassistent
+
+Der Einrichtungsassistent führt beim ersten Start durch sechs Schritte: Systemcheck, OpenCode, Sicherheit (Sandbox), Entwicklungsordner, Erstes Projekt und Erstes Arbeitspaket. Er ist jederzeit über den Knopf in der Kopfzeile oder die Schnellaktion „Einrichtung öffnen“ auf der Startseite erreichbar (`#/setup`).
+
+Jeder Schritt zeigt einen Zustand: offen, erledigt, übersprungen, fehlerhaft oder wartet auf externe Aktion. „Überspringen“ ist immer möglich; „Zurücksetzen“ verwirft einen gespeicherten Schritt-Zustand. Der Assistent prüft beim Öffnen und beim Zurückkehren in den Browser-Tab die tatsächliche Umgebung neu. Wird OpenCode zum Beispiel nachträglich installiert, erscheint Schritt 2 als erledigt. „Run starten“ bleibt deaktiviert, solange OpenCode nicht bereit ist, und verweist dann auf Schritt 2.
+
+Der Fortschritt liegt serverseitig in `<Daten>/setup.json` und enthält nur Schritt-Zustände, Zeitstempel und die erkannte OpenCode-Version – keine Zugangsdaten. Eine fremde Änderung an der Datei wird über eine Prüfsumme erkannt und nicht still überschrieben; erst „Zurücksetzen“ erlaubt einen Neuanfang. Ein Vibe-Update ändert den gespeicherten Fortschritt nicht.
+
+Auf der Startseite ersetzt eine Fortschrittskarte das frühere Banner („Einrichtung: 3 von 6 Schritten erledigt“); die Schritt-Chips verlinken direkt auf den jeweiligen Schritt. Nur beim allerersten Start ohne Fortschritt und ohne Projekt leitet die Startseite automatisch auf `#/setup` um, danach nie wieder.
+
+Der Assistent ist per Tastatur bedienbar: Die Schrittleiste ist eine Registerkartenliste (Pfeiltasten, Pos1, Ende), der Fokus ist sichtbar, und die Ansicht funktioniert bei 390 px Breite in beiden Sprachen ohne horizontales Scrollen.
+
+API für Skripte: `GET /api/setup` liefert den neu berechneten Zustand, `POST /api/setup` verarbeitet die Aktionen `skip`, `reset`, `sync` und `seen`. Beide Routen verlangen das Dashboard-Token; unbekannte Schritte oder Aktionen werden abgelehnt.
+
 ## Projekte
 
 ### Entwicklungsordner und Projekte
