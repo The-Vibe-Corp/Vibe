@@ -47,8 +47,23 @@ conversation, size and scroll position when the user switches views.
 ## Agent jobs
 
 - Sending a message starts `opencode run --standalone --auto --thinking
-  --format json --agent <vibe agent> [--model ...] [--session ...] <text>` in the
-  runtime directory as a background job.
+  --format json --agent <vibe agent> [--model ...] [--session ...] <prompt>` in
+  the runtime directory as a background job.
+- The prompt handed to the harness is a short German capability hint followed
+  by two newlines and the unchanged user text. The hint tells the agent that it
+  can ask interactive questions with `vibe ask "Frage" --option "A" --option
+  "B" --runtime <runtime>` (rendered in the chat as a question card with option
+  buttons) and continue waiting with `vibe ask --wait <id> --runtime
+  <runtime>`; without an answer in time, the command exits with code 3 and the
+  question stays open. In autonomous mode questions are not possible, so the
+  agent decides itself.
+- The same hint lists the internal dashboard routes as Markdown links of the
+  form `[Label](#/route)`, which the chat renders as navigation buttons, so the
+  agent can point users to Start, a project and its tabs, agents and agent
+  detail, teams, models, activity, evaluations and settings.
+- The hint is passed to the process on every job, including follow-up jobs with
+  a stored opencode session. It is never written to the chat session file; only
+  the caller stores messages, unchanged.
 - Only one job runs per chat session. The job has a timeout and is stopped as a
   process group; a cancel action is available through the API.
 - The JSON event stream is parsed line by line. Only `text` and `error` parts
@@ -115,3 +130,7 @@ conversation, size and scroll position when the user switches views.
   preferences and turned internal assistant links into navigation buttons
   (project and agent views included); it also fixed a closure bug that made
   several links in one paragraph share the last parsed target.
+- `GH-284` gave the agent a capability hint before the unchanged user text: it
+  now knows how to ask interactive questions through `vibe ask` and how to
+  navigate the dashboard with `[Label](#/route)` links. The hint goes only to
+  the harness process, never into the session file.

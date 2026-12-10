@@ -1,6 +1,14 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-284",
+   "dateien": [
+    "src/vibe/vibe_chat.py"
+   ],
+   "datum": "2026-12-10",
+   "grund": "GH-284 (Vibe Assistant): src/vibe/vibe_chat.py stellt jedem Harness-Auftrag einen kompakten deutschen Faehigkeitshinweis vor den unveraenderten Nutzertext. Der Hinweis nennt vibe ask mit --option und --runtime inklusive konkretem Laufzeitpfad, die Fragekarte im Chat mit Options-Buttons, das Fortsetzen mit vibe ask --wait, den Exit-Code 3 bei offener Frage und die fehlenden Rueckfragen im autonomen Modus; ausserdem die internen Dashboard-Routen als Markdown-Links [Label](#/route), die der Chat als Navigations-Buttons rendert. Der Hinweis geht nur an den Prozess, wird nie in die Chat-Sitzungsdatei geschrieben und auch bei Folgeauftraegen mit gespeicherter opencode-Session mitgegeben. Groesse und SHA-256 der geaenderten Programmdatei wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-282",
    "dateien": [
     "bin/web/nova-chat.js",
@@ -2928,9 +2936,9 @@
    "sha256": "43f66ea3d75320f293b193e4526171eff2ecb5232170a7fa26598b31ee5453ff"
   },
   {
-   "bytes": 19398,
+   "bytes": 20670,
    "path": "src/vibe/vibe_chat.py",
-   "sha256": "f51288173a81d5be27cfe60d098108eb8a3c5ebfcf13a48df9cf0f3dd535d7c0"
+   "sha256": "1d894f478742e56f8c0d6af5c82ceee5fd46ae23acf4e08c76493a7c6cd469be"
   },
   {
    "bytes": 100540,
