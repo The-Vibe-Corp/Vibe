@@ -72,6 +72,8 @@ PACKAGE_FILES = (
     "vibe_migrations.py",
     "vibe_settings.py",
     "vibe_setup.py",
+    # GH-290: Zustand und Aktionen des OpenCode-Schritts im Erststart-Assistenten.
+    "vibe_setup_opencode.py",
     "vibe_storage.py",
     "vibe_teams.py",
     "vibe_tickets.py",

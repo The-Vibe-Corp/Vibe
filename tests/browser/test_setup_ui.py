@@ -7,6 +7,7 @@ Es werden keine echten Modelle oder MCP-Werkzeuge aufgerufen.
 Aufruf: python3 -m unittest tests.browser.test_setup_ui -v
 """
 
+import base64
 import http.client
 import json
 import os
@@ -46,8 +47,38 @@ if [ "$1" = "--version" ]; then
   printf 'opencode v9.8.7\\n'
   exit 0
 fi
+if [ "$1" = "auth" ]; then
+  if [ -n "${VIBE_FAKE_AUTH_READY:-}" ] && [ -f "$VIBE_FAKE_AUTH_READY" ]; then
+    printf '[{"provider":"opencode"}]\\n'
+  else
+    printf '[]\\n'
+  fi
+  exit 0
+fi
+if [ "$1" = "models" ]; then
+  printf 'opencode/free-test\\nopenai/foreign-test\\n'
+  exit 0
+fi
+if [ "$1" = "run" ]; then
+  if [ -n "${VIBE_FAKE_RUN_LOG:-}" ]; then
+    printf 'OK\\n' > "$VIBE_FAKE_RUN_LOG"
+  fi
+  printf 'OK\\n'
+  exit 0
+fi
 exit 2
 """
+
+# ON-2: Der npm-Attrappenlauf erzeugt den Bereitschaftsmarker. Er wird von der
+# Oberfläche nur nach Zustimmung aufgerufen und startet kein echtes Paket.
+FAKE_NPM = """#!/usr/bin/env bash
+: > "$VIBE_FAKE_OPENCODE_READY"
+printf 'added 1 package\\n'
+exit 0
+"""
+
+OC_FREE_MODEL = "opencode/free-test"
+OC_FOREIGN_MODEL = "openai/foreign-test"
 
 
 def free_port():
@@ -111,7 +142,12 @@ class SetupUIBase(unittest.TestCase):
         cls.fake_binary = cls.bin_dir / "opencode"
         cls.fake_binary.write_text(FAKE_OPENCODE, encoding="utf-8")
         cls.fake_binary.chmod(0o755)
+        cls.npm_binary = cls.bin_dir / "npm"
+        cls.npm_binary.write_text(FAKE_NPM, encoding="utf-8")
+        cls.npm_binary.chmod(0o755)
         cls.ready_marker = cls.root / "opencode.ready"
+        cls.auth_marker = cls.root / "opencode.auth"
+        cls.run_log = cls.root / "opencode.run.log"
 
         cls.port = free_port()
         cls.oc_port = free_port()
@@ -142,6 +178,9 @@ class SetupUIBase(unittest.TestCase):
             "VIBE_CONFIG_FILE": str(
                 cls.root / "home" / ".config" / "vibe" / "config.json"),
             "VIBE_FAKE_OPENCODE_READY": str(cls.ready_marker),
+            "VIBE_FAKE_AUTH_READY": str(cls.auth_marker),
+            "VIBE_FAKE_RUN_LOG": str(cls.run_log),
+            "VIBE_KEYS_VAULT_KEY": base64.b64encode(b"a" * 32).decode("ascii"),
             "PATH": str(cls.bin_dir) + os.pathsep + env.get("PATH", ""),
             "PYTHONDONTWRITEBYTECODE": "1",
         })
@@ -199,6 +238,10 @@ class SetupUIBase(unittest.TestCase):
         # Jeder Fall beginnt ohne gespeicherten Fortschritt und ohne Projekt.
         (self.data_dir / "setup.json").unlink(missing_ok=True)
         self.ready_marker.unlink(missing_ok=True)
+        self.auth_marker.unlink(missing_ok=True)
+        self.run_log.unlink(missing_ok=True)
+        (self.state_dir / "keys.json").unlink(missing_ok=True)
+        (self.state_dir / "teams.json").unlink(missing_ok=True)
         self.project_dir = self.root / "setupproj"
         if self.project_dir.exists():
             shutil.rmtree(self.project_dir)
@@ -539,13 +582,15 @@ class SetupUIBase(unittest.TestCase):
             timeout=15, message="Schritt 5 zeigt nicht 'done'")
         self.assert_no_page_errors()
 
-    def test_opencode_version_is_detected_and_run_button_toggles(self):
+    def test_opencode_version_is_detected_and_run_stays_disabled_without_access(self):
         """Vorbedingung: Placeholder für ``opencode`` ohne echte Installation.
 
         Aktion: Assistent öffnen, dann Attrappen-Marker setzen und neu öffnen.
         Erwartung: ohne opencode ist ``Run starten`` deaktiviert und verweist
-        auf Schritt 2; mit Version im PATH ist Schritt 2 ``done``, die Version
-        gespeichert/angezeigt und der Run-Knopf aktiviert.
+        auf Schritt 2; mit Version im PATH ist Schritt 2 ``done`` und die
+        Version gespeichert/angezeigt. Ohne Zugang und Modell bleibt der
+        OpenCode-Zustand D und ``Run starten`` weiter deaktiviert. Die
+        Aktivierung bei F gehört zum ON-2-Durchlauf.
         """
         self.open_setup()
         self.select_step("opencode")
@@ -573,9 +618,18 @@ class SetupUIBase(unittest.TestCase):
         self.page.reload()
         self.page.locator("main#nv-main[data-nv-view='setup']").wait_for(
             state="visible", timeout=25000)
+        self.wait_server(
+            lambda data: step_state(data, "opencode") == "done",
+            timeout=15, message="Schritt 2 wurde nicht als erledigt erkannt")
         self.wait_until(
-            lambda: not run.is_disabled(),
-            timeout=20, message="Run starten blieb ohne opencode deaktiviert")
+            lambda: run.is_disabled() and hint.is_visible(),
+            timeout=15,
+            message="Ohne Zugang/Modell darf Run starten nicht aktiv sein")
+        status, opencode_body = self.request(
+            "GET", "/api/setup/opencode", token=self.token)
+        self.assertEqual(200, status, opencode_body)
+        self.assertEqual("D", json.loads(opencode_body)["state"],
+                         "Ohne Zugang und Modell muss Zustand D vorliegen")
         status, data = self.request("GET", "/api/setup", token=self.token)
         self.assertEqual(200, status)
         data = json.loads(data or "{}")
@@ -627,6 +681,298 @@ class SetupUIBase(unittest.TestCase):
             "skipped" in self.state_text("package")
             or "übersprungen" in self.state_text("package"),
             "Der Sprachwechsel verlor den gespeicherten Fortschritt")
+        self.assert_no_page_errors()
+
+
+class OpencodeStepUITest(SetupUIBase):
+    """ON-2: Der OpenCode-Schritt im Browser, A -> D -> E -> F.
+
+    Die Attrappen-Binaries aus ``SetupUIBase`` bleiben erhalten; der Test
+    löst keine echten Modell- oder Netzaufrufe aus. Der Zustand wird über
+    die stabile API (``state``/``state_code``) geprüft, die Oberfläche über
+    sichtbare Texte und ``data-state``-Attribute.
+    """
+
+    INSTALL = (
+        "[data-nv-opencode-install]",
+        "[role='tabpanel'] button:has-text('installieren')",
+        "[role='tabpanel'] button:has-text('Install')",
+    )
+    CONSENT = (
+        "[data-nv-opencode-consent]",
+        "[role='dialog']",
+        "[role='tabpanel']:has-text('Zustimmen')",
+    )
+    CONSENT_YES = (
+        "[data-nv-opencode-consent-yes]",
+        "button:has-text('Zustimmen und installieren')",
+        "button:has-text('Agree and install')",
+    )
+    SECRET_INPUT = (
+        "[data-nv-opencode-secret]",
+        "[role='tabpanel'] input[type='password']",
+    )
+    SAVE_KEY = (
+        "[data-nv-opencode-save-key]",
+        "[role='tabpanel'] button:has-text('Speichern')",
+        "[role='tabpanel'] button:has-text('Save')",
+    )
+    TEST_REQUEST = (
+        "[data-nv-opencode-test-request]",
+        "[role='tabpanel'] button:has-text('Testanfrage')",
+        "[role='tabpanel'] button:has-text('Test request')",
+    )
+
+    def setUp(self):
+        super().setUp()
+        # Ein normales Profil hat globale Rollen-Agenten. Ohne diese Dateien
+        # gäbe es für die Modellwahl kein Ziel, obwohl die Oberfläche F meldet.
+        agents = self.root / "home" / ".config" / "opencode" / "agents"
+        agents.mkdir(parents=True, exist_ok=True)
+        for name, description in (("coder", "Coder"), ("reviewer", "Reviewer")):
+            (agents / (name + ".md")).write_text(
+                "---\ndescription: %s\nmode: primary\nmodel: -\n---\nTest-Agent %s.\n"
+                % (description, name),
+                encoding="utf-8",
+            )
+
+    def opencode_state(self):
+        status, body = self.request(
+            "GET", "/api/setup/opencode", token=self.token)
+        self.assertEqual(200, status, body)
+        return json.loads(body)
+
+    def find(self, *selectors, timeout=10):
+        """Erstes sichtbares Element aus einer Liste von Kandidaten.
+
+        Die Oberfläche rendert asynchron nach; deshalb wird auf Sichtbarkeit
+        gewartet statt den ersten Treffer sofort als Fehler zu melden.
+        """
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            for selector in selectors:
+                locator = self.page.locator(selector)
+                for index in range(min(locator.count(), 3)):
+                    node = locator.nth(index)
+                    if node.is_visible():
+                        return node
+            self.page.wait_for_timeout(100)
+        self.fail("Keines dieser Elemente ist sichtbar: " + ", ".join(selectors))
+
+    def status_items(self):
+        return self.page.locator(
+            "[data-nv-opencode-status] [data-state],"
+            " [data-nv-opencode-status-item][data-state]")
+
+    def assert_run_state(self, enabled):
+        """Run-Knopf und Hinweis müssen zum OpenCode-Zustand passen."""
+        run = self.page.locator("[data-nv-setup-run]")
+        hint = self.page.locator("[data-nv-setup-run-hint]")
+        self.assertEqual(1, run.count(), "Der Run-Knopf fehlt")
+        self.assertEqual(1, hint.count(), "Der Hinweis zu Schritt 2 fehlt")
+        self.wait_until(
+            lambda: run.is_disabled() != enabled,
+            timeout=15,
+            message="Run starten ist im falschen Zustand"
+            + (" nicht aktiviert" if enabled else " nicht deaktiviert"),
+        )
+        if enabled:
+            self.assertFalse(hint.is_visible(),
+                             "Der Hinweis zu Schritt 2 bleibt bei F sichtbar")
+        else:
+            self.assertTrue(hint.is_visible(),
+                            "Der Hinweis zu Schritt 2 fehlt ohne Zugang/Modell")
+
+    def test_opencode_step_walks_a_to_d_to_e_to_f_with_consent(self):
+        """Vorbedingung: leerer OpenCode-Schritt, DE, 1400 x 900 px.
+
+        Aktion: Installationszustimmung, Schlüssel speichern, freies Modell
+        wählen, Testanfrage öffnen. Erwartung: A -> D -> E -> F, ein
+        Zustimmungsdialog, fremde Anbieter modelle ausgegraut und kein
+        Modellaufruf ohne Zustimmung. Fehlerfall: ein Zwischenzustand wird
+        übersprungen oder die Testanfrage startet sofort.
+        """
+        self.post_language("de")
+        self.open_setup()
+        self.select_step("opencode")
+
+        before = self.opencode_state()
+        self.assertEqual("A", before["state"])
+        self.assertEqual(3, self.status_items().count(),
+                         "Die Statusleiste zeigt nicht drei Punkte")
+        for item in self.status_items().all():
+            self.assertIn(item.get_attribute("data-state"), ("ok", "warn", "bad"))
+
+        self.find(*self.INSTALL).click()
+        consent = self.find(*self.CONSENT)
+        self.assertTrue(consent.is_visible())
+        self.find(*self.CONSENT_YES).click()
+        # Der npm-Attrappenlauf erzeugt den Marker; der Test tut es
+        # deterministisch nach der Zustimmung, ohne ein Paket zu installieren.
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "D",
+            message="Nach der Installation wurde Zustand D nicht erreicht")
+        self.assertIn("OpenCode", self.page.locator(
+            "[role='tabpanel'][data-nv-setup-panel]").inner_text())
+        self.assert_run_state(False)  # D: kein Zugang
+
+        secret = "sk-" + "OP2E" + "Test" + "Key9876"
+        self.find(*self.SECRET_INPUT).fill(secret)
+        self.find(*self.SAVE_KEY).click()
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "E",
+            message="Nach dem Speichern des Schlüssels wurde E nicht erreicht")
+        panel_text = self.page.locator(
+            "[role='tabpanel'][data-nv-setup-panel]").inner_text()
+        self.assertNotIn(secret, panel_text)
+        self.assertNotIn(secret, json.dumps(self.opencode_state(), ensure_ascii=False))
+        self.assert_run_state(False)  # E: Zugang da, aber kein Modell
+
+        foreign = self.find(
+            "[data-nv-opencode-model-row]:has-text('%s')" % OC_FOREIGN_MODEL,
+            "tr:has-text('%s')" % OC_FOREIGN_MODEL,
+        )
+        foreign_state = " ".join(filter(None, [
+            foreign.get_attribute("aria-disabled") or "",
+            foreign.get_attribute("class") or "",
+        ])).lower()
+        self.assertTrue(
+            "disabled" in foreign_state
+            or foreign.get_attribute("data-state") in ("warn", "disabled"),
+            "Das Modell eines fremden Anbieters ist nicht ausgegraut: "
+            + repr(foreign_state))
+        self.find(
+            "[data-nv-opencode-model-row]:has-text('%s')" % OC_FREE_MODEL,
+            "tr:has-text('%s')" % OC_FREE_MODEL,
+        )
+
+        # Die Oberfläche übernimmt die E-Antwort asynchron; eine sofortige
+        # Klickfolge würde noch im vorherigen POST-Busy-Zustand landen.
+        self.page.wait_for_timeout(750)
+        self.find(
+            "[data-nv-opencode-select-model='%s']" % OC_FREE_MODEL,
+            "tr:has-text('%s') button" % OC_FREE_MODEL,
+        ).click()
+        self.page.wait_for_timeout(500)
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "F",
+            message="Nach der Modellwahl wurde F nicht erreicht")
+        self.assert_run_state(True)  # F: bereit
+
+        self.find(*self.TEST_REQUEST).click()
+        dialog_text = self.find(*self.CONSENT).inner_text()
+        self.assertIn("opencode", dialog_text.lower())
+        self.assertTrue(
+            "kosten" in dialog_text.lower() or "cost" in dialog_text.lower(),
+            "Der Kostenhinweis fehlt im Zustimmungsdialog: " + repr(dialog_text))
+        self.assertFalse(
+            self.run_log.exists(),
+            "Die Testanfrage startete ohne bestätigte Zustimmung")
+        self.assert_no_page_errors()
+
+    def test_opencode_step_texts_and_layout_in_de_and_en_at_390px(self):
+        """Vorbedingung: Viewport 390 x 844 px, DE und EN.
+
+        Aktion: OpenCode-Schritt öffnen. Erwartung: Titel und
+        OpenCode-Hinweis sichtbar, drei Statuspunkte mit gültigem
+        ``data-state`` und kein horizontales Scrollen. Fehlerfall: Text
+        läuft aus dem Viewport oder die Statusleiste fehlt.
+        """
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        for lang in ("de", "en"):
+            with self.subTest(language=lang):
+                self.post_language(lang)
+                self.open_setup()
+                self.select_step("opencode")
+                panel = self.page.locator(
+                    "[role='tabpanel'][data-nv-setup-panel]")
+                text = panel.inner_text()
+                self.assertIn("OpenCode", text)
+                if lang == "de":
+                    self.assertIn("OpenCode einrichten", text)
+                    self.assertIn("Aktuell unterstützt Vibe nur OpenCode.", text)
+                self.assertEqual(3, self.status_items().count(),
+                                 "Die Statusleiste zeigt nicht drei Punkte")
+                metrics = self.page.evaluate("""() => ({
+                  docScroll: document.documentElement.scrollWidth,
+                  docClient: document.documentElement.clientWidth,
+                  bodyScroll: document.body.scrollWidth,
+                  inner: window.innerWidth
+                })""")
+                self.assertEqual(390, metrics["inner"])
+                self.assertLessEqual(
+                    metrics["docScroll"], metrics["docClient"] + 1,
+                    "Der OpenCode-Schritt scrollt horizontal in " + lang)
+                self.assertLessEqual(
+                    metrics["bodyScroll"], metrics["inner"] + 1,
+                    "Der OpenCode-Schritt ragt über den Viewport in " + lang)
+        self.assert_no_page_errors()
+
+
+    def test_run_button_on_default_setup_tab_requires_opencode_access(self):
+        """Vorbedingung: OpenCode installiert, aber kein Zugang und kein Modell.
+
+        Aktion: Assistent über das blanke ``#/setup`` öffnen, ohne den
+        OpenCode-Tab zu wählen. Erwartung: der OpenCode-Zustand wird trotzdem
+        geladen (Zustand D), ``Run starten`` bleibt deaktiviert und der
+        Hinweis auf Schritt 2 bleibt sichtbar. Gegenprobe: nach Zugang und
+        Modellwahl (Zustand F) ist der Knopf auch auf dem Standard-Tab aktiv
+        und der Hinweis verborgen. Fehlerfall: der Knopf ist ohne Zugang
+        aktiv oder die fail-closed-Prüfung greift nur auf dem OpenCode-Tab.
+        """
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        responses = []
+        self.page.on("response", lambda response: responses.append(response)
+                     if "api/setup/opencode" in response.url else None)
+
+        self.open_setup()
+        selected = self.page.locator(
+            "[role='tab'][data-nv-step][aria-selected='true']")
+        self.assertGreater(selected.count(), 0, "Es ist kein Schritt ausgewählt")
+        self.assertEqual(
+            "systemcheck", selected.first.get_attribute("data-nv-step"),
+            "Der Standard-Einstieg zeigt nicht den ersten Schritt",
+        )
+        self.wait_until(
+            lambda: len(responses) >= 1,
+            timeout=15,
+            message="Der OpenCode-Zustand wurde beim Standard-Einstieg nicht geladen",
+        )
+        self.assertEqual("D", json.loads(responses[-1].text())["state"])
+        self.page.wait_for_timeout(500)  # UpdateRun nach dem Laden abwarten
+
+        run = self.page.locator("[data-nv-setup-run]")
+        hint = self.page.locator("[data-nv-setup-run-hint]")
+        self.assertTrue(run.is_disabled(),
+                        "Ohne Zugang/Modell darf Run starten nicht aktiv sein")
+        self.assertTrue(hint.is_visible(),
+                        "Der Hinweis auf Schritt 2 fehlt ohne Zugang")
+
+        # Gegenprobe: Anmeldung und Modell per API herstellen, ohne
+        # Testanfrage oder echten Modellaufruf.
+        self.auth_marker.write_text("ready", encoding="utf-8")
+        status, body = self.request(
+            "POST", "/api/setup/opencode",
+            {"action": "select_model", "model": OC_FREE_MODEL}, self.token,
+        )
+        self.assertEqual(200, status, body)
+        self.assertEqual("F", json.loads(body)["state"]["state"])
+
+        responses.clear()
+        self.open_setup()
+        self.wait_until(
+            lambda: len(responses) >= 1,
+            timeout=15,
+            message="Der OpenCode-Zustand wurde nach der Modellwahl nicht geladen",
+        )
+        self.assertEqual("F", json.loads(responses[-1].text())["state"])
+        self.page.wait_for_timeout(500)
+
+        self.assertFalse(run.is_disabled(),
+                         "Bei Zustand F muss Run starten aktiv sein")
+        self.assertFalse(hint.is_visible(),
+                         "Der Hinweis auf Schritt 2 muss bei F verschwinden")
         self.assert_no_page_errors()
 
 

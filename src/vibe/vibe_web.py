@@ -46,6 +46,7 @@ from vibe import (
     vibe_services,
     vibe_settings,
     vibe_setup,
+    vibe_setup_opencode,
     vibe_storage,
     vibe_teams,
     vibe_tmux,
@@ -1339,6 +1340,7 @@ GET_ROUTES = {
     "/api/autonomous": Route("_get_autonomous"),
     "/api/harness": Route("_get_harness"),
     "/api/setup": Route("_get_setup"),
+    "/api/setup/opencode": Route("_get_setup_opencode"),
     "/api/gates": Route("_get_gates"),
     "/api/runs": Route("_get_runs"),
     "/api/paths": Route("_get_paths"),
@@ -1394,6 +1396,7 @@ POST_ROUTES = {
     "/api/server": Route("_post_server"),
     "/api/harness": Route("_post_harness"),
     "/api/setup": Route("_post_setup", envelope=False),
+    "/api/setup/opencode": Route("_post_setup_opencode", envelope=False),
     "/api/shutdown": Route("_post_shutdown"),
 }
 
@@ -1948,6 +1951,10 @@ class H(BaseHTTPRequestHandler):
         # schreibfrei und speichert keinen Fortschritt.
         return self._send(200, vibe_setup.state())
 
+    def _get_setup_opencode(self, _q):
+        # GH-290: read-only Zustand A–F (plus X) des OpenCode-Schritts.
+        return self._send(200, vibe_setup_opencode.state())
+
     def _get_gates(self, q):
         name = q.get("name", [""])[0]
         if name:
@@ -2204,6 +2211,19 @@ class H(BaseHTTPRequestHandler):
             "seen": "Einrichtung als gesehen markiert.",
         }
         return self._send(200, {**result, "message": messages[action]})
+
+    def _post_setup_opencode(self, body):
+        # GH-290: Aktionen im OpenCode-Schritt; Fachfehler tragen einen
+        # stabilen Code und werden über den Dispatcher beantwortet.
+        action = body.get("action") if isinstance(body, dict) else None
+        try:
+            result = vibe_setup_opencode.action(action, body)
+        except vibe_setup_opencode.SetupOpenCodeError as error:
+            return self._error(error.status, error.code, error.message)
+        except Exception:  # pylint: disable=broad-exception-caught
+            # Keine Details: unerwartete Texte könnten Geheimnisse enthalten.
+            return self._error(500, "internal_error", "Die Aktion ist unerwartet fehlgeschlagen.")
+        return self._send(200, result)
 
     def _post_shutdown(self, _body):
         # Zuerst Streams und Handler informieren, dann die Antwort

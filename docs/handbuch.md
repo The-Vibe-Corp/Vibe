@@ -101,6 +101,40 @@ Der Assistent ist per Tastatur bedienbar: Die Schrittleiste ist eine Registerkar
 
 API für Skripte: `GET /api/setup` liefert den neu berechneten Zustand, `POST /api/setup` verarbeitet die Aktionen `skip`, `reset`, `sync` und `seen`. Beide Routen verlangen das Dashboard-Token; unbekannte Schritte oder Aktionen werden abgelehnt.
 
+### OpenCode einrichten
+
+Der Schritt „OpenCode" erklärt sichtbar, dass Vibe die Arbeit plant, startet und prüft, während OpenCode die Programmierarbeit erledigt. Aktuell unterstützt Vibe nur OpenCode; eine Pi-Auswahl erscheint in diesem Schritt nicht. Eine Statusleiste zeigt drei Punkte: Installiert (Version), Zugang (Anbieter) und Modell (ID), jeweils grün, gelb oder rot.
+
+Der Schritt folgt dem tatsächlichen Zustand:
+
+- **A – nicht installiert:** Ist `npm` vorhanden, bietet „Jetzt installieren" nach einem Zustimmungsdialog `npm install -g opencode-ai` an. Fehlt `npm`, verweist der Schritt auf die Installation als Systempaket.
+- **B – Version nicht lesbar:** OpenCode antwortet nicht oder liefert keine erkennbare Version. Vibe arbeitet dann nicht damit; „Neu prüfen" wiederholt die Abfrage.
+- **C – neuere Version:** Eine lesbare, aber neuere Version wird mit Hinweis weitergenutzt; „Weiter" bleibt erlaubt.
+- **D – kein Zugang:** Anbieter wählen (OpenCode Zen oder eigener Anbieter) und API-Schlüssel eingeben. Der Schlüssel wird nur im verschlüsselten Tresor gespeichert; „Ich habe noch keinen Schlüssel" erklärt den Weg zu Konto und Schlüssel.
+- **E – kein Modell:** Ein Modell aus der Liste wählen. Nur Modelle verbundener Anbieter sind wählbar; fremde Anbieter erscheinen ausgegraut mit Begründung.
+- **F – bereit:** Zusammenfassung, „Anmeldung prüfen" (ohne Modellaufruf) und optional „Testanfrage senden". Die Testanfrage nennt vorher Anbieter und mögliche Kosten und startet nur nach Zustimmung.
+
+Fehlermeldungen von OpenCode oder `npm` stehen im Original unter „Originalmeldung"; darüber erklärt eine übersetzte Zeile den Fehler. Anbieternamen und Modell-IDs werden nie übersetzt.
+
+### OpenCode installieren
+
+OpenCode wird über `npm install -g opencode-ai` installiert. Alternativ ist die Installation als Systempaket über den Paketmanager der Distribution möglich. Die offizielle Anleitung steht unter <https://opencode.ai/docs/>. Ohne lesbare Version arbeitet Vibe nicht mit OpenCode; das betrifft Serverstart, Modellliste und schreibende MCP-Aktionen.
+
+## Schlüsseltresor
+
+API-Schlüssel für Modellanbieter liegen verschlüsselt im Tresor `<Zustand>/keys.json` (AES-GCM, Dateirechte 0600). Der 32-Byte-Tresorschlüssel kommt aus dem OS-Schlüsselbund (Linux: `secret-tool`) oder aus der Umgebungsvariable `VIBE_KEYS_VAULT_KEY` (Base64). Ist beides nicht verfügbar, erklärt die Oberfläche das im Einrichtungsschritt und verweist hierher; ohne Tresorschlüssel kann kein Schlüssel gespeichert werden.
+
+Verwaltung:
+
+```
+vibe keys add <name> --provider <anbieter>   # Schlüssel verdeckt eingeben
+vibe keys select <name>                     # für den nächsten Lauf auswählen
+vibe keys list                             # Name, Anbieter, Maske
+vibe keys remove <name>
+```
+
+Vor einem Agentenlauf überträgt der Läufer den ausgewählten Eintrag in die Harness-Konfiguration und entfernt ihn nach dem Lauf wieder. Der Schlüssel erscheint nie in Antworten, Logs, Fehlermeldungen oder auf der Kommandozeile.
+
 ## Projekte
 
 ### Entwicklungsordner und Projekte
