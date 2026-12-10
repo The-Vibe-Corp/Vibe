@@ -100,3 +100,4 @@ Zuordnung der Projekt-Dokumentation zu den Notizen in Trilium (Stand 2026-11-27)
 | vibe | Features | GH-155 — Alternative Provider in opencode: fehlende Zugangsdaten in der Sandbox | `3VDoHKEP6HhV` |
 | vibe | Features | GH-278 Vibe Agent als Support Chatbot in der UI | `44NcIHaYQaTx` |
 | vibe | Features | GH-280 Globaler Vibe-Agent für den Projektassistenten und Chat über der Edit-View | `rPjCL7oteZNR` |
+| vibe | Features | GH-282 Vibe Assistant Usability Verbesserung | `VL7XO0yZDTNS` |

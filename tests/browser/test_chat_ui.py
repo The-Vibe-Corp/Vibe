@@ -20,13 +20,20 @@ WEB = REPO / "bin" / "vibe-web.py"
 REASONING_SENTINEL = "INTERNER-DENK-SENTINEL-278"
 
 # Antwort der opencode-Attrappe: Markdown mit fenced bash-Code (Zahlen,
-# Pfad und Zeichenkette liefern Hervorhebungs-Token) und internem Link.
+# Pfad und Zeichenkette liefern Hervorhebungs-Token), internen Links für die
+# Dashboard-Navigation und einem externen Link (kein Navigations-Button).
 REPLY_TEXT = (
     "Hier ist **Nova**, dein Vibe-Support.\n\n"
     "```bash\n"
     'echo "hallo" > /tmp/notiz.txt && vibe verify --jobs 4\n'
     "```\n\n"
-    "Mehr unter [Einstellungen](#/settings)."
+    # Jeder Link steht in einem eigenen Absatz: chatInline() erzeugt je Absatz
+    # eine eigene Closure. Mehrere Links in einem Absatz loesen derzeit alle
+    # denselben (zuletzt geparsten) href aus - siehe Hinweis an den Coder.
+    "Mehr unter [Einstellungen](#/settings).\n\n"
+    "[Projekt](#/project/demo/work).\n\n"
+    "[Agent](#/agents/vibe-agent).\n\n"
+    "Extern: [Vibe](https://vibe.example.org)."
 )
 
 FAKE_OPENCODE_TEMPLATE = '''#!/usr/bin/env python3
@@ -364,6 +371,31 @@ class ChatUiTest(unittest.TestCase):
             lambda: self.chat_state() == "open",
             timeout=CHAT_WAIT,
             message="Der Chat öffnet sich nicht (data-nv-chat-state != open)")
+
+    def wait_for_attribute(self, locator, attribute, expected, timeout=CHAT_WAIT,
+                           message=""):
+        """Wartet, bis ``locator`` an ``attribute`` den Wert ``expected`` trägt."""
+        deadline = time.time() + timeout
+        last = None
+        while time.time() < deadline:
+            try:
+                if locator.count():
+                    last = locator.first.get_attribute(attribute)
+                    if last == expected:
+                        return
+            except PlaywrightError:
+                pass
+            self.page.wait_for_timeout(100)
+        self.fail(
+            (message or "Attribut nicht erreicht")
+            + ": " + attribute + " erwartet " + repr(expected)
+            + ", zuletzt " + repr(last))
+
+    def panel_box(self):
+        """Bounding Box des Chat-Panels (für die Vollbild-Prüfung)."""
+        panel = self.page.locator("section[data-nv-chat-panel]")
+        panel.wait_for(state="visible", timeout=CHAT_WAIT * 1000)
+        return panel.bounding_box()
 
     def send(self, text):
         field = self.page.locator("textarea[data-nv-chat-input]")
@@ -714,6 +746,253 @@ class ChatUiTest(unittest.TestCase):
         text = self.wait_for_text(
             status, "The agent exited with an error (exit 3).", timeout=REPLY_WAIT)
         self.assertNotIn("Der Agent endete mit Fehler", text)
+        self.assert_no_page_errors()
+
+    # ---------- GH-282: Layout-Umschalter ----------
+
+    def test_chat_root_exposes_default_layout_attributes(self):
+        """Vorbedingung: Chat verfügbar und offen.
+
+        Aktion: Layout-Attribute der Chat-Wurzel lesen.
+
+        Erwartung: ``div.nv-chat[data-nv-chat]`` trägt
+        ``data-nv-chat-side="right"`` und ``data-nv-chat-size="window"`` als
+        Standardwerte. Ohne diese Attribute gibt es keinen Umschaltzustand.
+        """
+        self.open_chat()
+
+        root = self.chat_root()
+        self.wait_for_attribute(
+            root, "data-nv-chat-side", "right",
+            message="Die Chat-Wurzel hat keine Standard-Seite")
+        self.wait_for_attribute(
+            root, "data-nv-chat-size", "window",
+            message="Die Chat-Wurzel hat keine Standard-Größe")
+        self.assert_no_page_errors()
+
+    def test_position_button_toggles_chat_side(self):
+        """Vorbedingung: Chat offen in der Standard-Seite ``right``.
+
+        Aktion: ``button[data-nv-chat-position]`` zweimal klicken.
+
+        Erwartung: ``data-nv-chat-side`` wechselt ``right`` → ``left`` und beim
+        erneuten Klick zurück auf ``right``.
+        """
+        self.open_chat()
+
+        root = self.chat_root()
+        self.wait_for_attribute(root, "data-nv-chat-side", "right")
+        position = self.page.locator("button[data-nv-chat-position]")
+        position.wait_for(state="visible", timeout=CHAT_WAIT * 1000)
+
+        position.click()
+        self.wait_for_attribute(
+            root, "data-nv-chat-side", "left",
+            message="Der Positions-Umschalter stellt die Seite nicht links ein")
+        position.click()
+        self.wait_for_attribute(
+            root, "data-nv-chat-side", "right",
+            message="Der Positions-Umschalter schaltet nicht zurück nach rechts")
+        self.assert_no_page_errors()
+
+    def test_size_toggle_switches_between_window_and_full_viewport(self):
+        """Vorbedingung: Chat offen in der Standard-Größe ``window``.
+
+        Aktion: ``button[data-nv-chat-size-toggle]`` klicken, Panel-Bounding-Box
+        lesen und erneut klicken.
+
+        Erwartung: ``data-nv-chat-size`` wechselt ``window`` → ``full``; im
+        Vollbild füllt ``section[data-nv-chat-panel]`` den Viewport (1400x900)
+        bis auf wenige Pixel. Nach dem zweiten Klick gilt ``window`` und das
+        Panel ist wieder deutlich kleiner als im Vollbild.
+        """
+        self.open_chat()
+
+        root = self.chat_root()
+        self.wait_for_attribute(root, "data-nv-chat-size", "window")
+        toggle = self.page.locator("button[data-nv-chat-size-toggle]")
+        toggle.wait_for(state="visible", timeout=CHAT_WAIT * 1000)
+
+        toggle.click()
+        self.wait_for_attribute(
+            root, "data-nv-chat-size", "full",
+            message="Der Größen-Umschalter stellt nicht auf Vollbild um")
+        full = self.panel_box()
+        self.assertLessEqual(
+            abs(full["width"] - 1400), 20,
+            "Das Panel füllt im Vollbild nicht die Viewport-Breite: " + repr(full))
+        self.assertLessEqual(
+            abs(full["height"] - 900), 20,
+            "Das Panel füllt im Vollbild nicht die Viewport-Höhe: " + repr(full))
+
+        toggle.click()
+        self.wait_for_attribute(
+            root, "data-nv-chat-size", "window",
+            message="Der Größen-Umschalter stellt nicht auf Fenster zurück")
+        window = self.panel_box()
+        self.assertLess(
+            window["width"], full["width"] - 100,
+            "Im Fenstermodus ist das Panel nicht schmaler: " + repr(window))
+        self.assertLess(
+            window["height"], full["height"] - 100,
+            "Im Fenstermodus ist das Panel nicht niedriger: " + repr(window))
+        self.assert_no_page_errors()
+
+    def test_layout_preferences_survive_reload_and_chat_can_reopen(self):
+        """Vorbedingung: Chat offen; der Chat-Zustand liegt in sessionStorage.
+
+        Aktion: Seite nach ``left``/``full`` neu laden und den Chat erneut
+        öffnen.
+
+        Erwartung: Die Layout-Präferenzen bleiben über ``page.reload()``
+        erhalten (localStorage, nicht sessionStorage): die Wurzel trägt weiter
+        ``data-nv-chat-side="left"`` und ``data-nv-chat-size="full"``. Der Chat
+        lässt sich danach wieder in den Zustand ``open`` bringen.
+        """
+        self.open_chat()
+
+        root = self.chat_root()
+        position = self.page.locator("button[data-nv-chat-position]")
+        position.wait_for(state="visible", timeout=CHAT_WAIT * 1000)
+        position.click()
+        self.wait_for_attribute(root, "data-nv-chat-side", "left")
+        toggle = self.page.locator("button[data-nv-chat-size-toggle]")
+        toggle.wait_for(state="visible", timeout=CHAT_WAIT * 1000)
+        toggle.click()
+        self.wait_for_attribute(root, "data-nv-chat-size", "full")
+
+        self.page.reload()
+        self.page.locator("main#nv-main[data-nv-view='home']").wait_for(
+            state="visible", timeout=25000)
+        root.wait_for(state="attached", timeout=CHAT_WAIT * 1000)
+        self.wait_for_attribute(
+            root, "data-nv-chat-side", "left",
+            message="Die Seiten-Präferenz übersteht das Neuladen nicht")
+        self.wait_for_attribute(
+            root, "data-nv-chat-size", "full",
+            message="Die Größen-Präferenz übersteht das Neuladen nicht")
+
+        self.ensure_chat_open()
+        self.assertEqual("open", self.chat_state())
+        self.wait_for_attribute(root, "data-nv-chat-side", "left")
+        self.wait_for_attribute(root, "data-nv-chat-size", "full")
+        self.assert_no_page_errors()
+
+    def test_escape_in_full_mode_restores_window_size(self):
+        """Vorbedingung: Chat offen und per Umschalter im Vollbild.
+
+        Aktion: Die Escape-Taste drücken.
+
+        Erwartung: ``data-nv-chat-size`` geht ``full`` → ``window`` zurück;
+        Escape beendet also den Vollbildmodus ohne den Chat zu schließen.
+        """
+        self.open_chat()
+
+        root = self.chat_root()
+        toggle = self.page.locator("button[data-nv-chat-size-toggle]")
+        toggle.wait_for(state="visible", timeout=CHAT_WAIT * 1000)
+        toggle.click()
+        self.wait_for_attribute(root, "data-nv-chat-size", "full")
+
+        self.page.keyboard.press("Escape")
+
+        self.wait_for_attribute(
+            root, "data-nv-chat-size", "window",
+            message="Escape stellt den Vollbildmodus nicht auf Fenster zurück")
+        self.assertIn(
+            self.chat_state(), ("open", "min"),
+            "Escape hat den Chat geschlossen")
+        self.assert_no_page_errors()
+
+    # ---------- GH-282: Navigations-Buttons in Antworten ----------
+
+    def test_internal_reply_links_are_rendered_as_nav_buttons(self):
+        """Vorbedingung: Chat offen; Attrappe antwortet mit internen und einem
+        externen Markdown-Link.
+
+        Aktion: Nachricht senden und die Links der Assistenten-Antwort prüfen.
+
+        Erwartung: Jeder interne Link ist zusätzlich zu ``data-nv-chat-link``
+        ein ``a[data-nv-chat-nav]`` mit der Klasse ``nv-chat-nav``. Der externe
+        ``https://``-Link bleibt ein normaler Link ohne ``data-nv-chat-nav``
+        und ohne diese Klasse.
+        """
+        self.open_chat()
+
+        self.send("Wie prüfe ich das?")
+        self.wait_until(
+            lambda: "Hier ist" in self.messages_text(),
+            timeout=REPLY_WAIT, message="Die Antwort der Attrappe erscheint nicht")
+        assistant = self.page.locator(
+            "article.nv-chat-msg[data-nv-chat-message][data-role='assistant']")
+        self.assertGreaterEqual(assistant.count(), 1)
+        self.wait_until(
+            lambda: assistant.locator("a[href='#/agents/vibe-agent']").count() >= 1,
+            message="Die Antwort mit allen Links ist nicht vollständig gerendert")
+
+        for href in ("#/settings", "#/project/demo/work", "#/agents/vibe-agent"):
+            with self.subTest(href=href):
+                link = assistant.locator(
+                    f"a[data-nv-chat-link][data-nv-chat-nav][href='{href}']")
+                self.assertEqual(
+                    1, link.count(),
+                    "Interner Link fehlt als a[data-nv-chat-nav]: " + href)
+                self.assertIn(
+                    "nv-chat-nav", (link.first.get_attribute("class") or "").split(),
+                    "Interner Link ist nicht als Button gestylt: " + href)
+
+        external = assistant.locator("a[href='https://vibe.example.org']")
+        self.assertEqual(1, external.count(), "Der externe Link fehlt")
+        self.assertIsNone(
+            external.first.get_attribute("data-nv-chat-nav"),
+            "Externe Links dürfen keine Navigations-Buttons sein")
+        self.assertNotIn(
+            "nv-chat-nav", (external.first.get_attribute("class") or "").split(),
+            "Externe Links dürfen nicht als Navigations-Buttons gestylt sein")
+        self.assert_no_page_errors()
+
+    def test_reply_nav_links_navigate_to_project_and_agents_views(self):
+        """Vorbedingung: Chat offen; Antwort enthält Projekt- und Agenten-Link.
+
+        Aktion: Die Navigations-Links ``#/project/demo/work`` und
+        ``#/agents/vibe-agent`` in der Antwort anklicken.
+
+        Erwartung: Der Projekt-Link öffnet ``main#nv-main[data-nv-view='project']``
+        mit dem Hash ``#/project/demo/work``, der Agenten-Link
+        ``main#nv-main[data-nv-view='agents']`` mit ``#/agents/vibe-agent``.
+        Der Chat bleibt dabei als Overlay sichtbar.
+        """
+        self.open_chat()
+
+        self.send("Wie prüfe ich das?")
+        self.wait_until(
+            lambda: "Hier ist" in self.messages_text(),
+            timeout=REPLY_WAIT, message="Die Antwort der Attrappe erscheint nicht")
+        assistant = self.page.locator(
+            "article.nv-chat-msg[data-nv-chat-message][data-role='assistant']")
+        self.assertGreaterEqual(assistant.count(), 1)
+
+        project = assistant.locator(
+            "a[data-nv-chat-nav][href='#/project/demo/work']")
+        project.wait_for(state="visible", timeout=CHAT_WAIT * 1000)
+        project.first.click()
+        self.page.locator("main#nv-main[data-nv-view='project']").wait_for(
+            state="visible", timeout=25000)
+        self.assertIn("#/project/demo/work", self.page.evaluate("() => location.hash"))
+        self.assertTrue(
+            self.chat_root().is_visible(),
+            "Der Chat verschwindet nach der Projekt-Navigation")
+
+        agent = assistant.locator(
+            "a[data-nv-chat-nav][href='#/agents/vibe-agent']")
+        agent.wait_for(state="visible", timeout=CHAT_WAIT * 1000)
+        agent.first.click()
+        self.page.locator("main#nv-main[data-nv-view='agents']").wait_for(
+            state="visible", timeout=25000)
+        self.assertIn("#/agents/vibe-agent", self.page.evaluate("() => location.hash"))
+        self.assertTrue(
+            self.chat_root().is_visible(),
+            "Der Chat verschwindet nach der Agenten-Navigation")
         self.assert_no_page_errors()
 
 

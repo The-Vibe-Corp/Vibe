@@ -20,10 +20,16 @@ var NV_CHAT = {
   job: null,
   pending: null,
   timer: null,
-  questionsLoaded: false
+  questionsLoaded: false,
+  side: 'right',
+  size: 'window'
 };
 
 var CHAT_STATE_KEY = 'nv-chat-state';
+/* GH-282: layout preferences live in localStorage so they survive a reload;
+   the open/min/closed state deliberately stays in sessionStorage. */
+var CHAT_SIDE_KEY = 'nv-chat-side';
+var CHAT_SIZE_KEY = 'nv-chat-size';
 
 /* GH-278: chat strings (key = German source text). */
 if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
@@ -67,7 +73,11 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Der Agent endete mit Fehler (Exit {{code}}).':
         'Der Agent endete mit Fehler (Exit {{code}}).',
       'Der Agentenprozess ist fehlgeschlagen: {{detail}}':
-        'Der Agentenprozess ist fehlgeschlagen: {{detail}}'
+        'Der Agentenprozess ist fehlgeschlagen: {{detail}}',
+      'Nach links verschieben': 'Nach links verschieben',
+      'Nach rechts verschieben': 'Nach rechts verschieben',
+      'Bildschirmfüllend anzeigen': 'Bildschirmfüllend anzeigen',
+      'Fenster anzeigen': 'Fenster anzeigen'
     },
     en: {
       'Vibe-Assistent öffnen': 'Open Vibe assistant',
@@ -108,7 +118,11 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Der Agent endete mit Fehler (Exit {{code}}).':
         'The agent exited with an error (exit {{code}}).',
       'Der Agentenprozess ist fehlgeschlagen: {{detail}}':
-        'The agent process failed: {{detail}}'
+        'The agent process failed: {{detail}}',
+      'Nach links verschieben': 'Move to the left',
+      'Nach rechts verschieben': 'Move to the right',
+      'Bildschirmfüllend anzeigen': 'Show full screen',
+      'Fenster anzeigen': 'Show window'
     }
   });
 }
@@ -164,6 +178,13 @@ var chatTitle = el('h2', {class: 'nv-chat-title', 'data-nv-chat-title': ''},
   tr('Vibe-Assistent'));
 var chatNew = el('button', {class: 'nv-btn nv-ghost nv-chat-new', type: 'button',
   'data-nv-chat-new': '', 'aria-label': tr('Neue Sitzung'), title: tr('Neue Sitzung')}, '+');
+var chatPosition = el('button', {class: 'nv-btn nv-ghost nv-chat-position', type: 'button',
+  'data-nv-chat-position': '', 'aria-label': tr('Nach links verschieben'),
+  title: tr('Nach links verschieben')}, '⇄');
+var chatSizeToggle = el('button', {class: 'nv-btn nv-ghost nv-chat-size-toggle',
+  type: 'button', 'data-nv-chat-size-toggle': '',
+  'aria-label': tr('Bildschirmfüllend anzeigen'),
+  title: tr('Bildschirmfüllend anzeigen')}, '⤢');
 var chatMinimize = el('button', {class: 'nv-btn nv-ghost nv-chat-minimize', type: 'button',
   'data-nv-chat-minimize': '', 'aria-label': tr('Minimieren'), title: tr('Minimieren')}, '–');
 var chatClose = el('button', {class: 'nv-btn nv-ghost nv-chat-close', type: 'button',
@@ -191,7 +212,7 @@ var chatComposer = el('div', {class: 'nv-chat-composer'},
 var chatHeader = el('div', {class: 'nv-chat-header', 'data-nv-chat-header': ''},
   chatTitle,
   el('span', {class: 'nv-chat-header-spacer'}),
-  chatNew, chatMinimize, chatClose);
+  chatPosition, chatSizeToggle, chatNew, chatMinimize, chatClose);
 
 var chatPanel = el('section', {class: 'nv-chat-panel', 'data-nv-chat-panel': '',
   role: 'dialog', 'aria-label': tr('Vibe-Assistent')},
@@ -204,7 +225,8 @@ var chatPanel = el('section', {class: 'nv-chat-panel', 'data-nv-chat-panel': '',
   chatStatus);
 
 var chatRoot = el('div', {class: 'nv-chat', 'data-nv-chat': '',
-  'data-nv-chat-state': 'closed', hidden: ''}, chatLauncher, chatPanel);
+  'data-nv-chat-state': 'closed', 'data-nv-chat-side': 'right',
+  'data-nv-chat-size': 'window', hidden: ''}, chatLauncher, chatPanel);
 
 /* ---------- State, persistence and status ---------- */
 
@@ -220,6 +242,54 @@ function chatStoreState(value) {
     if (value === 'open' || value === 'min') sessionStorage.setItem(CHAT_STATE_KEY, value);
     else sessionStorage.removeItem(CHAT_STATE_KEY);
   } catch (error) { /* session storage not available: state remains in memory */ }
+}
+
+/* GH-282: layout preferences are stored in localStorage and degrade to the
+   in-memory defaults when storage is blocked. */
+function chatReadPref(key, allowed, fallback) {
+  try {
+    var value = localStorage.getItem(key);
+    return allowed.indexOf(value) >= 0 ? value : fallback;
+  } catch (error) { return fallback; }
+}
+
+function chatStorePref(key, value) {
+  try { localStorage.setItem(key, value); } catch (error) {
+    /* localStorage not available: the preference remains in memory */
+  }
+}
+
+function chatSetSide(side) {
+  var next = side === 'left' ? 'left' : 'right';
+  NV_CHAT.side = next;
+  chatRoot.setAttribute('data-nv-chat-side', next);
+  chatStorePref(CHAT_SIDE_KEY, next);
+  var label = next === 'left' ? 'Nach rechts verschieben' : 'Nach links verschieben';
+  setAttrTx(chatPosition, 'aria-label', label);
+  setAttrTx(chatPosition, 'title', label);
+}
+
+function chatSetSize(size) {
+  var next = size === 'full' ? 'full' : 'window';
+  NV_CHAT.size = next;
+  chatRoot.setAttribute('data-nv-chat-size', next);
+  chatStorePref(CHAT_SIZE_KEY, next);
+  var label = next === 'full' ? 'Fenster anzeigen' : 'Bildschirmfüllend anzeigen';
+  setAttrTx(chatSizeToggle, 'aria-label', label);
+  setAttrTx(chatSizeToggle, 'title', label);
+}
+
+function chatToggleSide() {
+  chatSetSide(NV_CHAT.side === 'left' ? 'right' : 'left');
+}
+
+function chatToggleSize() {
+  chatSetSize(NV_CHAT.size === 'full' ? 'window' : 'full');
+}
+
+function chatApplyLayoutPrefs() {
+  chatSetSide(chatReadPref(CHAT_SIDE_KEY, ['left', 'right'], 'right'));
+  chatSetSize(chatReadPref(CHAT_SIZE_KEY, ['full', 'window'], 'window'));
 }
 
 function chatSetStatus(text, state) {
@@ -814,6 +884,30 @@ function chatSafeLink(raw) {
 
 var CHAT_INLINE = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|_[^_\n]+_|\[[^\]\n]+\]\([^)\n]+\))/g;
 
+/* One anchor per parsed link. Keeping the link in this function scope (instead
+   of a loop-wide ``var``) ensures every click handler navigates to its own
+   target when a paragraph contains several links. */
+function chatLinkNode(link, label) {
+  var attrs = {href: link.href};
+  if (link.internal) {
+    attrs['data-nv-chat-link'] = '';
+    attrs['data-nv-chat-nav'] = '';
+    attrs.class = 'nv-chat-nav';
+  } else {
+    attrs.target = '_blank';
+    attrs.rel = 'noopener noreferrer';
+  }
+  var anchor = el('a', attrs, chatInline(label));
+  if (link.internal) {
+    var target = link.href;
+    anchor.addEventListener('click', function (event) {
+      event.preventDefault();
+      if (typeof NV.navigate === 'function') NV.navigate(target);
+    });
+  }
+  return anchor;
+}
+
 function chatInline(text) {
   var frag = document.createDocumentFragment();
   var source = String(text == null ? '' : text);
@@ -832,21 +926,8 @@ function chatInline(text) {
     } else if (token.charAt(0) === '[') {
       var linkMatch = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
       var link = linkMatch ? chatSafeLink(linkMatch[2]) : null;
-      if (link) {
-        var attrs = {href: link.href};
-        if (link.internal) attrs['data-nv-chat-link'] = '';
-        else { attrs.target = '_blank'; attrs.rel = 'noopener noreferrer'; }
-        var anchor = el('a', attrs, chatInline(linkMatch[1]));
-        if (link.internal) {
-          anchor.addEventListener('click', function (event) {
-            event.preventDefault();
-            if (typeof NV.navigate === 'function') NV.navigate(link.href);
-          });
-        }
-        frag.append(anchor);
-      } else {
-        frag.append(document.createTextNode(token));
-      }
+      if (link) frag.append(chatLinkNode(link, linkMatch[1]));
+      else frag.append(document.createTextNode(token));
     } else if (token.charAt(0) === '_') {
       frag.append(el('em', {}, chatInline(token.slice(1, -1))));
     } else {
@@ -960,6 +1041,13 @@ chatLauncher.addEventListener('click', function () {
 
 chatMinimize.addEventListener('click', function () { chatSetState('min'); });
 chatClose.addEventListener('click', function () { chatSetState('closed'); });
+chatPosition.addEventListener('click', chatToggleSide);
+chatSizeToggle.addEventListener('click', chatToggleSize);
+/* Escape leaves full-screen without closing the conversation. */
+document.addEventListener('keydown', function (event) {
+  if (event.key !== 'Escape') return;
+  if (NV_CHAT.size === 'full') chatSetSize('window');
+});
 chatNew.addEventListener('click', function () {
   chatSetState('open');
   chatNewSession(true);
@@ -1007,6 +1095,7 @@ NV.chat = {
 };
 
 /* Boot: the launcher only exists when a global Vibe-role agent is defined. */
+chatApplyLayoutPrefs();
 document.body.append(chatRoot);
 api('/api/chat').then(function (data) {
   if (!data || data.ok === false || data.available === false) {

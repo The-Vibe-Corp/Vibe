@@ -1,6 +1,15 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-282",
+   "dateien": [
+    "bin/web/nova-chat.js",
+    "bin/web/nova.css"
+   ],
+   "datum": "2026-12-10",
+   "grund": "GH-282 (Vibe Assistant Usability): Das Assistenten-Fenster laesst sich per Umschalter zwischen unten rechts und unten links positionieren und analog zum Fokus-Modus bildschirmfuellend anzeigen; beide Layout-Praeferenzen ueberleben ein Neuladen (localStorage), Escape verlaesst das Vollbild. Interne Markdown-Links der Assistenten-Antwort erscheinen als Navigations-Buttons und navigieren direkt in Vibe-Ansichten wie Projekt und Agent. Dabei wurde ein Closure-Fehler behoben, durch den mehrere Links in einem Absatz auf das zuletzt geparste Ziel zeigten. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-280",
    "dateien": [
     "bin/web/nova.css",
@@ -2754,9 +2763,9 @@
    "sha256": "bf13837872a803b76515325e3005c1be030e8eb466e0c0cd38c0ce5d9d1721a7"
   },
   {
-   "bytes": 37238,
+   "bytes": 40745,
    "path": "bin/web/nova-chat.js",
-   "sha256": "1bac8bd3899187b194261aed4c2f568094f6f049628cf6c200d83279e1421770"
+   "sha256": "c475e4462da599eca13d3b28f4852c31774b1b2dba02a770276bb26341e32d96"
   },
   {
    "bytes": 25245,
@@ -2854,9 +2863,9 @@
    "sha256": "7584556a9bc4a0a612e3eaf8d94fd4826d5a48a02403d9e1d4f1a3e4b94ef0eb"
   },
   {
-   "bytes": 100762,
+   "bytes": 102203,
    "path": "bin/web/nova.css",
-   "sha256": "5bc1a5254f85bffd1576fd3361f8b6a562d65ce67601261c2a4dd67dc16ba8cc"
+   "sha256": "aaf52ba311bca4f912125c6969dd506126e42c8c7e09086b85b125b0d80ed0c6"
   },
   {
    "bytes": 332,
