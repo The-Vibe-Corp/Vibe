@@ -497,6 +497,28 @@ def _spawn(argv, runtime, popen):
     )
 
 
+_CAPABILITY_HINT = (
+    "Fähigkeiten im Vibe-Support-Chat:\n"
+    '- Interaktive Rückfrage: `vibe ask "Frage" --option "A" --option "B" '
+    "--runtime {runtime}`; die Frage erscheint im Chat als Karte mit "
+    "Options-Buttons. Auf eine Antwort warten: `vibe ask --wait <id> "
+    "--runtime {runtime}`; ohne Antwort im Zeitlimit endet der Befehl mit "
+    "Exit-Code 3, die Frage bleibt offen. Im autonomen Modus sind Rückfragen "
+    "nicht möglich; dann entscheidest du selbst.\n"
+    "- UI-Navigation: interne Ziele als Markdown-Link `[Label](#/route)` "
+    "schreiben, der Chat zeigt sie als Navigations-Buttons. Routen: `#/` "
+    "(Start), `#/project/<name>` (Projekt; Tabs overview, work, output, "
+    "assistant, settings), `#/agents` (Agenten), `#/agents/<name>` "
+    "(Agent-Detail), `#/teams` (Teams), `#/models` (Modelle), `#/activity` "
+    "(Aktivität), `#/evaluations` (Auswertungen), `#/settings` (Einstellungen)."
+)
+
+
+def _capability_hint(runtime):
+    """Kurzer Hinweis auf Rückfragen und UI-Navigation vor dem Nutzertext."""
+    return _CAPABILITY_HINT.format(runtime=os.fspath(runtime))
+
+
 def _command(agent, model, oc_session, prompt):
     argv = [
         "opencode",
@@ -525,7 +547,8 @@ def start_job(runtime, sid, prompt, popen=None, timeout=None):
     Prozesses wird dagegen als Auftrag im Zustand ``error`` mit Code
     ``job.failed`` zurückgegeben, damit die UI ihn lokalisieren kann. Die
     Nutzernachricht schreibt der Aufrufer vorher; ``prompt`` wird nur an den
-    Prozess gegeben.
+    Prozess gegeben, zusammen mit einem Fähigkeitshinweis für Rückfragen und
+    UI-Navigation vor dem unveränderten Nutzertext.
     """
     if not available():
         raise ValueError("Kein Vibe-Agent konfiguriert.")
@@ -542,7 +565,7 @@ def start_job(runtime, sid, prompt, popen=None, timeout=None):
         vibe_agents.vibe_agent_name(),
         model,
         record.get("opencode_session") or "",
-        str(prompt),
+        _capability_hint(runtime) + "\n\n" + str(prompt),
     )
     limit = max(0.05, float(JOB_TIMEOUT if timeout is None else timeout))
     job = {

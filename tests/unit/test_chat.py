@@ -6,7 +6,9 @@ Der Chat ist die Support-Oberfläche für den globalen Agenten mit der
 reservierten Rolle ``vibe`` (GH-278). Geprüft werden die Zusagen aus Ticket,
 SPEC und Vertrag: nur die letzten fünf Sitzungen bleiben erhalten, der Titel
 kommt aus der ersten Nutzernachricht, Reasoning wird nie gespeichert und ein
-Auftrag endet immer in einem klaren Zustand (done/error/cancelled).
+Auftrag endet immer in einem klaren Zustand (done/error/cancelled). Der Prompt
+an den Harness trägt einen Fähigkeitshinweis vor dem unveränderten Nutzertext;
+dieser Hinweis bleibt aus dem Sitzungsverlauf fern.
 """
 
 import json
@@ -560,6 +562,21 @@ class ChatJobTest(unittest.TestCase):
             + repr(vibe_chat.job_view(self.sid))
         )
 
+    def hint_of(self, spawn, user_text):
+        """Fähigkeitshinweis aus dem letzten argv-Element herauslösen.
+
+        Der Hinweis steht vor dem unveränderten Nutzertext; beides wird in
+        demselben Prompt an den Harness übergeben.
+        """
+        prompt = spawn.calls[0]["argv"][-1]
+        self.assertTrue(
+            prompt.rstrip().endswith(user_text),
+            "Der Nutzertext steht nicht unverändert am Ende des Prompts: " + repr(prompt),
+        )
+        hint = prompt[: prompt.rfind(user_text)]
+        self.assertTrue(hint.strip(), "Es wurde kein Fähigkeitshinweis übergeben")
+        return hint
+
     def test_text_is_persisted_reasoning_is_not_and_session_is_captured(self):
         """Vorbedingung: Ersatzprozess liefert Text-, Reasoning-, Werkzeug-
         und Legacy-Thinking-Ereignisse mit ``sessionID`` und endet mit 0.
@@ -569,7 +586,8 @@ class ChatJobTest(unittest.TestCase):
         Erwartung: Zustand ``done``; gespeichert sind nur die Textteile als
         Assistenten-Nachrichten (kein Nutzertext, kein Reasoning), die
         opencode-Session ist übernommen. Der Aufruf nutzt den vertraglichen
-        opencode-Befehl ohne ``--session``.
+        opencode-Befehl ohne ``--session``; der Prompt endet mit dem
+        unveränderten Nutzertext (davor steht der Fähigkeitshinweis).
         """
         oc = "ses_chat_abc"
         lines = [
@@ -631,11 +649,92 @@ class ChatJobTest(unittest.TestCase):
         self.assertIn("--model", argv)
         self.assertEqual("opencode/vibe-modell", argv[argv.index("--model") + 1])
         self.assertNotIn("--session", argv)
-        self.assertEqual("Wie geht das?", argv[-1])
+        self.assertTrue(
+            argv[-1].rstrip().endswith("Wie geht das?"),
+            "Der unveränderte Nutzertext muss am Ende des Prompts stehen",
+        )
         self.assertEqual(
             str(self.runtime), spawn.calls[0]["kwargs"]["cwd"],
             "Der Agentenprozess läuft nicht im Laufzeitordner",
         )
+
+    def test_prompt_carries_a_capability_hint_before_the_user_text(self):
+        """Vorbedingung: Ersatzprozess ohne Ausgabe, neue Sitzung.
+
+        Aktion: Einen Auftrag mit einem markanten Nutzertext starten.
+
+        Erwartung: Das letzte argv-Element enthält einen nichtleeren
+        Fähigkeitshinweis und danach genau den unveränderten Nutzertext am
+        Ende. Der Hinweis wird nicht als eigenes argv-Element übergeben.
+        """
+        user_text = "Wie erreiche ich die Agenten?"
+        _job, _proc, spawn = self.start(prompt=user_text)
+        self.wait_state("done")
+
+        prompt = spawn.calls[0]["argv"][-1]
+        self.assertTrue(prompt.rstrip().endswith(user_text), prompt)
+        self.assertNotEqual(user_text, prompt, "Der Prompt enthält keinen Hinweis")
+        hint = prompt[: prompt.rfind(user_text)]
+        self.assertTrue(hint.strip(), "Der Fähigkeitshinweis ist leer")
+
+    def test_prompt_hint_explains_interactive_questions(self):
+        """Vorbedingung: Auftrag mit Ersatzprozess.
+
+        Aktion: Den übergebenen Fähigkeitshinweis lesen.
+
+        Erwartung: Er nennt ``vibe ask`` mit ``--option``, ``--wait`` und
+        ``--runtime`` samt dem konkreten Laufzeitpfad des Auftrags, erklärt
+        die Fragekarte mit Options-Buttons, den Exit-Code 3 für eine offene
+        Frage und dass Rückfragen im autonomen Modus nicht möglich sind.
+        """
+        user_text = "Wie geht das?"
+        _job, _proc, spawn = self.start(prompt=user_text)
+        self.wait_state("done")
+        hint = self.hint_of(spawn, user_text)
+
+        for token in ("vibe ask", "--option", "--runtime", "--wait"):
+            with self.subTest(token=token):
+                self.assertIn(token, hint)
+        with self.subTest("Laufzeitpfad"):
+            self.assertIn(str(self.runtime), hint)
+        with self.subTest("autonomer Modus"):
+            self.assertRegex(hint.lower(), "autonom")
+        with self.subTest("Exit-Code 3"):
+            self.assertRegex(hint, r"(?i)(exit|code|status|ende).{0,20}\b3\b")
+        with self.subTest("Frage als Karte"):
+            self.assertRegex(hint, r"(?i)(karte|card)")
+
+    def test_prompt_hint_lists_dashboard_routes_as_markdown_links(self):
+        """Vorbedingung: Auftrag mit Ersatzprozess.
+
+        Aktion: Den übergebenen Fähigkeitshinweis lesen.
+
+        Erwartung: Er nennt die internen Dashboard-Routen als Markdown-Links
+        der Schreibweise ``[Label](#/route)``, mindestens Start, Projekt,
+        Agenten samt Detail, Teams, Modelle, Aktivität, Auswertungen und
+        Einstellungen.
+        """
+        user_text = "Wo finde ich meine Agententeams?"
+        _job, _proc, spawn = self.start(prompt=user_text)
+        self.wait_state("done")
+        hint = self.hint_of(spawn, user_text)
+
+        routes = (
+            "#/",
+            "#/project/<name>",
+            "#/agents",
+            "#/agents/<name>",
+            "#/teams",
+            "#/models",
+            "#/activity",
+            "#/evaluations",
+            "#/settings",
+        )
+        for route in routes:
+            with self.subTest(route=route):
+                self.assertIn(route, hint)
+        with self.subTest("Markdown-Link-Schreibweise"):
+            self.assertRegex(hint, r"\[[^\]]+\]\(#/[^)]+\)")
 
     def test_follow_up_job_reuses_the_stored_opencode_session(self):
         """Vorbedingung: Die Sitzung kennt bereits eine opencode-Session.
@@ -652,6 +751,49 @@ class ChatJobTest(unittest.TestCase):
         argv = spawn.calls[0]["argv"]
         self.assertIn("--session", argv)
         self.assertEqual("ses_vorher", argv[argv.index("--session") + 1])
+
+    def test_follow_up_prompt_carries_the_hint_too(self):
+        """Vorbedingung: Die Sitzung kennt bereits eine opencode-Session.
+
+        Aktion: Einen Folgeauftrag mit gespeicherter Session starten.
+
+        Erwartung: Der Hinweis wird erneut übergeben, zusammen mit dem
+        unveränderten Folgetext am Ende des Prompts.
+        """
+        vibe_chat.set_opencode_session(self.runtime, self.sid, "ses_vorher")
+        user_text = "Und wie geht es weiter?"
+        _job, _proc, spawn = self.start(prompt=user_text)
+        self.wait_state("done")
+
+        argv = spawn.calls[0]["argv"]
+        self.assertEqual("ses_vorher", argv[argv.index("--session") + 1])
+        hint = self.hint_of(spawn, user_text)
+        for token in ("vibe ask", "--wait", str(self.runtime), "#/settings"):
+            with self.subTest(token=token):
+                self.assertIn(token, hint)
+
+    def test_hint_is_not_written_into_the_chat_session(self):
+        """Vorbedingung: Der Aufrufer hat die Nutzernachricht gespeichert.
+
+        Aktion: Auftrag mit Hinweis starten und die Sitzungsdatei lesen.
+
+        Erwartung: Der an den Prozess gegebene Hinweis steht nicht in der
+        Sitzungsdatei; dort liegt genau die unveränderte Nutzernachricht.
+        """
+        user_text = "Wie geht das?"
+        vibe_chat.append_message(self.runtime, self.sid, "user", user_text)
+        _job, _proc, spawn = self.start(prompt=user_text)
+        self.wait_state("done")
+        hint = self.hint_of(spawn, user_text)
+
+        path = Path(vibe_chat.chat_dir(self.runtime)) / (self.sid + ".json")
+        stored = path.read_text(encoding="utf-8")
+        self.assertNotIn(hint, stored, "Der Fähigkeitshinweis wurde gespeichert")
+        for token in ("vibe ask", "--option", "--wait", "#/settings"):
+            with self.subTest(token=token):
+                self.assertNotIn(token, stored)
+        record = json.loads(stored)
+        self.assertEqual([user_text], [m["text"] for m in record["messages"]])
 
     def test_a_second_job_for_the_same_session_is_rejected_while_running(self):
         """Vorbedingung: Ein Auftrag läuft noch (blockierender Ersatzprozess).
