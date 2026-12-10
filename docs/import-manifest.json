@@ -1,6 +1,21 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-278",
+   "dateien": [
+    "bin/web/index.html",
+    "bin/web/nova-chat.js",
+    "bin/web/nova.css",
+    "bin/web/nova-project-status.js",
+    "bin/web/nova-project-verify.js",
+    "scripts/setup-vibe.py",
+    "src/vibe/vibe_chat.py",
+    "src/vibe/vibe_web.py"
+   ],
+   "datum": "2026-12-10",
+   "grund": "GH-278 (Vibe Agent als Support-Chatbot in der UI): neues Chat-Widget bin/web/nova-chat.js (schwebend, minimierbar, vollstaendig lokalisiert, integrierte Rueckfragen mit Optionen und Freitext, letzte fuenf Sitzungen, Markdown mit Syntax-Highlighting und internen Vibe-UI-Links, kein Thinking, nur verfuegbar mit universellem Vibe-Agenten), Chat-Backend src/vibe/vibe_chat.py mit Sitzungsspeicher und opencode-Auftrag sowie GET/POST /api/chat in src/vibe/vibe_web.py. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert, die neuen Dateien aufgenommen."
+  },
+  {
    "arbeitspaket": "GH-275",
    "dateien": [
     "bin/web/nova-agents.js",
@@ -2710,9 +2725,9 @@
    "sha256": "ec130d1d701806d679ec799753becb4dd9844c738f16cbba85be82129022a64a"
   },
   {
-   "bytes": 4548,
+   "bytes": 4607,
    "path": "bin/web/index.html",
-   "sha256": "3b8336fe8751a0dd262a4b28e26702e91d3d499ce4e8f8ebe640b187b4fb2529"
+   "sha256": "344a0d6946ce3b8d4c5cb6c71cbd577ff4b7fa0581659e5cde91b53fa8ba4f4b"
   },
   {
    "bytes": 8567,
@@ -2728,6 +2743,11 @@
    "bytes": 410,
    "path": "bin/web/nova-boot.js",
    "sha256": "bf13837872a803b76515325e3005c1be030e8eb466e0c0cd38c0ce5d9d1721a7"
+  },
+  {
+   "bytes": 33547,
+   "path": "bin/web/nova-chat.js",
+   "sha256": "55e442120b35300bb3a2f4918614d5bea0d7e7e7030e672ec8c8493b9c9ac97a"
   },
   {
    "bytes": 25245,
@@ -2785,14 +2805,14 @@
    "sha256": "339e6aa0956cc051d2ba9b27d2c193518b43aa0ac2eafbfe585d15038abfcbc8"
   },
   {
-   "bytes": 34286,
+   "bytes": 37010,
    "path": "bin/web/nova-project-status.js",
-   "sha256": "9b6136ec3d8918bd6c1c1bb2dec85cfefae237028f5dc6f73b93014b37bcaaf8"
+   "sha256": "214853038c876549ccd7687af049983504f4ee15d10ce73eaed6c999b2f1f41a"
   },
   {
-   "bytes": 17150,
+   "bytes": 20608,
    "path": "bin/web/nova-project-verify.js",
-   "sha256": "6a480d6f32a10060e9bd099e7ec1d3e7a7eac35fde8d324fa6f3e1757685860c"
+   "sha256": "66ea8b25813088290254222eaed4940dd4ba8404de163442eae48e82d7da5c12"
   },
   {
    "bytes": 37388,
@@ -2825,9 +2845,9 @@
    "sha256": "7584556a9bc4a0a612e3eaf8d94fd4826d5a48a02403d9e1d4f1a3e4b94ef0eb"
   },
   {
-   "bytes": 93427,
+   "bytes": 100697,
    "path": "bin/web/nova.css",
-   "sha256": "4073b00f391ba85db249ba2a1345398336db13f5669d2afa26708d12fde65c68"
+   "sha256": "f3a0f77b2480ddd04907cd55dbe8ef7c611155cd872b78474273894075c4d145"
   },
   {
    "bytes": 332,
@@ -2850,9 +2870,9 @@
    "sha256": "9f317b2f8adaefc5763a28350baf5ec6f9502886e70133e233ad7a012ed9a881"
   },
   {
-   "bytes": 82458,
+   "bytes": 82478,
    "path": "scripts/setup-vibe.py",
-   "sha256": "f7f2629f9d48d24ab5c5534929bf1ee1ba57bb6cd6dbddfd2eb5c1c60622542e"
+   "sha256": "19bde744c0d8240deb37e338b14b3cd35857e37e16643108ec9bf9174e507f15"
   },
   {
    "bytes": 377,
@@ -2888,6 +2908,11 @@
    "bytes": 5158,
    "path": "src/vibe/vibe_autonomous.py",
    "sha256": "43f66ea3d75320f293b193e4526171eff2ecb5232170a7fa26598b31ee5453ff"
+  },
+  {
+   "bytes": 18050,
+   "path": "src/vibe/vibe_chat.py",
+   "sha256": "b996a22b7def4fa0f11da9ecffd8a0b78591af757c0672c5bf205270e4191df6"
   },
   {
    "bytes": 100540,
@@ -3080,9 +3105,9 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "bytes": 157282,
+   "bytes": 160583,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "2c3b08532af52aa1643a5be99b2d97b03475720432c2c81a22849a45fd9c8bcc"
+   "sha256": "2267607d755adebfe9762041778f2b415c2d85109b026f5790354506b103584e"
   },
   {
    "bytes": 359,
