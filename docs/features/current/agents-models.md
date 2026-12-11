@@ -24,6 +24,28 @@ History: see the ticket records linked at the end.
   name and an "Assign" checkbox label (`GH-109`). Per-project model overrides
   were removed in `GH-226`; runtime models come from teams.
 
+### Subagent permissions (GH-321)
+
+- The agent wizard and the agent editor expose "Subagenten-Rechte" as an
+  independent dimension next to the permission preset: `keine` (none),
+  `alle` (all) or `ausgewählt` (selected). "Selected" shows a checkbox for
+  every eligible global agent whose mode is `subagent` or `all`.
+- Scope follows the API rule: subagent permissions exist only for global
+  agents. For a project agent the editor shows the control disabled with the
+  "nur systemweite Agenten" hint and never sends the fields.
+- The wizard always sends exactly one form on create: `task_all` for "all",
+  an explicit `task_allowed` list for "selected", and an empty
+  `task_allowed` list for "none". The editor sends the fields only when the
+  setting changed, so saving an unrelated field or raw text leaves the
+  existing policy untouched.
+- The permission presets and the new-agent template keep their secure
+  default `subagent * deny`; an explicit selection wins over the preset, and
+  applying a preset alone preserves the file's existing subagent policy
+  (`B7`). The Vibe agent can never allow subagents of its own type, and
+  self-spawn otherwise follows the F32 rules (`agent_validate_hierarchy`).
+- API: `POST /api/agent` (save) accepts `task_all` or `task_allowed`;
+  `GET /api/agents` reports `task_mode` and `allowed_agents` per global agent.
+
 ### AGENTS.md files
 
 - The settings section always opens on the global AGENTS.md. One compact select switches to
@@ -211,6 +233,7 @@ current `PROJECT_AGENTS_VERSION` is 3.
 - [GH-109](../GH-109.md) — agents list/header/card layout, restore version selection, project assignment rows
 - [GH-124](../GH-124.md) — expandable model list, persisted local detail lookup, configured highlight/filter, Nova catalogue section removed
 - [GH-257](../GH-257.md) — Agents & Teams view, team cards/detail sidebar, per-work-package dropdown, Profiles/Settings cleanup and migration
+- [GH-321](../GH-321.md) — subagent permissions configurable per global agent in the wizard and editor
 - [GH-130](../GH-130.md) — startup/daily/manual model refresh, models.dev matching, persisted cache, aggregated errors
 - [V-010](../V-010.md) — complete agent management; [V-011](../V-011.md) — evidence-based catalog
 - [V-025](../V-025.md) — invalid start agent in the project selection

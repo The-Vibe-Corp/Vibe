@@ -2950,6 +2950,14 @@
    ],
    "datum": "2026-12-11",
    "grund": "GH-324 (fehlende Teambeteiligung): Nachprüfung der drei ohne Agententeam gebauten Tickets GH-312, GH-313 und GH-314 durch Reviewer, Tester und Janitor. Behoben wurden zwei mittlere Befunde im Tresorschlüssel-Erststart (src/vibe/vibe_keys.py): Ein injizierter runner erhält beim Keyring-Schreiben das Geheimnis als input=secret, und ein gesetzter, aber ungültiger VIBE_KEYS_VAULT_KEY wird nicht mehr still durch einen neuen Schlüssel ersetzt, sondern mit der Variable benannt gemeldet. bin/web/nova-setup.js zeigt bei vault_key_error die redigierte Backend-Meldung an und unterscheidet beim Tresorschlüssel-Toast die Quelle existing; das Elternverzeichnis der Erststart-Datei wird best effort auf 0700 beschränkt. Aufgeräumt wurden Duplikate: gemeinsame 0700-Hilfsfunktion, zusammengelegte Ausnahmezweige in vibe_setup_opencode, npm-Paketname aus der Harness-Registry statt Literale in vibe_cli, vibe_setup_opencode, vibe_harness und scripts/setup-vibe.py. Größe und SHA-256 der geänderten Programmdateien wurden aktualisiert. Tests: tests/unit/test_keys.py, test_setup_opencode.py, test_setup_i18n.py, test_setup_systemcheck.py und tests/browser/test_setup_ui.py."
+  },
+  {
+   "arbeitspaket": "GH-321",
+   "dateien": [
+    "bin/web/nova-agents.js"
+   ],
+   "datum": "2026-12-12",
+   "grund": "GH-321 (Subagenten-Berechtigungen nicht einstellbar): Seit der Ablösung der klassischen Oberfläche hatte die Nova-UI keine Steuerelemente mehr für Subagenten-Rechte, obwohl die Web-API task_all/task_allowed bereits unterstützt. Wizard und Agenten-Editor bieten nun die Auswahl keine/alle/ausgewählt samt Mehrfachauswahl geeigneter systemweiter Subagenten; der Editor sendet die Felder nur bei Änderung und zeigt sie für Projektagenten deaktiviert. Größe und SHA-256 der geänderten Programmdatei wurden aktualisiert. Tests: tests/browser/test_agents_ui.py."
   }
  ],
  "files": [
@@ -3014,9 +3022,9 @@
    "sha256": "25ec1850cdd7923d7d480d73a03d8f8e2430b961d6695868c28a51e07b5ce180"
   },
   {
-   "bytes": 44340,
+   "bytes": 49965,
    "path": "bin/web/nova-agents.js",
-   "sha256": "676da852d068332af2ab7041601c27c37c177fb7df1d07e1db745d569dbf84e9"
+   "sha256": "a2271722680275acc418b8bdc50125e9ecf4fad1803525c0088b6235bbe8e9e7"
   },
   {
    "bytes": 410,

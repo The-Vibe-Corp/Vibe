@@ -69,6 +69,78 @@ function nvAgentSelect(values, current, blank) {
   return select;
 }
 
+/* GH-321: Subagenten-Rechte sind eine eigene Dimension neben der
+   Rechte-Vorlage. Wizard und Editor teilen Auswahl und Checkboxen; die
+   sichtbaren Labels kommen aus den bestehenden i18n-Schlüsseln. */
+function nvAgentTaskModeSelect(current) {
+  var select = el('select', {'data-nv-field': 'task_mode',
+    'aria-label': tr('Subagenten-Rechte')});
+  [
+    ['none', 'keine'],
+    ['all', 'alle'],
+    ['custom', 'ausgewählt']
+  ].forEach(function (item) {
+    select.append(el('option', {value: item[0]}, tr(item[1])));
+  });
+  select.value = current === 'all' ? 'all'
+    : (current === 'custom' ? 'custom' : 'none');
+  return select;
+}
+
+/* Geeignet sind ausschließlich systemweite Agenten mit Modus subagent/all.
+   Ungültige Modi und Projektagenten bleiben außen vor. Den eigenen Agenten
+   blendet der Editor nur aus, wenn er der Vibe-Agent ist (F32). */
+function nvAgentTaskAgents(data, selfRow) {
+  return (data.agents || []).filter(function (row) {
+    if (!row || row.scope !== 'global') return false;
+    if (row.mode !== 'subagent' && row.mode !== 'all') return false;
+    if (selfRow && selfRow.is_vibe && row.name === selfRow.name) return false;
+    return true;
+  });
+}
+
+function nvAgentTaskControl(data, currentMode, currentAllowed, selfRow) {
+  var mode = nvAgentTaskModeSelect(currentMode);
+  var allowed = {};
+  (currentAllowed || []).forEach(function (name) {
+    allowed[String(name)] = true;
+  });
+  var box = el('div', {'data-nv-task-agents': ''});
+  nvAgentTaskAgents(data, selfRow).forEach(function (row) {
+    var name = String(row.name || '');
+    if (!name) return;
+    var checkbox = el('input', {type: 'checkbox',
+      'data-nv-task-agent': name,
+      'aria-label': tr('Subagent') + ' ' + name});
+    checkbox.checked = !!allowed[name];
+    checkbox.addEventListener('change', function () {
+      if (checkbox.checked) allowed[name] = true;
+      else delete allowed[name];
+    });
+    box.append(el('label', {class: 'nv-task-agent'}, checkbox,
+      el('span', {}, name)));
+  });
+  function syncVisibility() { box.hidden = mode.value !== 'custom'; }
+  mode.addEventListener('change', syncVisibility);
+  syncVisibility();
+  function state() {
+    return {mode: mode.value,
+      allowed: Object.keys(allowed).filter(function (name) {
+        return allowed[name];
+      }).sort()};
+  }
+  return {mode: mode, box: box, state: state};
+}
+
+function nvAgentTaskReview(state) {
+  if (state.mode === 'all') return String(tr('alle'));
+  if (state.mode === 'custom') {
+    var names = state.allowed.join(', ');
+    return String(tr('ausgewählt')) + (names ? ': ' + names : '');
+  }
+  return String(tr('keine'));
+}
+
 /* ---------- Einstieg: Tabs, Liste oder Editor je Route ---------- */
 
 /* GH-257: Die Agentenansicht ist die gemeinsame Heimat von Agenten und Teams.
@@ -469,6 +541,9 @@ function nvAgentWizard(data, token, onCancel) {
   perm.addEventListener('change', function () { setPermHelp(); });
   setPermHelp();
 
+  /* Subagenten-Rechte: Wizard immer systemweit, Standard „keine“. */
+  var task = nvAgentTaskControl(data, 'none', [], null);
+
   var prompt = el('textarea', {'data-nv-field': 'prompt', rows: 12,
     'aria-label': tr('Prompt'),
     placeholder: tr('System-Prompt: Rolle, Regeln, Ausgabeformat')});
@@ -483,7 +558,8 @@ function nvAgentWizard(data, token, onCancel) {
       [tr('Rolle'), role.value || tr('keine Rolle')],
       [tr('Modell'), model.getAttribute('data-nv-value') || tr('— Standardmodell —')],
       [tr('Einsatzart'), mode.value],
-      [tr('Rechte'), permLabel(perm.value)]
+      [tr('Rechte'), permLabel(perm.value)],
+      [tr('Subagenten-Rechte'), nvAgentTaskReview(task.state())]
     ];
     review.replaceChildren();
     rows_.forEach(function (row) {
@@ -538,11 +614,17 @@ function nvAgentWizard(data, token, onCancel) {
         scope: 'global'
       });
       if (!draft.ok) { nvAgentError(errorBox, nvAgentMessage(draft)); return; }
+      var taskState = task.state();
       var payload = {
         action: 'save', scope: 'global', name: agentName,
         text: String(draft.message || ''), create: true, expected: null
       };
       if (role.value) payload.role = role.value;
+      /* Genau eine der beiden Formen: alle → task_all, sonst eine explizite
+         Liste („keine“ sendet die leere Liste und sperrt damit pauschal). */
+      if (taskState.mode === 'all') payload.task_all = true;
+      else payload.task_allowed = taskState.mode === 'custom'
+        ? taskState.allowed : [];
       var result = await api('/api/agent', payload);
       if (!result.ok) { nvAgentError(errorBox, nvAgentMessage(result)); return; }
       toast(bt(result.message) || tr('Agent angelegt'));
@@ -567,7 +649,10 @@ function nvAgentWizard(data, token, onCancel) {
     el('label', {}, tr('Einsatzart')), mode, modeHelp);
   sections[3] = el('section', {class: 'nv-wizard-step', 'data-nv-step': '3', hidden: ''},
     el('h3', {}, tr('3. Rechte')),
-    el('label', {}, tr('Rechte')), perm, permHelp);
+    el('label', {}, tr('Rechte')), perm, permHelp,
+    el('label', {}, tr('Subagenten-Rechte')), task.mode,
+    el('p', {class: 'nv-muted'}, tr('Erlaubte Subagenten (nur systemweite Agenten):')),
+    task.box);
   sections[4] = el('section', {class: 'nv-wizard-step', 'data-nv-step': '4', hidden: ''},
     el('h3', {}, tr('4. Was soll er tun?')),
     el('p', {class: 'nv-muted'}, tr('Die Vorlage erstellt den Dateiinhalt aus deinen Angaben. Danach kannst du ihn frei bearbeiten.')),
@@ -690,6 +775,38 @@ async function nvAgentEditor(name, scope, data, token) {
     permissions.append(el('option', {value: key}, String(data.perms[key])));
   });
   permissions.value = String(fields.permission || '');
+  /* GH-321: Subagenten-Rechte aus der Agentenliste vorbelegen. Beim Vibe-Agent
+     bleibt der eigene Name außen vor (F32); für Projektagenten ist das Feld
+     sichtbar, aber deaktiviert, weil die API nur globale Rechte kennt. */
+  var taskAllowed = (agentRow.allowed_agents || []).slice();
+  if (scope === 'global' && agentRow.is_vibe) {
+    taskAllowed = taskAllowed.filter(function (item) { return item !== name; });
+  }
+  var task = nvAgentTaskControl(data, agentRow.task_mode || 'none',
+    taskAllowed, agentRow);
+  if (scope !== 'global') {
+    task.mode.disabled = true;
+    task.box.hidden = true;
+  }
+  var taskHint = el('p', {class: 'nv-muted', 'data-nv-task-hint': '', hidden: ''});
+  function updateTaskHint() {
+    var key = '';
+    if (scope === 'global' && agentRow.is_vibe) {
+      key = 'Der Vibe-Agent ruft keine Subagenten seines eigenen Typs auf.';
+    } else if (mode.value === 'primary') {
+      key = 'Subagenten des eigenen Typs erfordern den Modus subagent oder all.';
+    }
+    if (task.mode.value === 'custom' && key) {
+      setTx(taskHint, tr(key));
+      taskHint.hidden = false;
+    } else {
+      setTx(taskHint, '');
+      taskHint.hidden = true;
+    }
+  }
+  task.mode.addEventListener('change', updateTaskHint);
+  mode.addEventListener('change', updateTaskHint);
+  updateTaskHint();
   var prompt = el('textarea', {'data-nv-field': 'prompt', rows: 12,
     'aria-label': tr('Prompt'),
     placeholder: tr('System-Prompt: Rolle, Regeln, Ausgabeformat')},
@@ -702,6 +819,7 @@ async function nvAgentEditor(name, scope, data, token) {
       permission: permissions.value, prompt: prompt.value};
   }
   var baseline = structuredValues();
+  var taskBaseline = task.state();
 
   var rawText = el('textarea', {'data-nv-raw-text': '', rows: 14,
     'aria-label': tr('Datei (Frontmatter + Prompt)')}, currentText);
@@ -808,12 +926,27 @@ async function nvAgentEditor(name, scope, data, token) {
         // Nur geänderte Felder senden, wie im Bestand: freie Rohtextänderungen
         // an anderen Stellen bleiben dadurch erhalten.
         if (Object.keys(changed).length) payload.values = changed;
+        /* GH-321: Subagenten-Rechte nur senden, wenn sie sich gegenüber dem
+           geladenen Stand geändert haben. Unrelated Speichern lässt die
+           bestehende Policy unangetastet. Projektagenten nie (API-Regel). */
+        var taskNow = task.state();
+        var taskChanged = taskNow.mode !== taskBaseline.mode
+          || taskNow.allowed.join(',') !== taskBaseline.allowed.join(',');
+        if (scope === 'global' && taskChanged) {
+          if (taskNow.mode === 'all') payload.task_all = true;
+          else payload.task_allowed = taskNow.mode === 'custom'
+            ? taskNow.allowed : [];
+        }
       }
       var result = await api('/api/agent', payload);
       if (!result.ok) { nvAgentError(errorBox, nvAgentMessage(result)); return; }
       digest = result.digest || digest;
       currentText = String(result.text || payload.text);
       rawText.value = currentText;
+      if (!rawMode) {
+        baseline = structuredValues();
+        taskBaseline = task.state();
+      }
       for (var index = 0; index < assignmentRows.length; index++) {
         var item = assignmentRows[index];
         var assigned = await api('/api/project-agents', {
@@ -1001,6 +1134,10 @@ async function nvAgentEditor(name, scope, data, token) {
       el('div', {class: 'nv-grid'},
         el('div', {}, el('label', {}, tr('Temperatur')), temperature),
         el('div', {}, el('label', {}, tr('Max. Schritte')), steps)),
+      el('label', {}, tr('Subagenten-Rechte')), task.mode,
+      el('p', {class: 'nv-muted'}, tr('Erlaubte Subagenten (nur systemweite Agenten):')),
+      task.box,
+      taskHint,
       el('label', {}, tr('Prompt')), prompt,
       saveHint,
       el('div', {class: 'nv-row nv-agent-actions'}, saveButton, rawButton, backupButton,

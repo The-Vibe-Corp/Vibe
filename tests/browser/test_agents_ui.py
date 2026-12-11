@@ -809,9 +809,9 @@ class StructuredEditorTest(Ap22AgentsBrowserTest):
 
         Aktion: ``#/agents/tester`` öffnen. Erwartung:
         ``[data-nv-agent-editor]`` enthält Beschreibung, Modus, Modell,
-        Temperatur, Schritte, Rechte und Prompt — alle auf einer Seite; der
-        Prompt ist ein Textfeld (textarea). Die Hooks sind im Moduldocstring
-        dokumentiert.
+        Temperatur, Schritte, Rechte, Subagenten-Rechte und Prompt — alle auf
+        einer Seite; der Prompt ist ein Textfeld (textarea). Die Hooks sind im
+        Moduldocstring dokumentiert.
         """
         self.open_editor("tester")
         editor = self.page.locator("[data-nv-agent-editor]")
@@ -822,6 +822,8 @@ class StructuredEditorTest(Ap22AgentsBrowserTest):
             "temperature": "input",
             "steps": "input",
             "permissions": "select",
+            # GH-321: Subagenten-Rechte gehören zu den strukturierten Feldern.
+            "task_mode": "select",
             "prompt": "textarea",
         }
         for field, tag in expected.items():
@@ -1640,6 +1642,47 @@ permission:
 Steuert die anderen Agenten.
 """
 
+# GH-321: Fixtures mit gesetzten Subagenten-Rechten (v1-Frontmatter-Fallback),
+# damit der Editor die Werte aus der Agentenliste vorbelegen kann.
+TASK_ALL_AGENT = """---
+description: Agent mit allen Subagenten
+mode: subagent
+model: opencode/vibe-modell
+permission:
+  read: allow
+  edit: deny
+  task: allow
+---
+
+Prompt mit Task all.
+"""
+
+TASK_CUSTOM_AGENT = """---
+description: Agent mit ausgewaehlten Subagenten
+mode: subagent
+model: opencode/vibe-modell
+permission:
+  read: allow
+  edit: deny
+  task:
+    zweiter: allow
+---
+
+Prompt mit Task custom.
+"""
+
+THIRD_AGENT = """---
+description: Dritter Agent
+mode: subagent
+model: opencode/vibe-modell
+permission:
+  read: allow
+  edit: deny
+---
+
+Dritter Prompt.
+"""
+
 
 class F33AgentsTest(unittest.TestCase):
     """Dashboard, Browser, opencode-Attrappe, isoliertes VIBE-Root."""
@@ -1883,6 +1926,42 @@ class F33AgentsTest(unittest.TestCase):
     def select_options(self, select):
         return select.locator("option").evaluate_all(
             "nodes => nodes.map(n => [n.value, (n.textContent || '').trim()])")
+
+    def write_global_agent(self, name, text):
+        """Legt eine globale Agentendatei direkt in der Fixture ab."""
+        (self.agents_dir / f"{name}.md").write_text(text, encoding="utf-8")
+
+    def capture_agent_saves(self):
+        """Sammelt alle POST-/api/agent-Speicherungs-Bodies der Seite.
+
+        Der Wizard und der Editor senden den Request asynchron; die Tests
+        warten anschließend auf einen Eintrag in ``bodies``. ``/api/agent_template``
+        wird bewusst nicht erfasst.
+        """
+        captured = {"bodies": []}
+
+        def remember(request):
+            if request.method != "POST":
+                return
+            if not request.url.split("?", 1)[0].endswith("/api/agent"):
+                return
+            try:
+                body = json.loads(request.post_data or "{}")
+            except ValueError:
+                return
+            if body.get("action") == "save":
+                captured["bodies"].append(body)
+
+        self.page.on("request", remember)
+        return captured
+
+    def task_mode_select(self, root):
+        """GH-321: Subagenten-Rechte-Select im Wizard/Editor."""
+        return root.locator("select[data-nv-field='task_mode']")
+
+    def task_agent_box(self, root, name):
+        """GH-321: Checkbox für einen erlaubten Subagenten ``name``."""
+        return root.locator(f"input[data-nv-task-agent='{name}']")
 
     def toast_text(self):
         nodes = self.page.locator("#nv-toasts .nv-toast")
@@ -2510,6 +2589,172 @@ class WizardTest(F33AgentsTest):
             "Nach dem Abbruch erscheint die Agentenliste nicht")
         self.assert_no_page_errors()
 
+    # ---------- GH-321: Subagenten-Rechte im Wizard ----------
+    # DOM-Vertrag: select[data-nv-field="task_mode"] mit den Werten
+    # none/all/custom (Standard none; Labels "keine"/"alle"/"ausgewählt").
+    # Bei custom erscheint [data-nv-task-agents] mit Checkboxes
+    # input[data-nv-task-agent="<name>"] für geeignete globale Agenten.
+
+    def test_step_three_offers_subagent_modes_and_eligible_agents(self):
+        """Vorbedingung: Wizard, globale Agenten tester/zweiter (subagent),
+        defekt (ungültiger Modus) und Projektagent projhelfer.
+
+        Aktion: Schritt 3 öffnen, ``select[data-nv-field="task_mode"]`` lesen
+        und ``custom`` wählen. Erwartung: Die Optionen sind none/all/custom,
+        none ist vorbelegt, die Labels nutzen die vorhandenen i18n-Keys
+        (keine/alle/ausgewählt); die Checkbox-Auswahl ist vorher verborgen und
+        zeigt nach ``custom`` genau die geeigneten globalen Agenten (tester,
+        zweiter) — nicht den defekten und nicht den Projektagenten.
+        """
+        wizard = self.wizard_goto(3)
+        task_mode = self.task_mode_select(wizard)
+        task_mode.wait_for(state="visible", timeout=15000)
+        values = [value for value, _text in self.select_options(task_mode)]
+        self.assertEqual(
+            ["none", "all", "custom"], values,
+            "Die Subagenten-Modi des Wizards sind unvollständig: " + repr(values))
+        self.assertEqual(
+            "none", task_mode.input_value(),
+            "Der Standard der Subagenten-Rechte ist nicht „keine“")
+
+        labels = dict(self.select_options(task_mode))
+        for value, pattern in (("none", r"(?i)keine|none"),
+                               ("all", r"(?i)alle|all"),
+                               ("custom", r"(?i)ausgewählt|ausgewaehlt|selected")):
+            self.assertRegex(
+                labels[value], pattern,
+                f"Die Option {value!r} hat kein i18n-Label: {labels[value]!r}")
+
+        box = wizard.locator("[data-nv-task-agents]")
+        self.assertEqual(1, box.count(),
+                         "Der Container der Subagenten-Auswahl fehlt")
+        self.assertFalse(box.first.is_visible(),
+                         "Die Subagenten-Auswahl ist bei „none“ bereits sichtbar")
+
+        task_mode.select_option("custom")
+        self.wait_until(box.first.is_visible, timeout=10,
+                        message="„ausgewählt“ zeigt die Subagenten-Auswahl nicht")
+        names = box.locator("input[data-nv-task-agent]").evaluate_all(
+            "nodes => nodes.map(n => n.getAttribute('data-nv-task-agent'))")
+        self.assertIn("tester", names, "Der globale Agent tester fehlt: " + repr(names))
+        self.assertIn("zweiter", names, "Der globale Agent zweiter fehlt: " + repr(names))
+        self.assertNotIn("defekt", names,
+                         "Ein Agent mit ungültigem Modus wird angeboten: " + repr(names))
+        self.assertNotIn("projhelfer", names,
+                         "Ein Projektagent wird als Subagent angeboten: " + repr(names))
+        self.assert_no_page_errors()
+
+    def test_wizard_review_shows_chosen_subagent_permission(self):
+        """Vorbedingung: Wizard bis Schritt 3, Modus custom mit ``zweiter``.
+
+        Aktion: Weiter bis Schritt 5, Prüfseite lesen. Erwartung: Die Prüfseite
+        nennt die Subagenten-Rechte mit dem i18n-Label und dem gewählten
+        Agentennamen (nicht nur den Rohwert ``custom``).
+        """
+        wizard = self.wizard_goto(3, "reviewtask")
+        task_mode = self.task_mode_select(wizard)
+        task_mode.select_option("custom")
+        self.task_agent_box(wizard, "zweiter").check()
+        for _ in range(2):
+            self.page.locator("[data-nv-wizard-next]").click()
+            self.page.wait_for_timeout(150)
+        step5 = wizard.locator("section[data-nv-step='5']")
+        step5.wait_for(state="visible", timeout=15000)
+        text = step5.inner_text()
+        self.assertRegex(
+            text, r"(?i)subagenten.{0,4}rechte|subagent permissions",
+            "Die Prüfseite nennt die Subagenten-Rechte nicht: " + text)
+        self.assertIn("zweiter", text,
+                      "Die Prüfseite zeigt den gewählten Subagenten nicht: " + text)
+        self.assert_no_page_errors()
+
+    def test_wizard_create_sends_task_all_for_all_mode(self):
+        """Vorbedingung: Wizard, noch kein Agent ``allprobe``.
+
+        Aktion: In Schritt 3 ``all`` wählen, Namen setzen, bis Schritt 5
+        gehen und anlegen. Erwartung: Der POST ``/api/agent`` trägt
+        ``task_all: true`` und kein ``task_allowed``; die Prüfseite zeigt die
+        i18n-Beschriftung für „alle“.
+        """
+        captured = self.capture_agent_saves()
+        wizard = self.wizard_goto(3, "allprobe")
+        self.task_mode_select(wizard).select_option("all")
+        for _ in range(2):
+            self.page.locator("[data-nv-wizard-next]").click()
+            self.page.wait_for_timeout(150)
+        wizard.locator("section[data-nv-step='5']").wait_for(
+            state="visible", timeout=15000)
+        self.assertRegex(
+            wizard.locator("section[data-nv-step='5']").inner_text(),
+            r"(?i)subagenten.{0,4}rechte|subagent permissions",
+            "Die Prüfseite nennt die Subagenten-Rechte nicht")
+        wizard.locator("[data-nv-action='agent-create']").click()
+        self.wait_until(lambda: bool(captured["bodies"]), timeout=20,
+                        message="Der Anlegen-Request wurde nicht gesendet")
+        payload = captured["bodies"][-1]
+        self.assertIs(
+            True, payload.get("task_all"),
+            "„alle“ erzeugt kein task_all=true: " + repr(payload))
+        self.assertNotIn(
+            "task_allowed", payload,
+            "„alle“ sendet zusätzlich task_allowed: " + repr(payload))
+        self.assert_no_page_errors()
+
+    def test_wizard_create_sends_checked_agents_for_custom_mode(self):
+        """Vorbedingung: Wizard, noch kein Agent ``customprobe``.
+
+        Aktion: In Schritt 3 ``custom`` wählen, ``zweiter`` anhaken, anlegen.
+        Erwartung: Der POST ``/api/agent`` trägt ``task_allowed`` genau mit dem
+        angehakten Namen und kein ``task_all``.
+        """
+        captured = self.capture_agent_saves()
+        wizard = self.wizard_goto(3, "customprobe")
+        self.task_mode_select(wizard).select_option("custom")
+        self.task_agent_box(wizard, "zweiter").check()
+        for _ in range(2):
+            self.page.locator("[data-nv-wizard-next]").click()
+            self.page.wait_for_timeout(150)
+        wizard.locator("section[data-nv-step='5']").wait_for(
+            state="visible", timeout=15000)
+        wizard.locator("[data-nv-action='agent-create']").click()
+        self.wait_until(lambda: bool(captured["bodies"]), timeout=20,
+                        message="Der Anlegen-Request wurde nicht gesendet")
+        payload = captured["bodies"][-1]
+        self.assertEqual(
+            ["zweiter"], payload.get("task_allowed"),
+            "„ausgewählt“ sendet nicht die angehakten Agenten: " + repr(payload))
+        self.assertNotIn(
+            "task_all", payload,
+            "„ausgewählt“ sendet zusätzlich task_all: " + repr(payload))
+        self.assert_no_page_errors()
+
+    def test_wizard_create_sends_empty_task_allowed_for_none_mode(self):
+        """Vorbedingung: Wizard, noch kein Agent ``noneprobe``.
+
+        Aktion: Standard ``none`` belassen, Namen setzen, anlegen. Erwartung:
+        Der POST ``/api/agent`` trägt ``task_allowed: []`` (Rechte pauschal
+        gesperrt) und kein ``task_all``.
+        """
+        captured = self.capture_agent_saves()
+        wizard = self.wizard_goto(3, "noneprobe")
+        self.assertEqual("none", self.task_mode_select(wizard).input_value())
+        for _ in range(2):
+            self.page.locator("[data-nv-wizard-next]").click()
+            self.page.wait_for_timeout(150)
+        wizard.locator("section[data-nv-step='5']").wait_for(
+            state="visible", timeout=15000)
+        wizard.locator("[data-nv-action='agent-create']").click()
+        self.wait_until(lambda: bool(captured["bodies"]), timeout=20,
+                        message="Der Anlegen-Request wurde nicht gesendet")
+        payload = captured["bodies"][-1]
+        self.assertEqual(
+            [], payload.get("task_allowed"),
+            "„keine“ sendet keine leere task_allowed-Liste: " + repr(payload))
+        self.assertNotIn(
+            "task_all", payload,
+            "„keine“ sendet zusätzlich task_all: " + repr(payload))
+        self.assert_no_page_errors()
+
 
 class EditorTest(F33AgentsTest):
     def test_assignments_are_loaded_only_after_expanding(self):
@@ -2714,6 +2959,195 @@ class EditorTest(F33AgentsTest):
             text, r"(?i)sicherung|backup",
             "span[data-nv-backup-info] nennt die Sicherung nicht: "
             + repr(text))
+        self.assert_no_page_errors()
+
+    # ---------- GH-321: Subagenten-Rechte im Editor ----------
+
+    def test_editor_prefills_subagent_permissions_from_agent_list(self):
+        """Vorbedingung: tester hat task_allowed=[zweiter], dritter ist ein
+        weiterer geeigneter globaler Agent.
+
+        Aktion: Editor ``tester`` öffnen; danach tester auf task_all setzen und
+        neu laden. Erwartung: ``select[data-nv-field="task_mode"]`` ist auf
+        custom bzw. all vorbelegt; die Checkbox ``zweiter`` ist im custom-Fall
+        angehakt, ``dritter`` nicht. Die Werte kommen aus der Agentenliste
+        (task_mode/allowed_agents), nicht aus dem Rohdateitext allein.
+        """
+        self.write_global_agent("tester", TASK_CUSTOM_AGENT)
+        self.write_global_agent("dritter", THIRD_AGENT)
+        self.open_editor("tester")
+        editor = self.page.locator("[data-nv-agent-editor]")
+        task_mode = self.task_mode_select(editor)
+        task_mode.wait_for(state="visible", timeout=15000)
+        self.assertEqual(
+            "custom", task_mode.input_value(),
+            "Der Editor übernimmt task_mode=custom nicht in die Auswahl")
+        self.assertTrue(
+            self.task_agent_box(editor, "zweiter").is_checked(),
+            "Die gespeicherten erlaubten Subagenten sind nicht angehakt")
+        self.assertFalse(
+            self.task_agent_box(editor, "dritter").is_checked(),
+            "Ein nicht erlaubter Subagent ist angehakt")
+
+        self.write_global_agent("tester", TASK_ALL_AGENT)
+        self.page.reload()
+        self.page.locator("[data-nv-agent-editor]").wait_for(
+            state="visible", timeout=25000)
+        self.assertEqual(
+            "all", self.task_mode_select(
+                self.page.locator("[data-nv-agent-editor]")).input_value(),
+            "Der Editor übernimmt task_mode=all nicht in die Auswahl")
+        self.assert_no_page_errors()
+
+    def test_save_unrelated_field_omits_task_permission_keys(self):
+        """Vorbedingung: tester mit bestehender custom-Policy.
+
+        Aktion: Nur die Beschreibung ändern und speichern. Erwartung: Der POST
+        ``/api/agent`` enthält die geänderte Beschreibung unter ``values``,
+        aber weder ``task_all`` noch ``task_allowed`` — eine bestehende Policy
+        darf durch eine unrelated Änderung nicht still zurückgesetzt werden.
+        """
+        self.write_global_agent("tester", TASK_CUSTOM_AGENT)
+        captured = self.capture_agent_saves()
+        self.open_editor("tester")
+        editor = self.page.locator("[data-nv-agent-editor]")
+        task_mode = self.task_mode_select(editor)
+        task_mode.wait_for(state="visible", timeout=15000)
+        self.assertEqual(
+            "custom", task_mode.input_value(),
+            "Der Editor hat die bestehende Policy nicht geladen — die "
+            "nachfolgende „keine Task-Keys“-Prüfung wäre sonst leer")
+        editor.locator("input[data-nv-field='description']").fill(
+            "Nur Beschreibung geändert")
+        editor.locator("[data-nv-action='agent-save']").click()
+        self.wait_until(lambda: bool(captured["bodies"]), timeout=20,
+                        message="Der Speichern-Request wurde nicht gesendet")
+        payload = captured["bodies"][-1]
+        self.assertEqual(
+            "Nur Beschreibung geändert",
+            (payload.get("values") or {}).get("description"),
+            "Die Beschreibungsänderung wurde nicht gesendet: " + repr(payload))
+        self.assertNotIn(
+            "task_all", payload,
+            "Unrelated Speichern sendet task_all: " + repr(payload))
+        self.assertNotIn(
+            "task_allowed", payload,
+            "Unrelated Speichern sendet task_allowed: " + repr(payload))
+        self.assert_no_page_errors()
+
+    def test_save_all_to_none_sends_empty_task_allowed(self):
+        """Vorbedingung: tester mit task_all.
+
+        Aktion: task_mode von all auf none stellen und speichern. Erwartung:
+        Der POST sendet ``task_allowed: []`` und kein ``task_all``.
+        """
+        self.write_global_agent("tester", TASK_ALL_AGENT)
+        captured = self.capture_agent_saves()
+        self.open_editor("tester")
+        editor = self.page.locator("[data-nv-agent-editor]")
+        self.assertEqual(
+            "all", self.task_mode_select(editor).input_value(),
+            "Die Vorbedingung task_mode=all wurde nicht geladen")
+        self.task_mode_select(editor).select_option("none")
+        editor.locator("[data-nv-action='agent-save']").click()
+        self.wait_until(lambda: bool(captured["bodies"]), timeout=20,
+                        message="Der Speichern-Request wurde nicht gesendet")
+        payload = captured["bodies"][-1]
+        self.assertEqual(
+            [], payload.get("task_allowed"),
+            "all → none sendet keine leere task_allowed-Liste: " + repr(payload))
+        self.assertNotIn(
+            "task_all", payload,
+            "all → none sendet zusätzlich task_all: " + repr(payload))
+        self.assert_no_page_errors()
+
+    def test_save_custom_to_all_sends_task_all(self):
+        """Vorbedingung: tester mit task_allowed=[zweiter].
+
+        Aktion: task_mode von custom auf all stellen und speichern. Erwartung:
+        Der POST sendet ``task_all: true`` und kein ``task_allowed``.
+        """
+        self.write_global_agent("tester", TASK_CUSTOM_AGENT)
+        captured = self.capture_agent_saves()
+        self.open_editor("tester")
+        editor = self.page.locator("[data-nv-agent-editor]")
+        self.assertEqual(
+            "custom", self.task_mode_select(editor).input_value(),
+            "Die Vorbedingung task_mode=custom wurde nicht geladen")
+        self.task_mode_select(editor).select_option("all")
+        editor.locator("[data-nv-action='agent-save']").click()
+        self.wait_until(lambda: bool(captured["bodies"]), timeout=20,
+                        message="Der Speichern-Request wurde nicht gesendet")
+        payload = captured["bodies"][-1]
+        self.assertIs(
+            True, payload.get("task_all"),
+            "custom → all sendet kein task_all=true: " + repr(payload))
+        self.assertNotIn(
+            "task_allowed", payload,
+            "custom → all sendet zusätzlich task_allowed: " + repr(payload))
+        self.assert_no_page_errors()
+
+    def test_save_changed_checked_agents_sends_new_task_allowed(self):
+        """Vorbedingung: tester mit task_allowed=[zweiter], dritter extra.
+
+        Aktion: In custom ``zweiter`` abhaken und ``dritter`` anhaken, dann
+        speichern. Erwartung: Der POST sendet ``task_allowed: ["dritter"]`` —
+        die neue Auswahl, nicht die alte Policy.
+        """
+        self.write_global_agent("tester", TASK_CUSTOM_AGENT)
+        self.write_global_agent("dritter", THIRD_AGENT)
+        captured = self.capture_agent_saves()
+        self.open_editor("tester")
+        editor = self.page.locator("[data-nv-agent-editor]")
+        self.task_agent_box(editor, "zweiter").uncheck()
+        self.task_agent_box(editor, "dritter").check()
+        editor.locator("[data-nv-action='agent-save']").click()
+        self.wait_until(lambda: bool(captured["bodies"]), timeout=20,
+                        message="Der Speichern-Request wurde nicht gesendet")
+        payload = captured["bodies"][-1]
+        self.assertEqual(
+            ["dritter"], payload.get("task_allowed"),
+            "Die geänderte Subagenten-Auswahl wurde nicht gesendet: "
+            + repr(payload))
+        self.assertNotIn(
+            "task_all", payload,
+            "Eine custom-Änderung sendet zusätzlich task_all: " + repr(payload))
+        self.assert_no_page_errors()
+
+    def test_project_agent_subagent_control_is_disabled(self):
+        """Vorbedingung: Projektagent ``projhelfer`` in ``proj``.
+
+        Aktion: ``#/agents/proj/projhelfer`` öffnen, Beschreibung ändern und
+        speichern. Erwartung: ``select[data-nv-field="task_mode"]`` ist
+        sichtbar, aber deaktiviert; ein Hinweis nennt „nur systemweite
+        Agenten“; der POST enthält weder ``task_all`` noch ``task_allowed``.
+        """
+        captured = self.capture_agent_saves()
+        self.boot()
+        self.page.goto(self.base + "/#/agents/proj/projhelfer")
+        editor = self.page.locator("[data-nv-agent-editor]")
+        editor.wait_for(state="visible", timeout=25000)
+        task_mode = self.task_mode_select(editor)
+        task_mode.wait_for(state="visible", timeout=15000)
+        self.assertTrue(task_mode.is_disabled(),
+                        "Die Subagenten-Rechte sind für Projektagenten nicht "
+                        "deaktiviert")
+        self.assertRegex(
+            editor.inner_text(),
+            r"(?i)nur systemweite agenten|system-wide agents only",
+            "Der Hinweis „nur systemweite Agenten“ fehlt")
+        editor.locator("input[data-nv-field='description']").fill(
+            "Projektagent geändert")
+        editor.locator("[data-nv-action='agent-save']").click()
+        self.wait_until(lambda: bool(captured["bodies"]), timeout=20,
+                        message="Der Speichern-Request wurde nicht gesendet")
+        payload = captured["bodies"][-1]
+        self.assertNotIn(
+            "task_all", payload,
+            "Ein Projektagent sendet task_all: " + repr(payload))
+        self.assertNotIn(
+            "task_allowed", payload,
+            "Ein Projektagent sendet task_allowed: " + repr(payload))
         self.assert_no_page_errors()
 
 
