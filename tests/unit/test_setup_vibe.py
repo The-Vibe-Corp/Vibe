@@ -387,7 +387,7 @@ class DependencyPlanTest(unittest.TestCase):
             setup.install_commands(info, ["git", "opencode"], ["sudo"]),
             [
                 ["sudo", "apt-get", "install", "-y", "git"],
-                ["sudo", "npm", "install", "-g", "opencode-ai"],
+                ["sudo", "npm", "install", "-g", "@opencode/cli"],
             ],
         )
 
@@ -1290,7 +1290,7 @@ class CliFlowTest(unittest.TestCase):
             environ_extra={"LANG": "de_DE.UTF-8"},
         )
         combined = output + "\n" + "\n".join(prompts)
-        self.assertIn("npm install -g opencode-ai", combined)
+        self.assertIn("npm install -g @opencode/cli", combined)
         self.assertIn("vibe models", combined)
         self.assertIn("OAuth", combined)
 
@@ -1345,7 +1345,7 @@ class CliFlowTest(unittest.TestCase):
         )
         self.assertEqual(code, 2, output)
         self.assertIn("winget install --id Git.Git -e", output)
-        self.assertIn("npm install -g opencode-ai", output)
+        self.assertIn("npm install -g @opencode/cli", output)
 
     # --- GH-296 E: Abschluss und Start ------------------------------------
     def test_successful_install_starts_dashboard_and_opens_setup_url(self):

@@ -7,13 +7,22 @@ OpenCode is the harness that Vibe uses to run agents. Vibe plans, starts, monito
 Install OpenCode with npm:
 
 ```bash
-npm install -g opencode-ai
+npm install -g @opencode/cli
 ```
 
 Alternatively, install the system package provided by your distribution. Check the installed version:
 
 ```bash
 opencode --version
+```
+
+If an older 1.x installation is present, remove the legacy package first:
+both packages provide the same `opencode` command, so npm refuses to
+overwrite it.
+
+```bash
+npm uninstall -g opencode-ai
+npm install -g @opencode/cli
 ```
 
 Vibe probes the version at startup and in `vibe doctor`. Without a readable version Vibe does not start OpenCode, does not list models, and does not run writing MCP actions. Upstream documentation is available at <https://opencode.ai/docs/>.

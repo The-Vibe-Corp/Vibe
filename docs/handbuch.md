@@ -123,7 +123,7 @@ Grenzen: Vibe öffnet nur Links aus der erlaubten Anbieterliste in einem neuen T
 
 *Am mobilen Bildschirm (deutsche Oberfläche, 390 × 844 px): Schrittleiste und aktueller Schritt brechen um, ohne horizontal zu scrollen.*
 
-Voraussetzung für Schritt 2 ist OpenCode: `npm install -g opencode-ai` oder das Systempaket der Distribution. Für den Zugang reicht ein API-Schlüssel im Tresor (`vibe keys add`, dann `vibe keys select`) oder eine OAuth-Anmeldung direkt in OpenCode (`opencode auth login` bzw. `/connect`); Vibe prüft die Anmeldung, führt sie aber nicht selbst aus. Modelle wählst du im Schritt oder mit `vibe models`. Details stehen in der englischen Seite `docs/OPENCODE.md`.
+Voraussetzung für Schritt 2 ist OpenCode: `npm install -g @opencode/cli` oder das Systempaket der Distribution. Für den Zugang reicht ein API-Schlüssel im Tresor (`vibe keys add`, dann `vibe keys select`) oder eine OAuth-Anmeldung direkt in OpenCode (`opencode auth login` bzw. `/connect`); Vibe prüft die Anmeldung, führt sie aber nicht selbst aus. Modelle wählst du im Schritt oder mit `vibe models`. Details stehen in der englischen Seite `docs/OPENCODE.md`.
 
 Jeder Schritt zeigt einen Zustand: offen, erledigt, übersprungen, fehlerhaft oder wartet auf externe Aktion. „Überspringen“ ist immer möglich; „Zurücksetzen“ verwirft einen gespeicherten Schritt-Zustand. Der Assistent prüft beim Öffnen und beim Zurückkehren in den Browser-Tab die tatsächliche Umgebung neu. Wird OpenCode zum Beispiel nachträglich installiert, erscheint Schritt 2 als erledigt. „Run starten“ bleibt deaktiviert, solange OpenCode nicht bereit ist oder noch kein Projekt existiert, und verweist ohne OpenCode auf Schritt 2.
 
@@ -141,7 +141,7 @@ Der Schritt „OpenCode" erklärt sichtbar, dass Vibe die Arbeit plant, startet 
 
 Der Schritt folgt dem tatsächlichen Zustand:
 
-- **A – nicht installiert:** Ist `npm` vorhanden, bietet „Jetzt installieren" nach einem Zustimmungsdialog `npm install -g opencode-ai` an. Fehlt `npm`, verweist der Schritt auf die Installation als Systempaket.
+- **A – nicht installiert:** Ist `npm` vorhanden, bietet „Jetzt installieren" nach einem Zustimmungsdialog `npm install -g @opencode/cli` an. Fehlt `npm`, verweist der Schritt auf die Installation als Systempaket.
 - **B – Version nicht lesbar:** OpenCode antwortet nicht oder liefert keine erkennbare Version. Vibe arbeitet dann nicht damit; „Neu prüfen" wiederholt die Abfrage.
 - **C – neuere Version:** Eine lesbare, aber neuere Version wird mit Hinweis weitergenutzt; „Weiter" bleibt erlaubt.
 - **D – kein Zugang:** Anbieter wählen (OpenCode Zen oder eigener Anbieter) und API-Schlüssel eingeben. Der Schlüssel wird nur im verschlüsselten Tresor gespeichert; „Ich habe noch keinen Schlüssel" erklärt den Weg zu Konto und Schlüssel.
@@ -152,7 +152,7 @@ Fehlermeldungen von OpenCode oder `npm` stehen im Original unter „Originalmeld
 
 ### OpenCode installieren
 
-OpenCode wird über `npm install -g opencode-ai` installiert. Alternativ ist die Installation als Systempaket über den Paketmanager der Distribution möglich. Die offizielle Anleitung steht unter <https://opencode.ai/docs/>. Ohne lesbare Version arbeitet Vibe nicht mit OpenCode; das betrifft Serverstart, Modellliste und schreibende MCP-Aktionen.
+OpenCode wird über `npm install -g @opencode/cli` installiert. Alternativ ist die Installation als Systempaket über den Paketmanager der Distribution möglich. Die offizielle Anleitung steht unter <https://opencode.ai/docs/>. Ohne lesbare Version arbeitet Vibe nicht mit OpenCode; das betrifft Serverstart, Modellliste und schreibende MCP-Aktionen.
 
 ### Systemcheck
 

@@ -166,10 +166,10 @@ class HarnessSetupPlanTest(HarnessFixture):
         self.assertIn("22.19", plan["hint"])
         self.assertIn("https://pi.dev", plan["official"])
 
-    def test_opencode_plan_keeps_the_existing_npm_package(self):
+    def test_opencode_plan_installs_the_current_2x_cli_package(self):
         plan = vibe_harness.setup_plan("opencode", which=lambda name: None)
 
-        self.assertEqual(plan["install_command"], ["npm", "install", "-g", "opencode-ai"])
+        self.assertEqual(plan["install_command"], ["npm", "install", "-g", "@opencode/cli"])
         self.assertIn("https://opencode.ai", plan["official"])
 
     def test_installed_harness_needs_no_install_command(self):

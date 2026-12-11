@@ -17,9 +17,12 @@ der zugehörige Adapter und diese Datei geprüft und angepasst — nicht
 verstreuter Code in CLI, Web-API oder MCP-Verwaltung.
 
 Es gibt keine opencode-Zielversion: vibe verwendet immer die installierte
-opencode-CLI. Es werden keine geprüften Profile, keine Versionsermittlung und
-keine Status wie „assumed“ oder „geprüft“ geführt. Die installierte Version
-darf in der Diagnose angezeigt werden, ist aber keine Voraussetzung für
+opencode-CLI. Die Einrichtung installiert die aktuelle 2.x-CLI aus dem
+npm-Paket `@opencode/cli` (das alte `opencode-ai`-Paket liefert nur die 1.x-Linie);
+eine bereits installierte Version wird dabei nicht ersetzt. Es werden keine
+geprüften Profile, keine Versionsermittlung und keine Status wie „assumed“ oder
+„geprüft“ geführt. Die installierte Version darf in der Diagnose angezeigt
+werden, ist aber keine Voraussetzung für
 Modelle, Serverstart, MCP-Schreiben oder Agentenspeichern.
 
 ## Harness-Schicht

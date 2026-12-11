@@ -117,7 +117,7 @@ OPENCODE_CONSTANTS = (
 # ``VIBE_I18N.extend``-Block; der Coder legt sie exakt so an und rendert sie
 # via ``tr(...)`` im OpenCode-Schritt.
 OPENCODE_PREREQUISITE_KEYS = (
-    "Voraussetzung: OpenCode ist installiert (npm install -g opencode-ai).",
+    "Voraussetzung: OpenCode ist installiert (npm install -g @opencode/cli).",
     "Voraussetzung: Modell-Provider oder OAuth-Anmeldung (vibe models).",
 )
 

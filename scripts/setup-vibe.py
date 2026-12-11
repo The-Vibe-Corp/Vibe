@@ -145,7 +145,7 @@ UNINSTALL_BACKUP_PREFIX = "backup-uninstall-"
 UNKNOWN_VERSION = "unbekannt"
 LIVE_RUN_STATES = ("starting", "running")
 OFFICIAL_OPENCODE = "https://opencode.ai/docs/"
-OPENCODE_NPM_PACKAGE = "opencode-ai"
+OPENCODE_NPM_PACKAGE = "@opencode/cli"
 OFFICIAL_PI = "https://pi.dev/docs/latest"
 PI_NPM_PACKAGE = "@earendil-works/pi-coding-agent"
 PI_NODE_MINIMUM = "22.19"
@@ -252,7 +252,7 @@ MESSAGES = {
         "harness_prompt": "Harness für Agentenläufe: OpenCode [opencode]: ",
         "harness_prereq": (
             "Voraussetzungen für OpenCode:\n"
-            "  npm install -g opencode-ai\n"
+            "  npm install -g @opencode/cli\n"
             "  Modell-Provider oder OAuth-Anmeldung über `vibe models`."
         ),
         "harness_label": "Harness: {harness}",
@@ -485,7 +485,7 @@ MESSAGES = {
         "harness_prompt": "Harness for agent runs: OpenCode [opencode]: ",
         "harness_prereq": (
             "OpenCode prerequisites:\n"
-            "  npm install -g opencode-ai\n"
+            "  npm install -g @opencode/cli\n"
             "  Model provider or OAuth login via `vibe models`."
         ),
         "harness_label": "Harness: {harness}",
