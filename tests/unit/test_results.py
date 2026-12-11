@@ -1,0 +1,793 @@
+"""Unit tests for the plain-language result card (GH-293).
+
+The result card is built deterministically from local data: ticket store,
+accepted acceptance criteria, worktree/commit evidence and an optional agent
+draft under ``.vibe/results``. These tests exercise the domain module, the
+service view and the web API. They use temporary directories and a dedicated
+port; no real model call and no real bubblewrap run is made.
+"""
+
+import importlib
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+from unittest import mock
+
+from tests.unit import env_support
+from tests.unit.package_support import load_cli_surface, pin_current_paths
+
+REPO = Path(__file__).resolve().parents[2]
+BIN = REPO / "bin"
+SRC = REPO / "src"
+PKG = SRC / "vibe"
+CLI = PKG / "vibe_cli.py"
+WEB = BIN / "vibe-web.py"
+
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+from vibe import (  # noqa: E402
+    vibe_projects,
+    vibe_sandbox,
+    vibe_services,
+)
+
+services = vibe_services
+
+STAMP = "2026-01-01T00:00:00+00:00"
+DRAFT_DIR = ".vibe/results"
+PLACEHOLDER = "UNBEKANNT"
+
+
+def results_module():
+    """Loaded lazily so a missing module is reported per test, not at import."""
+    return importlib.import_module("vibe.vibe_results")
+
+
+def ticket_record(tid, title, state="open", **extra):
+    record = {
+        "id": tid,
+        "title": title,
+        "type": "task",
+        "state": state,
+        "description": "",
+        "github": None,
+        "pr_url": "",
+        "commit": "",
+        "test": "",
+        "blocked_reason": "",
+        "waiting_note": "",
+        "priority": "",
+        "dependencies": [],
+        "created": STAMP,
+        "updated": STAMP,
+    }
+    record.update(extra)
+    return record
+
+
+def free_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+class ResultsFixture(unittest.TestCase):
+    """Isolated VIBE runtime with one project and a loadable CLI surface."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.project = self.root / "proj"
+        (self.project / ".vibe").mkdir(parents=True)
+        (self.project / ".vibe" / "project.env").write_text(
+            "TYPE=generic\n", encoding="utf-8"
+        )
+        self.runtime = self.root / "_runtime"
+        self.runtime.mkdir()
+        self.logs = self.root / "_logs"
+        self.logs.mkdir()
+        self.home = self.root / "home"
+        self.home.mkdir()
+        env = env_support.isolated_environ(
+            VIBE=self.root,
+            VIBE_NO_CONTAINER="1",
+            VIBE_RUNTIME=self.runtime,
+            VIBE_STATE=self.root / "_state",
+            VIBE_INSTALL=self.root / "_toolchain",
+            HOME=self.home,
+            VIBE_CONFIG_FILE=self.home / ".config" / "vibe" / "config.json",
+        )
+        patcher = mock.patch.dict(os.environ, env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        vibe_projects._pm.clear()
+        self.addCleanup(vibe_projects._pm.clear)
+        self.cli = load_cli_surface(CLI, "vibe_results_cli_under_test")
+        pin_current_paths(self, self.cli)
+
+    def draft_path(self, tid):
+        return self.project / DRAFT_DIR / (tid + ".draft.md")
+
+    def summary_path(self, tid):
+        return self.project / DRAFT_DIR / (tid + ".md")
+
+    def write_draft(self, tid, text):
+        self.draft_path(tid).parent.mkdir(parents=True, exist_ok=True)
+        self.draft_path(tid).write_text(text, encoding="utf-8")
+
+    def write_tickets(self, records):
+        store = self.project / ".vibe" / "tickets.json"
+        store.write_text(
+            json.dumps({"version": 1, "tickets": list(records)},
+                       ensure_ascii=False, indent=1) + "\n",
+            encoding="utf-8",
+        )
+        return store
+
+    def git(self, cwd, *args):
+        env = dict(os.environ)
+        env.update({
+            "GIT_AUTHOR_NAME": "Tester",
+            "GIT_AUTHOR_EMAIL": "tester@example.invalid",
+            "GIT_COMMITTER_NAME": "Tester",
+            "GIT_COMMITTER_EMAIL": "tester@example.invalid",
+            "GIT_CONFIG_NOSYSTEM": "1",
+        })
+        done = subprocess.run(
+            ["git", *args], cwd=str(cwd), env=env,
+            capture_output=True, text=True, check=True,
+        )
+        return done.stdout.strip()
+
+
+class ParseCriteriaTest(ResultsFixture):
+    """Acceptance criteria are read only from the criteria section."""
+
+    def test_parses_every_supported_list_form_and_checkbox_state(self):
+        description = (
+            "# Ticket\n\nIntro.\n\n"
+            "### Akzeptanzkriterien\n\n"
+            "- [x] Erstes Kriterium\n"
+            "- [ ] Zweites Kriterium\n"
+            "* Drittes Kriterium\n"
+            "1. Viertes Kriterium\n"
+            "- Fünftes Kriterium\n\n"
+            "### Weitere Infos\n\n"
+            "- [x] Nicht mehr im Abschnitt\n"
+        )
+
+        criteria = results_module().parse_criteria(description)
+
+        self.assertEqual([
+            {"text": "Erstes Kriterium", "checked": True},
+            {"text": "Zweites Kriterium", "checked": False},
+            {"text": "Drittes Kriterium", "checked": None},
+            {"text": "Viertes Kriterium", "checked": None},
+            {"text": "Fünftes Kriterium", "checked": None},
+        ], criteria)
+
+    def test_missing_section_returns_an_empty_list(self):
+        self.assertEqual(
+            [], results_module().parse_criteria("# Ticket\n\n- [x] Irgendwo\n")
+        )
+
+    def test_section_ends_at_the_next_heading_of_the_same_or_higher_level(self):
+        description = (
+            "## Akzeptanzkriterien\n\n"
+            "- [x] Im Abschnitt\n\n"
+            "### Zwischenüberschrift\n\n"
+            "- [ ] Gehört noch dazu\n\n"
+            "## Kosten\n\n"
+            "- [x] Darf nicht mehr erscheinen\n"
+        )
+
+        criteria = results_module().parse_criteria(description)
+
+        self.assertEqual([
+            {"text": "Im Abschnitt", "checked": True},
+            {"text": "Gehört noch dazu", "checked": False},
+        ], criteria)
+
+    def test_english_heading_is_recognized_and_empty_entries_are_dropped(self):
+        description = (
+            "## Acceptance criteria\n\n"
+            "- [x] Done item\n"
+            "- [ ]   \n"
+            "- \n"
+            "*   \n"
+            "1. \n"
+        )
+
+        self.assertEqual(
+            [{"text": "Done item", "checked": True}],
+            results_module().parse_criteria(description),
+        )
+
+
+@unittest.skipUnless(shutil.which("git"), "git is required for the repository fixtures")
+class ChangeSummaryTest(ResultsFixture):
+    """Change evidence comes from the worktree, one commit, or nowhere."""
+
+    def make_repo(self):
+        repo = self.root / "repo"
+        repo.mkdir()
+        self.git(repo, "init", "-q")
+        self.git(repo, "config", "user.email", "tester@example.invalid")
+        self.git(repo, "config", "user.name", "Tester")
+        (repo / "base.txt").write_text("base\n", encoding="utf-8")
+        self.git(repo, "add", ".")
+        self.git(repo, "commit", "-qm", "base")
+        return repo, self.git(repo, "rev-parse", "HEAD")
+
+    def test_worktree_source_counts_commits_and_files_from_base(self):
+        repo, base = self.make_repo()
+        work = self.root / "work"
+        self.git(repo, "worktree", "add", "-q", "-b", "feature", str(work), base)
+        (work / "a.txt").write_text("a\n", encoding="utf-8")
+        self.git(work, "add", ".")
+        self.git(work, "commit", "-qm", "add a")
+        (work / "b.txt").write_text("b\n", encoding="utf-8")
+        self.git(work, "add", ".")
+        self.git(work, "commit", "-qm", "add b")
+        from vibe import vibe_runs
+
+        vibe_runs.WorktreeRegistry(self.runtime).register(
+            str(self.project), "AP1", "feature", str(work), base
+        )
+
+        data = results_module().change_summary(
+            str(self.project), ticket_record("AP1", "Arbeit", commit=base),
+            str(self.runtime),
+        )
+
+        self.assertEqual("worktree", data["source"])
+        self.assertEqual(2, data["commits"])
+        self.assertEqual({"a.txt", "b.txt"}, set(data["files"]))
+        self.assertEqual(len(data["files"]), data["total_files"])
+        self.assertIsInstance(data["commit"], str)
+
+    def test_commit_source_lists_only_files_of_the_recorded_commit(self):
+        repo, base = self.make_repo()
+        (repo / "only-here.txt").write_text("only here\n", encoding="utf-8")
+        self.git(repo, "add", ".")
+        self.git(repo, "commit", "-qm", "add one file")
+        head = self.git(repo, "rev-parse", "HEAD")
+
+        data = results_module().change_summary(
+            str(repo), ticket_record("AP2", "Arbeit", commit=head), str(self.runtime)
+        )
+
+        self.assertEqual("commit", data["source"])
+        self.assertIsNone(data["commits"])
+        self.assertEqual({"only-here.txt"}, set(data["files"]))
+        self.assertIn(data["total_files"], (None, len(data["files"])))
+
+    def test_missing_commit_and_worktree_report_unknown(self):
+        data = results_module().change_summary(
+            str(self.project),
+            ticket_record("AP3", "Arbeit", commit="no-such-commit"),
+            str(self.runtime),
+        )
+
+        self.assertEqual("unknown", data["source"])
+        self.assertIsNone(data["commits"])
+        self.assertEqual([], data["files"])
+        self.assertIsNone(data["total_files"])
+        self.assertIsInstance(data["commit"], str)
+
+    def test_stale_worktree_entry_falls_back_to_the_commit(self):
+        repo, base = self.make_repo()
+        (repo / "committed.txt").write_text("committed\n", encoding="utf-8")
+        self.git(repo, "add", ".")
+        self.git(repo, "commit", "-qm", "add committed file")
+        head = self.git(repo, "rev-parse", "HEAD")
+        from vibe import vibe_runs
+
+        vibe_runs.WorktreeRegistry(self.runtime).register(
+            str(repo), "AP4", "feature", str(self.root / "gone"), base
+        )
+
+        data = results_module().change_summary(
+            str(repo), ticket_record("AP4", "Arbeit", commit=head), str(self.runtime)
+        )
+
+        self.assertEqual("commit", data["source"])
+        self.assertIsNone(data["commits"])
+        self.assertEqual({"committed.txt"}, set(data["files"]))
+
+
+class DraftTest(ResultsFixture):
+    """A draft becomes visible only after it is explicitly applied."""
+
+    def test_read_summary_reports_applied_and_draft_text(self):
+        self.write_draft("AP1", "Entwurfstext")
+        self.summary_path("AP1").write_text("Übernommener Text", encoding="utf-8")
+
+        data = results_module().read_summary(str(self.project), "AP1")
+
+        self.assertIn("Übernommener Text", data["applied"])
+        self.assertIn("Entwurfstext", data["draft"])
+
+    def test_read_summary_is_empty_without_files(self):
+        data = results_module().read_summary(str(self.project), "AP1")
+
+        self.assertEqual("", data["applied"])
+        self.assertEqual("", data["draft"])
+
+    def test_draft_apply_moves_the_draft_to_the_summary(self):
+        self.write_draft("AP1", "Fertiger Entwurf\n")
+
+        result = results_module().draft_apply(str(self.project), "AP1")
+
+        self.assertIsInstance(result, dict)
+        self.assertTrue(self.summary_path("AP1").is_file())
+        self.assertIn("Fertiger Entwurf", self.summary_path("AP1").read_text(encoding="utf-8"))
+        self.assertFalse(self.draft_path("AP1").exists())
+
+    def test_draft_apply_without_a_draft_raises_and_writes_nothing(self):
+        with self.assertRaises(ValueError):
+            results_module().draft_apply(str(self.project), "AP1")
+
+        self.assertFalse(self.summary_path("AP1").exists())
+
+    def test_draft_apply_with_an_empty_draft_raises_and_writes_nothing(self):
+        self.write_draft("AP1", "  \n\t\n")
+
+        with self.assertRaises(ValueError):
+            results_module().draft_apply(str(self.project), "AP1")
+
+        self.assertFalse(self.summary_path("AP1").exists())
+
+    def test_draft_discard_removes_only_the_draft_and_requires_one(self):
+        self.write_draft("AP1", "Verworfen")
+        self.summary_path("AP1").write_text("Bleibt", encoding="utf-8")
+
+        self.assertIs(results_module().draft_discard(str(self.project), "AP1"), True)
+        self.assertFalse(self.draft_path("AP1").exists())
+        self.assertEqual("Bleibt", self.summary_path("AP1").read_text(encoding="utf-8"))
+        with self.assertRaises(ValueError):
+            results_module().draft_discard(str(self.project), "AP1")
+
+
+class StartAgentTest(ResultsFixture):
+    """The draft agent runs in its own session with a fail-closed sandbox."""
+
+    def setUp(self):
+        super().setUp()
+        self.calls = []
+
+    def runner(self, argv):
+        self.calls.append(list(argv))
+        return 0, ""
+
+    def start(self, language="de", facts=None, **kwargs):
+        options = {
+            "agent": "coder",
+            "log_dir": self.logs,
+            "runner": self.runner,
+            "tmux_has": lambda session: False,
+        }
+        options.update(kwargs)
+        return results_module().start_agent(
+            str(self.project), "AP1", language, facts or {}, **options
+        )
+
+    @staticmethod
+    def prompt_from(argv):
+        """The prompt is the argv element carrying the UNBEKANNT rule."""
+        candidates = [str(arg) for arg in argv if PLACEHOLDER in str(arg)]
+        return max(candidates, key=len) if candidates else "\n".join(map(str, argv))
+
+    def test_start_agent_uses_a_dedicated_session_and_the_results_draft_path(self):
+        started = self.start()
+
+        self.assertEqual("vibe-result~proj", started["session"])
+        self.assertEqual("coder", started["agent"])
+        self.assertEqual(".vibe/results/AP1.draft.md", started["draft"])
+        self.assertIn(str(self.logs), started["log"])
+        self.assertEqual(1, len(self.calls))
+        argv = self.calls[0]
+        self.assertEqual("tmux", argv[0])
+        self.assertIn("new-session", argv)
+        self.assertIn("vibe-result~proj", argv)
+        self.assertTrue((self.project / DRAFT_DIR).is_dir())
+
+    def test_prompt_names_the_target_language_and_forbids_invented_facts(self):
+        facts = {"title": "Klarer Titel", "test": "verify quick", "criteria": "- [x] Kriterium A"}
+
+        self.start(language="de", facts=facts)
+        german = self.prompt_from(self.calls[-1])
+        self.start(language="en", facts=facts)
+        english = self.prompt_from(self.calls[-1])
+
+        self.assertNotEqual(german, english)
+        self.assertRegex(german, r"(?i)\b(de|deutsch|german)\b")
+        self.assertRegex(english, r"(?i)\b(en|english|englisch)\b")
+        for prompt in (german, english):
+            self.assertIn(PLACEHOLDER, prompt)
+            self.assertRegex(prompt, r"(?i)(erfinde|erfinden|invent|fabricat)")
+        for value in facts.values():
+            self.assertIn(value, german)
+            self.assertIn(value, english)
+
+    def test_start_agent_fails_closed_when_the_sandbox_is_not_startable(self):
+        with (
+            mock.patch.object(vibe_sandbox, "status", return_value={"enabled": True}),
+            mock.patch.object(
+                vibe_sandbox, "check",
+                return_value={"ok": False, "message": "bwrap fehlt"},
+            ),
+        ):
+            with self.assertRaises(ValueError):
+                self.start()
+
+        self.assertEqual([], self.calls)
+
+    def test_sandbox_wrapped_command_keeps_the_results_folder_writable(self):
+        results_dir = str(self.project / DRAFT_DIR)
+
+        def fake_bwrap_argv(project, command, **kwargs):
+            argv = [
+                "bwrap",
+                "--bind", str(project), str(project),
+                "--ro-bind", str(self.project / ".vibe"), str(self.project / ".vibe"),
+            ]
+            for extra in kwargs.get("extra_write_dirs", ()):
+                argv += ["--bind", str(extra), str(extra)]
+            return argv + ["--"] + list(command)
+
+        with (
+            mock.patch.object(vibe_sandbox, "status", return_value={"enabled": True}),
+            mock.patch.object(vibe_sandbox, "check", return_value={"ok": True}),
+            mock.patch.object(vibe_sandbox, "bwrap_argv", side_effect=fake_bwrap_argv),
+        ):
+            self.start()
+
+        argv = self.calls[0]
+        self.assertIn("bwrap", argv)
+        self.assertIn("--bind", argv)
+        self.assertIn("--", argv)
+        for index, value in enumerate(argv):
+            if value == "--bind" and argv[index + 1:index + 3] == [results_dir, results_dir]:
+                break
+        else:
+            self.fail(".vibe/results is not bound writable: " + repr(argv))
+        readonly = argv.index(str(self.project / ".vibe"))
+        self.assertGreater(index, readonly, "results bind must override the read-only .vibe bind")
+
+    def test_start_agent_refuses_while_a_result_session_is_active(self):
+        with self.assertRaises(ValueError):
+            self.start(tmux_has=lambda session: True)
+
+        self.assertEqual([], self.calls)
+
+
+class AgentStatusTest(ResultsFixture):
+    """Status reports the result session and the log tail."""
+
+    def test_agent_status_reports_session_log_and_tail(self):
+        results = results_module()
+        started = results.start_agent(
+            str(self.project), "AP1", "de", {}, agent="coder", log_dir=self.logs,
+            runner=lambda argv: (0, ""), tmux_has=lambda session: False,
+        )
+        Path(started["log"]).write_text("erste Zeile\nletzte Zeile\n", encoding="utf-8")
+
+        status = results.agent_status(str(self.project), "proj", self.logs)
+
+        self.assertTrue({"session", "running", "log", "log_tail"}.issubset(status))
+        self.assertEqual("vibe-result~proj", status["session"])
+        self.assertIsInstance(status["running"], bool)
+        self.assertEqual(started["log"], status["log"])
+        self.assertIn("letzte Zeile", status["log_tail"])
+
+
+class TicketRowTest(ResultsFixture):
+    """Ticket rows expose the evidence fields for the result card."""
+
+    def test_ticket_row_adds_evidence_fields_without_losing_existing_keys(self):
+        record = ticket_record(
+            "AP1", "Arbeit", state="blocked", commit="abc1234", test="verify quick",
+            pr_url="https://example.invalid/pr/1", blocked_reason="fehlt",
+            waiting_note="", description="Beschreibung", github=7,
+        )
+
+        row = vibe_projects._ticket_row(record)
+
+        for key in ("id", "title", "description", "state", "completed", "status", "github"):
+            self.assertIn(key, row)
+        self.assertEqual("abc1234", row["commit"])
+        self.assertEqual("verify quick", row["test"])
+        self.assertEqual("https://example.invalid/pr/1", row["pr_url"])
+        self.assertEqual("fehlt", row["blocked_reason"])
+        self.assertEqual("", row["waiting_note"])
+        self.assertEqual(STAMP, row["created"])
+        self.assertEqual(STAMP, row["updated"])
+        self.assertEqual("BLOCKIERT", row["state"])
+        self.assertFalse(row["completed"])
+
+
+class ResultInfoTest(ResultsFixture):
+    """The service view assembles all four blocks for every ticket state."""
+
+    STATES = ("draft", "open", "in-progress", "blocked", "waiting-merge", "done")
+
+    def setUp(self):
+        super().setUp()
+        self.write_tickets([
+            ticket_record(
+                tid, "Titel " + state, state=state,
+                description="# Ticket\n\n## Akzeptanzkriterien\n\n- [x] Kriterium A\n- [ ] Kriterium B\n",
+                commit="abc1234", test="verify quick",
+                pr_url="https://example.invalid/pr/1",
+                blocked_reason="blocked-" + state,
+                waiting_note="waiting-" + state,
+            )
+            for state, tid in zip(self.STATES, ("AP1", "AP2", "AP3", "AP4", "AP5", "AP6"))
+        ])
+
+    def test_result_info_exposes_all_blocks_for_every_state(self):
+        expected_keys = {
+            "ok", "project", "id", "title", "type", "state", "updated", "commit",
+            "test", "pr_url", "blocked_reason", "waiting_note", "changes",
+            "criteria", "summary", "agent",
+        }
+        for state, tid in zip(self.STATES, ("AP1", "AP2", "AP3", "AP4", "AP5", "AP6")):
+            with self.subTest(state=state):
+                data = services.result_info(self.cli, "proj", tid)
+
+                self.assertTrue(data["ok"])
+                self.assertTrue(expected_keys.issubset(data), expected_keys - set(data))
+                self.assertEqual("proj", data["project"])
+                self.assertEqual(tid, data["id"])
+                self.assertEqual(state, data["state"])
+                self.assertEqual(STAMP, data["updated"])
+                self.assertEqual("abc1234", data["commit"])
+                self.assertEqual("verify quick", data["test"])
+                self.assertEqual("https://example.invalid/pr/1", data["pr_url"])
+                self.assertEqual("blocked-" + state, data["blocked_reason"])
+                self.assertEqual("waiting-" + state, data["waiting_note"])
+                self.assertIsInstance(data["changes"], dict)
+                self.assertIn("source", data["changes"])
+                self.assertEqual([
+                    {"text": "Kriterium A", "checked": True},
+                    {"text": "Kriterium B", "checked": False},
+                ], data["criteria"])
+                self.assertEqual({"applied": "", "draft": ""}, data["summary"])
+                self.assertIsInstance(data["agent"], dict)
+
+    def test_blocked_ticket_is_never_reported_as_done(self):
+        data = services.result_info(self.cli, "proj", "AP4")
+
+        self.assertEqual("blocked", data["state"])
+        self.assertNotEqual("done", data["state"])
+        self.assertEqual("blocked-blocked", data["blocked_reason"])
+
+    def test_result_info_shows_an_applied_summary(self):
+        summary = self.summary_path("AP6")
+        summary.parent.mkdir(parents=True, exist_ok=True)
+        summary.write_text("Fertige Zusammenfassung", encoding="utf-8")
+
+        data = services.result_info(self.cli, "proj", "AP6")
+
+        self.assertIn("Fertige Zusammenfassung", data["summary"]["applied"])
+
+    def test_result_info_shows_unknown_blocks_without_evidence(self):
+        """Precondition: a ticket without description, commit or worktree.
+        Action: result_info. Expected: every block present with an explicit
+        empty/unknown value instead of an omitted key.
+        """
+        self.write_tickets([ticket_record(
+            "AP9", "Ohne Nachweis", state="open", description="", commit="", test="",
+            pr_url="", blocked_reason="", waiting_note="",
+        )])
+
+        data = services.result_info(self.cli, "proj", "AP9")
+
+        self.assertEqual([], data["criteria"])
+        self.assertEqual("unknown", data["changes"]["source"])
+        self.assertEqual([], data["changes"]["files"])
+        self.assertEqual("", data["commit"])
+        self.assertEqual("", data["test"])
+        self.assertEqual("", data["pr_url"])
+        self.assertEqual({"applied": "", "draft": ""}, data["summary"])
+
+    def test_result_info_rejects_an_unknown_id(self):
+        with self.assertRaises(ValueError):
+            services.result_info(self.cli, "proj", "DOES-NOT-EXIST")
+
+
+class ResultApiFixture(unittest.TestCase):
+    """Starts the real web server on a dedicated port with isolated data."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.root = Path(cls.tmp.name)
+        cls.project = cls.root / "proj"
+        (cls.project / ".vibe").mkdir(parents=True)
+        (cls.project / ".vibe" / "project.env").write_text(
+            "TYPE=generic\n", encoding="utf-8"
+        )
+        cls.store = cls.project / ".vibe" / "tickets.json"
+        cls.write_store()
+        cls.port = free_port()
+        env = env_support.isolated_environ(
+            VIBE=cls.root,
+            VIBE_NO_CONTAINER="1",
+            VIBE_UI_PORT=cls.port,
+            VIBE_STATE=cls.root / "_toolchain",
+            VIBE_RUNTIME=cls.root / "_runtime",
+            HOME=cls.root / "home",
+            VIBE_CONFIG_FILE=cls.root / "home" / ".config" / "vibe" / "config.json",
+        )
+        cls.proc = subprocess.Popen(
+            [sys.executable, str(WEB)], env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        token_file = cls.root / "_runtime" / "web.token"
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            if token_file.exists():
+                try:
+                    with socket.create_connection(("127.0.0.1", cls.port), timeout=0.5):
+                        break
+                except OSError:
+                    pass
+            if cls.proc.poll() is not None:
+                output = cls.proc.stdout.read() if cls.proc.stdout else ""
+                raise AssertionError("vibe-web wurde vorzeitig beendet: " + output)
+            time.sleep(0.05)
+        else:
+            raise AssertionError("vibe-web ist nicht erreichbar")
+        cls.token = token_file.read_text(encoding="utf-8").strip()
+
+    @classmethod
+    def write_store(cls):
+        cls.store.write_text(
+            json.dumps({
+                "version": 1,
+                "tickets": [ticket_record(
+                    "AP1", "Ergebnis prüfen", state="in-progress",
+                    description="## Akzeptanzkriterien\n\n- [x] Kriterium A\n",
+                    commit="", test="", pr_url="", blocked_reason="", waiting_note="",
+                )],
+            }, ensure_ascii=False, indent=1) + "\n",
+            encoding="utf-8",
+        )
+
+    @classmethod
+    def tearDownClass(cls):
+        if cls.proc.poll() is None:
+            cls.proc.terminate()
+            try:
+                cls.proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                cls.proc.kill()
+                cls.proc.wait()
+        if cls.proc.stdout:
+            cls.proc.stdout.close()
+        cls.tmp.cleanup()
+
+    def setUp(self):
+        shutil.rmtree(self.project / DRAFT_DIR, ignore_errors=True)
+
+    def request(self, path, payload=None, token=True):
+        data = json.dumps(payload).encode("utf-8") if payload is not None else None
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}{path}",
+            data=data,
+            method="POST" if data else "GET",
+        )
+        req.add_header("Host", f"127.0.0.1:{self.port}")
+        if token:
+            req.add_header("X-Token", self.token)
+        if data:
+            req.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(req, timeout=10) as response:
+                return response.status, response.read().decode("utf-8")
+        except urllib.error.HTTPError as error:
+            body = error.read().decode("utf-8")
+            code = error.code
+            error.close()
+            return code, body
+
+    def draft_path(self, tid="AP1"):
+        return self.project / DRAFT_DIR / (tid + ".draft.md")
+
+    def summary_path(self, tid="AP1"):
+        return self.project / DRAFT_DIR / (tid + ".md")
+
+
+class ResultApiTest(ResultApiFixture):
+    """GET and POST /api/result return the result view and guard mutations."""
+
+    def test_get_returns_the_result_view(self):
+        status, body = self.request("/api/result?name=proj&id=AP1")
+
+        self.assertEqual(200, status, body)
+        data = json.loads(body)
+        self.assertTrue(data["ok"])
+        self.assertEqual("AP1", data["id"])
+        self.assertEqual("in-progress", data["state"])
+        self.assertEqual([{"text": "Kriterium A", "checked": True}], data["criteria"])
+        self.assertIn("changes", data)
+        self.assertIn("summary", data)
+        self.assertIn("agent", data)
+
+    def test_get_rejects_an_unknown_id(self):
+        status, body = self.request("/api/result?name=proj&id=UNKNOWN")
+
+        self.assertEqual(404, status, body)
+
+    def test_get_requires_a_valid_token(self):
+        status, body = self.request("/api/result?name=proj&id=AP1", token=False)
+
+        self.assertEqual(403, status, body)
+
+    def test_post_applies_a_draft_and_returns_the_updated_result(self):
+        self.draft_path().parent.mkdir(parents=True, exist_ok=True)
+        self.draft_path().write_text("Entwurf aus dem Agenten\n", encoding="utf-8")
+
+        status, body = self.request(
+            "/api/result", {"name": "proj", "id": "AP1", "action": "draft_apply"}
+        )
+
+        self.assertEqual(200, status, body)
+        data = json.loads(body)
+        self.assertTrue(data["ok"])
+        self.assertEqual("applied", data["code"])
+        self.assertFalse(self.draft_path().exists())
+        self.assertIn("Entwurf aus dem Agenten",
+                      self.summary_path().read_text(encoding="utf-8"))
+        self.assertIn("Entwurf aus dem Agenten", data["result"]["summary"]["applied"])
+        self.assertEqual("AP1", data["result"]["id"])
+
+    def test_post_discards_a_draft_and_returns_the_result(self):
+        self.draft_path().parent.mkdir(parents=True, exist_ok=True)
+        self.draft_path().write_text("Verwerfen\n", encoding="utf-8")
+
+        status, body = self.request(
+            "/api/result", {"name": "proj", "id": "AP1", "action": "draft_discard"}
+        )
+
+        self.assertEqual(200, status, body)
+        data = json.loads(body)
+        self.assertTrue(data["ok"])
+        self.assertEqual("discarded", data["code"])
+        self.assertFalse(self.draft_path().exists())
+        self.assertEqual("", data["result"]["summary"]["draft"])
+
+    def test_post_unknown_action_has_a_stable_code(self):
+        status, body = self.request(
+            "/api/result", {"name": "proj", "id": "AP1", "action": "nonsense"}
+        )
+
+        data = json.loads(body)
+        self.assertEqual("unknown_action", data["code"])
+        self.assertFalse(data["ok"])
+        self.assertFalse(self.draft_path().exists())
+
+    def test_post_requires_a_valid_token(self):
+        status, body = self.request(
+            "/api/result", {"name": "proj", "id": "AP1", "action": "draft_discard"},
+            token=False,
+        )
+
+        self.assertEqual(403, status, body)
+
+
+if __name__ == "__main__":
+    unittest.main()

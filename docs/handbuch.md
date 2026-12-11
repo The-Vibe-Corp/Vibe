@@ -218,6 +218,30 @@ Ende). Kopfaktionen und Laufzustand bleiben in jedem Register sichtbar.
   kann. Beides erklärt ein Tooltip direkt am Eintrag.
 - `BLOCKIERT` bleibt offen und wird nicht als erledigt interpretiert.
 
+### Ergebnis eines Pakets
+
+Jedes Ticketdetail enthält die Karte **Ergebnis**. Sie erklärt in Klartext,
+was nach dem Lauf gilt, ohne dass man Logs oder Diffs lesen muss:
+
+- **Status:** der Zustand in verständlichen Worten, zum Beispiel „Wartet auf
+  Freigabe (Pull Request offen)“ statt `waiting-merge`, mit dem Hinweis, dass
+  ein fertiger Agent die Änderung noch nicht übernommen hat. Ein blockiertes
+  Paket erscheint nie als erledigt.
+- **Änderungen:** Anzahl Commits und Dateien, eine gekürzte Dateiliste und der
+  Link zum Pull Request, falls einer hinterlegt ist.
+- **Akzeptanzkriterien:** jedes Kriterium mit Haken oder Kreuz und der
+  Nachweisangabe (Befehl, Ergebnis und Grenzen der Aussage).
+- **Kosten:** der Wert aus „Auswertungen → Kosten“ für dieses Paket mit
+  Währung und Einheit; bei unbekanntem Modellpreis steht ein Hinweis.
+
+Fehlen Daten, steht dort ausdrücklich „unbekannt“ statt einer leeren Zeile.
+Der deterministische Teil funktioniert ohne Agent. Optional lässt sich mit
+**Zusammenfassung entwerfen** ein Agentenentwurf erzeugen; er erscheint in der
+Oberflächensprache, wird aber erst nach **Übernehmen** Teil der Karte und
+lässt sich mit **Verwerfen** wegwerfen. Der Prompt verbietet erfundene
+Fakten; Nichtbelegbares wird als `UNBEKANNT` gekennzeichnet. Der Lauf nutzt
+dieselbe Sandbox-Prüfung wie andere Agentenaufträge.
+
 ## Agentenläufe
 
 ```

@@ -81,6 +81,8 @@ PACKAGE_FILES = (
     "vibe_tickets.py",
     "vibe_usage.py",
     "vibe_guide.py",
+    # GH-293: Klartext-Ergebnis je Arbeitspaket (deterministische Karte + Entwurf).
+    "vibe_results.py",
     "vibe_questions.py",
     "vibe_autonomous.py",
     "vibe_cli.py",

@@ -83,6 +83,8 @@ PACKAGE_FILES = (
     "vibe_permissions.py",
     "vibe_projects.py",
     "vibe_questions.py",
+    # GH-293: Klartext-Ergebnis je Arbeitspaket.
+    "vibe_results.py",
     "vibe_remote.py",
     "vibe_runner.py",
     "vibe_runner_git.py",
