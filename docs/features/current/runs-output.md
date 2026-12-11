@@ -1,6 +1,6 @@
 # Agent runs and the output view
 
-Status: current as of 2026-11-25 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
+Status: current as of 2026-12-11 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
 History: see the ticket records linked at the end.
 
 A run executes a work package through the selected harness in tmux and is recorded for CLI and dashboard control.
@@ -74,11 +74,27 @@ A run executes a work package through the selected harness in tmux and is record
 - Later events of a retired child session revive that entry from `history`
   (`status=running`, `ended=0`) with its accumulated output intact. Sibling
   entries are not revived. Emitted log lines are never removed.
-- `/api/subagents` returns only active entries; `/api/subagent-output`
+- `/api/subagents` returns the current subagent projection plus a `running`
+  flag for the run. Entries carry `running`, `waiting`, `unknown`, or
+  `completed` (GH-305): a child is only completed when its session proves it
+  (terminal `outcome`, or `time.idle >= time.busy` with both timestamps), never
+  merely because it is missing from `/api/session/active`. Child sessions are
+  read page by page via `/api/session?parentID=…&limit=100` and `cursor.next`.
+  Without a reachable server the captured entries stay visible as `unknown`;
+  while the run is inactive the list is empty. `/api/subagent-output`
   returns the fuller output and also finds retired entries in `history` so
   their stored output stays retrievable. `/api/steer` sends an instruction to
   the opencode session prompt using Basic Auth (`F19`) and keeps resolving
   captured subagent sessions. `/api/stream` carries the live events.
+- At the end of a run (finish or stop) all still-active entries are retired to
+  `history`: `completed` for a normal finish, `cancelled` for
+  stopped/ended/blocked, `error` for a failed run. The next attempt does not
+  inherit them (`GH-305`, `GH-104`).
+- The output view renders all four states (`läuft`, `wartet`, `unklar`,
+  `abgeschlossen`). A single poll without an entry does not remove a card: it
+  shows `unknown` for up to three consecutive absent polls, completed cards
+  stay as history, and focus/expanded state survives status changes. Run end
+  clears everything (`GH-305`).
 
 ## Output view
 
@@ -130,7 +146,7 @@ stretch across the control row.
   [B14](../B14.md), [B20](../B20.md), [F19](../F19.md), [F24](../F24.md),
   [F30](../F30.md), [F32](../F32.md), [GH-88](../GH-88.md),
   [GH-100](../GH-100.md), [GH-104](../GH-104.md), [GH-139](../GH-139.md),
-  [GH-176](../GH-176.md).
+  [GH-176](../GH-176.md), [GH-305](../GH-305.md).
 - Run registry, sessions, and questions: [V-015](../V-015.md),
   [V-016](../V-016.md), [V-024](../V-024.md), [V-026](../V-026.md),
   [F10](../F10.md), [AP19](../AP19.md), [F16](../F16.md),

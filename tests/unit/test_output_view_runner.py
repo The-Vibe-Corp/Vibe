@@ -210,14 +210,17 @@ class RunnerSubagentStateTest(RunnerFixture):
     """Erfasste Subagenten in der Zustandsdatei (Grundlage der Subagentenansicht)."""
 
     def test_state_file_records_completed_and_running_subagents(self):
-        """Abschluss in history[], der laufende Subagent bleibt aktiv.
+        """GH-305 AK3: Laufende Überbleibsel werden beim Laufende abgeräumt.
 
         Vorbedingung: Läufer mit einem abgeschlossenen und einem laufenden
-        Subagenten. Erwartung: Die aktive Liste enthält nur den laufenden
-        Eintrag; der abgeschlossene Eintrag bleibt mit Agent, Beschreibung,
-        Prompt, Ausgabe und Zeitstempeln in ``history[]`` und im Protokoll
-        erhalten. Fehlerfall: Der abgeschlossene Eintrag bleibt aktiv oder
-        seine Ausgabe geht verloren.
+        Subagenten. Früher blieb der laufende Eintrag bis zum nächsten
+        Versuch aktiv; GH-305 superseded das — beim Laufende wandern alle
+        aktiven Einträge als terminal in ``history[]``.
+        Erwartung: Die aktive Liste ist leer; beide Einträge liegen mit
+        Agent, Beschreibung, Prompt und Ausgabe in ``history[]``; der
+        ehemals laufende Eintrag hat einen Abschlussstatus und ``ended``.
+        Fehlerfall: Ein ``running``-Eintrag überlebt das Laufende oder die
+        Ausgabe geht verloren.
         """
         self.run_runner(subagents=True)
 
@@ -229,18 +232,25 @@ class RunnerSubagentStateTest(RunnerFixture):
         entries = state.get("subagents")
         self.assertIsInstance(entries, list, f"subagents keine Liste: {state}")
         self.assertEqual(
-            1, len(entries),
-            "Nur der laufende Subagent darf in der aktiven Liste stehen: "
+            [], entries,
+            "GH-305: Nach Laufende darf kein Subagent mehr aktiv sein: "
             + json.dumps(state, ensure_ascii=False))
 
-        running = entries[0]
+        retired = next(
+            (item for item in (state.get("history") or [])
+             if item.get("description") == "Sammlung laeuft"), None)
+        self.assertIsNotNone(
+            retired,
+            "GH-305: Der ehemals laufende Subagent fehlt im Verlauf: "
+            + json.dumps(state, ensure_ascii=False))
         self.assertEqual(
-            "running", running.get("status"), f"Status bei laufendem Subagenten: {running}"
-        )
-        self.assertEqual("general", running.get("agent"), f"Agent fehlt: {running}")
+            "completed", retired.get("status"),
+            f"Der abgeräumte Eintrag ist nicht terminal: {retired}")
+        self.assertEqual("general", retired.get("agent"), f"Agent fehlt: {retired}")
         self.assertIsInstance(
-            running.get("ended", 0), int, f"Ended muss numerisch sein (0 erlaubt): {running}"
-        )
+            retired.get("ended"), int,
+            f"Ended muss als Abschlusszeit gesetzt sein: {retired}")
+        self.assertGreater(retired.get("ended"), 0, retired)
 
         completed = next(
             (item for item in (state.get("history") or [])
@@ -2138,14 +2148,23 @@ class DashboardFixture(unittest.TestCase):
     def tearDown(self):
         self.context["fail"] = False
 
-    def register_run(self, state="running"):
-        result = subprocess.run([
+    def register_run(self, state="running", log="", session=""):
+        command = [
             sys.executable, str(RUNS_PY), "start",
             "--runtime", str(self.log_dir),
             "--project", str(self.project.resolve()),
             "--name", "proj", "--key", "proj", "--agent", "test-agent",
             "--state", state,
-        ], env=self.env, capture_output=True, text=True, timeout=30)
+        ]
+        # GH-305: Der Laufdatensatz trägt den Logpfad, damit das Laufende
+        # die zugehörige Subagenten-Zustandsdatei aufräumen kann. Ohne Angabe
+        # bleibt das Verhalten aller bisherigen Tests unverändert.
+        if log:
+            command += ["--log", str(log)]
+        if session:
+            command += ["--session", str(session)]
+        result = subprocess.run(
+            command, env=self.env, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0,
                          "Vorbedingung Laufregister fehlgeschlagen: "
                          + result.stdout + result.stderr)
@@ -2238,22 +2257,29 @@ class DashboardFixture(unittest.TestCase):
 
 
 class DashboardDowngradeTest(DashboardFixture):
-    """AK4: Herabstufung am geteilten Server, Grenzen ohne Server."""
+    """GH-305: Projektion bei leerer Active-Map und ohne Server.
 
-    def test_dashboard_downgrades_running_entry_when_child_is_known_and_inactive(
-            self):
-        """AK4a: Bekannte, inaktive Kind-Session verlässt die aktive Liste.
+    Früher (B12/GH-104) galt eine bekannte, aber nicht aktive Kind-Session
+    als beendet und wurde aus der Liste entfernt. GH-305 superseded das:
+    Abwesenheit in ``/api/session/active`` ist kein Abschlussbeleg. Der
+    Eintrag bleibt sichtbar (``waiting``/``unknown``) oder wird nur bei
+    positivem Beleg (outcome/idle) als ``completed`` projiziert.
+    """
+
+    def test_dashboard_keeps_known_inactive_child_with_waiting_status(self):
+        """GH-305 (supersedes AK4a): Leere Active-Map löscht den Eintrag nicht.
 
         Vorbedingung: laufender Registereintrag; Zustandsdatei mit
         Hauptsession und laufendem Eintrag ses_kind_a; opencode-Attrappe
         meldet ses_kind_a in /api/session (parentID = Hauptsession) und NICHT
-        in /api/session/active.
+        in /api/session/active; ``write_server_view`` setzt bewusst kein
+        ``idle``/``outcome``, also liegt kein Abschlussbeleg vor.
         Aktion: GET /api/subagents.
-        Erwartung: Der Eintrag steht nicht mehr als aktiv in der Liste, ist
-        aber in der Zustandsdatei als Verlauf erhalten (kein erfundener
-        Abschluss, kein Verlust der Ausgabe).
-        Fehlerfall: Der Eintrag bleibt als aktiv sichtbar oder sein Verlauf
-        verschwindet aus der Zustandsdatei.
+        Erwartung: Der Eintrag bleibt in der Liste mit Status ``waiting``
+        oder ``unknown`` — nicht ``[]`` und nicht ``completed``. Sein
+        Verlauf bleibt in der Zustandsdatei erhalten.
+        Fehlerfall (Ausgangsstand B12/GH-104): Der Eintrag wird wegen der
+        leeren Active-Map aus der Liste entfernt.
         """
         self.password_private()
         self.register_run("running")
@@ -2265,9 +2291,13 @@ class DashboardDowngradeTest(DashboardFixture):
         matching = [entry for entry in entries
                     if entry.get("session") == CHILD_A]
         self.assertEqual(
-            [], matching,
-            "Der nach Serverlage beendete Subagent steht noch in der "
-            "aktiven Liste: " + json.dumps(entries, ensure_ascii=False))
+            1, len(matching),
+            "GH-305: Der bekannte, nicht aktive Subagent darf nicht aus der "
+            "Liste gelöscht werden: " + json.dumps(entries, ensure_ascii=False))
+        self.assertIn(
+            matching[0].get("status"), ("waiting", "unknown"),
+            "GH-305: Ohne Abschlussbeleg ist der Status unklar, nicht beendet: "
+            + json.dumps(matching, ensure_ascii=False))
         raw_state = (self.log_dir / "proj.log.state.json").read_text(
             encoding="utf-8")
         self.assertIn(
@@ -2302,15 +2332,16 @@ class DashboardDowngradeTest(DashboardFixture):
             + json.dumps(matching[0], ensure_ascii=False))
 
     def test_dashboard_keeps_running_entry_without_password(self):
-        """AK4c: Ohne Kennwort bleibt running, kein Serveraufruf.
+        """GH-305 (supersedes AK4c): Ohne Kennwort Status ``unknown``.
 
         Vorbedingung: laufender Registereintrag und Zustandsdatei wie AK4a;
         keine Kennwortdatei; Attrappe meldet die Kind-Session als bekannt und
-        inaktiv.
+        inaktiv. Ohne Kennwort liefert ``opencode_request`` gar keine Daten.
         Aktion: GET /api/subagents.
-        Erwartung: Der Eintrag erscheint mit status "running"; es gab keinen
-        HTTP-Aufruf an die opencode-Attrappe.
-        Fehlerfall: Erfundener Abschluss oder Serverabfrage ohne Kennwort.
+        Erwartung: Der Eintrag bleibt mit Status ``unknown`` sichtbar; es gab
+        keinen HTTP-Aufruf an die opencode-Attrappe.
+        Fehlerfall: Erfundener Abschluss, dauerhaftes ``running`` oder
+        Serverabfrage ohne Kennwort.
         """
         self.register_run("running")
         self.write_state({})
@@ -2322,21 +2353,21 @@ class DashboardDowngradeTest(DashboardFixture):
                     if entry.get("session") == CHILD_A]
         self.assertEqual(1, len(matching), json.dumps(entries, ensure_ascii=False))
         self.assertEqual(
-            "running", matching[0].get("status"),
-            "Ohne Kennwort darf kein Abschluss erfunden werden: "
-            + json.dumps(matching[0], ensure_ascii=False))
+            "unknown", matching[0].get("status"),
+            "GH-305: Ohne Serverdaten ist der Status unklar, nicht running "
+            "oder beendet: " + json.dumps(matching[0], ensure_ascii=False))
         self.assertEqual(
             [], self.requests(),
             "Ohne Kennwort wurde trotzdem der Server gefragt: "
             + json.dumps(self.requests(), ensure_ascii=False))
 
     def test_dashboard_keeps_running_entry_when_server_fails(self):
-        """AK4c/Fehlerfall: Unbrauchbarer Server erfundet keinen Abschluss.
+        """GH-305 (supersedes AK4c): Serverfehler ⇒ ``unknown``, kein Abschluss.
 
         Vorbedingung: wie AK4a, aber die Attrappe beantwortet jede Anfrage
         mit 500 (Server unbrauchbar).
         Aktion: GET /api/subagents.
-        Erwartung: Der Eintrag erscheint mit status "running".
+        Erwartung: Der Eintrag bleibt mit Status ``unknown`` sichtbar.
         Fehlerfall: Ein Fehler wird still als Abschluss interpretiert.
         """
         self.password_private()
@@ -2351,9 +2382,121 @@ class DashboardDowngradeTest(DashboardFixture):
                     if entry.get("session") == CHILD_A]
         self.assertEqual(1, len(matching), json.dumps(entries, ensure_ascii=False))
         self.assertEqual(
-            "running", matching[0].get("status"),
-            "Ein Serverfehler darf nicht als Abschluss gelten: "
+            "unknown", matching[0].get("status"),
+            "GH-305: Ein Serverfehler darf weder running noch completed sein: "
             + json.dumps(matching[0], ensure_ascii=False))
+
+
+class RunEndSubagentRetirementTest(DashboardFixture):
+    """GH-305: Beim Laufende verlassen aktive Subagenten die aktive Liste.
+
+    Abschlüsse von Hintergrund-Subagenten erreichen den Laufstrom nicht.
+    Ohne Aufräumen beim Laufende bleiben veraltete ``running``-Einträge
+    dauerhaft sichtbar. Der Laufabschluss muss sie daher in den Verlauf
+    überführen — ``completed`` beim normalen Ende, ``cancelled`` beim Stopp.
+    """
+
+    def run_id(self):
+        data = json.loads((self.log_dir / "runs.json").read_text(encoding="utf-8"))
+        runs = data.get("runs") or []
+        self.assertTrue(runs, "Kein Laufregistereintrag vorhanden")
+        return runs[-1]["id"]
+
+    def entry(self, session):
+        return {
+            "session": session,
+            "agent": AGENT,
+            "description": DESCRIPTION,
+            "prompt": PROMPT,
+            "status": "running",
+            "started": int(time.time()),
+            "ended": 0,
+            "output": "B12-LIVE-AUSGABE-" + session,
+        }
+
+    def seed_running_subagents(self):
+        self.register_run(
+            "running", log=str(self.log_dir / "proj.log"),
+            session=MAIN_SESSION_b12)
+        path = self.log_dir / "proj.log.state.json"
+        path.write_text(json.dumps({
+            "session": MAIN_SESSION_b12,
+            "subagents": [self.entry(CHILD_A), self.entry(CHILD_B)],
+            "history": [],
+        }, ensure_ascii=False), encoding="utf-8")
+        return path
+
+    def finish(self, state_value, only_live=False):
+        command = [
+            sys.executable, str(RUNS_PY), "finish",
+            "--runtime", str(self.log_dir), "--id", self.run_id(),
+            "--state", state_value,
+        ]
+        if only_live:
+            command.append("--only-live")
+        result = subprocess.run(
+            command, env=self.env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(
+            0, result.returncode,
+            "Laufabschluss fehlgeschlagen: " + result.stdout + result.stderr)
+
+    def history_of(self, path):
+        state = json.loads(Path(path).read_text(encoding="utf-8"))
+        self.assertEqual(
+            [], state.get("subagents"),
+            "GH-305: Nach Laufende darf keine aktive Subagentenliste stehen: "
+            + json.dumps(state, ensure_ascii=False))
+        history = state.get("history") or []
+        return {item.get("session"): item for item in history}
+
+    def test_finish_retires_active_subagents_as_completed(self):
+        """GH-305 AK3: Normales Laufende räumt aktive Einträge ab.
+
+        Vorbedingung: aktiver Lauf mit Logpfad; Zustandsdatei mit zwei
+        laufenden Subagenten und leerer Verlaufsliste.
+        Aktion: ``vibe_runs.py finish --state finished``.
+        Erwartung: ``subagents`` ist leer; beide Einträge liegen in
+        ``history`` mit Status ``completed``, gesetztem ``ended`` und ihrer
+        Ausgabe.
+        Fehlerfall (Ausgangsstand): Die Einträge bleiben dauerhaft ``running``.
+        """
+        path = self.seed_running_subagents()
+
+        self.finish("finished")
+
+        history = self.history_of(path)
+        for session in (CHILD_A, CHILD_B):
+            with self.subTest(session=session):
+                self.assertIn(session, history, "Eintrag fehlt im Verlauf")
+                record = history[session]
+                self.assertEqual("completed", record.get("status"), record)
+                self.assertNotEqual(0, record.get("ended"), record)
+                self.assertIn(
+                    "B12-LIVE-AUSGABE-" + session, str(record.get("output") or ""),
+                    record)
+
+    def test_stop_retires_active_subagents_as_cancelled(self):
+        """GH-305: Der Stopp-Pfad beendet aktive Einträge als ``cancelled``.
+
+        Vorbedingung: aktiver Lauf; Zustandsdatei mit zwei laufenden
+        Subagenten. ``vibe stop`` ruft ``finish`` mit ``state="stopped"``
+        und ``only_live=True`` auf.
+        Aktion: ``vibe_runs.py finish --state stopped --only-live``.
+        Erwartung: ``subagents`` ist leer; beide Einträge liegen in
+        ``history`` mit Status ``cancelled`` und gesetztem ``ended``.
+        Fehlerfall: Einträge bleiben ``running`` oder werden ``completed``.
+        """
+        path = self.seed_running_subagents()
+
+        self.finish("stopped", only_live=True)
+
+        history = self.history_of(path)
+        for session in (CHILD_A, CHILD_B):
+            with self.subTest(session=session):
+                self.assertIn(session, history, "Eintrag fehlt im Verlauf")
+                record = history[session]
+                self.assertEqual("cancelled", record.get("status"), record)
+                self.assertNotEqual(0, record.get("ended"), record)
 
 
 if __name__ == "__main__":

@@ -371,6 +371,42 @@ def _retire_active_for_attempt(state):
     return True
 
 
+def _retire_run_subagents(log_path, status):
+    """GH-305: Beim Laufende alle aktiven Subagenten in den Verlauf überführen.
+
+    Hintergrund-Subagenten melden ihren Abschluss nicht im Laufstrom; ohne
+    dieses Aufräumen blieben sie bis zum nächsten Versuch als ``running``
+    sichtbar. Es wird nur geschrieben, wenn die aktive Liste Einträge hat.
+    """
+    if not log_path:
+        return False
+    path = subagent_state_path(log_path)
+    state = load_subagent_state(path)
+    entries = state.get("subagents")
+    if not isinstance(entries, list) or not entries:
+        return False
+    now = int(time.time())
+    for entry in list(entries):
+        _retire_subagent(state, entry, status=status, now=now)
+    save_subagent_state(path, state)
+    return True
+
+
+def _subagent_retirement_status(state):
+    """GH-305: Abschlussstatus für aktive Subagenten beim Laufende.
+
+    ``None`` bedeutet, dass der Laufzustand kein Laufende ist und nichts
+    aufgeräumt wird.
+    """
+    if state == "finished":
+        return "completed"
+    if state in ("stopped", "ended", "blocked"):
+        return "cancelled"
+    if state == "failed":
+        return "error"
+    return None
+
+
 def _subagent_session(part, tool_state=None):
     """Liest die Sub-Session aus den Metadaten einer Werkzeugausführung.
 
@@ -1229,7 +1265,20 @@ class RunRegistry:
                 changed = True
             if changed:
                 self._write(runs)
-            return found
+        if found is not None:
+            # GH-305: Der Laufabschluss räumt aktive Subagenten auf, aber
+            # außerhalb der Registersperre. Ein Fehler der Zustandsdatei darf
+            # den bereits geschriebenen Laufabschluss nicht scheitern lassen.
+            status = _subagent_retirement_status(state)
+            if status:
+                try:
+                    _retire_run_subagents(found.get("log"), status)
+                except OSError as exc:
+                    print(
+                        f"Subagenten-Zustand nicht aufgeräumt: {exc}",
+                        file=sys.stderr,
+                    )
+        return found
 
 
 def _epoch_number(value):

@@ -476,12 +476,36 @@ NV.output = {
       card.follow.write(nvRenderLog(card.text));
     }
 
+    /* GH-305: Alle gemeldeten Zustände anzeigen und normalisieren. Unbekannte
+       Werte (z. B. ein veralteter Server) erscheinen als „unklar“ statt als
+       Abschluss. */
+    function subState(status) {
+      status = String(status || '');
+      if (status === 'running' || status === 'waiting'
+        || status === 'completed' || status === 'unknown') return status;
+      return 'unknown';
+    }
+
+    function subLabel(status) {
+      if (status === 'running') return tr('läuft');
+      if (status === 'waiting') return tr('wartet');
+      if (status === 'completed') return tr('abgeschlossen');
+      return tr('unklar');
+    }
+
+    /* GH-305: Zustandselement einheitlich setzen – Karte und Summary-Zeile
+       nutzen dieselbe Normalisierung samt Beschriftung. */
+    function setPill(pill, status) {
+      var state = subState(status);
+      pill.setAttribute('data-state', state);
+      setTx(pill, subLabel(state));
+      return state;
+    }
+
     function syncSubRow(session, entry, status) {
       var row = summaryRows[session];
       if (!row) return;
-      var text = tr(status === 'running' ? 'läuft' : 'gestoppt');
-      row.state.setAttribute('data-state', status === 'running' ? 'running' : 'stopped');
-      setTx(row.state, text);
+      setPill(row.state, status);
       setTx(row.name, String(entry.agent || tr('Subagent')));
       setTx(row.role, String(entry.description || tr('Subagent')));
       setTx(row.model, String(entry.model || '–'));
@@ -491,7 +515,8 @@ NV.output = {
 
     function makeCard(entry) {
       var session = String(entry.session || '');
-      var status = el('span', {class: 'nv-pill', 'data-nv-sub-state': '', 'data-state': 'stopped'});
+      var status = el('span', {class: 'nv-pill', 'data-nv-sub-state': ''});
+      var state = setPill(status, entry && entry.status);
       var focusText = el('span', {class: 'nv-out-focus-text'}, tr('Fokus'));
       var focusButton = el('button', {class: 'nv-btn nv-ghost', type: 'button',
         'data-nv-sub-focus': '', 'aria-label': tr('Subagent fokussieren'),
@@ -523,7 +548,8 @@ NV.output = {
         log, steerRow);
       var card = {node: node, log: log, status: status, focusButton: focusButton,
         focusText: focusText, expandButton: expandButton, expandText: expandText,
-        steerRow: steerRow, follow: follow, text: '', loading: false};
+        steerRow: steerRow, follow: follow, text: '', loading: false,
+        entry: entry, state: state, absent: 0};
       cards[session] = card;
       expanded[session] = false;
       makeSummaryRow(session);
@@ -555,7 +581,7 @@ NV.output = {
     function loadCardOutput(entry) {
       var session = String(entry.session || '');
       var card = cards[session];
-      if (!card || card.loading) return;
+      if (!card || card.loading || card.state === 'completed') return;
       card.loading = true;
       api('/api/subagent-output?name=' + encodeURIComponent(name)
         + '&session=' + encodeURIComponent(session)).then(function (data) {
@@ -566,13 +592,19 @@ NV.output = {
       }).catch(function () { card.loading = false; });
     }
 
+    /* GH-305: Ein einzelner Poll ohne Eintrag beendet keinen Subagenten.
+       Karten bleiben als „unklar“ mit einer Karenz von drei abwesenden Polls;
+       „abgeschlossen“ bleibt als Verlauf sichtbar. Nur ein terminal inaktiver
+       Lauf entfernt sofort alles. */
+    var SUB_ABSENT_LIMIT = 3;
+
     function pollAgents() {
       api('/api/subagents?name=' + encodeURIComponent(name)).then(function (data) {
         if (!alive()) return;
-        var entries = (data && data.subagents) || [];
-        var subsRunning = entries.filter(function (entry) {
-          return entry && entry.session && entry.status === 'running';
+        var entries = ((data && data.subagents) || []).filter(function (entry) {
+          return entry && entry.session;
         });
+        var runEnded = !!data && data.running === false;
         mainSession = String((data && data.session) || '');
         mainModel = String((data && data.model) || '');
         mainAgent = String((data && data.agent) || '');
@@ -580,28 +612,51 @@ NV.output = {
         syncContinue();
 
         var wanted = {};
-        subsRunning.forEach(function (entry) { wanted[String(entry.session)] = entry; });
-        Object.keys(cards).forEach(function (id) {
-          if (wanted[id]) return;
+        entries.forEach(function (entry) { wanted[String(entry.session)] = entry; });
+
+        function removeCard(id) {
           cards[id].node.remove();
           delete cards[id];
           delete expanded[id];
           if (summaryRows[id]) { summaryRows[id].node.remove(); delete summaryRows[id]; }
           if (focusTarget === id) focusTarget = '';
+        }
+
+        Object.keys(cards).forEach(function (id) {
+          if (runEnded) { removeCard(id); return; }
+          if (wanted[id]) { cards[id].absent = 0; return; }
+          /* Positiver Abschluss: der Verlaufseintrag darf verschwinden. */
+          if (cards[id].state === 'completed') { removeCard(id); return; }
+          cards[id].absent += 1;
+          if (cards[id].absent >= SUB_ABSENT_LIMIT) removeCard(id);
         });
-        subsRunning.forEach(function (entry) {
-          var session = String(entry.session);
-          var card = cards[session] || makeCard(entry);
-          if (!card.text && entry.output) setCardText(card, entry.output);
-          setTx(card.status, tr(entry.status === 'running' ? 'läuft' : 'gestoppt'));
-          card.status.setAttribute('data-state',
-            entry.status === 'running' ? 'running' : 'stopped');
-          syncSubRow(session, entry, entry.status);
-          if (card.node.parentNode !== subs) subs.append(card.node);
-        });
-        subs.hidden = subsRunning.length === 0;
+
+        if (!runEnded) {
+          entries.forEach(function (entry) {
+            var session = String(entry.session);
+            var card = cards[session] || makeCard(entry);
+            card.entry = entry;
+            card.absent = 0;
+            card.state = setPill(card.status, entry.status);
+            if (!card.text && entry.output) setCardText(card, entry.output);
+            syncSubRow(session, entry, entry.status);
+            if (card.node.parentNode !== subs) subs.append(card.node);
+            /* GH-305: Abgeschlossene Verlaufs-Karten nicht endlos neu laden. */
+            if (card.state !== 'completed') loadCardOutput(entry);
+          });
+          /* Abwesende Einträge innerhalb der Karenz bleiben als „unklar“
+             sichtbar; Fokus und Expanded-State werden nicht angetastet. */
+          Object.keys(cards).forEach(function (id) {
+            if (wanted[id]) return;
+            var card = cards[id];
+            if (!card) return;
+            card.state = setPill(card.status, 'unknown');
+            syncSubRow(id, card.entry || {}, 'unknown');
+          });
+        }
+
+        subs.hidden = Object.keys(cards).length === 0;
         applyFocus();
-        subsRunning.forEach(loadCardOutput);
       }).catch(function () { /* Liste bleibt beim letzten Stand */ });
     }
 
@@ -802,7 +857,8 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Setzt diese Sitzung fort.': 'Setzt diese Sitzung fort.',
       'Sitzung fortgesetzt.': 'Sitzung fortgesetzt.',
       'Sitzung nicht fortgesetzt.': 'Sitzung nicht fortgesetzt.',
-      'Sitzung nicht fortgesetzt: ': 'Sitzung nicht fortgesetzt: '
+      'Sitzung nicht fortgesetzt: ': 'Sitzung nicht fortgesetzt: ',
+      'wartet': 'wartet'
     },
     en: {
       'Ausgabe': 'Output',
@@ -856,7 +912,8 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Setzt diese Sitzung fort.': 'Resumes this session.',
       'Sitzung fortgesetzt.': 'Session resumed.',
       'Sitzung nicht fortgesetzt.': 'Session not resumed.',
-      'Sitzung nicht fortgesetzt: ': 'Session not resumed: '
+      'Sitzung nicht fortgesetzt: ': 'Session not resumed: ',
+      'wartet': 'waiting'
     }
   });
 }

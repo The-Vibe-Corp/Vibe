@@ -416,7 +416,14 @@ class ActiveListApiTest(OutputApiFixture):
     """The API used by the output view must not expose stale active cards."""
 
     def test_api_never_lists_a_finished_or_carried_over_subagent_as_active(self):
-        """Finished/carried-over child absent; concurrent child still active."""
+        """Finished/carried-over child absent; concurrent child stays visible.
+
+        GH-305: Dieses Fixture hat keinen opencode-Server und kein Kennwort,
+        also keine Live-Session-Daten. Der laufende Eintrag bleibt deshalb
+        sichtbar, wird aber als ``unknown`` projiziert statt als ``running``.
+        Die wesentlichen Zusagen — CHILD_A fehlt, CHILD_B ist vorhanden, die
+        historische Ausgabe bleibt — sind unverändert.
+        """
         self.register_run()
         self.feed([
             text_event(TICKET_1, "TICKET1-START-4711"),
@@ -440,7 +447,10 @@ class ActiveListApiTest(OutputApiFixture):
         self.assertIn(
             CHILD_B, by_session,
             "Der laufende Subagent des aktuellen Tickets fehlt: " + raw)
-        self.assertEqual("running", by_session[CHILD_B].get("status"), raw)
+        # GH-305: Ohne erreichbaren Server bleiben aktive Einträge sichtbar,
+        # aber mit unsicherem Status — kein verschleierter Abschluss und kein
+        # dauerhaftes „running“ ohne Beleg.
+        self.assertEqual("unknown", by_session[CHILD_B].get("status"), raw)
         self.assertIn(
             FINAL_A, self.log_path.read_text(encoding="utf-8"),
             "Die historische Ausgabe des beendeten Subagenten fehlt im Protokoll")
