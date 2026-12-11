@@ -56,6 +56,8 @@ PACKAGE_FILES = (
     "vibe_cli_sessions.py",
     "vibe_cli_usage.py",
     "vibe_costs.py",
+    # GH-295: Lesbares Demo-Projekt ohne Modellzugang.
+    "vibe_demo.py",
     "vibe_gates.py",
     "vibe_git.py",
     "vibe_github.py",
@@ -101,6 +103,8 @@ WEB_FILES = (
     "nova-widgets.js", "vibe.svg",
     # GH-294: Glossardaten/Glossarseite und Fehlerkarten mit stabilen Klassen.
     "nova-glossary.js", "nova-errors.js",
+    # GH-295: Demo-Knopf, Tour und schreibgeschützte Demo-Aktionen.
+    "nova-demo.js",
     # GH-149: ES-Module der Einstiegsdateien; folgen dem Modulgraphen.
     "i18n-core.js", "i18n-en-1.js", "i18n-en-2.js", "i18n-de-1.js", "i18n-de-2.js",
     "nova-core-base.js", "nova-core-shell.js",

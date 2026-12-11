@@ -395,6 +395,25 @@ class Paths:  # pylint: disable=too-many-instance-attributes
         return os.path.join(self.state, "models-cache.json")
 
     @property
+    def demo_project(self) -> str:
+        """Selbstständiges Demo-Projekt im Laufzeitbereich (GH-295)."""
+        return os.path.join(self.runtime, "demo-vibe")
+
+    @property
+    def demo_data(self) -> str:
+        """Sprachpakete des Demo-Projekts im installierten oder Quellstand.
+
+        Nach einer Installation liegen sie unter ``<install>/demo``; im
+        Quellbaum (und in Tests mit leerem ``VIBE_INSTALL``) unter
+        ``<source>/data/demo``.
+        """
+        if self.install:
+            installed = os.path.join(self.install, "demo")
+            if os.path.isdir(installed):
+                return installed
+        return os.path.join(self.source, "data", "demo")
+
+    @property
     def costs_file(self) -> str:
         """Nutzerpreise je Projekt im installierten Stand."""
         return os.path.join(self.install, "costs.json")

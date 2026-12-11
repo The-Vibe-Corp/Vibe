@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "language": "en",
+  "tickets": [
+    {
+      "id": "AP1",
+      "title": "Idea: ticket board with filters",
+      "type": "feature",
+      "state": "draft",
+      "description": "A fictional ticket for the demo. It shows a draft before work starts.",
+      "created": "2026-01-05T09:00:00+00:00",
+      "updated": "2026-01-05T09:00:00+00:00"
+    },
+    {
+      "id": "AP2",
+      "title": "Shorten column headings",
+      "type": "task",
+      "state": "open",
+      "description": "A fictional ticket for the demo. It waits openly for the next free slot.",
+      "created": "2026-01-05T09:05:00+00:00",
+      "updated": "2026-01-05T09:20:00+00:00"
+    },
+    {
+      "id": "AP3",
+      "title": "Explain empty columns kindly",
+      "type": "task",
+      "state": "in-progress",
+      "description": "A fictional ticket for the demo. It is currently being worked on.",
+      "created": "2026-01-05T09:10:00+00:00",
+      "updated": "2026-01-05T09:30:00+00:00"
+    },
+    {
+      "id": "AP4",
+      "title": "Prepare a print view",
+      "type": "task",
+      "state": "blocked",
+      "description": "A fictional ticket for the demo. It waits for a decision in the sample project.",
+      "blocked_reason": "The sample data is not agreed yet.",
+      "created": "2026-01-05T09:15:00+00:00",
+      "updated": "2026-01-05T09:40:00+00:00"
+    },
+    {
+      "id": "AP5",
+      "title": "Show the ticket board as an example",
+      "type": "feature",
+      "state": "done",
+      "description": "A fictional, finished ticket for the demo.\n\n## Acceptance criteria\n\n- [x] Five sample tickets cover every status column.\n- [x] The demo stays readable without model access.\n- [x] A finished run and a result card are visible.\n",
+      "commit": "a1b2c3d",
+      "test": "python3 -m unittest tests.unit.test_ticketboard -v",
+      "commits": 2,
+      "files": [
+        "src/ticketbrett.py",
+        "tests/unit/test_ticketboard.py"
+      ],
+      "created": "2026-01-05T09:20:00+00:00",
+      "updated": "2026-01-05T09:45:00+00:00"
+    }
+  ],
+  "results": {
+    "AP5": "The demo shows the ticket board with five fictional tickets and a finished result card. No models were called and no files outside the demo project were changed."
+  },
+  "run": {
+    "id": "demo-run-1",
+    "state": "finished",
+    "started": "2026-01-05T09:40:00+00:00",
+    "ended": "2026-01-05T09:42:00+00:00",
+    "exit_code": 0,
+    "note": "Sample run without model access: reviewed tickets, checked evidence, closed the demo.",
+    "log": [
+      "Demo run started (without model access).",
+      "Ticket AP5: acceptance criteria read.",
+      "Evidence a1b2c3d: two changes found.",
+      "Check command run: python3 -m unittest tests.unit.test_ticketboard -v",
+      "Result: 4 tests passed.",
+      "Demo run finished."
+    ]
+  }
+}

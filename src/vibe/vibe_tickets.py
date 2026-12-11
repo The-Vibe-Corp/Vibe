@@ -18,6 +18,7 @@ als ``TicketStoreConflict`` gemeldet, nie still überschrieben. Ungültiges
 JSON wird als ``ValueError`` gemeldet und nie still repariert.
 """
 
+import importlib
 import json
 import os
 import re
@@ -99,6 +100,23 @@ def load(project):
     return _tickets_from_snapshot(vibe_storage.read_snapshot(store_path(project)))
 
 
+def _refuse_demo_write(project):
+    """Lehnt Schreibzugriffe auf das Demo-Projekt ab (GH-295).
+
+    Das Demo-Modul wird erst zur Laufzeit geladen, damit dieser Speicher seine
+    eigenständige Importfläche behält und der Importgraph azyklisch bleibt.
+    """
+    try:
+        demo = importlib.import_module("vibe.vibe_demo")
+    except ModuleNotFoundError as error:
+        if error.name != "vibe.vibe_demo":
+            raise
+        # Ältere Installationen ohne Demo-Modul bleiben unverändert nutzbar.
+        return
+    if demo.is_demo_path(project):
+        raise demo.DemoReadOnlyError(demo.READ_ONLY_MESSAGE)
+
+
 def save(project, tickets, expected=None):
     """Schreibt den Ticketspeicher atomar; ``expected`` ist eine Prüfsumme.
 
@@ -106,6 +124,7 @@ def save(project, tickets, expected=None):
     Dokuments bleiben erhalten (Vorwärtskompatibilität, keine Datenvernichtung).
     Bei einer konkurrierenden Änderung wird ``TicketStoreConflict`` geworfen.
     """
+    _refuse_demo_write(project)
     path = store_path(project)
     snapshot = vibe_storage.read_snapshot(path)
     doc = _parse_document(snapshot.text, path) if snapshot.exists else {}
@@ -270,6 +289,7 @@ def _mutate_record(project, tid, change):
     ``change(record)`` liefert den geänderten Datensatz. Unbekannte Felder
     und Dokumenteigenschaften bleiben erhalten; ``updated`` wird gesetzt.
     """
+    _refuse_demo_write(project)
     tid = str(tid or "").strip()
     for _ in range(20):
         snapshot = vibe_storage.read_snapshot(store_path(project))
@@ -587,6 +607,7 @@ def add(
     ``GH-``-IDs sind Issue-Importen vorbehalten und werden hier abgelehnt.
     Liefert den normalisierten Datensatz inklusive ``created``/``updated``.
     """
+    _refuse_demo_write(project)
     tid = str(tid or "").strip()
     if tid.startswith("GH-"):
         raise ValueError("GH-IDs sind Issue-Importen vorbehalten: " + tid)
@@ -629,6 +650,7 @@ def update(project, tid, **fields):
     Erledigte Tickets sind gegen Titel-/Beschreibungsänderung geschützt; der
     Übergang nach ``done`` verlangt den Nachweis (Done-Invariante).
     """
+    _refuse_demo_write(project)
     tid = str(tid or "").strip()
     for _ in range(20):
         snapshot = vibe_storage.read_snapshot(store_path(project))
@@ -663,6 +685,7 @@ def close(project, tid):
     die Done-Invariante durchsetzen. Die übrigen Felder bleiben unverändert.
     Bereits geschlossene Tickets werden nicht erneut verändert.
     """
+    _refuse_demo_write(project)
     tid = str(tid or "").strip()
     for _ in range(20):
         snapshot = vibe_storage.read_snapshot(store_path(project))
@@ -691,6 +714,7 @@ def close(project, tid):
 
 def delete(project, tid):
     """Entfernt genau ein Ticket; erledigte Tickets sind geschützt."""
+    _refuse_demo_write(project)
     tid = str(tid or "").strip()
     for _ in range(20):
         snapshot = vibe_storage.read_snapshot(store_path(project))

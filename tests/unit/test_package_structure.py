@@ -46,6 +46,8 @@ PACKAGE_MODULES = (
     "vibe_cli_sessions",
     "vibe_cli_usage",
     "vibe_costs",
+    # GH-295: Lesbares Demo-Projekt ohne Modellzugang.
+    "vibe_demo",
     "vibe_gates",
     "vibe_git",
     "vibe_github",

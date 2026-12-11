@@ -2822,6 +2822,31 @@
    ],
    "datum": "2026-12-11",
    "grund": "GH-294 (Begriffshilfe und verstaendliche Fehler): Die neuen Dateien bin/web/nova-glossary.js und bin/web/nova-errors.js liefern die Begriffshilfe ueber NV.term samt Glossarseite und die Fehlerkarten mit stabilen Fehlerklassen; die uebrigen Aenderungen binden beide in Startseite, Glocke, Projekt-Held, Ticket-Ergebnis und Einrichtungszustand ein und reichen error_class/error_detail vom Lauf bis zur Oberflaeche durch. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert, die neuen Dateien aufgenommen."
+  },
+  {
+   "arbeitspaket": "GH-295",
+   "dateien": [
+    "bin/web/index.html",
+    "bin/web/nova-core-shell.js",
+    "bin/web/nova-demo.js",
+    "bin/web/nova-home.js",
+    "bin/web/nova-project-actions.js",
+    "bin/web/nova-project.js",
+    "bin/web/nova-setup.js",
+    "bin/web/nova.css",
+    "data/demo/de.json",
+    "data/demo/en.json",
+    "scripts/setup-vibe.py",
+    "src/vibe/vibe_demo.py",
+    "src/vibe/vibe_paths.py",
+    "src/vibe/vibe_projects.py",
+    "src/vibe/vibe_services.py",
+    "src/vibe/vibe_tickets.py",
+    "src/vibe/vibe_tmux.py",
+    "src/vibe/vibe_web.py"
+   ],
+   "datum": "2026-12-11",
+   "grund": "GH-295 (ON-7 Demo-Projekt ohne Modellzugang): neues Backendmodul src/vibe/vibe_demo.py legt ein selbststaendiges, nur lesbares Demo-Projekt unter <runtime>/demo-vibe aus den zweisprachigen Datenpaketen data/demo/de.json und data/demo/en.json an (fuenf Tickets in verschiedenen Zustaenden, abgeschlossener Beispiel-Lauf mit Log und Ergebniskarte) und entfernt ausschliesslich dieses Verzeichnis; src/vibe/vibe_paths.py, vibe_projects.py, vibe_services.py, vibe_tickets.py, vibe_tmux.py und vibe_web.py binden das Demo an Projektfindung, Laufzustand, Ergebniskarte, GET/POST /api/demo und einen stabilen demo_read_only-Schutz ein. Die Oberflaeche erhaelt bin/web/nova-demo.js mit Demo-Knoepfen, Fuenf-Stationen-Tour ueber die Begriffshilfe, Banner und deaktivierten Aktionen sowie Anpassungen in index.html, nova-core-shell.js, nova-home.js, nova-project.js, nova-project-actions.js, nova-setup.js und nova.css; scripts/setup-vibe.py liefert das neue Modul, die Sprachpakete und die Webdatei aus. Groesse und SHA-256 der geaenderten und neuen Programmdateien wurden aktualisiert, der Bereich data/demo neu aufgenommen."
   }
  ],
  "files": [
@@ -2876,9 +2901,9 @@
    "sha256": "3383b97b6b9a8c3e9435eb0d543eb24855f34ed42b964beee10027df822a126c"
   },
   {
-   "bytes": 5042,
    "path": "bin/web/index.html",
-   "sha256": "c1d41dfcfdf7570dfe478b6525dda2d5e7557c21546402fc3b3ff6050ba51936"
+   "bytes": 5101,
+   "sha256": "4ec82cf1de704e5d2f227a9d6a436946ee47004b26c57f8173190e47dddbada6"
   },
   {
    "bytes": 8567,
@@ -2906,9 +2931,9 @@
    "sha256": "a04b62994b3fab4d76b7b6fefe6b2091684c75a1c3e2cf662f6aedd2c7106bc4"
   },
   {
-   "bytes": 35611,
    "path": "bin/web/nova-core-shell.js",
-   "sha256": "b326d9d94dc9482c5c7c5f5f991cfaa1c2a720d2cfaaee45233e3eb9d1dfb6b0"
+   "bytes": 35974,
+   "sha256": "981fd4bde040a32378259c57d57d03897742d5e7e7c0a2fb9276f8835d4e2b6c"
   },
   {
    "bytes": 424,
@@ -2931,9 +2956,9 @@
    "sha256": "a6ede6505a2646d2c0b22f00ae288105d06fc27175534af421d3069fb2143e7a"
   },
   {
-   "bytes": 18134,
    "path": "bin/web/nova-home.js",
-   "sha256": "4c3055540a0fecbead2aa5bc8d5dcd62ddedffbb8d30721a0423e9bf8cac7e7c"
+   "bytes": 18863,
+   "sha256": "fa5c82fabb2e992785ffdec6ec1e292de88366123f20cd412a5b599ded34554e"
   },
   {
    "bytes": 10010,
@@ -2946,9 +2971,9 @@
    "sha256": "8e2982dc0a1ae12db6e12fa323822c941d49a570d39c201bb82433dde888abbe"
   },
   {
-   "bytes": 61527,
    "path": "bin/web/nova-project-actions.js",
-   "sha256": "52eb3e154078b2013612ca866f4ef940711e04322eb17a102f7dfd005caf272a"
+   "bytes": 61793,
+   "sha256": "16e5938fc1c19375313ec86c78eb52f53f428cc978d5670dea295bfefc58559d"
   },
   {
    "bytes": 15620,
@@ -2976,9 +3001,9 @@
    "sha256": "f33f2b145f73644ca6e9fb67b736d67b1a7f24e945551518948d3ab19b5ef275"
   },
   {
-   "bytes": 39097,
    "path": "bin/web/nova-project.js",
-   "sha256": "1be11a27c99c84e131f931c0fe8d23f7eb29d376a7a77c42134d189ee6efa4e2"
+   "bytes": 40139,
+   "sha256": "5999fc459627412b5bc7382d0714cb80e06d3ab6c5aceece5c6fdee311b46359"
   },
   {
    "bytes": 44735,
@@ -3001,9 +3026,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 143576,
    "path": "bin/web/nova-setup.js",
-   "sha256": "79bd5bca285ccc016744bfcc0a1f1c09b5983dd7679e0c262f49fd102d425a4a"
+   "bytes": 144009,
+   "sha256": "123e272b5cbec9d708ea6d9805e917dcf358d3133d4c6832d5b8d595c5477f95"
   },
   {
    "bytes": 39460,
@@ -3011,9 +3036,9 @@
    "sha256": "c79ca08d54246aad6afb6e71a26e735a2af623f923845e891baffe863c1eb023"
   },
   {
-   "bytes": 125321,
    "path": "bin/web/nova.css",
-   "sha256": "3b3a228181acb24383247a0d2e2dc84d22b0109fef334ef5b6cd868e14871684"
+   "bytes": 127896,
+   "sha256": "d915c556f976b456d6082411ccb73a6b1eb8d2144b9e666068422f62848205ab"
   },
   {
    "bytes": 332,
@@ -3036,9 +3061,9 @@
    "sha256": "9f317b2f8adaefc5763a28350baf5ec6f9502886e70133e233ad7a012ed9a881"
   },
   {
-   "bytes": 83076,
    "path": "scripts/setup-vibe.py",
-   "sha256": "9a4c0745b8372eec22849e8fdb051ea7d7ee950965fba5712cdaf7e4a37ead60"
+   "bytes": 83551,
+   "sha256": "659d037da29af7af7d776cd71cc397844da7304c759d8c21ca231f4e2ad4808f"
   },
   {
    "bytes": 377,
@@ -3176,9 +3201,9 @@
    "sha256": "3ffb9e845d794598131879699d67383dc8aa09b601f97e759e2527f6c36f3819"
   },
   {
-   "bytes": 28793,
    "path": "src/vibe/vibe_paths.py",
-   "sha256": "c701a170f32b5dd5485b5408f48349d3937dac8f9126b38302e6aa5b167c4b28"
+   "bytes": 29493,
+   "sha256": "ac53f8122af3ff59d9988615d7471f663f791924a9279b459c83617cf89e30a2"
   },
   {
    "bytes": 5908,
@@ -3186,9 +3211,9 @@
    "sha256": "d1ef1377ad67d57ddbc1acc7af5f62f53ff54b99e7ef9dfab0b52fc2d1449dbc"
   },
   {
-   "bytes": 16578,
    "path": "src/vibe/vibe_projects.py",
-   "sha256": "368c0e713b979020c9af95485ca0c8ca655404c3f92f6cad48b94c00d572c5a9"
+   "bytes": 17154,
+   "sha256": "b19149d55ea34290f54aafc5b3fa46951db78e526de80677d7ede772ceb4c66d"
   },
   {
    "bytes": 12213,
@@ -3231,9 +3256,9 @@
    "sha256": "df999f6ae110edf31efdc73191c7fb84eb756a9593e61629e8c848a4b21969bf"
   },
   {
-   "bytes": 31638,
    "path": "src/vibe/vibe_services.py",
-   "sha256": "026be9a214e2b57dd3c85d7af2afc06361c4a885943d36410e0c0017d84e3d6e"
+   "bytes": 32463,
+   "sha256": "fb1d445d5a4b30ba8eca14c24df15a608414ceef489eb367f1a7b5e95303145c"
   },
   {
    "bytes": 11504,
@@ -3261,14 +3286,14 @@
    "sha256": "ff0380d7ecf3565a124f7547ffa165a6b5a70edb4dd017bd6196dae9e5dce4b8"
   },
   {
-   "bytes": 30246,
    "path": "src/vibe/vibe_tickets.py",
-   "sha256": "fcc00004ebdfebde11ed46fb9d9749f19cb7850e31e352088ad82c5fb6d4135e"
+   "bytes": 31078,
+   "sha256": "04297f4cb8f8ed3886342fe17abfb21ac648f5131160c784ac5be17a7f508068"
   },
   {
-   "bytes": 12054,
    "path": "src/vibe/vibe_tmux.py",
-   "sha256": "4364fff8d676cb31674a6cf56f15de5f967a7d56e24c9af0f1390a2bb669d10f"
+   "bytes": 12996,
+   "sha256": "914ab9e4df1aa0b02c646dbf51d5c695c6cebd2638c5829260dedec414d2d8b4"
   },
   {
    "bytes": 11635,
@@ -3291,9 +3316,9 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "bytes": 174849,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "c153d1dc226d81eef57316028fec283f8b2c23f234d528817ef349a203c42717"
+   "bytes": 179972,
+   "sha256": "71c4e915f018a08e2633ddc9c97026d5b39e2f215fa33b7aa8dbd5779a33e243"
   },
   {
    "bytes": 359,
@@ -3424,6 +3449,26 @@
    "bytes": 622,
    "path": "templates/web/AGENTS.md",
    "sha256": "250c63bccf5cacdeccce7b4dead7d31beb563001a08bd029acdb770f0ddae019"
+  },
+  {
+   "path": "bin/web/nova-demo.js",
+   "bytes": 24003,
+   "sha256": "693cdcc2ab890f4027184b9cd81a156eea35719491d8c2e35ee961011a6c6cc0"
+  },
+  {
+   "path": "src/vibe/vibe_demo.py",
+   "bytes": 9052,
+   "sha256": "7de35d6f4b98e2641a0491cb77fc40608e921db7731be5e4b5504ded13b358ac"
+  },
+  {
+   "path": "data/demo/de.json",
+   "bytes": 2938,
+   "sha256": "e62c49527520175f5edd46a580a02ce4edf01c3dd836af4adc642a128f2a7e7d"
+  },
+  {
+   "path": "data/demo/en.json",
+   "bytes": 2831,
+   "sha256": "b10417dae1f269bc1a2b4849d23739064e77855def56d0bb82c60f8669ea4fb3"
   }
  ],
  "hinweis": "SHA-256 der übernommenen Programmdateien. Beabsichtigte Änderungen an diesen Dateien sind nur zulässig, wenn dieser Eintrag im selben Arbeitspaket aktualisiert und begründet wird. Laufzeitdaten, Sicherungen und Geheimnisse sind nicht Bestandteil des Imports.",
@@ -3433,6 +3478,7 @@
   "bin",
   "src/vibe",
   "data/models.json",
+  "data/demo",
   "templates",
   "scripts/setup-vibe.py",
   "setup-vibe.cmd",

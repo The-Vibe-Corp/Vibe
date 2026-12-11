@@ -7,7 +7,7 @@ Die Funktionen beziehen ihren Zustand direkt aus ``vibe_projects``,
 import os
 import shlex
 
-from vibe import vibe_github, vibe_packages, vibe_paths, vibe_runs
+from vibe import vibe_demo, vibe_github, vibe_packages, vibe_paths, vibe_runs
 from vibe.vibe_git import run
 from vibe.vibe_github import github_env_path
 from vibe.vibe_projects import _real, _write_text_atomic, ppath, project_map, safe
@@ -49,6 +49,8 @@ def child_exports(paths=None):
 
 def logpath(name, kind="run"):
     vibe_paths.current()
+    if kind == "run" and vibe_demo.is_demo_project(name):
+        return vibe_demo.run_log_path()
     return os.path.join(
         vibe_paths.current().runtime,
         run_key(name) + (".verify.log" if kind == "verify" else ".log"),
@@ -215,6 +217,26 @@ def run_state(name):
     project = _real(ppath(name))
     registry = run_registry()
     record = registry.latest(project=project)
+    if not record and vibe_demo.is_demo_project(name):
+        # GH-295: Die Demo hat keinen echten Lauf. Ein fertiger Beispiel-Lauf
+        # aus dem Demo-Projekt ersetzt Register und tmux-Abfrage vollständig.
+        demo_run = vibe_demo.run_record()
+        if demo_run:
+            log = vibe_demo.run_log_path()
+            return {
+                "run_id": demo_run.get("id"),
+                "state": "finished",
+                "running": False,
+                "started": True,
+                "agent": "",
+                "session": demo_run.get("session") or "",
+                "log": log,
+                "verify_log": log,
+                "exit_code": demo_run.get("exit_code", 0),
+                "error_class": "",
+                "error_detail": "",
+                "note": demo_run.get("note", ""),
+            }
     live = tmux_has_session(name)
     if record:
         state = record.get("state") or "running"

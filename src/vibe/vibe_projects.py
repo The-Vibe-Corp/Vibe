@@ -11,7 +11,7 @@ import sys
 import time
 from typing import Any
 
-from vibe import vibe_paths, vibe_storage, vibe_tickets
+from vibe import vibe_demo, vibe_paths, vibe_storage, vibe_tickets
 
 BAD_ROOTS = {
     "/",
@@ -133,6 +133,11 @@ def _project_key(name, root, taken):
     return key
 
 
+def refresh():
+    """Verwirft den Projekt-Cache (z. B. nach Anlegen/Entfernen der Demo)."""
+    _pm.clear()
+
+
 def project_map():
     if _pm.get("t", 0) > time.time() - 2:
         return _pm["m"]
@@ -146,6 +151,11 @@ def project_map():
     for real in sorted(found, key=lambda item: (found[item][1], found[item][2], item)):
         path, name, root = found[real]
         m[_project_key(name, root, m)] = path
+    # GH-295: Das Demo-Projekt ist auffindbar, solange es existiert, und wird
+    # nie als Entwicklungsordner gespeichert. Ein echtes Projekt gleichen
+    # Namens hat Vorrang.
+    if vibe_demo.DEMO_NAME not in m and vibe_demo.is_demo_project(vibe_demo.DEMO_NAME):
+        m[vibe_demo.DEMO_NAME] = vibe_demo.demo_path()
     _pm["t"], _pm["m"] = time.time(), m
     return m
 
@@ -203,7 +213,10 @@ def set_env_values(name, values, quote=True):
     reine Zahlen und ``ask``/``off`` brauchen keine Quotierung und der
     Abnahmetest verlangt die Zeilenform ``SCHLUESSEL=WERT``).
     """
-    fp = os.path.join(ppath(name), ".vibe", "project.env")
+    project = ppath(name)
+    if vibe_demo.is_demo_path(project):
+        raise vibe_demo.DemoReadOnlyError(vibe_demo.READ_ONLY_MESSAGE)
+    fp = os.path.join(project, ".vibe", "project.env")
     snapshot = vibe_storage.read_snapshot(fp)
     if not snapshot.exists:
         raise ValueError("Nicht für vibe vorbereitet: " + fp)

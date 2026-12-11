@@ -910,6 +910,10 @@ function nvpOpenTicketDetail(name, token, row, kind) {
   body.append(resultCard, actions, error);
   var open = function () {
     NV.context.open({title: title, content: body});
+    /* GH-295: Die Ergebniskarte steht im Kontext-Panel außerhalb von
+       ``main``. Der Schreibschutz wird deshalb am Detailinhalt selbst
+       gesetzt, sobald das Panel ihn zeigt. */
+    if (window.NV && NV.demo && NV.demo.isProject(name)) NV.demo.lock(body);
   };
   if (resultCard && resultCard.__nvReady) {
     resultCard.__nvReady.then(open, open);

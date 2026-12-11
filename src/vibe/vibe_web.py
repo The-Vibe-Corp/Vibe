@@ -29,6 +29,7 @@ from vibe import (
     vibe_chat,
     vibe_cli,
     vibe_costs,
+    vibe_demo,
     vibe_distro,
     vibe_gates,
     vibe_github,
@@ -980,6 +981,22 @@ def known(n):
     return n
 
 
+def demo_refusal(message):
+    """Envelope-Ablehnung einer schreibenden Aktion auf dem Demo-Projekt.
+
+    Der stabile Code steht zusätzlich oben in der Antwort, damit die
+    Oberfläche ihn ohne Textvergleich auswerten kann (GH-295).
+    """
+    return (
+        False,
+        message,
+        {
+            "code": "demo_read_only",
+            "error": {"code": "demo_read_only", "message": message},
+        },
+    )
+
+
 def known_scope(s):
     """Erlaubt nur 'global' oder ein bekanntes Projekt."""
     if s != "global":
@@ -1391,6 +1408,7 @@ GET_ROUTES = {
     "/api/health": Route("_get_health", public=True),
     "/api/security": Route("_get_security"),
     "/api/language": Route("_get_language"),
+    "/api/demo": Route("_get_demo"),
     "/api/ui_settings": Route("_get_ui_settings"),
     "/api/settings": Route("_get_settings"),
     "/api/projects": Route("_get_projects"),
@@ -1435,6 +1453,7 @@ POST_ROUTES = {
     "/api/ui_settings": Route("_post_ui_settings", envelope=False),
     "/api/settings": Route("_post_settings", envelope=False),
     "/api/language": Route("_post_language", envelope=False),
+    "/api/demo": Route("_post_demo", envelope=False),
     "/api/sessions": Route("_post_sessions"),
     "/api/teams": Route("_post_teams", envelope=False),
     "/api/project-team": Route("_post_project_team", envelope=False),
@@ -1753,6 +1772,10 @@ class H(BaseHTTPRequestHandler):
     def _get_language(self, _q):
         # AP21 v2: globale Sprache (auth wie die uebrigen APIs).
         return self._send(200, {"ok": True, **language_data()})
+
+    def _get_demo(self, _q):
+        # GH-295: Zustand des nur lesbaren Demo-Projekts.
+        return self._send(200, {"ok": True, "read_only": True, **vibe_demo.status()})
 
     def _get_ui_settings(self, _q):
         # F34: Anzeigewährung (auth wie die uebrigen APIs).
@@ -2237,6 +2260,23 @@ class H(BaseHTTPRequestHandler):
             return self._error(500, "internal_error", "ui.json ist nach dem Speichern nicht lesbar")
         return self._send(200, {"ok": True, "language": value, "message": "Sprache gespeichert"})
 
+    def _post_demo(self, body):
+        """POST /api/demo: Demo anlegen oder entfernen (nur diese beiden)."""
+        action = body.get("action")
+        if action == "create":
+            result = vibe_demo.create(language=body.get("language"))
+        elif action == "remove":
+            result = vibe_demo.remove()
+        else:
+            result = {
+                "ok": False,
+                "code": "unknown_action",
+                "message": "Unbekannte Aktion für /api/demo: " + str(action),
+            }
+        if action in ("create", "remove"):
+            vibe_projects.refresh()
+        return self._send(200, {**result, "read_only": True})
+
     def _post_security(self, body):
         extra = {}
         # AP13: Zugriffssicherheit je Aktion ändern. Validierung
@@ -2451,6 +2491,15 @@ class H(BaseHTTPRequestHandler):
         return self._send(200, team_result(ok, message))
 
     def _post_project_team(self, body):
+        if vibe_demo.is_demo_project(str(body.get("name") or "")):
+            return self._send(
+                200,
+                {
+                    "ok": False,
+                    "code": "demo_read_only",
+                    "message": vibe_demo.READ_ONLY_MESSAGE,
+                },
+            )
         try:
             name = known(str(body.get("name") or ""))
             team = body.get("team")
@@ -2476,6 +2525,16 @@ class H(BaseHTTPRequestHandler):
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name):
             msg = "Name: nur a-z, 0-9, _ und -"
             return False, msg, {"error": {"code": "name_invalid", "message": msg}}
+        if name == vibe_demo.DEMO_NAME and vibe_demo.is_demo_project(name):
+            msg = "Das Demo-Projekt 'demo-vibe' existiert bereits."
+            return (
+                False,
+                msg,
+                {
+                    "code": "demo_conflict",
+                    "error": {"code": "demo_conflict", "message": msg},
+                },
+            )
         typ = body.get("type", "generic")
         if typ not in vibe.types():
             msg = f"Unbekannter Typ '{typ}'. Vorhanden: {', '.join(vibe.types())}"
@@ -2542,6 +2601,15 @@ class H(BaseHTTPRequestHandler):
     def _post_package(self, body):
         # AP4 (T-G1): PR-only-Paket abschließen. Fachfehler werden als
         # 200 {"ok": false, "message": …} geliefert (Vertrag der neuen UI).
+        if vibe_demo.is_demo_project(str(body.get("name") or "")):
+            return self._send(
+                200,
+                {
+                    "ok": False,
+                    "code": "demo_read_only",
+                    "message": vibe_demo.READ_ONLY_MESSAGE,
+                },
+            )
         name = known(body.get("name", ""))
         if body.get("action") != "close":
             result = {
@@ -2557,6 +2625,8 @@ class H(BaseHTTPRequestHandler):
     def _post_ticket(self, body):
         # GH-226: Team-Endpunkte melden Fachfehler wie /api/gates als
         # 200 {"ok": false, "message": …}.
+        if vibe_demo.is_demo_project(str(body.get("name") or "")):
+            return demo_refusal(vibe_demo.READ_ONLY_MESSAGE)
         if body.get("action") == "team":
             try:
                 name = known(str(body.get("name") or ""))
@@ -2819,6 +2889,8 @@ class H(BaseHTTPRequestHandler):
 
     def _post_priority(self, body):
         name = body.get("name", "")
+        if vibe_demo.is_demo_project(name):
+            return demo_refusal(vibe_demo.READ_ONLY_MESSAGE)
         known(name)
         extra = {}
         # AP11: Priorisierung setzen oder leeren; die Antwort enthält
@@ -2853,6 +2925,8 @@ class H(BaseHTTPRequestHandler):
 
     def _post_rights(self, body):
         name = body.get("name", "")
+        if vibe_demo.is_demo_project(name):
+            return demo_refusal(vibe_demo.READ_ONLY_MESSAGE)
         known(name)
         extra = {}
         act = body.get("action")
@@ -2893,6 +2967,8 @@ class H(BaseHTTPRequestHandler):
 
     def _post_sandbox(self, body):
         name = body.get("name", "")
+        if vibe_demo.is_demo_project(name):
+            return demo_refusal(vibe_demo.READ_ONLY_MESSAGE)
         known(name)
         extra = {}
         act = body.get("action")
@@ -2922,6 +2998,10 @@ class H(BaseHTTPRequestHandler):
 
     # ---------- Läufe, Sitzungen und Steuerung ----------
     def _post_sessions(self, body):
+        if body.get("action") == "continue" and vibe_demo.is_demo_project(
+            str(body.get("name") or "")
+        ):
+            return demo_refusal(vibe_demo.AGENT_MESSAGE)
         if body.get("action") != "continue":
             # AP22: CLI-Parität zu `vibe sessions limit N`. 'continue' läuft
             # unverändert im Generic-Handler; alles andere (limit samt
@@ -2989,6 +3069,8 @@ class H(BaseHTTPRequestHandler):
 
     def _post_run(self, body):
         name = body.get("name", "")
+        if vibe_demo.is_demo_project(name):
+            return demo_refusal(vibe_demo.AGENT_MESSAGE)
         known(name)
         try:
             configured = vibe.verify_command(name, "package") or vibe.verify_command(name, "full")
@@ -3010,12 +3092,16 @@ class H(BaseHTTPRequestHandler):
 
     def _post_stop(self, body):
         name = body.get("name", "")
+        if vibe_demo.is_demo_project(name):
+            return demo_refusal(vibe_demo.READ_ONLY_MESSAGE)
         known(name)
         ok, msg = vibe_services.capture(vibe.cmd_stop, name, body.get("run_id") or None)
         return ok, msg, {}
 
     def _post_verify(self, body):
         name = body.get("name", "")
+        if vibe_demo.is_demo_project(name):
+            return demo_refusal(vibe_demo.AGENT_MESSAGE)
         known(name)
         mode = body.get("mode")
         if mode not in vibe.VERIFY_MODES:
@@ -3041,6 +3127,8 @@ class H(BaseHTTPRequestHandler):
         Kein Zweig führt ein gespeichertes Makro aus.
         """
         name = body.get("name", "")
+        if vibe_demo.is_demo_project(name):
+            return demo_refusal(vibe_demo.READ_ONLY_MESSAGE)
         known(name)
         project = vibe.ppath(name)
         action = body.get("action")
@@ -3077,12 +3165,16 @@ class H(BaseHTTPRequestHandler):
 
     def _post_init(self, body):
         name = body.get("name", "")
+        if vibe_demo.is_demo_project(name):
+            return demo_refusal(vibe_demo.READ_ONLY_MESSAGE)
         known(name)
         ok, msg = vibe_services.capture(vibe.cmd_init, name, body.get("type") or None)
         return ok, msg, {}
 
     def _post_steer(self, body):
         name = body.get("name", "")
+        if vibe_demo.is_demo_project(name):
+            return demo_refusal(vibe_demo.AGENT_MESSAGE)
         known(name)
         # AP14: Mit session-Adresse den Subagenten ansteuern.
         ok, msg = steer_project(name, body.get("text", ""), body.get("session") or None)
@@ -3090,6 +3182,8 @@ class H(BaseHTTPRequestHandler):
 
     def _post_continue(self, body):
         name = body.get("name", "")
+        if vibe_demo.is_demo_project(name):
+            return demo_refusal(vibe_demo.AGENT_MESSAGE)
         known(name)
         # AP14: Letzten Lauf desselben Projekts fortsetzen.
         ok, msg = start_continue(name)
@@ -3097,6 +3191,8 @@ class H(BaseHTTPRequestHandler):
 
     def _post_pause(self, body):
         name = body.get("name", "")
+        if vibe_demo.is_demo_project(name):
+            return demo_refusal(vibe_demo.READ_ONLY_MESSAGE)
         known(name)
         extra = {}
         act = body.get("action") or "on"
@@ -3116,6 +3212,15 @@ class H(BaseHTTPRequestHandler):
         return ok, msg, extra
 
     def _post_gates(self, body):
+        if vibe_demo.is_demo_project(str(body.get("project") or "")):
+            return self._send(
+                200,
+                {
+                    "ok": False,
+                    "code": "demo_read_only",
+                    "message": vibe_demo.READ_ONLY_MESSAGE,
+                },
+            )
         if "values" in body:
             result = _gates_batch_set(body.get("project") or None, body.get("values"))
         else:
@@ -3158,7 +3263,10 @@ class H(BaseHTTPRequestHandler):
 
     def _post_project_agents(self, body):
         extra = {}
-        project = known(body.get("name", ""))
+        raw = body.get("name", "")
+        if vibe_demo.is_demo_project(raw):
+            return demo_refusal(vibe_demo.READ_ONLY_MESSAGE)
+        project = known(raw)
         try:
             vibe.project_agent_set(
                 project,
@@ -3461,6 +3569,8 @@ class H(BaseHTTPRequestHandler):
 
     def _post_autonomous(self, body):
         name = body.get("name", "")
+        if vibe_demo.is_demo_project(name):
+            return demo_refusal(vibe_demo.READ_ONLY_MESSAGE)
         known(name)
         extra = {}
         act = body.get("action") or "status"
@@ -3506,6 +3616,13 @@ class H(BaseHTTPRequestHandler):
 
     def _post_guide(self, body):
         name = body.get("name", "")
+        if vibe_demo.is_demo_project(name):
+            message = (
+                vibe_demo.AGENT_MESSAGE
+                if body.get("action") == "agent"
+                else vibe_demo.READ_ONLY_MESSAGE
+            )
+            return demo_refusal(message)
         known(name)
         extra = {}
         act = body.get("action") or "save"
@@ -3555,6 +3672,13 @@ class H(BaseHTTPRequestHandler):
     def _post_result(self, body):
         """POST /api/result: Entwurf übernehmen, verwerfen oder Agent starten."""
         name = body.get("name", "")
+        if vibe_demo.is_demo_project(name):
+            message = (
+                vibe_demo.AGENT_MESSAGE
+                if body.get("action") == "agent"
+                else vibe_demo.READ_ONLY_MESSAGE
+            )
+            return demo_refusal(message)
         known(name)
         tid = str(body.get("id") or "")
         path = vibe.ppath(name)
@@ -3593,6 +3717,8 @@ class H(BaseHTTPRequestHandler):
 
     def _post_agents_file(self, body):
         name = body.get("name", "")
+        if vibe_demo.is_demo_project(name):
+            return demo_refusal(vibe_demo.READ_ONLY_MESSAGE)
         known(name)
         extra = {}
         act = body.get("action") or "save"
@@ -3981,6 +4107,8 @@ STATIC_FILES = {
     # GH-294: Begriffshilfe und verständliche Fehler (stabile Klassen).
     "/static/nova-glossary.js": ("web/nova-glossary.js", "application/javascript"),
     "/static/nova-errors.js": ("web/nova-errors.js", "application/javascript"),
+    # GH-295: Demo-Knopf, Tour und schreibgeschützte Demo-Aktionen.
+    "/static/nova-demo.js": ("web/nova-demo.js", "application/javascript"),
     # ES-Module der Sprachdateien und der aufgeteilten Nova-Dateien.
     # Weiterhin eine explizite Freigabeliste.
     "/static/i18n-core.js": ("web/i18n-core.js", "application/javascript"),

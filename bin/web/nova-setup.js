@@ -642,7 +642,14 @@ NV.views.setup = function setup(context, token) {
   var runError = el('div', {class: 'nv-form-error nv-setup-run-error',
     'data-nv-setup-run-error': '', role: 'alert',
     'aria-live': 'assertive', hidden: ''});
-  var runRow = el('div', {class: 'nv-setup-run'}, run, runHint);
+  /* GH-295: Die Demo braucht weder OpenCode noch einen Anbieter. Der Knopf
+     steht deshalb immer neben dem eigentlichen Run und bleibt bedienbar,
+     auch wenn der Run-Schritt noch nicht eingerichtet ist. */
+  var demoOpen = el('button', {class: 'nv-btn nv-secondary', type: 'button',
+    'data-nv-demo-open': '', on: {click: function () {
+      if (window.NV && NV.demo) NV.demo.open();
+    }}}, tr('Demo ansehen'));
+  var runRow = el('div', {class: 'nv-setup-run'}, run, runHint, demoOpen);
   var runArea = el('div', {class: 'nv-setup-run-area'}, runNote, runRow, runError);
 
   NV_SETUP_STEPS.forEach(function (id) {
