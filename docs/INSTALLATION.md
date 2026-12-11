@@ -82,7 +82,7 @@ The setup assistant runs at `#/setup` and guides you through six steps: System c
 
 ### 1. System check
 
-The step shows `vibe doctor` in two groups: **mandatory** (for example Python, write access to the workspace, port, Git, OpenCode) and **optional** (for example KVM, Android, containers). Each failed row names a hint and a copyable remedy. Missing system packages open a guided transition with the install command for the detected distribution, for example `sudo dnf install -y git tmux util-linux curl`. "Check again" re-reads the environment.
+The step shows `vibe doctor` in two groups: **mandatory** (for example Python, write access to the workspace, port, Git, OpenCode, the `cryptography` Python package for the key vault) and **optional** (for example Java and free disk space). Each failed row names a hint and a copyable remedy. Missing system packages open a guided transition with the install command for the detected distribution, for example `sudo dnf install -y git tmux util-linux curl`. "Check again" re-reads the environment.
 
 ### 2. OpenCode
 
