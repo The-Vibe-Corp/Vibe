@@ -99,6 +99,20 @@ Ist `$VIBE` nicht gesetzt, schlägt der Installer den dokumentierten Standard-Wo
 
 Nach erfolgreicher Installation startet der Installer Vibe, wartet auf `/api/health` und öffnet den Browser unter `http://127.0.0.1:8787/#/setup`. Schlägt der Start fehl, nennt die Abschlussmeldung diese Adresse zum manuellen Öffnen. Mit `--no-start` entfallen Start und Browser.
 
+### Geführte Übergänge
+
+An drei Stellen muss der Nutzer Vibe verlassen. Dort zeigt der Assistent eine Übergangskarte mit demselben Aufbau: Warum Vibe den Schritt nicht selbst erledigen kann, was zu tun ist, eine Aktion (Seite öffnen oder Befehl kopieren), woran der Erfolg zu erkennen ist, ein Knopf „Ich bin fertig, jetzt prüfen“, Hilfe bei Problemen und die Möglichkeit, den Schritt zu überspringen und später fortzusetzen.
+
+1. **Dashboard und Installer:** README und Installer-Ausgabe nennen je Betriebssystem die Checkliste (Terminal, Python, Git, Installationsbefehl kopieren). Der Installer prüft Python und Git zuerst, fragt vor jeder Werkzeuginstallation nach Zustimmung und öffnet am Ende den Browser. Vor dem ersten Start kann Vibe selbst nicht führen; diese Führung besteht aus README und Installer-Ausgabe.
+2. **Anbieter-Schlüssel:** In Zustand D des OpenCode-Schritts führt die Karte zu Anbieterseite, Anmeldung, bei Bedarf Abrechnung, Schlüssel erzeugen und kopieren, zurück zu Vibe und Einfügen. Links stammen nur aus der erlaubten Liste; die Karte liest niemals die Zwischenablage und speichert einen Schlüssel nur nach ausdrücklicher Eingabe im verschlüsselten Tresor.
+3. **Systempakete:** Fehlt ein Pflichtpaket, nennt die Karte den kopierbaren Befehl für den erkannten Paketmanager (z. B. `dnf`, `apt`, `pacman`, `brew`, `winget`). Auf unveränderlichen Systemen wie Bazzite verweist sie auf Container, Toolbx oder Distrobox statt auf einen Host-Befehl. Vibe hebt nie selbst Rechte an: kein `sudo` aus der Weboberfläche.
+
+Rückkehr: Beim Wechsel zurück in den Browser-Tab prüft Vibe den Zustand sofort (`visibilitychange`) und während die Karte sichtbar ist alle fünf Sekunden; bei verstecktem Tab pausiert die Prüfung. „Ich bin fertig, jetzt prüfen“ löst dieselbe Prüfung aus. Ein erledigter Schritt wird als erledigt angezeigt, ein offener bleibt „wartet auf externe Aktion“.
+
+Überspringen und Fortsetzen: „Später fortsetzen“ markiert die Karte als wartend auf eine externe Aktion (gespeichert als `waiting` im Setup-Fortschritt `<Daten>/setup.json`) und überlebt Neuladen und Neustart. „Fortsetzen“ entfernt diesen Eintrag wieder. Gespeichert werden nur Zustand und Zeitstempel, keine Zugangsdaten.
+
+Grenzen: Vibe öffnet nur Links aus der erlaubten Anbieterliste in einem neuen Tab (`rel="noopener noreferrer"`), führt keine privilegierten Befehle selbst aus und liest keine Zwischenablage. Die Kartentexte liegen als Datenpakete in `data/guides/<id>.<lang>.json` in Deutsch und Englisch vor und nennen „Stand“ sowie den Hinweis „Die Anbieterseite kann sich ändern.“
+
 ### Die sechs Schritte
 
 <img src="features/GH-296-assistent.png" alt="Einrichtungsassistent am Desktop in englischer Oberfläche mit den sechs Schritten vom Systemcheck bis zum ersten Arbeitspaket" width="900">

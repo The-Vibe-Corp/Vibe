@@ -414,6 +414,20 @@ class Paths:  # pylint: disable=too-many-instance-attributes
         return os.path.join(self.source, "data", "demo")
 
     @property
+    def guides_data(self) -> str:
+        """Sprachpakete der Übergangskarten im installierten oder Quellstand.
+
+        Nach einer Installation liegen sie unter ``<install>/guides``; im
+        Quellbaum (und in Tests mit leerem ``VIBE_INSTALL``) unter
+        ``<source>/data/guides``. GH-297.
+        """
+        if self.install:
+            installed = os.path.join(self.install, "guides")
+            if os.path.isdir(installed):
+                return installed
+        return os.path.join(self.source, "data", "guides")
+
+    @property
     def costs_file(self) -> str:
         """Nutzerpreise je Projekt im installierten Stand."""
         return os.path.join(self.install, "costs.json")

@@ -73,6 +73,8 @@ PACKAGE_FILES = (
     "vibe_git.py",
     "vibe_github.py",
     "vibe_guide.py",
+    # GH-297: geführte Übergangskarten, von vibe_web importiert.
+    "vibe_guides.py",
     "vibe_harness.py",
     "vibe_issues.py",
     "vibe_keys.py",
@@ -2213,6 +2215,111 @@ class SetupHarnessTest(unittest.TestCase):
         self.assertEqual(
             commands,
             [["npm", "install", "-g", "--ignore-scripts", "@earendil-works/pi-coding-agent"]],
+        )
+
+
+class InstallerGuideTest(CliFlowTest):
+    """GH-297: Der Installer führt vor dem Dashboard durch die Voraussetzungen.
+
+    Die Karteninhalte kommen aus ``data/guides/dashboard.<lang>.json``; die
+    Checkliste richtet sich nach der erkannten Plattform, nicht nach der
+    UI-Sprache. Fehlt die Datei, bleibt die bisherige Ausgabe erhalten.
+    """
+
+    def guide(self, lang):
+        path = REPO / "data" / "guides" / f"dashboard.{lang}.json"
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def guide_output(self, lang, platform):
+        code, output, _ = self.run_main(
+            ["--yes", "--lang", lang, "--vibe", str(self.vibe), "--no-register"],
+            which=lambda name: "/fake/" + name,
+            platform=platform,
+            environ_extra={"LANG": lang + "_DE.UTF-8" if lang == "de" else "en_US.UTF-8"},
+        )
+        self.assertEqual(code, 0, output)
+        return output
+
+    def test_german_guide_text_comes_from_the_data_package(self):
+        data = self.guide("de")
+        output = self.guide_output("de", platform_info(os_release={"ID": "ubuntu"}))
+
+        self.assertIn(data["why"], output)
+        self.assertIn(data["success"], output)
+
+    def test_english_guide_text_comes_from_the_data_package(self):
+        data = self.guide("en")
+        output = self.guide_output("en", platform_info(os_release={"ID": "ubuntu"}))
+
+        self.assertIn(data["why"], output)
+        self.assertIn(data["success"], output)
+
+    def test_linux_checklist_is_platform_specific(self):
+        data = self.guide("de")
+        output = self.guide_output("de", platform_info(os_release={"ID": "ubuntu"}))
+
+        checklist = data["platforms"]["linux"]["checklist"]
+        self.assertTrue(any(item in output for item in checklist), output)
+
+    def test_windows_checklist_is_platform_specific(self):
+        data = self.guide("de")
+        output = self.guide_output("de", platform_info(system="Windows"))
+
+        checklist = data["platforms"]["windows"]["checklist"]
+        self.assertTrue(any(item in output for item in checklist), output)
+
+    def test_macos_checklist_is_platform_specific(self):
+        data = self.guide("de")
+        output = self.guide_output("de", platform_info(system="Darwin"))
+
+        checklist = data["platforms"]["macos"]["checklist"]
+        self.assertTrue(any(item in output for item in checklist), output)
+
+    def test_missing_guide_data_does_not_crash_the_installer(self):
+        """Ohne ``data/guides`` bleibt der Installer lauffähig."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        scripts = root / "scripts"
+        scripts.mkdir()
+        script = scripts / "setup-vibe.py"
+        script.write_text(SETUP.read_text(encoding="utf-8"), encoding="utf-8")
+        # Der Installer liest die Daten relativ zu seinem eigenen Stand.
+        (root / "src").symlink_to(REPO / "src", target_is_directory=True)
+        self.assertFalse((root / "data" / "guides").exists())
+
+        loader = importlib.machinery.SourceFileLoader(
+            "setup_vibe_without_guides", str(script)
+        )
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        fallback = importlib.util.module_from_spec(spec)
+        loader.exec_module(fallback)
+
+        out = io.StringIO()
+        code = fallback.main(
+            ["--yes", "--lang", "de", "--vibe", str(self.vibe),
+             "--install", str(self.vibe / "_toolchain"),
+             "--logs", str(self.vibe / "_logs"),
+             "--no-start", "--no-register"],
+            input_fn=lambda prompt: "",
+            output=lambda text="": out.write(str(text) + "\n"),
+            which=lambda name: "/fake/" + name,
+            runner=self.runner,
+            platform_info=platform_info(os_release={"ID": "ubuntu"}),
+            home=self.home,
+            kit=self.kit,
+            interactive=False,
+            is_root=False,
+            has_sudo=True,
+            environ=hermetic_environ(
+                self.home, os.environ.get("PATH", ""), {"LANG": "de_DE.UTF-8"}
+            ),
+        )
+
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertTrue(
+            COMPLETION_DE in out.getvalue() or COMPLETION_EN in out.getvalue(),
+            out.getvalue(),
         )
 
 

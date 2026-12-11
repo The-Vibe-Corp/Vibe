@@ -1,0 +1,106 @@
+{
+  "schema": 1,
+  "id": "packages",
+  "lang": "en",
+  "stand": "2026-12-11",
+  "title": "Install system packages with administrator rights",
+  "why": "Vibe must not raise administrator rights from the browser. Therefore the card shows the matching command that you run yourself in the terminal.",
+  "duration": "about 5 minutes",
+  "steps": [
+    {
+      "title": "Open a terminal",
+      "text": "Open the terminal for your operating system. The matching instructions are in the section below."
+    },
+    {
+      "title": "Copy the command",
+      "text": "Copy the displayed command for the missing package."
+    },
+    {
+      "title": "Run the command",
+      "text": "Run the command in the terminal. This command needs administrator rights. Enter your password when prompted."
+    },
+    {
+      "title": "Return and check again",
+      "text": "Return to Vibe and click \"Check again\". Vibe runs Doctor and shows the remaining problem."
+    }
+  ],
+  "action": {
+    "kind": "command",
+    "label": "Show command"
+  },
+  "success": "Doctor confirms that the required packages are present.",
+  "return": {
+    "label": "Check again"
+  },
+  "troubleshooting": [
+    {
+      "title": "Package still not found",
+      "text": "Check whether the package manager knows the name, and open a new terminal after installation."
+    },
+    {
+      "title": "No administrator rights",
+      "text": "Run the command in a terminal with the required rights. Vibe never runs it itself."
+    },
+    {
+      "title": "Immutable system",
+      "text": "On Bazzite and similar systems use Toolbx or Distrobox instead of dnf on the root file system."
+    }
+  ],
+  "skip": {
+    "label": "Continue later",
+    "text": "You can skip this step and continue later. The card stays in \"waiting for external action\"."
+  },
+  "disclaimer": "The provider's page may change.",
+  "english_only_hint": "The page may only be available in English.",
+  "links": [
+    {
+      "label": "Git downloads",
+      "url": "https://git-scm.com/downloads"
+    },
+    {
+      "label": "Node.js downloads",
+      "url": "https://nodejs.org/en/download"
+    },
+    {
+      "label": "OpenCode documentation",
+      "url": "https://docs.opencode.ai"
+    }
+  ],
+  "platforms": {
+    "linux-debian": {
+      "label": "Debian/Ubuntu",
+      "terminal": "Terminal",
+      "note": "Uses apt-get. Administrator rights are requested in the terminal."
+    },
+    "linux-fedora": {
+      "label": "Fedora/RHEL",
+      "terminal": "Terminal",
+      "note": "Uses dnf. Administrator rights are requested in the terminal."
+    },
+    "linux-arch": {
+      "label": "Arch/Manjaro",
+      "terminal": "Terminal",
+      "note": "Uses pacman. Administrator rights are requested in the terminal."
+    },
+    "linux-suse": {
+      "label": "openSUSE/SLES",
+      "terminal": "Terminal",
+      "note": "Uses zypper. Administrator rights are requested in the terminal."
+    },
+    "linux-immutable": {
+      "label": "Immutable Linux (for example Bazzite)",
+      "terminal": "Host terminal",
+      "note": "Use Toolbx or Distrobox inside a container. Vibe shows no dnf command for the root file system."
+    },
+    "macos": {
+      "label": "macOS",
+      "terminal": "Terminal",
+      "note": "Uses Homebrew (brew)."
+    },
+    "windows": {
+      "label": "Windows",
+      "terminal": "PowerShell",
+      "note": "Uses winget in PowerShell."
+    }
+  }
+}

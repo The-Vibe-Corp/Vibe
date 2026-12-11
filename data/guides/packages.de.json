@@ -1,0 +1,106 @@
+{
+  "schema": 1,
+  "id": "packages",
+  "lang": "de",
+  "stand": "2026-12-11",
+  "title": "Systempakete mit Administratorrechten installieren",
+  "why": "Vibe darf aus dem Browser keine Administratorrechte erhöhen. Deshalb zeigt dir die Karte den passenden Befehl, den du selbst im Terminal ausführst.",
+  "duration": "etwa 5 Minuten",
+  "steps": [
+    {
+      "title": "Terminal öffnen",
+      "text": "Öffne das Terminal für dein Betriebssystem. Die passende Anleitung steht im Abschnitt unten."
+    },
+    {
+      "title": "Befehl kopieren",
+      "text": "Kopiere den angezeigten Befehl für das fehlende Paket."
+    },
+    {
+      "title": "Befehl ausführen",
+      "text": "Führe den Befehl im Terminal aus. Dieser Befehl braucht Administratorrechte. Gib dein Passwort ein, wenn danach gefragt wird."
+    },
+    {
+      "title": "Zurückkehren und erneut prüfen",
+      "text": "Kehre zu Vibe zurück und klicke auf \"Erneut prüfen\". Vibe ruft den Doctor auf und zeigt das verbleibende Problem."
+    }
+  ],
+  "action": {
+    "kind": "command",
+    "label": "Befehl anzeigen"
+  },
+  "success": "Der Doctor bestätigt, dass die benötigten Pakete vorhanden sind.",
+  "return": {
+    "label": "Erneut prüfen"
+  },
+  "troubleshooting": [
+    {
+      "title": "Paket weiterhin nicht gefunden",
+      "text": "Prüfe, ob der Paketmanager den Namen kennt, und starte das Terminal nach der Installation neu."
+    },
+    {
+      "title": "Keine Administratorrechte",
+      "text": "Führe den Befehl in einem Terminal mit den nötigen Rechten aus. Vibe führt ihn nie selbst aus."
+    },
+    {
+      "title": "Unveränderliches System",
+      "text": "Auf Bazzite und ähnlichen Systemen nutze Toolbx oder Distrobox statt dnf im Root-Dateisystem."
+    }
+  ],
+  "skip": {
+    "label": "Später fortsetzen",
+    "text": "Du kannst diesen Schritt überspringen und später fortsetzen. Die Karte bleibt auf \"wartet auf externe Aktion\"."
+  },
+  "disclaimer": "Die Anbieterseite kann sich ändern.",
+  "english_only_hint": "Die Seite ist möglicherweise nur auf Englisch verfügbar.",
+  "links": [
+    {
+      "label": "Git-Downloads",
+      "url": "https://git-scm.com/downloads"
+    },
+    {
+      "label": "Node.js-Downloads",
+      "url": "https://nodejs.org/en/download"
+    },
+    {
+      "label": "OpenCode-Dokumentation",
+      "url": "https://docs.opencode.ai"
+    }
+  ],
+  "platforms": {
+    "linux-debian": {
+      "label": "Debian/Ubuntu",
+      "terminal": "Terminal",
+      "note": "Verwendet apt-get. Administratorrechte werden im Terminal abgefragt."
+    },
+    "linux-fedora": {
+      "label": "Fedora/RHEL",
+      "terminal": "Terminal",
+      "note": "Verwendet dnf. Administratorrechte werden im Terminal abgefragt."
+    },
+    "linux-arch": {
+      "label": "Arch/Manjaro",
+      "terminal": "Terminal",
+      "note": "Verwendet pacman. Administratorrechte werden im Terminal abgefragt."
+    },
+    "linux-suse": {
+      "label": "openSUSE/SLES",
+      "terminal": "Terminal",
+      "note": "Verwendet zypper. Administratorrechte werden im Terminal abgefragt."
+    },
+    "linux-immutable": {
+      "label": "Unveränderliches Linux (z. B. Bazzite)",
+      "terminal": "Host-Terminal",
+      "note": "Nutze Toolbx oder Distrobox in einem Container. Vibe zeigt keinen dnf-Befehl für das Root-Dateisystem."
+    },
+    "macos": {
+      "label": "macOS",
+      "terminal": "Terminal",
+      "note": "Verwendet Homebrew (brew)."
+    },
+    "windows": {
+      "label": "Windows",
+      "terminal": "PowerShell",
+      "note": "Verwendet winget im PowerShell."
+    }
+  }
+}

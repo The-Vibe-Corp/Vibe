@@ -68,6 +68,8 @@ PACKAGE_FILES = (
     # GH-291: Distribution und Paketmanager für Doctor-Abhilfen.
     "vibe_distro.py",
     "vibe_git.py",
+    # GH-297: Datenpakete der geführten Übergangskarten und ihre Prüfung.
+    "vibe_guides.py",
     "vibe_sandbox.py",
     "vibe_paths.py",
     "vibe_ui_config.py",
@@ -171,6 +173,25 @@ MESSAGES = {
     "de": {
         "banner": "vibe-Setup",
         "detected": "Erkannt: {label}",
+        # GH-297: Gerüst des geführten Übergangs vor dem Dashboard. Die
+        # Karteninhalte selbst stehen in data/guides/dashboard.de.json.
+        "guide_header": "Geführter Einstieg vor dem Dashboard",
+        "guide_why": "Warum: {text}",
+        "guide_duration": "Dauer: {text}",
+        "guide_platform": "Dein Betriebssystem: {label}",
+        "guide_terminal": "Terminal: {terminal} – {note}",
+        "guide_checklist_header": "Checkliste:",
+        "guide_checklist_item": "  [ ] {text}",
+        "guide_action": "Aktion: {label} ({url})",
+        "guide_install_command": "Installationsbefehl (kopierbar): {command}",
+        "guide_success": "Woran du es erkennst: {text}",
+        "guide_return": (
+            "Rückkehr: Am Ende startet der Installer Vibe und öffnet den Browser; "
+            "damit endet der Terminal-Teil."
+        ),
+        "guide_troubleshooting_header": "Wenn es hakt:",
+        "guide_troubleshooting_item": "  - {title}: {text}",
+        "guide_stand": "Stand: {stand}; {disclaimer}",
         "container_note": "Umgebung: Container; Installation erfolgt im Container.",
         "wsl_note": "Umgebung: Windows-Subsystem für Linux (WSL).",
         "immutable_note": "Hinweis: Unveränderliches System; Systempakete werden nicht auf dem Host installiert.",
@@ -385,6 +406,25 @@ MESSAGES = {
     "en": {
         "banner": "vibe setup",
         "detected": "Detected: {label}",
+        # GH-297: chrome for the guided transition before the dashboard. The
+        # card content itself lives in data/guides/dashboard.en.json.
+        "guide_header": "Guided start before the dashboard",
+        "guide_why": "Why: {text}",
+        "guide_duration": "Duration: {text}",
+        "guide_platform": "Your operating system: {label}",
+        "guide_terminal": "Terminal: {terminal} – {note}",
+        "guide_checklist_header": "Checklist:",
+        "guide_checklist_item": "  [ ] {text}",
+        "guide_action": "Action: {label} ({url})",
+        "guide_install_command": "Install command (copyable): {command}",
+        "guide_success": "How you recognize success: {text}",
+        "guide_return": (
+            "Return: at the end the installer starts Vibe and opens your browser; "
+            "the terminal part ends there."
+        ),
+        "guide_troubleshooting_header": "If something goes wrong:",
+        "guide_troubleshooting_item": "  - {title}: {text}",
+        "guide_stand": "As of: {stand}; {disclaimer}",
         "container_note": "Environment: container; installation runs inside the container.",
         "wsl_note": "Environment: Windows Subsystem for Linux (WSL).",
         "immutable_note": "Note: immutable system; system packages are not layered on the host.",
@@ -648,6 +688,118 @@ def _argv_option(argv, name):
         if item.startswith(name + "="):
             return item.split("=", 1)[1]
     return None
+
+
+# GH-297: Der Installer zeigt den geführten Übergang vor dem Dashboard. Die
+# Inhalte kommen aus ``data/guides/dashboard.<lang>.json`` relativ zum Skript;
+# eine fehlende oder ungültige Datei lässt die bisherige Ausgabe unverändert.
+GUIDE_PLATFORMS = ("linux", "windows", "macos")
+INSTALL_COMMANDS = {
+    "linux": "bash install-vibe.sh",
+    "macos": "bash install-vibe.sh",
+    "windows": ".\\setup-vibe.cmd",
+}
+
+
+def _guides_dir():
+    """Ordner der Kartenpakete, immer relativ zum Skriptstand."""
+    return Path(__file__).resolve().parent.parent / "data" / "guides"
+
+
+def _guide_entry(entry, fields):
+    """Prüft einen Karteneintrag auf nicht leere Textfelder."""
+    return isinstance(entry, dict) and all(
+        isinstance(entry.get(field), str) and entry[field].strip() for field in fields
+    )
+
+
+def _valid_dashboard_guide(data, language):
+    """Minimale Strukturprüfung; ``False`` führt zum bisherigen Verhalten."""
+    if not isinstance(data, dict):
+        return False
+    if data.get("id") != "dashboard" or data.get("lang") != language:
+        return False
+    for field in ("title", "why", "duration", "success", "stand", "disclaimer"):
+        if not isinstance(data.get(field), str) or not data[field].strip():
+            return False
+    if not _guide_entry(data.get("action"), ("label",)):
+        return False
+    platforms = data.get("platforms")
+    if not isinstance(platforms, dict):
+        return False
+    for name in GUIDE_PLATFORMS:
+        entry = platforms.get(name)
+        if not _guide_entry(entry, ("label", "terminal", "note")):
+            return False
+        checklist = entry.get("checklist")
+        if not isinstance(checklist, list) or not checklist:
+            return False
+        if not all(isinstance(item, str) and item.strip() for item in checklist):
+            return False
+    troubleshooting = data.get("troubleshooting")
+    if not isinstance(troubleshooting, list) or not troubleshooting:
+        return False
+    return all(_guide_entry(item, ("title", "text")) for item in troubleshooting)
+
+
+def load_dashboard_guide(language):
+    """Lädt das Dashboard-Kartenpaket oder gibt ``None`` zurück (GH-297)."""
+    path = _guides_dir() / ("dashboard." + language + ".json")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if _valid_dashboard_guide(data, language) else None
+
+
+def guide_platform_key(info):
+    """Bildet den erkannten Systemnamen auf den Kartenabschnitt ab."""
+    os_name = str((info or {}).get("os") or "").lower()
+    if os_name.startswith("win"):
+        return "windows"
+    if os_name == "darwin" or os_name.startswith("mac"):
+        return "macos"
+    if os_name.startswith("linux"):
+        return "linux"
+    return None
+
+
+def guide_lines(guide, info, tr):
+    """Baut die Ausgabezeilen des geführten Blocks; schreibt selbst nichts."""
+    lines = [
+        "",
+        tr("guide_header"),
+        "  " + guide["title"],
+        tr("guide_why", text=guide["why"]),
+        tr("guide_duration", text=guide["duration"]),
+    ]
+    platform_key = guide_platform_key(info)
+    platform = (guide.get("platforms") or {}).get(platform_key) if platform_key else None
+    if platform:
+        lines.append(tr("guide_platform", label=platform["label"]))
+        lines.append(
+            tr("guide_terminal", terminal=platform["terminal"], note=platform["note"])
+        )
+        lines.append(tr("guide_checklist_header"))
+        lines.extend(
+            tr("guide_checklist_item", text=item) for item in platform["checklist"]
+        )
+    action = guide.get("action") or {}
+    if action.get("kind") == "link" and action.get("url"):
+        lines.append(tr("guide_action", label=action["label"], url=action["url"]))
+    command = INSTALL_COMMANDS.get(platform_key, INSTALL_COMMANDS["linux"])
+    lines.append(tr("guide_install_command", command=command))
+    lines.append(tr("guide_success", text=guide["success"]))
+    lines.append(tr("guide_return"))
+    lines.append(tr("guide_troubleshooting_header"))
+    lines.extend(
+        tr("guide_troubleshooting_item", title=item["title"], text=item["text"])
+        for item in guide["troubleshooting"][:3]
+    )
+    lines.append(tr("guide_stand", stand=guide["stand"], disclaimer=guide["disclaimer"]))
+    lines.append("")
+    return lines
+
 
 DEPENDENCIES = (
     {
@@ -1214,6 +1366,12 @@ def _install_sources(kit):
         # ``<install>/demo`` und werden von vibe_paths.demo_data gefunden.
         for source in sorted(demo.glob("*.json")):
             yield f"demo/{source.name}", source, False
+    guides = Path(kit) / "data" / "guides"
+    if guides.is_dir():
+        # GH-297: Kartenpakete liegen installiert unter ``<install>/guides``
+        # und werden von vibe_paths.guides_data gefunden.
+        for source in sorted(guides.glob("*.json")):
+            yield f"guides/{source.name}", source, False
 
 
 def build_install_plan(kit, vibe_root, mode="update", timestamp=None, runner=None):
@@ -2399,6 +2557,17 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
             mode = "reuse"
     else:
         mode = "update"
+
+    # GH-297: Der geführte Übergang steht vor der Werkzeugprüfung. Fehlt oder
+    # fehlerhaft ist das Kartenpaket, bleibt die bisherige Ausgabe erhalten.
+    guide = load_dashboard_guide(language)
+    if guide:
+        try:
+            guide_output = guide_lines(guide, info, tr)
+        except (AttributeError, KeyError, TypeError, ValueError):
+            guide_output = []
+        for line in guide_output:
+            output(line)
 
     report = dependency_report(info, which, harness=chosen_harness, translator=tr)
     missing = [item for item in report if item["required"] and not item["present"]]

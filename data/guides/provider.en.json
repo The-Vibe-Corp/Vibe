@@ -1,0 +1,74 @@
+{
+  "schema": 1,
+  "id": "provider",
+  "lang": "en",
+  "stand": "2026-12-11",
+  "title": "Account and API key with your provider",
+  "why": "Your account belongs to you, so your provider sets it up on their website. Vibe cannot create the key for you and stores it only after you paste it explicitly.",
+  "duration": "about 5 minutes",
+  "steps": [
+    {
+      "title": "Open the provider page",
+      "text": "Open the OpenCode Zen provider page in a new tab. The page may only be available in English."
+    },
+    {
+      "title": "Sign in or register",
+      "text": "Sign in or register and follow the steps on the provider page."
+    },
+    {
+      "title": "Check billing",
+      "text": "If needed, add billing details. Without credit the provider may reject new keys."
+    },
+    {
+      "title": "Create the API key",
+      "text": "Click \"Create API key\" (create key) and name the key, for example Vibe."
+    },
+    {
+      "title": "Copy the key",
+      "text": "Copy the key and return to Vibe. Create a separate key for Vibe that you can revoke later."
+    },
+    {
+      "title": "Paste the key",
+      "text": "Paste the key into Vibe. Vibe stores it in the encrypted vault. Vibe does not read the clipboard automatically."
+    }
+  ],
+  "action": {
+    "kind": "link",
+    "label": "Open the provider page",
+    "url": "https://opencode.ai/auth"
+  },
+  "success": "Vibe recognises the key and shows the connected provider.",
+  "return": {
+    "label": "I am done, check now"
+  },
+  "troubleshooting": [
+    {
+      "title": "Key is rejected",
+      "text": "Check for typos and spaces. The key must belong to the selected provider."
+    },
+    {
+      "title": "Billing required",
+      "text": "Add billing details (billing) on the provider page and try again."
+    },
+    {
+      "title": "Account not enabled",
+      "text": "Wait for activation or contact provider support. Enter your key only into Vibe, never into third-party sites."
+    }
+  ],
+  "skip": {
+    "label": "Continue later",
+    "text": "You can skip this step and continue later. Vibe remembers that the card is waiting for an external action."
+  },
+  "disclaimer": "The provider's page may change.",
+  "english_only_hint": "The page may only be available in English.",
+  "links": [
+    {
+      "label": "OpenCode Zen",
+      "url": "https://opencode.ai"
+    },
+    {
+      "label": "OpenCode documentation",
+      "url": "https://docs.opencode.ai"
+    }
+  ]
+}

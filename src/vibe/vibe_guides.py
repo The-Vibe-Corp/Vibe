@@ -1,0 +1,478 @@
+#!/usr/bin/env python3
+"""Geführte Übergangskarten für Orte außerhalb von Vibe (GH-297).
+
+Die Inhalte der drei Karten liegen als Datenpakete je Sprache unter
+``data/guides/<id>.<lang>.json``. Dieses Modul lädt und prüft sie, erkennt die
+Plattform für die passenden Befehle, baut kopierbare Paketbefehle und erkennt
+den Rückkehrzustand aus OpenCode- und Doctor-Zuständen.
+
+Es werden weder Programme gestartet noch Befehle ausgeführt. Jeder Aufruf ist
+lesend; Zugangsdaten, Tokens und Zwischenablageinhalte werden nie gelesen oder
+gespeichert.
+"""
+
+import json
+import os
+import platform as _platform
+from urllib.parse import urlparse
+
+from vibe import vibe_distro, vibe_paths
+
+GUIDES = ("dashboard", "provider", "packages")
+LANGS = ("de", "en")
+ALLOWED_DOMAINS = (
+    "opencode.ai",
+    "docs.opencode.ai",
+    "git-scm.com",
+    "www.python.org",
+    "nodejs.org",
+)
+DISCLAIMER = "Die Anbieterseite kann sich ändern."
+
+# Plattformabschnitte, die eine Karte zwingend für die Befehlsauswahl braucht.
+DASHBOARD_PLATFORMS = ("linux", "windows", "macos")
+PACKAGES_PLATFORMS = (
+    "linux-debian",
+    "linux-fedora",
+    "linux-arch",
+    "linux-suse",
+    "linux-immutable",
+    "macos",
+    "windows",
+)
+
+# Werkzeugschlüssel des Setup-Plans -> Systempakete. ``npm`` braucht auf allen
+# Linux-Paketmanagern zusätzlich die Node.js-Laufzeit.
+_PACKAGE_MAP = {
+    "git": ("git",),
+    "tmux": ("tmux",),
+    "flock": ("util-linux",),
+    "curl": ("curl",),
+    "bwrap": ("bubblewrap",),
+    "npm": ("nodejs", "npm"),
+}
+
+_PACKAGE_LABELS = {
+    "git": "Git",
+    "tmux": "tmux",
+    "flock": "util-linux (flock)",
+    "curl": "curl",
+    "bwrap": "bubblewrap (bwrap)",
+    "npm": "Node.js + npm",
+}
+
+_PLATFORM_MANAGERS = {
+    "linux-debian": "debian",
+    "linux-fedora": "fedora",
+    "linux-arch": "arch",
+    "linux-suse": "suse",
+    "macos": "brew",
+    "windows": "winget",
+}
+
+_IMMUTABLE_IDS = {"bazzite", "kinoite", "silverblue", "sericea", "ublue", "ostree"}
+_DEBIAN_IDS = {"debian", "ubuntu", "linuxmint", "pop", "raspbian"}
+_FEDORA_IDS = {"fedora", "rhel", "centos", "rocky", "almalinux"}
+_ARCH_IDS = {"arch", "manjaro", "endeavouros"}
+_SUSE_IDS = {"suse", "opensuse", "opensuse-leap", "opensuse-tumbleweed", "sles"}
+
+_PRIVILEGE_NOTES = {
+    "de": (
+        "Dieser Befehl braucht Administratorrechte. Gib im Terminal dein "
+        "Passwort ein, wenn danach gefragt wird."
+    ),
+    "en": (
+        "This command needs administrator rights. Enter your password in the "
+        "terminal when prompted."
+    ),
+}
+
+
+class GuideError(Exception):
+    """Fachlicher Fehler einer Übergangskarte mit stabilem Fehlercode."""
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def _resolved(paths):
+    return paths or vibe_paths.current()
+
+
+def guides_dir(paths=None):
+    """Ordner der Kartenpakete: installiert vor Quellbaum (wie ``demo_data``)."""
+    resolved = _resolved(paths)
+    return resolved.guides_data
+
+
+def _guide_path(guide_id, lang, paths=None):
+    return os.path.join(guides_dir(paths), guide_id + "." + lang + ".json")
+
+
+def _is_allowed_url(value):
+    if not isinstance(value, str) or not value.startswith("https://"):
+        return False
+    try:
+        hostname = urlparse(value).hostname
+    except ValueError:
+        return False
+    return hostname in ALLOWED_DOMAINS
+
+
+def _is_text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _entry_problems(label, entry, fields):
+    problems = []
+    if not isinstance(entry, dict):
+        return [label + " muss ein Objekt sein"]
+    for field in fields:
+        if not _is_text(entry.get(field)):
+            problems.append(label + "." + field + " fehlt oder ist leer")
+    return problems
+
+
+def validate(data):
+    """Prüft ein Kartenpaket; eine leere Liste bedeutet gültig."""
+    if not isinstance(data, dict):
+        return ["Kartenpaket muss ein JSON-Objekt sein"]
+    problems = []
+    if data.get("schema") != 1:
+        problems.append("schema muss 1 sein")
+    guide_id = data.get("id")
+    if guide_id not in GUIDES:
+        problems.append("id ist unbekannt: " + repr(guide_id))
+    if data.get("lang") not in LANGS:
+        problems.append("lang ist unbekannt: " + repr(data.get("lang")))
+    stand = data.get("stand")
+    if not isinstance(stand, str) or len(stand) != 10 or stand[4] != "-" or stand[7] != "-":
+        problems.append("stand muss ein Datum im Format YYYY-MM-DD sein")
+    for field in ("title", "why", "duration", "success", "english_only_hint"):
+        if not _is_text(data.get(field)):
+            problems.append(field + " fehlt oder ist leer")
+
+    steps = data.get("steps")
+    if not isinstance(steps, list) or not steps:
+        problems.append("steps muss eine nicht leere Liste sein")
+    else:
+        for index, step in enumerate(steps):
+            problems.extend(_entry_problems("steps[" + str(index) + "]", step, ("title", "text")))
+
+    action = data.get("action")
+    if not isinstance(action, dict):
+        problems.append("action muss ein Objekt sein")
+    else:
+        kind = action.get("kind")
+        if kind not in ("link", "command"):
+            problems.append("action.kind muss link oder command sein")
+        if not _is_text(action.get("label")):
+            problems.append("action.label fehlt oder ist leer")
+        if kind == "link" and not _is_allowed_url(action.get("url")):
+            problems.append("action.url ist nicht https oder nicht erlaubt")
+
+    problems.extend(_entry_problems("return", data.get("return"), ("label",)))
+    problems.extend(_entry_problems("skip", data.get("skip"), ("label", "text")))
+
+    troubleshooting = data.get("troubleshooting")
+    if not isinstance(troubleshooting, list) or not troubleshooting:
+        problems.append("troubleshooting muss eine nicht leere Liste sein")
+    else:
+        for index, item in enumerate(troubleshooting):
+            problems.extend(
+                _entry_problems("troubleshooting[" + str(index) + "]", item, ("title", "text"))
+            )
+
+    disclaimer = data.get("disclaimer")
+    if data.get("lang") == "de":
+        if disclaimer != DISCLAIMER:
+            problems.append("disclaimer ist nicht der verbindliche Satz")
+    elif data.get("lang") == "en":
+        if not _is_text(disclaimer) or disclaimer == DISCLAIMER:
+            problems.append("disclaimer fehlt oder ist nicht englisch")
+
+    links = data.get("links")
+    if not isinstance(links, list):
+        problems.append("links muss eine Liste sein")
+    else:
+        for index, link in enumerate(links):
+            label = "links[" + str(index) + "]"
+            problems.extend(_entry_problems(label, link, ("label",)))
+            if not _is_allowed_url((link or {}).get("url") if isinstance(link, dict) else None):
+                problems.append(label + ".url ist nicht https oder nicht erlaubt")
+
+    platforms = data.get("platforms")
+    if platforms is not None:
+        if not isinstance(platforms, dict):
+            problems.append("platforms muss ein Objekt sein")
+        else:
+            required = ()
+            if guide_id == "dashboard":
+                required = DASHBOARD_PLATFORMS
+            elif guide_id == "packages":
+                required = PACKAGES_PLATFORMS
+            for name in required:
+                if name not in platforms:
+                    problems.append("platforms." + name + " fehlt")
+            for name, entry in platforms.items():
+                if not isinstance(entry, dict):
+                    problems.append("platforms." + name + " muss ein Objekt sein")
+                    continue
+                for field in ("label", "terminal", "note"):
+                    if not _is_text(entry.get(field)):
+                        problems.append("platforms." + name + "." + field + " fehlt")
+                if guide_id == "dashboard":
+                    checklist = entry.get("checklist")
+                    if not isinstance(checklist, list) or not checklist:
+                        problems.append("platforms." + name + ".checklist fehlt")
+                    elif not all(_is_text(item) for item in checklist):
+                        problems.append("platforms." + name + ".checklist enthält leere Einträge")
+    elif guide_id in ("dashboard", "packages"):
+        problems.append("platforms fehlt")
+
+    return problems
+
+
+def load(guide_id, lang="de", paths=None):
+    """Lädt ein geprüftes Kartenpaket oder wirft :class:`GuideError`."""
+    if guide_id not in GUIDES:
+        raise GuideError("unknown_guide", "Unbekannte Übergangskarte: " + repr(guide_id))
+    if lang not in LANGS:
+        raise GuideError("unknown_lang", "Unbekannte Sprache: " + repr(lang))
+    target = _guide_path(guide_id, lang, paths)
+    try:
+        with open(target, encoding="utf-8") as handle:
+            text = handle.read()
+    except FileNotFoundError as error:
+        raise GuideError("guide_missing", "Kartenpaket fehlt: " + target) from error
+    except OSError as error:
+        raise GuideError("guide_invalid", "Kartenpaket ist nicht lesbar: " + str(error)) from error
+    try:
+        data = json.loads(text)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise GuideError(
+            "guide_invalid", "Kartenpaket ist kein gültiges JSON: " + str(error)
+        ) from error
+    problems = validate(data)
+    if problems:
+        raise GuideError("guide_invalid", "Kartenpaket ist ungültig: " + "; ".join(problems))
+    return data
+
+
+def catalog(paths=None):
+    """Liste der Karten mit den tatsächlich vorhandenen Sprachen."""
+    directory = guides_dir(paths)
+    result = []
+    for guide_id in GUIDES:
+        langs = [
+            lang
+            for lang in LANGS
+            if os.path.isfile(os.path.join(directory, guide_id + "." + lang + ".json"))
+        ]
+        result.append({"id": guide_id, "langs": langs})
+    return result
+
+
+def _family_from_release(release):
+    """Ordnet die Kennungen aus ``os-release`` einer Paketmanager-Familie zu."""
+    identifiers = []
+    if release.get("ID"):
+        identifiers.append(str(release["ID"]).lower())
+    identifiers.extend(part.lower() for part in str(release.get("ID_LIKE", "")).split() if part)
+    for token in identifiers:
+        if token in _DEBIAN_IDS:
+            return "debian"
+        if token in _FEDORA_IDS:
+            return "fedora"
+        if token in _ARCH_IDS:
+            return "arch"
+        if token in _SUSE_IDS or token.startswith("opensuse") or token.startswith("suse"):
+            return "suse"
+    return None
+
+
+def detect_platform(paths=None, system=None, os_release=None, exists=None, env=None):
+    """Erkennt die Plattform für die Auswahl der Befehlsabschnitte.
+
+    ``system``, ``os_release``, ``exists`` und ``env`` sind wie bei
+    ``scripts/setup-vibe.py::detect_platform`` injizierbar, damit Tests ohne
+    echte Systemdateien laufen. ``paths`` bleibt der dokumentierte Standard.
+    """
+    del paths, env  # Nur zur Vertragssignatur; die Erkennung braucht sie nicht.
+    system_name = str(system if system is not None else _platform.system()).lower()
+    exists = exists or os.path.exists
+
+    if system_name.startswith("win"):
+        return "windows"
+    if system_name == "darwin" or system_name.startswith("mac"):
+        return "macos"
+    if not system_name.startswith("linux"):
+        return "other"
+
+    if os_release is None:
+        if vibe_distro.is_immutable(exists=exists):
+            return "linux-immutable"
+        # ``vibe_distro.detect`` liefert teils Aliasse wie ``ubuntu``; dieselbe
+        # Familienzuordnung wie beim injizierten Pfad normalisiert sie.
+        family = _family_from_release({"ID": vibe_distro.detect()})
+    else:
+        release = os_release if isinstance(os_release, dict) else {}
+        if (
+            exists("/run/ostree-booted")
+            or str(release.get("VARIANT_ID", "")).lower() in _IMMUTABLE_IDS
+            or str(release.get("ID", "")).lower() in _IMMUTABLE_IDS
+        ):
+            return "linux-immutable"
+        family = _family_from_release(release)
+
+    if family == "debian":
+        return "linux-debian"
+    if family == "fedora":
+        return "linux-fedora"
+    if family == "arch":
+        return "linux-arch"
+    if family == "suse":
+        return "linux-suse"
+    return "linux-generic"
+
+
+def _packages_for(key):
+    return list(_PACKAGE_MAP.get(key, (key,)))
+
+
+def package_commands(missing_keys, platform=None):
+    """Baut je fehlendem Werkzeug einen kopierbaren Paketbefehl.
+
+    Auf unveränderlichen Systemen gibt es keinen kopierbaren Befehl; der
+    Eintrag trägt ``container: True`` und verweist auf Toolbx/Distrobox.
+    """
+    selected = platform or detect_platform()
+    entries = []
+    seen = set()
+    for key in missing_keys or []:
+        key = str(key).strip()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        packages = _packages_for(key)
+        container = selected == "linux-immutable"
+        if container:
+            command = None
+            label = _PACKAGE_LABELS.get(key, key) + " (Container)"
+        else:
+            command = vibe_distro.install_command(
+                packages, manager=_PLATFORM_MANAGERS.get(selected)
+            )
+            label = _PACKAGE_LABELS.get(key, key)
+        entries.append(
+            {
+                "key": key,
+                "packages": packages,
+                "command": command,
+                "container": container,
+                "label": label,
+            }
+        )
+    return entries
+
+
+def _missing_required_keys(doctor_entries):
+    keys = []
+    for entry in doctor_entries or []:
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("group") != "required" or entry.get("ok"):
+            continue
+        key = entry.get("key")
+        if isinstance(key, str) and key and key not in keys:
+            keys.append(key)
+    return keys
+
+
+def return_state(guide_id, opencode_letter=None, doctor_entries=None):
+    """Erkennt den Rückkehrzustand der Karte nach der externen Aktion."""
+    if guide_id == "dashboard":
+        return {"state": "open", "code": "dashboard_terminal", "params": {}}
+    if guide_id == "provider":
+        letter = str(opencode_letter or "").strip().upper()
+        if letter in ("E", "F"):
+            return {"state": "done", "code": "provider_connected", "params": {}}
+        if letter in ("A", "B", "X"):
+            return {
+                "state": "blocked",
+                "code": "provider_harness_" + letter,
+                "params": {},
+            }
+        return {"state": "open", "code": "provider_key_missing", "params": {}}
+    if guide_id == "packages":
+        keys = _missing_required_keys(doctor_entries)
+        if keys:
+            return {
+                "state": "open",
+                "code": "packages_missing",
+                "params": {"keys": keys},
+            }
+        return {"state": "done", "code": "packages_ok", "params": {}}
+    raise GuideError("unknown_guide", "Unbekannte Übergangskarte: " + repr(guide_id))
+
+
+def _platform_info(data, platform):
+    platforms = data.get("platforms") or {}
+    if platform in platforms:
+        return platforms[platform]
+    if str(platform).startswith("linux") and "linux" in platforms:
+        return platforms["linux"]
+    return None
+
+
+def _progress_view(progress):
+    if not isinstance(progress, dict):
+        return {"state": "open", "updated": None}
+    state = progress.get("state")
+    updated = progress.get("updated")
+    return {
+        "state": state if state in ("waiting", "skipped") else "open",
+        "updated": updated if isinstance(updated, str) else None,
+    }
+
+
+def card(
+    guide_id,
+    lang,
+    paths=None,
+    platform=None,
+    progress=None,
+    opencode_letter=None,
+    doctor_entries=None,
+):
+    """Führt Datenpaket, Plattform, Fortschritt und Rückkehrzustand zusammen."""
+    data = load(guide_id, lang, paths)
+    selected = platform or detect_platform(paths)
+    action = dict(data["action"])
+    if action.get("kind") == "command":
+        missing = _missing_required_keys(doctor_entries)
+        action["commands"] = package_commands(missing, selected)
+        action["privilege_note"] = _PRIVILEGE_NOTES.get(lang, _PRIVILEGE_NOTES["de"])
+    return {
+        "id": data["id"],
+        "lang": data["lang"],
+        "platform": selected,
+        "title": data["title"],
+        "why": data["why"],
+        "duration": data["duration"],
+        "steps": data["steps"],
+        "action": action,
+        "success": data["success"],
+        "return": data["return"],
+        "troubleshooting": data["troubleshooting"],
+        "skip": data["skip"],
+        "stand": data["stand"],
+        "disclaimer": data["disclaimer"],
+        "english_only_hint": data["english_only_hint"],
+        "links": data["links"],
+        "platform_info": _platform_info(data, selected),
+        "progress": _progress_view(progress),
+        "return_state": return_state(guide_id, opencode_letter, doctor_entries),
+    }

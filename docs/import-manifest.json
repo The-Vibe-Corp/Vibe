@@ -1,6 +1,29 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-297",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "bin/web/nova.css",
+    "data/guides/dashboard.de.json",
+    "data/guides/dashboard.en.json",
+    "data/guides/packages.de.json",
+    "data/guides/packages.en.json",
+    "data/guides/provider.de.json",
+    "data/guides/provider.en.json",
+    "docs/handbuch.md",
+    "README.md",
+    "scripts/setup-vibe.py",
+    "src/vibe/vibe_distro.py",
+    "src/vibe/vibe_guides.py",
+    "src/vibe/vibe_paths.py",
+    "src/vibe/vibe_setup.py",
+    "src/vibe/vibe_web.py"
+   ],
+   "datum": "2026-12-11",
+   "grund": "GH-297 (Gefuehrte Uebergangskarten): Die drei Orte ausserhalb von Vibe werden als Datenpakete je Sprache unter data/guides/<id>.<lang>.json ausgeliefert (dashboard, provider, packages in DE und EN, gleiche Schluessel, Schrittanzahl und Links) und vor der Programmauslieferung nach <install>/guides kopiert. Das neue Backend src/vibe/vibe_guides.py laedt und validiert die Pakete, prueft externe Links gegen eine feste Erlaubnisliste (opencode.ai, docs.opencode.ai, git-scm.com, www.python.org, nodejs.org), waehlt das Betriebssystem beziehungsweise die Distribution, baut kopierbare Paketbefehle aus demselben Setup-Plan wie scripts/setup-vibe.py und erkennt den Rueckkehrzustand aus OpenCode- und Doctor-Zustaenden. src/vibe/vibe_setup.py fuehrt je Karte einen gespeicherten Zustand (waiting/skipped) mit Zeitstempel in <Daten>/setup.json; die Pruefsumme deckt den neuen cards-Abschnitt, und Skip/Fortsetzen/Zuruecksetzen bleiben ohne Zugangsdaten. src/vibe/vibe_web.py liefert GET /api/guides (gefiltert nach guide und lang, sonst UI-Sprache) und POST /api/guides fuer die Kartenaktionen, jeweils mit Token-, Host-, Origin- und CSRF-Schutz. bin/web/nova-setup.js rendert die Karten im Schrittgeruest, insbesondere die Provider-Karte in ON-2-Zustand D sowie die Paket-Karte im Systemcheck bei fehlenden Pflichtzeilen und in OpenCode-Zustand A ohne npm. Die Oberflaeche zeigt Schritte, Aktion, Erfolg, Fehlerhilfe, Skip/Fortsetzen und verbleibende Fehler, prueft alle 5 s nur bei sichtbarem, eingebundenen Tab, pausiert im Hintergrund, prueft sofort bei visibilitychange und laedt die Karten bei Sprachwechsel ohne Fortschrittsverlust neu; alle Bedienelemente sind per Tastatur erreichbar. bin/web/nova.css ergaenzt die nv-guide-Klassen mit Umbruch und 390-px-Sicherheit. scripts/setup-vibe.py liest data/guides/dashboard.<lang>.json relativ zum Skript, zeigt den gefuehrten Einstieg mit Warum, betriebssystemspezifischer Checkliste (Terminal, Python, Git, kopierbarer Installationsbefehl), Aktion, Erfolg, Rueckkehrhinweis und Fehlerhilfe vor der Werkzeugpruefung und faellt bei fehlender oder ungueltiger Datei ohne Absturz auf die bisherige Ausgabe zurueck; README und deutsches Handbuch beschreiben die Checkliste je Betriebssystem und die drei Uebergaenge mit Rueckkehrererkennung, Skip/Fortsetzen sowie den Grenzen kein sudo und keine Zwischenablage. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert. Reviewfund (Medium): Nach einem fehlgeschlagenen Prüfschritt zieht der visibilitychange-/refresh-Pfad die Fehlerzeile jetzt am frischen Rückkehrzustand nach und entfernt sie bei Zustand done; ein Schrittwechsel verwirft sie. So bleibt nach externer Behebung kein veralteter Restfehler stehen. Größe und SHA-256 der Frontenddateien wurden erneut aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-277",
    "dateien": [
     "bin/web/nova-project-verify.js"
@@ -3038,8 +3061,8 @@
   },
   {
    "path": "bin/web/nova-setup.js",
-   "bytes": 144975,
-   "sha256": "c7a437edb6de911881d6915b111553ea1ee563ae80d21879ee7114c8499143d0"
+   "bytes": 165552,
+   "sha256": "a7959c95b3d8d6bc2b46cb670e55f29fb0f78a83bef1f430e00127900b2fcf19"
   },
   {
    "bytes": 39460,
@@ -3048,8 +3071,8 @@
   },
   {
    "path": "bin/web/nova.css",
-   "bytes": 128061,
-   "sha256": "1190e30f8303c0ba215fcd0678d3e6a2d7857a41cbf3718b95ee93fefc83ee48"
+   "bytes": 131782,
+   "sha256": "6aca82c8bfacb866f938521641da87bbee23fde59ebd20cab141cd744c7eb56a"
   },
   {
    "bytes": 332,
@@ -3073,8 +3096,8 @@
   },
   {
    "path": "scripts/setup-vibe.py",
-   "bytes": 113320,
-   "sha256": "30625fe68ddaf08ee8d414e65c60b8bee4e6fe9c8157a6e2155b5647361fede9"
+   "bytes": 120625,
+   "sha256": "b59d528cbdcc385fa123cbf6ee9909355202e1b3e70a31ddad009cd143a723c3"
   },
   {
    "bytes": 377,
@@ -3147,9 +3170,9 @@
    "sha256": "4c00cf2d9bbf15b551d9b9d7f984dc49a640f7f05b6877174ffec0351b49d498"
   },
   {
-   "bytes": 3260,
+   "bytes": 4704,
    "path": "src/vibe/vibe_distro.py",
-   "sha256": "366c0ecb219b8ca8a053d0602a25e3139f482556b1d07c8dda7794df1f4f1730"
+   "sha256": "f32cb06184036e2a5401dcae4d70d5c56b158e2b14358a302a2cd9d64dd0bfa8"
   },
   {
    "bytes": 10479,
@@ -3213,8 +3236,8 @@
   },
   {
    "path": "src/vibe/vibe_paths.py",
-   "bytes": 29493,
-   "sha256": "ac53f8122af3ff59d9988615d7471f663f791924a9279b459c83617cf89e30a2"
+   "bytes": 30036,
+   "sha256": "73cfa6a90b78bee53b0dab577cf609613881381c4307b4897dc06a0da3cc60e4"
   },
   {
    "bytes": 5908,
@@ -3277,9 +3300,9 @@
    "sha256": "307775f7e176d85b383610ad1c0fa1746737780158637683fdb94a63756f1405"
   },
   {
-   "bytes": 20643,
+   "bytes": 23502,
    "path": "src/vibe/vibe_setup.py",
-   "sha256": "8d76629afe837c511bbb82d9db61a318e4171b22672a7887ea293eda63dce245"
+   "sha256": "3e3690835d5635ddc6b001616128474cadfcccbc7aeee848c7968447d40daddd"
   },
   {
    "bytes": 35983,
@@ -3328,8 +3351,8 @@
   },
   {
    "path": "src/vibe/vibe_web.py",
-   "bytes": 179972,
-   "sha256": "71c4e915f018a08e2633ddc9c97026d5b39e2f215fa33b7aa8dbd5779a33e243"
+   "bytes": 183006,
+   "sha256": "b9564cf3b7ed3a1f1d542a0ad48d1acb6351faa201c23515bf6185c4112f2ad9"
   },
   {
    "bytes": 359,
@@ -3480,6 +3503,41 @@
    "path": "data/demo/en.json",
    "bytes": 2831,
    "sha256": "b10417dae1f269bc1a2b4849d23739064e77855def56d0bb82c60f8669ea4fb3"
+  },
+  {
+   "bytes": 17092,
+   "path": "src/vibe/vibe_guides.py",
+   "sha256": "15890e51b0a3f2c52259feaba71352ba42378a08c20f822e7478faf67f0f3d77"
+  },
+  {
+   "bytes": 3855,
+   "path": "data/guides/dashboard.de.json",
+   "sha256": "62b7267eb2461bc958eb16d85d4d2cfa9623e79a7f035d8f3eebe6eafcc081d9"
+  },
+  {
+   "bytes": 3623,
+   "path": "data/guides/dashboard.en.json",
+   "sha256": "1c4a32b775c384b44da7f0166c09d9a6113f06b3448395cd225d807d8e8e7001"
+  },
+  {
+   "bytes": 2809,
+   "path": "data/guides/provider.de.json",
+   "sha256": "bc7ffd232f49787a966577c3ca290a8faaa3d971729f6cccb90e98e74910f31d"
+  },
+  {
+   "bytes": 2448,
+   "path": "data/guides/provider.en.json",
+   "sha256": "a3957876c6a4acb10c420cd4493fd63ddf018c5cb76758f795305b6f5f406c96"
+  },
+  {
+   "bytes": 3591,
+   "path": "data/guides/packages.de.json",
+   "sha256": "f1c9dd754ddbb7ca744a20b397a6ef11ec21b9d69c842a348a378996018f04eb"
+  },
+  {
+   "bytes": 3398,
+   "path": "data/guides/packages.en.json",
+   "sha256": "54ea9e6e7ef4a5d9352dc97d132ae3476f34b229c323b23d1cf3894437333a0f"
   }
  ],
  "hinweis": "SHA-256 der übernommenen Programmdateien. Beabsichtigte Änderungen an diesen Dateien sind nur zulässig, wenn dieser Eintrag im selben Arbeitspaket aktualisiert und begründet wird. Laufzeitdaten, Sicherungen und Geheimnisse sind nicht Bestandteil des Imports.",
@@ -3490,6 +3548,7 @@
   "src/vibe",
   "data/models.json",
   "data/demo",
+  "data/guides",
   "templates",
   "scripts/setup-vibe.py",
   "setup-vibe.cmd",

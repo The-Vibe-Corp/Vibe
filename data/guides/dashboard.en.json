@@ -1,0 +1,104 @@
+{
+  "schema": 1,
+  "id": "dashboard",
+  "lang": "en",
+  "stand": "2026-12-11",
+  "title": "Before the first start: Python, Git and the installer",
+  "why": "Vibe needs Python and Git on your computer. Before the dashboard can run, the installer checks these prerequisites and sets up missing tools with your consent.",
+  "duration": "about 10 minutes",
+  "steps": [
+    {
+      "title": "Open a terminal",
+      "text": "Open a terminal (Linux/macOS) or PowerShell (Windows). The matching instructions are in the section for your operating system."
+    },
+    {
+      "title": "Check the prerequisites",
+      "text": "The installer checks Python and Git first. If something is missing, it shows the matching command or a download hint."
+    },
+    {
+      "title": "Confirm the installation",
+      "text": "The installer asks for your consent before installing tools. Without consent it does not change your system."
+    },
+    {
+      "title": "Copy and run the command",
+      "text": "Copy the displayed installation command, run it in the terminal and wait until Vibe starts."
+    }
+  ],
+  "action": {
+    "kind": "link",
+    "label": "Download Python",
+    "url": "https://www.python.org/downloads/"
+  },
+  "success": "At the end your browser opens with the Vibe dashboard.",
+  "return": {
+    "label": "I am done, check now"
+  },
+  "troubleshooting": [
+    {
+      "title": "Python is missing",
+      "text": "Download Python from python.org and enable the option to add Python to PATH during installation."
+    },
+    {
+      "title": "Git is missing",
+      "text": "Install Git from git-scm.com or with your distribution's package manager."
+    },
+    {
+      "title": "Command not found",
+      "text": "Open a new terminal so the changed PATH applies, then start the installer again."
+    }
+  ],
+  "skip": {
+    "label": "Continue later",
+    "text": "You can stop the installation and start the installer again later. Vibe is set up only after this step is complete."
+  },
+  "disclaimer": "The provider's page may change.",
+  "english_only_hint": "The page may only be available in English.",
+  "links": [
+    {
+      "label": "Python downloads",
+      "url": "https://www.python.org/downloads/"
+    },
+    {
+      "label": "Git downloads",
+      "url": "https://git-scm.com/downloads"
+    }
+  ],
+  "platforms": {
+    "linux": {
+      "label": "Linux",
+      "terminal": "Terminal (console)",
+      "note": "Open the terminal from the application menu or with Ctrl+Alt+T.",
+      "checklist": [
+        "Python 3.8 or newer is installed.",
+        "Git is installed.",
+        "A terminal is open.",
+        "The installation command from the README is copied.",
+        "Your browser opens at the end."
+      ]
+    },
+    "windows": {
+      "label": "Windows",
+      "terminal": "PowerShell",
+      "note": "Open PowerShell from the Start menu. The installer runs as setup-vibe.cmd.",
+      "checklist": [
+        "Python 3.8 or newer is installed (python.org, add to PATH enabled).",
+        "Git for Windows is installed.",
+        "PowerShell is open.",
+        "The installation command from the README is copied.",
+        "Your browser opens at the end."
+      ]
+    },
+    "macos": {
+      "label": "macOS",
+      "terminal": "Terminal",
+      "note": "Open Terminal from Applications > Utilities.",
+      "checklist": [
+        "Python 3.8 or newer is installed.",
+        "Git is installed (for example through the Xcode Command Line Tools).",
+        "A terminal is open.",
+        "The installation command from the README is copied.",
+        "Your browser opens at the end."
+      ]
+    }
+  }
+}

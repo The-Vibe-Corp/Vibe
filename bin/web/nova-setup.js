@@ -116,6 +116,33 @@ var NV_OPENCODE_ERRORS = {
 
 var NV_OPENCODE_HANDBOOK = 'https://github.com/The-Vibe-Corp/Vibe/blob/main/docs/handbuch.md';
 
+/* GH-297: Übergangskarten. Titel, Schritte und Erklärungen kommen aus
+   ``GET /api/guides`` (Datenpakete je Sprache); hier stehen nur Gerüsttexte,
+   das Prüfintervall und die stabilen Fehlercodes der Fortschritts-API. */
+var NV_GUIDE_POLL_MS = 5000;
+
+var NV_GUIDE_ERRORS = {
+  unknown_guide: 'Unbekannte Anleitung.',
+  unknown_action: 'Unbekannte Aktion.',
+  progress_conflict: 'Der Fortschritt wurde anderswo geändert. Lade die Seite neu.'
+};
+
+/* Genau ein Prüftimer für die aktuell sichtbare Übergangskarte. */
+var NV_SETUP_GUIDE_TIMER = null;
+
+function nvSetupGuideTimerClear() {
+  if (NV_SETUP_GUIDE_TIMER !== null) {
+    clearTimeout(NV_SETUP_GUIDE_TIMER);
+    NV_SETUP_GUIDE_TIMER = null;
+  }
+}
+
+/* Ein Routenwechsel verlässt die Karte; der nächste Assistenten-Render
+   plant bei Bedarf neu. */
+window.addEventListener('hashchange', function () {
+  nvSetupGuideTimerClear();
+});
+
 /* GH-291: Doctor-Zeilen werden über ihren stabilen Schlüssel erkannt
    (Gruppierung, OpenCode-Link). Bekannte Schlüssel werden im englischen Modus
    über die Tabelle übersetzt; im deutschen Modus bleibt der deutsche
@@ -555,6 +582,7 @@ NV.setup = {
 
 NV.views.setup = function setup(context, token) {
   if (NV.stale(token)) return;
+  nvSetupGuideTimerClear();
   var requested = context && context.step;
   var selected = NV_SETUP_STEPS.indexOf(requested) !== -1
     ? requested : NV_SETUP_STEPS[0];
@@ -609,6 +637,13 @@ NV.views.setup = function setup(context, token) {
   /* Run. */
   var runErrorState = null;
   var runBusy = false;
+  /* GH-297: Übergangskarten. ``guides`` hält die Serverkarten je Id; der
+     Fortschritt bleibt ausschließlich serverseitig. */
+  var guides = null;
+  var guideBusy = false;
+  var guideMountedId = '';
+  var guidePollTarget = '';
+  var guideRemaining = {provider: '', packages: ''};
 
   function stepEntry(id) {
     var steps = (state && state.steps) || [];
@@ -677,6 +712,406 @@ NV.views.setup = function setup(context, token) {
       tab.setAttribute('aria-label',
         String(nvSetupStepName(id)) + ': ' + String(nvSetupStateLabel(entry.state)));
     });
+  }
+
+  /* ---------- GH-297: Übergangskarten ---------- */
+  function guideStateOf(card) {
+    var result = card && card.return_state && typeof card.return_state === 'object'
+      ? card.return_state : {};
+    var state = String(result.state || '');
+    /* Eine erledigte Prüfung schlägt einen alten „wartet“-Vermerk: das Ziel
+       ist erreicht, auch wenn der Nutzer zuvor „später“ gewählt hat. */
+    if (state === 'done') return 'done';
+    var progress = card && card.progress && typeof card.progress === 'object'
+      ? card.progress : {};
+    var stored = String(progress.state || '');
+    if (stored === 'waiting' || stored === 'skipped') return stored;
+    if (state === 'open' || state === 'blocked' || state === 'waiting') {
+      return state;
+    }
+    return 'open';
+  }
+
+  function guideDateText(value) {
+    var raw = String(value == null ? '' : value);
+    if (!raw) return '';
+    var date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(raw)
+      ? raw + 'T00:00:00' : raw);
+    if (isNaN(date.getTime())) return raw;
+    var engine = i18n();
+    var locale = engine && typeof engine.locale === 'function'
+      ? engine.locale() : undefined;
+    try { return date.toLocaleDateString(locale); }
+    catch (error) { return date.toLocaleDateString(); }
+  }
+
+  function guideRemainingText(card) {
+    var result = card && card.return_state && typeof card.return_state === 'object'
+      ? card.return_state : {};
+    var code = String(result.code || '');
+    var params = result.params && typeof result.params === 'object'
+      ? result.params : {};
+    if (code === 'packages_missing') {
+      var keys = Array.isArray(params.keys) ? params.keys.join(', ')
+        : String(params.keys || '');
+      return tr('Weiterhin fehlende Pakete: {{keys}}.', {keys: keys});
+    }
+    if (code === 'provider_key_missing') {
+      return tr('Noch kein API-Schlüssel hinterlegt. Füge ihn oben ein.');
+    }
+    if (code === 'provider_harness_A') {
+      return tr('OpenCode ist nicht installiert.');
+    }
+    if (code === 'provider_harness_B') {
+      return tr('OpenCode antwortet nicht. Vibe arbeitet deshalb nicht damit.');
+    }
+    if (code === 'provider_harness_X') {
+      return tr('Der aktive Harness ist ungültig.');
+    }
+    if (code === 'packages_ok' || code === 'provider_connected'
+        || code === 'dashboard_terminal') return '';
+    return tr('Die Prüfung ist noch nicht abgeschlossen.');
+  }
+
+  /* Leitet den verbleibenden Fehler aus dem aktuellen Rückkehrzustand ab;
+     ``done`` ergibt keine Fehlerzeile mehr. */
+  function guideRemainingFromCard(card) {
+    var result = card && card.return_state && typeof card.return_state === 'object'
+      ? card.return_state : {};
+    if (!card || String(result.state || '') === 'done') return '';
+    return guideRemainingText(card);
+  }
+
+  /* Zieht eine bereits angezeigte Fehlerzeile nach einem Neuladen nach. Vor
+     der ersten Prüfung bleibt die Karte ohne Fehlerzeile. */
+  function refreshGuideRemaining(id) {
+    if (!id || !guideRemaining[id]) return;
+    guideRemaining[id] = guideRemainingFromCard(guides && guides[id]);
+  }
+
+  function guideActionNode(card) {
+    var action = card && card.action && typeof card.action === 'object'
+      ? card.action : null;
+    if (!action) return null;
+    var kind = String(action.kind || '');
+    if (kind === 'link') {
+      var url = String(action.url || '');
+      if (!/^https:\/\//i.test(url)) return null;
+      return el('a', {class: 'nv-btn nv-primary nv-guide-action-link',
+        'data-nv-guide-action': '', href: url, target: '_blank',
+        rel: 'noopener noreferrer'},
+        action.label ? String(action.label) : tr('Seite öffnen'));
+    }
+    if (kind !== 'command') return null;
+    var nodes = [];
+    if (action.label) {
+      nodes.push(el('p', {class: 'nv-guide-action-label'},
+        String(action.label)));
+    }
+    var commands = Array.isArray(action.commands) ? action.commands : [];
+    commands.forEach(function (entry) {
+      var record = entry && typeof entry === 'object' ? entry : {};
+      var command = String(record.command || '').trim();
+      var label = String(record.label || '');
+      if (command) {
+        var block = nvCommandBlock(command);
+        if (block) {
+          var copy = block.querySelector('[data-nv-copy]');
+          if (copy) copy.setAttribute('data-nv-guide-copy', '');
+          nodes.push(el('div', {class: 'nv-guide-command',
+            'data-nv-guide-command': String(record.key || '')},
+            label ? el('p', {class: 'nv-guide-command-label'}, label) : null,
+            block));
+        }
+      } else if (record.container) {
+        nodes.push(el('p', {class: 'nv-guide-command-note'},
+          label || tr('Auf diesem System läuft die Installation im Container.')));
+      }
+    });
+    if (action.privilege_note) {
+      nodes.push(el('p', {class: 'nv-guide-privilege'},
+        String(action.privilege_note)));
+    }
+    if (!nodes.length) return null;
+    return el('div', {class: 'nv-guide-action', 'data-nv-guide-action': ''},
+      nodes);
+  }
+
+  function guideTroubleNode(card) {
+    var items = Array.isArray(card && card.troubleshooting)
+      ? card.troubleshooting : [];
+    if (!items.length) return null;
+    return el('details', {class: 'nv-guide-trouble',
+      'data-nv-guide-trouble': ''},
+      el('summary', {}, tr('Wenn es hakt')),
+      el('ul', {class: 'nv-guide-trouble-list'}, items.map(function (item) {
+        var record = item && typeof item === 'object'
+          ? item : {text: String(item == null ? '' : item)};
+        return el('li', {},
+          record.title ? el('strong', {}, String(record.title)) : null,
+          record.title && record.text ? ' ' : null,
+          record.text ? el('span', {}, String(record.text)) : null);
+      })));
+  }
+
+  function guideLinksNode(card) {
+    var links = Array.isArray(card && card.links) ? card.links : [];
+    var usable = links.filter(function (item) {
+      return item && typeof item === 'object'
+        && /^https:\/\//i.test(String(item.url || ''));
+    });
+    if (!usable.length) return null;
+    return el('ul', {class: 'nv-guide-links', 'data-nv-guide-links': ''},
+      usable.map(function (item) {
+        return el('li', {}, el('a', {href: String(item.url),
+          target: '_blank', rel: 'noopener noreferrer'},
+          String(item.label || item.url)));
+      }));
+  }
+
+  function guideSection(id) {
+    var card = guides && guides[id];
+    if (!card || typeof card !== 'object') return null;
+    var state = guideStateOf(card);
+    var titleId = 'nv-guide-title-' + String(id);
+    var parts = [];
+    if (card.duration) {
+      parts.push(el('p', {class: 'nv-guide-duration',
+        'data-nv-guide-duration': ''}, String(card.duration)));
+    }
+    parts.push(el('h3', {class: 'nv-guide-title', id: titleId,
+      'data-nv-guide-title': ''},
+      card.title ? String(card.title) : tr('Anleitung')));
+    if (card.why) {
+      parts.push(el('p', {class: 'nv-guide-why', 'data-nv-guide-why': ''},
+        String(card.why)));
+    }
+    var platform = card.platform_info && typeof card.platform_info === 'object'
+      ? card.platform_info : null;
+    if (platform && (platform.label || platform.terminal || platform.note)) {
+      var platformParts = [];
+      if (platform.label) {
+        platformParts.push(el('p', {class: 'nv-guide-platform-label'},
+          String(platform.label)));
+      }
+      if (platform.terminal) {
+        platformParts.push(el('p', {class: 'nv-guide-platform-terminal'},
+          String(platform.terminal)));
+      }
+      if (platform.note) {
+        platformParts.push(el('p', {class: 'nv-guide-platform-note nv-muted'},
+          String(platform.note)));
+      }
+      parts.push(el('div', {class: 'nv-guide-platform',
+        'data-nv-guide-platform': ''}, platformParts));
+    }
+    var steps = Array.isArray(card.steps) ? card.steps : [];
+    if (steps.length) {
+      parts.push(el('h4', {class: 'nv-guide-heading'}, tr('Was du tust')));
+      parts.push(el('ol', {class: 'nv-guide-steps'}, steps.map(function (step) {
+        var record = step && typeof step === 'object'
+          ? step : {text: String(step == null ? '' : step)};
+        return el('li', {class: 'nv-guide-step', 'data-nv-guide-step': ''},
+          record.title ? el('span', {class: 'nv-guide-step-title'},
+            String(record.title)) : null,
+          record.text ? el('p', {}, String(record.text)) : null);
+      })));
+    }
+    var action = guideActionNode(card);
+    if (action) parts.push(action);
+    if (card.success) {
+      parts.push(el('h4', {class: 'nv-guide-heading'},
+        tr('Woran du es erkennst')));
+      parts.push(el('p', {class: 'nv-guide-success',
+        'data-nv-guide-success': ''}, String(card.success)));
+    }
+    var links = guideLinksNode(card);
+    if (links) parts.push(links);
+    var actions = [el('button', {class: 'nv-btn nv-primary', type: 'button',
+      'data-nv-guide-check': '',
+      on: {click: function () { runGuideCheck(id, true); }}},
+      card.return && card.return.label
+        ? String(card.return.label) : tr('Ich bin fertig, jetzt prüfen'))];
+    if (state !== 'waiting' && state !== 'skipped') {
+      actions.push(el('button', {class: 'nv-btn nv-ghost', type: 'button',
+        'data-nv-guide-skip': '',
+        on: {click: function () { guideAction(id, 'wait'); }}},
+        card.skip && card.skip.label
+          ? String(card.skip.label) : tr('Später fortsetzen')));
+    }
+    parts.push(el('div', {class: 'nv-guide-actions'}, actions));
+    if (state !== 'waiting' && state !== 'skipped' && card.skip
+        && card.skip.text) {
+      parts.push(el('p', {class: 'nv-guide-skip-note'},
+        String(card.skip.text)));
+    }
+    if (guideRemaining[id]) {
+      parts.push(el('p', {class: 'nv-guide-remaining',
+        'data-nv-guide-remaining': '', role: 'status'}, guideRemaining[id]));
+    }
+    if (state === 'waiting' || state === 'skipped') {
+      parts.push(el('div', {class: 'nv-guide-waiting',
+        'data-nv-guide-waiting': '', role: 'status'},
+        el('p', {}, state === 'skipped'
+          ? tr('Diese Anleitung ist übersprungen.')
+          : tr('Wartet auf eine Aktion außerhalb von Vibe.')),
+        el('button', {class: 'nv-btn', type: 'button',
+          'data-nv-guide-resume': '',
+          on: {click: function () { guideAction(id, 'resume'); }}},
+          tr('Fortsetzen'))));
+    }
+    var trouble = guideTroubleNode(card);
+    if (trouble) parts.push(trouble);
+    var stand = guideDateText(card.stand);
+    if (stand) {
+      parts.push(el('p', {class: 'nv-guide-stand', 'data-nv-guide-stand': ''},
+        tr('Stand: {{date}}', {date: stand})));
+    }
+    if (card.disclaimer) {
+      parts.push(el('p', {class: 'nv-guide-disclaimer',
+        'data-nv-guide-disclaimer': ''}, String(card.disclaimer)));
+    }
+    if (card.english_only_hint) {
+      parts.push(el('p', {class: 'nv-guide-hint nv-muted',
+        'data-nv-guide-english-only': ''}, String(card.english_only_hint)));
+    }
+    return el('section', {class: 'nv-guide', 'data-nv-guide': id,
+      'data-nv-guide-state': state, 'aria-labelledby': titleId}, parts);
+  }
+
+  function guideCardNode(id) {
+    return guideSection(id);
+  }
+
+  function guideMountedNow() {
+    var node = panel.querySelector('[data-nv-guide]');
+    return node ? String(node.getAttribute('data-nv-guide') || '') : '';
+  }
+
+  function scheduleGuideCheck() {
+    if (NV_SETUP_GUIDE_TIMER !== null) return;
+    if (!guideMountedId) return;
+    if (typeof document === 'undefined'
+        || document.visibilityState !== 'visible') return;
+    NV_SETUP_GUIDE_TIMER = setTimeout(function () {
+      NV_SETUP_GUIDE_TIMER = null;
+      if (NV.stale(token) || !guideMountedId) return;
+      if (typeof document === 'undefined'
+          || document.visibilityState !== 'visible') return;
+      runGuideCheck(guideMountedId, false).then(function () {
+        if (!NV.stale(token)) syncGuidePolling();
+      });
+    }, NV_GUIDE_POLL_MS);
+  }
+
+  function syncGuidePolling() {
+    var id = guideMountedNow();
+    guideMountedId = id;
+    if (!id) {
+      guidePollTarget = '';
+      nvSetupGuideTimerClear();
+      return;
+    }
+    if (guidePollTarget !== id) {
+      guidePollTarget = id;
+      nvSetupGuideTimerClear();
+    }
+    scheduleGuideCheck();
+  }
+
+  function renderCurrentGuideHost() {
+    if (NV.stale(token)) return;
+    if (selected === 'opencode') renderOpenCodePanel();
+    else if (selected === 'systemcheck') renderSystemcheckPanel();
+  }
+
+  function focusOpenCodeSecret() {
+    var input = panel.querySelector('[data-nv-opencode-secret]');
+    if (input && typeof input.focus === 'function') input.focus();
+  }
+
+  async function loadGuides(guideId) {
+    if (NV.stale(token)) return;
+    var query = [];
+    if (guideId) query.push('guide=' + encodeURIComponent(String(guideId)));
+    var engine = i18n();
+    var language = engine && typeof engine.current === 'function'
+      ? String(engine.current() || '') : '';
+    /* Die UI-Sprache kann im laufenden Ablauf wechseln, ohne dass die
+       gespeicherte Server-Sprache schon nachgezogen ist. Der Override hält
+       Karteninhalt und Gerüsttexte in derselben Sprache. */
+    if (language) query.push('lang=' + encodeURIComponent(language));
+    var path = '/api/guides' + (query.length ? '?' + query.join('&') : '');
+    try {
+      var payload = await api(path);
+      if (NV.stale(token)) return;
+      if (payload && payload.ok !== false
+          && Array.isArray(payload.guides)) {
+        if (!guideId) guides = {};
+        payload.guides.forEach(function (card) {
+          if (!card || typeof card !== 'object' || !card.id) return;
+          if (!guides) guides = {};
+          guides[String(card.id)] = card;
+        });
+      }
+    } catch (error) {
+      /* Ohne Anleitungsdaten bleibt die Karte aus; der Schritt funktioniert
+         unverändert weiter. */
+    }
+  }
+
+  async function runGuideCheck(id, manual) {
+    if (guideBusy || NV.stale(token)) return;
+    guideBusy = true;
+    var focusSecret = false;
+    try {
+      if (selected === 'systemcheck') await loadSystemcheck();
+      else if (selected === 'opencode') await loadOpenCode();
+      if (NV.stale(token)) return;
+      await loadGuides(id);
+      if (NV.stale(token)) return;
+      var card = guides && guides[id];
+      if (card) guideRemaining[id] = guideRemainingFromCard(card);
+      focusSecret = !!manual && id === 'provider'
+        && selected === 'opencode' && !!opencode
+        && String(opencode.state || '') === 'D';
+    } catch (error) {
+      if (!NV.stale(token) && !(error && error.status === 403)) {
+        toast(tr('Die Aktion ist fehlgeschlagen.'));
+      }
+    } finally {
+      guideBusy = false;
+      if (!NV.stale(token)) {
+        renderCurrentGuideHost();
+        if (focusSecret) focusOpenCodeSecret();
+        syncGuidePolling();
+      }
+    }
+  }
+
+  async function guideAction(id, action) {
+    if (guideBusy || NV.stale(token)) return;
+    guideBusy = true;
+    try {
+      var answer = await api('/api/guides', {guide: id, action: action});
+      if (NV.stale(token)) return;
+      if (!answer || answer.ok === false) {
+        toast(nvSetupErrorMessage(answer, null, NV_GUIDE_ERRORS, {}));
+      } else {
+        guideRemaining[id] = '';
+        await loadGuides(id);
+      }
+    } catch (error) {
+      if (!NV.stale(token) && !(error && error.status === 403)) {
+        toast(nvSetupErrorMessage(null, error, NV_GUIDE_ERRORS, {}));
+      }
+    } finally {
+      guideBusy = false;
+      if (!NV.stale(token)) {
+        renderCurrentGuideHost();
+        syncGuidePolling();
+      }
+    }
   }
 
   /* ---------- ON-2: OpenCode-Panel ---------- */
@@ -1191,11 +1626,15 @@ NV.views.setup = function setup(context, token) {
   function openCodeStateBody(data) {
     var overall = String(data.state || '');
     if (overall === 'A') {
-      return [
+      var install = data.install && typeof data.install === 'object'
+        ? data.install : {};
+      var aNodes = [
         openCodeBanner('A', tr(NV_OPENCODE_STATE_MESSAGES.A)),
-        openCodeInstallSection(data),
-        openCodeActions(openCodeRefreshButton())
+        openCodeInstallSection(data)
       ];
+      if (!install.npm) aNodes.push(guideCardNode('packages'));
+      aNodes.push(openCodeActions(openCodeRefreshButton()));
+      return aNodes;
     }
     if (overall === 'B') {
       var nodes = [openCodeBanner('B', tr(NV_OPENCODE_STATE_MESSAGES.B))];
@@ -1233,6 +1672,7 @@ NV.views.setup = function setup(context, token) {
         openCodeBanner('D', tr(NV_OPENCODE_STATE_MESSAGES.D)),
         openCodeAssumedHint(data),
         openCodeProviderCards(providers),
+        guideCardNode('provider'),
         openCodeKeyForm(data),
         openCodeNoKeySection()
       ];
@@ -1247,6 +1687,7 @@ NV.views.setup = function setup(context, token) {
       return [
         openCodeBanner('E', tr(NV_OPENCODE_STATE_MESSAGES.E)),
         openCodeAssumedHint(data),
+        guideCardNode('provider'),
         openCodeModelTable(data),
         openCodeActions(openCodeRefreshButton())
       ];
@@ -1270,6 +1711,7 @@ NV.views.setup = function setup(context, token) {
       ];
       var fHints = Array.isArray(data.hints) ? data.hints : [];
       if (fHints.indexOf('oauth_sandbox') !== -1) fNodes.push(openCodeOauthNote());
+      fNodes.push(guideCardNode('provider'));
       fNodes.push(openCodeActions(
         el('button', {class: 'nv-btn', type: 'button',
           'data-nv-opencode-test-auth': '',
@@ -1329,12 +1771,14 @@ NV.views.setup = function setup(context, token) {
           {state: 'warn', value: '…'})),
       el('p', {class: 'nv-muted', 'data-nv-opencode-loading': ''},
         tr('Lade OpenCode-Zustand …'))));
+    syncGuidePolling();
   }
 
   function renderOpenCodePanel() {
     if (opencodeError && !opencode) {
       renderGenericPanel();
       panel.prepend(openCodeAlert(opencodeError));
+      syncGuidePolling();
       return;
     }
     if (!opencode) {
@@ -1362,6 +1806,7 @@ NV.views.setup = function setup(context, token) {
       parts.push(openCodeActions(openCodeRefreshButton()));
       parts.push(setupFooter());
       panel.replaceChildren(openCodeWrap(data, parts));
+      syncGuidePolling();
       return;
     }
     parts = parts.concat(openCodeStateBody(data));
@@ -1369,6 +1814,7 @@ NV.views.setup = function setup(context, token) {
     if (feedback) parts.push(feedback);
     parts.push(setupFooter());
     panel.replaceChildren(openCodeWrap(data, parts));
+    syncGuidePolling();
   }
 
   /* ---------- ON-2: Aktionen ---------- */
@@ -1531,6 +1977,10 @@ NV.views.setup = function setup(context, token) {
         el('button', {class: 'nv-btn', type: 'button',
           'data-nv-doctor-recheck': '',
           on: {click: function () { loadSystemcheck(); }}}, tr('Erneut prüfen'))));
+      var requiredMissing = rows.some(function (row) {
+        return row && String(row.group || '') === 'required' && !row.ok;
+      });
+      if (requiredMissing) parts.push(guideCardNode('packages'));
       ['required', 'optional'].forEach(function (group) {
         var groupRows = rows.filter(function (row) {
           return String((row && row.group) || '') === group;
@@ -1541,6 +1991,7 @@ NV.views.setup = function setup(context, token) {
     parts.push(setupFooter());
     panel.replaceChildren(el('div', {class: 'nv-systemcheck', 'data-nv-systemcheck': ''},
       parts));
+    syncGuidePolling();
   }
 
   async function loadSystemcheck() {
@@ -2442,31 +2893,16 @@ NV.views.setup = function setup(context, token) {
   }
 
   function updatePanel() {
-    if (selected === 'opencode') {
-      renderOpenCodePanel();
-      return;
-    }
-    if (selected === 'systemcheck') {
-      renderSystemcheckPanel();
-      return;
-    }
-    if (selected === 'security') {
-      renderSecurityPanel();
-      return;
-    }
-    if (selected === 'workspace') {
-      renderWorkspacePanel();
-      return;
-    }
-    if (selected === 'project') {
-      renderProjectPanel();
-      return;
-    }
-    if (selected === 'package') {
-      renderPackagePanel();
-      return;
-    }
-    renderGenericPanel();
+    if (selected === 'opencode') renderOpenCodePanel();
+    else if (selected === 'systemcheck') renderSystemcheckPanel();
+    else if (selected === 'security') renderSecurityPanel();
+    else if (selected === 'workspace') renderWorkspacePanel();
+    else if (selected === 'project') renderProjectPanel();
+    else if (selected === 'package') renderPackagePanel();
+    else renderGenericPanel();
+    /* GH-297: Nur die tatsächlich gerenderte Karte pollt; ein Schrittwechsel
+       entfernt sie und beendet den Timer. */
+    syncGuidePolling();
   }
 
   function openCodeReady() {
@@ -2498,6 +2934,9 @@ NV.views.setup = function setup(context, token) {
 
   function selectStep(id, focus, updateHash) {
     if (NV_SETUP_STEPS.indexOf(id) === -1) return;
+    /* GH-297: Ein Schrittwechsel verlässt die Karte; eine verbleibende
+       Fehlerzeile gilt nur für die zuletzt geprüfte Karte. */
+    if (id !== selected) guideRemaining = {provider: '', packages: ''};
     selected = id;
     if (id !== 'opencode') {
       keyDraft = '';
@@ -2573,7 +3012,15 @@ NV.views.setup = function setup(context, token) {
     /* Der OpenCode-Zustand wird bei jedem Assistenten-Laden geholt, nicht nur
        auf dem OpenCode-Tab. Sonst bliebe ``opencode`` auf dem Standard-Tab
        null und Run könnte fälschlich allein über den GH-289-Schritt freigeben. */
-    var tasks = [syncOnce(), loadOpenCode(), loadMeta()];
+    var mountedGuide = guideMountedNow();
+    var tasks = [syncOnce(), loadOpenCode(), loadMeta(), loadGuides().then(function () {
+      if (NV.stale(token)) return;
+      /* GH-297: Nach der Rückkehr in den Tab (visibilitychange -> refresh)
+         die Fehlerzeile am frischen Rückkehrzustand nachziehen, damit eine
+         extern behobene Ursache nicht als verbleibender Fehler stehen bleibt. */
+      refreshGuideRemaining(mountedGuide);
+      renderCurrentGuideHost();
+    })];
     if (selected === 'systemcheck') tasks.push(loadSystemcheck());
     if (selected === 'security') tasks.push(loadSecurity());
     if (selected === 'workspace') tasks.push(loadRoots());
@@ -2883,7 +3330,25 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Die Firmware startet auf dem Testgerät, und die Netzwerkverbindung steht.': 'The firmware starts on the test device, and the network connection works.',
       'Das Gerät startet nach dem Update ohne Fehlermeldung.': 'The device starts after the update without an error message.',
       'Die Netzwerkverbindung ist erreichbar.': 'The network connection is reachable.',
-      'Die wichtigsten Einstellungen bleiben erhalten.': 'The most important settings are preserved.'
+      'Die wichtigsten Einstellungen bleiben erhalten.': 'The most important settings are preserved.',
+      'Was du tust': 'What you do',
+      'Woran du es erkennst': 'How you can tell it worked',
+      'Wenn es hakt': 'If something goes wrong',
+      'Stand: {{date}}': 'As of: {{date}}',
+      'Ich bin fertig, jetzt prüfen': 'I am done, check now',
+      'Später fortsetzen': 'Continue later',
+      'Fortsetzen': 'Resume',
+      'Wartet auf eine Aktion außerhalb von Vibe.': 'Waiting for an action outside Vibe.',
+      'Diese Anleitung ist übersprungen.': 'This guide is skipped.',
+      'Weiterhin fehlende Pakete: {{keys}}.': 'Still missing packages: {{keys}}.',
+      'Noch kein API-Schlüssel hinterlegt. Füge ihn oben ein.': 'No API key is stored yet. Enter it above.',
+      'Die Prüfung ist noch nicht abgeschlossen.': 'The check is not complete yet.',
+      'Seite öffnen': 'Open page',
+      'Auf diesem System läuft die Installation im Container.': 'On this system the installation runs in a container.',
+      'Anleitung': 'Guide',
+      'Unbekannte Anleitung.': 'Unknown guide.',
+      'Unbekannte Aktion.': 'Unknown action.',
+      'Der Fortschritt wurde anderswo geändert. Lade die Seite neu.': 'The progress changed elsewhere. Reload the page.'
     },
     de: {
       'Einrichtung': 'Einrichtung',
@@ -3140,7 +3605,25 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Die Firmware startet auf dem Testgerät, und die Netzwerkverbindung steht.': 'Die Firmware startet auf dem Testgerät, und die Netzwerkverbindung steht.',
       'Das Gerät startet nach dem Update ohne Fehlermeldung.': 'Das Gerät startet nach dem Update ohne Fehlermeldung.',
       'Die Netzwerkverbindung ist erreichbar.': 'Die Netzwerkverbindung ist erreichbar.',
-      'Die wichtigsten Einstellungen bleiben erhalten.': 'Die wichtigsten Einstellungen bleiben erhalten.'
+      'Die wichtigsten Einstellungen bleiben erhalten.': 'Die wichtigsten Einstellungen bleiben erhalten.',
+      'Was du tust': 'Was du tust',
+      'Woran du es erkennst': 'Woran du es erkennst',
+      'Wenn es hakt': 'Wenn es hakt',
+      'Stand: {{date}}': 'Stand: {{date}}',
+      'Ich bin fertig, jetzt prüfen': 'Ich bin fertig, jetzt prüfen',
+      'Später fortsetzen': 'Später fortsetzen',
+      'Fortsetzen': 'Fortsetzen',
+      'Wartet auf eine Aktion außerhalb von Vibe.': 'Wartet auf eine Aktion außerhalb von Vibe.',
+      'Diese Anleitung ist übersprungen.': 'Diese Anleitung ist übersprungen.',
+      'Weiterhin fehlende Pakete: {{keys}}.': 'Weiterhin fehlende Pakete: {{keys}}.',
+      'Noch kein API-Schlüssel hinterlegt. Füge ihn oben ein.': 'Noch kein API-Schlüssel hinterlegt. Füge ihn oben ein.',
+      'Die Prüfung ist noch nicht abgeschlossen.': 'Die Prüfung ist noch nicht abgeschlossen.',
+      'Seite öffnen': 'Seite öffnen',
+      'Auf diesem System läuft die Installation im Container.': 'Auf diesem System läuft die Installation im Container.',
+      'Anleitung': 'Anleitung',
+      'Unbekannte Anleitung.': 'Unbekannte Anleitung.',
+      'Unbekannte Aktion.': 'Unbekannte Aktion.',
+      'Der Fortschritt wurde anderswo geändert. Lade die Seite neu.': 'Der Fortschritt wurde anderswo geändert. Lade die Seite neu.'
     }
   });
 }

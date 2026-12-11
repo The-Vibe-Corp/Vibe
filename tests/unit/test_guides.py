@@ -1,0 +1,652 @@
+"""Unit tests for the guided transition cards (GH-297).
+
+Run: python3 -m unittest tests.unit.test_guides -v
+
+The cases use only the standard library, isolated temporary paths and injected
+platform inputs. They never touch the running installation, the network, the
+clipboard or a model. The contract lives in ``GH-297-contract.md``; the public
+names under test are ``vibe_guides``, ``vibe_distro.is_immutable``,
+``vibe_setup.set_card`` and ``vibe_paths.guides_data``.
+"""
+
+import datetime
+import importlib.util
+import json
+import re
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+from urllib.parse import urlparse
+
+REPO = Path(__file__).resolve().parents[2]
+SRC = REPO / "src"
+DATA = REPO / "data" / "guides"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+from vibe import vibe_distro, vibe_guides, vibe_paths, vibe_setup  # noqa: E402
+
+GUIDES = ("dashboard", "provider", "packages")
+LANGS = ("de", "en")
+ALLOWED_DOMAINS = (
+    "opencode.ai", "docs.opencode.ai", "git-scm.com", "www.python.org", "nodejs.org",
+)
+
+REQUIRED_KEYS = {
+    "schema", "id", "lang", "stand", "title", "why", "duration", "steps",
+    "action", "success", "return", "troubleshooting", "skip", "disclaimer",
+    "english_only_hint", "links",
+}
+DASHBOARD_PLATFORMS = {"linux", "windows", "macos"}
+PACKAGES_PLATFORMS = {
+    "linux-debian", "linux-fedora", "linux-arch", "linux-suse",
+    "linux-immutable", "macos", "windows",
+}
+
+
+def _load_secret_patterns():
+    """Reuse the repository secret scanner patterns for the data packages."""
+    spec = importlib.util.spec_from_file_location(
+        "vibe_guides_no_secrets", REPO / "scripts" / "check-no-secrets.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.PATTERNS
+
+
+SECRET_PATTERNS = _load_secret_patterns()
+
+
+def _paths(root, source=None):
+    """Resolve isolated Paths without touching os.environ or the current() cache."""
+    home = root / "home"
+    environ = {
+        "HOME": str(home),
+        "VIBE": str(root),
+        "VIBE_INSTALL": str(root / "_toolchain"),
+        "VIBE_RUNTIME": str(root / "_logs"),
+        "VIBE_STATE": str(root / "_toolchain"),
+        "VIBE_DATA": str(root / "_data"),
+        "VIBE_CONFIG_FILE": str(home / ".config" / "vibe" / "config.json"),
+    }
+    return vibe_paths.resolve(
+        environ=environ, source=str(source) if source is not None else None
+    )
+
+
+def _raw(guide_id, lang):
+    return json.loads((DATA / f"{guide_id}.{lang}.json").read_text(encoding="utf-8"))
+
+
+def _error_code(error):
+    code = getattr(error, "code", None)
+    if code is None and error.args:
+        code = error.args[0]
+    return code
+
+
+def _is_iso_timestamp(value):
+    if not isinstance(value, str) or not value:
+        return False
+    try:
+        datetime.datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+class PathsFixture(unittest.TestCase):
+    """Temporary toolchain/source roots for path- and persistence-dependent tests."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.root = Path(self.tmp.name)
+        self.source = self.root / "source"
+        self.source.mkdir()
+        (self.root / "home").mkdir()
+        self.paths = _paths(self.root, source=self.source)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def progress_file(self):
+        return Path(vibe_setup.progress_path(self.paths))
+
+    def stored(self):
+        return json.loads(self.progress_file().read_text(encoding="utf-8"))
+
+
+class GuideDataTest(unittest.TestCase):
+    """All six packages exist, validate, and are identical across DE and EN."""
+
+    def test_catalog_lists_every_guide_in_both_languages(self):
+        catalog = vibe_guides.catalog()
+        by_id = {entry["id"]: set(entry["langs"]) for entry in catalog}
+
+        self.assertEqual(set(GUIDES), set(by_id))
+        for guide_id in GUIDES:
+            self.assertTrue(set(LANGS) <= by_id[guide_id], (guide_id, by_id[guide_id]))
+
+    def test_every_file_loads_validates_and_has_the_required_shape(self):
+        for guide_id in GUIDES:
+            for lang in LANGS:
+                with self.subTest(guide=guide_id, lang=lang):
+                    data = vibe_guides.load(guide_id, lang)
+                    self.assertEqual([], vibe_guides.validate(data), data)
+                    self.assertEqual(guide_id, data["id"])
+                    self.assertEqual(lang, data["lang"])
+                    self.assertEqual(1, data["schema"])
+                    self.assertTrue(REQUIRED_KEYS <= set(data), sorted(set(data)))
+                    self.assertRegex(data["stand"], r"^\d{4}-\d{2}-\d{2}$")
+                    if lang == "de":
+                        self.assertEqual(
+                            "Die Anbieterseite kann sich ändern.", data["disclaimer"]
+                        )
+                    else:
+                        self.assertTrue(data["disclaimer"].strip())
+                        self.assertNotEqual(
+                            "Die Anbieterseite kann sich ändern.", data["disclaimer"]
+                        )
+                    self.assertIsInstance(data["duration"], str)
+                    self.assertTrue(data["duration"].strip())
+                    self.assertTrue(data["title"].strip())
+                    self.assertTrue(data["why"].strip())
+                    self.assertTrue(data["success"].strip())
+                    self.assertTrue(data["english_only_hint"].strip())
+
+                    self.assertTrue(data["steps"])
+                    for step in data["steps"]:
+                        self.assertIn("title", step)
+                        self.assertIn("text", step)
+                        self.assertTrue(step["title"].strip(), step)
+                        self.assertTrue(step["text"].strip(), step)
+                    self.assertTrue(data["troubleshooting"])
+                    for item in data["troubleshooting"]:
+                        self.assertIn("title", item)
+                        self.assertIn("text", item)
+                    self.assertIn("kind", data["action"])
+                    self.assertIn("label", data["action"])
+                    if data["action"]["kind"] == "link":
+                        self.assertIn("url", data["action"])
+                    self.assertIn("label", data["return"])
+                    self.assertIn("label", data["skip"])
+                    self.assertIn("text", data["skip"])
+                    self.assertIsInstance(data["links"], list)
+                    for link in data["links"]:
+                        self.assertIn("label", link)
+                        self.assertIn("url", link)
+
+    def test_de_and_en_share_keys_step_counts_links_and_platforms(self):
+        for guide_id in GUIDES:
+            with self.subTest(guide=guide_id):
+                de = _raw(guide_id, "de")
+                en = _raw(guide_id, "en")
+                self.assertEqual(set(de), set(en))
+                self.assertEqual(len(de["steps"]), len(en["steps"]))
+                self.assertEqual(
+                    [link["url"] for link in de["links"]],
+                    [link["url"] for link in en["links"]],
+                )
+                self.assertEqual(set(de.get("platforms", {})), set(en.get("platforms", {})))
+                self.assertEqual(de["action"]["kind"], en["action"]["kind"])
+                self.assertEqual(de["schema"], en["schema"])
+
+    def test_dashboard_and_packages_have_the_required_platform_sections(self):
+        dashboard = _raw("dashboard", "de")
+        self.assertEqual(DASHBOARD_PLATFORMS, set(dashboard["platforms"]))
+        for name, entry in dashboard["platforms"].items():
+            with self.subTest(platform=name):
+                self.assertIn("label", entry)
+                self.assertIn("terminal", entry)
+                self.assertIn("note", entry)
+                self.assertTrue(entry["checklist"])
+                self.assertTrue(all(isinstance(item, str) for item in entry["checklist"]))
+
+        for lang in LANGS:
+            packages = _raw("packages", lang)
+            self.assertTrue(PACKAGES_PLATFORMS <= set(packages["platforms"]), packages["platforms"])
+            for name in PACKAGES_PLATFORMS:
+                entry = packages["platforms"][name]
+                self.assertIn("label", entry)
+                self.assertIn("terminal", entry)
+                self.assertIn("note", entry)
+
+    def test_provider_steps_cover_the_documented_journey(self):
+        needles = {
+            "de": ("anbieter", "anmeld", "registr", "abrechnung",
+                   "schlüssel", "kopier", "zurück", "einfüg"),
+            "en": ("provider", "sign in", "register", "billing",
+                   "api key", "copy", "return", "paste"),
+        }
+        for lang in LANGS:
+            with self.subTest(lang=lang):
+                data = _raw("provider", lang)
+                text = " ".join(
+                    [data["title"], data["why"]]
+                    + [step["title"] + " " + step["text"] for step in data["steps"]]
+                ).lower()
+                for needle in needles[lang]:
+                    self.assertIn(needle, text, (lang, needle))
+
+    def test_provider_carries_the_security_notes(self):
+        needles = {
+            "de": ("tresor", "widerruf", "vibe"),
+            "en": ("vault", "revok", "vibe"),
+        }
+        for lang in LANGS:
+            with self.subTest(lang=lang):
+                data = _raw("provider", lang)
+                text = " ".join(
+                    [step["title"] + " " + step["text"] for step in data["steps"]]
+                    + [item["title"] + " " + item["text"]
+                       for item in data["troubleshooting"]]
+                ).lower()
+                for needle in needles[lang]:
+                    self.assertIn(needle, text, (lang, needle))
+
+    def test_provider_quotes_original_button_name_with_translation(self):
+        for lang in LANGS:
+            with self.subTest(lang=lang):
+                data = _raw("provider", lang)
+                text = " ".join(
+                    [step["title"] + " " + step["text"] for step in data["steps"]]
+                    + [item["title"] + " " + item["text"]
+                       for item in data["troubleshooting"]]
+                )
+                self.assertRegex(text, r'"Create API key"\s*\(')
+
+    def test_every_link_is_https_with_an_allowed_host(self):
+        for guide_id in GUIDES:
+            for lang in LANGS:
+                with self.subTest(guide=guide_id, lang=lang):
+                    data = _raw(guide_id, lang)
+                    urls = [link["url"] for link in data["links"]]
+                    if data["action"]["kind"] == "link":
+                        urls.append(data["action"]["url"])
+                    self.assertTrue(urls, (guide_id, lang))
+                    for url in urls:
+                        self.assertTrue(url.startswith("https://"), url)
+                        self.assertIn(urlparse(url).hostname, ALLOWED_DOMAINS, url)
+
+    def test_packages_have_no_clipboard_read_instruction(self):
+        for guide_id in GUIDES:
+            for lang in LANGS:
+                with self.subTest(guide=guide_id, lang=lang):
+                    text = (DATA / f"{guide_id}.{lang}.json").read_text(
+                        encoding="utf-8"
+                    ).lower()
+                    self.assertNotIn("clipboard.readtext", text)
+                    self.assertNotIn("navigator.clipboard.read", text)
+
+    def test_no_data_package_contains_secret_looking_values(self):
+        for guide_id in GUIDES:
+            for lang in LANGS:
+                path = DATA / f"{guide_id}.{lang}.json"
+                text = path.read_text(encoding="utf-8")
+                for label, pattern in SECRET_PATTERNS:
+                    with self.subTest(guide=guide_id, lang=lang, pattern=label):
+                        self.assertIsNone(pattern.search(text), f"{path}: {label}")
+
+
+class GuideLoadingTest(PathsFixture):
+    """load()/validate() error codes and guides directory resolution."""
+
+    def test_unknown_guide_and_lang_have_stable_error_codes(self):
+        with self.assertRaises(Exception) as raised:
+            vibe_guides.load("gibtsnicht")
+        self.assertEqual("unknown_guide", _error_code(raised.exception))
+
+        with self.assertRaises(Exception) as raised:
+            vibe_guides.load("dashboard", "fr")
+        self.assertEqual("unknown_lang", _error_code(raised.exception))
+
+    def test_missing_data_file_reports_guide_missing(self):
+        with self.assertRaises(Exception) as raised:
+            vibe_guides.load("dashboard", "de", paths=self.paths)
+        self.assertEqual("guide_missing", _error_code(raised.exception))
+
+    def test_invalid_data_file_reports_guide_invalid(self):
+        target = self.source / "data" / "guides"
+        target.mkdir(parents=True)
+        (target / "dashboard.de.json").write_text("{kein json", encoding="utf-8")
+
+        with self.assertRaises(Exception) as raised:
+            vibe_guides.load("dashboard", "de", paths=self.paths)
+        self.assertEqual("guide_invalid", _error_code(raised.exception))
+
+    def test_validate_flags_broken_data_and_accepts_a_real_package(self):
+        self.assertTrue(vibe_guides.validate({}))
+        self.assertEqual([], vibe_guides.validate(vibe_guides.load("dashboard", "de")))
+
+    @staticmethod
+    def _guides_data(paths):
+        # vibe_paths.guides_data is a derived location like demo_data; accept
+        # both a property and a callable as the contract spells it with ().
+        value = paths.guides_data
+        return str(value() if callable(value) else value)
+
+    def test_installed_guides_win_otherwise_source_data_is_used(self):
+        installed = self.root / "_toolchain" / "guides"
+        from_source = self.source / "data" / "guides"
+        self.assertEqual(str(from_source), vibe_guides.guides_dir(self.paths))
+        self.assertEqual(str(from_source), self._guides_data(self.paths))
+
+        installed.mkdir(parents=True)
+        from_source.mkdir(parents=True)
+        self.assertEqual(str(installed), vibe_guides.guides_dir(self.paths))
+        self.assertEqual(str(installed), self._guides_data(self.paths))
+
+
+class PlatformTest(unittest.TestCase):
+    """detect_platform() returns the stable platform ids from the contract."""
+
+    def _detect(self, system="Linux", os_release=None, exists=None, env=None):
+        # The contract documents paths=None; the os-release/exists/system
+        # injections mirror setup-vibe.py's detect_platform for deterministic
+        # unit tests (see report for the concern about the narrow signature).
+        values = {
+            "system": system,
+            "os_release": os_release if os_release is not None else {},
+            "exists": exists or (lambda path: False),
+            "env": env if env is not None else {},
+        }
+        try:
+            return vibe_guides.detect_platform(**values)
+        except TypeError:
+            # Alternate interface: an injectable paths-like object for the
+            # documented paths=None signature.
+            return vibe_guides.detect_platform(paths=types.SimpleNamespace(**values))
+
+    def test_linux_distribution_ids(self):
+        cases = (
+            ({"ID": "debian"}, "linux-debian"),
+            ({"ID": "ubuntu"}, "linux-debian"),
+            ({"ID": "fedora"}, "linux-fedora"),
+            ({"ID": "arch"}, "linux-arch"),
+            ({"ID": "opensuse-leap"}, "linux-suse"),
+            ({"ID": "sles"}, "linux-suse"),
+            ({"ID": "nixos"}, "linux-generic"),
+        )
+        for release, expected in cases:
+            with self.subTest(release=release):
+                self.assertEqual(expected, self._detect(os_release=release))
+
+    def test_immutable_host_id(self):
+        self.assertEqual(
+            "linux-immutable",
+            self._detect(os_release={"ID": "fedora", "VARIANT_ID": "bazzite"}),
+        )
+        self.assertEqual(
+            "linux-immutable",
+            self._detect(
+                os_release={"ID": "fedora"},
+                exists=lambda path: path == "/run/ostree-booted",
+            ),
+        )
+
+    def test_windows_macos_and_other_ids(self):
+        self.assertEqual("windows", self._detect(system="Windows"))
+        self.assertEqual("macos", self._detect(system="Darwin"))
+        self.assertEqual("other", self._detect(system="Plan9"))
+
+    def test_default_detection_normalizes_raw_distro_aliases(self):
+        """Regression: without injected os-release, aliases use the same mapping.
+
+        ``vibe_distro.detect()`` returns ``ubuntu`` for Debian derivatives; the
+        platform id must still be ``linux-debian``, not ``linux-generic``.
+        """
+        for raw, expected in (("ubuntu", "linux-debian"), ("fedora", "linux-fedora")):
+            with self.subTest(distro=raw):
+                with mock.patch(
+                    "vibe.vibe_distro.detect", return_value=raw
+                ) as detected, mock.patch(
+                    "vibe.vibe_distro.is_immutable", return_value=False
+                ):
+                    result = vibe_guides.detect_platform(system="Linux")
+
+                # The default (non-injected) branch was actually exercised.
+                detected.assert_called_once_with()
+                self.assertEqual(expected, result)
+
+
+class ImmutableHostTest(unittest.TestCase):
+    """vibe_distro.is_immutable() with injected os-release and exists()."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _release(self, text):
+        path = self.root / "os-release"
+        path.write_text(text, encoding="utf-8")
+        return str(path)
+
+    def test_immutable_variant_and_ids(self):
+        for identifier in ("bazzite", "kinoite", "silverblue", "sericea", "ublue", "ostree"):
+            with self.subTest(identifier=identifier):
+                path = self._release(f"ID=fedora\nVARIANT_ID={identifier}\n")
+                self.assertTrue(
+                    vibe_distro.is_immutable(path=path, exists=lambda name: False)
+                )
+        for identifier in ("bazzite", "kinoite", "silverblue", "sericea", "ublue", "ostree"):
+            with self.subTest(id=identifier):
+                path = self._release(f"ID={identifier}\n")
+                self.assertTrue(
+                    vibe_distro.is_immutable(path=path, exists=lambda name: False)
+                )
+
+    def test_ostree_boot_marker_makes_it_immutable(self):
+        path = self._release("ID=fedora\n")
+        self.assertTrue(
+            vibe_distro.is_immutable(
+                path=path, exists=lambda name: name == "/run/ostree-booted"
+            )
+        )
+
+    def test_regular_distribution_is_not_immutable(self):
+        path = self._release("ID=fedora\nVARIANT_ID=workstation\n")
+        self.assertFalse(vibe_distro.is_immutable(path=path, exists=lambda name: False))
+
+
+class PackageCommandTest(unittest.TestCase):
+    """package_commands() picks the right manager and handles immutable hosts."""
+
+    def test_manager_per_platform(self):
+        cases = (
+            ("linux-debian", "apt-get"),
+            ("linux-fedora", "dnf"),
+            ("linux-arch", "pacman"),
+            ("linux-suse", "zypper"),
+        )
+        for platform, manager in cases:
+            with self.subTest(platform=platform):
+                commands = vibe_guides.package_commands(["git"], platform=platform)
+                self.assertEqual(1, len(commands))
+                self.assertIn(manager, commands[0]["command"])
+                self.assertEqual(["git"], commands[0]["packages"])
+
+    def test_package_name_mapping_mirrors_the_setup_plan(self):
+        for key, package in (
+            ("tmux", "tmux"), ("flock", "util-linux"),
+            ("curl", "curl"), ("bwrap", "bubblewrap"),
+        ):
+            with self.subTest(key=key):
+                command = vibe_guides.package_commands([key], platform="linux-debian")[0]
+                self.assertIn(package, command["command"])
+        for platform in ("linux-debian", "linux-fedora", "linux-arch"):
+            with self.subTest(platform=platform):
+                command = vibe_guides.package_commands(["npm"], platform=platform)[0]
+                self.assertIn("nodejs", command["command"])
+                self.assertIn("npm", command["command"])
+
+    def test_unknown_key_is_used_as_its_own_package(self):
+        entry = vibe_guides.package_commands(["x-custom"], platform="linux-debian")[0]
+        self.assertEqual(["x-custom"], entry["packages"])
+
+    def test_entry_shape_is_stable(self):
+        for entry in vibe_guides.package_commands(["git", "npm"], platform="linux-fedora"):
+            self.assertEqual(
+                {"key", "packages", "command", "container", "label"}, set(entry)
+            )
+
+    def test_immutable_host_has_no_sudo_dnf_and_hints_a_container(self):
+        entries = vibe_guides.package_commands(
+            ["git", "npm"], platform="linux-immutable"
+        )
+        self.assertTrue(entries)
+        for entry in entries:
+            with self.subTest(key=entry["key"]):
+                # Kein kopierbarer Befehl: insbesondere kein sudo/dnf-Befehl.
+                self.assertIsNone(entry["command"])
+                self.assertTrue(entry["container"])
+        combined = json.dumps(entries, ensure_ascii=False).lower()
+        self.assertTrue(
+            any(word in combined for word in ("container", "toolbx", "distrobox")),
+            combined,
+        )
+
+
+class ReturnStateTest(unittest.TestCase):
+    """return_state() recognises the return from each external place."""
+
+    def _check(self, state, guide_id, *args, **kwargs):
+        result = vibe_guides.return_state(guide_id, *args, **kwargs)
+        self.assertEqual({"state", "code", "params"}, set(result))
+        self.assertEqual(state, result["state"])
+        return result
+
+    def test_dashboard_is_always_open(self):
+        result = self._check("open", "dashboard")
+        self.assertEqual("dashboard_terminal", result["code"])
+
+    def test_provider_done_done_and_blocked_letters(self):
+        for letter in ("E", "F"):
+            with self.subTest(letter=letter):
+                result = self._check("done", "provider", opencode_letter=letter)
+                self.assertEqual("provider_connected", result["code"])
+        for letter in ("A", "B", "X"):
+            with self.subTest(letter=letter):
+                result = self._check("blocked", "provider", opencode_letter=letter)
+                self.assertEqual("provider_harness_" + letter, result["code"])
+        for letter in ("D", None, "C"):
+            with self.subTest(letter=letter):
+                result = self._check("open", "provider", opencode_letter=letter)
+                self.assertEqual("provider_key_missing", result["code"])
+
+    def test_packages_detect_missing_required_entries(self):
+        entries = [
+            {"key": "bwrap", "group": "required", "ok": False},
+            {"key": "git", "group": "required", "ok": True},
+            {"key": "optional", "group": "optional", "ok": False},
+        ]
+        result = self._check("open", "packages", doctor_entries=entries)
+        self.assertEqual("packages_missing", result["code"])
+        self.assertEqual(["bwrap"], result["params"]["keys"])
+
+        ok = [
+            {"key": "bwrap", "group": "required", "ok": True},
+            {"key": "git", "group": "required", "ok": True},
+        ]
+        result = self._check("done", "packages", doctor_entries=ok)
+        self.assertEqual("packages_ok", result["code"])
+
+
+class CardViewTest(unittest.TestCase):
+    """card() merges guide data, platform info, progress and return state."""
+
+    def test_card_exposes_the_contract_keys(self):
+        result = vibe_guides.card(
+            "dashboard", "de", platform="linux-debian",
+            progress={"state": "waiting", "updated": "2026-01-01T00:00:00+00:00"},
+        )
+        self.assertEqual({
+            "id", "lang", "platform", "title", "why", "duration", "steps",
+            "action", "success", "return", "troubleshooting", "skip", "stand",
+            "disclaimer", "english_only_hint", "links", "platform_info",
+            "progress", "return_state",
+        }, set(result))
+        self.assertEqual("dashboard", result["id"])
+        self.assertEqual(_raw("dashboard", "de")["title"], result["title"])
+        self.assertEqual("linux-debian", result["platform"])
+        self.assertEqual("waiting", result["progress"]["state"])
+        self.assertEqual("open", result["return_state"]["state"])
+
+    def test_command_action_carries_commands_and_privilege_note(self):
+        result = vibe_guides.card(
+            "packages", "de", platform="linux-immutable",
+            doctor_entries=[{"key": "git", "group": "required", "ok": False}],
+        )
+        self.assertEqual("command", result["action"]["kind"])
+        self.assertTrue(result["action"]["commands"])
+        self.assertTrue(result["action"]["privilege_note"])
+        for entry in result["action"]["commands"]:
+            self.assertTrue(entry["container"])
+            self.assertIsNone(entry["command"])
+
+    def test_unknown_guide_is_reported_with_a_stable_code(self):
+        with self.assertRaises(Exception) as raised:
+            vibe_guides.card("gibtsnicht", "de")
+        self.assertEqual("unknown_guide", _error_code(raised.exception))
+
+
+class CardProgressTest(PathsFixture):
+    """set_card() persists waiting/skipped and supports resume/reset."""
+
+    def test_wait_skip_resume_and_reset(self):
+        vibe_setup.set_card("provider", "wait", paths=self.paths)
+        self.assertEqual("waiting", self.stored()["cards"]["provider"]["state"])
+        self.assertTrue(_is_iso_timestamp(self.stored()["cards"]["provider"]["updated"]))
+
+        vibe_setup.set_card("provider", "skip", paths=self.paths)
+        self.assertEqual("skipped", self.stored()["cards"]["provider"]["state"])
+
+        vibe_setup.set_card("provider", "resume", paths=self.paths)
+        self.assertNotIn("provider", self.stored()["cards"])
+
+        vibe_setup.set_card("provider", "wait", paths=self.paths)
+        vibe_setup.set_card("dashboard", "wait", paths=self.paths)
+        vibe_setup.set_card("provider", "reset", paths=self.paths)
+        self.assertNotIn("provider", self.stored()["cards"])
+        self.assertIn("dashboard", self.stored()["cards"])
+
+        vibe_setup.set_card(None, "reset", paths=self.paths)
+        self.assertEqual({}, self.stored()["cards"])
+
+    def test_cards_survive_a_fresh_load(self):
+        vibe_setup.set_card("packages", "wait", paths=self.paths)
+
+        loaded = vibe_setup.load_progress(self.paths)
+        self.assertEqual("waiting", loaded["cards"]["packages"]["state"])
+
+    def test_foreign_card_change_is_refused_as_progress_conflict(self):
+        vibe_setup.set_card("provider", "wait", paths=self.paths)
+        data = self.stored()
+        data["cards"]["provider"]["state"] = "skipped"
+        self.progress_file().write_text(
+            json.dumps(data, ensure_ascii=False), encoding="utf-8"
+        )
+        before = self.progress_file().read_bytes()
+
+        with self.assertRaises(Exception) as raised:
+            vibe_setup.set_card("provider", "skip", paths=self.paths)
+        self.assertEqual("progress_conflict", _error_code(raised.exception))
+        self.assertEqual(before, self.progress_file().read_bytes())
+
+    def test_unknown_guide_and_action_have_stable_codes(self):
+        with self.assertRaises(Exception) as raised:
+            vibe_setup.set_card("gibtsnicht", "wait", paths=self.paths)
+        self.assertEqual("unknown_guide", _error_code(raised.exception))
+
+        with self.assertRaises(Exception) as raised:
+            vibe_setup.set_card("provider", "gibtsnicht", paths=self.paths)
+        self.assertEqual("unknown_action", _error_code(raised.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

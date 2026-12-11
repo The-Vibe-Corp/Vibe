@@ -7,7 +7,8 @@ Schritts aus der Umgebung und speichert den Fortschritt serverseitig in
 ``<paths.data>/setup.json``.
 
 Gespeichert werden ausschließlich Schritt-Zustände (``done``/``skipped``),
-Zeitstempel, das Seen-Flag und die erkannte OpenCode-Version. Es werden keine
+Zeitstempel, das Seen-Flag, die erkannte OpenCode-Version und seit GH-297 die
+Zustände der Übergangskarten (``waiting``/``skipped``). Es werden keine
 Zugangsdaten, Tokens oder Schlüssel geschrieben. Die Datei trägt eine eigene
 SHA-256-Prüfsumme; eine fremde Änderung wird als Konflikt erkannt und nicht
 still überschrieben. Das Modul macht keine Netz- und keine Modellaufrufe.
@@ -18,12 +19,24 @@ import hashlib
 import json
 import os
 
-from vibe import vibe_harness, vibe_paths, vibe_projects, vibe_runs, vibe_storage, vibe_tickets
+from vibe import (
+    vibe_guides,
+    vibe_harness,
+    vibe_paths,
+    vibe_projects,
+    vibe_runs,
+    vibe_storage,
+    vibe_tickets,
+)
 
 STEP_IDS = ("systemcheck", "opencode", "security", "workspace", "project", "package")
 STEP_STATES = ("open", "done", "skipped", "error", "waiting")
 
 ACTIONS = ("skip", "reset", "sync", "seen")
+# GH-297: Übergangskarten teilen sich den gespeicherten Fortschritt.
+CARD_IDS = vibe_guides.GUIDES
+CARD_ACTIONS = ("wait", "skip", "resume", "reset")
+CARD_STATES = ("waiting", "skipped")
 PROGRESS_FILE = "setup.json"
 SCHEMA = 2
 
@@ -85,7 +98,28 @@ def _empty_progress(exists=False, corrupt=False, conflict=False):
         "seen": False,
         "updated": None,
         "sandbox_consent": None,
+        "cards": {},
     }
+
+
+def _valid_cards(value):
+    """Übernimmt nur bekannte Karten in einem speicherbaren Zustand."""
+    cards = {}
+    if not isinstance(value, dict):
+        return cards
+    for guide_id in CARD_IDS:
+        entry = value.get(guide_id)
+        if not isinstance(entry, dict):
+            continue
+        state = entry.get("state")
+        if state not in CARD_STATES:
+            continue
+        updated = entry.get("updated")
+        cards[guide_id] = {
+            "state": state,
+            "updated": updated if isinstance(updated, str) else None,
+        }
+    return cards
 
 
 def _valid_consent(value):
@@ -161,10 +195,11 @@ def load_progress(paths=None):
         "seen": bool(body.get("seen")),
         "updated": body.get("updated") if isinstance(body.get("updated"), str) else None,
         "sandbox_consent": _valid_consent(body.get("sandbox_consent")),
+        "cards": _valid_cards(body.get("cards")),
     }
 
 
-def _payload(steps, version, seen, updated, consent=None):
+def _payload(steps, version, seen, updated, consent=None, cards=None):
     """Baut den zu speichernden Payload samt eigener Prüfsumme."""
     body = {
         "schema": SCHEMA,
@@ -173,14 +208,15 @@ def _payload(steps, version, seen, updated, consent=None):
         "seen": bool(seen),
         "updated": updated,
         "sandbox_consent": _valid_consent(consent),
+        "cards": _valid_cards(cards),
     }
     return {**body, "checksum": _checksum(body)}
 
 
-def _write_progress(paths, steps, version, seen, consent=None):
+def _write_progress(paths, steps, version, seen, consent=None, cards=None):
     """Schreibt den Fortschritt atomar mit Prüfsumme und Rechten 0600."""
     target = progress_path(paths)
-    payload = _payload(steps, version, seen, _now(), consent)
+    payload = _payload(steps, version, seen, _now(), consent, cards)
     text = json.dumps(payload, indent=1, ensure_ascii=False, sort_keys=True) + "\n"
     digest = vibe_storage.file_digest(target)
     expected = digest if digest is not None else vibe_storage.MISSING
@@ -497,6 +533,7 @@ def _render_state(progress, detection):
         "total": len(STEP_IDS),
         "opencode_version": version,
         "sandbox_consent": progress.get("sandbox_consent"),
+        "cards": dict(progress.get("cards") or {}),
         "steps": steps,
     }
 
@@ -544,6 +581,7 @@ def update(action, step=None, paths=None, probes=None):
     version = progress.get("opencode_version")
     seen = bool(progress.get("seen"))
     consent = progress.get("sandbox_consent")
+    cards = dict(progress.get("cards") or {})
     now = _now()
 
     if action == "skip":
@@ -573,7 +611,7 @@ def update(action, step=None, paths=None, probes=None):
     else:  # seen
         seen = True
 
-    _write_progress(resolved, steps, version, seen, consent)
+    _write_progress(resolved, steps, version, seen, consent, cards)
     updated = load_progress(resolved)
     return _render_state(updated, detection)
 
@@ -595,5 +633,52 @@ def set_sandbox_consent(given, paths=None):
         progress.get("opencode_version"),
         bool(progress.get("seen")),
         consent,
+        progress.get("cards"),
     )
     return {"ok": True, "sandbox_consent": consent}
+
+
+def set_card(guide_id, action, paths=None):
+    """Speichert den Zustand einer Übergangskarte atomar (GH-297).
+
+    ``wait``/``skip`` legen ``waiting``/``skipped`` ab, ``resume`` entfernt
+    genau diese Karte und ``reset`` entfernt eine Karte oder alle. Eine fremd
+    veränderte Fortschrittsdatei wird nicht überschrieben.
+    """
+    if action not in CARD_ACTIONS:
+        raise SetupError("unknown_action", f"Unbekannte Kartenaktion: {action}")
+    if guide_id is not None and guide_id not in CARD_IDS:
+        raise SetupError("unknown_guide", f"Unbekannte Übergangskarte: {guide_id}")
+    if guide_id is None and action != "reset":
+        raise SetupError("unknown_guide", "Für diese Aktion fehlt die Übergangskarte")
+
+    resolved = paths or vibe_paths.current()
+    progress = load_progress(resolved)
+    if progress["conflict"]:
+        raise SetupError(
+            "progress_conflict",
+            "Der Einrichtungsfortschritt wurde außerhalb von Vibe verändert. "
+            "Setze die Einrichtung zurück, um fortzufahren.",
+        )
+
+    cards = dict(progress.get("cards") or {})
+    if action == "wait":
+        cards[guide_id] = {"state": "waiting", "updated": _now()}
+    elif action == "skip":
+        cards[guide_id] = {"state": "skipped", "updated": _now()}
+    elif action == "resume":
+        cards.pop(guide_id, None)
+    elif guide_id is None:
+        cards = {}
+    else:
+        cards.pop(guide_id, None)
+
+    _write_progress(
+        resolved,
+        progress["steps"],
+        progress.get("opencode_version"),
+        bool(progress.get("seen")),
+        progress.get("sandbox_consent"),
+        cards,
+    )
+    return {"ok": True, "cards": cards}

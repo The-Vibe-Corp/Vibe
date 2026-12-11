@@ -1,0 +1,887 @@
+"""GH-297: browser acceptance of the guided transition cards.
+
+The tests run on :class:`tests.browser.test_setup_ui.SetupUIBase`: temporary
+VIBE/HOME, dedicated ports, fake opencode/npm binaries and a real vibe-web
+process driven by Playwright chromium.  Guide, opencode and doctor responses
+are served by ``page.route`` so that return states and polling are fully
+deterministic; no real provider, model, clipboard or privileged command is
+used.
+
+Run: python3 -m unittest tests.browser.test_guides_ui -v
+"""
+
+import json
+import unittest
+from urllib.parse import parse_qs, urlparse
+
+from tests.browser import test_setup_ui as setup_ui
+
+
+class _GuidesUIBase(setup_ui.SetupUIBase):
+    """Isolated instance from ``SetupUIBase`` without the inherited ON-1 cases."""
+
+    test_00_fresh_install_redirects_to_setup_only_once = None
+    test_created_project_marks_step_five_done_on_reopen = None
+    test_language_switch_changes_visible_texts_and_keeps_progress = None
+    test_no_horizontal_page_scroll_at_390px_in_de_and_en = None
+    test_opencode_version_is_detected_and_run_stays_disabled_without_access = None
+    test_six_tabs_keyboard_navigation_and_visible_focus = None
+    test_skipped_step_is_visible_and_survives_reload = None
+
+    def setUp(self):
+        super().setUp()
+        # The real harness must also report ON-2 state D; the mocked opencode
+        # endpoint then owns the state transitions under test.
+        self.ready_marker.write_text("ready", encoding="utf-8")
+
+
+STAND = "2026-12-11"
+PROVIDER_URL = "https://opencode.ai/zen/"
+DOCS_URL = "https://docs.opencode.ai/zen"
+ALLOWED_HOSTS = (
+    "opencode.ai", "docs.opencode.ai", "git-scm.com", "www.python.org", "nodejs.org",
+)
+# "Später fortsetzen" puts the step into ON-1 "wartet auf externe Aktion";
+# both stored states/actions are part of the setup card contract.
+WAIT_ACTIONS = ("wait", "skip")
+WAIT_STATES = ("waiting", "skipped")
+STAND_LABELS = {"de": "Stand", "en": "As of"}
+
+CARD_TEXT = {
+    "de": {
+        "provider": {
+            "title": "Konto und API-Schlüssel",
+            "why": "Dein Konto gehört dir, daher legt dein Anbieter es auf seiner Website an.",
+            "duration": "etwa 5 Minuten",
+            "steps": [
+                {"title": "Anbieterseite öffnen",
+                 "text": "Öffne die Anbieterseite in einem neuen Tab."},
+                {"title": "Anmelden oder registrieren",
+                 "text": "Melde dich an oder lege ein Konto an."},
+                {"title": "Abrechnung hinterlegen",
+                 "text": "Hinterlege bei Bedarf Abrechnungsangaben."},
+                {"title": "API-Schlüssel erzeugen",
+                 "text": 'Klicke auf "Create API key" (Schlüssel erzeugen) '
+                         'und kopiere den Schlüssel.'},
+                {"title": "Zurück zu Vibe", "text": "Wechsle zurück zu diesem Tab."},
+                {"title": "Schlüssel einfügen", "text": "Füge den Schlüssel in das Feld ein."},
+            ],
+            "action": {"kind": "link", "label": "Anbieterseite öffnen", "url": PROVIDER_URL},
+            "success": "Du siehst den neu erzeugten API-Schlüssel.",
+            "return": {"label": "Ich bin fertig, jetzt prüfen"},
+            "troubleshooting": [
+                {"title": "Schlüssel wird abgelehnt", "text": "Prüfe Tippfehler und Leerzeichen."},
+                {"title": "Abrechnung nötig", "text": "Hinterlege die Abrechnungsangaben."},
+            ],
+            "skip": {"label": "Später fortsetzen",
+                     "text": "Der Schritt wartet auf externe Aktion."},
+            "disclaimer": "Die Anbieterseite kann sich ändern.",
+            "english_only_hint": "Die Seite ist möglicherweise nur auf Englisch verfügbar.",
+            "links": [{"label": "OpenCode-Dokumentation", "url": DOCS_URL}],
+        },
+        "packages": {
+            "title": "Systempakete installieren",
+            "why": "Vibe hebt Rechte nie selbst aus der Weboberfläche an.",
+            "duration": "etwa 5 Minuten",
+            "steps": [
+                {"title": "Terminal öffnen", "text": "Öffne ein Terminal auf deinem Rechner."},
+                {"title": "Befehl kopieren", "text": "Kopiere den Befehl aus dieser Karte."},
+                {"title": "Befehl ausführen",
+                 "text": "Führe ihn im Terminal aus und gib dein Passwort ein."},
+                {"title": "Zurückkehren", "text": "Wechsle zurück zu Vibe und prüfe erneut."},
+            ],
+            "action": {"kind": "command", "label": "Befehl kopieren"},
+            "success": "Vibe erkennt das installierte Paket.",
+            "return": {"label": "Erneut prüfen"},
+            "troubleshooting": [
+                {"title": "Paket fehlt weiterhin", "text": "Prüfe die Ausgabe des Terminals."},
+            ],
+            "skip": {"label": "Später fortsetzen",
+                     "text": "Der Schritt wartet auf externe Aktion."},
+            "disclaimer": "Die Anbieterseite kann sich ändern.",
+            "english_only_hint": "Die Seite ist möglicherweise nur auf Englisch verfügbar.",
+            "links": [],
+        },
+    },
+    "en": {
+        "provider": {
+            "title": "Account and API key",
+            "why": "The account belongs to you, so your provider creates it on its website.",
+            "duration": "about 5 minutes",
+            "steps": [
+                {"title": "Open the provider page", "text": "Open the provider page in a new tab."},
+                {"title": "Sign in or register", "text": "Sign in or create an account."},
+                {"title": "Add billing details", "text": "Add billing details if required."},
+                {"title": "Create and copy the API key",
+                 "text": 'Click "Create API key" (Schlüssel erzeugen) and copy the key.'},
+                {"title": "Return to Vibe", "text": "Switch back to this tab."},
+                {"title": "Paste the key", "text": "Paste the key into the field."},
+            ],
+            "action": {"kind": "link", "label": "Open provider page", "url": PROVIDER_URL},
+            "success": "You see the newly created API key.",
+            "return": {"label": "I'm done, check now"},
+            "troubleshooting": [
+                {"title": "Key is rejected", "text": "Check for typos and spaces."},
+                {"title": "Billing required", "text": "Add your billing details."},
+            ],
+            "skip": {"label": "Continue later",
+                     "text": "The step is waiting for an external action."},
+            "disclaimer": "The provider page may change.",
+            "english_only_hint": "The page may only be available in English.",
+            "links": [{"label": "OpenCode documentation", "url": DOCS_URL}],
+        },
+        "packages": {
+            "title": "Install system packages",
+            "why": "Vibe never raises privileges from the web interface itself.",
+            "duration": "about 5 minutes",
+            "steps": [
+                {"title": "Open a terminal", "text": "Open a terminal on your machine."},
+                {"title": "Copy the command", "text": "Copy the command from this card."},
+                {"title": "Run the command",
+                 "text": "Run it in the terminal and enter your password."},
+                {"title": "Return", "text": "Switch back to Vibe and check again."},
+            ],
+            "action": {"kind": "command", "label": "Copy command"},
+            "success": "Vibe detects the installed package.",
+            "return": {"label": "Check again"},
+            "troubleshooting": [
+                {"title": "Package is still missing", "text": "Check the terminal output."},
+            ],
+            "skip": {"label": "Continue later",
+                     "text": "The step is waiting for an external action."},
+            "disclaimer": "The provider page may change.",
+            "english_only_hint": "The page may only be available in English.",
+            "links": [],
+        },
+    },
+}
+
+PACKAGE_COMMAND = "sudo apt install -y nodejs npm"
+PRIVILEGE_NOTE_DE = (
+    "Dieser Befehl braucht Administratorrechte. Gib im Terminal dein Passwort ein, "
+    "wenn danach gefragt wird."
+)
+PRIVILEGE_NOTE_EN = (
+    "This command needs administrator rights. Enter your password in the terminal "
+    "when asked."
+)
+
+
+def provider_return_state(letter):
+    if letter in ("E", "F"):
+        return {"state": "done", "code": "provider_connected", "params": {}}
+    if letter in ("A", "B", "X"):
+        return {"state": "blocked", "code": "provider_harness_" + letter, "params": {}}
+    return {"state": "open", "code": "provider_key_missing", "params": {}}
+
+
+def packages_return_state(missing):
+    if missing:
+        return {"state": "open", "code": "packages_missing", "params": {"keys": ["npm"]}}
+    return {"state": "done", "code": "packages_ok", "params": {}}
+
+
+def card_payload(guide_id, lang, progress_state=None, return_state=None):
+    """Build a contract-shaped card view from the deterministic mock texts."""
+    text = CARD_TEXT[lang][guide_id]
+    card = {
+        "id": guide_id,
+        "lang": lang,
+        "platform": "linux-debian",
+        "title": text["title"],
+        "why": text["why"],
+        "duration": text["duration"],
+        "steps": [dict(step) for step in text["steps"]],
+        "action": dict(text["action"]),
+        "success": text["success"],
+        "return": dict(text["return"]),
+        "troubleshooting": [dict(item) for item in text["troubleshooting"]],
+        "skip": dict(text["skip"]),
+        "stand": STAND,
+        "disclaimer": text["disclaimer"],
+        "english_only_hint": text["english_only_hint"],
+        "links": [dict(link) for link in text["links"]],
+        "platform_info": {"label": "Linux (Debian)", "terminal": "Terminal"},
+        "progress": {"state": progress_state, "updated": None},
+        "return_state": return_state,
+    }
+    if guide_id == "packages":
+        card["action"]["commands"] = [{
+            "key": "npm",
+            "packages": "nodejs npm",
+            "command": PACKAGE_COMMAND,
+            "container": False,
+            "label": text["action"]["label"],
+        }]
+        card["action"]["privilege_note"] = (
+            PRIVILEGE_NOTE_DE if lang == "de" else PRIVILEGE_NOTE_EN
+        )
+    return card
+
+
+def set_visibility(page, state):
+    """Simulate a tab becoming hidden/visible and dispatch visibilitychange."""
+    page.evaluate("""(state) => {
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true, get: () => state});
+      Object.defineProperty(document, 'hidden', {
+        configurable: true, get: () => state !== 'visible'});
+      document.dispatchEvent(new Event('visibilitychange'));
+    }""", state)
+
+
+def block_clipboard_read(page):
+    """Make any navigator.clipboard.readText call fail loudly and count it.
+
+    Installed as an init script so the guard survives the setup navigation.
+    """
+    page.context.add_init_script("""(() => {
+      window.__nvClipboardReads = 0;
+      var base = navigator.clipboard || {};
+      var stub = Object.create(base);
+      Object.defineProperty(stub, 'readText', {
+        configurable: true,
+        value: function () {
+          window.__nvClipboardReads += 1;
+          throw new Error('navigator.clipboard.readText is forbidden in this test');
+        }
+      });
+      Object.defineProperty(navigator, 'clipboard', {configurable: true, value: stub});
+    })();""")
+
+
+class GuideMocks:
+    """Deterministic GET/POST responses for the guide check flow."""
+
+    def __init__(self, page, lang="en", opencode_state="D", doctor_missing=True,
+                 reject_key=False, progress_file=None):
+        self.page = page
+        self.lang = lang
+        self.opencode_state = opencode_state
+        self.doctor_missing = doctor_missing
+        self.reject_key = reject_key
+        self.progress_file = progress_file
+        self.progress = {}
+        self.return_overrides = {}
+        self.checks = []
+        self.guide_posts = []
+        self.opencode_posts = []
+        self._sync_cards()
+        page.on("request", self._track_request)
+        page.route("**/api/guides*", self._guides)
+        page.route("**/api/setup/opencode*", self._opencode)
+        page.route("**/api/doctor*", self._doctor)
+
+    def _stored_state(self, guide_id):
+        """Read real setup progress when the test delegates writes to the API."""
+        if self.progress_file is not None and self.progress_file.exists():
+            try:
+                data = json.loads(self.progress_file.read_text(encoding="utf-8"))
+                entry = (data.get("cards") or {}).get(guide_id) or {}
+                if entry.get("state"):
+                    return entry["state"]
+            except (OSError, ValueError):
+                pass
+        return self.progress.get(guide_id)
+
+    def _sync_cards(self):
+        self.cards = {
+            "provider": card_payload(
+                "provider", self.lang,
+                self._stored_state("provider"),
+                provider_return_state(self.opencode_state)),
+            "packages": card_payload(
+                "packages", self.lang,
+                self._stored_state("packages"),
+                packages_return_state(self.doctor_missing)),
+        }
+        for guide_id, result in self.return_overrides.items():
+            if guide_id in self.cards:
+                self.cards[guide_id]["return_state"] = dict(result)
+
+    def mark_done(self, guide_id):
+        """Simulate the external condition being fixed for one card only."""
+        code = ("provider_connected" if guide_id == "provider" else "packages_ok")
+        self.return_overrides[guide_id] = {
+            "state": "done", "code": code, "params": {}}
+        self._sync_cards()
+
+    def _track_request(self, request):
+        if request.method != "GET":
+            return
+        path = urlparse(request.url).path.rstrip("/")
+        if path.endswith("/api/guides") or path.endswith("/api/setup/opencode") \
+                or path.endswith("/api/doctor"):
+            self.checks.append(path)
+
+    def _opencode_payload(self):
+        return {
+            "ok": True,
+            "state": self.opencode_state,
+            "state_code": "opencode_key_missing" if self.opencode_state == "D"
+                          else "opencode_connected",
+            "harness": {"selected": "opencode", "error": ""},
+            "opencode": {"version": setup_ui.FAKE_VERSION, "message": "",
+                         "assumed": False},
+            "access": {"providers": [], "connected": [], "selected_key": None},
+            "model": {"id": ""},
+            "models": [],
+            "vault": {"available": True, "entries": []},
+            "install": {"npm": True},
+            "message": "API-Schlüssel fehlt" if self.opencode_state == "D" else "Verbunden",
+        }
+
+    def _guides(self, route, request):
+        if request.method == "POST":
+            try:
+                body = json.loads(request.post_data or "{}")
+            except ValueError:
+                body = {}
+            self.guide_posts.append(body)
+            if self.progress_file is not None:
+                # Let the real API persist the card in setup.json; the mocked
+                # GET below reads it back after navigation and reload.
+                route.fallback()
+                return
+            guide_id = body.get("guide")
+            action = body.get("action")
+            if guide_id in ("provider", "packages"):
+                if action in ("skip", "wait"):
+                    # set_card maps the UI actions to stored card states.
+                    self.progress[guide_id] = (
+                        "skipped" if action == "skip" else "waiting")
+                elif action in ("resume", "reset"):
+                    self.progress.pop(guide_id, None)
+                else:
+                    route.fulfill(status=400, content_type="application/json",
+                                  body=json.dumps({"ok": False, "error": {
+                                      "code": "unknown_action",
+                                      "message": "Unbekannte Aktion"}},
+                                      ensure_ascii=False))
+                    return
+                self._sync_cards()
+            route.fulfill(status=200, content_type="application/json",
+                          body=json.dumps({"ok": True, "progress": self.progress},
+                                          ensure_ascii=False))
+            return
+
+        query = parse_qs(urlparse(request.url).query)
+        lang = (query.get("lang") or [self.lang])[0] or self.lang
+        self._sync_cards()
+        guides = list(self.cards.values())
+        wanted = (query.get("guide") or [""])[0]
+        if wanted:
+            guides = [card for card in guides if card["id"] == wanted]
+        route.fulfill(status=200, content_type="application/json",
+                      body=json.dumps({"ok": True, "lang": lang,
+                                       "platform": "linux-debian",
+                                       "guides": guides}, ensure_ascii=False))
+
+    def _opencode(self, route, request):
+        if request.method == "POST":
+            try:
+                body = json.loads(request.post_data or "{}")
+            except ValueError:
+                body = {}
+            self.opencode_posts.append(body)
+            if body.get("action") in ("add_key", "save_key"):
+                if self.reject_key:
+                    route.fulfill(status=400, content_type="application/json",
+                                  body=json.dumps({
+                                      "ok": False,
+                                      "error": {"code": "unknown_key",
+                                                "message": "Der Schlüssel wurde abgelehnt."},
+                                      "state": self._opencode_payload(),
+                                  }, ensure_ascii=False))
+                    return
+                self.opencode_state = "E"
+                self._sync_cards()
+        route.fulfill(status=200, content_type="application/json",
+                      body=json.dumps(self._opencode_payload(), ensure_ascii=False))
+
+    def _doctor(self, route, request):
+        hint = "" if not self.doctor_missing else (
+            "npm fehlt weiterhin. Installiere nodejs und npm."
+            if self.lang == "de" else "npm is still missing. Install nodejs and npm."
+        )
+        rows = [{
+            "key": "npm",
+            "group": "required",
+            "label": "npm",
+            "params": {},
+            "ok": not self.doctor_missing,
+            "hint": hint,
+            "remediation": PACKAGE_COMMAND,
+            "command": PACKAGE_COMMAND,
+        }]
+        route.fulfill(status=200, content_type="application/json",
+                      body=json.dumps(rows, ensure_ascii=False))
+
+    def set_language(self, lang):
+        self.lang = lang
+        self._sync_cards()
+
+    def check_count(self):
+        return len(self.checks)
+
+    def save_key_posts(self):
+        return [body for body in self.opencode_posts
+                if body.get("action") in ("add_key", "save_key")]
+
+
+class GuideCardTests(_GuidesUIBase):
+    """Visible contract of the cards and the return/persistence behaviour."""
+
+    def mocks(self, **kwargs):
+        return GuideMocks(self.page, lang=kwargs.pop("lang", "en"), **kwargs)
+
+    def open_provider_card(self, mocks):
+        self.open_setup()
+        self.select_step("opencode")
+        toggle = self.page.locator("[data-nv-opencode-no-key]")
+        toggle.wait_for(state="visible", timeout=20000)
+        if toggle.get_attribute("aria-expanded") != "true":
+            toggle.click()
+        card = self.page.locator('section[data-nv-guide="provider"]')
+        card.wait_for(state="visible", timeout=20000)
+        return card
+
+    def open_packages_card(self, mocks):
+        self.open_setup()
+        self.select_step("systemcheck")
+        card = self.page.locator('section[data-nv-guide="packages"]')
+        card.wait_for(state="visible", timeout=20000)
+        return card
+
+    def guide_state(self, card):
+        return card.get_attribute("data-nv-guide-state")
+
+    def wait_guide_state(self, card, states, timeout=15):
+        if isinstance(states, str):
+            states = (states,)
+        self.wait_until(lambda: self.guide_state(card) in states, timeout=timeout,
+                        message="Die Karte hat keinen der Zustände "
+                                + repr(states) + ": " + repr(self.guide_state(card)))
+
+    def test_provider_card_renders_all_contract_sections_in_de_and_en(self):
+        """The provider card in ON-2 D shows why, ordered steps, action, success,
+        return, troubleshooting, skip, stand and disclaimer in both languages."""
+        for lang in ("de", "en"):
+            with self.subTest(language=lang):
+                self.post_language(lang)
+                mocks = self.mocks(lang=lang, opencode_state="D")
+                card = self.open_provider_card(mocks)
+                text = CARD_TEXT[lang]["provider"]
+                self.assertIn(self.guide_state(card),
+                              ("open", "waiting", "blocked"),
+                              "Die Karte ist in Zustand D nicht offen")
+
+                self.assertIn(text["why"],
+                              card.locator("[data-nv-guide-why]").inner_text())
+                self.assertIn(text["duration"],
+                              card.locator("[data-nv-guide-duration]").inner_text())
+                self.assertIn(text["title"],
+                              card.locator("[data-nv-guide-title]").inner_text() or text["title"])
+
+                steps = card.locator("[data-nv-guide-step]")
+                self.assertEqual(len(text["steps"]), steps.count(),
+                                 "Die Anzahl der Schritte weicht vom Datenpaket ab")
+                for index, step in enumerate(text["steps"]):
+                    body = steps.nth(index).inner_text()
+                    self.assertIn(step["title"], body)
+                    self.assertIn(step["text"], body)
+
+                action = card.locator("[data-nv-guide-action]")
+                self.assertEqual(1, action.count(), "Die Aktion fehlt")
+                self.assertEqual("a", action.first.evaluate("node => node.tagName.toLowerCase()"),
+                                 "Die Aktion ist kein Link")
+                self.assertIn(text["action"]["label"], action.first.inner_text())
+                self.assertEqual("_blank", action.first.get_attribute("target"))
+                rel = (action.first.get_attribute("rel") or "").lower().split()
+                self.assertIn("noopener", rel)
+                self.assertIn("noreferrer", rel)
+                self.assertEqual(
+                    "opencode.ai", urlparse(action.first.get_attribute("href")).hostname,
+                    "Der Link führt nicht zu einer erlaubten Domain")
+                self.assertIn(urlparse(action.first.get_attribute("href")).hostname,
+                              ALLOWED_HOSTS)
+
+                self.assertIn(text["success"],
+                              card.locator("[data-nv-guide-success]").inner_text())
+                check = card.locator("[data-nv-guide-check]")
+                self.assertEqual(1, check.count(), "Der Prüf-Knopf fehlt")
+                self.assertIn(text["return"]["label"], check.inner_text())
+                self.assertEqual("button", check.first.evaluate(
+                    "node => node.tagName.toLowerCase()"), "Die Rückkehr ist kein Knopf")
+
+                trouble = card.locator("[data-nv-guide-trouble]")
+                self.assertEqual(1, trouble.count(), "Die Fehlerhilfe fehlt")
+                self.assertEqual("details", trouble.first.evaluate(
+                    "node => node.tagName.toLowerCase()"), "Die Fehlerhilfe ist kein details")
+                if trouble.first.get_attribute("open") is None:
+                    summary = trouble.first.locator("summary")
+                    self.assertEqual(1, summary.count(), "Die Fehlerhilfe hat kein summary")
+                    summary.click()
+                trouble_text = trouble.first.inner_text()
+                for item in text["troubleshooting"]:
+                    self.assertIn(item["title"], trouble_text)
+                    self.assertIn(item["text"], trouble_text)
+
+                skip = card.locator("[data-nv-guide-skip]")
+                self.assertEqual(1, skip.count(), "Der Überspringen-Knopf fehlt")
+                self.assertIn(text["skip"]["label"], skip.inner_text())
+                self.assertIn(text["skip"]["text"], card.inner_text())
+
+                stand = card.locator("[data-nv-guide-stand]").inner_text()
+                self.assertIn(STAND_LABELS[lang], stand)
+                self.assertRegex(stand, r"\d", "Das Stand-Datum fehlt: " + stand)
+                self.assertIn(text["disclaimer"],
+                              card.locator("[data-nv-guide-disclaimer]").inner_text())
+                self.assertIn(text["english_only_hint"], card.inner_text())
+                self.assert_no_page_errors()
+
+    def test_returning_to_visible_tab_checks_and_finishes_card(self):
+        """A visibilitychange back to visible triggers a check and turns the
+        provider card done when the provider state has moved to E."""
+        mocks = self.mocks(opencode_state="D")
+        card = self.open_provider_card(mocks)
+        self.assertNotEqual("done", self.guide_state(card))
+
+        set_visibility(self.page, "hidden")
+        self.assertEqual(
+            "hidden", self.page.evaluate("() => document.visibilityState"),
+            "Der versteckte Tab wurde nicht simuliert")
+        mocks.opencode_state = "E"  # externally completed key creation
+        mocks._sync_cards()
+        before = mocks.check_count()
+        set_visibility(self.page, "visible")
+
+        self.wait_until(lambda: mocks.check_count() > before, timeout=6,
+                        message="Die Rückkehr in den Tab löste keine Prüfung aus")
+
+        # The card is only mounted in ON-2 D. A successful return either marks
+        # it done in place or unmounts it while the panel moves to E.
+        def returned():
+            if self.page.locator(
+                    "[data-nv-opencode][data-nv-opencode-state='E']").count() == 0:
+                return False
+            if card.count() == 0:
+                return True
+            return card.first.get_attribute("data-nv-guide-state") == "done"
+
+        self.wait_until(returned, timeout=15,
+                        message="Die Karte zeigte nach der Rückkehr keinen "
+                                "abgeschlossenen Zustand")
+        self.assert_no_page_errors()
+
+    def test_return_clears_remaining_error_immediately_when_card_is_done(self):
+        """A failed check leaves a remaining error line; when the card's return
+        state turns done while the tab is hidden, returning to visible must
+        clear that line on the refresh, not only at the next five second poll."""
+        mocks = self.mocks(opencode_state="D")
+        card = self.open_provider_card(mocks)
+        before = mocks.check_count()
+        card.locator("[data-nv-guide-check]").click()
+        self.wait_until(lambda: mocks.check_count() > before, timeout=6,
+                        message="Die erste Prüfung wurde nicht ausgeführt")
+        remaining = card.locator("[data-nv-guide-remaining]")
+        self.wait_until(
+            lambda: remaining.count() > 0 and remaining.first.is_visible(),
+            timeout=10, message="Nach der gescheiterten Prüfung fehlt die Fehlerzeile")
+        error_text = remaining.first.inner_text().lower()
+        self.assertTrue("schlüssel" in error_text or "key" in error_text,
+                        "Die Fehlerzeile nennt nicht den fehlenden Schlüssel: "
+                        + repr(error_text))
+
+        # Fix the external condition while hidden; polling is paused there.
+        set_visibility(self.page, "hidden")
+        mocks.mark_done("provider")
+        before_refresh = mocks.check_count()
+        set_visibility(self.page, "visible")
+
+        # A 3 s deadline is shorter than the 5 s poll interval: only the
+        # visibilitychange refresh can clear the line in time.
+        self.wait_until(lambda: mocks.check_count() > before_refresh, timeout=3,
+                        message="Die Rückkehr löste keine sofortige Aktualisierung aus")
+        self.wait_until(
+            lambda: card.count() > 0
+                    and card.first.get_attribute("data-nv-guide-state") == "done"
+                    and card.first.locator("[data-nv-guide-remaining]").count() == 0,
+            timeout=3,
+            message="Die Fehlerzeile blieb nach dem Abschluss sichtbar")
+        self.assert_no_page_errors()
+
+    def test_check_with_missing_key_keeps_card_open_and_focuses_input(self):
+        """Checking while the key is still missing must not complete the card;
+        the key field gets the focus instead."""
+        mocks = self.mocks(opencode_state="D")
+        card = self.open_provider_card(mocks)
+        before = mocks.check_count()
+        card.locator("[data-nv-guide-check]").click()
+        self.wait_until(lambda: mocks.check_count() > before, timeout=6,
+                        message="Der Prüf-Knopf löste keine Prüfung aus")
+        secret = self.page.locator("[data-nv-opencode-secret]")
+        self.wait_until(
+            lambda: secret.count() > 0 and secret.first.evaluate(
+                "node => document.activeElement === node"),
+            timeout=8, message="Das Schlüsselfeld wurde nicht fokussiert")
+        self.assertNotEqual("done", self.guide_state(card),
+                            "Die Karte wurde ohne Aktion als erledigt markiert")
+        self.assertEqual([], mocks.save_key_posts(),
+                         "Die Prüfung speicherte einen Schlüssel ohne Eingabe")
+        self.assert_no_page_errors()
+
+    def stored_card_state(self, guide_id):
+        path = self.data_dir / "setup.json"
+        if not path.exists():
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return ((data.get("cards") or {}).get(guide_id) or {}).get("state")
+
+    def test_skip_persists_across_reload_and_resume_reopens_card(self):
+        """Skipping writes real setup progress, survives a reload and is undone
+        by resume."""
+        mocks = self.mocks(opencode_state="D",
+                           progress_file=self.data_dir / "setup.json")
+        card = self.open_provider_card(mocks)
+        card.locator("[data-nv-guide-skip]").click()
+        self.wait_guide_state(card, WAIT_STATES, timeout=12)
+        self.assertTrue(any(body.get("guide") == "provider"
+                            and body.get("action") in WAIT_ACTIONS
+                            for body in mocks.guide_posts),
+                        "Das Überspringen wurde nicht gespeichert")
+        self.assertIn(self.stored_card_state("provider"), WAIT_STATES,
+                      "Der Server speicherte keinen Wartezustand in setup.json")
+
+        self.page.reload()
+        card = self.open_provider_card(mocks)
+        self.wait_guide_state(card, WAIT_STATES, timeout=12)
+        resume = card.locator("[data-nv-guide-resume]")
+        self.assertTrue(resume.count() > 0 and resume.first.is_visible(),
+                        "Der Fortsetzen-Knopf fehlt im übersprungenen Zustand")
+        resume.first.click()
+        self.wait_guide_state(card, ("open", "waiting"), timeout=12)
+        self.assertTrue(any(body.get("guide") == "provider"
+                            and body.get("action") == "resume"
+                            for body in mocks.guide_posts),
+                        "Das Fortsetzen wurde nicht gespeichert")
+        self.assertIsNone(self.stored_card_state("provider"),
+                          "Der Server entfernte den Kartenfortschritt nicht")
+
+        self.page.reload()
+        card = self.open_provider_card(mocks)
+        self.assertNotIn(self.guide_state(card), WAIT_STATES,
+                         "Der übersprungene Zustand blieb nach resume erhalten")
+        self.assert_no_page_errors()
+
+    def test_polling_pauses_while_hidden_and_resumes_when_visible(self):
+        """While the tab is hidden no check request is sent; becoming visible
+        starts the five second polling again."""
+        mocks = self.mocks(opencode_state="D")
+        card = self.open_provider_card(mocks)
+        set_visibility(self.page, "hidden")
+        self.page.wait_for_timeout(300)
+        before = mocks.check_count()
+        self.page.wait_for_timeout(6500)
+        self.assertEqual(before, mocks.check_count(),
+                         "Es wurde eine Prüfung an einen versteckten Tab gesendet")
+
+        set_visibility(self.page, "visible")
+        self.wait_until(lambda: mocks.check_count() > before, timeout=10,
+                        message="Das Polling lief nach der Rückkehr nicht wieder an")
+        self.assertNotEqual("done", self.guide_state(card),
+                            "Ein erfolgloser Poll schloss die Karte")
+        self.assert_no_page_errors()
+
+    def test_rejected_key_shows_error_and_leaves_card_open(self):
+        """A rejected key surfaces an error; the card stays open and no key is
+        accepted, even when clipboard reads are forbidden."""
+        mocks = self.mocks(opencode_state="D", reject_key=True)
+        block_clipboard_read(self.page)
+        card = self.open_provider_card(mocks)
+        secret = self.page.locator("[data-nv-opencode-secret]")
+        secret.wait_for(state="visible", timeout=15000)
+        secret.fill("sk-invalid-test-key")
+        save = self.page.locator("[data-nv-opencode-save-key]")
+        save.first.click()
+
+        panel = self.page.locator("[role='tabpanel'][data-nv-setup-panel]")
+        needles = ("abgelehnt", "rejected", "unbekannt", "unknown", "ungültig",
+                   "invalid", "fehlgeschlagen", "failed")
+        self.wait_until(
+            lambda: any(word in (panel.inner_text() or "").lower()
+                        for word in needles),
+            timeout=12, message="Die Ablehnung des Schlüssels wurde nicht angezeigt")
+        self.assertTrue(card.is_visible(), "Die Karte wurde nach dem Fehler ausgeblendet")
+        self.assertNotEqual("done", self.guide_state(card),
+                            "Ein abgelehnter Schlüssel schloss die Karte")
+        self.assertEqual("D", mocks.opencode_state,
+                         "Der abgelehnte Schlüssel wurde doch übernommen")
+        self.assertEqual(0, self.page.evaluate("() => window.__nvClipboardReads"),
+                         "Die Oberfläche las die Zwischenablage")
+        self.assert_no_page_errors()
+
+    def test_packages_card_keeps_remaining_error_after_recheck(self):
+        """Rechecking a still missing package shows the remaining error instead
+        of marking the packages card done."""
+        self.post_language("de")
+        mocks = self.mocks(lang="de", opencode_state="D", doctor_missing=True)
+        card = self.open_packages_card(mocks)
+        check = card.locator("[data-nv-guide-check]")
+        self.assertIn("Erneut prüfen", check.inner_text())
+        before = mocks.check_count()
+        check.click()
+        self.wait_until(lambda: mocks.check_count() > before, timeout=6,
+                        message="Erneut prüfen löste keine Prüfung aus")
+        remaining = card.locator("[data-nv-guide-remaining]")
+        self.wait_until(lambda: remaining.count() > 0 and remaining.first.is_visible(),
+                        timeout=12,
+                        message="Der verbleibende Fehler wurde nicht angezeigt")
+        self.assertIn("npm", (remaining.first.inner_text() or "").lower())
+        self.assertNotEqual("done", self.guide_state(card),
+                            "Ein fehlendes Paket schloss die Karte")
+        self.assert_no_page_errors()
+
+    def test_tab_switch_without_action_keeps_card_open(self):
+        """Switching panels and back never counts as completing the card."""
+        mocks = self.mocks(opencode_state="D")
+        card = self.open_provider_card(mocks)
+        before = mocks.save_key_posts()
+        set_visibility(self.page, "hidden")
+        set_visibility(self.page, "visible")
+        self.select_step("systemcheck")
+        self.select_step("opencode")
+        card = self.page.locator('section[data-nv-guide="provider"]')
+        card.wait_for(state="visible", timeout=15000)
+        self.assertNotEqual("done", self.guide_state(card),
+                            "Ein reiner Tab-Wechsel schloss die Karte")
+        self.assertEqual(before, mocks.save_key_posts(),
+                         "Ein Tab-Wechsel speicherte einen Schlüssel")
+        self.assert_no_page_errors()
+
+
+class GuideLayoutAndKeyboardTests(_GuidesUIBase):
+    """Responsive layout, keyboard operation and clipboard safety."""
+
+    def open_card(self, lang):
+        self.post_language(lang)
+        mocks = GuideMocks(self.page, lang=lang, opencode_state="D")
+        self.open_setup()
+        self.select_step("opencode")
+        toggle = self.page.locator("[data-nv-opencode-no-key]")
+        toggle.wait_for(state="visible", timeout=20000)
+        if toggle.get_attribute("aria-expanded") != "true":
+            toggle.click()
+        card = self.page.locator('section[data-nv-guide="provider"]')
+        card.wait_for(state="visible", timeout=20000)
+        return mocks, card
+
+    def test_no_horizontal_overflow_and_wrapped_controls_at_390px(self):
+        """At 390 x 844 DE and EN cards stay inside the viewport and their
+        buttons wrap instead of overflowing."""
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        for lang in ("de", "en"):
+            with self.subTest(language=lang):
+                mocks, card = self.open_card(lang)
+                self.page.wait_for_timeout(250)
+                metrics = self.page.evaluate("""() => {
+                  var controls = Array.from(document.querySelectorAll(
+                    'section[data-nv-guide="provider"] button,'
+                    + ' section[data-nv-guide="provider"] a'));
+                  return {
+                    docScroll: document.documentElement.scrollWidth,
+                    docClient: document.documentElement.clientWidth,
+                    bodyScroll: document.body.scrollWidth,
+                    inner: window.innerWidth,
+                    controls: controls.map(function (node) {
+                      var box = node.getBoundingClientRect();
+                      return {left: box.left, right: box.right,
+                              width: box.width, height: box.height};
+                    })
+                  };
+                }""")
+                self.assertEqual(390, metrics["inner"])
+                self.assertLessEqual(metrics["docScroll"], metrics["docClient"] + 1,
+                                     "Die Seite scrollt horizontal in " + lang)
+                self.assertLessEqual(metrics["bodyScroll"], metrics["inner"] + 1,
+                                     "Der Seiteninhalt ragt hinaus in " + lang)
+                self.assertTrue(metrics["controls"], "Die Karte hat keine Bedienelemente")
+                for control in metrics["controls"]:
+                    self.assertGreater(control["width"], 0)
+                    self.assertGreater(control["height"], 0)
+                    self.assertGreaterEqual(control["left"], -1,
+                                            "Ein Knopf ragt links hinaus in " + lang)
+                    self.assertLessEqual(control["right"], metrics["inner"] + 1,
+                                         "Ein Knopf ragt rechts hinaus in " + lang)
+                self.assert_no_page_errors()
+
+    def test_card_controls_are_reachable_by_tab_and_check_by_enter(self):
+        """Tab reaches the card's action and check controls; Enter on the check
+        button performs a check."""
+        mocks, card = self.open_card("de")
+        first = card.locator("a, button, summary, input, [tabindex]").first
+        first.focus()
+
+        def active_guide_attrs():
+            return self.page.evaluate("""() => {
+              var node = document.activeElement || {};
+              var attrs = {};
+              Array.prototype.forEach.call(node.attributes || [], function (attr) {
+                if (attr.name.indexOf('data-nv-guide') === 0) {
+                  attrs[attr.name] = attr.value;
+                }
+              });
+              return {tag: (node.tagName || '').toLowerCase(), attrs: attrs};
+            }""")
+
+        focused = [active_guide_attrs()]  # the first focusable is part of the card
+        for _ in range(18):
+            self.page.keyboard.press("Tab")
+            focused.append(active_guide_attrs())
+        attributes = set()
+        for info in focused:
+            attributes.update(info["attrs"])
+        self.assertIn("data-nv-guide-check", attributes,
+                      "Der Prüf-Knopf ist per Tab nicht erreichbar")
+        self.assertIn("data-nv-guide-action", attributes,
+                      "Die Aktion ist per Tab nicht erreichbar")
+        self.assertIn("data-nv-guide-skip", attributes,
+                      "Der Überspringen-Knopf ist per Tab nicht erreichbar")
+
+        check = card.locator("[data-nv-guide-check]")
+        check.focus()
+        before = mocks.check_count()
+        self.page.keyboard.press("Enter")
+        self.wait_until(lambda: mocks.check_count() > before, timeout=6,
+                        message="Enter aktivierte den Prüf-Knopf nicht")
+        self.assert_no_page_errors()
+
+    def test_flow_never_reads_clipboard_or_saves_a_key_without_input(self):
+        """With readText throwing, the card flow still works, never reads the
+        clipboard and never saves a key without explicit input."""
+        block_clipboard_read(self.page)
+        mocks, card = self.open_card("de")
+        before = mocks.check_count()
+        card.locator("[data-nv-guide-check]").click()
+        self.wait_until(lambda: mocks.check_count() > before, timeout=6,
+                        message="Die Prüfung funktionierte ohne Zwischenablage nicht")
+        secret = self.page.locator("[data-nv-opencode-secret]")
+        self.assertEqual("", secret.input_value(),
+                         "Das Schlüsselfeld wurde automatisch gefüllt")
+        self.assertEqual([], mocks.save_key_posts(),
+                         "Ohne Eingabe wurde ein Schlüssel gespeichert")
+
+        mocks.opencode_state = "E"
+        mocks._sync_cards()
+        set_visibility(self.page, "hidden")
+        set_visibility(self.page, "visible")
+        self.wait_until(
+            lambda: card.get_attribute("data-nv-guide-state") == "done",
+            timeout=15, message="Die Rückkehr funktionierte ohne Zwischenablage nicht")
+        self.assertEqual(0, self.page.evaluate("() => window.__nvClipboardReads"),
+                         "navigator.clipboard.readText wurde aufgerufen")
+        self.assert_no_page_errors()
+
+
+if __name__ == "__main__":
+    unittest.main()
