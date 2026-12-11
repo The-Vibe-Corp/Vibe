@@ -2918,6 +2918,15 @@
    ],
    "datum": "2026-12-11",
    "grund": "GH-305 (Subagenten in der Ausgabeansicht): src/vibe/vibe_web.py liest Kind-Sessions paginiert ueber /api/session?parentID=<haupt>&limit=100 samt cursor.next, unterscheidet einen nicht erreichbaren Server (Status unknown, Eintrag bleibt) von einer leeren Kindliste und belegt Abschluesse positiv ueber outcome bzw. time.idle >= time.busy statt ueber Abwesenheit in /api/session/active; nach Laufende liefert /api/subagents keine Subagenten mehr. src/vibe/vibe_runs.py raeumt beim Laufende (RunRegistry.finish, ausserhalb des Registry-Locks und ohne den Laufabschluss bei Dateifehlern zu gefaehrden) alle aktiven Eintraege in den Verlauf: finished -> completed, stopped/ended/blocked -> cancelled, failed -> error. bin/web/nova-output.js zeigt die Zustaende laeuft/wartet/unklar/abgeschlossen, behaelt Karten bei einzelnen fehlenden Polls (Karenz von drei Polls), haelt Fokus und Expanded-State ueber Statuswechsel und entfernt alles erst bei terminalem Laufende. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-312",
+   "dateien": [
+    "src/vibe/vibe_cli.py",
+    "bin/web/nova-setup.js"
+   ],
+   "datum": "2026-12-11",
+   "grund": "GH-312 (Onboarding verlangt zu viele Komponenten): src/vibe/vibe_cli.py entfernt aus doctor_entries die allgemeinen Prüfungen verify_files (Abnahmedateien + Prüfsummen), container (im Container / distrobox enter android-dev), android, adb, /dev/kvm und ANDROID_HOME. Die Android-Prüfungen gehören zusammen und sind projektbezogen; ihre Sandbox-Gerätebindungen bleiben unverändert. Neu ist eine Pflichtzeile cryptography: Sie meldet, ob das für den Schlüsseltresor (AES-256-GCM der GitHub-Token) benötigte Python-Paket importierbar ist, mit Hinweis und kopierbarer Abhilfe python3 -m pip install cryptography. bin/web/nova-setup.js gleicht die DE/EN-Labeltabellen an die neuen stabilen Schlüssel an. Größe und SHA-256 der geänderten Programmdateien wurden aktualisiert."
   }
  ],
  "files": [
@@ -3098,8 +3107,8 @@
   },
   {
    "path": "bin/web/nova-setup.js",
-   "bytes": 165562,
-   "sha256": "38c90785b6962fbf3f0aa5f3e1d4ddbf49573aabcc87501100f0744ea90f9289"
+   "bytes": 165336,
+   "sha256": "708be9b46f5e7a73c4b554df1ba63c2229cf2327ba5fb2b8b46a43692942dca0"
   },
   {
    "bytes": 39460,
@@ -3177,9 +3186,9 @@
    "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
   },
   {
-   "bytes": 113829,
+   "bytes": 112619,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "72bc26f4d15dfeb73942f786b2703a7c4e5125a24374b9445573f36cfd28b566"
+   "sha256": "31ff10d3d38e77f092fc9fa5a95c3ea412fced480b5df17aff0ed78991ab52b5"
   },
   {
    "bytes": 9915,

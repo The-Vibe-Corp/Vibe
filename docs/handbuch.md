@@ -156,7 +156,7 @@ OpenCode wird über `npm install -g @opencode/cli` installiert. Alternativ ist d
 
 ### Systemcheck
 
-Der Schritt „Systemcheck“ zeigt die Prüfungen von `vibe doctor` in zwei Gruppen: **Pflicht** (u. a. Python, Schreibrechte im VIBE-Ordner, Port, Git, OpenCode) und **Optional** (u. a. KVM, Android, Container). Die Zuordnung hängt an stabilen Schlüsseln der Serverantwort, nie am angezeigten Text; deshalb ist sie in Deutsch und Englisch identisch. Oben steht eine Zusammenfassung („Alles bereit“ oder „{{n}} Punkte brauchen Aufmerksamkeit“).
+Der Schritt „Systemcheck“ zeigt die Prüfungen von `vibe doctor` in zwei Gruppen: **Pflicht** (u. a. Python, Schreibrechte im VIBE-Ordner, Port, Git, OpenCode, das Python-Paket `cryptography` für den Schlüsseltresor) und **Optional** (u. a. Java und freier Speicherplatz). Die Zuordnung hängt an stabilen Schlüsseln der Serverantwort, nie am angezeigten Text; deshalb ist sie in Deutsch und Englisch identisch. Oben steht eine Zusammenfassung („Alles bereit“ oder „{{n}} Punkte brauchen Aufmerksamkeit“).
 
 Jede fehlgeschlagene Zeile nennt einen Hinweis und eine kopierbare Abhilfe. Fehlt ein Systempaket, öffnet sich der geführte Übergang mit dem passenden Installationsbefehl für die erkannte Distribution (z. B. `sudo dnf install -y tmux`). „Erneut prüfen“ liest die Umgebung neu ein. Die OpenCode-Zeile verlinkt auf Schritt 2.
 
@@ -473,8 +473,9 @@ die betroffenen Sitzungskennungen.
 
 - die Releasebasis: Version, Commit und Herkunft der Kennung (Installation oder
   Quelle),
-- die Umgebungsprüfung (`vibe doctor`): Container, Schreibbarkeit, Werkzeuge,
-  opencode-Version, KVM, Android-Umgebung, Prüfdateien, Katalog, freier Platz.
+- die Umgebungsprüfung (`vibe doctor`): Schreibbarkeit, Werkzeuge,
+  opencode-Version, das Python-Paket `cryptography` für den Schlüsseltresor,
+  Katalog, freier Platz.
 
 `/api/health` liefert dieselbe Releasekennung ohne Geheimnisse und dient dem
 Starter zur Erkennung einer echten vibe-Instanz.

@@ -56,9 +56,9 @@ resolved paths and environment checks.
 - `vibe paths [prod|dev] [--json]` prints the active profile, source,
   workspace, installation, runtime, state, configuration, agent directory,
   container, and the dashboard/opencode URLs. It resolves but changes nothing.
-- `vibe doctor` reports the container, workspace writability, required tools,
-  the selected harness and its version, `/dev/kvm`, `ANDROID_HOME`, acceptance
-  files, configured agent roles, the model catalog, and free disk space.
+- `vibe doctor` reports workspace writability, required tools, the selected
+  harness and its version, the `cryptography` Python package for the key vault,
+  configured agent roles, the model catalog, and free disk space.
 
 ## Entry points
 

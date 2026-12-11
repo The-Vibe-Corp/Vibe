@@ -144,8 +144,8 @@ sha256sum /tmp/release-a/*.tar.gz /tmp/release-b/*.tar.gz
 
 Reihenfolge bei Problemen:
 
-1. `vibe doctor` — Container, Schreibbarkeit, Werkzeuge, opencode-Version,
-   KVM, Android-Umgebung, Prüfdateien, Katalog, freier Platz.
+1. `vibe doctor` — Schreibbarkeit, Werkzeuge, opencode-Version,
+   `cryptography` für den Schlüsseltresor, Katalog, freier Platz.
 2. Dashboard → „Umgebung“ — dieselben Prüfungen plus Releasekennung
    (Version, Commit, Herkunft).
 3. `curl -s http://127.0.0.1:8787/api/health` — App, Instanz-ID, Port,

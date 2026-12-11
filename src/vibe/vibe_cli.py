@@ -2164,15 +2164,6 @@ def doctor_entries():
     def install(packages):
         return vibe_distro.install_command(packages)
 
-    add(
-        "container",
-        "optional",
-        "im Container",
-        {"container": getattr(paths, "container", "")},
-        in_container(),
-        "distrobox enter " + str(getattr(paths, "container", "")),
-        "distrobox enter " + str(getattr(paths, "container", "")),
-    )
     workspace = paths.workspace
     add(
         "workspace_writable",
@@ -2187,8 +2178,6 @@ def doctor_entries():
         "git": "",
         "tmux": "sudo dnf install -y tmux",
         "java": "Java 25 (JDK) installieren",
-        "android": "Android CLI installieren",
-        "adb": "android sdk install platform-tools",
         "python3": "",
         "curl": "",
         "flock": "util-linux",
@@ -2204,8 +2193,6 @@ def doctor_entries():
         "git": ["git"],
         "tmux": ["tmux"],
         "java": java_packages.get(vibe_distro.detect(), ["java-25-openjdk-devel"]),
-        "android": [],
-        "adb": [],
         "python3": ["python3"],
         "curl": ["curl"],
         "flock": ["util-linux"],
@@ -2214,46 +2201,32 @@ def doctor_entries():
         "git": "required",
         "tmux": "required",
         "java": "optional",
-        "android": "optional",
-        "adb": "optional",
         "python3": "required",
         "curl": "required",
         "flock": "required",
     }
-    for tool in ("git", "tmux", "java", "android", "adb", "python3", "curl", "flock"):
-        present = shutil.which(tool) is not None
-        if tool == "android":
-            remediation = 'sdkmanager --install "cmdline-tools;latest"'
-        elif tool == "adb":
-            remediation = 'sdkmanager --install "platform-tools"'
-        else:
-            remediation = install(tool_packages[tool])
+    for tool in ("git", "tmux", "java", "python3", "curl", "flock"):
+        tool_path = shutil.which(tool) or ""
         add(
             tool,
             tool_groups[tool],
             tool,
-            {"tool": tool, "path": shutil.which(tool) or ""},
-            present,
+            {"tool": tool, "path": tool_path},
+            bool(tool_path),
             tool_hints[tool],
-            remediation,
+            install(tool_packages[tool]),
         )
+    # Der Schlüsseltresor verschlüsselt neue GitHub-Token mit AES-256-GCM aus
+    # dem Python-Paket cryptography. Fehlt es, ist es keine stille Lücke,
+    # sondern eine sichtbare Pflichtzeile mit Abhilfe.
     add(
-        "kvm",
-        "optional",
-        "/dev/kvm",
-        {"path": "/dev/kvm"},
-        os.path.exists("/dev/kvm"),
-        "KVM fehlt",
-        "sudo usermod -aG kvm " + shlex.quote(getpass.getuser()),
-    )
-    add(
-        "android_home",
-        "optional",
-        "ANDROID_HOME gesetzt",
-        {"android_home": os.environ.get("ANDROID_HOME", "")},
-        bool(os.environ.get("ANDROID_HOME")),
-        "source ~/.bashrc im Container",
-        'export ANDROID_HOME="$HOME/Android/Sdk"',
+        "cryptography",
+        "required",
+        "Python-Paket cryptography (Schlüsseltresor)",
+        {"package": "cryptography"},
+        vibe_github.AESGCM is not None,
+        "Neue GitHub-Token können nicht verschlüsselt werden: das Python-Paket 'cryptography' fehlt",
+        "python3 -m pip install cryptography",
     )
     # Der konfigurierte Dashboard-Port ist nur dann ein Problem, wenn ein
     # fremder Dienst ihn belegt. Läuft bereits dieses Dashboard, bleibt die
@@ -2384,20 +2357,6 @@ def doctor_entries():
             "",
             "",
         )
-    add(
-        "verify_files",
-        "required",
-        "Abnahme-Dateien + Prüfsummen",
-        {"dir": paths.verify_dir},
-        os.path.exists(os.path.join(paths.verify_dir, "verify.sh"))
-        and run(
-            ["sha256sum", "-c", os.path.expanduser("~/.config/schreibfuchs-verify.sha"), "--quiet"],
-            cwd=paths.verify_dir,
-        )[0]
-        == 0,
-        "Abnahmedateien fehlen oder Prüfsummen stimmen nicht",
-        "bash install-vibe.sh",
-    )
     for a, role in sorted(profiles_load().get("rollen", {}).items()):
         add(
             "agent_" + _doctor_snake(a),
