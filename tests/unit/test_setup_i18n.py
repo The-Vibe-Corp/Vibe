@@ -121,6 +121,15 @@ OPENCODE_PREREQUISITE_KEYS = (
     "Voraussetzung: Modell-Provider oder OAuth-Anmeldung (vibe models).",
 )
 
+# GH-324: Hinweise des Tresor-Bootstraps, darunter der neue Fall „Schlüssel ist
+# bereits verfügbar“, den ``createVaultKey`` anhand ``answer.source`` wählt.
+VAULT_BOOTSTRAP_KEYS = (
+    "Tresorschlüssel anlegen",
+    "Tresorschlüssel angelegt.",
+    "Tresorschlüssel ist bereits verfügbar.",
+    "Der Tresorschlüssel konnte nicht angelegt werden.",
+)
+
 # Die ON-2-Tabellen haben nackte Schlüssel (``A: '...'``), keine
 # Zeichenketten-Schlüssel wie der Extend-Block.
 BARE_PAIR = re.compile(
@@ -318,6 +327,26 @@ class SetupI18nCoverageTest(unittest.TestCase):
             [], mismatched,
             "Unterschiedliche Platzhalter in OpenCode-Voraussetzungen:\n"
             + "\n".join(mismatched),
+        )
+
+    def test_vault_bootstrap_toasts_are_bilingual(self):
+        """Precondition: the vault-bootstrap strings in the setup extend block.
+
+        Action: look up each GH-324 bootstrap message in both dictionaries.
+        Expected: the new existing-key toast is registered and non-empty in en
+        and de, just like the create button and its success/error messages.
+        Failure: the existing-source branch falls back to the other language.
+        """
+        en_entries, de_entries = _setup_extend_entries()
+        missing = [
+            "%s: %r" % (lang, key)
+            for key in VAULT_BOOTSTRAP_KEYS
+            for lang, entries in (("en", en_entries), ("de", de_entries))
+            if key not in entries or not entries[key].strip()
+        ]
+        self.assertEqual(
+            [], missing,
+            "Tresor-Bootstrap-Hinweise ohne Übersetzung:\n" + "\n".join(missing),
         )
 
     def test_opencode_step_uses_prerequisite_keys_via_tr(self):

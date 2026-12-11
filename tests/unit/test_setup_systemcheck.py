@@ -102,6 +102,7 @@ class DoctorFixture(unittest.TestCase):
                 return_value={
                     "name": "OpenCode",
                     "binary": "opencode",
+                    "npm_package": "@opencode/cli",
                     "hint": "opencode installieren",
                     "official": "https://example.invalid/docs",
                 },
@@ -193,6 +194,29 @@ class DoctorEntryTest(DoctorFixture):
             [(entry["label"], entry["ok"]) for entry in entries],
             [(label, ok) for label, ok, _hint in checks],
         )
+
+    def test_cryptography_row_tracks_importability_and_shows_remedy(self):
+        """Die Pflichtzeile meldet fehlendes cryptography sichtbar mit Abhilfe."""
+        with mock.patch.object(vibe_cli.vibe_github, "AESGCM", object()):
+            available = next(e for e in self.entries() if e["key"] == "cryptography")
+        with mock.patch.object(vibe_cli.vibe_github, "AESGCM", None):
+            missing = next(e for e in self.entries() if e["key"] == "cryptography")
+
+        self.assertTrue(available["ok"])
+        self.assertFalse(missing["ok"])
+        self.assertEqual("required", missing["group"])
+        self.assertIn("cryptography", missing["hint"])
+        self.assertIn("pip install cryptography", missing["remediation"])
+
+    def test_opencode_version_remediation_uses_the_current_npm_package(self):
+        """Die Doctor-Abhilfe installiert denselben 2.x-Pfad wie die anderen Flächen."""
+        missing = {"status": "missing", "version": "", "installed": False,
+                   "message": "opencode fehlt"}
+        with mock.patch.object(vibe_cli.vibe_harness, "probe", return_value=missing):
+            entry = next(e for e in self.entries() if e["key"] == "opencode_version")
+
+        self.assertFalse(entry["ok"])
+        self.assertEqual("npm install -g @opencode/cli", entry["remediation"])
 
 
 BARE_KEY = re.compile(r"(?:^|[{,]\s*)([a-z][a-z0-9_]*)\s*:", re.MULTILINE)

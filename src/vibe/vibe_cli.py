@@ -2324,7 +2324,7 @@ def doctor_entries():
                 {"harness": "opencode", "version": version, "status": probe["status"]},
                 version_ok,
                 version_hint,
-                "npm install -g @opencode/cli",
+                "npm install -g " + str(info.get("npm_package") or info["binary"]),
             )
         else:
             probe = vibe_harness.probe(selected)

@@ -1274,8 +1274,12 @@ NV.views.setup = function setup(context, token) {
       ? answer.error : {};
     var code = String(error.code || (typeof (answer && answer.error) === 'string'
       ? answer.error : ''));
-    if (NV_OPENCODE_ERRORS[code]) return tr(NV_OPENCODE_ERRORS[code]);
     var message = String(error.message || (answer && answer.message) || '');
+    /* GH-324: ``vault_key_error`` trägt eine bereits redigierte Erklärung des
+       Backends (z. B. bei ungültigem VIBE_KEYS_VAULT_KEY); sie ist hilfreicher
+       als der generische Text und fällt sonst darauf zurück. */
+    if (code === 'vault_key_error' && message) return bt(message);
+    if (NV_OPENCODE_ERRORS[code]) return tr(NV_OPENCODE_ERRORS[code]);
     return message ? bt(message) : tr('Die Aktion ist fehlgeschlagen.');
   }
 
@@ -1922,7 +1926,9 @@ NV.views.setup = function setup(context, token) {
     var answer = await openCodePost({action: 'create_vault_key'});
     if (!answer) return;
     opencodeFeedback = {kind: 'key',
-      message: tr('Tresorschlüssel angelegt.')};
+      message: tr(answer.source === 'existing'
+        ? 'Tresorschlüssel ist bereits verfügbar.'
+        : 'Tresorschlüssel angelegt.')};
     if (selected === 'opencode') renderOpenCodePanel();
     toast(opencodeFeedback.message);
   }
@@ -3182,6 +3188,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Für den verschlüsselten Tresor fehlt ein Schlüssel. Vibe nutzt den OS-Schlüsselbund oder die Umgebungsvariable VIBE_KEYS_VAULT_KEY.': 'A key for the encrypted vault is missing. Vibe uses the OS keyring or the VIBE_KEYS_VAULT_KEY environment variable.',
       'Tresorschlüssel anlegen': 'Create vault key',
       'Tresorschlüssel angelegt.': 'Vault key created.',
+      'Tresorschlüssel ist bereits verfügbar.': 'Vault key is already available.',
       'Der Tresorschlüssel konnte nicht angelegt werden.': 'The vault key could not be created.',
       'Zum Handbuch: Schlüsseltresor': 'Handbook: key vault',
       'Bei aktivierter Sandbox kann ein abgelaufenes Anmelde-Token nicht erneuert werden. Ein API-Schlüssel ist dafür robuster.': 'With the sandbox enabled, an expired login token cannot be renewed. An API key is more robust for this.',
@@ -3460,6 +3467,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Für den verschlüsselten Tresor fehlt ein Schlüssel. Vibe nutzt den OS-Schlüsselbund oder die Umgebungsvariable VIBE_KEYS_VAULT_KEY.': 'Für den verschlüsselten Tresor fehlt ein Schlüssel. Vibe nutzt den OS-Schlüsselbund oder die Umgebungsvariable VIBE_KEYS_VAULT_KEY.',
       'Tresorschlüssel anlegen': 'Tresorschlüssel anlegen',
       'Tresorschlüssel angelegt.': 'Tresorschlüssel angelegt.',
+      'Tresorschlüssel ist bereits verfügbar.': 'Tresorschlüssel ist bereits verfügbar.',
       'Der Tresorschlüssel konnte nicht angelegt werden.': 'Der Tresorschlüssel konnte nicht angelegt werden.',
       'Zum Handbuch: Schlüsseltresor': 'Zum Handbuch: Schlüsseltresor',
       'Bei aktivierter Sandbox kann ein abgelaufenes Anmelde-Token nicht erneuert werden. Ein API-Schlüssel ist dafür robuster.': 'Bei aktivierter Sandbox kann ein abgelaufenes Anmelde-Token nicht erneuert werden. Ein API-Schlüssel ist dafür robuster.',

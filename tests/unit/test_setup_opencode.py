@@ -659,6 +659,41 @@ class ActionTest(OpencodeFixture):
         self.assertEqual("opencode", vibe_keys.selected_entry(self.paths.state)["name"])
         self.assertNotIn(SECRET, json.dumps(added, ensure_ascii=False))
 
+    def test_create_vault_key_reports_vault_key_error_when_entries_exist(self):
+        """Vorhandene Einträge dürfen nicht durch einen neuen Schlüssel unlesbar werden.
+
+        Aktion: ``create_vault_key`` ohne Umgebungs- und Keyring-Schlüssel bei
+        vorhandenem Tresoreintrag. Erwartung: die Aktion meldet den Code
+        ``vault_key_error`` statt einen Schlüssel anzulegen. Fehlerfall: ein
+        stiller neuer Schlüssel oder ein unbearbeiteter Fehler.
+        """
+        env_key = base64.b64encode(b"k" * 32).decode("ascii")
+        with mock.patch.dict(os.environ, {"VIBE_KEYS_VAULT_KEY": env_key}):
+            vibe_keys.add_entry(self.paths.state, "opencode", "opencode", SECRET)
+
+        with mock.patch.dict(os.environ, {"VIBE_KEYS_VAULT_KEY": ""}), \
+                mock.patch.object(vibe_keys.shutil, "which", return_value=None):
+            with self.assertRaises(Exception) as caught:
+                self.action("create_vault_key", {"action": "create_vault_key"})
+
+        error = caught.exception
+        self.assertEqual("vault_key_error", _error_code(error))
+        self.assertIn("VIBE_KEYS_VAULT_KEY", str(error))
+        self.assertFalse((Path(self.paths.state) / vibe_keys.FILE_KEY_NAME).exists())
+
+    def test_create_vault_key_reports_existing_for_a_valid_env_key(self):
+        """Ein bereits konfigurierter Schlüssel bleibt erhalten und wird gemeldet.
+
+        Die Oberfläche unterscheidet anhand ``source`` zwischen „angelegt“ und
+        „bereits verfügbar“; dieser Vertrag kommt aus der Aktion.
+        """
+        result = self.action("create_vault_key", {"action": "create_vault_key"})
+
+        self.assertTrue(result["ok"])
+        self.assertEqual("existing", result["source"])
+        self.assertEqual("Tresorschlüssel ist bereits verfügbar.", result["message"])
+        self.assertFalse((Path(self.paths.state) / vibe_keys.FILE_KEY_NAME).exists())
+
     def test_select_key_rejects_an_unknown_name(self):
         """Vorbedingung: Tresor enthält einen Eintrag, angefragt wird ein anderer."""
         vibe_keys.add_entry(self.paths.state, "opencode", "opencode", SECRET)
