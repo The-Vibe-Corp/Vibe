@@ -1,0 +1,74 @@
+{
+  "schema": 1,
+  "id": "provider",
+  "lang": "de",
+  "stand": "2026-12-11",
+  "title": "Konto und API-Schlüssel beim Anbieter",
+  "why": "Dein Konto gehört dir, daher legt dein Anbieter es auf seiner Website an. Vibe kann den Schlüssel nicht für dich erzeugen und speichert ihn erst, wenn du ihn ausdrücklich einfügst.",
+  "duration": "etwa 5 Minuten",
+  "steps": [
+    {
+      "title": "Anbieterseite öffnen",
+      "text": "Öffne die Anbieterseite von OpenCode Zen in einem neuen Tab. Die Seite ist möglicherweise nur auf Englisch verfügbar."
+    },
+    {
+      "title": "Anmelden oder registrieren",
+      "text": "Melde dich an oder registriere dich. Folge dabei den Schritten auf der Anbieterseite."
+    },
+    {
+      "title": "Abrechnung prüfen",
+      "text": "Falls nötig, hinterlege Abrechnungsangaben (billing). Ohne Guthaben lehnt der Anbieter neue Schlüssel möglicherweise ab."
+    },
+    {
+      "title": "API-Schlüssel erzeugen",
+      "text": "Klicke auf \"Create API key\" (Schlüssel erzeugen) und gib dem Schlüssel einen Namen, zum Beispiel Vibe."
+    },
+    {
+      "title": "Schlüssel kopieren",
+      "text": "Kopiere den Schlüssel und kehre zu Vibe zurück. Erzeuge für Vibe einen eigenen Schlüssel, den du später widerrufen kannst."
+    },
+    {
+      "title": "Schlüssel einfügen",
+      "text": "Füge den Schlüssel in Vibe ein. Vibe speichert ihn im verschlüsselten Tresor. Die Zwischenablage liest Vibe nicht automatisch."
+    }
+  ],
+  "action": {
+    "kind": "link",
+    "label": "Anbieterseite öffnen",
+    "url": "https://opencode.ai/auth"
+  },
+  "success": "Vibe erkennt den Schlüssel und zeigt den verbundenen Anbieter.",
+  "return": {
+    "label": "Ich bin fertig, jetzt prüfen"
+  },
+  "troubleshooting": [
+    {
+      "title": "Schlüssel wird abgelehnt",
+      "text": "Prüfe Tippfehler und Leerzeichen. Der Schlüssel muss zum gewählten Anbieter passen."
+    },
+    {
+      "title": "Abrechnung nötig",
+      "text": "Hinterlege auf der Anbieterseite Abrechnungsangaben (billing) und versuche es erneut."
+    },
+    {
+      "title": "Konto nicht freigeschaltet",
+      "text": "Warte auf die Freischaltung oder wende dich an den Anbietersupport. Gib deinen Schlüssel nur in Vibe ein, nicht an Dritte."
+    }
+  ],
+  "skip": {
+    "label": "Später fortsetzen",
+    "text": "Du kannst diesen Schritt überspringen und später fortsetzen. Vibe merkt sich, dass die Karte auf eine externe Aktion wartet."
+  },
+  "disclaimer": "Die Anbieterseite kann sich ändern.",
+  "english_only_hint": "Die Seite ist möglicherweise nur auf Englisch verfügbar.",
+  "links": [
+    {
+      "label": "OpenCode Zen",
+      "url": "https://opencode.ai"
+    },
+    {
+      "label": "OpenCode-Dokumentation",
+      "url": "https://docs.opencode.ai"
+    }
+  ]
+}

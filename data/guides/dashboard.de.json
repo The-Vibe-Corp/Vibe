@@ -1,0 +1,104 @@
+{
+  "schema": 1,
+  "id": "dashboard",
+  "lang": "de",
+  "stand": "2026-12-11",
+  "title": "Vor dem ersten Start: Python, Git und der Installer",
+  "why": "Vibe braucht Python und Git auf deinem Rechner. Bevor das Dashboard läuft, prüft der Installer diese Voraussetzungen und richtet fehlende Werkzeuge mit deiner Zustimmung ein.",
+  "duration": "etwa 10 Minuten",
+  "steps": [
+    {
+      "title": "Terminal öffnen",
+      "text": "Öffne ein Terminal (Linux/macOS) oder PowerShell (Windows). Die passende Anleitung steht im Abschnitt für dein Betriebssystem."
+    },
+    {
+      "title": "Voraussetzungen prüfen",
+      "text": "Der Installer prüft zuerst Python und Git. Fehlt etwas, zeigt er den passenden Befehl oder einen Download-Hinweis."
+    },
+    {
+      "title": "Installation bestätigen",
+      "text": "Bevor der Installer Werkzeuge installiert, fragt er nach deiner Zustimmung. Ohne Zustimmung verändert er dein System nicht."
+    },
+    {
+      "title": "Befehl kopieren und ausführen",
+      "text": "Kopiere den angezeigten Installationsbefehl, führe ihn im Terminal aus und warte, bis Vibe startet."
+    }
+  ],
+  "action": {
+    "kind": "link",
+    "label": "Python herunterladen",
+    "url": "https://www.python.org/downloads/"
+  },
+  "success": "Am Ende öffnet sich dein Browser mit dem Vibe-Dashboard.",
+  "return": {
+    "label": "Ich bin fertig, jetzt prüfen"
+  },
+  "troubleshooting": [
+    {
+      "title": "Python fehlt",
+      "text": "Lade Python von python.org herunter und aktiviere beim Installieren die Option, Python zum PATH hinzuzufügen."
+    },
+    {
+      "title": "Git fehlt",
+      "text": "Installiere Git über git-scm.com oder mit dem Paketmanager deiner Distribution."
+    },
+    {
+      "title": "Befehl nicht gefunden",
+      "text": "Öffne ein neues Terminal, damit der geänderte PATH wirkt, und starte den Installer erneut."
+    }
+  ],
+  "skip": {
+    "label": "Später fortsetzen",
+    "text": "Du kannst die Installation unterbrechen und den Installer später erneut starten. Vibe richtet sich erst ein, wenn dieser Schritt abgeschlossen ist."
+  },
+  "disclaimer": "Die Anbieterseite kann sich ändern.",
+  "english_only_hint": "Die Seite ist möglicherweise nur auf Englisch verfügbar.",
+  "links": [
+    {
+      "label": "Python-Downloads",
+      "url": "https://www.python.org/downloads/"
+    },
+    {
+      "label": "Git-Downloads",
+      "url": "https://git-scm.com/downloads"
+    }
+  ],
+  "platforms": {
+    "linux": {
+      "label": "Linux",
+      "terminal": "Terminal (Konsole)",
+      "note": "Öffne das Terminal aus dem Anwendungsmenü oder mit Strg+Alt+T.",
+      "checklist": [
+        "Python 3.8 oder neuer ist installiert.",
+        "Git ist installiert.",
+        "Ein Terminal ist geöffnet.",
+        "Der Installationsbefehl aus der README ist kopiert.",
+        "Am Ende öffnet sich der Browser."
+      ]
+    },
+    "windows": {
+      "label": "Windows",
+      "terminal": "PowerShell",
+      "note": "Öffne PowerShell aus dem Startmenü. Der Installer läuft als setup-vibe.cmd.",
+      "checklist": [
+        "Python 3.8 oder neuer ist installiert (python.org, Option zum PATH hinzufügen aktiv).",
+        "Git für Windows ist installiert.",
+        "PowerShell ist geöffnet.",
+        "Der Installationsbefehl aus der README ist kopiert.",
+        "Am Ende öffnet sich der Browser."
+      ]
+    },
+    "macos": {
+      "label": "macOS",
+      "terminal": "Terminal",
+      "note": "Öffne das Terminal über Programme > Dienstprogramme.",
+      "checklist": [
+        "Python 3.8 oder neuer ist installiert.",
+        "Git ist installiert (zum Beispiel über die Xcode Command Line Tools).",
+        "Ein Terminal ist geöffnet.",
+        "Der Installationsbefehl aus der README ist kopiert.",
+        "Am Ende öffnet sich der Browser."
+      ]
+    }
+  }
+}

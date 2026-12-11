@@ -3,7 +3,7 @@
 **Ticket:** GH-296 — ON-8 Installationspfad und Dokumentation
 **Branch:** `feature/m0p/gh-296` · **Starting commit:** `134b65e` · **Date:** 2026-12-11
 **Reviewer:** code-reviewer (independent, read-only)
-**Worktree:** `/home/vibe/vibe-logs/worktrees/vibe-GH-296-g4_q2hg1`
+**Worktree:** Paket-Worktree auf Branch `feature/m0p/gh-296`
 
 ## Scope
 

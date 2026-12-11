@@ -34,6 +34,7 @@ from vibe import (
     vibe_gates,
     vibe_github,
     vibe_guide,
+    vibe_guides,
     vibe_harness,
     vibe_issues,
     vibe_mcp,
@@ -1440,6 +1441,7 @@ GET_ROUTES = {
     "/api/setup": Route("_get_setup"),
     "/api/setup/opencode": Route("_get_setup_opencode"),
     "/api/setup/security": Route("_get_setup_security"),
+    "/api/guides": Route("_get_guides"),
     "/api/gates": Route("_get_gates"),
     "/api/runs": Route("_get_runs"),
     "/api/paths": Route("_get_paths"),
@@ -1499,6 +1501,7 @@ POST_ROUTES = {
     "/api/setup": Route("_post_setup", envelope=False),
     "/api/setup/opencode": Route("_post_setup_opencode", envelope=False),
     "/api/setup/security": Route("_post_setup_security", envelope=False),
+    "/api/guides": Route("_post_guides", envelope=False),
     "/api/shutdown": Route("_post_shutdown"),
 }
 
@@ -2134,6 +2137,77 @@ class H(BaseHTTPRequestHandler):
 
     def _get_setup_security(self, _q):
         return self._send(200, self._setup_security_view())
+
+    def _post_guides(self, body):
+        # GH-297: Kartenzustand speichern; Fachfehler tragen stabile Codes.
+        if not isinstance(body, dict):
+            return self._error(400, "invalid_request", "Der Anfragekörper muss ein Objekt sein")
+        guide_id = body.get("guide")
+        if isinstance(guide_id, str) and not guide_id:
+            guide_id = None
+        action = body.get("action")
+        try:
+            result = vibe_setup.set_card(guide_id, action)
+        except vibe_setup.SetupError as error:
+            status = 409 if error.code == "progress_conflict" else 400
+            return self._error(status, error.code, error.message)
+        return self._send(
+            200,
+            {
+                "ok": True,
+                "progress": {"cards": result["cards"]},
+                "message": "Kartenfortschritt gespeichert.",
+            },
+        )
+
+    def _get_guides(self, q):
+        # GH-297: Übergangskarten lesen; Sprache aus ui.json, optional per
+        # ``?lang=`` überschrieben. Der Aufruf ist schreibfrei.
+        lang = q.get("lang", [""])[0] or language_data()["language"]
+        if lang not in vibe_guides.LANGS:
+            return self._error(400, "unknown_lang", f"Unbekannte Sprache: {lang}")
+        requested = q.get("guide", [""])[0]
+        if requested and requested not in vibe_guides.GUIDES:
+            return self._error(400, "unknown_guide", f"Unbekannte Übergangskarte: {requested}")
+        ids = [requested] if requested else list(vibe_guides.GUIDES)
+
+        paths = vibe_paths.current()
+        platform = vibe_guides.detect_platform(paths)
+        progress = vibe_setup.load_progress(paths)
+        cards_progress = progress.get("cards") or {}
+
+        opencode_letter = None
+        if "provider" in ids:
+            try:
+                opencode_letter = str(vibe_setup_opencode.state(paths).get("state") or "")
+            except Exception:  # pylint: disable=broad-exception-caught
+                opencode_letter = None
+        doctor_entries = None
+        if "packages" in ids:
+            try:
+                doctor_entries = vibe_cli.doctor_entries()
+            except Exception:  # pylint: disable=broad-exception-caught
+                doctor_entries = None
+
+        try:
+            guides = [
+                vibe_guides.card(
+                    guide_id,
+                    lang,
+                    paths,
+                    platform=platform,
+                    progress=cards_progress.get(guide_id),
+                    opencode_letter=opencode_letter,
+                    doctor_entries=doctor_entries,
+                )
+                for guide_id in ids
+            ]
+        except vibe_guides.GuideError as error:
+            return self._error(500, error.code, error.message)
+        return self._send(
+            200,
+            {"ok": True, "lang": lang, "platform": platform, "guides": guides},
+        )
 
     def _post_setup_security(self, body):
         action = body.get("action") if isinstance(body, dict) else None

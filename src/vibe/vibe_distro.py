@@ -7,9 +7,15 @@ damit Tests simulierte Dateien verwenden können. Die Befehle sind einzelne,
 kopierbare Zeilen für den erkannten Paketmanager.
 """
 
+import os
 import shlex
 
 DEFAULT_PATH = "/etc/os-release"
+
+# Unveränderliche Systeme erkennt die Karte an diesen Kennungen oder am
+# OSTree-Marker (GH-297).
+_IMMUTABLE_IDS = {"bazzite", "kinoite", "silverblue", "sericea", "ublue", "ostree"}
+OSTREE_MARKER = "/run/ostree-booted"
 
 # Distributionen mit demselben Paketmanager werden auf einen stabilen Namen
 # abgebildet. ``ID`` und ``ID_LIKE`` werden gemeinsam ausgewertet.
@@ -40,6 +46,9 @@ _MANAGERS = {
     "fedora": "sudo dnf install -y",
     "arch": "sudo pacman -S --noconfirm",
     "suse": "sudo zypper install -y",
+    # Außerhalb von Linux nennt die Übergangskarte den passenden Manager.
+    "brew": "brew install",
+    "winget": "winget install",
 }
 
 
@@ -87,14 +96,44 @@ def detect(path=DEFAULT_PATH):
     return "unknown"
 
 
-def install_command(packages, path=None):
-    """Baut einen kopierbaren Installationsbefehl für die erkannte Distribution."""
+def is_immutable(path=None, exists=None):
+    """Erkennt ein unveränderliches Root-Dateisystem (GH-297).
+
+    Gelesen wird ausschließlich ``os-release`` (``VARIANT_ID``/``ID``) und der
+    OSTree-Marker ``/run/ostree-booted``. ``path`` und ``exists`` sind
+    injizierbar; es werden keine Programme gestartet.
+    """
+    target = DEFAULT_PATH if path is None else path
+    exists = exists or os.path.exists
+    if exists(OSTREE_MARKER):
+        return True
+    try:
+        with open(target, encoding="utf-8") as handle:
+            values = _parse_os_release(handle.read())
+    except (OSError, UnicodeDecodeError):
+        return False
+    for key in ("VARIANT_ID", "ID"):
+        token = str(values.get(key, "")).strip().lower()
+        if token in _IMMUTABLE_IDS:
+            return True
+    return False
+
+
+def install_command(packages, path=None, manager=None):
+    """Baut einen kopierbaren Installationsbefehl für die erkannte Distribution.
+
+    ``manager`` wählt den Paketmanager ausdrücklich (z. B. ``debian`` oder
+    ``brew``); ohne Angabe entscheidet ``os-release`` wie bisher.
+    """
     names = [str(package).strip() for package in packages or [] if str(package).strip()]
     packages = " ".join(shlex.quote(name) for name in names)
-    distro = detect(DEFAULT_PATH if path is None else path)
-    manager = _MANAGERS.get(distro)
-    if not manager:
+    if manager is None:
+        distro = detect(DEFAULT_PATH if path is None else path)
+        prefix = _MANAGERS.get(distro)
+    else:
+        prefix = _MANAGERS.get(str(manager).strip().lower())
+    if not prefix:
         # Unbekannte Distribution: kein falscher Paketmanager, aber ein
         # nicht leerer Hinweis mit den benötigten Paketen.
         return "# Distribution nicht erkannt; bitte manuell installieren: " + packages
-    return (manager + " " + packages).strip()
+    return (prefix + " " + packages).strip()

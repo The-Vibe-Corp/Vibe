@@ -3240,6 +3240,146 @@ html[data-animations="on"] .nv-chat-panel {
   .nv-workspace-root-row > .nv-btn { flex: 1 1 auto; }
 }
 
+/* ---------- GH-297: Übergangskarten im Erststart-Assistenten ---------- */
+/* Die Karte trägt nur relative Breiten und bricht an jeder Stelle um. Knöpfe
+   wachsen mit ihrem Text, statt bei 390 px überzulaufen. */
+.nv-guide {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-2);
+  min-width: 0;
+  margin-top: var(--nv-space-3);
+  padding: var(--nv-space-3);
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius-sm);
+  background: var(--nv-bg-raised);
+}
+.nv-guide h3,
+.nv-guide h4,
+.nv-guide p,
+.nv-guide li,
+.nv-guide summary { overflow-wrap: anywhere; }
+.nv-guide-title { margin: 0; font-size: 1rem; }
+.nv-guide-duration { margin: 0; color: var(--nv-muted); font-size: 0.8125rem; }
+.nv-guide-why { margin: 0; }
+.nv-guide-platform {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-1);
+  min-width: 0;
+  padding: var(--nv-space-2);
+  border-radius: var(--nv-radius-sm);
+  background: var(--nv-surface-2);
+}
+.nv-guide-platform p { margin: 0; font-size: 0.875rem; }
+.nv-guide-platform-label { font-weight: 600; }
+.nv-guide-heading { margin: var(--nv-space-1) 0 0; font-size: 0.9375rem; }
+.nv-guide-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-1);
+  min-width: 0;
+  margin: 0;
+  padding-left: 1.25rem;
+}
+.nv-guide-step { min-width: 0; }
+.nv-guide-step-title { display: block; font-weight: 600; }
+.nv-guide-step p { margin: 0; }
+.nv-guide-action {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-1);
+  min-width: 0;
+}
+.nv-guide-action-label { margin: 0; font-weight: 600; }
+.nv-guide-action-link {
+  height: auto;
+  min-height: var(--nv-control-h-md);
+  padding-top: var(--nv-space-1);
+  padding-bottom: var(--nv-space-1);
+  white-space: normal;
+  text-align: center;
+  align-self: flex-start;
+  max-width: 100%;
+}
+.nv-guide-command {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-1);
+  min-width: 0;
+}
+.nv-guide-command-label { margin: 0; font-size: 0.875rem; font-weight: 600; }
+.nv-guide-command-note,
+.nv-guide-privilege,
+.nv-guide-skip-note {
+  margin: 0;
+  color: var(--nv-muted);
+  font-size: 0.8125rem;
+}
+.nv-guide-success { margin: 0; }
+.nv-guide-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--nv-space-2);
+  min-width: 0;
+}
+.nv-guide-actions .nv-btn,
+.nv-guide-waiting .nv-btn {
+  height: auto;
+  min-height: var(--nv-control-h-md);
+  padding-top: var(--nv-space-1);
+  padding-bottom: var(--nv-space-1);
+  white-space: normal;
+  text-align: center;
+}
+.nv-guide-remaining { margin: 0; color: var(--nv-error-text); font-weight: 600; }
+.nv-guide-waiting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--nv-space-2);
+  min-width: 0;
+  padding: var(--nv-space-2);
+  border: 1px solid var(--nv-warn-text);
+  border-radius: var(--nv-radius-sm);
+  background: var(--nv-warn-bg);
+}
+.nv-guide-waiting p { margin: 0; color: var(--nv-warn-text); }
+.nv-guide-trouble { min-width: 0; }
+.nv-guide-trouble summary { cursor: pointer; color: var(--nv-primary); }
+.nv-guide-trouble-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-1);
+  min-width: 0;
+  margin: var(--nv-space-2) 0 0;
+  padding-left: 1.25rem;
+}
+.nv-guide-trouble-list p { margin: 0; }
+.nv-guide-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--nv-space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.nv-guide-links a { overflow-wrap: anywhere; }
+.nv-guide-stand,
+.nv-guide-disclaimer {
+  margin: 0;
+  color: var(--nv-muted);
+  font-size: 0.8125rem;
+}
+@media (max-width: 639px) {
+  .nv-guide-actions .nv-btn,
+  .nv-guide-waiting .nv-btn { flex: 1 1 auto; }
+  .nv-guide-action-link { width: 100%; }
+}
+
 /* ---------- GH-293: Klartext-Ergebnis im Ticketdetail ---------- */
 /* Kompakte Blöcke; lange Dateinamen und PR-Links brechen statt die
    Kontext-Seitenleiste horizontal zu sprengen. */

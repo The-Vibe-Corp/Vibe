@@ -58,6 +58,14 @@ and costs are in the [screenshot gallery](docs/SCREENSHOTS.md).
 
 Vibe needs Python 3.8 or newer. Git, `tmux`, and `flock` (util-linux) are required for the full workflow, and `curl` is used for connectivity checks. Optional: Docker, Podman, Toolbx, or Distrobox for containerized environments. The installer checks the mandatory tools and prints copyable commands for your operating system when something is missing.
 
+### Before you start
+
+The installer leads you through this checklist step by step. It checks Python and Git first, prints the matching command or download hint for anything missing, and asks for your consent before installing a tool. Copy the install command for your system; success means the installer starts Vibe and your browser opens.
+
+- **Linux:** Python 3.8 or newer, Git, and a terminal. Copy `bash install-vibe.sh`; at the end your browser opens the Vibe dashboard.
+- **Windows:** Python 3.8 or newer (add it to `PATH`), Git for Windows, and PowerShell. Copy `.\setup-vibe.cmd`; at the end your browser opens the Vibe dashboard.
+- **macOS:** Python 3.8 or newer, Git (for example through the Xcode Command Line Tools), and Terminal. Copy `bash install-vibe.sh`; at the end your browser opens the Vibe dashboard.
+
 ### 1. Install
 
 The Linux entry point is `install-vibe.sh`. Without `VIBE`, the installer proposes the documented default workspace `~/vibe-workspace`; it uses that path only after confirmation or with `--yes` in non-interactive mode. An existing `VIBE` value or configuration always wins.

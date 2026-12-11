@@ -417,12 +417,68 @@ class NoSecretsTest(SetupFixture):
         self.assertEqual(
             {
                 "schema", "steps", "opencode_version", "seen", "updated",
-                "checksum", "sandbox_consent",
+                "checksum", "sandbox_consent", "cards",
             },
             set(stored),
         )
         for entry in stored["steps"].values():
             self.assertTrue(set(entry) <= {"state", "updated"}, entry)
+
+
+class CardPersistenceTest(SetupFixture):
+    """GH-297: Das zusätzliche Feld ``cards`` im Fortschritt.
+
+    Alte Dateien ohne das Feld laden leer; andere Schreibwege bewahren die
+    gespeicherten Karten; eine fremde Änderung an ``cards`` ist ein Konflikt.
+    """
+
+    def _old_style_payload(self):
+        """Gültiger Fortschritt ohne ``cards`` wie vor GH-297."""
+        body = {
+            "schema": vibe_setup.SCHEMA,
+            "steps": {},
+            "opencode_version": None,
+            "seen": False,
+            "updated": "2026-01-01T00:00:00+00:00",
+            "sandbox_consent": None,
+        }
+        return {**body, "checksum": vibe_setup._checksum(body)}
+
+    def test_old_file_without_cards_loads_as_empty_dict(self):
+        self.progress_file().write_text(
+            json.dumps(self._old_style_payload(), ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+        loaded = vibe_setup.load_progress(paths=self.paths)
+
+        self.assertEqual({}, loaded["cards"])
+        self.assertFalse(loaded["conflict"])
+
+    def test_cards_survive_sync_and_sandbox_consent_writes(self):
+        vibe_setup.set_card("provider", "wait", paths=self.paths)
+        before = json.loads(self.progress_file().read_text(encoding="utf-8"))["cards"]
+
+        vibe_setup.update("sync", paths=self.paths, probes=_probes())
+        after_sync = json.loads(self.progress_file().read_text(encoding="utf-8"))["cards"]
+        self.assertEqual(before, after_sync)
+
+        vibe_setup.set_sandbox_consent(True, paths=self.paths)
+        after_consent = json.loads(self.progress_file().read_text(encoding="utf-8"))["cards"]
+        self.assertEqual(before, after_consent)
+
+    def test_foreign_card_change_invalidates_the_checksum(self):
+        vibe_setup.set_card("provider", "wait", paths=self.paths)
+        data = json.loads(self.progress_file().read_text(encoding="utf-8"))
+        data["cards"]["provider"]["state"] = "skipped"
+        self.progress_file().write_text(
+            json.dumps(data, ensure_ascii=False), encoding="utf-8"
+        )
+
+        loaded = vibe_setup.load_progress(paths=self.paths)
+
+        self.assertTrue(loaded["conflict"])
+        self.assertEqual({}, loaded["cards"])
 
 
 class SetupApiTest(unittest.TestCase):
