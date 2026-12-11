@@ -2,10 +2,11 @@
 """AP23 – lokales Key Management für vibe (nur Python-Standardbibliothek).
 
 Der Vault liegt unter ``<state>/keys.json`` und enthält nur AES-256-GCM-
-Chiffretexte; der 32-Byte-Vault-Key kommt aus ``VIBE_KEYS_VAULT_KEY`` (Base64)
-oder – im regulären CLI-Pfad – aus dem OS-Keyring (Linux: secret-tool).
-Secrets landen nie in Logs, nie im Vault-Klartext und bleiben im Harness nur
-für die Dauer eines Agentenlaufs (Least Privilege).
+Chiffretexte; der 32-Byte-Vault-Key kommt aus ``VIBE_KEYS_VAULT_KEY`` (Base64),
+aus ``<state>/vault.key`` (0600, nur wenn beim Erststart weder Umgebung noch
+OS-Keyring verfügbar waren) oder – im regulären CLI-Pfad – aus dem OS-Keyring
+(Linux: secret-tool). Secrets landen nie in Logs, nie im Vault-Klartext und
+bleiben im Harness nur für die Dauer eines Agentenlaufs (Least Privilege).
 
 Die Auswahl für den nächsten Lauf wird zusätzlich als 0600-geschützte
 Sitzungsdatei ``<state>/selected.json`` abgelegt: Der ``select`` entschlüsselt
@@ -40,9 +41,11 @@ from vibe.vibe_packages import write_text_atomic
 
 VAULT_NAME = "keys.json"
 SESSION_NAME = "selected.json"
+FILE_KEY_NAME = "vault.key"
 ENV_KEY = "VIBE_KEYS_VAULT_KEY"
 KEYRING_SERVICE = "vibe-keys"
 KEYRING_USER = "vibe-key-manager"
+KEYRING_LABEL = "Vibe Schlüsseltresor"
 DEFAULT_AUTH_PATH = "~/.local/share/opencode/auth.json"
 SUPPORTED_HARNESSES = ("opencode",)
 FILE_MODE = 0o600
@@ -267,16 +270,110 @@ def _keyring_runner(command):
     )
 
 
-def vault_key(environ=None, runner=None):
-    """Liefert den 32-Byte-Vault-Key aus Umgebung oder OS-Keyring.
+def _file_key_path(state_dir):
+    return Path(state_dir) / FILE_KEY_NAME
+
+
+def _read_file_key(state_dir):
+    """Liest den lokalen Erststart-Schlüssel; ``None``, wenn er fehlt."""
+    try:
+        text = _file_key_path(state_dir).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise ValueError(f"{FILE_KEY_NAME} kann nicht gelesen werden: {error}") from error
+    return _decode_key(text.strip(), FILE_KEY_NAME)
+
+
+def _write_file_key(state_dir, key):
+    """Schreibt den Erststart-Schlüssel atomar und ausschließlich mit 0600."""
+    path = _file_key_path(state_dir)
+    write_text_atomic(path, base64.b64encode(key).decode("ascii") + "\n")
+    os.chmod(path, FILE_MODE)
+
+
+def _keyring_store_available(environ, runner):
+    """Darf ein Keyring-Eintrag angelegt werden?
 
     Ein explizit übergebenes ``environ`` ist eine Sandbox-Grenze: ohne
     injizierten ``runner`` werden dort keine externen Prozesse gestartet.
+    """
+    if environ is not None and runner is None:
+        return False
+    if not sys.platform.startswith("linux"):
+        return False
+    return bool(shutil.which("secret-tool"))
+
+
+def _store_keyring_key(key, runner=None):
+    """Legt den Vault-Key im OS-Keyring ab (Linux, secret-tool)."""
+    command = [
+        "secret-tool",
+        "store",
+        "--label",
+        KEYRING_LABEL,
+        "service",
+        KEYRING_SERVICE,
+        "user",
+        KEYRING_USER,
+    ]
+    secret = base64.b64encode(key).decode("ascii")
+    if runner is not None:
+        runner(command)
+        return
+    result = subprocess.run(
+        command, input=secret, capture_output=True, text=True, check=False, timeout=5
+    )
+    if result.returncode != 0:
+        raise ValueError("OS-Keyring konnte den Tresorschlüssel nicht speichern")
+
+
+def ensure_vault_key(state_dir, environ=None, runner=None):
+    """Legt bei Bedarf einmalig einen Tresorschlüssel an.
+
+    Reihenfolge: vorhandener Schlüssel (Umgebung, Datei, Keyring) → neuer
+    Keyring-Eintrag → lokale Datei ``<state>/vault.key`` (0600). Ein neuer
+    Schlüssel wird nie angelegt, solange Einträge im Tresor liegen: sie wären
+    danach nicht mehr lesbar. Rückgabe ist die Quelle: ``existing``,
+    ``keyring`` oder ``file``.
+    """
+    try:
+        vault_key(environ=environ, runner=runner, state_dir=state_dir)
+    except ValueError:
+        pass
+    else:
+        return "existing"
+    if _read_vault(state_dir)["entries"]:
+        raise ValueError(
+            "Vorhandene Tresoreinträge benötigen den bisherigen Tresorschlüssel. "
+            f"Setze {ENV_KEY} oder richte den OS-Schlüsselbund ein."
+        )
+    key = secrets.token_bytes(KEY_LENGTH)
+    if _keyring_store_available(environ, runner):
+        try:
+            _store_keyring_key(key, runner)
+            return "keyring"
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass
+    _write_file_key(state_dir, key)
+    return "file"
+
+
+def vault_key(environ=None, runner=None, state_dir=None):
+    """Liefert den 32-Byte-Vault-Key aus Umgebung, Datei oder OS-Keyring.
+
+    Ein explizit übergebenes ``environ`` ist eine Sandbox-Grenze: ohne
+    injizierten ``runner`` werden dort keine externen Prozesse gestartet.
+    ``state_dir`` aktiviert den lokalen Erststart-Schlüssel ``vault.key``.
     """
     env = os.environ if environ is None else environ
     raw = env.get(ENV_KEY)
     if raw:
         return _decode_key(raw, ENV_KEY)
+    if state_dir is not None:
+        file_key = _read_file_key(state_dir)
+        if file_key is not None:
+            return file_key
     if environ is not None and runner is None:
         raise ValueError(f"{ENV_KEY} nicht gesetzt; Vault-Schlüssel nicht verfügbar")
     if not sys.platform.startswith("linux"):
@@ -395,10 +492,10 @@ def _mask(secret, entry):
     return f"{prefix}… ({length} Zeichen)"
 
 
-def _try_vault_key(environ, runner):
+def _try_vault_key(environ, runner, state_dir=None):
     """Liefert den Key oder ``None``; der Aufrufer entscheidet über den Fehler."""
     try:
-        return vault_key(environ=environ, runner=runner)
+        return vault_key(environ=environ, runner=runner, state_dir=state_dir)
     except ValueError:
         return None
 
@@ -418,7 +515,7 @@ def add_entry(state_dir, name, provider, value, environ=None, runner=None):
     if any(entry["name"] == name for entry in vault["entries"]):
         raise ValueError(f"Eintrag '{name}' existiert bereits")
     secret = value.encode("utf-8") if isinstance(value, str) else bytes(value)
-    key = vault_key(environ=environ, runner=runner)
+    key = vault_key(environ=environ, runner=runner, state_dir=state_dir)
     nonce = secrets.token_bytes(NONCE_LENGTH)
     ciphertext, tag = aes_gcm_encrypt(key, nonce, secret, aad=_aad(name, provider))
     entry = {
@@ -438,7 +535,7 @@ def add_entry(state_dir, name, provider, value, environ=None, runner=None):
 def list_entries(state_dir, environ=None, runner=None):
     """Listet Name, Provider und Maske; ohne Key nur ohne Entschlüsselung."""
     vault = _read_vault(state_dir)
-    key = _try_vault_key(environ, runner) if vault["entries"] else None
+    key = _try_vault_key(environ, runner, state_dir) if vault["entries"] else None
     result = []
     for entry in vault["entries"]:
         masked = _mask(_decrypt_entry(entry, key), entry)
@@ -454,7 +551,7 @@ def select_entry(state_dir, name, environ=None, runner=None):
         raise ValueError(f"Eintrag '{name}' ist nicht vorhanden")
     vault["selected"] = entry["name"]
     _write_vault(state_dir, vault)
-    key = _try_vault_key(environ, runner)
+    key = _try_vault_key(environ, runner, state_dir)
     secret = _decrypt_entry(entry, key)
     session = _session_path(state_dir)
     if secret is None:
@@ -520,7 +617,7 @@ def _selected_secret(state_dir, entry, environ, runner):
     """
     key = None
     try:
-        key = vault_key(environ=environ, runner=runner)
+        key = vault_key(environ=environ, runner=runner, state_dir=state_dir)
     except ValueError:
         if environ is not None:
             raise

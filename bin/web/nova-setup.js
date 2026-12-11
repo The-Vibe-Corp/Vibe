@@ -107,6 +107,7 @@ var NV_OPENCODE_ERRORS = {
   invalid_provider: 'Unbekannter Anbieter.',
   invalid_secret: 'Der API-Schlüssel darf nicht leer sein.',
   vault_key_missing: 'Kein Tresorschlüssel verfügbar.',
+  vault_key_error: 'Der Tresorschlüssel konnte nicht angelegt werden.',
   unknown_key: 'Unbekannter Schlüssel.',
   invalid_model: 'Ungültiges Modell.',
   model_not_usable: 'Das Modell ist nicht nutzbar.',
@@ -1494,6 +1495,10 @@ NV.views.setup = function setup(context, token) {
   function openCodeVaultMissingNote() {
     return el('div', {class: 'nv-opencode-note', 'data-nv-opencode-vault-missing': ''},
       el('p', {}, tr('Für den verschlüsselten Tresor fehlt ein Schlüssel. Vibe nutzt den OS-Schlüsselbund oder die Umgebungsvariable VIBE_KEYS_VAULT_KEY.')),
+      el('button', {class: 'nv-btn', type: 'button',
+        'data-nv-opencode-create-vault-key': '',
+        on: {click: function () { createVaultKey(); }}},
+        tr('Tresorschlüssel anlegen')),
       openCodeHandbookLink(tr('Zum Handbuch: Schlüsseltresor'),
         '#schl%C3%BCsseltresor'));
   }
@@ -1911,6 +1916,15 @@ NV.views.setup = function setup(context, token) {
     opencodeFeedback = {kind: 'key', message: tr('Schlüssel gespeichert.')};
     if (selected === 'opencode') renderOpenCodePanel();
     toast(tr('Schlüssel gespeichert.'));
+  }
+
+  async function createVaultKey() {
+    var answer = await openCodePost({action: 'create_vault_key'});
+    if (!answer) return;
+    opencodeFeedback = {kind: 'key',
+      message: tr('Tresorschlüssel angelegt.')};
+    if (selected === 'opencode') renderOpenCodePanel();
+    toast(opencodeFeedback.message);
   }
 
   async function chooseOpenCodeKey(name) {
@@ -3166,6 +3180,9 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Auswählen': 'Select',
       'Ausgewählt': 'Selected',
       'Für den verschlüsselten Tresor fehlt ein Schlüssel. Vibe nutzt den OS-Schlüsselbund oder die Umgebungsvariable VIBE_KEYS_VAULT_KEY.': 'A key for the encrypted vault is missing. Vibe uses the OS keyring or the VIBE_KEYS_VAULT_KEY environment variable.',
+      'Tresorschlüssel anlegen': 'Create vault key',
+      'Tresorschlüssel angelegt.': 'Vault key created.',
+      'Der Tresorschlüssel konnte nicht angelegt werden.': 'The vault key could not be created.',
       'Zum Handbuch: Schlüsseltresor': 'Handbook: key vault',
       'Bei aktivierter Sandbox kann ein abgelaufenes Anmelde-Token nicht erneuert werden. Ein API-Schlüssel ist dafür robuster.': 'With the sandbox enabled, an expired login token cannot be renewed. An API key is more robust for this.',
       'Wähle ein Modell.': 'Choose a model.',
@@ -3441,6 +3458,9 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Auswählen': 'Auswählen',
       'Ausgewählt': 'Ausgewählt',
       'Für den verschlüsselten Tresor fehlt ein Schlüssel. Vibe nutzt den OS-Schlüsselbund oder die Umgebungsvariable VIBE_KEYS_VAULT_KEY.': 'Für den verschlüsselten Tresor fehlt ein Schlüssel. Vibe nutzt den OS-Schlüsselbund oder die Umgebungsvariable VIBE_KEYS_VAULT_KEY.',
+      'Tresorschlüssel anlegen': 'Tresorschlüssel anlegen',
+      'Tresorschlüssel angelegt.': 'Tresorschlüssel angelegt.',
+      'Der Tresorschlüssel konnte nicht angelegt werden.': 'Der Tresorschlüssel konnte nicht angelegt werden.',
       'Zum Handbuch: Schlüsseltresor': 'Zum Handbuch: Schlüsseltresor',
       'Bei aktivierter Sandbox kann ein abgelaufenes Anmelde-Token nicht erneuert werden. Ein API-Schlüssel ist dafür robuster.': 'Bei aktivierter Sandbox kann ein abgelaufenes Anmelde-Token nicht erneuert werden. Ein API-Schlüssel ist dafür robuster.',
       'Wähle ein Modell.': 'Wähle ein Modell.',

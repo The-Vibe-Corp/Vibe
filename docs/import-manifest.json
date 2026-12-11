@@ -2927,6 +2927,16 @@
    ],
    "datum": "2026-12-11",
    "grund": "GH-312 (Onboarding verlangt zu viele Komponenten): src/vibe/vibe_cli.py entfernt aus doctor_entries die allgemeinen Prüfungen verify_files (Abnahmedateien + Prüfsummen), container (im Container / distrobox enter android-dev), android, adb, /dev/kvm und ANDROID_HOME. Die Android-Prüfungen gehören zusammen und sind projektbezogen; ihre Sandbox-Gerätebindungen bleiben unverändert. Neu ist eine Pflichtzeile cryptography: Sie meldet, ob das für den Schlüsseltresor (AES-256-GCM der GitHub-Token) benötigte Python-Paket importierbar ist, mit Hinweis und kopierbarer Abhilfe python3 -m pip install cryptography. bin/web/nova-setup.js gleicht die DE/EN-Labeltabellen an die neuen stabilen Schlüssel an. Größe und SHA-256 der geänderten Programmdateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-314",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "src/vibe/vibe_keys.py",
+    "src/vibe/vibe_setup_opencode.py"
+   ],
+   "datum": "2026-12-11",
+   "grund": "GH-314 (Speichern des API-Schlüssels im Erststart nicht möglich): Der Speichern-Knopf im OpenCode-Schritt war deaktiviert, solange kein Tresorschlüssel verfügbar war – auf einer frischen Installation gab es keinen, weil nur Umgebungsvariable oder ein bereits vorhandener OS-Keyring-Eintrag gelesen wurden. vibe_keys ergänzt ensure_vault_key: es legt einmalig einen Schlüssel an, bevorzugt im OS-Keyring (secret-tool store), sonst als lokale Datei <Zustand>/vault.key (0600, atomar); vorhandene Tresoreinträge werden nie durch einen neuen Schlüssel unlesbar. Die Suche ist Umgebung, Datei, Keyring. vibe_setup_opencode bietet dafür die Aktion create_vault_key; nova-setup.js zeigt bei fehlendem Schlüssel die Schaltfläche „Tresorschlüssel anlegen“ und übersetzt die neuen Texte. Größe und SHA-256 der geänderten Programmdateien wurden aktualisiert."
   }
  ],
  "files": [
@@ -3107,8 +3117,8 @@
   },
   {
    "path": "bin/web/nova-setup.js",
-   "bytes": 165336,
-   "sha256": "708be9b46f5e7a73c4b554df1ba63c2229cf2327ba5fb2b8b46a43692942dca0"
+   "bytes": 166375,
+   "sha256": "327a9fb25c22d7531ba3ca5424dab33cd7c0ab5ef9cac397c02397dcf9f846ce"
   },
   {
    "bytes": 39460,
@@ -3251,9 +3261,9 @@
    "sha256": "f44541f39bc174e8dcab3df8b452aa278e82b52b663ec4f9960d625bc58bb6f0"
   },
   {
-   "bytes": 29416,
+   "bytes": 32921,
    "path": "src/vibe/vibe_keys.py",
-   "sha256": "29fef145439169e461886454e39f72b33adc839bfe8183d7a6c0ba7879b6c00c"
+   "sha256": "a0ffea8ee94fb0a2cdadab60e687ffbc40b4f9bd48b36ebd1bf752b3e0d4cfe1"
   },
   {
    "bytes": 58825,
@@ -3351,9 +3361,9 @@
    "sha256": "3e3690835d5635ddc6b001616128474cadfcccbc7aeee848c7968447d40daddd"
   },
   {
-   "bytes": 35985,
+   "bytes": 36909,
    "path": "src/vibe/vibe_setup_opencode.py",
-   "sha256": "c5995f48575d21b10c7859d00f248ddfee19a51e24e68195650eb4b91d03f425"
+   "sha256": "330a9d2c0fe9c8ee9c05ba6c86c0b8c3ac1f626b72c4e0da50f3ce85942c0197"
   },
   {
    "bytes": 31431,

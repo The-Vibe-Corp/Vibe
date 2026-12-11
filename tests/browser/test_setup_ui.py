@@ -116,6 +116,29 @@ class _FakeOpenCodeHandler(BaseHTTPRequestHandler):
 class SetupUIBase(unittest.TestCase):
     """Gemeinsamer, isolierter vibe-web-Prozess für die Assistenten-Cases."""
 
+    # Selektoren, die mehrere Assistenten-Cases teilen (Tresor- und
+    # OpenCode-Schritt). Gemeinsam im Basisklassen-Körper, damit jede
+    # Unterklasse sie über ``self`` erreicht.
+    INSTALL = (
+        "[data-nv-opencode-install]",
+        "[role='tabpanel'] button:has-text('installieren')",
+        "[role='tabpanel'] button:has-text('Install')",
+    )
+    CONSENT_YES = (
+        "[data-nv-opencode-consent-yes]",
+        "button:has-text('Zustimmen und installieren')",
+        "button:has-text('Agree and install')",
+    )
+    SECRET_INPUT = (
+        "[data-nv-opencode-secret]",
+        "[role='tabpanel'] input[type='password']",
+    )
+    SAVE_KEY = (
+        "[data-nv-opencode-save-key]",
+        "[role='tabpanel'] button:has-text('Speichern')",
+        "[role='tabpanel'] button:has-text('Save')",
+    )
+
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -185,6 +208,7 @@ class SetupUIBase(unittest.TestCase):
             "PYTHONDONTWRITEBYTECODE": "1",
         })
         cls.env = env
+        cls.adjust_env(env)
         cls.server_log = open(cls.root / "web-server.log", "w", encoding="utf-8")
         cls.proc = subprocess.Popen(
             [sys.executable, str(WEB)], env=env,
@@ -211,6 +235,10 @@ class SetupUIBase(unittest.TestCase):
         cls.base = f"http://127.0.0.1:{cls.port}"
         cls.playwright = sync_playwright().start()
         cls.browser = cls.playwright.chromium.launch(headless=True)
+
+    @classmethod
+    def adjust_env(cls, env):
+        """Unterklassen passen die Serverumgebung vor dem Start an."""
 
     @classmethod
     def tearDownClass(cls):
@@ -241,6 +269,7 @@ class SetupUIBase(unittest.TestCase):
         self.auth_marker.unlink(missing_ok=True)
         self.run_log.unlink(missing_ok=True)
         (self.state_dir / "keys.json").unlink(missing_ok=True)
+        (self.state_dir / "vault.key").unlink(missing_ok=True)
         (self.state_dir / "teams.json").unlink(missing_ok=True)
         self.project_dir = self.root / "setupproj"
         if self.project_dir.exists():
@@ -252,6 +281,29 @@ class SetupUIBase(unittest.TestCase):
         self.page = self.context.new_page()
         self.page.on("pageerror",
                      lambda error: self.page_errors.append(str(error)))
+
+    def find(self, *selectors, timeout=10):
+        """Erstes sichtbares Element aus einer Liste von Kandidaten.
+
+        Die Oberfläche rendert asynchron nach; deshalb wird auf Sichtbarkeit
+        gewartet statt den ersten Treffer sofort als Fehler zu melden.
+        """
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            for selector in selectors:
+                locator = self.page.locator(selector)
+                for index in range(min(locator.count(), 3)):
+                    node = locator.nth(index)
+                    if node.is_visible():
+                        return node
+            self.page.wait_for_timeout(100)
+        self.fail("Keines dieser Elemente ist sichtbar: " + ", ".join(selectors))
+
+    def opencode_state(self):
+        status, body = self.request(
+            "GET", "/api/setup/opencode", token=self.token)
+        self.assertEqual(200, status, body)
+        return json.loads(body)
 
     def tearDown(self):
         self.page.close()
@@ -716,29 +768,10 @@ class OpencodeStepUITest(SetupUIBase):
     sichtbare Texte und ``data-state``-Attribute.
     """
 
-    INSTALL = (
-        "[data-nv-opencode-install]",
-        "[role='tabpanel'] button:has-text('installieren')",
-        "[role='tabpanel'] button:has-text('Install')",
-    )
     CONSENT = (
         "[data-nv-opencode-consent]",
         "[role='dialog']",
         "[role='tabpanel']:has-text('Zustimmen')",
-    )
-    CONSENT_YES = (
-        "[data-nv-opencode-consent-yes]",
-        "button:has-text('Zustimmen und installieren')",
-        "button:has-text('Agree and install')",
-    )
-    SECRET_INPUT = (
-        "[data-nv-opencode-secret]",
-        "[role='tabpanel'] input[type='password']",
-    )
-    SAVE_KEY = (
-        "[data-nv-opencode-save-key]",
-        "[role='tabpanel'] button:has-text('Speichern')",
-        "[role='tabpanel'] button:has-text('Save')",
     )
     TEST_REQUEST = (
         "[data-nv-opencode-test-request]",
@@ -758,29 +791,6 @@ class OpencodeStepUITest(SetupUIBase):
                 % (description, name),
                 encoding="utf-8",
             )
-
-    def opencode_state(self):
-        status, body = self.request(
-            "GET", "/api/setup/opencode", token=self.token)
-        self.assertEqual(200, status, body)
-        return json.loads(body)
-
-    def find(self, *selectors, timeout=10):
-        """Erstes sichtbares Element aus einer Liste von Kandidaten.
-
-        Die Oberfläche rendert asynchron nach; deshalb wird auf Sichtbarkeit
-        gewartet statt den ersten Treffer sofort als Fehler zu melden.
-        """
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            for selector in selectors:
-                locator = self.page.locator(selector)
-                for index in range(min(locator.count(), 3)):
-                    node = locator.nth(index)
-                    if node.is_visible():
-                        return node
-            self.page.wait_for_timeout(100)
-        self.fail("Keines dieser Elemente ist sichtbar: " + ", ".join(selectors))
 
     def status_items(self):
         return self.page.locator(
@@ -1008,6 +1018,68 @@ class OpencodeStepUITest(SetupUIBase):
             message="Mit Zustand F und Projekt blieb Run starten deaktiviert")
         self.assertFalse(hint.is_visible(),
                          "Der Hinweis auf Schritt 2 muss bei F verschwinden")
+        self.assert_no_page_errors()
+
+
+class VaultBootstrapUITest(SetupUIBase):
+    """GH-314: Ohne Tresorschlüssel darf der OpenCode-Schritt nicht enden.
+
+    Der Server läuft hier ohne ``VIBE_KEYS_VAULT_KEY``; ein Attrappen-
+    ``secret-tool`` im PATH schlägt fehl, damit der lokale Erststart-Schlüssel
+    deterministisch entsteht und nie ein echter OS-Schlüsselbund berührt wird.
+    """
+
+    CREATE_VAULT_KEY = (
+        "[data-nv-opencode-create-vault-key]",
+        "[role='tabpanel'] button:has-text('Tresorschlüssel anlegen')",
+        "[role='tabpanel'] button:has-text('Create vault key')",
+    )
+
+    @classmethod
+    def adjust_env(cls, env):
+        env.pop("VIBE_KEYS_VAULT_KEY", None)
+        fake = cls.bin_dir / "secret-tool"
+        fake.write_text("#!/usr/bin/env bash\nexit 1\n", encoding="utf-8")
+        fake.chmod(0o755)
+
+    def test_missing_vault_key_can_be_created_and_then_saves_the_secret(self):
+        """Vorbedingung: kein Tresorschlüssel, OpenCode installiert (D).
+
+        Aktion: „Tresorschlüssel anlegen“, Schlüssel eintragen und speichern.
+        Erwartung: Speichern ist zunächst deaktiviert, nach dem Anlegen aktiv,
+        der Schlüssel landet verschlüsselt im Tresor (Zustand E). Fehlerfall:
+        der Erststart endet wieder in einer deaktivierten Schaltfläche.
+        """
+        self.create_project_on_disk()
+        self.post_language("de")
+        self.open_setup()
+        self.select_step("opencode")
+
+        self.find(*self.INSTALL).click()
+        self.find(*self.CONSENT_YES).click()
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "D",
+            message="Nach der Installation wurde Zustand D nicht erreicht")
+
+        self.assertTrue(self.find(*self.SAVE_KEY).is_disabled(),
+                        "Ohne Tresorschlüssel muss Speichern deaktiviert sein")
+        self.find(*self.CREATE_VAULT_KEY).click()
+        self.wait_until(
+            lambda: (self.state_dir / "vault.key").exists(),
+            message="Der Erststart-Schlüssel wurde nicht angelegt")
+        self.wait_until(
+            lambda: not self.find(*self.SAVE_KEY).is_disabled(),
+            message="Speichern blieb nach dem Anlegen des Tresorschlüssels deaktiviert")
+
+        secret = "sk-" + "OP2E" + "Vault" + "Test9876"
+        self.find(*self.SECRET_INPUT).fill(secret)
+        self.find(*self.SAVE_KEY).click()
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "E",
+            message="Nach dem Speichern des Schlüssels wurde E nicht erreicht")
+        self.assertNotIn(secret, (self.state_dir / "keys.json").read_text(
+            encoding="utf-8"))
         self.assert_no_page_errors()
 
 

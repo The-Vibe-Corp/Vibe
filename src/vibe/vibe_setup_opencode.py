@@ -379,7 +379,8 @@ def _resolve_deps(paths, overrides=None):
     deps.setdefault("run_command", vibe_opencode.run_command)
     deps.setdefault("which", shutil.which)
     deps.setdefault("models_state", vibe_models.models_state)
-    deps.setdefault("vault_key", vibe_keys.vault_key)
+    deps.setdefault("vault_key", lambda: vibe_keys.vault_key(state_dir=paths.state))
+    deps.setdefault("ensure_vault_key", lambda: vibe_keys.ensure_vault_key(paths.state))
     deps.setdefault("probe", vibe_harness.probe)
     deps.setdefault("install", vibe_harness.install)
     deps.setdefault("harness_selection", lambda: _harness_selection_default(paths))
@@ -859,6 +860,26 @@ def _action_add_key(paths, resolved_deps, body):
     )
 
 
+def _action_create_vault_key(paths, resolved_deps, _body):
+    """GH-314: Legt den fehlenden Tresorschlüssel für den Erststart an."""
+    try:
+        source = _call(resolved_deps["ensure_vault_key"])
+    except SetupOpenCodeError:
+        raise
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        raise SetupOpenCodeError(
+            400,
+            "vault_key_error",
+            "Der Tresorschlüssel konnte nicht angelegt werden: " + _short(error),
+        ) from error
+    message = (
+        "Tresorschlüssel ist bereits verfügbar."
+        if source == "existing"
+        else "Tresorschlüssel angelegt."
+    )
+    return _success("create_vault_key", paths, resolved_deps, message, {"source": _text(source)})
+
+
 def _action_select_key(paths, resolved_deps, body):
     name = _text(body.get("name")).strip()
     if not name:
@@ -998,6 +1019,7 @@ def _action_test_request(paths, resolved_deps, body):
 _ACTIONS = {
     "install": _action_install,
     "add_key": _action_add_key,
+    "create_vault_key": _action_create_vault_key,
     "select_key": _action_select_key,
     "select_model": _action_select_model,
     "test_auth": _action_test_auth,
