@@ -273,5 +273,240 @@ class SetupI18nCoverageTest(unittest.TestCase):
             )
 
 
+# ---------------------------------------------------------------------------
+# ON-4: neue Nachrichtentabellen (Validierung, Typbeschreibung, Phasen)
+# ---------------------------------------------------------------------------
+# Die GH-292-Tabellen liegen jetzt in ``bin/web/nova-setup.js`` und werden
+# von ``test_gh292_message_and_template_tables_are_bilingual`` geprüft. Der
+# Check below findet dynamisch ``tr(TABELLE[schluessel])``/``bt(TABELLE[schluessel])``-
+# Aufrufe in allen nova-Dateien und prüft jeden Tabellenwert als Quellschlüssel
+# in beiden Sprachen. Sobald eine neue Tabelle hinzukommt, wird sie ohne
+# Änderung dieses Tests erfasst. Bereits bestehende Tabellen sind als
+# Baseline ausgenommen, damit der Test nicht an altem, nicht zu GH-292
+# gehörendem Verhalten hängt.
+
+WEB = REPO / "bin" / "web"
+WEB_JS = sorted(WEB.glob("*.js"))
+DYNAMIC_TR = re.compile(r"\b(?:tr|bt)\(\s*([A-Z][A-Z0-9_]*)\s*\[")
+BARE_PAIR_INLINE = re.compile(
+    r"\b([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([\"'])((?:\\.|(?!\2).)*)\2",
+    re.DOTALL,
+)
+BASELINE_DYNAMIC_TABLES = frozenset({
+    "NAV_KEYS",
+    "NV_EVAL_STATE_LABELS",
+    "NVP_TYPE_HELP",
+    "NV_SETTINGS_FEATURE_HELP",
+    "NV_SETTINGS_GATE_HELP",
+    "NV_SETUP_STEP_NAMES",
+    "NV_SETUP_STATE_LABELS",
+    "NV_SETUP_CODE_MESSAGES",
+    "NV_SETUP_STATE_MESSAGES",
+    *OPENCODE_CONSTANTS,
+})
+
+
+def _table_pairs(body):
+    """Beliebig formatierte ``schluessel: 'text'``-Paare einer Tabelle."""
+    for match in BARE_PAIR_INLINE.finditer(body):
+        yield (
+            match.group(1),
+            _unescape_js_string(match.group(2), match.group(3)),
+        )
+
+
+def _dynamic_constant_tables():
+    """``{tabellenname: [(key, quelltext), ...]}`` aller tr/bt-Tabellen."""
+    tables = {}
+    for path in WEB_JS:
+        if path.name.startswith("i18n-"):
+            continue
+        text = path.read_text(encoding="utf-8")
+        for name in sorted(set(DYNAMIC_TR.findall(text))):
+            marker = re.search(r"\b" + re.escape(name) + r"\s*=\s*\{", text)
+            if marker is None:
+                continue
+            entries = list(_table_pairs(_object_after(text, marker.end() - 1)))
+            if entries:
+                tables.setdefault(name, []).extend(entries)
+    return tables
+
+
+JS_LITERAL = re.compile(r"([\"'])((?:\\.|(?!\1).)*)\1", re.DOTALL)
+
+# Diese Tabellen werden nicht direkt als ``tr(TABELLE[key])`` referenziert,
+# sondern über eine Zuordnung (Fehlercode → Text) bzw. ein Unterobjekt
+# (Vorlage → Titel/Ziel/Kriterien). Sie werden deshalb namentlich geprüft.
+GH292_CONSTANT_TABLES = (
+    "NV_WORKSPACE_ERRORS",
+    "NV_PROJECT_ERRORS",
+    "NV_PROJECT_TYPE_DESCRIPTIONS",
+    "NV_PACKAGE_TEMPLATES",
+)
+
+
+def _table_string_values(body):
+    """Alle Textwerte eines (auch verschachtelten) Tabellenkörpers.
+
+    Zeichenketten-Schlüssel werden übersprungen: ihnen folgt ein Doppelpunkt,
+    kein Trenn- oder Abschlusszeichen.
+    """
+    values = []
+    for match in JS_LITERAL.finditer(body):
+        if body[match.end():].lstrip().startswith(":"):
+            continue
+        try:
+            value = _unescape_js_string(match.group(1), match.group(2))
+        except ValueError:
+            continue
+        if value.strip():
+            values.append(value)
+    return values
+
+
+def _translation_maps():
+    """Vereinigte ``en``/``de``-Wörterbücher aller Frontend-Quellen."""
+    en, de = {}, {}
+    for name, target in (
+        ("i18n-en-1.js", en), ("i18n-en-2.js", en),
+        ("i18n-de-1.js", de), ("i18n-de-2.js", de),
+    ):
+        text = (WEB / name).read_text(encoding="utf-8")
+        marker = re.search(r"\b(?:en1|en2|de1|de2)\s*=\s*\{", text)
+        if marker is None:
+            continue
+        for key, value in _pairs(_object_after(text, marker.start())):
+            target[key] = value
+    for path in WEB_JS:
+        if path.name.startswith("i18n-"):
+            continue
+        text = path.read_text(encoding="utf-8")
+        for call in EXTEND_CALL.finditer(text):
+            tail = text[call.end():]
+            en_marker = re.search(r"\ben\s*:\s*\{", tail)
+            de_marker = re.search(r"\bde\s*:\s*\{", tail)
+            if not en_marker or not de_marker:
+                continue
+            for key, value in _pairs(_object_after(tail, en_marker.start())):
+                en[key] = value
+            for key, value in _pairs(_object_after(tail, de_marker.start())):
+                de[key] = value
+    mcp = WEB / "nova-settings-mcp.js"
+    if mcp.is_file():
+        text = mcp.read_text(encoding="utf-8")
+        marker = re.search(r"NV_SETTINGS_TEXTS\s*=\s*\{", text)
+        if marker is not None:
+            for key, value in _pairs(_object_after(text, marker.start())):
+                en[key] = value
+    return en, de
+
+
+class NewConstantTableI18nTest(unittest.TestCase):
+    """Neue dynamisch referenzierte Texte sind in DE und EN vollständig."""
+
+    def test_dynamic_table_collector_sees_the_known_baseline(self):
+        """Vorbedingung: bestehende Nachrichtentabellen im Frontend.
+
+        Aktion: dynamisch alle ``tr(TABELLE[...])``/``bt(...)``-Tabellen
+        sammeln. Erwartung: die als Baseline bekannten Tabellen werden
+        gefunden, damit der neue Check nicht leer durchläuft.
+        """
+        found = _dynamic_constant_tables()
+        self.assertTrue(
+            BASELINE_DYNAMIC_TABLES & set(found),
+            "Der Collector findet keine bekannten Tabellen: " + repr(sorted(found)),
+        )
+
+    def test_new_dynamic_tables_have_bilingual_entries_and_equal_placeholders(self):
+        """Vorbedingung: alle nicht zur Baseline gehörenden tr/bt-Tabellen.
+
+        Aktion: jeder Tabellenwert wird als Quellschlüssel in den
+        vereinigten ``en``- und ``de``-Wörterbüchern gesucht und die
+        Platzhalter von Quelle, EN und DE verglichen.
+        Erwartung: jede Nachricht, Typbeschreibung und Phasenerklärung hat
+        Einträge in beiden Sprachen mit identischen Platzhaltern. Neue
+        Tabellen werden automatisch erfasst, sobald sie im Frontend liegen.
+        """
+        tables = {
+            name: entries
+            for name, entries in _dynamic_constant_tables().items()
+            if name not in BASELINE_DYNAMIC_TABLES
+        }
+        en, de = _translation_maps()
+        missing, mismatched = [], []
+        for name in sorted(tables):
+            for key, source in tables[name]:
+                label = "%s.%s (%r)" % (name, key, source)
+                if source not in en:
+                    missing.append("en: " + label)
+                if source not in de:
+                    missing.append("de: " + label)
+                variants = _placeholders(source)
+                for lang, mapping in (("en", en), ("de", de)):
+                    if source in mapping:
+                        actual = _placeholders(mapping[source])
+                        if actual != variants:
+                            mismatched.append(
+                                "%s: %s quell=%r %s=%r"
+                                % (label, lang, variants, lang, actual)
+                            )
+        self.assertEqual([], missing,
+                         "Neue Texte ohne Übersetzung:\n" + "\n".join(missing))
+        self.assertEqual(
+            [], mismatched,
+            "Unterschiedliche Platzhalter in neuen Texten:\n"
+            + "\n".join(mismatched),
+        )
+
+    def test_gh292_message_and_template_tables_are_bilingual(self):
+        """Vorbedingung: GH-292-Nachrichten-, Typ- und Vorlagentabellen.
+
+        Aktion: alle Textwerte der Tabellen (auch verschachtelte Vorlagen)
+        werden in den vereinigten ``en``/``de``-Wörterbüchern gesucht und
+        Platzhalter von Quelle, EN und DE verglichen.
+        Erwartung: jeder Wert ist in beiden Sprachen registriert und verwendet
+        dieselben Platzhalter. Fehlende Tabellen werden für diesen statischen
+        Check übersprungen; ihre tatsächliche Darstellung prüft die
+        Browser-Runde.
+        """
+        setup_js = SETUP_JS.read_text(encoding="utf-8") if SETUP_JS.is_file() else ""
+        en, de = _translation_maps()
+        checked, missing, mismatched = 0, [], []
+        for name in GH292_CONSTANT_TABLES:
+            marker = re.search(r"\b" + re.escape(name) + r"\s*=\s*\{", setup_js)
+            if marker is None:
+                continue
+            checked += 1
+            for source in _table_string_values(
+                _object_after(setup_js, marker.end() - 1)
+            ):
+                label = "%s: %r" % (name, source)
+                if source not in en:
+                    missing.append("en: " + label)
+                if source not in de:
+                    missing.append("de: " + label)
+                variants = _placeholders(source)
+                for lang, mapping in (("en", en), ("de", de)):
+                    if source in mapping:
+                        actual = _placeholders(mapping[source])
+                        if actual != variants:
+                            mismatched.append(
+                                "%s -> %s %r (erwartet %r)"
+                                % (label, lang, actual, variants)
+                            )
+        self.assertGreater(
+            checked, 0,
+            "Keine der GH-292-Tabellen gefunden: "
+            + ", ".join(GH292_CONSTANT_TABLES),
+        )
+        self.assertEqual([], missing,
+                         "GH-292-Texte ohne Übersetzung:\n" + "\n".join(missing))
+        self.assertEqual(
+            [], mismatched,
+            "Unterschiedliche Platzhalter in GH-292-Texten:\n"
+            + "\n".join(mismatched),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

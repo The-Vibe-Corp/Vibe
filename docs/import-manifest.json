@@ -2759,6 +2759,20 @@
    ],
    "datum": "2026-12-11",
    "grund": "GH-291 (ON-3 Systemcheck und Sandbox-Schritt, Frontend): bin/web/nova-setup.js zeigt im Schritt Systemcheck die Doctor-Zeilen aus /api/doctor, gruppiert ausschliesslich ueber das stabile Feld group in Pflicht und Optional, summiert fehlgeschlagene Zeilen sprachabhaengig (Alles bereit, Einzahl, Mehrzahl), uebersetzt bekannte Doctor-Schluessel im englischen Modus, bietet fuer jede fehlgeschlagene Zeile den kopierbaren Abhilfebefehl mit Kopier-Knopf und erneutem Abruf sowie fuer OpenCode-Zeilen einen Link auf Schritt 2. Der Schritt Sicherheit wertet die Plattformzustaende aus, waehlt ein Projekt, sendet Pruefen/Einschalten/Ausschalten an /api/sandbox, zeigt die Sandbox-Erklaerung, fuehrt den bubblewrap-Befehl fuer die erkannte Distribution, meldet nicht verfuegbare Plattformen mit Docker/Podman/WSL statt aus/off und speichert die Zustimmung mit Zeitstempel. bin/web/nova-core-shell.js und bin/web/index.html ergaenzen das gemeinsame Warnsymbol im Header, das nach Anmeldung und jeder Sicherheitsaenderung aktualisiert wird, und gleichen die Assistentensprache mit der serverseitig gespeicherten Sprache ab. bin/web/nova.css bricht beide Panels bei 390 px ohne horizontales Scrollen um. Alle Texte sind zweisprachig (DE/EN); Groesse und SHA-256 der geaenderten Dateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-292",
+   "dateien": [
+    "bin/web/nova-output.js",
+    "bin/web/nova-project-status.js",
+    "bin/web/nova-setup.js",
+    "bin/web/nova.css",
+    "src/vibe/vibe_projects.py",
+    "src/vibe/vibe_setup.py",
+    "src/vibe/vibe_web.py"
+   ],
+   "datum": "2026-12-11",
+   "grund": "GH-292 (ON-4 Entwicklungsordner, erstes Projekt, erstes Arbeitspaket): src/vibe/vibe_projects.py fuehrt RootPathError mit stabilem Code ein (path_required, path_too_broad, path_not_found, workspace_not_removable) und behaelt die deutschen Meldungen. src/vibe/vibe_web.py uebersetzt diese Codes in error.code samt params.path, validiert POST /api/new vorab (name_required, name_invalid, type_unknown, project_exists) und verlangt fuer POST /api/run einen echten VERIFY_PACKAGE- oder VERIFY_FULL-Befehl (verify_not_configured mit Verweis auf .vibe/project.env). src/vibe/vibe_setup.py zaehlt fuer den Paketschritt auch nicht-Entwurf-Tickets im Ticketspeicher, nicht nur gestartete Runs. bin/web/nova-setup.js bekommt eigene Panels fuer Entwicklungsordner (Wurzel-Liste, Hinzufuegen/Entfernen/Neu suchen, betriebssystemabhaengiger Beispielpfad, uebersetzte Ablehnungsgruende, unveraenderte Projektdateien), Erstes Projekt (Live-Pruefung a-z/0-9/-, Typauswahl mit Erklaerung, Weiterleitung in den Projektassistenten F9), Erstes Arbeitspaket (Projektauswahl, Titel, Ziel, Akzeptanzkriterien, typabhaengige Vorlage, Speichern als offenes Ticket) und Run-Start (drei Erklaersaetze, Vorpruefung der Verifikation, Wechsel in das Ausgabe-Register). bin/web/nova-project-status.js zeigt den Fortschritt des Projektassistenten als Pflichtschritte (n/6). bin/web/nova-output.js erklaert die Phasen Run, Verifikation und Integration. bin/web/nova.css bricht die Panels bei 390 px um. Alle Texte sind zweisprachig (DE/EN) mit identischen Platzhaltern. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
   }
  ],
  "files": [
@@ -2868,9 +2882,9 @@
    "sha256": "a2011cd0b9a7bab2d34c6d6f6c60aa0c40780eaf77e185a960e9720f4b277a52"
   },
   {
-   "bytes": 37852,
+   "bytes": 40605,
    "path": "bin/web/nova-output.js",
-   "sha256": "a55523e510012153743b3c7f277125fe466a742c7e9ac0e230886a6586d2f1d6"
+   "sha256": "8e2982dc0a1ae12db6e12fa323822c941d49a570d39c201bb82433dde888abbe"
   },
   {
    "bytes": 42766,
@@ -2893,9 +2907,9 @@
    "sha256": "339e6aa0956cc051d2ba9b27d2c193518b43aa0ac2eafbfe585d15038abfcbc8"
   },
   {
-   "bytes": 37010,
+   "bytes": 37402,
    "path": "bin/web/nova-project-status.js",
-   "sha256": "214853038c876549ccd7687af049983504f4ee15d10ce73eaed6c999b2f1f41a"
+   "sha256": "ceb28e1844f73f0539adb7a00744f82caa550c5cb4e50ab3a6e0059e385652b0"
   },
   {
    "bytes": 23730,
@@ -2928,9 +2942,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 98823,
+   "bytes": 142862,
    "path": "bin/web/nova-setup.js",
-   "sha256": "464e3a770c81003a66b26a56ef1e9407ab449292d9608dc450023be7cff96d59"
+   "sha256": "c8467b09d9688df5ba1b12817c024af301009196fdd1770c2a7fb8ed99b37b41"
   },
   {
    "bytes": 36051,
@@ -2938,9 +2952,9 @@
    "sha256": "7584556a9bc4a0a612e3eaf8d94fd4826d5a48a02403d9e1d4f1a3e4b94ef0eb"
   },
   {
-   "bytes": 116680,
+   "bytes": 119672,
    "path": "bin/web/nova.css",
-   "sha256": "9ab1dff04ee9f42534a638c0f87a9183b46791069a3c6f80e1fc2b8d9f9063ab"
+   "sha256": "d8181712212c2325e0eccec4ad792d31697fe29529da841dcd1b457b105b6c06"
   },
   {
    "bytes": 332,
@@ -3113,9 +3127,9 @@
    "sha256": "d1ef1377ad67d57ddbc1acc7af5f62f53ff54b99e7ef9dfab0b52fc2d1449dbc"
   },
   {
-   "bytes": 15759,
+   "bytes": 16160,
    "path": "src/vibe/vibe_projects.py",
-   "sha256": "64bf7a6300c76e5cb72eecb8c027bed243dc5feb3db4c26a9d728bdd69c69365"
+   "sha256": "d02659ecb315ea3f9e4f820fb6935f853a42be41cfd00ee2469bd81ce1edae32"
   },
   {
    "bytes": 12213,
@@ -3163,9 +3177,9 @@
    "sha256": "307775f7e176d85b383610ad1c0fa1746737780158637683fdb94a63756f1405"
   },
   {
-   "bytes": 20093,
+   "bytes": 20643,
    "path": "src/vibe/vibe_setup.py",
-   "sha256": "78ec1cd7a4b2c5a40ade56ba8a650cf960ba1a84785ba62cbeb9f531054c7b8c"
+   "sha256": "8d76629afe837c511bbb82d9db61a318e4171b22672a7887ea293eda63dce245"
   },
   {
    "bytes": 35983,
@@ -3213,9 +3227,9 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "bytes": 167522,
+   "bytes": 169092,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "2a93559231ea625a9a1d0fab5ced5d737b49d4e419c79abd238fb6b5f54f1749"
+   "sha256": "df3ef31314734c08e6c654e69a6bbdd0371ffd20b11028ab7fb1a847644b0c1c"
   },
   {
    "bytes": 359,

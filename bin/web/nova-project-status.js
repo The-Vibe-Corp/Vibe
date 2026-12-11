@@ -166,14 +166,17 @@ function nvpAssistantPanel(name, token, guide) {
   steps.forEach(function (step) {
     statusById[String(step.id || '')] = String(step && step.status || '');
   });
+  /* GH-292: Der Fortschritt zählt ausschließlich Pflichtschritte; optionale
+     Schritte erscheinen weiter in der Liste, verändern die Zahl aber nicht. */
+  var requiredSteps = steps.filter(function (step) { return !!step.required; });
   function filledCount() {
-    return steps.filter(function (step) {
+    return requiredSteps.filter(function (step) {
       return statusById[String(step.id || '')] === 'gefüllt';
     }).length;
   }
   function progressText(count) {
-    return String(count) + ' ' + tr('von') + ' ' + String(steps.length)
-      + ' ' + tr('ausgefüllt');
+    return tr('{{n}}/{{total}} Pflichtschritte',
+      {n: count, total: requiredSteps.length});
   }
   var progress = el('div', {class: 'nv-muted', 'data-nv-guide-progress': ''},
     progressText(filledCount()));
@@ -769,6 +772,7 @@ function nvpGithubSection(name, token, github) {
 if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
   VIBE_I18N.extend({
     en: {
+      '{{n}}/{{total}} Pflichtschritte': '{{n}}/{{total}} required steps',
       'Teams pro Arbeitspaket': 'Teams per work package',
       'Entwirf den Abschnitt „{{title}}“ für die SPEC.md des Projekts {{project}}.':
         'Draft the “{{title}}” section for the SPEC.md of the project {{project}}.',
@@ -779,6 +783,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
         'Do not invent facts or requirements. Mark anything unproven explicitly as "UNKNOWN". Write only the body text of the section, without a heading and without a code block.'
     },
     de: {
+      '{{n}}/{{total}} Pflichtschritte': '{{n}}/{{total}} Pflichtschritte',
       'Teams pro Arbeitspaket': 'Teams pro Arbeitspaket',
       'Entwirf den Abschnitt „{{title}}“ für die SPEC.md des Projekts {{project}}.':
         'Entwirf den Abschnitt „{{title}}“ für die SPEC.md des Projekts {{project}}.',

@@ -278,6 +278,29 @@ class SetupUIBase(unittest.TestCase):
     def post_language(self, lang):
         self.request("POST", "/api/language", {"language": lang}, self.token)
 
+    def create_project_on_disk(self, name="setupproj", with_verify=False):
+        """Legt ein minimales Projekt im temporären VIBE an (GH-292).
+
+        Seit GH-292 setzt der Run-Knopf zusätzlich zur OpenCode-Bereitschaft
+        ein vorhandenes Projekt voraus. Der Helfer wartet, bis die
+        Servererkennung den Projekt-Schritt als ``done`` meldet.
+        """
+        target = self.root / name
+        if target.exists():
+            shutil.rmtree(target)
+        (target / ".vibe").mkdir(parents=True)
+        (target / ".vibe" / "project.env").write_text(
+            "TYPE=generic\n", encoding="utf-8")
+        (target / "FEEDBACK.md").write_text("# FEEDBACK\n", encoding="utf-8")
+        if with_verify:
+            with (target / ".vibe" / "project.env").open(
+                    "a", encoding="utf-8") as handle:
+                handle.write('VERIFY_PACKAGE="true"\nVERIFY_FULL="true"\n')
+        self.wait_server(
+            lambda data: step_state(data, "project") == "done",
+            timeout=15, message="Das neue Projekt wurde nicht erkannt")
+        return target
+
     def get_setup(self):
         status, body = self.request("GET", "/api/setup", token=self.token)
         self.assertEqual(200, status, "GET /api/setup lieferte HTTP " + str(status))
@@ -792,6 +815,10 @@ class OpencodeStepUITest(SetupUIBase):
         Modellaufruf ohne Zustimmung. Fehlerfall: ein Zwischenzustand wird
         übersprungen oder die Testanfrage startet sofort.
         """
+        # GH-292: Der Run setzt zusätzlich ein Projekt voraus. Es bleibt bei
+        # A/D/E deaktiviert (OpenCode nicht bereit) und wird erst bei F mit
+        # vorhandenem Projekt aktiv.
+        self.create_project_on_disk()
         self.post_language("de")
         self.open_setup()
         self.select_step("opencode")
@@ -959,6 +986,10 @@ class OpencodeStepUITest(SetupUIBase):
         self.assertEqual(200, status, body)
         self.assertEqual("F", json.loads(body)["state"]["state"])
 
+        # GH-292: Der Run braucht zusätzlich ein Projekt. Das Projekt wird
+        # vor dem erneuten Öffnen angelegt, damit die Neuberechnung der
+        # Projektliste nicht mit dem 2-Sekunden-Cache des Servers raced.
+        self.create_project_on_disk()
         responses.clear()
         self.open_setup()
         self.wait_until(
@@ -969,8 +1000,12 @@ class OpencodeStepUITest(SetupUIBase):
         self.assertEqual("F", json.loads(responses[-1].text())["state"])
         self.page.wait_for_timeout(500)
 
-        self.assertFalse(run.is_disabled(),
-                         "Bei Zustand F muss Run starten aktiv sein")
+        # Bei F und vorhandenem Projekt muss der Run aktiv sein; der
+        # OpenCode-Hinweis verschwindet.
+        self.wait_until(
+            lambda: not run.is_disabled(),
+            timeout=15,
+            message="Mit Zustand F und Projekt blieb Run starten deaktiviert")
         self.assertFalse(hint.is_visible(),
                          "Der Hinweis auf Schritt 2 muss bei F verschwinden")
         self.assert_no_page_errors()

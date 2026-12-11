@@ -3114,3 +3114,121 @@ html[data-animations="on"] .nv-chat-panel {
   .nv-security .nv-opencode-actions .nv-btn { flex: 1 1 auto; }
 }
 .nv-security-title { margin: 0; font-size: 1rem; }
+
+/* ---------- GH-292: Entwicklungsordner, erstes Projekt, erstes Paket ---------- */
+/* Alle drei Panels nutzen die ON-2/ON-3-Karten und brechen an jeder Stelle um.
+   Lange Pfade, Typbeschreibungen und deutsche Beschriftungen dürfen die Seite
+   bei 390 px nicht breiter machen. */
+.nv-workspace,
+.nv-first-project,
+.nv-first-package {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-3);
+  min-width: 0;
+}
+.nv-workspace h2,
+.nv-workspace p,
+.nv-first-project h2,
+.nv-first-project p,
+.nv-first-package h2,
+.nv-first-package p { overflow-wrap: anywhere; }
+.nv-workspace-explanation { margin: 0; }
+.nv-workspace-example {
+  margin: 0;
+  color: var(--nv-muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+.nv-workspace-roots {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.nv-workspace-root-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--nv-space-1) var(--nv-space-2);
+  padding: var(--nv-space-2) 0;
+  border-bottom: 1px solid var(--nv-border);
+  min-width: 0;
+}
+.nv-workspace-root-path {
+  flex: 1 1 10rem;
+  min-width: 0;
+  padding: 0.1rem 0.4rem;
+  border-radius: var(--nv-radius-sm);
+  background: var(--nv-bg-inset);
+  font-family: var(--nv-mono);
+  font-size: 0.8125rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  user-select: text;
+}
+.nv-workspace-root-meta { color: var(--nv-muted); font-size: 0.8125rem; }
+.nv-workspace-root-row > .nv-btn { flex: 0 0 auto; }
+.nv-setup-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-1);
+  min-width: 0;
+  margin: 0;
+}
+.nv-setup-field > label { font-weight: 600; font-size: 0.875rem; }
+.nv-setup-field input,
+.nv-setup-field select,
+.nv-setup-field textarea {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+.nv-setup-field textarea { min-height: 6rem; resize: vertical; }
+.nv-setup-inline-error {
+  margin: 0;
+  color: var(--nv-error-text);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+.nv-setup-inline-error:empty { display: none; }
+.nv-setup-type-description {
+  margin: 0;
+  color: var(--nv-muted);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+.nv-setup-hint { margin: 0; font-size: 0.8125rem; }
+.nv-workspace-error { margin: 0; }
+.nv-setup-run-area {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-2);
+  min-width: 0;
+}
+.nv-setup-run-note {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-1);
+  min-width: 0;
+}
+.nv-setup-run-note p {
+  margin: 0;
+  color: var(--nv-muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+.nv-setup-run-error {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-1);
+  margin: 0;
+}
+.nv-setup-run-error p { margin: 0; }
+.nv-setup-run-error[hidden] { display: none; }
+@media (max-width: 639px) {
+  .nv-workspace .nv-setup-actions .nv-btn,
+  .nv-first-project .nv-setup-actions .nv-btn,
+  .nv-first-package .nv-setup-actions .nv-btn { flex: 1 1 auto; }
+  .nv-workspace-root-row > .nv-btn { flex: 1 1 auto; }
+}

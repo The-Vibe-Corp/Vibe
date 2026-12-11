@@ -302,9 +302,30 @@ NV.output = {
     steerInput.hidden = true;
     steerButton.hidden = true;
 
+    /* GH-292: Die Phasenerklärung steht immer sichtbar über den Log-Karten,
+       damit ein neuer Lauf ohne Vorwissen eingeordnet werden kann. */
+    var phases = el('section', {class: 'nv-card nv-out-phases',
+      'data-nv-out-phases': ''},
+      el('h3', {style: 'margin:0 0 var(--nv-space-2, 8px);'},
+        tr('Phasen eines Laufs')),
+      el('p', {class: 'nv-muted', style: 'margin:0 0 var(--nv-space-3, 12px);'},
+        tr('Ein Lauf hat drei Phasen:')),
+      el('dl', {class: 'nv-out-phase-list',
+        style: 'display:grid;grid-template-columns:minmax(5.5rem, max-content) 1fr;'
+          + 'gap:var(--nv-space-2, 8px) var(--nv-space-4, 16px);margin:0;'},
+        el('dt', {style: 'font-weight:600;'}, tr('Run')),
+        el('dd', {style: 'margin:0;'},
+          tr('Der Agent bearbeitet das Arbeitspaket in einem eigenen Arbeitsordner und Branch.')),
+        el('dt', {style: 'font-weight:600;'}, tr('Verifikation')),
+        el('dd', {style: 'margin:0;'},
+          tr('Die konfigurierten Prüfungen laufen gegen das Ergebnis. Fehler gehen an den Agenten zurück.')),
+        el('dt', {style: 'font-weight:600;'}, tr('Integration')),
+        el('dd', {style: 'margin:0;'},
+          tr('Am Ende wird das Ergebnis zusammengeführt – per Merge oder Pull Request.'))));
+
     /* Steuerblock vor dem Log: auch bei langem Protokoll ohne Scrollen da. */
     panelRoot.replaceChildren(el('div', {class: 'nv-out'},
-      summary, controls, cardsGrid, resumeBox));
+      summary, phases, controls, cardsGrid, resumeBox));
 
     /* ---------- Fokus/Vergrößern: genau eine Ausgabe ist flächig ---------- */
     function setLogLimit(target) {
@@ -731,6 +752,14 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
   VIBE_I18N.extend({
     de: {
       'Ausgabe': 'Ausgabe',
+      'Phasen eines Laufs': 'Phasen eines Laufs',
+      'Ein Lauf hat drei Phasen:': 'Ein Lauf hat drei Phasen:',
+      'Run': 'Run',
+      'Der Agent bearbeitet das Arbeitspaket in einem eigenen Arbeitsordner und Branch.': 'Der Agent bearbeitet das Arbeitspaket in einem eigenen Arbeitsordner und Branch.',
+      'Verifikation': 'Verifikation',
+      'Die konfigurierten Prüfungen laufen gegen das Ergebnis. Fehler gehen an den Agenten zurück.': 'Die konfigurierten Prüfungen laufen gegen das Ergebnis. Fehler gehen an den Agenten zurück.',
+      'Integration': 'Integration',
+      'Am Ende wird das Ergebnis zusammengeführt – per Merge oder Pull Request.': 'Am Ende wird das Ergebnis zusammengeführt – per Merge oder Pull Request.',
       'gestoppt': 'gestoppt',
       'läuft': 'läuft',
       'Hauptagent': 'Hauptagent',
@@ -777,6 +806,14 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
     },
     en: {
       'Ausgabe': 'Output',
+      'Phasen eines Laufs': 'Phases of a run',
+      'Ein Lauf hat drei Phasen:': 'A run has three phases:',
+      'Run': 'Run',
+      'Der Agent bearbeitet das Arbeitspaket in einem eigenen Arbeitsordner und Branch.': 'The agent works on the work package in its own working directory and branch.',
+      'Verifikation': 'Verification',
+      'Die konfigurierten Prüfungen laufen gegen das Ergebnis. Fehler gehen an den Agenten zurück.': 'The configured checks run against the result. Errors are returned to the agent.',
+      'Integration': 'Integration',
+      'Am Ende wird das Ergebnis zusammengeführt – per Merge oder Pull Request.': 'In the end the result is merged – via merge or pull request.',
       'gestoppt': 'stopped',
       'läuft': 'running',
       'Hauptagent': 'Main agent',

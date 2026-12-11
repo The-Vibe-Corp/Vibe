@@ -91,7 +91,7 @@ opencode- und Dashboard-Zustand.
 
 Der Einrichtungsassistent führt beim ersten Start durch sechs Schritte: Systemcheck, OpenCode, Sicherheit (Sandbox), Entwicklungsordner, Erstes Projekt und Erstes Arbeitspaket. Er ist jederzeit über den Knopf in der Kopfzeile oder die Schnellaktion „Einrichtung öffnen“ auf der Startseite erreichbar (`#/setup`).
 
-Jeder Schritt zeigt einen Zustand: offen, erledigt, übersprungen, fehlerhaft oder wartet auf externe Aktion. „Überspringen“ ist immer möglich; „Zurücksetzen“ verwirft einen gespeicherten Schritt-Zustand. Der Assistent prüft beim Öffnen und beim Zurückkehren in den Browser-Tab die tatsächliche Umgebung neu. Wird OpenCode zum Beispiel nachträglich installiert, erscheint Schritt 2 als erledigt. „Run starten“ bleibt deaktiviert, solange OpenCode nicht bereit ist, und verweist dann auf Schritt 2.
+Jeder Schritt zeigt einen Zustand: offen, erledigt, übersprungen, fehlerhaft oder wartet auf externe Aktion. „Überspringen“ ist immer möglich; „Zurücksetzen“ verwirft einen gespeicherten Schritt-Zustand. Der Assistent prüft beim Öffnen und beim Zurückkehren in den Browser-Tab die tatsächliche Umgebung neu. Wird OpenCode zum Beispiel nachträglich installiert, erscheint Schritt 2 als erledigt. „Run starten“ bleibt deaktiviert, solange OpenCode nicht bereit ist oder noch kein Projekt existiert, und verweist ohne OpenCode auf Schritt 2.
 
 Der Fortschritt liegt serverseitig in `<Daten>/setup.json` und enthält nur Schritt-Zustände, Zeitstempel und die erkannte OpenCode-Version – keine Zugangsdaten. Eine fremde Änderung an der Datei wird über eine Prüfsumme erkannt und nicht still überschrieben; erst „Zurücksetzen“ erlaubt einen Neuanfang. Ein Vibe-Update ändert den gespeicherten Fortschritt nicht.
 
@@ -136,6 +136,22 @@ Der Schritt „Sicherheit (Sandbox)“ erklärt in Alltagssprache: Die Sandbox s
 
 Ohne aktive Sandbox kann der Nutzer fortfahren, muss aber mit einem Haken bestätigen, dass Agenten ohne Schreibgrenze laufen. Die Bestätigung wird mit Zeitstempel in `<Daten>/setup.json` gespeichert und erscheint in der Kopfzeile als Warnsymbol, bis eine Sandbox aktiv ist.
 
+### Entwicklungsordner
+
+Der Schritt bindet die Ordner ein, in denen deine Git-Projekte liegen. Unter dem Eingabefeld steht ein Beispielpfad für das erkannte Betriebssystem (Windows, macOS oder Linux); Pfade werden nie übersetzt. „Hinzufügen“ liest den Ordner ein, „Neu suchen“ aktualisiert die Liste, „Entfernen“ nimmt ihn aus Vibe heraus. Vibe sucht dort nur nach Git-Projekten: Es führt keine Befehle aus und löscht nichts. Entfernen aus der Liste löscht keine Dateien. Zu breite Pfade (zum Beispiel das Benutzerverzeichnis oder `/`) und nicht vorhandene Ordner werden mit einer Begründung abgelehnt.
+
+### Erstes Projekt
+
+Name und Typ des ersten Projekts. Der Name wird schon beim Tippen geprüft: Erlaubt sind a–z, 0–9 und `-`, und er muss mit einem Buchstaben oder einer Ziffer beginnen. Jeder Typ hat einen Satz Erklärung (generic, web, android, docker und weitere Typen aus den Vorlagen). „Projekt anlegen“ erstellt das Projekt und öffnet direkt den Projektassistenten; dessen Fortschritt zählt die Pflichtschritte („{{n}}/6 Pflichtschritte“).
+
+### Erstes Arbeitspaket
+
+Titel, Ziel und mindestens ein Akzeptanzkriterium (eine Zeile pro Kriterium). „Vorlage einsetzen“ füllt die Felder passend zum Projekttyp in der gewählten Sprache; die Vorlage lässt sich frei umschreiben. Gespeichert wird genau der eingegebene Text: Das Paket entsteht als Ticket mit dem Status „offen“ in `.vibe/tickets.json`, und die vergebene Kennung wird angezeigt.
+
+### Run starten und Ausgabe
+
+Drei Sätze erklären vorab: Der Agent arbeitet in einem eigenen Arbeitsordner und Branch, die Prüfungen laufen automatisch, und am Ende wird zusammengeführt (Merge oder Pull Request). „Run starten“ setzt voraus, dass OpenCode bereit ist und mindestens ein Projekt existiert. Ist die Verifikation nicht konfiguriert, startet der Run nicht: Die Meldung nennt `VERIFY_PACKAGE`/`VERIFY_FULL` in `.vibe/project.env` und verlinkt auf die Projekteinstellungen. Nach dem Start öffnet sich das Register „Ausgabe“ mit dem Live-Log und einer Erklärung der drei Phasen: Run (der Agent bearbeitet das Paket), Verifikation (die Prüfungen laufen gegen das Ergebnis) und Integration (Merge oder Pull Request).
+
 ## Schlüsseltresor
 
 API-Schlüssel für Modellanbieter liegen verschlüsselt im Tresor `<Zustand>/keys.json` (AES-GCM, Dateirechte 0600). Der 32-Byte-Tresorschlüssel kommt aus dem OS-Schlüsselbund (Linux: `secret-tool`) oder aus der Umgebungsvariable `VIBE_KEYS_VAULT_KEY` (Base64). Ist beides nicht verfügbar, erklärt die Oberfläche das im Einrichtungsschritt und verweist hierher; ohne Tresorschlüssel kann kein Schlüssel gespeichert werden.
@@ -166,7 +182,8 @@ Vor einem Agentenlauf überträgt der Läufer den ausgewählten Eintrag in die H
 ### Neues Projekt
 
 Name (a-z, 0-9, `-`), Typ und optional eine Android-Vorlage wählen. „Anlegen und
-Assistent öffnen“ startet direkt den Projektassistenten. Typen:
+Assistent öffnen“ startet direkt den Projektassistenten. Die Oberfläche erlaubt
+a–z, 0–9 und `-`; die API und die CLI akzeptieren zusätzlich `_`. Typen:
 `vibe types`. Eigene Typen entstehen über Vorlagen unter `templates/`.
 
 ### Projektdetail
@@ -177,7 +194,7 @@ Das Detail gliedert sich in fünf Register:
 | --- | --- |
 | Überblick | autonomer Modus, Kacheln zum Zustand, letztes Arbeitspaket, Sitzungen je Arbeitspaket mit Fortsetzen |
 | Arbeit | Pakete, Bugs und Feedback in einer filterbaren Liste, Priorisierung |
-| Ausgabe | Live-Log, Agentenübersicht, Fokus, Fortsetzen, Stoppen |
+| Ausgabe | Live-Log, Agentenübersicht, Fokus, Fortsetzen, Stoppen, Erklärung der Phasen Run, Verifikation und Integration |
 | Assistent | fachliche Schritte für ein neues Projekt, Entwurf von SPEC und Agenten |
 | Einstellungen | AGENTS.md, Basics, Sandbox, Team, GitHub, Schreibzugriff, Session-Limit |
 

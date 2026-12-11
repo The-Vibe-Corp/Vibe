@@ -2370,9 +2370,21 @@ class H(BaseHTTPRequestHandler):
 
     def _post_new(self, body):
         name = body.get("name", "")
-        ok, msg = vibe_services.capture(
-            vibe.cmd_new, name, body.get("type", "generic"), body.get("tpl") or None
-        )
+        if not isinstance(name, str) or not name:
+            msg = "Name fehlt"
+            return False, msg, {"error": {"code": "name_required", "message": msg}}
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name):
+            msg = "Name: nur a-z, 0-9, _ und -"
+            return False, msg, {"error": {"code": "name_invalid", "message": msg}}
+        typ = body.get("type", "generic")
+        if typ not in vibe.types():
+            msg = f"Unbekannter Typ '{typ}'. Vorhanden: {', '.join(vibe.types())}"
+            return False, msg, {"error": {"code": "type_unknown", "message": msg}}
+        target = os.path.join(vibe_paths.current().workspace, name)
+        if os.path.exists(target):
+            msg = "Existiert schon: " + target
+            return False, msg, {"error": {"code": "project_exists", "message": msg}}
+        ok, msg = vibe_services.capture(vibe.cmd_new, name, typ, body.get("tpl") or None)
         return ok, msg, {}
 
     def _post_clone(self, body):
@@ -2392,6 +2404,7 @@ class H(BaseHTTPRequestHandler):
     def _post_roots(self, body):
         act = body.get("action")
         path = body.get("path", "")
+        extra = {}
         try:
             if act == "add":
                 p = vibe.root_add(path)
@@ -2418,9 +2431,13 @@ class H(BaseHTTPRequestHandler):
                     else "OK"
                 ),
             )
+        except vibe_projects.RootPathError as e:
+            ok, msg = False, str(e)
+            extra = {"error": {"code": e.code, "message": msg}, "params": {"path": path}}
         except ValueError as e:
             ok, msg = False, str(e)
-        return ok, msg, {}
+            extra = {"error": {"code": "invalid_request", "message": msg}}
+        return ok, msg, extra
 
     def _post_package(self, body):
         # AP4 (T-G1): PR-only-Paket abschließen. Fachfehler werden als
@@ -2873,6 +2890,16 @@ class H(BaseHTTPRequestHandler):
     def _post_run(self, body):
         name = body.get("name", "")
         known(name)
+        try:
+            configured = vibe.verify_command(name, "package") or vibe.verify_command(name, "full")
+        except vibe_packages.VerifyConfigError:
+            configured = None
+        if not configured:
+            msg = (
+                "Keine Prüfbefehle in .vibe/project.env: VERIFY_PACKAGE oder "
+                "VERIFY_FULL muss einen echten Prüfbefehl enthalten (TODO ersetzen)."
+            )
+            return False, msg, {"error": {"code": "verify_not_configured", "message": msg}}
         ok, msg = vibe_services.capture(
             vibe.cmd_run,
             name,
