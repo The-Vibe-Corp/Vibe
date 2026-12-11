@@ -2896,6 +2896,16 @@
    ],
    "datum": "2026-12-11",
    "grund": "GH-296 (ON-8 Erststart-Assistent): bin/web/nova-setup.js nennt im OpenCode-Schritt die beiden Voraussetzungen als kurze Liste: OpenCode ist installiert (npm install -g opencode-ai) und Modell-Provider oder OAuth-Anmeldung (vibe models). Die Texte werden als literale tr()-Aufrufe gerendert und im VIBE_I18N.extend-Block unter en und de registriert. Die Liste erscheint sowohl im Lade- als auch im geladenen Panel, ohne bestehende Texte oder andere Schritte zu aendern. bin/web/nova.css ergaenzt dafuer eine minimale Regel, die die Zeilen bei schmaler Breite umbricht. scripts/setup-vibe.py waehlt die Ausgabesprache ueber --lang, LANG, LC_ALL und die Windows-UI-Sprache mit englischem Rueckfall (auch ohne Locale oder bei ausdruecklich leerem Wert gilt Englisch), nutzt ohne VIBE/Konfiguration den dokumentierten Standard ~/vibe-workspace, zeigt bei der Harness-Frage nur OpenCode mit Voraussetzungen, prueft Python 3.8+ frueh, nennt einen kopierbaren OS-spezifischen Sammelbefehl fuer fehlende Werkzeuge, meldet den Abschluss zweisprachig und startet nach erfolgreicher Installation das Dashboard ueber den Launcher, wartet auf /api/health und oeffnet #/setup (--no-start unterdrueckt alles, Fehler nennen die manuelle Adresse). install-vibe.sh macht VIBE optional, bleibt ohne VIBE nicht-interaktiv mit --yes und reicht \"$@\" unveraendert durch. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert. Aufraeumdurchgang: die ungenutzten Helfer default_target und default_workspace sind entfernt (die lebende Workspace-Aufloesung liegt in main und _configured_path), die Python-Versionspruefung ruft python_ok direkt auf, und der Browserstart wertet zusaetzlich ein False von webbrowser.open als Fehlschlag aus, sodass die manuelle Adresse erscheint."
+  },
+  {
+   "arbeitspaket": "GH-305",
+   "dateien": [
+    "bin/web/nova-output.js",
+    "src/vibe/vibe_web.py",
+    "src/vibe/vibe_runs.py"
+   ],
+   "datum": "2026-12-11",
+   "grund": "GH-305 (Subagenten in der Ausgabeansicht): src/vibe/vibe_web.py liest Kind-Sessions paginiert ueber /api/session?parentID=<haupt>&limit=100 samt cursor.next, unterscheidet einen nicht erreichbaren Server (Status unknown, Eintrag bleibt) von einer leeren Kindliste und belegt Abschluesse positiv ueber outcome bzw. time.idle >= time.busy statt ueber Abwesenheit in /api/session/active; nach Laufende liefert /api/subagents keine Subagenten mehr. src/vibe/vibe_runs.py raeumt beim Laufende (RunRegistry.finish, ausserhalb des Registry-Locks und ohne den Laufabschluss bei Dateifehlern zu gefaehrden) alle aktiven Eintraege in den Verlauf: finished -> completed, stopped/ended/blocked -> cancelled, failed -> error. bin/web/nova-output.js zeigt die Zustaende laeuft/wartet/unklar/abgeschlossen, behaelt Karten bei einzelnen fehlenden Polls (Karenz von drei Polls), haelt Fokus und Expanded-State ueber Statuswechsel und entfernt alles erst bei terminalem Laufende. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
   }
  ],
  "files": [
@@ -3015,9 +3025,9 @@
    "sha256": "a2011cd0b9a7bab2d34c6d6f6c60aa0c40780eaf77e185a960e9720f4b277a52"
   },
   {
-   "bytes": 40605,
+   "bytes": 42772,
    "path": "bin/web/nova-output.js",
-   "sha256": "8e2982dc0a1ae12db6e12fa323822c941d49a570d39c201bb82433dde888abbe"
+   "sha256": "98f9b2816c5d2dac862ddc8bc007a03bdb48273ff460030cda3df88231867123"
   },
   {
    "path": "bin/web/nova-project-actions.js",
@@ -3295,9 +3305,9 @@
    "sha256": "f7996a6e4d86ee48d5f90be1decea7af31c44e4424209a2be52dda66d60b89af"
   },
   {
-   "bytes": 85811,
+   "bytes": 87621,
    "path": "src/vibe/vibe_runs.py",
-   "sha256": "87f73113234d2c54fa363d15a5b485dabcc93279cb2f66e3b3858c46f370d582"
+   "sha256": "c2b272d071d97dd3ae4851dd75d5b9988034d46c5a01f0817a7f2e6a48b2127c"
   },
   {
    "bytes": 59360,
@@ -3366,8 +3376,8 @@
   },
   {
    "path": "src/vibe/vibe_web.py",
-   "bytes": 183006,
-   "sha256": "b9564cf3b7ed3a1f1d542a0ad48d1acb6351faa201c23515bf6185c4112f2ad9"
+   "bytes": 186147,
+   "sha256": "22535d5434873a62fbd24c2863296b87419e4ecf3ed02b1ec316d4ffe61759b9"
   },
   {
    "bytes": 359,

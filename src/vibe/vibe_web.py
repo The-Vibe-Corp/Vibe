@@ -384,6 +384,65 @@ def live_endpoint(name=None):
     return vibe_paths.current().opencode_url, opencode_password()
 
 
+SESSION_PAGE_LIMIT = 100
+# GH-305: Nur eine hohe Notbremse gegen endlose Cursor-Ketten. Die
+# Pagination endet regulär über ``cursor.next``, fehlenden Fortschritt oder
+# einen bereits gesehenen Cursor; 1000 Seiten decken 100 000 Sessions ab.
+SESSION_PAGE_CAP = 1000
+SUBAGENT_COMPLETED_OUTCOMES = ("succeeded", "failed", "interrupted")
+
+
+def _session_items(main_session, target_url, password):
+    """Kind-Sessions über alle Seiten der Session-Liste (GH-305).
+
+    Liefert ``None``, wenn die Liste nicht verfügbar ist — das unterscheidet
+    einen Serverfehler von einer leeren Kindliste. ``cursor.next`` wird bis
+    zum Ende oder bei fehlendem Fortschritt verfolgt; ``SESSION_PAGE_CAP``
+    ist nur eine hohe Notbremse.
+    """
+    items = []
+    cursor = None
+    seen = set()
+    for _ in range(SESSION_PAGE_CAP):
+        path = "/api/session?parentID=" + quote(str(main_session), safe="")
+        path += "&limit=" + str(SESSION_PAGE_LIMIT)
+        if cursor is not None:
+            path += "&cursor=" + quote(str(cursor), safe="")
+        data = opencode_request(path, url=target_url, password=password)
+        page_items = data.get("data") if isinstance(data, dict) else None
+        if not isinstance(page_items, list):
+            return None
+        items.extend(page_items)
+        cursor_info = data.get("cursor") if isinstance(data.get("cursor"), dict) else {}
+        next_cursor = cursor_info.get("next") if isinstance(cursor_info, dict) else None
+        if next_cursor is None or next_cursor == cursor or next_cursor in seen:
+            break
+        seen.add(next_cursor)
+        cursor = next_cursor
+    return items
+
+
+def _live_subagent_status(info, session_id, active, active_available):
+    """klassifiziert eine Kind-Session positiv statt aus Abwesenheit (GH-305).
+
+    Reihenfolge: Abschluss-``outcome``, laufender Aktivstatus, Idle-Beleg,
+    Busy-Beleg, sonst ``waiting`` (Active-Map lesbar) oder ``unknown``.
+    Rückgabe ist ``(status, ended)``.
+    """
+    times = info.get("time") if isinstance(info.get("time"), dict) else {}
+    if info.get("outcome") in SUBAGENT_COMPLETED_OUTCOMES:
+        return "completed", _seconds(times.get("updated") or times.get("created"))
+    if session_id in active:
+        return "running", 0
+    idle = times.get("idle")
+    busy = times.get("busy")
+    if idle is not None and busy is not None and _seconds(idle) >= _seconds(busy):
+        return "completed", _seconds(idle)
+    if busy is not None and (idle is None or _seconds(busy) > _seconds(idle)):
+        return "running", 0
+    return ("waiting" if active_available else "unknown"), 0
+
+
 def live_subagents(main_session, name=None):
     """Fragt laufende und beendete Kind-Sessions beim opencode-Server ab.
 
@@ -391,25 +450,26 @@ def live_subagents(main_session, name=None):
     Abschluss. Für die Anforderung „zu jedem Zeitpunkt sichtbar“ liest das
     Dashboard deshalb ergänzend die Session-Liste und den Aktivstatus. B14:
     Mit Projektkontext werden diese Abfragen am privaten Lauf-Endpunkt
-    gestellt; sonst bleibt der gemeinsame Server maßgeblich. Ohne Server
-    oder ohne Kennwort bleibt die Liste aus der Zustandsdatei gültig.
+    gestellt; sonst bleibt der gemeinsame Server maßgeblich. GH-305:
+    ``None`` meldet eine nicht verfügbare Session-Liste (Serverfehler, kein
+    Kennwort); eine leere Liste ist dagegen ein gültiges „keine Kinder“.
     """
     if not main_session:
         return []
     target_url, password = live_endpoint(name)
-    data = opencode_request("/api/session?limit=100", url=target_url, password=password)
-    items = data.get("data") if isinstance(data, dict) else None
-    if not isinstance(items, list):
-        return []
+    items = _session_items(main_session, target_url, password)
+    if items is None:
+        return None
     active_data = opencode_request("/api/session/active", url=target_url, password=password)
     active_map = active_data.get("data") if isinstance(active_data, dict) else None
+    active_available = isinstance(active_map, dict)
     active = (
         {
             session_id
             for session_id, value in (active_map or {}).items()
             if isinstance(value, dict) and value.get("type") == "running"
         }
-        if isinstance(active_map, dict)
+        if active_available
         else set()
     )
     entries = []
@@ -419,17 +479,17 @@ def live_subagents(main_session, name=None):
         session_id = info.get("id")
         if not isinstance(session_id, str) or not session_id:
             continue
-        running = session_id in active
         times = info.get("time") if isinstance(info.get("time"), dict) else {}
+        status, ended = _live_subagent_status(info, session_id, active, active_available)
         entries.append(
             {
                 "session": session_id,
                 "agent": _agent_name(info),
                 "description": str(info.get("title") or ""),
                 "prompt": "",
-                "status": "running" if running else "completed",
+                "status": status,
                 "started": _seconds(times.get("created")),
-                "ended": 0 if running else _seconds(times.get("updated")),
+                "ended": ended,
                 "output": "",
             }
         )
@@ -529,14 +589,15 @@ def live_subagent_output(session, name=None):
 
 
 def subagents_of(name):
-    """Hauptsession und aktive Subagenten aus Zustandsdatei und Server.
+    """Hauptsession und Subagenten aus Zustandsdatei und Serverlage.
 
     GH-104: Die Zustandsdatei führt in ``subagents`` nur noch aktive Einträge;
     beendete Einträge liegen in ``history``. Defensiv werden terminale
-    Statuswerte auch hier aus der aktiven Liste ausgefiltert. Meldet der
-    Server eine bekannte Kind-Session als nicht mehr aktiv, verschwindet sie
-    aus der aktiven Liste; ihr Eintrag samt Ausgabe bleibt in der
-    Zustandsdatei erhalten (kein Schreiben aus dem Webprozess).
+    Statuswerte auch hier aus der aktiven Liste ausgefiltert. GH-305: Ohne
+    erreichbaren Server bleibt ein bekannter Eintrag mit Status ``unknown``
+    sichtbar; Abwesenheit in ``/api/session/active`` ist kein Abschlussbeleg.
+    Nach Laufende liefert die Funktion keine Subagenten mehr. Es wird nie in
+    die Zustandsdatei geschrieben.
     """
     path = vibe_runs.subagent_state_path(vibe.logpath(name))
     state = vibe_runs.load_subagent_state(path)
@@ -546,29 +607,43 @@ def subagents_of(name):
         for entry in state.get("subagents") or []
         if entry.get("status") not in vibe_runs.SUBAGENT_FINISHED
     ]
-    if session:
-        for live in live_subagents(session, name):
-            existing = next(
-                (entry for entry in entries if entry.get("session") == live["session"]),
-                None,
-            )
-            if existing is None:
-                if live.get("status") == "running":
-                    entries.append(live)
-                continue
-            if not existing.get("agent") and live.get("agent"):
-                existing["agent"] = live["agent"]
-            if not existing.get("description") and live.get("description"):
-                existing["description"] = live["description"]
-            if live.get("status") == "running":
-                existing["status"] = "running"
-                existing["ended"] = 0
-            else:
-                # B12/GH-104: Der Server kennt die Kind-Session, führt sie aber
-                # nicht als aktiv — ein festgehaltenes "running" ist damit
-                # beendet. Ein beendeter Subagent gehört nicht in die aktive
-                # Liste; sein Verlauf bleibt in der Zustandsdatei.
-                entries.remove(existing)
+    if not run_is_active(name):
+        return {"session": session, "subagents": []}
+    if not session:
+        return {"session": session, "subagents": entries}
+    live = live_subagents(session, name)
+    if live is None:
+        for entry in entries:
+            entry["status"] = "unknown"
+            entry["ended"] = 0
+        return {"session": session, "subagents": entries}
+    live_by_session = {item["session"]: item for item in live}
+    known_sessions = set()
+    for entry in entries:
+        entry_session = entry.get("session")
+        known_sessions.add(entry_session)
+        live_entry = live_by_session.get(entry_session)
+        if live_entry is None:
+            # Die Session-Liste kennt das Kind nicht: Status unklar, Eintrag
+            # bleibt erhalten (kein erfundener Abschluss).
+            entry["status"] = "unknown"
+            entry["ended"] = 0
+            continue
+        if not entry.get("agent") and live_entry.get("agent"):
+            entry["agent"] = live_entry["agent"]
+        if not entry.get("description") and live_entry.get("description"):
+            entry["description"] = live_entry["description"]
+        entry["status"] = live_entry.get("status") or "unknown"
+        if entry["status"] == "completed":
+            if live_entry.get("ended"):
+                entry["ended"] = live_entry["ended"]
+        else:
+            entry["ended"] = 0
+    for live_entry in live:
+        if live_entry.get("session") in known_sessions:
+            continue
+        if live_entry.get("status") == "running":
+            entries.append(live_entry)
     return {"session": session, "subagents": entries}
 
 

@@ -18,6 +18,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 _BROWSERS = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
 if not _BROWSERS:
@@ -1253,7 +1254,16 @@ WINDOW_HEIGHT_JS = """(selector) => {
 
 
 class F34FakeOpenCodeHandler(BaseHTTPRequestHandler):
-    """opencode-Attrappe: liefert keine Agentennachrichten."""
+    """opencode-Attrappe: keine Nachrichten, aber echte Subagenten-Sessions.
+
+    GH-305: Die Ausgabeansicht liest ``/api/session?parentID=…`` und
+    ``/api/session/active``. Die Attrappe leitet beide aus der Zustandsdatei
+    ab, damit die gemäßeten laufenden Kinder wieder als ``running``
+    projiziert werden. Nachrichten bleiben bewusst leer (ursprüngliche
+    Absicht der Attrappe).
+    """
+
+    state_path = ""
 
     def log_message(self, *args):
         return
@@ -1266,7 +1276,60 @@ class F34FakeOpenCodeHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _seeded_subs(self):
+        try:
+            state = json.loads(Path(self.state_path).read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return "", []
+        main = state.get("session") if isinstance(state, dict) else ""
+        subs = [
+            item for item in ((state or {}).get("subagents") or [])
+            if isinstance(item, dict) and item.get("session")
+            and item.get("status") == "running"
+        ]
+        return main, subs
+
     def do_GET(self):
+        if "/api/session/active" in self.path:
+            _, subs = self._seeded_subs()
+            self._send_json(200, {"data": {
+                item["session"]: {"type": "running"} for item in subs
+            }})
+            return
+        if "/api/session" in self.path:
+            main, subs = self._seeded_subs()
+            items = [
+                {
+                    "id": item["session"],
+                    "parentID": main,
+                    "agent": {"name": item.get("agent") or ""},
+                    "title": item.get("description") or "",
+                    "time": {"created": 1700000000000, "updated": 1700000000000},
+                }
+                for item in subs
+            ]
+            query = parse_qs(urlparse(self.path).query)
+            parent = query.get("parentID", [None])[0]
+            if parent:
+                items = [item for item in items if item["parentID"] == parent]
+            try:
+                limit = int(query.get("limit", ["100"])[0])
+            except (TypeError, ValueError):
+                limit = 100
+            limit = max(1, limit)
+            try:
+                offset = int(query.get("cursor", [""])[0])
+            except (TypeError, ValueError):
+                offset = 0
+            offset = max(0, offset)
+            page = items[offset:offset + limit]
+            following = offset + limit
+            next_cursor = str(following) if following < len(items) else None
+            self._send_json(200, {
+                "data": page,
+                "cursor": {"next": next_cursor},
+            })
+            return
         self._send_json(200, {"data": []})
 
 
@@ -1292,6 +1355,15 @@ class F34OutputBrowserTest(unittest.TestCase):
         cls.state_dir.mkdir(parents=True)
         cls.log_dir = cls.root / "_logs"
         cls.log_dir.mkdir(parents=True)
+        # GH-305: Ohne Kennwort fragt die Web-API den Server gar nicht; das
+        # Kennwort macht die Session-Liste der Attrappe wirksam.
+        password = cls.log_dir / "opencode.password"
+        password.write_text("browser-test-4711", encoding="utf-8")
+        password.chmod(0o600)
+        # GH-305: Die Attrappe liest die gemäßten Subagenten aus genau dieser
+        # Zustandsdatei (siehe F34FakeOpenCodeHandler._seeded_subs).
+        F34FakeOpenCodeHandler.state_path = str(
+            cls.log_dir / f"{PROJECT}.log.state.json")
         fake_bin = cls.root / "fakebin"
         fake_bin.mkdir()
         fake = fake_bin / "opencode"
@@ -2914,6 +2986,307 @@ class OutputCardBehaviorTest(F34OutputBrowserTest):
         self.assertEqual(
             "running", summary_state.get_attribute("data-state"),
             "Die Zusammenfassung zeigt den Laufzustand nicht")
+        self.assert_clean_page()
+
+
+class SubagentCardStabilityTest(F34OutputBrowserTest):
+    """GH-305: Karten bleiben bei Statuswechsel und einzelnen Fehl-Polls.
+
+    Die UI darf eine Karte nicht nach einem einzigen Poll ohne terminale
+    Bestätigung löschen. Fokus und aufgeklappter Zustand überleben den
+    Statuswechsel; erst ein inaktiver Lauf entfernt alle Karten sofort.
+    """
+
+    def route_subagents(self, payload):
+        """Liefert steuerbare ``/api/subagents``-Antworten an die UI."""
+        box = {"payload": payload, "calls": []}
+
+        def handler(route):
+            box["calls"].append(route.request.url)
+            route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps(box["payload"], ensure_ascii=False))
+
+        # Der echte Pfad trägt ``?name=…``; ein Glob ohne Query greift nicht.
+        self.page.route(re.compile(r"/api/subagents(\?|$)"), handler)
+        return box
+
+    def entry(self, status, session=SUB_A, output="AUSGABE-A-F34: Subagent arbeitet."):
+        return {
+            "session": session,
+            "agent": "testerA",
+            "description": "Auftrag A",
+            "prompt": "Auftrag",
+            "status": status,
+            "started": int(time.time()),
+            "ended": 0 if status == "running" else int(time.time()),
+            "output": output,
+        }
+
+    def response(self, statuses, running=True):
+        """Antwort mit Statuswerten (Session → Status), ``running`` steuerbar."""
+        return {
+            "ok": True,
+            "running": running,
+            "session": MAIN_SESSION_f34,
+            "agent": "test-agent",
+            "subagents": [
+                self.entry(status, session=session)
+                for session, status in statuses.items()
+            ],
+        }
+
+    def wait_next_poll(self, box):
+        """Wartet deterministisch auf die nächste echte Anfrage der UI.
+
+        Kein festes ``sleep`` am 2-s-Pollintervall: gezählt wird die
+        tatsächlich bei der Attrappe eingegangene Anfrage. Die anschließenden
+        Zustandsprüfungen warten jeweils auf die Verarbeitung im Browser.
+        """
+        before = len(box["calls"])
+        deadline = time.time() + 12
+        while time.time() < deadline and len(box["calls"]) <= before:
+            self.page.wait_for_timeout(50)
+        self.assertTrue(
+            len(box["calls"]) > before,
+            "Die Oberfläche hat innerhalb von 12 s nicht erneut gepollt")
+
+    def set_payload(self, box, payload):
+        """Setzt die nächste Poll-Antwort und wartet ihren tatsächlichen Abruf ab."""
+        box["payload"] = payload
+        self.wait_next_poll(box)
+
+    def pill(self, session):
+        return self.card(session).locator("[data-nv-sub-state]").first
+
+    def expect_status(self, session, data_state, label):
+        """Wartet auf Status und Label; meldet den letzten echten Stand."""
+        deadline = time.time() + 20
+        last = "<keine Karte>"
+        while time.time() < deadline:
+            pill = self.pill(session)
+            if pill.count() == 1:
+                last = "%s / %s" % (
+                    pill.get_attribute("data-state"), pill.inner_text().strip())
+                if (pill.get_attribute("data-state") == data_state
+                        and pill.inner_text().strip() == label):
+                    return
+            self.page.wait_for_timeout(100)
+        self.fail("Karte %s zeigt nicht %s/%s, zuletzt: %s" % (
+            session, data_state, label, last))
+
+    def set_focus(self, session):
+        return self.page.evaluate(
+            """(session) => {
+              const card = document.querySelector(
+                "[data-nv-out-sub='" + session + "']");
+              if (!card) return false;
+              const button = card.querySelector('[data-nv-sub-focus]');
+              if (!button) return false;
+              button.click();
+              return true;
+            }""", session)
+
+    def expand(self, session):
+        return self.page.evaluate(
+            """(session) => {
+              const card = document.querySelector(
+                "[data-nv-out-sub='" + session + "']");
+              if (!card) return false;
+              const button = card.querySelector('[data-nv-log-expand]');
+              if (!button) return false;
+              button.click();
+              return true;
+            }""", session)
+
+    def focused(self, session):
+        return self.page.evaluate(
+            """(session) => {
+              const card = document.querySelector(
+                "[data-nv-out-sub='" + session + "']");
+              return !!card && card.getAttribute('data-focus') === 'true';
+            }""", session)
+
+    def expanded(self, session):
+        return self.page.evaluate(
+            """(session) => {
+              const card = document.querySelector(
+                "[data-nv-out-sub='" + session + "']");
+              if (!card) return false;
+              const button = card.querySelector('[data-nv-log-expand]');
+              return !!button && button.getAttribute('aria-expanded') === 'true';
+            }""", session)
+
+    def test_card_survives_status_changes_and_is_removed_at_run_end(self):
+        """GH-305 AK4: Statuswechsel ohne Löschen, Ende entfernt sofort.
+
+        Vorbedingung: laufender Lauf; ``/api/subagents`` liefert Poll 1
+        ``running``. Fokus und Expand werden in der Karte gesetzt.
+        Aktion: Poll 2 liefert den Eintrag nicht mehr (Lauf weiter aktiv),
+        Poll 3 meldet ``completed``, Poll 4 meldet ``running: false``.
+        Erwartung: Poll 2 zeigt ``unklar``, Poll 3 ``abgeschlossen``; Karte,
+        Fokus und Expand bleiben über beide Wechsel erhalten; erst Poll 4
+        entfernt die Karte.
+        Fehlerfall (Ausgangsstand): Schon Poll 2 löscht Karte, Fokus und
+        Expand; ein Status ``unknown`` wird als ``gestoppt`` gezeigt.
+        """
+        self.seed_live()
+        box = self.route_subagents(self.response({SUB_A: "running"}))
+        self.open_output()
+
+        card = self.card(SUB_A)
+        card.wait_for(state="visible", timeout=20000)
+        self.assertGreater(
+            len(box["calls"]), 0,
+            "Die /api/subagents-Attrappe wurde nicht angerufen")
+        self.expect_status(SUB_A, "running", "läuft")
+        self.assertTrue(self.set_focus(SUB_A), "Fokus-Knopf fehlt")
+        self.assertTrue(self.expand(SUB_A), "Expand-Knopf fehlt")
+        self.wait_until(
+            lambda: self.focused(SUB_A) and self.expanded(SUB_A),
+            timeout=20, message="Fokus/Expand wurden nicht gesetzt")
+
+        # Poll 2: Eintrag verschwindet, der Lauf ist aber weiter aktiv.
+        self.set_payload(box, self.response({}))
+        self.expect_status(SUB_A, "unknown", "unklar")
+        self.assertTrue(card.count() == 1 and card.is_visible(),
+                        "Die Karte wurde nach einem einzelnen Poll gelöscht")
+        self.assertTrue(self.focused(SUB_A), "Fokus ging beim Statuswechsel verloren")
+        self.assertTrue(self.expanded(SUB_A), "Expand ging beim Statuswechsel verloren")
+
+        # Poll 3: positiver Abschluss bleibt als Verlaufskarte sichtbar.
+        self.set_payload(box, self.response({SUB_A: "completed"}))
+        self.expect_status(SUB_A, "completed", "abgeschlossen")
+        self.assertTrue(card.is_visible(), "Die abgeschlossene Karte fehlt")
+        self.assertTrue(self.focused(SUB_A), "Fokus ging beim Abschluss verloren")
+        self.assertTrue(self.expanded(SUB_A), "Expand ging beim Abschluss verloren")
+
+        # Poll 4: terminales Laufende entfernt alle Karten sofort.
+        self.set_payload(box, self.response({}, running=False))
+        self.wait_until(
+            lambda: card.count() == 0,
+            timeout=20, message="Die Karte bleibt nach Laufende sichtbar")
+        self.assert_clean_page()
+
+    def test_single_absent_poll_does_not_remove_card(self):
+        """GH-305 AK4: Karenz von drei abwesenden Polls.
+
+        Vorbedingung: laufender Lauf; ``/api/subagents`` liefert zunächst
+        einen laufenden Eintrag.
+        Aktion: Der Eintrag fehlt in zwei aufeinanderfolgenden Polls, der
+        Lauf bleibt aktiv.
+        Erwartung: Die Karte bleibt nach dem ersten und zweiten fehlenden
+        Poll sichtbar (Status ``unknown``).
+        Fehlerfall (Ausgangsstand): Bereits der erste abweichende Poll
+        entfernt die Karte.
+        """
+        self.seed_live()
+        box = self.route_subagents(self.response({SUB_A: "running"}))
+        self.open_output()
+
+        card = self.card(SUB_A)
+        card.wait_for(state="visible", timeout=20000)
+        self.expect_status(SUB_A, "running", "läuft")
+
+        self.set_payload(box, self.response({}))
+        self.expect_status(SUB_A, "unknown", "unklar")
+        self.assertTrue(card.count() == 1,
+                        "Ein einzelner abwesender Poll löschte die Karte")
+
+        # Eine weitere, tatsächlich angefragte Pollrunde ohne Eintrag.
+        self.wait_next_poll(box)
+        self.assertTrue(
+            card.count() == 1 and card.is_visible(),
+            "Die Karte wurde vor Ablauf der Karenz entfernt")
+        self.assert_clean_page()
+
+    def test_card_is_removed_on_third_absent_poll(self):
+        """GH-305: Drei abwesende Polls entfernen die Karte — nicht früher.
+
+        Vorbedingung: laufender Lauf mit einem laufenden Eintrag.
+        Aktion: Drei aufeinanderfolgende Polls liefern den Eintrag nicht
+        mehr; der Lauf bleibt aktiv.
+        Erwartung: Nach Poll 1 und 2 bleibt die Karte als ``unknown``
+        sichtbar; nach Poll 3 ist sie entfernt.
+        Fehlerfall: Die Karenz gilt nicht (sofortige Löschung) oder die
+        Karte bleibt dauerhaft stehen.
+        """
+        self.seed_live()
+        box = self.route_subagents(self.response({SUB_A: "running"}))
+        self.open_output()
+
+        card = self.card(SUB_A)
+        card.wait_for(state="visible", timeout=20000)
+        self.expect_status(SUB_A, "running", "läuft")
+
+        self.set_payload(box, self.response({}))
+        self.expect_status(SUB_A, "unknown", "unklar")
+        self.assertEqual(1, card.count(), "Karte fehlt schon nach Poll 1")
+
+        # Zweiter abwesender Poll: weiterhin sichtbar.
+        self.wait_next_poll(box)
+        self.assertEqual(1, card.count(), "Karte wurde schon nach Poll 2 entfernt")
+
+        # Dritter abwesender Poll: jetzt darf die Karte verschwinden.
+        self.wait_next_poll(box)
+        self.wait_until(
+            lambda: card.count() == 0, timeout=10,
+            message="Die Karte wurde auch nach drei abwesenden Polls nicht entfernt")
+        self.assert_clean_page()
+
+    def test_absent_completed_entry_is_removed_immediately(self):
+        """GH-305: Fehlt ein bereits abgeschlossener Eintrag, sofort entfernen.
+
+        Vorbedingung: laufender Lauf; Poll 1 meldet den Eintrag als
+        ``completed`` (Karte mit „abgeschlossen“ bleibt als Verlauf sichtbar).
+        Aktion: Poll 2 liefert den Eintrag nicht mehr, der Lauf bleibt aktiv.
+        Erwartung: Die Karte wird beim ersten abwesenden Poll entfernt — die
+        Karenz von drei Polls gilt nur für nicht-terminale letzte Stände.
+        Fehlerfall: Die Karte bleibt trotz terminalem Stand stehen.
+        """
+        self.seed_live()
+        box = self.route_subagents(self.response({SUB_A: "running"}))
+        self.open_output()
+
+        card = self.card(SUB_A)
+        card.wait_for(state="visible", timeout=20000)
+        self.expect_status(SUB_A, "running", "läuft")
+
+        self.set_payload(box, self.response({SUB_A: "completed"}))
+        self.expect_status(SUB_A, "completed", "abgeschlossen")
+        self.assertEqual(1, card.count(), "Die abgeschlossene Karte fehlt")
+
+        self.set_payload(box, self.response({}))
+        self.wait_until(
+            lambda: card.count() == 0, timeout=10,
+            message="Ein abgeschlossener Eintrag wurde nicht sofort entfernt")
+        self.assert_clean_page()
+
+
+class SubagentPaginationTest(F34OutputBrowserTest):
+    """GH-305: Die Browseransicht folgt ``cursor.next`` über Seiten hinweg."""
+
+    def test_child_on_second_session_page_is_visible(self):
+        """Vorbedingung: 101 laufende Kinder; die Attrappe liefert 100 pro Seite.
+
+        Aktion: Ausgabeansicht öffnen.
+        Erwartung: Das Kind ``ses_page_100`` auf Seite 2 wird gefunden und
+        seine Karte ist sichtbar; die Seite bleibt fehlerfrei.
+        Fehlerfall: Ohne Pagination fehlt die Karte des zweiten Blatts.
+        """
+        subs = [
+            ("ses_page_%03d" % index, "tester", "Auftrag %03d" % index,
+             "AUSGABE-SEITE-%03d" % index)
+            for index in range(101)
+        ]
+        self.seed_subs(subs)
+        self.register_run("running")
+        self.write_log(MAIN_MARKER_f34)
+        self.open_output()
+
+        card = self.card("ses_page_100")
+        card.wait_for(state="visible", timeout=25000)
+        self.assertIn("AUSGABE-SEITE-100", card.inner_text())
         self.assert_clean_page()
 
 

@@ -98,7 +98,16 @@ class _FakeOpenCodeHandler(BaseHTTPRequestHandler):
         return "Basic " + encoded
 
     def do_GET(self):
-        body = b'{"ok":true}'
+        # GH-305: Ohne gesetzte Payloads bleibt der alte „keine Daten“-Fall.
+        if self.path.startswith("/api/session/active") and isinstance(
+                self.context.get("active"), dict):
+            payload = {"data": self.context["active"]}
+        elif self.path.startswith("/api/session") and isinstance(
+                self.context.get("sessions"), list):
+            payload = {"data": self.context["sessions"]}
+        else:
+            payload = {"ok": True}
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -308,6 +317,15 @@ class ApiFixture(unittest.TestCase):
     # ---------- Helfer ----------
     def setUp(self):
         self.reset_state()
+        # GH-305: Session-Payloads sind pro Test; keine Daten schlägt weiterhin
+        # „Server ohne verwertbare Daten“ (Status unknown) vor.
+        self.context.pop("sessions", None)
+        self.context.pop("active", None)
+
+    def serve_sessions(self, sessions, active=None):
+        """GH-305: Der Attrappe echte Kind-Sessions und Active-Map geben."""
+        self.context["sessions"] = sessions
+        self.context["active"] = active if active is not None else {}
 
     def reset_state(self):
         state = self.root / "_logs" / "proj.log.state.json"
@@ -461,7 +479,13 @@ class SubagentsEndpointTest(ApiFixture):
         und Ausgabe bleiben in ``history[]`` der Zustandsdatei erhalten.
         Fehlerfall: Der abgeschlossene Eintrag erscheint als aktiv oder sein
         Verlauf geht verloren.
+
+        GH-305: Der Attrappenserver liefert jetzt eine echte Session-Liste
+        mit Active-Map, damit der laufende Eintrag weiterhin ``running``
+        projiziert wird (ohne Serverdaten wäre der Status ``unknown``).
+        Dafür muss das Kennwort gesetzt sein, sonst wird nicht angefragt.
         """
+        self.password_private()
         self.start_active_run()
         base_started = int(time.time()) + 5
         finished = {**STATE_FILE["subagents"][0], "started": base_started + 5}
@@ -474,6 +498,12 @@ class SubagentsEndpointTest(ApiFixture):
             "history": [finished],
         }
         self.write_state(state)
+        self.serve_sessions(
+            [{"id": CHILD_RUNNING, "parentID": MAIN_SESSION,
+              "agent": {"name": "general"}, "title": "Sammlung läuft",
+              "time": {"created": 1700000000000, "updated": 1700000000000}}],
+            {CHILD_RUNNING: {"type": "running"}},
+        )
         status, data, raw = self.request("GET", "/api/subagents?name=proj")
         self.assertEqual(status, 200, raw)
         self.assertTrue(data.get("ok"), raw)
@@ -1655,6 +1685,16 @@ class B11FakeOpenCodeHandler(BaseHTTPRequestHandler):
                 payload = {"data": list(reversed(messages or []))}
             self._send_json(200, payload)
             return
+        # GH-305: Optionale Session-Liste/Active-Map für realistische
+        # Subagenten-Projektion; ohne Payloads bleibt „keine Daten“.
+        if self.path.startswith("/api/session/active") and isinstance(
+                self.context.get("active"), dict):
+            self._send_json(200, {"data": self.context["active"]})
+            return
+        if self.path.startswith("/api/session") and isinstance(
+                self.context.get("sessions"), list):
+            self._send_json(200, {"data": self.context["sessions"]})
+            return
         self._send_json(200, {"ok": True})
 
     def do_POST(self):
@@ -1848,6 +1888,14 @@ class B11ApiFixture(unittest.TestCase):
                      Path(self.context["messages_path"])):
             if path.exists():
                 path.unlink()
+        # GH-305: Keine Session-Payloads an den nächsten Test vererben.
+        self.context.pop("sessions", None)
+        self.context.pop("active", None)
+
+    def serve_sessions(self, sessions, active=None):
+        """GH-305: Der Attrappe echte Kind-Sessions und Active-Map geben."""
+        self.context["sessions"] = sessions
+        self.context["active"] = active if active is not None else {}
 
     def register_run(self, state="running"):
         result = subprocess.run([
@@ -2027,13 +2075,24 @@ class SubagentListTest(B11ApiFixture):
         Erwartung: Antwort bleibt unter 8 KiB, enthält keine 1 000 Zeichen
         lange Zeichenkette; Session, Agent und Status sind vorhanden.
         Fehlerfall: Der Prompt reist vollständig durch die API.
+
+        GH-305: Der Attrappenserver meldet das Kind als aktiv, damit der
+        Eintrag trotz fehlendem Abschlussbeleg ``running`` bleibt. Ohne
+        Kennwort würde nicht angefragt und der Status ``unknown`` sein.
         """
+        self.password_private()
         self.register_run("running")
         huge_prompt = "RIESIG-" + ("x" * 200000)
         now = int(time.time())
         entry = self.running_entry("ses_gross", "tester", now + 30)
         entry["prompt"] = huge_prompt
         self.write_state({"session": MAIN_SESSION, "subagents": [entry]})
+        self.serve_sessions(
+            [{"id": "ses_gross", "parentID": MAIN_SESSION,
+              "agent": {"name": "tester"},
+              "time": {"created": 1700000000000, "updated": 1700000000000}}],
+            {"ses_gross": {"type": "running"}},
+        )
 
         status, data, raw = self.get_subagents()
 
@@ -3120,6 +3179,9 @@ class ClearMessageAndRegressionTest(F30ApiFixture):
         Erwartung: ok:false; die Meldung enthält „liegt noch keine Ausgabe
         vor"; das Statusfeld nennt den Eintragsstatus.
         Fehlerfall: Andere oder leere Meldung oder fälschlich ok:true.
+
+        GH-305: Ohne verwertbare Serverdaten ist dieser Status ``unknown``
+        (früher ``running``). Die klare Leer-Meldung bleibt unverändert.
         """
         self.register_run("running")
         self.write_state(entry_output="")
@@ -3133,7 +3195,7 @@ class ClearMessageAndRegressionTest(F30ApiFixture):
         message = self.message_of(data)
         self.assertIn("liegt noch keine Ausgabe vor", message,
                       f"Bestehende Meldung wurde verändert: {message!r}")
-        self.assertEqual("running", str((data or {}).get("status") or ""),
+        self.assertEqual("unknown", str((data or {}).get("status") or ""),
                          raw)
 
     def test_unknown_session_is_rejected_without_a_server_query(self):
@@ -3261,6 +3323,12 @@ class _RunServerHandler(BaseHTTPRequestHandler):
     Anfragen werden nur mit korrekter Basic-Auth
     („opencode:<Kennwort aus credential_path>“) als authentifiziert
     vermerkt.
+
+    GH-305: Mit ``context["paginate"]`` ahmt die Session-Liste opencode v2.5.1
+    nach: ``parentID`` wird gefiltert, ``limit`` begrenzt die Seite und
+    ``cursor`` ist ein Offset-Token; ``cursor.next`` ist nur bei weiteren
+    Seiten gesetzt. Ohne Flag bleibt das Verhalten unverändert (fertige
+    Payloads werden unverändert ausgeliefert).
     """
 
     context = None
@@ -3297,6 +3365,9 @@ class _RunServerHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self._record()
         if self.path == "/api/session/active":
+            if self.context.get("active_fail"):
+                self._send_json(500, {"ok": False})
+                return
             self._send_json(200, self.context.get("active") or {"data": {}})
             return
         if "/message" in self.path:
@@ -3325,9 +3396,41 @@ class _RunServerHandler(BaseHTTPRequestHandler):
             self._send_json(200, payload)
             return
         if self.path.startswith("/api/session"):
-            self._send_json(200, self.context.get("sessions") or {"data": []})
+            if self.context.get("paginate"):
+                self._send_json(200, self._paginated_sessions())
+            else:
+                self._send_json(200, self.context.get("sessions") or {"data": []})
             return
         self._send_json(200, {"ok": True})
+
+    def _paginated_sessions(self):
+        """GH-305: opencode-konforme Session-Seite mit parentID/Cursor."""
+        query = parse_qs(urlparse(self.path).query)
+        try:
+            limit = int(query.get("limit", ["100"])[0])
+        except ValueError:
+            limit = 100
+        limit = max(1, limit)
+        parent = query.get("parentID", [None])[0]
+        cursor = query.get("cursor", [""])[0]
+        try:
+            offset = int(cursor)
+        except ValueError:
+            offset = 0
+        offset = max(0, offset)
+        payload = self.context.get("sessions") or {"data": []}
+        items = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(items, list):
+            items = []
+        if parent:
+            items = [
+                item for item in items
+                if isinstance(item, dict) and item.get("parentID") == parent
+            ]
+        page = items[offset:offset + limit]
+        following = offset + limit
+        next_cursor = str(following) if following < len(items) else None
+        return {"data": page, "cursor": {"next": next_cursor}}
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length") or 0)
@@ -3524,6 +3627,8 @@ class B14ApiFixture(unittest.TestCase):
             "messages": {"data": []},
             "sessions": {"data": []},
             "active": {"data": {}},
+            "paginate": False,
+            "active_fail": False,
         }
         httpd = ThreadingHTTPServer(
             ("127.0.0.1", port),
@@ -3549,6 +3654,14 @@ class B14ApiFixture(unittest.TestCase):
 
     def set_active(self, payload, key="run"):
         self.run_server(key)["context"]["active"] = payload
+
+    def enable_pagination(self, key="run"):
+        """GH-305: Der Attrappenserver liefert Seiten mit cursor.next."""
+        self.run_server(key)["context"]["paginate"] = True
+
+    def fail_active_map(self, key="run"):
+        """GH-305: Nur ``/api/session/active`` ist nicht erreichbar."""
+        self.run_server(key)["context"]["active_fail"] = True
 
     def write_server_file(self, name="proj", url=None, port=None,
                           password_file=None, raw=None):
@@ -3940,6 +4053,9 @@ class WithoutServerFileTest(B14ApiFixture):
         Erwartung: ok:false; Meldung enthält „liegt noch keine Ausgabe
         vor“; das Statusfeld nennt den Eintragsstatus.
         Fehlerfall: fälschliches ok:true, andere oder leere Meldung.
+
+        GH-305: Ohne Serverdatei sind keine Session-Daten verfügbar; der
+        Status ist daher ``unknown`` statt ``running``.
         """
         self.register_run()
         self.write_state(entry_output="")
@@ -3952,7 +4068,7 @@ class WithoutServerFileTest(B14ApiFixture):
         message = self.message_of(data)
         self.assertIn("liegt noch keine Ausgabe vor", message,
                       f"Bestehende Meldung wurde verändert: {message!r}")
-        self.assertEqual("running", str((data or {}).get("status") or ""),
+        self.assertEqual("unknown", str((data or {}).get("status") or ""),
                          raw)
 
     def test_without_password_nothing_is_queried_and_captured_text_remains(self):
@@ -4148,6 +4264,332 @@ class SubagentDiscoveryTest(B14ApiFixture):
             self.assertTrue(
                 entry["auth_ok"],
                 f"Erkennungs-Anfrage ohne password_file-Kennwort: {entry}")
+
+
+class SubagentLivenessProjectionTest(B14ApiFixture):
+    """GH-305: Subagenten-Sichtbarkeit aus Zustandsdatei und Serverlage.
+
+    Die Projektion darf einen bekannten Subagenten nicht aus der Abwesenheit
+    in ``/api/session/active`` heraus löschen, muss aber einen positiv
+    beendeten (outcome/idle) als ``completed`` zeigen und nach Laufende
+    nichts mehr ausliefern.
+    """
+
+    def child(self, times=None, outcome=None, session=CHILD_SESSION_b14):
+        info = {
+            "id": session,
+            "parentID": MAIN_SESSION,
+            "title": "Kindsession",
+            "agent": {"name": "tester"},
+        }
+        if times is not None:
+            info["time"] = times
+        if outcome is not None:
+            info["outcome"] = outcome
+        return info
+
+    def setup_live(self, sessions, active=None):
+        """Aktiver Lauf, Zustandseintrag running, erreichbarer Laufserver."""
+        self.register_run()
+        self.write_state()
+        self.start_run_server()
+        self.set_sessions({"data": sessions})
+        self.set_active({"data": active if active is not None else {}})
+        self.write_server_file()
+
+    def entries_of(self, raw_data):
+        entries = (raw_data or {}).get("subagents")
+        self.assertIsInstance(entries, list, json.dumps(raw_data, ensure_ascii=False))
+        return [entry for entry in entries
+                if entry.get("session") == CHILD_SESSION_b14]
+
+    def test_empty_active_map_keeps_known_child_without_proof(self):
+        """GH-305 AK1: Leere Active-Map löscht den Zustandseintrag nicht.
+
+        Vorbedingung: aktiver Lauf; Zustandsdatei mit laufendem Eintrag
+        ``ses_kind``; Laufserver kennt die Kind-Session in ``/api/session``,
+        führt sie aber nicht in ``/api/session/active``; keine ``idle``-/
+        ``outcome``-Angabe, die einen Abschluss belegt.
+        Aktion: GET /api/subagents.
+        Erwartung: Der Eintrag bleibt sichtbar mit Status ``waiting`` oder
+        ``unknown`` — nicht ``[]`` und nicht ``completed``.
+        Fehlerfall (Ausgangsstand B12/GH-104): Der Eintrag wird aus der
+        aktiven Liste entfernt, weil die Active-Map leer ist.
+        """
+        now_ms = int(time.time() * 1000)
+        self.setup_live(
+            [self.child(times={"created": now_ms, "updated": now_ms})],
+            active={},
+        )
+
+        status, data, raw = self.get_subagents()
+
+        self.assertEqual(200, status, raw)
+        matching = self.entries_of(data)
+        self.assertEqual(1, len(matching), raw)
+        self.assertIn(
+            matching[0].get("status"), ("waiting", "unknown"),
+            "Ohne Abschlussbeleg darf der Eintrag nicht verschwinden oder "
+            "als beendet gelten: " + json.dumps(matching, ensure_ascii=False))
+
+    def test_unreachable_server_keeps_entry_as_unknown(self):
+        """GH-305 AK1 Gegenrichtung: Kein Server ⇒ ``unknown``, nie ``completed``.
+
+        Vorbedingung: aktiver Lauf und laufender Zustandseintrag; die
+        Serverdatei zeigt auf einen nicht erreichbaren Port.
+        Aktion: GET /api/subagents.
+        Erwartung: Der Eintrag bleibt mit Status ``unknown`` erhalten.
+        Fehlerfall (Ausgangsstand): Der Eintrag bleibt ewig ``running`` oder
+        wird aus der Abwesenheit heraus als ``completed`` herabgestuft.
+        """
+        self.register_run()
+        self.write_state()
+        self.write_server_file(
+            url="http://127.0.0.1:1", port=1,
+            password_file=str(self.log_dir / "opencode.password"))
+
+        status, data, raw = self.get_subagents()
+
+        self.assertEqual(200, status, raw)
+        matching = self.entries_of(data)
+        self.assertEqual(1, len(matching), raw)
+        self.assertEqual(
+            "unknown", matching[0].get("status"),
+            "Ohne erreichbaren Server ist der Status unklar, nicht beendet: "
+            + json.dumps(matching, ensure_ascii=False))
+
+    def test_idle_not_before_busy_marks_child_completed_with_ended(self):
+        """GH-305 AK2: ``idle >= busy`` belegt den Abschluss (ended = idle).
+
+        Vorbedingung: aktiver Lauf; Zustandseintrag running; die Kind-Session
+        meldet realistische Epochenmillisekunden ``time.busy=1700000000000``
+        und ``time.idle=1700000005000``, ist nicht aktiv.
+        Aktion: GET /api/subagents.
+        Erwartung: Status ``completed`` und ``ended=1700000005`` (Sekunden).
+        Fehlerfall (Ausgangsstand): Der Eintrag bleibt running oder verschwindet.
+        """
+        self.setup_live(
+            [self.child(times={
+                "created": 1700000000000,
+                "busy": 1700000000000,
+                "idle": 1700000005000,
+            })],
+            active={},
+        )
+
+        status, data, raw = self.get_subagents()
+
+        self.assertEqual(200, status, raw)
+        matching = self.entries_of(data)
+        self.assertEqual(1, len(matching), raw)
+        self.assertEqual(
+            "completed", matching[0].get("status"),
+            "Idle nach Busy ist ein Abschlussbeleg: "
+            + json.dumps(matching, ensure_ascii=False))
+        self.assertEqual(
+            1700000005, matching[0].get("ended"),
+            "ended muss dem idle-Zeitpunkt in Sekunden entsprechen: "
+            + json.dumps(matching, ensure_ascii=False))
+
+    def test_busy_without_idle_marks_child_running(self):
+        """GH-305 AK2 Gegenprobe: ``busy > idle`` belegt laufende Arbeit.
+
+        Vorbedingung: aktiver Lauf; die Kind-Session meldet
+        ``time.busy=1700000005000``, ``time.idle=1700000000000`` (Epochen-ms)
+        und steht nicht in der Active-Map.
+        Aktion: GET /api/subagents.
+        Erwartung: Status ``running`` (positiver Busy-Beleg).
+        Fehlerfall (Ausgangsstand): Der Eintrag wird wegen leerer Active-Map
+        entfernt oder als beendet markiert.
+        """
+        self.setup_live(
+            [self.child(times={
+                "created": 1700000000000,
+                "busy": 1700000005000,
+                "idle": 1700000000000,
+            })],
+            active={},
+        )
+
+        status, data, raw = self.get_subagents()
+
+        self.assertEqual(200, status, raw)
+        matching = self.entries_of(data)
+        self.assertEqual(1, len(matching), raw)
+        self.assertEqual(
+            "running", matching[0].get("status"),
+            "Busy nach Idle spricht für laufende Arbeit: "
+            + json.dumps(matching, ensure_ascii=False))
+
+    def test_succeeded_outcome_marks_child_completed_without_idle(self):
+        """GH-305: ``outcome=succeeded`` beendet die Kind-Session ohne Idle.
+
+        Vorbedingung: aktiver Lauf; die Kind-Session trägt
+        ``outcome="succeeded"``, aber kein ``time.idle``.
+        Aktion: GET /api/subagents.
+        Erwartung: Status ``completed``.
+        Fehlerfall (Ausgangsstand): Ohne Active-Map-Eintrag bleibt der
+        Zustandseintrag running oder verschwindet.
+        """
+        self.setup_live([self.child(outcome="succeeded")], active={})
+
+        status, data, raw = self.get_subagents()
+
+        self.assertEqual(200, status, raw)
+        matching = self.entries_of(data)
+        self.assertEqual(1, len(matching), raw)
+        self.assertEqual(
+            "completed", matching[0].get("status"),
+            "Ein Erfolg ist ein Abschlussbeleg: "
+            + json.dumps(matching, ensure_ascii=False))
+
+    def test_active_running_wins_over_stale_idle(self):
+        """GH-305: Aktiver Lauf schlägt veraltete Idle-Zeitstempel.
+
+        Vorbedingung: aktiver Lauf; die Kind-Session meldet veraltetes
+        ``time.idle=1700000005000`` nach ``time.busy=1700000000000``
+        (Epochen-ms), steht aber weiterhin in ``/api/session/active`` mit
+        ``type=running``.
+        Aktion: GET /api/subagents.
+        Erwartung: Status ``running``; der Live-Aktivstatus gewinnt.
+        Fehlerfall: Der Eintrag wird trotz Aktivität als ``completed`` gezeigt.
+        """
+        self.setup_live(
+            [self.child(times={
+                "created": 1700000000000,
+                "busy": 1700000000000,
+                "idle": 1700000005000,
+            })],
+            active={CHILD_SESSION_b14: {"type": "running"}},
+        )
+
+        status, data, raw = self.get_subagents()
+
+        self.assertEqual(200, status, raw)
+        matching = self.entries_of(data)
+        self.assertEqual(1, len(matching), raw)
+        self.assertEqual(
+            "running", matching[0].get("status"),
+            "Active running muss gegenüber stale idle gewinnen: "
+            + json.dumps(matching, ensure_ascii=False))
+
+    def test_active_map_unavailable_classifies_from_session_proof(self):
+        """GH-305: Active-Map weg, Session-Liste da ⇒ aus time/outcome urteilen.
+
+        Vorbedingung: aktiver Lauf; die Session-Liste ist erreichbar,
+        ``/api/session/active`` antwortet mit 500. Zuerst meldet die
+        Kind-Session ``idle >= busy`` (Abschlussbeleg), danach nur
+        ``created``/``updated`` ohne Beleg.
+        Aktion: Zwei GET /api/subagents.
+        Erwartung: Mit Beleg ``completed``; ohne Beleg ``unknown``. Die
+        fehlende Active-Map allein ist nie ein Abschlussbeleg.
+        Fehlerfall (Ausgangsstand): Der Eintrag wird aus der Liste gelöscht
+        oder bleibt trotz Beleg dauerhaft ``running``.
+        """
+        self.setup_live(
+            [self.child(times={
+                "created": 1700000000000,
+                "busy": 1700000000000,
+                "idle": 1700000005000,
+            })],
+            active={},
+        )
+        self.fail_active_map()
+
+        status, data, raw = self.get_subagents()
+
+        self.assertEqual(200, status, raw)
+        matching = self.entries_of(data)
+        self.assertEqual(1, len(matching), raw)
+        self.assertEqual(
+            "completed", matching[0].get("status"),
+            "Der Idle-Beleg gilt auch ohne Active-Map: "
+            + json.dumps(matching, ensure_ascii=False))
+
+        now_ms = int(time.time() * 1000)
+        self.set_sessions(
+            {"data": [self.child(times={"created": now_ms, "updated": now_ms})]})
+        status, data, raw = self.get_subagents()
+
+        self.assertEqual(200, status, raw)
+        matching = self.entries_of(data)
+        self.assertEqual(1, len(matching), raw)
+        self.assertEqual(
+            "unknown", matching[0].get("status"),
+            "Ohne Active-Map und ohne Beleg ist der Status unklar: "
+            + json.dumps(matching, ensure_ascii=False))
+
+    def test_child_on_second_session_page_is_found(self):
+        """GH-305: Die Session-Liste wird paginiert (cursor.next).
+
+        Vorbedingung: aktiver Lauf; der Laufserver liefert 150 Kind-Sessions,
+        von denen nur die ersten 100 auf Seite 1 liegen; das gesuchte Kind
+        ``ses_page_120`` liegt auf Seite 2. Der Attrappenserver filtert nach
+        ``parentID`` und liefert ``cursor.next``.
+        Aktion: GET /api/subagents.
+        Erwartung: Das Kind auf Seite 2 wird gefunden; mindestens zwei
+        Session-Anfragen (mit ``cursor``) gingen an den Laufserver.
+        Fehlerfall (Ausgangsstand): Ohne Pagination fehlt das Kind und die
+        Karte bleibt dauerhaft stehen.
+        """
+        target = "ses_page_120"
+        now_ms = int(time.time() * 1000)
+        sessions = [
+            self.child(
+                times={"created": now_ms, "updated": now_ms},
+                session="ses_page_%03d" % index,
+            )
+            for index in range(150)
+        ]
+        self.register_run()
+        (self.log_dir / "proj.log.state.json").write_text(
+            json.dumps({"session": MAIN_SESSION, "subagents": []},
+                       ensure_ascii=False), encoding="utf-8")
+        self.start_run_server()
+        self.set_sessions({"data": sessions})
+        self.set_active({"data": {target: {"type": "running"}}})
+        self.enable_pagination()
+        self.write_server_file()
+
+        status, data, raw = self.get_subagents()
+
+        self.assertEqual(200, status, raw)
+        entries = (data or {}).get("subagents") or []
+        found = [entry for entry in entries if entry.get("session") == target]
+        self.assertTrue(
+            found, "Das Kind auf Seite 2 fehlt: " + json.dumps(data, ensure_ascii=False))
+        session_requests = [
+            entry["path"] for entry in self.run_server_requests()
+            if entry["path"].startswith("/api/session?")
+        ]
+        self.assertGreaterEqual(
+            len(session_requests), 2,
+            "Die Session-Liste wurde nicht paginiert: " + str(session_requests))
+        self.assertTrue(
+            any("cursor=" in path for path in session_requests),
+            "Es wurde kein cursor.next verwendet: " + str(session_requests))
+
+    def test_inactive_run_returns_no_subagents(self):
+        """GH-305: Nach Laufende erscheint kein Subagent mehr.
+
+        Vorbedingung: Zustandsdatei mit laufendem Eintrag; der
+        Laufregistereintrag ist bereits beendet (``stopped``).
+        Aktion: GET /api/subagents.
+        Erwartung: ``subagents: []``.
+        Fehlerfall: Ein Überbleibsel früherer Läufe taucht wieder auf.
+        """
+        self.register_run(state="stopped")
+        self.write_state()
+        self.start_run_server()
+        self.set_sessions({"data": [self.child()]})
+        self.set_active({"data": {CHILD_SESSION_b14: {"type": "running"}}})
+        self.write_server_file()
+
+        status, data, raw = self.get_subagents()
+
+        self.assertEqual(200, status, raw)
+        self.assertEqual([], (data or {}).get("subagents"), raw)
+        self.assertFalse((data or {}).get("running"), raw)
 
 
 class TwoProjectsTest(B14ApiFixture):
