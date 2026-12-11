@@ -18,7 +18,7 @@ import hashlib
 import json
 import os
 
-from vibe import vibe_harness, vibe_paths, vibe_projects, vibe_runs, vibe_storage
+from vibe import vibe_harness, vibe_paths, vibe_projects, vibe_runs, vibe_storage, vibe_tickets
 
 STEP_IDS = ("systemcheck", "opencode", "security", "workspace", "project", "package")
 STEP_STATES = ("open", "done", "skipped", "error", "waiting")
@@ -365,6 +365,21 @@ def _package_probe(paths):
             "state": "done",
             "code": "package_ok",
             "params": {},
+            "message": "Mindestens ein Arbeitspaket ist vorhanden.",
+            "hint": "",
+        }
+    count = 0
+    for project in vibe_projects.project_map().values():
+        try:
+            tickets = vibe_tickets.load(project)
+        except (ValueError, OSError, vibe_storage.StorageError):
+            continue
+        count += sum(1 for record in tickets if record.get("state") != "draft")
+    if count:
+        return {
+            "state": "done",
+            "code": "package_ok",
+            "params": {"count": count},
             "message": "Mindestens ein Arbeitspaket ist vorhanden.",
             "hint": "",
         }

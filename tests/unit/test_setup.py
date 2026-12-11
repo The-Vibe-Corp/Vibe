@@ -578,6 +578,80 @@ class SetupApiTest(unittest.TestCase):
         self.assertEqual("unknown_action", error["code"])
         self.assertTrue(error["message"])
 
+    def package_step(self, tickets, runs=()):
+        """Legt ein Projekt mit Tickets/Läufen an und liest den Paketschritt.
+
+        ``scan`` aktualisiert den Projekt-Cache des Servers, damit die neue
+        Projektdatei in ``/api/setup`` berücksichtigt wird.
+        """
+        project = self.root / "paketprojekt"
+        (project / ".vibe").mkdir(parents=True, exist_ok=True)
+        (project / ".vibe" / "project.env").write_text(
+            "TYPE=generic\n", encoding="utf-8")
+        (project / ".vibe" / "tickets.json").write_text(
+            json.dumps({"version": 1, "tickets": list(tickets)},
+                       ensure_ascii=False),
+            encoding="utf-8",
+        )
+        runs_path = self.runtime / "runs.json"
+        if runs:
+            runs_path.write_text(
+                json.dumps({"runs": list(runs)}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+        else:
+            runs_path.unlink(missing_ok=True)
+
+        status, body = self.request("POST", "/api/roots", {"action": "scan"})
+        self.assertEqual(200, status, body)
+        status, body = self.request("GET", "/api/setup")
+        self.assertEqual(200, status, body)
+        steps = {step["id"]: step for step in json.loads(body)["steps"]}
+        return steps["package"]
+
+    def test_package_step_is_done_with_an_open_ticket(self):
+        """Vorbedingung: Projekt mit genau einem Ticket im Zustand ``open``.
+
+        Aktion: GET ``/api/setup`` nach ``scan``.
+        Erwartung: Schritt ``package`` ist ``done`` — das erste Arbeitspaket
+        ist angelegt, auch ohne gestarteten Lauf.
+        """
+        step = self.package_step([{
+            "id": "AP1", "title": "Erstes Paket", "type": "feature",
+            "state": "open", "description": "Ziel und Kriterium",
+        }])
+
+        self.assertEqual("done", step["state"], step)
+
+    def test_package_step_stays_open_with_only_a_draft_ticket(self):
+        """Vorbedingung: Projekt mit einem Ticket im Zustand ``draft``.
+
+        Aktion: GET ``/api/setup`` nach ``scan``.
+        Erwartung: Schritt ``package`` bleibt ``open``; ein Entwurf zählt
+        nicht als erstes Arbeitspaket.
+        """
+        step = self.package_step([{
+            "id": "AP1", "title": "Entwurf", "type": "feature",
+            "state": "draft", "description": "Noch nicht freigegeben",
+        }])
+
+        self.assertEqual("open", step["state"], step)
+
+    def test_package_step_stays_done_with_a_started_run(self):
+        """Vorbedingung: kein Ticket, aber ein Eintrag im Laufregister.
+
+        Aktion: GET ``/api/setup`` nach ``scan``.
+        Erwartung: Schritt ``package`` bleibt ``done`` (Regression zum
+        bisherigen Erkennungsweg über ``RunRegistry``).
+        """
+        step = self.package_step([], runs=[{
+            "id": "lauf-1", "project": str(self.root / "paketprojekt"),
+            "name": "paketprojekt", "key": "paketprojekt", "agent": "test-agent",
+            "state": "running", "started": "2026-01-01T00:00:00+00:00",
+        }])
+
+        self.assertEqual("done", step["state"], step)
+
 
 if __name__ == "__main__":
     unittest.main()

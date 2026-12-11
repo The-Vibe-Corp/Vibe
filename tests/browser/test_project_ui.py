@@ -2799,7 +2799,9 @@ class DescriptionTest(F33ProjectBrowserTest):
     def test_step_status_reports_filled_and_open_steps(self):
         """Vorbedingung: ``ziel`` ist gefüllt, ``nutzer`` ist offen.
 
-        Erwartung: ``div[data-nv-guide-progress]`` nennt „1 von 8 ausgefüllt“;
+        Erwartung: ``div[data-nv-guide-progress]`` nennt „1/6 Pflichtschritte“
+        (englisch „1/6 required steps“); nur Pflichtschritte zählen in den
+        Fortschritt, optionale Schritte erscheinen weiter in der Liste.
         ``nav[data-nv-guide-nav]`` mit je Schritt ``button[data-nv-guide-step]``
         und übersetztem Namen; es existiert keine Status-Pille
         (``span[data-nv-step-status]``) mehr; der Klick auf den Schritt-Knopf
@@ -2810,8 +2812,9 @@ class DescriptionTest(F33ProjectBrowserTest):
         progress.wait_for(state="visible", timeout=20000)
         progress_text = progress.inner_text() or ""
         self.assertRegex(
-            progress_text, re.compile(r"^1 of 8 filled"),
-            "Die Fortschrittsanzeige nennt nicht „1 von 8 ausgefüllt“: "
+            progress_text,
+            re.compile(r"^1/6\s+(Pflichtschritte|required steps)", re.I),
+            "Die Fortschrittsanzeige nennt nicht „1/6 Pflichtschritte“: "
             + repr(progress_text))
         nav = panel.locator("nav[data-nv-guide-nav]")
         nav.wait_for(state="visible", timeout=20000)
@@ -2865,8 +2868,9 @@ class DescriptionTest(F33ProjectBrowserTest):
 
         Aktion: Antwort eintragen, ``button[data-nv-answer-save]`` klicken.
         Erwartung: Kein Voll-Neurender (dieselbe Schritt-DOM bleibt bestehen,
-        kein Skelett), Toast, Fortschritt wechselt auf „2 of 8 filled“, die
-        Antwort bleibt im Feld, ``/api/guide`` meldet den Schritt als gefüllt.
+        kein Skelett), Toast, Fortschritt wechselt auf „2/6 Pflichtschritte“
+        (englisch „2/6 required steps“), die Antwort bleibt im Feld,
+        ``/api/guide`` meldet den Schritt als gefüllt.
         """
         panel = self.open_description()
         field = panel.locator("textarea[data-nv-answer-field='nutzer']")
@@ -2876,8 +2880,9 @@ class DescriptionTest(F33ProjectBrowserTest):
         progress = panel.locator("div[data-nv-guide-progress]")
         progress_text_before = progress.inner_text() or ""
         self.assertRegex(
-            progress_text_before, re.compile(r"^1 of 8 filled"),
-            "Vorbedingung: Der Fortschritt nennt nicht „1 of 8 ausgefüllt“: "
+            progress_text_before,
+            re.compile(r"^1/6\s+(Pflichtschritte|required steps)", re.I),
+            "Vorbedingung: Der Fortschritt nennt nicht „1/6 Pflichtschritte“: "
             + repr(progress_text_before))
         field.fill("Antwort-4711: Die Zielgruppe sind Tester.")
         step.locator("button[data-nv-answer-save]").click()
@@ -2888,11 +2893,12 @@ class DescriptionTest(F33ProjectBrowserTest):
             message="Das Speichern der Antwort bestätigt nicht: "
                     + repr(self.toast_text()))
         self.wait_until(
-            lambda: re.search(r"^2 of 8 filled", progress.inner_text() or "",
-                              re.I) is not None,
+            lambda: re.search(
+                r"^2/6\s+(Pflichtschritte|required steps)",
+                progress.inner_text() or "", re.I) is not None,
             timeout=20,
             message="Der Fortschritt wechselt nach dem Speichern nicht auf "
-                    "„2 of 8 ausgefüllt“: " + repr(progress.inner_text()))
+                    "„2/6 Pflichtschritte“: " + repr(progress.inner_text()))
         self.assertEqual(
             "1", step.get_attribute("data-test-sentinel"),
             "Die Ansicht wurde vollständig neu gerendert (Schritt-DOM ersetzt)")

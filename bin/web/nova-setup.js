@@ -167,6 +167,85 @@ var NV_DOCTOR_LABELS_EN = {git: 'git',
   disk_home: 'Free space in the home folder'
 };
 
+/* GH-292: stabile Fehlercodes der Entwicklungsordner-Aktionen. Die Texte
+   werden über den Code gewählt, nie über den gelieferten Anzeigetext; ohne
+   passenden Code bleibt die Servermeldung über ``bt`` sichtbar. */
+var NV_WORKSPACE_ERRORS = {
+  path_required: 'Pfad fehlt.',
+  path_too_broad: 'Der Pfad {{path}} ist zu allgemein. Wähle einen Entwicklungsordner.',
+  path_not_found: 'Der Ordner existiert nicht: {{path}}',
+  workspace_not_removable: 'Der Standardordner kann nicht entfernt werden.'
+};
+
+var NV_PROJECT_ERRORS = {
+  name_required: 'Name fehlt.',
+  name_invalid: 'Nur a–z, 0–9 und - erlaubt.',
+  type_unknown: 'Unbekannter Projekttyp.',
+  project_exists: 'Ein Projekt mit diesem Namen gibt es bereits.'
+};
+
+/* GH-292: ein Satz je Projekttyp. Unbekannte Servertypen (z. B. rebuild)
+   bekommen den neutralen Rückfalltext. openwrt wird nur angeboten, wenn der
+   Server den Typ in ``/api/types`` führt. */
+var NV_PROJECT_TYPE_DESCRIPTIONS = {
+  generic: 'Ein allgemeines Projekt ohne besondere Vorgaben.',
+  web: 'Eine Web-Oberfläche mit einem Server und statischen Dateien.',
+  android: 'Eine Android-App mit Gradle-Build und einem Testgerät.',
+  docker: 'Eine Anwendung im Container mit einem Dockerfile.',
+  openwrt: 'Eine OpenWrt-Firmware oder ein Router-Paket für eingebettete Geräte.'
+};
+
+/* GH-292: Vorlagen für das erste Arbeitspaket. Die Texte sind deutsche
+   Quellschlüssel und werden beim Einsetzen in die aktuelle UI-Sprache
+   übersetzt; gespeichert wird danach exakt der Inhalt der Felder. */
+var NV_PACKAGE_TEMPLATES = {
+  generic: {
+    title: 'Erste Schritte im Projekt',
+    goal: 'Das Projekt startet mit einem kleinen, sichtbaren Ergebnis.',
+    criteria: [
+      'Die wichtigsten Befehle sind in der README beschrieben.',
+      'Die Prüfungen laufen ohne Fehler.',
+      'Die Änderung ist im Repository sichtbar.'
+    ]
+  },
+  web: {
+    title: 'Startseite prüfen',
+    goal: 'Die Web-Oberfläche lädt zuverlässig und zeigt auf kleinen und großen Bildschirmen alle Inhalte.',
+    criteria: [
+      'Die Startseite lädt ohne Serverfehler.',
+      'Die Seite ist bei 390 Pixel Breite ohne horizontales Scrollen nutzbar.',
+      'Die wichtigsten Bedienelemente sind per Tastatur erreichbar.'
+    ]
+  },
+  android: {
+    title: 'App-Start prüfen',
+    goal: 'Die Android-App startet auf einem Testgerät, und die erste Ansicht lädt ohne Absturz.',
+    criteria: [
+      'Der Startbildschirm erscheint nach dem Start.',
+      'Die App stürzt beim Wechsel der Ansicht nicht ab.',
+      'Der Build läuft ohne Fehler.'
+    ]
+  },
+  docker: {
+    title: 'Container-Start prüfen',
+    goal: 'Der Container baut und startet, und die Anwendung antwortet auf die erste Anfrage.',
+    criteria: [
+      'Das Image baut ohne Fehler.',
+      'Der Container startet und bleibt aktiv.',
+      'Die Anwendung antwortet auf die Prüfanfrage.'
+    ]
+  },
+  openwrt: {
+    title: 'Gerät nach dem Update prüfen',
+    goal: 'Die Firmware startet auf dem Testgerät, und die Netzwerkverbindung steht.',
+    criteria: [
+      'Das Gerät startet nach dem Update ohne Fehlermeldung.',
+      'Die Netzwerkverbindung ist erreichbar.',
+      'Die wichtigsten Einstellungen bleiben erhalten.'
+    ]
+  }
+};
+
 /* Genau eine aktive Assistenten-Ansicht darf auf visibilitychange reagieren. */
 var NV_SETUP_ACTIVE = null;
 
@@ -402,6 +481,69 @@ function nvSecurityView(answer) {
   return null;
 }
 
+/* GH-292: Fehlerantworten defensiv lesen. Die stabile Kennung kann am
+   geworfenen Fehler, im Antwortkörper oder im ``error``-Objekt stehen; der
+   Text bleibt nur der Rückfall. */
+function nvSetupErrorInfo(answer, error) {
+  var payload = answer && typeof answer === 'object' ? answer : {};
+  var detail = payload.error && typeof payload.error === 'object'
+    ? payload.error : {};
+  var thrown = error && typeof error === 'object' ? error : {};
+  return {
+    code: String(thrown.code || detail.code || payload.code || ''),
+    message: String(thrown.message || detail.message || payload.message
+      || (typeof payload.error === 'string' ? payload.error : '')
+      || (typeof error === 'string' ? error : '')),
+    params: Object.assign({}, thrown.params || {}, detail.params || {},
+      payload.params || {})
+  };
+}
+
+function nvSetupErrorMessage(answer, error, codes, fallbackParams) {
+  var info = nvSetupErrorInfo(answer, error);
+  var params = Object.assign({}, fallbackParams || {}, info.params || {});
+  if (info.code && codes && codes[info.code]) {
+    return tr(codes[info.code], params);
+  }
+  if (info.message) return bt(info.message);
+  return tr('Die Aktion ist fehlgeschlagen.');
+}
+
+/* Pfade werden nie übersetzt; nur der Betriebssystem-Zweig ändert den Wert. */
+function nvSetupExamplePath() {
+  var agent = String((typeof navigator !== 'undefined' && navigator.userAgent)
+    || '');
+  if (/windows/i.test(agent)) return 'C:\\Users\\user\\Entwicklung';
+  if (/mac os x|macintosh/i.test(agent)) return '/Users/user/Entwicklung';
+  return '/home/user/Entwicklung';
+}
+
+function nvSetupTypeName(item) {
+  if (typeof item === 'string') return item;
+  if (!item || typeof item !== 'object') return '';
+  return String(item.type || item.name || '');
+}
+
+function nvSetupTypeDescription(type) {
+  var value = String(type || '');
+  if (NV_PROJECT_TYPE_DESCRIPTIONS[value]) {
+    return tr(NV_PROJECT_TYPE_DESCRIPTIONS[value]);
+  }
+  return tr('Ein Projekt vom Typ {{type}}.', {type: value || 'generic'});
+}
+
+function nvSetupPackageTemplate(type) {
+  var value = String(type || '');
+  var template = NV_PACKAGE_TEMPLATES[value] || NV_PACKAGE_TEMPLATES.generic;
+  return {
+    title: String(tr(template.title)),
+    goal: String(tr(template.goal)),
+    criteria: template.criteria.map(function (line) {
+      return String(tr(line));
+    }).join('\n')
+  };
+}
+
 /* Gemeinsame Text-Helfer für die Startseite (nova-home.js lädt früher, ruft
    sie aber erst nach dem Boot auf). */
 NV.setup = {
@@ -438,6 +580,35 @@ NV.views.setup = function setup(context, token) {
   var securityError = '';
   var securityBusy = false;
   var securityProject = '';
+  /* GH-292: gemeinsame Projektliste für Run, Projekt- und Paketschritt. */
+  var projects = [];
+  var types = [];
+  var metaLoaded = false;
+  var metaLoading = false;
+  var metaError = '';
+  var selectedProject = '';
+  /* Entwicklungsordner. */
+  var roots = null;
+  var rootsLoading = false;
+  var rootsError = '';
+  var workspaceError = '';
+  var workspaceBusy = false;
+  var rootDraft = '';
+  /* Erstes Projekt. */
+  var projectNameDraft = '';
+  var projectTypeDraft = '';
+  var projectNameTouched = false;
+  var projectError = '';
+  var projectBusy = false;
+  /* Erstes Arbeitspaket. */
+  var packageDraft = {title: '', goal: '', criteria: ''};
+  var packageErrors = {title: '', goal: '', criteria: ''};
+  var packageServerError = '';
+  var packageResult = null;
+  var packageBusy = false;
+  /* Run. */
+  var runErrorState = null;
+  var runBusy = false;
 
   function stepEntry(id) {
     var steps = (state && state.steps) || [];
@@ -463,7 +634,16 @@ NV.views.setup = function setup(context, token) {
     'data-nv-setup-run-hint': '', 'data-nv-step': 'opencode',
     href: '#/setup/opencode'},
     tr('Zuerst Schritt 2 (OpenCode) einrichten.'));
+  var runNote = el('div', {class: 'nv-setup-run-note',
+    'data-nv-setup-run-explanation': ''},
+    el('p', {}, tr('Der Agent arbeitet in einem eigenen Arbeitsordner und Branch.')),
+    el('p', {}, tr('Die Prüfungen laufen automatisch gegen das Ergebnis.')),
+    el('p', {}, tr('Am Ende wird zusammengeführt – per Merge oder Pull Request.')));
+  var runError = el('div', {class: 'nv-form-error nv-setup-run-error',
+    'data-nv-setup-run-error': '', role: 'alert',
+    'aria-live': 'assertive', hidden: ''});
   var runRow = el('div', {class: 'nv-setup-run'}, run, runHint);
+  var runArea = el('div', {class: 'nv-setup-run-area'}, runNote, runRow, runError);
 
   NV_SETUP_STEPS.forEach(function (id) {
     var tab = el('button', {class: 'nv-setup-step', type: 'button',
@@ -477,7 +657,7 @@ NV.views.setup = function setup(context, token) {
   });
 
   var root = el('section', {class: 'nv-setup', 'data-nv-setup': ''},
-    title, progress, tablist, panel, runRow);
+    title, progress, tablist, panel, runArea);
 
   function updateTabs() {
     NV_SETUP_STEPS.forEach(function (id) {
@@ -1573,6 +1753,627 @@ NV.views.setup = function setup(context, token) {
     }
   }
 
+  /* ---------- GH-292: gemeinsame Projektliste und Run ---------- */
+  function ensureSelectedProject() {
+    var names = projects.map(function (row) {
+      return String((row && row.name) || '');
+    });
+    if (names.indexOf(selectedProject) === -1) {
+      selectedProject = names[0] || '';
+    }
+    return selectedProject;
+  }
+
+  function selectedProjectName() {
+    return ensureSelectedProject();
+  }
+
+  function drawRunError() {
+    runError.replaceChildren();
+    if (!runErrorState) {
+      runError.setAttribute('hidden', '');
+      return;
+    }
+    runError.removeAttribute('hidden');
+    runError.append(el('p', {}, runErrorState.message));
+    if (runErrorState.project) {
+      runError.append(el('a', {class: 'nv-opencode-link',
+        'data-nv-run-settings': '',
+        href: '#/project/' + encodeURIComponent(runErrorState.project)
+          + '/settings'}, tr('Zu den Einstellungen')));
+    }
+  }
+
+  function showRunError(message, project) {
+    runErrorState = {message: message, project: String(project || '')};
+    drawRunError();
+  }
+
+  function clearRunError() {
+    runErrorState = null;
+    drawRunError();
+  }
+
+  function verificationError() {
+    return tr('Verifikation ist nicht konfiguriert. Setze VERIFY_PACKAGE oder VERIFY_FULL in .vibe/project.env.');
+  }
+
+  async function startRun() {
+    if (run.disabled || runBusy || NV.stale(token)) return;
+    var name = selectedProjectName();
+    if (!name) {
+      showRunError(tr('Kein Projekt vorhanden.'));
+      return;
+    }
+    runBusy = true;
+    try {
+      var detail = await api('/api/project?name=' + encodeURIComponent(name));
+      if (NV.stale(token)) return;
+      var verify = detail && detail.verify_scripts
+        && typeof detail.verify_scripts === 'object'
+        ? detail.verify_scripts : {};
+      if (verify.package_ok === false) {
+        showRunError(verificationError(), name);
+        return;
+      }
+      var answer = await api('/api/run', {name: name});
+      if (NV.stale(token)) return;
+      if (answer && answer.ok) {
+        clearRunError();
+        NV.navigate('#/project/' + encodeURIComponent(name) + '/output');
+        return;
+      }
+      var info = nvSetupErrorInfo(answer, null);
+      if (info.code === 'verify_not_configured') {
+        showRunError(verificationError(), name);
+      } else {
+        showRunError(nvSetupErrorMessage(answer, null, null, {}));
+      }
+    } catch (error) {
+      if (NV.stale(token) || (error && error.status === 403)) return;
+      var thrown = nvSetupErrorInfo(null, error);
+      if (thrown.code === 'verify_not_configured') {
+        showRunError(verificationError(), name);
+      } else {
+        showRunError(nvSetupErrorMessage(null, error, null, {}));
+      }
+    } finally {
+      runBusy = false;
+      if (!NV.stale(token)) updateRun();
+    }
+  }
+
+  async function loadMeta() {
+    if (NV.stale(token) || metaLoading) return;
+    metaLoading = true;
+    metaError = '';
+    try {
+      try {
+        var projectRows = await api('/api/projects');
+        if (NV.stale(token)) return;
+        projects = Array.isArray(projectRows) ? projectRows : [];
+      } catch (error) {
+        if (NV.stale(token) || (error && error.status === 403)) return;
+        projects = [];
+        metaError = tr('Projekte konnten nicht geladen werden.');
+      }
+      try {
+        var serverTypes = await api('/api/types');
+        if (NV.stale(token)) return;
+        var list = Array.isArray(serverTypes) ? serverTypes
+          : (Array.isArray(serverTypes && serverTypes.types)
+            ? serverTypes.types : []);
+        types = [];
+        list.forEach(function (item) {
+          var name = nvSetupTypeName(item);
+          if (name && types.indexOf(name) === -1) types.push(name);
+        });
+      } catch (error) {
+        if (NV.stale(token) || (error && error.status === 403)) return;
+        types = [];
+        if (!metaError) {
+          metaError = tr('Projekttypen konnten nicht geladen werden.');
+        }
+      }
+      if (!types.length) types = ['generic'];
+      metaLoaded = true;
+      ensureSelectedProject();
+    } finally {
+      metaLoading = false;
+      if (!NV.stale(token)) {
+        updateRun();
+        if (selected === 'project') renderProjectPanel();
+        if (selected === 'package') renderPackagePanel();
+      }
+    }
+  }
+
+  /* ---------- GH-292: Entwicklungsordner ---------- */
+  function setupField(id, labelKey, control, errorNode, hintNode) {
+    var nodes = [el('label', {for: id}, tr(labelKey)), control];
+    if (hintNode) nodes.push(hintNode);
+    if (errorNode) nodes.push(errorNode);
+    return el('div', {class: 'nv-setup-field'}, nodes);
+  }
+
+  function workspaceProjectCount(n) {
+    return Number(n) === 1
+      ? tr('{{n}} Projekt', {n: n})
+      : tr('{{n}} Projekte', {n: n});
+  }
+
+  function workspaceRootRow(row) {
+    var path = String((row && row.path) || '');
+    var fixed = !!(row && row.fixed);
+    var count = Array.isArray(row && row.projects) ? row.projects.length : 0;
+    var nodes = [
+      el('code', {class: 'nv-workspace-root-path', title: path}, path),
+      el('span', {class: 'nv-workspace-root-meta'},
+        workspaceProjectCount(count))
+    ];
+    if (fixed) {
+      nodes.push(el('span', {class: 'nv-pill nv-type',
+        'data-nv-workspace-fixed': ''}, tr('Standardordner')));
+    } else {
+      nodes.push(el('button', {class: 'nv-btn nv-ghost nv-compact',
+        type: 'button', 'data-nv-workspace-remove': '',
+        'aria-label': tr('Ordner entfernen'), title: tr('Ordner entfernen'),
+        on: {click: function () { workspaceAction('remove', path); }}},
+        tr('Entfernen')));
+    }
+    return el('div', {class: 'nv-workspace-root-row',
+      'data-nv-workspace-root': path}, nodes);
+  }
+
+  function renderWorkspacePanel() {
+    var example = nvSetupExamplePath();
+    var input = el('input', {id: 'nv-workspace-path', type: 'text',
+      'data-nv-workspace-input': '', value: rootDraft,
+      placeholder: example,
+      'aria-describedby': 'nv-workspace-example nv-workspace-error'});
+    input.addEventListener('input', function () {
+      rootDraft = input.value;
+    });
+    var add = el('button', {class: 'nv-btn nv-primary', type: 'button',
+      'data-nv-workspace-add': '',
+      on: {click: function () { workspaceAction('add', input.value); }}},
+      tr('Hinzufügen'));
+    add.disabled = workspaceBusy;
+    var scan = el('button', {class: 'nv-btn', type: 'button',
+      'data-nv-workspace-scan': '',
+      on: {click: function () { workspaceAction('scan', ''); }}},
+      tr('Neu einlesen'));
+    scan.disabled = workspaceBusy;
+    var errorNode = el('p', {class: 'nv-form-error nv-workspace-error',
+      id: 'nv-workspace-error', 'data-nv-workspace-error': '',
+      role: 'alert', 'aria-live': 'assertive'}, workspaceError);
+    if (!workspaceError) errorNode.setAttribute('hidden', '');
+    var parts = [
+      el('h2', {}, tr('Entwicklungsordner')),
+      el('p', {class: 'nv-workspace-explanation',
+        'data-nv-workspace-explanation': ''},
+        tr('Vibe sucht dort nach Git-Projekten. Es führt keine Befehle aus und löscht nichts. Entfernen aus der Liste löscht keine Dateien.')),
+      el('p', {class: 'nv-workspace-example', id: 'nv-workspace-example',
+        'data-nv-workspace-example': ''},
+        tr('Beispiel: {{path}}', {path: example}))
+    ];
+    if (rootsError) parts.push(el('p', {class: 'nv-form-error',
+      'data-nv-workspace-load-error': ''}, rootsError));
+    if (!roots) {
+      if (!rootsError) {
+        parts.push(el('p', {class: 'nv-muted',
+          'data-nv-workspace-loading': ''}, tr('Lade Entwicklungsordner …')));
+      }
+    } else if (!roots.length) {
+      parts.push(el('p', {class: 'nv-muted',
+        'data-nv-workspace-empty': ''},
+        tr('Noch kein Entwicklungsordner eingebunden.')));
+    } else {
+      parts.push(el('div', {class: 'nv-workspace-roots',
+        'data-nv-workspace-roots': ''}, roots.map(workspaceRootRow)));
+    }
+    parts.push(setupField('nv-workspace-path', 'Ordner hinzufügen', input));
+    parts.push(el('div', {class: 'nv-setup-actions'},
+      add, scan));
+    parts.push(errorNode);
+    parts.push(setupFooter());
+    panel.replaceChildren(el('div', {class: 'nv-workspace',
+      'data-nv-workspace': ''}, parts));
+  }
+
+  async function loadRoots() {
+    if (NV.stale(token) || rootsLoading) return;
+    rootsLoading = true;
+    try {
+      var payload = await api('/api/roots');
+      if (NV.stale(token)) return;
+      if (Array.isArray(payload)) roots = payload;
+      else if (payload && Array.isArray(payload.roots)) roots = payload.roots;
+      else roots = [];
+      rootsError = '';
+    } catch (error) {
+      if (NV.stale(token) || (error && error.status === 403)) return;
+      rootsError = tr('Entwicklungsordner konnten nicht geladen werden.');
+    } finally {
+      rootsLoading = false;
+      if (!NV.stale(token) && selected === 'workspace') {
+        renderWorkspacePanel();
+      }
+    }
+  }
+
+  async function workspaceAction(action, path) {
+    if (workspaceBusy || NV.stale(token)) return;
+    var target = String(path == null ? rootDraft : path).trim();
+    if (action === 'add' && !target) {
+      workspaceError = tr(NV_WORKSPACE_ERRORS.path_required, {path: target});
+      if (selected === 'workspace') renderWorkspacePanel();
+      return;
+    }
+    workspaceBusy = true;
+    workspaceError = '';
+    if (selected === 'workspace') renderWorkspacePanel();
+    try {
+      var body = {action: action};
+      if (action !== 'scan') body.path = target;
+      var answer = await api('/api/roots', body);
+      if (NV.stale(token)) return;
+      if (!answer || answer.ok === false) {
+        workspaceError = nvSetupErrorMessage(answer, null,
+          NV_WORKSPACE_ERRORS, {path: target});
+      } else if (action === 'add') {
+        rootDraft = '';
+      }
+    } catch (error) {
+      if (NV.stale(token) || (error && error.status === 403)) return;
+      workspaceError = nvSetupErrorMessage(null, error, NV_WORKSPACE_ERRORS,
+        {path: target});
+    } finally {
+      workspaceBusy = false;
+      if (!NV.stale(token)) {
+        await loadRoots();
+        await syncOnce();
+      }
+    }
+  }
+
+  /* ---------- GH-292: Erstes Projekt ---------- */
+  function projectNameError(value) {
+    var name = String(value == null ? '' : value).trim();
+    if (!name) return 'Name fehlt.';
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) {
+      return 'Nur a–z, 0–9 und - erlaubt.';
+    }
+    return '';
+  }
+
+  function renderProjectPanel() {
+    ensureSelectedProject();
+    if (types.indexOf(projectTypeDraft) === -1) {
+      projectTypeDraft = types.indexOf('generic') !== -1
+        ? 'generic' : (types[0] || 'generic');
+    }
+    var nameInput = el('input', {id: 'nv-project-name', type: 'text',
+      'data-nv-project-name': '', autocomplete: 'off',
+      value: projectNameDraft, 'aria-invalid': 'false',
+      placeholder: tr('projektname (a-z, 0-9, -)'),
+      'aria-describedby': 'nv-project-name-error'});
+    var nameError = el('p', {class: 'nv-setup-inline-error',
+      id: 'nv-project-name-error', 'data-nv-project-error': '',
+      'data-nv-project-name-error': '', role: 'status',
+      'aria-live': 'polite'});
+    var typeSelect = el('select', {id: 'nv-project-type',
+      'data-nv-project-type': '',
+      'aria-describedby': 'nv-project-type-description',
+      on: {change: function () {
+        projectTypeDraft = typeSelect.value;
+        setTx(typeDescription, nvSetupTypeDescription(projectTypeDraft));
+      }}});
+    types.forEach(function (type) {
+      typeSelect.append(el('option', {value: type},
+        type + ' — ' + String(nvSetupTypeDescription(type))));
+    });
+    typeSelect.value = projectTypeDraft;
+    var typeDescription = el('p', {class: 'nv-setup-type-description',
+      id: 'nv-project-type-description',
+      'data-nv-project-type-description': ''},
+      nvSetupTypeDescription(projectTypeDraft));
+    var create = el('button', {class: 'nv-btn nv-primary', type: 'button',
+      'data-nv-project-create': '',
+      on: {click: function () { createProject(); }}},
+      tr('Projekt anlegen'));
+    create.disabled = !!(projectBusy || !types.length);
+
+    function applyNameError() {
+      var key = projectNameError(nameInput.value);
+      setTx(nameError, key ? tr(key) : '');
+      nameInput.setAttribute('aria-invalid', key ? 'true' : 'false');
+      return key;
+    }
+
+    nameInput.addEventListener('input', function () {
+      projectNameDraft = nameInput.value;
+      projectError = '';
+      if (projectNameTouched || String(projectNameDraft).trim() !== '') {
+        applyNameError();
+      }
+    });
+    nameInput.addEventListener('blur', function () {
+      projectNameTouched = true;
+      applyNameError();
+    });
+    if (projectError) {
+      setTx(nameError, projectError);
+      nameInput.setAttribute('aria-invalid', 'true');
+    } else if (projectNameTouched) {
+      applyNameError();
+    }
+
+    var parts = [el('h2', {}, tr('Erstes Projekt'))];
+    if (metaError) parts.push(el('p', {class: 'nv-form-error',
+      'data-nv-project-meta-error': ''}, metaError));
+    if (!metaLoaded && metaLoading) {
+      parts.push(el('p', {class: 'nv-muted', 'data-nv-project-loading': ''},
+        tr('Lade Projekte …')));
+    }
+    parts.push(setupField('nv-project-name', 'Name', nameInput, nameError));
+    parts.push(setupField('nv-project-type', 'Typ', typeSelect,
+      null, typeDescription));
+    parts.push(el('div', {class: 'nv-setup-actions'}, create));
+    parts.push(setupFooter());
+    panel.replaceChildren(el('div', {class: 'nv-first-project',
+      'data-nv-first-project': ''}, parts));
+  }
+
+  async function createProject() {
+    if (projectBusy || NV.stale(token)) return;
+    var value = String(projectNameDraft || '').trim();
+    projectNameTouched = true;
+    var key = projectNameError(value);
+    if (key) {
+      projectError = tr(key);
+      if (selected === 'project') renderProjectPanel();
+      return;
+    }
+    projectError = '';
+    projectBusy = true;
+    if (selected === 'project') renderProjectPanel();
+    try {
+      var answer = await api('/api/new', {name: value,
+        type: projectTypeDraft || 'generic'});
+      if (NV.stale(token)) return;
+      if (answer && answer.ok) {
+        NV.navigate('#/project/' + encodeURIComponent(value) + '/assistant');
+        return;
+      }
+      projectError = nvSetupErrorMessage(answer, null, NV_PROJECT_ERRORS, {});
+    } catch (error) {
+      if (NV.stale(token) || (error && error.status === 403)) return;
+      projectError = nvSetupErrorMessage(null, error, NV_PROJECT_ERRORS, {});
+    } finally {
+      projectBusy = false;
+      if (!NV.stale(token) && selected === 'project') renderProjectPanel();
+    }
+  }
+
+  /* ---------- GH-292: Erstes Arbeitspaket ---------- */
+  function packageValues() {
+    return {
+      title: String(packageDraft.title || '').trim(),
+      goal: String(packageDraft.goal || '').trim(),
+      criteria: String(packageDraft.criteria || '')
+    };
+  }
+
+  function packageCriteriaLines(text) {
+    return String(text || '').split(/\r?\n/).map(function (line) {
+      return line.trim();
+    }).filter(function (line) { return !!line; });
+  }
+
+  function packageValidate() {
+    var values = packageValues();
+    return {
+      title: values.title ? '' : 'Titel fehlt.',
+      goal: values.goal ? '' : 'Ziel fehlt.',
+      criteria: packageCriteriaLines(values.criteria).length
+        ? '' : 'Mindestens ein Akzeptanzkriterium fehlt.'
+    };
+  }
+
+  function packageErrorNode(key, field) {
+    var attrs = {class: 'nv-setup-inline-error',
+      id: 'nv-package-' + field + '-error', role: 'status',
+      'aria-live': 'polite'};
+    attrs['data-nv-package-' + field + '-error'] = '';
+    var node = el('p', attrs);
+    if (packageErrors[key]) setTx(node, tr(packageErrors[key]));
+    return node;
+  }
+
+  function applyPackageError(key, node, input) {
+    var message = packageErrors[key] ? tr(packageErrors[key]) : '';
+    setTx(node, message);
+    input.setAttribute('aria-invalid', message ? 'true' : 'false');
+  }
+
+  function packageTicketId(answer) {
+    if (!answer || typeof answer !== 'object') return '';
+    var direct = answer.id || answer.ticket_id
+      || (answer.ticket && answer.ticket.id) || '';
+    if (direct) return String(direct);
+    var match = String(answer.message || '').match(/^([A-Za-z0-9][\w.-]*)\s/);
+    return match ? match[1] : '';
+  }
+
+  function renderPackagePanel() {
+    var projectName = selectedProjectName();
+    var projectSelect = el('select', {id: 'nv-package-project',
+      'data-nv-package-project': '',
+      on: {change: function () {
+        selectedProject = projectSelect.value;
+        updateRun();
+        renderPackagePanel();
+      }}});
+    projects.forEach(function (row) {
+      var name = String((row && row.name) || '');
+      projectSelect.append(el('option', {value: name}, name));
+    });
+    projectSelect.value = projectName;
+    projectSelect.disabled = !projects.length;
+
+    var titleInput = el('input', {id: 'nv-package-title', type: 'text',
+      'data-nv-package-title': '', value: packageDraft.title,
+      'aria-describedby': 'nv-package-title-error'});
+    var goalInput = el('textarea', {id: 'nv-package-goal',
+      'data-nv-package-goal': '', value: packageDraft.goal,
+      'aria-describedby': 'nv-package-goal-error'});
+    var criteriaInput = el('textarea', {id: 'nv-package-criteria',
+      'data-nv-package-criteria': '', value: packageDraft.criteria,
+      'aria-describedby': 'nv-package-criteria-error nv-package-criteria-hint'});
+    var titleError = packageErrorNode('title', 'title');
+    var goalError = packageErrorNode('goal', 'goal');
+    var criteriaError = packageErrorNode('criteria', 'criteria');
+    [['title', titleInput], ['goal', goalInput],
+      ['criteria', criteriaInput]].forEach(function (pair) {
+      var key = pair[0];
+      var input = pair[1];
+      input.setAttribute('aria-invalid',
+        packageErrors[key] ? 'true' : 'false');
+      input.addEventListener('input', function () {
+        packageDraft[key] = input.value;
+        var check = packageValidate();
+        packageErrors[key] = check[key];
+        if (key === 'title') applyPackageError(key, titleError, titleInput);
+        if (key === 'goal') applyPackageError(key, goalError, goalInput);
+        if (key === 'criteria') {
+          applyPackageError(key, criteriaError, criteriaInput);
+        }
+        if (packageServerError) {
+          packageServerError = '';
+          if (serverError) {
+            serverError.textContent = '';
+            serverError.setAttribute('hidden', '');
+          }
+        }
+      });
+    });
+
+    var serverError = el('p', {class: 'nv-form-error',
+      id: 'nv-package-error', 'data-nv-package-error': '',
+      role: 'alert', 'aria-live': 'assertive'}, packageServerError);
+    if (!packageServerError) serverError.setAttribute('hidden', '');
+    var hint = el('p', {class: 'nv-muted nv-setup-hint',
+      id: 'nv-package-criteria-hint',
+      'data-nv-package-criteria-hint': ''},
+      tr('Ein Akzeptanzkriterium pro Zeile.'));
+    var template = el('button', {class: 'nv-btn', type: 'button',
+      'data-nv-package-template': '',
+      on: {click: function () { applyPackageTemplate(projectName); }}},
+      tr('Vorlage einsetzen'));
+    template.disabled = packageBusy;
+    var save = el('button', {class: 'nv-btn nv-primary', type: 'button',
+      'data-nv-package-save': '',
+      on: {click: function () { savePackage(projectName); }}},
+      tr('Arbeitspaket anlegen'));
+    save.disabled = !!(packageBusy || !projects.length);
+
+    var parts = [el('h2', {}, tr('Erstes Arbeitspaket'))];
+    if (metaError) parts.push(el('p', {class: 'nv-form-error',
+      'data-nv-package-meta-error': ''}, metaError));
+    if (!projects.length) {
+      parts.push(el('p', {class: 'nv-muted', 'data-nv-package-no-project': ''},
+        tr('Noch kein Projekt vorhanden.')));
+    }
+    parts.push(setupField('nv-package-project', 'Projekt', projectSelect));
+    parts.push(el('div', {class: 'nv-setup-actions'}, template));
+    parts.push(setupField('nv-package-title', 'Titel', titleInput, titleError));
+    parts.push(setupField('nv-package-goal', 'Ziel', goalInput, goalError));
+    parts.push(setupField('nv-package-criteria', 'Akzeptanzkriterien',
+      criteriaInput, criteriaError, hint));
+    parts.push(el('div', {class: 'nv-setup-actions'}, save));
+    if (packageResult) {
+      parts.push(el('p', {class: 'nv-opencode-result',
+        'data-nv-package-result': ''}, packageResult));
+    }
+    parts.push(serverError);
+    parts.push(setupFooter());
+    panel.replaceChildren(el('div', {class: 'nv-first-package',
+      'data-nv-first-package': ''}, parts));
+  }
+
+  function applyPackageTemplate(projectName) {
+    var record = null;
+    for (var index = 0; index < projects.length; index += 1) {
+      if (String((projects[index] && projects[index].name) || '')
+          === projectName) {
+        record = projects[index];
+        break;
+      }
+    }
+    var template = nvSetupPackageTemplate(record && record.type);
+    packageDraft = {title: template.title, goal: template.goal,
+      criteria: template.criteria};
+    packageErrors = {title: '', goal: '', criteria: ''};
+    packageServerError = '';
+    if (selected === 'package') renderPackagePanel();
+  }
+
+  async function savePackage(projectName) {
+    if (packageBusy || NV.stale(token)) return;
+    var values = packageValues();
+    packageErrors = packageValidate();
+    var first = packageErrors.title || packageErrors.goal
+      || packageErrors.criteria;
+    if (first) {
+      packageServerError = tr(first);
+      if (selected === 'package') renderPackagePanel();
+      return;
+    }
+    if (!projectName) {
+      packageServerError = tr('Projekt fehlt.');
+      if (selected === 'package') renderPackagePanel();
+      return;
+    }
+    var lines = packageCriteriaLines(values.criteria);
+    var description = values.goal + '\n\n' + lines.map(function (line) {
+      return '- [ ] ' + line;
+    }).join('\n');
+    packageBusy = true;
+    packageServerError = '';
+    if (selected === 'package') renderPackagePanel();
+    var saved = false;
+    try {
+      var answer = await api('/api/ticket', {
+        name: projectName,
+        action: 'add',
+        title: values.title,
+        description: description,
+        type: 'task',
+        state: 'open'
+      });
+      if (NV.stale(token)) return;
+      if (answer && answer.ok) {
+        var id = packageTicketId(answer);
+        packageResult = id
+          ? tr('Arbeitspaket {{id}} angelegt.', {id: id})
+          : tr('Arbeitspaket angelegt.');
+        saved = true;
+      } else {
+        packageServerError = nvSetupErrorMessage(answer, null, null, {});
+      }
+    } catch (error) {
+      if (NV.stale(token) || (error && error.status === 403)) return;
+      packageServerError = nvSetupErrorMessage(null, error, null, {});
+    } finally {
+      packageBusy = false;
+      if (!NV.stale(token)) {
+        if (selected === 'package') renderPackagePanel();
+        if (saved) await syncOnce();
+      }
+    }
+  }
+
   /* ---------- ON-1: generisches Panel für die übrigen Schritte ---------- */
   function renderGenericPanel() {
     var entry = stepEntry(selected);
@@ -1622,18 +2423,37 @@ NV.views.setup = function setup(context, token) {
       renderSecurityPanel();
       return;
     }
+    if (selected === 'workspace') {
+      renderWorkspacePanel();
+      return;
+    }
+    if (selected === 'project') {
+      renderProjectPanel();
+      return;
+    }
+    if (selected === 'package') {
+      renderPackagePanel();
+      return;
+    }
     renderGenericPanel();
   }
 
-  function updateRun() {
+  function openCodeReady() {
     var stepDone = stepEntry('opencode').state === 'done';
     /* Fail closed: Ohne geladenen OpenCode-Zustand oder bei einem Ladefehler
        bleibt Run deaktiviert. Nur C oder F gelten als bereit; der GH-289-
        Schrittzustand allein genügt nicht. */
     var overall = opencode ? String(opencode.state || '') : '';
-    var ready = stepDone && !opencodeError && !!opencode
+    return stepDone && !opencodeError && !!opencode
       && (overall === 'F' || overall === 'C');
-    run.disabled = !ready;
+  }
+
+  function updateRun() {
+    var ready = openCodeReady();
+    ensureSelectedProject();
+    /* GH-292: Ein Run braucht zusätzlich ein Projekt. Der OpenCode-Hinweis
+       bleibt unabhängig davon nur bei fehlender OpenCode-Bereitschaft sichtbar. */
+    run.disabled = !(ready && projects.length > 0);
     runHint.hidden = ready;
   }
 
@@ -1664,6 +2484,8 @@ NV.views.setup = function setup(context, token) {
     if (id === 'opencode') loadOpenCode();
     if (id === 'systemcheck') loadSystemcheck();
     if (id === 'security') loadSecurity();
+    if (id === 'workspace') loadRoots();
+    if ((id === 'project' || id === 'package') && !metaLoaded) loadMeta();
     if (focus) tabs[id].focus();
     if (updateHash) {
       var hash = '#/setup/' + id;
@@ -1720,9 +2542,10 @@ NV.views.setup = function setup(context, token) {
     /* Der OpenCode-Zustand wird bei jedem Assistenten-Laden geholt, nicht nur
        auf dem OpenCode-Tab. Sonst bliebe ``opencode`` auf dem Standard-Tab
        null und Run könnte fälschlich allein über den GH-289-Schritt freigeben. */
-    var tasks = [syncOnce(), loadOpenCode()];
+    var tasks = [syncOnce(), loadOpenCode(), loadMeta()];
     if (selected === 'systemcheck') tasks.push(loadSystemcheck());
     if (selected === 'security') tasks.push(loadSecurity());
+    if (selected === 'workspace') tasks.push(loadRoots());
     pendingSync = Promise.all(tasks);
     return pendingSync;
   }
@@ -1752,9 +2575,7 @@ NV.views.setup = function setup(context, token) {
 
   run.addEventListener('click', function () {
     if (run.disabled) return;
-    // Der eigentliche Start läuft im Projektassistenten; der Assistent führt
-    // zur Startseite mit den vorhandenen Projekten zurück.
-    NV.navigate('#/');
+    startRun();
   });
 
   document.getElementById('nv-main').replaceChildren(root);
@@ -1952,7 +2773,84 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Erkannte Distribution: {{distro}}': 'Detected distribution: {{distro}}',
       'Ich verstehe, dass Agenten ohne Sandbox ohne Schreibgrenze laufen.': 'I understand that agents run without a write boundary when no sandbox is active.',
       'Zustimmung gespeichert am {{date}}': 'Consent saved on {{date}}',
-      'Die Sandbox sorgt dafür, dass der KI-Agent nur in deinem Projektordner schreiben kann. Lesen und Netzwerk bleiben erlaubt.': 'The sandbox ensures that the AI agent can only write inside your project folder. Reading and network remain allowed.'
+      'Die Sandbox sorgt dafür, dass der KI-Agent nur in deinem Projektordner schreiben kann. Lesen und Netzwerk bleiben erlaubt.': 'The sandbox ensures that the AI agent can only write inside your project folder. Reading and network remain allowed.',
+      'Vibe sucht dort nach Git-Projekten. Es führt keine Befehle aus und löscht nichts. Entfernen aus der Liste löscht keine Dateien.': 'Vibe looks there for Git projects. It runs no commands and deletes nothing. Removing a folder from the list does not delete any files.',
+      'Beispiel: {{path}}': 'Example: {{path}}',
+      'Ordner hinzufügen': 'Add folder',
+      'Hinzufügen': 'Add',
+      'Ordner entfernen': 'Remove folder',
+      'Entfernen': 'Remove',
+      'Standardordner': 'Default folder',
+      '{{n}} Projekt': '{{n}} project',
+      '{{n}} Projekte': '{{n}} projects',
+      'Neu einlesen': 'Scan again',
+      'Lade Entwicklungsordner …': 'Loading development folders …',
+      'Entwicklungsordner konnten nicht geladen werden.': 'Development folders could not be loaded.',
+      'Noch kein Entwicklungsordner eingebunden.': 'No development folder is connected yet.',
+      'Pfad fehlt.': 'Path missing.',
+      'Der Pfad {{path}} ist zu allgemein. Wähle einen Entwicklungsordner.': 'The path {{path}} is too broad. Choose a development folder.',
+      'Der Ordner existiert nicht: {{path}}': 'The folder does not exist: {{path}}',
+      'Der Standardordner kann nicht entfernt werden.': 'The default folder cannot be removed.',
+      'Name': 'Name',
+      'Typ': 'Type',
+      'projektname (a-z, 0-9, -)': 'project name (a-z, 0-9, -)',
+      'Projekt anlegen': 'Create project',
+      'Name fehlt.': 'Name missing.',
+      'Nur a–z, 0–9 und - erlaubt.': 'Only a–z, 0–9 and - allowed.',
+      'Unbekannter Projekttyp.': 'Unknown project type.',
+      'Ein Projekt mit diesem Namen gibt es bereits.': 'A project with this name already exists.',
+      'Lade Projekte …': 'Loading projects …',
+      'Projekte konnten nicht geladen werden.': 'Projects could not be loaded.',
+      'Projekttypen konnten nicht geladen werden.': 'Project types could not be loaded.',
+      'Ein allgemeines Projekt ohne besondere Vorgaben.': 'A general project without special requirements.',
+      'Eine Web-Oberfläche mit einem Server und statischen Dateien.': 'A web interface with a server and static files.',
+      'Eine Android-App mit Gradle-Build und einem Testgerät.': 'An Android app with a Gradle build and a test device.',
+      'Eine Anwendung im Container mit einem Dockerfile.': 'An application in a container with a Dockerfile.',
+      'Eine OpenWrt-Firmware oder ein Router-Paket für eingebettete Geräte.': 'OpenWrt firmware or a router package for embedded devices.',
+      'Ein Projekt vom Typ {{type}}.': 'A project of type {{type}}.',
+      'Titel': 'Title',
+      'Ziel': 'Goal',
+      'Akzeptanzkriterien': 'Acceptance criteria',
+      'Ein Akzeptanzkriterium pro Zeile.': 'One acceptance criterion per line.',
+      'Vorlage einsetzen': 'Insert template',
+      'Arbeitspaket anlegen': 'Create work package',
+      'Titel fehlt.': 'Title missing.',
+      'Ziel fehlt.': 'Goal missing.',
+      'Mindestens ein Akzeptanzkriterium fehlt.': 'At least one acceptance criterion is missing.',
+      'Projekt fehlt.': 'Project missing.',
+      'Arbeitspaket {{id}} angelegt.': 'Work package {{id}} created.',
+      'Arbeitspaket angelegt.': 'Work package created.',
+      'Der Agent arbeitet in einem eigenen Arbeitsordner und Branch.': 'The agent works in its own working folder and branch.',
+      'Die Prüfungen laufen automatisch gegen das Ergebnis.': 'The checks run automatically against the result.',
+      'Am Ende wird zusammengeführt – per Merge oder Pull Request.': 'At the end it is merged – via merge or pull request.',
+      'Verifikation ist nicht konfiguriert. Setze VERIFY_PACKAGE oder VERIFY_FULL in .vibe/project.env.': 'Verification is not configured. Set VERIFY_PACKAGE or VERIFY_FULL in .vibe/project.env.',
+      'Zu den Einstellungen': 'Open settings',
+      'Kein Projekt vorhanden.': 'No project available.',
+      'Erste Schritte im Projekt': 'First steps in the project',
+      'Das Projekt startet mit einem kleinen, sichtbaren Ergebnis.': 'The project starts with a small, visible result.',
+      'Die wichtigsten Befehle sind in der README beschrieben.': 'The most important commands are described in the README.',
+      'Die Prüfungen laufen ohne Fehler.': 'The checks run without errors.',
+      'Die Änderung ist im Repository sichtbar.': 'The change is visible in the repository.',
+      'Startseite prüfen': 'Check the home page',
+      'Die Web-Oberfläche lädt zuverlässig und zeigt auf kleinen und großen Bildschirmen alle Inhalte.': 'The web interface loads reliably and shows all content on small and large screens.',
+      'Die Startseite lädt ohne Serverfehler.': 'The home page loads without a server error.',
+      'Die Seite ist bei 390 Pixel Breite ohne horizontales Scrollen nutzbar.': 'The page is usable at 390 pixels wide without horizontal scrolling.',
+      'Die wichtigsten Bedienelemente sind per Tastatur erreichbar.': 'The most important controls are reachable by keyboard.',
+      'App-Start prüfen': 'Check app start',
+      'Die Android-App startet auf einem Testgerät, und die erste Ansicht lädt ohne Absturz.': 'The Android app starts on a test device, and the first view loads without a crash.',
+      'Der Startbildschirm erscheint nach dem Start.': 'The start screen appears after launch.',
+      'Die App stürzt beim Wechsel der Ansicht nicht ab.': 'The app does not crash when switching views.',
+      'Der Build läuft ohne Fehler.': 'The build runs without errors.',
+      'Container-Start prüfen': 'Check container start',
+      'Der Container baut und startet, und die Anwendung antwortet auf die erste Anfrage.': 'The container builds and starts, and the application answers the first request.',
+      'Das Image baut ohne Fehler.': 'The image builds without errors.',
+      'Der Container startet und bleibt aktiv.': 'The container starts and stays active.',
+      'Die Anwendung antwortet auf die Prüfanfrage.': 'The application answers the check request.',
+      'Gerät nach dem Update prüfen': 'Check the device after the update',
+      'Die Firmware startet auf dem Testgerät, und die Netzwerkverbindung steht.': 'The firmware starts on the test device, and the network connection works.',
+      'Das Gerät startet nach dem Update ohne Fehlermeldung.': 'The device starts after the update without an error message.',
+      'Die Netzwerkverbindung ist erreichbar.': 'The network connection is reachable.',
+      'Die wichtigsten Einstellungen bleiben erhalten.': 'The most important settings are preserved.'
     },
     de: {
       'Einrichtung': 'Einrichtung',
@@ -2130,7 +3028,84 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Erkannte Distribution: {{distro}}': 'Erkannte Distribution: {{distro}}',
       'Ich verstehe, dass Agenten ohne Sandbox ohne Schreibgrenze laufen.': 'Ich verstehe, dass Agenten ohne Sandbox ohne Schreibgrenze laufen.',
       'Zustimmung gespeichert am {{date}}': 'Zustimmung gespeichert am {{date}}',
-      'Die Sandbox sorgt dafür, dass der KI-Agent nur in deinem Projektordner schreiben kann. Lesen und Netzwerk bleiben erlaubt.': 'Die Sandbox sorgt dafür, dass der KI-Agent nur in deinem Projektordner schreiben kann. Lesen und Netzwerk bleiben erlaubt.'
+      'Die Sandbox sorgt dafür, dass der KI-Agent nur in deinem Projektordner schreiben kann. Lesen und Netzwerk bleiben erlaubt.': 'Die Sandbox sorgt dafür, dass der KI-Agent nur in deinem Projektordner schreiben kann. Lesen und Netzwerk bleiben erlaubt.',
+      'Vibe sucht dort nach Git-Projekten. Es führt keine Befehle aus und löscht nichts. Entfernen aus der Liste löscht keine Dateien.': 'Vibe sucht dort nach Git-Projekten. Es führt keine Befehle aus und löscht nichts. Entfernen aus der Liste löscht keine Dateien.',
+      'Beispiel: {{path}}': 'Beispiel: {{path}}',
+      'Ordner hinzufügen': 'Ordner hinzufügen',
+      'Hinzufügen': 'Hinzufügen',
+      'Ordner entfernen': 'Ordner entfernen',
+      'Entfernen': 'Entfernen',
+      'Standardordner': 'Standardordner',
+      '{{n}} Projekt': '{{n}} Projekt',
+      '{{n}} Projekte': '{{n}} Projekte',
+      'Neu einlesen': 'Neu einlesen',
+      'Lade Entwicklungsordner …': 'Lade Entwicklungsordner …',
+      'Entwicklungsordner konnten nicht geladen werden.': 'Entwicklungsordner konnten nicht geladen werden.',
+      'Noch kein Entwicklungsordner eingebunden.': 'Noch kein Entwicklungsordner eingebunden.',
+      'Pfad fehlt.': 'Pfad fehlt.',
+      'Der Pfad {{path}} ist zu allgemein. Wähle einen Entwicklungsordner.': 'Der Pfad {{path}} ist zu allgemein. Wähle einen Entwicklungsordner.',
+      'Der Ordner existiert nicht: {{path}}': 'Der Ordner existiert nicht: {{path}}',
+      'Der Standardordner kann nicht entfernt werden.': 'Der Standardordner kann nicht entfernt werden.',
+      'Name': 'Name',
+      'Typ': 'Typ',
+      'projektname (a-z, 0-9, -)': 'projektname (a-z, 0-9, -)',
+      'Projekt anlegen': 'Projekt anlegen',
+      'Name fehlt.': 'Name fehlt.',
+      'Nur a–z, 0–9 und - erlaubt.': 'Nur a–z, 0–9 und - erlaubt.',
+      'Unbekannter Projekttyp.': 'Unbekannter Projekttyp.',
+      'Ein Projekt mit diesem Namen gibt es bereits.': 'Ein Projekt mit diesem Namen gibt es bereits.',
+      'Lade Projekte …': 'Lade Projekte …',
+      'Projekte konnten nicht geladen werden.': 'Projekte konnten nicht geladen werden.',
+      'Projekttypen konnten nicht geladen werden.': 'Projekttypen konnten nicht geladen werden.',
+      'Ein allgemeines Projekt ohne besondere Vorgaben.': 'Ein allgemeines Projekt ohne besondere Vorgaben.',
+      'Eine Web-Oberfläche mit einem Server und statischen Dateien.': 'Eine Web-Oberfläche mit einem Server und statischen Dateien.',
+      'Eine Android-App mit Gradle-Build und einem Testgerät.': 'Eine Android-App mit Gradle-Build und einem Testgerät.',
+      'Eine Anwendung im Container mit einem Dockerfile.': 'Eine Anwendung im Container mit einem Dockerfile.',
+      'Eine OpenWrt-Firmware oder ein Router-Paket für eingebettete Geräte.': 'Eine OpenWrt-Firmware oder ein Router-Paket für eingebettete Geräte.',
+      'Ein Projekt vom Typ {{type}}.': 'Ein Projekt vom Typ {{type}}.',
+      'Titel': 'Titel',
+      'Ziel': 'Ziel',
+      'Akzeptanzkriterien': 'Akzeptanzkriterien',
+      'Ein Akzeptanzkriterium pro Zeile.': 'Ein Akzeptanzkriterium pro Zeile.',
+      'Vorlage einsetzen': 'Vorlage einsetzen',
+      'Arbeitspaket anlegen': 'Arbeitspaket anlegen',
+      'Titel fehlt.': 'Titel fehlt.',
+      'Ziel fehlt.': 'Ziel fehlt.',
+      'Mindestens ein Akzeptanzkriterium fehlt.': 'Mindestens ein Akzeptanzkriterium fehlt.',
+      'Projekt fehlt.': 'Projekt fehlt.',
+      'Arbeitspaket {{id}} angelegt.': 'Arbeitspaket {{id}} angelegt.',
+      'Arbeitspaket angelegt.': 'Arbeitspaket angelegt.',
+      'Der Agent arbeitet in einem eigenen Arbeitsordner und Branch.': 'Der Agent arbeitet in einem eigenen Arbeitsordner und Branch.',
+      'Die Prüfungen laufen automatisch gegen das Ergebnis.': 'Die Prüfungen laufen automatisch gegen das Ergebnis.',
+      'Am Ende wird zusammengeführt – per Merge oder Pull Request.': 'Am Ende wird zusammengeführt – per Merge oder Pull Request.',
+      'Verifikation ist nicht konfiguriert. Setze VERIFY_PACKAGE oder VERIFY_FULL in .vibe/project.env.': 'Verifikation ist nicht konfiguriert. Setze VERIFY_PACKAGE oder VERIFY_FULL in .vibe/project.env.',
+      'Zu den Einstellungen': 'Zu den Einstellungen',
+      'Kein Projekt vorhanden.': 'Kein Projekt vorhanden.',
+      'Erste Schritte im Projekt': 'Erste Schritte im Projekt',
+      'Das Projekt startet mit einem kleinen, sichtbaren Ergebnis.': 'Das Projekt startet mit einem kleinen, sichtbaren Ergebnis.',
+      'Die wichtigsten Befehle sind in der README beschrieben.': 'Die wichtigsten Befehle sind in der README beschrieben.',
+      'Die Prüfungen laufen ohne Fehler.': 'Die Prüfungen laufen ohne Fehler.',
+      'Die Änderung ist im Repository sichtbar.': 'Die Änderung ist im Repository sichtbar.',
+      'Startseite prüfen': 'Startseite prüfen',
+      'Die Web-Oberfläche lädt zuverlässig und zeigt auf kleinen und großen Bildschirmen alle Inhalte.': 'Die Web-Oberfläche lädt zuverlässig und zeigt auf kleinen und großen Bildschirmen alle Inhalte.',
+      'Die Startseite lädt ohne Serverfehler.': 'Die Startseite lädt ohne Serverfehler.',
+      'Die Seite ist bei 390 Pixel Breite ohne horizontales Scrollen nutzbar.': 'Die Seite ist bei 390 Pixel Breite ohne horizontales Scrollen nutzbar.',
+      'Die wichtigsten Bedienelemente sind per Tastatur erreichbar.': 'Die wichtigsten Bedienelemente sind per Tastatur erreichbar.',
+      'App-Start prüfen': 'App-Start prüfen',
+      'Die Android-App startet auf einem Testgerät, und die erste Ansicht lädt ohne Absturz.': 'Die Android-App startet auf einem Testgerät, und die erste Ansicht lädt ohne Absturz.',
+      'Der Startbildschirm erscheint nach dem Start.': 'Der Startbildschirm erscheint nach dem Start.',
+      'Die App stürzt beim Wechsel der Ansicht nicht ab.': 'Die App stürzt beim Wechsel der Ansicht nicht ab.',
+      'Der Build läuft ohne Fehler.': 'Der Build läuft ohne Fehler.',
+      'Container-Start prüfen': 'Container-Start prüfen',
+      'Der Container baut und startet, und die Anwendung antwortet auf die erste Anfrage.': 'Der Container baut und startet, und die Anwendung antwortet auf die erste Anfrage.',
+      'Das Image baut ohne Fehler.': 'Das Image baut ohne Fehler.',
+      'Der Container startet und bleibt aktiv.': 'Der Container startet und bleibt aktiv.',
+      'Die Anwendung antwortet auf die Prüfanfrage.': 'Die Anwendung antwortet auf die Prüfanfrage.',
+      'Gerät nach dem Update prüfen': 'Gerät nach dem Update prüfen',
+      'Die Firmware startet auf dem Testgerät, und die Netzwerkverbindung steht.': 'Die Firmware startet auf dem Testgerät, und die Netzwerkverbindung steht.',
+      'Das Gerät startet nach dem Update ohne Fehlermeldung.': 'Das Gerät startet nach dem Update ohne Fehlermeldung.',
+      'Die Netzwerkverbindung ist erreichbar.': 'Die Netzwerkverbindung ist erreichbar.',
+      'Die wichtigsten Einstellungen bleiben erhalten.': 'Die wichtigsten Einstellungen bleiben erhalten.'
     }
   });
 }

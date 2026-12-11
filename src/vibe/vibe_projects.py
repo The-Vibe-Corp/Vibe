@@ -48,6 +48,16 @@ WRITE_DIRS_DEFAULT = "/tmp/opencode"
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
+
+class RootPathError(ValueError):
+    """Ungültiger Entwicklungsordner mit stabilem Fehlercode."""
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
 _pm: dict[str, Any] = {}
 
 
@@ -415,13 +425,16 @@ def root_add(path):
     vibe_paths.current()
     text = (path or "").strip() if isinstance(path, str) else ""
     if not text:
-        raise ValueError("Pfad fehlt")
+        raise RootPathError("path_required", "Pfad fehlt")
     p = os.path.abspath(os.path.expanduser(text))
     real = _real(p)
     if real in {_real(x) for x in BAD_ROOTS} or real == _real(os.path.expanduser("~")):
-        raise ValueError("Pfad zu allgemein, bitte einen Entwicklungsordner wählen: " + p)
+        raise RootPathError(
+            "path_too_broad",
+            "Pfad zu allgemein, bitte einen Entwicklungsordner wählen: " + p,
+        )
     if not os.path.isdir(p):
-        raise ValueError("Ordner existiert nicht: " + p)
+        raise RootPathError("path_not_found", "Ordner existiert nicht: " + p)
     if real == _real(vibe_paths.current().workspace):
         _pm.clear()
         return vibe_paths.current().workspace
@@ -442,11 +455,13 @@ def root_remove(path):
     vibe_paths.current()
     text = (path or "").strip() if isinstance(path, str) else ""
     if not text:
-        raise ValueError("Pfad fehlt")
+        raise RootPathError("path_required", "Pfad fehlt")
     p = os.path.abspath(os.path.expanduser(text))
     real = _real(p)
     if real == _real(vibe_paths.current().workspace):
-        raise ValueError("Der Standardordner kann nicht entfernt werden.")
+        raise RootPathError(
+            "workspace_not_removable", "Der Standardordner kann nicht entfernt werden."
+        )
     before = vibe_storage.read_snapshot(vibe_paths.current().conf_file)
     extra = conf_extra()
     remaining = [x for x in extra if _real(x) != real]

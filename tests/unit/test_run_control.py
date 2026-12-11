@@ -4344,6 +4344,78 @@ class WebRunApiTest(unittest.TestCase):
         self.assertEqual(len(sessions), 1, self.tmux_records())
         self.assertNotIn("VIBE_KEEP_CHANGES=1", sessions[0])
 
+    def _write_project_env_without_verify(self, *removed_keys):
+        """Schreibt ``project.env`` ohne die genannten Prüfvariablen zurück."""
+        path = self.project / ".vibe" / "project.env"
+        original = path.read_bytes()
+        self.addCleanup(path.write_bytes, original)
+        kept = [
+            line
+            for line in original.decode("utf-8").splitlines()
+            if not any(line.strip().startswith(key + "=") for key in removed_keys)
+        ]
+        path.write_text("\n".join(kept) + "\n", encoding="utf-8")
+
+    def test_api_run_without_verification_config_is_rejected(self):
+        """Vorbedingung: ``project.env`` ohne VERIFY_PACKAGE/VERIFY_FULL.
+
+        Aktion: POST ``/api/run`` mit ``{"name": "proj"}``.
+        Erwartung: HTTP 400, ``ok:false`` und ``error.code``
+        ``verify_not_configured``. Die Meldung nennt ``.vibe/project.env``
+        sowie ``VERIFY_PACKAGE`` oder ``VERIFY_FULL``; es startet kein Lauf.
+        """
+        self._write_project_env_without_verify("VERIFY_PACKAGE", "VERIFY_FULL")
+
+        status, body = self.request("POST", "/api/run", {"name": "proj"})
+
+        self.assertEqual(400, status, body)
+        data = json.loads(body)
+        self.assertFalse(data.get("ok"), data)
+        self.assertEqual(
+            "verify_not_configured", data.get("error", {}).get("code"), body)
+        message = str(data.get("message") or "")
+        self.assertIn(".vibe/project.env", message)
+        self.assertTrue(
+            "VERIFY_PACKAGE" in message or "VERIFY_FULL" in message,
+            "Die Meldung nennt keine Prüfvariable: " + repr(message),
+        )
+        self.assertEqual([], self.new_sessions(),
+                         "Ohne Prüfkonfiguration wurde trotzdem ein Lauf gestartet")
+
+    def test_api_run_with_package_verification_config_is_allowed(self):
+        """Vorbedingung: ``project.env`` mit nur VERIFY_PACKAGE.
+
+        Aktion: POST ``/api/run`` mit ``{"name": "proj"}``.
+        Erwartung: kein ``verify_not_configured``; die Anfrage wird mit 200
+        ``ok:true`` angenommen und startet genau einen (Attrappen-)Lauf.
+        """
+        self._write_project_env_without_verify("VERIFY_FULL")
+
+        status, body = self.request("POST", "/api/run", {"name": "proj"})
+
+        self.assertEqual(200, status, body)
+        data = json.loads(body)
+        self.assertTrue(data.get("ok"), data)
+        self.assertNotIn("verify_not_configured", body)
+        self.assertEqual(1, len(self.new_sessions()), self.tmux_records())
+
+    def test_api_run_with_full_verification_config_is_allowed(self):
+        """Vorbedingung: ``project.env`` mit nur VERIFY_FULL.
+
+        Aktion: POST ``/api/run`` mit ``{"name": "proj"}``.
+        Erwartung: kein ``verify_not_configured``; 200 ``ok:true`` und genau
+        ein Attrappen-Lauf. Zusammen mit dem Package-Fall gilt ``oder``.
+        """
+        self._write_project_env_without_verify("VERIFY_PACKAGE")
+
+        status, body = self.request("POST", "/api/run", {"name": "proj"})
+
+        self.assertEqual(200, status, body)
+        data = json.loads(body)
+        self.assertTrue(data.get("ok"), data)
+        self.assertNotIn("verify_not_configured", body)
+        self.assertEqual(1, len(self.new_sessions()), self.tmux_records())
+
 
 if __name__ == "__main__":
     unittest.main()
