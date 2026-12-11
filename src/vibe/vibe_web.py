@@ -29,6 +29,7 @@ from vibe import (
     vibe_chat,
     vibe_cli,
     vibe_costs,
+    vibe_distro,
     vibe_gates,
     vibe_github,
     vibe_guide,
@@ -43,6 +44,7 @@ from vibe import (
     vibe_projects,
     vibe_questions,
     vibe_runs,
+    vibe_sandbox,
     vibe_services,
     vibe_settings,
     vibe_setup,
@@ -1341,6 +1343,7 @@ GET_ROUTES = {
     "/api/harness": Route("_get_harness"),
     "/api/setup": Route("_get_setup"),
     "/api/setup/opencode": Route("_get_setup_opencode"),
+    "/api/setup/security": Route("_get_setup_security"),
     "/api/gates": Route("_get_gates"),
     "/api/runs": Route("_get_runs"),
     "/api/paths": Route("_get_paths"),
@@ -1397,6 +1400,7 @@ POST_ROUTES = {
     "/api/harness": Route("_post_harness"),
     "/api/setup": Route("_post_setup", envelope=False),
     "/api/setup/opencode": Route("_post_setup_opencode", envelope=False),
+    "/api/setup/security": Route("_post_setup_security", envelope=False),
     "/api/shutdown": Route("_post_shutdown"),
 }
 
@@ -1910,9 +1914,8 @@ class H(BaseHTTPRequestHandler):
         return self._send(200, vibe.types())
 
     def _get_doctor(self, _q):
-        return self._send(
-            200, [{"label": a, "ok": b, "hint": c} for a, b, c in vibe.doctor_checks()]
-        )
+        # GH-291: stabile Schlüssel und Gruppen für die Assistenten-Schritte.
+        return self._send(200, vibe_cli.doctor_entries())
 
     def _get_questions(self, _q):
         return self._send(
@@ -1954,6 +1957,76 @@ class H(BaseHTTPRequestHandler):
     def _get_setup_opencode(self, _q):
         # GH-290: read-only Zustand A–F (plus X) des OpenCode-Schritts.
         return self._send(200, vibe_setup_opencode.state())
+
+    def _setup_security_view(self):
+        """Gemeinsame Antwort für GET/POST ``/api/setup/security`` (GH-291)."""
+        platform = dict(vibe_sandbox.platform_state())
+        if not platform["available"]:
+            if platform["state"] == "linux_no_bwrap":
+                platform["remediation"] = vibe_distro.install_command(["bubblewrap"])
+            elif platform["state"] in ("windows_no_wsl", "windows_wsl"):
+                platform["remediation"] = (
+                    "Auf diesem System ist keine Sandbox verfügbar. Nutze Docker, Podman oder WSL."
+                )
+            elif platform["state"] == "macos":
+                platform["remediation"] = (
+                    "Auf diesem System ist keine Sandbox verfügbar. Nutze Docker oder Podman."
+                )
+            else:
+                platform["remediation"] = (
+                    "Auf diesem System ist keine Sandbox verfügbar. Nutze Linux mit bubblewrap."
+                )
+        progress = vibe_setup.load_progress()
+        consent = progress.get("sandbox_consent")
+        projects = []
+        for name in vibe_projects.projects():
+            try:
+                status = vibe_permissions.sandbox_status(name)
+                sandbox = {
+                    "enabled": bool(status.get("enabled")),
+                    "bwrap": status.get("bwrap"),
+                    "error": status.get("error"),
+                    "tools": list(status.get("tools") or []),
+                    "missing_tools": list(status.get("missing_tools") or []),
+                }
+            except (OSError, ValueError) as error:
+                sandbox = {
+                    "enabled": False,
+                    "bwrap": None,
+                    "error": str(error),
+                    "tools": [],
+                    "missing_tools": [],
+                }
+            try:
+                path = vibe_projects.ppath(name)
+            except (OSError, SystemExit):
+                path = ""
+            projects.append({"name": name, "path": path, "sandbox": sandbox})
+        return {
+            "ok": True,
+            "platform": platform,
+            "consent": {"given": bool(consent), "at": consent["at"] if consent else None},
+            "projects": projects,
+        }
+
+    def _get_setup_security(self, _q):
+        return self._send(200, self._setup_security_view())
+
+    def _post_setup_security(self, body):
+        action = body.get("action") if isinstance(body, dict) else None
+        if action not in ("acknowledge", "revoke"):
+            return self._error(400, "unknown_action", f"Unbekannte Aktion: {action}")
+        try:
+            vibe_setup.set_sandbox_consent(action == "acknowledge")
+        except vibe_setup.SetupError as error:
+            status = 409 if error.code == "progress_conflict" else 400
+            return self._error(status, error.code, error.message)
+        message = (
+            "Zustimmung für Agenten ohne Sandbox gespeichert."
+            if action == "acknowledge"
+            else "Zustimmung widerrufen."
+        )
+        return self._send(200, {**self._setup_security_view(), "message": message})
 
     def _get_gates(self, q):
         name = q.get("name", [""])[0]

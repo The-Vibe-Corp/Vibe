@@ -17,7 +17,6 @@ import datetime
 import hashlib
 import json
 import os
-import shutil
 
 from vibe import vibe_harness, vibe_paths, vibe_projects, vibe_runs, vibe_storage
 
@@ -26,7 +25,7 @@ STEP_STATES = ("open", "done", "skipped", "error", "waiting")
 
 ACTIONS = ("skip", "reset", "sync", "seen")
 PROGRESS_FILE = "setup.json"
-SCHEMA = 1
+SCHEMA = 2
 
 # Erkannte, aber nicht gespeicherte Zustände werden beim nächsten Öffnen neu
 # berechnet. Nur diese beiden Zustände gehören in die Fortschrittsdatei.
@@ -51,9 +50,14 @@ class SetupError(Exception):
 
 
 def progress_path(paths=None):
-    """Pfad der Fortschrittsdatei im Datenbereich."""
+    """Pfad der Fortschrittsdatei im Datenbereich; der Ordner wird angelegt."""
     resolved = paths or vibe_paths.current()
-    return os.path.join(resolved.data, PROGRESS_FILE)
+    target = os.path.join(resolved.data, PROGRESS_FILE)
+    try:
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+    except OSError:
+        pass
+    return target
 
 
 def _now():
@@ -80,7 +84,18 @@ def _empty_progress(exists=False, corrupt=False, conflict=False):
         "opencode_version": None,
         "seen": False,
         "updated": None,
+        "sandbox_consent": None,
     }
+
+
+def _valid_consent(value):
+    """Übernimmt nur eine Zustimmung mit nicht leerem ISO-Zeitstempel."""
+    if not isinstance(value, dict):
+        return None
+    at = value.get("at")
+    if not isinstance(at, str) or not at.strip():
+        return None
+    return {"at": at}
 
 
 def _valid_steps(value):
@@ -145,10 +160,11 @@ def load_progress(paths=None):
         "opencode_version": version if isinstance(version, str) else None,
         "seen": bool(body.get("seen")),
         "updated": body.get("updated") if isinstance(body.get("updated"), str) else None,
+        "sandbox_consent": _valid_consent(body.get("sandbox_consent")),
     }
 
 
-def _payload(steps, version, seen, updated):
+def _payload(steps, version, seen, updated, consent=None):
     """Baut den zu speichernden Payload samt eigener Prüfsumme."""
     body = {
         "schema": SCHEMA,
@@ -156,14 +172,15 @@ def _payload(steps, version, seen, updated):
         "opencode_version": version if isinstance(version, str) else None,
         "seen": bool(seen),
         "updated": updated,
+        "sandbox_consent": _valid_consent(consent),
     }
     return {**body, "checksum": _checksum(body)}
 
 
-def _write_progress(paths, steps, version, seen):
+def _write_progress(paths, steps, version, seen, consent=None):
     """Schreibt den Fortschritt atomar mit Prüfsumme und Rechten 0600."""
     target = progress_path(paths)
-    payload = _payload(steps, version, seen, _now())
+    payload = _payload(steps, version, seen, _now(), consent)
     text = json.dumps(payload, indent=1, ensure_ascii=False, sort_keys=True) + "\n"
     digest = vibe_storage.file_digest(target)
     expected = digest if digest is not None else vibe_storage.MISSING
@@ -178,22 +195,27 @@ def _write_progress(paths, steps, version, seen):
 
 # ---------- Standarderkennung je Schritt ----------
 def _systemcheck_probe(_paths):
-    required = ("python3", "git", "tmux", "curl")
-    missing = [name for name in required if shutil.which(name) is None]
+    from vibe import vibe_cli  # noqa: PLC0415 - Doctor zieht die CLI, kein Zyklus beim Import
+
+    entries = vibe_cli.doctor_entries()
+    missing = [
+        entry for entry in entries if entry.get("group") == "required" and not entry.get("ok")
+    ]
     if missing:
-        tools = ", ".join(missing)
+        keys = [str(entry.get("key") or "") for entry in missing]
+        tools = ", ".join(keys)
         return {
             "state": "error",
             "code": "systemcheck_missing",
-            "params": {"tools": tools},
-            "message": f"Fehlende Werkzeuge: {tools}.",
-            "hint": "Installiere die fehlenden Werkzeuge und prüfe erneut.",
+            "params": {"count": len(keys), "keys": keys, "tools": tools},
+            "message": f"Fehlende Prüfungen: {tools}.",
+            "hint": "Behebe die markierten Punkte und prüfe erneut.",
         }
     return {
         "state": "done",
         "code": "systemcheck_ok",
         "params": {},
-        "message": "Alle benötigten Werkzeuge sind vorhanden.",
+        "message": "Alle benötigten Prüfungen sind erfüllt.",
         "hint": "",
     }
 
@@ -236,21 +258,67 @@ def _opencode_probe(paths):
     }
 
 
-def _security_probe(_paths):
-    if shutil.which("bwrap"):
+def _security_probe(paths):
+    from vibe import vibe_permissions, vibe_sandbox  # noqa: PLC0415 - Zyklus vermeiden
+
+    platform = vibe_sandbox.platform_state()
+    consent = load_progress(paths).get("sandbox_consent")
+    given = bool(consent)
+    params = {"state": platform["state"], "available": platform["available"]}
+    if not platform["available"]:
+        if given:
+            return {
+                "state": "done",
+                "code": "security_acknowledged",
+                "params": params,
+                "message": "Agenten laufen ohne Sandbox; die Zustimmung ist gespeichert.",
+                "hint": "",
+            }
+        return {
+            "state": "waiting",
+            "code": "security_no_sandbox",
+            "params": params,
+            "message": "Auf diesem System ist keine Sandbox verfügbar.",
+            "hint": "Bestätige den Betrieb ohne Sandbox oder nutze Docker, Podman oder WSL.",
+        }
+    names = vibe_projects.projects()
+    enabled = []
+    for name in names:
+        try:
+            if vibe_permissions.sandbox_status(name).get("enabled"):
+                enabled.append(name)
+        except (OSError, ValueError):
+            continue
+    if enabled:
         return {
             "state": "done",
             "code": "security_ok",
-            "params": {},
-            "message": "Die Sandbox (bubblewrap) ist verfügbar.",
+            "params": {**params, "projects": enabled},
+            "message": "Die Sandbox ist für mindestens ein Projekt eingeschaltet.",
             "hint": "",
+        }
+    if given:
+        return {
+            "state": "done",
+            "code": "security_acknowledged",
+            "params": params,
+            "message": "Agenten laufen ohne Sandbox; die Zustimmung ist gespeichert.",
+            "hint": "",
+        }
+    if not names:
+        return {
+            "state": "waiting",
+            "code": "security_no_project",
+            "params": params,
+            "message": "Noch kein Projekt vorhanden.",
+            "hint": "Lege ein Projekt an und schalte die Sandbox ein.",
         }
     return {
         "state": "waiting",
-        "code": "security_missing",
-        "params": {},
-        "message": "Die Sandbox (bubblewrap) ist nicht installiert.",
-        "hint": "Installiere bubblewrap, damit Agenten in der Sandbox laufen.",
+        "code": "security_off",
+        "params": params,
+        "message": "Die Sandbox ist ausgeschaltet.",
+        "hint": "Schalte die Sandbox ein oder bestätige den Betrieb ohne Sandbox.",
     }
 
 
@@ -413,6 +481,7 @@ def _render_state(progress, detection):
         "done": done,
         "total": len(STEP_IDS),
         "opencode_version": version,
+        "sandbox_consent": progress.get("sandbox_consent"),
         "steps": steps,
     }
 
@@ -459,6 +528,7 @@ def update(action, step=None, paths=None, probes=None):
     steps = {key: dict(value) for key, value in progress["steps"].items()}
     version = progress.get("opencode_version")
     seen = bool(progress.get("seen"))
+    consent = progress.get("sandbox_consent")
     now = _now()
 
     if action == "skip":
@@ -473,6 +543,7 @@ def update(action, step=None, paths=None, probes=None):
             steps = {}
             seen = False
             version = None
+            consent = None
         else:
             steps.pop(step, None)
             if step == "opencode":
@@ -487,6 +558,27 @@ def update(action, step=None, paths=None, probes=None):
     else:  # seen
         seen = True
 
-    _write_progress(resolved, steps, version, seen)
+    _write_progress(resolved, steps, version, seen, consent)
     updated = load_progress(resolved)
     return _render_state(updated, detection)
+
+
+def set_sandbox_consent(given, paths=None):
+    """Speichert oder widerruft die Sandbox-Zustimmung atomar mit Zeitstempel."""
+    resolved = paths or vibe_paths.current()
+    progress = load_progress(resolved)
+    if progress["conflict"]:
+        raise SetupError(
+            "progress_conflict",
+            "Der Einrichtungsfortschritt wurde außerhalb von Vibe verändert. "
+            "Setze die Einrichtung zurück, um fortzufahren.",
+        )
+    consent = {"at": _now()} if given else None
+    _write_progress(
+        resolved,
+        progress["steps"],
+        progress.get("opencode_version"),
+        bool(progress.get("seen")),
+        consent,
+    )
+    return {"ok": True, "sandbox_consent": consent}

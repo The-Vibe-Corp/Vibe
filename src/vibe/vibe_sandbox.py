@@ -79,6 +79,7 @@ gibt keinen stillen Fallback ohne Sandbox.
 import hashlib
 import json
 import os
+import platform
 import re
 import shlex
 import shutil
@@ -674,6 +675,38 @@ def _map_opencode_write_dir(directories):
         if mapped not in result:
             result.append(mapped)
     return result
+
+
+def platform_state(environ=None, system=None, which=None):
+    """Beschreibt die Sandbox-Fähigkeit der Plattform als gemeinsame Quelle.
+
+    ``environ``, ``system`` und ``which`` sind injizierbar, damit Tests Linux
+    mit und ohne bubblewrap sowie Windows (mit/ohne WSL) und macOS simulieren
+    können. ``available`` ist nur bei ``linux_bwrap`` wahr; alle anderen
+    Zustände sind ausdrücklich "nicht verfügbar", nie "aus".
+    """
+    env = os.environ if environ is None else environ
+    system_value = platform.system() if system is None else str(system)
+    finder = shutil.which if which is None else which
+    wsl = any(
+        str(env.get(marker) or "").strip() for marker in ("WSL_DISTRO_NAME", "WSLENV", "IS_WSL")
+    )
+    bwrap = env.get("VIBE_BWRAP") or finder("bwrap")
+    if system_value == "Linux":
+        state = "linux_bwrap" if bwrap else "linux_no_bwrap"
+    elif system_value == "Windows":
+        state = "windows_wsl" if wsl else "windows_no_wsl"
+    elif system_value == "Darwin":
+        state = "macos"
+    else:
+        state = "other"
+    return {
+        "system": system_value,
+        "wsl": bool(wsl),
+        "available": state == "linux_bwrap",
+        "bwrap": bwrap,
+        "state": state,
+    }
 
 
 def status(project, project_read_only=False):

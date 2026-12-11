@@ -1,0 +1,346 @@
+"""Systemcheck: stabile Doctor-Schlüssel, Gruppierung, Abhilfe und Distribution.
+
+Die Doctor-Einträge werden gegen vollständig injizierte Abhängigkeiten
+erzeugt: keine persönliche Konfiguration, kein Netz, kein Modellaufruf und
+kein echter Paketmanager. Die Frontend-Gruppierung wird statisch aus
+``bin/web/nova-setup.js`` gelesen (kein Node, kein Browser).
+
+Aufruf: python3 -m unittest tests.unit.test_setup_systemcheck -v
+"""
+
+import re
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+REPO = Path(__file__).resolve().parents[2]
+SRC = REPO / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+from vibe import vibe_cli  # noqa: E402
+
+SETUP_JS = REPO / "bin" / "web" / "nova-setup.js"
+
+# Erwartete Zuordnung nach stabilen Schlüsseln — nie nach übersetztem Text.
+FIXED_GROUPS = {
+    "workspace_writable": "required",
+    "python3": "required",
+    "git": "required",
+    "tmux": "required",
+    "curl": "required",
+    "flock": "required",
+    "port": "required",
+    "harness_selection": "required",
+    "harness": "required",
+    "opencode_version": "required",
+    "verify_files": "required",
+    "models_catalog": "required",
+    "models_findings": "required",
+    "container": "optional",
+    "java": "optional",
+    "android": "optional",
+    "adb": "optional",
+    "kvm": "optional",
+    "android_home": "optional",
+    "disk_workspace": "optional",
+    "disk_home": "optional",
+}
+DYNAMIC_GROUPS = {
+    "agent_alpha": "required",
+    "agent_beta": "required",
+    "sandbox_state_demo": "optional",
+    "sandbox_state_second": "optional",
+}
+SNAKE_KEY = re.compile(r"[a-z][a-z0-9_]*(?:_[a-z0-9]+)*")
+ENTRY_FIELDS = frozenset({"key", "group", "label", "params", "ok", "hint", "remediation"})
+
+OS_RELEASE = {
+    "debian": 'ID=debian\nID_LIKE="debian"\nPRETTY_NAME="Debian GNU/Linux"\n',
+    "ubuntu": 'ID=ubuntu\nID_LIKE=debian\nPRETTY_NAME="Ubuntu"\n',
+    "fedora": 'ID=fedora\nID_LIKE="fedora"\nPRETTY_NAME="Fedora Linux"\n',
+    "arch": 'ID=arch\nPRETTY_NAME="Arch Linux"\n',
+    "suse": 'ID=opensuse-leap\nID_LIKE="suse suse linux enterprise server"\n',
+    "unknown": 'ID=plan9\nPRETTY_NAME="Plan 9"\n',
+}
+PACKAGE_MANAGER = {
+    "debian": "apt-get",
+    "ubuntu": "apt-get",
+    "fedora": "dnf",
+    "arch": "pacman",
+    "suse": "zypper",
+}
+
+
+class DoctorFixture(unittest.TestCase):
+    """Ein deterministischer Doctor-Lauf ohne echte Umgebung."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        fake_paths = types.SimpleNamespace(
+            workspace=str(root / "workspace"),
+            state=str(root / "state"),
+            verify_dir=str(root / "verify"),
+            agents_dir=str(root / "agents"),
+            container="vibe-test",
+        )
+        patchers = (
+            mock.patch.object(vibe_cli.vibe_paths, "current", return_value=fake_paths),
+            mock.patch.object(
+                vibe_cli, "profiles_load",
+                return_value={"rollen": {"alpha": "dev", "beta": "review"}},
+            ),
+            mock.patch.object(vibe_cli, "projects", return_value=["demo", "second"]),
+            mock.patch.object(vibe_cli, "sandbox_status", return_value={"state_bytes": 0}),
+            mock.patch.object(
+                vibe_cli, "models_info",
+                return_value={"models": {"m": {}}, "findings": ["alter Katalog"]},
+            ),
+            mock.patch.object(vibe_cli.vibe_harness, "read_selection", return_value="opencode"),
+            mock.patch.object(
+                vibe_cli.vibe_harness, "definition",
+                return_value={
+                    "name": "OpenCode",
+                    "binary": "opencode",
+                    "hint": "opencode installieren",
+                    "official": "https://example.invalid/docs",
+                },
+            ),
+            mock.patch.object(
+                vibe_cli.vibe_harness, "probe",
+                return_value={
+                    "status": "ready",
+                    "version": "1.2.3",
+                    "installed": True,
+                    "message": "",
+                },
+            ),
+        )
+        for patcher in patchers:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def entries(self):
+        return vibe_cli.doctor_entries()
+
+
+class DoctorEntryTest(DoctorFixture):
+    """Form und Abhilfe der Einträge."""
+
+    def test_entries_have_unique_stable_keys(self):
+        entries = self.entries()
+        keys = [entry["key"] for entry in entries]
+
+        self.assertEqual(len(keys), len(set(keys)), keys)
+        for key in keys:
+            with self.subTest(key=key):
+                self.assertIsInstance(key, str)
+                self.assertIsNotNone(SNAKE_KEY.fullmatch(key), key)
+
+    def test_entries_have_the_contract_shape(self):
+        entries = self.entries()
+        self.assertGreater(len(entries), 0)
+
+        for entry in entries:
+            with self.subTest(key=entry.get("key")):
+                self.assertIsInstance(entry, dict)
+                self.assertTrue(ENTRY_FIELDS <= set(entry), entry)
+                self.assertIn(entry["group"], ("required", "optional"))
+                self.assertIsInstance(entry["label"], str)
+                self.assertTrue(entry["label"].strip())
+                self.assertIsInstance(entry["params"], dict)
+                self.assertIsInstance(entry["ok"], bool)
+                self.assertIsInstance(entry["hint"], str)
+                self.assertIsInstance(entry["remediation"], str)
+
+    def test_every_failing_entry_has_a_copyable_remediation(self):
+        entries = self.entries()
+        failing = [entry for entry in entries if not entry["ok"]]
+
+        # Das injizierte Workspace-Verzeichnis existiert nicht: ohne diesen
+        # Fehlschlag wäre die Abhilfe-Prüfung leer und damit wirkungslos.
+        self.assertTrue(failing, "Kein fehlgeschlagener Eintrag in der Prüfung")
+        for entry in failing:
+            with self.subTest(key=entry["key"]):
+                self.assertTrue(entry["remediation"].strip(), entry)
+                self.assertNotIn("{{", entry["remediation"], entry)
+                self.assertNotIn("\n", entry["remediation"], entry)
+
+    def test_grouping_comes_from_stable_keys_not_from_labels(self):
+        entries = self.entries()
+        by_key = {entry["key"]: entry for entry in entries}
+        expected = {**FIXED_GROUPS, **DYNAMIC_GROUPS}
+
+        for key, group in expected.items():
+            with self.subTest(key=key):
+                self.assertIn(key, by_key, "Doctor-Schlüssel fehlt: " + key)
+                self.assertEqual(group, by_key[key]["group"])
+        for key, entry in by_key.items():
+            if key in expected:
+                continue
+            with self.subTest(extra=key):
+                self.assertTrue(
+                    key.startswith("agent_") or key.startswith("sandbox_state_"),
+                    "Unerwarteter Schlüssel ohne Gruppierungsregel: " + key,
+                )
+
+    def test_doctor_checks_are_derived_from_the_entries(self):
+        entries = self.entries()
+        checks = vibe_cli.doctor_checks()
+
+        self.assertEqual(len(entries), len(checks))
+        self.assertEqual(
+            [(entry["label"], entry["ok"]) for entry in entries],
+            [(label, ok) for label, ok, _hint in checks],
+        )
+
+
+BARE_KEY = re.compile(r"(?:^|[{,]\s*)([a-z][a-z0-9_]*)\s*:", re.MULTILINE)
+QUOTED_KEY = re.compile(r"""["']([a-z][a-z0-9_]*)["']\s*:""")
+PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}")
+
+
+def _object_bodies(text):
+    """Alle balancierten ``{...}``-Rümpfe, ohne Zeichenketten-Inhalte."""
+    for index, char in enumerate(text):
+        if char != "{":
+            continue
+        depth = 0
+        quote = None
+        escaped = False
+        for position in range(index, len(text)):
+            current = text[position]
+            if quote:
+                if escaped:
+                    escaped = False
+                elif current == "\\":
+                    escaped = True
+                elif current == quote:
+                    quote = None
+            elif current in "'\"`":
+                quote = current
+            elif current == "{":
+                depth += 1
+            elif current == "}":
+                depth -= 1
+                if depth == 0:
+                    yield text[index + 1:position]
+                    break
+
+
+def _doctor_label_maps():
+    """DE- und EN-Label-Maps, anhand ihrer stabilen Doctor-Schlüssel gefunden.
+
+    Die Maps sind bewusst nicht über einen Variablennamen gesucht: entscheidend
+    ist, dass beide Sprachen dieselben stabilen Schlüssel und dieselben
+    Platzhalter abdecken. Da die Gruppierung aus dem Backend-Feld ``group``
+    stammt und das Frontend das Label über den Schlüssel auflöst, beweist die
+    Übereinstimmung der Maps identische DE/EN-Gruppierung ohne Label-Text-
+    vergleich.
+    """
+    if not SETUP_JS.is_file():
+        return []
+    text = SETUP_JS.read_text(encoding="utf-8")
+    maps = []
+    for body in _object_bodies(text):
+        keys = set(BARE_KEY.findall(body)) | set(QUOTED_KEY.findall(body))
+        found = keys & set(FIXED_GROUPS)
+        if not found:
+            continue
+        placeholders = {key: set() for key in found}
+        for line in body.splitlines():
+            match = re.match(r"\s*(?:['\"])?([a-z][a-z0-9_]*)(?:['\"])?\s*:", line)
+            if match and match.group(1) in found:
+                placeholders[match.group(1)].update(PLACEHOLDER.findall(line))
+        maps.append((found, placeholders))
+    return maps
+
+
+class FrontendLabelMapTest(unittest.TestCase):
+    """DE und EN benutzen dieselben Schlüssel und Platzhalter."""
+
+    def test_de_and_en_label_maps_are_complete_and_identical(self):
+        maps = _doctor_label_maps()
+        complete = [(keys, placeholders) for keys, placeholders in maps
+                    if set(FIXED_GROUPS) <= keys]
+
+        self.assertGreaterEqual(
+            len(complete), 2,
+            "Es fehlen DE/EN-Label-Maps für alle stabilen Doctor-Schlüssel; "
+            "gefunden: " + repr([sorted(keys) for keys, _ in maps]),
+        )
+        first_keys, first_placeholders = complete[0]
+        for keys, placeholders in complete[1:]:
+            self.assertEqual(first_keys, keys)
+            for key in sorted(first_keys):
+                with self.subTest(key=key):
+                    self.assertEqual(
+                        first_placeholders[key], placeholders[key],
+                        "Unterschiedliche Platzhalter in " + key,
+                    )
+
+
+class DistroFixture(unittest.TestCase):
+    """Simulierte os-release-Dateien statt echter Paketmanager."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def module(self):
+        try:
+            from vibe import vibe_distro  # noqa: PLC0415
+        except ImportError as error:
+            self.fail("vibe_distro fehlt (fehlende API): " + str(error))
+        return vibe_distro
+
+    def os_release(self, name):
+        target = self.root / (name + ".os-release")
+        target.write_text(OS_RELEASE[name], encoding="utf-8")
+        return target
+
+
+class DistroDetectionTest(DistroFixture):
+    """Erkennung und installing commands rein aus injizierten Dateien."""
+
+    def test_detect_maps_every_supported_distribution(self):
+        distro = self.module()
+        for name in ("debian", "ubuntu", "fedora", "arch", "suse"):
+            with self.subTest(name=name):
+                detected = str(distro.detect(path=self.os_release(name))).lower()
+                self.assertEqual(name, detected)
+
+    def test_unknown_distribution_is_reported_as_unknown(self):
+        distro = self.module()
+
+        self.assertEqual("unknown", str(distro.detect(path=self.os_release("unknown"))).lower())
+
+    def test_install_command_uses_the_distribution_package_manager(self):
+        distro = self.module()
+        for name, manager in PACKAGE_MANAGER.items():
+            with self.subTest(name=name):
+                command = distro.install_command(
+                    ["tmux", "curl"], path=self.os_release(name)
+                )
+                self.assertIsInstance(command, str)
+                self.assertIn(manager, command)
+                for package in ("tmux", "curl"):
+                    self.assertIn(package, command)
+
+    def test_install_command_is_a_single_copyable_line(self):
+        distro = self.module()
+        command = distro.install_command(["tmux"], path=self.os_release("debian"))
+
+        self.assertEqual(command, command.strip())
+        self.assertNotIn("\n", command)
+        self.assertNotIn("{{", command)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -65,6 +65,8 @@ PACKAGE_FILES = (
     "vibe_cli_sessions.py",
     "vibe_cli_usage.py",
     "vibe_costs.py",
+    # GH-291: Distribution und Paketmanager für Doctor-Abhilfen.
+    "vibe_distro.py",
     "vibe_gates.py",
     "vibe_git.py",
     "vibe_github.py",

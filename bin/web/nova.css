@@ -3052,3 +3052,65 @@ html[data-animations="on"] .nv-chat-panel {
 }
 .nv-opencode-ready-title { display: flex; gap: var(--nv-space-1); align-items: baseline; }
 .nv-opencode-ready-check { font-weight: 700; }
+
+/* ---------- GH-291: Systemcheck und Sicherheit im Erststart-Assistenten ---------- */
+/* Beide Panels nutzen die ON-2-Konventionen (nv-opencode-Abstände, Karten,
+   Befehlsblöcke) und brechen an jeder Stelle um. */
+.nv-systemcheck,
+.nv-security { display: flex; flex-direction: column; gap: var(--nv-space-3); min-width: 0; }
+.nv-systemcheck-summary { margin: 0; font-weight: 700; }
+.nv-systemcheck-summary[data-nv-systemcheck-summary="attention"] { color: var(--nv-warn-text); }
+.nv-systemcheck-group { display: flex; flex-direction: column; gap: var(--nv-space-2); min-width: 0; }
+.nv-systemcheck-group h3 { margin: 0; font-size: 1rem; }
+.nv-systemcheck-rows { display: flex; flex-direction: column; gap: var(--nv-space-2); min-width: 0; }
+.nv-systemcheck-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-1);
+  padding: var(--nv-space-2) var(--nv-space-3);
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius-sm);
+  min-width: 0;
+}
+.nv-systemcheck-row-head {
+  display: flex;
+  gap: var(--nv-space-2);
+  align-items: flex-start;
+  min-width: 0;
+}
+.nv-systemcheck-mark {
+  flex: 0 0 auto;
+  width: 1.4em;
+  color: var(--nv-ok-text);
+  font-weight: 700;
+  text-align: center;
+}
+.nv-systemcheck-row[data-nv-ok="false"] .nv-systemcheck-mark { color: var(--nv-error-text); }
+.nv-systemcheck-label { font-weight: 600; overflow-wrap: anywhere; }
+.nv-systemcheck-hint { margin: 0; color: var(--nv-muted); font-size: 0.875rem; overflow-wrap: anywhere; }
+.nv-systemcheck-fix { min-width: 0; }
+.nv-security-project-controls { display: flex; flex-direction: column; gap: var(--nv-space-2); min-width: 0; }
+.nv-security-project-label { display: flex; flex-direction: column; gap: var(--nv-space-1); font-weight: 600; }
+.nv-security-project-label select { width: 100%; max-width: 100%; min-width: 0; }
+.nv-security-projects { display: flex; flex-direction: column; gap: var(--nv-space-1); min-width: 0; }
+.nv-security-project-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--nv-space-1) var(--nv-space-2);
+  padding: var(--nv-space-1) var(--nv-space-2);
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius-sm);
+  min-width: 0;
+}
+.nv-security-project-row[data-selected="true"] { border-color: var(--nv-border-strong); background: var(--nv-surface-2); }
+.nv-security-project-name { font-weight: 600; overflow-wrap: anywhere; }
+.nv-security-project-state { color: var(--nv-muted); font-size: 0.8125rem; overflow-wrap: anywhere; }
+.nv-security-consent-line { display: flex; gap: var(--nv-space-2); align-items: flex-start; min-width: 0; }
+.nv-security-consent-line input { flex: 0 0 auto; margin-top: 0.2em; }
+.nv-sandbox-warning { color: var(--nv-warn-text); }
+@media (max-width: 639px) {
+  .nv-systemcheck .nv-opencode-actions .nv-btn,
+  .nv-security .nv-opencode-actions .nv-btn { flex: 1 1 auto; }
+}
+.nv-security-title { margin: 0; font-size: 1rem; }

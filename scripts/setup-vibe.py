@@ -65,6 +65,8 @@ PACKAGE_FILES = (
     "vibe_models.py",
     # GH-185: Modell-Laufzeit, Kosten und Git-Domäne aus dem Kern ausgelagert.
     "vibe_costs.py",
+    # GH-291: Distribution und Paketmanager für Doctor-Abhilfen.
+    "vibe_distro.py",
     "vibe_git.py",
     "vibe_sandbox.py",
     "vibe_paths.py",
