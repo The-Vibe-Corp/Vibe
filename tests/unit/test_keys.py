@@ -483,5 +483,85 @@ class TestS2ServerSync(unittest.TestCase):
         self.assertNotIn(self.SECRET.decode(), message)
 
 
+class TestVaultKeyBootstrap(unittest.TestCase):
+    """GH-314: Ein fehlender Tresorschlüssel blockiert das Speichern im Erststart.
+
+    Ohne ``VIBE_KEYS_VAULT_KEY`` und ohne OS-Schlüsselbund darf der Erststart
+    nicht in einer deaktivierten Schaltfläche enden: Vibe legt einmalig einen
+    lokalen Tresorschlüssel an und verwendet ihn danach wieder.
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.state = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _write_file_key(self, key):
+        path = self.state / vibe_keys.FILE_KEY_NAME
+        path.write_text(base64.b64encode(key).decode() + "\n", encoding="utf-8")
+        os.chmod(path, 0o600)
+        return path
+
+    def test_file_key_is_used_without_env_and_keyring(self):
+        key = os.urandom(32)
+        self._write_file_key(key)
+        self.assertEqual(vibe_keys.vault_key(environ={}, state_dir=self.state), key)
+
+    def test_env_key_wins_over_file_key(self):
+        self._write_file_key(os.urandom(32))
+        raw = os.urandom(32)
+        env = {"VIBE_KEYS_VAULT_KEY": base64.b64encode(raw).decode()}
+        self.assertEqual(vibe_keys.vault_key(environ=env, state_dir=self.state), raw)
+
+    def test_ensure_creates_private_file_key_without_keyring(self):
+        source = vibe_keys.ensure_vault_key(self.state, environ={})
+        self.assertEqual("file", source)
+        path = self.state / vibe_keys.FILE_KEY_NAME
+        self.assertTrue(path.exists())
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+        self.assertEqual(32, len(vibe_keys.vault_key(environ={}, state_dir=self.state)))
+
+    def test_ensure_reuses_existing_key(self):
+        key = os.urandom(32)
+        self._write_file_key(key)
+        self.assertEqual("existing", vibe_keys.ensure_vault_key(self.state, environ={}))
+        self.assertEqual(key, vibe_keys.vault_key(environ={}, state_dir=self.state))
+
+    def test_ensure_stores_in_keyring_when_available(self):
+        calls = []
+
+        def runner(command):
+            calls.append(command)
+            return type("Result", (), {"stdout": ""})()
+
+        with mock.patch.object(vibe_keys.shutil, "which", return_value="/usr/bin/secret-tool"):
+            source = vibe_keys.ensure_vault_key(
+                self.state, environ={}, runner=runner
+            )
+        self.assertEqual("keyring", source)
+        self.assertFalse((self.state / vibe_keys.FILE_KEY_NAME).exists())
+        self.assertEqual(2, len(calls))
+        self.assertEqual("lookup", calls[0][1])
+        self.assertIn("store", calls[1])
+        self.assertIn(vibe_keys.KEYRING_SERVICE, calls[1])
+
+    def test_ensure_refuses_to_orphan_existing_entries(self):
+        env = {"VIBE_KEYS_VAULT_KEY": base64.b64encode(os.urandom(32)).decode()}
+        vibe_keys.add_entry(self.state, "n", "p", b"secret", environ=env)
+        with self.assertRaises(ValueError) as ctx:
+            vibe_keys.ensure_vault_key(self.state, environ={})
+        self.assertIn("VIBE_KEYS_VAULT_KEY", str(ctx.exception))
+        self.assertFalse((self.state / vibe_keys.FILE_KEY_NAME).exists())
+
+    def test_add_entry_works_with_bootstrapped_file_key(self):
+        vibe_keys.ensure_vault_key(self.state, environ={})
+        entry = vibe_keys.add_entry(self.state, "n", "p", b"secret", environ={})
+        self.assertEqual("n", entry["name"])
+        names = {item["name"] for item in vibe_keys.list_entries(self.state, environ={})}
+        self.assertEqual({"n"}, names)
+
+
 if __name__ == "__main__":
     unittest.main()

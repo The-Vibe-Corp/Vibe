@@ -198,7 +198,7 @@ Beim Anlegen übernimmt die Demo die aktuelle Oberflächensprache. Demo-Tickets 
 
 ## Schlüsseltresor
 
-API-Schlüssel für Modellanbieter liegen verschlüsselt im Tresor `<Zustand>/keys.json` (AES-GCM, Dateirechte 0600). Der 32-Byte-Tresorschlüssel kommt aus dem OS-Schlüsselbund (Linux: `secret-tool`) oder aus der Umgebungsvariable `VIBE_KEYS_VAULT_KEY` (Base64). Ist beides nicht verfügbar, erklärt die Oberfläche das im Einrichtungsschritt und verweist hierher; ohne Tresorschlüssel kann kein Schlüssel gespeichert werden.
+API-Schlüssel für Modellanbieter liegen verschlüsselt im Tresor `<Zustand>/keys.json` (AES-GCM, Dateirechte 0600). Der 32-Byte-Tresorschlüssel kommt aus dem OS-Schlüsselbund (Linux: `secret-tool`), aus der Umgebungsvariable `VIBE_KEYS_VAULT_KEY` (Base64) oder aus `<Zustand>/vault.key` (0600). Fehlt der Schlüssel, erklärt die Oberfläche das im Einrichtungsschritt und bietet „Tresorschlüssel anlegen“ an: Vibe legt ihn einmalig an – bevorzugt im OS-Schlüsselbund, sonst als lokale Datei `<Zustand>/vault.key`. Liegen bereits verschlüsselte Einträge vor, wird kein neuer Schlüssel erzeugt; dann muss der bisherige Schlüssel bereitgestellt werden.
 
 Verwaltung:
 

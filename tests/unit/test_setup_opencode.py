@@ -29,10 +29,13 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from tests.unit import env_support  # noqa: E402
-from vibe import vibe_harness  # noqa: E402
-from vibe import vibe_keys  # noqa: E402
-from vibe import vibe_paths  # noqa: E402
-from vibe import vibe_setup_opencode  # noqa: E402
+
+from vibe import (  # noqa: E402
+    vibe_harness,
+    vibe_keys,
+    vibe_paths,
+    vibe_setup_opencode,
+)
 
 # Zusammengesetzt, damit diese Testdatei selbst kein Geheimnis trägt.
 SECRET = "sk-" + "Q7mZ4tR9xL" + "2pV8nB6kZa" + "ertyuiop12"
@@ -627,6 +630,34 @@ class ActionTest(OpencodeFixture):
         self.assertEqual("opencode", selected["name"])
         self.assertEqual("opencode", _payload(result)["vault"]["selected"]["name"])
         self.assertNotIn(SECRET, json.dumps(result, ensure_ascii=False))
+
+    def test_create_vault_key_bootstraps_a_local_key_and_unblocks_add_key(self):
+        """Vorbedingung: kein Tresorschlüssel und kein OS-Schlüsselbund.
+
+        Aktion: ``create_vault_key``, danach ``add_key``. Erwartung: Vibe legt
+        einmalig einen lokalen Tresorschlüssel an; der Schlüssel lässt sich
+        speichern und erscheint nie in der Antwort. Fehlerfall: weiterhin
+        deaktivierter Erststart oder ein Geheimnis in der Antwort.
+        """
+        with mock.patch.dict(os.environ, {"VIBE_KEYS_VAULT_KEY": ""}), \
+                mock.patch.object(vibe_keys.shutil, "which", return_value=None):
+            result = self.action(
+                "create_vault_key", {"action": "create_vault_key"}, vault_key=None
+            )
+
+            self.assertTrue(result["ok"])
+            self.assertTrue((Path(self.paths.state) / vibe_keys.FILE_KEY_NAME).exists())
+            self.assertTrue(_payload(result)["vault"]["available"])
+
+            added = self.action(
+                "add_key",
+                {"action": "add_key", "provider": "opencode", "secret": SECRET},
+                vault_key=None, vault_entries=None, vault_selected=None,
+            )
+
+        self.assertTrue(added["ok"])
+        self.assertEqual("opencode", vibe_keys.selected_entry(self.paths.state)["name"])
+        self.assertNotIn(SECRET, json.dumps(added, ensure_ascii=False))
 
     def test_select_key_rejects_an_unknown_name(self):
         """Vorbedingung: Tresor enthält einen Eintrag, angefragt wird ein anderer."""
