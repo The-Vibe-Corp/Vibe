@@ -154,6 +154,501 @@ FEDORA_IDS = {"fedora", "rhel", "centos", "rocky", "almalinux", "bazzite"}
 ARCH_IDS = {"arch", "manjaro", "endeavouros", "cachyos", "garuda"}
 IMMUTABLE_IDS = {"bazzite", "silverblue", "kinoite", "coreos"}
 
+# GH-296: Sprache und dokumentierter Workspace-Standard.
+SUPPORTED_LANGUAGES = ("de", "en")
+DEFAULT_LANGUAGE = "en"
+DEFAULT_WORKSPACE_NAME = "vibe-workspace"
+START_TIMEOUT_SECONDS = 30
+START_INTERVAL_SECONDS = 0.5
+# Begrenzte Anzahl Versuche statt echter Zeitmessung: Der Test injiziert ein
+# schlafendes sleep(), damit ein nicht bereites Dashboard den Lauf nicht
+# blockiert; im Betrieb ergibt das rund 30 Sekunden Wartezeit.
+START_ATTEMPTS = max(1, int(START_TIMEOUT_SECONDS / START_INTERVAL_SECONDS))
+
+# Kleiner Meldungskatalog für die Laufzeitausgabe. Befehle, Pfade und
+# Produktnamen bleiben unübersetzt; Platzhalter werden mit str.format gefüllt.
+MESSAGES = {
+    "de": {
+        "banner": "vibe-Setup",
+        "detected": "Erkannt: {label}",
+        "container_note": "Umgebung: Container; Installation erfolgt im Container.",
+        "wsl_note": "Umgebung: Windows-Subsystem für Linux (WSL).",
+        "immutable_note": "Hinweis: Unveränderliches System; Systempakete werden nicht auf dem Host installiert.",
+        "python_too_old": (
+            "FEHLER: Python 3.8 oder neuer wird benötigt. "
+            "Bitte Python aktualisieren und den Setup erneut ausführen."
+        ),
+        "non_interactive_requires_yes": (
+            "FEHLER: Ohne Terminal ist kein interaktiver Setup möglich. "
+            "Nutze --yes (optional mit --install-deps)."
+        ),
+        "error": "FEHLER: {text}",
+        "workspace_prompt": "Workspace (Projektordner) [{default}]: ",
+        "install_prompt": "Installationsort (Programme, Vorlagen, Einstellungen) [{default}]: ",
+        "logs_prompt": "Logverzeichnis (Logs, Laufzeitzustand) [{default}]: ",
+        "data_prompt": "Datenablage (lokale Git-Repos) [{default}]: ",
+        "default_workspace_note": (
+            "Hinweis: VIBE ist nicht gesetzt; der Standard-Workspace {path} wird verwendet. "
+            "Setze VIBE=<Pfad>, um einen anderen Workspace zu wählen."
+        ),
+        "workspace_label": "Workspace:        {path}",
+        "install_label": "Installationsort: {path}",
+        "logs_label": "Logverzeichnis:   {path}",
+        "data_label": "Datenablage:      {path}",
+        "guard_running_install": (
+            "Schutz der laufenden Instanz: Für --update auf dieses Installationsziel "
+            "ist eine autorisierte Quelle nötig. --source <verzeichnis> angeben oder "
+            "mit --install ein eigenes Ziel verwenden."
+        ),
+        "backup_requires_rollback": "FEHLER: --backup ist nur zusammen mit --rollback zulässig.",
+        "rollback_dry_run": "(dry-run) Rollback aus {name}; es wird nichts geändert.",
+        "rollback_in_use": "FEHLER: Die Installation wird gerade verwendet; nichts zurückgerollt.",
+        "rollback_force_hint": "Beende die Läufe/Sitzungen oder nutze --force für einen bewussten Rollback.",
+        "rollback_failed": "FEHLER: Rollback fehlgeschlagen: {error}",
+        "rollback_done": "Rollback: {name}",
+        "restored_count": "Wiederhergestellt: {count} Datei(en)",
+        "removed_new": "Entfernt (neu seit dem Update): {count} Datei(en)",
+        "uninstall_dry_run_head": "(dry-run) Uninstall würde {count} Datei(en)/Bereich(e) entfernen:",
+        "uninstall_templates_note": "(dry-run) Angepasste Vorlagen würden vorher gesichert.",
+        "uninstall_runtime_note": "(dry-run) Laufzeitdaten, Sicherungen und Projekte bleiben erhalten.",
+        "uninstall_requires_yes": (
+            "FEHLER: Uninstall löscht Programmdateien; ohne Terminal ist --yes erforderlich."
+        ),
+        "uninstall_prompt": "Programmdateien entfernen? Laufzeitdaten und Projekte bleiben erhalten. [j/N]: ",
+        "uninstall_cancelled": "Uninstall abgebrochen; nichts geändert.",
+        "uninstall_in_use": "FEHLER: Die Installation wird gerade verwendet; nichts entfernt.",
+        "uninstall_force_hint": "Beende die Läufe/Sitzungen oder nutze --force für ein bewusstes Entfernen.",
+        "uninstall_failed": "FEHLER: Uninstall fehlgeschlagen: {error}",
+        "uninstall_missing": "Keine Installation gefunden; nichts entfernt.",
+        "uninstall_done": "Uninstall: {count} Datei(en)/Bereich(e) entfernt.",
+        "templates_backed_up": "Vorlagen gesichert: {path}",
+        "launcher_removed": "Startbefehl entfernt: {path}",
+        "kept": "Erhalten: {names}",
+        "projects_untouched": "Projekte und Laufzeitdaten wurden nicht verändert.",
+        "harness_prompt": "Harness für Agentenläufe: OpenCode [opencode]: ",
+        "harness_prereq": (
+            "Voraussetzungen für OpenCode:\n"
+            "  npm install -g opencode-ai\n"
+            "  Modell-Provider oder OAuth-Anmeldung über `vibe models`."
+        ),
+        "harness_label": "Harness: {harness}",
+        "existing_found": (
+            "Bestehende Installation gefunden: {launchers}/{total_launchers} Launcher, "
+            "{packages}/{total_packages} Paketmodule, Laufzeitdaten: {runtime}"
+        ),
+        "existing_prompt": (
+            "Bestehende Installation [w]iederverwenden, [a]ktualisieren oder [q] abbrechen? [w]: "
+        ),
+        "setup_cancelled": "Setup abgebrochen; nichts geändert.",
+        "unknown_choice": "Unbekannte Auswahl; Setup abgebrochen.",
+        "tools_header": "Werkzeuge:",
+        "tool_present": "  OK    {name:<8} {why}",
+        "tool_missing": "  FEHLT {name:<8} {why}",
+        "tool_hint": "        -> {hint}",
+        "install_commands_header": "Sammelbefehl (kopierbar):",
+        "install_commands_no_privileges": (
+            "Hinweis: Keine root/sudo-Rechte erkannt; die Befehle gegebenenfalls "
+            "mit sudo ausführen."
+        ),
+        "dry_run_harness_hint": "Harness-Hinweis: {hint}",
+        "dry_run_harness_official": "Harness offiziell: {official}",
+        "dry_run_harness_install": "(dry-run) Harness einrichten: {command}",
+        "dry_run_profile_kept": (
+            "(dry-run) profiles.prod bleibt unverändert: die Konfiguration zeigt auf "
+            "die Installation {path}; --set-default setzt sie auf dieses Ziel."
+        ),
+        "dry_run_config": (
+            "(dry-run) Konfiguration {path}: profiles.prod.workspace={workspace}, "
+            "install={install}, runtime={logs}, data={data}"
+        ),
+        "dry_run_tail": (
+            "(dry-run) Ziel: {target}; Workspace: {workspace}; Logs: {logs}; "
+            "Daten: {data}; Modus: {mode}; es wird nichts geändert."
+        ),
+        "in_use_update": "FEHLER: Die Installation wird gerade verwendet; nichts geändert.",
+        "update_force_hint": "Beende die Läufe/Sitzungen oder nutze --force für eine bewusste Aktualisierung.",
+        "install_deps_prompt": "Fehlende Abhängigkeiten jetzt installieren? [j/N]: ",
+        "no_privileges": (
+            "Keine Installationsrechte (root/sudo) für den Paketmanager; "
+            "bitte die Hinweise oben befolgen."
+        ),
+        "executing": "Führe aus: {command}",
+        "command_timeout": "FEHLER: {program} hat nach 30 Minuten nicht geendet.",
+        "command_start_error": "FEHLER beim Start von {program}: {error}",
+        "command_failed": "FEHLER: {program} endete mit Code {code}",
+        "command_failed_detail": "FEHLER: {program} endete mit Code {code}: {detail}",
+        "register_prompt": "Vorhandene Projektordner registrieren? [J/n]: ",
+        "install_failed": "FEHLER: Installation fehlgeschlagen: {error}",
+        "restore_failed": "FEHLER: Wiederherstellung fehlgeschlagen: {error}",
+        "install_aborted_restored": (
+            "FEHLER: Installation abgebrochen, vorheriger Stand wiederhergestellt: {error}"
+        ),
+        "install_aborted_nothing": "FEHLER: Installation abgebrochen; nichts geändert: {error}",
+        "harness_save_failed": "FEHLER: Harness-Auswahl konnte nicht gespeichert werden: {error}",
+        "config_not_changed": (
+            "Konfiguration nicht geändert: profiles.prod zeigt auf die Installation {install}. "
+            "Mit --set-default oder über die Umgebungsvariablen "
+            "VIBE/VIBE_INSTALL/VIBE_RUNTIME/VIBE_DATA lässt sie sich auf dieses Ziel umstellen."
+        ),
+        "config_fallback": (
+            "Setze stattdessen VIBE={workspace}, VIBE_INSTALL={install}, "
+            "VIBE_RUNTIME={logs} und VIBE_DATA={data} in deiner Shell-Umgebung."
+        ),
+        "config_updated": "Konfiguration: {path} (profiles.prod: workspace/install/runtime/data)",
+        "config_backup": "Vorherige Konfiguration gesichert: {path}",
+        "env_override": (
+            "Hinweis: {variable}={value} überschreibt die Konfiguration; "
+            "Variable anpassen oder entfernen."
+        ),
+        "warning": "Hinweis: {text}",
+        "install_summary": "Installation: {copied} Datei(en) kopiert, {skipped} unverändert.",
+        "version_line": "Version: {version}",
+        "backup_line": "Sicherung: {path} ({count} Datei(en))",
+        "launcher_line": "Startbefehl: {path}",
+        "launcher_backup_line": "Vorheriger Startbefehl gesichert: {path}",
+        "projects_line": "Projekte registriert: {count}",
+        "projects_created": " (neu: {names})",
+        "check_failed": "Prüfung fehlgeschlagen: {label} -> {hint}",
+        "incomplete": "Unvollständig: folgende Werkzeuge fehlen noch: {names}",
+        "incomplete_hint": "Bitte die Hinweise oben befolgen und den Setup erneut ausführen.",
+        "skipped_deps": "Hinweis: Werkzeuge übersprungen (--skip-deps): {names}",
+        "completion": "Fertig. Vibe ist eingerichtet.",
+        "next_steps": "Nächste Schritte: vibe list | vibe doctor | vibe ui",
+        "windows_note": (
+            "Windows-Hinweis: Agentenläufe benötigen tmux und flock. "
+            "Nutze dafür WSL2 oder Docker und führe den Setup dort erneut aus."
+        ),
+        "start_running": "Dashboard wird gestartet ...",
+        "start_failed": "Dashboard-Start fehlgeschlagen: {detail}",
+        "start_not_ready": "Das Dashboard ist nach {seconds} Sekunden nicht bereit.",
+        "start_ready": "Dashboard bereit: {url}",
+        "start_manual": "Bitte die Einrichtung manuell im Browser öffnen: {url}",
+        "dep_why_git": "Projektverwaltung, Status und Nachweise",
+        "dep_why_tmux": "Agentenläufe, Dashboard und opencode-Server",
+        "dep_why_flock": "Durchgangssperre für parallele Läufe",
+        "dep_why_curl": "Health-Checks und Netzzugriffe",
+        "dep_why_opencode": "Agentenläufe und Modellzugriff (Harness opencode)",
+        "dep_why_node": "Laufzeit für Pi (mindestens " + PI_NODE_MINIMUM + ")",
+        "dep_why_pi": "Agentenläufe mit dem Harness Pi",
+        "hint_windows_wsl": (
+            "Unter Windows nur über WSL2 oder Docker verfügbar. "
+            "Native Windows-Installationen können vibe-Dateien nutzen, "
+            "aber keine tmux-Agentenläufe starten."
+        ),
+        "hint_windows_pi": (
+            "Pi benötigt Node.js " + PI_NODE_MINIMUM + "+. Offiziell: "
+            + OFFICIAL_PI + " (kein automatisches Netzskript)."
+        ),
+        "hint_opencode_official": (
+            "Bitte offiziell installieren: " + OFFICIAL_OPENCODE + " (kein automatisches Netzskript)."
+        ),
+        "hint_immutable": (
+            "Bazzite/ostree: nicht auf dem Host schichten, sondern im "
+            "Container ausführen (im Quellordner: distrobox enter <name> -- "
+            "python3 scripts/setup-vibe.py)."
+        ),
+        "hint_pi": (
+            "Pi benötigt Node.js " + PI_NODE_MINIMUM + "+. Offiziell: "
+            + OFFICIAL_PI + " (kein automatisches Netzskript)."
+        ),
+        "hint_manual": "Kein Paket für diese Plattform bekannt; bitte manuell installieren.",
+        "help_description": (
+            "Interaktiver Setup für vibe (Linux, Container und Windows); Workspace, "
+            "Installationsort, Logverzeichnis und Datenablage sind getrennt."
+        ),
+        "help_version": "Version des Quellstands anzeigen",
+        "help_vibe": "Workspace (Projektordner, entspricht VIBE; Standard: ~/" + DEFAULT_WORKSPACE_NAME + ")",
+        "help_install": "Installationsort (Programme, Vorlagen, Einstellungen; Standard: <Workspace>/_toolchain)",
+        "help_logs": "Log- und Laufzeitverzeichnis (entspricht VIBE_RUNTIME; Standard: <Workspace>/_logs)",
+        "help_data": "Datenablage für lokale Git-Repos (entspricht VIBE_DATA; Standard: <Workspace>/_data)",
+        "help_source": "autorisiertes Quellverzeichnis für --update (Kit aus diesem Checkout)",
+        "help_reuse": "bestehende Installation wiederverwenden",
+        "help_update": "Programmdateien aktualisieren (mit Sicherung)",
+        "help_rollback": "letzte Sicherung wiederherstellen",
+        "help_uninstall": "Programmdateien entfernen; Nutzerdaten bleiben",
+        "help_backup": "Sicherung für --rollback (Standard: jüngste)",
+        "help_force": "Aktualisierung trotz laufendem Agentenlauf",
+        "help_yes": "ohne Rückfragen (Standardwerte verwenden)",
+        "help_set_default": (
+            "profiles.prod auf dieses Ziel setzen, auch wenn die Konfiguration "
+            "auf eine andere Installation zeigt"
+        ),
+        "help_install_deps": "fehlende Werkzeuge ohne Rückfrage installieren",
+        "help_skip_deps": "keine Werkzeuge installieren oder abfragen",
+        "help_dry_run": "Vorschau anzeigen, nichts schreiben oder ausführen",
+        "help_no_register": "Projektordner nicht registrieren",
+        "help_no_launcher": "keinen Startbefehl anlegen",
+        "help_no_start": "Dashboard und Browser nach der Installation nicht starten",
+        "help_harness": "Harness für Agentenläufe (Standard: gespeicherte Auswahl, sonst opencode)",
+        "help_lang": "Ausgabesprache (de oder en; Standard: LANG/LC_ALL, sonst Englisch)",
+    },
+    "en": {
+        "banner": "vibe setup",
+        "detected": "Detected: {label}",
+        "container_note": "Environment: container; installation runs inside the container.",
+        "wsl_note": "Environment: Windows Subsystem for Linux (WSL).",
+        "immutable_note": "Note: immutable system; system packages are not layered on the host.",
+        "python_too_old": (
+            "ERROR: Python 3.8 or newer is required. "
+            "Please update Python and run the setup again."
+        ),
+        "non_interactive_requires_yes": (
+            "ERROR: Without a terminal no interactive setup is possible. "
+            "Use --yes (optionally with --install-deps)."
+        ),
+        "error": "ERROR: {text}",
+        "workspace_prompt": "Workspace (project folder) [{default}]: ",
+        "install_prompt": "Install location (programs, templates, settings) [{default}]: ",
+        "logs_prompt": "Log directory (logs, runtime state) [{default}]: ",
+        "data_prompt": "Data location (local Git repositories) [{default}]: ",
+        "default_workspace_note": (
+            "Note: VIBE is not set; the standard workspace {path} is used. "
+            "Set VIBE=<path> to choose a different workspace."
+        ),
+        "workspace_label": "Workspace:        {path}",
+        "install_label": "Install location: {path}",
+        "logs_label": "Log directory:    {path}",
+        "data_label": "Data location:    {path}",
+        "guard_running_install": (
+            "Protection of the running instance: --update on this install target "
+            "needs an authorized source. Pass --source <directory> or use "
+            "--install with a separate target."
+        ),
+        "backup_requires_rollback": "ERROR: --backup is only allowed together with --rollback.",
+        "rollback_dry_run": "(dry-run) rollback from {name}; nothing is changed.",
+        "rollback_in_use": "ERROR: The installation is currently in use; nothing rolled back.",
+        "rollback_force_hint": "Stop the runs/sessions or use --force for a deliberate rollback.",
+        "rollback_failed": "ERROR: rollback failed: {error}",
+        "rollback_done": "Rollback: {name}",
+        "restored_count": "Restored: {count} file(s)",
+        "removed_new": "Removed (new since the update): {count} file(s)",
+        "uninstall_dry_run_head": "(dry-run) uninstall would remove {count} file(s)/area(s):",
+        "uninstall_templates_note": "(dry-run) customized templates would be backed up first.",
+        "uninstall_runtime_note": "(dry-run) runtime data, backups and projects are kept.",
+        "uninstall_requires_yes": (
+            "ERROR: uninstall deletes program files; without a terminal --yes is required."
+        ),
+        "uninstall_prompt": "Remove program files? Runtime data and projects are kept. [y/N]: ",
+        "uninstall_cancelled": "Uninstall cancelled; nothing changed.",
+        "uninstall_in_use": "ERROR: The installation is currently in use; nothing removed.",
+        "uninstall_force_hint": "Stop the runs/sessions or use --force for a deliberate removal.",
+        "uninstall_failed": "ERROR: uninstall failed: {error}",
+        "uninstall_missing": "No installation found; nothing removed.",
+        "uninstall_done": "Uninstall: {count} file(s)/area(s) removed.",
+        "templates_backed_up": "Templates backed up: {path}",
+        "launcher_removed": "Launcher removed: {path}",
+        "kept": "Kept: {names}",
+        "projects_untouched": "Projects and runtime data were not changed.",
+        "harness_prompt": "Harness for agent runs: OpenCode [opencode]: ",
+        "harness_prereq": (
+            "OpenCode prerequisites:\n"
+            "  npm install -g opencode-ai\n"
+            "  Model provider or OAuth login via `vibe models`."
+        ),
+        "harness_label": "Harness: {harness}",
+        "existing_found": (
+            "Existing installation found: {launchers}/{total_launchers} launchers, "
+            "{packages}/{total_packages} package modules, runtime data: {runtime}"
+        ),
+        "existing_prompt": (
+            "Existing installation: [r]euse, [u]pdate or [q]uit? [r]: "
+        ),
+        "setup_cancelled": "Setup cancelled; nothing changed.",
+        "unknown_choice": "Unknown choice; setup cancelled.",
+        "tools_header": "Tools:",
+        "tool_present": "  OK      {name:<8} {why}",
+        "tool_missing": "  MISSING {name:<8} {why}",
+        "tool_hint": "        -> {hint}",
+        "install_commands_header": "Collective installation command (copyable):",
+        "install_commands_no_privileges": (
+            "Note: no root/sudo rights detected; run the commands with sudo if needed."
+        ),
+        "dry_run_harness_hint": "Harness note: {hint}",
+        "dry_run_harness_official": "Harness official: {official}",
+        "dry_run_harness_install": "(dry-run) set up harness: {command}",
+        "dry_run_profile_kept": (
+            "(dry-run) profiles.prod stays unchanged: the configuration points to "
+            "the installation {path}; --set-default moves it to this target."
+        ),
+        "dry_run_config": (
+            "(dry-run) configuration {path}: profiles.prod.workspace={workspace}, "
+            "install={install}, runtime={logs}, data={data}"
+        ),
+        "dry_run_tail": (
+            "(dry-run) target: {target}; workspace: {workspace}; logs: {logs}; "
+            "data: {data}; mode: {mode}; nothing is changed."
+        ),
+        "in_use_update": "ERROR: The installation is currently in use; nothing changed.",
+        "update_force_hint": "Stop the runs/sessions or use --force for a deliberate update.",
+        "install_deps_prompt": "Install missing dependencies now? [y/N]: ",
+        "no_privileges": (
+            "No installation rights (root/sudo) for the package manager; "
+            "please follow the notes above."
+        ),
+        "executing": "Running: {command}",
+        "command_timeout": "ERROR: {program} did not finish within 30 minutes.",
+        "command_start_error": "ERROR starting {program}: {error}",
+        "command_failed": "ERROR: {program} exited with code {code}",
+        "command_failed_detail": "ERROR: {program} exited with code {code}: {detail}",
+        "register_prompt": "Register existing project folders? [Y/n]: ",
+        "install_failed": "ERROR: installation failed: {error}",
+        "restore_failed": "ERROR: restore failed: {error}",
+        "install_aborted_restored": (
+            "ERROR: installation aborted, previous state restored: {error}"
+        ),
+        "install_aborted_nothing": "ERROR: installation aborted; nothing changed: {error}",
+        "harness_save_failed": "ERROR: harness selection could not be saved: {error}",
+        "config_not_changed": (
+            "Configuration not changed: profiles.prod points to the installation {install}. "
+            "Use --set-default or the environment variables "
+            "VIBE/VIBE_INSTALL/VIBE_RUNTIME/VIBE_DATA to point it to this target."
+        ),
+        "config_fallback": (
+            "Instead set VIBE={workspace}, VIBE_INSTALL={install}, "
+            "VIBE_RUNTIME={logs} and VIBE_DATA={data} in your shell environment."
+        ),
+        "config_updated": "Configuration: {path} (profiles.prod: workspace/install/runtime/data)",
+        "config_backup": "Previous configuration backed up: {path}",
+        "env_override": (
+            "Note: {variable}={value} overrides the configuration; "
+            "adjust or remove the variable."
+        ),
+        "warning": "Note: {text}",
+        "install_summary": "Installation: {copied} file(s) copied, {skipped} unchanged.",
+        "version_line": "Version: {version}",
+        "backup_line": "Backup: {path} ({count} file(s))",
+        "launcher_line": "Launcher: {path}",
+        "launcher_backup_line": "Previous launcher backed up: {path}",
+        "projects_line": "Projects registered: {count}",
+        "projects_created": " (new: {names})",
+        "check_failed": "Check failed: {label} -> {hint}",
+        "incomplete": "Incomplete: these tools are still missing: {names}",
+        "incomplete_hint": "Follow the notes above and run the setup again.",
+        "skipped_deps": "Note: tools skipped (--skip-deps): {names}",
+        "completion": "Done. Vibe is set up.",
+        "next_steps": "Next steps: vibe list | vibe doctor | vibe ui",
+        "windows_note": (
+            "Windows note: agent runs need tmux and flock. Use WSL2 or Docker "
+            "and run the setup there again."
+        ),
+        "start_running": "Starting dashboard ...",
+        "start_failed": "Dashboard start failed: {detail}",
+        "start_not_ready": "The dashboard was not ready after {seconds} seconds.",
+        "start_ready": "Dashboard ready: {url}",
+        "start_manual": "Please open the setup manually in the browser: {url}",
+        "dep_why_git": "Project management, status and evidence",
+        "dep_why_tmux": "Agent runs, dashboard and opencode server",
+        "dep_why_flock": "Lock against parallel runs",
+        "dep_why_curl": "Health checks and network access",
+        "dep_why_opencode": "Agent runs and model access (opencode harness)",
+        "dep_why_node": "Runtime for Pi (at least " + PI_NODE_MINIMUM + ")",
+        "dep_why_pi": "Agent runs with the Pi harness",
+        "hint_windows_wsl": (
+            "Only available on Windows through WSL2 or Docker. "
+            "Native Windows installations can use vibe files but cannot "
+            "start tmux agent runs."
+        ),
+        "hint_windows_pi": (
+            "Pi needs Node.js " + PI_NODE_MINIMUM + "+. Official: "
+            + OFFICIAL_PI + " (no automatic network script)."
+        ),
+        "hint_opencode_official": (
+            "Please install officially: " + OFFICIAL_OPENCODE + " (no automatic network script)."
+        ),
+        "hint_immutable": (
+            "Bazzite/ostree: do not layer on the host; run inside the "
+            "container (in the source folder: distrobox enter <name> -- "
+            "python3 scripts/setup-vibe.py)."
+        ),
+        "hint_pi": (
+            "Pi needs Node.js " + PI_NODE_MINIMUM + "+. Official: "
+            + OFFICIAL_PI + " (no automatic network script)."
+        ),
+        "hint_manual": "No package known for this platform; please install manually.",
+        "help_description": (
+            "Interactive setup for vibe (Linux, containers and Windows); workspace, "
+            "install location, log directory and data location are separate."
+        ),
+        "help_version": "show the version of the source tree",
+        "help_vibe": "workspace (project folder, same as VIBE; default: ~/" + DEFAULT_WORKSPACE_NAME + ")",
+        "help_install": "install location (programs, templates, settings; default: <workspace>/_toolchain)",
+        "help_logs": "log and runtime directory (same as VIBE_RUNTIME; default: <workspace>/_logs)",
+        "help_data": "data location for local Git repositories (same as VIBE_DATA; default: <workspace>/_data)",
+        "help_source": "authorized source directory for --update (kit from this checkout)",
+        "help_reuse": "reuse the existing installation",
+        "help_update": "update program files (with backup)",
+        "help_rollback": "restore the latest backup",
+        "help_uninstall": "remove program files; user data stays",
+        "help_backup": "backup for --rollback (default: latest)",
+        "help_force": "update even while an agent run is active",
+        "help_yes": "no questions (use defaults)",
+        "help_set_default": (
+            "point profiles.prod to this target even if the configuration "
+            "points to another installation"
+        ),
+        "help_install_deps": "install missing tools without asking",
+        "help_skip_deps": "do not install or ask for tools",
+        "help_dry_run": "show a preview, write or run nothing",
+        "help_no_register": "do not register project folders",
+        "help_no_launcher": "do not create a launcher",
+        "help_no_start": "do not start the dashboard and browser after installation",
+        "help_harness": "harness for agent runs (default: stored selection, else opencode)",
+        "help_lang": "output language (de or en; default: LANG/LC_ALL, else English)",
+    },
+}
+
+
+class Translator:
+    """Kleiner Übersetzer für die Laufzeitausgabe (GH-296)."""
+
+    def __init__(self, language=DEFAULT_LANGUAGE):
+        self.language = language if language in MESSAGES else DEFAULT_LANGUAGE
+
+    def __call__(self, key, **values):
+        template = MESSAGES.get(self.language, {}).get(key)
+        if template is None:
+            template = MESSAGES[DEFAULT_LANGUAGE].get(key, key)
+        return template.format(**values) if values else template
+
+
+def normalize_language(value):
+    """Bildet einen Locale- oder Windows-Sprachwert auf de/en ab; sonst None."""
+    if not value or not str(value).strip():
+        return None
+    text = str(value).strip().lower().replace("-", "_").split(".")[0]
+    code = text.split("_")[0]
+    return code if code in SUPPORTED_LANGUAGES else None
+
+
+def resolve_language(flag=None, environ=None, info=None, ui_language=None):
+    """Auflösung: Flag > LANG > LC_ALL > Windows-UI-Sprache > Englisch.
+
+    Fehlen LANG und LC_ALL vollständig oder sind sie ausdrücklich leer, gilt
+    Englisch; unter Windows zählt dann die übergebene UI-Sprache. Ein Flag hat
+    immer Vorrang, Befehle und Pfade bleiben unübersetzt.
+    """
+    if flag:
+        return flag if flag in SUPPORTED_LANGUAGES else DEFAULT_LANGUAGE
+    environ = os.environ if environ is None else environ
+    for key in ("LANG", "LC_ALL"):
+        value = environ.get(key)
+        if value:
+            return normalize_language(value) or DEFAULT_LANGUAGE
+    if info and info.get("os") == "windows":
+        return normalize_language(ui_language) or DEFAULT_LANGUAGE
+    return DEFAULT_LANGUAGE
+
+
+def _argv_option(argv, name):
+    """Liest einen Optionswert vor dem argparse-Lauf (für lokalisierte Hilfe)."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    for index, item in enumerate(args):
+        if item == name and index + 1 < len(args):
+            return args[index + 1]
+        if item.startswith(name + "="):
+            return item.split("=", 1)[1]
+    return None
+
 DEPENDENCIES = (
     {
         "name": "git",
@@ -330,13 +825,15 @@ def _dependency_applies(dependency, harness):
     return (harness or "opencode") in scoped
 
 
-def dependency_report(info, which=None, harness=None):
+def dependency_report(info, which=None, harness=None, translator=None):
     """Liefert je Werkzeug Präsenz, Installierbarkeit und konkreten Hinweis.
 
     Werkzeuge mit ``harnesses`` gelten nur für den gewählten Harness; ohne
     Angabe bleibt opencode der Standard, damit bestehende Aufrufer unverändert
-    das bisherige Ergebnis erhalten.
+    das bisherige Ergebnis erhalten. ``translator`` übersetzt die Texte
+    (GH-296); ohne Angabe bleibt es bei den bisherigen deutschen Meldungen.
     """
+    tr = translator or Translator(DEFAULT_LANGUAGE)
     which = which or shutil.which
     result = []
     for dependency in DEPENDENCIES:
@@ -351,26 +848,17 @@ def dependency_report(info, which=None, harness=None):
                 if "winget" in dependency["packages"]:
                     installable = True
                 elif name in ("tmux", "flock"):
-                    hint = (
-                        "Unter Windows nur über WSL2 oder Docker verfügbar. "
-                        "Native Windows-Installationen können vibe-Dateien nutzen, "
-                        "aber keine tmux-Agentenläufe starten."
-                    )
+                    hint = tr("hint_windows_wsl")
                 elif name == "opencode" and info.get("npm_available"):
                     installable = True
                 elif name == "pi" and info.get("npm_available"):
                     installable = True
                 elif name == "pi":
-                    hint = (f"Pi benötigt Node.js {PI_NODE_MINIMUM}+. Offiziell: "
-                            f"{OFFICIAL_PI} (kein automatisches Netzskript).")
+                    hint = tr("hint_windows_pi")
                 else:
-                    hint = f"Bitte offiziell installieren: {OFFICIAL_OPENCODE} (kein automatisches Netzskript)."
+                    hint = tr("hint_opencode_official")
             elif info["immutable"] and not info["container"]:
-                hint = (
-                    "Bazzite/ostree: nicht auf dem Host schichten, sondern im "
-                    "Container ausführen (im Quellordner: distrobox enter <name> -- "
-                    "python3 scripts/setup-vibe.py)."
-                )
+                hint = tr("hint_immutable")
             elif info["manager"] and dependency["packages"].get(info["manager"]):
                 installable = True
             elif name == "opencode" and info.get("npm_available"):
@@ -378,16 +866,17 @@ def dependency_report(info, which=None, harness=None):
             elif name == "pi" and info.get("npm_available"):
                 installable = True
             elif name == "opencode":
-                hint = f"Bitte offiziell installieren: {OFFICIAL_OPENCODE} (kein automatisches Netzskript)."
+                hint = tr("hint_opencode_official")
             elif name == "pi":
-                hint = (f"Pi benötigt Node.js {PI_NODE_MINIMUM}+. Offiziell: "
-                        f"{OFFICIAL_PI} (kein automatisches Netzskript).")
+                hint = tr("hint_pi")
             else:
-                hint = "Kein Paket für diese Plattform bekannt; bitte manuell installieren."
+                hint = tr("hint_manual")
         result.append(
             {
                 "name": name,
-                "why": dependency["why"],
+                "why": tr("dep_why_" + name) if name in (
+                    "git", "tmux", "flock", "curl", "opencode", "node", "pi"
+                ) else dependency["why"],
                 "required": dependency["required"],
                 "present": present,
                 "installable": installable,
@@ -442,15 +931,6 @@ def install_commands(info, names, prefix):
     return commands
 
 
-def default_target(info, home, environ=None):
-    """Standard-Zielordner: vorhandenes VIBE oder ~/VibeCode."""
-    environ = os.environ if environ is None else environ
-    configured = environ.get("VIBE")
-    if configured:
-        return Path(os.path.expanduser(configured))
-    return Path(home) / "VibeCode"
-
-
 def _prod_config(environ=None):
     """Liest die persönliche Konfiguration (Profil prod); fehlerhafte Datei -> SetupError."""
     try:
@@ -468,11 +948,6 @@ def _configured_path(key, environ_key, environ):
     if isinstance(configured, str) and configured.strip():
         return Path(os.path.abspath(os.path.expanduser(configured.strip())))
     return None
-
-
-def default_workspace(info, home, environ=None):
-    """Standard-Workspace: VIBE, dann Konfiguration, sonst ~/VibeCode."""
-    return _configured_path("workspace", "VIBE", environ) or (Path(home) / "VibeCode")
 
 
 def default_install(workspace, environ=None):
@@ -1490,10 +1965,11 @@ def verify_installation(vibe_root):
     return checks
 
 
-def parse_args(argv=None):
+def parse_args(argv=None, lang=DEFAULT_LANGUAGE):
+    t = Translator(lang)
     parser = argparse.ArgumentParser(
         prog="setup-vibe.py",
-        description="Interaktiver Setup für vibe (Linux, Container und Windows); Workspace, Installationsort, Logverzeichnis und Datenablage sind getrennt.",
+        description=t("help_description"),
     )
     try:
         version_text = (KIT / VERSION_FILE).read_text(encoding="utf-8").strip() or UNKNOWN_VERSION
@@ -1503,99 +1979,213 @@ def parse_args(argv=None):
         "--version",
         action="version",
         version=f"vibe-Setup {version_text}",
-        help="Version des Quellstands anzeigen",
+        help=t("help_version"),
     )
     parser.add_argument("--vibe", "--workspace", dest="vibe", metavar="PFAD",
-                        help="Workspace (Projektordner, entspricht VIBE)")
-    parser.add_argument("--install", metavar="PFAD",
-                        help="Installationsort (Programme, Vorlagen, Einstellungen; Standard: <Workspace>/_toolchain)")
-    parser.add_argument("--logs", metavar="PFAD",
-                        help="Log- und Laufzeitverzeichnis (entspricht VIBE_RUNTIME; Standard: <Workspace>/_logs)")
-    parser.add_argument("--data", metavar="PFAD",
-                        help="Datenablage für lokale Git-Repos (entspricht VIBE_DATA; Standard: <Workspace>/_data)")
-    parser.add_argument("--source", metavar="VERZEICHNIS",
-                        help="autorisiertes Quellverzeichnis für --update (Kit aus diesem Checkout)")
+                        help=t("help_vibe"))
+    parser.add_argument("--install", metavar="PFAD", help=t("help_install"))
+    parser.add_argument("--logs", metavar="PFAD", help=t("help_logs"))
+    parser.add_argument("--data", metavar="PFAD", help=t("help_data"))
+    parser.add_argument("--source", metavar="VERZEICHNIS", help=t("help_source"))
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--reuse", action="store_true", help="bestehende Installation wiederverwenden")
-    mode.add_argument("--update", action="store_true", help="Programmdateien aktualisieren (mit Sicherung)")
-    mode.add_argument("--rollback", action="store_true", help="letzte Sicherung wiederherstellen")
-    mode.add_argument("--uninstall", action="store_true", help="Programmdateien entfernen; Nutzerdaten bleiben")
-    parser.add_argument("--backup", metavar="NAME", help="Sicherung für --rollback (Standard: jüngste)")
-    parser.add_argument("--force", action="store_true", help="Aktualisierung trotz laufendem Agentenlauf")
-    parser.add_argument("--yes", "-y", action="store_true", help="ohne Rückfragen (Standardwerte verwenden)")
-    parser.add_argument(
-        "--set-default",
-        action="store_true",
-        help="profiles.prod auf dieses Ziel setzen, auch wenn die Konfiguration auf eine andere Installation zeigt",
-    )
-    parser.add_argument("--install-deps", action="store_true", help="fehlende Werkzeuge ohne Rückfrage installieren")
-    parser.add_argument("--skip-deps", action="store_true", help="keine Werkzeuge installieren oder abfragen")
+    mode.add_argument("--reuse", action="store_true", help=t("help_reuse"))
+    mode.add_argument("--update", action="store_true", help=t("help_update"))
+    mode.add_argument("--rollback", action="store_true", help=t("help_rollback"))
+    mode.add_argument("--uninstall", action="store_true", help=t("help_uninstall"))
+    parser.add_argument("--backup", metavar="NAME", help=t("help_backup"))
+    parser.add_argument("--force", action="store_true", help=t("help_force"))
+    parser.add_argument("--yes", "-y", action="store_true", help=t("help_yes"))
+    parser.add_argument("--set-default", action="store_true", help=t("help_set_default"))
+    parser.add_argument("--install-deps", action="store_true", help=t("help_install_deps"))
+    parser.add_argument("--skip-deps", action="store_true", help=t("help_skip_deps"))
     parser.add_argument(
         "--dry-run",
         "--preview",
         dest="dry_run",
         action="store_true",
-        help="Vorschau anzeigen, nichts schreiben oder ausführen",
+        help=t("help_dry_run"),
     )
-    parser.add_argument("--no-register", action="store_true", help="Projektordner nicht registrieren")
-    parser.add_argument("--no-launcher", action="store_true", help="keinen Startbefehl anlegen")
+    parser.add_argument("--no-register", action="store_true", help=t("help_no_register"))
+    parser.add_argument("--no-launcher", action="store_true", help=t("help_no_launcher"))
+    parser.add_argument(
+        "--no-start",
+        action="store_true",
+        help=t("help_no_start"),
+    )
+    parser.add_argument(
+        "--lang",
+        choices=SUPPORTED_LANGUAGES,
+        help=t("help_lang"),
+    )
     parser.add_argument(
         "--harness",
         choices=vibe_harness.harness_ids(),
-        help="Harness für Agentenläufe (Standard: gespeicherte Auswahl, sonst opencode)",
+        help=t("help_harness"),
     )
     return parser.parse_args(argv)
 
 
+def _health_probe(url, timeout=0.5):
+    """Prüft den Health-Endpunkt des Dashboards ohne Zusatzabhängigkeit."""
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as response:
+            status = getattr(response, "status", None)
+            if status is None:
+                status = response.getcode()
+            return status == 200
+    except (OSError, ValueError):
+        return False
+
+
+def _open_browser(url):
+    """Öffnet die Einrichtungsseite im Standardbrowser."""
+    import webbrowser
+
+    return webbrowser.open(url)
+
+
+def _dashboard_urls(environ):
+    """Health- und Einrichtungsadresse aus aufgelösten Ports und Bindung."""
+    bind = str(environ.get("VIBE_UI_BIND") or vibe_paths.DEFAULT_UI_BIND)
+    port = str(environ.get("VIBE_UI_PORT") or vibe_paths.PROFILE_UI_PORTS.get("prod", 8787))
+    try:
+        paths = vibe_paths.resolve(environ=environ)
+    except (vibe_paths.ConfigError, OSError):
+        paths = None
+    if paths is not None:
+        bind = str(paths.ui_bind)
+        port = str(paths.ui_port)
+    probe_host = "127.0.0.1" if bind in ("0.0.0.0", "::", "[::]") else bind
+    return (
+        "http://{host}:{port}/api/health".format(host=probe_host, port=port),
+        "http://{host}:{port}/#/setup".format(host=probe_host, port=port),
+    )
+
+
+def _start_dashboard(launcher, target, environ, runner, health_probe, opener, sleep, tr, output):
+    """Startet das Dashboard, wartet auf /api/health und öffnet #/setup.
+
+    Schlägt Start oder Bereitschaft fehl, nennt die Ausgabe die manuelle
+    Adresse; der Setup selbst bleibt erfolgreich (Exit 0). Tests injizieren
+    ``runner``, ``health_probe``, ``opener`` und ``sleep`` und öffnen so weder
+    Prozesse noch Netzwerk oder Browser.
+    """
+    health_url, manual_url = _dashboard_urls(environ)
+    command = [
+        str(launcher) if launcher else str(Path(target) / "bin" / "vibe"),
+        "ui",
+        "start",
+    ]
+    output(tr("start_running"))
+    detail = ""
+    started = False
+    try:
+        completed = runner(command, capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        detail = "timeout"
+    except OSError as error:
+        detail = str(error)
+    else:
+        if getattr(completed, "returncode", 1) == 0:
+            started = True
+        else:
+            lines = (
+                (getattr(completed, "stderr", "") or getattr(completed, "stdout", "") or "")
+                .strip()
+                .splitlines()
+            )
+            detail = lines[0] if lines else "exit {0}".format(completed.returncode)
+    if not started:
+        output(tr("start_failed", detail=detail))
+        output(tr("start_manual", url=manual_url))
+        return
+    ready = False
+    for _ in range(START_ATTEMPTS):
+        if health_probe(health_url):
+            ready = True
+            break
+        sleep(START_INTERVAL_SECONDS)
+    if not ready:
+        output(tr("start_not_ready", seconds=START_TIMEOUT_SECONDS))
+        output(tr("start_manual", url=manual_url))
+        return
+    try:
+        opened = opener(manual_url)
+    except Exception:
+        output(tr("start_manual", url=manual_url))
+        return
+    if opened is False:
+        output(tr("start_manual", url=manual_url))
+        return
+    output(tr("start_ready", url=manual_url))
+
+
 def main(argv=None, input_fn=None, output=print, which=None, runner=None,
          platform_info=None, home=None, kit=None, interactive=None,
-         is_root=None, has_sudo=None, environ=None):
+         is_root=None, has_sudo=None, environ=None, ui_language=None,
+         health_probe=None, opener=None, sleep=None, python_version=None):
     """Führt den Setup aus und liefert 0 (fertig), 1 (Fehler) oder 2 (unvollständig).
 
     ``environ`` ist die einzige Quelle für Pfadauflösungen; ``None`` behält
     das Verhalten der Prozessumgebung. So kann ein Test den Setup mit einer
     bereinigten Umgebung und eigenen Temp-Pfaden aufrufen, ohne die laufende
-    Installation zu berühren (B17).
+    Installation zu berühren (B17). ``ui_language``, ``health_probe``,
+    ``opener`` und ``sleep`` sind injizierbare Abhängigkeiten für Sprache und
+    Dashboard-Start (GH-296).
     """
-    options = parse_args(argv)
     environ = os.environ if environ is None else environ
     input_fn = input_fn or input
     which = which or shutil.which
     runner = runner or subprocess.run
+    info = platform_info or detect_platform(which=which)
+    language = resolve_language(_argv_option(argv, "--lang"), environ, info, ui_language)
+    options = parse_args(argv, lang=language)
+    language = resolve_language(options.lang, environ, info, ui_language)
+    tr = Translator(language)
     # Eine ausdrücklich benannte Quelle hat Vorrang vor dem übergebenen Kit.
     kit = Path(options.source) if options.source else (Path(kit) if kit else KIT)
     home = Path(home) if home else Path(
         environ.get("HOME") or os.path.expanduser("~")
     )
-    info = platform_info or detect_platform(which=which)
     interactive = sys.stdin.isatty() if interactive is None else interactive
     is_root = os.geteuid() == 0 if is_root is None and hasattr(os, "geteuid") else bool(is_root)
     has_sudo = shutil.which("sudo") is not None if has_sudo is None else has_sudo
     timestamp = time.strftime("%Y%m%d-%H%M%S")
 
-    if not interactive and not options.yes and not options.dry_run:
-        output("FEHLER: Ohne Terminal ist kein interaktiver Setup möglich. Nutze --yes (optional mit --install-deps).")
+    # GH-296: Der Python-Check läuft vor allen Schreibvorgängen.
+    current_python = python_ok(python_version)
+    if not current_python:
+        output(tr("python_too_old"))
         return 1
 
-    output("vibe-Setup")
-    output("Erkannt: " + info["label"])
+    if not interactive and not options.yes and not options.dry_run:
+        output(tr("non_interactive_requires_yes"))
+        return 1
+
+    output(tr("banner"))
+    output(tr("detected", label=info["label"]))
     if info.get("container"):
-        output("Umgebung: Container; Installation erfolgt im Container.")
+        output(tr("container_note"))
     if info.get("wsl"):
-        output("Umgebung: Windows-Subsystem für Linux (WSL).")
+        output(tr("wsl_note"))
     if info.get("immutable") and not info.get("container"):
-        output("Hinweis: Unveränderliches System; Systempakete werden nicht auf dem Host installiert.")
+        output(tr("immutable_note"))
 
     try:
         if options.vibe:
             raw_workspace = options.vibe
         else:
-            default_ws = default_workspace(info, home, environ=environ)
-            if interactive:
-                answer = input_fn(f"Workspace (Projektordner) [{default_ws}]: ").strip()
+            configured_workspace = _configured_path("workspace", "VIBE", environ)
+            default_ws = configured_workspace or (Path(home) / DEFAULT_WORKSPACE_NAME)
+            if interactive and not options.yes:
+                answer = input_fn(tr("workspace_prompt", default=default_ws)).strip()
                 raw_workspace = answer or str(default_ws)
             else:
                 raw_workspace = str(default_ws)
+                if configured_workspace is None:
+                    output(tr("default_workspace_note", path=default_ws))
         workspace = Path(validate_target(raw_workspace, kit, home))
 
         if options.install:
@@ -1603,9 +2193,7 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
         else:
             default_inst = default_install(workspace, environ=environ)
             if interactive and not options.yes:
-                answer = input_fn(
-                    f"Installationsort (Programme, Vorlagen, Einstellungen) [{default_inst}]: "
-                ).strip()
+                answer = input_fn(tr("install_prompt", default=default_inst)).strip()
                 raw_install = answer or str(default_inst)
             else:
                 raw_install = str(default_inst)
@@ -1616,7 +2204,7 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
         else:
             default_log = default_logs(workspace, environ=environ)
             if interactive and not options.yes:
-                answer = input_fn(f"Logverzeichnis (Logs, Laufzeitzustand) [{default_log}]: ").strip()
+                answer = input_fn(tr("logs_prompt", default=default_log)).strip()
                 raw_logs = answer or str(default_log)
             else:
                 raw_logs = str(default_log)
@@ -1627,18 +2215,18 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
         else:
             default_data_dir = default_data(workspace, environ=environ)
             if interactive and not options.yes:
-                answer = input_fn(f"Datenablage (lokale Git-Repos) [{default_data_dir}]: ").strip()
+                answer = input_fn(tr("data_prompt", default=default_data_dir)).strip()
                 raw_data = answer or str(default_data_dir)
             else:
                 raw_data = str(default_data_dir)
         data_dir = Path(validate_data(raw_data, workspace, target, logs_dir, kit, home))
     except SetupError as error:
-        output("FEHLER: " + str(error))
+        output(tr("error", text=str(error)))
         return 1
-    output(f"Workspace:        {workspace}")
-    output(f"Installationsort: {target}")
-    output(f"Logverzeichnis:   {logs_dir}")
-    output(f"Datenablage:      {data_dir}")
+    output(tr("workspace_label", path=workspace))
+    output(tr("install_label", path=target))
+    output(tr("logs_label", path=logs_dir))
+    output(tr("data_label", path=data_dir))
 
     # B17: Ein --update darf die laufende Instanz nicht verändern. Das gilt
     # auch für ein ausdrückliches --install, wenn es auf dieselbe Installation
@@ -1655,46 +2243,41 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
         == Path(os.path.abspath(os.path.expanduser(str(running_install)))).resolve(strict=False)
     )
     if options.update and not options.source and (implicit_running or explicit_running):
-        guard = (
-            "Schutz der laufenden Instanz: Für --update auf dieses "
-            "Installationsziel ist eine autorisierte Quelle nötig. "
-            "--source <verzeichnis> angeben oder mit --install ein eigenes "
-            "Ziel verwenden."
-        )
+        guard = tr("guard_running_install")
         if not options.dry_run:
-            output("FEHLER: " + guard)
+            output(tr("error", text=guard))
             return 1
         output("(dry-run) " + guard)
 
     if options.backup and not options.rollback:
-        output("FEHLER: --backup ist nur zusammen mit --rollback zulässig.")
+        output(tr("backup_requires_rollback"))
         return 1
     if options.rollback:
         try:
             chosen = select_backup(target, options.backup)
         except SetupError as error:
-            output("FEHLER: " + str(error))
+            output(tr("error", text=str(error)))
             return 1
         if options.dry_run:
-            output(f"(dry-run) Rollback aus {chosen.name}; es wird nichts geändert.")
+            output(tr("rollback_dry_run", name=chosen.name))
             return 0
         if not options.force:
             reasons = running_installation(logs_dir, runner=runner, which=which)
             if reasons:
-                output("FEHLER: Die Installation wird gerade verwendet; nichts zurückgerollt.")
+                output(tr("rollback_in_use"))
                 for reason in reasons:
                     output("  - " + reason)
-                output("Beende die Läufe/Sitzungen oder nutze --force für einen bewussten Rollback.")
+                output(tr("rollback_force_hint"))
                 return 1
         try:
             report = rollback(target, options.backup)
         except (SetupError, OSError) as error:
-            output("FEHLER: Rollback fehlgeschlagen: " + str(error))
+            output(tr("rollback_failed", error=str(error)))
             return 1
-        output(f"Rollback: {report['backup']}")
-        output(f"Wiederhergestellt: {len(report['restored'])} Datei(en)")
+        output(tr("rollback_done", name=report["backup"]))
+        output(tr("restored_count", count=len(report["restored"])))
         if report["removed"]:
-            output(f"Entfernt (neu seit dem Update): {len(report['removed'])} Datei(en)")
+            output(tr("removed_new", count=len(report["removed"])))
         return 0
     if options.uninstall:
         if options.dry_run:
@@ -1711,53 +2294,52 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
                 removable.append("templates")
             if (toolchain / VERSION_META).is_file():
                 removable.append(VERSION_META)
-            output(f"(dry-run) Uninstall würde {len(removable)} Datei(en)/Bereich(e) entfernen:")
+            output(tr("uninstall_dry_run_head", count=len(removable)))
             for relative in removable:
                 output("  - " + relative)
             if (toolchain / "templates").is_dir():
-                output("(dry-run) Angepasste Vorlagen würden vorher gesichert.")
-            output("(dry-run) Laufzeitdaten, Sicherungen und Projekte bleiben erhalten.")
+                output(tr("uninstall_templates_note"))
+            output(tr("uninstall_runtime_note"))
             return 0
         if not options.yes and not interactive:
-            output("FEHLER: Uninstall löscht Programmdateien; ohne Terminal ist --yes erforderlich.")
+            output(tr("uninstall_requires_yes"))
             return 1
         if interactive and not options.yes:
-            answer = input_fn(
-                "Programmdateien entfernen? Laufzeitdaten und Projekte bleiben erhalten. [j/N]: "
-            ).strip().lower()
-            if not answer.startswith("j"):
-                output("Uninstall abgebrochen; nichts geändert.")
+            answer = input_fn(tr("uninstall_prompt")).strip().lower()
+            if not (answer.startswith("j") or answer.startswith("y")):
+                output(tr("uninstall_cancelled"))
                 return 1
         if not options.force:
             reasons = running_installation(logs_dir, runner=runner, which=which)
             if reasons:
-                output("FEHLER: Die Installation wird gerade verwendet; nichts entfernt.")
+                output(tr("uninstall_in_use"))
                 for reason in reasons:
                     output("  - " + reason)
-                output("Beende die Läufe/Sitzungen oder nutze --force für ein bewusstes Entfernen.")
+                output(tr("uninstall_force_hint"))
                 return 1
         try:
             report = uninstall(target, home=home, remove_launcher=not options.no_launcher)
         except (SetupError, OSError) as error:
-            output("FEHLER: Uninstall fehlgeschlagen: " + str(error))
+            output(tr("uninstall_failed", error=str(error)))
             return 1
         if report["missing"]:
-            output("Keine Installation gefunden; nichts entfernt.")
+            output(tr("uninstall_missing"))
             return 0
-        output(f"Uninstall: {len(report['removed'])} Datei(en)/Bereich(e) entfernt.")
+        output(tr("uninstall_done", count=len(report["removed"])))
         if report["backup"]:
-            output("Vorlagen gesichert: " + report["backup"])
+            output(tr("templates_backed_up", path=report["backup"]))
         for launcher in report["launchers"]:
-            output("Startbefehl entfernt: " + launcher)
+            output(tr("launcher_removed", path=launcher))
         if report["kept"]:
-            output("Erhalten: " + ", ".join(report["kept"]))
-        output("Projekte und Laufzeitdaten wurden nicht verändert.")
+            output(tr("kept", names=", ".join(report["kept"])))
+        output(tr("projects_untouched"))
         return 0
 
     # Harness-Auswahl (AP04): Eine gespeicherte Auswahl bleibt bei Updates
     # erhalten; --harness setzt sie bewusst neu. Ohne Datei und ohne Angabe
     # bleibt opencode der Standard, damit bestehende Installationen ihr
-    # Verhalten nicht ändern.
+    # Verhalten nicht ändern. GH-296: Die interaktive Frage nennt nur OpenCode
+    # und dessen Voraussetzungen; --harness bleibt rückwärtskompatibel.
     state_dir = target
     selection_file = Path(vibe_harness.selection_path(state_dir))
     stored_harness = None
@@ -1765,24 +2347,24 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
         try:
             stored_harness = vibe_harness.read_selection(state_dir)
         except vibe_harness.HarnessError as error:
-            output("FEHLER: " + str(error))
+            output(tr("error", text=str(error)))
             return 1
     if options.harness:
         chosen_harness = options.harness
     elif stored_harness:
         chosen_harness = stored_harness
     elif interactive and not options.yes:
-        answer = input_fn(
-            f"Harness für Agentenläufe [opencode/pi] [{vibe_harness.DEFAULT_HARNESS}]: "
-        ).strip()
+        answer = input_fn(tr("harness_prompt")).strip()
         try:
             chosen_harness = vibe_harness.definition(answer or vibe_harness.DEFAULT_HARNESS)["id"]
         except vibe_harness.HarnessError as error:
-            output("FEHLER: " + str(error))
+            output(tr("error", text=str(error)))
             return 1
+        if chosen_harness == "opencode":
+            output(tr("harness_prereq"))
     else:
         chosen_harness = vibe_harness.DEFAULT_HARNESS
-    output("Harness: " + chosen_harness)
+    output(tr("harness_label", harness=chosen_harness))
 
     existing = detect_existing(target)
     if options.reuse:
@@ -1793,38 +2375,53 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
         if interactive:
             runtime = ", ".join(existing["runtime"]) or "-"
             output(
-                "Bestehende Installation gefunden: "
-                f"{len(existing['launchers'])}/{len(LAUNCHER_FILES)} Launcher, "
-                f"{len(existing['packages'])}/{len(PACKAGE_FILES)} Paketmodule, "
-                f"Laufzeitdaten: {runtime}"
+                tr(
+                    "existing_found",
+                    launchers=len(existing["launchers"]),
+                    total_launchers=len(LAUNCHER_FILES),
+                    packages=len(existing["packages"]),
+                    total_packages=len(PACKAGE_FILES),
+                    runtime=runtime,
+                )
             )
-            answer = input_fn(
-                "Bestehende Installation [w]iederverwenden, [a]ktualisieren oder [q] abbrechen? [w]: "
-            ).strip().lower()
+            answer = input_fn(tr("existing_prompt")).strip().lower()
             if answer in ("q", "abbrechen", "quit"):
-                output("Setup abgebrochen; nichts geändert.")
+                output(tr("setup_cancelled"))
                 return 1
-            if answer in ("a", "aktualisieren", "update"):
+            if answer in ("a", "aktualisieren", "update", "u"):
                 mode = "update"
-            elif answer in ("", "w", "wiederverwenden", "reuse"):
+            elif answer in ("", "w", "wiederverwenden", "reuse", "r"):
                 mode = "reuse"
             else:
-                output("Unbekannte Auswahl; Setup abgebrochen.")
+                output(tr("unknown_choice"))
                 return 1
         else:
             mode = "reuse"
     else:
         mode = "update"
 
-    report = dependency_report(info, which, harness=chosen_harness)
+    report = dependency_report(info, which, harness=chosen_harness, translator=tr)
     missing = [item for item in report if item["required"] and not item["present"]]
-    output("Werkzeuge:")
+    output(tr("tools_header"))
     for item in report:
-        status = "OK   " if item["present"] else "FEHLT"
-        output(f"  {status} {item['name']:<8} {item['why']}")
+        status = "tool_present" if item["present"] else "tool_missing"
+        output(tr(status, name=item["name"], why=item["why"]))
         if not item["present"] and item["hint"]:
-            output("        -> " + item["hint"])
+            output(tr("tool_hint", hint=item["hint"]))
     installable = [item["name"] for item in missing if item["installable"]]
+
+    # GH-296: Auch ohne Zustimmung zur Installation zeigt der Setup den
+    # kopierbaren Sammelbefehl der fehlenden Werkzeuge (OS-spezifisch).
+    command_prefix = privilege_prefix(info, is_root, has_sudo)
+    display_commands = install_commands(info, installable, command_prefix)
+    if installable and not display_commands and not options.skip_deps:
+        display_commands = install_commands(info, installable, [])
+        if display_commands:
+            output(tr("install_commands_no_privileges"))
+    if display_commands:
+        output(tr("install_commands_header"))
+        for command in display_commands:
+            output("  " + " ".join(command))
 
     # F1-7: Die persönliche Konfiguration gehört der laufenden Installation.
     # Ein Installationsziel, das von profiles.prod abweicht, lässt sie
@@ -1842,67 +2439,84 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
                 kit, target, mode=mode, timestamp=timestamp, runner=runner
             )
         except SetupError as error:
-            output("FEHLER: " + str(error))
+            output(tr("error", text=str(error)))
             return 1
         harness_plan = vibe_harness.setup_plan(chosen_harness)
-        output("Harness-Hinweis: " + harness_plan["hint"])
-        output("Harness offiziell: " + harness_plan["official"])
+        output(tr("dry_run_harness_hint", hint=harness_plan["hint"]))
+        output(tr("dry_run_harness_official", official=harness_plan["official"]))
         if harness_plan["install_command"]:
-            output("(dry-run) Harness einrichten: " + " ".join(harness_plan["install_command"]))
+            output(tr("dry_run_harness_install", command=" ".join(harness_plan["install_command"])))
         for line in describe_plan(plan):
             output(line)
-        prefix = privilege_prefix(info, is_root, has_sudo)
-        for command in install_commands(info, installable, prefix):
-            output("(dry-run) " + " ".join(command))
         if keep_default_profile:
-            output(
-                "(dry-run) profiles.prod bleibt unverändert: die Konfiguration "
-                f"zeigt auf die Installation {configured_install}; "
-                "--set-default setzt sie auf dieses Ziel."
-            )
+            output(tr("dry_run_profile_kept", path=configured_install))
         else:
-            output(f"(dry-run) Konfiguration {vibe_paths.default_config_path(environ)}: profiles.prod.workspace={workspace}, install={target}, runtime={logs_dir}, data={data_dir}")
-        output(f"(dry-run) Ziel: {target}; Workspace: {workspace}; Logs: {logs_dir}; Daten: {data_dir}; Modus: {mode}; es wird nichts geändert.")
+            output(
+                tr(
+                    "dry_run_config",
+                    path=vibe_paths.default_config_path(environ),
+                    workspace=workspace,
+                    install=target,
+                    logs=logs_dir,
+                    data=data_dir,
+                )
+            )
+        output(
+            tr(
+                "dry_run_tail",
+                target=target,
+                workspace=workspace,
+                logs=logs_dir,
+                data=data_dir,
+                mode=mode,
+            )
+        )
         return 0
 
     if mode == "update" and existing["toolchain"] and not options.force:
         reasons = running_installation(logs_dir, runner=runner, which=which)
         if reasons:
-            output("FEHLER: Die Installation wird gerade verwendet; nichts geändert.")
+            output(tr("in_use_update"))
             for reason in reasons:
                 output("  - " + reason)
-            output("Beende die Läufe/Sitzungen oder nutze --force für eine bewusste Aktualisierung.")
+            output(tr("update_force_hint"))
             return 1
 
     dependency_failed = False
     if missing and installable and not options.skip_deps:
         do_install = bool(options.install_deps)
         if interactive and not options.yes and not options.install_deps:
-            answer = input_fn("Fehlende Abhängigkeiten jetzt installieren? [j/N]: ").strip().lower()
-            do_install = answer.startswith("j")
+            answer = input_fn(tr("install_deps_prompt")).strip().lower()
+            do_install = answer.startswith("j") or answer.startswith("y")
         if do_install:
-            prefix = privilege_prefix(info, is_root, has_sudo)
-            commands = install_commands(info, installable, prefix)
+            commands = install_commands(info, installable, command_prefix)
             if not commands:
-                output("Keine Installationsrechte (root/sudo) für den Paketmanager; bitte die Hinweise oben befolgen.")
+                output(tr("no_privileges"))
             for command in commands:
-                output("Führe aus: " + " ".join(command))
+                output(tr("executing", command=" ".join(command)))
                 try:
                     completed = runner(command, capture_output=True, text=True, timeout=1800)
                 except subprocess.TimeoutExpired:
-                    output(f"FEHLER: {command[0]} hat nach 30 Minuten nicht geendet.")
+                    output(tr("command_timeout", program=command[0]))
                     dependency_failed = True
                     continue
                 except OSError as error:
-                    output(f"FEHLER beim Start von {command[0]}: {error}")
+                    output(tr("command_start_error", program=command[0], error=str(error)))
                     dependency_failed = True
                     continue
                 if completed.returncode != 0:
                     detail = (completed.stderr or completed.stdout or "").strip().splitlines()
-                    output(
-                        f"FEHLER: {command[0]} endete mit Code {completed.returncode}"
-                        + (f": {detail[0]}" if detail else "")
-                    )
+                    if detail:
+                        output(
+                            tr(
+                                "command_failed_detail",
+                                program=command[0],
+                                code=completed.returncode,
+                                detail=detail[0],
+                            )
+                        )
+                    else:
+                        output(tr("command_failed", program=command[0], code=completed.returncode))
                     dependency_failed = True
 
     files = None
@@ -1914,7 +2528,7 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
         registration = None
         if not options.no_register:
             if interactive and not options.yes:
-                answer = input_fn("Vorhandene Projektordner registrieren? [J/n]: ").strip().lower()
+                answer = input_fn(tr("register_prompt")).strip().lower()
                 if not answer.startswith("n"):
                     registration = register_projects(workspace, target)
             else:
@@ -1924,18 +2538,15 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
             try:
                 state = _undo_install(target, files, launcher=launcher)
             except (SetupError, OSError) as undo_error:
-                output("FEHLER: Installation fehlgeschlagen: " + str(error))
-                output("FEHLER: Wiederherstellung fehlgeschlagen: " + str(undo_error))
+                output(tr("install_failed", error=str(error)))
+                output(tr("restore_failed", error=str(undo_error)))
                 return 1
             if state == "restored":
-                output(
-                    "FEHLER: Installation abgebrochen, vorheriger Stand wiederhergestellt: "
-                    + str(error)
-                )
+                output(tr("install_aborted_restored", error=str(error)))
             else:
-                output("FEHLER: Installation abgebrochen; nichts geändert: " + str(error))
+                output(tr("install_aborted_nothing", error=str(error)))
             return 1
-        output("FEHLER: Installation fehlgeschlagen: " + str(error))
+        output(tr("install_failed", error=str(error)))
         return 1
 
     # Eine bestehende Auswahl wird beim Update nicht neu geschrieben; ohne
@@ -1944,7 +2555,7 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
         try:
             vibe_harness.write_selection(state_dir, chosen_harness)
         except (vibe_harness.HarnessError, OSError) as error:
-            output("FEHLER: Harness-Auswahl konnte nicht gespeichert werden: " + str(error))
+            output(tr("harness_save_failed", error=str(error)))
             return 1
 
     try:
@@ -1956,27 +2567,27 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
                 "changed": False,
                 "backup": None,
             }
-            output(
-                "Konfiguration nicht geändert: profiles.prod zeigt auf die "
-                f"Installation {configured_install}. Mit --set-default oder "
-                "über die Umgebungsvariablen VIBE/VIBE_INSTALL/VIBE_RUNTIME/VIBE_DATA "
-                "lässt sie sich auf dieses Ziel umstellen."
-            )
+            output(tr("config_not_changed", install=configured_install))
         else:
             saved = save_paths_config(
                 workspace, target, logs_dir, timestamp=timestamp, environ=environ, data=data_dir
             )
     except (SetupError, OSError) as error:
-        output("FEHLER: " + str(error))
+        output(tr("error", text=str(error)))
         output(
-            f"Setze stattdessen VIBE={workspace}, VIBE_INSTALL={target}, "
-            f"VIBE_RUNTIME={logs_dir} und VIBE_DATA={data_dir} in deiner Shell-Umgebung."
+            tr(
+                "config_fallback",
+                workspace=workspace,
+                install=target,
+                logs=logs_dir,
+                data=data_dir,
+            )
         )
         return 2
     if saved["changed"]:
-        output(f"Konfiguration: {saved['path']} (profiles.prod: workspace/install/runtime/data)")
+        output(tr("config_updated", path=saved["path"]))
         if saved["backup"]:
-            output("Vorherige Konfiguration gesichert: " + saved["backup"])
+            output(tr("config_backup", path=saved["backup"]))
     for variable, chosen in (
         ("VIBE", workspace),
         ("VIBE_INSTALL", target),
@@ -1985,50 +2596,61 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
     ):
         value = environ.get(variable)
         if value and os.path.abspath(os.path.expanduser(value)) != str(chosen):
-            output(f"Hinweis: {variable}={value} überschreibt die Konfiguration; Variable anpassen oder entfernen.")
+            output(tr("env_override", variable=variable, value=value))
     for warning in files["warnings"]:
-        output("Hinweis: " + warning)
-    output(f"Installation: {len(files['copied'])} Datei(en) kopiert, {len(files['skipped'])} unverändert.")
+        output(tr("warning", text=warning))
+    output(tr("install_summary", copied=len(files["copied"]), skipped=len(files["skipped"])))
     version = files["version"]["to"]
-    version_line = f"Version: {version['version']}"
+    version_line = tr("version_line", version=version["version"])
     if version.get("commit"):
         version_line += f" (Commit {version['commit']})"
     output(version_line)
     if files["backed_up"]:
-        output(f"Sicherung: {files['backup']} ({len(files['backed_up'])} Datei(en))")
+        output(tr("backup_line", path=files["backup"], count=len(files["backed_up"])))
     if launcher:
-        output("Startbefehl: " + launcher["path"])
+        output(tr("launcher_line", path=launcher["path"]))
         if launcher.get("backed_up"):
-            output("Vorheriger Startbefehl gesichert: " + launcher["backed_up"])
+            output(tr("launcher_backup_line", path=launcher["backed_up"]))
     if registration is not None:
-        output(f"Projekte registriert: {len(registration['projects'])}" + (
-            f" (neu: {', '.join(registration['created'])})" if registration["created"] else ""
-        ))
+        line = tr("projects_line", count=len(registration["projects"]))
+        if registration["created"]:
+            line += tr("projects_created", names=", ".join(registration["created"]))
+        output(line)
         for warning in registration["warnings"]:
-            output("Hinweis: " + warning)
+            output(tr("warning", text=warning))
 
     checks = verify_installation(target)
     for check in checks:
         if not check["ok"]:
-            output(f"Prüfung fehlgeschlagen: {check['label']} -> {check['hint']}")
+            output(tr("check_failed", label=check["label"], hint=check["hint"]))
 
-    report = dependency_report(info, which, harness=chosen_harness)
+    report = dependency_report(info, which, harness=chosen_harness, translator=tr)
     remaining = [item for item in report if item["required"] and not item["present"]]
     # --skip-deps nimmt die Werkzeugprüfung aus dem Lauf heraus; fehlende
     # Werkzeuge werden weiterhin gemeldet, sollen den Setup aber nicht als
     # unvollständig markieren (B17: isolierte Läufe schalten die Prüfung ab).
     if (remaining or dependency_failed) and not options.skip_deps:
-        output("Unvollständig: folgende Werkzeuge fehlen noch: " + ", ".join(item["name"] for item in remaining))
-        output("Bitte die Hinweise oben befolgen und den Setup erneut ausführen.")
+        output(tr("incomplete", names=", ".join(item["name"] for item in remaining)))
+        output(tr("incomplete_hint"))
         return 2
     if remaining and options.skip_deps:
-        output("Hinweis: Werkzeuge übersprungen (--skip-deps): " + ", ".join(item["name"] for item in remaining))
-    output("Fertig. Nächste Schritte: vibe list | vibe doctor | vibe ui")
-    if info.get("os") == "windows":
-        output(
-            "Windows-Hinweis: Agentenläufe benötigen tmux und flock. "
-            "Nutze dafür WSL2 oder Docker und führe den Setup dort erneut aus."
+        output(tr("skipped_deps", names=", ".join(item["name"] for item in remaining)))
+    output(tr("completion"))
+    if not options.no_start:
+        _start_dashboard(
+            (launcher or {}).get("path"),
+            target,
+            environ,
+            runner,
+            health_probe or _health_probe,
+            opener or _open_browser,
+            sleep or time.sleep,
+            tr,
+            output,
         )
+    output(tr("next_steps"))
+    if info.get("os") == "windows":
+        output(tr("windows_note"))
     return 0
 
 

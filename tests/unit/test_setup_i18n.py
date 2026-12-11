@@ -112,6 +112,15 @@ OPENCODE_CONSTANTS = (
     "NV_OPENCODE_ERRORS",
 )
 
+# GH-296 (ON-8): die beiden Voraussetzungen, die der OpenCode-Schritt bei der
+# Harness-Frage nennt. Die deutschen Quelltexte sind die Schlüssel im
+# ``VIBE_I18N.extend``-Block; der Coder legt sie exakt so an und rendert sie
+# via ``tr(...)`` im OpenCode-Schritt.
+OPENCODE_PREREQUISITE_KEYS = (
+    "Voraussetzung: OpenCode ist installiert (npm install -g opencode-ai).",
+    "Voraussetzung: Modell-Provider oder OAuth-Anmeldung (vibe models).",
+)
+
 # Die ON-2-Tabellen haben nackte Schlüssel (``A: '...'``), keine
 # Zeichenketten-Schlüssel wie der Extend-Block.
 BARE_PAIR = re.compile(
@@ -271,6 +280,66 @@ class SetupI18nCoverageTest(unittest.TestCase):
                 [], missing,
                 "ON-2-Texte ohne " + lang + "-Eintrag:\n" + "\n".join(missing),
             )
+
+    def test_opencode_prerequisite_texts_are_bilingual_with_matching_placeholders(self):
+        """Precondition: GH-296 prerequisite texts in the setup extend block.
+
+        Action: look up each German source key in both dictionaries of that
+        block, require non-empty values, and compare their ``{{...}}``
+        placeholders. Expected: both texts exist in en and de with identical
+        placeholders. Failure: a prerequisite falls back to the other language,
+        renders blank, or loses a placeholder in one translation.
+        """
+        en_entries, de_entries = _setup_extend_entries()
+        missing, empty, mismatched = [], [], []
+        for key in OPENCODE_PREREQUISITE_KEYS:
+            for lang, entries in (("en", en_entries), ("de", de_entries)):
+                if key not in entries:
+                    missing.append("%s: %r" % (lang, key))
+                elif not entries[key].strip():
+                    empty.append("%s: %r" % (lang, key))
+            if key in en_entries and key in de_entries:
+                en_placeholders = _placeholders(en_entries[key])
+                de_placeholders = _placeholders(de_entries[key])
+                if en_placeholders != de_placeholders:
+                    mismatched.append(
+                        "%r: en=%r, de=%r"
+                        % (key, en_placeholders, de_placeholders)
+                    )
+        self.assertEqual(
+            [], missing,
+            "OpenCode-Voraussetzungen ohne Übersetzung:\n" + "\n".join(missing),
+        )
+        self.assertEqual(
+            [], empty,
+            "Leere OpenCode-Voraussetzungen:\n" + "\n".join(empty),
+        )
+        self.assertEqual(
+            [], mismatched,
+            "Unterschiedliche Platzhalter in OpenCode-Voraussetzungen:\n"
+            + "\n".join(mismatched),
+        )
+
+    def test_opencode_step_uses_prerequisite_keys_via_tr(self):
+        """Precondition: the OpenCode step in ``nova-setup.js``.
+
+        Action: search the module for ``tr('...')`` calls whose literal key is
+        each GH-296 prerequisite source text (single or double quoted).
+        Expected: both keys are rendered through ``tr()`` so they are
+        translated. Failure: a key exists only in the dictionary but is never
+        used, or is hard-coded as plain text.
+        """
+        text = SETUP_JS.read_text(encoding="utf-8") if SETUP_JS.is_file() else ""
+        missing = []
+        for key in OPENCODE_PREREQUISITE_KEYS:
+            pattern = r"\btr\(\s*['\"]" + re.escape(key) + r"['\"]"
+            if re.search(pattern, text) is None:
+                missing.append(key)
+        self.assertEqual(
+            [], missing,
+            "OpenCode-Voraussetzungen werden nicht via tr(...) verwendet:\n"
+            + "\n".join(missing),
+        )
 
 
 # ---------------------------------------------------------------------------

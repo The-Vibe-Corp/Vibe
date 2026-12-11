@@ -56,38 +56,44 @@ and costs are in the [screenshot gallery](docs/SCREENSHOTS.md).
 
 ## Quick start
 
-### Prerequisites
+Vibe needs Python 3.8 or newer. Git, `tmux`, and `flock` (util-linux) are required for the full workflow, and `curl` is used for connectivity checks. Optional: Docker, Podman, Toolbx, or Distrobox for containerized environments. The installer checks the mandatory tools and prints copyable commands for your operating system when something is missing.
 
-- A Python environment
-- Linux, Windows, or macOS
-- Optional: Docker, Podman, Toolbx, or Distrobox for containerized environments
-- Optional: Git for project-related workflows
+### 1. Install
 
-Vibe determines actual support through diagnostics. It distinguishes mandatory application prerequisites from optional project tools; missing optional components must not silently break core functionality.
-
-### Install on Linux
-
-The Linux entry point is `install-vibe.sh`. It requires the `VIBE` environment variable to point to your Vibe workspace and invokes the cross-platform setup script, `scripts/setup-vibe.py`. [cite:2]
+The Linux entry point is `install-vibe.sh`. Without `VIBE`, the installer proposes the documented default workspace `~/vibe-workspace`; it uses that path only after confirmation or with `--yes` in non-interactive mode. An existing `VIBE` value or configuration always wins.
 
 ```bash
-VIBE=/path/to/your/vibe-workspace bash install-vibe.sh
+git clone https://github.com/The-Vibe-Corp/Vibe.git
+cd Vibe
+bash install-vibe.sh
 ```
 
-The script installs or updates Vibe without prompts and uses the current repository as its source. [cite:2]
+On Windows, run `.\setup-vibe.cmd` instead. The installer language follows the system (`LANG` on Linux, the UI language on Windows) and falls back to English; `--lang de|en` overrides it. Use `--no-start` to skip the automatic start.
 
-### Install on Windows
+When installation succeeds, the installer starts Vibe, waits for `/api/health`, and opens the setup assistant in your browser at `http://127.0.0.1:8787/#/setup`. If the dashboard does not become ready, it prints the address to open manually.
 
-Vibe includes a dedicated Windows entry point:
+### 2. Open the dashboard
 
-```powershell
-.\setup-vibe.cmd
-```
+Vibe binds to loopback by default; an explicitly configured network bind address must be an IP literal, not a DNS hostname. Open the address printed by the installer, or run `vibe ui` to start the dashboard and print its URL. A running dashboard opens in the browser instead of being started twice.
 
-For workspace paths, containers, updates, and rollback behavior, see [docs/INSTALLATION.md](docs/INSTALLATION.md).
+### 3. Set up OpenCode
 
-### Open the dashboard
+The setup assistant asks for OpenCode only as the harness. Install it with `npm install -g opencode-ai` or as a system package, then connect a model provider:
 
-After starting Vibe, open the local dashboard in your browser. By default, the web server binds to loopback; an explicitly configured network bind address must be an IP literal, not a DNS hostname.
+- Add an API key with `vibe keys add <name> --provider <provider>` and select it with `vibe keys select <name>`, or
+- sign in through OpenCode with `opencode auth login` (or `/connect` inside OpenCode).
+
+Choose a model in the assistant step or list available models with `vibe models`. See [docs/OPENCODE.md](docs/OPENCODE.md) for installation, sign-in, sandbox, and token handling.
+
+### 4. Create project
+
+The assistant's development-folder step adds the folder that contains your Git projects; Vibe scans it without running project commands. The first-project step creates a project and opens the project assistant. You can also add development folders from the Home view.
+
+### 5. Start work package
+
+The first-work-package step creates a ticket with a title, a goal, and acceptance criteria. Configure `VERIFY_PACKAGE` and `VERIFY_FULL` in the project settings, then start the run. Vibe shows the live output and verification, and integrates the result through a merge or pull request.
+
+The setup assistant (`#/setup`) is reachable at any time from the header and the Home view. Its six steps and screenshots are described in [docs/INSTALLATION.md](docs/INSTALLATION.md); the German [handbook](docs/handbuch.md) covers the same flow in German. For workspace paths, containers, updates, and rollback behavior, see [docs/INSTALLATION.md](docs/INSTALLATION.md).
 
 ## Documentation
 
@@ -98,11 +104,15 @@ After starting Vibe, open the local dashboard in your browser. By default, the w
 | [Agents](docs/AGENTS.md) | Global and project agents, roles, permissions, prompts, and runs |
 | [Models](docs/MODELS.md) | Providers, model selection, pricing, availability, and assessment principles |
 | [MCP servers](docs/MCP.md) | Local and remote MCP servers, connection checks, transports, and secrets |
+| [OpenCode setup](docs/OPENCODE.md) | Install OpenCode, sign-in methods, sandbox, and OAuth tokens |
 | [Workflows](docs/WORKFLOWS.md) | Tickets, work packages, agent runs, verification, and integration |
 | [Screenshots](docs/SCREENSHOTS.md) | Gallery of projects, work packages, runs, agents, models, MCP, activity, and costs in light and dark themes with demo data |
 | [Development](docs/DEVELOPMENT.md) | Repository structure, tests, quality criteria, and contributions |
 | [Security](docs/SECURITY.md) | Local data ownership, authentication, secrets, sandboxing, and auditing |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | Diagnostics, common issues, logs, and safe remediation |
+| [Handbuch (German)](docs/handbuch.md) | German user manual: daily operation, setup assistant, and glossary |
+| [Checkliste (German)](docs/checkliste.md) | German acceptance checklist with prerequisites, commands, and results |
+| [Grenzen (German)](docs/grenzen.md) | German known limits and functions that are not promised |
 
 ## Architecture
 

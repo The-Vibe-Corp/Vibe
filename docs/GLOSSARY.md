@@ -20,6 +20,9 @@ German in `docs/handbuch.md`.
 | Verification and gate | Automatic checks that must pass before a package counts as done. |
 | MCP | An interface that lets agents use additional tools. |
 | Sandbox | A protective boundary that only lets the agent write to permitted folders. |
+| Setup assistant | The guided first-run flow at `#/setup` with six steps from the system check to the first work package. |
+| OAuth token | A temporary sign-in token from a provider or from OpenCode. It is stored outside the repository and never appears in logs or command-line arguments. |
+| Workspace | The folder where Vibe keeps settings and runtime data. It is separate from project sources. |
 | Pull request and merge | The proposal to apply the change, and the actual application. |
 
 ## Term help in the interface

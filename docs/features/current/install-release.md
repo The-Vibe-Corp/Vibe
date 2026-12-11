@@ -1,6 +1,6 @@
 # Installation, update, and release
 
-Status: current as of 2026-12-03 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
+Status: current as of 2026-12-11 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
 History: see the ticket records linked at the end.
 
 Installation changes program files only. Runtime data, personal configuration,
@@ -12,19 +12,31 @@ like installation, runtime, and state (config key `data`, `profiles.<name>.data`
 
 ## Setup
 
-- `install-vibe.sh` requires `VIBE` and delegates to
-  `scripts/setup-vibe.py --yes --update --vibe "$VIBE" --source "$KIT"`.
-  `setup-vibe.cmd` is the Windows entry point.
+- `install-vibe.sh` is the Linux entry point and delegates to
+  `scripts/setup-vibe.py --yes --update --source "$KIT"`; it passes
+  `--vibe "$VIBE"` only when `VIBE` is set and forwards additional arguments
+  unchanged. `setup-vibe.cmd` is the Windows entry point.
 - Workspace, installation directory, log/runtime directory, and data directory
   are separate. The setup accepts `--vibe`, `--install`, `--logs`, and `--data`;
   interactively it asks for each path with its default, while `--yes` uses the
-  defaults for the installation, log, and data prompts without asking (the
-  pre-existing workspace prompt is unchanged). A non-default data path is persisted as
-  `profiles.prod.data`; the default `<workspace>/_data` stays implicit (GH-174).
-- The setup detects Linux distribution, container, or Windows, checks required
-  tools, offers installation through the present package manager, and writes
-  the program files. It does not run project commands, model calls, or router
-  actions.
+  defaults without asking. Without `--vibe`, `VIBE`, or a configured workspace,
+  the documented default is `~/vibe-workspace`; the setup prints it explicitly
+  and an existing `VIBE` value or configuration always wins (GH-296). A
+  non-default data path is persisted as `profiles.prod.data`; the default
+  `<workspace>/_data` stays implicit (GH-174).
+- Output is available in German and English: `--lang de|en` overrides the
+  system language (`LANG`/`LC_ALL`, or the Windows UI language), and English is
+  the fallback. Commands and paths keep their original spelling (GH-296).
+- The setup detects Linux distribution, container, or Windows, checks Python
+  3.8+ early and the required tools, offers installation through the present
+  package manager, prints copyable per-OS install commands for missing tools,
+  and writes the program files. It does not run project commands, model calls,
+  or router actions.
+- After a successful install (not for `--preview`, `--rollback`, or
+  `--uninstall`) the setup prints a completion message, starts the dashboard
+  through the launcher, waits for `/api/health`, and opens the browser at
+  `#/setup`. If that fails it prints the address for manual opening. `--no-start`
+  skips the automatic start (GH-296).
 - The installed program set must cover every sibling module imported by either
   entry point, `bin/vibe` and `bin/vibe-web.py`. `PROGRAM_FILES` is checked
   against both AST-derived import lists and against all regular files shipped
@@ -52,7 +64,7 @@ like installation, runtime, and state (config key `data`, `profiles.<name>.data`
 
 - `docs/import-manifest.json` lists SHA-256 hashes for the imported program
   files and metadata. `scripts/check-import-manifest.py` verifies them as part
-  of `quick`; the current manifest covers 72 files.
+  of `quick`; the current manifest covers 124 files.
 - `docs/baseline-installation.sha256` is the snapshot of the active
   installation produced with `scripts/active-install.py snapshot`. Its `verify`
   mode checks that the installation still matches; runtime data and caches are
@@ -83,7 +95,7 @@ A version bump is a manual change:
 ## Discrepancy note
 
 `V-001.md` says the import manifest had 22 entries; the current manifest has
-72 because later tickets added files.
+124 because later tickets added files.
 
 ## Entry points
 
@@ -104,3 +116,4 @@ A version bump is a manual change:
 - [V-020](../V-020.md) — browser acceptance, documentation, release base
 - [V-021](../V-021.md) — install completeness and cleanup rules
 - [GH-122](../GH-122.md) — dashboard module missing after update
+- [GH-296](../GH-296.md) — installation path and documentation (ON-8)

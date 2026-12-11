@@ -4,16 +4,20 @@ Vibe is a locally operated development hub for AI-assisted software projects. In
 
 ## Prerequisites
 
-- A Python environment
+- Python 3.8 or newer
 - Linux, Windows, or macOS
+- Git, `tmux`, and `flock` (util-linux) for the full workflow
+- `curl` for connectivity checks
 - Optional: Docker, Podman, Toolbx, or Distrobox
-- Optional: Git
+- OpenCode for agent runs, installed with npm or as a system package (see [Set up OpenCode](OPENCODE.md))
 
 Vibe determines actual support through diagnostics. It checks the operating system, containers, Python version, and optional tools. Missing optional components must not silently break core functionality.
 
-## Set the workspace
+The installer checks Python, Git, and the required system packages. When tools are missing, it shows copyable commands for the detected operating system and installs them only after consent. An example for Fedora is `sudo dnf install -y git tmux util-linux curl`; on Windows the installer names the matching `winget` commands and the npm package for OpenCode.
 
-`$VIBE` identifies the **workspace**, not the Vibe source repository. It is where Vibe stores managed runtime data, settings, logs, backups, and status records.
+## Workspace and `$VIBE`
+
+`$VIBE` identifies the **workspace**, not the Vibe source repository. It is where Vibe stores managed runtime data, settings, logs, backups, and status records. Project sources stay in their own development folders.
 
 Example:
 
@@ -21,28 +25,86 @@ Example:
 export VIBE="$HOME/vibe-workspace"
 ```
 
+When `$VIBE` is not set, the installer proposes the documented default `~/vibe-workspace`:
+
+- In interactive mode it shows the path and uses it only after you confirm it.
+- In non-interactive mode it uses the default only with the explicit `--yes` flag, which `install-vibe.sh` passes.
+- An existing `$VIBE` value or existing configuration always wins. Defaults never replace a configured workspace.
+
+## Installer language
+
+Vibe selects the installer language from the system: `LANG` on Linux and the UI language on Windows, falling back to English. The flag `--lang de|en` overrides this choice.
+
+Commands, paths, provider names, and model IDs keep their original spelling in both languages.
+
 ## Install on Linux
 
-The repository installer is `install-vibe.sh`. It is a compatible Linux entry point and invokes the cross-platform setup script, `scripts/setup-vibe.py`. [cite:2]
+The repository installer is `install-vibe.sh`. It is a compatible Linux entry point and invokes the cross-platform setup script, `scripts/setup-vibe.py`.
 
 ```bash
 git clone https://github.com/The-Vibe-Corp/Vibe.git
 cd Vibe
 
-VIBE="$HOME/vibe-workspace" bash install-vibe.sh
+bash install-vibe.sh
 ```
 
-This command installs or updates Vibe without prompts. The setup uses the cloned repository as its source and the specified `VIBE` path as its workspace. [cite:2]
+`$VIBE` is not required. The command installs or updates Vibe without prompts, uses the cloned repository as its source, and applies the workspace rules above. To select the installer language or skip the automatic start:
+
+```bash
+bash install-vibe.sh --lang de --no-start
+```
+
+When installation succeeds, the installer starts Vibe, waits for `/api/health`, and opens the browser at the setup assistant, `http://127.0.0.1:8787/#/setup`. The port follows `VIBE_UI_PORT`; loopback is the default bind address. If Vibe does not become ready, the completion message names the address to open manually and the installation still counts as successful.
 
 ## Install on Windows
 
-Vibe provides `setup-vibe.cmd` as the Windows entry point. [cite:0]
+Vibe provides `setup-vibe.cmd` as the Windows entry point and forwards all flags to the setup script.
 
 ```powershell
 git clone https://github.com/The-Vibe-Corp/Vibe.git
 cd Vibe
 .\setup-vibe.cmd
 ```
+
+For example, `.\setup-vibe.cmd --lang en --no-start` selects English output and skips the automatic start. Python is bootstrapped through `winget` when it is missing.
+
+## The setup assistant
+
+The setup assistant runs at `#/setup` and guides you through six steps: System check, OpenCode, Security (sandbox), Development folder, First project, First work package. It checks the actual environment on opening and when you return to the browser tab; every step can be skipped or reset. Progress is stored server-side in the runtime data and contains no credentials.
+
+<img src="features/GH-296-assistent.png" alt="Vibe setup assistant on desktop in English, showing the six steps from system check to first work package" width="900">
+
+*The setup assistant on desktop in English: the six steps from system check to the first work package, with the environment check in the main area.*
+
+<img src="features/GH-296-assistent-de-mobil.png" alt="Vibe setup assistant at mobile width in German, showing the step list and the current step" width="320">
+
+*The same assistant at mobile width in German (390 × 844 px): the step list and the current step wrap without horizontal scrolling.*
+
+### 1. System check
+
+The step shows `vibe doctor` in two groups: **mandatory** (for example Python, write access to the workspace, port, Git, OpenCode) and **optional** (for example KVM, Android, containers). Each failed row names a hint and a copyable remedy. Missing system packages open a guided transition with the install command for the detected distribution, for example `sudo dnf install -y git tmux util-linux curl`. "Check again" re-reads the environment.
+
+### 2. OpenCode
+
+The step names OpenCode as the only harness and explains the division of work: Vibe plans, starts, and verifies; OpenCode does the programming. A status bar covers installed version, provider access, and model. When `npm` is available, "Install now" runs `npm install -g opencode-ai` after a consent dialog; otherwise the step refers to the system package. Then connect a provider with an API key or an OAuth sign-in and choose a model. See [Set up OpenCode](OPENCODE.md) for both paths and token handling.
+
+### 3. Security (sandbox)
+
+The sandbox ensures that an agent can write only inside the project folder; reading and network access remain allowed. On Linux with bubblewrap the step checks, enables, or disables the sandbox for the selected project. Without bubblewrap, and on Windows without WSL or on macOS, it names the limitation and recommends Docker, Podman, or WSL. Continuing without a sandbox requires an explicit confirmation, which is stored with a timestamp.
+
+### 4. Development folder
+
+The step adds the folders that contain your Git projects. It shows an example path for the detected operating system, scans only for Git repositories, and runs no project commands. Removing a folder from Vibe does not delete any files.
+
+### 5. First project
+
+Enter a name (letters a–z, digits 0–9, and `-`) and a project type. "Create project" creates the project and opens the project assistant; its progress counts the mandatory project steps.
+
+### 6. First work package
+
+Enter a title, a goal, and at least one acceptance criterion (one per line). "Insert template" fills the fields for the selected project type. The package is stored as a ticket in `.vibe/tickets.json`, and the assigned identifier is shown.
+
+After these steps, configure `VERIFY_PACKAGE` and `VERIFY_FULL` in the project settings and start the run from the "First work package" step or the project's Work view. Vibe shows live output and verification, then integrates the result through a merge or pull request.
 
 ## Container environments
 

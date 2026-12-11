@@ -1,6 +1,6 @@
 # Handbuch
 
-Stand: 2026-11-21
+Stand: 2026-12-11
 Gilt für: vibe 0.20.0 (Repositorystand, siehe `VERSION`)
 
 Dieses Handbuch beschreibt die tägliche Bedienung von vibe über die
@@ -90,6 +90,26 @@ opencode- und Dashboard-Zustand.
 ## Einrichtungsassistent
 
 Der Einrichtungsassistent führt beim ersten Start durch sechs Schritte: Systemcheck, OpenCode, Sicherheit (Sandbox), Entwicklungsordner, Erstes Projekt und Erstes Arbeitspaket. Er ist jederzeit über den Knopf in der Kopfzeile oder die Schnellaktion „Einrichtung öffnen“ auf der Startseite erreichbar (`#/setup`).
+
+### Installation: Sprache und Standard-Workspace
+
+Der Installer wählt seine Ausgabesprache aus der Systemumgebung (`LANG`, unter Windows die Oberflächensprache) und fällt auf Englisch zurück; `--lang de|en` erzwingt Deutsch oder Englisch. Befehle, Pfade, Anbieternamen und Modell-IDs bleiben unübersetzt.
+
+Ist `$VIBE` nicht gesetzt, schlägt der Installer den dokumentierten Standard-Workspace `~/vibe-workspace` vor. Im interaktiven Lauf zeigt er den Pfad und verwendet ihn erst nach deiner Bestätigung; im nicht-interaktiven Lauf gilt er nur mit ausdrücklichem `--yes`, das `install-vibe.sh` mitgibt. Ein gesetztes `$VIBE` oder eine vorhandene Konfiguration gewinnt immer und wird nie durch einen Standardwert ersetzt.
+
+Nach erfolgreicher Installation startet der Installer Vibe, wartet auf `/api/health` und öffnet den Browser unter `http://127.0.0.1:8787/#/setup`. Schlägt der Start fehl, nennt die Abschlussmeldung diese Adresse zum manuellen Öffnen. Mit `--no-start` entfallen Start und Browser.
+
+### Die sechs Schritte
+
+<img src="features/GH-296-assistent.png" alt="Einrichtungsassistent am Desktop in englischer Oberfläche mit den sechs Schritten vom Systemcheck bis zum ersten Arbeitspaket" width="900">
+
+*Der Einrichtungsassistent am Desktop (englische Oberfläche): die sechs Schritte vom Systemcheck bis zum ersten Arbeitspaket.*
+
+<img src="features/GH-296-assistent-de-mobil.png" alt="Einrichtungsassistent in deutscher Oberfläche am mobilen Bildschirm mit Schrittleiste und aktuellem Schritt" width="320">
+
+*Am mobilen Bildschirm (deutsche Oberfläche, 390 × 844 px): Schrittleiste und aktueller Schritt brechen um, ohne horizontal zu scrollen.*
+
+Voraussetzung für Schritt 2 ist OpenCode: `npm install -g opencode-ai` oder das Systempaket der Distribution. Für den Zugang reicht ein API-Schlüssel im Tresor (`vibe keys add`, dann `vibe keys select`) oder eine OAuth-Anmeldung direkt in OpenCode (`opencode auth login` bzw. `/connect`); Vibe prüft die Anmeldung, führt sie aber nicht selbst aus. Modelle wählst du im Schritt oder mit `vibe models`. Details stehen in der englischen Seite `docs/OPENCODE.md`.
 
 Jeder Schritt zeigt einen Zustand: offen, erledigt, übersprungen, fehlerhaft oder wartet auf externe Aktion. „Überspringen“ ist immer möglich; „Zurücksetzen“ verwirft einen gespeicherten Schritt-Zustand. Der Assistent prüft beim Öffnen und beim Zurückkehren in den Browser-Tab die tatsächliche Umgebung neu. Wird OpenCode zum Beispiel nachträglich installiert, erscheint Schritt 2 als erledigt. „Run starten“ bleibt deaktiviert, solange OpenCode nicht bereit ist oder noch kein Projekt existiert, und verweist ohne OpenCode auf Schritt 2.
 
@@ -486,6 +506,9 @@ Dokumentation steht in `docs/GLOSSARY.md`.
 | Verifikation und Gate | Automatische Prüfungen, die bestanden sein müssen, bevor ein Paket als fertig gilt. |
 | MCP | Eine Schnittstelle, über die Agenten zusätzliche Werkzeuge nutzen können. |
 | Sandbox | Eine Schutzgrenze, die dem Agenten nur das Schreiben in erlaubten Ordnern erlaubt. |
+| Einrichtungsassistent | Der geführte Erststart unter `#/setup` mit sechs Schritten vom Systemcheck bis zum ersten Arbeitspaket. |
+| OAuth-Token | Ein zeitlich begrenztes Anmelde-Token eines Anbieters oder von OpenCode. Es liegt außerhalb des Repositories und erscheint nie in Logs oder Kommandozeilenargumenten. |
+| Workspace | Der Ordner, in dem Vibe Einstellungen und Laufzeitdaten ablegt. Er ist von den Projektquellen getrennt. |
 | Pull Request und Merge | Der Vorschlag, die Änderung zu übernehmen, und die tatsächliche Übernahme. |
 
 ## Beenden und Daten
