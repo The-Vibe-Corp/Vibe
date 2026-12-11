@@ -637,7 +637,7 @@ def _install_view(deps, probe):
         )
         command = [str(part) for part in (plan.get("install_command") or [])]
     except Exception:  # pylint: disable=broad-exception-caught
-        command = [] if probe.get("installed") else ["npm", "install", "-g", "opencode-ai"]
+        command = [] if probe.get("installed") else ["npm", "install", "-g", "@opencode/cli"]
     message = ""
     if not npm:
         message = "npm ist nicht verfügbar. Installiere OpenCode als Systempaket (siehe Handbuch)."

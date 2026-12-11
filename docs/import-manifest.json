@@ -1,6 +1,18 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-313",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "scripts/setup-vibe.py",
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_harness.py",
+    "src/vibe/vibe_setup_opencode.py"
+   ],
+   "datum": "2026-12-11",
+   "grund": "GH-313 (OpenCode 2.x installieren): Das npm-Paket opencode-ai veroeffentlicht nur noch die alte 1.x-Linie (latest 1.19.6), waehrend die 2.x-CLI als @opencode/cli (latest 2.5.1, Repository opencode/opencode auf GitHub) ausgeliefert wird. Setup, Doctor-Abhilfe, Harness-Installationsplan, OpenCode-Schritt der Oberflaeche und die Dokumentation nennen deshalb @opencode/cli statt opencode-ai. Es wird keine Zielversion erzwungen; die installierte Version bleibt reine Diagnose. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-307",
    "dateien": [
     "scripts/setup-vibe.py",
@@ -3086,8 +3098,8 @@
   },
   {
    "path": "bin/web/nova-setup.js",
-   "bytes": 165552,
-   "sha256": "a7959c95b3d8d6bc2b46cb670e55f29fb0f78a83bef1f430e00127900b2fcf19"
+   "bytes": 165562,
+   "sha256": "38c90785b6962fbf3f0aa5f3e1d4ddbf49573aabcc87501100f0744ea90f9289"
   },
   {
    "bytes": 39460,
@@ -3121,8 +3133,8 @@
   },
   {
    "path": "scripts/setup-vibe.py",
-   "bytes": 120749,
-   "sha256": "e2341e8f810437d4f96788b49ede6d1bfeea6e5f171cf375a28806d47b74035a"
+   "bytes": 120755,
+   "sha256": "dfb3b197abd18a578a9cb123a90aff2b3f9e20145e46533fabbcc3d008726af3"
   },
   {
    "bytes": 377,
@@ -3165,9 +3177,9 @@
    "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
   },
   {
-   "bytes": 113827,
+   "bytes": 113829,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "088320033eb77c6916285019dfc84eb9d3ddc032f67d53e192bb02ce364b2249"
+   "sha256": "72bc26f4d15dfeb73942f786b2703a7c4e5125a24374b9445573f36cfd28b566"
   },
   {
    "bytes": 9915,
@@ -3220,9 +3232,9 @@
    "sha256": "5c4bec9aa2be646ae70bbd8bd70128d6557d02a69f5fa124265e2f2c9d730dbb"
   },
   {
-   "bytes": 28528,
+   "bytes": 28530,
    "path": "src/vibe/vibe_harness.py",
-   "sha256": "ba20b411ecc060f3e6d9eb2cbe91a9c1858206ad48a7106fa6c0a87aa6a16657"
+   "sha256": "1f28a8a0f1e2c0de9d8eb172a475b7d9ba6a36856b5d7952b1cf0d6cce2d3f6c"
   },
   {
    "bytes": 24687,
@@ -3330,9 +3342,9 @@
    "sha256": "3e3690835d5635ddc6b001616128474cadfcccbc7aeee848c7968447d40daddd"
   },
   {
-   "bytes": 35983,
+   "bytes": 35985,
    "path": "src/vibe/vibe_setup_opencode.py",
-   "sha256": "48e4eabf548b93e87fa9f5c2eca0a4bc956e68f8e25ec51876f79b3112687538"
+   "sha256": "c5995f48575d21b10c7859d00f248ddfee19a51e24e68195650eb4b91d03f425"
   },
   {
    "bytes": 31431,

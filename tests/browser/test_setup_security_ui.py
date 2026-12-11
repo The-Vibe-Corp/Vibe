@@ -338,7 +338,7 @@ class SystemcheckStepUITest(_GH291SetupBase):
             doctor_row("git", "Etwas Optionales", False, "required",
                        "sudo dnf install -y git"),
             doctor_row("opencode_version", "Nur Diagnose", False, "required",
-                       "npm i -g opencode-ai@latest"),
+                       "npm i -g @opencode/cli@latest"),
             doctor_row("kvm", "KVM", True, "optional"),
             doctor_row("android", "Pflicht? Nein", False, "optional",
                        "source ~/.bashrc"),
@@ -378,7 +378,7 @@ class SystemcheckStepUITest(_GH291SetupBase):
                     "Der git-Befehl ist nicht unter der Pflicht-Gruppe: "
                     + repr(mapping))
                 self.assertEqual(
-                    wanted[0], mapping.get("npm i -g opencode-ai@latest", ""),
+                    wanted[0], mapping.get("npm i -g @opencode/cli@latest", ""),
                     "Die OpenCode-Zeile ist nicht unter der Pflicht-Gruppe: "
                     + repr(mapping))
                 self.assertEqual(
@@ -459,7 +459,7 @@ class SystemcheckStepUITest(_GH291SetupBase):
         """
         self.post_language("de")
         row = doctor_row("opencode_version", "Nur Diagnose", False, "required",
-                         "npm i -g opencode-ai@latest")
+                         "npm i -g @opencode/cli@latest")
         mock_doctor(self.page, [[row]])
         self.open_systemcheck()
         panel = self.panel()

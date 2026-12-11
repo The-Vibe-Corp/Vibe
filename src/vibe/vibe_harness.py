@@ -50,7 +50,7 @@ HARNESSES = {
         "alternative": False,
         "server": True,
         "official": "https://opencode.ai/docs/",
-        "npm_package": "opencode-ai",
+        "npm_package": "@opencode/cli",
         "hint": "Agentenläufe, Dashboard und opencode-Server.",
     },
     "pi": {

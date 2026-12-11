@@ -86,7 +86,7 @@ Vibe binds to loopback by default; an explicitly configured network bind address
 
 ### 3. Set up OpenCode
 
-The setup assistant asks for OpenCode only as the harness. Install it with `npm install -g opencode-ai` or as a system package, then connect a model provider:
+The setup assistant asks for OpenCode only as the harness. Install it with `npm install -g @opencode/cli` or as a system package, then connect a model provider:
 
 - Add an API key with `vibe keys add <name> --provider <provider>` and select it with `vibe keys select <name>`, or
 - sign in through OpenCode with `opencode auth login` (or `/connect` inside OpenCode).

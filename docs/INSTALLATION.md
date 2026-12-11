@@ -86,7 +86,7 @@ The step shows `vibe doctor` in two groups: **mandatory** (for example Python, w
 
 ### 2. OpenCode
 
-The step names OpenCode as the only harness and explains the division of work: Vibe plans, starts, and verifies; OpenCode does the programming. A status bar covers installed version, provider access, and model. When `npm` is available, "Install now" runs `npm install -g opencode-ai` after a consent dialog; otherwise the step refers to the system package. Then connect a provider with an API key or an OAuth sign-in and choose a model. See [Set up OpenCode](OPENCODE.md) for both paths and token handling.
+The step names OpenCode as the only harness and explains the division of work: Vibe plans, starts, and verifies; OpenCode does the programming. A status bar covers installed version, provider access, and model. When `npm` is available, "Install now" runs `npm install -g @opencode/cli` after a consent dialog; otherwise the step refers to the system package. Then connect a provider with an API key or an OAuth sign-in and choose a model. See [Set up OpenCode](OPENCODE.md) for both paths and token handling.
 
 ### 3. Security (sandbox)
 

@@ -255,7 +255,7 @@ class ProbeStateTest(OpencodeFixture):
         self.assertFalse(result["opencode"]["installed"])
         self.assertTrue(result["install"]["npm"])
         self.assertEqual(
-            ["npm", "install", "-g", "opencode-ai"],
+            ["npm", "install", "-g", "@opencode/cli"],
             list(result["install"]["command"]),
         )
         self.assertIn("only_opencode", result["hints"])
