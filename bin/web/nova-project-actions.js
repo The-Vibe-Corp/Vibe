@@ -321,6 +321,465 @@ function nvpWireBoardDnD(board, name, token) {
   board.addEventListener('dragend', clearDrag);
 }
 
+/* GH-293: Klartext-Ergebnis je Arbeitspaket. Die Karte lädt Ergebnis und
+   Kosten getrennt; ein Fehler einer Quelle lässt die anderen Blöcke stehen. */
+var NVP_RESULT_POLL_MS = 3000;
+
+function nvpResultLocale() {
+  try {
+    if (window.VIBE_I18N && typeof VIBE_I18N.locale === 'function') {
+      return VIBE_I18N.locale();
+    }
+  } catch (error) { /* Rückfall unten */ }
+  return 'de-DE';
+}
+
+function nvpResultLanguage() {
+  try {
+    if (window.VIBE_I18N && typeof VIBE_I18N.current === 'function') {
+      return VIBE_I18N.current();
+    }
+  } catch (error) { /* Rückfall unten */ }
+  return 'de';
+}
+
+function nvpResultDate(value) {
+  if (!value) return tr('unbekannt');
+  var date = new Date(String(value));
+  if (!isFinite(date.getTime())) return tr('unbekannt');
+  try {
+    return new Intl.DateTimeFormat(nvpResultLocale(), {
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit'
+    }).format(date);
+  } catch (error) {
+    return String(value);
+  }
+}
+
+function nvpResultMoney(value, currency) {
+  var code = String(currency || 'EUR');
+  try {
+    return new Intl.NumberFormat(nvpResultLocale(), {
+      style: 'currency', currency: code,
+      minimumFractionDigits: 4, maximumFractionDigits: 4
+    }).format(Number(value) || 0);
+  } catch (error) {
+    return (Number(value) || 0).toFixed(4);
+  }
+}
+
+function nvpResultState(value) {
+  var raw = nvpRawState({state: value});
+  if (raw) return raw;
+  var text = String(value || '');
+  if (/^(draft|open|in-progress|blocked|waiting-merge|done)$/.test(text)) {
+    return text;
+  }
+  return '';
+}
+
+function nvpResultStateText(state, hasPr) {
+  if (state === 'draft') return tr('Entwurf – noch nicht freigegeben');
+  if (state === 'open') return tr('Bereit – kann umgesetzt werden');
+  if (state === 'in-progress') {
+    return tr('In Arbeit – ein Agent bearbeitet das Paket');
+  }
+  if (state === 'blocked') return tr('Blockiert – Umsetzung gestoppt');
+  if (state === 'waiting-merge') {
+    return hasPr
+      ? tr('Wartet auf Freigabe (Pull Request offen)')
+      : tr('Wartet auf Freigabe (Zusammenführung offen)');
+  }
+  if (state === 'done') return tr('Erledigt – Änderung übernommen');
+  return tr('unbekannt');
+}
+
+function nvpResultSourceLimit(source) {
+  if (source === 'ticket') return tr('Grenzen: Angaben stammen aus dem Ticket.');
+  if (source === 'worktree') {
+    return tr('Grenzen: Angaben stammen aus dem Arbeitsordner.');
+  }
+  if (source === 'commit') return tr('Grenzen: Angaben stammen aus einem Commit.');
+  return tr('Grenzen: Keine Quelle belegbar.');
+}
+
+function nvpResultHttpUrl(value) {
+  var url = String(value || '').trim();
+  return /^https?:\/\//i.test(url) ? url : '';
+}
+
+function nvpResultText(value) {
+  return String(value == null ? '' : value).trim();
+}
+
+/* Leere 200-Antworten (z. B. ``{}``) sind kein gültiger Ergebnisstand. Sie
+   dürfen den zuletzt angezeigten Stand nicht überschreiben. */
+function nvpResultUsable(data) {
+  if (!data || typeof data !== 'object') return false;
+  return ['id', 'state', 'updated', 'commit', 'test', 'pr_url',
+    'blocked_reason', 'waiting_note', 'changes', 'criteria', 'summary',
+    'agent'].some(function (key) {
+    return data[key] !== undefined && data[key] !== null;
+  });
+}
+
+function nvpResultCard(name, token, row) {
+  var id = String(row && row.id || '');
+  var record = row || {};
+  var state = {result: null, costs: null};
+  var draftStarting = false;
+  var pollTimer = null;
+  var readyDone = false;
+  var resolveReady = null;
+  var ready = new Promise(function (resolve) { resolveReady = resolve; });
+
+  function finishReady() {
+    if (readyDone) return;
+    readyDone = true;
+    if (resolveReady) resolveReady();
+  }
+
+  function block(hook, title) {
+    var body = el('div', {class: 'nv-result-body'});
+    var node = el('section', {class: 'nv-result-block',
+      'data-nv-result-block': hook},
+    el('h4', {class: 'nv-result-block-title'}, title), body);
+    node.__resultBody = body;
+    return node;
+  }
+
+  var statusBlock = block('status', tr('Status'));
+  var changesBlock = block('changes', tr('Änderungen'));
+  var criteriaBlock = block('criteria', tr('Akzeptanzkriterien'));
+  var costBlock = block('cost', tr('Kosten'));
+  var summaryNode = el('div', {class: 'nv-result-summary',
+    'data-nv-result-summary': ''});
+  var draftNode = el('div', {class: 'nv-result-draft',
+    'data-nv-result-draft': '', hidden: ''});
+  var draftButton = el('button', {class: 'nv-btn nv-secondary nv-compact',
+    type: 'button', 'data-nv-action': 'result-draft'}, tr('Zusammenfassung entwerfen'));
+  var applyButton = el('button', {class: 'nv-btn nv-primary nv-compact',
+    type: 'button', 'data-nv-action': 'result-apply'}, tr('Übernehmen'));
+  var discardButton = el('button', {class: 'nv-btn nv-ghost nv-compact',
+    type: 'button', 'data-nv-action': 'result-discard'}, tr('Verwerfen'));
+  var actions = el('div', {class: 'nv-row nv-result-actions'},
+    draftButton, applyButton, discardButton);
+
+  var card = el('section', {class: 'nv-card nv-result-card',
+    'data-nv-result-card': ''},
+  el('h3', {}, tr('Ergebnis')),
+  statusBlock, changesBlock, criteriaBlock, costBlock,
+  summaryNode, draftNode, actions);
+
+  function stopPolling() {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  function startPolling() {
+    if (pollTimer) return;
+    pollTimer = setInterval(function () {
+      if (!card.isConnected) { stopPolling(); return; }
+      api('/api/result?name=' + encodeURIComponent(name)
+        + '&id=' + encodeURIComponent(id)).then(function (answer) {
+        if (NV.stale(token)) { stopPolling(); return; }
+        var next = answer && answer.result ? answer.result : (answer || null);
+        var usable = nvpResultUsable(next);
+        if (usable) state.result = next;
+        var result = state.result || {};
+        var draftText = nvpResultText(result.summary && result.summary.draft);
+        var running = !!(result.agent && result.agent.running);
+        if (usable && !running) draftStarting = false;
+        drawAll();
+        /* Unbrauchbare Antworten behalten den letzten Stand und ändern am
+           Polling nichts; beendet wird erst bei Entwurf oder belegtem Ende. */
+        if (draftText) { stopPolling(); return; }
+        if (usable && !running) stopPolling();
+      }).catch(function () { /* Der nächste Lauf versucht es erneut. */ });
+    }, NVP_RESULT_POLL_MS);
+  }
+
+  function drawStatus() {
+    var data = state.result || {};
+    var changes = data.changes || {};
+    var prUrl = nvpResultHttpUrl(
+      data.pr_url || record.pr_url || changes.pr_url);
+    var raw = nvpResultState(data.state || record.state);
+    var nodes = [
+      el('p', {class: 'nv-result-status-text'},
+        nvpResultStateText(raw, !!prUrl)),
+      el('p', {class: 'nv-result-hint'},
+        tr('Ein fertiger Agent bedeutet noch nicht, dass die Änderung übernommen ist.')),
+      el('p', {class: 'nv-result-meta'},
+        tr('Aktualisiert: {{date}}', {
+          date: nvpResultDate(data.updated || record.updated)
+        }))
+    ];
+    var reason = nvpResultText(data.blocked_reason != null
+      ? data.blocked_reason : record.blocked_reason);
+    if (raw === 'blocked') {
+      nodes.push(el('p', {class: 'nv-result-note'},
+        tr('Das Paket ist blockiert.')));
+    }
+    if (reason) {
+      nodes.push(el('p', {class: 'nv-result-note'},
+        tr('Grund: {{reason}}', {reason: reason})));
+    }
+    var waiting = nvpResultText(data.waiting_note != null
+      ? data.waiting_note : record.waiting_note);
+    if (waiting) {
+      nodes.push(el('p', {class: 'nv-result-note'},
+        tr('Hinweis: {{note}}', {note: waiting})));
+    }
+    statusBlock.__resultBody.replaceChildren.apply(
+      statusBlock.__resultBody, nodes);
+  }
+
+  function drawChanges() {
+    var data = state.result || {};
+    var changes = data.changes || {};
+    var commitsRaw = changes.commits != null
+      ? changes.commits : record.commits;
+    var commits = commitsRaw == null || commitsRaw === ''
+      ? null : Number(commitsRaw);
+    if (commits != null && !isFinite(commits)) commits = null;
+    var files = Array.isArray(changes.files) && changes.files.length
+      ? changes.files : (Array.isArray(record.files) ? record.files : []);
+    files = files.map(function (file) { return String(file || ''); })
+      .filter(function (file) { return !!file; });
+    var totalRaw = changes.total_files != null
+      ? changes.total_files : record.total_files;
+    var total = totalRaw == null || totalRaw === ''
+      ? (files.length || null) : Number(totalRaw);
+    if (total != null && !isFinite(total)) total = null;
+    var commit = nvpResultText(data.commit || record.commit || changes.commit);
+    var prUrl = nvpResultHttpUrl(
+      data.pr_url || record.pr_url || changes.pr_url);
+    var nodes = [
+      el('p', {class: 'nv-result-line'},
+        commits == null ? tr('unbekannt')
+          : tr(commits === 1 ? '{{n}} Commit' : '{{n}} Commits', {n: commits})),
+      el('p', {class: 'nv-result-line'},
+        total == null ? tr('unbekannt')
+          : tr(total === 1 ? '{{n}} Datei' : '{{n}} Dateien', {n: total}))
+    ];
+    if (files.length) {
+      var list = el('ul', {class: 'nv-result-files'});
+      files.slice(0, 5).forEach(function (file) {
+        list.append(el('li', {}, file));
+      });
+      nodes.push(list);
+      if (total != null && total > 5) {
+        nodes.push(el('p', {class: 'nv-result-meta'},
+          tr('… und {{n}} weitere', {n: total - 5})));
+      }
+    }
+    nodes.push(el('p', {class: 'nv-result-line'},
+      commit ? tr('Commit {{hash}}', {hash: nvpShortId(commit, 10)})
+        : tr('Commit: unbekannt')));
+    if (prUrl) {
+      nodes.push(el('p', {class: 'nv-result-line'},
+        el('a', {class: 'nv-result-link', href: prUrl, target: '_blank',
+          rel: 'noopener noreferrer'}, tr('Pull Request öffnen'))));
+    } else {
+      nodes.push(el('p', {class: 'nv-result-line'},
+        tr('Pull Request: unbekannt')));
+    }
+    changesBlock.__resultBody.replaceChildren.apply(
+      changesBlock.__resultBody, nodes);
+  }
+
+  function drawCriteria() {
+    var data = state.result || {};
+    var items = Array.isArray(data.criteria) ? data.criteria : [];
+    var nodes = [];
+    if (!items.length) {
+      nodes.push(el('p', {class: 'nv-result-line'}, tr('unbekannt')));
+    } else {
+      items.forEach(function (entry) {
+        var checked = !!(entry && entry.checked === true);
+        nodes.push(el('div', {class: 'nv-result-criterion'},
+          el('span', {class: 'nv-result-mark '
+            + (checked ? 'is-ok' : 'is-missing'), 'aria-hidden': 'true'},
+          checked ? '✓' : '✗'),
+          el('span', {class: 'nv-result-criterion-text'},
+            String(entry && entry.text || ''))));
+      });
+    }
+    var raw = nvpResultState(data.state || record.state);
+    var command = nvpResultText(data.test || record.test);
+    var hasOpenCriterion = items.some(function (entry) {
+      return !(entry && entry.checked === true);
+    });
+    /* Kein Erfolgstext, solange der Nachweis fehlt oder ein sichtbares
+       Kriterium offen ist. Blockiert bleibt zuerst und immer blockiert. */
+    var outcome = raw === 'blocked' ? tr('blockiert – nicht erledigt')
+      : !command ? tr('nicht belegt')
+        : hasOpenCriterion ? tr('nicht vollständig belegt')
+          : raw === 'done' ? tr('Nachweis vorhanden')
+            : tr('offen');
+    var source = nvpResultText(data.changes && data.changes.source)
+      || 'unknown';
+    nodes.push(el('p', {class: 'nv-result-evidence'},
+      tr('Nachweis: {{command}}', {command: command || tr('unbekannt')}),
+      ' · ', outcome));
+    nodes.push(el('p', {class: 'nv-result-meta'},
+      nvpResultSourceLimit(source)));
+    nodes.push(el('p', {class: 'nv-result-meta'},
+      tr('Automatische Auswertung aus dem Ticket; keine Einzelprüfung je Kriterium.')));
+    criteriaBlock.__resultBody.replaceChildren.apply(
+      criteriaBlock.__resultBody, nodes);
+  }
+
+  function drawCost() {
+    var data = state.costs || {};
+    var packages = Array.isArray(data.packages) ? data.packages : [];
+    var packageRow = null;
+    packages.forEach(function (item) {
+      if (!packageRow && item && String(item.id) === id) packageRow = item;
+    });
+    if (!packageRow || data.available === false) {
+      costBlock.__resultBody.replaceChildren(
+        el('p', {class: 'nv-result-line'}, tr('unbekannt')));
+      return;
+    }
+    var cost = packageRow.cost;
+    var amount = cost == null || cost === '' || !isFinite(Number(cost))
+      ? tr('unbekannt')
+      : nvpResultMoney(cost, data.currency);
+    var unit = nvpResultText(data.unit) || '1M';
+    var nodes = [el('p', {class: 'nv-result-line'},
+      tr('{{amount}} je {{unit}} Tokens', {amount: amount, unit: unit}))];
+    var missing = (packageRow.models || []).some(function (model) {
+      return String(model && model.price_source) === 'unbekannt';
+    });
+    if (missing) {
+      nodes.push(el('p', {class: 'nv-result-hint'},
+        tr('Preis unbekannt – in den Auswertungen hinterlegen.')));
+    }
+    costBlock.__resultBody.replaceChildren.apply(
+      costBlock.__resultBody, nodes);
+  }
+
+  function drawSummaryDraft() {
+    var data = (state.result && state.result.summary) || {};
+    var applied = nvpResultText(data.applied);
+    var draftText = nvpResultText(data.draft);
+    var running = !!(state.result && state.result.agent
+      && state.result.agent.running);
+    summaryNode.replaceChildren(el('p',
+      {class: applied ? '' : 'nv-muted'},
+      applied || tr('Noch keine Zusammenfassung übernommen.')));
+    if (draftText) {
+      draftNode.hidden = false;
+      draftNode.replaceChildren(
+        el('div', {class: 'nv-result-summary-label'}, tr('Entwurf')),
+        el('p', {class: 'nv-result-draft-text'}, draftText));
+    } else if (running || draftStarting) {
+      draftNode.hidden = false;
+      draftNode.replaceChildren(el('p', {class: 'nv-muted'},
+        tr('Entwurf wird erstellt …')));
+    } else {
+      draftNode.hidden = true;
+      draftNode.replaceChildren();
+    }
+    applyButton.disabled = !draftText;
+    discardButton.disabled = !draftText;
+    draftButton.disabled = !!running || draftStarting;
+  }
+
+  function drawAll() {
+    drawStatus();
+    drawChanges();
+    drawCriteria();
+    drawCost();
+    drawSummaryDraft();
+  }
+
+  function requestResult(body) {
+    return api('/api/result', body).then(function (answer) {
+      if (NV.stale(token)) return null;
+      if (!answer || answer.ok === false) {
+        drawSummaryDraft();
+        toast(bt(answer && answer.message) || tr('Aktion fehlgeschlagen'));
+        return null;
+      }
+      if (answer.result) {
+        state.result = answer.result;
+      }
+      drawAll();
+      return answer;
+    }).catch(function (error) {
+      if (!NV.stale(token)) {
+        drawSummaryDraft();
+        toast(tr('Aktion fehlgeschlagen: ')
+          + String(error && error.message || error));
+      }
+      return null;
+    });
+  }
+
+  draftButton.addEventListener('click', function () {
+    if (draftButton.disabled || draftStarting) return;
+    draftStarting = true;
+    drawSummaryDraft();
+    requestResult({name: name, id: id, action: 'agent',
+      lang: nvpResultLanguage()}).then(function (answer) {
+      if (!answer) {
+        draftStarting = false;
+        drawSummaryDraft();
+        return;
+      }
+      toast(bt(answer.message) || tr('Der Entwurf wird erstellt.'));
+      startPolling();
+      drawSummaryDraft();
+    });
+  });
+
+  applyButton.addEventListener('click', function () {
+    if (applyButton.disabled) return;
+    requestResult({name: name, id: id, action: 'draft_apply'})
+      .then(function (answer) {
+        if (answer) toast(bt(answer.message) || tr('Entwurf übernommen'));
+      });
+  });
+
+  discardButton.addEventListener('click', function () {
+    if (discardButton.disabled) return;
+    requestResult({name: name, id: id, action: 'draft_discard'})
+      .then(function (answer) {
+        if (answer) toast(bt(answer.message) || tr('Entwurf verworfen'));
+      });
+  });
+
+  applyButton.disabled = true;
+  discardButton.disabled = true;
+  drawAll();
+
+  var resultRequest = api('/api/result?name=' + encodeURIComponent(name)
+    + '&id=' + encodeURIComponent(id)).catch(function () { return null; });
+  var costRequest = api('/api/costs?name=' + encodeURIComponent(name))
+    .catch(function () { return null; });
+  var guard = setTimeout(finishReady, 4000);
+  Promise.allSettled([resultRequest, costRequest]).then(function (outcome) {
+    clearTimeout(guard);
+    state.result = outcome[0].status === 'fulfilled'
+      && outcome[0].value ? outcome[0].value : null;
+    state.costs = outcome[1].status === 'fulfilled'
+      && outcome[1].value ? outcome[1].value : null;
+    drawAll();
+    finishReady();
+    if (state.result && state.result.agent && state.result.agent.running) {
+      startPolling();
+    }
+  });
+  card.__nvReady = ready;
+  return card;
+}
+
 /* Details und Aktionen stehen im zentralen Kontext-Panel. Abgeschlossene
    Einträge behalten ihren Nachweis: kein Löschen, Bearbeiten bleibt gesperrt. */
 function nvpOpenTicketDetail(name, token, row, kind) {
@@ -410,8 +869,18 @@ function nvpOpenTicketDetail(name, token, row, kind) {
           });
       }}}, tr('Löschen')));
   }
-  body.append(actions, error);
-  NV.context.open({title: title, content: body});
+  /* GH-293: Die Ergebniskarte lädt selbst; das Panel öffnet erst mit ihrem
+     ersten Stand, damit Klartext und Zahlen nicht kurz als leer erscheinen. */
+  var resultCard = nvpResultCard(name, token, row);
+  body.append(resultCard, actions, error);
+  var open = function () {
+    NV.context.open({title: title, content: body});
+  };
+  if (resultCard && resultCard.__nvReady) {
+    resultCard.__nvReady.then(open, open);
+  } else {
+    open();
+  }
 }
 
 function nvpResumeTicket(name, token, session) {

@@ -43,6 +43,7 @@ from vibe import (
     vibe_permissions,
     vibe_projects,
     vibe_questions,
+    vibe_results,
     vibe_runs,
     vibe_sandbox,
     vibe_services,
@@ -986,6 +987,82 @@ def known_scope(s):
     return s
 
 
+def _result_criteria_text(criteria):
+    """Akzeptanzkriterien als einzeiliger Faktentext für den Agentenprompt."""
+    if not criteria:
+        return "UNBEKANNT"
+    parts = []
+    for item in criteria:
+        checked = item.get("checked")
+        mark = "x" if checked is True else (" " if checked is False else "?")
+        parts.append("- [" + mark + "] " + str(item.get("text") or ""))
+    return "; ".join(parts)
+
+
+def _result_changes_text(changes):
+    """Änderungszusammenfassung als Faktentext; ohne Beleg ausdrücklich unbekannt."""
+    if not isinstance(changes, dict) or changes.get("source") == "unknown":
+        return "UNBEKANNT"
+    parts = ["source=" + str(changes.get("source") or "unknown")]
+    if changes.get("commits") is not None:
+        parts.append("commits=" + str(changes["commits"]))
+    if changes.get("total_files") is not None:
+        parts.append("files=" + str(changes["total_files"]))
+    files = changes.get("files") or []
+    if files:
+        parts.append("(" + ", ".join(str(item) for item in files) + ")")
+    return " ".join(parts)
+
+
+def _result_euro(value):
+    """Kostenbetrag wie im Kosten-Reiter (F12): vier Nachkommastellen und Einheit."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return str(value or "unbekannt")
+    return f"{number:,.4f}".replace(",", "X").replace(".", ",").replace("X", ".") + " €"
+
+
+def _result_cost_line(name, tid):
+    """Kostenzeile des Pakets aus F12; leere Zeile, wenn keine Daten vorliegen."""
+    try:
+        data = vibe.costs_project(name)
+    except (OSError, ValueError, KeyError):
+        return ""
+    for package in data.get("packages") or []:
+        if str(package.get("id") or "") != str(tid):
+            continue
+        return (
+            "Paket "
+            + str(tid)
+            + ": "
+            + _result_euro(package.get("cost"))
+            + (" (" + str(data.get("currency") or "EUR") + ")")
+        )
+    return ""
+
+
+def _result_agent_facts(info, cost_line=""):
+    """Fakten für den Entwurfs-Prompt aus der deterministischen Ergebnisansicht."""
+    facts = {
+        "title": info.get("title") or "UNBEKANNT",
+        "type": info.get("type") or "UNBEKANNT",
+        "state": info.get("state") or "UNBEKANNT",
+        "updated": info.get("updated") or "UNBEKANNT",
+        "commit": info.get("commit") or "UNBEKANNT",
+        "test": info.get("test") or "UNBEKANNT",
+        "pull_request": info.get("pr_url") or "UNBEKANNT",
+        "blocked_reason": info.get("blocked_reason") or "UNBEKANNT",
+        "waiting_note": info.get("waiting_note") or "UNBEKANNT",
+        "changes": _result_changes_text(info.get("changes")),
+        "criteria": _result_criteria_text(info.get("criteria")),
+        "summary": (info.get("summary") or {}).get("applied") or "UNBEKANNT",
+    }
+    if cost_line:
+        facts["costs"] = cost_line
+    return facts
+
+
 def team_names():
     """Namen der globalen Teams für Prüfungen und Auswahlfelder."""
     try:
@@ -1333,6 +1410,7 @@ GET_ROUTES = {
     "/api/mcp_entry": Route("_get_mcp_entry"),
     "/api/types": Route("_get_types"),
     "/api/guide": Route("_get_guide"),
+    "/api/result": Route("_get_result"),
     "/api/agents_file": Route("_get_agents_file"),
     "/api/global_agents_file": Route("_get_global_agents_file"),
     "/api/priority": Route("_get_priority"),
@@ -1387,6 +1465,7 @@ POST_ROUTES = {
     "/api/chat": Route("_post_chat"),
     "/api/autonomous": Route("_post_autonomous"),
     "/api/guide": Route("_post_guide"),
+    "/api/result": Route("_post_result"),
     "/api/agents_file": Route("_post_agents_file"),
     "/api/global_agents_file": Route("_post_global_agents_file"),
     "/api/priority": Route("_post_priority"),
@@ -1900,6 +1979,12 @@ class H(BaseHTTPRequestHandler):
 
     def _get_guide(self, q):
         return self._send(200, vibe_services.guide_info(vibe, known(q["name"][0])))
+
+    def _get_result(self, q):
+        return self._send(
+            200,
+            vibe_services.result_info(vibe, known(q["name"][0]), q["id"][0]),
+        )
 
     # ---------- MCP-Werkzeuge ----------
     def _get_mcp(self, _q):
@@ -3450,6 +3535,45 @@ class H(BaseHTTPRequestHandler):
                 ok, msg = False, "Unbekannte Aktion"
         except ValueError as e:
             ok, msg = False, str(e)
+        return ok, msg, extra
+
+    def _post_result(self, body):
+        """POST /api/result: Entwurf übernehmen, verwerfen oder Agent starten."""
+        name = body.get("name", "")
+        known(name)
+        tid = str(body.get("id") or "")
+        path = vibe.ppath(name)
+        act = body.get("action") or ""
+        extra = {}
+        if act == "agent":
+            language = str(body.get("lang") or "de").strip().lower()
+            if language not in ("de", "en"):
+                raise ValueError("Zielsprache muss 'de' oder 'en' sein: " + repr(language))
+            info = vibe_services.result_info(vibe, name, tid)
+            facts = _result_agent_facts(info, _result_cost_line(name, tid))
+            extra["agent"] = vibe_results.start_agent(
+                path,
+                tid,
+                language,
+                facts,
+                log_dir=vibe_paths.current().runtime,
+            )
+            ok, msg, code = (
+                True,
+                "Agentenauftrag gestartet. Der Entwurf erscheint nach dem Lauf "
+                "unter .vibe/results/.",
+                "started",
+            )
+        elif act == "draft_apply":
+            vibe_results.draft_apply(path, tid)
+            ok, msg, code = True, "Entwurf übernommen.", "applied"
+        elif act == "draft_discard":
+            vibe_results.draft_discard(path, tid)
+            ok, msg, code = True, "Entwurf verworfen.", "discarded"
+        else:
+            ok, msg, code = False, "Unbekannte Aktion", "unknown_action"
+        extra["code"] = code
+        extra["result"] = vibe_services.result_info(vibe, name, tid)
         return ok, msg, extra
 
     def _post_agents_file(self, body):

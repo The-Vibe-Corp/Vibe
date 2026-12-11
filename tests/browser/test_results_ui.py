@@ -1,0 +1,785 @@
+"""Ergebnis-Karte im Ticketdetail (GH-293, ON-5): Klartext-Ergebnis je Paket.
+
+Aufruf: python3 -m unittest tests.browser.test_results_ui -v
+
+Der Test nutzt einen echten vibe-web-Server mit isolierter HOME/VIBE/State und
+dem Projekt ``proj``. Es werden keine Agentenläufe gestartet: der Entwurf wird
+als Datei vorbereitet, und der Knopf ``result-draft`` wird nie geklickt.
+"""
+
+
+import http.client
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+_BROWSERS = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+if not _BROWSERS:
+    _DEFAULT = Path.home() / ".cache" / "ms-playwright"
+    if _DEFAULT.is_dir():
+        os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(_DEFAULT)
+
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:  # pragma: no cover - Umgebung ohne Playwright
+    sync_playwright = None
+
+REPO = Path(__file__).resolve().parents[2]
+WEB = REPO / "bin" / "vibe-web.py"
+PROJECT = "proj"
+
+STAMP = "2026-01-01T00:00:00+00:00"
+
+# Die Akzeptanzkriterien kommen aus dem gleichnamigen Abschnitt der
+# Ticketbeschreibung. Zwei Haken und ein Kreuz erzwingen beide Marker.
+DESCRIPTION_CRITERIA = (
+    "Ziel: Klartext-Ergebnis ohne Loglesen.\n\n"
+    "### Akzeptanzkriterien\n"
+    "- [x] Status erscheint in Klartext\n"
+    "- [x] Pull Request ist verlinkt\n"
+    "- [ ] Kosten nennen eine Einheit\n"
+)
+
+LONG_FILES = [
+    "src/vibe/alpha.py",
+    "src/vibe/beta.py",
+    "src/vibe/gamma.py",
+    "tests/test_alpha.py",
+    "docs/handbuch.md",
+    "README.md",
+]
+
+
+def ticket(tid, title, type="task", state="open", **extra):
+    record = {
+        "id": tid, "title": title, "type": type, "state": state,
+        "description": "", "github": None, "pr_url": "", "commit": "",
+        "test": "", "blocked_reason": "", "waiting_note": "",
+        "priority": "", "dependencies": [],
+        "created": STAMP, "updated": STAMP,
+    }
+    record.update(extra)
+    return record
+
+
+# Zusätzliche done-Tickets trennen die Nachweis-Aussage vom Rohzustand:
+# fehlender test, offene Kriterien und vollständig belegte Kriterien.
+DESCRIPTION_ALL_CHECKED = (
+    "### Akzeptanzkriterien\n"
+    "- [x] Erstes Kriterium\n"
+    "- [x] Zweites Kriterium\n"
+)
+DESCRIPTION_PARTIAL = (
+    "### Akzeptanzkriterien\n"
+    "- [x] Erstes Kriterium\n"
+    "- [ ] Zweites Kriterium\n"
+    "- Kriterium ohne Markierung\n"
+)
+
+# Vier Zustände, drei Nachweis-Varianten plus ein Ticket ohne belegbare Daten.
+TICKETS = [
+    ticket("AP-PROG", "Laufendes Paket", state="in-progress",
+           description="Noch in Arbeit."),
+    ticket("AP-WAIT", "Paket wartet auf Freigabe", state="waiting-merge",
+           commit="abc1234", commits=3, files=list(LONG_FILES),
+           pr_url="https://github.com/example/repo/pull/42",
+           description="Der Pull Request ist offen."),
+    ticket("AP-DONE", "Fertiges Paket", state="done",
+           commit="def5678", commits=2,
+           files=["src/vibe/done.py", "tests/test_done.py"],
+           test="bash scripts/verify.sh quick",
+           description=DESCRIPTION_CRITERIA),
+    ticket("AP-BLOCK", "Blockiertes Paket", state="blocked",
+           blocked_reason="externe Freigabe fehlt",
+           description="Wartet auf Freigabe."),
+    ticket("AP-EMPTY", "Paket ohne Nachweis", state="future-state",
+           description=""),
+    # (a) done, aber ohne Nachweis-Befehl.
+    ticket("AP-NOEV", "Fertig ohne Test", state="done",
+           commit="aaa1111", files=["src/vibe/noev.py"],
+           description=DESCRIPTION_ALL_CHECKED),
+    # (b) done mit test, aber offenen Kriterien ([ ] und einfacher Bullet).
+    ticket("AP-PART", "Fertig mit offenem Kriterium", state="done",
+           commit="bbb2222", files=["src/vibe/part.py"],
+           test="bash scripts/verify.sh quick",
+           description=DESCRIPTION_PARTIAL),
+    # Positive Kontrolle: done mit test und allen Kriterien [x].
+    ticket("AP-FULL", "Fertig mit vollständigem Nachweis", state="done",
+           commit="ccc3333", files=["src/vibe/full.py"],
+           test="bash scripts/verify.sh full",
+           description=DESCRIPTION_ALL_CHECKED),
+]
+
+
+def free_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+@unittest.skipIf(sync_playwright is None, "Playwright ist nicht installiert.")
+class ResultsCardBrowserTest(unittest.TestCase):
+    """Karte „Ergebnis" im Kontext-Panel eines Ticketdetails."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.root = Path(cls.tmp.name)
+        cls.project = cls.root / PROJECT
+        (cls.project / ".vibe").mkdir(parents=True)
+        (cls.project / ".vibe" / "project.env").write_text(
+            "TYPE=generic\n", encoding="utf-8")
+        (cls.root / "home" / ".config" / "opencode" / "agents").mkdir(
+            parents=True)
+        (cls.root / "tmp").mkdir(parents=True, exist_ok=True)
+        cls.state_dir = cls.root / "_state"
+        cls.state_dir.mkdir(parents=True)
+        cls.tmux_dir = cls.root / "tmux"
+        cls.tmux_dir.mkdir(parents=True)
+        cls.log_dir = cls.root / "_logs"
+        cls.log_dir.mkdir(parents=True)
+
+        cls.port = free_port()
+        cls.oc_port = free_port()
+        env = os.environ.copy()
+        for key in list(env):
+            if key.startswith("VIBE") or key.startswith("SANDBOX") or key in (
+                    "TMUX", "TMUX_PANE"):
+                env.pop(key, None)
+        env.update({
+            "VIBE": str(cls.root),
+            "VIBE_NO_CONTAINER": "1",
+            "VIBE_UI_PORT": str(cls.port),
+            "VIBE_OPENCODE_PORT": str(cls.oc_port),
+            "VIBE_STATE": str(cls.state_dir),
+            "VIBE_RUNTIME": str(cls.log_dir),
+            "HOME": str(cls.root / "home"),
+            "TMPDIR": str(cls.root / "tmp"),
+            "TMUX_TMPDIR": str(cls.tmux_dir),
+            "VIBE_CONFIG_FILE": str(
+                cls.root / "home" / ".config" / "vibe" / "config.json"),
+            "PYTHONDONTWRITEBYTECODE": "1",
+        })
+        cls.env = env
+        cls.server_log = open(cls.root / "web-server.log", "w", encoding="utf-8")
+        cls.proc = subprocess.Popen(
+            [sys.executable, str(WEB)], env=env,
+            stdout=cls.server_log, stderr=subprocess.STDOUT, text=True)
+        token_file = cls.log_dir / "web.token"
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            if token_file.exists():
+                try:
+                    with socket.create_connection(
+                            ("127.0.0.1", cls.port), timeout=0.5):
+                        break
+                except OSError:
+                    pass
+            if cls.proc.poll() is not None:
+                raise AssertionError(
+                    "vibe-web wurde vorzeitig beendet: "
+                    + (cls.root / "web-server.log").read_text(
+                        encoding="utf-8", errors="replace"))
+            time.sleep(0.05)
+        else:
+            raise AssertionError("vibe-web ist nicht erreichbar")
+        cls.token = token_file.read_text(encoding="utf-8").strip()
+        cls.base = f"http://127.0.0.1:{cls.port}"
+        cls.playwright = sync_playwright().start()
+        try:
+            cls.browser = cls.playwright.chromium.launch(headless=True)
+        except Exception as error:  # noqa: BLE001 - Chromium kann fehlen
+            cls.playwright.stop()
+            cls.proc.terminate()
+            cls.proc.wait(timeout=5)
+            cls.server_log.close()
+            cls.tmp.cleanup()
+            raise unittest.SkipTest(
+                "Chromium ist für Playwright nicht verfügbar: " + str(error))
+
+    @classmethod
+    def tearDownClass(cls):
+        try:
+            cls.browser.close()
+            cls.playwright.stop()
+        finally:
+            if cls.proc.poll() is None:
+                cls.proc.terminate()
+                try:
+                    cls.proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    cls.proc.kill()
+                    cls.proc.wait()
+            cls.server_log.close()
+            cls.tmp.cleanup()
+
+    # -------------------------------------------------------------- Helfer
+
+    def setUp(self):
+        self.results = self.project / ".vibe" / "results"
+        if self.results.exists():
+            shutil.rmtree(self.results)
+        self.results.mkdir(parents=True)
+        self.write_store(TICKETS)
+        self.post_language("de")
+        self.page_errors = []
+        self.dialogs = []
+        self.context = self.browser.new_context(
+            viewport={"width": 1500, "height": 1100})
+        self.page = self.context.new_page()
+        self.page.on("pageerror",
+                     lambda error: self.page_errors.append(str(error)))
+        self.page.on("dialog", self._on_dialog)
+        self._nav = 0
+
+    def tearDown(self):
+        self.page.close()
+        self.context.close()
+
+    def _on_dialog(self, dialog):
+        self.dialogs.append(dialog.type + ": " + dialog.message)
+        dialog.accept()
+
+    def write_store(self, rows):
+        (self.project / ".vibe" / "tickets.json").write_text(
+            json.dumps({"version": 1, "tickets": rows},
+                       ensure_ascii=False, indent=1) + "\n",
+            encoding="utf-8")
+
+    def records(self):
+        doc = json.loads((self.project / ".vibe" / "tickets.json").read_text(
+            encoding="utf-8"))
+        return {row["id"]: row for row in doc["tickets"]}
+
+    def post_language(self, lang):
+        body = json.dumps({"language": lang}).encode("utf-8")
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.request("POST", "/api/language", body=body, headers={
+                "Host": f"127.0.0.1:{self.port}", "X-Token": self.token,
+                "Content-Type": "application/json"})
+            response = conn.getresponse()
+            return response.status, response.read().decode("utf-8", "replace")
+        finally:
+            conn.close()
+
+    def set_language(self, lang):
+        """Server Sprache setzen und das Dokument neu laden (Meta-Sprache)."""
+        status, body = self.post_language(lang)
+        self.assertEqual(200, status, "Sprache " + lang + ": " + body)
+        self._nav += 1
+        self.page.goto(f"{self.base}/?v={self._nav}#t={self.token}")
+        self.page.locator("main#nv-main[data-nv-view='home']").wait_for(
+            state="visible", timeout=25000)
+        self.assertEqual(
+            lang, self.page.evaluate("() => document.documentElement.lang"))
+
+    def open_work(self):
+        self.page.goto(self.base + "/#/project/" + PROJECT + "/work")
+        self.page.locator("main#nv-main[data-nv-view='project']").wait_for(
+            state="visible", timeout=25000)
+        self.page.locator("section[data-nv-ppanel='work']").wait_for(
+            state="visible", timeout=20000)
+
+    def open_detail(self, tid, done=False):
+        """Kontext-Panel über die Schaltfläche „Details" einer Karte öffnen."""
+        if done:
+            toggle = self.page.locator("[data-nv-work-hide-done]")
+            if toggle.count():
+                toggle.first.click()
+        card = self.page.locator(f"article[data-nv-ticket='{tid}']").first
+        card.wait_for(state="visible", timeout=20000)
+        details = card.locator("button[data-nv-action='ticket-details']").first
+        self.assertEqual(1, details.count(),
+                         "Die Karte " + tid + " hat keinen Details-Knopf")
+        details.click()
+        detail = self.page.locator(f"[data-nv-ticket-detail='{tid}']").first
+        detail.wait_for(state="visible", timeout=20000)
+        return detail
+
+    def result_card(self, detail):
+        card = detail.locator("[data-nv-result-card]")
+        self.assertEqual(
+            1, card.count(), "Im Ticketdetail fehlt die Karte 'Ergebnis'")
+        card.first.wait_for(state="visible", timeout=20000)
+        return card.first
+
+    def block(self, card, name):
+        node = card.locator(f'[data-nv-result-block="{name}"]')
+        self.assertEqual(1, node.count(),
+                         "Der Ergebnis-Block " + name + " fehlt")
+        node.first.wait_for(state="visible", timeout=20000)
+        return node.first
+
+    def route_costs(self, packages):
+        """GET /api/costs mit einer Paketzeile je Ticket-ID stubben."""
+        tokens = {"input": 1000, "cached": 0, "output": 100}
+        total_cost = sum(float(row.get("cost") or 0) for row in packages)
+        detail = {
+            "available": True, "project": PROJECT,
+            "packages": packages,
+            "total": {"tokens": tokens, "cost": total_cost, "sessions": 1},
+            "monthly": [], "user_prices": {}, "global_prices": {},
+        }
+        overview = {
+            "available": True, "currency": "EUR",
+            "projects": [{
+                "name": PROJECT, "packages": len(packages), "sessions": 1,
+                "tokens": tokens, "cost": total_cost, "monthly": [],
+            }],
+            "total": {"tokens": tokens, "cost": total_cost, "sessions": 1},
+            "monthly": [], "global_prices": {},
+        }
+
+        def handle(route):
+            body = detail if "name=" in route.request.url else overview
+            route.fulfill(status=200, content_type="application/json",
+                          body=json.dumps(body, ensure_ascii=False))
+
+        self.page.route("**/api/costs*", handle)
+
+    def cost_packages(self):
+        tokens = {"input": 1000, "cached": 0, "output": 100}
+        return [
+            {"id": "AP-DONE", "title": "Fertiges Paket", "month": "2026-01",
+             "sessions": 1, "tokens": tokens, "cost": 0.042,
+             "models": [{"price_source": "system"}]},
+            {"id": "AP-WAIT", "title": "Paket wartet auf Freigabe",
+             "month": "2026-01", "sessions": 1, "tokens": tokens,
+             "cost": 0.0123, "models": [{"price_source": "unbekannt"}]},
+        ]
+
+    def wait_until(self, predicate, timeout=20, message="Bedingung nicht erfüllt"):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if predicate():
+                return
+            self.page.wait_for_timeout(100)
+        self.fail(message)
+
+    def assert_clean_page(self):
+        self.assertEqual([], self.page_errors,
+                         "Die Ergebnisansicht erzeugte JavaScript-Fehler")
+
+
+class ResultCardContractTest(ResultsCardBrowserTest):
+    """Stabile DOM-Hooks und Klartext-Status in allen relevanten Zuständen."""
+
+    def test_card_exposes_four_stable_blocks_summary_draft_and_actions(self):
+        """Vor: in-progress-Ticket. Aktion: Detail über „Details" öffnen.
+
+        Erwartung: die Karte `[data-nv-result-card]` enthält genau die vier
+        Blöcke status/changes/criteria/cost sowie Zusammenfassung, Entwurf
+        und die drei Aktionen draft/apply/discard mit stabilen Hooks.
+        """
+        self.set_language("de")
+        self.open_work()
+        detail = self.open_detail("AP-PROG")
+        card = self.result_card(detail)
+
+        names = card.locator("[data-nv-result-block]").evaluate_all(
+            "els => els.map(e => e.getAttribute('data-nv-result-block'))")
+        self.assertEqual(
+            {"status", "changes", "criteria", "cost"}, set(names),
+            "Die vier festen Ergebnis-Blöcke sind unvollständig: " + repr(names))
+        self.assertEqual(4, len(names),
+                         "Es gibt mehr oder weniger als vier Ergebnis-Blöcke")
+        for name in ("status", "changes", "criteria", "cost"):
+            self.block(card, name)
+        for hook in ("summary", "draft"):
+            self.assertEqual(1, card.locator(
+                f"[data-nv-result-{hook}]").count(),
+                "Der Hook data-nv-result-" + hook + " fehlt")
+        for action in ("result-draft", "result-apply", "result-discard"):
+            self.assertEqual(1, card.locator(
+                f"[data-nv-action='{action}']").count(),
+                "Die Aktion " + action + " fehlt in der Ergebniskarte")
+        self.assert_clean_page()
+
+    def test_status_is_plain_text_with_adoption_hint(self):
+        """Vor: waiting-merge-Ticket mit PR. Erwartung: kein Rohwert
+        ``waiting-merge`` im Statusblock, sondern Klartext und der Hinweis,
+        dass ein fertiger Agent noch nicht die Übernahme bedeutet.
+        """
+        self.set_language("de")
+        self.route_costs(self.cost_packages())
+        self.open_work()
+        detail = self.open_detail("AP-WAIT")
+        card = self.result_card(detail)
+        status = self.block(card, "status").inner_text()
+
+        self.assertNotRegex(
+            status, r"(?i)\bwaiting[- ]merge\b|\bawaiting[- ]merge\b",
+            "Der Statusblock zeigt den Rohzustand: " + repr(status))
+        self.assertRegex(
+            status, r"(?i)freigabe|merge|pull request",
+            "Der Statusblock nennt keinen Klartextzustand: " + repr(status))
+        self.assertIn(
+            "Ein fertiger Agent bedeutet noch nicht, dass die Änderung "
+            "übernommen ist.", card.inner_text(),
+            "Der Hinweis zur Übernahme fehlt in der Ergebniskarte")
+        self.assert_clean_page()
+
+    def test_changes_show_counts_truncated_file_list_and_safe_pr_link(self):
+        """Vor: waiting-merge mit sechs Dateien, drei Commits und PR-URL.
+
+        Erwartung: der Block nennt die Commit- und Dateizahl, eine gekürzte
+        Dateiliste (nicht alle Dateien) und einen PR-Link in einem neuen Tab
+        mit ``rel="noopener noreferrer"``.
+        """
+        self.set_language("de")
+        self.route_costs(self.cost_packages())
+        self.open_work()
+        detail = self.open_detail("AP-WAIT")
+        card = self.result_card(detail)
+        changes = self.block(card, "changes")
+        text = changes.inner_text()
+
+        self.assertRegex(
+            text, r"\b3\b", "Die Commit-Zahl 3 fehlt im Änderungsblock")
+        self.assertRegex(
+            text, r"\b6\b", "Die Dateizahl 6 fehlt im Änderungsblock")
+        shown = [name for name in LONG_FILES if name in text]
+        self.assertTrue(shown, "Keine Datei aus der Liste wird angezeigt")
+        self.assertLess(
+            len(shown), len(LONG_FILES),
+            "Die Dateiliste ist nicht gekürzt: " + repr(shown))
+
+        links = changes.locator("a[href*='pull/42']")
+        self.assertEqual(1, links.count(), "Der Pull-Request-Link fehlt")
+        link = links.first
+        self.assertEqual("_blank", link.get_attribute("target"))
+        rel = (link.get_attribute("rel") or "").lower().split()
+        self.assertIn("noopener", rel)
+        self.assertIn("noreferrer", rel)
+        self.assert_clean_page()
+
+    def test_criteria_show_checks_crosses_and_evidence(self):
+        """Vor: erledigtes Ticket mit drei Kriterien und einem Testbefehl.
+
+        Erwartung: Die Kriterien stammen aus dem Abschnitt
+        „Akzeptanzkriterien" der Beschreibung, erscheinen mit Haken und
+        Kreuz und nennen den Nachweis (Befehl).
+        """
+        self.set_language("de")
+        self.route_costs(self.cost_packages())
+        self.open_work()
+        detail = self.open_detail("AP-DONE", done=True)
+        card = self.result_card(detail)
+        criteria = self.block(card, "criteria")
+        text = criteria.inner_text()
+
+        for label in ("Status erscheint in Klartext",
+                      "Pull Request ist verlinkt",
+                      "Kosten nennen eine Einheit"):
+            self.assertIn(label, text,
+                          "Das Kriterium " + repr(label) + " fehlt")
+        self.assertRegex(text, r"[✓✔☑]|erfüllt|bestanden|done|yes",
+                         "Ein Haken für erfüllte Kriterien fehlt")
+        self.assertRegex(text, r"[✗✘✕☒]|offen|nicht erfüllt|missing|no",
+                         "Ein Kreuz für offene Kriterien fehlt")
+        self.assertIn("bash scripts/verify.sh quick", text,
+                      "Der Nachweis-Befehl fehlt im Kriterienblock")
+        self.assertRegex(text, r"(?i)nachweis|beleg|evidence",
+                         "Der Nachweis ist nicht als solcher gekennzeichnet")
+        self.assert_clean_page()
+
+    def test_cost_block_uses_costs_api_with_currency_and_unknown_price(self):
+        """Vor: ``/api/costs`` liefert Paketzeilen für zwei Ticket-IDs.
+
+        Erwartung: Der Kostenblock zeigt für das erledigte Paket den Wert
+        mit Währungseinheit, für das wartende Paket den Hinweis auf einen
+        unbekannten Preis.
+        """
+        self.set_language("de")
+        self.route_costs(self.cost_packages())
+        self.open_work()
+        detail = self.open_detail("AP-DONE", done=True)
+        card = self.result_card(detail)
+        text = self.block(card, "cost").inner_text()
+        self.assertRegex(text, r"0[.,]0420", "Der Kostenwert fehlt")
+        self.assertIn("€", text, "Die Währungseinheit fehlt")
+
+        self.page.keyboard.press("Escape")
+        detail.wait_for(state="hidden", timeout=10000)
+        detail = self.open_detail("AP-WAIT")
+        card = self.result_card(detail)
+        text = self.block(card, "cost").inner_text()
+        self.assertRegex(
+            text, r"(?i)preis.{0,40}(unbekannt|nicht bekannt|nicht belegt)"
+                  r"|(unbekannt|nicht bekannt).{0,40}preis"
+                  r"|unknown.{0,30}price|price.{0,30}unknown",
+            "Der Hinweis auf den unbekannten Preis fehlt: " + repr(text))
+        self.assert_clean_page()
+
+    def test_missing_data_shows_unknown_in_all_four_blocks(self):
+        """Vor: Ticket ohne Zustand, Nachweis und Kostenzeile.
+
+        Erwartung in DE und EN: jeder der vier Blöcke zeigt „unbekannt"
+        statt leer zu bleiben.
+        """
+        for lang, word in (("de", "unbekannt"), ("en", "unknown")):
+            with self.subTest(language=lang):
+                self.set_language(lang)
+                self.route_costs(self.cost_packages())
+                self.open_work()
+                detail = self.open_detail("AP-EMPTY")
+                card = self.result_card(detail)
+                for name in ("status", "changes", "criteria", "cost"):
+                    text = self.block(card, name).inner_text().strip()
+                    self.assertRegex(
+                        text, r"(?i)\b" + word + r"\b",
+                        "Der Block " + name + " zeigt bei fehlenden Daten "
+                        "nicht '" + word + "': " + repr(text))
+                self.page.keyboard.press("Escape")
+                detail.wait_for(state="hidden", timeout=10000)
+        self.assert_clean_page()
+
+
+class EvidenceOutcomeTest(ResultsCardBrowserTest):
+    """Die Nachweis-Aussage folgt dem Beleg, nicht nur dem Rohzustand.
+
+    Review GH-293/1: ``state=done`` allein darf keinen Erfolg behaupten.
+    Fehlt ``test`` oder ist ein Kriterium nicht ``[x]``, muss der Kriterienblock
+    „nicht belegt" bzw. „nicht vollständig belegt" zeigen.
+    """
+
+    def criteria_text(self, tid, lang="de"):
+        self.set_language(lang)
+        self.route_costs(self.cost_packages())
+        self.open_work()
+        detail = self.open_detail(tid, done=True)
+        card = self.result_card(detail)
+        return self.block(card, "criteria").inner_text()
+
+    def test_done_without_test_is_not_claimed_as_evidenced(self):
+        """Fall (a): done mit allen [x], aber leerem ``test``.
+
+        Erwartung DE: „nicht belegt" und nie „Nachweis vorhanden".
+        Erwartung EN: keine englische Erfolgsaussage.
+        """
+        text = self.criteria_text("AP-NOEV")
+        self.assertIn("Nachweis:", text,
+                      "Die Nachweis-Zeile fehlt im Kriterienblock")
+        self.assertIn("nicht belegt", text,
+                      "Fehlender test wird nicht als 'nicht belegt' gemeldet: "
+                      + repr(text))
+        self.assertNotIn("Nachweis vorhanden", text,
+                         "Fehlender test wird fälschlich als Nachweis "
+                         "behauptet: " + repr(text))
+        text_en = self.criteria_text("AP-NOEV", lang="en")
+        self.assertIn("Evidence:", text_en)
+        self.assertNotIn("Evidence available", text_en,
+                         "Fehlender test wird in EN als Nachweis behauptet: "
+                         + repr(text_en))
+        self.assert_clean_page()
+
+    def test_done_with_open_criterion_is_not_fully_evidenced(self):
+        """Fall (b): done mit ``test``, aber [ ] und einfachem Bullet.
+
+        Erwartung DE: „nicht vollständig belegt" und nie „Nachweis vorhanden".
+        Erwartung EN: keine englische Erfolgsaussage.
+        """
+        text = self.criteria_text("AP-PART")
+        self.assertIn("Nachweis:", text,
+                      "Die Nachweis-Zeile fehlt im Kriterienblock")
+        self.assertIn("nicht vollständig belegt", text,
+                      "Ein offenes Kriterium wird nicht als unvollständig "
+                      "belegt gemeldet: " + repr(text))
+        self.assertNotIn("Nachweis vorhanden", text,
+                         "Offene Kriterien werden fälschlich als Nachweis "
+                         "behauptet: " + repr(text))
+        text_en = self.criteria_text("AP-PART", lang="en")
+        self.assertIn("Evidence:", text_en)
+        self.assertNotIn("Evidence available", text_en,
+                         "Offene Kriterien werden in EN als Nachweis "
+                         "behauptet: " + repr(text_en))
+        self.assert_clean_page()
+
+    def test_done_with_test_and_all_criteria_checked_is_evidenced(self):
+        """Positive Kontrolle: done, ``test`` gesetzt, alle Kriterien [x].
+
+        Erwartung DE/EN: „Nachweis vorhanden" / „Evidence available" und
+        keiner der beiden unvollständigen Aussagen.
+        """
+        text = self.criteria_text("AP-FULL")
+        self.assertIn("Nachweis:", text)
+        self.assertIn("Nachweis vorhanden", text,
+                      "Vollständiger Nachweis wird nicht bescheinigt: "
+                      + repr(text))
+        self.assertNotIn("nicht belegt", text)
+        self.assertNotIn("nicht vollständig belegt", text)
+        text_en = self.criteria_text("AP-FULL", lang="en")
+        self.assertIn("Evidence:", text_en)
+        self.assertIn("Evidence available", text_en,
+                      "Vollständiger Nachweis wird in EN nicht bescheinigt: "
+                      + repr(text_en))
+        self.assert_clean_page()
+
+
+class ResultStateAndDraftTest(ResultsCardBrowserTest):
+    """Blockierter Status, Sprachwechsel, Entwurf und schmales Layout."""
+
+    def test_blocked_ticket_is_never_presented_as_done_in_de_and_en(self):
+        """Vor: blockiertes Ticket. Erwartung in DE und EN: die Karte ist
+        sichtbar, der Status nennt den blockierten Zustand und enthält
+        keinen erledigt-/done-Begriff.
+        """
+        cases = (("de", r"blockiert", r"(?i)erledigt|abgeschlossen|done|completed"),
+                 ("en", r"blocked", r"(?i)erledigt|abgeschlossen|done|completed"))
+        for lang, expected, forbidden in cases:
+            with self.subTest(language=lang):
+                self.set_language(lang)
+                self.open_work()
+                detail = self.open_detail("AP-BLOCK")
+                card = self.result_card(detail)
+                self.assertTrue(card.is_visible(),
+                                "Die Ergebniskarte ist in " + lang
+                                + " nicht sichtbar")
+                status = self.block(card, "status").inner_text()
+                self.assertRegex(status, expected,
+                                 "Der blockierte Status fehlt in " + lang)
+                self.assertNotRegex(
+                    status, forbidden,
+                    "Ein blockiertes Ticket wird als erledigt dargestellt: "
+                    + repr(status))
+                self.page.keyboard.press("Escape")
+                detail.wait_for(state="hidden", timeout=10000)
+        self.assert_clean_page()
+
+    def test_card_is_visible_in_both_languages(self):
+        """Vor: in-progress-Ticket. Erwartung: die Karte und ihre vier
+        Blöcke sind in DE und EN sichtbar; die Seitensprache folgt der Wahl.
+        """
+        for lang in ("de", "en"):
+            with self.subTest(language=lang):
+                self.set_language(lang)
+                self.open_work()
+                detail = self.open_detail("AP-PROG")
+                card = self.result_card(detail)
+                self.assertEqual(
+                    lang, self.page.evaluate(
+                        "() => document.documentElement.lang"))
+                for name in ("status", "changes", "criteria", "cost"):
+                    self.assertTrue(
+                        self.block(card, name).is_visible(),
+                        "Der Block " + name + " ist in " + lang
+                        + " nicht sichtbar")
+                self.page.keyboard.press("Escape")
+                detail.wait_for(state="hidden", timeout=10000)
+        self.assert_clean_page()
+
+    def test_draft_apply_and_discard_use_result_files(self):
+        """Vor: ``.vibe/results/AP-DONE.draft.md`` vorbereitet.
+
+        Aktion: Detail öffnen, Entwurf prüfen und „Übernehmen" klicken;
+        danach einen zweiten Entwurf anlegen und „Verwerfen" klicken.
+        Erwartung: der erste Entwurf wird sichtbar, nach Übernehmen steht
+        er in ``<ID>.md`` und in der Zusammenfassung; der zweite Entwurf
+        verschwindet nach Verwerfen wieder. Es wird kein Agent gestartet.
+        """
+        self.set_language("de")
+        first = "Zusammenfassung aus dem geprüften Entwurf.\n"
+        draft = self.results / "AP-DONE.draft.md"
+        final = self.results / "AP-DONE.md"
+        draft.write_text(first, encoding="utf-8")
+
+        self.open_work()
+        detail = self.open_detail("AP-DONE", done=True)
+        card = self.result_card(detail)
+        # Der Entwurf-Knopf startet einen Agenten — seine Anwesenheit wird
+        # geprüft, aber bewusst nicht geklickt.
+        self.assertEqual(1, card.locator(
+            "[data-nv-action='result-draft']").count())
+        preview = card.locator("[data-nv-result-draft]").first
+        preview.wait_for(state="visible", timeout=20000)
+        self.assertIn("geprüften Entwurf", preview.inner_text())
+
+        card.locator("[data-nv-action='result-apply']").first.click()
+        self.wait_until(
+            lambda: final.exists()
+            and "geprüften Entwurf" in final.read_text(encoding="utf-8"),
+            message="Der Entwurf wurde nicht nach <ID>.md übernommen")
+        summary = card.locator("[data-nv-result-summary]").first
+        self.wait_until(
+            lambda: "geprüften Entwurf" in summary.inner_text(),
+            message="Die übernommene Zusammenfassung fehlt in der Karte")
+
+        # Zweiter Entwurf: sichtbar, aber „Verwerfen" lässt die Karte beim
+        # übernommenen Text und entfernt die Entwurfsdatei wieder.
+        second = "Zweiter Entwurf, der verworfen wird.\n"
+        draft.write_text(second, encoding="utf-8")
+        self.page.reload()
+        # Die SPA muss nach dem Reload erst die Arbeitsansicht aufbauen;
+        # sonst bleibt der Done-Toggle ungesehen und die Karte verborgen.
+        self.open_work()
+        detail = self.open_detail("AP-DONE", done=True)
+        card = self.result_card(detail)
+        preview = card.locator("[data-nv-result-draft]").first
+        self.wait_until(
+            lambda: "Zweiter Entwurf" in preview.inner_text(),
+            message="Der zweite Entwurf wird nicht angezeigt")
+        discard = card.locator("[data-nv-action='result-discard']").first
+        self.assertEqual(1, card.locator(
+            "[data-nv-action='result-discard']").count())
+        discard.click()
+        self.wait_until(
+            lambda: not draft.exists(),
+            message="Die Entwurfsdatei wurde nicht verworfen")
+        self.assertNotIn(
+            "Zweiter Entwurf",
+            card.locator("[data-nv-result-summary]").first.inner_text(),
+            "Der verworfene Entwurf steht nun in der Zusammenfassung")
+        self.assertTrue(final.exists(),
+                        "Verwerfen hat die übernommene Zusammenfassung entfernt")
+        self.assert_clean_page()
+
+    def test_card_does_not_overflow_at_390_by_844(self):
+        """Vor: Viewport 390 × 844 px, langer PR-Link und DE/EN-Texte.
+
+        Erwartung: Die Ergebniskarte bleibt innerhalb des Viewports und
+        erzeugt kein horizontales Überlaufen des Dokuments.
+        """
+        for lang in ("de", "en"):
+            with self.subTest(language=lang):
+                self.set_language(lang)
+                self.page.set_viewport_size({"width": 390, "height": 844})
+                self.route_costs(self.cost_packages())
+                self.open_work()
+                detail = self.open_detail("AP-WAIT")
+                card = self.result_card(detail)
+                metrics = self.page.evaluate("""() => {
+                  const node = document.querySelector('[data-nv-result-card]');
+                  if (!node) return null;
+                  const box = node.getBoundingClientRect();
+                  return {
+                    right: box.right,
+                    inner: window.innerWidth,
+                    scroll: document.documentElement.scrollWidth,
+                    client: document.documentElement.clientWidth
+                  };
+                }""")
+                self.assertIsNotNone(metrics,
+                                     "Die Ergebniskarte ist nicht im DOM")
+                self.assertLessEqual(
+                    metrics["right"], metrics["inner"] + 1,
+                    "Die Karte ragt über den Viewport hinaus: "
+                    + repr(metrics))
+                self.assertLessEqual(
+                    metrics["scroll"], metrics["client"] + 1,
+                    "Die Seite läuft horizontal über: " + repr(metrics))
+                self.page.keyboard.press("Escape")
+                detail.wait_for(state="hidden", timeout=10000)
+        self.assert_clean_page()
+
+
+if __name__ == "__main__":
+    unittest.main()

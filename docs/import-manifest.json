@@ -2773,6 +2773,28 @@
    ],
    "datum": "2026-12-11",
    "grund": "GH-292 (ON-4 Entwicklungsordner, erstes Projekt, erstes Arbeitspaket): src/vibe/vibe_projects.py fuehrt RootPathError mit stabilem Code ein (path_required, path_too_broad, path_not_found, workspace_not_removable) und behaelt die deutschen Meldungen. src/vibe/vibe_web.py uebersetzt diese Codes in error.code samt params.path, validiert POST /api/new vorab (name_required, name_invalid, type_unknown, project_exists) und verlangt fuer POST /api/run einen echten VERIFY_PACKAGE- oder VERIFY_FULL-Befehl (verify_not_configured mit Verweis auf .vibe/project.env). src/vibe/vibe_setup.py zaehlt fuer den Paketschritt auch nicht-Entwurf-Tickets im Ticketspeicher, nicht nur gestartete Runs. bin/web/nova-setup.js bekommt eigene Panels fuer Entwicklungsordner (Wurzel-Liste, Hinzufuegen/Entfernen/Neu suchen, betriebssystemabhaengiger Beispielpfad, uebersetzte Ablehnungsgruende, unveraenderte Projektdateien), Erstes Projekt (Live-Pruefung a-z/0-9/-, Typauswahl mit Erklaerung, Weiterleitung in den Projektassistenten F9), Erstes Arbeitspaket (Projektauswahl, Titel, Ziel, Akzeptanzkriterien, typabhaengige Vorlage, Speichern als offenes Ticket) und Run-Start (drei Erklaersaetze, Vorpruefung der Verifikation, Wechsel in das Ausgabe-Register). bin/web/nova-project-status.js zeigt den Fortschritt des Projektassistenten als Pflichtschritte (n/6). bin/web/nova-output.js erklaert die Phasen Run, Verifikation und Integration. bin/web/nova.css bricht die Panels bei 390 px um. Alle Texte sind zweisprachig (DE/EN) mit identischen Platzhaltern. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-293",
+   "dateien": [
+    "scripts/setup-vibe.py",
+    "src/vibe/vibe_projects.py",
+    "src/vibe/vibe_results.py",
+    "src/vibe/vibe_services.py",
+    "src/vibe/vibe_web.py"
+   ],
+   "datum": "2026-12-11",
+   "grund": "GH-293 (ON-5 Klartext-Ergebnis je Arbeitspaket, Backend): src/vibe/vibe_results.py ist neu und liefert die deterministischen Ergebnisbausteine eines Tickets: Kriterien-Parsing aus dem Abschnitt Akzeptanzkriterien, eine gekuerzte Aenderungsuebersicht (Commits/Dateien) aus Ticketangaben, registrierter Arbeitskopie oder Nachweis-Commit mit ehrlichem unknown-Fallback, Lesen/Uebernehmen/Verwerfen von Zusammenfassungsentwuerfen unter .vibe/results sowie einen sandbox-geprueften Agentenlauf (fail-closed) im eigenen tmux mit Zielsprache im Prompt, Erfindungsverbot und UNBEKANNT-Pflicht. src/vibe/vibe_projects.py reicht die Nachweisfelder commit, test, pr_url, blocked_reason, waiting_note und Zeitstempel an die Oberflaeche durch. src/vibe/vibe_services.py buendelt die Ansicht als result_info. src/vibe/vibe_web.py registriert GET/POST /api/result mit Token-, Host-, Origin- und CSRF-Schutz des Dispatchers; der Agentenstart erhaelt die F12-Kostenzeile. scripts/setup-vibe.py nimmt vibe_results.py in die Paketliste auf. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-293",
+   "dateien": [
+    "bin/web/i18n.js",
+    "bin/web/nova-project-actions.js",
+    "bin/web/nova.css"
+   ],
+   "datum": "2026-12-11",
+   "grund": "GH-293 (ON-5 Klartext-Ergebnis je Arbeitspaket, Oberflaeche): bin/web/nova-project-actions.js ergaenzt im Ticketdetail die Karte Ergebnis mit vier festen Bloecken (Klartext-Status samt Uebernahme-Hinweis und nie erledigt fuer blockierte Tickets, Aenderungen mit Commit-/Dateizahl, gekuerzter Liste und sicherem PR-Link, Akzeptanzkriterien mit Haken/Kreuz und Nachweisgrenzen, Kosten aus /api/costs inklusive unbekanntem Preis) sowie Zusammenfassungsentwurf mit Uebernehmen/Verwerfen und sprachabhaengigem Agentenstart. bin/web/i18n.js enthaelt den vollstaendigen DE/EN-Block; bin/web/nova.css gestaltet die Bloecke umbruchfaehig ohne horizontalen Ueberlauf. Groesse und SHA-256 der geaenderten Dateien wurden aktualisiert."
   }
  ],
  "files": [
@@ -2822,9 +2844,9 @@
    "sha256": "3d58ec549e19cd04cab8a7c9d0844e10bdf99ec32065a77f08827be17219cf05"
   },
   {
-   "bytes": 3702,
+   "bytes": 9629,
    "path": "bin/web/i18n.js",
-   "sha256": "ec130d1d701806d679ec799753becb4dd9844c738f16cbba85be82129022a64a"
+   "sha256": "3383b97b6b9a8c3e9435eb0d543eb24855f34ed42b964beee10027df822a126c"
   },
   {
    "bytes": 4918,
@@ -2887,9 +2909,9 @@
    "sha256": "8e2982dc0a1ae12db6e12fa323822c941d49a570d39c201bb82433dde888abbe"
   },
   {
-   "bytes": 42766,
+   "bytes": 60157,
    "path": "bin/web/nova-project-actions.js",
-   "sha256": "d3cc6beffa476014e5a938a9b8b3c978f9aef82638f6c2491f1036eeef1ed6c8"
+   "sha256": "d82c5a782f7b5f72c56b4bc7159c60263af5d488d5d8cea5ab9f5afe82877e03"
   },
   {
    "bytes": 15543,
@@ -2952,9 +2974,9 @@
    "sha256": "7584556a9bc4a0a612e3eaf8d94fd4826d5a48a02403d9e1d4f1a3e4b94ef0eb"
   },
   {
-   "bytes": 119672,
+   "bytes": 121755,
    "path": "bin/web/nova.css",
-   "sha256": "d8181712212c2325e0eccec4ad792d31697fe29529da841dcd1b457b105b6c06"
+   "sha256": "8b8a26d890e14e0093383aa83a255e5ece7d07fb7c56ff7d415e467213d9fbc4"
   },
   {
    "bytes": 332,
@@ -2977,9 +2999,9 @@
    "sha256": "9f317b2f8adaefc5763a28350baf5ec6f9502886e70133e233ad7a012ed9a881"
   },
   {
-   "bytes": 82808,
+   "bytes": 82915,
    "path": "scripts/setup-vibe.py",
-   "sha256": "366fff882faca5ae37378e1dfddd1d6b91e0de86d2402513d062067044389639"
+   "sha256": "11c44bd10b22b53e65f91a3d52f5c52a30237f15e51a5a094089921950572c08"
   },
   {
    "bytes": 377,
@@ -3127,9 +3149,9 @@
    "sha256": "d1ef1377ad67d57ddbc1acc7af5f62f53ff54b99e7ef9dfab0b52fc2d1449dbc"
   },
   {
-   "bytes": 16160,
+   "bytes": 16578,
    "path": "src/vibe/vibe_projects.py",
-   "sha256": "d02659ecb315ea3f9e4f820fb6935f853a42be41cfd00ee2469bd81ce1edae32"
+   "sha256": "368c0e713b979020c9af95485ca0c8ca655404c3f92f6cad48b94c00d572c5a9"
   },
   {
    "bytes": 12213,
@@ -3140,6 +3162,11 @@
    "bytes": 38405,
    "path": "src/vibe/vibe_remote.py",
    "sha256": "8e4f257ceda3e17e63189930d5b181edf9db6220db630fa1c87111e0864fd361"
+  },
+  {
+   "path": "src/vibe/vibe_results.py",
+   "bytes": 19699,
+   "sha256": "41331b88bbc32a5a929467d34c4475cc8713b8e32aaf46621fe3ffaf79aee869"
   },
   {
    "bytes": 161474,
@@ -3167,9 +3194,9 @@
    "sha256": "df999f6ae110edf31efdc73191c7fb84eb756a9593e61629e8c848a4b21969bf"
   },
   {
-   "bytes": 28500,
+   "bytes": 30186,
    "path": "src/vibe/vibe_services.py",
-   "sha256": "a2478df8f7eb9a46921a7367933ebcbd3833ba8875298668cf5273716d761ff1"
+   "sha256": "7230210eb23a2ccbf3337e4556466ee7a519bc3fe8bbe45267dd90de027cc180"
   },
   {
    "bytes": 11504,
@@ -3227,9 +3254,9 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "bytes": 169092,
+   "bytes": 173878,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "df3ef31314734c08e6c654e69a6bbdd0371ffd20b11028ab7fb1a847644b0c1c"
+   "sha256": "a51bb329514cdafebaf19d4d4164a13a9f0c4009bd76c1f0dd41582fd347af9f"
   },
   {
    "bytes": 359,
@@ -3375,6 +3402,6 @@
   "VERSION",
   "pyproject.toml"
  ],
- "stand": "2026-12-10",
+ "stand": "2026-12-11",
  "version": 1
 }

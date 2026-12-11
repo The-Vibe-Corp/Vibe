@@ -36,6 +36,7 @@ from vibe import (
     vibe_models,
     vibe_packages,
     vibe_paths,
+    vibe_results,
     vibe_teams,
     vibe_tickets,
     vibe_verify_scripts,
@@ -327,6 +328,45 @@ def guide_info(vibe, name):
         "log_tail": status["log_tail"],
     }
     return data
+
+
+def result_info(vibe, name, tid):
+    """Klartext-Ergebnis eines Arbeitspakets für die Ergebnis-Karte (GH-293).
+
+    Liefert den Rohzustand, den Nachweis, die Änderungszusammenfassung, die
+    Akzeptanzkriterien, die übernommene Zusammenfassung samt Entwurf und den
+    Zustand eines optionalen Ergebnis-Agenten. Eine unbekannte ID ist ein
+    ``ValueError``, damit die Oberfläche sie als nicht gefunden meldet.
+    """
+    path = vibe.ppath(name)
+    record = vibe_tickets.find(vibe_tickets.load(path), str(tid))
+    if record is None:
+        raise ValueError("Unbekanntes Arbeitspaket: " + str(tid))
+    runtime = vibe_paths.current().runtime
+    status = vibe_results.agent_status(path, name=name, log_dir=runtime)
+    return {
+        "ok": True,
+        "project": name,
+        "id": record.get("id"),
+        "title": record.get("title") or "",
+        "type": record.get("type") or "",
+        "state": record.get("state") or "",
+        "updated": record.get("updated") or "",
+        "commit": record.get("commit") or "",
+        "test": record.get("test") or "",
+        "pr_url": record.get("pr_url") or "",
+        "blocked_reason": record.get("blocked_reason") or "",
+        "waiting_note": record.get("waiting_note") or "",
+        "changes": vibe_results.change_summary(path, record, runtime),
+        "criteria": vibe_results.parse_criteria(record.get("description") or ""),
+        "summary": vibe_results.read_summary(path, record.get("id")),
+        "agent": {
+            "session": status["session"],
+            "running": status["running"],
+            "log": status["log"],
+            "log_tail": status["log_tail"],
+        },
+    }
 
 
 def priority_info(vibe, name):

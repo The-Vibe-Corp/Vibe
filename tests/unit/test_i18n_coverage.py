@@ -248,6 +248,86 @@ def _verify_extend_entries():
     return {}, {}
 
 
+RESULT_MARK = "/* GH-293 Ergebnis-Karte */"
+PLACEHOLDER_RE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
+
+
+def _result_card_extend_entries():
+    """Return the ``en``/``de`` maps of the marked result-card extend block.
+
+    ``bin/web/i18n.js`` holds several extend calls. Only the one carrying the
+    ``/* GH-293 Ergebnis-Karte */`` marker (inside its object or directly in
+    front of it) is in scope; parsing both languages from that one call keeps
+    the check independent of other dictionaries.
+    """
+    text = (WEB / "i18n.js").read_text(encoding="utf-8")
+    marker = text.find(RESULT_MARK)
+    if marker < 0:
+        return {}, {}
+    calls = list(re.finditer(r"(?:VIBE_I18N\.)?extend\s*\(\s*\{", text))
+    chosen = None
+    for call in calls:
+        start = text.find("{", call.start())
+        body = _object_after(text, call.start())
+        if start <= marker <= start + len(body) + 1:
+            chosen = call
+            break
+    if chosen is None:
+        chosen = next((call for call in calls if call.start() > marker), None)
+    if chosen is None:
+        return {}, {}
+    tail = text[chosen.end():]
+    en_marker = re.search(r"\ben\s*:\s*\{", tail)
+    de_marker = re.search(r"\bde\s*:\s*\{", tail)
+    if not en_marker or not de_marker:
+        return {}, {}
+    en_entries = dict(_pairs(_object_after(tail, en_marker.start())))
+    de_entries = dict(_pairs(_object_after(tail, de_marker.start())))
+    return en_entries, de_entries
+
+
+class ResultCardI18nCoverageTest(unittest.TestCase):
+    """The marked result-card translations are complete in both languages."""
+
+    def test_result_card_has_matching_keys_values_and_placeholders_in_de_and_en(self):
+        """Precondition: the GH-293 marked extend block in ``i18n.js``.
+        Action: compare its ``en`` and ``de`` objects key by key.
+        Expected: identical key sets, no empty value, and identical ``{{...}}``
+        placeholders for each key. Failure: a result-card text falls back to
+        the other language, renders empty, or loses a placeholder.
+        """
+        en_entries, de_entries = _result_card_extend_entries()
+
+        self.assertGreater(
+            len(en_entries), 0, "GH-293 result-card extend block not found or empty"
+        )
+        self.assertEqual(
+            set(en_entries), set(de_entries),
+            "result-card keys differ between en and de: missing in de=%s, missing in en=%s"
+            % (sorted(set(en_entries) - set(de_entries)),
+               sorted(set(de_entries) - set(en_entries))),
+        )
+        empty = [
+            key for key in sorted(en_entries)
+            if not en_entries[key].strip() or not de_entries[key].strip()
+        ]
+        self.assertEqual([], empty, "result-card keys with an empty value: " + repr(empty))
+        mismatched = [
+            "%s: en=%s, de=%s" % (
+                key,
+                sorted(PLACEHOLDER_RE.findall(en_entries[key])),
+                sorted(PLACEHOLDER_RE.findall(de_entries[key])),
+            )
+            for key in sorted(en_entries)
+            if sorted(PLACEHOLDER_RE.findall(en_entries[key]))
+            != sorted(PLACEHOLDER_RE.findall(de_entries[key]))
+        ]
+        self.assertEqual(
+            [], mismatched,
+            "result-card placeholders differ between en and de:\n" + "\n".join(mismatched),
+        )
+
+
 class EnglishTranslationCoverageTest(unittest.TestCase):
     """Literal UI strings used by the web app resolve in English mode."""
 

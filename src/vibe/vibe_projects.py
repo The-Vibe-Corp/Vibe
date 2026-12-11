@@ -354,6 +354,14 @@ def _ticket_row(record):
         "completed": state == "done",
         "status": state if state in ("draft", "in-progress") else "",
         "github": record.get("github"),
+        # GH-293: Nachweis- und Zeitfelder für die Ergebnis-Karte.
+        "commit": record.get("commit") or "",
+        "test": record.get("test") or "",
+        "pr_url": record.get("pr_url") or "",
+        "blocked_reason": record.get("blocked_reason") or "",
+        "waiting_note": record.get("waiting_note") or "",
+        "created": record.get("created") or "",
+        "updated": record.get("updated") or "",
     }
 
 

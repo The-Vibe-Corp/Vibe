@@ -3232,3 +3232,80 @@ html[data-animations="on"] .nv-chat-panel {
   .nv-first-package .nv-setup-actions .nv-btn { flex: 1 1 auto; }
   .nv-workspace-root-row > .nv-btn { flex: 1 1 auto; }
 }
+
+/* ---------- GH-293: Klartext-Ergebnis im Ticketdetail ---------- */
+/* Kompakte Blöcke; lange Dateinamen und PR-Links brechen statt die
+   Kontext-Seitenleiste horizontal zu sprengen. */
+.nv-result-card { min-width: 0; }
+.nv-result-block {
+  min-width: 0;
+  padding-top: var(--nv-space-2);
+  border-top: 1px solid var(--nv-border);
+}
+.nv-result-block:first-of-type { padding-top: 0; border-top: 0; }
+.nv-result-block + .nv-result-block { margin-top: var(--nv-space-3); }
+.nv-result-block-title {
+  margin: 0 0 var(--nv-space-2);
+  font-size: 0.9375rem;
+}
+.nv-result-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-1);
+  min-width: 0;
+}
+.nv-result-line,
+.nv-result-status-text,
+.nv-result-hint,
+.nv-result-meta,
+.nv-result-note,
+.nv-result-evidence,
+.nv-result-criterion-text,
+.nv-result-summary,
+.nv-result-draft,
+.nv-result-draft-text {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.nv-result-status-text { font-weight: 600; }
+.nv-result-hint,
+.nv-result-meta { color: var(--nv-muted); font-size: 0.8125rem; }
+.nv-result-note { font-size: 0.875rem; }
+.nv-result-files {
+  min-width: 0;
+  margin: 0;
+  padding-left: 1.1rem;
+}
+.nv-result-files li { overflow-wrap: anywhere; }
+.nv-result-criterion {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--nv-space-2);
+  min-width: 0;
+}
+.nv-result-mark { flex: 0 0 auto; font-weight: 700; }
+.nv-result-mark.is-ok { color: var(--nv-ok-text); }
+.nv-result-mark.is-missing { color: var(--nv-warn-text); }
+.nv-result-link {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.nv-result-summary p,
+.nv-result-draft p { margin: 0; }
+.nv-result-summary { margin-top: var(--nv-space-2); }
+.nv-result-draft {
+  margin-top: var(--nv-space-2);
+  padding: var(--nv-space-2);
+  background: var(--nv-surface-2);
+  border-radius: var(--nv-radius-sm);
+}
+.nv-result-summary-label {
+  margin-bottom: var(--nv-space-1);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--nv-muted);
+}
+.nv-result-actions { margin-top: var(--nv-space-2); margin-bottom: 0; }
