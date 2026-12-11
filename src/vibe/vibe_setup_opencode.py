@@ -475,9 +475,6 @@ def _vault_view(deps):
     """Tresorstatus ohne Schlüssel oder Chiffrat."""
     try:
         key = _call(deps["vault_key"])
-    except ValueError as error:
-        key = None
-        key_error = str(error)
     except Exception as error:  # pylint: disable=broad-exception-caught
         key = None
         key_error = str(error)
@@ -638,7 +635,10 @@ def _install_view(deps, probe):
         )
         command = [str(part) for part in (plan.get("install_command") or [])]
     except Exception:  # pylint: disable=broad-exception-caught
-        command = [] if probe.get("installed") else ["npm", "install", "-g", "@opencode/cli"]
+        info = vibe_harness.definition(HARNESS_ID)
+        command = []
+        if not probe.get("installed"):
+            command = ["npm", "install", "-g", info["npm_package"]]
     message = ""
     if not npm:
         message = "npm ist nicht verfügbar. Installiere OpenCode als Systempaket (siehe Handbuch)."

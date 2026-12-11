@@ -1082,6 +1082,38 @@ class VaultBootstrapUITest(SetupUIBase):
             encoding="utf-8"))
         self.assert_no_page_errors()
 
+    def test_backend_error_message_is_shown_when_entries_would_be_orphaned(self):
+        """Vorbedingung: Tresor mit Eintrag, aber kein Schlüssel im Erststart.
+
+        Aktion: „Tresorschlüssel anlegen“. Erwartung: die Erklärung des
+        Backends mit dem Variablennamen erscheint als Fehlertext statt des
+        generischen Hinweises. Fehlerfall: ein neuer Schlüssel wird angelegt
+        und macht den bestehenden Eintrag unlesbar.
+        """
+        (self.state_dir / "keys.json").write_text(
+            json.dumps({"version": 1,
+                        "entries": [{"name": "opencode", "provider": "opencode"}],
+                        "selected": None}),
+            encoding="utf-8")
+        self.post_language("de")
+        self.open_setup()
+        self.select_step("opencode")
+
+        self.find(*self.INSTALL).click()
+        self.find(*self.CONSENT_YES).click()
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "D",
+            message="Nach der Installation wurde Zustand D nicht erreicht")
+
+        self.find(*self.CREATE_VAULT_KEY).click()
+        alert = "[data-nv-opencode-message-error]"
+        self.wait_until(
+            lambda: self.page.locator(alert).count() > 0
+            and "VIBE_KEYS_VAULT_KEY" in self.page.locator(alert).first.inner_text(),
+            message="Die Backend-Erklärung zum fehlenden Schlüssel fehlt")
+        self.assert_no_page_errors()
+
 
 if __name__ == "__main__":
     unittest.main()

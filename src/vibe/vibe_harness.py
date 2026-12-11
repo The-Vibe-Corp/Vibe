@@ -244,9 +244,10 @@ def setup_plan(name, which=None):
     installed = bool(which(info["binary"]))
     command = []
     if not installed:
-        command = ["npm", "install", "-g", "--ignore-scripts", info["npm_package"]]
-        if info["id"] == "opencode":
-            command = ["npm", "install", "-g", info["npm_package"]]
+        command = ["npm", "install", "-g"]
+        if info["id"] != "opencode":
+            command.append("--ignore-scripts")
+        command.append(info["npm_package"])
     return {
         "harness": info["id"],
         "name": info["name"],

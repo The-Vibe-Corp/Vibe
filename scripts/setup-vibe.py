@@ -252,7 +252,7 @@ MESSAGES = {
         "harness_prompt": "Harness für Agentenläufe: OpenCode [opencode]: ",
         "harness_prereq": (
             "Voraussetzungen für OpenCode:\n"
-            "  npm install -g @opencode/cli\n"
+            f"  npm install -g {OPENCODE_NPM_PACKAGE}\n"
             "  Modell-Provider oder OAuth-Anmeldung über `vibe models`."
         ),
         "harness_label": "Harness: {harness}",
@@ -485,7 +485,7 @@ MESSAGES = {
         "harness_prompt": "Harness for agent runs: OpenCode [opencode]: ",
         "harness_prereq": (
             "OpenCode prerequisites:\n"
-            "  npm install -g @opencode/cli\n"
+            f"  npm install -g {OPENCODE_NPM_PACKAGE}\n"
             "  Model provider or OAuth login via `vibe models`."
         ),
         "harness_label": "Harness: {harness}",

@@ -285,11 +285,28 @@ def _read_file_key(state_dir):
     return _decode_key(text.strip(), FILE_KEY_NAME)
 
 
+def _restrict_dir(path):
+    """Setzt ``path`` auf 0700, wenn möglich.
+
+    Auf FUSE/NTFS können Unix-Rechte wirkungslos sein; ein OSError ist
+    dort kein Schreibfehler (wie in vibe_packages.py).
+    """
+    try:
+        os.chmod(path, 0o700)
+    except OSError:
+        pass
+
+
 def _write_file_key(state_dir, key):
-    """Schreibt den Erststart-Schlüssel atomar und ausschließlich mit 0600."""
+    """Schreibt den Erststart-Schlüssel atomar und ausschließlich mit 0600.
+
+    Das Elternverzeichnis wird zusätzlich best effort auf 0700 beschränkt.
+    """
     path = _file_key_path(state_dir)
     write_text_atomic(path, base64.b64encode(key).decode("ascii") + "\n")
     os.chmod(path, FILE_MODE)
+    # Best effort: Elternverzeichnis 0700.
+    _restrict_dir(path.parent)
 
 
 def _keyring_store_available(environ, runner):
@@ -306,7 +323,13 @@ def _keyring_store_available(environ, runner):
 
 
 def _store_keyring_key(key, runner=None):
-    """Legt den Vault-Key im OS-Keyring ab (Linux, secret-tool)."""
+    """Legt den Vault-Key im OS-Keyring ab (Linux, secret-tool).
+
+    Runner-Vertrag: Schreibzugriffe übergeben das Geheimnis wie
+    ``subprocess.run`` als ``runner(command, input=secret)``; Lese- und
+    Suchzugriffe (``vault_key``) rufen ``runner(command)`` ohne ``input`` auf.
+    Ohne ``runner`` läuft der Produktionspfad über ``subprocess.run``.
+    """
     command = [
         "secret-tool",
         "store",
@@ -319,7 +342,7 @@ def _store_keyring_key(key, runner=None):
     ]
     secret = base64.b64encode(key).decode("ascii")
     if runner is not None:
-        runner(command)
+        runner(command, input=secret)
         return
     result = subprocess.run(
         command, input=secret, capture_output=True, text=True, check=False, timeout=5
@@ -336,11 +359,25 @@ def ensure_vault_key(state_dir, environ=None, runner=None):
     Schlüssel wird nie angelegt, solange Einträge im Tresor liegen: sie wären
     danach nicht mehr lesbar. Rückgabe ist die Quelle: ``existing``,
     ``keyring`` oder ``file``.
+
+    Ein gesetzter, aber ungültiger ``VIBE_KEYS_VAULT_KEY`` ist ein Fehler und
+    wird nicht still durch einen neuen Schlüssel ersetzt: alle späteren
+    Lesewege prüfen den Umgebungswert zuerst und würden ihn weiterhin
+    ablehnen. Nur ohne konfigurierte Schlüsselquelle wird ein Schlüssel
+    angelegt.
+
+    Runner-Vertrag: Schreibzugriffe auf den Keyring laufen als
+    ``runner(command, input=secret)``, Lesezugriffe als ``runner(command)``.
     """
+    env = os.environ if environ is None else environ
     try:
         vault_key(environ=environ, runner=runner, state_dir=state_dir)
     except ValueError:
-        pass
+        # Ein konfigurierter, aber ungültiger Umgebungsschlüssel wird
+        # weitergereicht (die Meldung nennt bereits die Variable), statt einen
+        # neuen Schlüssel anzulegen, den kein Leseweg verwenden würde.
+        if env.get(ENV_KEY):
+            raise
     else:
         return "existing"
     if _read_vault(state_dir)["entries"]:
@@ -425,13 +462,8 @@ def _write_private_json(path, data):
     path = Path(path)
     write_text_atomic(path, json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
     os.chmod(path, FILE_MODE)
-    # Best effort: Elternverzeichnis 0700. Auf FUSE/NTFS können Unix-Rechte
-    # wirkungslos sein; ein OSError ist dort kein Schreibfehler (wie in
-    # vibe_packages.py).
-    try:
-        os.chmod(path.parent, 0o700)
-    except OSError:
-        pass
+    # Best effort: Elternverzeichnis 0700.
+    _restrict_dir(path.parent)
 
 
 def _read_vault(state_dir):

@@ -529,11 +529,44 @@ class TestVaultKeyBootstrap(unittest.TestCase):
         self.assertEqual("existing", vibe_keys.ensure_vault_key(self.state, environ={}))
         self.assertEqual(key, vibe_keys.vault_key(environ={}, state_dir=self.state))
 
+    def test_ensure_reuses_a_valid_env_key_without_a_file_key(self):
+        env = {vibe_keys.ENV_KEY: base64.b64encode(os.urandom(32)).decode("ascii")}
+        self.assertEqual("existing", vibe_keys.ensure_vault_key(self.state, environ=env))
+        self.assertFalse((self.state / vibe_keys.FILE_KEY_NAME).exists())
+
+    def _assert_invalid_env_key_is_not_replaced(self, raw, fragment):
+        calls = []
+
+        def runner(command, **kwargs):
+            calls.append((command, kwargs))
+            return type("Result", (), {"stdout": ""})()
+
+        env = {vibe_keys.ENV_KEY: raw}
+        with mock.patch.object(vibe_keys.shutil, "which", return_value="/usr/bin/secret-tool"):
+            with self.assertRaises(ValueError) as ctx:
+                vibe_keys.ensure_vault_key(self.state, environ=env, runner=runner)
+        self.assertIn(vibe_keys.ENV_KEY, str(ctx.exception))
+        self.assertIn(fragment, str(ctx.exception))
+        self.assertFalse((self.state / vibe_keys.FILE_KEY_NAME).exists())
+        self.assertEqual([], calls, "ungültiger Umgebungsschlüssel löst keinen Keyring-Zugriff aus")
+
+    def test_ensure_rejects_malformed_env_key(self):
+        self._assert_invalid_env_key_is_not_replaced("!!!kein-base64!!!", "Base64")
+
+    def test_ensure_rejects_wrong_length_env_key(self):
+        raw = base64.b64encode(b"too-short").decode("ascii")
+        self._assert_invalid_env_key_is_not_replaced(raw, "32 Bytes")
+
+    def test_ensure_tightens_the_parent_directory(self):
+        os.chmod(self.state, 0o755)
+        vibe_keys.ensure_vault_key(self.state, environ={})
+        self.assertEqual(0o700, stat.S_IMODE(os.stat(self.state).st_mode))
+
     def test_ensure_stores_in_keyring_when_available(self):
         calls = []
 
-        def runner(command):
-            calls.append(command)
+        def runner(command, **kwargs):
+            calls.append((command, kwargs))
             return type("Result", (), {"stdout": ""})()
 
         with mock.patch.object(vibe_keys.shutil, "which", return_value="/usr/bin/secret-tool"):
@@ -543,9 +576,15 @@ class TestVaultKeyBootstrap(unittest.TestCase):
         self.assertEqual("keyring", source)
         self.assertFalse((self.state / vibe_keys.FILE_KEY_NAME).exists())
         self.assertEqual(2, len(calls))
-        self.assertEqual("lookup", calls[0][1])
-        self.assertIn("store", calls[1])
-        self.assertIn(vibe_keys.KEYRING_SERVICE, calls[1])
+        lookup_command, lookup_kwargs = calls[0]
+        store_command, store_kwargs = calls[1]
+        self.assertEqual("lookup", lookup_command[1])
+        self.assertEqual({}, lookup_kwargs, "Lesezugriffe übergeben kein input")
+        self.assertIn("store", store_command)
+        self.assertIn(vibe_keys.KEYRING_SERVICE, store_command)
+        secret = store_kwargs.get("input")
+        self.assertIsInstance(secret, str)
+        self.assertEqual(32, len(base64.b64decode(secret, validate=True)))
 
     def test_ensure_refuses_to_orphan_existing_entries(self):
         env = {"VIBE_KEYS_VAULT_KEY": base64.b64encode(os.urandom(32)).decode()}
@@ -561,6 +600,52 @@ class TestVaultKeyBootstrap(unittest.TestCase):
         self.assertEqual("n", entry["name"])
         names = {item["name"] for item in vibe_keys.list_entries(self.state, environ={})}
         self.assertEqual({"n"}, names)
+
+    def test_file_key_wins_over_an_available_keyring(self):
+        """Die Reihenfolge ist Umgebung → Datei → Keyring, auch wenn dieser lesbar wäre."""
+        file_key = os.urandom(32)
+        self._write_file_key(file_key)
+        calls = []
+
+        def runner(command):
+            calls.append(command)
+            return type("Result", (), {"stdout": base64.b64encode(os.urandom(32)).decode()})()
+
+        with mock.patch.object(vibe_keys.shutil, "which", return_value="/usr/bin/secret-tool"):
+            key = vibe_keys.vault_key(environ={}, runner=runner, state_dir=self.state)
+
+        self.assertEqual(file_key, key)
+        self.assertEqual([], calls, "der Keyring darf bei vorhandener Datei nicht konsultiert werden")
+
+    def test_ensure_falls_back_to_file_when_keyring_store_fails(self):
+        """Ein fehlgeschlagener Keyring-Schreibzugang blockiert den Erststart nicht."""
+        def runner(command, **kwargs):
+            if "store" in command:
+                raise OSError("keyring nicht beschreibbar")
+            return type("Result", (), {"stdout": ""})()
+
+        with mock.patch.object(vibe_keys.shutil, "which", return_value="/usr/bin/secret-tool"):
+            source = vibe_keys.ensure_vault_key(self.state, environ={}, runner=runner)
+
+        self.assertEqual("file", source)
+        self.assertTrue((self.state / vibe_keys.FILE_KEY_NAME).exists())
+
+    def test_select_and_sync_work_with_bootstrapped_file_key(self):
+        """Auch select und der Harness-Sync entschlüsseln mit dem Datei-Schlüssel."""
+        vibe_keys.ensure_vault_key(self.state, environ={})
+        vibe_keys.add_entry(self.state, "n", "p", b"secret", environ={})
+        vibe_keys.select_entry(self.state, "n", environ={})
+
+        session = json.loads((self.state / vibe_keys.SESSION_NAME).read_text(encoding="utf-8"))
+        self.assertEqual("n", session["name"])
+        self.assertEqual(b"secret", base64.b64decode(session["secret"]))
+
+        auth_path = self.state / "auth.json"
+        ok, _message = vibe_keys.sync(
+            self.state, "opencode", environ={}, auth_path=auth_path
+        )
+        self.assertTrue(ok)
+        self.assertEqual("secret", json.loads(auth_path.read_text())["p"]["key"])
 
 
 if __name__ == "__main__":
