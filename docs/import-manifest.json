@@ -2847,6 +2847,17 @@
    ],
    "datum": "2026-12-11",
    "grund": "GH-295 (ON-7 Demo-Projekt ohne Modellzugang): neues Backendmodul src/vibe/vibe_demo.py legt ein selbststaendiges, nur lesbares Demo-Projekt unter <runtime>/demo-vibe aus den zweisprachigen Datenpaketen data/demo/de.json und data/demo/en.json an (fuenf Tickets in verschiedenen Zustaenden, abgeschlossener Beispiel-Lauf mit Log und Ergebniskarte) und entfernt ausschliesslich dieses Verzeichnis; src/vibe/vibe_paths.py, vibe_projects.py, vibe_services.py, vibe_tickets.py, vibe_tmux.py und vibe_web.py binden das Demo an Projektfindung, Laufzustand, Ergebniskarte, GET/POST /api/demo und einen stabilen demo_read_only-Schutz ein. Die Oberflaeche erhaelt bin/web/nova-demo.js mit Demo-Knoepfen, Fuenf-Stationen-Tour ueber die Begriffshilfe, Banner und deaktivierten Aktionen sowie Anpassungen in index.html, nova-core-shell.js, nova-home.js, nova-project.js, nova-project-actions.js, nova-setup.js und nova.css; scripts/setup-vibe.py liefert das neue Modul, die Sprachpakete und die Webdatei aus. Groesse und SHA-256 der geaenderten und neuen Programmdateien wurden aktualisiert, der Bereich data/demo neu aufgenommen."
+  },
+  {
+   "arbeitspaket": "GH-296",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "bin/web/nova.css",
+    "install-vibe.sh",
+    "scripts/setup-vibe.py"
+   ],
+   "datum": "2026-12-11",
+   "grund": "GH-296 (ON-8 Erststart-Assistent): bin/web/nova-setup.js nennt im OpenCode-Schritt die beiden Voraussetzungen als kurze Liste: OpenCode ist installiert (npm install -g opencode-ai) und Modell-Provider oder OAuth-Anmeldung (vibe models). Die Texte werden als literale tr()-Aufrufe gerendert und im VIBE_I18N.extend-Block unter en und de registriert. Die Liste erscheint sowohl im Lade- als auch im geladenen Panel, ohne bestehende Texte oder andere Schritte zu aendern. bin/web/nova.css ergaenzt dafuer eine minimale Regel, die die Zeilen bei schmaler Breite umbricht. scripts/setup-vibe.py waehlt die Ausgabesprache ueber --lang, LANG, LC_ALL und die Windows-UI-Sprache mit englischem Rueckfall (auch ohne Locale oder bei ausdruecklich leerem Wert gilt Englisch), nutzt ohne VIBE/Konfiguration den dokumentierten Standard ~/vibe-workspace, zeigt bei der Harness-Frage nur OpenCode mit Voraussetzungen, prueft Python 3.8+ frueh, nennt einen kopierbaren OS-spezifischen Sammelbefehl fuer fehlende Werkzeuge, meldet den Abschluss zweisprachig und startet nach erfolgreicher Installation das Dashboard ueber den Launcher, wartet auf /api/health und oeffnet #/setup (--no-start unterdrueckt alles, Fehler nennen die manuelle Adresse). install-vibe.sh macht VIBE optional, bleibt ohne VIBE nicht-interaktiv mit --yes und reicht \"$@\" unveraendert durch. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert. Aufraeumdurchgang: die ungenutzten Helfer default_target und default_workspace sind entfernt (die lebende Workspace-Aufloesung liegt in main und _configured_path), die Python-Versionspruefung ruft python_ok direkt auf, und der Browserstart wertet zusaetzlich ein False von webbrowser.open als Fehlschlag aus, sodass die manuelle Adresse erscheint."
   }
  ],
  "files": [
@@ -3027,8 +3038,8 @@
   },
   {
    "path": "bin/web/nova-setup.js",
-   "bytes": 144009,
-   "sha256": "123e272b5cbec9d708ea6d9805e917dcf358d3133d4c6832d5b8d595c5477f95"
+   "bytes": 144975,
+   "sha256": "c7a437edb6de911881d6915b111553ea1ee563ae80d21879ee7114c8499143d0"
   },
   {
    "bytes": 39460,
@@ -3037,8 +3048,8 @@
   },
   {
    "path": "bin/web/nova.css",
-   "bytes": 127896,
-   "sha256": "d915c556f976b456d6082411ccb73a6b1eb8d2144b9e666068422f62848205ab"
+   "bytes": 128061,
+   "sha256": "1190e30f8303c0ba215fcd0678d3e6a2d7857a41cbf3718b95ee93fefc83ee48"
   },
   {
    "bytes": 332,
@@ -3051,9 +3062,9 @@
    "sha256": "abdbe9d9b2c0896d6a632a5a8140c38bf7b61e9bf9b64a7cca03bd33a5ea6751"
   },
   {
-   "bytes": 404,
+   "bytes": 603,
    "path": "install-vibe.sh",
-   "sha256": "9cfa27971f1d08d8f87ff46cefc7d927f49b27e22f2b24a6eade954da4b8a3ec"
+   "sha256": "3740ecab09302d7fd2ee1321423b50ccdda569762a7d4943c255a8370bb3fb11"
   },
   {
    "bytes": 1321,
@@ -3062,8 +3073,8 @@
   },
   {
    "path": "scripts/setup-vibe.py",
-   "bytes": 83551,
-   "sha256": "659d037da29af7af7d776cd71cc397844da7304c759d8c21ca231f4e2ad4808f"
+   "bytes": 113320,
+   "sha256": "30625fe68ddaf08ee8d414e65c60b8bee4e6fe9c8157a6e2155b5647361fede9"
   },
   {
    "bytes": 377,

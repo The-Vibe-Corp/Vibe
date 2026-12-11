@@ -2781,6 +2781,13 @@ html[data-animations="on"] .nv-chat-panel {
 .nv-opencode th { overflow-wrap: anywhere; }
 .nv-opencode-intro { margin: 0; }
 .nv-opencode-harness { margin: 0; font-size: 0.875rem; }
+.nv-opencode-prereqs {
+  margin: 0;
+  padding-left: 1.1rem;
+  color: var(--nv-muted);
+  font-size: 0.8125rem;
+}
+.nv-opencode-prereqs li { overflow-wrap: anywhere; }
 .nv-opencode-status {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));

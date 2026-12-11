@@ -137,6 +137,12 @@ WEB_FILES = (
 
 ENTRY_POINTS = ("vibe_cli", "vibe_web")
 
+# GH-296: verbindliche Abschlussmeldungen und der dokumentierte
+# Workspace-Standard. Werden von mehreren Tests genutzt.
+COMPLETION_DE = "Fertig. Vibe ist eingerichtet."
+COMPLETION_EN = "Done. Vibe is set up."
+DEFAULT_WORKSPACE_NAME = "vibe-workspace"
+
 
 def package_imports(module_name):
     """Paketmodule, die ``src/vibe/<module_name>.py`` importiert."""
@@ -221,6 +227,50 @@ def platform_info(**overrides):
     }
     base.update(overrides)
     return setup.detect_platform(**base)
+
+
+def hermetic_environ(home, path, overrides=None):
+    """Hermetische Testumgebung mit ausdrücklich deutscher Locale.
+
+    GH-296: Die Alt-Tests prüfen deutsche Meldungen (FEHLER, Fertig,
+    "nicht geändert" …). Die Sprache wird deshalb über LANG=de_DE.UTF-8
+    explizit gesetzt statt auf den veralteten Deutsch-Rückfall ohne Locale
+    zu vertrauen. Ein ``None``-Wert in ``overrides`` entfernt den Schlüssel;
+    damit kann ein Sprach-Test eine wirklich locale-freie Umgebung prüfen.
+    """
+    environ = {"HOME": str(home), "PATH": path, "LANG": "de_DE.UTF-8"}
+    for key, value in (overrides or {}).items():
+        if value is None:
+            environ.pop(key, None)
+        else:
+            environ[key] = value
+    return environ
+
+
+def start_injections(ready=True, opened=None, probed=None, opener_result=None):
+    """GH-296: Fakes für Health-Probe, Browser und Zeitverzögerung.
+
+    Damit kein Test echte Prozesse, Netzwerkzugriffe oder Browser öffnet,
+    werden diese drei Abhängigkeiten von ``main()`` injiziert. ``ready``
+    bestimmt, ob die Bereitschaftsprüfung erfolgreich ist; ``opener_result``
+    gibt den Rückgabewerk des Browsers vor (``False`` = Fehlschlag, ``None``
+    wie bisher = Erfolg).
+    """
+    opened = [] if opened is None else opened
+    probed = [] if probed is None else probed
+
+    def health_probe(*args, **kwargs):
+        probed.append((args, kwargs))
+        return ready
+
+    def opener(url):
+        opened.append(url)
+        return opener_result
+
+    def sleep(*args, **kwargs):
+        return None
+
+    return {"health_probe": health_probe, "opener": opener, "sleep": sleep}, opened, probed
 
 
 class PlatformDetectionTest(unittest.TestCase):
@@ -868,13 +918,27 @@ class CliFlowTest(unittest.TestCase):
         self.calls.append((cmd, kwargs))
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    def run_main(self, args, answers=None, which=None, interactive=True, runner=None):
+    def run_main(self, args, answers=None, which=None, interactive=True, runner=None,
+                 environ_extra=None, platform=None, no_start=True, injections=None,
+                 extra_paths=True):
         out = io.StringIO()
         answers = answers or {}
         prompts = []
+        args = list(args)
         # B17: bereinigte Umgebung ohne VIBE_*-Variablen; alle Pfade liegen
         # ausdrücklich unter dem Temp-Root des Tests.
-        environ = {"HOME": str(self.home), "PATH": os.environ.get("PATH", "")}
+        environ = hermetic_environ(
+            self.home, os.environ.get("PATH", ""), environ_extra
+        )
+        if no_start and "--no-start" not in args:
+            # GH-296: Erfolgreiche Installationen dürfen im Test keinen
+            # Dashboard-Prozess und keinen Browser starten.
+            args.append("--no-start")
+        if extra_paths:
+            args += [
+                "--install", str(self.vibe / "_toolchain"),
+                "--logs", str(self.vibe / "_logs"),
+            ]
 
         def input_fn(prompt):
             prompts.append(prompt)
@@ -883,24 +947,24 @@ class CliFlowTest(unittest.TestCase):
                     return answer
             return ""
 
+        kwargs = dict(
+            input_fn=input_fn,
+            output=lambda text="": out.write(str(text) + "\n"),
+            which=which or (lambda name: None),
+            runner=runner or self.runner,
+            platform_info=platform or self.platform,
+            home=self.home,
+            kit=self.kit,
+            interactive=interactive,
+            is_root=False,
+            has_sudo=True,
+            environ=environ,
+        )
+        # Injizierbare Start-Hilfen (opener/health_probe/sleep/ui_language/
+        # python_version) werden unverändert an main() durchgereicht.
+        kwargs.update(injections or {})
         with contextlib.redirect_stdout(out):
-            code = setup.main(
-                list(args) + [
-                    "--install", str(self.vibe / "_toolchain"),
-                    "--logs", str(self.vibe / "_logs"),
-                ],
-                input_fn=input_fn,
-                output=lambda text="": out.write(str(text) + "\n"),
-                which=which or (lambda name: None),
-                runner=runner or self.runner,
-                platform_info=self.platform,
-                home=self.home,
-                kit=self.kit,
-                interactive=interactive,
-                is_root=False,
-                has_sudo=True,
-                environ=environ,
-            )
+            code = setup.main(args, **kwargs)
         return code, out.getvalue(), prompts
 
     def test_non_interactive_mode_requires_yes(self):
@@ -925,7 +989,7 @@ class CliFlowTest(unittest.TestCase):
             interactive=False,
             is_root=False,
             has_sudo=True,
-            environ={"HOME": str(self.home), "PATH": os.environ.get("PATH", "")},
+            environ=hermetic_environ(self.home, os.environ.get("PATH", "")),
         )
         self.assertEqual(code, 0)
         self.assertFalse(self.vibe.exists())
@@ -1037,6 +1101,369 @@ class CliFlowTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual((toolchain / "vibe").read_text(encoding="utf-8"), "ALT\n")
 
+    # --- GH-296 A: Sprache -------------------------------------------------
+    def test_lang_flag_en_produces_english_completion(self):
+        code, output, _ = self.run_main(
+            ["--yes", "--lang", "en", "--vibe", str(self.vibe)],
+            which=lambda name: "/fake/" + name,
+        )
+        self.assertEqual(code, 0, output)
+        self.assertIn(COMPLETION_EN, output)
+        self.assertNotIn(COMPLETION_DE, output)
+
+    def test_lang_flag_de_produces_german_completion(self):
+        code, output, _ = self.run_main(
+            ["--yes", "--lang", "de", "--vibe", str(self.vibe)],
+            which=lambda name: "/fake/" + name,
+        )
+        self.assertEqual(code, 0, output)
+        self.assertIn(COMPLETION_DE, output)
+        self.assertNotIn(COMPLETION_EN, output)
+
+    def test_lang_from_lang_environment_is_german(self):
+        code, output, _ = self.run_main(
+            ["--yes", "--vibe", str(self.vibe)],
+            which=lambda name: "/fake/" + name,
+            environ_extra={"LANG": "de_DE.UTF-8"},
+        )
+        self.assertEqual(code, 0, output)
+        self.assertIn(COMPLETION_DE, output)
+
+    def test_lang_from_lang_environment_is_english(self):
+        code, output, _ = self.run_main(
+            ["--yes", "--vibe", str(self.vibe)],
+            which=lambda name: "/fake/" + name,
+            environ_extra={"LANG": "en_US.UTF-8"},
+        )
+        self.assertEqual(code, 0, output)
+        self.assertIn(COMPLETION_EN, output)
+
+    def test_lang_from_lc_all_is_used_without_lang(self):
+        code, output, _ = self.run_main(
+            ["--yes", "--vibe", str(self.vibe)],
+            which=lambda name: "/fake/" + name,
+            environ_extra={"LANG": "", "LC_ALL": "de_DE.UTF-8"},
+        )
+        self.assertEqual(code, 0, output)
+        self.assertIn(COMPLETION_DE, output)
+
+    def test_lang_falls_back_to_english_without_locale(self):
+        # ``None`` entfernt die Schlüssel: keine Locale im strengen Sinn.
+        # Der Installer muss auf Englisch zurückfallen, nicht auf Deutsch.
+        code, output, _ = self.run_main(
+            ["--yes", "--vibe", str(self.vibe)],
+            which=lambda name: "/fake/" + name,
+            environ_extra={"LANG": None, "LC_ALL": None},
+        )
+        self.assertEqual(code, 0, output)
+        self.assertIn(COMPLETION_EN, output)
+
+    def test_lang_flag_overrides_the_environment(self):
+        code, output, _ = self.run_main(
+            ["--yes", "--lang", "en", "--vibe", str(self.vibe)],
+            which=lambda name: "/fake/" + name,
+            environ_extra={"LANG": "de_DE.UTF-8"},
+        )
+        self.assertEqual(code, 0, output)
+        self.assertIn(COMPLETION_EN, output)
+        self.assertNotIn(COMPLETION_DE, output)
+
+    def test_windows_ui_language_is_used_only_on_windows(self):
+        win = platform_info(system="Windows")
+        code, output, _ = self.run_main(
+            ["--yes", "--vibe", str(self.vibe)],
+            which=lambda name: "/fake/" + name,
+            platform=win,
+            environ_extra={"LANG": "", "LC_ALL": ""},
+            injections={"ui_language": "de-DE"},
+        )
+        self.assertEqual(code, 0, output)
+        self.assertIn(COMPLETION_DE, output)
+
+    def test_ui_language_is_ignored_on_linux(self):
+        code, output, _ = self.run_main(
+            ["--yes", "--vibe", str(self.vibe)],
+            which=lambda name: "/fake/" + name,
+            environ_extra={"LANG": "", "LC_ALL": ""},
+            injections={"ui_language": "de-DE"},
+        )
+        self.assertEqual(code, 0, output)
+        self.assertIn(COMPLETION_EN, output)
+
+    # --- GH-296 B: Workspace-Standard --------------------------------------
+    def test_non_interactive_default_workspace_is_documented_path(self):
+        code, output, _ = self.run_main(
+            ["--yes"],
+            interactive=False,
+            which=lambda name: "/fake/" + name,
+            environ_extra={"LANG": "de_DE.UTF-8"},
+        )
+        default_ws = self.home / DEFAULT_WORKSPACE_NAME
+        self.assertEqual(code, 0, output)
+        self.assertIn(str(default_ws), output)
+        self.assertIn("VIBE", output)
+        self.assertIn("Standard", output)
+        self.assertTrue(default_ws.is_dir(), output)
+        self.assertNotIn("VibeCode", output)
+
+    def test_interactive_workspace_prompt_shows_default_and_enter_accepts(self):
+        code, output, prompts = self.run_main(
+            [],
+            interactive=True,
+            answers={},
+            which=lambda name: "/fake/" + name,
+            environ_extra={"LANG": "de_DE.UTF-8"},
+        )
+        workspace_prompts = [p for p in prompts if "Workspace (Projektordner)" in p]
+        self.assertTrue(workspace_prompts, repr(prompts))
+        self.assertIn("[" + str(self.home / DEFAULT_WORKSPACE_NAME) + "]", workspace_prompts[0])
+        self.assertEqual(code, 0, output)
+        self.assertTrue((self.home / DEFAULT_WORKSPACE_NAME).is_dir(), output)
+
+    def test_yes_without_vibe_keeps_the_configured_workspace(self):
+        configured = self.root / "Konfiguriert"
+        config = self.home / ".config" / "vibe" / "config.json"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(json.dumps({"profiles": {"prod": {
+            "workspace": str(configured),
+            "install": str(self.vibe / "_toolchain"),
+            "runtime": str(self.vibe / "_logs"),
+        }}}, indent=2) + "\n", encoding="utf-8")
+
+        code, output, _ = self.run_main(
+            ["--yes"],
+            interactive=False,
+            which=lambda name: "/fake/" + name,
+            environ_extra={"LANG": "de_DE.UTF-8"},
+        )
+
+        self.assertEqual(code, 0, output)
+        self.assertIn(str(configured), output)
+        self.assertNotIn(str(self.home / DEFAULT_WORKSPACE_NAME), output)
+        self.assertEqual(
+            json.loads(config.read_text(encoding="utf-8"))["profiles"]["prod"]["workspace"],
+            str(configured),
+        )
+
+    def test_vibe_environment_workspace_wins_over_the_default(self):
+        from_environment = self.root / "AusUmgebung"
+        code, output, _ = self.run_main(
+            ["--yes"],
+            interactive=False,
+            which=lambda name: "/fake/" + name,
+            environ_extra={"VIBE": str(from_environment), "LANG": "de_DE.UTF-8"},
+        )
+        self.assertEqual(code, 0, output)
+        self.assertIn(str(from_environment), output)
+        self.assertNotIn(str(self.home / DEFAULT_WORKSPACE_NAME), output)
+
+    # --- GH-296 C: Harness-Frage ------------------------------------------
+    def test_interactive_harness_prompt_offers_only_opencode(self):
+        code, output, prompts = self.run_main(
+            ["--vibe", str(self.vibe)],
+            interactive=True,
+            answers={},
+            which=lambda name: "/fake/" + name,
+            environ_extra={"LANG": "de_DE.UTF-8"},
+        )
+        harness_prompts = [p for p in prompts if "Harness" in p]
+        self.assertTrue(harness_prompts, repr(prompts))
+        self.assertIn("Harness für Agentenläufe: OpenCode [opencode]: ", harness_prompts[0])
+        self.assertNotIn("opencode/pi", harness_prompts[0])
+        self.assertEqual(code, 0, output)
+        selection = json.loads(
+            (self.vibe / "_toolchain" / "harness.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(selection["harness"], "opencode")
+
+    def test_harness_prompt_names_opencode_prerequisites(self):
+        code, output, prompts = self.run_main(
+            ["--vibe", str(self.vibe)],
+            interactive=True,
+            answers={},
+            which=lambda name: "/fake/" + name,
+            environ_extra={"LANG": "de_DE.UTF-8"},
+        )
+        combined = output + "\n" + "\n".join(prompts)
+        self.assertIn("npm install -g opencode-ai", combined)
+        self.assertIn("vibe models", combined)
+        self.assertIn("OAuth", combined)
+
+    # --- GH-296 D: Abhängigkeiten -----------------------------------------
+    def test_old_python_fails_early_with_an_update_hint(self):
+        from unittest import mock
+        out = io.StringIO()
+        with mock.patch.object(setup, "python_ok", return_value=False):
+            code = setup.main(
+                ["--yes", "--vibe", str(self.vibe),
+                 "--install", str(self.vibe / "_toolchain"),
+                 "--logs", str(self.vibe / "_logs")],
+                input_fn=lambda prompt: "",
+                output=lambda text="": out.write(str(text) + "\n"),
+                which=lambda name: "/fake/" + name,
+                runner=self.runner,
+                platform_info=self.platform,
+                home=self.home,
+                kit=self.kit,
+                interactive=False,
+                is_root=False,
+                has_sudo=True,
+                environ=hermetic_environ(self.home, os.environ.get("PATH", "")),
+            )
+        output = out.getvalue()
+        self.assertEqual(code, 1, output)
+        self.assertIn("Python", output)
+        self.assertIn("3.8", output)
+        self.assertFalse((self.vibe / "_toolchain").exists())
+
+    def test_missing_tools_show_a_copyable_collective_command_linux(self):
+        code, output, _ = self.run_main(
+            ["--vibe", str(self.vibe), "--no-register"],
+            answers={"installieren": "n"},
+            which=lambda name: None,
+            environ_extra={"LANG": "de_DE.UTF-8"},
+        )
+        self.assertEqual(code, 2, output)
+        self.assertIn("sudo dnf install -y git tmux util-linux curl", output)
+
+    def test_missing_tools_show_a_copyable_collective_command_windows(self):
+        win = platform_info(
+            system="Windows",
+            which=lambda name: "/fake/npm" if name == "npm" else None,
+        )
+        code, output, _ = self.run_main(
+            ["--vibe", str(self.vibe), "--no-register"],
+            answers={"installieren": "n"},
+            which=lambda name: None,
+            platform=win,
+            environ_extra={"LANG": "de_DE.UTF-8"},
+        )
+        self.assertEqual(code, 2, output)
+        self.assertIn("winget install --id Git.Git -e", output)
+        self.assertIn("npm install -g opencode-ai", output)
+
+    # --- GH-296 E: Abschluss und Start ------------------------------------
+    def test_successful_install_starts_dashboard_and_opens_setup_url(self):
+        injections, opened, probed = start_injections(ready=True)
+        code, output, _ = self.run_main(
+            ["--yes", "--vibe", str(self.vibe)],
+            which=lambda name: "/fake/" + name,
+            environ_extra={"VIBE_UI_BIND": "127.0.0.1", "VIBE_UI_PORT": "8791"},
+            no_start=False,
+            injections=injections,
+        )
+        self.assertEqual(code, 0, output)
+        self.assertTrue(COMPLETION_DE in output or COMPLETION_EN in output, output)
+        self.assertTrue(
+            any(command[-2:] == ["ui", "start"] for command, _ in self.calls),
+            repr(self.calls),
+        )
+        self.assertTrue(probed, "Die Bereitschaft wurde nicht über /api/health geprüft")
+        self.assertEqual(len(opened), 1, repr(opened))
+        self.assertIn("#/setup", opened[0])
+        self.assertIn("127.0.0.1:8791", opened[0])
+
+    def test_opener_result_controls_manual_setup_hint(self):
+        """opener() False meldet die manuelle Adresse, None bleibt Erfolg.
+
+        Die Erfolgsmeldung enthält dieselbe URL; daher wird nicht auf die URL,
+        sondern auf den eindeutigen Hinweistext geprüft.
+        """
+        manual_hints = ("Bitte die Einrichtung manuell", "Please open the setup manually")
+        manual_url = "http://127.0.0.1:8791/#/setup"
+        for opener_result in (False, None):
+            with self.subTest(opener_result=opener_result):
+                self.calls.clear()
+                injections, opened, probed = start_injections(
+                    ready=True, opener_result=opener_result
+                )
+                code, output, _ = self.run_main(
+                    ["--yes", "--vibe", str(self.vibe)],
+                    which=lambda name: "/fake/" + name,
+                    environ_extra={"VIBE_UI_BIND": "127.0.0.1", "VIBE_UI_PORT": "8791"},
+                    no_start=False,
+                    injections=injections,
+                )
+                self.assertEqual(code, 0, output)
+                self.assertTrue(
+                    any(command[-2:] == ["ui", "start"] for command, _ in self.calls),
+                    repr(self.calls),
+                )
+                self.assertTrue(probed, "Die Bereitschaft wurde nicht über /api/health geprüft")
+                self.assertEqual(len(opened), 1, repr(opened))
+                self.assertIn("#/setup", opened[0])
+                self.assertIn(manual_url, output)
+                has_manual_hint = any(hint in output for hint in manual_hints)
+                if opener_result is False:
+                    self.assertTrue(has_manual_hint, output)
+                else:
+                    self.assertFalse(has_manual_hint, output)
+
+    def test_probe_timeout_names_manual_url_and_keeps_success(self):
+        injections, opened, probed = start_injections(ready=False)
+        code, output, _ = self.run_main(
+            ["--yes", "--vibe", str(self.vibe)],
+            which=lambda name: "/fake/" + name,
+            environ_extra={"VIBE_UI_BIND": "127.0.0.1", "VIBE_UI_PORT": "8791"},
+            no_start=False,
+            injections=injections,
+        )
+        self.assertEqual(code, 0, output)
+        self.assertIn("http://127.0.0.1:8791/#/setup", output)
+        self.assertEqual(opened, [], "Bei fehlgeschlagener Bereitschaft darf kein Browser geöffnet werden")
+
+    def test_failed_dashboard_start_names_manual_url_and_keeps_success(self):
+        def failing_start(command, **kwargs):
+            self.calls.append((command, kwargs))
+            if command[-2:] == ["ui", "start"]:
+                return subprocess.CompletedProcess(command, 1, "", "start fehlgeschlagen")
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        injections, opened, probed = start_injections(ready=True)
+        code, output, _ = self.run_main(
+            ["--yes", "--vibe", str(self.vibe)],
+            which=lambda name: "/fake/" + name,
+            environ_extra={"VIBE_UI_BIND": "127.0.0.1", "VIBE_UI_PORT": "8791"},
+            no_start=False,
+            injections=injections,
+            runner=failing_start,
+        )
+        self.assertEqual(code, 0, output)
+        self.assertIn("http://127.0.0.1:8791/#/setup", output)
+        self.assertEqual(opened, [])
+
+    def test_no_start_skips_dashboard_and_browser(self):
+        injections, opened, probed = start_injections(ready=True)
+        code, output, _ = self.run_main(
+            ["--yes", "--vibe", str(self.vibe)],
+            which=lambda name: "/fake/" + name,
+            no_start=True,
+            injections=injections,
+        )
+        self.assertEqual(code, 0, output)
+        self.assertFalse(
+            any(command[-2:] == ["ui", "start"] for command, _ in self.calls),
+            repr(self.calls),
+        )
+        self.assertEqual(opened, [])
+        self.assertEqual(probed, [])
+
+    def test_dry_run_does_not_start_dashboard(self):
+        injections, opened, probed = start_injections(ready=True)
+        code, output, _ = self.run_main(
+            ["--yes", "--dry-run", "--vibe", str(self.vibe)],
+            which=lambda name: "/fake/" + name,
+            no_start=False,
+            injections=injections,
+        )
+        self.assertEqual(code, 0, output)
+        self.assertEqual(opened, [])
+        self.assertEqual(probed, [])
+        self.assertFalse(
+            any(command[-2:] == ["ui", "start"] for command, _ in self.calls),
+            repr(self.calls),
+        )
+
 
 class YesFlagPromptTest(unittest.TestCase):
     """F1-5: ``--yes`` darf keine Rückfragen mehr auslösen.
@@ -1067,21 +1494,26 @@ class YesFlagPromptTest(unittest.TestCase):
         self.calls.append((command, kwargs))
         return subprocess.CompletedProcess(command, 0, "", "")
 
-    def run_main(self, args, which=None, extra_paths=True):
+    def run_main(self, args, which=None, extra_paths=True, no_start=True,
+                 environ_extra=None, injections=None):
         out = io.StringIO()
         args = list(args)
+        if no_start and "--no-start" not in args:
+            args.append("--no-start")
         if extra_paths:
             args += [
                 "--install", str(self.vibe / "_toolchain"),
                 "--logs", str(self.vibe / "_logs"),
             ]
+        environ = hermetic_environ(
+            self.home, os.environ.get("PATH", ""), environ_extra
+        )
 
         def input_fn(prompt):
             self.prompts.append(prompt)
             return ""
 
-        code = setup.main(
-            args,
+        kwargs = dict(
             input_fn=input_fn,
             output=lambda text="": out.write(str(text) + "\n"),
             which=which,
@@ -1092,8 +1524,10 @@ class YesFlagPromptTest(unittest.TestCase):
             interactive=True,
             is_root=False,
             has_sudo=True,
-            environ={"HOME": str(self.home), "PATH": os.environ.get("PATH", "")},
+            environ=environ,
         )
+        kwargs.update(injections or {})
+        code = setup.main(args, **kwargs)
         return code, out.getvalue()
 
     def test_yes_does_not_ask_for_install_or_log_directories(self):
@@ -1192,7 +1626,7 @@ class DefaultProfileProtectionTest(unittest.TestCase):
             return ""
 
         code = setup.main(
-            ["--yes", "--update", "--no-launcher", "--no-register",
+            ["--yes", "--update", "--no-launcher", "--no-register", "--no-start",
              "--vibe", str(self.workspace),
              "--install", str(self.install),
              "--logs", str(self.logs), *extra],
@@ -1208,7 +1642,7 @@ class DefaultProfileProtectionTest(unittest.TestCase):
             interactive=True,
             is_root=False,
             has_sudo=True,
-            environ={"HOME": str(self.home), "PATH": os.environ.get("PATH", "")},
+            environ=hermetic_environ(self.home, os.environ.get("PATH", "")),
         )
         return code, out.getvalue(), prompts
 
@@ -1323,13 +1757,17 @@ class DataDirectorySetupTest(unittest.TestCase):
     def backups(self):
         return sorted(path.name for path in self.config.parent.glob("config.json.bak-*"))
 
-    def run_main(self, args, answers=None, environ_extra=None, interactive=True):
+    def run_main(self, args, answers=None, environ_extra=None, interactive=True,
+                 no_start=True, injections=None):
         out = io.StringIO()
         prompts = []
         answers = answers or {}
-        environ = {"HOME": str(self.home), "PATH": os.environ.get("PATH", "")}
-        if environ_extra:
-            environ.update(environ_extra)
+        environ = hermetic_environ(
+            self.home, os.environ.get("PATH", ""), environ_extra
+        )
+        args = list(args)
+        if no_start and "--no-start" not in args:
+            args.append("--no-start")
 
         def input_fn(prompt):
             prompts.append(prompt)
@@ -1338,25 +1776,29 @@ class DataDirectorySetupTest(unittest.TestCase):
                     return answer
             return ""
 
+        kwargs = dict(
+            input_fn=input_fn,
+            output=lambda text="": out.write(str(text) + "\n"),
+            which=lambda name: "/fake/" + name,
+            runner=lambda command, **kwargs: subprocess.CompletedProcess(
+                command, 0, "", ""
+            ),
+            platform_info=self.platform,
+            home=self.home,
+            kit=self.kit,
+            interactive=interactive,
+            is_root=False,
+            has_sudo=True,
+            environ=environ,
+        )
+        kwargs.update(injections or {})
         with contextlib.redirect_stdout(out):
             code = setup.main(
-                list(args) + [
+                args + [
                     "--install", str(self.vibe / "_toolchain"),
                     "--logs", str(self.vibe / "_logs"),
                 ],
-                input_fn=input_fn,
-                output=lambda text="": out.write(str(text) + "\n"),
-                which=lambda name: "/fake/" + name,
-                runner=lambda command, **kwargs: subprocess.CompletedProcess(
-                    command, 0, "", ""
-                ),
-                platform_info=self.platform,
-                home=self.home,
-                kit=self.kit,
-                interactive=interactive,
-                is_root=False,
-                has_sudo=True,
-                environ=environ,
+                **kwargs,
             )
         return code, out.getvalue(), prompts
 
@@ -1571,16 +2013,23 @@ class WrapperTest(unittest.TestCase):
                 "VIBE": str(self.vibe),
                 "HOME": str(self.home),
                 "PATH": str(self.fakebin) + os.pathsep + env.get("PATH", ""),
+                # GH-296: Alt-Tests prüfen deutsche Meldungen; die Sprache
+                # explizit setzen statt auf den veralteten Rückfall zu bauen.
+                "LANG": "de_DE.UTF-8",
             }
         )
         env.pop("VIBE_NO_CONTAINER", None)
         return env
 
-    def run_wrapper(self, env, timeout):
-        """Startet den Wrapper ohne stdin und meldet Timeouts mit Kindausgabe."""
+    def run_wrapper(self, env, timeout, extra_args=("--no-start",)):
+        """Startet den Wrapper ohne stdin und meldet Timeouts mit Kindausgabe.
+
+        ``--no-start`` wird über die ``"$@"``-Weitergabe des Wrappers an den
+        Setup gereicht: der echte bash-Lauf soll keinen Browser öffnen.
+        """
         try:
             return subprocess.run(
-                ["bash", str(WRAPPER)],
+                ["bash", str(WRAPPER), *extra_args],
                 cwd=str(REPO),
                 env=env,
                 stdin=subprocess.DEVNULL,
@@ -1602,25 +2051,29 @@ class WrapperTest(unittest.TestCase):
         # F1-6: stdin ist kein TTY. Sonst fragte setup-vibe.py (trotz --yes)
         # nach Installationsort und Logverzeichnis und liefe in den Timeout.
         result = self.run_wrapper(self.wrapper_env(), timeout=120)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        combined = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, combined)
+        self.assertIn(str(self.vibe), combined)
         self.assertTrue((self.vibe / "_toolchain" / "bin" / "vibe").is_file())
         self.assertTrue((self.home / ".local" / "bin" / "vibe").is_symlink())
 
-    def test_install_vibe_sh_without_vibe_names_the_workspace_parameter(self):
-        # F1-4: Ohne VIBE bricht der Wrapper vor Python ab. Der Hinweis muss
-        # den tatsächlich funktionierenden Aufruf nennen; installiert wird
-        # nichts.
+    def test_install_vibe_sh_without_vibe_uses_the_documented_default(self):
+        # GH-296: VIBE ist nicht mehr Pflicht. Der Wrapper ruft den Setup
+        # weiterhin mit --yes auf; ohne VIBE gilt ~/vibe-workspace unter dem
+        # temporären HOME. Kein Netz (fakebin-Werkzeuge) und kein Browser
+        # (--no-start über "$@").
         env = self.wrapper_env()
         env.pop("VIBE", None)
 
-        result = self.run_wrapper(env, timeout=30)
+        result = self.run_wrapper(env, timeout=120)
 
-        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn(
-            "VIBE=<workspace> bash install-vibe.sh", result.stderr,
-            result.stdout + result.stderr,
-        )
-        self.assertFalse((self.vibe / "_toolchain").exists())
+        combined = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, combined)
+        default_ws = self.home / DEFAULT_WORKSPACE_NAME
+        self.assertIn(str(default_ws), combined)
+        self.assertTrue((default_ws / "_toolchain" / "bin" / "vibe").is_file(), combined)
+        self.assertTrue((self.home / ".local" / "bin" / "vibe").is_symlink())
+        self.assertFalse((self.home / "VibeCode").exists())
 
     def test_windows_wrapper_bootstraps_python_and_calls_the_setup(self):
         self.assertTrue(CMD_WRAPPER.is_file())
@@ -1677,18 +2130,22 @@ class SetupHarnessTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_setup(self, *extra, which=fake_which):
+    def run_setup(self, *extra, which=fake_which, no_start=True):
         # B17: Der Setup erhält eine bereinigte Umgebung ohne VIBE_*-Variablen
         # und explizite Temp-Pfade. Ein geerbtes Produktiv-VIBE_* darf den
         # Testlauf nicht mehr auf die echte Installation lenken.
         output = io.StringIO()
-        environ = {"HOME": str(self.home), "PATH": os.environ.get("PATH", "")}
+        environ = hermetic_environ(self.home, os.environ.get("PATH", ""))
+        args = ["--vibe", str(self.target),
+                "--install", str(self.target / "_toolchain"),
+                "--logs", str(self.target / "_logs"),
+                "--yes", "--skip-deps", "--no-launcher",
+                "--no-register"]
+        if no_start and "--no-start" not in extra:
+            args.append("--no-start")
+        args.extend(extra)
         code = setup.main(
-            ["--vibe", str(self.target),
-             "--install", str(self.target / "_toolchain"),
-             "--logs", str(self.target / "_logs"),
-             "--yes", "--skip-deps", "--no-launcher",
-             "--no-register", *extra],
+            args,
             output=lambda text="": output.write(str(text) + "\n"),
             which=which,
             platform_info=platform_info_ap04(),
@@ -1725,6 +2182,13 @@ class SetupHarnessTest(unittest.TestCase):
 
         self.assertEqual(second, 0, output)
         self.assertEqual(harness.read_selection(self.target / "_toolchain", environ={}), "pi")
+
+    def test_harness_flag_opencode_is_still_accepted(self):
+        code, output = self.run_setup("--harness", "opencode")
+
+        self.assertEqual(code, 0, output)
+        self.assertIn("Harness: opencode", output)
+        self.assertEqual(harness.read_selection(self.target / "_toolchain", environ={}), "opencode")
 
     def test_pi_is_the_required_dependency_only_for_the_pi_harness(self):
         report = setup.dependency_report(platform_info_ap04(), which=lambda name: None, harness="pi")

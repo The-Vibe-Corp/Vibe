@@ -1303,6 +1303,12 @@ NV.views.setup = function setup(context, token) {
       'data-nv-opencode-code': String(data.state_code || '')}, parts);
   }
 
+  function openCodePrerequisites() {
+    return el('ul', {class: 'nv-opencode-prereqs', 'data-nv-opencode-prereqs': ''},
+      el('li', {}, tr('Voraussetzung: OpenCode ist installiert (npm install -g opencode-ai).')),
+      el('li', {}, tr('Voraussetzung: Modell-Provider oder OAuth-Anmeldung (vibe models).')));
+  }
+
   function renderOpenCodeLoading() {
     panel.replaceChildren(el('div', {class: 'nv-opencode', 'data-nv-opencode': ''},
       el('h2', {}, tr('OpenCode einrichten')),
@@ -1312,6 +1318,7 @@ NV.views.setup = function setup(context, token) {
       el('p', {class: 'nv-muted nv-opencode-harness',
         'data-nv-opencode-harness': ''},
         tr('Aktiver Harness: {{harness}}', {harness: 'OpenCode'})),
+      openCodePrerequisites(),
       el('div', {class: 'nv-opencode-status', 'data-nv-opencode-status': '',
         role: 'group', 'aria-label': tr('OpenCode-Status')},
         openCodeStatusItem('installed', tr('Installiert'),
@@ -1344,6 +1351,7 @@ NV.views.setup = function setup(context, token) {
         'data-nv-opencode-harness': ''},
         tr('Aktiver Harness: {{harness}}',
           {harness: harness.selected ? String(harness.selected) : 'OpenCode'})),
+      openCodePrerequisites(),
       openCodeStatusBar(data)
     ];
     if (opencodeError) parts.push(openCodeAlert(opencodeError));
@@ -2677,6 +2685,8 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'OpenCode einrichten': 'Set up OpenCode',
       'Vibe plant, startet und prüft Arbeit. Die Programmierarbeit erledigt OpenCode, ein Programm, das KI-Modelle ansteuert. Aktuell unterstützt Vibe nur OpenCode.': 'Vibe plans, starts, and verifies work. OpenCode does the programming work: a program that drives AI models. Currently Vibe supports only OpenCode.',
       'Aktiver Harness: {{harness}}': 'Active harness: {{harness}}',
+      'Voraussetzung: OpenCode ist installiert (npm install -g opencode-ai).': 'Prerequisite: OpenCode is installed (npm install -g opencode-ai).',
+      'Voraussetzung: Modell-Provider oder OAuth-Anmeldung (vibe models).': 'Prerequisite: Model provider or OAuth sign-in (vibe models).',
       'Aktuell unterstützt Vibe nur OpenCode.': 'Currently Vibe supports only OpenCode.',
       'OpenCode-Status': 'OpenCode status',
       'Installiert': 'Installed',
@@ -2932,6 +2942,8 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'OpenCode einrichten': 'OpenCode einrichten',
       'Vibe plant, startet und prüft Arbeit. Die Programmierarbeit erledigt OpenCode, ein Programm, das KI-Modelle ansteuert. Aktuell unterstützt Vibe nur OpenCode.': 'Vibe plant, startet und prüft Arbeit. Die Programmierarbeit erledigt OpenCode, ein Programm, das KI-Modelle ansteuert. Aktuell unterstützt Vibe nur OpenCode.',
       'Aktiver Harness: {{harness}}': 'Aktiver Harness: {{harness}}',
+      'Voraussetzung: OpenCode ist installiert (npm install -g opencode-ai).': 'Voraussetzung: OpenCode ist installiert (npm install -g opencode-ai).',
+      'Voraussetzung: Modell-Provider oder OAuth-Anmeldung (vibe models).': 'Voraussetzung: Modell-Provider oder OAuth-Anmeldung (vibe models).',
       'Aktuell unterstützt Vibe nur OpenCode.': 'Aktuell unterstützt Vibe nur OpenCode.',
       'OpenCode-Status': 'OpenCode-Status',
       'Installiert': 'Installiert',

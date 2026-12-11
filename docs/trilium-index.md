@@ -1,6 +1,6 @@
 # Trilium-Index
 
-Zuordnung der Projekt-Dokumentation zu den Notizen in Trilium (Stand 2026-11-27).
+Zuordnung der Projekt-Dokumentation zu den Notizen in Trilium (Stand 2026-12-11).
 
 | Projekt | Bereich | Notiz | Notiz-ID |
 | --- | --- | --- | --- |
@@ -106,3 +106,4 @@ Zuordnung der Projekt-Dokumentation zu den Notizen in Trilium (Stand 2026-11-27)
 | vibe | Features | GH-291 ON-3 Systemcheck und Sandbox-Schritt | `yjgdmZbCW6ya` |
 | vibe | Features | GH-294 Begriffshilfe und verständliche Fehlermeldungen | `H5cyqp42niWa` |
 | vibe | Features | GH-295 Demo-Projekt ohne Modellzugang | `gwB2vFuBZUWa` |
+| vibe | Features | GH-296 ON-8 Installationspfad und Dokumentation | `LpMQoRNQRLFA` |
