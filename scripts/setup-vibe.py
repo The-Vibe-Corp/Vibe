@@ -100,6 +100,9 @@ PACKAGE_FILES = (
     # GH-185: Agentenregeln und Agentenverwaltung als eigene Domänenmodule.
     "vibe_agent_rules.py",
     "vibe_agents.py",
+    # GH-307: Sandbox-Kontext und Auditprotokoll des unabhängigen Assistant.
+    "vibe_assistant.py",
+    "vibe_audit.py",
     "vibe_tmux.py",
     "vibe_services.py",
     "vibe_github.py",

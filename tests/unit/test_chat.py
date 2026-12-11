@@ -518,6 +518,14 @@ class ChatJobTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.addCleanup(self._release_procs)
         self.addCleanup(vibe_chat.JOBS.clear)
+        # GH-307: these tests cover chat mechanics, not the assistant sandbox.
+        # Keep the harness argv observable; sandbox wrapping is covered in
+        # tests.unit.test_assistant_integration.
+        sandbox_env = mock.patch.dict(
+            os.environ, {"VIBE_ASSISTANT_SANDBOX": "off"}
+        )
+        sandbox_env.start()
+        self.addCleanup(sandbox_env.stop)
         self.agent_name = mock.patch.object(
             vibe_agents, "vibe_agent_name", return_value="vibe-agent"
         )

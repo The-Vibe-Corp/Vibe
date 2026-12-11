@@ -48,6 +48,9 @@ PACKAGE_FILES = (
     "opencode_client.py",
     "vibe_agent_rules.py",
     "vibe_agents.py",
+    # GH-307: Assistant-Sandbox und Auditprotokoll im Installationssatz.
+    "vibe_assistant.py",
+    "vibe_audit.py",
     "vibe_autonomous.py",
     "vibe_chat.py",
     "vibe_cli.py",

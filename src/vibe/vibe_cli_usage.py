@@ -44,6 +44,7 @@ Aufruf:  vibe                 interaktives Menü
          vibe priority <p> [list|set <Kennungen>|clear]  verbindliche Reihenfolge der Arbeitspakete (je Projekt, PACKAGE_ORDER in .vibe/project.env); erledigte Aufgaben werden der Priorisierung entnommen
          vibe sandbox <projekt> [status|on|off|tools "<liste>"|check]  Shell-Sandbox (bubblewrap)
          vibe sandbox prune [--dry-run]  verwaiste Sandbox-Zustände (/dev/shm) aufräumen
+         vibe assistant [status|check|print-command -- <befehl>|run -- <befehl>|permissions [--apply|--reset]|audit [--limit N]]  Sandbox, Prüfung, Rechte und Audit des unabhängigen Assistant
          vibe storage prune-locks [--dry-run] [--older-than SEKUNDEN]  alte Sperrdateien ohne gehaltene Sperre entfernen
          vibe models          Modellübersicht mit Einschätzung und Preis
          vibe model <agent> <modell> [global|<projekt>]

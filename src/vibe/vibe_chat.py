@@ -424,6 +424,56 @@ def _lines(proc):
     return str(output or "").splitlines()
 
 
+def _event_dict(line):
+    """Rohes opencode-Ereignis einer Zeile oder ``{}`` für ungültige Zeilen."""
+    try:
+        event = json.loads(line.strip())
+    except (json.JSONDecodeError, AttributeError):
+        return {}
+    return event if isinstance(event, dict) else {}
+
+
+def _audit(job, event, tool="", args=None, result_size=None, decision="allow", reason=""):
+    """Schreibt ein Audit-Ereignis, ohne den Auftrag je anzuhalten.
+
+    Das Audit-Modul wird verzögert importiert: Fehlt es, bleibt der Chat
+    lauffähig. Ein Schreibfehler (auch ein unerwarteter) darf den Auftrag
+    nicht in den Fehlerzustand bringen.
+    """
+    try:
+        from vibe import vibe_audit
+    except ImportError:
+        return
+    session = str(job.get("session") or job.get("id") or "")
+    try:
+        vibe_audit.record(
+            event=event,
+            tool=tool,
+            args=args,
+            result_size=result_size,
+            decision=decision,
+            reason=reason,
+            session=session,
+            runtime=job.get("runtime"),
+        )
+    except Exception:  # noqa: BLE001 - Audit ist Beiwerk, nie Abbruchgrund
+        pass
+
+
+def _audit_tool(job, line, text):
+    """Protokolliert einen Werkzeugaufruf samt (redigiertem) Rohteil."""
+    event = _event_dict(line)
+    part = event.get("part") if isinstance(event.get("part"), dict) else {}
+    tool = part.get("tool") or part.get("name") or text.partition(" — ")[0] or "?"
+    _audit(
+        job,
+        "tool",
+        tool=str(tool),
+        args=part if part else {"detail": text},
+        result_size=len(text),
+    )
+
+
 def _monitor(job):
     proc = job["proc"]
     try:
@@ -433,7 +483,12 @@ def _monitor(job):
             for kind, text in event_parts(line):
                 if kind == "session":
                     _capture_session(job, text)
-                elif kind in ("text", "error"):
+                elif kind == "tool":
+                    _audit_tool(job, line, text)
+                elif kind == "error":
+                    _persist(job, text)
+                    _audit(job, "error", decision="deny", reason=text)
+                elif kind == "text":
                     _persist(job, text)
         code = _wait(proc)
     except (OSError, ValueError, AttributeError) as error:
@@ -539,6 +594,21 @@ def _command(agent, model, oc_session, prompt):
     return argv
 
 
+def _assistant_argv(argv, runtime):
+    """Wrappt den opencode-Aufruf in die Assistant-Sandbox, falls verfügbar.
+
+    Ein fehlendes Assistant-Modul darf den Chat nicht brechen: dann bleibt der
+    Aufruf unverändert. Ist die Sandbox ausdrücklich aktiviert und kann ihre
+    Grenze nicht bauen, propagiert ``wrap`` ein ``ValueError``; der Aufrufer
+    meldet das als Startfehler (fail closed).
+    """
+    try:
+        from vibe import vibe_assistant
+    except ImportError:
+        return argv
+    return vibe_assistant.wrap(argv, cwd=runtime)
+
+
 def start_job(runtime, sid, prompt, popen=None, timeout=None):
     """Startet einen Agentenauftrag für eine Chat-Sitzung.
 
@@ -584,8 +654,9 @@ def start_job(runtime, sid, prompt, popen=None, timeout=None):
         "proc": None,
     }
     try:
+        argv = _assistant_argv(argv, os.fspath(runtime))
         job["proc"] = _spawn(argv, os.fspath(runtime), popen)
-    except OSError as error:
+    except (OSError, ValueError) as error:
         job["state"] = "error"
         job["message"] = "Der Agent konnte nicht gestartet werden: " + str(error)
         job["code"] = "job.failed"

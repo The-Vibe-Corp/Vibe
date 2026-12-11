@@ -289,7 +289,9 @@ class CliSurfaceTest(unittest.TestCase):
 
     def test_all_dispatch_commands_are_reachable(self):
         targets = cli_dispatch_targets()
-        self.assertEqual(len(targets), 42, f"expected 42 commands, got {sorted(targets)}")
+        # GH-307 added the "assistant" dispatch command; the count guard stays
+        # explicit so an accidental removal of any command is still detected.
+        self.assertEqual(len(targets), 43, f"expected 43 commands, got {sorted(targets)}")
         with isolated_package_import("vibe_cli") as (module,):
             missing = []
             for command, target in sorted(targets.items()):

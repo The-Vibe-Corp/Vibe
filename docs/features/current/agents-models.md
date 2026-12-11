@@ -46,6 +46,18 @@ a role such as coder, reviewer, tester, or vibe. At most one agent has the
 `vibe` role; assigning it elsewhere removes the old holder, and the last vibe
 agent cannot be demoted.
 
+### Assistant permission scope (GH-307)
+
+The global agent holding the `vibe` role can be restricted to the assistant
+sandbox view: read/glob/grep only on the mounted Vibe-related paths, shell only
+`vibe *` plus an explicit read-only allowlist, edit only the assistant work
+directory and project ticket stores, and webfetch/websearch/subagent denied.
+`vibe assistant permissions --apply` writes this deny-first rule block into the
+agent (a backup holds the previous file); `vibe assistant permissions --reset`
+restores the `voll` preset. Only the permissions block changes - description,
+model, prompt and unknown fields are preserved. The OS-level bubblewrap
+boundary remains the enforcement; the permission block is defense in depth.
+
 ## Teams (GH-226, revised in GH-257)
 
 - Teams are global, named combinations of existing agents and are stored in
