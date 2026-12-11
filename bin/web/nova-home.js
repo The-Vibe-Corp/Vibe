@@ -207,21 +207,37 @@ NV.views.home = async function home(context, token) {
 
   /* Schnellaktionen: unter den Projekten und bewusst secondary gehalten,
      damit die Neuanlage der einzige primäre Knopf der Seite bleibt. */
+  var quickActions = [
+    el('button', {class: 'nv-btn nv-ghost', type: 'button',
+      'data-nv-action': 'setup',
+      on: {click: function () { NV.navigate('#/setup'); }}},
+      tr('Einrichtung öffnen'))
+  ];
+  /* GH-295: Auf der leeren Startseite führt ein Knopf direkt in die Demo,
+     ohne OpenCode, Modellzugang oder Netzwerk. Ein bereits vorhandenes
+     Demo-Projekt zählt nicht als eigenes Projekt; der Knopf bleibt damit
+     auch nach einem externen Aufräumen des Laufzeitordners erreichbar. */
+  var ownProjects = projects.filter(function (row) {
+    var name = String(row && row.name || '');
+    return !(NV.demo && NV.demo.isProject(name));
+  });
+  if (!ownProjects.length && NV.demo) {
+    quickActions.push(el('button', {class: 'nv-btn nv-primary', type: 'button',
+      'data-nv-action': 'demo-open',
+      on: {click: function () { NV.demo.open(); }}}, tr('Demo ansehen')));
+  }
+  quickActions.push(
+    el('button', {class: 'nv-btn nv-secondary', type: 'button', on: {click: function () {
+      var input = main.querySelector('[data-nv-new-project] input[data-nv-field="name"]');
+      if (input) { input.focus(); input.scrollIntoView({block: 'center'}); }
+    }}}, tr('Neues Projekt')),
+    el('button', {class: 'nv-btn nv-ghost', type: 'button',
+      on: {click: function () { NV.navigate('#/agents'); }}}, tr('Neuer Agent')),
+    el('button', {class: 'nv-btn nv-ghost', type: 'button',
+      on: {click: function () { NV.navigate('#/activity'); }}}, tr('Fragen beantworten')));
   var quickCard = el('section', {class: 'nv-card nv-card-secondary nv-quick', 'data-nv-quick': ''},
     el('h2', {}, tr('Schnellaktionen')),
-    el('div', {class: 'nv-row'},
-      el('button', {class: 'nv-btn nv-ghost', type: 'button',
-        'data-nv-action': 'setup',
-        on: {click: function () { NV.navigate('#/setup'); }}},
-        tr('Einrichtung öffnen')),
-      el('button', {class: 'nv-btn nv-secondary', type: 'button', on: {click: function () {
-        var input = main.querySelector('[data-nv-new-project] input[data-nv-field="name"]');
-        if (input) { input.focus(); input.scrollIntoView({block: 'center'}); }
-      }}}, tr('Neues Projekt')),
-      el('button', {class: 'nv-btn nv-ghost', type: 'button',
-        on: {click: function () { NV.navigate('#/agents'); }}}, tr('Neuer Agent')),
-      el('button', {class: 'nv-btn nv-ghost', type: 'button',
-        on: {click: function () { NV.navigate('#/activity'); }}}, tr('Fragen beantworten'))));
+    el('div', {class: 'nv-row'}, quickActions));
 
   /* Neuanlage: Typen kommen aus /api/types, danach geht es in den Assistenten.
      Das Formular bleibt sichtbar (die Tests lesen das Typ-Feld direkt), steht

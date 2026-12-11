@@ -1,0 +1,484 @@
+"""Demo-Projekt ohne Modellzugang (GH-295, ON-7) im Browser.
+
+Aufruf: python3 -m unittest tests.browser.test_demo_ui -v
+
+Der Test nutzt einen echten vibe-web-Server mit isolierter HOME/VIBE/Runtime,
+einem leeren Arbeitsbereich und einem festen Port. Es werden keine Agentenläufe
+und keine Modellaufrufe ausgelöst: die Demodaten stammen aus dem Datenpaket,
+und alle Aktionen im Demo sind deaktiviert.
+"""
+
+import http.client
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+_BROWSERS = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+if not _BROWSERS:
+    _DEFAULT = Path.home() / ".cache" / "ms-playwright"
+    if _DEFAULT.is_dir():
+        os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(_DEFAULT)
+
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:  # pragma: no cover - Umgebung ohne Playwright
+    sync_playwright = None
+
+REPO = Path(__file__).resolve().parents[2]
+WEB = REPO / "bin" / "vibe-web.py"
+DEMO_NAME = "demo-vibe"
+AGENT_MESSAGE = "In der Demo startet kein echter Lauf."
+READ_ONLY_MESSAGE = "Das Demo-Projekt ist schreibgeschützt."
+
+
+def free_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+@unittest.skipIf(sync_playwright is None, "Playwright ist nicht installiert.")
+class DemoBrowserTest(unittest.TestCase):
+    """Anlegen, Tour, schreibgeschützte Aktionen und Entfernen in DE und EN."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.root = Path(cls.tmp.name)
+        cls.workspace = cls.root / "workspace"
+        cls.workspace.mkdir()
+        cls.runtime = cls.root / "_logs"
+        cls.runtime.mkdir()
+        cls.state = cls.root / "_state"
+        cls.state.mkdir()
+        cls.data = cls.root / "_data"
+        cls.data.mkdir()
+        cls.home = cls.root / "home"
+        (cls.home / ".config" / "opencode" / "agents").mkdir(parents=True)
+        (cls.root / "tmp").mkdir()
+        cls.tmux_dir = cls.root / "tmux"
+        cls.tmux_dir.mkdir()
+        toolchain = cls.root / "_toolchain"
+        template = toolchain / "templates" / "generic" / ".vibe"
+        template.mkdir(parents=True)
+        (template / "project.env").write_text("TYPE=generic\n", encoding="utf-8")
+
+        cls.port = free_port()
+        cls.oc_port = free_port()
+        env = os.environ.copy()
+        for key in list(env):
+            if key.startswith("VIBE") or key.startswith("SANDBOX") or key in (
+                    "TMUX", "TMUX_PANE"):
+                env.pop(key, None)
+        env.update({
+            "VIBE": str(cls.workspace),
+            "VIBE_NO_CONTAINER": "1",
+            "VIBE_UI_PORT": str(cls.port),
+            "VIBE_OPENCODE_PORT": str(cls.oc_port),
+            "VIBE_STATE": str(cls.state),
+            "VIBE_RUNTIME": str(cls.runtime),
+            "VIBE_DATA": str(cls.data),
+            "VIBE_INSTALL": str(toolchain),
+            "HOME": str(cls.home),
+            "TMPDIR": str(cls.root / "tmp"),
+            "TMUX_TMPDIR": str(cls.tmux_dir),
+            "VIBE_CONFIG_FILE": str(cls.home / ".config" / "vibe" / "config.json"),
+            "PYTHONDONTWRITEBYTECODE": "1",
+        })
+        cls.env = env
+        cls.server_log = open(cls.root / "web-server.log", "w", encoding="utf-8")
+        cls.proc = subprocess.Popen(
+            [sys.executable, str(WEB)], env=env,
+            stdout=cls.server_log, stderr=subprocess.STDOUT, text=True)
+        token_file = cls.runtime / "web.token"
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            if token_file.exists():
+                try:
+                    with socket.create_connection(
+                            ("127.0.0.1", cls.port), timeout=0.5):
+                        break
+                except OSError:
+                    pass
+            if cls.proc.poll() is not None:
+                raise AssertionError(
+                    "vibe-web wurde vorzeitig beendet: "
+                    + (cls.root / "web-server.log").read_text(
+                        encoding="utf-8", errors="replace"))
+            time.sleep(0.05)
+        else:
+            raise AssertionError("vibe-web ist nicht erreichbar")
+        cls.token = token_file.read_text(encoding="utf-8").strip()
+        cls.base = f"http://127.0.0.1:{cls.port}"
+        cls.playwright = sync_playwright().start()
+        try:
+            cls.browser = cls.playwright.chromium.launch(headless=True)
+        except Exception as error:  # noqa: BLE001 - Chromium kann fehlen
+            cls.playwright.stop()
+            cls.proc.terminate()
+            cls.proc.wait(timeout=5)
+            cls.server_log.close()
+            cls.tmp.cleanup()
+            raise unittest.SkipTest(
+                "Chromium ist für Playwright nicht verfügbar: " + str(error))
+
+    @classmethod
+    def tearDownClass(cls):
+        try:
+            cls.browser.close()
+            cls.playwright.stop()
+        finally:
+            if cls.proc.poll() is None:
+                cls.proc.terminate()
+                try:
+                    cls.proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    cls.proc.kill()
+                    cls.proc.wait()
+            cls.server_log.close()
+            cls.tmp.cleanup()
+
+    # -------------------------------------------------------------- Helfer
+
+    def setUp(self):
+        # Jeder Fall beginnt mit einem leeren Arbeitsbereich und ohne Demo.
+        shutil.rmtree(self.runtime / DEMO_NAME, ignore_errors=True)
+        self.page_errors = []
+        self.dialogs = []
+        self.context = self.browser.new_context(
+            viewport={"width": 1500, "height": 1100})
+        self.page = self.context.new_page()
+        self.page.on("pageerror",
+                     lambda error: self.page_errors.append(str(error)))
+        self.page.on("dialog", self._on_dialog)
+        self._nav = 0
+        self.post("/api/setup", {"action": "seen"})
+
+    def tearDown(self):
+        self.page.close()
+        self.context.close()
+
+    def _on_dialog(self, dialog):
+        self.dialogs.append(dialog.type + ": " + dialog.message)
+        dialog.accept()
+
+    @property
+    def demo_dir(self):
+        return self.runtime / DEMO_NAME
+
+    def post(self, path, payload):
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.request("POST", path, body=body, headers={
+                "Host": f"127.0.0.1:{self.port}", "X-Token": self.token,
+                "Content-Type": "application/json"})
+            response = conn.getresponse()
+            return response.status, response.read().decode("utf-8", "replace")
+        finally:
+            conn.close()
+
+    def goto_home(self):
+        self._nav += 1
+        self.page.goto(f"{self.base}/?v={self._nav}#t={self.token}")
+        self.page.locator("main#nv-main[data-nv-view='home']").wait_for(
+            state="visible", timeout=25000)
+
+    def set_language(self, language):
+        status, body = self.post("/api/language", {"language": language})
+        self.assertEqual(200, status, "Sprache " + language + ": " + body)
+        self.goto_home()
+
+    def open_home(self):
+        """Leere Startseite mit Demo-Knopf."""
+        self.goto_home()
+        self.page.locator("[data-nv-action='demo-open']").wait_for(
+            state="visible", timeout=25000)
+
+    def open_demo(self):
+        button = self.page.locator("[data-nv-action='demo-open']")
+        button.wait_for(state="visible", timeout=25000)
+        button.click()
+        self.page.locator("main#nv-main[data-nv-view='project']").wait_for(
+            state="visible", timeout=25000)
+        self.page.locator("[data-nv-demo-banner]").wait_for(
+            state="visible", timeout=20000)
+        self.assertIn(DEMO_NAME, self.page.url)
+
+    def ticket_rows(self):
+        store = self.demo_dir / ".vibe" / "tickets.json"
+        doc = json.loads(store.read_text(encoding="utf-8"))
+        return {row["id"]: row for row in doc["tickets"]}
+
+    def done_id(self):
+        return next(tid for tid, row in self.ticket_rows().items()
+                    if row["state"] == "done")
+
+    def start_tour(self):
+        banner = self.page.locator("[data-nv-demo-banner]").first
+        banner.locator("[data-nv-tour-start]").first.click()
+        tour = self.page.locator("[data-nv-tour]").first
+        tour.wait_for(state="visible", timeout=20000)
+        return tour
+
+    def wait_until(self, predicate, timeout=20, message="Bedingung nicht erfüllt"):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if predicate():
+                return
+            self.page.wait_for_timeout(100)
+        self.fail(message)
+
+    def assert_station(self, step):
+        """Jede Tourstation zeigt ihren Ort im echten Dashboard."""
+        if step == 1:  # Projektliste / Startseite
+            visible = (self.page.locator(
+                "main#nv-main[data-nv-view='home']").count() > 0
+                or self.page.locator("[data-nv-projects]").count() > 0
+                or self.page.locator("article[data-nv-project]").count() > 0)
+        elif step == 2:  # Ticketbrett
+            visible = (self.page.locator(
+                "section[data-nv-ppanel='work']").is_visible()
+                or "/work" in self.page.url)
+        elif step == 3:  # Lauf-Ausgabe
+            visible = (self.page.locator(
+                "section[data-nv-ppanel='output']").is_visible()
+                or "/output" in self.page.url)
+        elif step == 4:  # Ergebniskarte des fertigen Tickets
+            card = self.page.locator("[data-nv-result-card]").first
+            visible = card.count() > 0 and card.is_visible()
+            if visible:
+                summary = card.locator("[data-nv-result-summary]").first
+                criteria = card.locator(
+                    "[data-nv-result-block='criteria']").first
+                self.assertTrue(summary.count() > 0)
+                self.assertTrue(criteria.count() > 0)
+                self.assertTrue(summary.inner_text().strip())
+                self.assertTrue(criteria.inner_text().strip())
+        else:  # Einstellungen
+            visible = (self.page.locator(
+                "section[data-nv-ppanel='settings']").is_visible()
+                or "/settings" in self.page.url)
+        self.assertTrue(visible, "Tourstation " + str(step) + " ist nicht sichtbar")
+
+    def assert_clean_page(self):
+        self.assertEqual([], self.page_errors,
+                         "Die Demoansicht erzeugte JavaScript-Fehler")
+
+    # -------------------------------------------------------------- Fälle
+
+    def test_de_create_tour_disabled_actions_and_remove(self):
+        """Vor: leere Startseite. Aktion: Demo anlegen, Tour, Aktionen, Entfernen.
+
+        Erwartung: die deutsche Demo öffnet sich, die fünf Stationen zeigen die
+        echten Orte mit Begriffshilfe, schreibende Aktionen sind deaktiviert und
+        erklärt, und „Demo entfernen“ löscht ausschließlich das Demo-Projekt.
+        """
+        self.set_language("de")
+        self.open_demo()
+
+        marker = json.loads((self.demo_dir / ".vibe" / "demo.json").read_text(
+            encoding="utf-8"))
+        self.assertEqual("de", marker["language"])
+        banner = self.page.locator("[data-nv-demo-banner]").first
+        self.assertTrue(banner.is_visible())
+
+        tour = self.start_tour()
+        for step in (1, 2, 3, 4, 5):
+            node = tour.locator(f"[data-nv-tour-step='{step}']").first
+            node.wait_for(state="visible", timeout=20000)
+            self.assertGreaterEqual(
+                node.locator("[data-nv-term]").count(), 1,
+                "Station " + str(step) + " hat keine Begriffshilfe")
+            self.assertRegex(
+                tour.inner_text(), r"(?<!\d)" + str(step) + r"(?!\d)",
+                "Der Fortschritt nennt Schritt " + str(step) + " nicht")
+            self.assert_station(step)
+            if step < 5:
+                tour.locator("[data-nv-tour-next]").first.click()
+
+        tour.locator("[data-nv-tour-prev]").first.click()
+        self.assertTrue(
+            tour.locator("[data-nv-tour-step='4']").first.is_visible())
+        tour.locator("[data-nv-tour-close]").first.click()
+        self.wait_until(lambda: not self.page.locator("[data-nv-tour]").first.is_visible(),
+                        message="Die Tour lässt sich nicht schließen")
+
+        self.page.goto(self.base + "/#/project/" + DEMO_NAME)
+        for hook in ("[data-nv-run-start]", "[data-nv-action='verify']",
+                     "[data-nv-verify='full']"):
+            button = self.page.locator(hook).first
+            button.wait_for(state="visible", timeout=20000)
+            self.assertTrue(button.is_disabled(), hook + " ist nicht deaktiviert")
+            explanation = button.get_attribute("title") or button.inner_text()
+            self.assertTrue(
+                AGENT_MESSAGE in explanation or READ_ONLY_MESSAGE in explanation,
+                hook + " erklärt die Sperre nicht: " + repr(explanation))
+
+        self.page.goto(self.base + "/#/project/" + DEMO_NAME + "/work")
+        self.page.locator("section[data-nv-ppanel='work']").wait_for(
+            state="visible", timeout=20000)
+        resume = self.page.locator("[data-nv-action='ticket-resume']").first
+        resume.wait_for(state="visible", timeout=20000)
+        self.assertTrue(resume.is_disabled())
+        self.assertTrue(
+            AGENT_MESSAGE in (resume.get_attribute("title") or resume.inner_text()))
+
+        done = self.done_id()
+        toggle = self.page.locator("[data-nv-work-hide-done]")
+        if toggle.count() and toggle.first.is_visible():
+            toggle.first.click()
+        card = self.page.locator(f"article[data-nv-ticket='{done}']").first
+        card.locator("[data-nv-action='ticket-details']").first.click()
+        draft = self.page.locator("[data-nv-action='result-draft']").first
+        draft.wait_for(state="visible", timeout=20000)
+        self.assertTrue(draft.is_disabled())
+        self.assertTrue(
+            AGENT_MESSAGE in (draft.get_attribute("title") or draft.inner_text()))
+
+        self.page.goto(self.base + "/#/project/" + DEMO_NAME)
+        banner = self.page.locator("[data-nv-demo-banner]").first
+        banner.locator("[data-nv-action='demo-remove']").first.click()
+        self.wait_until(lambda: not self.demo_dir.exists(),
+                        message="Das Demo-Verzeichnis wurde nicht gelöscht")
+        self.page.goto(self.base + "/#t=" + self.token)
+        self.wait_until(
+            lambda: self.page.locator(
+                f"article[data-nv-project='{DEMO_NAME}']").count() == 0,
+            message="Das Demo-Projekt erscheint noch in der Projektliste")
+        self.assert_clean_page()
+
+    def test_en_ticket_language_survives_a_switch_to_german(self):
+        """Vor: englische UI. Aktion: Demo anlegen und auf Deutsch umstellen.
+
+        Erwartung: Tour- und UI-Texte wechseln ins Deutsche, die gespeicherten
+        englischen Tickettitel bleiben erhalten, und die Demo erklärt das.
+        """
+        self.set_language("en")
+        self.page.goto(self.base + "/#/setup")
+        self.page.locator("main#nv-main[data-nv-view='setup']").wait_for(
+            state="visible", timeout=25000)
+        self.assertGreaterEqual(
+            self.page.locator("[data-nv-demo-open]").count(), 1,
+            "Der Assistent bietet keinen Demo-Knopf an")
+
+        self.open_home()
+        self.open_demo()
+        self.assertEqual("en", self.page.evaluate("() => document.documentElement.lang"))
+        marker = json.loads((self.demo_dir / ".vibe" / "demo.json").read_text(
+            encoding="utf-8"))
+        self.assertEqual("en", marker["language"])
+        english_titles = {tid: row["title"] for tid, row in self.ticket_rows().items()}
+        english_log = (self.demo_dir / ".vibe" / "demo-run.log").read_text(
+            encoding="utf-8")
+
+        tour = self.start_tour()
+        english_tour = tour.locator("[data-nv-tour-step='1']").first.inner_text()
+        tour.locator("[data-nv-tour-close]").first.click()
+
+        self.set_language("de")
+        self.assertEqual("de", self.page.evaluate("() => document.documentElement.lang"))
+        self.page.goto(self.base + "/#/project/" + DEMO_NAME)
+        banner = self.page.locator("[data-nv-demo-banner]").first
+        banner.wait_for(state="visible", timeout=20000)
+
+        tour = self.start_tour()
+        german_step = tour.locator("[data-nv-tour-step='1']").first
+        german_tour = german_step.inner_text()
+        self.assertNotEqual(english_tour, german_tour,
+                            "Die Tourtexte blieben nach dem Sprachwechsel englisch")
+        self.assertRegex(
+            banner.inner_text() + " " + tour.inner_text(),
+            r"(?i)englisch|english",
+            "Die Demo erklärt nicht, dass die Tickets englisch bleiben")
+        tour.locator("[data-nv-tour-close]").first.click()
+
+        self.assertEqual(english_titles,
+                         {tid: row["title"] for tid, row in self.ticket_rows().items()},
+                         "Die gespeicherten Tickettitel wurden übersetzt")
+        self.assertEqual(
+            english_log,
+            (self.demo_dir / ".vibe" / "demo-run.log").read_text(encoding="utf-8"),
+            "Das gespeicherte Demo-Log wurde beim Sprachwechsel übersetzt")
+        self.assert_clean_page()
+
+    def test_tour_and_banner_do_not_overflow_at_390x844(self):
+        """Vor: 390 × 844 px, Demo in DE und in EN. Aktion: Tour blättern.
+
+        Erwartung: Banner, Tourkarte und ihre Knöpfe brechen in beiden
+        Sprachen um, statt die Seite horizontal überlaufen zu lassen.
+        """
+        self.context.close()
+        self.context = self.browser.new_context(
+            viewport={"width": 390, "height": 844},
+            is_mobile=True, has_touch=True)
+        self.page = self.context.new_page()
+        self.page.on("pageerror",
+                     lambda error: self.page_errors.append(str(error)))
+        self.page.on("dialog", self._on_dialog)
+
+        def overflow():
+            return self.page.evaluate("""() => {
+              const bad = [];
+              const sels = ['[data-nv-demo-banner]', '[data-nv-tour]',
+                            '[data-nv-demo-banner] button', '[data-nv-tour] button'];
+              for (const sel of sels) {
+                document.querySelectorAll(sel).forEach((node) => {
+                  const box = node.getBoundingClientRect();
+                  if (box.width && (box.right > window.innerWidth + 1
+                                    || box.left < -1)) {
+                    bad.push(sel + ':' + Math.round(box.left)
+                             + '..' + Math.round(box.right));
+                  }
+                  if (node.scrollWidth > node.clientWidth + 2) {
+                    bad.push(sel + ':scroll');
+                  }
+                });
+              }
+              if (document.documentElement.scrollWidth > window.innerWidth + 2) {
+                bad.push('document:scroll');
+              }
+              return bad;
+            }""")
+
+        # Neue Anlage je Sprache: die Demo-Texte stammen aus dem Datenpaket
+        # der Anlegesprache und bleiben bei einem späteren Wechsel erhalten.
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                self.set_language(language)
+                self.post("/api/demo", {"action": "remove"})
+                shutil.rmtree(self.demo_dir, ignore_errors=True)
+                self.open_home()
+                self.open_demo()
+                self.assertEqual(
+                    language,
+                    self.page.evaluate("() => document.documentElement.lang"))
+                marker = json.loads(
+                    (self.demo_dir / ".vibe" / "demo.json").read_text(
+                        encoding="utf-8"))
+                self.assertEqual(language, marker["language"])
+
+                tour = self.start_tour()
+                for step in (1, 2, 3, 4, 5):
+                    node = tour.locator(f"[data-nv-tour-step='{step}']").first
+                    node.wait_for(state="visible", timeout=20000)
+                    self.assertEqual(
+                        [], overflow(),
+                        language + ": Horizonteller Überlauf auf Tourstation "
+                        + str(step))
+                    if step < 5:
+                        tour.locator("[data-nv-tour-next]").first.click()
+                tour.locator("[data-nv-tour-close]").first.click()
+        self.assert_clean_page()
+
+
+if __name__ == "__main__":
+    unittest.main()

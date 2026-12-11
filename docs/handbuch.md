@@ -152,6 +152,16 @@ Titel, Ziel und mindestens ein Akzeptanzkriterium (eine Zeile pro Kriterium). �
 
 Drei Sätze erklären vorab: Der Agent arbeitet in einem eigenen Arbeitsordner und Branch, die Prüfungen laufen automatisch, und am Ende wird zusammengeführt (Merge oder Pull Request). „Run starten“ setzt voraus, dass OpenCode bereit ist und mindestens ein Projekt existiert. Ist die Verifikation nicht konfiguriert, startet der Run nicht: Die Meldung nennt `VERIFY_PACKAGE`/`VERIFY_FULL` in `.vibe/project.env` und verlinkt auf die Projekteinstellungen. Nach dem Start öffnet sich das Register „Ausgabe“ mit dem Live-Log und einer Erklärung der drei Phasen: Run (der Agent bearbeitet das Paket), Verifikation (die Prüfungen laufen gegen das Ergebnis) und Integration (Merge oder Pull Request).
 
+## Demo-Projekt
+
+„Demo ansehen“ im Einrichtungsassistenten oder auf der leeren Startseite legt ohne KI-Zugang ein Beispielprojekt `demo-vibe` im Laufzeitbereich an (`GET/POST /api/demo`). Es enthält fünf fiktive Tickets in verschiedenen Zuständen, einen abgeschlossenen Beispiel-Lauf mit Protokoll und eine fertige Ergebniskarte. Die Demo braucht weder installiertes OpenCode noch Netzwerk und ruft kein Modell auf.
+
+Das Demo-Projekt ist nur lesbar. Aktionen, die einen Agenten starten oder Daten ändern würden, sind deaktiviert und erklären warum: „In der Demo startet kein echter Lauf.“ bzw. „Das Demo-Projekt ist schreibgeschützt.“ Schreibzugriffe beschränken sich auf das Demo-Projekt selbst; andere Projekte, Entwicklungsordner und gemeinsame Laufzeitdateien bleiben unberührt.
+
+„Tour starten“ führt durch fünf Stationen: Projektliste, Ticketbrett, Run-Ausgabe, Ergebniskarte und Einstellungen. Jede Station nutzt die Begriffshilfe aus dem Glossar.
+
+Beim Anlegen übernimmt die Demo die aktuelle Oberflächensprache. Demo-Tickets und Beispiel-Log sind Inhalte und bleiben in dieser Anlegesprache gespeichert; ein späterer Sprachwechsel übersetzt nur Tour- und Oberflächentexte. Die Demo erklärt das. „Demo entfernen“ löscht ausschließlich das Demo-Projekt.
+
 ## Schlüsseltresor
 
 API-Schlüssel für Modellanbieter liegen verschlüsselt im Tresor `<Zustand>/keys.json` (AES-GCM, Dateirechte 0600). Der 32-Byte-Tresorschlüssel kommt aus dem OS-Schlüsselbund (Linux: `secret-tool`) oder aus der Umgebungsvariable `VIBE_KEYS_VAULT_KEY` (Base64). Ist beides nicht verfügbar, erklärt die Oberfläche das im Einrichtungsschritt und verweist hierher; ohne Tresorschlüssel kann kein Schlüssel gespeichert werden.

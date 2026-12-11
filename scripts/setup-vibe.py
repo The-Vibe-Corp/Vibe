@@ -83,6 +83,8 @@ PACKAGE_FILES = (
     "vibe_guide.py",
     # GH-293: Klartext-Ergebnis je Arbeitspaket (deterministische Karte + Entwurf).
     "vibe_results.py",
+    # GH-295: Lesbares Demo-Projekt ohne Modellzugang.
+    "vibe_demo.py",
     "vibe_questions.py",
     "vibe_autonomous.py",
     "vibe_cli.py",
@@ -119,6 +121,8 @@ WEB_FILES = (
     # GH-294: Begriffshilfe mit Glossardaten und Glossarseite sowie die
     # Fehlerkarten mit stabilen Fehlerklassen.
     "nova-glossary.js", "nova-errors.js",
+    # GH-295: Demo-Knopf, Tour und schreibgeschützte Demo-Aktionen.
+    "nova-demo.js",
     # ES-Module der Sprachdateien und der aufgeteilten Nova-Dateien.
     "i18n-core.js", "i18n-en-1.js", "i18n-en-2.js", "i18n-de-1.js", "i18n-de-2.js",
     "nova-core-base.js", "nova-core-shell.js",
@@ -729,6 +733,12 @@ def _install_sources(kit):
             if source.is_file():
                 yield source.relative_to(kit).as_posix(), source, False
     yield "models.json", Path(kit) / "data" / "models.json", False
+    demo = Path(kit) / "data" / "demo"
+    if demo.is_dir():
+        # GH-295: Die Sprachpakete der Demo liegen installiert unter
+        # ``<install>/demo`` und werden von vibe_paths.demo_data gefunden.
+        for source in sorted(demo.glob("*.json")):
+            yield f"demo/{source.name}", source, False
 
 
 def build_install_plan(kit, vibe_root, mode="update", timestamp=None, runner=None):

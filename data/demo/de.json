@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "language": "de",
+  "tickets": [
+    {
+      "id": "AP1",
+      "title": "Idee: Ticketbrett mit Filtern",
+      "type": "feature",
+      "state": "draft",
+      "description": "Ein fiktives Ticket für die Demo. Es zeigt einen Entwurf, bevor die Arbeit beginnt.",
+      "created": "2026-01-05T09:00:00+00:00",
+      "updated": "2026-01-05T09:00:00+00:00"
+    },
+    {
+      "id": "AP2",
+      "title": "Spaltenüberschriften kürzen",
+      "type": "task",
+      "state": "open",
+      "description": "Ein fiktives Ticket für die Demo. Es wartet offen auf die nächste freie Zeit.",
+      "created": "2026-01-05T09:05:00+00:00",
+      "updated": "2026-01-05T09:20:00+00:00"
+    },
+    {
+      "id": "AP3",
+      "title": "Leere Spalten freundlich erklären",
+      "type": "task",
+      "state": "in-progress",
+      "description": "Ein fiktives Ticket für die Demo. Es ist gerade in Arbeit.",
+      "created": "2026-01-05T09:10:00+00:00",
+      "updated": "2026-01-05T09:30:00+00:00"
+    },
+    {
+      "id": "AP4",
+      "title": "Druckansicht vorbereiten",
+      "type": "task",
+      "state": "blocked",
+      "description": "Ein fiktives Ticket für die Demo. Es wartet auf eine Entscheidung im Beispielprojekt.",
+      "blocked_reason": "Die Beispieldaten sind noch nicht abgestimmt.",
+      "created": "2026-01-05T09:15:00+00:00",
+      "updated": "2026-01-05T09:40:00+00:00"
+    },
+    {
+      "id": "AP5",
+      "title": "Ticketbrett als Beispiel zeigen",
+      "type": "feature",
+      "state": "done",
+      "description": "Ein fiktives, abgeschlossenes Ticket für die Demo.\n\n## Akzeptanzkriterien\n\n- [x] Fünf Beispiel-Tickets zeigen alle Statusspalten.\n- [x] Die Demo bleibt ohne Modellzugriff lesbar.\n- [x] Ein fertiger Lauf und eine Ergebniskarte sind sichtbar.\n",
+      "commit": "a1b2c3d",
+      "test": "python3 -m unittest tests.unit.test_ticketboard -v",
+      "commits": 2,
+      "files": [
+        "src/ticketbrett.py",
+        "tests/unit/test_ticketboard.py"
+      ],
+      "created": "2026-01-05T09:20:00+00:00",
+      "updated": "2026-01-05T09:45:00+00:00"
+    }
+  ],
+  "results": {
+    "AP5": "Die Demo zeigt das Ticketbrett mit fünf fiktiven Tickets und einer fertigen Ergebniskarte. Es wurden keine Modelle aufgerufen und keine Dateien außerhalb des Demo-Projekts verändert."
+  },
+  "run": {
+    "id": "demo-run-1",
+    "state": "finished",
+    "started": "2026-01-05T09:40:00+00:00",
+    "ended": "2026-01-05T09:42:00+00:00",
+    "exit_code": 0,
+    "note": "Beispiellauf ohne Modellzugriff: Tickets gesichtet, Nachweis geprüft, Demo beendet.",
+    "log": [
+      "Demo-Lauf gestartet (ohne Modellzugriff).",
+      "Ticket AP5: Akzeptanzkriterien gelesen.",
+      "Nachweis a1b2c3d: zwei Änderungen gefunden.",
+      "Prüfbefehl ausgeführt: python3 -m unittest tests.unit.test_ticketboard -v",
+      "Ergebnis: 4 Tests bestanden.",
+      "Demo-Lauf beendet."
+    ]
+  }
+}

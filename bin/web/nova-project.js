@@ -18,6 +18,9 @@ import './nova-project-verify.js';
 NV.views.project = async function project(context, token) {
   var name = String(context.name || '');
   var enc = encodeURIComponent(name);
+  /* GH-295: Der Name genügt, um das Demo-Projekt zu erkennen. Der
+     Schreibschutz greift damit schon, bevor die Projektdaten geladen sind. */
+  var isDemo = !!(window.NV && NV.demo && NV.demo.isProject(name));
   var tabs = ['overview', 'work', 'output', 'assistant', 'settings'];
   var active = tabs.indexOf(context.tab) >= 0 ? context.tab : 'overview';
 
@@ -181,8 +184,12 @@ NV.views.project = async function project(context, token) {
     el('div', {class: 'nv-skeleton'}),
     el('div', {class: 'nv-skeleton nv-skeleton-short'}),
     el('div', {class: 'nv-skeleton'}));
-  document.getElementById('nv-main').replaceChildren(hero, tabBar, loading,
+  var demoMain = document.getElementById('nv-main');
+  demoMain.replaceChildren(hero, tabBar, loading,
     panels.overview, panels.work, panels.output, panels.assistant, panels.settings);
+  /* GH-295: Held und Prüfmenü stehen synchron; die Sperre gilt deshalb
+     sofort und nicht erst nach der Netzwerkantwort. */
+  if (isDemo && window.NV && NV.demo) NV.demo.lock(demoMain);
 
   /* Feature-Bereiche stehen mit ihren Hook-Karten sofort im DOM (auch bevor
      die API-Antworten da sind); nach dem Laden ersetzen die echten Karten
@@ -250,6 +257,15 @@ NV.views.project = async function project(context, token) {
   }
 
   loading.remove();
+  /* GH-295: Banner und Sperren entstehen aus dem Projektnamen; die
+     API-Antwort (``demo``) ist dafür nicht nötig, damit die Erklärung auch
+     bei einem Ladefehler steht. */
+  if (isDemo) {
+    var demoBanner = NV.demo.banner(name, token);
+    if (demoBanner) demoMain.insertBefore(demoBanner, demoMain.firstChild);
+  } else if (window.NV && NV.demo) {
+    NV.demo.release(demoMain);
+  }
   var data = view.data;
   var running = !!(view.run && view.run.running) || !!data.running;
   pill.setAttribute('data-state', running ? 'running' : 'stopped');
@@ -551,6 +567,9 @@ NV.views.project = async function project(context, token) {
   if (troubleshooting) panels.settings.append(troubleshooting);
 
   if (!NV.stale(token)) panels[active].removeAttribute('hidden');
+  /* GH-295: Nach dem Aufbau aller Panels sperren. So sind auch die erst
+     später erzeugten Aktionsknöpfe (Boardkarten, Prüfmenü) erfasst. */
+  if (isDemo && window.NV && NV.demo) NV.demo.lock(demoMain);
   NV.refreshBell();
 };
 

@@ -30,6 +30,7 @@ from vibe import (
     opencode_client,
     vibe_agents,
     vibe_autonomous,
+    vibe_demo,
     vibe_github,
     vibe_guide,
     vibe_harness,
@@ -364,9 +365,35 @@ def result_info(vibe, name, tid):
     if record is None:
         raise ValueError("Unbekanntes Arbeitspaket: " + str(tid))
     runtime = vibe_paths.current().runtime
-    status = vibe_results.agent_status(path, name=name, log_dir=runtime)
+    is_demo = vibe_demo.is_demo_project(name)
     run_record = vibe_runs.RunRegistry(runtime).latest(project=path) or {}
-    run_log_path = run_record.get("log") or vibe.logpath(name)
+    demo_run = {} if run_record or not is_demo else vibe_demo.run_record()
+    if is_demo:
+        # GH-295: Die Demo startet keinen Ergebnis-Agenten; keine tmux-Abfrage.
+        status = {"session": "", "running": False, "log": "", "log_tail": []}
+    else:
+        status = vibe_results.agent_status(path, name=name, log_dir=runtime)
+    if demo_run:
+        run_log_path = vibe_demo.run_log_path()
+        run_view = {
+            "state": demo_run.get("state") or "finished",
+            "error_class": "",
+            "error_detail": "",
+            "note": demo_run.get("note") or "",
+            "exit_code": demo_run.get("exit_code", 0),
+            "log_tail": run_log_tail(run_log_path),
+        }
+    else:
+        run_log_path = run_record.get("log") or vibe.logpath(name)
+        run_view = {
+            "state": run_record.get("state") or "",
+            "error_class": run_record.get("error_class") or "",
+            "error_detail": run_record.get("error_detail") or "",
+            "note": run_record.get("note") or "",
+            "exit_code": run_record.get("exit_code"),
+            # Originalmeldung für den Detailbereich (roh, die UI bereinigt).
+            "log_tail": run_log_tail(run_log_path),
+        }
     return {
         "ok": True,
         "project": name,
@@ -384,16 +411,9 @@ def result_info(vibe, name, tid):
         "criteria": vibe_results.parse_criteria(record.get("description") or ""),
         "summary": vibe_results.read_summary(path, record.get("id")),
         # ON-6 (GH-294): Laufzustand für die Ergebnis-Karte. Ohne Register-
-        # eintrag bleiben alle Felder leer bzw. ``None``.
-        "run": {
-            "state": run_record.get("state") or "",
-            "error_class": run_record.get("error_class") or "",
-            "error_detail": run_record.get("error_detail") or "",
-            "note": run_record.get("note") or "",
-            "exit_code": run_record.get("exit_code"),
-            # Originalmeldung für den Detailbereich (roh, die UI bereinigt).
-            "log_tail": run_log_tail(run_log_path),
-        },
+        # eintrag bleiben alle Felder leer bzw. ``None``; die Demo liefert
+        # ihren fertigen Beispiel-Lauf aus dem Demo-Projekt (GH-295).
+        "run": run_view,
         "agent": {
             "session": status["session"],
             "running": status["running"],

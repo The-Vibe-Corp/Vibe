@@ -3444,3 +3444,101 @@ html[data-animations="on"] .nv-chat-panel {
   margin: 0 0 var(--nv-space-2);
   font-size: .95rem;
 }
+
+/* ---------- GH-295: Demo-Banner, Tour und Schreibschutz ---------- */
+.nv-demo-banner {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.nv-demo-banner-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--nv-space-2);
+  margin-bottom: var(--nv-space-2);
+}
+.nv-demo-banner-head h3 { margin: 0; font-size: 1.05rem; }
+.nv-demo-banner p { max-width: 60rem; }
+.nv-demo-banner-actions {
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: var(--nv-space-3);
+}
+.nv-demo-banner-actions .nv-btn {
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+  min-height: var(--nv-control-h-md);
+  padding-top: var(--nv-space-1);
+  padding-bottom: var(--nv-space-1);
+}
+.nv-demo-banner [data-nv-demo-language-note] {
+  margin: var(--nv-space-2) 0 0;
+  overflow-wrap: anywhere;
+}
+
+.nv-tour {
+  position: fixed;
+  z-index: 95;
+  left: 50%;
+  bottom: var(--nv-space-5);
+  transform: translateX(-50%);
+  box-sizing: border-box;
+  width: min(92vw, 560px);
+  max-width: calc(100vw - 2 * var(--nv-space-3));
+  max-height: min(80vh, 640px);
+  overflow: auto;
+  padding: var(--nv-space-4);
+  background: var(--nv-surface);
+  color: var(--nv-text);
+  border: 1px solid var(--nv-border-strong);
+  border-radius: var(--nv-radius-lg);
+  box-shadow: var(--nv-shadow);
+  overflow-wrap: anywhere;
+}
+.nv-tour[hidden] { display: none; }
+.nv-tour-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--nv-space-2);
+}
+.nv-tour-head h3 { margin: 0; font-size: 1.05rem; }
+.nv-tour-head .nv-btn { flex: 0 0 auto; }
+.nv-tour-progress {
+  margin: var(--nv-space-2) 0;
+  font-weight: 600;
+  color: var(--nv-muted);
+}
+.nv-tour-step { min-width: 0; }
+.nv-tour-step h4 { margin: 0 0 var(--nv-space-2); }
+.nv-tour-step p { margin: 0 0 var(--nv-space-2); }
+.nv-tour-term { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--nv-space-1); }
+.nv-tour-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--nv-space-2);
+  margin-top: var(--nv-space-3);
+}
+.nv-tour-actions .nv-btn {
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+  min-height: var(--nv-control-h-md);
+}
+
+@media (max-width: 480px) {
+  .nv-tour {
+    bottom: var(--nv-space-2);
+    width: calc(100vw - 2 * var(--nv-space-2));
+    max-width: calc(100vw - 2 * var(--nv-space-2));
+    padding: var(--nv-space-3);
+  }
+  .nv-tour-actions { justify-content: stretch; }
+  .nv-tour-actions .nv-btn { flex: 1 1 8rem; }
+  .nv-demo-banner-actions .nv-btn { flex: 1 1 10rem; }
+}

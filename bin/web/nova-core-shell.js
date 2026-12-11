@@ -71,6 +71,13 @@ function render() {
     RENDER_TOKEN++;
     var token = RENDER_TOKEN;
     var main = document.getElementById('nv-main');
+    /* GH-295: Der Demo-Schreibschutz gilt nur für die Demo-Projektansicht.
+       Beim Wechsel in eine andere Ansicht wird der Beobachter gelöst; die
+       Demo-Projektansicht selbst setzt ihn nach dem Laden neu. */
+    if (window.NV && NV.demo
+        && !(context.view === 'project' && NV.demo.isProject(context.name))) {
+      NV.demo.release(main);
+    }
     main.setAttribute('data-nv-view', context.view);
     document.querySelectorAll('[data-nv-nav]').forEach(function (button) {
       if (button.getAttribute('data-nv-nav') === context.view) {
