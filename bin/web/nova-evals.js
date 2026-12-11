@@ -243,6 +243,8 @@ function nvEvalLoadCosts(panel, token) {
     'data-nv-action': 'cost-prices'}, tr('Preise bearbeiten'));
   panel.replaceChildren(
     nvEvalSection(tr('Kostenübersicht'), [
+      el('p', {class: 'nv-term-hint'}, tr('Begriffshilfe: '),
+        NV.termOnce('model')),
       el('div', {class: 'nv-toolbar'}, openPrices), currencyHint, empty,
       summary, tableWrap
     ]),

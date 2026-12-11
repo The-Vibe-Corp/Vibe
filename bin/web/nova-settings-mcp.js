@@ -37,7 +37,10 @@ async function fillMcp(section, token) {
     tr('Hinzufügen'));
   var head = nvActions();
   head.append(add);
-  section.append(head,
+  section.append(
+    el('p', {class: 'nv-term-hint'}, tr('Begriffshilfe: '),
+      NV.termOnce('mcp')),
+    head,
     el('div', {class: 'nv-filter-bar'}, searchWrap, scopeFilter), list);
   scopeFilter.addEventListener('change', applyFilter);
 

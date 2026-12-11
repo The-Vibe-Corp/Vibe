@@ -52,6 +52,13 @@ except ImportError:  # pragma: no cover - unvollständige Installation
     vibe_teams = None
     vibe_tickets = None
 
+# GH-294: Ältere Werkzeugketten kennen das Laufregister-Modul nicht. Ohne es
+# bleibt nur die Klassenprüfung aus; der Lauf selbst funktioniert weiter.
+try:
+    from vibe import vibe_runs
+except ImportError:  # pragma: no cover - Installation ohne vibe_runs
+    vibe_runs = None
+
 # B17: Produktivpfade gehören ausschließlich in den UI-/Service-Prozess.
 # Agenten und Prüfungen erhalten eine bereinigte Umgebung; Laufsteuerung wie
 # VIBE_LOGNAME bleibt erhalten. Der Laufzeitordner wird dereferenziert, damit
@@ -227,6 +234,10 @@ class RunSummary:
     stream_filter: list[str] = field(default_factory=lambda: ["cat"])
     server_args: list[str] = field(default_factory=lambda: ["--standalone"])
     baseline: str = ""
+    # ON-6 (GH-294): Stabile Fehlerklasse des Laufs für den Abschluss. Sie
+    # stammt aus der Agentenklassifikation oder aus einem Signalende.
+    error_class: str = ""
+    error_detail: str = ""
 
 
 @dataclass(frozen=True)
@@ -1009,7 +1020,15 @@ def external_end(sig, code, config):
     _restore_signal_defaults()
     try:
         tee(config, "ABBRUCH: Lauf extern beendet (Signal %s)." % sig)
-        register_finish(config, code, "ended", "extern beendet (Signal %s)" % sig, only_live=True)
+        register_finish(
+            config,
+            code,
+            "ended",
+            "extern beendet (Signal %s)" % sig,
+            only_live=True,
+            error_class="signal",
+            error_detail=str(sig),
+        )
     finally:
         # The agent group must end even if the log/registry write fails or the
         # tmux pty is already gone.
@@ -1084,7 +1103,7 @@ def register_start(config):
     return output
 
 
-def register_finish(config, code, state, note="", only_live=False):
+def register_finish(config, code, state, note="", only_live=False, error_class="", error_detail=""):
     if not os.path.isfile(config.runs_py) or not config.run_id:
         return
     arguments = [
@@ -1100,6 +1119,10 @@ def register_finish(config, code, state, note="", only_live=False):
     ]
     if note:
         arguments.extend(["--note", note])
+    if error_class:
+        arguments.extend(["--error-class", error_class])
+    if error_detail:
+        arguments.extend(["--error-detail", str(error_detail)])
     if only_live:
         arguments.append("--only-live")
     _run_logged(config, _python(config.bin_dir, config.runs_py, *arguments))
@@ -3982,6 +4005,11 @@ def _package_run_attempts(config, state, summary):
         outcome = "exhausted"
     else:
         outcome = "retry"
+    if outcome == "finished":
+        # Ein erfolgreicher Versuch beendet den Fehlerzustand des Laufs; sonst
+        # zeigte die Oberfläche nach einer Erholung weiter eine Fehlerkarte.
+        summary.error_class = ""
+        summary.error_detail = ""
     return AttemptResult(
         outcome=outcome,
         agent_rc=agent_rc,
@@ -4446,6 +4474,14 @@ def _package_classify_retry(config, state, summary, attempt):
             str(attempt.log_start_line),
         ),
     )
+    known_classes = getattr(vibe_runs, "ERROR_CLASSES", None)
+    final_class = (
+        error_class
+        if error_class
+        and error_class != "ok"
+        and (known_classes is None or error_class in known_classes)
+        else ""
+    )
     if error_class in ("quota", "auth"):
         if error_class == "quota":
             block_reason_value = (
@@ -4456,6 +4492,10 @@ def _package_classify_retry(config, state, summary, attempt):
                 "Anmeldung/Autorisierung bei %s fehlgeschlagen; der Lauf hält sofort an."
                 % state.package_id
             )
+        # Nur ein endgültiger Abbruch hinterlässt eine Fehlerklasse. Eine
+        # Zwischenwiederholung darf keinen Fehler für den ganzen Lauf setzen.
+        if final_class:
+            summary.error_class = final_class
         _block_package(config, summary, state.package_id, block_reason_value)
         return RetryResult(action="break", error_class=error_class, block_reason=block_reason_value)
     _write_raw("\a\a\a")
@@ -4467,6 +4507,8 @@ def _package_classify_retry(config, state, summary, attempt):
             "Wiederholungslimit erreicht, von Hand prüfen)."
             % (state.package_id, config.tries_per_item, config.max_retries),
         )
+        if final_class:
+            summary.error_class = final_class
         record_block(summary, state.package_id, "Agentenfehler (%s)" % error_class)
         summary.skip = summary.skip + "," + state.package_id
         return RetryResult(action="break", error_class=error_class)
@@ -4560,7 +4602,13 @@ def _main(argv):
         preflight = preflight_with_assist(config, "start", "")
         if preflight.returncode != 0:
             tee(config, "ABBRUCH: Preflight nicht bestanden. Es wurde kein Arbeitspaket gestartet.")
-            register_finish(config, 2, "blocked")
+            register_finish(
+                config,
+                2,
+                "blocked",
+                error_class=summary.error_class,
+                error_detail=summary.error_detail,
+            )
             return 2
         config = replace(config, base_branch=git.symbolic_ref_short(config.project))
         _install_signal_handlers(config)
@@ -4616,7 +4664,13 @@ def _main(argv):
             tee(config, "PAUSE: Pause angefordert. Kein weiteres Arbeitspaket gestartet.")
         if summary.stop == 1:
             report(config, summary)
-            register_finish(config, 1, "blocked")
+            register_finish(
+                config,
+                1,
+                "blocked",
+                error_class=summary.error_class,
+                error_detail=summary.error_detail,
+            )
             tee(
                 config,
                 "ABBRUCH: Der Lauf ist blockiert. Siehe Abschlussbericht und Protokoll %s."
@@ -4625,7 +4679,13 @@ def _main(argv):
             return 1
         if summary.paused == 1:
             report(config, summary)
-            register_finish(config, 0, "paused")
+            register_finish(
+                config,
+                0,
+                "paused",
+                error_class=summary.error_class,
+                error_detail=summary.error_detail,
+            )
             _write_raw("\a")
             tee(
                 config,
@@ -4649,7 +4709,13 @@ def _main(argv):
                 summary.block_reason = block_reason_value
                 record_block(summary, "INTEGRATION", block_reason_value)
                 report(config, summary)
-                register_finish(config, 1, "blocked")
+                register_finish(
+                    config,
+                    1,
+                    "blocked",
+                    error_class=summary.error_class,
+                    error_detail=summary.error_detail,
+                )
                 tee(config, "ABBRUCH: %s" % block_reason_value)
                 return 1
         tee(config, "=== Abschlussprüfung ===", config.verify_log)
@@ -4659,12 +4725,24 @@ def _main(argv):
         tee(config, summary.verify_output, config.verify_log)
         if summary.verify_rc == 0:
             report(config, summary)
-            register_finish(config, 0, "finished")
+            register_finish(
+                config,
+                0,
+                "finished",
+                error_class=summary.error_class,
+                error_detail=summary.error_detail,
+            )
             _write_raw("\a")
             tee(config, "FERTIG: Abnahme bestanden. Jetzt selbst auf dem Zielgerät prüfen.")
             return 0
         report(config, summary)
-        register_finish(config, summary.verify_rc, "failed")
+        register_finish(
+            config,
+            summary.verify_rc,
+            "failed",
+            error_class=summary.error_class,
+            error_detail=summary.error_detail,
+        )
         tee(
             config,
             "Noch Lücken (oder Durchgangsgrenze erreicht), Prüfung Exit-Code %s. "

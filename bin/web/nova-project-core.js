@@ -282,7 +282,8 @@ function nvpSuggestId(rows, prefix) {
 
 /* ---------- Held + Lauf-Pille ---------- */
 
-function nvpStartRunPoll(name, token, pill, stopButton, runButton, baseBusy) {
+function nvpStartRunPoll(name, token, pill, stopButton, runButton, baseBusy,
+    syncError) {
   if (nvpRunTimer) { clearInterval(nvpRunTimer); nvpRunTimer = null; }
   /* GH-133: Ein externer Start/Stopp schreibt die Paketzustände im Store um.
      Nur beim Übergang wird die Arbeitsansicht neu aus dem Backend gelesen;
@@ -300,6 +301,7 @@ function nvpStartRunPoll(name, token, pill, stopButton, runButton, baseBusy) {
       var running = !!(status && status.running);
       pill.setAttribute('data-state', running ? 'running' : 'stopped');
       pill.textContent = String(running ? tr('läuft') : tr('gestoppt'));
+      if (typeof syncError === 'function') syncError(status);
       if (stopButton) stopButton.hidden = !running;
       /* GH-108: Ein aktiver Lauf sperrt „Arbeit starten“; die Sperre hängt am
          Zustand, nicht nur am Attribut, damit ein Klick nie doppelt startet. */

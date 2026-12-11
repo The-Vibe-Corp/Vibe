@@ -27,6 +27,7 @@ function route() {
     if (head === 'activity') return {view: 'activity'};
     if (head === 'setup') return {view: 'setup', step: parts[1] || null};
     if (head === 'evaluations') return {view: 'evaluations'};
+    if (head === 'glossary') return {view: 'glossary'};
     if (head === 'settings') return {view: 'settings'};
   } catch (e) { /* defekter Hash fällt auf home zurück */ }
   return {view: 'home'};
@@ -413,9 +414,22 @@ function liveRows(pulseData) {
   });
   ((p && p.failed) || []).forEach(function (item) {
     var name = String((item && item.name) || '');
+    var run = (item && item.run) || {};
+    var cls = String(run.error_class || '');
+    if (cls && typeof NV.errorText === 'function' && NV.ERROR_HELP[cls]) {
+      var vars = NV.errorVars(cls, run);
+      rows.push({key: 'failed:' + name,
+        text: NV.errorText(cls, vars),
+        sub: String(run.run_id || ''),
+        raw: String(run.log_tail || run.note || ''),
+        href: NV.errorTarget(cls, {name: name}),
+        action: NV.errorAction(cls, vars),
+        errorClass: cls});
+      return;
+    }
     rows.push({key: 'failed:' + name,
       text: tr('Lauf fehlgeschlagen') + ': ' + name,
-      sub: String(((item && item.run) || {}).run_id || ''),
+      sub: String(run.run_id || ''),
       href: '#/project/' + encodeURIComponent(name) + '/output'});
   });
   ((p && p.running) || []).forEach(function (item) {
@@ -483,7 +497,8 @@ function renderBell(pulseData) {
           NV.questions.openInbox();
         }}}, tr('Antworten')));
     } else if (row.href) {
-      main.append(el('a', {class: 'nv-bell-link', href: row.href}, tr('Öffnen')));
+      main.append(el('a', {class: 'nv-bell-link', href: row.href},
+        String(row.action || tr('Öffnen'))));
     }
     list.append(el('div', {class: 'nv-bell-row nv-bell-live',
       'data-nv-live-item': '', 'data-nv-live-key': row.key}, main,

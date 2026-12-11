@@ -2795,6 +2795,33 @@
    ],
    "datum": "2026-12-11",
    "grund": "GH-293 (ON-5 Klartext-Ergebnis je Arbeitspaket, Oberflaeche): bin/web/nova-project-actions.js ergaenzt im Ticketdetail die Karte Ergebnis mit vier festen Bloecken (Klartext-Status samt Uebernahme-Hinweis und nie erledigt fuer blockierte Tickets, Aenderungen mit Commit-/Dateizahl, gekuerzter Liste und sicherem PR-Link, Akzeptanzkriterien mit Haken/Kreuz und Nachweisgrenzen, Kosten aus /api/costs inklusive unbekanntem Preis) sowie Zusammenfassungsentwurf mit Uebernehmen/Verwerfen und sprachabhaengigem Agentenstart. bin/web/i18n.js enthaelt den vollstaendigen DE/EN-Block; bin/web/nova.css gestaltet die Bloecke umbruchfaehig ohne horizontalen Ueberlauf. Groesse und SHA-256 der geaenderten Dateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-294",
+   "dateien": [
+    "bin/web/index.html",
+    "bin/web/nova-agents.js",
+    "bin/web/nova-core-shell.js",
+    "bin/web/nova-errors.js",
+    "bin/web/nova-evals.js",
+    "bin/web/nova-glossary.js",
+    "bin/web/nova-project-actions.js",
+    "bin/web/nova-project-core.js",
+    "bin/web/nova-project.js",
+    "bin/web/nova-settings-mcp.js",
+    "bin/web/nova-settings-teams.js",
+    "bin/web/nova-setup.js",
+    "bin/web/nova-widgets.js",
+    "bin/web/nova.css",
+    "scripts/setup-vibe.py",
+    "src/vibe/vibe_runner.py",
+    "src/vibe/vibe_runs.py",
+    "src/vibe/vibe_services.py",
+    "src/vibe/vibe_tmux.py",
+    "src/vibe/vibe_web.py"
+   ],
+   "datum": "2026-12-11",
+   "grund": "GH-294 (Begriffshilfe und verstaendliche Fehler): Die neuen Dateien bin/web/nova-glossary.js und bin/web/nova-errors.js liefern die Begriffshilfe ueber NV.term samt Glossarseite und die Fehlerkarten mit stabilen Fehlerklassen; die uebrigen Aenderungen binden beide in Startseite, Glocke, Projekt-Held, Ticket-Ergebnis und Einrichtungszustand ein und reichen error_class/error_detail vom Lauf bis zur Oberflaeche durch. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert, die neuen Dateien aufgenommen."
   }
  ],
  "files": [
@@ -2849,9 +2876,9 @@
    "sha256": "3383b97b6b9a8c3e9435eb0d543eb24855f34ed42b964beee10027df822a126c"
   },
   {
-   "bytes": 4918,
+   "bytes": 5042,
    "path": "bin/web/index.html",
-   "sha256": "3b50bac8a68e0d53b824675810a1c60f56b00393a8164464309e0201af35857f"
+   "sha256": "c1d41dfcfdf7570dfe478b6525dda2d5e7557c21546402fc3b3ff6050ba51936"
   },
   {
    "bytes": 8567,
@@ -2859,9 +2886,9 @@
    "sha256": "25ec1850cdd7923d7d480d73a03d8f8e2430b961d6695868c28a51e07b5ce180"
   },
   {
-   "bytes": 44322,
+   "bytes": 44340,
    "path": "bin/web/nova-agents.js",
-   "sha256": "b889d59d7ebd83cdc1691606f0e3d27b7c3761f5f21acaceae907a04ea6e4071"
+   "sha256": "676da852d068332af2ab7041601c27c37c177fb7df1d07e1db745d569dbf84e9"
   },
   {
    "bytes": 410,
@@ -2879,9 +2906,9 @@
    "sha256": "a04b62994b3fab4d76b7b6fefe6b2091684c75a1c3e2cf662f6aedd2c7106bc4"
   },
   {
-   "bytes": 35037,
+   "bytes": 35611,
    "path": "bin/web/nova-core-shell.js",
-   "sha256": "154aa3c6ce7bcd26604c82a63b87340daa4435c6c885db85b2e68b8daa5cbce1"
+   "sha256": "b326d9d94dc9482c5c7c5f5f991cfaa1c2a720d2cfaaee45233e3eb9d1dfb6b0"
   },
   {
    "bytes": 424,
@@ -2889,9 +2916,19 @@
    "sha256": "f2e2811c97466cefec7451c44cd1186eabf216b26cb03415fa208e71ff957594"
   },
   {
-   "bytes": 44579,
+   "bytes": 14415,
+   "path": "bin/web/nova-errors.js",
+   "sha256": "f9742d032911035a442d3b5820069a389962b1a34e528ea802e2092e6ff39376"
+  },
+  {
+   "bytes": 44672,
    "path": "bin/web/nova-evals.js",
-   "sha256": "dd9fc1a933b2cc33acf8c8123f5cb27beafee4d3347eddda20ddf3315691cf95"
+   "sha256": "83f10c4a289b6e184f464769e1cc3d66aedfe4f34dade29c101a8991f90e9518"
+  },
+  {
+   "bytes": 10321,
+   "path": "bin/web/nova-glossary.js",
+   "sha256": "a6ede6505a2646d2c0b22f00ae288105d06fc27175534af421d3069fb2143e7a"
   },
   {
    "bytes": 18134,
@@ -2909,14 +2946,14 @@
    "sha256": "8e2982dc0a1ae12db6e12fa323822c941d49a570d39c201bb82433dde888abbe"
   },
   {
-   "bytes": 60157,
+   "bytes": 61527,
    "path": "bin/web/nova-project-actions.js",
-   "sha256": "d82c5a782f7b5f72c56b4bc7159c60263af5d488d5d8cea5ab9f5afe82877e03"
+   "sha256": "52eb3e154078b2013612ca866f4ef940711e04322eb17a102f7dfd005caf272a"
   },
   {
-   "bytes": 15543,
+   "bytes": 15620,
    "path": "bin/web/nova-project-core.js",
-   "sha256": "f4d47fc6e0645b295758fda39487623e802cba6bd22f15c06bd750941b33de79"
+   "sha256": "4995afcabf48d3afef450b102038f5ecb59f3c673ba8dcdb6e74875fa9c07ac7"
   },
   {
    "bytes": 8510,
@@ -2939,9 +2976,9 @@
    "sha256": "f33f2b145f73644ca6e9fb67b736d67b1a7f24e945551518948d3ab19b5ef275"
   },
   {
-   "bytes": 37388,
+   "bytes": 39097,
    "path": "bin/web/nova-project.js",
-   "sha256": "740fbf643ab78f8aedca92747821482584eb9291e89c1b240f6d0b177ce57063"
+   "sha256": "1be11a27c99c84e131f931c0fe8d23f7eb29d376a7a77c42134d189ee6efa4e2"
   },
   {
    "bytes": 44735,
@@ -2949,14 +2986,14 @@
    "sha256": "dea9c19513186b2078e6b317cdea156e5abe0d51548befc347a8b8fdfac6f464"
   },
   {
-   "bytes": 29662,
+   "bytes": 29754,
    "path": "bin/web/nova-settings-mcp.js",
-   "sha256": "eaff6cbbf6ea0eaaad627ed7bc3a236142054c5be7f58fe4d808c47e910efaa5"
+   "sha256": "3bdab2548267b46f77d7b3a101f895287a31f377a0797a005346b41e435f4ff6"
   },
   {
-   "bytes": 22599,
+   "bytes": 22616,
    "path": "bin/web/nova-settings-teams.js",
-   "sha256": "e2bdcbfeedc92840ecaf0272ab7ef6dbba6da01e0c54c5391ea477aca63a4fcc"
+   "sha256": "034c5ac602c6b7ab8bdba65c5e7097fd6bb17a4d7c60d3cd667f98128149caef"
   },
   {
    "bytes": 302,
@@ -2964,19 +3001,19 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 142862,
+   "bytes": 143576,
    "path": "bin/web/nova-setup.js",
-   "sha256": "c8467b09d9688df5ba1b12817c024af301009196fdd1770c2a7fb8ed99b37b41"
+   "sha256": "79bd5bca285ccc016744bfcc0a1f1c09b5983dd7679e0c262f49fd102d425a4a"
   },
   {
-   "bytes": 36051,
+   "bytes": 39460,
    "path": "bin/web/nova-widgets.js",
-   "sha256": "7584556a9bc4a0a612e3eaf8d94fd4826d5a48a02403d9e1d4f1a3e4b94ef0eb"
+   "sha256": "c79ca08d54246aad6afb6e71a26e735a2af623f923845e891baffe863c1eb023"
   },
   {
-   "bytes": 121755,
+   "bytes": 125321,
    "path": "bin/web/nova.css",
-   "sha256": "8b8a26d890e14e0093383aa83a255e5ece7d07fb7c56ff7d415e467213d9fbc4"
+   "sha256": "3b3a228181acb24383247a0d2e2dc84d22b0109fef334ef5b6cd868e14871684"
   },
   {
    "bytes": 332,
@@ -2999,9 +3036,9 @@
    "sha256": "9f317b2f8adaefc5763a28350baf5ec6f9502886e70133e233ad7a012ed9a881"
   },
   {
-   "bytes": 82915,
+   "bytes": 83076,
    "path": "scripts/setup-vibe.py",
-   "sha256": "11c44bd10b22b53e65f91a3d52f5c52a30237f15e51a5a094089921950572c08"
+   "sha256": "9a4c0745b8372eec22849e8fdb051ea7d7ee950965fba5712cdaf7e4a37ead60"
   },
   {
    "bytes": 377,
@@ -3169,9 +3206,9 @@
    "sha256": "41331b88bbc32a5a929467d34c4475cc8713b8e32aaf46621fe3ffaf79aee869"
   },
   {
-   "bytes": 161474,
+   "bytes": 164063,
    "path": "src/vibe/vibe_runner.py",
-   "sha256": "395899c6c296800bc271096f977352c15ac45ac66da573694f174fc020e608a6"
+   "sha256": "4c89e60d93284b001d76265d5e3cd8e28eb2c65dbf7f637dfeeb063d9e208746"
   },
   {
    "bytes": 5287,
@@ -3184,9 +3221,9 @@
    "sha256": "f7996a6e4d86ee48d5f90be1decea7af31c44e4424209a2be52dda66d60b89af"
   },
   {
-   "bytes": 83471,
+   "bytes": 85811,
    "path": "src/vibe/vibe_runs.py",
-   "sha256": "6e7de23ec6d5d9d04562b016ce0eb9deeef42e89e416a079106e8f8dd82178a1"
+   "sha256": "87f73113234d2c54fa363d15a5b485dabcc93279cb2f66e3b3858c46f370d582"
   },
   {
    "bytes": 59360,
@@ -3194,9 +3231,9 @@
    "sha256": "df999f6ae110edf31efdc73191c7fb84eb756a9593e61629e8c848a4b21969bf"
   },
   {
-   "bytes": 30186,
+   "bytes": 31638,
    "path": "src/vibe/vibe_services.py",
-   "sha256": "7230210eb23a2ccbf3337e4556466ee7a519bc3fe8bbe45267dd90de027cc180"
+   "sha256": "026be9a214e2b57dd3c85d7af2afc06361c4a885943d36410e0c0017d84e3d6e"
   },
   {
    "bytes": 11504,
@@ -3229,9 +3266,9 @@
    "sha256": "fcc00004ebdfebde11ed46fb9d9749f19cb7850e31e352088ad82c5fb6d4135e"
   },
   {
-   "bytes": 11732,
+   "bytes": 12054,
    "path": "src/vibe/vibe_tmux.py",
-   "sha256": "1b61d90316e108df7167a9b5c6def831b6cdbc9037eb43954b09279e8563aea2"
+   "sha256": "4364fff8d676cb31674a6cf56f15de5f967a7d56e24c9af0f1390a2bb669d10f"
   },
   {
    "bytes": 11635,
@@ -3254,9 +3291,9 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "bytes": 173878,
+   "bytes": 174849,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "a51bb329514cdafebaf19d4d4164a13a9f0c4009bd76c1f0dd41582fd347af9f"
+   "sha256": "c153d1dc226d81eef57316028fec283f8b2c23f234d528817ef349a203c42717"
   },
   {
    "bytes": 359,

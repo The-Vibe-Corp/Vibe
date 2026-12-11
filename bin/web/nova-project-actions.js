@@ -419,9 +419,17 @@ function nvpResultUsable(data) {
   if (!data || typeof data !== 'object') return false;
   return ['id', 'state', 'updated', 'commit', 'test', 'pr_url',
     'blocked_reason', 'waiting_note', 'changes', 'criteria', 'summary',
-    'agent'].some(function (key) {
+    'agent', 'run'].some(function (key) {
     return data[key] !== undefined && data[key] !== null;
   });
+}
+
+/* Inhaltsform der Ergebnis-Antwort: das GET liefert den Stand direkt, das
+   POST-Ergebnis kapselt ihn unter ``result``. Beides wird gleich behandelt. */
+function nvpResultPayload(answer) {
+  if (answer && typeof answer === 'object' && answer.result
+      && typeof answer.result === 'object') return answer.result;
+  return answer;
 }
 
 function nvpResultCard(name, token, row) {
@@ -466,9 +474,12 @@ function nvpResultCard(name, token, row) {
   var actions = el('div', {class: 'nv-row nv-result-actions'},
     draftButton, applyButton, discardButton);
 
+  var runErrorNode = el('div', {class: 'nv-result-run-error',
+    'data-nv-result-run-error': '', hidden: ''});
   var card = el('section', {class: 'nv-card nv-result-card',
     'data-nv-result-card': ''},
   el('h3', {}, tr('Ergebnis')),
+  runErrorNode,
   statusBlock, changesBlock, criteriaBlock, costBlock,
   summaryNode, draftNode, actions);
 
@@ -486,7 +497,7 @@ function nvpResultCard(name, token, row) {
       api('/api/result?name=' + encodeURIComponent(name)
         + '&id=' + encodeURIComponent(id)).then(function (answer) {
         if (NV.stale(token)) { stopPolling(); return; }
-        var next = answer && answer.result ? answer.result : (answer || null);
+        var next = nvpResultPayload(answer) || null;
         var usable = nvpResultUsable(next);
         if (usable) state.result = next;
         var result = state.result || {};
@@ -691,12 +702,36 @@ function nvpResultCard(name, token, row) {
     draftButton.disabled = !!running || draftStarting;
   }
 
+  /* GH-294: Der Laufzustand gehört zum letzten Lauf, nicht zum Paket. Die
+     Überschrift macht diese Zuordnung sichtbar. */
+  function drawResultRun() {
+    var data = state.result || {};
+    var run = data.run && typeof data.run === 'object' ? data.run : {};
+    var cls = String(run.error_class || '');
+    if (!cls || typeof NV.errorCard !== 'function' || !NV.ERROR_HELP[cls]) {
+      runErrorNode.hidden = true;
+      runErrorNode.replaceChildren();
+      return;
+    }
+    var note = String(run.note || '');
+    var tail = String(run.log_tail || '');
+    runErrorNode.hidden = false;
+    runErrorNode.replaceChildren(
+      el('h4', {class: 'nv-result-run-title'}, tr('Letzter Lauf')),
+      NV.errorCard(cls, {
+        name: name,
+        vars: NV.errorVars(cls, {error_detail: run.error_detail || ''}),
+        raw: tail || note, original: note, note: note
+      }));
+  }
+
   function drawAll() {
     drawStatus();
     drawChanges();
     drawCriteria();
     drawCost();
     drawSummaryDraft();
+    drawResultRun();
   }
 
   function requestResult(body) {
@@ -767,7 +802,7 @@ function nvpResultCard(name, token, row) {
   Promise.allSettled([resultRequest, costRequest]).then(function (outcome) {
     clearTimeout(guard);
     state.result = outcome[0].status === 'fulfilled'
-      && outcome[0].value ? outcome[0].value : null;
+      && outcome[0].value ? nvpResultPayload(outcome[0].value) : null;
     state.costs = outcome[1].status === 'fulfilled'
       && outcome[1].value ? outcome[1].value : null;
     drawAll();

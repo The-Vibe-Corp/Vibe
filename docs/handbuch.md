@@ -450,6 +450,34 @@ wird abgelehnt („Auswahl nicht gespeichert.“); die Ansicht zeigt immer den
 tatsächlich persistierten Zustand (`harness.json`), nicht den lokalen
 Wunschzustand. Das CLI `vibe harness use` bleibt unverändert.
 
+## Glossar und Begriffshilfe
+
+Fachbegriffe sind in der Oberfläche gepunktet unterstrichen. Ein Hover oder
+Tastaturfokus öffnet die Erklärung; Klick, Antippen sowie Enter und Leertaste
+schalten sie um, Escape schließt sie. Jede Erklärung verlinkt mit „Mehr im
+Glossar“ auf die Glossarseite im Dashboard (`#/glossary`). Pro Ansicht ist nur
+das erste Vorkommen eines Begriffs markiert. Die Oberfläche und die
+Glossarseite sind auf Deutsch und Englisch verfügbar; die englische
+Dokumentation steht in `docs/GLOSSARY.md`.
+
+| Begriff | Erklärung |
+| --- | --- |
+| Harness | Das Programm, das die KI-Modelle ansteuert und im Projekt arbeitet. Vibe nutzt aktuell OpenCode. |
+| OpenCode | Ein Programm für KI-gestütztes Programmieren. Vibe startet und überwacht es. |
+| Anbieter | Die Firma, bei der du KI-Modelle nutzt, z. B. über einen API-Schlüssel. |
+| API-Schlüssel | Ein geheimer Zugangscode, mit dem OpenCode bei deinem Anbieter Modelle nutzen darf. |
+| Modell | Das KI-Modell, das die Arbeit ausführt. Es unterscheidet sich in Qualität, Geschwindigkeit und Preis. |
+| Agent | Eine Rolle mit festen Anweisungen, z. B. Programmierer oder Prüfer. |
+| Team | Eine Zusammenstellung von Agenten, optional mit eigenem Modell je Agent. |
+| Arbeitspaket | Eine abgegrenzte Aufgabe mit Ziel und Akzeptanzkriterien. |
+| Run | Ein Durchlauf, in dem ein Agent ein Arbeitspaket bearbeitet. |
+| Runner | Der Teil von Vibe, der Pakete, Arbeitsordner, Prüfungen und Abschluss koordiniert. |
+| Worktree | Ein eigener Arbeitsordner für ein Paket, damit dein Hauptstand unberührt bleibt. |
+| Verifikation und Gate | Automatische Prüfungen, die bestanden sein müssen, bevor ein Paket als fertig gilt. |
+| MCP | Eine Schnittstelle, über die Agenten zusätzliche Werkzeuge nutzen können. |
+| Sandbox | Eine Schutzgrenze, die dem Agenten nur das Schreiben in erlaubten Ordnern erlaubt. |
+| Pull Request und Merge | Der Vorschlag, die Änderung zu übernehmen, und die tatsächliche Übernahme. |
+
 ## Beenden und Daten
 
 - Dashboard: Knopf im Dashboard oder `vibe ui stop`.

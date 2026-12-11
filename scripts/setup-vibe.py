@@ -116,6 +116,9 @@ WEB_FILES = (
     "nova-evals.js",
     # F33: Combobox-Widget und Logo/Favicon (auch als /static/vibe.svg ausgeliefert).
     "nova-widgets.js", "vibe.svg",
+    # GH-294: Begriffshilfe mit Glossardaten und Glossarseite sowie die
+    # Fehlerkarten mit stabilen Fehlerklassen.
+    "nova-glossary.js", "nova-errors.js",
     # ES-Module der Sprachdateien und der aufgeteilten Nova-Dateien.
     "i18n-core.js", "i18n-en-1.js", "i18n-en-2.js", "i18n-de-1.js", "i18n-de-2.js",
     "nova-core-base.js", "nova-core-shell.js",

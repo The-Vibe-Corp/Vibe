@@ -70,7 +70,7 @@ function nvTeamsView(host, token) {
       renderList();
     }});
   var toolbar = el('div', {class: 'nv-toolbar nv-teams-toolbar'},
-    el('h2', {class: 'nv-page-title'}, tr('Teams')),
+    el('h2', {class: 'nv-page-title'}, NV.termOnce('team', 'Teams')),
     el('div', {'data-nv-team-search-wrap': ''}, searchBox),
     el('button', {class: 'nv-btn nv-primary', type: 'button',
       'data-nv-action': 'team-new', on: {click: function () { openEditor(null); }}},

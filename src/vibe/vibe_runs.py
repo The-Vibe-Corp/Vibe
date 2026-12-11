@@ -29,8 +29,9 @@ Aufruf aus ``bin/vibe`` und ``bin/vibe-run.sh``:
   vibe_runs.py key <projekt> <laufzeit> [bevorzugt]
   vibe_runs.py start --runtime R --project P --name N --key K --agent A
                      [--session S] [--log L] [--verify-log V] [--id ID]
-                     [--state S]
+                     [--state S] [--error-class C] [--error-detail D]
   vibe_runs.py finish --runtime R --id ID [--exit-code N] [--state finished]
+                      [--note N] [--error-class C] [--error-detail D]
   vibe_runs.py rotate <logdatei> [--max-bytes N] [--keep N]
 """
 
@@ -74,6 +75,10 @@ DEFAULT_MAX_BYTES = 5 * 1024 * 1024
 DEFAULT_KEEP = 3
 LIVE_STATES = ("starting", "running")
 STATES = ("starting", "running", "finished", "stopped", "paused", "failed", "ended", "blocked")
+# ON-6 (GH-294): Stabile Fehlerklassen. Die Oberfläche übersetzt ausschließlich
+# über diese Schlüssel, nie über angezeigten Text. ``opencode_version`` ist die
+# vorhandene ON-2-Klasse für eine unlesbare OpenCode-Version.
+ERROR_CLASSES = ("auth", "quota", "network", "other", "signal", "opencode_version")
 # AP19: Session-Register. Die Kennung ist zugleich Datei- und Sitzungsname;
 # deshalb gilt dieselbe strenge Zeichenklasse wie für Laufschlüssel.
 SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -102,6 +107,14 @@ SESSION_STATES = {
 def clean_key(text):
     """Bildet aus einem beliebigen Namen einen Datei- und Sitzungsschlüssel."""
     return re.sub(r"[^A-Za-z0-9_-]", "_", str(text or ""))
+
+
+def clean_error_class(value):
+    """Leere Klasse bleibt leer; ein unbekannter Wert ist ein Fehler."""
+    text = str(value or "")
+    if text and text not in ERROR_CLASSES:
+        raise ValueError(f"Unbekannte Fehlerklasse: {text!r}")
+    return text
 
 
 def digest(path):
@@ -1134,8 +1147,15 @@ class RunRegistry:
         verify_log="",
         run_id=None,
         state="running",
+        error_class="",
+        error_detail="",
     ):
-        """Legt einen Lauf an oder aktualisiert ihn (gleiche ID = gleicher Lauf)."""
+        """Legt einen Lauf an oder aktualisiert ihn (gleiche ID = gleicher Lauf).
+
+        ``error_class`` und ``error_detail`` werden nur nicht-leer gespeichert;
+        eine unbekannte Klasse lehnt das Register mit ``ValueError`` ab.
+        """
+        error_class = clean_error_class(error_class)
         record = {
             "id": run_id or new_run_id(key),
             "project": str(project),
@@ -1150,21 +1170,37 @@ class RunRegistry:
             "pid": os.getpid(),
             "exit_code": None,
         }
+        if error_class:
+            record["error_class"] = error_class
+        if error_detail:
+            record["error_detail"] = str(error_detail)
         with self._locked():
             runs = [item for item in self._read() if item.get("id") != record["id"]]
             runs.append(record)
             self._write(runs)
         return dict(record)
 
-    def finish(self, run_id, exit_code=None, state="finished", note="", only_live=False):
+    def finish(
+        self,
+        run_id,
+        exit_code=None,
+        state="finished",
+        note="",
+        only_live=False,
+        error_class="",
+        error_detail="",
+    ):
         """Beendet einen Lauf; ein unbekannter Lauf bleibt unbekannt (None).
 
-        ``note`` wird nur gespeichert, wenn er nicht leer ist. ``only_live``
-        lässt bereits beendete Einträge unverändert (V-026): Ein Signal darf
-        einen abgeschlossenen Lauf nicht nachträglich umdeuten.
+        ``note``, ``error_class`` und ``error_detail`` werden nur gespeichert,
+        wenn sie nicht leer sind; ein leerer Wert entfernt das Feld. Eine
+        unbekannte Fehlerklasse lehnt das Register mit ``ValueError`` ab.
+        ``only_live`` lässt bereits beendete Einträge unverändert (V-026): Ein
+        Signal darf einen abgeschlossenen Lauf nicht nachträglich umdeuten.
         """
         if state not in STATES:
             raise ValueError(f"Unbekannter Laufzustand: {state!r}")
+        error_class = clean_error_class(error_class)
         with self._locked():
             runs = self._read()
             found = None
@@ -1181,6 +1217,14 @@ class RunRegistry:
                     record["note"] = str(note)
                 else:
                     record.pop("note", None)
+                if error_class:
+                    record["error_class"] = error_class
+                else:
+                    record.pop("error_class", None)
+                if error_detail:
+                    record["error_detail"] = str(error_detail)
+                else:
+                    record.pop("error_detail", None)
                 found = dict(record)
                 changed = True
             if changed:
@@ -1842,6 +1886,13 @@ def _state(value):
     return value
 
 
+def _error_class(value):
+    try:
+        return clean_error_class(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
+
+
 def build_parser():
     """Argumentkatalog für Kommandozeilenaufrufe des Registrier-Skripts."""
     parser = argparse.ArgumentParser(
@@ -1865,6 +1916,8 @@ def build_parser():
     start.add_argument("--verify-log", default="")
     start.add_argument("--id", default="")
     start.add_argument("--state", type=_state, default="running")
+    start.add_argument("--error-class", type=_error_class, default="")
+    start.add_argument("--error-detail", default="")
 
     finish = sub.add_parser("finish", help="Lauf beenden")
     finish.add_argument("--runtime", required=True)
@@ -1872,6 +1925,8 @@ def build_parser():
     finish.add_argument("--exit-code", type=int, default=None)
     finish.add_argument("--state", type=_state, default="finished")
     finish.add_argument("--note", default="")
+    finish.add_argument("--error-class", type=_error_class, default="")
+    finish.add_argument("--error-detail", default="")
     finish.add_argument(
         "--only-live",
         action="store_true",
@@ -2000,6 +2055,8 @@ def main(argv=None):
             verify_log=args.verify_log,
             run_id=args.id or None,
             state=args.state,
+            error_class=args.error_class,
+            error_detail=args.error_detail,
         )
         print(record["id"])
         return 0
@@ -2010,6 +2067,8 @@ def main(argv=None):
             state=args.state,
             note=args.note,
             only_live=args.only_live,
+            error_class=args.error_class,
+            error_detail=args.error_detail,
         )
         if record is None:
             print(f"Unbekannter Lauf: {args.id}", file=sys.stderr)

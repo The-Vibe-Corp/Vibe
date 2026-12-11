@@ -657,7 +657,10 @@ NV.views.setup = function setup(context, token) {
   });
 
   var root = el('section', {class: 'nv-setup', 'data-nv-setup': ''},
-    title, progress, tablist, panel, runArea);
+    title, progress,
+    el('p', {class: 'nv-term-hint'}, tr('Begriffshilfe: '),
+      NV.termOnce('harness')),
+    tablist, panel, runArea);
 
   function updateTabs() {
     NV_SETUP_STEPS.forEach(function (id) {
@@ -1194,7 +1197,20 @@ NV.views.setup = function setup(context, token) {
       var original = openCodeOriginal('opencode',
         data.original && data.original.opencode);
       if (original) nodes.push(original);
-      nodes.push(openCodeActions(openCodeRefreshButton()));
+      /* GH-294: Die unlesbare Version ist die stabile Klasse
+         ``opencode_version``. Die Kartenaktion löst denselben Reload aus wie
+         „Neu prüfen“, statt den Schritt zu verlassen. */
+      var versionCode = String(data.state_code || '');
+      if ((versionCode === 'opencode_unknown_version'
+          || versionCode === 'opencode_unreadable'
+          || versionCode === '') && typeof NV.errorCard === 'function') {
+        nodes.push(NV.errorCard('opencode_version', {
+          raw: data.original && data.original.opencode,
+          onAction: loadOpenCode
+        }));
+      } else {
+        nodes.push(openCodeActions(openCodeRefreshButton()));
+      }
       return nodes;
     }
     if (overall === 'C') {

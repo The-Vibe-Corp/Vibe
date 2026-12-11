@@ -1009,3 +1009,96 @@ NV.stateBadge = function (options) {
   return el('span', {class: 'nv-state-badge', 'data-nv-state-badge': '',
     'data-on': String(on)}, label);
 };
+
+/* GH-294 — Begriffshilfe: Fachbegriff mit Tooltip.
+ *
+ * ``NV.term(key)`` liefert ``span.nv-term[data-nv-term][tabindex=0]`` mit
+ * sichtbarem, übersetztem Label und einem eingebetteten
+ * ``span.nv-term-tip[role=tooltip]``. Der Tooltip hängt über
+ * ``aria-describedby`` an einer eindeutigen ID (``nv-term-<n>``) und enthält
+ * die übersetzte Definition sowie den Link „Mehr im Glossar“. Er erscheint
+ * bei Hover und Fokus; Klick, Enter und Leertaste schalten ``[data-open]``,
+ * Escape schließt. Auf schmalen Geräten liegt der Tooltip als feste,
+ * zentrierte Fläche am unteren Rand, damit er nicht aus dem Viewport läuft.
+ *
+ * ``NV.termOnce(key)`` markiert nur das erste Vorkommen je Render. Die
+ * Markierung hängt an ``RENDER_TOKEN``; ``NV.resetTerms()`` setzt sie
+ * ausdrücklich zurück. ``labelKey`` erlaubt eine grammatisch passende
+ * Beschriftung (z. B. „Agenten“), ohne einen zweiten Begriff einzuführen.
+ */
+var NV_TERM_SEQUENCE = 0;
+var NV_TERM_ONCE = {token: null, seen: null};
+
+function nvTermLabel(key, labelKey) {
+  var labels = window.NV_GLOSSARY_LABELS || {};
+  var label = labelKey == null ? labels[key] : labelKey;
+  if (label == null || label === '') label = key;
+  return label;
+}
+
+NV.term = function (key, labelKey) {
+  var labels = window.NV_GLOSSARY_LABELS || {};
+  var definitions = window.NV_GLOSSARY || {};
+  var label = nvTermLabel(key, labelKey);
+  var definition = definitions[key];
+  if (!definition) return el('span', {class: 'nv-term-plain'}, tr(label));
+
+  NV_TERM_SEQUENCE += 1;
+  var tipId = 'nv-term-' + NV_TERM_SEQUENCE;
+  var tip = el('span', {class: 'nv-term-tip', id: tipId, role: 'tooltip'},
+    el('span', {class: 'nv-term-def'}, tr(definition)),
+    el('a', {class: 'nv-term-link', href: '#/glossary'}, tr('Mehr im Glossar')));
+  var node = el('span', {class: 'nv-term', 'data-nv-term': key,
+    tabindex: '0', 'aria-describedby': tipId}, tr(label), tip);
+
+  function open() {
+    node.removeAttribute('data-dismissed');
+    node.setAttribute('data-open', '');
+  }
+  function close(dismiss) {
+    node.removeAttribute('data-open');
+    if (dismiss) node.setAttribute('data-dismissed', '');
+  }
+
+  node.addEventListener('click', function (event) {
+    if (event.target && event.target.closest
+        && event.target.closest('a')) return;
+    if (node.hasAttribute('data-open')) {
+      close(true);
+      if (document.activeElement === node) node.blur();
+    } else {
+      open();
+    }
+  });
+  node.addEventListener('keydown', function (event) {
+    if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+      event.preventDefault();
+      if (node.hasAttribute('data-open')) close(true);
+      else open();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      close(true);
+    }
+  });
+  node.addEventListener('blur', function () {
+    node.removeAttribute('data-dismissed');
+  });
+  return node;
+};
+
+NV.resetTerms = function (token) {
+  NV_TERM_ONCE.token = token == null ? window.RENDER_TOKEN : token;
+  NV_TERM_ONCE.seen = {};
+};
+
+NV.termOnce = function (key, labelKey) {
+  var token = window.RENDER_TOKEN;
+  if (NV_TERM_ONCE.token !== token || !NV_TERM_ONCE.seen) {
+    NV.resetTerms(token);
+  }
+  if (NV_TERM_ONCE.seen[key]) {
+    return el('span', {class: 'nv-term-plain'}, tr(nvTermLabel(key, labelKey)));
+  }
+  NV_TERM_ONCE.seen[key] = true;
+  return NV.term(key, labelKey);
+};

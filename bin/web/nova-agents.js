@@ -183,7 +183,7 @@ function nvAgentList(data, token, wanted, host) {
       renderList();
     }});
   var toolbar = el('div', {class: 'nv-toolbar nv-agents-toolbar'},
-    el('h2', {class: 'nv-page-title'}, tr('Agenten')),
+    el('h2', {class: 'nv-page-title'}, NV.termOnce('agent', 'Agenten')),
     el('div', {'data-nv-agent-search': ''}, searchBox),
     el('button', {class: 'nv-btn nv-primary', type: 'button',
       'data-nv-action': 'agent-new', on: {click: showWizard}}, tr('Neuer Agent')));
