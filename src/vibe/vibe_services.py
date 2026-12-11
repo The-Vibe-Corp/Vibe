@@ -37,6 +37,7 @@ from vibe import (
     vibe_packages,
     vibe_paths,
     vibe_results,
+    vibe_runs,
     vibe_teams,
     vibe_tickets,
     vibe_verify_scripts,
@@ -98,6 +99,26 @@ def tail(path, n=120):
     with open(path, "rb") as handle:
         data = handle.read()[-60000:]
     return strip_ansi(data.decode("utf-8", "replace")).splitlines()[-n:]
+
+
+# ON-6 (GH-294): Die Fehlerkarte zeigt die Originalmeldung aus dem Laufprotokoll
+# im Detailbereich. Begrenzt auf die letzten Zeilen und eine feste Zeichenzahl,
+# damit die Antwort klein bleibt.
+RUN_LOG_TAIL_LINES = 40
+RUN_LOG_TAIL_LIMIT = 8000
+
+
+def run_log_tail(path, lines=RUN_LOG_TAIL_LINES, limit=RUN_LOG_TAIL_LIMIT):
+    """Letzte Protokollzeilen eines Laufs als Text für die Fehlerkarte.
+
+    Die Datei ist Rohmeldung ohne Auswertung; die Oberfläche bereinigt die
+    Anzeige. Eine unlesbare Datei ergibt einen leeren Text statt eines Fehlers.
+    """
+    try:
+        text = "\n".join(tail(path, lines))
+    except OSError:
+        return ""
+    return text[-limit:] if limit and len(text) > limit else text
 
 
 def _git_info_lock(name):
@@ -344,6 +365,8 @@ def result_info(vibe, name, tid):
         raise ValueError("Unbekanntes Arbeitspaket: " + str(tid))
     runtime = vibe_paths.current().runtime
     status = vibe_results.agent_status(path, name=name, log_dir=runtime)
+    run_record = vibe_runs.RunRegistry(runtime).latest(project=path) or {}
+    run_log_path = run_record.get("log") or vibe.logpath(name)
     return {
         "ok": True,
         "project": name,
@@ -360,6 +383,17 @@ def result_info(vibe, name, tid):
         "changes": vibe_results.change_summary(path, record, runtime),
         "criteria": vibe_results.parse_criteria(record.get("description") or ""),
         "summary": vibe_results.read_summary(path, record.get("id")),
+        # ON-6 (GH-294): Laufzustand für die Ergebnis-Karte. Ohne Register-
+        # eintrag bleiben alle Felder leer bzw. ``None``.
+        "run": {
+            "state": run_record.get("state") or "",
+            "error_class": run_record.get("error_class") or "",
+            "error_detail": run_record.get("error_detail") or "",
+            "note": run_record.get("note") or "",
+            "exit_code": run_record.get("exit_code"),
+            # Originalmeldung für den Detailbereich (roh, die UI bereinigt).
+            "log_tail": run_log_tail(run_log_path),
+        },
         "agent": {
             "session": status["session"],
             "running": status["running"],

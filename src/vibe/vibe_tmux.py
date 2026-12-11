@@ -234,6 +234,11 @@ def run_state(name):
         "log": (record or {}).get("log") or logpath(name),
         "verify_log": (record or {}).get("verify_log") or logpath(name, "verify"),
         "exit_code": (record or {}).get("exit_code"),
+        # ON-6 (GH-294): Stabile Fehlerklasse, -detail und Klartext-Hinweis
+        # für die Fehlerkarte; ohne Registereintrag bleiben alle leer.
+        "error_class": (record or {}).get("error_class", ""),
+        "error_detail": (record or {}).get("error_detail", ""),
+        "note": (record or {}).get("note", ""),
     }
 
 

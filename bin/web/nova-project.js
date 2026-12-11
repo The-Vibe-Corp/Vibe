@@ -69,6 +69,8 @@ NV.views.project = async function project(context, token) {
     heroRow = el('div', {class: 'nv-row'},
       el('h2', {class: 'nv-page-title', 'data-nv-project-title': ''}, name),
       pill, branch, typeBadge),
+    el('p', {class: 'nv-term-hint'}, tr('Begriffshilfe: '),
+      NV.termOnce('worktree')),
     /* GH-142: Die Kopf-Aktionen bleiben in einer Zeile, stehen aber nach
        Zweck gruppiert: Laufsteuerung, Prüfmenü und Anlegen. Die Wrapper
        tragen weiterhin dieselben Hooks und dieselbe Reihenfolge. */
@@ -98,6 +100,11 @@ NV.views.project = async function project(context, token) {
           nvpOpenTicketForm(name, token, {mode: 'feedback', type: 'feedback',
             rows: feedback});
         }))));
+  /* GH-294: Die Fehlerkarte des letzten Laufs sitzt im Held und bleibt dort
+     auch beim Pollen sichtbar, bis der nächste Lauf einen anderen Zustand
+     meldet. */
+  var heroError = el('div', {class: 'nv-hero-error', 'data-nv-hero-error': ''});
+  hero.append(heroError);
 
   /* GH-128: Der eine Issues-Sync steht in der Header-Aktionszeile und wird
      erst nach dem Laden sichtbar, wenn das Projekt den Sync per Opt-in
@@ -127,6 +134,25 @@ NV.views.project = async function project(context, token) {
     } else if (!active && badge) {
       badge.remove();
     }
+  }
+
+  /* GH-294: Der Laufstatus nennt seine Fehlerklasse. Die Karte erklärt sie
+     und führt mit einer Aktion in den passenden Schritt. */
+  function nvpSyncHeroError(status) {
+    var cls = String((status && status.error_class) || '');
+    if (!cls || typeof NV.errorCard !== 'function' || !NV.ERROR_HELP[cls]) {
+      heroError.replaceChildren();
+      heroError.hidden = true;
+      return;
+    }
+    var note = String((status && status.note) || '');
+    var tail = String((status && status.log_tail) || '');
+    heroError.hidden = false;
+    heroError.replaceChildren(NV.errorCard(cls, {
+      name: name,
+      vars: NV.errorVars(cls, {error_detail: (status && status.error_detail) || ''}),
+      raw: tail || note, original: note, note: note
+    }));
   }
 
   var tabBar = el('div', {class: 'nv-tabs', role: 'tablist'});
@@ -176,9 +202,18 @@ NV.views.project = async function project(context, token) {
 
   var view = {};
   try {
+    /* GH-294: Der Laufzustand ist klein und unabhängig von den übrigen
+       Ansichtsdaten. Die Fehlerkarte erscheint deshalb schon, sobald diese
+       eine Antwort vorliegt, statt auf den langsamsten Detailaufruf zu warten. */
+    var runStateRequest = api('/api/run-state?name=' + enc);
+    runStateRequest.then(function (status) {
+      if (NV.stale(token)) return;
+      view.run = status || {};
+      nvpSyncHeroError(view.run);
+    }, function () { /* Der gemeinsame Aufruf unten meldet den Fehler. */ });
     var requests = [
       api('/api/project?name=' + enc),
-      api('/api/run-state?name=' + enc),
+      runStateRequest,
       api('/api/project-agents?name=' + enc),
       /* GH-226: Teamwahl und effektive Modelle des Projekts. */
       api('/api/project-team?name=' + enc),
@@ -240,7 +275,9 @@ NV.views.project = async function project(context, token) {
   setAttrTx(runButton, 'title', running
     ? 'Ein Lauf ist bereits aktiv' : 'Startet die Arbeit am Projekt');
   var sessionsBusy = nvpSessionsBusy(view.sessions);
-  nvpStartRunPoll(name, token, pill, stopButton, runButton, sessionsBusy);
+  nvpSyncHeroError(view.run);
+  nvpStartRunPoll(name, token, pill, stopButton, runButton, sessionsBusy,
+    nvpSyncHeroError);
 
   /* ---- Überblick: Autonom-Karte, Kacheln, Zustand, Sitzungen ---- */
   tickets = data.tickets || [];
@@ -305,7 +342,8 @@ NV.views.project = async function project(context, token) {
   /* GH-272: Die fehlende Paketprüfung ist von hier aus erreichbar; der
      Knopf wechselt in die Einstellungen zum Verifikationsbereich. */
   var verifyInfo = data.verify_scripts || {};
-  var verifyRow = el('div', {}, el('strong', {}, tr('Prüfung') + ': '),
+  var verifyRow = el('div', {}, el('strong', {},
+    NV.termOnce('verification', 'Prüfung'), ': '),
     String(verifyInfo.package_ok ? tr('Verfügbar') : tr('Nicht konfiguriert')));
   if (verifyInfo.warning !== false) {
     verifyRow.append(' ', el('button', {class: 'nv-btn nv-compact', type: 'button',

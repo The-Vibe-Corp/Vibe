@@ -104,3 +104,4 @@ Zuordnung der Projekt-Dokumentation zu den Notizen in Trilium (Stand 2026-11-27)
 | vibe | Features | GH-289 Erststart-Assistent (ON-1) | `8KTAMBSLuWMg` |
 | vibe | Features | GH-290 ON-2 OpenCode einrichten | `NYuVdKaN7sjB` |
 | vibe | Features | GH-291 ON-3 Systemcheck und Sandbox-Schritt | `yjgdmZbCW6ya` |
+| vibe | Features | GH-294 Begriffshilfe und verständliche Fehlermeldungen | `H5cyqp42niWa` |

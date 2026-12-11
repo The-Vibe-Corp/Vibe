@@ -115,6 +115,8 @@ WEB_FILES = (
     # F34-Anpassung: WP3 legt nova-evals.js an; setup-vibe.py liefert sie als
     # /static/nova-evals.js aus, also gehört sie in den Installationssatz.
     "nova-evals.js",
+    # GH-294: Glossardaten/Glossarseite und Fehlerkarten mit stabilen Klassen.
+    "nova-glossary.js", "nova-errors.js",
     # GH-149: ES-Module der Einstiegsdateien; folgen dem Modulgraphen.
     "i18n-core.js", "i18n-en-1.js", "i18n-en-2.js", "i18n-de-1.js", "i18n-de-2.js",
     "nova-core-base.js", "nova-core-shell.js",

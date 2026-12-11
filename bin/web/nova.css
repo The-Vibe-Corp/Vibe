@@ -3309,3 +3309,138 @@ html[data-animations="on"] .nv-chat-panel {
   color: var(--nv-muted);
 }
 .nv-result-actions { margin-top: var(--nv-space-2); margin-bottom: 0; }
+
+/* ---------- GH-294: Begriffshilfe und Glossar ---------- */
+.nv-term {
+  position: relative;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+  cursor: help;
+  overflow-wrap: break-word;
+}
+.nv-term:focus {
+  outline: 2px solid var(--nv-primary);
+  outline-offset: 2px;
+  border-radius: var(--nv-radius-xs);
+}
+.nv-term-plain { text-decoration: none; }
+.nv-term-tip {
+  display: none;
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 80;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(22rem, calc(100vw - 32px));
+  padding: var(--nv-space-3);
+  background: var(--nv-bg-raised);
+  color: var(--nv-text);
+  border: 1px solid var(--nv-border-strong);
+  border-radius: var(--nv-radius);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  line-height: 1.45;
+  text-align: left;
+  white-space: normal;
+}
+.nv-term-def { display: block; }
+.nv-term-link {
+  display: inline-block;
+  margin-top: var(--nv-space-2);
+  color: var(--nv-primary);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  text-decoration: underline;
+}
+.nv-term:focus .nv-term-tip,
+.nv-term:focus-within .nv-term-tip { display: block; }
+@media (hover: hover) {
+  .nv-term:hover .nv-term-tip { display: block; }
+}
+.nv-term[data-open] .nv-term-tip { display: block; }
+.nv-term[data-dismissed] .nv-term-tip { display: none; }
+
+@media (max-width: 720px) {
+  .nv-term-tip {
+    position: fixed;
+    top: auto;
+    bottom: var(--nv-space-4);
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    width: calc(100vw - 24px);
+    max-width: calc(100vw - 24px);
+    max-height: 60vh;
+    overflow: auto;
+  }
+}
+
+.nv-term-hint { margin: 0 0 var(--nv-space-3); }
+.nv-glossary {
+  display: grid;
+  gap: var(--nv-space-3);
+  margin-top: var(--nv-space-4);
+}
+.nv-glossary-entry {
+  padding: var(--nv-space-3) var(--nv-space-4);
+  background: var(--nv-surface);
+  border: 1px solid var(--nv-border);
+  border-radius: var(--nv-radius);
+  overflow-wrap: anywhere;
+}
+.nv-glossary-label {
+  margin: 0 0 var(--nv-space-1);
+  font-size: 1rem;
+}
+.nv-glossary-definition { margin: 0; }
+
+@media (max-width: 480px) {
+  .nv-glossary-entry { padding: var(--nv-space-3); }
+}
+
+/* GH-294: Verständliche Fehler — kompakte, umbrechende Karte. */
+.nv-error-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-1);
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--nv-space-3);
+  border: 1px solid var(--nv-border);
+  border-left: 4px solid var(--nv-warn, #b45309);
+  border-radius: var(--nv-radius);
+  background: var(--nv-surface);
+  overflow-wrap: anywhere;
+}
+.nv-error-message { margin: 0; font-weight: 600; }
+.nv-error-hint { margin: 0; color: var(--nv-muted); }
+.nv-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--nv-space-2);
+  margin-top: var(--nv-space-1);
+}
+.nv-error-actions .nv-btn { max-width: 100%; white-space: normal; }
+.nv-error-original { margin-top: var(--nv-space-1); }
+.nv-error-original summary { cursor: pointer; color: var(--nv-muted); }
+.nv-error-pre {
+  margin: var(--nv-space-2) 0 0;
+  padding: var(--nv-space-2);
+  max-height: 14rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: .85rem;
+  background: var(--nv-bg);
+  border-radius: var(--nv-radius);
+}
+.nv-hero-error:empty { display: none; }
+.nv-hero-error { margin-top: var(--nv-space-3); }
+.nv-result-run-error:empty { display: none; }
+.nv-result-run-error { margin-bottom: var(--nv-space-3); }
+.nv-result-run-title {
+  margin: 0 0 var(--nv-space-2);
+  font-size: .95rem;
+}

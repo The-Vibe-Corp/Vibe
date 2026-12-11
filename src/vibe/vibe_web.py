@@ -1807,8 +1807,23 @@ class H(BaseHTTPRequestHandler):
     # ---------- Läufe, Sitzungen und Ausgabe ----------
     def _get_run_state(self, q):
         n = known(q["name"][0])
+        state = vibe.run_state(n)
         return self._send(
-            200, {"running": run_is_active(n), "pause_after": vibe.pause_after_active(n)}
+            200,
+            {
+                "running": run_is_active(n),
+                "pause_after": vibe.pause_after_active(n),
+                "state": state.get("state", ""),
+                "exit_code": state.get("exit_code"),
+                # ON-6 (GH-294): Dieselben stabilen Felder wie ``run_state``,
+                # damit Glocke und Projekt-Held die Ursache anzeigen können.
+                "error_class": state.get("error_class", ""),
+                "error_detail": state.get("error_detail", ""),
+                "note": state.get("note", ""),
+                # Originalmeldung für den Detailbereich; die Oberfläche
+                # bereinigt den Rohtext vor der Anzeige.
+                "log_tail": vibe_services.run_log_tail(state.get("log") or ""),
+            },
         )
 
     def _get_sessions(self, q):
@@ -3963,6 +3978,9 @@ STATIC_FILES = {
     # Ein fehlendes Ziel führt in static_asset zu None und damit zum normalen 404.
     "/static/vibe.svg": ("web/vibe.svg", "image/svg+xml"),
     "/static/nova-widgets.js": ("web/nova-widgets.js", "application/javascript"),
+    # GH-294: Begriffshilfe und verständliche Fehler (stabile Klassen).
+    "/static/nova-glossary.js": ("web/nova-glossary.js", "application/javascript"),
+    "/static/nova-errors.js": ("web/nova-errors.js", "application/javascript"),
     # ES-Module der Sprachdateien und der aufgeteilten Nova-Dateien.
     # Weiterhin eine explizite Freigabeliste.
     "/static/i18n-core.js": ("web/i18n-core.js", "application/javascript"),
