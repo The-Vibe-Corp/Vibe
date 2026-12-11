@@ -1,6 +1,21 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-307",
+   "dateien": [
+    "scripts/setup-vibe.py",
+    "src/vibe/vibe_agent_rules.py",
+    "src/vibe/vibe_assistant.py",
+    "src/vibe/vibe_audit.py",
+    "src/vibe/vibe_chat.py",
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_cli_usage.py",
+    "src/vibe/vibe_permissions.py"
+   ],
+   "datum": "2026-12-11",
+   "grund": "GH-307 (Assistant-Sandbox): Der unabhaengige Vibe Assistant erhaelt einen bubblewrap-Kontext mit minimaler, Vibe-bezogener Mount-Liste statt des ganzen $HOME. Neu sind src/vibe/vibe_assistant.py (dynamische Mount-Ableitung aus vibe roots und Installation, deny-first PathPolicy mit realpath, fail-closed bwrap-Argumente, Status/Check/Lauf/Wrap) und src/vibe/vibe_audit.py (JSONL-Auditlog mit Session-ID, redigierten Argumenten, Ergebnisgroesse und Entscheidung). vibe_agent_rules ergaenzt die scoped Assistant-Rechte, vibe_chat bindet Chat-Auftraege in die Sandbox ein und protokolliert Werkzeug-/Fehlerereignisse, vibe_permissions wendet die Rechte auf den globalen Vibe-Agenten an bzw. setzt sie zurueck, vibe_cli erhaelt 'vibe assistant'."
+  },
+  {
    "arbeitspaket": "GH-297",
    "dateien": [
     "bin/web/nova-setup.js",
@@ -3096,8 +3111,8 @@
   },
   {
    "path": "scripts/setup-vibe.py",
-   "bytes": 120625,
-   "sha256": "b59d528cbdcc385fa123cbf6ee9909355202e1b3e70a31ddad009cd143a723c3"
+   "bytes": 120749,
+   "sha256": "e2341e8f810437d4f96788b49ede6d1bfeea6e5f171cf375a28806d47b74035a"
   },
   {
    "bytes": 377,
@@ -3120,9 +3135,9 @@
    "sha256": "66febb95048423fa0fd2510190310e44b1f0055a1593cfbd6eee68685ce2a782"
   },
   {
-   "bytes": 28723,
+   "bytes": 30418,
    "path": "src/vibe/vibe_agent_rules.py",
-   "sha256": "0b520f14471f6727f215c8c50b14d3453ac110ca470efcf0433e9cef2ba5572e"
+   "sha256": "f4b4ff39cc8d7e564c7122a2e3d3c485f95be45e8a9c3934f9d3cc3b75f110a0"
   },
   {
    "bytes": 56187,
@@ -3135,14 +3150,14 @@
    "sha256": "43f66ea3d75320f293b193e4526171eff2ecb5232170a7fa26598b31ee5453ff"
   },
   {
-   "bytes": 20670,
+   "bytes": 23117,
    "path": "src/vibe/vibe_chat.py",
-   "sha256": "1d894f478742e56f8c0d6af5c82ceee5fd46ae23acf4e08c76493a7c6cd469be"
+   "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
   },
   {
-   "bytes": 108956,
+   "bytes": 113827,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "46d5d3a03b64c994330d0b64809e46bab51a8410f0afa5d70ac9e2fba503a6af"
+   "sha256": "088320033eb77c6916285019dfc84eb9d3ddc032f67d53e192bb02ce364b2249"
   },
   {
    "bytes": 9915,
@@ -3160,9 +3175,9 @@
    "sha256": "2070d22350b5a9f8f7c06fa3253d3194c7e66a1c46a52807686ecbfefa4fcd46"
   },
   {
-   "bytes": 5786,
+   "bytes": 5980,
    "path": "src/vibe/vibe_cli_usage.py",
-   "sha256": "b1a24822683f2bc60b88da04896a3635ba693c32a53dbb6139889e2641cd2e5b"
+   "sha256": "b65f5cb0719bebb0b68d3172ddcb8d4f92efe6fd4eb5c01d01bf7940e70a8231"
   },
   {
    "bytes": 19504,
@@ -3240,9 +3255,9 @@
    "sha256": "73cfa6a90b78bee53b0dab577cf609613881381c4307b4897dc06a0da3cc60e4"
   },
   {
-   "bytes": 5908,
+   "bytes": 8721,
    "path": "src/vibe/vibe_permissions.py",
-   "sha256": "d1ef1377ad67d57ddbc1acc7af5f62f53ff54b99e7ef9dfab0b52fc2d1449dbc"
+   "sha256": "6fb60cf8212a38fbb2af26aeb14968da66b300ad6d87ec214f07fa769a3e683d"
   },
   {
    "path": "src/vibe/vibe_projects.py",
@@ -3538,6 +3553,16 @@
    "bytes": 3398,
    "path": "data/guides/packages.en.json",
    "sha256": "54ea9e6e7ef4a5d9352dc97d132ae3476f34b229c323b23d1cf3894437333a0f"
+  },
+  {
+   "path": "src/vibe/vibe_assistant.py",
+   "bytes": 25330,
+   "sha256": "2a9ffbde8ec09ed177e051eba53e4cd13700f812ba0921d367d0963cdfa1aca5"
+  },
+  {
+   "path": "src/vibe/vibe_audit.py",
+   "bytes": 6364,
+   "sha256": "6e0d6a7a80af7fd35d81c8ab91de8df010872cc08d8b43d5344ee61224cc9776"
   }
  ],
  "hinweis": "SHA-256 der übernommenen Programmdateien. Beabsichtigte Änderungen an diesen Dateien sind nur zulässig, wenn dieser Eintrag im selben Arbeitspaket aktualisiert und begründet wird. Laufzeitdaten, Sicherungen und Geheimnisse sind nicht Bestandteil des Imports.",

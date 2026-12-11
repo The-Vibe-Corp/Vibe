@@ -16,6 +16,8 @@ import tempfile
 import time
 
 from vibe import (
+    vibe_assistant,
+    vibe_audit,
     vibe_autonomous,
     vibe_cli_sessions,
     vibe_distro,
@@ -344,6 +346,134 @@ def cmd_sandbox(name, action=None, value=None):
             + ' on|off|tools "git node npm". Die Sandbox begrenzt Schreiben auf diese Verzeichnisse und Tool-Caches; /tmp ist privat und schreibgeschützt, Temporärdateien liegen im Zustandsordner. MCP und Netzwerk bleiben erlaubt, Lesezugriffe werden nicht eingeschränkt.',
         )
     )
+
+
+ASSISTANT_USAGE = (
+    "vibe assistant [status|check|print-command -- <befehl>|run -- <befehl>|"
+    "permissions [--apply|--reset]|audit [--limit N]]"
+)
+
+
+def _assistant_fail(message):
+    """Beendet den Assistant-Befehl mit Exit 2 (Aufruf- oder Laufzeitfehler)."""
+    print(message, file=sys.stderr)
+    sys.exit(2)
+
+
+def _assistant_status_text(state):
+    """Deutsche Statusausgabe der Assistant-Sandbox."""
+    print(col("b", "Assistant-Sandbox: " + ("an" if state["enabled"] else "aus")))
+    print("bubblewrap:", state["bwrap"] or "fehlt")
+    print("Arbeitsverzeichnis:", state["scratch"])
+    print("Laufzeit:", state["runtime"])
+    print("Netzwerk:", "getrennt" if state["network"] == "isolated" else "geteilt")
+    print("Einhängepunkte:", len(state["mounts"]))
+    for mount in state["mounts"]:
+        print("  " + mount["mode"] + " " + mount["target"])
+    if state["error"]:
+        print(col("r", "Fehler: " + state["error"]))
+    print(
+        col(
+            "d",
+            "Nur Vibe-bezogene Pfade sind erreichbar; $HOME, ~/.ssh, ~/.gnupg, "
+            "~/.aws und fremde Verzeichnisse bleiben ausgesperrt. Steuern: "
+            "VIBE_ASSISTANT_SANDBOX=auto|on|off.",
+        )
+    )
+
+
+def cmd_assistant(args):
+    """CLI-Zugang zur Assistant-Sandbox (GH-307)."""
+    action = args[0] if args else "status"
+    rest = list(args[1:])
+    if action in ("status", "check"):
+        as_json = False
+        for argument in rest:
+            if argument == "--json":
+                as_json = True
+            else:
+                _assistant_fail(ASSISTANT_USAGE)
+        try:
+            if action == "status":
+                state = vibe_assistant.status()
+                if as_json:
+                    print(json.dumps(state, ensure_ascii=False, indent=1))
+                else:
+                    _assistant_status_text(state)
+                sys.exit(0)
+            result = vibe_assistant.check()
+        except ValueError as error:
+            _assistant_fail(str(error))
+        if as_json:
+            print(json.dumps(result, ensure_ascii=False, indent=1))
+        else:
+            print(result["message"])
+        sys.exit(0 if result["ok"] else 1)
+    if action in ("run", "print-command"):
+        if not rest or rest[0] != "--" or len(rest) < 2:
+            _assistant_fail(ASSISTANT_USAGE)
+        command = rest[1:]
+        try:
+            if action == "print-command":
+                print(shlex.join(vibe_assistant.wrap(command)))
+                sys.exit(0)
+            code = vibe_assistant.run(command)
+        except ValueError as error:
+            _assistant_fail(str(error))
+        sys.exit(code or 0)
+    if action == "permissions":
+        if rest not in (["--apply"], ["--reset"]):
+            _assistant_fail(ASSISTANT_USAGE)
+        # Die Umsetzung liegt in vibe_permissions (getrenntes Arbeitspaket);
+        # der Import bleibt lokal, damit die CLI ohne sie importierbar ist.
+        from vibe import vibe_permissions
+
+        function_name = (
+            "assistant_permissions_apply" if rest[0] == "--apply" else "assistant_permissions_reset"
+        )
+        function = getattr(vibe_permissions, function_name, None)
+        if function is None:
+            _assistant_fail(
+                "Rechte-Anwendung nicht verfügbar: vibe_permissions." + function_name + " fehlt."
+            )
+        try:
+            agent = function()
+        except ValueError as error:
+            _assistant_fail(str(error))
+        verb = "angewendet" if rest[0] == "--apply" else "zurückgesetzt"
+        print(col("b", "Assistant-Rechte " + verb + ": " + str(agent)))
+        sys.exit(0)
+    if action == "audit":
+        limit = 100
+        as_json = False
+        index = 0
+        while index < len(rest):
+            argument = rest[index]
+            if argument == "--limit":
+                if index + 1 >= len(rest):
+                    _assistant_fail(ASSISTANT_USAGE)
+                try:
+                    limit = int(rest[index + 1], 10)
+                except ValueError:
+                    _assistant_fail("Ungültiges Limit: " + rest[index + 1])
+                if limit < 1:
+                    _assistant_fail("Limit muss mindestens 1 sein.")
+                index += 2
+            elif argument == "--json":
+                as_json = True
+                index += 1
+            else:
+                _assistant_fail(ASSISTANT_USAGE)
+        found = vibe_audit.entries(limit=limit)
+        if as_json:
+            print(json.dumps(found, ensure_ascii=False, indent=1))
+        else:
+            for entry in found:
+                print(json.dumps(entry, ensure_ascii=False))
+            if not found:
+                print("Keine Audit-Einträge.")
+        sys.exit(0)
+    _assistant_fail(ASSISTANT_USAGE)
 
 
 STORAGE_USAGE = "vibe storage prune-locks [--dry-run] [--older-than SEKUNDEN]"
@@ -2912,6 +3042,7 @@ def _main():
             "sandbox": lambda: cmd_sandbox(
                 r[0], r[1] if len(r) > 1 else None, r[2] if len(r) > 2 else None
             ),
+            "assistant": lambda: cmd_assistant(r),
             "storage": lambda: cmd_storage(r),
             "models": lambda: cmd_models(r[0] if r else None),
             "model": lambda: cmd_model(r[0], r[1], r[2] if len(r) > 2 else "global"),

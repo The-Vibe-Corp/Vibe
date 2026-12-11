@@ -72,6 +72,51 @@ PERM_LABELS_PROJECT = dict(
     PERM_LABELS, voll="Voll (edit nur in erlaubten Verzeichnissen, Shell erlaubt)"
 )
 
+
+def _unique_strings(values):
+    """Eindeutige, nicht leere Zeichenketten in Eingabereihenfolge."""
+    result = []
+    for value in values or ():
+        text = str(value).strip()
+        if text and text not in result:
+            result.append(text)
+    return result
+
+
+def assistant_rules(read_paths, write_paths, shell_allow=("vibe *",)):
+    """Geordnete v2-Regeln der Assistant-Sandbox (GH-307).
+
+    Lesen ist auf die übergebenen Pfade (und deren Inhalte) begrenzt,
+    Shell ausschließlich auf die Allowlist samt ``vibe *``, Schreiben nur
+    auf die übergebenen Pfade (Scratch und Ticket-Speicher). Jede Aktion
+    beginnt mit einer breiten ``deny``-Regel; Netzzugriff und Subagenten
+    bleiben gesperrt. Die statischen Vorlagen :data:`PERMS` bleiben
+    unverändert.
+    """
+    reads = _unique_strings(read_paths)
+    writes = _unique_strings(write_paths)
+    shell_patterns = _unique_strings(shell_allow)
+    if "vibe *" not in shell_patterns:
+        shell_patterns.append("vibe *")
+    rules = []
+    for action in ("read", "glob", "grep"):
+        rules.append((action, "*", "deny"))
+    for action in ("read", "glob", "grep"):
+        for path in reads:
+            rules.append((action, path, "allow"))
+            rules.append((action, path + "/**", "allow"))
+    rules.append(("shell", "*", "deny"))
+    for pattern in shell_patterns:
+        rules.append(("shell", pattern, "allow"))
+    rules.append(("edit", "*", "deny"))
+    for path in writes:
+        rules.append(("edit", path, "allow"))
+        rules.append(("edit", path + "/**", "allow"))
+    for action in ("webfetch", "websearch", "subagent"):
+        rules.append((action, "*", "deny"))
+    return rules
+
+
 ROLE_NAMES = ("coder", "reviewer", "vibe", "tester", "analyst", "sonstiges", "content-creator")
 
 

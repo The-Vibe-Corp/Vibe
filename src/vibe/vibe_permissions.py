@@ -201,3 +201,81 @@ def write_dirs_save(name, paths, expected=None):
         expected=expected,
     )
     return normalized
+
+
+# ---------- Assistant (globaler Vibe-Agent) ----------
+def _mount_target(mount):
+    """Zielpfad eines ``vibe_assistant.Mount`` (oder gleichnamigen Dicts)."""
+    if isinstance(mount, dict):
+        return mount.get("target")
+    return getattr(mount, "target", None)
+
+
+def _mount_mode(mount):
+    if isinstance(mount, dict):
+        return mount.get("mode")
+    return getattr(mount, "mode", None)
+
+
+def _assistant_mount_targets(mounts, mode):
+    """Zielpfade der Mounts eines Modus in deterministischer Reihenfolge."""
+    targets = []
+    for mount in mounts:
+        target = _mount_target(mount)
+        if _mount_mode(mount) != mode or not target or target in targets:
+            continue
+        targets.append(target)
+    return targets
+
+
+def _assistant_write_paths(mounts, scratch):
+    """Schreibrechte des Assistant: Scratch plus eng begrenzte Ticket-Speicher."""
+    paths = [scratch] if scratch else []
+    for target in _assistant_mount_targets(mounts, "rw"):
+        if os.path.basename(target) == "tickets.json" and target not in paths:
+            paths.append(target)
+    return paths
+
+
+def _assistant_agent(name=None):
+    """Name des globalen Vibe-Agenten; ohne Rolle 'vibe' ein klarer Fehler."""
+    from vibe import vibe_agents
+
+    agent = name or vibe_agents.vibe_agent_name()
+    if not agent:
+        raise ValueError(
+            "Kein globaler Vibe-Agent konfiguriert (Rolle 'vibe'); "
+            "zuerst einen Agenten mit dieser Rolle anlegen."
+        )
+    return agent
+
+
+def _write_assistant_permissions(agent, permission_lines):
+    """Ersetzt ausschließlich den v2-Rechteblock des globalen Agenten."""
+    from vibe import vibe_agent_rules, vibe_agents
+
+    snapshot = vibe_agents.agent_snapshot("global", agent)
+    new_text = vibe_agent_rules._apply_agent_fields(snapshot.text, {}, permission_lines)
+    vibe_agents.agent_write("global", agent, new_text, expected=snapshot.digest)
+    return agent
+
+
+def assistant_permissions_apply(name=None):
+    """Setzt die Assistant-Rechte auf den globalen Vibe-Agenten (mit Sicherung)."""
+    from vibe import vibe_agent_rules, vibe_assistant
+
+    agent = _assistant_agent(name)
+    mounts = vibe_assistant.mount_spec()
+    read_paths = _assistant_mount_targets(mounts, "ro")
+    write_paths = _assistant_write_paths(mounts, vibe_assistant.scratch_dir())
+    rules = vibe_agent_rules.assistant_rules(read_paths, write_paths)
+    return _write_assistant_permissions(agent, vibe_agent_rules._rules_lines(rules))
+
+
+def assistant_permissions_reset(name=None):
+    """Stellt auf dem globalen Vibe-Agenten die Vorlage 'voll' wieder her."""
+    from vibe import vibe_agent_rules
+
+    agent = _assistant_agent(name)
+    preset = vibe_agent_rules.permission_block("voll")
+    return _write_assistant_permissions(agent, preset.splitlines())

@@ -71,6 +71,15 @@ conversation, size and scroll position when the user switches views.
   never reach the transcript or the UI.
 - The agent process inherits the runtime environment, so it can use the same
   Vibe configuration and ask questions through the existing question store.
+- Since GH-307 the job is wrapped in the assistant sandbox when it is enabled
+  (`VIBE_ASSISTANT_SANDBOX`, default `auto`): the opencode process sees only the
+  Vibe installation, `~/.config/opencode`, the registered project roots, the
+  Vibe runtime and its work directory instead of the whole `$HOME`. Without
+  bubblewrap, `auto` keeps the previous behavior and `on` fails closed as a job
+  start error.
+- Every tool event and error of the job is recorded in
+  `<runtime>/assistant-audit.jsonl` with the session ID, redacted arguments and
+  result size; a failing audit write never stops the job.
 
 ## Questions and answers
 
@@ -134,3 +143,5 @@ conversation, size and scroll position when the user switches views.
   now knows how to ask interactive questions through `vibe ask` and how to
   navigate the dashboard with `[Label](#/route)` links. The hint goes only to
   the harness process, never into the session file.
+- `GH-307` runs the chat job inside the assistant sandbox and records its tool
+  events and denials in the audit log.

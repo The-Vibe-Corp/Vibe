@@ -39,6 +39,8 @@ RUNNER_SH = BIN / "vibe-run.sh"
 PACKAGE_MODULES = (
     "vibe_agent_rules",
     "vibe_agents",
+    "vibe_assistant",
+    "vibe_audit",
     "vibe_autonomous",
     "vibe_cli",
     "vibe_cli_github",

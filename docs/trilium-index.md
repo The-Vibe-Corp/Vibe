@@ -107,3 +107,4 @@ Zuordnung der Projekt-Dokumentation zu den Notizen in Trilium (Stand 2026-12-11)
 | vibe | Features | GH-294 Begriffshilfe und verständliche Fehlermeldungen | `H5cyqp42niWa` |
 | vibe | Features | GH-295 Demo-Projekt ohne Modellzugang | `gwB2vFuBZUWa` |
 | vibe | Features | GH-296 ON-8 Installationspfad und Dokumentation | `LpMQoRNQRLFA` |
+| vibe | Features | GH-307 Assistant-Sandbox: minimaler Vibe-Zugriff für den Assistant | `tikUdVbdbCPq` |
