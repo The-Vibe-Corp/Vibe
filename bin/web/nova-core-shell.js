@@ -34,12 +34,39 @@ function route() {
 
 NV.navigate = function (hash) { location.hash = hash; };
 
+/* GH-291: Die Assistenten-Schritte folgen der serverseitig gespeicherten
+   Sprache. Eine lokale Sprachwahl (Einstellungen, Sprachumschalter) hat
+   Vorrang und wird im laufenden Dokument nicht wieder überschrieben. */
+var NV_LANG_SYNC = {explicit: false, busy: false, suppressRender: false};
+
+async function syncServerLanguage() {
+  if (NV_LANG_SYNC.explicit || NV_LANG_SYNC.busy) return;
+  var engine = i18n();
+  if (!engine || typeof engine.set !== 'function'
+      || typeof engine.current !== 'function') return;
+  NV_LANG_SYNC.busy = true;
+  try {
+    var data = await api('/api/language');
+    var value = data && data.language;
+    if (value && engine.current() !== value) {
+      NV_LANG_SYNC.suppressRender = true;
+      try { engine.set(value); }
+      finally { NV_LANG_SYNC.suppressRender = false; }
+    }
+  } catch (error) {
+    /* Ohne Serverantwort bleibt die aktuelle Sprache sichtbar. */
+  } finally {
+    NV_LANG_SYNC.busy = false;
+  }
+}
+
 function render() {
-  return Promise.resolve().then(function () {
+  return Promise.resolve().then(async function () {
     // Die Glocke darf nicht über einen Routenwechsel hinweg offen bleiben.
     closeBellPanel();
     if (!authorized) { showLogin(); return; }
     var context = route();
+    if (context.view === 'setup') await syncServerLanguage();
     RENDER_TOKEN++;
     var token = RENDER_TOKEN;
     var main = document.getElementById('nv-main');
@@ -70,8 +97,10 @@ var NAV_KEYS = {home: 'Start', agents: 'Agenten & Teams', activity: 'Aktivität'
 /* GH-257: Die Agentenansicht heißt „Agenten & Teams“. */
 if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
   VIBE_I18N.extend({
-    en: {'Agenten & Teams': 'Agents & Teams'},
-    de: {'Agenten & Teams': 'Agenten & Teams'}
+    en: {'Agenten & Teams': 'Agents & Teams',
+      'Sandbox-Warnung': 'Sandbox warning'},
+    de: {'Agenten & Teams': 'Agenten & Teams',
+      'Sandbox-Warnung': 'Sandbox-Warnung'}
   });
 }
 
@@ -86,6 +115,30 @@ NV.views.evaluations = function (context, token) {
       el('h2', {}, tr('Auswertungen')),
       el('p', {class: 'nv-muted'},
         tr('Auswertungen sind hier noch nicht verfügbar.'))));
+};
+
+/* GH-291: Gemeinsame Sandbox-Warnung. Sie erscheint nur, wenn eine
+   Zustimmung gespeichert ist und für kein Projekt eine Sandbox aktiv ist. */
+NV.applySandboxWarning = function (data) {
+  var button = document.querySelector('[data-nv-sandbox-warning]');
+  if (!button) return;
+  var consent = !!(data && data.consent && data.consent.given);
+  var projects = data && Array.isArray(data.projects) ? data.projects : [];
+  var active = projects.some(function (project) {
+    var sandbox = project && project.sandbox && typeof project.sandbox === 'object'
+      ? project.sandbox : {};
+    if (typeof sandbox.enabled === 'boolean') return sandbox.enabled;
+    var state = String(sandbox.state || '');
+    return state === 'on' || state === '1' || state === 'true' || state === 'yes';
+  });
+  button.hidden = !(consent && !active);
+};
+
+NV.refreshSandboxWarning = function () {
+  return api('/api/setup/security').then(function (data) {
+    NV.applySandboxWarning(data);
+    return data;
+  }).catch(function () { return null; });
 };
 
 function initChrome() {
@@ -125,6 +178,13 @@ function initChrome() {
   if (themeToggle) {
     setChromeLabel(themeToggle, 'Darstellung wechseln', '◐');
     themeToggle.addEventListener('click', function () { NV.toggleTheme(); });
+  }
+  var sandboxWarning = document.querySelector('[data-nv-sandbox-warning]');
+  if (sandboxWarning) {
+    setChromeLabel(sandboxWarning, 'Sandbox-Warnung', '\u26a0');
+    sandboxWarning.addEventListener('click', function () {
+      NV.navigate('#/setup/security');
+    });
   }
   var setupLink = document.querySelector('[data-nv-setup-link]');
   if (setupLink) {
@@ -202,7 +262,9 @@ function initChrome() {
     render();
   });
   window.addEventListener('vibe:langchange', function () {
+    if (!NV_LANG_SYNC.suppressRender) NV_LANG_SYNC.explicit = true;
     retranslateDOM();
+    if (NV_LANG_SYNC.suppressRender) return;
     setTimeout(function () { render(); }, 20);
   });
   window.addEventListener('nv:featureschange', function (event) {
@@ -258,6 +320,7 @@ async function doLogin(input) {
       authorized = true;
       await render();
       refreshBell();
+      NV.refreshSandboxWarning();
     } else {
       toast(bt(result.message) || tr('Anmeldung fehlgeschlagen.'));
     }
@@ -810,6 +873,7 @@ async function boot() {
     await render();
     refreshBell();
     loadQuestions();
+    NV.refreshSandboxWarning();
     // F34: Poll nur bei sichtbarem Tab; Antworten aktualisieren zusätzlich
     // lokal über NV.questions.remove().
     setInterval(function () {

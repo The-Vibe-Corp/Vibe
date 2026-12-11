@@ -120,6 +120,22 @@ Fehlermeldungen von OpenCode oder `npm` stehen im Original unter „Originalmeld
 
 OpenCode wird über `npm install -g opencode-ai` installiert. Alternativ ist die Installation als Systempaket über den Paketmanager der Distribution möglich. Die offizielle Anleitung steht unter <https://opencode.ai/docs/>. Ohne lesbare Version arbeitet Vibe nicht mit OpenCode; das betrifft Serverstart, Modellliste und schreibende MCP-Aktionen.
 
+### Systemcheck
+
+Der Schritt „Systemcheck“ zeigt die Prüfungen von `vibe doctor` in zwei Gruppen: **Pflicht** (u. a. Python, Schreibrechte im VIBE-Ordner, Port, Git, OpenCode) und **Optional** (u. a. KVM, Android, Container). Die Zuordnung hängt an stabilen Schlüsseln der Serverantwort, nie am angezeigten Text; deshalb ist sie in Deutsch und Englisch identisch. Oben steht eine Zusammenfassung („Alles bereit“ oder „{{n}} Punkte brauchen Aufmerksamkeit“).
+
+Jede fehlgeschlagene Zeile nennt einen Hinweis und eine kopierbare Abhilfe. Fehlt ein Systempaket, öffnet sich der geführte Übergang mit dem passenden Installationsbefehl für die erkannte Distribution (z. B. `sudo dnf install -y tmux`). „Erneut prüfen“ liest die Umgebung neu ein. Die OpenCode-Zeile verlinkt auf Schritt 2.
+
+### Sicherheit (Sandbox)
+
+Der Schritt „Sicherheit (Sandbox)“ erklärt in Alltagssprache: Die Sandbox sorgt dafür, dass der KI-Agent nur im Projektordner schreiben kann; Lesen und Netzwerk bleiben erlaubt.
+
+- **Linux mit bubblewrap:** Projekt wählen, Zustand ansehen, „Prüfen“, „Einschalten“ oder „Ausschalten“. Die Änderung gilt nur für das gewählte Projekt (`POST /api/sandbox`).
+- **Linux ohne bubblewrap:** geführter Übergang mit dem kopierbaren Installationsbefehl der Distribution.
+- **Windows ohne WSL und macOS:** „Auf diesem System ist keine Sandbox verfügbar.“ mit der Empfehlung Docker, Podman oder WSL. Eine solche Plattform wird nie als „aus“ gemeldet.
+
+Ohne aktive Sandbox kann der Nutzer fortfahren, muss aber mit einem Haken bestätigen, dass Agenten ohne Schreibgrenze laufen. Die Bestätigung wird mit Zeitstempel in `<Daten>/setup.json` gespeichert und erscheint in der Kopfzeile als Warnsymbol, bis eine Sandbox aktiv ist.
+
 ## Schlüsseltresor
 
 API-Schlüssel für Modellanbieter liegen verschlüsselt im Tresor `<Zustand>/keys.json` (AES-GCM, Dateirechte 0600). Der 32-Byte-Tresorschlüssel kommt aus dem OS-Schlüsselbund (Linux: `secret-tool`) oder aus der Umgebungsvariable `VIBE_KEYS_VAULT_KEY` (Base64). Ist beides nicht verfügbar, erklärt die Oberfläche das im Einrichtungsschritt und verweist hierher; ohne Tresorschlüssel kann kein Schlüssel gespeichert werden.

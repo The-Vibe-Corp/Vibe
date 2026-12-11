@@ -261,7 +261,8 @@ class PersistenceTest(SetupFixture):
 
         self.assertTrue(self.progress_file().exists())
         stored = json.loads(self.progress_file().read_text(encoding="utf-8"))
-        self.assertEqual(1, stored["schema"])
+        self.assertEqual(2, stored["schema"])
+        self.assertIsNone(stored["sandbox_consent"])
         self.assertEqual("1.2.3", stored["opencode_version"])
         self.assertTrue(stored["checksum"].startswith("sha256:"))
         self.assertTrue(_is_iso_timestamp(stored["updated"]))
@@ -324,7 +325,8 @@ class ConflictTest(SetupFixture):
         result = vibe_setup.state(paths=self.paths, probes=probes)
         self.assertFalse(result["conflict"])
         data = json.loads(self.progress_file().read_text(encoding="utf-8"))
-        self.assertEqual(1, data["schema"])
+        self.assertEqual(2, data["schema"])
+        self.assertIsNone(data["sandbox_consent"])
         self.assertEqual({}, data["steps"])
 
 
@@ -372,7 +374,8 @@ class FirstRunTest(SetupFixture):
         vibe_setup.update("reset", paths=self.paths, probes=probes)
 
         data = json.loads(self.progress_file().read_text(encoding="utf-8"))
-        self.assertEqual(1, data["schema"])
+        self.assertEqual(2, data["schema"])
+        self.assertIsNone(data["sandbox_consent"])
         self.assertEqual({}, data["steps"])
         self.assertFalse(data["seen"])
         result = vibe_setup.state(paths=self.paths, probes=probes)
@@ -412,7 +415,10 @@ class NoSecretsTest(SetupFixture):
                 )
         stored = json.loads(text)
         self.assertEqual(
-            {"schema", "steps", "opencode_version", "seen", "updated", "checksum"},
+            {
+                "schema", "steps", "opencode_version", "seen", "updated",
+                "checksum", "sandbox_consent",
+            },
             set(stored),
         )
         for entry in stored["steps"].values():

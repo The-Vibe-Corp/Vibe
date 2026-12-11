@@ -116,6 +116,57 @@ var NV_OPENCODE_ERRORS = {
 
 var NV_OPENCODE_HANDBOOK = 'https://github.com/The-Vibe-Corp/Vibe/blob/main/docs/handbuch.md';
 
+/* GH-291: Doctor-Zeilen werden über ihren stabilen Schlüssel erkannt
+   (Gruppierung, OpenCode-Link). Bekannte Schlüssel werden im englischen Modus
+   über die Tabelle übersetzt; im deutschen Modus bleibt der deutsche
+   Backend-Anzeigetext erhalten. Beide Tabellen decken dieselben Schlüssel mit
+   identischen Platzhaltern ab. */
+var NV_DOCTOR_LABELS_DE = {git: 'git',
+  workspace_writable: 'VIBE-Ordner beschreibbar ({{path}})',
+  container: 'im Container',
+  tmux: 'tmux',
+  java: 'java',
+  android: 'android',
+  adb: 'adb',
+  python3: 'python3',
+  curl: 'curl',
+  flock: 'flock',
+  kvm: '/dev/kvm',
+  android_home: 'ANDROID_HOME gesetzt',
+  port: 'Dashboard-Port {{port}}',
+  harness_selection: 'Harness-Auswahl',
+  harness: '{{binary}} installiert',
+  opencode_version: 'opencode-Version {{version}}',
+  verify_files: 'Abnahme-Dateien + Prüfsummen',
+  models_catalog: 'Modellkatalog',
+  models_findings: 'Modellkatalog-Warnungen',
+  disk_workspace: 'Freier Platz im Arbeitsordner',
+  disk_home: 'Freier Platz im Benutzerordner'
+};
+
+var NV_DOCTOR_LABELS_EN = {git: 'git',
+  workspace_writable: 'VIBE folder writable ({{path}})',
+  container: 'inside the container',
+  tmux: 'tmux',
+  java: 'java',
+  android: 'android',
+  adb: 'adb',
+  python3: 'python3',
+  curl: 'curl',
+  flock: 'flock',
+  kvm: '/dev/kvm',
+  android_home: 'ANDROID_HOME set',
+  port: 'Dashboard port {{port}}',
+  harness_selection: 'Harness selection',
+  harness: '{{binary}} installed',
+  opencode_version: 'opencode version {{version}}',
+  verify_files: 'Acceptance files + checksums',
+  models_catalog: 'Model catalog',
+  models_findings: 'Model catalog warnings',
+  disk_workspace: 'Free space in the workspace',
+  disk_home: 'Free space in the home folder'
+};
+
 /* Genau eine aktive Assistenten-Ansicht darf auf visibilitychange reagieren. */
 var NV_SETUP_ACTIVE = null;
 
@@ -183,6 +234,174 @@ function nvSetupDate(value) {
   catch (error) { return date.toLocaleString(); }
 }
 
+/* GH-291: Hilfen für Systemcheck und Sicherheit. */
+function nvDoctorLabel(row) {
+  var key = String((row && row.key) || '');
+  var label = String((row && row.label) || '').trim();
+  var engine = i18n();
+  var language = engine && typeof engine.current === 'function' ? engine.current() : 'de';
+  var table = language === 'en' ? NV_DOCTOR_LABELS_EN : NV_DOCTOR_LABELS_DE;
+  var params = row && row.params && typeof row.params === 'object' ? row.params : {};
+  /* Das Backend liefert deutsche Anzeigetexte; im englischen Modus werden
+     bekannte Schlüssel über die Tabelle übersetzt. Einen unbekannten oder
+     vom Server abweichenden Text zeigen wir unverändert an, damit individuelle
+     Diagnosezeilen nicht verschwinden. */
+  if (language === 'en' && table[key]) return tr(table[key], params);
+  if (!label && table[key]) return tr(table[key], params);
+  return bt(label || key);
+}
+
+function nvDoctorGroupLabel(group) {
+  if (group === 'required') return tr('Pflicht');
+  if (group === 'optional') return tr('Optional');
+  return '';
+}
+
+function nvDoctorSummary(failed) {
+  if (!failed) return tr('Alles bereit');
+  if (failed === 1) return tr('1 Punkt braucht Aufmerksamkeit');
+  return tr('{{n}} Punkte brauchen Aufmerksamkeit', {n: failed});
+}
+
+function nvCopyText(text) {
+  var value = String(text == null ? '' : text);
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(value).catch(function () { /* Fallback unten */ });
+      return;
+    }
+  } catch (error) { /* ältere Browser: execCommand-Fallback */ }
+  try {
+    var area = document.createElement('textarea');
+    area.value = value;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.append(area);
+    area.select();
+    document.execCommand('copy');
+    area.remove();
+  } catch (ignored) { /* Kopieren bleibt optional */ }
+}
+
+function nvCopyButton(text) {
+  return el('button', {class: 'nv-btn nv-ghost nv-icon-btn', type: 'button',
+    'data-nv-copy': '', 'aria-label': tr('Kopieren'), title: tr('Kopieren'),
+    on: {click: function () {
+      nvCopyText(text);
+      toast(tr('Befehl kopiert.'));
+    }}}, '\u29c9');
+}
+
+function nvCommandBlock(text) {
+  var command = String(text == null ? '' : text).trim();
+  if (!command) return null;
+  return el('div', {class: 'nv-opencode-command'},
+    el('code', {}, command),
+    nvCopyButton(command));
+}
+
+function nvDoctorStepLink(row) {
+  var key = String((row && row.key) || '');
+  var params = row && row.params && typeof row.params === 'object' ? row.params : {};
+  var isOpenCode = key === 'opencode_version'
+    || (key === 'harness' && String(params.harness || '') === 'opencode');
+  if (!isOpenCode) return null;
+  return el('a', {class: 'nv-opencode-link', href: '#/setup/opencode',
+    'data-nv-step': 'opencode'}, tr('OpenCode in Schritt 2 einrichten'));
+}
+
+function nvDoctorRow(row) {
+  var ok = !!(row && row.ok);
+  var key = String((row && row.key) || '');
+  var group = String((row && row.group) || '');
+  var nodes = [el('div', {class: 'nv-systemcheck-row-head'},
+    el('span', {class: 'nv-systemcheck-mark', 'aria-hidden': 'true'},
+      ok ? '\u2713' : '!'),
+    el('span', {class: 'nv-systemcheck-label'}, nvDoctorLabel(row)))];
+  if (!ok) {
+    var hint = String((row && row.hint) || '').trim();
+    if (hint) nodes.push(el('p', {class: 'nv-systemcheck-hint'}, bt(hint)));
+    var link = nvDoctorStepLink(row);
+    if (link) nodes.push(link);
+    var command = String((row && (row.remediation || row.command || row.fix)) || '').trim();
+    if (command) {
+      var guide = el('div', {class: 'nv-opencode-guide nv-systemcheck-fix',
+        'data-nv-doctor-fix': key},
+        el('p', {class: 'nv-opencode-guide-title'},
+          tr('Systempaket installieren')),
+        el('p', {}, group === 'required'
+          ? tr('Führe diesen Befehl im Terminal aus und prüfe danach erneut.')
+          : tr('Installiere das fehlende Systempaket mit dem Befehl für deine Distribution.')),
+        nvCommandBlock(command));
+      nodes.push(guide);
+    }
+  }
+  return el('div', {class: 'nv-systemcheck-row', 'data-nv-doctor-row': '',
+    'data-nv-ok': ok ? 'true' : 'false', 'data-nv-doctor-key': key}, nodes);
+}
+
+function nvDoctorGroup(group, rows) {
+  return el('section', {class: 'nv-systemcheck-group', 'data-nv-doctor-group': group},
+    el('h3', {}, nvDoctorGroupLabel(group)),
+    el('div', {class: 'nv-systemcheck-rows'}, rows.map(nvDoctorRow)));
+}
+
+function nvSecurityPlatform(data) {
+  var source = data && typeof data === 'object' ? data : {};
+  var platform = source.platform && typeof source.platform === 'object'
+    ? source.platform : {};
+  var state = String(platform.state || source.platform_state || '');
+  if (!state) {
+    var system = String(platform.system || platform.os || source.os || '');
+    var wsl = platform.wsl != null ? !!platform.wsl : !!source.wsl;
+    var bwrap = platform.bwrap != null ? !!platform.bwrap : !!source.bwrap;
+    if (system === 'Linux') state = bwrap ? 'linux_bwrap' : 'linux_no_bwrap';
+    else if (system === 'Windows') state = wsl ? 'windows_wsl' : 'windows_no_wsl';
+    else if (system === 'Darwin') state = 'macos';
+    else state = 'other';
+  }
+  var command = platform.command || platform.remediation
+    || source.package_command || source.command || source.remediation || '';
+  return {
+    state: state,
+    available: state === 'linux_bwrap',
+    distro: String(platform.distro || source.distro || ''),
+    command: String(command || '')
+  };
+}
+
+function nvSecurityProjects(data) {
+  return data && Array.isArray(data.projects) ? data.projects : [];
+}
+
+function nvSandboxEnabled(project) {
+  if (!project || typeof project !== 'object') return false;
+  var sandbox = project.sandbox && typeof project.sandbox === 'object'
+    ? project.sandbox : {state: project.state, enabled: project.enabled};
+  if (typeof sandbox.enabled === 'boolean') return sandbox.enabled;
+  var state = String(sandbox.state || '');
+  return state === 'on' || state === '1' || state === 'true' || state === 'yes';
+}
+
+function nvSecurityConsent(data) {
+  var consent = data && data.consent && typeof data.consent === 'object'
+    ? data.consent : {};
+  return {
+    given: !!consent.given,
+    at: consent.at || (data && data.acknowledged_at) || null
+  };
+}
+
+function nvSecurityView(answer) {
+  if (!answer || typeof answer !== 'object') return null;
+  if (answer.platform && Array.isArray(answer.projects)) return answer;
+  if (answer.state && answer.state.platform && Array.isArray(answer.state.projects)) {
+    return answer.state;
+  }
+  return null;
+}
+
 /* Gemeinsame Text-Helfer für die Startseite (nova-home.js lädt früher, ruft
    sie aber erst nach dem Boot auf). */
 NV.setup = {
@@ -211,6 +430,14 @@ NV.views.setup = function setup(context, token) {
   var testConsentOpen = false;
   var noKeyOpen = false;
   var keyDraft = '';
+  var systemcheck = null;
+  var systemcheckLoading = false;
+  var systemcheckError = '';
+  var security = null;
+  var securityLoading = false;
+  var securityError = '';
+  var securityBusy = false;
+  var securityProject = '';
 
   function stepEntry(id) {
     var steps = (state && state.steps) || [];
@@ -1074,6 +1301,278 @@ NV.views.setup = function setup(context, token) {
     if (selected === 'opencode') renderOpenCodePanel();
   }
 
+  /* ---------- GH-291: Systemcheck ---------- */
+  function renderSystemcheckPanel() {
+    var parts = [el('h2', {}, tr('Systemcheck'))];
+    if (systemcheckError) {
+      parts.push(openCodeAlert(systemcheckError));
+    } else if (!systemcheck) {
+      parts.push(el('p', {class: 'nv-muted', 'data-nv-systemcheck-loading': ''},
+        tr('Lade Systemcheck …')));
+    } else {
+      var rows = Array.isArray(systemcheck) ? systemcheck
+        : (Array.isArray(systemcheck.entries) ? systemcheck.entries : []);
+      var failed = rows.filter(function (row) { return row && !row.ok; }).length;
+      parts.push(el('p', {class: 'nv-systemcheck-summary',
+        'data-nv-systemcheck-summary': failed ? 'attention' : 'ready'},
+        nvDoctorSummary(failed)));
+      parts.push(el('div', {class: 'nv-opencode-actions'},
+        el('button', {class: 'nv-btn', type: 'button',
+          'data-nv-doctor-recheck': '',
+          on: {click: function () { loadSystemcheck(); }}}, tr('Erneut prüfen'))));
+      ['required', 'optional'].forEach(function (group) {
+        var groupRows = rows.filter(function (row) {
+          return String((row && row.group) || '') === group;
+        });
+        if (groupRows.length) parts.push(nvDoctorGroup(group, groupRows));
+      });
+    }
+    parts.push(setupFooter());
+    panel.replaceChildren(el('div', {class: 'nv-systemcheck', 'data-nv-systemcheck': ''},
+      parts));
+  }
+
+  async function loadSystemcheck() {
+    if (NV.stale(token) || systemcheckLoading) return;
+    systemcheckLoading = true;
+    try {
+      var payload = await api('/api/doctor');
+      if (NV.stale(token)) return;
+      systemcheck = Array.isArray(payload) ? payload
+        : (payload && Array.isArray(payload.entries) ? payload.entries : []);
+      systemcheckError = '';
+    } catch (error) {
+      if (NV.stale(token) || (error && error.status === 403)) return;
+      systemcheckError = tr('Systemcheck konnte nicht geladen werden.');
+    } finally {
+      systemcheckLoading = false;
+      if (!NV.stale(token) && selected === 'systemcheck') renderSystemcheckPanel();
+    }
+  }
+
+  /* ---------- GH-291: Sicherheit (Sandbox) ---------- */
+  function securitySelectedProject() {
+    var list = nvSecurityProjects(security);
+    for (var index = 0; index < list.length; index += 1) {
+      if (String(list[index].name || '') === securityProject) return list[index];
+    }
+    return null;
+  }
+
+  function securityChooseProject() {
+    var list = nvSecurityProjects(security);
+    var names = list.map(function (project) { return String(project.name || ''); });
+    if (names.indexOf(securityProject) !== -1) return;
+    var preferred = String((security && security.selected) || '');
+    securityProject = names.indexOf(preferred) !== -1 ? preferred : (names[0] || '');
+  }
+
+  function securityProjectRow(project) {
+    var name = String(project.name || '');
+    return el('div', {class: 'nv-security-project-row',
+      'data-nv-security-project-row': name,
+      'data-selected': name === securityProject ? 'true' : 'false'},
+      el('span', {class: 'nv-security-project-name'}, name),
+      el('span', {class: 'nv-security-project-state'}, nvSandboxEnabled(project)
+        ? tr('Sandbox ist für dieses Projekt eingeschaltet.')
+        : tr('Sandbox ist für dieses Projekt ausgeschaltet.')));
+  }
+
+  function securityProjectControls(project) {
+    if (!project) return null;
+    var enabled = nvSandboxEnabled(project);
+    var select = el('select', {'data-nv-security-project': '',
+      'aria-label': tr('Projekt auswählen'),
+      on: {change: function () {
+        securityProject = String(select.value || '');
+        renderSecurityPanel();
+      }}});
+    nvSecurityProjects(security).forEach(function (item) {
+      var name = String(item.name || '');
+      select.append(el('option', {value: name,
+        selected: name === securityProject ? 'selected' : null}, name));
+    });
+    select.value = String(project.name || '');
+    return el('div', {class: 'nv-security-project-controls'},
+      el('label', {class: 'nv-security-project-label'},
+        el('span', {}, tr('Projekt')), select),
+      el('div', {class: 'nv-security-projects'},
+        nvSecurityProjects(security).map(securityProjectRow)),
+      el('div', {class: 'nv-opencode-actions'},
+        el('button', {class: 'nv-btn', type: 'button',
+          'data-nv-sandbox-check': '',
+          on: {click: function () { sandboxAction(project, 'check'); }}},
+          tr('Prüfen')),
+        el('button', {class: 'nv-btn nv-primary', type: 'button',
+          'data-nv-sandbox-toggle': '',
+          on: {click: function () {
+            sandboxAction(project, enabled ? 'off' : 'on');
+          }}}, enabled ? tr('Ausschalten') : tr('Einschalten'))));
+  }
+
+  function securityUnavailable() {
+    return [
+      el('div', {class: 'nv-opencode-banner', 'data-state': 'warn',
+        'data-nv-sandbox-unavailable': ''},
+        el('p', {}, tr('Auf diesem System ist keine Sandbox verfügbar.')),
+        el('p', {}, tr('Nutze Docker, Podman oder WSL.')))
+    ];
+  }
+
+  function securityNoBwrap(platform) {
+    var nodes = [
+      el('div', {class: 'nv-opencode-banner', 'data-state': 'warn',
+        'data-nv-sandbox-missing': ''},
+        el('p', {}, tr('Auf diesem System ist keine Sandbox verfügbar.')))
+    ];
+    var guide = el('div', {class: 'nv-opencode-guide', 'data-nv-sandbox-guide': ''},
+      el('p', {class: 'nv-opencode-guide-title'},
+        tr('Sandbox (bubblewrap) installieren')),
+      el('p', {}, tr('Installiere bubblewrap mit dem Befehl für deine Distribution und prüfe danach erneut.')));
+    if (platform.distro) {
+      guide.append(el('p', {class: 'nv-muted'},
+        tr('Erkannte Distribution: {{distro}}', {distro: platform.distro})));
+    }
+    var command = nvCommandBlock(platform.command);
+    if (command) guide.append(command);
+    nodes.push(guide);
+    return nodes;
+  }
+
+  function securityConsentBlock(active) {
+    if (active) return null;
+    var consent = nvSecurityConsent(security);
+    var checkbox = el('input', {type: 'checkbox', 'data-nv-sandbox-consent': '',
+      on: {change: function () { setSandboxConsent(checkbox.checked); }}});
+    checkbox.checked = consent.given;
+    var nodes = [
+      el('label', {class: 'nv-security-consent-line'},
+        checkbox,
+        el('span', {}, tr('Ich verstehe, dass Agenten ohne Sandbox ohne Schreibgrenze laufen.')))
+    ];
+    if (consent.given && consent.at) {
+      nodes.push(el('p', {class: 'nv-muted', 'data-nv-sandbox-consent-at': ''},
+        tr('Zustimmung gespeichert am {{date}}', {date: nvSetupDate(consent.at)})));
+    }
+    return el('div', {class: 'nv-opencode-consent nv-security-consent',
+      'data-nv-sandbox-consent-box': ''}, nodes);
+  }
+
+  function renderSecurityPanel() {
+    var parts = [el('h2', {}, tr('Sicherheit'))];
+    if (securityError) {
+      parts.push(openCodeAlert(securityError));
+    } else if (!security) {
+      parts.push(el('p', {class: 'nv-muted', 'data-nv-security-loading': ''},
+        tr('Lade Sicherheitsstatus …')));
+    } else {
+      securityChooseProject();
+      var platform = nvSecurityPlatform(security);
+      parts.push(el('h3', {class: 'nv-security-title'}, tr('Sandbox')));
+      parts.push(el('p', {class: 'nv-opencode-intro',
+        'data-nv-sandbox-explanation': ''},
+        tr('Die Sandbox sorgt dafür, dass der KI-Agent nur in deinem Projektordner schreiben kann. Lesen und Netzwerk bleiben erlaubt.')));
+      if (platform.state === 'linux_bwrap') {
+        var project = securitySelectedProject();
+        if (project) parts = parts.concat([securityProjectControls(project)]);
+        else parts.push(el('p', {class: 'nv-muted'}, tr('Noch kein Projekt vorhanden.')));
+      } else if (platform.state === 'linux_no_bwrap') {
+        parts = parts.concat(securityNoBwrap(platform));
+      } else {
+        parts = parts.concat(securityUnavailable());
+      }
+      var active = platform.state === 'linux_bwrap'
+        && nvSandboxEnabled(securitySelectedProject());
+      var consentBlock = securityConsentBlock(active);
+      if (consentBlock) parts.push(consentBlock);
+      parts.push(el('div', {class: 'nv-setup-actions'},
+        el('button', {class: 'nv-btn nv-primary', type: 'button',
+          'data-nv-security-continue': '',
+          on: {click: function () { NV.navigate('#/setup/workspace'); }}},
+          tr('Weiter'))));
+    }
+    parts.push(setupFooter());
+    panel.replaceChildren(el('div', {class: 'nv-opencode nv-security',
+      'data-nv-security': ''}, parts));
+  }
+
+  async function loadSecurity() {
+    if (NV.stale(token) || securityLoading) return;
+    securityLoading = true;
+    try {
+      var payload = await api('/api/setup/security');
+      if (NV.stale(token)) return;
+      if (payload && payload.ok !== false && payload.platform) {
+        security = payload;
+        securityError = '';
+        securityChooseProject();
+        NV.applySandboxWarning(payload);
+      } else {
+        securityError = tr('Sandbox-Zustand konnte nicht geladen werden.');
+      }
+    } catch (error) {
+      if (NV.stale(token) || (error && error.status === 403)) return;
+      securityError = tr('Sandbox-Zustand konnte nicht geladen werden.');
+    } finally {
+      securityLoading = false;
+      if (!NV.stale(token) && selected === 'security') renderSecurityPanel();
+    }
+  }
+
+  async function sandboxAction(project, action) {
+    if (!project || securityBusy || NV.stale(token)) return;
+    securityBusy = true;
+    try {
+      var answer = await api('/api/sandbox', {name: String(project.name || ''),
+        action: action});
+      if (NV.stale(token)) return;
+      if (answer && answer.ok !== false && answer.sandbox
+          && typeof answer.sandbox === 'object') {
+        var merged = Object.assign({}, project.sandbox || {}, answer.sandbox);
+        if (!Object.prototype.hasOwnProperty.call(answer.sandbox, 'enabled')) {
+          merged.enabled = String(merged.state || '') === 'on';
+        }
+        project.sandbox = merged;
+      }
+      if (answer && answer.ok === false) {
+        toast(bt(answer.message) || tr('Die Aktion ist fehlgeschlagen.'));
+      }
+    } catch (error) {
+      if (NV.stale(token) || (error && error.status === 403)) return;
+      toast(tr('Die Aktion ist fehlgeschlagen: {{message}}',
+        {message: String(error && error.message || error)}));
+    } finally {
+      securityBusy = false;
+      if (!NV.stale(token) && selected === 'security') renderSecurityPanel();
+      NV.refreshSandboxWarning();
+    }
+  }
+
+  async function setSandboxConsent(given) {
+    if (securityBusy || NV.stale(token)) return;
+    securityBusy = true;
+    try {
+      var answer = await api('/api/setup/security',
+        {action: given ? 'acknowledge' : 'revoke'});
+      if (NV.stale(token)) return;
+      var view = nvSecurityView(answer);
+      if (view) {
+        security = view;
+        securityChooseProject();
+      } else if (security) {
+        security.consent = {given: given, at: given ? new Date().toISOString() : null};
+      }
+      NV.applySandboxWarning(security);
+    } catch (error) {
+      if (NV.stale(token) || (error && error.status === 403)) return;
+      toast(tr('Die Aktion ist fehlgeschlagen: {{message}}',
+        {message: String(error && error.message || error)}));
+    } finally {
+      securityBusy = false;
+      if (!NV.stale(token) && selected === 'security') renderSecurityPanel();
+    }
+  }
+
   /* ---------- ON-1: generisches Panel für die übrigen Schritte ---------- */
   function renderGenericPanel() {
     var entry = stepEntry(selected);
@@ -1113,6 +1612,14 @@ NV.views.setup = function setup(context, token) {
   function updatePanel() {
     if (selected === 'opencode') {
       renderOpenCodePanel();
+      return;
+    }
+    if (selected === 'systemcheck') {
+      renderSystemcheckPanel();
+      return;
+    }
+    if (selected === 'security') {
+      renderSecurityPanel();
       return;
     }
     renderGenericPanel();
@@ -1155,6 +1662,8 @@ NV.views.setup = function setup(context, token) {
     updatePanel();
     updateRun();
     if (id === 'opencode') loadOpenCode();
+    if (id === 'systemcheck') loadSystemcheck();
+    if (id === 'security') loadSecurity();
     if (focus) tabs[id].focus();
     if (updateHash) {
       var hash = '#/setup/' + id;
@@ -1211,7 +1720,10 @@ NV.views.setup = function setup(context, token) {
     /* Der OpenCode-Zustand wird bei jedem Assistenten-Laden geholt, nicht nur
        auf dem OpenCode-Tab. Sonst bliebe ``opencode`` auf dem Standard-Tab
        null und Run könnte fälschlich allein über den GH-289-Schritt freigeben. */
-    pendingSync = Promise.all([syncOnce(), loadOpenCode()]);
+    var tasks = [syncOnce(), loadOpenCode()];
+    if (selected === 'systemcheck') tasks.push(loadSystemcheck());
+    if (selected === 'security') tasks.push(loadSecurity());
+    pendingSync = Promise.all(tasks);
     return pendingSync;
   }
 
@@ -1269,7 +1781,8 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Einrichtung öffnen': 'Open setup',
       'Systemcheck': 'System check',
       'OpenCode': 'OpenCode',
-      'Sicherheit (Sandbox)': 'Security (sandbox)',
+      'Sicherheit': 'Security',
+      'Sicherheit (Sandbox)': 'Security (Sandbox)',
       'Entwicklungsordner': 'Development folder',
       'Erstes Projekt': 'First project',
       'Erstes Arbeitspaket': 'First work package',
@@ -1408,13 +1921,45 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Das Modell ist nicht nutzbar.': 'The model is not usable.',
       'Kein Modell gewählt.': 'No model selected.',
       'Unbekannter Schlüssel.': 'Unknown key.',
-      'Unbekannter Harness im Einrichtungsschritt.': 'Unknown harness in the setup step.'
+      'Unbekannter Harness im Einrichtungsschritt.': 'Unknown harness in the setup step.',
+      'Pflicht': 'Required',
+      'Optional': 'Optional',
+      'Alles bereit': 'All ready',
+      '1 Punkt braucht Aufmerksamkeit': '1 point needs attention',
+      '{{n}} Punkte brauchen Aufmerksamkeit': '{{n}} points need attention',
+      'Erneut prüfen': 'Check again',
+      'Kopieren': 'Copy',
+      'Befehl kopiert.': 'Command copied.',
+      'Führe diesen Befehl im Terminal aus und prüfe danach erneut.': 'Run this command in a terminal and then check again.',
+      'Installiere das fehlende Systempaket mit dem Befehl für deine Distribution.': 'Install the missing system package with the command for your distribution.',
+      'OpenCode in Schritt 2 einrichten': 'Set up OpenCode in step 2',
+      'Lade Systemcheck …': 'Loading system check …',
+      'Systemcheck konnte nicht geladen werden.': 'System check could not be loaded.',
+      'Lade Sicherheitsstatus …': 'Loading security state …',
+      'Lade Sandbox-Zustand …': 'Loading sandbox state …',
+      'Sandbox-Zustand konnte nicht geladen werden.': 'Sandbox state could not be loaded.',
+      'Projekt': 'Project',
+      'Projekt auswählen': 'Choose project',
+      'Sandbox ist für dieses Projekt eingeschaltet.': 'The sandbox is enabled for this project.',
+      'Sandbox ist für dieses Projekt ausgeschaltet.': 'The sandbox is disabled for this project.',
+      'Prüfen': 'Check',
+      'Einschalten': 'Turn on',
+      'Ausschalten': 'Turn off',
+      'Auf diesem System ist keine Sandbox verfügbar.': 'No sandbox is available on this system.',
+      'Nutze Docker, Podman oder WSL.': 'Use Docker, Podman, or WSL.',
+      'Sandbox (bubblewrap) installieren': 'Install sandbox (bubblewrap)',
+      'Installiere bubblewrap mit dem Befehl für deine Distribution und prüfe danach erneut.': 'Install bubblewrap with the command for your distribution and then check again.',
+      'Erkannte Distribution: {{distro}}': 'Detected distribution: {{distro}}',
+      'Ich verstehe, dass Agenten ohne Sandbox ohne Schreibgrenze laufen.': 'I understand that agents run without a write boundary when no sandbox is active.',
+      'Zustimmung gespeichert am {{date}}': 'Consent saved on {{date}}',
+      'Die Sandbox sorgt dafür, dass der KI-Agent nur in deinem Projektordner schreiben kann. Lesen und Netzwerk bleiben erlaubt.': 'The sandbox ensures that the AI agent can only write inside your project folder. Reading and network remain allowed.'
     },
     de: {
       'Einrichtung': 'Einrichtung',
       'Einrichtung öffnen': 'Einrichtung öffnen',
       'Systemcheck': 'Systemcheck',
       'OpenCode': 'OpenCode',
+      'Sicherheit': 'Sicherheit',
       'Sicherheit (Sandbox)': 'Sicherheit (Sandbox)',
       'Entwicklungsordner': 'Entwicklungsordner',
       'Erstes Projekt': 'Erstes Projekt',
@@ -1554,7 +2099,38 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Das Modell ist nicht nutzbar.': 'Das Modell ist nicht nutzbar.',
       'Kein Modell gewählt.': 'Kein Modell gewählt.',
       'Unbekannter Schlüssel.': 'Unbekannter Schlüssel.',
-      'Unbekannter Harness im Einrichtungsschritt.': 'Unbekannter Harness im Einrichtungsschritt.'
+      'Unbekannter Harness im Einrichtungsschritt.': 'Unbekannter Harness im Einrichtungsschritt.',
+      'Pflicht': 'Pflicht',
+      'Optional': 'Optional',
+      'Alles bereit': 'Alles bereit',
+      '1 Punkt braucht Aufmerksamkeit': '1 Punkt braucht Aufmerksamkeit',
+      '{{n}} Punkte brauchen Aufmerksamkeit': '{{n}} Punkte brauchen Aufmerksamkeit',
+      'Erneut prüfen': 'Erneut prüfen',
+      'Kopieren': 'Kopieren',
+      'Befehl kopiert.': 'Befehl kopiert.',
+      'Führe diesen Befehl im Terminal aus und prüfe danach erneut.': 'Führe diesen Befehl im Terminal aus und prüfe danach erneut.',
+      'Installiere das fehlende Systempaket mit dem Befehl für deine Distribution.': 'Installiere das fehlende Systempaket mit dem Befehl für deine Distribution.',
+      'OpenCode in Schritt 2 einrichten': 'OpenCode in Schritt 2 einrichten',
+      'Lade Systemcheck …': 'Lade Systemcheck …',
+      'Systemcheck konnte nicht geladen werden.': 'Systemcheck konnte nicht geladen werden.',
+      'Lade Sicherheitsstatus …': 'Lade Sicherheitsstatus …',
+      'Lade Sandbox-Zustand …': 'Lade Sandbox-Zustand …',
+      'Sandbox-Zustand konnte nicht geladen werden.': 'Sandbox-Zustand konnte nicht geladen werden.',
+      'Projekt': 'Projekt',
+      'Projekt auswählen': 'Projekt auswählen',
+      'Sandbox ist für dieses Projekt eingeschaltet.': 'Sandbox ist für dieses Projekt eingeschaltet.',
+      'Sandbox ist für dieses Projekt ausgeschaltet.': 'Sandbox ist für dieses Projekt ausgeschaltet.',
+      'Prüfen': 'Prüfen',
+      'Einschalten': 'Einschalten',
+      'Ausschalten': 'Ausschalten',
+      'Auf diesem System ist keine Sandbox verfügbar.': 'Auf diesem System ist keine Sandbox verfügbar.',
+      'Nutze Docker, Podman oder WSL.': 'Nutze Docker, Podman oder WSL.',
+      'Sandbox (bubblewrap) installieren': 'Sandbox (bubblewrap) installieren',
+      'Installiere bubblewrap mit dem Befehl für deine Distribution und prüfe danach erneut.': 'Installiere bubblewrap mit dem Befehl für deine Distribution und prüfe danach erneut.',
+      'Erkannte Distribution: {{distro}}': 'Erkannte Distribution: {{distro}}',
+      'Ich verstehe, dass Agenten ohne Sandbox ohne Schreibgrenze laufen.': 'Ich verstehe, dass Agenten ohne Sandbox ohne Schreibgrenze laufen.',
+      'Zustimmung gespeichert am {{date}}': 'Zustimmung gespeichert am {{date}}',
+      'Die Sandbox sorgt dafür, dass der KI-Agent nur in deinem Projektordner schreiben kann. Lesen und Netzwerk bleiben erlaubt.': 'Die Sandbox sorgt dafür, dass der KI-Agent nur in deinem Projektordner schreiben kann. Lesen und Netzwerk bleiben erlaubt.'
     }
   });
 }

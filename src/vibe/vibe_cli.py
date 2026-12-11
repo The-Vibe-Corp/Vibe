@@ -18,6 +18,7 @@ import time
 from vibe import (
     vibe_autonomous,
     vibe_cli_sessions,
+    vibe_distro,
     vibe_gates,
     vibe_github,  # noqa: F401 - Modulattribut für Tests und Reexport
     vibe_harness,
@@ -1988,102 +1989,358 @@ def cmd_paths(*arguments):
     )
 
 
-def doctor_checks():
-    vibe_paths.current()
+def _doctor_snake(value):
+    """Bildet aus einem Namen einen stabilen snake_case-Schlüssel."""
+    key = re.sub(r"[^a-z0-9]+", "_", str(value).lower()).strip("_")
+    if not key:
+        return "x"
+    if not key[0].isalpha():
+        key = "x_" + key
+    return key
+
+
+def doctor_entries():
+    """Liefert die Doctor-Prüfungen als stabile, gruppierte Einträge.
+
+    Jeder Eintrag trägt einen festen Schlüssel, die Gruppe ``required`` oder
+    ``optional``, das deutsche Label, dynamische ``params``, ``ok``, einen
+    Hinweis und eine kopierbare ``remediation``. Die Abhilfe ist bei jeder
+    fehlgeschlagenen Prüfung nicht leer.
+    """
+    paths = vibe_paths.current()
     r = []
+    taken = set()
 
-    def chk(label, ok, hint="", warn=False):
-        # F26: Ein Hinweis bei bestandener Prüfung erscheint nur mit warn=True;
-        # sonst bleibt ok+hint die gewohnte reine OK-Zeile (Installationshinweise).
-        r.append((label, bool(ok), hint if (warn or not ok) else ""))
+    def add(key, group, label, params, ok, hint="", remediation="", warn=False):
+        key = _doctor_snake(key)
+        base = key
+        counter = 2
+        while key in taken:
+            key = base + "_" + str(counter)
+            counter += 1
+        taken.add(key)
+        entry = {
+            "key": key,
+            "group": group,
+            "label": str(label),
+            "params": dict(params or {}),
+            "ok": bool(ok),
+            "hint": str(hint) if (warn or not ok) else "",
+            "remediation": str(remediation) if not ok else "",
+        }
+        r.append(entry)
+        return entry
 
-    chk("im Container", in_container(), "distrobox enter " + vibe_paths.current().container)
-    chk(
-        f"VIBE-Ordner beschreibbar ({vibe_paths.current().workspace})",
-        os.access(vibe_paths.current().workspace, os.W_OK),
+    def install(packages):
+        return vibe_distro.install_command(packages)
+
+    add(
+        "container",
+        "optional",
+        "im Container",
+        {"container": getattr(paths, "container", "")},
+        in_container(),
+        "distrobox enter " + str(getattr(paths, "container", "")),
+        "distrobox enter " + str(getattr(paths, "container", "")),
     )
-    for tool, hint in (
-        ("git", ""),
-        ("tmux", "sudo dnf install -y tmux"),
-        ("java", "sudo dnf install -y java-25-openjdk-devel"),
-        ("android", "Android CLI installieren"),
-        ("adb", "android sdk install platform-tools"),
-        ("python3", ""),
-        ("curl", ""),
-        ("flock", "util-linux"),
-    ):
-        chk(tool, shutil.which(tool) is not None, hint)
+    workspace = paths.workspace
+    add(
+        "workspace_writable",
+        "required",
+        f"VIBE-Ordner beschreibbar ({workspace})",
+        {"path": workspace},
+        os.access(workspace, os.W_OK),
+        "Ordner fehlt oder ist nicht beschreibbar",
+        "mkdir -p " + shlex.quote(str(workspace)),
+    )
+    tool_hints = {
+        "git": "",
+        "tmux": "sudo dnf install -y tmux",
+        "java": "Java 25 (JDK) installieren",
+        "android": "Android CLI installieren",
+        "adb": "android sdk install platform-tools",
+        "python3": "",
+        "curl": "",
+        "flock": "util-linux",
+    }
+    java_packages = {
+        "debian": ["openjdk-25-jdk"],
+        "ubuntu": ["openjdk-25-jdk"],
+        "fedora": ["java-25-openjdk-devel"],
+        "arch": ["jdk-openjdk"],
+        "suse": ["java-25-openjdk-devel"],
+    }
+    tool_packages = {
+        "git": ["git"],
+        "tmux": ["tmux"],
+        "java": java_packages.get(vibe_distro.detect(), ["java-25-openjdk-devel"]),
+        "android": [],
+        "adb": [],
+        "python3": ["python3"],
+        "curl": ["curl"],
+        "flock": ["util-linux"],
+    }
+    tool_groups = {
+        "git": "required",
+        "tmux": "required",
+        "java": "optional",
+        "android": "optional",
+        "adb": "optional",
+        "python3": "required",
+        "curl": "required",
+        "flock": "required",
+    }
+    for tool in ("git", "tmux", "java", "android", "adb", "python3", "curl", "flock"):
+        present = shutil.which(tool) is not None
+        if tool == "android":
+            remediation = 'sdkmanager --install "cmdline-tools;latest"'
+        elif tool == "adb":
+            remediation = 'sdkmanager --install "platform-tools"'
+        else:
+            remediation = install(tool_packages[tool])
+        add(
+            tool,
+            tool_groups[tool],
+            tool,
+            {"tool": tool, "path": shutil.which(tool) or ""},
+            present,
+            tool_hints[tool],
+            remediation,
+        )
+    add(
+        "kvm",
+        "optional",
+        "/dev/kvm",
+        {"path": "/dev/kvm"},
+        os.path.exists("/dev/kvm"),
+        "KVM fehlt",
+        "sudo usermod -aG kvm " + shlex.quote(getpass.getuser()),
+    )
+    add(
+        "android_home",
+        "optional",
+        "ANDROID_HOME gesetzt",
+        {"android_home": os.environ.get("ANDROID_HOME", "")},
+        bool(os.environ.get("ANDROID_HOME")),
+        "source ~/.bashrc im Container",
+        'export ANDROID_HOME="$HOME/Android/Sdk"',
+    )
+    # Der konfigurierte Dashboard-Port ist nur dann ein Problem, wenn ein
+    # fremder Dienst ihn belegt. Läuft bereits dieses Dashboard, bleibt die
+    # Zeile grün. Ist der Port frei, antwortet der Check ohne Netzwarten.
+    port = getattr(paths, "ui_port", None)
+    bind = getattr(paths, "ui_bind", "127.0.0.1")
+    port_ok = True
+    port_hint = ""
+    port_fix = ""
+    if port:
+        try:
+            if port_in_use(bind, port):
+                if dashboard_health(bind=bind, port=port) is None:
+                    port_ok = False
+                    port_hint = "Port " + str(port) + " ist von einem fremden Dienst belegt"
+                    port_fix = "vibe ui start --port " + str(port)
+        except (OSError, ValueError):
+            pass
+    add(
+        "port",
+        "required",
+        ("Dashboard-Port " + str(port)) if port else "Dashboard-Port",
+        {"port": port, "bind": bind},
+        port_ok,
+        port_hint,
+        port_fix,
+    )
     try:
-        selected = vibe_harness.read_selection(vibe_paths.current().state)
+        selected = vibe_harness.read_selection(paths.state)
+        selection_error = ""
     except vibe_harness.HarnessError as error:
         selected = None
-        chk("Harness-Auswahl", False, str(error))
+        selection_error = str(error)
+    add(
+        "harness_selection",
+        "required",
+        "Harness-Auswahl",
+        {"harness": selected or ""},
+        selected is not None,
+        selection_error,
+        "vibe harness use opencode",
+    )
+    info = None
     if selected:
-        info = vibe_harness.definition(selected)
-        chk(
+        try:
+            info = vibe_harness.definition(selected)
+        except vibe_harness.HarnessError as error:
+            selection_error = str(error)
+    if info:
+        installed = shutil.which(info["binary"]) is not None
+        node_ok = True
+        hint = info["hint"] if not installed else ""
+        if selected == "pi" and shutil.which("node") is None:
+            node_ok = False
+            hint = "Node.js 22.19 oder neuer installieren: " + info["official"]
+        package = info.get("npm_package")
+        remediation = "npm install -g " + str(package) if package else install([info["binary"]])
+        add(
+            "harness",
+            "required",
             info["name"] + " installiert (" + info["binary"] + ")",
-            shutil.which(info["binary"]) is not None,
-            info["hint"],
+            {
+                "harness": selected,
+                "binary": info["binary"],
+                "path": shutil.which(info["binary"]) or "",
+                "node": node_ok,
+            },
+            installed and node_ok,
+            hint,
+            remediation,
         )
         if selected == "opencode":
             # Die installierte Version dient nur der Diagnose; vibe verlangt
             # keine Zielversion. Eine unbekannte Version ist kein Fehler.
             probe = vibe_harness.probe("opencode")
             if probe["status"] == "ready":
-                chk("opencode-Version " + probe["version"], True, "")
-            elif probe["installed"]:
-                chk("opencode installiert", True, "")
+                version = str(probe.get("version") or "")
+                version_label = "opencode-Version " + (version or "unbekannt")
+                version_ok = True
+                version_hint = ""
+            elif probe.get("installed"):
+                version = ""
+                version_label = "opencode installiert"
+                version_ok = True
+                version_hint = ""
             else:
-                chk("opencode installiert", False, probe["message"])
+                version = ""
+                version_label = "opencode installiert"
+                version_ok = False
+                version_hint = str(probe.get("message") or "")
+            add(
+                "opencode_version",
+                "required",
+                version_label,
+                {"harness": "opencode", "version": version, "status": probe["status"]},
+                version_ok,
+                version_hint,
+                "npm install -g opencode-ai",
+            )
         else:
-            chk(
-                "node für " + info["name"] + " (22.19+)",
-                shutil.which("node") is not None,
-                "Node.js 22.19 oder neuer installieren: " + info["official"],
-            )
             probe = vibe_harness.probe(selected)
-            chk(
-                info["name"] + "-Version " + (probe["version"] or "?"),
+            version = str(probe.get("version") or "")
+            add(
+                "opencode_version",
+                "required",
+                info["name"] + "-Version " + (version or "?"),
+                {"harness": selected, "version": version, "status": probe["status"]},
                 probe["status"] == "ready",
-                probe["message"],
+                str(probe.get("message") or ""),
+                "npm install -g " + str(info.get("npm_package") or info["binary"]),
             )
-    chk("/dev/kvm", os.path.exists("/dev/kvm"), "KVM fehlt")
-    chk(
-        "ANDROID_HOME gesetzt",
-        bool(os.environ.get("ANDROID_HOME")),
-        "source ~/.bashrc im Container",
-    )
-    chk(
+    else:
+        add(
+            "harness",
+            "required",
+            "Harness",
+            {"harness": selected or ""},
+            False,
+            selection_error,
+            "vibe harness use opencode",
+        )
+        add(
+            "opencode_version",
+            "required",
+            "opencode-Version",
+            {"harness": ""},
+            True,
+            "",
+            "",
+        )
+    add(
+        "verify_files",
+        "required",
         "Abnahme-Dateien + Prüfsummen",
-        os.path.exists(os.path.join(vibe_paths.current().verify_dir, "verify.sh"))
+        {"dir": paths.verify_dir},
+        os.path.exists(os.path.join(paths.verify_dir, "verify.sh"))
         and run(
             ["sha256sum", "-c", os.path.expanduser("~/.config/schreibfuchs-verify.sha"), "--quiet"],
-            cwd=vibe_paths.current().verify_dir,
+            cwd=paths.verify_dir,
         )[0]
         == 0,
-        "install.sh / install2.sh ausführen",
+        "Abnahmedateien fehlen oder Prüfsummen stimmen nicht",
+        "bash install-vibe.sh",
     )
     for a, role in sorted(profiles_load().get("rollen", {}).items()):
-        chk(
+        add(
+            "agent_" + _doctor_snake(a),
+            "required",
             f"Agent {a} ({role})",
-            os.path.exists(os.path.join(vibe_paths.current().agents_dir, a + ".md")),
+            {"agent": a, "role": role},
+            os.path.exists(os.path.join(paths.agents_dir, a + ".md")),
+            "Agentendatei fehlt",
+            "vibe agents",
         )
     catalog = models_info()
-    chk("models.json (Modellkatalog)", bool(catalog.get("models")), "install-vibe.sh ausführen")
-    chk(
+    add(
+        "models_catalog",
+        "required",
+        "models.json (Modellkatalog)",
+        {"models": len(catalog.get("models") or {})},
+        bool(catalog.get("models")),
+        "install-vibe.sh ausführen",
+        "bash install-vibe.sh",
+    )
+    add(
+        "models_findings",
+        "required",
         "Modellkatalog belegt",
+        {"findings": len(catalog.get("findings") or [])},
         not catalog.get("findings"),
         "vibe models zeigt Quellen, Datum und Befunde",
+        "vibe models",
     )
-    if os.path.isdir(vibe_paths.current().workspace):
-        st = shutil.disk_usage(vibe_paths.current().workspace)
-        chk(
+    workspace_target = workspace
+    while workspace_target and not os.path.isdir(workspace_target):
+        parent = os.path.dirname(workspace_target)
+        if parent == workspace_target:
+            break
+        workspace_target = parent
+    if workspace_target and os.path.isdir(workspace_target):
+        st = shutil.disk_usage(workspace_target)
+        add(
+            "disk_workspace",
+            "optional",
             f"freier Platz auf Datenpartition: {st.free // 2**30} GB",
+            {"path": workspace_target, "bytes": st.free},
             st.free > 10 * 2**30,
             "unter 10 GB",
+            "vibe sandbox prune",
         )
-    h = shutil.disk_usage(os.path.expanduser("~"))
-    chk(f"freier Platz im Home: {h.free // 2**30} GB", h.free > 5 * 2**30, "unter 5 GB")
+    else:
+        add(
+            "disk_workspace",
+            "optional",
+            "freier Platz auf Datenpartition",
+            {"path": workspace},
+            False,
+            "Arbeitsbereich fehlt",
+            "mkdir -p " + shlex.quote(str(workspace)),
+        )
+    home = os.path.expanduser("~")
+    try:
+        h = shutil.disk_usage(home)
+        home_ok = h.free > 5 * 2**30
+        home_free = h.free
+    except OSError:
+        home_free = 0
+        home_ok = False
+    add(
+        "disk_home",
+        "optional",
+        f"freier Platz im Home: {home_free // 2**30} GB",
+        {"path": home, "bytes": home_free},
+        home_ok,
+        "unter 5 GB",
+        "du -sh ~/.cache",
+    )
     # AP6: Die Belegung von /dev/shm je Projekt sichtbar machen, damit ein
     # Leck auffällt, bevor die Partition vollläuft.
     try:
@@ -2096,15 +2353,33 @@ def doctor_checks():
         try:
             usage = sandbox_status(project_name).get("state_bytes", 0)
         except Exception as error:  # noqa: BLE001 - Doctor bleibt lesbar
-            chk("Sandbox-Zustand " + project_name, False, str(error))
+            add(
+                "sandbox_state_" + _doctor_snake(project_name),
+                "optional",
+                "Sandbox-Zustand " + project_name,
+                {"project": project_name, "bytes": 0},
+                False,
+                str(error),
+                "vibe sandbox prune",
+            )
             continue
-        chk(
+        over = usage > limit
+        add(
+            "sandbox_state_" + _doctor_snake(project_name),
+            "optional",
             "Sandbox-Zustand " + project_name + ": " + _human_size(usage),
-            usage <= limit,
-            ("über " + _human_size(limit) + "; vibe sandbox prune") if usage > limit else "",
-            warn=usage > limit,
+            {"project": project_name, "bytes": usage, "limit": limit},
+            not over,
+            ("über " + _human_size(limit) + "; vibe sandbox prune") if over else "",
+            "vibe sandbox prune",
+            warn=over,
         )
     return r
+
+
+def doctor_checks():
+    """Abwärtskompatible Sicht ``(label, ok, hint)`` über ``doctor_entries()``."""
+    return [(entry["label"], entry["ok"], entry["hint"]) for entry in doctor_entries()]
 
 
 def cmd_doctor():

@@ -2735,6 +2735,30 @@
    ],
    "datum": "2026-12-10",
    "grund": "GH-290 (ON-2 OpenCode einrichten): src/vibe/vibe_setup_opencode.py ist neu und berechnet den OpenCode-Schritt des Erststart-Assistenten als Zustandsautomat A-F (plus X fuer eine ungueltige Harness-Auswahl) aus Harness-Probe, opencode auth list, Modellliste und Schluesseltresor; POST-Aktionen installieren nach Zustimmung, speichern API-Schluessel ausschliesslich im verschluesselten Tresor, waehlen Schluessel und Modell, pruefen die Anmeldung ohne Modellaufruf und senden eine Testanfrage nur mit Zustimmung. Geheimnisse werden nie zurueckgegeben; Kommandos laufen als Argumentliste ohne Shell. src/vibe/vibe_web.py erhaelt GET/POST /api/setup/opencode mit Token-, Host-, Origin- und CSRF-Schutz des Dispatchers. bin/web/nova-setup.js und bin/web/nova.css zeigen im OpenCode-Schritt Kopf, Statusleiste, Zustaende A-F, Anbieterkarten, maskierte Schluesseleingabe, Modelltabelle mit ausgegrauten fremden Anbietern, Zustimmungsdialoge und Originalmeldungen; alle Texte sind zweisprachig (DE/EN) und bei 390 px ohne horizontales Scrollen. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert. scripts/setup-vibe.py fuehrt das neue Modul in PACKAGE_FILES, damit eine Installation den OpenCode-Schritt vollstaendig mitkopiert. src/vibe/opencode_client.py kann optional einen Request-Rumpf senden; src/vibe/vibe_keys.py synchronisiert den gewaehlten Tresorschluessel zusaetzlich ueber die OpenCode-Server-API /api/credential (nur label vibe) und entfernt ihn beim Reset wieder; src/vibe/vibe_runner.py reicht dafuer Server-URL und Passwortdatei weiter, ohne das Passwort als Argument zu zeigen."
+  },
+  {
+   "arbeitspaket": "GH-291",
+   "dateien": [
+    "scripts/setup-vibe.py",
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_distro.py",
+    "src/vibe/vibe_sandbox.py",
+    "src/vibe/vibe_setup.py",
+    "src/vibe/vibe_web.py"
+   ],
+   "datum": "2026-12-11",
+   "grund": "GH-291 (ON-3 Systemcheck und Sandbox-Schritt, Backend): src/vibe/vibe_cli.py liefert doctor_entries() mit stabilen Schluesseln, Gruppen required/optional, deutschen Labels, dynamischen params, ok, Hinweis und kopierbarer Abhilfe; doctor_checks() bleibt als abwaertskompatible Sicht erhalten. Neu ist die schnelle Port-Pruefung (eigenes Dashboard oder freier Port) und die Verwendung von Distro-Befehlen fuer Paket-Abhilfen. src/vibe/vibe_distro.py liest os-release und baut Paketmanager-Befehle fuer Debian/Ubuntu, Fedora, Arch und Suse; unbekannte Distributionen liefern einen manuellen Hinweis. src/vibe/vibe_sandbox.py stellt platform_state() als gemeinsame, injizierbare Plattformerkennung bereit (Linux mit/ohne bwrap, Windows mit/ohne WSL, macOS, sonst). src/vibe/vibe_setup.py nutzt doctor_entries fuer den Systemcheck, bewertet Sicherheit aus Plattform, Projekt-Sandbox und Zustimmung, fuehrt Fortschrittsschema 2 mit sandbox_consent (Zeitstempel, in der Pruefsumme) und migriert Schema-1-Dateien lesbar; set_sandbox_consent speichert/widerruft atomar. src/vibe/vibe_web.py liefert GET/POST /api/setup/security mit Token-, Host-, Origin- und CSRF-Schutz des Dispatchers und reicht /api/doctor unveraendert durch. scripts/setup-vibe.py nimmt vibe_distro.py in die Paketliste auf. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-291",
+   "dateien": [
+    "bin/web/index.html",
+    "bin/web/nova-core-shell.js",
+    "bin/web/nova-setup.js",
+    "bin/web/nova.css"
+   ],
+   "datum": "2026-12-11",
+   "grund": "GH-291 (ON-3 Systemcheck und Sandbox-Schritt, Frontend): bin/web/nova-setup.js zeigt im Schritt Systemcheck die Doctor-Zeilen aus /api/doctor, gruppiert ausschliesslich ueber das stabile Feld group in Pflicht und Optional, summiert fehlgeschlagene Zeilen sprachabhaengig (Alles bereit, Einzahl, Mehrzahl), uebersetzt bekannte Doctor-Schluessel im englischen Modus, bietet fuer jede fehlgeschlagene Zeile den kopierbaren Abhilfebefehl mit Kopier-Knopf und erneutem Abruf sowie fuer OpenCode-Zeilen einen Link auf Schritt 2. Der Schritt Sicherheit wertet die Plattformzustaende aus, waehlt ein Projekt, sendet Pruefen/Einschalten/Ausschalten an /api/sandbox, zeigt die Sandbox-Erklaerung, fuehrt den bubblewrap-Befehl fuer die erkannte Distribution, meldet nicht verfuegbare Plattformen mit Docker/Podman/WSL statt aus/off und speichert die Zustimmung mit Zeitstempel. bin/web/nova-core-shell.js und bin/web/index.html ergaenzen das gemeinsame Warnsymbol im Header, das nach Anmeldung und jeder Sicherheitsaenderung aktualisiert wird, und gleichen die Assistentensprache mit der serverseitig gespeicherten Sprache ab. bin/web/nova.css bricht beide Panels bei 390 px ohne horizontales Scrollen um. Alle Texte sind zweisprachig (DE/EN); Groesse und SHA-256 der geaenderten Dateien wurden aktualisiert."
   }
  ],
  "files": [
@@ -2789,9 +2813,9 @@
    "sha256": "ec130d1d701806d679ec799753becb4dd9844c738f16cbba85be82129022a64a"
   },
   {
-   "bytes": 4777,
+   "bytes": 4918,
    "path": "bin/web/index.html",
-   "sha256": "d0f2c0823bc926fda0a237975a812612a53f8fa1270ccf02f7e60fe727f3adc7"
+   "sha256": "3b50bac8a68e0d53b824675810a1c60f56b00393a8164464309e0201af35857f"
   },
   {
    "bytes": 8567,
@@ -2819,9 +2843,9 @@
    "sha256": "a04b62994b3fab4d76b7b6fefe6b2091684c75a1c3e2cf662f6aedd2c7106bc4"
   },
   {
-   "bytes": 32436,
+   "bytes": 35037,
    "path": "bin/web/nova-core-shell.js",
-   "sha256": "e67b7a344b9ca2b17f7c449d5dae46e7cdd106aac2f72329f681f525d8d331bf"
+   "sha256": "154aa3c6ce7bcd26604c82a63b87340daa4435c6c885db85b2e68b8daa5cbce1"
   },
   {
    "bytes": 424,
@@ -2904,9 +2928,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 73275,
+   "bytes": 98823,
    "path": "bin/web/nova-setup.js",
-   "sha256": "ffc5ef4767936479c21d829ec0ebe1b380a4adeabbe939bf0e0c5bcab6b067fd"
+   "sha256": "464e3a770c81003a66b26a56ef1e9407ab449292d9608dc450023be7cff96d59"
   },
   {
    "bytes": 36051,
@@ -2914,9 +2938,9 @@
    "sha256": "7584556a9bc4a0a612e3eaf8d94fd4826d5a48a02403d9e1d4f1a3e4b94ef0eb"
   },
   {
-   "bytes": 113736,
+   "bytes": 116680,
    "path": "bin/web/nova.css",
-   "sha256": "020922b305621a34e3efbc8598be08a58d45b2a4c12e679b9b03f7e302534820"
+   "sha256": "9ab1dff04ee9f42534a638c0f87a9183b46791069a3c6f80e1fc2b8d9f9063ab"
   },
   {
    "bytes": 332,
@@ -2939,9 +2963,9 @@
    "sha256": "9f317b2f8adaefc5763a28350baf5ec6f9502886e70133e233ad7a012ed9a881"
   },
   {
-   "bytes": 82720,
+   "bytes": 82808,
    "path": "scripts/setup-vibe.py",
-   "sha256": "8ffdd14752e690d326bfac15906aea8f66e1f16794e9791ec44d476b468051b8"
+   "sha256": "366fff882faca5ae37378e1dfddd1d6b91e0de86d2402513d062067044389639"
   },
   {
    "bytes": 377,
@@ -2984,9 +3008,9 @@
    "sha256": "1d894f478742e56f8c0d6af5c82ceee5fd46ae23acf4e08c76493a7c6cd469be"
   },
   {
-   "bytes": 100540,
+   "bytes": 108956,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "28c5c61ae8e5ad73f04bdfc13893042094cd245446127e6c655abc0b840f898a"
+   "sha256": "46d5d3a03b64c994330d0b64809e46bab51a8410f0afa5d70ac9e2fba503a6af"
   },
   {
    "bytes": 9915,
@@ -3012,6 +3036,11 @@
    "bytes": 19504,
    "path": "src/vibe/vibe_costs.py",
    "sha256": "4c00cf2d9bbf15b551d9b9d7f984dc49a640f7f05b6877174ffec0351b49d498"
+  },
+  {
+   "bytes": 3260,
+   "path": "src/vibe/vibe_distro.py",
+   "sha256": "366c0ecb219b8ca8a053d0602a25e3139f482556b1d07c8dda7794df1f4f1730"
   },
   {
    "bytes": 10479,
@@ -3119,9 +3148,9 @@
    "sha256": "6e7de23ec6d5d9d04562b016ce0eb9deeef42e89e416a079106e8f8dd82178a1"
   },
   {
-   "bytes": 58101,
+   "bytes": 59360,
    "path": "src/vibe/vibe_sandbox.py",
-   "sha256": "5252d227f14b2a5f3a5957f417a0becaeecfb78c9106cec80c0f76dd5e58d03f"
+   "sha256": "df999f6ae110edf31efdc73191c7fb84eb756a9593e61629e8c848a4b21969bf"
   },
   {
    "bytes": 28500,
@@ -3134,14 +3163,14 @@
    "sha256": "307775f7e176d85b383610ad1c0fa1746737780158637683fdb94a63756f1405"
   },
   {
-   "bytes": 16676,
+   "bytes": 20093,
    "path": "src/vibe/vibe_setup.py",
-   "sha256": "0e3e33c27bcf5eee971a78af8c859476316d58a36f13eceb9973b77f14366868"
+   "sha256": "78ec1cd7a4b2c5a40ade56ba8a650cf960ba1a84785ba62cbeb9f531054c7b8c"
   },
   {
+   "bytes": 35983,
    "path": "src/vibe/vibe_setup_opencode.py",
-   "sha256": "48e4eabf548b93e87fa9f5c2eca0a4bc956e68f8e25ec51876f79b3112687538",
-   "bytes": 35983
+   "sha256": "48e4eabf548b93e87fa9f5c2eca0a4bc956e68f8e25ec51876f79b3112687538"
   },
   {
    "bytes": 31431,
@@ -3184,9 +3213,9 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "bytes": 164199,
+   "bytes": 167522,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "2fc45932dc0a52d07708669650b5d926f6108b04c573cc5acedcf82594929f36"
+   "sha256": "2a93559231ea625a9a1d0fab5ced5d737b49d4e419c79abd238fb6b5f54f1749"
   },
   {
    "bytes": 359,
