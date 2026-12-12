@@ -76,6 +76,8 @@ PACKAGE_FILES = (
     "vibe_migrations.py",
     "vibe_settings.py",
     "vibe_setup.py",
+    # GH-315: Anbieterkatalog des OpenCode-Schritts aus models.dev-Cache mit Fallback.
+    "vibe_providers.py",
     # GH-290: Zustand und Aktionen des OpenCode-Schritts im Erststart-Assistenten.
     "vibe_setup_opencode.py",
     "vibe_storage.py",
@@ -2220,8 +2222,8 @@ def _dashboard_urls(environ):
         port = str(paths.ui_port)
     probe_host = "127.0.0.1" if bind in ("0.0.0.0", "::", "[::]") else bind
     return (
-        "http://{host}:{port}/api/health".format(host=probe_host, port=port),
-        "http://{host}:{port}/#/setup".format(host=probe_host, port=port),
+        f"http://{probe_host}:{port}/api/health",
+        f"http://{probe_host}:{port}/#/setup",
     )
 
 
@@ -2257,7 +2259,7 @@ def _start_dashboard(launcher, target, environ, runner, health_probe, opener, sl
                 .strip()
                 .splitlines()
             )
-            detail = lines[0] if lines else "exit {0}".format(completed.returncode)
+            detail = lines[0] if lines else f"exit {completed.returncode}"
     if not started:
         output(tr("start_failed", detail=detail))
         output(tr("start_manual", url=manual_url))

@@ -2,14 +2,14 @@
   "schema": 1,
   "id": "provider",
   "lang": "de",
-  "stand": "2026-12-11",
+  "stand": "2026-12-12",
   "title": "Konto und API-Schlüssel beim Anbieter",
   "why": "Dein Konto gehört dir, daher legt dein Anbieter es auf seiner Website an. Vibe kann den Schlüssel nicht für dich erzeugen und speichert ihn erst, wenn du ihn ausdrücklich einfügst.",
   "duration": "etwa 5 Minuten",
   "steps": [
     {
       "title": "Anbieterseite öffnen",
-      "text": "Öffne die Anbieterseite von OpenCode Zen in einem neuen Tab. Die Seite ist möglicherweise nur auf Englisch verfügbar."
+      "text": "Der Explorer im OpenCode-Schritt zeigt die von OpenCode unterstützten Anbieter. Wähle einen Anbieter aus und öffne seine Dokumentationsseite in einem neuen Tab. Die Seite ist möglicherweise nur auf Englisch verfügbar."
     },
     {
       "title": "Anmelden oder registrieren",
@@ -34,8 +34,8 @@
   ],
   "action": {
     "kind": "link",
-    "label": "Anbieterseite öffnen",
-    "url": "https://opencode.ai/auth"
+    "label": "Anbieterübersicht öffnen",
+    "url": "https://docs.opencode.ai"
   },
   "success": "Vibe erkennt den Schlüssel und zeigt den verbundenen Anbieter.",
   "return": {
@@ -63,7 +63,7 @@
   "english_only_hint": "Die Seite ist möglicherweise nur auf Englisch verfügbar.",
   "links": [
     {
-      "label": "OpenCode Zen",
+      "label": "OpenCode",
       "url": "https://opencode.ai"
     },
     {

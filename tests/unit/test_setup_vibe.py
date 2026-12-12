@@ -89,6 +89,8 @@ PACKAGE_FILES = (
     "vibe_paths.py",
     "vibe_permissions.py",
     "vibe_projects.py",
+    # GH-315: Anbieterkatalog aus models.dev-Cache mit eingebettetem Fallback.
+    "vibe_providers.py",
     "vibe_questions.py",
     # GH-293: Klartext-Ergebnis je Arbeitspaket.
     "vibe_results.py",

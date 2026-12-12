@@ -1,6 +1,20 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-315",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "bin/web/nova.css",
+    "data/guides/provider.de.json",
+    "data/guides/provider.en.json",
+    "scripts/setup-vibe.py",
+    "src/vibe/vibe_providers.py",
+    "src/vibe/vibe_setup_opencode.py"
+   ],
+   "datum": "2026-12-12",
+   "grund": "GH-315 (Fehlende Anbieterauswahl im Erststart): Der OpenCode-Schritt zeigt jetzt einen durchsuchbaren Anbieter-Explorer. Der neue Anbieterkatalog (src/vibe/vibe_providers.py) liest den lokalen OpenCode-models.dev-Cache und ergaenzt fehlende Angaben aus einem eingebetteten Fallback; er macht keine Netz-, Prozess- oder Schreibzugriffe und ist in der Installationsliste registriert. add_key akzeptiert Anbieter aus dem Katalog, der veraltete Name \"OpenCode Zen\" entfaellt, und Guide-Daten sowie Handbuch beschreiben den neuen Weg. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-313",
    "dateien": [
     "bin/web/nova-setup.js",
@@ -3024,8 +3038,8 @@
    "sha256": "3383b97b6b9a8c3e9435eb0d543eb24855f34ed42b964beee10027df822a126c"
   },
   {
-   "path": "bin/web/index.html",
    "bytes": 5568,
+   "path": "bin/web/index.html",
    "sha256": "4dc8aa51eb1180acd68e85a64a1da6003168e15b06b378fb0b9b0b857d0fd05a"
   },
   {
@@ -3054,8 +3068,8 @@
    "sha256": "a04b62994b3fab4d76b7b6fefe6b2091684c75a1c3e2cf662f6aedd2c7106bc4"
   },
   {
-   "path": "bin/web/nova-core-shell.js",
    "bytes": 37694,
+   "path": "bin/web/nova-core-shell.js",
    "sha256": "6c606bf5683dd1d2cd82bfecd709bdcc2fcf00e7c7c6cfea05795b314a7ac024"
   },
   {
@@ -3079,8 +3093,8 @@
    "sha256": "a6ede6505a2646d2c0b22f00ae288105d06fc27175534af421d3069fb2143e7a"
   },
   {
-   "path": "bin/web/nova-home.js",
    "bytes": 18863,
+   "path": "bin/web/nova-home.js",
    "sha256": "fa5c82fabb2e992785ffdec6ec1e292de88366123f20cd412a5b599ded34554e"
   },
   {
@@ -3094,8 +3108,8 @@
    "sha256": "98f9b2816c5d2dac862ddc8bc007a03bdb48273ff460030cda3df88231867123"
   },
   {
-   "path": "bin/web/nova-project-actions.js",
    "bytes": 61793,
+   "path": "bin/web/nova-project-actions.js",
    "sha256": "16e5938fc1c19375313ec86c78eb52f53f428cc978d5670dea295bfefc58559d"
   },
   {
@@ -3124,8 +3138,8 @@
    "sha256": "f33f2b145f73644ca6e9fb67b736d67b1a7f24e945551518948d3ab19b5ef275"
   },
   {
-   "path": "bin/web/nova-project.js",
    "bytes": 40139,
+   "path": "bin/web/nova-project.js",
    "sha256": "5999fc459627412b5bc7382d0714cb80e06d3ab6c5aceece5c6fdee311b46359"
   },
   {
@@ -3149,9 +3163,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
+   "bytes": 172706,
    "path": "bin/web/nova-setup.js",
-   "bytes": 166942,
-   "sha256": "67b2396a4df05594fd54ff728b93fa3a3002a0f80effafb7c0ebd55e48032952"
+   "sha256": "8cd44e22e9d21dc52a150f866f554ba72ef0cca439535b712458728d5e802f0a"
   },
   {
    "bytes": 39460,
@@ -3159,9 +3173,9 @@
    "sha256": "c79ca08d54246aad6afb6e71a26e735a2af623f923845e891baffe863c1eb023"
   },
   {
+   "bytes": 134845,
    "path": "bin/web/nova.css",
-   "bytes": 132895,
-   "sha256": "f131816426babc4b6fde84bdc0d969dff13477950d2b6ee746948d6309b7db04"
+   "sha256": "b7a9c186c8b1794a6165a3563eb959cc1332c01c631b2b666463b5f4e06ab552"
   },
   {
    "bytes": 332,
@@ -3184,9 +3198,9 @@
    "sha256": "9f317b2f8adaefc5763a28350baf5ec6f9502886e70133e233ad7a012ed9a881"
   },
   {
+   "bytes": 120822,
    "path": "scripts/setup-vibe.py",
-   "bytes": 120775,
-   "sha256": "36e65de57688182b1d5b52d78721b684c09d7d40396e959b6c39fadba7848f44"
+   "sha256": "157796501386d92d1d1ca38ab855cd4919755838a8bd777bad48063018f297d1"
   },
   {
    "bytes": 377,
@@ -3324,8 +3338,8 @@
    "sha256": "3ffb9e845d794598131879699d67383dc8aa09b601f97e759e2527f6c36f3819"
   },
   {
-   "path": "src/vibe/vibe_paths.py",
    "bytes": 30036,
+   "path": "src/vibe/vibe_paths.py",
    "sha256": "73cfa6a90b78bee53b0dab577cf609613881381c4307b4897dc06a0da3cc60e4"
   },
   {
@@ -3334,8 +3348,8 @@
    "sha256": "6fb60cf8212a38fbb2af26aeb14968da66b300ad6d87ec214f07fa769a3e683d"
   },
   {
-   "path": "src/vibe/vibe_projects.py",
    "bytes": 17154,
+   "path": "src/vibe/vibe_projects.py",
    "sha256": "b19149d55ea34290f54aafc5b3fa46951db78e526de80677d7ede772ceb4c66d"
   },
   {
@@ -3349,8 +3363,8 @@
    "sha256": "8e4f257ceda3e17e63189930d5b181edf9db6220db630fa1c87111e0864fd361"
   },
   {
-   "path": "src/vibe/vibe_results.py",
    "bytes": 19699,
+   "path": "src/vibe/vibe_results.py",
    "sha256": "41331b88bbc32a5a929467d34c4475cc8713b8e32aaf46621fe3ffaf79aee869"
   },
   {
@@ -3379,8 +3393,8 @@
    "sha256": "df999f6ae110edf31efdc73191c7fb84eb756a9593e61629e8c848a4b21969bf"
   },
   {
-   "path": "src/vibe/vibe_services.py",
    "bytes": 32463,
+   "path": "src/vibe/vibe_services.py",
    "sha256": "fb1d445d5a4b30ba8eca14c24df15a608414ceef489eb367f1a7b5e95303145c"
   },
   {
@@ -3394,9 +3408,9 @@
    "sha256": "3e3690835d5635ddc6b001616128474cadfcccbc7aeee848c7968447d40daddd"
   },
   {
-   "bytes": 36912,
+   "bytes": 40336,
    "path": "src/vibe/vibe_setup_opencode.py",
-   "sha256": "10e8626cd69a138ae3817566dbb01d1063940bc154908b0d999b31926a02e363"
+   "sha256": "2404ab8f5b4b0261597297adf506d08691f7603640d04538578e4268b78d6e56"
   },
   {
    "bytes": 31431,
@@ -3409,13 +3423,13 @@
    "sha256": "ff0380d7ecf3565a124f7547ffa165a6b5a70edb4dd017bd6196dae9e5dce4b8"
   },
   {
-   "path": "src/vibe/vibe_tickets.py",
    "bytes": 31078,
+   "path": "src/vibe/vibe_tickets.py",
    "sha256": "04297f4cb8f8ed3886342fe17abfb21ac648f5131160c784ac5be17a7f508068"
   },
   {
-   "path": "src/vibe/vibe_tmux.py",
    "bytes": 12996,
+   "path": "src/vibe/vibe_tmux.py",
    "sha256": "914ab9e4df1aa0b02c646dbf51d5c695c6cebd2638c5829260dedec414d2d8b4"
   },
   {
@@ -3439,8 +3453,8 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "path": "src/vibe/vibe_web.py",
    "bytes": 186656,
+   "path": "src/vibe/vibe_web.py",
    "sha256": "da7255c99fd4304ced5f2800b8877158c5a34adc2a106eebb27ddd7a6b3cb7b8"
   },
   {
@@ -3574,23 +3588,23 @@
    "sha256": "250c63bccf5cacdeccce7b4dead7d31beb563001a08bd029acdb770f0ddae019"
   },
   {
-   "path": "bin/web/nova-demo.js",
    "bytes": 24003,
+   "path": "bin/web/nova-demo.js",
    "sha256": "693cdcc2ab890f4027184b9cd81a156eea35719491d8c2e35ee961011a6c6cc0"
   },
   {
-   "path": "src/vibe/vibe_demo.py",
    "bytes": 9052,
+   "path": "src/vibe/vibe_demo.py",
    "sha256": "7de35d6f4b98e2641a0491cb77fc40608e921db7731be5e4b5504ded13b358ac"
   },
   {
-   "path": "data/demo/de.json",
    "bytes": 2938,
+   "path": "data/demo/de.json",
    "sha256": "e62c49527520175f5edd46a580a02ce4edf01c3dd836af4adc642a128f2a7e7d"
   },
   {
-   "path": "data/demo/en.json",
    "bytes": 2831,
+   "path": "data/demo/en.json",
    "sha256": "b10417dae1f269bc1a2b4849d23739064e77855def56d0bb82c60f8669ea4fb3"
   },
   {
@@ -3609,14 +3623,14 @@
    "sha256": "1c4a32b775c384b44da7f0166c09d9a6113f06b3448395cd225d807d8e8e7001"
   },
   {
-   "bytes": 2809,
+   "bytes": 2912,
    "path": "data/guides/provider.de.json",
-   "sha256": "bc7ffd232f49787a966577c3ca290a8faaa3d971729f6cccb90e98e74910f31d"
+   "sha256": "f2b85c6fea79a05ffe35ffa4a91f2dfae0b229adffe9b27eeb2f53ab578a7612"
   },
   {
-   "bytes": 2448,
+   "bytes": 2539,
    "path": "data/guides/provider.en.json",
-   "sha256": "a3957876c6a4acb10c420cd4493fd63ddf018c5cb76758f795305b6f5f406c96"
+   "sha256": "cbd2eb21e8076bd647fdd11d2a65fbe1968534ffee64958fb6290f20fd07b112"
   },
   {
    "bytes": 3591,
@@ -3629,14 +3643,19 @@
    "sha256": "54ea9e6e7ef4a5d9352dc97d132ae3476f34b229c323b23d1cf3894437333a0f"
   },
   {
-   "path": "src/vibe/vibe_assistant.py",
    "bytes": 25330,
+   "path": "src/vibe/vibe_assistant.py",
    "sha256": "2a9ffbde8ec09ed177e051eba53e4cd13700f812ba0921d367d0963cdfa1aca5"
   },
   {
-   "path": "src/vibe/vibe_audit.py",
    "bytes": 6364,
+   "path": "src/vibe/vibe_audit.py",
    "sha256": "6e0d6a7a80af7fd35d81c8ab91de8df010872cc08d8b43d5344ee61224cc9776"
+  },
+  {
+   "bytes": 9942,
+   "path": "src/vibe/vibe_providers.py",
+   "sha256": "51f020a8866dbf05253fed0fd359b8f883300bda82a0134324d718772140cbf4"
   }
  ],
  "hinweis": "SHA-256 der übernommenen Programmdateien. Beabsichtigte Änderungen an diesen Dateien sind nur zulässig, wenn dieser Eintrag im selben Arbeitspaket aktualisiert und begründet wird. Laufzeitdaten, Sicherungen und Geheimnisse sind nicht Bestandteil des Imports.",
@@ -3654,6 +3673,6 @@
   "VERSION",
   "pyproject.toml"
  ],
- "stand": "2026-12-11",
+ "stand": "2026-12-12",
  "version": 1
 }
