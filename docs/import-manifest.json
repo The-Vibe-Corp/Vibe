@@ -2984,6 +2984,15 @@
    ],
    "datum": "2026-12-12",
    "grund": "GH-323 (zentraler Vibe-Agent): Die Agenten-UI kann den zentralen Vibe-Agenten jetzt setzen und wechseln. Neu ist GET /api/vibe_agent (ungecacht) und POST /api/agent action=role liefert den frischen vibe_agent-Status mit. Die Shell zeigt ohne definierten Agenten ein globales Warnband mit Link auf die Agenten-UI und aktualisiert es im 5-s-Takt; die Agentenliste erhaelt eine Karte mit Auswahl, Modellhinweis und Speichern ohne Seiten-Reload. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert. Tests: tests/unit/test_web_routes.py, tests/unit/test_agent_management.py, tests/browser/test_agents_ui.py."
+  },
+  {
+   "arbeitspaket": "GH-320",
+   "dateien": [
+    "bin/web/nova-project.js",
+    "bin/web/i18n-de-2.js"
+   ],
+   "datum": "2026-12-12",
+   "grund": "GH-320 (Pause anfordern zuruecknehmen): Der Pause-Knopf im Projektdetail ist jetzt ein Umschalter. Er sendet bei aktiver Pause action=off statt immer action=request, uebernimmt den Zustand aus pause_after der Antwort, pflegt Badge, Label (Pause anfordern/Pause aufheben), aria-pressed und data-state. Das deutsche Woerterbuch enthaelt jetzt \"Pause nach Paket aktiv\", sodass der Status im deutschen Modus nicht mehr auf Englisch zurueckfaellt. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert. Tests: tests/browser/test_project_ui.py (PauseTest)."
   }
  ],
  "files": [
@@ -3018,9 +3027,9 @@
    "sha256": "411ba540323420512938956514a4b5df7e9b010f76845dbe8d3c04a916134993"
   },
   {
-   "bytes": 35413,
+   "bytes": 35465,
    "path": "bin/web/i18n-de-2.js",
-   "sha256": "4328696098774fa5d47b28acdf2300ab0be5205442eec9802658783e02d1568c"
+   "sha256": "d557557369723578a5b58f16f6146c28b021697bc17fc9e59f925bd698d626f4"
   },
   {
    "bytes": 33963,
@@ -3138,9 +3147,9 @@
    "sha256": "f33f2b145f73644ca6e9fb67b736d67b1a7f24e945551518948d3ab19b5ef275"
   },
   {
-   "bytes": 40139,
+   "bytes": 41064,
    "path": "bin/web/nova-project.js",
-   "sha256": "5999fc459627412b5bc7382d0714cb80e06d3ab6c5aceece5c6fdee311b46359"
+   "sha256": "c1dca9af4bb75901cccb8c008461b40f46181faa21a94b7c730f8e3cce73daf3"
   },
   {
    "bytes": 44735,

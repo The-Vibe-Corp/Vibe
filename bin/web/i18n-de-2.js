@@ -485,6 +485,7 @@ export const de2 = {
 "Paket anlegen": "Paket anlegen",
 "Pause anfordern": "Pause anfordern",
 "Pause nach Paket": "Pause nach Paket",
+"Pause nach Paket aktiv": "Pause nach Paket aktiv",
 "Priorisierung": "Priorisierung",
 "Priorisierung gespeichert": "Priorisierung gespeichert",
 "Projekt vorbereiten": "Projekt vorbereiten",
