@@ -883,6 +883,82 @@ class PauseTest(AP22ProjectBrowserTest):
             message="Die Projektkarte zeigt nach der Pause kein Pause-Badge")
         self.assert_clean_page()
 
+    def test_pause_button_toggles_back_off(self):
+        """Vorbedingung: keine Pause angefordert, englische Sprache.
+
+        Aktion: ``[data-nv-action="pause"]`` im Held zweimal klicken.
+        Erwartung: Der erste Klick aktiviert die Pause (Datei und Badge),
+        der zweite hebt sie wieder auf: ``<projekt>.pause-after`` verschwindet,
+        ``span[data-nv-pause-badge]`` ist nicht mehr sichtbar und der Knopf
+        ist zurück im Zustand „Pause anfordern“ (kein aktiver Pause-Zustand).
+        """
+        self.open_project()
+        button = self.page.locator("[data-nv-action='pause']").first
+        button.wait_for(state="visible", timeout=20000)
+        badge = self.page.locator("span[data-nv-pause-badge]")
+        pause_file = self.log_dir / f"{PROJECT}.pause-after"
+
+        button.click()
+        self.wait_until(
+            lambda: pause_file.is_file(),
+            timeout=20,
+            message="Die Pause-Anforderung wurde nicht gespeichert")
+        self.wait_until(
+            lambda: badge.count() == 1,
+            timeout=20,
+            message="Die Pause-Pille erscheint nicht")
+
+        button.click()
+        self.wait_until(
+            lambda: not pause_file.is_file(),
+            timeout=20,
+            message="GH-320: Die Pause bleibt nach dem zweiten Klick aktiv "
+                    "(<projekt>.pause-after wurde nicht entfernt)")
+        self.wait_until(
+            lambda: badge.count() == 0 or not badge.first.is_visible(),
+            timeout=20,
+            message="GH-320: Die Pause-Pille bleibt nach dem zweiten Klick "
+                    "sichtbar")
+        self.wait_until(
+            lambda: re.search(
+                r"request\s+pause|anfordern", button.inner_text() or "", re.I)
+                    is not None,
+            timeout=20,
+            message="GH-320: Der Pause-Knopf ist nicht zurück auf "
+                    "„Pause anfordern“")
+        self.assert_clean_page()
+
+    def test_pause_badge_text_is_german_in_german_mode(self):
+        """Vorbedingung: deutsche Sprache, keine Pause angefordert.
+
+        Aktion: ``[data-nv-action="pause"]`` im Held klicken.
+        Erwartung: ``span[data-nv-pause-badge]`` zeigt „Pause nach Paket
+        aktiv“ — nicht den englischen Fallback „Pause after package active“.
+        """
+        self.post_language("de")
+        self.open_project()
+        self.page.locator("[data-nv-action='pause']").first.click()
+        pause_file = self.log_dir / f"{PROJECT}.pause-after"
+        self.wait_until(
+            lambda: pause_file.is_file(),
+            timeout=20,
+            message="Die Pause-Anforderung wurde nicht gespeichert")
+        badge = self.page.locator("span[data-nv-pause-badge]")
+        self.wait_until(
+            lambda: badge.count() == 1,
+            timeout=20,
+            message="Die Pause-Pille erscheint nicht")
+        text = (badge.first.inner_text() or "").strip()
+        self.assertIn(
+            "Pause nach Paket aktiv", text,
+            "GH-320: Die Pause-Pille zeigt nicht den deutschen Text: "
+            + repr(text))
+        self.assertNotIn(
+            "Pause after package active", text,
+            "GH-320: Die Pause-Pille zeigt den englischen Fallback statt "
+            "des deutschen Textes: " + repr(text))
+        self.assert_clean_page()
+
 
 class SettingsSectionsTest(AP22ProjectBrowserTest):
     def test_project_settings_sections_and_hidden_features(self):

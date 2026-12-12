@@ -43,6 +43,22 @@ NV.views.project = async function project(context, token) {
      werden. Die Variablen stehen deshalb schon vor dem synchronen Aufbau. */
   var tickets = [];
   var feedback = [];
+  /* GH-320: Der Pause-Knopf ist ein Umschalter. Der lokale Zustand merkt sich
+     die zuletzt bekannte Pause-Anforderung; nach einer erfolgreichen Antwort
+     wird er aus ``pause_after`` übernommen. */
+  var pauseActive = false;
+  var pauseButton = nvpButton(tr('Pause anfordern'), 'pause', function () {
+    var action = pauseActive ? 'off' : 'request';
+    nvpPost(name, '/api/pause', {action: action}, 'Pause', token)
+      .then(function (result) {
+        if (NV.stale(token) || !result || result.ok === false) return;
+        var active = typeof result.pause_after === 'boolean'
+          ? result.pause_after : !pauseActive;
+        nvpSyncPauseBadge(active);
+      });
+  });
+  pauseButton.setAttribute('aria-pressed', 'false');
+  pauseButton.setAttribute('data-state', 'inactive');
   var runButton = nvpButton(tr('Arbeit starten'), 'run', function () {
     if (runButton.disabled) return;
     nvpPost(name, '/api/run', {}, 'Gestartet', token)
@@ -80,13 +96,7 @@ NV.views.project = async function project(context, token) {
     heroActions = el('div', {class: 'nv-row nv-hero-actions'},
       el('div', {class: 'nv-hero-action-group', 'data-nv-hero-group': 'run'},
         runButton,
-        nvpButton(tr('Pause anfordern'), 'pause', function () {
-          nvpPost(name, '/api/pause', {action: 'request'}, 'Pause', token)
-            .then(function (result) {
-              if (NV.stale(token) || !result || result.ok === false) return;
-              nvpSyncPauseBadge(true);
-            });
-        }),
+        pauseButton,
         stopButton),
       el('div', {class: 'nv-hero-action-group', 'data-nv-hero-group': 'verify'},
         moreActions),
@@ -129,12 +139,18 @@ NV.views.project = async function project(context, token) {
     heroActions.append(issuesGroup);
   }
 
+  /* GH-320: Badge und Knopfzustand hängen an derselben lokalen Pause. Das
+     Label kommt aus dem Wörterbuch, damit ein Sprachwechsel es mitzieht. */
   function nvpSyncPauseBadge(active) {
+    pauseActive = !!active;
+    setTx(pauseButton, tr(pauseActive ? 'Pause aufheben' : 'Pause anfordern'));
+    pauseButton.setAttribute('aria-pressed', pauseActive ? 'true' : 'false');
+    pauseButton.setAttribute('data-state', pauseActive ? 'active' : 'inactive');
     var badge = hero.querySelector('[data-nv-pause-badge]');
-    if (active && !badge) {
+    if (pauseActive && !badge) {
       heroRow.append(el('span', {class: 'nv-pill nv-warn', 'data-nv-pause-badge': ''},
         tr('Pause nach Paket aktiv')));
-    } else if (!active && badge) {
+    } else if (!pauseActive && badge) {
       badge.remove();
     }
   }
