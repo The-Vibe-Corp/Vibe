@@ -48,6 +48,14 @@ async function api(path, body, extra) {
   if (!response.ok && !body) {
     var error = new Error(errText(data, response.status));
     error.status = response.status;
+    /* GH-316: stabile Fehlerkennung mitgeben, damit die Oberfläche sie
+       übersetzen kann, statt nur den Servertext zu zeigen. */
+    var detail = data && data.error && typeof data.error === 'object'
+      ? data.error : {};
+    if (detail.code) error.code = String(detail.code);
+    if (detail.params && typeof detail.params === 'object') {
+      error.params = detail.params;
+    }
     throw error;
   }
   return data;

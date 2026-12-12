@@ -195,6 +195,15 @@ var NV_WORKSPACE_ERRORS = {
   workspace_not_removable: 'Der Standardordner kann nicht entfernt werden.'
 };
 
+/* GH-316: Fehlercodes des Dateisystem-Browsers (``/api/fs``). */
+var NV_FS_ERRORS = {
+  path_required: 'Pfad fehlt.',
+  path_too_broad: 'Der Pfad {{path}} ist zu allgemein. Wähle einen Entwicklungsordner.',
+  path_not_found: 'Der Ordner existiert nicht: {{path}}',
+  path_not_directory: 'Der Pfad ist kein Ordner: {{path}}',
+  mkdir_failed: 'Der Ordner konnte nicht angelegt werden: {{path}}'
+};
+
 var NV_PROJECT_ERRORS = {
   name_required: 'Name fehlt.',
   name_invalid: 'Nur a–z, 0–9 und - erlaubt.',
@@ -613,6 +622,19 @@ NV.views.setup = function setup(context, token) {
   var workspaceError = '';
   var workspaceBusy = false;
   var rootDraft = '';
+  /* GH-316: fehlender Pfad zum Anlegen und der Dateisystem-Browser. */
+  var workspaceMissingPath = '';
+  var workspaceBrowserOpen = false;
+  var workspaceBrowserPath = '';
+  var workspaceBrowserParent = '';
+  var workspaceBrowserEntries = [];
+  var workspaceBrowserName = '';
+  var workspaceBrowserError = '';
+  var workspaceBrowserBusy = false;
+  var workspaceBrowserSeq = 0;
+  /* GH-316: Der Startpfad kam aus dem Eingabefeld und darf nicht still
+     durch den ersten Root ersetzt werden. */
+  var workspaceBrowserExplicit = false;
   /* Erstes Projekt. */
   var projectNameDraft = '';
   var projectTypeDraft = '';
@@ -2532,7 +2554,7 @@ NV.views.setup = function setup(context, token) {
       : tr('{{n}} Projekte', {n: n});
   }
 
-  function workspaceRootRow(row) {
+  function workspaceRootRow(row, total) {
     var path = String((row && row.path) || '');
     var fixed = !!(row && row.fixed);
     var count = Array.isArray(row && row.projects) ? row.projects.length : 0;
@@ -2544,15 +2566,232 @@ NV.views.setup = function setup(context, token) {
     if (fixed) {
       nodes.push(el('span', {class: 'nv-pill nv-type',
         'data-nv-workspace-fixed': ''}, tr('Standardordner')));
-    } else {
+    }
+    /* GH-316: Der Standardordner ist entfernbar, sobald ein weiterer Root ihn
+       als neuen Standard übernehmen kann. */
+    if (!fixed || Number(total) > 1) {
       nodes.push(el('button', {class: 'nv-btn nv-ghost nv-compact',
         type: 'button', 'data-nv-workspace-remove': '',
         'aria-label': tr('Ordner entfernen'), title: tr('Ordner entfernen'),
-        on: {click: function () { workspaceAction('remove', path); }}},
+        on: {click: function () {
+          if (fixed) workspaceConfirmRemove(path);
+          else workspaceAction('remove', path);
+        }}},
         tr('Entfernen')));
     }
     return el('div', {class: 'nv-workspace-root-row',
       'data-nv-workspace-root': path}, nodes);
+  }
+
+  function workspaceNextRoot(path) {
+    var list = Array.isArray(roots) ? roots : [];
+    for (var index = 0; index < list.length; index += 1) {
+      var candidate = String((list[index] && list[index].path) || '');
+      if (candidate && candidate !== path) return candidate;
+    }
+    return '';
+  }
+
+  function workspaceConfirmRemove(path) {
+    var next = workspaceNextRoot(path);
+    var message = next
+      ? tr('Der Standardordner {{path}} wird aus der Konfiguration entfernt. {{next}} wird der neue Standardordner. Dateien und Ordner auf der Festplatte bleiben erhalten.', {path: path, next: next})
+      : tr('Der Standardordner {{path}} wird aus der Konfiguration entfernt. Dateien und Ordner auf der Festplatte bleiben erhalten.', {path: path});
+    NV.confirmView({
+      title: tr('Standardordner entfernen?'),
+      message: el('p', {}, message),
+      confirmLabel: tr('Entfernen'),
+      danger: true,
+      onConfirm: function () { workspaceAction('remove', path); }
+    });
+  }
+
+  function workspaceBrowserFallback() {
+    var list = Array.isArray(roots) ? roots : [];
+    for (var index = 0; index < list.length; index += 1) {
+      var candidate = String((list[index] && list[index].path) || '');
+      if (candidate) return candidate;
+    }
+    return '~';
+  }
+
+  function workspaceBrowserStart(value) {
+    var raw = String(value == null ? '' : value).trim();
+    return raw || workspaceBrowserFallback();
+  }
+
+  function workspaceBrowserClose() {
+    workspaceBrowserOpen = false;
+    workspaceBrowserEntries = [];
+    workspaceBrowserName = '';
+    workspaceBrowserError = '';
+    workspaceBrowserExplicit = false;
+    if (selected === 'workspace') renderWorkspacePanel();
+  }
+
+  function workspaceBrowserSelectFolder() {
+    if (!workspaceBrowserPath) return;
+    rootDraft = workspaceBrowserPath;
+    workspaceBrowserOpen = false;
+    workspaceBrowserEntries = [];
+    workspaceBrowserError = '';
+    if (selected === 'workspace') renderWorkspacePanel();
+  }
+
+  function openWorkspaceBrowser(value) {
+    if (NV.stale(token)) return;
+    workspaceBrowserExplicit = !!String(value == null ? '' : value).trim();
+    var start = workspaceBrowserStart(value);
+    workspaceBrowserOpen = true;
+    workspaceBrowserPath = start;
+    workspaceBrowserParent = '';
+    workspaceBrowserEntries = [];
+    workspaceBrowserName = '';
+    workspaceBrowserError = '';
+    workspaceBrowserBusy = false;
+    if (selected === 'workspace') renderWorkspacePanel();
+    workspaceBrowserNavigate(start);
+  }
+
+  async function workspaceBrowserNavigate(target, triedFallback) {
+    if (NV.stale(token)) return;
+    var path = String(target == null ? '' : target).trim();
+    if (!path) path = workspaceBrowserFallback();
+    var seq = ++workspaceBrowserSeq;
+    workspaceBrowserBusy = true;
+    workspaceBrowserError = '';
+    if (selected === 'workspace') renderWorkspacePanel();
+    try {
+      var data = await api('/api/fs?path=' + encodeURIComponent(path));
+      if (NV.stale(token) || seq !== workspaceBrowserSeq) return;
+      workspaceBrowserPath = String((data && data.path) || path);
+      workspaceBrowserParent = String((data && data.parent) || '');
+      workspaceBrowserEntries = data && Array.isArray(data.entries)
+        ? data.entries : [];
+      workspaceBrowserError = '';
+    } catch (error) {
+      if (NV.stale(token) || (error && error.status === 403)
+          || seq !== workspaceBrowserSeq) return;
+      if (!triedFallback && !workspaceBrowserExplicit) {
+        var fallback = workspaceBrowserFallback();
+        if (fallback && fallback !== path) {
+          workspaceBrowserNavigate(fallback, true);
+          return;
+        }
+      }
+      workspaceBrowserEntries = [];
+      workspaceBrowserParent = '';
+      workspaceBrowserPath = path;
+      workspaceBrowserError = nvSetupErrorMessage(null, error, NV_FS_ERRORS,
+        {path: path});
+    } finally {
+      if (NV.stale(token) || seq !== workspaceBrowserSeq) return;
+      workspaceBrowserBusy = false;
+      if (selected === 'workspace') renderWorkspacePanel();
+    }
+  }
+
+  async function workspaceBrowserMkdir(nameValue) {
+    if (workspaceBrowserBusy || NV.stale(token)) return;
+    var name = String(nameValue == null ? '' : nameValue).trim();
+    workspaceBrowserError = '';
+    if (!name) {
+      workspaceBrowserError = tr('Name fehlt.');
+      if (selected === 'workspace') renderWorkspacePanel();
+      return;
+    }
+    if (name.indexOf('/') !== -1 || name.indexOf('\\') !== -1) {
+      workspaceBrowserError = tr('Der Name darf keine Schrägstriche enthalten.');
+      if (selected === 'workspace') renderWorkspacePanel();
+      return;
+    }
+    var base = workspaceBrowserPath || workspaceBrowserFallback();
+    var target = base.replace(/[\\/]+$/, '') + '/' + name;
+    workspaceBrowserBusy = true;
+    if (selected === 'workspace') renderWorkspacePanel();
+    try {
+      var answer = await api('/api/fs', {action: 'mkdir', path: target});
+      if (NV.stale(token)) return;
+      if (!answer || answer.ok === false) {
+        workspaceBrowserError = nvSetupErrorMessage(answer, null,
+          NV_FS_ERRORS, {path: target});
+        return;
+      }
+      workspaceBrowserName = '';
+      await workspaceBrowserNavigate(String(answer.path || target), true);
+    } catch (error) {
+      if (NV.stale(token) || (error && error.status === 403)) return;
+      workspaceBrowserError = nvSetupErrorMessage(null, error,
+        NV_FS_ERRORS, {path: target});
+    } finally {
+      workspaceBrowserBusy = false;
+      if (!NV.stale(token) && selected === 'workspace') {
+        renderWorkspacePanel();
+      }
+    }
+  }
+
+  function renderWorkspaceBrowser() {
+    var pathNode = el('code', {class: 'nv-workspace-browser-path',
+      'data-nv-workspace-browser-path': '', title: workspaceBrowserPath},
+      workspaceBrowserPath || tr('Lade Ordner …'));
+    var up = el('button', {class: 'nv-btn nv-compact', type: 'button',
+      'data-nv-workspace-browser-up': '',
+      on: {click: function () {
+        workspaceBrowserNavigate(workspaceBrowserParent);
+      }}}, tr('Nach oben'));
+    up.disabled = workspaceBrowserBusy || !workspaceBrowserParent;
+    var close = el('button', {class: 'nv-btn nv-ghost nv-compact',
+      type: 'button', 'data-nv-workspace-browser-close': '',
+      on: {click: workspaceBrowserClose}}, tr('Schließen'));
+    var entries;
+    if (workspaceBrowserEntries.length) {
+      entries = el('div', {class: 'nv-workspace-browser-entries'},
+        workspaceBrowserEntries.map(function (entry) {
+          var entryPath = String((entry && entry.path) || '');
+          var entryName = String((entry && entry.name) || entryPath);
+          return el('button', {class: 'nv-workspace-browser-entry',
+            type: 'button', 'data-nv-workspace-browser-entry': '',
+            'data-nv-path': entryPath,
+            on: {click: function () {
+              workspaceBrowserNavigate(entryPath);
+            }}}, entryName);
+        }));
+    } else {
+      entries = el('p', {class: 'nv-muted nv-workspace-browser-empty'},
+        tr(workspaceBrowserBusy ? 'Lade Ordner …' : 'Keine Unterordner.'));
+    }
+    var nameInput = el('input', {id: 'nv-workspace-browser-name',
+      type: 'text', 'data-nv-workspace-browser-name': '',
+      autocomplete: 'off', value: workspaceBrowserName,
+      placeholder: tr('Neuer Ordnername')});
+    nameInput.addEventListener('input', function () {
+      workspaceBrowserName = nameInput.value;
+    });
+    var mkdir = el('button', {class: 'nv-btn nv-primary', type: 'button',
+      'data-nv-workspace-browser-mkdir': '',
+      on: {click: function () { workspaceBrowserMkdir(nameInput.value); }}},
+      tr('Ordner anlegen'));
+    mkdir.disabled = workspaceBrowserBusy;
+    var select = el('button', {class: 'nv-btn nv-primary', type: 'button',
+      'data-nv-workspace-browser-select': '',
+      on: {click: workspaceBrowserSelectFolder}},
+      tr('Diesen Ordner wählen'));
+    select.disabled = workspaceBrowserBusy || !workspaceBrowserPath;
+    var errorNode = el('p', {class: 'nv-form-error nv-workspace-browser-error',
+      'data-nv-workspace-browser-error': '', role: 'alert',
+      'aria-live': 'assertive'}, workspaceBrowserError);
+    if (!workspaceBrowserError) errorNode.setAttribute('hidden', '');
+    return el('div', {class: 'nv-workspace-browser',
+      'data-nv-workspace-browser': ''},
+      el('div', {class: 'nv-workspace-browser-head'}, pathNode, up, close),
+      entries,
+      el('div', {class: 'nv-workspace-browser-create'},
+        el('label', {for: 'nv-workspace-browser-name'}, tr('Neuer Ordner')),
+        nameInput,
+        mkdir),
+      errorNode,
+      el('div', {class: 'nv-setup-actions'}, select));
   }
 
   function renderWorkspacePanel() {
@@ -2566,7 +2805,9 @@ NV.views.setup = function setup(context, token) {
     });
     var add = el('button', {class: 'nv-btn nv-primary', type: 'button',
       'data-nv-workspace-add': '',
-      on: {click: function () { workspaceAction('add', input.value); }}},
+      on: {click: function () {
+        workspaceAction('add', input.value || rootDraft);
+      }}},
       tr('Hinzufügen'));
     add.disabled = workspaceBusy;
     var scan = el('button', {class: 'nv-btn', type: 'button',
@@ -2574,6 +2815,13 @@ NV.views.setup = function setup(context, token) {
       on: {click: function () { workspaceAction('scan', ''); }}},
       tr('Neu einlesen'));
     scan.disabled = workspaceBusy;
+    var browse = el('button', {class: 'nv-btn', type: 'button',
+      'data-nv-workspace-browse': '',
+      on: {click: function () {
+        openWorkspaceBrowser(input.value || rootDraft);
+      }}},
+      tr('Durchsuchen'));
+    browse.disabled = workspaceBusy;
     var errorNode = el('p', {class: 'nv-form-error nv-workspace-error',
       id: 'nv-workspace-error', 'data-nv-workspace-error': '',
       role: 'alert', 'aria-live': 'assertive'}, workspaceError);
@@ -2600,12 +2848,23 @@ NV.views.setup = function setup(context, token) {
         tr('Noch kein Entwicklungsordner eingebunden.')));
     } else {
       parts.push(el('div', {class: 'nv-workspace-roots',
-        'data-nv-workspace-roots': ''}, roots.map(workspaceRootRow)));
+        'data-nv-workspace-roots': ''}, roots.map(function (row) {
+          return workspaceRootRow(row, roots.length);
+        })));
     }
     parts.push(setupField('nv-workspace-path', 'Ordner hinzufügen', input));
     parts.push(el('div', {class: 'nv-setup-actions'},
-      add, scan));
+      add, browse, scan));
     parts.push(errorNode);
+    if (workspaceMissingPath) {
+      var create = el('button', {class: 'nv-btn nv-primary', type: 'button',
+        'data-nv-workspace-create': '',
+        on: {click: function () { workspaceCreateMissing(); }}},
+        tr('Ordner anlegen und hinzufügen'));
+      create.disabled = workspaceBusy;
+      parts.push(create);
+    }
+    if (workspaceBrowserOpen) parts.push(renderWorkspaceBrowser());
     parts.push(setupFooter());
     panel.replaceChildren(el('div', {class: 'nv-workspace',
       'data-nv-workspace': ''}, parts));
@@ -2651,12 +2910,59 @@ NV.views.setup = function setup(context, token) {
       if (!answer || answer.ok === false) {
         workspaceError = nvSetupErrorMessage(answer, null,
           NV_WORKSPACE_ERRORS, {path: target});
-      } else if (action === 'add') {
+        var info = nvSetupErrorInfo(answer, null);
+        workspaceMissingPath = action === 'add'
+          && info.code === 'path_not_found' ? target : '';
+      } else {
+        if (action === 'add') rootDraft = '';
+        workspaceMissingPath = '';
+      }
+    } catch (error) {
+      if (NV.stale(token) || (error && error.status === 403)) return;
+      var thrown = nvSetupErrorInfo(null, error);
+      workspaceError = nvSetupErrorMessage(null, error, NV_WORKSPACE_ERRORS,
+        {path: target});
+      workspaceMissingPath = action === 'add'
+        && thrown.code === 'path_not_found' ? target : '';
+    } finally {
+      workspaceBusy = false;
+      if (!NV.stale(token)) {
+        await loadRoots();
+        await syncOnce();
+      }
+    }
+  }
+
+  /* GH-316: Fehlenden Pfad zuerst über ``/api/fs`` anlegen, dann als Root
+     eintragen. Die Dateien im Ordner bleiben unberührt. */
+  async function workspaceCreateMissing() {
+    if (workspaceBusy || NV.stale(token)) return;
+    var target = String(workspaceMissingPath || '').trim();
+    if (!target) return;
+    workspaceBusy = true;
+    workspaceError = '';
+    if (selected === 'workspace') renderWorkspacePanel();
+    try {
+      var answer = await api('/api/fs', {action: 'mkdir', path: target});
+      if (NV.stale(token)) return;
+      if (!answer || answer.ok === false) {
+        workspaceError = nvSetupErrorMessage(answer, null, NV_FS_ERRORS,
+          {path: target});
+        workspaceMissingPath = '';
+        return;
+      }
+      var added = await api('/api/roots', {action: 'add', path: target});
+      if (NV.stale(token)) return;
+      if (!added || added.ok === false) {
+        workspaceError = nvSetupErrorMessage(added, null,
+          NV_WORKSPACE_ERRORS, {path: target});
+      } else {
+        workspaceMissingPath = '';
         rootDraft = '';
       }
     } catch (error) {
       if (NV.stale(token) || (error && error.status === 403)) return;
-      workspaceError = nvSetupErrorMessage(null, error, NV_WORKSPACE_ERRORS,
+      workspaceError = nvSetupErrorMessage(null, error, NV_FS_ERRORS,
         {path: target});
     } finally {
       workspaceBusy = false;
@@ -3425,6 +3731,23 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Der Pfad {{path}} ist zu allgemein. Wähle einen Entwicklungsordner.': 'The path {{path}} is too broad. Choose a development folder.',
       'Der Ordner existiert nicht: {{path}}': 'The folder does not exist: {{path}}',
       'Der Standardordner kann nicht entfernt werden.': 'The default folder cannot be removed.',
+      'Durchsuchen': 'Browse',
+      'Nach oben': 'Up',
+      'Schließen': 'Close',
+      'Diesen Ordner wählen': 'Choose this folder',
+      'Ordner anlegen': 'Create folder',
+      'Ordner anlegen und hinzufügen': 'Create folder and add',
+      'Neuer Ordner': 'New folder',
+      'Neuer Ordnername': 'New folder name',
+      'Keine Unterordner.': 'No subfolders.',
+      'Lade Ordner …': 'Loading folder …',
+      'Ordner konnte nicht gelesen werden.': 'The folder could not be read.',
+      'Der Pfad ist kein Ordner: {{path}}': 'The path is not a folder: {{path}}',
+      'Der Ordner konnte nicht angelegt werden: {{path}}': 'The folder could not be created: {{path}}',
+      'Der Name darf keine Schrägstriche enthalten.': 'The name must not contain slashes.',
+      'Standardordner entfernen?': 'Remove default folder?',
+      'Der Standardordner {{path}} wird aus der Konfiguration entfernt. {{next}} wird der neue Standardordner. Dateien und Ordner auf der Festplatte bleiben erhalten.': 'The default folder {{path}} is removed from the configuration. {{next}} becomes the new default folder. Files and folders on disk are kept.',
+      'Der Standardordner {{path}} wird aus der Konfiguration entfernt. Dateien und Ordner auf der Festplatte bleiben erhalten.': 'The default folder {{path}} is removed from the configuration. Files and folders on disk are kept.',
       'Name': 'Name',
       'Typ': 'Type',
       'projektname (a-z, 0-9, -)': 'project name (a-z, 0-9, -)',
@@ -3706,6 +4029,23 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Der Pfad {{path}} ist zu allgemein. Wähle einen Entwicklungsordner.': 'Der Pfad {{path}} ist zu allgemein. Wähle einen Entwicklungsordner.',
       'Der Ordner existiert nicht: {{path}}': 'Der Ordner existiert nicht: {{path}}',
       'Der Standardordner kann nicht entfernt werden.': 'Der Standardordner kann nicht entfernt werden.',
+      'Durchsuchen': 'Durchsuchen',
+      'Nach oben': 'Nach oben',
+      'Schließen': 'Schließen',
+      'Diesen Ordner wählen': 'Diesen Ordner wählen',
+      'Ordner anlegen': 'Ordner anlegen',
+      'Ordner anlegen und hinzufügen': 'Ordner anlegen und hinzufügen',
+      'Neuer Ordner': 'Neuer Ordner',
+      'Neuer Ordnername': 'Neuer Ordnername',
+      'Keine Unterordner.': 'Keine Unterordner.',
+      'Lade Ordner …': 'Lade Ordner …',
+      'Ordner konnte nicht gelesen werden.': 'Ordner konnte nicht gelesen werden.',
+      'Der Pfad ist kein Ordner: {{path}}': 'Der Pfad ist kein Ordner: {{path}}',
+      'Der Ordner konnte nicht angelegt werden: {{path}}': 'Der Ordner konnte nicht angelegt werden: {{path}}',
+      'Der Name darf keine Schrägstriche enthalten.': 'Der Name darf keine Schrägstriche enthalten.',
+      'Standardordner entfernen?': 'Standardordner entfernen?',
+      'Der Standardordner {{path}} wird aus der Konfiguration entfernt. {{next}} wird der neue Standardordner. Dateien und Ordner auf der Festplatte bleiben erhalten.': 'Der Standardordner {{path}} wird aus der Konfiguration entfernt. {{next}} wird der neue Standardordner. Dateien und Ordner auf der Festplatte bleiben erhalten.',
+      'Der Standardordner {{path}} wird aus der Konfiguration entfernt. Dateien und Ordner auf der Festplatte bleiben erhalten.': 'Der Standardordner {{path}} wird aus der Konfiguration entfernt. Dateien und Ordner auf der Festplatte bleiben erhalten.',
       'Name': 'Name',
       'Typ': 'Typ',
       'projektname (a-z, 0-9, -)': 'projektname (a-z, 0-9, -)',

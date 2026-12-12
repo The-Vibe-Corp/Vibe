@@ -14,6 +14,7 @@ import hashlib
 import json
 import re
 import shutil
+import time
 import unittest
 
 from tests.browser import test_setup_ui as setup_ui
@@ -210,6 +211,412 @@ class WorkspaceStepUITest(_GH292SetupBase):
                 rows = panel.locator("[data-nv-workspace-root='%s']" % home)
                 self.assertEqual(0, rows.count(),
                                  "Der zu breite Pfad wurde eingetragen")
+        self.assert_no_page_errors()
+
+
+class WorkspaceFolderManagementUITest(_GH292SetupBase):
+    """GH-316: Standardordner entfernbar, Dateisystem-Browser, Ordner anlegen.
+
+    Der stabile Vertrag sind die ``data-nv-workspace-*``-Attribute; Texte
+    werden nur über sprachabhängige Kernbegriffe geprüft. Alle Root-Änderungen
+    werden am Ende jedes Falls über die API zurückgenommen, damit der
+    gemeinsame Testserver für den nächsten Fall wieder den alten Workspace
+    (``self.root``) als Standard hat.
+    """
+
+    def sample_folder(self):
+        sample = self.sample_dir()
+        if sample.exists():
+            shutil.rmtree(sample)
+        sample.mkdir(parents=True)
+        (sample / "README.md").write_text("# sample\n", encoding="utf-8")
+        (sample / "sentinel.txt").write_text("unveraendert\n", encoding="utf-8")
+        return sample
+
+    def default_row(self, panel):
+        return panel.locator("[data-nv-workspace-root='%s']" % str(self.root))
+
+    def wait_ready(self, panel):
+        """Erst wenn die Root-Liste gerendert ist, ist die Panel-Aktion stabil."""
+        default = self.default_row(panel)
+        default.wait_for(state="visible", timeout=20000)
+        return default
+
+    def add_root_via_ui(self, panel, path):
+        self.wait_ready(panel)
+        panel.locator("[data-nv-workspace-input]").fill(str(path))
+        panel.locator("[data-nv-workspace-add]").click()
+        row = panel.locator("[data-nv-workspace-root='%s']" % str(path))
+        self.wait_until(
+            lambda: row.count() >= 1, timeout=20,
+            message="Der Ordner wurde nicht als Root eingetragen: " + str(path))
+        return row
+
+    def open_browser(self, panel, start):
+        self.wait_ready(panel)
+        panel.locator("[data-nv-workspace-input]").fill(str(start))
+        browse = self.page.locator("[data-nv-workspace-browse]")
+        self.wait_until(
+            lambda: browse.count() > 0 and browse.is_visible(), timeout=15,
+            message="Der Durchsuchen-Knopf [data-nv-workspace-browse] fehlt")
+        browse.click()
+        browser = self.page.locator("[data-nv-workspace-browser]")
+        self.wait_until(
+            lambda: browser.count() > 0 and browser.is_visible(), timeout=20,
+            message="Der Dateisystem-Browser [data-nv-workspace-browser] fehlt")
+        return browser
+
+    def browser_path(self, browser):
+        node = browser.locator("[data-nv-workspace-browser-path]")
+        self.wait_until(lambda: node.count() > 0, timeout=15,
+                        message="Der aktuelle Browser-Pfad fehlt")
+        return (node.evaluate(
+            "n => n.value != null ? n.value : n.textContent") or "").strip()
+
+    def restore_workspace(self, *paths):
+        """Serverzustand zurücksetzen: alter Workspace wieder Standard.
+
+        Reihenfolge ist entscheidend: Nach einer bestätigten Promotion ist der
+        Beispielordner der ``fixed``-Root und ``self.root`` kein Root mehr.
+        Deshalb ZUERST ``self.root`` per ``add`` sicherstellen (idempotent),
+        DANACH die übergebenen Pfade entfernen — das removt den neuen Standard
+        und promoted ``self.root`` zurück. Umgekehrt würde ``remove_root`` am
+        neuen Standard mit ``workspace_not_removable`` scheitern. Abschließend
+        wird per GET ``/api/roots`` verifiziert, dass ``self.root`` wieder
+        ``fixed`` ist.
+        """
+        self.request("POST", "/api/roots",
+                     {"action": "add", "path": str(self.root)}, self.token)
+        for path in paths:
+            self.remove_root(str(path))
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            status, body = self.request("GET", "/api/roots", token=self.token)
+            if status == 200:
+                rows = json.loads(body or "[]")
+                if any(row.get("fixed") and row.get("path") == str(self.root)
+                       for row in rows):
+                    return
+            time.sleep(0.2)
+        self.fail("Der alte Workspace wurde nach dem Test nicht wieder Standard")
+
+    def test_default_folder_can_be_removed_and_other_becomes_default(self):
+        """Vorbedingung: Beispielordner mit Dateien, DE, ein Root.
+
+        Aktion: Beispielordner hinzufügen, den Standardordner entfernen und
+        die Warnung abbrechen bzw. bestätigen. Erwartung: ohne zweiten Root
+        gibt es im Standard keine Entfernen-Schaltfläche; mit ihm erscheint
+        sie, die Warnung nennt Konfigurationsänderung, verbleibende Dateien
+        und den neuen Standard; nach Abbrechen bleibt alles unverändert, nach
+        Bestätigen trägt der Beispielordner ``[data-nv-workspace-fixed]`` und
+        keine Datei wurde verändert. Fehlerfall: der Standard ist nicht
+        entfernbar oder eine Datei im Entwicklungsordner wird gelöscht.
+        """
+        sample = self.sample_folder()
+        before = checksums(sample)
+        self.assertTrue(before, "Vorbedingung: keine Dateien im Beispielordner")
+        panel = self.open_step("workspace", language="de")
+        try:
+            default = self.default_row(panel)
+            self.wait_until(lambda: default.count() == 1, timeout=20,
+                            message="Die Standardzeile fehlt")
+            default.wait_for(state="visible", timeout=20000)
+            self.assertEqual(1, default.locator("[data-nv-workspace-fixed]").count(),
+                             "Die Standardzeile trägt nicht data-nv-workspace-fixed")
+            self.assertEqual(0, default.locator("[data-nv-workspace-remove]").count(),
+                             "Ohne zweiten Root darf es keinen Entfernen-Knopf geben")
+
+            sample_row = self.add_root_via_ui(panel, sample)
+            sample_row.wait_for(state="visible", timeout=20000)
+            self.assertEqual(0, sample_row.locator("[data-nv-workspace-fixed]").count(),
+                             "Der Beispielordner wurde vorzeitig zum Standard")
+            remove = default.locator("[data-nv-workspace-remove]")
+            self.wait_until(lambda: remove.count() == 1 and remove.is_visible(),
+                            timeout=20,
+                            message="Am Standardordner fehlt der Entfernen-Knopf "
+                                    "trotz eines zweiten Roots")
+
+            remove.click()
+            aside = self.page.locator("aside[data-nv-context]")
+            self.wait_until(lambda: aside.count() == 1 and aside.is_visible(),
+                            timeout=15,
+                            message="Das Entfernen des Standards fragt nicht nach")
+            text = aside.inner_text() or ""
+            self.assertIn(str(self.root), text,
+                          "Die Warnung nennt nicht den zu entfernenden Ordner")
+            self.assertIn(str(sample), text,
+                          "Die Warnung nennt nicht den neuen Standardordner")
+            self.assertIn("Konfiguration", text,
+                          "Die Warnung nennt nicht die Konfigurationsänderung")
+            self.assertTrue(
+                "Dateien" in text and (
+                    "bleib" in text.lower() or "erhalt" in text.lower()
+                    or "nicht" in text.lower()),
+                "Die Warnung sagt nicht, dass Dateien erhalten bleiben: "
+                + repr(text))
+
+            aside.locator("button", has_text="Abbrechen").click()
+            self.wait_until(lambda: not aside.is_visible(), timeout=15,
+                            message="Abbrechen schloss die Warnung nicht")
+            self.assertEqual(1, default.count(),
+                             "Abbrechen entfernte den Standardordner")
+            self.assertEqual(1, sample_row.count(),
+                             "Abbrechen entfernte den Beispielordner")
+            self.assertEqual(1, default.locator("[data-nv-workspace-fixed]").count(),
+                             "Abbrechen änderte den Standard")
+
+            remove.click()
+            aside.wait_for(state="visible", timeout=15000)
+            aside.locator("button.nv-primary").click()
+            self.wait_until(lambda: default.count() == 0, timeout=20,
+                            message="Der Standardordner blieb in der Liste")
+            self.wait_until(
+                lambda: sample_row.count() == 1
+                and sample_row.locator("[data-nv-workspace-fixed]").count() == 1,
+                timeout=20,
+                message="Der Beispielordner wurde nicht automatisch Standard")
+            self.assertEqual(before, checksums(sample),
+                             "Entfernen hat Dateien geändert oder gelöscht")
+        finally:
+            self.restore_workspace(sample)
+        self.assert_no_page_errors()
+
+    def test_workspace_browser_navigates_and_selects_folder(self):
+        """Vorbedingung: DE, Unterordner unter dem Workspace, ein Root.
+
+        Aktion: Browser öffnen, in den Unterordner navigieren, mit "nach oben"
+        zurückkehren und "Diesen Ordner wählen" klicken. Erwartung: Einträge
+        tragen ``data-nv-path`` mit dem vollen Pfad, der aktuelle Pfad folgt
+        der Navigation und das Eingabefeld übernimmt ihn. Fehlerfall: der
+        Browser zeigt keine Einträge oder die Auswahl füllt das Feld nicht.
+        """
+        child = self.root / "on4browserchild"
+        if child.exists():
+            shutil.rmtree(child)
+        child.mkdir(parents=True)
+        (child / "datei.txt").write_text("kind\n", encoding="utf-8")
+        panel = self.open_step("workspace", language="de")
+        try:
+            browser = self.open_browser(panel, self.root)
+            self.assertIn(str(self.root), self.browser_path(browser),
+                          "Der Browser startet nicht im eingegebenen Ordner")
+            entry = browser.locator(
+                "[data-nv-workspace-browser-entry]"
+                "[data-nv-path='%s']" % str(child))
+            self.wait_until(lambda: entry.count() >= 1, timeout=20,
+                            message="Der Unterordner fehlt im Dateisystem-Browser")
+            entry.first.click()
+            self.wait_until(
+                lambda: str(child) in self.browser_path(browser), timeout=15,
+                message="Die Navigation in den Unterordner änderte den Pfad nicht")
+            browser.locator("[data-nv-workspace-browser-up]").click()
+            self.wait_until(
+                lambda: str(self.root) in self.browser_path(browser), timeout=15,
+                message="\"Nach oben\" kehrte nicht zum Workspace zurück")
+            current = self.browser_path(browser)
+            self.page.locator("[data-nv-workspace-browser-select]").click()
+            self.wait_until(
+                lambda: panel.locator(
+                    "[data-nv-workspace-input]").input_value() == current,
+                timeout=15,
+                message="\"Diesen Ordner wählen\" füllte das Eingabefeld nicht")
+        finally:
+            shutil.rmtree(child, ignore_errors=True)
+        self.assert_no_page_errors()
+
+    def test_workspace_browser_creates_new_folder(self):
+        """Vorbedingung: DE, Browser im Workspace geöffnet.
+
+        Aktion: Namen eingeben und "Ordner anlegen" klicken. Erwartung: der
+        Ordner existiert auf der Platte und der Browser navigiert in ihn
+        hinein (``[data-nv-workspace-browser-path]`` zeigt den Zielpfad). Erst
+        nach "nach oben" steht der neue Ordner als Eintrag mit vollem Pfad in
+        der Elternliste — er kann nicht gleichzeitig Kind und Eintrag der
+        aktuellen Liste sein. Fehlerfall: kein Ordner auf der Platte, kein
+        Pfadwechsel oder kein Eintrag in der Elternliste.
+        """
+        name = "on4browsermkdir"
+        target = self.root / name
+        if target.exists():
+            shutil.rmtree(target)
+        panel = self.open_step("workspace", language="de")
+        try:
+            browser = self.open_browser(panel, self.root)
+            browser.locator("[data-nv-workspace-browser-name]").fill(name)
+            browser.locator("[data-nv-workspace-browser-mkdir]").click()
+            self.wait_until(lambda: target.is_dir(), timeout=20,
+                            message="Der neue Ordner wurde nicht auf der Platte angelegt")
+            self.wait_until(
+                lambda: self.browser_path(browser) == str(target), timeout=20,
+                message="Der Browser navigierte nicht in den neuen Ordner: "
+                + repr(self.browser_path(browser)))
+            browser.locator("[data-nv-workspace-browser-up]").click()
+            self.wait_until(
+                lambda: str(self.root) in self.browser_path(browser), timeout=15,
+                message="\"Nach oben\" kehrte nicht in den Workspace zurück")
+            entry = browser.locator(
+                "[data-nv-workspace-browser-entry]"
+                "[data-nv-path='%s']" % str(target))
+            self.wait_until(lambda: entry.count() >= 1, timeout=20,
+                            message="Der neue Ordner fehlt in der Elternliste")
+        finally:
+            shutil.rmtree(target, ignore_errors=True)
+        self.assert_no_page_errors()
+
+    def test_missing_folder_path_can_be_created_and_added(self):
+        """Vorbedingung: DE, noch nicht existierender Zielordner.
+
+        Aktion: Pfad eingeben und "Hinzufügen" klicken, danach "Ordner
+        anlegen und hinzufügen" klicken. Erwartung: zuerst ein Fehler mit dem
+        Pfad und der sichtbare ``[data-nv-workspace-create]``-Knopf; danach
+        existiert der Ordner und steht als Root in der Liste. Fehlerfall: der
+        Pfad wird stillschweigend akzeptiert oder der Ordner entsteht nicht.
+        """
+        target = self.root / "on4createandadd"
+        if target.exists():
+            shutil.rmtree(target)
+        panel = self.open_step("workspace", language="de")
+        try:
+            self.wait_ready(panel)
+            panel.locator("[data-nv-workspace-input]").fill(str(target))
+            panel.locator("[data-nv-workspace-add]").click()
+            error = panel.locator("[data-nv-workspace-error]")
+            self.wait_until(
+                lambda: error.is_visible()
+                and str(target) in (error.inner_text() or ""),
+                timeout=20,
+                message="Der fehlende Pfad wurde nicht als Fehler gemeldet")
+            create = panel.locator("[data-nv-workspace-create]")
+            self.wait_until(
+                lambda: create.is_visible(), timeout=15,
+                message="Der Knopf \"Ordner anlegen und hinzufügen\" fehlt")
+            create.click()
+            self.wait_until(lambda: target.is_dir(), timeout=20,
+                            message="Der Ordner wurde nicht angelegt")
+            row = panel.locator("[data-nv-workspace-root='%s']" % str(target))
+            self.wait_until(lambda: row.count() >= 1, timeout=20,
+                            message="Der neue Ordner wurde nicht als Root eingetragen")
+        finally:
+            self.remove_root(str(target))
+            shutil.rmtree(target, ignore_errors=True)
+        self.assert_no_page_errors()
+
+    def test_workspace_new_controls_and_warning_are_translated_in_de_and_en(self):
+        """Vorbedingung: Beispielordner, DE und EN.
+
+        Aktion: Entwicklungsordner öffnen, Browser-Knopf und Warnung beim
+        Entfernen des Standards prüfen. Erwartung: "Durchsuchen"/"Browse" und
+        die Warnung mit Konfigurations- und Dateihinweis sind in beiden
+        Sprachen sichtbar; in DE gibt es keine englischen Bruchstücke oder
+        leeren Texte. Fehlerfall: DE zeigt englischen Fallback oder eine leere
+        Warnung.
+        """
+        sample = self.sample_folder()
+        cases = (
+            ("de", "durchsuch", ("konfiguration", "dateien"),
+             ("files", "configuration", "cancel", "default folder")),
+            ("en", "browse", ("config", "file"), ()),
+        )
+        try:
+            for language, browse_word, warn_words, fallbacks in cases:
+                with self.subTest(language=language):
+                    panel = self.open_step("workspace", language=language)
+                    browse = self.page.locator("[data-nv-workspace-browse]")
+                    self.wait_until(
+                        lambda: browse.count() > 0 and browse.is_visible(),
+                        timeout=15,
+                        message="Der Durchsuchen-Knopf fehlt in " + language)
+                    self.assertIn(
+                        browse_word, (browse.inner_text() or "").lower(),
+                        "Der Durchsuchen-Knopf ist nicht in " + language + " übersetzt")
+                    self.add_root_via_ui(panel, sample)
+                    default = self.default_row(panel)
+                    self.wait_until(
+                        lambda: default.locator(
+                            "[data-nv-workspace-remove]").count() == 1,
+                        timeout=20,
+                        message="Kein Entfernen-Knopf am Standard in " + language)
+                    default.locator("[data-nv-workspace-remove]").click()
+                    aside = self.page.locator("aside[data-nv-context]")
+                    aside.wait_for(state="visible", timeout=15000)
+                    text = aside.inner_text() or ""
+                    self.assertTrue(text.strip(),
+                                    "Die Warnung ist in " + language + " leer")
+                    self.assertIn(
+                        str(sample), text,
+                        "Die Warnung nennt den neuen Standard nicht in " + language)
+                    for word in warn_words:
+                        self.assertIn(
+                            word, text.lower(),
+                            "Die Warnung nennt " + word + " nicht in " + language)
+                    for fallback in fallbacks:
+                        self.assertNotIn(
+                            fallback, text.lower(),
+                            "DE zeigt englischen Fallback: " + fallback)
+                    aside.locator(
+                        "button",
+                        has_text=("Abbrechen" if language == "de" else "Cancel")).click()
+        finally:
+            self.restore_workspace(sample)
+        self.assert_no_page_errors()
+
+    def test_workspace_browser_invalid_explicit_path_keeps_path_and_shows_error(self):
+        """Vorbedingung: DE, nicht existierender Pfad im Eingabefeld, ein Root.
+
+        Aktion: ``[data-nv-workspace-browse]`` klicken und danach schließen.
+        Erwartung: ``[data-nv-workspace-browser-error]`` ist sichtbar und
+        nennt den angeforderten Pfad; ``[data-nv-workspace-browser-path]``
+        bleibt genau auf diesem Pfad (kein stiller Sprung in den ersten Root).
+        Nach dem Schließen ist der Browser verschwunden. Es werden keine
+        Roots geändert. Fehlerfall: der Browser fällt still auf einen Root
+        zurück oder verschweigt den Pfad.
+        """
+        missing = str(self.root / "gibts-nicht-browser")
+        panel = self.open_step("workspace", language="de")
+        self.wait_ready(panel)
+        panel.locator("[data-nv-workspace-input]").fill(missing)
+        browser = None
+        try:
+            browse = self.page.locator("[data-nv-workspace-browse]")
+            self.wait_until(
+                lambda: browse.count() > 0 and browse.is_visible(), timeout=15,
+                message="Der Durchsuchen-Knopf fehlt")
+            browse.click()
+            browser = self.page.locator("[data-nv-workspace-browser]")
+            self.wait_until(
+                lambda: browser.count() > 0 and browser.is_visible(), timeout=20,
+                message="Der Dateisystem-Browser fehlt")
+            error = browser.locator("[data-nv-workspace-browser-error]")
+            self.wait_until(
+                lambda: error.is_visible()
+                and missing in (error.inner_text() or ""),
+                timeout=20,
+                message="Der Browser-Fehler nennt den angeforderten Pfad nicht: "
+                + repr(error.inner_text() if error.count() else ""))
+            self.assertEqual(
+                missing, self.browser_path(browser),
+                "Der Browser sprang still auf einen anderen Pfad")
+        finally:
+            if browser is not None and browser.count() and browser.is_visible():
+                browser.locator("[data-nv-workspace-browser-close]").click()
+        self.assert_no_page_errors()
+
+    def test_workspace_browser_layout_at_390px_in_de_and_en(self):
+        """Vorbedingung: 390 x 844 px, DE und EN, ein Root.
+
+        Aktion: Entwicklungsordner öffnen und den Dateisystem-Browser öffnen.
+        Erwartung: der Browser ist sichtbar und die Seite scrollt in beiden
+        Sprachen nicht horizontal; keine Seitenfehler. Fehlerfall: der
+        Browser ragt über den Viewport hinaus oder erzeugt einen Fehler.
+        """
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                panel = self.open_step("workspace", language=language)
+                browser = self.open_browser(panel, self.root)
+                self.assertTrue(browser.is_visible(),
+                                "Der Browser ist in " + language + " nicht sichtbar")
+                assert_no_horizontal_scroll(self, language)
         self.assert_no_page_errors()
 
 

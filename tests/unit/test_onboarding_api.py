@@ -9,8 +9,10 @@ Aufruf: python3 -m unittest tests.unit.test_onboarding_api -v
 
 import hashlib
 import json
+import os
 import re
 import unittest
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -24,6 +26,12 @@ def checksums(directory):
         for path in sorted(Path(directory).rglob("*"))
         if path.is_file()
     }
+
+
+def config_document(state):
+    """<state>/vibe.json als Wörterbuch; eine fehlende Datei gilt als leer."""
+    path = Path(state) / "vibe.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
 class OnboardingApiFixture(DashboardFixture):
@@ -322,6 +330,360 @@ class ConcurrentTicketIdTest(OnboardingApiFixture):
         tickets = json.loads(store.read_text(encoding="utf-8"))["tickets"]
         self.assertEqual(8, len(tickets))
         self.assertEqual(assigned, sorted(ticket["id"] for ticket in tickets))
+
+
+class DefaultWorkspacePromotionTest(OnboardingApiFixture):
+    """Der Standardordner darf weichen, wenn ein anderer Root ihn übernimmt."""
+
+    def promote(self):
+        """Entwicklungsordner hinzufügen und den bisherigen Standard entfernen."""
+        status, data, body = self.root_error({"action": "add", "path": str(self.dev_dir)})
+        self.assertEqual(200, status, body)
+        self.assertTrue(data.get("ok"), body)
+        status, data, body = self.root_error({"action": "remove", "path": str(self.root)})
+        self.assertEqual(200, status, body)
+        self.assertTrue(data.get("ok"), body)
+
+    def test_removing_default_with_another_root_promotes_it_and_keeps_files(self):
+        """Vorbedingung: Standardordner ist der Workspace; ein zweiter
+        Entwicklungsordner enthält eigene Dateien.
+
+        Aktion: ``add`` des zweiten Ordners, ``remove`` des Workspace-Pfads,
+        danach GET ``/api/roots``.
+
+        Erwartung: 200 ``ok:true``; der zweite Ordner steht an erster Stelle
+        mit ``fixed:true``, der alte Standard fehlt in der Antwort.
+        ``vibe.json`` trägt ``workspace`` mit dem neuen Standard. Die SHA-256
+        aller Dateien in beiden Ordnern bleiben unverändert — auf der Platte
+        wird nichts gelöscht.
+        """
+        alt = self.root / "promotion-alt"
+        alt.mkdir(exist_ok=True)
+        (alt / "datei.txt").write_text("alter stand\n", encoding="utf-8")
+        neu = self.dev_dir / "promotion-neu"
+        neu.mkdir(parents=True, exist_ok=True)
+        (neu / "datei.txt").write_text("neuer stand\n", encoding="utf-8")
+        before = (checksums(alt), checksums(neu))
+
+        self.promote()
+
+        rows = self.get_json("/api/roots")
+        self.assertTrue(rows, "GET /api/roots lieferte keine Zeilen: " + repr(rows))
+        paths = [os.path.realpath(row["path"]) for row in rows]
+        self.assertEqual(os.path.realpath(str(self.dev_dir)), paths[0], rows)
+        self.assertTrue(rows[0]["fixed"], rows)
+        self.assertNotIn(os.path.realpath(str(self.root)), paths, rows)
+        config = config_document(self.state)
+        self.assertEqual(
+            os.path.realpath(str(self.dev_dir)),
+            os.path.realpath(str(config.get("workspace"))),
+            "vibe.json nennt nicht den neuen Standard: " + repr(config),
+        )
+        self.assertEqual(before, (checksums(alt), checksums(neu)))
+
+    def test_removing_non_default_root_keeps_standard_and_workspace_key(self):
+        """Vorbedingung: ``vibe.json`` setzt den Workspace als Standard und
+        führt den Entwicklungsordner als zusätzlichen Root.
+
+        Aktion: ``remove`` des zusätzlichen (nicht fixierten) Ordners, danach
+        GET ``/api/roots``.
+
+        Erwartung: 200 ``ok:true``; der Standard bleibt der einzige Root mit
+        ``fixed:true``, und der vorhandene ``workspace``-Key bleibt in
+        ``vibe.json`` erhalten. Die Dateien in beiden Ordnern sind unverändert.
+        """
+        (self.state / "vibe.json").write_text(
+            json.dumps({"workspace": str(self.root), "roots": [str(self.dev_dir)]}),
+            encoding="utf-8",
+        )
+        alt = self.root / "standard-inhalt"
+        alt.mkdir(exist_ok=True)
+        (alt / "datei.txt").write_text("standard\n", encoding="utf-8")
+        neu = self.dev_dir / "zusatz-inhalt"
+        neu.mkdir(parents=True, exist_ok=True)
+        (neu / "datei.txt").write_text("zusatz\n", encoding="utf-8")
+        before = (checksums(alt), checksums(neu))
+
+        status, data, body = self.root_error({"action": "remove", "path": str(self.dev_dir)})
+        self.assertEqual(200, status, body)
+        self.assertTrue(data.get("ok"), body)
+
+        rows = self.get_json("/api/roots")
+        self.assertEqual(
+            [os.path.realpath(str(self.root))],
+            [os.path.realpath(row["path"]) for row in rows],
+            rows,
+        )
+        self.assertTrue(rows[0]["fixed"], rows)
+        config = config_document(self.state)
+        self.assertEqual(
+            os.path.realpath(str(self.root)),
+            os.path.realpath(str(config.get("workspace"))),
+            "Der gesetzte workspace-Key ging verloren: " + repr(config),
+        )
+        self.assertEqual(before, (checksums(alt), checksums(neu)))
+
+    def test_roots_rows_mark_only_the_effective_default_as_fixed(self):
+        """Vorbedingung: Workspace als Standard, ein zusätzlicher Root.
+
+        Aktion: ``add`` des Entwicklungsordners, danach GET ``/api/roots``.
+
+        Erwartung: Die Antwort ist ein Array aus ``path``/``fixed``/
+        ``projects``; ``fixed:true`` gilt genau für den effektiven Standard,
+        der zusätzliche Root ist ``fixed:false`` und hat eine Projektliste.
+        """
+        status, data, body = self.root_error({"action": "add", "path": str(self.dev_dir)})
+        self.assertEqual(200, status, body)
+        self.assertTrue(data.get("ok"), body)
+
+        rows = self.get_json("/api/roots")
+        self.assertIsInstance(rows, list, rows)
+        for row in rows:
+            self.assertEqual({"path", "fixed", "projects"}, set(row), row)
+            self.assertIsInstance(row["fixed"], bool, row)
+            self.assertIsInstance(row["projects"], list, row)
+        fixed = [os.path.realpath(row["path"]) for row in rows if row["fixed"]]
+        self.assertEqual([os.path.realpath(str(self.root))], fixed, rows)
+        others = [row for row in rows if not row["fixed"]]
+        self.assertEqual(
+            [os.path.realpath(str(self.dev_dir))],
+            [os.path.realpath(row["path"]) for row in others],
+            rows,
+        )
+
+    def test_new_project_after_promotion_lands_in_the_new_default(self):
+        """Vorbedingung: ``vibe.json`` hat den Entwicklungsordner zum Standard
+        gemacht; im alten Workspace gibt es noch kein Projekt dieses Namens.
+
+        Aktion: POST ``/api/new`` mit ``name`` und ``type:"generic"``.
+
+        Erwartung: 200 ``ok:true``; das Projekt entsteht im neuen Standardordner
+        und nicht mehr im alten Workspace.
+        """
+        (self.state / "vibe.json").write_text(
+            json.dumps({"workspace": str(self.dev_dir), "roots": []}), encoding="utf-8"
+        )
+        rows = self.get_json("/api/roots")
+        self.assertTrue(rows, rows)
+        self.assertEqual(
+            os.path.realpath(str(self.dev_dir)), os.path.realpath(rows[0]["path"]), rows
+        )
+
+        name = "nach-promotion"
+        old = self.root / name
+        new = self.dev_dir / name
+        self.assertFalse(old.exists())
+        self.assertFalse(new.exists())
+
+        status, body, _headers = self.post("/api/new", {"name": name, "type": "generic"})
+        data = json.loads(body)
+        self.assertEqual(200, status, body)
+        self.assertTrue(data.get("ok"), body)
+        self.assertTrue(new.is_dir(), "Projekt fehlt im neuen Standardordner: " + body)
+        self.assertFalse(old.exists(), "Projekt wurde im alten Standardordner angelegt")
+
+    def test_broad_workspace_in_config_falls_back_to_vibe_workspace(self):
+        """Vorbedingung: ``vibe.json`` nennt einen unzulässig breiten
+        ``workspace`` (``/`` oder das temporäre HOME) und keine Roots.
+
+        Aktion: GET ``/api/roots`` und POST ``/api/new`` mit einem frischen
+        Namen — für jeden der beiden breiten Werte einzeln.
+
+        Erwartung: Der breite gespeicherte Wert wird ignoriert; effektiver
+        Standard ist der VIBE-Workspace (erste Zeile mit ``fixed:true``), und
+        ``/`` bzw. HOME taucht nicht als Root auf. Das Projekt entsteht unter
+        ``self.root``, nicht unter dem breiten Pfad.
+        """
+        for index, broad in enumerate(("/", str(self.home))):
+            with self.subTest(workspace=broad):
+                (self.state / "vibe.json").write_text(
+                    json.dumps({"workspace": broad, "roots": []}), encoding="utf-8"
+                )
+                name = "sicher-%d" % index
+                broad_target = Path(broad) / name
+                self.assertFalse(broad_target.exists())
+                self.assertFalse((self.root / name).exists())
+
+                rows = self.get_json("/api/roots")
+                self.assertTrue(rows, rows)
+                self.assertEqual(
+                    os.path.realpath(str(self.root)),
+                    os.path.realpath(rows[0]["path"]),
+                    rows,
+                )
+                self.assertTrue(rows[0]["fixed"], rows)
+                self.assertNotIn(
+                    os.path.realpath(broad), [os.path.realpath(r["path"]) for r in rows], rows
+                )
+
+                status, body, _headers = self.post("/api/new", {"name": name, "type": "generic"})
+                data = json.loads(body)
+                self.assertEqual(200, status, body)
+                self.assertTrue(data.get("ok"), body)
+                self.assertTrue(
+                    (self.root / name).is_dir(), "Projekt fehlt im VIBE-Workspace: " + body
+                )
+                self.assertFalse(
+                    broad_target.exists(), "Projekt entstand unter dem breiten Pfad: " + body
+                )
+
+
+class FileSystemBrowserTest(OnboardingApiFixture):
+    """GET /api/fs durchsucht Verzeichnisse, POST /api/fs legt Ordner an."""
+
+    def fs_get(self, path):
+        """GET mit URL-kodiertem ``path``; Rückgabe von Status, Text und JSON."""
+        url = "/api/fs?path=" + urllib.parse.quote(str(path))
+        status, body, _headers = self.request("GET", url, token=self.token)
+        return status, body, json.loads(body) if body.strip() else {}
+
+    def fs_post(self, payload):
+        """POST mit Token; Rückgabe von Status, Text und JSON."""
+        status, body, _headers = self.post("/api/fs", payload)
+        return status, body, json.loads(body) if body.strip() else {}
+
+    def assert_fs_error(self, status, data, body, code):
+        """Vorbedingung: eine fehlerhafte Anfrage. Aktion: Auswertung der Antwort.
+
+        Erwartung: HTTP 400 mit stabilem ``error.code``.
+        """
+        self.assertEqual(400, status, body)
+        self.assertEqual(code, data.get("error", {}).get("code"), body)
+
+    def test_browse_lists_only_sorted_directories_and_marks_hidden(self):
+        """Vorbedingung: Ordner mit zwei sichtbaren Unterordnern, einem
+        versteckten Ordner und einer Datei.
+
+        Aktion: GET ``/api/fs?path=<ordner>``.
+
+        Erwartung: 200 mit ``path``, ``parent``, ``home``, ``truncated`` und
+        ``entries``. Nur Verzeichnisse erscheinen, alphabetisch sortiert; der
+        Punktordner ist ``hidden:true``, die übrigen ``hidden:false``. Jeder
+        Eintrag trägt ``name``, ``path`` und ``hidden``.
+        """
+        browse = self.root / "fs-browser"
+        browse.mkdir(exist_ok=True)
+        for name in ("bbb", "aaa", ".versteckt"):
+            (browse / name).mkdir(exist_ok=True)
+        (browse / "datei.txt").write_text("kein ordner\n", encoding="utf-8")
+
+        status, body, data = self.fs_get(browse)
+        self.assertEqual(200, status, body)
+        for key in ("path", "parent", "entries", "truncated", "home"):
+            self.assertIn(key, data, data)
+        self.assertEqual(os.path.realpath(str(browse)), os.path.realpath(data["path"]), data)
+        self.assertEqual(os.path.realpath(str(self.root)), os.path.realpath(data["parent"]), data)
+        self.assertEqual(os.path.realpath(str(self.home)), os.path.realpath(data["home"]), data)
+        self.assertFalse(data["truncated"], data)
+
+        entries = data["entries"]
+        self.assertIsInstance(entries, list, data)
+        self.assertEqual([".versteckt", "aaa", "bbb"], [e["name"] for e in entries], data)
+        self.assertEqual([True, False, False], [e["hidden"] for e in entries], entries)
+        for entry in entries:
+            self.assertEqual({"name", "path", "hidden"}, set(entry), entry)
+            self.assertEqual(
+                os.path.realpath(str(browse / entry["name"])),
+                os.path.realpath(entry["path"]),
+                entry,
+            )
+
+    def test_browse_truncates_after_500_directories(self):
+        """Vorbedingung: Ordner mit mehr als 500 Unterordnern.
+
+        Aktion: GET ``/api/fs?path=<ordner>``.
+
+        Erwartung: 200 mit höchstens 500 Einträgen und ``truncated:true``,
+        damit die Oberfläche nicht mit einer endlosen Liste überläuft.
+        """
+        browse = self.root / "fs-viele"
+        browse.mkdir(exist_ok=True)
+        for number in range(505):
+            (browse / ("ordner-%03d" % number)).mkdir(exist_ok=True)
+
+        status, body, data = self.fs_get(browse)
+        self.assertEqual(200, status, body)
+        self.assertLessEqual(len(data["entries"]), 500, data)
+        self.assertGreater(len(data["entries"]), 0, data)
+        self.assertTrue(data["truncated"], data)
+
+    def test_browse_reports_stable_error_codes(self):
+        """Vorbedingung: fehlender Ordner, eine Datei und ein nicht lesbarer
+        Ordner.
+
+        Aktion: GET ``/api/fs`` mit diesen drei Pfaden.
+
+        Erwartung: je HTTP 400 mit ``path_not_found``, ``path_not_directory``
+        bzw. ``path_unreadable``.
+        """
+        status, body, data = self.fs_get(self.root / "gibts-nicht-im-fs")
+        self.assert_fs_error(status, data, body, "path_not_found")
+
+        file_path = self.root / "fs-datei.txt"
+        file_path.write_text("Datei\n", encoding="utf-8")
+        status, body, data = self.fs_get(file_path)
+        self.assert_fs_error(status, data, body, "path_not_directory")
+
+        unreadable = self.root / "fs-unlesbar"
+        unreadable.mkdir(exist_ok=True)
+        unreadable.chmod(0o000)
+        try:
+            status, body, data = self.fs_get(unreadable)
+        finally:
+            unreadable.chmod(0o755)
+        self.assert_fs_error(status, data, body, "path_unreadable")
+
+    def test_mkdir_creates_missing_parents_and_is_idempotent(self):
+        """Vorbedingung: Zielordner samt Eltern fehlt; ein Nachbarort ist
+        vorhanden.
+
+        Aktion: POST ``/api/fs`` mit ``action:"mkdir"`` zweimal für dasselbe
+        Ziel.
+
+        Erwartung: zweimal 200; der ganze Pfad entsteht, ein erneuter Aufruf
+        meldet keinen Fehler, und vorhandene Dateien bleiben unverändert
+        (es wird nie gelöscht).
+        """
+        base = self.root / "fs-neu"
+        base.mkdir(exist_ok=True)
+        sibling = base / "bleibt.txt"
+        sibling.write_text("bleibt\n", encoding="utf-8")
+        target = base / "stufe-1" / "stufe-2"
+        self.assertFalse(target.exists())
+
+        for _attempt in range(2):
+            status, body, _data = self.fs_post({"action": "mkdir", "path": str(target)})
+            self.assertEqual(200, status, body)
+            self.assertTrue(target.is_dir(), "Zielordner fehlt: " + body)
+        self.assertEqual("bleibt\n", sibling.read_text(encoding="utf-8"))
+
+    def test_mkdir_reports_stable_error_codes_and_deletes_nothing(self):
+        """Vorbedingung: fehlender Pfad, zu allgemeine Pfade, eine Datei und
+        ein Kindpfad unter dieser Datei.
+
+        Aktion: POST ``/api/fs`` mit ``action:"mkdir"`` für diese Fälle.
+
+        Erwartung: HTTP 400 mit ``path_required``, ``path_too_broad`` (wie bei
+        den Roots: BAD_ROOTS bzw. HOME), ``path_not_directory`` und
+        ``mkdir_failed`` (OSError). Die Datei bleibt unverändert.
+        """
+        status, body, data = self.fs_post({"action": "mkdir"})
+        self.assert_fs_error(status, data, body, "path_required")
+        status, body, data = self.fs_post({"action": "mkdir", "path": "   "})
+        self.assert_fs_error(status, data, body, "path_required")
+
+        for path in ("/", str(self.home)):
+            status, body, data = self.fs_post({"action": "mkdir", "path": path})
+            self.assert_fs_error(status, data, body, "path_too_broad")
+
+        file_path = self.root / "fs-ist-datei.txt"
+        file_path.write_text("Datei\n", encoding="utf-8")
+        status, body, data = self.fs_post({"action": "mkdir", "path": str(file_path)})
+        self.assert_fs_error(status, data, body, "path_not_directory")
+
+        status, body, data = self.fs_post({"action": "mkdir", "path": str(file_path / "kind")})
+        self.assert_fs_error(status, data, body, "mkdir_failed")
+        self.assertEqual("Datei\n", file_path.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

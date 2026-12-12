@@ -443,14 +443,19 @@ def priority_info(vibe, name):
 
 
 def roots_info(vibe):
-    """Entwicklungsordner mit den darin gefundenen Projekten."""
+    """Entwicklungsordner mit den darin gefundenen Projekten.
+
+    ``fixed`` markiert genau den effektiven Standardordner (gespeicherter
+    ``workspace`` oder VIBE-Workspace), nicht zwingend den VIBE-Pfad.
+    """
     project_map = vibe.project_map()
+    default = vibe.default_workspace()
     rows = []
     for root in vibe.roots():
         rows.append(
             {
                 "path": root,
-                "fixed": root == vibe_paths.current().workspace,
+                "fixed": os.path.realpath(root) == os.path.realpath(default),
                 "projects": [
                     key for key, value in project_map.items() if os.path.dirname(value) == root
                 ],

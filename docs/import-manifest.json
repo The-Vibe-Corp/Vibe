@@ -1,6 +1,22 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-316",
+   "dateien": [
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_git.py",
+    "src/vibe/vibe_projects.py",
+    "src/vibe/vibe_services.py",
+    "src/vibe/vibe_setup.py",
+    "src/vibe/vibe_web.py",
+    "bin/web/nova-core-base.js",
+    "bin/web/nova-setup.js",
+    "bin/web/nova.css"
+   ],
+   "datum": "2026-12-12",
+   "grund": "GH-316 (Entwicklungsordner im Onboarding): vibe.json kann neben roots einen workspace-Standard speichern. Der effektive Standard wird in roots, Dienstansicht, CLI und Projektanlage verwendet; das Entfernen des Standards promoviert den ersten anderen Root, ohne Dateien auf der Platte zu loeschen. Neue Endpunkte GET/POST /api/fs durchsuchen Verzeichnisse und legen Ordner idempotent an. bin/web/nova-setup.js macht den Standardordner bei vorhandenem zweitem Root mit Warnung entfernbar, bietet einen Dateisystem-Browser mit Ordnerauswahl und Ordneranlage und erlaubt das Anlegen eines fehlenden Entwicklungsordners; bin/web/nova.css bricht die neuen Bedienelemente bei 390 px um. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-322",
    "dateien": [
     "bin/web/nova.css",
@@ -3081,9 +3097,9 @@
    "sha256": "c475e4462da599eca13d3b28f4852c31774b1b2dba02a770276bb26341e32d96"
   },
   {
-   "bytes": 25245,
+   "bytes": 25636,
    "path": "bin/web/nova-core-base.js",
-   "sha256": "a04b62994b3fab4d76b7b6fefe6b2091684c75a1c3e2cf662f6aedd2c7106bc4"
+   "sha256": "b4bf8c9bf9e0062a06f6ccf817e3144928c7e94f148386eef1d88b5a3c7adb04"
   },
   {
    "bytes": 37694,
@@ -3181,9 +3197,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 172706,
+   "bytes": 187981,
    "path": "bin/web/nova-setup.js",
-   "sha256": "8cd44e22e9d21dc52a150f866f554ba72ef0cca439535b712458728d5e802f0a"
+   "sha256": "03c7abb5e5e8dde3783bfbac619293523d0a8b48bf214be722c3086f17fa16f8"
   },
   {
    "bytes": 40099,
@@ -3191,9 +3207,9 @@
    "sha256": "55de3a24ba48e7086b749f1b0bc3efffe4f95a66633dca00f3ed272e3eb0d4a1"
   },
   {
-   "bytes": 135773,
+   "bytes": 137974,
    "path": "bin/web/nova.css",
-   "sha256": "7127f78e2149ae8b34745f0208d2f4be00a9d9a521f26fb1ede0ba873790fdd8"
+   "sha256": "58c649d40333f14501d9c8302d52332f12db3f7b2b349d11d30d0d2335c743bd"
   },
   {
    "bytes": 332,
@@ -3261,9 +3277,9 @@
    "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
   },
   {
-   "bytes": 112655,
+   "bytes": 112667,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "94c0c1b892c80117451b1e0b97966e7e9f67a15f0333cccd1aaab71757fb78cb"
+   "sha256": "44dc57c554ad2cd88ece9e5703002172f2c8a286a1cb343e5f5ce4a93f8e16e8"
   },
   {
    "bytes": 9915,
@@ -3301,9 +3317,9 @@
    "sha256": "62a42ee8653b2fdbae092e64511cdc38d2095087614119de876b0cb6b7170808"
   },
   {
-   "bytes": 10668,
+   "bytes": 10687,
    "path": "src/vibe/vibe_git.py",
-   "sha256": "d96073559a8a86fb242ed447f0ccdfe52df83533e48d21f72f9b5d8e2c676158"
+   "sha256": "f15edc14de196768a7645753d7e8df66349a10b9c53ee12065b6988302e2792f"
   },
   {
    "bytes": 85920,
@@ -3366,9 +3382,9 @@
    "sha256": "6fb60cf8212a38fbb2af26aeb14968da66b300ad6d87ec214f07fa769a3e683d"
   },
   {
-   "bytes": 17154,
+   "bytes": 22138,
    "path": "src/vibe/vibe_projects.py",
-   "sha256": "b19149d55ea34290f54aafc5b3fa46951db78e526de80677d7ede772ceb4c66d"
+   "sha256": "469f905cbb4beac01cc05521b83645aafa891ff023faee69da23a566033f688e"
   },
   {
    "bytes": 12213,
@@ -3411,9 +3427,9 @@
    "sha256": "df999f6ae110edf31efdc73191c7fb84eb756a9593e61629e8c848a4b21969bf"
   },
   {
-   "bytes": 32463,
+   "bytes": 32665,
    "path": "src/vibe/vibe_services.py",
-   "sha256": "fb1d445d5a4b30ba8eca14c24df15a608414ceef489eb367f1a7b5e95303145c"
+   "sha256": "1cbfc0c80a26dd3ecfc1d9433edf54805a64fb1c8f34330a207b0436727abafb"
   },
   {
    "bytes": 11504,
@@ -3421,9 +3437,9 @@
    "sha256": "307775f7e176d85b383610ad1c0fa1746737780158637683fdb94a63756f1405"
   },
   {
-   "bytes": 23502,
+   "bytes": 23707,
    "path": "src/vibe/vibe_setup.py",
-   "sha256": "3e3690835d5635ddc6b001616128474cadfcccbc7aeee848c7968447d40daddd"
+   "sha256": "7174aa1350cf7e226fc661770e8fa76539c6b2f8f40be892bc22063b66ec7ee3"
   },
   {
    "bytes": 40336,
@@ -3471,9 +3487,9 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "bytes": 186656,
+   "bytes": 188039,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "da7255c99fd4304ced5f2800b8877158c5a34adc2a106eebb27ddd7a6b3cb7b8"
+   "sha256": "cf6d09c299c8cd3995f78c85cf32314c1bc35bd113c1f2727d66ae506fd572a5"
   },
   {
    "bytes": 359,
