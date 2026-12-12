@@ -359,7 +359,9 @@ def _security_probe(paths):
 
 
 def _workspace_probe(_paths):
-    if vibe_projects.conf_extra():
+    # Nach einer Promotion steht der Standard in ``workspace`` und es gibt
+    # keinen Zusatz-Root mehr; ein gesetzter Override zählt deshalb ebenfalls.
+    if vibe_projects.conf_extra(_paths) or vibe_projects.workspace_override(_paths):
         return {
             "state": "done",
             "code": "workspace_ok",

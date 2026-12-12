@@ -19,6 +19,7 @@ from vibe.vibe_projects import (
     _detect_project_type,
     _pm,
     copy_tree,
+    default_workspace,
     ensure_gitignore,
     ppath,
     project_map,
@@ -138,13 +139,13 @@ def checkout_from_github(url, name=None, branch=None):
     Remote-Standard-Branch fragt den Git-Remote selbst ab. Andere Remotes
     bleiben ohne GitHub-Schlüssel.
     """
-    paths = vibe_paths.current()
+    vibe_paths.current()
     url = str(url or "").strip()
     if not url:
         raise ValueError("Remote-Adresse fehlt")
     slug = vibe_github.parse_remote_url(url)
     name = _checkout_name(url, name)
-    target = os.path.join(paths.workspace, name)
+    target = os.path.join(default_workspace(), name)
     _pm.clear()
     if os.path.lexists(target):
         raise ValueError("Zielordner existiert bereits: " + target + " — anderen Namen wählen")

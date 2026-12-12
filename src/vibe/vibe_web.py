@@ -1494,6 +1494,7 @@ GET_ROUTES = {
     "/api/subagent-output": Route("_get_subagent_output"),
     "/api/project": Route("_get_project"),
     "/api/roots": Route("_get_roots"),
+    "/api/fs": Route("_get_fs"),
     "/api/agents": Route("_get_agents"),
     "/api/project-agents": Route("_get_project_agents"),
     "/api/teams": Route("_get_teams"),
@@ -1553,6 +1554,7 @@ POST_ROUTES = {
     "/api/new": Route("_post_new"),
     "/api/clone": Route("_post_clone"),
     "/api/roots": Route("_post_roots"),
+    "/api/fs": Route("_post_fs"),
     "/api/rights": Route("_post_rights"),
     "/api/sandbox": Route("_post_sandbox"),
     "/api/github": Route("_post_github"),
@@ -1877,6 +1879,15 @@ class H(BaseHTTPRequestHandler):
 
     def _get_roots(self, _q):
         return self._send(200, vibe_services.roots_info(vibe))
+
+    def _get_fs(self, q):
+        # GH-316: Dateibrowser für den Onboarding-Schritt "Entwicklungsordner".
+        # Fehler sind 400 mit stabilem Code, damit die Oberfläche sie anzeigen kann.
+        path = (q.get("path") or [""])[0]
+        try:
+            return self._send(200, vibe_projects.list_dir(path))
+        except vibe_projects.RootPathError as error:
+            return self._error(400, error.code, error.message)
 
     def _get_teams(self, _q):
         return self._send(200, vibe_services.teams_info(vibe))
@@ -2694,7 +2705,7 @@ class H(BaseHTTPRequestHandler):
         if typ not in vibe.types():
             msg = f"Unbekannter Typ '{typ}'. Vorhanden: {', '.join(vibe.types())}"
             return False, msg, {"error": {"code": "type_unknown", "message": msg}}
-        target = os.path.join(vibe_paths.current().workspace, name)
+        target = os.path.join(vibe_projects.default_workspace(), name)
         if os.path.exists(target):
             msg = "Existiert schon: " + target
             return False, msg, {"error": {"code": "project_exists", "message": msg}}
@@ -2752,6 +2763,27 @@ class H(BaseHTTPRequestHandler):
             ok, msg = False, str(e)
             extra = {"error": {"code": "invalid_request", "message": msg}}
         return ok, msg, extra
+
+    def _post_fs(self, body):
+        # GH-316: Ordner anlegen für den Dateibrowser. Es wird nie gelöscht;
+        # Fachfehler kommen wie bei /api/roots als stabiler Code zurück.
+        act = body.get("action")
+        path = body.get("path", "")
+        if act != "mkdir":
+            msg = "Unbekannte Aktion für /api/fs: nur 'mkdir' wird unterstützt."
+            return False, msg, {"error": {"code": "invalid_request", "message": msg}}
+        try:
+            created = vibe_projects.make_dir(path)
+        except vibe_projects.RootPathError as error:
+            return (
+                False,
+                error.message,
+                {
+                    "error": {"code": error.code, "message": error.message},
+                    "params": {"path": path},
+                },
+            )
+        return True, "Ordner bereit: " + created, {"path": created}
 
     def _post_package(self, body):
         # AP4 (T-G1): PR-only-Paket abschließen. Fachfehler werden als

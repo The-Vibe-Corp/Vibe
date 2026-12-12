@@ -107,6 +107,7 @@ from vibe.vibe_projects import (
     _real,
     add_feedback,
     copy_tree,
+    default_workspace,
     ensure_gitignore,
     is_init,
     open_items,
@@ -1153,7 +1154,7 @@ def cmd_new(name, typ, tpl=None, out=None):
         sys.exit("Name: nur a-z, 0-9, _ und -")
     if typ not in types():
         sys.exit(f"Unbekannter Typ '{typ}'. Vorhanden: {', '.join(types())}")
-    p = os.path.join(vibe_paths.current().workspace, name)
+    p = os.path.join(default_workspace(), name)
     if os.path.exists(p):
         sys.exit("Existiert schon: " + p)
     if typ == "android":

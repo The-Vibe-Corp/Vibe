@@ -70,19 +70,55 @@ def _real(path):
     return os.path.realpath(os.path.abspath(os.path.expanduser(path)))
 
 
-def conf_extra():
-    paths = vibe_paths.current()
+def _root_too_broad(p):
+    """Wahr für ``/``, Systemordner und das Benutzerverzeichnis."""
+    real = _real(p)
+    return real in {_real(x) for x in BAD_ROOTS} or real == _real(os.path.expanduser("~"))
+
+
+def _conf_document(paths=None):
+    """Liest ``<state>/vibe.json``; eine fehlende oder defekte Datei gilt als leer."""
+    paths = paths or vibe_paths.current()
     try:
         with open(paths.conf_file, encoding="utf-8") as f:
-            return [str(x) for x in json.load(f).get("roots", [])]
+            document = json.load(f)
     except Exception:
-        return []
+        return {}
+    return document if isinstance(document, dict) else {}
+
+
+def conf_extra(paths=None):
+    """Gespeicherte zusätzliche Entwicklungsordner aus ``vibe.json``."""
+    return [str(x) for x in _conf_document(paths).get("roots", [])]
+
+
+def workspace_override(paths=None):
+    """Gespeicherter Standardordner, sofern gesetzt, vorhanden und nicht zu allgemein.
+
+    ``vibe.json`` darf mit ``workspace`` einen vom VIBE-Pfad abweichenden
+    Standard nennen; ein fehlender, ungültiger oder zu allgemeiner Eintrag
+    (etwa ``/`` oder das Benutzerverzeichnis) zählt nicht.
+    """
+    value = _conf_document(paths).get("workspace")
+    if not isinstance(value, str) or not value.strip():
+        return None
+    candidate = os.path.abspath(os.path.expanduser(value.strip()))
+    if not os.path.isdir(candidate) or _root_too_broad(candidate):
+        return None
+    return candidate
+
+
+def default_workspace(paths=None):
+    """Effektiver Standardordner: gespeicherter Override, sonst der VIBE-Workspace."""
+    paths = paths or vibe_paths.current()
+    return workspace_override(paths) or paths.workspace
 
 
 def roots():
-    paths = vibe_paths.current()
-    out = [paths.workspace]
-    seen = {_real(paths.workspace)}
+    """Standardordner gefolgt von gültigen Zusatzordnern, ohne Doppelungen."""
+    default = default_workspace()
+    out = [default]
+    seen = {_real(default)}
     for r in conf_extra():
         p = os.path.abspath(os.path.expanduser(r))
         real = _real(p)
@@ -442,23 +478,29 @@ def open_items(name):
     return out
 
 
-def root_add(path):
-    vibe_paths.current()
+def _root_input(path):
+    """Normalisiert eine Root-Angabe; ein leerer Wert ist ``path_required``."""
     text = (path or "").strip() if isinstance(path, str) else ""
     if not text:
         raise RootPathError("path_required", "Pfad fehlt")
-    p = os.path.abspath(os.path.expanduser(text))
+    return os.path.abspath(os.path.expanduser(text))
+
+
+def root_add(path):
+    vibe_paths.current()
+    p = _root_input(path)
     real = _real(p)
-    if real in {_real(x) for x in BAD_ROOTS} or real == _real(os.path.expanduser("~")):
+    if _root_too_broad(p):
         raise RootPathError(
             "path_too_broad",
             "Pfad zu allgemein, bitte einen Entwicklungsordner wählen: " + p,
         )
     if not os.path.isdir(p):
         raise RootPathError("path_not_found", "Ordner existiert nicht: " + p)
-    if real == _real(vibe_paths.current().workspace):
+    default = default_workspace()
+    if real == _real(default):
         _pm.clear()
-        return vibe_paths.current().workspace
+        return default
     extra = conf_extra()
     for existing in extra:
         existing_path = os.path.abspath(os.path.expanduser(existing))
@@ -473,30 +515,121 @@ def root_add(path):
 
 
 def root_remove(path):
+    """Entfernt einen Root aus ``vibe.json``; auf der Platte wird nichts gelöscht.
+
+    Der effektive Standardordner ist nicht entfernbar, solange kein weiterer
+    gültiger Root ihn übernehmen kann. Mit einem weiteren Root wird dieser zum
+    neuen Standard (``workspace`` in ``vibe.json``) und aus ``roots`` entfernt.
+    """
     vibe_paths.current()
+    p = _root_input(path)
+    real = _real(p)
+    before = vibe_storage.read_snapshot(vibe_paths.current().conf_file)
+    expected = before.digest if before.exists else vibe_storage.MISSING
+    extra = conf_extra()
+    if real == _real(default_workspace()):
+        remaining = [x for x in extra if _real(x) != real]
+        candidates = [
+            os.path.abspath(os.path.expanduser(x))
+            for x in remaining
+            if os.path.isdir(os.path.abspath(os.path.expanduser(x)))
+        ]
+        if not candidates:
+            raise RootPathError(
+                "workspace_not_removable", "Der Standardordner kann nicht entfernt werden."
+            )
+        promoted = candidates[0]
+        following = [x for x in remaining if _real(x) != _real(promoted)]
+        roots_save(following, workspace=promoted, expected=expected)
+    else:
+        remaining = [x for x in extra if _real(x) != real]
+        if remaining != extra:
+            roots_save(remaining, expected=expected)
+    _pm.clear()
+
+
+def roots_save(extra, expected=None, workspace=None):
+    """Schreibt ``roots`` (und optional ``workspace``) in ``vibe.json``.
+
+    Unbekannte Felder und ein vorhandener ``workspace``-Eintrag bleiben
+    erhalten, damit nur die Root-Liste verändert wird.
+    """
+    paths = vibe_paths.current()
+    os.makedirs(paths.state, exist_ok=True)
+    document = _conf_document(paths)
+    document["roots"] = extra
+    if workspace is not None:
+        document["workspace"] = workspace
+    vibe_storage.write_text(paths.conf_file, json.dumps(document, indent=1), expected=expected)
+
+
+# Dateibrowser: höchstens 500 Ordner je Antwort, damit die Oberfläche nicht
+# mit einer endlosen Liste überläuft.
+FS_ENTRY_LIMIT = 500
+
+
+def list_dir(path):
+    """Inhalt eines Ordners für den Dateibrowser: nur direkte Unterordner.
+
+    Liefert ``path``, ``parent``, ``entries`` (alphabetisch sortiert, jeweils
+    ``name``/``path``/``hidden``), ``truncated`` und ``home``. Dateien
+    entfallen; nicht lesbare Unterverzeichnisse werden trotzdem gelistet.
+    Nur der oberste Ordner kann ``path_unreadable`` liefern; Fehler tragen
+    einen stabilen Code.
+    """
     text = (path or "").strip() if isinstance(path, str) else ""
     if not text:
         raise RootPathError("path_required", "Pfad fehlt")
     p = os.path.abspath(os.path.expanduser(text))
-    real = _real(p)
-    if real == _real(vibe_paths.current().workspace):
+    if not os.path.exists(p):
+        raise RootPathError("path_not_found", "Ordner existiert nicht: " + p)
+    if not os.path.isdir(p):
+        raise RootPathError("path_not_directory", "Pfad ist kein Ordner: " + p)
+    try:
+        names = sorted(os.listdir(p))
+    except OSError as error:
+        raise RootPathError("path_unreadable", "Ordner ist nicht lesbar: " + p) from error
+    entries = []
+    truncated = False
+    for name in names:
+        full = os.path.join(p, name)
+        if not os.path.isdir(full):
+            continue
+        if len(entries) >= FS_ENTRY_LIMIT:
+            truncated = True
+            break
+        entries.append({"name": name, "path": full, "hidden": name.startswith(".")})
+    return {
+        "path": p,
+        "parent": os.path.dirname(p),
+        "entries": entries,
+        "truncated": truncated,
+        "home": os.path.abspath(os.path.expanduser("~")),
+    }
+
+
+def make_dir(path):
+    """Legt einen Ordner samt Eltern an; ein vorhandener Ordner bleibt unverändert.
+
+    Es wird nie etwas gelöscht. Fehler tragen einen stabilen Code
+    (``path_required``, ``path_too_broad``, ``path_not_directory``,
+    ``mkdir_failed``).
+    """
+    p = _root_input(path)
+    if _root_too_broad(p):
         raise RootPathError(
-            "workspace_not_removable", "Der Standardordner kann nicht entfernt werden."
+            "path_too_broad",
+            "Pfad zu allgemein, bitte einen Entwicklungsordner wählen: " + p,
         )
-    before = vibe_storage.read_snapshot(vibe_paths.current().conf_file)
-    extra = conf_extra()
-    remaining = [x for x in extra if _real(x) != real]
-    if remaining != extra:
-        roots_save(remaining, expected=before.digest if before.exists else vibe_storage.MISSING)
-    _pm.clear()
-
-
-def roots_save(extra, expected=None):
-    vibe_paths.current()
-    os.makedirs(vibe_paths.current().state, exist_ok=True)
-    vibe_storage.write_text(
-        vibe_paths.current().conf_file, json.dumps({"roots": extra}, indent=1), expected=expected
-    )
+    if os.path.exists(p):
+        if not os.path.isdir(p):
+            raise RootPathError("path_not_directory", "Pfad ist kein Ordner: " + p)
+        return p
+    try:
+        os.makedirs(p, exist_ok=True)
+    except OSError as error:
+        raise RootPathError("mkdir_failed", "Ordner konnte nicht angelegt werden: " + p) from error
+    return p
 
 
 def ticket_delete(name, fid):

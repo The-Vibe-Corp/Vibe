@@ -172,7 +172,7 @@ Ohne aktive Sandbox kann der Nutzer fortfahren, muss aber mit einem Haken bestä
 
 ### Entwicklungsordner
 
-Der Schritt bindet die Ordner ein, in denen deine Git-Projekte liegen. Unter dem Eingabefeld steht ein Beispielpfad für das erkannte Betriebssystem (Windows, macOS oder Linux); Pfade werden nie übersetzt. „Hinzufügen“ liest den Ordner ein, „Neu suchen“ aktualisiert die Liste, „Entfernen“ nimmt ihn aus Vibe heraus. Vibe sucht dort nur nach Git-Projekten: Es führt keine Befehle aus und löscht nichts. Entfernen aus der Liste löscht keine Dateien. Zu breite Pfade (zum Beispiel das Benutzerverzeichnis oder `/`) und nicht vorhandene Ordner werden mit einer Begründung abgelehnt.
+Der Schritt bindet die Ordner ein, in denen deine Git-Projekte liegen. Unter dem Eingabefeld steht ein Beispielpfad für das erkannte Betriebssystem (Windows, macOS oder Linux); Pfade werden nie übersetzt. „Hinzufügen“ liest den Ordner ein, „Neu suchen“ aktualisiert die Liste, „Entfernen“ nimmt ihn aus Vibe heraus. „Durchsuchen“ öffnet einen Dateibrowser, der das Dateisystem durchsucht (nur Ordner), und übernimmt den gewählten Ordner ins Eingabefeld; im Browser lassen sich auch neue Ordner anlegen. Fehlt der eingegebene Ordner, bietet die Oberfläche „Ordner anlegen und hinzufügen“ an. Der Standardordner lässt sich entfernen, sobald ein weiterer Ordner eingebunden ist: Eine Warnung erklärt, dass nur die Vibe-Konfiguration geändert wird und Dateien auf der Platte erhalten bleiben; der nächste Ordner wird automatisch Standard. Vibe sucht dort nur nach Git-Projekten: Es führt keine Befehle aus und löscht nichts. Entfernen aus der Liste löscht keine Dateien. Zu breite Pfade (zum Beispiel das Benutzerverzeichnis oder `/`) werden mit einer Begründung abgelehnt.
 
 ### Erstes Projekt
 
@@ -217,6 +217,8 @@ Vor einem Agentenlauf überträgt der Läufer den ausgewählten Eintrag in die H
 
 - „Einlesen“ fügt einen Entwicklungsordner hinzu; „Neu einlesen“ aktualisiert
   die Liste. Das Einlesen führt keine Builds oder Projektbefehle aus.
+- Der Standardordner ist der erste Eintrag. Er lässt sich entfernen, sobald
+  ein weiterer Ordner vorhanden ist; der nächste Ordner übernimmt automatisch.
 - Gleichnamige Projekte in unterschiedlichen Ordnern bleiben getrennt.
 - Das Entfernen eines Entwicklungsordners löscht keine Projektdateien.
 - Ein Punkt ● neben dem Namen bedeutet: noch nicht für vibe vorbereitet.

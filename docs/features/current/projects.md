@@ -9,13 +9,22 @@ metadata; it never runs builds, installations, or project commands.
 
 ## Development roots
 
-- The roots are the configured Vibe workspace plus extra paths stored under
-  `roots` in `<state>/vibe.json`.
+- The roots are the effective default folder plus extra paths stored under
+  `roots` in `<state>/vibe.json`. The effective default is the `workspace`
+  entry of that file when it names an existing directory that is not a
+  broad/system/home path, otherwise the configured Vibe workspace.
 - `vibe roots add <path>` and `vibe roots rm <path>` change the extras. Paths
   are compared by `realpath`, so the same directory is not added twice.
+- The default folder can be removed once another root exists: the first other
+  root becomes the new default (`workspace` in `<state>/vibe.json`). Without
+  another root the removal is refused. Only the configuration changes; no
+  file or folder on disk is deleted.
 - Broad or system locations are rejected with a clear message (`BAD_ROOTS`:
   `/`, `/usr`, `/etc`, `/tmp`, `/home`, `/var`), as is the user's home
   directory. Removing a root never deletes project files.
+- The dashboard's development-folder step can browse the filesystem
+  (directories only), create missing folders and add them. Creating a folder
+  is idempotent and never deletes anything (`GET/POST /api/fs`).
 
 ## Discovery
 
