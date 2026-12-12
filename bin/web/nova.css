@@ -820,7 +820,13 @@ html[data-animations="on"] .nv-skeleton {
 
 /* ---------- Toasts und Benachrichtigungs-Schublade ---------- */
 /* F34: genau eine kurzfristige Stelle — oben rechts direkt unter der Glocke. */
-.nv-toasts { position: fixed; right: var(--nv-space-4); top: calc(var(--nv-top-h) + var(--nv-space-2)); bottom: auto; z-index: 60; display: flex; flex-direction: column; gap: var(--nv-space-2); max-width: min(380px, 90vw); }
+/* GH-322: Solange rechts eine dynamische Seitenleiste offen ist, rückt die
+   Toast-Spalte um deren reale Breite nach links (--nv-toast-context bzw.
+   --nv-toast-editview) und stapelt über Scrim und Panel. Sind beide offen,
+   gewinnt das breitere. Mobil (<=639px) setzt der Block unten die Versätze
+   zurück, damit der Toast über dem fast bildschirmfüllenden Drawer bleibt. */
+.nv-toasts { position: fixed; right: calc(max(var(--nv-toast-context, 0px), var(--nv-toast-editview, 0px)) + var(--nv-space-4)); top: calc(var(--nv-top-h) + var(--nv-space-2)); bottom: auto; z-index: 70; display: flex; flex-direction: column; gap: var(--nv-space-2); max-width: min(380px, calc(100vw - max(var(--nv-toast-context, 0px), var(--nv-toast-editview, 0px)) - 2 * var(--nv-space-4))); }
+body[data-nv-context-open="true"] { --nv-toast-context: min(92vw, 420px); }
 .nv-toast {
   display: flex;
   align-items: flex-start;
@@ -940,7 +946,10 @@ html[data-animations="on"] .nv-drawer { animation: nv-fade-in var(--nv-speed) ea
   .nv-top-actions { margin-left: auto; gap: 0; }
   .nv-main { padding: var(--nv-space-4) var(--nv-space-3); }
   .nv-grid, .nv-tiles, .nv-board { grid-template-columns: 1fr; }
-  .nv-toasts { right: var(--nv-space-2); top: calc(var(--nv-top-h) + var(--nv-space-2)); }
+  /* GH-322: Der Drawer ist hier fast bildschirmfüllend; ein Versatz nach
+     links ist unmöglich. Lokale Nullen überstimmen die geerbten
+     Body-Variablen, der Toast bleibt oben (z-index 70) im Viewport. */
+  .nv-toasts { --nv-toast-context: 0px; --nv-toast-editview: 0px; right: var(--nv-space-2); top: calc(var(--nv-top-h) + var(--nv-space-2)); max-width: min(380px, 90vw); }
 }
 
 /* ===== F33 WP1 styles (Shell/Design/Home) — nur in diesem Block ergänzen ===== */

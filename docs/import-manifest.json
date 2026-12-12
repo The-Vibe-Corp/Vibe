@@ -1,6 +1,15 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-322",
+   "dateien": [
+    "bin/web/nova.css",
+    "bin/web/nova-widgets.js"
+   ],
+   "datum": "2026-12-12",
+   "grund": "GH-322 (Pop-ups hinter der Seitenleiste): Kurzlebige Toasts bleiben sichtbar, wenn rechts das Kontextpanel oder die Bearbeitungsansicht offen ist. bin/web/nova.css verschiebt die Toast-Spalte per CSS-Variablen (--nv-toast-context fuer das Kontextpanel, --nv-toast-editview fuer die reale Editview-Breite) links neben das breitere offene Panel, hebt sie mit z-index 70 ueber Scrim und Panel und setzt mobil (<=639px) die Versaetze zurueck, damit der Toast ueber dem Drawer im Viewport bleibt. bin/web/nova-widgets.js meldet die tatsaechliche Editview-Breite beim Oeffnen und beim Ziehen und entfernt sie beim Schliessen. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-315",
    "dateien": [
     "bin/web/nova-setup.js",
@@ -3177,14 +3186,14 @@
    "sha256": "8cd44e22e9d21dc52a150f866f554ba72ef0cca439535b712458728d5e802f0a"
   },
   {
-   "bytes": 39460,
+   "bytes": 40099,
    "path": "bin/web/nova-widgets.js",
-   "sha256": "c79ca08d54246aad6afb6e71a26e735a2af623f923845e891baffe863c1eb023"
+   "sha256": "55de3a24ba48e7086b749f1b0bc3efffe4f95a66633dca00f3ed272e3eb0d4a1"
   },
   {
-   "bytes": 134845,
+   "bytes": 135773,
    "path": "bin/web/nova.css",
-   "sha256": "b7a9c186c8b1794a6165a3563eb959cc1332c01c631b2b666463b5f4e06ab552"
+   "sha256": "7127f78e2149ae8b34745f0208d2f4be00a9d9a521f26fb1ede0ba873790fdd8"
   },
   {
    "bytes": 332,
