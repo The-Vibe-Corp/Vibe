@@ -2958,6 +2958,18 @@
    ],
    "datum": "2026-12-12",
    "grund": "GH-321 (Subagenten-Berechtigungen nicht einstellbar): Seit der Ablösung der klassischen Oberfläche hatte die Nova-UI keine Steuerelemente mehr für Subagenten-Rechte, obwohl die Web-API task_all/task_allowed bereits unterstützt. Wizard und Agenten-Editor bieten nun die Auswahl keine/alle/ausgewählt samt Mehrfachauswahl geeigneter systemweiter Subagenten; der Editor sendet die Felder nur bei Änderung und zeigt sie für Projektagenten deaktiviert. Größe und SHA-256 der geänderten Programmdatei wurden aktualisiert. Tests: tests/browser/test_agents_ui.py."
+  },
+  {
+   "arbeitspaket": "GH-323",
+   "dateien": [
+    "bin/web/index.html",
+    "bin/web/nova-agents.js",
+    "bin/web/nova-core-shell.js",
+    "bin/web/nova.css",
+    "src/vibe/vibe_web.py"
+   ],
+   "datum": "2026-12-12",
+   "grund": "GH-323 (zentraler Vibe-Agent): Die Agenten-UI kann den zentralen Vibe-Agenten jetzt setzen und wechseln. Neu ist GET /api/vibe_agent (ungecacht) und POST /api/agent action=role liefert den frischen vibe_agent-Status mit. Die Shell zeigt ohne definierten Agenten ein globales Warnband mit Link auf die Agenten-UI und aktualisiert es im 5-s-Takt; die Agentenliste erhaelt eine Karte mit Auswahl, Modellhinweis und Speichern ohne Seiten-Reload. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert. Tests: tests/unit/test_web_routes.py, tests/unit/test_agent_management.py, tests/browser/test_agents_ui.py."
   }
  ],
  "files": [
@@ -3013,8 +3025,8 @@
   },
   {
    "path": "bin/web/index.html",
-   "bytes": 5101,
-   "sha256": "4ec82cf1de704e5d2f227a9d6a436946ee47004b26c57f8173190e47dddbada6"
+   "bytes": 5568,
+   "sha256": "4dc8aa51eb1180acd68e85a64a1da6003168e15b06b378fb0b9b0b857d0fd05a"
   },
   {
    "bytes": 8567,
@@ -3022,9 +3034,9 @@
    "sha256": "25ec1850cdd7923d7d480d73a03d8f8e2430b961d6695868c28a51e07b5ce180"
   },
   {
-   "bytes": 49965,
+   "bytes": 54841,
    "path": "bin/web/nova-agents.js",
-   "sha256": "a2271722680275acc418b8bdc50125e9ecf4fad1803525c0088b6235bbe8e9e7"
+   "sha256": "0e0ec070fa40a21ae1b96978a875b0d05861ae04662fd74bc00805e9fe619c6b"
   },
   {
    "bytes": 410,
@@ -3043,8 +3055,8 @@
   },
   {
    "path": "bin/web/nova-core-shell.js",
-   "bytes": 35974,
-   "sha256": "981fd4bde040a32378259c57d57d03897742d5e7e7c0a2fb9276f8835d4e2b6c"
+   "bytes": 37694,
+   "sha256": "6c606bf5683dd1d2cd82bfecd709bdcc2fcf00e7c7c6cfea05795b314a7ac024"
   },
   {
    "bytes": 424,
@@ -3148,8 +3160,8 @@
   },
   {
    "path": "bin/web/nova.css",
-   "bytes": 131782,
-   "sha256": "6aca82c8bfacb866f938521641da87bbee23fde59ebd20cab141cd744c7eb56a"
+   "bytes": 132895,
+   "sha256": "f131816426babc4b6fde84bdc0d969dff13477950d2b6ee746948d6309b7db04"
   },
   {
    "bytes": 332,
@@ -3428,8 +3440,8 @@
   },
   {
    "path": "src/vibe/vibe_web.py",
-   "bytes": 186147,
-   "sha256": "22535d5434873a62fbd24c2863296b87419e4ecf3ed02b1ec316d4ffe61759b9"
+   "bytes": 186656,
+   "sha256": "da7255c99fd4304ced5f2800b8877158c5a34adc2a106eebb27ddd7a6b3cb7b8"
   },
   {
    "bytes": 359,

@@ -233,6 +233,78 @@ function nvAgentPinStore(items) {
   NV.setFavoriteAgents(items);
 }
 
+/* GH-323: Karte für den zentralen Vibe-Agenten. Die Auswahl kommt aus den
+   systemweiten Agenten der bereits geladenen /api/agents-Antwort; gespeichert
+   wird die reservierte Rolle 'vibe' über die bestehende Rollenaktion. */
+function nvCentralAgentCard(data) {
+  var status = data && data.vibe_agent && typeof data.vibe_agent === 'object'
+    ? data.vibe_agent : {};
+  var current = el('p', {class: 'nv-muted', 'data-nv-central-agent-current': ''});
+  function setCurrent(value) {
+    var name = value && typeof value === 'object'
+      ? String(value.name || '').trim() : '';
+    current.textContent = name
+      ? String(tr('Aktueller zentraler Vibe-Agent: ')) + name
+      : String(tr('Zentraler Vibe-Agent: nicht definiert'));
+  }
+  setCurrent(status);
+
+  var names = (data && Array.isArray(data.agents) ? data.agents : [])
+    .filter(function (row) { return row && row.scope === 'global' && row.name; })
+    .map(function (row) { return String(row.name); });
+  var select = el('select', {'data-nv-central-agent-select': '',
+    'aria-label': tr('Zentralen Vibe-Agenten auswählen')},
+    names.map(function (name) {
+      return el('option', {value: name}, name);
+    }));
+  if (status.name && names.indexOf(String(status.name)) >= 0) {
+    select.value = String(status.name);
+  }
+
+  var modelHint = el('p', {class: 'nv-form-error',
+    'data-nv-central-agent-model-warning': '', hidden: ''},
+    tr('Dem zentralen Agenten fehlt ein Modell. Bitte im Editor ein Modell setzen.'));
+  if (status.name && status.missing_model) modelHint.removeAttribute('hidden');
+
+  var errorBox = nvAgentErrorBox();
+  var save = el('button', {class: 'nv-btn nv-primary', type: 'button',
+    'data-nv-central-agent-save': '', on: {click: async function () {
+      var name = String(select.value || '');
+      if (!name) {
+        nvAgentError(errorBox, tr('Bitte zuerst einen Agenten auswählen.'));
+        return;
+      }
+      try {
+        var result = await api('/api/agent', {
+          action: 'role', scope: 'global', name: name, role: 'vibe'});
+        if (!result || result.ok === false) {
+          nvAgentError(errorBox, nvAgentMessage(result));
+          return;
+        }
+        nvAgentError(errorBox, '');
+        if (result.vibe_agent) {
+          NV.applyVibeAgentWarning(result.vibe_agent);
+          setCurrent(result.vibe_agent);
+        }
+        toast(bt(result.message) || tr('Zentraler Vibe-Agent gespeichert'));
+        NV.render();
+      } catch (error) {
+        nvAgentError(errorBox, tr('Speichern fehlgeschlagen: ')
+          + String(error && error.message || error));
+      }
+    }}}, tr('Als zentralen Vibe-Agenten speichern'));
+
+  return el('section', {class: 'nv-card nv-central-agent',
+    'data-nv-central-agent': ''},
+    el('h3', {class: 'nv-page-title'}, tr('Zentraler Vibe-Agent')),
+    el('p', {class: 'nv-muted'},
+      tr('Der zentrale Vibe-Agent gilt sofort in allen Ansichten.')),
+    current,
+    el('div', {class: 'nv-row nv-central-agent-form'}, select, save),
+    modelHint,
+    errorBox);
+}
+
 function nvAgentList(data, token, wanted, host) {
   var main = document.getElementById('nv-main');
   if (!host) {
@@ -240,6 +312,7 @@ function nvAgentList(data, token, wanted, host) {
     main.replaceChildren(nvAgentsTabBar('agents'), host);
   }
   var rows = data.agents || [];
+  var centralCard = nvCentralAgentCard(data);
   var searchQuery = '';
   var activeFilters = [];
   var list = el('div', {class: 'nv-grid', 'data-nv-agent-list': ''});
@@ -444,7 +517,7 @@ function nvAgentList(data, token, wanted, host) {
       [el('h3', {class: 'nv-page-title'}, tr('Angeheftete Agenten'))]
         .concat(pinnedRows.map(nvAgentCard)));
     pinnedSection.hidden = !pinnedRows.length;
-    host.replaceChildren(toolbar, pinnedSection, listSection, wizard);
+    host.replaceChildren(centralCard, toolbar, pinnedSection, listSection, wizard);
   }
 
   function showList() {
@@ -1152,7 +1225,31 @@ async function nvAgentEditor(name, scope, data, token) {
 /* F34 WP2: neue Texte der Ansicht (Schlüssel = deutscher Quelltext). */
 if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
   VIBE_I18N.extend({
-    en: {'Anpinnen': 'Pin', 'Lösen': 'Unpin'},
-    de: {'Anpinnen': 'Anpinnen', 'Lösen': 'Lösen'}
+    en: {'Anpinnen': 'Pin', 'Lösen': 'Unpin',
+      'Aktueller zentraler Vibe-Agent: ': 'Current central Vibe agent: ',
+      'Zentraler Vibe-Agent: nicht definiert': 'Central Vibe agent: not defined',
+      'Zentralen Vibe-Agenten auswählen': 'Choose the central Vibe agent',
+      'Dem zentralen Agenten fehlt ein Modell. Bitte im Editor ein Modell setzen.':
+        'The central agent has no model. Please set a model in the editor.',
+      'Bitte zuerst einen Agenten auswählen.': 'Please choose an agent first.',
+      'Zentraler Vibe-Agent gespeichert': 'Central Vibe agent saved',
+      'Speichern fehlgeschlagen: ': 'Saving failed: ',
+      'Als zentralen Vibe-Agenten speichern': 'Save as central Vibe agent',
+      'Zentraler Vibe-Agent': 'Central Vibe agent',
+      'Der zentrale Vibe-Agent gilt sofort in allen Ansichten.':
+        'The central Vibe agent applies immediately in all views.'},
+    de: {'Anpinnen': 'Anpinnen', 'Lösen': 'Lösen',
+      'Aktueller zentraler Vibe-Agent: ': 'Aktueller zentraler Vibe-Agent: ',
+      'Zentraler Vibe-Agent: nicht definiert': 'Zentraler Vibe-Agent: nicht definiert',
+      'Zentralen Vibe-Agenten auswählen': 'Zentralen Vibe-Agenten auswählen',
+      'Dem zentralen Agenten fehlt ein Modell. Bitte im Editor ein Modell setzen.':
+        'Dem zentralen Agenten fehlt ein Modell. Bitte im Editor ein Modell setzen.',
+      'Bitte zuerst einen Agenten auswählen.': 'Bitte zuerst einen Agenten auswählen.',
+      'Zentraler Vibe-Agent gespeichert': 'Zentraler Vibe-Agent gespeichert',
+      'Speichern fehlgeschlagen: ': 'Speichern fehlgeschlagen: ',
+      'Als zentralen Vibe-Agenten speichern': 'Als zentralen Vibe-Agenten speichern',
+      'Zentraler Vibe-Agent': 'Zentraler Vibe-Agent',
+      'Der zentrale Vibe-Agent gilt sofort in allen Ansichten.':
+        'Der zentrale Vibe-Agent gilt sofort in allen Ansichten.'}
   });
 }

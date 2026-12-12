@@ -1804,6 +1804,94 @@ class VibeAgentApiTest(unittest.TestCase):
                     self.path.read_text(encoding="utf-8"), AGENT_BASE
                 )
 
+    def reset_roles(self):
+        """Stellt die Ausgangslage ``vibe-agent`` = vibe je Fall wieder her."""
+        data = self.cli.profiles_load()
+        data["rollen"] = {"vibe-agent": "vibe"}
+        self.cli.profiles_save(data)
+
+    def role_post(self, name, role):
+        return self.request(
+            "/api/agent",
+            {"action": "role", "scope": "global", "name": name, "role": role},
+        )
+
+    def vibe_agent_field(self, data, body):
+        status = data.get("vibe_agent")
+        self.assertIsInstance(status, dict,
+                              "Die Antwort enthält kein vibe_agent: " + body)
+        return status
+
+    def test_api_role_set_returns_updated_vibe_agent_and_applies_immediately(self):
+        """Vorbedingung: ``vibe-agent`` trägt die Rolle vibe. Aktion: Rolle
+        per ``POST /api/agent`` auf ``tester`` umsetzen; danach GET.
+
+        Erwartung: 200 ``ok:true``; die Antwort enthält zusätzlich
+        ``vibe_agent`` mit dem neuen Namen/Modell; ein GET im selben Prozess
+        liest sofort denselben Namen (kein Neustart, kein Cache).
+        """
+        self.reset_roles()
+
+        status, body = self.role_post("tester", "vibe")
+        self.assertEqual(200, status, body)
+        data = json.loads(body)
+        self.assertTrue(data.get("ok"), body)
+
+        status_obj = self.vibe_agent_field(data, body)
+        self.assertEqual("tester", field(status_obj, "name"), body)
+        self.assertEqual("opencode/test-modell", field(status_obj, "model"), body)
+        self.assertTrue(field(status_obj, "configured"), body)
+        self.assertFalse(field(status_obj, "missing_model"), body)
+
+        status, body2 = self.request("/api/vibe_agent")
+        self.assertEqual(200, status, body2)
+        self.assertEqual("tester", json.loads(body2).get("name"), body2)
+
+    def test_api_role_switch_removes_the_role_from_the_previous_agent(self):
+        """Vorbedingung: ``vibe-agent`` = vibe. Aktion: Rolle auf ``tester``,
+        dann zurück auf ``vibe-agent`` setzen.
+
+        Erwartung: beide Antworten 200 ``ok:true`` mit aktualisiertem
+        ``vibe_agent``; am Ende trägt genau ``vibe-agent`` die Rolle — die
+        Rolle bei ``tester`` ist entfernt.
+        """
+        self.reset_roles()
+
+        status, body = self.role_post("tester", "vibe")
+        self.assertEqual(200, status, body)
+        self.assertEqual(
+            "tester", field(self.vibe_agent_field(json.loads(body), body), "name"),
+            body)
+
+        status, body = self.role_post("vibe-agent", "vibe")
+        self.assertEqual(200, status, body)
+        data = json.loads(body)
+        self.assertTrue(data.get("ok"), body)
+        self.assertEqual(
+            "vibe-agent", field(self.vibe_agent_field(data, body), "name"), body)
+
+        roles = self.cli.profiles_load()["rollen"]
+        vibe_names = [name for name, role in roles.items() if role == "vibe"]
+        self.assertEqual(["vibe-agent"], vibe_names,
+                         "Die alte vibe-Rolle wurde nicht entfernt: " + repr(roles))
+
+    def test_api_non_vibe_role_keeps_the_success_contract_and_reports_vibe_agent(self):
+        """Vorbedingung: ``vibe-agent`` = vibe. Aktion: ``tester`` bekommt die
+        Rolle ``coder`` (kein Wechsel des zentralen Agenten).
+
+        Erwartung: unveränderter Erfolgsvertrag (200 ``ok:true``), die Rolle
+        wird gespeichert und ``vibe_agent`` meldet weiterhin ``vibe-agent``.
+        """
+        self.reset_roles()
+
+        status, body = self.role_post("tester", "coder")
+        self.assertEqual(200, status, body)
+        data = json.loads(body)
+        self.assertTrue(data.get("ok"), body)
+        self.assertEqual("coder", self.cli.profiles_load()["rollen"].get("tester"))
+        self.assertEqual(
+            "vibe-agent", field(self.vibe_agent_field(data, body), "name"), body)
+
 
 # ===========================================================================
 # Weitere Agentenrollen: Unit- und Backend-Tests

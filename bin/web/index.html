@@ -40,6 +40,13 @@
 <!-- F34: Rückfragen sind auf jeder Ansicht sichtbar; das Banner sitzt direkt
      unter der Kopfzeile und wird von NV.questions befüllt. -->
 <div class="nv-question-banner" data-nv-question-banner hidden></div>
+<!-- GH-323: Ohne zentralen Vibe-Agenten warnt jede Ansicht mit Verweis auf
+     die Agenten-UI. Das Element ist statisch in der Shell und wird nur über
+     hidden geschaltet; Texte setzt initChrome(), den Zustand der Kern. -->
+<div class="nv-vibe-agent-warning" data-nv-vibe-agent-warning hidden>
+<span class="nv-vibe-agent-warning-text" data-nv-vibe-agent-warning-text></span>
+<button type="button" class="nv-btn" data-nv-vibe-agent-warning-link></button>
+</div>
 <!-- F34: Die statische Sidebar-Navigation entfällt. Das leere Aside bleibt nur
      für Bestands-Hooks im DOM und enthält bewusst keine [data-nv-nav]-Knöpfe. -->
 <aside class="nv-side" data-nv-side></aside>
