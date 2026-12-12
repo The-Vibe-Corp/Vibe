@@ -641,6 +641,11 @@ NV.views.setup = function setup(context, token) {
   var projectNameTouched = false;
   var projectError = '';
   var projectBusy = false;
+  /* GH-317: Der optionale Projektleitfaden gehört zum Projekt-Schritt. Er wird
+     erst nach dem Anlegen geladen und unterbricht die Einrichtung nicht. */
+  var projectGuide = null;
+  var projectGuideBusy = false;
+  var projectGuideError = '';
   /* Erstes Arbeitspaket. */
   var packageDraft = {title: '', goal: '', criteria: ''};
   var packageErrors = {title: '', goal: '', criteria: ''};
@@ -2983,7 +2988,159 @@ NV.views.setup = function setup(context, token) {
     return '';
   }
 
+  function projectGuideTitle(step) {
+    var raw = String((step && step.title) || (step && step.id) || '');
+    if (!raw) return tr('Schritt');
+    var title = tr(raw);
+    if (step && step.required === false) {
+      return tr('{{title}} (optional)', {title: title});
+    }
+    return title;
+  }
+
+  function projectGuideStepField(step) {
+    var id = String((step && step.id) || '');
+    var textId = 'nv-project-guide-' + id;
+    var field = el('textarea', {id: textId, rows: '4',
+      'data-nv-project-guide-field': id,
+      'aria-label': projectGuideTitle(step)});
+    field.value = String((projectGuide.answers && projectGuide.answers[id]) || '');
+    field.addEventListener('input', function () {
+      projectGuide.answers[id] = field.value;
+    });
+    var nodes = [
+      el('label', {for: textId}, projectGuideTitle(step)),
+      el('p', {class: 'nv-muted nv-project-guide-question'},
+        String((step && step.question) || ''))
+    ];
+    if (step && step.help) {
+      nodes.push(el('p', {class: 'nv-muted nv-project-guide-help'},
+        String(step.help)));
+    }
+    nodes.push(field);
+    return el('div', {class: 'nv-setup-field nv-project-guide-step'}, nodes);
+  }
+
+  /* GH-317: Der Leitfaden ersetzt nach dem Anlegen das Formular, bleibt aber
+     optional. Speichern füllt SPEC.md, Überspringen schreibt nichts. */
+  function renderProjectGuidePanel() {
+    var status = el('p', {class: 'nv-setup-inline-error nv-project-guide-status',
+      'data-nv-project-guide-status': '', role: 'status',
+      'aria-live': 'polite'});
+    var statusText = projectGuideError;
+    if (!statusText && projectGuideBusy) {
+      statusText = tr('Projektleitfaden wird gespeichert …');
+    }
+    if (statusText) setTx(status, statusText);
+
+    var save = el('button', {class: 'nv-btn nv-primary', type: 'button',
+      'data-nv-project-guide-save': '',
+      on: {click: function () { saveProjectGuide(); }}},
+      tr('Leitfaden speichern'));
+    save.disabled = !!(projectGuideBusy || !projectGuide.steps.length);
+    var skip = el('button', {class: 'nv-btn', type: 'button',
+      'data-nv-project-guide-skip': '',
+      on: {click: function () { skipProjectGuide(); }}},
+      tr('Ohne Leitfaden weiter'));
+    skip.disabled = !!projectGuideBusy;
+
+    var parts = [
+      el('h2', {}, tr('Projektleitfaden')),
+      el('p', {}, tr('Beschreibe dein Projekt jetzt. Der Leitfaden ist optional; du kannst ihn überspringen.')),
+      el('p', {class: 'nv-muted'},
+        tr('Deine Antworten füllen SPEC.md und fehlende Projektdateien.'))
+    ];
+    projectGuide.steps.forEach(function (step) {
+      parts.push(projectGuideStepField(step));
+    });
+    parts.push(el('div', {class: 'nv-setup-actions'}, save, skip));
+    parts.push(status);
+    panel.replaceChildren(el('div', {class: 'nv-first-project',
+      'data-nv-first-project': ''},
+      el('section', {class: 'nv-project-guide',
+        'data-nv-project-guide': ''}, parts)));
+  }
+
+  async function loadProjectGuide(name) {
+    projectGuideBusy = true;
+    projectGuideError = '';
+    try {
+      var data = await api('/api/guide?name=' + encodeURIComponent(name));
+      if (NV.stale(token)) return;
+      var steps = data && Array.isArray(data.steps) ? data.steps : [];
+      var answers = {};
+      steps.forEach(function (step) {
+        var id = String((step && step.id) || '');
+        if (id) answers[id] = String((step && step.value) || '');
+      });
+      projectGuide = {name: name, steps: steps, answers: answers};
+    } catch (error) {
+      if (NV.stale(token) || (error && error.status === 403)) return;
+      projectGuide = {name: name, steps: [], answers: {}};
+      projectGuideError = tr(
+        'Projektleitfaden konnte nicht geladen werden: {{message}}',
+        {message: nvSetupErrorMessage(null, error, null, {})});
+    } finally {
+      projectGuideBusy = false;
+      if (!NV.stale(token) && selected === 'project') renderProjectPanel();
+    }
+  }
+
+  async function saveProjectGuide() {
+    if (projectGuideBusy || !projectGuide || NV.stale(token)) return;
+    var name = projectGuide.name;
+    var answers = {};
+    projectGuide.steps.forEach(function (step) {
+      var id = String((step && step.id) || '');
+      if (id) answers[id] = String(projectGuide.answers[id] || '');
+    });
+    projectGuideBusy = true;
+    projectGuideError = '';
+    if (selected === 'project') renderProjectPanel();
+    var saved = false;
+    try {
+      var answer = await api('/api/guide',
+        {name: name, action: 'save', answers: answers});
+      if (NV.stale(token)) return;
+      if (answer && answer.ok === false) {
+        projectGuideError = tr(
+          'Projektleitfaden konnte nicht gespeichert werden: {{message}}',
+          {message: nvSetupErrorMessage(answer, null, null, {})});
+      } else {
+        saved = true;
+      }
+    } catch (error) {
+      if (NV.stale(token) || (error && error.status === 403)) return;
+      projectGuideError = tr(
+        'Projektleitfaden konnte nicht gespeichert werden: {{message}}',
+        {message: nvSetupErrorMessage(null, error, null, {})});
+    } finally {
+      projectGuideBusy = false;
+      if (!NV.stale(token)) {
+        if (saved) {
+          projectGuide = null;
+          await syncOnce();
+          await loadMeta();
+          if (!NV.stale(token)) selectStep('package', false, true);
+        } else if (selected === 'project') {
+          renderProjectPanel();
+        }
+      }
+    }
+  }
+
+  function skipProjectGuide() {
+    if (projectGuideBusy || NV.stale(token)) return;
+    projectGuide = null;
+    projectGuideError = '';
+    selectStep('package', false, true);
+  }
+
   function renderProjectPanel() {
+    if (projectGuide) {
+      renderProjectGuidePanel();
+      return;
+    }
     ensureSelectedProject();
     if (types.indexOf(projectTypeDraft) === -1) {
       projectTypeDraft = types.indexOf('generic') !== -1
@@ -3079,7 +3236,20 @@ NV.views.setup = function setup(context, token) {
         type: projectTypeDraft || 'generic'});
       if (NV.stale(token)) return;
       if (answer && answer.ok) {
-        NV.navigate('#/project/' + encodeURIComponent(value) + '/assistant');
+        /* GH-317: Im Assistenten bleiben und den optionalen Leitfaden direkt
+           im Projekt-Schritt anbieten, statt in die Projektansicht zu springen. */
+        projectError = '';
+        projectGuide = null;
+        projectGuideError = '';
+        projectNameDraft = '';
+        projectNameTouched = false;
+        await syncOnce();
+        await loadMeta();
+        /* GH-317: Erst nach dem Neuladen der Projektliste setzen; syncOnce()/
+           loadMeta() rufen ensureSelectedProject() mit der alten Liste auf und
+           würden die Auswahl sonst auf das erste vorhandene Projekt zurücksetzen. */
+        selectedProject = value;
+        await loadProjectGuide(value);
         return;
       }
       projectError = nvSetupErrorMessage(answer, null, NV_PROJECT_ERRORS, {});
@@ -3825,7 +3995,16 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Anleitung': 'Guide',
       'Unbekannte Anleitung.': 'Unknown guide.',
       'Unbekannte Aktion.': 'Unknown action.',
-      'Der Fortschritt wurde anderswo geändert. Lade die Seite neu.': 'The progress changed elsewhere. Reload the page.'
+      'Der Fortschritt wurde anderswo geändert. Lade die Seite neu.': 'The progress changed elsewhere. Reload the page.',
+      'Projektleitfaden': 'Project guide',
+      'Beschreibe dein Projekt jetzt. Der Leitfaden ist optional; du kannst ihn überspringen.': 'Describe your project now. The guide is optional; you can skip it.',
+      'Deine Antworten füllen SPEC.md und fehlende Projektdateien.': 'Your answers fill SPEC.md and missing project files.',
+      '{{title}} (optional)': '{{title}} (optional)',
+      'Leitfaden speichern': 'Save guide',
+      'Ohne Leitfaden weiter': 'Continue without guide',
+      'Projektleitfaden wird gespeichert …': 'Saving project guide …',
+      'Projektleitfaden konnte nicht geladen werden: {{message}}': 'Project guide could not be loaded: {{message}}',
+      'Projektleitfaden konnte nicht gespeichert werden: {{message}}': 'Project guide could not be saved: {{message}}'
     },
     de: {
       'Einrichtung': 'Einrichtung',
@@ -4123,7 +4302,16 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Anleitung': 'Anleitung',
       'Unbekannte Anleitung.': 'Unbekannte Anleitung.',
       'Unbekannte Aktion.': 'Unbekannte Aktion.',
-      'Der Fortschritt wurde anderswo geändert. Lade die Seite neu.': 'Der Fortschritt wurde anderswo geändert. Lade die Seite neu.'
+      'Der Fortschritt wurde anderswo geändert. Lade die Seite neu.': 'Der Fortschritt wurde anderswo geändert. Lade die Seite neu.',
+      'Projektleitfaden': 'Projektleitfaden',
+      'Beschreibe dein Projekt jetzt. Der Leitfaden ist optional; du kannst ihn überspringen.': 'Beschreibe dein Projekt jetzt. Der Leitfaden ist optional; du kannst ihn überspringen.',
+      'Deine Antworten füllen SPEC.md und fehlende Projektdateien.': 'Deine Antworten füllen SPEC.md und fehlende Projektdateien.',
+      '{{title}} (optional)': '{{title}} (optional)',
+      'Leitfaden speichern': 'Leitfaden speichern',
+      'Ohne Leitfaden weiter': 'Ohne Leitfaden weiter',
+      'Projektleitfaden wird gespeichert …': 'Projektleitfaden wird gespeichert …',
+      'Projektleitfaden konnte nicht geladen werden: {{message}}': 'Projektleitfaden konnte nicht geladen werden: {{message}}',
+      'Projektleitfaden konnte nicht gespeichert werden: {{message}}': 'Projektleitfaden konnte nicht gespeichert werden: {{message}}'
     }
   });
 }

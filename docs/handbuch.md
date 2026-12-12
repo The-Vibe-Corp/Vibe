@@ -176,7 +176,7 @@ Der Schritt bindet die Ordner ein, in denen deine Git-Projekte liegen. Unter dem
 
 ### Erstes Projekt
 
-Name und Typ des ersten Projekts. Der Name wird schon beim Tippen geprüft: Erlaubt sind a–z, 0–9 und `-`, und er muss mit einem Buchstaben oder einer Ziffer beginnen. Jeder Typ hat einen Satz Erklärung (generic, web, android, docker und weitere Typen aus den Vorlagen). „Projekt anlegen“ erstellt das Projekt und öffnet direkt den Projektassistenten; dessen Fortschritt zählt die Pflichtschritte („{{n}}/6 Pflichtschritte“).
+Name und Typ des ersten Projekts. Der Name wird schon beim Tippen geprüft: Erlaubt sind a–z, 0–9 und `-`, und er muss mit einem Buchstaben oder einer Ziffer beginnen. Jeder Typ hat einen Satz Erklärung (generic, web, android, docker und weitere Typen aus den Vorlagen). „Projekt anlegen“ erstellt das Projekt und bleibt im Einrichtungsassistenten. Direkt darunter erscheint der optionale Projektleitfaden mit acht Feldern (Produktziel, Zielgruppe, Funktionsumfang, Nicht im Umfang, Zielumgebung, Qualität und Abnahme sowie optional Entscheidungen und offene Fragen). „Leitfaden speichern“ schreibt die Antworten in `SPEC.md` und legt fehlende Projektdateien an; „Ohne Leitfaden weiter“ überspringt den Leitfaden, ohne eine Datei zu schreiben. Beides führt zum nächsten Schritt „Erstes Arbeitspaket“. Der vollständige Projektassistent bleibt in der Projektansicht erreichbar.
 
 ### Erstes Arbeitspaket
 

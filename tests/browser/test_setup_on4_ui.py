@@ -625,7 +625,14 @@ class WorkspaceFolderManagementUITest(_GH292SetupBase):
 # ---------------------------------------------------------------------------
 
 class ProjectStepUITest(_GH292SetupBase):
-    """Namenspruefung, Projekterzeugung und Assistenten-Fortschritt."""
+    """Namenspruefung, Projekterzeugung und optionaler Projektleitfaden."""
+
+    # Die acht Schritte des Projektleitfadens (F9); die ersten sechs sind
+    # Pflichtraeume, ``entscheidungen`` und ``offene_fragen`` sind optional.
+    GUIDE_STEP_IDS = (
+        "ziel", "nutzer", "umfang", "nicht_umfang",
+        "umgebung", "qualitaet", "entscheidungen", "offene_fragen",
+    )
 
     def test_project_invalid_name_shows_inline_error_without_request(self):
         """Vorbedingung: Schritt Erstes Projekt, DE und EN.
@@ -658,45 +665,231 @@ class ProjectStepUITest(_GH292SetupBase):
                                  "Bei ungueltigem Namen wurde /api/new gerufen")
         self.assert_no_page_errors()
 
-    def test_project_valid_name_and_type_creates_and_shows_progress(self):
-        """Vorbedingung: Schritt Erstes Projekt, DE und EN.
+    def create_project_via_ui(self, name, language="en"):
+        """Namens- und Typfelder im Assistenten faellen und anlegen."""
+        panel = self.open_step("project", language=language)
+        field = panel.locator("[data-nv-project-name]")
+        field.fill(name)
+        # Die Projekttypen kommen asynchron aus /api/meta; das Panel ist
+        # bereits sichtbar, bevor die <option>-Liste gefuellt ist.
+        types = panel.locator("[data-nv-project-type] option")
+        self.wait_until(lambda: types.count() > 0, timeout=20,
+                        message="Es sind keine Projekttypen vorhanden")
+        panel.locator("[data-nv-project-type]").select_option("generic")
+        description = panel.locator("[data-nv-project-type-description]")
+        self.wait_until(
+            lambda: bool((description.inner_text() or "").strip()),
+            timeout=10, message="Die Typbeschreibung fehlt in " + language)
+        panel.locator("[data-nv-project-create]").click()
+        return panel
 
-        Aktion: gueltigen Namen und Typ waehlen und anlegen. Erwartung: das
-        Projekt entsteht im temporaeren VIBE, die Ansicht landet auf
-        ``#/project/<name>/assistant`` und der Fortschritt zeigt
-        ``\\d+/6 (Pflichtschritte|required steps)``.
+    def guide_form(self, panel):
+        """Den optionalen Projektleitfaden nach der Erzeugung erwarten."""
+        guide = panel.locator("[data-nv-project-guide]")
+        guide.wait_for(state="visible", timeout=15000)
+        return guide
+
+    def guide_fields(self, guide):
+        return guide.locator("[data-nv-project-guide-field]")
+
+    def record_guide_posts(self, posts):
+        """POST /api/guide mit action/answers als Diktaten aufzeichnen."""
+        def on_request(request):
+            if (request.method == "POST"
+                    and request.url.endswith("/api/guide")):
+                try:
+                    posts.append(json.loads(request.post_data or "{}"))
+                except ValueError:
+                    posts.append({})
+        self.page.on("request", on_request)
+
+    def assert_package_step_selected(self):
+        self.wait_until(
+            lambda: "#/setup/package" in self.page.url,
+            timeout=20,
+            message="Der Paket-Schritt wurde nicht ausgewaehlt "
+            + "(URL: " + self.page.url + ")")
+        tab = self.page.locator("[role='tab'][data-nv-step='package']")
+        self.wait_until(
+            lambda: tab.get_attribute("aria-selected") == "true",
+            timeout=10, message="Der Paket-Tab ist nicht ausgewaehlt")
+
+    def test_project_creation_stays_in_setup_and_shows_guide_fields(self):
+        """Vorbedingung: Schritt Erstes Projekt, DE und EN, 390 x 844 px.
+
+        Aktion: gueltigen Namen und Typ waehlen und anlegen. Erwartung: die
+        Ansicht bleibt im Assistenten (``#/setup``, kein ``#/project/...``),
+        der optionale Projektleitfaden zeigt genau ein Textfeld je Schritt,
+        Speichern/Ueberspringen/Status sind vorhanden, die Sektion ist in
+        beiden Sprachen übersetzt und die Seite scrollt nicht horizontal.
+        Fehlerfall: die UI springt in die Projektansicht oder der Leitfaden
+        fehlt.
         """
-        for language, name in (("de", "on4projekt"), ("en", "on4project")):
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        guide_texts = {}
+        for language, name in (
+                ("de", "on4guideviewde"), ("en", "on4guideviewen")):
             with self.subTest(language=language):
-                panel = self.open_step("project", language=language)
-                field = panel.locator("[data-nv-project-name]")
-                field.fill(name)
-                types = panel.locator("[data-nv-project-type] option")
-                self.assertGreater(types.count(), 0,
-                                   "Es sind keine Projekttypen vorhanden")
-                panel.locator("[data-nv-project-type]").select_option("generic")
-                description = panel.locator(
-                    "[data-nv-project-type-description]")
-                self.assertTrue((description.inner_text() or "").strip(),
-                                "Die Typbeschreibung fehlt in " + language)
-                panel.locator("[data-nv-project-create]").click()
-                self.wait_until(
-                    lambda: "#/project/%s/assistant" % name in self.page.url,
-                    timeout=20, message="Die Ansicht navigierte nicht zum Assistenten")
-                main = self.page.locator(
-                    "main#nv-main[data-nv-view='project']")
-                main.wait_for(state="visible", timeout=25000)
-                progress = main.locator("[data-nv-guide-progress]")
-                progress.wait_for(state="visible", timeout=20000)
-                self.assertRegex(
-                    progress.inner_text() or "",
-                    re.compile(r"\d+/6\s+(Pflichtschritte|required steps)",
-                               re.I),
-                    "Der F9-Fortschritt entspricht nicht dem ON-4-Vertrag: "
-                    + repr(progress.inner_text()))
+                panel = self.create_project_via_ui(name, language=language)
+                self.page.wait_for_timeout(500)
+                self.assertIn("#/setup", self.page.url,
+                              "Die Ansicht verliess den Assistenten")
+                self.assertNotIn("#/project/", self.page.url,
+                                 "Die Ansicht navigierte in die Projektansicht")
+                guide = self.guide_form(panel)
+
+                fields = self.guide_fields(guide)
+                self.assertEqual(
+                    len(self.GUIDE_STEP_IDS), fields.count(),
+                    "Es gibt nicht acht Leitfaden-Felder: "
+                    + repr(fields.count()))
+                ids = fields.evaluate_all(
+                    "nodes => nodes.map(n => n.getAttribute("
+                    "'data-nv-project-guide-field'))")
+                self.assertEqual(
+                    set(self.GUIDE_STEP_IDS), set(ids),
+                    "Die Leitfaden-Schritte entsprechen nicht dem Vertrag: "
+                    + repr(ids))
+                tags = fields.evaluate_all(
+                    "nodes => nodes.map(n => n.tagName.toLowerCase())")
+                self.assertTrue(
+                    all(tag == "textarea" for tag in tags),
+                    "Nicht alle Leitfaden-Felder sind Textareas: " + repr(tags))
+
+                guide.locator("[data-nv-project-guide-save]").wait_for(
+                    state="visible", timeout=20000)
+                guide.locator("[data-nv-project-guide-skip]").wait_for(
+                    state="visible", timeout=20000)
+                self.assertEqual(
+                    1, guide.locator("[data-nv-project-guide-status]").count(),
+                    "Die Statuszeile des Leitfadens fehlt")
+
                 self.assertTrue(
                     (self.root / name / ".vibe" / "project.env").exists(),
                     "Das Projekt wurde nicht angelegt")
+                text = (guide.inner_text() or "").strip()
+                self.assertTrue(text, "Der Leitfaden ist in " + language + " leer")
+                guide_texts[language] = text
+                assert_no_horizontal_scroll(self, language)
+        if "de" in guide_texts and "en" in guide_texts:
+            self.assertNotEqual(
+                guide_texts["de"], guide_texts["en"],
+                "Der Projektleitfaden ist nicht zweisprachig (DE/EN identisch)")
+        self.assert_no_page_errors()
+
+    def test_project_guide_save_writes_spec_and_continues_to_package(self):
+        """Vorbedingung: Schritt Erstes Projekt, EN, noch kein SPEC.md.
+
+        Aktion: Projekt anlegen, alle acht Leitfaden-Felder fuellen und
+        speichern. Erwartung: POST /api/guide mit ``action='save'`` und den
+        eingegebenen Antworten; SPEC.md existiert und enthaelt jeden
+        eingegebenen Text; danach ist der Paket-Schritt (``#/setup/package``)
+        ausgewaehlt. Fehlerfall: der Speichervorgang schreibt nichts oder
+        verlaesst den Assistenten.
+        """
+        name = "on4guidesave"
+        guide_posts = []
+        self.record_guide_posts(guide_posts)
+
+        panel = self.create_project_via_ui(name, language="en")
+        guide = self.guide_form(panel)
+        fields = self.guide_fields(guide)
+        self.assertEqual(
+            len(self.GUIDE_STEP_IDS), fields.count(),
+            "Es gibt nicht acht Leitfaden-Felder: " + repr(fields.count()))
+
+        answers = {}
+        for step_id in self.GUIDE_STEP_IDS:
+            value = "GH317-%s-%s" % (step_id, name)
+            answers[step_id] = value
+            guide.locator(
+                "[data-nv-project-guide-field='%s']" % step_id).fill(value)
+
+        guide.locator("[data-nv-project-guide-save]").click()
+        self.assert_package_step_selected()
+
+        spec = self.root / name / "SPEC.md"
+        self.wait_until(lambda: spec.exists(), timeout=15,
+                        message="SPEC.md wurde nicht angelegt")
+        spec_text = spec.read_text(encoding="utf-8")
+        for step_id, value in answers.items():
+            self.assertIn(
+                value, spec_text,
+                "Die Antwort zu " + step_id + " fehlt in SPEC.md")
+
+        self.assertTrue(guide_posts, "POST /api/guide wurde nicht gesendet")
+        self.assertEqual(
+            "save", guide_posts[0].get("action"),
+            "Die Guide-Aktion ist nicht 'save': " + repr(guide_posts[0]))
+        saved_answers = guide_posts[0].get("answers") or {}
+        for step_id, value in answers.items():
+            self.assertEqual(
+                value, saved_answers.get(step_id),
+                "Die Antwort " + step_id + " fehlt im POST: "
+                + repr(saved_answers))
+        self.assert_no_page_errors()
+
+    def test_project_guide_skip_writes_nothing_and_continues_to_package(self):
+        """Vorbedingung: Schritt Erstes Projekt, DE, noch kein SPEC.md.
+
+        Aktion: Projekt anlegen und den Leitfaden ueberspringen. Erwartung:
+        kein POST /api/guide mit ``action='save'``, kein SPEC.md und danach
+        der Paket-Schritt (``#/setup/package``) ausgewaehlt. Fehlerfall: der
+        Sprung schreibt doch ein SPEC.md oder verlaesst den Assistenten.
+        """
+        name = "on4guideskip"
+        guide_posts = []
+        self.record_guide_posts(guide_posts)
+
+        panel = self.create_project_via_ui(name, language="de")
+        guide = self.guide_form(panel)
+        guide.locator("[data-nv-project-guide-skip]").click()
+        self.assert_package_step_selected()
+
+        self.assertEqual(
+            [], guide_posts,
+            "Beim Ueberspringen wurde /api/guide gerufen: " + repr(guide_posts))
+        self.assertFalse(
+            (self.root / name / "SPEC.md").exists(),
+            "Beim Ueberspringen wurde doch SPEC.md angelegt")
+        self.assert_no_page_errors()
+
+    def test_project_guide_keeps_new_project_selected_for_package_step(self):
+        """Vorbedingung: ein bereits vorhandenes Projekt, dessen Name vor dem
+        neuen liegt, daher ``ensureSelectedProject()`` beim Leeren der
+        Auswahl genau dieses Projekt zurueckgibt.
+
+        Aktion: Neues Projekt im Assistenten anlegen und den Leitfaden
+        ueberspringen. Erwartung: der Paket-Schritt ist ausgewaehlt und sein
+        Projektselect ``[data-nv-package-project]`` hat das gerade angelegte
+        Projekt als Wert. Fehlerfall: waehrend ``syncOnce`` ersetzt
+        ``ensureSelectedProject()`` die Auswahl durch das aeltere Projekt und
+        das Paketformular zeigt dieses statt des neuen Projekts.
+        """
+        old = "on4aaa-vorhanden"
+        name = "on4zz-guide-neu"
+        self.create_project_on_disk(old, with_verify=False)
+        status, body = self.request(
+            "GET", "/api/projects", token=self.token)
+        self.assertEqual(200, status, body)
+        rows = json.loads(body or "[]")
+        self.assertTrue(rows, "Vorbedingung: keine Projekte erkannt")
+        self.assertEqual(
+            old, rows[0].get("name"),
+            "Vorbedingung: das aeltere Projekt ist nicht namessortiert zuerst: "
+            + repr([row.get("name") for row in rows]))
+
+        panel = self.create_project_via_ui(name, language="en")
+        guide = self.guide_form(panel)
+        guide.locator("[data-nv-project-guide-skip]").click()
+        self.assert_package_step_selected()
+
+        project = self.panel().locator("[data-nv-package-project]")
+        project.wait_for(state="visible", timeout=20000)
+        self.assertEqual(
+            name, project.input_value(),
+            "Der Paket-Schritt zeigt nicht das neu angelegte Projekt: "
+            + repr(project.input_value()))
         self.assert_no_page_errors()
 
 
