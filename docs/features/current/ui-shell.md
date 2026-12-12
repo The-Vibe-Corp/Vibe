@@ -60,6 +60,14 @@ without a static sidebar.
   bell, and persistent bell entries survive a reload. Each entry can be closed
   individually; “Alle als gelesen” clears the stored list, and a counter shows
   unread entries.
+- Transient toasts stay visible while a right-anchored side panel is open
+  (`GH-322`). On desktop the toast column moves fully to the left of the open
+  context panel or edit view and sits above its scrim and panel, so it can be
+  read and clicked. The offset follows the actual edit-view width, including a
+  user-resized ticket editor and the stored `nv-editview-width`; when both
+  panels are open, the wider one wins. Closing the panel returns the toast to
+  its normal top-right position. On mobile widths the drawer is nearly
+  full-screen, so the toast instead stays on top of it inside the viewport.
 - Agent questions appear as a banner below the header, a highlighted counter,
   a bell entry, and a mailbox in the side panel. The answer is sent inline and
   removes the question without reloading the page. The question behavior itself

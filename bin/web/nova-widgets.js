@@ -599,6 +599,18 @@ function nvEditViewWidth() {
     : ticket ? 'max(38vw, 30rem)' : 'max(30vw, 22rem)';
 }
 
+/* GH-322: Die reale Breite der Bearbeitungsansicht an CSS melden, damit die
+   Toast-Spalte links davon Platz findet. Die Inline-Breite ist bereits vor
+   dem Einblenden gesetzt; mobil setzt CSS den Versatz ohnehin zurück. */
+function nvSyncToastEditViewWidth(width) {
+  var value = width == null ? '' : String(width).trim();
+  if (value) {
+    document.body.style.setProperty('--nv-toast-editview', value);
+  } else {
+    document.body.style.removeProperty('--nv-toast-editview');
+  }
+}
+
 /* GH-56: Der Ticket-Editor markiert das geteilte Aside, damit CSS und
    Breitenlogik ihn von den übrigen Bearbeitungsansichten unterscheiden. */
 function nvSetEditViewMarker(attribute) {
@@ -619,8 +631,12 @@ var editViewSidebar = editView ? NV.sidebar.attach({
     nvWidgetFill(editView.querySelector('[data-nv-editview-body]'), opts.content);
     nvWidgetFill(editView.querySelector('[data-nv-editview-foot]'), opts.footer);
     editView.style.width = nvEditViewWidth();
+    nvSyncToastEditViewWidth(editView.style.width);
   },
-  onClose: function () { nvSetEditViewMarker(null); }
+  onClose: function () {
+    nvSetEditViewMarker(null);
+    nvSyncToastEditViewWidth('');
+  }
 }) : null;
 
 NV.editView = {
@@ -655,6 +671,7 @@ if (editView) {
         var next = Math.min(limit, Math.max(minimum,
           startWidth + startX - moveEvent.clientX));
         editView.style.width = Math.round(next) + 'px';
+        nvSyncToastEditViewWidth(editView.style.width);
       }
       function stop() {
         window.removeEventListener('pointermove', move);

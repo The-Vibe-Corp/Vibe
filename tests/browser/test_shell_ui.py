@@ -1183,6 +1183,216 @@ class F34ContextPanelTest(F34ShellTest):
             "body[data-nv-context-open] wird nach dem Schließen nicht zurückgenommen")
 
 
+class F34ToastSidebarVisibilityTest(F34ShellTest):
+    """GH-322: Kurzlebige Toasts bleiben sichtbar, wenn eine dynamische
+    Seitenleiste (Kontextpanel oder Bearbeitungsansicht) rechts offen ist.
+
+    Der Toast-Container lag vor dem Fix rechts (z-index 60) und damit
+    hinter den rechts fixierten, höher liegenden Panels (Scrim/Panel). Die
+    Tests prüfen die fachliche Anforderung unabhängig von der Umsetzung:
+    Desktop — Toast vollständig im Viewport, rechte Kante höchstens an der
+    linken Kante der Seitenleiste, und ``elementFromPoint`` auf der
+    Toast-Mitte liefert den Toast (oder ein Kind), also weder Scrim noch
+    Panel. Nach dem Schließen kehrt der Toast in die rechte Ausgangslage
+    zurück. Auf dem Handy (390px) ist „links der Seitenleiste“ unmöglich,
+    weil der Drawer fast bildschirmfüllend ist; dort ist der erforderliche
+    Fallback, dass der Toast sichtbar/oben liegt (elementFromPoint trifft
+    den Toast oder ein Kind).
+    """
+
+    TOAST_TEXT = "GH-322 Sichtbarkeit"
+
+    # ---------- Helfer ----------
+
+    def show_toast(self, text=None):
+        """Erzeugt einen Toast und wartet, bis die Slide-in-Animation sitzt."""
+        text = text or self.TOAST_TEXT
+        self.page.evaluate("text => toast(String(text))", text)
+        card = self.page.locator("#nv-toasts [data-nv-toast-auto]").last
+        card.wait_for(state="visible", timeout=10000)
+        self.page.wait_for_timeout(250)
+        return card
+
+    def toast_box(self):
+        box = self.page.locator("#nv-toasts [data-nv-toast-auto]").last.bounding_box()
+        self.assertIsNotNone(box, "Der Toast hat keine Bounding-Box")
+        return box
+
+    def toast_hit(self):
+        """Topmost Element an der Toast-Mitte plus Treffer-Angaben."""
+        return self.page.evaluate("""() => {
+          var cards = document.querySelectorAll(
+            '#nv-toasts [data-nv-toast-auto]');
+          var card = cards[cards.length - 1];
+          if (!card) return {onToast: false, hitTag: null, hitClass: null};
+          var r = card.getBoundingClientRect();
+          var hit = document.elementFromPoint(
+            r.left + r.width / 2, r.top + r.height / 2);
+          return {
+            onToast: !!(hit && (hit === card || card.contains(hit))),
+            hitTag: hit ? String(hit.tagName).toLowerCase() : null,
+            hitClass: hit && typeof hit.className === 'string'
+              ? hit.className : ''
+          };
+        }""")
+
+    def assert_toast_in_viewport(self, box, width, height):
+        self.assertGreaterEqual(
+            box["x"], 0, f"Der Toast ragt links aus dem Viewport: x={box['x']}")
+        self.assertGreaterEqual(
+            box["y"], 0, f"Der Toast ragt oben aus dem Viewport: y={box['y']}")
+        self.assertLessEqual(
+            box["x"] + box["width"], width,
+            f"Der Toast ragt rechts aus dem Viewport: "
+            f"right={box['x'] + box['width']}, viewport={width}")
+        self.assertLessEqual(
+            box["y"] + box["height"], height,
+            f"Der Toast ragt unten aus dem Viewport: "
+            f"bottom={box['y'] + box['height']}, viewport={height}")
+
+    def assert_hit_on_toast(self):
+        hit = self.toast_hit()
+        self.assertTrue(
+            hit["onToast"],
+            "Am Toast-Zentrum liegt nicht der Toast, sondern "
+            f"<{hit['hitTag']} class='{hit['hitClass']}'> "
+            "(Scrim/Panel verdeckt den Toast)")
+
+    # ---------- Desktop: Kontextpanel ----------
+
+    def test_toast_visible_left_of_context_panel_and_right_again_after_close(self):
+        """Vorbedingung: angemeldet, Desktop 1400x900. Aktion: Kontextpanel
+        öffnen, Toast erzeugen, Position/Treffer prüfen, Panel schließen.
+
+        Erwartung: Der Toast liegt vollständig im Viewport, seine rechte
+        Kante höchstens an der linken Kante des Kontextpanels, und
+        ``elementFromPoint`` auf der Toast-Mitte trifft den Toast (weder
+        Scrim noch Panel). Nach dem Schließen liegt die rechte Toast-Kante
+        wieder nah an der rechten Viewport-Kante (Normalposition).
+        """
+        self.boot()
+        self.page.evaluate(
+            "() => NV.context.open({title: 'GH-322 Kontext', content: 'Fachinhalt'})")
+        panel = self.page.locator("aside[data-nv-context]")
+        panel.wait_for(state="visible", timeout=10000)
+        self.show_toast()
+
+        toast = self.toast_box()
+        side = panel.bounding_box()
+        self.assertIsNotNone(side, "Das Kontext-Panel hat keine Bounding-Box")
+        self.assert_toast_in_viewport(toast, VIEWPORT_WIDE, VIEWPORT_H)
+        self.assertLessEqual(
+            toast["x"] + toast["width"], side["x"] + 1,
+            "Der Toast wird vom Kontextpanel überdeckt: "
+            f"toast right={toast['x'] + toast['width']}, "
+            f"panel left={side['x']}")
+        self.assert_hit_on_toast()
+
+        self.page.evaluate("() => NV.context.close()")
+        self.wait_until(
+            lambda: not panel.first.is_visible(), timeout=10,
+            message="Das Kontext-Panel schließt nicht")
+        after = self.toast_box()
+        gap = VIEWPORT_WIDE - (after["x"] + after["width"])
+        self.assertGreaterEqual(
+            gap, -1, "Der Toast ragt nach dem Schließen rechts aus dem Viewport")
+        self.assertLessEqual(
+            gap, 40,
+            "Der Toast kehrt nach dem Schließen nicht in die rechte "
+            f"Ausgangsposition zurück (Abstand zur Viewport-Kante: {gap})")
+        self.assert_no_page_errors()
+
+    # ---------- Desktop: Bearbeitungsansicht mit individueller Breite ----------
+
+    def test_toast_visible_left_of_editview_follows_custom_width_and_returns(self):
+        """Vorbedingung: angemeldet, Desktop, ``nv-editview-width = 600``.
+        Aktion: Bearbeitungsansicht öffnen, Toast erzeugen, Position prüfen,
+        Panel schließen.
+
+        Erwartung: Die individuell gesetzte Breite (600px statt der
+        Standardbreite) wird tatsächlich angewandt; die rechte Toast-Kante
+        liegt höchstens an der linken Kante der Bearbeitungsansicht und
+        ``elementFromPoint`` trifft den Toast. Damit ist belegt, dass der
+        Versatz der realen Panelbreite folgt und nicht fest auf 420px
+        (Kontextpanel) verdrahtet ist. Nach dem Schließen kehrt der Toast
+        in die rechte Ausgangsposition zurück.
+        """
+        self.boot()
+        self.page.evaluate(
+            "() => sessionStorage.setItem('nv-editview-width', '600')")
+        self.page.evaluate(
+            "() => NV.editView.open({title: 'GH-322 Editor', content: 'Inhalt'})")
+        panel = self.page.locator("aside[data-nv-editview]")
+        panel.wait_for(state="visible", timeout=10000)
+        self.show_toast()
+
+        toast = self.toast_box()
+        side = panel.bounding_box()
+        self.assertIsNotNone(side, "Die Bearbeitungsansicht hat keine Bounding-Box")
+        self.assertLess(
+            abs(side["width"] - 600), 30,
+            "Die individuelle Editview-Breite (600px) wurde nicht angewandt: "
+            f"{side['width']}")
+        self.assert_toast_in_viewport(toast, VIEWPORT_WIDE, VIEWPORT_H)
+        self.assertLessEqual(
+            toast["x"] + toast["width"], side["x"] + 1,
+            "Der Toast wird von der Bearbeitungsansicht überdeckt "
+            "(Versatz folgt nicht der echten Panelbreite): "
+            f"toast right={toast['x'] + toast['width']}, "
+            f"panel left={side['x']}, panel width={side['width']}")
+        self.assert_hit_on_toast()
+
+        self.page.evaluate("() => NV.editView.close()")
+        self.wait_until(
+            lambda: not panel.first.is_visible(), timeout=10,
+            message="Die Bearbeitungsansicht schließt nicht")
+        after = self.toast_box()
+        gap = VIEWPORT_WIDE - (after["x"] + after["width"])
+        self.assertGreaterEqual(
+            gap, -1, "Der Toast ragt nach dem Schließen rechts aus dem Viewport")
+        self.assertLessEqual(
+            gap, 40,
+            "Der Toast kehrt nach dem Schließen nicht in die rechte "
+            f"Ausgangsposition zurück (Abstand zur Viewport-Kante: {gap})")
+        self.assert_no_page_errors()
+
+    # ---------- Mobil: Fallback ----------
+
+    def test_toast_stays_on_top_of_mobile_drawer(self):
+        """Vorbedingung: angemeldet, Mobil 390x844. Aktion: nacheinander
+        Kontextpanel und Bearbeitungsansicht als Drawer öffnen und je einen
+        Toast erzeugen.
+
+        Erwartung (Fallback): Bei 390px ist „links der Seitenleiste“
+        unmöglich, weil der Drawer fast bildschirmfüllend ist. Stattdessen
+        muss der Toast sichtbar bleiben und oben liegen: ``elementFromPoint``
+        auf der Toast-Mitte trifft den Toast oder ein Kind (weder Scrim
+        noch Panel), und der Toast bleibt im Viewport.
+        """
+        self.boot()
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        for open_js, close_js, name in (
+            ("() => NV.context.open({title: 'GH-322', content: 'x'})",
+             "() => NV.context.close()", "Kontextpanel"),
+            ("() => NV.editView.open({title: 'GH-322', content: 'x'})",
+             "() => NV.editView.close()", "Bearbeitungsansicht"),
+        ):
+            with self.subTest(drawer=name):
+                # Jeder Durchlauf startet ohne offene Seitenleiste.
+                self.page.evaluate(
+                    "() => { NV.context.close(); NV.editView.close(); }")
+                self.page.wait_for_timeout(150)
+                self.page.evaluate(open_js)
+                self.page.wait_for_timeout(150)
+                self.show_toast()
+                box = self.toast_box()
+                self.assert_toast_in_viewport(box, 390, 844)
+                self.assert_hit_on_toast()
+                self.page.evaluate(close_js)
+                self.page.wait_for_timeout(150)
+        self.assert_no_page_errors()
+
+
 class F34SearchFilterComboboxTest(F34ShellTest):
     def test_search_renders_data_hooks_and_filter_bar(self):
         """Vorbedingung: angemeldet, Startseite. Aktion: Suche und Filterleiste
