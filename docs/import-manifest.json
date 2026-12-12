@@ -1,6 +1,17 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-317",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "bin/web/nova.css",
+    "docs/handbuch.md",
+    "docs/features/GH-317.md"
+   ],
+   "datum": "2026-12-12",
+   "grund": "GH-317 (Erstes Projekt im Onboarding): Nach dem Anlegen bleibt der Assistent auf #/setup und zeigt den optionalen Projektleitfaden mit acht Feldern. Speichern ruft POST /api/guide mit action=save und allen Antworten auf, schreibt SPEC.md samt fehlenden Projektdateien und waehlt den Paket-Schritt; Ueberspringen schreibt nichts und waehlt ebenfalls den Paket-Schritt. Fehler stehen in einer uebersetzten Statuszeile, waehrend Ueberspringen verfuegbar bleibt. bin/web/nova.css bricht den Leitfaden bei 390 px um. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-316",
    "dateien": [
     "src/vibe/vibe_cli.py",
@@ -3197,9 +3208,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 187981,
+   "bytes": 196229,
    "path": "bin/web/nova-setup.js",
-   "sha256": "03c7abb5e5e8dde3783bfbac619293523d0a8b48bf214be722c3086f17fa16f8"
+   "sha256": "1f388c5951d7411e4c1af45f6f522ea28c25c6043f4b83ace57556095aa7415b"
   },
   {
    "bytes": 40099,
@@ -3207,9 +3218,9 @@
    "sha256": "55de3a24ba48e7086b749f1b0bc3efffe4f95a66633dca00f3ed272e3eb0d4a1"
   },
   {
-   "bytes": 137974,
+   "bytes": 138179,
    "path": "bin/web/nova.css",
-   "sha256": "58c649d40333f14501d9c8302d52332f12db3f7b2b349d11d30d0d2335c743bd"
+   "sha256": "b146d1880fb30626d91c18ff42df4edd589e8a06d1d9743af66884f6ede3ca45"
   },
   {
    "bytes": 332,

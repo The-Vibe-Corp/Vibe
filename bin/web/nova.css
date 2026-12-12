@@ -3246,12 +3246,14 @@ html[data-animations="on"] .nv-chat-panel {
 .nv-security-title { margin: 0; font-size: 1rem; }
 
 /* ---------- GH-292: Entwicklungsordner, erstes Projekt, erstes Paket ---------- */
-/* Alle drei Panels nutzen die ON-2/ON-3-Karten und brechen an jeder Stelle um.
+/* Die Panels und der optionale Projektleitfaden nutzen die ON-2/ON-3-Karten
+   und brechen an jeder Stelle um.
    Lange Pfade, Typbeschreibungen und deutsche Beschriftungen dürfen die Seite
    bei 390 px nicht breiter machen. */
 .nv-workspace,
 .nv-first-project,
-.nv-first-package {
+.nv-first-package,
+.nv-project-guide {
   display: flex;
   flex-direction: column;
   gap: var(--nv-space-3);
@@ -3262,7 +3264,12 @@ html[data-animations="on"] .nv-chat-panel {
 .nv-first-project h2,
 .nv-first-project p,
 .nv-first-package h2,
-.nv-first-package p { overflow-wrap: anywhere; }
+.nv-first-package p,
+.nv-project-guide h2,
+.nv-project-guide p { overflow-wrap: anywhere; }
+.nv-project-guide p { margin: 0; }
+.nv-project-guide-question,
+.nv-project-guide-help { font-size: 0.875rem; }
 .nv-workspace-explanation { margin: 0; }
 .nv-workspace-example {
   margin: 0;
