@@ -1109,25 +1109,37 @@ NV.views.setup = function setup(context, token) {
   function openCodeProviderList(data) {
     var order = [];
     var byId = {};
+    var access = data.access && typeof data.access === 'object' ? data.access : {};
     function ensure(id, label) {
       var key = String(id || '');
       if (!key) return null;
       if (!byId[key]) {
-        byId[key] = {id: key, label: '', connected: false, oauth: false};
+        byId[key] = {id: key, label: '', name: '', doc: '',
+          connected: false, oauth: false};
         order.push(byId[key]);
       }
       if (label && !byId[key].label) byId[key].label = String(label);
       return byId[key];
     }
-    ensure('opencode', 'OpenCode Zen');
-    var access = data.access && typeof data.access === 'object' ? data.access : {};
+    /* GH-315: ``access.catalog`` ist die Quelle für Anzeigenamen und
+       Doku-Links. Katalognamen sind Klartext und werden niemals übersetzt. */
+    (Array.isArray(access.catalog) ? access.catalog : []).forEach(function (item) {
+      if (!item || !item.id) return;
+      var known = ensure(item.id, '');
+      if (!known) return;
+      if (item.name) known.name = String(item.name);
+      if (item.doc) known.doc = String(item.doc);
+      if (item.connected) known.connected = true;
+    });
     (Array.isArray(access.providers) ? access.providers : []).forEach(function (item) {
       if (!item || !item.id) return;
       var known = ensure(item.id, item.label);
       if (!known) return;
-      known.connected = !!item.connected;
+      if (item.connected) known.connected = true;
       known.oauth = !!item.oauth;
     });
+    var harness = ensure('opencode', '');
+    if (!harness.name) harness.name = 'OpenCode';
     var selectedKey = access.selected_key;
     if (selectedKey && selectedKey.provider) ensure(selectedKey.provider, '');
     (Array.isArray(data.models) ? data.models : []).forEach(function (model) {
@@ -1138,8 +1150,10 @@ NV.views.setup = function setup(context, token) {
 
   function openCodeProviderName(item) {
     if (!item) return '';
-    if (item.id === 'opencode') return 'OpenCode Zen';
-    return item.label ? String(item.label) : String(item.id);
+    if (item.name) return String(item.name);
+    if (item.label) return String(item.label);
+    if (item.id === 'opencode') return 'OpenCode';
+    return String(item.id);
   }
 
   function openCodeConnectedProviders(access) {
@@ -1373,11 +1387,118 @@ NV.views.setup = function setup(context, token) {
       'data-nv-opencode-install-section': ''}, nodes);
   }
 
+  /* GH-315: durchsuchbarer Anbieter-Explorer aus dem Katalog. */
+  function openCodeProviderExplorer(data) {
+    var containerAttrs = {class: 'nv-opencode-provider-catalog', role: 'group',
+      'aria-label': tr('Anbieter suchen')};
+    containerAttrs['data-nv-opencode-provider-catalog'] = '';
+    var providers = openCodeProviderList(data);
+    var options = [];
+    var list = el('div', {class: 'nv-opencode-provider-options',
+      'data-nv-opencode-provider-options': ''});
+    var empty = el('p', {class: 'nv-opencode-provider-empty-result nv-muted',
+      'data-nv-opencode-provider-empty': ''}, tr('Kein Anbieter gefunden.'));
+    empty.hidden = true;
+    var search = el('input', {type: 'search',
+      'data-nv-opencode-provider-search': '',
+      placeholder: tr('Anbieter suchen'),
+      'aria-label': tr('Anbieter suchen'),
+      on: {input: applyFilter}});
+    function applyFilter() {
+      var query = String(search.value || '').trim().toLowerCase();
+      var visible = 0;
+      options.forEach(function (option) {
+        var matches = !query
+          || option.name.indexOf(query) !== -1
+          || option.id.indexOf(query) !== -1;
+        option.node.hidden = !matches;
+        if (matches) visible += 1;
+      });
+      empty.hidden = visible > 0;
+    }
+    /* Klick auf die Doku-Links wählt den Anbieter nicht. */
+    function isDocTarget(event) {
+      return !!(event.target && event.target.closest
+        && event.target.closest('[data-nv-opencode-provider-doc]'));
+    }
+    providers.forEach(function (item) {
+      var name = openCodeProviderName(item);
+      var selected = String(item.id) === String(selectedProvider);
+      var choose = function () {
+        selectedProvider = String(item.id);
+        renderOpenCodePanel();
+      };
+      var doc = item.doc ? String(item.doc) : '';
+      /* ``doc`` stammt aus dem lokalen OpenCode-Cache; nur https-Links
+         rendern, damit keine javascript:/data:-URLs klickbar werden. */
+      var docLink = null;
+      if (/^https:\/\//i.test(doc)) {
+        docLink = el('a', {class: 'nv-opencode-provider-doc-link',
+          'data-nv-opencode-provider-doc': '', href: doc,
+          target: '_blank', rel: 'noopener noreferrer',
+          on: {click: function (event) { event.stopPropagation(); }}},
+          tr('Dokumentation'));
+      }
+      var node = el('div', {class: 'nv-opencode-provider-option', role: 'button',
+        tabindex: '0',
+        'data-nv-opencode-provider-option': String(item.id),
+        'data-provider-name': name,
+        'aria-pressed': selected ? 'true' : 'false',
+        'data-selected': selected ? 'true' : 'false',
+        on: {
+          click: function (event) {
+            if (isDocTarget(event)) return;
+            choose();
+          },
+          keydown: function (event) {
+            if (isDocTarget(event)) return;
+            var key = String(event.key || '');
+            if (key !== 'Enter' && key !== ' ' && key !== 'Spacebar') return;
+            event.preventDefault();
+            choose();
+          }
+        }},
+        el('span', {class: 'nv-opencode-provider-option-name'}, name),
+        el('span', {class: 'nv-opencode-provider-option-id nv-opencode-mono'},
+          String(item.id)),
+        item.connected ? el('span', {class: 'nv-opencode-provider-badge'},
+          tr('Verbunden')) : null,
+        docLink);
+      list.append(node);
+      options.push({id: String(item.id).toLowerCase(),
+        name: name.toLowerCase(), node: node});
+    });
+    return el('div', containerAttrs, search, list, empty);
+  }
+
+  /* GH-315: Auswahl ohne Neuaufbau sichtbar halten (Explorer und Radiokarten). */
+  function syncProviderSelection() {
+    if (!panel) return;
+    Array.prototype.forEach.call(
+      panel.querySelectorAll('[data-nv-opencode-provider-option]'),
+      function (node) {
+        var selected = String(node.getAttribute('data-nv-opencode-provider-option'))
+          === String(selectedProvider);
+        node.setAttribute('aria-pressed', selected ? 'true' : 'false');
+        node.setAttribute('data-selected', selected ? 'true' : 'false');
+      });
+    Array.prototype.forEach.call(
+      panel.querySelectorAll('input[data-nv-opencode-provider]'),
+      function (node) {
+        node.checked = String(node.value) === String(selectedProvider);
+      });
+  }
+
   function openCodeProviderCard(item, title, subtitle) {
     var input = el('input', {type: 'radio', name: 'nv-opencode-provider',
       value: String(item.id), 'data-nv-opencode-provider': String(item.id),
       checked: String(item.id) === selectedProvider,
-      on: {change: function () { selectedProvider = String(item.id); }}});
+      on: {change: function () {
+        selectedProvider = String(item.id);
+        var custom = panel.querySelector('[data-nv-opencode-provider-custom-id]');
+        if (custom) custom.value = '';
+        syncProviderSelection();
+      }}});
     return el('label', {class: 'nv-opencode-provider',
       'data-nv-opencode-provider-card': String(item.id),
       'data-connected': item.connected ? 'true' : 'false'},
@@ -1395,33 +1516,47 @@ NV.views.setup = function setup(context, token) {
       selectedProvider = ids.length ? ids[0] : 'opencode';
     }
     var cards = [];
-    var hasCustom = false;
     providers.forEach(function (item) {
-      if (item.id === 'opencode') {
-        cards.push(openCodeProviderCard(item,
-          tr('OpenCode Zen (enthält kostenlose Modelle)'), null));
-      } else {
-        hasCustom = true;
-        cards.push(openCodeProviderCard(item,
-          tr('Eigener Anbieter (API-Schlüssel)'), openCodeProviderName(item)));
-      }
+      /* GH-315: Nur der Harness und bereits verbundene Anbieter bekommen eine
+         Karte; alle anderen erscheinen im Explorer. Anzeigenamen stammen aus
+         dem Katalog. */
+      if (item.id !== 'opencode' && !item.connected) return;
+      cards.push(openCodeProviderCard(item, openCodeProviderName(item), null));
     });
-    if (!hasCustom) {
-      cards.push(el('div', {class: 'nv-opencode-provider nv-opencode-provider-empty',
-        'data-nv-opencode-provider-card': 'custom'},
-        el('span', {class: 'nv-opencode-provider-text'},
-          el('span', {class: 'nv-opencode-provider-title'},
-            tr('Eigener Anbieter (API-Schlüssel)')),
-          el('span', {class: 'nv-opencode-provider-subtitle'},
-            tr('Weitere Anbieter erscheinen hier, sobald OpenCode sie kennt.')))));
-    }
+    cards.push(openCodeProviderCustomCard());
     return el('div', {class: 'nv-opencode-providers',
       'data-nv-opencode-providers': ''}, cards);
   }
 
+  function openCodeProviderCustomCard() {
+    var input = el('input', {type: 'text', autocomplete: 'off',
+      'data-nv-opencode-provider-custom-id': '',
+      placeholder: tr('Anbieter-ID'),
+      'aria-label': tr('Anbieter-ID'),
+      on: {input: function () {
+        /* GH-315: Die manuelle ID ist maßgeblich; Explorer- und
+           Radio-Markierung werden neutralisiert. */
+        selectedProvider = '';
+        syncProviderSelection();
+      }}});
+    return el('div', {class: 'nv-opencode-provider nv-opencode-provider-custom',
+      'data-nv-opencode-provider-custom': ''},
+      el('span', {class: 'nv-opencode-provider-text'},
+        el('span', {class: 'nv-opencode-provider-title'},
+          tr('Eigener Anbieter (API-Schlüssel)')),
+        el('span', {class: 'nv-opencode-provider-subtitle'},
+          tr('Anbieter-ID eingeben, die OpenCode kennt.'))),
+      el('label', {class: 'nv-opencode-provider-custom-field'},
+        el('span', {}, tr('Anbieter-ID')), input));
+  }
+
   function openCodeChosenProvider() {
+    var custom = panel.querySelector('[data-nv-opencode-provider-custom-id]');
+    var customValue = custom ? String(custom.value || '').trim() : '';
+    if (customValue) return customValue;
     var checked = panel.querySelector('input[data-nv-opencode-provider]:checked');
-    return checked ? String(checked.value) : '';
+    if (checked) return String(checked.value);
+    return selectedProvider ? String(selectedProvider) : 'opencode';
   }
 
   function openCodeKeyForm(data) {
@@ -1453,9 +1588,7 @@ NV.views.setup = function setup(context, token) {
     if (noKeyOpen) {
       nodes.push(el('div', {class: 'nv-opencode-guide',
         'data-nv-opencode-no-key-guide': ''},
-        el('p', {}, tr('Du brauchst ein Konto und einen API-Schlüssel beim Anbieter. Lege das Konto an, erzeuge einen Schlüssel und trage ihn oben ein. OpenCode Zen enthält kostenlose Modelle.')),
-        el('a', {href: 'https://opencode.ai/docs/zen/', target: '_blank',
-          rel: 'noopener noreferrer'}, tr('OpenCode Zen öffnen'))));
+        el('p', {}, tr('Du brauchst ein Konto und einen API-Schlüssel beim Anbieter. Lege das Konto an, erzeuge einen Schlüssel und trage ihn oben ein.'))));
     }
     return el('div', {class: 'nv-opencode-section'}, nodes);
   }
@@ -1670,6 +1803,7 @@ NV.views.setup = function setup(context, token) {
       var dNodes = [
         openCodeBanner('D', tr(NV_OPENCODE_STATE_MESSAGES.D)),
         openCodeAssumedHint(data),
+        openCodeProviderExplorer(data),
         openCodeProviderCards(providers),
         guideCardNode('provider'),
         openCodeKeyForm(data),
@@ -1683,10 +1817,14 @@ NV.views.setup = function setup(context, token) {
       return dNodes;
     }
     if (overall === 'E') {
+      var eProviders = openCodeProviderList(data);
       return [
         openCodeBanner('E', tr(NV_OPENCODE_STATE_MESSAGES.E)),
         openCodeAssumedHint(data),
+        openCodeProviderExplorer(data),
+        openCodeProviderCards(eProviders),
         guideCardNode('provider'),
+        openCodeKeyForm(data),
         openCodeModelTable(data),
         openCodeActions(openCodeRefreshButton())
       ];
@@ -3172,16 +3310,18 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Weiter': 'Continue',
       'Bereit: OpenCode {{version}} mit {{provider}} und Modell {{model}}.': 'Ready: OpenCode {{version}} with {{provider}} and model {{model}}.',
       'Noch kein Modellanbieter verbunden.': 'No model provider is connected yet.',
-      'OpenCode Zen (enthält kostenlose Modelle)': 'OpenCode Zen (includes free models)',
       'Eigener Anbieter (API-Schlüssel)': 'Own provider (API key)',
-      'Weitere Anbieter erscheinen hier, sobald OpenCode sie kennt.': 'More providers appear here once OpenCode knows them.',
+      'Anbieter suchen': 'Search providers',
+      'Dokumentation': 'Documentation',
+      'Kein Anbieter gefunden.': 'No provider found.',
+      'Anbieter-ID': 'Provider ID',
+      'Anbieter-ID eingeben, die OpenCode kennt.': 'Enter a provider ID that OpenCode knows.',
       'Verbunden': 'Connected',
       'API-Schlüssel': 'API key',
       'Speichern': 'Save',
       'Der Schlüssel wird nur im verschlüsselten Tresor gespeichert und nie angezeigt.': 'The key is only stored in the encrypted vault and never displayed.',
       'Ich habe noch keinen Schlüssel': 'I do not have a key yet',
-      'Du brauchst ein Konto und einen API-Schlüssel beim Anbieter. Lege das Konto an, erzeuge einen Schlüssel und trage ihn oben ein. OpenCode Zen enthält kostenlose Modelle.': 'You need an account and an API key with the provider. Create the account, generate a key, and enter it above. OpenCode Zen includes free models.',
-      'OpenCode Zen öffnen': 'Open OpenCode Zen',
+      'Du brauchst ein Konto und einen API-Schlüssel beim Anbieter. Lege das Konto an, erzeuge einen Schlüssel und trage ihn oben ein.': 'You need an account and an API key with the provider. Create the account, generate a key, and enter it above.',
       'Vorhandene Schlüssel': 'Existing keys',
       'Auswählen': 'Select',
       'Ausgewählt': 'Selected',
@@ -3451,16 +3591,18 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Weiter': 'Weiter',
       'Bereit: OpenCode {{version}} mit {{provider}} und Modell {{model}}.': 'Bereit: OpenCode {{version}} mit {{provider}} und Modell {{model}}.',
       'Noch kein Modellanbieter verbunden.': 'Noch kein Modellanbieter verbunden.',
-      'OpenCode Zen (enthält kostenlose Modelle)': 'OpenCode Zen (enthält kostenlose Modelle)',
       'Eigener Anbieter (API-Schlüssel)': 'Eigener Anbieter (API-Schlüssel)',
-      'Weitere Anbieter erscheinen hier, sobald OpenCode sie kennt.': 'Weitere Anbieter erscheinen hier, sobald OpenCode sie kennt.',
+      'Anbieter suchen': 'Anbieter suchen',
+      'Dokumentation': 'Dokumentation',
+      'Kein Anbieter gefunden.': 'Kein Anbieter gefunden.',
+      'Anbieter-ID': 'Anbieter-ID',
+      'Anbieter-ID eingeben, die OpenCode kennt.': 'Anbieter-ID eingeben, die OpenCode kennt.',
       'Verbunden': 'Verbunden',
       'API-Schlüssel': 'API-Schlüssel',
       'Speichern': 'Speichern',
       'Der Schlüssel wird nur im verschlüsselten Tresor gespeichert und nie angezeigt.': 'Der Schlüssel wird nur im verschlüsselten Tresor gespeichert und nie angezeigt.',
       'Ich habe noch keinen Schlüssel': 'Ich habe noch keinen Schlüssel',
-      'Du brauchst ein Konto und einen API-Schlüssel beim Anbieter. Lege das Konto an, erzeuge einen Schlüssel und trage ihn oben ein. OpenCode Zen enthält kostenlose Modelle.': 'Du brauchst ein Konto und einen API-Schlüssel beim Anbieter. Lege das Konto an, erzeuge einen Schlüssel und trage ihn oben ein. OpenCode Zen enthält kostenlose Modelle.',
-      'OpenCode Zen öffnen': 'OpenCode Zen öffnen',
+      'Du brauchst ein Konto und einen API-Schlüssel beim Anbieter. Lege das Konto an, erzeuge einen Schlüssel und trage ihn oben ein.': 'Du brauchst ein Konto und einen API-Schlüssel beim Anbieter. Lege das Konto an, erzeuge einen Schlüssel und trage ihn oben ein.',
       'Vorhandene Schlüssel': 'Vorhandene Schlüssel',
       'Auswählen': 'Auswählen',
       'Ausgewählt': 'Ausgewählt',

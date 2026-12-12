@@ -20,7 +20,13 @@ Nutzerkonfiguration laufen. ``deps`` darf folgende Schlüssel überschreiben:
 ``vault_key()``, ``vault_entries()``, ``vault_selected()``, ``which(name)``,
 ``harness_selection()``, ``selected_model()``, ``install(name)``,
 ``run_command(argv, timeout)``, ``apply_model(model, names)``,
-``add_entry(name, provider, secret)`` und ``select_entry(name)``.
+``add_entry(name, provider, secret)``, ``select_entry(name)`` und
+``provider_catalog()``.
+
+Der Anbieterkatalog kommt aus :mod:`vibe_providers`: Er liest den lokalen
+OpenCode-models.dev-Cache und füllt fehlende Angaben aus einem eingebetteten
+Fallback. Ohne Cache bleibt der Fallback aktiv; es gibt dabei keinen Netz-,
+Prozess- oder Schreibzugriff.
 """
 
 import json
@@ -34,6 +40,7 @@ from vibe import (
     vibe_models,
     vibe_opencode,
     vibe_paths,
+    vibe_providers,
     vibe_teams,
 )
 
@@ -388,6 +395,7 @@ def _resolve_deps(paths, overrides=None):
     deps.setdefault("vault_entries", lambda: vibe_keys.list_entries(paths.state))
     deps.setdefault("vault_selected", lambda: vibe_keys.selected_entry(paths.state))
     deps.setdefault("selected_model", lambda: _selected_model_default(paths))
+    deps.setdefault("provider_catalog", lambda: vibe_providers.catalog())
     deps.setdefault(
         "add_entry",
         lambda name, provider, secret: vibe_keys.add_entry(paths.state, name, provider, secret),
@@ -516,8 +524,78 @@ def _vault_view(deps):
     }
 
 
-def _access_view(auth, vault, models_state):
-    """Anbieterliste und Zugangsquelle ohne Geheimnisse."""
+def _catalog_view(raw):
+    """Normalisiert den Anbieterkatalog; ein Fehler bleibt für ``state`` folgenlos."""
+    entries = []
+    seen = set()
+    source = "embedded"
+    if isinstance(raw, dict):
+        if raw.get("source") == "opencode":
+            source = "opencode"
+        for item in raw.get("providers") or []:
+            if not isinstance(item, dict):
+                continue
+            provider_id = _text(item.get("id")).strip()
+            if not provider_id or provider_id in seen:
+                continue
+            seen.add(provider_id)
+            entries.append(
+                {
+                    "id": provider_id,
+                    "name": _text(item.get("name")).strip() or provider_id,
+                    "doc": _text(item.get("doc")).strip(),
+                }
+            )
+    return {"providers": entries, "source": source}
+
+
+_CATALOG_FALLBACK_ORDER = {
+    entry["id"]: index for index, entry in enumerate(vibe_providers.EMBEDDED_CATALOG)
+}
+_CATALOG_PRIORITY = {HARNESS_ID: 0, "opencode-go": 1}
+
+
+def _catalog_sort_key(row):
+    """Verbundene zuerst, dann Harness/Gefährte, Fallback-Reihenfolge, Alphabet."""
+    provider_id = row["id"]
+    priority = _CATALOG_PRIORITY.get(provider_id)
+    if priority is None:
+        priority = 2 if provider_id in _CATALOG_FALLBACK_ORDER else 3
+    return (
+        0 if row.get("connected") else 1,
+        priority,
+        _CATALOG_FALLBACK_ORDER.get(provider_id, len(_CATALOG_FALLBACK_ORDER)),
+        provider_id,
+    )
+
+
+def _catalog_rows(catalog, extra_ids, connected):
+    """Katalogeinträge inklusive verbundener Extra-Anbieter, dedupliziert."""
+    rows = []
+    seen = set()
+
+    def add(provider_id, name, doc):
+        if provider_id and provider_id not in seen:
+            seen.add(provider_id)
+            rows.append(
+                {
+                    "id": provider_id,
+                    "name": name or provider_id,
+                    "doc": doc or "",
+                    "connected": provider_id in connected,
+                }
+            )
+
+    for entry in catalog.get("providers") or []:
+        add(entry["id"], entry.get("name"), entry.get("doc"))
+    for provider in extra_ids:
+        add(provider, "", "")
+    rows.sort(key=_catalog_sort_key)
+    return rows
+
+
+def _access_view(auth, vault, models_state, catalog):
+    """Anbieter, Katalog und Zugangsquelle ohne Geheimnisse."""
     auth_providers = [
         value for value in (auth.get("providers") or []) if isinstance(value, str) and value
     ]
@@ -548,12 +626,20 @@ def _access_view(auth, vault, models_state):
         # weitergeben; der Provider gilt dann nicht als verbunden.
         connected.add(vault_provider)
 
+    catalog_rows = _catalog_rows(catalog, ids, connected)
+    labels = {row["id"]: row["name"] for row in catalog_rows}
+
     rows = []
     for provider in ids:
+        if provider == HARNESS_ID:
+            # Der Harness trägt einen festen Anzeigenamen, auch ohne Katalogeintrag.
+            label = labels.get(provider) or "OpenCode"
+        else:
+            label = labels.get(provider) or provider
         rows.append(
             {
                 "id": provider,
-                "label": "OpenCode Zen" if provider == HARNESS_ID else provider,
+                "label": label,
                 "connected": provider in connected,
                 "oauth": provider in auth_providers,
             }
@@ -569,6 +655,8 @@ def _access_view(auth, vault, models_state):
     return {
         "connected": bool(connected),
         "providers": rows,
+        "catalog": catalog_rows,
+        "catalog_source": catalog.get("source", "embedded"),
         "source": source,
         "selected_key": dict(selected) if isinstance(selected, dict) else None,
         "auth_error": _short(auth.get("error")),
@@ -667,7 +755,13 @@ def state(paths=None, deps=None):
     if not isinstance(models_state, dict):
         models_state = {"models": [], "providers": [], "stand": "", "error": ""}
 
-    access = _access_view(auth, vault, models_state)
+    try:
+        catalog = _catalog_view(_call(resolved_deps["provider_catalog"]))
+    except Exception:  # pylint: disable=broad-exception-caught
+        # Ein defekter Katalog darf den Erststart nie abbrechen.
+        catalog = {"providers": [], "source": "embedded"}
+
+    access = _access_view(auth, vault, models_state, catalog)
     connected = {row["id"] for row in access["providers"] if row.get("connected")}
     models = _models_view(models_state, connected)
 
@@ -816,6 +910,7 @@ def _action_add_key(paths, resolved_deps, body):
     provider = _text(body.get("provider")).strip()
     current = state(paths, resolved_deps)
     known = {row["id"] for row in current["access"]["providers"]}
+    known |= {row["id"] for row in current["access"]["catalog"]}
     if not provider or provider not in known:
         raise SetupOpenCodeError(
             400,

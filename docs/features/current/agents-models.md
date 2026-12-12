@@ -177,6 +177,26 @@ boundary remains the enforcement; the permission block is defense in depth.
   all of them. Since `GH-258` these filters belong to the table only and are no
   longer shown inside the model selection dropdown.
 
+## Provider catalog in onboarding (GH-315)
+
+- The first-start OpenCode step (state D) includes a searchable provider
+  explorer. The backend merges the local OpenCode models.dev cache
+  (`$XDG_CACHE_HOME/opencode/models.json`, then
+  `$HOME/.cache/opencode/models.json`) with an embedded fallback catalog; when
+  the cache is missing or unreadable, the embedded list is used silently.
+- Catalog names and ids are displayed as reported and are never translated.
+  `opencode` is shown as "OpenCode" and `opencode-go` as "OpenCode Go".
+- Only `id`, `name` and `doc` are read from the cache. Reading the catalog
+  performs no network, process, or write calls, and the catalog carries no
+  secrets.
+- A process-local cache keys the projected provider entries by absolute path,
+  `mtime_ns` and size, so a changed cache file is re-read and a removed one
+  falls back to the embedded catalog.
+- `add_key` accepts any provider id from the merged catalog or an already
+  connected provider; unknown ids remain rejected. The secret is written only
+  to the encrypted vault.
+- OAuth sign-in continues through `opencode auth login`.
+
 ## Model selection (GH-258)
 
 - Every model field in the dashboard uses the shared model picker

@@ -64,11 +64,6 @@
           "signature": "sha256:907f5a446d107ac8838d22c9e4bcae0339e339b00076171023198ec7293c3090"
         },
         {
-          "module": "tests.unit.test_install_lifecycle",
-          "class": "setup_vibe_b17.SetupError",
-          "signature": "sha256:320f89d7703a71488364647af8f3cb831ae3986a7196c5edc2988b6677a103d5"
-        },
-        {
           "module": "tests.unit.test_license",
           "class": "AssertionError",
           "signature": "sha256:b50b11f01e1ecdb1b57c71d2600b8e11ec511f3cc86e5960adadc87ac91899c1"

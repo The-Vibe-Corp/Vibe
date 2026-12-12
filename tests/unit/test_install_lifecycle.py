@@ -59,12 +59,16 @@ PACKAGE_FILES = (
     "vibe_cli_sessions.py",
     "vibe_cli_usage.py",
     "vibe_costs.py",
+    # GH-291: Distribution und Paketmanager für Doctor-Abhilfen.
+    "vibe_distro.py",
     # GH-295: Lesbares Demo-Projekt ohne Modellzugang.
     "vibe_demo.py",
     "vibe_gates.py",
     "vibe_git.py",
     "vibe_github.py",
     "vibe_guide.py",
+    # GH-297: geführte Übergangskarten, von vibe_web importiert.
+    "vibe_guides.py",
     "vibe_harness.py",
     "vibe_issues.py",
     "vibe_keys.py",
@@ -76,7 +80,11 @@ PACKAGE_FILES = (
     "vibe_paths.py",
     "vibe_permissions.py",
     "vibe_projects.py",
+    # GH-315: Anbieterkatalog aus models.dev-Cache mit eingebettetem Fallback.
+    "vibe_providers.py",
     "vibe_questions.py",
+    # GH-293: Klartext-Ergebnis je Arbeitspaket.
+    "vibe_results.py",
     "vibe_remote.py",
     "vibe_runner.py",
     "vibe_runner_git.py",
@@ -182,8 +190,10 @@ class InstallLifecycleBase(unittest.TestCase):
     def run_main(self, args, interactive=False, which=None, runner=None):
         out = io.StringIO()
         # B17: bereinigte Umgebung ohne VIBE_*-Variablen und explizite
-        # Temp-Pfade für Installation und Laufzeit.
-        environ = {"HOME": str(self.home), "PATH": os.environ.get("PATH", "")}
+        # Temp-Pfade für Installation und Laufzeit. LANG stellt die gemeldeten
+        # deutschen Text deterministisch her (setup wertet nur den Präfix aus).
+        environ = {"HOME": str(self.home), "PATH": os.environ.get("PATH", ""),
+                   "LANG": "de_DE.UTF-8"}
         code = setup.main(
             list(args) + [
                 "--install", str(self.toolchain),
@@ -1147,7 +1157,9 @@ class InstallerFixture(RuntimeFixture):
     def run_main(self, args, which=None, runner=None):
         out = io.StringIO()
         # Bereinigte Umgebung: kein VIBE_INSTALL, kein produktives HOME.
-        environ = {"HOME": str(self.home), "PATH": os.environ.get("PATH", "")}
+        # Die Assertions dieses Moduls erwarten deutsche Meldungen.
+        environ = {"HOME": str(self.home), "PATH": os.environ.get("PATH", ""),
+                   "LANG": "de_DE.UTF-8"}
         code = setup.main(
             list(args) + [
                 "--install", str(self.toolchain),
@@ -1535,6 +1547,10 @@ class B17Base(unittest.TestCase):
 
     def run_main(self, args, environ=None, kit=None):
         out = io.StringIO()
+        # Auch explizit übergebene Environs erhalten deutschsprachige Meldungen;
+        # alle Assertions in diesem Modul erwarten die deutsche Fassung.
+        environ = dict(self.incident_environ if environ is None else environ)
+        environ.setdefault("LANG", "de_DE.UTF-8")
         code = setup.main(
             list(args),
             output=lambda text="": out.write(str(text) + "\n"),

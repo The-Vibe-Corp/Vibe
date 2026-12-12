@@ -2,14 +2,14 @@
   "schema": 1,
   "id": "provider",
   "lang": "en",
-  "stand": "2026-12-11",
+  "stand": "2026-12-12",
   "title": "Account and API key with your provider",
   "why": "Your account belongs to you, so your provider sets it up on their website. Vibe cannot create the key for you and stores it only after you paste it explicitly.",
   "duration": "about 5 minutes",
   "steps": [
     {
       "title": "Open the provider page",
-      "text": "Open the OpenCode Zen provider page in a new tab. The page may only be available in English."
+      "text": "The explorer in the OpenCode step shows the providers supported by OpenCode. Choose a provider and open its documentation page in a new tab. The page may only be available in English."
     },
     {
       "title": "Sign in or register",
@@ -34,8 +34,8 @@
   ],
   "action": {
     "kind": "link",
-    "label": "Open the provider page",
-    "url": "https://opencode.ai/auth"
+    "label": "Open the provider overview",
+    "url": "https://docs.opencode.ai"
   },
   "success": "Vibe recognises the key and shows the connected provider.",
   "return": {
@@ -63,7 +63,7 @@
   "english_only_hint": "The page may only be available in English.",
   "links": [
     {
-      "label": "OpenCode Zen",
+      "label": "OpenCode",
       "url": "https://opencode.ai"
     },
     {

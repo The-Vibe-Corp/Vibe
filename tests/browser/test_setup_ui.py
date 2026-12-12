@@ -1115,5 +1115,184 @@ class VaultBootstrapUITest(SetupUIBase):
         self.assert_no_page_errors()
 
 
+class ProviderCatalogUITest(SetupUIBase):
+    """Anbieter-Explorer im OpenCode-Schritt in DE und EN.
+
+    Der Server erhält vor dem Start einen models.dev-Cache im temporären
+    HOME. Damit sind mehrere Anbieter im Katalog, ohne OpenCode- oder
+    Netzaufruf. Die geerbten ON-1-Fälle sind hier nicht Gegenstand.
+    """
+
+    test_00_fresh_install_redirects_to_setup_only_once = None
+    test_created_project_marks_step_five_done_on_reopen = None
+    test_language_switch_changes_visible_texts_and_keeps_progress = None
+    test_no_horizontal_page_scroll_at_390px_in_de_and_en = None
+    test_opencode_version_is_detected_and_run_stays_disabled_without_access = None
+    test_six_tabs_keyboard_navigation_and_visible_focus = None
+    test_skipped_step_is_visible_and_survives_reload = None
+
+    CATALOG = {
+        "opencode": {"name": "OpenCode"},
+        "anthropic": {"name": "Anthropic"},
+        "openai": {"name": "OpenAI"},
+        "opencode-go": {"name": "OpenCode Go"},
+        "evil-provider": {"name": "Evil Provider", "doc": "javascript:alert(1)"},
+    }
+
+    @classmethod
+    def adjust_env(cls, env):
+        cache = cls.root / "home" / ".cache" / "opencode"
+        cache.mkdir(parents=True, exist_ok=True)
+        (cache / "models.json").write_text(
+            json.dumps(cls.CATALOG, ensure_ascii=False), encoding="utf-8")
+
+    def panel(self):
+        return self.page.locator("[role='tabpanel'][data-nv-setup-panel]")
+
+    def test_provider_catalog_search_selection_and_save_in_de_and_en(self):
+        """Vorbedingung: OpenCode installiert und angemeldet, DE und EN.
+
+        Aktion: Explorer öffnen, suchen, einen Katalog-Anbieter wählen und
+        einen Schlüssel speichern. Erwartung: Suchfeld und Optionen mit Name,
+        ID, Verbunden-Badge und Doku-Link; die Suche filtert; Speichern ruft
+        ``add_key`` mit der gewählten ID; alle Explorer-Texte sind in beiden
+        Sprachen übersetzt. Fehlerfall: nur der manuelle Anbieter oder eine
+        fest verdrahtete ID im POST.
+        """
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.auth_marker.write_text("ready", encoding="utf-8")
+        secret = "sk-" + "CAT" + "Explorer" + "Key42"
+
+        for language, badge in (("de", "Verbunden"), ("en", "Connected")):
+            with self.subTest(language=language):
+                (self.state_dir / "keys.json").unlink(missing_ok=True)
+                (self.state_dir / "vault.key").unlink(missing_ok=True)
+                self.post_language(language)
+                self.open_setup()
+                self.select_step("opencode")
+                panel = self.panel()
+
+                explorer = panel.locator("[data-nv-opencode-provider-catalog]")
+                explorer.wait_for(state="visible", timeout=20000)
+                panel_text = panel.inner_text() or ""
+                self.assertNotIn(
+                    "OpenCode Zen", panel_text,
+                    "Der veraltete Name erscheint im OpenCode-Schritt",
+                )
+                search = explorer.locator("[data-nv-opencode-provider-search]")
+                search.wait_for(state="visible", timeout=20000)
+
+                options = explorer.locator("[data-nv-opencode-provider-option]")
+                self.wait_until(
+                    lambda: options.count() >= 4,
+                    timeout=20, message="Der Explorer zeigt zu wenig Anbieter",
+                )
+                ids = set(options.evaluate_all(
+                    "nodes => nodes.map(n => "
+                    "n.getAttribute('data-nv-opencode-provider-option'))"
+                ))
+                self.assertTrue(
+                    {"opencode", "anthropic", "openai", "opencode-go"} <= ids,
+                    "Katalog-Anbieter fehlen im Explorer: " + repr(sorted(ids)),
+                )
+                selected = explorer.locator(
+                    "[data-nv-opencode-provider-option='anthropic']")
+                self.assertTrue(selected.is_visible(), "Anthropic ist nicht sichtbar")
+                option_text = selected.inner_text() or ""
+                self.assertIn("Anthropic", option_text,
+                              "Der Katalogname fehlt in der Option")
+                self.assertIn("anthropic", option_text.lower(),
+                              "Die ID fehlt in der Option")
+                doc = selected.locator("[data-nv-opencode-provider-doc]")
+                self.assertGreater(doc.count(), 0, "Der Doku-Link fehlt")
+                self.assertTrue(
+                    (doc.first.get_attribute("href") or "").startswith("https://"),
+                    "Der Doku-Link verweist nicht auf eine Dokumentation",
+                )
+                evil = explorer.locator(
+                    "[data-nv-opencode-provider-option='evil-provider']")
+                self.assertTrue(evil.is_visible(),
+                                "Der Anbieter mit unsicherem doc fehlt im Explorer")
+                self.assertIn("Evil Provider", evil.inner_text() or "")
+                self.assertEqual(
+                    0, evil.locator("[data-nv-opencode-provider-doc]").count(),
+                    "Ein javascript:-Link wurde als Doku-Link gerendert",
+                )
+                connected = explorer.locator(
+                    "[data-nv-opencode-provider-option='opencode']")
+                self.assertIn(
+                    badge, connected.inner_text() or "",
+                    "Die Verbunden-Badge fehlt in " + language,
+                )
+
+                search.fill("anthropic")
+                self.wait_until(
+                    lambda: not explorer.locator(
+                        "[data-nv-opencode-provider-option='opencode-go']"
+                    ).is_visible(),
+                    timeout=10, message="Die Suche filtert die Optionen nicht",
+                )
+                self.assertTrue(selected.is_visible(),
+                                "Die Suche versteckt den Treffer")
+                search.fill("")
+
+                posts = []
+
+                def capture(request):
+                    if (request.method == "POST"
+                            and request.url.endswith("/api/setup/opencode")):
+                        try:
+                            posts.append(json.loads(request.post_data or "{}"))
+                        except ValueError:
+                            pass
+
+                self.page.on("request", capture)
+                selected.click()
+                self.panel().locator("[data-nv-opencode-secret]").fill(secret)
+                self.panel().locator("[data-nv-opencode-save-key]").click()
+                self.wait_until(
+                    lambda: any(
+                        post.get("action") == "add_key"
+                        and post.get("provider") == "anthropic"
+                        for post in posts
+                    ),
+                    timeout=20,
+                    message="add_key wurde nicht mit der gewählten ID gerufen",
+                )
+                self.wait_until(
+                    lambda: ((self.opencode_state().get("vault") or {})
+                             .get("selected") or {}).get("name") == "anthropic",
+                    timeout=20, message="Der Katalog-Anbieter wurde nicht gespeichert",
+                )
+                self.assertNotIn(secret, self.panel().inner_text() or "")
+                self.assertNotIn(
+                    secret, json.dumps(self.opencode_state(), ensure_ascii=False)
+                )
+                self.assert_no_page_errors()
+
+    def test_custom_provider_card_remains_available_in_de_and_en(self):
+        """Vorbedingung: OpenCode installiert, DE und EN.
+
+        Aktion: OpenCode-Schritt öffnen. Erwartung: die Karte „Eigener Anbieter
+        (API-Schlüssel)“ bleibt als manuelle Eingabe sichtbar und ist in beiden
+        Sprachen übersetzt. Fehlerfall: die Karte wurde durch den Explorer
+        ersetzt.
+        """
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        for language, title in (
+            ("de", "Eigener Anbieter (API-Schlüssel)"),
+            ("en", "Own provider (API key)"),
+        ):
+            with self.subTest(language=language):
+                self.post_language(language)
+                self.open_setup()
+                self.select_step("opencode")
+                custom = self.panel().locator("[data-nv-opencode-provider-custom]")
+                custom.wait_for(state="visible", timeout=20000)
+                self.assertIn(title, custom.inner_text() or "",
+                              "Die manuelle Eingabe fehlt in " + language)
+        self.assert_no_page_errors()
+
+
 if __name__ == "__main__":
     unittest.main()

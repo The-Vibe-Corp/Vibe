@@ -606,5 +606,162 @@ class NewConstantTableI18nTest(unittest.TestCase):
         )
 
 
+PROVIDER_CATALOG_ATTRS = (
+    "data-nv-opencode-provider-catalog",
+    "data-nv-opencode-provider-search",
+    "data-nv-opencode-provider-option",
+    "data-nv-opencode-provider-doc",
+    "data-nv-opencode-provider-custom",
+)
+TR_OR_BT_LITERAL = re.compile(
+    r"\b(?:tr|bt)\(\s*(['\"])((?:\\.|(?!\1).)*)\1", re.DOTALL
+)
+
+
+def _catalog_explorer_body():
+    """Körper der Funktion, die den Anbieter-Explorer rendert."""
+    if not SETUP_JS.is_file():
+        return ""
+    text = SETUP_JS.read_text(encoding="utf-8")
+    marker = text.find("'data-nv-opencode-provider-catalog'")
+    if marker < 0:
+        marker = text.find('"data-nv-opencode-provider-catalog"')
+    if marker < 0:
+        return ""
+    start = text.rfind("function ", 0, marker)
+    if start < 0:
+        return ""
+    return _object_after(text, text.find("{", start))
+
+
+def _explorer_translation_keys():
+    """Alle ``tr``/``bt``-Quelltexte im Explorer (als Registrierungsschlüssel).
+
+    Literale und dynamische Tabellen (``tr(TABELLE[schluessel])``) sind beide
+    zulässig; die Prüfung hängt nicht an der Aufrufform.
+    """
+    body = _catalog_explorer_body()
+    keys = []
+    for match in TR_OR_BT_LITERAL.finditer(body):
+        try:
+            value = _unescape_js_string(match.group(1), match.group(2))
+        except ValueError:
+            continue
+        if value.strip() and value not in keys:
+            keys.append(value)
+    if keys:
+        return keys
+    text = SETUP_JS.read_text(encoding="utf-8") if SETUP_JS.is_file() else ""
+    for name in DYNAMIC_TR.findall(body):
+        marker = re.search(r"\b" + re.escape(name) + r"\s*=\s*\{", text)
+        if marker is None:
+            continue
+        for _key, value in _bare_pairs(_object_after(text, marker.end() - 1)):
+            if value.strip() and value not in keys:
+                keys.append(value)
+    return keys
+
+
+class ProviderCatalogI18nTest(unittest.TestCase):
+    """Der neue Anbieter-Explorer ist verdrahtet und zweisprachig registriert."""
+
+    def test_provider_catalog_hooks_exist_in_setup_module(self):
+        """Vorbedingung: ``nova-setup.js`` mit dem OpenCode-Schritt.
+
+        Aktion: statisch nach den Vertrags-Selektoren des Explorers suchen.
+        Erwartung: Container, Suchfeld, Optionen, Doku-Link und die manuelle
+        Karte sind im Modul vorhanden. Fehlerfall: der Explorer wurde nicht
+        eingebaut oder ein Selektor ist falsch geschrieben.
+        """
+        text = SETUP_JS.read_text(encoding="utf-8") if SETUP_JS.is_file() else ""
+        missing = [attr for attr in PROVIDER_CATALOG_ATTRS if attr not in text]
+        self.assertEqual(
+            [], missing, "Explorer-Selektoren fehlen: " + ", ".join(missing)
+        )
+
+    def test_explorer_texts_are_registered_and_used_via_tr(self):
+        """Vorbedingung: die ``tr``/``bt``-Texte der Explorer-Funktion.
+
+        Aktion: alle Quelltexte sammeln und in den vereinigten ``en``/``de``-
+        Wörterbüchern nachschlagen, Platzhalter vergleichen. Erwartung: jeder
+        neue Text ist in beiden Sprachen registriert und nicht leer.
+        Fehlerfall: ein Explorer-Text fällt in einer Sprache auf den Rohschlüssel
+        zurück oder verliert einen Platzhalter.
+        """
+        keys = _explorer_translation_keys()
+        self.assertTrue(
+            keys, "Der Explorer verwendet keine übersetzten Texte via tr()/bt()"
+        )
+        en, de = _translation_maps()
+        missing, empty, mismatched = [], [], []
+        for key in keys:
+            for lang, mapping in (("en", en), ("de", de)):
+                if key not in mapping:
+                    missing.append("%s: %r" % (lang, key))
+                elif not mapping[key].strip():
+                    empty.append("%s: %r" % (lang, key))
+            if (key in en and key in de
+                    and _placeholders(en[key]) != _placeholders(de[key])):
+                mismatched.append(
+                    "%r: en=%r, de=%r"
+                    % (key, _placeholders(en[key]), _placeholders(de[key]))
+                )
+        self.assertEqual(
+            [], missing, "Explorer-Texte ohne Übersetzung:\n" + "\n".join(missing)
+        )
+        self.assertEqual(
+            [], empty, "Leere Explorer-Texte:\n" + "\n".join(empty)
+        )
+        self.assertEqual(
+            [], mismatched,
+            "Unterschiedliche Platzhalter in Explorer-Texten:\n"
+            + "\n".join(mismatched),
+        )
+
+    def test_opencode_zen_is_no_longer_hardcoded(self):
+        """Vorbedingung: Frontend-Modul und Backend-Layer des OpenCode-Schritts.
+
+        Aktion: beide Quellen nach dem veralteten Namen durchsuchen. Erwartung:
+        „OpenCode Zen“ kommt in keiner der beiden Dateien mehr vor.
+        Fehlerfall: eine hart codierte Namedefinition bleibt bestehen.
+        """
+        sources = [SETUP_JS, REPO / "src" / "vibe" / "vibe_setup_opencode.py"]
+        offenders = [
+            str(path.relative_to(REPO))
+            for path in sources
+            if path.is_file() and "OpenCode Zen" in path.read_text(encoding="utf-8")
+        ]
+        self.assertEqual(
+            [], offenders,
+            "Veralteter Anbietername «OpenCode Zen» gefunden in: "
+            + ", ".join(offenders),
+        )
+
+    def test_opencode_go_is_a_catalog_name_not_a_translation(self):
+        """Vorbedingung: eingebetteter Fallback-Katalog im Backend.
+
+        Aktion: den Namen ``OpenCode Go`` im Backend suchen und prüfen, dass er
+        nicht als Übersetzungsschlüssel im Frontend registriert ist. Erwartung:
+        Katalognamen kommen aus dem Katalog und werden nie übersetzt.
+        Fehlerfall: der Name fehlt im Fallback oder steht in der i18n-Tabelle.
+        """
+        backend = REPO / "src" / "vibe"
+        sources = [
+            path.read_text(encoding="utf-8")
+            for path in sorted(backend.glob("*.py")) if path.is_file()
+        ]
+        self.assertTrue(
+            any("OpenCode Go" in text for text in sources),
+            "Der Fallback-Katalog nennt opencode-go nicht «OpenCode Go»",
+        )
+        en, de = _translation_maps()
+        for lang, mapping in (("en", en), ("de", de)):
+            self.assertNotIn(
+                "OpenCode Go", mapping,
+                "Ein Katalogname wurde als Übersetzungsschlüssel registriert ("
+                + lang + ")",
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

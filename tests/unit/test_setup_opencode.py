@@ -780,6 +780,262 @@ class ActionTest(OpencodeFixture):
         self.assertEqual([], run.calls)
 
 
+class ProviderCatalogTest(OpencodeFixture):
+    """Anbieter-Katalog: Merge aus OpenCode-Cache und eingebettetem Fallback.
+
+    Der models.dev-Cache wird unter beiden vom Vertrag genannten Pfaden im
+    temporären Profil angelegt (``$HOME/.cache`` und ``$XDG_CACHE_HOME``). Es
+    gibt keinen Netz- oder Modellaufruf: der Katalog ist eine JSON-Attrappe.
+    """
+
+    CACHE = {
+        "opencode": {"name": "OpenCode Katalogname"},
+        "anthropic": {"name": "Anthropic"},
+        "openai": {"name": "OpenAI"},
+        "opencode-go": {"name": "OpenCode Go"},
+    }
+
+    def cache_paths(self):
+        return (
+            self.root / "home" / ".cache" / "opencode" / "models.json",
+            self.root / "xdg-cache" / "opencode" / "models.json",
+        )
+
+    def write_cache(self, providers=None):
+        content = json.dumps(
+            self.CACHE if providers is None else providers, ensure_ascii=False
+        )
+        for path in self.cache_paths():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+
+    def clear_cache(self):
+        for path in self.cache_paths():
+            path.unlink(missing_ok=True)
+
+    def catalog_environment(self):
+        return {
+            "HOME": str(self.root / "home"),
+            "XDG_CACHE_HOME": str(self.root / "xdg-cache"),
+        }
+
+    def catalog_state(self, **overrides):
+        """Zustand mit dem temporären HOME/XDG-Profil für den Katalog-Leser."""
+        with mock.patch.dict(os.environ, self.catalog_environment()):
+            return self.state(**overrides)
+
+    def catalog_action(self, name, body, **overrides):
+        with mock.patch.dict(os.environ, self.catalog_environment()):
+            return self.action(name, body, **overrides)
+
+    def test_catalog_merges_opencode_cache_and_keeps_display_names(self):
+        """Vorbedingung: models.dev-Cache mit vier Anbietern im temporären Profil.
+
+        Aktion: Zustand berechnen. Erwartung: ``access.catalog`` enthält den
+        Harness und alle Cache-Anbieter mit ``id``, ``name``, ``doc`` und
+        ``connected``; die Namen stammen aus dem Katalog und werden nicht
+        übersetzt. Fehlerfall: ein harter Name „OpenCode Zen“ oder eine leere
+        Katalogliste.
+        """
+        self.write_cache()
+
+        result = self.catalog_state()
+        catalog = result["access"]["catalog"]
+        by_id = {row["id"]: row for row in catalog}
+
+        self.assertEqual("opencode", result["access"]["catalog_source"])
+        self.assertTrue(
+            {"opencode", "anthropic", "openai", "opencode-go"} <= set(by_id),
+            "Der Katalog enthält nicht alle Cache-Anbieter: " + repr(sorted(by_id)),
+        )
+        for row in catalog:
+            self.assertTrue(
+                {"id", "name", "doc", "connected"} <= set(row),
+                "Katalogeintrag fehlt ein Vertragsfeld: " + repr(row),
+            )
+            self.assertTrue(row["name"], "Leerer Anzeigename: " + repr(row))
+        self.assertEqual("Anthropic", by_id["anthropic"]["name"])
+        self.assertEqual("OpenCode Katalogname", by_id["opencode"]["name"])
+        self.assertNotIn("OpenCode Zen", json.dumps(catalog, ensure_ascii=False))
+
+    def test_catalog_uses_embedded_fallback_without_a_cache(self):
+        """Vorbedingung: kein models.dev-Cache im temporären Profil.
+
+        Aktion: Zustand berechnen. Erwartung: ``catalog_source`` ist
+        ``embedded``; der Katalog bietet den Harness und mehrere Anbieter,
+        darunter ``opencode-go`` mit dem Namen „OpenCode Go“. Fehlerfall: nur
+        ein Anbieter oder ein hartkodierter Name „OpenCode Zen“.
+        """
+        self.clear_cache()
+
+        result = self.catalog_state()
+        catalog = result["access"]["catalog"]
+        by_id = {row["id"]: row for row in catalog}
+
+        self.assertEqual("embedded", result["access"]["catalog_source"])
+        self.assertIn("opencode", by_id)
+        self.assertGreaterEqual(
+            len(by_id), 3, "Der eingebettete Katalog bietet zu wenig Anbieter"
+        )
+        self.assertIn("opencode-go", by_id)
+        self.assertEqual("OpenCode Go", by_id["opencode-go"]["name"])
+        self.assertTrue(
+            str(by_id["opencode-go"]["doc"]).startswith("https://"),
+            "Der Doku-Link des Fallback-Anbieters fehlt",
+        )
+        self.assertNotIn("OpenCode Zen", json.dumps(catalog, ensure_ascii=False))
+
+    def test_unreadable_cache_falls_back_without_an_error(self):
+        """Vorbedingung: die Cache-Datei enthält ungültiges JSON.
+
+        Aktion: Zustand berechnen. Erwartung: kein Fehler, Zustand D,
+        ``catalog_source`` ``embedded`` und der Harness bleibt im Katalog.
+        Fehlerfall: der Erststart bricht wegen einer beschädigten Datei ab.
+        """
+        for path in self.cache_paths():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("{kein json", encoding="utf-8")
+
+        result = self.catalog_state()
+
+        self.assertEqual("D", result["state"])
+        self.assertEqual("embedded", result["access"]["catalog_source"])
+        self.assertIn("opencode", {
+            row["id"] for row in result["access"]["catalog"]
+        })
+
+    def test_catalog_deduplicates_and_orders_connected_providers_first(self):
+        """Vorbedingung: Cache mit vier Anbietern, zwei davon angemeldet.
+
+        Aktion: Zustand berechnen. Erwartung: jede ID genau einmal, alle
+        verbundenen Anbieter vor den nicht verbundenen, der Harness bleibt
+        enthalten. Fehlerfall: doppelte IDs oder ein nicht verbundener
+        Anbieter vor einem verbundenen.
+        """
+        self.write_cache()
+        result = self.catalog_state(
+            auth_list=lambda *a, **k: AuthResult(["openai", "anthropic"]),
+        )
+        catalog = result["access"]["catalog"]
+        ids = [row["id"] for row in catalog]
+        connected_indices = [
+            index for index, row in enumerate(catalog) if row["connected"]
+        ]
+
+        self.assertEqual(
+            len(ids), len(set(ids)), "Doppelte Katalog-IDs: " + repr(ids)
+        )
+        self.assertEqual(
+            {"openai", "anthropic"},
+            {row["id"] for row in catalog if row["connected"]},
+        )
+        self.assertTrue(connected_indices)
+        self.assertLess(
+            max(connected_indices),
+            min(index for index in range(len(catalog)) if index not in connected_indices),
+            "Ein nicht verbundener Anbieter steht vor einem verbundenen",
+        )
+        self.assertIn("opencode", ids)
+
+    def test_add_key_accepts_a_provider_only_known_from_the_catalog(self):
+        """Vorbedingung: ``anthropic`` steht nur im Cache, nicht in der Anmeldung.
+
+        Aktion: ``add_key`` für ``anthropic`` gegen den isolierten Tresor.
+        Erwartung: der Schlüssel wird gespeichert und ausgewählt; das Geheimnis
+        erscheint nicht in der Antwort. Fehlerfall: ``invalid_provider``, weil
+        die Prüfung weiter nur ``access.providers`` kennt.
+        """
+        self.write_cache({"anthropic": {"name": "Anthropic"}})
+        before = self.catalog_state()
+        self.assertNotIn(
+            "anthropic", {row["id"] for row in before["access"]["providers"]}
+        )
+        self.assertIn(
+            "anthropic", {row["id"] for row in before["access"]["catalog"]}
+        )
+
+        result = self.catalog_action(
+            "add_key",
+            {"action": "add_key", "provider": "anthropic", "secret": SECRET},
+            vault_key=None, vault_entries=None, vault_selected=None,
+        )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(
+            "anthropic", vibe_keys.selected_entry(self.paths.state)["name"]
+        )
+        self.assertNotIn(SECRET, json.dumps(result, ensure_ascii=False))
+
+    def test_catalog_provider_secret_is_absent_from_the_get_state(self):
+        """Vorbedingung: Schlüssel für einen Katalog-Anbieter gespeichert.
+
+        Aktion: ``state()`` nach ``add_key``. Erwartung: das Geheimnis steht
+        weder im GET-Teil der Antwort noch im Katalog. Fehlerfall: ein
+        durchgereichtes Secret in ``access`` oder einer Meldung.
+        """
+        self.write_cache({"anthropic": {"name": "Anthropic"}})
+        self.catalog_action(
+            "add_key",
+            {"action": "add_key", "provider": "anthropic", "secret": SECRET},
+            vault_key=None, vault_entries=None, vault_selected=None,
+        )
+
+        state = self.catalog_state(
+            vault_key=None, vault_entries=None, vault_selected=None
+        )
+
+        self.assertEqual("anthropic", state["vault"]["selected"]["name"])
+        self.assertNotIn(SECRET, json.dumps(state, ensure_ascii=False, default=str))
+
+    def test_catalog_drops_non_https_doc_from_the_cache(self):
+        """Vorbedingung: Cache mit einem ``javascript:``-Link und einem https-Link.
+
+        Aktion: Zustand berechnen. Erwartung: beide Anbieter erscheinen im
+        Katalog; der unsichere Link wird auf ``""`` reduziert und taucht
+        nirgends in der Antwort auf, der https-Link bleibt erhalten.
+        Fehlerfall: eine ausführbare URL als Doku-Link im Katalog.
+        """
+        self.write_cache({
+            "evil-provider": {"name": "Evil", "doc": "javascript:alert(1)"},
+            "anthropic": {
+                "name": "Anthropic",
+                "doc": "https://docs.anthropic.com/en/docs/about-claude/models",
+            },
+        })
+
+        result = self.catalog_state()
+        by_id = {row["id"]: row for row in result["access"]["catalog"]}
+
+        self.assertIn("evil-provider", by_id)
+        self.assertEqual("", by_id["evil-provider"]["doc"])
+        self.assertEqual(
+            "https://docs.anthropic.com/en/docs/about-claude/models",
+            by_id["anthropic"]["doc"],
+        )
+        self.assertNotIn(
+            "javascript:", json.dumps(result, ensure_ascii=False, default=str)
+        )
+
+    def test_unknown_provider_is_rejected_even_with_a_populated_catalog(self):
+        """Vorbedingung: gefüllter Katalog, aber unbekannte Provider-ID.
+
+        Aktion: ``add_key`` mit ``unknown-provider-xyz``. Erwartung:
+        ``invalid_provider`` und kein Tresoreintrag. Fehlerfall: die
+        Katalogerweiterung lässt beliebige IDs zu.
+        """
+        self.write_cache()
+
+        with self.assertRaises(Exception) as caught:
+            self.catalog_action(
+                "add_key",
+                {"action": "add_key", "provider": "unknown-provider-xyz",
+                 "secret": SECRET},
+            )
+
+        self.assertEqual("invalid_provider", _error_code(caught.exception))
+        self.assertIsNone(vibe_keys.selected_entry(self.paths.state))
+
+
 class SecretTest(OpencodeFixture):
     """Ein Platzhalter-Geheimnis darf in keiner Antwort auftauchen."""
 

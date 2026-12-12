@@ -85,6 +85,20 @@ class OpencodeApiTest(unittest.TestCase):
         cls.root = Path(cls.tmp.name)
         cls.home = cls.root / "home"
         (cls.home / ".config" / "opencode" / "agents").mkdir(parents=True)
+        # GH-315: deterministischer models.dev-Cache im temporären HOME. Damit
+        # ist ``access.catalog`` auch über die echte HTTP-API prüfbar, ohne
+        # OpenCode, Modell- oder Netzaufruf.
+        cache_dir = cls.home / ".cache" / "opencode"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        (cache_dir / "models.json").write_text(
+            json.dumps({
+                "opencode": {"name": "OpenCode"},
+                "anthropic": {"name": "Anthropic"},
+                "openai": {"name": "OpenAI"},
+                "opencode-go": {"name": "OpenCode Go"},
+            }, ensure_ascii=False),
+            encoding="utf-8",
+        )
         cls.toolchain = cls.root / "_toolchain"
         cls.toolchain.mkdir()
         cls.runtime = cls.root / "_logs"
@@ -308,6 +322,36 @@ class OpencodeApiTest(unittest.TestCase):
         data = self.get_state()
         self.assertEqual("opencode", data["vault"]["selected"]["name"])
         self.assertEqual("vault", data["access"]["source"])
+
+    def test_get_exposes_catalog_and_add_key_accepts_a_catalog_provider(self):
+        """Vorbedingung: models.dev-Cache im temporären HOME, OpenCode bereit.
+
+        Aktion: GET, ``add_key`` für ``anthropic``, erneutes GET. Erwartung:
+        der Katalog enthält ``anthropic`` mit Quellkennung ``opencode``; die
+        Aktion ist erfolgreich und kein Geheimnis erscheint in beiden GETs.
+        Fehlerfall: ``invalid_provider`` oder ein Secret in der Antwort.
+        """
+        self.make_ready()
+        first = self.get_state()
+        catalog = first["access"]["catalog"]
+
+        self.assertEqual("opencode", first["access"]["catalog_source"])
+        self.assertIn("anthropic", {row["id"] for row in catalog})
+        self.assertNotIn(
+            "anthropic", {row["id"] for row in first["access"]["providers"]}
+        )
+        self.assertNotIn(FAKE_SECRET, json.dumps(first, ensure_ascii=False))
+
+        status, body = self.request(
+            "POST", "/api/setup/opencode",
+            {"action": "add_key", "provider": "anthropic", "secret": FAKE_SECRET},
+        )
+        self.assertEqual(200, status, body)
+        self.assertNotIn(FAKE_SECRET, body)
+
+        second = self.get_state()
+        self.assertEqual("anthropic", second["vault"]["selected"]["name"])
+        self.assertNotIn(FAKE_SECRET, json.dumps(second, ensure_ascii=False))
 
     def test_fake_npm_install_moves_the_following_get_to_state_d(self):
         """Vorbedingung: OpenCode fehlt, npm-Attrappe im PATH.
