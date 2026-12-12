@@ -106,9 +106,13 @@ var NAV_KEYS = {home: 'Start', agents: 'Agenten & Teams', activity: 'Aktivität'
 if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
   VIBE_I18N.extend({
     en: {'Agenten & Teams': 'Agents & Teams',
-      'Sandbox-Warnung': 'Sandbox warning'},
+      'Sandbox-Warnung': 'Sandbox warning',
+      'Kein zentraler Vibe-Agent definiert.': 'No central Vibe agent is defined.',
+      'Agenten öffnen': 'Open agents'},
     de: {'Agenten & Teams': 'Agenten & Teams',
-      'Sandbox-Warnung': 'Sandbox-Warnung'}
+      'Sandbox-Warnung': 'Sandbox-Warnung',
+      'Kein zentraler Vibe-Agent definiert.': 'Kein zentraler Vibe-Agent definiert.',
+      'Agenten öffnen': 'Agenten öffnen'}
   });
 }
 
@@ -146,6 +150,24 @@ NV.refreshSandboxWarning = function () {
   return api('/api/setup/security').then(function (data) {
     NV.applySandboxWarning(data);
     return data;
+  }).catch(function () { return null; });
+};
+
+/* GH-323: globale Warnung, solange kein zentraler Vibe-Agent definiert ist.
+   Der Status kommt frisch aus /api/vibe_agent; Name entscheidet, nicht das
+   Modell (ein definierter Agent ohne Modell wird in der Karte gewarnt). */
+NV.applyVibeAgentWarning = function (status) {
+  var banner = document.querySelector('[data-nv-vibe-agent-warning]');
+  if (!banner) return;
+  var name = status && typeof status === 'object'
+    ? String(status.name || '').trim() : '';
+  banner.hidden = !!name;
+};
+
+NV.refreshVibeAgentWarning = function () {
+  return api('/api/vibe_agent').then(function (status) {
+    NV.applyVibeAgentWarning(status);
+    return status;
   }).catch(function () { return null; });
 };
 
@@ -193,6 +215,20 @@ function initChrome() {
     sandboxWarning.addEventListener('click', function () {
       NV.navigate('#/setup/security');
     });
+  }
+  var vibeWarning = document.querySelector('[data-nv-vibe-agent-warning]');
+  if (vibeWarning) {
+    var vibeWarningText = vibeWarning.querySelector('[data-nv-vibe-agent-warning-text]');
+    if (vibeWarningText) {
+      setTx(vibeWarningText, tr('Kein zentraler Vibe-Agent definiert.'));
+    }
+    var vibeWarningLink = vibeWarning.querySelector('[data-nv-vibe-agent-warning-link]');
+    if (vibeWarningLink) {
+      setTx(vibeWarningLink, tr('Agenten öffnen'));
+      vibeWarningLink.addEventListener('click', function () {
+        NV.navigate('#/agents');
+      });
+    }
   }
   var setupLink = document.querySelector('[data-nv-setup-link]');
   if (setupLink) {
@@ -896,10 +932,15 @@ async function boot() {
     refreshBell();
     loadQuestions();
     NV.refreshSandboxWarning();
+    NV.refreshVibeAgentWarning();
     // F34: Poll nur bei sichtbarem Tab; Antworten aktualisieren zusätzlich
-    // lokal über NV.questions.remove().
+    // lokal über NV.questions.remove(). GH-323: derselbe Takt hält die
+    // globale Vibe-Agent-Warnung auf allen offenen Seiten aktuell.
     setInterval(function () {
-      if (document.visibilityState === 'visible') loadQuestions();
+      if (document.visibilityState === 'visible') {
+        loadQuestions();
+        NV.refreshVibeAgentWarning();
+      }
     }, 5000);
   } catch (error) {
     showLogin();

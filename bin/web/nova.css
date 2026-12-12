@@ -1767,6 +1767,38 @@ small[data-nv-gate-help] {
 .nv-question-banner-text { flex: 1 1 20rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nv-question-banner-meta { color: var(--nv-muted); font-size: 0.8125rem; }
 .nv-question-banner .nv-btn { padding: var(--nv-space-1) var(--nv-space-3); }
+/* GH-323: globales Warnband (statisch in der Shell) und Karte in der Liste. */
+.nv-vibe-agent-warning {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--nv-space-3);
+  padding: var(--nv-space-2) var(--nv-space-5);
+  background: var(--nv-warn-bg);
+  color: var(--nv-warn-text);
+  border-bottom: 1px solid var(--nv-border);
+  font-size: 0.875rem;
+}
+.nv-vibe-agent-warning-text { flex: 1 1 20rem; min-width: 0; }
+.nv-vibe-agent-warning .nv-btn { padding: var(--nv-space-1) var(--nv-space-3); }
+.nv-central-agent { margin-bottom: var(--nv-space-4); }
+.nv-central-agent .nv-page-title { margin-top: 0; }
+.nv-central-agent-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--nv-space-2);
+  margin: var(--nv-space-2) 0;
+}
+.nv-central-agent-form select { flex: 1 1 16rem; min-width: 0; }
+.nv-central-agent [data-nv-central-agent-model-warning] {
+  margin: 0 0 var(--nv-space-2);
+}
+@media (max-width: 640px) {
+  .nv-vibe-agent-warning { padding: var(--nv-space-2) var(--nv-space-3); }
+  .nv-vibe-agent-warning .nv-btn,
+  .nv-central-agent-form .nv-btn { width: 100%; }
+}
 
 .nv-context-scrim { position: fixed; inset: 0; z-index: 64; background: rgba(12, 18, 28, 0.45); }
 .nv-context {

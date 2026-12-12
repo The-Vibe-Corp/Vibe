@@ -1500,6 +1500,7 @@ GET_ROUTES = {
     "/api/project-team": Route("_get_project_team"),
     "/api/costs": Route("_get_costs"),
     "/api/agent": Route("_get_agent"),
+    "/api/vibe_agent": Route("_get_vibe_agent"),
     "/api/mcp": Route("_get_mcp"),
     "/api/mcp_entry": Route("_get_mcp_entry"),
     "/api/types": Route("_get_types"),
@@ -2065,6 +2066,11 @@ class H(BaseHTTPRequestHandler):
 
     def _get_project_agents(self, q):
         return self._send(200, vibe_services.project_agents_info(vibe, known(q["name"][0])))
+
+    def _get_vibe_agent(self, _q):
+        # GH-323: Der Status wird bei jedem Aufruf frisch gelesen; es gibt
+        # bewusst keinen Server-Cache, damit Rollenwechsel sofort gelten.
+        return self._send(200, vibe.vibe_agent_status())
 
     def _get_agent(self, q):
         scope = known_scope(q["scope"][0])
@@ -3568,6 +3574,9 @@ class H(BaseHTTPRequestHandler):
                 if scope != "global":
                     raise ValueError("Rollen gelten nur für systemweite Agenten.")
                 vibe.agent_role_set(an, body.get("role", ""))
+                # GH-323: Die Oberfläche bekommt den frischen Status mit, damit
+                # sie Warnung und Karte ohne Neustart aktualisieren kann.
+                extra["vibe_agent"] = vibe.vibe_agent_status()
                 ok, msg = True, "Rolle gespeichert"
             elif act == "copy":
                 vibe.agent_copy(scope, an, known_scope(body.get("to", "global")))

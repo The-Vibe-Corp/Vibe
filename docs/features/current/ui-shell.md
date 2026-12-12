@@ -64,6 +64,11 @@ without a static sidebar.
   a bell entry, and a mailbox in the side panel. The answer is sent inline and
   removes the question without reloading the page. The question behavior itself
   is documented in [Agent runs and the output view](runs-output.md) (`F16`).
+- While no central Vibe agent is defined, a warning banner sits below the
+  header on every view and links to the Agents view (`GH-323`). It is static
+  shell markup toggled through `hidden`; the status is refreshed on boot and
+  every five seconds for visible tabs, so an assignment in another tab appears
+  without a restart.
 
 ## Language and settings
 
@@ -212,5 +217,6 @@ Exact responsive breakpoints and visual styling were not verified here.
   [GH-56-design-notes](../GH-56-design-notes.md), [GH-67](../GH-67.md),
   [GH-99](../GH-99.md), [GH-108](../GH-108.md), [GH-115](../GH-115.md).
 - Visual style: [GH-94](../GH-94.md), [GH-88](../GH-88.md).
+- Central-agent warning: [GH-323](../GH-323.md).
 - Foundation: [AP22](../AP22.md).
 - Single dashboard surface: [GH-210](../GH-210.md).

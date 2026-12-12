@@ -68,6 +68,23 @@ a role such as coder, reviewer, tester, or vibe. At most one agent has the
 `vibe` role; assigning it elsewhere removes the old holder, and the last vibe
 agent cannot be demoted.
 
+### Central Vibe agent and global warning (GH-323)
+
+- The global agent holding the `vibe` role is the central Vibe agent. The
+  Agents tab starts with a "Central Vibe agent" card that shows the current
+  holder, selects among all global agents, and saves the reserved role through
+  the existing role action. The previous holder loses the role. The card and
+  the global warning update without a restart or page reload.
+- `GET /api/vibe_agent` returns the uncached status (`name`, `model`,
+  `configured`, `missing_model`). `POST /api/agent` with `action=role` returns
+  the fresh status in `vibe_agent`. No server-side cache sits in between, so a
+  role change applies to every later request immediately.
+- While no agent has the `vibe` role, every dashboard view shows a warning
+  banner below the header that links to `#/agents`. A defined central agent
+  without a model keeps the banner hidden; the card warns about the missing
+  model instead. Visible pages refresh the warning every five seconds, so a
+  change is visible everywhere without a restart.
+
 ### Assistant permission scope (GH-307)
 
 The global agent holding the `vibe` role can be restricted to the assistant
@@ -234,6 +251,7 @@ current `PROJECT_AGENTS_VERSION` is 3.
 - [GH-124](../GH-124.md) — expandable model list, persisted local detail lookup, configured highlight/filter, Nova catalogue section removed
 - [GH-257](../GH-257.md) — Agents & Teams view, team cards/detail sidebar, per-work-package dropdown, Profiles/Settings cleanup and migration
 - [GH-321](../GH-321.md) — subagent permissions configurable per global agent in the wizard and editor
+- [GH-323](../GH-323.md) — central Vibe agent settable in the Agents UI, uncached status endpoint, global warning without a restart
 - [GH-130](../GH-130.md) — startup/daily/manual model refresh, models.dev matching, persisted cache, aggregated errors
 - [V-010](../V-010.md) — complete agent management; [V-011](../V-011.md) — evidence-based catalog
 - [V-025](../V-025.md) — invalid start agent in the project selection

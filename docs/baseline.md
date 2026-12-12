@@ -224,6 +224,7 @@ eigenen Test.
 | API | `POST /api/project-team` | vorhanden und automatisiert geprüft | `do_POST` (GH-226); validiert den Teamnamen, speichert die Auswahl und den Nur-lokal-Schalter in `.vibe/agents.json`; `tests/unit/test_teams.py` (`ProjectTeamSettingsTest`) |
 | API | `GET /api/costs` | vorhanden und automatisiert geprüft | `do_GET`; `tests/unit/test_costs.py` prüft Übersicht, Projektdetail, Tokenpflicht (403) und unbekanntes Projekt (404); `tests/browser/test_costs_ui.py` öffnet die Kostenansicht im Browser |
 | API | `GET /api/agent` | vorhanden, noch nicht geprüft | `do_GET`; Transportprüfung zentral in V-004, Fachfunktion nicht ausgeführt |
+| API | `GET /api/vibe_agent` | vorhanden und automatisiert geprüft | `_get_vibe_agent()` (GH-323); liefert ungecacht je Aufruf `vibe_agent_status()` mit `name`, `model`, `configured` und `missing_model`; `tests/unit/test_web_routes.py` (`VibeAgentStatusApiTest`) prüft Tokenpflicht (403), den leeren Zustand und den sofort sichtbaren Wechsel ohne Neustart |
 | API | `GET /api/mcp` | vorhanden, noch nicht geprüft | `do_GET`; Transportprüfung zentral in V-004, Fachfunktion nicht ausgeführt |
 | API | `GET /api/mcp_entry` | vorhanden, noch nicht geprüft | `do_GET`; Transportprüfung zentral in V-004, Fachfunktion nicht ausgeführt |
 | API | `GET /api/types` | vorhanden, noch nicht geprüft | `do_GET`; Transportprüfung zentral in V-004, Fachfunktion nicht ausgeführt |

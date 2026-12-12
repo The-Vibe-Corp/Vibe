@@ -1684,6 +1684,194 @@ Dritter Prompt.
 """
 
 
+class CentralVibeAgentTest(Ap22AgentsBrowserTest):
+    """Globale Warnung und Karte für den zentralen Vibe-Agenten (GH-323)."""
+
+    NO_MODEL_AGENT = """---
+description: Agent ohne Modell
+mode: primary
+permission:
+  read: allow
+  edit: deny
+---
+
+Prompt ohne Modell.
+"""
+
+    def warning_visible(self):
+        """True, wenn die globale Warnung im DOM sichtbar ist."""
+        node = self.page.locator("[data-nv-vibe-agent-warning]")
+        return bool(node.count()) and node.first.is_visible()
+
+    def warning_hidden(self):
+        """True, wenn die Shell-Warnung vorhanden, aber verborgen ist.
+
+        Die Warnung liegt als statisches Element in der Shell und wird über
+        ``hidden`` ein-/ausgeschaltet; ein fehlendes Element ist kein gültiger
+        „verborgen“-Zustand.
+        """
+        node = self.page.locator("[data-nv-vibe-agent-warning]")
+        return node.count() == 1 and not node.first.is_visible()
+
+    def central_current_text(self):
+        node = self.page.locator("[data-nv-central-agent-current]")
+        return (node.first.inner_text() or "").strip() if node.count() else ""
+
+    def set_central_agent(self, name):
+        """Wählt einen globalen Agenten im Auswahl-Control der Karte aus."""
+        select = self.page.locator("[data-nv-central-agent-select]").first
+        select.wait_for(state="attached", timeout=20000)
+        if select.evaluate("(node) => node.tagName.toLowerCase()") == "select":
+            select.select_option(name)
+            return
+        # Falls die Auswahl ein eigenes Widget ist: Control öffnen und
+        # Option mit dem Agentennamen anklicken.
+        select.click()
+        option = self.page.get_by_role("option", name=name, exact=True)
+        if option.count():
+            option.first.click()
+            return
+        self.page.locator(
+            "[data-nv-value='" + name + "'], [data-nv-option='" + name + "']"
+        ).first.click()
+
+    def roles(self):
+        return json.loads(
+            (self.state / "profiles.json").read_text(encoding="utf-8")
+        ).get("rollen", {})
+
+    def test_warning_shows_on_home_without_vibe_agent_and_link_goes_to_agents(self):
+        """Vorbedingung: profiles.json ohne vibe-Rolle. Aktion: Home öffnen
+        und den Warn-Link klicken.
+
+        Erwartung: ``[data-nv-vibe-agent-warning]`` sichtbar, enthält einen
+        Link ``[data-nv-vibe-agent-warning-link]``; nach dem Klick steht die
+        URL auf ``#/agents`` und die Agentenansicht ist sichtbar.
+        """
+        (self.state / "profiles.json").write_text(
+            json.dumps({"rollen": {}}), encoding="utf-8")
+
+        self.boot()
+        warning = self.page.locator("[data-nv-vibe-agent-warning]").first
+        warning.wait_for(state="visible", timeout=20000)
+        self.assertRegex(
+            warning.inner_text(), r"(?i)agent",
+            "Die Warnung verweist nicht auf die Agenten-UI: " + warning.inner_text())
+
+        link = self.page.locator("[data-nv-vibe-agent-warning-link]")
+        self.assertEqual(
+            1, link.count(),
+            "Der Warn-Link [data-nv-vibe-agent-warning-link] fehlt")
+        link.first.click()
+        self.wait_until(
+            lambda: self.page.url.rstrip("/").endswith("#/agents"),
+            message="Der Warn-Link führt nicht nach #/agents: " + self.page.url)
+        self.page.locator(
+            "main#nv-main[data-nv-view='agents']").wait_for(
+                state="visible", timeout=20000)
+        self.assert_clean_page()
+
+    def test_warning_is_hidden_when_a_vibe_agent_is_defined(self):
+        """Vorbedingung: die Fixture setzt ``vibe-agent`` = vibe. Aktion:
+        Home öffnen.
+
+        Erwartung: die globale Warnung ist verborgen, obwohl die Seite
+        vollständig geladen ist.
+        """
+        self.assertEqual("vibe", self.roles().get("vibe-agent"))
+
+        self.boot()
+        self.page.locator("main#nv-main[data-nv-view='home']").wait_for(
+            state="visible", timeout=25000)
+        self.wait_until(
+            self.warning_hidden,
+            message="Die globale Warnung fehlt oder ist trotz definiertem "
+            "Vibe-Agenten sichtbar")
+        self.assert_clean_page()
+
+    def test_central_agent_card_sets_and_switches_without_reload(self):
+        """Vorbedingung: kein zentraler Agent. Aktion: auf ``#/agents``
+        ``tester`` setzen und anschließend auf ``vibe-agent`` wechseln; vor
+        den Klicks wird ein window-Marker gesetzt.
+
+        Erwartung: Die Karte zeigt den aktuellen Namen, die globale Warnung
+        verschwindet sofort, der Marker überlebt beide Speichervorgänge (kein
+        Reload) und am Ende trägt nur noch ``vibe-agent`` die Rolle.
+        """
+        (self.state / "profiles.json").write_text(
+            json.dumps({"rollen": {}}), encoding="utf-8")
+
+        self.open_agents()
+        card = self.page.locator("[data-nv-central-agent]").first
+        card.wait_for(state="visible", timeout=20000)
+        self.assertRegex(
+            self.central_current_text(),
+            r"(?i)nicht definiert|nicht gesetzt|kein|not defined|none",
+            "Die Karte nennt keinen fehlenden zentralen Agenten: "
+            + self.central_current_text())
+        self.assertTrue(
+            self.warning_visible(),
+            "Die globale Warnung fehlt auf #/agents ohne zentralen Agenten")
+
+        marker = self.page.evaluate(
+            "() => { window.__gh323Marker = 'marker-' + Date.now();"
+            " return window.__gh323Marker; }")
+
+        self.set_central_agent("tester")
+        self.page.locator("[data-nv-central-agent-save]").first.click()
+        self.wait_until(
+            lambda: "tester" in self.central_current_text(),
+            message="Die Karte zeigt den gesetzten Agenten nicht: "
+            + self.central_current_text())
+        self.assertEqual(
+            marker, self.page.evaluate("() => window.__gh323Marker"),
+            "Die Seite wurde beim Setzen neu geladen")
+        self.wait_until(
+            self.warning_hidden,
+            message="Die globale Warnung fehlt oder blieb nach dem Setzen sichtbar")
+        self.assertEqual("vibe", self.roles().get("tester"))
+
+        self.set_central_agent("vibe-agent")
+        self.page.locator("[data-nv-central-agent-save]").first.click()
+        self.wait_until(
+            lambda: "vibe-agent" in self.central_current_text(),
+            message="Die Karte zeigt den gewechselten Agenten nicht: "
+            + self.central_current_text())
+        self.assertEqual(
+            marker, self.page.evaluate("() => window.__gh323Marker"),
+            "Die Seite wurde beim Wechseln neu geladen")
+        vibe_names = [name for name, role in self.roles().items() if role == "vibe"]
+        self.assertEqual(
+            ["vibe-agent"], vibe_names,
+            "Die Rolle beim vorherigen Agenten wurde nicht entfernt: "
+            + repr(self.roles()))
+        self.assert_clean_page()
+
+    def test_central_agent_card_warns_about_a_missing_model(self):
+        """Vorbedingung: zentraler Agent definiert, aber ohne Modell. Aktion:
+        ``#/agents`` öffnen.
+
+        Erwartung: Die Karte zeigt einen sichtbaren Modell-Hinweis; die
+        globale Warnung bleibt ausgeblendet, weil der Agent definiert ist.
+        """
+        (self.agents_dir / "no-model.md").write_text(
+            self.NO_MODEL_AGENT, encoding="utf-8")
+        (self.state / "profiles.json").write_text(
+            json.dumps({"rollen": {"no-model": "vibe"}}), encoding="utf-8")
+
+        self.open_agents()
+        card = self.page.locator("[data-nv-central-agent]").first
+        card.wait_for(state="visible", timeout=20000)
+        self.assertRegex(
+            card.inner_text(), r"(?i)modell|model",
+            "Die Karte warnt nicht vor dem fehlenden Modell: " + card.inner_text())
+        self.wait_until(
+            self.warning_hidden,
+            message="Die globale Warnung fehlt oder ist trotz definiertem "
+            "Agenten sichtbar")
+        self.assert_clean_page()
+
+
 class F33AgentsTest(unittest.TestCase):
     """Dashboard, Browser, opencode-Attrappe, isoliertes VIBE-Root."""
 

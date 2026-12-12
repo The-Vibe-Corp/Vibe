@@ -1618,5 +1618,112 @@ class StaticDeliveryTest(BackendContractsDashboard):
                       "nova-evals.js fehlt im Import-Manifest")
 
 
+# ---------------------------------------------------------------------------
+# GH-323: zentraler Vibe-Agent als GET-Endpunkt, ohne Cache im selben Prozess
+# ---------------------------------------------------------------------------
+
+class VibeAgentStatusApiTest(DashboardFixture):
+    """GET /api/vibe_agent spiegelt vibe_agent_status() ohne Neustart/Cache."""
+
+    VIBE_AGENT_TEXT = (
+        "---\n"
+        "description: Zentraler Vibe-Agent\n"
+        "mode: primary\n"
+        "model: opencode/vibe-modell\n"
+        "permission:\n"
+        "  read: allow\n"
+        "  edit: deny\n"
+        "---\n\n"
+        "Zentraler Prompt.\n"
+    )
+    VIBE_AGENT_NO_MODEL_TEXT = (
+        "---\n"
+        "description: Zentraler Vibe-Agent ohne Modell\n"
+        "mode: primary\n"
+        "permission:\n"
+        "  read: allow\n"
+        "  edit: deny\n"
+        "---\n\n"
+        "Zentraler Prompt.\n"
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        cls.start_server()
+
+    def setUp(self):
+        super().setUp()
+        (self.state / "profiles.json").unlink(missing_ok=True)
+        agents_dir = self.home / ".config" / "opencode" / "agents"
+        for item in agents_dir.glob("*.md"):
+            item.unlink()
+
+    def _assign_vibe_agent(self, name="vibe-agent", text=None):
+        """Schreibt Agentendatei und Rolle direkt in den isolierten Zustand."""
+        agents_dir = self.home / ".config" / "opencode" / "agents"
+        (agents_dir / (name + ".md")).write_text(
+            text if text is not None else self.VIBE_AGENT_TEXT, encoding="utf-8")
+        (self.state / "profiles.json").write_text(
+            json.dumps({"rollen": {name: "vibe"}}), encoding="utf-8")
+
+    def test_vibe_agent_get_requires_token_and_reports_empty_status(self):
+        """Vorbedingung: kein zentraler Agent definiert. Aktion: GET ohne und
+        mit Token.
+
+        Erwartung: ohne Token 403 ``unauthorized``; mit Token 200 und genau
+        das Statusobjekt ``{name:'', model:'', configured:false,
+        missing_model:true}``.
+        """
+        status, body, _ = self.request("GET", "/api/vibe_agent", token=None)
+        self.assertEqual(403, status, body)
+        self.assertEqual("unauthorized", json.loads(body)["error"]["code"], body)
+
+        status, body, _ = self.request("GET", "/api/vibe_agent", token=self.token)
+        self.assertEqual(200, status, body)
+        self.assertEqual(
+            {"name": "", "model": "", "configured": False, "missing_model": True},
+            json.loads(body),
+            "GET /api/vibe_agent liefert nicht das Statusobjekt ohne Agent: " + body,
+        )
+
+    def test_vibe_agent_get_reflects_a_newly_set_agent_without_restart(self):
+        """Vorbedingung: kein zentraler Agent. Aktion: Agentenrolle direkt im
+        Zustand setzen, dann erneut GET im selben Serverprozess.
+
+        Erwartung: der zweite Aufruf meldet den neuen Namen, das Modell und
+        ``configured:true`` / ``missing_model:false`` — ohne Neustart und
+        ohne Cache.
+        """
+        status, body, _ = self.request("GET", "/api/vibe_agent", token=self.token)
+        self.assertEqual(200, status, body)
+        self.assertEqual("", json.loads(body).get("name"), body)
+
+        self._assign_vibe_agent("vibe-agent")
+
+        status, body, _ = self.request("GET", "/api/vibe_agent", token=self.token)
+        self.assertEqual(200, status, body)
+        data = json.loads(body)
+        self.assertEqual("vibe-agent", data.get("name"), body)
+        self.assertEqual("opencode/vibe-modell", data.get("model"), body)
+        self.assertTrue(data.get("configured"), body)
+        self.assertFalse(data.get("missing_model"), body)
+
+    def test_vibe_agent_get_reports_missing_model_for_a_defined_agent(self):
+        """Vorbedingung: zentraler Agent ohne Modell. Aktion: GET.
+
+        Erwartung: Name gesetzt, ``model`` leer, ``configured:false`` und
+        ``missing_model:true`` — die Warnung hängt am Modell, nicht am Namen.
+        """
+        self._assign_vibe_agent("vibe-agent", self.VIBE_AGENT_NO_MODEL_TEXT)
+
+        status, body, _ = self.request("GET", "/api/vibe_agent", token=self.token)
+        self.assertEqual(200, status, body)
+        data = json.loads(body)
+        self.assertEqual("vibe-agent", data.get("name"), body)
+        self.assertEqual("", data.get("model"), body)
+        self.assertFalse(data.get("configured"), body)
+        self.assertTrue(data.get("missing_model"), body)
+
+
 if __name__ == "__main__":
     unittest.main()
