@@ -1726,6 +1726,7 @@ class VaultBootstrapUITest(SetupUIBase):
         "[role='tabpanel'] button:has-text('Tresorschlüssel anlegen')",
         "[role='tabpanel'] button:has-text('Create vault key')",
     )
+    VAULT_GATE = "[data-nv-opencode-vault-gate]"
 
     @classmethod
     def adjust_env(cls, env):
@@ -1807,9 +1808,91 @@ class VaultBootstrapUITest(SetupUIBase):
             message="Die Backend-Erklärung zum fehlenden Schlüssel fehlt")
         self.assert_no_page_errors()
 
+    def test_missing_vault_key_blocks_the_setup_with_a_prominent_gate(self):
+        """Vorbedingung: kein Tresorschlüssel, OpenCode installiert (D).
+
+        Aktion: OpenCode-Schritt öffnen, dann den Tresorschlüssel über den
+        vorhandenen Knopf anlegen. Erwartung: der fehlende Tresorschlüssel
+        steht als ``role="alert"`` am Anfang des Panels vor Einleitung,
+        Status und Anbieterauswahl, Speichern ist gesperrt; nach dem Anlegen
+        verschwindet der Hinweis und Speichern ist möglich. Fehlerfall: der
+        notwendige Schritt ist nur als unauffälliger Hinweis irgendwo im
+        Panel versteckt und blockiert den Fortschritt nicht sichtbar.
+        """
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.post_language("de")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "D", timeout=25,
+            message="Zustand D wurde nicht erreicht")
+
+        self.wait_until(
+            lambda: self.page.locator(self.VAULT_GATE).count() > 0,
+            timeout=15,
+            message="Ohne Tresorschlüssel fehlt der hervorgehobene Hinweis")
+        gate = self.page.locator(self.VAULT_GATE).first
+        self.assertTrue(gate.is_visible(),
+                        "Der Tresor-Hinweis ist nicht sichtbar")
+        self.assertEqual(
+            "alert", gate.get_attribute("role"),
+            "Der Tresor-Hinweis ist nicht als Warnung ausgezeichnet")
+        self.assertGreater(
+            len((gate.inner_text() or "").strip()), 20,
+            "Der Tresor-Hinweis ist leer oder unverständlich knapp")
+
+        placement = self.page.evaluate("""() => {
+          const gate = document.querySelector('[data-nv-opencode-vault-gate]');
+          if (!gate) return null;
+          const selectors = ['[data-nv-opencode-intro]',
+            '[data-nv-opencode-status]',
+            '[data-nv-opencode-provider-catalog]',
+            '[data-nv-opencode-setup]'];
+          const result = {};
+          selectors.forEach((selector) => {
+            const node = document.querySelector(selector);
+            result[selector] = node ? !!(gate.compareDocumentPosition(node)
+              & Node.DOCUMENT_POSITION_FOLLOWING) : null;
+          });
+          return result;
+        }""")
+        self.assertIsNotNone(placement,
+                             "Der Tresor-Hinweis ist nicht im DOM auffindbar")
+        for selector in ("[data-nv-opencode-intro]",
+                         "[data-nv-opencode-status]",
+                         "[data-nv-opencode-provider-catalog]"):
+            self.assertIsNotNone(
+                placement.get(selector),
+                "Das erwartete Panel-Element fehlt: " + selector)
+            self.assertTrue(
+                placement[selector],
+                "Der Tresor-Hinweis steht nicht vor " + selector)
+        if placement.get("[data-nv-opencode-setup]") is not None:
+            self.assertTrue(
+                placement["[data-nv-opencode-setup]"],
+                "Der Tresor-Hinweis steht nicht vor der Anbieter-Einrichtung")
+
+        self.assertTrue(
+            self.find(*self.SAVE_KEY).is_disabled(),
+            "Speichern ist ohne Tresorschlüssel möglich")
+
+        self.find(*self.CREATE_VAULT_KEY).click()
+        self.wait_until(
+            lambda: (self.state_dir / "vault.key").exists(),
+            message="Der Erststart-Schlüssel wurde nicht angelegt")
+        self.wait_until(
+            lambda: self.page.locator(self.VAULT_GATE).count() == 0,
+            timeout=20,
+            message="Der Tresor-Hinweis bleibt nach dem Anlegen stehen")
+        self.wait_until(
+            lambda: not self.find(*self.SAVE_KEY).is_disabled(),
+            timeout=20,
+            message="Speichern blieb nach dem Anlegen gesperrt")
+        self.assert_no_page_errors()
+
 
 class ProviderCatalogUITest(SetupUIBase):
-    """Anbieter-Explorer im OpenCode-Schritt in DE und EN.
+    """Anbieter-Explorer, Poll-Stabilität und anbieterbezogene Einrichtung.
 
     Der Server erhält vor dem Start einen models.dev-Cache im temporären
     HOME. Damit sind mehrere Anbieter im Katalog, ohne OpenCode- oder
@@ -1841,6 +1924,109 @@ class ProviderCatalogUITest(SetupUIBase):
 
     def panel(self):
         return self.page.locator("[role='tabpanel'][data-nv-setup-panel]")
+
+    # ---------- Helfer: Anbieterwahl und Poll-Stabilität ----------
+
+    def provider_option(self, provider_id):
+        return self.panel().locator(
+            "[data-nv-opencode-provider-option='%s']" % provider_id)
+
+    def choose_provider(self, provider_id):
+        """Wählt einen Anbieter im Explorer und wartet auf sichtbare Auswahl."""
+        option = self.provider_option(provider_id)
+        option.wait_for(state="visible", timeout=20000)
+        if option.get_attribute("data-selected") != "true":
+            option.click()
+        self.wait_until(
+            lambda: self.provider_option(provider_id).get_attribute(
+                "data-selected") == "true",
+            timeout=10,
+            message="Der Anbieter " + provider_id + " wurde nicht ausgewählt")
+
+    def setup_section(self):
+        return self.panel().locator("[data-nv-opencode-setup]")
+
+    def wait_for_setup_provider(self, name):
+        """Der Einrichtungsbereich nennt den gewählten Anbieter."""
+        self.wait_until(
+            lambda: self.setup_section().count() > 0
+            and name.lower() in (
+                self.setup_section().first.inner_text() or "").lower(),
+            timeout=15,
+            message="Der Anbieterbereich nennt " + name + " nicht")
+
+    def setup_doc_href(self):
+        link = self.setup_section().locator("[data-nv-opencode-setup-doc]")
+        self.assertGreater(link.count(), 0,
+                           "Der Doku-Link der Anbieter-Einrichtung fehlt")
+        href = (link.first.get_attribute("href") or "").strip()
+        if not href:
+            anchor = link.first.locator("a[href]")
+            if anchor.count():
+                href = (anchor.first.get_attribute("href") or "").strip()
+        return href
+
+    def mark_panel(self):
+        """Hält den aktuellen Panel-Knoten als Referenz für den Poll fest."""
+        marked = self.page.evaluate("""() => {
+          const node = document.querySelector('[data-nv-opencode]');
+          if (!node) return false;
+          window.__nvSetupPanel = node;
+          node.__nvSetupMarker = 'keep';
+          return true;
+        }""")
+        self.assertTrue(marked, "Das OpenCode-Panel fehlt für die Poll-Markierung")
+
+    def panel_marker_kept(self):
+        """Derselbe DOM-Knoten (kein Neuaufbau durch den Poll)."""
+        return self.page.evaluate("""() => {
+          const node = document.querySelector('[data-nv-opencode]');
+          return !!node && node === window.__nvSetupPanel
+            && node.__nvSetupMarker === 'keep';
+        }""")
+
+    def watch_setup_requests(self):
+        """Zeichnet Zustands- und Anleitungsanfragen ab jetzt auf."""
+        seen = []
+        self.page.on(
+            "request",
+            lambda request: seen.append(request.url)
+            if ("/api/guides" in request.url
+                or "/api/setup/opencode" in request.url) else None)
+        return seen
+
+    def wait_for_guide_poll(self, seen, minimum_seconds=6.2):
+        """Wartet mindestens einen Poll-Intervall auf eine Anleitungsabfrage.
+
+        Der Anleitungs-Poll läuft nur, solange die Karte gemountet ist. Der
+        Mindestzeitraum stellt sicher, dass die Wartezeit ein Poll-Intervall
+        überschreitet statt nur eine kurz zuvor gestartete Anfrage zu sehen.
+        """
+        started = time.time()
+        self.wait_until(
+            lambda: any("/api/guides" in url for url in seen),
+            timeout=20,
+            message="Der Anleitungs-Poll lief nach der Anbieterwahl nicht")
+        remaining = minimum_seconds - (time.time() - started)
+        if remaining > 0:
+            self.page.wait_for_timeout(int(remaining * 1000) + 100)
+        # Die Antwort des Polls wird asynchron verarbeitet.
+        self.page.wait_for_timeout(300)
+
+    def assert_poll_kept_typed_input(self, search, secret):
+        self.assertTrue(
+            self.panel_marker_kept(),
+            "Der Anleitungs-Poll baute das OpenCode-Panel neu auf")
+        self.assertEqual(
+            search,
+            self.panel().locator(
+                "[data-nv-opencode-provider-search]").first.input_value(),
+            "Der Anleitungs-Poll leerte das Suchfeld")
+        self.assertEqual(
+            secret,
+            self.panel().locator(
+                "[data-nv-opencode-secret]").first.input_value(),
+            "Der Anleitungs-Poll leerte das Schlüsselfeld")
 
     def test_provider_catalog_search_selection_and_save_in_de_and_en(self):
         """Vorbedingung: OpenCode installiert und angemeldet, DE und EN.
@@ -1962,6 +2148,223 @@ class ProviderCatalogUITest(SetupUIBase):
                     secret, json.dumps(self.opencode_state(), ensure_ascii=False)
                 )
                 self.assert_no_page_errors()
+
+    def test_provider_choice_search_and_secret_survive_the_guide_poll_before_setup(self):
+        """Vorbedingung: Zustand D, Anbieterkatalog, Karte ``provider`` sichtbar.
+
+        Aktion: im Explorer ``openai`` wählen, Suchtext und einen Schlüssel
+        eintragen und länger als ein Poll-Intervall warten. Erwartung: der
+        Anleitungs-Poll baut das Panel nicht neu auf, Suchtext und Schlüssel
+        bleiben stehen, die Explorer-Auswahl bleibt markiert und der
+        Anbieterbereich nennt weiterhin OpenAI. Fehlerfall: der periodische
+        Poll ersetzt das ganze Panel, leert die Eingaben und lässt die
+        Oberfläche flackern. Gegenprobe: ein echter Zustandswechsel (Zugang
+        vorhanden) erreicht das Panel weiterhin.
+        """
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.post_language("en")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "D", timeout=25,
+            message="Zustand D wurde nicht erreicht")
+        self.page.locator("[data-nv-guide='provider']").wait_for(
+            state="visible", timeout=20000)
+
+        self.choose_provider("openai")
+        search = "open"
+        secret = "sk-" + "GH335" + "Poll" + "Key1234"
+        self.panel().locator("[data-nv-opencode-provider-search]").fill(search)
+        self.panel().locator("[data-nv-opencode-secret]").first.fill(secret)
+        self.mark_panel()
+
+        seen = self.watch_setup_requests()
+        self.wait_for_guide_poll(seen)
+
+        self.assert_poll_kept_typed_input(search, secret)
+        self.assertEqual(
+            "true",
+            self.provider_option("openai").get_attribute("data-selected"),
+            "Der Poll verlor die markierte Anbieterwahl")
+        self.wait_for_setup_provider("OpenAI")
+        self.assert_no_page_errors()
+
+        # Gegenprobe: Ein echter Zustandswechsel wird weiterhin übernommen.
+        self.auth_marker.write_text("ready", encoding="utf-8")
+        self.panel().locator("[data-nv-opencode-refresh]").click()
+        self.wait_until(
+            lambda: self.panel().locator("[data-nv-opencode]").first.get_attribute(
+                "data-nv-opencode-state") == "F",
+            timeout=25,
+            message="Der Zustandswechsel nach dem Poll erreichte das Panel nicht")
+        self.wait_for_setup_provider("OpenAI")
+
+    def test_provider_choice_search_and_secret_survive_the_guide_poll_when_ready(self):
+        """Vorbedingung: Zustand F (OpenCode bereit), Karte ``provider`` sichtbar.
+
+        Aktion: im Explorer ``openai`` wählen, Suchtext und einen weiteren
+        Schlüssel eintragen und länger als ein Poll-Intervall warten.
+        Erwartung: der Poll ersetzt das Panel nicht, die Eingaben und die
+        markierte Auswahl bleiben erhalten und der Anbieterbereich nennt
+        weiterhin OpenAI. Fehlerfall: der Poll flackert auch im fertigen
+        Schritt und leert die Felder.
+        """
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.auth_marker.write_text("ready", encoding="utf-8")
+        self.post_language("en")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "F", timeout=25,
+            message="Zustand F wurde nicht erreicht")
+        self.page.locator("[data-nv-guide='provider']").wait_for(
+            state="visible", timeout=20000)
+
+        self.choose_provider("openai")
+        search = "open"
+        secret = "sk-" + "GH335" + "Ready" + "Key1234"
+        self.panel().locator("[data-nv-opencode-provider-search]").fill(search)
+        self.panel().locator("[data-nv-opencode-secret]").first.fill(secret)
+        self.mark_panel()
+
+        seen = self.watch_setup_requests()
+        self.wait_for_guide_poll(seen)
+
+        self.assert_poll_kept_typed_input(search, secret)
+        self.assertEqual(
+            "true",
+            self.provider_option("openai").get_attribute("data-selected"),
+            "Der Poll verlor die markierte Anbieterwahl im Zustand F")
+        self.wait_for_setup_provider("OpenAI")
+        self.assert_no_page_errors()
+
+    def test_each_selected_provider_gets_a_guided_setup_and_keys_accumulate(self):
+        """Vorbedingung: Zustand D, Anbieterkatalog mit OpenAI und Anthropic.
+
+        Aktion: ``openai`` wählen und dessen geführte Einrichtung prüfen und
+        speichern, danach ``anthropic`` wählen und ebenfalls speichern.
+        Erwartung: der Bereich ``data-nv-opencode-setup`` nennt den Anbieter,
+        verlinkt eine HTTPS-Dokumentation und zeigt nummerierte Schritte samt
+        Schlüsselfeld und Speichern; ``add_key`` erhält die gewählte ID; nach
+        dem zweiten Anbieter stehen beide Einträge im Tresor und als
+        vorhandene Schlüssel in der Oberfläche, auch nach dem Neuladen.
+        Fehlerfall: die Einrichtung ist nicht anbieterbezogen, speichert eine
+        feste ID oder der zweite Anbieter ersetzt den ersten.
+        """
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.post_language("en")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "D", timeout=25,
+            message="Zustand D wurde nicht erreicht")
+
+        self.choose_provider("openai")
+        self.wait_for_setup_provider("OpenAI")
+        section = self.setup_section()
+        doc_openai = self.setup_doc_href()
+        self.assertTrue(
+            doc_openai.startswith("https://"),
+            "Die Anbieter-Einrichtung verlinkt keine HTTPS-Dokumentation: "
+            + repr(doc_openai))
+        steps = section.locator("ol li")
+        self.assertGreaterEqual(
+            steps.count(), 2,
+            "Die Anbieter-Einrichtung zeigt keine nummerierten Schritte")
+        self.assertTrue(
+            (steps.first.inner_text() or "").strip(),
+            "Der erste Einrichtungsschritt ist leer")
+        self.assertGreater(
+            section.locator("[data-nv-opencode-secret]").count(), 0,
+            "Der Anbieter-Einrichtung fehlt das Schlüsselfeld")
+        self.assertGreater(
+            section.locator("[data-nv-opencode-save-key]").count(), 0,
+            "Der Anbieter-Einrichtung fehlt der Speichern-Knopf")
+
+        posts = []
+
+        def capture(request):
+            if (request.method == "POST"
+                    and request.url.endswith("/api/setup/opencode")):
+                try:
+                    posts.append(json.loads(request.post_data or "{}"))
+                except ValueError:
+                    pass
+
+        self.page.on("request", capture)
+        first_secret = "sk-" + "GH335" + "OpenAI" + "Key1234"
+        section.locator("[data-nv-opencode-secret]").first.fill(first_secret)
+        first_save = section.locator("[data-nv-opencode-save-key]").first
+        self.wait_until(
+            lambda: not first_save.is_disabled(), timeout=20,
+            message="Speichern blieb für OpenAI gesperrt")
+        first_save.click()
+        self.wait_until(
+            lambda: ((self.opencode_state().get("vault") or {})
+                     .get("selected") or {}).get("name") == "openai",
+            timeout=25,
+            message="Der OpenAI-Schlüssel wurde nicht gespeichert")
+        self.assertTrue(
+            any(post.get("action") == "add_key"
+                and post.get("provider") == "openai" for post in posts),
+            "add_key wurde nicht mit der OpenAI-ID gerufen: " + repr(posts))
+        self.assertNotIn(
+            first_secret,
+            json.dumps(self.opencode_state(), ensure_ascii=False))
+
+        self.choose_provider("anthropic")
+        self.wait_for_setup_provider("Anthropic")
+        doc_anthropic = self.setup_doc_href()
+        self.assertTrue(
+            doc_anthropic.startswith("https://"),
+            "Anthropic verlinkt keine HTTPS-Dokumentation: "
+            + repr(doc_anthropic))
+        self.assertNotEqual(
+            doc_openai, doc_anthropic,
+            "Die Einrichtung verlinkt für beide Anbieter dieselbe Dokumentation")
+
+        second_secret = "sk-" + "GH335" + "Anthropic" + "Key1234"
+        section = self.setup_section()
+        section.locator("[data-nv-opencode-secret]").first.fill(second_secret)
+        second_save = section.locator("[data-nv-opencode-save-key]").first
+        self.wait_until(
+            lambda: not second_save.is_disabled(), timeout=20,
+            message="Speichern blieb für Anthropic gesperrt")
+        second_save.click()
+        self.wait_until(
+            lambda: ((self.opencode_state().get("vault") or {})
+                     .get("selected") or {}).get("name") == "anthropic",
+            timeout=25,
+            message="Der Anthropic-Schlüssel wurde nicht gespeichert")
+
+        entries = {
+            str(entry.get("name") or "")
+            for entry in ((self.opencode_state().get("vault") or {})
+                          .get("entries") or [])
+            if isinstance(entry, dict)
+        }
+        self.assertTrue(
+            {"openai", "anthropic"} <= entries,
+            "Der Tresor verlor den ersten Anbieter: " + repr(sorted(entries)))
+        for name in ("openai", "anthropic"):
+            row = self.panel().locator(
+                "[data-nv-opencode-vault-entry='%s']" % name)
+            self.assertGreater(
+                row.count(), 0,
+                "Der vorhandene Schlüssel " + name + " fehlt in der Oberfläche")
+
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "F", timeout=25,
+            message="Nach dem Neuladen wurde F nicht erreicht")
+        for name in ("openai", "anthropic"):
+            row = self.panel().locator(
+                "[data-nv-opencode-vault-entry='%s']" % name)
+            self.wait_until(
+                lambda row=row: row.count() > 0, timeout=15,
+                message="Der Schlüssel " + name + " verschwand nach dem Neuladen")
+        self.assert_no_page_errors()
 
     def test_custom_provider_card_remains_available_in_de_and_en(self):
         """Vorbedingung: OpenCode installiert, DE und EN.

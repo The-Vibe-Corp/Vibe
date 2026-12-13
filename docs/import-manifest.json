@@ -3123,6 +3123,17 @@
    ],
    "datum": "2026-12-13",
    "grund": "GH-336 (Reaktionsschneller OpenCode-Schritt im Erststart): add_key, select_key und select_model antworten jetzt schlank mit refresh: true und ohne den vollstaendigen GET-Zustand; die Validierung prueft nur noch Anmeldung, Katalog, Tresor und hoechstens eine Modellliste, Probe, Installation und Modellauswahl entfallen. bin/web/nova-setup.js zeigt waehrend des POST sofort eine busy-Zeile mit deaktiviertem Ausloeser, meldet Erfolg vor dem Nachladen und deckt das Nachladen mit einer sichtbaren Modell-Ladezeile ab, sodass \"Keine Modelle gefunden.\" nicht aufblitzt. Neue DE/EN-Hinweise erklaeren im OpenCode-Schritt die Bedeutung der Modellwahl fuer coder, reviewer und das Standardteam und im Vibe-Agent-Schritt Modellwahl und Anlegen des zentralen Agenten. docs/features/current/ui-shell.md und docs/baseline.md beschreiben den Nachladevertrag, die Rueckmeldung und die Hinweise; die neue Ticket-Dokumentation folgt unter docs/features/GH-336.md. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-335",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "bin/web/nova.css",
+    "docs/features/current/ui-shell.md",
+    "docs/features/GH-335.md"
+   ],
+   "datum": "2026-12-13",
+   "grund": "GH-335 (Onboarding OpenCode): Der Anleitungs-Poll ersetzt nur noch die Anleitungskarte, die Anbieterwahl aktualisiert Markierung und Einrichtung ohne Panel-Neuaufbau, und ein unveraenderter GET-Zustand loest kein Rendern mehr aus; Suchtext, manuelle Anbieter-ID, Auswahl und Schluesseleingabe bleiben erhalten. In D/E/F zeigt ein anbieterbezogener Bereich Name, HTTPS-Dokumentation, nummerierte Schritte, Schluesselfeld und Speichern; add_key nutzt die gewaehlte Anbieter-ID, OAuth-Anbieter sind markiert und gespeicherte Schluessel bleiben als vorhandene Schluessel waehlbar. Ein fehlender Tresorschluessel erscheint als hervorgehobene Warnung am Anfang des Panels, blockiert das Speichern bis zum Anlegen und ersetzt den frueheren versteckten Hinweis. bin/web/nova.css gestaltet Warnung und Einrichtung bei 390 px ohne horizontales Scrollen. docs/features/current/ui-shell.md beschreibt Poll-Stabilitaet, anbieterbezogene Mehrfacheinrichtung und den Tresor-Gate. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
   }
  ],
  "files": [
@@ -3302,9 +3313,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 239824,
+   "bytes": 250373,
    "path": "bin/web/nova-setup.js",
-   "sha256": "6ec6ed7027f0f0b7fdc1bec2e7ae869edd380bcde6b810d7e88fcbdf79990022"
+   "sha256": "4d6d17469323e690b001179b1c181a4acdf305a006ad3de17e2ad587ff8f321e"
   },
   {
    "bytes": 40099,
@@ -3312,9 +3323,9 @@
    "sha256": "55de3a24ba48e7086b749f1b0bc3efffe4f95a66633dca00f3ed272e3eb0d4a1"
   },
   {
-   "bytes": 141115,
+   "bytes": 142130,
    "path": "bin/web/nova.css",
-   "sha256": "3e12480cdf7b8934dd7af033c45d6dc8e896c4ef4b4607a55b4f0a3f28be93db"
+   "sha256": "24a74f82acaaacafe3e822d46a40f4b0848a2cc3d34ed030ee6f1ddf2e570799"
   },
   {
    "bytes": 332,
