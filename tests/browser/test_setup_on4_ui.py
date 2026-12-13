@@ -93,7 +93,10 @@ class _GH292SetupBase(setup_ui.SetupUIBase):
             {"action": "select_model", "model": setup_ui.OC_FREE_MODEL},
             self.token)
         self.assertEqual(200, status, body)
-        self.assertEqual("F", json.loads(body)["state"]["state"])
+        answer = json.loads(body)
+        self.assertNotIn("state", answer)
+        self.assertIs(True, answer.get("refresh"))
+        self.assertEqual("F", self.opencode_state()["state"])
 
 
 def checksums(folder):

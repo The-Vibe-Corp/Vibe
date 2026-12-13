@@ -860,9 +860,13 @@ NV.views.setup = function setup(context, token) {
   var loading = false;
   var opencode = null;
   var opencodeLoading = false;
+  var opencodeLoadPromise = null;
   var opencodeError = '';
   var opencodeFeedback = null;
   var opencodeBusy = false;
+  /* GH-336: Nach einer schlanken Schreibantwort lädt die Oberfläche den
+     Zustand selbst nach und zeigt dabei eine sichtbare Ladezeile. */
+  var opencodeModelsLoading = false;
   var selectedProvider = 'opencode';
   /* GH-339: optionale Modellliste im OpenCode-Schritt, standardmäßig zu. */
   var opencodeModelsOpen = false;
@@ -1841,7 +1845,7 @@ NV.views.setup = function setup(context, token) {
     var save = el('button', {class: 'nv-btn nv-primary', type: 'button',
       'data-nv-opencode-save': '', 'data-nv-opencode-save-key': '',
       on: {click: function () { addOpenCodeKey(input); }}}, tr('Speichern'));
-    if (!vault.available) save.disabled = true;
+    if (!vault.available || opencodeBusy || opencodeModelsLoading) save.disabled = true;
     return el('div', {class: 'nv-opencode-key'},
       el('label', {class: 'nv-opencode-key-label'},
         el('span', {}, tr('API-Schlüssel')), input),
@@ -1932,6 +1936,10 @@ NV.views.setup = function setup(context, token) {
     var section = el('div', {class: 'nv-opencode-section',
       'data-nv-opencode-models-section': ''});
     if (!models.length) {
+      /* GH-336: Während der Nachladezeit erscheint die Ladezeile; die
+         Meldung „Keine Modelle gefunden.“ erst danach, damit sie nicht
+         fälschlich aufblitzt. */
+      if (opencodeModelsLoading) return section;
       section.append(el('p', {class: 'nv-muted'}, tr('Keine Modelle gefunden.')));
       /* Der Server bereinigt ``models_error`` bereits; er erscheint nur als
          Text im Detailbereich, nie in einem Attribut oder geloggt. */
@@ -1957,10 +1965,12 @@ NV.views.setup = function setup(context, token) {
       var modelCell = el('td', {},
         el('span', {class: 'nv-opencode-model-id'}, id));
       if (usable) {
-        modelCell.append(el('button', {class: 'nv-btn nv-opencode-select-model',
+        var choose = el('button', {class: 'nv-btn nv-opencode-select-model',
           type: 'button', 'data-nv-opencode-select-model': id,
           on: {click: function () { selectOpenCodeModel(id); }}},
-          tr('Modell wählen')));
+          tr('Modell wählen'));
+        if (opencodeBusy || opencodeModelsLoading) choose.disabled = true;
+        modelCell.append(choose);
       }
       body.append(el('tr', {class: 'nv-opencode-model-row',
         'data-nv-opencode-model-row': id,
@@ -2006,7 +2016,11 @@ NV.views.setup = function setup(context, token) {
     var section = openCodeModelTable(data);
     if (!opencodeModelsOpen) section.hidden = true;
     return el('div', {class: 'nv-opencode-section',
-      'data-nv-opencode-models-optional': ''}, toggle, section);
+      'data-nv-opencode-models-optional': ''},
+      el('p', {class: 'nv-opencode-model-help nv-muted',
+        'data-nv-opencode-model-help': ''},
+        tr('Das hier gewählte Modell wird zum Standardmodell für die Rollenagenten coder und reviewer und für das Standardteam. So arbeiten Umsetzung und Prüfung von Anfang an mit demselben Modell. Pflicht: Wähle das Modell hier, bevor du im nächsten Schritt den Vibe-Agenten anlegst.')),
+      toggle, section);
   }
 
   function openCodeTestProvider(data) {
@@ -2249,41 +2263,111 @@ NV.views.setup = function setup(context, token) {
       syncGuidePolling();
       return;
     }
-    parts = parts.concat(openCodeStateBody(data));
+    /* GH-336: Sofortige Rückmeldung direkt unter der Statusleiste, damit sie
+       auch im schmalen Viewport ohne Scrollen sichtbar ist. Die busy-Zeile
+       steht während des POST, die Ladezeile, solange der Zustand danach neu
+       geholt wird; die Erfolgsmeldung erscheint daneben. Der Block bleibt beim
+       Scrollen am oberen Rand sichtbar (CSS ``.nv-opencode-live``). */
+    var liveNodes = [];
     var feedback = openCodeFeedbackNode();
-    if (feedback) parts.push(feedback);
+    if (feedback) liveNodes.push(feedback);
+    if (opencodeBusy) {
+      liveNodes.push(el('p', {class: 'nv-opencode-busy nv-muted',
+        'data-nv-opencode-busy': '', role: 'status'},
+        tr('Wird ausgeführt …')));
+    }
+    if (opencodeModelsLoading) {
+      liveNodes.push(el('p', {class: 'nv-opencode-models-loading nv-muted',
+        'data-nv-opencode-models-loading': '', role: 'status'},
+        tr('Modelle werden geladen …')));
+    }
+    if (liveNodes.length) {
+      parts.push(el('div', {class: 'nv-opencode-feedback nv-opencode-live'}, liveNodes));
+    }
+    parts = parts.concat(openCodeStateBody(data));
     panel.replaceChildren(openCodeWrap(data, parts));
     syncGuidePolling();
   }
 
   /* ---------- ON-2: Aktionen ---------- */
-  async function loadOpenCode() {
-    if (NV.stale(token) || opencodeLoading) return;
-    opencodeLoading = true;
-    try {
-      var payload = await api('/api/setup/opencode');
-      if (NV.stale(token)) return;
-      if (payload && payload.ok !== false) {
-        opencode = payload;
-        opencodeError = '';
-        if (payload.state !== 'D') keyDraft = '';
-      } else {
-        opencodeError = tr('OpenCode-Zustand konnte nicht geladen werden.');
+  /* GH-336: Meldet, ob wirklich geladen wurde. ``false`` bedeutet, dass ein
+     anderer Ladevorgang lief und dieser Aufruf gewartet hat; der Aufrufer
+     kann danach einmal erneut lesen, statt veraltete Daten zu behalten. */
+  async function loadOpenCode(options) {
+    if (NV.stale(token)) return false;
+    if (opencodeLoading) {
+      /* Erst das laufende Laden abwarten; danach ist ``false`` eine echte
+         Auskunft und ein erneuter Aufruf liest frisch. */
+      if (opencodeLoadPromise) {
+        try {
+          await opencodeLoadPromise;
+        } catch (error) { /* der andere Aufruf behandelt seine Fehler */ }
       }
-    } catch (error) {
-      if (NV.stale(token) || (error && error.status === 403)) return;
-      opencodeError = tr('OpenCode-Zustand konnte nicht geladen werden.');
-    } finally {
-      opencodeLoading = false;
-      if (!NV.stale(token)) {
-        if (selected === 'opencode') renderOpenCodePanel();
-      }
+      return false;
     }
+    var settings = options || {};
+    opencodeLoading = true;
+    var fetched = false;
+    opencodeLoadPromise = (async function () {
+      try {
+        var payload = await api('/api/setup/opencode');
+        if (NV.stale(token)) return;
+        fetched = true;
+        if (payload && payload.ok !== false) {
+          opencode = payload;
+          opencodeError = '';
+          if (payload.state !== 'D') keyDraft = '';
+        } else {
+          opencodeError = tr('OpenCode-Zustand konnte nicht geladen werden.');
+        }
+      } catch (error) {
+        if (NV.stale(token) || (error && error.status === 403)) return;
+        /* Auch ein Fehler ist ein endgültiges Ergebnis: die bestehende
+           Fehlermeldung wird gezeigt und die Ladezeile darf verschwinden. */
+        fetched = true;
+        opencodeError = tr('OpenCode-Zustand konnte nicht geladen werden.');
+      } finally {
+        opencodeLoading = false;
+        if (!NV.stale(token) && settings.render !== false && selected === 'opencode') {
+          renderOpenCodePanel();
+        }
+      }
+    })();
+    try {
+      await opencodeLoadPromise;
+    } finally {
+      opencodeLoadPromise = null;
+    }
+    return fetched;
+  }
+
+  function openCodeRefreshAfterWrite() {
+    /* GH-336: Der Zustand wird im Hintergrund neu geholt, während die
+       Ladezeile sichtbar bleibt. Die Erfolgsmeldung ist bereits gerendert.
+       Wurde der Leseversuch wegen eines laufenden Ladevorgangs übersprungen,
+       wird nach dessen Ende genau einmal erneut gelesen; die Ladezeile
+       verschwindet erst nach dem frischen Zustand. */
+    opencodeModelsLoading = true;
+    if (selected === 'opencode') renderOpenCodePanel();
+    loadOpenCode({render: false}).then(function (fetched) {
+      if (fetched) {
+        opencodeModelsLoading = false;
+        if (!NV.stale(token) && selected === 'opencode') renderOpenCodePanel();
+        return;
+      }
+      loadOpenCode({render: false}).then(function () {
+        opencodeModelsLoading = false;
+        if (!NV.stale(token) && selected === 'opencode') renderOpenCodePanel();
+      });
+    });
   }
 
   async function openCodePost(body) {
     if (opencodeBusy || NV.stale(token)) return null;
     opencodeBusy = true;
+    /* GH-336: Sofort sichtbar machen, dass der Klick angekommen ist; der
+       vorhandene Auslöser bleibt dabei stehen und wird deaktiviert. */
+    if (selected === 'opencode') renderOpenCodePanel();
     try {
       var answer = await api('/api/setup/opencode', body);
       if (NV.stale(token)) return null;
@@ -2300,10 +2384,11 @@ NV.views.setup = function setup(context, token) {
         opencode = answer.state;
         opencodeError = '';
         if (answer.state.state !== 'D') keyDraft = '';
-      } else {
-        await loadOpenCode();
       }
-      await syncOnce();
+      /* GH-336: Fortschritt und Schrittstatus im Hintergrund nachziehen; die
+         Erfolgsmeldung des Aufrufers wartet nicht auf diese Anfrage. Der
+         Zustand selbst wird nur bei ``refresh`` (schlanke Antwort) geholt. */
+      syncOnce();
       return answer;
     } catch (error) {
       if (NV.stale(token) || (error && error.status === 403)) return null;
@@ -2315,6 +2400,7 @@ NV.views.setup = function setup(context, token) {
       return null;
     } finally {
       opencodeBusy = false;
+      if (!NV.stale(token) && selected === 'opencode') renderOpenCodePanel();
     }
   }
 
@@ -2357,6 +2443,7 @@ NV.views.setup = function setup(context, token) {
     opencodeFeedback = {kind: 'key', message: tr('Schlüssel gespeichert.')};
     if (selected === 'opencode') renderOpenCodePanel();
     toast(tr('Schlüssel gespeichert.'));
+    if (answer.refresh) openCodeRefreshAfterWrite();
   }
 
   async function createVaultKey() {
@@ -2376,6 +2463,7 @@ NV.views.setup = function setup(context, token) {
     opencodeFeedback = {kind: 'key', message: tr('Schlüssel ausgewählt.')};
     if (selected === 'opencode') renderOpenCodePanel();
     toast(tr('Schlüssel ausgewählt.'));
+    if (answer.refresh) openCodeRefreshAfterWrite();
   }
 
   async function selectOpenCodeModel(model) {
@@ -2384,6 +2472,7 @@ NV.views.setup = function setup(context, token) {
     opencodeFeedback = {kind: 'key', message: tr('Modell gespeichert.')};
     if (selected === 'opencode') renderOpenCodePanel();
     toast(tr('Modell gespeichert.'));
+    if (answer.refresh) openCodeRefreshAfterWrite();
   }
 
   async function testOpenCodeAuth() {
@@ -2446,6 +2535,9 @@ NV.views.setup = function setup(context, token) {
       'data-nv-vibe-agent-status': '', 'data-state': state},
       vibeAgentStatusText(current)));
     parts.push(el('p', {class: 'nv-muted'}, tr('Der Vibe-Agent ist der zentrale Agent für alle Projekte. Modus, Rechte und Subagenten-Freigaben setzt Vibe automatisch.')));
+    parts.push(el('p', {class: 'nv-vibe-agent-model-help nv-muted',
+      'data-nv-vibe-agent-model-help': ''},
+      tr('Wähle zuerst ein Modell und klicke dann auf „Vibe-Agent anlegen“. Als zentraler Agent plant, koordiniert und prüft er alle Projekte und kann ohne Modell nicht arbeiten. Sein Modell gilt als Standard, solange ein Projekt oder Team nichts anderes vorgibt.')));
 
     var nameInput = el('input', {type: 'text', 'data-nv-vibe-agent-name': '',
       autocomplete: 'off'});
@@ -4405,6 +4497,10 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Die Aktion ist fehlgeschlagen: {{message}}': 'The action failed: {{message}}',
       'Die Aktion ist fehlgeschlagen.': 'The action failed.',
       'Modell gespeichert.': 'Model saved.',
+      'Wird ausgeführt …': 'Working …',
+      'Modelle werden geladen …': 'Loading models …',
+      'Das hier gewählte Modell wird zum Standardmodell für die Rollenagenten coder und reviewer und für das Standardteam. So arbeiten Umsetzung und Prüfung von Anfang an mit demselben Modell. Pflicht: Wähle das Modell hier, bevor du im nächsten Schritt den Vibe-Agenten anlegst.': 'The model chosen here becomes the standard model for the coder and reviewer role agents and the default team. That way implementation and review start with the same model. Mandatory: choose the model here before you create the vibe agent in the next step.',
+      'Wähle zuerst ein Modell und klicke dann auf „Vibe-Agent anlegen“. Als zentraler Agent plant, koordiniert und prüft er alle Projekte und kann ohne Modell nicht arbeiten. Sein Modell gilt als Standard, solange ein Projekt oder Team nichts anderes vorgibt.': 'First choose a model, then create the vibe agent. As the central agent it plans, coordinates, and checks all projects and cannot work without a model. Its model is the default unless a project or team overrides it.',
       'Schlüssel gespeichert.': 'Key saved.',
       'Schlüssel ausgewählt.': 'Key selected.',
       'Unbekannter Anbieter.': 'Unknown provider.',
@@ -4772,6 +4868,10 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Die Aktion ist fehlgeschlagen: {{message}}': 'Die Aktion ist fehlgeschlagen: {{message}}',
       'Die Aktion ist fehlgeschlagen.': 'Die Aktion ist fehlgeschlagen.',
       'Modell gespeichert.': 'Modell gespeichert.',
+      'Wird ausgeführt …': 'Wird ausgeführt …',
+      'Modelle werden geladen …': 'Modelle werden geladen …',
+      'Das hier gewählte Modell wird zum Standardmodell für die Rollenagenten coder und reviewer und für das Standardteam. So arbeiten Umsetzung und Prüfung von Anfang an mit demselben Modell. Pflicht: Wähle das Modell hier, bevor du im nächsten Schritt den Vibe-Agenten anlegst.': 'Das hier gewählte Modell wird zum Standardmodell für die Rollenagenten coder und reviewer und für das Standardteam. So arbeiten Umsetzung und Prüfung von Anfang an mit demselben Modell. Pflicht: Wähle das Modell hier, bevor du im nächsten Schritt den Vibe-Agenten anlegst.',
+      'Wähle zuerst ein Modell und klicke dann auf „Vibe-Agent anlegen“. Als zentraler Agent plant, koordiniert und prüft er alle Projekte und kann ohne Modell nicht arbeiten. Sein Modell gilt als Standard, solange ein Projekt oder Team nichts anderes vorgibt.': 'Wähle zuerst ein Modell und klicke dann auf „Vibe-Agent anlegen“. Als zentraler Agent plant, koordiniert und prüft er alle Projekte und kann ohne Modell nicht arbeiten. Sein Modell gilt als Standard, solange ein Projekt oder Team nichts anderes vorgibt.',
       'Schlüssel gespeichert.': 'Schlüssel gespeichert.',
       'Schlüssel ausgewählt.': 'Schlüssel ausgewählt.',
       'Unbekannter Anbieter.': 'Unbekannter Anbieter.',

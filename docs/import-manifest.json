@@ -3110,6 +3110,19 @@
    ],
    "datum": "2026-12-12",
    "grund": "GH-320 (Pause anfordern zuruecknehmen): Der Pause-Knopf im Projektdetail ist jetzt ein Umschalter. Er sendet bei aktiver Pause action=off statt immer action=request, uebernimmt den Zustand aus pause_after der Antwort, pflegt Badge, Label (Pause anfordern/Pause aufheben), aria-pressed und data-state. Das deutsche Woerterbuch enthaelt jetzt \"Pause nach Paket aktiv\", sodass der Status im deutschen Modus nicht mehr auf Englisch zurueckfaellt. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert. Tests: tests/browser/test_project_ui.py (PauseTest)."
+  },
+  {
+   "arbeitspaket": "GH-336",
+   "dateien": [
+    "src/vibe/vibe_setup_opencode.py",
+    "bin/web/nova-setup.js",
+    "bin/web/nova.css",
+    "docs/features/current/ui-shell.md",
+    "docs/baseline.md",
+    "docs/features/GH-336.md"
+   ],
+   "datum": "2026-12-13",
+   "grund": "GH-336 (Reaktionsschneller OpenCode-Schritt im Erststart): add_key, select_key und select_model antworten jetzt schlank mit refresh: true und ohne den vollstaendigen GET-Zustand; die Validierung prueft nur noch Anmeldung, Katalog, Tresor und hoechstens eine Modellliste, Probe, Installation und Modellauswahl entfallen. bin/web/nova-setup.js zeigt waehrend des POST sofort eine busy-Zeile mit deaktiviertem Ausloeser, meldet Erfolg vor dem Nachladen und deckt das Nachladen mit einer sichtbaren Modell-Ladezeile ab, sodass \"Keine Modelle gefunden.\" nicht aufblitzt. Neue DE/EN-Hinweise erklaeren im OpenCode-Schritt die Bedeutung der Modellwahl fuer coder, reviewer und das Standardteam und im Vibe-Agent-Schritt Modellwahl und Anlegen des zentralen Agenten. docs/features/current/ui-shell.md und docs/baseline.md beschreiben den Nachladevertrag, die Rueckmeldung und die Hinweise; die neue Ticket-Dokumentation folgt unter docs/features/GH-336.md. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
   }
  ],
  "files": [
@@ -3289,9 +3302,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 232534,
+   "bytes": 239824,
    "path": "bin/web/nova-setup.js",
-   "sha256": "2ee5205673a48712fd20e11ed15cc9a8d49b339c913eaf023e5567c6e4ff6ff2"
+   "sha256": "6ec6ed7027f0f0b7fdc1bec2e7ae869edd380bcde6b810d7e88fcbdf79990022"
   },
   {
    "bytes": 40099,
@@ -3299,9 +3312,9 @@
    "sha256": "55de3a24ba48e7086b749f1b0bc3efffe4f95a66633dca00f3ed272e3eb0d4a1"
   },
   {
-   "bytes": 140795,
+   "bytes": 141115,
    "path": "bin/web/nova.css",
-   "sha256": "994e77016cf5b2bc8d5bb5cf808ab06ddc19e470fe4e9dc459a263b6c8f6e627"
+   "sha256": "3e12480cdf7b8934dd7af033c45d6dc8e896c4ef4b4607a55b4f0a3f28be93db"
   },
   {
    "bytes": 332,
@@ -3534,9 +3547,9 @@
    "sha256": "19af46fed7eb5499a2d1eca53f8abcb330c9ef5c6ed805a9618dfbf5703a65b1"
   },
   {
-   "bytes": 40434,
+   "bytes": 42782,
    "path": "src/vibe/vibe_setup_opencode.py",
-   "sha256": "97ffdfb108a0cc77b93c1004109e472293515f960d5b7e15377a20652e8298a6"
+   "sha256": "a8c9e264f55df4d97d368e9c741d94f8cdeff1c0ef3695da260da1332852add7"
   },
   {
    "bytes": 6517,

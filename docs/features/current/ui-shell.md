@@ -46,6 +46,33 @@ without a static sidebar.
   suffices for state F/`ready`, and the model list stays in the payload. The
   list is collapsed by default behind a visible *Modelle (optional)* toggle;
   provider and key management remain available in F (`GH-339`).
+- The OpenCode write actions `add_key`, `select_key`, and `select_model`
+  answer with a slim success payload (`ok`, `action`, `message`,
+  `refresh: true`, plus their action extras) and no full GET state; the client
+  re-reads `GET /api/setup/opencode` itself. `add_key` accepts providers known
+  from the harness id, the provider catalog, the `auth_list` providers, or the
+  vault selection; only when none of those knows the provider does it fall back
+  to one read of the current model list and accept a provider from there. The
+  fallback builds no full GET state (no harness probe, install view, harness
+  selection, or selected-model lookup). Error codes, vault writes, and secret
+  non-disclosure are unchanged, and the other actions keep their full-state
+  answer (`GH-336`).
+- Saving a key or choosing a model reacts immediately: the existing trigger
+  stays in place but disabled and a visible busy line (`data-nv-opencode-busy`)
+  appears while the POST runs. The success message (`Schlüssel gespeichert.` /
+  `Modell gespeichert.`) is rendered before the awaited follow-up requests; the
+  state refresh follows it and `syncOnce()` runs unawaited in the background. A
+  visible models-loading line (`data-nv-opencode-models-loading`) covers the
+  whole refresh, keeps the save and model-selection triggers disabled, and
+  *Keine Modelle gefunden.* does not appear until it is done (`GH-336`).
+- The OpenCode model section explains (`data-nv-opencode-model-help`) that a
+  model chosen here becomes the standard model for the coder and reviewer role
+  agents and the default team, and that the Vibe agent step asks for its own
+  model. The Vibe agent panel explains
+  (`data-nv-vibe-agent-model-help`) to choose a model and then create the agent,
+  why the central agent cannot work without a model, and that its model is the
+  default unless a project or team overrides it. Both texts are German and
+  English (`GH-336`).
 - The Finish step is `done` once the five required steps are done or skipped;
   it states *Die Pflichtschritte sind erledigt. Die nächsten Schritte sind
   optional.* A stored skip on Finish stays skipped. Four option buttons start

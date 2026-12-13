@@ -41,7 +41,12 @@ FAKE_VERSION = "9.8.7"
 
 # Die Attrappe ist ab Startup im PATH, liefert aber nur dann eine Version,
 # wenn der Marker existiert. So kann derselbe Server both Zustände
-# ("opencode fehlt" / "opencode bereit") hermetisch abdecken.
+# ("opencode fehlt" / "opencode bereit") hermetisch abdecken. Die Marker
+# ``VIBE_FAKE_AUTH_DELAY``/``VIBE_FAKE_MODELS_DELAY`` verzögern die beiden
+# langsamen Abfragen des Erststarts; nur die Rückmeldungs-Fälle legen sie an.
+# ``VIBE_FAKE_MODELS_FAIL`` lässt die Modellliste scheitern (leere Liste) und
+# ``VIBE_FAKE_MODELS_EXTRA`` ergänzt ein Modell, um einen frischen Nachlade-
+# stand von einer hängengebliebenen Liste zu unterscheiden.
 FAKE_OPENCODE = """#!/usr/bin/env bash
 if [ -z "${VIBE_FAKE_OPENCODE_READY:-}" ] || [ ! -f "$VIBE_FAKE_OPENCODE_READY" ]; then
   exit 127
@@ -51,6 +56,9 @@ if [ "$1" = "--version" ]; then
   exit 0
 fi
 if [ "$1" = "auth" ]; then
+  if [ -n "${VIBE_FAKE_AUTH_DELAY:-}" ] && [ -f "$VIBE_FAKE_AUTH_DELAY" ]; then
+    sleep "$(cat "$VIBE_FAKE_AUTH_DELAY")"
+  fi
   if [ -n "${VIBE_FAKE_AUTH_READY:-}" ] && [ -f "$VIBE_FAKE_AUTH_READY" ]; then
     printf '[{"provider":"opencode"}]\\n'
   else
@@ -59,7 +67,17 @@ if [ "$1" = "auth" ]; then
   exit 0
 fi
 if [ "$1" = "models" ]; then
+  if [ -n "${VIBE_FAKE_MODELS_DELAY:-}" ] && [ -f "$VIBE_FAKE_MODELS_DELAY" ]; then
+    sleep "$(cat "$VIBE_FAKE_MODELS_DELAY")"
+  fi
+  if [ -n "${VIBE_FAKE_MODELS_FAIL:-}" ] && [ -f "$VIBE_FAKE_MODELS_FAIL" ]; then
+    printf 'Modelle nicht lesbar\\n' >&2
+    exit 1
+  fi
   printf 'opencode/free-test\\nopenai/foreign-test\\n'
+  if [ -n "${VIBE_FAKE_MODELS_EXTRA:-}" ] && [ -f "$VIBE_FAKE_MODELS_EXTRA" ]; then
+    printf 'opencode/extra-test\\n'
+  fi
   exit 0
 fi
 if [ "$1" = "run" ]; then
@@ -174,6 +192,10 @@ class SetupUIBase(unittest.TestCase):
         cls.ready_marker = cls.root / "opencode.ready"
         cls.auth_marker = cls.root / "opencode.auth"
         cls.run_log = cls.root / "opencode.run.log"
+        cls.auth_delay_marker = cls.root / "opencode.auth.delay"
+        cls.models_delay_marker = cls.root / "opencode.models.delay"
+        cls.models_fail_marker = cls.root / "opencode.models.fail"
+        cls.models_extra_marker = cls.root / "opencode.models.extra"
 
         cls.port = free_port()
         cls.oc_port = free_port()
@@ -205,6 +227,10 @@ class SetupUIBase(unittest.TestCase):
                 cls.root / "home" / ".config" / "vibe" / "config.json"),
             "VIBE_FAKE_OPENCODE_READY": str(cls.ready_marker),
             "VIBE_FAKE_AUTH_READY": str(cls.auth_marker),
+            "VIBE_FAKE_AUTH_DELAY": str(cls.auth_delay_marker),
+            "VIBE_FAKE_MODELS_DELAY": str(cls.models_delay_marker),
+            "VIBE_FAKE_MODELS_FAIL": str(cls.models_fail_marker),
+            "VIBE_FAKE_MODELS_EXTRA": str(cls.models_extra_marker),
             "VIBE_FAKE_RUN_LOG": str(cls.run_log),
             "VIBE_KEYS_VAULT_KEY": base64.b64encode(b"a" * 32).decode("ascii"),
             "PATH": str(cls.bin_dir) + os.pathsep + env.get("PATH", ""),
@@ -270,6 +296,10 @@ class SetupUIBase(unittest.TestCase):
         (self.data_dir / "setup.json").unlink(missing_ok=True)
         self.ready_marker.unlink(missing_ok=True)
         self.auth_marker.unlink(missing_ok=True)
+        self.auth_delay_marker.unlink(missing_ok=True)
+        self.models_delay_marker.unlink(missing_ok=True)
+        self.models_fail_marker.unlink(missing_ok=True)
+        self.models_extra_marker.unlink(missing_ok=True)
         self.run_log.unlink(missing_ok=True)
         (self.state_dir / "keys.json").unlink(missing_ok=True)
         (self.state_dir / "vault.key").unlink(missing_ok=True)
@@ -848,6 +878,119 @@ class OpencodeStepUITest(SetupUIBase):
             "[data-nv-opencode-status] [data-state],"
             " [data-nv-opencode-status-item][data-state]")
 
+    def set_fake_delay(self, models=None, auth=None):
+        """Verzögert ``opencode models``/``auth list`` der Attrappe.
+
+        Die Marker enthalten die Wartezeit in Sekunden; ohne Marker antwortet
+        die Attrappe sofort. Nur die Rückmeldungs-Fälle legen sie an, damit
+        keine anderen Fälle langsamer laufen.
+        """
+        for marker, value in ((self.models_delay_marker, models),
+                              (self.auth_delay_marker, auth)):
+            if value is None:
+                marker.unlink(missing_ok=True)
+            else:
+                marker.write_text(str(value), encoding="utf-8")
+
+    def start_panel_sampler(self, success_text):
+        """Zeichnet alle 20 ms den Panel-Zustand für die Zeitachse auf.
+
+        Der Sampler läuft im Browser und hält auch kurze Zwischenzustände
+        fest: busy-Zeile, Ladezeile, Erfolgsmeldung, „Keine Modelle gefunden.“
+        und den Zustandsbuchstaben im Wrapper. Zu den beiden Rückmeldezeilen
+        wird zusätzlich die Lage im Viewport festgehalten, damit sichtbar
+        gezählte, aber außerhalb des Bildschirms liegende Zeilen auffallen.
+        """
+        self.page.evaluate("""(successText) => {
+          const box = () => document.querySelector(
+            "[role='tabpanel'][data-nv-setup-panel]");
+          if (window.__nvSampler) clearInterval(window.__nvSampler);
+          window.__nvSamples = [];
+          const start = performance.now();
+          const visible = (node) => !!node && node.getClientRects().length > 0;
+          const bounds = (node) => {
+            if (!visible(node)) return null;
+            const rect = node.getBoundingClientRect();
+            return {top: Math.round(rect.top), bottom: Math.round(rect.bottom),
+              left: Math.round(rect.left), right: Math.round(rect.right),
+              height: Math.round(rect.height)};
+          };
+          window.__nvSampler = setInterval(() => {
+            const panel = box();
+            const wrapper = panel && panel.querySelector("[data-nv-opencode]");
+            if (!panel || !wrapper) return;
+            const text = panel.innerText || "";
+            const save = panel.querySelector("[data-nv-opencode-save-key]");
+            const buttons = panel.querySelectorAll(
+              "[data-nv-opencode-select-model]");
+            let modelDisabled = false;
+            buttons.forEach((node) => {
+              if (node.disabled) modelDisabled = true;
+            });
+            window.__nvSamples.push({
+              t: Math.round(performance.now() - start),
+              busy: visible(panel.querySelector("[data-nv-opencode-busy]")),
+              loading: visible(
+                panel.querySelector("[data-nv-opencode-models-loading]")),
+              busyRect: bounds(panel.querySelector("[data-nv-opencode-busy]")),
+              loadingRect: bounds(
+                panel.querySelector("[data-nv-opencode-models-loading]")),
+              viewport: {width: window.innerWidth, height: window.innerHeight},
+              savePresent: !!save,
+              saveDisabled: !!save && save.disabled,
+              modelPresent: buttons.length > 0,
+              modelDisabled: modelDisabled,
+              noModels: text.indexOf("Keine Modelle gefunden.") !== -1,
+              feedback: text.indexOf(successText) !== -1,
+              state: wrapper.getAttribute("data-nv-opencode-state") || ""
+            });
+          }, 20);
+        }""", success_text)
+
+    def panel_samples(self):
+        return self.page.evaluate("() => window.__nvSamples || []")
+
+    def wait_for_sample(self, predicate, timeout=20,
+                        message="Der erwartete Zwischenzustand trat nicht auf"):
+        """Wartet auf einen aufgezeichneten Panel-Zustand."""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            for sample in self.panel_samples():
+                if predicate(sample):
+                    return sample
+            self.page.wait_for_timeout(100)
+        samples = self.panel_samples()
+        raise AssertionError(
+            message + " (aufgezeichnet: " + str(len(samples)) + " Proben; letzte: "
+            + json.dumps(samples[-1] if samples else None, ensure_ascii=False) + ")")
+
+    def assert_sample_in_viewport(self, sample, key, label):
+        """Die gemessene Zeile liegt vollständig im sichtbaren Viewport.
+
+        ``getClientRects().length > 0`` gilt auch für Zeilen weit unterhalb des
+        Bildschirms; deshalb zählt hier die Lage der Box gegen die gemessene
+        Viewport-Höhe und -Breite.
+        """
+        rect = sample.get(key)
+        self.assertIsNotNone(rect, label + " wurde nicht sichtbar gezeichnet")
+        viewport = sample.get("viewport") or {}
+        height = viewport.get("height") or 0
+        width = viewport.get("width") or 0
+        self.assertGreater(rect.get("height") or 0, 0,
+                           label + " hat keine Höhe: " + json.dumps(sample))
+        self.assertGreaterEqual(
+            rect["top"], 0,
+            label + " beginnt oberhalb des Viewports: " + json.dumps(sample))
+        self.assertLessEqual(
+            rect["bottom"], height + 1,
+            label + " endet unterhalb des Viewports: " + json.dumps(sample))
+        self.assertGreaterEqual(
+            rect["left"], 0,
+            label + " beginnt links außerhalb des Viewports: " + json.dumps(sample))
+        self.assertLessEqual(
+            rect["right"], width + 1,
+            label + " endet rechts außerhalb des Viewports: " + json.dumps(sample))
+
     def test_opencode_step_walks_a_to_d_to_f_and_keeps_the_model_list_optional(self):
         """Vorbedingung: leerer OpenCode-Schritt, DE, 1400 x 900 px.
 
@@ -960,6 +1103,517 @@ class OpencodeStepUITest(SetupUIBase):
             "Die Testanfrage startete ohne bestätigte Zustimmung")
         self.assert_no_page_errors()
 
+    def test_saving_a_key_reacts_immediately_and_loads_models_with_feedback(self):
+        """Vorbedingung: Zustand D (OpenCode bereit, kein Zugang), DE.
+
+        Aktion: ``opencode auth list`` und ``opencode models`` antworten
+        verzögert (0,5 s / 2,5 s), dann Schlüssel speichern. Erwartung: der
+        Speichern-Knopf ist während des POST gesperrt und die Zeile
+        ``data-nv-opencode-busy`` sichtbar; danach erscheint
+        ``data-nv-opencode-models-loading``, „Keine Modelle gefunden.“
+        erscheint währenddessen nicht und die Erfolgsmeldung steht schon vor
+        dem Ende des Nachladens; erst der frische Zustand F mit Modellzeilen
+        ersetzt die Ladezeile. Fehlerfall: der Klick wirkt sekundenlang
+        wirkungslos, es fehlt die Rückmeldung oder eine leere Modellliste
+        blinkt auf.
+        """
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.post_language("de")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "D", timeout=25,
+            message="Der Schlüsselbereich (Zustand D) erschien nicht")
+        self.set_fake_delay(models="2.5", auth="0.5")
+        self.start_panel_sampler("Schlüssel gespeichert.")
+
+        secret = "sk-" + "GH336" + "Save" + "Key1234"
+        self.find(*self.SECRET_INPUT).fill(secret)
+        clicked_at = time.time()
+        self.find(*self.SAVE_KEY).click()
+
+        busy = self.wait_for_sample(
+            lambda sample: sample["busy"] and sample["saveDisabled"],
+            timeout=15,
+            message="Kein sichtbarer busy-Zustand mit gesperrtem Speichern")
+        self.assertTrue(busy["savePresent"],
+                        "Der Speichern-Knopf verschwand während des POST")
+        loading = self.wait_for_sample(
+            lambda sample: sample["loading"], timeout=15,
+            message="Keine sichtbare Ladezeile data-nv-opencode-models-loading")
+        self.assertLessEqual(
+            time.time() - clicked_at, 2.5,
+            "Die Ladezeile erschien erst nach mehr als 2,5 s")
+        self.assertNotEqual("F", loading["state"],
+                            "Die Ladezeile erscheint erst mit dem fertigen Zustand")
+        self.wait_for_sample(
+            lambda sample: sample["feedback"] and sample["loading"], timeout=20,
+            message="Die Erfolgsmeldung erscheint erst nach dem Nachladen")
+        self.assertIn("Schlüssel gespeichert.",
+                      self.page.locator(
+                          "[role='tabpanel'][data-nv-setup-panel]").inner_text())
+
+        self.set_fake_delay()
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "F", timeout=30,
+            message="Nach dem Speichern wurde Zustand F nicht erreicht")
+        self.wait_until(
+            lambda: self.page.locator(
+                "[data-nv-opencode-models-loading]").count() == 0, timeout=30,
+            message="Die Ladezeile verschwand nicht nach dem Nachladen")
+        self.wait_until(
+            lambda: self.page.locator(
+                "[data-nv-opencode-model-row='%s']" % OC_FREE_MODEL).count() > 0,
+            timeout=30,
+            message="Die Modellzeilen fehlen nach dem Nachladen")
+
+        self.assertEqual(
+            0, self.page.locator("[data-nv-opencode-busy]").count(),
+            "Die busy-Zeile bleibt nach der Aktion stehen")
+        samples = self.panel_samples()
+        offenders = [sample for sample in samples
+                     if sample["loading"] and sample["noModels"]]
+        self.assertEqual(
+            [], offenders,
+            "Während des Nachladens erscheint „Keine Modelle gefunden.“: "
+            + json.dumps(offenders[:3], ensure_ascii=False))
+        panel_text = self.page.locator(
+            "[role='tabpanel'][data-nv-setup-panel]").inner_text()
+        self.assertNotIn(secret, panel_text)
+        self.assertNotIn(secret, json.dumps(self.opencode_state(), ensure_ascii=False))
+        self.assert_no_page_errors()
+
+    def test_busy_feedback_starts_before_the_saved_answer(self):
+        """Vorbedingung: Zustand D, ``opencode auth list`` wartet 0,5 s, DE.
+
+        Aktion: Schlüssel speichern, während der Sampler die Zeitachse
+        aufzeichnet. Erwartung: die busy-Zeile erscheint in einer Probe ohne
+        Erfolgsmeldung; erst eine spätere Probe trägt „Schlüssel gespeichert.“.
+        Fehlerfall: der Klick wirkt bis zur Antwort wirkungslos, die
+        Rückmeldung erscheint also nicht vor der Antwort.
+        """
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.post_language("de")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "D", timeout=25,
+            message="Der Schlüsselbereich (Zustand D) erschien nicht")
+        self.set_fake_delay(auth="0.5")
+        self.start_panel_sampler("Schlüssel gespeichert.")
+
+        secret = "sk-" + "GH336" + "Order" + "Key1234"
+        self.find(*self.SECRET_INPUT).fill(secret)
+        self.find(*self.SAVE_KEY).click()
+
+        busy = self.wait_for_sample(
+            lambda sample: sample["busy"], timeout=15,
+            message="Keine sichtbare busy-Zeile während des POST")
+        self.assertFalse(
+            busy["feedback"],
+            "Die Erfolgsmeldung stand schon in der ersten busy-Probe: "
+            + json.dumps(busy, ensure_ascii=False))
+        self.wait_for_sample(
+            lambda sample: sample["feedback"], timeout=20,
+            message="Die Erfolgsmeldung erschien nicht")
+
+        samples = self.panel_samples()
+        first_busy = min(sample["t"] for sample in samples if sample["busy"])
+        first_feedback = min(sample["t"] for sample in samples
+                             if sample["feedback"])
+        self.assertLess(
+            first_busy, first_feedback,
+            "Die busy-Zeile erscheint erst mit der Erfolgsmeldung (busy %s ms, "
+            "Meldung %s ms)" % (first_busy, first_feedback))
+
+        self.set_fake_delay()
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "F", timeout=30,
+            message="Nach dem Speichern wurde Zustand F nicht erreicht")
+        self.assert_no_page_errors()
+
+    def test_busy_and_loading_lines_are_visible_at_390px(self):
+        """Vorbedingung: Zustand F, 390 x 844 px, DE, verzögerte Antworten.
+
+        Aktion: einen zweiten Schlüssel speichern (POST 2 s, Modellliste 2,5 s)
+        und die Lage der Rückmeldezeilen im Sampler messen. Erwartung: die
+        busy-Zeile und die Ladezeile liegen während ihrer Anzeige vollständig
+        im sichtbaren Viewport, ohne dass zusätzlich gescrollt wird.
+        Fehlerfall: die Zeilen werden unterhalb des langen Zustandskörpers
+        angehängt und sind nur durch Scrollen erreichbar.
+        """
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.auth_marker.write_text("ready", encoding="utf-8")
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        self.post_language("de")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "F", timeout=25,
+            message="Der OpenCode-Schritt wurde nicht bereit")
+        self.set_fake_delay(auth="2.0", models="2.5")
+        self.start_panel_sampler("Schlüssel gespeichert.")
+
+        secret = "sk-" + "GH336" + "View" + "Key1234"
+        self.find(*self.SECRET_INPUT).fill(secret)
+        self.find(*self.SAVE_KEY).click()
+
+        busy = self.wait_for_sample(
+            lambda sample: sample["busy"], timeout=15,
+            message="Keine sichtbare busy-Zeile während des POST")
+        self.assert_sample_in_viewport(busy, "busyRect",
+                                       "Die busy-Zeile bei 390 px")
+
+        loading = self.wait_for_sample(
+            lambda sample: sample["loading"], timeout=20,
+            message="Keine sichtbare Ladezeile während des Nachladens")
+        self.assert_sample_in_viewport(loading, "loadingRect",
+                                       "Die Ladezeile bei 390 px")
+
+        self.set_fake_delay()
+        self.wait_until(
+            lambda: self.page.locator(
+                "[data-nv-opencode-models-loading]").count() == 0, timeout=30,
+            message="Die Ladezeile verschwand nicht nach dem Nachladen")
+        self.assert_no_page_errors()
+
+    def test_save_and_model_choice_are_disabled_while_the_model_list_reloads(self):
+        """Vorbedingung: Zustand F mit Modellliste, DE, verzögerte Modellliste.
+
+        Aktion: einen zweiten Schlüssel speichern und während des Nachladens
+        ein zusätzliches Modell in der Attrappe freischalten. Erwartung:
+        solange ``data-nv-opencode-models-loading`` sichtbar ist, sind der
+        Speichern-Knopf und alle Modellwahl-Knöpfe gesperrt (kein zweiter
+        Schreibvorgang); nach dem Nachladen verschwindet die Ladezeile und die
+        Tabelle zeigt die frische Liste samt neuem Modell. Fehlerfall: ein
+        zweiter Schreibvorgang startet während des Nachladens oder die
+        Oberfläche behält die alte Modellliste.
+        """
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.auth_marker.write_text("ready", encoding="utf-8")
+        self.post_language("de")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "F", timeout=25,
+            message="Der OpenCode-Schritt wurde nicht bereit")
+        toggle = self.find("[data-nv-opencode-models-toggle]")
+        if toggle.get_attribute("aria-expanded") != "true":
+            toggle.click()
+        self.assertTrue(
+            self.find("[data-nv-opencode-select-model='%s']"
+                      % OC_FREE_MODEL).is_visible(),
+            "Das nutzbare Modell ist nicht wählbar")
+        self.set_fake_delay(auth="0.3", models="2.5")
+        self.start_panel_sampler("Schlüssel gespeichert.")
+
+        secret = "sk-" + "GH336" + "Concurrency" + "Key1234"
+        self.find(*self.SECRET_INPUT).fill(secret)
+        self.find(*self.SAVE_KEY).click()
+        # Das neue Modell erscheint erst im Zustand nach dem Nachladen; die
+        # vorherige Antwort kennt es noch nicht.
+        self.models_extra_marker.write_text("extra", encoding="utf-8")
+
+        loading = self.wait_for_sample(
+            lambda sample: sample["loading"] and sample["savePresent"]
+            and sample["modelPresent"],
+            timeout=20,
+            message="Kein Ladezustand mit Speichern- und Modellwahl-Knopf")
+        self.assertTrue(
+            loading["saveDisabled"],
+            "Der Speichern-Knopf bleibt während des Nachladens aktiv: "
+            + json.dumps(loading, ensure_ascii=False))
+        self.assertTrue(
+            loading["modelDisabled"],
+            "Die Modellwahl bleibt während des Nachladens aktiv: "
+            + json.dumps(loading, ensure_ascii=False))
+
+        samples = self.panel_samples()
+        self.assertEqual(
+            [],
+            [sample for sample in samples
+             if sample["loading"] and sample["savePresent"]
+             and not sample["saveDisabled"]],
+            "Während des Nachladens kann ein zweiter Schlüssel gespeichert werden")
+        self.assertEqual(
+            [],
+            [sample for sample in samples
+             if sample["loading"] and sample["modelPresent"]
+             and not sample["modelDisabled"]],
+            "Während des Nachladens kann eine zweite Modellwahl starten")
+
+        self.set_fake_delay()
+        self.wait_until(
+            lambda: self.page.locator(
+                "[data-nv-opencode-models-loading]").count() == 0, timeout=30,
+            message="Die Ladezeile verschwand nicht nach dem Nachladen")
+        fresh_row = "[data-nv-opencode-model-row='opencode/extra-test']"
+        self.wait_until(
+            lambda: self.page.locator(fresh_row).count() > 0, timeout=30,
+            message="Die Oberfläche zeigt nach dem Nachladen nicht die frische "
+                    "Modellliste (neues Modell fehlt)")
+        rows = self.page.eval_on_selector_all(
+            "[data-nv-opencode-model-row]",
+            "nodes => nodes.map((node) => "
+            "node.getAttribute('data-nv-opencode-model-row'))")
+        fresh = self.opencode_state()
+        self.assertEqual(
+            {row["id"] for row in fresh["models"]}, set(rows),
+            "Die Oberfläche zeigt nicht die Modellliste des frischen GET-Zustands")
+        self.assertEqual(
+            "F", self.page.locator(
+                "[role='tabpanel'][data-nv-setup-panel] [data-nv-opencode]"
+            ).get_attribute("data-nv-opencode-state"),
+            "Der Zustand nach dem Nachladen ist nicht F")
+        self.assert_no_page_errors()
+
+    def test_no_models_message_is_suppressed_while_the_model_list_reloads(self):
+        """Vorbedingung: Zustand F mit verbundenem Anbieter, aber scheiternder
+        Modellliste; die Modellliste ist aufgeklappt und zeigt die Meldung.
+
+        Aktion: einen zweiten Schlüssel speichern, während die Modellliste
+        verzögert antwortet; das Scheitern wird während der Wartezeit behoben.
+        Erwartung: solange die Ladezeile sichtbar ist, erscheint „Keine Modelle
+        gefunden.“ in keiner Probe; nach dem Nachladen stehen die Modellzeilen
+        der nun erfolgreichen Liste da. Fehlerfall: die leere Liste blitzt
+        während des Nachladens als „Keine Modelle gefunden.“ auf oder die
+        Oberfläche bleibt bei der leeren Liste.
+        """
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.auth_marker.write_text("ready", encoding="utf-8")
+        self.models_fail_marker.write_text("fail", encoding="utf-8")
+        self.post_language("de")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "F", timeout=25,
+            message="Der OpenCode-Schritt wurde nicht bereit")
+        toggle = self.find("[data-nv-opencode-models-toggle]")
+        if toggle.get_attribute("aria-expanded") != "true":
+            toggle.click()
+        panel = self.page.locator("[role='tabpanel'][data-nv-setup-panel]")
+        self.wait_until(
+            lambda: "Keine Modelle gefunden." in panel.inner_text(), timeout=10,
+            message="Die Meldung der leeren Modellliste ist nicht erreichbar")
+
+        self.set_fake_delay(models="2.5")
+        self.start_panel_sampler("Schlüssel gespeichert.")
+        # Erst die Ausgangslage aufzeichnen: die Meldung ist sichtbar, weil
+        # nicht nachgeladen wird.
+        self.page.wait_for_timeout(150)
+
+        secret = "sk-" + "GH336" + "Empty" + "Key1234"
+        self.find(*self.SECRET_INPUT).fill(secret)
+        self.find(*self.SAVE_KEY).click()
+
+        self.wait_for_sample(
+            lambda sample: sample["loading"], timeout=20,
+            message="Keine sichtbare Ladezeile während des Nachladens")
+        # Der Nachladebefehl wartet noch; ab jetzt liefert die Attrappe Modelle.
+        self.models_fail_marker.unlink(missing_ok=True)
+        self.set_fake_delay()
+        self.wait_until(
+            lambda: self.page.locator(
+                "[data-nv-opencode-models-loading]").count() == 0, timeout=30,
+            message="Die Ladezeile verschwand nicht nach dem Nachladen")
+        self.wait_until(
+            lambda: self.page.locator(
+                "[data-nv-opencode-model-row='%s']" % OC_FREE_MODEL).count() > 0,
+            timeout=30,
+            message="Die Modellzeilen fehlen nach dem erfolgreichen Nachladen")
+
+        samples = self.panel_samples()
+        self.assertTrue(
+            any(sample["noModels"] and not sample["loading"]
+                for sample in samples),
+            "Die Meldung war vor dem Nachladen nicht sichtbar; die Unterdrückung "
+            "wäre nicht belegt (aufgezeichnet: " + str(len(samples)) + ")")
+        self.assertTrue(
+            any(sample["loading"] for sample in samples),
+            "Keine Lade-Probe aufgezeichnet")
+        offenders = [sample for sample in samples
+                     if sample["loading"] and sample["noModels"]]
+        self.assertEqual(
+            [], offenders,
+            "Während des Nachladens erscheint „Keine Modelle gefunden.“: "
+            + json.dumps(offenders[:3], ensure_ascii=False))
+        self.assertNotIn("Keine Modelle gefunden.", panel.inner_text())
+        self.assert_no_page_errors()
+
+    def test_selecting_a_model_shows_busy_and_saved_feedback_before_the_refresh(self):
+        """Vorbedingung: Zustand F mit nutzbarem Modell, DE.
+
+        Aktion: ``opencode models`` antwortet verzögert (2,5 s), dann ein Modell
+        wählen. Erwartung: die Modellwahl ist während des POST gesperrt und die
+        Zeile ``data-nv-opencode-busy`` sichtbar; „Modell gespeichert.“ steht
+        bereits, während die Ladezeile der Modellliste noch läuft; danach zeigt
+        der frische Zustand F das gewählte Modell. Fehlerfall: der Klick wirkt
+        wirkungslos oder die Meldung kommt erst nach dem Neuladen.
+        """
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.auth_marker.write_text("ready", encoding="utf-8")
+        self.post_language("de")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "F", timeout=25,
+            message="Der OpenCode-Schritt wurde nicht bereit")
+        toggle = self.find("[data-nv-opencode-models-toggle]")
+        if toggle.get_attribute("aria-expanded") != "true":
+            toggle.click()
+        selection = "[data-nv-opencode-select-model='%s']" % OC_FREE_MODEL
+        self.assertTrue(self.find(selection).is_visible(),
+                        "Das nutzbare Modell ist nicht wählbar")
+
+        self.set_fake_delay(models="2.5", auth="0.5")
+        self.start_panel_sampler("Modell gespeichert.")
+        self.page.locator(selection).click()
+
+        self.wait_for_sample(
+            lambda sample: sample["busy"] and sample["modelDisabled"],
+            timeout=15,
+            message="Kein sichtbarer busy-Zustand mit gesperrter Modellwahl")
+        self.wait_for_sample(
+            lambda sample: sample["feedback"] and sample["loading"], timeout=25,
+            message="Die Meldung „Modell gespeichert.“ erscheint erst nach dem Nachladen")
+
+        self.set_fake_delay()
+        self.wait_until(
+            lambda: self.opencode_state().get("model", {}).get("selected")
+            == OC_FREE_MODEL, timeout=30,
+            message="Der frische Zustand kennt die Modellwahl nicht")
+        self.wait_until(
+            lambda: self.page.locator(
+                "[data-nv-opencode-models-loading]").count() == 0, timeout=30,
+            message="Die Ladezeile verschwand nicht nach dem Nachladen")
+        self.assertEqual(
+            0, self.page.locator("[data-nv-opencode-busy]").count(),
+            "Die busy-Zeile bleibt nach der Aktion stehen")
+        samples = self.panel_samples()
+        self.assertEqual(
+            [], [sample for sample in samples
+                 if sample["loading"] and sample["noModels"]],
+            "Während des Nachladens erscheint „Keine Modelle gefunden.“")
+        self.assertIn("Modell gespeichert.", self.page.locator(
+            "[role='tabpanel'][data-nv-setup-panel]").inner_text())
+        self.assert_no_page_errors()
+
+    def test_model_choice_guidance_is_shown_in_de_and_en_at_390px(self):
+        """Vorbedingung: OpenCode bereit mit nutzbaren Modellen, 390 x 844 px.
+
+        Aktion: OpenCode-Schritt mit aufgeklappter Modellliste, dann den
+        Vibe-Agent-Schritt öffnen. Erwartung: die Erklärung zur Modellwahl
+        (``data-nv-opencode-model-help``) nennt die Rollenagenten coder und
+        reviewer und weist ausdrücklich auf die Pflicht der Modellwahl für den
+        nächsten Schritt (Vibe-Agent) hin, die Erklärung im Vibe-Agent-Schritt
+        (``data-nv-vibe-agent-model-help``) nennt Modell und Anlegen; beide sind
+        nicht leer, in DE und EN unterschiedlich und erzeugen kein
+        horizontales Scrollen. Fehlerfall: fehlende, leere, unübersetzte oder
+        die Pflicht nicht benennende Hinweise bzw. Inhalt ragt aus dem
+        Viewport.
+        """
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.auth_marker.write_text("ready", encoding="utf-8")
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        texts = {}
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                self.post_language(language)
+                self.open_setup()
+                self.select_step("opencode")
+                self.wait_until(
+                    lambda: self.opencode_state().get("state") == "F", timeout=25,
+                    message="Der OpenCode-Schritt wurde nicht bereit")
+                toggle = self.find("[data-nv-opencode-models-toggle]")
+                if toggle.get_attribute("aria-expanded") != "true":
+                    toggle.click()
+
+                model_help = self.page.locator("[data-nv-opencode-model-help]")
+                self.wait_until(
+                    lambda: model_help.count() > 0, timeout=20,
+                    message="Die Erklärung zur Modellwahl fehlt")
+                model_text = model_help.first.inner_text().strip()
+                self.assertGreater(
+                    len(model_text), 40,
+                    "Die Erklärung zur Modellwahl ist zu knapp: " + repr(model_text))
+                lowered = model_text.lower()
+                for role in ("coder", "reviewer"):
+                    self.assertIn(
+                        role, lowered,
+                        "Die Erklärung zur Modellwahl nennt " + role + " nicht: "
+                        + repr(model_text))
+                # GH-336: Die Pflicht zur Modellwahl für den nächsten Schritt
+                # muss ausdrücklich dastehen, nicht nur die Rolle des Modells.
+                if language == "de":
+                    self.assertIn(
+                        "vibe-agent", lowered,
+                        "Die Erklärung zur Modellwahl nennt den nächsten Schritt "
+                        "(Vibe-Agent) nicht: " + repr(model_text))
+                    self.assertTrue(
+                        any(token in lowered for token in
+                            ("pflicht", "muss", "nächsten schritt")),
+                        "Die Erklärung zur Modellwahl benennt die Pflicht nicht "
+                        "ausdrücklich: " + repr(model_text))
+                else:
+                    self.assertIn(
+                        "vibe agent", lowered,
+                        "The model guidance does not name the next step "
+                        "(vibe agent): " + repr(model_text))
+                    self.assertTrue(
+                        any(token in lowered for token in
+                            ("must", "mandatory", "required", "next step")),
+                        "The model guidance does not state the requirement "
+                        "explicitly: " + repr(model_text))
+                texts[language] = model_text
+
+                self.select_step("vibe_agent")
+                self.page.locator("[data-nv-vibe-agent]").wait_for(
+                    state="visible", timeout=25000)
+                agent_help = self.page.locator(
+                    "[data-nv-vibe-agent-model-help]")
+                self.wait_until(
+                    lambda: agent_help.count() > 0, timeout=20,
+                    message="Die Erklärung im Vibe-Agent-Schritt fehlt")
+                agent_text = agent_help.first.inner_text().strip()
+                self.assertGreater(
+                    len(agent_text), 40,
+                    "Die Erklärung im Vibe-Agent-Schritt ist zu knapp: "
+                    + repr(agent_text))
+                lowered_agent = agent_text.lower()
+                keyword, step = (
+                    ("modell", "anlegen") if language == "de"
+                    else ("model", "create"))
+                self.assertIn(
+                    keyword, lowered_agent,
+                    "Die Agent-Erklärung nennt das Modell nicht: " + repr(agent_text))
+                self.assertIn(
+                    step, lowered_agent,
+                    "Die Agent-Erklärung nennt den nächsten Schritt nicht: "
+                    + repr(agent_text))
+                texts[language + ":agent"] = agent_text
+
+                metrics = self.page.evaluate("""() => ({
+                  docScroll: document.documentElement.scrollWidth,
+                  docClient: document.documentElement.clientWidth,
+                  bodyScroll: document.body.scrollWidth,
+                  inner: window.innerWidth
+                })""")
+                self.assertEqual(390, metrics["inner"])
+                self.assertLessEqual(
+                    metrics["docScroll"], metrics["docClient"] + 1,
+                    "Die Erklärungen erzeugen horizontales Scrollen in " + language)
+                self.assertLessEqual(
+                    metrics["bodyScroll"], metrics["inner"] + 1,
+                    "Die Erklärungen ragen in " + language + " über den Viewport")
+        self.assertEqual(
+            ["de", "de:agent", "en", "en:agent"], sorted(texts),
+            "Beide Sprachen müssen beide Erklärungen liefern")
+        self.assertNotEqual(texts["de"], texts["en"],
+                            "Die Erklärung zur Modellwahl ist nicht übersetzt")
+        self.assertNotEqual(texts["de:agent"], texts["en:agent"],
+                            "Die Agent-Erklärung ist nicht übersetzt")
+        self.assert_no_page_errors()
+
     def test_opencode_step_texts_and_layout_in_de_and_en_at_390px(self):
         """Vorbedingung: Viewport 390 x 844 px, DE und EN.
 
@@ -1039,7 +1693,10 @@ class OpencodeStepUITest(SetupUIBase):
             {"action": "select_model", "model": OC_FREE_MODEL}, self.token,
         )
         self.assertEqual(200, status, body)
-        self.assertEqual("F", json.loads(body)["state"]["state"])
+        answer = json.loads(body)
+        self.assertNotIn("state", answer)
+        self.assertIs(True, answer.get("refresh"))
+        self.assertEqual("F", self.opencode_state()["state"])
 
         self.create_project_on_disk()
         responses.clear()

@@ -594,13 +594,33 @@ def _catalog_rows(catalog, extra_ids, connected):
     return rows
 
 
+def _auth_providers(auth):
+    """Anbieter aus der Anmeldeliste ohne leere oder fremde Einträge."""
+    return [value for value in (auth.get("providers") or []) if isinstance(value, str) and value]
+
+
+def _vault_provider(vault):
+    """Anbieter des ausgewählten Tresoreintrags, sonst eine leere Zeichenkette."""
+    selected = vault.get("selected")
+    return _text(selected.get("provider")) if isinstance(selected, dict) else ""
+
+
+def _connected_providers(auth, vault):
+    """Verbundene Anbieter nach denselben Regeln wie :func:`_access_view`."""
+    connected = set(_auth_providers(auth))
+    provider = _vault_provider(vault)
+    if provider and vault.get("available"):
+        # Ein gesperrter Tresor kann den Schlüssel nicht an den Läufer
+        # weitergeben; der Provider gilt dann nicht als verbunden.
+        connected.add(provider)
+    return connected
+
+
 def _access_view(auth, vault, models_state, catalog):
     """Anbieter, Katalog und Zugangsquelle ohne Geheimnisse."""
-    auth_providers = [
-        value for value in (auth.get("providers") or []) if isinstance(value, str) and value
-    ]
+    auth_providers = _auth_providers(auth)
     selected = vault.get("selected")
-    vault_provider = _text(selected.get("provider")) if isinstance(selected, dict) else ""
+    vault_provider = _vault_provider(vault)
     model_providers = []
     for model_id in models_state.get("models") or []:
         provider = _provider_of(model_id)
@@ -620,11 +640,7 @@ def _access_view(auth, vault, models_state, catalog):
     for provider in model_providers:
         add(provider)
 
-    connected = set(auth_providers)
-    if vault_provider and vault.get("available"):
-        # Ein gesperrter Tresor kann den Schlüssel nicht an den Läufer
-        # weitergeben; der Provider gilt dann nicht als verbunden.
-        connected.add(vault_provider)
+    connected = _connected_providers(auth, vault)
 
     catalog_rows = _catalog_rows(catalog, ids, connected)
     labels = {row["id"]: row["name"] for row in catalog_rows}
@@ -733,33 +749,46 @@ def _install_view(deps, probe):
     return {"npm": npm, "command": command, "message": message}
 
 
-def state(paths=None, deps=None):
-    """Berechnet den OpenCode-Zustand read-only (keine Schreibvorgänge)."""
-    resolved = paths or vibe_paths.current()
-    resolved_deps = _resolve_deps(resolved, deps)
-    harness = _harness_view(resolved_deps)
-    probe = _probe_view(resolved_deps, resolved)
-
+def _read_auth(resolved_deps):
+    """Liest die Anmeldeliste; ein Fehler bleibt eine leere Liste."""
     try:
         auth = _call(resolved_deps["auth_list"])
     except Exception as error:  # pylint: disable=broad-exception-caught
         auth = {"providers": [], "error": str(error), "output": ""}
     if not isinstance(auth, dict):
         auth = {"providers": [], "error": "Auth-Ausgabe unlesbar.", "output": ""}
+    return auth
 
-    vault = _vault_view(resolved_deps)
+
+def _read_models_state(resolved_deps):
+    """Liest den lokalen Modellkatalog; ein Fehler bleibt eine leere Liste."""
     try:
         models_state = _call(resolved_deps["models_state"])
     except Exception as error:  # pylint: disable=broad-exception-caught
         models_state = {"models": [], "providers": [], "stand": "", "error": str(error)}
     if not isinstance(models_state, dict):
         models_state = {"models": [], "providers": [], "stand": "", "error": ""}
+    return models_state
 
+
+def _read_catalog(resolved_deps):
+    """Liest den Anbieterkatalog; ein defekter Katalog bricht nie ab."""
     try:
-        catalog = _catalog_view(_call(resolved_deps["provider_catalog"]))
+        return _catalog_view(_call(resolved_deps["provider_catalog"]))
     except Exception:  # pylint: disable=broad-exception-caught
-        # Ein defekter Katalog darf den Erststart nie abbrechen.
-        catalog = {"providers": [], "source": "embedded"}
+        return {"providers": [], "source": "embedded"}
+
+
+def state(paths=None, deps=None):
+    """Berechnet den OpenCode-Zustand read-only (keine Schreibvorgänge)."""
+    resolved = paths or vibe_paths.current()
+    resolved_deps = _resolve_deps(resolved, deps)
+    harness = _harness_view(resolved_deps)
+    probe = _probe_view(resolved_deps, resolved)
+    auth = _read_auth(resolved_deps)
+    vault = _vault_view(resolved_deps)
+    models_state = _read_models_state(resolved_deps)
+    catalog = _read_catalog(resolved_deps)
 
     access = _access_view(auth, vault, models_state, catalog)
     connected = {row["id"] for row in access["providers"] if row.get("connected")}
@@ -865,6 +894,24 @@ def _success(name, paths, resolved_deps, message, extra=None):
     return payload
 
 
+def _write_success(name, message, extra=None):
+    """GH-336: schlanke Schreibantwort ohne vollständigen GET-Zustand.
+
+    ``refresh: true`` fordert die Oberfläche auf, den Zustand selbst neu zu
+    laden. Der frühere volle Zustand verursachte bei jedem Klick mehrere
+    Sekunden Wartezeit (Probe, ``auth list``, Modellliste).
+    """
+    payload = {
+        "ok": True,
+        "action": name,
+        "message": message,
+        "refresh": True,
+    }
+    if extra:
+        payload.update(extra)
+    return payload
+
+
 def _require_consent(body):
     """Zustimmung ist nur bei ausdrücklichem JSON-Bool ``true`` erteilt."""
     if body.get("consent") is not True:
@@ -908,9 +955,22 @@ def _action_install(paths, resolved_deps, body):
 
 def _action_add_key(paths, resolved_deps, body):
     provider = _text(body.get("provider")).strip()
-    current = state(paths, resolved_deps)
-    known = {row["id"] for row in current["access"]["providers"]}
-    known |= {row["id"] for row in current["access"]["catalog"]}
+    # GH-336: Die schnellen Quellen sind Harness, Katalog, Anmeldeliste und
+    # Tresorauswahl; für sie wird die Modellliste nie gelesen. Nur ein sonst
+    # unbekannter Anbieter löst den früheren Ausweichweg aus: genau eine
+    # Modelllistenabfrage, ohne den vollständigen GET-Zustand zu bauen.
+    auth = _read_auth(resolved_deps)
+    vault = _vault_view(resolved_deps)
+    catalog = _read_catalog(resolved_deps)
+    known = {HARNESS_ID}
+    known |= {_text(row.get("id")) for row in catalog.get("providers") or []}
+    known |= set(_auth_providers(auth))
+    vault_provider = _vault_provider(vault)
+    if vault_provider:
+        known.add(vault_provider)
+    if provider and provider not in known:
+        models_state = _read_models_state(resolved_deps)
+        known |= {_provider_of(model_id) for model_id in models_state.get("models") or []}
     if not provider or provider not in known:
         raise SetupOpenCodeError(
             400,
@@ -920,18 +980,14 @@ def _action_add_key(paths, resolved_deps, body):
     secret = body.get("secret")
     if not isinstance(secret, str) or not secret:
         raise SetupOpenCodeError(400, "invalid_secret", "Der Schlüssel darf nicht leer sein.")
-    try:
-        key = _call(resolved_deps["vault_key"])
-    except Exception:  # pylint: disable=broad-exception-caught
-        key = None
-    if not key:
+    if not vault.get("available"):
         raise SetupOpenCodeError(
             400,
             "vault_key_missing",
             "Kein Tresorschlüssel verfügbar. Richte zuerst den Schlüsseltresor ein.",
         )
 
-    existing = {entry.get("name") for entry in current["vault"]["entries"] if entry.get("name")}
+    existing = {entry.get("name") for entry in vault.get("entries") or [] if entry.get("name")}
     name = provider
     counter = 2
     while name in existing:
@@ -946,10 +1002,8 @@ def _action_add_key(paths, resolved_deps, body):
         raise SetupOpenCodeError(
             400, "key_error", "Der Schlüssel konnte nicht gespeichert werden."
         ) from error
-    return _success(
+    return _write_success(
         "add_key",
-        paths,
-        resolved_deps,
         "Schlüssel gespeichert und ausgewählt.",
         {"name": name, "provider": provider},
     )
@@ -983,15 +1037,21 @@ def _action_select_key(paths, resolved_deps, body):
         _call(resolved_deps["select_entry"], name)
     except Exception as error:  # pylint: disable=broad-exception-caught
         raise SetupOpenCodeError(400, "unknown_key", "Diesen Schlüssel gibt es nicht.") from error
-    return _success("select_key", paths, resolved_deps, "Schlüssel ausgewählt.")
+    return _write_success("select_key", "Schlüssel ausgewählt.")
 
 
 def _action_select_model(paths, resolved_deps, body):
     model = _text(body.get("model")).strip()
     if not model:
         raise SetupOpenCodeError(400, "invalid_model", "Es wurde kein Modell gewählt.")
-    current = state(paths, resolved_deps)
-    rows = {row["id"]: row for row in current["models"]}
+    # GH-336: Nur Anmeldung, Tresor und genau eine Modellliste prüfen die
+    # Nutzbarkeit; Probe, Installation, Harness-Auswahl und Modellauswahl
+    # gehören allein zur GET-Anzeige und werden hier nicht mehr aufgerufen.
+    auth = _read_auth(resolved_deps)
+    vault = _vault_view(resolved_deps)
+    models_state = _read_models_state(resolved_deps)
+    connected = _connected_providers(auth, vault)
+    rows = {row["id"]: row for row in _models_view(models_state, connected)}
     row = rows.get(model)
     if row is None:
         raise SetupOpenCodeError(400, "invalid_model", "Unbekanntes Modell: " + _short(model, 80))
@@ -1014,10 +1074,8 @@ def _action_select_model(paths, resolved_deps, body):
         ) from error
     if not isinstance(updated, list):
         updated = []
-    return _success(
+    return _write_success(
         "select_model",
-        paths,
-        resolved_deps,
         "Modell gespeichert.",
         {"updated": [str(name) for name in updated]},
     )
