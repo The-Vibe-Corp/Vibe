@@ -170,13 +170,15 @@ Jede fehlgeschlagene Zeile nennt einen Hinweis und eine kopierbare Abhilfe. Fehl
 
 ### Sicherheit (Sandbox)
 
-Der Schritt „Sicherheit (Sandbox)“ erklärt in Alltagssprache: Die Sandbox sorgt dafür, dass der KI-Agent nur im Projektordner schreiben kann; Lesen und Netzwerk bleiben erlaubt.
+Der Schritt „Sicherheit (Sandbox)“ erklärt in Alltagssprache: Die Sandbox sorgt dafür, dass der KI-Agent nur im Projektordner schreiben kann; Lesen und Netzwerk bleiben erlaubt. Ist bubblewrap vorhanden, steht dort „Sandbox verfügbar (bubblewrap ist installiert).“.
 
-- **Linux mit bubblewrap:** Projekt wählen, Zustand ansehen, „Prüfen“, „Einschalten“ oder „Ausschalten“. Die Änderung gilt nur für das gewählte Projekt (`POST /api/sandbox`).
-- **Linux ohne bubblewrap:** geführter Übergang mit dem kopierbaren Installationsbefehl der Distribution.
+- **Linux mit bubblewrap:** Projekt wählen, Zustand ansehen, „Prüfen“, „Einschalten“ oder „Ausschalten“. Die Änderung gilt nur für das gewählte Projekt (`POST /api/sandbox`). Der Schalter „Sandbox für alle Projekte einschalten“ schaltet alle vorbereiteten Projekte auf einmal (`POST /api/setup/security` mit `sandbox_all`); Demo-Projekte und noch nicht vorbereitete Projekte bleiben ausgespart. Der Zustand wird als `sandbox_default` in `<Zustand>/settings.json` gespeichert: Bei `false` erhalten neu vorbereitete Projekte `SANDBOX=off`, bei `true` bleibt der Vorlagenwert `SANDBOX=on` unverändert.
+- **Linux ohne bubblewrap:** geführter Übergang mit dem kopierbaren Installationsbefehl der Distribution. Einschalten ist erst nach der Installation möglich; Ausschalten bleibt erlaubt.
 - **Windows ohne WSL und macOS:** „Auf diesem System ist keine Sandbox verfügbar.“ mit der Empfehlung Docker, Podman oder WSL. Eine solche Plattform wird nie als „aus“ gemeldet.
 
-Ohne aktive Sandbox kann der Nutzer fortfahren, muss aber mit einem Haken bestätigen, dass Agenten ohne Schreibgrenze laufen. Die Bestätigung wird mit Zeitstempel in `<Daten>/setup.json` gespeichert und erscheint in der Kopfzeile als Warnsymbol, bis eine Sandbox aktiv ist.
+Die aufklappbare Hilfe „Mehr über die Sandbox“ erklärt die Schreibgrenze: Schreiben nur in erlaubten Ordnern, unbeschränktes Lesen, erlaubtes Netzwerk, das schreibgeschützte `.vibe` und dass die Sandbox keine vollständige Isolation ist.
+
+Ist die Sandbox nicht für alle vorbereiteten Projekte aktiv, ist der Haken „Ich verstehe, dass Agenten ohne Sandbox ohne Schreibgrenze laufen.“ mit dem Hinweis „Zustimmung erforderlich, um fortzufahren.“ Pflicht; ohne gespeicherte Zustimmung bleibt „Weiter“ gesperrt. Die Bestätigung wird mit Zeitstempel in `<Daten>/setup.json` gespeichert und erscheint in der Kopfzeile als Warnsymbol, bis eine Sandbox aktiv ist.
 
 ### Entwicklungsordner
 

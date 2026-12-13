@@ -252,6 +252,11 @@ def set_env_values(name, values, quote=True):
     project = ppath(name)
     if vibe_demo.is_demo_path(project):
         raise vibe_demo.DemoReadOnlyError(vibe_demo.READ_ONLY_MESSAGE)
+    _set_env_values_at(project, values, quote=quote)
+
+
+def _set_env_values_at(project, values, quote=True):
+    """Pfadbasierter Kern von ``set_env_values`` ohne Namenssuche und Demo-Prüfung."""
     fp = os.path.join(project, ".vibe", "project.env")
     snapshot = vibe_storage.read_snapshot(fp)
     if not snapshot.exists:
@@ -293,6 +298,38 @@ def set_env_values(name, values, quote=True):
                 lines[-1] += newline
             lines.append(line + newline)
     _write_text_atomic(fp, "".join(lines), expected=snapshot.digest)
+
+
+def apply_sandbox_default(project):
+    """Setzt den gespeicherten Sandbox-Standard auf ein vorbereitetes Projekt an (GH-337).
+
+    Der Standard ``True`` lässt die Vorlage unverändert: Neue Projekte bringen
+    ``SANDBOX=on`` bereits mit, und ein vom Nutzer ausgeschaltetes Projekt wird
+    nicht wieder eingeschaltet. Nur ``False`` schreibt ``SANDBOX=off`` in eine
+    vorhandene Projektdatei; eine fehlende Datei wird nie angelegt. Liefert
+    wahr, wenn die Datei tatsächlich geändert wurde.
+    """
+    from vibe import vibe_settings  # noqa: PLC0415 - azyklischer Importgraph
+
+    if not project or vibe_demo.is_demo_path(project):
+        return False
+    try:
+        default = vibe_settings.load(vibe_paths.current().state).get("sandbox_default")
+    except (OSError, ValueError):
+        default = True
+    if default is not False:
+        return False
+    env_path = os.path.join(project, ".vibe", "project.env")
+    if not os.path.isfile(env_path):
+        return False
+    try:
+        current = vibe_storage.read_env_file(env_path)
+    except (OSError, ValueError):
+        return False
+    if str(current.get("SANDBOX", "")).strip().lower() == "off":
+        return False
+    _set_env_values_at(project, {"SANDBOX": "off"}, quote=False)
+    return True
 
 
 def copy_tree(src, dst, name):

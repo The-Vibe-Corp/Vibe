@@ -4,12 +4,18 @@ Alle Prüfungen laufen mit temporärem HOME/VIBE/VIBE_DATA und einem eigenen
 vibe-web auf einem freien Port. Es gibt keine Netz-, Modell- oder
 Paketmanager-Aufrufe und keine echte Sandbox-Ausführung.
 
+GH-337 ergänzt den globalen Schalter für alle Projekte, die abgeleiteten
+Felder ``sandbox_all``/``consent_required`` und den gespeicherten Standard
+für neue Projekte; die Domänenfälle ersetzen Projektliste, Plattform und das
+Schreiben der Projektdatei.
+
 Aufruf: python3 -m unittest tests.unit.test_setup_security -v
 """
 
 import hashlib
 import http.client
 import json
+import shutil
 import socket
 import subprocess
 import sys
@@ -24,6 +30,7 @@ from tests.unit.test_setup import (
     NO_TOKEN,
     SECRET_PATTERNS,
     USE_TOKEN,
+    _error_code,
     _free_port,
     _is_iso_timestamp,
     _paths,
@@ -39,7 +46,12 @@ if str(SRC) not in sys.path:
 
 from vibe import (  # noqa: E402
     vibe_paths,
+    vibe_permissions,
+    vibe_projects,
+    vibe_sandbox,
+    vibe_settings,
     vibe_setup,
+    vibe_storage,
 )
 
 
@@ -184,7 +196,229 @@ class SchemaOneMigrationTest(ConsentFixture):
         self.assert_valid_checksum(stored)
 
 
-class SecurityApiTest(unittest.TestCase):
+def _call_names(calls):
+    """Projektnamen der aufgezeichneten ``sandbox_set``-Aufrufe."""
+    return [name for name, _enabled in calls]
+
+
+class SandboxAllDomainTest(unittest.TestCase):
+    """Alle Projekte auf einmal schalten und den Standard merken.
+
+    Die Projektliste, der Plattformzustand und das Schreiben der
+    Projektdatei sind ersetzt; geprüft werden Auswahl (vorbereitet, kein
+    Demo-Projekt), Zählung, Fehlercodes und die gespeicherte Voreinstellung.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root / "home").mkdir()
+        self.paths = _paths(self.root)
+        Path(self.paths.state).mkdir(parents=True, exist_ok=True)
+        self.projects = {
+            "alpha": self.make_project("alpha"),
+            "beta": self.make_project("beta"),
+            "demo-vibe": self.make_demo_project(),
+        }
+        unprepared = self.root / "fresh"
+        (unprepared / ".vibe").mkdir(parents=True)
+        self.projects["fresh"] = unprepared
+
+    def make_project(self, name):
+        project = self.root / name
+        (project / ".vibe").mkdir(parents=True)
+        (project / ".vibe" / "project.env").write_text(
+            'TYPE=generic\nSANDBOX="off"\n', encoding="utf-8")
+        return project
+
+    def make_demo_project(self):
+        project = Path(self.paths.demo_project)
+        (project / ".vibe").mkdir(parents=True)
+        (project / ".vibe" / "project.env").write_text(
+            'TYPE=generic\nSANDBOX="on"\n', encoding="utf-8")
+        (project / ".vibe" / "demo.json").write_text(
+            json.dumps({"demo": True}), encoding="utf-8")
+        return project
+
+    def env_bytes(self, name):
+        return (self.projects[name] / ".vibe" / "project.env").read_bytes()
+
+    def stored_default(self):
+        return vibe_settings.view(self.paths.state)["settings"]["sandbox_default"]
+
+    def install_patches(self, available=True):
+        """Ersetzt Projektliste, Plattform und das Schreiben der Projektdatei."""
+        calls = []
+
+        def sandbox_set(name, enabled):
+            calls.append((name, bool(enabled)))
+            return {"enabled": bool(enabled)}
+
+        def platform_state(*_args, **_kwargs):
+            return {
+                "system": "Linux",
+                "wsl": False,
+                "available": available,
+                "bwrap": "/usr/bin/bwrap" if available else None,
+                "state": "linux_bwrap" if available else "linux_no_bwrap",
+            }
+
+        for patcher in (
+            mock.patch.object(vibe_paths, "current", return_value=self.paths),
+            mock.patch.object(vibe_projects, "project_map",
+                              return_value=dict(self.projects)),
+            mock.patch.object(vibe_permissions, "sandbox_set", side_effect=sandbox_set),
+            mock.patch.object(vibe_sandbox, "platform_state", side_effect=platform_state),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return calls
+
+    def test_turning_all_on_switches_prepared_projects_and_skips_the_rest(self):
+        calls = self.install_patches()
+
+        result = vibe_setup.set_sandbox_all(True, paths=self.paths)
+
+        self.assertEqual(["alpha", "beta"], sorted(_call_names(calls)))
+        self.assertTrue(all(call[1] is True for call in calls), calls)
+        self.assertEqual(["alpha", "beta"], sorted(result["applied"]))
+        self.assertEqual([], list(result["failed"]))
+        self.assertIn("demo-vibe", result["skipped"],
+                      "Demo-Projekte werden übersprungen")
+        self.assertIn("fresh", result["skipped"],
+                      "Unvorbereitete Projekte werden übersprungen")
+        self.assertTrue(result["message"])
+        self.assertIs(True, self.stored_default())
+        self.assertFalse((self.projects["fresh"] / ".vibe" / "project.env").exists(),
+                         "Ein unvorbereitetes Projekt darf keine Projektdatei bekommen")
+
+    def test_turning_all_off_switches_projects_off_and_stores_the_default(self):
+        calls = self.install_patches()
+
+        result = vibe_setup.set_sandbox_all(False, paths=self.paths)
+
+        self.assertEqual(["alpha", "beta"], sorted(_call_names(calls)))
+        self.assertTrue(all(call[1] is False for call in calls), calls)
+        self.assertEqual(["alpha", "beta"], sorted(result["applied"]))
+        self.assertIs(False, self.stored_default())
+
+    def test_turning_all_on_is_refused_without_an_available_sandbox(self):
+        calls = self.install_patches(available=False)
+        before = self.env_bytes("alpha")
+
+        with self.assertRaises(vibe_setup.SetupError) as caught:
+            vibe_setup.set_sandbox_all(True, paths=self.paths)
+
+        self.assertEqual("sandbox_unavailable", _error_code(caught.exception))
+        self.assertEqual([], calls, "Ohne Sandbox darf kein Projekt angefasst werden")
+        self.assertEqual(before, self.env_bytes("alpha"),
+                         "Ohne Sandbox darf keine Projektdatei geschrieben werden")
+
+    def test_turning_all_off_is_still_possible_without_an_available_sandbox(self):
+        calls = self.install_patches(available=False)
+
+        result = vibe_setup.set_sandbox_all(False, paths=self.paths)
+
+        self.assertEqual(["alpha", "beta"], sorted(result["applied"]))
+        self.assertEqual(["alpha", "beta"], sorted(_call_names(calls)))
+
+    def test_a_missing_or_non_boolean_switch_is_rejected(self):
+        calls = self.install_patches()
+
+        for bad in (None, "on", 1, 0):
+            with self.subTest(enabled=bad):
+                with self.assertRaises(vibe_setup.SetupError) as caught:
+                    vibe_setup.set_sandbox_all(bad, paths=self.paths)
+                self.assertEqual("invalid_request", _error_code(caught.exception))
+
+        self.assertEqual([], calls)
+        self.assertFalse((Path(self.paths.state) / "settings.json").exists(),
+                         "Eine ungültige Anfrage darf den Standard nicht speichern")
+
+
+class ApplySandboxDefaultTest(unittest.TestCase):
+    """Neue Projekte folgen dem gespeicherten Sandbox-Standard.
+
+    Geprüft wird ausschließlich ein temporäres Projekt; der gespeicherte
+    Standard liegt im temporären Zustandsordner.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root / "home").mkdir()
+        self.paths = _paths(self.root)
+        Path(self.paths.state).mkdir(parents=True, exist_ok=True)
+        patcher = mock.patch.object(vibe_paths, "current", return_value=self.paths)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.project = self.root / "projekt"
+        (self.project / ".vibe").mkdir(parents=True)
+        self.env_file = self.project / ".vibe" / "project.env"
+
+    def write_env(self, text='TYPE=generic\nSANDBOX="on"\n'):
+        self.env_file.write_text(text, encoding="utf-8")
+
+    def save_default(self, value):
+        vibe_settings.update(self.paths.state, {"sandbox_default": value})
+
+    def stored_values(self):
+        return vibe_storage.read_env_file(str(self.env_file))
+
+    def test_the_default_sandbox_true_keeps_the_template_value(self):
+        self.write_env()
+        before = self.env_file.read_bytes()
+
+        changed = vibe_projects.apply_sandbox_default(str(self.project))
+
+        self.assertFalse(changed, "Ohne Abweichung darf nichts geschrieben werden")
+        self.assertEqual(before, self.env_file.read_bytes())
+
+    def test_the_default_sandbox_true_does_not_enable_a_disabled_project(self):
+        self.write_env('TYPE=generic\nSANDBOX="off"\n')
+        before = self.env_file.read_bytes()
+
+        changed = vibe_projects.apply_sandbox_default(str(self.project))
+
+        self.assertFalse(changed)
+        self.assertEqual(before, self.env_file.read_bytes(),
+                         "Der Standard 'an' darf ein Projekt nicht umschalten")
+
+    def test_the_default_sandbox_false_writes_sandbox_off(self):
+        self.write_env()
+        self.save_default(False)
+
+        changed = vibe_projects.apply_sandbox_default(str(self.project))
+
+        self.assertTrue(changed, "Die Änderung muss gemeldet werden")
+        values = self.stored_values()
+        self.assertEqual("off", str(values.get("SANDBOX", "")).lower())
+        self.assertEqual("generic", values.get("TYPE"),
+                         "Andere Projekteinstellungen bleiben erhalten")
+
+    def test_an_already_disabled_project_is_not_rewritten(self):
+        self.write_env('TYPE=generic\nSANDBOX="off"\n')
+        self.save_default(False)
+        before = self.env_file.read_bytes()
+
+        changed = vibe_projects.apply_sandbox_default(str(self.project))
+
+        self.assertFalse(changed)
+        self.assertEqual(before, self.env_file.read_bytes())
+
+    def test_a_project_without_project_env_stays_unprepared(self):
+        self.save_default(False)
+
+        changed = vibe_projects.apply_sandbox_default(str(self.project))
+
+        self.assertFalse(changed)
+        self.assertFalse(self.env_file.exists(),
+                         "Fehlende Projektdateien werden nicht angelegt")
+
+
+class SecurityApiServerCase(unittest.TestCase):
     """Echtes vibe-web auf eigenem Port, isoliertem VIBE und Token."""
 
     @classmethod
@@ -211,9 +445,11 @@ class SecurityApiTest(unittest.TestCase):
             VIBE_AGENTS_DIR=str(cls.home / ".config" / "opencode" / "agents"),
             VIBE_CONFIG_FILE=str(cls.home / ".config" / "vibe" / "config.json"),
             VIBE_STORAGE_LOCK_DIR=str(cls.root / "locks"),
+            VIBE_BWRAP=None,
             HOME=str(cls.home),
             PYTHONDONTWRITEBYTECODE="1",
         )
+        cls.adjust_env(env)
         cls.log_path = cls.root / "server.log"
         cls.log_file = open(cls.log_path, "w", encoding="utf-8")
         cls.proc = subprocess.Popen(
@@ -245,6 +481,10 @@ class SecurityApiTest(unittest.TestCase):
             return cls.log_path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             return ""
+
+    @classmethod
+    def adjust_env(cls, env):
+        """Unterklassen steuern die Serverumgebung (z. B. ohne bubblewrap)."""
 
     @classmethod
     def tearDownClass(cls):
@@ -283,6 +523,26 @@ class SecurityApiTest(unittest.TestCase):
         finally:
             connection.close()
 
+    def security_view(self):
+        """Aktuelle Antwort von ``GET /api/setup/security``."""
+        status, body = self.request("GET", "/api/setup/security")
+        self.assertEqual(200, status, body)
+        return json.loads(body)
+
+    def wait_for_project(self, name, timeout=15):
+        """Wartet, bis der Server ein vorbereitetes Projekt meldet (2-s-Cache)."""
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            for project in self.security_view()["projects"]:
+                if project.get("name") == name and project.get("prepared"):
+                    return project
+            time.sleep(0.2)
+        self.fail("Projekt nicht als vorbereitet erkannt: " + name)
+
+
+class SecurityApiTest(SecurityApiServerCase):
+    """Der Sicherheits-Endpunkt meldet und schaltet den Sandbox-Zustand."""
+
     def test_get_security_requires_token(self):
         status, body = self.request("GET", "/api/setup/security", token=NO_TOKEN)
 
@@ -302,15 +562,55 @@ class SecurityApiTest(unittest.TestCase):
 
         self.assertEqual(200, status, body)
         data = json.loads(body)
-        for key in ("ok", "platform", "consent", "projects"):
+        for key in ("ok", "platform", "consent", "projects", "sandbox_all",
+                    "consent_required"):
             self.assertIn(key, data)
         self.assertIsInstance(data["platform"], dict)
-        self.assertTrue({"state", "available"} <= set(data["platform"]))
+        self.assertTrue({"state", "available", "distro", "command"}
+                        <= set(data["platform"]), data["platform"])
+        self.assertIsInstance(data["platform"]["distro"], str)
+        self.assertIsInstance(data["platform"]["command"], str)
+        if data["platform"]["state"] == "linux_no_bwrap":
+            self.assertTrue(data["platform"]["command"],
+                            "Linux ohne bubblewrap braucht einen kopierbaren Befehl")
+        else:
+            self.assertEqual("", data["platform"]["command"],
+                             "Ohne Installationsbedarf bleibt der Befehl leer")
         self.assertTrue({"given", "at"} <= set(data["consent"]))
         self.assertIsInstance(data["projects"], list)
         for project in data["projects"]:
-            self.assertTrue({"name", "path", "sandbox"} <= set(project), project)
+            self.assertTrue({"name", "path", "sandbox", "prepared", "demo"}
+                            <= set(project), project)
             self.assertIsInstance(project["sandbox"], dict)
+            self.assertIsInstance(project["prepared"], bool)
+            self.assertIsInstance(project["demo"], bool)
+        sandbox_all = data["sandbox_all"]
+        self.assertTrue({"enabled", "total", "on"} <= set(sandbox_all), sandbox_all)
+        self.assertIsInstance(sandbox_all["enabled"], bool)
+        self.assertIsInstance(sandbox_all["total"], int)
+        self.assertIsInstance(sandbox_all["on"], int)
+        self.assertIsInstance(data["consent_required"], bool)
+
+    def test_get_security_counts_prepared_non_demo_projects_consistently(self):
+        data = self.security_view()
+
+        eligible = [project for project in data["projects"]
+                    if project["prepared"] and not project["demo"]]
+        enabled = [project for project in eligible if project["sandbox"]["enabled"]]
+        available = data["platform"]["available"]
+
+        self.assertEqual(
+            len(eligible), data["sandbox_all"]["total"],
+            "total zählt nur vorbereitete Nicht-Demo-Projekte: " + repr(data["projects"]))
+        self.assertEqual(len(enabled), data["sandbox_all"]["on"])
+        self.assertEqual(
+            available and bool(eligible) and len(enabled) == len(eligible),
+            data["sandbox_all"]["enabled"],
+            "enabled verlangt Plattform, Projekte und alle eingeschaltet")
+        self.assertEqual(
+            not (available and (not eligible or len(enabled) == len(eligible))),
+            data["consent_required"],
+            "Zustimmung ist nur entbehrlich, wenn alle Projekte geschützt sind")
 
     def test_acknowledge_then_revoke_round_trip(self):
         status, body = self.request("POST", "/api/setup/security", {"action": "acknowledge"})
@@ -368,6 +668,105 @@ class SecurityApiTest(unittest.TestCase):
         for label, pattern in SECRET_PATTERNS:
             with self.subTest(pattern=label):
                 self.assertIsNone(pattern.search(target.read_text(encoding="utf-8")))
+
+    def test_post_sandbox_all_rejects_a_missing_or_non_boolean_enabled(self):
+        for body in (
+            {"action": "sandbox_all"},
+            {"action": "sandbox_all", "enabled": "on"},
+            {"action": "sandbox_all", "enabled": 1},
+        ):
+            with self.subTest(body=body):
+                status, text = self.request("POST", "/api/setup/security", body)
+
+                self.assertEqual(400, status, text)
+                self.assertEqual("invalid_request", json.loads(text)["error"]["code"])
+
+    def test_post_sandbox_all_switches_every_prepared_project(self):
+        data = self.security_view()
+        if not data["platform"]["available"]:
+            self.skipTest(
+                "Ohne bubblewrap ist das Einschalten gesperrt; der 409-Fall deckt "
+                "diesen Zweig ab")
+        project = self.root / "sandboxall-proj"
+        (project / ".vibe").mkdir(parents=True)
+        env_file = project / ".vibe" / "project.env"
+        env_file.write_text('TYPE=generic\nSANDBOX="off"\n', encoding="utf-8")
+        self.addCleanup(shutil.rmtree, project, True)
+        self.addCleanup(lambda: (self.toolchain / "settings.json").unlink(missing_ok=True))
+        self.wait_for_project("sandboxall-proj")
+
+        status, text = self.request(
+            "POST", "/api/setup/security", {"action": "sandbox_all", "enabled": True})
+
+        self.assertEqual(200, status, text)
+        answer = json.loads(text)
+        for key in ("ok", "platform", "consent", "projects", "sandbox_all",
+                    "consent_required", "applied", "skipped", "failed", "message"):
+            self.assertIn(key, answer, "Die Antwort muss die volle Sicht enthalten")
+        self.assertIn("sandboxall-proj", answer["applied"])
+        self.assertEqual([], list(answer["failed"]))
+        self.assertIsInstance(answer["skipped"], list)
+        self.assertTrue(answer["message"])
+        self.assertEqual("on", str(
+            vibe_storage.read_env_file(str(env_file)).get("SANDBOX", "")).lower())
+        self.assertEqual(answer["sandbox_all"]["total"], answer["sandbox_all"]["on"])
+        self.assertTrue(answer["sandbox_all"]["enabled"])
+        self.assertFalse(answer["consent_required"],
+                         "Sind alle Projekte geschützt, entfällt die Zustimmung")
+        self.assertIs(True, vibe_settings.view(str(self.toolchain))["settings"]
+                      ["sandbox_default"])
+
+        status, text = self.request(
+            "POST", "/api/setup/security", {"action": "sandbox_all", "enabled": False})
+
+        self.assertEqual(200, status, text)
+        answer = json.loads(text)
+        self.assertIn("sandboxall-proj", answer["applied"])
+        self.assertEqual("off", str(
+            vibe_storage.read_env_file(str(env_file)).get("SANDBOX", "")).lower())
+        self.assertFalse(answer["sandbox_all"]["enabled"])
+        self.assertIs(False, vibe_settings.view(str(self.toolchain))["settings"]
+                      ["sandbox_default"])
+
+
+class SecurityUnavailableApiTest(SecurityApiServerCase):
+    """Ohne bubblewrap verweigert die API das globale Einschalten.
+
+    Der Server startet mit leerem ``PATH``; ``shutil.which`` findet damit kein
+    bubblewrap. Der Prozess selbst startet über ``sys.executable`` und braucht
+    den Suchpfad nicht.
+    """
+
+    @classmethod
+    def adjust_env(cls, env):
+        empty = Path(env["VIBE"]) / "_empty-bin"
+        empty.mkdir(exist_ok=True)
+        env["PATH"] = str(empty)
+
+    def test_get_security_reports_the_sandbox_as_unavailable(self):
+        data = self.security_view()
+
+        self.assertFalse(data["platform"]["available"])
+        self.assertIsInstance(data["platform"]["command"], str)
+        self.assertTrue(data["consent_required"],
+                        "Ohne Sandbox bleibt die Zustimmung Pflicht")
+
+    def test_post_sandbox_all_on_is_refused_and_writes_no_project_file(self):
+        project = self.root / "sandboxall-refused"
+        (project / ".vibe").mkdir(parents=True)
+        env_file = project / ".vibe" / "project.env"
+        env_file.write_text('TYPE=generic\nSANDBOX="off"\n', encoding="utf-8")
+        self.addCleanup(shutil.rmtree, project, True)
+        before = env_file.read_bytes()
+        self.wait_for_project("sandboxall-refused")
+
+        status, text = self.request(
+            "POST", "/api/setup/security", {"action": "sandbox_all", "enabled": True})
+
+        self.assertEqual(409, status, text)
+        self.assertEqual("sandbox_unavailable", json.loads(text)["error"]["code"])
+        self.assertEqual(before, env_file.read_bytes(),
+                         "Eine abgelehnte Anfrage darf keine Projektdatei schreiben")
 
 
 if __name__ == "__main__":

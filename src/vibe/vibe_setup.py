@@ -713,6 +713,70 @@ def set_sandbox_consent(given, paths=None):
     return {"ok": True, "sandbox_consent": consent}
 
 
+def set_sandbox_all(enabled, paths=None):
+    """Schaltet die Sandbox für alle vorbereiteten Projekte und merkt den Standard (GH-337).
+
+    Nur ein echter Boolean ist erlaubt. Ohne verfügbare Sandbox ist das
+    Einschalten gesperrt, Ausschalten bleibt möglich. Demo-Projekte und
+    Projekte ohne ``.vibe/project.env`` werden übersprungen, Fehler einzelner
+    Projekte brechen den Lauf nicht ab. Der gespeicherte Standard
+    ``sandbox_default`` steuert, ob neue Projekte später mit ``SANDBOX=off``
+    vorbereitet werden.
+    """
+    if not isinstance(enabled, bool):
+        raise SetupError(
+            "invalid_request",
+            "Der Sandbox-Schalter braucht den Wert true oder false.",
+        )
+    from vibe import (  # noqa: PLC0415 - Zyklus vermeiden
+        vibe_demo,
+        vibe_permissions,
+        vibe_sandbox,
+        vibe_settings,
+    )
+
+    resolved = paths or vibe_paths.current()
+    if enabled and not vibe_sandbox.platform_state().get("available"):
+        raise SetupError(
+            "sandbox_unavailable",
+            "Auf diesem System ist keine Sandbox verfügbar.",
+        )
+
+    applied, skipped, failed = [], [], []
+    for name in vibe_projects.projects():
+        try:
+            path = vibe_projects.ppath(name)
+        except (OSError, SystemExit):
+            skipped.append(name)
+            continue
+        if vibe_demo.is_demo_path(path):
+            skipped.append(name)
+            continue
+        if not os.path.isfile(os.path.join(path, ".vibe", "project.env")):
+            skipped.append(name)
+            continue
+        try:
+            vibe_permissions.sandbox_set(name, enabled)
+        except (OSError, ValueError):
+            failed.append(name)
+        else:
+            applied.append(name)
+
+    vibe_settings.update(resolved.state, {"sandbox_default": enabled})
+    if enabled:
+        message = f"Sandbox für {len(applied)} Projekt(e) eingeschaltet."
+    else:
+        message = f"Sandbox für {len(applied)} Projekt(e) ausgeschaltet."
+    if failed:
+        message += f" {len(failed)} Projekt(e) konnten nicht geändert werden."
+    return {
+        "applied": applied,
+        "skipped": skipped,
+        "failed": failed,
+        "message": message,
+    }
+
+
 def set_card(guide_id, action, paths=None):
     """Speichert den Zustand einer Übergangskarte atomar (GH-297).
 

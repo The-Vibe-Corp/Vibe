@@ -1,4 +1,4 @@
-"""GH-291 (ON-3): Browserabnahme der Assistenten-Schritte
+"""GH-291 (ON-3) und GH-337: Browserabnahme der Assistenten-Schritte
 ``Systemcheck`` und ``Sicherheit (Sandbox)``.
 
 Der Test nutzt dieselbe isolierte vibe-web-Instanz wie ``test_setup_ui``
@@ -10,7 +10,9 @@ Sandbox-Schalten.
 Die Attrappen definieren die API-Form, die die Oberfläche konsumieren muss.
 Sie enthalten bewusst mehrere alias-Felder (``command``/``remediation``,
 ``bwrap``/``sandbox_available``), damit die Tests den Vertrag und nicht eine
-bestimmte Feldwahl der Implementierung pruefen.
+bestimmte Feldwahl der Implementierung pruefen. ``sandbox_all`` und
+``consent_required`` werden wie im Vertrag aus den Attrappen-Projekten
+abgeleitet, damit die Attrappe nicht mit sich selbst inkonsistent wird.
 
 Aufruf: python3 -m unittest tests.browser.test_setup_security_ui -v
 """
@@ -25,7 +27,8 @@ from tests.browser import test_setup_ui as setup_ui
 
 class _GH291SetupBase(setup_ui.SetupUIBase):
     """Isolierte Instanz wie ``SetupUIBase``, aber ohne die geerbten ON-1/ON-2-
-    Fälle: dieses Modul enthält ausschließlich die neuen ON-3-Prüfungen."""
+    Fälle: dieses Modul enthält ausschließlich die Systemcheck- und
+    Sicherheits-Prüfungen (ON-3 und GH-337)."""
 
     test_00_fresh_install_redirects_to_setup_only_once = None
     test_new_project_enables_the_workpackage_option_on_finish = None
@@ -38,6 +41,15 @@ class _GH291SetupBase(setup_ui.SetupUIBase):
 ACK_TIME = "2026-12-11T10:11:12Z"
 
 HEADINGS = ("Pflicht", "Optional", "Required")
+
+# GH-337: feste deutsche Quelltexte und die inhaltlichen Mindestaussagen der
+# Hilfe. Die englischen Fassungen sind nicht wörtlich vorgegeben; geprüft wird
+# deshalb über Begriffe, nicht über eine bestimmte Formulierung.
+TOGGLE_DE = "Sandbox für alle Projekte einschalten"
+CONSENT_REQUIRED_DE = "Zustimmung erforderlich, um fortzufahren."
+HELP_SUMMARY_DE = "Mehr über die Sandbox"
+HELP_INSIGHTS_DE = ("schreib", "lesen", "netzwerk", ".vibe", "isolation")
+HELP_INSIGHTS_EN = ("writ", "read", "network", ".vibe", "isolation")
 
 
 # ---------------------------------------------------------------------------
@@ -83,7 +95,8 @@ def security_payload(platform="linux", bwrap=True, distro="fedora",
     Die verschachtelte Form (``platform``/``consent``/``projects[].sandbox``)
     entspricht dem API-Vertrag der Unit-Tests; flache Aliasfelder bleiben
     erhalten, damit die Oberfläche nicht auf eine bestimmte Lesart festgelegt
-    wird.
+    wird. ``sandbox_all`` und ``consent_required`` werden wie im Vertrag aus
+    den Projekten abgeleitet; ``command`` ist nur ohne bubblewrap gesetzt.
     """
     state = {
         "linux": "linux_bwrap" if bwrap else "linux_no_bwrap",
@@ -96,6 +109,7 @@ def security_payload(platform="linux", bwrap=True, distro="fedora",
         "darwin": "Darwin", "macos": "Darwin",
     }.get(platform, platform)
     available = state == "linux_bwrap"
+    command = package_command if state == "linux_no_bwrap" else ""
 
     shaped_projects = []
     for project in projects or []:
@@ -106,11 +120,13 @@ def security_payload(platform="linux", bwrap=True, distro="fedora",
         shaped_projects.append({
             "name": project.get("name", ""),
             "path": project.get("path", ""),
-            "sandbox": sandbox,
+            "sandbox": dict(sandbox),
+            "prepared": bool(project.get("prepared", True)),
+            "demo": bool(project.get("demo", False)),
         })
 
     consent = {"given": acknowledged is not None, "at": acknowledged}
-    return {
+    payload = {
         "ok": True,
         "platform": {
             "system": system,
@@ -120,8 +136,8 @@ def security_payload(platform="linux", bwrap=True, distro="fedora",
             "state": state,
             "os": platform,
             "distro": distro,
-            "command": package_command,
-            "remediation": package_command,
+            "command": command,
+            "remediation": command,
         },
         "platform_state": state,
         "os": platform,
@@ -133,16 +149,45 @@ def security_payload(platform="linux", bwrap=True, distro="fedora",
         "acknowledged_at": acknowledged,
         "projects": shaped_projects,
         "selected": selected,
-        "package_command": package_command,
-        "command": package_command,
-        "remediation": package_command,
+        "package_command": command,
+        "command": command,
+        "remediation": command,
     }
+    update_sandbox_summary(payload)
+    return payload
+
+
+def sandbox_summary(payload):
+    """``sandbox_all``/``consent_required`` wie im API-Vertrag ableiten."""
+    eligible = [project for project in payload.get("projects") or []
+                if project.get("prepared") and not project.get("demo")]
+    total = len(eligible)
+    on = len([project for project in eligible if project["sandbox"].get("enabled")])
+    available = bool((payload.get("platform") or {}).get("available"))
+    sandbox_all = {
+        "enabled": available and total > 0 and on == total,
+        "total": total,
+        "on": on,
+    }
+    consent_required = not (available and (total == 0 or on == total))
+    return sandbox_all, consent_required
+
+
+def update_sandbox_summary(payload):
+    """Aktualisiert die abgeleiteten Felder nach einer Änderung der Attrappe."""
+    payload["sandbox_all"], payload["consent_required"] = sandbox_summary(payload)
+    return payload
 
 
 def mock_security(page, initial):
-    """Fängt GET/POST ``/api/setup/security`` ab und merkt sich Acknowledge."""
+    """Fängt GET/POST ``/api/setup/security`` ab.
+
+    ``acknowledge``/``revoke`` ändern nur die Zustimmung. ``sandbox_all``
+    schaltet alle vorbereiteten Nicht-Demo-Projekte der Attrappe und antwortet
+    mit der vollen Sicht plus ``applied``/``skipped``/``failed``/``message``.
+    """
     posts = []
-    current = dict(initial)
+    current = json.loads(json.dumps(initial))
 
     def handler(route, request):
         if request.method == "POST":
@@ -152,20 +197,32 @@ def mock_security(page, initial):
                 body = {}
             posts.append(body)
             action = body.get("action")
+            answer = {"ok": True, "action": action, "message": "vom Test beantwortet"}
             if action == "acknowledge":
                 current["consent"] = {"given": True, "at": ACK_TIME}
                 current["acknowledged_at"] = ACK_TIME
+                answer.update(consent=current["consent"],
+                              acknowledged_at=ACK_TIME, state=current)
             elif action == "revoke":
                 current["consent"] = {"given": False, "at": None}
                 current["acknowledged_at"] = None
+                answer.update(consent=current["consent"],
+                              acknowledged_at=None, state=current)
+            elif action == "sandbox_all":
+                enabled = body.get("enabled") is True
+                applied, skipped = [], []
+                for project in current["projects"]:
+                    if project.get("prepared") and not project.get("demo"):
+                        project["sandbox"] = {"state": "on" if enabled else "off",
+                                              "enabled": enabled}
+                        applied.append(project["name"])
+                    else:
+                        skipped.append(project["name"])
+                update_sandbox_summary(current)
+                answer.update(current)
+                answer.update(applied=applied, skipped=skipped, failed=[])
             route.fulfill(status=200, content_type="application/json",
-                          body=json.dumps({
-                              "ok": True,
-                              "action": action,
-                              "consent": current["consent"],
-                              "acknowledged_at": current["acknowledged_at"],
-                              "state": current,
-                          }, ensure_ascii=False))
+                          body=json.dumps(answer, ensure_ascii=False))
             return
         route.fulfill(status=200, content_type="application/json",
                       body=json.dumps(current, ensure_ascii=False))
@@ -729,8 +786,9 @@ class SecurityStepUITest(_GH291SetupBase):
         Aktion: Zustimmungs-Haken setzen und wieder entfernen. Erwartung:
         Haken sendet ``acknowledge``, zeigt einen Zeitstempel und macht
         ``[data-nv-sandbox-warning]`` im Header sichtbar; Abhaken sendet
-        ``revoke`` und verbirgt die Warnung. Ohne Sandbox bleibt der
-        Fortgang moeglich (der Haken ist kein blockierender Dialog).
+        ``revoke`` und verbirgt die Warnung. Die Zustimmung ist Pflicht: ohne
+        sie bleibt "Weiter" gesperrt und wird erst mit der Zustimmung frei,
+        nach dem Widerruf wieder gesperrt.
         """
         self.post_language("de")
         payload = security_payload(platform="windows", wsl=False, bwrap=False,
@@ -746,6 +804,9 @@ class SecurityStepUITest(_GH291SetupBase):
         self.assertFalse(
             warning.count() and warning.first.is_visible(),
             "Die Header-Warnung ist ohne Zustimmung bereits sichtbar")
+        continue_button = self.page.locator("[data-nv-security-continue]")
+        self.assertTrue(continue_button.is_disabled(),
+                        "Ohne Zustimmung muss 'Weiter' gesperrt sein")
 
         consent = find_visible(
             self.page,
@@ -765,6 +826,10 @@ class SecurityStepUITest(_GH291SetupBase):
             timeout=15, message="Die Header-Warnung wurde nicht sichtbar")
         self.assertIn("2026", panel.inner_text() or "",
                       "Der Zeitstempel der Zustimmung fehlt im Panel")
+        self.wait_until(
+            lambda: not continue_button.is_disabled(),
+            timeout=15,
+            message="Mit gespeicherter Zustimmung bleibt 'Weiter' gesperrt")
 
         consent.uncheck()
         self.wait_until(
@@ -774,13 +839,284 @@ class SecurityStepUITest(_GH291SetupBase):
         self.wait_until(
             lambda: warning.count() == 0 or not warning.first.is_visible(),
             timeout=15, message="Die Header-Warnung blieb nach revoke sichtbar")
+        self.wait_until(
+            lambda: continue_button.is_disabled(),
+            timeout=15, message="Nach dem Widerruf muss 'Weiter' wieder gesperrt sein")
+        self.assert_no_page_errors()
+
+    def test_security_shows_availability_and_an_expandable_help(self):
+        """Vorbedingung: Linux mit bubblewrap, DE und EN.
+
+        Aktion: Sicherheitsschritt oeffnen und die Hilfe aufklappen. Erwartung:
+        die Verfuegbarkeitszeile erscheint statt eines "nicht verfuegbar"-
+        Banners; die Hilfe ist ein zugeklapptes <details> mit der Ueberschrift
+        "Mehr über die Sandbox" und nennt Schreibgrenze, unbeschraenktes
+        Lesen, Netzwerk, das schreibgeschuetzte .vibe und die Grenze der
+        Isolation in beiden Sprachen.
+        """
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                self.post_language(language)
+                mock_security(self.page, security_payload(
+                    projects=[{"name": "alpha", "sandbox": "off"}]))
+                mock_sandbox(self.page)
+                self.open_security()
+                panel = self.panel()
+
+                find_visible(self.page, "[data-nv-sandbox-available]")
+                self.assertEqual(
+                    0, panel.locator("[data-nv-sandbox-unavailable]").count(),
+                    "Die verfuegbare Sandbox zeigt kein 'nicht verfuegbar'-Banner")
+                self.assertEqual(
+                    0, panel.locator("[data-nv-sandbox-guide]").count(),
+                    "Mit bubblewrap braucht es keine Installationsanleitung")
+
+                help_node = panel.locator("[data-nv-sandbox-help]")
+                self.assertEqual(1, help_node.count(), "Die Hilfe fehlt")
+                self.assertEqual(
+                    "DETAILS", help_node.evaluate("node => node.tagName"),
+                    "Die Hilfe muss aufklappbar sein")
+                self.assertFalse(help_node.evaluate("node => node.open"),
+                                 "Die Hilfe ist ohne Zutun bereits aufgeklappt")
+                summary = panel.locator("[data-nv-sandbox-help] summary")
+                self.assertEqual(1, summary.count(),
+                                 "Die Hilfe braucht eine Zusammenfassung")
+                summary_text = summary.inner_text() or ""
+                if language == "de":
+                    self.assertIn(HELP_SUMMARY_DE, summary_text)
+                else:
+                    self.assertRegex(summary_text.lower(), r"sandbox",
+                                     "Die EN-Ueberschrift nennt die Sandbox nicht")
+                    self.assertNotIn(HELP_SUMMARY_DE, summary_text,
+                                     "Die Ueberschrift wurde nicht uebersetzt")
+
+                summary.click()
+                self.wait_until(
+                    lambda: help_node.evaluate("node => node.open"),
+                    timeout=10, message="Die Hilfe laesst sich nicht aufklappen")
+                text = (help_node.inner_text() or "").lower()
+                for phrase in (HELP_INSIGHTS_DE if language == "de"
+                               else HELP_INSIGHTS_EN):
+                    self.assertIn(phrase, text,
+                                  "Der Hinweis fehlt in der Hilfe: " + phrase)
+        self.assert_no_page_errors()
+
+    def test_security_global_toggle_switches_all_projects(self):
+        """Vorbedingung: Linux mit bwrap, zwei Projekte ohne Sandbox.
+
+        Aktion: globalen Schalter setzen und wieder entfernen. Erwartung: der
+        Schalter ist ein Kaestchen mit der Beschriftung "Sandbox für alle
+        Projekte einschalten", sendet ``sandbox_all`` mit dem neuen Zustand und
+        zeigt nach der Antwort alle Projekte eingeschaltet.
+        """
+        self.post_language("de")
+        posts = mock_security(self.page, security_payload(
+            projects=[{"name": "alpha", "sandbox": "off", "state": "off"},
+                      {"name": "beta", "sandbox": "off", "state": "off"}]))
+        mock_sandbox(self.page)
+        self.open_security()
+        panel = self.panel()
+        self.wait_until(
+            lambda: all(name in (panel.inner_text() or "")
+                        for name in ("alpha", "beta")),
+            timeout=15, message="Die Projektliste fehlt im Sicherheitsschritt")
+
+        toggle = find_visible(self.page, "[data-nv-sandbox-all]")
+        self.assertEqual("checkbox", toggle.get_attribute("type"),
+                         "Der globale Schalter ist kein Kaestchen")
+        self.assertIn(TOGGLE_DE, panel.inner_text() or "",
+                      "Die Beschriftung des globalen Schalters fehlt")
+        self.assertFalse(toggle.is_checked(),
+                         "Der globale Schalter ist ohne Sandbox vorab gesetzt")
+        self.assertFalse(toggle.is_disabled())
+
+        toggle.check()
+        self.wait_until(
+            lambda: any(post.get("action") == "sandbox_all"
+                        and post.get("enabled") is True for post in posts),
+            timeout=15, message="Der globale Schalter sendete kein sandbox_all: "
+            + repr(posts))
+        self.wait_until(
+            lambda: toggle.is_checked(),
+            timeout=15, message="Der Schalter bleibt nach dem Einschalten ungesetzt")
+        self.assertIn("eingeschaltet", panel.inner_text() or "",
+                      "Die Projekte zeigen nach dem Einschalten keinen Schutz")
+
+        toggle.uncheck()
+        self.wait_until(
+            lambda: any(post.get("action") == "sandbox_all"
+                        and post.get("enabled") is False for post in posts),
+            timeout=15, message="Das Ausschalten sendete kein sandbox_all: "
+            + repr(posts))
+        self.wait_until(
+            lambda: not toggle.is_checked(),
+            timeout=15, message="Der Schalter bleibt nach dem Ausschalten gesetzt")
+        self.assert_no_page_errors()
+
+    def test_security_global_toggle_is_disabled_without_platform_or_projects(self):
+        """Vorbedingung: Windows ohne WSL sowie Linux ohne Projekte.
+
+        Aktion: Sicherheitsschritt oeffnen. Erwartung: der globale Schalter ist
+        vorhanden, aber deaktiviert, weil die Plattform keine Sandbox bietet
+        oder es kein Projekt zu schalten gibt.
+        """
+        cases = (
+            ("windows", security_payload(
+                platform="windows", wsl=False, bwrap=False,
+                projects=[{"name": "alpha", "sandbox": "off"}])),
+            ("linux_ohne_projekte", security_payload(projects=[])),
+        )
+        for label, payload in cases:
+            with self.subTest(case=label):
+                self.post_language("de")
+                mock_security(self.page, payload)
+                mock_sandbox(self.page)
+                self.open_security()
+                panel = self.panel()
+                self.wait_until(
+                    lambda: "Sandbox" in (panel.inner_text() or ""),
+                    timeout=15, message="Der Sicherheitsschritt blieb leer")
+                toggle = find_visible(self.page, "[data-nv-sandbox-all]")
+                self.assertTrue(
+                    toggle.is_disabled(),
+                    "Ohne Plattform oder Projekt darf der globale Schalter "
+                    "nicht bedienbar sein: " + label)
+        self.assert_no_page_errors()
+
+    def test_security_consent_is_required_before_continuing(self):
+        """Vorbedingung: keine Sandbox verfuegbar, keine Zustimmung, DE und EN.
+
+        Aktion: Sicherheitsschritt oeffnen und die Zustimmung setzen. Erwartung:
+        der Hinweis "Zustimmung erforderlich, um fortzufahren." (EN uebersetzt)
+        und der Haken sind sichtbar, "Weiter" ist gesperrt, bis die Zustimmung
+        gespeichert ist; danach ist der Knopf frei.
+        """
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                self.post_language(language)
+                posts = mock_security(self.page, security_payload(
+                    platform="windows", wsl=False, bwrap=False, projects=[],
+                    acknowledged=None))
+                mock_sandbox(self.page)
+                self.open_security()
+                panel = self.panel()
+                self.wait_until(
+                    lambda: "Sandbox" in (panel.inner_text() or ""),
+                    timeout=15, message="Der Sicherheitsschritt blieb leer")
+                hint = find_visible(self.page, "[data-nv-sandbox-consent-required]")
+                consent = find_visible(self.page, "[data-nv-sandbox-consent]")
+                continue_button = self.page.locator("[data-nv-security-continue]")
+
+                self.assertFalse(consent.is_checked())
+                self.assertTrue(continue_button.is_disabled(),
+                                "Ohne Zustimmung darf 'Weiter' nicht frei sein")
+                if language == "de":
+                    self.assertIn(CONSENT_REQUIRED_DE, panel.inner_text() or "",
+                                  "Der Pflicht-Hinweis fehlt")
+                else:
+                    hint_text = hint.inner_text() or ""
+                    self.assertRegex(
+                        hint_text.lower(),
+                        r"(consent|agreement).*(required|needed)"
+                        r"|(required|needed).*(consent|agreement|continue)",
+                        "Der EN-Pflicht-Hinweis fehlt: " + repr(hint_text))
+                    self.assertNotIn(CONSENT_REQUIRED_DE, hint_text,
+                                     "Der Hinweis wurde nicht uebersetzt")
+
+                consent.check()
+                self.wait_until(
+                    lambda: any(post.get("action") == "acknowledge"
+                                for post in posts),
+                    timeout=15, message="Die Zustimmung wurde nicht gespeichert")
+                self.wait_until(
+                    lambda: not continue_button.is_disabled(),
+                    timeout=15,
+                    message="Mit gespeicherter Zustimmung bleibt 'Weiter' gesperrt")
+        self.assert_no_page_errors()
+
+    def test_security_continue_is_free_when_all_projects_are_sandboxed(self):
+        """Vorbedingung: Linux mit bwrap, das einzige Projekt ist geschuetzt.
+
+        Aktion: Sicherheitsschritt oeffnen. Erwartung: keine Zustimmung
+        erforderlich, also kein Haken und kein Pflicht-Hinweis; "Weiter" ist
+        sofort frei und der globale Schalter zeigt den geschuetzten Zustand.
+        """
+        self.post_language("de")
+        mock_security(self.page, security_payload(
+            projects=[{"name": "alpha", "sandbox": "on"}]))
+        mock_sandbox(self.page)
+        self.open_security()
+        panel = self.panel()
+        self.wait_until(
+            lambda: "alpha" in (panel.inner_text() or ""),
+            timeout=15, message="Das Projekt fehlt im Sicherheitsschritt")
+
+        self.assertEqual(
+            0, panel.locator("[data-nv-sandbox-consent]").count(),
+            "Sind alle Projekte geschuetzt, entfaellt die Zustimmung")
+        self.assertEqual(
+            0, panel.locator("[data-nv-sandbox-consent-required]").count())
+        self.assertFalse(
+            self.page.locator("[data-nv-security-continue]").is_disabled(),
+            "'Weiter' muss ohne Pflicht-Zustimmung frei sein")
+        toggle = find_visible(self.page, "[data-nv-sandbox-all]")
+        self.assertTrue(toggle.is_checked(),
+                        "Der globale Schalter zeigt den geschuetzten Zustand nicht")
+        self.assert_no_page_errors()
+
+    def test_security_install_guide_only_appears_on_linux_without_bwrap(self):
+        """Vorbedingung: Linux ohne bwrap, Windows ohne WSL und macOS.
+
+        Aktion: Sicherheitsschritt oeffnen. Erwartung: nur Linux ohne bwrap
+        zeigt die Anleitung mit kopierbarem Befehl; Windows und macOS zeigen
+        sie nicht und nennen auch keinen Installationsbefehl.
+        """
+        cases = (
+            ("linux_no_bwrap", security_payload(
+                bwrap=False, distro="fedora", projects=[],
+                package_command="sudo dnf install -y bubblewrap")),
+            ("windows", security_payload(
+                platform="windows", wsl=False, bwrap=False, projects=[],
+                distro="fedora")),
+            ("macos", security_payload(
+                platform="macos", bwrap=False, projects=[], distro="fedora")),
+        )
+        for label, payload in cases:
+            with self.subTest(case=label):
+                self.post_language("de")
+                mock_security(self.page, payload)
+                mock_sandbox(self.page)
+                self.open_security()
+                panel = self.panel()
+                self.wait_until(
+                    lambda: "Sandbox" in (panel.inner_text() or ""),
+                    timeout=15, message="Der Sicherheitsschritt blieb leer")
+                self.assertEqual(
+                    0, panel.locator("[data-nv-sandbox-available]").count(),
+                    "Ohne verfuegbare Sandbox darf keine Verfuegbarkeitszeile "
+                    "erscheinen: " + label)
+                guide = panel.locator("[data-nv-sandbox-guide]")
+                if label == "linux_no_bwrap":
+                    self.assertEqual(1, guide.count(),
+                                     "Die Installationsanleitung fehlt")
+                    code = find_code(self.page, "sudo dnf install -y bubblewrap")
+                    self.assertTrue(has_copy_button(code),
+                                    "Der Befehl ist nicht kopierbar")
+                else:
+                    self.assertEqual(
+                        0, guide.count(),
+                        "Nur Linux ohne bubblewrap zeigt eine Anleitung: " + label)
+                    self.assertNotIn(
+                        "sudo dnf install -y bubblewrap", panel.inner_text() or "",
+                        "Ohne Linux/bubblewrap darf kein Paketbefehl erscheinen")
         self.assert_no_page_errors()
 
     def test_security_layout_at_390px_in_de_and_en(self):
         """Vorbedingung: Viewport 390 x 844 px, zwei Projekte, DE und EN.
 
-        Aktion: Sicherheitsschritt oeffnen. Erwartung: Erklaerung und
-        Projektauswahl sichtbar, kein horizontales Seiten-Scrollen.
+        Aktion: Sicherheitsschritt oeffnen und die Hilfe aufklappen. Erwartung:
+        Erklaerung, Projektauswahl, globaler Schalter, Hilfe und Zustimmung
+        bleiben sichtbar und scrollen nicht horizontal.
         """
         self.page.set_viewport_size({"width": 390, "height": 844})
         for language in ("de", "en"):
@@ -800,6 +1136,14 @@ class SecurityStepUITest(_GH291SetupBase):
                     timeout=15, message="Die Projekte fehlen in " + language)
                 self.assertIn("Sandbox", panel.inner_text() or "",
                               "Die Erklärung fehlt in " + language)
+                find_visible(self.page, "[data-nv-sandbox-all]")
+                find_visible(self.page, "[data-nv-sandbox-consent]")
+                help_node = panel.locator("[data-nv-sandbox-help]")
+                self.assertEqual(1, help_node.count(),
+                                 "Die Hilfe fehlt in " + language)
+                if not help_node.evaluate("node => node.open"):
+                    help_node.locator("summary").click()
+                self.assert_no_page_errors()
                 assert_no_horizontal_scroll(self, language)
         self.assert_no_page_errors()
 

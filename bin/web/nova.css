@@ -3235,6 +3235,24 @@ html[data-animations="on"] .nv-chat-panel {
 .nv-security-project-state { color: var(--nv-muted); font-size: 0.8125rem; overflow-wrap: anywhere; }
 .nv-security-consent-line { display: flex; gap: var(--nv-space-2); align-items: flex-start; min-width: 0; }
 .nv-security-consent-line input { flex: 0 0 auto; margin-top: 0.2em; }
+.nv-security-available {
+  margin: 0;
+  padding: var(--nv-space-2) var(--nv-space-3);
+  border: 1px solid var(--nv-border);
+  border-left: 3px solid var(--nv-ok-text);
+  border-radius: var(--nv-radius-sm);
+  color: var(--nv-ok-text);
+  overflow-wrap: anywhere;
+}
+.nv-security-all { min-width: 0; }
+.nv-security-all-line { display: flex; gap: var(--nv-space-2); align-items: flex-start; min-width: 0; font-weight: 600; }
+.nv-security-all-line input { flex: 0 0 auto; margin-top: 0.2em; }
+.nv-security-all-line span { min-width: 0; overflow-wrap: anywhere; }
+.nv-security-consent-required { margin: 0; color: var(--nv-warn-text); font-weight: 600; }
+.nv-security-help { min-width: 0; border: 1px solid var(--nv-border); border-radius: var(--nv-radius-sm); padding: var(--nv-space-2) var(--nv-space-3); }
+.nv-security-help summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+.nv-security-help-body { margin-top: var(--nv-space-2); }
+.nv-security-help-body p { margin: 0; overflow-wrap: anywhere; }
 .nv-sandbox-warning { color: var(--nv-warn-text); }
 @media (max-width: 639px) {
   .nv-systemcheck .nv-opencode-actions .nv-btn,
