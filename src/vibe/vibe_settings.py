@@ -9,6 +9,7 @@ ein Projekt gebunden sind:
 * ``features`` — ein-/ausgeschaltete Funktionsmerkmale
 * ``favorite_projects`` — bevorzugte Projekte
 * ``favorite_agents`` — bevorzugte Agenten je Geltungsbereich
+* ``sandbox_default`` — Sandbox-Voreinstellung für neu vorbereitete Projekte
 
 Die Datei ist versionsverträglich: Ein fehlender oder unbekannter Wert wird
 nie zum Absturz, sondern fällt je Schlüssel auf einen sicheren Standard
@@ -61,6 +62,7 @@ DEFAULTS = {
     "features": {},
     "favorite_projects": [],
     "favorite_agents": [],
+    "sandbox_default": True,
 }
 
 # Grenzen für die beiden Listen. Längere Eingaben werden nach dem Entdoppeln
@@ -195,13 +197,18 @@ def _effective_features(raw):
 
 
 def _effective(raw):
-    """Effektive Einstellungen mit allen fünf Schlüsseln, je Wert geprüft."""
+    """Effektive Einstellungen mit allen sechs Schlüsseln, je Wert geprüft."""
     return {
         "theme": (raw.get("theme") if raw.get("theme") in THEMES else DEFAULTS["theme"]),
         "accent": (raw.get("accent") if raw.get("accent") in ACCENTS else DEFAULTS["accent"]),
         "features": _effective_features(raw.get("features")),
         "favorite_projects": (_normalize_projects(raw.get("favorite_projects"))[0] or []),
         "favorite_agents": (_normalize_agents(raw.get("favorite_agents"))[0] or []),
+        "sandbox_default": (
+            raw.get("sandbox_default")
+            if isinstance(raw.get("sandbox_default"), bool)
+            else DEFAULTS["sandbox_default"]
+        ),
     }
 
 
@@ -294,6 +301,14 @@ def _merge_patch(data, patch):
                 changed = True
                 if dropped:
                     ignored.append(key)
+        elif key == "sandbox_default":
+            # Nur echte Booleans gelten; ``1``/``0`` oder Texte werden wie
+            # andere ungültige Werte je Schlüssel ignoriert.
+            if isinstance(value, bool):
+                raw[key] = value
+                changed = True
+            else:
+                ignored.append(key)
         else:
             # Unbekannte Patch-Schlüssel gehören nicht in diese Datei.
             ignored.append(key)

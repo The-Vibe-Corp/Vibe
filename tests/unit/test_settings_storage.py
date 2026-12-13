@@ -60,6 +60,7 @@ EXPECTED_DEFAULTS = {
     "features": {},
     "favorite_projects": [],
     "favorite_agents": [],
+    "sandbox_default": True,
 }
 
 
@@ -124,6 +125,8 @@ class SettingsStorageTest(unittest.TestCase):
         self.assertEqual(EXPECTED_DEFAULTS["accent"], loaded["accent"])
         self.assertEqual([], loaded["favorite_projects"])
         self.assertEqual([], loaded["favorite_agents"])
+        self.assertIs(True, loaded["sandbox_default"],
+                      "Ohne Datei ist die Sandbox für neue Projekte vorgesehen")
         self.assertIsInstance(loaded["features"], dict)
         self.assertTrue(all(not value for value in loaded["features"].values()))
         self.assertEqual(set(EXPECTED_DEFAULTS), set(loaded))
@@ -131,13 +134,53 @@ class SettingsStorageTest(unittest.TestCase):
         self.assertEqual(1, view["version"])
         self.assertEqual(loaded, view["settings"])
 
-    def test_update_roundtrip_writes_versioned_file_and_loads_all_five_settings(self):
+    def test_sandbox_default_round_trips_as_boolean(self):
+        saved = self.settings.update(self.state, {"sandbox_default": False})
+
+        self.assertTrue(saved["ok"])
+        self.assertEqual([], saved["ignored"])
+        self.assertIs(False, saved["settings"]["sandbox_default"])
+        self.assertIs(False, self.raw()["settings"]["sandbox_default"],
+                      "Der Sandbox-Standard gehört in die Datei")
+        self.assertIs(False, self.settings.load(self.state)["sandbox_default"])
+
+        again = self.settings.update(self.state, {"sandbox_default": True})
+
+        self.assertIs(True, again["settings"]["sandbox_default"])
+        self.assertIs(True, self.settings.load(self.state)["sandbox_default"])
+
+    def test_invalid_sandbox_default_values_are_ignored(self):
+        self.settings.update(self.state, {"sandbox_default": False})
+
+        for bad in ("yes", "false", 1, 0, None, [], {}):
+            with self.subTest(value=bad):
+                result = self.settings.update(self.state, {"sandbox_default": bad})
+
+                self.assertIn("sandbox_default", result["ignored"],
+                              "Ein ungültiger Wert wird je Schlüssel gemeldet")
+                self.assertIs(False, result["settings"]["sandbox_default"],
+                              "Der vorherige Wert bleibt erhalten")
+
+    def test_invalid_stored_sandbox_default_falls_back_to_true(self):
+        self.write_raw(json.dumps({
+            "version": 1,
+            "settings": {"theme": "dark", "sandbox_default": "off"},
+        }))
+
+        effective = self.settings.view(self.state)["settings"]
+
+        self.assertIs(True, effective["sandbox_default"],
+                      "Ungültige gespeicherte Typen fallen auf den Standard zurück")
+        self.assertEqual("dark", effective["theme"])
+
+    def test_update_roundtrip_writes_versioned_file_and_loads_all_settings(self):
         patch = {
             "theme": "dark",
             "accent": "violet",
             "features": {"github": True, "mcp": False},
             "favorite_projects": ["projekt-a", "projekt-b"],
             "favorite_agents": [{"scope": "global", "name": "reviewer"}],
+            "sandbox_default": False,
         }
 
         saved = self.settings.update(self.state, patch)
@@ -157,6 +200,7 @@ class SettingsStorageTest(unittest.TestCase):
         self.assertEqual(["projekt-a", "projekt-b"], effective["favorite_projects"])
         self.assertEqual([{"scope": "global", "name": "reviewer"}],
                          effective["favorite_agents"])
+        self.assertIs(False, effective["sandbox_default"])
 
         on_disk = self.raw()
         self.assertEqual(1, on_disk["version"])
@@ -595,6 +639,7 @@ class SettingsApiTest(unittest.TestCase):
         self.assertEqual("blue", view["settings"]["accent"])
         self.assertEqual([], view["settings"]["favorite_projects"])
         self.assertEqual([], view["settings"]["favorite_agents"])
+        self.assertIs(True, view["settings"]["sandbox_default"])
         self.assertIsInstance(view["settings"]["features"], dict)
 
     def test_post_settings_persists_all_settings_and_get_returns_them(self):

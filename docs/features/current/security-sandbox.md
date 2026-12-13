@@ -61,6 +61,31 @@ permissions and gates bound agent work, and a sandbox can limit writes.
 - Rendering agent templates preserves the configured subagent permission
   policy (`B7-subagent-permissions`).
 
+### Onboarding, bulk switch, and default
+
+- The security step of the first-run assistant reports availability
+  (`linux_bwrap`), the copyable distribution install command for
+  `linux_no_bwrap`, and the Docker/Podman/WSL recommendation for Windows and
+  macOS. It never labels an unavailable platform as "off".
+- `GET /api/setup/security` additionally returns `sandbox_all`
+  (`enabled`/`total`/`on` over prepared non-demo projects) and
+  `consent_required`; the UI uses the server values and falls back to deriving
+  them from projects for older payloads.
+- `POST /api/setup/security` accepts `action: sandbox_all` with a boolean
+  `enabled`. It switches every prepared non-demo project through
+  `vibe_permissions.sandbox_set`, skips unprepared and demo projects, collects
+  per-project failures, and persists the result as `sandbox_default` in
+  `<state>/settings.json` (`invalid_request` 400, `sandbox_unavailable` 409).
+- `sandbox_default` is a real boolean, defaults to `true`, and is not shown in
+  the settings UI. New projects already receive `SANDBOX=on` from the
+  templates; only `false` makes `vibe_projects.apply_sandbox_default` write
+  `SANDBOX=off` into an existing `.vibe/project.env`. `true` never re-enables a
+  project the user disabled, and a missing project file is never created. The
+  hook runs in `vibe init`, `vibe new`, and cloned-project adoption.
+- The continue action stays disabled while `consent_required` is true and no
+  consent is stored. Consent is not required when the platform is available and
+  every prepared non-demo project is already sandboxed (or there are none).
+
 ### Assistant sandbox (GH-307)
 
 The independent Vibe Assistant (the global agent with the reserved `vibe`
@@ -148,11 +173,12 @@ gap, not current behavior.
 
 - CLI: `vibe ui --bind`, `vibe ui password ...`, `vibe rights`, `vibe sandbox`,
   `vibe assistant`, `vibe gates`.
-- HTTP: `/api/security`; protected mutable endpoints include `/api/run`,
-  `/api/stop`, `/api/ticket`, and `/api/rights`.
-- Files: `ui.json`, `<project>/.vibe/permissions.json`,
-  `<state>/gates.json`, `<runtime>/opencode.password`,
-  `<runtime>/assistant-audit.jsonl`.
+- HTTP: `/api/security`, `/api/setup/security` (onboarding read/bulk switch);
+  protected mutable endpoints include `/api/run`, `/api/stop`, `/api/ticket`,
+  and `/api/rights`.
+- Files: `ui.json`, `settings.json` (`sandbox_default`),
+  `<project>/.vibe/permissions.json`, `<state>/gates.json`,
+  `<runtime>/opencode.password`, `<runtime>/assistant-audit.jsonl`.
 
 ## Records
 
@@ -160,7 +186,7 @@ gap, not current behavior.
   [V-004](../V-004.md).
 - Sandbox and write permissions: [AP1](../AP1.md), [F3](../F3.md),
   [F7](../F7.md), [B7-subagent-permissions](../B7-subagent-permissions.md),
-  [GH-202](../GH-202.md), [GH-307](../GH-307.md).
+  [GH-202](../GH-202.md), [GH-307](../GH-307.md), [GH-337](../GH-337.md).
 - Data and process safety: [V-003](../V-003.md), [V-005](../V-005.md).
 - Keys and secrets: [AP23](../AP23.md),
   [GH-155](../GH-155.md),

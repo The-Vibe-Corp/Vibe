@@ -106,6 +106,7 @@ from vibe.vibe_projects import (
     _pm,
     _real,
     add_feedback,
+    apply_sandbox_default,
     copy_tree,
     default_workspace,
     ensure_gitignore,
@@ -1114,6 +1115,7 @@ def cmd_init(name, typ=None, out=None):
         os.path.join(vibe_paths.current().templates, "common"), p, name
     ) + copy_tree(os.path.join(vibe_paths.current().templates, typ), p, name)
     gitignore = ensure_gitignore(p)
+    apply_sandbox_default(p)
     print(
         col("g", f"{name}: als '{typ}' vorbereitet.", stream=out)
         + (" Neu angelegt: " + ", ".join(created) if created else " Nichts zu ergänzen."),
@@ -1178,6 +1180,7 @@ def cmd_new(name, typ, tpl=None, out=None):
     copy_tree(os.path.join(vibe_paths.current().templates, "common"), p, name)
     copy_tree(os.path.join(vibe_paths.current().templates, typ), p, name)
     ensure_gitignore(p)
+    apply_sandbox_default(p)
     rc, output = _init_git(p)
     if rc != 0:
         print(col("y", "Git-Hinweis: " + output, stream=out), file=out)

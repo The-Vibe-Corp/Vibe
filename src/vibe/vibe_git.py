@@ -18,6 +18,7 @@ from vibe.vibe_projects import (
     NAME_RE,
     _detect_project_type,
     _pm,
+    apply_sandbox_default,
     copy_tree,
     default_workspace,
     ensure_gitignore,
@@ -226,6 +227,7 @@ def _adopt_project_env(project, name, typ):
     if not os.path.isfile(env_path):
         os.makedirs(os.path.dirname(env_path), exist_ok=True)
         vibe_storage.write_text(env_path, "TYPE=" + typ + "\n")
+        apply_sandbox_default(project)
         return "Projekteinstellungen angelegt (Typ " + typ + ")"
     template_env = os.path.join(paths.templates, typ, ".vibe", "project.env")
     values = vibe_storage.read_env_file(template_env) if os.path.isfile(template_env) else {}
@@ -241,6 +243,7 @@ def _adopt_project_env(project, name, typ):
     }
     if diff:
         set_env_values(name, diff)
+    apply_sandbox_default(project)
     return "Projekteinstellungen auf den lokalen Stand gebracht (Typ " + typ + ")"
 
 

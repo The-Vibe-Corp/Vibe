@@ -2184,11 +2184,14 @@ class H(BaseHTTPRequestHandler):
         return self._send(200, vibe_setup_vibe_agent.view())
 
     def _setup_security_view(self):
-        """Gemeinsame Antwort für GET/POST ``/api/setup/security`` (GH-291)."""
+        """Gemeinsame Antwort für GET/POST ``/api/setup/security`` (GH-291/GH-337)."""
         platform = dict(vibe_sandbox.platform_state())
+        platform["distro"] = vibe_distro.detect()
+        platform["command"] = ""
         if not platform["available"]:
             if platform["state"] == "linux_no_bwrap":
-                platform["remediation"] = vibe_distro.install_command(["bubblewrap"])
+                platform["command"] = vibe_distro.install_command(["bubblewrap"])
+                platform["remediation"] = platform["command"]
             elif platform["state"] in ("windows_no_wsl", "windows_wsl"):
                 platform["remediation"] = (
                     "Auf diesem System ist keine Sandbox verfügbar. Nutze Docker, Podman oder WSL."
@@ -2226,12 +2229,36 @@ class H(BaseHTTPRequestHandler):
                 path = vibe_projects.ppath(name)
             except (OSError, SystemExit):
                 path = ""
-            projects.append({"name": name, "path": path, "sandbox": sandbox})
+            prepared = bool(path) and os.path.isfile(os.path.join(path, ".vibe", "project.env"))
+            demo = bool(path) and vibe_demo.is_demo_path(path)
+            projects.append(
+                {
+                    "name": name,
+                    "path": path,
+                    "sandbox": sandbox,
+                    "prepared": prepared,
+                    "demo": demo,
+                }
+            )
+        eligible = [project for project in projects if project["prepared"] and not project["demo"]]
+        total = len(eligible)
+        on = sum(1 for project in eligible if project["sandbox"]["enabled"])
+        available = bool(platform["available"])
+        has_eligible = total > 0
+        all_sandboxed = on == total
+        sandbox_all = {
+            "enabled": bool(available and has_eligible and all_sandboxed),
+            "total": total,
+            "on": on,
+        }
+        consent_required = not (available and (total == 0 or all_sandboxed))
         return {
             "ok": True,
             "platform": platform,
             "consent": {"given": bool(consent), "at": consent["at"] if consent else None},
             "projects": projects,
+            "sandbox_all": sandbox_all,
+            "consent_required": consent_required,
         }
 
     def _get_setup_security(self, _q):
@@ -2310,6 +2337,22 @@ class H(BaseHTTPRequestHandler):
 
     def _post_setup_security(self, body):
         action = body.get("action") if isinstance(body, dict) else None
+        if action == "sandbox_all":
+            try:
+                result = vibe_setup.set_sandbox_all(body.get("enabled"))
+            except vibe_setup.SetupError as error:
+                status = 409 if error.code in ("progress_conflict", "sandbox_unavailable") else 400
+                return self._error(status, error.code, error.message)
+            return self._send(
+                200,
+                {
+                    **self._setup_security_view(),
+                    "applied": result["applied"],
+                    "skipped": result["skipped"],
+                    "failed": result["failed"],
+                    "message": result["message"],
+                },
+            )
         if action not in ("acknowledge", "revoke"):
             return self._error(400, "unknown_action", f"Unbekannte Aktion: {action}")
         try:

@@ -533,6 +533,42 @@ function nvSecurityConsent(data) {
   };
 }
 
+/* GH-337: abgeleitete Zusammenfassung. Der Server liefert sandbox_all; ältere
+   Antworten werden aus den vorbereiteten Nicht-Demo-Projekten berechnet. */
+function nvSecuritySandboxAll(data) {
+  var raw = data && data.sandbox_all && typeof data.sandbox_all === 'object'
+    ? data.sandbox_all : null;
+  if (raw) {
+    return {
+      enabled: !!raw.enabled,
+      total: Number(raw.total) || 0,
+      on: Number(raw.on) || 0
+    };
+  }
+  var platform = nvSecurityPlatform(data);
+  var eligible = nvSecurityProjects(data).filter(function (project) {
+    return !!project && project.prepared !== false && !project.demo;
+  });
+  var on = 0;
+  eligible.forEach(function (project) {
+    if (nvSandboxEnabled(project)) on += 1;
+  });
+  return {
+    enabled: !!(platform.available && eligible.length > 0
+      && on === eligible.length),
+    total: eligible.length,
+    on: on
+  };
+}
+
+function nvSecurityConsentRequired(data) {
+  if (data && typeof data.consent_required === 'boolean') return data.consent_required;
+  var platform = nvSecurityPlatform(data);
+  var summary = nvSecuritySandboxAll(data);
+  return !(platform.available
+    && (summary.total === 0 || summary.on === summary.total));
+}
+
 function nvSecurityView(answer) {
   if (!answer || typeof answer !== 'object') return null;
   if (answer.platform && Array.isArray(answer.projects)) return answer;
@@ -2655,6 +2691,12 @@ NV.views.setup = function setup(context, token) {
           }}}, enabled ? tr('Ausschalten') : tr('Einschalten'))));
   }
 
+  function securityAvailable() {
+    return el('p', {class: 'nv-security-available',
+      'data-nv-sandbox-available': ''},
+      tr('Sandbox verfügbar (bubblewrap ist installiert).'));
+  }
+
   function securityUnavailable() {
     return [
       el('div', {class: 'nv-opencode-banner', 'data-state': 'warn',
@@ -2684,17 +2726,42 @@ NV.views.setup = function setup(context, token) {
     return nodes;
   }
 
-  function securityConsentBlock(active) {
-    if (active) return null;
+  function securityAllToggle() {
+    var summary = nvSecuritySandboxAll(security);
+    var platform = nvSecurityPlatform(security);
+    var checkbox = el('input', {type: 'checkbox', 'data-nv-sandbox-all': '',
+      on: {change: function () { setSandboxAll(checkbox.checked); }}});
+    checkbox.checked = !!summary.enabled;
+    checkbox.disabled = !platform.available || summary.total === 0;
+    return el('div', {class: 'nv-security-all'},
+      el('label', {class: 'nv-security-all-line'},
+        checkbox,
+        el('span', {}, tr('Sandbox für alle Projekte einschalten'))));
+  }
+
+  function securityHelp() {
+    return el('details', {class: 'nv-security-help', 'data-nv-sandbox-help': ''},
+      el('summary', {}, tr('Mehr über die Sandbox')),
+      el('div', {class: 'nv-security-help-body'},
+        el('p', {}, tr('Die Sandbox ist eine Schreibgrenze, keine vollständige Isolation. Sie begrenzt, wo der Agent schreiben darf; Lesen ist nicht eingeschränkt, und Netzwerk bleibt erlaubt. Der .vibe-Ordner des Projekts bleibt schreibgeschützt.')),
+        el('p', {}, tr('Schalte die Sandbox pro Projekt in den Einstellungen mit „Einschalten“ oder über den Schalter für alle Projekte ein; wenn ein Build Caches braucht, trage sie als Sandbox-Werkzeuge in den Projekt-Einstellungen oder in der Konfiguration ein.'))));
+  }
+
+  function securityConsentBlock(required) {
+    if (!required) return null;
     var consent = nvSecurityConsent(security);
     var checkbox = el('input', {type: 'checkbox', 'data-nv-sandbox-consent': '',
       on: {change: function () { setSandboxConsent(checkbox.checked); }}});
     checkbox.checked = consent.given;
-    var nodes = [
-      el('label', {class: 'nv-security-consent-line'},
-        checkbox,
-        el('span', {}, tr('Ich verstehe, dass Agenten ohne Sandbox ohne Schreibgrenze laufen.')))
-    ];
+    var nodes = [];
+    if (!consent.given) {
+      nodes.push(el('p', {class: 'nv-security-consent-required',
+        'data-nv-sandbox-consent-required': ''},
+        tr('Zustimmung erforderlich, um fortzufahren.')));
+    }
+    nodes.push(el('label', {class: 'nv-security-consent-line'},
+      checkbox,
+      el('span', {}, tr('Ich verstehe, dass Agenten ohne Sandbox ohne Schreibgrenze laufen.'))));
     if (consent.given && consent.at) {
       nodes.push(el('p', {class: 'nv-muted', 'data-nv-sandbox-consent-at': ''},
         tr('Zustimmung gespeichert am {{date}}', {date: nvSetupDate(consent.at)})));
@@ -2713,11 +2780,14 @@ NV.views.setup = function setup(context, token) {
     } else {
       securityChooseProject();
       var platform = nvSecurityPlatform(security);
+      var consent = nvSecurityConsent(security);
+      var required = nvSecurityConsentRequired(security);
       parts.push(el('h3', {class: 'nv-security-title'}, tr('Sandbox')));
       parts.push(el('p', {class: 'nv-opencode-intro',
         'data-nv-sandbox-explanation': ''},
         tr('Die Sandbox sorgt dafür, dass der KI-Agent nur in deinem Projektordner schreiben kann. Lesen und Netzwerk bleiben erlaubt.')));
       if (platform.state === 'linux_bwrap') {
+        parts.push(securityAvailable());
         var project = securitySelectedProject();
         if (project) parts = parts.concat([securityProjectControls(project)]);
         else parts.push(el('p', {class: 'nv-muted'}, tr('Noch kein Projekt vorhanden.')));
@@ -2726,15 +2796,16 @@ NV.views.setup = function setup(context, token) {
       } else {
         parts = parts.concat(securityUnavailable());
       }
-      var active = platform.state === 'linux_bwrap'
-        && nvSandboxEnabled(securitySelectedProject());
-      var consentBlock = securityConsentBlock(active);
+      parts.push(securityAllToggle());
+      parts.push(securityHelp());
+      var consentBlock = securityConsentBlock(required);
       if (consentBlock) parts.push(consentBlock);
-      parts.push(el('div', {class: 'nv-setup-actions'},
-        el('button', {class: 'nv-btn nv-primary', type: 'button',
-          'data-nv-security-continue': '',
-          on: {click: function () { NV.navigate('#/setup/workspace'); }}},
-          tr('Weiter'))));
+      var continueButton = el('button', {class: 'nv-btn nv-primary',
+        type: 'button', 'data-nv-security-continue': '',
+        on: {click: function () { NV.navigate('#/setup/workspace'); }}},
+        tr('Weiter'));
+      continueButton.disabled = !!(required && !consent.given);
+      parts.push(el('div', {class: 'nv-setup-actions'}, continueButton));
     }
     panel.replaceChildren(el('div', {class: 'nv-opencode nv-security',
       'data-nv-security': ''}, parts));
@@ -2763,6 +2834,20 @@ NV.views.setup = function setup(context, token) {
     }
   }
 
+  async function refreshSecurityView() {
+    try {
+      var payload = await api('/api/setup/security');
+      if (NV.stale(token)) return;
+      if (payload && payload.ok !== false && payload.platform) {
+        security = payload;
+        securityChooseProject();
+        NV.applySandboxWarning(payload);
+      }
+    } catch (error) {
+      // Die vorhandene Sicht bleibt nutzbar; der nächste Aufruf korrigiert sie.
+    }
+  }
+
   async function sandboxAction(project, action) {
     if (!project || securityBusy || NV.stale(token)) return;
     securityBusy = true;
@@ -2783,6 +2868,67 @@ NV.views.setup = function setup(context, token) {
       }
     } catch (error) {
       if (NV.stale(token) || (error && error.status === 403)) return;
+      toast(tr('Die Aktion ist fehlgeschlagen: {{message}}',
+        {message: String(error && error.message || error)}));
+    } finally {
+      securityBusy = false;
+      if (!NV.stale(token) && selected === 'security') {
+        // GH-337: sandbox_all, Zustandspflicht und "Weiter" neu ableiten.
+        await refreshSecurityView();
+        renderSecurityPanel();
+      }
+      NV.refreshSandboxWarning();
+    }
+  }
+
+  function applySandboxAllLocally(enabled) {
+    if (!security) return;
+    var summary = nvSecuritySandboxAll(security);
+    nvSecurityProjects(security).forEach(function (project) {
+      if (!project || project.prepared === false || project.demo) return;
+      var sandbox = project.sandbox && typeof project.sandbox === 'object'
+        ? project.sandbox : {};
+      project.sandbox = Object.assign({}, sandbox, {
+        enabled: enabled,
+        state: enabled ? 'on' : 'off'
+      });
+    });
+    var platform = nvSecurityPlatform(security);
+    var total = summary.total;
+    security.sandbox_all = {
+      enabled: !!(platform.available && total > 0 && enabled),
+      total: total,
+      on: enabled ? total : 0
+    };
+    security.consent_required = !(platform.available
+      && (total === 0 || enabled));
+  }
+
+  async function setSandboxAll(enabled) {
+    if (securityBusy || NV.stale(token)) return;
+    enabled = !!enabled;
+    securityBusy = true;
+    // Sofort sichtbar machen; die Antwort ersetzt die Sicht gleich darauf.
+    applySandboxAllLocally(enabled);
+    if (!NV.stale(token) && selected === 'security') renderSecurityPanel();
+    try {
+      var answer = await api('/api/setup/security',
+        {action: 'sandbox_all', enabled: enabled});
+      if (NV.stale(token)) return;
+      var view = nvSecurityView(answer);
+      if (view) {
+        security = view;
+        securityChooseProject();
+        NV.applySandboxWarning(security);
+      } else {
+        await refreshSecurityView();
+      }
+      if (answer && answer.message && answer.ok === false) {
+        toast(bt(answer.message));
+      }
+    } catch (error) {
+      if (NV.stale(token) || (error && error.status === 403)) return;
+      await refreshSecurityView();
       toast(tr('Die Aktion ist fehlgeschlagen: {{message}}',
         {message: String(error && error.message || error)}));
     } finally {
@@ -4297,6 +4443,12 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Lade Sicherheitsstatus …': 'Loading security state …',
       'Lade Sandbox-Zustand …': 'Loading sandbox state …',
       'Sandbox-Zustand konnte nicht geladen werden.': 'Sandbox state could not be loaded.',
+      'Sandbox verfügbar (bubblewrap ist installiert).': 'Sandbox available (bubblewrap is installed).',
+      'Sandbox für alle Projekte einschalten': 'Enable the sandbox for all projects',
+      'Mehr über die Sandbox': 'More about the sandbox',
+      'Die Sandbox ist eine Schreibgrenze, keine vollständige Isolation. Sie begrenzt, wo der Agent schreiben darf; Lesen ist nicht eingeschränkt, und Netzwerk bleibt erlaubt. Der .vibe-Ordner des Projekts bleibt schreibgeschützt.': 'The sandbox is a write boundary, not full isolation. It limits where the agent may write; reading is not restricted, and network remains allowed. The project\'s .vibe folder stays read-only.',
+      'Schalte die Sandbox pro Projekt in den Einstellungen mit „Einschalten“ oder über den Schalter für alle Projekte ein; wenn ein Build Caches braucht, trage sie als Sandbox-Werkzeuge in den Projekt-Einstellungen oder in der Konfiguration ein.': 'Enable the sandbox per project in the settings with \'Turn on\' or via the all-projects switch; if a build needs caches, add them as sandbox tools in the project settings or in the configuration.',
+      'Zustimmung erforderlich, um fortzufahren.': 'Consent is required to continue.',
       'Projekt': 'Project',
       'Projekt auswählen': 'Choose project',
       'Sandbox ist für dieses Projekt eingeschaltet.': 'The sandbox is enabled for this project.',
@@ -4658,6 +4810,12 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Lade Sicherheitsstatus …': 'Lade Sicherheitsstatus …',
       'Lade Sandbox-Zustand …': 'Lade Sandbox-Zustand …',
       'Sandbox-Zustand konnte nicht geladen werden.': 'Sandbox-Zustand konnte nicht geladen werden.',
+      'Sandbox verfügbar (bubblewrap ist installiert).': 'Sandbox verfügbar (bubblewrap ist installiert).',
+      'Sandbox für alle Projekte einschalten': 'Sandbox für alle Projekte einschalten',
+      'Mehr über die Sandbox': 'Mehr über die Sandbox',
+      'Die Sandbox ist eine Schreibgrenze, keine vollständige Isolation. Sie begrenzt, wo der Agent schreiben darf; Lesen ist nicht eingeschränkt, und Netzwerk bleibt erlaubt. Der .vibe-Ordner des Projekts bleibt schreibgeschützt.': 'Die Sandbox ist eine Schreibgrenze, keine vollständige Isolation. Sie begrenzt, wo der Agent schreiben darf; Lesen ist nicht eingeschränkt, und Netzwerk bleibt erlaubt. Der .vibe-Ordner des Projekts bleibt schreibgeschützt.',
+      'Schalte die Sandbox pro Projekt in den Einstellungen mit „Einschalten“ oder über den Schalter für alle Projekte ein; wenn ein Build Caches braucht, trage sie als Sandbox-Werkzeuge in den Projekt-Einstellungen oder in der Konfiguration ein.': 'Schalte die Sandbox pro Projekt in den Einstellungen mit „Einschalten“ oder über den Schalter für alle Projekte ein; wenn ein Build Caches braucht, trage sie als Sandbox-Werkzeuge in den Projekt-Einstellungen oder in der Konfiguration ein.',
+      'Zustimmung erforderlich, um fortzufahren.': 'Zustimmung erforderlich, um fortzufahren.',
       'Projekt': 'Projekt',
       'Projekt auswählen': 'Projekt auswählen',
       'Sandbox ist für dieses Projekt eingeschaltet.': 'Sandbox ist für dieses Projekt eingeschaltet.',
