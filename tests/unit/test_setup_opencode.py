@@ -193,11 +193,6 @@ def _error_code(error):
     return code
 
 
-def _payload(result):
-    """GET-Teil einer Aktionsantwort (je nach Layer unter ``state``)."""
-    return result.get("state", result)
-
-
 class OpencodeFixture(unittest.TestCase):
     """Gemeinsamer, isolierter Zustandsordner und echter Tresor-Schlüssel."""
 
@@ -628,9 +623,11 @@ class ActionTest(OpencodeFixture):
     def test_add_key_selects_the_new_entry_and_never_returns_the_secret(self):
         """Vorbedingung: gültiger Anbieter, Tresorschlüssel und Geheimnis.
 
-        Aktion: ``add_key`` gegen den echten, isolierten Tresor. Erwartung:
-        der neue Eintrag ist ausgewählt, die Antwort enthält nur den Namen
-        und niemals das Geheimnis. Fehlerfall: Schlüssel in Antwort/Status.
+        Aktion: ``add_key`` gegen den echten, isolierten Tresor; danach der
+        GET-Zustand. Erwartung: der neue Eintrag ist ausgewählt, die Antwort
+        ist schlank (``refresh``, kein ``state``) und enthält nur den Namen,
+        niemals das Geheimnis. Fehlerfall: Schlüssel in Antwort/Status oder
+        ein vollständiger GET-Zustand in der Schreibantwort.
         """
         result = self.action(
             "add_key",
@@ -642,7 +639,9 @@ class ActionTest(OpencodeFixture):
         selected = vibe_keys.selected_entry(self.paths.state)
         self.assertIsNotNone(selected)
         self.assertEqual("opencode", selected["name"])
-        self.assertEqual("opencode", _payload(result)["vault"]["selected"]["name"])
+        fresh = self.state(vault_key=None, vault_entries=None, vault_selected=None)
+        self.assertEqual("opencode", fresh["vault"]["selected"]["name"])
+        self.assertNotIn("state", result)
         self.assertNotIn(SECRET, json.dumps(result, ensure_ascii=False))
 
     def test_create_vault_key_bootstraps_a_local_key_and_unblocks_add_key(self):
@@ -661,7 +660,10 @@ class ActionTest(OpencodeFixture):
 
             self.assertTrue(result["ok"])
             self.assertTrue((Path(self.paths.state) / vibe_keys.FILE_KEY_NAME).exists())
-            self.assertTrue(_payload(result)["vault"]["available"])
+            self.assertTrue(
+                self.state(vault_key=None)["vault"]["available"],
+                "Der angelegte Tresorschlüssel erscheint nicht im GET-Zustand",
+            )
 
             added = self.action(
                 "add_key",
@@ -719,7 +721,7 @@ class ActionTest(OpencodeFixture):
         self.assertEqual("unknown_key", code)
 
     def test_select_model_writes_coder_and_reviewer(self):
-        """Vorbedingung: Zustand E mit wählbarem freiem Modell.
+        """Vorbedingung: Anbieter verbunden mit wählbarem freiem Modell.
 
         Aktion: ``select_model``. Erwartung: coder und reviewer erhalten das
         Modell über ``apply_model``; kein anderes Modell wird geschrieben.
@@ -792,6 +794,253 @@ class ActionTest(OpencodeFixture):
         self.assertTrue(result["authenticated"])
         self.assertIn("opencode", list(result["providers"]))
         self.assertEqual([], run.calls)
+
+
+class WriteActionContractTest(OpencodeFixture):
+    """Schreibaktionen antworten ohne den vollständigen GET-Zustand.
+
+    Vor GH-336 baute ``add_key``/``select_model`` den GET-Zustand zweimal: einmal
+    für die Validierung und einmal für die Erfolgsantwort. Jeder Aufbau fragt
+    die Harness-Probe, ``opencode auth list``, die Live-Modellliste und die
+    Installationssicht ab; der Erststart wirkte nach einem Klick sekundenlang
+    tot. Die Schreibaktionen liefern jetzt ``refresh: true`` und keinen
+    ``state``; die Oberfläche holt den Zustand selbst nach.
+    """
+
+    # Diese Abhängigkeiten gehören nur zur Anzeige des GET-Zustands. Eine
+    # Schreibaktion darf sie nicht anfassen.
+    DISPLAY_ONLY = ("probe", "install", "harness_selection", "selected_model")
+
+    def recorders(self):
+        """Attrappen für die teuren Teile des GET-Zustands."""
+        return {
+            "probe": Recorder(_probe()),
+            "install": Recorder({"harness": "opencode", "code": 0,
+                                 "output": "", "probe": _probe()}),
+            "harness_selection": Recorder({"selected": "opencode", "error": ""}),
+            "selected_model": Recorder(None),
+            "models_state": Recorder(
+                _models_state([FREE_MODEL], {FREE_MODEL: _detail(preis="frei")})
+            ),
+        }
+
+    def assert_untouched(self, record, names):
+        for name in names:
+            self.assertEqual(
+                [], record[name].calls,
+                name + " wurde von der Schreibaktion aufgerufen; die Antwort "
+                "darf keinen GET-Zustand bauen",
+            )
+
+    def test_add_key_answers_with_a_refresh_flag_and_without_state(self):
+        """Vorbedingung: gültiger Anbieter, Tresorschlüssel, aufgezeichnete
+        Anzeigeabhängigkeiten.
+
+        Aktion: ``add_key``. Erwartung: die Antwort meldet ``refresh: true``,
+        enthält keinen ``state``, behält ``name``/``provider`` und ruft weder
+        Probe, Installation, Harness-Auswahl, Modellauswahl noch ``models_state``
+        auf. Fehlerfall: der volle GET-Zustand wird weiterhin zweimal gebaut.
+        """
+        record = self.recorders()
+
+        result = self.action(
+            "add_key",
+            {"action": "add_key", "provider": "opencode", "secret": SECRET},
+            vault_key=None, vault_entries=None, vault_selected=None, **record,
+        )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual("add_key", result["action"])
+        self.assertEqual("opencode", result["name"])
+        self.assertEqual("opencode", result["provider"])
+        self.assertTrue(result["message"])
+        self.assertIs(True, result.get("refresh"),
+                      "Die Antwort muss den Nachladeauftrag tragen")
+        self.assertNotIn("state", result)
+        self.assert_untouched(record, self.DISPLAY_ONLY + ("models_state",))
+        self.assertNotIn(SECRET, json.dumps(result, ensure_ascii=False))
+
+    def test_select_key_answers_with_a_refresh_flag_and_without_state(self):
+        """Vorbedingung: ein vorhandener Tresoreintrag.
+
+        Aktion: ``select_key``. Erwartung: der Eintrag ist gewählt, die Antwort
+        meldet ``refresh: true`` ohne ``state`` und ruft keine Anzeigeabhängigkeit
+        auf. Fehlerfall: Schlüsselwahl kostet erneut einen vollen Zustandsaufbau.
+        """
+        vibe_keys.add_entry(self.paths.state, "opencode", "opencode", SECRET)
+        record = self.recorders()
+
+        result = self.action(
+            "select_key", {"action": "select_key", "name": "opencode"},
+            vault_key=None, vault_entries=None, vault_selected=None, **record,
+        )
+
+        self.assertEqual("select_key", result["action"])
+        self.assertEqual(
+            "opencode", vibe_keys.selected_entry(self.paths.state)["name"]
+        )
+        self.assertIs(True, result.get("refresh"),
+                      "Die Antwort muss den Nachladeauftrag tragen")
+        self.assertNotIn("state", result)
+        self.assert_untouched(record, self.DISPLAY_ONLY + ("models_state",))
+
+    def test_select_model_answers_with_a_refresh_flag_and_one_model_list(self):
+        """Vorbedingung: Anbieter verbunden, ein nutzbares Modell.
+
+        Aktion: ``select_model``. Erwartung: die Antwort meldet ``refresh: true``,
+        enthält keinen ``state`` und behält ``updated``; die Modellliste wird
+        höchstens einmal für die Nutzbarkeitsprüfung gelesen, Probe,
+        Installation, Harness-Auswahl und Modellauswahl bleiben unberührt.
+        Fehlerfall: die Schreibaktion baut den GET-Zustand erneut oder liest die
+        Live-Modellliste mehrfach.
+        """
+        record = self.recorders()
+        write = Recorder(lambda model, names: list(names))
+
+        result = self.action(
+            "select_model", {"action": "select_model", "model": FREE_MODEL},
+            auth_list=lambda *a, **k: AuthResult(["opencode"]),
+            apply_model=write, **record,
+        )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual("select_model", result["action"])
+        self.assertTrue(
+            {"coder", "reviewer"} <= set(result["updated"]),
+            "Die Modellwahl meldet die Rollenagenten nicht: "
+            + repr(result["updated"]),
+        )
+        self.assertIs(True, result.get("refresh"),
+                      "Die Antwort muss den Nachladeauftrag tragen")
+        self.assertNotIn("state", result)
+        self.assert_untouched(record, self.DISPLAY_ONLY)
+        self.assertLessEqual(
+            len(record["models_state"].calls), 1,
+            "select_model liest die Modellliste mehrfach",
+        )
+        self.assertEqual(1, len(write.calls),
+                         "apply_model wurde nicht genau einmal gerufen")
+
+    def test_add_key_keeps_the_unique_vault_name(self):
+        """Vorbedingung: ein Tresoreintrag „opencode“ existiert bereits.
+
+        Aktion: ``add_key`` für denselben Anbieter. Erwartung: der neue Eintrag
+        heißt ``opencode-2`` und ist ausgewählt; die Validierung liest die
+        vorhandenen Tresornamen weiterhin, statt einen doppelten Namen
+        anzulegen. Fehlerfall: ``key_error`` wegen eines doppelten Namens oder
+        ein überschriebener bestehender Schlüssel.
+        """
+        vibe_keys.add_entry(self.paths.state, "opencode", "opencode", SECRET)
+
+        result = self.action(
+            "add_key",
+            {"action": "add_key", "provider": "opencode", "secret": SECRET},
+            vault_key=None, vault_entries=None, vault_selected=None,
+        )
+
+        self.assertEqual("opencode-2", result["name"])
+        self.assertEqual(
+            ["opencode", "opencode-2"],
+            [entry["name"] for entry in vibe_keys.list_entries(self.paths.state)],
+        )
+        self.assertEqual(
+            "opencode-2", vibe_keys.selected_entry(self.paths.state)["name"]
+        )
+
+    def test_add_key_still_accepts_auth_list_and_vault_providers(self):
+        """Vorbedingung: Anbieter steht nur in der Anmeldung bzw. im Tresor.
+
+        Aktion: ``add_key`` ohne Katalogeintrag. Erwartung: die Validierung
+        bleibt unverändert; Anbieter aus ``opencode auth list`` und der
+        Tresorauswahl werden weiterhin angenommen und gespeichert, ohne die
+        Live-Modellliste zu lesen (die ist nur der Ausweichweg für unbekannte
+        Anbieter). Fehlerfall: die schlanke Antwort prüft nur noch den
+        Harness-Namen oder liest für bekannte Anbieter die Modellliste.
+        """
+        def empty_catalog(*a, **k):
+            return {"providers": [], "source": "embedded"}
+        cases = (
+            ("auth_list", "acme-provider",
+             {"auth_list": lambda *a, **k: AuthResult(["acme-provider"])}),
+            ("vault", "vault-provider",
+             {"auth_list": lambda *a, **k: AuthResult([]),
+              "vault_selected": lambda *a, **k: {
+                  "name": "k1", "provider": "vault-provider"},
+              "vault_entries": lambda *a, **k: []}),
+        )
+        for label, provider, overrides in cases:
+            with self.subTest(source=label):
+                record = self.recorders()
+                deps = {
+                    "provider_catalog": empty_catalog,
+                    "vault_key": None,
+                    "vault_entries": None,
+                    "vault_selected": None,
+                }
+                deps.update(overrides)
+                deps.update(record)
+
+                result = self.action(
+                    "add_key",
+                    {"action": "add_key", "provider": provider,
+                     "secret": SECRET},
+                    **deps,
+                )
+
+                self.assertTrue(result["ok"])
+                self.assertEqual(provider, result["name"])
+                self.assertEqual(
+                    provider, vibe_keys.selected_entry(self.paths.state)["name"]
+                )
+                self.assertNotIn(SECRET, json.dumps(result, ensure_ascii=False))
+                self.assert_untouched(record, ("models_state",))
+
+    def test_add_key_still_accepts_a_provider_only_from_the_live_model_list(self):
+        """Vorbedingung: Anbieter steht ausschließlich in der Live-Modellliste.
+
+        Aktion: ``add_key`` mit leerem Katalog, leerer Anmeldeliste und ohne
+        Tresorauswahl gegen den isolierten Tresor. Erwartung: der Anbieter
+        wird wie vor GH-336 angenommen und gespeichert; die Modellliste ist
+        der letzte Ausweichweg der Validierung, ohne den GET-Zustand samt
+        Probe erneut zu bauen. Fehlerfall: ``invalid_provider``, weil die
+        schlanke Prüfung nur Katalog, Anmeldung und Tresor kennt.
+        """
+        provider = "model-only-provider"
+        model = provider + "/live-test"
+        models = Recorder(
+            _models_state([model], {model: _detail(anbieter=provider, preis="frei")})
+        )
+        probe = Recorder(_probe())
+
+        try:
+            result = self.action(
+                "add_key",
+                {"action": "add_key", "provider": provider, "secret": SECRET},
+                provider_catalog=lambda *a, **k: {"providers": [], "source": "embedded"},
+                auth_list=lambda *a, **k: AuthResult([]),
+                models_state=models,
+                probe=probe,
+                vault_key=None, vault_entries=None, vault_selected=None,
+            )
+        except Exception as error:  # pylint: disable=broad-exception-caught
+            self.fail(
+                "add_key lehnte einen nur in der Modellliste bekannten Anbieter "
+                "ab: " + str(_error_code(error) or error)
+            )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(provider, result["name"])
+        self.assertEqual(provider, result["provider"])
+        self.assertEqual(
+            provider, vibe_keys.selected_entry(self.paths.state)["name"]
+        )
+        self.assertNotIn(SECRET, json.dumps(result, ensure_ascii=False))
+        self.assertTrue(
+            models.calls,
+            "Die Validierung las die Modellliste im Ausweichfall nicht")
+        self.assertEqual(
+            [], probe.calls,
+            "Die Ausweichprüfung baute den GET-Zustand samt Probe")
 
 
 class ProviderCatalogTest(OpencodeFixture):
@@ -955,9 +1204,11 @@ class ProviderCatalogTest(OpencodeFixture):
         """Vorbedingung: ``anthropic`` steht nur im Cache, nicht in der Anmeldung.
 
         Aktion: ``add_key`` für ``anthropic`` gegen den isolierten Tresor.
-        Erwartung: der Schlüssel wird gespeichert und ausgewählt; das Geheimnis
-        erscheint nicht in der Antwort. Fehlerfall: ``invalid_provider``, weil
-        die Prüfung weiter nur ``access.providers`` kennt.
+        Erwartung: der Schlüssel wird gespeichert und ausgewählt, ohne die
+        Live-Modellliste zu lesen; das Geheimnis erscheint nicht in der
+        Antwort. Fehlerfall: ``invalid_provider``, weil die Prüfung weiter nur
+        ``access.providers`` kennt, oder ein Modelllistenaufruf trotz
+        Katalogtreffer.
         """
         self.write_cache({"anthropic": {"name": "Anthropic"}})
         before = self.catalog_state()
@@ -967,10 +1218,14 @@ class ProviderCatalogTest(OpencodeFixture):
         self.assertIn(
             "anthropic", {row["id"] for row in before["access"]["catalog"]}
         )
+        models = Recorder(
+            _models_state([FREE_MODEL], {FREE_MODEL: _detail(preis="frei")})
+        )
 
         result = self.catalog_action(
             "add_key",
             {"action": "add_key", "provider": "anthropic", "secret": SECRET},
+            models_state=models,
             vault_key=None, vault_entries=None, vault_selected=None,
         )
 
@@ -979,6 +1234,9 @@ class ProviderCatalogTest(OpencodeFixture):
             "anthropic", vibe_keys.selected_entry(self.paths.state)["name"]
         )
         self.assertNotIn(SECRET, json.dumps(result, ensure_ascii=False))
+        self.assertEqual(
+            [], models.calls,
+            "Ein Katalog-Anbieter löst einen Modelllistenaufruf aus")
 
     def test_catalog_provider_secret_is_absent_from_the_get_state(self):
         """Vorbedingung: Schlüssel für einen Katalog-Anbieter gespeichert.
@@ -1147,9 +1405,11 @@ class DefaultApplyModelTest(OpencodeFixture):
             )
             coder = (agents / "coder.md").read_text(encoding="utf-8")
             reviewer = (agents / "reviewer.md").read_text(encoding="utf-8")
+            after = vibe_setup_opencode.state(paths=self.paths, deps=deps)
 
         self.assertEqual({"coder", "reviewer"}, set(result["updated"]))
-        self.assertEqual("F", result["state"]["state"])
+        self.assertNotIn("state", result)
+        self.assertEqual("F", after["state"])
         for name, text in (("coder", coder), ("reviewer", reviewer)):
             self.assertIn("model: " + FREE_MODEL, text, name + " trägt kein Modell")
         self.assertEqual(

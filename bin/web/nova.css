@@ -3142,6 +3142,15 @@ html[data-animations="on"] .nv-chat-panel {
 .nv-opencode-consent .nv-btn { flex: 0 1 auto; }
 .nv-opencode-result { margin: 0; font-weight: 600; }
 .nv-opencode-feedback { display: flex; flex-direction: column; gap: var(--nv-space-2); min-width: 0; }
+/* GH-336: Rückmeldung bleibt beim Scrollen oben sichtbar, damit busy- und
+   Ladezeile auch nach dem Scrollen zum Speichern im Viewport liegen. */
+.nv-opencode-live {
+  position: sticky;
+  top: calc(var(--nv-top-h) + var(--nv-space-2));
+  z-index: 6;
+  padding: var(--nv-space-1) 0;
+  background: var(--nv-surface);
+}
 .nv-opencode-original { min-width: 0; }
 .nv-opencode-original summary {
   cursor: pointer;
