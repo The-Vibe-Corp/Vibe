@@ -33,7 +33,8 @@ from playwright.sync_api import sync_playwright  # noqa: E402
 REPO = Path(__file__).resolve().parents[2]
 WEB = REPO / "bin" / "vibe-web.py"
 
-STEP_IDS = ("systemcheck", "opencode", "security", "workspace", "project", "package")
+# GH-341: vier Pflichtschritte plus der optionale Abschlussschritt.
+STEP_IDS = ("systemcheck", "opencode", "security", "workspace", "finish")
 FAKE_VERSION = "9.8.7"
 
 # Die Attrappe ist ab Startup im PATH, liefert aber nur dann eine Version,
@@ -274,6 +275,10 @@ class SetupUIBase(unittest.TestCase):
         self.project_dir = self.root / "setupproj"
         if self.project_dir.exists():
             shutil.rmtree(self.project_dir)
+        # Die Projektliste des Servers ist kurz zwischengespeichert (2 s).
+        # Ohne dieses Warten könnte der Abschlussschritt ein eben gelöschtes
+        # Projekt noch sehen und die Arbeitspaket-Option aktivieren.
+        self.wait_project_removed(self.project_dir.name)
         self.post_language("en")
         self.page_errors = []
         self.context = self.browser.new_context(
@@ -334,8 +339,9 @@ class SetupUIBase(unittest.TestCase):
         """Legt ein minimales Projekt im temporären VIBE an (GH-292).
 
         Seit GH-292 setzt der Run-Knopf zusätzlich zur OpenCode-Bereitschaft
-        ein vorhandenes Projekt voraus. Der Helfer wartet, bis die
-        Servererkennung den Projekt-Schritt als ``done`` meldet.
+        ein vorhandenes Projekt voraus. Seit GH-341 ist ``project`` kein
+        eigener Schritt mehr; der Helfer wartet auf die Projektliste des
+        Servers.
         """
         target = self.root / name
         if target.exists():
@@ -348,10 +354,42 @@ class SetupUIBase(unittest.TestCase):
             with (target / ".vibe" / "project.env").open(
                     "a", encoding="utf-8") as handle:
                 handle.write('VERIFY_PACKAGE="true"\nVERIFY_FULL="true"\n')
-        self.wait_server(
-            lambda data: step_state(data, "project") == "done",
-            timeout=15, message="Das neue Projekt wurde nicht erkannt")
+        self.wait_project(name)
         return target
+
+    def project_names(self):
+        """Namen aller vom Server erkannten Projekte (frische Antwort)."""
+        status, body = self.request("GET", "/api/projects", token=self.token)
+        if status != 200:
+            return []
+        try:
+            rows = json.loads(body or "[]")
+        except ValueError:
+            return []
+        return [str(row.get("name") or "") for row in rows
+                if isinstance(row, dict)]
+
+    def wait_project(self, name, timeout=15):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if name in self.project_names():
+                return
+            time.sleep(0.2)
+        self.fail("Das neue Projekt wurde nicht erkannt: " + name)
+
+    def wait_project_removed(self, name, timeout=10):
+        """Wartet, bis der Server das entfernte Projekt nicht mehr meldet.
+
+        ``/api/projects`` hält die Projektliste bis zu zwei Sekunden im Cache;
+        direkt nach dem Löschen kann sie ein Projekt noch führen. Erst wenn
+        die Antwort den Namen nicht mehr enthält, darf der Fall starten.
+        """
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if name not in self.project_names():
+                return
+            time.sleep(0.1)
+        self.fail("Das entfernte Projekt wird weiterhin erkannt: " + name)
 
     def get_setup(self):
         status, body = self.request("GET", "/api/setup", token=self.token)
@@ -490,30 +528,30 @@ class SetupUIBase(unittest.TestCase):
             "Die Startseite leitete nach dem Neuladen erneut nach #/setup um")
         self.assert_no_page_errors()
 
-    def test_six_tabs_keyboard_navigation_and_visible_focus(self):
+    def test_five_tabs_keyboard_navigation_and_visible_focus(self):
         """Vorbedingung: Assistent geöffnet.
 
         Aktion: Tablist prüfen und mit Home/ArrowRight/ArrowLeft/End navigieren.
-        Erwartung: sechs Tabs in Vertragsreihenfolge, ein ausgewählter Tab mit
-        roving tabindex, Pfeiltasten/Home/End übernehmen Fokus und Auswahl, der
-        Fokus ist sichtbar.
+        Erwartung: fünf Tabs in Vertragsreihenfolge mit ``finish`` am Ende, ein
+        ausgewählter Tab mit roving tabindex, Pfeiltasten/Home/End übernehmen
+        Fokus und Auswahl, der Fokus ist sichtbar.
         """
         self.open_setup()
         tablist = self.page.locator(
             "[role='tablist'][data-nv-setup-steps]")
         self.assertEqual(1, tablist.count(), "Die Tabliste fehlt")
         tabs = self.tabs()
-        self.assertEqual(6, tabs.count(), "Es gibt nicht sechs Schritt-Tabs")
+        self.assertEqual(5, tabs.count(), "Es gibt nicht fünf Schritt-Tabs")
         self.assertEqual(
             list(STEP_IDS),
             tabs.evaluate_all(
                 "nodes => nodes.map(node => node.getAttribute('data-nv-step'))"),
             "Die Reihenfolge der Schritte entspricht nicht dem Vertrag")
-        selected = [index for index in range(6)
+        selected = [index for index in range(5)
                     if tabs.nth(index).get_attribute("aria-selected") == "true"]
         self.assertEqual(1, len(selected),
                          "Es ist nicht genau ein Tab ausgewählt")
-        for index in range(6):
+        for index in range(5):
             self.assertEqual(
                 "0" if index == selected[0] else "-1",
                 tabs.nth(index).get_attribute("tabindex"),
@@ -553,10 +591,13 @@ class SetupUIBase(unittest.TestCase):
 
         self.page.keyboard.press("End")
         self.wait_until(
-            lambda: tabs.nth(5).get_attribute("aria-selected") == "true",
+            lambda: tabs.nth(4).get_attribute("aria-selected") == "true",
             message="End wählte nicht den letzten Schritt")
-        self.assertTrue(self.focus_info(tabs.nth(5))["active"],
+        self.assertTrue(self.focus_info(tabs.nth(4))["active"],
                         "End setzte den Fokus nicht auf den letzten Tab")
+        self.assertEqual("finish", tabs.nth(4).get_attribute("data-nv-step"))
+        self.assertIn("Finish", tabs.nth(4).inner_text() or "",
+                      "Der Abschlussschritt ist nicht englisch beschriftet")
 
         self.page.keyboard.press("Home")
         self.wait_until(
@@ -596,65 +637,64 @@ class SetupUIBase(unittest.TestCase):
         self.assert_no_page_errors()
 
     def test_skipped_step_is_visible_and_survives_reload(self):
-        """Vorbedingung: Assistent, Schritt 6 ist offen.
+        """Vorbedingung: Assistent, Schritt 4 ist offen.
 
-        Aktion: ``Überspringen`` für ``package`` klicken und neu laden.
+        Aktion: ``Überspringen`` für ``workspace`` klicken und neu laden.
         Erwartung: der Schritt zeigt sichtbar ``skipped`` und bleibt auch nach
         dem Neuladen im Serverzustand und in der Oberfläche übersprungen.
         """
         self.open_setup()
-        self.select_step("package")
+        self.select_step("workspace")
         self.page.locator("[data-nv-setup-skip]").click()
         self.wait_until(
-            lambda: "skipped" in self.state_text("package")
-            or "übersprungen" in self.state_text("package"),
+            lambda: "skipped" in self.state_text("workspace")
+            or "übersprungen" in self.state_text("workspace"),
             timeout=15, message="Der übersprungene Schritt zeigt keinen Status")
         self.assertEqual(
-            "skipped", step_state(self.get_setup(), "package"),
+            "skipped", step_state(self.get_setup(), "workspace"),
             "Der Server speicherte den Sprung nicht")
 
         self.page.reload()
         self.page.locator("main#nv-main[data-nv-view='setup']").wait_for(
             state="visible", timeout=25000)
-        self.select_step("package")
+        self.select_step("workspace")
         self.wait_until(
-            lambda: "skipped" in self.state_text("package")
-            or "übersprungen" in self.state_text("package"),
+            lambda: "skipped" in self.state_text("workspace")
+            or "übersprungen" in self.state_text("workspace"),
             timeout=15, message="Der Sprung ging nach dem Reload verloren")
         self.assertEqual(
-            "skipped", step_state(self.get_setup(), "package"),
+            "skipped", step_state(self.get_setup(), "workspace"),
             "Der Server verlor den Sprung nach dem Reload")
         self.assert_no_page_errors()
 
-    def test_created_project_marks_step_five_done_on_reopen(self):
-        """Vorbedingung: kein Projekt, Schritt 5 offen.
+    def test_new_project_enables_the_workpackage_option_on_finish(self):
+        """Vorbedingung: kein Projekt, Abschlussschritt offen.
 
-        Aktion: Projekt im temporären VIBE anlegen und den Assistenten erneut
-        öffnen.
-        Erwartung: Schritt 5 wird beim Öffnen neu berechnet und als ``done``
-        angezeigt.
+        Aktion: Projekt im temporären VIBE anlegen und den Assistenten neu
+        öffnen. Erwartung: die Arbeitspaket-Option auf ``finish`` ist vorher
+        gesperrt und danach bedienbar; sie ersetzt den früheren Projekt-Schritt.
         """
         self.open_setup()
-        self.assertNotEqual(
-            "done", step_state(self.get_setup(), "project"),
-            "Schritt 5 war ohne Projekt bereits erledigt")
+        self.select_step("finish")
+        option = self.page.locator("[data-nv-finish-package]")
+        option.wait_for(state="visible", timeout=20000)
+        self.wait_until(
+            lambda: not option.is_enabled(), timeout=15,
+            message="Die Arbeitspaket-Option war ohne Projekt bereits aktiv")
 
         (self.project_dir / ".vibe").mkdir(parents=True)
         (self.project_dir / ".vibe" / "project.env").write_text(
             "TYPE=generic\n", encoding="utf-8")
         (self.project_dir / "FEEDBACK.md").write_text("# FEEDBACK\n", encoding="utf-8")
+        self.wait_project(self.project_dir.name)
 
-        self.wait_server(
-            lambda data: step_state(data, "project") == "done",
-            timeout=15, message="Das neue Projekt wurde nicht erkannt")
-        self.page.goto(self.base + "/#/setup/project")
+        self.page.reload()
         self.page.locator("main#nv-main[data-nv-view='setup']").wait_for(
             state="visible", timeout=25000)
-        self.select_step("project")
+        self.select_step("finish")
         self.wait_until(
-            lambda: "done" in self.state_text("project")
-            or "erledigt" in self.state_text("project"),
-            timeout=15, message="Schritt 5 zeigt nicht 'done'")
+            lambda: option.is_enabled(), timeout=20,
+            message="Die Arbeitspaket-Option blieb trotz Projekt gesperrt")
         self.assert_no_page_errors()
 
     def test_opencode_version_is_detected_and_run_stays_disabled_without_access(self):
@@ -724,37 +764,37 @@ class SetupUIBase(unittest.TestCase):
         self.assert_no_page_errors()
 
     def test_language_switch_changes_visible_texts_and_keeps_progress(self):
-        """Vorbedingung: Assistent mit übersprungenem Schritt 6, Sprache EN.
+        """Vorbedingung: Assistent mit übersprungenem Schritt 4, Sprache EN.
 
         Aktion: Sprache im laufenden Ablauf auf DE umstellen.
         Erwartung: alle sichtbaren Assistenten-Texte wechseln sofort, ohne
-        Fortschritt zu verlieren.
+        Fortschritt zu verlieren; der Abschlussschritt heißt ``Fertig``.
         """
         self.open_setup()
-        self.select_step("package")
+        self.select_step("workspace")
         self.page.locator("[data-nv-setup-skip]").click()
         self.wait_until(
-            lambda: "skipped" in self.state_text("package")
-            or "übersprungen" in self.state_text("package"),
+            lambda: "skipped" in self.state_text("workspace")
+            or "übersprungen" in self.state_text("workspace"),
             timeout=15, message="Der Sprung wurde nicht sichtbar")
         en_text = self.visible_setup_text()
         self.assertIn("System check", en_text,
                       "Englische Schrittnamen fehlen: " + repr(en_text))
-        self.assertIn("First project", en_text,
-                      "Englische Schrittnamen fehlen: " + repr(en_text))
+        self.assertIn("Finish", en_text,
+                      "Der Abschlussschritt fehlt: " + repr(en_text))
 
         self.page.evaluate("() => window.VIBE_I18N && VIBE_I18N.set('de')")
         self.wait_until(
             lambda: "Systemcheck" in self.visible_setup_text(),
             timeout=15, message="Der Sprachwechsel aktualisierte die Texte nicht")
         de_text = self.visible_setup_text()
-        self.assertIn("Erstes Projekt", de_text,
+        self.assertIn("Fertig", de_text,
                       "Deutsche Schrittnamen fehlen: " + repr(de_text))
         self.assertNotEqual(en_text, de_text,
                             "Der Sprachwechsel änderte keine sichtbaren Texte")
         self.assertTrue(
-            "skipped" in self.state_text("package")
-            or "übersprungen" in self.state_text("package"),
+            "skipped" in self.state_text("workspace")
+            or "übersprungen" in self.state_text("workspace"),
             "Der Sprachwechsel verlor den gespeicherten Fortschritt")
         self.assert_no_page_errors()
 
@@ -1124,11 +1164,11 @@ class ProviderCatalogUITest(SetupUIBase):
     """
 
     test_00_fresh_install_redirects_to_setup_only_once = None
-    test_created_project_marks_step_five_done_on_reopen = None
+    test_new_project_enables_the_workpackage_option_on_finish = None
     test_language_switch_changes_visible_texts_and_keeps_progress = None
     test_no_horizontal_page_scroll_at_390px_in_de_and_en = None
     test_opencode_version_is_detected_and_run_stays_disabled_without_access = None
-    test_six_tabs_keyboard_navigation_and_visible_focus = None
+    test_five_tabs_keyboard_navigation_and_visible_focus = None
     test_skipped_step_is_visible_and_survives_reload = None
 
     CATALOG = {

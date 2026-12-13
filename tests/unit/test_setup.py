@@ -30,7 +30,9 @@ if str(SRC) not in sys.path:
 from vibe import vibe_paths  # noqa: E402
 from vibe import vibe_setup  # noqa: E402
 
-STEP_IDS = ("systemcheck", "opencode", "security", "workspace", "project", "package")
+# GH-341: Die vier Pflichtschritte; ``finish`` fasst sie als Abschluss zusammen.
+REQUIRED_STEP_IDS = ("systemcheck", "opencode", "security", "workspace")
+STEP_IDS = REQUIRED_STEP_IDS + ("finish",)
 STEP_STATES = ("open", "done", "skipped", "error", "waiting")
 
 NO_TOKEN = object()
@@ -88,7 +90,9 @@ def _probe(state, code="", params=None, message="", hint=""):
 
 
 def _probes(**overrides):
-    probes = {step: _probe("open") for step in STEP_IDS}
+    # ``finish`` wird abgeleitet, nicht per Probe injiziert; der interne
+    # Projekt-Probe bleibt für ``first_run`` injizierbar.
+    probes = {step: _probe("open") for step in REQUIRED_STEP_IDS}
     probes.update(overrides)
     return probes
 
@@ -143,12 +147,16 @@ class SetupFixture(unittest.TestCase):
 class StepStateTest(SetupFixture):
     """Zustandsberechnung je Schritt aus injizierten Probes."""
 
-    def test_constants_match_the_six_step_contract(self):
+    def test_constants_match_the_five_step_contract(self):
         self.assertEqual(STEP_IDS, tuple(vibe_setup.STEP_IDS))
         self.assertEqual(STEP_STATES, tuple(vibe_setup.STEP_STATES))
+        self.assertEqual(
+            ("systemcheck", "opencode", "security", "workspace", "finish"),
+            tuple(vibe_setup.STEP_IDS),
+            "Der Vertrag endet mit dem Abschlussschritt statt Projekt/Paket")
 
-    def test_each_step_reports_injected_state_code_and_params(self):
-        for step_id in STEP_IDS:
+    def test_each_required_step_reports_injected_state_code_and_params(self):
+        for step_id in REQUIRED_STEP_IDS:
             for state in STEP_STATES:
                 with self.subTest(step=step_id, state=state):
                     probes = _probes(
@@ -162,7 +170,7 @@ class StepStateTest(SetupFixture):
                     self.assertEqual({"wert": state}, entry["params"])
 
     def test_probe_exception_becomes_step_error(self):
-        for step_id in STEP_IDS:
+        for step_id in REQUIRED_STEP_IDS:
             with self.subTest(step=step_id):
                 marker = "kaputt-" + step_id
 
@@ -177,7 +185,7 @@ class StepStateTest(SetupFixture):
                 self.assertIn(marker, json.dumps(entry["params"], ensure_ascii=False))
 
     def test_state_shape_order_and_counts(self):
-        probes = _probes(**{step: _probe("done") for step in STEP_IDS})
+        probes = _probes(**{step: _probe("done") for step in REQUIRED_STEP_IDS})
         result = vibe_setup.state(paths=self.paths, probes=probes)
 
         for key in ("ok", "saved", "seen", "first_run", "conflict", "done",
@@ -185,11 +193,12 @@ class StepStateTest(SetupFixture):
             self.assertIn(key, result)
         self.assertTrue(result["ok"])
         self.assertEqual(STEP_IDS, tuple(step["id"] for step in result["steps"]))
-        self.assertEqual(6, result["total"])
-        self.assertEqual(6, result["done"])
+        self.assertEqual(5, result["total"])
+        self.assertEqual(5, result["done"])
+        self.assertEqual("done", _step(result, "finish")["state"])
 
     def test_state_does_not_write_a_progress_file(self):
-        probes = _probes(**{step: _probe("done") for step in STEP_IDS})
+        probes = _probes(**{step: _probe("done") for step in REQUIRED_STEP_IDS})
 
         vibe_setup.state(paths=self.paths, probes=probes)
 
@@ -229,13 +238,77 @@ class DetectionTest(SetupFixture):
 
     def test_skip_of_a_detected_done_step_stays_done(self):
         probes = _probes(
-            project=_probe("done", code="project_ok", params={"count": 1})
+            workspace=_probe("done", code="workspace_ok")
         )
 
-        vibe_setup.update("skip", step="project", paths=self.paths, probes=probes)
+        vibe_setup.update("skip", step="workspace", paths=self.paths, probes=probes)
         result = vibe_setup.state(paths=self.paths, probes=probes)
 
-        self.assertEqual("done", _step(result, "project")["state"])
+        self.assertEqual("done", _step(result, "workspace")["state"])
+
+
+class FinishStepTest(SetupFixture):
+    """GH-341: ``finish`` bündelt die vier Pflichtschritte als Abschluss."""
+
+    FINISH_READY_MESSAGE = (
+        "Die Pflichtschritte sind erledigt. "
+        "Die nächsten Schritte sind optional."
+    )
+
+    def finish_state(self, **overrides):
+        probes = {step: _probe("done") for step in REQUIRED_STEP_IDS}
+        probes.update(overrides)
+        result = vibe_setup.state(paths=self.paths, probes=probes)
+        return _step(result, "finish"), result
+
+    def test_finish_is_done_when_all_required_steps_are_done(self):
+        finish, result = self.finish_state()
+
+        self.assertEqual("done", finish["state"])
+        self.assertEqual("finish_ready", finish["code"])
+        self.assertEqual(self.FINISH_READY_MESSAGE, finish["message"])
+        self.assertEqual("finish", result["steps"][-1]["id"])
+
+    def test_finish_stays_open_while_a_required_step_is_open_waiting_or_error(self):
+        for state in ("open", "waiting", "error"):
+            with self.subTest(state=state):
+                finish, _result = self.finish_state(
+                    workspace=_probe(state, code="workspace_" + state))
+                self.assertEqual("open", finish["state"])
+                self.assertNotEqual("finish_ready", finish["code"])
+
+    def test_finish_is_done_when_required_steps_are_done_or_skipped(self):
+        open_probes = _probes()
+        vibe_setup.update(
+            "skip", step="systemcheck", paths=self.paths, probes=open_probes)
+        vibe_setup.update(
+            "skip", step="opencode", paths=self.paths, probes=open_probes)
+
+        finish, result = self.finish_state(
+            systemcheck=_probe("open"),
+            opencode=_probe("open"),
+            security=_probe("done", code="security_ok"))
+
+        self.assertEqual("skipped", _step(result, "systemcheck")["state"])
+        self.assertEqual("skipped", _step(result, "opencode")["state"])
+        self.assertEqual("done", finish["state"])
+        self.assertEqual("finish_ready", finish["code"])
+
+    def test_stored_skip_on_finish_stays_skipped(self):
+        vibe_setup.update(
+            "skip", step="finish", paths=self.paths, probes=_probes())
+
+        finish, _result = self.finish_state()
+
+        self.assertEqual("skipped", finish["state"])
+
+    def test_project_and_package_are_no_setup_steps_anymore(self):
+        for step in ("project", "package"):
+            with self.subTest(step=step):
+                with self.assertRaises(vibe_setup.SetupError) as raised:
+                    vibe_setup.update(
+                        "skip", step=step, paths=self.paths, probes=_probes())
+                self.assertEqual("unknown_step", _error_code(raised.exception))
 
 
 class PersistenceTest(SetupFixture):
@@ -306,7 +379,8 @@ class ConflictTest(SetupFixture):
         self._tamper(probes)
         before = self.progress_file().read_bytes()
 
-        for action, step in (("skip", "project"), ("sync", None), ("seen", None)):
+        for action, step in (("skip", "workspace"), ("sync", None),
+                             ("seen", None)):
             with self.subTest(action=action):
                 with self.assertRaises(vibe_setup.SetupError) as raised:
                     vibe_setup.update(
@@ -334,7 +408,9 @@ class FirstRunTest(SetupFixture):
     """Auto-Redirect nur beim allerersten Start."""
 
     def test_first_run_needs_no_file_and_no_project(self):
-        open_probes = _probes()
+        # ``project`` ist kein Schritt mehr, bleibt aber als interner Probe für
+        # die Erststart-Erkennung injizierbar.
+        open_probes = _probes(project=_probe("open"))
         self.assertTrue(
             vibe_setup.state(paths=self.paths, probes=open_probes)["first_run"]
         )
@@ -404,7 +480,9 @@ class NoSecretsTest(SetupFixture):
         )
 
         vibe_setup.update("sync", paths=self.paths, probes=probes)
-        vibe_setup.update("skip", step="project", paths=self.paths, probes=probes)
+        # ``workspace`` ist ein echter Schritt; ``project`` gibt es seit GH-341
+        # nicht mehr. Übersprungen wird weiterhin ein regulärer Schritt.
+        vibe_setup.update("skip", step="workspace", paths=self.paths, probes=probes)
 
         text = self.progress_file().read_text(encoding="utf-8")
         for label, pattern in SECRET_PATTERNS:
@@ -601,8 +679,12 @@ class SetupApiTest(unittest.TestCase):
         data = json.loads(body)
         for key in ("ok", "steps", "total", "conflict", "first_run"):
             self.assertIn(key, data)
-        self.assertEqual(6, data["total"])
-        self.assertEqual(6, len(data["steps"]))
+        self.assertEqual(5, data["total"])
+        self.assertEqual(5, len(data["steps"]))
+        self.assertEqual(
+            list(STEP_IDS),
+            [step["id"] for step in data["steps"]],
+            "GET /api/setup liefert nicht die fünf Schritte in Vertragsreihenfolge")
 
     def test_post_sync_succeeds_with_token(self):
         status, body = self.request("POST", "/api/setup", {"action": "sync"})
@@ -611,7 +693,7 @@ class SetupApiTest(unittest.TestCase):
         data = json.loads(body)
         self.assertTrue(data["ok"], body)
         self.assertIn("message", data)
-        self.assertEqual(6, len(data["steps"]))
+        self.assertEqual(5, len(data["steps"]))
         self.assertTrue((self.data / "setup.json").exists())
 
     def test_post_setup_rejects_unknown_step(self):
@@ -634,80 +716,29 @@ class SetupApiTest(unittest.TestCase):
         self.assertEqual("unknown_action", error["code"])
         self.assertTrue(error["message"])
 
-    def package_step(self, tickets, runs=()):
-        """Legt ein Projekt mit Tickets/Läufen an und liest den Paketschritt.
+    def test_post_setup_rejects_the_removed_project_and_package_steps(self):
+        for step in ("project", "package"):
+            with self.subTest(step=step):
+                status, body = self.request(
+                    "POST", "/api/setup", {"action": "skip", "step": step}
+                )
 
-        ``scan`` aktualisiert den Projekt-Cache des Servers, damit die neue
-        Projektdatei in ``/api/setup`` berücksichtigt wird.
-        """
-        project = self.root / "paketprojekt"
-        (project / ".vibe").mkdir(parents=True, exist_ok=True)
-        (project / ".vibe" / "project.env").write_text(
-            "TYPE=generic\n", encoding="utf-8")
-        (project / ".vibe" / "tickets.json").write_text(
-            json.dumps({"version": 1, "tickets": list(tickets)},
-                       ensure_ascii=False),
-            encoding="utf-8",
+                self.assertEqual(400, status, body)
+                error = json.loads(body)["error"]
+                self.assertEqual("unknown_step", error["code"])
+                self.assertTrue(error["message"])
+
+    def test_post_setup_can_skip_finish_and_keeps_it_skipped(self):
+        status, body = self.request(
+            "POST", "/api/setup", {"action": "skip", "step": "finish"}
         )
-        runs_path = self.runtime / "runs.json"
-        if runs:
-            runs_path.write_text(
-                json.dumps({"runs": list(runs)}, ensure_ascii=False),
-                encoding="utf-8",
-            )
-        else:
-            runs_path.unlink(missing_ok=True)
-
-        status, body = self.request("POST", "/api/roots", {"action": "scan"})
         self.assertEqual(200, status, body)
+        self.assertTrue(json.loads(body)["ok"], body)
+
         status, body = self.request("GET", "/api/setup")
         self.assertEqual(200, status, body)
         steps = {step["id"]: step for step in json.loads(body)["steps"]}
-        return steps["package"]
-
-    def test_package_step_is_done_with_an_open_ticket(self):
-        """Vorbedingung: Projekt mit genau einem Ticket im Zustand ``open``.
-
-        Aktion: GET ``/api/setup`` nach ``scan``.
-        Erwartung: Schritt ``package`` ist ``done`` — das erste Arbeitspaket
-        ist angelegt, auch ohne gestarteten Lauf.
-        """
-        step = self.package_step([{
-            "id": "AP1", "title": "Erstes Paket", "type": "feature",
-            "state": "open", "description": "Ziel und Kriterium",
-        }])
-
-        self.assertEqual("done", step["state"], step)
-
-    def test_package_step_stays_open_with_only_a_draft_ticket(self):
-        """Vorbedingung: Projekt mit einem Ticket im Zustand ``draft``.
-
-        Aktion: GET ``/api/setup`` nach ``scan``.
-        Erwartung: Schritt ``package`` bleibt ``open``; ein Entwurf zählt
-        nicht als erstes Arbeitspaket.
-        """
-        step = self.package_step([{
-            "id": "AP1", "title": "Entwurf", "type": "feature",
-            "state": "draft", "description": "Noch nicht freigegeben",
-        }])
-
-        self.assertEqual("open", step["state"], step)
-
-    def test_package_step_stays_done_with_a_started_run(self):
-        """Vorbedingung: kein Ticket, aber ein Eintrag im Laufregister.
-
-        Aktion: GET ``/api/setup`` nach ``scan``.
-        Erwartung: Schritt ``package`` bleibt ``done`` (Regression zum
-        bisherigen Erkennungsweg über ``RunRegistry``).
-        """
-        step = self.package_step([], runs=[{
-            "id": "lauf-1", "project": str(self.root / "paketprojekt"),
-            "name": "paketprojekt", "key": "paketprojekt", "agent": "test-agent",
-            "state": "running", "started": "2026-01-01T00:00:00+00:00",
-        }])
-
-        self.assertEqual("done", step["state"], step)
-
+        self.assertEqual("skipped", steps["finish"]["state"], steps["finish"])
 
 if __name__ == "__main__":
     unittest.main()

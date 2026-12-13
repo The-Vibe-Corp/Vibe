@@ -3457,6 +3457,41 @@ html[data-animations="on"] .nv-chat-panel {
   .nv-workspace-root-row > .nv-btn { flex: 1 1 auto; }
 }
 
+/* ---------- GH-341: Abschlussschritt und geführte Tutorials ------------- */
+/* Vier gleichwertige Optionen als umbruchfähiges Raster; die Formulare für
+   Projekt und Arbeitspaket bleiben darunter sichtbar. */
+.nv-setup-finish {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-3);
+  min-width: 0;
+}
+.nv-setup-finish h2,
+.nv-setup-finish p { overflow-wrap: anywhere; }
+.nv-finish-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: var(--nv-space-2);
+  min-width: 0;
+}
+.nv-finish-option {
+  min-width: 0;
+  height: auto;
+  min-height: var(--nv-control-h-md);
+  white-space: normal;
+  text-align: center;
+}
+.nv-finish-option:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.nv-finish-option:disabled:hover { border-color: var(--nv-border); }
+.nv-tutorial-focus {
+  outline: 3px solid var(--nv-focus);
+  outline-offset: 3px;
+  border-radius: var(--nv-radius-sm);
+}
+
 /* ---------- GH-297: Übergangskarten im Erststart-Assistenten ---------- */
 /* Die Karte trägt nur relative Breiten und bricht an jeder Stelle um. Knöpfe
    wachsen mit ihrem Text, statt bei 390 px überzulaufen. */

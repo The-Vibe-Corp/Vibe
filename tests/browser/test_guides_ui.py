@@ -21,11 +21,11 @@ class _GuidesUIBase(setup_ui.SetupUIBase):
     """Isolated instance from ``SetupUIBase`` without the inherited ON-1 cases."""
 
     test_00_fresh_install_redirects_to_setup_only_once = None
-    test_created_project_marks_step_five_done_on_reopen = None
+    test_new_project_enables_the_workpackage_option_on_finish = None
     test_language_switch_changes_visible_texts_and_keeps_progress = None
     test_no_horizontal_page_scroll_at_390px_in_de_and_en = None
     test_opencode_version_is_detected_and_run_stays_disabled_without_access = None
-    test_six_tabs_keyboard_navigation_and_visible_focus = None
+    test_five_tabs_keyboard_navigation_and_visible_focus = None
     test_skipped_step_is_visible_and_survives_reload = None
 
     def setUp(self):

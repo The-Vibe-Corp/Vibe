@@ -153,17 +153,22 @@ class SchemaOneMigrationTest(ConsentFixture):
             encoding="utf-8",
         )
 
-    def test_schema_one_keeps_steps_and_has_no_consent(self):
+    def test_schema_one_keeps_known_steps_and_drops_the_removed_project_step(self):
         self.write_schema_one()
 
         progress = vibe_setup.load_progress(paths=self.paths)
 
         self.assertFalse(progress["conflict"])
-        self.assertEqual({"security", "project"}, set(progress["steps"]))
+        # GH-341: ``project`` ist kein Schritt mehr; sein alter Zustand wird
+        # beim Laden verworfen. Bekannte Schritte bleiben unverändert lesbar.
+        self.assertEqual({"security"}, set(progress["steps"]))
         self.assertFalse(progress.get("sandbox_consent"))
         result = vibe_setup.state(paths=self.paths, probes=_probes())
         self.assertEqual("skipped", _step(result, "security")["state"])
-        self.assertEqual("skipped", _step(result, "project")["state"])
+        self.assertEqual(
+            ["systemcheck", "opencode", "security", "workspace", "finish"],
+            [step["id"] for step in result["steps"]],
+        )
 
     def test_sync_upgrades_schema_one_to_two_without_inventing_consent(self):
         self.write_schema_one()
