@@ -22,9 +22,13 @@ metadata; it never runs builds, installations, or project commands.
 - Broad or system locations are rejected with a clear message (`BAD_ROOTS`:
   `/`, `/usr`, `/etc`, `/tmp`, `/home`, `/var`), as is the user's home
   directory. Removing a root never deletes project files.
-- The dashboard's development-folder step can browse the filesystem
-  (directories only), create missing folders and add them. Creating a folder
-  is idempotent and never deletes anything (`GET/POST /api/fs`).
+- The dashboard's development-folder step shows the effective workspace,
+  install, log (runtime) and data locations from `GET /api/paths`. If that
+  read-only request fails, the step shows a short note instead and keeps the
+  roots list, add/scan/remove and browse controls usable. The step can browse
+  the filesystem (directories only), create missing folders and add them.
+  Creating a folder is idempotent and never deletes anything (`GET/POST
+  /api/fs`).
 
 ## Discovery
 
@@ -82,8 +86,8 @@ view has five tabs.
 
 - CLI: `vibe roots`, `vibe types`, `vibe init`, `vibe new`, `vibe clone`,
   `vibe remote-clone`.
-- HTTP: `/api/roots`, `/api/init`, `/api/new`, `/api/types`, `/api/clone`,
-  `/api/guide` (project assistant).
+- HTTP: `/api/roots`, `/api/paths`, `/api/init`, `/api/new`, `/api/types`,
+  `/api/clone`, `/api/guide` (project assistant).
 - Files: `<state>/vibe.json`, `<project>/.vibe/project.env`,
   `templates/<type>/`.
 

@@ -207,6 +207,16 @@ var NV_WORKSPACE_ERRORS = {
   workspace_not_removable: 'Der Standardordner kann nicht entfernt werden.'
 };
 
+/* GH-338: Die vier effektiven Pfade des Setups mit dem deutschen
+   Quellschlüssel ihrer Beschriftung. Die Werte selbst kommen unverändert aus
+   ``GET /api/paths``. */
+var NV_WORKSPACE_SETUP_PATHS = [
+  {role: 'workspace', label: 'Arbeitsbereich'},
+  {role: 'install', label: 'Installationsort'},
+  {role: 'runtime', label: 'Logverzeichnis'},
+  {role: 'data', label: 'Datenablage'}
+];
+
 /* GH-316: Fehlercodes des Dateisystem-Browsers (``/api/fs``). */
 var NV_FS_ERRORS = {
   path_required: 'Pfad fehlt.',
@@ -849,6 +859,11 @@ NV.views.setup = function setup(context, token) {
   var roots = null;
   var rootsLoading = false;
   var rootsError = '';
+  /* GH-338: effektive Pfade des Setups aus ``GET /api/paths``. Die Werte
+     werden nur angezeigt, nie übersetzt oder gekürzt. */
+  var setupPaths = null;
+  var setupPathsLoading = false;
+  var setupPathsError = '';
   var workspaceError = '';
   var workspaceBusy = false;
   var rootDraft = '';
@@ -3114,12 +3129,41 @@ NV.views.setup = function setup(context, token) {
       el('div', {class: 'nv-setup-actions'}, select));
   }
 
+  /* GH-338: Die effektiven Pfade des Setups aus ``GET /api/paths``. Fehlt
+     die Antwort, nennt der Schritt den Grund, ohne die übrige Bedienung zu
+     blockieren. */
+  function renderWorkspaceSetup() {
+    var node = el('div', {class: 'nv-workspace-setup',
+      id: 'nv-workspace-setup'});
+    if (setupPaths) {
+      node.setAttribute('data-nv-workspace-setup', '');
+      node.append(el('dl', {class: 'nv-workspace-setup-list'},
+        NV_WORKSPACE_SETUP_PATHS.map(function (entry) {
+          var value = setupPaths[entry.role] == null
+            ? '' : String(setupPaths[entry.role]);
+          return el('div', {class: 'nv-workspace-setup-row',
+            'data-nv-workspace-setup-path': entry.role},
+            el('dt', {class: 'nv-workspace-setup-label'},
+              tr(entry.label)),
+            el('dd', {class: 'nv-workspace-setup-value'}, value));
+        })));
+    } else if (setupPathsError) {
+      node.append(el('p', {class: 'nv-muted nv-workspace-setup-note',
+        'data-nv-workspace-setup-error': ''}, setupPathsError));
+    } else {
+      node.append(el('p', {class: 'nv-muted nv-workspace-setup-note',
+        'data-nv-workspace-setup-loading': ''},
+        tr('Lade Installationspfade …')));
+    }
+    return node;
+  }
+
   function renderWorkspacePanel() {
     var example = nvSetupExamplePath();
     var input = el('input', {id: 'nv-workspace-path', type: 'text',
       'data-nv-workspace-input': '', value: rootDraft,
       placeholder: example,
-      'aria-describedby': 'nv-workspace-example nv-workspace-error'});
+      'aria-describedby': 'nv-workspace-setup nv-workspace-error'});
     input.addEventListener('input', function () {
       rootDraft = input.value;
     });
@@ -3151,9 +3195,7 @@ NV.views.setup = function setup(context, token) {
       el('p', {class: 'nv-workspace-explanation',
         'data-nv-workspace-explanation': ''},
         tr('Vibe sucht dort nach Git-Projekten. Es führt keine Befehle aus und löscht nichts. Entfernen aus der Liste löscht keine Dateien.')),
-      el('p', {class: 'nv-workspace-example', id: 'nv-workspace-example',
-        'data-nv-workspace-example': ''},
-        tr('Beispiel: {{path}}', {path: example}))
+      renderWorkspaceSetup()
     ];
     if (rootsError) parts.push(el('p', {class: 'nv-form-error',
       'data-nv-workspace-load-error': ''}, rootsError));
@@ -3204,6 +3246,34 @@ NV.views.setup = function setup(context, token) {
       rootsError = tr('Entwicklungsordner konnten nicht geladen werden.');
     } finally {
       rootsLoading = false;
+      if (!NV.stale(token) && selected === 'workspace') {
+        renderWorkspacePanel();
+      }
+    }
+  }
+
+  /* GH-338: Die effektiven Pfade des Setups sind schreibfrei. Ein Fehler
+     blockiert den Schritt nicht; die Meldung ersetzt nur die Werte. */
+  async function loadSetupPaths() {
+    if (NV.stale(token) || setupPathsLoading) return;
+    setupPathsLoading = true;
+    try {
+      var payload = await api('/api/paths');
+      if (NV.stale(token)) return;
+      var paths = payload && payload.paths;
+      if (paths && typeof paths === 'object') {
+        setupPaths = paths;
+        setupPathsError = '';
+      } else {
+        setupPaths = null;
+        setupPathsError = tr('Installationspfade konnten nicht geladen werden.');
+      }
+    } catch (error) {
+      if (NV.stale(token) || (error && error.status === 403)) return;
+      setupPaths = null;
+      setupPathsError = tr('Installationspfade konnten nicht geladen werden.');
+    } finally {
+      setupPathsLoading = false;
       if (!NV.stale(token) && selected === 'workspace') {
         renderWorkspacePanel();
       }
@@ -3963,6 +4033,7 @@ NV.views.setup = function setup(context, token) {
     if (id === 'systemcheck') loadSystemcheck();
     if (id === 'security') loadSecurity();
     if (id === 'workspace') loadRoots();
+    if (id === 'workspace') loadSetupPaths();
     if (id === 'finish') refreshProjects();
     if (focus) tabs[id].focus();
     if (updateHash) {
@@ -4033,6 +4104,7 @@ NV.views.setup = function setup(context, token) {
     if (selected === 'vibe_agent') tasks.push(loadVibeAgent());
     if (selected === 'security') tasks.push(loadSecurity());
     if (selected === 'workspace') tasks.push(loadRoots());
+    if (selected === 'workspace') tasks.push(loadSetupPaths());
     return Promise.all(tasks);
   }
 
@@ -4241,7 +4313,12 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Zustimmung gespeichert am {{date}}': 'Consent saved on {{date}}',
       'Die Sandbox sorgt dafür, dass der KI-Agent nur in deinem Projektordner schreiben kann. Lesen und Netzwerk bleiben erlaubt.': 'The sandbox ensures that the AI agent can only write inside your project folder. Reading and network remain allowed.',
       'Vibe sucht dort nach Git-Projekten. Es führt keine Befehle aus und löscht nichts. Entfernen aus der Liste löscht keine Dateien.': 'Vibe looks there for Git projects. It runs no commands and deletes nothing. Removing a folder from the list does not delete any files.',
-      'Beispiel: {{path}}': 'Example: {{path}}',
+      'Arbeitsbereich': 'Workspace',
+      'Installationsort': 'Install location',
+      'Logverzeichnis': 'Log directory',
+      'Datenablage': 'Data location',
+      'Lade Installationspfade …': 'Loading setup paths …',
+      'Installationspfade konnten nicht geladen werden.': 'Setup paths could not be loaded.',
       'Ordner hinzufügen': 'Add folder',
       'Hinzufügen': 'Add',
       'Ordner entfernen': 'Remove folder',
@@ -4597,7 +4674,12 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Zustimmung gespeichert am {{date}}': 'Zustimmung gespeichert am {{date}}',
       'Die Sandbox sorgt dafür, dass der KI-Agent nur in deinem Projektordner schreiben kann. Lesen und Netzwerk bleiben erlaubt.': 'Die Sandbox sorgt dafür, dass der KI-Agent nur in deinem Projektordner schreiben kann. Lesen und Netzwerk bleiben erlaubt.',
       'Vibe sucht dort nach Git-Projekten. Es führt keine Befehle aus und löscht nichts. Entfernen aus der Liste löscht keine Dateien.': 'Vibe sucht dort nach Git-Projekten. Es führt keine Befehle aus und löscht nichts. Entfernen aus der Liste löscht keine Dateien.',
-      'Beispiel: {{path}}': 'Beispiel: {{path}}',
+      'Arbeitsbereich': 'Arbeitsbereich',
+      'Installationsort': 'Installationsort',
+      'Logverzeichnis': 'Logverzeichnis',
+      'Datenablage': 'Datenablage',
+      'Lade Installationspfade …': 'Lade Installationspfade …',
+      'Installationspfade konnten nicht geladen werden.': 'Installationspfade konnten nicht geladen werden.',
       'Ordner hinzufügen': 'Ordner hinzufügen',
       'Hinzufügen': 'Hinzufügen',
       'Ordner entfernen': 'Ordner entfernen',
