@@ -322,6 +322,16 @@ def prepare_environment(base):
         json.dumps({"port": opencode_port}) + "\n", encoding="utf-8"
     )
     environment = os.environ.copy()
+    # ``VIBE_SANDBOX_ACTIVE`` ist ein reiner Verschachtelungsmarker (boolescher
+    # Zustand), kein Instanzpfad: ``bin/vibe_sandbox.py`` setzt ihn per
+    # ``--setenv`` für jeden in der Sandbox gestarteten Prozess. Er bleibt
+    # erhalten, damit der dokumentierte Skip für verschachtelte bwrap-Läufe
+    # greift (``tests/unit/env_support.py::skip_if_sandbox_nested``, siehe
+    # ``docs/known-issues.md``): Ein verschachteltes bubblewrap kann keinen
+    # weiteren Benutzernamensraum anlegen. Alle übrigen ``VIBE_*``-Variablen
+    # beschreiben die Instanz des Aufrufers und werden weiterhin entfernt; der
+    # Marker wird nicht als Pfad für HOME, VIBE oder XDG_* verwendet.
+    inherited_sandbox_marker = environment.get("VIBE_SANDBOX_ACTIVE")
     for key in list(environment):
         if key.startswith("VIBE_") or key == "PYTHONPATH" or key.startswith("XDG_"):
             environment.pop(key, None)
@@ -353,6 +363,10 @@ def prepare_environment(base):
             "OPENCODE_DISABLE_AUTOUPDATE": "1",
         }
     )
+    # Nur der geerbte Zustand wird zurückgegeben, nicht ein erfundener Wert:
+    # Ohne Marker in der Aufruferumgebung bleibt die Prüfung markerlos.
+    if inherited_sandbox_marker is not None:
+        environment["VIBE_SANDBOX_ACTIVE"] = inherited_sandbox_marker
     # Chromium ist eine installierte Entwicklungsabhängigkeit und wird nur
     # gelesen. Ohne diesen Pfad würde Playwright ihn im temporären HOME suchen.
     if Path(playwright_browsers).is_dir():

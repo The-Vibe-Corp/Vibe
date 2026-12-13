@@ -14,7 +14,7 @@
 var NV_GLOSSARY_TERMS = [
   'harness', 'opencode', 'provider', 'api_key', 'model', 'agent', 'team',
   'work_package', 'run', 'runner', 'worktree', 'verification', 'mcp',
-  'sandbox', 'pull_request'
+  'sandbox', 'pull_request', 'assistant'
 ];
 
 var NV_GLOSSARY = {
@@ -32,7 +32,8 @@ var NV_GLOSSARY = {
   verification: 'Automatische Prüfungen, die bestanden sein müssen, bevor ein Paket als fertig gilt.',
   mcp: 'Eine Schnittstelle, über die Agenten zusätzliche Werkzeuge nutzen können.',
   sandbox: 'Eine Schutzgrenze, die dem Agenten nur das Schreiben in erlaubten Ordnern erlaubt.',
-  pull_request: 'Der Vorschlag, die Änderung zu übernehmen, und die tatsächliche Übernahme.'
+  pull_request: 'Der Vorschlag, die Änderung zu übernehmen, und die tatsächliche Übernahme.',
+  assistant: 'Das schwebende Chat-Fenster unten rechts beantwortet Fragen zu Vibe und deinen Projekten. Es nutzt den globalen Vibe-Agenten.'
 };
 
 var NV_GLOSSARY_LABELS = {
@@ -50,7 +51,8 @@ var NV_GLOSSARY_LABELS = {
   verification: 'Verifikation und Gate',
   mcp: 'MCP',
   sandbox: 'Sandbox',
-  pull_request: 'Pull Request und Merge'
+  pull_request: 'Pull Request und Merge',
+  assistant: 'Vibe-Assistent'
 };
 
 /* Das Widget greift über ``window`` auf die Daten zu; die Datei wird vor
@@ -93,6 +95,8 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
         'A protective boundary that only lets the agent write to permitted folders.',
       'Der Vorschlag, die Änderung zu übernehmen, und die tatsächliche Übernahme.':
         'The proposal to apply the change, and the actual application.',
+      'Das schwebende Chat-Fenster unten rechts beantwortet Fragen zu Vibe und deinen Projekten. Es nutzt den globalen Vibe-Agenten.':
+        'The floating chat window in the bottom right answers questions about Vibe and your projects. It uses the global vibe agent.',
       'Harness': 'Harness',
       'OpenCode': 'OpenCode',
       'Anbieter': 'Provider',
@@ -108,6 +112,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'MCP': 'MCP',
       'Sandbox': 'Sandbox',
       'Pull Request und Merge': 'Pull request and merge',
+      'Vibe-Assistent': 'Vibe assistant',
       'Mehr im Glossar': 'More in the glossary',
       'Begriffshilfe: ': 'Glossary: ',
       'Glossar': 'Glossary',
@@ -145,6 +150,8 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
         'Eine Schutzgrenze, die dem Agenten nur das Schreiben in erlaubten Ordnern erlaubt.',
       'Der Vorschlag, die Änderung zu übernehmen, und die tatsächliche Übernahme.':
         'Der Vorschlag, die Änderung zu übernehmen, und die tatsächliche Übernahme.',
+      'Das schwebende Chat-Fenster unten rechts beantwortet Fragen zu Vibe und deinen Projekten. Es nutzt den globalen Vibe-Agenten.':
+        'Das schwebende Chat-Fenster unten rechts beantwortet Fragen zu Vibe und deinen Projekten. Es nutzt den globalen Vibe-Agenten.',
       'Harness': 'Harness',
       'OpenCode': 'OpenCode',
       'Anbieter': 'Anbieter',
@@ -160,6 +167,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'MCP': 'MCP',
       'Sandbox': 'Sandbox',
       'Pull Request und Merge': 'Pull Request und Merge',
+      'Vibe-Assistent': 'Vibe-Assistent',
       'Mehr im Glossar': 'Mehr im Glossar',
       'Begriffshilfe: ': 'Begriffshilfe: ',
       'Glossar': 'Glossar',

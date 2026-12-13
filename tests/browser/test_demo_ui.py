@@ -37,6 +37,14 @@ WEB = REPO / "bin" / "vibe-web.py"
 DEMO_NAME = "demo-vibe"
 AGENT_MESSAGE = "In der Demo startet kein echter Lauf."
 READ_ONLY_MESSAGE = "Das Demo-Projekt ist schreibgeschützt."
+VIBE_AGENT = """---
+description: Vibe-Support-Chat
+mode: primary
+model: opencode/vibe-modell
+---
+
+Du bist Nova, der Support-Chat von Vibe.
+"""
 
 
 def free_port():
@@ -151,14 +159,23 @@ class DemoBrowserTest(unittest.TestCase):
     def setUp(self):
         # Jeder Fall beginnt mit einem leeren Arbeitsbereich und ohne Demo.
         shutil.rmtree(self.runtime / DEMO_NAME, ignore_errors=True)
+        # Ein Vibe-Agent aus einem vorigen Fall darf die Chat-Verfügbarkeit
+        # der übrigen Tour-Tests nicht verändern.
+        for stale in (self.state / "profiles.json",
+                      self.home / ".config" / "opencode" / "agents" /
+                      "vibe-agent.md"):
+            stale.unlink(missing_ok=True)
         self.page_errors = []
         self.dialogs = []
+        self.responses = []
         self.context = self.browser.new_context(
             viewport={"width": 1500, "height": 1100})
         self.page = self.context.new_page()
         self.page.on("pageerror",
                      lambda error: self.page_errors.append(str(error)))
         self.page.on("dialog", self._on_dialog)
+        self.page.on("response", lambda response: self.responses.append(
+            (response.request.method, response.url, response.status)))
         self._nav = 0
         self.post("/api/setup", {"action": "seen"})
 
@@ -237,6 +254,65 @@ class DemoBrowserTest(unittest.TestCase):
             self.page.wait_for_timeout(100)
         self.fail(message)
 
+    def wait_for_chat_boot(self):
+        """Wartet auf die Verfügbarkeitsantwort des Chats beim Seitenladen."""
+        self.wait_until(
+            lambda: any(method == "GET" and "/api/chat" in url
+                        for method, url, _status in self.responses),
+            timeout=15, message="Der Chat-Status wurde nicht geladen")
+
+    def goto_tour_step(self, tour, target):
+        node = None
+        for step in range(1, target + 1):
+            node = tour.locator(f"[data-nv-tour-step='{step}']").first
+            node.wait_for(state="visible", timeout=20000)
+            if step < target:
+                nxt = tour.locator("[data-nv-tour-next]").first
+                self.assertTrue(
+                    nxt.is_enabled(),
+                    "Die Tour endet bei Station " + str(step)
+                    + "; Station " + str(target) + " fehlt")
+                nxt.click()
+        return node
+
+    def chat_state(self):
+        root = self.page.locator("div.nv-chat[data-nv-chat]").first
+        if root.count() == 0:
+            return None
+        return root.get_attribute("data-nv-chat-state")
+
+    def preview_disabled(self, preview):
+        return bool(preview.evaluate(
+            "node => node.disabled === true"
+            " || node.getAttribute('aria-disabled') === 'true'"))
+
+    def station_body(self, node):
+        """Stationstext ohne Titel und ohne den Begriff samt Tooltip."""
+        return node.evaluate("""el => Array.from(el.querySelectorAll(':scope > p'))
+          .filter(child => !child.classList.contains('nv-tour-term'))
+          .map(child => child.innerText || '').join('\\n')""")
+
+    def term_label(self, term):
+        """Sichtbares Label eines Begriffswidgets ohne Tooltip-Text."""
+        return term.evaluate("""el => Array.from(el.childNodes)
+          .filter(child => child.nodeType === Node.TEXT_NODE)
+          .map(child => child.textContent).join('').trim()""")
+
+    def write_vibe_agent(self):
+        """Globalen Agenten mit der Rolle ``vibe`` für die Chat-Verfügbarkeit."""
+        agent = self.home / ".config" / "opencode" / "agents" / "vibe-agent.md"
+        profiles = self.state / "profiles.json"
+        agent.write_text(VIBE_AGENT, encoding="utf-8")
+        profiles.write_text(
+            json.dumps({"rollen": {"vibe-agent": "vibe"}}, ensure_ascii=False),
+            encoding="utf-8")
+
+        def cleanup():
+            agent.unlink(missing_ok=True)
+            profiles.unlink(missing_ok=True)
+
+        self.addCleanup(cleanup)
+
     def assert_station(self, step):
         """Jede Tourstation zeigt ihren Ort im echten Dashboard."""
         if step == 1:  # Projektliste / Startseite
@@ -263,6 +339,10 @@ class DemoBrowserTest(unittest.TestCase):
                 self.assertTrue(criteria.count() > 0)
                 self.assertTrue(summary.inner_text().strip())
                 self.assertTrue(criteria.inner_text().strip())
+        elif step == 6:  # Vibe-Assistent: echte Einstiegsvorschau
+            preview = self.page.locator(
+                "[data-nv-tour-step='6'] [data-nv-tour-assistant]").first
+            visible = preview.count() > 0 and preview.is_visible()
         else:  # Einstellungen
             visible = (self.page.locator(
                 "section[data-nv-ppanel='settings']").is_visible()
@@ -278,7 +358,7 @@ class DemoBrowserTest(unittest.TestCase):
     def test_de_create_tour_disabled_actions_and_remove(self):
         """Vor: leere Startseite. Aktion: Demo anlegen, Tour, Aktionen, Entfernen.
 
-        Erwartung: die deutsche Demo öffnet sich, die fünf Stationen zeigen die
+        Erwartung: die deutsche Demo öffnet sich, die sechs Stationen zeigen die
         echten Orte mit Begriffshilfe, schreibende Aktionen sind deaktiviert und
         erklärt, und „Demo entfernen“ löscht ausschließlich das Demo-Projekt.
         """
@@ -292,7 +372,7 @@ class DemoBrowserTest(unittest.TestCase):
         self.assertTrue(banner.is_visible())
 
         tour = self.start_tour()
-        for step in (1, 2, 3, 4, 5):
+        for step in (1, 2, 3, 4, 5, 6):
             node = tour.locator(f"[data-nv-tour-step='{step}']").first
             node.wait_for(state="visible", timeout=20000)
             self.assertGreaterEqual(
@@ -302,12 +382,18 @@ class DemoBrowserTest(unittest.TestCase):
                 tour.inner_text(), r"(?<!\d)" + str(step) + r"(?!\d)",
                 "Der Fortschritt nennt Schritt " + str(step) + " nicht")
             self.assert_station(step)
-            if step < 5:
-                tour.locator("[data-nv-tour-next]").first.click()
+            if step < 6:
+                nxt = tour.locator("[data-nv-tour-next]").first
+                self.assertTrue(
+                    nxt.is_enabled(),
+                    "Die Tour endet bei Station " + str(step)
+                    + "; Station 6 fehlt")
+                nxt.click()
 
         tour.locator("[data-nv-tour-prev]").first.click()
         self.assertTrue(
-            tour.locator("[data-nv-tour-step='4']").first.is_visible())
+            tour.locator("[data-nv-tour-step='5']").first.is_visible(),
+            "Zurück führt nicht auf die vorige Station")
         tour.locator("[data-nv-tour-close]").first.click()
         self.wait_until(lambda: not self.page.locator("[data-nv-tour]").first.is_visible(),
                         message="Die Tour lässt sich nicht schließen")
@@ -354,6 +440,139 @@ class DemoBrowserTest(unittest.TestCase):
             lambda: self.page.locator(
                 f"article[data-nv-project='{DEMO_NAME}']").count() == 0,
             message="Das Demo-Projekt erscheint noch in der Projektliste")
+        self.assert_clean_page()
+
+    def test_tour_station_six_explains_the_vibe_assistant_without_a_vibe_agent(self):
+        """Vor: Demo ohne globalen Vibe-Agenten. Aktion: Tour bis Station 6.
+
+        Erwartung: Die sechste Station erklärt den Vibe-Assistenten mit dem
+        eigenen Glossarbegriff ``assistant``, zeigt die Vorschau des echten
+        Launchers, deaktiviert sie aber und erklärt, dass der Assistent erst
+        mit einem globalen Vibe-Agenten erscheint. Es gibt kein nachgebautes
+        Chatfenster.
+        """
+        self.set_language("de")
+        self.wait_for_chat_boot()
+        self.open_demo()
+        tour = self.start_tour()
+        node = self.goto_tour_step(tour, 6)
+
+        self.assertIn(
+            "Station 6 von 6",
+            tour.locator("[data-nv-tour-progress]").first.inner_text(),
+            "Der Fortschritt nennt nicht Station 6 von 6")
+        term = node.locator("[data-nv-term='assistant']").first
+        self.assertEqual(
+            1, term.count(),
+            "Station 6 nutzt nicht den eigenen Glossarbegriff assistant")
+        self.assertEqual("Vibe-Assistent", self.term_label(term))
+
+        body = self.station_body(node)
+        self.assertIn("Assistent", body, "Station 6 erklärt den Assistenten nicht")
+        self.assertIn("Chat", body, "Station 6 erklärt die Benutzung nicht")
+        self.assertRegex(
+            body, r"(?i)vibe.?agent",
+            "Station 6 erklärt nicht, wann der Assistent erscheint")
+
+        preview = node.locator("[data-nv-tour-assistant]").first
+        preview.wait_for(state="visible", timeout=20000)
+        self.assertIn(
+            "nv-chat-launcher", (preview.get_attribute("class") or "").split(),
+            "Die Vorschau nutzt nicht das Aussehen des echten Launchers")
+        self.assertIn("Assistent", preview.inner_text())
+        self.assertTrue(
+            self.preview_disabled(preview),
+            "Ohne Vibe-Agent muss die Vorschau deaktiviert sein")
+
+        self.assertEqual(
+            0, node.locator("[data-nv-chat-panel], [data-nv-chat]").count(),
+            "Die Station baut ein Chatfenster nach")
+        self.assertFalse(self.page.evaluate("() => NV.chat.available()"))
+        before = self.chat_state()
+        preview.evaluate("node => node.click()")
+        self.page.wait_for_timeout(200)
+        self.assertEqual(before, self.chat_state(),
+                         "Die deaktivierte Vorschau öffnet den Chat")
+        self.assertIsNotNone(
+            self.page.locator("div.nv-chat[data-nv-chat]").first
+            .get_attribute("hidden"))
+        self.assertFalse(tour.locator("[data-nv-tour-next]").first.is_enabled())
+        self.assert_clean_page()
+
+    def test_tour_station_six_is_localized_in_english(self):
+        """Vor: englische UI. Aktion: Demo anlegen und Tour bis Station 6.
+
+        Erwartung: Fortschritt „Stop 6 of 6“, ein englischer Begriff zum
+        Assistenten, ein Stationstext zu Assistent, Chat und Vibe-Agent sowie
+        die Vorschau mit dem Label „Assistant“.
+        """
+        self.set_language("en")
+        self.open_demo()
+        tour = self.start_tour()
+        node = self.goto_tour_step(tour, 6)
+
+        self.assertIn(
+            "Stop 6 of 6",
+            tour.locator("[data-nv-tour-progress]").first.inner_text(),
+            "Der Fortschritt nennt nicht Stop 6 of 6")
+        term = node.locator("[data-nv-term='assistant']").first
+        self.assertEqual(
+            1, term.count(),
+            "Station 6 nutzt nicht den eigenen Glossarbegriff assistant")
+        self.assertIn("assistant", self.term_label(term).lower())
+        body = self.station_body(node)
+        self.assertIn("assistant", body.lower())
+        self.assertIn("chat", body.lower())
+        self.assertRegex(body, r"(?i)vibe.?agent")
+        preview = node.locator("[data-nv-tour-assistant]").first
+        preview.wait_for(state="visible", timeout=20000)
+        self.assertIn("Assistant", preview.inner_text())
+        self.assertFalse(tour.locator("[data-nv-tour-next]").first.is_enabled())
+        self.assert_clean_page()
+
+    def test_tour_station_preview_opens_the_real_assistant(self):
+        """Vorbedingung: globaler Agent mit der Rolle ``vibe``.
+
+        Aktion: Tour bis Station 6 und die Launcher-Vorschau anklicken.
+
+        Erwartung: ``NV.chat.available()`` ist wahr, die Vorschau ist aktiv und
+        öffnet den echten Chat (``data-nv-chat-state=open`` samt Panel und
+        Titel „Vibe-Assistent“). Es wird keine Nachricht gesendet und damit
+        kein Modell aufgerufen.
+        """
+        self.write_vibe_agent()
+        self.set_language("de")
+        self.wait_for_chat_boot()
+        self.assertTrue(
+            self.page.evaluate("() => NV.chat.available()"),
+            "Der Chat ist trotz Vibe-Agent nicht verfügbar")
+        self.open_demo()
+        tour = self.start_tour()
+        node = self.goto_tour_step(tour, 6)
+
+        preview = node.locator("[data-nv-tour-assistant]").first
+        preview.wait_for(state="visible", timeout=20000)
+        self.assertFalse(
+            self.preview_disabled(preview),
+            "Mit Vibe-Agent bleibt die Vorschau deaktiviert")
+        preview.click()
+        self.wait_until(
+            lambda: self.chat_state() == "open",
+            message="Die Vorschau öffnet den echten Vibe-Assistenten nicht")
+        self.assertTrue(
+            self.page.locator("section[data-nv-chat-panel]").first.is_visible(),
+            "Das Chat-Panel ist nicht sichtbar")
+        self.assertIn(
+            "Vibe-Assistent",
+            self.page.locator("[data-nv-chat-title]").first.inner_text())
+        self.page.wait_for_timeout(300)
+        self.assertEqual(
+            [], [(method, url) for method, url, _status in self.responses
+                 if method == "POST" and "/api/chat" in url],
+            "Die Vorschau startet eine Chat-Aktion (und damit einen Modellaufruf)")
+        self.assertEqual(
+            0, node.locator("[data-nv-chat-panel]").count(),
+            "Die Station baut ein Chatfenster nach")
         self.assert_clean_page()
 
     def test_en_ticket_language_survives_a_switch_to_german(self):
@@ -467,15 +686,20 @@ class DemoBrowserTest(unittest.TestCase):
                 self.assertEqual(language, marker["language"])
 
                 tour = self.start_tour()
-                for step in (1, 2, 3, 4, 5):
+                for step in (1, 2, 3, 4, 5, 6):
                     node = tour.locator(f"[data-nv-tour-step='{step}']").first
                     node.wait_for(state="visible", timeout=20000)
                     self.assertEqual(
                         [], overflow(),
                         language + ": Horizonteller Überlauf auf Tourstation "
                         + str(step))
-                    if step < 5:
-                        tour.locator("[data-nv-tour-next]").first.click()
+                    if step < 6:
+                        nxt = tour.locator("[data-nv-tour-next]").first
+                        self.assertTrue(
+                            nxt.is_enabled(),
+                            language + ": Die Tour endet bei Station "
+                            + str(step) + "; Station 6 fehlt")
+                        nxt.click()
                 tour.locator("[data-nv-tour-close]").first.click()
         self.assert_clean_page()
 

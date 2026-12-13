@@ -17,6 +17,7 @@
 var NV_DEMO_NAME = 'demo-vibe';
 var NV_DEMO_AGENT_MESSAGE = 'In der Demo startet kein echter Lauf.';
 var NV_DEMO_READ_ONLY_MESSAGE = 'Das Demo-Projekt ist schreibgeschützt.';
+var NV_DEMO_TOUR_ASSISTANT_LOCKED = 'Der Assistent erscheint erst mit einem globalen Vibe-Agenten.';
 
 var NV_DEMO_TOUR_STEPS = [
   {
@@ -48,6 +49,12 @@ var NV_DEMO_TOUR_STEPS = [
     title: 'Einstellungen',
     text: 'In den Einstellungen verwaltest du Anbieter, Modelle, MCP-Werkzeuge und die Sandbox.',
     term: 'provider'
+  },
+  {
+    route: '#/settings',
+    title: 'Vibe-Assistent',
+    text: 'Der Vibe-Assistent ist ein schwebendes Chat-Fenster unten rechts. Er beantwortet Fragen zu Vibe und deinen Projekten und nutzt dafür den globalen Vibe-Agenten. Ohne einen globalen Vibe-Agenten bleibt der Einstieg verborgen.',
+    term: 'assistant'
   }
 ];
 
@@ -297,6 +304,46 @@ function nvDemoRelease(root) {
 
 /* ---------- Tour ---------- */
 
+/* Station 6 zeigt den echten Chat-Einstieg, ohne ein Chatfenster
+   nachzubauen. Die Verfügbarkeit kann asynchron nach dem Seitenaufbau
+   eintreffen; deshalb wird der Zustand bei jedem Reveal neu abgeleitet. */
+function nvDemoTourAssistantAvailable() {
+  return !!(window.NV && NV.chat && typeof NV.chat.available === 'function'
+    && NV.chat.available());
+}
+
+function nvDemoTourAssistantSync(preview) {
+  if (!preview) return;
+  var available = nvDemoTourAssistantAvailable();
+  preview.disabled = !available;
+  if (available) {
+    preview.removeAttribute('aria-disabled');
+    setAttrTx(preview, 'title', 'Vibe-Assistent öffnen');
+    setAttrTx(preview, 'aria-label', 'Vibe-Assistent öffnen');
+  } else {
+    preview.setAttribute('aria-disabled', 'true');
+    setAttrTx(preview, 'title', NV_DEMO_TOUR_ASSISTANT_LOCKED);
+    setAttrTx(preview, 'aria-label', NV_DEMO_TOUR_ASSISTANT_LOCKED);
+  }
+}
+
+function nvDemoTourAssistantPreview() {
+  var preview = el('button', {
+    class: 'nv-chat-launcher nv-tour-assistant', type: 'button',
+    'data-nv-tour-assistant': ''
+  },
+  el('span', {class: 'nv-chat-launcher-icon', 'aria-hidden': 'true'}, '💬'),
+  el('span', {class: 'nv-chat-launcher-text'}, tr('Assistent')));
+  preview.addEventListener('click', function () {
+    if (!nvDemoTourAssistantAvailable()) return;
+    if (window.NV && NV.chat && typeof NV.chat.open === 'function') {
+      NV.chat.open();
+    }
+  });
+  nvDemoTourAssistantSync(preview);
+  return preview;
+}
+
 function nvDemoTourRoot() {
   var tour = nvDemoState.tour;
   if (tour.root && document.body.contains(tour.root)) return tour.root;
@@ -334,6 +381,9 @@ function nvDemoTourBuild() {
     el('h4', {}, String(step) + '. ' + tr(definition.title)),
     el('p', {}, tr(definition.text)),
     el('p', {class: 'nv-tour-term'}, NV.term(definition.term)));
+    if (definition.term === 'assistant') {
+      node.append(nvDemoTourAssistantPreview());
+    }
     tour.stepsBox.append(node);
     tour.nodes.push(node);
   });
@@ -346,6 +396,8 @@ function nvDemoTourReveal(step) {
     if (index + 1 === step) node.removeAttribute('hidden');
     else node.setAttribute('hidden', '');
   });
+  var node = tour.nodes[step - 1];
+  if (node) nvDemoTourAssistantSync(node.querySelector('[data-nv-tour-assistant]'));
   setTx(tour.progress, tr('Station {{n}} von {{total}}',
     {n: step, total: NV_DEMO_TOUR_STEPS.length}));
   if (tour.prev) tour.prev.disabled = step <= 1;
@@ -545,6 +597,12 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Einstellungen': 'Settings',
       'In den Einstellungen verwaltest du Anbieter, Modelle, MCP-Werkzeuge und die Sandbox.':
         'In settings you manage providers, models, MCP tools and the sandbox.',
+      'Vibe-Assistent': 'Vibe assistant',
+      'Der Vibe-Assistent ist ein schwebendes Chat-Fenster unten rechts. Er beantwortet Fragen zu Vibe und deinen Projekten und nutzt dafür den globalen Vibe-Agenten. Ohne einen globalen Vibe-Agenten bleibt der Einstieg verborgen.':
+        'The Vibe assistant is a floating chat window in the bottom right. It answers questions about Vibe and your projects and uses the global vibe agent for that. Without a global vibe agent, the entry point stays hidden.',
+      'Assistent': 'Assistant',
+      'Der Assistent erscheint erst mit einem globalen Vibe-Agenten.':
+        'The assistant only appears with a global vibe agent.',
       'In der Demo startet kein echter Lauf.': 'No real run starts in the demo.',
       'Das Demo-Projekt ist schreibgeschützt.': 'The demo project is read-only.',
       'Demo ansehen': 'View demo'
@@ -586,6 +644,12 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Einstellungen': 'Einstellungen',
       'In den Einstellungen verwaltest du Anbieter, Modelle, MCP-Werkzeuge und die Sandbox.':
         'In den Einstellungen verwaltest du Anbieter, Modelle, MCP-Werkzeuge und die Sandbox.',
+      'Vibe-Assistent': 'Vibe-Assistent',
+      'Der Vibe-Assistent ist ein schwebendes Chat-Fenster unten rechts. Er beantwortet Fragen zu Vibe und deinen Projekten und nutzt dafür den globalen Vibe-Agenten. Ohne einen globalen Vibe-Agenten bleibt der Einstieg verborgen.':
+        'Der Vibe-Assistent ist ein schwebendes Chat-Fenster unten rechts. Er beantwortet Fragen zu Vibe und deinen Projekten und nutzt dafür den globalen Vibe-Agenten. Ohne einen globalen Vibe-Agenten bleibt der Einstieg verborgen.',
+      'Assistent': 'Assistent',
+      'Der Assistent erscheint erst mit einem globalen Vibe-Agenten.':
+        'Der Assistent erscheint erst mit einem globalen Vibe-Agenten.',
       'In der Demo startet kein echter Lauf.': 'In der Demo startet kein echter Lauf.',
       'Das Demo-Projekt ist schreibgeschützt.': 'Das Demo-Projekt ist schreibgeschützt.',
       'Demo ansehen': 'Demo ansehen'
