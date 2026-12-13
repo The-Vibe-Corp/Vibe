@@ -174,6 +174,7 @@ Living documentation: [Installation, update, and release](current/install-releas
 
 - [B4-install-leerer-laufzustand.md](B4-install-leerer-laufzustand.md) — install fails on empty run state
 - [F6.md](F6.md) — universal setup process
+- [GH-334.md](GH-334.md) — opencode and npm tools install without sudo
 - [REPO-CLEANUP-GITHUB.md](REPO-CLEANUP-GITHUB.md) — clean repository for GitHub publication
 - [V-006.md](V-006.md) — separate source, install, runtime paths
 - [V-017.md](V-017.md) — production-ready Bazzite starter

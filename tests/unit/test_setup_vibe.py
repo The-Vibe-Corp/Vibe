@@ -387,12 +387,36 @@ class DependencyPlanTest(unittest.TestCase):
             item["name"]: item for item in setup.dependency_report(info, which=lambda name: None)
         }
         self.assertTrue(report["opencode"]["installable"])
+        # Das Paketmanager-Präfix gilt nur für Systempakete. npm installiert
+        # OpenCode als normaler Benutzer und erhält deshalb kein sudo.
         self.assertEqual(
             setup.install_commands(info, ["git", "opencode"], ["sudo"]),
             [
                 ["sudo", "apt-get", "install", "-y", "git"],
-                ["sudo", "npm", "install", "-g", "@opencode/cli"],
+                ["npm", "install", "-g", "@opencode/cli"],
             ],
+        )
+
+    def test_pi_is_installed_through_npm_without_the_privilege_prefix(self):
+        info = platform_info(
+            os_release={"ID": "ubuntu", "VERSION_ID": "24.04"},
+            which=lambda name: "/usr/bin/npm" if name == "npm" else None,
+        )
+        self.assertEqual(
+            setup.install_commands(info, ["pi"], ["sudo"]),
+            [["npm", "install", "-g", "--ignore-scripts", "@earendil-works/pi-coding-agent"]],
+        )
+
+    def test_npm_tools_are_offered_without_privileges(self):
+        info = platform_info(
+            os_release={"ID": "ubuntu", "VERSION_ID": "24.04"},
+            which=lambda name: "/usr/bin/npm" if name == "npm" else None,
+        )
+        # Ohne root/sudo entfällt nur das Systempaket; der npm-Befehl ist
+        # weiterhin ein normaler Benutzerbefehl und bleibt installierbar.
+        self.assertEqual(
+            setup.install_commands(info, ["git", "opencode"], None),
+            [["npm", "install", "-g", "@opencode/cli"]],
         )
 
     def test_missing_privileges_prevent_package_installation(self):
@@ -411,6 +435,20 @@ class DependencyPlanTest(unittest.TestCase):
         self.assertEqual(
             setup.install_commands(info, ["git", "tmux", "flock"], []),
             [["winget", "install", "--id", "Git.Git", "-e"]],
+        )
+
+    def test_windows_npm_installation_stays_unprefixed(self):
+        info = platform_info(
+            system="Windows",
+            which=lambda name: r"C:\Program Files\nodejs\npm.cmd" if name == "npm" else None,
+        )
+        self.assertTrue(info["npm_available"])
+        self.assertEqual(
+            setup.install_commands(info, ["git", "opencode"], []),
+            [
+                ["winget", "install", "--id", "Git.Git", "-e"],
+                ["npm", "install", "-g", "@opencode/cli"],
+            ],
         )
 
     def test_bazzite_host_is_not_layered_but_points_to_distrobox(self):
@@ -1027,6 +1065,49 @@ class CliFlowTest(unittest.TestCase):
         self.assertEqual(command, ["sudo", "dnf", "install", "-y", "git", "tmux", "util-linux", "curl"])
         self.assertNotIn("shell", kwargs)
         self.assertTrue((self.vibe / "_toolchain" / "bin" / "vibe").is_file())
+
+    def test_npm_dependency_install_runs_without_sudo(self):
+        platform = platform_info(
+            os_release={"ID": "fedora", "VERSION_ID": "44"},
+            which=lambda name: "/usr/bin/npm" if name == "npm" else None,
+        )
+        self.assertTrue(platform["npm_available"])
+        scenarios = (
+            (
+                "consent",
+                self.root / "consent",
+                ["--vibe", str(self.root / "consent"), "--no-register"],
+                {"installieren": "j"},
+            ),
+            (
+                "install-deps",
+                self.root / "deps",
+                ["--yes", "--install-deps", "--no-register", "--vibe", str(self.root / "deps")],
+                {},
+            ),
+        )
+        for label, vibe, args, answers in scenarios:
+            with self.subTest(label):
+                self.calls = []
+                code, output, _ = self.run_main(
+                    args + [
+                        "--install", str(vibe / "_toolchain"),
+                        "--logs", str(vibe / "_logs"),
+                    ],
+                    answers=answers,
+                    platform=platform,
+                    extra_paths=False,
+                )
+                self.assertEqual(code, 2, output)  # opencode bleibt nach dem Lauf fehlend
+                npm_commands = [command for command, _ in self.calls if "npm" in command]
+                self.assertEqual(
+                    npm_commands,
+                    [["npm", "install", "-g", "@opencode/cli"]],
+                    output,
+                )
+                self.assertNotIn("sudo", npm_commands[0])
+                self.assertIn("npm install -g @opencode/cli", output)
+                self.assertNotIn("sudo npm install", output)
 
     def test_failed_package_command_is_reported(self):
         def failing(command, **kwargs):

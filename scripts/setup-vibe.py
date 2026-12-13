@@ -1057,20 +1057,26 @@ def privilege_prefix(info, is_root, has_sudo):
 
 
 def install_commands(info, names, prefix):
-    """Baut Argumentlisten für die fehlenden Werkzeuge; niemals eine Shellzeile."""
-    if prefix is None or not names:
+    """Baut Argumentlisten für die fehlenden Werkzeuge; niemals eine Shellzeile.
+
+    Das Präfix gilt nur für Systempakete. npm-Werkzeuge werden als normaler
+    Benutzer installiert und erhalten daher nie das Privileg-Präfix, auch
+    wenn ``prefix`` None ist (GH-334).
+    """
+    if not names:
         return []
     if info["immutable"] and not info["container"]:
         return []
     commands = []
     if info["os"] == "windows":
-        for dependency in DEPENDENCIES:
-            if dependency["name"] in names and "winget" in dependency["packages"]:
-                package = dependency["packages"]["winget"][0]
-                commands.append(["winget", "install", "--id", package, "-e"])
+        if prefix is not None:
+            for dependency in DEPENDENCIES:
+                if dependency["name"] in names and "winget" in dependency["packages"]:
+                    package = dependency["packages"]["winget"][0]
+                    commands.append(["winget", "install", "--id", package, "-e"])
     else:
         manager = info.get("manager")
-        if manager:
+        if manager and prefix is not None:
             packages = []
             for dependency in DEPENDENCIES:
                 if dependency["name"] not in names:
@@ -1084,9 +1090,9 @@ def install_commands(info, names, prefix):
                 else:
                     commands.append(prefix + [manager, "install", "-y"] + packages)
     if "opencode" in names and info.get("npm_available"):
-        commands.append(prefix + ["npm", "install", "-g", OPENCODE_NPM_PACKAGE])
+        commands.append(["npm", "install", "-g", OPENCODE_NPM_PACKAGE])
     if "pi" in names and info.get("npm_available"):
-        commands.append(prefix + ["npm", "install", "-g", "--ignore-scripts", PI_NPM_PACKAGE])
+        commands.append(["npm", "install", "-g", "--ignore-scripts", PI_NPM_PACKAGE])
     return commands
 
 
