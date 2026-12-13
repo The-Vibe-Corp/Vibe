@@ -31,7 +31,11 @@ like installation, runtime, and state (config key `data`, `profiles.<name>.data`
   3.8+ early and the required tools, offers installation through the present
   package manager, prints copyable per-OS install commands for missing tools,
   and writes the program files. It does not run project commands, model calls,
-  or router actions.
+  or router actions. npm-based tools (opencode and pi) are installed as the
+  normal user and never receive the privilege prefix; system packages keep
+  using root/sudo through the detected package manager. Without root/sudo,
+  npm commands remain available while system-package commands are not offered
+  (GH-334).
 - After a successful install (not for `--preview`, `--rollback`, or
   `--uninstall`) the setup prints a completion message, starts the dashboard
   through the launcher, waits for `/api/health`, and opens the browser at

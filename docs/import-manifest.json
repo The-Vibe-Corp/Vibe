@@ -3134,6 +3134,18 @@
    ],
    "datum": "2026-12-13",
    "grund": "GH-335 (Onboarding OpenCode): Der Anleitungs-Poll ersetzt nur noch die Anleitungskarte, die Anbieterwahl aktualisiert Markierung und Einrichtung ohne Panel-Neuaufbau, und ein unveraenderter GET-Zustand loest kein Rendern mehr aus; Suchtext, manuelle Anbieter-ID, Auswahl und Schluesseleingabe bleiben erhalten. In D/E/F zeigt ein anbieterbezogener Bereich Name, HTTPS-Dokumentation, nummerierte Schritte, Schluesselfeld und Speichern; add_key nutzt die gewaehlte Anbieter-ID, OAuth-Anbieter sind markiert und gespeicherte Schluessel bleiben als vorhandene Schluessel waehlbar. Ein fehlender Tresorschluessel erscheint als hervorgehobene Warnung am Anfang des Panels, blockiert das Speichern bis zum Anlegen und ersetzt den frueheren versteckten Hinweis. bin/web/nova.css gestaltet Warnung und Einrichtung bei 390 px ohne horizontales Scrollen. docs/features/current/ui-shell.md beschreibt Poll-Stabilitaet, anbieterbezogene Mehrfacheinrichtung und den Tresor-Gate. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-334",
+   "dateien": [
+    "scripts/setup-vibe.py",
+    "docs/features/GH-334.md",
+    "docs/features/README.md",
+    "docs/features/current/install-release.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-13",
+   "grund": "GH-334 (opencode ohne sudo installieren): npm-Befehle fuer opencode und pi erhalten kein Privileg-Praefix mehr; ohne root/sudo bleiben sie als normale Benutzerbefehle verfuegbar, waehrend Paketmanager-Befehle unveraendert das Praefix nutzen. Windows und immutable Systeme bleiben unveraendert. Groesse und SHA-256 der geaenderten Programmdatei wurden aktualisiert."
   }
  ],
  "files": [
@@ -3348,9 +3360,9 @@
    "sha256": "9f317b2f8adaefc5763a28350baf5ec6f9502886e70133e233ad7a012ed9a881"
   },
   {
-   "bytes": 120914,
+   "bytes": 121146,
    "path": "scripts/setup-vibe.py",
-   "sha256": "c856d7f611e75bdf5c09804bfed99e6bf55157e62b41f9ef0320a7e56265cb80"
+   "sha256": "92e59af4d687f2ec9226dea980d8fd0f3f192f171ea923a53e34959789089138"
   },
   {
    "bytes": 377,
