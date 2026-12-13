@@ -3268,12 +3268,35 @@ html[data-animations="on"] .nv-chat-panel {
 .nv-project-guide-question,
 .nv-project-guide-help { font-size: 0.875rem; }
 .nv-workspace-explanation { margin: 0; }
-.nv-workspace-example {
+/* GH-338: effektive Pfade des Setups; lange absolute Pfade brechen bei 390 px
+   um und verursachen kein horizontales Scrollen. */
+.nv-workspace-setup { min-width: 0; }
+.nv-workspace-setup-list {
+  display: flex;
+  flex-direction: column;
   margin: 0;
-  color: var(--nv-muted);
-  font-size: 0.875rem;
-  overflow-wrap: anywhere;
+  min-width: 0;
 }
+.nv-workspace-setup-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding: var(--nv-space-1) 0;
+  border-bottom: 1px solid var(--nv-border);
+  min-width: 0;
+}
+.nv-workspace-setup-label { color: var(--nv-muted); font-size: 0.8125rem; }
+.nv-workspace-setup-value {
+  margin: 0;
+  min-width: 0;
+  font-family: var(--nv-mono);
+  font-size: 0.8125rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  user-select: text;
+}
+.nv-workspace-setup-note { margin: 0; }
 .nv-workspace-roots {
   display: flex;
   flex-direction: column;

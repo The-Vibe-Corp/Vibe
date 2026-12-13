@@ -1,6 +1,17 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-338",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "bin/web/nova.css",
+    "docs/handbuch.md",
+    "docs/features/current/projects.md"
+   ],
+   "datum": "2026-12-13",
+   "grund": "GH-338 (Entwicklungsordner zeigt die Setup-Pfade): Der Entwicklungsordner-Schritt ruft GET /api/paths schreibfrei ab und zeigt die effektiven Werte fuer Arbeitsbereich, Installationsort, Logverzeichnis und Datenablage mit DE/EN-Beschriftung; der fruehere allgemeine Beispielpfad entfaellt, ein OS-Beispiel bleibt nur als Platzhalter im Eingabefeld. Bei einem Fehler bleibt die Root-Liste samt Bedienelementen nutzbar und eine kurze Meldung ersetzt die Werte. bin/web/nova.css laesst lange Pfade bei 390 px umbrechen. Handbuch und Projektdokumentation beschreiben die Anzeige. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-339",
    "dateien": [
     "bin/web/nova-setup.js",
@@ -3260,9 +3271,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 220845,
+   "bytes": 224243,
    "path": "bin/web/nova-setup.js",
-   "sha256": "8372adbec0802c7168af996de91585d46c0cc199391ca04949917d9c1f56eff2"
+   "sha256": "5de3049532348e69bde6bad9178d6695126b069c1d94990d0facfe8feabab6dc"
   },
   {
    "bytes": 40099,
@@ -3270,9 +3281,9 @@
    "sha256": "55de3a24ba48e7086b749f1b0bc3efffe4f95a66633dca00f3ed272e3eb0d4a1"
   },
   {
-   "bytes": 139118,
+   "bytes": 139780,
    "path": "bin/web/nova.css",
-   "sha256": "5dbc591145419bd363d73204a7833868d43da86fbb9bc5898317fc35eb14b4a0"
+   "sha256": "88c52f367979705d0c1f2f5e3cf29d54d7308900472a8c7f12da02ae988d76fe"
   },
   {
    "bytes": 332,

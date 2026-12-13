@@ -130,6 +130,16 @@ VAULT_BOOTSTRAP_KEYS = (
     "Der Tresorschlüssel konnte nicht angelegt werden.",
 )
 
+# GH-338: Beschriftungen der vier Installationspfade, die der
+# Entwicklungsordner-Schritt aus ``GET /api/paths`` anzeigt. Links steht der
+# deutsche Quellschlüssel, rechts die Beschriftung der englischen Oberfläche.
+WORKSPACE_SETUP_PATH_LABELS = {
+    "Arbeitsbereich": "Workspace",
+    "Installationsort": "Install location",
+    "Logverzeichnis": "Log directory",
+    "Datenablage": "Data location",
+}
+
 # Die ON-2-Tabellen haben nackte Schlüssel (``A: '...'``), keine
 # Zeichenketten-Schlüssel wie der Extend-Block.
 BARE_PAIR = re.compile(
@@ -272,6 +282,32 @@ class SetupI18nCoverageTest(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertIn(key, de, "Deutscher Schlüssel fehlt: " + key)
                 self.assertIn(key, en, "Englischer Schlüssel fehlt: " + key)
+                self.assertEqual(key, de[key])
+                self.assertEqual(english, en[key])
+
+    def test_workspace_setup_path_labels_are_bilingual(self):
+        """GH-338: Die vier Installationspfade sind in DE und EN beschriftet.
+
+        Der Entwicklungsordner-Schritt zeigt Arbeitsbereich, Installationsort,
+        Logverzeichnis und Datenablage aus ``GET /api/paths``; fehlt eine
+        Beschriftung in einer Sprache, fällt sie auf den deutschen Quelltext
+        zurück. Die Suche umfasst alle Frontend-Wörterbücher, damit die
+        Registrierung im Setup-Modul oder in den globalen i18n-Dateien zählt.
+        """
+        en, de = _translation_maps()
+        missing = [
+            "%s: %r" % (lang, key)
+            for key in WORKSPACE_SETUP_PATH_LABELS
+            for lang, entries in (("en", en), ("de", de))
+            if key not in entries or not entries[key].strip()
+        ]
+        self.assertEqual(
+            [], missing,
+            "Beschriftungen der Installationspfade ohne Übersetzung:\n"
+            + "\n".join(missing),
+        )
+        for key, english in WORKSPACE_SETUP_PATH_LABELS.items():
+            with self.subTest(label=key):
                 self.assertEqual(key, de[key])
                 self.assertEqual(english, en[key])
 

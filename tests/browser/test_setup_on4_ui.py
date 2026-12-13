@@ -15,6 +15,7 @@ Aufruf: python3 -m unittest tests.browser.test_setup_on4_ui -v
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import time
@@ -122,6 +123,21 @@ def assert_no_horizontal_scroll(case, language):
         + ": " + repr(metrics))
 
 
+# Die vier Installationspfade des Setups, die der Entwicklungsordner-Schritt
+# benennen muss, mit ihrer Beschriftung je UI-Sprache.
+SETUP_PATH_ROWS = (
+    ("workspace", "Arbeitsbereich", "Workspace"),
+    ("install", "Installationsort", "Install location"),
+    ("runtime", "Logverzeichnis", "Log directory"),
+    ("data", "Datenablage", "Data location"),
+)
+
+
+def path_spellings(value):
+    """Schreibweisen desselben Pfads (Symlinks wie /var und /private/var)."""
+    return frozenset((value, os.path.abspath(value), os.path.realpath(value)))
+
+
 # ---------------------------------------------------------------------------
 # Schritt 4: Entwicklungsordner
 # ---------------------------------------------------------------------------
@@ -142,34 +158,151 @@ class WorkspaceStepUITest(_GH292SetupBase):
         (sample / "sentinel.txt").write_text("unveraendert\n", encoding="utf-8")
         return sample
 
-    def test_workspace_explanation_and_example_path_are_visible_in_de_and_en(self):
-        """Vorbedingung: 390 x 844 px, DE und EN.
+    def configured_setup_paths(self):
+        """Die vier Pfade, die diese isolierte Instanz im Setup konfiguriert.
+
+        ``SetupUIBase`` startet vibe-web mit eigenem ``VIBE``, ``VIBE_INSTALL``,
+        ``VIBE_RUNTIME`` und ``VIBE_DATA``; genau diese Werte muss der
+        Entwicklungsordner-Schritt anzeigen.
+        """
+        return {
+            "workspace": self.env["VIBE"],
+            "install": self.env["VIBE_INSTALL"],
+            "runtime": self.env["VIBE_RUNTIME"],
+            "data": self.env["VIBE_DATA"],
+        }
+
+    def assert_paths_api_reports_the_instance_setup(self):
+        """Vorbedingung der Anzeige: GET /api/paths nennt die Setup-Werte.
+
+        Der Schritt zeigt die effektiven Pfade dieser Route; weichen sie von
+        der Instanz ab, waere die Anzeige aus einer falschen Quelle gespeist.
+        """
+        status, body = self.request("GET", "/api/paths", token=self.token)
+        self.assertEqual(200, status,
+                         "GET /api/paths lieferte HTTP " + str(status)
+                         + ": " + str(body))
+        paths = json.loads(body or "{}").get("paths") or {}
+        for role, expected in self.configured_setup_paths().items():
+            with self.subTest(path=role):
+                actual = str(paths.get(role) or "")
+                self.assertTrue(
+                    actual,
+                    "GET /api/paths nennt " + role + " nicht: " + repr(paths))
+                self.assertEqual(
+                    os.path.realpath(expected), os.path.realpath(actual),
+                    "GET /api/paths meldet fuer " + role
+                    + " nicht den Wert der Instanz: " + repr(actual))
+
+    def setup_path_container(self, panel, language, timeout=20):
+        """Container der vier Installationspfade aus dem Setup.
+
+        Fehlt er, zeigt der Schritt die Werte des Setups nicht; dann ist der
+        Fall mit sprechender Meldung rot statt mit einem Timeout.
+        """
+        container = panel.locator("[data-nv-workspace-setup]")
+        self.wait_until(
+            lambda: container.count() == 1 and container.is_visible(),
+            timeout=timeout,
+            message="Der Schritt Entwicklungsordner zeigt die Installationspfade "
+                    "des Setups nicht ([data-nv-workspace-setup] fehlt oder ist "
+                    "unsichtbar) in " + language)
+        return container
+
+    def assert_setup_paths_are_shown(self, container, language):
+        """Jede Zeile traegt ihren Pfad, der Container die Beschriftung."""
+        expected = self.configured_setup_paths()
+        text = container.inner_text() or ""
+        for role, german, english in SETUP_PATH_ROWS:
+            with self.subTest(language=language, path=role):
+                label = german if language == "de" else english
+                self.assertIn(
+                    label, text,
+                    "Die Beschriftung " + repr(label) + " fehlt in " + language
+                    + ": " + repr(text))
+                row = container.locator(
+                    "[data-nv-workspace-setup-path='%s']" % role)
+                self.assertEqual(
+                    1, row.count(),
+                    "Die Zeile data-nv-workspace-setup-path=" + repr(role)
+                    + " fehlt in " + language)
+                self.assertTrue(
+                    row.is_visible(),
+                    "Die Zeile " + repr(role) + " ist in " + language
+                    + " nicht sichtbar")
+                shown = row.inner_text() or ""
+                variants = path_spellings(expected[role])
+                self.assertTrue(
+                    any(value in shown for value in variants),
+                    "Die Zeile " + repr(role) + " zeigt nicht den Pfad "
+                    + repr(expected[role]) + " in " + language + ": "
+                    + repr(shown))
+
+    def test_workspace_explanation_and_setup_paths_are_visible_in_de_and_en(self):
+        """Vorbedingung: 390 x 844 px, DE und EN, isolierte Instanz mit eigenem
+        VIBE, VIBE_INSTALL, VIBE_RUNTIME und VIBE_DATA.
 
         Aktion: Schritt Entwicklungsordner oeffnen. Erwartung: die
-        Alltagserklaerung und der Beispielpfad des Betriebssystems sind
-        sichtbar. Fehlerfall: einer der beiden Texte fehlt oder läuft aus dem
-        Viewport.
+        Alltagserklaerung bleibt, und der Schritt nennt die vier tatsaechlich
+        konfigurierten Pfade (Arbeitsbereich, Installationsort, Logverzeichnis,
+        Datenablage) mit ihrer Beschriftung in der UI-Sprache; die Seite
+        scrollt nicht horizontal. Fehlerfall: der Schritt zeigt statt der
+        Setup-Werte nur ein allgemeines Beispiel wie /home/user/Entwicklung.
         """
         self.page.set_viewport_size({"width": 390, "height": 844})
+        self.assert_paths_api_reports_the_instance_setup()
         cases = (
-            ("de", "Vibe sucht dort nach Git-Projekten", "Beispiel"),
-            ("en", "Vibe looks there for Git projects", "Example"),
+            ("de", "Vibe sucht dort nach Git-Projekten"),
+            ("en", "Vibe looks there for Git projects"),
         )
-        for language, explanation, prefix in cases:
+        for language, explanation in cases:
             with self.subTest(language=language):
                 panel = self.open_step("workspace", language=language)
                 note = panel.locator("[data-nv-workspace-explanation]")
                 note.wait_for(state="visible", timeout=20000)
                 self.assertIn(explanation, note.inner_text() or "",
                               "Die Erklaerung fehlt in " + language)
-                example = panel.locator("[data-nv-workspace-example]")
-                example.wait_for(state="visible", timeout=20000)
-                text = example.inner_text() or ""
-                self.assertIn(prefix, text,
-                              "Der Beispielpfad fehlt in " + language)
-                self.assertIn("Entwicklung", text,
-                              "Der OS-Beispielpfad fehlt: " + repr(text))
+                container = self.setup_path_container(panel, language)
+                self.assert_setup_paths_are_shown(container, language)
                 assert_no_horizontal_scroll(self, language)
+        self.assert_no_page_errors()
+
+    def test_workspace_step_keeps_roots_and_controls_when_paths_request_fails(self):
+        """Vorbedingung: 390 x 844 px, DE, GET /api/paths antwortet mit 500.
+
+        Aktion: Schritt Entwicklungsordner oeffnen. Erwartung: die Root-Liste
+        zeigt den Standardordner, Eingabefeld sowie Hinzufuegen, Durchsuchen
+        und Neu einlesen sind sichtbar und bedienbar; die Seite scrollt nicht
+        horizontal und erzeugt keine JavaScript-Fehler. Fehlerfall: ein
+        gescheiterter Pfadabruf blockiert den Schritt oder seine Bedienelemente.
+        """
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        self.page.route(
+            "**/api/paths",
+            lambda route: route.fulfill(
+                status=500, content_type="application/json",
+                body='{"ok": false, "message": "Pfade nicht verfuegbar"}'))
+        panel = self.open_step("workspace", language="de")
+        default = panel.locator(
+            "[data-nv-workspace-root='%s']" % str(self.root))
+        default.wait_for(state="visible", timeout=20000)
+        for selector in ("[data-nv-workspace-input]",
+                         "[data-nv-workspace-add]",
+                         "[data-nv-workspace-scan]",
+                         "[data-nv-workspace-browse]"):
+            node = panel.locator(selector)
+            self.assertEqual(
+                1, node.count(),
+                "Ohne Pfadabruf fehlt das Bedienelement " + selector)
+            self.assertTrue(
+                node.is_visible(),
+                "Ohne Pfadabruf ist das Bedienelement " + selector
+                + " nicht sichtbar")
+            self.assertTrue(
+                node.is_enabled(),
+                "Ohne Pfadabruf ist das Bedienelement " + selector
+                + " gesperrt")
+        assert_no_horizontal_scroll(self, "de")
         self.assert_no_page_errors()
 
     def test_workspace_add_scan_remove_keeps_all_checksums(self):
