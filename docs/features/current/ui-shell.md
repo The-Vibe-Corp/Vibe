@@ -42,11 +42,18 @@ without a static sidebar.
   (`#/teams`). The tutorials use an overlay in `body` that survives
   re-renders, highlight their target, rebuild their texts on a language change,
   send no request, and close without starting a run (`GH-341`).
+- The Finish step contains one *Demo ansehen*/*View demo* button with a visible
+  explanation paragraph. It creates or opens the read-only demo project and
+  immediately starts the six-station demo tour, so no extra press on *Tour
+  starten* is needed (`GH-340`).
+- The setup view has no *Skip*, *Reset*, or *Start run* controls. Runs start in
+  the project view; `POST /api/setup` still accepts `skip` and `reset` for
+  scripts (`GH-340`).
 - The state of every step is recomputed from the real environment whenever the
   view opens and again when the browser tab becomes visible
   (`visibilitychange`): `open`, `done`, `skipped`, `error`, or `waiting` for an
   external action. A later OpenCode installation or a newly created project
-  corrects the progress automatically. Skipping is available for every step.
+  corrects the progress automatically.
 - Progress is stored server-side in `<data>/setup.json` through
   `vibe_storage.write_text` (atomic replace, mode `0600`, embedded SHA-256
   checksum). It contains only `done`/`skipped` states, timestamps, the `seen`

@@ -220,6 +220,15 @@ class DemoBrowserTest(unittest.TestCase):
         self.page.locator("[data-nv-action='demo-open']").wait_for(
             state="visible", timeout=25000)
 
+    def open_setup_finish(self):
+        """Abschlussschritt des Assistenten mit dem Demo-Knopf."""
+        self.page.goto(self.base + "/#/setup/finish")
+        self.page.locator("main#nv-main[data-nv-view='setup']").wait_for(
+            state="visible", timeout=25000)
+        button = self.page.locator("[data-nv-demo-open]")
+        button.wait_for(state="visible", timeout=25000)
+        return button
+
     def open_demo(self):
         button = self.page.locator("[data-nv-action='demo-open']")
         button.wait_for(state="visible", timeout=25000)
@@ -442,6 +451,54 @@ class DemoBrowserTest(unittest.TestCase):
             message="Das Demo-Projekt erscheint noch in der Projektliste")
         self.assert_clean_page()
 
+    def test_finish_demo_button_opens_demo_and_starts_the_tour(self):
+        """Vor: Assistent, Abschlussschritt, keine Demo. Aktion: den Demo-Knopf
+        im Abschlussschritt genau einmal klicken.
+
+        Erwartung: die Demo entsteht, die geführte Tour ist ohne weiteren Klick
+        sichtbar und steht auf Station 1; das Demo-Projekt bleibt
+        schreibgeschützt und zeigt sein Banner. Fehlerfall: es öffnet sich nur
+        das Projekt und ``Tour starten`` müsste erneut gedrückt werden.
+        """
+        self.set_language("de")
+        button = self.open_setup_finish()
+        button.click()
+
+        tour = self.page.locator("[data-nv-tour]").first
+        tour.wait_for(state="visible", timeout=25000)
+        step1 = tour.locator("[data-nv-tour-step='1']").first
+        step1.wait_for(state="visible", timeout=20000)
+        self.assertRegex(
+            tour.locator("[data-nv-tour-progress]").first.inner_text() or "",
+            r"(?<!\d)1(?!\d)",
+            "Die Tour startet nicht auf Station 1")
+
+        self.assertTrue(self.demo_dir.is_dir(),
+                        "Der Demo-Knopf legte kein Demo-Projekt an")
+        marker = json.loads((self.demo_dir / ".vibe" / "demo.json").read_text(
+            encoding="utf-8"))
+        self.assertEqual("de", marker["language"],
+                         "Die Demo übernimmt die Oberflächensprache nicht")
+        self.assert_station(1)
+
+        tour.locator("[data-nv-tour-close]").first.click()
+        self.wait_until(
+            lambda: not self.page.locator("[data-nv-tour]").first.is_visible(),
+            message="Die automatisch gestartete Tour lässt sich nicht schließen")
+
+        # Der Schreibschutz und das Banner der Demo bleiben unverändert.
+        self.page.goto(self.base + "/#/project/" + DEMO_NAME)
+        self.page.locator("[data-nv-demo-banner]").first.wait_for(
+            state="visible", timeout=20000)
+        run = self.page.locator("[data-nv-run-start]").first
+        run.wait_for(state="visible", timeout=20000)
+        self.assertTrue(run.is_disabled(),
+                        "Der Run-Knopf im Demo-Projekt ist nicht gesperrt")
+        self.assertTrue(
+            AGENT_MESSAGE in (run.get_attribute("title") or run.inner_text()),
+            "Der Run-Knopf erklärt die Demo-Sperre nicht")
+        self.assert_clean_page()
+
     def test_tour_station_six_explains_the_vibe_assistant_without_a_vibe_agent(self):
         """Vor: Demo ohne globalen Vibe-Agenten. Aktion: Tour bis Station 6.
 
@@ -582,12 +639,12 @@ class DemoBrowserTest(unittest.TestCase):
         englischen Tickettitel bleiben erhalten, und die Demo erklärt das.
         """
         self.set_language("en")
-        self.page.goto(self.base + "/#/setup")
-        self.page.locator("main#nv-main[data-nv-view='setup']").wait_for(
-            state="visible", timeout=25000)
-        self.assertGreaterEqual(
-            self.page.locator("[data-nv-demo-open]").count(), 1,
-            "Der Assistent bietet keinen Demo-Knopf an")
+        button = self.open_setup_finish()
+        self.assertEqual(
+            1, button.count(), "Der Abschlussschritt bietet keinen Demo-Knopf an")
+        self.assertEqual(
+            "View demo", (button.inner_text() or "").strip(),
+            "Der Demo-Knopf im Abschlussschritt ist nicht englisch beschriftet")
 
         self.open_home()
         self.open_demo()

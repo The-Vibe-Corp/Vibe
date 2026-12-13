@@ -31,7 +31,7 @@ class _GH292SetupBase(setup_ui.SetupUIBase):
     test_new_project_enables_the_workpackage_option_on_finish = None
     test_language_switch_changes_visible_texts_and_keeps_progress = None
     test_no_horizontal_page_scroll_at_390px_in_de_and_en = None
-    test_opencode_version_is_detected_and_run_stays_disabled_without_access = None
+    test_opencode_version_is_detected_without_access = None
     test_five_tabs_keyboard_navigation_and_visible_focus = None
     test_skipped_step_is_visible_and_survives_reload = None
 
@@ -993,90 +993,167 @@ class PackageStepUITest(_GH292SetupBase):
 
 
 # ---------------------------------------------------------------------------
-# Run starten
+# GH-340: kein Run-Start, kein Skip/Reset; Demo nur im Abschlussschritt
 # ---------------------------------------------------------------------------
 
-class RunStepUITest(_GH292SetupBase):
-    """Voraussetzung Verifikation und Start des Runs."""
+class OnboardingControlsUITest(_GH292SetupBase):
+    """Der Assistent bietet nur noch die Schritte und den Demo-Einstieg.
 
-    def test_run_without_verification_names_missing_setting_and_sends_nothing(self):
-        """Vorbedingung: OpenCode bereit und Projekt ohne VERIFY_* in project.env.
+    Seit GH-340 fehlen die früheren Fußzeilen-Knöpfe ``Run starten``,
+    ``Überspringen`` und ``Zurücksetzen`` ohne Ersatz; der Demo-Knopf steht
+    mit Erklärung ausschließlich im Abschlussschritt ``finish``.
+    """
 
-        Aktion: "Run starten" klicken. Erwartung: die Meldung nennt
-        ``.vibe/project.env`` sowie ``VERIFY_PACKAGE``/``VERIFY_FULL`` und es
-        wird kein ``POST /api/run`` gesendet.
+    REMOVED_CONTROLS = (
+        "[data-nv-setup-run]",
+        "[data-nv-setup-run-hint]",
+        "[data-nv-setup-run-error]",
+        "[data-nv-setup-run-explanation]",
+        "[data-nv-setup-skip]",
+        "[data-nv-setup-reset]",
+    )
+    REMOVED_LABELS = {
+        "de": ("Run starten", "Überspringen", "Zurücksetzen"),
+        "en": ("Start run", "Skip", "Reset"),
+    }
+    DEMO_LABELS = {"de": "Demo ansehen", "en": "View demo"}
+
+    def visible_button_labels(self):
+        """Beschriftungen aller sichtbaren Knöpfe im Assistenten."""
+        return self.page.evaluate("""() => Array.from(
+          document.querySelectorAll('[data-nv-setup] button'))
+          .filter(node => node.offsetWidth || node.offsetHeight
+                          || node.getClientRects().length)
+          .map(node => (node.innerText || '').trim())""")
+
+    def demo_explanation(self, panel):
+        """Sichtbare Erklärungsabsätze zum Demo-Knopf ohne dessen Beschriftung.
+
+        Der Vertrag verlangt einen Erklärungstext neben dem Knopf; er steht
+        als Absatz im Abschlussschritt.
         """
-        name = "on4runblocked"
-        self.prepare_opencode_ready()
-        self.create_project_on_disk(name, with_verify=False)
-        requests = []
-        self.page.on("request", lambda request: requests.append(request)
-                     if request.method == "POST"
-                     and request.url.endswith("/api/run") else None)
+        return panel.evaluate("""root => {
+          const button = root.querySelector('[data-nv-demo-open]');
+          if (!button) return '';
+          const label = (button.innerText || '').trim();
+          return Array.from(root.querySelectorAll('p, li'))
+            .filter(node => !node.contains(button))
+            .filter(node => node.offsetWidth || node.offsetHeight
+                            || node.getClientRects().length)
+            .map(node => (node.innerText || '').trim())
+            .filter(text => text && text !== label && /demo/i.test(text))
+            .join('\\n');
+        }""")
 
-        self.open_setup()
-        run = self.page.locator("[data-nv-setup-run]")
-        self.wait_until(
-            lambda: not run.is_disabled(),
-            timeout=20, message="Der Run-Knopf blieb ohne Verifikation deaktiviert")
-        run.click()
-        error = self.page.locator("[data-nv-setup-run-error]")
-        self.wait_until(
-            lambda: error.is_visible() and bool((error.inner_text() or "").strip()),
-            timeout=20, message="Die Fehlermeldung zur Verifikation fehlt")
-        text = error.inner_text() or ""
-        self.assertIn(".vibe/project.env", text)
-        self.assertIn("VERIFY_PACKAGE", text)
-        self.assertIn("VERIFY_FULL", text)
-        self.assertEqual([], requests,
-                         "Ohne Verifikation wurde dennoch /api/run gerufen")
+    def test_setup_has_no_skip_reset_or_run_controls_in_de_and_en(self):
+        """Vorbedingung: Assistent in DE und EN, 390 px.
+
+        Aktion: alle fünf Schritte öffnen. Erwartung: weder die Selektoren
+        noch die Beschriftungen der entfernten Knöpfe ``Run starten``,
+        ``Überspringen`` und ``Zurücksetzen`` erscheinen irgendwo im
+        Assistenten; es gibt kein horizontales Scrollen. Fehlerfall: ein
+        Knopf bleibt stehen oder die Ansicht bricht auf schmalen Displays.
+        """
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        for language in ("de", "en"):
+            for step in setup_ui.STEP_IDS:
+                with self.subTest(language=language, step=step):
+                    self.open_step(step, language=language)
+                    for selector in self.REMOVED_CONTROLS:
+                        self.assertEqual(
+                            0, self.page.locator(selector).count(),
+                            "Der entfernte Knopf erscheint weiterhin: " + selector)
+                    labels = self.visible_button_labels()
+                    for removed in self.REMOVED_LABELS[language]:
+                        self.assertNotIn(
+                            removed, labels,
+                            "Der entfernte Knopf " + repr(removed)
+                            + " ist noch sichtbar: " + repr(labels))
+                    assert_no_horizontal_scroll(self, language + " " + step)
         self.assert_no_page_errors()
 
-    def test_run_with_verification_starts_and_shows_phase_explanation(self):
-        """Vorbedingung: OpenCode bereit, VERIFY_PACKAGE gesetzt, Run-Attrappe.
+    def test_finish_step_shows_the_demo_button_with_a_bilingual_explanation(self):
+        """Vorbedingung: Assistent ohne Projekt, DE und EN.
 
-        Aktion: "Run starten" klicken. Erwartung: ``POST /api/run`` mit dem
-        Projektnamen,navigation zu ``#/project/<name>/output`` und die
-        Phasenkarte ``[data-nv-out-phases]`` nennt Run, Verifikation und
-        Integration.
+        Aktion: den Abschlussschritt öffnen und die Demo-Präsentation lesen.
+        Erwartung: genau ein bedienbarer ``Demo ansehen``/``View demo``-Knopf
+        steht im Abschlussschritt, daneben ein sichtbarer Erklärungsabsatz, der
+        die Demo nennt und je Sprache anders lautet; auf den übrigen Schritten
+        fehlt der Knopf. Fehlerfall: der Knopf bleibt im globalen Fußbereich
+        oder die Erklärung fehlt bzw. ist nicht übersetzt.
         """
-        name = "on4runstarted"
+        explanations = {}
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                panel = self.open_step("finish", language=language)
+                button = panel.locator("[data-nv-demo-open]")
+                self.assertEqual(
+                    1, button.count(),
+                    "Der Abschlussschritt bietet keinen Demo-Knopf an")
+                self.assertTrue(button.first.is_visible(),
+                                "Der Demo-Knopf ist nicht sichtbar")
+                self.assertTrue(
+                    button.first.is_enabled(),
+                    "Der Demo-Knopf ist ohne OpenCode/Projekt gesperrt")
+                self.assertEqual(
+                    self.DEMO_LABELS[language],
+                    (button.first.inner_text() or "").strip(),
+                    "Der Demo-Knopf ist nicht " + language.upper()
+                    + " beschriftet")
+
+                explanation = self.demo_explanation(panel)
+                self.assertGreaterEqual(
+                    len(explanation), 30,
+                    "Die Demo-Erklärung fehlt oder ist zu knapp: "
+                    + repr(explanation))
+                self.assertIn("demo", explanation.lower(),
+                              "Die Erklärung nennt die Demo nicht: "
+                              + repr(explanation))
+                explanations[language] = explanation
+
+                for step in ("systemcheck", "opencode", "security", "workspace"):
+                    self.open_step(step, language=language)
+                    self.assertEqual(
+                        0, self.page.locator("[data-nv-demo-open]").count(),
+                        "Der Demo-Knopf steht außerhalb des Abschlussschritts: "
+                        + step)
+
+        self.assertEqual(
+            {"de", "en"}, set(explanations),
+            "Die Demo-Erklärung fehlt in einer Sprache: "
+            + repr(sorted(explanations)))
+        self.assertNotEqual(
+            explanations["de"], explanations["en"],
+            "Die Demo-Erklärung ist nicht übersetzt")
+        self.assert_no_page_errors()
+
+
+# ---------------------------------------------------------------------------
+# Run-Start nur noch in der Projektansicht
+# ---------------------------------------------------------------------------
+
+class RunStartLocationUITest(_GH292SetupBase):
+    """GH-340: Der Assistent startet keinen Lauf mehr, die Projektansicht schon."""
+
+    def test_finish_step_has_no_run_control_and_project_view_keeps_it(self):
+        """Vorbedingung: OpenCode bereit, Projekt mit Verifikation, ``finish``.
+
+        Aktion: Abschlussschritt und Projektübersicht öffnen.
+        Erwartung: der Assistent bietet keinen Run-Start mehr; die
+        Projektansicht behält ihren ``[data-nv-run-start]``. Fehlerfall: der
+        entfernte Knopf bleibt im Assistenten oder verschwindet überall.
+        """
+        name = "on4runstart"
         self.prepare_opencode_ready()
         self.create_project_on_disk(name, with_verify=True)
+        self.open_step("finish", language="de")
+        self.assert_no_setup_run_controls()
 
-        run_posts = []
-
-        def handle_run(route, request):
-            try:
-                body = json.loads(request.post_data or "{}")
-            except ValueError:
-                body = {}
-            run_posts.append(body)
-            route.fulfill(
-                status=200, content_type="application/json",
-                body=json.dumps({"ok": True, "message": "gestartet"},
-                                ensure_ascii=False))
-
-        self.page.route("**/api/run", handle_run)
-        self.open_setup()
-        run = self.page.locator("[data-nv-setup-run]")
-        self.wait_until(
-            lambda: not run.is_disabled(),
-            timeout=20, message="Der Run-Knopf blieb deaktiviert")
-        run.click()
-        self.wait_until(
-            lambda: "#/project/%s/output" % name in self.page.url,
-            timeout=20, message="Die Ausgabe wurde nicht geoeffnet")
-        self.assertTrue(run_posts, "POST /api/run wurde nicht gesendet")
-        self.assertEqual(name, run_posts[0].get("name"),
-                         "Der Run nennt nicht das ausgewaehlte Projekt")
-
-        phases = self.page.locator("[data-nv-out-phases]")
-        phases.wait_for(state="visible", timeout=20000)
-        text = phases.inner_text() or ""
-        self.assertIn("Run", text)
-        self.assertRegex(text, re.compile(r"Verifikation|Verification", re.I))
-        self.assertIn("Integration", text)
+        self.page.goto(self.base + "/#/project/%s/overview" % name)
+        self.page.locator("main#nv-main[data-nv-view='project']").wait_for(
+            state="visible", timeout=25000)
+        self.page.locator("[data-nv-run-start]").wait_for(
+            state="visible", timeout=20000)
         self.assert_no_page_errors()
 
 
