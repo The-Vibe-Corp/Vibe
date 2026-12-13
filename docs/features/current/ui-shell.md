@@ -73,6 +73,28 @@ without a static sidebar.
   why the central agent cannot work without a model, and that its model is the
   default unless a project or team overrides it. Both texts are German and
   English (`GH-336`).
+- The OpenCode step updates in place instead of flashing. Choosing a provider
+  in the explorer or in the radio cards only marks the selection and refreshes
+  the provider setup; the guide poll replaces just the guide card
+  (`[data-nv-guide]`), and `GET /api/setup/opencode` re-renders the panel only
+  when the payload actually changed. Provider search text, the manual provider
+  ID, the selected provider, and a typed key survive renders and polls; the key
+  draft is cleared only after a successful save or when leaving the step
+  (`GH-335`).
+- In states D, E, and F a provider-scoped setup section
+  (`[data-nv-opencode-setup]`) names the selected provider, links its HTTPS
+  documentation (`data-nv-opencode-setup-doc`), and shows numbered setup steps
+  plus the key field and save button. Saving posts `add_key` with the selected
+  provider. A provider connected through OpenCode login is marked as such, and
+  saved keys stay selectable under *Existing keys*, so several providers can be
+  set up one after another (`GH-335`).
+- When `data.vault.available` is false in D/E/F, a prominent `role="alert"`
+  vault gate (`data-nv-opencode-vault-gate`, keeping
+  `data-nv-opencode-vault-missing`) appears after the panel heading and before
+  the introduction, status, provider catalog, and setup. It explains why the
+  vault key is required, offers *Create vault key*, and keeps key saving
+  disabled until the key exists. The gate blocks provider/key setup but not the
+  rest of the wizard; the former low-placed note is gone (`GH-335`).
 - The Finish step is `done` once the five required steps are done or skipped;
   it states *Die Pflichtschritte sind erledigt. Die nächsten Schritte sind
   optional.* A stored skip on Finish stays skipped. Four option buttons start

@@ -124,6 +124,25 @@ var NV_OPENCODE_ERRORS = {
 
 var NV_OPENCODE_HANDBOOK = 'https://github.com/The-Vibe-Corp/Vibe/blob/main/docs/handbuch.md';
 
+/* GH-335: Anbieterbezogene Erstschritte der geführten Einrichtung. Weitere
+   Anbieter nutzen den allgemeinen Schritt; Katalogname, Dokumentation und
+   dieser Eintrag machen die Anleitung anbieterbezogen. */
+var NV_OPENCODE_SETUP_FIRST_STEPS = {
+  opencode: 'Öffne die OpenCode-Konsole und lege dort ein Konto an.',
+  openai: 'Öffne die OpenAI Platform und lege dort ein Konto an.',
+  anthropic: 'Öffne die Anthropic Console und lege dort ein Konto an.',
+  google: 'Öffne Google AI Studio und lege dort ein Konto an.',
+  openrouter: 'Öffne OpenRouter und lege dort ein Konto an.'
+};
+var NV_OPENCODE_SETUP_FIRST_STEP_DEFAULT =
+  'Öffne die Dokumentation von {{provider}} und lege dort ein Konto an.';
+var NV_OPENCODE_SETUP_STEP_OAUTH =
+  '{{provider}} ist bereits über OpenCode angemeldet. Ein eigener API-Schlüssel ist optional, aber robuster.';
+var NV_OPENCODE_SETUP_STEP_KEYS = [
+  'Erzeuge im Anbieterkonto einen API-Schlüssel für Vibe.',
+  'Trage den Schlüssel unten ein und speichere ihn im verschlüsselten Tresor.'
+];
+
 /* GH-339: editierbarer Standardtext; der Server schreibt denselben Gedanken,
    wenn ein Skript einen leeren Prompt sendet. */
 var NV_VIBE_AGENT_DEFAULT_PROMPT =
@@ -868,6 +887,10 @@ NV.views.setup = function setup(context, token) {
      Zustand selbst nach und zeigt dabei eine sichtbare Ladezeile. */
   var opencodeModelsLoading = false;
   var selectedProvider = 'opencode';
+  /* GH-335: Suchtext und manuelle Anbieter-ID sind DOM-Eingaben; die Entwürfe
+     halten sie über einen echten Neuaufbau des Panels hinweg. */
+  var providerSearchDraft = '';
+  var providerCustomDraft = '';
   /* GH-339: optionale Modellliste im OpenCode-Schritt, standardmäßig zu. */
   var opencodeModelsOpen = false;
   /* GH-339: Vibe-Agent-Schritt. ``draft`` erhält Eingaben ohne Neuaufbau. */
@@ -1289,8 +1312,33 @@ NV.views.setup = function setup(context, token) {
 
   function renderCurrentGuideHost() {
     if (NV.stale(token)) return;
-    if (selected === 'opencode') renderOpenCodePanel();
+    if (selected === 'opencode') refreshOpenCodeGuideCard();
     else if (selected === 'systemcheck') renderSystemcheckPanel();
+  }
+
+  function openCodeGuideId(data) {
+    var letter = String(data && data.state || '');
+    if (letter === 'A') return 'packages';
+    if (letter === 'D' || letter === 'E' || letter === 'F') return 'provider';
+    return '';
+  }
+
+  /* GH-335: Ein Poll darf nur die Anleitungskarte ersetzen. Der restliche
+     OpenCode-Panel-Knoten, Eingaben und Auswahl bleiben unangetastet. Fehlt
+     die Karte noch (erster Aufbau), kann nur ein vollständiges Rendern sie an
+     ihrer Stelle einsetzen. */
+  function refreshOpenCodeGuideCard() {
+    if (!panel || !opencode) return;
+    var existing = panel.querySelector('[data-nv-guide]');
+    var id = existing
+      ? String(existing.getAttribute('data-nv-guide') || '')
+      : openCodeGuideId(opencode);
+    var fresh = id ? guideCardNode(id) : null;
+    if (existing && existing.parentNode) {
+      if (fresh) existing.parentNode.replaceChild(fresh, existing);
+      return;
+    }
+    if (fresh) renderOpenCodePanel();
   }
 
   function focusOpenCodeSecret() {
@@ -1680,7 +1728,11 @@ NV.views.setup = function setup(context, token) {
       'data-nv-opencode-provider-search': '',
       placeholder: tr('Anbieter suchen'),
       'aria-label': tr('Anbieter suchen'),
-      on: {input: applyFilter}});
+      on: {input: function () {
+        providerSearchDraft = String(search.value || '');
+        applyFilter();
+      }}});
+    search.value = providerSearchDraft;
     function applyFilter() {
       var query = String(search.value || '').trim().toLowerCase();
       var visible = 0;
@@ -1702,8 +1754,7 @@ NV.views.setup = function setup(context, token) {
       var name = openCodeProviderName(item);
       var selected = String(item.id) === String(selectedProvider);
       var choose = function () {
-        selectedProvider = String(item.id);
-        renderOpenCodePanel();
+        selectOpenCodeProvider(item.id);
       };
       var doc = item.doc ? String(item.doc) : '';
       /* ``doc`` stammt aus dem lokalen OpenCode-Cache; nur https-Links
@@ -1745,6 +1796,7 @@ NV.views.setup = function setup(context, token) {
       options.push({id: String(item.id).toLowerCase(),
         name: name.toLowerCase(), node: node});
     });
+    applyFilter();
     return el('div', containerAttrs, search, list, empty);
   }
 
@@ -1766,15 +1818,33 @@ NV.views.setup = function setup(context, token) {
       });
   }
 
+  /* GH-335: Eine Anbieterwahl aktualisiert nur Markierung und Einrichtung,
+     nicht das ganze Panel. So bleiben Suchtext, manuelle ID und
+     Schlüsseleingabe stehen. */
+  function selectOpenCodeProvider(providerId) {
+    selectedProvider = String(providerId || '');
+    providerCustomDraft = '';
+    if (panel) {
+      var custom = panel.querySelector('[data-nv-opencode-provider-custom-id]');
+      if (custom) custom.value = '';
+    }
+    syncProviderSelection();
+    refreshOpenCodeSetupSection();
+  }
+
+  function refreshOpenCodeSetupSection() {
+    if (!panel || !opencode) return;
+    var existing = panel.querySelector('[data-nv-opencode-setup]');
+    if (!existing || !existing.parentNode) return;
+    existing.parentNode.replaceChild(openCodeSetupSection(opencode), existing);
+  }
+
   function openCodeProviderCard(item, title, subtitle) {
     var input = el('input', {type: 'radio', name: 'nv-opencode-provider',
       value: String(item.id), 'data-nv-opencode-provider': String(item.id),
       checked: String(item.id) === selectedProvider,
       on: {change: function () {
-        selectedProvider = String(item.id);
-        var custom = panel.querySelector('[data-nv-opencode-provider-custom-id]');
-        if (custom) custom.value = '';
-        syncProviderSelection();
+        selectOpenCodeProvider(item.id);
       }}});
     return el('label', {class: 'nv-opencode-provider',
       'data-nv-opencode-provider-card': String(item.id),
@@ -1788,10 +1858,6 @@ NV.views.setup = function setup(context, token) {
   }
 
   function openCodeProviderCards(providers) {
-    var ids = providers.map(function (item) { return item.id; });
-    if (ids.indexOf(selectedProvider) === -1) {
-      selectedProvider = ids.length ? ids[0] : 'opencode';
-    }
     var cards = [];
     providers.forEach(function (item) {
       /* GH-315: Nur der Harness und bereits verbundene Anbieter bekommen eine
@@ -1813,9 +1879,12 @@ NV.views.setup = function setup(context, token) {
       on: {input: function () {
         /* GH-315: Die manuelle ID ist maßgeblich; Explorer- und
            Radio-Markierung werden neutralisiert. */
+        providerCustomDraft = String(input.value || '');
         selectedProvider = '';
         syncProviderSelection();
+        refreshOpenCodeSetupSection();
       }}});
+    input.value = providerCustomDraft;
     return el('div', {class: 'nv-opencode-provider nv-opencode-provider-custom',
       'data-nv-opencode-provider-custom': ''},
       el('span', {class: 'nv-opencode-provider-text'},
@@ -1827,13 +1896,68 @@ NV.views.setup = function setup(context, token) {
         el('span', {}, tr('Anbieter-ID')), input));
   }
 
-  function openCodeChosenProvider() {
-    var custom = panel.querySelector('[data-nv-opencode-provider-custom-id]');
-    var customValue = custom ? String(custom.value || '').trim() : '';
+  function openCodeProviderId() {
+    var customValue = String(providerCustomDraft || '').trim();
     if (customValue) return customValue;
-    var checked = panel.querySelector('input[data-nv-opencode-provider]:checked');
+    var checked = panel
+      ? panel.querySelector('input[data-nv-opencode-provider]:checked') : null;
     if (checked) return String(checked.value);
     return selectedProvider ? String(selectedProvider) : 'opencode';
+  }
+
+  function openCodeChosenProvider() {
+    return openCodeProviderId();
+  }
+
+  function openCodeProviderEntry(data, providerId) {
+    var providers = openCodeProviderList(data);
+    for (var index = 0; index < providers.length; index += 1) {
+      if (String(providers[index].id) === String(providerId)) return providers[index];
+    }
+    return null;
+  }
+
+  /* GH-335: Die geführte Einrichtung gehört zum aktuell gewählten Anbieter.
+     Sie bleibt in D/E/F sichtbar und lässt sich ohne Panel-Neuaufbau
+     aktualisieren, damit mehrere Anbieter nacheinander eingerichtet werden. */
+  function openCodeSetupSection(data) {
+    var chosen = openCodeProviderId();
+    var item = openCodeProviderEntry(data, chosen);
+    var name = item ? openCodeProviderName(item) : (chosen || tr('Anbieter'));
+    var heading = el('div', {class: 'nv-opencode-setup-head'},
+      el('h3', {}, tr('Anbieter einrichten: {{provider}}', {provider: name})));
+    if (item && item.oauth) {
+      heading.append(el('span', {class: 'nv-opencode-provider-badge',
+        'data-nv-opencode-setup-badge': 'oauth'}, tr('Über OpenCode angemeldet')));
+    } else if (item && item.connected) {
+      heading.append(el('span', {class: 'nv-opencode-provider-badge',
+        'data-nv-opencode-setup-badge': 'connected'}, tr('Verbunden')));
+    }
+    var doc = item && /^https:\/\//i.test(String(item.doc || ''))
+      ? el('a', {class: 'nv-opencode-link', 'data-nv-opencode-setup-doc': '',
+          href: String(item.doc), target: '_blank', rel: 'noopener noreferrer'},
+          tr('Konto und API-Schlüssel bei {{provider}}', {provider: name}))
+      : null;
+    var stepKeys = [];
+    if (item && item.oauth) {
+      stepKeys.push(NV_OPENCODE_SETUP_STEP_OAUTH);
+    } else {
+      stepKeys.push(NV_OPENCODE_SETUP_FIRST_STEPS[String(chosen).toLowerCase()]
+        || NV_OPENCODE_SETUP_FIRST_STEP_DEFAULT);
+    }
+    stepKeys = stepKeys.concat(NV_OPENCODE_SETUP_STEP_KEYS);
+    var steps = el('ol', {class: 'nv-opencode-setup-steps'},
+      stepKeys.map(function (key) {
+        return el('li', {}, tr(key, {provider: name}));
+      }));
+    return el('section', {class: 'nv-opencode-section nv-opencode-setup',
+      'data-nv-opencode-setup': ''},
+      heading,
+      doc,
+      steps,
+      openCodeKeyForm(data),
+      el('p', {class: 'nv-muted nv-opencode-setup-hint'},
+        tr('Weitere Anbieter fügst du genauso hinzu. Gespeicherte Schlüssel bleiben unter „Vorhandene Schlüssel“ wählbar.')));
   }
 
   function openCodeKeyForm(data) {
@@ -1906,15 +2030,23 @@ NV.views.setup = function setup(context, token) {
       el('h3', {}, tr('Vorhandene Schlüssel')), rows);
   }
 
-  function openCodeVaultMissingNote() {
-    return el('div', {class: 'nv-opencode-note', 'data-nv-opencode-vault-missing': ''},
-      el('p', {}, tr('Für den verschlüsselten Tresor fehlt ein Schlüssel. Vibe nutzt den OS-Schlüsselbund oder die Umgebungsvariable VIBE_KEYS_VAULT_KEY.')),
-      el('button', {class: 'nv-btn', type: 'button',
-        'data-nv-opencode-create-vault-key': '',
-        on: {click: function () { createVaultKey(); }}},
-        tr('Tresorschlüssel anlegen')),
-      openCodeHandbookLink(tr('Zum Handbuch: Schlüsseltresor'),
-        '#schl%C3%BCsseltresor'));
+  /* GH-335: Der fehlende Tresorschlüssel ist ein blockierender Schritt und
+     steht als Warnung am Anfang des Panels. Er blockiert die
+     Anbieter-/Schlüsseleinrichtung (Speichern bleibt gesperrt), nicht den
+     ganzen Assistenten. */
+  function openCodeVaultGate() {
+    return el('div', {class: 'nv-opencode-vault-gate', role: 'alert',
+      'data-nv-opencode-vault-gate': '',
+      'data-nv-opencode-vault-missing': ''},
+      el('p', {class: 'nv-opencode-vault-gate-title'}, tr('Tresorschlüssel fehlt')),
+      el('p', {}, tr('Vibe speichert API-Schlüssel nur im verschlüsselten Tresor. Lege zuerst den Tresorschlüssel an; bis dahin bleibt das Speichern von Schlüsseln gesperrt.')),
+      openCodeActions(
+        el('button', {class: 'nv-btn nv-primary', type: 'button',
+          'data-nv-opencode-create-vault-key': '',
+          on: {click: function () { createVaultKey(); }}},
+          tr('Tresorschlüssel anlegen')),
+        openCodeHandbookLink(tr('Zum Handbuch: Schlüsseltresor'),
+          '#schl%C3%BCsseltresor')));
   }
 
   function openCodeOauthNote() {
@@ -2103,19 +2235,17 @@ NV.views.setup = function setup(context, token) {
     }
     if (overall === 'D') {
       var providers = openCodeProviderList(data);
-      var vault = data.vault && typeof data.vault === 'object' ? data.vault : {};
       var dNodes = [
         openCodeBanner('D', tr(NV_OPENCODE_STATE_MESSAGES.D)),
         openCodeAssumedHint(data),
         openCodeProviderExplorer(data),
         openCodeProviderCards(providers),
+        openCodeSetupSection(data),
         guideCardNode('provider'),
-        openCodeKeyForm(data),
         openCodeNoKeySection()
       ];
       var vaultRows = openCodeVaultSection(data);
       if (vaultRows) dNodes.push(vaultRows);
-      if (!vault.available) dNodes.push(openCodeVaultMissingNote());
       dNodes.push(openCodeOauthNote());
       dNodes.push(openCodeActions(openCodeRefreshButton()));
       return dNodes;
@@ -2127,8 +2257,8 @@ NV.views.setup = function setup(context, token) {
         openCodeAssumedHint(data),
         openCodeProviderExplorer(data),
         openCodeProviderCards(eProviders),
+        openCodeSetupSection(data),
         guideCardNode('provider'),
-        openCodeKeyForm(data),
         openCodeModelTable(data),
         openCodeActions(openCodeRefreshButton())
       ];
@@ -2162,11 +2292,9 @@ NV.views.setup = function setup(context, token) {
          Schlüsselverwaltung erreichbar; die Modellwahl ist davon unabhängig. */
       fNodes.push(openCodeProviderExplorer(data));
       fNodes.push(openCodeProviderCards(openCodeProviderList(data)));
-      var fVault = data.vault && typeof data.vault === 'object' ? data.vault : {};
+      fNodes.push(openCodeSetupSection(data));
       var fVaultRows = openCodeVaultSection(data);
       if (fVaultRows) fNodes.push(fVaultRows);
-      if (!fVault.available) fNodes.push(openCodeVaultMissingNote());
-      fNodes.push(openCodeKeyForm(data));
       fNodes.push(openCodeActions(
         el('button', {class: 'nv-btn', type: 'button',
           'data-nv-opencode-test-auth': '',
@@ -2253,6 +2381,14 @@ NV.views.setup = function setup(context, token) {
       openCodePrerequisites(),
       openCodeStatusBar(data)
     ];
+    /* GH-335: Der fehlende Tresorschlüssel steht als Warnung direkt nach der
+       Überschrift und vor Einleitung, Status und Anbieterauswahl. */
+    var stateLetter = String(data.state || '');
+    var vaultInfo = data.vault && typeof data.vault === 'object' ? data.vault : {};
+    if ((stateLetter === 'D' || stateLetter === 'E' || stateLetter === 'F')
+        && vaultInfo.available !== true) {
+      parts.splice(1, 0, openCodeVaultGate());
+    }
     if (opencodeError) parts.push(openCodeAlert(opencodeError));
     if (String(data.state || '') === 'X') {
       var message = String(harness.error || data.message || '');
@@ -2290,6 +2426,17 @@ NV.views.setup = function setup(context, token) {
   }
 
   /* ---------- ON-2: Aktionen ---------- */
+  /* GH-335: Nur ein echter Zustandswechsel darf das Panel neu aufbauen.
+     Sonst würde jeder Poll Eingaben und Markierungen verwerfen. */
+  function openCodePayloadChanged(previous, next) {
+    if (!previous) return true;
+    try {
+      return JSON.stringify(previous) !== JSON.stringify(next);
+    } catch (error) {
+      return true;
+    }
+  }
+
   /* GH-336: Meldet, ob wirklich geladen wurde. ``false`` bedeutet, dass ein
      anderer Ladevorgang lief und dieser Aufruf gewartet hat; der Aufrufer
      kann danach einmal erneut lesen, statt veraltete Daten zu behalten. */
@@ -2308,16 +2455,18 @@ NV.views.setup = function setup(context, token) {
     var settings = options || {};
     opencodeLoading = true;
     var fetched = false;
+    var changed = false;
     opencodeLoadPromise = (async function () {
       try {
         var payload = await api('/api/setup/opencode');
         if (NV.stale(token)) return;
         fetched = true;
         if (payload && payload.ok !== false) {
+          changed = !!opencodeError || openCodePayloadChanged(opencode, payload);
           opencode = payload;
           opencodeError = '';
-          if (payload.state !== 'D') keyDraft = '';
         } else {
+          changed = true;
           opencodeError = tr('OpenCode-Zustand konnte nicht geladen werden.');
         }
       } catch (error) {
@@ -2325,10 +2474,12 @@ NV.views.setup = function setup(context, token) {
         /* Auch ein Fehler ist ein endgültiges Ergebnis: die bestehende
            Fehlermeldung wird gezeigt und die Ladezeile darf verschwinden. */
         fetched = true;
+        changed = true;
         opencodeError = tr('OpenCode-Zustand konnte nicht geladen werden.');
       } finally {
         opencodeLoading = false;
-        if (!NV.stale(token) && settings.render !== false && selected === 'opencode') {
+        if (!NV.stale(token) && settings.render !== false
+            && selected === 'opencode' && changed) {
           renderOpenCodePanel();
         }
       }
@@ -2383,7 +2534,6 @@ NV.views.setup = function setup(context, token) {
       if (answer.state && typeof answer.state === 'object') {
         opencode = answer.state;
         opencodeError = '';
-        if (answer.state.state !== 'D') keyDraft = '';
       }
       /* GH-336: Fortschritt und Schrittstatus im Hintergrund nachziehen; die
          Erfolgsmeldung des Aufrufers wartet nicht auf diese Anfrage. Der
@@ -2431,15 +2581,11 @@ NV.views.setup = function setup(context, token) {
       toast(tr('Der API-Schlüssel darf nicht leer sein.'));
       return;
     }
-    var answer;
-    try {
-      answer = await openCodePost({action: 'add_key', provider: provider,
-        secret: secret});
-    } finally {
-      keyDraft = '';
-      if (input) input.value = '';
-    }
+    var answer = await openCodePost({action: 'add_key', provider: provider,
+      secret: secret});
     if (!answer) return;
+    keyDraft = '';
+    if (input) input.value = '';
     opencodeFeedback = {kind: 'key', message: tr('Schlüssel gespeichert.')};
     if (selected === 'opencode') renderOpenCodePanel();
     toast(tr('Schlüssel gespeichert.'));
@@ -4255,6 +4401,8 @@ NV.views.setup = function setup(context, token) {
     selected = id;
     if (id !== 'opencode') {
       keyDraft = '';
+      providerSearchDraft = '';
+      providerCustomDraft = '';
       installConsentOpen = false;
       testConsentOpen = false;
       opencodeModelsOpen = false;
@@ -4453,6 +4601,21 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Bereit: OpenCode {{version}} mit {{provider}} und Modell {{model}}.': 'Ready: OpenCode {{version}} with {{provider}} and model {{model}}.',
       'Noch kein Modellanbieter verbunden.': 'No model provider is connected yet.',
       'Eigener Anbieter (API-Schlüssel)': 'Own provider (API key)',
+      'Öffne die OpenCode-Konsole und lege dort ein Konto an.': 'Open the OpenCode console and create an account there.',
+      'Öffne die OpenAI Platform und lege dort ein Konto an.': 'Open the OpenAI platform and create an account there.',
+      'Öffne die Anthropic Console und lege dort ein Konto an.': 'Open the Anthropic Console and create an account there.',
+      'Öffne Google AI Studio und lege dort ein Konto an.': 'Open Google AI Studio and create an account there.',
+      'Öffne OpenRouter und lege dort ein Konto an.': 'Open OpenRouter and create an account there.',
+      'Öffne die Dokumentation von {{provider}} und lege dort ein Konto an.': 'Open the {{provider}} documentation and create an account there.',
+      '{{provider}} ist bereits über OpenCode angemeldet. Ein eigener API-Schlüssel ist optional, aber robuster.': '{{provider}} is already connected through OpenCode. Your own API key is optional but more robust.',
+      'Erzeuge im Anbieterkonto einen API-Schlüssel für Vibe.': 'Create an API key for Vibe in the provider account.',
+      'Trage den Schlüssel unten ein und speichere ihn im verschlüsselten Tresor.': 'Enter the key below and save it in the encrypted vault.',
+      'Anbieter einrichten: {{provider}}': 'Set up provider: {{provider}}',
+      'Konto und API-Schlüssel bei {{provider}}': 'Account and API key at {{provider}}',
+      'Weitere Anbieter fügst du genauso hinzu. Gespeicherte Schlüssel bleiben unter „Vorhandene Schlüssel“ wählbar.': 'Add further providers the same way. Saved keys remain selectable under "Existing keys".',
+      'Über OpenCode angemeldet': 'Connected through OpenCode',
+      'Tresorschlüssel fehlt': 'Vault key missing',
+      'Vibe speichert API-Schlüssel nur im verschlüsselten Tresor. Lege zuerst den Tresorschlüssel an; bis dahin bleibt das Speichern von Schlüsseln gesperrt.': 'Vibe stores API keys only in the encrypted vault. Create the vault key first; until then, saving keys stays disabled.',
       'Anbieter suchen': 'Search providers',
       'Dokumentation': 'Documentation',
       'Kein Anbieter gefunden.': 'No provider found.',
@@ -4824,6 +4987,21 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Bereit: OpenCode {{version}} mit {{provider}} und Modell {{model}}.': 'Bereit: OpenCode {{version}} mit {{provider}} und Modell {{model}}.',
       'Noch kein Modellanbieter verbunden.': 'Noch kein Modellanbieter verbunden.',
       'Eigener Anbieter (API-Schlüssel)': 'Eigener Anbieter (API-Schlüssel)',
+      'Öffne die OpenCode-Konsole und lege dort ein Konto an.': 'Öffne die OpenCode-Konsole und lege dort ein Konto an.',
+      'Öffne die OpenAI Platform und lege dort ein Konto an.': 'Öffne die OpenAI Platform und lege dort ein Konto an.',
+      'Öffne die Anthropic Console und lege dort ein Konto an.': 'Öffne die Anthropic Console und lege dort ein Konto an.',
+      'Öffne Google AI Studio und lege dort ein Konto an.': 'Öffne Google AI Studio und lege dort ein Konto an.',
+      'Öffne OpenRouter und lege dort ein Konto an.': 'Öffne OpenRouter und lege dort ein Konto an.',
+      'Öffne die Dokumentation von {{provider}} und lege dort ein Konto an.': 'Öffne die Dokumentation von {{provider}} und lege dort ein Konto an.',
+      '{{provider}} ist bereits über OpenCode angemeldet. Ein eigener API-Schlüssel ist optional, aber robuster.': '{{provider}} ist bereits über OpenCode angemeldet. Ein eigener API-Schlüssel ist optional, aber robuster.',
+      'Erzeuge im Anbieterkonto einen API-Schlüssel für Vibe.': 'Erzeuge im Anbieterkonto einen API-Schlüssel für Vibe.',
+      'Trage den Schlüssel unten ein und speichere ihn im verschlüsselten Tresor.': 'Trage den Schlüssel unten ein und speichere ihn im verschlüsselten Tresor.',
+      'Anbieter einrichten: {{provider}}': 'Anbieter einrichten: {{provider}}',
+      'Konto und API-Schlüssel bei {{provider}}': 'Konto und API-Schlüssel bei {{provider}}',
+      'Weitere Anbieter fügst du genauso hinzu. Gespeicherte Schlüssel bleiben unter „Vorhandene Schlüssel“ wählbar.': 'Weitere Anbieter fügst du genauso hinzu. Gespeicherte Schlüssel bleiben unter „Vorhandene Schlüssel“ wählbar.',
+      'Über OpenCode angemeldet': 'Über OpenCode angemeldet',
+      'Tresorschlüssel fehlt': 'Tresorschlüssel fehlt',
+      'Vibe speichert API-Schlüssel nur im verschlüsselten Tresor. Lege zuerst den Tresorschlüssel an; bis dahin bleibt das Speichern von Schlüsseln gesperrt.': 'Vibe speichert API-Schlüssel nur im verschlüsselten Tresor. Lege zuerst den Tresorschlüssel an; bis dahin bleibt das Speichern von Schlüsseln gesperrt.',
       'Anbieter suchen': 'Anbieter suchen',
       'Dokumentation': 'Dokumentation',
       'Kein Anbieter gefunden.': 'Kein Anbieter gefunden.',

@@ -3079,6 +3079,39 @@ html[data-animations="on"] .nv-chat-panel {
   font-size: 0.875rem;
 }
 .nv-opencode-note p { margin: 0 0 var(--nv-space-1); }
+.nv-opencode-setup-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--nv-space-2);
+  min-width: 0;
+}
+.nv-opencode-setup-head h3 { margin: 0; font-size: 1rem; }
+.nv-opencode-setup-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-1);
+  min-width: 0;
+  margin: 0;
+  padding-left: 1.25rem;
+}
+.nv-opencode-setup-steps li { overflow-wrap: anywhere; }
+.nv-opencode-setup-hint { margin: 0; font-size: 0.8125rem; }
+.nv-opencode-vault-gate {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-2);
+  min-width: 0;
+  padding: var(--nv-space-3);
+  border: 1px solid var(--nv-warn-text);
+  border-left-width: 4px;
+  border-radius: var(--nv-radius-sm);
+  background: var(--nv-warn-bg);
+  color: var(--nv-warn-text);
+}
+.nv-opencode-vault-gate p { margin: 0; overflow-wrap: anywhere; }
+.nv-opencode-vault-gate-title { font-weight: 700; }
+.nv-opencode-vault-gate .nv-opencode-link { color: var(--nv-warn-text); }
 .nv-opencode-link { color: var(--nv-primary); overflow-wrap: anywhere; }
 .nv-opencode-table-wrap { width: 100%; max-width: 100%; min-width: 0; }
 .nv-opencode-models {
@@ -3173,6 +3206,7 @@ html[data-animations="on"] .nv-chat-panel {
   .nv-opencode-providers { grid-template-columns: 1fr; }
   .nv-opencode-key .nv-btn,
   .nv-opencode-actions .nv-btn { flex: 1 1 auto; }
+  .nv-opencode-vault-gate .nv-btn { flex: 1 1 auto; }
 }
 .nv-opencode-guide {
   display: flex;
