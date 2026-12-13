@@ -1,5 +1,8 @@
-"""GH-292 (ON-4): Browserabnahme von Entwicklungsordner, erstem Projekt,
-erstem Arbeitspaket und Run-Start im Erststart-Assistenten.
+"""ON-4-Onboarding im Browser: Entwicklungsordner, Abschlussschritt mit
+Projekt-/Arbeitspaketformular und vier optionalen Tutorials sowie Run-Start.
+
+Seit GH-341 gibt es keinen eigenen Projekt- oder Paket-Schritt mehr: beide
+Formulare und der Projektleitfaden liegen im Abschlussschritt ``finish``.
 
 Der Test nutzt dieselbe isolierte vibe-web-Instanz wie ``test_setup_ui``
 (temporaeres VIBE/HOME, Attrappen-opencode, eigener Port). Es gibt keine
@@ -25,11 +28,11 @@ class _GH292SetupBase(setup_ui.SetupUIBase):
     Faelle: dieses Modul enthaelt ausschliesslich die neuen ON-4-Pruefungen."""
 
     test_00_fresh_install_redirects_to_setup_only_once = None
-    test_created_project_marks_step_five_done_on_reopen = None
+    test_new_project_enables_the_workpackage_option_on_finish = None
     test_language_switch_changes_visible_texts_and_keeps_progress = None
     test_no_horizontal_page_scroll_at_390px_in_de_and_en = None
     test_opencode_version_is_detected_and_run_stays_disabled_without_access = None
-    test_six_tabs_keyboard_navigation_and_visible_focus = None
+    test_five_tabs_keyboard_navigation_and_visible_focus = None
     test_skipped_step_is_visible_and_survives_reload = None
 
     def setUp(self):
@@ -40,12 +43,30 @@ class _GH292SetupBase(setup_ui.SetupUIBase):
         for path in self.root.iterdir():
             if path.is_dir() and path.name.startswith("on4"):
                 shutil.rmtree(path)
-        self.wait_server(
-            lambda data: setup_ui.step_state(data, "project") != "done",
-            timeout=15, message="Der Projekt-Cache wurde nicht geleert")
+        self.wait_until_no_projects()
 
     def sample_dir(self):
         return self.root / "sample-dev"
+
+    def project_names(self):
+        status, body = self.request("GET", "/api/projects", token=self.token)
+        if status != 200:
+            return []
+        try:
+            rows = json.loads(body or "[]")
+        except ValueError:
+            return []
+        return [str(row.get("name") or "") for row in rows
+                if isinstance(row, dict)]
+
+    def wait_until_no_projects(self, timeout=15):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if not self.project_names():
+                return
+            time.sleep(0.2)
+        self.fail("Projekte blieben im Entwicklungsordner zurück: "
+                  + repr(self.project_names()))
 
     def panel(self):
         return self.page.locator("[role='tabpanel'][data-nv-setup-panel]")
@@ -624,8 +645,12 @@ class WorkspaceFolderManagementUITest(_GH292SetupBase):
 # Schritt 5: Erstes Projekt
 # ---------------------------------------------------------------------------
 
-class ProjectStepUITest(_GH292SetupBase):
-    """Namenspruefung, Projekterzeugung und optionaler Projektleitfaden."""
+class FinishProjectOptionUITest(_GH292SetupBase):
+    """Projektformular und optionaler Projektleitfaden auf ``finish`` (GH-341).
+
+    Die früheren eigenen Schritte ``project``/``package`` sind entfallen; ihre
+    Formulare und der Leitfaden bleiben im Abschlussschritt erreichbar.
+    """
 
     # Die acht Schritte des Projektleitfadens (F9); die ersten sechs sind
     # Pflichtraeume, ``entscheidungen`` und ``offene_fragen`` sind optional.
@@ -634,8 +659,13 @@ class ProjectStepUITest(_GH292SetupBase):
         "umgebung", "qualitaet", "entscheidungen", "offene_fragen",
     )
 
+    def project_form(self, panel):
+        form = panel.locator("[data-nv-first-project]")
+        form.wait_for(state="visible", timeout=20000)
+        return form
+
     def test_project_invalid_name_shows_inline_error_without_request(self):
-        """Vorbedingung: Schritt Erstes Projekt, DE und EN.
+        """Vorbedingung: Abschlussschritt mit Projektformular, DE und EN.
 
         Aktion: ungueltigen Namen eingeben und "Projekt anlegen" klicken.
         Erwartung: Inline-Fehler mit Namensregel, aria-invalid, kein POST
@@ -647,11 +677,12 @@ class ProjectStepUITest(_GH292SetupBase):
                      and request.url.endswith("/api/new") else None)
         for language, word in (("de", "erlaubt"), ("en", "allowed")):
             with self.subTest(language=language):
-                panel = self.open_step("project", language=language)
-                field = panel.locator("[data-nv-project-name]")
+                panel = self.open_step("finish", language=language)
+                form = self.project_form(panel)
+                field = form.locator("[data-nv-project-name]")
                 field.fill("Ungueltiger Name!")
                 field.press("Tab")
-                error = panel.locator("[data-nv-project-name-error]")
+                error = form.locator("[data-nv-project-name-error]")
                 self.wait_until(
                     lambda: error.is_visible()
                     and word in (error.inner_text() or "").lower(),
@@ -659,33 +690,35 @@ class ProjectStepUITest(_GH292SetupBase):
                     message="Die Namensregel fehlt in " + language
                     + ": " + repr(error.inner_text() if error.count() else ""))
                 self.assertEqual("true", field.get_attribute("aria-invalid"))
-                panel.locator("[data-nv-project-create]").click()
+                form.locator("[data-nv-project-create]").click()
                 self.page.wait_for_timeout(300)
                 self.assertEqual([], posts,
                                  "Bei ungueltigem Namen wurde /api/new gerufen")
         self.assert_no_page_errors()
 
     def create_project_via_ui(self, name, language="en"):
-        """Namens- und Typfelder im Assistenten faellen und anlegen."""
-        panel = self.open_step("project", language=language)
-        field = panel.locator("[data-nv-project-name]")
+        """Namens- und Typfelder im Abschlussschritt fuellen und anlegen."""
+        panel = self.open_step("finish", language=language)
+        form = self.project_form(panel)
+        field = form.locator("[data-nv-project-name]")
         field.fill(name)
-        # Die Projekttypen kommen asynchron aus /api/meta; das Panel ist
+        # Die Projekttypen kommen asynchron aus /api/meta; das Formular ist
         # bereits sichtbar, bevor die <option>-Liste gefuellt ist.
-        types = panel.locator("[data-nv-project-type] option")
+        types = form.locator("[data-nv-project-type] option")
         self.wait_until(lambda: types.count() > 0, timeout=20,
                         message="Es sind keine Projekttypen vorhanden")
-        panel.locator("[data-nv-project-type]").select_option("generic")
-        description = panel.locator("[data-nv-project-type-description]")
+        form.locator("[data-nv-project-type]").select_option("generic")
+        description = form.locator("[data-nv-project-type-description]")
         self.wait_until(
             lambda: bool((description.inner_text() or "").strip()),
             timeout=10, message="Die Typbeschreibung fehlt in " + language)
-        panel.locator("[data-nv-project-create]").click()
+        form.locator("[data-nv-project-create]").click()
         return panel
 
     def guide_form(self, panel):
         """Den optionalen Projektleitfaden nach der Erzeugung erwarten."""
-        guide = panel.locator("[data-nv-project-guide]")
+        guide = panel.locator(
+            "[data-nv-first-project] [data-nv-project-guide]")
         guide.wait_for(state="visible", timeout=15000)
         return guide
 
@@ -703,19 +736,22 @@ class ProjectStepUITest(_GH292SetupBase):
                     posts.append({})
         self.page.on("request", on_request)
 
-    def assert_package_step_selected(self):
+    def assert_finish_step_selected(self):
+        """Nach Leitfaden-Aktionen bleibt der Abschlussschritt ausgewaehlt."""
         self.wait_until(
-            lambda: "#/setup/package" in self.page.url,
+            lambda: "#/setup/package" not in self.page.url,
             timeout=20,
-            message="Der Paket-Schritt wurde nicht ausgewaehlt "
+            message="Der alte Paket-Schritt wurde erneut geoeffnet "
             + "(URL: " + self.page.url + ")")
-        tab = self.page.locator("[role='tab'][data-nv-step='package']")
+        tab = self.page.locator("[role='tab'][data-nv-step='finish']")
         self.wait_until(
             lambda: tab.get_attribute("aria-selected") == "true",
-            timeout=10, message="Der Paket-Tab ist nicht ausgewaehlt")
+            timeout=10, message="Der Abschlussschritt ist nicht ausgewaehlt")
+        self.assertIn("#/setup", self.page.url,
+                      "Die Ansicht verliess den Assistenten")
 
     def test_project_creation_stays_in_setup_and_shows_guide_fields(self):
-        """Vorbedingung: Schritt Erstes Projekt, DE und EN, 390 x 844 px.
+        """Vorbedingung: Abschlussschritt, DE und EN, 390 x 844 px.
 
         Aktion: gueltigen Namen und Typ waehlen und anlegen. Erwartung: die
         Ansicht bleibt im Assistenten (``#/setup``, kein ``#/project/...``),
@@ -777,15 +813,15 @@ class ProjectStepUITest(_GH292SetupBase):
                 "Der Projektleitfaden ist nicht zweisprachig (DE/EN identisch)")
         self.assert_no_page_errors()
 
-    def test_project_guide_save_writes_spec_and_continues_to_package(self):
-        """Vorbedingung: Schritt Erstes Projekt, EN, noch kein SPEC.md.
+    def test_project_guide_save_writes_spec_and_stays_on_finish(self):
+        """Vorbedingung: Abschlussschritt, EN, noch kein SPEC.md.
 
         Aktion: Projekt anlegen, alle acht Leitfaden-Felder fuellen und
         speichern. Erwartung: POST /api/guide mit ``action='save'`` und den
         eingegebenen Antworten; SPEC.md existiert und enthaelt jeden
-        eingegebenen Text; danach ist der Paket-Schritt (``#/setup/package``)
-        ausgewaehlt. Fehlerfall: der Speichervorgang schreibt nichts oder
-        verlaesst den Assistenten.
+        eingegebenen Text; danach bleibt ``finish`` ausgewaehlt, statt zum
+        alten Paket-Schritt zu wechseln. Fehlerfall: der Speichervorgang
+        schreibt nichts oder oeffnet einen separaten Schritt.
         """
         name = "on4guidesave"
         guide_posts = []
@@ -806,7 +842,7 @@ class ProjectStepUITest(_GH292SetupBase):
                 "[data-nv-project-guide-field='%s']" % step_id).fill(value)
 
         guide.locator("[data-nv-project-guide-save]").click()
-        self.assert_package_step_selected()
+        self.assert_finish_step_selected()
 
         spec = self.root / name / "SPEC.md"
         self.wait_until(lambda: spec.exists(), timeout=15,
@@ -829,13 +865,13 @@ class ProjectStepUITest(_GH292SetupBase):
                 + repr(saved_answers))
         self.assert_no_page_errors()
 
-    def test_project_guide_skip_writes_nothing_and_continues_to_package(self):
-        """Vorbedingung: Schritt Erstes Projekt, DE, noch kein SPEC.md.
+    def test_project_guide_skip_writes_nothing_and_stays_on_finish(self):
+        """Vorbedingung: Abschlussschritt, DE, noch kein SPEC.md.
 
         Aktion: Projekt anlegen und den Leitfaden ueberspringen. Erwartung:
         kein POST /api/guide mit ``action='save'``, kein SPEC.md und danach
-        der Paket-Schritt (``#/setup/package``) ausgewaehlt. Fehlerfall: der
-        Sprung schreibt doch ein SPEC.md oder verlaesst den Assistenten.
+        bleibt ``finish`` ausgewaehlt. Fehlerfall: der Sprung schreibt doch
+        ein SPEC.md oder oeffnet einen separaten Schritt.
         """
         name = "on4guideskip"
         guide_posts = []
@@ -844,7 +880,7 @@ class ProjectStepUITest(_GH292SetupBase):
         panel = self.create_project_via_ui(name, language="de")
         guide = self.guide_form(panel)
         guide.locator("[data-nv-project-guide-skip]").click()
-        self.assert_package_step_selected()
+        self.assert_finish_step_selected()
 
         self.assertEqual(
             [], guide_posts,
@@ -854,41 +890,37 @@ class ProjectStepUITest(_GH292SetupBase):
             "Beim Ueberspringen wurde doch SPEC.md angelegt")
         self.assert_no_page_errors()
 
-    def test_project_guide_keeps_new_project_selected_for_package_step(self):
+    def test_project_guide_keeps_new_project_selected_for_package_form(self):
         """Vorbedingung: ein bereits vorhandenes Projekt, dessen Name vor dem
         neuen liegt, daher ``ensureSelectedProject()`` beim Leeren der
         Auswahl genau dieses Projekt zurueckgibt.
 
-        Aktion: Neues Projekt im Assistenten anlegen und den Leitfaden
-        ueberspringen. Erwartung: der Paket-Schritt ist ausgewaehlt und sein
-        Projektselect ``[data-nv-package-project]`` hat das gerade angelegte
-        Projekt als Wert. Fehlerfall: waehrend ``syncOnce`` ersetzt
-        ``ensureSelectedProject()`` die Auswahl durch das aeltere Projekt und
-        das Paketformular zeigt dieses statt des neuen Projekts.
+        Aktion: Neues Projekt im Abschlussschritt anlegen und den Leitfaden
+        ueberspringen. Erwartung: das Arbeitspaketformular im selben Schritt
+        hat das gerade angelegte Projekt als Wert. Fehlerfall: waehrend
+        ``syncOnce`` ersetzt ``ensureSelectedProject()`` die Auswahl durch das
+        aeltere Projekt und das Paketformular zeigt dieses statt des neuen.
         """
         old = "on4aaa-vorhanden"
         name = "on4zz-guide-neu"
         self.create_project_on_disk(old, with_verify=False)
-        status, body = self.request(
-            "GET", "/api/projects", token=self.token)
-        self.assertEqual(200, status, body)
-        rows = json.loads(body or "[]")
-        self.assertTrue(rows, "Vorbedingung: keine Projekte erkannt")
         self.assertEqual(
-            old, rows[0].get("name"),
-            "Vorbedingung: das aeltere Projekt ist nicht namessortiert zuerst: "
-            + repr([row.get("name") for row in rows]))
+            [old], self.project_names(),
+            "Vorbedingung: das aeltere Projekt ist nicht das einzige: "
+            + repr(self.project_names()))
 
         panel = self.create_project_via_ui(name, language="en")
         guide = self.guide_form(panel)
         guide.locator("[data-nv-project-guide-skip]").click()
-        self.assert_package_step_selected()
+        self.assert_finish_step_selected()
 
-        project = self.panel().locator("[data-nv-package-project]")
+        package_form = self.panel().locator("[data-nv-first-package]")
+        package_form.wait_for(state="visible", timeout=20000)
+        project = package_form.locator("[data-nv-package-project]")
         project.wait_for(state="visible", timeout=20000)
         self.assertEqual(
             name, project.input_value(),
-            "Der Paket-Schritt zeigt nicht das neu angelegte Projekt: "
+            "Das Paketformular zeigt nicht das neu angelegte Projekt: "
             + repr(project.input_value()))
         self.assert_no_page_errors()
 
@@ -898,10 +930,10 @@ class ProjectStepUITest(_GH292SetupBase):
 # ---------------------------------------------------------------------------
 
 class PackageStepUITest(_GH292SetupBase):
-    """Vorlage, freies Umschreiben und Ticket mit Status ``open``."""
+    """Arbeitspaketformular auf ``finish``: Vorlage, Text und offenes Ticket."""
 
     def test_package_template_edit_save_creates_one_open_ticket_with_id(self):
-        """Vorbedingung: ein Projekt, Schritt Erstes Arbeitspaket, EN.
+        """Vorbedingung: ein Projekt, Abschlussschritt mit Paketformular, EN.
 
         Aktion: Projekt waehlen, Vorlage einsetzen, Titel/Ziel/Kriterien
         frei umschreiben und speichern. Erwartung: genau ein Ticket mit
@@ -910,13 +942,15 @@ class PackageStepUITest(_GH292SetupBase):
         """
         name = "on4package"
         self.create_project_on_disk(name, with_verify=False)
-        panel = self.open_step("package", language="en")
-        project = panel.locator("[data-nv-package-project]")
+        panel = self.open_step("finish", language="en")
+        package = panel.locator("[data-nv-first-package]")
+        package.wait_for(state="visible", timeout=20000)
+        project = package.locator("[data-nv-package-project]")
         project.wait_for(state="visible", timeout=20000)
         self.assertEqual(name, project.input_value())
 
-        panel.locator("[data-nv-package-template]").click()
-        title_field = panel.locator("[data-nv-package-title]")
+        package.locator("[data-nv-package-template]").click()
+        title_field = package.locator("[data-nv-package-title]")
         self.wait_until(
             lambda: bool(title_field.input_value()),
             timeout=10, message="Die Vorlage fuellte den Titel nicht")
@@ -927,11 +961,11 @@ class PackageStepUITest(_GH292SetupBase):
         goal = "Ein neuer Nutzer startet einen Run ohne Konfigurationsdatei."
         criteria = "Keine horizontale Scrollleiste bei 390 px.\nDie Meldung nennt die Einstellung."
         title_field.fill(title)
-        panel.locator("[data-nv-package-goal]").fill(goal)
-        panel.locator("[data-nv-package-criteria]").fill(criteria)
-        panel.locator("[data-nv-package-save]").click()
+        package.locator("[data-nv-package-goal]").fill(goal)
+        package.locator("[data-nv-package-criteria]").fill(criteria)
+        package.locator("[data-nv-package-save]").click()
 
-        result = panel.locator("[data-nv-package-result]")
+        result = package.locator("[data-nv-package-result]")
         self.wait_until(
             lambda: result.count() > 0 and result.is_visible(),
             timeout=20, message="Das Arbeitspaket wurde nicht angelegt")
@@ -1047,6 +1081,286 @@ class RunStepUITest(_GH292SetupBase):
 
 
 # ---------------------------------------------------------------------------
+# Abschlussschritt: vier optionale Tutorials
+# ---------------------------------------------------------------------------
+
+WRITE_ENDPOINTS = (
+    "/api/new", "/api/run", "/api/ticket", "/api/guide", "/api/agent",
+    "/api/teams", "/api/chat", "/api/setup/opencode", "/api/roots",
+    "/api/demo",
+)
+
+
+class FinishTutorialUITest(_GH292SetupBase):
+    """Die vier Optionen auf ``finish`` starten eigene gefuehrte Tutorials."""
+
+    TOPICS = {
+        "project": {
+            "route": "#/home",
+            "view": "home",
+            "min_stations": 3,
+            "targets": ("[data-nv-new-project]",),
+        },
+        "package": {
+            "route": "#/project/{name}/work",
+            "view": "project",
+            "min_stations": 3,
+            "targets": ("[data-nv-work-view]",
+                        "[data-nv-action='new-package']"),
+        },
+        "agents": {
+            "route": "#/agents",
+            "view": "agents",
+            "min_stations": 2,
+            "targets": ("[data-nv-agent-list]",
+                        "[data-nv-action='agent-new']"),
+        },
+        "team": {
+            "route": "#/teams",
+            "view": "agents",
+            "min_stations": 2,
+            "targets": ("[data-nv-teams-view]",
+                        "[data-nv-action='team-new']"),
+        },
+    }
+
+    LABELS = {
+        "de": {
+            "project": "Erstes Projekt",
+            "package": "Erstes Arbeitspaket",
+            "agents": "Erste Agenten",
+            "team": "Erstes Team",
+        },
+        "en": {
+            "project": "First project",
+            "package": ("First workpackage", "First work package"),
+            "agents": "First agents",
+            "team": "First team",
+        },
+    }
+
+    def finish_panel(self, language="en"):
+        return self.open_step("finish", language=language)
+
+    def finish_option(self, topic):
+        option = self.page.locator("[data-nv-finish-%s]" % topic)
+        option.wait_for(state="visible", timeout=20000)
+        return option
+
+    def tutorial_progress(self, overlay):
+        """Aktuelle Station und Gesamtzahl aus dem Fortschrittstext."""
+        text = overlay.locator("[data-nv-tutorial-progress]").inner_text()
+        numbers = [int(value) for value in re.findall(r"\d+", text or "")]
+        self.assertGreaterEqual(len(numbers), 2,
+                                "Der Fortschritt nennt keine Stationen: "
+                                + repr(text))
+        return numbers[0], numbers[-1]
+
+    def tutorial_topic(self):
+        node = self.page.locator("[data-nv-tutorial-topic]")
+        self.assertEqual(1, node.count(),
+                         "Der Tutorial-Knoten traegt keine Themenmarke")
+        return " ".join(filter(None, (
+            node.get_attribute("data-topic"),
+            node.get_attribute("data-nv-tutorial-topic"),
+            node.inner_text(),
+        ))).strip()
+
+    def test_legacy_project_and_package_hashes_do_not_crash(self):
+        """Vorbedingung: alte Links ``#/setup/project`` und ``#/setup/package``.
+
+        Aktion: beide Hashes direkt oeffnen. Erwartung: der Assistent rendert
+        mit fuenf Tabs ohne JavaScript-Fehler; die frueheren Schritte muessen
+        nicht mehr existieren.
+        """
+        self.boot()
+        for legacy in ("#/setup/project", "#/setup/package"):
+            with self.subTest(hash=legacy):
+                self.page.goto(self.base + "/" + legacy)
+                self.page.locator(
+                    "main#nv-main[data-nv-view='setup']").wait_for(
+                    state="visible", timeout=25000)
+                self.page.locator("[data-nv-setup]").wait_for(
+                    state="visible", timeout=20000)
+                self.assertEqual(
+                    5, self.page.locator(
+                        "[role='tablist'][data-nv-setup-steps] "
+                        "[role='tab'][data-nv-step]").count(),
+                    "Der alte Hash rendert nicht die fuenf Schritte")
+        self.assert_no_page_errors()
+
+    def test_finish_options_are_labeled_and_workpackage_requires_a_project(self):
+        """Vorbedingung: Abschlussschritt, DE und EN, kein Projekt.
+
+        Aktion: die vier Optionen lesen; danach ein Projekt anlegen und den
+        Schritt erneut oeffnen. Erwartung: feste DE/EN-Beschriftungen, die
+        Arbeitspaket-Option ist ohne Projekt gesperrt und nennt den Grund in
+        title/aria-label, mit Projekt ist sie bedienbar.
+        """
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                panel = self.finish_panel(language=language)
+                for topic in ("project", "package", "agents", "team"):
+                    option = self.finish_option(topic)
+                    text = (option.inner_text() or "").strip()
+                    expected = self.LABELS[language][topic]
+                    if isinstance(expected, tuple):
+                        self.assertIn(text, expected,
+                                      "Falsche Beschriftung fuer " + topic)
+                    else:
+                        self.assertEqual(expected, text,
+                                         "Falsche Beschriftung fuer " + topic)
+                package = panel.locator("[data-nv-finish-package]")
+                self.assertTrue(
+                    not package.is_enabled()
+                    or package.get_attribute("aria-disabled") == "true",
+                    "Die Arbeitspaket-Option war ohne Projekt bedienbar")
+                explanation = " ".join(filter(None, (
+                    package.get_attribute("title"),
+                    package.get_attribute("aria-label"),
+                ))).lower()
+                self.assertTrue(explanation,
+                                "Der Sperrhinweis fehlt in title/aria-label")
+                self.assertTrue(
+                    "projekt" in explanation or "project" in explanation,
+                    "Der Sperrhinweis nennt kein Projekt: " + repr(explanation))
+
+        name = "on4finishgate"
+        self.create_project_on_disk(name, with_verify=False)
+        panel = self.finish_panel(language="en")
+        package = panel.locator("[data-nv-finish-package]")
+        self.wait_until(
+            lambda: package.is_enabled(), timeout=20,
+            message="Die Arbeitspaket-Option blieb trotz Projekt gesperrt")
+        self.assert_no_page_errors()
+
+    def test_each_finish_option_starts_its_own_tutorial_and_closes_cleanly(self):
+        """Vorbedingung: ein Projekt, Abschlussschritt, EN.
+
+        Aktion: jede der vier Optionen anklicken, die Stationen durchlaufen und
+        das Overlay schliessen. Erwartung: eigene Route, Themenmarke, mindestens
+        zwei (Projekt/Paket drei) Stationen mit fortschreitender Anzeige, das
+        jeweilige Ziel ist sichtbar; Schliessen sendet keinen POST und startet
+        keinen Lauf.
+        """
+        name = "on4tutorial"
+        self.create_project_on_disk(name, with_verify=False)
+        self.finish_panel(language="en")
+        self.assertEqual(
+            "function",
+            self.page.evaluate(
+                "() => window.NV && window.NV.tutorial"
+                " && typeof window.NV.tutorial.start"),
+            "NV.tutorial.start(topic) wird nicht bereitgestellt")
+        posts = []
+        self.page.on("request", lambda request: posts.append(request.url)
+                     if request.method == "POST" else None)
+
+        for topic, spec in self.TOPICS.items():
+            with self.subTest(topic=topic):
+                expected_route = spec["route"].format(name=name)
+                self.finish_panel(language="en")
+                option = self.finish_option(topic)
+                self.wait_until(
+                    lambda: option.is_enabled(), timeout=20,
+                    message="Die Option " + topic + " ist nicht bedienbar")
+                option.click()
+
+                self.wait_until(
+                    lambda: expected_route in self.page.url, timeout=20,
+                    message="Die Route " + expected_route + " wurde nicht "
+                    + "geoeffnet (URL: " + self.page.url + ")")
+                self.page.locator(
+                    "main#nv-main[data-nv-view='%s']" % spec["view"]).wait_for(
+                    state="visible", timeout=25000)
+                overlay = self.find("[data-nv-tutorial]")
+                marker = self.tutorial_topic().lower()
+                words = {
+                    "project": ("projekt", "project"),
+                    "package": ("paket", "package", "workpackage",
+                                "arbeitspaket"),
+                    "agents": ("agent",),
+                    "team": ("team",),
+                }[topic]
+                self.assertTrue(
+                    any(word in marker for word in words),
+                    "Die Themenmarke passt nicht zu " + topic + ": "
+                    + repr(marker))
+
+                current, total = self.tutorial_progress(overlay)
+                self.assertEqual(1, current,
+                                 "Das Tutorial beginnt nicht bei Station 1")
+                self.assertGreaterEqual(
+                    total, spec["min_stations"],
+                    topic + " hat zu wenige Stationen: " + str(total))
+                for target in spec["targets"]:
+                    self.find(target, timeout=20)
+
+                for station in range(2, total + 1):
+                    overlay.locator("[data-nv-tutorial-next]").click()
+                    self.wait_until(
+                        lambda station=station: self.tutorial_progress(
+                            overlay)[0] == station,
+                        timeout=10,
+                        message="Station " + str(station) + " wurde nicht "
+                        + "erreicht")
+                self.assertTrue(
+                    overlay.locator("[data-nv-tutorial-next]").is_disabled(),
+                    "Das Tutorial endet nicht auf der letzten Station")
+
+                before_close = len(posts)
+                overlay.locator("[data-nv-tutorial-close]").click()
+                self.wait_until(
+                    lambda: self.page.locator("[data-nv-tutorial]").count() == 0
+                    or not self.page.locator("[data-nv-tutorial]").is_visible(),
+                    timeout=10, message="Das Tutorial schloss nicht")
+                self.page.wait_for_timeout(250)
+                self.assertEqual(
+                    before_close, len(posts),
+                    "Das Schliessen des Tutorials sendete einen POST: "
+                    + repr(posts[before_close:]))
+                self.assertFalse(
+                    self.run_log.exists(),
+                    "Ein Tutorial startete einen Lauf")
+
+        writes = [url for url in posts
+                  if any(url.split("?")[0].endswith(endpoint)
+                         for endpoint in WRITE_ENDPOINTS)]
+        self.assertEqual([], writes,
+                         "Ein Tutorial schrieb Daten oder rief ein Modell: "
+                         + repr(writes))
+        self.assert_no_page_errors()
+
+    def test_finish_and_open_tutorial_have_no_horizontal_overflow_at_390px(self):
+        """Vorbedingung: ein Projekt, 390 x 844 px, DE und EN.
+
+        Aktion: Abschlussschritt oeffnen und das Projekt-Tutorial starten.
+        Erwartung: weder der Abschlussschritt noch das offene Overlay erzeugen
+        horizontales Seiten-Scrollen.
+        """
+        self.create_project_on_disk("on4tutorialbreak", with_verify=False)
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                self.finish_panel(language=language)
+                self.page.wait_for_timeout(250)
+                assert_no_horizontal_scroll(self, language)
+                option = self.finish_option("project")
+                self.wait_until(lambda: option.is_enabled(), timeout=20,
+                                message="Die Projekt-Option ist gesperrt")
+                option.click()
+                self.find("[data-nv-tutorial]")
+                self.page.wait_for_timeout(250)
+                assert_no_horizontal_scroll(self, language + " Tutorial")
+                self.page.locator("[data-nv-tutorial-close]").click()
+                self.wait_until(
+                    lambda: self.page.locator("[data-nv-tutorial]").count() == 0
+                    or not self.page.locator("[data-nv-tutorial]").is_visible(),
+                    timeout=10, message="Das Tutorial schloss nicht")
+        self.assert_no_page_errors()
+
+
+# ---------------------------------------------------------------------------
 # Layout und Sprachwechsel
 # ---------------------------------------------------------------------------
 
@@ -1056,20 +1370,20 @@ class LayoutStepUITest(_GH292SetupBase):
     def test_no_horizontal_scroll_at_390px_for_all_on4_panels(self):
         """Vorbedingung: 390 x 844 px, DE und EN, ein Projekt vorhanden.
 
-        Aktion: Entwicklungsordner, Projekt und Paket oeffnen. Erwartung:
+        Aktion: Entwicklungsordner und Abschlussschritt oeffnen. Erwartung:
         kein horizontales Seiten-Scrollen in beiden Sprachen.
         """
         self.create_project_on_disk("on4layout")
         self.page.set_viewport_size({"width": 390, "height": 844})
         for language in ("de", "en"):
-            for step in ("workspace", "project", "package"):
+            for step in ("workspace", "finish"):
                 with self.subTest(language=language, step=step):
                     self.open_step(step, language=language)
                     assert_no_horizontal_scroll(self, language)
         self.assert_no_page_errors()
 
     def test_language_switch_midflow_keeps_entered_values(self):
-        """Vorbedingung: Paketformular mit Eingaben, DE, 390 x 844 px.
+        """Vorbedingung: Paketformular auf ``finish`` mit Eingaben, DE, 390 px.
 
         Aktion: Sprache mitten im Ablauf auf EN umstellen. Erwartung: alle
         sichtbaren Texte wechseln und die bereits eingegebenen Werte bleiben
@@ -1077,16 +1391,18 @@ class LayoutStepUITest(_GH292SetupBase):
         """
         self.create_project_on_disk("on4lang")
         self.page.set_viewport_size({"width": 390, "height": 844})
-        panel = self.open_step("package", language="de")
+        panel = self.open_step("finish", language="de")
+        package = panel.locator("[data-nv-first-package]")
+        package.wait_for(state="visible", timeout=20000)
         title = "Zwischengespeicherter Titel"
         goal = "Dieses Ziel bleibt beim Sprachwechsel erhalten."
-        panel.locator("[data-nv-package-title]").fill(title)
-        panel.locator("[data-nv-package-goal]").fill(goal)
+        package.locator("[data-nv-package-title]").fill(title)
+        package.locator("[data-nv-package-goal]").fill(goal)
 
         self.page.evaluate("() => window.VIBE_I18N && VIBE_I18N.set('en')")
-        tab = self.page.locator("[role='tab'][data-nv-step='package']")
+        tab = self.page.locator("[role='tab'][data-nv-step='finish']")
         self.wait_until(
-            lambda: "First work package" in (tab.inner_text() or ""),
+            lambda: "Finish" in (tab.inner_text() or ""),
             timeout=15, message="Der Sprachwechsel aktualisierte die Texte nicht")
 
         new_title = self.page.locator("[data-nv-package-title]")

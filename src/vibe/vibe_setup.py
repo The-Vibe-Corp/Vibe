@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Erststart-Assistent: Schrittzustände und Fortschritt (ON-1).
 
-Der Assistent führt in sechs Schritten von der frischen Installation bis zum
-ersten Arbeitspaket. Dieses Modul berechnet den tatsächlichen Zustand jedes
-Schritts aus der Umgebung und speichert den Fortschritt serverseitig in
-``<paths.data>/setup.json``.
+Der Assistent führt in vier Pflichtschritten von der frischen Installation bis
+zur Einrichtung und schließt mit dem Abschlussschritt ``finish`` ab, der die
+optionalen nächsten Schritte bündelt. Dieses Modul berechnet den tatsächlichen
+Zustand jedes Schritts aus der Umgebung und speichert den Fortschritt
+serverseitig in ``<paths.data>/setup.json``.
 
 Gespeichert werden ausschließlich Schritt-Zustände (``done``/``skipped``),
 Zeitstempel, das Seen-Flag, die erkannte OpenCode-Version und seit GH-297 die
@@ -29,8 +30,12 @@ from vibe import (
     vibe_tickets,
 )
 
-STEP_IDS = ("systemcheck", "opencode", "security", "workspace", "project", "package")
+# GH-341: ``finish`` ist der Abschlussschritt; Projekt und Arbeitspaket sind
+# keine eigenen Schritte mehr, bleiben aber als interne Probes erhalten.
+STEP_IDS = ("systemcheck", "opencode", "security", "workspace", "finish")
 STEP_STATES = ("open", "done", "skipped", "error", "waiting")
+REQUIRED_STEP_IDS = STEP_IDS[:-1]
+FINISH_READY_MESSAGE = "Die Pflichtschritte sind erledigt. Die nächsten Schritte sind optional."
 
 ACTIONS = ("skip", "reset", "sync", "seen")
 # GH-297: Übergangskarten teilen sich den gespeicherten Fortschritt.
@@ -430,14 +435,36 @@ def _package_probe(paths):
     }
 
 
+def _finish_probe(_paths):
+    # GH-341: ``finish`` wird aus den vier Pflichtschritten abgeleitet; der
+    # Probe selbst bleibt offen, damit eine gespeicherte Auswahl respektiert
+    # und der Abschluss nur nach oben korrigiert wird.
+    return {
+        "state": "open",
+        "code": "finish_open",
+        "params": {},
+        "message": "Die Pflichtschritte sind noch nicht abgeschlossen.",
+        "hint": "",
+    }
+
+
 _DEFAULT_PROBES = {
     "systemcheck": _systemcheck_probe,
     "opencode": _opencode_probe,
     "security": _security_probe,
     "workspace": _workspace_probe,
+    "finish": _finish_probe,
     "project": _project_probe,
     "package": _package_probe,
 }
+
+
+def _probe_ids(probes):
+    """Schritte plus internes Projekt-Probe; ein Paket-Probe nur auf Anfrage."""
+    ids = list(STEP_IDS) + ["project"]
+    if probes and isinstance(probes, dict) and "package" in probes:
+        ids.append("package")
+    return ids
 
 
 def _normalize_detection(step_id, raw):
@@ -461,7 +488,7 @@ def _normalize_detection(step_id, raw):
 def _collect_detection(paths, probes=None):
     """Führt je Schritt den Probe aus; Fehler werden zu einem Schrittfehler."""
     detection = {}
-    for step_id in STEP_IDS:
+    for step_id in _probe_ids(probes):
         probe = (probes or {}).get(step_id) or _DEFAULT_PROBES[step_id]
         try:
             detection[step_id] = _normalize_detection(step_id, probe(paths))
@@ -525,6 +552,19 @@ def _render_state(progress, detection):
         )
     version = _detected_version(detection) or progress.get("opencode_version")
     exists = bool(progress.get("exists"))
+    # GH-341: ``finish`` wird aus den vier Pflichtschritten abgeleitet. Nur ein
+    # offener Abschluss wird angehoben; ein gespeicherter Sprung oder ein
+    # injizierter Nicht-Offen-Zustand bleibt erhalten.
+    finish = steps[-1]
+    if finish["id"] == "finish" and finish["state"] == "open":
+        required = [entry for entry in steps if entry["id"] in REQUIRED_STEP_IDS]
+        if required and all(entry["state"] in ("done", "skipped") for entry in required):
+            finish["state"] = "done"
+            finish["code"] = "finish_ready"
+            finish["params"] = {}
+            finish["message"] = FINISH_READY_MESSAGE
+            finish["hint"] = ""
+            done += 1
     return {
         "ok": True,
         "saved": exists,

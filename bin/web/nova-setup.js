@@ -1,5 +1,6 @@
-/* ON-1 — Erststart-Assistent: sechs Schritte von der Installation bis zum
-   ersten Arbeitspaket. Die Ansicht berechnet beim Öffnen den tatsächlichen
+/* ON-1 — Erststart-Assistent: fünf Schritte von der Installation bis zum
+   Abschluss; der letzte Schritt bündelt die optionalen nächsten Schritte.
+   Die Ansicht berechnet beim Öffnen den tatsächlichen
    Zustand neu (POST /api/setup {"action":"sync"}) und wiederholt das, sobald
    der Browser-Tab wieder sichtbar wird. Gespeichert wird nur serverseitig;
    die Oberfläche hält keinen eigenen Fortschritt.
@@ -9,15 +10,14 @@
 'use strict';
 
 var NV_SETUP_STEPS = ['systemcheck', 'opencode', 'security', 'workspace',
-  'project', 'package'];
+  'finish'];
 
 var NV_SETUP_STEP_NAMES = {
   systemcheck: 'Systemcheck',
   opencode: 'OpenCode',
   security: 'Sicherheit (Sandbox)',
   workspace: 'Entwicklungsordner',
-  project: 'Erstes Projekt',
-  package: 'Erstes Arbeitspaket'
+  finish: 'Fertig'
 };
 
 var NV_SETUP_STATE_LABELS = {
@@ -52,7 +52,8 @@ var NV_SETUP_CODE_MESSAGES = {
   project_ok: '{{count}} Projekt(e) gefunden.',
   project_missing: 'Noch kein Projekt vorhanden.',
   package_ok: 'Mindestens ein Arbeitspaket ist vorhanden.',
-  package_missing: 'Noch kein Arbeitspaket gestartet.'
+  package_missing: 'Noch kein Arbeitspaket gestartet.',
+  finish_ready: 'Die Pflichtschritte sind erledigt. Die nächsten Schritte sind optional.'
 };
 
 var NV_SETUP_CODE_HINTS = {
@@ -275,6 +276,18 @@ var NV_PACKAGE_TEMPLATES = {
 
 /* Genau eine aktive Assistenten-Ansicht darf auf visibilitychange reagieren. */
 var NV_SETUP_ACTIVE = null;
+
+/* GH-341: Die Formulare im Abschlussschritt behalten ihre Eingaben über einen
+   Sprachwechsel hinweg; der Wechsel rendert die Ansicht neu. Die Werte leben
+   deshalb im Modul statt in der Ansichtsinstanz. */
+var projectNameDraft = '';
+var projectTypeDraft = '';
+var projectNameTouched = false;
+var projectError = '';
+var packageDraft = {title: '', goal: '', criteria: ''};
+var packageErrors = {title: '', goal: '', criteria: ''};
+var packageServerError = '';
+var packageResult = null;
 
 function nvSetupStepName(id) {
   return tr(NV_SETUP_STEP_NAMES[id] || id);
@@ -580,10 +593,209 @@ NV.setup = {
   progress: nvSetupProgress
 };
 
+/* ---------- GH-341: geführte Tutorials der vier Abschlussoptionen -------- */
+var NV_TUTORIAL_TOPICS = {
+  project: {
+    label: 'Erstes Projekt',
+    stations: [
+      {route: '#/home', target: '[data-nv-new-project]',
+        title: 'Neues Projekt',
+        text: 'Auf der Startseite legst du ein Projekt im Standardordner an. Name und Typ genügen für den Anfang.'},
+      {route: '#/home', target: '[data-nv-new-project] input[data-nv-field="name"]',
+        title: 'Projektname',
+        text: 'Der Name wird schon beim Tippen geprüft: Erlaubt sind a–z, 0–9 und -.'},
+      {route: '#/home', target: '[data-nv-new-project]',
+        title: 'Projekt anlegen',
+        text: 'Nach dem Anlegen öffnet sich die Projektansicht. Dort findest du Arbeitspakete, Ausgabe und Einstellungen.'}
+    ]
+  },
+  package: {
+    label: 'Erstes Arbeitspaket',
+    stations: [
+      {route: 'work', target: '[data-nv-work-view]',
+        title: 'Ticketbrett',
+        text: 'Das Brett zeigt Arbeitspakete in Entwurf, Bereit und In Umsetzung.'},
+      {route: 'work', target: "[data-nv-action='new-package']",
+        title: 'Neues Arbeitspaket',
+        text: 'Mit „Neues Arbeitspaket“ legst du eine abgegrenzte Aufgabe mit Ziel und Akzeptanzkriterien an.'},
+      {route: 'work', target: '[data-nv-work-view]',
+        title: 'Nächster Schritt',
+        text: 'Sobald ein Paket bereit ist, kann ein Agent es im Run bearbeiten.'}
+    ]
+  },
+  agents: {
+    label: 'Erste Agenten',
+    stations: [
+      {route: '#/agents', target: '[data-nv-agent-list]',
+        title: 'Agentenliste',
+        text: 'Hier siehst du die Agenten, die Vibe für Projekte und Teams einsetzen kann.'},
+      {route: '#/agents', target: "[data-nv-action='agent-new']",
+        title: 'Neuer Agent',
+        text: 'Mit „Neuer Agent“ legst du einen Agenten mit Rolle und Anweisungen an.'}
+    ]
+  },
+  team: {
+    label: 'Erstes Team',
+    stations: [
+      {route: '#/teams', target: '[data-nv-teams-view]',
+        title: 'Teams',
+        text: 'Teams bündeln mehrere Agenten für ein Projekt.'},
+      {route: '#/teams', target: "[data-nv-action='team-new']",
+        title: 'Neues Team',
+        text: 'Mit „Neues Team“ stellst du eine Gruppe von Agenten zusammen.'}
+    ]
+  }
+};
+
+var NV_TUTORIAL_ACTIVE = null;
+
+function nvTutorialVisible(node) {
+  return !!(node && (node.offsetWidth || node.offsetHeight
+    || (node.getClientRects && node.getClientRects().length)));
+}
+
+function nvTutorialClearFocus() {
+  if (!NV_TUTORIAL_ACTIVE || !NV_TUTORIAL_ACTIVE.focused) return;
+  var node = NV_TUTORIAL_ACTIVE.focused;
+  node.classList.remove('nv-tutorial-focus');
+  NV_TUTORIAL_ACTIVE.focused = null;
+}
+
+function nvTutorialRoute(topic, station, project) {
+  if (station.route !== 'work') return station.route;
+  return '#/project/' + encodeURIComponent(project || '') + '/work';
+}
+
+function nvTutorialHighlight(selector, sequence, done) {
+  var active = NV_TUTORIAL_ACTIVE;
+  if (!active || active.sequence !== sequence) return;
+  var deadline = Date.now() + 15000;
+  var tick = function () {
+    if (!NV_TUTORIAL_ACTIVE || NV_TUTORIAL_ACTIVE !== active
+        || active.sequence !== sequence) return;
+    var node = document.querySelector(selector);
+    if (nvTutorialVisible(node)) {
+      nvTutorialClearFocus();
+      active.focused = node;
+      node.classList.add('nv-tutorial-focus');
+      if (node.scrollIntoView) {
+        try { node.scrollIntoView({block: 'center'}); }
+        catch (error) { node.scrollIntoView(); }
+      }
+      if (done) done();
+      return;
+    }
+    if (Date.now() >= deadline) {
+      if (done) done();
+      return;
+    }
+    setTimeout(tick, 60);
+  };
+  tick();
+}
+
+function nvTutorialReveal() {
+  var active = NV_TUTORIAL_ACTIVE;
+  if (!active) return;
+  var def = NV_TUTORIAL_TOPICS[active.topic];
+  if (!def) return;
+  var station = def.stations[active.index] || def.stations[0];
+  active.sequence += 1;
+  var sequence = active.sequence;
+  nvTutorialClearFocus();
+  setTx(active.progress, tr('Station {{n}} von {{total}}',
+    {n: active.index + 1, total: def.stations.length}));
+  setTx(active.title, tr(station.title));
+  setTx(active.text, tr(station.text));
+  setTx(active.topicNode, tr(def.label));
+  active.topicNode.setAttribute('data-topic', active.topic);
+  active.next.disabled = active.index >= def.stations.length - 1;
+  var route = nvTutorialRoute(active.topic, station, active.project);
+  if (location.hash !== route) NV.navigate(route);
+  nvTutorialHighlight(station.target, sequence);
+}
+
+function nvTutorialClose() {
+  var active = NV_TUTORIAL_ACTIVE;
+  if (!active) return;
+  nvTutorialClearFocus();
+  NV_TUTORIAL_ACTIVE = null;
+  if (active.root && active.root.parentNode) {
+    active.root.parentNode.removeChild(active.root);
+  }
+}
+
+function nvTutorialStart(topic, options) {
+  var def = NV_TUTORIAL_TOPICS[topic];
+  if (!def) return false;
+  var project = '';
+  if (options && options.project) project = String(options.project);
+  if (topic === 'package') {
+    /* GH-341: Das Arbeitspaket-Tutorial braucht ein echtes Projekt. Ohne
+       Projekt startet es nicht und sendet keine Anfrage. */
+    if (!project) return false;
+  }
+  nvTutorialClose();
+  var topicNode = el('h3', {'data-nv-tutorial-topic': '',
+    'data-topic': topic});
+  var close = el('button', {class: 'nv-btn nv-ghost nv-compact',
+    type: 'button', 'data-nv-tutorial-close': '',
+    'aria-label': tr('Tutorial schließen'),
+    title: tr('Tutorial schließen'),
+    on: {click: nvTutorialClose}}, '×');
+  var head = el('div', {class: 'nv-tour-head'}, topicNode, close);
+  var progress = el('p', {class: 'nv-tour-progress',
+    'data-nv-tutorial-progress': ''});
+  var title = el('h4', {});
+  var text = el('p', {});
+  var body = el('div', {class: 'nv-tour-step', 'data-nv-tutorial-station': ''},
+    title, text);
+  var next = el('button', {class: 'nv-btn nv-primary', type: 'button',
+    'data-nv-tutorial-next': '',
+    on: {click: function () {
+      var active = NV_TUTORIAL_ACTIVE;
+      if (!active || active.index >= def.stations.length - 1) return;
+      active.index += 1;
+      nvTutorialReveal();
+    }}}, tr('Weiter'));
+  var actions = el('div', {class: 'nv-tour-actions'}, next);
+  var root = el('section', {class: 'nv-tour nv-tutorial',
+    'data-nv-tutorial': '', role: 'dialog',
+    'aria-label': tr(def.label)},
+    head, progress, body, actions);
+  document.body.append(root);
+  NV_TUTORIAL_ACTIVE = {
+    topic: topic, index: 0, project: project, root: root,
+    topicNode: topicNode, progress: progress, title: title, text: text,
+    next: next, focused: null, sequence: 0
+  };
+  nvTutorialReveal();
+  return true;
+}
+
+NV.tutorial = {start: nvTutorialStart, close: nvTutorialClose};
+
+/* Sprachwechsel: Texte neu aufbauen und die Markierung nach dem Render erneut
+   setzen; das Overlay selbst liegt in ``body`` und überlebt den Render. */
+window.addEventListener('vibe:langchange', function () {
+  if (!NV_TUTORIAL_ACTIVE) return;
+  nvTutorialReveal();
+  setTimeout(function () {
+    var active = NV_TUTORIAL_ACTIVE;
+    if (!active) return;
+    var def = NV_TUTORIAL_TOPICS[active.topic];
+    var station = def && def.stations[active.index];
+    if (station) nvTutorialHighlight(station.target, active.sequence);
+  }, 120);
+});
+
 NV.views.setup = function setup(context, token) {
   if (NV.stale(token)) return;
   nvSetupGuideTimerClear();
   var requested = context && context.step;
+  /* GH-341: Alte Links auf die entfernten Schritte fallen sicher auf den
+     Abschlussschritt zurück, statt einen unbekannten Schritt zu rendern. */
+  if (requested === 'project' || requested === 'package') requested = 'finish';
   var selected = NV_SETUP_STEPS.indexOf(requested) !== -1
     ? requested : NV_SETUP_STEPS[0];
   var state = null;
@@ -636,10 +848,6 @@ NV.views.setup = function setup(context, token) {
      durch den ersten Root ersetzt werden. */
   var workspaceBrowserExplicit = false;
   /* Erstes Projekt. */
-  var projectNameDraft = '';
-  var projectTypeDraft = '';
-  var projectNameTouched = false;
-  var projectError = '';
   var projectBusy = false;
   /* GH-317: Der optionale Projektleitfaden gehört zum Projekt-Schritt. Er wird
      erst nach dem Anlegen geladen und unterbricht die Einrichtung nicht. */
@@ -647,10 +855,6 @@ NV.views.setup = function setup(context, token) {
   var projectGuideBusy = false;
   var projectGuideError = '';
   /* Erstes Arbeitspaket. */
-  var packageDraft = {title: '', goal: '', criteria: ''};
-  var packageErrors = {title: '', goal: '', criteria: ''};
-  var packageServerError = '';
-  var packageResult = null;
   var packageBusy = false;
   /* Run. */
   var runErrorState = null;
@@ -2539,8 +2743,7 @@ NV.views.setup = function setup(context, token) {
       metaLoading = false;
       if (!NV.stale(token)) {
         updateRun();
-        if (selected === 'project') renderProjectPanel();
-        if (selected === 'package') renderPackagePanel();
+        if (selected === 'finish') renderFinishPanel();
       }
     }
   }
@@ -3055,10 +3258,10 @@ NV.views.setup = function setup(context, token) {
     });
     parts.push(el('div', {class: 'nv-setup-actions'}, save, skip));
     parts.push(status);
-    panel.replaceChildren(el('div', {class: 'nv-first-project',
+    return el('div', {class: 'nv-first-project',
       'data-nv-first-project': ''},
       el('section', {class: 'nv-project-guide',
-        'data-nv-project-guide': ''}, parts)));
+        'data-nv-project-guide': ''}, parts));
   }
 
   async function loadProjectGuide(name) {
@@ -3082,7 +3285,7 @@ NV.views.setup = function setup(context, token) {
         {message: nvSetupErrorMessage(null, error, null, {})});
     } finally {
       projectGuideBusy = false;
-      if (!NV.stale(token) && selected === 'project') renderProjectPanel();
+      if (!NV.stale(token) && selected === 'finish') renderFinishPanel();
     }
   }
 
@@ -3096,7 +3299,7 @@ NV.views.setup = function setup(context, token) {
     });
     projectGuideBusy = true;
     projectGuideError = '';
-    if (selected === 'project') renderProjectPanel();
+    if (selected === 'finish') renderFinishPanel();
     var saved = false;
     try {
       var answer = await api('/api/guide',
@@ -3121,9 +3324,11 @@ NV.views.setup = function setup(context, token) {
           projectGuide = null;
           await syncOnce();
           await loadMeta();
-          if (!NV.stale(token)) selectStep('package', false, true);
-        } else if (selected === 'project') {
-          renderProjectPanel();
+          /* GH-341: Der Leitfaden bleibt im Abschlussschritt; kein Wechsel
+             mehr zu einem eigenen Paket-Schritt. */
+          if (!NV.stale(token) && selected === 'finish') renderFinishPanel();
+        } else if (selected === 'finish') {
+          renderFinishPanel();
         }
       }
     }
@@ -3133,14 +3338,11 @@ NV.views.setup = function setup(context, token) {
     if (projectGuideBusy || NV.stale(token)) return;
     projectGuide = null;
     projectGuideError = '';
-    selectStep('package', false, true);
+    if (selected === 'finish') renderFinishPanel();
+    updateRun();
   }
 
-  function renderProjectPanel() {
-    if (projectGuide) {
-      renderProjectGuidePanel();
-      return;
-    }
+  function renderProjectFormCard() {
     ensureSelectedProject();
     if (types.indexOf(projectTypeDraft) === -1) {
       projectTypeDraft = types.indexOf('generic') !== -1
@@ -3213,9 +3415,12 @@ NV.views.setup = function setup(context, token) {
     parts.push(setupField('nv-project-type', 'Typ', typeSelect,
       null, typeDescription));
     parts.push(el('div', {class: 'nv-setup-actions'}, create));
-    parts.push(setupFooter());
-    panel.replaceChildren(el('div', {class: 'nv-first-project',
-      'data-nv-first-project': ''}, parts));
+    return el('div', {class: 'nv-first-project',
+      'data-nv-first-project': ''}, parts);
+  }
+
+  function projectCard() {
+    return projectGuide ? renderProjectGuidePanel() : renderProjectFormCard();
   }
 
   async function createProject() {
@@ -3225,12 +3430,12 @@ NV.views.setup = function setup(context, token) {
     var key = projectNameError(value);
     if (key) {
       projectError = tr(key);
-      if (selected === 'project') renderProjectPanel();
+      if (selected === 'finish') renderFinishPanel();
       return;
     }
     projectError = '';
     projectBusy = true;
-    if (selected === 'project') renderProjectPanel();
+    if (selected === 'finish') renderFinishPanel();
     try {
       var answer = await api('/api/new', {name: value,
         type: projectTypeDraft || 'generic'});
@@ -3258,7 +3463,7 @@ NV.views.setup = function setup(context, token) {
       projectError = nvSetupErrorMessage(null, error, NV_PROJECT_ERRORS, {});
     } finally {
       projectBusy = false;
-      if (!NV.stale(token) && selected === 'project') renderProjectPanel();
+      if (!NV.stale(token) && selected === 'finish') renderFinishPanel();
     }
   }
 
@@ -3312,14 +3517,14 @@ NV.views.setup = function setup(context, token) {
     return match ? match[1] : '';
   }
 
-  function renderPackagePanel() {
+  function renderPackageCard() {
     var projectName = selectedProjectName();
     var projectSelect = el('select', {id: 'nv-package-project',
       'data-nv-package-project': '',
       on: {change: function () {
         selectedProject = projectSelect.value;
         updateRun();
-        renderPackagePanel();
+        if (selected === 'finish') renderFinishPanel();
       }}});
     projects.forEach(function (row) {
       var name = String((row && row.name) || '');
@@ -3403,9 +3608,8 @@ NV.views.setup = function setup(context, token) {
         'data-nv-package-result': ''}, packageResult));
     }
     parts.push(serverError);
-    parts.push(setupFooter());
-    panel.replaceChildren(el('div', {class: 'nv-first-package',
-      'data-nv-first-package': ''}, parts));
+    return el('div', {class: 'nv-first-package',
+      'data-nv-first-package': ''}, parts);
   }
 
   function applyPackageTemplate(projectName) {
@@ -3422,7 +3626,7 @@ NV.views.setup = function setup(context, token) {
       criteria: template.criteria};
     packageErrors = {title: '', goal: '', criteria: ''};
     packageServerError = '';
-    if (selected === 'package') renderPackagePanel();
+    if (selected === 'finish') renderFinishPanel();
   }
 
   async function savePackage(projectName) {
@@ -3433,12 +3637,12 @@ NV.views.setup = function setup(context, token) {
       || packageErrors.criteria;
     if (first) {
       packageServerError = tr(first);
-      if (selected === 'package') renderPackagePanel();
+      if (selected === 'finish') renderFinishPanel();
       return;
     }
     if (!projectName) {
       packageServerError = tr('Projekt fehlt.');
-      if (selected === 'package') renderPackagePanel();
+      if (selected === 'finish') renderFinishPanel();
       return;
     }
     var lines = packageCriteriaLines(values.criteria);
@@ -3447,7 +3651,7 @@ NV.views.setup = function setup(context, token) {
     }).join('\n');
     packageBusy = true;
     packageServerError = '';
-    if (selected === 'package') renderPackagePanel();
+    if (selected === 'finish') renderFinishPanel();
     var saved = false;
     try {
       var answer = await api('/api/ticket', {
@@ -3474,7 +3678,7 @@ NV.views.setup = function setup(context, token) {
     } finally {
       packageBusy = false;
       if (!NV.stale(token)) {
-        if (selected === 'package') renderPackagePanel();
+        if (selected === 'finish') renderFinishPanel();
         if (saved) await syncOnce();
       }
     }
@@ -3516,13 +3720,95 @@ NV.views.setup = function setup(context, token) {
         on: {click: function () { act('reset'); }}}, tr('Zurücksetzen')));
   }
 
+  /* ---------- GH-341: Abschlussschritt mit vier optionalen Tutorials ----- */
+  function hasOwnProject() {
+    return projects.some(function (row) {
+      var name = String((row && row.name) || '');
+      return !(window.NV && NV.demo && NV.demo.isProject(name));
+    });
+  }
+
+  function ownProjectName() {
+    for (var index = 0; index < projects.length; index += 1) {
+      var name = String((projects[index] && projects[index].name) || '');
+      if (name && !(window.NV && NV.demo && NV.demo.isProject(name))) {
+        return name;
+      }
+    }
+    return '';
+  }
+
+  function finishOptionButton(topic, labelKey) {
+    var label = tr(labelKey);
+    var node = el('button', {class: 'nv-btn nv-finish-option', type: 'button'},
+      label);
+    node.setAttribute('data-nv-finish-' + topic, '');
+    node.addEventListener('click', function () {
+      if (node.disabled) return;
+      if (window.NV && NV.tutorial && typeof NV.tutorial.start === 'function') {
+        NV.tutorial.start(topic, {project: ownProjectName()});
+      }
+    });
+    return node;
+  }
+
+  function renderFinishPanel() {
+    ensureSelectedProject();
+    var entry = stepEntry('finish');
+    var project = finishOptionButton('project', 'Erstes Projekt');
+    var workpackage = finishOptionButton('package', 'Erstes Arbeitspaket');
+    var agents = finishOptionButton('agents', 'Erste Agenten');
+    var team = finishOptionButton('team', 'Erstes Team');
+    var own = hasOwnProject();
+    workpackage.disabled = !own;
+    if (!own) {
+      /* Der Sperrhinweis steht in title und aria-label, damit er auch ohne
+         sichtbaren Zusatztext zugänglich ist (GH-341). */
+      setAttrTx(workpackage, 'title', 'Zuerst ein Projekt anlegen.');
+      setAttrTx(workpackage, 'aria-label', 'Zuerst ein Projekt anlegen.');
+    }
+    var options = el('div', {class: 'nv-finish-options',
+      'data-nv-finish-options': ''},
+      project, workpackage, agents, team);
+    var parts = [
+      el('h2', {}, tr('Fertig')),
+      el('p', {class: 'nv-setup-state'},
+        el('span', {class: 'nv-pill nv-setup-pill',
+          'data-state': String(entry.state || 'open')},
+          nvSetupStateLabel(entry.state))),
+      el('p', {class: 'nv-setup-message',
+        'data-nv-finish-message': ''}, nvSetupMessage(entry)),
+      el('p', {class: 'nv-muted nv-setup-hint',
+        'data-nv-finish-hint': ''},
+        tr('Starte eine der geführten Touren oder lege direkt los.')),
+      options,
+      projectCard()
+    ];
+    if (own) {
+      parts.push(renderPackageCard());
+    } else {
+      parts.push(el('p', {class: 'nv-muted nv-finish-package-hint',
+        'data-nv-first-package-hint': ''},
+        tr('Zuerst ein Projekt anlegen.')));
+    }
+    parts.push(setupFooter());
+    panel.replaceChildren(el('div', {class: 'nv-setup-finish',
+      'data-nv-finish': ''}, parts));
+  }
+
+  async function refreshProjects() {
+    /* GH-341: Der Abschluss entscheidet über die Arbeitspaket-Option. Ein
+       frisches loadMeta() liest die Projektliste neu; refresh()/selectStep
+       laden die Metadaten ohnehin schon. */
+    await loadMeta();
+  }
+
   function updatePanel() {
     if (selected === 'opencode') renderOpenCodePanel();
     else if (selected === 'systemcheck') renderSystemcheckPanel();
     else if (selected === 'security') renderSecurityPanel();
     else if (selected === 'workspace') renderWorkspacePanel();
-    else if (selected === 'project') renderProjectPanel();
-    else if (selected === 'package') renderPackagePanel();
+    else if (selected === 'finish') renderFinishPanel();
     else renderGenericPanel();
     /* GH-297: Nur die tatsächlich gerenderte Karte pollt; ein Schrittwechsel
        entfernt sie und beendet den Timer. */
@@ -3579,7 +3865,7 @@ NV.views.setup = function setup(context, token) {
     if (id === 'systemcheck') loadSystemcheck();
     if (id === 'security') loadSecurity();
     if (id === 'workspace') loadRoots();
-    if ((id === 'project' || id === 'package') && !metaLoaded) loadMeta();
+    if (id === 'finish') refreshProjects();
     if (focus) tabs[id].focus();
     if (updateHash) {
       var hash = '#/setup/' + id;
@@ -4004,7 +4290,34 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Ohne Leitfaden weiter': 'Continue without guide',
       'Projektleitfaden wird gespeichert …': 'Saving project guide …',
       'Projektleitfaden konnte nicht geladen werden: {{message}}': 'Project guide could not be loaded: {{message}}',
-      'Projektleitfaden konnte nicht gespeichert werden: {{message}}': 'Project guide could not be saved: {{message}}'
+      'Projektleitfaden konnte nicht gespeichert werden: {{message}}': 'Project guide could not be saved: {{message}}',
+      'Fertig': 'Finish',
+      'Erste Agenten': 'First agents',
+      'Erstes Team': 'First team',
+      'Zuerst ein Projekt anlegen.': 'Create a project first.',
+      'Die Pflichtschritte sind erledigt. Die nächsten Schritte sind optional.': 'The required steps are done. The next steps are optional.',
+      'Starte eine der geführten Touren oder lege direkt los.': 'Start one of the guided tours or get started directly.',
+      'Tutorial schließen': 'Close tutorial',
+      'Station {{n}} von {{total}}': 'Station {{n}} of {{total}}',
+      'Neues Projekt': 'New project',
+      'Auf der Startseite legst du ein Projekt im Standardordner an. Name und Typ genügen für den Anfang.': 'Create a project in the default folder on the home page. A name and a type are enough to start.',
+      'Projektname': 'Project name',
+      'Der Name wird schon beim Tippen geprüft: Erlaubt sind a–z, 0–9 und -.': 'The name is checked while you type: a–z, 0–9 and - are allowed.',
+      'Nach dem Anlegen öffnet sich die Projektansicht. Dort findest du Arbeitspakete, Ausgabe und Einstellungen.': 'After creation the project view opens. There you find work packages, output and settings.',
+      'Ticketbrett': 'Ticket board',
+      'Das Brett zeigt Arbeitspakete in Entwurf, Bereit und In Umsetzung.': 'The board shows work packages in draft, ready and in progress.',
+      'Neues Arbeitspaket': 'New work package',
+      'Mit „Neues Arbeitspaket“ legst du eine abgegrenzte Aufgabe mit Ziel und Akzeptanzkriterien an.': 'With “New work package” you create a scoped task with a goal and acceptance criteria.',
+      'Nächster Schritt': 'Next step',
+      'Sobald ein Paket bereit ist, kann ein Agent es im Run bearbeiten.': 'As soon as a package is ready, an agent can work on it in a run.',
+      'Agentenliste': 'Agent list',
+      'Hier siehst du die Agenten, die Vibe für Projekte und Teams einsetzen kann.': 'Here you see the agents Vibe can use for projects and teams.',
+      'Neuer Agent': 'New agent',
+      'Mit „Neuer Agent“ legst du einen Agenten mit Rolle und Anweisungen an.': 'With “New agent” you create an agent with a role and instructions.',
+      'Teams': 'Teams',
+      'Teams bündeln mehrere Agenten für ein Projekt.': 'Teams group several agents for a project.',
+      'Neues Team': 'New team',
+      'Mit „Neues Team“ stellst du eine Gruppe von Agenten zusammen.': 'With “New team” you assemble a group of agents.'
     },
     de: {
       'Einrichtung': 'Einrichtung',
@@ -4311,7 +4624,34 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Ohne Leitfaden weiter': 'Ohne Leitfaden weiter',
       'Projektleitfaden wird gespeichert …': 'Projektleitfaden wird gespeichert …',
       'Projektleitfaden konnte nicht geladen werden: {{message}}': 'Projektleitfaden konnte nicht geladen werden: {{message}}',
-      'Projektleitfaden konnte nicht gespeichert werden: {{message}}': 'Projektleitfaden konnte nicht gespeichert werden: {{message}}'
+      'Projektleitfaden konnte nicht gespeichert werden: {{message}}': 'Projektleitfaden konnte nicht gespeichert werden: {{message}}',
+      'Fertig': 'Fertig',
+      'Erste Agenten': 'Erste Agenten',
+      'Erstes Team': 'Erstes Team',
+      'Zuerst ein Projekt anlegen.': 'Zuerst ein Projekt anlegen.',
+      'Die Pflichtschritte sind erledigt. Die nächsten Schritte sind optional.': 'Die Pflichtschritte sind erledigt. Die nächsten Schritte sind optional.',
+      'Starte eine der geführten Touren oder lege direkt los.': 'Starte eine der geführten Touren oder lege direkt los.',
+      'Tutorial schließen': 'Tutorial schließen',
+      'Station {{n}} von {{total}}': 'Station {{n}} von {{total}}',
+      'Neues Projekt': 'Neues Projekt',
+      'Auf der Startseite legst du ein Projekt im Standardordner an. Name und Typ genügen für den Anfang.': 'Auf der Startseite legst du ein Projekt im Standardordner an. Name und Typ genügen für den Anfang.',
+      'Projektname': 'Projektname',
+      'Der Name wird schon beim Tippen geprüft: Erlaubt sind a–z, 0–9 und -.': 'Der Name wird schon beim Tippen geprüft: Erlaubt sind a–z, 0–9 und -.',
+      'Nach dem Anlegen öffnet sich die Projektansicht. Dort findest du Arbeitspakete, Ausgabe und Einstellungen.': 'Nach dem Anlegen öffnet sich die Projektansicht. Dort findest du Arbeitspakete, Ausgabe und Einstellungen.',
+      'Ticketbrett': 'Ticketbrett',
+      'Das Brett zeigt Arbeitspakete in Entwurf, Bereit und In Umsetzung.': 'Das Brett zeigt Arbeitspakete in Entwurf, Bereit und In Umsetzung.',
+      'Neues Arbeitspaket': 'Neues Arbeitspaket',
+      'Mit „Neues Arbeitspaket“ legst du eine abgegrenzte Aufgabe mit Ziel und Akzeptanzkriterien an.': 'Mit „Neues Arbeitspaket“ legst du eine abgegrenzte Aufgabe mit Ziel und Akzeptanzkriterien an.',
+      'Nächster Schritt': 'Nächster Schritt',
+      'Sobald ein Paket bereit ist, kann ein Agent es im Run bearbeiten.': 'Sobald ein Paket bereit ist, kann ein Agent es im Run bearbeiten.',
+      'Agentenliste': 'Agentenliste',
+      'Hier siehst du die Agenten, die Vibe für Projekte und Teams einsetzen kann.': 'Hier siehst du die Agenten, die Vibe für Projekte und Teams einsetzen kann.',
+      'Neuer Agent': 'Neuer Agent',
+      'Mit „Neuer Agent“ legst du einen Agenten mit Rolle und Anweisungen an.': 'Mit „Neuer Agent“ legst du einen Agenten mit Rolle und Anweisungen an.',
+      'Teams': 'Teams',
+      'Teams bündeln mehrere Agenten für ein Projekt.': 'Teams bündeln mehrere Agenten für ein Projekt.',
+      'Neues Team': 'Neues Team',
+      'Mit „Neues Team“ stellst du eine Gruppe von Agenten zusammen.': 'Mit „Neues Team“ stellst du eine Gruppe von Agenten zusammen.'
     }
   });
 }

@@ -89,7 +89,7 @@ opencode- und Dashboard-Zustand.
 
 ## Einrichtungsassistent
 
-Der Einrichtungsassistent führt beim ersten Start durch sechs Schritte: Systemcheck, OpenCode, Sicherheit (Sandbox), Entwicklungsordner, Erstes Projekt und Erstes Arbeitspaket. Er ist jederzeit über den Knopf in der Kopfzeile oder die Schnellaktion „Einrichtung öffnen“ auf der Startseite erreichbar (`#/setup`).
+Der Einrichtungsassistent führt beim ersten Start durch fünf Schritte: Systemcheck, OpenCode, Sicherheit (Sandbox), Entwicklungsordner und Fertig. Der letzte Schritt bündelt die optionalen nächsten Schritte. Er ist jederzeit über den Knopf in der Kopfzeile oder die Schnellaktion „Einrichtung öffnen“ auf der Startseite erreichbar (`#/setup`).
 
 ### Installation: Sprache und Standard-Workspace
 
@@ -113,11 +113,11 @@ Rückkehr: Beim Wechsel zurück in den Browser-Tab prüft Vibe den Zustand sofor
 
 Grenzen: Vibe öffnet Links der Übergangskarten nur aus der erlaubten Anbieterliste in einem neuen Tab (`rel="noopener noreferrer"`); der Doku-Link im Anbieter-Explorer stammt aus dem lokalen Katalog und wird ausschließlich als https-Ziel angezeigt. Vibe führt keine privilegierten Befehle selbst aus und liest keine Zwischenablage. Die Kartentexte liegen als Datenpakete in `data/guides/<id>.<lang>.json` in Deutsch und Englisch vor und nennen „Stand“ sowie den Hinweis „Die Anbieterseite kann sich ändern.“
 
-### Die sechs Schritte
+### Die fünf Schritte
 
-<img src="features/GH-296-assistent.png" alt="Einrichtungsassistent am Desktop in englischer Oberfläche mit den sechs Schritten vom Systemcheck bis zum ersten Arbeitspaket" width="900">
+<img src="features/GH-296-assistent.png" alt="Einrichtungsassistent am Desktop in englischer Oberfläche mit den fünf Schritten vom Systemcheck bis zum Abschluss" width="900">
 
-*Der Einrichtungsassistent am Desktop (englische Oberfläche): die sechs Schritte vom Systemcheck bis zum ersten Arbeitspaket.*
+*Der Einrichtungsassistent am Desktop (englische Oberfläche): die fünf Schritte vom Systemcheck bis zum Abschluss „Fertig“.*
 
 <img src="features/GH-296-assistent-de-mobil.png" alt="Einrichtungsassistent in deutscher Oberfläche am mobilen Bildschirm mit Schrittleiste und aktuellem Schritt" width="320">
 
@@ -129,7 +129,7 @@ Jeder Schritt zeigt einen Zustand: offen, erledigt, übersprungen, fehlerhaft od
 
 Der Fortschritt liegt serverseitig in `<Daten>/setup.json` und enthält nur Schritt-Zustände, Zeitstempel und die erkannte OpenCode-Version – keine Zugangsdaten. Eine fremde Änderung an der Datei wird über eine Prüfsumme erkannt und nicht still überschrieben; erst „Zurücksetzen“ erlaubt einen Neuanfang. Ein Vibe-Update ändert den gespeicherten Fortschritt nicht.
 
-Auf der Startseite ersetzt eine Fortschrittskarte das frühere Banner („Einrichtung: 3 von 6 Schritten erledigt“); die Schritt-Chips verlinken direkt auf den jeweiligen Schritt. Nur beim allerersten Start ohne Fortschritt und ohne Projekt leitet die Startseite automatisch auf `#/setup` um, danach nie wieder.
+Auf der Startseite ersetzt eine Fortschrittskarte das frühere Banner („Einrichtung: 3 von 5 Schritten erledigt“); die Schritt-Chips verlinken direkt auf den jeweiligen Schritt. Nur beim allerersten Start ohne Fortschritt und ohne Projekt leitet die Startseite automatisch auf `#/setup` um, danach nie wieder.
 
 Der Assistent ist per Tastatur bedienbar: Die Schrittleiste ist eine Registerkartenliste (Pfeiltasten, Pos1, Ende), der Fokus ist sichtbar, und die Ansicht funktioniert bei 390 px Breite in beiden Sprachen ohne horizontales Scrollen.
 
@@ -174,13 +174,13 @@ Ohne aktive Sandbox kann der Nutzer fortfahren, muss aber mit einem Haken bestä
 
 Der Schritt bindet die Ordner ein, in denen deine Git-Projekte liegen. Unter dem Eingabefeld steht ein Beispielpfad für das erkannte Betriebssystem (Windows, macOS oder Linux); Pfade werden nie übersetzt. „Hinzufügen“ liest den Ordner ein, „Neu suchen“ aktualisiert die Liste, „Entfernen“ nimmt ihn aus Vibe heraus. „Durchsuchen“ öffnet einen Dateibrowser, der das Dateisystem durchsucht (nur Ordner), und übernimmt den gewählten Ordner ins Eingabefeld; im Browser lassen sich auch neue Ordner anlegen. Fehlt der eingegebene Ordner, bietet die Oberfläche „Ordner anlegen und hinzufügen“ an. Der Standardordner lässt sich entfernen, sobald ein weiterer Ordner eingebunden ist: Eine Warnung erklärt, dass nur die Vibe-Konfiguration geändert wird und Dateien auf der Platte erhalten bleiben; der nächste Ordner wird automatisch Standard. Vibe sucht dort nur nach Git-Projekten: Es führt keine Befehle aus und löscht nichts. Entfernen aus der Liste löscht keine Dateien. Zu breite Pfade (zum Beispiel das Benutzerverzeichnis oder `/`) werden mit einer Begründung abgelehnt.
 
-### Erstes Projekt
+### Fertig: die nächsten Schritte
 
-Name und Typ des ersten Projekts. Der Name wird schon beim Tippen geprüft: Erlaubt sind a–z, 0–9 und `-`, und er muss mit einem Buchstaben oder einer Ziffer beginnen. Jeder Typ hat einen Satz Erklärung (generic, web, android, docker und weitere Typen aus den Vorlagen). „Projekt anlegen“ erstellt das Projekt und bleibt im Einrichtungsassistenten. Direkt darunter erscheint der optionale Projektleitfaden mit acht Feldern (Produktziel, Zielgruppe, Funktionsumfang, Nicht im Umfang, Zielumgebung, Qualität und Abnahme sowie optional Entscheidungen und offene Fragen). „Leitfaden speichern“ schreibt die Antworten in `SPEC.md` und legt fehlende Projektdateien an; „Ohne Leitfaden weiter“ überspringt den Leitfaden, ohne eine Datei zu schreiben. Beides führt zum nächsten Schritt „Erstes Arbeitspaket“. Der vollständige Projektassistent bleibt in der Projektansicht erreichbar.
+Der Abschluss „Fertig“ ist erledigt, sobald die vier Pflichtschritte erledigt oder übersprungen sind. Darunter stehen die optionalen nächsten Schritte als vier Knöpfe: „Erstes Projekt“, „Erstes Arbeitspaket“, „Erste Agenten“ und „Erstes Team“. Jeder Knopf startet eine eigene geführte Tour durch die jeweilige Ansicht. „Erstes Arbeitspaket“ ist erst bedienbar, wenn ein Projekt vorhanden ist; der Knopf nennt den Grund in seinem Titel. Die Touren sind reine Oberflächenhilfen: Sie senden keine Anfrage, schreiben nichts und starten keinen Lauf. Ein Sprachwechsel baut ihre Texte neu auf.
 
-### Erstes Arbeitspaket
+Unter den Knöpfen bleibt das Projektformular sichtbar: Name und Typ des ersten Projekts. Der Name wird schon beim Tippen geprüft: Erlaubt sind a–z, 0–9 und `-`, und er muss mit einem Buchstaben oder einer Ziffer beginnen. Jeder Typ hat einen Satz Erklärung (generic, web, android, docker und weitere Typen aus den Vorlagen). „Projekt anlegen“ erstellt das Projekt und bleibt im Abschlussschritt. Direkt darunter erscheint der optionale Projektleitfaden mit acht Feldern (Produktziel, Zielgruppe, Funktionsumfang, Nicht im Umfang, Zielumgebung, Qualität und Abnahme sowie optional Entscheidungen und offene Fragen). „Leitfaden speichern“ schreibt die Antworten in `SPEC.md` und legt fehlende Projektdateien an; „Ohne Leitfaden weiter“ überspringt den Leitfaden, ohne eine Datei zu schreiben. Beides bleibt im Abschlussschritt; der vollständige Projektassistent ist weiterhin in der Projektansicht erreichbar.
 
-Titel, Ziel und mindestens ein Akzeptanzkriterium (eine Zeile pro Kriterium). „Vorlage einsetzen“ füllt die Felder passend zum Projekttyp in der gewählten Sprache; die Vorlage lässt sich frei umschreiben. Gespeichert wird genau der eingegebene Text: Das Paket entsteht als Ticket mit dem Status „offen“ in `.vibe/tickets.json`, und die vergebene Kennung wird angezeigt.
+Sobald ein Projekt vorhanden ist, erscheint im selben Abschlussschritt das Arbeitspaketformular: Titel, Ziel und mindestens ein Akzeptanzkriterium (eine Zeile pro Kriterium). „Vorlage einsetzen“ füllt die Felder passend zum Projekttyp in der gewählten Sprache; die Vorlage lässt sich frei umschreiben. Gespeichert wird genau der eingegebene Text: Das Paket entsteht als Ticket mit dem Status „offen“ in `.vibe/tickets.json`, und die vergebene Kennung wird angezeigt.
 
 ### Run starten und Ausgabe
 
@@ -523,7 +523,7 @@ Dokumentation steht in `docs/GLOSSARY.md`.
 | Verifikation und Gate | Automatische Prüfungen, die bestanden sein müssen, bevor ein Paket als fertig gilt. |
 | MCP | Eine Schnittstelle, über die Agenten zusätzliche Werkzeuge nutzen können. |
 | Sandbox | Eine Schutzgrenze, die dem Agenten nur das Schreiben in erlaubten Ordnern erlaubt. |
-| Einrichtungsassistent | Der geführte Erststart unter `#/setup` mit sechs Schritten vom Systemcheck bis zum ersten Arbeitspaket. |
+| Einrichtungsassistent | Der geführte Erststart unter `#/setup` mit fünf Schritten vom Systemcheck bis zum Abschluss „Fertig“ samt optionalen nächsten Schritten. |
 | OAuth-Token | Ein zeitlich begrenztes Anmelde-Token eines Anbieters oder von OpenCode. Es liegt außerhalb des Repositories und erscheint nie in Logs oder Kommandozeilenargumenten. |
 | Workspace | Der Ordner, in dem Vibe Einstellungen und Laufzeitdaten ablegt. Er ist von den Projektquellen getrennt. |
 | Pull Request und Merge | Der Vorschlag, die Änderung zu übernehmen, und die tatsächliche Übernahme. |

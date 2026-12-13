@@ -28,9 +28,20 @@ without a static sidebar.
 
 ## Setup assistant
 
-- `#/setup` (`ON-1`, `GH-289`) is a guided, reopenable six-step checklist from
-  a fresh installation to the first started run: System check, OpenCode,
-  Security (sandbox), Development folder, First project, First work package.
+- `#/setup` (`ON-1`, `GH-289`) is a guided, reopenable five-step checklist from
+  a fresh installation to the finished setup: System check, OpenCode, Security
+  (sandbox), Development folder, and Finish (`GH-341`). The former *First
+  project* and *First work package* steps no longer exist; their forms and the
+  optional project guide live in the Finish step.
+- The Finish step is `done` once the four required steps are done or skipped;
+  it states *Die Pflichtschritte sind erledigt. Die nächsten Schritte sind
+  optional.* A stored skip on Finish stays skipped. Four option buttons start
+  guided, DOM-only tutorials on the target routes: *First project* (`#/home`),
+  *First work package* (the project's work view, available only when a
+  non-demo project exists), *First agents* (`#/agents`), and *First team*
+  (`#/teams`). The tutorials use an overlay in `body` that survives
+  re-renders, highlight their target, rebuild their texts on a language change,
+  send no request, and close without starting a run (`GH-341`).
 - The state of every step is recomputed from the real environment whenever the
   view opens and again when the browser tab becomes visible
   (`visibilitychange`): `open`, `done`, `skipped`, `error`, or `waiting` for an
@@ -40,7 +51,7 @@ without a static sidebar.
   `vibe_storage.write_text` (atomic replace, mode `0600`, embedded SHA-256
   checksum). It contains only `done`/`skipped` states, timestamps, the `seen`
   flag, and the detected OpenCode version - never credentials.
-- The Home view shows a progress card (`Einrichtung: n von 6 Schritten
+- The Home view shows a progress card (`Einrichtung: n von 5 Schritten
   erledigt`) with clickable step chips and the `Weiter einrichten` button; the
   existing dismiss control stays local (`nv-guide-dismissed`). Only the very
   first start (no progress file and no project) redirects to `#/setup`; the

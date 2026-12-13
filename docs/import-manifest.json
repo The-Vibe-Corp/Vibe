@@ -1,6 +1,18 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-341",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "bin/web/nova.css",
+    "src/vibe/vibe_setup.py",
+    "docs/handbuch.md",
+    "docs/features/current/ui-shell.md"
+   ],
+   "datum": "2026-12-13",
+   "grund": "GH-341 (Erstes Projekt und erstes Arbeitspaket im Abschlussschritt): Der Assistent hat fuenf Schritte; Projekt und Arbeitspaket sind keine eigenen Schritte mehr, sondern optionale Formationen und vier gefuehrte Tutorials im Schritt finish. src/vibe/vibe_setup.py leitet finish aus den vier Pflichtschritten ab (done bei done/skipped, gespeicherter Sprung bleibt skipped) und behaelt die internen Probes project/package fuer die Erststart-Erkennung. bin/web/nova-setup.js zeigt im finish-Schritt die vier Optionen Erstes Projekt, Erstes Arbeitspaket (nur mit Projekt), Erste Agenten und Erstes Team, behaelt Projekt- und Paketformular samt Leitfaden im selben Schritt und stellt NV.tutorial.start fuer DOM-only Touren bereit, die ihre Zielansicht hervorheben, bei Sprachwechsel neu uebersetzen und keine Anfrage senden. bin/web/nova.css ergaenzt Optionenraster und Fokusmarkierung ohne horizontales Scrollen bei 390 px. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-343",
    "dateien": [
     "bin/web/nova-demo.js",
@@ -3219,9 +3231,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 196229,
+   "bytes": 212145,
    "path": "bin/web/nova-setup.js",
-   "sha256": "1f388c5951d7411e4c1af45f6f522ea28c25c6043f4b83ace57556095aa7415b"
+   "sha256": "b7f006af823c457805b71e5cb1fdc97ded30d6bfa56bced6756d006ea870be29"
   },
   {
    "bytes": 40099,
@@ -3229,9 +3241,9 @@
    "sha256": "55de3a24ba48e7086b749f1b0bc3efffe4f95a66633dca00f3ed272e3eb0d4a1"
   },
   {
-   "bytes": 138487,
+   "bytes": 139433,
    "path": "bin/web/nova.css",
-   "sha256": "f013128f79a0753ce7c104eabe9a5a42e29f0aa9f154b6834e6569693366c13d"
+   "sha256": "9219ca6f1990fe21ea69841ad1c45432bfc44044e0d7953cb61f31eef92bfefb"
   },
   {
    "bytes": 332,
@@ -3459,9 +3471,9 @@
    "sha256": "307775f7e176d85b383610ad1c0fa1746737780158637683fdb94a63756f1405"
   },
   {
-   "bytes": 23707,
+   "bytes": 25490,
    "path": "src/vibe/vibe_setup.py",
-   "sha256": "7174aa1350cf7e226fc661770e8fa76539c6b2f8f40be892bc22063b66ec7ee3"
+   "sha256": "a50c2c7be63f15df9c99bd2ffe444efb50d1ab61d52e7bdb410089aae65298f1"
   },
   {
    "bytes": 40336,

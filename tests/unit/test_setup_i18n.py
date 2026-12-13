@@ -216,6 +216,43 @@ class SetupI18nCoverageTest(unittest.TestCase):
             "Setup-Texte ohne en-Eintrag:\n" + "\n".join(extra),
         )
 
+    def test_finish_step_and_option_labels_are_bilingual(self):
+        """GH-341: Der Abschlussschritt und seine vier Optionen sind DE/EN.
+
+        Die englischen Werte folgen dem Vertrag; beim Arbeitspaket wird die
+        bestehende Schreibweise ``First work package`` ebenfalls akzeptiert.
+        """
+        en, de = _setup_extend_entries()
+
+        expected = {
+            "Fertig": "Finish",
+            "Erstes Projekt": "First project",
+            "Erste Agenten": "First agents",
+            "Erstes Team": "First team",
+        }
+        for key, english in expected.items():
+            with self.subTest(key=key):
+                self.assertIn(key, de, "Deutscher Schlüssel fehlt: " + key)
+                self.assertIn(key, en, "Englischer Schlüssel fehlt: " + key)
+                self.assertEqual(de[key], key)
+                self.assertEqual(english, en[key])
+
+        package_key = "Erstes Arbeitspaket"
+        self.assertIn(package_key, de)
+        self.assertIn(package_key, en)
+        self.assertIn(
+            en[package_key],
+            ("First workpackage", "First work package"),
+            "Die Arbeitspaket-Option ist nicht englisch beschriftet: "
+            + repr(en[package_key]))
+
+        hint = "Zuerst ein Projekt anlegen."
+        self.assertIn(hint, de, "Der Sperrhinweis fehlt auf Deutsch")
+        self.assertIn(hint, en, "Der Sperrhinweis fehlt auf Englisch")
+        self.assertTrue(de[hint].strip())
+        self.assertNotEqual(de[hint], en[hint],
+                            "Der Sperrhinweis ist nicht übersetzt")
+
     def test_no_translation_value_is_empty(self):
         """Precondition: keys present in both setup dictionaries.
 
