@@ -3894,6 +3894,19 @@ html[data-animations="on"] .nv-chat-panel {
   height: auto;
   min-height: var(--nv-control-h-md);
 }
+.nv-tour-assistant {
+  max-width: 100%;
+  margin-top: var(--nv-space-1);
+}
+.nv-tour-assistant:disabled,
+.nv-tour-assistant[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.nv-tour-assistant:disabled:hover,
+.nv-tour-assistant[aria-disabled="true"]:hover {
+  border-color: var(--nv-border);
+}
 
 @media (max-width: 480px) {
   .nv-tour {

@@ -1,6 +1,6 @@
 # Dashboard UI shell
 
-Status: current as of 2026-12-07 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
+Status: current as of 2026-12-13 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
 History: see the ticket records linked at the end.
 
 The dashboard is a single-page app rendered by `bin/web/nova-*.js`. Its shell
@@ -53,6 +53,21 @@ without a static sidebar.
   accepts `skip`, `reset`, `sync`, and `seen`. Both routes require the
   dashboard token; unknown steps/actions answer 400 and a checksum conflict
   409.
+
+## Demo project and guided tour
+
+- The demo project provides a general guided tour through six real views:
+  project list, ticket board, run output, result card, settings, and the Vibe
+  assistant (`GH-295`, `GH-343`). The tour is an overlay in `body`, so it
+  survives view changes; progress reads `Station n von 6` and back, next and
+  close stay available. Each station embeds a glossary term; a language change
+  rebuilds the station texts and keeps the current station.
+- The last station explains the floating support chat and shows its real
+  launcher as a preview instead of a copied chat window. Without a global agent
+  holding the `vibe` role the preview is disabled and the station explains that
+  the entry point appears with that agent; with the agent the preview opens the
+  real chat through `NV.chat.open()`. Opening only loads the chat state; it
+  sends no message and invokes no model (`GH-343`).
 
 ## Notifications and questions
 
@@ -226,5 +241,7 @@ Exact responsive breakpoints and visual styling were not verified here.
   [GH-99](../GH-99.md), [GH-108](../GH-108.md), [GH-115](../GH-115.md).
 - Visual style: [GH-94](../GH-94.md), [GH-88](../GH-88.md).
 - Central-agent warning: [GH-323](../GH-323.md).
+- Demo tour and Vibe assistant station: [GH-295](../GH-295.md),
+  [GH-343](../GH-343.md).
 - Foundation: [AP22](../AP22.md).
 - Single dashboard surface: [GH-210](../GH-210.md).

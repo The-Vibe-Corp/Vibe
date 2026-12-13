@@ -288,6 +288,69 @@ class VerifyTmuxIsolationTest(unittest.TestCase):
         )
 
 
+class VerifySandboxMarkerTest(unittest.TestCase):
+    """Nur der Verschachtelungsmarker überlebt, keine Instanzpfade des Aufrufers."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name)
+        self.caller_vibe = self.base / "caller-vibe"
+        (self.caller_vibe / "_toolchain").mkdir(parents=True)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_nested_sandbox_marker_reaches_the_check_without_instance_paths(self):
+        """``VIBE_SANDBOX_ACTIVE`` ist ein boolescher Zustand, kein Instanzpfad.
+
+        Der Marker muss den Prüfbefehl erreichen, damit
+        ``tests/unit/env_support.py::skip_if_sandbox_nested`` eine
+        verschachtelte Sandbox erkennt (``docs/known-issues.md``). Die
+        Instanzpfade des Aufrufers bleiben trotzdem entfernt.
+        """
+        project = make_project(
+            self.base,
+            [
+                "TYPE=generic",
+                'VERIFY_TOOLS="python3"',
+                'VERIFY_QUICK="python3 beobachten.py"',
+            ],
+        )
+        write_script(
+            project,
+            "beobachten.py",
+            "import json, os\n"
+            "keys = ('VIBE_SANDBOX_ACTIVE', 'VIBE_UI_PORT', 'VIBE')\n"
+            "print('OBSERVED=' + json.dumps({key: os.environ.get(key) for key in keys}))\n",
+        )
+        result = run_verify(
+            "quick",
+            project=project,
+            env={
+                "VIBE_SANDBOX_ACTIVE": "1",
+                "VIBE_UI_PORT": "9999",
+                "VIBE": str(self.caller_vibe),
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        observed = observed_environment(result.stdout)
+        self.assertEqual(
+            observed["VIBE_SANDBOX_ACTIVE"],
+            "1",
+            "Der Verschachtelungsmarker muss die Prüfung erreichen",
+        )
+        self.assertNotEqual(observed["VIBE"], str(self.caller_vibe))
+        self.assertFalse(
+            str(observed["VIBE"]).startswith(str(self.caller_vibe)),
+            f"VIBE darf nicht auf den Aufruferpfad zeigen: {observed['VIBE']}",
+        )
+        self.assertNotEqual(
+            observed["VIBE_UI_PORT"],
+            "9999",
+            "Ein geerbter Instanzport darf nicht an die Prüfung gehen",
+        )
+
+
 class VerifyMissingToolsTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

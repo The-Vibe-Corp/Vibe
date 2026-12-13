@@ -1,6 +1,17 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-343",
+   "dateien": [
+    "bin/web/nova-demo.js",
+    "bin/web/nova-glossary.js",
+    "bin/web/nova.css",
+    "scripts/verify_engine.py"
+   ],
+   "datum": "2026-12-13",
+   "grund": "GH-343 (Vibe-Assistent in der Onboarding-Tour): Die allgemeine Demo-Tour zeigt als sechste Station den Vibe-Assistenten. bin/web/nova-demo.js erklaert das schwebende Chat-Fenster, den globalen Vibe-Agenten und die Bedingung fuer den Einstieg, rendert die echte Launcher-Vorschau als deaktivierten Knopf ohne Vibe-Agenten und oeffnet mit Vibe-Agenten NV.chat.open() ohne Modellaufruf; der Zustand wird bei jedem Reveal neu aus NV.chat.available() abgeleitet. bin/web/nova-glossary.js ergaenzt den Begriff assistant mit Label und Definition in DE und EN. bin/web/nova.css bricht die Vorschau bei 390 px um. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert. Zusaetzlich erhaelt scripts/verify_engine.py in prepare_environment() den reinen Verschachtelungsmarker VIBE_SANDBOX_ACTIVE, waehrend alle uebrigen geerbten VIBE_*-Variablen entfernt bleiben; damit greift der dokumentierte Nested-Sandbox-Skip in tests/unit/env_support.py wieder. Die Datei liegt ausserhalb der Manifest-Bereiche (lokale Pruef-Engine, nicht importiert) und erscheint deshalb nur im Aenderungsnachweis, ohne Bytes-/SHA-256-Eintrag."
+  },
+  {
    "arbeitspaket": "GH-317",
    "dateien": [
     "bin/web/nova-setup.js",
@@ -3133,9 +3144,9 @@
    "sha256": "83f10c4a289b6e184f464769e1cc3d66aedfe4f34dade29c101a8991f90e9518"
   },
   {
-   "bytes": 10321,
+   "bytes": 11133,
    "path": "bin/web/nova-glossary.js",
-   "sha256": "a6ede6505a2646d2c0b22f00ae288105d06fc27175534af421d3069fb2143e7a"
+   "sha256": "7ec393f12a62e2b70447059b912737550fa4c0122914feb1eaabd8295f958cd1"
   },
   {
    "bytes": 18863,
@@ -3218,9 +3229,9 @@
    "sha256": "55de3a24ba48e7086b749f1b0bc3efffe4f95a66633dca00f3ed272e3eb0d4a1"
   },
   {
-   "bytes": 138179,
+   "bytes": 138487,
    "path": "bin/web/nova.css",
-   "sha256": "b146d1880fb30626d91c18ff42df4edd589e8a06d1d9743af66884f6ede3ca45"
+   "sha256": "f013128f79a0753ce7c104eabe9a5a42e29f0aa9f154b6834e6569693366c13d"
   },
   {
    "bytes": 332,
@@ -3633,9 +3644,9 @@
    "sha256": "250c63bccf5cacdeccce7b4dead7d31beb563001a08bd029acdb770f0ddae019"
   },
   {
-   "bytes": 24003,
+   "bytes": 27487,
    "path": "bin/web/nova-demo.js",
-   "sha256": "693cdcc2ab890f4027184b9cd81a156eea35719491d8c2e35ee961011a6c6cc0"
+   "sha256": "b5bf901195fdc9a05d62c19fc8f5bf878740497377be8b9cfd7697f3f1d0ae4e"
   },
   {
    "bytes": 9052,

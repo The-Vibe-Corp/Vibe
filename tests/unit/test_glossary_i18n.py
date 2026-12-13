@@ -2,7 +2,7 @@
 
 Der Test liest ``bin/web/nova-glossary.js`` statisch (wie
 ``tests.unit.test_i18n_coverage``) und prüft die vertraglichen Daten: die
-15 stabilen Schlüssel in fester Reihenfolge, die deutschen Quelltexte aus
+16 stabilen Schlüssel in fester Reihenfolge, die deutschen Quelltexte aus
 dem Ticket, die Anzeigenamen und einen vollständigen DE/EN-Block in
 ``VIBE_I18N.extend``. Außerdem werden Modul-Ladeordnung und Route geprüft.
 
@@ -35,7 +35,7 @@ IDENTIFIER_PAIR = re.compile(
 TERMS = (
     "harness", "opencode", "provider", "api_key", "model", "agent", "team",
     "work_package", "run", "runner", "worktree", "verification", "mcp",
-    "sandbox", "pull_request",
+    "sandbox", "pull_request", "assistant",
 )
 
 DEFINITIONS = {
@@ -62,6 +62,8 @@ DEFINITIONS = {
                "erlaubt.",
     "pull_request": "Der Vorschlag, die Änderung zu übernehmen, und die tatsächliche "
                     "Übernahme.",
+    "assistant": "Das schwebende Chat-Fenster unten rechts beantwortet Fragen zu Vibe "
+                 "und deinen Projekten. Es nutzt den globalen Vibe-Agenten.",
 }
 
 LABELS = {
@@ -80,6 +82,7 @@ LABELS = {
     "mcp": "MCP",
     "sandbox": "Sandbox",
     "pull_request": "Pull Request und Merge",
+    "assistant": "Vibe-Assistent",
 }
 
 
@@ -175,11 +178,11 @@ class GlossaryDataTest(unittest.TestCase):
     def setUp(self):
         self.assertTrue(GLOSSARY.is_file(), "bin/web/nova-glossary.js fehlt")
 
-    def test_module_exists_with_exactly_the_fifteen_expected_keys_in_order(self):
+    def test_module_exists_with_exactly_the_sixteen_expected_keys_in_order(self):
         """Vorbedingung: ``nova-glossary.js`` ist ausgeliefert.
 
         Aktion: ``NV_GLOSSARY_TERMS`` statisch lesen. Erwartung: genau die
-        15 vertraglichen Schlüssel in der festgelegten Reihenfolge. Fehlerfall:
+        16 vertraglichen Schlüssel in der festgelegten Reihenfolge. Fehlerfall:
         die Glossarseite kann Begriffe nicht stabil adressieren.
         """
         self.assertTrue(GLOSSARY.is_file(), "bin/web/nova-glossary.js fehlt")
@@ -243,7 +246,7 @@ class GlossaryTranslationTest(unittest.TestCase):
         """Vorbedingung: der extend-Block des Glossarmoduls.
 
         Aktion: en- und de-Objekt Schlüssel für Schlüssel vergleichen.
-        Erwartung: alle 15 Definitionen und alle 15 Labels sind in beiden
+        Erwartung: alle 16 Definitionen und alle 16 Labels sind in beiden
         Sprachen vorhanden und nicht leer. Fehlerfall: ein Begriff zeigt in
         einer Sprache den deutschen Quelltext oder nichts.
         """
@@ -261,7 +264,7 @@ class GlossaryTranslationTest(unittest.TestCase):
 
         Aktion: deutsche Übersetzungswerte mit den Quelltexten vergleichen und
         prüfen, dass die englischen Definitionen nicht einfach kopiert wurden.
-        Erwartung: de ist identisch mit der Quelle; die 15 englischen
+        Erwartung: de ist identisch mit der Quelle; die 16 englischen
         Definitionen sind echte Übersetzungen. Fehlerfall: englische Nutzer
         sehen deutsche Definitionen.
         """

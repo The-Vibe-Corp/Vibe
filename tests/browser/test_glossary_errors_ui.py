@@ -438,7 +438,7 @@ class TermTooltipTest(GlossaryErrorsBrowserTest):
         """Vorbedingung: sichtbarer Tooltip. Aktion: Glossar-Link klicken.
 
         Erwartung: Route ``#/glossary``, Ansicht ``data-nv-view=glossary``
-        und alle 15 Begriffe samt Labels und Definitionen in DE und EN.
+        und alle 16 Begriffe samt Labels und Definitionen in DE und EN.
         Fehlerfall: die Begriffshilfe ist nicht nachschlagbar.
         """
         for lang in ("de", "en"):
@@ -457,7 +457,7 @@ class TermTooltipTest(GlossaryErrorsBrowserTest):
                     label = LABELS[key] if lang == "de" else self.glossary_en[LABELS[key]]
                     self.assertIn(label, text,
                                   "Glossar zeigt das Label " + repr(label) + " nicht (" + lang + ")")
-                for key in ("harness", "run", "sandbox"):
+                for key in ("harness", "run", "sandbox", "assistant"):
                     definition = DEFINITIONS[key] if lang == "de" else \
                         self.glossary_en[DEFINITIONS[key]]
                     self.assertIn(definition, text,

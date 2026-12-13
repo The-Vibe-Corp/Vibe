@@ -192,7 +192,7 @@ Drei Sätze erklären vorab: Der Agent arbeitet in einem eigenen Arbeitsordner u
 
 Das Demo-Projekt ist nur lesbar. Aktionen, die einen Agenten starten oder Daten ändern würden, sind deaktiviert und erklären warum: „In der Demo startet kein echter Lauf.“ bzw. „Das Demo-Projekt ist schreibgeschützt.“ Schreibzugriffe beschränken sich auf das Demo-Projekt selbst; andere Projekte, Entwicklungsordner und gemeinsame Laufzeitdateien bleiben unberührt.
 
-„Tour starten“ führt durch fünf Stationen: Projektliste, Ticketbrett, Run-Ausgabe, Ergebniskarte und Einstellungen. Jede Station nutzt die Begriffshilfe aus dem Glossar.
+„Tour starten“ führt durch sechs Stationen: Projektliste, Ticketbrett, Run-Ausgabe, Ergebniskarte, Einstellungen und Vibe-Assistent. Jede Station nutzt die Begriffshilfe aus dem Glossar. Die letzte Station erklärt das schwebende Chat-Fenster des Assistenten und zeigt den echten Einstieg: Ist ein globaler Vibe-Agent eingerichtet, öffnet der Knopf „Assistent“ den Chat; ohne Vibe-Agenten ist er deaktiviert, und die Station erklärt, dass der Einstieg erst mit dem Agenten erscheint. Das Öffnen sendet keine Nachricht und ruft kein Modell auf.
 
 Beim Anlegen übernimmt die Demo die aktuelle Oberflächensprache. Demo-Tickets und Beispiel-Log sind Inhalte und bleiben in dieser Anlegesprache gespeichert; ein späterer Sprachwechsel übersetzt nur Tour- und Oberflächentexte. Die Demo erklärt das. „Demo entfernen“ löscht ausschließlich das Demo-Projekt.
 
