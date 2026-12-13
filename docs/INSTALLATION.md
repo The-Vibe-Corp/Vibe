@@ -70,11 +70,11 @@ For example, `.\setup-vibe.cmd --lang en --no-start` selects English output and 
 
 ## The setup assistant
 
-The setup assistant runs at `#/setup` and guides you through six steps: System check, OpenCode, Security (sandbox), Development folder, First project, First work package. It checks the actual environment on opening and when you return to the browser tab; every step can be skipped or reset. Progress is stored server-side in the runtime data and contains no credentials.
+The setup assistant runs at `#/setup` and guides you through six steps: System check, OpenCode, Vibe agent, Security (sandbox), Development folder, Finish. It checks the actual environment on opening and when you return to the browser tab. The assistant shows no skip or reset controls; both actions stay available through `POST /api/setup` for scripts. Progress is stored server-side in the runtime data and contains no credentials.
 
-<img src="features/GH-296-assistent.png" alt="Vibe setup assistant on desktop in English, showing the six steps from system check to first work package" width="900">
+<img src="features/GH-296-assistent.png" alt="Vibe setup assistant on desktop in English, showing the six steps from system check to finish" width="900">
 
-*The setup assistant on desktop in English: the six steps from system check to the first work package, with the environment check in the main area.*
+*The setup assistant on desktop in English: the six steps from system check to finish, with the environment check in the main area.*
 
 <img src="features/GH-296-assistent-de-mobil.png" alt="Vibe setup assistant at mobile width in German, showing the step list and the current step" width="320">
 
@@ -86,25 +86,29 @@ The step shows `vibe doctor` in two groups: **mandatory** (for example Python, w
 
 ### 2. OpenCode
 
-The step names OpenCode as the only harness and explains the division of work: Vibe plans, starts, and verifies; OpenCode does the programming. A status bar covers installed version, provider access, and model. When `npm` is available, "Install now" runs `npm install -g @opencode/cli` after a consent dialog; otherwise the step refers to the system package. Then connect a provider with an API key or an OAuth sign-in and choose a model. See [Set up OpenCode](OPENCODE.md) for both paths and token handling.
+The step names OpenCode as the only harness and explains the division of work: Vibe plans, starts, and verifies; OpenCode does the programming. A status bar covers installed version, provider access, and model. When `npm` is available, "Install now" runs `npm install -g @opencode/cli` after a consent dialog; otherwise the step refers to the system package. Then connect a provider with an API key or an OAuth sign-in. A connected provider is enough: the model list is optional and collapsed by default behind *Models (optional)*, and only models from connected providers are selectable there. See [Set up OpenCode](OPENCODE.md) for both paths and token handling.
 
-### 3. Security (sandbox)
+### 3. Vibe agent
+
+The step creates the central vibe agent that works for all projects. It asks for name, model choice, and prompt in that order: enter a name, choose one of the usable models, then check the prompt. Once a model is chosen, the assistant prefills an editable template; no model is called to generate it. Vibe sets the technical fields itself and shows none of them as options: the agent is written as a `primary` agent with the full write and shell permission preset, the full subagent grant (`subagent * allow`), and the `vibe` role.
+
+The step is required and counts as done only when a global agent holds the `vibe` role and has a model. Without a usable model, the step points back to the OpenCode step. `GET /api/setup/vibe_agent` returns the status and the usable models; `POST` validates the name, the model, and existing names before writing. An existing vibe agent is only displayed; rename, model, and prompt changes happen in the agent management view.
+
+### 4. Security (sandbox)
 
 The sandbox ensures that an agent can write only inside the project folder; reading and network access remain allowed. On Linux with bubblewrap the step checks, enables, or disables the sandbox for the selected project. Without bubblewrap, and on Windows without WSL or on macOS, it names the limitation and recommends Docker, Podman, or WSL. Continuing without a sandbox requires an explicit confirmation, which is stored with a timestamp.
 
-### 4. Development folder
+### 5. Development folder
 
 The step adds the folders that contain your Git projects. It shows an example path for the detected operating system, scans only for Git repositories, and runs no project commands. Removing a folder from Vibe does not delete any files.
 
-### 5. First project
+### 6. Finish
 
-Enter a name (letters a–z, digits 0–9, and `-`) and a project type. "Create project" creates the project and opens the project assistant; its progress counts the mandatory project steps.
+The last step gathers the optional next steps: a first project, work package, agent, or team are nice to have, not required. The step is done once the five required steps are done or skipped. Four buttons start guided, DOM-only tutorials through the real views: First project, First work package (available once a non-demo project exists), First agents, and First team. The tutorials send no request, write nothing, and start no run. "View demo" opens the read-only demo project and starts the demo tour right away.
 
-### 6. First work package
+The project form stays visible in the same step: a name (letters a–z, digits 0–9, and `-`) and a project type. "Create project" creates the project and leaves you in the finish step. Once a project exists, the work-package form appears below it: a title, a goal, and at least one acceptance criterion (one per line). "Insert template" fills the fields for the selected project type. The package is stored as a ticket in `.vibe/tickets.json`, and the assigned identifier is shown.
 
-Enter a title, a goal, and at least one acceptance criterion (one per line). "Insert template" fills the fields for the selected project type. The package is stored as a ticket in `.vibe/tickets.json`, and the assigned identifier is shown.
-
-After these steps, configure `VERIFY_PACKAGE` and `VERIFY_FULL` in the project settings and start the run from the "First work package" step or the project's Work view. Vibe shows live output and verification, then integrates the result through a merge or pull request.
+After these steps, configure `VERIFY_PACKAGE` and `VERIFY_FULL` in the project settings and start the run from the project view. Vibe shows live output and verification, then integrates the result through a merge or pull request.
 
 ## Container environments
 

@@ -790,11 +790,11 @@ def state(paths=None, deps=None):
         letter = "B"
     elif not access["connected"]:
         letter = "D"
-    elif not selected_model:
-        letter = "E"
     elif probe["assumed"]:
         letter = "C"
     else:
+        # GH-339: Ein verbundener Anbieter genügt. Die Modellwahl ist optional
+        # und blockiert den Schritt nicht mehr (früher Zustand E).
         letter = "F"
 
     hints = ["only_opencode"]

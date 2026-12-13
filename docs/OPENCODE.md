@@ -34,7 +34,7 @@ OpenCode needs access to at least one model provider. During first start, the Op
 - **API key through the Vibe vault.** In the setup explorer, enter the key for the chosen provider; Vibe stores it encrypted in the vault. The CLI remains available: `vibe keys add <name> --provider <provider>` reads the key with hidden input and stores it encrypted; `vibe keys select <name>` selects it for the next run. Do not pass the secret as `--secret` on the command line.
 - **OAuth sign-in through OpenCode.** Run `opencode auth login` (or `/connect` inside OpenCode) and complete the provider's sign-in. Vibe does not perform the OAuth login itself; it reads the existing connection with `opencode auth list`.
 
-After connecting, choose a model in the assistant's OpenCode step (`#/setup/opencode`) or list the available models with `vibe models`. Only models from connected providers are selectable; other providers stay disabled with a reason.
+After connecting, the OpenCode step is ready; choosing a model is optional. The optional model list in the assistant's OpenCode step (`#/setup/opencode`) is collapsed by default, and `vibe models` lists the available models. Only models from connected providers are selectable; other providers stay disabled with a reason.
 
 ## Sandbox and OAuth tokens
 

@@ -52,6 +52,7 @@ from vibe import (
     vibe_settings,
     vibe_setup,
     vibe_setup_opencode,
+    vibe_setup_vibe_agent,
     vibe_storage,
     vibe_teams,
     vibe_tmux,
@@ -1517,6 +1518,7 @@ GET_ROUTES = {
     "/api/harness": Route("_get_harness"),
     "/api/setup": Route("_get_setup"),
     "/api/setup/opencode": Route("_get_setup_opencode"),
+    "/api/setup/vibe_agent": Route("_get_setup_vibe_agent"),
     "/api/setup/security": Route("_get_setup_security"),
     "/api/guides": Route("_get_guides"),
     "/api/gates": Route("_get_gates"),
@@ -1578,6 +1580,7 @@ POST_ROUTES = {
     "/api/harness": Route("_post_harness"),
     "/api/setup": Route("_post_setup", envelope=False),
     "/api/setup/opencode": Route("_post_setup_opencode", envelope=False),
+    "/api/setup/vibe_agent": Route("_post_setup_vibe_agent", envelope=False),
     "/api/setup/security": Route("_post_setup_security", envelope=False),
     "/api/guides": Route("_post_guides", envelope=False),
     "/api/shutdown": Route("_post_shutdown"),
@@ -2176,6 +2179,10 @@ class H(BaseHTTPRequestHandler):
         # GH-290: read-only Zustand A–F (plus X) des OpenCode-Schritts.
         return self._send(200, vibe_setup_opencode.state())
 
+    def _get_setup_vibe_agent(self, _q):
+        # GH-339: read-only Status plus ausschließlich nutzbare Modelle.
+        return self._send(200, vibe_setup_vibe_agent.view())
+
     def _setup_security_view(self):
         """Gemeinsame Antwort für GET/POST ``/api/setup/security`` (GH-291)."""
         platform = dict(vibe_sandbox.platform_state())
@@ -2602,6 +2609,18 @@ class H(BaseHTTPRequestHandler):
         except Exception:  # pylint: disable=broad-exception-caught
             # Keine Details: unerwartete Texte könnten Geheimnisse enthalten.
             return self._error(500, "internal_error", "Die Aktion ist unerwartet fehlgeschlagen.")
+        return self._send(200, result)
+
+    def _post_setup_vibe_agent(self, body):
+        # GH-339: Der Dienst validiert vollständig, bevor er schreibt.
+        try:
+            result = vibe_setup_vibe_agent.create(body)
+        except vibe_setup_vibe_agent.SetupVibeAgentError as error:
+            return self._error(error.status, error.code, error.message)
+        except Exception:  # pylint: disable=broad-exception-caught
+            return self._error(
+                500, "internal_error", "Der Vibe-Agent konnte nicht angelegt werden."
+            )
         return self._send(200, result)
 
     def _post_shutdown(self, _body):

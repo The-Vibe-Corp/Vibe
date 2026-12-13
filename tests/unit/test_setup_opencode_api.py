@@ -277,6 +277,30 @@ class OpencodeApiTest(unittest.TestCase):
         self.assertEqual("invalid_provider", self.error(body)["code"])
         self.assertNotIn(FAKE_SECRET, body)
 
+    def test_connected_provider_without_model_is_ready_and_lists_models(self):
+        """GH-339: Nach dem Schlüssel ist der Schritt ohne Modellwahl bereit.
+
+        Vorbedingung: OpenCode-Attrappe bereit, noch kein Zugang, Modelle im
+        Attrappenkatalog. Aktion: Schlüssel speichern, dann GET. Erwartung:
+        Zustand F ("ready"), ``model.selected`` leer und die Modellliste im
+        Payload. Fehlerfall: der frühere Blocker E ("model_missing").
+        """
+        self.make_ready()
+        status, body = self.request(
+            "POST", "/api/setup/opencode",
+            {"action": "add_key", "provider": "opencode", "secret": FAKE_SECRET},
+        )
+        self.assertEqual(200, status, body)
+
+        data = self.get_state()
+        self.assertEqual("F", data["state"], json.dumps(data, ensure_ascii=False))
+        self.assertEqual("ready", data["state_code"])
+        self.assertEqual("", data["model"]["selected"])
+        self.assertNotEqual("model_missing", data["state_code"])
+        self.assertIn(
+            "opencode/free-test", [row["id"] for row in data["models"]]
+        )
+
     def test_invalid_model_is_rejected(self):
         """Vorbedingung: Modell nicht im Live-Katalog und Anbieter unbekannt."""
         status, body = self.request(

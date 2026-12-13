@@ -161,12 +161,14 @@ class SchemaOneMigrationTest(ConsentFixture):
         self.assertFalse(progress["conflict"])
         # GH-341: ``project`` ist kein Schritt mehr; sein alter Zustand wird
         # beim Laden verworfen. Bekannte Schritte bleiben unverändert lesbar.
+        # GH-339: Der Vibe-Agent steht als Pflichtschritt an Position 3.
         self.assertEqual({"security"}, set(progress["steps"]))
         self.assertFalse(progress.get("sandbox_consent"))
         result = vibe_setup.state(paths=self.paths, probes=_probes())
         self.assertEqual("skipped", _step(result, "security")["state"])
         self.assertEqual(
-            ["systemcheck", "opencode", "security", "workspace", "finish"],
+            ["systemcheck", "opencode", "vibe_agent", "security", "workspace",
+             "finish"],
             [step["id"] for step in result["steps"]],
         )
 

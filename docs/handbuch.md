@@ -89,7 +89,7 @@ opencode- und Dashboard-Zustand.
 
 ## Einrichtungsassistent
 
-Der Einrichtungsassistent führt beim ersten Start durch fünf Schritte: Systemcheck, OpenCode, Sicherheit (Sandbox), Entwicklungsordner und Fertig. Der letzte Schritt bündelt die optionalen nächsten Schritte. Er ist jederzeit über den Knopf in der Kopfzeile oder die Schnellaktion „Einrichtung öffnen“ auf der Startseite erreichbar (`#/setup`).
+Der Einrichtungsassistent führt beim ersten Start durch sechs Schritte: Systemcheck, OpenCode, Vibe-Agent, Sicherheit (Sandbox), Entwicklungsordner und Fertig. Der letzte Schritt bündelt die optionalen nächsten Schritte. Er ist jederzeit über den Knopf in der Kopfzeile oder die Schnellaktion „Einrichtung öffnen“ auf der Startseite erreichbar (`#/setup`).
 
 ### Installation: Sprache und Standard-Workspace
 
@@ -113,23 +113,23 @@ Rückkehr: Beim Wechsel zurück in den Browser-Tab prüft Vibe den Zustand sofor
 
 Grenzen: Vibe öffnet Links der Übergangskarten nur aus der erlaubten Anbieterliste in einem neuen Tab (`rel="noopener noreferrer"`); der Doku-Link im Anbieter-Explorer stammt aus dem lokalen Katalog und wird ausschließlich als https-Ziel angezeigt. Vibe führt keine privilegierten Befehle selbst aus und liest keine Zwischenablage. Die Kartentexte liegen als Datenpakete in `data/guides/<id>.<lang>.json` in Deutsch und Englisch vor und nennen „Stand“ sowie den Hinweis „Die Anbieterseite kann sich ändern.“
 
-### Die fünf Schritte
+### Die sechs Schritte
 
-<img src="features/GH-296-assistent.png" alt="Einrichtungsassistent am Desktop in englischer Oberfläche mit den fünf Schritten vom Systemcheck bis zum Abschluss" width="900">
+<img src="features/GH-296-assistent.png" alt="Einrichtungsassistent am Desktop in englischer Oberfläche mit den sechs Schritten vom Systemcheck bis zum Abschluss" width="900">
 
-*Der Einrichtungsassistent am Desktop (englische Oberfläche): die fünf Schritte vom Systemcheck bis zum Abschluss „Fertig“.*
+*Der Einrichtungsassistent am Desktop (englische Oberfläche): die sechs Schritte vom Systemcheck bis zum Abschluss „Fertig“.*
 
 <img src="features/GH-296-assistent-de-mobil.png" alt="Einrichtungsassistent in deutscher Oberfläche am mobilen Bildschirm mit Schrittleiste und aktuellem Schritt" width="320">
 
 *Am mobilen Bildschirm (deutsche Oberfläche, 390 × 844 px): Schrittleiste und aktueller Schritt brechen um, ohne horizontal zu scrollen.*
 
-Voraussetzung für Schritt 2 ist OpenCode: `npm install -g @opencode/cli` oder das Systempaket der Distribution. Für den Zugang reicht ein API-Schlüssel im Tresor (`vibe keys add`, dann `vibe keys select`) oder eine OAuth-Anmeldung direkt in OpenCode (`opencode auth login` bzw. `/connect`); Vibe prüft die Anmeldung, führt sie aber nicht selbst aus. Modelle wählst du im Schritt oder mit `vibe models`. Details stehen in der englischen Seite `docs/OPENCODE.md`.
+Voraussetzung für Schritt 2 ist OpenCode: `npm install -g @opencode/cli` oder das Systempaket der Distribution. Für den Zugang reicht ein API-Schlüssel im Tresor (`vibe keys add`, dann `vibe keys select`) oder eine OAuth-Anmeldung direkt in OpenCode (`opencode auth login` bzw. `/connect`); Vibe prüft die Anmeldung, führt sie aber nicht selbst aus. Die Modellwahl ist im Schritt optional und standardmäßig eingeklappt; nutzbare Modelle zeigt auch `vibe models`. Details stehen in der englischen Seite `docs/OPENCODE.md`.
 
 Jeder Schritt zeigt einen Zustand: offen, erledigt, übersprungen, fehlerhaft oder wartet auf externe Aktion. Der Einrichtungsassistent bietet keine „Überspringen“- oder „Zurücksetzen“-Knöpfe an; beide Aktionen bleiben über `POST /api/setup` für Skripte verfügbar. Der Assistent prüft beim Öffnen und beim Zurückkehren in den Browser-Tab die tatsächliche Umgebung neu. Wird OpenCode zum Beispiel nachträglich installiert, erscheint Schritt 2 als erledigt.
 
 Der Fortschritt liegt serverseitig in `<Daten>/setup.json` und enthält nur Schritt-Zustände, Zeitstempel und die erkannte OpenCode-Version – keine Zugangsdaten. Eine fremde Änderung an der Datei wird über eine Prüfsumme erkannt und nicht still überschrieben; erst ein `reset` über `POST /api/setup` erlaubt einen Neuanfang. Ein Vibe-Update ändert den gespeicherten Fortschritt nicht.
 
-Auf der Startseite ersetzt eine Fortschrittskarte das frühere Banner („Einrichtung: 3 von 5 Schritten erledigt“); die Schritt-Chips verlinken direkt auf den jeweiligen Schritt. Nur beim allerersten Start ohne Fortschritt und ohne Projekt leitet die Startseite automatisch auf `#/setup` um, danach nie wieder.
+Auf der Startseite ersetzt eine Fortschrittskarte das frühere Banner („Einrichtung: 3 von 6 Schritten erledigt“); die Schritt-Chips verlinken direkt auf den jeweiligen Schritt. Nur beim allerersten Start ohne Fortschritt und ohne Projekt leitet die Startseite automatisch auf `#/setup` um, danach nie wieder.
 
 Der Assistent ist per Tastatur bedienbar: Die Schrittleiste ist eine Registerkartenliste (Pfeiltasten, Pos1, Ende), der Fokus ist sichtbar, und die Ansicht funktioniert bei 390 px Breite in beiden Sprachen ohne horizontales Scrollen.
 
@@ -145,14 +145,22 @@ Der Schritt folgt dem tatsächlichen Zustand:
 - **B – Version nicht lesbar:** OpenCode antwortet nicht oder liefert keine erkennbare Version. Vibe arbeitet dann nicht damit; „Neu prüfen" wiederholt die Abfrage.
 - **C – neuere Version:** Eine lesbare, aber neuere Version wird mit Hinweis weitergenutzt; „Weiter" bleibt erlaubt.
 - **D – kein Zugang:** Anbieter im durchsuchbaren Explorer auswählen und den API-Schlüssel aus dem Anbieterkonto eingeben. Der Katalog stammt aus OpenCode/models.dev (lokaler Cache mit eingebettetem Fallback); Katalognamen werden nicht übersetzt. Der Schlüssel wird nur im verschlüsselten Tresor gespeichert; „Ich habe noch keinen Schlüssel" erklärt den Weg zu Konto und Schlüssel.
-- **E – kein Modell:** Ein Modell aus der Liste wählen. Nur Modelle verbundener Anbieter sind wählbar; fremde Anbieter erscheinen ausgegraut mit Begründung.
-- **F – bereit:** Zusammenfassung, „Anmeldung prüfen" (ohne Modellaufruf) und optional „Testanfrage senden". Die Testanfrage nennt vorher Anbieter und mögliche Kosten und startet nur nach Zustimmung.
+- **E – kein Modell (entfällt seit GH-339):** Diesen Zustand erzeugt der Schritt nicht mehr; ein verbundener Anbieter führt direkt zu F. Die Modellliste ist optional und standardmäßig eingeklappt („Modelle (optional)“); sie zeigt nur Modelle verbundener Anbieter, fremde Anbieter erscheinen ausgegraut mit Begründung.
+- **F – bereit:** Zusammenfassung, „Anmeldung prüfen“ (ohne Modellaufruf) und optional „Testanfrage senden“. Anbieterwechsel und Schlüsselverwaltung bleiben erreichbar, die Modellliste ist eingeklappt. Die Testanfrage nennt vorher Anbieter und mögliche Kosten und startet nur nach Zustimmung.
 
 Fehlermeldungen von OpenCode oder `npm` stehen im Original unter „Originalmeldung"; darüber erklärt eine übersetzte Zeile den Fehler. Anbieternamen und Modell-IDs werden nie übersetzt.
 
 ### OpenCode installieren
 
 OpenCode wird über `npm install -g @opencode/cli` installiert. Alternativ ist die Installation als Systempaket über den Paketmanager der Distribution möglich. Die offizielle Anleitung steht unter <https://opencode.ai/docs/>. Ohne lesbare Version arbeitet Vibe nicht mit OpenCode; das betrifft Serverstart, Modellliste und schreibende MCP-Aktionen.
+
+### Vibe-Agent
+
+Der Schritt legt den zentralen Vibe-Agenten an, der für alle Projekte arbeitet. Die Oberfläche ordnet Name, Modellauswahl und Prompt: Zuerst den Namen eingeben, dann eines der nutzbaren Modelle wählen, danach den Prompt prüfen. Nach der Modellwahl füllt der Assistent einen editierbaren Standard-Prompt vor; es wird kein Modell aufgerufen, um ihn zu erzeugen. Nur nutzbare Modelle erscheinen als Knöpfe; fehlt ein nutzbares Modell, verweist der Schritt auf Schritt 2.
+
+Technische Angaben setzt Vibe fest und zeigt sie nicht als Optionen: Der Agent wird als primärer Agent (`mode: primary`) mit vollem Schreib- und Shell-Recht und vollständiger Subagenten-Freigabe (`subagent * allow`) angelegt und erhält die Rolle `vibe`. Der Schritt ist Pflicht; erst ein globaler Agent mit Rolle `vibe` und Modell gilt als erledigt. `GET`/`POST /api/setup/vibe_agent` liefern Status und nutzbare Modelle und prüfen Name, Modell und vorhandene Namen vor dem Schreiben; `POST /api/setup` kann den Schritt für Skripte weiterhin überspringen.
+
+Ist bereits ein Vibe-Agent eingerichtet, zeigt der Assistent ihn nur an. Änderungen an Name, Modell oder Prompt erfolgen über die Agentenverwaltung.
 
 ### Systemcheck
 
@@ -176,7 +184,7 @@ Der Schritt bindet die Ordner ein, in denen deine Git-Projekte liegen. Unter dem
 
 ### Fertig: die nächsten Schritte
 
-Der Abschluss „Fertig“ ist erledigt, sobald die vier Pflichtschritte erledigt oder übersprungen sind. Darunter stehen die optionalen nächsten Schritte als vier Knöpfe: „Erstes Projekt“, „Erstes Arbeitspaket“, „Erste Agenten“ und „Erstes Team“. Jeder Knopf startet eine eigene geführte Tour durch die jeweilige Ansicht. „Erstes Arbeitspaket“ ist erst bedienbar, wenn ein Projekt vorhanden ist; der Knopf nennt den Grund in seinem Titel. Die Touren sind reine Oberflächenhilfen: Sie senden keine Anfrage, schreiben nichts und starten keinen Lauf. Ein Sprachwechsel baut ihre Texte neu auf.
+Der Abschluss „Fertig“ ist erledigt, sobald die fünf Pflichtschritte erledigt oder übersprungen sind. Darunter stehen die optionalen nächsten Schritte als vier Knöpfe: „Erstes Projekt“, „Erstes Arbeitspaket“, „Erste Agenten“ und „Erstes Team“. Jeder Knopf startet eine eigene geführte Tour durch die jeweilige Ansicht. „Erstes Arbeitspaket“ ist erst bedienbar, wenn ein Projekt vorhanden ist; der Knopf nennt den Grund in seinem Titel. Die Touren sind reine Oberflächenhilfen: Sie senden keine Anfrage, schreiben nichts und starten keinen Lauf. Ein Sprachwechsel baut ihre Texte neu auf.
 
 Darunter steht „Demo ansehen“ mit einer Erklärung: Der Knopf legt das schreibgeschützte Demo-Projekt an oder öffnet es und startet sofort die geführte Demo-Tour – ein zusätzlicher Klick auf „Tour starten“ ist nicht nötig.
 
@@ -525,7 +533,7 @@ Dokumentation steht in `docs/GLOSSARY.md`.
 | Verifikation und Gate | Automatische Prüfungen, die bestanden sein müssen, bevor ein Paket als fertig gilt. |
 | MCP | Eine Schnittstelle, über die Agenten zusätzliche Werkzeuge nutzen können. |
 | Sandbox | Eine Schutzgrenze, die dem Agenten nur das Schreiben in erlaubten Ordnern erlaubt. |
-| Einrichtungsassistent | Der geführte Erststart unter `#/setup` mit fünf Schritten vom Systemcheck bis zum Abschluss „Fertig“ samt optionalen nächsten Schritten. |
+| Einrichtungsassistent | Der geführte Erststart unter `#/setup` mit sechs Schritten vom Systemcheck bis zum Abschluss „Fertig“ samt optionalen nächsten Schritten. |
 | OAuth-Token | Ein zeitlich begrenztes Anmelde-Token eines Anbieters oder von OpenCode. Es liegt außerhalb des Repositories und erscheint nie in Logs oder Kommandozeilenargumenten. |
 | Workspace | Der Ordner, in dem Vibe Einstellungen und Laufzeitdaten ablegt. Er ist von den Projektquellen getrennt. |
 | Pull Request und Merge | Der Vorschlag, die Änderung zu übernehmen, und die tatsächliche Übernahme. |

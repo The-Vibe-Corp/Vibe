@@ -253,6 +253,28 @@ class SetupI18nCoverageTest(unittest.TestCase):
         self.assertNotEqual(de[hint], en[hint],
                             "Der Sperrhinweis ist nicht übersetzt")
 
+    def test_vibe_agent_step_and_panel_labels_are_bilingual(self):
+        """GH-339: Der neue Pflichtschritt und seine Formularfelder DE/EN.
+
+        Die Registerkarte heißt auf Deutsch ``Vibe-Agent`` und auf Englisch
+        ``Vibe agent``; Name, Prompt, Anlegen-Knopf und die optional
+        eingeklappte Modellliste tragen eigene Übersetzungen.
+        """
+        en, de = _setup_extend_entries()
+        expected = {
+            "Vibe-Agent": "Vibe agent",
+            "Name des Vibe-Agenten": "Vibe agent name",
+            "Prompt für den Vibe-Agenten": "Prompt for the vibe agent",
+            "Vibe-Agent anlegen": "Create vibe agent",
+            "Modelle (optional)": "Models (optional)",
+        }
+        for key, english in expected.items():
+            with self.subTest(key=key):
+                self.assertIn(key, de, "Deutscher Schlüssel fehlt: " + key)
+                self.assertIn(key, en, "Englischer Schlüssel fehlt: " + key)
+                self.assertEqual(key, de[key])
+                self.assertEqual(english, en[key])
+
     def test_no_translation_value_is_empty(self):
         """Precondition: keys present in both setup dictionaries.
 

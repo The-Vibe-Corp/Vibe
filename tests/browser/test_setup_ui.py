@@ -33,8 +33,10 @@ from playwright.sync_api import sync_playwright  # noqa: E402
 REPO = Path(__file__).resolve().parents[2]
 WEB = REPO / "bin" / "vibe-web.py"
 
-# GH-341: vier Pflichtschritte plus der optionale Abschlussschritt.
-STEP_IDS = ("systemcheck", "opencode", "security", "workspace", "finish")
+# GH-339: fünf Pflichtschritte (seit GH-339 mit dem Vibe-Agenten) plus der
+# Abschlussschritt.
+STEP_IDS = ("systemcheck", "opencode", "vibe_agent", "security", "workspace",
+            "finish")
 FAKE_VERSION = "9.8.7"
 
 # Die Attrappe ist ab Startup im PATH, liefert aber nur dann eine Version,
@@ -544,30 +546,34 @@ class SetupUIBase(unittest.TestCase):
             "Die Startseite leitete nach dem Neuladen erneut nach #/setup um")
         self.assert_no_page_errors()
 
-    def test_five_tabs_keyboard_navigation_and_visible_focus(self):
+    def test_six_tabs_keyboard_navigation_and_visible_focus(self):
         """Vorbedingung: Assistent geöffnet.
 
         Aktion: Tablist prüfen und mit Home/ArrowRight/ArrowLeft/End navigieren.
-        Erwartung: fünf Tabs in Vertragsreihenfolge mit ``finish`` am Ende, ein
-        ausgewählter Tab mit roving tabindex, Pfeiltasten/Home/End übernehmen
-        Fokus und Auswahl, der Fokus ist sichtbar.
+        Erwartung: sechs Tabs in Vertragsreihenfolge mit dem Vibe-Agenten an
+        Position 3 und ``finish`` am Ende, ein ausgewählter Tab mit roving
+        tabindex, Pfeiltasten/Home/End übernehmen Fokus und Auswahl, der Fokus
+        ist sichtbar.
         """
         self.open_setup()
         tablist = self.page.locator(
             "[role='tablist'][data-nv-setup-steps]")
         self.assertEqual(1, tablist.count(), "Die Tabliste fehlt")
         tabs = self.tabs()
-        self.assertEqual(5, tabs.count(), "Es gibt nicht fünf Schritt-Tabs")
+        self.assertEqual(6, tabs.count(), "Es gibt nicht sechs Schritt-Tabs")
         self.assertEqual(
             list(STEP_IDS),
             tabs.evaluate_all(
                 "nodes => nodes.map(node => node.getAttribute('data-nv-step'))"),
             "Die Reihenfolge der Schritte entspricht nicht dem Vertrag")
-        selected = [index for index in range(5)
+        self.assertEqual(
+            "vibe_agent", tabs.nth(2).get_attribute("data-nv-step"),
+            "Der Vibe-Agent steht nicht an Position 3")
+        selected = [index for index in range(6)
                     if tabs.nth(index).get_attribute("aria-selected") == "true"]
         self.assertEqual(1, len(selected),
                          "Es ist nicht genau ein Tab ausgewählt")
-        for index in range(5):
+        for index in range(6):
             self.assertEqual(
                 "0" if index == selected[0] else "-1",
                 tabs.nth(index).get_attribute("tabindex"),
@@ -607,13 +613,15 @@ class SetupUIBase(unittest.TestCase):
 
         self.page.keyboard.press("End")
         self.wait_until(
-            lambda: tabs.nth(4).get_attribute("aria-selected") == "true",
+            lambda: tabs.nth(5).get_attribute("aria-selected") == "true",
             message="End wählte nicht den letzten Schritt")
-        self.assertTrue(self.focus_info(tabs.nth(4))["active"],
+        self.assertTrue(self.focus_info(tabs.nth(5))["active"],
                         "End setzte den Fokus nicht auf den letzten Tab")
-        self.assertEqual("finish", tabs.nth(4).get_attribute("data-nv-step"))
-        self.assertIn("Finish", tabs.nth(4).inner_text() or "",
+        self.assertEqual("finish", tabs.nth(5).get_attribute("data-nv-step"))
+        self.assertIn("Finish", tabs.nth(5).inner_text() or "",
                       "Der Abschlussschritt ist nicht englisch beschriftet")
+        self.assertIn("Vibe agent", tabs.nth(2).inner_text() or "",
+                      "Der Vibe-Agent ist nicht englisch beschriftet")
 
         self.page.keyboard.press("Home")
         self.wait_until(
@@ -840,14 +848,16 @@ class OpencodeStepUITest(SetupUIBase):
             "[data-nv-opencode-status] [data-state],"
             " [data-nv-opencode-status-item][data-state]")
 
-    def test_opencode_step_walks_a_to_d_to_e_to_f_with_consent(self):
+    def test_opencode_step_walks_a_to_d_to_f_and_keeps_the_model_list_optional(self):
         """Vorbedingung: leerer OpenCode-Schritt, DE, 1400 x 900 px.
 
-        Aktion: Installationszustimmung, Schlüssel speichern, freies Modell
-        wählen, Testanfrage öffnen. Erwartung: A -> D -> E -> F, ein
-        Zustimmungsdialog, fremde Anbieter modelle ausgegraut und kein
-        Modellaufruf ohne Zustimmung. Fehlerfall: ein Zwischenzustand wird
-        übersprungen oder die Testanfrage startet sofort.
+        Aktion: Installationszustimmung, Schlüssel speichern, dann die
+        eingeklappte optionale Modellliste öffnen und ein freies Modell wählen.
+        Erwartung: A -> D -> F bereits ohne Modellwahl (``model.selected``
+        leer, Modellliste im Payload), die Liste ist standardmäßig
+        eingeklappt, fremde Anbieter sind darin ausgegraut und die Testanfrage
+        startet ohne Zustimmung nicht. Fehlerfall: der frühere Blocker E
+        ("Wähle ein Modell") oder eine Pflichtauswahl vor F.
         """
         # GH-292: Der frühere Run-Knopf verlangte zusätzlich ein Projekt. Seit
         # GH-340 startet der Assistent keinen Lauf mehr; das Projekt bleibt
@@ -882,14 +892,36 @@ class OpencodeStepUITest(SetupUIBase):
         self.find(*self.SECRET_INPUT).fill(secret)
         self.find(*self.SAVE_KEY).click()
         self.wait_until(
-            lambda: self.opencode_state().get("state") == "E",
-            message="Nach dem Speichern des Schlüssels wurde E nicht erreicht")
+            lambda: self.opencode_state().get("state") == "F",
+            message="Nach dem Speichern des Schlüssels wurde F nicht erreicht")
+        ready = self.opencode_state()
+        self.assertEqual("", ready["model"]["selected"],
+                         "F verlangt weiterhin eine Modellwahl")
+        self.assertIn(OC_FREE_MODEL, [row["id"] for row in ready["models"]],
+                      "Die Modellliste fehlt im F-Payload")
         panel_text = self.page.locator(
             "[role='tabpanel'][data-nv-setup-panel]").inner_text()
         self.assertNotIn(secret, panel_text)
         self.assertNotIn(secret, json.dumps(self.opencode_state(), ensure_ascii=False))
-        self.assert_no_setup_run_controls()  # E: Zugang da, aber kein Modell
+        self.assertNotIn("Wähle ein Modell", panel_text,
+                         "Der frühere Modell-Blocker ist noch sichtbar")
+        self.assert_no_setup_run_controls()  # F: bereit ohne Modellwahl
 
+        # Die Modellliste ist optional und standardmäßig eingeklappt; erst
+        # der Schalter macht die Zeilen sichtbar.
+        section = self.page.locator("[data-nv-opencode-models-section]")
+        self.assertEqual(1, section.count(), "Die Modellliste fehlt")
+        self.assertFalse(section.is_visible(),
+                         "Die optionale Modellliste ist nicht eingeklappt")
+        toggle = self.find("[data-nv-opencode-models-toggle]",
+                           "button:has-text('Modelle')",
+                           "button:has-text('Models')")
+        toggle.click()
+        row = self.find(
+            "[data-nv-opencode-model-row]:has-text('%s')" % OC_FREE_MODEL,
+            "tr:has-text('%s')" % OC_FREE_MODEL,
+        )
+        self.assertTrue(row.is_visible(), "Die Modellliste öffnete sich nicht")
         foreign = self.find(
             "[data-nv-opencode-model-row]:has-text('%s')" % OC_FOREIGN_MODEL,
             "tr:has-text('%s')" % OC_FOREIGN_MODEL,
@@ -903,12 +935,8 @@ class OpencodeStepUITest(SetupUIBase):
             or foreign.get_attribute("data-state") in ("warn", "disabled"),
             "Das Modell eines fremden Anbieters ist nicht ausgegraut: "
             + repr(foreign_state))
-        self.find(
-            "[data-nv-opencode-model-row]:has-text('%s')" % OC_FREE_MODEL,
-            "tr:has-text('%s')" % OC_FREE_MODEL,
-        )
 
-        # Die Oberfläche übernimmt die E-Antwort asynchron; eine sofortige
+        # Die Oberfläche übernimmt die F-Antwort asynchron; eine sofortige
         # Klickfolge würde noch im vorherigen POST-Busy-Zustand landen.
         self.page.wait_for_timeout(750)
         self.find(
@@ -918,8 +946,8 @@ class OpencodeStepUITest(SetupUIBase):
         self.page.wait_for_timeout(500)
         self.wait_until(
             lambda: self.opencode_state().get("state") == "F",
-            message="Nach der Modellwahl wurde F nicht erreicht")
-        self.assert_no_setup_run_controls()  # F: bereit, trotzdem kein Run im Assistenten
+            message="Nach der optionalen Modellwahl wurde F nicht beibehalten")
+        self.assert_no_setup_run_controls()
 
         self.find(*self.TEST_REQUEST).click()
         dialog_text = self.find(*self.CONSENT).inner_text()
@@ -1054,8 +1082,9 @@ class VaultBootstrapUITest(SetupUIBase):
 
         Aktion: „Tresorschlüssel anlegen“, Schlüssel eintragen und speichern.
         Erwartung: Speichern ist zunächst deaktiviert, nach dem Anlegen aktiv,
-        der Schlüssel landet verschlüsselt im Tresor (Zustand E). Fehlerfall:
-        der Erststart endet wieder in einer deaktivierten Schaltfläche.
+        der Schlüssel landet verschlüsselt im Tresor und der Schritt ist ohne
+        Modellwahl bereit (F). Fehlerfall: der Erststart endet wieder in einer
+        deaktivierten Schaltfläche oder im früheren Modell-Blocker E.
         """
         self.create_project_on_disk()
         self.post_language("de")
@@ -1083,8 +1112,8 @@ class VaultBootstrapUITest(SetupUIBase):
         self.find(*self.SECRET_INPUT).fill(secret)
         self.find(*self.SAVE_KEY).click()
         self.wait_until(
-            lambda: self.opencode_state().get("state") == "E",
-            message="Nach dem Speichern des Schlüssels wurde E nicht erreicht")
+            lambda: self.opencode_state().get("state") == "F",
+            message="Nach dem Speichern des Schlüssels wurde F nicht erreicht")
         self.assertNotIn(secret, (self.state_dir / "keys.json").read_text(
             encoding="utf-8"))
         self.assert_no_page_errors()
@@ -1135,7 +1164,7 @@ class ProviderCatalogUITest(SetupUIBase):
     test_language_switch_changes_visible_texts_and_keeps_progress = None
     test_no_horizontal_page_scroll_at_390px_in_de_and_en = None
     test_opencode_version_is_detected_without_access = None
-    test_five_tabs_keyboard_navigation_and_visible_focus = None
+    test_six_tabs_keyboard_navigation_and_visible_focus = None
     test_skipped_step_is_visible_and_survives_reload = None
 
     CATALOG = {

@@ -30,8 +30,9 @@ if str(SRC) not in sys.path:
 from vibe import vibe_paths  # noqa: E402
 from vibe import vibe_setup  # noqa: E402
 
-# GH-341: Die vier Pflichtschritte; ``finish`` fasst sie als Abschluss zusammen.
-REQUIRED_STEP_IDS = ("systemcheck", "opencode", "security", "workspace")
+# GH-339: Der Vibe-Agent ist ein eigener Pflichtschritt; ``finish`` fasst die
+# Pflichtschritte als Abschluss zusammen.
+REQUIRED_STEP_IDS = ("systemcheck", "opencode", "vibe_agent", "security", "workspace")
 STEP_IDS = REQUIRED_STEP_IDS + ("finish",)
 STEP_STATES = ("open", "done", "skipped", "error", "waiting")
 
@@ -147,13 +148,14 @@ class SetupFixture(unittest.TestCase):
 class StepStateTest(SetupFixture):
     """Zustandsberechnung je Schritt aus injizierten Probes."""
 
-    def test_constants_match_the_five_step_contract(self):
+    def test_constants_match_the_six_step_contract(self):
         self.assertEqual(STEP_IDS, tuple(vibe_setup.STEP_IDS))
         self.assertEqual(STEP_STATES, tuple(vibe_setup.STEP_STATES))
         self.assertEqual(
-            ("systemcheck", "opencode", "security", "workspace", "finish"),
+            ("systemcheck", "opencode", "vibe_agent", "security", "workspace",
+             "finish"),
             tuple(vibe_setup.STEP_IDS),
-            "Der Vertrag endet mit dem Abschlussschritt statt Projekt/Paket")
+            "Der Vibe-Agent folgt direkt auf OpenCode und vor der Sicherheit")
 
     def test_each_required_step_reports_injected_state_code_and_params(self):
         for step_id in REQUIRED_STEP_IDS:
@@ -193,8 +195,8 @@ class StepStateTest(SetupFixture):
             self.assertIn(key, result)
         self.assertTrue(result["ok"])
         self.assertEqual(STEP_IDS, tuple(step["id"] for step in result["steps"]))
-        self.assertEqual(5, result["total"])
-        self.assertEqual(5, result["done"])
+        self.assertEqual(6, result["total"])
+        self.assertEqual(6, result["done"])
         self.assertEqual("done", _step(result, "finish")["state"])
 
     def test_state_does_not_write_a_progress_file(self):
@@ -248,7 +250,7 @@ class DetectionTest(SetupFixture):
 
 
 class FinishStepTest(SetupFixture):
-    """GH-341: ``finish`` bündelt die vier Pflichtschritte als Abschluss."""
+    """GH-341: ``finish`` bündelt die Pflichtschritte als Abschluss."""
 
     FINISH_READY_MESSAGE = (
         "Die Pflichtschritte sind erledigt. "
@@ -270,12 +272,13 @@ class FinishStepTest(SetupFixture):
         self.assertEqual("finish", result["steps"][-1]["id"])
 
     def test_finish_stays_open_while_a_required_step_is_open_waiting_or_error(self):
-        for state in ("open", "waiting", "error"):
-            with self.subTest(state=state):
-                finish, _result = self.finish_state(
-                    workspace=_probe(state, code="workspace_" + state))
-                self.assertEqual("open", finish["state"])
-                self.assertNotEqual("finish_ready", finish["code"])
+        for step_id in ("workspace", "vibe_agent"):
+            for state in ("open", "waiting", "error"):
+                with self.subTest(step=step_id, state=state):
+                    finish, _result = self.finish_state(
+                        **{step_id: _probe(state, code=step_id + "_" + state)})
+                    self.assertEqual("open", finish["state"])
+                    self.assertNotEqual("finish_ready", finish["code"])
 
     def test_finish_is_done_when_required_steps_are_done_or_skipped(self):
         open_probes = _probes()
@@ -349,6 +352,45 @@ class PersistenceTest(SetupFixture):
         self.assertEqual("done", _step(fresh, "security")["state"])
         self.assertEqual("done", _step(fresh, "opencode")["state"])
         self.assertTrue(_is_iso_timestamp(_step(fresh, "security")["updated"]))
+
+    def test_old_five_step_progress_still_loads_and_new_step_stays_open(self):
+        """GH-339: Eine Datei aus dem Vertrag ohne ``vibe_agent`` bleibt gültig.
+
+        Alte Einträge (samt entfernter ``project``/``package``-Schritte) werden
+        übernommen, soweit sie aktuellen Schritten entsprechen; der neue
+        Pflichtschritt startet offen und blockiert den Abschluss.
+        """
+        body = {
+            "schema": vibe_setup.SCHEMA,
+            "steps": {
+                "workspace": {"state": "skipped",
+                              "updated": "2026-01-01T00:00:00+00:00"},
+                "project": {"state": "done",
+                            "updated": "2026-01-01T00:00:00+00:00"},
+                "package": {"state": "done",
+                            "updated": "2026-01-01T00:00:00+00:00"},
+            },
+            "opencode_version": "1.2.3",
+            "seen": True,
+            "updated": "2026-01-01T00:00:00+00:00",
+            "sandbox_consent": None,
+            "cards": {},
+        }
+        self.progress_file().write_text(
+            json.dumps({**body, "checksum": vibe_setup._checksum(body)}),
+            encoding="utf-8",
+        )
+
+        loaded = vibe_setup.load_progress(paths=self.paths)
+        self.assertFalse(loaded["conflict"])
+        self.assertEqual("skipped", loaded["steps"]["workspace"]["state"])
+        self.assertNotIn("project", loaded["steps"])
+        self.assertNotIn("package", loaded["steps"])
+
+        result = vibe_setup.state(paths=self.paths, probes=_probes())
+        self.assertEqual("open", _step(result, "vibe_agent")["state"])
+        self.assertEqual("skipped", _step(result, "workspace")["state"])
+        self.assertEqual("open", _step(result, "finish")["state"])
 
 
 class ConflictTest(SetupFixture):
@@ -679,12 +721,12 @@ class SetupApiTest(unittest.TestCase):
         data = json.loads(body)
         for key in ("ok", "steps", "total", "conflict", "first_run"):
             self.assertIn(key, data)
-        self.assertEqual(5, data["total"])
-        self.assertEqual(5, len(data["steps"]))
+        self.assertEqual(6, data["total"])
+        self.assertEqual(6, len(data["steps"]))
         self.assertEqual(
             list(STEP_IDS),
             [step["id"] for step in data["steps"]],
-            "GET /api/setup liefert nicht die fünf Schritte in Vertragsreihenfolge")
+            "GET /api/setup liefert nicht die sechs Schritte in Vertragsreihenfolge")
 
     def test_post_sync_succeeds_with_token(self):
         status, body = self.request("POST", "/api/setup", {"action": "sync"})
@@ -693,7 +735,7 @@ class SetupApiTest(unittest.TestCase):
         data = json.loads(body)
         self.assertTrue(data["ok"], body)
         self.assertIn("message", data)
-        self.assertEqual(5, len(data["steps"]))
+        self.assertEqual(6, len(data["steps"]))
         self.assertTrue((self.data / "setup.json").exists())
 
     def test_post_setup_rejects_unknown_step(self):
@@ -727,6 +769,23 @@ class SetupApiTest(unittest.TestCase):
                 error = json.loads(body)["error"]
                 self.assertEqual("unknown_step", error["code"])
                 self.assertTrue(error["message"])
+
+    def test_post_setup_can_skip_vibe_agent_for_scripts(self):
+        """GH-339: Die API darf den Pflichtschritt weiterhin überspringen.
+
+        Die Oberfläche zeigt keinen Skip-Knopf; Skripte und Tests können den
+        Schritt aber wie jeden anderen über ``POST /api/setup`` überspringen.
+        """
+        status, body = self.request(
+            "POST", "/api/setup", {"action": "skip", "step": "vibe_agent"}
+        )
+        self.assertEqual(200, status, body)
+        self.assertTrue(json.loads(body)["ok"], body)
+
+        status, body = self.request("GET", "/api/setup")
+        self.assertEqual(200, status, body)
+        steps = {step["id"]: step for step in json.loads(body)["steps"]}
+        self.assertEqual("skipped", steps["vibe_agent"]["state"], steps["vibe_agent"])
 
     def test_post_setup_can_skip_finish_and_keeps_it_skipped(self):
         status, body = self.request(

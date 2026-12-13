@@ -32,7 +32,7 @@ class _GH292SetupBase(setup_ui.SetupUIBase):
     test_language_switch_changes_visible_texts_and_keeps_progress = None
     test_no_horizontal_page_scroll_at_390px_in_de_and_en = None
     test_opencode_version_is_detected_without_access = None
-    test_five_tabs_keyboard_navigation_and_visible_focus = None
+    test_six_tabs_keyboard_navigation_and_visible_focus = None
     test_skipped_step_is_visible_and_survives_reload = None
 
     def setUp(self):
@@ -1048,7 +1048,7 @@ class OnboardingControlsUITest(_GH292SetupBase):
     def test_setup_has_no_skip_reset_or_run_controls_in_de_and_en(self):
         """Vorbedingung: Assistent in DE und EN, 390 px.
 
-        Aktion: alle fünf Schritte öffnen. Erwartung: weder die Selektoren
+        Aktion: alle sechs Schritte öffnen. Erwartung: weder die Selektoren
         noch die Beschriftungen der entfernten Knöpfe ``Run starten``,
         ``Überspringen`` und ``Zurücksetzen`` erscheinen irgendwo im
         Assistenten; es gibt kein horizontales Scrollen. Fehlerfall: ein
@@ -1247,7 +1247,8 @@ class FinishTutorialUITest(_GH292SetupBase):
         """Vorbedingung: alte Links ``#/setup/project`` und ``#/setup/package``.
 
         Aktion: beide Hashes direkt oeffnen. Erwartung: der Assistent rendert
-        mit fuenf Tabs ohne JavaScript-Fehler; die frueheren Schritte muessen
+        mit den sechs Schritten des aktuellen Vertrags (``vibe_agent`` an
+        Position 3) ohne JavaScript-Fehler; die frueheren Schritte muessen
         nicht mehr existieren.
         """
         self.boot()
@@ -1259,11 +1260,21 @@ class FinishTutorialUITest(_GH292SetupBase):
                     state="visible", timeout=25000)
                 self.page.locator("[data-nv-setup]").wait_for(
                     state="visible", timeout=20000)
+                tabs = self.page.locator(
+                    "[role='tablist'][data-nv-setup-steps] "
+                    "[role='tab'][data-nv-step]")
                 self.assertEqual(
-                    5, self.page.locator(
-                        "[role='tablist'][data-nv-setup-steps] "
-                        "[role='tab'][data-nv-step]").count(),
-                    "Der alte Hash rendert nicht die fuenf Schritte")
+                    len(setup_ui.STEP_IDS), tabs.count(),
+                    "Der alte Hash rendert nicht die sechs Schritte")
+                self.assertEqual(
+                    list(setup_ui.STEP_IDS),
+                    tabs.evaluate_all(
+                        "nodes => nodes.map(node => "
+                        "node.getAttribute('data-nv-step'))"),
+                    "Der alte Hash rendert nicht die Vertragsreihenfolge")
+                self.assertEqual(
+                    "vibe_agent", tabs.nth(2).get_attribute("data-nv-step"),
+                    "Der Vibe-Agent steht nicht an Position 3")
         self.assert_no_page_errors()
 
     def test_finish_options_are_labeled_and_workpackage_requires_a_project(self):

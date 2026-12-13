@@ -333,12 +333,26 @@ class ProbeStateTest(OpencodeFixture):
         self.assertEqual(FREE_MODEL, result["model"]["selected"])
         self.assertEqual("coder", result["model"]["source"])
 
-    def test_ready_without_model_reports_state_e(self):
-        """Vorbedingung: Zugang da, aber kein Modell auf Rollen/Team gesetzt."""
-        result = self.state(auth_list=lambda *a, **k: AuthResult(["opencode"]))
+    def test_ready_without_a_selected_model_reports_state_f(self):
+        """GH-339: Ein verbundener Anbieter genügt; das Modell blockiert nicht.
 
-        self.assertEqual("E", result["state"])
-        self.assertEqual("model_missing", result["state_code"])
+        Vorbedingung: lesbare Version, Anbieter verbunden, kein Modell gewählt,
+        aber eine nutzbare Modellliste. Erwartung: Zustand F/"ready",
+        ``model.selected`` bleibt leer und die Liste bleibt im Payload
+        verfügbar. Fehlerfall: der frühere Blocker ``E``/``model_missing``.
+        """
+        result = self.state(
+            auth_list=lambda *a, **k: AuthResult(["opencode"]),
+            models_state=lambda *a, **k: _models_state(
+                [FREE_MODEL], {FREE_MODEL: _detail(preis="frei")}
+            ),
+        )
+
+        self.assertEqual("F", result["state"])
+        self.assertEqual("ready", result["state_code"])
+        self.assertEqual("", result["model"]["selected"])
+        self.assertEqual([FREE_MODEL], [row["id"] for row in result["models"]])
+        self.assertNotEqual("model_missing", result["state_code"])
 
     def test_empty_auth_list_has_no_connected_provider(self):
         """Vorbedingung: ``opencode auth list`` liefert eine leere Liste."""
