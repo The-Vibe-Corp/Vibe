@@ -801,7 +801,6 @@ NV.views.setup = function setup(context, token) {
   var state = null;
   var tabs = {};
   var loading = false;
-  var pendingSync = null;
   var opencode = null;
   var opencodeLoading = false;
   var opencodeError = '';
@@ -856,9 +855,6 @@ NV.views.setup = function setup(context, token) {
   var projectGuideError = '';
   /* Erstes Arbeitspaket. */
   var packageBusy = false;
-  /* Run. */
-  var runErrorState = null;
-  var runBusy = false;
   /* GH-297: Übergangskarten. ``guides`` hält die Serverkarten je Id; der
      Fortschritt bleibt ausschließlich serverseitig. */
   var guides = null;
@@ -884,30 +880,6 @@ NV.views.setup = function setup(context, token) {
   var panel = el('section', {class: 'nv-card nv-setup-panel', role: 'tabpanel',
     id: 'nv-setup-panel', 'data-nv-setup-panel': '', tabindex: '0',
     'aria-labelledby': 'nv-setup-tab-' + selected});
-  var run = el('button', {class: 'nv-btn nv-primary', type: 'button',
-    'data-nv-setup-run': ''}, tr('Run starten'));
-  run.disabled = true;
-  var runHint = el('a', {class: 'nv-setup-run-hint',
-    'data-nv-setup-run-hint': '', 'data-nv-step': 'opencode',
-    href: '#/setup/opencode'},
-    tr('Zuerst Schritt 2 (OpenCode) einrichten.'));
-  var runNote = el('div', {class: 'nv-setup-run-note',
-    'data-nv-setup-run-explanation': ''},
-    el('p', {}, tr('Der Agent arbeitet in einem eigenen Arbeitsordner und Branch.')),
-    el('p', {}, tr('Die Prüfungen laufen automatisch gegen das Ergebnis.')),
-    el('p', {}, tr('Am Ende wird zusammengeführt – per Merge oder Pull Request.')));
-  var runError = el('div', {class: 'nv-form-error nv-setup-run-error',
-    'data-nv-setup-run-error': '', role: 'alert',
-    'aria-live': 'assertive', hidden: ''});
-  /* GH-295: Die Demo braucht weder OpenCode noch einen Anbieter. Der Knopf
-     steht deshalb immer neben dem eigentlichen Run und bleibt bedienbar,
-     auch wenn der Run-Schritt noch nicht eingerichtet ist. */
-  var demoOpen = el('button', {class: 'nv-btn nv-secondary', type: 'button',
-    'data-nv-demo-open': '', on: {click: function () {
-      if (window.NV && NV.demo) NV.demo.open();
-    }}}, tr('Demo ansehen'));
-  var runRow = el('div', {class: 'nv-setup-run'}, run, runHint, demoOpen);
-  var runArea = el('div', {class: 'nv-setup-run-area'}, runNote, runRow, runError);
 
   NV_SETUP_STEPS.forEach(function (id) {
     var tab = el('button', {class: 'nv-setup-step', type: 'button',
@@ -924,7 +896,7 @@ NV.views.setup = function setup(context, token) {
     title, progress,
     el('p', {class: 'nv-term-hint'}, tr('Begriffshilfe: '),
       NV.termOnce('harness')),
-    tablist, panel, runArea);
+    tablist, panel);
 
   function updateTabs() {
     NV_SETUP_STEPS.forEach(function (id) {
@@ -2172,7 +2144,6 @@ NV.views.setup = function setup(context, token) {
       parts.push(openCodeBanner('X', message
         ? bt(message) : tr('Der aktive Harness ist ungültig.')));
       parts.push(openCodeActions(openCodeRefreshButton()));
-      parts.push(setupFooter());
       panel.replaceChildren(openCodeWrap(data, parts));
       syncGuidePolling();
       return;
@@ -2180,7 +2151,6 @@ NV.views.setup = function setup(context, token) {
     parts = parts.concat(openCodeStateBody(data));
     var feedback = openCodeFeedbackNode();
     if (feedback) parts.push(feedback);
-    parts.push(setupFooter());
     panel.replaceChildren(openCodeWrap(data, parts));
     syncGuidePolling();
   }
@@ -2205,7 +2175,6 @@ NV.views.setup = function setup(context, token) {
     } finally {
       opencodeLoading = false;
       if (!NV.stale(token)) {
-        updateRun();
         if (selected === 'opencode') renderOpenCodePanel();
       }
     }
@@ -2221,7 +2190,6 @@ NV.views.setup = function setup(context, token) {
         opencodeFeedback = {kind: 'error', message: openCodeErrorMessage(answer)};
         if (answer && answer.state && typeof answer.state === 'object') {
           opencode = answer.state;
-          updateRun();
         }
         if (selected === 'opencode') renderOpenCodePanel();
         toast(opencodeFeedback.message);
@@ -2231,7 +2199,6 @@ NV.views.setup = function setup(context, token) {
         opencode = answer.state;
         opencodeError = '';
         if (answer.state.state !== 'D') keyDraft = '';
-        updateRun();
       } else {
         await loadOpenCode();
       }
@@ -2367,7 +2334,6 @@ NV.views.setup = function setup(context, token) {
         if (groupRows.length) parts.push(nvDoctorGroup(group, groupRows));
       });
     }
-    parts.push(setupFooter());
     panel.replaceChildren(el('div', {class: 'nv-systemcheck', 'data-nv-systemcheck': ''},
       parts));
     syncGuidePolling();
@@ -2532,7 +2498,6 @@ NV.views.setup = function setup(context, token) {
           on: {click: function () { NV.navigate('#/setup/workspace'); }}},
           tr('Weiter'))));
     }
-    parts.push(setupFooter());
     panel.replaceChildren(el('div', {class: 'nv-opencode nv-security',
       'data-nv-security': ''}, parts));
   }
@@ -2614,7 +2579,7 @@ NV.views.setup = function setup(context, token) {
     }
   }
 
-  /* ---------- GH-292: gemeinsame Projektliste und Run ---------- */
+  /* ---------- GH-292: gemeinsame Projektliste für Projekt und Paket ---------- */
   function ensureSelectedProject() {
     var names = projects.map(function (row) {
       return String((row && row.name) || '');
@@ -2627,81 +2592,6 @@ NV.views.setup = function setup(context, token) {
 
   function selectedProjectName() {
     return ensureSelectedProject();
-  }
-
-  function drawRunError() {
-    runError.replaceChildren();
-    if (!runErrorState) {
-      runError.setAttribute('hidden', '');
-      return;
-    }
-    runError.removeAttribute('hidden');
-    runError.append(el('p', {}, runErrorState.message));
-    if (runErrorState.project) {
-      runError.append(el('a', {class: 'nv-opencode-link',
-        'data-nv-run-settings': '',
-        href: '#/project/' + encodeURIComponent(runErrorState.project)
-          + '/settings'}, tr('Zu den Einstellungen')));
-    }
-  }
-
-  function showRunError(message, project) {
-    runErrorState = {message: message, project: String(project || '')};
-    drawRunError();
-  }
-
-  function clearRunError() {
-    runErrorState = null;
-    drawRunError();
-  }
-
-  function verificationError() {
-    return tr('Verifikation ist nicht konfiguriert. Setze VERIFY_PACKAGE oder VERIFY_FULL in .vibe/project.env.');
-  }
-
-  async function startRun() {
-    if (run.disabled || runBusy || NV.stale(token)) return;
-    var name = selectedProjectName();
-    if (!name) {
-      showRunError(tr('Kein Projekt vorhanden.'));
-      return;
-    }
-    runBusy = true;
-    try {
-      var detail = await api('/api/project?name=' + encodeURIComponent(name));
-      if (NV.stale(token)) return;
-      var verify = detail && detail.verify_scripts
-        && typeof detail.verify_scripts === 'object'
-        ? detail.verify_scripts : {};
-      if (verify.package_ok === false) {
-        showRunError(verificationError(), name);
-        return;
-      }
-      var answer = await api('/api/run', {name: name});
-      if (NV.stale(token)) return;
-      if (answer && answer.ok) {
-        clearRunError();
-        NV.navigate('#/project/' + encodeURIComponent(name) + '/output');
-        return;
-      }
-      var info = nvSetupErrorInfo(answer, null);
-      if (info.code === 'verify_not_configured') {
-        showRunError(verificationError(), name);
-      } else {
-        showRunError(nvSetupErrorMessage(answer, null, null, {}));
-      }
-    } catch (error) {
-      if (NV.stale(token) || (error && error.status === 403)) return;
-      var thrown = nvSetupErrorInfo(null, error);
-      if (thrown.code === 'verify_not_configured') {
-        showRunError(verificationError(), name);
-      } else {
-        showRunError(nvSetupErrorMessage(null, error, null, {}));
-      }
-    } finally {
-      runBusy = false;
-      if (!NV.stale(token)) updateRun();
-    }
   }
 
   async function loadMeta() {
@@ -2742,7 +2632,6 @@ NV.views.setup = function setup(context, token) {
     } finally {
       metaLoading = false;
       if (!NV.stale(token)) {
-        updateRun();
         if (selected === 'finish') renderFinishPanel();
       }
     }
@@ -3073,7 +2962,6 @@ NV.views.setup = function setup(context, token) {
       parts.push(create);
     }
     if (workspaceBrowserOpen) parts.push(renderWorkspaceBrowser());
-    parts.push(setupFooter());
     panel.replaceChildren(el('div', {class: 'nv-workspace',
       'data-nv-workspace': ''}, parts));
   }
@@ -3339,7 +3227,6 @@ NV.views.setup = function setup(context, token) {
     projectGuide = null;
     projectGuideError = '';
     if (selected === 'finish') renderFinishPanel();
-    updateRun();
   }
 
   function renderProjectFormCard() {
@@ -3523,7 +3410,6 @@ NV.views.setup = function setup(context, token) {
       'data-nv-package-project': '',
       on: {change: function () {
         selectedProject = projectSelect.value;
-        updateRun();
         if (selected === 'finish') renderFinishPanel();
       }}});
     projects.forEach(function (row) {
@@ -3702,22 +3588,7 @@ NV.views.setup = function setup(context, token) {
       parts.push(el('p', {class: 'nv-muted nv-setup-updated'},
         tr('Aktualisiert: {{date}}', {date: updated})));
     }
-    parts.push(el('div', {class: 'nv-setup-actions'},
-      el('button', {class: 'nv-btn', type: 'button', 'data-nv-setup-skip': '',
-        on: {click: function () { act('skip'); }}}, tr('Überspringen')),
-      el('button', {class: 'nv-btn nv-ghost', type: 'button',
-        'data-nv-setup-reset': '',
-        on: {click: function () { act('reset'); }}}, tr('Zurücksetzen'))));
     panel.replaceChildren.apply(panel, parts);
-  }
-
-  function setupFooter() {
-    return el('div', {class: 'nv-setup-actions nv-opencode-footer'},
-      el('button', {class: 'nv-btn', type: 'button', 'data-nv-setup-skip': '',
-        on: {click: function () { act('skip'); }}}, tr('Überspringen')),
-      el('button', {class: 'nv-btn nv-ghost', type: 'button',
-        'data-nv-setup-reset': '',
-        on: {click: function () { act('reset'); }}}, tr('Zurücksetzen')));
   }
 
   /* ---------- GH-341: Abschlussschritt mit vier optionalen Tutorials ----- */
@@ -3752,6 +3623,28 @@ NV.views.setup = function setup(context, token) {
     return node;
   }
 
+  function openDemoTour() {
+    if (!(window.NV && NV.demo && typeof NV.demo.open === 'function')) return;
+    var opened = NV.demo.open();
+    if (!opened || typeof opened.then !== 'function') return;
+    opened.then(function (result) {
+      if (!result || result.ok === false) return;
+      if (window.NV && NV.demo && typeof NV.demo.start === 'function') {
+        NV.demo.start();
+      }
+    });
+  }
+
+  function renderFinishDemo() {
+    var button = el('button', {class: 'nv-btn nv-secondary', type: 'button',
+      'data-nv-demo-open': '', on: {click: openDemoTour}}, tr('Demo ansehen'));
+    return el('div', {class: 'nv-finish-demo', 'data-nv-finish-demo': ''},
+      el('p', {class: 'nv-muted nv-finish-demo-text',
+        'data-nv-finish-demo-text': ''},
+        tr('Die Demo zeigt Vibe mit einem schreibgeschützten Beispielprojekt. Der Knopf öffnet das Demo-Projekt und startet direkt die geführte Tour.')),
+      button);
+  }
+
   function renderFinishPanel() {
     ensureSelectedProject();
     var entry = stepEntry('finish');
@@ -3782,6 +3675,7 @@ NV.views.setup = function setup(context, token) {
         'data-nv-finish-hint': ''},
         tr('Starte eine der geführten Touren oder lege direkt los.')),
       options,
+      renderFinishDemo(),
       projectCard()
     ];
     if (own) {
@@ -3791,7 +3685,6 @@ NV.views.setup = function setup(context, token) {
         'data-nv-first-package-hint': ''},
         tr('Zuerst ein Projekt anlegen.')));
     }
-    parts.push(setupFooter());
     panel.replaceChildren(el('div', {class: 'nv-setup-finish',
       'data-nv-finish': ''}, parts));
   }
@@ -3815,31 +3708,11 @@ NV.views.setup = function setup(context, token) {
     syncGuidePolling();
   }
 
-  function openCodeReady() {
-    var stepDone = stepEntry('opencode').state === 'done';
-    /* Fail closed: Ohne geladenen OpenCode-Zustand oder bei einem Ladefehler
-       bleibt Run deaktiviert. Nur C oder F gelten als bereit; der GH-289-
-       Schrittzustand allein genügt nicht. */
-    var overall = opencode ? String(opencode.state || '') : '';
-    return stepDone && !opencodeError && !!opencode
-      && (overall === 'F' || overall === 'C');
-  }
-
-  function updateRun() {
-    var ready = openCodeReady();
-    ensureSelectedProject();
-    /* GH-292: Ein Run braucht zusätzlich ein Projekt. Der OpenCode-Hinweis
-       bleibt unabhängig davon nur bei fehlender OpenCode-Bereitschaft sichtbar. */
-    run.disabled = !(ready && projects.length > 0);
-    runHint.hidden = ready;
-  }
-
   function renderData(payload) {
     state = payload && typeof payload === 'object' ? payload : {};
     setTx(progress, nvSetupProgress(state, false));
     updateTabs();
     updatePanel();
-    updateRun();
   }
 
   function selectStep(id, focus, updateHash) {
@@ -3860,7 +3733,6 @@ NV.views.setup = function setup(context, token) {
     });
     panel.setAttribute('aria-labelledby', 'nv-setup-tab-' + id);
     updatePanel();
-    updateRun();
     if (id === 'opencode') loadOpenCode();
     if (id === 'systemcheck') loadSystemcheck();
     if (id === 'security') loadSecurity();
@@ -3920,8 +3792,8 @@ NV.views.setup = function setup(context, token) {
 
   function refresh() {
     /* Der OpenCode-Zustand wird bei jedem Assistenten-Laden geholt, nicht nur
-       auf dem OpenCode-Tab. Sonst bliebe ``opencode`` auf dem Standard-Tab
-       null und Run könnte fälschlich allein über den GH-289-Schritt freigeben. */
+       auf dem OpenCode-Tab, damit der Schritt beim direkten Einstieg vollständig
+       ist. */
     var mountedGuide = guideMountedNow();
     var tasks = [syncOnce(), loadOpenCode(), loadMeta(), loadGuides().then(function () {
       if (NV.stale(token)) return;
@@ -3934,37 +3806,8 @@ NV.views.setup = function setup(context, token) {
     if (selected === 'systemcheck') tasks.push(loadSystemcheck());
     if (selected === 'security') tasks.push(loadSecurity());
     if (selected === 'workspace') tasks.push(loadRoots());
-    pendingSync = Promise.all(tasks);
-    return pendingSync;
+    return Promise.all(tasks);
   }
-
-  async function act(action) {
-    keyDraft = '';
-    installConsentOpen = false;
-    testConsentOpen = false;
-    if (pendingSync) {
-      try { await pendingSync; } catch (error) { /* syncOnce fängt selbst */ }
-    }
-    if (NV.stale(token)) return;
-    try {
-      var payload = await api('/api/setup', {action: action, step: selected});
-      if (NV.stale(token)) return;
-      if (payload && payload.ok !== false && Array.isArray(payload.steps)) {
-        renderData(payload);
-        return;
-      }
-      var fresh = await api('/api/setup');
-      if (!NV.stale(token)) renderData(fresh);
-    } catch (error) {
-      if (NV.stale(token) || (error && error.status === 403)) return;
-      toast(tr('Einrichtung konnte nicht geladen werden.'));
-    }
-  }
-
-  run.addEventListener('click', function () {
-    if (run.disabled) return;
-    startRun();
-  });
 
   document.getElementById('nv-main').replaceChildren(root);
   renderData(null);
@@ -4297,8 +4140,9 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Zuerst ein Projekt anlegen.': 'Create a project first.',
       'Die Pflichtschritte sind erledigt. Die nächsten Schritte sind optional.': 'The required steps are done. The next steps are optional.',
       'Starte eine der geführten Touren oder lege direkt los.': 'Start one of the guided tours or get started directly.',
+      'Die Demo zeigt Vibe mit einem schreibgeschützten Beispielprojekt. Der Knopf öffnet das Demo-Projekt und startet direkt die geführte Tour.': 'The demo shows Vibe with a read-only sample project. The button opens the demo project and starts the guided tour right away.',
       'Tutorial schließen': 'Close tutorial',
-      'Station {{n}} von {{total}}': 'Station {{n}} of {{total}}',
+      'Station {{n}} von {{total}}': 'Stop {{n}} of {{total}}',
       'Neues Projekt': 'New project',
       'Auf der Startseite legst du ein Projekt im Standardordner an. Name und Typ genügen für den Anfang.': 'Create a project in the default folder on the home page. A name and a type are enough to start.',
       'Projektname': 'Project name',
@@ -4631,6 +4475,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Zuerst ein Projekt anlegen.': 'Zuerst ein Projekt anlegen.',
       'Die Pflichtschritte sind erledigt. Die nächsten Schritte sind optional.': 'Die Pflichtschritte sind erledigt. Die nächsten Schritte sind optional.',
       'Starte eine der geführten Touren oder lege direkt los.': 'Starte eine der geführten Touren oder lege direkt los.',
+      'Die Demo zeigt Vibe mit einem schreibgeschützten Beispielprojekt. Der Knopf öffnet das Demo-Projekt und startet direkt die geführte Tour.': 'Die Demo zeigt Vibe mit einem schreibgeschützten Beispielprojekt. Der Knopf öffnet das Demo-Projekt und startet direkt die geführte Tour.',
       'Tutorial schließen': 'Tutorial schließen',
       'Station {{n}} von {{total}}': 'Station {{n}} von {{total}}',
       'Neues Projekt': 'Neues Projekt',

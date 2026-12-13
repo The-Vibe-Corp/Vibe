@@ -472,7 +472,6 @@ class SetupUIBase(unittest.TestCase):
             "[data-nv-setup] h1", "[data-nv-setup] h2",
             "[role='tab'][data-nv-step]", "[data-nv-setup-progress]",
             "[role='tabpanel'][data-nv-setup-panel]",
-            "[data-nv-setup-run]", "[data-nv-setup-skip]",
         )
         parts = []
         for selector in selectors:
@@ -496,6 +495,23 @@ class SetupUIBase(unittest.TestCase):
     def assert_no_page_errors(self):
         self.assertEqual([], self.page_errors,
                          "Die Oberfläche erzeugte JavaScript-Fehler")
+
+    def assert_no_setup_run_controls(self):
+        """Der Assistent bietet keinen Run-Start mehr an (GH-340).
+
+        Der Lauf startet nur noch in der Projektansicht; der frühere
+        Run-Bereich samt Hinweis und Fehlerzeile darf im Assistenten nicht
+        mehr auftauchen.
+        """
+        for selector in (
+                "[data-nv-setup-run]",
+                "[data-nv-setup-run-hint]",
+                "[data-nv-setup-run-error]",
+                "[data-nv-setup-run-explanation]",
+        ):
+            self.assertEqual(
+                0, self.page.locator(selector).count(),
+                "Der entfernte Run-Bereich erscheint weiterhin: " + selector)
 
     # ---------- Fälle ----------
 
@@ -639,20 +655,25 @@ class SetupUIBase(unittest.TestCase):
     def test_skipped_step_is_visible_and_survives_reload(self):
         """Vorbedingung: Assistent, Schritt 4 ist offen.
 
-        Aktion: ``Überspringen`` für ``workspace`` klicken und neu laden.
+        Aktion: ``workspace`` über die API überspringen (der Assistent bietet
+        seit GH-340 keinen ``Überspringen``-Knopf mehr) und neu laden.
         Erwartung: der Schritt zeigt sichtbar ``skipped`` und bleibt auch nach
         dem Neuladen im Serverzustand und in der Oberfläche übersprungen.
         """
+        status, body = self.post_setup("skip", "workspace")
+        self.assertEqual(200, status, body)
+        self.assertEqual(
+            "skipped", step_state(json.loads(body or "{}"), "workspace"),
+            "Der Server speicherte den Sprung nicht")
         self.open_setup()
         self.select_step("workspace")
-        self.page.locator("[data-nv-setup-skip]").click()
         self.wait_until(
             lambda: "skipped" in self.state_text("workspace")
             or "übersprungen" in self.state_text("workspace"),
             timeout=15, message="Der übersprungene Schritt zeigt keinen Status")
         self.assertEqual(
             "skipped", step_state(self.get_setup(), "workspace"),
-            "Der Server speicherte den Sprung nicht")
+            "Der Server verlor den Sprung")
 
         self.page.reload()
         self.page.locator("main#nv-main[data-nv-view='setup']").wait_for(
@@ -697,34 +718,18 @@ class SetupUIBase(unittest.TestCase):
             message="Die Arbeitspaket-Option blieb trotz Projekt gesperrt")
         self.assert_no_page_errors()
 
-    def test_opencode_version_is_detected_and_run_stays_disabled_without_access(self):
+    def test_opencode_version_is_detected_without_access(self):
         """Vorbedingung: Placeholder für ``opencode`` ohne echte Installation.
 
         Aktion: Assistent öffnen, dann Attrappen-Marker setzen und neu öffnen.
-        Erwartung: ohne opencode ist ``Run starten`` deaktiviert und verweist
-        auf Schritt 2; mit Version im PATH ist Schritt 2 ``done`` und die
-        Version gespeichert/angezeigt. Ohne Zugang und Modell bleibt der
-        OpenCode-Zustand D und ``Run starten`` weiter deaktiviert. Die
-        Aktivierung bei F gehört zum ON-2-Durchlauf.
+        Erwartung: ohne opencode bleibt Schritt 2 offen; mit Version im PATH
+        ist Schritt 2 ``done`` und die Version gespeichert/angezeigt. Ohne
+        Zugang und Modell bleibt der OpenCode-Zustand D. Der Assistent bietet
+        dabei keinen Run-Start mehr an (GH-340).
         """
         self.open_setup()
         self.select_step("opencode")
-        run = self.page.locator("[data-nv-setup-run]")
-        self.assertEqual(1, run.count(), "Der Run-Knopf fehlt")
-        self.assertTrue(run.is_disabled(),
-                        "Run starten ist ohne opencode bereits aktiviert")
-        hint = self.page.locator("[data-nv-setup-run-hint]")
-        self.assertEqual(1, hint.count(), "Der Hinweis zu Schritt 2 fehlt")
-        self.assertTrue(hint.is_visible(),
-                        "Der Hinweis zu Schritt 2 ist nicht sichtbar")
-        hint_text = " ".join((
-            hint.inner_text() or "",
-            hint.get_attribute("href") or "",
-            hint.get_attribute("data-nv-step") or "",
-        )).lower()
-        self.assertTrue(
-            "opencode" in hint_text or "2" in hint_text,
-            "Der Hinweis verweist nicht auf Schritt 2: " + repr(hint_text))
+        self.assert_no_setup_run_controls()
         self.assertNotEqual(
             "done", step_state(self.get_setup(), "opencode"),
             "Schritt 2 war ohne opencode bereits erledigt")
@@ -736,10 +741,7 @@ class SetupUIBase(unittest.TestCase):
         self.wait_server(
             lambda data: step_state(data, "opencode") == "done",
             timeout=15, message="Schritt 2 wurde nicht als erledigt erkannt")
-        self.wait_until(
-            lambda: run.is_disabled() and hint.is_visible(),
-            timeout=15,
-            message="Ohne Zugang/Modell darf Run starten nicht aktiv sein")
+        self.assert_no_setup_run_controls()
         status, opencode_body = self.request(
             "GET", "/api/setup/opencode", token=self.token)
         self.assertEqual(200, status, opencode_body)
@@ -770,9 +772,10 @@ class SetupUIBase(unittest.TestCase):
         Erwartung: alle sichtbaren Assistenten-Texte wechseln sofort, ohne
         Fortschritt zu verlieren; der Abschlussschritt heißt ``Fertig``.
         """
+        status, body = self.post_setup("skip", "workspace")
+        self.assertEqual(200, status, body)
         self.open_setup()
         self.select_step("workspace")
-        self.page.locator("[data-nv-setup-skip]").click()
         self.wait_until(
             lambda: "skipped" in self.state_text("workspace")
             or "übersprungen" in self.state_text("workspace"),
@@ -837,25 +840,6 @@ class OpencodeStepUITest(SetupUIBase):
             "[data-nv-opencode-status] [data-state],"
             " [data-nv-opencode-status-item][data-state]")
 
-    def assert_run_state(self, enabled):
-        """Run-Knopf und Hinweis müssen zum OpenCode-Zustand passen."""
-        run = self.page.locator("[data-nv-setup-run]")
-        hint = self.page.locator("[data-nv-setup-run-hint]")
-        self.assertEqual(1, run.count(), "Der Run-Knopf fehlt")
-        self.assertEqual(1, hint.count(), "Der Hinweis zu Schritt 2 fehlt")
-        self.wait_until(
-            lambda: run.is_disabled() != enabled,
-            timeout=15,
-            message="Run starten ist im falschen Zustand"
-            + (" nicht aktiviert" if enabled else " nicht deaktiviert"),
-        )
-        if enabled:
-            self.assertFalse(hint.is_visible(),
-                             "Der Hinweis zu Schritt 2 bleibt bei F sichtbar")
-        else:
-            self.assertTrue(hint.is_visible(),
-                            "Der Hinweis zu Schritt 2 fehlt ohne Zugang/Modell")
-
     def test_opencode_step_walks_a_to_d_to_e_to_f_with_consent(self):
         """Vorbedingung: leerer OpenCode-Schritt, DE, 1400 x 900 px.
 
@@ -865,9 +849,9 @@ class OpencodeStepUITest(SetupUIBase):
         Modellaufruf ohne Zustimmung. Fehlerfall: ein Zwischenzustand wird
         übersprungen oder die Testanfrage startet sofort.
         """
-        # GH-292: Der Run setzt zusätzlich ein Projekt voraus. Es bleibt bei
-        # A/D/E deaktiviert (OpenCode nicht bereit) und wird erst bei F mit
-        # vorhandenem Projekt aktiv.
+        # GH-292: Der frühere Run-Knopf verlangte zusätzlich ein Projekt. Seit
+        # GH-340 startet der Assistent keinen Lauf mehr; das Projekt bleibt
+        # dennoch nötig, damit F wie in der Praxis erreichbar ist.
         self.create_project_on_disk()
         self.post_language("de")
         self.open_setup()
@@ -892,7 +876,7 @@ class OpencodeStepUITest(SetupUIBase):
             message="Nach der Installation wurde Zustand D nicht erreicht")
         self.assertIn("OpenCode", self.page.locator(
             "[role='tabpanel'][data-nv-setup-panel]").inner_text())
-        self.assert_run_state(False)  # D: kein Zugang
+        self.assert_no_setup_run_controls()  # D: kein Zugang
 
         secret = "sk-" + "OP2E" + "Test" + "Key9876"
         self.find(*self.SECRET_INPUT).fill(secret)
@@ -904,7 +888,7 @@ class OpencodeStepUITest(SetupUIBase):
             "[role='tabpanel'][data-nv-setup-panel]").inner_text()
         self.assertNotIn(secret, panel_text)
         self.assertNotIn(secret, json.dumps(self.opencode_state(), ensure_ascii=False))
-        self.assert_run_state(False)  # E: Zugang da, aber kein Modell
+        self.assert_no_setup_run_controls()  # E: Zugang da, aber kein Modell
 
         foreign = self.find(
             "[data-nv-opencode-model-row]:has-text('%s')" % OC_FOREIGN_MODEL,
@@ -935,7 +919,7 @@ class OpencodeStepUITest(SetupUIBase):
         self.wait_until(
             lambda: self.opencode_state().get("state") == "F",
             message="Nach der Modellwahl wurde F nicht erreicht")
-        self.assert_run_state(True)  # F: bereit
+        self.assert_no_setup_run_controls()  # F: bereit, trotzdem kein Run im Assistenten
 
         self.find(*self.TEST_REQUEST).click()
         dialog_text = self.find(*self.CONSENT).inner_text()
@@ -987,16 +971,15 @@ class OpencodeStepUITest(SetupUIBase):
         self.assert_no_page_errors()
 
 
-    def test_run_button_on_default_setup_tab_requires_opencode_access(self):
+    def test_default_setup_tab_loads_opencode_state_without_run_controls(self):
         """Vorbedingung: OpenCode installiert, aber kein Zugang und kein Modell.
 
         Aktion: Assistent über das blanke ``#/setup`` öffnen, ohne den
-        OpenCode-Tab zu wählen. Erwartung: der OpenCode-Zustand wird trotzdem
-        geladen (Zustand D), ``Run starten`` bleibt deaktiviert und der
-        Hinweis auf Schritt 2 bleibt sichtbar. Gegenprobe: nach Zugang und
-        Modellwahl (Zustand F) ist der Knopf auch auf dem Standard-Tab aktiv
-        und der Hinweis verborgen. Fehlerfall: der Knopf ist ohne Zugang
-        aktiv oder die fail-closed-Prüfung greift nur auf dem OpenCode-Tab.
+        OpenCode-Tab zu wählen; danach Zugang und Modell per API herstellen.
+        Erwartung: der OpenCode-Zustand wird trotzdem geladen (erst D, dann F)
+        und der Assistent bietet an keiner Stelle einen Run-Start an.
+        Fehlerfall: der Zustand wird nur auf dem OpenCode-Tab geladen oder der
+        seit GH-340 entfernte Run-Bereich erscheint weiterhin.
         """
         self.ready_marker.write_text("ready", encoding="utf-8")
         responses = []
@@ -1017,14 +1000,8 @@ class OpencodeStepUITest(SetupUIBase):
             message="Der OpenCode-Zustand wurde beim Standard-Einstieg nicht geladen",
         )
         self.assertEqual("D", json.loads(responses[-1].text())["state"])
-        self.page.wait_for_timeout(500)  # UpdateRun nach dem Laden abwarten
-
-        run = self.page.locator("[data-nv-setup-run]")
-        hint = self.page.locator("[data-nv-setup-run-hint]")
-        self.assertTrue(run.is_disabled(),
-                        "Ohne Zugang/Modell darf Run starten nicht aktiv sein")
-        self.assertTrue(hint.is_visible(),
-                        "Der Hinweis auf Schritt 2 fehlt ohne Zugang")
+        self.page.wait_for_timeout(500)
+        self.assert_no_setup_run_controls()
 
         # Gegenprobe: Anmeldung und Modell per API herstellen, ohne
         # Testanfrage oder echten Modellaufruf.
@@ -1036,9 +1013,6 @@ class OpencodeStepUITest(SetupUIBase):
         self.assertEqual(200, status, body)
         self.assertEqual("F", json.loads(body)["state"]["state"])
 
-        # GH-292: Der Run braucht zusätzlich ein Projekt. Das Projekt wird
-        # vor dem erneuten Öffnen angelegt, damit die Neuberechnung der
-        # Projektliste nicht mit dem 2-Sekunden-Cache des Servers raced.
         self.create_project_on_disk()
         responses.clear()
         self.open_setup()
@@ -1049,15 +1023,8 @@ class OpencodeStepUITest(SetupUIBase):
         )
         self.assertEqual("F", json.loads(responses[-1].text())["state"])
         self.page.wait_for_timeout(500)
-
-        # Bei F und vorhandenem Projekt muss der Run aktiv sein; der
-        # OpenCode-Hinweis verschwindet.
-        self.wait_until(
-            lambda: not run.is_disabled(),
-            timeout=15,
-            message="Mit Zustand F und Projekt blieb Run starten deaktiviert")
-        self.assertFalse(hint.is_visible(),
-                         "Der Hinweis auf Schritt 2 muss bei F verschwinden")
+        # Auch bei F mit Projekt bleibt der Assistent ohne Run-Start.
+        self.assert_no_setup_run_controls()
         self.assert_no_page_errors()
 
 
@@ -1167,7 +1134,7 @@ class ProviderCatalogUITest(SetupUIBase):
     test_new_project_enables_the_workpackage_option_on_finish = None
     test_language_switch_changes_visible_texts_and_keeps_progress = None
     test_no_horizontal_page_scroll_at_390px_in_de_and_en = None
-    test_opencode_version_is_detected_and_run_stays_disabled_without_access = None
+    test_opencode_version_is_detected_without_access = None
     test_five_tabs_keyboard_navigation_and_visible_focus = None
     test_skipped_step_is_visible_and_survives_reload = None
 

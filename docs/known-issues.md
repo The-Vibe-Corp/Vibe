@@ -32,26 +32,25 @@ an accepted signature only for the named environment.
 
 ## Load-dependent unit flakes in the parallel full run
 
-- **Observation:** Two unchanged modules fail intermittently only under the
-  parallel `full` load, not in focused runs:
-  `tests.unit.test_output_view_api`
-  (`SubagentLivenessProjectionTest.test_child_on_second_session_page_is_found`,
-  `AssertionError`,
-  `sha256:125d26998f7354bdf83088292f109a62710ec7eefe0ce939fc25d906c52dd992`)
-  and `tests.unit.test_pause_after_package` (`OSError`,
+- **Observation:** `tests.unit.test_pause_after_package` still fails
+  intermittently only under the parallel `full` load, not in focused runs
+  (`OSError`,
   `sha256:ecf2a3481b626b9600d869237afa2fe2dcc4c4a3acfb8eaf1e73e6e3817dcc2f`,
   `[Errno 39] Directory not empty` while removing a `TemporaryDirectory`).
-- **Impact:** The `full` gate for the package worktree can report exit 7 even
-  when no changed module fails. The signatures are not in
+  The former GH-305 pagination flake
+  (`SubagentLivenessProjectionTest.test_child_on_second_session_page_is_found`)
+  is resolved: the synthetic child now starts after the run start, so the
+  run filter cannot drop it at a second boundary (GH-340).
+- **Impact:** The `full` gate for the package worktree can still report exit 7
+  when no changed module fails. The remaining signature is not in
   `tests/verify-baseline.json`.
-- **Evidence:** GH-305 pagination case: fails intermittently on the unchanged
-  baseline copy (2 of 3), one module rerun 1 of 80, next rerun 80 of 80.
-  `test_pause_after_package`: 16 of 16 twice in isolation and in four
-  concurrent copies. Both were observed in GH-341; the page-projection flake
-  was already accepted for GH-343 and the ENOTEMPTY class was observed there
-  for `test_ticket_feedback_processing`. See `docs/features/GH-341.md`.
-- **Next step:** Make the two cases deterministic or isolate their temporary
-  directories; do not add a baseline entry for a flaky unit test.
+- **Evidence:** `test_pause_after_package`: 16 of 16 twice in isolation and in
+  four concurrent copies; observed in GH-341, and the ENOTEMPTY class was
+  observed there for `test_ticket_feedback_processing`. The pagination case
+  passed 22 fresh processes and a complete `full` run after the GH-340 fix.
+  See `docs/features/GH-341.md` and `docs/features/GH-340.md`.
+- **Next step:** Make the remaining case deterministic or isolate its
+  temporary directory; do not add a baseline entry for a flaky unit test.
 
 ## Real-sandbox acceptance tests skip in nested environments
 

@@ -4533,7 +4533,14 @@ class SubagentLivenessProjectionTest(B14ApiFixture):
         Karte bleibt dauerhaft stehen.
         """
         target = "ses_page_120"
-        now_ms = int(time.time() * 1000)
+        # Bekannte Lastflackerei (docs/known-issues.md): Der Laufregister-
+        # Eintrag trägt ``started`` nur sekundengenau und die Liste zeigt nur
+        # Einträge des aktuellen Laufs. Mit ``now`` vor ``register_run()``
+        # fiel das Kind bei einem Sekundenwechsel aus diesem Filter — keine
+        # Pagination-Frage, sondern die Reihenfolge der Zeitstempel. Wie in
+        # ``write_state`` liegt die Erzeugung deshalb sicher nach dem
+        # Laufstart.
+        now_ms = (int(time.time()) + 5) * 1000
         sessions = [
             self.child(
                 times={"created": now_ms, "updated": now_ms},

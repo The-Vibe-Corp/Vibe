@@ -31,7 +31,7 @@ class _GH291SetupBase(setup_ui.SetupUIBase):
     test_new_project_enables_the_workpackage_option_on_finish = None
     test_language_switch_changes_visible_texts_and_keeps_progress = None
     test_no_horizontal_page_scroll_at_390px_in_de_and_en = None
-    test_opencode_version_is_detected_and_run_stays_disabled_without_access = None
+    test_opencode_version_is_detected_without_access = None
     test_five_tabs_keyboard_navigation_and_visible_focus = None
     test_skipped_step_is_visible_and_survives_reload = None
 

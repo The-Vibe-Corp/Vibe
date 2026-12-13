@@ -1,6 +1,18 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-340",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "bin/web/nova.css",
+    "docs/handbuch.md",
+    "docs/features/current/ui-shell.md",
+    "docs/features/GH-340.md"
+   ],
+   "datum": "2026-12-13",
+   "grund": "GH-340 (Ueberfluessige Knoepfe im Onboarding): Der Assistent zeigt keine Knoepfe Ueberspringen, Zuruecksetzen oder Run starten mehr und auch keinen Run-Hinweis oder Run-Fehlerbereich; POST /api/setup behaelt skip/reset fuer Skripte, Laeufe starten in der Projektansicht. Der neue Demo-Knopf mit Erklaerung steht nur im Abschlussschritt und startet nach dem Anlegen oder Oeffnen des Demo-Projekts sofort die gefuehrte Tour. Die doppelte englische Stationsueberschrift in nova-setup.js heisst jetzt Stop {{n}} of {{total}}, damit sie die Demo-Tour nicht mehr ueberschreibt. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-341",
    "dateien": [
     "bin/web/nova-setup.js",
@@ -3231,9 +3243,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 212145,
+   "bytes": 206853,
    "path": "bin/web/nova-setup.js",
-   "sha256": "b7f006af823c457805b71e5cb1fdc97ded30d6bfa56bced6756d006ea870be29"
+   "sha256": "3a2a9a3e13661e00014a0a75e124cac1ff23449c613ac1f842cb53def8fc18c6"
   },
   {
    "bytes": 40099,
@@ -3241,9 +3253,9 @@
    "sha256": "55de3a24ba48e7086b749f1b0bc3efffe4f95a66633dca00f3ed272e3eb0d4a1"
   },
   {
-   "bytes": 139433,
+   "bytes": 139118,
    "path": "bin/web/nova.css",
-   "sha256": "9219ca6f1990fe21ea69841ad1c45432bfc44044e0d7953cb61f31eef92bfefb"
+   "sha256": "5dbc591145419bd363d73204a7833868d43da86fbb9bc5898317fc35eb14b4a0"
   },
   {
    "bytes": 332,
