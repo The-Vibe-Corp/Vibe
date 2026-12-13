@@ -28,12 +28,25 @@ without a static sidebar.
 
 ## Setup assistant
 
-- `#/setup` (`ON-1`, `GH-289`) is a guided, reopenable five-step checklist from
-  a fresh installation to the finished setup: System check, OpenCode, Security
-  (sandbox), Development folder, and Finish (`GH-341`). The former *First
-  project* and *First work package* steps no longer exist; their forms and the
-  optional project guide live in the Finish step.
-- The Finish step is `done` once the four required steps are done or skipped;
+- `#/setup` (`ON-1`, `GH-289`) is a guided, reopenable six-step checklist from
+  a fresh installation to the finished setup: System check, OpenCode, Vibe agent,
+  Security (sandbox), Development folder, and Finish (`GH-339`, `GH-341`). The
+  former *First project* and *First work package* steps no longer exist; their
+  forms and the optional project guide live in the Finish step.
+- The Vibe agent step follows OpenCode and is required. It reports `done` only
+  when a global agent holds the `vibe` role and has a model. The panel orders
+  name, model choice, and prompt, offers only usable models as buttons, keeps
+  mode, permissions, and subagent grants out of the UI, and prefills an editable
+  default prompt once a model is chosen. The server writes `mode: primary`, the
+  full write/shell preset, and `subagent * allow`; `POST
+  /api/setup/vibe_agent` validates the name, the usable model, and existing
+  names before writing, and `GET` returns the uncached status plus only usable
+  models. No model is called (`GH-339`).
+- The OpenCode step no longer blocks on a model choice: a connected provider
+  suffices for state F/`ready`, and the model list stays in the payload. The
+  list is collapsed by default behind a visible *Modelle (optional)* toggle;
+  provider and key management remain available in F (`GH-339`).
+- The Finish step is `done` once the five required steps are done or skipped;
   it states *Die Pflichtschritte sind erledigt. Die nächsten Schritte sind
   optional.* A stored skip on Finish stays skipped. Four option buttons start
   guided, DOM-only tutorials on the target routes: *First project* (`#/home`),
@@ -58,7 +71,7 @@ without a static sidebar.
   `vibe_storage.write_text` (atomic replace, mode `0600`, embedded SHA-256
   checksum). It contains only `done`/`skipped` states, timestamps, the `seen`
   flag, and the detected OpenCode version - never credentials.
-- The Home view shows a progress card (`Einrichtung: n von 5 Schritten
+- The Home view shows a progress card (`Einrichtung: n von 6 Schritten
   erledigt`) with clickable step chips and the `Weiter einrichten` button; the
   existing dismiss control stays local (`nv-guide-dismissed`). Only the very
   first start (no progress file and no project) redirects to `#/setup`; the

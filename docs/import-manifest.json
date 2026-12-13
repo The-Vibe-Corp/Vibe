@@ -1,6 +1,23 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-339",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "src/vibe/vibe_setup.py",
+    "src/vibe/vibe_setup_opencode.py",
+    "src/vibe/vibe_setup_vibe_agent.py",
+    "src/vibe/vibe_web.py",
+    "scripts/setup-vibe.py",
+    "docs/handbuch.md",
+    "docs/features/current/ui-shell.md",
+    "docs/features/GH-339.md",
+    "docs/baseline.md"
+   ],
+   "datum": "2026-12-13",
+   "grund": "GH-339 (Vibe-Agent im Onboarding): Der Assistent hat sechs Schritte; zwischen OpenCode und Sicherheit liegt der Pflichtschritt Vibe-Agent. src/vibe/vibe_setup.py fuehrt den Schritt ein und leitet seinen Zustand aus Rolle und Modell des globalen Agenten ab. Das neue src/vibe/vibe_setup_vibe_agent.py liefert Status und ausschliesslich nutzbare Modelle und legt den Agenten mit fest gesetzten technischen Feldern an (mode: primary, volles Schreib-/Shell-Recht, subagent * allow, Rolle vibe); GET/POST /api/setup/vibe_agent in src/vibe/vibe_web.py validieren Name, Modell und vorhandene Namen vor dem Schreiben. In src/vibe/vibe_setup_opencode.py ist ein verbundener Anbieter bereit (Zustand F) und die Modellwahl optional; bin/web/nova-setup.js zeigt die Reihenfolge Name, Modell, Prompt, blendet technische Felder aus und fuellt den Prompt nach der Modellwahl aus einer editierbaren Vorlage vor, ohne ein Modell aufzurufen. Die Modellliste im OpenCode-Schritt ist eingeklappt. scripts/setup-vibe.py fuehrt das neue Modul in PACKAGE_FILES, damit eine Installation den Schritt mitkopiert; docs/baseline.md dokumentiert beide Routen. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-340",
    "dateien": [
     "bin/web/nova-setup.js",
@@ -3243,9 +3260,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 206853,
+   "bytes": 220845,
    "path": "bin/web/nova-setup.js",
-   "sha256": "3a2a9a3e13661e00014a0a75e124cac1ff23449c613ac1f842cb53def8fc18c6"
+   "sha256": "8372adbec0802c7168af996de91585d46c0cc199391ca04949917d9c1f56eff2"
   },
   {
    "bytes": 40099,
@@ -3278,9 +3295,9 @@
    "sha256": "9f317b2f8adaefc5763a28350baf5ec6f9502886e70133e233ad7a012ed9a881"
   },
   {
-   "bytes": 120822,
+   "bytes": 120914,
    "path": "scripts/setup-vibe.py",
-   "sha256": "157796501386d92d1d1ca38ab855cd4919755838a8bd777bad48063018f297d1"
+   "sha256": "c856d7f611e75bdf5c09804bfed99e6bf55157e62b41f9ef0320a7e56265cb80"
   },
   {
    "bytes": 377,
@@ -3483,14 +3500,19 @@
    "sha256": "307775f7e176d85b383610ad1c0fa1746737780158637683fdb94a63756f1405"
   },
   {
-   "bytes": 25490,
+   "bytes": 26688,
    "path": "src/vibe/vibe_setup.py",
-   "sha256": "a50c2c7be63f15df9c99bd2ffe444efb50d1ab61d52e7bdb410089aae65298f1"
+   "sha256": "034a46a95e5cd36e370185c3cb45d4e665937612b74bbc49b3942701c800fde4"
   },
   {
-   "bytes": 40336,
+   "bytes": 40434,
    "path": "src/vibe/vibe_setup_opencode.py",
-   "sha256": "2404ab8f5b4b0261597297adf506d08691f7603640d04538578e4268b78d6e56"
+   "sha256": "97ffdfb108a0cc77b93c1004109e472293515f960d5b7e15377a20652e8298a6"
+  },
+  {
+   "bytes": 6517,
+   "path": "src/vibe/vibe_setup_vibe_agent.py",
+   "sha256": "8530a40f90a0265fcdda2bbecddd76b7b06e4299d1c4d9f05fe5d51bf7f27c0f"
   },
   {
    "bytes": 31431,
@@ -3533,9 +3555,9 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "bytes": 188039,
+   "bytes": 188946,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "cf6d09c299c8cd3995f78c85cf32314c1bc35bd113c1f2727d66ae506fd572a5"
+   "sha256": "af3de076109b108ee0f367d208894e5dfbce61e33081d7bf3d15f3be8eadb8e9"
   },
   {
    "bytes": 359,

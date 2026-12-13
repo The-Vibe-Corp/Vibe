@@ -1,4 +1,4 @@
-/* ON-1 — Erststart-Assistent: fünf Schritte von der Installation bis zum
+/* ON-1 — Erststart-Assistent: sechs Schritte von der Installation bis zum
    Abschluss; der letzte Schritt bündelt die optionalen nächsten Schritte.
    Die Ansicht berechnet beim Öffnen den tatsächlichen
    Zustand neu (POST /api/setup {"action":"sync"}) und wiederholt das, sobald
@@ -9,12 +9,13 @@
    Zugangsdaten verlassen das maskierte Eingabefeld nur im POST-Body. */
 'use strict';
 
-var NV_SETUP_STEPS = ['systemcheck', 'opencode', 'security', 'workspace',
-  'finish'];
+var NV_SETUP_STEPS = ['systemcheck', 'opencode', 'vibe_agent', 'security',
+  'workspace', 'finish'];
 
 var NV_SETUP_STEP_NAMES = {
   systemcheck: 'Systemcheck',
   opencode: 'OpenCode',
+  vibe_agent: 'Vibe-Agent',
   security: 'Sicherheit (Sandbox)',
   workspace: 'Entwicklungsordner',
   finish: 'Fertig'
@@ -45,6 +46,9 @@ var NV_SETUP_CODE_MESSAGES = {
   opencode_unknown_version: 'OpenCode ist installiert; die Version ist unbekannt.',
   opencode_missing: 'OpenCode ist nicht installiert.',
   opencode_error: 'OpenCode konnte nicht geprüft werden: {{message}}',
+  vibe_agent_ready: 'Der Vibe-Agent ist eingerichtet.',
+  vibe_agent_missing: 'Noch kein Vibe-Agent eingerichtet.',
+  vibe_agent_model_missing: 'Dem Vibe-Agenten fehlt noch ein Modell.',
   security_ok: 'Die Sandbox (bubblewrap) ist verfügbar.',
   security_missing: 'Die Sandbox (bubblewrap) ist nicht installiert.',
   workspace_ok: 'Ein Entwicklungsordner ist eingebunden.',
@@ -60,6 +64,8 @@ var NV_SETUP_CODE_HINTS = {
   systemcheck_missing: 'Installiere die fehlenden Werkzeuge und prüfe erneut.',
   opencode_missing: 'Installiere OpenCode und prüfe diesen Schritt erneut.',
   opencode_error: 'OpenCode konnte nicht geprüft werden.',
+  vibe_agent_model_missing: 'Wähle im Vibe-Agent-Schritt ein Modell.',
+  vibe_agent_missing: 'Lege im Vibe-Agent-Schritt den zentralen Agenten an.',
   security_missing: 'Installiere bubblewrap, damit Agenten in der Sandbox laufen.',
   workspace_missing: 'Binde den Ordner mit deinen Projekten ein.',
   project_missing: 'Lege ein Projekt an oder öffne ein vorhandenes.',
@@ -117,6 +123,11 @@ var NV_OPENCODE_ERRORS = {
 };
 
 var NV_OPENCODE_HANDBOOK = 'https://github.com/The-Vibe-Corp/Vibe/blob/main/docs/handbuch.md';
+
+/* GH-339: editierbarer Standardtext; der Server schreibt denselben Gedanken,
+   wenn ein Skript einen leeren Prompt sendet. */
+var NV_VIBE_AGENT_DEFAULT_PROMPT =
+  'Du bist der zentrale Vibe-Agent. Du planst Aufgaben, koordinierst Subagenten und prüfst Ergebnisse, bevor du sie meldest.';
 
 /* GH-297: Übergangskarten. Titel, Schritte und Erklärungen kommen aus
    ``GET /api/guides`` (Datenpakete je Sprache); hier stehen nur Gerüsttexte,
@@ -807,6 +818,14 @@ NV.views.setup = function setup(context, token) {
   var opencodeFeedback = null;
   var opencodeBusy = false;
   var selectedProvider = 'opencode';
+  /* GH-339: optionale Modellliste im OpenCode-Schritt, standardmäßig zu. */
+  var opencodeModelsOpen = false;
+  /* GH-339: Vibe-Agent-Schritt. ``draft`` erhält Eingaben ohne Neuaufbau. */
+  var vibeAgent = null;
+  var vibeAgentLoading = false;
+  var vibeAgentError = '';
+  var vibeAgentBusy = false;
+  var vibeAgentDraft = {name: '', model: '', prompt: ''};
   var installConsentOpen = false;
   var testConsentOpen = false;
   var noKeyOpen = false;
@@ -1447,7 +1466,7 @@ NV.views.setup = function setup(context, token) {
   function openCodeContinueButton() {
     return el('button', {class: 'nv-btn nv-primary', type: 'button',
       'data-nv-opencode-continue': '',
-      on: {click: function () { NV.navigate('#/setup/security'); }}}, tr('Weiter'));
+      on: {click: function () { NV.navigate('#/setup/vibe_agent'); }}}, tr('Weiter'));
   }
 
   function openCodeHandbookLink(label, anchor) {
@@ -1922,6 +1941,23 @@ NV.views.setup = function setup(context, token) {
     return section;
   }
 
+  /* GH-339: Die Modellliste ist optional und standardmäßig eingeklappt.
+     Der sichtbare Schalter trägt den Hinweis „optional“; die Zeilen selbst
+     bleiben unverändert die bestehende Tabelle. */
+  function openCodeModelSection(data) {
+    var toggle = el('button', {class: 'nv-btn nv-ghost', type: 'button',
+      'data-nv-opencode-models-toggle': '',
+      'aria-expanded': opencodeModelsOpen ? 'true' : 'false',
+      on: {click: function () {
+        opencodeModelsOpen = !opencodeModelsOpen;
+        renderOpenCodePanel();
+      }}}, tr('Modelle (optional)'));
+    var section = openCodeModelTable(data);
+    if (!opencodeModelsOpen) section.hidden = true;
+    return el('div', {class: 'nv-opencode-section',
+      'data-nv-opencode-models-optional': ''}, toggle, section);
+  }
+
   function openCodeTestProvider(data) {
     var model = data.model && typeof data.model === 'object' ? data.model : {};
     var provider = String(model.provider || '');
@@ -2034,6 +2070,16 @@ NV.views.setup = function setup(context, token) {
     }
     if (overall === 'F') {
       var status = openCodeStatusValues(data);
+      var readySummary = status.model.value
+        ? tr('Bereit: OpenCode {{version}} mit {{provider}} und Modell {{model}}.', {
+            version: status.installed.value,
+            provider: status.access.value,
+            model: status.model.value
+          })
+        : tr('Bereit: OpenCode {{version}} mit {{provider}}. Die Modellwahl ist optional.', {
+            version: status.installed.value,
+            provider: status.access.value
+          });
       var fNodes = [
         el('div', {class: 'nv-opencode-ready', 'data-nv-opencode-ready': ''},
           el('p', {class: 'nv-opencode-ready-title'},
@@ -2042,16 +2088,20 @@ NV.views.setup = function setup(context, token) {
             ' ',
             tr(NV_OPENCODE_STATE_MESSAGES.F)),
           el('p', {class: 'nv-opencode-ready-summary',
-            'data-nv-opencode-ready-summary': ''},
-            tr('Bereit: OpenCode {{version}} mit {{provider}} und Modell {{model}}.', {
-              version: status.installed.value,
-              provider: status.access.value,
-              model: status.model.value
-            })))
+            'data-nv-opencode-ready-summary': ''}, readySummary))
       ];
       var fHints = Array.isArray(data.hints) ? data.hints : [];
       if (fHints.indexOf('oauth_sandbox') !== -1) fNodes.push(openCodeOauthNote());
       fNodes.push(guideCardNode('provider'));
+      /* GH-339: Auch im bereiten Zustand bleiben Anbieterwechsel und
+         Schlüsselverwaltung erreichbar; die Modellwahl ist davon unabhängig. */
+      fNodes.push(openCodeProviderExplorer(data));
+      fNodes.push(openCodeProviderCards(openCodeProviderList(data)));
+      var fVault = data.vault && typeof data.vault === 'object' ? data.vault : {};
+      var fVaultRows = openCodeVaultSection(data);
+      if (fVaultRows) fNodes.push(fVaultRows);
+      if (!fVault.available) fNodes.push(openCodeVaultMissingNote());
+      fNodes.push(openCodeKeyForm(data));
       fNodes.push(openCodeActions(
         el('button', {class: 'nv-btn', type: 'button',
           'data-nv-opencode-test-auth': '',
@@ -2071,7 +2121,7 @@ NV.views.setup = function setup(context, token) {
       } else if (fHints.indexOf('version_assumed') !== -1) {
         fNodes.push(openCodeBanner('C', tr(NV_OPENCODE_HINT_MESSAGES.version_assumed)));
       }
-      fNodes.push(openCodeModelTable(data));
+      fNodes.push(openCodeModelSection(data));
       fNodes.push(openCodeActions(openCodeRefreshButton(),
         openCodeContinueButton()));
       return fNodes;
@@ -2302,6 +2352,179 @@ NV.views.setup = function setup(context, token) {
         output: answer.output || ''};
     }
     if (selected === 'opencode') renderOpenCodePanel();
+  }
+
+  /* ---------- GH-339: Vibe-Agent ---------- */
+  function vibeAgentDefaultPrompt() {
+    return String(tr(NV_VIBE_AGENT_DEFAULT_PROMPT));
+  }
+
+  function vibeAgentStatusText(current) {
+    if (current && current.configured) {
+      return tr('Vibe-Agent „{{name}}“ ist eingerichtet.',
+        {name: String(current.name || '')});
+    }
+    return tr('Noch kein Vibe-Agent eingerichtet.');
+  }
+
+  function renderVibeAgentPanel() {
+    if (!vibeAgent) {
+      var pending = [el('h2', {}, tr('Vibe-Agent'))];
+      if (vibeAgentError) {
+        pending.push(openCodeAlert(vibeAgentError));
+      } else {
+        pending.push(el('p', {class: 'nv-muted',
+          'data-nv-vibe-agent-loading': ''}, tr('Lade Vibe-Agent …')));
+      }
+      panel.replaceChildren.apply(panel, pending);
+      syncGuidePolling();
+      return;
+    }
+    var parts = [el('h2', {}, tr('Vibe-Agent'))];
+    if (vibeAgentError) parts.push(openCodeAlert(vibeAgentError));
+    var data = vibeAgent || {};
+    var current = data.vibe_agent && typeof data.vibe_agent === 'object'
+      ? data.vibe_agent : {};
+    var agentModels = Array.isArray(data.models) ? data.models : [];
+    var configured = !!current.configured;
+    var state = configured ? 'done' : 'open';
+    parts.push(el('p', {class: 'nv-setup-state'},
+      el('span', {class: 'nv-pill nv-setup-pill', 'data-state': state},
+        nvSetupStateLabel(state))));
+    parts.push(el('p', {class: 'nv-setup-message',
+      'data-nv-vibe-agent-status': '', 'data-state': state},
+      vibeAgentStatusText(current)));
+    parts.push(el('p', {class: 'nv-muted'}, tr('Der Vibe-Agent ist der zentrale Agent für alle Projekte. Modus, Rechte und Subagenten-Freigaben setzt Vibe automatisch.')));
+
+    var nameInput = el('input', {type: 'text', 'data-nv-vibe-agent-name': '',
+      autocomplete: 'off'});
+    nameInput.value = vibeAgentDraft.name;
+    nameInput.disabled = configured;
+    nameInput.addEventListener('input', function () {
+      vibeAgentDraft.name = nameInput.value;
+    });
+    parts.push(el('label', {class: 'nv-setup-field'},
+      el('span', {}, tr('Name des Vibe-Agenten')), nameInput));
+
+    var modelsBlock = el('div', {class: 'nv-opencode-section',
+      'data-nv-vibe-agent-models': ''},
+      el('p', {class: 'nv-setup-field-label'}, tr('Modell auswählen')));
+    if (!agentModels.length) {
+      modelsBlock.append(el('p', {class: 'nv-muted',
+        'data-nv-vibe-agent-no-models': ''},
+        tr('Keine nutzbaren Modelle. Richte zuerst den OpenCode-Schritt ein.')));
+      modelsBlock.append(el('a', {class: 'nv-opencode-link',
+        href: '#/setup/opencode'}, tr('Zum OpenCode-Schritt')));
+    } else {
+      var modelRow = el('div', {class: 'nv-opencode-actions'});
+      agentModels.forEach(function (row) {
+        if (!row || !row.id) return;
+        var id = String(row.id);
+        var selected = id === vibeAgentDraft.model;
+        var button = el('button', {class: 'nv-btn' + (selected ? ' nv-primary' : ''),
+          type: 'button', 'data-nv-vibe-agent-model': id,
+          'aria-pressed': selected ? 'true' : 'false',
+          on: {click: function () { chooseVibeAgentModel(id); }}}, id);
+        if (configured) button.disabled = true;
+        modelRow.append(button);
+      });
+      modelsBlock.append(modelRow);
+    }
+    parts.push(modelsBlock);
+
+    var promptInput = el('textarea', {'data-nv-vibe-agent-prompt': ''});
+    promptInput.value = vibeAgentDraft.prompt;
+    promptInput.disabled = !vibeAgentDraft.model || configured;
+    promptInput.addEventListener('input', function () {
+      vibeAgentDraft.prompt = promptInput.value;
+    });
+    parts.push(el('label', {class: 'nv-setup-field'},
+      el('span', {}, tr('Prompt für den Vibe-Agenten')), promptInput));
+
+    var create = el('button', {class: 'nv-btn nv-primary', type: 'button',
+      'data-nv-vibe-agent-create': '',
+      on: {click: function () { createVibeAgent(); }}},
+      tr('Vibe-Agent anlegen'));
+    create.disabled = configured || vibeAgentBusy || !agentModels.length;
+    parts.push(el('div', {class: 'nv-opencode-actions'}, create));
+
+    panel.replaceChildren(el('div', {class: 'nv-vibe-agent',
+      'data-nv-vibe-agent': ''}, parts));
+    syncGuidePolling();
+  }
+
+  function chooseVibeAgentModel(model) {
+    if (vibeAgentBusy) return;
+    vibeAgentDraft.model = String(model || '');
+    if (!vibeAgentDraft.prompt.trim()) {
+      vibeAgentDraft.prompt = vibeAgentDefaultPrompt();
+    }
+    renderVibeAgentPanel();
+  }
+
+  async function loadVibeAgent() {
+    if (NV.stale(token) || vibeAgentLoading) return;
+    vibeAgentLoading = true;
+    try {
+      var payload = await api('/api/setup/vibe_agent');
+      if (NV.stale(token)) return;
+      if (payload && payload.ok !== false) {
+        vibeAgent = payload;
+        vibeAgentError = '';
+        var current = payload.vibe_agent && typeof payload.vibe_agent === 'object'
+          ? payload.vibe_agent : {};
+        if (current.configured) {
+          vibeAgentDraft.name = String(current.name || '');
+          vibeAgentDraft.model = String(current.model || '');
+        }
+      } else {
+        vibeAgentError = tr('Vibe-Agent konnte nicht geladen werden.');
+      }
+    } catch (error) {
+      if (NV.stale(token) || (error && error.status === 403)) return;
+      vibeAgentError = tr('Vibe-Agent konnte nicht geladen werden.');
+    } finally {
+      vibeAgentLoading = false;
+      if (!NV.stale(token) && selected === 'vibe_agent') renderVibeAgentPanel();
+    }
+  }
+
+  async function createVibeAgent() {
+    if (vibeAgentBusy || NV.stale(token)) return;
+    var nameInput = panel.querySelector('[data-nv-vibe-agent-name]');
+    var promptInput = panel.querySelector('[data-nv-vibe-agent-prompt]');
+    var body = {
+      name: nameInput ? String(nameInput.value) : vibeAgentDraft.name,
+      model: vibeAgentDraft.model,
+      prompt: promptInput ? String(promptInput.value) : vibeAgentDraft.prompt
+    };
+    if (!body.model) {
+      toast(tr('Bitte zuerst ein Modell wählen.'));
+      return;
+    }
+    vibeAgentBusy = true;
+    try {
+      var answer = await api('/api/setup/vibe_agent', body);
+      if (NV.stale(token)) return;
+      if (!answer || answer.ok === false) {
+        var message = answer && answer.error && answer.error.message
+          ? String(answer.error.message) : '';
+        toast(message || tr('Der Vibe-Agent konnte nicht angelegt werden.'));
+        return;
+      }
+      vibeAgentDraft.name = String(answer.name || body.name);
+      vibeAgentDraft.model = String((answer.vibe_agent || {}).model || body.model);
+      vibeAgent = {ok: true, vibe_agent: answer.vibe_agent || {},
+        models: Array.isArray(answer.models) ? answer.models
+          : (vibeAgent && Array.isArray(vibeAgent.models) ? vibeAgent.models : [])};
+      await syncOnce();
+    } catch (error) {
+      if (NV.stale(token) || (error && error.status === 403)) return;
+      toast(tr('Der Vibe-Agent konnte nicht angelegt werden.'));
+    } finally {
+      vibeAgentBusy = false;
+      if (!NV.stale(token) && selected === 'vibe_agent') renderVibeAgentPanel();
+    }
   }
 
   /* ---------- GH-291: Systemcheck ---------- */
@@ -3698,6 +3921,7 @@ NV.views.setup = function setup(context, token) {
 
   function updatePanel() {
     if (selected === 'opencode') renderOpenCodePanel();
+    else if (selected === 'vibe_agent') renderVibeAgentPanel();
     else if (selected === 'systemcheck') renderSystemcheckPanel();
     else if (selected === 'security') renderSecurityPanel();
     else if (selected === 'workspace') renderWorkspacePanel();
@@ -3725,6 +3949,7 @@ NV.views.setup = function setup(context, token) {
       keyDraft = '';
       installConsentOpen = false;
       testConsentOpen = false;
+      opencodeModelsOpen = false;
     }
     NV_SETUP_STEPS.forEach(function (other) {
       var on = other === id;
@@ -3734,6 +3959,7 @@ NV.views.setup = function setup(context, token) {
     panel.setAttribute('aria-labelledby', 'nv-setup-tab-' + id);
     updatePanel();
     if (id === 'opencode') loadOpenCode();
+    if (id === 'vibe_agent') loadVibeAgent();
     if (id === 'systemcheck') loadSystemcheck();
     if (id === 'security') loadSecurity();
     if (id === 'workspace') loadRoots();
@@ -3804,6 +4030,7 @@ NV.views.setup = function setup(context, token) {
       renderCurrentGuideHost();
     })];
     if (selected === 'systemcheck') tasks.push(loadSystemcheck());
+    if (selected === 'vibe_agent') tasks.push(loadVibeAgent());
     if (selected === 'security') tasks.push(loadSecurity());
     if (selected === 'workspace') tasks.push(loadRoots());
     return Promise.all(tasks);
@@ -4161,7 +4388,28 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Teams': 'Teams',
       'Teams bündeln mehrere Agenten für ein Projekt.': 'Teams group several agents for a project.',
       'Neues Team': 'New team',
-      'Mit „Neues Team“ stellst du eine Gruppe von Agenten zusammen.': 'With “New team” you assemble a group of agents.'
+      'Mit „Neues Team“ stellst du eine Gruppe von Agenten zusammen.': 'With “New team” you assemble a group of agents.',
+      'Vibe-Agent': 'Vibe agent',
+      'Name des Vibe-Agenten': 'Vibe agent name',
+      'Prompt für den Vibe-Agenten': 'Prompt for the vibe agent',
+      'Vibe-Agent anlegen': 'Create vibe agent',
+      'Modelle (optional)': 'Models (optional)',
+      'Modell auswählen': 'Choose model',
+      'Keine nutzbaren Modelle. Richte zuerst den OpenCode-Schritt ein.': 'No usable models. Set up the OpenCode step first.',
+      'Zum OpenCode-Schritt': 'Go to the OpenCode step',
+      'Der Vibe-Agent ist der zentrale Agent für alle Projekte. Modus, Rechte und Subagenten-Freigaben setzt Vibe automatisch.': 'The vibe agent is the central agent for all projects. Vibe sets mode, permissions and subagent grants automatically.',
+      'Lade Vibe-Agent …': 'Loading vibe agent …',
+      'Vibe-Agent konnte nicht geladen werden.': 'The vibe agent could not be loaded.',
+      'Vibe-Agent „{{name}}“ ist eingerichtet.': 'Vibe agent “{{name}}” is set up.',
+      'Noch kein Vibe-Agent eingerichtet.': 'No vibe agent is set up yet.',
+      'Bitte zuerst ein Modell wählen.': 'Choose a model first.',
+      'Der Vibe-Agent konnte nicht angelegt werden.': 'The vibe agent could not be created.',
+      'Der Vibe-Agent ist eingerichtet.': 'The vibe agent is set up.',
+      'Dem Vibe-Agenten fehlt noch ein Modell.': 'The vibe agent is missing a model.',
+      'Wähle im Vibe-Agent-Schritt ein Modell.': 'Choose a model in the vibe agent step.',
+      'Lege im Vibe-Agent-Schritt den zentralen Agenten an.': 'Create the central agent in the vibe agent step.',
+      'Bereit: OpenCode {{version}} mit {{provider}}. Die Modellwahl ist optional.': 'Ready: OpenCode {{version}} with {{provider}}. Model selection is optional.',
+      'Du bist der zentrale Vibe-Agent. Du planst Aufgaben, koordinierst Subagenten und prüfst Ergebnisse, bevor du sie meldest.': 'You are the central vibe agent. You plan tasks, coordinate subagents and review results before reporting them.'
     },
     de: {
       'Einrichtung': 'Einrichtung',
@@ -4496,7 +4744,28 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Teams': 'Teams',
       'Teams bündeln mehrere Agenten für ein Projekt.': 'Teams bündeln mehrere Agenten für ein Projekt.',
       'Neues Team': 'Neues Team',
-      'Mit „Neues Team“ stellst du eine Gruppe von Agenten zusammen.': 'Mit „Neues Team“ stellst du eine Gruppe von Agenten zusammen.'
+      'Mit „Neues Team“ stellst du eine Gruppe von Agenten zusammen.': 'Mit „Neues Team“ stellst du eine Gruppe von Agenten zusammen.',
+      'Vibe-Agent': 'Vibe-Agent',
+      'Name des Vibe-Agenten': 'Name des Vibe-Agenten',
+      'Prompt für den Vibe-Agenten': 'Prompt für den Vibe-Agenten',
+      'Vibe-Agent anlegen': 'Vibe-Agent anlegen',
+      'Modelle (optional)': 'Modelle (optional)',
+      'Modell auswählen': 'Modell auswählen',
+      'Keine nutzbaren Modelle. Richte zuerst den OpenCode-Schritt ein.': 'Keine nutzbaren Modelle. Richte zuerst den OpenCode-Schritt ein.',
+      'Zum OpenCode-Schritt': 'Zum OpenCode-Schritt',
+      'Der Vibe-Agent ist der zentrale Agent für alle Projekte. Modus, Rechte und Subagenten-Freigaben setzt Vibe automatisch.': 'Der Vibe-Agent ist der zentrale Agent für alle Projekte. Modus, Rechte und Subagenten-Freigaben setzt Vibe automatisch.',
+      'Lade Vibe-Agent …': 'Lade Vibe-Agent …',
+      'Vibe-Agent konnte nicht geladen werden.': 'Vibe-Agent konnte nicht geladen werden.',
+      'Vibe-Agent „{{name}}“ ist eingerichtet.': 'Vibe-Agent „{{name}}“ ist eingerichtet.',
+      'Noch kein Vibe-Agent eingerichtet.': 'Noch kein Vibe-Agent eingerichtet.',
+      'Bitte zuerst ein Modell wählen.': 'Bitte zuerst ein Modell wählen.',
+      'Der Vibe-Agent konnte nicht angelegt werden.': 'Der Vibe-Agent konnte nicht angelegt werden.',
+      'Der Vibe-Agent ist eingerichtet.': 'Der Vibe-Agent ist eingerichtet.',
+      'Dem Vibe-Agenten fehlt noch ein Modell.': 'Dem Vibe-Agenten fehlt noch ein Modell.',
+      'Wähle im Vibe-Agent-Schritt ein Modell.': 'Wähle im Vibe-Agent-Schritt ein Modell.',
+      'Lege im Vibe-Agent-Schritt den zentralen Agenten an.': 'Lege im Vibe-Agent-Schritt den zentralen Agenten an.',
+      'Bereit: OpenCode {{version}} mit {{provider}}. Die Modellwahl ist optional.': 'Bereit: OpenCode {{version}} mit {{provider}}. Die Modellwahl ist optional.',
+      'Du bist der zentrale Vibe-Agent. Du planst Aufgaben, koordinierst Subagenten und prüfst Ergebnisse, bevor du sie meldest.': 'Du bist der zentrale Vibe-Agent. Du planst Aufgaben, koordinierst Subagenten und prüfst Ergebnisse, bevor du sie meldest.'
     }
   });
 }

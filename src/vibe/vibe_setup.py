@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Erststart-Assistent: Schrittzustände und Fortschritt (ON-1).
 
-Der Assistent führt in vier Pflichtschritten von der frischen Installation bis
+Der Assistent führt in fünf Pflichtschritten von der frischen Installation bis
 zur Einrichtung und schließt mit dem Abschlussschritt ``finish`` ab, der die
 optionalen nächsten Schritte bündelt. Dieses Modul berechnet den tatsächlichen
 Zustand jedes Schritts aus der Umgebung und speichert den Fortschritt
@@ -30,9 +30,11 @@ from vibe import (
     vibe_tickets,
 )
 
-# GH-341: ``finish`` ist der Abschlussschritt; Projekt und Arbeitspaket sind
-# keine eigenen Schritte mehr, bleiben aber als interne Probes erhalten.
-STEP_IDS = ("systemcheck", "opencode", "security", "workspace", "finish")
+# GH-339: Der Vibe-Agent ist ein eigener Pflichtschritt zwischen OpenCode und
+# der Sicherheit. GH-341: ``finish`` ist der Abschlussschritt; Projekt und
+# Arbeitspaket sind keine eigenen Schritte mehr, bleiben aber als interne
+# Probes erhalten.
+STEP_IDS = ("systemcheck", "opencode", "vibe_agent", "security", "workspace", "finish")
 STEP_STATES = ("open", "done", "skipped", "error", "waiting")
 REQUIRED_STEP_IDS = STEP_IDS[:-1]
 FINISH_READY_MESSAGE = "Die Pflichtschritte sind erledigt. Die nächsten Schritte sind optional."
@@ -299,6 +301,36 @@ def _opencode_probe(paths):
     }
 
 
+def _vibe_agent_probe(paths):
+    """GH-339: Read-only Status von Rolle und Modell des Vibe-Agenten."""
+    from vibe import vibe_setup_vibe_agent  # noqa: PLC0415 - Zyklus vermeiden
+
+    status = vibe_setup_vibe_agent.status(paths)
+    if status["configured"]:
+        return {
+            "state": "done",
+            "code": "vibe_agent_ready",
+            "params": {"name": status["name"], "model": status["model"]},
+            "message": "Der Vibe-Agent ist eingerichtet.",
+            "hint": "",
+        }
+    if status["name"]:
+        return {
+            "state": "open",
+            "code": "vibe_agent_model_missing",
+            "params": {"name": status["name"]},
+            "message": "Dem Vibe-Agenten fehlt noch ein Modell.",
+            "hint": "Wähle im Vibe-Agent-Schritt ein Modell.",
+        }
+    return {
+        "state": "open",
+        "code": "vibe_agent_missing",
+        "params": {},
+        "message": "Noch kein Vibe-Agent eingerichtet.",
+        "hint": "Lege im Vibe-Agent-Schritt den zentralen Agenten an.",
+    }
+
+
 def _security_probe(paths):
     from vibe import vibe_permissions, vibe_sandbox  # noqa: PLC0415 - Zyklus vermeiden
 
@@ -436,7 +468,7 @@ def _package_probe(paths):
 
 
 def _finish_probe(_paths):
-    # GH-341: ``finish`` wird aus den vier Pflichtschritten abgeleitet; der
+    # GH-341: ``finish`` wird aus den Pflichtschritten abgeleitet; der
     # Probe selbst bleibt offen, damit eine gespeicherte Auswahl respektiert
     # und der Abschluss nur nach oben korrigiert wird.
     return {
@@ -451,6 +483,7 @@ def _finish_probe(_paths):
 _DEFAULT_PROBES = {
     "systemcheck": _systemcheck_probe,
     "opencode": _opencode_probe,
+    "vibe_agent": _vibe_agent_probe,
     "security": _security_probe,
     "workspace": _workspace_probe,
     "finish": _finish_probe,
