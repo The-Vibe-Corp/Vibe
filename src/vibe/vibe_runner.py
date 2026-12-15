@@ -221,6 +221,7 @@ class RunSummary:
     packages: int = 0
     skip: str = ""
     closed: list[ClosedPackage] = field(default_factory=list)
+    closed_states: list[PackageState] = field(default_factory=list)
     blocked: list[BlockedPackage] = field(default_factory=list)
     block_reason: str = ""
     waiting_merge: list[str] = field(default_factory=list)
@@ -1243,6 +1244,9 @@ def select_item(config, summary=None):
     state_path = os.path.join(config.project, ".vibe", "tmp", "next-package.json")
     prefer = ["--prefer", config.resume_package] if config.resume_package else []
     skip = summary.skip if summary is not None else ""
+    closed = (
+        ",".join(state.package_id for state in summary.closed_states) if summary is not None else ""
+    )
     if (
         _run_logged(
             config,
@@ -1256,6 +1260,8 @@ def select_item(config, summary=None):
                 state_path,
                 "--skip",
                 skip,
+                "--closed",
+                closed,
                 *prefer,
             ),
         )
@@ -2194,6 +2200,7 @@ def sync_work_notes(config, state):
             state.worktree,
             "--id",
             state.package_id,
+            "--confirm-done",
         ),
     )
 
@@ -2858,14 +2865,6 @@ def pr_only_fallback(config, state, summary, reason=""):
 
 
 def finish_closed_package(config, state, summary):
-    if sync_work_notes(config, state) != 0:
-        summary.block_reason = (
-            "Ticket-Nachweis für %s konnte nicht in den Projektordner geschrieben werden."
-            % state.package_id
-        )
-        record_block(summary, state.package_id, summary.block_reason)
-        tee(config, "BLOCKIERT: %s" % summary.block_reason)
-        return FinishResult(status="blocked", block_reason=summary.block_reason)
     if os.path.isfile(config.runs_py):
         if (
             _run_logged(
@@ -2891,26 +2890,13 @@ def finish_closed_package(config, state, summary):
             record_block(summary, state.package_id, summary.block_reason)
             tee(config, "BLOCKIERT: %s" % summary.block_reason)
             return FinishResult(status="blocked", block_reason=summary.block_reason)
-    # Reihenfolge: erst die Arbeitskopie entfernen, dann den Branch abmelden.
-    # Das Aufräumen braucht den noch registrierten Worktree; umgekehrt bliebe
-    # ein toter Worktree-Eintrag zurück. Die Reihenfolge Worktree vor Branch
-    # gehört deshalb zum Abschlussvertrag (GH-233).
-    cleanup_worktree(config, state)
-    if os.path.isfile(config.runs_py):
-        _run_logged(
-            config,
-            _python(
-                config.bin_dir,
-                config.runs_py,
-                "worktree-unregister",
-                "--runtime",
-                config.runtime,
-                "--project",
-                config.project,
-                "--id",
-                state.package_id,
-            ),
-        )
+    # B2: Nachweis und Aufräumen hängen an der bestandenen Abschlussprüfung.
+    # Der Zustand bleibt bis dahin erhalten und wird in _main nach verify_rc
+    # == 0 über finalize_verified_packages abgeschlossen. Bis dahin überspringt
+    # die Paketschleife das bereits abgeschlossene Paket, weil das Ticket im
+    # Speicher noch nicht auf done steht.
+    summary.skip = summary.skip + "," + state.package_id
+    summary.closed_states.append(state)
     summary.closed.append(
         ClosedPackage(
             package_id=state.package_id,
@@ -2923,6 +2909,45 @@ def finish_closed_package(config, state, summary):
     return FinishResult(
         status="finished", pr_url=state.pr_url, verified_squash=state.verified_squash
     )
+
+
+def finalize_verified_packages(config, summary):
+    """Übernimmt Nachweis und räumt Arbeitskopien erst nach bestandener Prüfung.
+
+    Läuft je Paket in der Reihenfolge Nachweis, Arbeitskopie, Branch
+    (GH-233). Ein Nachweisfehler blockiert den Abschluss, ohne die noch
+    folgenden Pakete anzutasten.
+    """
+    for state in summary.closed_states:
+        if sync_work_notes(config, state) != 0:
+            summary.block_reason = (
+                "Ticket-Nachweis für %s konnte nicht in den Projektordner geschrieben werden."
+                % state.package_id
+            )
+            record_block(summary, state.package_id, summary.block_reason)
+            tee(config, "BLOCKIERT: %s" % summary.block_reason)
+            return False
+        # Reihenfolge: erst die Arbeitskopie entfernen, dann den Branch abmelden.
+        # Das Aufräumen braucht den noch registrierten Worktree; umgekehrt bliebe
+        # ein toter Worktree-Eintrag zurück. Die Reihenfolge Worktree vor Branch
+        # gehört deshalb zum Abschlussvertrag (GH-233).
+        cleanup_worktree(config, state)
+        if os.path.isfile(config.runs_py):
+            _run_logged(
+                config,
+                _python(
+                    config.bin_dir,
+                    config.runs_py,
+                    "worktree-unregister",
+                    "--runtime",
+                    config.runtime,
+                    "--project",
+                    config.project,
+                    "--id",
+                    state.package_id,
+                ),
+            )
+    return True
 
 
 def work_note_noise(text):
@@ -4663,6 +4688,17 @@ def _main(argv):
             summary.paused = 1
             tee(config, "PAUSE: Pause angefordert. Kein weiteres Arbeitspaket gestartet.")
         if summary.stop == 1:
+            if not finalize_verified_packages(config, summary):
+                report(config, summary)
+                register_finish(
+                    config,
+                    1,
+                    "blocked",
+                    error_class=summary.error_class,
+                    error_detail=summary.error_detail,
+                )
+                tee(config, "ABBRUCH: %s" % summary.block_reason)
+                return 1
             report(config, summary)
             register_finish(
                 config,
@@ -4678,6 +4714,17 @@ def _main(argv):
             )
             return 1
         if summary.paused == 1:
+            if not finalize_verified_packages(config, summary):
+                report(config, summary)
+                register_finish(
+                    config,
+                    1,
+                    "blocked",
+                    error_class=summary.error_class,
+                    error_detail=summary.error_detail,
+                )
+                tee(config, "ABBRUCH: %s" % summary.block_reason)
+                return 1
             report(config, summary)
             register_finish(
                 config,
@@ -4724,6 +4771,17 @@ def _main(argv):
         )
         tee(config, summary.verify_output, config.verify_log)
         if summary.verify_rc == 0:
+            if not finalize_verified_packages(config, summary):
+                report(config, summary)
+                register_finish(
+                    config,
+                    1,
+                    "blocked",
+                    error_class=summary.error_class,
+                    error_detail=summary.error_detail,
+                )
+                tee(config, "ABBRUCH: %s" % summary.block_reason)
+                return 1
             report(config, summary)
             register_finish(
                 config,

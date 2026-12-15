@@ -331,14 +331,16 @@ def transport_ticket(project, worktree, pid):
     return True, exclude_ok
 
 
-def sync_ticket(project, worktree, pid, require_commit=True):
+def sync_ticket(project, worktree, pid, require_commit=True, confirm_done=True):
     """Übernimmt den Abschluss (state/commit/test/pr_url) in den Ticketspeicher.
 
     Quelle ist ``<worktree>/TICKET-<ID>.json``; Ziel ist der Projekt-Speicher.
     Der Nachweis wird nur übernommen, wenn er vollständig ist. Liefert
     ``(changed, message)``; bei ``changed=False`` bleibt der Speicher
     unverändert. Mit ``require_commit=False`` (``package close``) entfällt die
-    Prüfung auf einen im Projekt vorhandenen Nachweis-Commit.
+    Prüfung auf einen im Projekt vorhandenen Nachweis-Commit. ``confirm_done``
+    ist die ausdrückliche Erfolgsbestätigung des Aufrufers (Standard ``True``
+    aus Kompatibilität: dieser Befehl ist selbst der bestätigte Abschluss).
     """
     project, worktree = Path(project), Path(worktree)
     source = worktree / vibe_tickets.ticket_file_name(pid)
@@ -358,6 +360,7 @@ def sync_ticket(project, worktree, pid, require_commit=True):
     vibe_tickets.update(
         project,
         pid,
+        confirm_done=confirm_done,
         state="done",
         commit=commit,
         test=record.get("test") or "",
@@ -605,7 +608,7 @@ def package_branch_name(project, pid, pattern=None):
     )
 
 
-def select_package(project, skip=None, state_path=None, prefer=""):
+def select_package(project, skip=None, state_path=None, prefer="", closed=None):
     """Liefert das nächste offene Paket oder ``None``.
 
     Steht in ``.vibe/project.env`` eine Priorisierung (``PACKAGE_ORDER``),
@@ -619,6 +622,10 @@ def select_package(project, skip=None, state_path=None, prefer=""):
     hinten) und zuletzt nach der Position im Ticketspeicher. Ein Paket wird
     nur gewählt, wenn alle bekannten Abhängigkeiten erledigt sind.
 
+    ``closed`` nennt Pakete, die in diesem Lauf bereits abgeschlossen sind,
+    aber im Speicher noch nicht auf ``done`` stehen (B2). Sie sind keine
+    Kandidaten, gelten für Abhängigkeiten aber als erledigt.
+
     ``prefer`` (AP4/T-W1) nennt ein ausdrücklich bevorzugtes Paket (Reattach):
     Ist es im Kandidatenbestand und noch nicht erledigt, wird es vorrangig
     gewählt — auch wenn es als blockiert vermerkt ist (bewusste
@@ -629,13 +636,20 @@ def select_package(project, skip=None, state_path=None, prefer=""):
         skip = {item for item in skip.split(",") if item}
     else:
         skip = set(skip or [])
+    if isinstance(closed, str):
+        closed = {item for item in closed.split(",") if item}
+    else:
+        closed = set(closed or [])
+    skip |= closed
     tickets = vibe_tickets.load(project)
     located = {}
     for record in tickets:
         pid = record.get("id")
         if pid and pid not in located:
             located[pid] = record
-    done = {pid for pid, record in located.items() if record.get("state") == "done"}
+    done = {
+        pid for pid, record in located.items() if record.get("state") == "done" or pid in closed
+    }
 
     def _ready(pid):
         record = located[pid]
@@ -1525,6 +1539,7 @@ def command_select(args):
         skip=args.skip,
         state_path=args.state,
         prefer=getattr(args, "prefer", "") or "",
+        closed=getattr(args, "closed", "") or "",
     )
     if selected is None:
         return EXIT_NONE
@@ -1617,7 +1632,12 @@ def command_copy_notes(args):
 
 def command_sync_ticket(args):
     """Befehl ``sync-ticket``: übernimmt den Abschluss in den Ticketspeicher."""
-    changed, message = sync_ticket(args.project, args.worktree, args.id)
+    changed, message = sync_ticket(
+        args.project,
+        args.worktree,
+        args.id,
+        confirm_done=getattr(args, "confirm_done", True),
+    )
     if not changed:
         print("FEHLT: " + message)
         return EXIT_NONE
@@ -1931,6 +1951,11 @@ def build_parser():
     select.add_argument("--skip", default="")
     select.add_argument("--state", default=None)
     select.add_argument("--prefer", default="", help="bevorzugtes Paket (Reattach), falls offen")
+    select.add_argument(
+        "--closed",
+        default="",
+        help="in diesem Lauf abgeschlossene Pakete (gelten als erledigt)",
+    )
     select.set_defaults(handler=command_select)
 
     preflight = subparsers.add_parser("preflight", help="Startbedingungen prüfen")
@@ -2022,6 +2047,12 @@ def build_parser():
     sync_ticket_parser.add_argument("--project", required=True)
     sync_ticket_parser.add_argument("--worktree", required=True)
     sync_ticket_parser.add_argument("--id", required=True)
+    sync_ticket_parser.add_argument(
+        "--confirm-done",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="ausdrückliche Erfolgsbestätigung für state=done (Standard: an)",
+    )
     sync_ticket_parser.set_defaults(handler=command_sync_ticket)
 
     classify = subparsers.add_parser("classify", help="Agentenfehler einordnen")
