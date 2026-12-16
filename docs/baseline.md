@@ -420,7 +420,7 @@ reproduzierbar. Dokumentiert fehlen oder sind eingeschränkt:
 
 | Artefakt | Verweis im Bestand | Folge |
 | --- | --- | --- |
-| `install.sh` / `install2.sh` | `bin/vibe:571` fordert „install.sh / install2.sh ausführen“; `~/.config/schreibfuchs-verify.sha` verweist auf `verify.sh` | Die Prüfsummen-Abnahme der Verify-Dateien ist nicht aus dem Repository reproduzierbar |
+| `install.sh` / `install2.sh` | `bin/vibe:571` fordert „install.sh / install2.sh ausführen“; `~/.config/schreibfuchs-verify.sha` verweist auf `verify.sh` | Die Prüfsummen-Abnahme der Verify-Dateien ist nicht aus dem Repository reproduzierbar. Seit GH-355 liefert `data/verify/` die Artefakte `verify.sha256` und `verify-marker.txt`; `scripts/setup-vibe.py` installiert sie nach `<install>/verify/` |
 | `install-vibe.sh` (im Repository) | `install-vibe.sh:6` lehnt ein Kit unterhalb von `$VIBE/<projekt>` ab | Das Repository liegt unter `$VIBE/vibe`; ein Aufruf aus diesem Pfad wird abgelehnt. Eine Installation direkt aus dem Repository ist derzeit nicht möglich (V-018) |
 | Uninstaller | `SPEC.md` (Installation/Rollback), V-018 | Deinstallation nicht möglich |
 | Desktopdatei und Startmenü-Installer | `scripts/vibe-desktop.py`, `scripts/install-vibe-desktop.sh`, V-017 | Vorhanden; Installation nach `$XDG_DATA_HOME`, Sicherung fremder Einträge, Uninstall nur unveränderter Dateien |

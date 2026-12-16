@@ -37,24 +37,30 @@ web interface.
 
 - `normalize()` enforces the closed state and type sets and the done
   invariant: a done ticket needs a non-empty `test` plus a `commit` or a
-  `github` reference.
+  `github` reference and an explicit, non-persisted `confirm_done=True` from the
+  caller. Updating an already-done ticket without changing its state remains
+  allowed.
 - Done tickets are protected from title/description edits and from deletion.
-  The runner closes a ticket after a successful auto-merge. In PR-only mode the
-  owner merges the request manually and then closes the `waiting-merge` package
-  from the Nova detail (`Paket abschließen`) or with
-  `vibe package close <project> <id>`; the close path verifies the merge and
-  cleans up the worktree. The ticket API still rejects `action=close` (GH-82,
-  GH-180).
+  The runner writes the ticket to `done` only after the final verification of
+  the run succeeds; a failed final verification leaves the ticket open and the
+  package worktree in place. Package handoff (auto-merge, local integration) and
+  ticket closure are distinct. In PR-only mode the owner merges the request
+  manually and then closes the `waiting-merge` package from the Nova detail
+  (`Paket abschließen`) or with `vibe package close <project> <id>`; the close
+  path verifies the merge and cleans up the worktree. The ticket API still
+  rejects `action=close` (GH-82, GH-180).
 - `mark-start`, `mark-blocked`, and `mark-waiting-merge` are idempotent. The
   only automatic transition is `open` → `in-progress` when a package starts.
 
 ## Working copy and handoff
 
 Each package worktree carries a runtime copy `TICKET-<ID>.json` and an
-`AGENTS.md` note. Both are runtime state and are not committed. When a package
-finishes, `sync_ticket` copies `state`, `commit`, `test`, and `pr_url` from the
-working copy into the store only if the record is complete and the commit
-exists.
+`AGENTS.md` note. Both are runtime state and are not committed. After the final
+verification succeeds, `sync_ticket` copies `state`, `commit`, `test`, and
+`pr_url` from the working copy into the store only if the record is complete
+and the commit exists; the worktree is cleaned up only after that write. A
+package already handed off in the same run is excluded from further selection so
+dependency chains remain intact while its store ticket is still open.
 
 ## Selection order
 

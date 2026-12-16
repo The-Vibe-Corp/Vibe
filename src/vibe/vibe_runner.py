@@ -89,6 +89,11 @@ COMMAND_NOT_FOUND_EXIT = 127
 STREAM_CHUNK_SIZE = 65536
 SERVER_START_POLL_SECONDS = 0.2
 
+# GH-355: Die Android-Abnahme liegt relativ zur Installation, nicht im HOME.
+# ``VERIFY_HASH_FILE`` erlaubt eine bewusste Projekt-/Installationsabweichung.
+VERIFY_HASH_ENV = "VERIFY_HASH_FILE"
+VERIFY_HASH_FILENAME = "verify.sha256"
+
 # RUN-103/GH-237: Der Prozess-/Signalzustand des Agenten liegt in der Instanz
 # ``AgentProcess`` (Modul-Singleton ``_active_agent``). Alle übrigen
 # Laufzustände liegen in ``RunConfig``/``PackageState``/``RunSummary``.
@@ -221,6 +226,7 @@ class RunSummary:
     packages: int = 0
     skip: str = ""
     closed: list[ClosedPackage] = field(default_factory=list)
+    closed_states: list[PackageState] = field(default_factory=list)
     blocked: list[BlockedPackage] = field(default_factory=list)
     block_reason: str = ""
     waiting_merge: list[str] = field(default_factory=list)
@@ -1150,15 +1156,20 @@ def register_finish(config, code, state, note="", only_live=False, error_class="
 def check_hash(config):
     if os.environ.get("TYPE", "") != "android":
         return
-    if os.path.isfile(config.hash_file):
+    hash_file = config.hash_file or os.path.join(config.verify_dir, VERIFY_HASH_FILENAME)
+    if os.path.isfile(hash_file):
         result = subprocess.run(
-            ["sha256sum", "-c", config.hash_file, "--quiet"],
+            ["sha256sum", "-c", hash_file, "--quiet"],
             cwd=config.verify_dir,
             check=False,
         )
         if result.returncode == 0:
             return
-    print("ABBRUCH: Abnahme-Dateien fehlen oder wurden verändert.")
+    tee(
+        config,
+        "ABBRUCH: Abnahme-Dateien fehlen oder wurden verändert. Erwartet: %s. "
+        "Die Installation ist unvollständig; Setup erneut ausführen." % hash_file,
+    )
     raise SystemExit(3)
 
 
@@ -1243,6 +1254,9 @@ def select_item(config, summary=None):
     state_path = os.path.join(config.project, ".vibe", "tmp", "next-package.json")
     prefer = ["--prefer", config.resume_package] if config.resume_package else []
     skip = summary.skip if summary is not None else ""
+    closed = (
+        ",".join(state.package_id for state in summary.closed_states) if summary is not None else ""
+    )
     if (
         _run_logged(
             config,
@@ -1256,6 +1270,8 @@ def select_item(config, summary=None):
                 state_path,
                 "--skip",
                 skip,
+                "--closed",
+                closed,
                 *prefer,
             ),
         )
@@ -2194,6 +2210,7 @@ def sync_work_notes(config, state):
             state.worktree,
             "--id",
             state.package_id,
+            "--confirm-done",
         ),
     )
 
@@ -2858,14 +2875,6 @@ def pr_only_fallback(config, state, summary, reason=""):
 
 
 def finish_closed_package(config, state, summary):
-    if sync_work_notes(config, state) != 0:
-        summary.block_reason = (
-            "Ticket-Nachweis für %s konnte nicht in den Projektordner geschrieben werden."
-            % state.package_id
-        )
-        record_block(summary, state.package_id, summary.block_reason)
-        tee(config, "BLOCKIERT: %s" % summary.block_reason)
-        return FinishResult(status="blocked", block_reason=summary.block_reason)
     if os.path.isfile(config.runs_py):
         if (
             _run_logged(
@@ -2891,26 +2900,13 @@ def finish_closed_package(config, state, summary):
             record_block(summary, state.package_id, summary.block_reason)
             tee(config, "BLOCKIERT: %s" % summary.block_reason)
             return FinishResult(status="blocked", block_reason=summary.block_reason)
-    # Reihenfolge: erst die Arbeitskopie entfernen, dann den Branch abmelden.
-    # Das Aufräumen braucht den noch registrierten Worktree; umgekehrt bliebe
-    # ein toter Worktree-Eintrag zurück. Die Reihenfolge Worktree vor Branch
-    # gehört deshalb zum Abschlussvertrag (GH-233).
-    cleanup_worktree(config, state)
-    if os.path.isfile(config.runs_py):
-        _run_logged(
-            config,
-            _python(
-                config.bin_dir,
-                config.runs_py,
-                "worktree-unregister",
-                "--runtime",
-                config.runtime,
-                "--project",
-                config.project,
-                "--id",
-                state.package_id,
-            ),
-        )
+    # B2: Nachweis und Aufräumen hängen an der bestandenen Abschlussprüfung.
+    # Der Zustand bleibt bis dahin erhalten und wird in _main nach verify_rc
+    # == 0 über finalize_verified_packages abgeschlossen. Bis dahin überspringt
+    # die Paketschleife das bereits abgeschlossene Paket, weil das Ticket im
+    # Speicher noch nicht auf done steht.
+    summary.skip = summary.skip + "," + state.package_id
+    summary.closed_states.append(state)
     summary.closed.append(
         ClosedPackage(
             package_id=state.package_id,
@@ -2923,6 +2919,45 @@ def finish_closed_package(config, state, summary):
     return FinishResult(
         status="finished", pr_url=state.pr_url, verified_squash=state.verified_squash
     )
+
+
+def finalize_verified_packages(config, summary):
+    """Übernimmt Nachweis und räumt Arbeitskopien erst nach bestandener Prüfung.
+
+    Läuft je Paket in der Reihenfolge Nachweis, Arbeitskopie, Branch
+    (GH-233). Ein Nachweisfehler blockiert den Abschluss, ohne die noch
+    folgenden Pakete anzutasten.
+    """
+    for state in summary.closed_states:
+        if sync_work_notes(config, state) != 0:
+            summary.block_reason = (
+                "Ticket-Nachweis für %s konnte nicht in den Projektordner geschrieben werden."
+                % state.package_id
+            )
+            record_block(summary, state.package_id, summary.block_reason)
+            tee(config, "BLOCKIERT: %s" % summary.block_reason)
+            return False
+        # Reihenfolge: erst die Arbeitskopie entfernen, dann den Branch abmelden.
+        # Das Aufräumen braucht den noch registrierten Worktree; umgekehrt bliebe
+        # ein toter Worktree-Eintrag zurück. Die Reihenfolge Worktree vor Branch
+        # gehört deshalb zum Abschlussvertrag (GH-233).
+        cleanup_worktree(config, state)
+        if os.path.isfile(config.runs_py):
+            _run_logged(
+                config,
+                _python(
+                    config.bin_dir,
+                    config.runs_py,
+                    "worktree-unregister",
+                    "--runtime",
+                    config.runtime,
+                    "--project",
+                    config.project,
+                    "--id",
+                    state.package_id,
+                ),
+            )
+    return True
 
 
 def work_note_noise(text):
@@ -3300,8 +3335,15 @@ def _export_settings(settings):
         _export_if_present(name, settings[field_name])
 
 
+def _resolve_hash_file(config):
+    """GH-355: Abnahme-Hash aus Umgebung oder relativ zur Installation."""
+    return os.environ.get(VERIFY_HASH_ENV, "").strip() or os.path.join(
+        config.verify_dir, VERIFY_HASH_FILENAME
+    )
+
+
 def _load_settings(argv, config):
-    hash_file = os.environ.get("HOME", "") + "/.config/schreibfuchs-verify.sha"
+    hash_file = _resolve_hash_file(config)
     if not os.path.isfile(config.packages_py):
         tee(
             config,
@@ -4663,6 +4705,17 @@ def _main(argv):
             summary.paused = 1
             tee(config, "PAUSE: Pause angefordert. Kein weiteres Arbeitspaket gestartet.")
         if summary.stop == 1:
+            if not finalize_verified_packages(config, summary):
+                report(config, summary)
+                register_finish(
+                    config,
+                    1,
+                    "blocked",
+                    error_class=summary.error_class,
+                    error_detail=summary.error_detail,
+                )
+                tee(config, "ABBRUCH: %s" % summary.block_reason)
+                return 1
             report(config, summary)
             register_finish(
                 config,
@@ -4678,6 +4731,17 @@ def _main(argv):
             )
             return 1
         if summary.paused == 1:
+            if not finalize_verified_packages(config, summary):
+                report(config, summary)
+                register_finish(
+                    config,
+                    1,
+                    "blocked",
+                    error_class=summary.error_class,
+                    error_detail=summary.error_detail,
+                )
+                tee(config, "ABBRUCH: %s" % summary.block_reason)
+                return 1
             report(config, summary)
             register_finish(
                 config,
@@ -4724,6 +4788,17 @@ def _main(argv):
         )
         tee(config, summary.verify_output, config.verify_log)
         if summary.verify_rc == 0:
+            if not finalize_verified_packages(config, summary):
+                report(config, summary)
+                register_finish(
+                    config,
+                    1,
+                    "blocked",
+                    error_class=summary.error_class,
+                    error_detail=summary.error_detail,
+                )
+                tee(config, "ABBRUCH: %s" % summary.block_reason)
+                return 1
             report(config, summary)
             register_finish(
                 config,
@@ -4750,6 +4825,22 @@ def _main(argv):
             "prüfen." % summary.verify_rc,
         )
         return summary.verify_rc
+    except SystemExit as exc:
+        # GH-355: Ein Abbruch vor der Paketschleife (z. B. check_hash) darf
+        # nicht still enden. Der echte Exit-Code landet im Laufregister und
+        # eine kurze Meldung im Lauf-Log; andere Ausnahmen bleiben unberührt.
+        code = exc.code if isinstance(exc.code, int) else 2
+        message = "ABBRUCH: Lauf vorzeitig beendet (Exit-Code %s)." % code
+        tee(config, message)
+        register_finish(
+            config,
+            code,
+            "blocked",
+            note=message,
+            error_class="other",
+            error_detail=message,
+        )
+        return code
     finally:
         _stop_agent_and_server(config)
         remove_continued_sandbox_state(config)

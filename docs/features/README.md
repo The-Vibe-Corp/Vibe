@@ -65,6 +65,7 @@ Living documentation: [Runner and package flow](current/runner.md)
 - [GH-237.md](GH-237.md) — agent process lifecycle encapsulated in `AgentProcess`
 - [GH-238.md](GH-238.md) — opencode health checks use an HTTP client instead of curl
 - [GH-239.md](GH-239.md) — configuration loading, merging and validation split into testable functions
+- [GH-355.md](GH-355.md) — install-relative Android acceptance hash and visible pre-loop aborts
 - [V-022.md](V-022.md) — git order as general project rule
 - [V-023.md](V-023.md) — completion gate recognizes already merged packages
 - [V-027.md](V-027.md) — explicit global limit behavior
@@ -79,7 +80,7 @@ Living documentation: [Agents, models, and profiles](current/agents-models.md)
 - [AP04.md](AP04.md) — interchangeable coding harness and Pi
 - [AP17.md](AP17.md) — additional agent roles
 - [AP2-Korbat.md](AP2-Korbat.md) — opencode v2 permission syntax and subagents
-- [B2.md](B2.md) — AGENTS.md available in package
+- [B2.md](B2.md) — failed final verification cannot close a ticket; [B2-agentsmd-verfuegbarkeit.md](B2-agentsmd-verfuegbarkeit.md) — earlier AGENTS.md availability record
 - [B4.md](B4.md) — Pi harness agent-directory sandbox error
 - [F17.md](F17.md) — per-project agent management
 - [F20.md](F20.md) — Pi integration in dashboard and app

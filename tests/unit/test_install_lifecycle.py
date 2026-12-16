@@ -24,6 +24,7 @@ def setUpModule():
     setup = module
 
 
+import hashlib
 import importlib.machinery
 import importlib.util
 import io
@@ -130,6 +131,12 @@ WEB_FILES = (
     "nova-chat.js",
     "nova-boot.js",
 )
+# GH-355: statische Abnahme-Artefakte; Quelle ``data/verify/`` im Kit,
+# installiert unter ``<install>/verify/``.
+VERIFY_FILES = (
+    "verify-marker.txt",
+    "verify.sha256",
+)
 
 setup = None
 
@@ -155,7 +162,32 @@ def make_kit(root, version="0.18.0"):
     (root / "templates" / "generic" / "AGENTS.md").write_text("# generic\n", encoding="utf-8")
     (root / "data").mkdir()
     (root / "data" / "models.json").write_text('{"models": []}\n', encoding="utf-8")
+    verify_data = root / "data" / "verify"
+    verify_data.mkdir()
+    marker = verify_data / "verify-marker.txt"
+    marker.write_text("ok\n", encoding="utf-8")
+    digest = hashlib.sha256(marker.read_bytes()).hexdigest()
+    (verify_data / "verify.sha256").write_text(
+        f"{digest}  verify-marker.txt\n", encoding="utf-8"
+    )
     return root
+
+
+def assert_verify_artifacts_consistent(testcase, toolchain):
+    """Die installierten Abnahme-Artefakte sind vorhanden und stimmig."""
+    verify_dir = Path(toolchain) / "verify"
+    for name in VERIFY_FILES:
+        testcase.assertTrue(
+            (verify_dir / name).is_file(),
+            f"Abnahme-Artefakt verify/{name} wurde nicht installiert",
+        )
+    marker = verify_dir / "verify-marker.txt"
+    testcase.assertEqual(marker.read_text(encoding="utf-8"), "ok\n")
+    digest = hashlib.sha256(marker.read_bytes()).hexdigest()
+    testcase.assertEqual(
+        (verify_dir / "verify.sha256").read_text(encoding="utf-8"),
+        f"{digest}  verify-marker.txt\n",
+    )
 
 
 def platform_info(**overrides):
@@ -303,10 +335,13 @@ class FreshInstallTest(InstallLifecycleBase):
             self.assertTrue((self.toolchain / "bin" / "web" / name).is_file(), name)
         self.assertTrue((self.toolchain / "templates" / "generic" / "AGENTS.md").is_file())
         self.assertTrue((self.toolchain / "models.json").is_file())
+        assert_verify_artifacts_consistent(self, self.toolchain)
         self.assertTrue((self.toolchain / "version.json").is_file())
+        # +3: zwei Vorlagen und models.json; +VERIFY_FILES: Abnahme-Artefakte.
         self.assertEqual(
             len(result["copied"]),
-            len(LAUNCHER_FILES) + len(PACKAGE_FILES) + len(WEB_FILES) + 3,
+            len(LAUNCHER_FILES) + len(PACKAGE_FILES) + len(WEB_FILES)
+            + len(VERIFY_FILES) + 3,
         )
 
     def test_verify_installation_reports_a_missing_web_asset(self):
@@ -320,6 +355,48 @@ class FreshInstallTest(InstallLifecycleBase):
         ]
 
         self.assertIn("Webdatei bin/web/nova-output.js", failed)
+
+    def failed_checks(self):
+        return [
+            check for check in setup.verify_installation(self.toolchain)
+            if not check["ok"]
+        ]
+
+    def assert_incomplete_with_setup_hint(self):
+        failed = self.failed_checks()
+        self.assertTrue(
+            failed,
+            "verify_installation meldet die unvollständige Installation nicht",
+        )
+        self.assertTrue(
+            any("Setup" in check.get("hint", "") for check in failed),
+            f"Kein Setup-Hinweis bei unvollständiger Installation: {failed}",
+        )
+
+    def test_verify_installation_reports_missing_verify_artifacts(self):
+        self.install()
+        assert_verify_artifacts_consistent(self, self.toolchain)
+        self.assertEqual([], self.failed_checks())
+
+        for name in VERIFY_FILES:
+            with self.subTest(artifact=name):
+                (self.toolchain / "verify" / name).unlink()
+                self.assert_incomplete_with_setup_hint()
+
+                self.install()
+                assert_verify_artifacts_consistent(self, self.toolchain)
+                self.assertEqual([], self.failed_checks())
+
+    def test_verify_installation_reports_a_tampered_verify_marker(self):
+        self.install()
+        assert_verify_artifacts_consistent(self, self.toolchain)
+        self.assertEqual([], self.failed_checks())
+
+        (self.toolchain / "verify" / "verify-marker.txt").write_text(
+            "manipuliert\n", encoding="utf-8"
+        )
+
+        self.assert_incomplete_with_setup_hint()
 
     def test_fresh_install_keeps_existing_runtime_data(self):
         self.toolchain.mkdir(parents=True)
@@ -374,6 +451,7 @@ class UpdateTest(InstallLifecycleBase):
         recorded = json.loads((self.toolchain / "version.json").read_text(encoding="utf-8"))
         self.assertEqual(recorded["version"], "0.18.0")
         self.assertEqual(recorded["mode"], "reuse")
+        assert_verify_artifacts_consistent(self, self.toolchain)
         self.assertEqual(
             [check["label"] for check in setup.verify_installation(self.toolchain) if not check["ok"]],
             [],
@@ -1019,6 +1097,14 @@ def make_b4_kit(root, version="0.18.0"):
     )
     (root / "data").mkdir()
     (root / "data" / "models.json").write_text('{"models": []}\n', encoding="utf-8")
+    verify_data = root / "data" / "verify"
+    verify_data.mkdir()
+    marker = verify_data / "verify-marker.txt"
+    marker.write_text("ok\n", encoding="utf-8")
+    digest = hashlib.sha256(marker.read_bytes()).hexdigest()
+    (verify_data / "verify.sha256").write_text(
+        f"{digest}  verify-marker.txt\n", encoding="utf-8"
+    )
     return root
 
 
@@ -1436,6 +1522,14 @@ def make_b17_kit(root, version="0.18.0"):
     (root / "templates" / "generic" / "AGENTS.md").write_text("# generic\n", encoding="utf-8")
     (root / "data").mkdir()
     (root / "data" / "models.json").write_text('{"models": []}\n', encoding="utf-8")
+    verify_data = root / "data" / "verify"
+    verify_data.mkdir()
+    marker = verify_data / "verify-marker.txt"
+    marker.write_text("ok\n", encoding="utf-8")
+    digest = hashlib.sha256(marker.read_bytes()).hexdigest()
+    (verify_data / "verify.sha256").write_text(
+        f"{digest}  verify-marker.txt\n", encoding="utf-8"
+    )
     return root
 
 
