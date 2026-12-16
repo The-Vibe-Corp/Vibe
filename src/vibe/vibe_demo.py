@@ -142,7 +142,7 @@ def _seed(language):
     base = demo_path()
     tickets = []
     for row in package["tickets"]:
-        tickets.append(_module("vibe_tickets").normalize(dict(row)))
+        tickets.append(_module("vibe_tickets").normalize(dict(row), confirm_done=True))
     store = json.dumps({"version": 1, "tickets": tickets}, ensure_ascii=False, indent=1) + "\n"
     marker = {
         "demo": True,

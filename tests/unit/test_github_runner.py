@@ -1921,6 +1921,56 @@ class AutoMergeRunnerTest(RunnerFixtureMixin, unittest.TestCase):
             0, real_git_ap4(project, "cat-file", "-e", "HEAD:impl-F1.txt",
                         check=False).returncode)
 
+    def test_auto_merge_with_failing_final_verification_keeps_ticket_open(self):
+        """Vorbedingung: ``GITHUB_AUTO_MERGE="1"``, REST-Fake mergt den PR
+        erfolgreich, aber die Abschlussprüfung (``VERIFY_FULL="false"``)
+        scheitert erst danach.
+        Aktion: Läufer ausführen.
+        Erwartung: Exit ungleich 0 und der REST-Merge fand statt; das Ticket
+        steht trotzdem nicht auf ``done`` und die Arbeitskopie bleibt für
+        die Diagnose erhalten.
+        Fehlerfall: Der erfolgreiche Auto-Merge schließt das Ticket, obwohl
+        die Abschlussprüfung fehlt/scheitert (Lauf 20261215-194501-9b4771).
+        """
+        bare = None
+        server = None
+
+        def merge():
+            self.squash_merge_to_bare(bare)
+
+        server = MergeRestFakeServer(on_merge=merge).start()
+        self.addCleanup(server.close)
+        project = self.make_github_project(server.base, auto_merge="1")
+        env_path = project / ".vibe" / "project.env"
+        env_path.write_text(
+            env_path.read_text(encoding="utf-8") + 'VERIFY_FULL="false"\n',
+            encoding="utf-8")
+        bare = self.prepare_origin(project)
+
+        result = self.run_runner(project)
+        log = self.log(project)
+
+        self.assertNotEqual(0, result.returncode,
+                            result.stdout + result.stderr)
+        puts = server.puts()
+        self.assertTrue(
+            puts,
+            "Der Auto-Merge muss stattgefunden haben, damit der Fall die "
+            "Abschlussprüfung erreicht:\n" + log)
+        self.assertEqual("squash", (puts[-1]["body"] or {}).get("merge_method"),
+                         puts[-1])
+        document = json.loads(
+            (project / ".vibe" / "tickets.json").read_text(encoding="utf-8"))
+        record = {item["id"]: item for item in document["tickets"]}["F1"]
+        self.assertNotEqual(
+            "done", record["state"],
+            "Kein Ticket darf trotz Auto-Merge und fehlgeschlagener "
+            "Abschlussprüfung geschlossen sein: %r" % record)
+        self.assertIn(record["state"],
+                      ("open", "in-progress", "waiting-merge"), record)
+        self.assertTrue(self.worktrees(),
+                        "Die Arbeitskopie muss erhalten bleiben:\n" + log)
+
 
 # ===========================================================================
 # Abnahme „Arbeitspakete für GitHub vorbereiten und als PR erstellen“

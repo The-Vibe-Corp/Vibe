@@ -17,6 +17,19 @@
    ],
    "datum": "2026-12-16",
    "grund": "GH-355 (Android-Lauf bricht auf frischen Systemen still ab): Die Android-Abnahme haengt nicht mehr an ~/.config/schreibfuchs-verify.sha. src/vibe/vibe_runner.py loest die Hashdatei aus VERIFY_HASH_FILE oder installationsrelativ <install>/verify/verify.sha256 auf, schreibt den Abbruch per tee in das Lauf-Log und faengt SystemExit vor der Paketschleife ab, sodass register_finish mit echtem Exit-Code, state=blocked und der stabilen Fehlerklasse other schliesst. scripts/setup-vibe.py installiert die neuen statischen Abnahme-Artefakte aus data/verify/ nach <install>/verify/ und meldet fehlende oder veraenderte Artefakte in verify_installation mit Setup-Hinweis. Generische Projekte bleiben ohne Android-Artefakte lauffaehig (V-015). Groesse und SHA-256 der geaenderten Programmdateien sowie die neuen data/verify-Eintraege wurden aktualisiert."
+   },
+   {
+    "arbeitspaket": "B2",
+    "dateien": [
+     "src/vibe/vibe_runner.py",
+     "src/vibe/vibe_tickets.py",
+     "src/vibe/vibe_packages.py",
+     "src/vibe/vibe_issues.py",
+     "src/vibe/vibe_demo.py",
+     "docs/features/B2.md"
+    ],
+    "datum": "2026-12-15",
+    "grund": "B2: Ein Lauf mit fehlgeschlagener Abschlusspruefung (verify_rc != 0) hinterlaesst kein Ticket im Zustand done. Der done-Schreibvorgang (sync_work_notes/sync_ticket) und cleanup_worktree wurden aus finish_closed_package in den verify_rc==0-Zweig von _main verschoben; im Fehlerzweig bleiben Ticket und Arbeitskopie unangetastet. vibe_tickets.normalize/update verlangen fuer den Uebergang nach done eine explizite Erfolgsbestaetigung (confirm_done, nicht persistiert); sync-ticket leitet die Bestaetigung vom Laeufer weiter. Die Paketauswahl schliesst im selben Lauf bereits abgehandelte Pakete aus, damit Abhaengigkeitsketten vor dem Store-Schreiben erhalten bleiben. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
   },
   {
    "arbeitspaket": "GH-337",
@@ -3483,9 +3496,9 @@
    "sha256": "a2d32014352b5d39f1394a3d8a795972da62c91afc978a64c60b58a19719d758"
   },
   {
-   "bytes": 24687,
+   "bytes": 24730,
    "path": "src/vibe/vibe_issues.py",
-   "sha256": "f44541f39bc174e8dcab3df8b452aa278e82b52b663ec4f9960d625bc58bb6f0"
+   "sha256": "f192e11caa4ca716ae57157baab1b16791b0cd1ad52b0ee2f5ed61bcf95925f0"
   },
   {
    "bytes": 34256,
@@ -3513,9 +3526,9 @@
    "sha256": "5db25b165171d68f4051af0ff045a23bc805e6e217bc46d0616d2d8dc5c80a84"
   },
   {
-   "bytes": 85453,
+   "bytes": 86602,
    "path": "src/vibe/vibe_packages.py",
-   "sha256": "3ffb9e845d794598131879699d67383dc8aa09b601f97e759e2527f6c36f3819"
+   "sha256": "8759e554ef837c76cb3fd9be37a7886b6e7361898d60d35a2ab8d17db465ac30"
   },
   {
    "bytes": 30036,
@@ -3548,9 +3561,9 @@
    "sha256": "41331b88bbc32a5a929467d34c4475cc8713b8e32aaf46621fe3ffaf79aee869"
   },
   {
-   "bytes": 165332,
+   "bytes": 167794,
    "path": "src/vibe/vibe_runner.py",
-   "sha256": "31129ad3a10bd507d929cd37cfc2c93d03e759104ae9f8a1fdf77b340d81a6f1"
+   "sha256": "09a19f1a197b62ab3f54d654739ca4a7cb2546781838613327cdcd9f6895c44c"
   },
   {
    "bytes": 5287,
@@ -3608,9 +3621,9 @@
    "sha256": "ff0380d7ecf3565a124f7547ffa165a6b5a70edb4dd017bd6196dae9e5dce4b8"
   },
   {
-   "bytes": 31078,
+   "bytes": 31946,
    "path": "src/vibe/vibe_tickets.py",
-   "sha256": "04297f4cb8f8ed3886342fe17abfb21ac648f5131160c784ac5be17a7f508068"
+   "sha256": "f4fe9a181cca210646003cffa7c7ffe5780f5542e6ca1b139e2fb95d43e7c3b2"
   },
   {
    "bytes": 12996,
@@ -3778,9 +3791,9 @@
    "sha256": "b5bf901195fdc9a05d62c19fc8f5bf878740497377be8b9cfd7697f3f1d0ae4e"
   },
   {
-   "bytes": 9052,
+   "bytes": 9071,
    "path": "src/vibe/vibe_demo.py",
-   "sha256": "7de35d6f4b98e2641a0491cb77fc40608e921db7731be5e4b5504ded13b358ac"
+   "sha256": "4ee6481ad6d6ced8d966b25df363cd5a7590e31420b3713824b397d7062ea482"
   },
   {
    "bytes": 2938,

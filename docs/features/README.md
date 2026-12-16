@@ -80,7 +80,7 @@ Living documentation: [Agents, models, and profiles](current/agents-models.md)
 - [AP04.md](AP04.md) — interchangeable coding harness and Pi
 - [AP17.md](AP17.md) — additional agent roles
 - [AP2-Korbat.md](AP2-Korbat.md) — opencode v2 permission syntax and subagents
-- [B2.md](B2.md) — AGENTS.md available in package
+- [B2.md](B2.md) — failed final verification cannot close a ticket; [B2-agentsmd-verfuegbarkeit.md](B2-agentsmd-verfuegbarkeit.md) — earlier AGENTS.md availability record
 - [B4.md](B4.md) — Pi harness agent-directory sandbox error
 - [F17.md](F17.md) — per-project agent management
 - [F20.md](F20.md) — Pi integration in dashboard and app

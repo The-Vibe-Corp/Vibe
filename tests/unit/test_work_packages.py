@@ -728,11 +728,15 @@ class NormalizeTest(StoreCase):
             self.assertEqual(value, module.normalize(
                 {"id": "AP1", "title": "T", "type": value})["type"])
         for value in module.STATES:
-            self.assertEqual(value, module.normalize(
+            record = (
                 {"id": "AP1", "title": "T", "state": value,
                  "commit": "abcdef1", "test": "test_x"}
                 if value == "done" else
-                {"id": "AP1", "title": "T", "state": value})["state"])
+                {"id": "AP1", "title": "T", "state": value})
+            self.assertEqual(
+                value,
+                module.normalize(
+                    record, confirm_done=value == "done")["state"])
         for field, value in (("type", "chore"), ("state", "erledigt")):
             with self.subTest(field=field, value=value):
                 with self.assertRaises(ValueError):
@@ -753,18 +757,28 @@ class NormalizeTest(StoreCase):
                     module.normalize({"id": "AP1", "title": "T",
                                       "commit": value})
 
-    def test_done_requires_commit_and_test(self):
-        """Vor: state=done ohne Nachweis, nur Commit, nur Test, mit beidem.
-        Aktion: normalize. Erwartet: die ersten drei Fälle sind ValueError;
-        mit Commit und Test ist done gültig (der alte Zustand "ohne Nachweis"
-        entfällt)."""
+    def test_done_requires_commit_test_and_explicit_confirmation(self):
+        """Vor: state=done ohne Nachweis, nur Commit, nur Test, mit beidem,
+        aber ohne explizite Erfolgsbestätigung.
+        Aktion: normalize. Erwartet: alle Fälle ohne Nachweis oder ohne
+        ``confirm_done=True`` sind ValueError — Commit und Test allein
+        beweisen keine erfolgreiche Abschlussprüfung; erst mit
+        ``confirm_done=True`` ist done gültig."""
         base = {"id": "AP1", "title": "T", "state": "done"}
         for extra in ({}, {"commit": "abcdef1"}, {"test": "test_x"}):
             with self.subTest(extra=extra):
                 with self.assertRaises(ValueError):
-                    self.module.normalize(dict(base, **extra))
-        record = self.module.normalize(dict(base, commit="abcdef1",
-                                            test="test_x"))
+                    self.module.normalize(
+                        dict(base, **extra), confirm_done=True)
+        with self.assertRaises(ValueError):
+            self.module.normalize(
+                dict(base, commit="abcdef1", test="test_x"))
+        with self.assertRaises(ValueError):
+            self.module.normalize(
+                dict(base, commit="abcdef1", test="test_x"),
+                confirm_done=False)
+        record = self.module.normalize(
+            dict(base, commit="abcdef1", test="test_x"), confirm_done=True)
         self.assertEqual("done", record["state"])
 
     def test_priority_is_empty_or_p0_to_p8(self):
@@ -909,6 +923,25 @@ class AddUpdateDeleteTest(StoreCase):
         self.assertEqual("open", self.module.find(
             self.module.load(self.project), "AP1")["state"])
 
+    def test_update_to_done_requires_explicit_confirmation(self):
+        """Vor: offenes Ticket. Aktion: update(state="done") mit Commit/Test
+        aber ohne ``confirm_done``, dann mit ``confirm_done=True``.
+        Erwartet: ohne Bestätigung ValueError und das Ticket bleibt offen
+        (Commit/Test allein sind keine Erfolgsbestätigung der
+        Abschlussprüfung); mit Bestätigung wird es erledigt."""
+        self.add(tid="AP1")
+
+        with self.assertRaises(ValueError):
+            self.module.update(self.project, "AP1", state="done",
+                               commit="abcdef1", test="test_ap1")
+        self.assertEqual("open", self.module.find(
+            self.module.load(self.project), "AP1")["state"])
+
+        record = self.module.update(
+            self.project, "AP1", state="done", commit="abcdef1",
+            test="test_ap1", confirm_done=True)
+        self.assertEqual("done", record["state"])
+
     def test_delete_removes_exactly_one_ticket(self):
         """Vor: AP1 und AP2. Aktion: delete AP1. Erwartet: nur AP2 bleibt."""
         self.add(tid="AP1")
@@ -927,7 +960,8 @@ class AddUpdateDeleteTest(StoreCase):
         schutz); das Ticket bleibt unverändert erhalten."""
         self.add(tid="AP1", title="Titel", description="Text")
         self.module.update(self.project, "AP1", state="done",
-                           commit="abcdef1", test="test_ap1")
+                           commit="abcdef1", test="test_ap1",
+                           confirm_done=True)
         before = self.read_json()
 
         for action in (

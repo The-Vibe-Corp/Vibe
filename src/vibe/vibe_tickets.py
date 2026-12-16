@@ -428,14 +428,16 @@ def record_usage(project, package_id, session_id, usage):
     return normalized
 
 
-def normalize(record, require_done_proof=True):
+def normalize(record, require_done_proof=True, confirm_done=False):
     """Setzt Defaults und validiert ein Ticket; liefert ein neues Dict.
 
     Unbekannte Felder bleiben erhalten. ``ValueError`` bei ungültigen
     Pflichtfeldern, geschlossenen Aufzählungen, ungültigem Commit/Priorität
-    oder einer verletzten Done-Invariante (erledigt braucht ``test`` sowie
-    ``commit`` oder ``github``). ``require_done_proof=False`` gilt nur für
-    das manuelle Schließen durch den Nutzer (siehe :func:`close`).
+    oder einer verletzten Done-Invariante: erledigt braucht ``test`` sowie
+    ``commit`` oder ``github`` und zusätzlich die ausdrückliche Bestätigung
+    ``confirm_done=True``. Die Bestätigung ist eine Aufrufer-Aussage und wird
+    nicht als Ticketfeld gespeichert. ``require_done_proof=False`` gilt nur
+    für das manuelle Schließen durch den Nutzer (siehe :func:`close`).
     """
     if not isinstance(record, dict):
         raise ValueError("Ticket muss ein Objekt sein")
@@ -525,6 +527,11 @@ def normalize(record, require_done_proof=True):
         if not has_test or not (has_commit or has_github):
             raise ValueError(
                 "Erledigt erfordert das test-Feld sowie commit oder github-Bezug (ID " + tid + ")"
+            )
+        if confirm_done is not True:
+            raise ValueError(
+                "Erledigt erfordert die ausdrückliche Erfolgsbestätigung "
+                "(confirm_done=True, ID " + tid + ")"
             )
 
     return out
@@ -636,7 +643,7 @@ def add(
             record["dependencies"] = dependencies
         if extra:
             record.update(extra)
-        normalized = normalize(record)
+        normalized = normalize(record, confirm_done=(record.get("state") == "done"))
         normalized["created"] = _now_utc()
         normalized["updated"] = normalized["created"]
         return normalized
@@ -644,11 +651,14 @@ def add(
     return _create(project, factory)
 
 
-def update(project, tid, **fields):
+def update(project, tid, confirm_done=False, **fields):
     """Teilaktualisierung eines Tickets; setzt ``updated`` und validiert.
 
     Erledigte Tickets sind gegen Titel-/Beschreibungsänderung geschützt; der
-    Übergang nach ``done`` verlangt den Nachweis (Done-Invariante).
+    Übergang nach ``done`` verlangt den Nachweis (Done-Invariante) und die
+    ausdrückliche Bestätigung ``confirm_done=True``. Eine Änderung an einem
+    bereits erledigten Ticket ohne erneuten Zustandswechsel bleibt ohne
+    Bestätigung zulässig, weil sie ``done`` nicht neu setzt.
     """
     _refuse_demo_write(project)
     tid = str(tid or "").strip()
@@ -663,7 +673,11 @@ def update(project, tid, **fields):
         merged = dict(record)
         merged.update(fields)
         merged["updated"] = _now_utc()
-        normalized = normalize(merged)
+        already_done = record.get("state") == "done" and "state" not in fields
+        normalized = normalize(
+            merged,
+            confirm_done=True if already_done else confirm_done,
+        )
         expected = snapshot.digest if snapshot.exists else vibe_storage.MISSING
         try:
             save(
@@ -815,7 +829,7 @@ def read_ticket_file(path):
         record = json.loads(snapshot.text)
     except (json.JSONDecodeError, ValueError) as error:
         raise ValueError("Ticket-Datei unlesbar: " + str(path) + ": " + str(error)) from None
-    return normalize(record)
+    return normalize(record, confirm_done=True)
 
 
 def display_state(record):
