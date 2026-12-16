@@ -8,6 +8,7 @@ Aufruf: python3 -m unittest tests.unit.test_settings -v
 # Unabhängige Unit-Abnahme (Backend-Teil): Settings-Backend-Verträge
 # ===========================================================================
 
+import base64
 import datetime
 import http.client
 import importlib.machinery
@@ -1617,6 +1618,191 @@ class ModelsRefreshContractTest(ModelsRefreshBackendFixture):
                 self.assertIsInstance(result, dict)
                 self.assertTrue(any("unerwarteter Fehler" in error
                                     for error in result["errors"]), str(result))
+
+
+class ModelsRefreshKeySyncTest(ModelsRefreshBackendFixture):
+    """Refresh synchronisiert die gewählte Tresor-Auswahl vor dem Harness-Lesen.
+
+    Vertrag (GH-357): ``vibe_models._sync_selected_key(state_dir)`` importiert
+    ``vibe_keys`` lokal, ruft ``vibe_keys.sync(state_dir, "opencode")`` und
+    liefert ``(ok, message)`` (bei fehlendem Modul oder Exception aus dem Sync
+    ``(False, reason)`` statt eines Fehlers). ``models_refresh()`` ruft den
+    Helper vor ``vibe_harness.list_models``; ``(False, message)`` wird als
+    ``Key-Sync: <message>`` in ``errors`` gesammelt (``partial``), das Laden
+    und Cachen der Harness-Modelle läuft weiter. Kein Secret ist echt: die
+    Auswahl liegt nur im Fixture-State, der Sync selbst wird gepatcht.
+    """
+
+    PROVIDER = "opencode-go"
+    SECRET = b"gh357-test-secret-not-real"
+
+    def _create_selection(self):
+        """Legt echte (Fake-)Tresorauswahl im Fixture-State an."""
+        vault_key = base64.b64encode(os.urandom(32)).decode("ascii")
+        environ = {"VIBE_KEYS_VAULT_KEY": vault_key}
+        key_path = self.state / self.cli.vibe_keys.FILE_KEY_NAME
+        key_path.write_text(vault_key + "\n", encoding="utf-8")
+        key_path.chmod(0o600)
+        self.cli.vibe_keys.add_entry(
+            self.state, self.PROVIDER, self.PROVIDER, self.SECRET,
+            environ=environ)
+        self.cli.vibe_keys.select_entry(self.state, self.PROVIDER, environ=environ)
+        selected = self.cli.vibe_keys.selected_entry(self.state)
+        self.assertIsNotNone(selected, "Vorbedingung: Eintrag ist ausgewählt")
+        self.assertEqual(self.PROVIDER, selected["provider"])
+        return environ
+
+    def _patch_sync_helper(self, return_value=None, side_effect=None):
+        # create=True: Vor der Implementierung muss der Test am Vertrag
+        # scheitern (Helper nie aufgerufen), nicht am Patch-Aufbau.
+        sync_mock = mock.Mock(return_value=return_value, side_effect=side_effect)
+        patcher = mock.patch.object(
+            self.cli.vibe_models, "_sync_selected_key", sync_mock, create=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return sync_mock
+
+    def _sync_helper(self):
+        helper = getattr(self.cli.vibe_models, "_sync_selected_key", None)
+        self.assertTrue(
+            callable(helper),
+            "vibe_models._sync_selected_key(state_dir) muss existieren")
+        return helper
+
+    @staticmethod
+    def _passed_values(call):
+        args, kwargs = call
+        return [str(value) for value in args] + [str(value) for value in kwargs.values()]
+
+    def test_refresh_calls_sync_selected_key_before_listing_models(self):
+        self._create_selection()
+        events = []
+
+        def record_sync(*_args, **_kwargs):
+            events.append("sync_selected_key")
+            return True, "Provider synchronisiert (Test)"
+
+        def record_list(*_args, **_kwargs):
+            events.append("list_models")
+            return refresh_harness(
+                models=list(REFRESH_IDS) + ["opencode-go/test-modell"])
+
+        sync_mock = self._patch_sync_helper(side_effect=record_sync)
+        self.harness.side_effect = record_list
+
+        result = self.cli.models_refresh()
+
+        self.assertTrue(result["ok"], str(result))
+        self.assertTrue(result["persisted"], str(result))
+        self.assertFalse(result["partial"], str(result))
+        self.assertEqual([], result["errors"], str(result))
+        sync_mock.assert_called_once()
+        self.assertIn(
+            str(self.state), self._passed_values(sync_mock.call_args),
+            "Sync erhält den State-Ordner: " + repr(sync_mock.call_args))
+        self.assertEqual(
+            ["sync_selected_key", "list_models"], events,
+            "Die gewählte Auswahl muss vor dem Harness-Lesen synchronisiert "
+            "sein, sonst fehlt ihr Provider in der Modellliste")
+        cache = json.loads(self.cache.read_text(encoding="utf-8"))
+        self.assertIn("opencode-go/test-modell", cache["models"])
+
+    def test_sync_failure_is_partial_error_but_harness_models_are_cached(self):
+        marker = "testmarker-sync-fehler"
+        sync_mock = self._patch_sync_helper(
+            return_value=(False, "Vault-Schlüssel nicht verfügbar: " + marker))
+
+        result = self.cli.models_refresh()
+
+        sync_mock.assert_called_once()
+        self.assertTrue(result["persisted"], str(result))
+        self.assertTrue(result["ok"], str(result))
+        self.assertTrue(result["partial"], str(result))
+        self.assertTrue(
+            any(error.startswith("Key-Sync:") and marker in error
+                for error in result["errors"]),
+            "Fehler enthält 'Key-Sync: <message>': " + str(result))
+        self.assertIn(marker, str(result.get("message", "")), str(result))
+        cache = json.loads(self.cache.read_text(encoding="utf-8"))
+        self.assertEqual(
+            REFRESH_IDS, cache["models"],
+            "Trotz Sync-Fehler bleiben brauchbare Harness-Modelle im Cache")
+
+    def test_no_selection_sync_result_is_a_silent_noop_for_the_refresh(self):
+        sync_mock = self._patch_sync_helper(return_value=(
+            True, "Keine Auswahl vorhanden; Harness-Config unverändert"))
+
+        result = self.cli.models_refresh()
+
+        sync_mock.assert_called_once()
+        self.assertTrue(result["ok"], str(result))
+        self.assertTrue(result["persisted"], str(result))
+        self.assertFalse(result["partial"], str(result))
+        self.assertEqual([], result["errors"], str(result))
+        cache = json.loads(self.cache.read_text(encoding="utf-8"))
+        self.assertEqual(REFRESH_IDS, cache["models"])
+
+    def test_sync_selected_key_without_selection_returns_true_writes_nothing(self):
+        helper = self._sync_helper()
+        auth_path = self.home / ".local" / "share" / "opencode" / "auth.json"
+
+        with mock.patch.dict(os.environ, {"HOME": str(self.home)}):
+            ok, message = helper(str(self.state))
+
+        self.assertTrue(ok, str(message))
+        self.assertIn("Keine Auswahl", str(message))
+        self.assertFalse(
+            auth_path.exists(),
+            "Ohne Auswahl darf der Helper keine Harness-Config schreiben")
+
+    def test_sync_selected_key_syncs_via_vibe_keys_and_swallows_its_exception(self):
+        helper = self._sync_helper()
+        self._create_selection()
+        sync_mock = mock.Mock(
+            side_effect=RuntimeError("testmarker-sync-raised"))
+        with mock.patch.object(self.cli.vibe_keys, "sync", sync_mock):
+            ok, message = helper(str(self.state))
+
+        self.assertFalse(ok)
+        self.assertIn("testmarker-sync-raised", str(message),
+                      "Die Sync-Exception wird als Grund zurückgegeben, "
+                      "nicht verschluckt und nicht geworfen")
+        sync_mock.assert_called_once()
+        passed = self._passed_values(sync_mock.call_args)
+        self.assertIn(str(self.state), passed,
+                      "vibe_keys.sync erhält den State: "
+                      + repr(sync_mock.call_args))
+        self.assertIn("opencode", passed,
+                      "vibe_keys.sync erhält den Harness 'opencode': "
+                      + repr(sync_mock.call_args))
+
+    def test_sync_selected_key_returns_false_when_sync_module_unavailable(self):
+        helper = self._sync_helper()
+
+        with mock.patch.dict(sys.modules, {"vibe.vibe_keys": None}):
+            ok, message = helper(str(self.state))
+
+        self.assertFalse(ok)
+        self.assertTrue(str(message).strip(),
+                        "Fehlendes Sync-Modul wird als Grund gemeldet")
+
+    def test_unexpected_helper_exception_does_not_escape_the_refresh(self):
+        marker = "testmarker-helper-raised"
+        sync_mock = self._patch_sync_helper(
+            side_effect=RuntimeError(marker))
+
+        result = self.cli.models_refresh()
+
+        sync_mock.assert_called_once()
+        self.assertTrue(result["persisted"], str(result))
+        self.assertTrue(result["ok"], str(result))
+        self.assertTrue(result["partial"], str(result))
+        self.assertTrue(
+            any(error.startswith("Key-Sync:") and marker in error
+                for error in result["errors"]),
+            "Auch eine werfende Helper-Exception wird gesammelt: "
+            + str(result))
+        self.assertIn(marker, str(result.get("message", "")), str(result))
 
 
 class ModelsRefreshScheduleTest(ModelsRefreshBackendFixture):
