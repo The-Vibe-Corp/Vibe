@@ -455,6 +455,61 @@ def _credential_passdown(credential):
         _CREDENTIAL_PASSDOWN.credential = previous
 
 
+_IDENTITY_ENV_KEYS = (
+    "GIT_AUTHOR_NAME",
+    "GIT_COMMITTER_NAME",
+    "GIT_AUTHOR_EMAIL",
+    "GIT_COMMITTER_EMAIL",
+)
+
+
+@contextlib.contextmanager
+def _identity_passdown(project_path):
+    """Setzt die Projekt-Identität aus ``.vibe/project.env`` für Git-Aufrufe.
+
+    Nur nicht-leere Werte werden gesetzt; vorhandene Umgebungswerte werden
+    nach dem Durchgang wiederhergestellt.
+    """
+    values = vibe_storage.read_env_file(os.path.join(str(project_path), ".vibe", "project.env"))
+    previous = {}
+    for key in _IDENTITY_ENV_KEYS:
+        value = str(values.get(key, "")).strip()
+        if not value:
+            continue
+        previous[key] = os.environ.get(key)
+        os.environ[key] = value
+    try:
+        yield
+    finally:
+        for key, old in previous.items():
+            if old is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = old
+
+
+def _project_git_config(project_path, key):
+    """Liest einen lokalen ``git config``-Wert; leer, wenn nicht vorhanden."""
+    token = getattr(_CREDENTIAL_PASSDOWN, "credential", None) or ""
+    rc, out = git(project_path, "config", "--get", key, token=token)
+    if rc != 0:
+        return ""
+    return out.strip()
+
+
+# Der kanonische Standard liegt in ``vibe_packages.DEFAULT_PACKAGE_BRANCH_PATTERN``;
+# die lokale Kopie vermeidet einen Importzyklus zwischen beiden Modulen.
+PACKAGE_BRANCH_PATTERN_DEFAULT = "feature/{owner}/{id}"
+
+
+def _package_branch_pattern(values):
+    """Konfiguriertes Branch-Muster oder der Standard."""
+    pattern = str(values.get("PACKAGE_BRANCH_PATTERN", "")).strip()
+    if pattern:
+        return pattern
+    return PACKAGE_BRANCH_PATTERN_DEFAULT
+
+
 def token_for_rest(api=None, project_path=None):
     """Token für die REST-Ebene: Umgebung gewinnt; hinterlegte Token gehen
     ausdrücklich nur an die offizielle GitHub-API (github.com). Der
@@ -475,6 +530,7 @@ def token_for_rest(api=None, project_path=None):
 def read_config(env_path):
     """GitHub-Konfiguration des Projekts; ohne Einträge bleibt GitHub aus."""
     values = vibe_storage.read_env_file(env_path)
+    project = os.path.dirname(os.path.dirname(str(env_path)))
     enabled = str(values.get("GITHUB_ENABLED", "")).strip().lower() in TRUE_VALUES
     label = str(values.get("GITHUB_LABEL", "")).strip() or DEFAULT_LABEL
     api = str(values.get("GITHUB_API", "")).strip() or OFFICIAL_API
@@ -484,9 +540,18 @@ def read_config(env_path):
     # AP3: Issues-Sync ist ein binäres Opt-in je Projekt — nur exakt "1"
     # aktiviert ihn; ohne diesen Wert bleibt jedes Issue-Verhalten aus.
     issues_enabled = str(values.get("GITHUB_ISSUES_ENABLED", "")).strip() == "1"
+    repo = str(values.get("GITHUB_REPO", "")).strip()
+    git_name = str(values.get("GIT_AUTHOR_NAME", "")).strip()
+    if not git_name:
+        git_name = _project_git_config(project, "user.name")
+    if not git_name:
+        git_name = repo.split("/", 1)[0].strip()
+    git_email = str(values.get("GIT_AUTHOR_EMAIL", "")).strip()
+    if not git_email:
+        git_email = _project_git_config(project, "user.email")
     return {
         "enabled": enabled,
-        "repo": str(values.get("GITHUB_REPO", "")).strip(),
+        "repo": repo,
         "label": label,
         "api": api,
         # AP9: Basis-Branch für Merge-Requests (Leerwert = Standard der origin).
@@ -497,6 +562,9 @@ def read_config(env_path):
         or "in-progress",
         "issues_ready_label": str(values.get("GITHUB_ISSUES_READY", "")).strip() or "ready",
         "issues_assignee": str(values.get("GITHUB_ISSUES_ASSIGNEE", "")).strip(),
+        "package_branch_pattern": _package_branch_pattern(values),
+        "git_name": git_name,
+        "git_email": git_email,
     }
 
 
@@ -821,9 +889,9 @@ def status(project_path, *, remote=True, token=None):
     geprüft und für Ansichtsfeld und Fernprüfung wiederverwendet.
     """
     project = str(project_path)
-    config = read_config(os.path.join(project, ".vibe", "project.env"))
     credential = credential_for_git(project) if token is None else token
     with _credential_passdown(credential):
+        config = read_config(os.path.join(project, ".vibe", "project.env"))
         remote_rows = remotes(project)
         branch = current_branch(project)
         ahead, behind = _push_state(
@@ -844,6 +912,9 @@ def status(project_path, *, remote=True, token=None):
         "issues_in_progress_label": config["issues_in_progress_label"],
         "issues_ready_label": config["issues_ready_label"],
         "issues_assignee": config["issues_assignee"],
+        "package_branch_pattern": config["package_branch_pattern"],
+        "git_name": config["git_name"],
+        "git_email": config["git_email"],
         "remotes": remote_rows,
         "branch": branch or "-",
         "ahead": ahead,
@@ -877,10 +948,10 @@ def branches(project_path, *, remote=True, token=None):
     einmal gelöst. ``remotes()`` wird einmal geprüft und für alle
     Branches als ``has_origin`` wiederverwendet."""
     project = str(project_path)
-    config = read_config(os.path.join(project, ".vibe", "project.env"))
-    use_remote = remote and config["enabled"]
     credential = credential_for_git(project) if token is None else token
     with _credential_passdown(credential):
+        config = read_config(os.path.join(project, ".vibe", "project.env"))
+        use_remote = remote and config["enabled"]
         has_origin = any(r["name"] == "origin" for r in remotes(project))
         head = current_branch(project)
         rc, out = git(
@@ -1704,7 +1775,7 @@ def ensure_mergeable(project_path_config, worktree, base=""):
         # ``git()`` das Credential über den Worktree-CWD auf, fehlte der
         # Projekt-Token trotz funktionierendem Push. Der Token bleibt nur in
         # der Prozessumgebung (VIBE_GITHUB_CREDENTIAL), nie in argv/Logs.
-        with _credential_passdown(credential_for_git(project)):
+        with _identity_passdown(project), _credential_passdown(credential_for_git(project)):
             if not any(r["name"] == "origin" for r in remotes(wt)):
                 result["performed"] = False
                 return True, "Kein Remote origin: Mergeability übersprungen.", result

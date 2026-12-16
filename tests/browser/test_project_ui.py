@@ -1464,6 +1464,190 @@ class GithubParityTest(AP22ProjectBrowserTest):
                     "gespeichert")
         self.assert_clean_page()
 
+    def test_github_package_branch_and_git_identity_fields_show_only_when_enabled_and_persist_on_save(self):
+        """Vorbedingung: GitHub-Feature an, Projektverknüpfung aus, aber
+        ``PACKAGE_BRANCH_PATTERN``/``GIT_AUTHOR_*``/``GIT_COMMITTER_*`` stehen
+        bereits (neutral) in der project.env.
+
+        Erwartung: Die drei Felder ``package-branch-pattern``, ``git-name``
+        und ``git-email`` sind bei ausgeschalteter Verknüpfung nicht
+        sichtbar, erscheinen beim Einschalten des Schalters
+        ``github-enabled`` mit den gespeicherten Werten vorbefüllt und
+        verschwinden beim Ausschalten wieder. Ihre Beschriftungen/Hilfetexte
+        sind generisch (kein konkreter Owner-/User-/Repo-Wert, kein
+        vorbefüllter Beispiel-Wert aus der Fixture). Speichern mit
+        aktivierter Verknüpfung schreibt die neuen Werte als
+        ``PACKAGE_BRANCH_PATTERN``, ``GIT_AUTHOR_NAME``,
+        ``GIT_COMMITTER_NAME``, ``GIT_AUTHOR_EMAIL`` und
+        ``GIT_COMMITTER_EMAIL`` in die project.env, ohne die übrigen
+        Zeilen zu verlieren; nach Reload sind sie vorbefüllt sichtbar.
+        """
+        initial_pattern = "pkg/{id}"
+        initial_name = "Initial Example"
+        initial_email = "initial@example.invalid"
+        new_pattern = "feature/{owner}/{id}"
+        new_name = "Alice Example"
+        new_email = "alice@example.invalid"
+        hooks = ("package-branch-pattern", "git-name", "git-email")
+
+        self.write_project_env(enabled=False)
+        env_path = self.project / ".vibe" / "project.env"
+        env_path.write_text(
+            env_path.read_text(encoding="utf-8")
+            + 'PACKAGE_BRANCH_PATTERN="' + initial_pattern + '"\n'
+            + 'GIT_AUTHOR_NAME="' + initial_name + '"\n'
+            + 'GIT_COMMITTER_NAME="' + initial_name + '"\n'
+            + 'GIT_AUTHOR_EMAIL="' + initial_email + '"\n'
+            + 'GIT_COMMITTER_EMAIL="' + initial_email + '"\n',
+            encoding="utf-8")
+
+        def field_hidden(locator):
+            return locator.count() == 0 or not locator.first.is_visible()
+
+        def field_label_text(locator):
+            return locator.first.evaluate("""(node) => {
+              const parts = [];
+              const aria = node.getAttribute('aria-label');
+              if (aria) parts.push(aria);
+              const label = node.closest('label');
+              if (label) parts.push(label.innerText || '');
+              const scope = label || node.parentElement;
+              if (scope) {
+                scope.querySelectorAll('small').forEach((node2) => {
+                  parts.push(node2.innerText || '');
+                });
+              }
+              const sibling = node.nextElementSibling;
+              if (sibling && /^(SMALL|P)$/.test(sibling.tagName)) {
+                parts.push(sibling.innerText || '');
+              }
+              const label_sibling = label && label.nextElementSibling;
+              if (label_sibling
+                  && /^(SMALL|P)$/.test(label_sibling.tagName)) {
+                parts.push(label_sibling.innerText || '');
+              }
+              return parts.join(' ');
+            }""") or ""
+
+        section = self.open_github_section()
+        toggle = section.locator("input[data-nv-field='github-enabled']")
+        toggle.wait_for(state="visible", timeout=20000)
+        self.assertFalse(toggle.is_checked(),
+                         "Die Verknüpfung ist ohne Zutun bereits aktiv")
+        for hook in hooks:
+            with self.subTest(disabled=hook):
+                field = section.locator(f"input[data-nv-field='{hook}']")
+                self.assertTrue(
+                    field_hidden(field),
+                    f"Das Feld {hook!r} ist ohne aktive Verknüpfung sichtbar")
+
+        toggle.check()
+        # Abbruchbedingung vor den Detailprüfungen: Fehlt ein Feld ganz,
+        # soll der Test mit dieser einen klaren Meldung enden statt bei
+        # ``fill`` in einen Timeout zu laufen.
+        for hook in hooks:
+            self.assertEqual(
+                1, section.locator(f"input[data-nv-field='{hook}']").count(),
+                f"Das Feld {hook!r} fehlt bei aktiver Verknüpfung")
+        expected_initial = {
+            "package-branch-pattern": initial_pattern,
+            "git-name": initial_name,
+            "git-email": initial_email,
+        }
+        for hook in hooks:
+            with self.subTest(enabled=hook):
+                field = section.locator(f"input[data-nv-field='{hook}']")
+                self.assertEqual(
+                    1, field.count(),
+                    f"Das Feld {hook!r} fehlt bei aktiver Verknüpfung")
+                field.wait_for(state="visible", timeout=20000)
+                self.assertEqual(
+                    expected_initial[hook], field.input_value(),
+                    f"Das Feld {hook!r} ist nicht mit dem gespeicherten "
+                    "Wert vorbefüllt")
+                label_text = field_label_text(field)
+                self.assertTrue(
+                    label_text.strip(),
+                    f"Das Feld {hook!r} hat keine Beschriftung")
+                for concrete in (initial_name, initial_email,
+                                 new_name, new_email):
+                    self.assertNotIn(
+                        concrete, label_text,
+                        f"Die Beschriftung/Hilfe des Feldes {hook!r} enthält "
+                        f"den konkreten Fixture-Wert {concrete!r}")
+                self.assertNotRegex(
+                    label_text, r"feature/(?!\{owner\})[A-Za-z0-9_.-]+/",
+                    f"Die Beschriftung/Hilfe des Feldes {hook!r} nennt einen "
+                    "konkreten Branch-Owner statt eines generischen Musters: "
+                    + repr(label_text))
+
+        section.locator(
+            "input[data-nv-field='package-branch-pattern']").fill(new_pattern)
+        section.locator("input[data-nv-field='git-name']").fill(new_name)
+        section.locator("input[data-nv-field='git-email']").fill(new_email)
+        section.locator(
+            "[data-nv-action='github-settings-save']").first.click()
+        self.wait_api(
+            f"/api/project?name={PROJECT}",
+            lambda data: data.get("github", {}).get("enabled") is True
+            and data.get("github", {}).get("package_branch_pattern")
+            == new_pattern
+            and data.get("github", {}).get("git_name") == new_name
+            and data.get("github", {}).get("git_email") == new_email,
+            message="Die neuen Git-/Branch-Werte wurden nicht gespeichert "
+                    "(package_branch_pattern/git_name/git_email fehlen "
+                    "in der Projekt-API)")
+
+        env_text = env_path.read_text(encoding="utf-8")
+        for line in (
+                'PACKAGE_BRANCH_PATTERN="' + new_pattern + '"',
+                'GIT_AUTHOR_NAME="' + new_name + '"',
+                'GIT_COMMITTER_NAME="' + new_name + '"',
+                'GIT_AUTHOR_EMAIL="' + new_email + '"',
+                'GIT_COMMITTER_EMAIL="' + new_email + '"',
+                # Übrige Zeilen müssen erhalten bleiben.
+                'GITHUB_ENABLED="1"',
+                'GITHUB_REPO="owner/name"'):
+            with self.subTest(env_line=line):
+                self.assertIn(
+                    line, env_text,
+                    f"Die project.env enthält die Zeile {line!r} nicht: "
+                    + repr(env_text))
+
+        section = self.reload_github_section()
+        toggle = section.locator("input[data-nv-field='github-enabled']")
+        toggle.wait_for(state="visible", timeout=20000)
+        self.assertTrue(toggle.is_checked(),
+                        "Der Aktiv-Schalter zeigt den gespeicherten Zustand "
+                        "nicht")
+        expected_saved = {
+            "package-branch-pattern": new_pattern,
+            "git-name": new_name,
+            "git-email": new_email,
+        }
+        for hook in hooks:
+            with self.subTest(persisted=hook):
+                field = section.locator(f"input[data-nv-field='{hook}']")
+                self.assertEqual(
+                    1, field.count(),
+                    f"Das Feld {hook!r} fehlt nach dem Reload")
+                field.wait_for(state="visible", timeout=20000)
+                self.assertEqual(
+                    expected_saved[hook], field.input_value(),
+                    f"Das Feld {hook!r} zeigt nach dem Reload nicht den "
+                    "gespeicherten Wert")
+
+        toggle.uncheck()
+        for hook in hooks:
+            with self.subTest(hidden_again=hook):
+                field = section.locator(f"input[data-nv-field='{hook}']")
+                self.wait_until(
+                    lambda field=field: field_hidden(field),
+                    timeout=20,
+                    message=f"Das Feld {hook!r} bleibt nach dem Ausschalten "
+                            "sichtbar")
+        self.assert_clean_page()
+
     def test_github_token_save_masks_status_and_clear_removes_it(self):
         """Vorbedingung: Feature github aktiv, kein Token hinterlegt.
 

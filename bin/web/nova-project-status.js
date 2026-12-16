@@ -637,13 +637,53 @@ function nvpGithubSection(name, token, github) {
       }
     });
   });
+  var packageBranchPattern = el('input', {type: 'text',
+    'data-nv-field': 'package-branch-pattern',
+    value: String(g.package_branch_pattern || 'feature/{owner}/{id}'),
+    placeholder: 'feature/{owner}/{id}',
+    'aria-label': tr('Branch-Muster fuer Pakete')});
+  var packageBranchPatternHelp = el('small', {class: 'nv-muted'},
+    tr('Erlaubte Platzhalter: {owner}, {id}, {slug}. Das Ergebnis muss ein gültiger Branch-Name sein (je Segment [a-z0-9-]).'));
+  var gitName = el('input', {type: 'text', 'data-nv-field': 'git-name',
+    value: String(g.git_name || ''), 'aria-label': tr('Git-Name')});
+  var gitNameHelp = el('small', {class: 'nv-muted'},
+    tr('Wird als Git-Autor- und Committer-Name geschrieben.'));
+  var gitEmail = el('input', {type: 'text', 'data-nv-field': 'git-email',
+    value: String(g.git_email || ''), 'aria-label': tr('Git-E-Mail')});
+  var gitEmailHelp = el('small', {class: 'nv-muted'},
+    tr('Wird als Git-Autor- und Committer-E-Mail geschrieben.'));
+  var identityWrap = el('div', {'data-nv-github-branch-identity': ''},
+    nvpLabel(tr('Branch-Muster fuer Pakete'), packageBranchPattern),
+    packageBranchPatternHelp,
+    nvpLabel(tr('Git-Name'), gitName), gitNameHelp,
+    nvpLabel(tr('Git-E-Mail'), gitEmail), gitEmailHelp);
+  function syncIdentityVisibility() {
+    if (enabled.checked) identityWrap.removeAttribute('hidden');
+    else identityWrap.setAttribute('hidden', '');
+  }
+  enabled.addEventListener('change', syncIdentityVisibility);
+  syncIdentityVisibility();
+
   var save = nvpButton(tr('Einstellungen speichern'), 'github-settings-save', function () {
-    post({action: 'settings', enabled: enabled.checked, repo: repo.value.trim(),
+    var payload = {action: 'settings', enabled: enabled.checked, repo: repo.value.trim(),
       label: label.value.trim(), api: apiBase.value.trim(), base: base.value.trim(),
       auto_merge: autoMerge.checked, issues_enabled: issuesEnabled.checked,
       issues_in_progress: issuesInProgress.value.trim(),
       issues_ready: issuesReady.value.trim(),
-      issues_assignee: issuesAssignee.value.trim()}, function (result) {
+      issues_assignee: issuesAssignee.value.trim()};
+    if (enabled.checked) {
+      payload.package_branch_pattern = packageBranchPattern.value.trim();
+      var gitNameValue = gitName.value.trim();
+      var gitEmailValue = gitEmail.value.trim();
+      /* Nur eine vollständige Identität senden: eine halbe oder leere
+         Angabe würde das Backend zu Recht ablehnen und auch das Speichern
+         der übrigen Einstellungen blockieren. */
+      if (gitNameValue && gitEmailValue) {
+        payload.git_name = gitNameValue;
+        payload.git_email = gitEmailValue;
+      }
+    }
+    post(payload, function (result) {
       if (result && result.ok !== false) {
         setTx(connectionState, repo.value.trim() ? tr('Verknüpft') : tr('Nicht verknüpft'));
         toast(bt(result.message) || tr('Gespeichert'));
@@ -743,6 +783,7 @@ function nvpGithubSection(name, token, github) {
     nvpLabel(tr('API-Adresse'), apiBase),
     nvpLabel(tr('Basis-Branch (optional)'), base),
     autoMergeRow,
+    identityWrap,
     el('div', {class: 'nv-row'}, save),
 
     el('h4', {}, tr('Branches')),
@@ -792,6 +833,34 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       '(noch leer)': '(noch leer)',
       'Erfinde keine Tatsachen und keine Anforderungen. Markiere Unbelegtes ausdrücklich als "UNBEKANNT". Schreibe nur den Fließtext des Abschnitts, ohne Überschrift und ohne Codeblock.':
         'Erfinde keine Tatsachen und keine Anforderungen. Markiere Unbelegtes ausdrücklich als "UNBEKANNT". Schreibe nur den Fließtext des Abschnitts, ohne Überschrift und ohne Codeblock.'
+    }
+  });
+}
+
+/* GH-360: neue Texte der Paket-Branch- und Git-Identitaetsfelder. */
+if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
+  VIBE_I18N.extend({
+    en: {
+      'Branch-Muster fuer Pakete': 'Package branch pattern',
+      'Git-Name': 'Git name',
+      'Git-E-Mail': 'Git e-mail',
+      'Erlaubte Platzhalter: {owner}, {id}, {slug}. Das Ergebnis muss ein gültiger Branch-Name sein (je Segment [a-z0-9-]).':
+        'Allowed placeholders: {owner}, {id}, {slug}. The result must be a valid branch name (each segment [a-z0-9-]).',
+      'Wird als Git-Autor- und Committer-Name geschrieben.':
+        'Written to both the Git author and committer name.',
+      'Wird als Git-Autor- und Committer-E-Mail geschrieben.':
+        'Written to both the Git author and committer e-mail.'
+    },
+    de: {
+      'Branch-Muster fuer Pakete': 'Branch-Muster fuer Pakete',
+      'Git-Name': 'Git-Name',
+      'Git-E-Mail': 'Git-E-Mail',
+      'Erlaubte Platzhalter: {owner}, {id}, {slug}. Das Ergebnis muss ein gültiger Branch-Name sein (je Segment [a-z0-9-]).':
+        'Erlaubte Platzhalter: {owner}, {id}, {slug}. Das Ergebnis muss ein gültiger Branch-Name sein (je Segment [a-z0-9-]).',
+      'Wird als Git-Autor- und Committer-Name geschrieben.':
+        'Wird als Git-Autor- und Committer-Name geschrieben.',
+      'Wird als Git-Autor- und Committer-E-Mail geschrieben.':
+        'Wird als Git-Autor- und Committer-E-Mail geschrieben.'
     }
   });
 }

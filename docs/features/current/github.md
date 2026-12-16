@@ -15,6 +15,21 @@ are unchanged.
   `GITHUB_AUTO_MERGE`, and the `GITHUB_ISSUES_*` keys live in
   `<project>/.vibe/project.env`; without an enabled link and `origin`, GitHub
   behaviour is deliberately skipped.
+- The package branch pattern and the Git identity are per-project keys in
+  `<project>/.vibe/project.env` and editable in the Git & GitHub section of the
+  project settings tab while GitHub is enabled (`GH-360`):
+  `PACKAGE_BRANCH_PATTERN` accepts `{owner}`, `{id}`, and `{slug}` and must
+  yield a valid branch name with `[a-z0-9-]` per segment;
+  `GIT_AUTHOR_NAME`/`GIT_COMMITTER_NAME` and
+  `GIT_AUTHOR_EMAIL`/`GIT_COMMITTER_EMAIL` are written together as one Git
+  name and one Git e-mail. Defaults are prefilled from the configured
+  identity, the local git config, or the owner of `GITHUB_REPO`.
+- `POST /api/github` with `action=settings` validates these values and writes
+  them in one atomic update; invalid values are rejected with a clear message
+  and no partial write.
+- The runner sources `project.env` with `set -a` and exports the `GIT_*`
+  identity keys into its git subprocesses, so merge commits use the
+  configured identity without sandbox-specific workarounds.
 - `vibe clone <url> [name] [--branch <branch>]` checks out the repository,
   adopts it with the local template defaults, and records a github.com
   repository as enabled with its owner/name (`AP8`).
@@ -109,5 +124,6 @@ in [Runner and package flow](runner.md), not to GitHub mode.
   [AP12](../AP12.md), [B8](../B8.md).
 - Tokens and authentication: [AP9](../AP9.md), [B7](../B7.md).
 - Finished packages: [B16](../B16.md).
+- Per-project package branch pattern and Git identity: [GH-360](../GH-360.md).
 - Issues: [AP3-Korbat](../AP3-Korbat.md), [GH-47](../GH-47.md).
 - Exception handling in the GitHub module: [GH-186](../GH-186.md).

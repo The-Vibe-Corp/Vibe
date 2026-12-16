@@ -3402,5 +3402,196 @@ class BranchNameSubcommandTest(BranchNameCase):
         self.assertEqual("pkg/b16", result.stdout.strip())
 
 
+# ------------------------------------------------- Owner precedence (identity)
+_AMBIENT_GIT_KEYS = (
+    "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME",
+    "GIT_COMMITTER_EMAIL", "GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE",
+)
+
+
+class _AmbientGitStrippedCase(BranchNameCase):
+    """BranchNameCase with ambient harness GIT_* identity removed."""
+
+    def setUp(self):
+        super().setUp()
+        self._saved_git_keys = {key: os.environ.get(key)
+                                for key in _AMBIENT_GIT_KEYS}
+        self.addCleanup(self._restore_git_keys)
+        for key in _AMBIENT_GIT_KEYS:
+            os.environ.pop(key, None)
+
+    def _restore_git_keys(self):
+        for key, value in self._saved_git_keys.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+class PackageBranchOwnerPrecedenceTest(_AmbientGitStrippedCase):
+    """Owner: project.env GIT_AUTHOR_NAME > git config > GITHUB_REPO > vibe."""
+
+    def test_owner_precedence_chain(self):
+        cases = [
+            # (GIT_AUTHOR_NAME, git user.name, GITHUB_REPO, expected owner)
+            ("Alice Liddell", "Bob Smith", "example/other-repo",
+             "alice-liddell"),
+            (None, "Bob Smith", "example/other-repo", "bob-smith"),
+            (None, None, "Repo-Owner/other-repo", "repo-owner"),
+            (None, None, "example/other-repo", "example"),
+            ("carol-dev", None, "example/other-repo", "carol-dev"),
+            (None, None, None, "vibe"),
+        ]
+        for index, (author, git_user, repo, owner) in enumerate(cases):
+            with self.subTest(author=author, git_user=git_user, repo=repo):
+                env_extra = ""
+                if author is not None:
+                    env_extra += 'GIT_AUTHOR_NAME="%s"\n' % author
+                if repo is not None:
+                    env_extra += 'GITHUB_REPO="%s"\n' % repo
+                project = self.make_project(
+                    name="owner-%d" % index, env_extra=env_extra,
+                    user_name=git_user)
+
+                name = self.packages.package_branch_name(project, "B16")
+
+                self.assertEqual("feature/%s/b16" % owner, name)
+
+    def test_explicit_pattern_still_uses_project_env_owner_first(self):
+        project = self.make_project(
+            name="owner-explicit",
+            env_extra='GIT_AUTHOR_NAME="Alice Liddell"\n',
+            user_name="Bob Smith")
+
+        name = self.packages.package_branch_name(
+            project, "B16", pattern="feature/{owner}/{id}")
+
+        self.assertEqual("feature/alice-liddell/b16", name)
+
+    def test_subcommand_uses_project_env_owner_over_git_config(self):
+        project = self.make_project(
+            name="owner-subcommand",
+            env_extra='GIT_AUTHOR_NAME="Alice Liddell"\n',
+            user_name="Bob Smith")
+
+        result = self.run_branch_name(project, "B16")
+
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual("feature/alice-liddell/b16", result.stdout.strip())
+
+
+class GithubIdentityConfigSuggestionsTest(_AmbientGitStrippedCase):
+    """read_config/status expose pattern + git identity with local suggestions."""
+
+    def setUp(self):
+        super().setUp()
+        self.gh = github_module()
+
+    def _project(self, name, env_extra="", user_name=None, email=None):
+        project = self.make_project(
+            name=name, env_extra=env_extra, user_name=user_name)
+        if email is not None:
+            real_git_b16(project, "config", "user.email", email)
+        return project
+
+    def _config(self, project):
+        return self.gh.read_config(
+            str(project / ".vibe" / "project.env"))
+
+    def test_configured_values_win_over_suggestions(self):
+        project = self._project(
+            "identity-configured",
+            env_extra=(
+                'PACKAGE_BRANCH_PATTERN="pkg/{owner}/{id}"\n'
+                'GIT_AUTHOR_NAME="Alice Liddell"\n'
+                'GIT_COMMITTER_NAME="Someone Else"\n'
+                'GIT_AUTHOR_EMAIL="alice@example.invalid"\n'
+                'GITHUB_REPO="example/other-repo"\n'),
+            user_name="Bob Smith", email="bob@example.invalid")
+
+        config = self._config(project)
+
+        for key in ("package_branch_pattern", "git_name", "git_email"):
+            self.assertIn(key, config, config)
+            self.assertIsInstance(config[key], str, config)
+        self.assertEqual("pkg/{owner}/{id}",
+                         config["package_branch_pattern"], config)
+        self.assertEqual("Alice Liddell", config["git_name"], config)
+        self.assertEqual("alice@example.invalid", config["git_email"],
+                         config)
+
+    def test_suggestions_come_from_local_git_config(self):
+        project = self._project(
+            "identity-suggested",
+            env_extra='GITHUB_REPO="example/other-repo"\n',
+            user_name="Bob Smith", email="bob@example.invalid")
+
+        config = self._config(project)
+
+        for key in ("package_branch_pattern", "git_name", "git_email"):
+            self.assertIn(key, config, config)
+        self.assertEqual("feature/{owner}/{id}",
+                         config["package_branch_pattern"], config)
+        self.assertEqual("Bob Smith", config["git_name"], config)
+        self.assertEqual("bob@example.invalid", config["git_email"], config)
+
+    def test_git_name_suggestion_falls_back_to_github_repo_owner(self):
+        project = self._project(
+            "identity-repo-owner",
+            env_extra='GITHUB_REPO="repo-owner/other-repo"\n',
+            user_name=None)
+
+        config = self._config(project)
+
+        for key in ("git_name", "git_email"):
+            self.assertIn(key, config, config)
+        self.assertEqual("repo-owner", config["git_name"], config)
+        self.assertEqual("", config["git_email"], config)
+
+    def test_no_source_yields_empty_strings_and_default_pattern(self):
+        project = self._project("identity-empty", user_name=None)
+
+        config = self._config(project)
+
+        for key in ("package_branch_pattern", "git_name", "git_email"):
+            self.assertIn(key, config, config)
+            self.assertIsInstance(config[key], str, config)
+        self.assertEqual("feature/{owner}/{id}",
+                         config["package_branch_pattern"], config)
+        self.assertEqual("", config["git_name"], config)
+        self.assertEqual("", config["git_email"], config)
+
+    def test_status_exposes_the_three_new_keys(self):
+        configured = self._project(
+            "identity-status-configured",
+            env_extra=(
+                'PACKAGE_BRANCH_PATTERN="pkg/{owner}/{id}"\n'
+                'GIT_AUTHOR_NAME="Alice Liddell"\n'
+                'GIT_AUTHOR_EMAIL="alice@example.invalid"\n'),
+            user_name="Bob Smith", email="bob@example.invalid")
+        suggested = self._project(
+            "identity-status-suggested",
+            env_extra='GITHUB_REPO="example/other-repo"\n',
+            user_name="Bob Smith", email="bob@example.invalid")
+        expectations = [
+            (configured, "pkg/{owner}/{id}", "Alice Liddell",
+             "alice@example.invalid"),
+            (suggested, "feature/{owner}/{id}", "Bob Smith",
+             "bob@example.invalid"),
+        ]
+
+        for project, pattern, git_name, git_email in expectations:
+            with self.subTest(project=project.name):
+                view = self.gh.status(project, remote=False)
+
+                for key in ("package_branch_pattern", "git_name", "git_email"):
+                    self.assertIn(key, view, view)
+                    self.assertIsInstance(view[key], str, view)
+                self.assertEqual(pattern, view["package_branch_pattern"],
+                                 view)
+                self.assertEqual(git_name, view["git_name"], view)
+                self.assertEqual(git_email, view["git_email"], view)
+
+
 if __name__ == "__main__":
     unittest.main()

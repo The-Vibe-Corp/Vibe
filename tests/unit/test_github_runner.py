@@ -1240,6 +1240,78 @@ class EnsureMergeableTest(GithubCase):
         self.assertEqual("", real_git_out(project, "status", "--porcelain"))
 
 
+class MergeCommitIdentityFromProjectEnvTest(GithubCase):
+    """Merge commit identity comes from .vibe/project.env, not ambient env.
+
+    Ambient ``GIT_*`` (including any harness identity) is stripped before the
+    ``ensure-mergeable`` subprocess runs, and the clone carries no local
+    ``user.name``/``user.email`` — the only identity source is the four
+    ``GIT_AUTHOR_*``/``GIT_COMMITTER_*`` lines in ``project.env`` (the values
+    ``load_project_env`` exports for the runner). The ``--no-ff`` merge
+    commit must be authored and committed with exactly those values.
+    """
+
+    def _stripped_env(self):
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith("GIT_")
+               and key not in ISOLATED_ENV_ap4}
+        env.update({
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_SYSTEM": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_TERMINAL_PROMPT": "0",
+            "NO_PROXY": "127.0.0.1,localhost",
+            "PYTHONPATH": str(SRC),
+        })
+        return env
+
+    def test_merge_commit_uses_project_env_identity_without_ambient_env(self):
+        url, seed = seed_bare_ap4(self.base, "mergeident")
+        project = clone_project(self.base, "mergeident", url)
+        real_git_ap4(project, "checkout", "-q", "-b", "feature/x")
+        (project / "feature.txt").write_text("feature\n", encoding="utf-8")
+        real_git_ap4(project, "add", "-A")
+        real_git_ap4(project, "commit", "-q", "-m", "feature: change")
+        push_remote_change(seed, "remote.txt", "remote\n")
+        (project / ".vibe").mkdir(exist_ok=True)
+        (project / ".vibe" / "project.env").write_text(
+            'TYPE=generic\n'
+            'GITHUB_ENABLED="1"\n'
+            'GITHUB_BASE="main"\n'
+            'GIT_AUTHOR_NAME="Alice Liddell"\n'
+            'GIT_AUTHOR_EMAIL="alice@example.invalid"\n'
+            'GIT_COMMITTER_NAME="Bob Smith"\n'
+            'GIT_COMMITTER_EMAIL="bob@example.invalid"\n',
+            encoding="utf-8")
+
+        env = self._stripped_env()
+        for key in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL",
+                    "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"):
+            self.assertNotIn(key, env, "Vorbedingung: kein Ambient-GIT_*")
+
+        result = subprocess.run(
+            [sys.executable, str(PACKAGES_ap4), "ensure-mergeable",
+             "--project", str(project), "--base", "origin/main"],
+            cwd=str(REPO), env=env,
+            capture_output=True, text=True, timeout=120, check=False,
+        )
+
+        output = result.stdout + result.stderr
+        self.assertEqual(0, result.returncode, output)
+        parents = real_git_out(
+            project, "rev-list", "--parents", "-n", "1", "HEAD").split()
+        self.assertEqual(3, len(parents),
+                         "HEAD ist kein Merge-Commit: " + " ".join(parents))
+        fields = real_git_ap4(
+            project, "log", "-1",
+            "--format=%an%x00%ae%x00%cn%x00%ce").stdout.strip().split("\x00")
+        self.assertEqual(
+            ["Alice Liddell", "alice@example.invalid",
+             "Bob Smith", "bob@example.invalid"],
+            fields,
+            "Author/Committer des Merge-Commits != project.env-Identitaet")
+
+
 class EnsureMergeableCredentialTest(GithubCase):
     """AP5-Korbat 4c: Credential einmal aus dem Projektordner für den Worktree.
 
