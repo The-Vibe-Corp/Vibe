@@ -530,6 +530,8 @@ class RunnerV015Test(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse((self.verify / "verify.sh").exists())
+        self.assertFalse((self.verify / "verify.sha256").exists())
+        self.assertFalse((self.verify / "verify-marker.txt").exists())
         self.assertFalse((self.home / ".config" / "schreibfuchs-verify.sha").exists())
         # Der Lauf hat wirklich ein Arbeitspaket ausgeführt; ein Abbruch vor der
         # Schleife würde sonst ebenfalls mit Exit 0 enden.
@@ -3120,10 +3122,15 @@ class RunnerFixture(unittest.TestCase):
             encoding="utf-8",
         )
         script.chmod(0o755)
-        digest = hashlib.sha256(script.read_bytes()).hexdigest()
-        hash_file = self.home / ".config" / "schreibfuchs-verify.sha"
-        hash_file.parent.mkdir(parents=True, exist_ok=True)
-        hash_file.write_text(digest + "  verify.sh\n", encoding="utf-8")
+        marker = verify_dir / "verify-marker.txt"
+        marker.write_text("ok\n", encoding="utf-8")
+        hash_lines = (
+            hashlib.sha256(marker.read_bytes()).hexdigest()
+            + "  verify-marker.txt\n"
+            + hashlib.sha256(script.read_bytes()).hexdigest()
+            + "  verify.sh\n"
+        )
+        (verify_dir / "verify.sha256").write_text(hash_lines, encoding="utf-8")
         env_text = (
             "TYPE=android\n"
             "AGENT=test-agent\n"

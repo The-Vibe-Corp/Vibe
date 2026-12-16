@@ -1,6 +1,24 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-355",
+   "dateien": [
+    "src/vibe/vibe_runner.py",
+    "scripts/setup-vibe.py",
+    "data/verify/verify-marker.txt",
+    "data/verify/verify.sha256",
+    "docs/features/GH-355.md",
+    "docs/features/README.md",
+    "docs/features/V-015.md",
+    "docs/features/GH-68.md",
+    "docs/baseline.md",
+    "docs/features/current/install-release.md",
+    "docs/known-issues.md"
+   ],
+   "datum": "2026-12-16",
+   "grund": "GH-355 (Android-Lauf bricht auf frischen Systemen still ab): Die Android-Abnahme haengt nicht mehr an ~/.config/schreibfuchs-verify.sha. src/vibe/vibe_runner.py loest die Hashdatei aus VERIFY_HASH_FILE oder installationsrelativ <install>/verify/verify.sha256 auf, schreibt den Abbruch per tee in das Lauf-Log und faengt SystemExit vor der Paketschleife ab, sodass register_finish mit echtem Exit-Code, state=blocked und der stabilen Fehlerklasse other schliesst. scripts/setup-vibe.py installiert die neuen statischen Abnahme-Artefakte aus data/verify/ nach <install>/verify/ und meldet fehlende oder veraenderte Artefakte in verify_installation mit Setup-Hinweis. Generische Projekte bleiben ohne Android-Artefakte lauffaehig (V-015). Groesse und SHA-256 der geaenderten Programmdateien sowie die neuen data/verify-Eintraege wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-337",
    "dateien": [
     "src/vibe/vibe_setup.py",
@@ -3360,9 +3378,9 @@
    "sha256": "9f317b2f8adaefc5763a28350baf5ec6f9502886e70133e233ad7a012ed9a881"
   },
   {
-   "bytes": 121146,
+   "bytes": 122492,
    "path": "scripts/setup-vibe.py",
-   "sha256": "92e59af4d687f2ec9226dea980d8fd0f3f192f171ea923a53e34959789089138"
+   "sha256": "5a021dce3eb1287cac2e4722aba3765d15b691190ec06b6573ee5bace818e3a2"
   },
   {
    "bytes": 377,
@@ -3530,9 +3548,9 @@
    "sha256": "41331b88bbc32a5a929467d34c4475cc8713b8e32aaf46621fe3ffaf79aee869"
   },
   {
-   "bytes": 164063,
+   "bytes": 165332,
    "path": "src/vibe/vibe_runner.py",
-   "sha256": "4c89e60d93284b001d76265d5e3cd8e28eb2c65dbf7f637dfeeb063d9e208746"
+   "sha256": "31129ad3a10bd507d929cd37cfc2c93d03e759104ae9f8a1fdf77b340d81a6f1"
   },
   {
    "bytes": 5287,
@@ -3823,6 +3841,16 @@
    "bytes": 9942,
    "path": "src/vibe/vibe_providers.py",
    "sha256": "51f020a8866dbf05253fed0fd359b8f883300bda82a0134324d718772140cbf4"
+  },
+  {
+   "bytes": 3,
+   "path": "data/verify/verify-marker.txt",
+   "sha256": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22"
+  },
+  {
+   "bytes": 84,
+   "path": "data/verify/verify.sha256",
+   "sha256": "40046c3d4918e232c7de084fc3460b58b81721105bf7ed8148f862705e4196b1"
   }
  ],
  "hinweis": "SHA-256 der übernommenen Programmdateien. Beabsichtigte Änderungen an diesen Dateien sind nur zulässig, wenn dieser Eintrag im selben Arbeitspaket aktualisiert und begründet wird. Laufzeitdaten, Sicherungen und Geheimnisse sind nicht Bestandteil des Imports.",
@@ -3838,7 +3866,8 @@
   "scripts/setup-vibe.py",
   "setup-vibe.cmd",
   "VERSION",
-  "pyproject.toml"
+  "pyproject.toml",
+  "data/verify"
  ],
  "stand": "2026-12-12",
  "version": 1

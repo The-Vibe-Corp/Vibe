@@ -12,8 +12,10 @@ Reihenfolge der Phasen im Paketloop.
 
 import ast
 import dataclasses
+import hashlib
 import importlib.machinery
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -2299,6 +2301,263 @@ class PackageLoopOrderTest(PackagePhaseTestCase):
         self.assertEqual(
             ["select", "prepare", "prepare_attempt", "run_attempts"], calls)
         self.assertEqual("F1", self.summary.last_id)
+
+
+# ===========================================================================
+# Android-Abnahme: Hashdatei der Installation und sichtbare Abbrüche
+# ===========================================================================
+
+
+class AndroidAcceptanceHashTest(PackagePhaseTestCase):
+    """Die Prüfsumme liegt unter ``<install>/verify``, nicht im HOME.
+
+    ``verify.sha256`` beschreibt ``verify-marker.txt`` in ``verify_dir``;
+    der Läufer prüft sie mit ``cwd=config.verify_dir``. Ein Abbruch muss im
+    Lauflog stehen und das Laufregister mit dem echten Exit-Code schließen.
+    """
+
+    ABORT = "ABBRUCH: Abnahme-Dateien fehlen oder wurden verändert."
+
+    def setUp(self):
+        super().setUp()
+        self.install = self.root / "toolchain"
+        self.verify_dir = self.install / "verify"
+        self.verify_dir.mkdir(parents=True)
+        self.marker = self.verify_dir / "verify-marker.txt"
+        self.marker.write_text("ok\n", encoding="utf-8")
+        self.hash_file = self.verify_dir / "verify.sha256"
+        self.write_hash(self.hash_file)
+        self.home = self.root / "home"
+        self.home.mkdir()
+
+    def write_hash(self, path):
+        digest = hashlib.sha256(self.marker.read_bytes()).hexdigest()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("%s  verify-marker.txt\n" % digest, encoding="utf-8")
+        return path
+
+    def acceptance_config(self, **overrides):
+        values = {
+            "install": str(self.install),
+            "verify_dir": str(self.verify_dir),
+            "hash_file": str(self.hash_file),
+        }
+        values.update(overrides)
+        return self.build_config(**values)
+
+    def android_environment(self, **extra):
+        values = {"HOME": str(self.home), "TYPE": "android"}
+        values.update(extra)
+        patcher = mock.patch.dict(os.environ, values)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        if "VERIFY_HASH_FILE" not in extra:
+            os.environ.pop("VERIFY_HASH_FILE", None)
+        return values
+
+    def log_text(self, config=None):
+        path = Path((config or self.config).log)
+        return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+    def load_settings(self, **extra):
+        packages_py = self.root / "bin" / "vibe_packages.py"
+        packages_py.parent.mkdir(parents=True, exist_ok=True)
+        packages_py.write_text("", encoding="utf-8")
+        config = self.build_config(
+            install=str(self.install),
+            verify_dir=str(self.verify_dir),
+            packages_py=str(packages_py),
+            runs_py="",
+        )
+        values = {
+            "HOME": str(self.home),
+            "PATH": os.environ.get("PATH", ""),
+            "TYPE": "android",
+        }
+        values.update(extra)
+        with mock.patch.dict(os.environ, values, clear=True):
+            return self.module._load_settings(
+                [str(self.root / "proj"), "tester"], config)
+
+    def test_non_android_project_needs_no_acceptance_artifacts(self):
+        config = self.acceptance_config(
+            verify_dir=str(self.root / "verify-fehlt"),
+            hash_file=str(self.root / "verify-fehlt" / "verify.sha256"),
+        )
+        with mock.patch.dict(os.environ, {"TYPE": "generic"}):
+            os.environ.pop("VERIFY_HASH_FILE", None)
+            result = self.module.check_hash(config)
+
+        self.assertIsNone(result)
+        self.assertNotIn("ABBRUCH", self.log_text(config))
+
+    def test_android_project_accepts_valid_hash_from_install_verify_dir(self):
+        config = self.acceptance_config()
+        self.android_environment()
+
+        self.assertIsNone(self.module.check_hash(config))
+        self.assertNotIn("ABBRUCH", self.log_text(config))
+
+    def test_default_hash_file_is_in_install_verify_dir_without_home(self):
+        loaded = self.load_settings()
+
+        self.assertIsNotNone(loaded)
+        self.assertEqual(str(self.hash_file), loaded.hash_file)
+        self.assertNotIn(str(self.home), loaded.hash_file)
+        self.android_environment()
+        self.assertIsNone(self.module.check_hash(loaded))
+
+    def test_verify_hash_file_override_is_used_for_android_check(self):
+        custom = self.root / "custom" / "verify.sha256"
+        self.write_hash(custom)
+        self.hash_file.unlink()
+
+        loaded = self.load_settings(VERIFY_HASH_FILE=str(custom))
+        self.assertIsNotNone(loaded)
+        self.android_environment(VERIFY_HASH_FILE=str(custom))
+        self.assertIsNone(self.module.check_hash(loaded))
+
+    def test_missing_hash_file_aborts_with_reason_in_run_log(self):
+        config = self.acceptance_config(
+            hash_file=str(self.verify_dir / "fehlt.sha256"))
+        self.android_environment()
+
+        with self.assertRaises(SystemExit) as caught:
+            self.module.check_hash(config)
+
+        self.assertEqual(3, caught.exception.code)
+        self.assertIn(self.ABORT, self.log_text(config))
+
+    def test_modified_artifact_aborts_with_reason_in_run_log(self):
+        config = self.acceptance_config()
+        self.marker.write_text("veraendert\n", encoding="utf-8")
+        self.android_environment()
+
+        with self.assertRaises(SystemExit) as caught:
+            self.module.check_hash(config)
+
+        self.assertEqual(3, caught.exception.code)
+        self.assertIn(self.ABORT, self.log_text(config))
+
+    def test_abort_before_package_work_finishes_register_with_real_exit_code(self):
+        project = self.root / "proj"
+        project.mkdir(parents=True, exist_ok=True)
+        record = self.root / "runs-calls.jsonl"
+        register_state = self.root / "runs.json"
+        fake_runs = self.root / "fake" / "vibe_runs.py"
+        fake_runs.parent.mkdir(parents=True, exist_ok=True)
+        # Die Attrappe spiegelt den echten Registervertrag: eine unbekannte
+        # --error-class wird wie ``clean_error_class`` in ``vibe_runs`` mit
+        # Exit 2 abgelehnt, ohne den Eintrag zu schließen (der Eintrag bliebe
+        # running/Exit None). Die erlaubten Klassen werden zur Laufzeit aus
+        # dem echten ``ERROR_CLASSES`` des geladenen Moduls übernommen.
+        allowed_classes = (
+            "auth", "quota", "network", "other", "signal", "opencode_version")
+        runs_module = getattr(self.module, "vibe_runs", None)
+        if runs_module is not None and getattr(
+                runs_module, "ERROR_CLASSES", None):
+            allowed_classes = tuple(runs_module.ERROR_CLASSES)
+        fake_lines = [
+            "#!/usr/bin/env python3\n",
+            "import json, os, sys\n",
+            "ERROR_CLASSES = " + repr(allowed_classes) + "\n",
+            "record = os.environ.get('FAKE_RUNS_RECORD')\n",
+            "if record:\n",
+            "    with open(record, 'a', encoding='utf-8') as handle:\n",
+            "        handle.write(json.dumps(sys.argv[1:]) + '\\n')\n",
+            "def _value(flag):\n",
+            "    return sys.argv[sys.argv.index(flag) + 1] if flag in sys.argv else ''\n",
+            "state_path = os.environ.get('FAKE_RUNS_STATE')\n",
+            "if sys.argv[1:2] == ['start']:\n",
+            "    print('lauf-355')\n",
+            "    if state_path:\n",
+            "        with open(state_path, 'w', encoding='utf-8') as handle:\n",
+            "            json.dump({'id': 'lauf-355', 'state': 'running', 'exit_code': None, 'error_class': '', 'note': ''}, handle)\n",
+            "elif sys.argv[1:2] == ['finish']:\n",
+            "    error_class = _value('--error-class')\n",
+            "    if error_class and error_class not in ERROR_CLASSES:\n",
+            "        sys.stderr.write('Unbekannte Fehlerklasse: ' + repr(error_class) + '\\n')\n",
+            "        sys.exit(2)\n",
+            "    if state_path:\n",
+            "        with open(state_path, 'w', encoding='utf-8') as handle:\n",
+            "            json.dump({'id': _value('--id'), 'state': _value('--state'), 'exit_code': int(_value('--exit-code') or 0), 'error_class': error_class, 'note': _value('--note')}, handle)\n",
+        ]
+        fake_runs.write_text("".join(fake_lines), encoding="utf-8")
+        self.hash_file.unlink()
+        config = self.acceptance_config(
+            project=str(project),
+            runs_py=str(fake_runs),
+            bin_dir=str(self.root / "bin"),
+            hash_file=str(self.hash_file),
+        )
+        self.addCleanup(os.chdir, os.getcwd())
+        self.patch(self.module, "_setup_paths", lambda argv: config)
+        self.patch(self.module, "_load_settings", lambda argv, cfg: cfg)
+        self.patch(
+            self.module, "_setup_environment", lambda cfg, summary: cfg)
+        self.patch(self.module, "_install_signal_handlers",
+                   lambda *args, **kwargs: None)
+        self.patch(self.module, "load_project_env",
+                   lambda *args, **kwargs: None)
+        self.patch(
+            self.module, "preflight_with_assist",
+            lambda *args, **kwargs: self.module.PreflightResult(returncode=0))
+        self.patch(self.module, "_stop_agent_and_server",
+                   lambda *args, **kwargs: None)
+        self.patch(self.module.git, "symbolic_ref_short",
+                   lambda *args, **kwargs: "main")
+        self.patch(self.module.git, "worktree_prune",
+                   lambda *args, **kwargs: None)
+
+        raised = None
+        result = None
+        values = {
+            "TYPE": "android",
+            "HOME": str(self.home),
+            "FAKE_RUNS_RECORD": str(record),
+            "FAKE_RUNS_STATE": str(register_state),
+        }
+        with mock.patch.dict(os.environ, values):
+            os.environ.pop("VERIFY_HASH_FILE", None)
+            try:
+                result = self.module._main([str(project)])
+            except SystemExit as error:
+                raised = error.code
+
+        self.assertIsNone(
+            raised,
+            "_main propagiert SystemExit(%r) statt das Register zu schließen"
+            % raised)
+        self.assertEqual(3, result)
+        self.assertIn(self.ABORT, self.log_text(config))
+
+        calls = []
+        if record.is_file():
+            calls = [
+                json.loads(line)
+                for line in record.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+        finishes = [call for call in calls if call[:1] == ["finish"]]
+        self.assertEqual(1, len(finishes), calls)
+        finish = finishes[0]
+        self.assertEqual("lauf-355", finish[finish.index("--id") + 1])
+        self.assertEqual("3", finish[finish.index("--exit-code") + 1])
+        self.assertEqual("blocked", finish[finish.index("--state") + 1])
+        # "other" ist die gueltige Klasse fuer Abbrueche ausserhalb der
+        # Agentenklassifikation; "abort" wuerde das echte CLI ablehnen.
+        self.assertEqual(
+            "other", finish[finish.index("--error-class") + 1], finish)
+
+        # Effektives Registerergebnis: Die Attrappe hat den Finish nur
+        # angenommen, weil die Klasse gueltig war; der Eintrag traegt den
+        # echten Exit-Code, den Zustand blocked und den Abbruchhinweis.
+        # Bei einer ungueltigen Klasse bliebe er running/None stehen.
+        register = json.loads(register_state.read_text(encoding="utf-8"))
+        self.assertEqual(3, register["exit_code"], register)
+        self.assertEqual("blocked", register["state"], register)
+        self.assertEqual("other", register["error_class"], register)
+        self.assertIn("ABBRUCH", register["note"], register)
 
 
 if __name__ == "__main__":

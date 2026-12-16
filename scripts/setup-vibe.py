@@ -22,6 +22,7 @@ aufheben. Laufzeitdaten, persönliche Konfiguration, Sicherungen und Projekte
 werden weder beim Update noch beim Uninstall entfernt.
 """
 import argparse
+import hashlib
 import json
 import os
 import platform as _platform
@@ -1385,6 +1386,13 @@ def _install_sources(kit):
         # und werden von vibe_paths.guides_data gefunden.
         for source in sorted(guides.glob("*.json")):
             yield f"guides/{source.name}", source, False
+    verify = Path(kit) / "data" / "verify"
+    if verify.is_dir():
+        # GH-355: Die Android-Abnahme-Artefakte liegen installiert unter
+        # ``<install>/verify``; der Läufer prüft dort relativ zur Installation.
+        for source in sorted(verify.iterdir()):
+            if source.is_file():
+                yield f"verify/{source.name}", source, False
 
 
 def build_install_plan(kit, vibe_root, mode="update", timestamp=None, runner=None):
@@ -2133,6 +2141,32 @@ def verify_installation(vibe_root):
         }
     )
     checks.append({"label": f"Python {MIN_PYTHON[0]}.{MIN_PYTHON[1]}+", "ok": python_ok(), "hint": "Python aktualisieren"})
+    verify_dir = toolchain / "verify"
+    marker = verify_dir / "verify-marker.txt"
+    hash_file = verify_dir / "verify.sha256"
+    for name in ("verify-marker.txt", "verify.sha256"):
+        checks.append(
+            {
+                "label": f"Android-Abnahme verify/{name}",
+                "ok": (verify_dir / name).is_file(),
+                "hint": "Setup erneut ausführen",
+            }
+        )
+    consistent = False
+    if marker.is_file() and hash_file.is_file():
+        try:
+            digest = hashlib.sha256(marker.read_bytes()).hexdigest()
+            first_line = hash_file.read_text(encoding="utf-8").splitlines()[0]
+            consistent = first_line.strip() == f"{digest}  verify-marker.txt"
+        except (OSError, IndexError):
+            consistent = False
+    checks.append(
+        {
+            "label": "Android-Abnahme verify/ stimmig",
+            "ok": consistent,
+            "hint": "Setup erneut ausführen",
+        }
+    )
     return checks
 
 

@@ -82,3 +82,28 @@ an accepted signature only for the named environment.
   worktree writable.
 - **Next step:** Treat as a known boundary of the sandbox; revisit only if a
   stronger isolation model is adopted.
+
+## Full gate has no baseline section for this nested environment
+
+- **Observation:** `bash scripts/verify.sh full` cannot produce a green or
+  `BASELINE-OK` result in this worktree. Without flags it exits 6 because the
+  read-only `.vibe/project.env` has no `VERIFY_TESTS`; with the engine's
+  documented `--tests tests/unit --tests tests/browser` it runs 4681 tests
+  and exits 7 because the environment label matches no section of
+  `tests/verify-baseline.json`, so every failed module is counted as a new
+  regression (`VERIFY_RESULT: mode=full tests=4681 failed_modules=8`).
+- **Impact:** The full gate cannot distinguish known environmental failures
+  from package regressions here. A package-caused failure found by that run
+  (`tests.unit.test_runner_config_layers`, the 60-line cap on `_load_settings`)
+  was fixed and rechecked; the remaining failures are browser/playwright and
+  `xdg-open` cases that also fail on the untouched start-state copy and are
+  unrelated to GH-355. Direct browser runs on that copy additionally time out.
+  No baseline was changed and no check was weakened.
+- **Evidence:** GH-355 focused runs are green; `verify.sh quick` and
+  `verify.sh package` exit 0. At the unchanged baseline, `tests.unit.test_bazzite_starter`
+  fails with the same `StarterError` (`xdg-open wurde nicht gefunden`) and
+  `tests.browser.test_activity_ui` fails with assertion errors; a combined
+  direct run of five further browser modules exceeded the time budget.
+- **Next step:** Provide a baseline section for this environment through the
+  reviewed bootstrap process, or make the browser/xdg-open suites deterministic
+  in nested sandboxes. A listed issue does not waive the failing full gate.
