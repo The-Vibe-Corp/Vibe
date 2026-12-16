@@ -14,6 +14,7 @@ Der Import dieses Moduls liest keine Dateien und startet keine Prozesse.
 """
 
 import datetime
+import importlib
 import json
 import os
 import re
@@ -1116,6 +1117,25 @@ def _models_refresh_message(persisted, models, providers, incomplete, errors, st
     return text
 
 
+def _sync_selected_key(state_dir):
+    """Synchronisiert die gewählte Tresor-Auswahl als opencode-Credential.
+
+    ``vibe_keys`` wird erst zur Laufzeit geladen, damit der Modulimport frei
+    von Dateizugriffen bleibt. Fehlende Module und Fehler aus dem Sync werden
+    als ``(False, Grund)`` gemeldet statt geworfen, damit der Modell-Refresh
+    brauchbare Harness-Daten behält.
+    """
+    try:
+        vibe_keys = importlib.import_module("vibe.vibe_keys")
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        return False, "Key-Sync-Modul nicht verfügbar: " + (str(error) or type(error).__name__)
+    try:
+        ok, message = vibe_keys.sync(state_dir, "opencode")
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        return False, str(error) or type(error).__name__
+    return bool(ok), str(message)
+
+
 def models_refresh():
     """Holt alle Modelle und Anbieter live und schreibt den Cache neu.
 
@@ -1132,6 +1152,12 @@ def models_refresh():
     errors = []
     models = []
     harness_providers = []
+    try:
+        synced, sync_message = _sync_selected_key(paths.state)
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        synced, sync_message = False, str(error) or type(error).__name__
+    if not synced:
+        errors.append("Key-Sync: " + sync_message)
     try:
         result = vibe_harness.list_models(state_dir=paths.state)
     except Exception as error:  # pylint: disable=broad-exception-caught

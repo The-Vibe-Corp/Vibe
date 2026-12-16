@@ -1,6 +1,16 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-357",
+   "dateien": [
+    "src/vibe/vibe_models.py",
+    "docs/features/current/agents-models.md",
+    "docs/features/GH-357.md"
+   ],
+   "datum": "2026-12-16",
+   "grund": "GH-357: Der Modell-Refresh synchronisiert jetzt vor dem Harness-Lesen die ausgewaehlte Tresor-Auswahl als opencode-Credential. Der Laeufer uebertraegt den Schluessel nur waehrend eines Agentenlaufs und entfernt ihn danach wieder; ohne Sync beim Aktualisieren blieben Modelle eines verbundenen Anbieters (z. B. opencode-go/*) in der Modellliste unsichtbar. src/vibe/vibe_models.py erhaelt den Helper _sync_selected_key (laedt vibe_keys erst zur Laufzeit, meldet fehlendes Modul und Fehler als (False, Grund)) und ruft ihn vor vibe_harness.list_models; Fehler werden als Key-Sync-Eintrag zu den Refresh-Fehlern gezaehlt, ohne Harness-Daten zu verwerfen. Das Sync-Modul ist weiterhin Teil der Installation (scripts/setup-vibe.py PACKAGE_FILES,docs/import-manifest.json); die fruehere bin/-Pfadangabe im Ticket stammt aus der alten Layoutgeneration. Groesse und SHA-256 von src/vibe/vibe_models.py wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-337",
    "dateien": [
     "src/vibe/vibe_setup.py",
@@ -3485,9 +3495,9 @@
    "sha256": "d443f477989cd34d5137f62496e64fe2377ee23538b769d8b196a90b65211960"
   },
   {
-   "bytes": 51999,
+   "bytes": 53170,
    "path": "src/vibe/vibe_models.py",
-   "sha256": "c04ac0ae9cc236ef45af39e1b22242805b1dad7099c98ab883517dd5d5ffccf0"
+   "sha256": "aca5a66df935cb6a246d456fc463f32efed37fb7707c92df0a6bc26f9ca11927"
   },
   {
    "bytes": 14310,

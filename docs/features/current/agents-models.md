@@ -142,6 +142,11 @@ boundary remains the enforcement; the permission block is defense in depth.
   Nova model list (`GH-130`). Since `GH-264` this list is the **Modelle** tab
   in the Agents & Teams view (`#/models`); the former Settings section no
   longer exists.
+- Before each refresh Vibe synchronizes the selected vault credential into the
+  harness (`GH-357`). A connected provider's models therefore appear after a
+  refresh even without a preceding agent run, which transfers the key only for
+  its own duration. A sync failure is collected with the other refresh errors;
+  harness models that were read successfully are still cached and displayed.
 - Every refresh starts from scratch: it queries all models and providers from
   the configured harness, fetches the detailed catalogue from
   `https://models.dev/api.json` (the underlying catalogue when that is
@@ -273,5 +278,6 @@ current `PROJECT_AGENTS_VERSION` is 3.
 - [GH-321](../GH-321.md) — subagent permissions configurable per global agent in the wizard and editor
 - [GH-323](../GH-323.md) — central Vibe agent settable in the Agents UI, uncached status endpoint, global warning without a restart
 - [GH-130](../GH-130.md) — startup/daily/manual model refresh, models.dev matching, persisted cache, aggregated errors
+- [GH-357](../GH-357.md) — selected vault credential synced before refresh so connected providers' models appear
 - [V-010](../V-010.md) — complete agent management; [V-011](../V-011.md) — evidence-based catalog
 - [V-025](../V-025.md) — invalid start agent in the project selection
