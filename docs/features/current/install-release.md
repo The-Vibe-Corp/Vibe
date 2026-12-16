@@ -68,13 +68,17 @@ like installation, runtime, and state (config key `data`, `profiles.<name>.data`
 
 - `docs/import-manifest.json` lists SHA-256 hashes for the imported program
   files and metadata. `scripts/check-import-manifest.py` verifies them as part
-  of `quick`; the current manifest covers 124 files.
+  of `quick`; the current manifest covers 137 files.
 - `docs/baseline-installation.sha256` is the snapshot of the active
   installation produced with `scripts/active-install.py snapshot`. Its `verify`
   mode checks that the installation still matches; runtime data and caches are
   outside the scope.
 - `scripts/build-release.py` builds a release from versioned files without
   personal data.
+- The setup ships `<install>/verify/verify-marker.txt` and
+  `<install>/verify/verify.sha256` from `data/verify/`; the runner uses them
+  for the `TYPE=android` acceptance check relative to the installation, with
+  `VERIFY_HASH_FILE` as an explicit override (GH-355).
 
 ## Version bump
 

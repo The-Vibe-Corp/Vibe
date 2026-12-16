@@ -513,8 +513,8 @@ class RunnerValidationTest(unittest.TestCase):
         (verify / "ok.txt").write_text("ok\n", encoding="utf-8")
         digest = hashlib.sha256((verify / "ok.txt").read_bytes()).hexdigest()
         home = self.root / "home"
-        (home / ".config").mkdir(parents=True)
-        (home / ".config" / "schreibfuchs-verify.sha").write_text(
+        home.mkdir(parents=True)
+        (verify / "verify.sha256").write_text(
             f"{digest}  ok.txt\n", encoding="utf-8"
         )
         self.env = os.environ.copy()

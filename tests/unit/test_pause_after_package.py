@@ -318,8 +318,7 @@ class RunnerPauseTest(unittest.TestCase):
         marker = self.verify / "verify-marker.txt"
         marker.write_text("ok\n", encoding="utf-8")
         digest = hashlib.sha256(marker.read_bytes()).hexdigest()
-        home_config = self.root / "home" / ".config"
-        (home_config / "schreibfuchs-verify.sha").write_text(
+        (self.verify / "verify.sha256").write_text(
             f"{digest}  verify-marker.txt\n", encoding="utf-8"
         )
         support.install_runner(self.root / "_toolchain")

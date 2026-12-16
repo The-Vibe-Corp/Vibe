@@ -89,6 +89,11 @@ COMMAND_NOT_FOUND_EXIT = 127
 STREAM_CHUNK_SIZE = 65536
 SERVER_START_POLL_SECONDS = 0.2
 
+# GH-355: Die Android-Abnahme liegt relativ zur Installation, nicht im HOME.
+# ``VERIFY_HASH_FILE`` erlaubt eine bewusste Projekt-/Installationsabweichung.
+VERIFY_HASH_ENV = "VERIFY_HASH_FILE"
+VERIFY_HASH_FILENAME = "verify.sha256"
+
 # RUN-103/GH-237: Der Prozess-/Signalzustand des Agenten liegt in der Instanz
 # ``AgentProcess`` (Modul-Singleton ``_active_agent``). Alle übrigen
 # Laufzustände liegen in ``RunConfig``/``PackageState``/``RunSummary``.
@@ -1151,15 +1156,20 @@ def register_finish(config, code, state, note="", only_live=False, error_class="
 def check_hash(config):
     if os.environ.get("TYPE", "") != "android":
         return
-    if os.path.isfile(config.hash_file):
+    hash_file = config.hash_file or os.path.join(config.verify_dir, VERIFY_HASH_FILENAME)
+    if os.path.isfile(hash_file):
         result = subprocess.run(
-            ["sha256sum", "-c", config.hash_file, "--quiet"],
+            ["sha256sum", "-c", hash_file, "--quiet"],
             cwd=config.verify_dir,
             check=False,
         )
         if result.returncode == 0:
             return
-    print("ABBRUCH: Abnahme-Dateien fehlen oder wurden verändert.")
+    tee(
+        config,
+        "ABBRUCH: Abnahme-Dateien fehlen oder wurden verändert. Erwartet: %s. "
+        "Die Installation ist unvollständig; Setup erneut ausführen." % hash_file,
+    )
     raise SystemExit(3)
 
 
@@ -3325,8 +3335,15 @@ def _export_settings(settings):
         _export_if_present(name, settings[field_name])
 
 
+def _resolve_hash_file(config):
+    """GH-355: Abnahme-Hash aus Umgebung oder relativ zur Installation."""
+    return os.environ.get(VERIFY_HASH_ENV, "").strip() or os.path.join(
+        config.verify_dir, VERIFY_HASH_FILENAME
+    )
+
+
 def _load_settings(argv, config):
-    hash_file = os.environ.get("HOME", "") + "/.config/schreibfuchs-verify.sha"
+    hash_file = _resolve_hash_file(config)
     if not os.path.isfile(config.packages_py):
         tee(
             config,
@@ -4808,6 +4825,22 @@ def _main(argv):
             "prüfen." % summary.verify_rc,
         )
         return summary.verify_rc
+    except SystemExit as exc:
+        # GH-355: Ein Abbruch vor der Paketschleife (z. B. check_hash) darf
+        # nicht still enden. Der echte Exit-Code landet im Laufregister und
+        # eine kurze Meldung im Lauf-Log; andere Ausnahmen bleiben unberührt.
+        code = exc.code if isinstance(exc.code, int) else 2
+        message = "ABBRUCH: Lauf vorzeitig beendet (Exit-Code %s)." % code
+        tee(config, message)
+        register_finish(
+            config,
+            code,
+            "blocked",
+            note=message,
+            error_class="other",
+            error_detail=message,
+        )
+        return code
     finally:
         _stop_agent_and_server(config)
         remove_continued_sandbox_state(config)
