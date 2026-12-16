@@ -1439,6 +1439,133 @@ class WebApiBehaviourTest(DashboardFixture):
                          "Unklare Meldung: " + text)
 
 
+class GithubPackageSettingsApiTest(DashboardFixture):
+    """POST /api/github settings: branch pattern + git identity, atomically."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.start_server()
+
+    def env_path(self):
+        return self.project / ".vibe" / "project.env"
+
+    def seed_env(self, text):
+        self.env_path().write_text(text, encoding="utf-8")
+        return self.env_path().read_bytes()
+
+    def post_settings(self, payload):
+        body = {"name": "proj", "action": "settings"}
+        body.update(payload)
+        return self.post("/api/github", body)
+
+    _VALID = {
+        "package_branch_pattern": "feature/{owner}/{id}-{slug}",
+        "git_name": "Alice Liddell",
+        "git_email": "alice@example.invalid",
+    }
+
+    def test_settings_write_pattern_and_identity_preserving_other_lines(self):
+        """Valid pattern/name/email land as all five env keys in one save;
+        unrelated lines survive and the status view reports the new keys."""
+        self.seed_env(
+            'TYPE=generic\nKEEP_ME="bleibt"\n'
+            'GITHUB_REPO="example/other-repo"\n')
+
+        status, text, _ = self.post_settings(dict(self._VALID))
+
+        self.assertEqual(200, status, text)
+        payload = json.loads(text)
+        self.assertTrue(payload.get("ok"), payload)
+        env_text = self.env_path().read_text(encoding="utf-8")
+        for line in (
+            'PACKAGE_BRANCH_PATTERN="feature/{owner}/{id}-{slug}"',
+            'GIT_AUTHOR_NAME="Alice Liddell"',
+            'GIT_COMMITTER_NAME="Alice Liddell"',
+            'GIT_AUTHOR_EMAIL="alice@example.invalid"',
+            'GIT_COMMITTER_EMAIL="alice@example.invalid"',
+            'KEEP_ME="bleibt"',
+            'GITHUB_REPO="example/other-repo"',
+        ):
+            self.assertIn(line, env_text, env_text)
+        view = payload.get("github") or {}
+        self.assertEqual("feature/{owner}/{id}-{slug}",
+                         view.get("package_branch_pattern"), payload)
+        self.assertEqual("Alice Liddell", view.get("git_name"), payload)
+        self.assertEqual("alice@example.invalid", view.get("git_email"),
+                         payload)
+
+    def test_settings_reject_invalid_values_without_any_write(self):
+        """Any invalid pattern/name/email, or a half Git identity (name
+        without e-mail or vice versa): HTTP 400, message, file unchanged
+        (no partial write of the otherwise-valid fields)."""
+        invalid_payloads = [
+            dict(self._VALID,
+                 package_branch_pattern="feature/{foo}/{id}"),
+            dict(self._VALID,
+                 package_branch_pattern="Feature/{owner}/{id}"),
+            dict(self._VALID, package_branch_pattern="feature//{id}"),
+            dict(self._VALID, package_branch_pattern=""),
+            dict(self._VALID, git_name=""),
+            dict(self._VALID, git_name="   "),
+            dict(self._VALID, git_name="Alice\nLiddell"),
+            dict(self._VALID, git_name="Alice\x01Liddell"),
+            dict(self._VALID, git_email=""),
+            dict(self._VALID,
+                 git_email="alice@example.invalid\nbob@example.invalid"),
+            # Name und E-Mail sind eine gemeinsame Identität: ein halbes
+            # Angaben wird abgelehnt (gleiches wie die UI, die nur eine
+            # vollständige Identität sendet).
+            {"git_name": "Alice Liddell"},
+            {"git_email": "alice@example.invalid"},
+        ]
+        for payload in invalid_payloads:
+            with self.subTest(payload=payload):
+                before = self.seed_env(
+                    'TYPE=generic\nKEEP_ME="bleibt"\n')
+
+                status, text, _ = self.post_settings(payload)
+
+                self.assertEqual(400, status, text)
+                data = json.loads(text)
+                self.assertIs(data.get("ok"), False, data)
+                message = str(data.get("message") or
+                              (data.get("error") or {}).get("message") or "")
+                self.assertTrue(message.strip(), data)
+                self.assertEqual(
+                    before, self.env_path().read_bytes(),
+                    "Invalid settings must not write anything: " + text)
+
+    def test_settings_accept_identity_without_pattern(self):
+        """Identity alone writes author+committer keys; an existing pattern
+        line is left untouched."""
+        self.seed_env(
+            'TYPE=generic\nPACKAGE_BRANCH_PATTERN="pkg/{id}"\n')
+
+        status, text, _ = self.post_settings({
+            "git_name": "Bob Smith",
+            "git_email": "bob@example.invalid",
+        })
+
+        self.assertEqual(200, status, text)
+        payload = json.loads(text)
+        self.assertTrue(payload.get("ok"), payload)
+        env_text = self.env_path().read_text(encoding="utf-8")
+        self.assertIn('GIT_AUTHOR_NAME="Bob Smith"', env_text, env_text)
+        self.assertIn('GIT_COMMITTER_NAME="Bob Smith"', env_text, env_text)
+        self.assertIn('GIT_AUTHOR_EMAIL="bob@example.invalid"',
+                      env_text, env_text)
+        self.assertIn('GIT_COMMITTER_EMAIL="bob@example.invalid"',
+                      env_text, env_text)
+        self.assertIn('PACKAGE_BRANCH_PATTERN="pkg/{id}"', env_text,
+                      env_text)
+        view = payload.get("github") or {}
+        self.assertEqual("pkg/{id}", view.get("package_branch_pattern"),
+                         payload)
+        self.assertEqual("Bob Smith", view.get("git_name"), payload)
+        self.assertEqual("bob@example.invalid", view.get("git_email"),
+                         payload)
+
+
 class SessionsContinueResumePackageTest(Ap19SessionsApiFixture):
     """AK Review-Befund 1: ``/api/sessions action=continue`` reicht das
     Resume-Paket an ``vibe.cmd_run`` weiter.

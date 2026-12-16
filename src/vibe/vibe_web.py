@@ -4177,6 +4177,30 @@ class H(BaseHTTPRequestHandler):
                             "Assignee darf keine Steuerzeichen oder Schrägstriche enthalten"
                         )
                     values["GITHUB_ISSUES_ASSIGNEE"] = assignee_value
+                if "package_branch_pattern" in body:
+                    pattern = str(body.get("package_branch_pattern") or "").strip()
+                    vibe_packages.validate_branch_pattern(pattern)
+                    values["PACKAGE_BRANCH_PATTERN"] = pattern
+                if "git_name" in body or "git_email" in body:
+                    # Name und E-Mail sind eine gemeinsame Identität: beide
+                    # werden zusammen geschrieben (Autor-/Committer-Name,
+                    # Autor-/Committer-E-Mail).
+                    if "git_name" not in body or "git_email" not in body:
+                        raise ValueError("Git-Name und Git-E-Mail müssen gemeinsam gesetzt werden")
+                    git_name = str(body.get("git_name") or "").strip()
+                    if not git_name:
+                        raise ValueError("Git-Name darf nicht leer sein")
+                    if any(ord(c) < 32 or ord(c) == 127 for c in git_name):
+                        raise ValueError("Git-Name darf keine Steuerzeichen enthalten")
+                    git_email = str(body.get("git_email") or "").strip()
+                    if not git_email:
+                        raise ValueError("Git-E-Mail darf nicht leer sein")
+                    if any(ord(c) < 32 or ord(c) == 127 for c in git_email):
+                        raise ValueError("Git-E-Mail darf keine Steuerzeichen enthalten")
+                    values["GIT_AUTHOR_NAME"] = git_name
+                    values["GIT_COMMITTER_NAME"] = git_name
+                    values["GIT_AUTHOR_EMAIL"] = git_email
+                    values["GIT_COMMITTER_EMAIL"] = git_email
                 if values:
                     vibe.set_env_values(name, values)
                 msg = "GitHub-Einstellungen gespeichert"

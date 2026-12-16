@@ -17,8 +17,14 @@ verification, review, and integration. Handoff and closure are separate steps.
 ## Worktree and transport
 
 - Each package runs in its own worktree under `$VIBE_RUNTIME/worktrees` on a
-  branch from `PACKAGE_BASE`; the default pattern is `feature/<owner>/<id>`,
-  configurable with `PACKAGE_BRANCH_PATTERN`. A reconnect reuses a registered worktree and branch.
+  branch from `PACKAGE_BASE`; the default pattern is `feature/<owner>/<id>`.
+  `PACKAGE_BRANCH_PATTERN` comes from `.vibe/project.env` and is configurable
+  in the project settings UI while GitHub is enabled (`GH-360`). A reconnect
+  reuses a registered worktree and branch.
+- The `GIT_*` identity keys (`GIT_AUTHOR_NAME`, `GIT_COMMITTER_NAME`,
+  `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_EMAIL`) are read from `.vibe/project.env`
+  through the runner's `set -a` sourcing and exported to its git subprocesses,
+  so merge commits carry the configured identity (`GH-360`).
 - A writable, ephemeral baseline of the package start state sits next to the
   worktree (`<worktree>-baseline`). It is built with `git archive` from the
   committed base (registered `base_commit` on reconnect), so it contains no

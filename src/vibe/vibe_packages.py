@@ -538,21 +538,57 @@ def _validate_branch_name(name):
         )
 
 
+def validate_branch_pattern(pattern):
+    """Prüft ein Branch-Muster und liefert ``None``; ungültig wirft ``ValueError``."""
+    text = str(pattern or "")
+    if not text.strip():
+        raise ValueError("Ungültiges Branch-Muster: Muster ist leer.")
+
+    def substitute(match):
+        key = match.group(1)
+        if key not in ("owner", "id", "slug"):
+            raise ValueError("Unbekanntes Platzhalter-Muster im Branch-Muster: " + "{" + key + "}")
+        return key
+
+    rendered = BRANCH_PLACEHOLDER_RE.sub(substitute, text)
+    if "{" in rendered or "}" in rendered:
+        raise ValueError("Branch-Muster enthält unerlaubte geschweifte Klammern: " + text)
+    _validate_branch_name(rendered)
+
+
+def _package_branch_owner(project, values):
+    """Owner-Teil des Branch-Namens: project.env > git config > GITHUB_REPO > vibe."""
+    author = str(values.get("GIT_AUTHOR_NAME", "")).strip()
+    if author:
+        return author
+    configured = run_git(project, "config", "--get", "user.name").stdout.strip()
+    if configured:
+        return configured
+    repo = str(values.get("GITHUB_REPO", "")).strip()
+    if repo:
+        owner = repo.split("/", 1)[0].strip()
+        if owner:
+            return owner
+    return "vibe"
+
+
 def package_branch_name(project, pid, pattern=None):
     """Branch-Name eines Pakets nach dem konfigurierten Muster (B16).
 
-    Platzhalter sind ``{owner}`` (lokales ``git config user.name``,
-    Fallback ``vibe``), ``{id}`` und ``{slug}`` (Tickettitel, auf 24 Zeichen
-    gekürzt). Ein ungültiges Muster oder Ergebnis wirft ``ValueError``; lokale
+    Platzhalter sind ``{owner}``, ``{id}`` und ``{slug}`` (Tickettitel, auf
+    24 Zeichen gekürzt). Der Owner kommt aus ``GIT_AUTHOR_NAME`` in
+    ``.vibe/project.env``, sonst aus ``git config user.name``, sonst aus dem
+    Owner-Teil von ``GITHUB_REPO``, sonst aus dem Produkt-Fallback ``vibe``.
+    Ein ungültiges Muster oder Ergebnis wirft ``ValueError``; lokale
     Kollisionen werden mit ``-2``, ``-3``, ... aufgelöst.
     """
+    values = read_env(Path(project) / ".vibe" / "project.env")
     if pattern is None:
-        values = read_env(Path(project) / ".vibe" / "project.env")
         pattern = values.get(PACKAGE_BRANCH_PATTERN_KEY) or DEFAULT_PACKAGE_BRANCH_PATTERN
     if not str(pattern).strip():
         raise ValueError("Ungültiges Branch-Muster: Muster ist leer.")
 
-    owner = _kebab(run_git(project, "config", "--get", "user.name").stdout.strip()) or "vibe"
+    owner = _kebab(_package_branch_owner(project, values)) or "vibe"
     slug = _kebab(_package_title(project, pid))[:24].rstrip("-") or "paket"
     replacements = {
         "owner": owner,

@@ -1,6 +1,26 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-360",
+   "dateien": [
+    "bin/web/nova-project-status.js",
+    "src/vibe/vibe_packages.py",
+    "src/vibe/vibe_github.py",
+    "src/vibe/vibe_web.py",
+    "docs/features/B16.md",
+    "docs/features/current/github.md",
+    "docs/features/current/runner.md",
+    "docs/features/GH-360.md",
+    "tests/unit/test_github.py",
+    "tests/unit/test_github_runner.py",
+    "tests/unit/test_worktrees.py",
+    "tests/browser/test_project_ui.py",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-16",
+   "grund": "GH-360: Der Paket-Branch-Owner und die Git-Identitaet sind jetzt je Projekt in der GitHub-Sektion der Projekteinstellungen konfigurierbar (nur sichtbar bei aktivierter GitHub-Verknuepfung), mit Vorbelegung aus der konfigurierten Identitaet, dem lokalen git config und dem GITHUB_REPO-Owner. POST /api/github action=settings validiert PACKAGE_BRANCH_PATTERN, Git-Name und Git-E-Mail und schreibt alle Fuenf Schluessel in einem set_env_values-Aufruf ohne Teilschreibungen; branch-name und der Merge in ensure-mergeable uebernehmen die projektlokalen Werte ohne sandbox-spezifische Workarounds. Die hartcodierte Owner-Regel in AGENTS.md ist generalgueltig formuliert. Grosse und SHA-256 der vier geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-357",
    "dateien": [
     "src/vibe/vibe_models.py",
@@ -30,16 +50,16 @@
   },
   {
    "arbeitspaket": "B2",
-    "dateien": [
-     "src/vibe/vibe_runner.py",
-     "src/vibe/vibe_tickets.py",
-     "src/vibe/vibe_packages.py",
-     "src/vibe/vibe_issues.py",
-     "src/vibe/vibe_demo.py",
-     "docs/features/B2.md"
-    ],
-    "datum": "2026-12-15",
-    "grund": "B2: Ein Lauf mit fehlgeschlagener Abschlusspruefung (verify_rc != 0) hinterlaesst kein Ticket im Zustand done. Der done-Schreibvorgang (sync_work_notes/sync_ticket) und cleanup_worktree wurden aus finish_closed_package in den verify_rc==0-Zweig von _main verschoben; im Fehlerzweig bleiben Ticket und Arbeitskopie unangetastet. vibe_tickets.normalize/update verlangen fuer den Uebergang nach done eine explizite Erfolgsbestaetigung (confirm_done, nicht persistiert); sync-ticket leitet die Bestaetigung vom Laeufer weiter. Die Paketauswahl schliesst im selben Lauf bereits abgehandelte Pakete aus, damit Abhaengigkeitsketten vor dem Store-Schreiben erhalten bleiben. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+   "dateien": [
+    "src/vibe/vibe_runner.py",
+    "src/vibe/vibe_tickets.py",
+    "src/vibe/vibe_packages.py",
+    "src/vibe/vibe_issues.py",
+    "src/vibe/vibe_demo.py",
+    "docs/features/B2.md"
+   ],
+   "datum": "2026-12-15",
+   "grund": "B2: Ein Lauf mit fehlgeschlagener Abschlusspruefung (verify_rc != 0) hinterlaesst kein Ticket im Zustand done. Der done-Schreibvorgang (sync_work_notes/sync_ticket) und cleanup_worktree wurden aus finish_closed_package in den verify_rc==0-Zweig von _main verschoben; im Fehlerzweig bleiben Ticket und Arbeitskopie unangetastet. vibe_tickets.normalize/update verlangen fuer den Uebergang nach done eine explizite Erfolgsbestaetigung (confirm_done, nicht persistiert); sync-ticket leitet die Bestaetigung vom Laeufer weiter. Die Paketauswahl schliesst im selben Lauf bereits abgehandelte Pakete aus, damit Abhaengigkeitsketten vor dem Store-Schreiben erhalten bleiben. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
   },
   {
    "arbeitspaket": "GH-337",
@@ -3331,9 +3351,9 @@
    "sha256": "339e6aa0956cc051d2ba9b27d2c193518b43aa0ac2eafbfe585d15038abfcbc8"
   },
   {
-   "bytes": 37402,
+   "bytes": 40956,
    "path": "bin/web/nova-project-status.js",
-   "sha256": "ceb28e1844f73f0539adb7a00744f82caa550c5cb4e50ab3a6e0059e385652b0"
+   "sha256": "d8da48e7631bd4fa4262409defdb8195b4c10e84e8e2a77634060b1c68c961e3"
   },
   {
    "bytes": 23730,
@@ -3491,9 +3511,9 @@
    "sha256": "9787001fc1178900922b3c0254efb16ea97ea4569db61baeb1c5f852f4477d6c"
   },
   {
-   "bytes": 85920,
+   "bytes": 88384,
    "path": "src/vibe/vibe_github.py",
-   "sha256": "e33506d5f05d5c94fd17c2f22b8e7c2b3fbe7ee8af172ff4192fa98e59c74819"
+   "sha256": "0430876a25c62595983556496def77e69693fd1404721656f4cf69f7b1b21c10"
   },
   {
    "bytes": 27781,
@@ -3536,9 +3556,9 @@
    "sha256": "5db25b165171d68f4051af0ff045a23bc805e6e217bc46d0616d2d8dc5c80a84"
   },
   {
-   "bytes": 86602,
+   "bytes": 87956,
    "path": "src/vibe/vibe_packages.py",
-   "sha256": "8759e554ef837c76cb3fd9be37a7886b6e7361898d60d35a2ab8d17db465ac30"
+   "sha256": "e843fe1e5806bdc8dca6cbb8f4c17102e8e867fec8075362380743d6600a0bb9"
   },
   {
    "bytes": 30036,
@@ -3661,9 +3681,9 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "bytes": 190788,
+   "bytes": 192429,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "6b70fce456aa3e5015233f76cff526f9e6361708e0bc62e7c20301b5aa1233dd"
+   "sha256": "acf71408700a101a00b8b8f8229711b458c092b69e92ac61d8048c6b9805d9a5"
   },
   {
    "bytes": 359,
