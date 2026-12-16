@@ -4,6 +4,7 @@ Aufruf: python3 -m unittest tests.unit.test_runner_package_gates -v
 """
 
 
+import json
 import os
 import shutil
 import subprocess
@@ -324,6 +325,61 @@ class IntegrationVerificationTest(RunnerGateTestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         status = (self.runtime / "verify.status").read_text(encoding="utf-8")
         self.assertEqual(status, "", "Gesamtprüfung lief nicht auf sauberem Stand")
+
+    def ticket(self, pid="F1"):
+        document = json.loads(
+            (self.project / ".vibe" / "tickets.json").read_text(
+                encoding="utf-8"))
+        for record in document["tickets"]:
+            if record["id"] == pid:
+                return record
+        self.fail("Ticket %s fehlt im Speicher" % pid)
+
+    def test_successful_final_verification_closes_ticket_and_cleans_up(self):
+        self.write_project(
+            env_text=(
+                "TYPE=generic\nAGENT=tester\nTESTER=test-agent\n"
+                "REVIEWER=code-reviewer\n"
+                'VERIFY_PACKAGE="true"\nVERIFY_FULL="true"\nMAX_RETRIES=1\n'
+            ),
+            feedback=FEEDBACK_ONE,
+        )
+
+        result = self.run_runner(VIBE_MAX_PACKAGES="1")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        record = self.ticket()
+        self.assertEqual("done", record["state"], record)
+        self.assertTrue(record["commit"], record)
+        self.assertTrue(record["test"], record)
+        self.assertEqual([], self.worktrees(),
+                         "Arbeitskopie wurde nicht entfernt")
+
+    def test_failed_final_verification_keeps_ticket_open_and_worktree(self):
+        self.write_project(
+            env_text=(
+                "TYPE=generic\nAGENT=tester\nTESTER=test-agent\n"
+                "REVIEWER=code-reviewer\n"
+                'VERIFY_PACKAGE="true"\nVERIFY_FULL="false"\nMAX_RETRIES=1\n'
+            ),
+            feedback=FEEDBACK_ONE,
+        )
+
+        result = self.run_runner(VIBE_MAX_PACKAGES="1")
+
+        self.assertNotEqual(result.returncode, 0,
+                            result.stdout + result.stderr)
+        self.assertIn("Abschlussprüfung", self.log())
+        record = self.ticket()
+        self.assertNotEqual(
+            "done", record["state"],
+            "Ein Lauf mit fehlgeschlagener Abschlussprüfung darf kein "
+            "Ticket schließen: %r" % record)
+        self.assertIn(record["state"],
+                      ("open", "in-progress", "waiting-merge"), record)
+        self.assertTrue(
+            self.worktrees(),
+            "Arbeitskopie muss bis zur Diagnose erhalten bleiben")
 
 
 # ===========================================================================

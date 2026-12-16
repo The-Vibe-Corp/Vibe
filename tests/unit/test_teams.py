@@ -871,7 +871,8 @@ class TicketTeamTest(unittest.TestCase):
 
         record.update({"test": "belegt", "commit": "abcdef1"})
         self.assertEqual(
-            vibe_tickets.normalize(record)["team"], "default"
+            vibe_tickets.normalize(record, confirm_done=True)["team"],
+            "default"
         )
 
 

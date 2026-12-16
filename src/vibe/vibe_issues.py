@@ -335,6 +335,7 @@ def sync_issues(project_path, config):
                     vibe_tickets.update(
                         project,
                         tid,
+                        confirm_done=True,
                         state="done",
                         test="GitHub-Issue #" + str(number) + " geschlossen",
                     )
