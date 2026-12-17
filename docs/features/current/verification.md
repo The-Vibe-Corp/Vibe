@@ -1,6 +1,6 @@
 # Verification and checks
 
-Status: current as of 2026-11-25 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
+Status: current as of 2026-12-18 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
 History: see the ticket records linked at the end.
 
 Project verification runs in an isolated temporary environment. Checks are
@@ -45,6 +45,17 @@ replace the configured gate commands.
 - Baseline comparisons, updates, and exceptions are described in
   `docs/verification-baselines.md`.
 
+## Project settings: check commands
+
+The project's settings tab has a **Verifikation** section for the three check
+commands (`VERIFY_QUICK`, `VERIFY_PACKAGE`, `VERIFY_FULL`). Each row shows the
+status, the current command, and an **Edit** button that opens the shared edit
+sidebar with the command editor. The project overview and the missing-package
+warning in the settings both offer a jump action (`verify-goto`): it scrolls
+the verification section to the top of the viewport and opens the Quick check
+editor. The section is rendered only after the project data has loaded, so the
+jump waits for it to appear instead of relying on a fixed delay.
+
 ## Browser tests
 
 Browser tests live under `tests/browser/` and run separately from the `full`
@@ -70,6 +81,7 @@ a compatibility shim that delegates to `scripts/verify_engine.py`.
 - [AP5-Korbat](../AP5-Korbat.md) — clean artifacts and improve checks
 - [AP6-Korbat](../AP6-Korbat.md) — unit-test hygiene cleanup
 - [AP7-Korbat](../AP7-Korbat.md) — rework `verify.sh` logic
+- [B15](../B15.md) — "Go to check commands" scrolls to the verification section and opens the check command editor
 - [B17](../B17.md) — verification must not touch the running instance
 - [GH-46](../GH-46.md) — fix the new testing logic
 - [GH-80](../GH-80.md) — integration-branch test regression
