@@ -1,6 +1,22 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "B15",
+   "dateien": [
+    "bin/web/nova-project-verify.js",
+    "tests/browser/test_verify_scripts_ui.py",
+    "docs/features/B15.md",
+    "docs/features/current/verification.md",
+    "docs/features/README.md",
+    "docs/handbuch.md",
+    "docs/reviews/B15-test-agent-report.md",
+    "docs/import-manifest.json",
+    "docs/reviews/B15-review-1.md"
+   ],
+   "datum": "2026-12-17",
+   "grund": "B15 („Go to check commands“ ohne Wirkung): nvpVerifyGoto wartet in bin/web/nova-project-verify.js begrenzt (50 ms Polling, 10 s Deadline) auf die sichtbar gerenderte Verifikationssektion statt auf ein festes 60-ms-Timeout, scrollt sie in den Viewport und öffnet per Klick auf den ersten Bearbeiten-Knopf den Quick-Pruefbefehl-Editor (aside[data-nv-editview]); ein Pending-Flag verhindert Mehrfachausloesung. Beide Sprungknoepfe (Ueberblick-Zustandskarte und Warnbox in den Einstellungen) nutzen denselben Handler. Neue Browser-Tests in tests/browser/test_verify_scripts_ui.py pruefen Scroll-Position und sichtbares Editor-Panel; Groesse und SHA-256 von bin/web/nova-project-verify.js wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-360",
    "dateien": [
     "bin/web/nova-project-status.js",
@@ -3356,9 +3372,9 @@
    "sha256": "d8da48e7631bd4fa4262409defdb8195b4c10e84e8e2a77634060b1c68c961e3"
   },
   {
-   "bytes": 23730,
+   "bytes": 24409,
    "path": "bin/web/nova-project-verify.js",
-   "sha256": "f33f2b145f73644ca6e9fb67b736d67b1a7f24e945551518948d3ab19b5ef275"
+   "sha256": "ca5bd238e8a5918bdede181a30b4522e3e9f5b232429d41cad869fca413a8774"
   },
   {
    "bytes": 41064,
