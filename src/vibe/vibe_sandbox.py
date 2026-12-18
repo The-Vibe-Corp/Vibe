@@ -956,6 +956,19 @@ def _seed_opencode_credentials(data_home):
         )
 
 
+SANDBOX_NOT_STARTABLE_PREFIX = "Sandbox nicht startbar"
+
+
+def is_not_startable_message(message):
+    """Erkennt die Preflight-Meldung einer nicht startbaren Sandbox (GH-370).
+
+    Einzige Quelle für das Präfix: ``check`` baut die Meldung daraus, und
+    ``vibe_web._post_run`` ordnet einen gescheiterten Lauf darüber dem
+    stabilen Fehlercode ``sandbox_not_startable`` zu.
+    """
+    return str(message or "").startswith(SANDBOX_NOT_STARTABLE_PREFIX)
+
+
 def check(project):
     """Prüft Konfiguration, bubblewrap und die konfigurierten Werkzeuge."""
     state = status(project)
@@ -1021,7 +1034,7 @@ def check(project):
                     "erlaubt?): " + (output or "Exit-Code " + str(probe.returncode))
                 )
     if problems:
-        message = "Sandbox nicht startbar: " + "; ".join(problems)
+        message = SANDBOX_NOT_STARTABLE_PREFIX + ": " + "; ".join(problems)
         ok = False
     else:
         message = "Sandbox bereit: " + ", ".join(state["tools"] or ["keine Build-Werkzeuge"]) + "."

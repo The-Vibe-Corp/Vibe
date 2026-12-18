@@ -39,7 +39,7 @@ var NV_SETTINGS_ACCENTS = [
 var NV_SETTINGS_FEATURE_GROUPS = [
   {title: 'Git & Code', ids: ['github', 'agentsfile', 'writeaccess']},
   {title: 'Modelle & Agenten-Extras', ids: ['models', 'mcp', 'harness']},
-  {title: 'Schranken & Steuerung', ids: ['gates', 'sandbox', 'priority']}
+  {title: 'Schranken & Steuerung', ids: ['gates', 'priority']}
 ];
 
 var NV_SETTINGS_FEATURE_HELP = {
@@ -50,7 +50,6 @@ var NV_SETTINGS_FEATURE_HELP = {
   mcp: 'Zusätzliche MCP-Werkzeuge verwalten.',
   harness: 'Harness-Status und Auswahl anzeigen.',
   gates: 'Qualitäts-Schranken global und je Projekt setzen.',
-  sandbox: 'Sandbox-Optionen für Projekte anzeigen.',
   priority: 'Arbeitspakete nach Wichtigkeit sortieren.'
 };
 
