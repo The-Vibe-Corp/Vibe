@@ -23,7 +23,8 @@ for example *Installation fehlgeschlagen (Exit 1): Keine Schreibrechte auf
 installer output, and never *Installation abgeschlossen.*/*Installation
 completed.* or a green step. The step additionally offers a user-local
 variant, *Lokal installieren (nach ~/.local)*/*Install locally (to ~/.local)*,
-which runs `npm install -g @opencode/cli --prefix ~/.local` behind the same
+which runs `npm install -g @opencode/cli --prefix ~/.local` (expanded to
+`<HOME>/.local` in the argv) behind the same
 consent dialog and turns the installed indicator green on success.
 
 ## What changed
@@ -51,8 +52,9 @@ consent dialog and turns the installed indicator green on success.
   `_ACTIONS`, consent and npm check first) calls the new
   `vibe_harness.install_local()`, which fixes the prefix server-side to
   `~/.local` (`LOCAL_PREFIX`, `os.path.expanduser`) — callers never supply a
-  path. `setup_plan()`/`install()` gained an optional `prefix` appended as
-  `--prefix <dir>`; the argv remains built only inside the harness (B18).
+  path. `setup_plan()`/`install()` gained an optional `npm_prefix` (merged
+  with B3) appended as `--prefix <dir>`; the argv remains built only
+  inside the harness (B18).
 
 ### Frontend (`bin/web/nova-setup.js`)
 
@@ -156,11 +158,13 @@ consent dialog and turns the installed indicator green on success.
 
 ## Limitations
 
-- If `~/.local/bin` is not on `PATH`, a successful local install still leaves
-  the step red: the probe resolves only what `PATH` sees, so the installed
-  indicator stays `bad` and the panel gives no hint that the installation
-  itself succeeded. `~/.local/bin` normally holds the Vibe launcher and is
-  therefore usually on `PATH`.
+- The installed indicator turns green after a successful local install even
+  without a `PATH` entry: the probe resolves `<HOME>/.local/bin` directly
+  (B3). Agent runs and CLI invocations still depend on `PATH`: the setup
+  process prepends only the detected user prefix, so a local install that
+  ran while the global prefix was writable leaves `~/.local/bin` out of
+  the server `PATH`. `~/.local/bin` normally holds the Vibe launcher and
+  is therefore usually on `PATH`.
 - The error output shown as *Original message* is capped by the harness
   (`_short`, 200 characters, whitespace collapsed) under the action's
   `OUTPUT_LIMIT` (4000) and passes the same redaction as the success path;
