@@ -30,6 +30,7 @@ import os
 import re
 import shutil
 import sys
+from pathlib import Path
 
 from vibe import vibe_opencode, vibe_storage
 
@@ -178,6 +179,58 @@ def _run(runner, argv, timeout, environ=None):
     return vibe_opencode.run_command(argv, timeout, environ=environ)
 
 
+def _environ_value(environ, key):
+    """Liest einen Wert nur aus der angegebenen Umgebung (``None`` = Prozess)."""
+    source = os.environ if environ is None else environ
+    try:
+        return source.get(key)
+    except AttributeError:
+        return None
+
+
+def user_local_prefix(environ=None):
+    """Nutzerlokaler npm-Prefix ``<HOME>/.local`` (ohne Schreibprüfung)."""
+    home = _environ_value(environ, "HOME")
+    if not home:
+        home = os.environ.get("HOME") or os.path.expanduser("~")
+    return Path(home) / ".local"
+
+
+def user_npm_prefix(runner=None, environ=None, timeout=60):
+    """Liefert ``<HOME>/.local``, wenn der globale npm-Prefix nicht schreibbar ist.
+
+    ``None`` bedeutet: npm fehlt, antwortet nicht, meldet keinen Prefix oder
+    der gemeldete Prefix ist beschreibbar. Der Aufruf ist rein lesend.
+    """
+    code, output = _run(runner, ["npm", "config", "get", "prefix"], timeout, environ=environ)
+    if code != 0:
+        return None
+    prefix = str(output or "").strip()
+    if not prefix or os.access(prefix, os.W_OK):
+        return None
+    return str(user_local_prefix(environ))
+
+
+def binary_path(name, which=None, environ=None):
+    """Findet das Harness-Binary in PATH oder unter ``<HOME>/.local/bin``.
+
+    Der nutzerlokale Ordner zählt nur, wenn ``HOME`` ausdrücklich in der
+    angegebenen Umgebung steht (oder ``environ`` fehlt) und die Datei
+    ausführbar ist. Sonst bleibt es bei der PATH-Suche.
+    """
+    info = definition(name)
+    which = which or shutil.which
+    found = which(info["binary"])
+    if found:
+        return str(found)
+    home = _environ_value(environ, "HOME")
+    if home:
+        candidate = os.path.join(str(home), ".local", "bin", info["binary"])
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return ""
+
+
 def probe(name=None, state_dir=None, binary=None, runner=None, timeout=10, environ=None):
     """Prüft, ob der Harness startbar ist, ohne eine Modellaufgabe zu senden.
 
@@ -189,7 +242,19 @@ def probe(name=None, state_dir=None, binary=None, runner=None, timeout=10, envir
             raise HarnessError("probe braucht einen Harness oder einen Zustandsordner.")
         name = read_selection(state_dir, environ=environ)
     info = definition(name)
-    target = binary or info["binary"]
+    target = binary
+    if not target:
+        path = _environ_value(environ, "PATH")
+        if environ is not None and not path:
+            path = ""
+        target = shutil.which(info["binary"], path=path)
+        if not target:
+            home = _environ_value(environ, "HOME")
+            if home:
+                candidate = os.path.join(str(home), ".local", "bin", info["binary"])
+                if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                    target = candidate
+        target = target or info["binary"]
     code, output = _run(runner, [target, "--version"], timeout, environ=environ)
     result = {
         "harness": info["id"],
@@ -237,7 +302,7 @@ def probe(name=None, state_dir=None, binary=None, runner=None, timeout=10, envir
     return result
 
 
-def setup_plan(name, which=None):
+def setup_plan(name, which=None, npm_prefix=None):
     """Liefert Einrichtungshinweis und Installationsbefehl als Argumentliste."""
     info = definition(name)
     which = which or shutil.which
@@ -248,6 +313,8 @@ def setup_plan(name, which=None):
         if info["id"] != "opencode":
             command.append("--ignore-scripts")
         command.append(info["npm_package"])
+        if npm_prefix:
+            command += ["--prefix", str(npm_prefix)]
     return {
         "harness": info["id"],
         "name": info["name"],
@@ -259,17 +326,17 @@ def setup_plan(name, which=None):
     }
 
 
-def install(name, which=None, runner=None, timeout=300, environ=None):
+def install(name, which=None, runner=None, timeout=300, environ=None, npm_prefix=None):
     """Führt den Registry-Befehl der Installation aus und prüft danach erneut.
 
     Der Befehl kommt nur aus ``setup_plan`` (B18: Aufrufargumente laufen
-    nicht an den Installer). Bereits installiert (``which(binary)``): kein
-    Befehl, ``already=True``, ``output=""``. Danach prüft ``install``
-    erneut (``already=False``).
+    nicht an den Installer). Bereits installiert (``which(binary)`` oder
+    unter ``<HOME>/.local/bin``): kein Befehl, ``already=True``,
+    ``output=""``. Danach prüft ``install`` erneut (``already=False``).
     """
     info = definition(name)
     which = which or shutil.which
-    if which(info["binary"]):
+    if binary_path(name, which=which, environ=environ):
         return {
             "harness": info["id"],
             "code": 0,
@@ -277,7 +344,7 @@ def install(name, which=None, runner=None, timeout=300, environ=None):
             "already": True,
             "probe": probe(name, runner=runner, environ=environ),
         }
-    plan = setup_plan(name, which=which)
+    plan = setup_plan(name, which=which, npm_prefix=npm_prefix)
     code, output = _run(runner, plan["install_command"], timeout, environ=environ)
     return {
         "harness": info["id"],
