@@ -1,7 +1,7 @@
 # Review report B4 (round 4) — Setup "Install now" reports success despite a failed install
 
 **Package:** B4 · **Branch:** `feature/m0p/b4` (per ticket/handoff) · **Starting point:** `ed244ec`
-**Method:** read-only review. In this session no shell/git tool is available, so I could not run `git status`/`git diff` or any test; I compared every changed file with the package-start copy at `/home/vibe/vibe-workspace/_logs/worktrees/vibe-B4-vhkfrwaf-baseline` and read the ticket, `SPEC.md`, `AGENTS.md`, and the supplied evidence.
+**Method:** read-only review. In this session no shell/git tool is available, so I could not run `git status`/`git diff` or any test; I compared every changed file with the package-start copy at the `<worktree>-baseline` scratch copy next to the worktree and read the ticket, `SPEC.md`, `AGENTS.md`, and the supplied evidence.
 
 **Summary:** Critical 0 · High 0 · Medium 0 · Minor 8. No acceptance criterion is violated in the delivered code paths; the remaining points are documentation, test-strength, and edge-case polish.
 

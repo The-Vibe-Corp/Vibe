@@ -1,6 +1,6 @@
 # Review report B4 (round 5) — focused re-review of the round-4 follow-ups
 
-**Package:** B4 · **Branch:** `feature/m0p/b4` · **Worktree:** `/home/vibe/vibe-workspace/_logs/worktrees/vibe-B4-vhkfrwaf` (uncommitted, whole package in the working tree)
+**Package:** B4 · **Branch:** `feature/m0p/b4` · **Worktree:** package worktree `vibe-B4-vhkfrwaf` (uncommitted, whole package in the working tree)
 **Method:** read-only again; no shell/git tool in this session, so nothing was rerun. I verified the follow-ups against the round-4 state, the baseline copy, and the ticket/AGENTS rules by reading the files.
 
 **Summary:** Critical 0 · High 0 · Medium 0 · Minor 4. All round-4 Minors addressed in this round (1, 2, 6 and the code part of 3) are actually closed; the strengthened tests are stronger, no existing expectation was weakened, and no new false-success or error-rendering path was introduced.
