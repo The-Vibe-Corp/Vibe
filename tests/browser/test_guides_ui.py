@@ -157,6 +157,10 @@ CARD_TEXT = {
 }
 
 PACKAGE_COMMAND = "sudo apt install -y nodejs npm"
+# B5: die Karte trägt je Befehl eine ``note`` (z. B. der Ohne-sudo-Hinweis);
+# das Frontend muss sie sichtbar machen. Sentinel statt Backend-Wortlaut,
+# damit der Browserfall nur das Rendern, nicht die Formulierung prüft.
+PACKAGE_NOTE = "Bitte ohne sudo nutzerlokal installieren."
 PRIVILEGE_NOTE_DE = (
     "Dieser Befehl braucht Administratorrechte. Gib im Terminal dein Passwort ein, "
     "wenn danach gefragt wird."
@@ -212,6 +216,7 @@ def card_payload(guide_id, lang, progress_state=None, return_state=None):
             "command": PACKAGE_COMMAND,
             "container": False,
             "label": text["action"]["label"],
+            "note": PACKAGE_NOTE,
         }]
         card["action"]["privilege_note"] = (
             PRIVILEGE_NOTE_DE if lang == "de" else PRIVILEGE_NOTE_EN
@@ -738,6 +743,10 @@ class GuideCardTests(_GuidesUIBase):
                         timeout=12,
                         message="Der verbleibende Fehler wurde nicht angezeigt")
         self.assertIn("npm", (remaining.first.inner_text() or "").lower())
+        # B5: der Hinweistext je Befehl (``record.note``) wird in der Karte
+        # sichtbar gemacht, nicht nur vom Backend geliefert.
+        self.assertIn(PACKAGE_NOTE, card.inner_text(),
+                      "Der Befehlshinweis fehlt in der Paketkarte")
         self.assertNotEqual("done", self.guide_state(card),
                             "Ein fehlendes Paket schloss die Karte")
         self.assert_no_page_errors()

@@ -22,7 +22,7 @@ SRC = REPO / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from vibe import vibe_cli  # noqa: E402
+from vibe import vibe_cli, vibe_distro, vibe_guides  # noqa: E402
 
 SETUP_JS = REPO / "bin" / "web" / "nova-setup.js"
 
@@ -84,6 +84,10 @@ class DoctorFixture(unittest.TestCase):
             verify_dir=str(root / "verify"),
             agents_dir=str(root / "agents"),
             container="vibe-test",
+            # ``vibe_guides.card()`` loest die Kartenpakete ueber genau dieses
+            # Feld auf; ohne Eintrag scheitert der Card-Aufruf unter diesem
+            # Fixture-Mock, statt den zu pruefenden Uebergang zu bauen.
+            guides_data=str(REPO / "data" / "guides"),
         )
         user_prefix_patcher = mock.patch.object(
             vibe_cli.vibe_harness, "user_npm_prefix", return_value=None
@@ -217,7 +221,80 @@ class DoctorEntryTest(DoctorFixture):
         self.assertFalse(missing["ok"])
         self.assertEqual("required", missing["group"])
         self.assertIn("cryptography", missing["hint"])
-        self.assertIn("pip install cryptography", missing["remediation"])
+        # Ohne sudo lautet der Befehl ``pip install --user cryptography``;
+        # geprüft wird deshalb nur die pip-Zuordnung, nicht der Abstand.
+        self.assertIn("pip install", missing["remediation"])
+        self.assertIn("cryptography", missing["remediation"])
+
+    def test_cryptography_detail_and_transition_name_the_same_command(self):
+        """AC2: Übergangskarte und Doctor-Detailzeile nennen für
+        ``cryptography`` denselben Befehl (vor B5 widersprachen sie sich:
+        Detailzeile pip, Karte ``sudo dnf install -y cryptography``)."""
+        with mock.patch.object(vibe_cli.vibe_github, "AESGCM", None):
+            missing = next(e for e in self.entries() if e["key"] == "cryptography")
+
+        transition = vibe_guides.package_commands(
+            ["cryptography"], platform="linux-fedora"
+        )[0]
+
+        self.assertEqual(missing["remediation"], transition["command"])
+        self.assertNotIn("dnf", transition["command"])
+
+    def test_cryptography_remediation_comes_from_the_shared_pip_command(self):
+        """Beide Flächen bauen den Befehl über dieselbe Funktion, mit und
+        ohne sudo; die Karte übernimmt zusätzlich Label und Remediation
+        der Doctor-Prüfung."""
+        with mock.patch.object(vibe_cli.vibe_github, "AESGCM", None):
+            missing = next(e for e in self.entries() if e["key"] == "cryptography")
+
+        plain = vibe_distro.pip_install_command("cryptography", sudo=True)
+        user_local = vibe_distro.pip_install_command("cryptography", sudo=False)
+        self.assertIn(missing["remediation"], (plain, user_local))
+
+        transition = vibe_guides.package_commands(
+            ["cryptography"],
+            platform="linux-fedora",
+            doctor_entries=[missing],
+            sudo=missing["remediation"] == plain,
+        )[0]
+        self.assertEqual(missing["remediation"], transition["command"])
+        self.assertEqual(missing["label"], transition["label"])
+
+    def test_cryptography_card_and_doctor_detail_match_with_and_without_sudo(self):
+        """AC2 am Übergang selbst: die Paketkarte (``card()``) und die
+        Doctor-Detailzeile nennen für ``cryptography`` denselben Befehl —
+        mit sudo ``pip install``, ohne sudo die nutzerlokale ``--user``-
+        Variante. Bisher war die Gleichheit nur direkt über
+        ``package_commands()`` geprüft; der Durchstich über die Karte mit
+        dem echten Doctor-Eintrag war offen."""
+        for sudo, expected in (
+            (True, "python3 -m pip install cryptography"),
+            (False, "python3 -m pip install --user cryptography"),
+        ):
+            with self.subTest(sudo=sudo), mock.patch.object(
+                vibe_cli.vibe_github, "AESGCM", None
+            ), mock.patch.object(
+                vibe_distro, "sudo_available", return_value=sudo
+            ):
+                missing = next(
+                    e for e in self.entries() if e["key"] == "cryptography"
+                )
+                self.assertEqual(expected, missing["remediation"])
+                for platform in ("linux-fedora", "macos", "windows"):
+                    with self.subTest(platform=platform):
+                        card = vibe_guides.card(
+                            "packages", "de", platform=platform,
+                            doctor_entries=[missing],
+                        )
+                        entry = {
+                            command["key"]: command
+                            for command in card["action"]["commands"]
+                        }["cryptography"]
+                        self.assertEqual(
+                            missing["remediation"], entry["command"], entry
+                        )
+                        self.assertEqual(missing["label"], entry["label"], entry)
+                        self.assertNotIn("dnf", entry["command"], entry)
 
     def test_opencode_version_remediation_uses_the_current_npm_package(self):
         """Die Doctor-Abhilfe installiert denselben 2.x-Pfad wie die anderen Flächen."""
@@ -485,6 +562,70 @@ class DistroDetectionTest(DistroFixture):
         self.assertEqual(command, command.strip())
         self.assertNotIn("\n", command)
         self.assertNotIn("{{", command)
+
+
+class DistroPipAndSudoTest(DistroFixture):
+    """B5: ``pip_install_command`` und ``sudo_available`` aus ``vibe_distro``.
+
+    Beide Funktionen führen nichts aus; die Umgebung wird über die
+    injizierbaren Parameter von ``sudo_available`` ersetzt, damit kein
+    echter sudo/root-Zustand des Testrechners die Fälle kippt.
+    """
+
+    def _sudo_available(self, distro, system="Linux", has_sudo=True, euid=1000):
+        def which(command):
+            return "/usr/bin/sudo" if (has_sudo and command == "sudo") else None
+
+        return distro.sudo_available(system=system, which=which, euid=euid)
+
+    def test_pip_install_command_with_sudo_has_no_user_flag(self):
+        distro = self.module()
+        self.assertEqual(
+            "python3 -m pip install cryptography",
+            distro.pip_install_command("cryptography", sudo=True),
+        )
+
+    def test_pip_install_command_without_sudo_uses_the_user_flag(self):
+        distro = self.module()
+        self.assertEqual(
+            "python3 -m pip install --user cryptography",
+            distro.pip_install_command("cryptography", sudo=False),
+        )
+        self.assertEqual(
+            "python3 -m pip install --user requests",
+            distro.pip_install_command("requests", sudo=False),
+        )
+
+    def test_sudo_available_on_linux_needs_root_or_a_sudo_binary(self):
+        distro = self.module()
+        cases = (
+            # (has_sudo, euid, erwartet)
+            (False, 1000, False),  # weder sudo-Binary noch root
+            (True, 1000, True),  # sudo-Binary vorhanden
+            (False, 0, True),  # root braucht kein sudo
+            (True, 0, True),
+        )
+        for has_sudo, euid, expected in cases:
+            with self.subTest(has_sudo=has_sudo, euid=euid):
+                self.assertIs(
+                    expected,
+                    self._sudo_available(
+                        distro, system="Linux", has_sudo=has_sudo, euid=euid
+                    ),
+                )
+
+    def test_sudo_available_outside_linux_is_true(self):
+        """Windows/macOS kennen kein sudo-Konzept der Linux-Karte; die
+        Funktion meldet dort immer verfügbar."""
+        distro = self.module()
+        for system in ("Windows", "Darwin"):
+            with self.subTest(system=system):
+                self.assertIs(
+                    True,
+                    self._sudo_available(
+                        distro, system=system, has_sudo=False, euid=1000
+                    ),
+                )
 
 
 if __name__ == "__main__":
