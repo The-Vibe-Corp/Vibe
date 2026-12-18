@@ -41,19 +41,41 @@ function nvpVerifyProblem(value) {
   return '';
 }
 
-/* Wechselt in die Einstellungen und holt den Verifikationsbereich nach vorn. */
+/* Wechselt in die Einstellungen, holt den Verifikationsbereich nach vorn und
+   öffnet den Editor der Quick-Prüfung. Die Sektion entsteht erst nach dem
+   asynchronen Laden der Projektdaten; deshalb wird begrenzt auf ihr
+   Erscheinen gewartet, statt einen festen Zeitpunkt anzunehmen. */
+var nvpVerifyGotoPending = false;
+
 function nvpVerifyGoto() {
+  if (nvpVerifyGotoPending) return;
+  nvpVerifyGotoPending = true;
   var tab = document.querySelector("[data-nv-ptab='settings']");
   if (tab) tab.click();
-  window.setTimeout(function () {
+  var deadline = Date.now() + 10000;
+
+  function visibleSection() {
     var section = document.querySelector("[data-nv-psection='verification']");
-    if (!section) return;
+    if (!section || !section.getClientRects().length) return null;
+    return section;
+  }
+
+  function step() {
+    var section = visibleSection();
+    if (!section) {
+      if (Date.now() >= deadline) { nvpVerifyGotoPending = false; return; }
+      window.setTimeout(step, 50);
+      return;
+    }
+    nvpVerifyGotoPending = false;
     if (typeof section.scrollIntoView === 'function') {
       section.scrollIntoView({block: 'start'});
     }
     var edit = section.querySelector("[data-nv-action='verify-edit']");
-    if (edit && typeof edit.focus === 'function') edit.focus();
-  }, 60);
+    if (edit && typeof edit.click === 'function') edit.click();
+  }
+
+  window.setTimeout(step, 0);
 }
 
 /* Einfache zeilenweise Gegenüberstellung: was steht jetzt, was schlägt die

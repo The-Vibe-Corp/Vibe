@@ -171,6 +171,9 @@ def _deps(**overrides):
             "/usr/bin/" + str(name) if str(name) == "npm" else None
         ),
         "selected_model": lambda *a, **k: None,
+        # Deterministisch kein nutzerlokales Prefix: Bestandstests dürfen
+        # keinen echten npm-Aufruf über die Standard-Abhängigkeit auslösen.
+        "npm_prefix": lambda *a, **k: None,
         "install": lambda *a, **k: {
             "harness": "opencode", "code": 0, "output": "added 1 package",
             "already": False, "probe": _probe(),
@@ -258,6 +261,78 @@ class ProbeStateTest(OpencodeFixture):
         )
         self.assertIn("only_opencode", result["hints"])
         self.assertNotIn("install_without_npm", result["hints"])
+
+    def test_install_view_does_not_query_npm_prefix_when_installed(self):
+        """Vorbedingung: OpenCode ist bereits installiert (Probe meldet ready).
+
+        Erwartung: Die Sicht (und damit jeder State-Poll) fragt den
+        npm-Prefix gar nicht erst ab – ohne Installationsbefehl ist der
+        Wert ungenutzt und die Abfrage wäre ein echter Prozess pro Poll.
+        Fehlerfall: Die Attrappe wird trotzdem aufgerufen.
+        """
+        calls = []
+
+        def recording_prefix(*args, **kwargs):
+            calls.append((args, kwargs))
+            return str(self.root / "home" / ".local")
+
+        result = self.state(
+            probe=lambda *a, **k: _probe(), npm_prefix=recording_prefix
+        )
+
+        self.assertTrue(result["opencode"]["installed"])
+        self.assertEqual([], calls)
+
+    def test_install_view_shows_the_user_prefix_when_one_is_detected(self):
+        """Vorbedingung: OpenCode fehlt, die Prefix-Abhängigkeit liefert einen Pfad.
+
+        Erwartung: Der gezeigte Befehl trägt ``--prefix <Pfad>`` als
+        Argumentliste. Fehlerfall: Der Assistent zeigt den globalen Befehl,
+        der ohne Schreibrechte scheitert.
+        """
+        prefix = str(self.root / "home" / ".local")
+        result = self.state(
+            probe=lambda *a, **k: _probe(status="missing", installed=False),
+            npm_prefix=lambda *a, **k: prefix,
+        )
+
+        self.assertEqual(
+            ["npm", "install", "-g", "@opencode/cli", "--prefix", prefix],
+            list(result["install"]["command"]),
+        )
+
+    def test_install_view_stays_unprefixed_without_a_user_prefix(self):
+        """Vorbedingung: OpenCode fehlt, die Prefix-Abhängigkeit liefert nichts.
+
+        Erwartung: Der bisherige globale Befehl bleibt unverändert.
+        """
+        result = self.state(
+            probe=lambda *a, **k: _probe(status="missing", installed=False),
+            npm_prefix=lambda *a, **k: None,
+        )
+
+        self.assertEqual(
+            ["npm", "install", "-g", "@opencode/cli"],
+            list(result["install"]["command"]),
+        )
+
+    def test_install_view_without_a_prefix_dependency_is_unchanged(self):
+        """Vorbedingung: Direkt gebaute Abhängigkeiten ohne ``npm_prefix``.
+
+        Erwartung: Die Sicht bleibt beim bisherigen Befehl; der fehlende
+        Schlüssel wird nicht vorausgesetzt.
+        """
+        deps = _deps()
+        deps.pop("npm_prefix", None)
+        self.assertNotIn("npm_prefix", deps)
+
+        view = vibe_setup_opencode._install_view(
+            deps, _probe(status="missing", installed=False)
+        )
+
+        self.assertEqual(
+            ["npm", "install", "-g", "@opencode/cli"], list(view["command"])
+        )
 
     def test_missing_npm_adds_the_install_without_npm_hint(self):
         """Vorbedingung: OpenCode fehlt und npm fehlt ebenfalls."""
@@ -743,7 +818,7 @@ class ActionTest(OpencodeFixture):
         args, kwargs = harness_install.calls[0]
         self.assertEqual("opencode", args[0] if args else kwargs.get("name"))
         self.assertNotIn("shell", kwargs)
-        conveyed_prefix = kwargs.get("prefix")
+        conveyed_prefix = kwargs.get("npm_prefix")
         if conveyed_prefix is None:
             local_values = [value for value in harness_install.strings()
                             if value.endswith(".local")]
@@ -770,6 +845,174 @@ class ActionTest(OpencodeFixture):
         self.assertEqual("consent_required", code)
         self.assertEqual([], install.calls)
         self.assertEqual([], install_local.calls)
+
+    def test_install_with_user_prefix_prepends_local_bin_to_path(self):
+        """Vorbedingung: frische nutzerlokale Installation mit Zustimmung.
+
+        Erwartung: Danach steht ``<prefix>/bin`` als erster Eintrag im
+        ``PATH`` der Dashboard-Server-Prozesses (``os.environ``), damit
+        später gestartete Kinderprozesse ``opencode`` als nackten Befehls-
+        namen finden. Fehlerfall: Doctor meldet OK, Agentenläufe scheitern
+        mit Command-not-found, weil nur ``~/.local/bin`` das Binary kennt.
+        """
+        prefix = self.root / "home" / ".local"
+        install = Recorder({"harness": "opencode", "code": 0,
+                            "output": "added 1 package", "already": False,
+                            "probe": _probe()})
+
+        with mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}):
+            result = self.action(
+                "install", {"action": "install", "consent": True},
+                install=install,
+                npm_prefix=lambda *a, **k: str(prefix),
+            )
+
+            self.assertTrue(result["ok"])
+            self.assertEqual(
+                str(prefix / "bin"),
+                os.environ["PATH"].split(os.pathsep)[0],
+            )
+
+    def test_install_with_user_prefix_twice_keeps_single_path_entry(self):
+        """Vorbedingung: Zwei frische nutzerlokale Installationen, gleicher Prefix.
+
+        Erwartung: ``<prefix>/bin`` steht genau einmal als erster
+        PATH-Eintrag (idempotentes Voranstellen, kein Duplikat).
+        """
+        prefix = self.root / "home" / ".local"
+
+        def fresh_install():
+            return Recorder({"harness": "opencode", "code": 0,
+                             "output": "added 1 package", "already": False,
+                             "probe": _probe()})
+
+        with mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}):
+            for _round in (1, 2):
+                result = self.action(
+                    "install", {"action": "install", "consent": True},
+                    install=fresh_install(),
+                    npm_prefix=lambda *a, **k: str(prefix),
+                )
+                self.assertTrue(result["ok"])
+
+            entries = os.environ["PATH"].split(os.pathsep)
+            self.assertEqual(str(prefix / "bin"), entries[0])
+            self.assertEqual(1, entries.count(str(prefix / "bin")))
+
+    def test_install_without_fresh_user_local_install_leaves_path_unchanged(self):
+        """Vorbedingung: bereits installiert, Installation fehlgeschlagen,
+        kein Prefix erkannt oder keine ``npm_prefix``-Abhängigkeit.
+
+        Erwartung: Der ``PATH`` des Server-Prozesses bleibt in allen Fällen
+        unverändert; nur eine erfolgreiche frische Installation mit
+        nutzerlokalem Prefix darf ``<prefix>/bin`` voranstellen.
+
+        Seit B4 bestimmt der Exit-Code den Status: Eine fehlgeschlagene
+        Installation (Exit != 0) ist nie ein Erfolg, sondern
+        ``install_failed`` — das Sub-Szenario „installation fehlgeschlagen“
+        erwartet daher den Fehler statt ``ok``. Die PATH-Guard-Absicht
+        bleibt bestehen: Auch im Fehlschlag darf kein ``<prefix>/bin``
+        vorangestellt werden, der PATH bleibt unverändert.
+        """
+        prefix = str(self.root / "home" / ".local")
+        scenarios = (
+            ("bereits installiert",
+             {"harness": "opencode", "code": 0, "output": "", "already": True,
+              "probe": _probe()},
+             lambda *a, **k: prefix),
+            ("installation fehlgeschlagen",
+             {"harness": "opencode", "code": 1, "output": "boom",
+              "already": False, "probe": _probe(status="missing", installed=False)},
+             lambda *a, **k: prefix),
+            ("kein nutzerlokaler Prefix erkannt",
+             {"harness": "opencode", "code": 0, "output": "added 1 package",
+              "already": False, "probe": _probe()},
+             lambda *a, **k: None),
+        )
+        for label, installed, npm_prefix in scenarios:
+            with self.subTest(label=label):
+                install = Recorder(installed)
+                with mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}):
+                    if installed.get("code") == 0:
+                        result = self.action(
+                            "install", {"action": "install", "consent": True},
+                            install=install, npm_prefix=npm_prefix,
+                        )
+
+                        self.assertTrue(result["ok"])
+                    else:
+                        # Exit != 0 ist seit B4 nie ein Erfolg: Die
+                        # Aktion meldet ``install_failed`` statt ``ok``.
+                        with self.assertRaises(
+                                vibe_setup_opencode.SetupOpenCodeError) as caught:
+                            self.action(
+                                "install", {"action": "install", "consent": True},
+                                install=install, npm_prefix=npm_prefix,
+                            )
+                        error = caught.exception
+                        self.assertEqual("install_failed", _error_code(error))
+                        self.assertGreaterEqual(error.status, 400)
+                        self.assertNotIn("wurde installiert", error.message)
+
+                    self.assertEqual("/usr/bin:/bin", os.environ["PATH"])
+
+        with self.subTest(label="fehlende npm_prefix-Abhängigkeit"):
+            install = Recorder({"harness": "opencode", "code": 0,
+                                "output": "added 1 package", "already": False,
+                                "probe": _probe()})
+            deps = _deps(install=install, npm_prefix=None)
+            self.assertNotIn("npm_prefix", deps)
+            with mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}), \
+                    mock.patch.object(
+                        vibe_setup_opencode.vibe_harness, "user_npm_prefix",
+                        return_value=None,
+                    ):
+                result = vibe_setup_opencode._action_install(
+                    self.paths, deps, {"action": "install", "consent": True}
+                )
+
+                self.assertTrue(result["ok"])
+                self.assertEqual("/usr/bin:/bin", os.environ["PATH"])
+
+    def test_default_install_passes_the_detected_user_prefix(self):
+        """Vorbedingung: keine injizierte Installation, Prefix wird erkannt.
+
+        Erwartung: Die Standard-Abhängigkeiten lesen den Prefix über
+        ``user_npm_prefix`` und übergeben ihn als ``npm_prefix=`` an die
+        Standard-Installation. Fehlerfall: Der Assistent installiert global
+        und scheitert ohne Schreibrechte.
+        """
+        prefix = str(self.root / "home" / ".local")
+        installed = {
+            "harness": "opencode", "code": 0, "output": "added 1 package",
+            "already": False, "probe": _probe(),
+        }
+
+        # Die frische Installation trägt <prefix>/bin an den Server-PATH an;
+        # patch.dict stellt den echten PATH danach wieder her, damit kein
+        # Temp-Prefix in spätere Tests desselben Prozesses leckt.
+        with mock.patch.object(
+            vibe_setup_opencode.vibe_harness, "user_npm_prefix",
+            return_value=prefix,
+        ) as detected, mock.patch.object(
+            vibe_setup_opencode.vibe_harness, "install", return_value=installed,
+        ) as install, mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}):
+            result = self.action(
+                "install",
+                {"action": "install", "consent": True},
+                install=None,
+                npm_prefix=None,
+            )
+
+        self.assertTrue(result["ok"])
+        self.assertTrue(detected.call_args_list)
+        self.assertEqual(install.call_count, 1)
+        args, kwargs = install.call_args
+        passed_prefix = kwargs.get("npm_prefix")
+        if passed_prefix is None and len(args) > 1:
+            passed_prefix = args[-1] if args[-1] == prefix else None
+        self.assertEqual(passed_prefix, prefix)
+        self.assertNotIn("shell", kwargs)
 
     def test_test_request_requires_consent_and_does_not_call_a_model(self):
         """Vorbedingung: Aktion ``test_request`` ohne Zustimmung."""
@@ -1631,6 +1874,9 @@ class DefaultApplyModelTest(OpencodeFixture):
             "models_state": lambda *a, **k: _models_state(
                 [FREE_MODEL], {FREE_MODEL: _detail(preis="frei")}
             ),
+            # Wie in _deps: kein echter npm-Aufruf über die Standard-
+            # Abhängigkeit, wenn der rohe Dict die _deps-Defaults umgeht.
+            "npm_prefix": lambda *a, **k: None,
         }
 
         with self.isolated_current():

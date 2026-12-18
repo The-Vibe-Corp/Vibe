@@ -117,7 +117,7 @@ Living documentation: [Agent runs and output](current/runs-output.md)
 - [B13.md](B13.md) — send instruction error, private opencode server
 - [B14.md](B14.md) — live subagent output
 - [B20.md](B20.md) — scrollable preview, autoscroll, focus toggles
-- [B3.md](B3.md) — send message error, automatic password file
+- [B3.md](B3.md) — send message error, automatic password file (older record; the file also holds the 2026-12-18 installer package below)
 - [B6.md](B6.md) — F24 output features do not work correctly
 - [F10.md](F10.md) — agent run stops automatically
 - [F16.md](F16.md) — answer agent follow-up questions
@@ -142,6 +142,7 @@ Living documentation: [Verification and checks](current/verification.md)
 - [AP5-Korbat.md](AP5-Korbat.md) — clean bugs and artifacts, improve checks
 - [AP6-Korbat.md](AP6-Korbat.md) — unit test hygiene cleanup
 - [AP7-Korbat.md](AP7-Korbat.md) — rework verify.sh logic
+- [B15.md](B15.md) — "Go to check commands" scrolls to the verification section and opens the editor
 - [B17.md](B17.md) — development and verification must not touch running instance
 - [GH-46.md](GH-46.md) — fix new testing logic
 - [GH-80.md](GH-80.md) — integration branch test regression failure
@@ -173,6 +174,7 @@ Living documentation: [Security, permissions, and sandbox](current/security-sand
 
 Living documentation: [Installation, update, and release](current/install-release.md)
 
+- [B3.md](B3.md) — (2026-12-18, GH-366) user-local OpenCode install, no hard abort
 - [B4-install-leerer-laufzustand.md](B4-install-leerer-laufzustand.md) — install fails on empty run state
 - [F6.md](F6.md) — universal setup process
 - [GH-334.md](GH-334.md) — opencode and npm tools install without sudo
@@ -248,10 +250,11 @@ No living documentation yet.
 
 - B1, B3, B4, B6, and B7 each have an older closed package in the plain file (`B1.md`, `B3.md`, `B4.md`, `B6.md`, `B7.md`) and newer packages under a descriptive suffix (`B1-ticketlogik.md`, `B3-wartet-auf-merge.md`, `B4-install-leerer-laufzustand.md`, `B4-install-erfolg-trotz-fehler.md`, `B6-statusmarken.md`, `B7-subagent-permissions.md`). `B4.md` has two such follow-ups; the third B4 links from an appended section in the plain file.
 - `B1.md` contains three same-ID entries: the original cost-table record (2026-11-07) plus two appended sections — project models (2026-11-20) and ticket logic (2026-11-24, which links to `B1-ticketlogik.md`).
+- `B3.md` follows that pattern: the older password-file record (2026-11-08) plus an appended section for the 2026-12-18 installer package (GH-366), linked from the installation list above.
 - `AP1.md` (opencode-go sandbox and private server rights) and `AP01.md` (guidelines for coding agents) are different topics sharing a number.
 - `AP7.md` exists; there is no `AP07.md`.
 - The `AP*-Korbat.md` series documents a later feedback wave reusing the AP numbers; distinguish entries by title and content.
-- B10, B15, B19, and V-012 have no record files in this repository.
+- B10, B19, and V-012 have no record files in this repository.
 - `GH-56.md` and `GH-56-design-notes.md` are design contracts for the work view and belong to the same package.
 
 ## Verified discrepancies between historical records and current implementation

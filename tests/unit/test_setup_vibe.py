@@ -407,6 +407,38 @@ class DependencyPlanTest(unittest.TestCase):
             [["npm", "install", "-g", "--ignore-scripts", "@earendil-works/pi-coding-agent"]],
         )
 
+    def test_npm_commands_carry_the_user_prefix_only_when_one_is_given(self):
+        info = platform_info(
+            os_release={"ID": "fedora", "VERSION_ID": "44"},
+            which=lambda name: "/usr/bin/npm" if name == "npm" else None,
+        )
+        prefix = "/home/test/.local"
+
+        self.assertEqual(
+            setup.install_commands(info, ["opencode"], ["sudo"], npm_prefix=prefix),
+            [["npm", "install", "-g", "@opencode/cli", "--prefix", prefix]],
+        )
+        self.assertEqual(
+            setup.install_commands(info, ["pi"], ["sudo"], npm_prefix=prefix),
+            [[
+                "npm", "install", "-g", "--ignore-scripts",
+                "@earendil-works/pi-coding-agent", "--prefix", prefix,
+            ]],
+        )
+        # Ohne nutzerlokales Prefix bleibt der bisherige Befehl unverändert
+        # und erhält weiterhin kein Privileg-Präfix.
+        self.assertEqual(
+            setup.install_commands(info, ["opencode"], ["sudo"]),
+            [["npm", "install", "-g", "@opencode/cli"]],
+        )
+        self.assertEqual(
+            setup.install_commands(info, ["git", "opencode"], ["sudo"], npm_prefix=prefix),
+            [
+                ["sudo", "dnf", "install", "-y", "git"],
+                ["npm", "install", "-g", "@opencode/cli", "--prefix", prefix],
+            ],
+        )
+
     def test_npm_tools_are_offered_without_privileges(self):
         info = platform_info(
             os_release={"ID": "ubuntu", "VERSION_ID": "24.04"},
@@ -967,7 +999,7 @@ class CliFlowTest(unittest.TestCase):
 
     def run_main(self, args, answers=None, which=None, interactive=True, runner=None,
                  environ_extra=None, platform=None, no_start=True, injections=None,
-                 extra_paths=True):
+                 extra_paths=True, npm_prefix_answer=None):
         out = io.StringIO()
         answers = answers or {}
         prompts = []
@@ -987,8 +1019,15 @@ class CliFlowTest(unittest.TestCase):
                 "--logs", str(self.vibe / "_logs"),
             ]
 
+        self.last_environ = environ
+
         def input_fn(prompt):
             prompts.append(prompt)
+            if npm_prefix_answer is not None and (
+                "[j/N]" in prompt or "[y/N]" in prompt
+            ) and "Fehlende Abhängigkeiten" not in prompt \
+                    and "missing dependencies" not in prompt.lower():
+                return npm_prefix_answer
             for needle, answer in answers.items():
                 if needle in prompt:
                     return answer
@@ -1013,6 +1052,63 @@ class CliFlowTest(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             code = setup.main(args, **kwargs)
         return code, out.getvalue(), prompts
+
+    def npm_platform(self):
+        return platform_info(
+            os_release={"ID": "fedora", "VERSION_ID": "44"},
+            which=lambda name: "/usr/bin/npm" if name == "npm" else None,
+        )
+
+    @staticmethod
+    def system_tools_present(name):
+        return "/fake/" + name if name in ("git", "tmux", "flock", "curl") else None
+
+    def unwritable_prefix_runner(self):
+        """Runner, dessen ``npm config get prefix`` einen fehlenden Pfad meldet."""
+        unwritable = str(self.root / "system-prefix" / "lib")
+
+        def runner(command, *args, **kwargs):
+            command = list(command)
+            self.calls.append((command, kwargs))
+            if command == ["npm", "config", "get", "prefix"]:
+                return subprocess.CompletedProcess(command, 0, unwritable + "\n", "")
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        return runner
+
+    def install_call_commands(self):
+        """Tatsächliche Installations-/Startbefehle ohne die Prefix-Abfrage."""
+        return [
+            command for command, _kwargs in self.calls
+            if command != ["npm", "config", "get", "prefix"]
+        ]
+
+    @staticmethod
+    def message_static_prefix(key, lang):
+        template = setup.MESSAGES[lang][key]
+        return template.split("{", 1)[0].strip()
+
+    def assert_harness_warning_shown(self, output):
+        for lang in ("de", "en"):
+            self.assertIn(
+                "incomplete_harness_warning", setup.MESSAGES[lang], lang
+            )
+        prefix = self.message_static_prefix("incomplete_harness_warning", "de")
+        self.assertTrue(prefix, "Die Warnung beginnt mit einem Platzhalter")
+        self.assertIn(prefix, output)
+        self.assertNotIn("Unvollständig: folgende Werkzeuge fehlen noch", output)
+
+    def assert_prefix_prompt_shown(self, prompts):
+        prefix_prompts = [
+            prompt for prompt in prompts
+            if ("[j/N]" in prompt or "[y/N]" in prompt)
+            and "Fehlende Abhängigkeiten" not in prompt
+            and "missing dependencies" not in prompt.lower()
+        ]
+        self.assertTrue(
+            prefix_prompts,
+            "Keine Rückfrage zum nutzerlokalen npm-Prefix: " + repr(prompts),
+        )
 
     def test_non_interactive_mode_requires_yes(self):
         code, output, _ = self.run_main(["--vibe", str(self.vibe)], interactive=False)
@@ -1049,7 +1145,7 @@ class CliFlowTest(unittest.TestCase):
             answers={"installieren": "n"},
         )
         self.assertEqual(code, 2)
-        self.assertEqual(self.calls, [])
+        self.assertEqual(self.install_call_commands(), [])
         self.assertTrue((self.vibe / "_toolchain" / "bin" / "vibe").is_file())
         self.assertIn("opencode.ai", output)
 
@@ -1059,8 +1155,11 @@ class CliFlowTest(unittest.TestCase):
             answers={"installieren": "j"},
         )
         self.assertEqual(code, 2)  # opencode bleibt manuell
-        self.assertTrue(self.calls)
-        command, kwargs = self.calls[0]
+        self.assertTrue(self.install_call_commands())
+        command, kwargs = next(
+            (cmd, kw) for cmd, kw in self.calls
+            if cmd != ["npm", "config", "get", "prefix"]
+        )
         self.assertIsInstance(command, list)
         self.assertEqual(command, ["sudo", "dnf", "install", "-y", "git", "tmux", "util-linux", "curl"])
         self.assertNotIn("shell", kwargs)
@@ -1098,8 +1197,11 @@ class CliFlowTest(unittest.TestCase):
                     platform=platform,
                     extra_paths=False,
                 )
-                self.assertEqual(code, 2, output)  # opencode bleibt nach dem Lauf fehlend
-                npm_commands = [command for command, _ in self.calls if "npm" in command]
+                self.assertEqual(code, 2, output)  # Systemwerkzeuge bleiben nach dem Lauf fehlend
+                npm_commands = [
+                    command for command in self.install_call_commands()
+                    if command[:2] == ["npm", "install"]
+                ]
                 self.assertEqual(
                     npm_commands,
                     [["npm", "install", "-g", "@opencode/cli"]],
@@ -1108,6 +1210,232 @@ class CliFlowTest(unittest.TestCase):
                 self.assertNotIn("sudo", npm_commands[0])
                 self.assertIn("npm install -g @opencode/cli", output)
                 self.assertNotIn("sudo npm install", output)
+
+    def test_user_local_prefix_translations_exist_in_both_languages(self):
+        for lang in ("de", "en"):
+            for key in (
+                "npm_prefix_note",
+                "npm_prefix_prompt",
+                "npm_prefix_declined",
+                "incomplete_harness_warning",
+            ):
+                with self.subTest(lang=lang, key=key):
+                    self.assertIn(key, setup.MESSAGES[lang])
+                    self.assertTrue(setup.MESSAGES[lang][key].strip())
+
+    def test_fedora_without_writable_prefix_installs_opencode_locally_and_starts_dashboard(self):
+        injections, opened, probed = start_injections(ready=True)
+        local_prefix = str(self.home / ".local")
+
+        code, output, prompts = self.run_main(
+            ["--yes", "--install-deps", "--no-register", "--vibe", str(self.vibe)],
+            which=self.system_tools_present,
+            platform=self.npm_platform(),
+            runner=self.unwritable_prefix_runner(),
+            no_start=False,
+            injections=injections,
+        )
+
+        self.assertEqual(code, 0, output)
+        self.assertEqual(prompts, [], "Rückfragen trotz --yes: " + repr(prompts))
+        self.assertIn(["npm", "config", "get", "prefix"],
+                      [command for command, _ in self.calls])
+        self.assertEqual(
+            [c for c in self.install_call_commands() if c[:2] == ["npm", "install"]],
+            [["npm", "install", "-g", "@opencode/cli", "--prefix", local_prefix]],
+        )
+        self.assertIn(
+            "npm install -g @opencode/cli --prefix " + local_prefix, output
+        )
+        self.assertIn(local_prefix, output)
+        note_prefix = self.message_static_prefix("npm_prefix_note", "de")
+        self.assertTrue(note_prefix, "Der Prefix-Hinweis beginnt mit einem Platzhalter")
+        self.assertIn(note_prefix, output)
+        self.assert_harness_warning_shown(output)
+        self.assertIn(COMPLETION_DE, output)
+        self.assertTrue(
+            any(command[-2:] == ["ui", "start"] for command, _ in self.calls),
+            repr(self.calls),
+        )
+        self.assertTrue(probed, "Die Bereitschaft wurde nicht über /api/health geprüft")
+        self.assertEqual(len(opened), 1, repr(opened))
+        self.assertEqual(
+            self.last_environ["PATH"].split(os.pathsep)[0],
+            str(self.home / ".local" / "bin"),
+        )
+        self.assertTrue((self.vibe / "_toolchain" / "bin" / "vibe").is_file())
+
+    def test_declining_user_local_prefix_prompt_skips_the_npm_install(self):
+        code, output, prompts = self.run_main(
+            ["--vibe", str(self.vibe), "--no-register"],
+            answers={"installieren": "j"},
+            npm_prefix_answer="n",
+            which=self.system_tools_present,
+            platform=self.npm_platform(),
+            runner=self.unwritable_prefix_runner(),
+        )
+
+        self.assert_prefix_prompt_shown(prompts)
+        self.assertIn(str(self.home / ".local"), output)
+        declined_prefix = self.message_static_prefix("npm_prefix_declined", "de")
+        self.assertTrue(declined_prefix, "Die Ablehnung beginnt mit einem Platzhalter")
+        self.assertIn(declined_prefix, output)
+        self.assertEqual(
+            [c for c in self.install_call_commands() if c[:2] == ["npm", "install"]],
+            [],
+        )
+        self.assertEqual(code, 0, output)
+        self.assert_harness_warning_shown(output)
+        self.assertTrue((self.vibe / "_toolchain" / "bin" / "vibe").is_file())
+
+    def test_accepting_user_local_prefix_prompt_installs_with_it(self):
+        local_prefix = str(self.home / ".local")
+
+        code, output, prompts = self.run_main(
+            ["--vibe", str(self.vibe), "--no-register"],
+            answers={"installieren": "j"},
+            npm_prefix_answer="j",
+            which=self.system_tools_present,
+            platform=self.npm_platform(),
+            runner=self.unwritable_prefix_runner(),
+        )
+
+        self.assert_prefix_prompt_shown(prompts)
+        self.assertEqual(
+            [c for c in self.install_call_commands() if c[:2] == ["npm", "install"]],
+            [["npm", "install", "-g", "@opencode/cli", "--prefix", local_prefix]],
+        )
+        self.assertEqual(code, 0, output)
+        self.assert_harness_warning_shown(output)
+        self.assertTrue((self.vibe / "_toolchain" / "bin" / "vibe").is_file())
+
+    def test_missing_system_tool_besides_opencode_still_exits_2(self):
+        def which(name):
+            if name == "git":
+                return None
+            return self.system_tools_present(name)
+
+        injections, opened, probed = start_injections(ready=True)
+        local_prefix = str(self.home / ".local")
+
+        code, output, _ = self.run_main(
+            ["--yes", "--install-deps", "--no-register", "--vibe", str(self.vibe)],
+            which=which,
+            platform=self.npm_platform(),
+            runner=self.unwritable_prefix_runner(),
+            no_start=False,
+            injections=injections,
+        )
+
+        self.assertEqual(code, 2, output)
+        self.assertIn("Unvollständig", output)
+        self.assertNotIn(COMPLETION_DE, output)
+        self.assertIn(
+            ["npm", "install", "-g", "@opencode/cli", "--prefix", local_prefix],
+            self.install_call_commands(),
+        )
+        self.assertIn(
+            ["sudo", "dnf", "install", "-y", "git"],
+            self.install_call_commands(),
+        )
+        self.assertFalse(
+            any(command[-2:] == ["ui", "start"] for command, _ in self.calls),
+            repr(self.calls),
+        )
+        self.assertEqual(opened, [])
+        self.assertEqual(probed, [])
+
+    def test_failed_npm_install_with_only_opencode_missing_aborts_without_dashboard_start(self):
+        def failing_npm(command, *args, **kwargs):
+            command = list(command)
+            self.calls.append((command, kwargs))
+            if command == ["npm", "config", "get", "prefix"]:
+                unwritable = str(self.root / "system-prefix" / "lib")
+                return subprocess.CompletedProcess(command, 0, unwritable + "\n", "")
+            if command[:2] == ["npm", "install"]:
+                return subprocess.CompletedProcess(command, 1, "", "npm kaputt")
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        injections, opened, probed = start_injections(ready=True)
+        local_prefix = str(self.home / ".local")
+
+        code, output, _ = self.run_main(
+            ["--yes", "--install-deps", "--no-register", "--vibe", str(self.vibe)],
+            which=self.system_tools_present,
+            platform=self.npm_platform(),
+            runner=failing_npm,
+            no_start=False,
+            injections=injections,
+        )
+
+        self.assertEqual(code, 2, output)
+        self.assertIn(
+            "Unvollständig: folgende Werkzeuge fehlen noch: opencode", output
+        )
+        self.assertIn(
+            ["npm", "install", "-g", "@opencode/cli", "--prefix", local_prefix],
+            self.install_call_commands(),
+        )
+        self.assertNotIn(COMPLETION_DE, output)
+        self.assertNotIn(
+            self.message_static_prefix("incomplete_harness_warning", "de"), output
+        )
+        self.assertFalse(
+            any(command[-2:] == ["ui", "start"] for command, _ in self.calls),
+            repr(self.calls),
+        )
+        self.assertEqual(opened, [])
+        self.assertEqual(probed, [])
+
+    def test_only_missing_opencode_without_install_starts_dashboard_with_warning(self):
+        injections, opened, probed = start_injections(ready=True)
+
+        code, output, _ = self.run_main(
+            ["--yes", "--no-register", "--vibe", str(self.vibe)],
+            which=self.system_tools_present,
+            platform=self.npm_platform(),
+            no_start=False,
+            injections=injections,
+        )
+
+        self.assertEqual(code, 0, output)
+        self.assertEqual(
+            [c for c in self.install_call_commands() if c[:2] == ["npm", "install"]],
+            [],
+        )
+        self.assertFalse(
+            any(c[:2] == ["sudo", "dnf"] for c in self.install_call_commands()),
+            repr(self.calls),
+        )
+        self.assert_harness_warning_shown(output)
+        self.assertIn(COMPLETION_DE, output)
+        self.assertTrue(
+            any(command[-2:] == ["ui", "start"] for command, _ in self.calls),
+            repr(self.calls),
+        )
+        self.assertTrue(probed, "Die Bereitschaft wurde nicht über /api/health geprüft")
+        self.assertEqual(len(opened), 1, repr(opened))
+        self.assertTrue((self.vibe / "_toolchain" / "bin" / "vibe").is_file())
+
+    def test_opencode_in_user_local_bin_counts_as_present(self):
+        candidate = self.home / ".local" / "bin" / "opencode"
+        candidate.parent.mkdir(parents=True)
+        candidate.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        candidate.chmod(0o755)
+
+        code, output, _ = self.run_main(
+            ["--yes", "--no-register", "--vibe", str(self.vibe)],
+            which=self.system_tools_present,
+            platform=self.npm_platform(),
+        )
+
+        self.assertEqual(code, 0, output)
+        self.assertIn(COMPLETION_DE, output)
+        self.assertNotIn("Unvollständig", output)
+        self.assertEqual(
+            [c for c in self.install_call_commands() if c[:2] == ["npm", "install"]],
+            [],
+        )
 
     def test_failed_package_command_is_reported(self):
         def failing(command, **kwargs):
@@ -1155,7 +1483,10 @@ class CliFlowTest(unittest.TestCase):
             interactive=False,
         )
         self.assertEqual(code, 2)
-        self.assertEqual(self.calls[0][0], ["sudo", "dnf", "install", "-y", "git", "tmux", "util-linux", "curl"])
+        self.assertEqual(
+            self.install_call_commands()[0],
+            ["sudo", "dnf", "install", "-y", "git", "tmux", "util-linux", "curl"],
+        )
 
     def test_successful_install_with_all_tools_returns_zero(self):
         code, output, _ = self.run_main(
@@ -1642,10 +1973,14 @@ class YesFlagPromptTest(unittest.TestCase):
         )
 
         self.assertEqual(self.prompts, [], "Rückfragen trotz --yes: " + repr(self.prompts))
-        # opencode bleibt manuell; die übrigen Werkzeuge werden installiert.
+        # Die übrigen Werkzeuge werden installiert; eine lesende
+        # npm-Prefix-Abfrage ist kein Installationsbefehl.
         self.assertEqual(code, 2, output)
         self.assertEqual(
-            [command for command, _ in self.calls],
+            [
+                command for command, _ in self.calls
+                if command != ["npm", "config", "get", "prefix"]
+            ],
             [["sudo", "dnf", "install", "-y", "git", "tmux", "util-linux", "curl"]],
         )
 
@@ -1656,7 +1991,14 @@ class YesFlagPromptTest(unittest.TestCase):
         )
 
         self.assertEqual(self.prompts, [], "Rückfragen trotz --yes: " + repr(self.prompts))
-        self.assertEqual(self.calls, [], "--yes ohne --install-deps darf nichts installieren")
+        self.assertEqual(
+            [
+                command for command, _ in self.calls
+                if command != ["npm", "config", "get", "prefix"]
+            ],
+            [],
+            "--yes ohne --install-deps darf nichts installieren",
+        )
         self.assertEqual(code, 2, output)
 
 

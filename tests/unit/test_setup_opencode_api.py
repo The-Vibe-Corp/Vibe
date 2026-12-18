@@ -581,9 +581,17 @@ class OpencodeApiTest(unittest.TestCase):
 
         argv_log = (self.fakebin / "npm.argv.log").read_text(encoding="utf-8")
         self.assertIn("--prefix", argv_log, argv_log)
-        last_call = argv_log.strip().splitlines()[-1].split()
-        self.assertIn("--prefix", last_call, argv_log)
-        prefix = last_call[last_call.index("--prefix") + 1]
+        # Nicht die letzte Zeile ist maßgeblich: Nach einer frischen
+        # Installation probt B3 den Prefix noch einmal ("npm config get
+        # prefix"). Gesucht wird daher in allen Zeilen diejenige, die
+        # "--prefix" trägt — der lokale Installaufruf.
+        prefixed_calls = [
+            line.split() for line in argv_log.strip().splitlines()
+            if "--prefix" in line.split()
+        ]
+        self.assertTrue(prefixed_calls, argv_log)
+        call = prefixed_calls[-1]
+        prefix = call[call.index("--prefix") + 1]
         self.assertEqual(str(self.home / ".local"), prefix,
                          "Kein expandiertes Nutzerverzeichnis als prefix: "
                          + repr(prefix) + " in " + argv_log)

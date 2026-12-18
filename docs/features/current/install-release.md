@@ -35,7 +35,14 @@ like installation, runtime, and state (config key `data`, `profiles.<name>.data`
   normal user and never receive the privilege prefix; system packages keep
   using root/sudo through the detected package manager. Without root/sudo,
   npm commands remain available while system-package commands are not offered
-  (GH-334).
+  (GH-334). When the global npm prefix is not writable, the setup offers a
+  user-local install (`--prefix <home>/.local`) with explicit consent; `--yes`
+  and `--install-deps` count as consent, and declining runs only the system
+  package commands (GH-366). If after file installation the only missing
+  required tools are harness tools (`opencode`/`pi`), the setup prints a warning
+  instead of aborting, exits 0, and starts the dashboard because the setup
+  assistant can install OpenCode later. Tool detection and `vibe doctor` also
+  look in `<home>/.local/bin`.
 - After a successful install (not for `--preview`, `--rollback`, or
   `--uninstall`) the setup prints a completion message, starts the dashboard
   through the launcher, waits for `/api/health`, and opens the browser at
@@ -125,3 +132,4 @@ A version bump is a manual change:
 - [V-021](../V-021.md) — install completeness and cleanup rules
 - [GH-122](../GH-122.md) — dashboard module missing after update
 - [GH-296](../GH-296.md) — installation path and documentation (ON-8)
+- [B3 (GH-366)](../B3.md) — user-local OpenCode install and harness-only warning
