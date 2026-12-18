@@ -135,3 +135,27 @@ an accepted signature only for the named environment.
   the process-group kill for non-POSIX hosts, and add a distrobox-budget test
   or an explicit documented bound; add a poll-decoupling test if the guide
   poll is next touched.
+
+## User-local OpenCode PATH prepend is process-local
+
+- **Observation:** After a user-local OpenCode install (B3 / GH-366), the
+  setup assistant prepends `<prefix>/bin` to the `PATH` of the dashboard
+  server process that performed a *fresh* install
+  (`src/vibe/vibe_setup_opencode.py`, `_action_install`). The entry is lost on
+  a dashboard restart, is not added when OpenCode was already present, and CLI
+  runs started in another shell (`vibe run` → `bin/vibe-run.sh`) never receive
+  it. Those child processes invoke the bare `opencode` command
+  (`src/vibe/vibe_runner.py`, private server command), while `vibe doctor` and
+  the probe resolve `~/.local/bin` independently of `PATH`.
+- **Impact:** In the gaps (restart, CLI runs, shell without `~/.local/bin`),
+  `vibe doctor` can report the harness as OK while an agent run fails with
+  command-not-found. The in-process mitigation covers the primary dashboard
+  flow directly after an interactive install.
+- **Evidence:** `docs/reviews/B3-review-3.md` (finding 1 and residual risk R1)
+  and `docs/reviews/B3-review-4.md` (residual risk: "The PATH mitigation is
+  process-local"); tests `test_install_with_user_prefix_prepends_local_bin_to_path`
+  pin the process-local behavior deliberately.
+- **Next step:** Resolve the harness binary through
+  `vibe_harness.binary_path` when the runner and the private server build
+  their command line, or persist the PATH entry; keep the doctor/probe
+  behavior as is.

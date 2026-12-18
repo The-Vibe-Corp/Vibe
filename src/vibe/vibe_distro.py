@@ -8,7 +8,9 @@ kopierbare Zeilen für den erkannten Paketmanager.
 """
 
 import os
+import platform as _platform
 import shlex
+import shutil
 
 DEFAULT_PATH = "/etc/os-release"
 
@@ -137,3 +139,43 @@ def install_command(packages, path=None, manager=None):
         # nicht leerer Hinweis mit den benötigten Paketen.
         return "# Distribution nicht erkannt; bitte manuell installieren: " + packages
     return (prefix + " " + packages).strip()
+
+
+def sudo_available(system=None, which=None, euid=None):
+    """Meldet, ob ``sudo`` auf diesem System verfügbar wäre.
+
+    Vibe führt ``sudo`` nicht aus; geprüft wird ausschließlich die
+    Anwesenheit des Befehls. Unter Linux gilt sudo als verfügbar, wenn das
+    Binary vorhanden oder der Prozess root ist. Außerhalb von Linux (Windows,
+    macOS) gibt es kein sudo-Konzept der Übergangskarte, dort ist der Wert
+    immer wahr. ``system``, ``which`` und ``euid`` sind injizierbar, damit
+    Tests ohne echten Systemzustand laufen.
+    """
+    system_name = str(system if system is not None else _platform.system()).lower()
+    if not system_name.startswith("linux"):
+        return True
+    which = which or shutil.which
+    uid = euid
+    if uid is None:
+        geteuid = getattr(os, "geteuid", None)
+        uid = geteuid() if geteuid is not None else 0
+    if uid == 0:
+        return True
+    return bool(which("sudo"))
+
+
+def pip_install_command(package, sudo=None):
+    """Baut den pip-Befehl für ein Python-Paket.
+
+    Python-Pakete kommen nie aus dem Systempaketmanager. Ohne
+    Administratorrechte entsteht die nutzerlokale ``--user``-Variante;
+    ``sudo=None`` erkennt die Verfügbarkeit über :func:`sudo_available`.
+    """
+    name = shlex.quote(str(package).strip())
+    if sudo is None:
+        sudo = sudo_available()
+    parts = ["python3", "-m", "pip", "install"]
+    if not sudo:
+        parts.append("--user")
+    parts.append(name)
+    return " ".join(parts)

@@ -485,15 +485,342 @@ class PackageCommandTest(unittest.TestCase):
                 self.assertIn("nodejs", command["command"])
                 self.assertIn("npm", command["command"])
 
-    def test_unknown_key_is_used_as_its_own_package(self):
-        entry = vibe_guides.package_commands(["x-custom"], platform="linux-debian")[0]
-        self.assertEqual(["x-custom"], entry["packages"])
+    def test_internal_key_without_remediation_gets_no_command_but_a_note(self):
+        """B5/AC1: ein interner Prüfschlüssel ohne Doctor-Abhilfe wird nie zu
+        seinem eigenen Paketnamen; ohne Befehl verweist ``note`` auf die
+        Prüfzeile statt eine falsche Installationszeile zu zeigen."""
+        for key in ("harness", "opencode_version", "x-custom"):
+            with self.subTest(key=key):
+                entry = vibe_guides.package_commands(
+                    [key], platform="linux-fedora", sudo=True
+                )[0]
+                self.assertIsNone(entry["command"], entry)
+                self.assertNotIn(key, entry["packages"], entry)
+                self.assertIsInstance(entry["note"], str, entry)
+                self.assertTrue(entry["note"].strip(), entry)
+                self.assertTrue(
+                    any(
+                        word in entry["note"].lower()
+                        for word in ("prüf", "check", "doctor", "zeile")
+                    ),
+                    entry,
+                )
+
+    def test_no_package_manager_line_contains_a_check_key(self):
+        """AC1: keine Paketmanager-Zeile enthält einen Prüfschlüssel.
+
+        Dieser Aufruf nutzt bewusst nur die alte Signatur (ohne
+        ``doctor_entries``/``sudo``), damit er auch ohne injizierte
+        Doctor-Daten gilt: ``cryptography`` bleibt ein pip-Befehl, die
+        internen Schlüssel bekommen weder Paketname noch Befehl.
+        """
+        managers = ("dnf", "apt-get", "pacman", "zypper", "brew", "winget")
+        for platform in ("linux-fedora", "linux-debian", "linux-arch", "linux-suse"):
+            for key in ("cryptography", "harness", "opencode_version"):
+                with self.subTest(platform=platform, key=key):
+                    entry = vibe_guides.package_commands([key], platform=platform)[0]
+                    command = entry["command"] or ""
+                    for manager in managers:
+                        self.assertNotRegex(
+                            command,
+                            r"\b" + manager + r"\b.*\b" + re.escape(key) + r"\b",
+                            entry,
+                        )
+                    if key == "cryptography":
+                        self.assertIn("pip install", command, entry)
+                        self.assertIn("cryptography", command, entry)
+                    else:
+                        self.assertNotIn(key, entry["packages"], entry)
+
+    def test_mapping_per_check_key_and_platform_covers_every_os(self):
+        """AC3: die Zuordnung je Prüfschlüssel und Betriebssystem gilt für
+        alle Karten-Plattformen, nicht nur für die vier Linux-Manager.
+
+        Systemschlüssel kommen je Plattform vom passenden Manager (auf
+        unveränderlichen Systemen ohne kopierbaren Befehl), ``cryptography``
+        überall aus pip (mit/ohne sudo) und jeder interne Pflichtschlüssel
+        nie als Paketname — ohne Doctor-Eintrag ohne Befehl mit Hinweis,
+        mit Eintrag mit dessen Abhilfe.
+        """
+        system_packages = {
+            "git": ["git"], "tmux": ["tmux"], "flock": ["util-linux"],
+            "curl": ["curl"], "bwrap": ["bubblewrap"],
+            "npm": ["nodejs", "npm"], "python3": ["python3"],
+        }
+        managers = {
+            "linux-debian": "apt-get", "linux-fedora": "dnf",
+            "linux-arch": "pacman", "linux-suse": "zypper",
+            "macos": "brew", "windows": "winget",
+        }
+        # Die internen (nicht als System-/Python-Paket abgebildeten)
+        # Pflichtschlüssel des Doctor.
+        internal_keys = (
+            "harness", "opencode_version", "workspace_writable", "port",
+            "harness_selection", "models_catalog", "models_findings",
+            "agent_alpha",
+        )
+        doctor_entries = [
+            {
+                "key": key, "label": "L-" + key, "group": "required",
+                "ok": False, "remediation": "remedy-" + key,
+            }
+            for key in internal_keys
+        ]
+        for platform in sorted(PACKAGES_PLATFORMS):
+            with self.subTest(platform=platform):
+                for key, packages in system_packages.items():
+                    entry = vibe_guides.package_commands(
+                        [key], platform=platform, sudo=True
+                    )[0]
+                    self.assertEqual(packages, entry["packages"], entry)
+                    if platform == "linux-immutable":
+                        self.assertIsNone(entry["command"], entry)
+                        self.assertTrue(entry["container"], entry)
+                    else:
+                        self.assertIn(managers[platform], entry["command"], entry)
+                        for package in packages:
+                            self.assertIn(package, entry["command"], entry)
+
+                for sudo, expected in (
+                    (True, "python3 -m pip install cryptography"),
+                    (False, "python3 -m pip install --user cryptography"),
+                ):
+                    entry = vibe_guides.package_commands(
+                        ["cryptography"], platform=platform, sudo=sudo
+                    )[0]
+                    self.assertEqual(expected, entry["command"], entry)
+                    self.assertEqual([], entry["packages"], entry)
+                    if not sudo:
+                        self.assertIn("user", entry["note"].lower(), entry)
+
+                for key in internal_keys:
+                    entry = vibe_guides.package_commands(
+                        [key], platform=platform, sudo=True
+                    )[0]
+                    self.assertEqual([], entry["packages"], entry)
+                    self.assertIsNone(entry["command"], entry)
+                    self.assertTrue(entry["note"].strip(), entry)
+
+                entries = vibe_guides.package_commands(
+                    list(internal_keys), platform=platform,
+                    doctor_entries=doctor_entries, sudo=True,
+                )
+                for entry in entries:
+                    self.assertEqual(
+                        "remedy-" + entry["key"], entry["command"], entry
+                    )
+                    self.assertEqual([], entry["packages"], entry)
+                    for manager in managers.values():
+                        self.assertNotRegex(
+                            entry["command"] or "",
+                            r"\b" + manager + r"\b.*\b"
+                            + re.escape(entry["key"]) + r"\b",
+                            entry,
+                        )
+
+    def test_cryptography_is_offered_via_pip_with_and_without_sudo(self):
+        """Python-Pakete kommen aus der pip-Zuordnung, nie vom Paketmanager;
+        ohne sudo ist die nutzerlokale ``--user``-Alternative der Befehl."""
+        with_sudo = vibe_guides.package_commands(
+            ["cryptography"], platform="linux-fedora", sudo=True
+        )[0]
+        self.assertEqual("python3 -m pip install cryptography", with_sudo["command"])
+        self.assertIsInstance(with_sudo["note"], str, with_sudo)
+
+        without_sudo = vibe_guides.package_commands(
+            ["cryptography"], platform="linux-fedora", sudo=False
+        )[0]
+        self.assertEqual(
+            "python3 -m pip install --user cryptography", without_sudo["command"]
+        )
+        self.assertIsInstance(without_sudo["note"], str, without_sudo)
+        self.assertTrue(without_sudo["note"].strip(), without_sudo)
+        self.assertIn("user", without_sudo["note"].lower(), without_sudo)
+
+    def test_python3_is_a_system_package(self):
+        """``python3`` gehört zur Systempaket-Zuordnung wie git/tmux."""
+        for platform, manager in (
+            ("linux-debian", "apt-get"),
+            ("linux-fedora", "dnf"),
+        ):
+            with self.subTest(platform=platform):
+                entry = vibe_guides.package_commands(
+                    ["python3"], platform=platform, sudo=True
+                )[0]
+                self.assertEqual(["python3"], entry["packages"], entry)
+                self.assertIn(manager, entry["command"], entry)
+                self.assertIn("python3", entry["command"], entry)
+
+    def test_internal_keys_use_the_doctor_remediation_and_label(self):
+        """Die Zuordnung je Prüfung: interne Schlüssel zeigen die
+        ``remediation`` ihrer Doctor-Prüfung und deren Label, kein Paket."""
+        doctor_entries = [
+            {
+                "key": "harness",
+                "label": "OpenCode installiert (opencode)",
+                "group": "required",
+                "ok": False,
+                "remediation": "npm install -g @opencode/cli",
+            },
+            {
+                "key": "opencode_version",
+                "label": "opencode-Version",
+                "group": "required",
+                "ok": False,
+                "remediation": "npm install -g @opencode/cli",
+            },
+            {
+                "key": "workspace_writable",
+                "label": "Arbeitsordner",
+                "group": "required",
+                "ok": False,
+                "remediation": "mkdir -p /tmp/vibe-test",
+            },
+        ]
+        entries = vibe_guides.package_commands(
+            ["harness", "opencode_version", "workspace_writable"],
+            platform="linux-fedora",
+            doctor_entries=doctor_entries,
+            sudo=True,
+        )
+        by_key = {entry["key"]: entry for entry in entries}
+        for doctor_entry in doctor_entries:
+            with self.subTest(key=doctor_entry["key"]):
+                entry = by_key[doctor_entry["key"]]
+                self.assertEqual(doctor_entry["remediation"], entry["command"], entry)
+                self.assertEqual(doctor_entry["label"], entry["label"], entry)
+                self.assertNotIn(doctor_entry["key"], entry["packages"], entry)
+                self.assertNotIn("dnf", entry["command"], entry)
+                self.assertIsInstance(entry["note"], str, entry)
+
+    def test_without_sudo_a_package_command_carries_a_clear_note(self):
+        """Ohne sudo bleibt der Paketmanager-Befehl lesbar, trägt aber einen
+        Hinweis, der ihn als nicht ohne Weiteres ausführbar kennzeichnet."""
+        entry = vibe_guides.package_commands(
+            ["git"], platform="linux-fedora", sudo=False
+        )[0]
+        self.assertIn("dnf", entry["command"], entry)
+        self.assertIn("git", entry["command"], entry)
+        self.assertIsInstance(entry["note"], str, entry)
+        self.assertTrue(entry["note"].strip(), entry)
+        self.assertIn("sudo", entry["note"].lower(), entry)
+
+        with_sudo = vibe_guides.package_commands(
+            ["git"], platform="linux-fedora", sudo=True
+        )[0]
+        self.assertIsInstance(with_sudo["note"], str, with_sudo)
+
+    def test_no_sudo_note_only_for_commands_that_need_sudo(self):
+        """F-004: der „Ohne sudo nicht ausführbar“-Hinweis erscheint nur bei
+        Befehlen, die tatsächlich ``sudo`` brauchen.
+
+        Deterministisch über den ``sudo``-Parameter (kein Testrechner-
+        Zustand): macOS/Windows kommen ohne sudo-Token aus und tragen
+        keinen Hinweis, Fedora ohne sudo trägt ihn, mit sudo nicht.
+
+        Rot-Nachweis ohne die F-004-Korrektur: die vorherige Regel
+        ``note = "" if resolved_sudo else notes["no_sudo"]`` hätte auf
+        macos+sudo=False einen nicht-leeren Hinweis geliefert — die
+        ``assertEqual("", entry["note"])``-Fälle unten wären damit rot;
+        inhaltlich belegt, ohne Code zurückzudrehen.
+        """
+        for platform, expected_command in (
+            ("macos", "brew install git"),
+            ("windows", "winget install git"),
+        ):
+            with self.subTest(platform=platform, sudo=False):
+                entry = vibe_guides.package_commands(
+                    ["git"], platform=platform, sudo=False
+                )[0]
+                self.assertEqual(expected_command, entry["command"], entry)
+                self.assertNotIn(
+                    "sudo", (entry["command"] or "").split(), entry
+                )
+                self.assertEqual("", entry["note"], entry)
+
+        without_sudo = vibe_guides.package_commands(
+            ["git"], platform="linux-fedora", sudo=False
+        )[0]
+        self.assertEqual("sudo dnf install -y git", without_sudo["command"], without_sudo)
+        self.assertIn("sudo", (without_sudo["command"] or "").split(), without_sudo)
+        self.assertTrue(without_sudo["note"].strip(), without_sudo)
+        self.assertIn("Ohne sudo nicht ausführbar", without_sudo["note"], without_sudo)
+        self.assertIn("sudo", without_sudo["note"].lower(), without_sudo)
+
+        with_sudo = vibe_guides.package_commands(
+            ["git"], platform="linux-fedora", sudo=True
+        )[0]
+        self.assertEqual("sudo dnf install -y git", with_sudo["command"], with_sudo)
+        self.assertEqual("", with_sudo["note"], with_sudo)
+
+    def test_notes_follow_the_requested_language(self):
+        """B5-Lokalisierung: die Hinweis-Texte je Befehlsart sind lokalisiert.
+
+        ``lang="en"`` liefert englische ``note``-Texte (ohne deutsche
+        Marker, mit den gepinnten Schlüsselwörtern ``sudo``/``user``/
+        ``doctor``), ``lang="de"`` und der Default bleiben deutsch — die
+        bisherigen deutschen Fälle rufen ohne ``lang`` auf und müssen
+        unverändert grün bleiben.
+        """
+        scenarios = (
+            # (Schlüssel, kwargs, EN-Alternativen, DE-Alternativen, deutsche Marker)
+            (
+                ["git"],
+                {"platform": "linux-fedora", "sudo": False},
+                ("sudo",),
+                ("sudo",),
+                ("ausführbar",),
+            ),
+            (
+                ["cryptography"],
+                {"platform": "linux-fedora", "sudo": False},
+                ("user",),
+                ("user",),
+                ("nutzerlokal",),
+            ),
+            (
+                ["harness"],
+                {"platform": "linux-fedora", "sudo": True},
+                ("doctor", "check"),
+                ("prüfzeile", "prüf", "zeile"),
+                ("prüfzeile", "abhilfe"),
+            ),
+            (
+                ["git"],
+                {"platform": "linux-immutable", "sudo": True},
+                ("container", "toolbx", "distrobox", "immutable"),
+                ("container", "unveränderlich"),
+                ("unveränderlichen",),
+            ),
+        )
+        for keys, kwargs, en_alternatives, de_alternatives, markers in scenarios:
+            with self.subTest(keys=keys, kwargs=kwargs):
+                english = vibe_guides.package_commands(keys, lang="en", **kwargs)[0]
+                german = vibe_guides.package_commands(keys, lang="de", **kwargs)[0]
+                default = vibe_guides.package_commands(keys, **kwargs)[0]
+
+                # Default bleibt Deutsch; Englisch ist ein eigener Text.
+                self.assertEqual(german["note"], default["note"], default)
+                self.assertNotEqual(german["note"], english["note"], english)
+                self.assertTrue(english["note"].strip(), english)
+                self.assertTrue(
+                    any(word in english["note"].lower() for word in en_alternatives),
+                    english,
+                )
+                self.assertTrue(
+                    any(word in german["note"].lower() for word in de_alternatives),
+                    german,
+                )
+                for marker in markers:
+                    self.assertNotIn(marker, english["note"].lower(), english)
 
     def test_entry_shape_is_stable(self):
         for entry in vibe_guides.package_commands(["git", "npm"], platform="linux-fedora"):
             self.assertEqual(
-                {"key", "packages", "command", "container", "label"}, set(entry)
+                {"key", "packages", "command", "container", "label", "note"},
+                set(entry),
             )
+            self.assertIsInstance(entry["note"], str, entry)
 
     def test_immutable_host_has_no_sudo_dnf_and_hints_a_container(self):
         entries = vibe_guides.package_commands(
@@ -505,6 +832,7 @@ class PackageCommandTest(unittest.TestCase):
                 # Kein kopierbarer Befehl: insbesondere kein sudo/dnf-Befehl.
                 self.assertIsNone(entry["command"])
                 self.assertTrue(entry["container"])
+                self.assertIsInstance(entry["note"], str, entry)
         combined = json.dumps(entries, ensure_ascii=False).lower()
         self.assertTrue(
             any(word in combined for word in ("container", "toolbx", "distrobox")),
@@ -584,10 +912,207 @@ class CardViewTest(unittest.TestCase):
         )
         self.assertEqual("command", result["action"]["kind"])
         self.assertTrue(result["action"]["commands"])
-        self.assertTrue(result["action"]["privilege_note"])
+        # Kein angezeigter Befehl (Container): kein Privileghinweis, aber
+        # der Schlüssel bleibt für eine stabile Payload erhalten.
+        self.assertEqual("", result["action"]["privilege_note"])
         for entry in result["action"]["commands"]:
             self.assertTrue(entry["container"])
             self.assertIsNone(entry["command"])
+            self.assertIsInstance(entry["note"], str, entry)
+
+        # Positiver Vertrag: Ein angezeigter sudo-Befehl (Debian/git) trägt
+        # den deutschen Privileghinweis weiterhin. Das sudo-Token im
+        # Paketmanager-Befehl ist unabhängig vom sudo-Zustand des Hosts.
+        with_sudo = vibe_guides.card(
+            "packages", "de", platform="linux-debian",
+            doctor_entries=[{"key": "git", "group": "required", "ok": False}],
+        )
+        self.assertEqual("command", with_sudo["action"]["kind"])
+        self.assertTrue(
+            any("sudo" in (entry["command"] or "").split()
+                for entry in with_sudo["action"]["commands"]),
+            with_sudo["action"]["commands"],
+        )
+        self.assertEqual(
+            "Dieser Befehl braucht Administratorrechte. Gib im Terminal dein "
+            "Passwort ein, wenn danach gefragt wird.",
+            with_sudo["action"]["privilege_note"],
+        )
+
+    def test_privilege_note_only_when_a_displayed_command_uses_sudo(self):
+        """Der Privileghinweis folgt den angezeigten Befehlen, nicht der
+        Kartenart: pip-only und container-only bekommen keinen pauschalen
+        Hinweis, sobald ein Befehl sudo enthält, schon.
+
+        ``card()`` hat keinen sudo-Parameter und reicht ``None`` an
+        ``package_commands()`` weiter; dort entscheidet
+        ``vibe_distro.sudo_available()``. Der Test mockt genau diese Naht
+        (wie ``test_setup_systemcheck``), damit die pip-Variante und ihr
+        Eintragshinweis nicht vom Testrechner abhängen.
+        """
+        with mock.patch.object(vibe_distro, "sudo_available", return_value=False):
+            pip_only = vibe_guides.card(
+                "packages", "de", platform="linux-fedora",
+                doctor_entries=[
+                    {"key": "cryptography", "group": "required", "ok": False}
+                ],
+            )
+        crypto = pip_only["action"]["commands"][0]
+        self.assertEqual("cryptography", crypto["key"], crypto)
+        self.assertEqual(
+            "python3 -m pip install --user cryptography", crypto["command"], crypto
+        )
+        self.assertNotIn("sudo", (crypto["command"] or "").split(), crypto)
+        # Der Eintragshinweis bleibt vorhanden, die Karte widerspricht ihm
+        # mit keinem zusätzlichen Privileghinweis.
+        self.assertEqual(
+            "Ohne Administratorrechte nutzerlokal installiert (--user); "
+            "sudo ist nicht nötig.",
+            crypto["note"],
+        )
+        self.assertEqual("", pip_only["action"]["privilege_note"])
+
+        mixed_entries = [
+            {"key": "git", "group": "required", "ok": False},
+            {"key": "cryptography", "group": "required", "ok": False},
+        ]
+        with mock.patch.object(vibe_distro, "sudo_available", return_value=True):
+            mixed = vibe_guides.card(
+                "packages", "de", platform="linux-fedora",
+                doctor_entries=mixed_entries,
+            )
+            english = vibe_guides.card(
+                "packages", "en", platform="linux-fedora",
+                doctor_entries=mixed_entries,
+            )
+        by_key = {entry["key"]: entry for entry in mixed["action"]["commands"]}
+        self.assertIn(
+            "sudo", (by_key["git"]["command"] or "").split(), by_key["git"]
+        )
+        self.assertEqual(
+            "python3 -m pip install cryptography",
+            by_key["cryptography"]["command"], by_key["cryptography"],
+        )
+        self.assertEqual(
+            "Dieser Befehl braucht Administratorrechte. Gib im Terminal dein "
+            "Passwort ein, wenn danach gefragt wird.",
+            mixed["action"]["privilege_note"],
+        )
+        self.assertEqual(
+            "This command needs administrator rights. Enter your password in "
+            "the terminal when prompted.",
+            english["action"]["privilege_note"],
+        )
+        self.assertNotIn(
+            "Administratorrechte", english["action"]["privilege_note"]
+        )
+
+        immutable = vibe_guides.card(
+            "packages", "de", platform="linux-immutable",
+            doctor_entries=[{"key": "git", "group": "required", "ok": False}],
+        )
+        self.assertTrue(immutable["action"]["commands"], immutable["action"])
+        self.assertTrue(
+            all(not entry["command"] for entry in immutable["action"]["commands"]),
+            immutable["action"]["commands"],
+        )
+        self.assertEqual("", immutable["action"]["privilege_note"])
+
+    def test_packages_card_commands_follow_the_per_check_mapping(self):
+        """Die Karte reicht die Doctor-Prüfungen an die Zuordnung weiter:
+        Systempakete per Manager, cryptography per pip, interne Schlüssel
+        per Remediation der jeweiligen Prüfung (B5, AC1/AC2)."""
+        doctor_entries = [
+            {
+                "key": "git",
+                "label": "git",
+                "group": "required",
+                "ok": False,
+                "remediation": "sudo dnf install -y git",
+            },
+            {
+                "key": "cryptography",
+                "label": "Python-Paket cryptography (Schlüsseltresor)",
+                "group": "required",
+                "ok": False,
+                "remediation": "python3 -m pip install cryptography",
+            },
+            {
+                "key": "harness",
+                "label": "OpenCode installiert (opencode)",
+                "group": "required",
+                "ok": False,
+                "remediation": "npm install -g @opencode/cli",
+            },
+            {
+                "key": "opencode_version",
+                "label": "opencode-Version",
+                "group": "required",
+                "ok": False,
+                "remediation": "npm install -g @opencode/cli",
+            },
+        ]
+        result = vibe_guides.card(
+            "packages", "de", platform="linux-fedora",
+            doctor_entries=doctor_entries,
+        )
+        by_key = {entry["key"]: entry for entry in result["action"]["commands"]}
+
+        git = by_key["git"]
+        self.assertIn("dnf", git["command"], git)
+        self.assertIn("git", git["command"], git)
+
+        crypto = by_key["cryptography"]
+        self.assertIn(
+            crypto["command"],
+            (
+                "python3 -m pip install cryptography",
+                "python3 -m pip install --user cryptography",
+            ),
+            crypto,
+        )
+        self.assertNotIn("dnf", crypto["command"], crypto)
+
+        for doctor_entry in doctor_entries:
+            if doctor_entry["key"] in ("git", "cryptography"):
+                continue
+            with self.subTest(key=doctor_entry["key"]):
+                entry = by_key[doctor_entry["key"]]
+                self.assertEqual(doctor_entry["remediation"], entry["command"], entry)
+                self.assertEqual(doctor_entry["label"], entry["label"], entry)
+                self.assertNotIn(doctor_entry["key"], entry["packages"], entry)
+
+        combined = json.dumps(result["action"]["commands"], ensure_ascii=False)
+        for key in ("cryptography", "harness", "opencode_version"):
+            self.assertNotIn("install -y " + key, combined, combined)
+        for entry in result["action"]["commands"]:
+            self.assertIsInstance(entry["note"], str, entry)
+
+    def test_packages_card_notes_follow_the_card_language(self):
+        """``card(..., lang)`` reicht die Sprache an die Hinweise weiter:
+        die EN-Karte zeigt keinen deutschen Hinweis (B5-Lokalisierung).
+
+        Der interne Schlüssel ohne Remediation trägt immer den
+        Prüfzeilen-Hinweis — unabhängig vom sudo-Zustand des Testrechners.
+        """
+        entries = [{"key": "harness", "group": "required", "ok": False}]
+        german = vibe_guides.card(
+            "packages", "de", platform="linux-fedora", doctor_entries=entries
+        )
+        english = vibe_guides.card(
+            "packages", "en", platform="linux-fedora", doctor_entries=entries
+        )
+        de_note = german["action"]["commands"][0]["note"]
+        en_note = english["action"]["commands"][0]["note"]
+
+        self.assertTrue(
+            any(word in de_note.lower() for word in ("prüf", "zeile")), de_note
+        )
+        self.assertTrue(
+            any(word in en_note.lower() for word in ("doctor", "check")), en_note
+        )
+        self.assertNotEqual(de_note, en_note)
+        self.assertNotIn("prüfzeile", en_note.lower(), en_note)
 
     def test_unknown_guide_is_reported_with_a_stable_code(self):
         with self.assertRaises(Exception) as raised:

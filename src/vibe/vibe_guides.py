@@ -14,6 +14,7 @@ gespeichert.
 import json
 import os
 import platform as _platform
+import shlex
 from urllib.parse import urlparse
 
 from vibe import vibe_distro, vibe_paths
@@ -50,6 +51,13 @@ _PACKAGE_MAP = {
     "curl": ("curl",),
     "bwrap": ("bubblewrap",),
     "npm": ("nodejs", "npm"),
+    "python3": ("python3",),
+}
+
+# Prüfschlüssel -> Python-Paket. Diese Pakete kommen aus pip, nie aus dem
+# Systempaketmanager.
+_PYTHON_PACKAGES = {
+    "cryptography": "cryptography",
 }
 
 _PACKAGE_LABELS = {
@@ -59,6 +67,35 @@ _PACKAGE_LABELS = {
     "curl": "curl",
     "bwrap": "bubblewrap (bwrap)",
     "npm": "Node.js + npm",
+    "python3": "Python 3",
+    "cryptography": "Python-Paket cryptography",
+}
+
+# Hinweise je Befehlsart und Sprache. Ohne sudo bleibt ein
+# Paketmanager-Befehl sichtbar, wird aber als nicht ohne Weiteres ausführbar
+# gekennzeichnet; Python-Pakete nennen die nutzerlokale Alternative. Interne
+# Prüfschlüssel ohne Befehl verweisen auf die Doctor-Prüfzeile.
+_NOTES = {
+    "de": {
+        "no_sudo": (
+            "Ohne sudo nicht ausführbar: den Befehl mit Administratorrechten (sudo) ausführen."
+        ),
+        "user_pip": (
+            "Ohne Administratorrechte nutzerlokal installiert (--user); sudo ist nicht nötig."
+        ),
+        "check_row": ("Kein Paketbefehl: die passende Abhilfe steht in der Doctor-Prüfzeile."),
+        "container": (
+            "Auf unveränderlichen Systemen im Container installieren (Toolbx oder Distrobox)."
+        ),
+    },
+    "en": {
+        "no_sudo": ("Not runnable without sudo: run the command with administrator rights (sudo)."),
+        "user_pip": (
+            "Installed user-local without administrator rights (--user); sudo is not needed."
+        ),
+        "check_row": ("No package command: see the Doctor check row for the matching remedy."),
+        "container": ("On immutable systems install inside a container (Toolbx or Distrobox)."),
+    },
 }
 
 _PLATFORM_MANAGERS = {
@@ -338,17 +375,39 @@ def detect_platform(paths=None, system=None, os_release=None, exists=None, env=N
     return "linux-generic"
 
 
-def _packages_for(key):
-    return list(_PACKAGE_MAP.get(key, (key,)))
+def _doctor_field(entry, field):
+    """Liest ein nicht leeres Textfeld aus einem Doctor-Eintrag."""
+    if not isinstance(entry, dict):
+        return None
+    value = entry.get(field)
+    if isinstance(value, str) and value.strip():
+        return value
+    return None
 
 
-def package_commands(missing_keys, platform=None):
+def package_commands(missing_keys, platform=None, doctor_entries=None, sudo=None, lang="de"):
     """Baut je fehlendem Werkzeug einen kopierbaren Paketbefehl.
 
-    Auf unveränderlichen Systemen gibt es keinen kopierbaren Befehl; der
-    Eintrag trägt ``container: True`` und verweist auf Toolbx/Distrobox.
+    Die Zuordnung ist je Prüfschlüssel und Betriebssystem: Systempakete kommen
+    vom Paketmanager, Python-Pakete von ``pip`` (ohne Administratorrechte
+    nutzerlokal mit ``--user``) und interne Prüfschlüssel übernehmen die
+    ``remediation`` ihrer Doctor-Prüfung. Ohne Befehl trägt ``note`` einen
+    Hinweis auf die Prüfzeile. Auf unveränderlichen Systemen gibt es keinen
+    kopierbaren Befehl; der Eintrag trägt ``container: True`` und verweist auf
+    Toolbx/Distrobox. ``lang`` wählt die Sprache der ``note``-Texte (Fallback
+    Deutsch). Der ``no_sudo``-Hinweis erscheint nur bei Befehlen, die
+    tatsächlich ``sudo`` benötigen.
     """
+    notes = _NOTES.get(lang, _NOTES["de"])
     selected = platform or detect_platform()
+    doctor_by_key = {}
+    for entry in doctor_entries or []:
+        if not isinstance(entry, dict):
+            continue
+        key = entry.get("key")
+        if isinstance(key, str) and key and key not in doctor_by_key:
+            doctor_by_key[key] = entry
+    resolved_sudo = vibe_distro.sudo_available() if sudo is None else bool(sudo)
     entries = []
     seen = set()
     for key in missing_keys or []:
@@ -356,16 +415,28 @@ def package_commands(missing_keys, platform=None):
         if not key or key in seen:
             continue
         seen.add(key)
-        packages = _packages_for(key)
-        container = selected == "linux-immutable"
-        if container:
-            command = None
-            label = _PACKAGE_LABELS.get(key, key) + " (Container)"
+        doctor_entry = doctor_by_key.get(key)
+        label = _doctor_field(doctor_entry, "label") or _PACKAGE_LABELS.get(key, key)
+        packages = []
+        container = False
+        if key in _PACKAGE_MAP:
+            packages = list(_PACKAGE_MAP[key])
+            container = selected == "linux-immutable"
+            if container:
+                command = None
+                label = label + " (Container)"
+                note = notes["container"]
+            else:
+                command = vibe_distro.install_command(
+                    packages, manager=_PLATFORM_MANAGERS.get(selected)
+                )
+                note = "" if resolved_sudo or not _needs_admin(command) else notes["no_sudo"]
+        elif key in _PYTHON_PACKAGES:
+            command = vibe_distro.pip_install_command(_PYTHON_PACKAGES[key], sudo=resolved_sudo)
+            note = "" if resolved_sudo else notes["user_pip"]
         else:
-            command = vibe_distro.install_command(
-                packages, manager=_PLATFORM_MANAGERS.get(selected)
-            )
-            label = _PACKAGE_LABELS.get(key, key)
+            command = _doctor_field(doctor_entry, "remediation")
+            note = "" if command else notes["check_row"]
         entries.append(
             {
                 "key": key,
@@ -373,9 +444,21 @@ def package_commands(missing_keys, platform=None):
                 "command": command,
                 "container": container,
                 "label": label,
+                "note": note or "",
             }
         )
     return entries
+
+
+def _needs_admin(command):
+    """Meldet, ob ein angezeigter Befehl das Token ``sudo`` enthält."""
+    if not isinstance(command, str) or not command.strip():
+        return False
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return False
+    return "sudo" in tokens
 
 
 def _missing_required_keys(doctor_entries):
@@ -453,8 +536,14 @@ def card(
     action = dict(data["action"])
     if action.get("kind") == "command":
         missing = _missing_required_keys(doctor_entries)
-        action["commands"] = package_commands(missing, selected)
-        action["privilege_note"] = _PRIVILEGE_NOTES.get(lang, _PRIVILEGE_NOTES["de"])
+        action["commands"] = package_commands(
+            missing, selected, doctor_entries=doctor_entries, lang=lang
+        )
+        if any(_needs_admin(entry.get("command")) for entry in action["commands"]):
+            action["privilege_note"] = _PRIVILEGE_NOTES.get(lang, _PRIVILEGE_NOTES["de"])
+        else:
+            # Der Schlüssel bleibt für die Payload-Stabilität erhalten.
+            action["privilege_note"] = ""
     return {
         "id": data["id"],
         "lang": data["lang"],

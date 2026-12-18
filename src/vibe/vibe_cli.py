@@ -2230,7 +2230,7 @@ def doctor_entries():
         {"package": "cryptography"},
         vibe_github.AESGCM is not None,
         "Neue GitHub-Token können nicht verschlüsselt werden: das Python-Paket 'cryptography' fehlt",
-        "python3 -m pip install cryptography",
+        vibe_distro.pip_install_command("cryptography"),
     )
     # Der konfigurierte Dashboard-Port ist nur dann ein Problem, wenn ein
     # fremder Dienst ihn belegt. Läuft bereits dieses Dashboard, bleibt die
@@ -2280,14 +2280,26 @@ def doctor_entries():
         except vibe_harness.HarnessError as error:
             selection_error = str(error)
     if info:
-        installed = shutil.which(info["binary"]) is not None
+        resolved_binary = vibe_harness.binary_path(selected)
+        installed = bool(resolved_binary)
         node_ok = True
         hint = info["hint"] if not installed else ""
         if selected == "pi" and shutil.which("node") is None:
             node_ok = False
             hint = "Node.js 22.19 oder neuer installieren: " + info["official"]
         package = info.get("npm_package")
-        remediation = "npm install -g " + str(package) if package else install([info["binary"]])
+        if package:
+            prefix = None
+            if not installed:
+                try:
+                    prefix = vibe_harness.user_npm_prefix()
+                except Exception:  # pylint: disable=broad-exception-caught
+                    prefix = None
+            remediation = "npm install -g " + str(package)
+            if prefix:
+                remediation += " --prefix " + str(prefix)
+        else:
+            remediation = install([info["binary"]])
         add(
             "harness",
             "required",
@@ -2295,7 +2307,7 @@ def doctor_entries():
             {
                 "harness": selected,
                 "binary": info["binary"],
-                "path": shutil.which(info["binary"]) or "",
+                "path": resolved_binary,
                 "node": node_ok,
             },
             installed and node_ok,
@@ -2305,7 +2317,7 @@ def doctor_entries():
         if selected == "opencode":
             # Die installierte Version dient nur der Diagnose; vibe verlangt
             # keine Zielversion. Eine unbekannte Version ist kein Fehler.
-            probe = vibe_harness.probe("opencode")
+            probe = vibe_harness.probe("opencode", binary=resolved_binary or None)
             if probe["status"] == "ready":
                 version = str(probe.get("version") or "")
                 version_label = "opencode-Version " + (version or "unbekannt")
@@ -2331,7 +2343,7 @@ def doctor_entries():
                 "npm install -g " + str(info.get("npm_package") or info["binary"]),
             )
         else:
-            probe = vibe_harness.probe(selected)
+            probe = vibe_harness.probe(selected, binary=resolved_binary or None)
             version = str(probe.get("version") or "")
             add(
                 "opencode_version",

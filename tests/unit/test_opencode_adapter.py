@@ -642,12 +642,20 @@ class VibeIntegrationTest(VibeCliTestCase):
         self.assertNotIn("nicht geprüft", _label)
 
     def test_doctor_reports_missing_opencode_as_failure(self):
-        with mock.patch.dict(os.environ, {"PATH": str(self.fakebin)}):
+        # Hermetisch: Die Prefix-Abfrage in der Harness-Remediation darf
+        # keinen echten npm-Prozess starten (hier nicht installiert).
+        with mock.patch.dict(os.environ, {"PATH": str(self.fakebin)}), \
+                mock.patch.object(
+                    self.cli.vibe_cli.vibe_harness, "user_npm_prefix",
+                    return_value=None,
+                ) as detected_prefix:
             entries = [
                 (label, ok, hint)
                 for label, ok, hint in self.cli.doctor_checks()
                 if label.startswith("opencode")
             ]
+
+        detected_prefix.assert_called_once()
 
         self.assertTrue(entries, "opencode-Prüfung fehlt")
         self.assertTrue(

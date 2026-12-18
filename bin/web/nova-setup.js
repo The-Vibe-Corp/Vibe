@@ -902,6 +902,7 @@ NV.views.setup = function setup(context, token) {
   var vibeAgentBusy = false;
   var vibeAgentDraft = {name: '', model: '', prompt: ''};
   var installConsentOpen = false;
+  var installLocalConsentOpen = false;
   var testConsentOpen = false;
   var noKeyOpen = false;
   var keyDraft = '';
@@ -1107,6 +1108,7 @@ NV.views.setup = function setup(context, token) {
       var record = entry && typeof entry === 'object' ? entry : {};
       var command = String(record.command || '').trim();
       var label = String(record.label || '');
+      var note = String(record.note || '').trim();
       if (command) {
         var block = nvCommandBlock(command);
         if (block) {
@@ -1120,6 +1122,12 @@ NV.views.setup = function setup(context, token) {
       } else if (record.container) {
         nodes.push(el('p', {class: 'nv-guide-command-note'},
           label || tr('Auf diesem System läuft die Installation im Container.')));
+      }
+      /* Der Hinweis je Befehl ist optional; ältere Payloads ohne ``note``
+         rendern unverändert. */
+      if (note) {
+        nodes.push(el('p', {class: 'nv-guide-command-note',
+          'data-nv-guide-note': ''}, note));
       }
     });
     if (action.privilege_note) {
@@ -1641,7 +1649,12 @@ NV.views.setup = function setup(context, token) {
     if (!opencodeFeedback) return null;
     var feedback = opencodeFeedback;
     if (feedback.kind === 'error') {
-      return openCodeAlert(feedback.message);
+      /* Die Originalausgabe eines gescheiterten Installationsbefehls
+         bleibt neben der Ursache sichtbar. */
+      var errorOriginal = openCodeOriginal(feedback.action || 'install', feedback.output);
+      if (!errorOriginal) return openCodeAlert(feedback.message);
+      return el('div', {class: 'nv-opencode-feedback'},
+        [openCodeAlert(feedback.message), errorOriginal]);
     }
     var nodes = [];
     if (feedback.kind === 'install') {
@@ -1692,19 +1705,33 @@ NV.views.setup = function setup(context, token) {
     if (install.message) {
       nodes.push(el('p', {class: 'nv-muted'}, bt(String(install.message))));
     }
-    if (install.npm && !installConsentOpen) {
+    if (install.npm && !installConsentOpen && !installLocalConsentOpen) {
       nodes.push(el('button', {class: 'nv-btn nv-primary', type: 'button',
         'data-nv-opencode-install': '',
         on: {click: function () {
           installConsentOpen = true;
           renderOpenCodePanel();
         }}}, tr('Jetzt installieren')));
+      /* Ohne Systemrechte bleibt die nutzerlokale Variante; das Präfix ist
+         serverseitig fest auf ~/.local gesetzt. */
+      nodes.push(el('button', {class: 'nv-btn', type: 'button',
+        'data-nv-opencode-install-local': '',
+        on: {click: function () {
+          installLocalConsentOpen = true;
+          renderOpenCodePanel();
+        }}}, tr('Lokal installieren (nach ~/.local)')));
     } else if (install.npm && installConsentOpen) {
       nodes.push(openCodeConsent('install', tr('Installation starten?'),
         [el('p', {}, tr('Vibe installiert OpenCode mit npm. Die Ausgabe erscheint nach der Installation.'))],
         tr('Zustimmen und installieren'),
         function () { installOpenCode(); },
         function () { installConsentOpen = false; renderOpenCodePanel(); }));
+    } else if (install.npm && installLocalConsentOpen) {
+      nodes.push(openCodeConsent('install_local', tr('Lokale Installation starten?'),
+        [el('p', {}, tr('Vibe installiert OpenCode mit npm im Nutzerverzeichnis ~/.local. Dafür sind keine Systemrechte nötig.'))],
+        tr('Zustimmen und lokal installieren'),
+        function () { installOpenCodeLocal(); },
+        function () { installLocalConsentOpen = false; renderOpenCodePanel(); }));
     } else {
       nodes.push(el('div', {class: 'nv-opencode-guide',
         'data-nv-opencode-system-package': ''},
@@ -2529,7 +2556,12 @@ NV.views.setup = function setup(context, token) {
       var answer = await api('/api/setup/opencode', body);
       if (NV.stale(token)) return null;
       if (!answer || answer.ok === false) {
-        opencodeFeedback = {kind: 'error', message: openCodeErrorMessage(answer)};
+        opencodeFeedback = {kind: 'error',
+          action: (body && body.action) || 'install',
+          message: openCodeErrorMessage(answer),
+          /* Die Originalausgabe des Installers bleibt auch im Fehlerfall
+             sichtbar; sie kommt als eigenes Feld der Fehlerantwort. */
+          output: answer && answer.output ? String(answer.output) : ''};
         if (answer && answer.state && typeof answer.state === 'object') {
           opencode = answer.state;
         }
@@ -2566,6 +2598,17 @@ NV.views.setup = function setup(context, token) {
     if (answer) {
       opencodeFeedback = {kind: 'install',
         message: tr('Installation abgeschlossen.'),
+        output: answer.output || ''};
+    }
+    if (selected === 'opencode') renderOpenCodePanel();
+  }
+
+  async function installOpenCodeLocal() {
+    var answer = await openCodePost({action: 'install_local', consent: true});
+    installLocalConsentOpen = false;
+    if (answer) {
+      opencodeFeedback = {kind: 'install',
+        message: tr('Lokale Installation abgeschlossen.'),
         output: answer.output || ''};
     }
     if (selected === 'opencode') renderOpenCodePanel();
@@ -4432,6 +4475,7 @@ NV.views.setup = function setup(context, token) {
       providerSearchDraft = '';
       providerCustomDraft = '';
       installConsentOpen = false;
+      installLocalConsentOpen = false;
       testConsentOpen = false;
       opencodeModelsOpen = false;
     }
@@ -4627,6 +4671,11 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Installation starten?': 'Start installation?',
       'Vibe installiert OpenCode mit npm. Die Ausgabe erscheint nach der Installation.': 'Vibe installs OpenCode with npm. The output appears after the installation.',
       'Zustimmen und installieren': 'Agree and install',
+      'Lokal installieren (nach ~/.local)': 'Install locally (to ~/.local)',
+      'Lokale Installation starten?': 'Start local installation?',
+      'Vibe installiert OpenCode mit npm im Nutzerverzeichnis ~/.local. Dafür sind keine Systemrechte nötig.': 'Vibe installs OpenCode with npm in the user directory ~/.local. This needs no system permissions.',
+      'Zustimmen und lokal installieren': 'Agree and install locally',
+      'Lokale Installation abgeschlossen.': 'Local installation completed.',
       'Abbrechen': 'Cancel',
       'npm ist nicht vorhanden. Installiere OpenCode als Systempaket über den Paketmanager deines Systems.': 'npm is not available. Install OpenCode as a system package through your system package manager.',
       'Zum Handbuch: OpenCode installieren': 'Handbook: install OpenCode',
@@ -5016,6 +5065,11 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Installation starten?': 'Installation starten?',
       'Vibe installiert OpenCode mit npm. Die Ausgabe erscheint nach der Installation.': 'Vibe installiert OpenCode mit npm. Die Ausgabe erscheint nach der Installation.',
       'Zustimmen und installieren': 'Zustimmen und installieren',
+      'Lokal installieren (nach ~/.local)': 'Lokal installieren (nach ~/.local)',
+      'Lokale Installation starten?': 'Lokale Installation starten?',
+      'Vibe installiert OpenCode mit npm im Nutzerverzeichnis ~/.local. Dafür sind keine Systemrechte nötig.': 'Vibe installiert OpenCode mit npm im Nutzerverzeichnis ~/.local. Dafür sind keine Systemrechte nötig.',
+      'Zustimmen und lokal installieren': 'Zustimmen und lokal installieren',
+      'Lokale Installation abgeschlossen.': 'Lokale Installation abgeschlossen.',
       'Abbrechen': 'Abbrechen',
       'npm ist nicht vorhanden. Installiere OpenCode als Systempaket über den Paketmanager deines Systems.': 'npm ist nicht vorhanden. Installiere OpenCode als Systempaket über den Paketmanager deines Systems.',
       'Zum Handbuch: OpenCode installieren': 'Zum Handbuch: OpenCode installieren',

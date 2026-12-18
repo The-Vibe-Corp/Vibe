@@ -57,6 +57,19 @@ without a static sidebar.
   selection, or selected-model lookup). Error codes, vault writes, and secret
   non-disclosure are unchanged, and the other actions keep their full-state
   answer (`GH-336`).
+- The install action reports only a real success as success: a non-zero exit
+  code answers `install_failed` (HTTP 500) with a human cause — permission
+  failures name the unwritable target, e.g. *Installation fehlgeschlagen (Exit
+  1): Keine Schreibrechte auf /usr/local.* — and a top-level `output` field
+  with the installer output (redacted and truncated) that the panel renders as
+  the *Original message* block. The step then shows neither *Installation
+  completed.* nor a green installed dot. Alongside *Install now* the section
+  offers *Lokal
+  installieren (nach ~/.local)* (`data-nv-opencode-install-local`), which asks
+  for the same consent and posts the new `install_local` action; it runs `npm
+  install -g @opencode/cli --prefix ~/.local` with the prefix fixed
+  server-side and turns the installed indicator green on success
+  (`B4-install-erfolg-trotz-fehler`).
 - Saving a key or choosing a model reacts immediately: the existing trigger
   stays in place but disabled and a visible busy line (`data-nv-opencode-busy`)
   appears while the POST runs. The success message (`Schlüssel gespeichert.` /

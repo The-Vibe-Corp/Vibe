@@ -1631,12 +1631,18 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
 
-    def _error(self, code, slug, message):
-        """Strukturierte Fehlerantwort; Meldungen werden vom Token bereinigt."""
+    def _error(self, code, slug, message, extra=None):
+        """Strukturierte Fehlerantwort; Meldungen werden vom Token bereinigt.
+
+        ``extra`` trägt ergänzende Felder wie die Originalausgabe eines
+        gescheiterten Installationsbefehls; die Meldung selbst bleibt
+        unverändert.
+        """
         message = redact(message)
-        self._send(
-            code, {"ok": False, "error": {"code": slug, "message": message}, "message": message}
-        )
+        payload = {"ok": False, "error": {"code": slug, "message": message}, "message": message}
+        if extra:
+            payload.update(extra)
+        self._send(code, payload)
 
     def _security_view(self):
         """GET /api/security: Ansicht der Zugriffssicherheit (AP13)."""
@@ -2667,7 +2673,8 @@ class H(BaseHTTPRequestHandler):
         try:
             result = vibe_setup_opencode.action(action, body)
         except vibe_setup_opencode.SetupOpenCodeError as error:
-            return self._error(error.status, error.code, error.message)
+            extra = {"output": error.output} if error.output else None
+            return self._error(error.status, error.code, error.message, extra)
         except Exception:  # pylint: disable=broad-exception-caught
             # Keine Details: unerwartete Texte könnten Geheimnisse enthalten.
             return self._error(500, "internal_error", "Die Aktion ist unerwartet fehlgeschlagen.")

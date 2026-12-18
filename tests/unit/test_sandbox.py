@@ -3250,6 +3250,14 @@ class SandboxStateCliTest(SandboxStateFixture):
 
         self.addCleanup(restore)
         self.cli = load_cli(self.root)
+        # Hermetisch: doctor_checks() fragt beim fehlenden Harness den
+        # globalen npm-Prefix ab; in diesen CLI-Tests darf kein echter
+        # npm-Prozess starten (die Sandbox-Zeilen hängen nicht daran).
+        prefix_patch = mock.patch.object(
+            self.cli.vibe_harness, "user_npm_prefix", return_value=None
+        )
+        prefix_patch.start()
+        self.addCleanup(prefix_patch.stop)
 
     def run_cli(self, *arguments):
         out, err = io.StringIO(), io.StringIO()

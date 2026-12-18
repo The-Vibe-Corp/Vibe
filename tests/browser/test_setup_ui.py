@@ -92,8 +92,39 @@ exit 2
 
 # ON-2: Der npm-Attrappenlauf erzeugt den Bereitschaftsmarker. Er wird von der
 # Oberfläche nur nach Zustimmung aufgerufen und startet kein echtes Paket.
+# Liegt der Marker ``VIBE_FAKE_NPM_FAIL``, scheitert der globale Lauf mit
+# EACCES auf /usr/local (Exit 13); nur ein Lauf mit ``--prefix`` (die
+# nutzerlokale Variante) erzeugt den Bereitschaftsmarker. Ohne Marker
+# verhält sich die Attrappe wie bisher. Ihre Argumente landen in
+# ``$VIBE_FAKE_NPM_LOG``.
 FAKE_NPM = """#!/usr/bin/env bash
-: > "$VIBE_FAKE_OPENCODE_READY"
+install_fake_opencode() {
+  if [ -n "${VIBE_FAKE_OPENCODE_TEMPLATE:-}" ] && [ -f "$VIBE_FAKE_OPENCODE_TEMPLATE" ] \\
+      && [ -n "${VIBE_FAKE_OPENCODE_BIN:-}" ]; then
+    cp "$VIBE_FAKE_OPENCODE_TEMPLATE" "$VIBE_FAKE_OPENCODE_BIN"
+    chmod 755 "$VIBE_FAKE_OPENCODE_BIN"
+  fi
+  : > "$VIBE_FAKE_OPENCODE_READY"
+}
+if [ -n "${VIBE_FAKE_NPM_LOG:-}" ]; then
+  printf '%s\\n' "$*" >> "$VIBE_FAKE_NPM_LOG"
+fi
+if [ -n "${VIBE_FAKE_NPM_FAIL:-}" ] && [ -f "$VIBE_FAKE_NPM_FAIL" ]; then
+  for arg in "$@"; do
+    if [ "$arg" = "--prefix" ]; then
+      install_fake_opencode
+      printf 'added 1 package (prefix)\\n'
+      exit 0
+    fi
+  done
+  printf "npm error code EACCES\\n" >&2
+  printf "npm error syscall mkdir\\n" >&2
+  printf "npm error path /usr/local/lib/node_modules/@opencode/cli\\n" >&2
+  printf "npm error errno -13\\n" >&2
+  printf "npm error EACCES: permission denied, mkdir '/usr/local/lib/node_modules/@opencode/cli'\\n" >&2
+  exit 13
+fi
+install_fake_opencode
 printf 'added 1 package\\n'
 exit 0
 """
@@ -159,6 +190,15 @@ class SetupUIBase(unittest.TestCase):
         "[role='tabpanel'] button:has-text('Speichern')",
         "[role='tabpanel'] button:has-text('Save')",
     )
+    LOCAL_INSTALL = (
+        "[data-nv-opencode-install-local]",
+        "[data-nv-opencode-install-prefix]",
+        "button:has-text('lokal')",
+        "button:has-text('Lokal')",
+        "button:has-text('local')",
+        "button:has-text('Local')",
+        "button:has-text('.local')",
+    )
 
     @classmethod
     def setUpClass(cls):
@@ -196,6 +236,8 @@ class SetupUIBase(unittest.TestCase):
         cls.models_delay_marker = cls.root / "opencode.models.delay"
         cls.models_fail_marker = cls.root / "opencode.models.fail"
         cls.models_extra_marker = cls.root / "opencode.models.extra"
+        cls.npm_fail_marker = cls.root / "npm.fail"
+        cls.npm_log = cls.root / "npm.argv.log"
 
         cls.port = free_port()
         cls.oc_port = free_port()
@@ -232,6 +274,10 @@ class SetupUIBase(unittest.TestCase):
             "VIBE_FAKE_MODELS_FAIL": str(cls.models_fail_marker),
             "VIBE_FAKE_MODELS_EXTRA": str(cls.models_extra_marker),
             "VIBE_FAKE_RUN_LOG": str(cls.run_log),
+            "VIBE_FAKE_NPM_FAIL": str(cls.npm_fail_marker),
+            "VIBE_FAKE_NPM_LOG": str(cls.npm_log),
+            "VIBE_FAKE_OPENCODE_TEMPLATE": str(cls.root / "opencode.template"),
+            "VIBE_FAKE_OPENCODE_BIN": str(cls.fake_binary),
             "VIBE_KEYS_VAULT_KEY": base64.b64encode(b"a" * 32).decode("ascii"),
             "PATH": str(cls.bin_dir) + os.pathsep + env.get("PATH", ""),
             "PYTHONDONTWRITEBYTECODE": "1",
@@ -300,6 +346,8 @@ class SetupUIBase(unittest.TestCase):
         self.models_delay_marker.unlink(missing_ok=True)
         self.models_fail_marker.unlink(missing_ok=True)
         self.models_extra_marker.unlink(missing_ok=True)
+        self.npm_fail_marker.unlink(missing_ok=True)
+        self.npm_log.unlink(missing_ok=True)
         self.run_log.unlink(missing_ok=True)
         (self.state_dir / "keys.json").unlink(missing_ok=True)
         (self.state_dir / "vault.key").unlink(missing_ok=True)
@@ -341,6 +389,35 @@ class SetupUIBase(unittest.TestCase):
             "GET", "/api/setup/opencode", token=self.token)
         self.assertEqual(200, status, body)
         return json.loads(body)
+
+    def panel_text(self):
+        return self.page.locator(
+            "[role='tabpanel'][data-nv-setup-panel]").inner_text()
+
+    def installed_status_state(self):
+        item = self.page.locator("[data-nv-opencode-status-item='installed']")
+        if not item.count():
+            return None
+        return item.first.get_attribute("data-state")
+
+    def click_consent_if_shown(self, timeout=3):
+        """Bestätigt eine etwaige Zustimmungsabfrage der lokalen Variante.
+
+        Die lokale Schaltfläche darf entweder direkt installieren oder
+        dieselbe Zustimmungsabfrage wie die globale Installation zeigen;
+        beide Führungen sind zulässig und werden hier gleich behandelt.
+        """
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            for selector in self.CONSENT_YES:
+                locator = self.page.locator(selector)
+                for index in range(min(locator.count(), 3)):
+                    node = locator.nth(index)
+                    if node.is_visible():
+                        node.click()
+                        return True
+            self.page.wait_for_timeout(100)
+        return False
 
     def tearDown(self):
         self.page.close()
@@ -2387,6 +2464,114 @@ class ProviderCatalogUITest(SetupUIBase):
                 custom.wait_for(state="visible", timeout=20000)
                 self.assertIn(title, custom.inner_text() or "",
                               "Die manuelle Eingabe fehlt in " + language)
+        self.assert_no_page_errors()
+
+
+class FailedInstallUITest(SetupUIBase):
+    """Gescheiterte globale Installation und nutzerlokale Variante.
+
+    Diese Klasse fährt einen eigenen Server mit auf die Attrappe und
+    ``/usr/bin:/bin`` beschränktem PATH. Nur so ist „opencode fehlt“
+    ehrlich: ein echtes opencode aus ``~/.local/bin`` darf weder die
+    Probe noch den Installationspfad ersetzen. Die geerbten Fälle der
+    Basis werden wie bei ``ProviderCatalogUITest`` abgeschaltet.
+    """
+
+    test_00_fresh_install_redirects_to_setup_only_once = None
+    test_six_tabs_keyboard_navigation_and_visible_focus = None
+    test_no_horizontal_page_scroll_at_390px_in_de_and_en = None
+    test_skipped_step_is_visible_and_survives_reload = None
+    test_new_project_enables_the_workpackage_option_on_finish = None
+    test_opencode_version_is_detected_without_access = None
+    test_language_switch_changes_visible_texts_and_keeps_progress = None
+
+    @classmethod
+    def adjust_env(cls, env):
+        env["PATH"] = str(cls.bin_dir) + os.pathsep + "/usr/bin:/bin"
+
+    def test_failed_global_install_shows_cause_and_original_then_local_install_turns_installed_green(self):
+        """Vorbedingung: globale Installation scheitert mit EACCES, DE.
+
+        Aktion: „Jetzt installieren“ bestätigen (npm-Attrappe: Exit 13,
+        EACCES auf /usr/local), dann die nutzerlokale Variante
+        (``--prefix ~/.local``) wählen und eine etwaige Zustimmung
+        bestätigen. Erwartung: nach dem Fehlschlag steht weder
+        „Installation abgeschlossen.“ im Panel noch ist der
+        Installiert-Punkt grün (``data-state="ok"``); die verständliche
+        Ursache (Schreibrechte auf /usr/local) ist sichtbar und die
+        „Originalmeldung“ ist gefüllt (EACCES, /usr/local). Nach der
+        lokalen Variante ist der Installiert-Punkt grün, die API meldet
+        Zustand D und die npm-Attrappe wurde mit ``--prefix`` auf ein
+        ``.local``-Verzeichnis aufgerufen. Fehlerfall: Erfolgstext trotz
+        Exit != 0, leere Originalmeldung oder keine lokale Variante.
+        """
+        # Anders als in der Basis darf hier kein opencode im PATH stehen,
+        # sonst meldet die Installationsschicht „already“ und führt npm
+        # nie aus. Die npm-Attrappe stellt das Programm bei der lokalen
+        # Variante aus dieser Vorlage wieder her.
+        template = self.root / "opencode.template"
+        template.write_text(FAKE_OPENCODE, encoding="utf-8")
+        self.fake_binary.unlink(missing_ok=True)
+
+        def restore_fake_binary():
+            self.fake_binary.write_text(FAKE_OPENCODE, encoding="utf-8")
+            self.fake_binary.chmod(0o755)
+
+        self.addCleanup(restore_fake_binary)
+        self.npm_fail_marker.write_text("fail\n", encoding="utf-8")
+        self.post_language("de")
+        self.open_setup()
+        self.select_step("opencode")
+        self.assertEqual("A", self.opencode_state()["state"])
+
+        self.find(*self.INSTALL).click()
+        self.find(*self.CONSENT_YES).click()
+        self.wait_until(
+            lambda: self.page.locator(
+                "[data-nv-opencode-original]").count() > 0,
+            timeout=15,
+            message="Nach der gescheiterten Installation fehlt die Originalmeldung")
+
+        text = self.panel_text()
+        self.assertNotIn("Installation abgeschlossen.", text)
+        self.assertNotIn("Installation completed.", text)
+        self.assertEqual("bad", self.installed_status_state(),
+                         "Der Installiert-Punkt ist nach dem Fehlschlag grün")
+        self.assertRegex(
+            text, r"(?i)schreibrecht|schreibzugriff|write permission|cannot write")
+        self.assertIn("/usr/local", text)
+
+        original = self.page.locator("[data-nv-opencode-original]").first
+        original_text = original.evaluate("node => node.textContent || ''")
+        self.assertIn("Originalmeldung", original_text)
+        self.assertIn("EACCES", original_text)
+        self.assertIn("/usr/local", original_text)
+        self.assertGreater(
+            len(original_text.replace("Originalmeldung", "").strip()), 10,
+            "Die Originalmeldung ist leer: " + repr(original_text))
+
+        self.find(*self.LOCAL_INSTALL).click()
+        self.click_consent_if_shown()
+        self.wait_until(
+            lambda: self.installed_status_state() == "ok",
+            timeout=20,
+            message="Der Installiert-Punkt wurde nach der lokalen Installation "
+                    "nicht grün (data-state='ok')")
+        after = self.opencode_state()
+        self.assertEqual("D", after["state"],
+                         json.dumps(after, ensure_ascii=False))
+        self.assertTrue(after["opencode"]["installed"])
+
+        def prefix_was_used():
+            if not self.npm_log.exists():
+                return False
+            logged = self.npm_log.read_text(encoding="utf-8", errors="replace")
+            return "--prefix" in logged and ".local" in logged
+
+        self.wait_until(
+            prefix_was_used, timeout=10,
+            message="Die lokale Variante rief npm nicht mit --prefix auf ein "
+                    ".local-Verzeichnis auf")
         self.assert_no_page_errors()
 
 
