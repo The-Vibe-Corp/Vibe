@@ -116,6 +116,13 @@ without a static sidebar.
   (`visibilitychange`): `open`, `done`, `skipped`, `error`, or `waiting` for an
   external action. A later OpenCode installation or a newly created project
   corrects the progress automatically.
+- The System check is evaluated freshly in a short-lived login-shell
+  subprocess, so **Check again** reports the same state as `vibe doctor`
+  without restarting the dashboard. `GET /api/doctor` returns
+  `{entries, fresh, restart_required}`; when a fresh check is not possible and
+  required checks are missing, the message names `vibe ui stop` and
+  `vibe ui start` (step code `systemcheck_restart`). Re-checking also reloads
+  the setup state so the step counter updates immediately (`GH-369`).
 - Progress is stored server-side in `<data>/setup.json` through
   `vibe_storage.write_text` (atomic replace, mode `0600`, embedded SHA-256
   checksum). It contains only `done`/`skipped` states, timestamps, the `seen`

@@ -107,3 +107,31 @@ an accepted signature only for the named environment.
 - **Next step:** Provide a baseline section for this environment through the
   reviewed bootstrap process, or make the browser/xdg-open suites deterministic
   in nested sandboxes. A listed issue does not waive the failing full gate.
+
+## GH-369 fresh doctor check: residual review findings
+
+- **Observation:** The GH-369 review (round 2, `docs/reviews/GH-369-review-2.md`)
+  recorded three residual, non-blocking findings: (a) if `doctor_entries()`
+  itself raises, `doctor_fresh()` falls back to `{"entries": [], "fresh": false}`
+  and both `GET /api/doctor` and the setup probe render that empty result as
+  success (`restart_required: false`, step `done`) instead of an error/waiting
+  state; (b) `_stop_process_group()` uses `os.killpg`/`SIGKILL` without a
+  non-POSIX guard, so a child could leak on a platform without `killpg`
+  (`doctor_fresh` catches the exception); (c) the distrobox path of the child
+  `vibe doctor` is untested — all subprocess tests set `VIBE_NO_CONTAINER=1`,
+  so the 20-second `DOCTOR_FRESH_TIMEOUT` is unproven on a cold container.
+  In addition, no test asserts that the 5-second guide poll no longer triggers
+  a doctor evaluation (review finding 6).
+- **Impact:** All four are edge paths for GH-369. An empty doctor result can
+  only occur if `doctor_entries()` fails wholesale (previously such an
+  exception became an error step); the non-POSIX leak is outside the
+  bash-only contract of the feature; a distrobox host whose cold start exceeds
+  20 seconds would show the restart hint although a restart does not help.
+- **Evidence:** `docs/reviews/GH-369-review-2.md`, findings 2, 4, 5 and 6;
+  code locations `src/vibe/vibe_cli.py` (`doctor_fresh` fallback),
+  `src/vibe/vibe_opencode.py` (`_stop_process_group`),
+  `tests/unit/test_setup_systemcheck.py` (`VIBE_NO_CONTAINER=1`).
+- **Next step:** Treat an empty doctor array as an error/waiting state, guard
+  the process-group kill for non-POSIX hosts, and add a distrobox-budget test
+  or an explicit documented bound; add a poll-decoupling test if the guide
+  poll is next touched.

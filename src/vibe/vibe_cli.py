@@ -2475,7 +2475,108 @@ def doctor_checks():
     return [(entry["label"], entry["ok"], entry["hint"]) for entry in doctor_entries()]
 
 
-def cmd_doctor():
+# GH-369: Ein frischer Doctor-Lauf importiert die Pakete neu und liest das
+# Login-Profil erneut. Das braucht mehr Zeit als der aufgewärmte Prozess, aber
+# deutlich weniger als ein Modellaufruf: Der Lauf startet höchstens eine
+# Harness-Versionsabfrage (Standardlimit 10 s) und prüft den Dashboard-Port
+# nur lokal (Socket sowie Loopback-HTTP über ``dashboard_health``); eine
+# externe Netzadresse fragt er nicht ab.
+DOCTOR_FRESH_TIMEOUT = 20.0
+
+
+def _doctor_entry_valid(entry):
+    """Trägt ein Eintrag die Vertragsfelder eines Doctor-Eintrags?"""
+    return (
+        isinstance(entry, dict)
+        and isinstance(entry.get("key"), str)
+        and bool(entry.get("key"))
+        and entry.get("group") in ("required", "optional")
+        and isinstance(entry.get("ok"), bool)
+    )
+
+
+def _doctor_json(output):
+    """Liest das JSON-Array aus der Ausgabe; ``None`` bei fremdem Inhalt.
+
+    Die Login-Shell kann beim Start Hinweise auf der Fehlerausgabe ausgeben;
+    ``vibe_opencode.run_command`` führt beide Ströme zusammen. Deshalb wird
+    das Array ab dem ersten passenden ``[`` ausgewertet und Resttext davor
+    oder danach ignoriert. Ein Array gilt nur als gültig, wenn es nicht leer
+    ist und jeder Eintrag die Vertragsfelder ``key``, ``group`` (``required``
+    oder ``optional``) und ``ok`` (bool) trägt.
+    """
+    text = str(output or "")
+    decoder = json.JSONDecoder()
+    start = text.find("[")
+    while start >= 0:
+        try:
+            value, _end = decoder.raw_decode(text, start)
+        except (TypeError, ValueError):
+            start = text.find("[", start + 1)
+            continue
+        if isinstance(value, list) and value and all(_doctor_entry_valid(entry) for entry in value):
+            return value
+        start = text.find("[", start + 1)
+    return None
+
+
+def doctor_fresh(environ=None, runner=None, timeout=DOCTOR_FRESH_TIMEOUT):
+    """Prüft die Umgebung in einer frischen Login-Shell.
+
+    Ein langlebiger Dashboard-Prozess behält den Importstatus und den PATH
+    seines Startmoments; Nachinstallationen (etwa ``cryptography`` oder
+    ``~/.local/bin``) blieben ihm verborgen. Der Subprozess startet deshalb
+    eine Login-Shell, liest ``~/.bashrc`` fehlertolerant neu ein und führt
+    ``vibe doctor --json`` mit demselben Interpreter und derselben Umgebung
+    aus. So entsteht dieselbe Sicht wie bei einem Doctor-Lauf im Terminal.
+
+    Rückgabe: ``{"entries": [...], "fresh": True}``; bei Zeitüberschreitung,
+    fehlender Shell oder unbrauchbarer Ausgabe
+    ``{"entries": doctor_entries(), "fresh": False}``. Es wird nie eine
+    Ausnahme nach oben gereicht.
+    """
+    env = dict(os.environ if environ is None else environ)
+    source = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    existing = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = source + (os.pathsep + existing if existing else "")
+    inner = (
+        "source ~/.bashrc >/dev/null 2>&1 || true; "
+        "exec " + shlex.quote(sys.executable) + " -m vibe.vibe_cli doctor --json"
+    )
+    argv = ["bash", "-lc", inner]
+    try:
+        if runner is not None:
+            code, output = runner(argv, timeout, environ=env)
+        else:
+            code, output = vibe_opencode.run_command(
+                argv,
+                timeout,
+                environ=env,
+                stdin=subprocess.DEVNULL,
+                isolate_group=True,
+            )
+        if code == 0:
+            entries = _doctor_json(output)
+            if entries is not None:
+                return {"entries": entries, "fresh": True}
+    except Exception:  # pylint: disable=broad-exception-caught - Fallback statt Fehler
+        pass
+    try:
+        return {"entries": doctor_entries(), "fresh": False}
+    except Exception:  # pylint: disable=broad-exception-caught - Antwort bleibt lesbar
+        return {"entries": [], "fresh": False}
+
+
+def cmd_doctor(*arguments):
+    """Zeigt die Umgebungsprüfung als Text; ``--json`` liefert die Einträge."""
+    options = [str(value) for value in arguments if value]
+    as_json = "--json" in options
+    expected = 1 if as_json else 0
+    if len(options) != expected:
+        sys.exit("Aufruf: vibe doctor [--json]")
+    if as_json:
+        print(json.dumps(doctor_entries(), indent=2, ensure_ascii=False))
+        return
     release = vibe_paths.release_info(vibe_paths.current())
     origin = {"installation": "Installation", "quelle": "Quelle"}.get(
         release["origin"], "unbekannt"
@@ -3028,7 +3129,7 @@ def _main():
             "package": lambda: cmd_package_close(r),
             "platform-instructions": lambda: cmd_platform_instructions(r),
             "types": lambda: cmd_types(),
-            "doctor": lambda: cmd_doctor(),
+            "doctor": lambda: cmd_doctor(*r),
         }
         table[c]()
     except (KeyError, IndexError):

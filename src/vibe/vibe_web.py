@@ -2136,7 +2136,26 @@ class H(BaseHTTPRequestHandler):
 
     def _get_doctor(self, _q):
         # GH-291: stabile Schlüssel und Gruppen für die Assistenten-Schritte.
-        return self._send(200, vibe_cli.doctor_entries())
+        # GH-369: Die Prüfung läuft in einer frischen Login-Shell, damit
+        # Nachinstallationen ohne Dashboard-Neustart sichtbar werden.
+        result = vibe_cli.doctor_fresh()
+        entries = result.get("entries") or []
+        fresh = bool(result.get("fresh"))
+        # Wie im Systemcheck-Schritt: Ein Neustart-Hinweis nur, wenn die
+        # frische Auswertung nicht möglich war und er tatsächlich etwas
+        # verbessern kann (mindestens ein Pflichteintrag nicht ok).
+        missing_required = any(
+            isinstance(entry, dict) and entry.get("group") == "required" and not entry.get("ok")
+            for entry in entries
+        )
+        return self._send(
+            200,
+            {
+                "entries": entries,
+                "fresh": fresh,
+                "restart_required": not fresh and missing_required,
+            },
+        )
 
     def _get_questions(self, _q):
         return self._send(

@@ -87,6 +87,70 @@ def mock_doctor(page, payloads):
     return calls
 
 
+def setup_sync_payload(systemcheck_done):
+    """Attrappen-Antwort für GET/POST ``/api/setup`` (``sync``).
+
+    Sechs Schritte wie im Assistenten; nur der Systemcheck wechselt zwischen
+    ``systemcheck_restart`` (nicht frisch prüfbar) und ``systemcheck_ok``.
+    ``done``/``total`` treiben den Schrittzähler (``nvSetupProgress``).
+    """
+    steps = []
+    for step_id in ("systemcheck", "opencode", "vibe_agent", "security",
+                    "workspace", "finish"):
+        if step_id == "systemcheck" and systemcheck_done:
+            steps.append({
+                "id": "systemcheck", "state": "done",
+                "code": "systemcheck_ok", "params": {},
+                "message": "Alle benötigten Prüfungen sind erfüllt.",
+                "hint": "", "updated": None,
+            })
+        elif step_id == "systemcheck":
+            steps.append({
+                "id": "systemcheck", "state": "error",
+                "code": "systemcheck_restart",
+                "params": {"count": 1, "keys": ["cryptography"],
+                           "tools": "cryptography"},
+                "message": "Fehlende Prüfungen: cryptography; die Neuprüfung "
+                           "im Dashboard war nicht möglich.",
+                "hint": "Starte das Dashboard neu (vibe ui stop und "
+                        "vibe ui start) und prüfe erneut.",
+                "updated": None,
+            })
+        else:
+            steps.append({
+                "id": step_id, "state": "open", "code": "", "params": {},
+                "message": "", "hint": "", "updated": None,
+            })
+    return {"ok": True, "done": 1 if systemcheck_done else 0, "total": 6,
+            "steps": steps}
+
+
+def mock_setup_sync(page, initial):
+    """Fängt GET/POST ``/api/setup`` ab; Unterpfade (opencode/security/…)
+    gehen unverändert an den echten Server.
+
+    Rückgabe ``(holder, posts)``: ``holder["payload"]`` ersetzen, um den
+    nächsten sync-Stand zu liefern; ``posts`` sammelt alle POST-Bodys.
+    """
+    holder = {"payload": json.loads(json.dumps(initial))}
+    posts = []
+
+    def handler(route, request):
+        if not request.url.split("?", 1)[0].endswith("/api/setup"):
+            route.continue_()
+            return
+        if request.method == "POST":
+            try:
+                posts.append(json.loads(request.post_data or "{}"))
+            except ValueError:
+                posts.append({})
+        route.fulfill(status=200, content_type="application/json",
+                      body=json.dumps(holder["payload"], ensure_ascii=False))
+
+    page.route("**/api/setup*", handler)
+    return holder, posts
+
+
 def security_payload(platform="linux", bwrap=True, distro="fedora",
                      projects=None, selected="alpha", acknowledged=None,
                      wsl=False, package_command="sudo dnf install -y bubblewrap"):
@@ -505,6 +569,134 @@ class SystemcheckStepUITest(_GH291SetupBase):
             lambda: "Alles bereit" in (panel.inner_text() or ""),
             timeout=15, message="Die Zusammenfassung wechselte nicht auf 'Alles bereit'")
         assert_summary(self, panel, "de", 0)
+        self.assert_no_page_errors()
+
+    def test_systemcheck_restart_banner_clears_on_fresh_recheck(self):
+        """Vorbedingung: Doctor-Objekt ohne Frischergebnis
+        (``fresh: false``, ``restart_required: true``) mit einer fehlenden
+        Pflichtzeile und Sync-Stand 0 von 6 (DE und EN).
+
+        Aktion: Systemcheck öffnen, Banner prüfen, Sync-Stand auf frisch
+        (erfüllt, 1 von 6) stellen und "Erneut prüfen" klicken; die zweite
+        Doctor-Antwort ist frisch (``fresh: true``).
+
+        Erwartung: Das Banner ``[data-nv-systemcheck-restart]`` ist sichtbar
+        und nennt in beiden Sprachen ``vibe ui stop`` und ``vibe ui start``;
+        der Klick sendet POST ``/api/setup`` mit ``{"action": "sync"}``, das
+        Banner verschwindet, die Doctor-Zusammenfassung wechselt auf
+        "Alles bereit" und der Schrittzähler steigt auf 1 von 6.
+        """
+        stale = [doctor_row("cryptography", "Cryptography", False, "required",
+                            "pip install --user cryptography")]
+        fresh = [doctor_row("cryptography", "Cryptography", True, "required")]
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                self.post_language(language)
+                mock_doctor(self.page, [
+                    {"entries": stale, "fresh": False,
+                     "restart_required": True},
+                    {"entries": fresh, "fresh": True,
+                     "restart_required": False},
+                ])
+                holder, sync_posts = mock_setup_sync(
+                    self.page, setup_sync_payload(False))
+                self.open_systemcheck()
+                panel = self.panel()
+
+                banner = find_visible(
+                    self.page, "[data-nv-systemcheck-restart]", timeout=15)
+                banner_text = banner.inner_text() or ""
+                self.assertIn("vibe ui stop", banner_text,
+                              "Das Banner nennt 'vibe ui stop' nicht: "
+                              + repr(banner_text))
+                self.assertIn("vibe ui start", banner_text,
+                              "Das Banner nennt 'vibe ui start' nicht: "
+                              + repr(banner_text))
+                if language == "de":
+                    self.assertIn("Das Dashboard muss neu gestartet werden",
+                                  banner_text,
+                                  "Der DE-Bannertext fehlt: " + repr(banner_text))
+                else:
+                    self.assertRegex(
+                        banner_text,
+                        re.compile(r"dashboard must be restarted", re.I),
+                        "Der EN-Bannertext fehlt: " + repr(banner_text))
+                assert_summary(self, panel, language, 1)
+                progress = self.page.locator("[data-nv-setup-progress]")
+                before = ("0 von 6 Schritten erledigt" if language == "de"
+                          else "0 of 6 steps done")
+                self.assertIn(before, progress.inner_text() or "",
+                              "Der Schrittzähler steht nicht auf 0 von 6")
+
+                syncs_before = len([post for post in sync_posts
+                                    if post.get("action") == "sync"])
+                holder["payload"] = setup_sync_payload(True)
+                recheck = find_visible(
+                    self.page,
+                    "[data-nv-doctor-recheck]",
+                    "button:has-text('Erneut prüfen')",
+                    "button:has-text('Check again')",
+                    "button:has-text('Re-check')",
+                )
+                recheck.click()
+                self.wait_until(
+                    lambda: len([post for post in sync_posts
+                                 if post.get("action") == "sync"])
+                    > syncs_before,
+                    timeout=15,
+                    message="Erneut prüfen sendete keinen sync-POST "
+                            "an /api/setup: " + repr(sync_posts))
+                self.wait_until(
+                    lambda: self.page.locator(
+                        "[data-nv-systemcheck-restart]").count() == 0
+                    or not self.page.locator(
+                        "[data-nv-systemcheck-restart]").first.is_visible(),
+                    timeout=15,
+                    message="Das Neustart-Banner blieb nach der frischen "
+                            "Neuprüfung sichtbar")
+                after = ("1 von 6 Schritten erledigt" if language == "de"
+                         else "1 of 6 steps done")
+                self.wait_until(
+                    lambda: after in (progress.inner_text() or ""),
+                    timeout=15,
+                    message="Der Schrittzähler stieg nicht auf 1 von 6: "
+                            + repr(progress.inner_text()))
+                assert_summary(self, panel, language, 0)
+        self.assert_no_page_errors()
+
+    def test_systemcheck_no_restart_banner_when_not_fresh_but_all_ready(self):
+        """Vorbedingung: Doctor-Objekt ohne Frischergebnis
+        (``fresh: false``), ``restart_required: false`` und alle
+        Pflichtzeilen erfüllt.
+
+        Aktion: Systemcheck öffnen. Erwartung: Die Zusammenfassung zeigt
+        „Alles bereit“ und das Neustart-Banner
+        ``[data-nv-systemcheck-restart]`` bleibt unsichtbar — ein fehlender
+        Frischlauf allein verlangt keinen Dashboard-Neustart, wenn die
+        internen Zeilen bereits alle Pflichtprüfungen erfüllen. Der
+        Gegenfall (Banner bei fehlender Pflichtzeile) ist
+        ``test_systemcheck_restart_banner_clears_on_fresh_recheck``.
+        """
+        self.post_language("de")
+        rows = [
+            doctor_row("cryptography", "Cryptography", True, "required"),
+            doctor_row("git", "Git", True, "required"),
+        ]
+        mock_doctor(self.page, [
+            {"entries": rows, "fresh": False, "restart_required": False},
+        ])
+        self.open_systemcheck()
+        panel = self.panel()
+        self.wait_until(
+            lambda: "Alles bereit" in (panel.inner_text() or ""),
+            timeout=15, message="Die Zusammenfassung wechselte nicht auf "
+                                "'Alles bereit'")
+        assert_summary(self, panel, "de", 0)
+        banner = self.page.locator("[data-nv-systemcheck-restart]")
+        self.assertTrue(
+            banner.count() == 0 or not banner.first.is_visible(),
+            "Das Neustart-Banner ist neben 'Alles bereit' sichtbar: "
+            + repr(panel.inner_text()))
         self.assert_no_page_errors()
 
     def test_systemcheck_opencode_row_links_to_step_two_by_key(self):
