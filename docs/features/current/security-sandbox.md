@@ -38,6 +38,14 @@ permissions and gates bound agent work, and a sandbox can limit writes.
 - `SANDBOX=on|1|true|yes` in `.vibe/project.env` activates bubblewrap. If
   `bwrap` is missing, the run refuses to start rather than falling back
   silently.
+- The project-settings status line is derived from actual availability:
+  `vibe_sandbox.status()` returns `state` as `unavailable` (no `bwrap`,
+  regardless of `SANDBOX`), `active` (`bwrap` present and `SANDBOX` on), or
+  `inactive` (`bwrap` present and off), and the UI renders it as "not
+  available"/"nicht verfügbar", "active"/"aktiv", or "inactive"/"inaktiv".
+  Without `bwrap` the UI never shows "active". The `enabled` flag keeps its
+  meaning of the `SANDBOX` value alone, and the UI falls back to it when a
+  payload has no `state` field (GH-371).
 - The root filesystem is read-only. Writes are limited to permitted project
   directories, configured caches, sandbox state, and explicitly allowed paths;
   `/tmp` is a private tmpfs made read-only, and the project's `.vibe` stays

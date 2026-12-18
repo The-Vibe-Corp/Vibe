@@ -3336,6 +3336,22 @@
    ],
    "datum": "2026-12-13",
    "grund": "GH-334 (opencode ohne sudo installieren): npm-Befehle fuer opencode und pi erhalten kein Privileg-Praefix mehr; ohne root/sudo bleiben sie als normale Benutzerbefehle verfuegbar, waehrend Paketmanager-Befehle unveraendert das Praefix nutzen. Windows und immutable Systeme bleiben unveraendert. Groesse und SHA-256 der geaenderten Programmdatei wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-371",
+   "dateien": [
+    "src/vibe/vibe_sandbox.py",
+    "bin/web/nova-project-detail.js",
+    "bin/web/i18n-de-2.js",
+    "bin/web/i18n-en-2.js",
+    "tests/unit/test_sandbox.py",
+    "docs/features/GH-371.md",
+    "docs/features/current/security-sandbox.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-18",
+   "grund": "GH-371 (Sandbox-Status active trotz fehlendem bwrap): vibe_sandbox.status() liefert zusaetzlich das abgeleitete Feld state (unavailable ohne bwrap unabhaengig von SANDBOX, active bei bwrap und SANDBOX=on, inactive bei bwrap und aus); enabled bleibt die reine SANDBOX-Ableitung. bin/web/nova-project-detail.js rendert state in der Statuszeile mit Fallback auf die alte enabled-Logik, damit aeltere Payloads und Mocks unveraendert weiterlaufen, und die DE/EN-Keys \"nicht verfuegbar\"/\"not available\" zeigen ohne bwrap nie \"active\" an. Ein Test mit vier Subtests in tests/unit/test_sandbox.py deckt beide Akzeptanzfaelle ab. docs/features/GH-371.md und der Sandbox-Abschnitt von docs/features/current/security-sandbox.md beschreiben die Ableitung. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
   }
  ],
  "files": [
@@ -3370,9 +3386,9 @@
    "sha256": "411ba540323420512938956514a4b5df7e9b010f76845dbe8d3c04a916134993"
   },
   {
-   "bytes": 35377,
+   "bytes": 35417,
    "path": "bin/web/i18n-de-2.js",
-   "sha256": "069e5c8f11411bf433512b0c2a15c368e4ec2e533e4c0b10201c16f16e3b69bf"
+   "sha256": "3f3f8194d741a05c21c4a668dabfe42376007434c5f7558f5160a2ca5f39c9dd"
   },
   {
    "bytes": 33963,
@@ -3380,9 +3396,9 @@
    "sha256": "435a63f2db1b20ec931d59c4cbb253e8b4c71435aa41cf2a07ccf86fcb840148"
   },
   {
-   "bytes": 36478,
+   "bytes": 36515,
    "path": "bin/web/i18n-en-2.js",
-   "sha256": "e94938fdbb0a8b83bec9afabc4ace39c42894a1f405675399536b902ef6d916e"
+   "sha256": "8b6b2d54f33d304b85487d2429782e6d0b241fbde5849c479979eb470254f3fd"
   },
   {
    "bytes": 9629,
@@ -3470,9 +3486,9 @@
    "sha256": "512644c26552386a935a7d92114de55c1527a941fb5dcf092de45003ca6f9747"
   },
   {
-   "bytes": 8510,
+   "bytes": 8691,
    "path": "bin/web/nova-project-detail.js",
-   "sha256": "d8b6ed29042fe0edf9fc0be0da0c4a9624b23deae1bc3755805943569e4d23f5"
+   "sha256": "6d270e923e3572c961d7f5f3cee1080fdd100be621890ca852c9f75990134976"
   },
   {
    "bytes": 21578,
@@ -3740,9 +3756,9 @@
    "sha256": "c2b272d071d97dd3ae4851dd75d5b9988034d46c5a01f0817a7f2e6a48b2127c"
   },
   {
-   "bytes": 59828,
+   "bytes": 60012,
    "path": "src/vibe/vibe_sandbox.py",
-   "sha256": "a6166c898ffa89750960cb65e5644b5f6657fc0cc043517ee82727a4ced2ef52"
+   "sha256": "45fb58527c0390d2958bc3e08fe5e72e89fa9fd3a5b90b05f88f444e7bcb8440"
   },
   {
    "bytes": 32665,

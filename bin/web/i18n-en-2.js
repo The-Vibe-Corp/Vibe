@@ -77,6 +77,7 @@ export const en2 = {
 "an": "on",
 "aus": "off",
 "aktiv": "active",
+"nicht verfügbar": "not available",
 "keine": "none",
 "alle": "all",
 "ausgewählt": "selected",
