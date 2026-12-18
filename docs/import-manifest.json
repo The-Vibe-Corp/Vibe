@@ -1,6 +1,32 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "B3",
+   "dateien": [
+    "scripts/setup-vibe.py",
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_harness.py",
+    "src/vibe/vibe_setup_opencode.py",
+    "tests/unit/test_harness.py",
+    "tests/unit/test_opencode_adapter.py",
+    "tests/unit/test_setup_opencode.py",
+    "tests/unit/test_setup_systemcheck.py",
+    "tests/unit/test_setup_vibe.py",
+    "tests/unit/test_sandbox.py",
+    "docs/features/current/install-release.md",
+    "docs/features/B3.md",
+    "docs/features/README.md",
+    "README.md",
+    "docs/OPENCODE.md",
+    "docs/INSTALLATION.md",
+    "docs/handbuch.md",
+    "docs/known-issues.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-18",
+   "grund": "B3 (GH-366): Der Installer bricht ohne schreibbaren globalen npm-Prefix nicht mehr mit Exit 2 ab. Bei nicht beschreibbarem globalem Prefix bietet er mit Zustimmung npm install -g ... --prefix ~/.local an (--yes/--install-deps gelten als Zustimmung); abgelehnt werden nur die npm-Werkzeuge uebersprungen. Fehlt nur ein Harness-Werkzeug (opencode/pi), startet das Dashboard trotzdem mit Warnung und Exit 0, da der Setup-Assistent OpenCode nachinstallieren kann. Harness-Erkennung, Doctor und Assistent beruecksichtigen ~/.local/bin. Installationsdokumentation (README, OPENCODE, INSTALLATION, handbuch) nennt den nutzerlokalen Pfad. setup_plan prueft weiterhin nur den uebergebenen which, damit die Harness-Tests unabhaengig von einem lokal installierten Binary bleiben. Review-Runde 2: Der Assistent stellt nach frischer nutzerlokaler Installation <prefix>/bin an den Anfang des Server-PATH, die Installationsansicht fragt den npm-Prefix nur solange OpenCode fehlt, und vibe doctor nennt die --prefix-Abhilfe, wenn der globale Prefix nicht beschreibbar ist; betroffen sind vibe_cli, vibe_setup_opencode und die zugehoerigen Tests (einschliesslich Hermetik-Patches ohne echte npm-Prozesse). Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "B15",
    "dateien": [
     "bin/web/nova-project-verify.js",
@@ -3437,9 +3463,9 @@
    "sha256": "9f317b2f8adaefc5763a28350baf5ec6f9502886e70133e233ad7a012ed9a881"
   },
   {
-   "bytes": 122492,
+   "bytes": 127880,
    "path": "scripts/setup-vibe.py",
-   "sha256": "5a021dce3eb1287cac2e4722aba3765d15b691190ec06b6573ee5bace818e3a2"
+   "sha256": "829f25afc9d84fd71f93fb7b16e01fce62fe05bb8c5026e015d53abbd0786c60"
   },
   {
    "bytes": 377,
@@ -3482,9 +3508,9 @@
    "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
   },
   {
-   "bytes": 112752,
+   "bytes": 113215,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "d2303aba9b1ab62f2e2ef5ff43e2a93b9c6128f100adf9621f0dee5762e84ecb"
+   "sha256": "dc43ef2f8a521e9478638128038a583f9d25c03339ca394d6184f013cdf3ecec"
   },
   {
    "bytes": 9915,
@@ -3537,9 +3563,9 @@
    "sha256": "5c4bec9aa2be646ae70bbd8bd70128d6557d02a69f5fa124265e2f2c9d730dbb"
   },
   {
-   "bytes": 28512,
+   "bytes": 31084,
    "path": "src/vibe/vibe_harness.py",
-   "sha256": "a2d32014352b5d39f1394a3d8a795972da62c91afc978a64c60b58a19719d758"
+   "sha256": "0ec8325b05478cbce832c7a937749d257490daf8a5a27b2b23e51099b11f64eb"
   },
   {
    "bytes": 24730,
@@ -3647,9 +3673,9 @@
    "sha256": "19af46fed7eb5499a2d1eca53f8abcb330c9ef5c6ed805a9618dfbf5703a65b1"
   },
   {
-   "bytes": 42782,
+   "bytes": 44151,
    "path": "src/vibe/vibe_setup_opencode.py",
-   "sha256": "a8c9e264f55df4d97d368e9c741d94f8cdeff1c0ef3695da260da1332852add7"
+   "sha256": "f98b8928132b7bdcf17eb8dacb5f3b248debaad58e4bd3878391e11885c28844"
   },
   {
    "bytes": 6517,

@@ -10,6 +10,25 @@ Install OpenCode with npm:
 npm install -g @opencode/cli
 ```
 
+If the global npm prefix is not writable (typical without sudo), install
+user-locally instead:
+
+```bash
+npm install -g @opencode/cli --prefix ~/.local
+```
+
+This places the `opencode` command in `~/.local/bin`. The installer detects the
+read-only prefix and prints the prefixed command (it installs dependencies only
+with `--install-deps` or the interactive prompt); the setup assistant installs
+user-locally with its consent dialog. After a fresh user-local install, the
+setup assistant prepends `~/.local/bin` to the `PATH` of that dashboard
+process, so agent runs and the private OpenCode server started by it find the
+command; the installer does the same for the rest of the setup run. `vibe
+doctor` resolves `~/.local/bin` even without a `PATH` entry. The prepend is
+process-local: add `~/.local/bin` to `PATH` in your shell profile for CLI
+invocations such as `vibe run` in a new terminal, or after a dashboard
+restart.
+
 Alternatively, install the system package provided by your distribution. Check the installed version:
 
 ```bash

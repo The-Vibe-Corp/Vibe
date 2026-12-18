@@ -141,7 +141,7 @@ Der Schritt „OpenCode" erklärt sichtbar, dass Vibe die Arbeit plant, startet 
 
 Der Schritt folgt dem tatsächlichen Zustand:
 
-- **A – nicht installiert:** Ist `npm` vorhanden, bietet „Jetzt installieren" nach einem Zustimmungsdialog `npm install -g @opencode/cli` an. Fehlt `npm`, verweist der Schritt auf die Installation als Systempaket.
+- **A – nicht installiert:** Ist `npm` vorhanden, bietet „Jetzt installieren" nach einem Zustimmungsdialog `npm install -g @opencode/cli` an. Ist der globale npm-Prefix nicht beschreibbar, läuft dieselbe Zustimmung auf `--prefix ~/.local` hinaus und OpenCode landet in `~/.local/bin`; Vibe sucht dort selbst. Fehlt `npm`, verweist der Schritt auf die Installation als Systempaket.
 - **B – Version nicht lesbar:** OpenCode antwortet nicht oder liefert keine erkennbare Version. Vibe arbeitet dann nicht damit; „Neu prüfen" wiederholt die Abfrage.
 - **C – neuere Version:** Eine lesbare, aber neuere Version wird mit Hinweis weitergenutzt; „Weiter" bleibt erlaubt.
 - **D – kein Zugang:** Anbieter im durchsuchbaren Explorer auswählen und den API-Schlüssel aus dem Anbieterkonto eingeben. Der Katalog stammt aus OpenCode/models.dev (lokaler Cache mit eingebettetem Fallback); Katalognamen werden nicht übersetzt. Der Schlüssel wird nur im verschlüsselten Tresor gespeichert; „Ich habe noch keinen Schlüssel" erklärt den Weg zu Konto und Schlüssel.

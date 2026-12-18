@@ -30,6 +30,7 @@ Prozess- oder Schreibzugriff.
 """
 
 import json
+import os
 import re
 import shutil
 
@@ -389,7 +390,12 @@ def _resolve_deps(paths, overrides=None):
     deps.setdefault("vault_key", lambda: vibe_keys.vault_key(state_dir=paths.state))
     deps.setdefault("ensure_vault_key", lambda: vibe_keys.ensure_vault_key(paths.state))
     deps.setdefault("probe", vibe_harness.probe)
-    deps.setdefault("install", vibe_harness.install)
+    deps.setdefault("npm_prefix", lambda: vibe_harness.user_npm_prefix())
+
+    def _install_default(name):
+        return vibe_harness.install(name, npm_prefix=_call(deps["npm_prefix"]))
+
+    deps.setdefault("install", _install_default)
     deps.setdefault("harness_selection", lambda: _harness_selection_default(paths))
     deps.setdefault("auth_list", lambda: _auth_list_default(deps))
     deps.setdefault("vault_entries", lambda: vibe_keys.list_entries(paths.state))
@@ -733,9 +739,17 @@ def _install_view(deps, probe):
         npm = bool(_call(deps["which"], "npm"))
     except Exception:  # pylint: disable=broad-exception-caught
         npm = False
+    npm_prefix = None
+    if not probe.get("installed") and "npm_prefix" in deps:
+        try:
+            npm_prefix = _call(deps["npm_prefix"])
+        except Exception:  # pylint: disable=broad-exception-caught
+            npm_prefix = None
     try:
         plan = vibe_harness.setup_plan(
-            HARNESS_ID, which=lambda binary: _call(deps["which"], binary)
+            HARNESS_ID,
+            which=lambda binary: _call(deps["which"], binary),
+            npm_prefix=npm_prefix,
         )
         command = [str(part) for part in (plan.get("install_command") or [])]
     except Exception:  # pylint: disable=broad-exception-caught
@@ -743,6 +757,8 @@ def _install_view(deps, probe):
         command = []
         if not probe.get("installed"):
             command = ["npm", "install", "-g", info["npm_package"]]
+            if npm_prefix:
+                command += ["--prefix", str(npm_prefix)]
     message = ""
     if not npm:
         message = "npm ist nicht verfügbar. Installiere OpenCode als Systempaket (siehe Handbuch)."
@@ -922,6 +938,19 @@ def _require_consent(body):
         )
 
 
+def _prepend_user_bin(prefix):
+    """Stellt ``<prefix>/bin`` idempotent an den Anfang des Server-PATH."""
+    try:
+        entry = os.path.join(str(prefix), "bin")
+        current = os.environ.get("PATH") or ""
+        parts = [part for part in current.split(os.pathsep) if part]
+        if parts[:1] == [entry]:
+            return
+        os.environ["PATH"] = os.pathsep.join([entry] + [part for part in parts if part != entry])
+    except (TypeError, OSError):
+        return
+
+
 def _action_install(paths, resolved_deps, body):
     _require_consent(body)
     try:
@@ -938,6 +967,13 @@ def _action_install(paths, resolved_deps, body):
     if not isinstance(result, dict):
         result = {}
     code = result.get("code")
+    if code == 0 and not result.get("already") and "npm_prefix" in resolved_deps:
+        try:
+            npm_prefix = _call(resolved_deps["npm_prefix"])
+        except Exception:  # pylint: disable=broad-exception-caught
+            npm_prefix = None
+        if npm_prefix:
+            _prepend_user_bin(npm_prefix)
     if result.get("already"):
         message = "OpenCode ist bereits installiert."
     elif code == 0:

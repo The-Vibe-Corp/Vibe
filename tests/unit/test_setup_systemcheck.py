@@ -8,6 +8,7 @@ kein echter Paketmanager. Die Frontend-Gruppierung wird statisch aus
 Aufruf: python3 -m unittest tests.unit.test_setup_systemcheck -v
 """
 
+import os
 import re
 import sys
 import tempfile
@@ -84,6 +85,9 @@ class DoctorFixture(unittest.TestCase):
             agents_dir=str(root / "agents"),
             container="vibe-test",
         )
+        user_prefix_patcher = mock.patch.object(
+            vibe_cli.vibe_harness, "user_npm_prefix", return_value=None
+        )
         patchers = (
             mock.patch.object(vibe_cli.vibe_paths, "current", return_value=fake_paths),
             mock.patch.object(
@@ -116,10 +120,17 @@ class DoctorFixture(unittest.TestCase):
                     "message": "",
                 },
             ),
+            # Hermetisch: Die Harness-Remediation fragt den globalen
+            # npm-Prefix ab, sobald das Binary fehlt. Ohne diese Attrappe
+            # würde jeder Doctor-Lauf einen echten npm-Prozess starten;
+            # die Prefix-Fälle selbst patchen die Abfrage gezielt enger.
+            user_prefix_patcher,
         )
         for patcher in patchers:
-            patcher.start()
+            started = patcher.start()
             self.addCleanup(patcher.stop)
+            if patcher is user_prefix_patcher:
+                self.detected_user_prefix = started
 
     def entries(self):
         return vibe_cli.doctor_entries()
@@ -217,6 +228,121 @@ class DoctorEntryTest(DoctorFixture):
 
         self.assertFalse(entry["ok"])
         self.assertEqual("npm install -g @opencode/cli", entry["remediation"])
+
+    def harness_entry_without_binary(self, user_prefix):
+        """Harness-Zeile ohne Binary im PATH, mit vorgegebener Prefix-Abfrage.
+
+        HOME und PATH zeigen auf leere Temp-Verzeichnisse, damit weder
+        ``which`` noch ``~/.local/bin`` ein Binary finden (sonst wäre die
+        Zeile ok und ohne Remediation). ``user_npm_prefix`` ist ersetzt,
+        sodass kein echter npm-Prozess läuft.
+        """
+        root = Path(self.tmp.name)
+        home = root / "no-binary-home"
+        home.mkdir(exist_ok=True)
+        empty_path = root / "empty-path"
+        empty_path.mkdir(exist_ok=True)
+        with mock.patch.dict(
+            os.environ, {"HOME": str(home), "PATH": str(empty_path)}
+        ), mock.patch.object(
+            vibe_cli.vibe_harness, "user_npm_prefix", return_value=user_prefix
+        ) as detected:
+            entry = next(e for e in self.entries() if e["key"] == "harness")
+        return entry, detected
+
+    def test_harness_remediation_uses_user_local_prefix_when_global_unwritable(self):
+        """Die globale npm-Installation scheitert ohne Schreibrechte (EACCES).
+
+        Erwartung: Die Harness-Remediation bietet stattdessen den
+        nutzerlokalen Befehl ``npm install -g <pkg> --prefix <prefix>``.
+        """
+        entry, detected = self.harness_entry_without_binary("/home/test/.local")
+
+        self.assertFalse(entry["ok"], entry)
+        self.assertEqual(
+            "npm install -g @opencode/cli --prefix /home/test/.local",
+            entry["remediation"],
+        )
+        detected.assert_called()
+
+    def test_harness_remediation_stays_global_when_no_user_prefix_needed(self):
+        """Vorbedingung: globaler Prefix beschreibbar oder npm ohne Antwort.
+
+        Erwartung: Die bisherige globale Remediation bleibt unverändert.
+        """
+        entry, _detected = self.harness_entry_without_binary(None)
+
+        self.assertFalse(entry["ok"], entry)
+        self.assertEqual(
+            "npm install -g @opencode/cli", entry["remediation"]
+        )
+
+    def test_user_local_opencode_is_reported_ok_without_path_entry(self):
+        """Nur ``~/.local/bin/opencode`` genügt: PATH muss es nicht enthalten.
+
+        Vorbedingung: ein ausführbares OpenCode nur unter dem temporären
+        HOME in ``.local/bin`` und ein PATH ohne dieses Verzeichnis.
+        Erwartung: Der ``harness``-Eintrag ist ok, sein ``path`` ist der
+        aufgelöste absolute Pfad und die Probe erhält genau diesen Pfad
+        als ``binary=`` — ausgeführt wird kein echtes Binary.
+        """
+        root = Path(self.tmp.name)
+        home = root / "doctor-home"
+        candidate = home / ".local" / "bin" / "opencode"
+        candidate.parent.mkdir(parents=True)
+        candidate.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        candidate.chmod(0o755)
+        empty_path = root / "empty-path"
+        empty_path.mkdir()
+        self.assertNotIn(str(candidate.parent), str(empty_path))
+
+        ready = {
+            "status": "ready",
+            "version": "1.2.3",
+            "installed": True,
+            "message": "",
+        }
+        with mock.patch.dict(
+            os.environ, {"HOME": str(home), "PATH": str(empty_path)}
+        ), mock.patch.object(
+            vibe_cli.vibe_harness, "probe", return_value=ready
+        ) as probe:
+            entries = self.entries()
+
+        by_key = {entry["key"]: entry for entry in entries}
+        self.assertTrue(by_key["harness"]["ok"], by_key["harness"])
+        self.assertEqual(by_key["harness"]["params"]["path"], str(candidate))
+        self.assertTrue(by_key["opencode_version"]["ok"], by_key["opencode_version"])
+        probe_binaries = [
+            call.kwargs.get("binary")
+            for call in probe.call_args_list
+        ]
+        self.assertIn(str(candidate), probe_binaries)
+
+    def test_doctor_does_not_query_npm_prefix_when_harness_installed(self):
+        """Vorbedingung: OpenCode nur unter ``~/.local/bin`` installiert.
+
+        Erwartung: Die Harness-Zeile ist ok und die (fixture-weit
+        ersetzte) Prefix-Abfrage wird nicht aufgerufen – ohne fehlendes
+        Binary gibt es keine Remediation, für die sie gebraucht würde.
+        """
+        root = Path(self.tmp.name)
+        home = root / "installed-home"
+        candidate = home / ".local" / "bin" / "opencode"
+        candidate.parent.mkdir(parents=True)
+        candidate.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        candidate.chmod(0o755)
+        empty_path = root / "empty-path"
+        empty_path.mkdir(exist_ok=True)
+
+        with mock.patch.dict(
+            os.environ, {"HOME": str(home), "PATH": str(empty_path)}
+        ):
+            entries = self.entries()
+
+        harness = next(e for e in entries if e["key"] == "harness")
+        self.assertTrue(harness["ok"], harness)
+        self.detected_user_prefix.assert_not_called()
 
 
 BARE_KEY = re.compile(r"(?:^|[{,]\s*)([a-z][a-z0-9_]*)\s*:", re.MULTILINE)
