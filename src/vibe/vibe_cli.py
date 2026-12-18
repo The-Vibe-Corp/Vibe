@@ -2230,7 +2230,7 @@ def doctor_entries():
         {"package": "cryptography"},
         vibe_github.AESGCM is not None,
         "Neue GitHub-Token können nicht verschlüsselt werden: das Python-Paket 'cryptography' fehlt",
-        "python3 -m pip install cryptography",
+        vibe_distro.pip_install_command("cryptography"),
     )
     # Der konfigurierte Dashboard-Port ist nur dann ein Problem, wenn ein
     # fremder Dienst ihn belegt. Läuft bereits dieses Dashboard, bleibt die

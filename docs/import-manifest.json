@@ -1,6 +1,24 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "B5",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_distro.py",
+    "src/vibe/vibe_guides.py",
+    "docs/import-manifest.json",
+    "docs/features/B5-systemcheck-paketbefehle.md",
+    "docs/features/README.md",
+    "docs/baseline.md",
+    "tests/unit/test_guides.py",
+    "tests/unit/test_setup_systemcheck.py",
+    "tests/browser/test_guides_ui.py"
+   ],
+   "datum": "2026-12-18",
+   "grund": "B5: Die Übergangskarte leitet Paketbefehle aus einer Zuordnung je Prüfschlüssel und Betriebssystem ab, statt unbekannte Doctor-Schlüssel als Paketnamen an den Paketmanager zu geben. src/vibe/vibe_distro.py ergänzt sudo_available (nur Anwesenheitsprüfung, außerhalb von Linux wahr) und pip_install_command (ohne sudo nutzerlokal mit --user). src/vibe/vibe_guides.py führt Python-Pakete über pip, python3 als Systempaket, interne Schlüssel über die Remediation ihrer Doctor-Prüfung und trägt je Befehl einen Hinweis (note); card() reicht die Doctor-Einträge durch. src/vibe/vibe_cli.py baut die cryptography-Abhilfe über dieselbe pip-Funktion, damit Detailzeile und Übergang übereinstimmen. bin/web/nova-setup.js rendert den optionalen Hinweis. Die Hinweise (note) folgen der Kartensprache (de/en, Fallback de); card() reicht die Sprache durch. docs/features/B5-systemcheck-paketbefehle.md beschreibt die Zuordnung. Größe und SHA-256 der geänderten Programmdateien wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-360",
    "dateien": [
     "bin/web/nova-project-status.js",
@@ -3386,9 +3404,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 250373,
+   "bytes": 250665,
    "path": "bin/web/nova-setup.js",
-   "sha256": "4d6d17469323e690b001179b1c181a4acdf305a006ad3de17e2ad587ff8f321e"
+   "sha256": "678f28060a83d0d3963c5085d21e9af41f55a29c745e6d4ab54dc6784949336b"
   },
   {
    "bytes": 40099,
@@ -3466,9 +3484,9 @@
    "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
   },
   {
-   "bytes": 112752,
+   "bytes": 112762,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "d2303aba9b1ab62f2e2ef5ff43e2a93b9c6128f100adf9621f0dee5762e84ecb"
+   "sha256": "8d1a00fa913fa1bc29dc05c4b4103f14b321a3141e70d22fa69aa281b86a53e2"
   },
   {
    "bytes": 9915,
@@ -3496,9 +3514,9 @@
    "sha256": "4c00cf2d9bbf15b551d9b9d7f984dc49a640f7f05b6877174ffec0351b49d498"
   },
   {
-   "bytes": 4704,
+   "bytes": 6241,
    "path": "src/vibe/vibe_distro.py",
-   "sha256": "f32cb06184036e2a5401dcae4d70d5c56b158e2b14358a302a2cd9d64dd0bfa8"
+   "sha256": "95067482a5d442a14b7c6cf927966193d3e1e1dc53e60e2e379a839a7822cd06"
   },
   {
    "bytes": 10479,
@@ -3836,9 +3854,9 @@
    "sha256": "b10417dae1f269bc1a2b4849d23739064e77855def56d0bb82c60f8669ea4fb3"
   },
   {
-   "bytes": 17092,
+   "bytes": 21013,
    "path": "src/vibe/vibe_guides.py",
-   "sha256": "15890e51b0a3f2c52259feaba71352ba42378a08c20f822e7478faf67f0f3d77"
+   "sha256": "0eeef4b0fac86adfa7a3e6b2ce534f6d9193b7d4c80cbb5625993b84607b218c"
   },
   {
    "bytes": 3855,

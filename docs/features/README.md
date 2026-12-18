@@ -174,6 +174,7 @@ Living documentation: [Security, permissions, and sandbox](current/security-sand
 Living documentation: [Installation, update, and release](current/install-release.md)
 
 - [B4-install-leerer-laufzustand.md](B4-install-leerer-laufzustand.md) — install fails on empty run state
+- [B5-systemcheck-paketbefehle.md](B5-systemcheck-paketbefehle.md) — system-check package commands come from a per-check mapping
 - [F6.md](F6.md) — universal setup process
 - [GH-334.md](GH-334.md) — opencode and npm tools install without sudo
 - [REPO-CLEANUP-GITHUB.md](REPO-CLEANUP-GITHUB.md) — clean repository for GitHub publication
@@ -245,7 +246,7 @@ No living documentation yet.
 
 ## Reused ticket IDs and naming collisions
 
-- B1, B3, B4, B6, and B7 each have an older closed package in the plain file (`B1.md`, `B3.md`, `B4.md`, `B6.md`, `B7.md`) and a newer package under a descriptive suffix (`B1-ticketlogik.md`, `B3-wartet-auf-merge.md`, `B4-install-leerer-laufzustand.md`, `B6-statusmarken.md`, `B7-subagent-permissions.md`).
+- B1, B3, B4, B5, B6, and B7 each have an older closed package in the plain file (`B1.md`, `B3.md`, `B4.md`, `B5.md`, `B6.md`, `B7.md`) and a newer package under a descriptive suffix (`B1-ticketlogik.md`, `B3-wartet-auf-merge.md`, `B4-install-leerer-laufzustand.md`, `B5-systemcheck-paketbefehle.md`, `B6-statusmarken.md`, `B7-subagent-permissions.md`).
 - `B1.md` contains three same-ID entries: the original cost-table record (2026-11-07) plus two appended sections — project models (2026-11-20) and ticket logic (2026-11-24, which links to `B1-ticketlogik.md`).
 - `AP1.md` (opencode-go sandbox and private server rights) and `AP01.md` (guidelines for coding agents) are different topics sharing a number.
 - `AP7.md` exists; there is no `AP07.md`.

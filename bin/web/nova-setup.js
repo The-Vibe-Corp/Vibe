@@ -1104,6 +1104,7 @@ NV.views.setup = function setup(context, token) {
       var record = entry && typeof entry === 'object' ? entry : {};
       var command = String(record.command || '').trim();
       var label = String(record.label || '');
+      var note = String(record.note || '').trim();
       if (command) {
         var block = nvCommandBlock(command);
         if (block) {
@@ -1117,6 +1118,12 @@ NV.views.setup = function setup(context, token) {
       } else if (record.container) {
         nodes.push(el('p', {class: 'nv-guide-command-note'},
           label || tr('Auf diesem System läuft die Installation im Container.')));
+      }
+      /* Der Hinweis je Befehl ist optional; ältere Payloads ohne ``note``
+         rendern unverändert. */
+      if (note) {
+        nodes.push(el('p', {class: 'nv-guide-command-note',
+          'data-nv-guide-note': ''}, note));
       }
     });
     if (action.privilege_note) {
