@@ -62,7 +62,7 @@ Aufruf:  vibe                 interaktives Menü
          vibe github <p> [status|token [clear]|link <url>|unlink|branches|fetch|pull|push [branch]|checkout <branch>|test|issues-sync|issues-state <id> <zustand>|pr]  GitHub-Verknüpfung (optional je Projekt); alle Aktionen bewusst, Merge-Request nur mit --confirm; Token wird je Projekt verschlüsselt gespeichert, test prüft die Verbindungen
          vibe types           verfügbare Projekttypen
          vibe platform-instructions --directory <ordner>  versteckte Plattform-Regeln für Agentenläufe schreiben
-         vibe doctor          Umgebung prüfen
+         vibe doctor [--json]  Umgebung prüfen
 """
 
 GATES_USAGE = (

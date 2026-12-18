@@ -19,6 +19,7 @@ Der Import des Moduls startet keine Prozesse und verändert keine Dateien.
 
 import json
 import os
+import signal
 import subprocess
 
 LAYOUT_SERVERS = "servers"
@@ -131,7 +132,52 @@ def jsonc_loads(text):
 
 
 # ---------- Prozessstart ----------
-def run_command(argv, timeout=15, environ=None):
+def _stop_process_group(process):
+    """Beendet die Prozessgruppe des Kindes und sammelt es ein."""
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except OSError:
+        try:
+            process.kill()
+        except OSError:
+            pass
+    try:
+        process.wait(timeout=1)
+    except (subprocess.TimeoutExpired, OSError):
+        pass
+
+
+def _run_command_group(argv, timeout, environ, stdin):
+    """Wie ``subprocess.run``, beendet bei Zeitüberschreitung aber die Gruppe."""
+    # Kein ``with``: der Popen-Kontextmanager wartet beim Verlassen ohne
+    # Zeitlimit (auch im Timeout-Pfad) und würde das begrenzte Aufräumen
+    # verändern; Prozessgruppe und Streams werden hier explizit behandelt.
+    process = subprocess.Popen(  # pylint: disable=consider-using-with
+        argv,
+        stdin=stdin,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=environ,
+        start_new_session=True,
+    )
+    try:
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _stop_process_group(process)
+            raise
+        except BaseException:
+            _stop_process_group(process)
+            raise
+        return process.returncode, (stdout + stderr).strip()
+    finally:
+        for stream in (process.stdout, process.stderr):
+            if stream is not None:
+                stream.close()
+
+
+def run_command(argv, timeout=15, environ=None, *, stdin=None, isolate_group=False):
     """Startet ein Programm ohne Shell und liefert ``(Exitcode, Ausgabe)``.
 
     Die Semantik entspricht ``vibe.run``: 127 = Programm nicht gefunden,
@@ -140,6 +186,10 @@ def run_command(argv, timeout=15, environ=None):
 
     ``environ`` ist für Diagnosen mit eigener Umgebung gedacht (z. B. ein
     temporärer PATH in Tests); bei ``None`` erbt das Programm die Umgebung.
+    ``stdin`` wird an ``subprocess`` durchgereicht (``None`` = erben wie
+    bisher). Mit ``isolate_group=True`` läuft das Kind in einer eigenen
+    Sitzung/Gruppe, die bei Zeitüberschreitung samt Nachfahren beendet wird;
+    ohne diesen Schalter bleibt das bisherige Verhalten unverändert.
     """
     if (
         not isinstance(argv, (list, tuple))
@@ -149,8 +199,16 @@ def run_command(argv, timeout=15, environ=None):
         raise ValueError("Argumentliste erwartet: Programm und Argumente als Zeichenketten")
     argv = list(argv)
     try:
+        if isolate_group:
+            return _run_command_group(argv, timeout, environ, stdin)
         process = subprocess.run(
-            argv, capture_output=True, text=True, timeout=timeout, env=environ, check=False
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=environ,
+            stdin=stdin,
+            check=False,
         )
         return process.returncode, (process.stdout + process.stderr).strip()
     except FileNotFoundError:

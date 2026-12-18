@@ -98,6 +98,27 @@ def _probes(**overrides):
     return probes
 
 
+def _counting_probes(calls):
+    """Probes wie ``_probes``, die jeden Aufruf mit der Schritt-ID notieren.
+
+    Die injizierten Probes sind die etablierte Naht von ``vibe_setup``:
+    Wer einen Probe aufruft, wertet die Detection aus (für den
+    Systemcheck-Schritt also auch den frischen Subprozess-Lauf). Zählen
+    beweist daher das Auswertungsverhalten, ohne eine interne
+    Hilfsfunktion des Moduls nachzubauen.
+    """
+    probes = {}
+    for step_id in REQUIRED_STEP_IDS + ("project",):
+        base = _probe("open", code=step_id + "_open")
+
+        def counting(_paths_for_probe, step_id=step_id, base=base):
+            calls.append(step_id)
+            return base(_paths_for_probe)
+
+        probes[step_id] = counting
+    return probes
+
+
 def _step(result, step_id):
     for step in result["steps"]:
         if step["id"] == step_id:
@@ -247,6 +268,64 @@ class DetectionTest(SetupFixture):
         result = vibe_setup.state(paths=self.paths, probes=probes)
 
         self.assertEqual("done", _step(result, "workspace")["state"])
+
+    def test_seen_and_reset_do_not_evaluate_detection(self):
+        """Vorbedingung: zählende Probes für alle Pflichtschritte und den
+        internen Projekt-Probe (``_counting_probes``).
+        Aktion: ``update`` mit ``seen`` bzw. ``reset``.
+        Erwartung: Kein Probe läuft — insbesondere kein Systemcheck und
+        damit kein frischer Subprozess-Lauf —, weil diese Aktionen die
+        Detection nicht auswerten. Rückgabeform (Schrittliste) und
+        Schreibverhalten (``seen``-Flag bzw. geleerte Schritte in der
+        Fortschrittsdatei) bleiben unverändert.
+        """
+        for action, expected_seen in (("seen", True), ("reset", False)):
+            with self.subTest(action=action):
+                calls = []
+
+                result = vibe_setup.update(
+                    action, paths=self.paths, probes=_counting_probes(calls)
+                )
+
+                self.assertEqual([], calls, action)
+                self.assertTrue(result["ok"], result)
+                self.assertEqual(expected_seen, result["seen"], result)
+                self.assertEqual(
+                    STEP_IDS,
+                    tuple(step["id"] for step in result["steps"]),
+                    result,
+                )
+                stored = json.loads(
+                    self.progress_file().read_text(encoding="utf-8")
+                )
+                self.assertEqual(expected_seen, stored["seen"], stored)
+                if action == "reset":
+                    self.assertEqual({}, stored["steps"], stored)
+
+    def test_sync_and_skip_still_evaluate_detection(self):
+        """Vorbedingung: zählende Probes wie oben.
+        Aktion: ``sync`` und ein ``skip`` des Systemcheck-Schritts selbst.
+        Erwartung: Die Detection läuft weiterhin — bei ``sync`` für alle
+        Pflichtschritte, beim ``skip`` mindestens für den übersprungenen
+        Systemcheck, dessen Ergebnis über done/skip entscheidet.
+        """
+        for action, step in (("sync", None), ("skip", "systemcheck")):
+            with self.subTest(action=action, step=step):
+                calls = []
+
+                result = vibe_setup.update(
+                    action,
+                    step=step,
+                    paths=self.paths,
+                    probes=_counting_probes(calls),
+                )
+
+                self.assertTrue(result["ok"], result)
+                self.assertIn("systemcheck", calls)
+                if action == "sync":
+                    self.assertEqual(
+                        set(REQUIRED_STEP_IDS) | {"project"}, set(calls)
+                    )
 
 
 class FinishStepTest(SetupFixture):

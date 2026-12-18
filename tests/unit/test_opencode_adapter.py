@@ -29,6 +29,7 @@ import importlib.util
 import io
 import json
 import os
+import signal
 import socket
 import stat
 import subprocess
@@ -189,6 +190,124 @@ class ModelListingTest(AdapterTestCase):
 
         self.assertFalse(result["ok"])
         self.assertIn("Zeit", result["error"])
+
+
+class RunCommandGroupTest(AdapterTestCase):
+    """``run_command`` mit ``isolate_group`` beendet bei Timeout die Gruppe."""
+
+    def test_isolated_timeout_returns_124_without_waiting_for_the_child(self):
+        started = time.monotonic()
+        code, output = self.adapter.run_command(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            timeout=0.2,
+            stdin=subprocess.DEVNULL,
+            isolate_group=True,
+        )
+        elapsed = time.monotonic() - started
+
+        self.assertEqual(code, 124, output)
+        self.assertIn("Zeitüberschreitung nach 0.2 s", output)
+        self.assertLess(elapsed, 5, "Timeout muss weit vor den 30 s der Attrappe greifen")
+
+    def test_isolated_timeout_kills_the_background_child_of_the_command(self):
+        pid_file = self.root / "background.pid"
+        script = 'sleep 30 & child=$!; printf "%s" "$child" > "$1"; wait "$child"'
+        started = time.monotonic()
+        code, output = self.adapter.run_command(
+            ["/bin/bash", "-c", script, "bash", str(pid_file)],
+            timeout=1,
+            stdin=subprocess.DEVNULL,
+            isolate_group=True,
+        )
+        elapsed = time.monotonic() - started
+
+        self.assertEqual(code, 124, output)
+        self.assertLess(elapsed, 10, "Gruppen-Timeout muss weit vor den 30 s greifen")
+        self.assertTrue(
+            pid_file.exists(), "Hintergrundkind hat seine PID nicht geschrieben"
+        )
+        child_pid = int(pid_file.read_text(encoding="utf-8"))
+
+        def kill_child():
+            try:
+                os.kill(child_pid, signal.SIGKILL)
+            except OSError:
+                pass
+
+        self.addCleanup(kill_child)
+
+        def still_running():
+            try:
+                os.kill(child_pid, 0)
+            except ProcessLookupError:
+                return False
+            except PermissionError:
+                return True
+            stat_file = Path("/proc/%d/stat" % child_pid)
+            if stat_file.exists():
+                state = stat_file.read_text(encoding="utf-8").rsplit(")", 1)[-1].split()
+                return not (state and state[0] == "Z")
+            return True
+
+        deadline = time.monotonic() + 5
+        while still_running():
+            if time.monotonic() >= deadline:
+                self.fail(
+                    "Hintergrundkind %d läuft nach dem Gruppen-Timeout noch" % child_pid
+                )
+            time.sleep(0.05)
+
+    def test_isolated_timeout_sends_sigkill_to_the_process_group(self):
+        fake = mock.Mock()
+        fake.pid = 424242
+        fake.stdout = io.StringIO()
+        fake.stderr = io.StringIO()
+        fake.communicate.side_effect = subprocess.TimeoutExpired(
+            cmd=["fiktiv-programm"], timeout=0.2
+        )
+        fake.wait.return_value = -signal.SIGKILL
+
+        with mock.patch.object(
+            self.adapter.subprocess, "Popen", return_value=fake
+        ) as popen, mock.patch.object(self.adapter.os, "killpg") as killpg:
+            code, output = self.adapter.run_command(
+                ["fiktiv-programm"],
+                timeout=0.2,
+                stdin=subprocess.DEVNULL,
+                isolate_group=True,
+            )
+
+        self.assertEqual(code, 124, output)
+        self.assertIn("Zeitüberschreitung nach 0.2 s: fiktiv-programm", output)
+        popen.assert_called_once_with(
+            ["fiktiv-programm"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=None,
+            start_new_session=True,
+        )
+        fake.communicate.assert_called_once_with(timeout=0.2)
+        killpg.assert_called_once_with(fake.pid, signal.SIGKILL)
+        fake.wait.assert_called_once_with(timeout=1)
+        fake.kill.assert_not_called()
+        self.assertTrue(fake.stdout.closed)
+        self.assertTrue(fake.stderr.closed)
+
+    def test_isolated_command_gives_the_child_devnull_stdin(self):
+        code, output = self.adapter.run_command(
+            [
+                sys.executable,
+                "-c",
+                "import sys; print('stdin:' + repr(sys.stdin.read()))",
+            ],
+            timeout=5,
+            stdin=subprocess.DEVNULL,
+            isolate_group=True,
+        )
+
+        self.assertEqual((code, output), (0, "stdin:''"))
 
 
 class ServerCommandTest(AdapterTestCase):

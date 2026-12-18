@@ -883,7 +883,10 @@ function nvEvalLoadEnvironment(panel, token) {
     api('/api/harness').catch(function () { return {}; })
   ]).then(function (answers) {
     if (NV.stale(token)) return;
-    var checks = Array.isArray(answers[0]) ? answers[0] : [];
+    var doctorAnswer = answers[0];
+    var checks = Array.isArray(doctorAnswer) ? doctorAnswer
+      : (Array.isArray(doctorAnswer && doctorAnswer.entries)
+        ? doctorAnswer.entries : []);
     var pathMap = (answers[1] && answers[1].paths) || {};
     var harnessStatus = answers[2] || {};
 

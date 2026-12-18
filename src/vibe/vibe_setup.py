@@ -240,19 +240,33 @@ def _write_progress(paths, steps, version, seen, consent=None, cards=None):
 def _systemcheck_probe(_paths):
     from vibe import vibe_cli  # noqa: PLC0415 - Doctor zieht die CLI, kein Zyklus beim Import
 
-    entries = vibe_cli.doctor_entries()
+    # GH-369: Im Dashboard-Prozess zwischengespeicherter Importstatus und PATH
+    # würden Nachinstallationen verschweigen. ``doctor_fresh`` prüft deshalb in
+    # einer frischen Login-Shell; ohne dieses Ergebnis bleibt der Zustand
+    # sichtbar ungeprüft, statt einen Neustart zu verschweigen.
+    result = vibe_cli.doctor_fresh()
+    entries = result.get("entries") or []
+    fresh = bool(result.get("fresh"))
     missing = [
         entry for entry in entries if entry.get("group") == "required" and not entry.get("ok")
     ]
     if missing:
         keys = [str(entry.get("key") or "") for entry in missing]
         tools = ", ".join(keys)
+        if fresh:
+            return {
+                "state": "error",
+                "code": "systemcheck_missing",
+                "params": {"count": len(keys), "keys": keys, "tools": tools},
+                "message": f"Fehlende Prüfungen: {tools}.",
+                "hint": "Behebe die markierten Punkte und prüfe erneut.",
+            }
         return {
             "state": "error",
-            "code": "systemcheck_missing",
+            "code": "systemcheck_restart",
             "params": {"count": len(keys), "keys": keys, "tools": tools},
-            "message": f"Fehlende Prüfungen: {tools}.",
-            "hint": "Behebe die markierten Punkte und prüfe erneut.",
+            "message": f"Fehlende Prüfungen: {tools}; die Neuprüfung im Dashboard war nicht möglich.",
+            "hint": "Starte das Dashboard neu (vibe ui stop und vibe ui start) und prüfe erneut.",
         }
     return {
         "state": "done",
@@ -545,8 +559,26 @@ def _detected_version(detection):
     return version if isinstance(version, str) and version else None
 
 
+def _stored_detection(progress):
+    """Detection aus dem gespeicherten Fortschritt, ohne Probes zu starten."""
+    detection = {}
+    for step_id in _probe_ids(None):
+        stored = progress["steps"].get(step_id)
+        state = stored["state"] if stored else "open"
+        detection[step_id] = {
+            "state": state,
+            "code": step_id + "_" + state,
+            "params": {},
+            "message": "",
+            "hint": "",
+        }
+    return detection
+
+
 def _render_state(progress, detection):
     """Setzt gespeicherten Fortschritt und aktuelle Erkennung zusammen."""
+    if detection is None:
+        detection = _stored_detection(progress)
     steps = []
     done = 0
     for step_id in STEP_IDS:
@@ -651,7 +683,7 @@ def update(action, step=None, paths=None, probes=None):
             "Setze die Einrichtung zurück, um fortzufahren.",
         )
 
-    detection = _collect_detection(resolved, probes)
+    detection = None
     steps = {key: dict(value) for key, value in progress["steps"].items()}
     version = progress.get("opencode_version")
     seen = bool(progress.get("seen"))
@@ -660,6 +692,9 @@ def update(action, step=None, paths=None, probes=None):
     now = _now()
 
     if action == "skip":
+        # ``seen`` und ``reset`` brauchen keine Detection; nur ``skip`` und
+        # ``sync`` werten sie aus (inklusive frischem Systemcheck-Lauf).
+        detection = _collect_detection(resolved, probes)
         _append_or_update(
             steps,
             step,
@@ -677,6 +712,7 @@ def update(action, step=None, paths=None, probes=None):
             if step == "opencode":
                 version = None
     elif action == "sync":
+        detection = _collect_detection(resolved, probes)
         for step_id in STEP_IDS:
             if detection[step_id]["state"] == "done":
                 _append_or_update(steps, step_id, "done", now)

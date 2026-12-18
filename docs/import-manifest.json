@@ -1,6 +1,29 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-369",
+   "dateien": [
+    "bin/web/nova-evals.js",
+    "bin/web/nova-setup.js",
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_cli_usage.py",
+    "src/vibe/vibe_setup.py",
+    "src/vibe/vibe_web.py",
+    "src/vibe/vibe_opencode.py",
+    "docs/features/GH-369.md",
+    "docs/features/current/ui-shell.md",
+    "docs/baseline.md",
+    "docs/known-issues.md",
+    "tests/unit/test_setup_systemcheck.py",
+    "tests/unit/test_setup.py",
+    "tests/unit/test_opencode_adapter.py",
+    "tests/browser/test_setup_security_ui.py",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-18",
+   "grund": "GH-369 (Check again erkennt Nachinstallationen nicht): Ein neuer Helper doctor_fresh in src/vibe/vibe_cli.py fuehrt vibe doctor --json in einer frischen Login-Shell (mit neu geladener ~/.bashrc und PYTHONPATH auf die Installation) mit Zeitlimit aus und faellt bei Zeitueberschreitung oder unbrauchbarer Ausgabe auf doctor_entries mit fresh=False zurueck; cmd_doctor unterstuetzt --json (Aufrufhilfe in src/vibe/vibe_cli_usage.py). GET /api/doctor in src/vibe/vibe_web.py liefert {entries, fresh, restart_required} statt der reinen Liste. src/vibe/vibe_setup.py nutzt doctor_fresh im Systemcheck und meldet bei fehlender frischer Pruefung den neuen Code systemcheck_restart mit Hinweis auf einen Dashboard-Neustart. bin/web/nova-setup.js zeigt den Neustart-Hinweis, liest das neue Antwortformat und aktualisiert beim erneuten Pruefen zusaetzlich den Fortschritt (DE/EN). bin/web/nova-evals.js liest GET /api/doctor ebenfalls als Objekt mit entries, damit die Evals-UI nach dem Formatwechsel funktioniert. docs/features/GH-369.md, docs/features/current/ui-shell.md und docs/baseline.md beschreiben die frische Pruefung, die Antwortform {entries, fresh, restart_required}, die Bash-Grenze und den belegten Verifikationsstand. Groesse und SHA-256 der sieben geaenderten Programmdateien wurden aktualisiert. src/vibe/vibe_opencode.py stellt in run_command die keyword-only Parameter stdin und isolate_group bereit, damit der frische Doctor-Subprozess seine Ausgabe sauber weiterleitet und bei Zeitueberschreitung samt Prozessgruppe beendet wird. tests/unit/test_setup.py und tests/unit/test_opencode_adapter.py ergaenzen die Vertragstests (restart_required-Logik, _doctor_json-Validierung, seen/sync-Detection-Gating sowie Prozessgruppen-Timeout und stdin-DEVNULL in run_command); docs/known-issues.md dokumentiert die residualen Review-Findings."
+  },
+  {
    "arbeitspaket": "B5",
    "dateien": [
     "bin/web/nova-setup.js",
@@ -3390,9 +3413,9 @@
    "sha256": "f9742d032911035a442d3b5820069a389962b1a34e528ea802e2092e6ff39376"
   },
   {
-   "bytes": 44672,
+   "bytes": 44804,
    "path": "bin/web/nova-evals.js",
-   "sha256": "83f10c4a289b6e184f464769e1cc3d66aedfe4f34dade29c101a8991f90e9518"
+   "sha256": "ce3aad86e393d716094896c53d631961b6b222858126d8204f69025c7703c787"
   },
   {
    "bytes": 11133,
@@ -3470,9 +3493,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 253679,
+   "bytes": 257091,
    "path": "bin/web/nova-setup.js",
-   "sha256": "8522e4e31d85788a7b24fff7c2321c5a19b436ff28ff0835c9b0c13b46ed0156"
+   "sha256": "f00eb40826e5ed9e28d99b369b55da52a4857fd187cc075d8e4d3a88fe77bafb"
   },
   {
    "bytes": 40099,
@@ -3550,9 +3573,9 @@
    "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
   },
   {
-   "bytes": 113225,
+   "bytes": 117513,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "be65fa7669fdbf4bb7600b0ceee044d1d2f1060e4e0f5eb51e81e8ecd29cb19d"
+   "sha256": "d3a6e9088c250d5f9f0a0d762dd12b757a2ce6fb3d084165b884367c54c1821f"
   },
   {
    "bytes": 9915,
@@ -3570,9 +3593,9 @@
    "sha256": "2070d22350b5a9f8f7c06fa3253d3194c7e66a1c46a52807686ecbfefa4fcd46"
   },
   {
-   "bytes": 5980,
+   "bytes": 5981,
    "path": "src/vibe/vibe_cli_usage.py",
-   "sha256": "b65f5cb0719bebb0b68d3172ddcb8d4f92efe6fd4eb5c01d01bf7940e70a8231"
+   "sha256": "d93035aad1d0743a0364cd7364f5112164d500d0abd7d4c5e1b60f1bf579e922"
   },
   {
    "bytes": 19504,
@@ -3635,9 +3658,9 @@
    "sha256": "aca5a66df935cb6a246d456fc463f32efed37fb7707c92df0a6bc26f9ca11927"
   },
   {
-   "bytes": 14310,
+   "bytes": 16284,
    "path": "src/vibe/vibe_opencode.py",
-   "sha256": "5db25b165171d68f4051af0ff045a23bc805e6e217bc46d0616d2d8dc5c80a84"
+   "sha256": "d2f374cb3dfa3741ca23cf2ac26c50ed1f50814ef14fe88335d9b8daae7ce38f"
   },
   {
    "bytes": 87956,
@@ -3710,9 +3733,9 @@
    "sha256": "9212bbd1cd0eaed29eb496c8b0ebc153b87fab07732502800a753e02164468a3"
   },
   {
-   "bytes": 28926,
+   "bytes": 30516,
    "path": "src/vibe/vibe_setup.py",
-   "sha256": "19af46fed7eb5499a2d1eca53f8abcb330c9ef5c6ed805a9618dfbf5703a65b1"
+   "sha256": "3505b40e0727f0690e05786dcd1f4a7641c7257512272a735e5e18a54f55449c"
   },
   {
    "bytes": 46411,
@@ -3765,9 +3788,9 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "bytes": 192751,
+   "bytes": 193573,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "13359943b70512c3d64041c743d6f26036ca6b6b3cdc59d6f0bb5138c5616689"
+   "sha256": "9380876957fb706fd6303ff38dbe734bdf27d9fd80d2d93860f009c9c1b6f03c"
   },
   {
    "bytes": 359,

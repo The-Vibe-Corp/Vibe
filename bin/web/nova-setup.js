@@ -43,6 +43,7 @@ var NV_SETUP_STATE_MESSAGES = {
 var NV_SETUP_CODE_MESSAGES = {
   systemcheck_ok: 'Alle benötigten Werkzeuge sind vorhanden.',
   systemcheck_missing: 'Fehlende Werkzeuge: {{tools}}.',
+  systemcheck_restart: 'Fehlende Prüfungen: {{tools}}. Eine frische Neuprüfung war nicht möglich; starte das Dashboard neu (vibe ui stop und vibe ui start) und prüfe erneut.',
   opencode_unknown_version: 'OpenCode ist installiert; die Version ist unbekannt.',
   opencode_missing: 'OpenCode ist nicht installiert.',
   opencode_error: 'OpenCode konnte nicht geprüft werden: {{message}}',
@@ -62,6 +63,7 @@ var NV_SETUP_CODE_MESSAGES = {
 
 var NV_SETUP_CODE_HINTS = {
   systemcheck_missing: 'Installiere die fehlenden Werkzeuge und prüfe erneut.',
+  systemcheck_restart: 'Starte das Dashboard neu (vibe ui stop und vibe ui start) und prüfe erneut.',
   opencode_missing: 'Installiere OpenCode und prüfe diesen Schritt erneut.',
   opencode_error: 'OpenCode konnte nicht geprüft werden.',
   vibe_agent_model_missing: 'Wähle im Vibe-Agent-Schritt ein Modell.',
@@ -907,6 +909,7 @@ NV.views.setup = function setup(context, token) {
   var systemcheck = null;
   var systemcheckLoading = false;
   var systemcheckError = '';
+  var systemcheckRestartRequired = false;
   var security = null;
   var securityLoading = false;
   var securityError = '';
@@ -1389,7 +1392,10 @@ NV.views.setup = function setup(context, token) {
     guideBusy = true;
     var focusSecret = false;
     try {
-      if (selected === 'systemcheck') await loadSystemcheck();
+      /* GH-369: Der periodische Guide-Poll darf auf dem Systemcheck-Panel
+         keinen frischen Doctor-Subprozess auslösen. Die Systemprüfung läuft
+         beim Öffnen/Neuladen und beim manuellen Prüfen der Karte. */
+      if (selected === 'systemcheck' && manual) await loadSystemcheck();
       else if (selected === 'opencode') await loadOpenCode();
       if (NV.stale(token)) return;
       await loadGuides(id);
@@ -2868,16 +2874,26 @@ NV.views.setup = function setup(context, token) {
       parts.push(el('p', {class: 'nv-muted', 'data-nv-systemcheck-loading': ''},
         tr('Lade Systemcheck …')));
     } else {
-      var rows = Array.isArray(systemcheck) ? systemcheck
-        : (Array.isArray(systemcheck.entries) ? systemcheck.entries : []);
+      var rows = Array.isArray(systemcheck) ? systemcheck : [];
       var failed = rows.filter(function (row) { return row && !row.ok; }).length;
       parts.push(el('p', {class: 'nv-systemcheck-summary',
         'data-nv-systemcheck-summary': failed ? 'attention' : 'ready'},
         nvDoctorSummary(failed)));
+      if (systemcheckRestartRequired) {
+        parts.push(el('div', {class: 'nv-opencode-banner', 'data-state': 'warn',
+          'data-nv-systemcheck-restart': '', role: 'status'},
+          el('p', {}, tr('Eine frische Neuprüfung war nicht möglich. Das Dashboard muss neu gestartet werden: vibe ui stop und vibe ui start.'))));
+      }
       parts.push(el('div', {class: 'nv-opencode-actions'},
         el('button', {class: 'nv-btn', type: 'button',
           'data-nv-doctor-recheck': '',
-          on: {click: function () { loadSystemcheck(); }}}, tr('Erneut prüfen'))));
+          on: {click: async function () {
+            /* GH-369: Erst die frische Systemprüfung, dann der Sync. Beide
+               lösen serverseitig einen frischen Doctor-Lauf aus; seriell
+               statt parallel. */
+            await loadSystemcheck();
+            await syncOnce();
+          }}}, tr('Erneut prüfen'))));
       var requiredMissing = rows.some(function (row) {
         return row && String(row.group || '') === 'required' && !row.ok;
       });
@@ -2900,11 +2916,23 @@ NV.views.setup = function setup(context, token) {
     try {
       var payload = await api('/api/doctor');
       if (NV.stale(token)) return;
+      var doctor = payload && typeof payload === 'object' && !Array.isArray(payload)
+        ? payload : {};
       systemcheck = Array.isArray(payload) ? payload
-        : (payload && Array.isArray(payload.entries) ? payload.entries : []);
+        : (Array.isArray(doctor.entries) ? doctor.entries : []);
+      /* GH-369: Der Server setzt ``restart_required`` nur, wenn die frische
+         Auswertung fehlschlug und eine Pflichtprüfung fehlt. Der Fallback
+         für Antworten ohne dieses Feld folgt derselben Bedingung. */
+      var requiredMissing = systemcheck.some(function (row) {
+        return row && String(row.group || '') === 'required' && !row.ok;
+      });
+      systemcheckRestartRequired = typeof doctor.restart_required === 'boolean'
+        ? doctor.restart_required
+        : (doctor.fresh === false && requiredMissing);
       systemcheckError = '';
     } catch (error) {
       if (NV.stale(token) || (error && error.status === 403)) return;
+      systemcheckRestartRequired = false;
       systemcheckError = tr('Systemcheck konnte nicht geladen werden.');
     } finally {
       systemcheckLoading = false;
@@ -4522,7 +4550,7 @@ NV.views.setup = function setup(context, token) {
        auf dem OpenCode-Tab, damit der Schritt beim direkten Einstieg vollständig
        ist. */
     var mountedGuide = guideMountedNow();
-    var tasks = [syncOnce(), loadOpenCode(), loadMeta(), loadGuides().then(function () {
+    var tasks = [loadOpenCode(), loadMeta(), loadGuides().then(function () {
       if (NV.stale(token)) return;
       /* GH-297: Nach der Rückkehr in den Tab (visibilitychange -> refresh)
          die Fehlerzeile am frischen Rückkehrzustand nachziehen, damit eine
@@ -4530,7 +4558,13 @@ NV.views.setup = function setup(context, token) {
       refreshGuideRemaining(mountedGuide);
       renderCurrentGuideHost();
     })];
-    if (selected === 'systemcheck') tasks.push(loadSystemcheck());
+    if (selected === 'systemcheck') {
+      /* GH-369: loadSystemcheck() und syncOnce() lösen serverseitig je einen
+         frischen Doctor-Lauf aus; seriell statt parallel. */
+      tasks.push(loadSystemcheck().then(function () { return syncOnce(); }));
+    } else {
+      tasks.push(syncOnce());
+    }
     if (selected === 'vibe_agent') tasks.push(loadVibeAgent());
     if (selected === 'security') tasks.push(loadSecurity());
     if (selected === 'workspace') tasks.push(loadRoots());
@@ -4590,6 +4624,8 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'OpenCode konnte nicht geprüft werden: {{message}}': 'OpenCode could not be checked: {{message}}',
       'Alle benötigten Werkzeuge sind vorhanden.': 'All required tools are available.',
       'Fehlende Werkzeuge: {{tools}}.': 'Missing tools: {{tools}}.',
+      'Fehlende Prüfungen: {{tools}}. Eine frische Neuprüfung war nicht möglich; starte das Dashboard neu (vibe ui stop und vibe ui start) und prüfe erneut.': 'Missing checks: {{tools}}. A fresh re-check was not possible; restart the dashboard (vibe ui stop and vibe ui start) and check again.',
+      'Starte das Dashboard neu (vibe ui stop und vibe ui start) und prüfe erneut.': 'Restart the dashboard (vibe ui stop and vibe ui start) and check again.',
       'Die Sandbox (bubblewrap) ist verfügbar.': 'The sandbox (bubblewrap) is available.',
       'Die Sandbox (bubblewrap) ist nicht installiert.': 'The sandbox (bubblewrap) is not installed.',
       'Ein Entwicklungsordner ist eingebunden.': 'A development folder is connected.',
@@ -4741,6 +4777,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       '1 Punkt braucht Aufmerksamkeit': '1 point needs attention',
       '{{n}} Punkte brauchen Aufmerksamkeit': '{{n}} points need attention',
       'Erneut prüfen': 'Check again',
+      'Eine frische Neuprüfung war nicht möglich. Das Dashboard muss neu gestartet werden: vibe ui stop und vibe ui start.': 'A fresh re-check was not possible. The dashboard must be restarted: vibe ui stop and vibe ui start.',
       'Kopieren': 'Copy',
       'Befehl kopiert.': 'Command copied.',
       'Führe diesen Befehl im Terminal aus und prüfe danach erneut.': 'Run this command in a terminal and then check again.',
@@ -4981,6 +5018,8 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'OpenCode konnte nicht geprüft werden: {{message}}': 'OpenCode konnte nicht geprüft werden: {{message}}',
       'Alle benötigten Werkzeuge sind vorhanden.': 'Alle benötigten Werkzeuge sind vorhanden.',
       'Fehlende Werkzeuge: {{tools}}.': 'Fehlende Werkzeuge: {{tools}}.',
+      'Fehlende Prüfungen: {{tools}}. Eine frische Neuprüfung war nicht möglich; starte das Dashboard neu (vibe ui stop und vibe ui start) und prüfe erneut.': 'Fehlende Prüfungen: {{tools}}. Eine frische Neuprüfung war nicht möglich; starte das Dashboard neu (vibe ui stop und vibe ui start) und prüfe erneut.',
+      'Starte das Dashboard neu (vibe ui stop und vibe ui start) und prüfe erneut.': 'Starte das Dashboard neu (vibe ui stop und vibe ui start) und prüfe erneut.',
       'Die Sandbox (bubblewrap) ist verfügbar.': 'Die Sandbox (bubblewrap) ist verfügbar.',
       'Die Sandbox (bubblewrap) ist nicht installiert.': 'Die Sandbox (bubblewrap) ist nicht installiert.',
       'Ein Entwicklungsordner ist eingebunden.': 'Ein Entwicklungsordner ist eingebunden.',
@@ -5132,6 +5171,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       '1 Punkt braucht Aufmerksamkeit': '1 Punkt braucht Aufmerksamkeit',
       '{{n}} Punkte brauchen Aufmerksamkeit': '{{n}} Punkte brauchen Aufmerksamkeit',
       'Erneut prüfen': 'Erneut prüfen',
+      'Eine frische Neuprüfung war nicht möglich. Das Dashboard muss neu gestartet werden: vibe ui stop und vibe ui start.': 'Eine frische Neuprüfung war nicht möglich. Das Dashboard muss neu gestartet werden: vibe ui stop und vibe ui start.',
       'Kopieren': 'Kopieren',
       'Befehl kopiert.': 'Befehl kopiert.',
       'Führe diesen Befehl im Terminal aus und prüfe danach erneut.': 'Führe diesen Befehl im Terminal aus und prüfe danach erneut.',
