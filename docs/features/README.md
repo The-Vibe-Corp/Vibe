@@ -218,6 +218,7 @@ Living documentation: [Dashboard UI shell](current/ui-shell.md)
 - [AP21.md](AP21.md) — global language and i18n switcher
 - [AP22.md](AP22.md) — new vibe web UI
 - [B18.md](B18.md) — harness selectable only when installed
+- [B4-install-erfolg-trotz-fehler.md](B4-install-erfolg-trotz-fehler.md) — install step reports failure by exit code and offers the user-local variant
 - [F11.md](F11.md) — fewer modal browser dialogs
 - [F33.md](F33.md) — work-package UI Nova rework
 - [F34.md](F34.md) — UI improvements, contract and plan
@@ -247,7 +248,7 @@ No living documentation yet.
 
 ## Reused ticket IDs and naming collisions
 
-- B1, B3, B4, B6, and B7 each have an older closed package in the plain file (`B1.md`, `B3.md`, `B4.md`, `B6.md`, `B7.md`) and a newer package under a descriptive suffix (`B1-ticketlogik.md`, `B3-wartet-auf-merge.md`, `B4-install-leerer-laufzustand.md`, `B6-statusmarken.md`, `B7-subagent-permissions.md`).
+- B1, B3, B4, B6, and B7 each have an older closed package in the plain file (`B1.md`, `B3.md`, `B4.md`, `B6.md`, `B7.md`) and newer packages under a descriptive suffix (`B1-ticketlogik.md`, `B3-wartet-auf-merge.md`, `B4-install-leerer-laufzustand.md`, `B4-install-erfolg-trotz-fehler.md`, `B6-statusmarken.md`, `B7-subagent-permissions.md`). `B4.md` has two such follow-ups; the third B4 links from an appended section in the plain file.
 - `B1.md` contains three same-ID entries: the original cost-table record (2026-11-07) plus two appended sections — project models (2026-11-20) and ticket logic (2026-11-24, which links to `B1-ticketlogik.md`).
 - `B3.md` follows that pattern: the older password-file record (2026-11-08) plus an appended section for the 2026-12-18 installer package (GH-366), linked from the installation list above.
 - `AP1.md` (opencode-go sandbox and private server rights) and `AP01.md` (guidelines for coding agents) are different topics sharing a number.

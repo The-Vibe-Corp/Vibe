@@ -778,6 +778,44 @@ class HarnessInstallTest(unittest.TestCase):
         self.assertEqual(result["probe"]["status"], "ready")
         self.assertEqual(result["probe"]["version"], "0.72.0")
 
+    def test_10_user_local_install_uses_the_expanded_home_prefix(self):
+        """Die nutzerlokale Variante installiert unter dem expandierten ~/.local.
+
+        Vorbedingung: Attrappen-Runner, ``HOME`` zeigt auf den temporären
+        Ordner. Aktion: ``install_local`` für OpenCode. Erwartung: exakt
+        ``npm install -g @opencode/cli --prefix $HOME/.local`` läuft und
+        danach meldet die frische Probe das Programm als installiert.
+        Fehlerfall: ein unexpandiertes ``~/.local``, ein falsches
+        Verzeichnis oder der globale Befehl ohne ``--prefix``.
+        """
+        calls = []
+
+        def runner(argv, timeout):
+            calls.append(list(argv))
+            if argv[0] == "npm":
+                return 0, "added 1 package"
+            return 0, "opencode v1.2.3"
+
+        expected_prefix = str(self.root / "home" / ".local")
+        with mock.patch.dict(os.environ, {"HOME": str(self.root / "home")}):
+            result = vibe_harness.install_local(
+                "opencode", which=lambda name: None, runner=runner,
+                environ=self.environ)
+
+        expected_command = [
+            "npm", "install", "-g", "@opencode/cli",
+            "--prefix", expected_prefix,
+        ]
+        self.assertIn(expected_command, calls,
+                      "Der nutzerlokale Befehl fehlt exakt: " + repr(calls))
+        self.assertEqual(0, result["code"])
+        self.assertFalse(result["already"])
+        self.assertTrue(result["probe"]["installed"],
+                        "Die erneute Probe meldet OpenCode nicht als "
+                        "installiert: " + repr(result["probe"]))
+        self.assertEqual("ready", result["probe"]["status"])
+        self.assertEqual("1.2.3", result["probe"]["version"])
+
 
 # ===========================================================================
 # Unit-Abnahme (Teil 2): Harness-Schnittstelle für Pi-JSON-Ereignisse

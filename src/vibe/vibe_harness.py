@@ -303,7 +303,10 @@ def probe(name=None, state_dir=None, binary=None, runner=None, timeout=10, envir
 
 
 def setup_plan(name, which=None, npm_prefix=None):
-    """Liefert Einrichtungshinweis und Installationsbefehl als Argumentliste."""
+    """Liefert Einrichtungshinweis und Installationsbefehl als Argumentliste.
+
+    ``npm_prefix`` hängt dem Installationsbefehl ``--prefix <Verzeichnis>`` an.
+    """
     info = definition(name)
     which = which or shutil.which
     installed = bool(which(info["binary"]))
@@ -333,6 +336,8 @@ def install(name, which=None, runner=None, timeout=300, environ=None, npm_prefix
     nicht an den Installer). Bereits installiert (``which(binary)`` oder
     unter ``<HOME>/.local/bin``): kein Befehl, ``already=True``,
     ``output=""``. Danach prüft ``install`` erneut (``already=False``).
+    ``npm_prefix`` wählt eine nutzerlokale Installation
+    (``npm install -g ... --prefix <Verzeichnis>``).
     """
     info = definition(name)
     which = which or shutil.which
@@ -353,6 +358,24 @@ def install(name, which=None, runner=None, timeout=300, environ=None, npm_prefix
         "already": False,
         "probe": probe(name, runner=runner, environ=environ),
     }
+
+
+LOCAL_PREFIX = os.path.join("~", ".local")
+
+
+def install_local(name, which=None, runner=None, timeout=300, environ=None):
+    """Installiert einen Harness nutzerlokal unter ``~/.local``.
+
+    Das Präfix ist fest vorgegeben; Aufrufer übergeben keinen Pfad.
+    """
+    return install(
+        name,
+        which=which,
+        runner=runner,
+        timeout=timeout,
+        environ=environ,
+        npm_prefix=os.path.expanduser(LOCAL_PREFIX),
+    )
 
 
 def status(state_dir, environ=None, runner=None, which=None):

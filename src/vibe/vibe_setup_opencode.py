@@ -19,7 +19,8 @@ Nutzerkonfiguration laufen. ``deps`` darf folgende Schlüssel überschreiben:
 ``probe(name, state_dir)``, ``models_state()``, ``auth_list()``,
 ``vault_key()``, ``vault_entries()``, ``vault_selected()``, ``which(name)``,
 ``harness_selection()``, ``selected_model()``, ``install(name)``,
-``run_command(argv, timeout)``, ``apply_model(model, names)``,
+``install_local(name)``, ``run_command(argv, timeout)``,
+``apply_model(model, names)``,
 ``add_entry(name, provider, secret)``, ``select_entry(name)`` und
 ``provider_catalog()``.
 
@@ -60,6 +61,11 @@ SECRET_FIELD_RE = re.compile(r'(?i)("(?:key|secret|token|api[_-]?key|apikey)"\s*
 SECRET_PREFIX_RE = re.compile(r"\bsk-[A-Za-z0-9._-]{8,}\b")
 SECRET_LONG_RE = re.compile(r"\b[A-Za-z0-9+/=_-]{32,}\b")
 REDACTED = "[entfernt]"
+INSTALL_PERMISSION_RE = re.compile(
+    r"(?i)eacces|permission denied|cannot write|schreibrecht|schreibzugriff"
+)
+INSTALL_PATH_RE = re.compile(r"(?i)npm error\s+path\s+(\S+)")
+INSTALL_ANY_PATH_RE = re.compile(r"(/usr/local\S*)")
 
 PROBE_STATUSES = ("ready", "missing", "timeout", "error", "unknown", "assumed")
 
@@ -104,11 +110,12 @@ STATE_MESSAGES = {
 class SetupOpenCodeError(Exception):
     """Fachlicher Fehler der OpenCode-Einrichtung mit stabilem Code."""
 
-    def __init__(self, status, code, message):
+    def __init__(self, status, code, message, output=""):
         super().__init__(message)
         self.status = status
         self.code = code
         self.message = message
+        self.output = output
 
 
 # ---------- Hilfsfunktionen ----------
@@ -396,6 +403,7 @@ def _resolve_deps(paths, overrides=None):
         return vibe_harness.install(name, npm_prefix=_call(deps["npm_prefix"]))
 
     deps.setdefault("install", _install_default)
+    deps.setdefault("install_local", vibe_harness.install_local)
     deps.setdefault("harness_selection", lambda: _harness_selection_default(paths))
     deps.setdefault("auth_list", lambda: _auth_list_default(deps))
     deps.setdefault("vault_entries", lambda: vibe_keys.list_entries(paths.state))
@@ -938,6 +946,38 @@ def _require_consent(body):
         )
 
 
+def _install_failure_message(code, output):
+    """Übersetzt eine gescheiterte Installation in eine verständliche Ursache.
+
+    Der Exit-Code entscheidet über den Status. Bei Schreibrechtsfehlern
+    (EACCES) nennt die npm-Ausgabe (``npm error path …`` oder ein
+    ``/usr/local…`` Pfad) das nicht beschreibbare Zielverzeichnis.
+    """
+    text = _text(output)
+    if INSTALL_PERMISSION_RE.search(text):
+        match = INSTALL_PATH_RE.search(text) or INSTALL_ANY_PATH_RE.search(text)
+        path = match.group(1).rstrip(".,'\"") if match else ""
+        cause = "Keine Schreibrechte"
+        if path:
+            cause += " auf " + path
+        return "Installation fehlgeschlagen (Exit " + str(code) + "): " + cause + "."
+    return "Installation fehlgeschlagen (Exit " + str(code) + ")."
+
+
+def _require_npm(resolved_deps):
+    """Prüft, dass npm installiert ist; ohne npm läuft kein Installationsbefehl."""
+    try:
+        npm = bool(_call(resolved_deps["which"], "npm"))
+    except Exception:  # pylint: disable=broad-exception-caught
+        npm = False
+    if not npm:
+        raise SetupOpenCodeError(
+            400,
+            "npm_missing",
+            "npm ist nicht installiert. Installiere OpenCode als Systempaket.",
+        )
+
+
 def _prepend_user_bin(prefix):
     """Stellt ``<prefix>/bin`` idempotent an den Anfang des Server-PATH."""
     try:
@@ -951,22 +991,19 @@ def _prepend_user_bin(prefix):
         return
 
 
-def _action_install(paths, resolved_deps, body):
+def _require_install_access(body, resolved_deps):
+    """Zustimmung und npm-Check für beide Installationsvarianten."""
     _require_consent(body)
-    try:
-        npm = bool(_call(resolved_deps["which"], "npm"))
-    except Exception:  # pylint: disable=broad-exception-caught
-        npm = False
-    if not npm:
-        raise SetupOpenCodeError(
-            400,
-            "npm_missing",
-            "npm ist nicht installiert. Installiere OpenCode als Systempaket.",
-        )
-    result = _call(resolved_deps["install"], HARNESS_ID)
+    _require_npm(resolved_deps)
+
+
+def _run_install(name, paths, resolved_deps, installer):
+    """Führt eine Installation aus; nur Exit 0 gilt als Erfolg."""
+    result = _call(installer, HARNESS_ID)
     if not isinstance(result, dict):
         result = {}
     code = result.get("code")
+    output = _short(result.get("output"), OUTPUT_LIMIT)
     if code == 0 and not result.get("already") and "npm_prefix" in resolved_deps:
         try:
             npm_prefix = _call(resolved_deps["npm_prefix"])
@@ -974,19 +1011,30 @@ def _action_install(paths, resolved_deps, body):
             npm_prefix = None
         if npm_prefix:
             _prepend_user_bin(npm_prefix)
-    if result.get("already"):
-        message = "OpenCode ist bereits installiert."
-    elif code == 0:
-        message = "OpenCode wurde installiert."
+    if code == 0:
+        message = (
+            "OpenCode ist bereits installiert."
+            if result.get("already")
+            else "OpenCode wurde installiert."
+        )
     else:
-        message = "Installation fehlgeschlagen (Exit " + str(code) + ")."
-    return _success(
-        "install",
-        paths,
-        resolved_deps,
-        message,
-        {"output": _short(result.get("output"), OUTPUT_LIMIT)},
-    )
+        # Der Exit-Code geht vor ``already``: eine gescheiterte Installation
+        # ist nie ein Erfolg. Ohne Installer-Ausgabe dient die Meldung
+        # (mit Exit-Code) als Originaltext.
+        message = _install_failure_message(code, output)
+        raise SetupOpenCodeError(500, "install_failed", message, output or message)
+    return _success(name, paths, resolved_deps, message, {"output": output})
+
+
+def _action_install(paths, resolved_deps, body):
+    _require_install_access(body, resolved_deps)
+    return _run_install("install", paths, resolved_deps, resolved_deps["install"])
+
+
+def _action_install_local(paths, resolved_deps, body):
+    """Nutzerlokale Installation ohne Systemrechte (``--prefix ~/.local``)."""
+    _require_install_access(body, resolved_deps)
+    return _run_install("install_local", paths, resolved_deps, resolved_deps["install_local"])
 
 
 def _action_add_key(paths, resolved_deps, body):
@@ -1207,6 +1255,7 @@ def _action_test_request(paths, resolved_deps, body):
 
 _ACTIONS = {
     "install": _action_install,
+    "install_local": _action_install_local,
     "add_key": _action_add_key,
     "create_vault_key": _action_create_vault_key,
     "select_key": _action_select_key,
