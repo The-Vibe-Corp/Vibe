@@ -329,7 +329,6 @@ export const de2 = {
 "Grenzen für Agentenläufe festlegen.": "Grenzen für Agentenläufe festlegen.",
 "Qualitäts-Schranken global und je Projekt setzen.": "Qualitäts-Schranken global und je Projekt setzen.",
 "Umgebung prüfen und Dienste wie Emulator oder Server steuern.": "Umgebung prüfen und Dienste wie Emulator oder Server steuern.",
-"Sandbox-Optionen für Projekte anzeigen.": "Sandbox-Optionen für Projekte anzeigen.",
 "Arbeitspakete nach Wichtigkeit sortieren.": "Arbeitspakete nach Wichtigkeit sortieren.",
 "Run-Register ansehen und bereinigen.": "Run-Register ansehen und bereinigen.",
 "Dieser Bereich wird gerade aufgebaut. Deine Projekte und Arbeitspakete sind sicher — nichts geht verloren.": "Dieser Bereich wird gerade aufgebaut. Deine Projekte und Arbeitspakete sind sicher — nichts geht verloren.",
