@@ -56,7 +56,43 @@ printf 'unerwarteter Aufruf: %s\\n' "$*" >&2
 exit 2
 """
 
+# Die npm-Attrappe protokolliert ihre Argumente in ``npm.argv.log``. Liegt
+# der Marker ``npm.fail`` daneben, scheitert der globale Lauf mit EACCES auf
+# /usr/local (Exit 13); nur ein Lauf mit ``--prefix`` (nutzerlokale Variante)
+# erzeugt dann das Programm. Der Marker ``npm.fail-empty`` lässt den
+# globalen Lauf stattdessen stumm mit Exit 13 enden (keine Ausgabe). Ohne
+# Marker verhält sich die Attrappe wie bisher: Erfolg und Programm im PATH.
+# Das Programm landet in der Attrappe immer im PATH-Verzeichnis, damit die
+# Probe es findet.
 FAKE_NPM = """#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "$VIBE_FAKE_OC_BIN/npm.argv.log"
+if [ -f "$VIBE_FAKE_OC_BIN/npm.fail-empty" ]; then
+  for arg in "$@"; do
+    if [ "$arg" = "--prefix" ]; then
+      cp "$VIBE_FAKE_OC_TEMPLATE" "$VIBE_FAKE_OC_BIN/opencode"
+      chmod 755 "$VIBE_FAKE_OC_BIN/opencode"
+      printf 'added 1 package (prefix)\\n'
+      exit 0
+    fi
+  done
+  exit 13
+fi
+if [ -f "$VIBE_FAKE_OC_BIN/npm.fail" ]; then
+  for arg in "$@"; do
+    if [ "$arg" = "--prefix" ]; then
+      cp "$VIBE_FAKE_OC_TEMPLATE" "$VIBE_FAKE_OC_BIN/opencode"
+      chmod 755 "$VIBE_FAKE_OC_BIN/opencode"
+      printf 'added 1 package (prefix)\\n'
+      exit 0
+    fi
+  done
+  printf "npm error code EACCES\\n" >&2
+  printf "npm error syscall mkdir\\n" >&2
+  printf "npm error path /usr/local/lib/node_modules/@opencode/cli\\n" >&2
+  printf "npm error errno -13\\n" >&2
+  printf "npm error EACCES: permission denied, mkdir '/usr/local/lib/node_modules/@opencode/cli'\\n" >&2
+  exit 13
+fi
 cp "$VIBE_FAKE_OC_TEMPLATE" "$VIBE_FAKE_OC_BIN/opencode"
 chmod 755 "$VIBE_FAKE_OC_BIN/opencode"
 printf 'added 1 package\\n'
@@ -178,6 +214,9 @@ class OpencodeApiTest(unittest.TestCase):
     def setUp(self):
         # Jeder Fall beginnt ohne opencode, ohne Fortschritt und ohne Tresor.
         (self.fakebin / "opencode").unlink(missing_ok=True)
+        (self.fakebin / "npm.fail").unlink(missing_ok=True)
+        (self.fakebin / "npm.fail-empty").unlink(missing_ok=True)
+        (self.fakebin / "npm.argv.log").unlink(missing_ok=True)
         (self.data / "setup.json").unlink(missing_ok=True)
         (self.toolchain / "keys.json").unlink(missing_ok=True)
         (self.toolchain / "teams.json").unlink(missing_ok=True)
@@ -450,6 +489,117 @@ class OpencodeApiTest(unittest.TestCase):
         self.assertEqual(FAKE_VERSION, after["opencode"]["version"])
         self.assertTrue(after["opencode"]["installed"])
         self.assertNotIn(FAKE_SECRET, json.dumps(after, ensure_ascii=False))
+
+    def test_failed_install_is_an_error_with_cause_and_original_output(self):
+        """Vorbedingung: npm-Attrappe scheitert global mit EACCES (Exit 13).
+
+        Aktion: ``install`` mit Zustimmung, dann GET. Erwartung: kein
+        Erfolg (HTTP >= 400, ``ok: false``) mit dem stabilen Code
+        ``install_failed``; die Antwort nennt die verständliche Ursache
+        (Schreibrechte auf /usr/local), den Exit-Code und die
+        Originalausgabe nicht leer; das folgende GET bleibt in Zustand A,
+        weil OpenCode nicht installiert ist. Fehlerfall: „Installation
+        abgeschlossen“ trotz Exit != 0 oder eine leere Originalmeldung.
+        Die rohe Attrappen-Ausgabe enthält die menschlichen Worte
+        „Schreibrecht“/„write permission“ bewusst nicht, sodass ihr
+        Auftreten in der Antwort eine echte Übersetzung beweist.
+        """
+        (self.fakebin / "npm.fail").write_text("fail\n", encoding="utf-8")
+
+        status, body = self.request(
+            "POST", "/api/setup/opencode",
+            {"action": "install", "consent": True},
+        )
+
+        self.assertGreaterEqual(status, 400, body)
+        payload = json.loads(body)
+        self.assertFalse(payload["ok"], body)
+        self.assertEqual("install_failed", self.error(body)["code"], body)
+        self.assertRegex(
+            body, r"(?i)schreibrecht|schreibzugriff|write permission|cannot write")
+        self.assertIn("/usr/local", body)
+        self.assertIn("EACCES", body)
+        self.assertIn("/usr/local/lib/node_modules", body)
+        self.assertIn("13", body)
+        self.assertFalse((self.fakebin / "opencode").exists(),
+                         "Trotz gescheiterter Installation liegt ein Programm da")
+
+        after = self.get_state()
+        self.assertEqual("A", after["state"], json.dumps(after, ensure_ascii=False))
+        self.assertFalse(after["opencode"]["installed"])
+
+    def test_failed_install_with_empty_output_still_returns_original_text(self):
+        """Vorbedingung: npm-Attrappe scheitert stumm mit Exit 13.
+
+        Aktion: ``install`` mit Zustimmung, dann GET. Erwartung: die
+        Fehlerantwort ist ``install_failed`` und trägt in ``output``
+        eine nicht leere Originalmeldung mit dem Exit-Code, obwohl der
+        Installer keine Ausgabe erzeugt hat; das folgende GET bleibt in
+        Zustand A. Fehlerfall: fehlendes oder leeres ``output`` und
+        damit eine leere „Original message“.
+        """
+        (self.fakebin / "npm.fail-empty").write_text("fail\n", encoding="utf-8")
+
+        status, body = self.request(
+            "POST", "/api/setup/opencode",
+            {"action": "install", "consent": True},
+        )
+
+        self.assertGreaterEqual(status, 400, body)
+        payload = json.loads(body)
+        self.assertFalse(payload["ok"], body)
+        self.assertEqual("install_failed", self.error(body)["code"], body)
+        output = payload.get("output") or ""
+        self.assertTrue(output.strip(),
+                        "Die Originalmeldung fehlt in der Fehlerantwort: " + body)
+        self.assertIn("13", output)
+
+        after = self.get_state()
+        self.assertEqual("A", after["state"], json.dumps(after, ensure_ascii=False))
+        self.assertFalse(after["opencode"]["installed"])
+
+    def test_local_install_variant_uses_the_user_prefix_and_installs(self):
+        """Vorbedingung: global scheitert npm mit EACCES, lokal gelingt es.
+
+        Aktion: ``install_local`` mit Zustimmung, dann GET. Erwartung: die
+        Attrappe wird mit ``--prefix`` auf exakt das expandierte
+        Nutzerverzeichnis (``$HOME/.local`` des Servers) aufgerufen und
+        der Zustand wechselt von A nach D (installiert, Zugang fehlt
+        weiterhin). Fehlerfall: die lokale Variante läuft ohne
+        ``--prefix`` oder installiert nicht.
+        """
+        (self.fakebin / "npm.fail").write_text("fail\n", encoding="utf-8")
+
+        status, body = self.request(
+            "POST", "/api/setup/opencode",
+            {"action": "install_local", "consent": True},
+        )
+        self.assertEqual(200, status, body)
+        self.assertTrue(json.loads(body)["ok"], body)
+        self.assertTrue((self.fakebin / "opencode").exists(),
+                        "Die lokale Attrappen-Installation fehlt")
+
+        argv_log = (self.fakebin / "npm.argv.log").read_text(encoding="utf-8")
+        self.assertIn("--prefix", argv_log, argv_log)
+        # Nicht die letzte Zeile ist maßgeblich: Nach einer frischen
+        # Installation probt B3 den Prefix noch einmal ("npm config get
+        # prefix"). Gesucht wird daher in allen Zeilen diejenige, die
+        # "--prefix" trägt — der lokale Installaufruf.
+        prefixed_calls = [
+            line.split() for line in argv_log.strip().splitlines()
+            if "--prefix" in line.split()
+        ]
+        self.assertTrue(prefixed_calls, argv_log)
+        call = prefixed_calls[-1]
+        prefix = call[call.index("--prefix") + 1]
+        self.assertEqual(str(self.home / ".local"), prefix,
+                         "Kein expandiertes Nutzerverzeichnis als prefix: "
+                         + repr(prefix) + " in " + argv_log)
+
+        after = self.get_state()
+        self.assertEqual("D", after["state"], json.dumps(after, ensure_ascii=False))
+        self.assertTrue(after["opencode"]["installed"])
+        self.assertEqual(FAKE_VERSION, after["opencode"]["version"])
 
 
 if __name__ == "__main__":

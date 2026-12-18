@@ -340,6 +340,18 @@ MESSAGES = {
         "check_failed": "Prüfung fehlgeschlagen: {label} -> {hint}",
         "incomplete": "Unvollständig: folgende Werkzeuge fehlen noch: {names}",
         "incomplete_hint": "Bitte die Hinweise oben befolgen und den Setup erneut ausführen.",
+        "incomplete_harness_warning": (
+            "Hinweis: Diese Harness-Werkzeuge fehlen noch: {names}; das Dashboard "
+            "startet trotzdem. Der Setup-Assistent kann OpenCode später installieren."
+        ),
+        "npm_prefix_note": (
+            "Hinweis: Der globale npm-Prefix ist nicht beschreibbar; OpenCode wird "
+            "nutzerlokal unter {path} installiert."
+        ),
+        "npm_prefix_prompt": "OpenCode nutzerlokal unter {path} installieren? [j/N]: ",
+        "npm_prefix_declined": (
+            "Nutzerlokale Installation abgelehnt; die npm-Werkzeuge werden nicht installiert."
+        ),
         "skipped_deps": "Hinweis: Werkzeuge übersprungen (--skip-deps): {names}",
         "completion": "Fertig. Vibe ist eingerichtet.",
         "next_steps": "Nächste Schritte: vibe list | vibe doctor | vibe ui",
@@ -572,6 +584,18 @@ MESSAGES = {
         "check_failed": "Check failed: {label} -> {hint}",
         "incomplete": "Incomplete: these tools are still missing: {names}",
         "incomplete_hint": "Follow the notes above and run the setup again.",
+        "incomplete_harness_warning": (
+            "Note: these harness tools are still missing: {names}; the dashboard "
+            "starts anyway. The setup assistant can install OpenCode later."
+        ),
+        "npm_prefix_note": (
+            "Note: the global npm prefix is not writable; OpenCode is installed for "
+            "this user under {path}."
+        ),
+        "npm_prefix_prompt": "Install OpenCode for this user under {path}? [y/N]: ",
+        "npm_prefix_declined": (
+            "User-local installation declined; the npm tools are not installed."
+        ),
         "skipped_deps": "Note: tools skipped (--skip-deps): {names}",
         "completion": "Done. Vibe is set up.",
         "next_steps": "Next steps: vibe list | vibe doctor | vibe ui",
@@ -1057,12 +1081,13 @@ def privilege_prefix(info, is_root, has_sudo):
     return ["sudo"] if has_sudo else None
 
 
-def install_commands(info, names, prefix):
+def install_commands(info, names, prefix, npm_prefix=None):
     """Baut Argumentlisten für die fehlenden Werkzeuge; niemals eine Shellzeile.
 
     Das Präfix gilt nur für Systempakete. npm-Werkzeuge werden als normaler
     Benutzer installiert und erhalten daher nie das Privileg-Präfix, auch
-    wenn ``prefix`` None ist (GH-334).
+    wenn ``prefix`` None ist (GH-334). ``npm_prefix`` ergänzt bei npm-Befehlen
+    das nutzerlokale Ziel (``--prefix``).
     """
     if not names:
         return []
@@ -1091,10 +1116,66 @@ def install_commands(info, names, prefix):
                 else:
                     commands.append(prefix + [manager, "install", "-y"] + packages)
     if "opencode" in names and info.get("npm_available"):
-        commands.append(["npm", "install", "-g", OPENCODE_NPM_PACKAGE])
+        command = ["npm", "install", "-g", OPENCODE_NPM_PACKAGE]
+        if npm_prefix:
+            command += ["--prefix", str(npm_prefix)]
+        commands.append(command)
     if "pi" in names and info.get("npm_available"):
-        commands.append(["npm", "install", "-g", "--ignore-scripts", PI_NPM_PACKAGE])
+        command = ["npm", "install", "-g", "--ignore-scripts", PI_NPM_PACKAGE]
+        if npm_prefix:
+            command += ["--prefix", str(npm_prefix)]
+        commands.append(command)
     return commands
+
+
+def _dependency_which(which, home):
+    """Ergänzt die injizierte PATH-Suche um ``<home>/.local/bin``.
+
+    Nur die Werkzeugprüfung nutzt diese Sicht; die Plattform- und
+    sudo-Erkennung bleibt bei der übergebenen Suche.
+    """
+
+    def lookup(name):
+        found = which(name)
+        if found:
+            return found
+        if home is None:
+            return None
+        candidate = Path(home) / ".local" / "bin" / str(name)
+        if candidate.is_file() and os.access(str(candidate), os.X_OK):
+            return str(candidate)
+        return None
+
+    return lookup
+
+
+def _npm_prefix_runner(runner):
+    """Passt ``subprocess.run`` auf ``(argv, timeout) -> (code, output)`` an."""
+
+    def run(argv, timeout=None):
+        try:
+            completed = runner(
+                list(argv), capture_output=True, text=True, timeout=timeout or 60
+            )
+        except (OSError, subprocess.SubprocessError):
+            return 1, ""
+        code = getattr(completed, "returncode", 1)
+        output = (getattr(completed, "stdout", "") or "") + (
+            getattr(completed, "stderr", "") or ""
+        )
+        return code, output
+
+    return run
+
+
+def _prepend_user_bin(environ, prefix):
+    """Stellt ``<prefix>/bin`` an den Anfang von ``PATH`` (idempotent)."""
+    entry = str(Path(prefix) / "bin")
+    current = environ.get("PATH") or ""
+    parts = [part for part in current.split(os.pathsep) if part]
+    if parts[:1] == [entry]:
+        return
+    environ["PATH"] = os.pathsep.join([entry] + [part for part in parts if part != entry])
 
 
 def _prod_config(environ=None):
@@ -2616,7 +2697,9 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
         for line in guide_output:
             output(line)
 
-    report = dependency_report(info, which, harness=chosen_harness, translator=tr)
+    report = dependency_report(
+        info, _dependency_which(which, home), harness=chosen_harness, translator=tr
+    )
     missing = [item for item in report if item["required"] and not item["present"]]
     output(tr("tools_header"))
     for item in report:
@@ -2626,12 +2709,25 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
             output(tr("tool_hint", hint=item["hint"]))
     installable = [item["name"] for item in missing if item["installable"]]
 
+    # GH-366: Ist der globale npm-Prefix nicht beschreibbar, bietet der Setup
+    # die nutzerlokale Installation an. Die Abfrage ist rein lesend und läuft
+    # nur, wenn ein npm-installierbares Harness-Werkzeug fehlt.
+    npm_prefix = None
+    if not options.skip_deps and any(name in ("opencode", "pi") for name in installable):
+        npm_prefix = vibe_harness.user_npm_prefix(
+            runner=_npm_prefix_runner(runner), environ=environ
+        )
+    if npm_prefix:
+        output(tr("npm_prefix_note", path=npm_prefix))
+
     # GH-296: Auch ohne Zustimmung zur Installation zeigt der Setup den
     # kopierbaren Sammelbefehl der fehlenden Werkzeuge (OS-spezifisch).
     command_prefix = privilege_prefix(info, is_root, has_sudo)
-    display_commands = install_commands(info, installable, command_prefix)
+    display_commands = install_commands(
+        info, installable, command_prefix, npm_prefix=npm_prefix
+    )
     if installable and not display_commands and not options.skip_deps:
-        display_commands = install_commands(info, installable, [])
+        display_commands = install_commands(info, installable, [], npm_prefix=npm_prefix)
         if display_commands:
             output(tr("install_commands_no_privileges"))
     if display_commands:
@@ -2657,7 +2753,7 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
         except SetupError as error:
             output(tr("error", text=str(error)))
             return 1
-        harness_plan = vibe_harness.setup_plan(chosen_harness)
+        harness_plan = vibe_harness.setup_plan(chosen_harness, npm_prefix=npm_prefix)
         output(tr("dry_run_harness_hint", hint=harness_plan["hint"]))
         output(tr("dry_run_harness_official", official=harness_plan["official"]))
         if harness_plan["install_command"]:
@@ -2705,8 +2801,23 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
             answer = input_fn(tr("install_deps_prompt")).strip().lower()
             do_install = answer.startswith("j") or answer.startswith("y")
         if do_install:
-            commands = install_commands(info, installable, command_prefix)
-            if not commands:
+            npm_declined = False
+            if npm_prefix and interactive and not options.yes and not options.install_deps:
+                answer = input_fn(tr("npm_prefix_prompt", path=npm_prefix)).strip().lower()
+                if not (answer.startswith("j") or answer.startswith("y")):
+                    output(tr("npm_prefix_declined"))
+                    npm_declined = True
+            commands = install_commands(
+                info,
+                installable,
+                command_prefix,
+                npm_prefix=npm_prefix if not npm_declined else None,
+            )
+            if npm_declined:
+                commands = [
+                    command for command in commands if command[:2] != ["npm", "install"]
+                ]
+            if not commands and not npm_declined:
                 output(tr("no_privileges"))
             for command in commands:
                 output(tr("executing", command=" ".join(command)))
@@ -2734,6 +2845,12 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
                     else:
                         output(tr("command_failed", program=command[0], code=completed.returncode))
                     dependency_failed = True
+                elif (
+                    npm_prefix
+                    and not npm_declined
+                    and command[:2] == ["npm", "install"]
+                ):
+                    _prepend_user_bin(environ, npm_prefix)
 
     files = None
     launcher = None
@@ -2840,15 +2957,29 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
         if not check["ok"]:
             output(tr("check_failed", label=check["label"], hint=check["hint"]))
 
-    report = dependency_report(info, which, harness=chosen_harness, translator=tr)
+    report = dependency_report(
+        info, _dependency_which(which, home), harness=chosen_harness, translator=tr
+    )
     remaining = [item for item in report if item["required"] and not item["present"]]
     # --skip-deps nimmt die Werkzeugprüfung aus dem Lauf heraus; fehlende
     # Werkzeuge werden weiterhin gemeldet, sollen den Setup aber nicht als
     # unvollständig markieren (B17: isolierte Läufe schalten die Prüfung ab).
+    harness_scoped = {
+        dependency["name"]
+        for dependency in DEPENDENCIES
+        if dependency.get("harnesses") and dependency["name"] in ("opencode", "pi")
+    }
+    remaining_names = {item["name"] for item in remaining}
     if (remaining or dependency_failed) and not options.skip_deps:
-        output(tr("incomplete", names=", ".join(item["name"] for item in remaining)))
-        output(tr("incomplete_hint"))
-        return 2
+        # GH-366: Fehlt nur der Harness, startet das Dashboard trotzdem; der
+        # Setup-Assistent kann OpenCode später nachinstallieren. Systemwerkzeuge
+        # und fehlgeschlagene Installationen bleiben ein harter Abbruch.
+        if remaining and not dependency_failed and remaining_names <= harness_scoped:
+            output(tr("incomplete_harness_warning", names=", ".join(sorted(remaining_names))))
+        else:
+            output(tr("incomplete", names=", ".join(item["name"] for item in remaining)))
+            output(tr("incomplete_hint"))
+            return 2
     if remaining and options.skip_deps:
         output(tr("skipped_deps", names=", ".join(item["name"] for item in remaining)))
     output(tr("completion"))

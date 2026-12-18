@@ -19,6 +19,72 @@
    "grund": "B5: Die Übergangskarte leitet Paketbefehle aus einer Zuordnung je Prüfschlüssel und Betriebssystem ab, statt unbekannte Doctor-Schlüssel als Paketnamen an den Paketmanager zu geben. src/vibe/vibe_distro.py ergänzt sudo_available (nur Anwesenheitsprüfung, außerhalb von Linux wahr) und pip_install_command (ohne sudo nutzerlokal mit --user). src/vibe/vibe_guides.py führt Python-Pakete über pip, python3 als Systempaket, interne Schlüssel über die Remediation ihrer Doctor-Prüfung und trägt je Befehl einen Hinweis (note); card() reicht die Doctor-Einträge durch. src/vibe/vibe_cli.py baut die cryptography-Abhilfe über dieselbe pip-Funktion, damit Detailzeile und Übergang übereinstimmen. bin/web/nova-setup.js rendert den optionalen Hinweis. Die Hinweise (note) folgen der Kartensprache (de/en, Fallback de); card() reicht die Sprache durch. docs/features/B5-systemcheck-paketbefehle.md beschreibt die Zuordnung. Größe und SHA-256 der geänderten Programmdateien wurden aktualisiert."
   },
   {
+   "arbeitspaket": "B4",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "src/vibe/vibe_harness.py",
+    "src/vibe/vibe_setup_opencode.py",
+    "src/vibe/vibe_web.py",
+    "tests/unit/test_setup_opencode.py",
+    "tests/unit/test_setup_opencode_api.py",
+    "tests/browser/test_setup_ui.py",
+    "tests/unit/test_harness.py",
+    "docs/import-manifest.json",
+    "docs/features/B4-install-erfolg-trotz-fehler.md",
+    "docs/features/B4.md",
+    "docs/features/README.md",
+    "docs/features/current/ui-shell.md",
+    "docs/handbuch.md",
+    "docs/OPENCODE.md",
+    "docs/INSTALLATION.md",
+    "docs/baseline.md"
+   ],
+   "datum": "2026-12-18",
+   "grund": "B4: Eine gescheiterte OpenCode-Installation (Exit != 0) ist jetzt ein SetupOpenCodeError install_failed mit HTTP 500, verständlicher Ursache (z. B. Schreibrechte auf /usr/local) und der Originalausgabe des Installers im Feld output; die Web-Schicht reicht output in der Fehlerantwort durch. Neue Aktion install_local installiert ohne Systemrechte mit npm --prefix ~/.local (vibe_harness.install_local, serverseitig festes Präfix) und meldet Erfolg wie install. Die Oberfläche zeigt bei Fehlern keine Erfolgsmeldung, sondern Ursache und gefüllte Originalmeldung, und bietet die nutzerlokale Variante mit Zustimmung an. Größe und SHA-256 der geänderten Programmdateien wurden aktualisiert. Review-Auflagen: Exit-Code geht vor already, leere Installerausgabe trägt die Fehlermeldung mit Exit-Code als Originaltext, Pfaderkennung funktioniert auch in einzeiliger Harness-Ausgabe, selectStep setzt auch die lokale Zustimmung zurück, und die Anwenderdokumentation nennt die nutzerlokale Variante."
+  },
+  {
+   "arbeitspaket": "B3",
+   "dateien": [
+    "scripts/setup-vibe.py",
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_harness.py",
+    "src/vibe/vibe_setup_opencode.py",
+    "tests/unit/test_harness.py",
+    "tests/unit/test_opencode_adapter.py",
+    "tests/unit/test_setup_opencode.py",
+    "tests/unit/test_setup_systemcheck.py",
+    "tests/unit/test_setup_vibe.py",
+    "tests/unit/test_sandbox.py",
+    "docs/features/current/install-release.md",
+    "docs/features/B3.md",
+    "docs/features/README.md",
+    "README.md",
+    "docs/OPENCODE.md",
+    "docs/INSTALLATION.md",
+    "docs/handbuch.md",
+    "docs/known-issues.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-18",
+   "grund": "B3 (GH-366): Der Installer bricht ohne schreibbaren globalen npm-Prefix nicht mehr mit Exit 2 ab. Bei nicht beschreibbarem globalem Prefix bietet er mit Zustimmung npm install -g ... --prefix ~/.local an (--yes/--install-deps gelten als Zustimmung); abgelehnt werden nur die npm-Werkzeuge uebersprungen. Fehlt nur ein Harness-Werkzeug (opencode/pi), startet das Dashboard trotzdem mit Warnung und Exit 0, da der Setup-Assistent OpenCode nachinstallieren kann. Harness-Erkennung, Doctor und Assistent beruecksichtigen ~/.local/bin. Installationsdokumentation (README, OPENCODE, INSTALLATION, handbuch) nennt den nutzerlokalen Pfad. setup_plan prueft weiterhin nur den uebergebenen which, damit die Harness-Tests unabhaengig von einem lokal installierten Binary bleiben. Review-Runde 2: Der Assistent stellt nach frischer nutzerlokaler Installation <prefix>/bin an den Anfang des Server-PATH, die Installationsansicht fragt den npm-Prefix nur solange OpenCode fehlt, und vibe doctor nennt die --prefix-Abhilfe, wenn der globale Prefix nicht beschreibbar ist; betroffen sind vibe_cli, vibe_setup_opencode und die zugehoerigen Tests (einschliesslich Hermetik-Patches ohne echte npm-Prozesse). Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "B15",
+   "dateien": [
+    "bin/web/nova-project-verify.js",
+    "tests/browser/test_verify_scripts_ui.py",
+    "docs/features/B15.md",
+    "docs/features/current/verification.md",
+    "docs/features/README.md",
+    "docs/handbuch.md",
+    "docs/reviews/B15-test-agent-report.md",
+    "docs/import-manifest.json",
+    "docs/reviews/B15-review-1.md"
+   ],
+   "datum": "2026-12-17",
+   "grund": "B15 („Go to check commands“ ohne Wirkung): nvpVerifyGoto wartet in bin/web/nova-project-verify.js begrenzt (50 ms Polling, 10 s Deadline) auf die sichtbar gerenderte Verifikationssektion statt auf ein festes 60-ms-Timeout, scrollt sie in den Viewport und öffnet per Klick auf den ersten Bearbeiten-Knopf den Quick-Pruefbefehl-Editor (aside[data-nv-editview]); ein Pending-Flag verhindert Mehrfachausloesung. Beide Sprungknoepfe (Ueberblick-Zustandskarte und Warnbox in den Einstellungen) nutzen denselben Handler. Neue Browser-Tests in tests/browser/test_verify_scripts_ui.py pruefen Scroll-Position und sichtbares Editor-Panel; Groesse und SHA-256 von bin/web/nova-project-verify.js wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-360",
    "dateien": [
     "bin/web/nova-project-status.js",
@@ -3374,9 +3440,9 @@
    "sha256": "d8da48e7631bd4fa4262409defdb8195b4c10e84e8e2a77634060b1c68c961e3"
   },
   {
-   "bytes": 23730,
+   "bytes": 24409,
    "path": "bin/web/nova-project-verify.js",
-   "sha256": "f33f2b145f73644ca6e9fb67b736d67b1a7f24e945551518948d3ab19b5ef275"
+   "sha256": "ca5bd238e8a5918bdede181a30b4522e3e9f5b232429d41cad869fca413a8774"
   },
   {
    "bytes": 41064,
@@ -3404,9 +3470,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 250665,
+   "bytes": 253679,
    "path": "bin/web/nova-setup.js",
-   "sha256": "678f28060a83d0d3963c5085d21e9af41f55a29c745e6d4ab54dc6784949336b"
+   "sha256": "8522e4e31d85788a7b24fff7c2321c5a19b436ff28ff0835c9b0c13b46ed0156"
   },
   {
    "bytes": 40099,
@@ -3439,9 +3505,9 @@
    "sha256": "9f317b2f8adaefc5763a28350baf5ec6f9502886e70133e233ad7a012ed9a881"
   },
   {
-   "bytes": 122492,
+   "bytes": 127880,
    "path": "scripts/setup-vibe.py",
-   "sha256": "5a021dce3eb1287cac2e4722aba3765d15b691190ec06b6573ee5bace818e3a2"
+   "sha256": "829f25afc9d84fd71f93fb7b16e01fce62fe05bb8c5026e015d53abbd0786c60"
   },
   {
    "bytes": 377,
@@ -3484,9 +3550,9 @@
    "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
   },
   {
-   "bytes": 112762,
+   "bytes": 113225,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "8d1a00fa913fa1bc29dc05c4b4103f14b321a3141e70d22fa69aa281b86a53e2"
+   "sha256": "be65fa7669fdbf4bb7600b0ceee044d1d2f1060e4e0f5eb51e81e8ecd29cb19d"
   },
   {
    "bytes": 9915,
@@ -3539,9 +3605,9 @@
    "sha256": "5c4bec9aa2be646ae70bbd8bd70128d6557d02a69f5fa124265e2f2c9d730dbb"
   },
   {
-   "bytes": 28512,
+   "bytes": 31736,
    "path": "src/vibe/vibe_harness.py",
-   "sha256": "a2d32014352b5d39f1394a3d8a795972da62c91afc978a64c60b58a19719d758"
+   "sha256": "dfa5b214c6e87b1be4054f07b03050a9961a581dd44129d3df94ed4e474e6a42"
   },
   {
    "bytes": 24730,
@@ -3649,9 +3715,9 @@
    "sha256": "19af46fed7eb5499a2d1eca53f8abcb330c9ef5c6ed805a9618dfbf5703a65b1"
   },
   {
-   "bytes": 42782,
+   "bytes": 46411,
    "path": "src/vibe/vibe_setup_opencode.py",
-   "sha256": "a8c9e264f55df4d97d368e9c741d94f8cdeff1c0ef3695da260da1332852add7"
+   "sha256": "d9ce7ec5158fc4d19d4e91055e4a1cebe1f0add86f344033d50ad452056b5eb1"
   },
   {
    "bytes": 6517,
@@ -3699,9 +3765,9 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "bytes": 192429,
+   "bytes": 192751,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "acf71408700a101a00b8b8f8229711b458c092b69e92ac61d8048c6b9805d9a5"
+   "sha256": "13359943b70512c3d64041c743d6f26036ca6b6b3cdc59d6f0bb5138c5616689"
   },
   {
    "bytes": 359,

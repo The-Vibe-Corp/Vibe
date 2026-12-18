@@ -178,6 +178,53 @@ class HarnessSetupPlanTest(HarnessFixture):
         self.assertTrue(plan["installed"])
         self.assertEqual(plan["install_command"], [])
 
+    def test_opencode_plan_appends_the_user_prefix_only_when_given(self):
+        prefix = str(self.root / "home" / ".local")
+
+        prefixed = vibe_harness.setup_plan(
+            "opencode", which=lambda name: None, npm_prefix=prefix
+        )
+        plain = vibe_harness.setup_plan("opencode", which=lambda name: None)
+
+        self.assertEqual(
+            prefixed["install_command"],
+            ["npm", "install", "-g", "@opencode/cli", "--prefix", prefix],
+        )
+        self.assertEqual(
+            plain["install_command"], ["npm", "install", "-g", "@opencode/cli"]
+        )
+
+    def test_pi_plan_appends_the_user_prefix_only_when_given(self):
+        prefix = str(self.root / "home" / ".local")
+
+        prefixed = vibe_harness.setup_plan("pi", which=lambda name: None, npm_prefix=prefix)
+        plain = vibe_harness.setup_plan("pi", which=lambda name: None)
+
+        self.assertEqual(
+            prefixed["install_command"],
+            [
+                "npm", "install", "-g", "--ignore-scripts",
+                "@earendil-works/pi-coding-agent", "--prefix", prefix,
+            ],
+        )
+        self.assertEqual(
+            plain["install_command"],
+            [
+                "npm", "install", "-g", "--ignore-scripts",
+                "@earendil-works/pi-coding-agent",
+            ],
+        )
+
+    def test_no_prefix_is_appended_when_the_harness_is_already_installed(self):
+        plan = vibe_harness.setup_plan(
+            "opencode",
+            which=lambda name: "/usr/bin/" + name,
+            npm_prefix=str(self.root / "home" / ".local"),
+        )
+
+        self.assertTrue(plan["installed"])
+        self.assertEqual(plan["install_command"], [])
+
     def test_status_reports_selected_harness_and_both_entries(self):
         write_fake(self.fakebin, "pi", HARNESS_FAKE_PI)
         write_fake(self.fakebin, "opencode", FAKE_OPENCODE)
@@ -572,6 +619,202 @@ class HarnessInstallTest(unittest.TestCase):
             vibe_harness.install(
                 "unbekannt", which=lambda name: None,
                 environ=self.environ)
+
+    def test_user_local_prefix_is_home_dot_local(self):
+        home = self.root / "home"
+
+        result = vibe_harness.user_local_prefix(environ={"HOME": str(home)})
+
+        self.assertEqual(result, home / ".local")
+
+    def test_user_npm_prefix_is_none_when_the_global_prefix_is_writable(self):
+        writable = self.root / "writable-prefix"
+        writable.mkdir()
+        calls = []
+
+        def runner(argv, timeout=None):
+            calls.append(list(argv))
+            return 0, str(writable) + "\n"
+
+        result = vibe_harness.user_npm_prefix(
+            runner=runner, environ={"HOME": str(self.root / "home")}
+        )
+
+        self.assertIsNone(result)
+        self.assertEqual(calls, [["npm", "config", "get", "prefix"]])
+
+    def test_user_npm_prefix_is_the_local_dir_when_the_global_prefix_is_unwritable(self):
+        missing_prefix = self.root / "system" / "lib" / "node_modules"
+        home = self.root / "home"
+        self.assertFalse(missing_prefix.exists())
+
+        def runner(argv, timeout=None):
+            return 0, str(missing_prefix) + "\n"
+
+        result = vibe_harness.user_npm_prefix(
+            runner=runner, environ={"HOME": str(home)}
+        )
+
+        self.assertEqual(result, str(home / ".local"))
+
+    def test_user_npm_prefix_is_none_when_npm_fails_or_prints_nothing(self):
+        scenarios = (
+            ("npm-fehler", lambda argv, timeout=None: (1, "boom")),
+            ("leere-ausgabe", lambda argv, timeout=None: (0, "  \n")),
+        )
+        for label, runner in scenarios:
+            with self.subTest(label=label):
+                result = vibe_harness.user_npm_prefix(
+                    runner=runner, environ={"HOME": str(self.root / "home")}
+                )
+
+                self.assertIsNone(result)
+
+    def test_binary_path_prefers_which_over_the_local_bin_dir(self):
+        home = self.root / "home"
+        write_fake(home / ".local" / "bin", "opencode", FAKE_OPENCODE)
+
+        result = vibe_harness.binary_path(
+            "opencode",
+            which=lambda name: "/usr/bin/opencode",
+            environ={"HOME": str(home)},
+        )
+
+        self.assertEqual(result, "/usr/bin/opencode")
+
+    def test_binary_path_finds_an_executable_in_the_user_local_bin_dir(self):
+        home = self.root / "home"
+        candidate = write_fake(home / ".local" / "bin", "opencode", FAKE_OPENCODE)
+
+        result = vibe_harness.binary_path(
+            "opencode", which=lambda name: None, environ={"HOME": str(home)}
+        )
+
+        self.assertEqual(result, str(candidate))
+
+    def test_binary_path_ignores_a_non_executable_local_file(self):
+        home = self.root / "home"
+        local_bin = home / ".local" / "bin"
+        local_bin.mkdir(parents=True)
+        (local_bin / "opencode").write_text("kein Programm\n", encoding="utf-8")
+
+        result = vibe_harness.binary_path(
+            "opencode", which=lambda name: None, environ={"HOME": str(home)}
+        )
+
+        self.assertEqual(result, "")
+
+    def test_binary_path_without_home_in_environ_stays_with_which(self):
+        home = self.root / "home"
+        write_fake(home / ".local" / "bin", "opencode", FAKE_OPENCODE)
+
+        with unittest.mock.patch.dict(os.environ, {"HOME": str(home)}):
+            result = vibe_harness.binary_path(
+                "opencode", which=lambda name: None, environ={}
+            )
+
+        self.assertEqual(result, "")
+
+    def test_probe_finds_a_user_local_binary_without_path_entry(self):
+        home = self.root / "home"
+        candidate = home / ".local" / "bin" / "opencode"
+        candidate.parent.mkdir(parents=True)
+        # Absolute Shell statt env-Suche: Der PATH der Probe ist leer.
+        candidate.write_text("#!/bin/bash\n" + FAKE_OPENCODE, encoding="utf-8")
+        candidate.chmod(candidate.stat().st_mode | stat.S_IXUSR)
+        environ = {"PATH": str(self.empty_path), "HOME": str(home)}
+
+        result = vibe_harness.probe("opencode", environ=environ)
+
+        self.assertTrue(result["installed"], result)
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(result["version"], "2.1.4")
+        self.assertEqual(result["binary"], str(candidate))
+
+    def test_probe_without_home_uses_the_bare_binary_name(self):
+        calls = []
+
+        def runner(argv, timeout=None):
+            calls.append(list(argv))
+            return 127, "opencode: command not found"
+
+        result = vibe_harness.probe(
+            "opencode", runner=runner, environ={"PATH": str(self.empty_path)}
+        )
+
+        self.assertFalse(result["installed"])
+        self.assertEqual(calls[0][0], "opencode")
+
+    def test_install_with_user_prefix_runs_prefixed_and_probes_the_local_binary(self):
+        home = self.root / "home"
+        candidate = home / ".local" / "bin" / "pi"
+        prefix = str(home / ".local")
+        environ = {"PATH": str(self.empty_path), "HOME": str(home)}
+        calls = []
+
+        def runner(argv, timeout=None):
+            calls.append(list(argv))
+            if list(argv)[:2] == ["npm", "install"]:
+                write_fake(candidate.parent, "pi", HARNESS_FAKE_PI)
+                return 0, "added 1 package"
+            return 0, "0.72.0"
+
+        result = vibe_harness.install(
+            "pi", which=lambda name: None, runner=runner,
+            environ=environ, npm_prefix=prefix,
+        )
+
+        self.assertEqual(result["code"], 0, result)
+        self.assertIn(
+            [
+                "npm", "install", "-g", "--ignore-scripts",
+                "@earendil-works/pi-coding-agent", "--prefix", prefix,
+            ],
+            calls,
+        )
+        probe_calls = [argv for argv in calls if argv and argv[0] != "npm"]
+        self.assertEqual(probe_calls[0][0], str(candidate))
+        self.assertTrue(result["probe"]["installed"], result["probe"])
+        self.assertEqual(result["probe"]["status"], "ready")
+        self.assertEqual(result["probe"]["version"], "0.72.0")
+
+    def test_10_user_local_install_uses_the_expanded_home_prefix(self):
+        """Die nutzerlokale Variante installiert unter dem expandierten ~/.local.
+
+        Vorbedingung: Attrappen-Runner, ``HOME`` zeigt auf den temporären
+        Ordner. Aktion: ``install_local`` für OpenCode. Erwartung: exakt
+        ``npm install -g @opencode/cli --prefix $HOME/.local`` läuft und
+        danach meldet die frische Probe das Programm als installiert.
+        Fehlerfall: ein unexpandiertes ``~/.local``, ein falsches
+        Verzeichnis oder der globale Befehl ohne ``--prefix``.
+        """
+        calls = []
+
+        def runner(argv, timeout):
+            calls.append(list(argv))
+            if argv[0] == "npm":
+                return 0, "added 1 package"
+            return 0, "opencode v1.2.3"
+
+        expected_prefix = str(self.root / "home" / ".local")
+        with mock.patch.dict(os.environ, {"HOME": str(self.root / "home")}):
+            result = vibe_harness.install_local(
+                "opencode", which=lambda name: None, runner=runner,
+                environ=self.environ)
+
+        expected_command = [
+            "npm", "install", "-g", "@opencode/cli",
+            "--prefix", expected_prefix,
+        ]
+        self.assertIn(expected_command, calls,
+                      "Der nutzerlokale Befehl fehlt exakt: " + repr(calls))
+        self.assertEqual(0, result["code"])
+        self.assertFalse(result["already"])
+        self.assertTrue(result["probe"]["installed"],
+                        "Die erneute Probe meldet OpenCode nicht als "
+                        "installiert: " + repr(result["probe"]))
+        self.assertEqual("ready", result["probe"]["status"])
+        self.assertEqual("1.2.3", result["probe"]["version"])
 
 
 # ===========================================================================
