@@ -237,8 +237,11 @@ def probe(name=None, state_dir=None, binary=None, runner=None, timeout=10, envir
     return result
 
 
-def setup_plan(name, which=None):
-    """Liefert Einrichtungshinweis und Installationsbefehl als Argumentliste."""
+def setup_plan(name, which=None, prefix=None):
+    """Liefert Einrichtungshinweis und Installationsbefehl als Argumentliste.
+
+    ``prefix`` hängt dem Installationsbefehl ``--prefix <Verzeichnis>`` an.
+    """
     info = definition(name)
     which = which or shutil.which
     installed = bool(which(info["binary"]))
@@ -248,6 +251,8 @@ def setup_plan(name, which=None):
         if info["id"] != "opencode":
             command.append("--ignore-scripts")
         command.append(info["npm_package"])
+        if prefix:
+            command.extend(["--prefix", str(prefix)])
     return {
         "harness": info["id"],
         "name": info["name"],
@@ -259,13 +264,14 @@ def setup_plan(name, which=None):
     }
 
 
-def install(name, which=None, runner=None, timeout=300, environ=None):
+def install(name, which=None, runner=None, timeout=300, environ=None, prefix=None):
     """Führt den Registry-Befehl der Installation aus und prüft danach erneut.
 
     Der Befehl kommt nur aus ``setup_plan`` (B18: Aufrufargumente laufen
     nicht an den Installer). Bereits installiert (``which(binary)``): kein
     Befehl, ``already=True``, ``output=""``. Danach prüft ``install``
-    erneut (``already=False``).
+    erneut (``already=False``). ``prefix`` wählt eine nutzerlokale
+    Installation (``npm install -g ... --prefix <Verzeichnis>``).
     """
     info = definition(name)
     which = which or shutil.which
@@ -277,7 +283,7 @@ def install(name, which=None, runner=None, timeout=300, environ=None):
             "already": True,
             "probe": probe(name, runner=runner, environ=environ),
         }
-    plan = setup_plan(name, which=which)
+    plan = setup_plan(name, which=which, prefix=prefix)
     code, output = _run(runner, plan["install_command"], timeout, environ=environ)
     return {
         "harness": info["id"],
@@ -286,6 +292,24 @@ def install(name, which=None, runner=None, timeout=300, environ=None):
         "already": False,
         "probe": probe(name, runner=runner, environ=environ),
     }
+
+
+LOCAL_PREFIX = os.path.join("~", ".local")
+
+
+def install_local(name, which=None, runner=None, timeout=300, environ=None):
+    """Installiert einen Harness nutzerlokal unter ``~/.local``.
+
+    Das Präfix ist fest vorgegeben; Aufrufer übergeben keinen Pfad.
+    """
+    return install(
+        name,
+        which=which,
+        runner=runner,
+        timeout=timeout,
+        environ=environ,
+        prefix=os.path.expanduser(LOCAL_PREFIX),
+    )
 
 
 def status(state_dir, environ=None, runner=None, which=None):

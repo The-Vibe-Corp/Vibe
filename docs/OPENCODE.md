@@ -10,7 +10,7 @@ Install OpenCode with npm:
 npm install -g @opencode/cli
 ```
 
-Alternatively, install the system package provided by your distribution. Check the installed version:
+Alternatively, install the system package provided by your distribution. If the global npm install fails for lack of write permissions (for example on `/usr/local`), the setup assistant offers a user-local install with `npm install -g @opencode/cli --prefix ~/.local`. Check the installed version:
 
 ```bash
 opencode --version

@@ -141,7 +141,7 @@ Der Schritt „OpenCode" erklärt sichtbar, dass Vibe die Arbeit plant, startet 
 
 Der Schritt folgt dem tatsächlichen Zustand:
 
-- **A – nicht installiert:** Ist `npm` vorhanden, bietet „Jetzt installieren" nach einem Zustimmungsdialog `npm install -g @opencode/cli` an. Fehlt `npm`, verweist der Schritt auf die Installation als Systempaket.
+- **A – nicht installiert:** Ist `npm` vorhanden, bietet „Jetzt installieren" nach einem Zustimmungsdialog `npm install -g @opencode/cli` an; scheitert die Installation (z. B. an fehlenden Schreibrechten auf `/usr/local`), zeigt der Schritt Ursache und Originalmeldung und bietet mit „Lokal installieren (nach ~/.local)" die nutzerlokale Variante an. Fehlt `npm`, verweist der Schritt auf die Installation als Systempaket.
 - **B – Version nicht lesbar:** OpenCode antwortet nicht oder liefert keine erkennbare Version. Vibe arbeitet dann nicht damit; „Neu prüfen" wiederholt die Abfrage.
 - **C – neuere Version:** Eine lesbare, aber neuere Version wird mit Hinweis weitergenutzt; „Weiter" bleibt erlaubt.
 - **D – kein Zugang:** Anbieter im durchsuchbaren Explorer auswählen und den API-Schlüssel aus dem Anbieterkonto eingeben. Der Katalog stammt aus OpenCode/models.dev (lokaler Cache mit eingebettetem Fallback); Katalognamen werden nicht übersetzt. Der Schlüssel wird nur im verschlüsselten Tresor gespeichert; „Ich habe noch keinen Schlüssel" erklärt den Weg zu Konto und Schlüssel.
@@ -152,7 +152,7 @@ Fehlermeldungen von OpenCode oder `npm` stehen im Original unter „Originalmeld
 
 ### OpenCode installieren
 
-OpenCode wird über `npm install -g @opencode/cli` installiert. Alternativ ist die Installation als Systempaket über den Paketmanager der Distribution möglich. Die offizielle Anleitung steht unter <https://opencode.ai/docs/>. Ohne lesbare Version arbeitet Vibe nicht mit OpenCode; das betrifft Serverstart, Modellliste und schreibende MCP-Aktionen.
+OpenCode wird über `npm install -g @opencode/cli` installiert; ohne Systemrechte nutzt die nutzerlokale Variante `npm install -g @opencode/cli --prefix ~/.local`. Alternativ ist die Installation als Systempaket über den Paketmanager der Distribution möglich. Die offizielle Anleitung steht unter <https://opencode.ai/docs/>. Ohne lesbare Version arbeitet Vibe nicht mit OpenCode; das betrifft Serverstart, Modellliste und schreibende MCP-Aktionen.
 
 ### Vibe-Agent
 

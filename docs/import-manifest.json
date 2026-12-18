@@ -1,6 +1,30 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "B4",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "src/vibe/vibe_harness.py",
+    "src/vibe/vibe_setup_opencode.py",
+    "src/vibe/vibe_web.py",
+    "tests/unit/test_setup_opencode.py",
+    "tests/unit/test_setup_opencode_api.py",
+    "tests/browser/test_setup_ui.py",
+    "tests/unit/test_harness.py",
+    "docs/import-manifest.json",
+    "docs/features/B4-install-erfolg-trotz-fehler.md",
+    "docs/features/B4.md",
+    "docs/features/README.md",
+    "docs/features/current/ui-shell.md",
+    "docs/handbuch.md",
+    "docs/OPENCODE.md",
+    "docs/INSTALLATION.md",
+    "docs/baseline.md"
+   ],
+   "datum": "2026-12-18",
+   "grund": "B4: Eine gescheiterte OpenCode-Installation (Exit != 0) ist jetzt ein SetupOpenCodeError install_failed mit HTTP 500, verständlicher Ursache (z. B. Schreibrechte auf /usr/local) und der Originalausgabe des Installers im Feld output; die Web-Schicht reicht output in der Fehlerantwort durch. Neue Aktion install_local installiert ohne Systemrechte mit npm --prefix ~/.local (vibe_harness.install_local, serverseitig festes Präfix) und meldet Erfolg wie install. Die Oberfläche zeigt bei Fehlern keine Erfolgsmeldung, sondern Ursache und gefüllte Originalmeldung, und bietet die nutzerlokale Variante mit Zustimmung an. Größe und SHA-256 der geänderten Programmdateien wurden aktualisiert. Review-Auflagen: Exit-Code geht vor already, leere Installerausgabe trägt die Fehlermeldung mit Exit-Code als Originaltext, Pfaderkennung funktioniert auch in einzeiliger Harness-Ausgabe, selectStep setzt auch die lokale Zustimmung zurück, und die Anwenderdokumentation nennt die nutzerlokale Variante."
+  },
+  {
    "arbeitspaket": "GH-360",
    "dateien": [
     "bin/web/nova-project-status.js",
@@ -3386,9 +3410,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 250373,
+   "bytes": 253387,
    "path": "bin/web/nova-setup.js",
-   "sha256": "4d6d17469323e690b001179b1c181a4acdf305a006ad3de17e2ad587ff8f321e"
+   "sha256": "744f50f2cc729979da1b7d85205f8e2da2ab64c08b5006d8dfdc0496b4b6b295"
   },
   {
    "bytes": 40099,
@@ -3521,9 +3545,9 @@
    "sha256": "5c4bec9aa2be646ae70bbd8bd70128d6557d02a69f5fa124265e2f2c9d730dbb"
   },
   {
-   "bytes": 28512,
+   "bytes": 29262,
    "path": "src/vibe/vibe_harness.py",
-   "sha256": "a2d32014352b5d39f1394a3d8a795972da62c91afc978a64c60b58a19719d758"
+   "sha256": "3790f395ff375543d81deee74af12109c949a56091446fb808af4ac1f024ec40"
   },
   {
    "bytes": 24730,
@@ -3631,9 +3655,9 @@
    "sha256": "19af46fed7eb5499a2d1eca53f8abcb330c9ef5c6ed805a9618dfbf5703a65b1"
   },
   {
-   "bytes": 42782,
+   "bytes": 45042,
    "path": "src/vibe/vibe_setup_opencode.py",
-   "sha256": "a8c9e264f55df4d97d368e9c741d94f8cdeff1c0ef3695da260da1332852add7"
+   "sha256": "f5f9312de466023a95842b16dd5ac6a922e174c605e8f94564487b49104f73bc"
   },
   {
    "bytes": 6517,
@@ -3681,9 +3705,9 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "bytes": 192429,
+   "bytes": 192751,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "acf71408700a101a00b8b8f8229711b458c092b69e92ac61d8048c6b9805d9a5"
+   "sha256": "13359943b70512c3d64041c743d6f26036ca6b6b3cdc59d6f0bb5138c5616689"
   },
   {
    "bytes": 359,

@@ -535,6 +535,242 @@ class ActionTest(OpencodeFixture):
         self.assertNotIn("shell", install.calls[0][1])
         self.assertEqual("added 1 package", result["output"])
 
+    def test_install_with_nonzero_exit_fails_with_cause_and_original_output(self):
+        """Vorbedingung: Installer beendet sich mit Exit 13 (EACCES auf /usr/local).
+
+        Aktion: ``install`` mit Zustimmung. Erwartung: der Exit-Code
+        bestimmt den Status, also kein Erfolg und keine Erfolgmeldung,
+        sondern ein ``install_failed``-Fehler mit HTTP-Status >= 400. Die
+        Meldung nennt die verständliche Ursache (Schreibrechte auf
+        ``/usr/local``), enthält den Exit-Code und trägt die
+        Originalausgabe des Installers nicht leer mit sich. Fehlerfall:
+        „Installation abgeschlossen“ trotz Fehler oder eine leere
+        Originalmeldung. Ein generischer Fehler (Exit 1, ENOTFOUND) wird
+        ebenfalls als fehlgeschlagen gemeldet und behält seine Ausgabe.
+        """
+        output = (
+            "npm error code EACCES\n"
+            "npm error syscall mkdir\n"
+            "npm error path /usr/local/lib/node_modules/@opencode/cli\n"
+            "npm error errno -13\n"
+            "npm error EACCES: permission denied, "
+            "mkdir '/usr/local/lib/node_modules/@opencode/cli'"
+        )
+        install = Recorder({"harness": "opencode", "code": 13, "output": output,
+                            "already": False,
+                            "probe": _probe(status="missing", installed=False)})
+
+        with self.assertRaises(vibe_setup_opencode.SetupOpenCodeError) as caught:
+            self.action(
+                "install", {"action": "install", "consent": True},
+                install=install,
+                probe=lambda *a, **k: _probe(status="missing", installed=False),
+            )
+
+        error = caught.exception
+        self.assertEqual("install_failed", _error_code(error))
+        self.assertGreaterEqual(error.status, 400)
+        carried = str(error) + " " + json.dumps(
+            vars(error), ensure_ascii=False, default=str)
+        self.assertIn("EACCES", carried)
+        self.assertIn("/usr/local/lib/node_modules", carried)
+        self.assertIn("13", carried)
+        self.assertRegex(
+            error.message,
+            r"(?i)schreibrecht|schreibzugriff|write permission|cannot write",
+        )
+        self.assertIn("/usr/local", error.message)
+        self.assertNotIn("Installation abgeschlossen", error.message)
+        self.assertNotIn("OpenCode wurde installiert", error.message)
+
+        generic = Recorder({"harness": "opencode", "code": 1,
+                            "output": "npm error ENOTFOUND registry.npmjs.org",
+                            "already": False,
+                            "probe": _probe(status="missing", installed=False)})
+        with self.assertRaises(vibe_setup_opencode.SetupOpenCodeError) as caught:
+            self.action(
+                "install", {"action": "install", "consent": True},
+                install=generic,
+                probe=lambda *a, **k: _probe(status="missing", installed=False),
+            )
+        generic_error = caught.exception
+        self.assertEqual("install_failed", _error_code(generic_error))
+        generic_carried = str(generic_error) + " " + json.dumps(
+            vars(generic_error), ensure_ascii=False, default=str)
+        self.assertIn("ENOTFOUND", generic_carried)
+
+    def test_install_failure_in_single_line_output_names_the_target_path(self):
+        """Vorbedingung: Installer scheitert mit EACCES in einzeiliger Ausgabe.
+
+        Die Ausgabe enthält keine Zeilenumbrüche (so, wie sie
+        ``vibe_harness._short`` mit zusammengezogenen Leerzeichen
+        liefert): ``npm error path`` steht nicht am Zeilenanfang, und das
+        Ziel ist nicht ``/usr/local``, sodass auch kein Rückfallpfad
+        greifen kann. Erwartung: die verständliche Ursache nennt genau
+        dieses Zielverzeichnis und enthält den Exit-Code. Fehlerfall:
+        nur „Keine Schreibrechte“ ohne Ziel — etwa, wenn die
+        Pfadextraktion einen Zeilenanfang verlangen würde.
+        """
+        # Kein /usr/local (kein Rückfallpfad) und ein Token unter 32
+        # Zeichen, damit die Geheimnis-Bereinigung den Pfad nicht kürzt.
+        target = "/opt/other-prefix/dir"
+        output = (
+            "npm error code EACCES npm error syscall mkdir "
+            "npm error path " + target + " npm error errno -13 "
+            "npm error EACCES: permission denied, mkdir '" + target + "'"
+        )
+        self.assertNotIn("\n", output)
+        install = Recorder({"harness": "opencode", "code": 13, "output": output,
+                            "already": False,
+                            "probe": _probe(status="missing", installed=False)})
+
+        with self.assertRaises(vibe_setup_opencode.SetupOpenCodeError) as caught:
+            self.action(
+                "install", {"action": "install", "consent": True},
+                install=install,
+                probe=lambda *a, **k: _probe(status="missing", installed=False),
+            )
+
+        error = caught.exception
+        self.assertEqual("install_failed", _error_code(error))
+        self.assertGreaterEqual(error.status, 400)
+        self.assertIn(target, error.message)
+        self.assertIn("Exit 13", error.message)
+
+    def test_install_with_already_but_nonzero_exit_is_a_failure(self):
+        """Vorbedingung: Installer meldet ``already`` und Exit 13 zugleich.
+
+        Aktion: ``install`` und ``install_local`` mit Zustimmung.
+        Erwartung: der Exit-Code wird vor ``already`` geprüft; ein
+        Ergebnis mit Exit != 0 ist ``install_failed`` und nie die
+        Erfolgsmeldung „bereits installiert“, auch wenn ``already``
+        gesetzt ist. Ein echtes „bereits installiert“ (Exit 0) bleibt
+        dagegen erfolgreich. Fehlerfall: ``already`` schlägt den
+        Fehlschlag und meldet Erfolg trotz Exit 13.
+        """
+        cases = (
+            ("install", "install"),
+            ("install_local", "install_local"),
+        )
+        for action_name, dep_name in cases:
+            with self.subTest(action=action_name):
+                installer = Recorder({
+                    "harness": "opencode", "code": 13,
+                    "output": "npm error EACCES: permission denied, "
+                              "mkdir '/usr/local/lib/node_modules/@opencode/cli'",
+                    "already": True, "probe": _probe(),
+                })
+                with self.assertRaises(
+                        vibe_setup_opencode.SetupOpenCodeError) as caught:
+                    self.action(
+                        action_name,
+                        {"action": action_name, "consent": True},
+                        **{dep_name: installer},
+                    )
+                error = caught.exception
+                self.assertEqual("install_failed", _error_code(error))
+                self.assertGreaterEqual(error.status, 400)
+                self.assertNotIn("bereits installiert", error.message)
+                self.assertIn("13", error.message + " " + str(vars(error)))
+
+        already = Recorder({"harness": "opencode", "code": 0, "output": "",
+                            "already": True, "probe": _probe()})
+        result = self.action(
+            "install", {"action": "install", "consent": True}, install=already
+        )
+        self.assertTrue(result["ok"])
+        self.assertEqual("OpenCode ist bereits installiert.", result["message"])
+
+    def test_failed_install_with_empty_output_still_carries_a_message(self):
+        """Vorbedingung: Installer scheitert mit Exit 13 und leerer Ausgabe.
+
+        Aktion: ``install`` mit Zustimmung für leere und nur aus
+        Leerzeichen bestehende Ausgabe. Erwartung: die Fehlantwort ist
+        ``install_failed`` und trägt in ``output`` eine nicht leere
+        Originalmeldung mit dem Exit-Code; die leere Installerausgabe
+        darf die Originalmeldung nicht leer machen. Fehlerfall: eine
+        leere „Original message“ trotz Fehlschlag.
+        """
+        for output in ("", "   \n\t  "):
+            with self.subTest(output=repr(output)):
+                install = Recorder({"harness": "opencode", "code": 13,
+                                    "output": output, "already": False,
+                                    "probe": _probe(status="missing",
+                                                    installed=False)})
+                with self.assertRaises(
+                        vibe_setup_opencode.SetupOpenCodeError) as caught:
+                    self.action(
+                        "install", {"action": "install", "consent": True},
+                        install=install,
+                        probe=lambda *a, **k: _probe(status="missing",
+                                                     installed=False),
+                    )
+                error = caught.exception
+                self.assertEqual("install_failed", _error_code(error))
+                self.assertTrue(
+                    str(getattr(error, "output", "")).strip(),
+                    "Die Originalmeldung ist leer: " + repr(vars(error)))
+                self.assertIn("13", error.output)
+
+    def test_install_local_conveys_the_user_prefix_and_succeeds(self):
+        """Vorbedingung: globale Installation scheitert, lokale wird gewählt.
+
+        Aktion: ``install_local`` mit Zustimmung bei gepatchtem ``HOME``.
+        Erwartung: die lokale Variante ist als eigene Aktion erreichbar
+        („install_local“), übermittelt exakt das expandierte
+        Nutzerverzeichnis (``$HOME/.local``) an den Harness-Installer
+        und antwortet bei Exit 0 als Erfolg wie ``install``.
+        Fehlerfall: ein unexpandiertes ``~/.local``, ein beliebiges
+        ``.local``-Verzeichnis oder gar kein Präfix.
+        """
+        result_body = {"harness": "opencode", "code": 0,
+                       "output": "added 1 package", "already": False,
+                       "probe": _probe()}
+        harness_install = Recorder(result_body)
+        expected_prefix = str(self.root / "home" / ".local")
+
+        with mock.patch.dict(os.environ, {"HOME": str(self.root / "home")}), \
+                mock.patch.object(vibe_harness, "install", harness_install):
+            result = self.action(
+                "install_local", {"action": "install_local", "consent": True}
+            )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual("install_local", result["action"])
+        self.assertEqual(1, len(harness_install.calls),
+                         "Der Harness-Installer wurde nicht genau einmal "
+                         "gerufen: " + repr(harness_install.calls))
+        args, kwargs = harness_install.calls[0]
+        self.assertEqual("opencode", args[0] if args else kwargs.get("name"))
+        self.assertNotIn("shell", kwargs)
+        conveyed_prefix = kwargs.get("prefix")
+        if conveyed_prefix is None:
+            local_values = [value for value in harness_install.strings()
+                            if value.endswith(".local")]
+            conveyed_prefix = local_values[0] if local_values else None
+        self.assertEqual(expected_prefix, conveyed_prefix)
+        if "state" in result:
+            self.assertEqual("D", result["state"]["state"])
+            self.assertTrue(result["state"]["opencode"]["installed"])
+        else:
+            self.assertTrue(result.get("refresh"))
+
+    def test_install_local_without_consent_does_not_run_the_installer(self):
+        """Vorbedingung: ``install_local`` ohne ``consent``."""
+        install = Recorder({"harness": "opencode", "code": 0, "output": "",
+                            "already": False, "probe": _probe()})
+        install_local = Recorder({"harness": "opencode", "code": 0, "output": "",
+                                  "already": False, "probe": _probe()})
+
+        code = self.error_code(
+            "install_local", {"action": "install_local"},
+            install=install, install_local=install_local,
+        )
+
+        self.assertEqual("consent_required", code)
+        self.assertEqual([], install.calls)
+        self.assertEqual([], install_local.calls)
+
     def test_test_request_requires_consent_and_does_not_call_a_model(self):
         """Vorbedingung: Aktion ``test_request`` ohne Zustimmung."""
         run = Recorder((0, "OK"))
