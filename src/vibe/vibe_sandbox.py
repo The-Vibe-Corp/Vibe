@@ -756,9 +756,16 @@ def status(project, project_read_only=False):
         write_dirs = [directory for directory in write_dirs if directory != project]
     write_dirs = _map_opencode_write_dir(write_dirs)
     bwrap = os.environ.get("VIBE_BWRAP") or shutil.which("bwrap")
+    if not bwrap:
+        sandbox_state = "unavailable"
+    elif enabled:
+        sandbox_state = "active"
+    else:
+        sandbox_state = "inactive"
     return {
         "project": project,
         "enabled": enabled,
+        "state": sandbox_state,
         "tools": tools,
         "tool_caches": caches,
         "write_dirs": write_dirs,

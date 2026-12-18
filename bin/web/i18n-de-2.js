@@ -133,6 +133,7 @@ export const de2 = {
 "an": "an",
 "aus": "aus",
 "aktiv": "aktiv",
+"nicht verfügbar": "nicht verfügbar",
 "keine": "keine",
 "alle": "alle",
 "ausgewählt": "ausgewählt",
