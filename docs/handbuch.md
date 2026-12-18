@@ -352,6 +352,9 @@ erkannten Projekttyp, mehrzeiliger Editor und eine KI-Hilfe, deren Vorschlag
 erst nach ausdrücklicher Übernahme gespeichert wird. Leere Werte und
 TODO-Platzhalter werden abgelehnt. Sobald `VERIFY_PACKAGE` oder `VERIFY_FULL`
 einen echten Befehl enthält, verschwindet die Warnung der Paketprüfung.
+Die Schaltflächen „Prüfbefehle einrichten“ im Überblick und „Zu den
+Prüfbefehlen“ in der Warnung scrollen zum Verifikationsbereich und öffnen den
+Editor der Quick-Prüfung.
 Details zur Prüfumgebung: `docs/betrieb.md`, Abschnitt „Prüfungen und
 Nachweise“.
 

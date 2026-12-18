@@ -180,6 +180,151 @@ class VerifyScriptsUiTest(AP22ProjectBrowserTest):
             "Das Chat-Eingabefeld ist nicht anklickbar: " + repr(hits))
         self.assert_clean_page()
 
+    def _verify_goto_state(self):
+        """Beobachtbarer Zustand für die Scroll-/Editor-Prüfung."""
+        editor = self.page.locator(
+            "aside[data-nv-editview] [data-nv-verify-editor]")
+        try:
+            editor_visible = editor.is_visible()
+        except Exception:  # noqa: BLE001 - fehlendes Panel bedeutet unsichtbar
+            editor_visible = False
+        geometry = self.page.evaluate("""() => {
+          const section = document.querySelector(
+            "[data-nv-psection='verification']");
+          if (!section) {
+            return {found: false, top: null, bottom: null,
+                    scrollY: window.scrollY,
+                    viewportHeight: window.innerHeight};
+          }
+          const rect = section.getBoundingClientRect();
+          return {found: true, top: rect.top, bottom: rect.bottom,
+                  scrollY: window.scrollY,
+                  viewportHeight: window.innerHeight};
+        }""")
+        geometry["editorVisible"] = editor_visible
+        return geometry
+
+    def _assert_verify_goto_opened_quick_editor(self):
+        """Wartet auf Scroll zum Verifikationsbereich und Quick-Editor.
+
+        Geprüft wird nur beobachtbares Verhalten: Der Bereich liegt oben im
+        sichtbaren Viewport, die Seite wurde gescrollt und das Editor-Panel
+        für VERIFY_QUICK ist geöffnet. Die Untergrenze von -50 px erlaubt
+        den kleinen Overshoot unter der Sticky-Kopfleiste bzw. durch den
+        Fokus auf den ersten Bearbeiten-Knopf (im Ist-Stand bei -12/-4 px
+        beobachtet); die Obergrenze von 150 px bleibt die eigentliche
+        „oben gescrollt“-Bedingung.
+        """
+        state = self._verify_goto_state()
+        for _ in range(100):
+            if (state["editorVisible"] and state["top"] is not None
+                    and -50 <= state["top"] < 150 and state["scrollY"] > 0):
+                break
+            self.page.wait_for_timeout(100)
+            state = self._verify_goto_state()
+        self.assertTrue(
+            state["editorVisible"],
+            "verify-goto öffnet kein sichtbares Editor-Panel mit "
+            "[data-nv-verify-editor] (Zustand: " + repr(state) + ")")
+        self.assertTrue(
+            state["found"],
+            "Der Verifikationsbereich fehlt nach verify-goto: "
+            + repr(state))
+        self.assertGreaterEqual(
+            state["top"], -50,
+            "Der Verifikationsbereich liegt nicht oben im sichtbaren "
+            "Viewport: " + repr(state))
+        self.assertLess(
+            state["top"], 150,
+            "Der Verifikationsbereich wurde nicht an den Viewportanfang "
+            "gescrollt: " + repr(state))
+        self.assertGreater(
+            state["scrollY"], 0,
+            "verify-goto hat die Seite nicht gescrollt (scrollY = 0): "
+            + repr(state))
+        section = self.page.locator("[data-nv-psection='verification']")
+        self.assertTrue(
+            section.is_visible(),
+            "Der Verifikationsbereich ist nach verify-goto nicht sichtbar")
+        aside = self.page.locator("aside[data-nv-editview]")
+        aside.wait_for(state="visible", timeout=10000)
+        self.assertIn(
+            "VERIFY_QUICK", aside.inner_text(),
+            "verify-goto öffnet nicht den Editor der Quick-Prüfung")
+
+    def test_verify_goto_from_overview_scrolls_to_verification_and_opens_quick_editor(
+            self):
+        """Knopf im Überblick führt zu den Prüfbefehlen und öffnet den Editor.
+
+        Vorbedingung: Projekt ohne VERIFY_PACKAGE/VERIFY_FULL, Überblick-Tab,
+        Seite am Anfang (scrollY = 0), kein Editor-Panel offen.
+        Aktion: „Prüfbefehle einrichten“ im Überblick klicken. Der Klick
+        erfolgt per ``evaluate``, damit Playwright den Knopf nicht erst
+        selbst in die Sichtbarkeit scrollt und so den Effekt verdeckt.
+        Erwartung: Einstellungen-Panel sichtbar, Verifikationsbereich oben
+        im Viewport sichtbar und gescrollt, Editor-Panel für die
+        Quick-Prüfung (VERIFY_QUICK) offen, keine JS-Fehler.
+        """
+        self.open_project()
+        self.open_tab("overview")
+        self.page.evaluate("() => window.scrollTo(0, 0)")
+        self.assertEqual(
+            0, self.page.evaluate("() => window.scrollY"),
+            "Vorbedingung: die Seite steht vor dem Klick nicht am Anfang")
+        self.assertEqual(
+            0, self.page.locator(
+                "aside[data-nv-editview] [data-nv-verify-editor]").count(),
+            "Vorbedingung: der Prüfbefehl-Editor ist bereits geöffnet")
+        button = self.page.locator(
+            "[data-nv-ppanel='overview'] [data-nv-action='verify-goto']")
+        button.wait_for(state="visible", timeout=20000)
+        self.assertEqual(1, button.count(), "Der Überblick-Knopf fehlt")
+
+        button.evaluate("node => node.click()")
+
+        settings = self.page.locator("section[data-nv-ppanel='settings']")
+        settings.wait_for(state="visible", timeout=20000)
+        self.assertTrue(
+            settings.is_visible(),
+            "verify-goto wechselt nicht in das Einstellungen-Panel")
+        self._assert_verify_goto_opened_quick_editor()
+        self.assert_clean_page()
+
+    def test_verify_goto_in_settings_scrolls_to_verification_and_opens_quick_editor(
+            self):
+        """Warnbox-Knopf in den Einstellungen scrollt und öffnet den Editor.
+
+        Vorbedingung: Projekt ohne VERIFY_PACKAGE/VERIFY_FULL,
+        Einstellungen-Tab geöffnet, Warnhinweis mit „Zu den Prüfbefehlen“
+        sichtbar, Seite am Anfang (scrollY = 0), kein Editor-Panel offen.
+        Aktion: Warnbox-Knopf klicken (per ``evaluate``, siehe Überblick-
+        Fall: kein vorgeschaltetes Playwright-Scrollen).
+        Erwartung: Verifikationsbereich oben im Viewport sichtbar und
+        gescrollt, Editor-Panel für die Quick-Prüfung (VERIFY_QUICK)
+        sichtbar offen, keine JS-Fehler.
+        """
+        self.open_project()
+        self.open_tab("settings")
+        section = self.page.locator("[data-nv-psection='verification']")
+        section.wait_for(state="visible", timeout=20000)
+        button = self.page.locator(
+            "[data-nv-verify-alert] [data-nv-action='verify-goto']")
+        button.wait_for(state="visible", timeout=20000)
+        self.assertEqual(1, button.count(), "Der Warnbox-Knopf fehlt")
+        self.page.evaluate("() => window.scrollTo(0, 0)")
+        self.assertEqual(
+            0, self.page.evaluate("() => window.scrollY"),
+            "Vorbedingung: die Seite steht vor dem Klick nicht am Anfang")
+        self.assertEqual(
+            0, self.page.locator(
+                "aside[data-nv-editview] [data-nv-verify-editor]").count(),
+            "Vorbedingung: der Prüfbefehl-Editor ist bereits geöffnet")
+
+        button.evaluate("node => node.click()")
+
+        self._assert_verify_goto_opened_quick_editor()
+        self.assert_clean_page()
+
 
 if __name__ == "__main__":
     unittest.main()

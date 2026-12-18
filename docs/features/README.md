@@ -142,6 +142,7 @@ Living documentation: [Verification and checks](current/verification.md)
 - [AP5-Korbat.md](AP5-Korbat.md) — clean bugs and artifacts, improve checks
 - [AP6-Korbat.md](AP6-Korbat.md) — unit test hygiene cleanup
 - [AP7-Korbat.md](AP7-Korbat.md) — rework verify.sh logic
+- [B15.md](B15.md) — "Go to check commands" scrolls to the verification section and opens the editor
 - [B17.md](B17.md) — development and verification must not touch running instance
 - [GH-46.md](GH-46.md) — fix new testing logic
 - [GH-80.md](GH-80.md) — integration branch test regression failure
@@ -252,7 +253,7 @@ No living documentation yet.
 - `AP1.md` (opencode-go sandbox and private server rights) and `AP01.md` (guidelines for coding agents) are different topics sharing a number.
 - `AP7.md` exists; there is no `AP07.md`.
 - The `AP*-Korbat.md` series documents a later feedback wave reusing the AP numbers; distinguish entries by title and content.
-- B10, B15, B19, and V-012 have no record files in this repository.
+- B10, B19, and V-012 have no record files in this repository.
 - `GH-56.md` and `GH-56-design-notes.md` are design contracts for the work view and belong to the same package.
 
 ## Verified discrepancies between historical records and current implementation

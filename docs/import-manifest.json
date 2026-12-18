@@ -27,6 +27,22 @@
    "grund": "B3 (GH-366): Der Installer bricht ohne schreibbaren globalen npm-Prefix nicht mehr mit Exit 2 ab. Bei nicht beschreibbarem globalem Prefix bietet er mit Zustimmung npm install -g ... --prefix ~/.local an (--yes/--install-deps gelten als Zustimmung); abgelehnt werden nur die npm-Werkzeuge uebersprungen. Fehlt nur ein Harness-Werkzeug (opencode/pi), startet das Dashboard trotzdem mit Warnung und Exit 0, da der Setup-Assistent OpenCode nachinstallieren kann. Harness-Erkennung, Doctor und Assistent beruecksichtigen ~/.local/bin. Installationsdokumentation (README, OPENCODE, INSTALLATION, handbuch) nennt den nutzerlokalen Pfad. setup_plan prueft weiterhin nur den uebergebenen which, damit die Harness-Tests unabhaengig von einem lokal installierten Binary bleiben. Review-Runde 2: Der Assistent stellt nach frischer nutzerlokaler Installation <prefix>/bin an den Anfang des Server-PATH, die Installationsansicht fragt den npm-Prefix nur solange OpenCode fehlt, und vibe doctor nennt die --prefix-Abhilfe, wenn der globale Prefix nicht beschreibbar ist; betroffen sind vibe_cli, vibe_setup_opencode und die zugehoerigen Tests (einschliesslich Hermetik-Patches ohne echte npm-Prozesse). Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
   },
   {
+   "arbeitspaket": "B15",
+   "dateien": [
+    "bin/web/nova-project-verify.js",
+    "tests/browser/test_verify_scripts_ui.py",
+    "docs/features/B15.md",
+    "docs/features/current/verification.md",
+    "docs/features/README.md",
+    "docs/handbuch.md",
+    "docs/reviews/B15-test-agent-report.md",
+    "docs/import-manifest.json",
+    "docs/reviews/B15-review-1.md"
+   ],
+   "datum": "2026-12-17",
+   "grund": "B15 („Go to check commands“ ohne Wirkung): nvpVerifyGoto wartet in bin/web/nova-project-verify.js begrenzt (50 ms Polling, 10 s Deadline) auf die sichtbar gerenderte Verifikationssektion statt auf ein festes 60-ms-Timeout, scrollt sie in den Viewport und öffnet per Klick auf den ersten Bearbeiten-Knopf den Quick-Pruefbefehl-Editor (aside[data-nv-editview]); ein Pending-Flag verhindert Mehrfachausloesung. Beide Sprungknoepfe (Ueberblick-Zustandskarte und Warnbox in den Einstellungen) nutzen denselben Handler. Neue Browser-Tests in tests/browser/test_verify_scripts_ui.py pruefen Scroll-Position und sichtbares Editor-Panel; Groesse und SHA-256 von bin/web/nova-project-verify.js wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-360",
    "dateien": [
     "bin/web/nova-project-status.js",
@@ -3382,9 +3398,9 @@
    "sha256": "d8da48e7631bd4fa4262409defdb8195b4c10e84e8e2a77634060b1c68c961e3"
   },
   {
-   "bytes": 23730,
+   "bytes": 24409,
    "path": "bin/web/nova-project-verify.js",
-   "sha256": "f33f2b145f73644ca6e9fb67b736d67b1a7f24e945551518948d3ab19b5ef275"
+   "sha256": "ca5bd238e8a5918bdede181a30b4522e3e9f5b232429d41cad869fca413a8774"
   },
   {
    "bytes": 41064,
