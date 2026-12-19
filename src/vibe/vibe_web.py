@@ -3370,6 +3370,10 @@ class H(BaseHTTPRequestHandler):
             body.get("agent") or None,
             keep_changes=bool(body.get("keep_changes")),
         )
+        if not ok and vibe_sandbox.is_not_startable_message(msg):
+            return False, msg, {
+                "error": {"code": "sandbox_not_startable", "message": msg}
+            }
         return ok, msg, {}
 
     def _post_stop(self, body):

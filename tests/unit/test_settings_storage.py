@@ -52,7 +52,7 @@ EXPECTED_ACCENTS = (
 )
 EXPECTED_FEATURES = (
     "github", "agentsfile", "writeaccess", "models",
-    "mcp", "harness", "gates", "sandbox", "priority",
+    "mcp", "harness", "gates", "priority",
 )
 EXPECTED_DEFAULTS = {
     "theme": "light",
@@ -646,7 +646,7 @@ class SettingsApiTest(unittest.TestCase):
         patch = {
             "theme": "dark",
             "accent": "teal",
-            "features": {"github": True, "sandbox": False},
+            "features": {"github": True, "mcp": False},
             "favorite_projects": ["alpha", "beta"],
             "favorite_agents": [{"scope": "global", "name": "reviewer"}],
         }

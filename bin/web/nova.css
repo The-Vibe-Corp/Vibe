@@ -3964,6 +3964,36 @@ html[data-animations="on"] .nv-chat-panel {
   overflow-wrap: anywhere;
 }
 
+.nv-dialog {
+  box-sizing: border-box;
+  width: min(92vw, 34rem);
+  max-width: calc(100vw - 2 * var(--nv-space-3));
+  max-height: 85vh;
+  overflow: auto;
+  padding: var(--nv-space-4);
+  background: var(--nv-surface);
+  color: var(--nv-text);
+  border: 1px solid var(--nv-border-strong);
+  border-radius: var(--nv-radius-lg);
+  box-shadow: var(--nv-shadow);
+  overflow-wrap: anywhere;
+}
+.nv-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
+.nv-dialog h3 { margin: 0 0 var(--nv-space-2); font-size: 1.05rem; }
+.nv-dialog-message { margin: 0 0 var(--nv-space-3); }
+.nv-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--nv-space-2);
+}
+.nv-dialog-actions .nv-btn {
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+  min-height: var(--nv-control-h-md);
+}
+
 .nv-tour {
   position: fixed;
   z-index: 95;
