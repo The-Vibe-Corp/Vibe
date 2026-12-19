@@ -840,6 +840,24 @@ class PackageCommandTest(unittest.TestCase):
         )
 
 
+def _call_with_key_check(fn, check_result, *args, **kwargs):
+    """Call ``fn`` with the provider-key check result in its ``key_check`` parameter.
+
+    The check result is passed as the bare result string; the functions
+    under test accept it directly. A missing ``key_check`` parameter is
+    a clear assertion failure instead of a cryptic ``TypeError``.
+    """
+    try:
+        return fn(*args, key_check=check_result, **kwargs)
+    except TypeError as error:
+        if "key_check" not in str(error):
+            raise
+        raise AssertionError(
+            "%s accepts no provider-key check parameter; the check result "
+            "cannot reach the return state" % fn.__qualname__
+        ) from error
+
+
 class ReturnStateTest(unittest.TestCase):
     """return_state() recognises the return from each external place."""
 
@@ -866,6 +884,92 @@ class ReturnStateTest(unittest.TestCase):
             with self.subTest(letter=letter):
                 result = self._check("open", "provider", opencode_letter=letter)
                 self.assertEqual("provider_key_missing", result["code"])
+
+    def test_provider_rejected_key_blocks_even_when_the_letter_is_ready(self):
+        """A provider-rejected key is blocked, never ``done``.
+
+        Precondition: OpenCode letter ``F`` (ready) plus check result
+        ``rejected``. Expected: ``blocked``/``provider_key_rejected``.
+        Failure: the card reports ``provider_connected`` for a key the
+        provider refused.
+        """
+        result = _call_with_key_check(
+            vibe_guides.return_state, "rejected", "provider", opencode_letter="F"
+        )
+        self.assertEqual(
+            {"state": "blocked", "code": "provider_key_rejected", "params": {}},
+            result,
+        )
+
+    def test_provider_rejected_key_blocks_from_the_missing_letter(self):
+        """The check result wins over the letter ``D`` as well.
+
+        With gating, a rejected vault key yields letter ``D``. Expected:
+        still ``blocked``/``provider_key_rejected``, not the generic
+        ``provider_key_missing``.
+        """
+        result = _call_with_key_check(
+            vibe_guides.return_state, "rejected", "provider", opencode_letter="D"
+        )
+        self.assertEqual("blocked", result["state"])
+        self.assertEqual("provider_key_rejected", result["code"])
+
+    def test_provider_unchecked_and_pending_keys_stay_open(self):
+        """``unchecked``/``pending`` stay open with the unchecked code.
+
+        Precondition: letter ``F`` plus an inconclusive check. Expected:
+        ``open``/``provider_key_unchecked`` – neither done nor blocked,
+        because no provider verdict was reached (e.g. offline).
+        """
+        for check_result in ("unchecked", "pending"):
+            with self.subTest(check=check_result):
+                result = _call_with_key_check(
+                    vibe_guides.return_state, check_result,
+                    "provider", opencode_letter="F",
+                )
+                self.assertEqual("open", result["state"])
+                self.assertEqual("provider_key_unchecked", result["code"])
+
+    def test_provider_ok_or_missing_check_keeps_the_letter_mapping(self):
+        """``ok`` and no check result behave exactly as before.
+
+        The unchecked mapping is already covered by the existing letter
+        test; here only the new parameter's neutral values are pinned:
+        an ``ok`` result (and ``None``) keeps ``F`` done and ``D`` open
+        with ``provider_key_missing``.
+        """
+        for check_result in ("ok", None):
+            with self.subTest(check=check_result, letter="F"):
+                result = _call_with_key_check(
+                    vibe_guides.return_state, check_result,
+                    "provider", opencode_letter="F",
+                )
+                self.assertEqual(
+                    {"state": "done", "code": "provider_connected", "params": {}},
+                    result,
+                )
+            with self.subTest(check=check_result, letter="D"):
+                result = _call_with_key_check(
+                    vibe_guides.return_state, check_result,
+                    "provider", opencode_letter="D",
+                )
+                self.assertEqual("open", result["state"])
+                self.assertEqual("provider_key_missing", result["code"])
+
+    def test_key_check_result_does_not_change_the_other_guides(self):
+        """Dashboard and packages ignore the provider-key check result."""
+        dashboard = _call_with_key_check(
+            vibe_guides.return_state, "rejected", "dashboard"
+        )
+        self.assertEqual("open", dashboard["state"])
+        self.assertEqual("dashboard_terminal", dashboard["code"])
+
+        packages = _call_with_key_check(
+            vibe_guides.return_state, "rejected", "packages",
+            doctor_entries=[{"key": "git", "group": "required", "ok": True}],
+        )
+        self.assertEqual("done", packages["state"])
+        self.assertEqual("packages_ok", packages["code"])
 
     def test_packages_detect_missing_required_entries(self):
         entries = [
@@ -904,6 +1008,30 @@ class CardViewTest(unittest.TestCase):
         self.assertEqual("linux-debian", result["platform"])
         self.assertEqual("waiting", result["progress"]["state"])
         self.assertEqual("open", result["return_state"]["state"])
+
+    def test_provider_card_return_state_uses_the_key_check(self):
+        """The card forwards the check result into its ``return_state``.
+
+        Precondition: provider card, letter ``F``. Expected: ``rejected``
+        blocks the card, ``unchecked`` keeps it open with the unchecked
+        code, ``ok`` keeps the previous done mapping. Failure: the card
+        reports ``provider_connected`` for a refused key because the web
+        layer's check value never reaches ``return_state``.
+        """
+        cases = (
+            ("rejected", "blocked", "provider_key_rejected"),
+            ("unchecked", "open", "provider_key_unchecked"),
+            ("ok", "done", "provider_connected"),
+        )
+        for check_result, state, code in cases:
+            with self.subTest(check=check_result):
+                result = _call_with_key_check(
+                    vibe_guides.card, check_result,
+                    "provider", "de", platform="linux-debian",
+                    opencode_letter="F",
+                )
+                self.assertEqual(state, result["return_state"]["state"])
+                self.assertEqual(code, result["return_state"]["code"])
 
     def test_command_action_carries_commands_and_privilege_note(self):
         result = vibe_guides.card(

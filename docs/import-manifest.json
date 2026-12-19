@@ -1,6 +1,27 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-373",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "bin/web/nova.css",
+    "src/vibe/vibe_guides.py",
+    "src/vibe/vibe_setup_opencode.py",
+    "src/vibe/vibe_web.py",
+    "docs/features/GH-373.md",
+    "docs/features/current/ui-shell.md",
+    "tests/unit/test_guides.py",
+    "tests/unit/test_setup_opencode.py",
+    "tests/unit/test_setup_opencode_api.py",
+    "tests/browser/test_guides_ui.py",
+    "tests/browser/test_setup_ui.py",
+    "docs/import-manifest.json",
+    "docs/known-issues.md"
+   ],
+   "datum": "2026-12-19",
+   "grund": "GH-373 (Anbieter-Schlüssel wird ungeprüft als verbunden gezeigt): Nach dem Speichern oder Auswählen eines Tresorschlüssels startet der OpenCode-Schritt eine leichte Schlüsselprüfung statt den Anbieter sofort als verbunden zu zeigen. src/vibe/vibe_setup_opencode.py führt die neue Aktion check_key ein (nur mit Zustimmung, Sync des Tresoreintrags vor dem kurzen opencode run mit 60 s Timeout und Aufräumen im finally), klassifiziert das Ergebnis als ok, rejected oder unchecked und speichert den öffentlichen Prüfstand ohne Geheimnis in <state>/key_check.json (Schema 1, Modus 0600). add_key und select_key setzen den Stand auf pending; die Zugangsansicht meldet den Tresor-Anbieter nur bei passendem ok-Datensatz als verbunden und liefert den Prüfstand als access.check. src/vibe/vibe_guides.py gibt in return_state dem Prüfergebnis Vorrang (rejected -> blocked/provider_key_rejected, unchecked/pending -> open/provider_key_unchecked) und reicht key_check in card() durch; src/vibe/vibe_web.py liest den Stand beim Bau der Guide-Karten. bin/web/nova-setup.js löst die Prüfung nach Save und bei pending-Ansichten genau einmal aus, zeigt Abgelehnt/Nicht geprüft/Wird geprüft im Status und eine Warn- bzw. Statuszeile; bin/web/nova.css ergänzt schlichte Regeln für die vier neuen nv-opencode-key-check-Klassen im Stil der bestehenden Status- und Hinweisflächen. docs/features/GH-373.md hält Ablauf, Statusanzeigen, die drei Akzeptanzkriterien mit Verifikationsstand und die bekannte Grenze des nicht belegten Falls eines abgelaufenen echten Schlüssels fest und verlinkt docs/features/current/ui-shell.md; der Abschnitt Setup assistant in docs/features/current/ui-shell.md beschreibt die automatische Schluesselpruefung, den pending-Zustand vor gueltigem ok-Ergebnis, die schlanke check_key-Antwort sowie die Warnung bzw. den offenen Guide-Zustand bei rejected und unchecked. Tests decken Aktion, Zugangs-Gating, pending-Invalidierung, Guide-Karten und die Oberfläche in DE/EN ab. Größe und SHA-256 der geänderten Programmdateien im Manifest wurden aktualisiert. Nach dem unabhängigen Review (Verdict: PASS) wurden Dokumentation und Modul-Docstring präzisiert (Link, pending, Altfall ohne Datensatz, Verifikationsläufe) und die fünf nicht behobenen Restrisiken in docs/known-issues.md eingetragen. Größe und SHA-256 der geänderten Programmdatei wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-370",
    "dateien": [
     "src/vibe/vibe_projects.py",
@@ -20,8 +41,7 @@
     "bin/web/nova-settings-mcp.js"
    ],
    "datum": "2026-12-18",
-   "grund": "GH-370 (Sandbox-Verzicht vererben, Fehlerdialog, Feature-Schalter entfernen): vibe_projects.apply_sandbox_default schreibt SANDBOX=off auch dann, wenn eine im Setup gespeicherte Sandbox-Zustimmung vorliegt und vibe_sandbox.platform_state() keine Sandbox als verfuegbar meldet (gespeicherter Standard false bleibt vorrangig; fehlende Projektdateien und Demo-Projekte bleiben unberuehrt). vibe_sandbox buendelt das Praefix \"Sandbox nicht startbar\" in SANDBOX_NOT_STARTABLE_PREFIX/is_not_startable_message; vibe_web._post_run meldet einen gescheiterten Sandbox-Preflight als HTTP 400 mit error.code sandbox_not_startable. Die Oberflaeche oeffnet dann einen Dialog mit der Servermeldung und dem Knopf \"Sandbox fuer dieses Projekt deaktivieren\" (POST /api/sandbox action=off, Schliessen, Toast, Neuzeichnen; uebrige Fehler bleiben Toasts). Der Feature-Schalter sandbox ist aus FEATURE_IDS, SETTINGS_FEATURE_IDS, Funktionsgruppe und Hilfe entfernt; die Sandbox-Sektion der Projekteinstellungen ist immer sichtbar. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert. Zusaetzlich wurden tote i18n-/Hilfe-Eintraege des entfernten Schalters sandbox (i18n-de-2.js, i18n-en-2.js, nova-settings-mcp.js) entfernt; der Sandbox-Fehlerdialog fokussiert nach showModal() seinen Container und entfernt den Knoten nur noch ueber das close-Ereignis."
-  },
+   "grund": "GH-370 (Sandbox-Verzicht vererben, Fehlerdialog, Feature-Schalter entfernen): vibe_projects.apply_sandbox_default schreibt SANDBOX=off auch dann, wenn eine im Setup gespeicherte Sandbox-Zustimmung vorliegt und vibe_sandbox.platform_state() keine Sandbox als verfuegbar meldet (gespeicherter Standard false bleibt vorrangig; fehlende Projektdateien und Demo-Projekte bleiben unberuehrt). vibe_sandbox buendelt das Praefix \"Sandbox nicht startbar\" in SANDBOX_NOT_STARTABLE_PREFIX/is_not_startable_message; vibe_web._post_run meldet einen gescheiterten Sandbox-Preflight als HTTP 400 mit error.code sandbox_not_startable. Die Oberflaeche oeffnet dann einen Dialog mit der Servermeldung und dem Knopf \"Sandbox fuer dieses Projekt deaktivieren\" (POST /api/sandbox action=off, Schliessen, Toast, Neuzeichnen; uebrige Fehler bleiben Toasts). Der Feature-Schalter sandbox ist aus FEATURE_IDS, SETTINGS_FEATURE_IDS, Funktionsgruppe und Hilfe entfernt; die Sandbox-Sektion der Projekteinstellungen ist immer sichtbar. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert. Zusaetzlich wurden tote i18n-/Hilfe-Eintraege des entfernten Schalters sandbox (i18n-de-2.js, i18n-en-2.js, nova-settings-mcp.js) entfernt; der Sandbox-Fehlerdialog fokussiert nach showModal() seinen Container und entfernt den Knoten nur noch ueber das close-Ereignis."  },
   {
    "arbeitspaket": "GH-369",
    "dateien": [
@@ -3531,9 +3551,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 257091,
+   "bytes": 266059,
    "path": "bin/web/nova-setup.js",
-   "sha256": "f00eb40826e5ed9e28d99b369b55da52a4857fd187cc075d8e4d3a88fe77bafb"
+   "sha256": "4d877533260451d4484e19d631096ec6bda6fe4e038f2577a82ee4eb423223fd"
   },
   {
    "bytes": 40099,
@@ -3541,9 +3561,9 @@
    "sha256": "55de3a24ba48e7086b749f1b0bc3efffe4f95a66633dca00f3ed272e3eb0d4a1"
   },
   {
-   "bytes": 142939,
+   "bytes": 143548,
    "path": "bin/web/nova.css",
-   "sha256": "715de1dcaf6b9a7e4a30a4bca15bd17ea189920489ba6047331a2d7df3e2135d"
+   "sha256": "04cc0658f89ca47a472fdadf9ff0d25e419ce773b5138939efb89ffef94ef26a"
   },
   {
    "bytes": 332,
@@ -3776,9 +3796,9 @@
    "sha256": "3505b40e0727f0690e05786dcd1f4a7641c7257512272a735e5e18a54f55449c"
   },
   {
-   "bytes": 46411,
+   "bytes": 55482,
    "path": "src/vibe/vibe_setup_opencode.py",
-   "sha256": "d9ce7ec5158fc4d19d4e91055e4a1cebe1f0add86f344033d50ad452056b5eb1"
+   "sha256": "72394192b1cc08c03422e1b0820f196ccfcb4f44a9cb439b982cb768286ca308"
   },
   {
    "bytes": 6517,
@@ -3826,9 +3846,9 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "bytes": 193761,
+   "bytes": 194078,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "aa33d8dcbf424842b0c2d22e29441fb2f057cca8866af27cc280b39c62c7c8c2"
+   "sha256": "9f8157ff02a96821e8caefcbfd6768b2498af240d106f758f7caa29940497ed8"
   },
   {
    "bytes": 359,
@@ -3981,9 +4001,9 @@
    "sha256": "b10417dae1f269bc1a2b4849d23739064e77855def56d0bb82c60f8669ea4fb3"
   },
   {
-   "bytes": 21013,
+   "bytes": 21819,
    "path": "src/vibe/vibe_guides.py",
-   "sha256": "0eeef4b0fac86adfa7a3e6b2ce534f6d9193b7d4c80cbb5625993b84607b218c"
+   "sha256": "12b09cc653aebd0725cee8aa9f99ce8f93e1cf1aea5c411f48a996470a71f406"
   },
   {
    "bytes": 3855,
