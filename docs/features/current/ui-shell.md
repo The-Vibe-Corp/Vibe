@@ -43,20 +43,24 @@ without a static sidebar.
   names before writing, and `GET` returns the uncached status plus only usable
   models. No model is called (`GH-339`).
 - The OpenCode step no longer blocks on a model choice: a connected provider
-  suffices for state F/`ready`, and the model list stays in the payload. The
-  list is collapsed by default behind a visible *Modelle (optional)* toggle;
-  provider and key management remain available in F (`GH-339`).
+  suffices for state F/`ready`, and the model list stays in the payload. A
+  freshly saved or selected vault key is `pending` and does not count as
+  connected — the step stays in state D — until the key check returns `ok`
+  (`GH-339`, `GH-373`). The list is collapsed by default behind a visible
+  *Modelle (optional)* toggle; provider and key management remain available in
+  F (`GH-339`).
 - The OpenCode write actions `add_key`, `select_key`, and `select_model`
   answer with a slim success payload (`ok`, `action`, `message`,
   `refresh: true`, plus their action extras) and no full GET state; the client
-  re-reads `GET /api/setup/opencode` itself. `add_key` accepts providers known
-  from the harness id, the provider catalog, the `auth_list` providers, or the
-  vault selection; only when none of those knows the provider does it fall back
-  to one read of the current model list and accept a provider from there. The
-  fallback builds no full GET state (no harness probe, install view, harness
-  selection, or selected-model lookup). Error codes, vault writes, and secret
-  non-disclosure are unchanged, and the other actions keep their full-state
-  answer (`GH-336`).
+  re-reads `GET /api/setup/opencode` itself. `check_key` answers the same way
+  with `refresh: true` and its `check` record, without a full GET state
+  (`GH-373`). `add_key` accepts providers known from the harness id, the
+  provider catalog, the `auth_list` providers, or the vault selection; only
+  when none of those knows the provider does it fall back to one read of the
+  current model list and accept a provider from there. The fallback builds no
+  full GET state (no harness probe, install view, harness selection, or
+  selected-model lookup). Error codes, vault writes, and secret non-disclosure
+  are unchanged, and the other actions keep their full-state answer (`GH-336`).
 - The install action reports only a real success as success: a non-zero exit
   code answers `install_failed` (HTTP 500) with a human cause — permission
   failures name the unwritable target, e.g. *Installation fehlgeschlagen (Exit
@@ -78,6 +82,17 @@ without a static sidebar.
   visible models-loading line (`data-nv-opencode-models-loading`) covers the
   whole refresh, keeps the save and model-selection triggers disabled, and
   *Keine Modelle gefunden.* does not appear until it is done (`GH-336`).
+- Saving or selecting a key starts the light key check: the client posts
+  `check_key` with `consent: true`, and a render that still sees a `pending`
+  record schedules the same request once per pending state. The result is
+  stored in `<state>/key_check.json` as `ok`, `rejected`, `unchecked`, or
+  `pending` (still running, no verdict yet). For a matching record, the vault
+  provider counts as connected only for `ok`; without a matching record (no
+  record yet or a record for another key) the previous behavior stays
+  unchanged. A `rejected` key shows a warning in the setup panel and blocks
+  the provider guide card (`provider_key_rejected`); an `unchecked` or
+  `pending` key shows *Nicht geprüft* / *Wird geprüft …* and leaves the guide
+  card open (`provider_key_unchecked`) (`GH-373`).
 - The OpenCode model section explains (`data-nv-opencode-model-help`) that a
   model chosen here becomes the standard model for the coder and reviewer role
   agents and the default team, and that the Vibe agent step asks for its own
@@ -98,7 +113,8 @@ without a static sidebar.
   (`[data-nv-opencode-setup]`) names the selected provider, links its HTTPS
   documentation (`data-nv-opencode-setup-doc`), and shows numbered setup steps
   plus the key field and save button. Saving posts `add_key` with the selected
-  provider. A provider connected through OpenCode login is marked as such, and
+  provider and starts the key check (`GH-373`). A provider connected through
+  OpenCode login is marked as such, and
   saved keys stay selectable under *Existing keys*, so several providers can be
   set up one after another (`GH-335`).
 - When `data.vault.available` is false in D/E/F, a prominent `role="alert"`

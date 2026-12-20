@@ -131,6 +131,162 @@ class RunRegistryErrorClassTest(unittest.TestCase):
         self.assertEqual("auth", self.registry.get(record["id"])["error_class"])
 
 
+def _call_set_model(registry, run_id, model):
+    """Ruft die Register-Methode zum Setzen des Modells (konventioneller Name)."""
+    for name in ("set_model", "update_model", "setmodel"):
+        method = getattr(registry, name, None)
+        if callable(method):
+            return method(run_id, model)
+    raise AssertionError(
+        "RunRegistry hat keine Methode zum nachträglichen Modellsetzen "
+        "(erwartet z. B. set_model)")
+
+
+class RunRegistryModelTest(unittest.TestCase):
+    """Das Laufregister führt das Modell eines Laufs (Ausgabeanzeige)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.runtime = Path(self.tmp.name) / "runtime"
+        self.registry = vibe_runs.RunRegistry(str(self.runtime))
+
+    def start(self, **extra):
+        return self.registry.start(
+            project="/work/proj", name="proj", key="proj", agent="coder",
+            session="vibe-proj", **extra)
+
+    def test_start_stores_a_nonempty_model_and_omits_an_empty_one(self):
+        """Vorbedingung: leeres Register. Aktion: Start mit und ohne Modell.
+
+        Erwartung: Ein nicht leeres Modell steht im Datensatz; ohne Modell
+        (oder leer) wird kein Feld erfunden, damit die Anzeige ehrlich
+        „–“ zeigen kann. Fehlerfall: Die Ausgabe zeigt ein falsches Modell.
+        """
+        with_model = self.start(model="opencode/big-pickle")
+        self.assertEqual(
+            "opencode/big-pickle", self.registry.get(with_model["id"]).get("model"))
+        without = self.start()
+        self.assertNotIn("model", self.registry.get(without["id"]))
+        empty = self.start(model="")
+        self.assertNotIn("model", self.registry.get(empty["id"]))
+
+    def test_set_model_changes_only_the_model_of_a_known_run(self):
+        """Vorbedingung: laufender Eintrag. Aktion: Modell nachträglich setzen.
+
+        Erwartung: Nur ``model`` ändert sich; ``started``, ``pid``, ``state``
+        und ``agent`` bleiben unverändert. Fehlerfall: Das nachträgliche
+        Setzen verschiebt Startzeit oder Zustand und verfälscht die Anzeige.
+        """
+        record = self.start(model="alt/modell")
+        before = self.registry.get(record["id"])
+        _call_set_model(self.registry, record["id"], "opencode/big-pickle")
+        after = self.registry.get(record["id"])
+        self.assertEqual("opencode/big-pickle", after.get("model"))
+        for field in ("started", "pid", "state", "agent", "id", "session"):
+            self.assertEqual(before.get(field), after.get(field), field)
+
+    def test_set_model_on_an_unknown_run_is_harmless(self):
+        """Vorbedingung: unbekannte Lauf-ID. Aktion: Modell setzen.
+
+        Erwartung: kein Fehler/Abbruch und kein neuer Eintrag. Fehlerfall:
+        ein verspäteter Läufer-Schritt stürzt mit unbekanntem Lauf ab.
+        """
+        self.start()
+        before = self.registry.all()
+        result = _call_set_model(self.registry, "gibt-es-nicht", "opencode/x")
+        self.assertIn(result, (None, False), repr(result))
+        self.assertEqual(before, self.registry.all())
+
+    def test_cli_start_and_set_model_roundtrip(self):
+        """Vorbedingung: ``vibe_runs.py`` als Skript. Aktion: ``start --model``
+        und danach ``set-model``. Erwartung: beide CLI-Wege setzen das Modell;
+        der Rest des Eintrags bleibt. Fehlerfall: Der Läufer kann das Modell
+        über die CLI nicht übergeben.
+        """
+        env = dict(os.environ, PYTHONPATH=str(SRC))
+        result = subprocess.run(
+            [sys.executable, str(RUNS), "start", "--runtime", str(self.runtime),
+             "--project", "/work/proj", "--name", "proj", "--key", "proj",
+             "--agent", "coder", "--session", "vibe-proj",
+             "--model", "opencode/big-pickle"],
+            env=env, capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        run_id = result.stdout.strip()
+        self.assertEqual(
+            "opencode/big-pickle", self.registry.get(run_id).get("model"))
+        before = self.registry.get(run_id)
+
+        result = subprocess.run(
+            [sys.executable, str(RUNS), "set-model", "--runtime", str(self.runtime),
+             "--id", run_id, "--model", "team/modell"],
+            env=env, capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        after = self.registry.get(run_id)
+        self.assertEqual("team/modell", after.get("model"))
+        for field in ("started", "pid", "state", "agent"):
+            self.assertEqual(before.get(field), after.get(field), field)
+
+    def test_cli_set_model_on_an_unknown_run_does_not_crash(self):
+        """Vorbedingung: leeres Register. Aktion: ``set-model`` für fremde ID.
+
+        Erwartung: kein Traceback und kein neuer Eintrag (Exit-Code darf
+        „unbekannt“ melden, aber nicht abstürzen). Fehlerfall: ein
+        verspäteter Registerschritt beendet die Anzeige mit einem Fehler.
+        """
+        env = dict(os.environ, PYTHONPATH=str(SRC))
+        result = subprocess.run(
+            [sys.executable, str(RUNS), "set-model", "--runtime", str(self.runtime),
+             "--id", "gibt-es-nicht", "--model", "opencode/x"],
+            env=env, capture_output=True, text=True, timeout=30,
+        )
+        self.assertNotIn("Traceback", result.stderr + result.stdout, result.stderr)
+        self.assertEqual([], self.registry.all())
+
+
+class EffectiveRunStateTest(unittest.TestCase):
+    """``effective_run_state``: der gemeinsame Effektivzustand aller Ansichten."""
+
+    def test_live_states_follow_the_session_probe(self):
+        """Vorbedingung: Registerzustand ``starting``/``running``. Aktion:
+        Helper mit Sitzungsprobe ``True``/``False``/``None`` aufrufen.
+        Erwartung: lebend ⇒ ``running``, nachweislich keine Sitzung ⇒
+        ``ended``, nicht prüfbar ⇒ Registerzustand bleibt. Fehlerfall:
+        CLI, UI und Register zeigen für denselben Lauf verschiedene
+        Zustände.
+        """
+        for state in ("starting", "running"):
+            with self.subTest(state=state, live=True):
+                self.assertEqual(
+                    "running", vibe_runs.effective_run_state(state, True))
+            with self.subTest(state=state, live=False):
+                self.assertEqual(
+                    "ended", vibe_runs.effective_run_state(state, False))
+            with self.subTest(state=state, live=None):
+                self.assertEqual(
+                    state, vibe_runs.effective_run_state(state, None))
+
+    def test_final_states_and_empty_state_are_unchanged_by_the_probe(self):
+        """Vorbedingung: beendeter Registerzustand oder leerer Zustand.
+        Aktion: Helper mit jeder Sitzungsprobe aufrufen. Erwartung: Alle
+        übrigen Zustände bleiben unverändert; ein leerer Zustand gilt wie
+        bisher als ``running`` und folgt damit der Live-Regel. Fehlerfall:
+        Ein fertiger Lauf wird durch eine Sitzungsprobe als laufend oder
+        beendet umgedeutet.
+        """
+        for state in ("finished", "stopped", "paused", "failed", "ended",
+                      "blocked"):
+            for live in (True, False, None):
+                with self.subTest(state=state, live=live):
+                    self.assertEqual(
+                        state, vibe_runs.effective_run_state(state, live))
+        self.assertEqual("running", vibe_runs.effective_run_state("", True))
+        self.assertEqual("ended", vibe_runs.effective_run_state(None, False))
+        self.assertEqual("running", vibe_runs.effective_run_state("", None))
+
+
 class RunStateContractTest(unittest.TestCase):
     """``run_state`` reichert den Projektlaufstatus mit der Fehlerklasse an."""
 
@@ -223,6 +379,95 @@ class RunStateApiContractTest(DashboardFixture):
         self.assertLessEqual(len(tail.splitlines()), 40, text)
         self.assertLessEqual(len(tail), 8000, text)
 
+    def test_api_run_state_reports_ended_for_an_orphaned_run(self):
+        """Vorbedingung: Registereintrag ``running`` mit Sitzungsnamen,
+        aber nachweislich ohne lebende tmux-Sitzung. Aktion:
+        ``GET /api/run-state`` und ``GET /api/runs`` für denselben Lauf.
+        Erwartung (AC3): Beide Antworten nennen denselben
+        Effektivzustand ``ended`` **und** ``running`` ist ``False`` — das
+        Anzeige-Flag darf dem Zustand nicht widersprechen; das Register
+        bleibt unverändert ``running``. Fehlerfall: Die Oberfläche
+        (Held und Glocke lesen ``/api/run-state`` und hängen am
+        ``running``-Flag) zeigt den verwaisten Lauf weiter als laufend,
+        während Registeransicht und CLI ihn als beendet melden.
+        """
+        registry = vibe_runs.RunRegistry(str(self.log_dir))
+        record = registry.start(
+            project=str(self.project), name="proj", key="proj", agent="coder",
+            session="vibe-374-runstate-weg", state="running")
+
+        status, text, _headers = self.request(
+            "GET", "/api/run-state?name=proj", token=self.token)
+        self.assertEqual(200, status, text)
+        body = json.loads(text)
+        run_state = body.get("state")
+        self.assertIs(body.get("running"), False, text)
+
+        status, text, _headers = self.request(
+            "GET", "/api/runs", token=self.token)
+        self.assertEqual(200, status, text)
+        records = {item.get("id"): item for item in json.loads(text)["records"]}
+
+        self.assertEqual("ended", run_state, text)
+        self.assertEqual(run_state, records[record["id"]].get("state"), text)
+        self.assertEqual(
+            "running", registry.get(record["id"]).get("state"),
+            "die Anzeige darf das Register nicht umschreiben")
+
+
+class SubagentsApiContractTest(DashboardFixture):
+    """``/api/subagents`` führt Modell und Effektivzustand des Laufs mit."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.start_server()
+
+    def test_subagents_returns_model_and_finished_state(self):
+        """Vorbedingung: abgeschlossener Lauf mit Modell im Register.
+        Aktion: ``GET /api/subagents``. Erwartung: ``model`` ist gefüllt und
+        ``state`` ist der Effektivzustand ``finished``. Fehlerfall: die
+        Ausgabe zeigt „Model: –“ und einen anderen Zustand als der Lauf.
+        """
+        registry = vibe_runs.RunRegistry(str(self.log_dir))
+        record = registry.start(
+            project=str(self.project), name="proj", key="proj", agent="coder",
+            model="opencode/big-pickle")
+        registry.finish(record["id"], exit_code=0, state="finished")
+
+        status, text, _headers = self.request(
+            "GET", "/api/subagents?name=proj", token=self.token)
+        self.assertEqual(200, status, text)
+        body = json.loads(text)
+        self.assertEqual("opencode/big-pickle", body.get("model"), text)
+        self.assertEqual("finished", body.get("state"), text)
+
+    def test_subagents_omits_empty_model_and_reports_ended_without_session(self):
+        """Vorbedingung: laufender Registereintrag (``running``, Agent
+        ``coder``) ohne Modell und mit Sitzungsnamen, aber nachweislich
+        ohne lebende tmux-Sitzung. Aktion: ``GET /api/subagents``.
+        Erwartung (AC3/F24): kein ``model``-Feld (nicht leer erfunden),
+        Effektivzustand ``ended`` wie in ``/api/run-state``,
+        ``running`` ist ``False``, kein ``agent``-Feld (ohne aktiven
+        Lauf kein Name) und keine Subagenten-Einträge. Fehlerfall: Die
+        Ausgabeansicht hängt am ``running``-Flag und zeigt den
+        verwaisten Lauf weiter als laufend mit Agentenname, während
+        CLI und Registeransicht ihn als beendet melden.
+        """
+        registry = vibe_runs.RunRegistry(str(self.log_dir))
+        registry.start(
+            project=str(self.project), name="proj", key="proj", agent="coder",
+            session="vibe-374-ohne-sitzung", state="running")
+
+        status, text, _headers = self.request(
+            "GET", "/api/subagents?name=proj", token=self.token)
+        self.assertEqual(200, status, text)
+        body = json.loads(text)
+        self.assertNotIn("model", body, text)
+        self.assertEqual("ended", body.get("state"), text)
+        self.assertIs(body.get("running"), False, text)
+        self.assertNotIn("agent", body, text)
+        self.assertEqual([], body.get("subagents"), text)
+
 
 class RunnerErrorClassTest(unittest.TestCase):
     """Der Läufer klassifiziert Fehler und meldet sie beim Abschluss."""
@@ -295,6 +540,43 @@ class RunnerErrorClassTest(unittest.TestCase):
         self.assertEqual("network", result.error_class)
         self.assertEqual("", summary.error_class,
                          "eine Wiederholung setzt bereits die Lauf-Fehlerklasse")
+
+    def test_auth_reconnect_message_breaks_on_first_attempt_despite_six_tries(self):
+        """Vorbedingung: echtes ``vibe_packages classify`` liest die
+        Reconnect-Meldung aus dem Laufprotokoll; Konfiguration erlaubt
+        sechs Versuche (``MAX_RETRIES=5``). Aktion: ``_package_classify_retry``
+        beim ersten Versuch. Erwartung: sofortiger Abbruch mit Fehlerklasse
+        ``auth``, ohne „Wiederhole“-Zeile. Fehlerfall: Der Lauf wiederholt
+        den Auth-Fehler sechsmal statt genau einmal zu stoppen.
+        """
+        config = dataclasses.replace(
+            self.config, tries_per_item=6, max_retries=5)
+        self.log.write_text(
+            "[Fehler] Reconnect OpenCode Console to continue.\n", encoding="utf-8")
+        summary = self.module.RunSummary()
+        state = support.runner_state(self.module, package_id="AP-1")
+        attempt = self.module.AttemptResult(
+            outcome="retry", agent_rc=1, attempts=1, log_start_line=0)
+        messages = []
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(SRC) + os.pathsep + env.get("PYTHONPATH", "")
+        with mock.patch.object(self.module, "_block_package") as block, \
+                mock.patch.object(
+                    self.module, "tee",
+                    side_effect=lambda _cfg, msg, *a, **kw: messages.append(str(msg))), \
+                mock.patch.object(self.module, "_write_raw"), \
+                mock.patch.object(self.module, "read_state_session", return_value=""), \
+                mock.patch.object(self.module.time, "sleep"), \
+                mock.patch.dict(os.environ, env, clear=False):
+            result = self.module._package_classify_retry(
+                config, state, summary, attempt)
+        self.assertEqual("break", result.action)
+        self.assertEqual("auth", result.error_class)
+        self.assertEqual("auth", summary.error_class)
+        self.assertEqual(1, block.call_count)
+        self.assertFalse(
+            [message for message in messages if message.startswith("Wiederhole")],
+            "trotz Auth-Abbruch wurde eine Wiederholung angekündigt: %r" % messages)
 
     def test_successful_attempt_clears_the_run_error_state(self):
         """Vorbedingung: Quelltext des Läufers. Aktion: Erfolgspfad prüfen.
@@ -435,6 +717,51 @@ class ResultInfoRunTest(ResultsFixture):
         self.assertEqual("Kontingent leer", run["note"])
         self.assertEqual(3, run["exit_code"])
         self.assertIn("letzte Zeile", run["log_tail"])
+
+    def _result_info_run(self, register_state, session, session_live):
+        """``result_info`` für einen Registerlauf mit vorgegebener Sitzungsprobe."""
+        self.write_tickets([ticket_record("AP1", "Arbeit")])
+        registry = vibe_runs.RunRegistry(str(self.runtime))
+        record = registry.start(
+            project=str(self.project), name="proj", key="proj", agent="coder",
+            session=session, state=register_state)
+        with mock.patch.object(
+                self.cli, "tmux_session_state", return_value=session_live):
+            data = vibe_services.result_info(self.cli, "proj", "AP1")
+        return data.get("run"), registry, record
+
+    def test_result_info_reports_ended_for_an_orphaned_run(self):
+        """Vorbedingung: Registereintrag ``running`` mit Sitzungsnamen, aber
+        nachweislich keiner tmux-Sitzung (Probe ``False``). Aktion:
+        ``vibe_services.result_info`` aufrufen. Erwartung: ``run.state`` ist
+        der Effektivzustand ``ended`` wie in ``/api/run-state`` und
+        ``vibe runs list``, das Register bleibt unverändert ``running``.
+        Fehlerfall: Die Ergebniskarte zeigt einen verwaisten Lauf weiter als
+        laufend, während die übrige Oberfläche ihn als beendet meldet.
+        """
+        run, registry, record = self._result_info_run(
+            "running", "vibe-374-ohne-sitzung", False)
+        self.assertIsInstance(run, dict, "result_info liefert kein run-Objekt")
+        self.assertEqual("ended", run.get("state"))
+        self.assertEqual(
+            "running", registry.get(record["id"]).get("state"),
+            "die Anzeige darf das Register nicht umschreiben")
+
+    def test_result_info_reports_running_for_a_live_session(self):
+        """Vorbedingung: Registereintrag ``starting`` mit Sitzungsnamen und
+        lebender tmux-Sitzung (Probe ``True``). Aktion:
+        ``vibe_services.result_info`` aufrufen. Erwartung: ``run.state`` ist
+        ``running``, das Register bleibt unverändert ``starting``.
+        Fehlerfall: Ein gerade gestarteter, lebender Lauf erscheint in der
+        Ergebniskarte nicht als laufend.
+        """
+        run, registry, record = self._result_info_run(
+            "starting", "vibe-374-lebt", True)
+        self.assertIsInstance(run, dict, "result_info liefert kein run-Objekt")
+        self.assertEqual("running", run.get("state"))
+        self.assertEqual(
+            "starting", registry.get(record["id"]).get("state"),
+            "die Anzeige darf das Register nicht umschreiben")
 
 
 if __name__ == "__main__":
