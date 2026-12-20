@@ -55,6 +55,7 @@ from vibe.vibe_agents import (
     project_agents_load,
     repair_project_agent,
     require_agent,
+    run_agent_default_model,
     run_agent_selection,
     vibe_agent_status,
 )
@@ -741,7 +742,8 @@ def cmd_run(
     # bricht den Laufstart mit der Meldung von ensure_opencode_password ab.
     ensure_opencode_password()
     try:
-        model = run_agent_selection(name, agent)
+        # SPEC-Reihenfolge: Team-/Projektauswahl vor dem Agentenstandardmodell.
+        model = run_agent_selection(name, agent) or run_agent_default_model(agent)
     except ValueError as error:
         sys.exit(str(error))
     key = run_key(name)
@@ -758,6 +760,7 @@ def cmd_run(
         verify_log=logpath(name, "verify"),
         run_id=run_id,
         state="starting",
+        model=model,
     )
     # Alte, zu große Protokolle werden vor dem Start rotiert; der neue Lauf
     # beginnt immer in einer frischen Datei.
@@ -933,20 +936,22 @@ def cmd_runs(action="list"):
             print("Keine Läufe im Register.")
             return
         for record in reversed(records):
-            state = record.get("state") or "?"
+            register_state = record.get("state") or "?"
             session = str(record.get("session") or "")
+            live = None
+            if register_state in vibe_runs.LIVE_STATES and session:
+                live = tmux_session_state(session, own_socket=True)
+            state = vibe_runs.effective_run_state(register_state, live)
             line = f"{record.get('id', '?')}  {state}"
-            if state in vibe_runs.LIVE_STATES:
+            if register_state in vibe_runs.LIVE_STATES:
                 if not session:
                     line += "  Sitzung nicht prüfbar"
+                elif live is True:
+                    line += f"  Sitzung {session} läuft"
+                elif live is False:
+                    line += f"  Sitzung {session} verwaist"
                 else:
-                    live = tmux_session_state(session, own_socket=True)
-                    if live is True:
-                        line += f"  Sitzung {session} läuft"
-                    elif live is False:
-                        line += f"  Sitzung {session} verwaist"
-                    else:
-                        line += f"  Sitzung {session} nicht prüfbar"
+                    line += f"  Sitzung {session} nicht prüfbar"
             print(line + "  " + str(record.get("project") or "?"))
         return
     ended = running = unknown = 0

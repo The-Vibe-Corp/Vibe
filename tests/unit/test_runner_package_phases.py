@@ -2164,6 +2164,142 @@ class ClassifyRetryTest(PackagePhaseTestCase):
 
 
 # ===========================================================================
+# Modell im Laufregister (register_start / set-model vor dem Agentenstart)
+# ===========================================================================
+
+
+class RegisterModelTest(PackagePhaseTestCase):
+    """Der Läufer führt das wirksame Modell im Register mit."""
+
+    def setUp(self):
+        super().setUp()
+        self.runs_py = self.root / "vibe_runs.py"
+        self.runs_py.write_text("# Attrappe\n", encoding="utf-8")
+        # patch_argv_helpers ersetzt _capture_stdout/_run_logged/_capture_both
+        # und protokolliert die Kommandozeilen in capture_calls/logged_calls.
+        self.patch_argv_helpers(capture=lambda argv: (0, "lauf-42"))
+
+    def config_with_model(self, model, run_id=""):
+        return self.build_config(
+            runs_py=str(self.runs_py), run_id=run_id,
+            base_model=model,
+            base_model_args=(["--model", model] if model else ()))
+
+    def test_register_start_passes_the_base_model(self):
+        """Vorbedingung: ``base_model`` gesetzt. Aktion: ``register_start``
+        für neuen und für bekannten Lauf. Erwartung: Die Register-CLI
+        erhält ``--model <base_model>``. Fehlerfall: Die Ausgabe kennt das
+        Modell des Laufs nicht und zeigt „–“.
+        """
+        self.module.register_start(
+            self.config_with_model("opencode/big-pickle"))
+        argv_calls = self.capture_calls + self.logged_calls
+        self.assertTrue(
+            any("--model" in argv
+                and argv[argv.index("--model") + 1] == "opencode/big-pickle"
+                for argv in argv_calls),
+            "register_start übergibt kein --model: %r" % argv_calls)
+
+        self.capture_calls.clear()
+        self.logged_calls.clear()
+        self.module.register_start(
+            self.config_with_model("opencode/big-pickle", run_id="lauf-42"))
+        argv_calls = self.capture_calls + self.logged_calls
+        self.assertTrue(
+            any("--model" in argv
+                and argv[argv.index("--model") + 1] == "opencode/big-pickle"
+                for argv in argv_calls),
+            "register_start (bekannter Lauf) übergibt kein --model: %r" % argv_calls)
+
+    def test_register_start_omits_the_model_when_empty(self):
+        """Vorbedingung: kein ``base_model``. Aktion: ``register_start``.
+        Erwartung: kein ``--model``-Argument (kein leerer Wert).
+        Fehlerfall: Ein leeres Modell wird als Argument übergeben und
+        überschreibt oder verwirft die Anzeige.
+        """
+        self.module.register_start(self.config_with_model(""))
+        argv_calls = self.capture_calls + self.logged_calls
+        self.assertTrue(argv_calls, "register_start hat nichts aufgerufen")
+        self.assertFalse(
+            any("--model" in argv for argv in argv_calls), repr(argv_calls))
+
+    def test_run_agent_sets_the_final_model_before_starting_the_agent(self):
+        """Vorbedingung: ``_apply_package_team`` macht ``state.model`` final.
+        Aktion: ``run_agent`` mit attrapiertem Agentenstart. Erwartung:
+        Vor dem Agentenstart geht ``set-model`` mit dem finalen Modell an
+        das Register. Fehlerfall: Ein Team-Modell taucht in der Ausgabe nie
+        auf, weil nur das Basis-Modell registriert wurde.
+        """
+        config = self.config_with_model("base/modell", run_id="lauf-42")
+        order = []
+
+        def apply_team(cfg, state):
+            state.model = "team/finales-modell"
+            state.model_args = ["--model", state.model]
+            order.append("apply")
+            return 0
+
+        def fake_agent_in(cfg, state, summary, *args, **kwargs):
+            order.append("agent")
+            return 7
+
+        real_logged = self.module._run_logged
+
+        def logged(cfg, argv, *args, **kwargs):
+            if "set-model" in argv:
+                order.append("set-model")
+            return real_logged(cfg, argv, *args, **kwargs)
+
+        self.patch(self.module, "_apply_package_team", apply_team)
+        self.patch(self.module, "run_agent_in", fake_agent_in)
+        self.patch(self.module, "_run_logged", logged)
+
+        result = self.module.run_agent(config, self.state, self.summary)
+
+        self.assertEqual(7, result)
+        argv_calls = self.capture_calls + self.logged_calls
+        set_model_calls = [argv for argv in argv_calls if "set-model" in argv]
+        self.assertEqual(
+            1, len(set_model_calls),
+            "genau ein set-model-Aufruf erwartet: %r" % argv_calls)
+        argv = set_model_calls[0]
+        self.assertIn("--model", argv, argv)
+        self.assertEqual(
+            "team/finales-modell", argv[argv.index("--model") + 1], argv)
+        self.assertLess(
+            order.index("set-model"), order.index("agent"),
+            "set-model muss vor dem Agentenstart laufen: %r" % order)
+
+    def test_run_agent_starts_even_when_the_registry_write_fails(self):
+        """Vorbedingung: Registerschreibzugriff schlägt fehl (Ausnahme).
+        Aktion: ``run_agent``. Erwartung: Der Agent startet trotzdem
+        (fail-open). Fehlerfall: Ein Registerfehler blockiert den Lauf.
+        """
+        config = self.config_with_model("base/modell", run_id="lauf-42")
+        agent_calls = []
+
+        def apply_team(cfg, state):
+            state.model = "team/finales-modell"
+            return 0
+
+        def boom(*args, **kwargs):
+            raise OSError("Register nicht erreichbar")
+
+        self.patch(self.module, "_apply_package_team", apply_team)
+        self.patch(
+            self.module, "run_agent_in",
+            lambda cfg, state, summary, *a, **kw: agent_calls.append(state.model) or 7)
+        self.patch(self.module, "_run_logged", boom)
+        self.patch(self.module, "_capture_stdout", boom)
+        self.patch(self.module, "_capture_both", boom)
+
+        result = self.module.run_agent(config, self.state, self.summary)
+
+        self.assertEqual(7, result)
+        self.assertEqual(["team/finales-modell"], agent_calls)
+
+
+# ===========================================================================
 # Architektur-Schranke und Phasenreihenfolge
 # ===========================================================================
 

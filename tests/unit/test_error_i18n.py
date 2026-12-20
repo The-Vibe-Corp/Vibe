@@ -15,6 +15,7 @@ from pathlib import Path
 
 from tests.unit.test_i18n_coverage import (
     PLACEHOLDER_RE,
+    _english_entries,
     _object_after,
     _pairs,
     _unescape_js_string,
@@ -33,11 +34,12 @@ IDENTIFIER_PAIR = re.compile(
 CLASSES = ("auth", "quota", "network", "other", "signal", "opencode_version")
 
 # Nur die im Ticket festgelegten Quelltexte. Freie Felder (hint, target) werden
-# über ihre Bedeutung geprüft, damit die Übersetzung Spielraum behält.
+# über ihre Bedeutung geprüft, damit die Übersetzung Spielraum behält. Die
+# Auth-Meldung wird bewusst nicht wörtlich festgeschrieben: Geprüft wird ihre
+# Bedeutung (Anbieter-Schlüssel als Ursache), die Handlung dagegen exakt.
 SOURCE = {
     "auth": {
-        "message": "Die Anmeldung beim Modellanbieter ist abgelaufen oder ungültig.",
-        "action": "OpenCode neu einrichten",
+        "action": "Anbieter-Schlüssel prüfen/erneuern",
     },
     "quota": {
         "message": "Das Kontingent bei deinem Anbieter ist aufgebraucht.",
@@ -201,6 +203,28 @@ class ErrorClassDataTest(unittest.TestCase):
         self.assertRegex(self.table["opencode_version"]["message"], "(?i)opencode|version",
                          "opencode_version benennt die Ursache nicht")
 
+    def test_auth_card_names_provider_key_cause_action_and_target(self):
+        """Vorbedingung: ``NV_ERROR_HELP['auth']``. Aktion: Felder lesen.
+
+        Erwartung: Die Meldung nennt den Anbieter-Schlüssel als ungültig oder
+        abgelaufen (Ursache), die Handlung lautet exakt „Anbieter-Schlüssel
+        prüfen/erneuern“, das Ziel ist der OpenCode-Einrichtungsschritt und
+        der Hinweis erklärt das Vorgehen. Fehlerfall: Nutzer sehen nur eine
+        allgemeine Stopp-Meldung und finden den Schritt nicht.
+        """
+        entry = self.table.get("auth", {})
+        self.assertRegex(
+            entry.get("message", ""), "(?i)anbieter[- ]?schlüssel",
+            "Auth-Meldung nennt den Anbieter-Schlüssel nicht als Ursache: %r" % entry)
+        self.assertRegex(
+            entry.get("message", ""), "(?i)ungültig|abgelaufen",
+            "Auth-Meldung sagt nicht, dass der Schlüssel ungültig/abgelaufen ist: %r" % entry)
+        self.assertEqual("Anbieter-Schlüssel prüfen/erneuern", entry.get("action"), entry)
+        self.assertEqual("#/setup/opencode", entry.get("target"), entry)
+        self.assertRegex(
+            entry.get("hint", ""), "(?i)schlüssel|anbieter",
+            "Auth-Hinweis erklärt das Vorgehen am Anbieter-Schlüssel nicht: %r" % entry)
+
     def test_logic_is_keyed_by_code_not_by_displayed_text(self):
         """Vorbedingung: die Hilfetabelle. Aktion: Schlüssel prüfen.
 
@@ -227,6 +251,10 @@ class ErrorTranslationTest(unittest.TestCase):
             expected.update(value for field, value in entry.items()
                             if field != "target" and value.strip())
         cls.en, cls.de = _extend_entries(cls.text, expected)
+        # Die englische Fassung darf im wirksamen Wörterbuch (i18n-en-*.js
+        # oder ein extend-Block) stehen; entscheidend ist, dass die
+        # Übersetzung zur Laufzeit gefunden wird, nicht ihr Ablageort.
+        cls.en = {**_english_entries(), **cls.en}
 
     def setUp(self):
         self.assertTrue(ERRORS.is_file(), "bin/web/nova-errors.js fehlt")
@@ -272,6 +300,25 @@ class ErrorTranslationTest(unittest.TestCase):
                   == self.table[code]["message"]]
         self.assertEqual([], copied,
                          "englische Meldung ist deutsch: " + repr(copied))
+
+    def test_english_auth_card_names_provider_key_cause_and_action(self):
+        """Vorbedingung: wirksame EN-Übersetzungen der Auth-Karte.
+        Aktion: Meldung und Handlung übersetzen. Erwartung: englischer Text
+        nennt den Provider-Schlüssel als ungültig/abgelaufen und die
+        Handlung als Prüfen/Erneuern dieses Schlüssels. Fehlerfall:
+        EN-Nutzer sehen die deutsche Ursache oder eine allgemeine Meldung.
+        """
+        auth = self.table.get("auth", {})
+        message_en = self.en.get(auth.get("message", ""), "")
+        action_en = self.en.get(auth.get("action", ""), "")
+        self.assertRegex(message_en, "(?i)provider[- ]?key|api[- ]?key",
+                         "EN-Auth-Meldung nennt den Schlüssel nicht: %r" % message_en)
+        self.assertRegex(message_en, "(?i)invalid|expired",
+                         "EN-Auth-Meldung nennt die Ursache nicht: %r" % message_en)
+        self.assertRegex(action_en, "(?i)provider[- ]?key|api[- ]?key",
+                         "EN-Auth-Handlung nennt den Schlüssel nicht: %r" % action_en)
+        self.assertRegex(action_en, "(?i)check|renew|refresh|update|verify",
+                         "EN-Auth-Handlung nennt Prüfen/Erneuern nicht: %r" % action_en)
 
 
 if __name__ == "__main__":

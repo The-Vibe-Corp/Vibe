@@ -27,7 +27,7 @@ NV.views.project = async function project(context, token) {
   /* Held und Tab-Gerüst stehen synchron — Navigation und Titel hängen nicht
      von der Netzwerkantwort ab. */
   var pill = el('span', {class: 'nv-pill nv-run', 'data-nv-run-state': '',
-    'data-state': 'stopped'}, tr('gestoppt'));
+    'data-state': 'stopped'}, tr(window.NV_EVAL_STATE_LABELS.stopped));
   /* Leere Pillen bleiben im DOM (die Hooks werden gezählt), sind aber bis zum
      Vorliegen eines echten Werts ausgeblendet — sonst stehen graue Striche. */
   var branch = el('span', {class: 'nv-pill nv-branch', 'data-nv-branch': '', hidden: ''}, '');
@@ -284,8 +284,15 @@ NV.views.project = async function project(context, token) {
   }
   var data = view.data;
   var running = !!(view.run && view.run.running) || !!data.running;
-  pill.setAttribute('data-state', running ? 'running' : 'stopped');
-  pill.textContent = String(running ? tr('läuft') : tr('gestoppt'));
+  var runState = running ? 'running' : String((view.run && view.run.state)
+    || (data.run && data.run.state) || '');
+  if (!window.NV_EVAL_STATE_LABELS[runState]) {
+    runState = 'stopped';
+  }
+  var runActive = running || runState === 'running' || runState === 'starting';
+  pill.setAttribute('data-state', runActive ? 'running' : 'stopped');
+  pill.textContent = String(tr(window.NV_EVAL_STATE_LABELS[runState]
+    || window.NV_EVAL_STATE_LABELS.stopped));
   stopButton.hidden = !running;
   if (issuesSync) {
     var syncVisible = !!(data.github && data.github.issues_enabled);
@@ -418,7 +425,8 @@ NV.views.project = async function project(context, token) {
       el('span', {class: 'nv-muted', style: 'min-width:0;'},
         String(row.agent || '-')),
       el('span', {class: 'nv-pill nv-session-state'},
-        String(row.state_label || row.state || tr('unbekannt'))),
+        String(row.effective_state_label || row.state_label || row.state
+          || tr('unbekannt'))),
       el('span', {class: 'nv-muted'}, nvpRelativeTime(row.last_seen)),
       el('span', {style: 'text-align:right;white-space:nowrap;'}, resume),
       el('code', {class: 'nv-session-id', title: session,
