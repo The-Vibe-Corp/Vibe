@@ -483,6 +483,31 @@ def _write_key_check_pending(paths, name, provider):
     _write_key_check(paths, _key_check_record(name, provider, "pending"))
 
 
+def _write_key_check_pending_for_selected(paths, resolved_deps, name="", provider=""):
+    """Schreibt das ``pending``-Prüfergebnis für einen Tresoreintrag.
+
+    Ohne ``name`` und ``provider`` gilt der aktuell gewählte Tresoreintrag.
+    """
+    if not (name and provider):
+        selected = None
+        try:
+            raw = _call(resolved_deps["vault_selected"])
+            if isinstance(raw, dict):
+                selected = raw
+        except Exception:  # pylint: disable=broad-exception-caught
+            selected = None
+        if selected is None:
+            try:
+                selected = vibe_keys.selected_entry(paths.state)
+            except Exception:  # pylint: disable=broad-exception-caught
+                selected = None
+        if isinstance(selected, dict):
+            name = _text(selected.get("name"))
+            provider = _text(selected.get("provider"))
+    if name and provider:
+        _write_key_check_pending(paths, _text(name), _text(provider))
+
+
 # ---------- GET-Zustand ----------
 def _harness_view(deps):
     """Harness-Auswahl; ein Fehler wird gemeldet, nie still ersetzt."""
@@ -1169,7 +1194,7 @@ def _action_add_key(paths, resolved_deps, body):
         ) from error
     # GH-373: Ein neu gespeicherter Schlüssel ist bis zur nächsten Prüfung
     # ausdrücklich ``pending`` und gilt nicht schon als verbunden.
-    _write_key_check_pending(paths, name, provider)
+    _write_key_check_pending_for_selected(paths, resolved_deps, name, provider)
     return _write_success(
         "add_key",
         "Schlüssel gespeichert und ausgewählt.",
@@ -1207,23 +1232,7 @@ def _action_select_key(paths, resolved_deps, body):
         raise SetupOpenCodeError(400, "unknown_key", "Diesen Schlüssel gibt es nicht.") from error
     # GH-373: Auch die erneute Auswahl desselben Eintrags verwirft das alte
     # Prüfergebnis und startet mit ``pending``.
-    selected = None
-    try:
-        raw = _call(resolved_deps["vault_selected"])
-        if isinstance(raw, dict):
-            selected = raw
-    except Exception:  # pylint: disable=broad-exception-caught
-        selected = None
-    if selected is None:
-        try:
-            selected = vibe_keys.selected_entry(paths.state)
-        except Exception:  # pylint: disable=broad-exception-caught
-            selected = None
-    if isinstance(selected, dict):
-        selected_name = _text(selected.get("name"))
-        selected_provider = _text(selected.get("provider"))
-        if selected_name and selected_provider:
-            _write_key_check_pending(paths, selected_name, selected_provider)
+    _write_key_check_pending_for_selected(paths, resolved_deps)
     return _write_success("select_key", "Schlüssel ausgewählt.")
 
 
@@ -1340,17 +1349,26 @@ def _run_argv(model):
     return [HARNESS_ID, "run", "--standalone", "--auto", "--model", model, TEST_PROMPT]
 
 
+def _run_opencode_probe(deps, model, timeout=TEST_TIMEOUT):
+    """Führt den ``opencode run``-Probe für das Modell aus.
+
+    Baut den argv über ``_run_argv``; ein ausgeführter Runner-Fehler wird
+    als ``(1, str(error))`` gemeldet.
+    """
+    argv = _run_argv(model)
+    try:
+        return _call(deps["run_command"], argv, timeout)
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        return 1, str(error)
+
+
 def _action_test_request(paths, resolved_deps, body):
     _require_consent(body)
     current = state(paths, resolved_deps)
     model = current["model"]["selected"]
     if not model:
         raise SetupOpenCodeError(400, "model_missing", "Es ist kein Modell ausgewählt.")
-    argv = _run_argv(model)
-    try:
-        code, output = _call(resolved_deps["run_command"], argv, TEST_TIMEOUT)
-    except Exception as error:  # pylint: disable=broad-exception-caught
-        code, output = 1, str(error)
+    code, output = _run_opencode_probe(resolved_deps, model, TEST_TIMEOUT)
     result = _classify_test(code, output)
     return _success(
         "test_request",
@@ -1392,6 +1410,15 @@ def _check_key_model(resolved_deps, vault, provider):
     return ""
 
 
+def _normalize_sync_result(sync_result):
+    """Normalisiert das Ergebnis von ``key_sync`` (Tupel oder bool)."""
+    if isinstance(sync_result, tuple):
+        ok = bool(sync_result[0]) if sync_result else False
+        detail = _text(sync_result[1]) if len(sync_result) > 1 else ""
+        return ok, detail
+    return bool(sync_result), ""
+
+
 def _action_check_key(paths, resolved_deps, body):
     """Leichtgewichtige Schlüsselprüfung für die automatische Kontrolle.
 
@@ -1426,12 +1453,7 @@ def _action_check_key(paths, resolved_deps, body):
         sync_result = _call(resolved_deps["key_sync"], paths.state, HARNESS_ID)
     except Exception as error:  # pylint: disable=broad-exception-caught
         sync_result = (False, str(error))
-    if isinstance(sync_result, tuple):
-        sync_ok = bool(sync_result[0]) if sync_result else False
-        sync_detail = _text(sync_result[1]) if len(sync_result) > 1 else ""
-    else:
-        sync_ok = bool(sync_result)
-        sync_detail = ""
+    sync_ok, sync_detail = _normalize_sync_result(sync_result)
     if not sync_ok:
         reason = "sync_error"
         detail = _short(sync_detail, 160)
@@ -1445,16 +1467,12 @@ def _action_check_key(paths, resolved_deps, body):
             {"check": record},
         )
 
-    argv = _run_argv(model)
     try:
-        try:
-            run_result = _call(resolved_deps["run_command"], argv, TEST_TIMEOUT)
-            if isinstance(run_result, tuple) and len(run_result) >= 2:
-                code, output = run_result[0], run_result[1]
-            else:
-                code, output = 1, str(run_result)
-        except Exception as error:  # pylint: disable=broad-exception-caught
-            code, output = 1, str(error)
+        run_result = _run_opencode_probe(resolved_deps, model, TEST_TIMEOUT)
+        if isinstance(run_result, tuple) and len(run_result) >= 2:
+            code, output = run_result[0], run_result[1]
+        else:
+            code, output = 1, str(run_result)
         classification = _classify_test(code, output)
     finally:
         try:
