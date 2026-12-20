@@ -3417,6 +3417,23 @@
    ],
    "datum": "2026-12-18",
    "grund": "GH-371 (Sandbox-Status active trotz fehlendem bwrap): vibe_sandbox.status() liefert zusaetzlich das abgeleitete Feld state (unavailable ohne bwrap unabhaengig von SANDBOX, active bei bwrap und SANDBOX=on, inactive bei bwrap und aus); enabled bleibt die reine SANDBOX-Ableitung. bin/web/nova-project-detail.js rendert state in der Statuszeile mit Fallback auf die alte enabled-Logik, damit aeltere Payloads und Mocks unveraendert weiterlaufen, und die DE/EN-Keys \"nicht verfuegbar\"/\"not available\" zeigen ohne bwrap nie \"active\" an. Ein Test mit vier Subtests in tests/unit/test_sandbox.py deckt beide Akzeptanzfaelle ab. docs/features/GH-371.md und der Sandbox-Abschnitt von docs/features/current/security-sandbox.md beschreiben die Ableitung. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-375",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "bin/web/nova.css",
+    "bin/web/nova-evals.js",
+    "src/vibe/vibe_cli.py",
+    "docs/features/GH-375.md",
+    "docs/handbuch.md",
+    "docs/import-manifest.json",
+    "tests/unit/test_setup_systemcheck.py",
+    "tests/browser/test_setup_security_ui.py",
+    "tests/browser/test_activity_ui.py"
+   ],
+   "datum": "2026-12-20",
+   "grund": "GH-375 (Optionale Pruefungen nicht als Problem zaehlen): bin/web/nova-setup.js zaehlt in der Systemcheck-Zusammenfassung nur fehlgeschlagene Pflichtzeilen als Aufmerksamkeit und zeigt bei nur optionalen Fehlschlaegen 'Alles Wichtige ist bereit' (EN 'Everything important is ready'); fehlgeschlagene optionale Zeilen erhalten statt '!' eine Warnmarke 'i' mit sichtbarem Hinweis-Tag, behalten Hinweis und kopierbare Abhilfe sowie data-nv-ok true/false. bin/web/nova.css faerbt optionale Hinweiszeilen warnend ein. bin/web/nova-evals.js zeigt fuer optionale Doctor-Fehlschlaege in der Umgebungsansicht eine HINW/HINT-Marke statt FEHL. src/vibe/vibe_cli.py gibt bei vibe doctor fuer fehlgeschlagene optionale Eintraege HINW in Warnfarbe statt FEHL aus. docs/handbuch.md beschreibt die getrennte Zaehlung und Hinweisdarstellung; docs/features/GH-375.md haelt Ergebnis und Verifikation fest. Groesse und SHA-256 der vier geaenderten Programmdateien wurden aktualisiert."
   }
  ],
  "files": [
@@ -3516,9 +3533,9 @@
    "sha256": "4f2b1121f0ceb5b1da2055e73ad9e5673da1e017b146a82dae11b079deddbb8c"
   },
   {
-   "bytes": 45026,
+   "bytes": 45170,
    "path": "bin/web/nova-evals.js",
-   "sha256": "baa497c730f7a5e73f2e02174454ce93899a092d3f836817325a8c7a50a17b9c"
+   "sha256": "415c9ef391043ea6eb31457ea03ca1da79d30dc4b9bb17affefb67a8fcdf9a94"
   },
   {
    "bytes": 11133,
@@ -3596,9 +3613,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 266059,
+   "bytes": 266835,
    "path": "bin/web/nova-setup.js",
-   "sha256": "4d877533260451d4484e19d631096ec6bda6fe4e038f2577a82ee4eb423223fd"
+   "sha256": "83eeb0b92a7128bd4828b2bf38afaf1079410c5724834f66fb5f3f60e4ac3054"
   },
   {
    "bytes": 40099,
@@ -3606,9 +3623,9 @@
    "sha256": "55de3a24ba48e7086b749f1b0bc3efffe4f95a66633dca00f3ed272e3eb0d4a1"
   },
   {
-   "bytes": 143548,
+   "bytes": 143801,
    "path": "bin/web/nova.css",
-   "sha256": "04cc0658f89ca47a472fdadf9ff0d25e419ce773b5138939efb89ffef94ef26a"
+   "sha256": "c85c865b8e0b715b9dc58f42a98eb685dff082eb1f5b598a76616099a0e98e29"
   },
   {
    "bytes": 332,
@@ -3676,9 +3693,9 @@
    "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
   },
   {
-   "bytes": 117811,
+   "bytes": 118084,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "ad69d66a875ee7082dc36681f98886115cbb3a1e7a719183ed6deff83de91e98"
+   "sha256": "e22c46f991e89edf19579836a639b58ffc1a3c1d2e0609cdef85144b110e4e52"
   },
   {
    "bytes": 9915,

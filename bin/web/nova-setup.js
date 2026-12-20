@@ -418,10 +418,13 @@ function nvDoctorGroupLabel(group) {
   return '';
 }
 
-function nvDoctorSummary(failed) {
-  if (!failed) return tr('Alles bereit');
-  if (failed === 1) return tr('1 Punkt braucht Aufmerksamkeit');
-  return tr('{{n}} Punkte brauchen Aufmerksamkeit', {n: failed});
+function nvDoctorSummary(failed, hasOptionalFailure) {
+  if (failed) {
+    if (failed === 1) return tr('1 Punkt braucht Aufmerksamkeit');
+    return tr('{{n}} Punkte brauchen Aufmerksamkeit', {n: failed});
+  }
+  if (hasOptionalFailure) return tr('Alles Wichtige ist bereit');
+  return tr('Alles bereit');
 }
 
 function nvCopyText(text) {
@@ -476,10 +479,15 @@ function nvDoctorRow(row) {
   var ok = !!(row && row.ok);
   var key = String((row && row.key) || '');
   var group = String((row && row.group) || '');
-  var nodes = [el('div', {class: 'nv-systemcheck-row-head'},
+  var isOptionalFailure = !ok && group === 'optional';
+  var head = el('div', {class: 'nv-systemcheck-row-head'},
     el('span', {class: 'nv-systemcheck-mark', 'aria-hidden': 'true'},
-      ok ? '\u2713' : '!'),
-    el('span', {class: 'nv-systemcheck-label'}, nvDoctorLabel(row)))];
+      ok ? '\u2713' : (isOptionalFailure ? 'i' : '!')),
+    el('span', {class: 'nv-systemcheck-label'}, nvDoctorLabel(row)));
+  if (isOptionalFailure) {
+    head.append(el('span', {class: 'nv-systemcheck-optional-tag'}, tr('Hinweis')));
+  }
+  var nodes = [head];
   if (!ok) {
     var hint = String((row && row.hint) || '').trim();
     if (hint) nodes.push(el('p', {class: 'nv-systemcheck-hint'}, bt(hint)));
@@ -498,7 +506,8 @@ function nvDoctorRow(row) {
       nodes.push(guide);
     }
   }
-  return el('div', {class: 'nv-systemcheck-row', 'data-nv-doctor-row': '',
+  return el('div', {class: 'nv-systemcheck-row'
+    + (isOptionalFailure ? ' nv-systemcheck-hint-row' : ''), 'data-nv-doctor-row': '',
     'data-nv-ok': ok ? 'true' : 'false', 'data-nv-doctor-key': key}, nodes);
 }
 
@@ -3058,10 +3067,15 @@ NV.views.setup = function setup(context, token) {
         tr('Lade Systemcheck …')));
     } else {
       var rows = Array.isArray(systemcheck) ? systemcheck : [];
-      var failed = rows.filter(function (row) { return row && !row.ok; }).length;
+      var failed = rows.filter(function (row) {
+        return row && !row.ok && String(row.group || '') === 'required';
+      }).length;
+      var hasOptionalFailure = rows.some(function (row) {
+        return row && !row.ok && String(row.group || '') === 'optional';
+      });
       parts.push(el('p', {class: 'nv-systemcheck-summary',
         'data-nv-systemcheck-summary': failed ? 'attention' : 'ready'},
-        nvDoctorSummary(failed)));
+        nvDoctorSummary(failed, hasOptionalFailure)));
       if (systemcheckRestartRequired) {
         parts.push(el('div', {class: 'nv-opencode-banner', 'data-state': 'warn',
           'data-nv-systemcheck-restart': '', role: 'status'},
@@ -4957,6 +4971,8 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Pflicht': 'Required',
       'Optional': 'Optional',
       'Alles bereit': 'All ready',
+      'Alles Wichtige ist bereit': 'Everything important is ready',
+      'Hinweis': 'Hint',
       '1 Punkt braucht Aufmerksamkeit': '1 point needs attention',
       '{{n}} Punkte brauchen Aufmerksamkeit': '{{n}} points need attention',
       'Erneut prüfen': 'Check again',
@@ -5362,6 +5378,8 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Pflicht': 'Pflicht',
       'Optional': 'Optional',
       'Alles bereit': 'Alles bereit',
+      'Alles Wichtige ist bereit': 'Alles Wichtige ist bereit',
+      'Hinweis': 'Hinweis',
       '1 Punkt braucht Aufmerksamkeit': '1 Punkt braucht Aufmerksamkeit',
       '{{n}} Punkte brauchen Aufmerksamkeit': '{{n}} Punkte brauchen Aufmerksamkeit',
       'Erneut prüfen': 'Erneut prüfen',
