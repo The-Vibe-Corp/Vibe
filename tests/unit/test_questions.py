@@ -558,7 +558,9 @@ class QuestionApiTest(unittest.TestCase):
 
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertIn("Antwort gespeichert", body["message"])
+        # Kein ``lang`` in der Anfrage und keine konfigurierte UI-Sprache:
+        # Die Meldung folgt dem englischen UI-Standard (GH-376).
+        self.assertIn("Answer saved", body["message"])
         self.assertEqual(body["questions"], [])
         answer = self.questions.load(self.log_dir, qid)["answer"]
         self.assertEqual(answer["option_text"], "Blau")

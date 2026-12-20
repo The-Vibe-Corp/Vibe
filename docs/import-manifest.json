@@ -1,6 +1,35 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-376",
+   "dateien": [
+    "bin/web/i18n-de-2.js",
+    "bin/web/i18n-en-2.js",
+    "bin/web/nova-chat.js",
+    "bin/web/nova-project-status.js",
+    "bin/web/nova-setup.js",
+    "bin/web/nova-widgets.js",
+    "docs/features/GH-376.md",
+    "docs/features/current/ui-shell.md",
+    "docs/import-manifest.json",
+    "docs/known-issues.md",
+    "src/vibe/vibe_packages.py",
+    "src/vibe/vibe_runner.py",
+    "src/vibe/vibe_web.py",
+    "tests/unit/runner_support.py",
+    "tests/unit/test_agent_management.py",
+    "tests/unit/test_gates.py",
+    "tests/unit/test_package_gates.py",
+    "tests/unit/test_preflight.py",
+    "tests/unit/test_questions.py",
+    "tests/unit/test_run_control.py",
+    "tests/unit/test_ui_language_consistency.py",
+    "tests/unit/test_worknotes_sync.py"
+   ],
+   "datum": "2026-12-20",
+   "grund": "GH-376 (Einheitliche UI-Sprache): Alle sichtbaren Texte folgen der gewaehlten UI-Sprache. src/vibe/vibe_packages.py fuehrt ui_language() als oeffentlichen Helfer ein (liest ui.json, explizite language-Parameter haben Vorrang, Fallback ist vibe_ui_config.DEFAULT_LANGUAGE; ConfigError/ValueError/OSError beim Laden fallen auf den Standard zurueck, andere Fehler werden weitergegeben) und lokalisiert preflight_errors(), _assist_text() und _barrier_text() samt state_dir-Durchreichung; assist_preflight() und assist_barrier() loesen die konfigurierte Sprache selbst auf, der einfache CLI-Preflight bleibt deutsch. src/vibe/vibe_runner.py baut die Assistenz-Ueberschrift in preflight_with_assist() phasenabhaengig und in der UI-Sprache (Start-Preflight bzw. Integrationsabschluss) und nutzt dafuer ui_language() mit der state_dir des Laufs. src/vibe/vibe_web.py baut die Antwortmeldung in _post_questions() aus dem lang-Feld der Anfrage oder der konfigurierten UI-Sprache (Answer saved/Antwort gespeichert) und uebersetzt die vier bekannten Optionstexte ueber _ANSWER_OPTION_EN. bin/web/nova-widgets.js und bin/web/nova-chat.js rendern Optionstexte der Fragekarte ueber bt() und senden die aktuelle UI-Sprache ueber die i18n()-Bruecke mit der Antwort; bin/web/nova-project-status.js rendert Frage/Hilfe im Assistenten-Panel und die Leitfrage im Chat-Prompt ueber tr(). bin/web/nova-setup.js ergaenzt die fehlenden Codes security_off, security_no_project, security_no_sandbox und security_acknowledged samt Hinweisen in NV_SETUP_CODE_MESSAGES/NV_SETUP_CODE_HINTS und rendert Frage/Hilfe des Projekt-Guides ueber tr(). bin/web/i18n-en-2.js und bin/web/i18n-de-2.js enthalten EN/DE-Eintraege fuer die Preflight-Optionen und Fragetexte, die Toasts, die Sandbox-Beschreibung der Projekteinstellungen, den Systemcheck-Grund zu cryptography, die Setup-Sicherheitsmeldungen und alle acht Titel, Fragen und Hilfetexte des Projekt-Guides (DE als Identitaetswerte, Decisions Locked wird Festgelegte Entscheidungen). tests/unit/test_ui_language_consistency.py prueft Setup, Preflight, Toasts, Chat-Antworten, Sandbox-Texte, Projekt-Guide, Standardsprache und Runner-Ueberschriften in en und de mit einem selbstgeprueften Fremdsprachen-Detektor und dokumentiert die bekannten Ausnahmen (Rollennamen, gleich geschriebene Woerter, technische Identifier) als Allowlist; docs/features/GH-376.md und der Abschnitt Language and settings in docs/features/current/ui-shell.md beschreiben Ergebnis, Grenzen und Ausnahmen. src/vibe/vibe_runner.py liefert die Preflight-Einleitung phasenbezogen in der effektiven UI-Sprache (Start- und Abschluss-/Integrationsueberschrift) ueber --assist-reason; der Aufrufstellen-Satz entfaellt. src/vibe/vibe_packages.py stellt die oeffentliche Funktion ui_language() bereit: Fallback ist jetzt vibe_ui_config.DEFAULT_LANGUAGE (en) statt hartem Deutsch, ein defektes ui.json faellt auf den Default zurueck (ConfigError/ValueError/OSError), unerwartete Fehler propagieren; die Konsole des selbst aufgerufenen vibe preflight bleibt per language=\"de\" deutsch (AP21), Lauf-Log und Frage folgen der UI-Sprache. src/vibe/vibe_web.py loest in _post_questions ohne lang-Feld die konfigurierte UI-Sprache auf statt hart \"de\" (explizites lang hat weiterhin Vorrang). bin/web/nova-chat.js sendet lang mit der Antwort (gespiegelt zu nova-widgets.js, beide ueber die i18n()-Bridge), nova-widgets.js nutzt die i18n()-Bridge statt der Handsonde auf window.VIBE_I18N, nova-project-status.js rendert die Guide-Frage im Chat-Prompt ueber tr(). tests/unit/runner_support.py kopiert vibe_ui_config.py ins Fake-Toolchain-Modul; die betroffenen Erwartungen in test_agent_management, test_run_control, test_preflight, test_worknotes_sync, test_package_gates und test_questions pinnen die Sprache jetzt explizit (ui.json/language=\"de\") oder pruefen den englischen Default, ohne dass eine Pruefung geschwaecht wurde. In Runde 3 nach unabhaengigem Review (CHANGES REQUIRED, Medium) lokalisiert src/vibe/vibe_runner.py die deutschen Saetze der Schranke: _repair_limit_text() liefert den Reparaturlimit-Grund fuer barrier_repair_round() inklusive state.repair_error, _repair_finding_text() die Fundfragmente Pakettests/Abschlussschranke in _package_verify_phase(), jeweils in der effektiven UI-Sprache ueber vibe_packages.ui_language(); de bleibt byte-identisch, Freitext --reason anderer Aufrufer bleibt unveraendert. tests/unit/test_gates.py pinnen die Rundenzahl-Tests ueber write_ui_language(\"de\"), damit die deutsche Erwartung explizit bleibt; tests/unit/test_ui_language_consistency.py deckt den echten Runner-Barrier-Pfad samt Kontrolle ab. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-369",
    "dateien": [
     "bin/web/nova-evals.js",
@@ -3348,9 +3377,9 @@
    "sha256": "411ba540323420512938956514a4b5df7e9b010f76845dbe8d3c04a916134993"
   },
   {
-   "bytes": 35465,
+   "bytes": 39441,
    "path": "bin/web/i18n-de-2.js",
-   "sha256": "d557557369723578a5b58f16f6146c28b021697bc17fc9e59f925bd698d626f4"
+   "sha256": "f0324250f090bb6b59a573f2410fceeb478fe75ec8539b4882be788c8b944ed1"
   },
   {
    "bytes": 33963,
@@ -3358,9 +3387,9 @@
    "sha256": "435a63f2db1b20ec931d59c4cbb253e8b4c71435aa41cf2a07ccf86fcb840148"
   },
   {
-   "bytes": 36560,
+   "bytes": 40439,
    "path": "bin/web/i18n-en-2.js",
-   "sha256": "3d58ec549e19cd04cab8a7c9d0844e10bdf99ec32065a77f08827be17219cf05"
+   "sha256": "3b08e9c5548805d973133f4d2a88754714c8b4100c2676991646e0cdf31f7d37"
   },
   {
    "bytes": 9629,
@@ -3388,9 +3417,9 @@
    "sha256": "bf13837872a803b76515325e3005c1be030e8eb466e0c0cd38c0ce5d9d1721a7"
   },
   {
-   "bytes": 40745,
+   "bytes": 40864,
    "path": "bin/web/nova-chat.js",
-   "sha256": "c475e4462da599eca13d3b28f4852c31774b1b2dba02a770276bb26341e32d96"
+   "sha256": "ee11f686a4fe80495d0e8474fe7706de9402f99dff42bc1b6036bd5e3cfc69ce"
   },
   {
    "bytes": 25636,
@@ -3458,9 +3487,9 @@
    "sha256": "339e6aa0956cc051d2ba9b27d2c193518b43aa0ac2eafbfe585d15038abfcbc8"
   },
   {
-   "bytes": 40956,
+   "bytes": 40968,
    "path": "bin/web/nova-project-status.js",
-   "sha256": "d8da48e7631bd4fa4262409defdb8195b4c10e84e8e2a77634060b1c68c961e3"
+   "sha256": "969cd674d389e57f529415b6134216ee982813949a6141cbd904bad86a4018c6"
   },
   {
    "bytes": 24409,
@@ -3493,14 +3522,14 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 257091,
+   "bytes": 257641,
    "path": "bin/web/nova-setup.js",
-   "sha256": "f00eb40826e5ed9e28d99b369b55da52a4857fd187cc075d8e4d3a88fe77bafb"
+   "sha256": "f353beecfc7c15822d81e6add285318f355141a869df2715262598f7744f967f"
   },
   {
-   "bytes": 40099,
+   "bytes": 40218,
    "path": "bin/web/nova-widgets.js",
-   "sha256": "55de3a24ba48e7086b749f1b0bc3efffe4f95a66633dca00f3ed272e3eb0d4a1"
+   "sha256": "5dad58e4d047b99a3a1031dc9d62a86934561e0e78aa0007f8918bcc884e4a19"
   },
   {
    "bytes": 142130,
@@ -3663,9 +3692,9 @@
    "sha256": "d2f374cb3dfa3741ca23cf2ac26c50ed1f50814ef14fe88335d9b8daae7ce38f"
   },
   {
-   "bytes": 87956,
+   "bytes": 92002,
    "path": "src/vibe/vibe_packages.py",
-   "sha256": "e843fe1e5806bdc8dca6cbb8f4c17102e8e867fec8075362380743d6600a0bb9"
+   "sha256": "13170cbaa6057cacc1425c13d443e4efb0aa5d1728b93ea846a5b3aa674c3f71"
   },
   {
    "bytes": 30036,
@@ -3698,9 +3727,9 @@
    "sha256": "41331b88bbc32a5a929467d34c4475cc8713b8e32aaf46621fe3ffaf79aee869"
   },
   {
-   "bytes": 167794,
+   "bytes": 169431,
    "path": "src/vibe/vibe_runner.py",
-   "sha256": "09a19f1a197b62ab3f54d654739ca4a7cb2546781838613327cdcd9f6895c44c"
+   "sha256": "61734a12c7b8fc5e79240c4a6d463649cd637fc8a163c313ea1dcf053211b170"
   },
   {
    "bytes": 5287,
@@ -3788,9 +3817,9 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "bytes": 193573,
+   "bytes": 194305,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "9380876957fb706fd6303ff38dbe734bdf27d9fd80d2d93860f009c9c1b6f03c"
+   "sha256": "b71b76f443226757ec182c5ae853ab4ac29658fbafad7b9bad3f24a6d4d10d95"
   },
   {
    "bytes": 359,

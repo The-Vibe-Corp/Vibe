@@ -104,6 +104,11 @@ an accepted signature only for the named environment.
   fails with the same `StarterError` (`xdg-open wurde nicht gefunden`) and
   `tests.browser.test_activity_ui` fails with assertion errors; a combined
   direct run of five further browser modules exceeded the time budget.
+  GH-376 adds further evidence: on its final state `tests.browser.test_setup_on4_ui`
+  is green (26 tests) while `tests.browser.test_setup_ui` (10 failures, 1 error)
+  and `tests.browser.test_project_ui` (14 failures, 5 errors) fail with
+  signatures reproduced unchanged on the untouched start-state copy, and one
+  of them passes in isolation on both copies.
 - **Next step:** Provide a baseline section for this environment through the
   reviewed bootstrap process, or make the browser/xdg-open suites deterministic
   in nested sandboxes. A listed issue does not waive the failing full gate.

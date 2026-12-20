@@ -1024,6 +1024,15 @@ def security_data(port=None, bind=None):
     }
 
 
+# Schlüssel sind die deutschen Optionstexte, Werte ihre englischen Labels.
+_ANSWER_OPTION_EN = {
+    "Erneut prüfen": "Check again",
+    "Lauf abbrechen": "Abort run",
+    "Agent behebt die Befunde": "Agent fixes the findings",
+    "Paket überspringen und Lauf fortsetzen": "Skip package and continue run",
+}
+
+
 def language_data():
     """Globale Sprache aus UI_DATA als Ansichtsobjekt (AP21 v2).
 
@@ -3080,10 +3089,20 @@ class H(BaseHTTPRequestHandler):
                     text=body.get("text") or "",
                     by="web",
                 )
-                ok, msg = (
-                    True,
-                    "Antwort gespeichert: " + (answer["option_text"] or answer["text"]),
-                )
+                value = answer["option_text"] or answer["text"]
+                lang = str(body.get("lang") or "").strip().lower()
+                if not lang:
+                    lang = vibe_packages.ui_language(None)
+                if lang == "en":
+                    ok, msg = (
+                        True,
+                        "Answer saved: " + _ANSWER_OPTION_EN.get(value, value),
+                    )
+                else:
+                    ok, msg = (
+                        True,
+                        "Antwort gespeichert: " + value,
+                    )
             else:
                 ok, msg = False, "Unbekannte Aktion"
         except ValueError as e:

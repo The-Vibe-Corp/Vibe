@@ -3545,6 +3545,16 @@ class PreflightAllowDirtyTest(unittest.TestCase):
         self.home = self.root / "home"
         self.agents = self.home / ".config" / "opencode" / "agents"
         support.write_agents(self.agents, "test-agent", "code-reviewer")
+        # GH-376: Geprüft wird allow_dirty, nicht die Sprache. Direkte
+        # ``preflight_errors``-Aufrufe pinnen ``language="de"``; die
+        # Assistenz (ohne Sprachargument) liest die Sprache aus diesem
+        # Zustandsordner. Ohne Konfiguration gilt der englische
+        # UI-Standard, was die deutschen Erwartungen brechen würde.
+        self.state = self.root / "state"
+        self.state.mkdir()
+        (self.state / "ui.json").write_text(
+            '{"language": "de"}\n', encoding="utf-8"
+        )
         self.packages = load_keep_changes_module(
             PKG / "vibe_packages.py", "vibe_packages_f27_preflight"
         )
@@ -3569,13 +3579,13 @@ class PreflightAllowDirtyTest(unittest.TestCase):
         self.make_dirty(project)
 
         default_errors = self.packages.preflight_errors(
-            project, self.agents, "", ""
+            project, self.agents, "", "", language="de"
         )
         strict_errors = self.packages.preflight_errors(
-            project, self.agents, "", "", allow_dirty=False
+            project, self.agents, "", "", language="de", allow_dirty=False
         )
         allowed_errors = self.packages.preflight_errors(
-            project, self.agents, "", "", allow_dirty=True
+            project, self.agents, "", "", language="de", allow_dirty=True
         )
 
         for errors in (default_errors, strict_errors):
@@ -3600,7 +3610,7 @@ class PreflightAllowDirtyTest(unittest.TestCase):
         )
         self.make_dirty(plain)
         errors = self.packages.preflight_errors(
-            plain, self.agents, "", "", allow_dirty=True
+            plain, self.agents, "", "", language="de", allow_dirty=True
         )
         self.assertTrue(
             any("Kein Git-Repository" in error for error in errors), errors
@@ -3611,7 +3621,7 @@ class PreflightAllowDirtyTest(unittest.TestCase):
         support.git(detached, "checkout", "--detach")
         self.make_dirty(detached)
         errors = self.packages.preflight_errors(
-            detached, self.agents, "", "", allow_dirty=True
+            detached, self.agents, "", "", language="de", allow_dirty=True
         )
         self.assertTrue(
             any("Detached HEAD" in error for error in errors), errors
@@ -3631,7 +3641,7 @@ VERIFY_PACKAGE="true"
         )
         self.make_dirty(no_tester)
         errors = self.packages.preflight_errors(
-            no_tester, self.agents, "", "", allow_dirty=True
+            no_tester, self.agents, "", "", language="de", allow_dirty=True
         )
         self.assertTrue(any("TESTER" in error for error in errors), errors)
         self.assertFalse(
@@ -3650,7 +3660,7 @@ VERIFY_PACKAGE="true"
         )
         self.make_dirty(no_reviewer)
         errors = self.packages.preflight_errors(
-            no_reviewer, self.agents, "", "", allow_dirty=True
+            no_reviewer, self.agents, "", "", language="de", allow_dirty=True
         )
         self.assertTrue(any("REVIEWER" in error for error in errors), errors)
         self.assertFalse(
@@ -3668,7 +3678,7 @@ REVIEWER=code-reviewer
         )
         self.make_dirty(no_check)
         errors = self.packages.preflight_errors(
-            no_check, self.agents, "", "", allow_dirty=True
+            no_check, self.agents, "", "", language="de", allow_dirty=True
         )
         self.assertTrue(
             any("Paketprüfung fehlt" in error for error in errors), errors
@@ -3682,10 +3692,12 @@ REVIEWER=code-reviewer
         self.make_dirty(project)
 
         strict = self.packages.assist_preflight(
-            project, self.agents, "", "", runtime=None, allow_dirty=False
+            project, self.agents, "", "", state_dir=str(self.state),
+            runtime=None, allow_dirty=False
         )
         allowed = self.packages.assist_preflight(
-            project, self.agents, "", "", runtime=None, allow_dirty=True
+            project, self.agents, "", "", state_dir=str(self.state),
+            runtime=None, allow_dirty=True
         )
 
         self.assertEqual(strict["action"], "unavailable", strict)
@@ -3716,6 +3728,12 @@ class KeepChangesRunnerFixture(unittest.TestCase):
         self.runtime = self.root / "_logs"
         self.state = self.root / "_state"
         self.state.mkdir()
+        # GH-376: Sprache ausdrücklich auf Deutsch pinnen. Geprüft wird
+        # VIBE_KEEP_CHANGES am Läufer, nicht die Sprachwahl; ohne
+        # Konfiguration gilt der englische UI-Standard.
+        (self.state / "ui.json").write_text(
+            '{"language": "de"}\n', encoding="utf-8"
+        )
         self.calls = self.root / "calls.log"
         self.counter = self.root / "counter"
         self.fakebin = support.install_fake_tools(self.root)

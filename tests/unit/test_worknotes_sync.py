@@ -145,9 +145,12 @@ class PreflightWorkNotesTest(WorkNotesTestCase):
     """Geänderte oder unversionierte Arbeitsnotizen blockieren nicht."""
 
     def errors(self):
+        # GH-376: Geprüft wird die Arbeitsbaum-Sperre, nicht die Sprache.
+        # Ohne Konfiguration gilt der englische UI-Standard; die deutsche
+        # Erwartung bleibt mit gepinnter Sprache aussagekräftig.
         return self.module.preflight_errors(
             str(self.project), agents_dir=str(self.agents),
-            tester="test-agent", reviewer="code-reviewer")
+            tester="test-agent", reviewer="code-reviewer", language="de")
 
     def test_modified_agents_md_does_not_block_the_preflight(self):
         """Vor: versionierte AGENTS.md wird geändert. Aktion: Preflight.
