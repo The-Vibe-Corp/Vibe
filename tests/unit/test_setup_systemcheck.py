@@ -941,7 +941,7 @@ class FreshDoctorSubprocessTest(DoctorFixture):
             case, home, PATH=str(sysbin), VIBE_HARNESS="opencode"
         )
 
-        with mock.patch.dict(os.environ, {"PATH": str(sysbin)}):
+        with mock.patch.dict(os.environ, {"PATH": str(sysbin), "HOME": str(home)}):
             self.assertIsNone(
                 shutil.which("opencode"),
                 "Vorbedingung verletzt: opencode im stale-PATH sichtbar",

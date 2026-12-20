@@ -46,7 +46,10 @@ FAKE_VERSION = "9.8.7"
 # langsamen Abfragen des Erststarts; nur die Rückmeldungs-Fälle legen sie an.
 # ``VIBE_FAKE_MODELS_FAIL`` lässt die Modellliste scheitern (leere Liste) und
 # ``VIBE_FAKE_MODELS_EXTRA`` ergänzt ein Modell, um einen frischen Nachlade-
-# stand von einer hängengebliebenen Liste zu unterscheiden.
+# stand von einer hängengebliebenen Liste zu unterscheiden. Die Marker
+# ``VIBE_FAKE_RUN_REJECTED`` (401/auth) und ``VIBE_FAKE_RUN_NETWORK``
+# (Netzfehler, Exit 124) steuern den ``run``-Zweig der Schlüsselprüfung;
+# ihre Argumente landen zeilenweise in ``$VIBE_FAKE_RUN_LOG``.
 FAKE_OPENCODE = """#!/usr/bin/env bash
 if [ -z "${VIBE_FAKE_OPENCODE_READY:-}" ] || [ ! -f "$VIBE_FAKE_OPENCODE_READY" ]; then
   exit 127
@@ -82,7 +85,15 @@ if [ "$1" = "models" ]; then
 fi
 if [ "$1" = "run" ]; then
   if [ -n "${VIBE_FAKE_RUN_LOG:-}" ]; then
-    printf 'OK\\n' > "$VIBE_FAKE_RUN_LOG"
+    printf '%s\\n' "$*" >> "$VIBE_FAKE_RUN_LOG"
+  fi
+  if [ -n "${VIBE_FAKE_RUN_REJECTED:-}" ] && [ -f "$VIBE_FAKE_RUN_REJECTED" ]; then
+    printf '401 unauthorized: invalid api key\\n' >&2
+    exit 1
+  fi
+  if [ -n "${VIBE_FAKE_RUN_NETWORK:-}" ] && [ -f "$VIBE_FAKE_RUN_NETWORK" ]; then
+    printf 'network error: connection failed\\n' >&2
+    exit 124
   fi
   printf 'OK\\n'
   exit 0
@@ -232,6 +243,8 @@ class SetupUIBase(unittest.TestCase):
         cls.ready_marker = cls.root / "opencode.ready"
         cls.auth_marker = cls.root / "opencode.auth"
         cls.run_log = cls.root / "opencode.run.log"
+        cls.run_rejected_marker = cls.root / "opencode.run.rejected"
+        cls.run_network_marker = cls.root / "opencode.run.network"
         cls.auth_delay_marker = cls.root / "opencode.auth.delay"
         cls.models_delay_marker = cls.root / "opencode.models.delay"
         cls.models_fail_marker = cls.root / "opencode.models.fail"
@@ -274,6 +287,8 @@ class SetupUIBase(unittest.TestCase):
             "VIBE_FAKE_MODELS_FAIL": str(cls.models_fail_marker),
             "VIBE_FAKE_MODELS_EXTRA": str(cls.models_extra_marker),
             "VIBE_FAKE_RUN_LOG": str(cls.run_log),
+            "VIBE_FAKE_RUN_REJECTED": str(cls.run_rejected_marker),
+            "VIBE_FAKE_RUN_NETWORK": str(cls.run_network_marker),
             "VIBE_FAKE_NPM_FAIL": str(cls.npm_fail_marker),
             "VIBE_FAKE_NPM_LOG": str(cls.npm_log),
             "VIBE_FAKE_OPENCODE_TEMPLATE": str(cls.root / "opencode.template"),
@@ -349,7 +364,10 @@ class SetupUIBase(unittest.TestCase):
         self.npm_fail_marker.unlink(missing_ok=True)
         self.npm_log.unlink(missing_ok=True)
         self.run_log.unlink(missing_ok=True)
+        self.run_rejected_marker.unlink(missing_ok=True)
+        self.run_network_marker.unlink(missing_ok=True)
         (self.state_dir / "keys.json").unlink(missing_ok=True)
+        (self.state_dir / "key_check.json").unlink(missing_ok=True)
         (self.state_dir / "vault.key").unlink(missing_ok=True)
         (self.state_dir / "teams.json").unlink(missing_ok=True)
         self.project_dir = self.root / "setupproj"
@@ -2122,6 +2140,7 @@ class ProviderCatalogUITest(SetupUIBase):
         for language, badge in (("de", "Verbunden"), ("en", "Connected")):
             with self.subTest(language=language):
                 (self.state_dir / "keys.json").unlink(missing_ok=True)
+                (self.state_dir / "key_check.json").unlink(missing_ok=True)
                 (self.state_dir / "vault.key").unlink(missing_ok=True)
                 self.post_language(language)
                 self.open_setup()
@@ -2326,7 +2345,11 @@ class ProviderCatalogUITest(SetupUIBase):
         dem zweiten Anbieter stehen beide Einträge im Tresor und als
         vorhandene Schlüssel in der Oberfläche, auch nach dem Neuladen.
         Fehlerfall: die Einrichtung ist nicht anbieterbezogen, speichert eine
-        feste ID oder der zweite Anbieter ersetzt den ersten.
+        feste ID oder der zweite Anbieter ersetzt den ersten. Der zuletzt
+        gespeicherte Anbieter Anthropic hat kein Modell in der Attrappen-
+        Modellliste; seine automatische Prüfung endet daher ``unchecked``
+        und der Schritt nach dem Neuladen in D (nicht F) – die beiden
+        Tresoreinträge bleiben davon unberührt.
         """
         self.ready_marker.write_text("ready", encoding="utf-8")
         self.post_language("en")
@@ -2432,9 +2455,19 @@ class ProviderCatalogUITest(SetupUIBase):
 
         self.open_setup()
         self.select_step("opencode")
+        # Anthropic hat kein Attrappen-Modell: Prüfung ``unchecked``, der
+        # Tresor-Provider gilt nicht als verbunden, also Zustand D statt F.
         self.wait_until(
-            lambda: self.opencode_state().get("state") == "F", timeout=25,
-            message="Nach dem Neuladen wurde F nicht erreicht")
+            lambda: self.opencode_state().get("state") == "D"
+            and ((self.opencode_state().get("access") or {}).get("check") or {})
+            .get("result") == "unchecked",
+            timeout=25,
+            message="Nach dem Neuladen wurde D mit unchecked nicht erreicht")
+        self.wait_until(
+            lambda: "not checked" in (
+                self.panel().inner_text() or "").lower(),
+            timeout=15,
+            message="Der unchecked-Anbieter zeigt keinen Not-checked-Status")
         for name in ("openai", "anthropic"):
             row = self.panel().locator(
                 "[data-nv-opencode-vault-entry='%s']" % name)
@@ -2464,6 +2497,285 @@ class ProviderCatalogUITest(SetupUIBase):
                 custom.wait_for(state="visible", timeout=20000)
                 self.assertIn(title, custom.inner_text() or "",
                               "Die manuelle Eingabe fehlt in " + language)
+        self.assert_no_page_errors()
+
+
+class KeyCheckAfterSaveUITest(SetupUIBase):
+    """Automatische Schlüsselprüfung nach dem Speichern (GH-373).
+
+    Der Standard-Anbieter ``opencode`` hat mit ``opencode/free-test`` ein
+    Modell in der Attrappenliste; die ``run``-Marker der Attrappe steuern,
+    ob diese Prüfung gültig, abgelehnt oder nicht prüfbar endet. Geprüft
+    werden die sichtbare Oberfläche, der API-Zustand (``state`` und
+    ``access.check``) und der Zustand der Anleitungs-Karte ``provider``.
+    """
+
+    test_00_fresh_install_redirects_to_setup_only_once = None
+    test_new_project_enables_the_workpackage_option_on_finish = None
+    test_language_switch_changes_visible_texts_and_keeps_progress = None
+    test_no_horizontal_page_scroll_at_390px_in_de_and_en = None
+    test_opencode_version_is_detected_without_access = None
+    test_six_tabs_keyboard_navigation_and_visible_focus = None
+    test_skipped_step_is_visible_and_survives_reload = None
+
+    def reset_key_state(self):
+        (self.state_dir / "keys.json").unlink(missing_ok=True)
+        (self.state_dir / "key_check.json").unlink(missing_ok=True)
+        self.run_log.unlink(missing_ok=True)
+        self.run_rejected_marker.unlink(missing_ok=True)
+        self.run_network_marker.unlink(missing_ok=True)
+        self.auth_marker.unlink(missing_ok=True)
+
+    def panel(self):
+        return self.page.locator("[role='tabpanel'][data-nv-setup-panel]")
+
+    def capture_opencode_posts(self):
+        posts = []
+
+        def capture(request):
+            if (request.method == "POST"
+                    and request.url.endswith("/api/setup/opencode")):
+                try:
+                    posts.append(json.loads(request.post_data or "{}"))
+                except ValueError:
+                    pass
+
+        self.page.on("request", capture)
+        return posts
+
+    @staticmethod
+    def posts_with(posts, action):
+        return [post for post in posts if post.get("action") == action]
+
+    def check_record(self):
+        check = (self.opencode_state().get("access") or {}).get("check")
+        return check if isinstance(check, dict) else {}
+
+    def guide_provider_state(self):
+        card = self.panel().locator('section[data-nv-guide="provider"]')
+        if not card.count():
+            return None
+        return card.first.get_attribute("data-nv-guide-state")
+
+    def visible_alert_texts(self):
+        texts = []
+        for node in self.panel().locator("[role='alert']").all():
+            if node.is_visible():
+                text = (node.inner_text() or "").strip()
+                if text:
+                    texts.append(text)
+        return texts
+
+    def save_default_key(self, secret):
+        """Speichert einen Schlüssel für den Standard-Anbieter und wartet
+        auf den automatischen ``check_key``-POST mit Zustimmung."""
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        posts = self.capture_opencode_posts()
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "D", timeout=25,
+            message="Der Schlüsselbereich (Zustand D) erschien nicht")
+        self.find(*self.SECRET_INPUT).fill(secret)
+        self.find(*self.SAVE_KEY).click()
+        self.wait_until(
+            lambda: any(post.get("consent") is True
+                        for post in self.posts_with(posts, "check_key")),
+            timeout=20,
+            message="Nach dem Speichern wurde kein automatischer "
+                    "check_key-POST mit consent: true gesendet")
+        return posts
+
+    def assert_secret_nowhere(self, secret):
+        self.assertNotIn(secret, self.panel().inner_text() or "")
+        self.assertNotIn(secret, self.page.content())
+        self.assertNotIn(
+            secret, json.dumps(self.opencode_state(), ensure_ascii=False))
+
+    def assert_check_posted_after_save(self, posts):
+        actions = [post.get("action") for post in posts]
+        self.assertIn("add_key", actions,
+                      "add_key fehlt in den POSTs: " + repr(posts))
+        self.assertIn("check_key", actions,
+                      "check_key fehlt in den POSTs: " + repr(posts))
+        self.assertLess(
+            actions.index("add_key"), actions.index("check_key"),
+            "check_key lief vor dem erfolgreichen add_key: " + repr(posts))
+        for post in self.posts_with(posts, "check_key"):
+            self.assertIs(
+                True, post.get("consent"),
+                "check_key ohne consent: true: " + repr(post))
+
+    def test_valid_key_is_checked_after_save_and_shows_connected_in_de_and_en(self):
+        """Vorbedingung: Zustand D, Standard-Anbieter mit Attrappen-Modell.
+
+        Aktion: Schlüssel speichern; die Attrappe beendet ``run`` mit OK.
+        Erwartung: automatisch ``check_key`` (consent) nach ``add_key``,
+        danach Zustand F, Badge „Verbunden“/„Connected“, Karte ``provider``
+        erledigt und das Secret nirgends sichtbar.
+        """
+        for language, badge in (("de", "Verbunden"), ("en", "Connected")):
+            with self.subTest(language=language):
+                self.reset_key_state()
+                self.post_language(language)
+                secret = "sk-" + "KeyCheck" + language + "Valid1234"
+                posts = self.save_default_key(secret)
+
+                self.wait_until(
+                    lambda: self.opencode_state().get("state") == "F"
+                    and self.check_record().get("result") == "ok",
+                    timeout=30,
+                    message="Nach der gültigen Prüfung wurde F/ok nicht erreicht")
+                self.wait_until(
+                    lambda: badge in (self.panel().inner_text() or ""),
+                    timeout=20,
+                    message="Die Verbunden-Badge fehlt in " + language)
+                self.wait_until(
+                    lambda: self.guide_provider_state() == "done",
+                    timeout=20,
+                    message="Die Karte provider ist nach gültiger Prüfung "
+                            "nicht erledigt")
+                self.assert_check_posted_after_save(posts)
+                self.assertTrue(
+                    self.run_log.exists(),
+                    "Die gültige Prüfung rief die Attrappe nicht über run auf")
+                self.assertIn(
+                    "--model",
+                    self.run_log.read_text(encoding="utf-8", errors="replace"),
+                    "Die Prüfung lief ohne --model: "
+                    + repr(self.run_log.read_text(
+                        encoding="utf-8", errors="replace")))
+                self.assert_secret_nowhere(secret)
+                self.assert_no_page_errors()
+
+    def test_rejected_key_warns_and_stays_unconnected_in_de_and_en(self):
+        """Vorbedingung: Zustand D; die Attrappe lehnt ``run`` mit 401 ab.
+
+        Aktion: Schlüssel speichern. Erwartung: Warnung mit role=alert,
+        kein „Verbunden“/„Connected“, kein Bereit-Text, Zustand D, Karte
+        nicht erledigt.
+        """
+        for language, badge, ready_text in (
+                ("de", "Verbunden", "OpenCode ist bereit."),
+                ("en", "Connected", "OpenCode is ready.")):
+            with self.subTest(language=language):
+                self.reset_key_state()
+                self.run_rejected_marker.write_text("rejected", encoding="utf-8")
+                self.post_language(language)
+                secret = "sk-" + "KeyCheck" + language + "Rejected1234"
+                posts = self.save_default_key(secret)
+
+                self.wait_until(
+                    lambda: self.opencode_state().get("state") == "D"
+                    and self.check_record().get("result") == "rejected",
+                    timeout=30,
+                    message="Nach der Ablehnung wurde D/rejected nicht erreicht")
+                self.wait_until(
+                    lambda: bool(self.visible_alert_texts()),
+                    timeout=20,
+                    message="Die Ablehnung zeigt keine sichtbare Warnung")
+                panel_text = self.panel().inner_text() or ""
+                self.assertNotIn(badge, panel_text,
+                                 "Abgelehnter Schlüssel zeigt " + badge)
+                self.assertNotIn(ready_text, panel_text,
+                                 "Abgelehnter Schlüssel gilt als bereit")
+                self.assertEqual(
+                    0,
+                    self.panel().locator(
+                        "[data-nv-opencode-setup-badge='connected']").count(),
+                    "Abgelehnter Schlüssel trägt die Connected-Badge")
+                self.wait_until(
+                    lambda: self.guide_provider_state() not in (None, "done"),
+                    timeout=15,
+                    message="Die Karte provider fehlt oder ist erledigt")
+                self.assert_check_posted_after_save(posts)
+                self.assert_secret_nowhere(secret)
+                self.assert_no_page_errors()
+
+    def test_unchecked_key_shows_not_checked_and_no_connected_in_de_and_en(self):
+        """Vorbedingung: Zustand D; die Attrappe meldet einen Netzfehler.
+
+        Aktion: Schlüssel speichern. Erwartung: Status „Nicht geprüft“/
+        „Not checked“, kein „Verbunden“/„Connected“, Zustand D und die
+        Karte bleibt offen.
+        """
+        for language, badge, phrase in (
+                ("de", "Verbunden", "nicht geprüft"),
+                ("en", "Connected", "not checked")):
+            with self.subTest(language=language):
+                self.reset_key_state()
+                self.run_network_marker.write_text("offline", encoding="utf-8")
+                self.post_language(language)
+                secret = "sk-" + "KeyCheck" + language + "Offline1234"
+                posts = self.save_default_key(secret)
+
+                self.wait_until(
+                    lambda: self.opencode_state().get("state") == "D"
+                    and self.check_record().get("result") == "unchecked",
+                    timeout=30,
+                    message="Im Offline-Fall wurde D/unchecked nicht erreicht")
+                self.wait_until(
+                    lambda: phrase in (self.panel().inner_text() or "").lower(),
+                    timeout=20,
+                    message="Der Status '" + phrase + "' fehlt in " + language)
+                panel_text = self.panel().inner_text() or ""
+                self.assertNotIn(badge, panel_text,
+                                 "Nicht geprüfter Schlüssel zeigt " + badge)
+                self.wait_until(
+                    lambda: self.guide_provider_state() not in (None, "done"),
+                    timeout=15,
+                    message="Die Karte provider fehlt oder ist erledigt")
+                self.assert_check_posted_after_save(posts)
+                self.assert_secret_nowhere(secret)
+                self.assert_no_page_errors()
+
+    def test_pending_check_on_render_runs_exactly_once(self):
+        """Vorbedingung: Schlüssel per API gespeichert, Prüfung ``pending``.
+
+        Aktion: Assistent öffnen (Rendern sieht ``pending``) und eine
+        Poll-Periode warten. Erwartung: genau ein automatischer
+        ``check_key``-POST mit consent, danach F mit Badge, kein zweiter
+        Lauf und kein Secret in der Oberfläche.
+        """
+        self.reset_key_state()
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.post_language("de")
+        secret = "sk-" + "KeyCheck" + "Pending1234"
+        status, body = self.request(
+            "POST", "/api/setup/opencode",
+            {"action": "add_key", "provider": "opencode", "secret": secret},
+            self.token)
+        self.assertEqual(200, status, body)
+        self.wait_until(
+            lambda: self.check_record().get("result") == "pending",
+            timeout=15,
+            message="add_key legte keinen pending-Prüfdatensatz an")
+
+        posts = self.capture_opencode_posts()
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: any(post.get("consent") is True
+                        for post in self.posts_with(posts, "check_key")),
+            timeout=20,
+            message="Beim Rendern mit pending lief kein check_key")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "F"
+            and self.check_record().get("result") == "ok",
+            timeout=30,
+            message="Nach der Pending-Prüfung wurde F/ok nicht erreicht")
+        self.wait_until(
+            lambda: "Verbunden" in (self.panel().inner_text() or ""),
+            timeout=20, message="Die Verbunden-Badge fehlt nach pending")
+
+        # Länger als ein Poll-Intervall warten: kein Endlosschleifen-Polling.
+        self.page.wait_for_timeout(6500)
+        checks = self.posts_with(posts, "check_key")
+        self.assertEqual(
+            1, len(checks),
+            "Die Pending-Prüfung lief nicht genau einmal: " + repr(checks))
+        self.assertIs(True, checks[0].get("consent"))
+        self.assert_secret_nowhere(secret)
         self.assert_no_page_errors()
 
 
