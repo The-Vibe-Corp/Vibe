@@ -3256,7 +3256,9 @@ html[data-animations="on"] .nv-chat-panel {
   text-align: center;
 }
 .nv-systemcheck-row[data-nv-ok="false"] .nv-systemcheck-mark { color: var(--nv-error-text); }
+.nv-systemcheck-row.nv-systemcheck-hint-row[data-nv-ok="false"] .nv-systemcheck-mark { color: var(--nv-warn-text); }
 .nv-systemcheck-label { font-weight: 600; overflow-wrap: anywhere; }
+.nv-systemcheck-optional-tag { flex: 0 0 auto; margin-left: auto; color: var(--nv-warn-text); font-size: 0.8125rem; font-weight: 600; }
 .nv-systemcheck-hint { margin: 0; color: var(--nv-muted); font-size: 0.875rem; overflow-wrap: anywhere; }
 .nv-systemcheck-fix { min-width: 0; }
 .nv-security-project-controls { display: flex; flex-direction: column; gap: var(--nv-space-2); min-width: 0; }

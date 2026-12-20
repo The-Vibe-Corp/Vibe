@@ -2601,9 +2601,17 @@ def cmd_doctor(*arguments):
         + " · "
         + origin
     )
-    for label, ok, hint in doctor_checks():
+    for entry in doctor_entries():
+        label = entry["label"]
+        ok = entry["ok"]
+        hint = entry.get("hint", "")
         if ok and hint:
             print(f"  {col('y', 'HINW')} {label} -> {hint}")
+        elif not ok and entry.get("group") == "optional":
+            print(
+                f"  {col('y', 'HINW')} {label}"
+                + (f" -> {hint}" if hint else "")
+            )
         else:
             print(
                 f"  {col('g', 'OK  ') if ok else col('r', 'FEHL')} {label}"

@@ -10,6 +10,7 @@ Aufruf: python3 -m unittest tests.unit.test_setup_systemcheck -v
 
 import contextlib
 import inspect
+import io
 import json
 import os
 import re
@@ -1206,6 +1207,56 @@ class DoctorJsonCliTest(unittest.TestCase):
             with self.subTest(key=entry.get("key")):
                 self.assertIsInstance(entry, dict, repr(entry))
                 self.assertIsInstance(entry.get("ok"), bool, repr(entry))
+
+
+class DoctorCliOutputTest(unittest.TestCase):
+    """``vibe doctor``: optionale Fehlschläge sind Hinweise, keine Fehler."""
+
+    @staticmethod
+    def _output(entries):
+        out = io.StringIO()
+        with mock.patch.object(
+            vibe_cli, "doctor_entries", return_value=list(entries)
+        ), mock.patch.object(
+            vibe_cli.vibe_paths, "current",
+            return_value=types.SimpleNamespace(),
+        ), mock.patch.object(
+            vibe_cli.vibe_paths, "release_info",
+            return_value={"origin": "installation",
+                          "version": "test", "commit": ""},
+        ), contextlib.redirect_stdout(out):
+            vibe_cli.cmd_doctor()
+        return out.getvalue()
+
+    def test_failing_optional_check_prints_hint_and_failing_required_prints_error(self):
+        """Vorbedingung: ``git`` (Pflicht) und ``java`` (optional) fehlen,
+        ``python3`` ist vorhanden.
+        Aktion: ``cmd_doctor`` mit genau diesen Einträgen ausführen.
+        Erwartung: Die Java-Zeile beginnt mit ``HINW`` und enthält kein
+        ``FEHL``; die Git-Zeile beginnt mit ``FEHL`` und enthält kein
+        ``HINW``; die Python-Zeile bleibt ``OK``.
+        """
+        git = _doctor_entry("git", False, group="required")
+        git["hint"] = "Git fehlt"
+        java = _doctor_entry("java", False, group="optional")
+        java["hint"] = "Java 25 (JDK) installieren"
+        python3 = _doctor_entry("python3", True, group="required")
+
+        output = self._output([python3, git, java])
+
+        def line_for(word):
+            return next(
+                line for line in output.splitlines()
+                if re.search(r"\b" + word + r"\b", line)
+            )
+
+        java_line = line_for("java")
+        self.assertRegex(java_line, r"^\s*HINW\b", java_line)
+        self.assertNotIn("FEHL", java_line, java_line)
+        git_line = line_for("git")
+        self.assertRegex(git_line, r"^\s*FEHL\b", git_line)
+        self.assertNotIn("HINW", git_line, git_line)
+        self.assertRegex(line_for("python3"), r"^\s*OK\b", output)
 
 
 def _function_body(text, marker):

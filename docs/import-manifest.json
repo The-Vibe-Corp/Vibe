@@ -3314,6 +3314,23 @@
    ],
    "datum": "2026-12-13",
    "grund": "GH-334 (opencode ohne sudo installieren): npm-Befehle fuer opencode und pi erhalten kein Privileg-Praefix mehr; ohne root/sudo bleiben sie als normale Benutzerbefehle verfuegbar, waehrend Paketmanager-Befehle unveraendert das Praefix nutzen. Windows und immutable Systeme bleiben unveraendert. Groesse und SHA-256 der geaenderten Programmdatei wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-375",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "bin/web/nova.css",
+    "bin/web/nova-evals.js",
+    "src/vibe/vibe_cli.py",
+    "docs/features/GH-375.md",
+    "docs/handbuch.md",
+    "docs/import-manifest.json",
+    "tests/unit/test_setup_systemcheck.py",
+    "tests/browser/test_setup_security_ui.py",
+    "tests/browser/test_activity_ui.py"
+   ],
+   "datum": "2026-12-20",
+   "grund": "GH-375 (Optionale Pruefungen nicht als Problem zaehlen): bin/web/nova-setup.js zaehlt in der Systemcheck-Zusammenfassung nur fehlgeschlagene Pflichtzeilen als Aufmerksamkeit und zeigt bei nur optionalen Fehlschlaegen 'Alles Wichtige ist bereit' (EN 'Everything important is ready'); fehlgeschlagene optionale Zeilen erhalten statt '!' eine Warnmarke 'i' mit sichtbarem Hinweis-Tag, behalten Hinweis und kopierbare Abhilfe sowie data-nv-ok true/false. bin/web/nova.css faerbt optionale Hinweiszeilen warnend ein. bin/web/nova-evals.js zeigt fuer optionale Doctor-Fehlschlaege in der Umgebungsansicht eine HINW/HINT-Marke statt FEHL. src/vibe/vibe_cli.py gibt bei vibe doctor fuer fehlgeschlagene optionale Eintraege HINW in Warnfarbe statt FEHL aus. docs/handbuch.md beschreibt die getrennte Zaehlung und Hinweisdarstellung; docs/features/GH-375.md haelt Ergebnis und Verifikation fest. Groesse und SHA-256 der vier geaenderten Programmdateien wurden aktualisiert."
   }
  ],
  "files": [
@@ -3413,9 +3430,9 @@
    "sha256": "f9742d032911035a442d3b5820069a389962b1a34e528ea802e2092e6ff39376"
   },
   {
-   "bytes": 44804,
+   "bytes": 44948,
    "path": "bin/web/nova-evals.js",
-   "sha256": "ce3aad86e393d716094896c53d631961b6b222858126d8204f69025c7703c787"
+   "sha256": "44571d078106289f859382de66b2ff800afa73aa6a4d7759f471e0d2feaa925c"
   },
   {
    "bytes": 11133,
@@ -3493,9 +3510,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 257091,
+   "bytes": 257867,
    "path": "bin/web/nova-setup.js",
-   "sha256": "f00eb40826e5ed9e28d99b369b55da52a4857fd187cc075d8e4d3a88fe77bafb"
+   "sha256": "0960f5180abe3e1815eefd1a8db01ea02c9ed2888ef004fc8d6ed938d662266a"
   },
   {
    "bytes": 40099,
@@ -3503,9 +3520,9 @@
    "sha256": "55de3a24ba48e7086b749f1b0bc3efffe4f95a66633dca00f3ed272e3eb0d4a1"
   },
   {
-   "bytes": 142130,
+   "bytes": 142383,
    "path": "bin/web/nova.css",
-   "sha256": "24a74f82acaaacafe3e822d46a40f4b0848a2cc3d34ed030ee6f1ddf2e570799"
+   "sha256": "93a29906742288f4b6a70b172ef8e9964f04ae9953e4e16eb6087710f653db10"
   },
   {
    "bytes": 332,
@@ -3573,9 +3590,9 @@
    "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
   },
   {
-   "bytes": 117513,
+   "bytes": 117786,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "d3a6e9088c250d5f9f0a0d762dd12b757a2ce6fb3d084165b884367c54c1821f"
+   "sha256": "919fad63d2a49b26b946762d92c1049b1235c40fbab3e4eaeb2c5aa27118c95f"
   },
   {
    "bytes": 9915,
