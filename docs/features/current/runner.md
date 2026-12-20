@@ -61,6 +61,15 @@ The gate reads `TICKET-<ID>.json` and requires:
 - Quota and authentication failures always stop the run immediately. The
   former global `vibe limits stop|continue` setting was removed; a legacy
   `<state>/limits.json` is ignored and cannot change run behaviour (GH-99).
+- The error classification (`AUTH_PATTERNS` in `src/vibe/vibe_packages.py`)
+  recognises the harness message `Reconnect OpenCode Console to continue.`
+  (any case, with or without a `[Fehler]` prefix) plus `invalid token` and
+  `login required` as class `auth`. A classified `auth` error breaks the
+  package loop after the first attempt with the block reason
+  `Anmeldung/Autorisierung bei <package> fehlgeschlagen; der Lauf hält
+  sofort an.` — no `Wiederhole …` line and no second attempt (GH-374). A bare
+  generic "reconnect" without credential wording stays `other`/`network` and
+  keeps the existing retry behaviour.
 - Network and other tool failures are retried up to `MAX_RETRIES`.
 - Gate repair rounds are limited by `GATE_REPAIR_ROUNDS`; an exhausted budget
   blocks or skips the package instead of looping forever.
@@ -155,3 +164,4 @@ AP05.md's branch pattern and `TICKETS.md` gate are historical; the worktree, tic
 - [GH-237](../GH-237.md) — agent process lifecycle encapsulated in `AgentProcess`
 - [GH-239](../GH-239.md) — configuration loading, merging and validation split into testable functions
 - [GH-241](../GH-241.md) — remaining broad exceptions narrowed, cleanup failures logged, named exit/stream constants
+- [GH-374](../GH-374.md) — auth error stops after one attempt, clear error card

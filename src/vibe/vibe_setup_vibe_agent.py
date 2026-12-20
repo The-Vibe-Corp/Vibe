@@ -18,7 +18,7 @@ Schreibvorgang.
 import json
 import os
 
-from vibe import vibe_agents, vibe_agent_rules, vibe_paths, vibe_setup_opencode
+from vibe import vibe_agent_rules, vibe_agents, vibe_paths, vibe_setup_opencode
 from vibe.vibe_projects import NAME_RE
 
 STEP_ID = "vibe_agent"

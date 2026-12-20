@@ -643,6 +643,75 @@ class ErrorCardTest(GlossaryErrorsBrowserTest):
                          "Ohne Rohtext darf kein Detailbereich erscheinen")
         self.assert_clean_page()
 
+    def test_auth_card_names_provider_key_cause_and_renewal_action(self):
+        """Vorbedingung: Auth-Fehlerkarte mit der Originalmeldung
+        „Reconnect OpenCode Console to continue.“. Aktion: Karte in DE und EN
+        einhängen. Erwartung: Meldung nennt den ungültigen/abgelaufenen
+        Anbieter-Schlüssel, die Handlung lautet auf Deutsch exakt
+        „Anbieter-Schlüssel prüfen/erneuern“ (EN: Provider-Key-Handlung),
+        das Ziel ist ``#/setup/opencode`` und die Originalmeldung bleibt im
+        Detailbereich. Fehlerfall: Nutzer sehen nur eine allgemeine
+        Stopp-Meldung ohne Ursache oder ohne Weg zum Schlüssel.
+        """
+        original = "Reconnect OpenCode Console to continue."
+        opts = {
+            "error_detail": original, "log_tail": original,
+            "raw": original, "original": original, "note": original,
+        }
+        for lang in ("de", "en"):
+            with self.subTest(lang=lang):
+                self.set_language(lang)
+                card = self.inject_error_card("auth", dict(opts))
+                text = card.inner_text() or ""
+                action = card.locator("[data-nv-error-action]").first
+                self.assertEqual(1, action.count(), "Auth-Karte hat keine Handlung")
+                self.assertEqual(
+                    "#/setup/opencode", action.get_attribute("data-nv-target"))
+                if lang == "de":
+                    self.assertEqual(
+                        "Anbieter-Schlüssel prüfen/erneuern",
+                        (action.inner_text() or "").strip())
+                    self.assertIn("Anbieter-Schlüssel", text)
+                    self.assertRegex(text, "(?i)ungültig|abgelaufen")
+                else:
+                    action_text = action.inner_text() or ""
+                    self.assertNotEqual("Anbieter-Schlüssel prüfen/erneuern", action_text)
+                    self.assertRegex(action_text, "(?i)provider[- ]?key|api[- ]?key")
+                    self.assertRegex(action_text, "(?i)check|renew|refresh|update|verify")
+                    self.assertRegex(text, "(?i)provider[- ]?key|api[- ]?key")
+                    self.assertRegex(text, "(?i)invalid|expired")
+                detail = card.locator("[data-nv-error-original] pre")
+                self.assertEqual(1, detail.count(), "Detailbereich mit Original fehlt")
+                self.assertIn(original, detail.first.text_content() or "")
+                self.assert_clean_page()
+
+    def test_project_hero_pill_shows_finished_state_from_run_state(self):
+        """Vorbedingung: ``/api/run-state`` meldet ``state=finished``.
+        Aktion: Projektübersicht öffnen. Erwartung: Die Held-Pille zeigt das
+        kanonische Label „abgeschlossen“ (nicht „gestoppt“) und behält einen
+        von der CSS unterstützten ``data-state``-Wert. Fehlerfall: Der Held
+        widerspricht Register und CLI für denselben abgeschlossenen Lauf.
+        """
+        self.set_language("de")
+        payload = {
+            "running": False, "state": "finished", "error_class": "",
+            "error_detail": "", "note": "", "exit_code": 0, "pause_after": False,
+            "log_tail": "",
+        }
+        self.page.route("**/api/run-state*", lambda route: route.fulfill(
+            status=200, content_type="application/json",
+            body=json.dumps(payload, ensure_ascii=False)))
+        self.open_view("#/project/proj/overview")
+        pill = self.page.locator("[data-nv-hero] [data-nv-run-state]").first
+        pill.wait_for(state="visible", timeout=15000)
+        self.wait_until(
+            lambda: (pill.inner_text() or "").strip() == "abgeschlossen",
+            message="Held-Pille zeigt nicht 'abgeschlossen': "
+                    + repr(pill.inner_text() or ""))
+        self.assertIn(
+            pill.get_attribute("data-state"), ("running", "stopped"))
+        self.assert_clean_page()
+
     def test_error_cards_do_not_overflow_at_390px_in_german(self):
         """Vorbedingung: 390 x 844 px, DE, lange Quota-/Netzwerk-Hinweise.
 

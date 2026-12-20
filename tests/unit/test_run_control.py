@@ -683,6 +683,44 @@ class RunsCommandTest(CliFixture):
         self.assertNotIn("verwaist", live_line.lower())
         self.assertRegex(live_line, r"(vibe-proj|läuft|aktiv|vorhanden)")
 
+    def test_runs_list_shows_effective_state_matching_run_state(self):
+        """Vorbedingung: verwaister, laufender und fertiger Eintrag im selben
+        Register. Aktion: ``vibe runs list`` und ``run_state`` für denselben
+        (jüngsten) Lauf. Erwartung: Die Liste zeigt den Effektivzustand
+        (verwaist ⇒ ``ended``, laufend mit Sitzung ⇒ ``running``, fertig ⇒
+        ``finished``) und ``run_state`` nennt für denselben Lauf denselben
+        Zustand; der Sitzungs-Hinweis bleibt Zusatzzeile. Fehlerfall: CLI
+        zeigt ``running``, während die Ansicht den Lauf als beendet meldet.
+        """
+        missing_project = self.root / "weg" / "proj"
+        self.write_runs(
+            [
+                self.record("live-1", "running", "vibe-proj", self.project),
+                self.record("done-1", "finished", "vibe-fertig", self.project),
+                self.record("orphan-1", "running", "vibe-weg", self.project),
+            ]
+        )
+        self.live_sessions("vibe-proj")
+
+        result = self.run_cli_with_tmux("runs", "list")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        live_line = self.line_for(result.stdout, "live-1")
+        done_line = self.line_for(result.stdout, "done-1")
+        orphan_line = self.line_for(result.stdout, "orphan-1")
+        self.assertEqual("running", live_line.split()[1], live_line)
+        self.assertEqual("finished", done_line.split()[1], done_line)
+        self.assertEqual("ended", orphan_line.split()[1], orphan_line)
+        self.assertIn("verwaist", orphan_line.lower())
+        self.assertNotIn("verwaist", live_line.lower())
+
+        with mock.patch.object(
+                self.cli.vibe_tmux, "tmux_has_session", return_value=False):
+            status = self.cli.run_state("proj")
+        self.assertEqual("orphan-1", status.get("run_id"), status)
+        self.assertEqual("ended", status.get("state"), status)
+        self.assertEqual(status["state"], orphan_line.split()[1])
+
     def test_runs_without_argument_lists_entries_too(self):
         missing_project = self.root / "weg" / "proj"
         self.write_runs(

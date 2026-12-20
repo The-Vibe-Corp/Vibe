@@ -299,8 +299,14 @@ function nvpStartRunPoll(name, token, pill, stopButton, runButton, baseBusy,
       var status = await api('/api/run-state?name=' + encodeURIComponent(name));
       if (NV.stale(token)) return;
       var running = !!(status && status.running);
-      pill.setAttribute('data-state', running ? 'running' : 'stopped');
-      pill.textContent = String(running ? tr('läuft') : tr('gestoppt'));
+      var runState = running ? 'running' : String((status && status.state) || '');
+      if (!window.NV_EVAL_STATE_LABELS[runState]) {
+        runState = 'stopped';
+      }
+      var runActive = running || runState === 'running' || runState === 'starting';
+      pill.setAttribute('data-state', runActive ? 'running' : 'stopped');
+      pill.textContent = String(tr(window.NV_EVAL_STATE_LABELS[runState]
+        || window.NV_EVAL_STATE_LABELS.stopped));
       if (typeof syncError === 'function') syncError(status);
       if (stopButton) stopButton.hidden = !running;
       /* GH-108: Ein aktiver Lauf sperrt „Arbeit starten“; die Sperre hängt am

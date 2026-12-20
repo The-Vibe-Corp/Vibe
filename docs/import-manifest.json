@@ -1,6 +1,48 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-374",
+   "dateien": [
+    "bin/web/nova-errors.js",
+    "bin/web/nova-evals.js",
+    "bin/web/nova-home.js",
+    "bin/web/nova-output.js",
+    "bin/web/nova-project-core.js",
+    "bin/web/nova-project.js",
+    "src/vibe/vibe_agents.py",
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_cli_sessions.py",
+    "src/vibe/vibe_packages.py",
+    "src/vibe/vibe_results.py",
+    "src/vibe/vibe_runner.py",
+    "src/vibe/vibe_runs.py",
+    "src/vibe/vibe_services.py",
+    "src/vibe/vibe_setup_vibe_agent.py",
+    "src/vibe/vibe_web.py",
+    "tests/browser/test_glossary_errors_ui.py",
+    "tests/browser/test_output_ui.py",
+    "tests/unit/test_error_i18n.py",
+    "tests/unit/test_error_keys_backend.py",
+    "tests/unit/test_harness.py",
+    "tests/unit/test_output_view_api.py",
+    "tests/unit/test_package_gates.py",
+    "tests/unit/test_project_agents.py",
+    "tests/unit/test_run_control.py",
+    "tests/unit/test_run_state_display.py",
+    "tests/unit/test_runner_package_phases.py",
+    "tests/unit/test_sessions_cli.py",
+    "tests/unit/test_sessions_registry.py",
+    "tests/unit/test_web_routes.py",
+    "docs/features/GH-374.md",
+    "docs/features/README.md",
+    "docs/features/current/runner.md",
+    "docs/features/current/runs-output.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-20",
+   "grund": "GH-374 (Auth-Fehler im Lauf: klare Meldung, keine Retries, konsistenter Status): src/vibe/vibe_packages.py erweitert AUTH_PATTERNS um die Harness-Meldung 'Reconnect OpenCode Console to continue.' (beliebige Gross-/Kleinschreibung, mit und ohne [Fehler]-Praefix) sowie 'invalid token' und 'login required'; ein bloesses generisches 'reconnect' bleibt other/network. Der bestehende Auth-Pfad in src/vibe/vibe_runner.py bricht dadurch beim ersten Versuch ab (Block-Grund 'Anmeldung/Autorisierung bei ... fehlgeschlagen; der Lauf haelt sofort an.', keine Wiederhole-Zeile). bin/web/nova-errors.js nennt auf der Auth-Karte die Ursache ('Der Anbieter-Schluessel ist ungueltig oder abgelaufen.'), die Handlung exakt 'Anbieter-Schluessel pruefen/erneuern' mit Ziel #/setup/opencode und einen dazu passenden Hinweis, mit englischen Uebersetzungen (provider key, check/renew). Modellanzeige: src/vibe/vibe_cli.py uebergibt model an das Laufregister, ergaenzt um den Agent-Default-Fallback src/vibe/vibe_agents.py run_agent_default_model (letzte Stufe der Auflösungsreihenfolge aus SPEC.md, wenn weder Team- noch Projekt-Override ein Modell liefern); src/vibe/vibe_runner.py meldet register_start --model und setzt das finale (ggf. Team-)Modell per set-model vor dem Agentenstart (fail-open), src/vibe/vibe_runs.py fuehrt RunRegistry.start(model=)/set_model und den set-model CLI-Unterbefehl, GET /api/subagents liefert model, die Hauptzeile der Ausgabeansicht zeigt es statt des Platzhalters. Konsistenter Status (AC3): vibe_runs.effective_run_state(state, live) ist die einzige Regel aus Registerzustand und tmux-Sitzungsprobe (True=lebt, False=verwaist=>ended, None=leere Sitzung, Registerzustand bleibt) und wird in vibe_cli.cmd_runs (vibe runs list), vibe_web._runs_view/_get_run_state/_get_subagents und vibe_services.result_info angewandt, ohne das Register umzuschreiben; ohne Registereintrag konsultiert _get_subagents dieselbe tmux-Quelle wie _get_run-state, damit beide Endpunkte dasselbe running melden; in /api/run-state und /api/subagents leiten running, das Subagenten-Gate und das agent-Feld aus demselben Effektivzustand ab, waehrend run_is_active fuer Gating (steer/continue/resume) registerautoritativ bleibt. vibe_runs.session_overview liefert zusaetzlich effective_state/effective_state_label (Anzeige), waehrend state/state_label roh fuer --aborted-Auswahl und API-Vertraege bleibt; die Session-Zeilen in bin/web/nova-output.js und bin/web/nova-project.js sowie die CLI-Liste in src/vibe/vibe_cli_sessions.py rendern das effektive Label. bin/web/nova-evals.js exportiert die gemeinsame Label-Tabelle NV_EVAL_STATE_LABELS, die alle Lauf-Pillen (nova-output/nova-project/nova-project-core/nova-home) nutzen statt eines Binaerfalls laeuft/gestoppt. src/vibe/vibe_results.py und src/vibe/vibe_setup_vibe_agent.py berichtigen vorbestehende I001-Importreihenfolge (ruff check src/vibe/ gruen). docs/features/GH-374.md haelt Outcome, Aenderungen, Grenzen und Verifikationsstand fest; docs/features/current/runner.md beschreibt den Auth-Abbruch beim ersten Versuch, docs/features/current/runs-output.md die Effektivzustands-Regel, das Subagenten-Gate, die Modellzeile, die Session-Labels und die gemeinsame Pillen-Label-Tabelle, und docs/features/README.md verlinkt den Datensatz. Tests decken Klassifizierung inkl. Negativschutz, Abbruch beim Versuch 1, Auth-Karte DE/EN inkl. Originalmeldung, Modell-Kette (inkl. Agent-Default-Fallback ohne Team), Effektivzustands-Matrix inkl. /api/run-state- und /api/subagents-Vertrag fuer verwaiste Laeufe und Laeufe ohne Registereintrag, die Rohwert/Anzeige-Trennung von session_overview inkl. --aborted-Schutz und die gemeinsame Pillen-Label-Tabelle ab; die Fixture-Vorbedingung 'aktiver Lauf' legt dafuer echte tmux-Sitzungen auf eigenem Socket bzw. gemeldete Live-Sitzungen an. Groesse und SHA-256 der sechzehn geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-373",
    "dateien": [
     "bin/web/nova-setup.js",
@@ -43,7 +85,8 @@
     "bin/web/nova-settings-mcp.js"
    ],
    "datum": "2026-12-18",
-   "grund": "GH-370 (Sandbox-Verzicht vererben, Fehlerdialog, Feature-Schalter entfernen): vibe_projects.apply_sandbox_default schreibt SANDBOX=off auch dann, wenn eine im Setup gespeicherte Sandbox-Zustimmung vorliegt und vibe_sandbox.platform_state() keine Sandbox als verfuegbar meldet (gespeicherter Standard false bleibt vorrangig; fehlende Projektdateien und Demo-Projekte bleiben unberuehrt). vibe_sandbox buendelt das Praefix \"Sandbox nicht startbar\" in SANDBOX_NOT_STARTABLE_PREFIX/is_not_startable_message; vibe_web._post_run meldet einen gescheiterten Sandbox-Preflight als HTTP 400 mit error.code sandbox_not_startable. Die Oberflaeche oeffnet dann einen Dialog mit der Servermeldung und dem Knopf \"Sandbox fuer dieses Projekt deaktivieren\" (POST /api/sandbox action=off, Schliessen, Toast, Neuzeichnen; uebrige Fehler bleiben Toasts). Der Feature-Schalter sandbox ist aus FEATURE_IDS, SETTINGS_FEATURE_IDS, Funktionsgruppe und Hilfe entfernt; die Sandbox-Sektion der Projekteinstellungen ist immer sichtbar. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert. Zusaetzlich wurden tote i18n-/Hilfe-Eintraege des entfernten Schalters sandbox (i18n-de-2.js, i18n-en-2.js, nova-settings-mcp.js) entfernt; der Sandbox-Fehlerdialog fokussiert nach showModal() seinen Container und entfernt den Knoten nur noch ueber das close-Ereignis."  },
+   "grund": "GH-370 (Sandbox-Verzicht vererben, Fehlerdialog, Feature-Schalter entfernen): vibe_projects.apply_sandbox_default schreibt SANDBOX=off auch dann, wenn eine im Setup gespeicherte Sandbox-Zustimmung vorliegt und vibe_sandbox.platform_state() keine Sandbox als verfuegbar meldet (gespeicherter Standard false bleibt vorrangig; fehlende Projektdateien und Demo-Projekte bleiben unberuehrt). vibe_sandbox buendelt das Praefix \"Sandbox nicht startbar\" in SANDBOX_NOT_STARTABLE_PREFIX/is_not_startable_message; vibe_web._post_run meldet einen gescheiterten Sandbox-Preflight als HTTP 400 mit error.code sandbox_not_startable. Die Oberflaeche oeffnet dann einen Dialog mit der Servermeldung und dem Knopf \"Sandbox fuer dieses Projekt deaktivieren\" (POST /api/sandbox action=off, Schliessen, Toast, Neuzeichnen; uebrige Fehler bleiben Toasts). Der Feature-Schalter sandbox ist aus FEATURE_IDS, SETTINGS_FEATURE_IDS, Funktionsgruppe und Hilfe entfernt; die Sandbox-Sektion der Projekteinstellungen ist immer sichtbar. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert. Zusaetzlich wurden tote i18n-/Hilfe-Eintraege des entfernten Schalters sandbox (i18n-de-2.js, i18n-en-2.js, nova-settings-mcp.js) entfernt; der Sandbox-Fehlerdialog fokussiert nach showModal() seinen Container und entfernt den Knoten nur noch ueber das close-Ereignis."
+  },
   {
    "arbeitspaket": "GH-369",
    "dateien": [
@@ -3468,14 +3511,14 @@
    "sha256": "f2e2811c97466cefec7451c44cd1186eabf216b26cb03415fa208e71ff957594"
   },
   {
-   "bytes": 14415,
+   "bytes": 14546,
    "path": "bin/web/nova-errors.js",
-   "sha256": "f9742d032911035a442d3b5820069a389962b1a34e528ea802e2092e6ff39376"
+   "sha256": "4f2b1121f0ceb5b1da2055e73ad9e5673da1e017b146a82dae11b079deddbb8c"
   },
   {
-   "bytes": 44804,
+   "bytes": 45026,
    "path": "bin/web/nova-evals.js",
-   "sha256": "ce3aad86e393d716094896c53d631961b6b222858126d8204f69025c7703c787"
+   "sha256": "baa497c730f7a5e73f2e02174454ce93899a092d3f836817325a8c7a50a17b9c"
   },
   {
    "bytes": 11133,
@@ -3483,9 +3526,9 @@
    "sha256": "7ec393f12a62e2b70447059b912737550fa4c0122914feb1eaabd8295f958cd1"
   },
   {
-   "bytes": 18863,
+   "bytes": 19142,
    "path": "bin/web/nova-home.js",
-   "sha256": "fa5c82fabb2e992785ffdec6ec1e292de88366123f20cd412a5b599ded34554e"
+   "sha256": "6645d9601447989cb0774e0ca7e18e361a7edc6b198c2fc15519e4a33511c94e"
   },
   {
    "bytes": 10010,
@@ -3493,9 +3536,9 @@
    "sha256": "a2011cd0b9a7bab2d34c6d6f6c60aa0c40780eaf77e185a960e9720f4b277a52"
   },
   {
-   "bytes": 42772,
+   "bytes": 43327,
    "path": "bin/web/nova-output.js",
-   "sha256": "98f9b2816c5d2dac862ddc8bc007a03bdb48273ff460030cda3df88231867123"
+   "sha256": "e2928be4acb28fa347dd9fe5f2f3fa0614929fea7c5564ec6b3f35a813a2e908"
   },
   {
    "bytes": 61793,
@@ -3503,9 +3546,9 @@
    "sha256": "16e5938fc1c19375313ec86c78eb52f53f428cc978d5670dea295bfefc58559d"
   },
   {
-   "bytes": 17687,
+   "bytes": 17995,
    "path": "bin/web/nova-project-core.js",
-   "sha256": "512644c26552386a935a7d92114de55c1527a941fb5dcf092de45003ca6f9747"
+   "sha256": "ff44f3eeb77fcb1a474a130c2cbd40667b5da1aa5ebae66da903d95be818ad6f"
   },
   {
    "bytes": 8691,
@@ -3528,9 +3571,9 @@
    "sha256": "ca5bd238e8a5918bdede181a30b4522e3e9f5b232429d41cad869fca413a8774"
   },
   {
-   "bytes": 41901,
+   "bytes": 42289,
    "path": "bin/web/nova-project.js",
-   "sha256": "bb695eb8c9dc0ea77f5a983cfa892722b6bb17b03048260b418af4e38ce78df1"
+   "sha256": "55f3cb3c151a91975b3ba39d13c7a5acdb7e6b5ec29ffd903dc17e79991ce360"
   },
   {
    "bytes": 44669,
@@ -3618,9 +3661,9 @@
    "sha256": "f4b4ff39cc8d7e564c7122a2e3d3c485f95be45e8a9c3934f9d3cc3b75f110a0"
   },
   {
-   "bytes": 56187,
+   "bytes": 56412,
    "path": "src/vibe/vibe_agents.py",
-   "sha256": "8a7ca5a3814446d8578e9065c3ecdbad6a06e1878807ba634ad3f3dc4ef14a3c"
+   "sha256": "f2fd41b76f0abf4296c8f85072d55f4a8189f8590672fc5dab2037afb90ee830"
   },
   {
    "bytes": 5158,
@@ -3633,9 +3676,9 @@
    "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
   },
   {
-   "bytes": 117513,
+   "bytes": 117811,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "d3a6e9088c250d5f9f0a0d762dd12b757a2ce6fb3d084165b884367c54c1821f"
+   "sha256": "ad69d66a875ee7082dc36681f98886115cbb3a1e7a719183ed6deff83de91e98"
   },
   {
    "bytes": 9915,
@@ -3648,9 +3691,9 @@
    "sha256": "ae918308e5704d4a581c8d7149fbaf195450501754e346f7e6c35ed5f37b443d"
   },
   {
-   "bytes": 11041,
+   "bytes": 11229,
    "path": "src/vibe/vibe_cli_sessions.py",
-   "sha256": "2070d22350b5a9f8f7c06fa3253d3194c7e66a1c46a52807686ecbfefa4fcd46"
+   "sha256": "cd90f146529d0999163fa5e54063dfdc065cf2ab1360fb14137b13729fb38e50"
   },
   {
    "bytes": 5981,
@@ -3723,9 +3766,9 @@
    "sha256": "d2f374cb3dfa3741ca23cf2ac26c50ed1f50814ef14fe88335d9b8daae7ce38f"
   },
   {
-   "bytes": 87956,
+   "bytes": 88056,
    "path": "src/vibe/vibe_packages.py",
-   "sha256": "e843fe1e5806bdc8dca6cbb8f4c17102e8e867fec8075362380743d6600a0bb9"
+   "sha256": "63cd833785ee7249cd4f9da295a37b3f2e7a88cceb431d2891b8a5aac86d9cb4"
   },
   {
    "bytes": 30036,
@@ -3755,12 +3798,12 @@
   {
    "bytes": 19699,
    "path": "src/vibe/vibe_results.py",
-   "sha256": "41331b88bbc32a5a929467d34c4475cc8713b8e32aaf46621fe3ffaf79aee869"
+   "sha256": "c6825eca634b9712d63ed5a4d08a1ac0ecf9106bc5c881ed6fe12b163d36edd1"
   },
   {
-   "bytes": 167794,
+   "bytes": 168666,
    "path": "src/vibe/vibe_runner.py",
-   "sha256": "09a19f1a197b62ab3f54d654739ca4a7cb2546781838613327cdcd9f6895c44c"
+   "sha256": "47f75b136660dfff9817cd257e3f62b3eec7e9fb4977888cea152bb5e3fcacd8"
   },
   {
    "bytes": 5287,
@@ -3773,9 +3816,9 @@
    "sha256": "f7996a6e4d86ee48d5f90be1decea7af31c44e4424209a2be52dda66d60b89af"
   },
   {
-   "bytes": 87621,
+   "bytes": 91232,
    "path": "src/vibe/vibe_runs.py",
-   "sha256": "c2b272d071d97dd3ae4851dd75d5b9988034d46c5a01f0817a7f2e6a48b2127c"
+   "sha256": "0a841e6b3dd5df10f012081683d49aa2242e159c018804bb78594b10e16a31a5"
   },
   {
    "bytes": 60012,
@@ -3783,9 +3826,9 @@
    "sha256": "45fb58527c0390d2958bc3e08fe5e72e89fa9fd3a5b90b05f88f444e7bcb8440"
   },
   {
-   "bytes": 32665,
+   "bytes": 33186,
    "path": "src/vibe/vibe_services.py",
-   "sha256": "1cbfc0c80a26dd3ecfc1d9433edf54805a64fb1c8f34330a207b0436727abafb"
+   "sha256": "d6dbbb702f790fe78bb9c35ef02e992deeef40be3d1fbe7e2ce38feb6f40234d"
   },
   {
    "bytes": 12117,
@@ -3805,7 +3848,7 @@
   {
    "bytes": 6517,
    "path": "src/vibe/vibe_setup_vibe_agent.py",
-   "sha256": "8530a40f90a0265fcdda2bbecddd76b7b06e4299d1c4d9f05fe5d51bf7f27c0f"
+   "sha256": "56d6b2b5c9d8f3dd2190abce9906a50c25d2e3e84714fd0fc4b050c1a3a77a9a"
   },
   {
    "bytes": 31431,
@@ -3848,9 +3891,9 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "bytes": 194078,
+   "bytes": 196672,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "9f8157ff02a96821e8caefcbfd6768b2498af240d106f758f7caa29940497ed8"
+   "sha256": "974ba1be600112c6b7477993171daea1c8b0f3b1af64eb2b65132e88d4c6cef2"
   },
   {
    "bytes": 359,

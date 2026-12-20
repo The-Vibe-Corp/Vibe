@@ -1082,6 +1082,13 @@ def run_agent_selection(name, agent):
     return config["modelle"].get(agent, "")
 
 
+def run_agent_default_model(agent):
+    """Standardmodell des Agenten aus der systemweiten Agentendatei oder ``""``."""
+    if not agent:
+        return ""
+    return (_global_agent_map().get(agent) or {}).get("model", "")
+
+
 def repair_project_agent(name, agent):
     """Setzt AGENT in .vibe/project.env ohne Anführungszeichen und erhält alle anderen Zeilen.
 

@@ -1089,6 +1089,9 @@ def register_start(config):
         "--verify-log",
         config.verify_log,
     ]
+    base_model = str(config.base_model or "").strip()
+    if base_model:
+        arguments.extend(["--model", base_model])
     if config.run_id:
         _run_logged(
             config,
@@ -1794,9 +1797,36 @@ def _apply_package_team(config, state):
     return 0
 
 
+def _register_model(config, model):
+    """Meldet das finale Modell an das Laufregister (fail-open).
+
+    Ein Schreibfehler des Registers darf den Agentenstart nicht blockieren.
+    """
+    if not os.path.isfile(config.runs_py) or not config.run_id:
+        return
+    try:
+        _run_logged(
+            config,
+            _python(
+                config.bin_dir,
+                config.runs_py,
+                "set-model",
+                "--runtime",
+                config.runtime,
+                "--id",
+                config.run_id,
+                "--model",
+                str(model or ""),
+            ),
+        )
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+
+
 def run_agent(config, state, summary):
     if _apply_package_team(config, state) != 0:
         return 2
+    _register_model(config, state.model)
     return run_agent_in(
         config,
         state,

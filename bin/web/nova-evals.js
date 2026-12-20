@@ -18,6 +18,9 @@ var NV_EVAL_STATE_LABELS = {
   stopped: 'gestoppt', paused: 'pausiert', failed: 'fehlgeschlagen',
   ended: 'abgebrochen', blocked: 'blockiert'
 };
+/* GH-374: Dieselbe Label-Tabelle versorgt die Lauf-Pillen in Ausgabe,
+   Projekt-Held und Projektkarte. */
+window.NV_EVAL_STATE_LABELS = NV_EVAL_STATE_LABELS;
 var NV_EVAL_STATE_CODES = {
   starting: 'running', running: 'running', finished: 'finished',
   stopped: 'stopped', paused: 'paused', failed: 'failed',
@@ -1040,6 +1043,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'pausiert': 'paused',
       'fehlgeschlagen': 'failed',
       'abgebrochen': 'aborted',
+      'blockiert': 'blocked',
       'unbekannt': 'unknown',
       'Keine Läufe im Register.': 'No runs in the registry.',
       'FEHL': 'FAIL',
@@ -1098,6 +1102,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'pausiert': 'pausiert',
       'fehlgeschlagen': 'fehlgeschlagen',
       'abgebrochen': 'abgebrochen',
+      'blockiert': 'blockiert',
       'unbekannt': 'unbekannt',
       'Keine Läufe im Register.': 'Keine Läufe im Register.',
       'FEHL': 'FEHL',

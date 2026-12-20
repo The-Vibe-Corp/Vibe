@@ -159,6 +159,9 @@ AUTH_PATTERNS = (
     r"forbidden",
     r"invalid[_\s-]?api[_\s-]?key",
     r"authentication (?:failed|required)",
+    r"\binvalid[_\s-]+token\b",
+    r"\blogin required\b",
+    r"reconnect\s+opencode\s+console\b",
 )
 NETWORK_PATTERNS = (
     r"\b(?:econnreset|econnrefused|etimedout|eai_again|enotfound|epipe)\b",
