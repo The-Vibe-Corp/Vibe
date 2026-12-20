@@ -52,6 +52,10 @@ var NV_SETUP_CODE_MESSAGES = {
   vibe_agent_model_missing: 'Dem Vibe-Agenten fehlt noch ein Modell.',
   security_ok: 'Die Sandbox (bubblewrap) ist verfügbar.',
   security_missing: 'Die Sandbox (bubblewrap) ist nicht installiert.',
+  security_off: 'Die Sandbox ist ausgeschaltet.',
+  security_no_project: 'Noch kein Projekt vorhanden.',
+  security_no_sandbox: 'Auf diesem System ist keine Sandbox verfügbar.',
+  security_acknowledged: 'Agenten laufen ohne Sandbox; die Zustimmung ist gespeichert.',
   workspace_ok: 'Ein Entwicklungsordner ist eingebunden.',
   workspace_missing: 'Noch kein zusätzlicher Entwicklungsordner eingebunden.',
   project_ok: '{{count}} Projekt(e) gefunden.',
@@ -69,6 +73,9 @@ var NV_SETUP_CODE_HINTS = {
   vibe_agent_model_missing: 'Wähle im Vibe-Agent-Schritt ein Modell.',
   vibe_agent_missing: 'Lege im Vibe-Agent-Schritt den zentralen Agenten an.',
   security_missing: 'Installiere bubblewrap, damit Agenten in der Sandbox laufen.',
+  security_off: 'Schalte die Sandbox ein oder bestätige den Betrieb ohne Sandbox.',
+  security_no_project: 'Lege ein Projekt an und schalte die Sandbox ein.',
+  security_no_sandbox: 'Bestätige den Betrieb ohne Sandbox oder nutze Docker, Podman oder WSL.',
   workspace_missing: 'Binde den Ordner mit deinen Projekten ein.',
   project_missing: 'Lege ein Projekt an oder öffne ein vorhandenes.',
   package_missing: 'Starte das erste Arbeitspaket.'
@@ -4047,11 +4054,11 @@ NV.views.setup = function setup(context, token) {
     var nodes = [
       el('label', {for: textId}, projectGuideTitle(step)),
       el('p', {class: 'nv-muted nv-project-guide-question'},
-        String((step && step.question) || ''))
+        tr(String((step && step.question) || '')))
     ];
     if (step && step.help) {
       nodes.push(el('p', {class: 'nv-muted nv-project-guide-help'},
-        String(step.help)));
+        tr(String((step && step.help) || ''))));
     }
     nodes.push(field);
     return el('div', {class: 'nv-setup-field nv-project-guide-step'}, nodes);

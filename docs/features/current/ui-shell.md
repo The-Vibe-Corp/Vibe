@@ -214,6 +214,17 @@ without a static sidebar.
 - The interface is English by default and can be switched globally between
   English and German under Einstellungen → Darstellung. The choice is saved in
   `ui.json` through `/api/language` and applies to the whole interface (`AP21`).
+- Known language exceptions (`GH-376`): three groups stay identical in both
+  languages and are allowlisted in `tests/unit/test_ui_language_consistency.py`
+  — role and product names spelled the same (`Coder`, `Reviewer`, `Tester`,
+  Vibe agent), words that are spelled identically in English and German
+  (`Sandbox`, `Agent`, `Status`, `optional`, `Guide`, `Team`, `preflight`,
+  `Token`), and technical identifiers such as `VERIFY_PACKAGE`,
+  `SANDBOX=off`, `.vibe/project.env`, `cryptography`, `bubblewrap` and tool
+  names. Free answers typed by the user, project and agent names, log and
+  protocol text, and unknown backend messages are passed through untranslated
+  (`AP21`). The English headings inside the SPEC.md project-guide file are
+  file content by contract, not rendered UI text (`test_project_guide`).
 - Appearance and favorites are persisted in the local application state
   directory (`<state>/settings.json`) through `/api/settings` (`GH-117`): theme
   (`light`, `dark`, `auto`), accent (12 choices, `blue` default), enabled /

@@ -237,11 +237,15 @@ class ClassificationTest(unittest.TestCase):
 
 class PreflightTest(PackageTestCase):
     def errors(self):
+        # GH-376: Geprüft wird die Zurückweisung, nicht die Sprache. Ohne
+        # Konfiguration gilt der englische UI-Standard; die deutschen
+        # Erwartungen bleiben mit gepinnter Sprache aussagekräftig.
         return self.module.preflight_errors(
             str(self.project),
             agents_dir=str(self.agents),
             tester="test-agent",
             reviewer="code-reviewer",
+            language="de",
         )
 
     def test_clean_repository_passes(self):
@@ -263,6 +267,7 @@ class PreflightTest(PackageTestCase):
             agents_dir=str(self.agents),
             tester="test-agent",
             reviewer="code-reviewer",
+            language="de",
         )
 
         self.assertTrue(any("Git-Repository" in error for error in errors), errors)
