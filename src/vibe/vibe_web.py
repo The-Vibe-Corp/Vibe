@@ -2376,11 +2376,17 @@ class H(BaseHTTPRequestHandler):
         cards_progress = progress.get("cards") or {}
 
         opencode_letter = None
+        key_check = None
         if "provider" in ids:
             try:
-                opencode_letter = str(vibe_setup_opencode.state(paths).get("state") or "")
+                opencode_state = vibe_setup_opencode.state(paths)
+                opencode_letter = str(opencode_state.get("state") or "")
+                check = (opencode_state.get("access") or {}).get("check")
+                if isinstance(check, dict):
+                    key_check = check.get("result")
             except Exception:  # pylint: disable=broad-exception-caught
                 opencode_letter = None
+                key_check = None
         doctor_entries = None
         if "packages" in ids:
             try:
@@ -2398,6 +2404,7 @@ class H(BaseHTTPRequestHandler):
                     progress=cards_progress.get(guide_id),
                     opencode_letter=opencode_letter,
                     doctor_entries=doctor_entries,
+                    key_check=key_check,
                 )
                 for guide_id in ids
             ]
@@ -3411,6 +3418,10 @@ class H(BaseHTTPRequestHandler):
             body.get("agent") or None,
             keep_changes=bool(body.get("keep_changes")),
         )
+        if not ok and vibe_sandbox.is_not_startable_message(msg):
+            return False, msg, {
+                "error": {"code": "sandbox_not_startable", "message": msg}
+            }
         return ok, msg, {}
 
     def _post_stop(self, body):

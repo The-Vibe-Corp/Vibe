@@ -4461,6 +4461,52 @@ class WebRunApiTest(unittest.TestCase):
         self.assertNotIn("verify_not_configured", body)
         self.assertEqual(1, len(self.new_sessions()), self.tmux_records())
 
+    def _write_project_env_with_unstartable_sandbox(self):
+        """Schaltet die Sandbox mit einem nichtexistierenden Werkzeug ein.
+
+        Der Sandbox-Preflight meldet damit unabhängig vom Host-``bwrap``
+        ``Sandbox nicht startbar: …``; die Prüfkonfiguration bleibt stehen.
+        """
+        path = self.project / ".vibe" / "project.env"
+        original = path.read_bytes()
+        self.addCleanup(path.write_bytes, original)
+        kept = [
+            line
+            for line in original.decode("utf-8").splitlines()
+            if not line.strip().startswith(("SANDBOX=", "SANDBOX_TOOLS="))
+        ]
+        kept += [
+            "SANDBOX=on",
+            "SANDBOX_TOOLS=definitely-missing-sandbox-tool-370",
+        ]
+        path.write_text("\n".join(kept) + "\n", encoding="utf-8")
+
+    def test_api_run_reports_a_sandbox_that_cannot_start_with_a_stable_code(self):
+        """Vorbedingung: Sandbox an, aber ihr Preflight scheitert.
+
+        Aktion: POST ``/api/run`` mit ``{"name": "proj"}``.
+        Erwartung: HTTP 400, ``ok:false``, die unveränderte Servermeldung
+        mit dem Präfix ``Sandbox nicht startbar`` und ``error.code``
+        ``sandbox_not_startable`` (nicht der allgemeine ``rejected``-Code);
+        es startet kein Lauf.
+        """
+        self._write_project_env_with_unstartable_sandbox()
+
+        status, body = self.request("POST", "/api/run", {"name": "proj"})
+
+        self.assertEqual(400, status, body)
+        data = json.loads(body)
+        self.assertFalse(data.get("ok"), data)
+        message = str(data.get("message") or "")
+        self.assertTrue(
+            message.startswith("Sandbox nicht startbar"),
+            "Die Meldung muss unverändert vom Preflight kommen: " + repr(message))
+        error = data.get("error") or {}
+        self.assertEqual("sandbox_not_startable", error.get("code"), body)
+        self.assertEqual(message, error.get("message"), body)
+        self.assertEqual([], self.new_sessions(),
+                         "Bei nicht startbarer Sandbox wurde ein Lauf gestartet")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -383,6 +383,50 @@ function nvpPost(name, path, body, successKey, token) {
   });
 }
 
+/* GH-370: Scheitert ein Lauf am Sandbox-Preflight, erklärt der Dialog die
+   Servermeldung und schaltet die Sandbox für dieses Projekt direkt ab. */
+function nvpOpenSandboxErrorDialog(name, token, message) {
+  var text = String(message == null ? '' : message);
+  var disable = el('button', {class: 'nv-btn nv-primary', type: 'button',
+    'data-nv-action': 'sandbox-disable-project'}, tr('Sandbox für dieses Projekt deaktivieren'));
+  var cancel = el('button', {class: 'nv-btn', type: 'button',
+    'data-nv-action': 'sandbox-dialog-close'}, tr('Abbrechen'));
+  var dialog = el('dialog', {class: 'nv-dialog', 'data-nv-sandbox-dialog': '',
+    tabindex: '-1', 'aria-label': tr('Sandbox nicht startbar')},
+  el('h3', {}, tr('Sandbox nicht startbar')),
+  el('p', {class: 'nv-dialog-message'}, text),
+  el('div', {class: 'nv-dialog-actions'}, disable, cancel));
+  function closeDialog() {
+    if (typeof dialog.close === 'function') dialog.close();
+    else dialog.remove();
+  }
+  disable.addEventListener('click', function () {
+    disable.disabled = true;
+    api('/api/sandbox', {name: name, action: 'off'}).then(function (result) {
+      disable.disabled = false;
+      if (NV.stale(token)) { closeDialog(); return; }
+      if (result && result.ok === false) {
+        toast(bt(result && result.message) || tr('Aktion fehlgeschlagen'));
+        return;
+      }
+      closeDialog();
+      toast(bt(result && result.message) || tr('Sandbox ausgeschaltet'));
+      NV.render();
+    }).catch(function (error) {
+      disable.disabled = false;
+      if (NV.stale(token)) return;
+      toast(tr('Aktion fehlgeschlagen: ') + String(error && error.message || error));
+    });
+  });
+  cancel.addEventListener('click', closeDialog);
+  dialog.addEventListener('close', function () { dialog.remove(); });
+  document.body.append(dialog);
+  if (typeof dialog.showModal === 'function') dialog.showModal();
+  else dialog.setAttribute('open', '');
+  if (typeof dialog.focus === 'function') dialog.focus();
+  return dialog;
+}
+
 /* ES-module bridge: keep the former cross-file bare globals working. */
-export { nvpErrorBox, nvpShowError, nvpButton, nvpSection, nvpLabel, nvpOption, nvpText, nvpMarkdownBlock, nvpRelativeTime, nvpShortId, nvpIsDone, nvpRawState, nvpImplementationState, nvpColOfState, nvpOrderedItems, nvpSessionMap, nvpStateBadge, nvpRunningBadge, nvpStateIsMovable, nvpIsMovableRow, nvpRowKind, nvpKindBadge, nvpKindColor, nvpStateLabel, nvpCount, nvpDoneCount, nvpFeedbackKind, nvpSuggestId, nvpStartRunPoll, nvpSessionsBusy, nvpSetResumeBusy, nvpPost };
-Object.assign(window, { nvpErrorBox, nvpShowError, nvpButton, nvpSection, nvpLabel, nvpOption, nvpText, nvpMarkdownBlock, nvpRelativeTime, nvpShortId, nvpIsDone, nvpRawState, nvpImplementationState, nvpColOfState, nvpOrderedItems, nvpSessionMap, nvpStateBadge, nvpRunningBadge, nvpStateIsMovable, nvpIsMovableRow, nvpRowKind, nvpKindBadge, nvpKindColor, nvpStateLabel, nvpCount, nvpDoneCount, nvpFeedbackKind, nvpSuggestId, nvpStartRunPoll, nvpSessionsBusy, nvpSetResumeBusy, nvpPost });
+export { nvpErrorBox, nvpShowError, nvpButton, nvpSection, nvpLabel, nvpOption, nvpText, nvpMarkdownBlock, nvpRelativeTime, nvpShortId, nvpIsDone, nvpRawState, nvpImplementationState, nvpColOfState, nvpOrderedItems, nvpSessionMap, nvpStateBadge, nvpRunningBadge, nvpStateIsMovable, nvpIsMovableRow, nvpRowKind, nvpKindBadge, nvpKindColor, nvpStateLabel, nvpCount, nvpDoneCount, nvpFeedbackKind, nvpSuggestId, nvpStartRunPoll, nvpSessionsBusy, nvpSetResumeBusy, nvpPost, nvpOpenSandboxErrorDialog };
+Object.assign(window, { nvpErrorBox, nvpShowError, nvpButton, nvpSection, nvpLabel, nvpOption, nvpText, nvpMarkdownBlock, nvpRelativeTime, nvpShortId, nvpIsDone, nvpRawState, nvpImplementationState, nvpColOfState, nvpOrderedItems, nvpSessionMap, nvpStateBadge, nvpRunningBadge, nvpStateIsMovable, nvpIsMovableRow, nvpRowKind, nvpKindBadge, nvpKindColor, nvpStateLabel, nvpCount, nvpDoneCount, nvpFeedbackKind, nvpSuggestId, nvpStartRunPoll, nvpSessionsBusy, nvpSetResumeBusy, nvpPost, nvpOpenSandboxErrorDialog });

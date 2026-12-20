@@ -136,6 +136,45 @@ an accepted signature only for the named environment.
   or an explicit documented bound; add a poll-decoupling test if the guide
   poll is next touched.
 
+## GH-373 key check: residual review findings
+
+- **Observation:** The GH-373 review (`docs/reviews/GH-373-review-1.md`)
+  recorded five residual, non-blocking findings: (a) the "exactly once" guard
+  lives per browser tab (`bin/web/nova-setup.js:966-969, 2636-2671`), while
+  `check_key` runs `sync → run → reset` without synchronisation on shared state
+  (`src/vibe/vibe_setup_opencode.py:1452-1481`), so two tabs can overlap and
+  produce a false `rejected` or let a later record overwrite a newer `pending`;
+  the single-tab flow is protected. (b) A legacy provider entry in `auth.json`
+  is removed after every check and not restored
+  (`src/vibe/vibe_keys.py:800-804, 830-838`); a sync that wrote the file and
+  then failed returns `unchecked` without cleanup
+  (`src/vibe/vibe_setup_opencode.py:1452-1468`), and reset errors are swallowed
+  (`:1477-1481`). (c) The real-key path is unproven: `check_key` only syncs
+  `auth.json`, while `docs/features/GH-290.md:53-64` documents that this alone
+  does not register a provider in OpenCode 2.x; all tests use a fake `run`, so a
+  real run could store a valid key as `rejected`. (d) `_classify_test` uses
+  substring matching, so output containing "auth" (for example "author") is
+  classified as a rejection before the network checks
+  (`src/vibe/vibe_setup_opencode.py:1304-1334`), yielding `rejected` instead of
+  `unchecked`. (e) The check record is matched only by name and provider
+  (`:452-473, 759-764`); an externally replaced key with the same name inherits
+  an old `ok`, and a corrupt record falls back to "connected" (fail-open,
+  deliberate).
+- **Impact:** None of these contradicts the ticket acceptance criteria: the
+  single-tab save/select flow, the offline case, and the valid-key check behave
+  as specified and are tested. The remaining risks affect multi-tab races,
+  cleanup of pre-existing credentials and failed syncs, a real provider run
+  outside the fake-`run` tests, overly broad error classification, and
+  externally replaced or corrupt records.
+- **Evidence:** `docs/reviews/GH-373-review-1.md`; code locations listed above;
+  tests in `tests/unit/test_setup_opencode.py`,
+  `tests/unit/test_setup_opencode_api.py`, `tests/unit/test_guides.py`,
+  `tests/browser/test_setup_ui.py` and `tests/browser/test_guides_ui.py`.
+- **Next step:** Serialise `check_key` per state directory or guard it across
+  tabs, preserve or restore pre-existing `auth.json` entries and clean up on
+  sync failure, verify the real OpenCode 2.x path, tighten `_classify_test`, and
+  decide whether stale `ok` records should be invalidated when a key changes.
+
 ## User-local OpenCode PATH prepend is process-local
 
 - **Observation:** After a user-local OpenCode install (B3 / GH-366), the
