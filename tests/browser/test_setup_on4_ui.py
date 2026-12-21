@@ -851,6 +851,165 @@ class FinishProjectOptionUITest(_GH292SetupBase):
         form.locator("[data-nv-project-create]").click()
         return panel
 
+    def folder_select(self, form):
+        """Die Ordnerauswahl im Erstprojekt-Formular abwarten und liefern."""
+        select = form.locator("[data-nv-project-folder]")
+        self.wait_until(
+            lambda: select.count() > 0 and select.locator("option").count() > 0,
+            timeout=20,
+            message="Die Ordnerauswahl [data-nv-project-folder] fehlt "
+            "im Finish-Formular")
+        return select
+
+    def add_sample_root(self):
+        """Den Beispielordner ueber die API als Entwicklungsordner eintragen."""
+        sample = self.sample_dir()
+        sample.mkdir(parents=True, exist_ok=True)
+        status, body = self.request(
+            "POST", "/api/roots", {"action": "add", "path": str(sample)},
+            self.token)
+        self.assertEqual(200, status, body)
+        return sample
+
+    def create_project_in_form(self, name):
+        """Im offenen Erstprojekt-Formular Namen/Typ fuellen und anlegen."""
+        form = self.project_form(self.panel())
+        form.locator("[data-nv-project-name]").fill(name)
+        types = form.locator("[data-nv-project-type] option")
+        self.wait_until(lambda: types.count() > 0, timeout=20,
+                        message="Es sind keine Projekttypen vorhanden")
+        form.locator("[data-nv-project-type]").select_option("generic")
+        form.locator("[data-nv-project-create]").click()
+        return form
+
+    def cleanup_folder_project(self, name, sample=None):
+        """Testprojekt(e) und den Beispiel-Root zuruecknehmen."""
+        shutil.rmtree(self.root / name, ignore_errors=True)
+        if sample is not None:
+            shutil.rmtree(sample / name, ignore_errors=True)
+            self.remove_root(str(sample))
+
+    def test_project_form_preselects_the_default_folder_and_creates_there_untouched(self):
+        """Vorbedingung: Standardordner und Beispielordner sind die Roots, EN.
+
+        Aktion: Abschlussschritt oeffnen, Ordnerauswahl lesen und das
+        Projekt anlegen, ohne die Auswahl anzufassen.
+        Erwartung: die Auswahl enthaelt beide Roots und hat den effektiven
+        Standardordner vorausgewaehlt; das Projekt entsteht im
+        Standardordner und nicht im Beispielordner. Fehlerfall: die
+        Vorauswahl ist der zuletzt hinzugefuegte Ordner oder das Feld fehlt.
+        """
+        sample = self.add_sample_root()
+        name = "on4folderdefault"
+        try:
+            panel = self.open_step("finish", language="en")
+            form = self.project_form(panel)
+            select = self.folder_select(form)
+            values = select.locator("option").evaluate_all(
+                "nodes => nodes.map(n => n.value)")
+            self.assertIn(str(self.root), values, repr(values))
+            self.assertIn(str(sample), values, repr(values))
+            self.wait_until(
+                lambda: select.input_value() == str(self.root),
+                timeout=15,
+                message="Die Vorauswahl ist nicht der Standardordner: "
+                + repr(select.input_value() if select.count() else "fehlt"))
+
+            self.create_project_in_form(name)
+            self.wait_until(
+                lambda: (self.root / name / ".vibe" / "project.env").is_file(),
+                timeout=20,
+                message="Das unberuehrte Projekt fehlt im Standardordner")
+            self.assertFalse(
+                (sample / name).exists(),
+                "Das Projekt landete im Beispielordner statt im Standard")
+        finally:
+            self.cleanup_folder_project(name, sample)
+        self.assert_no_page_errors()
+
+    def test_project_form_sends_the_selected_folder_and_creates_the_project_there(self):
+        """Vorbedingung: Standardordner und Beispielordner sind die Roots, EN.
+
+        Aktion: im Abschlussschritt den Beispielordner waehlen und das
+        Projekt anlegen.
+        Erwartung: POST /api/new traegt ``folder`` mit dem Beispielordner;
+        das Projekt entsteht dort und nicht im Standardordner.
+        Fehlerfall: die Auswahl wird nicht gesendet oder geht verloren.
+        """
+        sample = self.add_sample_root()
+        name = "on4folderchosen"
+        posts = []
+
+        def on_new(request):
+            if request.method == "POST" and request.url.endswith("/api/new"):
+                try:
+                    posts.append(json.loads(request.post_data or "{}"))
+                except ValueError:
+                    posts.append({})
+
+        self.page.on("request", on_new)
+        try:
+            panel = self.open_step("finish", language="en")
+            form = self.project_form(panel)
+            select = self.folder_select(form)
+            select.select_option(str(sample))
+            self.assertEqual(str(sample), select.input_value())
+
+            self.create_project_in_form(name)
+            self.wait_until(
+                lambda: (sample / name / ".vibe" / "project.env").is_file(),
+                timeout=20,
+                message="Das Projekt fehlt im gewaehlten Entwicklungsordner")
+            self.assertFalse(
+                (self.root / name).exists(),
+                "Das Projekt landete im Standardordner statt im gewaehlten")
+            self.wait_until(lambda: bool(posts), timeout=10,
+                            message="Kein POST /api/new wurde gesendet")
+            self.assertEqual(name, posts[-1].get("name"), repr(posts))
+            self.assertEqual(str(sample), posts[-1].get("folder"), repr(posts))
+        finally:
+            self.cleanup_folder_project(name, sample)
+        self.assert_no_page_errors()
+
+    def test_project_form_without_loadable_roots_omits_folder_choice_and_uses_default(self):
+        """Vorbedingung: GET /api/roots ist nicht ladbar (Route abgebrochen), EN.
+
+        Aktion: Abschlussschritt oeffnen und ein Projekt anlegen.
+        Erwartung: das Formular zeigt keine Ordnerauswahl, und das Projekt
+        entsteht trotzdem im effektiven Standardordner (Server-Default).
+        Fehlerfall: das Formular haengt an der Root-Liste oder die Anlage
+        scheitert ohne Auswahl.
+        """
+        name = "on4folderfallback"
+
+        def abort_roots(route):
+            route.abort()
+
+        self.page.route("**/api/roots*", abort_roots)
+        try:
+            panel = self.open_step("finish", language="en")
+            form = self.project_form(panel)
+            types = form.locator("[data-nv-project-type] option")
+            self.wait_until(lambda: types.count() > 0, timeout=20,
+                            message="Es sind keine Projekttypen vorhanden")
+            self.page.wait_for_timeout(500)
+            self.assertEqual(
+                0, form.locator("[data-nv-project-folder]").count(),
+                "Ohne ladbare Root-Liste darf keine Ordnerauswahl erscheinen")
+
+            self.create_project_in_form(name)
+            self.wait_until(
+                lambda: (self.root / name / ".vibe" / "project.env").is_file(),
+                timeout=20,
+                message="Das Projekt fehlt im Standardordner")
+        finally:
+            try:
+                self.page.unroute("**/api/roots*", abort_roots)
+            except Exception:  # noqa: BLE001 - Aufraeumen darf nicht maskieren
+                pass
+            self.cleanup_folder_project(name)
+        self.assert_no_page_errors()
+
     def guide_form(self, panel):
         """Den optionalen Projektleitfaden nach der Erzeugung erwarten."""
         guide = panel.locator(

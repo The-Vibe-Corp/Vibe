@@ -30,6 +30,26 @@ an accepted signature only for the named environment.
 - **Next step:** Fix the findings module by module and remove the baseline
   entry once `tests.unit.test_code_quality` passes.
 
+## Finish guide test fails intermittently in full browser-file runs
+
+- **Observation:** The browser test
+  `test_project_guide_save_writes_spec_and_stays_on_finish`
+  (`tests/browser/test_setup_on4_ui.py:1111`) fails intermittently when its
+  suite runs, reporting an empty `Umgebung` section in `SPEC.md` after the
+  guide save. The test and the guide-save code were not touched by GH-378.
+- **Impact:** A run of `tests/browser/test_setup_on4_ui.py` can show one
+  failure that is not a regression; the `quick` gate stays green and the
+  GH-378 finish-folder cases pass.
+- **Evidence:** During GH-378 the failure appeared once in a class-scope run
+  and once in a full-file run, and never on immediate isolated repeat
+  (`python3 -m unittest
+  tests.browser.test_setup_on4_ui.FinishProjectOptionUITest`); the other
+  runs of the same suites were OK. Start state `469b114` contains the same
+  test without GH-378 changes.
+- **Next step:** Reproduce under load and fix the timing/ordering between the
+  guide save and the `SPEC.md` read; remove this entry once the suite is
+  stable.
+
 ## Load-dependent unit flakes in the parallel full run
 
 - **Observation:** `tests.unit.test_pause_after_package` still fails

@@ -233,6 +233,7 @@ Living documentation: [Dashboard UI shell](current/ui-shell.md)
 - [GH-142.md](GH-142.md) — aligned Home search, grouped project hero actions, separated quick filters
 - [GH-340.md](GH-340.md) — finish-step demo button starts the guided tour; onboarding footer controls removed
 - [GH-341.md](GH-341.md) — Finish step with optional project/work-package/agents/team tutorials
+- [GH-378.md](GH-378.md) — folder choice for the first project in the finish step
 
 ### Cross-cutting and internal work
 

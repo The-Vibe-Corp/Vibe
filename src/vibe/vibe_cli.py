@@ -1154,14 +1154,19 @@ def _check_template(value):
     return value
 
 
-def cmd_new(name, typ, tpl=None, out=None):
+def cmd_new(name, typ, tpl=None, out=None, folder=None):
     vibe_paths.current()
     out = out or sys.stdout
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name):
         sys.exit("Name: nur a-z, 0-9, _ und -")
     if typ not in types():
         sys.exit(f"Unbekannter Typ '{typ}'. Vorhanden: {', '.join(types())}")
-    p = os.path.join(default_workspace(), name)
+    # GH-378: optionaler Zielordner für Aufrufer wie das Finish-Formular;
+    # ohne Angabe bleibt es beim effektiven Standardordner.
+    base = default_workspace()
+    if isinstance(folder, str) and folder.strip():
+        base = os.path.abspath(os.path.expanduser(folder.strip()))
+    p = os.path.join(base, name)
     if os.path.exists(p):
         sys.exit("Existiert schon: " + p)
     if typ == "android":

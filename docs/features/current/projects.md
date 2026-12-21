@@ -51,12 +51,24 @@ metadata; it never runs builds, installations, or project commands.
 - `vibe init <name> [type]` copies `templates/common` and `templates/<type>`
   into an existing directory without overwriting files, ensures `.gitignore`
   excludes `.vibe/`, and does not commit.
-- `vibe new` creates the directory under the Vibe workspace, runs
-  `git init` plus an initial commit, and then turns the repository into a real
-  clone of the managed local bare remote (`$VIBE_DATA`): `origin` points at the
-  bare repository, and the base branch tracks `origin` with `origin/HEAD` set.
-  The worktree and ignored `.vibe` files are preserved. If the data root is not
-  usable the project is still created; the next run prepares the remote.
+- `vibe new` creates the directory under the effective default development
+  folder, runs `git init` plus an initial commit, and then turns the repository
+  into a real clone of the managed local bare remote (`$VIBE_DATA`): `origin`
+  points at the bare repository, and the base branch tracks `origin` with
+  `origin/HEAD` set. The worktree and ignored `.vibe` files are preserved. If
+  the data root is not usable the project is still created; the next run
+  prepares the remote.
+- `POST /api/new` creates the first project in the default development folder
+  unless an optional `folder` string names a configured development root
+  (`GET /api/roots`). Missing, empty, or non-string values keep the default.
+  A path that does not exist answers `path_not_found`, a file answers
+  `path_not_directory`, and a directory outside the roots answers
+  `folder_not_root` (all HTTP 400). `project_exists` is checked inside the
+  selected folder only. Internally, `cmd_new` accepts the same optional
+  `folder` keyword without a separate `vibe new` flag; it only expands `~` and
+  makes the path absolute and does not check roots or existence (it creates
+  the path as needed), because that validation belongs to `POST /api/new`. The
+  finish form in the setup assistant exposes the roots as a choice (`GH-378`).
 - `vibe remote-clone <project|path> [--base <branch>]` establishes the same
   clone-equivalent tracking for an existing local project without replacing
   `.git`, so local branches, hooks, and configuration survive. It refuses
