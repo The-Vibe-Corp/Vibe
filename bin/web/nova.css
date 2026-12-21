@@ -2182,7 +2182,7 @@ label.nv-field textarea[data-nv-agents-text] {
     overflow-y: hidden;
     -webkit-overflow-scrolling: touch;
   }
-  .nv-settings-nav button { flex: 0 0 auto; min-height: 40px; white-space: nowrap; }
+  .nv-settings-nav button { flex: 0 0 auto; width: auto; min-height: 40px; white-space: nowrap; }
   .nv-settings-content { width: 100%; }
   [data-nv-ssection] { scroll-margin-top: calc(var(--nv-top-h) + 3.75rem); }
 }

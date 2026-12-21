@@ -4404,6 +4404,153 @@ class ShellAndEditViewTest(GH57SettingsBrowserTest):
             + repr(current))
         self.assert_no_page_errors()
 
+    def test_settings_nav_click_brings_each_section_into_viewport(self):
+        """Jeder Nav-Klick bringt die Ziel-Sektion sichtbar in den Vordergrund.
+
+        Die Reiter (``data-nv-ssection-link``) sahen wie Tabs aus, ein Klick
+        änderte aber nichts Sichtbares (GH-381). Geprüft wird deshalb nach
+        jedem Klick messtechnisch an der Überschrift der Ziel-Sektion: nicht
+        ``hidden``, Überschrift im Viewport und nicht unterhalb der sticky
+        Kopf-/Navigationsleisten verdeckt. Ob die Lösung Tabs oder
+        Anker-Scroll nutzt, ist dafür gleichgültig --
+        ``getBoundingClientRect`` misst in beiden Fällen die Sichtbarkeit
+        im Browserfenster.
+
+        Geklickt wird wie ein Nutzer: Die Schaltfläche wird allenfalls
+        innerhalb der Navigationsleiste in den sichtbaren Ausschnitt
+        geschoben (Wischen auf der Leiste), dann erfolgt ein Mausklick auf
+        die Mitte der Schaltfläche. Bewusst kein ``locator.click()``:
+        dessen Auto-Scroll rollt die Schaltfläche erst in den Viewport und
+        maskiert, dass ein Nutzer sie in der Mitte gar nicht treffen kann
+        -- auf Tabletbreite lag die Mitte der Reiter hinter der sticky
+        Kopfzeile, der Klick landete auf dem Header und änderte nichts.
+        """
+        # Reihenfolge mit Richtungswechseln: von oben nach unten und zurück.
+        click_order = ["features", "global-agents", "harness", "appearance",
+                       "mcp", "access", "gates", "features"]
+
+        def metrics(section_id):
+            return self.page.evaluate(
+                """(id) => {
+                     const sec = document.querySelector(
+                       "section[data-nv-ssection='" + id + "']");
+                     const out = {missing: true};
+                     if (!sec) return out;
+                     out.missing = false;
+                     const head = sec.querySelector('h2');
+                     const link = document.querySelector(
+                       "[data-nv-ssection-link='" + id + "']");
+                     const r = sec.getBoundingClientRect();
+                     const hr = head ? head.getBoundingClientRect() : null;
+                     let obscuredBottom = 0;
+                     const header = document.querySelector('header.nv-top');
+                     if (header) {
+                       const b = header.getBoundingClientRect();
+                       if (b.top < window.innerHeight && b.bottom > 0) {
+                         obscuredBottom = Math.max(obscuredBottom, b.bottom);
+                       }
+                     }
+                     const nav = document.querySelector(
+                       'nav[data-nv-settings-nav]');
+                     if (nav && window.innerWidth < 1024) {
+                       const b = nav.getBoundingClientRect();
+                       if (b.top < window.innerHeight && b.bottom > 0) {
+                         obscuredBottom = Math.max(obscuredBottom, b.bottom);
+                       }
+                     }
+                     const style = getComputedStyle(sec);
+                     out.hidden = sec.hidden;
+                     out.display = style.display;
+                     out.ariaCurrent = link
+                       ? link.getAttribute('aria-current') : null;
+                     out.scrollY = window.scrollY;
+                     out.innerWidth = window.innerWidth;
+                     out.innerHeight = window.innerHeight;
+                     out.obscuredBottom = obscuredBottom;
+                     out.scrollMarginTop =
+                       parseFloat(style.scrollMarginTop) || 0;
+                     out.secTop = r.top;
+                     out.secBottom = r.bottom;
+                     out.secHeight = r.height;
+                     out.headTop = hr ? hr.top : null;
+                     out.headBottom = hr ? hr.bottom : null;
+                     return out;
+                   }""",
+                section_id)
+
+        def reveal_and_spot(section_id):
+            """Leiste wie per Wischen zentrieren; Mitte + Treffer melden."""
+            return self.page.evaluate(
+                """(id) => {
+                     const nav = document.querySelector(
+                       'nav[data-nv-settings-nav]');
+                     const btn = document.querySelector(
+                       "[data-nv-ssection-link='" + id + "']");
+                     if (!nav || !btn) return null;
+                     const nr = nav.getBoundingClientRect();
+                     const br = btn.getBoundingClientRect();
+                     nav.scrollLeft += (br.left + br.width / 2)
+                       - (nr.left + nr.width / 2);
+                     nav.scrollTop += (br.top + br.height / 2)
+                       - (nr.top + nr.height / 2);
+                     const r = btn.getBoundingClientRect();
+                     const cx = r.left + r.width / 2;
+                     const cy = r.top + r.height / 2;
+                     const hit = (cx >= 0 && cx < window.innerWidth
+                       && cy >= 0 && cy < window.innerHeight)
+                       ? document.elementFromPoint(cx, cy) : null;
+                     return {cx: cx, cy: cy,
+                       hitLink: hit
+                         ? hit.getAttribute('data-nv-ssection-link') : null,
+                       hitTag: hit ? hit.tagName : null};
+                   }""",
+                section_id)
+
+        def in_foreground(m):
+            return (
+                not m.get("missing")
+                and not m.get("hidden")
+                and m.get("display") != "none"
+                and m.get("headTop") is not None
+                and m["headTop"] >= m["obscuredBottom"] - 2
+                and m["headTop"] < m["innerHeight"]
+                and m["headBottom"] <= m["innerHeight"] + 2
+                and m["headBottom"] > m["obscuredBottom"]
+                and m["secTop"] < m["innerHeight"]
+            )
+
+        for width, height in ((1440, 900), (800, 600),
+                              (self.MOBILE["width"], self.MOBILE["height"])):
+            self.set_viewport(width, height)
+            self.boot()
+            self.open_settings()
+            self.page.wait_for_timeout(1000)
+            self.page.evaluate("window.scrollTo(0, 0)")
+            nav = self.page.locator("nav[data-nv-settings-nav]")
+            nav.wait_for(state="visible", timeout=20000)
+            for section_id in click_order:
+                with self.subTest(viewport=f"{width}x{height}",
+                                  section=section_id):
+                    before = metrics(section_id)
+                    spot = reveal_and_spot(section_id)
+                    if spot:
+                        self.page.mouse.click(spot["cx"], spot["cy"])
+                    after = None
+                    deadline = time.time() + 3
+                    while time.time() < deadline:
+                        after = metrics(section_id)
+                        if in_foreground(after):
+                            break
+                        self.page.wait_for_timeout(200)
+                    self.assertTrue(
+                        in_foreground(after),
+                        f"Nach Klick auf die Mitte des Reiters "
+                        f"{section_id!r} ist die Sektion nicht sichtbar im "
+                        f"Vordergrund (Viewport {width}x{height}). "
+                        f"Klickpunkt: {spot!r} Vorher: {before!r} "
+                        f"Nachher: {after!r}")
+        self.assert_no_page_errors()
+
     def test_wide_nav_marks_active_section_on_scroll_sync(self):
         """Breitbild: das Scrollen des Inhalts aktualisiert die Markierung."""
         self.set_viewport(1440, 900)
