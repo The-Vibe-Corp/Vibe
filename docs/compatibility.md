@@ -20,10 +20,16 @@ Es gibt keine opencode-Zielversion: vibe verwendet immer die installierte
 opencode-CLI. Die Einrichtung installiert die aktuelle 2.x-CLI aus dem
 npm-Paket `@opencode/cli` (das alte `opencode-ai`-Paket liefert nur die 1.x-Linie);
 eine bereits installierte Version wird dabei nicht ersetzt. Es werden keine
-geprüften Profile, keine Versionsermittlung und keine Status wie „assumed“ oder
-„geprüft“ geführt. Die installierte Version darf in der Diagnose angezeigt
-werden, ist aber keine Voraussetzung für
+geprüften Profile und keine Status wie „assumed“ geführt. Die installierte
+Version darf in der Diagnose angezeigt werden, ist aber keine Voraussetzung für
 Modelle, Serverstart, MCP-Schreiben oder Agentenspeichern.
+
+Ausnahme rein informativ (GH-382): die Einrichtungs-Statusleiste nennt die
+geprüfte Version `TESTED_OPENCODE_VERSION` (`2.1.4`, `src/vibe/vibe_setup_opencode.py`)
+und zeigt bei abweichender, lesbare Version den Hinweis „ungeprüfte Version
+(geprüft: 2.1.4)“ als Warnung. Der Hinweis blockiert nichts; Zustandsbuchstaben
+und Schritte bleiben unverändert, und bei gleicher oder nicht lesbarer Version
+erscheint er nicht.
 
 ## Harness-Schicht
 

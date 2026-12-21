@@ -1515,9 +1515,12 @@ NV.views.setup = function setup(context, token) {
     var access = data.access && typeof data.access === 'object' ? data.access : {};
     var model = data.model && typeof data.model === 'object' ? data.model : {};
     var overall = String(data.state || '');
+    var testedVersion = info.tested_version ? String(info.tested_version) : '';
+    var versionUntested = !!(info.installed && info.version && testedVersion
+      && String(info.version) !== testedVersion);
     var installedState;
     if (!info.installed) installedState = 'bad';
-    else if (overall === 'B' || info.assumed) installedState = 'warn';
+    else if (overall === 'B' || info.assumed || versionUntested) installedState = 'warn';
     else installedState = 'ok';
     var accessState = access.connected ? (access.auth_error ? 'warn' : 'ok') : 'bad';
     var modelState = model.selected ? 'ok' : 'bad';
@@ -1529,6 +1532,10 @@ NV.views.setup = function setup(context, token) {
     var version = info.installed
       ? (info.version ? String(info.version) : tr('Version unbekannt'))
       : tr('Nicht installiert');
+    if (versionUntested) {
+      version += ' · ' + String(tr('ungeprüfte Version (geprüft: {{version}})',
+        {version: testedVersion}));
+    }
     return {
       installed: {state: installedState, value: version},
       access: {state: accessState, value: access.connected
@@ -4659,6 +4666,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Modell': 'Model',
       'Version unbekannt': 'Version unknown',
       'Nicht installiert': 'Not installed',
+      'ungeprüfte Version (geprüft: {{version}})': 'untested version (tested: {{version}})',
       'Nicht verbunden': 'Not connected',
       'Kein Modell gewählt': 'No model selected',
       'Originalmeldung': 'Original message',
@@ -5053,6 +5061,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Modell': 'Modell',
       'Version unbekannt': 'Version unbekannt',
       'Nicht installiert': 'Nicht installiert',
+      'ungeprüfte Version (geprüft: {{version}})': 'ungeprüfte Version (geprüft: {{version}})',
       'Nicht verbunden': 'Nicht verbunden',
       'Kein Modell gewählt': 'Kein Modell gewählt',
       'Originalmeldung': 'Originalmeldung',

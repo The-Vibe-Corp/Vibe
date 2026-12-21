@@ -57,6 +57,7 @@ ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 MODEL_RE = re.compile(r"^model:[ \t]*(\S+)", re.M)
 AUTH_COMMAND = ("auth", "list", "--standalone", "--format", "json")
 TEST_PROMPT = "Reply with OK."
+TESTED_OPENCODE_VERSION = "2.1.4"
 SECRET_FIELD_RE = re.compile(r'(?i)("(?:key|secret|token|api[_-]?key|apikey)"\s*:\s*")[^"]*(")')
 SECRET_PREFIX_RE = re.compile(r"\bsk-[A-Za-z0-9._-]{8,}\b")
 SECRET_LONG_RE = re.compile(r"\b[A-Za-z0-9+/=_-]{32,}\b")
@@ -863,6 +864,9 @@ def state(paths=None, deps=None):
     opencode = {
         "installed": probe["installed"],
         "version": probe["version"],
+        "tested_version": TESTED_OPENCODE_VERSION,
+        "version_tested": bool(probe["version"])
+        and probe["version"] == TESTED_OPENCODE_VERSION,
         "status": probe["status"],
         "message": probe["message"],
         "assumed": probe["assumed"],
