@@ -504,7 +504,6 @@ var NV_SETTINGS_TEXTS = {
   'Zusätzliche MCP-Werkzeuge verwalten.': 'Manage additional MCP tools.',
   'Harness-Status und Auswahl anzeigen.': 'Show harness status and selection.',
   'Qualitäts-Schranken global und je Projekt setzen.': 'Set quality guards globally and per project.',
-  'Sandbox-Optionen für Projekte anzeigen.': 'Show sandbox options for projects.',
   'Arbeitspakete nach Wichtigkeit sortieren.': 'Sort work packages by priority.',
   'Schranke': 'Guard',
   'Wirkung': 'Effect',

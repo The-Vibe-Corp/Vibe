@@ -27,7 +27,7 @@ NV.views.project = async function project(context, token) {
   /* Held und Tab-Gerüst stehen synchron — Navigation und Titel hängen nicht
      von der Netzwerkantwort ab. */
   var pill = el('span', {class: 'nv-pill nv-run', 'data-nv-run-state': '',
-    'data-state': 'stopped'}, tr('gestoppt'));
+    'data-state': 'stopped'}, tr(window.NV_EVAL_STATE_LABELS.stopped));
   /* Leere Pillen bleiben im DOM (die Hooks werden gezählt), sind aber bis zum
      Vorliegen eines echten Werts ausgeblendet — sonst stehen graue Striche. */
   var branch = el('span', {class: 'nv-pill nv-branch', 'data-nv-branch': '', hidden: ''}, '');
@@ -61,8 +61,21 @@ NV.views.project = async function project(context, token) {
   pauseButton.setAttribute('data-state', 'inactive');
   var runButton = nvpButton(tr('Arbeit starten'), 'run', function () {
     if (runButton.disabled) return;
-    nvpPost(name, '/api/run', {}, 'Gestartet', token)
-      .then(function () { if (!NV.stale(token)) NV.render(); });
+    api('/api/run', {name: name}).then(function (result) {
+      if (NV.stale(token)) return;
+      var failure = result && result.ok === false ? (result.error || {}) : {};
+      if (failure.code === 'sandbox_not_startable') {
+        nvpOpenSandboxErrorDialog(name, token,
+          String(result.message || failure.message || ''));
+        return;
+      }
+      toast(bt(result && result.message) || tr('Gestartet'));
+      NV.render();
+    }).catch(function (error) {
+      if (NV.stale(token)) return;
+      toast(tr('Aktion fehlgeschlagen: ') + String(error && error.message || error));
+      NV.render();
+    });
   }, 'nv-primary');
   /* Solange der Laufzustand unbekannt ist, bleibt der Knopf gesperrt: ein
      schneller Klick darf keinen zweiten Lauf starten. */
@@ -217,7 +230,7 @@ NV.views.project = async function project(context, token) {
   }
   if (NV.feature('agentsfile')) placeholder(nvpAgentsFileSection(name, token, {}), panels.settings);
   placeholder(nvpBasicsSection(name, token, {}), panels.settings);
-  if (NV.feature('sandbox')) placeholder(nvpSandboxSection(name, token, {}), panels.settings);
+  placeholder(nvpSandboxSection(name, token, {}), panels.settings);
   placeholder(nvpTeamSection(name, token, {}), panels.settings);
   if (NV.feature('github')) placeholder(nvpGithubSection(name, token, {}), panels.settings);
   if (NV.feature('writeaccess')) placeholder(nvpRightsSection(name, token, {}), panels.settings);
@@ -284,8 +297,15 @@ NV.views.project = async function project(context, token) {
   }
   var data = view.data;
   var running = !!(view.run && view.run.running) || !!data.running;
-  pill.setAttribute('data-state', running ? 'running' : 'stopped');
-  pill.textContent = String(running ? tr('läuft') : tr('gestoppt'));
+  var runState = running ? 'running' : String((view.run && view.run.state)
+    || (data.run && data.run.state) || '');
+  if (!window.NV_EVAL_STATE_LABELS[runState]) {
+    runState = 'stopped';
+  }
+  var runActive = running || runState === 'running' || runState === 'starting';
+  pill.setAttribute('data-state', runActive ? 'running' : 'stopped');
+  pill.textContent = String(tr(window.NV_EVAL_STATE_LABELS[runState]
+    || window.NV_EVAL_STATE_LABELS.stopped));
   stopButton.hidden = !running;
   if (issuesSync) {
     var syncVisible = !!(data.github && data.github.issues_enabled);
@@ -418,7 +438,8 @@ NV.views.project = async function project(context, token) {
       el('span', {class: 'nv-muted', style: 'min-width:0;'},
         String(row.agent || '-')),
       el('span', {class: 'nv-pill nv-session-state'},
-        String(row.state_label || row.state || tr('unbekannt'))),
+        String(row.effective_state_label || row.state_label || row.state
+          || tr('unbekannt'))),
       el('span', {class: 'nv-muted'}, nvpRelativeTime(row.last_seen)),
       el('span', {style: 'text-align:right;white-space:nowrap;'}, resume),
       el('code', {class: 'nv-session-id', title: session,
@@ -572,9 +593,7 @@ NV.views.project = async function project(context, token) {
   }
   panels.settings.append(nvpBasicsSection(name, token, data));
   panels.settings.append(nvpVerifySection(name, token, data.verify_scripts));
-  if (NV.feature('sandbox')) {
-    panels.settings.append(nvpSandboxSection(name, token, data.sandbox));
-  }
+  panels.settings.append(nvpSandboxSection(name, token, data.sandbox));
   panels.settings.append(nvpTeamSection(name, token, view.project_team));
   if (NV.feature('github')) panels.settings.append(nvpGithubSection(name, token, data.github));
   if (NV.feature('writeaccess')) panels.settings.append(nvpRightsSection(name, token, data));
@@ -637,6 +656,9 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       "Der einheitliche Sync synchronisiert beidseitig: zieht offene Issues samt Text, pusht neue Tickets, schließt gelöschte Tickets best effort auf GitHub und setzt erledigte Tickets über geschlossene Issues zurück. Ready-Label → offen/lauffähig, ohne Label → Entwurf.": "The unified sync synchronizes both ways: pulls open issues including their text, pushes new tickets, best-effort closes deleted tickets on GitHub, and marks tickets done via closed issues. Ready label → open/runnable, no label → draft.",
       "Zustand setzen": "Set state",
       "Die Sandbox grenzt die Arbeit des Agenten ein: ": "The sandbox confines the agent's work: ",
+      "Sandbox nicht startbar": "Sandbox cannot start",
+      "Sandbox für dieses Projekt deaktivieren": "Disable sandbox for this project",
+      "Sandbox ausgeschaltet": "Sandbox disabled",
       "Erlaubt: Lesen im Projekt und Schreiben in freigegebenen Verzeichnissen.": "Allowed: reading in the project and writing in permitted directories.",
       "Verboten: Zugriffe außerhalb des Projekts und ungewollte Netzwerkzugriffe.": "Forbidden: access outside the project and unintended network access.",
       "Schreibverzeichnisse: {{dirs}}": "Write directories: {{dirs}}",
@@ -737,6 +759,9 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       "Der einheitliche Sync synchronisiert beidseitig: zieht offene Issues samt Text, pusht neue Tickets, schließt gelöschte Tickets best effort auf GitHub und setzt erledigte Tickets über geschlossene Issues zurück. Ready-Label → offen/lauffähig, ohne Label → Entwurf.": "Der einheitliche Sync synchronisiert beidseitig: zieht offene Issues samt Text, pusht neue Tickets, schließt gelöschte Tickets best effort auf GitHub und setzt erledigte Tickets über geschlossene Issues zurück. Ready-Label → offen/lauffähig, ohne Label → Entwurf.",
       "Zustand setzen": "Zustand setzen",
       "Die Sandbox grenzt die Arbeit des Agenten ein: ": "Die Sandbox grenzt die Arbeit des Agenten ein: ",
+      "Sandbox nicht startbar": "Sandbox nicht startbar",
+      "Sandbox für dieses Projekt deaktivieren": "Sandbox für dieses Projekt deaktivieren",
+      "Sandbox ausgeschaltet": "Sandbox ausgeschaltet",
       "Erlaubt: Lesen im Projekt und Schreiben in freigegebenen Verzeichnissen.": "Erlaubt: Lesen im Projekt und Schreiben in freigegebenen Verzeichnissen.",
       "Verboten: Zugriffe außerhalb des Projekts und ungewollte Netzwerkzugriffe.": "Verboten: Zugriffe außerhalb des Projekts und ungewollte Netzwerkzugriffe.",
       "Schreibverzeichnisse: {{dirs}}": "Schreibverzeichnisse: {{dirs}}",

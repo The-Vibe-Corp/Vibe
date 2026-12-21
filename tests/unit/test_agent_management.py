@@ -2236,7 +2236,14 @@ class TesterRolePreflightTest(PreflightFixture):
         super().setUp()
         self.module = load_module(PACKAGES, "vibe_packages_ap17_preflight")
 
-    def errors(self, tester="", reviewer="code-reviewer", state_dir="__default__"):
+    def errors(
+        self, tester="", reviewer="code-reviewer", state_dir="__default__",
+        language="de",
+    ):
+        # GH-376: Diese Tests prüfen Rollenauflösung und Befunde, nicht die
+        # Sprachwahl. Ohne Konfiguration folgt der Befundtext inzwischen
+        # dem englischen UI-Standard; die deutschen Erwartungen bleiben
+        # mit ausdrücklich gepinnter Sprache unverändert aussagekräftig.
         if state_dir == "__default__":
             state_dir = self.state
         return self.module.preflight_errors(
@@ -2245,6 +2252,7 @@ class TesterRolePreflightTest(PreflightFixture):
             tester=tester,
             reviewer=reviewer,
             state_dir=str(state_dir) if state_dir else state_dir,
+            language=language,
         )
 
     def test_missing_tester_is_resolved_from_tester_role(self):

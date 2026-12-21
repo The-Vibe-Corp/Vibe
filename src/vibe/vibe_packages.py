@@ -25,7 +25,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from vibe import vibe_tickets, vibe_verify_scripts
+from vibe import vibe_paths, vibe_tickets, vibe_ui_config, vibe_verify_scripts
 
 EXIT_OK = 0
 EXIT_NONE = 1
@@ -114,6 +114,26 @@ BARRIER_SKIP_OPTION = 0
 BARRIER_ABORT_OPTION = 1
 BARRIER_AGENT_OPTION = 2
 
+
+def ui_language(language=None, state_dir=None):
+    """Bestimmt die UI-Sprache; ohne Konfiguration gilt der UI-Standard."""
+    if language in vibe_ui_config.LANGUAGES:
+        return language
+    try:
+        directory = state_dir if state_dir is not None else vibe_paths.current().state
+        data = vibe_ui_config.load(directory)
+        value = data.get("language") if isinstance(data, dict) else None
+        if value in vibe_ui_config.LANGUAGES:
+            return value
+    except (ValueError, OSError):
+        # ConfigError ist ein ValueError; defekte oder unlesbare ui.json
+        # fällt auf den UI-Standard zurück. Andere Fehler bleiben sichtbar.
+        pass
+    return vibe_ui_config.DEFAULT_LANGUAGE
+
+
+_ui_language = ui_language
+
 # GH-48: Keine Markdown-Marker mehr — Zustand, Priorität und Abhängigkeiten
 # sind Felder im Ticketspeicher (.vibe/tickets.json). Die Kennungsform bleibt
 # für Branch-Namen und Platzhalter relevant.
@@ -159,6 +179,9 @@ AUTH_PATTERNS = (
     r"forbidden",
     r"invalid[_\s-]?api[_\s-]?key",
     r"authentication (?:failed|required)",
+    r"\binvalid[_\s-]+token\b",
+    r"\blogin required\b",
+    r"reconnect\s+opencode\s+console\b",
 )
 NETWORK_PATTERNS = (
     r"\b(?:econnreset|econnrefused|etimedout|eai_again|enotfound|epipe)\b",
@@ -806,7 +829,9 @@ def agent_for_role(role, state_dir, project, agents_dir):
     return candidates[0] if candidates else ""
 
 
-def preflight_errors(project, agents_dir, tester, reviewer, state_dir=None, allow_dirty=False):
+def preflight_errors(
+    project, agents_dir, tester, reviewer, state_dir=None, allow_dirty=False, language=None
+):
     """Prüft die Startbedingungen und liefert alle Befunde als Liste.
 
     Eine fehlende TESTER-Zuordnung wird aus der Rolle ``tester`` in
@@ -819,20 +844,33 @@ def preflight_errors(project, agents_dir, tester, reviewer, state_dir=None, allo
     Arbeitsbaums. Alle anderen Startbedingungen bleiben unverändert streng;
     die Änderungen selbst werden weder gelesen noch verändert.
     """
+    en = ui_language(language, state_dir) == "en"
     project = Path(project)
     errors = []
     top = run_git(project, "rev-parse", "--show-toplevel")
     if top.returncode != 0:
-        return ["Kein Git-Repository: " + str(project)]
+        prefix = "No Git repository: " if en else "Kein Git-Repository: "
+        return [prefix + str(project)]
     if os.path.realpath(top.stdout.strip()) != os.path.realpath(project):
-        errors.append("Projektordner ist nicht die Wurzel des Git-Repositorys.")
+        errors.append(
+            "Project folder is not the root of the Git repository."
+            if en
+            else "Projektordner ist nicht die Wurzel des Git-Repositorys."
+        )
     branch = run_git(project, "symbolic-ref", "--quiet", "--short", "HEAD")
     if branch.returncode != 0:
-        errors.append("Detached HEAD: Der Lauf braucht einen Integrationsbranch.")
+        errors.append(
+            "Detached HEAD: a run requires an integration branch."
+            if en
+            else "Detached HEAD: Der Lauf braucht einen Integrationsbranch."
+        )
     ensure_project_exclude(project)
     dirty = dirty_report(project)
     if dirty and not allow_dirty:
-        errors.append("Arbeitsbaum ist nicht leer:\n" + dirty)
+        errors.append(
+            ("Working tree is not empty:\n" if en else "Arbeitsbaum ist nicht leer:\n")
+            + dirty
+        )
 
     env = read_env(project / ".vibe" / "project.env")
     tester = tester or env.get("TESTER", "")
@@ -845,23 +883,45 @@ def preflight_errors(project, agents_dir, tester, reviewer, state_dir=None, allo
     if not reviewer:
         reviewer = agent_for_role("reviewer", state_dir, project, agents_dir)
     if not tester:
-        errors.append("TESTER fehlt: Der unabhängige Test-Agent ist nicht konfiguriert.")
+        errors.append(
+            "TESTER is missing: the independent test agent is not configured."
+            if en
+            else "TESTER fehlt: Der unabhängige Test-Agent ist nicht konfiguriert."
+        )
     elif not agent_available(tester, project, agents_dir):
-        errors.append("TESTER '" + tester + "' ist nicht verfügbar (Agentendatei fehlt).")
+        errors.append(
+            ("TESTER '" + tester + "' is not available (agent file missing).")
+            if en
+            else ("TESTER '" + tester + "' ist nicht verfügbar (Agentendatei fehlt).")
+        )
     if not reviewer:
-        errors.append("REVIEWER fehlt: Der unabhängige Review-Agent ist nicht konfiguriert.")
+        errors.append(
+            "REVIEWER is missing: the independent review agent is not configured."
+            if en
+            else "REVIEWER fehlt: Der unabhängige Review-Agent ist nicht konfiguriert."
+        )
     elif not agent_available(reviewer, project, agents_dir):
-        errors.append("REVIEWER '" + reviewer + "' ist nicht verfügbar (Agentendatei fehlt).")
+        errors.append(
+            ("REVIEWER '" + reviewer + "' is not available (agent file missing).")
+            if en
+            else ("REVIEWER '" + reviewer + "' ist nicht verfügbar (Agentendatei fehlt).")
+        )
 
     # Dieselbe Regel wie die Verifikationsansicht im Dashboard (GH-272):
     # VERIFY_PACKAGE hat Vorrang, TODO bleibt ein Platzhalter.
     if not vibe_verify_scripts.package_check(
         {"package": env.get("VERIFY_PACKAGE", ""), "full": env.get("VERIFY_FULL", "")}
     ):
-        errors.append(
-            "Paketprüfung fehlt: VERIFY_PACKAGE oder VERIFY_FULL muss in "
-            ".vibe/project.env einen echten Prüfbefehl enthalten (TODO ersetzen)."
-        )
+        if en:
+            errors.append(
+                "Package check is missing: VERIFY_PACKAGE or VERIFY_FULL must contain a "
+                "real verification command in .vibe/project.env (replace TODO)."
+            )
+        else:
+            errors.append(
+                "Paketprüfung fehlt: VERIFY_PACKAGE oder VERIFY_FULL muss in "
+                ".vibe/project.env einen echten Prüfbefehl enthalten (TODO ersetzen)."
+            )
     return errors
 
 
@@ -879,23 +939,38 @@ def _question_modules():
     return vibe_questions, vibe_autonomous
 
 
-def _assist_text(project_name, errors, intro=""):
+def _assist_text(project_name, errors, intro="", language=None, state_dir=None):
     """Formuliert die Rückfrage aus den aktuellen Preflight-Befunden."""
+    en = ui_language(language, state_dir) == "en"
     if not intro:
-        intro = "Der Preflight für '" + project_name + "' ist nicht bestanden."
+        if en:
+            intro = "The preflight for '" + project_name + "' did not pass."
+        else:
+            intro = "Der Preflight für '" + project_name + "' ist nicht bestanden."
     lines = [intro, ""]
     for error in errors:
         lines.append("- " + str(error).replace("\n", "\n  "))
     lines.append("")
-    lines.append(
-        "Bitte die genannten Voraussetzungen herstellen und danach 'Erneut prüfen' wählen."
-    )
-    lines.append(
-        "'Agent behebt die Befunde' beauftragt den Agenten, die Befunde im "
-        "Projektordner zu beheben; danach wird erneut geprüft. Alternativ "
-        "eine Anweisung als freie Antwort senden: Sie hat Vorrang und wird "
-        "dem Agenten als Anweisung übergeben."
-    )
+    if en:
+        lines.append(
+            "Please establish the prerequisites listed above and then choose 'Check again'."
+        )
+        lines.append(
+            "'Agent fixes the findings' instructs the agent to fix the findings in the "
+            "project folder; then it is checked again. Alternatively send an instruction "
+            "as a free answer: it takes precedence and is passed to the agent as an "
+            "instruction."
+        )
+    else:
+        lines.append(
+            "Bitte die genannten Voraussetzungen herstellen und danach 'Erneut prüfen' wählen."
+        )
+        lines.append(
+            "'Agent behebt die Befunde' beauftragt den Agenten, die Befunde im "
+            "Projektordner zu beheben; danach wird erneut geprüft. Alternativ "
+            "eine Anweisung als freie Antwort senden: Sie hat Vorrang und wird "
+            "dem Agenten als Anweisung übergeben."
+        )
     text = "\n".join(lines).strip()
     if len(text) > 3900:
         text = text[:3899] + "…"
@@ -987,6 +1062,7 @@ def assist_preflight(
     begrenzt die Agentenrunden ausdrücklich (AP10: ``assist_rounds``); ohne
     Angabe gilt der Modulstandard.
     """
+    language = ui_language(None, state_dir)
     questions, autonomous = _question_modules()
     errors = preflight_errors(
         project,
@@ -995,6 +1071,7 @@ def assist_preflight(
         reviewer,
         state_dir,
         allow_dirty=allow_dirty,
+        language=language,
     )
     if not errors:
         return _assist_result([], "pass")
@@ -1015,7 +1092,7 @@ def assist_preflight(
                 runtime,
                 project=name,
                 agent="vibe",
-                text=_assist_text(name, errors, intro),
+                text=_assist_text(name, errors, intro, language=language, state_dir=state_dir),
                 options=ASSIST_OPTIONS,
                 free_text=True,
             )
@@ -1092,6 +1169,7 @@ def assist_preflight(
             reviewer,
             state_dir,
             allow_dirty=allow_dirty,
+            language=language,
         )
         if not errors:
             return _assist_result([], "pass")
@@ -1102,27 +1180,51 @@ def assist_preflight(
     )
 
 
-def _barrier_text(project_name, package_id, reason):
+def _barrier_text(project_name, package_id, reason, language=None, state_dir=None):
     """Formuliert die Rückfrage an der blockierten Schranke."""
-    lines = [
-        "Projekt '"
-        + project_name
-        + "', Arbeitspaket "
-        + package_id
-        + ": Die Abschlussschranke ist nicht erfüllt; das Paket ist "
-        "blockiert.",
-        "",
-        "Grund: "
-        + (reason.strip() if isinstance(reason, str) and reason.strip() else "nicht angegeben"),
-        "",
-        "'Paket überspringen und Lauf fortsetzen' lässt das Paket ungemergt "
-        "blockiert zurück und arbeitet mit den weiteren Paketen weiter. "
-        "'Lauf abbrechen' hält den Lauf an (bisheriges Verhalten).",
-        "'Agent behebt die Befunde' startet eine weitere Reparaturrunde im "
-        "Arbeitsbaum; danach wird erneut geprüft. Alternativ eine Anweisung "
-        "als freie Antwort senden: Sie hat Vorrang und wird dem Agenten als "
-        "Anweisung übergeben.",
-    ]
+    en = ui_language(language, state_dir) == "en"
+    if en:
+        reason_text = (
+            reason.strip()
+            if isinstance(reason, str) and reason.strip()
+            else "not specified"
+        )
+        lines = [
+            "Project '"
+            + project_name
+            + "', work package "
+            + package_id
+            + ": the completion gate is not met; the package is blocked.",
+            "",
+            "Reason: " + reason_text,
+            "",
+            "'Skip package and continue run' leaves the package blocked without "
+            "merging and continues with the other packages. 'Abort run' stops the "
+            "run (previous behavior).",
+            "'Agent fixes the findings' starts another repair round in the worktree; "
+            "then it is checked again. Alternatively send an instruction as a free "
+            "answer: it takes precedence and is passed to the agent as an instruction.",
+        ]
+    else:
+        lines = [
+            "Projekt '"
+            + project_name
+            + "', Arbeitspaket "
+            + package_id
+            + ": Die Abschlussschranke ist nicht erfüllt; das Paket ist "
+            "blockiert.",
+            "",
+            "Grund: "
+            + (reason.strip() if isinstance(reason, str) and reason.strip() else "nicht angegeben"),
+            "",
+            "'Paket überspringen und Lauf fortsetzen' lässt das Paket ungemergt "
+            "blockiert zurück und arbeitet mit den weiteren Paketen weiter. "
+            "'Lauf abbrechen' hält den Lauf an (bisheriges Verhalten).",
+            "'Agent behebt die Befunde' startet eine weitere Reparaturrunde im "
+            "Arbeitsbaum; danach wird erneut geprüft. Alternativ eine Anweisung "
+            "als freie Antwort senden: Sie hat Vorrang und wird dem Agenten als "
+            "Anweisung übergeben.",
+        ]
     text = "\n".join(lines).strip()
     if len(text) > 3900:
         text = text[:3899] + "…"
@@ -1130,7 +1232,13 @@ def _barrier_text(project_name, package_id, reason):
 
 
 def assist_barrier(
-    project, package_id, reason="", runtime=None, project_name="", timeout=ASSIST_DEFAULT_TIMEOUT
+    project,
+    package_id,
+    reason="",
+    runtime=None,
+    project_name="",
+    timeout=ASSIST_DEFAULT_TIMEOUT,
+    state_dir=None,
 ):
     """Stellt die Schranken-Rückfrage für ein blockiertes Paket (AP10).
 
@@ -1155,6 +1263,7 @@ def assist_barrier(
     * ``invalid`` — die Antwort war nicht lesbar oder ungültig.
     """
     questions, autonomous = _question_modules()
+    language = ui_language(None, state_dir)
     errors = [reason] if isinstance(reason, str) and reason.strip() else []
     if questions is None or autonomous is None or not runtime:
         return _assist_result(errors, "unavailable")
@@ -1171,7 +1280,7 @@ def assist_barrier(
             runtime,
             project=name,
             agent="vibe",
-            text=_barrier_text(name, package_id, reason),
+            text=_barrier_text(name, package_id, reason, language=language, state_dir=state_dir),
             options=BARRIER_OPTIONS,
             free_text=True,
         )
@@ -1616,6 +1725,7 @@ def command_preflight(args):
             args.reviewer,
             args.state,
             allow_dirty=args.allow_dirty,
+            language="de",
         )
     if args.allow_dirty:
         dirty = dirty_report(args.project)

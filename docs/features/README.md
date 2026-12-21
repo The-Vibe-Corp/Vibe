@@ -134,6 +134,7 @@ Living documentation: [Agent runs and output](current/runs-output.md)
 - [GH-88.md](GH-88.md) — output view follow mode, responsive card grid, card styling
 - [GH-100.md](GH-100.md) — main-agent rows, responsive summary grid, fixed output heights
 - [GH-139.md](GH-139.md) — state-dependent continue/stop buttons, equal compact size
+- [GH-374.md](GH-374.md) — auth error stops after one attempt, clear error card, consistent run status
 
 ### Verification and checks
 
@@ -164,6 +165,7 @@ Living documentation: [Security, permissions, and sandbox](current/security-sand
 - [GH-191.md](GH-191.md) — separate argument construction, path validation, and tool permissions in `bwrap_argv`
 - [GH-216.md](GH-216.md) — existing sandbox DB no longer inherits unsupported migrations
 - [GH-307.md](GH-307.md) — assistant sandbox with minimal Vibe-related access, path policy and audit log
+- [GH-371.md](GH-371.md) — sandbox status derives from `bwrap` availability, never "active" without it
 - [V-003.md](V-003.md) — secure process calls and inputs
 - [V-004.md](V-004.md) — secure web API, add health endpoint
 - [V-005.md](V-005.md) — atomic file access and safe backups
@@ -231,6 +233,7 @@ Living documentation: [Dashboard UI shell](current/ui-shell.md)
 - [GH-142.md](GH-142.md) — aligned Home search, grouped project hero actions, separated quick filters
 - [GH-340.md](GH-340.md) — finish-step demo button starts the guided tour; onboarding footer controls removed
 - [GH-341.md](GH-341.md) — Finish step with optional project/work-package/agents/team tutorials
+- [GH-378.md](GH-378.md) — folder choice for the first project in the finish step
 
 ### Cross-cutting and internal work
 

@@ -1953,6 +1953,85 @@ class LocalCloneScaffoldTest(ScaffoldCase):
                          "Ohne Datenwurzel darf kein halber origin entstehen")
 
 
+class CmdNewFolderTest(ProjectFixture):
+    """``cmd_new`` legt das Projekt auf Wunsch in einem gegebenen Ordner an.
+
+    Ohne ``folder`` bleibt es beim effektiven Standardordner
+    (``default_workspace()``); ein CLI-Flag ist dafür nicht vorgesehen.
+    """
+
+    def new_project(self, name, folder=None):
+        out = io.StringIO()
+        arguments = {"out": out}
+        if folder is not None:
+            arguments["folder"] = str(folder)
+        self.cli.cmd_new(name, "generic", **arguments)
+        return out.getvalue()
+
+    def test_cmd_new_creates_the_project_in_the_given_folder(self):
+        """Vor: leerer Zielordner neben dem Standard-Workspace.
+        Aktion: ``cmd_new`` mit ``folder``.
+        Erwartet: das Projekt entsteht im gegebenen Ordner (mit Pfad in der
+        Ausgabe) und nicht im Standard-Workspace."""
+        folder = self.base / "ziel-ordner"
+        folder.mkdir()
+
+        output = self.new_project("im-ordner", folder)
+
+        project = folder / "im-ordner"
+        self.assertTrue((project / "AGENTS.md").is_file())
+        self.assertFalse((self.workspace / "im-ordner").exists())
+        self.assertIn(str(project), output)
+
+    def test_cmd_new_creates_a_missing_folder_hierarchy(self):
+        """Vor: der angegebene ``folder`` (mehrere Stufen) existiert nicht.
+        Aktion: ``cmd_new`` mit ``folder``.
+        Erwartet: kein Root-Check auf dieser Ebene — die Hierarchie wird
+        angelegt und das Projekt entsteht im tiefsten Zielordner."""
+        folder = self.base / "fehlt" / "noch" / "tiefer"
+        self.assertFalse(folder.exists())
+
+        self.new_project("tiefer-ordner", folder)
+
+        self.assertTrue((folder / "tiefer-ordner" / "AGENTS.md").is_file())
+
+    def test_cmd_new_without_folder_uses_the_default_workspace(self):
+        """Vor: keine ``folder``-Angabe.
+        Aktion: ``cmd_new`` ohne ``folder``.
+        Erwartet: unverändertes Verhalten — das Projekt entsteht im
+        Standard-Workspace."""
+        output = self.new_project("standard-projekt")
+
+        project = self.workspace / "standard-projekt"
+        self.assertTrue((project / "AGENTS.md").is_file())
+        self.assertIn(str(project), output)
+
+    def test_cmd_new_rejects_a_name_that_exists_in_the_given_folder(self):
+        """Vor: der Name existiert bereits im gegebenen Ordner.
+        Aktion: ``cmd_new`` mit diesem Namen und ``folder``.
+        Erwartet: SystemExit, der den Zielpfad im gegebenen Ordner nennt."""
+        folder = self.base / "ziel-ordner"
+        (folder / "belegt").mkdir(parents=True)
+
+        with self.assertRaises(SystemExit) as raised:
+            self.new_project("belegt", folder)
+
+        self.assertIn(str(folder / "belegt"), str(raised.exception.code))
+
+    def test_cmd_new_a_name_existing_only_in_the_default_folder_is_free_in_the_given_folder(self):
+        """Vor: der Name existiert nur im Standard-Workspace.
+        Aktion: ``cmd_new`` mit diesem Namen und einem freien ``folder``.
+        Erwartet: kein Abbruch; das Projekt entsteht im gegebenen Ordner —
+        der Exists-Check gilt nur dort."""
+        (self.workspace / "konflikt").mkdir()
+        folder = self.base / "ziel-ordner"
+        folder.mkdir()
+
+        self.new_project("konflikt", folder)
+
+        self.assertTrue((folder / "konflikt" / "AGENTS.md").is_file())
+
+
 class TemplateTest(unittest.TestCase):
     """Vorlagen ohne den früheren deutschen Regelblock (GH-76)."""
 

@@ -38,6 +38,14 @@ permissions and gates bound agent work, and a sandbox can limit writes.
 - `SANDBOX=on|1|true|yes` in `.vibe/project.env` activates bubblewrap. If
   `bwrap` is missing, the run refuses to start rather than falling back
   silently.
+- The project-settings status line is derived from actual availability:
+  `vibe_sandbox.status()` returns `state` as `unavailable` (no `bwrap`,
+  regardless of `SANDBOX`), `active` (`bwrap` present and `SANDBOX` on), or
+  `inactive` (`bwrap` present and off), and the UI renders it as "not
+  available"/"nicht verfügbar", "active"/"aktiv", or "inactive"/"inaktiv".
+  Without `bwrap` the UI never shows "active". The `enabled` flag keeps its
+  meaning of the `SANDBOX` value alone, and the UI falls back to it when a
+  payload has no `state` field (GH-371).
 - The root filesystem is read-only. Writes are limited to permitted project
   directories, configured caches, sandbox state, and explicitly allowed paths;
   `/tmp` is a private tmpfs made read-only, and the project's `.vibe` stays
@@ -78,10 +86,32 @@ permissions and gates bound agent work, and a sandbox can limit writes.
   `<state>/settings.json` (`invalid_request` 400, `sandbox_unavailable` 409).
 - `sandbox_default` is a real boolean, defaults to `true`, and is not shown in
   the settings UI. New projects already receive `SANDBOX=on` from the
-  templates; only `false` makes `vibe_projects.apply_sandbox_default` write
+  templates; `false` makes `vibe_projects.apply_sandbox_default` write
   `SANDBOX=off` into an existing `.vibe/project.env`. `true` never re-enables a
   project the user disabled, and a missing project file is never created. The
   hook runs in `vibe init`, `vibe new`, and cloned-project adoption.
+- A stored setup consent (`sandbox_consent` in the setup progress file) also
+  counts as a waiver: `apply_sandbox_default` writes `SANDBOX=off` into an
+  existing project file while the platform provides no sandbox
+  (`vibe_sandbox.platform_state()["available"]` is false). The stored `false`
+  default takes precedence over the consent branch; without either, or when
+  the sandbox is available, the template value stays unchanged. Demo projects
+  and missing project files are never touched.
+- There is no `sandbox` feature toggle: the project settings Sandbox section
+  is always rendered and reachable. The key is removed from `FEATURE_IDS`,
+  `SETTINGS_FEATURE_IDS`, the settings function group list and the help map.
+- `POST /api/run` reports a sandbox preflight failure as HTTP 400 with
+  `ok: false`, the unchanged `Sandbox nicht startbar: …` message and
+  `error.code: "sandbox_not_startable"`. The prefix has a single source in
+  `vibe_sandbox.SANDBOX_NOT_STARTABLE_PREFIX` and
+  `is_not_startable_message`. The dashboard opens a modal dialog (`<dialog>`)
+  that shows the server message, offers a "Sandbox für dieses Projekt
+  deaktivieren" button and a cancel action, posts `{name, action: "off"}` to
+  `/api/sandbox` on confirmation, closes on success, toasts the server answer
+  and re-renders the view. On open it focuses the dialog container
+  (`tabindex="-1"`) instead of the primary disable button, and the `close`
+  event removes it so cancel, success, and ESC share one cleanup path. Other
+  run failures keep the existing toast.
 - The continue action stays disabled while `consent_required` is true and no
   consent is stored. Consent is not required when the platform is available and
   every prepared non-demo project is already sandboxed (or there are none).
@@ -186,7 +216,8 @@ gap, not current behavior.
   [V-004](../V-004.md).
 - Sandbox and write permissions: [AP1](../AP1.md), [F3](../F3.md),
   [F7](../F7.md), [B7-subagent-permissions](../B7-subagent-permissions.md),
-  [GH-202](../GH-202.md), [GH-307](../GH-307.md), [GH-337](../GH-337.md).
+  [GH-202](../GH-202.md), [GH-307](../GH-307.md), [GH-337](../GH-337.md),
+  [GH-370](../GH-370.md).
 - Data and process safety: [V-003](../V-003.md), [V-005](../V-005.md).
 - Keys and secrets: [AP23](../AP23.md),
   [GH-155](../GH-155.md),

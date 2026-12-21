@@ -17,6 +17,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -398,6 +399,38 @@ class StateDerivationTest(RegistryFixture):
         self.assertEqual("lauf-1", entry["run_id"], entry)
         self.assertEqual("running", entry["state"], entry)
         self.assertEqual("läuft", entry["state_label"], entry)
+
+    def test_orphaned_running_run_keeps_raw_state_and_reports_effective_ended(self):
+        """Vorbedingung: verwaister Lauf (Register ``running``; die
+        Sitzungsprobe meldet die tmux-Sitzung als tot).
+        Aktion: ``session_overview`` lesen.
+        Erwartung: ``state``/``state_label`` bleiben unverändert der
+        Rohwert ``running``/``läuft`` (Vertrag für ``--aborted``-Filterung
+        und API); zusätzlich tragen ``effective_state``/
+        ``effective_state_label`` den Anzeigezustand, den ein wirklich
+        beendeter Lauf im selben Vokabular meldet: ``aborted``/
+        ``abgebrochen``. Das Register bleibt ``running``.
+        Fehlerfall: der Effektivzustand überschreibt den Rohwert, oder die
+        Anzeigeform fehlt.
+        """
+        project = self.project()
+        self.add_run("lauf-1", "running", project=project)
+        self.observe("ses_main", project=project, run_id="lauf-1", now=100)
+
+        with patch.object(self.module, "tmux_session_state",
+                          return_value=False):
+            entry = self.overview(project=project)[0]
+
+        self.assertEqual("running", entry.get("state"), entry)
+        self.assertEqual("läuft", entry.get("state_label"), entry)
+        self.assertEqual("aborted", entry.get("effective_state"), entry)
+        self.assertEqual("abgebrochen",
+                         entry.get("effective_state_label"), entry)
+        self.assertEqual(
+            "running",
+            self.module.RunRegistry(str(self.runtime)).get("lauf-1").get("state"),
+            "Die Übersicht darf das Register nicht umschreiben",
+        )
 
 
 class FilterTest(RegistryFixture):

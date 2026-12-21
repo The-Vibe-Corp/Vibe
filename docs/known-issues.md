@@ -30,6 +30,26 @@ an accepted signature only for the named environment.
 - **Next step:** Fix the findings module by module and remove the baseline
   entry once `tests.unit.test_code_quality` passes.
 
+## Finish guide test fails intermittently in full browser-file runs
+
+- **Observation:** The browser test
+  `test_project_guide_save_writes_spec_and_stays_on_finish`
+  (`tests/browser/test_setup_on4_ui.py:1111`) fails intermittently when its
+  suite runs, reporting an empty `Umgebung` section in `SPEC.md` after the
+  guide save. The test and the guide-save code were not touched by GH-378.
+- **Impact:** A run of `tests/browser/test_setup_on4_ui.py` can show one
+  failure that is not a regression; the `quick` gate stays green and the
+  GH-378 finish-folder cases pass.
+- **Evidence:** During GH-378 the failure appeared once in a class-scope run
+  and once in a full-file run, and never on immediate isolated repeat
+  (`python3 -m unittest
+  tests.browser.test_setup_on4_ui.FinishProjectOptionUITest`); the other
+  runs of the same suites were OK. Start state `469b114` contains the same
+  test without GH-378 changes.
+- **Next step:** Reproduce under load and fix the timing/ordering between the
+  guide save and the `SPEC.md` read; remove this entry once the suite is
+  stable.
+
 ## Load-dependent unit flakes in the parallel full run
 
 - **Observation:** `tests.unit.test_pause_after_package` still fails
@@ -104,6 +124,11 @@ an accepted signature only for the named environment.
   fails with the same `StarterError` (`xdg-open wurde nicht gefunden`) and
   `tests.browser.test_activity_ui` fails with assertion errors; a combined
   direct run of five further browser modules exceeded the time budget.
+  GH-376 adds further evidence: on its final state `tests.browser.test_setup_on4_ui`
+  is green (26 tests) while `tests.browser.test_setup_ui` (10 failures, 1 error)
+  and `tests.browser.test_project_ui` (14 failures, 5 errors) fail with
+  signatures reproduced unchanged on the untouched start-state copy, and one
+  of them passes in isolation on both copies.
 - **Next step:** Provide a baseline section for this environment through the
   reviewed bootstrap process, or make the browser/xdg-open suites deterministic
   in nested sandboxes. A listed issue does not waive the failing full gate.
@@ -135,6 +160,45 @@ an accepted signature only for the named environment.
   the process-group kill for non-POSIX hosts, and add a distrobox-budget test
   or an explicit documented bound; add a poll-decoupling test if the guide
   poll is next touched.
+
+## GH-373 key check: residual review findings
+
+- **Observation:** The GH-373 review (`docs/reviews/GH-373-review-1.md`)
+  recorded five residual, non-blocking findings: (a) the "exactly once" guard
+  lives per browser tab (`bin/web/nova-setup.js:966-969, 2636-2671`), while
+  `check_key` runs `sync → run → reset` without synchronisation on shared state
+  (`src/vibe/vibe_setup_opencode.py:1452-1481`), so two tabs can overlap and
+  produce a false `rejected` or let a later record overwrite a newer `pending`;
+  the single-tab flow is protected. (b) A legacy provider entry in `auth.json`
+  is removed after every check and not restored
+  (`src/vibe/vibe_keys.py:800-804, 830-838`); a sync that wrote the file and
+  then failed returns `unchecked` without cleanup
+  (`src/vibe/vibe_setup_opencode.py:1452-1468`), and reset errors are swallowed
+  (`:1477-1481`). (c) The real-key path is unproven: `check_key` only syncs
+  `auth.json`, while `docs/features/GH-290.md:53-64` documents that this alone
+  does not register a provider in OpenCode 2.x; all tests use a fake `run`, so a
+  real run could store a valid key as `rejected`. (d) `_classify_test` uses
+  substring matching, so output containing "auth" (for example "author") is
+  classified as a rejection before the network checks
+  (`src/vibe/vibe_setup_opencode.py:1304-1334`), yielding `rejected` instead of
+  `unchecked`. (e) The check record is matched only by name and provider
+  (`:452-473, 759-764`); an externally replaced key with the same name inherits
+  an old `ok`, and a corrupt record falls back to "connected" (fail-open,
+  deliberate).
+- **Impact:** None of these contradicts the ticket acceptance criteria: the
+  single-tab save/select flow, the offline case, and the valid-key check behave
+  as specified and are tested. The remaining risks affect multi-tab races,
+  cleanup of pre-existing credentials and failed syncs, a real provider run
+  outside the fake-`run` tests, overly broad error classification, and
+  externally replaced or corrupt records.
+- **Evidence:** `docs/reviews/GH-373-review-1.md`; code locations listed above;
+  tests in `tests/unit/test_setup_opencode.py`,
+  `tests/unit/test_setup_opencode_api.py`, `tests/unit/test_guides.py`,
+  `tests/browser/test_setup_ui.py` and `tests/browser/test_guides_ui.py`.
+- **Next step:** Serialise `check_key` per state directory or guard it across
+  tabs, preserve or restore pre-existing `auth.json` entries and clean up on
+  sync failure, verify the real OpenCode 2.x path, tighten `_classify_test`, and
+  decide whether stale `ok` records should be invalidated when a key changes.
 
 ## User-local OpenCode PATH prepend is process-local
 

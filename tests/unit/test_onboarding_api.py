@@ -281,6 +281,230 @@ class NewProjectErrorTest(OnboardingApiFixture):
         self.assert_rejection({"name": "neues-projekt", "type": "unbekannt"}, "type_unknown")
 
 
+class NewProjectFolderTest(OnboardingApiFixture):
+    """POST /api/new legt das Projekt im gewählten Entwicklungsordner an.
+
+    Ohne (brauchbare) ``folder``-Angabe gilt überall der effektive
+    Standardordner (``fixed:true`` in GET /api/roots) — auch dann, wenn
+    zuletzt ein anderer Entwicklungsordner hinzugefügt wurde.
+    """
+
+    def add_dev_root(self):
+        """Den temporären Entwicklungsordner als zusätzlichen Root eintragen."""
+        status, data, body = self.root_error({"action": "add", "path": str(self.dev_dir)})
+        self.assertEqual(200, status, body)
+        self.assertTrue(data.get("ok"), body)
+
+    def assert_folder_rejection(self, payload, code, reason_fragments):
+        """Vorbedingung: Vorlagen ``generic`` sind installiert.
+
+        Aktion: POST ``/api/new`` mit den gegebenen Feldern.
+        Erwartung: HTTP 400, ``ok:false`` und ``error.code == code``; die
+        Meldung nennt mindestens einen der erwarteten Grundbegriffe.
+        """
+        status, body, _ = self.post("/api/new", payload)
+        data = json.loads(body)
+        self.assertEqual(400, status, body)
+        self.assertFalse(data.get("ok"), body)
+        self.assertEqual(code, data.get("error", {}).get("code"), body)
+        message = str(data.get("message") or "")
+        self.assertTrue(message.strip(), body)
+        self.assertTrue(
+            any(fragment.lower() in message.lower() for fragment in reason_fragments),
+            "Meldung erklärt den Grund nicht: " + repr(message),
+        )
+
+    def create_project(self, payload):
+        """POST /api/new ausführen; Rückgabe von Status, JSON und Rohtext."""
+        status, body, _ = self.post("/api/new", payload)
+        return status, json.loads(body), body
+
+    def test_project_lands_in_the_selected_development_folder(self):
+        """Vorbedingung: Standard ist der Workspace, ein zweiter
+        Entwicklungsordner ist eingetragen.
+
+        Aktion: POST ``/api/new`` mit ``folder`` gleich dem zweiten Ordner.
+        Erwartung: 200 ``ok:true``; das Projekt entsteht im gewählten
+        Ordner und nicht im Standardordner.
+        """
+        self.add_dev_root()
+        name = "gewaehlter-ordner"
+        self.assertFalse((self.dev_dir / name).exists())
+        self.assertFalse((self.root / name).exists())
+
+        status, data, body = self.create_project(
+            {"name": name, "type": "generic", "folder": str(self.dev_dir)}
+        )
+
+        self.assertEqual(200, status, body)
+        self.assertTrue(data.get("ok"), body)
+        self.assertTrue(
+            (self.dev_dir / name / ".vibe" / "project.env").is_file(),
+            "Projekt fehlt im gewählten Entwicklungsordner: " + body,
+        )
+        self.assertFalse(
+            (self.root / name).exists(), "Projekt landete im Standardordner"
+        )
+
+    def test_folder_with_tilde_is_expanded_against_the_roots(self):
+        """Vorbedingung: ein Entwicklungsordner unter dem temporären HOME
+        ist eingetragen.
+
+        Aktion: POST ``/api/new`` mit ``folder:"~/<ordner>"``.
+        Erwartung: 200 ``ok:true``; ``~`` wird zum HOME des Servers
+        expandiert, das Projekt entsteht in diesem Ordner.
+        """
+        tilde_dir = self.home / "tilde-ordner"
+        tilde_dir.mkdir(parents=True, exist_ok=True)
+        status, data, body = self.root_error({"action": "add", "path": str(tilde_dir)})
+        self.assertEqual(200, status, body)
+        self.assertTrue(data.get("ok"), body)
+
+        name = "tilde-projekt"
+        status, data, body = self.create_project(
+            {"name": name, "type": "generic", "folder": "~/tilde-ordner"}
+        )
+
+        self.assertEqual(200, status, body)
+        self.assertTrue(data.get("ok"), body)
+        self.assertTrue(
+            (tilde_dir / name).is_dir(),
+            "Projekt fehlt im mit ~ angegebenen Entwicklungsordner: " + body,
+        )
+
+    def test_without_a_usable_folder_the_project_lands_in_the_default_folder(self):
+        """Vorbedingung: Standard ist der Workspace, ein zweiter
+        Entwicklungsordner ist danach hinzugefügt worden.
+
+        Aktion: POST ``/api/new`` je einmal ohne ``folder``, mit leerem,
+        nur aus Leerzeichen bestehendem und mit nicht zeichenbasiertem
+        ``folder``.
+        Erwartung: je 200 ``ok:true``; das Projekt entsteht immer im
+        effektiven Standardordner, nie im zuletzt hinzugefügten.
+        """
+        self.add_dev_root()
+        variants = (
+            ("ohne-folder", {}),
+            ("leerer-ordner", {"folder": ""}),
+            ("blank-ordner", {"folder": "   "}),
+            ("zahlen-ordner", {"folder": 123}),
+            ("listen-ordner", {"folder": [str(self.dev_dir)]}),
+        )
+        for label, extra in variants:
+            with self.subTest(folder=label):
+                name = "standard-" + label
+                payload = {"name": name, "type": "generic"}
+                payload.update(extra)
+                status, data, body = self.create_project(payload)
+                self.assertEqual(200, status, body)
+                self.assertTrue(data.get("ok"), body)
+                self.assertTrue(
+                    (self.root / name).is_dir(),
+                    "Projekt fehlt im Standardordner: " + body,
+                )
+                self.assertFalse(
+                    (self.dev_dir / name).exists(),
+                    "Projekt landete im zuletzt hinzugefügten Ordner",
+                )
+
+    def test_nonexistent_folder_is_rejected_and_creates_nothing(self):
+        """Vorbedingung: der angegebene Ordner existiert nicht.
+
+        Aktion: POST ``/api/new`` mit diesem ``folder``.
+        Erwartung: ``path_not_found``; weder im Standardordner noch am
+        angegebenen Ort (der nicht angelegt wird) entsteht ein Projekt.
+        """
+        missing = self.root / "gibts-nicht-ordner"
+        self.assertFalse(missing.exists())
+        self.assert_folder_rejection(
+            {"name": "wunsch-ordner", "type": "generic", "folder": str(missing)},
+            "path_not_found",
+            (str(missing), "existiert", "not found"),
+        )
+        self.assertFalse(missing.exists(), "Der fehlende Ordner wurde angelegt")
+        self.assertFalse((self.root / "wunsch-ordner").exists())
+
+    def test_existing_folder_that_is_not_a_root_is_rejected_and_creates_nothing(self):
+        """Vorbedingung: der angegebene Ordner existiert, ist aber kein
+        eingetragener Entwicklungsordner.
+
+        Aktion: POST ``/api/new`` mit diesem ``folder``.
+        Erwartung: ``folder_not_root``; es entsteht weder im angegebenen
+        Ordner noch im Standardordner ein Projekt.
+        """
+        not_root = self.root / "kein-entwicklung-ordner"
+        not_root.mkdir(parents=True, exist_ok=True)
+        self.assert_folder_rejection(
+            {"name": "falscher-ordner", "type": "generic", "folder": str(not_root)},
+            "folder_not_root",
+            ("entwicklungsordner", "development folder", "root", "folder", "ordner"),
+        )
+        self.assertFalse((not_root / "falscher-ordner").exists())
+        self.assertFalse((self.root / "falscher-ordner").exists())
+
+    def test_folder_pointing_to_a_file_is_rejected_and_creates_nothing(self):
+        """Vorbedingung: der angegebene ``folder`` existiert als Datei
+        (kein Verzeichnis) mit bekanntem Inhalt.
+
+        Aktion: POST ``/api/new`` mit diesem ``folder``.
+        Erwartung: HTTP 400, ``ok:false``, ``error.code`` ist
+        ``path_not_directory``; die Meldung ist nicht leer und nennt Pfad
+        und Grund; ``params.path`` trägt den angegebenen Pfad. Die Datei
+        bleibt unverändert; es wird weder ein Ordner noch ein Projekt
+        angelegt.
+        """
+        file_path = self.root / "kein-ordner.txt"
+        file_path.write_text("kein ordner\n", encoding="utf-8")
+
+        status, data, body = self.create_project(
+            {"name": "datei-ordner", "type": "generic", "folder": str(file_path)}
+        )
+
+        self.assertEqual(400, status, body)
+        self.assertFalse(data.get("ok"), body)
+        self.assertEqual(
+            "path_not_directory", data.get("error", {}).get("code"), body
+        )
+        message = str(data.get("message") or "")
+        self.assertTrue(message.strip(), body)
+        self.assertTrue(
+            str(file_path) in message or "kein ordner" in message.lower(),
+            "Meldung nennt Pfad oder Grund nicht: " + repr(message),
+        )
+        self.assertEqual(str(file_path), data.get("params", {}).get("path"), body)
+        self.assertTrue(file_path.is_file())
+        self.assertEqual("kein ordner\n", file_path.read_text(encoding="utf-8"))
+        self.assertFalse((self.root / "datei-ordner").exists())
+
+    def test_duplicate_name_is_checked_in_the_selected_folder_only(self):
+        """Vorbedingung: ein zweiter Entwicklungsordner ist eingetragen.
+
+        Aktion: (a) POST ``/api/new`` mit einem Namen, der im gewählten
+        Ordner schon existiert; (b) POST mit einem Namen, der nur im
+        Standardordner existiert, aber ``folder`` auf den zweiten Ordner.
+        Erwartung: (a) ``project_exists``; (b) 200 und das Projekt entsteht
+        im gewählten Ordner — der Exists-Check gilt nur dort.
+        """
+        self.add_dev_root()
+        (self.dev_dir / "belegt").mkdir(parents=True, exist_ok=True)
+        self.assert_folder_rejection(
+            {"name": "belegt", "type": "generic", "folder": str(self.dev_dir)},
+            "project_exists",
+            ("existiert", "exists", "schon"),
+        )
+
+        (self.root / "nur-standard").mkdir(parents=True, exist_ok=True)
+        status, data, body = self.create_project(
+            {"name": "nur-standard", "type": "generic", "folder": str(self.dev_dir)}
+        )
+        self.assertEqual(200, status, body)
+        self.assertTrue(data.get("ok"), body)
+        self.assertTrue(
+            (self.dev_dir / "nur-standard").is_dir(),
+            "Projekt fehlt im gewählten Entwicklungsordner: " + body,
+        )
+
+
 class ConcurrentTicketIdTest(OnboardingApiFixture):
     """Eindeutige, fortlaufende IDs bei gleichzeitiger Anlage."""
 
