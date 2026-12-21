@@ -152,12 +152,13 @@ TILE_EXPECTED = {
 # Nachweis“ erscheint als Badge ``[data-nv-proof]`` an den Einträgen.
 REMOVED_TILES = ("proof", "feedback")
 
-HIDDEN_SECTIONS = ("github", "writeaccess", "sandbox", "agentsfile")
+HIDDEN_SECTIONS = ("github", "writeaccess", "agentsfile")
 # F33 WP3/2r: die eigene Pause-Sektion ist entfallen (Status als Pille im
 # Überblick), daher nicht mehr in den erwarteten Sektionen.
 # F34: „Prüfungen“ (checks) und die Sessions-Liste entfallen; das
 # Session-Limit ist projektspezifisch und ohne Feature-Schalter sichtbar.
-VISIBLE_SECTIONS = ("team", "basics", "session-limit")
+# Die Sandbox-Sektion ist ebenfalls immer sichtbar (kein Feature-Schalter).
+VISIBLE_SECTIONS = ("team", "basics", "session-limit", "sandbox")
 REMOVED_SECTIONS = ("checks", "sessions")
 
 # Review-Fix AP22: lokaler GitHub-REST-Ersatz und lokales Git-Remote.
@@ -728,6 +729,244 @@ class ProjectHeroTest(AP22ProjectBrowserTest):
             + repr(metrics))
         self.assert_clean_page()
 
+    def test_sandbox_not_startable_dialog_disables_sandbox_for_this_project(self):
+        """Vorbedingung: deutsches UI, Sandbox im Projekt an, ``/api/run``
+        antwortet mit ``sandbox_not_startable`` (``/api/run-state`` und
+        ``/api/sandbox`` laufen echt gegen den Testserver).
+
+        Aktion: „Arbeit starten“ klicken, im Fehlerdialog den Hauptknopf
+        „Sandbox für dieses Projekt deaktivieren“ klicken.
+
+        Erwartung: Ein Dialog (natives ``<dialog>`` oder gleichwertiger
+        Modaler) zeigt die Servermeldung, hat den Hauptknopf mit exakt
+        dieser Beschriftung und eine Schließen-/Abbrechenmöglichkeit.
+        Der Fokus landet beim Öffnen auf dem Dialog-Container, nicht
+        automatisch auf dem Hauptknopf. ESC und „Abbrechen“ entfernen den
+        Dialog vollständig aus dem DOM, ohne die Sandbox auszuschalten.
+        Der Hauptknopf-Klick sendet ``POST /api/sandbox`` mit
+        ``action: 'off'``, schreibt ``SANDBOX=off`` in die Projektdatei,
+        entfernt den Dialog vollständig aus dem DOM und rendert die
+        Ansicht neu (Sandbox-Sektion zeigt danach „Einschalten“ als
+        Umschalttext).
+        """
+        self.post_language("de")
+        env_file = self.project / ".vibe" / "project.env"
+        env_file.write_text(
+            env_file.read_text(encoding="utf-8") + 'SANDBOX="on"\n',
+            encoding="utf-8")
+        server_message = (
+            "Sandbox nicht startbar: bubblewrap (bwrap) fehlt "
+            "oder ist nicht ausführbar")
+        sandbox_posts = []
+
+        def run_handler(route, request):
+            url = (request.url or "").split("?", 1)[0]
+            if request.method == "POST" and url.endswith("/api/run"):
+                route.fulfill(
+                    status=400, content_type="application/json",
+                    body=json.dumps({
+                        "ok": False, "message": server_message,
+                        "error": {"code": "sandbox_not_startable",
+                                  "message": server_message},
+                    }, ensure_ascii=False))
+            else:
+                route.continue_()
+
+        def sandbox_handler(route, request):
+            if request.method == "POST":
+                try:
+                    sandbox_posts.append(request.post_data_json)
+                except Exception:  # noqa: BLE001 - Payload unten geprüft
+                    sandbox_posts.append(request.post_data)
+            route.continue_()
+
+        def visible_dialog():
+            for selector in ("dialog[open]", "[role='dialog']",
+                             "[data-nv-sandbox-dialog]"):
+                candidates = self.page.locator(selector)
+                for index in range(candidates.count()):
+                    node = candidates.nth(index)
+                    if node.is_visible():
+                        return node
+            return None
+
+        def sandbox_is_off():
+            try:
+                text = env_file.read_text(encoding="utf-8")
+            except OSError:
+                return False
+            for line in text.splitlines():
+                match = re.match(r'\s*SANDBOX\s*=\s*"?([^"\s]+)"?', line)
+                if match:
+                    return match.group(1).strip().lower() == "off"
+            return False
+
+        self.open_project()
+        self.page.route("**/api/run*", run_handler)
+        self.page.route("**/api/sandbox*", sandbox_handler)
+        run_button = self.page.locator("[data-nv-action='run']").first
+        self.wait_until(
+            lambda: not run_button.is_disabled(),
+            message="Der Knopf „Arbeit starten“ bleibt gesperrt")
+        run_button.click()
+
+        self.wait_until(
+            lambda: visible_dialog() is not None,
+            message="Kein Fehlerdialog nach sandbox_not_startable: "
+                    + repr(sandbox_posts))
+        dialog = visible_dialog()
+        dialog_text = dialog.inner_text() or ""
+        self.assertIn(server_message, dialog_text,
+                      "Der Dialog zeigt die Servermeldung nicht: "
+                      + repr(dialog_text))
+        main_button = dialog.locator("button").filter(
+            has_text="Sandbox für dieses Projekt deaktivieren")
+        self.assertEqual(
+            1, main_button.count(),
+            "Der Hauptknopf „Sandbox für dieses Projekt deaktivieren“ "
+            "fehlt im Dialog: " + repr(dialog_text))
+        self.assertEqual(
+            "Sandbox für dieses Projekt deaktivieren",
+            (main_button.first.inner_text() or "").strip(),
+            "Der Hauptknopf trägt nicht die exakte Beschriftung")
+        button_texts = []
+        for index in range(dialog.locator("button").count()):
+            button = dialog.locator("button").nth(index)
+            button_texts.append(
+                ((button.inner_text() or "").strip()
+                 + " " + (button.get_attribute("aria-label") or "")).strip())
+        self.assertTrue(
+            any(re.search(r"abbrechen|schließen|schliessen|cancel|close|×",
+                          text, re.I) for text in button_texts),
+            "Der Dialog bietet keine Schließen-/Abbrechenmöglichkeit: "
+            + repr(button_texts))
+
+        def dialog_dom_count():
+            # Zählt Knoten im DOM, unabhängig von Sichtbarkeit/``open``:
+            # ein nur unsichtbarer, aber verbliebener Knoten ist ein
+            # hängendes Element (F2-Regression).
+            return self.page.locator(
+                "dialog[data-nv-sandbox-dialog], [data-nv-sandbox-dialog]"
+            ).count()
+
+        # F3: Der Fokus landet beim Öffnen auf dem Dialog-Container
+        # selbst (``tabindex="-1"`` + explizites ``focus()``), nicht
+        # automatisch auf dem primären/destruktiven Hauptknopf.
+        focus_info = self.page.evaluate("""() => {
+          const active = document.activeElement;
+          const dlg = document.querySelector(
+            'dialog[data-nv-sandbox-dialog]');
+          return {
+            isDialog: !!dlg && active === dlg,
+            isMainButton: !!(active && active.getAttribute &&
+              active.getAttribute('data-nv-action') ===
+                'sandbox-disable-project'),
+            tag: active ? active.tagName : null,
+            action: active && active.getAttribute
+              ? active.getAttribute('data-nv-action') : null,
+            text: active ? (active.innerText || active.textContent || '')
+              .trim() : '',
+          };
+        }""")
+        self.assertFalse(
+            focus_info["isMainButton"],
+            "F3: Der Fokus landet automatisch auf dem Hauptknopf "
+            "„Sandbox für dieses Projekt deaktivieren“: "
+            + repr(focus_info))
+        self.assertTrue(
+            focus_info["isDialog"],
+            "F3: Der Fokus liegt beim Öffnen nicht auf dem "
+            "Dialog-Container: " + repr(focus_info))
+
+        # ESC entfernt den Dialog vollständig aus dem DOM (kein
+        # hängender Knoten), ohne die Sandbox auszuschalten.
+        self.page.keyboard.press("Escape")
+        self.wait_until(
+            lambda: dialog_dom_count() == 0,
+            message="Der Dialog bleibt nach ESC als Knoten im DOM")
+        self.assertFalse(
+            sandbox_is_off(),
+            "ESC darf die Sandbox nicht ausschalten")
+
+        # Erneut öffnen und „Abbrechen“ klicken: ebenfalls vollständige
+        # DOM-Entfernung, Sandbox bleibt an.
+        self.wait_until(
+            lambda: not run_button.is_disabled(),
+            message="Der Knopf „Arbeit starten“ bleibt nach ESC gesperrt")
+        run_button.click()
+        self.wait_until(
+            lambda: visible_dialog() is not None,
+            message="Kein Dialog beim zweiten sandbox_not_startable")
+        dialog = visible_dialog()
+        cancel_button = dialog.locator("button").filter(
+            has_text="Abbrechen")
+        self.assertEqual(
+            1, cancel_button.count(),
+            "Der Abbrechen-Knopf fehlt im Dialog: "
+            + repr(dialog.inner_text() or ""))
+        cancel_button.first.click()
+        self.wait_until(
+            lambda: dialog_dom_count() == 0,
+            message="Der Dialog bleibt nach „Abbrechen“ als Knoten im DOM")
+        self.assertFalse(
+            sandbox_is_off(),
+            "„Abbrechen“ darf die Sandbox nicht ausschalten")
+
+        # Erfolgspfad: Dialog erneut öffnen, Hauptknopf klicken.
+        self.wait_until(
+            lambda: not run_button.is_disabled(),
+            message="Der Knopf „Arbeit starten“ bleibt nach Abbrechen "
+                    "gesperrt")
+        run_button.click()
+        self.wait_until(
+            lambda: visible_dialog() is not None,
+            message="Kein Dialog beim dritten sandbox_not_startable")
+        dialog = visible_dialog()
+        main_button = dialog.locator("button").filter(
+            has_text="Sandbox für dieses Projekt deaktivieren")
+        self.assertEqual(
+            1, main_button.count(),
+            "Der Hauptknopf fehlt beim dritten Öffnen im Dialog")
+        main_button.first.click()
+        self.wait_until(
+            lambda: any(
+                isinstance(payload, dict)
+                and payload.get("name") == PROJECT
+                and payload.get("action") == "off"
+                for payload in sandbox_posts),
+            message="Der Klick sendete kein POST /api/sandbox action=off: "
+                    + repr(sandbox_posts))
+        self.wait_until(
+            sandbox_is_off,
+            message="SANDBOX=off steht nicht in der Projektdatei: "
+                    + repr(env_file.read_text(encoding="utf-8")
+                           if env_file.exists() else None))
+        self.wait_until(
+            lambda: visible_dialog() is None,
+            message="Der Fehlerdialog bleibt nach dem Ausschalten offen")
+        self.wait_until(
+            lambda: dialog_dom_count() == 0,
+            message="Der Fehlerdialog bleibt nach dem Ausschalten als "
+                    "Knoten im DOM (verwaister Knoten, F2)")
+        self.assertEqual(
+            0, dialog_dom_count(),
+            "Nach dem erfolgreichen Ausschalten hängt ein "
+            "Dialog-Knoten im DOM")
+
+        panel = self.open_tab("settings")
+        sandbox_section = panel.locator(
+            "section[data-nv-psection='sandbox']")
+        sandbox_section.wait_for(state="visible", timeout=20000)
+        toggle_text = (
+            sandbox_section.locator(
+                "[data-nv-action='sandbox-toggle']").first.inner_text()
+            or "").strip()
+        self.assertEqual(
+            "Einschalten", toggle_text,
+            "Die neu gerenderte Sandbox-Sektion zeigt nach dem "
+            "Ausschalten nicht „Einschalten“: " + repr(toggle_text))
+        self.assert_clean_page()
+
 
 class ProjectTabsTest(AP22ProjectBrowserTest):
     def test_tabs_switch_panels_and_expose_aria(self):
@@ -965,10 +1204,11 @@ class SettingsSectionsTest(AP22ProjectBrowserTest):
         """Vorbedingung: frischer Browserkontext, alle Feature-Schalter aus.
 
         Aktion: Projekt-Einstellungen öffnen.
-        Erwartung: ``team/basics/session-limit`` existieren; die Pause-Sektion,
+        Erwartung: ``team/basics/session-limit/sandbox`` existieren; die Pause-Sektion,
         „Prüfungen“ (``checks``) und die Sessions-Liste sind entfallen (F34);
-        die Feature-Bereiche ``github/writeaccess/sandbox/agentsfile`` fehlen
-        vollständig im DOM (nicht nur versteckt).
+        die Feature-Bereiche ``github/writeaccess/agentsfile`` fehlen
+        vollständig im DOM (nicht nur versteckt). Die Sandbox-Sektion ist
+        ohne Feature-Schalter immer da.
         """
         self.open_project()
         self.open_tab("settings")

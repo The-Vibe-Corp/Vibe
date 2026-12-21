@@ -38,7 +38,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
-from vibe import opencode_client, vibe_opencode, vibe_paths
+from vibe import opencode_client, vibe_opencode, vibe_packages, vibe_paths
 from vibe import vibe_runner_git as git
 from vibe import vibe_runner_tmux as tmux
 
@@ -1089,6 +1089,9 @@ def register_start(config):
         "--verify-log",
         config.verify_log,
     ]
+    base_model = str(config.base_model or "").strip()
+    if base_model:
+        arguments.extend(["--model", base_model])
     if config.run_id:
         _run_logged(
             config,
@@ -1794,9 +1797,36 @@ def _apply_package_team(config, state):
     return 0
 
 
+def _register_model(config, model):
+    """Meldet das finale Modell an das Laufregister (fail-open).
+
+    Ein Schreibfehler des Registers darf den Agentenstart nicht blockieren.
+    """
+    if not os.path.isfile(config.runs_py) or not config.run_id:
+        return
+    try:
+        _run_logged(
+            config,
+            _python(
+                config.bin_dir,
+                config.runs_py,
+                "set-model",
+                "--runtime",
+                config.runtime,
+                "--id",
+                config.run_id,
+                "--model",
+                str(model or ""),
+            ),
+        )
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+
+
 def run_agent(config, state, summary):
     if _apply_package_team(config, state) != 0:
         return 2
+    _register_model(config, state.model)
     return run_agent_in(
         config,
         state,
@@ -1937,11 +1967,34 @@ def repair_round(config, state, summary, finding, details, round_number, instruc
     )
 
 
+def _repair_limit_text(language, package_id, rounds):
+    """Formuliert die Reparaturlimit-Meldung in der effektiven UI-Sprache."""
+    if language == "en":
+        unit = "round" if int(rounds) == 1 else "rounds"
+        return "Repair limit for %s reached after %s %s." % (package_id, rounds, unit)
+    return "Reparaturlimit für %s nach %s Runden erreicht." % (package_id, rounds)
+
+
+def _repair_finding_text(language, package_id, kind):
+    """Formuliert den Schrankenbefund einer Reparaturrunde in der UI-Sprache."""
+    if kind == "package-tests":
+        return (
+            "Package tests for %s are not green." % package_id
+            if language == "en"
+            else "Pakettests für %s sind nicht grün." % package_id
+        )
+    return (
+        "Completion gate for %s not met." % package_id
+        if language == "en"
+        else "Abschlussschranke für %s nicht erfüllt." % package_id
+    )
+
+
 def barrier_repair_round(config, state, summary, finding, details):
+    language = vibe_packages.ui_language(None, config.state_dir)
     if config.gate_override != "ask":
-        state.repair_error = "Reparaturlimit für %s nach %s Runden erreicht." % (
-            state.package_id,
-            config.repair_max_rounds,
+        state.repair_error = _repair_limit_text(
+            language, state.package_id, config.repair_max_rounds
         )
         return RepairResult(
             ok=False, returncode=1, error=state.repair_error, rounds=state.repair_rounds
@@ -1962,8 +2015,13 @@ def barrier_repair_round(config, state, summary, finding, details):
             "--id",
             state.package_id,
             "--reason",
-            "Reparaturlimit für %s nach %s Runden erreicht. %s"
-            % (state.package_id, config.repair_max_rounds, finding),
+            "%s %s"
+            % (
+                _repair_limit_text(
+                    language, state.package_id, config.repair_max_rounds
+                ),
+                finding,
+            ),
             "--runtime",
             config.runtime,
             "--project-name",
@@ -2034,9 +2092,8 @@ def barrier_repair_round(config, state, summary, finding, details):
             barrier_instruction=barrier_instruction,
             barrier_note="",
         )
-    state.repair_error = "Reparaturlimit für %s nach %s Runden erreicht." % (
-        state.package_id,
-        config.repair_max_rounds,
+    state.repair_error = _repair_limit_text(
+        language, state.package_id, config.repair_max_rounds
     )
     return RepairResult(
         ok=False,
@@ -2682,7 +2739,24 @@ def _read_action_file(config):
 
 
 def preflight_with_assist(config, phase="start", intro=""):
-    heading = intro or ("Der Preflight für '%s' ist nicht bestanden." % config.name)
+    if intro:
+        heading = intro
+    else:
+        language = vibe_packages.ui_language(None, config.state_dir)
+        if phase == "end":
+            heading = (
+                "The completion for '%s' is not possible: the integration state "
+                "is not clean." % config.name
+                if language == "en"
+                else "Der Abschluss für '%s' ist nicht möglich: Der "
+                "Integrationsstand ist nicht sauber." % config.name
+            )
+        else:
+            heading = (
+                "The preflight for '%s' did not pass." % config.name
+                if language == "en"
+                else "Der Preflight für '%s' ist nicht bestanden." % config.name
+            )
     arguments = [
         "preflight",
         "--project",
@@ -4065,6 +4139,7 @@ def _package_run_attempts(config, state, summary):
 def _package_verify_phase(config, state, summary):
     """Führt Pakettests, Abschlussschranke und Reparaturrunden aus."""
 
+    language = vibe_packages.ui_language(None, config.state_dir)
     test_rc = 0
     test_output = ""
     gate_rc = 0
@@ -4104,14 +4179,18 @@ def _package_verify_phase(config, state, summary):
         test_rc = tests.returncode
         test_output = tests.output
         if test_rc != 0:
-            state.repair_finding = "Pakettests für %s sind nicht grün." % state.package_id
+            state.repair_finding = _repair_finding_text(
+                language, state.package_id, "package-tests"
+            )
             state.repair_details = test_output
         else:
             gate = gate_ok(config, state)
             gate_rc = gate.returncode
             gate_output = gate.output
             if gate_rc != 0:
-                state.repair_finding = "Abschlussschranke für %s nicht erfüllt." % state.package_id
+                state.repair_finding = _repair_finding_text(
+                    language, state.package_id, "gate"
+                )
                 state.repair_details = gate_output
             else:
                 state.package_ok = 1
@@ -4762,8 +4841,6 @@ def _main(argv):
             summary.integration_rc = preflight_with_assist(
                 config,
                 "end",
-                "Der Abschluss für '%s' ist nicht möglich: Der Integrationsstand "
-                "ist nicht sauber." % config.name,
             ).returncode
             summary.integration_dirty = work_note_noise(git.status_porcelain(config.project))
             if summary.integration_rc != 0 or summary.integration_dirty:

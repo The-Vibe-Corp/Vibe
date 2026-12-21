@@ -313,13 +313,25 @@ class GuideMocks:
     """Deterministic GET/POST responses for the guide check flow."""
 
     def __init__(self, page, lang="en", opencode_state="D", doctor_missing=True,
-                 reject_key=False, progress_file=None):
+                 reject_key=False, progress_file=None, key_check_result=None,
+                 key_check_outcome="ok"):
         self.page = page
         self.lang = lang
         self.opencode_state = opencode_state
         self.doctor_missing = doctor_missing
         self.reject_key = reject_key
         self.progress_file = progress_file
+        # ``key_check_result`` ist der per GET sichtbare Prüfstand
+        # (``None`` = kein Datensatz); ``key_check_outcome`` ist das
+        # Ergebnis, auf das ein ``check_key``-POST den Stand überführt.
+        self.key_check_outcome = key_check_outcome or "ok"
+        self.key_check = None
+        if key_check_result is not None:
+            self.key_check = {
+                "result": key_check_result, "reason": "",
+                "name": "opencode", "provider": "opencode",
+                "checked_at": "2026-12-11T00:00:00Z",
+            }
         self.progress = {}
         self.return_overrides = {}
         self.checks = []
@@ -343,12 +355,27 @@ class GuideMocks:
                 pass
         return self.progress.get(guide_id)
 
+    def _provider_return_state(self):
+        result = (self.key_check or {}).get("result")
+        if result == "rejected":
+            # Mirror the real server contract (``vibe_guides.return_state``):
+            # a rejected key blocks the card, it does not merely stay open.
+            return {"state": "blocked", "code": "provider_key_rejected",
+                    "params": {}}
+        if result == "unchecked":
+            return {"state": "open", "code": "provider_key_unchecked",
+                    "params": {}}
+        if result == "pending":
+            return {"state": "open", "code": "provider_key_missing",
+                    "params": {}}
+        return provider_return_state(self.opencode_state)
+
     def _sync_cards(self):
         self.cards = {
             "provider": card_payload(
                 "provider", self.lang,
                 self._stored_state("provider"),
-                provider_return_state(self.opencode_state)),
+                self._provider_return_state()),
             "packages": card_payload(
                 "packages", self.lang,
                 self._stored_state("packages"),
@@ -374,15 +401,35 @@ class GuideMocks:
             self.checks.append(path)
 
     def _opencode_payload(self):
+        check_result = (self.key_check or {}).get("result")
+        if self.opencode_state == "D" and check_result == "rejected":
+            state_code = "provider_key_rejected"
+        elif self.opencode_state == "D" and check_result == "unchecked":
+            state_code = "provider_key_unchecked"
+        elif self.opencode_state == "D":
+            state_code = "opencode_key_missing"
+        else:
+            state_code = "opencode_connected"
+        connected = (
+            self.opencode_state in ("E", "F") or check_result == "ok")
+        providers = ([{"id": "opencode", "label": "OpenCode",
+                       "connected": True, "oauth": False}]
+                     if connected else [])
         return {
             "ok": True,
             "state": self.opencode_state,
-            "state_code": "opencode_key_missing" if self.opencode_state == "D"
-                          else "opencode_connected",
+            "state_code": state_code,
             "harness": {"selected": "opencode", "error": ""},
             "opencode": {"version": setup_ui.FAKE_VERSION, "message": "",
                          "assumed": False},
-            "access": {"providers": [], "connected": [], "selected_key": None},
+            "access": {
+                "providers": providers,
+                "connected": providers,
+                "selected_key": (
+                    {"name": "opencode", "provider": "opencode"}
+                    if self.key_check else None),
+                "check": dict(self.key_check) if self.key_check else None,
+            },
             "model": {"id": ""},
             "models": [],
             "vault": {"available": True, "entries": []},
@@ -443,7 +490,8 @@ class GuideMocks:
             except ValueError:
                 body = {}
             self.opencode_posts.append(body)
-            if body.get("action") in ("add_key", "save_key"):
+            action = body.get("action")
+            if action in ("add_key", "save_key"):
                 if self.reject_key:
                     route.fulfill(status=400, content_type="application/json",
                                   body=json.dumps({
@@ -453,8 +501,49 @@ class GuideMocks:
                                       "state": self._opencode_payload(),
                                   }, ensure_ascii=False))
                     return
-                self.opencode_state = "E"
+                provider = str(body.get("provider") or "opencode")
+                self.key_check = {
+                    "result": "pending", "reason": "", "name": provider,
+                    "provider": provider,
+                    "checked_at": "2026-12-11T00:00:00Z",
+                }
+                self.opencode_state = "D"
                 self._sync_cards()
+            elif action == "select_key":
+                name = str(body.get("name") or "opencode")
+                self.key_check = {
+                    "result": "pending", "reason": "", "name": name,
+                    "provider": name,
+                    "checked_at": "2026-12-11T00:00:00Z",
+                }
+                self.opencode_state = "D"
+                self._sync_cards()
+            elif action == "check_key":
+                outcome = self.key_check_outcome
+                previous = self.key_check or {}
+                provider = str(body.get("provider")
+                               or previous.get("provider") or "opencode")
+                self.key_check = {
+                    "result": outcome,
+                    "reason": "" if outcome == "ok" else outcome,
+                    "name": str(previous.get("name") or provider),
+                    "provider": provider,
+                    "checked_at": "2026-12-11T00:00:00Z",
+                }
+                self.opencode_state = "F" if outcome == "ok" else "D"
+                self._sync_cards()
+                message = {
+                    "ok": "Der Schlüssel wurde geprüft und ist gültig.",
+                    "rejected": "Der Schlüssel wurde abgelehnt.",
+                    "unchecked": "Der Schlüssel konnte nicht geprüft werden.",
+                }.get(outcome, "")
+                route.fulfill(status=200, content_type="application/json",
+                              body=json.dumps({
+                                  "ok": True, "action": "check_key",
+                                  "message": message, "refresh": True,
+                                  "check": dict(self.key_check),
+                              }, ensure_ascii=False))
+                return
         route.fulfill(status=200, content_type="application/json",
                       body=json.dumps(self._opencode_payload(), ensure_ascii=False))
 
@@ -486,6 +575,10 @@ class GuideMocks:
     def save_key_posts(self):
         return [body for body in self.opencode_posts
                 if body.get("action") in ("add_key", "save_key")]
+
+    def check_key_posts(self):
+        return [body for body in self.opencode_posts
+                if body.get("action") == "check_key"]
 
 
 class GuideCardTests(_GuidesUIBase):
@@ -828,9 +921,94 @@ class GuideCardTests(_GuidesUIBase):
                             "Ein abgelehnter Schlüssel schloss die Karte")
         self.assertEqual("D", mocks.opencode_state,
                          "Der abgelehnte Schlüssel wurde doch übernommen")
+        self.assertEqual(
+            [], mocks.check_key_posts(),
+            "Eine automatische Prüfung lief trotz fehlgeschlagenem Speichern")
         self.assertEqual(0, self.page.evaluate("() => window.__nvClipboardReads"),
                          "Die Oberfläche las die Zwischenablage")
         self.assert_no_page_errors()
+
+    def test_pending_key_check_on_render_runs_once_and_finishes_card(self):
+        """Rendering a ``pending`` key check triggers exactly one automatic
+        ``check_key`` POST (with consent); an ``ok`` outcome shows the
+        connected badge and finishes the provider card in DE and EN."""
+        for lang, badge in (("de", "Verbunden"), ("en", "Connected")):
+            with self.subTest(language=lang):
+                self.post_language(lang)
+                mocks = self.mocks(
+                    lang=lang, opencode_state="D",
+                    key_check_result="pending", key_check_outcome="ok")
+                card = self.open_provider_card(mocks)
+                self.wait_until(
+                    lambda: len(mocks.check_key_posts()) >= 1, timeout=15,
+                    message="pending löste beim Rendern kein check_key aus")
+                self.assertIs(
+                    True, mocks.check_key_posts()[0].get("consent"),
+                    "check_key ohne consent: true: "
+                    + repr(mocks.check_key_posts()))
+                self.wait_guide_state(card, "done", timeout=20)
+                panel = self.page.locator(
+                    "[role='tabpanel'][data-nv-setup-panel]")
+                self.wait_until(
+                    lambda: badge in (panel.inner_text() or ""), timeout=15,
+                    message="Die Verbunden-Badge fehlt nach ok in " + lang)
+                if lang == "de":
+                    # Longer than one poll interval: no looping re-check.
+                    self.page.wait_for_timeout(6500)
+                    self.assertEqual(
+                        1, len(mocks.check_key_posts()),
+                        "Die Pending-Prüfung lief nicht genau einmal: "
+                        + repr(mocks.check_key_posts()))
+                else:
+                    self.assertEqual(1, len(mocks.check_key_posts()))
+                self.assert_no_page_errors()
+
+    def test_key_check_rejected_and_unchecked_render_without_connected(self):
+        """A GET-rendered ``rejected`` check warns (role=alert) and an
+        ``unchecked`` check shows Not checked; neither shows Connected nor
+        finishes the provider card, and neither triggers a check POST."""
+        scenarios = (
+            ("de", "rejected", "Verbunden"),
+            ("en", "unchecked", "Connected"),
+        )
+        for lang, result, badge in scenarios:
+            with self.subTest(language=lang, result=result):
+                self.post_language(lang)
+                mocks = self.mocks(
+                    lang=lang, opencode_state="D", key_check_result=result)
+                card = self.open_provider_card(mocks)
+                panel = self.page.locator(
+                    "[role='tabpanel'][data-nv-setup-panel]")
+
+                def visible_alerts():
+                    texts = []
+                    for node in panel.locator("[role='alert']").all():
+                        if node.is_visible():
+                            text = (node.inner_text() or "").strip()
+                            if text:
+                                texts.append(text)
+                    return texts
+
+                if result == "rejected":
+                    self.wait_until(
+                        lambda: bool(visible_alerts()), timeout=15,
+                        message="rejected rendert keine Warnung (role=alert)")
+                else:
+                    self.wait_until(
+                        lambda: "not checked" in (
+                            panel.inner_text() or "").lower(),
+                        timeout=15,
+                        message="unchecked rendert keinen Not-checked-Status")
+                self.assertNotIn(
+                    badge, panel.inner_text() or "",
+                    "Ein " + result + "-Schlüssel zeigt " + badge)
+                self.assertNotEqual(
+                    "done", self.guide_state(card),
+                    "Ein " + result + "-Schlüssel schloss die Karte")
+                self.assertEqual(
+                    [], mocks.check_key_posts(),
+                    "Ein " + result + "-Stand löste ein check_key aus")
+                self.assert_no_page_errors()
 
     def test_packages_card_keeps_remaining_error_after_recheck(self):
         """Rechecking a still missing package shows the remaining error instead

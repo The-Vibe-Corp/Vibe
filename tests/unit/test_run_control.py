@@ -683,6 +683,44 @@ class RunsCommandTest(CliFixture):
         self.assertNotIn("verwaist", live_line.lower())
         self.assertRegex(live_line, r"(vibe-proj|läuft|aktiv|vorhanden)")
 
+    def test_runs_list_shows_effective_state_matching_run_state(self):
+        """Vorbedingung: verwaister, laufender und fertiger Eintrag im selben
+        Register. Aktion: ``vibe runs list`` und ``run_state`` für denselben
+        (jüngsten) Lauf. Erwartung: Die Liste zeigt den Effektivzustand
+        (verwaist ⇒ ``ended``, laufend mit Sitzung ⇒ ``running``, fertig ⇒
+        ``finished``) und ``run_state`` nennt für denselben Lauf denselben
+        Zustand; der Sitzungs-Hinweis bleibt Zusatzzeile. Fehlerfall: CLI
+        zeigt ``running``, während die Ansicht den Lauf als beendet meldet.
+        """
+        missing_project = self.root / "weg" / "proj"
+        self.write_runs(
+            [
+                self.record("live-1", "running", "vibe-proj", self.project),
+                self.record("done-1", "finished", "vibe-fertig", self.project),
+                self.record("orphan-1", "running", "vibe-weg", self.project),
+            ]
+        )
+        self.live_sessions("vibe-proj")
+
+        result = self.run_cli_with_tmux("runs", "list")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        live_line = self.line_for(result.stdout, "live-1")
+        done_line = self.line_for(result.stdout, "done-1")
+        orphan_line = self.line_for(result.stdout, "orphan-1")
+        self.assertEqual("running", live_line.split()[1], live_line)
+        self.assertEqual("finished", done_line.split()[1], done_line)
+        self.assertEqual("ended", orphan_line.split()[1], orphan_line)
+        self.assertIn("verwaist", orphan_line.lower())
+        self.assertNotIn("verwaist", live_line.lower())
+
+        with mock.patch.object(
+                self.cli.vibe_tmux, "tmux_has_session", return_value=False):
+            status = self.cli.run_state("proj")
+        self.assertEqual("orphan-1", status.get("run_id"), status)
+        self.assertEqual("ended", status.get("state"), status)
+        self.assertEqual(status["state"], orphan_line.split()[1])
+
     def test_runs_without_argument_lists_entries_too(self):
         missing_project = self.root / "weg" / "proj"
         self.write_runs(
@@ -3545,6 +3583,16 @@ class PreflightAllowDirtyTest(unittest.TestCase):
         self.home = self.root / "home"
         self.agents = self.home / ".config" / "opencode" / "agents"
         support.write_agents(self.agents, "test-agent", "code-reviewer")
+        # GH-376: Geprüft wird allow_dirty, nicht die Sprache. Direkte
+        # ``preflight_errors``-Aufrufe pinnen ``language="de"``; die
+        # Assistenz (ohne Sprachargument) liest die Sprache aus diesem
+        # Zustandsordner. Ohne Konfiguration gilt der englische
+        # UI-Standard, was die deutschen Erwartungen brechen würde.
+        self.state = self.root / "state"
+        self.state.mkdir()
+        (self.state / "ui.json").write_text(
+            '{"language": "de"}\n', encoding="utf-8"
+        )
         self.packages = load_keep_changes_module(
             PKG / "vibe_packages.py", "vibe_packages_f27_preflight"
         )
@@ -3569,13 +3617,13 @@ class PreflightAllowDirtyTest(unittest.TestCase):
         self.make_dirty(project)
 
         default_errors = self.packages.preflight_errors(
-            project, self.agents, "", ""
+            project, self.agents, "", "", language="de"
         )
         strict_errors = self.packages.preflight_errors(
-            project, self.agents, "", "", allow_dirty=False
+            project, self.agents, "", "", language="de", allow_dirty=False
         )
         allowed_errors = self.packages.preflight_errors(
-            project, self.agents, "", "", allow_dirty=True
+            project, self.agents, "", "", language="de", allow_dirty=True
         )
 
         for errors in (default_errors, strict_errors):
@@ -3600,7 +3648,7 @@ class PreflightAllowDirtyTest(unittest.TestCase):
         )
         self.make_dirty(plain)
         errors = self.packages.preflight_errors(
-            plain, self.agents, "", "", allow_dirty=True
+            plain, self.agents, "", "", language="de", allow_dirty=True
         )
         self.assertTrue(
             any("Kein Git-Repository" in error for error in errors), errors
@@ -3611,7 +3659,7 @@ class PreflightAllowDirtyTest(unittest.TestCase):
         support.git(detached, "checkout", "--detach")
         self.make_dirty(detached)
         errors = self.packages.preflight_errors(
-            detached, self.agents, "", "", allow_dirty=True
+            detached, self.agents, "", "", language="de", allow_dirty=True
         )
         self.assertTrue(
             any("Detached HEAD" in error for error in errors), errors
@@ -3631,7 +3679,7 @@ VERIFY_PACKAGE="true"
         )
         self.make_dirty(no_tester)
         errors = self.packages.preflight_errors(
-            no_tester, self.agents, "", "", allow_dirty=True
+            no_tester, self.agents, "", "", language="de", allow_dirty=True
         )
         self.assertTrue(any("TESTER" in error for error in errors), errors)
         self.assertFalse(
@@ -3650,7 +3698,7 @@ VERIFY_PACKAGE="true"
         )
         self.make_dirty(no_reviewer)
         errors = self.packages.preflight_errors(
-            no_reviewer, self.agents, "", "", allow_dirty=True
+            no_reviewer, self.agents, "", "", language="de", allow_dirty=True
         )
         self.assertTrue(any("REVIEWER" in error for error in errors), errors)
         self.assertFalse(
@@ -3668,7 +3716,7 @@ REVIEWER=code-reviewer
         )
         self.make_dirty(no_check)
         errors = self.packages.preflight_errors(
-            no_check, self.agents, "", "", allow_dirty=True
+            no_check, self.agents, "", "", language="de", allow_dirty=True
         )
         self.assertTrue(
             any("Paketprüfung fehlt" in error for error in errors), errors
@@ -3682,10 +3730,12 @@ REVIEWER=code-reviewer
         self.make_dirty(project)
 
         strict = self.packages.assist_preflight(
-            project, self.agents, "", "", runtime=None, allow_dirty=False
+            project, self.agents, "", "", state_dir=str(self.state),
+            runtime=None, allow_dirty=False
         )
         allowed = self.packages.assist_preflight(
-            project, self.agents, "", "", runtime=None, allow_dirty=True
+            project, self.agents, "", "", state_dir=str(self.state),
+            runtime=None, allow_dirty=True
         )
 
         self.assertEqual(strict["action"], "unavailable", strict)
@@ -3716,6 +3766,12 @@ class KeepChangesRunnerFixture(unittest.TestCase):
         self.runtime = self.root / "_logs"
         self.state = self.root / "_state"
         self.state.mkdir()
+        # GH-376: Sprache ausdrücklich auf Deutsch pinnen. Geprüft wird
+        # VIBE_KEEP_CHANGES am Läufer, nicht die Sprachwahl; ohne
+        # Konfiguration gilt der englische UI-Standard.
+        (self.state / "ui.json").write_text(
+            '{"language": "de"}\n', encoding="utf-8"
+        )
         self.calls = self.root / "calls.log"
         self.counter = self.root / "counter"
         self.fakebin = support.install_fake_tools(self.root)
@@ -4422,6 +4478,52 @@ class WebRunApiTest(unittest.TestCase):
         self.assertTrue(data.get("ok"), data)
         self.assertNotIn("verify_not_configured", body)
         self.assertEqual(1, len(self.new_sessions()), self.tmux_records())
+
+    def _write_project_env_with_unstartable_sandbox(self):
+        """Schaltet die Sandbox mit einem nichtexistierenden Werkzeug ein.
+
+        Der Sandbox-Preflight meldet damit unabhängig vom Host-``bwrap``
+        ``Sandbox nicht startbar: …``; die Prüfkonfiguration bleibt stehen.
+        """
+        path = self.project / ".vibe" / "project.env"
+        original = path.read_bytes()
+        self.addCleanup(path.write_bytes, original)
+        kept = [
+            line
+            for line in original.decode("utf-8").splitlines()
+            if not line.strip().startswith(("SANDBOX=", "SANDBOX_TOOLS="))
+        ]
+        kept += [
+            "SANDBOX=on",
+            "SANDBOX_TOOLS=definitely-missing-sandbox-tool-370",
+        ]
+        path.write_text("\n".join(kept) + "\n", encoding="utf-8")
+
+    def test_api_run_reports_a_sandbox_that_cannot_start_with_a_stable_code(self):
+        """Vorbedingung: Sandbox an, aber ihr Preflight scheitert.
+
+        Aktion: POST ``/api/run`` mit ``{"name": "proj"}``.
+        Erwartung: HTTP 400, ``ok:false``, die unveränderte Servermeldung
+        mit dem Präfix ``Sandbox nicht startbar`` und ``error.code``
+        ``sandbox_not_startable`` (nicht der allgemeine ``rejected``-Code);
+        es startet kein Lauf.
+        """
+        self._write_project_env_with_unstartable_sandbox()
+
+        status, body = self.request("POST", "/api/run", {"name": "proj"})
+
+        self.assertEqual(400, status, body)
+        data = json.loads(body)
+        self.assertFalse(data.get("ok"), data)
+        message = str(data.get("message") or "")
+        self.assertTrue(
+            message.startswith("Sandbox nicht startbar"),
+            "Die Meldung muss unverändert vom Preflight kommen: " + repr(message))
+        error = data.get("error") or {}
+        self.assertEqual("sandbox_not_startable", error.get("code"), body)
+        self.assertEqual(message, error.get("message"), body)
+        self.assertEqual([], self.new_sessions(),
+                         "Bei nicht startbarer Sandbox wurde ein Lauf gestartet")
 
 
 if __name__ == "__main__":

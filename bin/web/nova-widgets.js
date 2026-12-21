@@ -505,6 +505,8 @@ NV.questionCard = function (question, opts) {
     setBusy(true);
     try {
       var body = {action: 'answer', id: id};
+      var engine = i18n();
+      if (engine && typeof engine.current === 'function') body.lang = engine.current();
       Object.keys(payload).forEach(function (key) { body[key] = payload[key]; });
       var result = await api('/api/questions', body);
       if (result && result.ok === false) {
@@ -529,7 +531,7 @@ NV.questionCard = function (question, opts) {
     var choices = el('div', {class: 'nv-question-options'});
     options.forEach(function (label, index) {
       var button = el('button', {class: 'nv-btn nv-ghost', type: 'button',
-        'data-nv-answer': String(index + 1)}, String(label));
+        'data-nv-answer': String(index + 1)}, bt(String(label)));
       // Der Hook ist 1-basiert, das Backend erwartet den 0-basierten Index.
       button.addEventListener('click', function () { send({option: index}); });
       controls.push(button);

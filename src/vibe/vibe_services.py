@@ -385,8 +385,16 @@ def result_info(vibe, name, tid):
         }
     else:
         run_log_path = run_record.get("log") or vibe.logpath(name)
+        run_state = run_record.get("state") or ""
+        if run_state in vibe_runs.LIVE_STATES:
+            # Gleicher Effektivzustand wie in /api/run-state, /api/runs und
+            # /api/subagents: ohne Sitzungsname nicht prüfbar (Registerzustand
+            # bleibt), ohne lebende Sitzung nachweislich ``ended``.
+            session = str(run_record.get("session") or "")
+            live = vibe.tmux_session_state(session, own_socket=True) if session else None
+            run_state = vibe_runs.effective_run_state(run_state, live)
         run_view = {
-            "state": run_record.get("state") or "",
+            "state": run_state,
             "error_class": run_record.get("error_class") or "",
             "error_detail": run_record.get("error_detail") or "",
             "note": run_record.get("note") or "",

@@ -495,6 +495,49 @@ class RunSelectionTest(ProjectAgentsFixture):
         self.assertEqual(argv[-1], "opencode/projekt-speziell")
         self.assertEqual(argv[-2], "tester")
 
+    def test_cmd_run_registers_the_agent_default_model_without_team_or_override(self):
+        """Vorbedingung: keine Teams-Datei und keine Projekt-Überschreibung;
+        der globale Agent ``tester`` ist ausgewählt und trägt in seiner Datei
+        das Modell ``opencode/global-modell``. Aktion: ``cmd_run`` mit
+        Attrappe für tmux und Register. Erwartung: Das Register erhält das
+        Agenten-Standardmodell (SPEC-Auflösung: … > agent default model),
+        und derselbe Wert reist als letztes Argument in den Läufer.
+        Fehlerfall: Das Register startet ohne ``model``; ``/api/subagents``
+        liefert kein Modellfeld und die Ausgabe zeigt „–“, obwohl der Agent
+        ein Standardmodell hat.
+        """
+        self.write_vibe()
+        self.write_global()
+        self.select("proj", "tester", selected=True)
+        calls = []
+        registry = mock.MagicMock()
+
+        with mock.patch.object(self.cli.vibe_cli, "tmux_has", return_value=False):
+            with mock.patch.object(self.cli.vibe_cli, "is_init", return_value=True):
+                with mock.patch.object(
+                    self.cli.vibe_cli, "sandbox_status", return_value={"enabled": False}
+                ):
+                    with mock.patch.object(
+                        self.cli.vibe_cli, "run_registry", return_value=registry
+                    ):
+                        with mock.patch.object(self.cli.vibe_runs, "rotate_log"):
+                            with mock.patch.object(
+                                self.cli.vibe_cli,
+                                "run",
+                                side_effect=lambda argv, **kw: calls.append(argv)
+                                or (0, ""),
+                            ):
+                                self.cli.cmd_run("proj", "tester")
+
+        self.assertEqual(len(calls), 1)
+        start_kwargs = registry.start.call_args.kwargs
+        self.assertEqual(
+            "opencode/global-modell", start_kwargs.get("model"),
+            "Der Lauf startet ohne das Agenten-Standardmodell im Register: "
+            "%r" % (start_kwargs,))
+        self.assertEqual(calls[0][-1], "opencode/global-modell")
+        self.assertEqual(calls[0][-2], "tester")
+
     def run_with_mocks(self):
         # AP03: Ohne anderen Agenten ist der Vibe-Agent der Standardagent.
         self.write_vibe()

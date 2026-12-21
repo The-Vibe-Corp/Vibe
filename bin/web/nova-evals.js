@@ -18,6 +18,9 @@ var NV_EVAL_STATE_LABELS = {
   stopped: 'gestoppt', paused: 'pausiert', failed: 'fehlgeschlagen',
   ended: 'abgebrochen', blocked: 'blockiert'
 };
+/* GH-374: Dieselbe Label-Tabelle versorgt die Lauf-Pillen in Ausgabe,
+   Projekt-Held und Projektkarte. */
+window.NV_EVAL_STATE_LABELS = NV_EVAL_STATE_LABELS;
 var NV_EVAL_STATE_CODES = {
   starting: 'running', running: 'running', finished: 'finished',
   stopped: 'stopped', paused: 'paused', failed: 'failed',
@@ -893,10 +896,11 @@ function nvEvalLoadEnvironment(panel, token) {
     var rows = el('div', {class: 'nv-list'});
     checks.forEach(function (check) {
       var ok = !!check.ok;
+      var isOptionalFailure = !ok && check.group === 'optional';
       rows.append(el('div', {class: 'nv-row', 'data-nv-doctor-row': '',
         'data-nv-ok': ok ? 'true' : 'false'},
         el('span', {class: ok ? 'nv-pill nv-ok' : 'nv-pill nv-warn'},
-          ok ? tr('OK') : tr('FEHL')),
+          ok ? tr('OK') : (isOptionalFailure ? tr('HINW') : tr('FEHL'))),
         el('span', {}, nvEvalBackend(check.label)),
         ok || !check.hint ? null : el('span', {class: 'nv-muted'},
           tr('Hinweis') + ': ' + nvEvalBackend(check.hint))));
@@ -1040,9 +1044,11 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'pausiert': 'paused',
       'fehlgeschlagen': 'failed',
       'abgebrochen': 'aborted',
+      'blockiert': 'blocked',
       'unbekannt': 'unknown',
       'Keine Läufe im Register.': 'No runs in the registry.',
       'FEHL': 'FAIL',
+      'HINW': 'HINT',
       'OK': 'OK',
       'Hinweis': 'Note',
       'Keine Prüfungen vorhanden.': 'No checks available.',
@@ -1098,9 +1104,11 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'pausiert': 'pausiert',
       'fehlgeschlagen': 'fehlgeschlagen',
       'abgebrochen': 'abgebrochen',
+      'blockiert': 'blockiert',
       'unbekannt': 'unbekannt',
       'Keine Läufe im Register.': 'Keine Läufe im Register.',
       'FEHL': 'FEHL',
+      'HINW': 'HINW',
       'OK': 'OK',
       'Hinweis': 'Hinweis',
       'Keine Prüfungen vorhanden.': 'Keine Prüfungen vorhanden.',

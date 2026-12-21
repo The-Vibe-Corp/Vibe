@@ -474,11 +474,27 @@ def _missing_required_keys(doctor_entries):
     return keys
 
 
-def return_state(guide_id, opencode_letter=None, doctor_entries=None):
+def _key_check_result(key_check):
+    """Normalisiert den Prüfstand als Ergebniszeichenkette (oder leer)."""
+    if isinstance(key_check, dict):
+        return str(key_check.get("result") or "").strip().lower()
+    if key_check is None:
+        return ""
+    return str(key_check).strip().lower()
+
+
+def return_state(guide_id, opencode_letter=None, doctor_entries=None, key_check=None):
     """Erkennt den Rückkehrzustand der Karte nach der externen Aktion."""
     if guide_id == "dashboard":
         return {"state": "open", "code": "dashboard_terminal", "params": {}}
     if guide_id == "provider":
+        # GH-373: Das Ergebnis der leichten Schlüsselprüfung hat Vorrang vor
+        # dem bloßen Zustandsbuchstaben der OpenCode-Ansicht.
+        check = _key_check_result(key_check)
+        if check == "rejected":
+            return {"state": "blocked", "code": "provider_key_rejected", "params": {}}
+        if check in ("unchecked", "pending"):
+            return {"state": "open", "code": "provider_key_unchecked", "params": {}}
         letter = str(opencode_letter or "").strip().upper()
         if letter in ("E", "F"):
             return {"state": "done", "code": "provider_connected", "params": {}}
@@ -529,6 +545,7 @@ def card(
     progress=None,
     opencode_letter=None,
     doctor_entries=None,
+    key_check=None,
 ):
     """Führt Datenpaket, Plattform, Fortschritt und Rückkehrzustand zusammen."""
     data = load(guide_id, lang, paths)
@@ -563,5 +580,7 @@ def card(
         "links": data["links"],
         "platform_info": _platform_info(data, selected),
         "progress": _progress_view(progress),
-        "return_state": return_state(guide_id, opencode_letter, doctor_entries),
+        "return_state": return_state(
+            guide_id, opencode_letter, doctor_entries, key_check
+        ),
     }
