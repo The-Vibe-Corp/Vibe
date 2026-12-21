@@ -55,6 +55,7 @@ from vibe.vibe_agents import (
     project_agents_load,
     repair_project_agent,
     require_agent,
+    run_agent_default_model,
     run_agent_selection,
     vibe_agent_status,
 )
@@ -741,7 +742,8 @@ def cmd_run(
     # bricht den Laufstart mit der Meldung von ensure_opencode_password ab.
     ensure_opencode_password()
     try:
-        model = run_agent_selection(name, agent)
+        # SPEC-Reihenfolge: Team-/Projektauswahl vor dem Agentenstandardmodell.
+        model = run_agent_selection(name, agent) or run_agent_default_model(agent)
     except ValueError as error:
         sys.exit(str(error))
     key = run_key(name)
@@ -758,6 +760,7 @@ def cmd_run(
         verify_log=logpath(name, "verify"),
         run_id=run_id,
         state="starting",
+        model=model,
     )
     # Alte, zu große Protokolle werden vor dem Start rotiert; der neue Lauf
     # beginnt immer in einer frischen Datei.
@@ -933,20 +936,22 @@ def cmd_runs(action="list"):
             print("Keine Läufe im Register.")
             return
         for record in reversed(records):
-            state = record.get("state") or "?"
+            register_state = record.get("state") or "?"
             session = str(record.get("session") or "")
+            live = None
+            if register_state in vibe_runs.LIVE_STATES and session:
+                live = tmux_session_state(session, own_socket=True)
+            state = vibe_runs.effective_run_state(register_state, live)
             line = f"{record.get('id', '?')}  {state}"
-            if state in vibe_runs.LIVE_STATES:
+            if register_state in vibe_runs.LIVE_STATES:
                 if not session:
                     line += "  Sitzung nicht prüfbar"
+                elif live is True:
+                    line += f"  Sitzung {session} läuft"
+                elif live is False:
+                    line += f"  Sitzung {session} verwaist"
                 else:
-                    live = tmux_session_state(session, own_socket=True)
-                    if live is True:
-                        line += f"  Sitzung {session} läuft"
-                    elif live is False:
-                        line += f"  Sitzung {session} verwaist"
-                    else:
-                        line += f"  Sitzung {session} nicht prüfbar"
+                    line += f"  Sitzung {session} nicht prüfbar"
             print(line + "  " + str(record.get("project") or "?"))
         return
     ended = running = unknown = 0
@@ -1149,14 +1154,19 @@ def _check_template(value):
     return value
 
 
-def cmd_new(name, typ, tpl=None, out=None):
+def cmd_new(name, typ, tpl=None, out=None, folder=None):
     vibe_paths.current()
     out = out or sys.stdout
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name):
         sys.exit("Name: nur a-z, 0-9, _ und -")
     if typ not in types():
         sys.exit(f"Unbekannter Typ '{typ}'. Vorhanden: {', '.join(types())}")
-    p = os.path.join(default_workspace(), name)
+    # GH-378: optionaler Zielordner für Aufrufer wie das Finish-Formular;
+    # ohne Angabe bleibt es beim effektiven Standardordner.
+    base = default_workspace()
+    if isinstance(folder, str) and folder.strip():
+        base = os.path.abspath(os.path.expanduser(folder.strip()))
+    p = os.path.join(base, name)
     if os.path.exists(p):
         sys.exit("Existiert schon: " + p)
     if typ == "android":
@@ -2601,9 +2611,17 @@ def cmd_doctor(*arguments):
         + " · "
         + origin
     )
-    for label, ok, hint in doctor_checks():
+    for entry in doctor_entries():
+        label = entry["label"]
+        ok = entry["ok"]
+        hint = entry.get("hint", "")
         if ok and hint:
             print(f"  {col('y', 'HINW')} {label} -> {hint}")
+        elif not ok and entry.get("group") == "optional":
+            print(
+                f"  {col('y', 'HINW')} {label}"
+                + (f" -> {hint}" if hint else "")
+            )
         else:
             print(
                 f"  {col('g', 'OK  ') if ok else col('r', 'FEHL')} {label}"

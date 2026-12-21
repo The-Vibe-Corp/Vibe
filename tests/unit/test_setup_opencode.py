@@ -46,6 +46,53 @@ PAID_MODEL = "opencode/paid-test"
 FOREIGN_MODEL = "openai/foreign-test"
 REMOVED_MODEL = "opencode/removed-test"
 
+# Abhängigkeitsnamen für die Schlüsselprüfung. Der Vertrag legt die Namen
+# nicht wörtlich fest; die Tests übergeben deshalb dieselbe Attrappe unter
+# allen plausiblen Namen und patchen zusätzlich ``vibe_keys.sync`` /
+# ``vibe_keys.sync_reset`` (die dokumentierten Defaults). So bleibt der
+# Vertrag (Reihenfolge, Ergebnis, Persistenz) geprüft, ohne dass ein Test
+# je den echten Sync gegen das echte HOME oder den echten opencode-Binary
+# auslösen kann.
+KEY_CHECK_DEPS = ("key_check", "read_key_check", "key_check_record", "get_key_check")
+KEY_SYNC_DEPS = (
+    "key_sync", "sync_key", "vault_sync", "sync_selected_key", "sync_vault_key",
+)
+KEY_SYNC_RESET_DEPS = (
+    "key_sync_reset", "sync_reset", "reset_key_sync", "vault_sync_reset",
+    "sync_selected_key_reset",
+)
+KEY_CHECK_FILE = "key_check.json"
+
+
+def _check_record(result, name="opencode", provider="opencode", reason="",
+                  checked_at="2026-12-18T10:00:00+00:00"):
+    """Ein Datensatz der Schlüsselprüfung im Datei-/Payloadformat."""
+    return {
+        "schema": 1,
+        "name": name,
+        "provider": provider,
+        "result": result,
+        "reason": reason,
+        "checked_at": checked_at,
+    }
+
+
+def _write_check_file(paths, record):
+    """Schreibt einen Prüfdatensatz in die Zustandsdatei (Rechte 0600)."""
+    target = Path(paths.state) / KEY_CHECK_FILE
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(record, ensure_ascii=False) + "\n", encoding="utf-8")
+    target.chmod(0o600)
+    return target
+
+
+def _read_check_file(paths):
+    """Liest die gespeicherte Prüfdatei als Dict (oder ``None``)."""
+    target = Path(paths.state) / KEY_CHECK_FILE
+    if not target.exists():
+        return None
+    return json.loads(target.read_text(encoding="utf-8"))
+
 
 class AuthResult(dict):
     """Attrappen-Ergebnis der Anmeldeliste im Layer-Format."""
@@ -171,6 +218,12 @@ def _deps(**overrides):
             "/usr/bin/" + str(name) if str(name) == "npm" else None
         ),
         "selected_model": lambda *a, **k: None,
+        # Hermetische Defaults für die Schlüsselprüfung: kein Datensatz und
+        # ein Sync, der nichts schreibt. Tests, die einen Datensatz bzw.
+        # eine Sync-Attrappe brauchen, überschreiben diese Einträge.
+        **{name: (lambda *a, **k: None) for name in KEY_CHECK_DEPS},
+        **{name: (lambda *a, **k: (True, "ok")) for name in KEY_SYNC_DEPS},
+        **{name: (lambda *a, **k: (True, "ok")) for name in KEY_SYNC_RESET_DEPS},
         # Deterministisch kein nutzerlokales Prefix: Bestandstests dürfen
         # keinen echten npm-Aufruf über die Standard-Abhängigkeit auslösen.
         "npm_prefix": lambda *a, **k: None,
@@ -204,7 +257,13 @@ class OpencodeFixture(unittest.TestCase):
         self.root = Path(self.tmp.name)
         (self.root / "home").mkdir()
         self.paths = _paths(self.root)
-        patcher = mock.patch.dict(os.environ, {"VIBE_KEYS_VAULT_KEY": VAULT_KEY})
+        # HOME zeigt auf das temporäre Profil: Selbst ein versehentlich
+        # erreichter echter Key-Sync schriebe auth.json nur hierher und
+        # nie in das echte Nutzerprofil.
+        patcher = mock.patch.dict(
+            os.environ,
+            {"VIBE_KEYS_VAULT_KEY": VAULT_KEY, "HOME": str(self.root / "home")},
+        )
         patcher.start()
         self.addCleanup(patcher.stop)
         self.addCleanup(self.tmp.cleanup)
@@ -236,6 +295,46 @@ class OpencodeFixture(unittest.TestCase):
         with self.assertRaises(Exception) as caught:
             self.action(name, body, **overrides)
         return _error_code(caught.exception)
+
+    def select_real_entry(self, name="opencode", provider="opencode"):
+        """Macht einen Eintrag im echten, isolierten Tresor zur Auswahl.
+
+        Tests der Schlüsselprüfung richten die Auswahl doppelt ein (echter
+        Tresor und ``vault_selected``-Attrappe), damit die Prüfung den
+        Eintrag findet, egal über welchen Pfad die Implementierung ihn
+        auflöst. Das Secret wird nie synchronisiert (Sync ist verrammelt).
+        """
+        selected = vibe_keys.selected_entry(self.paths.state)
+        if selected and selected.get("name") == name:
+            return selected
+        names = {entry.get("name") for entry in vibe_keys.list_entries(self.paths.state)}
+        if name not in names:
+            vibe_keys.add_entry(self.paths.state, name, provider, SECRET)
+        vibe_keys.select_entry(self.paths.state, name)
+        return vibe_keys.selected_entry(self.paths.state)
+
+    def key_check_overrides(self, run, sync=None, reset=None, entry=None):
+        """Tresor-/Sync-Attrappen für ``check_key`` mit geteilter Auswahl.
+
+        ``sync``/``reset`` werden unter allen plausiblen Abhängigkeitsnamen
+        und zusätzlich als ``vibe_keys.sync``/``sync_reset`` eingebracht
+        (siehe ``KEY_SYNC_DEPS``); der Aufrufer patcht die Modulattribute.
+        """
+        selected = entry or {
+            "name": "opencode", "provider": "opencode", "masked": "sk-***",
+        }
+        overrides = {
+            "run_command": run,
+            "vault_entries": lambda *a, **k: [dict(selected)],
+            "vault_selected": lambda *a, **k: dict(selected),
+        }
+        if sync is not None:
+            for dep_name in KEY_SYNC_DEPS:
+                overrides[dep_name] = sync
+        if reset is not None:
+            for dep_name in KEY_SYNC_RESET_DEPS:
+                overrides[dep_name] = reset
+        return overrides
 
 
 class ProbeStateTest(OpencodeFixture):
@@ -1582,6 +1681,543 @@ class WriteActionContractTest(OpencodeFixture):
             "Die Ausweichprüfung baute den GET-Zustand samt Probe")
 
 
+class KeyCheckActionTest(OpencodeFixture):
+    """Leichte Schlüsselprüfung: Zustimmung, Sync-Reihenfolge, Klassifikation.
+
+    Alle Läufe sind Attrappen: ``run_command`` wird nie echt ausgeführt,
+    der Sync ist verrammelt (injizierte Attrappe und gepatchtes
+    ``vibe_keys.sync``), und das HOME zeigt in den temporären Ordner.
+    """
+
+    def _recorders(self, events, run_result=(0, "OK"), run_error=None,
+                   sync_result=(True, "ok")):
+        """Sync-, Lauf- und Reset-Attrappen mit gemeinsamer Ereignisliste."""
+        def sync(*args, **kwargs):
+            events.append("sync")
+            return sync_result
+
+        def reset(*args, **kwargs):
+            events.append("reset")
+            return (True, "ok")
+
+        def run(*args, **kwargs):
+            events.append("run")
+            if run_error is not None:
+                raise run_error
+            return run_result
+
+        return Recorder(sync), Recorder(run), Recorder(reset)
+
+    def run_check_key(self, run, sync, reset, **overrides):
+        """``check_key`` mit verrammeltem Vault-Sync (kein echtes Schreiben)."""
+        with mock.patch.object(vibe_keys, "sync", sync), \
+                mock.patch.object(vibe_keys, "sync_reset", reset):
+            return self.action(
+                "check_key", {"action": "check_key", "consent": True}, **overrides
+            )
+
+    def test_check_key_requires_consent_and_touches_nothing(self):
+        """Ohne ausdrückliches ``consent: true`` kein Sync und kein Lauf.
+
+        Erwartung: stabiler Code ``consent_required`` für fehlende,
+        falsche und nicht-boolsche Zustimmung; weder Sync noch Lauf noch
+        Reset laufen, und es entsteht keine Prüfdatei.
+        """
+        self.select_real_entry()
+        for body in (
+            {"action": "check_key"},
+            {"action": "check_key", "consent": False},
+            {"action": "check_key", "consent": "true"},
+        ):
+            with self.subTest(body=body):
+                events = []
+                sync, run, reset = self._recorders(events)
+                overrides = self.key_check_overrides(run, sync, reset)
+                overrides.update(self.model_deps(SelectedModel(FREE_MODEL, "coder")))
+                with mock.patch.object(vibe_keys, "sync", sync), \
+                        mock.patch.object(vibe_keys, "sync_reset", reset):
+                    code = self.error_code("check_key", body, **overrides)
+                self.assertEqual("consent_required", code)
+                self.assertEqual([], events)
+                self.assertIsNone(_read_check_file(self.paths))
+
+    def test_check_key_without_a_selected_key_is_rejected_stably(self):
+        """Zustimmung ja, aber kein Tresoreintrag gewählt.
+
+        Erwartung: HTTP 400 mit dem stabilen Code ``no_selected_key``;
+        weder Sync noch Lauf werden versucht.
+        """
+        events = []
+        sync, run, reset = self._recorders(events)
+        overrides = self.key_check_overrides(run, sync, reset)
+        overrides.update({
+            "vault_selected": lambda *a, **k: None,
+            "vault_entries": lambda *a, **k: [],
+        })
+        overrides.update(self.model_deps(SelectedModel(FREE_MODEL, "coder")))
+        with mock.patch.object(vibe_keys, "sync", sync), \
+                mock.patch.object(vibe_keys, "sync_reset", reset):
+            with self.assertRaises(vibe_setup_opencode.SetupOpenCodeError) as caught:
+                self.action(
+                    "check_key", {"action": "check_key", "consent": True}, **overrides
+                )
+        self.assertEqual(400, caught.exception.status)
+        self.assertEqual("no_selected_key", _error_code(caught.exception))
+        self.assertEqual([], events)
+
+    def test_check_key_ok_syncs_before_the_run_and_resets_after_it(self):
+        """Erfolgspfad: Sync, dokumentierter Lauf (Timeout 60), Reset.
+
+        Vorbedingung: gewählter Tresoreintrag, gewähltes Modell desselben
+        Anbieters, Attrappen-Läufer mit Exit 0. Erwartung: die Ereignisse
+        laufen strikt als sync → run → reset, der Befehl ist die
+        dokumentierte Argumentliste ohne Shell, die Antwort ist schlank
+        (``refresh``, kein ``state``) und trägt den ``ok``-Datensatz; die
+        Datei ``key_check.json`` (0600) enthält denselben Datensatz ohne
+        Secret.
+        """
+        self.select_real_entry()
+        events = []
+        sync, run, reset = self._recorders(events, run_result=(0, "OK\n"))
+        overrides = self.key_check_overrides(run, sync, reset)
+        overrides.update(self.model_deps(SelectedModel(FREE_MODEL, "coder")))
+
+        result = self.run_check_key(run, sync, reset, **overrides)
+
+        self.assertEqual(["sync", "run", "reset"], events)
+        self.assertEqual(1, len(sync.calls))
+        self.assertEqual(1, len(reset.calls))
+        self.assertEqual(1, len(run.calls))
+        argv = list(run.calls[0][0][0])
+        self.assertEqual(
+            ["opencode", "run", "--standalone", "--auto", "--model", FREE_MODEL,
+             "Reply with OK."],
+            argv,
+        )
+        self.assertNotIn("shell", run.calls[0][1])
+        timeout = (
+            run.calls[0][1].get("timeout")
+            if run.calls[0][1]
+            else (run.calls[0][0][1] if len(run.calls[0][0]) > 1 else None)
+        )
+        self.assertEqual(60, timeout)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual("check_key", result["action"])
+        self.assertIs(True, result.get("refresh"))
+        self.assertNotIn("state", result)
+        self.assertTrue(result["message"])
+        check = result["check"]
+        self.assertEqual(1, check["schema"])
+        self.assertEqual("opencode", check["name"])
+        self.assertEqual("opencode", check["provider"])
+        self.assertEqual("ok", check["result"])
+        self.assertIn(check["reason"], ("", "ok"))
+        self.assertIsInstance(check["checked_at"], str)
+        self.assertTrue(check["checked_at"])
+        self.assertNotIn(SECRET, json.dumps(result, ensure_ascii=False))
+
+        target = Path(self.paths.state) / KEY_CHECK_FILE
+        self.assertTrue(target.exists())
+        self.assertEqual(0o600, target.stat().st_mode & 0o777)
+        stored = _read_check_file(self.paths)
+        for field in ("schema", "name", "provider", "result", "reason", "checked_at"):
+            self.assertEqual(check[field], stored[field], field)
+        self.assertNotIn(SECRET, target.read_text(encoding="utf-8"))
+
+    def test_check_key_classifies_rejected_and_unchecked_outcomes(self):
+        """Auth-Fehler → ``rejected``; alles Übrige → ``unchecked``.
+
+        Erwartung je Fall: Ergebnis und Grund wie in der Tabelle, Sync vor
+        und Reset nach dem Lauf, Datensatz in Antwort und Datei identisch,
+        kein Secret irgendwo.
+        """
+        self.select_real_entry()
+        cases = (
+            ("auth", 1, "401 Unauthorized: api key rejected",
+             "rejected", "auth_error"),
+            ("timeout", 124, "", "unchecked", "timeout"),
+            ("network", 1, "network connection failed: offline (dns)",
+             "unchecked", "network_error"),
+            ("model", 1, "model not found", "unchecked", "model_error"),
+            ("unknown", 1, "boom", "unchecked", "unknown_error"),
+        )
+        for label, code, output, expected, reason in cases:
+            with self.subTest(label=label):
+                Path(self.paths.state, KEY_CHECK_FILE).unlink(missing_ok=True)
+                events = []
+                sync, run, reset = self._recorders(
+                    events, run_result=(code, output)
+                )
+                overrides = self.key_check_overrides(run, sync, reset)
+                overrides.update(
+                    self.model_deps(SelectedModel(FREE_MODEL, "coder"))
+                )
+
+                result = self.run_check_key(run, sync, reset, **overrides)
+
+                self.assertEqual(["sync", "run", "reset"], events, label)
+                self.assertIs(True, result.get("refresh"))
+                self.assertNotIn("state", result)
+                check = result["check"]
+                self.assertEqual(expected, check["result"], label)
+                self.assertEqual(reason, check["reason"], label)
+                self.assertEqual("opencode", check["name"], label)
+                self.assertEqual("opencode", check["provider"], label)
+                stored = _read_check_file(self.paths)
+                self.assertIsNotNone(stored, label)
+                self.assertEqual(expected, stored["result"], label)
+                self.assertEqual(reason, stored["reason"], label)
+                self.assertNotIn(SECRET, json.dumps(result, ensure_ascii=False))
+                self.assertNotIn(
+                    SECRET,
+                    Path(self.paths.state, KEY_CHECK_FILE).read_text(
+                        encoding="utf-8"
+                    ),
+                )
+
+    def test_check_key_without_a_usable_model_is_unchecked_no_model(self):
+        """Kein Modell des Schlüssel-Anbieters → ``unchecked``/``no_model``.
+
+        Vorbedingung: nur ein fremdes Modell ist verfügbar und gewählt.
+        Erwartung: kein Lauf, aber ein persistierter ``unchecked``-
+        Datensatz mit Grund ``no_model`` statt eines HTTP-Fehlers.
+        """
+        self.select_real_entry(provider="opencode")
+        events = []
+        sync, run, reset = self._recorders(events)
+        overrides = self.key_check_overrides(run, sync, reset)
+        overrides.update({
+            "auth_list": lambda *a, **k: AuthResult([]),
+            "models_state": lambda *a, **k: _models_state(
+                [FOREIGN_MODEL], {FOREIGN_MODEL: _detail(anbieter="openai")}
+            ),
+            "selected_model": lambda *a, **k: SelectedModel(FOREIGN_MODEL, "coder"),
+        })
+
+        result = self.run_check_key(run, sync, reset, **overrides)
+
+        self.assertEqual([], run.calls)
+        self.assertEqual("unchecked", result["check"]["result"])
+        self.assertEqual("no_model", result["check"]["reason"])
+        stored = _read_check_file(self.paths)
+        self.assertEqual("unchecked", stored["result"])
+        self.assertEqual("no_model", stored["reason"])
+
+    def test_check_key_falls_back_to_the_first_usable_model_of_the_key_provider(self):
+        """Fremdes/fehlendes Wahlmodell → erstes nutzbares Modell des Anbieters.
+
+        Erwartung: Der Lauf nutzt das erste nutzbare Modell des
+        Schlüssel-Anbieters aus der Modellliste (Listenreihenfolge), nie
+        das fremde gewählte Modell und nie ein unbrauchbares.
+        """
+        self.select_real_entry()
+        scenarios = (
+            ("foreign selection",
+             SelectedModel(FOREIGN_MODEL, "coder"),
+             [FOREIGN_MODEL, FREE_MODEL], FREE_MODEL),
+            ("no selection, first usable wins",
+             None, [PAID_MODEL, FREE_MODEL], PAID_MODEL),
+        )
+        for label, selected, model_ids, expected_model in scenarios:
+            with self.subTest(label=label):
+                Path(self.paths.state, KEY_CHECK_FILE).unlink(missing_ok=True)
+                events = []
+                sync, run, reset = self._recorders(events)
+                info = {
+                    FREE_MODEL: _detail(preis="frei"),
+                    PAID_MODEL: _detail(preis="bezahlt"),
+                    FOREIGN_MODEL: _detail(anbieter="openai"),
+                }
+                overrides = self.key_check_overrides(run, sync, reset)
+                overrides.update({
+                    "auth_list": lambda *a, **k: AuthResult([]),
+                    "models_state": lambda *a, **k: _models_state(model_ids, info),
+                    "selected_model": lambda *a, **k: selected,
+                })
+
+                result = self.run_check_key(run, sync, reset, **overrides)
+
+                self.assertEqual("ok", result["check"]["result"], label)
+                self.assertEqual(1, len(run.calls), label)
+                argv = list(run.calls[0][0][0])
+                self.assertEqual(expected_model, argv[argv.index("--model") + 1], label)
+
+    def test_check_key_sync_failure_is_unchecked_without_a_run(self):
+        """Sync-Fehler (``(False, Grund)``) → ``unchecked``, kein HTTP-Fehler.
+
+        Erwartung: Der Läufer wird nicht gestartet, das Ergebnis ist
+        ``unchecked`` mit einem nicht leeren, auf den Sync weisenden Grund
+        in Antwort und Datei.
+        """
+        self.select_real_entry()
+        events = []
+        sync, run, reset = self._recorders(
+            events, sync_result=(False, "sync boom")
+        )
+        overrides = self.key_check_overrides(run, sync, reset)
+        overrides.update(self.model_deps(SelectedModel(FREE_MODEL, "coder")))
+
+        result = self.run_check_key(run, sync, reset, **overrides)
+
+        self.assertNotIn("run", events)
+        self.assertEqual([], run.calls)
+        self.assertEqual("unchecked", result["check"]["result"])
+        self.assertTrue(result["check"]["reason"])
+        self.assertIn("sync", result["check"]["reason"].lower())
+        stored = _read_check_file(self.paths)
+        self.assertEqual("unchecked", stored["result"])
+        self.assertEqual(result["check"]["reason"], stored["reason"])
+
+    def test_check_key_resets_the_sync_even_when_the_run_raises(self):
+        """Wirft der Läufer, zählt das als ``unknown_error`` – mit Reset.
+
+        Erwartung: kein HTTP-Fehler, Ergebnis ``unchecked``/``unknown_error``
+        und die Ereignisse trotzdem sync → run → reset (Least Privilege:
+        das synchronisierte Credential bleibt nicht liegen).
+        """
+        self.select_real_entry()
+        events = []
+        sync, run, reset = self._recorders(
+            events, run_error=RuntimeError("boom")
+        )
+        overrides = self.key_check_overrides(run, sync, reset)
+        overrides.update(self.model_deps(SelectedModel(FREE_MODEL, "coder")))
+
+        result = self.run_check_key(run, sync, reset, **overrides)
+
+        self.assertEqual(["sync", "run", "reset"], events)
+        self.assertEqual("unchecked", result["check"]["result"])
+        self.assertEqual("unknown_error", result["check"]["reason"])
+
+    def test_check_key_default_sync_wiring_uses_the_vault_sync(self):
+        """Ohne injizierten Sync ruft der Default ``vibe_keys.sync``.
+
+        Erwartung: Mit nur gepatchtem ``vibe_keys.sync``/``sync_reset``
+        (keine Sync-Abhängigkeit in den Deps) laufen sync → run → reset
+        über genau diese Modul-Funktionen.
+        """
+        self.select_real_entry()
+        events = []
+        sync, run, reset = self._recorders(events)
+        overrides = self.key_check_overrides(run)
+        for dep_name in KEY_SYNC_DEPS + KEY_SYNC_RESET_DEPS:
+            overrides[dep_name] = None  # entfernt die Attrappe aus _deps
+        overrides.update(self.model_deps(SelectedModel(FREE_MODEL, "coder")))
+
+        result = self.run_check_key(run, sync, reset, **overrides)
+
+        self.assertEqual(["sync", "run", "reset"], events)
+        self.assertEqual(1, len(sync.calls))
+        self.assertEqual(1, len(reset.calls))
+        self.assertEqual("ok", result["check"]["result"])
+
+
+class KeyCheckGatingTest(OpencodeFixture):
+    """``state()`` zählt einen Tresor-Anbieter nur nach bestandener Prüfung.
+
+    Ein Datensatz gilt nur für den aktuell gewählten Tresoreintrag bei
+    Quelle ``vault``. ``ok`` verbindet wie bisher; ``pending``,
+    ``rejected`` und ``unchecked`` lassen den Anbieter unverbunden
+    (Zustand D); ohne Datensatz bleibt das heutige Verhalten unverändert.
+    """
+
+    ENTRY = {"id": "key-1", "name": "opencode", "provider": "opencode",
+             "created": "2026-01-01", "masked": "sk-***"}
+
+    def gated_state(self, record, selected=True, auth=(), real=False):
+        """Zustand mit injiziertem und zugleich abgelegtem Prüfdatensatz."""
+        if real and selected:
+            self.select_real_entry()
+        target = Path(self.paths.state) / KEY_CHECK_FILE
+        if record is None:
+            target.unlink(missing_ok=True)
+        else:
+            _write_check_file(self.paths, record)
+
+        def reader(*args, _record=record, **kwargs):
+            return dict(_record) if _record else None
+
+        overrides = {"auth_list": lambda *a, **k: AuthResult(list(auth))}
+        for dep_name in KEY_CHECK_DEPS:
+            overrides[dep_name] = reader
+        if selected:
+            overrides.update({
+                "vault_entries": lambda *a, **k: [dict(self.ENTRY)],
+                "vault_selected": lambda *a, **k: dict(self.ENTRY),
+            })
+        else:
+            overrides.update({
+                "vault_entries": lambda *a, **k: [],
+                "vault_selected": lambda *a, **k: None,
+            })
+        return self.state(**overrides)
+
+    def provider_row(self, result, provider="opencode"):
+        return {row["id"]: row for row in result["access"]["providers"]}[provider]
+
+    def test_rejected_unchecked_and_pending_records_block_the_provider(self):
+        """``rejected``/``unchecked``/``pending`` → Zustand D, nicht verbunden.
+
+        Erwartung je Ergebnis: ``access.connected`` ist falsch, der
+        Anbieter und sein Katalogeintrag sind als nicht verbunden
+        markiert, und ``access.check`` trägt den Datensatz in der Antwort.
+        """
+        cases = (
+            ("rejected", "auth_error"),
+            ("unchecked", "network_error"),
+            ("pending", ""),
+        )
+        for result_value, reason in cases:
+            with self.subTest(result=result_value):
+                record = _check_record(result_value, reason=reason)
+                result = self.gated_state(record, real=True)
+
+                self.assertEqual("D", result["state"], result_value)
+                self.assertEqual("access_missing", result["state_code"])
+                self.assertFalse(result["access"]["connected"], result_value)
+                self.assertFalse(self.provider_row(result)["connected"], result_value)
+                catalog = {row["id"]: row for row in result["access"]["catalog"]}
+                self.assertFalse(catalog["opencode"]["connected"], result_value)
+                check = result["access"]["check"]
+                self.assertIsNotNone(check, result_value)
+                for field in ("schema", "name", "provider", "result", "reason",
+                              "checked_at"):
+                    self.assertEqual(record[field], check[field], field)
+
+    def test_ok_record_connects_the_vault_provider(self):
+        """``ok`` → Zustand F und verbunden, wie vor der Prüfung."""
+        record = _check_record("ok")
+        result = self.gated_state(record, real=True)
+
+        self.assertEqual("F", result["state"])
+        self.assertTrue(result["access"]["connected"])
+        self.assertTrue(self.provider_row(result)["connected"])
+        self.assertEqual("ok", result["access"]["check"]["result"])
+
+    def test_without_a_record_the_vault_provider_stays_connected(self):
+        """Kein Datensatz → unverändertes heutiges Verhalten (F, ``check`` null)."""
+        result = self.gated_state(None, real=True)
+
+        self.assertEqual("F", result["state"])
+        self.assertTrue(result["access"]["connected"])
+        self.assertIsNone(result["access"]["check"])
+
+    def test_a_record_for_another_key_is_ignored(self):
+        """Fremder Datensatz (anderer Name oder Anbieter) zählt nicht.
+
+        Erwartung: wie ohne Datensatz – verbunden, Zustand F und
+        ``access.check`` ist ``null`` statt des fremden Datensatzes.
+        """
+        cases = (
+            ("other name", _check_record("rejected", name="other", reason="auth_error")),
+            ("other provider",
+             _check_record("rejected", provider="anthropic", reason="auth_error")),
+        )
+        for label, record in cases:
+            with self.subTest(label=label):
+                result = self.gated_state(record, real=True)
+                self.assertEqual("F", result["state"], label)
+                self.assertTrue(result["access"]["connected"], label)
+                self.assertIsNone(result["access"]["check"], label)
+
+    def test_a_record_is_ignored_when_the_source_is_not_the_vault(self):
+        """OAuth-Quelle (kein Tresoreintrag gewählt) → Datensatz ignoriert.
+
+        Erwartung: Die Anmeldung verbindet wie bisher (F, Quelle
+        ``opencode``) und ``access.check`` bleibt ``null``.
+        """
+        record = _check_record("rejected", reason="auth_error")
+        result = self.gated_state(record, selected=False, auth=["opencode"])
+
+        self.assertEqual("F", result["state"])
+        self.assertEqual("opencode", result["access"]["source"])
+        self.assertTrue(result["access"]["connected"])
+        self.assertIsNone(result["access"]["check"])
+
+    def test_check_payload_never_carries_a_secret(self):
+        """Der Datensatz in der Antwort enthält keine Geheimnis-Felder."""
+        record = _check_record("rejected", reason="auth_error")
+        result = self.gated_state(record, real=True)
+
+        self.assertNotIn(SECRET, json.dumps(result, ensure_ascii=False))
+        check = result["access"]["check"]
+        self.assertTrue(
+            {"secret", "key", "token", "password"}.isdisjoint(check), check
+        )
+
+
+class PendingInvalidationTest(OpencodeFixture):
+    """``add_key``/``select_key`` setzen den Datensatz auf ``pending`` zurück."""
+
+    def test_add_key_overwrites_an_ok_record_with_pending(self):
+        """Vorbedingung: gespeicherte ``ok``-Prüfung für denselben Anbieter.
+
+        Aktion: ``add_key`` gegen den echten isolierten Tresor. Erwartung:
+        Die Datei trägt jetzt ``pending`` für den neuen Eintrag (ohne
+        Secret), und der Zustand zeigt den Anbieter als nicht verbunden
+        (D) mit ``access.check.result == pending``.
+        """
+        _write_check_file(self.paths, _check_record("ok"))
+
+        result = self.action(
+            "add_key",
+            {"action": "add_key", "provider": "opencode", "secret": SECRET},
+            vault_key=None, vault_entries=None, vault_selected=None,
+        )
+
+        self.assertTrue(result["ok"])
+        stored = _read_check_file(self.paths)
+        self.assertEqual("pending", stored["result"])
+        self.assertEqual("opencode", stored["name"])
+        self.assertEqual("opencode", stored["provider"])
+        self.assertNotIn(SECRET, json.dumps(stored, ensure_ascii=False))
+
+        fresh = self.state(
+            vault_key=None, vault_entries=None, vault_selected=None,
+            auth_list=lambda *a, **k: AuthResult([]),
+        )
+        self.assertEqual("D", fresh["state"])
+        self.assertFalse(fresh["access"]["connected"])
+        self.assertEqual("pending", fresh["access"]["check"]["result"])
+
+    def test_select_key_overwrites_an_ok_record_with_pending(self):
+        """Jede Auswahl invalidiert die frühere Prüfung – auch dieselbe.
+
+        Aktion: ``select_key`` auf einen anderen Eintrag und danach erneut
+        auf denselben Eintrag. Erwartung: In beiden Fällen steht in der
+        Datei ``pending`` mit Name und Anbieter des nun gewählten
+        Eintrags.
+        """
+        vibe_keys.add_entry(self.paths.state, "opencode", "opencode", SECRET)
+        vibe_keys.add_entry(self.paths.state, "other-key", "anthropic", SECRET)
+        vibe_keys.select_entry(self.paths.state, "opencode")
+        real_vault = {
+            "vault_key": None, "vault_entries": None, "vault_selected": None,
+        }
+
+        _write_check_file(self.paths, _check_record("ok"))
+        self.action(
+            "select_key", {"action": "select_key", "name": "other-key"}, **real_vault
+        )
+        stored = _read_check_file(self.paths)
+        self.assertEqual("pending", stored["result"])
+        self.assertEqual("other-key", stored["name"])
+        self.assertEqual("anthropic", stored["provider"])
+
+        _write_check_file(
+            self.paths,
+            _check_record("ok", name="other-key", provider="anthropic"),
+        )
+        self.action(
+            "select_key", {"action": "select_key", "name": "other-key"}, **real_vault
+        )
+        stored = _read_check_file(self.paths)
+        self.assertEqual("pending", stored["result"])
+        self.assertEqual("other-key", stored["name"])
+        self.assertEqual("anthropic", stored["provider"])
+
+
 class ProviderCatalogTest(OpencodeFixture):
     """Anbieter-Katalog: Merge aus OpenCode-Cache und eingebettetem Fallback.
 
@@ -1864,6 +2500,7 @@ class SecretTest(OpencodeFixture):
             ("add_key", {"action": "add_key", "provider": "opencode",
                          "secret": SECRET}),
             ("select_key", {"action": "select_key", "name": "opencode"}),
+            ("check_key", {"action": "check_key", "consent": True}),
             ("test_auth", {"action": "test_auth"}),
             ("test_request", {"action": "test_request", "consent": True}),
         ]
@@ -1873,6 +2510,13 @@ class SecretTest(OpencodeFixture):
                 deps.update({
                     "auth_list": lambda *a, **k: AuthResult(["opencode"], output=auth_output),
                     "run_command": run,
+                    # Echter isolierter Tresor statt Attrappe: Die Prüfung
+                    # und das Pending-Schreiben lösen die Auswahl über den
+                    # Tresor auf; die Attrappen-Auswahl (None) passte nur,
+                    # solange keine Aktion sie brauchte.
+                    "vault_key": None,
+                    "vault_entries": None,
+                    "vault_selected": None,
                     "install": Recorder({"harness": "opencode", "code": 0,
                                          "output": "added 1 package",
                                          "probe": _probe()}),

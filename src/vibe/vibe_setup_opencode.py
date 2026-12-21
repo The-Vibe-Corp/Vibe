@@ -4,7 +4,7 @@
 Dieses Modul berechnet den Zustandsautomaten A–F (plus X für eine ungültige
 Harness-Auswahl) für den OpenCode-Schritt und führt die zugehörigen
 Schreibaktionen aus. Es macht keinen Modellaufruf, außer wenn ``test_request``
-ausdrücklich mit Zustimmung angefordert wird.
+oder ``check_key`` ausdrücklich mit Zustimmung angefordert werden.
 
 Sicherheit:
 
@@ -21,7 +21,8 @@ Nutzerkonfiguration laufen. ``deps`` darf folgende Schlüssel überschreiben:
 ``harness_selection()``, ``selected_model()``, ``install(name)``,
 ``install_local(name)``, ``run_command(argv, timeout)``,
 ``apply_model(model, names)``,
-``add_entry(name, provider, secret)``, ``select_entry(name)`` und
+``add_entry(name, provider, secret)``, ``select_entry(name)``,
+``key_sync(state_dir, harness)``, ``key_sync_reset(state_dir, harness)`` und
 ``provider_catalog()``.
 
 Der Anbieterkatalog kommt aus :mod:`vibe_providers`: Er liest den lokalen
@@ -30,10 +31,12 @@ Fallback. Ohne Cache bleibt der Fallback aktiv; es gibt dabei keinen Netz-,
 Prozess- oder Schreibzugriff.
 """
 
+import datetime
 import json
 import os
 import re
 import shutil
+from pathlib import Path
 
 from vibe import (
     vibe_agents,
@@ -54,6 +57,9 @@ OUTPUT_LIMIT = 4000
 AUTH_TIMEOUT = 10
 TEST_TIMEOUT = 60
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+KEY_CHECK_FILE = "key_check.json"
+KEY_CHECK_SCHEMA = 1
+KEY_CHECK_RESULTS = ("pending", "ok", "rejected", "unchecked")
 MODEL_RE = re.compile(r"^model:[ \t]*(\S+)", re.M)
 AUTH_COMMAND = ("auth", "list", "--standalone", "--format", "json")
 TEST_PROMPT = "Reply with OK."
@@ -417,7 +423,90 @@ def _resolve_deps(paths, overrides=None):
     )
     deps.setdefault("select_entry", lambda name: vibe_keys.select_entry(paths.state, name))
     deps.setdefault("apply_model", _apply_model_default(paths))
+    # GH-373: Nur die leichte Schlüsselprüfung synchronisiert den gewählten
+    # Tresoreintrag vor dem Lauf und räumt ihn danach wieder auf.
+    deps.setdefault("key_sync", lambda state_dir, harness: vibe_keys.sync(state_dir, harness))
+    deps.setdefault(
+        "key_sync_reset",
+        lambda state_dir, harness: vibe_keys.sync_reset(state_dir, harness),
+    )
     return deps
+
+
+def _now_iso():
+    """Zeitstempel der Schlüsselprüfung; ohne Geheimnis oder Umgebungsdaten."""
+    return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+
+def _key_check_record(name, provider, result, reason=""):
+    """Baut den öffentlichen Prüfdatensatz ohne Schlüssel oder Chiffrat."""
+    return {
+        "schema": KEY_CHECK_SCHEMA,
+        "name": _text(name),
+        "provider": _text(provider),
+        "result": _text(result),
+        "reason": _text(reason),
+        "checked_at": _now_iso(),
+    }
+
+
+def _read_key_check(paths):
+    """Liest den letzten Prüfstand; fehlende oder defekte Dateien gelten leer."""
+    target = Path(paths.state) / KEY_CHECK_FILE
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("schema") != KEY_CHECK_SCHEMA:
+        return None
+    result = _text(data.get("result"))
+    name = _text(data.get("name"))
+    provider = _text(data.get("provider"))
+    if result not in KEY_CHECK_RESULTS or not name or not provider:
+        return None
+    return {
+        "schema": KEY_CHECK_SCHEMA,
+        "name": name,
+        "provider": provider,
+        "result": result,
+        "reason": _text(data.get("reason")),
+        "checked_at": _text(data.get("checked_at")),
+    }
+
+
+def _write_key_check(paths, record):
+    """Speichert den Prüfstand atomar mit Rechten 0600 im Zustandsordner."""
+    vibe_keys._write_private_json(Path(paths.state) / KEY_CHECK_FILE, record)
+
+
+def _write_key_check_pending(paths, name, provider):
+    """Speichert das ``pending``-Prüfergebnis für den Schlüssel."""
+    _write_key_check(paths, _key_check_record(name, provider, "pending"))
+
+
+def _write_key_check_pending_for_selected(paths, resolved_deps, name="", provider=""):
+    """Schreibt das ``pending``-Prüfergebnis für einen Tresoreintrag.
+
+    Ohne ``name`` und ``provider`` gilt der aktuell gewählte Tresoreintrag.
+    """
+    if not (name and provider):
+        selected = None
+        try:
+            raw = _call(resolved_deps["vault_selected"])
+            if isinstance(raw, dict):
+                selected = raw
+        except Exception:  # pylint: disable=broad-exception-caught
+            selected = None
+        if selected is None:
+            try:
+                selected = vibe_keys.selected_entry(paths.state)
+            except Exception:  # pylint: disable=broad-exception-caught
+                selected = None
+        if isinstance(selected, dict):
+            name = _text(selected.get("name"))
+            provider = _text(selected.get("provider"))
+    if name and provider:
+        _write_key_check_pending(paths, _text(name), _text(provider))
 
 
 # ---------- GET-Zustand ----------
@@ -631,7 +720,7 @@ def _connected_providers(auth, vault):
     return connected
 
 
-def _access_view(auth, vault, models_state, catalog):
+def _access_view(auth, vault, models_state, catalog, key_check=None):
     """Anbieter, Katalog und Zugangsquelle ohne Geheimnisse."""
     auth_providers = _auth_providers(auth)
     selected = vault.get("selected")
@@ -655,7 +744,29 @@ def _access_view(auth, vault, models_state, catalog):
     for provider in model_providers:
         add(provider)
 
+    if selected and vault.get("available"):
+        source = "vault"
+    elif auth_providers:
+        source = "opencode"
+    else:
+        source = "none"
+
+    # GH-373: Der Prüfstand gilt nur für den aktuell gewählten Tresoreintrag
+    # bei Quelle ``vault``. Ohne passenden Datensatz bleibt das bisherige
+    # Verhalten unverändert; ein nicht bestandener Datensatz trennt den
+    # Tresor-Anbieter vom Zugang (Zustand D).
+    matching_check = None
     connected = _connected_providers(auth, vault)
+    if source == "vault" and isinstance(key_check, dict) and isinstance(selected, dict):
+        if (
+            _text(key_check.get("name")) == _text(selected.get("name"))
+            and _text(key_check.get("provider")) == _text(selected.get("provider"))
+        ):
+            matching_check = dict(key_check)
+            if matching_check.get("result") != "ok":
+                # Der gewählte Tresoreintrag gilt erst nach bestandener
+                # Prüfung als verbunden; Modellzeilen folgen dieser Menge.
+                connected.discard(vault_provider)
 
     catalog_rows = _catalog_rows(catalog, ids, connected)
     labels = {row["id"]: row["name"] for row in catalog_rows}
@@ -676,13 +787,6 @@ def _access_view(auth, vault, models_state, catalog):
             }
         )
 
-    if selected and vault.get("available"):
-        source = "vault"
-    elif auth_providers:
-        source = "opencode"
-    else:
-        source = "none"
-
     return {
         "connected": bool(connected),
         "providers": rows,
@@ -691,6 +795,7 @@ def _access_view(auth, vault, models_state, catalog):
         "source": source,
         "selected_key": dict(selected) if isinstance(selected, dict) else None,
         "auth_error": _short(auth.get("error")),
+        "check": matching_check,
     }
 
 
@@ -814,8 +919,9 @@ def state(paths=None, deps=None):
     vault = _vault_view(resolved_deps)
     models_state = _read_models_state(resolved_deps)
     catalog = _read_catalog(resolved_deps)
+    key_check = _read_key_check(resolved)
 
-    access = _access_view(auth, vault, models_state, catalog)
+    access = _access_view(auth, vault, models_state, catalog, key_check)
     connected = {row["id"] for row in access["providers"] if row.get("connected")}
     models = _models_view(models_state, connected)
 
@@ -1090,6 +1196,9 @@ def _action_add_key(paths, resolved_deps, body):
         raise SetupOpenCodeError(
             400, "key_error", "Der Schlüssel konnte nicht gespeichert werden."
         ) from error
+    # GH-373: Ein neu gespeicherter Schlüssel ist bis zur nächsten Prüfung
+    # ausdrücklich ``pending`` und gilt nicht schon als verbunden.
+    _write_key_check_pending_for_selected(paths, resolved_deps, name, provider)
     return _write_success(
         "add_key",
         "Schlüssel gespeichert und ausgewählt.",
@@ -1125,6 +1234,9 @@ def _action_select_key(paths, resolved_deps, body):
         _call(resolved_deps["select_entry"], name)
     except Exception as error:  # pylint: disable=broad-exception-caught
         raise SetupOpenCodeError(400, "unknown_key", "Diesen Schlüssel gibt es nicht.") from error
+    # GH-373: Auch die erneute Auswahl desselben Eintrags verwirft das alte
+    # Prüfergebnis und startet mit ``pending``.
+    _write_key_check_pending_for_selected(paths, resolved_deps)
     return _write_success("select_key", "Schlüssel ausgewählt.")
 
 
@@ -1236,17 +1348,31 @@ TEST_MESSAGES = {
 }
 
 
+def _run_argv(model):
+    """Baut den argv für den ``opencode run``-Probe (Modell und Testprompt)."""
+    return [HARNESS_ID, "run", "--standalone", "--auto", "--model", model, TEST_PROMPT]
+
+
+def _run_opencode_probe(deps, model, timeout=TEST_TIMEOUT):
+    """Führt den ``opencode run``-Probe für das Modell aus.
+
+    Baut den argv über ``_run_argv``; ein ausgeführter Runner-Fehler wird
+    als ``(1, str(error))`` gemeldet.
+    """
+    argv = _run_argv(model)
+    try:
+        return _call(deps["run_command"], argv, timeout)
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        return 1, str(error)
+
+
 def _action_test_request(paths, resolved_deps, body):
     _require_consent(body)
     current = state(paths, resolved_deps)
     model = current["model"]["selected"]
     if not model:
         raise SetupOpenCodeError(400, "model_missing", "Es ist kein Modell ausgewählt.")
-    argv = [HARNESS_ID, "run", "--standalone", "--auto", "--model", model, TEST_PROMPT]
-    try:
-        code, output = _call(resolved_deps["run_command"], argv, TEST_TIMEOUT)
-    except Exception as error:  # pylint: disable=broad-exception-caught
-        code, output = 1, str(error)
+    code, output = _run_opencode_probe(resolved_deps, model, TEST_TIMEOUT)
     result = _classify_test(code, output)
     return _success(
         "test_request",
@@ -1255,6 +1381,124 @@ def _action_test_request(paths, resolved_deps, body):
         TEST_MESSAGES[result],
         {"result": result, "output": _short(output, OUTPUT_LIMIT)},
     )
+
+
+def _check_key_model(resolved_deps, vault, provider):
+    """Wählt das erste nutzbare Modell des Schlüssel-Anbieters.
+
+    Bevorzugt wird das aktuell gewählte Modell, sofern es zum Anbieter des
+    Tresoreintrags gehört und nutzbar ist; sonst gilt die Listenreihenfolge
+    der nutzbaren Modelle desselben Anbieters.
+    """
+    auth = _read_auth(resolved_deps)
+    models_state = _read_models_state(resolved_deps)
+    connected = _connected_providers(auth, vault)
+    rows = _models_view(models_state, connected)
+    try:
+        selected = _call(resolved_deps["selected_model"])
+    except Exception:  # pylint: disable=broad-exception-caught
+        selected = None
+    selected_id = (
+        _text(selected.get("selected")) if isinstance(selected, dict) else ""
+    )
+    for row in rows:
+        if (
+            row.get("usable")
+            and row.get("provider") == provider
+            and row.get("id") == selected_id
+        ):
+            return row["id"]
+    for row in rows:
+        if row.get("usable") and row.get("provider") == provider:
+            return row["id"]
+    return ""
+
+
+def _normalize_sync_result(sync_result):
+    """Normalisiert das Ergebnis von ``key_sync`` (Tupel oder bool)."""
+    if isinstance(sync_result, tuple):
+        ok = bool(sync_result[0]) if sync_result else False
+        detail = _text(sync_result[1]) if len(sync_result) > 1 else ""
+        return ok, detail
+    return bool(sync_result), ""
+
+
+def _action_check_key(paths, resolved_deps, body):
+    """Leichtgewichtige Schlüsselprüfung für die automatische Kontrolle.
+
+    Ablauf mit ausdrücklicher Zustimmung: ausgewählten Tresoreintrag
+    auflösen, Sync vor dem kurzen Lauf, Lauf ``opencode run`` mit Timeout 60
+    und anschließend immer das Aufräumen des Syncs. Jeder Ausgang wird als
+    ``ok``, ``rejected`` oder ``unchecked`` ohne Geheimnis gespeichert.
+    """
+    _require_consent(body)
+    vault = _vault_view(resolved_deps)
+    selected = vault.get("selected")
+    if not isinstance(selected, dict):
+        selected = {}
+    name = _text(selected.get("name"))
+    provider = _text(selected.get("provider"))
+    if not name or not provider:
+        raise SetupOpenCodeError(
+            400, "no_selected_key", "Es ist kein Tresorschlüssel ausgewählt."
+        )
+
+    model = _check_key_model(resolved_deps, vault, provider)
+    if not model:
+        record = _key_check_record(name, provider, "unchecked", "no_model")
+        _write_key_check(paths, record)
+        return _write_success(
+            "check_key",
+            "Kein passendes Modell für die Prüfung; der Schlüssel wurde nicht geprüft.",
+            {"check": record},
+        )
+
+    try:
+        sync_result = _call(resolved_deps["key_sync"], paths.state, HARNESS_ID)
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        sync_result = (False, str(error))
+    sync_ok, sync_detail = _normalize_sync_result(sync_result)
+    if not sync_ok:
+        reason = "sync_error"
+        detail = _short(sync_detail, 160)
+        if detail:
+            reason += ": " + detail
+        record = _key_check_record(name, provider, "unchecked", reason)
+        _write_key_check(paths, record)
+        return _write_success(
+            "check_key",
+            "Der Schlüssel konnte nicht synchronisiert werden und wurde nicht geprüft.",
+            {"check": record},
+        )
+
+    try:
+        run_result = _run_opencode_probe(resolved_deps, model, TEST_TIMEOUT)
+        if isinstance(run_result, tuple) and len(run_result) >= 2:
+            code, output = run_result[0], run_result[1]
+        else:
+            code, output = 1, str(run_result)
+        classification = _classify_test(code, output)
+    finally:
+        try:
+            _call(resolved_deps["key_sync_reset"], paths.state, HARNESS_ID)
+        except Exception:  # pylint: disable=broad-exception-caught
+            pass
+
+    if classification == "ok":
+        result_value = "ok"
+        reason = ""
+        message = "Der Schlüssel wurde geprüft und ist gültig."
+    elif classification == "auth_error":
+        result_value = "rejected"
+        reason = "auth_error"
+        message = "Der Schlüssel wurde abgelehnt."
+    else:
+        result_value = "unchecked"
+        reason = classification
+        message = "Der Schlüssel konnte nicht geprüft werden."
+    record = _key_check_record(name, provider, result_value, reason)
+    _write_key_check(paths, record)
+    return _write_success("check_key", message, {"check": record})
 
 
 _ACTIONS = {
@@ -1266,6 +1510,7 @@ _ACTIONS = {
     "select_model": _action_select_model,
     "test_auth": _action_test_auth,
     "test_request": _action_test_request,
+    "check_key": _action_check_key,
 }
 
 

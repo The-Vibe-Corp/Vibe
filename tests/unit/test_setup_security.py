@@ -367,6 +367,26 @@ class ApplySandboxDefaultTest(unittest.TestCase):
     def stored_values(self):
         return vibe_storage.read_env_file(str(self.env_file))
 
+    def install_platform(self, available):
+        """Simuliert die Plattformlage; der Host hat echtes bubblewrap."""
+
+        def platform_state(*_args, **_kwargs):
+            return {
+                "system": "Linux",
+                "wsl": False,
+                "available": available,
+                "bwrap": "/usr/bin/bwrap" if available else None,
+                "state": "linux_bwrap" if available else "linux_no_bwrap",
+            }
+
+        patcher = mock.patch.object(
+            vibe_sandbox, "platform_state", side_effect=platform_state)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def grant_setup_consent(self):
+        vibe_setup.set_sandbox_consent(True, paths=self.paths)
+
     def test_the_default_sandbox_true_keeps_the_template_value(self):
         self.write_env()
         before = self.env_file.read_bytes()
@@ -416,6 +436,82 @@ class ApplySandboxDefaultTest(unittest.TestCase):
         self.assertFalse(changed)
         self.assertFalse(self.env_file.exists(),
                          "Fehlende Projektdateien werden nicht angelegt")
+
+    def test_setup_consent_without_available_sandbox_turns_a_new_project_off(self):
+        """Gespeicherte Zustimmung plus nicht verfügbare Sandbox vererbt ``off``.
+
+        Auch wenn der gespeicherte Sandbox-Standard ``true`` bleibt, muss ein
+        neues Projekt auf einer Maschine ohne Sandbox startfähig sein.
+        """
+        self.write_env()
+        self.save_default(True)
+        self.grant_setup_consent()
+        self.install_platform(available=False)
+
+        changed = vibe_projects.apply_sandbox_default(str(self.project))
+
+        self.assertTrue(changed, "Die Vererbung der Zustimmung muss schreiben")
+        values = self.stored_values()
+        self.assertEqual("off", str(values.get("SANDBOX", "")).lower())
+        self.assertEqual("generic", values.get("TYPE"),
+                         "Andere Projekteinstellungen bleiben erhalten")
+
+    def test_setup_consent_keeps_template_sandbox_when_sandbox_is_available(self):
+        self.write_env()
+        before = self.env_file.read_bytes()
+        self.save_default(True)
+        self.grant_setup_consent()
+        self.install_platform(available=True)
+
+        changed = vibe_projects.apply_sandbox_default(str(self.project))
+
+        self.assertFalse(changed)
+        self.assertEqual(before, self.env_file.read_bytes(),
+                         "Mit verfügbarer Sandbox bleibt der Vorlagenwert an")
+
+    def test_without_setup_consent_an_unavailable_sandbox_keeps_template_value(self):
+        self.write_env()
+        before = self.env_file.read_bytes()
+        self.save_default(True)
+        self.install_platform(available=False)
+
+        changed = vibe_projects.apply_sandbox_default(str(self.project))
+
+        self.assertFalse(changed)
+        self.assertEqual(before, self.env_file.read_bytes(),
+                         "Ohne Zustimmung darf die Plattformlage allein "
+                         "nichts umschalten")
+
+    def test_setup_consent_without_available_sandbox_never_creates_project_env(self):
+        self.save_default(True)
+        self.grant_setup_consent()
+        self.install_platform(available=False)
+
+        changed = vibe_projects.apply_sandbox_default(str(self.project))
+
+        self.assertFalse(changed)
+        self.assertFalse(self.env_file.exists(),
+                         "Fehlende Projektdateien werden auch im "
+                         "Zustimmungszweig nicht angelegt")
+
+    def test_setup_consent_without_available_sandbox_leaves_demo_untouched(self):
+        demo = Path(self.paths.demo_project)
+        (demo / ".vibe").mkdir(parents=True, exist_ok=True)
+        (demo / ".vibe" / "demo.json").write_text(
+            json.dumps({"demo": True}), encoding="utf-8")
+        demo_env = demo / ".vibe" / "project.env"
+        demo_env.write_text('TYPE=generic\nSANDBOX="on"\n', encoding="utf-8")
+        before = demo_env.read_bytes()
+        self.save_default(True)
+        self.grant_setup_consent()
+        self.install_platform(available=False)
+
+        changed = vibe_projects.apply_sandbox_default(str(demo))
+
+        self.assertFalse(changed)
+        self.assertEqual(before, demo_env.read_bytes(),
+                         "Demo-Projekte bleiben auch im Zustimmungszweig "
+                         "unangetastet")
 
 
 class SecurityApiServerCase(unittest.TestCase):

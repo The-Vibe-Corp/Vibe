@@ -437,6 +437,33 @@ def assert_summary(case, panel, language, count):
             "Die EN-Mehrzahl fehlt: " + repr(text))
 
 
+def assert_summary_ready_with_optional_hints(case, panel, language):
+    """Alle Pflichtprüfungen grün, nur optionale fehlen: bereit, kein Alarm."""
+    text = panel.inner_text() or ""
+    if language == "de":
+        case.assertIn(
+            "Alles Wichtige ist bereit", text,
+            "Die DE-Zusammenfassung für nur optionale Fehlschläge fehlt: "
+            + repr(text))
+        case.assertNotIn(
+            "Punkt braucht Aufmerksamkeit", text,
+            "Ein nur optionaler Fehlschlag meldet Aufmerksamkeit (DE): "
+            + repr(text))
+        case.assertNotIn(
+            "Punkte brauchen Aufmerksamkeit", text,
+            "Ein nur optionaler Fehlschlag meldet Aufmerksamkeit (DE): "
+            + repr(text))
+    else:
+        case.assertRegex(
+            text, re.compile(r"everything\s+important\s+is\s+ready", re.I),
+            "Die EN-Zusammenfassung für nur optionale Fehlschläge fehlt: "
+            + repr(text))
+        case.assertNotRegex(
+            text, re.compile(r"\bpoints?\s+needs?\b.*attention", re.I),
+            "Ein nur optionaler Fehlschlag meldet Aufmerksamkeit (EN): "
+            + repr(text))
+
+
 # ---------------------------------------------------------------------------
 # Schritt 1: Systemcheck
 # ---------------------------------------------------------------------------
@@ -491,7 +518,9 @@ class SystemcheckStepUITest(_GH291SetupBase):
                 for heading in wanted:
                     self.assertIn(heading, text,
                                   "Die Gruppenüberschrift fehlt: " + heading)
-                assert_summary(self, panel, language, 3)
+                # Nur die zwei Pflichtfehlschläge zählen; der optionale
+                # Android-Fehlschlag ist ein Hinweis, kein Alarm.
+                assert_summary(self, panel, language, 2)
 
                 mapping = code_headings(panel)
                 self.assertEqual(
@@ -529,6 +558,122 @@ class SystemcheckStepUITest(_GH291SetupBase):
                         lambda: (panel.inner_text() or "").strip(),
                         timeout=15, message="Das Systemcheck-Panel bleibt leer")
                     assert_summary(self, panel, language, count)
+        self.assert_no_page_errors()
+
+    def test_systemcheck_only_optional_failure_is_ready_with_hint_row(self):
+        """Vorbedingung: alle Pflichtzeilen ok, nur die optionale ``java``
+        fehlt (DE und EN).
+
+        Aktion: Systemcheck öffnen. Erwartung: Die Zusammenfassung lautet
+        „Alles Wichtige ist bereit“ bzw. „Everything important is ready“,
+        trägt ``data-nv-systemcheck-summary="ready"`` und meldet keine
+        Aufmerksamkeit. Die optionale Zeile ist kein Alarm: kein „!“,
+        ein sichtbarer Hinweis-/Optional-Hinweis, ``data-nv-ok`` bleibt
+        ``true``/``false`` und die kopierbare Abhilfe bleibt sichtbar.
+        """
+        rows = [
+            doctor_row("python3", "Python", True, "required"),
+            doctor_row("java", "Java", False, "optional",
+                       "sudo dnf install -y java-25-openjdk-devel",
+                       hint="Java 25 (JDK) installieren"),
+        ]
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                self.post_language(language)
+                mock_doctor(self.page, [rows])
+                self.open_systemcheck()
+                panel = self.panel()
+                row = panel.locator(
+                    "[data-nv-doctor-row][data-nv-doctor-key='java']")
+                self.wait_until(
+                    lambda: row.count() == 1 and row.first.is_visible(),
+                    timeout=15,
+                    message="Die optionale Java-Zeile wurde nicht angezeigt")
+                assert_summary_ready_with_optional_hints(
+                    self, panel, language)
+                summary = panel.locator("[data-nv-systemcheck-summary]")
+                self.assertEqual(1, summary.count(),
+                                 "Die Systemcheck-Zusammenfassung fehlt")
+                self.assertEqual(
+                    "ready", summary.first.get_attribute(
+                        "data-nv-systemcheck-summary"),
+                    "Nur ein optionaler Fehlschlag setzt die Zusammenfassung "
+                    "auf Alarm: " + repr(panel.inner_text()))
+                self.assertIn(
+                    row.first.get_attribute("data-nv-ok"),
+                    ("true", "false"),
+                    "Die optionale Zeile verlor ihr data-nv-ok-Attribut")
+                text = row.first.inner_text() or ""
+                self.assertNotIn(
+                    "!", text,
+                    "Die optionale Zeile wird als Alarm mit '!' gerendert: "
+                    + repr(text))
+                hint_word = "hinweis" if language == "de" else "hint"
+                self.assertRegex(
+                    text, re.compile(r"\b(%s|optional|i)\b" % hint_word, re.I),
+                    "Der optionalen Zeile fehlt der Hinweis-/"
+                    "Optional-Hinweis: " + repr(text))
+                self.assertIn(
+                    "sudo dnf install -y java-25-openjdk-devel", text,
+                    "Die Abhilfe der optionalen Zeile fehlt: " + repr(text))
+        self.assert_no_page_errors()
+
+    def test_systemcheck_required_failure_still_needs_attention_and_marks_row(self):
+        """Vorbedingung: Pflichtzeile ``git`` fehlt, dazu fehlt die
+        optionale ``java`` (DE und EN).
+
+        Aktion: Systemcheck öffnen. Erwartung: Die Zusammenfassung steht
+        auf Alarm (``attention``) und zählt nur die eine Pflichtzeile
+        („1 Punkt braucht Aufmerksamkeit“ / „1 point needs attention“),
+        nicht beide Fehlschläge. Die Pflichtzeile trägt weiterhin das
+        „!“-Alarmzeichen, die optionale Zeile nicht; beide Zeilen behalten
+        ein gültiges ``data-nv-ok``.
+        """
+        rows = [
+            doctor_row("python3", "Python", True, "required"),
+            doctor_row("git", "Git", False, "required",
+                       "sudo dnf install -y git", hint="Git fehlt"),
+            doctor_row("java", "Java", False, "optional",
+                       "sudo dnf install -y java-25-openjdk-devel",
+                       hint="Java 25 (JDK) installieren"),
+        ]
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                self.post_language(language)
+                mock_doctor(self.page, [rows])
+                self.open_systemcheck()
+                panel = self.panel()
+                git_row = panel.locator(
+                    "[data-nv-doctor-row][data-nv-doctor-key='git']")
+                java_row = panel.locator(
+                    "[data-nv-doctor-row][data-nv-doctor-key='java']")
+                self.wait_until(
+                    lambda: git_row.count() == 1 and git_row.first.is_visible()
+                    and java_row.count() == 1 and java_row.first.is_visible(),
+                    timeout=15,
+                    message="Die Git- oder Java-Zeile wurde nicht angezeigt")
+                assert_summary(self, panel, language, 1)
+                summary = panel.locator("[data-nv-systemcheck-summary]")
+                self.assertEqual(1, summary.count(),
+                                 "Die Systemcheck-Zusammenfassung fehlt")
+                self.assertEqual(
+                    "attention", summary.first.get_attribute(
+                        "data-nv-systemcheck-summary"),
+                    "Eine fehlende Pflichtzeile muss die Zusammenfassung "
+                    "auf Alarm setzen: " + repr(panel.inner_text()))
+                for label, row in (("git", git_row), ("java", java_row)):
+                    self.assertIn(
+                        row.first.get_attribute("data-nv-ok"),
+                        ("true", "false"),
+                        "Die %s-Zeile verlor ihr data-nv-ok-Attribut" % label)
+                self.assertIn(
+                    "!", git_row.first.inner_text() or "",
+                    "Die fehlende Pflichtzeile trägt kein Alarmzeichen: "
+                    + repr(git_row.first.inner_text()))
+                self.assertNotIn(
+                    "!", java_row.first.inner_text() or "",
+                    "Die optionale Zeile wird als Alarm mit '!' gerendert: "
+                    + repr(java_row.first.inner_text()))
         self.assert_no_page_errors()
 
     def test_systemcheck_failed_rows_are_copyable_and_recheck_refetches(self):

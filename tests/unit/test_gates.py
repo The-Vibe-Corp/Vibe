@@ -721,6 +721,14 @@ class RunnerFixture(unittest.TestCase):
         (self.state / "gates.json").write_text(
             json.dumps(gates), encoding="utf-8")
 
+    def write_ui_language(self, language):
+        # GH-376: Tests, die deutsche Meldungen erwarten, pinnen die
+        # UI-Sprache ausdrücklich; ohne Konfiguration gilt der englische
+        # UI-Standard. Geprüft wird die Schrankenzählung, nicht die Wahl.
+        self.state.mkdir(parents=True, exist_ok=True)
+        (self.state / "ui.json").write_text(
+            json.dumps({"language": language}), encoding="utf-8")
+
     def make_project(self, env_text, feedback=FEEDBACK_ONE):
         project = self.root / "proj"
         support.init_repo(project)
@@ -920,6 +928,7 @@ class RunnerGateWiringTest(RunnerFixture):
 
     def test_runner_uses_the_global_repair_rounds_gate(self):
         self.write_gates(repair_rounds=1)
+        self.write_ui_language("de")
         project = self.make_project(
             env_text=write_project_env_text(override="off"),
             feedback=FEEDBACK_ONE,
@@ -935,6 +944,7 @@ class RunnerGateWiringTest(RunnerFixture):
 
     def test_project_repair_rounds_override_the_global_gate(self):
         self.write_gates(repair_rounds=1)
+        self.write_ui_language("de")
         project = self.make_project(
             env_text=write_project_env_text(override="off", repair_rounds=3),
             feedback=FEEDBACK_ONE,

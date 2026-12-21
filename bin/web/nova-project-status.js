@@ -140,7 +140,7 @@ function nvpGuideChatPrompt(name, step) {
   return [
     tr('Entwirf den Abschnitt „{{title}}“ für die SPEC.md des Projekts {{project}}.',
       {title: title, project: name}),
-    tr('Leitfrage: ') + String((step && step.question) || ''),
+    tr('Leitfrage: ') + tr(String((step && step.question) || '')),
     tr('Bisheriger Stand:'),
     String((step && step.value) || '') || tr('(noch leer)'),
     tr('Erfinde keine Tatsachen und keine Anforderungen. Markiere Unbelegtes ausdrücklich als "UNBEKANNT". Schreibe nur den Fließtext des Abschnitts, ohne Überschrift und ohne Codeblock.')
@@ -197,8 +197,8 @@ function nvpAssistantPanel(name, token, guide) {
       'data-nv-guide-step-id': id, id: 'nv-guide-' + id,
       style: 'scroll-margin-top: 96px;'},
       el('h4', {}, String(index + 1) + '. ' + title),
-      el('p', {}, String(step.question || '')),
-      el('p', {class: 'nv-muted'}, String(step.help || '')),
+      el('p', {}, tr(String(step.question || ''))),
+      el('p', {class: 'nv-muted'}, tr(String(step.help || ''))),
       el('textarea', {rows: '6', 'data-nv-answer-field': id,
         'aria-label': tr('Antwort')}, String(step.value || '')));
     nav.append(el('button', {class: 'nv-btn nv-ghost nv-compact', type: 'button',

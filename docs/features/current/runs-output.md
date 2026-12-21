@@ -14,6 +14,25 @@ A run executes a work package through the selected harness in tmux and is record
 - `<runtime>/runs.json` keeps the last 100 entries. States are `starting`,
   `running`, `finished`, `stopped`, `paused`, `failed`, `ended`, and `blocked`;
   `ended` means an unexpected end and is displayed as aborted.
+- The effective run state is the single display rule for a registry state
+  plus the tmux session probe (`vibe_runs.effective_run_state`): a live
+  session keeps the registry state, a registry-live entry whose session is
+  gone reports `ended`, and an empty session name is unverifiable, so the
+  registry state stays (GH-374). `vibe runs list`, `GET /api/runs`,
+  `GET /api/run-state`, `GET /api/subagents`, and the ticket result card all
+  apply it without rewriting the registry; only `vibe runs prune` and the
+  pre-run cleanup change records. In `GET /api/run-state` and
+  `GET /api/subagents` the `running` flag and the subagent/agent projection
+  follow that same effective state, so an orphaned run no longer reports
+  `running: true` next to `state: "ended"`; without a registry record the
+  subagent endpoint falls back to the same tmux probe as `/api/run-state`,
+  and `run_is_active()` keeps its register-authoritative meaning for gating
+  (steer, continue, resume). The run pills (output view, project hero,
+  project card, home card) share one label table
+  (`NV_EVAL_STATE_LABELS`) instead of a binary running/stopped guess.
+  Session rows (dashboard and `vibe sessions` list) render the effective
+  label as well (`effective_state_label` from `session_overview`), while the
+  raw `state` stays authoritative for `--aborted` resume selection (GH-374).
 - `<runtime>/sessions.json` records harness sessions with a default limit of 5,
   a maximum of 100, and per-project overrides; `<runtime>/worktrees.json` tracks
   package worktrees, with a lock file serializing writes.
@@ -75,7 +94,11 @@ A run executes a work package through the selected harness in tmux and is record
   (`status=running`, `ended=0`) with its accumulated output intact. Sibling
   entries are not revived. Emitted log lines are never removed.
 - `/api/subagents` returns the current subagent projection plus a `running`
-  flag for the run. Entries carry `running`, `waiting`, `unknown`, or
+  flag for the run. The flag, the active-list gate, and the `agent` field all
+  follow the effective run state (GH-374): an orphaned run reports
+  `running: false` with an empty list and no `agent` field, and an entry
+  without a recorded model omits `model`. Entries carry `running`, `waiting`,
+  `unknown`, or
   `completed` (GH-305): a child is only completed when its session proves it
   (terminal `outcome`, or `time.idle >= time.busy` with both timestamps), never
   merely because it is missing from `/api/session/active`. Child sessions are
@@ -113,6 +136,10 @@ horizontally. Each main-agent window occupies its own full-width row; only
 subagent windows share the grid below it, keeping the established 24rem
 minimum per column. Both grids use the available width without a horizontal
 scrollbar, and narrow views fall back to a single column with wrapped content.
+The main summary row also shows the run's model from the registry instead of
+a placeholder; the registry value comes from the team/project override
+selection or, without one, from the agent's own default model, and only a run
+recorded without any model keeps the placeholder (GH-374).
 
 Every large output window has a definite height that changes only at layout
 breakpoints and never grows with the amount of output; long output scrolls
@@ -146,7 +173,7 @@ stretch across the control row.
   [B14](../B14.md), [B20](../B20.md), [F19](../F19.md), [F24](../F24.md),
   [F30](../F30.md), [F32](../F32.md), [GH-88](../GH-88.md),
   [GH-100](../GH-100.md), [GH-104](../GH-104.md), [GH-139](../GH-139.md),
-  [GH-176](../GH-176.md), [GH-305](../GH-305.md).
+  [GH-176](../GH-176.md), [GH-305](../GH-305.md), [GH-374](../GH-374.md).
 - Run registry, sessions, and questions: [V-015](../V-015.md),
   [V-016](../V-016.md), [V-024](../V-024.md), [V-026](../V-026.md),
   [F10](../F10.md), [AP19](../AP19.md), [F16](../F16.md),
