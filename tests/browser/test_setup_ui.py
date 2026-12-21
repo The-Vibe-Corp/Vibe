@@ -37,7 +37,13 @@ WEB = REPO / "bin" / "vibe-web.py"
 # Abschlussschritt.
 STEP_IDS = ("systemcheck", "opencode", "vibe_agent", "security", "workspace",
             "finish")
-FAKE_VERSION = "9.8.7"
+# Die Standard-Attrappe meldet die geprüfte Version, damit die übrigen
+# Fälle ihr bisheriges (grünes) Verhalten behalten. Abweichende und
+# unbekannte Versionen setzen die Fälle über ``VIBE_FAKE_OPENCODE_VERSION_FILE``.
+FAKE_VERSION = "2.1.4"
+TESTED_VERSION = "2.1.4"
+UNTESTED_VERSION = "2.6.0"
+UNTESTED_HINT_DE = "ungeprüfte Version (geprüft: 2.1.4)"
 
 # Die Attrappe ist ab Startup im PATH, liefert aber nur dann eine Version,
 # wenn der Marker existiert. So kann derselbe Server both Zustände
@@ -55,7 +61,11 @@ if [ -z "${VIBE_FAKE_OPENCODE_READY:-}" ] || [ ! -f "$VIBE_FAKE_OPENCODE_READY" 
   exit 127
 fi
 if [ "$1" = "--version" ]; then
-  printf 'opencode v9.8.7\\n'
+  fake_version="2.1.4"
+  if [ -n "${VIBE_FAKE_OPENCODE_VERSION_FILE:-}" ] && [ -f "$VIBE_FAKE_OPENCODE_VERSION_FILE" ]; then
+    fake_version="$(cat "$VIBE_FAKE_OPENCODE_VERSION_FILE")"
+  fi
+  printf 'opencode v%s\\n' "$fake_version"
   exit 0
 fi
 if [ "$1" = "auth" ]; then
@@ -241,6 +251,7 @@ class SetupUIBase(unittest.TestCase):
         cls.npm_binary.write_text(FAKE_NPM, encoding="utf-8")
         cls.npm_binary.chmod(0o755)
         cls.ready_marker = cls.root / "opencode.ready"
+        cls.version_file = cls.root / "opencode.version"
         cls.auth_marker = cls.root / "opencode.auth"
         cls.run_log = cls.root / "opencode.run.log"
         cls.run_rejected_marker = cls.root / "opencode.run.rejected"
@@ -281,6 +292,7 @@ class SetupUIBase(unittest.TestCase):
             "VIBE_CONFIG_FILE": str(
                 cls.root / "home" / ".config" / "vibe" / "config.json"),
             "VIBE_FAKE_OPENCODE_READY": str(cls.ready_marker),
+            "VIBE_FAKE_OPENCODE_VERSION_FILE": str(cls.version_file),
             "VIBE_FAKE_AUTH_READY": str(cls.auth_marker),
             "VIBE_FAKE_AUTH_DELAY": str(cls.auth_delay_marker),
             "VIBE_FAKE_MODELS_DELAY": str(cls.models_delay_marker),
@@ -356,6 +368,7 @@ class SetupUIBase(unittest.TestCase):
         # Jeder Fall beginnt ohne gespeicherten Fortschritt und ohne Projekt.
         (self.data_dir / "setup.json").unlink(missing_ok=True)
         self.ready_marker.unlink(missing_ok=True)
+        self.version_file.unlink(missing_ok=True)
         self.auth_marker.unlink(missing_ok=True)
         self.auth_delay_marker.unlink(missing_ok=True)
         self.models_delay_marker.unlink(missing_ok=True)
@@ -973,6 +986,12 @@ class OpencodeStepUITest(SetupUIBase):
             "[data-nv-opencode-status] [data-state],"
             " [data-nv-opencode-status-item][data-state]")
 
+    def panel_shows(self, text):
+        """Wahr, wenn der sichtbare OpenCode-Panel den Text enthält."""
+        panel = self.page.locator("[role='tabpanel'][data-nv-setup-panel]")
+        return (panel.count() > 0 and panel.first.is_visible()
+                and text in (panel.first.inner_text() or ""))
+
     def set_fake_delay(self, models=None, auth=None):
         """Verzögert ``opencode models``/``auth list`` der Attrappe.
 
@@ -1196,6 +1215,114 @@ class OpencodeStepUITest(SetupUIBase):
         self.assertFalse(
             self.run_log.exists(),
             "Die Testanfrage startete ohne bestätigte Zustimmung")
+        self.assert_no_page_errors()
+
+    def test_deviating_version_shows_untested_hint_and_warn_without_blocking(self):
+        """Vorbedingung: Attrappe meldet 2.6.0 (!= geprüft 2.1.4), DE, verbunden.
+
+        Erwartung: Der OpenCode-Schritt zeigt sichtbar
+        „ungeprüfte Version (geprüft: 2.1.4)“ und die Version 2.6.0, der
+        Installiert-Punkt ist ``warn`` statt grün, und der Schritt bleibt
+        nutzbar: API-Zustand F wie bei der geprüften Version, Wechsel zum
+        nächsten Schritt möglich. Fehlerfall: 2.6.0 erscheint grün als OK
+        (der gemeldete Fehler) oder der Hinweis sperrt den Schritt.
+        """
+        self.version_file.write_text(UNTESTED_VERSION + "\n", encoding="utf-8")
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.auth_marker.write_text("ready", encoding="utf-8")
+        self.post_language("de")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("opencode", {}).get("version")
+            == UNTESTED_VERSION,
+            timeout=25, message="Die abweichende Version wurde nicht erkannt")
+        self.wait_until(
+            lambda: self.panel_shows(UNTESTED_HINT_DE), timeout=20,
+            message="Der Hinweis zur ungeprüften Version fehlt")
+        self.wait_until(
+            lambda: self.installed_status_state() == "warn", timeout=15,
+            message="Der Installiert-Punkt ist bei abweichender Version "
+                    "nicht warn")
+
+        text = self.panel_text()
+        self.assertIn(UNTESTED_VERSION, text)
+        self.assertIn(UNTESTED_HINT_DE, text)
+        self.assertEqual("warn", self.installed_status_state())
+        state = self.opencode_state()
+        self.assertEqual("F", state["state"],
+                         json.dumps(state, ensure_ascii=False))
+        self.assertEqual(UNTESTED_VERSION, state["opencode"]["version"])
+        self.assertEqual(TESTED_VERSION, state["opencode"]["tested_version"])
+        self.assertFalse(state["opencode"]["version_tested"])
+        # Kein Blockieren: der nächste Schritt bleibt anwählbar.
+        self.select_step("vibe_agent")
+        self.assert_no_page_errors()
+
+    def test_tested_version_shows_no_untested_hint_and_stays_ok(self):
+        """Vorbedingung: Attrappe meldet 2.1.4 (= geprüft), DE, verbunden.
+
+        Erwartung: kein Hinweis „ungeprüfte Version …“, die Version ist
+        sichtbar, der Installiert-Punkt bleibt grün (``ok``) und der
+        API-Zustand ist unverändert F. Fehlerfall: der Hinweis erscheint
+        auch bei der geprüften Version oder der Punkt wird gelb.
+        """
+        self.version_file.write_text(TESTED_VERSION + "\n", encoding="utf-8")
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.auth_marker.write_text("ready", encoding="utf-8")
+        self.post_language("de")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("opencode", {}).get("version")
+            == TESTED_VERSION,
+            timeout=25, message="Die geprüfte Version wurde nicht erkannt")
+        self.wait_until(
+            lambda: self.installed_status_state() == "ok", timeout=15,
+            message="Der Installiert-Punkt ist bei geprüfter Version "
+                    "nicht grün")
+
+        text = self.panel_text()
+        self.assertIn(TESTED_VERSION, text)
+        self.assertNotIn(UNTESTED_HINT_DE, text)
+        self.assertNotIn("ungeprüfte Version", text)
+        self.assertEqual("ok", self.installed_status_state())
+        state = self.opencode_state()
+        self.assertEqual("F", state["state"],
+                         json.dumps(state, ensure_ascii=False))
+        self.assertEqual(TESTED_VERSION, state["opencode"]["tested_version"])
+        self.assertTrue(state["opencode"]["version_tested"])
+        self.assert_no_page_errors()
+
+    def test_unknown_version_shows_no_untested_hint(self):
+        """Vorbedingung: Attrappe antwortet ohne lesbare Version, DE.
+
+        Erwartung: Das Panel meldet „Version unbekannt“, der Hinweis
+        „ungeprüfte Version (geprüft: 2.1.4)“ erscheint nicht, und der
+        Zustand bleibt unverändert B. Fehlerfall: aus der unbekannten
+        Version wird ein abweichender Versionshinweis abgeleitet.
+        """
+        self.version_file.write_text("unbekannt\n", encoding="utf-8")
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.post_language("de")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "B"
+            and self.opencode_state().get("opencode", {}).get("version") == "",
+            timeout=25, message="Die unbekannte Version wurde nicht als B erkannt")
+        self.wait_until(
+            lambda: self.panel_shows("Version unbekannt"), timeout=20,
+            message="„Version unbekannt“ fehlt im Panel")
+
+        text = self.panel_text()
+        self.assertNotIn(UNTESTED_HINT_DE, text)
+        self.assertNotIn("ungeprüfte Version", text)
+        state = self.opencode_state()
+        self.assertEqual("B", state["state"],
+                         json.dumps(state, ensure_ascii=False))
+        self.assertEqual(TESTED_VERSION, state["opencode"]["tested_version"])
+        self.assertFalse(state["opencode"]["version_tested"])
         self.assert_no_page_errors()
 
     def test_saving_a_key_reacts_immediately_and_loads_models_with_feedback(self):

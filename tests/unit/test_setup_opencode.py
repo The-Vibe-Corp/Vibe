@@ -502,6 +502,66 @@ class ProbeStateTest(OpencodeFixture):
         self.assertEqual(FREE_MODEL, result["model"]["selected"])
         self.assertEqual("coder", result["model"]["source"])
 
+    def test_deviating_version_is_flagged_untested_without_blocking_state(self):
+        """Vorbedingung: lesbare Version 2.6.0 != geprüfte 2.1.4, verbunden.
+
+        Erwartung: Der Payload nennt die geprüfte Version und
+        ``version_tested=false``; der Zustandsbuchstabe bleibt F/"ready"
+        wie bei der geprüften Version (kein Blockieren). Fehlerfall: die
+        abweichende Version wird ohne Hinweis als geprüft geführt oder
+        der Schritt wird gesperrt.
+        """
+        result = self.state(
+            probe=lambda *a, **k: _probe(version="2.6.0"),
+            **self.model_deps(SelectedModel(FREE_MODEL, "coder")),
+        )
+
+        self.assertEqual("2.6.0", result["opencode"]["version"])
+        self.assertEqual("2.1.4", result["opencode"]["tested_version"])
+        self.assertFalse(result["opencode"]["version_tested"])
+        self.assertEqual("F", result["state"])
+        self.assertEqual("ready", result["state_code"])
+
+    def test_tested_version_is_flagged_tested_without_blocking_state(self):
+        """Vorbedingung: lesbare Version 2.1.4 (geprüft), verbunden.
+
+        Erwartung: ``tested_version`` ist 2.1.4, ``version_tested`` wahr
+        und der Zustand bleibt F/"ready" — der Hinweis darf nicht
+        erscheinen, weil die Frontend-Logik daraus kein „ungeprüft“
+        ableiten darf. Fehlerfall: auch die geprüfte Version wird als
+        ungeprüft gemeldet.
+        """
+        result = self.state(
+            probe=lambda *a, **k: _probe(version="2.1.4"),
+            **self.model_deps(SelectedModel(FREE_MODEL, "coder")),
+        )
+
+        self.assertEqual("2.1.4", result["opencode"]["version"])
+        self.assertEqual("2.1.4", result["opencode"]["tested_version"])
+        self.assertTrue(result["opencode"]["version_tested"])
+        self.assertEqual("F", result["state"])
+        self.assertEqual("ready", result["state_code"])
+
+    def test_unknown_version_is_not_flagged_tested_and_keeps_state_b(self):
+        """Vorbedingung: Programm antwortet, Version aber leer/unlesbar.
+
+        Erwartung: ``tested_version`` ist weiterhin 2.1.4, aber
+        ``version_tested`` ist falsch (keine geprüfte Version behaupten)
+        und der Zustand bleibt B wie bisher. Der sichtbare Hinweis für
+        eine abweichende Version darf daraus nicht entstehen; das prüft
+        der Browser-Fall zur unbekannten Version. Fehlerfall: aus der
+        leeren Version wird „ungeprüft“ oder „geprüft“ abgeleitet.
+        """
+        result = self.state(
+            probe=lambda *a, **k: _probe(status="ready", version=""),
+        )
+
+        self.assertEqual("", result["opencode"]["version"])
+        self.assertEqual("2.1.4", result["opencode"]["tested_version"])
+        self.assertFalse(result["opencode"]["version_tested"])
+        self.assertEqual("B", result["state"])
+        self.assertEqual("opencode_unreadable", result["state_code"])
+
     def test_ready_without_a_selected_model_reports_state_f(self):
         """GH-339: Ein verbundener Anbieter genügt; das Modell blockiert nicht.
 

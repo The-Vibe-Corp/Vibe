@@ -1,6 +1,20 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-382",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "src/vibe/vibe_setup_opencode.py",
+    "docs/features/GH-382.md",
+    "docs/compatibility.md",
+    "docs/import-manifest.json",
+    "tests/unit/test_setup_opencode.py",
+    "tests/browser/test_setup_ui.py"
+   ],
+   "datum": "2026-12-21",
+   "grund": "GH-382 (Hinweis bei ungeprüfter OpenCode-Version): src/vibe/vibe_setup_opencode.py definiert TESTED_OPENCODE_VERSION=\"2.1.4\" und liefert tested_version/version_tested im opencode-State-Payload; bin/web/nova-setup.js markiert die Installiert-Statusleiste bei abweichender lesbarer Version als warn und zeigt den Hinweis \"ungepruefte Version (geprueft: 2.1.4)\", bei gleicher oder unlesbarer Version bleibt das bisherige Verhalten. Keine Aenderung an Zustandslogik oder Blockade. Tests in tests/unit/test_setup_opencode.py und tests/browser/test_setup_ui.py (nur Tester); Doku in docs/features/GH-382.md und docs/compatibility.md."
+  },
+  {
    "arbeitspaket": "GH-381",
    "dateien": [
     "bin/web/nova-core-shell.js",
@@ -3713,9 +3727,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 272884,
+   "bytes": 273457,
    "path": "bin/web/nova-setup.js",
-   "sha256": "8072b446f9a6221f058b7889138cd554b701de5ee1ea3caab03000a3e4ce80ad"
+   "sha256": "81f022da7c27c781ae5d666e69342f7edd31d73034181b21281bb09062107827"
   },
   {
    "bytes": 40218,
@@ -4033,9 +4047,9 @@
    "sha256": "a00b97607817642e22213f917c4cfe4e7c69266aa978e78ef6318719c2724a35"
   },
   {
-   "bytes": 56134,
+   "bytes": 56325,
    "path": "src/vibe/vibe_setup_opencode.py",
-   "sha256": "2886d61e8eb2d2372c7a393c01342dcbd60a636351056a3163e5ee5c3e5334c4"
+   "sha256": "69f79e5b1fcc4eb043863afa6af53b5e370f84b81143093e7bfa122dc02fb0d4"
   },
   {
    "bytes": 6517,
