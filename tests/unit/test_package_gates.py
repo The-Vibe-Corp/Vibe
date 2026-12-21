@@ -201,14 +201,51 @@ class ClassificationTest(unittest.TestCase):
             "quota",
         )
 
+    def test_reconnect_opencode_console_is_auth(self):
+        """Die Meldung aus dem Lauf meldet eine Anmeldung, kein Netzwerkproblem."""
+        for text in (
+            "Reconnect OpenCode Console to continue.",
+            "[Fehler] Reconnect OpenCode Console to continue.",
+            "reconnect opencode console to continue",
+            "RECONNECT OPENCODE CONSOLE TO CONTINUE.",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual("auth", self.module.classify_output(1, text))
+
+    def test_clear_auth_wordings_are_auth(self):
+        for text in (
+            "Invalid token",
+            "invalid_token",
+            "Login required",
+            "login required — please sign in again",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual("auth", self.module.classify_output(1, text))
+
+    def test_generic_reconnect_alone_is_not_auth(self):
+        """Ein bloßes „reconnect“ darf keinen Abbruch ohne Wiederholung auslösen."""
+        self.assertEqual(
+            "other", self.module.classify_output(1, "Please reconnect and retry")
+        )
+        self.assertEqual(
+            "network",
+            self.module.classify_output(
+                1, "Reconnecting failed: connection reset by peer"
+            ),
+        )
+
 
 class PreflightTest(PackageTestCase):
     def errors(self):
+        # GH-376: Geprüft wird die Zurückweisung, nicht die Sprache. Ohne
+        # Konfiguration gilt der englische UI-Standard; die deutschen
+        # Erwartungen bleiben mit gepinnter Sprache aussagekräftig.
         return self.module.preflight_errors(
             str(self.project),
             agents_dir=str(self.agents),
             tester="test-agent",
             reviewer="code-reviewer",
+            language="de",
         )
 
     def test_clean_repository_passes(self):
@@ -230,6 +267,7 @@ class PreflightTest(PackageTestCase):
             agents_dir=str(self.agents),
             tester="test-agent",
             reviewer="code-reviewer",
+            language="de",
         )
 
         self.assertTrue(any("Git-Repository" in error for error in errors), errors)

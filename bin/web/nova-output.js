@@ -199,6 +199,7 @@ NV.output = {
     }
 
     var running = false;
+    var runState = '';
     var isPi = false;
     var mainText = '';
     var focusTarget = '';
@@ -223,7 +224,8 @@ NV.output = {
     function makeSummaryRow(target) {
       var name = el('b', {class: 'nv-out-sum-name'}, '');
       var role = el('span', {class: 'nv-out-sum-role nv-muted', title: tr('Rolle/Agent')}, '');
-      var state = el('span', {class: 'nv-pill', 'data-state': 'stopped'}, tr('gestoppt'));
+      var state = el('span', {class: 'nv-pill', 'data-state': 'stopped'},
+        tr(window.NV_EVAL_STATE_LABELS.stopped));
       var model = el('span', {class: 'nv-out-sum-model nv-muted', title: tr('Modell')}, '–');
       var session = el('code', {class: 'nv-out-sum-session', title: ''}, '–');
       var row = el('button', {
@@ -241,7 +243,8 @@ NV.output = {
     }
     makeSummaryRow('main');
 
-    var mainState = el('span', {class: 'nv-pill', 'data-nv-out-main-state': '', 'data-state': 'stopped'}, tr('gestoppt'));
+    var mainState = el('span', {class: 'nv-pill', 'data-nv-out-main-state': '', 'data-state': 'stopped'},
+      tr(window.NV_EVAL_STATE_LABELS.stopped));
     var mainSessionCode = el('code', {class: 'nv-out-session', 'data-nv-out-session': '', title: ''}, '–');
     var mainFocusText = el('span', {class: 'nv-out-focus-text'}, tr('Fokus'));
     var mainFocusButton = el('button', {class: 'nv-btn nv-ghost', type: 'button',
@@ -419,12 +422,18 @@ NV.output = {
 
     /* ---------- Zustand und Subagenten ---------- */
     function syncMainMeta() {
-      var label = tr(running ? 'läuft' : 'gestoppt');
-      mainState.setAttribute('data-state', running ? 'running' : 'stopped');
+      var stateKey = running ? 'running' : String(runState || '');
+      if (!window.NV_EVAL_STATE_LABELS[stateKey]) {
+        stateKey = 'stopped';
+      }
+      var active = running || stateKey === 'running' || stateKey === 'starting';
+      var label = tr(window.NV_EVAL_STATE_LABELS[stateKey]
+        || window.NV_EVAL_STATE_LABELS.stopped);
+      mainState.setAttribute('data-state', active ? 'running' : 'stopped');
       setTx(mainState, label);
 
       var row = summaryRows.main;
-      row.state.setAttribute('data-state', running ? 'running' : 'stopped');
+      row.state.setAttribute('data-state', active ? 'running' : 'stopped');
       setTx(row.state, label);
       setTx(row.name, mainAgent || tr('Hauptagent'));
       setTx(row.role, tr('Hauptagent'));
@@ -462,6 +471,7 @@ NV.output = {
       api('/api/run-state?name=' + encodeURIComponent(name)).then(function (data) {
         if (!alive()) return;
         running = !!(data && data.running);
+        runState = String((data && data.state) || '');
         syncMainMeta();
         syncControls();
         if (lastRunning !== running) {
@@ -487,9 +497,9 @@ NV.output = {
     }
 
     function subLabel(status) {
-      if (status === 'running') return tr('läuft');
+      if (status === 'running') return tr(window.NV_EVAL_STATE_LABELS.running);
       if (status === 'waiting') return tr('wartet');
-      if (status === 'completed') return tr('abgeschlossen');
+      if (status === 'completed') return tr(window.NV_EVAL_STATE_LABELS.finished);
       return tr('unklar');
     }
 
@@ -702,7 +712,8 @@ NV.output = {
           el('div', {style: 'flex:1 1 20rem; min-width:0;'},
             el('b', {}, context), el('br'),
             el('small', {class: 'nv-muted'},
-              (row.state_label ? String(row.state_label) + ' · ' : '')
+              ((row.effective_state_label || row.state_label)
+                ? String(row.effective_state_label || row.state_label) + ' · ' : '')
               + tr('Setzt diese Sitzung fort.'))),
           button));
       });

@@ -2775,6 +2775,73 @@ class EnvironmentTest(F34ActivityEvalsBrowserTest):
         self.assertEqual(0, harness.locator("[data-nv-action]").count())
         self.assert_clean_page()
 
+    def test_environment_optional_doctor_failure_shows_hint_not_failure(self):
+        """Name: Umgebung — optionaler Doctor-Fehlschlag ist ein Hinweis.
+        Vorbedingung: ``/api/doctor`` per Attrappe mit einer fehlenden
+        Pflichtzeile (``ReqGitCheck``), einer fehlenden optionalen Zeile
+        (``OptJavaCheck``) und einer erfüllten Zeile.
+        Aktion: Auswertungen → ``environment`` öffnen.
+        Erwartung: Die optionale Zeile zeigt die ``HINW``-Pille und kein
+        ``FEHL``; die Pflichtzeile zeigt weiter ``FEHL`` und kein ``HINW``.
+        Beide Zeilen behalten ein gültiges ``data-nv-ok`` (``true``/``false``),
+        so dass bestehende Selektoren weiter funktionieren.
+        """
+        def entry(key, label, ok, group, hint=""):
+            return {"key": key, "group": group, "label": label,
+                    "params": {}, "ok": ok, "hint": hint, "remediation": ""}
+
+        entries = [
+            entry("git", "ReqGitCheck", False, "required", "Git fehlt"),
+            entry("java", "OptJavaCheck", False, "optional",
+                  "Java installieren"),
+            entry("python3", "OkPythonCheck", True, "required"),
+        ]
+
+        def handler(route, _request):
+            route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps(
+                    {"entries": entries, "fresh": True,
+                     "restart_required": False}, ensure_ascii=False))
+
+        self.page.route("**/api/doctor*", handler)
+        self.open_evaluations("environment")
+
+        optional = self.page.locator(
+            "[data-nv-env-doctor] [data-nv-doctor-row]"
+            ":has-text('OptJavaCheck')")
+        required = self.page.locator(
+            "[data-nv-env-doctor] [data-nv-doctor-row]"
+            ":has-text('ReqGitCheck')")
+        self.wait_until(
+            lambda: optional.count() == 1 and required.count() == 1,
+            timeout=20,
+            message="Die gemockten Doctor-Zeilen wurden nicht angezeigt")
+
+        optional_text = optional.first.inner_text() or ""
+        self.assertIn(
+            "HINW", optional_text,
+            "Die optionale Zeile zeigt keine Hinweis-Pille: "
+            + repr(optional_text))
+        self.assertNotIn(
+            "FEHL", optional_text,
+            "Die optionale Zeile wird als Fehler gerendert: "
+            + repr(optional_text))
+        required_text = required.first.inner_text() or ""
+        self.assertIn(
+            "FEHL", required_text,
+            "Die fehlende Pflichtzeile zeigt keine Fehler-Pille: "
+            + repr(required_text))
+        self.assertNotIn(
+            "HINW", required_text,
+            "Die Pflichtzeile wird nur als Hinweis gerendert: "
+            + repr(required_text))
+        for label, row in (("optional", optional), ("required", required)):
+            self.assertIn(
+                row.first.get_attribute("data-nv-ok"), ("true", "false"),
+                "Die %s-Zeile verlor ihr data-nv-ok-Attribut" % label)
+        self.assert_clean_page()
+
 
 class EvalTabsTest(F34ActivityEvalsBrowserTest):
     def test_eval_tabs_switch_without_full_reload(self):

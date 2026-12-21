@@ -30,6 +30,8 @@ Aufruf aus ``bin/vibe`` und ``bin/vibe-run.sh``:
   vibe_runs.py start --runtime R --project P --name N --key K --agent A
                      [--session S] [--log L] [--verify-log V] [--id ID]
                      [--state S] [--error-class C] [--error-detail D]
+                     [--model M]
+  vibe_runs.py set-model --runtime R --id ID --model M
   vibe_runs.py finish --runtime R --id ID [--exit-code N] [--state finished]
                       [--note N] [--error-class C] [--error-detail D]
   vibe_runs.py rotate <logdatei> [--max-bytes N] [--keep N]
@@ -75,6 +77,29 @@ DEFAULT_MAX_BYTES = 5 * 1024 * 1024
 DEFAULT_KEEP = 3
 LIVE_STATES = ("starting", "running")
 STATES = ("starting", "running", "finished", "stopped", "paused", "failed", "ended", "blocked")
+
+
+def effective_run_state(state, live):
+    """Effektiver Laufzustand aus Registerzustand und tmux-Sitzungszustand.
+
+    ``live`` ist ``True`` (Sitzung lebt), ``False`` (nachweislich keine
+    Sitzung) oder ``None`` (nicht prüfbar). Ein Live-Registerzustand
+    (``starting``/``running``) ohne lebende Sitzung gilt als ``ended``; mit
+    lebender Sitzung als ``running``. Ein nicht prüfbarer Zustand und alle
+    übrigen Registerzustände bleiben unverändert. Das gilt für einen
+    vorhandenen Registerzustand; die ``idle``/leer-Abkürzung von
+    ``vibe_tmux.run_state`` ohne Registereintrag bildet diese Funktion nicht
+    ab (``effective_run_state(None, False)`` liefert ``ended``).
+    """
+    value = state or "running"
+    if value in LIVE_STATES:
+        if live is False:
+            return "ended"
+        if live is True:
+            return "running"
+    return value
+
+
 # ON-6 (GH-294): Stabile Fehlerklassen. Die Oberfläche übersetzt ausschließlich
 # über diese Schlüssel, nie über angezeigten Text. ``opencode_version`` ist die
 # vorhandene ON-2-Klasse für eine unlesbare OpenCode-Version.
@@ -1185,11 +1210,13 @@ class RunRegistry:
         state="running",
         error_class="",
         error_detail="",
+        model="",
     ):
         """Legt einen Lauf an oder aktualisiert ihn (gleiche ID = gleicher Lauf).
 
         ``error_class`` und ``error_detail`` werden nur nicht-leer gespeichert;
         eine unbekannte Klasse lehnt das Register mit ``ValueError`` ab.
+        ``model`` wird nur nicht-leer gespeichert.
         """
         error_class = clean_error_class(error_class)
         record = {
@@ -1210,11 +1237,38 @@ class RunRegistry:
             record["error_class"] = error_class
         if error_detail:
             record["error_detail"] = str(error_detail)
+        model = str(model or "").strip()
+        if model:
+            record["model"] = model
         with self._locked():
             runs = [item for item in self._read() if item.get("id") != record["id"]]
             runs.append(record)
             self._write(runs)
         return dict(record)
+
+    def set_model(self, run_id, model):
+        """Ändert nur das ``model``-Feld eines bekannten Laufs.
+
+        Unbekannte IDs sind harmlos (Rückgabe ``None``, kein neuer Eintrag).
+        Ein leeres Modell entfernt das Feld wie bei ``start``.
+        """
+        model = str(model or "").strip()
+        with self._locked():
+            runs = self._read()
+            found = None
+            changed = False
+            for record in runs:
+                if record.get("id") != run_id:
+                    continue
+                if model:
+                    record["model"] = model
+                else:
+                    record.pop("model", None)
+                found = dict(record)
+                changed = True
+            if changed:
+                self._write(runs)
+        return found
 
     def finish(
         self,
@@ -1787,7 +1841,11 @@ def session_overview(runtime, project=None, limit=None, text=None):
     Rücksicht auf Groß-/Kleinschreibung in der Session-Kennung. Jeder Eintrag
     trägt die Registerfelder sowie ``state`` und ``state_label``. Ein Eintrag
     mit unlesbarem ``last_seen`` wird übersprungen statt die Auflistung
-    abbrechen zu lassen.
+    abbrechen zu lassen. Zusätzlich trägt jeder Eintrag
+    ``effective_state``/``effective_state_label``: den aus dem
+    Effektivzustand des zugehörigen Laufs abgeleiteten Anzeigezustand. ``state``
+    und ``state_label`` bleiben die rohe Ableitung für funktionale Konsumenten
+    (``--aborted``, Registerprüfungen).
     """
     registry = SessionRegistry(runtime)
     if limit is None:
@@ -1841,10 +1899,23 @@ def session_overview(runtime, project=None, limit=None, text=None):
             source_state = str((record or {}).get("state") or "")
         else:
             source_state = str(entry.get("state") or "")
+        # Funktionaler Rohwert bleibt aus dem Register bzw. Persistenzstand.
         state, label = SESSION_STATES.get(source_state, ("unknown", "unbekannt"))
+        # Anzeigeform aus dem Effektivzustand des zugehörigen Laufs. Ohne
+        # Registereintrag bleibt die Persistenzableitung unverändert.
+        effective_source = source_state
+        if record is not None and source_state in LIVE_STATES:
+            session_name = str(record.get("session") or "")
+            session_live = tmux_session_state(session_name) if session_name else None
+            effective_source = effective_run_state(source_state, session_live)
+        effective_state, effective_label = SESSION_STATES.get(
+            effective_source, ("unknown", "unbekannt")
+        )
         item = dict(entry)
         item["state"] = state
         item["state_label"] = label
+        item["effective_state"] = effective_state
+        item["effective_state_label"] = effective_label
         overview.append(item)
     return overview
 
@@ -1967,6 +2038,12 @@ def build_parser():
     start.add_argument("--state", type=_state, default="running")
     start.add_argument("--error-class", type=_error_class, default="")
     start.add_argument("--error-detail", default="")
+    start.add_argument("--model", default="")
+
+    set_model = sub.add_parser("set-model", help="Modell eines Laufs ändern")
+    set_model.add_argument("--runtime", required=True)
+    set_model.add_argument("--id", required=True)
+    set_model.add_argument("--model", default="")
 
     finish = sub.add_parser("finish", help="Lauf beenden")
     finish.add_argument("--runtime", required=True)
@@ -2106,7 +2183,15 @@ def main(argv=None):
             state=args.state,
             error_class=args.error_class,
             error_detail=args.error_detail,
+            model=args.model,
         )
+        print(record["id"])
+        return 0
+    if args.command == "set-model":
+        record = RunRegistry(args.runtime).set_model(args.id, args.model)
+        if record is None:
+            print(f"Unbekannter Lauf: {args.id}", file=sys.stderr)
+            return 1
         print(record["id"])
         return 0
     if args.command == "finish":

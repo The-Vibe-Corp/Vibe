@@ -144,6 +144,55 @@ class SandboxConfigTest(SandboxFixture):
         )
         self.assertIsNone(status["error"])
 
+    def test_status_state_reflects_bwrap_availability_and_sandbox_setting(self):
+        """``state`` folgt der tatsächlichen bwrap-Verfügbarkeit.
+
+        Ohne bwrap ist der Zustand unabhängig von ``SANDBOX`` ``unavailable``
+        (nie ``active``); mit vorhandenem bwrap ``active`` bei ``SANDBOX=on``
+        und ``inactive`` bei ``SANDBOX=off``. ``enabled`` bleibt davon
+        unberührt und spiegelt allein die ``SANDBOX``-Einstellung.
+        """
+        fake_bwrap = self.root / "fake-bwrap"
+        fake_bwrap.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        fake_bwrap.chmod(0o755)
+        empty_bin = self.root / "empty-bin"
+        empty_bin.mkdir()
+        old_path = os.environ.get("PATH")
+        for key in ("VIBE_BWRAP", "PATH"):
+            self.addCleanup(self._restore_env, key, os.environ.get(key))
+
+        cases = (
+            # (Name, SANDBOX, bwrap vorhanden, erwarteter state, erwartetes enabled)
+            ("bwrap fehlt, SANDBOX=on", "on", False, "unavailable", True),
+            ("bwrap fehlt, SANDBOX=off", "off", False, "unavailable", False),
+            ("bwrap vorhanden, SANDBOX=on", "on", True, "active", True),
+            ("bwrap vorhanden, SANDBOX=off", "off", True, "inactive", False),
+        )
+        for name, setting, present, expected_state, expected_enabled in cases:
+            with self.subTest(name=name):
+                self.write_env(f"SANDBOX={setting}\n")
+                if present:
+                    os.environ["VIBE_BWRAP"] = str(fake_bwrap)
+                    if old_path is None:
+                        os.environ.pop("PATH", None)
+                    else:
+                        os.environ["PATH"] = old_path
+                else:
+                    # ``VIBE_BWRAP=""`` allein fiele in ``status()`` auf
+                    # ``shutil.which("bwrap")`` zurueck; der leere PATH
+                    # macht das Fehlen auch auf Hosts mit bwrap sicher.
+                    os.environ["VIBE_BWRAP"] = ""
+                    os.environ["PATH"] = str(empty_bin)
+
+                status = self.sandbox.status(self.project)
+
+                if present:
+                    self.assertEqual(str(fake_bwrap), status["bwrap"])
+                else:
+                    self.assertFalse(status["bwrap"])
+                self.assertEqual(expected_enabled, status["enabled"])
+                self.assertEqual(expected_state, status.get("state"))
+
     def test_project_read_only_keeps_the_project_out_of_write_dirs(self):
         """P bleibt Projekt-Positional, wird aber nicht mehr als Schreibziel geführt.
 

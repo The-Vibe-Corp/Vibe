@@ -49,6 +49,16 @@ case "$1" in
     printf 'opencode/free-test\\n'
     exit 0 ;;
   run)
+    # Marker files steer the fake run outcome per test: an auth rejection
+    # (401) or an offline network failure instead of the default OK.
+    if [ -f "$VIBE_FAKE_OC_BIN/opencode.run-auth-error" ]; then
+      printf '401 Unauthorized: api key rejected\\n' >&2
+      exit 1
+    fi
+    if [ -f "$VIBE_FAKE_OC_BIN/opencode.run-network-error" ]; then
+      printf 'network connection failed: offline\\n' >&2
+      exit 1
+    fi
     printf 'OK\\n'
     exit 0 ;;
 esac
@@ -217,9 +227,12 @@ class OpencodeApiTest(unittest.TestCase):
         (self.fakebin / "npm.fail").unlink(missing_ok=True)
         (self.fakebin / "npm.fail-empty").unlink(missing_ok=True)
         (self.fakebin / "npm.argv.log").unlink(missing_ok=True)
+        (self.fakebin / "opencode.run-auth-error").unlink(missing_ok=True)
+        (self.fakebin / "opencode.run-network-error").unlink(missing_ok=True)
         (self.data / "setup.json").unlink(missing_ok=True)
         (self.toolchain / "keys.json").unlink(missing_ok=True)
         (self.toolchain / "teams.json").unlink(missing_ok=True)
+        (self.toolchain / "key_check.json").unlink(missing_ok=True)
 
     def make_ready(self):
         """Simuliert den Effekt des npm-Attrappenlaufs ohne Netzwerk."""
@@ -254,6 +267,17 @@ class OpencodeApiTest(unittest.TestCase):
 
     def error(self, body):
         return json.loads(body)["error"]
+
+    def post_action(self, body):
+        """POST an OpenCode action and return ``(status, raw body)``."""
+        return self.request("POST", "/api/setup/opencode", body)
+
+    def check_key(self, consent=True):
+        """Run the key check and return ``(status, parsed answer)``."""
+        status, body = self.post_action(
+            {"action": "check_key", "consent": consent}
+        )
+        return status, json.loads(body), body
 
     def test_get_opencode_requires_token(self):
         """Vorbedingung: kein Token. Erwartung: 403 mit stabilem Code."""
@@ -320,12 +344,15 @@ class OpencodeApiTest(unittest.TestCase):
         """GH-339: Nach dem Schlüssel ist der Schritt ohne Modellwahl bereit.
 
         Vorbedingung: OpenCode-Attrappe bereit, noch kein Zugang, Modelle im
-        Attrappenkatalog. Aktion: Schlüssel speichern, dann GET. Erwartung:
-        die POST-Antwort ist schlank (``refresh: true``, kein ``state``, keine
-        Modellliste, kein Geheimnis); das folgende GET zeigt Zustand F
-        ("ready"), ``model.selected`` leer und die Modellliste im Payload.
-        Fehlerfall: der frühere Blocker E ("model_missing") oder ein voller
-        GET-Zustand in der Schreibantwort.
+        Attrappenkatalog. Aktion: Schlüssel speichern, GET (noch ``pending``),
+        ``check_key`` mit Zustimmung, dann GET. Erwartung: die POST-Antworten
+        sind schlank (``refresh: true``, kein ``state``, keine Modellliste,
+        kein Geheimnis); vor der Prüfung zeigt das GET Zustand D mit
+        ``pending``-Datensatz, danach Zustand F ("ready"),
+        ``model.selected`` leer und die Modellliste im Payload.
+        Fehlerfall: der frühere Blocker E ("model_missing"), ein voller
+        GET-Zustand in der Schreibantwort oder ein „Connected“ vor der
+        Prüfung.
         """
         self.make_ready()
         status, body = self.request(
@@ -343,6 +370,23 @@ class OpencodeApiTest(unittest.TestCase):
         self.assertNotIn("models", answer)
         self.assertNotIn(FAKE_SECRET, body)
 
+        pending = self.get_state()
+        self.assertEqual(
+            "D", pending["state"], json.dumps(pending, ensure_ascii=False)
+        )
+        self.assertFalse(pending["access"]["connected"])
+        self.assertEqual(
+            "pending", pending["access"]["check"]["result"], pending["access"]
+        )
+
+        status, check_answer, check_body = self.check_key()
+        self.assertEqual(200, status, check_body)
+        self.assertEqual("check_key", check_answer["action"])
+        self.assertIs(True, check_answer.get("refresh"))
+        self.assertNotIn("state", check_answer)
+        self.assertEqual("ok", check_answer["check"]["result"], check_body)
+        self.assertNotIn(FAKE_SECRET, check_body)
+
         data = self.get_state()
         self.assertEqual("F", data["state"], json.dumps(data, ensure_ascii=False))
         self.assertEqual("ready", data["state_code"])
@@ -352,15 +396,154 @@ class OpencodeApiTest(unittest.TestCase):
             "opencode/free-test", [row["id"] for row in data["models"]]
         )
 
+    def test_check_key_without_consent_is_rejected(self):
+        """Vorbedingung: OpenCode bereit und ein Schlüssel gespeichert.
+
+        Aktion: ``check_key`` ohne Zustimmung. Erwartung: 400 mit
+        ``consent_required`` und kein ``ok``-Datensatz; das folgende GET
+        bleibt beim ``pending``-Stand (D), statt einen Lauf auszulösen.
+        """
+        self.make_ready()
+        status, body = self.post_action(
+            {"action": "add_key", "provider": "opencode", "secret": FAKE_SECRET}
+        )
+        self.assertEqual(200, status, body)
+
+        status, body = self.post_action({"action": "check_key"})
+        self.assertEqual(400, status, body)
+        self.assertEqual("consent_required", self.error(body)["code"])
+
+        data = self.get_state()
+        self.assertEqual("D", data["state"], json.dumps(data, ensure_ascii=False))
+        self.assertEqual("pending", data["access"]["check"]["result"])
+
+    def test_rejected_key_never_shows_connected_over_http(self):
+        """Ein vom Anbieter abgelehnter Schlüssel ergibt kein „Connected“.
+
+        Vorbedingung: OpenCode-Attrappe meldet im ``run``-Lauf 401.
+        Aktion: ``add_key``, ``check_key`` mit Zustimmung, GET. Erwartung:
+        die Prüfung antwortet ``rejected`` (schlank, ohne Secret) und das
+        GET zeigt Zustand D mit ``access.connected`` falsch und dem
+        ``rejected``-Datensatz. Fehlerfall: Das alte Verhalten „Key
+        saved“ → „Connected“/F trotz Ablehnung.
+        """
+        (self.fakebin / "opencode.run-auth-error").write_text(
+            "auth-error\n", encoding="utf-8"
+        )
+        self.make_ready()
+        status, body = self.post_action(
+            {"action": "add_key", "provider": "opencode", "secret": FAKE_SECRET}
+        )
+        self.assertEqual(200, status, body)
+
+        status, answer, raw = self.check_key()
+        self.assertEqual(200, status, raw)
+        self.assertIs(True, answer.get("refresh"))
+        self.assertNotIn("state", answer)
+        self.assertEqual("rejected", answer["check"]["result"], raw)
+        self.assertNotIn(FAKE_SECRET, raw)
+
+        data = self.get_state()
+        self.assertEqual("D", data["state"], json.dumps(data, ensure_ascii=False))
+        self.assertFalse(data["access"]["connected"])
+        self.assertEqual("rejected", data["access"]["check"]["result"])
+        self.assertNotIn(FAKE_SECRET, json.dumps(data, ensure_ascii=False))
+
+    def test_unchecked_key_stays_not_checked_over_http(self):
+        """Offline-Fall: kein Urteil, Status bleibt „nicht geprüft“ (D).
+
+        Vorbedingung: OpenCode-Attrappe meldet im ``run``-Lauf einen
+        Netzwerkfehler. Aktion wie im Ablehnungsfall. Erwartung: Die
+        Prüfung antwortet ``unchecked``, das GET zeigt D ohne Verbindung;
+        weder „Connected“ noch eine Ablehnung wird behauptet.
+        """
+        (self.fakebin / "opencode.run-network-error").write_text(
+            "network-error\n", encoding="utf-8"
+        )
+        self.make_ready()
+        status, body = self.post_action(
+            {"action": "add_key", "provider": "opencode", "secret": FAKE_SECRET}
+        )
+        self.assertEqual(200, status, body)
+
+        status, answer, raw = self.check_key()
+        self.assertEqual(200, status, raw)
+        self.assertEqual("unchecked", answer["check"]["result"], raw)
+        self.assertNotIn(FAKE_SECRET, raw)
+
+        data = self.get_state()
+        self.assertEqual("D", data["state"], json.dumps(data, ensure_ascii=False))
+        self.assertFalse(data["access"]["connected"])
+        self.assertEqual("unchecked", data["access"]["check"]["result"])
+        self.assertNotIn(FAKE_SECRET, json.dumps(data, ensure_ascii=False))
+
+    def test_provider_guide_card_reflects_the_key_check_over_http(self):
+        """Die Anbieter-Karte übernimmt den Prüfstand über ``/api/guides``.
+
+        Vorbedingung je Fall: OpenCode-Attrappe bereit; der ``run``-Lauf
+        endet mit OK, 401 oder Netzwerkfehler. Aktion: Schlüssel speichern,
+        ``check_key`` mit Zustimmung, dann GET der Anbieter-Karte.
+        Erwartung: ``ok`` bleibt ``done``/``provider_connected``;
+        ``rejected`` wird ``blocked``/``provider_key_rejected`` (Schritt
+        nicht erledigt); ``unchecked`` bleibt ``open`` /
+        ``provider_key_unchecked`` („nicht geprüft“). Fehlerfall: Die
+        Web-Verdrahtung reicht den Prüfstand nicht an die Karte weiter und
+        ein abgelehnter Schlüssel zählt als erledigt oder verbunden.
+        """
+        scenarios = (
+            ("ok", None, "done", "provider_connected"),
+            ("rejected", "opencode.run-auth-error",
+             "blocked", "provider_key_rejected"),
+            ("unchecked", "opencode.run-network-error",
+             "open", "provider_key_unchecked"),
+        )
+        for label, marker, state, code in scenarios:
+            with self.subTest(result=label):
+                for name in ("opencode.run-auth-error",
+                             "opencode.run-network-error"):
+                    (self.fakebin / name).unlink(missing_ok=True)
+                (self.toolchain / "keys.json").unlink(missing_ok=True)
+                (self.toolchain / "key_check.json").unlink(missing_ok=True)
+                if marker:
+                    (self.fakebin / marker).write_text(
+                        marker + "\n", encoding="utf-8"
+                    )
+                self.make_ready()
+                status, body = self.post_action(
+                    {"action": "add_key", "provider": "opencode",
+                     "secret": FAKE_SECRET}
+                )
+                self.assertEqual(200, status, body)
+
+                status, answer, raw = self.check_key()
+                self.assertEqual(200, status, raw)
+                self.assertEqual(label, answer["check"]["result"], raw)
+
+                status, body = self.request(
+                    "GET", "/api/guides?guide=provider&lang=de"
+                )
+                self.assertEqual(200, status, body)
+                guides = json.loads(body)["guides"]
+                self.assertEqual(1, len(guides), body)
+                self.assertEqual("provider", guides[0]["id"], body)
+                self.assertEqual(
+                    {"state": state, "code": code, "params": {}},
+                    guides[0]["return_state"],
+                    body,
+                )
+                self.assertNotIn(FAKE_SECRET, body)
+
     def test_select_model_answers_without_state_and_the_get_keeps_the_model(self):
         """Vorbedingung: OpenCode bereit, Anbieter über den Tresor verbunden.
 
-        Aktion: ``add_key``, dann ``select_model``, dann GET. Erwartung: die
-        Modellwahl antwortet schlank (``refresh: true``, kein ``state``, keine
-        Modellliste) und meldet die geschriebenen Rollenagenten; erst das
-        folgende GET zeigt das gewählte Modell. Fehlerfall: auch die
-        Modellwahl liefert den vollständigen GET-Zustand oder das GET kennt die
-        Wahl nicht.
+        Aktion: ``add_key``, ``check_key`` (Prüfung muss ``ok`` sein, damit
+        der Anbieter als verbunden zählt), dann ``select_model``, dann GET.
+        Erwartung: die Modellwahl antwortet schlank (``refresh: true``, kein
+        ``state``, keine Modellliste) und meldet die geschriebenen
+        Rollenagenten; erst das folgende GET zeigt das gewählte Modell.
+        Fehlerfall: auch die Modellwahl liefert den vollständigen
+        GET-Zustand, das GET kennt die Wahl nicht, oder die Modellwahl ist
+        vor bestandener Schlüsselprüfung schon nutzbar.
         """
         self.make_ready()
         status, body = self.request(
@@ -368,6 +551,10 @@ class OpencodeApiTest(unittest.TestCase):
             {"action": "add_key", "provider": "opencode", "secret": FAKE_SECRET},
         )
         self.assertEqual(200, status, body)
+
+        status, check_answer, check_body = self.check_key()
+        self.assertEqual(200, status, check_body)
+        self.assertEqual("ok", check_answer["check"]["result"], check_body)
 
         status, body = self.request(
             "POST", "/api/setup/opencode",

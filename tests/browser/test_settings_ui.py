@@ -47,10 +47,9 @@ WEB = REPO / "bin" / "vibe-web.py"
 # Agents-Ansicht, Profile entfallen samt Migration).
 FEATURE_IDS = (
     "github", "agentsfile", "writeaccess", "models", "mcp",
-    "harness", "gates", "sandbox", "priority",
+    "harness", "gates", "priority",
 )
-PROJECT_FEATURES = ("github", "writeaccess", "sandbox", "agentsfile",
-                    "priority")
+PROJECT_FEATURES = ("github", "writeaccess", "agentsfile", "priority")
 MCP_SECRET = "geheim-MCP-4711"
 
 FAKE_OPENCODE = """#!/usr/bin/env bash
@@ -991,11 +990,12 @@ class ParityTest(AP22AdvancedBrowserTest):
         prüfen; die Projektfunktionen einschalten und
         ``#/project/proj/settings`` öffnen.
 
-        Erwartung: Alle 9 Schalter existieren (Vertrag F34.md WP4;
-        ``costs``/``env``/``runs``, GH-99 ``limits`` und GH-257
-        ``profiles``/``teams`` entfallen); die
-        Projektsektionen github, writeaccess, sandbox, agentsfile erscheinen
-        (``[data-nv-psection]``);
+        Erwartung: Alle 8 Schalter existieren (Vertrag F34.md WP4;
+        ``costs``/``env``/``runs``, GH-99 ``limits``, GH-257
+        ``profiles``/``teams`` und der Sandbox-Schalter entfallen); die
+        Projektsektionen github, writeaccess, agentsfile erscheinen nur
+        mit ihrem Schalter (``[data-nv-psection]``), die Sandbox-Sektion
+        dagegen immer, auch ohne Schalter;
         bei agentsfile ist die echte Struktur ``details[data-nv-agents-
         section]`` aus ``nova-project.js`` belegt, keine h2/h3/h4-Überschrift
         (Vertrag fordert keine); Priorisierung ist keine Einstellungssektion
@@ -1027,6 +1027,10 @@ class ParityTest(AP22AdvancedBrowserTest):
             0, self.page.locator("input[data-nv-feature='limits']").count(),
             "GH-99: der Feature-Schalter 'limits' (Laufverhalten) muss "
             "entfernt sein")
+        self.assertEqual(
+            0, self.page.locator("input[data-nv-feature='sandbox']").count(),
+            "Der Sandbox-Feature-Schalter muss entfernt sein; die "
+            "Sandbox-Sektion ist ohne Schalter erreichbar")
 
         self.page.goto(self.base + "/#/project/proj/settings")
         self.page.locator("main#nv-main[data-nv-view='project']").wait_for(
@@ -1070,6 +1074,17 @@ class ParityTest(AP22AdvancedBrowserTest):
                             "input, select, textarea, button").count() >= 1,
                         f"Der Projektbereich {feature!r} hat kein "
                         "Bedienelement")
+        # Die Sandbox-Sektion hängt ohne Feature-Schalter immer im
+        # Projekteinstellungs-Panel, mit Umschalt- und Prüfknopf.
+        self.page.locator("[data-nv-ptab='settings']").click()
+        sandbox_section = self.page.locator("[data-nv-psection='sandbox']")
+        sandbox_section.wait_for(state="visible", timeout=25000)
+        self.assertEqual(
+            1, sandbox_section.count(),
+            "Die Sandbox-Sektion fehlt ohne Feature-Schalter")
+        self.assertGreaterEqual(
+            sandbox_section.locator("button").count(), 1,
+            "Die Sandbox-Sektion hat ohne Feature-Schalter kein Bedienelement")
         self.assert_no_page_errors()
 
 
@@ -1580,7 +1595,8 @@ class SettingsTest(AP22SettingsBrowserTest):
         alle standardmäßig aus; die IDs ``costs``/``env``/``runs`` existieren
         als Schalter nicht mehr (Auswertungen unter ``#/evaluations``,
         abgedeckt in ``tests/browser/test_f34_activity_evals_ui.py``); GH-99
-        entfernt zusätzlich ``limits`` („Run behaviour“).
+        entfernt zusätzlich ``limits`` („Run behaviour“), und der
+        ``sandbox``-Schalter ist entfernt (Sektion ohne Schalter sichtbar).
         """
         self.boot()
         self.open_settings()
@@ -1598,7 +1614,8 @@ class SettingsTest(AP22SettingsBrowserTest):
                 self.assertFalse(
                     toggle.is_checked(),
                     f"Feature {feature!r} ist standardmäßig eingeschaltet")
-        for feature in ("costs", "env", "runs", "limits", "profiles", "teams"):
+        for feature in ("costs", "env", "runs", "limits", "profiles", "teams",
+                        "sandbox"):
             with self.subTest(absent=feature):
                 self.assertEqual(
                     0, self.page.locator(

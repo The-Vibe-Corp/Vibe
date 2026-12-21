@@ -301,15 +301,20 @@ def _set_env_values_at(project, values, quote=True):
 
 
 def apply_sandbox_default(project):
-    """Setzt den gespeicherten Sandbox-Standard auf ein vorbereitetes Projekt an (GH-337).
+    """Setzt den wirksamen Sandbox-Verzicht auf ein vorbereitetes Projekt an (GH-370).
 
-    Der Standard ``True`` lässt die Vorlage unverändert: Neue Projekte bringen
-    ``SANDBOX=on`` bereits mit, und ein vom Nutzer ausgeschaltetes Projekt wird
-    nicht wieder eingeschaltet. Nur ``False`` schreibt ``SANDBOX=off`` in eine
-    vorhandene Projektdatei; eine fehlende Datei wird nie angelegt. Liefert
-    wahr, wenn die Datei tatsächlich geändert wurde.
+    Reihenfolge der wirksamen Entscheidung: Ein gespeicherter Standard
+    ``False`` schreibt ``SANDBOX=off``. Sonst gilt eine im Setup gespeicherte
+    Sandbox-Zustimmung als Verzicht, wirkt aber nur, solange die Plattform
+    keine Sandbox bietet (``platform_state()["available"]`` ist falsch); dann
+    erhält das Projekt ebenfalls ``SANDBOX=off``. Ohne diese Zustimmung bleibt
+    die Vorlage unverändert: Neue Projekte bringen ``SANDBOX=on`` bereits mit,
+    und ein vom Nutzer ausgeschaltetes Projekt wird nicht wieder eingeschaltet.
+    Geschrieben wird nur in eine vorhandene Projektdatei; eine fehlende Datei
+    wird nie angelegt und Demo-Projekte bleiben unangetastet. Liefert wahr,
+    wenn die Datei tatsächlich geändert wurde.
     """
-    from vibe import vibe_settings  # noqa: PLC0415 - azyklischer Importgraph
+    from vibe import vibe_sandbox, vibe_setup, vibe_settings  # noqa: PLC0415 - azyklischer Importgraph
 
     if not project or vibe_demo.is_demo_path(project):
         return False
@@ -317,7 +322,14 @@ def apply_sandbox_default(project):
         default = vibe_settings.load(vibe_paths.current().state).get("sandbox_default")
     except (OSError, ValueError):
         default = True
-    if default is not False:
+    disabled = default is False
+    if not disabled:
+        try:
+            consent = vibe_setup.load_progress().get("sandbox_consent")
+            disabled = bool(consent) and vibe_sandbox.platform_state().get("available") is False
+        except (OSError, ValueError):
+            disabled = False
+    if not disabled:
         return False
     env_path = os.path.join(project, ".vibe", "project.env")
     if not os.path.isfile(env_path):

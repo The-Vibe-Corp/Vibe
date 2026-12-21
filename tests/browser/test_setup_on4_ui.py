@@ -851,6 +851,165 @@ class FinishProjectOptionUITest(_GH292SetupBase):
         form.locator("[data-nv-project-create]").click()
         return panel
 
+    def folder_select(self, form):
+        """Die Ordnerauswahl im Erstprojekt-Formular abwarten und liefern."""
+        select = form.locator("[data-nv-project-folder]")
+        self.wait_until(
+            lambda: select.count() > 0 and select.locator("option").count() > 0,
+            timeout=20,
+            message="Die Ordnerauswahl [data-nv-project-folder] fehlt "
+            "im Finish-Formular")
+        return select
+
+    def add_sample_root(self):
+        """Den Beispielordner ueber die API als Entwicklungsordner eintragen."""
+        sample = self.sample_dir()
+        sample.mkdir(parents=True, exist_ok=True)
+        status, body = self.request(
+            "POST", "/api/roots", {"action": "add", "path": str(sample)},
+            self.token)
+        self.assertEqual(200, status, body)
+        return sample
+
+    def create_project_in_form(self, name):
+        """Im offenen Erstprojekt-Formular Namen/Typ fuellen und anlegen."""
+        form = self.project_form(self.panel())
+        form.locator("[data-nv-project-name]").fill(name)
+        types = form.locator("[data-nv-project-type] option")
+        self.wait_until(lambda: types.count() > 0, timeout=20,
+                        message="Es sind keine Projekttypen vorhanden")
+        form.locator("[data-nv-project-type]").select_option("generic")
+        form.locator("[data-nv-project-create]").click()
+        return form
+
+    def cleanup_folder_project(self, name, sample=None):
+        """Testprojekt(e) und den Beispiel-Root zuruecknehmen."""
+        shutil.rmtree(self.root / name, ignore_errors=True)
+        if sample is not None:
+            shutil.rmtree(sample / name, ignore_errors=True)
+            self.remove_root(str(sample))
+
+    def test_project_form_preselects_the_default_folder_and_creates_there_untouched(self):
+        """Vorbedingung: Standardordner und Beispielordner sind die Roots, EN.
+
+        Aktion: Abschlussschritt oeffnen, Ordnerauswahl lesen und das
+        Projekt anlegen, ohne die Auswahl anzufassen.
+        Erwartung: die Auswahl enthaelt beide Roots und hat den effektiven
+        Standardordner vorausgewaehlt; das Projekt entsteht im
+        Standardordner und nicht im Beispielordner. Fehlerfall: die
+        Vorauswahl ist der zuletzt hinzugefuegte Ordner oder das Feld fehlt.
+        """
+        sample = self.add_sample_root()
+        name = "on4folderdefault"
+        try:
+            panel = self.open_step("finish", language="en")
+            form = self.project_form(panel)
+            select = self.folder_select(form)
+            values = select.locator("option").evaluate_all(
+                "nodes => nodes.map(n => n.value)")
+            self.assertIn(str(self.root), values, repr(values))
+            self.assertIn(str(sample), values, repr(values))
+            self.wait_until(
+                lambda: select.input_value() == str(self.root),
+                timeout=15,
+                message="Die Vorauswahl ist nicht der Standardordner: "
+                + repr(select.input_value() if select.count() else "fehlt"))
+
+            self.create_project_in_form(name)
+            self.wait_until(
+                lambda: (self.root / name / ".vibe" / "project.env").is_file(),
+                timeout=20,
+                message="Das unberuehrte Projekt fehlt im Standardordner")
+            self.assertFalse(
+                (sample / name).exists(),
+                "Das Projekt landete im Beispielordner statt im Standard")
+        finally:
+            self.cleanup_folder_project(name, sample)
+        self.assert_no_page_errors()
+
+    def test_project_form_sends_the_selected_folder_and_creates_the_project_there(self):
+        """Vorbedingung: Standardordner und Beispielordner sind die Roots, EN.
+
+        Aktion: im Abschlussschritt den Beispielordner waehlen und das
+        Projekt anlegen.
+        Erwartung: POST /api/new traegt ``folder`` mit dem Beispielordner;
+        das Projekt entsteht dort und nicht im Standardordner.
+        Fehlerfall: die Auswahl wird nicht gesendet oder geht verloren.
+        """
+        sample = self.add_sample_root()
+        name = "on4folderchosen"
+        posts = []
+
+        def on_new(request):
+            if request.method == "POST" and request.url.endswith("/api/new"):
+                try:
+                    posts.append(json.loads(request.post_data or "{}"))
+                except ValueError:
+                    posts.append({})
+
+        self.page.on("request", on_new)
+        try:
+            panel = self.open_step("finish", language="en")
+            form = self.project_form(panel)
+            select = self.folder_select(form)
+            select.select_option(str(sample))
+            self.assertEqual(str(sample), select.input_value())
+
+            self.create_project_in_form(name)
+            self.wait_until(
+                lambda: (sample / name / ".vibe" / "project.env").is_file(),
+                timeout=20,
+                message="Das Projekt fehlt im gewaehlten Entwicklungsordner")
+            self.assertFalse(
+                (self.root / name).exists(),
+                "Das Projekt landete im Standardordner statt im gewaehlten")
+            self.wait_until(lambda: bool(posts), timeout=10,
+                            message="Kein POST /api/new wurde gesendet")
+            self.assertEqual(name, posts[-1].get("name"), repr(posts))
+            self.assertEqual(str(sample), posts[-1].get("folder"), repr(posts))
+        finally:
+            self.cleanup_folder_project(name, sample)
+        self.assert_no_page_errors()
+
+    def test_project_form_without_loadable_roots_omits_folder_choice_and_uses_default(self):
+        """Vorbedingung: GET /api/roots ist nicht ladbar (Route abgebrochen), EN.
+
+        Aktion: Abschlussschritt oeffnen und ein Projekt anlegen.
+        Erwartung: das Formular zeigt keine Ordnerauswahl, und das Projekt
+        entsteht trotzdem im effektiven Standardordner (Server-Default).
+        Fehlerfall: das Formular haengt an der Root-Liste oder die Anlage
+        scheitert ohne Auswahl.
+        """
+        name = "on4folderfallback"
+
+        def abort_roots(route):
+            route.abort()
+
+        self.page.route("**/api/roots*", abort_roots)
+        try:
+            panel = self.open_step("finish", language="en")
+            form = self.project_form(panel)
+            types = form.locator("[data-nv-project-type] option")
+            self.wait_until(lambda: types.count() > 0, timeout=20,
+                            message="Es sind keine Projekttypen vorhanden")
+            self.page.wait_for_timeout(500)
+            self.assertEqual(
+                0, form.locator("[data-nv-project-folder]").count(),
+                "Ohne ladbare Root-Liste darf keine Ordnerauswahl erscheinen")
+
+            self.create_project_in_form(name)
+            self.wait_until(
+                lambda: (self.root / name / ".vibe" / "project.env").is_file(),
+                timeout=20,
+                message="Das Projekt fehlt im Standardordner")
+        finally:
+            try:
+                self.page.unroute("**/api/roots*", abort_roots)
+            except Exception:  # noqa: BLE001 - Aufraeumen darf nicht maskieren
+                pass
+            self.cleanup_folder_project(name)
+        self.assert_no_page_errors()
+
     def guide_form(self, panel):
         """Den optionalen Projektleitfaden nach der Erzeugung erwarten."""
         guide = panel.locator(
@@ -885,6 +1044,63 @@ class FinishProjectOptionUITest(_GH292SetupBase):
             timeout=10, message="Der Abschlussschritt ist nicht ausgewaehlt")
         self.assertIn("#/setup", self.page.url,
                       "Die Ansicht verliess den Assistenten")
+
+    def test_project_form_is_cleared_after_creation_and_guide_completion(self):
+        """Vorbedingung: Abschlussschritt ohne Projekt, EN.
+
+        Aktion: Projekt anlegen, Leitfaden ueberspringen. Erwartung: das
+        Projektformular haelt den angelegten Namen nicht als ausfuellbaren
+        Duplikat-Wert -- es ist leer (oder gesperrt/entfernt mit dem neuen
+        Projekt in der Paketauswahl) und ein erneuter Klick legt kein
+        zweites Projekt an. Fehlerfall: Name und aktive Anlage bleiben
+        stehen und erlauben eine versehentliche Doppelanlage.
+        """
+        name = "on4projclear"
+        posts = []
+        self.page.on("request", lambda request: posts.append(request)
+                     if request.method == "POST"
+                     and request.url.endswith("/api/new") else None)
+
+        panel = self.create_project_via_ui(name, language="en")
+        guide = self.guide_form(panel)
+        # While the guide replaces the form, the name field is not offered.
+        name_field = self.page.locator("[data-nv-project-name]")
+        self.assertTrue(
+            name_field.count() == 0 or not name_field.first.is_visible(),
+            "Das Projektformular blieb waehrend des Leitfadens sichtbar")
+        guide.locator("[data-nv-project-guide-skip]").click()
+        self.assert_finish_step_selected()
+
+        self.assertTrue((self.root / name / ".vibe" / "project.env").exists(),
+                        "Das Projekt wurde nicht angelegt")
+        self.assertEqual(1, self.project_names().count(name),
+                         "Das Projekt ist nicht genau einmal vorhanden: "
+                         + repr(self.project_names()))
+
+        field = panel.locator("[data-nv-project-name]")
+        create = panel.locator("[data-nv-project-create]")
+        if field.count() > 0 and field.first.is_visible():
+            self.assertEqual(
+                "", field.first.input_value(),
+                "Das Namensfeld behielt den angelegten Projektnamen: "
+                + repr(field.first.input_value()))
+            if create.count() > 0 and not create.first.is_disabled():
+                before = len(posts)
+                create.first.evaluate("node => node.click()")
+                self.page.wait_for_timeout(600)
+                self.assertEqual(
+                    before, len(posts),
+                    "Ein Klick auf das geleerte Formular legte erneut ein "
+                    "Projekt an")
+        else:
+            # Form locked/gone is equally acceptable; the created project
+            # must then be the package form's selection.
+            package = panel.locator("[data-nv-first-package]")
+            package.wait_for(state="visible", timeout=20000)
+            project = package.locator("[data-nv-package-project]")
+            self.assertEqual(name, project.input_value())
+        self.assertEqual(1, self.project_names().count(name))
+        self.assert_no_page_errors()
 
     def test_project_creation_stays_in_setup_and_shows_guide_fields(self):
         """Vorbedingung: Abschlussschritt, DE und EN, 390 x 844 px.
@@ -1067,6 +1283,81 @@ class FinishProjectOptionUITest(_GH292SetupBase):
 
 class PackageStepUITest(_GH292SetupBase):
     """Arbeitspaketformular auf ``finish``: Vorlage, Text und offenes Ticket."""
+
+    def package_ticket_rows(self, name):
+        doc = json.loads(
+            (self.root / name / ".vibe" / "tickets.json").read_text(
+                encoding="utf-8"))
+        return doc["tickets"]
+
+    def test_package_form_is_cleared_or_locked_after_success_no_duplicate(self):
+        """Vorbedingung: ein Projekt, Abschlussschritt mit Paketformular, EN.
+
+        Aktion: Titel/Ziel/Kriterien fuellen und Arbeitspaket anlegen,
+        danach erneut ausloesen. Erwartung: genau ein offenes Ticket mit
+        der vergebenen ID als Ergebnis; die Felder stehen nicht mehr
+        ausfuellbar mit den alten Werten da und der Anlegen-Knopf ist
+        gesperrt oder entfernt, sodass kein zweites Ticket entsteht.
+        Fehlerfall: gefuelltes Formular mit aktivem Knopf erlaubt eine
+        versehentliche Doppelanlage per zweitem Klick.
+        """
+        name = "on4packlock"
+        self.create_project_on_disk(name, with_verify=False)
+        panel = self.open_step("finish", language="en")
+        package = panel.locator("[data-nv-first-package]")
+        package.wait_for(state="visible", timeout=20000)
+
+        title = "Paket ohne Doppelanlage"
+        goal = "Ein Nutzer legt das erste Paket genau einmal an."
+        criteria = "Kein zweites Ticket nach erneutem Ausloesen."
+        package.locator("[data-nv-package-title]").fill(title)
+        package.locator("[data-nv-package-goal]").fill(goal)
+        package.locator("[data-nv-package-criteria]").fill(criteria)
+        package.locator("[data-nv-package-save]").click()
+
+        result = package.locator("[data-nv-package-result]")
+        self.wait_until(
+            lambda: result.count() > 0 and result.is_visible(),
+            timeout=20, message="Das Arbeitspaket wurde nicht angelegt")
+        tickets = self.package_ticket_rows(name)
+        self.assertEqual(1, len(tickets),
+                         "Es wurde nicht genau ein Ticket angelegt: "
+                         + repr(tickets))
+        self.assertEqual("open", tickets[0]["state"])
+        self.assertEqual(title, tickets[0]["title"])
+        self.assertIn(tickets[0]["id"], result.inner_text() or "")
+
+        save = package.locator("[data-nv-package-save]")
+        fields = [
+            package.locator("[data-nv-package-title]"),
+            package.locator("[data-nv-package-goal]"),
+            package.locator("[data-nv-package-criteria]"),
+        ]
+        save_gone = save.count() == 0 or not save.first.is_visible()
+        if not save_gone:
+            self.assertTrue(
+                save.first.is_disabled(),
+                "Der Anlegen-Knopf blieb nach dem Erfolg aktiv und "
+                "erlaubt eine Doppelanlage")
+        for field in fields:
+            if field.count() and field.first.is_visible():
+                self.assertTrue(
+                    field.first.is_disabled()
+                    or not field.first.input_value().strip(),
+                    "Ein Paketfeld blieb nach dem Erfolg ausfuellbar "
+                    "gefuellt: " + repr(field.first.input_value()))
+
+        # Functional guard: triggering the (locked/gone) save again must
+        # not create a second ticket with the same values.
+        if save.count() > 0:
+            save.first.evaluate("node => node.click()")
+        self.page.wait_for_timeout(700)
+        tickets_after = self.package_ticket_rows(name)
+        self.assertEqual(1, len(tickets_after),
+                         "Der zweite Ausloeser legte ein Duplikat an: "
+                         + repr(tickets_after))
+        self.assertEqual(tickets[0]["id"], tickets_after[0]["id"])
+        self.assert_no_page_errors()
 
     def test_package_template_edit_save_creates_one_open_ticket_with_id(self):
         """Vorbedingung: ein Projekt, Abschlussschritt mit Paketformular, EN.

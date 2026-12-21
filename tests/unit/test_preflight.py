@@ -89,12 +89,16 @@ class PreflightProfilesTest(unittest.TestCase):
         (self.state / "profiles.json").write_text(text, encoding="utf-8")
 
     def errors(self, reviewer="", state_dir=None):
+        # GH-376: Geprüft wird die Rollenauflösung, nicht die Sprache.
+        # Ohne Konfiguration gilt der englische UI-Standard; die deutsche
+        # Erwartung bleibt mit gepinnter Sprache aussagekräftig.
         return self.module.preflight_errors(
             str(self.project),
             agents_dir=str(self.agents),
             tester="test-agent",
             reviewer=reviewer,
             state_dir=str(self.state) if state_dir is None else state_dir,
+            language="de",
         )
 
     # A1: fehlender REVIEWER wird aus der reviewer-Rolle ergänzt.
@@ -631,6 +635,13 @@ class PreflightAssistFixture(unittest.TestCase):
         self.runtime = self.root / "_logs"
         self.state = self.root / "_state"
         self.state.mkdir()
+        # GH-376: Diese Läufertests prüfen den Assistenz-Ablauf, nicht die
+        # Sprachwahl. Die UI-Sprache ist deshalb ausdrücklich auf Deutsch
+        # gepinnt; ohne Konfiguration gilt inzwischen der englische
+        # UI-Standard, was die deutschen Befund-Erwartungen brechen würde.
+        (self.state / "ui.json").write_text(
+            json.dumps({"language": "de"}), encoding="utf-8"
+        )
         self.project = self.root / "proj"
         support.init_repo(self.project)
         support.write_project(
@@ -1818,6 +1829,12 @@ class AssistUnitFixture(unittest.TestCase):
         support.write_agents(self.agents, "test-agent", "code-reviewer")
         self.state = self.root / "state"
         self.state.mkdir()
+        # GH-376: Wie in der Läufer-Fixture ist die Sprache auf Deutsch
+        # gepinnt; geprüft werden Aktion und Anweisung, nicht die Wahl
+        # des UI-Standards (ohne Konfiguration inzwischen Englisch).
+        (self.state / "ui.json").write_text(
+            json.dumps({"language": "de"}), encoding="utf-8"
+        )
         self.runtime = self.root / "_logs"
         self.project = self.root / "proj"
         support.init_repo(self.project)
@@ -2043,6 +2060,11 @@ class B9RunnerFixture(unittest.TestCase):
         self.runtime = self.root / "_logs"
         self.state = self.root / "state"
         self.state.mkdir()
+        # GH-376: Sprache ausdrücklich auf Deutsch pinnen (Ablauf- statt
+        # Sprachtests); ohne Konfiguration gilt der englische UI-Standard.
+        (self.state / "ui.json").write_text(
+            json.dumps({"language": "de"}), encoding="utf-8"
+        )
         self.calls_path = self.root / "b9-calls.jsonl"
         self.fakebin = install_b9_fake_tools(self.root)
         self.project = None

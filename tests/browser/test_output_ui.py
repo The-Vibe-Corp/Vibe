@@ -1486,14 +1486,18 @@ class F34OutputBrowserTest(unittest.TestCase):
         finally:
             conn.close()
 
-    def register_run(self, state="running"):
-        result = subprocess.run([
+    def register_run(self, state="running", model=None):
+        argv = [
             sys.executable, str(RUNS_PY), "start",
             "--runtime", str(self.log_dir),
             "--project", str(self.project.resolve()),
             "--name", PROJECT, "--key", PROJECT, "--agent", MAIN_AGENT,
             "--state", state,
-        ], env=self.env, capture_output=True, text=True, timeout=30)
+        ]
+        if model:
+            argv.extend(["--model", model])
+        result = subprocess.run(
+            argv, env=self.env, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0,
                          "Vorbedingung Laufregister fehlgeschlagen: "
                          + result.stdout + result.stderr)
@@ -1679,6 +1683,33 @@ class SummaryTest(F34OutputBrowserTest):
         sub_session = sub_row.locator("code.nv-out-sum-session").first
         self.assertEqual(SUB_A, sub_session.inner_text())
         self.assertEqual(SUB_A, sub_session.get_attribute("title"))
+        self.assert_clean_page()
+
+    def test_summary_main_row_shows_the_registered_model_not_a_dash(self):
+        """Vorbedingung: laufender Lauf, im Register mit Modell
+        ``opencode/big-pickle`` geführt, Hauptlog und Subagenten A/B.
+
+        Aktion: Ausgabeansicht öffnen und Hauptzeile der Kopfzusammenfassung
+        lesen. Erwartung: Das Modell-Element (Title ``Modell``) zeigt den
+        registrierten Modellnamen statt des Platzhalters „–“. Fehlerfall:
+        die Anzeige meldet „Model: –“, obwohl der Lauf ein Modell hat
+        (Backend liefert das Feld, die Oberfläche zeigt es nicht).
+        """
+        self.register_run("running", model="opencode/big-pickle")
+        self.write_log(MAIN_MARKER_f34)
+        self.seed_subs_ab()
+        self.open_output()
+        main_row = self.summary_row("main")
+        main_row.wait_for(state="visible", timeout=20000)
+        model = main_row.locator("span[title='Modell']")
+        self.assertEqual(1, model.count(), "Hauptzeile fehlt das Modell-Element")
+        self.wait_until(
+            lambda: model.first.inner_text() == "opencode/big-pickle",
+            timeout=20,
+            message="Hauptzeile zeigt nicht das registrierte Modell: "
+                    + repr(main_row.inner_text() or ""))
+        self.assertEqual("opencode/big-pickle", model.first.inner_text())
+        self.assertNotEqual("–", model.first.inner_text())
         self.assert_clean_page()
 
     def test_summary_click_focuses_and_scrolls_to_card(self):

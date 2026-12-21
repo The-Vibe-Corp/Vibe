@@ -267,7 +267,9 @@ class ListTest(SessionsCliFixture):
 
     def test_list_shows_identifier_state_label_agent_and_project(self):
         """Vorbedingung: drei Sessions in den Zuständen abgebrochen,
-        abgeschlossen und läuft.
+        abgeschlossen und läuft; die laufende Session lebt wirklich (die
+        tmux-Attrappe meldet ``vibe-proj`` über ``FAKE_TMUX_LIVE`` als
+        vorhanden).
         Aktion: ``vibe sessions list``.
         Erwartung: je Zeile Kennung, deutsches Zustandslabel, Agent und
         Projektname; das Label steht in der Zeile der passenden Session.
@@ -275,7 +277,7 @@ class ListTest(SessionsCliFixture):
         """
         self.seed_three_states()
 
-        result = self.cli("sessions", "list")
+        result = self.cli("sessions", "list", FAKE_TMUX_LIVE="vibe-proj")
         text = self.output(result)
 
         self.assertEqual(0, result.returncode, text)
@@ -296,6 +298,28 @@ class ListTest(SessionsCliFixture):
                           f"Zustandslabel {label!r} fehlt für {session}: {line}")
             self.assertIn("vibe-agent", line, line)
             self.assertIn("proj", line, line)
+
+    def test_list_shows_effective_state_label_for_an_orphaned_running_run(self):
+        """Vorbedingung: verwaister Lauf (Register ``running``, die
+        tmux-Attrappe meldet keine lebende Sitzung).
+        Aktion: ``vibe sessions list``.
+        Erwartung: die Zeile der verwaisten Session zeigt das effektive
+        Label ``abgebrochen``, nicht das Rohwert-Label ``läuft``.
+        Fehlerfall: die Anzeige nennt einen toten Lauf weiter ``läuft``.
+        """
+        self.add_run("lauf-live", "running")
+        self.seed_sessions([
+            self.session("ses_live", run_id="lauf-live", first=100, last=100),
+        ])
+
+        result = self.cli("sessions", "list")
+        text = self.output(result)
+
+        self.assertEqual(0, result.returncode, text)
+        lines = [line for line in text.splitlines() if "ses_live" in line]
+        self.assertEqual(1, len(lines), text)
+        self.assertIn("abgebrochen", lines[0], lines[0])
+        self.assertNotIn("läuft", lines[0], lines[0])
 
     def test_list_default_shows_the_five_newest_sessions(self):
         """Vorbedingung: sieben Sessions mit aufsteigender Zeit, Standard 5.
@@ -637,6 +661,28 @@ class ResumeTest(SessionsCliFixture):
 
         self.assertNotEqual(0, result.returncode,
                             "Ohne abgebrochene Session wurde gestartet: " + text)
+        self.assertTrue(text.strip(), "Ablehnung ohne Meldung")
+        self.assertEqual([], self.new_session_commands(), text)
+
+    def test_resume_with_aborted_does_not_pick_an_orphaned_running_run(self):
+        """Vorbedingung: nur ein verwaister Lauf (Register ``running``,
+        keine lebende tmux-Sitzung); sein Rohwert ist nicht ``ended``.
+        Aktion: ``sessions resume proj --aborted``.
+        Erwartung: Exit != 0 mit Meldung; kein Start. Der verwaiste Lauf
+        wird über seinen Effektivzustand (``ended``/Anzeige
+        ``abgebrochen``) nicht zum ``--aborted``-Kandidaten.
+        Fehlerfall: ``--aborted`` setzt den Effektivzustand statt des
+        Rohwerts ein und startet die verwaiste Session.
+        """
+        self.add_run("lauf-orphan", "running")
+        self.seed_sessions([self.session("ses_orphan", run_id="lauf-orphan")])
+
+        result = self.cli("sessions", "resume", "proj", "--aborted")
+        text = self.output(result)
+
+        self.assertNotEqual(0, result.returncode,
+                            "Verwaister Lauf wurde als abgebrochen "
+                            "fortgesetzt: " + text)
         self.assertTrue(text.strip(), "Ablehnung ohne Meldung")
         self.assertEqual([], self.new_session_commands(), text)
 

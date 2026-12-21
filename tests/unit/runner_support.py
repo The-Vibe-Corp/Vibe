@@ -90,6 +90,7 @@ def install_runner(install):
         "vibe_paths.py",
         "vibe_runs.py",
         "vibe_packages.py",
+        "vibe_ui_config.py",
         "vibe_questions.py",
         "vibe_autonomous.py",
         "vibe_storage.py",
