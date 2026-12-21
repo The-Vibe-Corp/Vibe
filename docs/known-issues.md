@@ -224,6 +224,27 @@ an accepted signature only for the named environment.
   their command line, or persist the PATH entry; keep the doctor/probe
   behavior as is.
 
+## Three pre-existing settings browser tests fail or hang
+
+- **Observation:** In `tests/browser/test_settings_ui.py`, three cases fail on
+  the untouched start state: `McpLayoutTest.test_mcp_cards_show_state_toggle_and_no_entry_button`
+  fails with "Der Umschaltzustand ist nicht über GET /api/mcp persistiert: True",
+  `McpTest.test_mcp_masks_secrets_toggles_and_reports_test_failure` hangs past a
+  240 s timeout, and `ParityTest.test_every_feature_toggle_and_project_sections`
+  with `project_section='priority'` times out waiting for
+  `div[data-nv-priority-strip]`.
+- **Impact:** The full `tests/browser/test_settings_ui.py` run cannot be green in
+  this environment; the three cases must be run separately from the settings
+  navigation and structure checks.
+- **Evidence:** The same three outcomes reproduce on the ephemeral start-state
+  copy next to the package worktree (`vibe-GH-381-wcup24qk-baseline`) with the
+  same commands, while the GH-381 navigation test and the classes
+  `SettingsNavigationTest`, `SettingsStructureTest`, `FeaturesSectionTest`,
+  `SettingsTest` and `ShellAndEditViewTest` are green in both runs.
+- **Next step:** Fix MCP toggle persistence over `GET /api/mcp`, give the MCP
+  secret-mask test a bounded wait, and restore the `priority` project section
+  that `ParityTest` expects.
+
 ## GH-379: web template scaffold — review low findings not fixed
 
 - **Observation:** Four Low findings of `docs/reviews/GH-379-review-1.md` were

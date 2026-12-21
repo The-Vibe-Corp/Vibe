@@ -332,6 +332,28 @@ function initChrome() {
   // Die Schublade sofort mit Kopf, Erklärung und Aktion füllen; die Live-
   // Quellen kommen anschließend asynchron über refreshBell().
   renderBell();
+  /* Auf Tabletbreiten wächst die Kopfzeile durch umbrechende Nav-Knöpfe über
+     das Token hinaus. Sticky-Leisten, Anker-Marge und Toasts richten sich
+     deshalb nach der gemessenen Höhe; ein Beobachter folgt Breiten- und
+     Sprachwechseln. */
+  var header = document.querySelector('header.nv-top');
+  if (header) {
+    syncTopHeight();
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(syncTopHeight).observe(header);
+    } else {
+      window.addEventListener('resize', syncTopHeight);
+    }
+  }
+}
+
+function syncTopHeight() {
+  var header = document.querySelector('header.nv-top');
+  if (!header) return;
+  var height = header.offsetHeight;
+  if (height > 0) {
+    document.documentElement.style.setProperty('--nv-top-h', height + 'px');
+  }
 }
 
 function showLogin() {

@@ -1,6 +1,19 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-381",
+   "dateien": [
+    "bin/web/nova-core-shell.js",
+    "bin/web/nova.css",
+    "docs/features/GH-381.md",
+    "docs/known-issues.md",
+    "tests/browser/test_settings_ui.py",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-21",
+   "grund": "GH-381 (Settings-Reiter schalten nicht um): Auf Tabletbreiten wuchs die Kopfzeile durch umbrechende Nav-Knoepfe auf 104 px, waehrend das Token --nv-top-h bei 68 px blieb; die sticky Settings-Nav klebte dadurch unter dem Header und der Klick auf einen Reiter traf die Kopfzeile. initChrome() misst die reale Kopfzeilenhoehe, setzt --nv-top-h und folgt ihr per ResizeObserver; scroll-margin-top und Sticky-Top folgen damit automatisch. Zusatzlich behielten die Reiter-Buttons unter 1024 px width:100% und fuellten die ganze Leiste, sodass die uebrigen Reiter ausserhalb lagen; die Media-Query setzt width:auto. Die Anker-Scroll-Logik blieb unveraendert."
+  },
+  {
    "arbeitspaket": "GH-379",
    "dateien": [
     "templates/web/index.html",
@@ -3600,9 +3613,9 @@
    "sha256": "1a689168fedc6e00b0e92f1dcfed01647732f73b73cb65b907e106a7cfc4f6d0"
   },
   {
-   "bytes": 37694,
+   "bytes": 38471,
    "path": "bin/web/nova-core-shell.js",
-   "sha256": "6c606bf5683dd1d2cd82bfecd709bdcc2fcf00e7c7c6cfea05795b314a7ac024"
+   "sha256": "1d0ef2426d9970e589ab84e19c3ce09adca1b4cd8c5fb959c6854457c4fde4e7"
   },
   {
    "bytes": 424,
@@ -3710,9 +3723,9 @@
    "sha256": "5dad58e4d047b99a3a1031dc9d62a86934561e0e78aa0007f8918bcc884e4a19"
   },
   {
-   "bytes": 144006,
+   "bytes": 144019,
    "path": "bin/web/nova.css",
-   "sha256": "51732a9d2412be1962dec15da5b9ed5ee13b63faf4fbd25d77f58376f102c059"
+   "sha256": "03d3e911447c0304255309cd91c6c56f4b7d10886f7f77c17e4877babcf20f20"
   },
   {
    "bytes": 332,
