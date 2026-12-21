@@ -508,6 +508,33 @@ class RunsApiTest(DashboardFixture):
         self.assertTrue(data["ok"], body)
         self.assertEqual([], data["records"], body)
 
+    def test_runs_view_shows_effective_state_for_orphaned_and_finished_runs(self):
+        """Vorbedingung: verwaister Lauf (Register ``running``, keine
+        tmux-Sitzung) und fertiger Lauf im Register. Aktion: ``GET /api/runs``.
+        Erwartung: Die Anzeige meldet für denselben verwaisten Lauf
+        ``ended`` (wie ``run_state`` und ``vibe runs``) und für den fertigen
+        Lauf ``finished``; das Register selbst bleibt unverändert.
+        Fehlerfall: Die Registeransicht zeigt weiter ``running``, während
+        die übrige Oberfläche den Lauf als beendet darstellt.
+        """
+        registry = vibe_runs.RunRegistry(str(self.log_dir))
+        orphan = registry.start(
+            project=str(self.project), name="proj", key="proj", agent="tester",
+            session="vibe-374-api-weg", state="running")
+        done = registry.start(
+            project=str(self.project), name="proj", key="proj", agent="tester",
+            session="vibe-374-api-fertig", state="running")
+        registry.finish(done["id"], exit_code=0, state="finished")
+
+        status, body, _ = self.request("GET", "/api/runs", token=self.token)
+        self.assertEqual(200, status, body)
+        records = {item.get("id"): item for item in json.loads(body)["records"]}
+        self.assertEqual("ended", records[orphan["id"]].get("state"), body)
+        self.assertEqual("finished", records[done["id"]].get("state"), body)
+        self.assertEqual(
+            "running", registry.get(orphan["id"]).get("state"),
+            "die Anzeige darf das Register nicht umschreiben")
+
     def test_runs_prune_on_empty_register_is_a_no_op(self):
         """Vorbedingung: leeres Register. Aktion: POST ``{"action":"prune"}``.
 

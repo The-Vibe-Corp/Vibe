@@ -1024,6 +1024,15 @@ def security_data(port=None, bind=None):
     }
 
 
+# Schlüssel sind die deutschen Optionstexte, Werte ihre englischen Labels.
+_ANSWER_OPTION_EN = {
+    "Erneut prüfen": "Check again",
+    "Lauf abbrechen": "Abort run",
+    "Agent behebt die Befunde": "Agent fixes the findings",
+    "Paket überspringen und Lauf fortsetzen": "Skip package and continue run",
+}
+
+
 def language_data():
     """Globale Sprache aus UI_DATA als Ansichtsobjekt (AP21 v2).
 
@@ -1329,8 +1338,21 @@ def _gates_set(key, value, project=None):
 
 
 def _runs_view():
-    """AP22: Registerzeilen, neueste zuerst (Rückgabe der Registry unverändert)."""
-    return {"ok": True, "records": list(reversed(vibe.run_registry().all()))}
+    """AP22: Registerzeilen, neueste zuerst, mit Effektivzustand je Eintrag.
+
+    Das Register selbst wird nicht umgeschrieben; nur die Anzeige ersetzt
+    einen verwaisten Live-Zustand durch ``ended`` wie ``run_state``.
+    """
+    records = []
+    for record in reversed(vibe.run_registry().all()):
+        item = dict(record)
+        state = item.get("state")
+        if state in vibe_runs.LIVE_STATES:
+            session = str(item.get("session") or "")
+            live = vibe.tmux_session_state(session, own_socket=True) if session else None
+            item["state"] = vibe_runs.effective_run_state(state, live)
+        records.append(item)
+    return {"ok": True, "records": records}
 
 
 def _runs_cleanup():
@@ -1930,10 +1952,27 @@ class H(BaseHTTPRequestHandler):
     def _get_run_state(self, q):
         n = known(q["name"][0])
         state = vibe.run_state(n)
+        record = vibe.run_registry().latest(
+            # Wie in run_is_active: interne Pfadauflösung des Schwestermoduls.
+            project=vibe._real(vibe.ppath(n))  # pylint: disable=protected-access
+        )
+        if record and record.get("state") in vibe_runs.LIVE_STATES:
+            # Wie in /api/runs und /api/subagents: Ein fehlender Sitzungsname
+            # ist nicht prüfbar und lässt den Registerzustand stehen.
+            session = str(record.get("session") or "")
+            live = vibe.tmux_session_state(session, own_socket=True) if session else None
+            state = dict(state)
+            state["state"] = vibe_runs.effective_run_state(record.get("state"), live)
+        # Das Anzeige-Flag folgt demselben Effektivzustand wie CLI und
+        # Registeransicht: Nur ein wirksamer Live-Zustand gilt als laufend.
+        # Außer beim verwaisten Lauf (Effektivzustand ``ended``) ist das
+        # identisch zu ``run_is_active``; bei leerem Sitzungsnamen bleibt
+        # der Registerzustand stehen (None-Regel) und damit ``running`` wahr.
+        running = state.get("state") in vibe_runs.LIVE_STATES
         return self._send(
             200,
             {
-                "running": run_is_active(n),
+                "running": running,
                 "pause_after": vibe.pause_after_active(n),
                 "state": state.get("state", ""),
                 "exit_code": state.get("exit_code"),
@@ -2002,8 +2041,20 @@ class H(BaseHTTPRequestHandler):
             # Schwestermoduls, ohne öffentliche Entsprechung.
             project=vibe._real(vibe.ppath(n))  # pylint: disable=protected-access
         )
-        live = bool(record and record.get("state") in vibe_runs.LIVE_STATES)
-        # B11: Nur Einträge des aktuellen Laufs. Ohne laufenden
+        # Einheitlicher Effektivzustand aus Registereintrag und
+        # Sitzungsprobe (None-Regel: Ohne Sitzungsnamen bleibt der
+        # Registerzustand stehen; wie in /api/run-state und /api/runs).
+        effective = ""
+        if record:
+            session = str(record.get("session") or "")
+            session_live = vibe.tmux_session_state(session, own_socket=True) if session else None
+            effective = vibe_runs.effective_run_state(record.get("state"), session_live)
+            live = effective in vibe_runs.LIVE_STATES
+        else:
+            # Ohne Registereintrag gilt wie in /api/run-state (F10-Fallback)
+            # die lebende tmux-Sitzung; der Registerzustand ist dort ``idle``.
+            live = bool(vibe.run_state(n).get("running"))
+        # B11: Nur Einträge des aktuellen Laufs. Ohne aktiven
         # Registereintrag liefert die Liste bewusst nichts — sonst
         # würden Überbleibsel früherer Läufe wieder auftauchen.
         entries = []
@@ -2018,11 +2069,17 @@ class H(BaseHTTPRequestHandler):
                 if started is None or entry_started(item) == 0 or entry_started(item) >= started
             ]
             entries.sort(key=entry_started, reverse=True)
-        answer = {"ok": True, "running": run_is_active(n), "subagents": entries}
+        answer = {"ok": True, "running": live, "subagents": entries}
+        if record:
+            answer["state"] = effective
+            model = str(record.get("model") or "")
+            if model:
+                answer["model"] = model
         # F24: Der Name des aktuell arbeitenden Agenten kommt aus dem
         # Laufregister; ohne aktiven Lauf erscheint kein Name
-        # (fehlendes Feld statt erfundener Angabe).
-        if live:
+        # (fehlendes Feld statt erfundener Angabe). Ein verwaister
+        # Lauf (Effektivzustand ``ended``) gilt nicht als aktiv.
+        if live and record:
             answer["agent"] = str(record.get("agent") or "")
         if state["session"]:
             answer["session"] = state["session"]
@@ -2328,11 +2385,17 @@ class H(BaseHTTPRequestHandler):
         cards_progress = progress.get("cards") or {}
 
         opencode_letter = None
+        key_check = None
         if "provider" in ids:
             try:
-                opencode_letter = str(vibe_setup_opencode.state(paths).get("state") or "")
+                opencode_state = vibe_setup_opencode.state(paths)
+                opencode_letter = str(opencode_state.get("state") or "")
+                check = (opencode_state.get("access") or {}).get("check")
+                if isinstance(check, dict):
+                    key_check = check.get("result")
             except Exception:  # pylint: disable=broad-exception-caught
                 opencode_letter = None
+                key_check = None
         doctor_entries = None
         if "packages" in ids:
             try:
@@ -2350,6 +2413,7 @@ class H(BaseHTTPRequestHandler):
                     progress=cards_progress.get(guide_id),
                     opencode_letter=opencode_letter,
                     doctor_entries=doctor_entries,
+                    key_check=key_check,
                 )
                 for guide_id in ids
             ]
@@ -3125,10 +3189,20 @@ class H(BaseHTTPRequestHandler):
                     text=body.get("text") or "",
                     by="web",
                 )
-                ok, msg = (
-                    True,
-                    "Antwort gespeichert: " + (answer["option_text"] or answer["text"]),
-                )
+                value = answer["option_text"] or answer["text"]
+                lang = str(body.get("lang") or "").strip().lower()
+                if not lang:
+                    lang = vibe_packages.ui_language(None)
+                if lang == "en":
+                    ok, msg = (
+                        True,
+                        "Answer saved: " + _ANSWER_OPTION_EN.get(value, value),
+                    )
+                else:
+                    ok, msg = (
+                        True,
+                        "Antwort gespeichert: " + value,
+                    )
             else:
                 ok, msg = False, "Unbekannte Aktion"
         except ValueError as e:
@@ -3408,6 +3482,10 @@ class H(BaseHTTPRequestHandler):
             body.get("agent") or None,
             keep_changes=bool(body.get("keep_changes")),
         )
+        if not ok and vibe_sandbox.is_not_startable_message(msg):
+            return False, msg, {
+                "error": {"code": "sandbox_not_startable", "message": msg}
+            }
         return ok, msg, {}
 
     def _post_stop(self, body):

@@ -52,7 +52,6 @@ FEATURE_IDS = (
     "mcp",
     "harness",
     "gates",
-    "sandbox",
     "priority",
 )
 

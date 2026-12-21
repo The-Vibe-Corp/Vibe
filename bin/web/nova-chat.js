@@ -641,7 +641,7 @@ function chatQuestionCard(question) {
     var row = el('div', {class: 'nv-chat-options'});
     options.forEach(function (label, index) {
       var button = el('button', {class: 'nv-btn nv-ghost nv-chat-option', type: 'button',
-        'data-nv-chat-option': '', 'data-option-index': String(index)}, label);
+        'data-nv-chat-option': '', 'data-option-index': String(index)}, bt(String(label)));
       button.addEventListener('click', function () {
         chatAnswerQuestion(card, id, {option: index});
       });
@@ -676,6 +676,8 @@ function chatQuestionCard(question) {
 
 function chatAnswerQuestion(card, id, payload) {
   var body = {action: 'answer', id: id};
+  var engine = i18n();
+  if (engine && typeof engine.current === 'function') body.lang = engine.current();
   Object.keys(payload || {}).forEach(function (key) { body[key] = payload[key]; });
   api('/api/questions', body).then(function (result) {
     if (result && result.ok === false) {

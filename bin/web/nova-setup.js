@@ -52,6 +52,10 @@ var NV_SETUP_CODE_MESSAGES = {
   vibe_agent_model_missing: 'Dem Vibe-Agenten fehlt noch ein Modell.',
   security_ok: 'Die Sandbox (bubblewrap) ist verfügbar.',
   security_missing: 'Die Sandbox (bubblewrap) ist nicht installiert.',
+  security_off: 'Die Sandbox ist ausgeschaltet.',
+  security_no_project: 'Noch kein Projekt vorhanden.',
+  security_no_sandbox: 'Auf diesem System ist keine Sandbox verfügbar.',
+  security_acknowledged: 'Agenten laufen ohne Sandbox; die Zustimmung ist gespeichert.',
   workspace_ok: 'Ein Entwicklungsordner ist eingebunden.',
   workspace_missing: 'Noch kein zusätzlicher Entwicklungsordner eingebunden.',
   project_ok: '{{count}} Projekt(e) gefunden.',
@@ -69,6 +73,9 @@ var NV_SETUP_CODE_HINTS = {
   vibe_agent_model_missing: 'Wähle im Vibe-Agent-Schritt ein Modell.',
   vibe_agent_missing: 'Lege im Vibe-Agent-Schritt den zentralen Agenten an.',
   security_missing: 'Installiere bubblewrap, damit Agenten in der Sandbox laufen.',
+  security_off: 'Schalte die Sandbox ein oder bestätige den Betrieb ohne Sandbox.',
+  security_no_project: 'Lege ein Projekt an und schalte die Sandbox ein.',
+  security_no_sandbox: 'Bestätige den Betrieb ohne Sandbox oder nutze Docker, Podman oder WSL.',
   workspace_missing: 'Binde den Ordner mit deinen Projekten ein.',
   project_missing: 'Lege ein Projekt an oder öffne ein vorhandenes.',
   package_missing: 'Starte das erste Arbeitspaket.'
@@ -421,10 +428,13 @@ function nvDoctorGroupLabel(group) {
   return '';
 }
 
-function nvDoctorSummary(failed) {
-  if (!failed) return tr('Alles bereit');
-  if (failed === 1) return tr('1 Punkt braucht Aufmerksamkeit');
-  return tr('{{n}} Punkte brauchen Aufmerksamkeit', {n: failed});
+function nvDoctorSummary(failed, hasOptionalFailure) {
+  if (failed) {
+    if (failed === 1) return tr('1 Punkt braucht Aufmerksamkeit');
+    return tr('{{n}} Punkte brauchen Aufmerksamkeit', {n: failed});
+  }
+  if (hasOptionalFailure) return tr('Alles Wichtige ist bereit');
+  return tr('Alles bereit');
 }
 
 function nvCopyText(text) {
@@ -479,10 +489,15 @@ function nvDoctorRow(row) {
   var ok = !!(row && row.ok);
   var key = String((row && row.key) || '');
   var group = String((row && row.group) || '');
-  var nodes = [el('div', {class: 'nv-systemcheck-row-head'},
+  var isOptionalFailure = !ok && group === 'optional';
+  var head = el('div', {class: 'nv-systemcheck-row-head'},
     el('span', {class: 'nv-systemcheck-mark', 'aria-hidden': 'true'},
-      ok ? '\u2713' : '!'),
-    el('span', {class: 'nv-systemcheck-label'}, nvDoctorLabel(row)))];
+      ok ? '\u2713' : (isOptionalFailure ? 'i' : '!')),
+    el('span', {class: 'nv-systemcheck-label'}, nvDoctorLabel(row)));
+  if (isOptionalFailure) {
+    head.append(el('span', {class: 'nv-systemcheck-optional-tag'}, tr('Hinweis')));
+  }
+  var nodes = [head];
   if (!ok) {
     var hint = String((row && row.hint) || '').trim();
     if (hint) nodes.push(el('p', {class: 'nv-systemcheck-hint'}, bt(hint)));
@@ -501,7 +516,8 @@ function nvDoctorRow(row) {
       nodes.push(guide);
     }
   }
-  return el('div', {class: 'nv-systemcheck-row', 'data-nv-doctor-row': '',
+  return el('div', {class: 'nv-systemcheck-row'
+    + (isOptionalFailure ? ' nv-systemcheck-hint-row' : ''), 'data-nv-doctor-row': '',
     'data-nv-ok': ok ? 'true' : 'false', 'data-nv-doctor-key': key}, nodes);
 }
 
@@ -969,6 +985,10 @@ NV.views.setup = function setup(context, token) {
   var guideMountedId = '';
   var guidePollTarget = '';
   var guideRemaining = {provider: '', packages: ''};
+  /* GH-373: Automatische Schlüsselprüfung genau einmal je pending-Stand. */
+  var keyCheckActive = false;
+  var keyCheckAttempted = '';
+  var keyCheckTimer = null;
 
   function stepEntry(id) {
     var steps = (state && state.steps) || [];
@@ -1020,16 +1040,19 @@ NV.views.setup = function setup(context, token) {
     var result = card && card.return_state && typeof card.return_state === 'object'
       ? card.return_state : {};
     var state = String(result.state || '');
-    /* Eine erledigte Prüfung schlägt einen alten „wartet“-Vermerk: das Ziel
-       ist erreicht, auch wenn der Nutzer zuvor „später“ gewählt hat. */
-    if (state === 'done') return 'done';
+    var code = String(result.code || '');
+    /* Ein abgelehnter oder ungeprüfter Schlüssel darf die Karte nie als
+       erledigt erscheinen lassen, auch wenn ein Payload fälschlich ``done``
+       trägt. */
+    if (state === 'done' && code !== 'provider_key_rejected'
+        && code !== 'provider_key_unchecked') return 'done';
     var progress = card && card.progress && typeof card.progress === 'object'
       ? card.progress : {};
     var stored = String(progress.state || '');
     if (stored === 'waiting' || stored === 'skipped') return stored;
-    if (state === 'open' || state === 'blocked' || state === 'waiting') {
-      return state;
-    }
+    if (code === 'provider_key_rejected' || state === 'blocked') return 'blocked';
+    if (code === 'provider_key_unchecked') return 'open';
+    if (state === 'open' || state === 'waiting') return state;
     return 'open';
   }
 
@@ -1069,6 +1092,12 @@ NV.views.setup = function setup(context, token) {
     if (code === 'provider_harness_X') {
       return tr('Der aktive Harness ist ungültig.');
     }
+    if (code === 'provider_key_rejected') {
+      return tr('Der API-Schlüssel wurde abgelehnt. Prüfe den Schlüssel und versuche es erneut.');
+    }
+    if (code === 'provider_key_unchecked') {
+      return tr('Der API-Schlüssel wurde noch nicht geprüft.');
+    }
     if (code === 'packages_ok' || code === 'provider_connected'
         || code === 'dashboard_terminal') return '';
     return tr('Die Prüfung ist noch nicht abgeschlossen.');
@@ -1079,7 +1108,10 @@ NV.views.setup = function setup(context, token) {
   function guideRemainingFromCard(card) {
     var result = card && card.return_state && typeof card.return_state === 'object'
       ? card.return_state : {};
-    if (!card || String(result.state || '') === 'done') return '';
+    var code = String(result.code || '');
+    if (!card || (String(result.state || '') === 'done'
+        && code !== 'provider_key_rejected'
+        && code !== 'provider_key_unchecked')) return '';
     return guideRemainingText(card);
   }
 
@@ -1088,6 +1120,41 @@ NV.views.setup = function setup(context, token) {
   function refreshGuideRemaining(id) {
     if (!id || !guideRemaining[id]) return;
     guideRemaining[id] = guideRemainingFromCard(guides && guides[id]);
+  }
+
+  /* Ein erfolgreich gespeicherter oder ausgewählter Anbieterschlüssel
+     verbindet den Anbieter; die Anbieterkarte folgt dem Schritt sofort,
+     noch bevor der frische Serverzustand geladen ist. */
+  function markProviderGuideDone() {
+    if (!guides || !guides.provider || typeof guides.provider !== 'object') {
+      return;
+    }
+    guides.provider.return_state = {state: 'done',
+      code: 'provider_connected', params: {}};
+    guideRemaining.provider = '';
+  }
+
+  /* Nach einem OpenCode-Schreibvorgang, der den Schrittstatus der Karten
+     ändern kann (Installation, Tresorschlüssel, Anbieterschlüssel), hängt der
+     Karten-Rückkehrzustand (z. B. „Anbieter verbunden“) von diesem Status ab.
+     Die Karten werden deshalb unmittelbar nachgeladen, nicht erst beim
+     nächsten Poll. Read-only-Aktionen (``test_auth``, ``test_request``) und
+     die Modellauswahl lösen kein Neuladen aus, damit sich die Karte nicht
+     ungefragt neu aufbaut. */
+  var guideRefreshActions = {
+    install: true,
+    install_local: true,
+    add_key: true,
+    create_vault_key: true,
+    select_key: true
+  };
+
+  function refreshGuidesAfterOpenCodeChange() {
+    loadGuides().then(function () {
+      if (NV.stale(token)) return;
+      if (selected === 'opencode') refreshOpenCodeGuideCard();
+      else renderCurrentGuideHost();
+    });
   }
 
   function guideActionNode(card) {
@@ -1177,19 +1244,53 @@ NV.views.setup = function setup(context, token) {
       }));
   }
 
+  /* Erledigte, wartende und übersprungene Karten zeigen nur ihren
+     Zustand: die vollständige Anleitung bleibt dem offenen Schritt
+     vorbehalten. */
+  function guideCompactSection(id, state, titleId, titleNode, bodyNode) {
+    return el('section', {class: 'nv-guide nv-guide-compact',
+      'data-nv-guide': id, 'data-nv-guide-state': state,
+      'aria-labelledby': titleId},
+      titleNode,
+      bodyNode);
+  }
+
   function guideSection(id) {
     var card = guides && guides[id];
     if (!card || typeof card !== 'object') return null;
     var state = guideStateOf(card);
     var titleId = 'nv-guide-title-' + String(id);
+    var titleNode = el('h3', {class: 'nv-guide-title', id: titleId,
+      'data-nv-guide-title': ''},
+      card.title ? String(card.title) : tr('Anleitung'));
+    if (state === 'done') {
+      var resultNode = el('p', {class: 'nv-guide-result',
+        'data-nv-guide-result': ''},
+        tr('Dieser Schritt ist erledigt.'));
+      return guideCompactSection(id, state, titleId, titleNode,
+        resultNode);
+    }
+    if (state === 'waiting' || state === 'skipped') {
+      var waitingText = state === 'skipped'
+        ? tr('Diese Anleitung ist übersprungen.')
+        : tr('Wartet auf eine Aktion außerhalb von Vibe.');
+      var waitingButton = el('button', {class: 'nv-btn',
+        type: 'button', 'data-nv-guide-resume': '',
+        on: {click: function () { guideAction(id, 'resume'); }}},
+        tr('Fortsetzen'));
+      var waitingNode = el('div', {class: 'nv-guide-waiting',
+        'data-nv-guide-waiting': '', role: 'status'},
+        el('p', {}, waitingText),
+        waitingButton);
+      return guideCompactSection(id, state, titleId, titleNode,
+        waitingNode);
+    }
     var parts = [];
     if (card.duration) {
       parts.push(el('p', {class: 'nv-guide-duration',
         'data-nv-guide-duration': ''}, String(card.duration)));
     }
-    parts.push(el('h3', {class: 'nv-guide-title', id: titleId,
-      'data-nv-guide-title': ''},
-      card.title ? String(card.title) : tr('Anleitung')));
+    parts.push(titleNode);
     if (card.why) {
       parts.push(el('p', {class: 'nv-guide-why', 'data-nv-guide-why': ''},
         String(card.why)));
@@ -1253,20 +1354,19 @@ NV.views.setup = function setup(context, token) {
       parts.push(el('p', {class: 'nv-guide-skip-note'},
         String(card.skip.text)));
     }
-    if (guideRemaining[id]) {
-      parts.push(el('p', {class: 'nv-guide-remaining',
-        'data-nv-guide-remaining': '', role: 'status'}, guideRemaining[id]));
+    var remainingText = guideRemaining[id];
+    if (!remainingText) {
+      var result = card && card.return_state && typeof card.return_state === 'object'
+        ? card.return_state : {};
+      var resultCode = String(result.code || '');
+      if (state === 'blocked' || resultCode === 'provider_key_rejected'
+          || resultCode === 'provider_key_unchecked') {
+        remainingText = guideRemainingFromCard(card);
+      }
     }
-    if (state === 'waiting' || state === 'skipped') {
-      parts.push(el('div', {class: 'nv-guide-waiting',
-        'data-nv-guide-waiting': '', role: 'status'},
-        el('p', {}, state === 'skipped'
-          ? tr('Diese Anleitung ist übersprungen.')
-          : tr('Wartet auf eine Aktion außerhalb von Vibe.')),
-        el('button', {class: 'nv-btn', type: 'button',
-          'data-nv-guide-resume': '',
-          on: {click: function () { guideAction(id, 'resume'); }}},
-          tr('Fortsetzen'))));
+    if (remainingText) {
+      parts.push(el('p', {class: 'nv-guide-remaining',
+        'data-nv-guide-remaining': '', role: 'status'}, remainingText));
     }
     var trouble = guideTroubleNode(card);
     if (trouble) parts.push(trouble);
@@ -1455,6 +1555,7 @@ NV.views.setup = function setup(context, token) {
     var order = [];
     var byId = {};
     var access = data.access && typeof data.access === 'object' ? data.access : {};
+    var checkBlocksAccess = openCodeCheckBlocksAccess(data);
     function ensure(id, label) {
       var key = String(id || '');
       if (!key) return null;
@@ -1474,13 +1575,13 @@ NV.views.setup = function setup(context, token) {
       if (!known) return;
       if (item.name) known.name = String(item.name);
       if (item.doc) known.doc = String(item.doc);
-      if (item.connected) known.connected = true;
+      if (item.connected && !checkBlocksAccess) known.connected = true;
     });
     (Array.isArray(access.providers) ? access.providers : []).forEach(function (item) {
       if (!item || !item.id) return;
       var known = ensure(item.id, item.label);
       if (!known) return;
-      if (item.connected) known.connected = true;
+      if (item.connected && !checkBlocksAccess) known.connected = true;
       known.oauth = !!item.oauth;
     });
     var harness = ensure('opencode', '');
@@ -1516,16 +1617,68 @@ NV.views.setup = function setup(context, token) {
     return names.length ? names.join(', ') : tr('Nicht verbunden');
   }
 
+  function openCodeExtractCheck(data) {
+    if (!data || typeof data !== 'object') return null;
+    if (data.check && typeof data.check === 'object') return data.check;
+    var access = data.access && typeof data.access === 'object' ? data.access : null;
+    if (access && access.check && typeof access.check === 'object') return access.check;
+    return null;
+  }
+
+  function openCodeCheckResult(data) {
+    var check = openCodeExtractCheck(data);
+    return check ? String(check.result || '') : '';
+  }
+
+  function openCodeCheckBlocksAccess(data) {
+    var result = openCodeCheckResult(data);
+    return result === 'rejected' || result === 'unchecked'
+      || result === 'pending';
+  }
+
+  function openCodeKeyCheckNotice(data) {
+    var result = openCodeCheckResult(data);
+    if (result === 'rejected') {
+      return el('div', {class: 'nv-opencode-key-check nv-opencode-key-check-rejected',
+        'data-nv-opencode-key-check': 'rejected', role: 'alert'},
+        el('p', {}, tr('Der API-Schlüssel wurde vom Anbieter abgelehnt. Prüfe den Schlüssel und versuche es erneut.')));
+    }
+    if (result === 'unchecked') {
+      return el('p', {class: 'nv-opencode-key-check nv-opencode-key-check-unchecked nv-muted',
+        'data-nv-opencode-key-check': 'unchecked', role: 'status'},
+        tr('Der API-Schlüssel wurde noch nicht geprüft (nicht geprüft).'));
+    }
+    if (result === 'pending') {
+      return el('p', {class: 'nv-opencode-key-check nv-opencode-key-check-pending nv-muted',
+        'data-nv-opencode-key-check': 'pending', role: 'status'},
+        tr('Der Schlüssel wird geprüft …'));
+    }
+    return null;
+  }
+
   function openCodeStatusValues(data) {
     var info = data.opencode && typeof data.opencode === 'object' ? data.opencode : {};
     var access = data.access && typeof data.access === 'object' ? data.access : {};
     var model = data.model && typeof data.model === 'object' ? data.model : {};
     var overall = String(data.state || '');
+    var checkResult = openCodeCheckResult(data);
     var installedState;
     if (!info.installed) installedState = 'bad';
     else if (overall === 'B' || info.assumed) installedState = 'warn';
     else installedState = 'ok';
     var accessState = access.connected ? (access.auth_error ? 'warn' : 'ok') : 'bad';
+    var accessValue = access.connected
+      ? openCodeConnectedProviders(access) : tr('Nicht verbunden');
+    if (checkResult === 'rejected') {
+      accessState = 'bad';
+      accessValue = tr('Abgelehnt');
+    } else if (checkResult === 'unchecked') {
+      accessState = 'warn';
+      accessValue = tr('Nicht geprüft');
+    } else if (checkResult === 'pending') {
+      accessState = 'warn';
+      accessValue = tr('Wird geprüft …');
+    }
     var modelState = model.selected ? 'ok' : 'bad';
     if (overall === 'X') {
       installedState = 'bad';
@@ -1537,8 +1690,7 @@ NV.views.setup = function setup(context, token) {
       : tr('Nicht installiert');
     return {
       installed: {state: installedState, value: version},
-      access: {state: accessState, value: access.connected
-        ? openCodeConnectedProviders(access) : tr('Nicht verbunden')},
+      access: {state: accessState, value: accessValue},
       model: {state: modelState, value: model.selected
         ? String(model.selected) : tr('Kein Modell gewählt')}
     };
@@ -2420,6 +2572,8 @@ NV.views.setup = function setup(context, token) {
       openCodePrerequisites(),
       openCodeStatusBar(data)
     ];
+    var keyCheckNotice = openCodeKeyCheckNotice(data);
+    if (keyCheckNotice) parts.push(keyCheckNotice);
     /* GH-335: Der fehlende Tresorschlüssel steht als Warnung direkt nach der
        Überschrift und vor Einleitung, Status und Anbieterauswahl. */
     var stateLetter = String(data.state || '');
@@ -2461,6 +2615,7 @@ NV.views.setup = function setup(context, token) {
     }
     parts = parts.concat(openCodeStateBody(data));
     panel.replaceChildren(openCodeWrap(data, parts));
+    maybeAutoCheckKey();
     syncGuidePolling();
   }
 
@@ -2552,6 +2707,101 @@ NV.views.setup = function setup(context, token) {
     });
   }
 
+  function keyCheckRecordSignature(check) {
+    if (!check || typeof check !== 'object') return '';
+    return [String(check.name || ''), String(check.provider || ''),
+      String(check.result || ''), String(check.checked_at || '')].join('|');
+  }
+
+  function maybeAutoCheckKey() {
+    if (!opencode || selected !== 'opencode' || NV.stale(token)) return;
+    var check = openCodeExtractCheck(opencode);
+    if (!check || String(check.result || '') !== 'pending') return;
+    var signature = keyCheckRecordSignature(check);
+    if (keyCheckActive) {
+      keyCheckAttempted = signature;
+      return;
+    }
+    if (keyCheckAttempted === '__direct__') {
+      keyCheckAttempted = signature;
+      return;
+    }
+    if (keyCheckAttempted === signature) return;
+    keyCheckAttempted = signature;
+    scheduleKeyCheck(signature);
+  }
+
+  function clearKeyCheckTimer() {
+    if (keyCheckTimer !== null) {
+      clearTimeout(keyCheckTimer);
+      keyCheckTimer = null;
+    }
+  }
+
+  function scheduleKeyCheck(signature) {
+    if (keyCheckTimer !== null || keyCheckActive || NV.stale(token)) return;
+    keyCheckTimer = setTimeout(function () {
+      keyCheckTimer = null;
+      if (NV.stale(token) || keyCheckActive) return;
+      var check = openCodeExtractCheck(opencode);
+      if (!check || String(check.result || '') !== 'pending') return;
+      if (keyCheckRecordSignature(check) !== signature) return;
+      requestKeyCheck();
+    }, 1000);
+  }
+
+  function requestKeyCheck() {
+    clearKeyCheckTimer();
+    if (keyCheckActive || NV.stale(token)) return false;
+    keyCheckActive = true;
+    Promise.resolve().then(runKeyCheck);
+    return true;
+  }
+
+  async function runKeyCheck() {
+    try {
+      if (NV.stale(token)) return null;
+      var answer = await openCodePost({action: 'check_key', consent: true});
+      if (!answer || NV.stale(token)) return null;
+      var result = openCodeCheckResult(answer);
+      if (result === 'ok') {
+        opencodeFeedback = {kind: 'key',
+          message: tr('Der Schlüssel wurde geprüft und ist gültig.')};
+      } else if (result === 'rejected') {
+        opencodeFeedback = {kind: 'key',
+          message: tr('Der Schlüssel wurde abgelehnt.')};
+      } else if (result === 'unchecked') {
+        opencodeFeedback = {kind: 'key',
+          message: tr('Der Schlüssel konnte nicht geprüft werden.')};
+      } else if (answer.message) {
+        opencodeFeedback = {kind: 'key', message: bt(String(answer.message))};
+      }
+      await refreshAfterKeyCheck();
+      return answer;
+    } catch (error) {
+      return null;
+    } finally {
+      keyCheckActive = false;
+    }
+  }
+
+  async function refreshAfterKeyCheck() {
+    var fetched = false;
+    for (var attempt = 0; attempt < 3 && !fetched; attempt += 1) {
+      fetched = await loadOpenCode({render: false});
+      if (NV.stale(token)) return;
+    }
+    opencodeModelsLoading = false;
+    await loadGuides();
+    if (NV.stale(token)) return;
+    refreshGuideRemaining('provider');
+    if (selected === 'opencode') {
+      renderOpenCodePanel();
+      refreshOpenCodeGuideCard();
+    }
+    syncGuidePolling();
+  }
+
   async function openCodePost(body) {
     if (opencodeBusy || NV.stale(token)) return null;
     opencodeBusy = true;
@@ -2579,10 +2829,15 @@ NV.views.setup = function setup(context, token) {
         opencode = answer.state;
         opencodeError = '';
       }
+      if (body && (body.action === 'add_key' || body.action === 'select_key')) {
+        keyCheckAttempted = '';
+      }
       /* GH-336: Fortschritt und Schrittstatus im Hintergrund nachziehen; die
          Erfolgsmeldung des Aufrufers wartet nicht auf diese Anfrage. Der
          Zustand selbst wird nur bei ``refresh`` (schlanke Antwort) geholt. */
       syncOnce();
+      var action = String((body && body.action) || '');
+      if (guideRefreshActions[action]) refreshGuidesAfterOpenCodeChange();
       return answer;
     } catch (error) {
       if (NV.stale(token) || (error && error.status === 403)) return null;
@@ -2641,10 +2896,13 @@ NV.views.setup = function setup(context, token) {
     if (!answer) return;
     keyDraft = '';
     if (input) input.value = '';
+    markProviderGuideDone();
     opencodeFeedback = {kind: 'key', message: tr('Schlüssel gespeichert.')};
     if (selected === 'opencode') renderOpenCodePanel();
     toast(tr('Schlüssel gespeichert.'));
     if (answer.refresh) openCodeRefreshAfterWrite();
+    keyCheckAttempted = '__direct__';
+    requestKeyCheck();
   }
 
   async function createVaultKey() {
@@ -2661,10 +2919,13 @@ NV.views.setup = function setup(context, token) {
   async function chooseOpenCodeKey(name) {
     var answer = await openCodePost({action: 'select_key', name: name});
     if (!answer) return;
+    markProviderGuideDone();
     opencodeFeedback = {kind: 'key', message: tr('Schlüssel ausgewählt.')};
     if (selected === 'opencode') renderOpenCodePanel();
     toast(tr('Schlüssel ausgewählt.'));
     if (answer.refresh) openCodeRefreshAfterWrite();
+    keyCheckAttempted = '__direct__';
+    requestKeyCheck();
   }
 
   async function selectOpenCodeModel(model) {
@@ -2735,6 +2996,14 @@ NV.views.setup = function setup(context, token) {
     parts.push(el('p', {class: 'nv-setup-message',
       'data-nv-vibe-agent-status': '', 'data-state': state},
       vibeAgentStatusText(current)));
+    /* Ein erledigter Schritt zeigt nur sein Ergebnis; das Anlegeformular
+       bleibt dem offenen Schritt vorbehalten. */
+    if (configured) {
+      panel.replaceChildren(el('div', {class: 'nv-vibe-agent',
+        'data-nv-vibe-agent': ''}, parts));
+      syncGuidePolling();
+      return;
+    }
     parts.push(el('p', {class: 'nv-muted'}, tr('Der Vibe-Agent ist der zentrale Agent für alle Projekte. Modus, Rechte und Subagenten-Freigaben setzt Vibe automatisch.')));
     parts.push(el('p', {class: 'nv-vibe-agent-model-help nv-muted',
       'data-nv-vibe-agent-model-help': ''},
@@ -2743,7 +3012,6 @@ NV.views.setup = function setup(context, token) {
     var nameInput = el('input', {type: 'text', 'data-nv-vibe-agent-name': '',
       autocomplete: 'off'});
     nameInput.value = vibeAgentDraft.name;
-    nameInput.disabled = configured;
     nameInput.addEventListener('input', function () {
       vibeAgentDraft.name = nameInput.value;
     });
@@ -2769,7 +3037,6 @@ NV.views.setup = function setup(context, token) {
           type: 'button', 'data-nv-vibe-agent-model': id,
           'aria-pressed': selected ? 'true' : 'false',
           on: {click: function () { chooseVibeAgentModel(id); }}}, id);
-        if (configured) button.disabled = true;
         modelRow.append(button);
       });
       modelsBlock.append(modelRow);
@@ -2778,7 +3045,7 @@ NV.views.setup = function setup(context, token) {
 
     var promptInput = el('textarea', {'data-nv-vibe-agent-prompt': ''});
     promptInput.value = vibeAgentDraft.prompt;
-    promptInput.disabled = !vibeAgentDraft.model || configured;
+    promptInput.disabled = !vibeAgentDraft.model;
     promptInput.addEventListener('input', function () {
       vibeAgentDraft.prompt = promptInput.value;
     });
@@ -2789,7 +3056,7 @@ NV.views.setup = function setup(context, token) {
       'data-nv-vibe-agent-create': '',
       on: {click: function () { createVibeAgent(); }}},
       tr('Vibe-Agent anlegen'));
-    create.disabled = configured || vibeAgentBusy || !agentModels.length;
+    create.disabled = vibeAgentBusy || !agentModels.length;
     parts.push(el('div', {class: 'nv-opencode-actions'}, create));
 
     panel.replaceChildren(el('div', {class: 'nv-vibe-agent',
@@ -2815,12 +3082,6 @@ NV.views.setup = function setup(context, token) {
       if (payload && payload.ok !== false) {
         vibeAgent = payload;
         vibeAgentError = '';
-        var current = payload.vibe_agent && typeof payload.vibe_agent === 'object'
-          ? payload.vibe_agent : {};
-        if (current.configured) {
-          vibeAgentDraft.name = String(current.name || '');
-          vibeAgentDraft.model = String(current.model || '');
-        }
       } else {
         vibeAgentError = tr('Vibe-Agent konnte nicht geladen werden.');
       }
@@ -2881,10 +3142,15 @@ NV.views.setup = function setup(context, token) {
         tr('Lade Systemcheck …')));
     } else {
       var rows = Array.isArray(systemcheck) ? systemcheck : [];
-      var failed = rows.filter(function (row) { return row && !row.ok; }).length;
+      var failed = rows.filter(function (row) {
+        return row && !row.ok && String(row.group || '') === 'required';
+      }).length;
+      var hasOptionalFailure = rows.some(function (row) {
+        return row && !row.ok && String(row.group || '') === 'optional';
+      });
       parts.push(el('p', {class: 'nv-systemcheck-summary',
         'data-nv-systemcheck-summary': failed ? 'attention' : 'ready'},
-        nvDoctorSummary(failed)));
+        nvDoctorSummary(failed, hasOptionalFailure)));
       if (systemcheckRestartRequired) {
         parts.push(el('div', {class: 'nv-opencode-banner', 'data-state': 'warn',
           'data-nv-systemcheck-restart': '', role: 'status'},
@@ -3860,11 +4126,11 @@ NV.views.setup = function setup(context, token) {
     var nodes = [
       el('label', {for: textId}, projectGuideTitle(step)),
       el('p', {class: 'nv-muted nv-project-guide-question'},
-        String((step && step.question) || ''))
+        tr(String((step && step.question) || '')))
     ];
     if (step && step.help) {
       nodes.push(el('p', {class: 'nv-muted nv-project-guide-help'},
-        String(step.help)));
+        tr(String((step && step.help) || ''))));
     }
     nodes.push(field);
     return el('div', {class: 'nv-setup-field nv-project-guide-step'}, nodes);
@@ -4218,7 +4484,7 @@ NV.views.setup = function setup(context, token) {
       projectSelect.append(el('option', {value: name}, name));
     });
     projectSelect.value = projectName;
-    projectSelect.disabled = !projects.length;
+    projectSelect.disabled = !projects.length || !!packageResult;
 
     var titleInput = el('input', {id: 'nv-package-title', type: 'text',
       'data-nv-package-title': '', value: packageDraft.title,
@@ -4229,6 +4495,9 @@ NV.views.setup = function setup(context, token) {
     var criteriaInput = el('textarea', {id: 'nv-package-criteria',
       'data-nv-package-criteria': '', value: packageDraft.criteria,
       'aria-describedby': 'nv-package-criteria-error nv-package-criteria-hint'});
+    titleInput.disabled = !!packageResult;
+    goalInput.disabled = !!packageResult;
+    criteriaInput.disabled = !!packageResult;
     var titleError = packageErrorNode('title', 'title');
     var goalError = packageErrorNode('goal', 'goal');
     var criteriaError = packageErrorNode('criteria', 'criteria');
@@ -4269,12 +4538,12 @@ NV.views.setup = function setup(context, token) {
       'data-nv-package-template': '',
       on: {click: function () { applyPackageTemplate(projectName); }}},
       tr('Vorlage einsetzen'));
-    template.disabled = packageBusy;
+    template.disabled = packageBusy || !!packageResult;
     var save = el('button', {class: 'nv-btn nv-primary', type: 'button',
       'data-nv-package-save': '',
       on: {click: function () { savePackage(projectName); }}},
       tr('Arbeitspaket anlegen'));
-    save.disabled = !!(packageBusy || !projects.length);
+    save.disabled = !!(packageBusy || !projects.length || packageResult);
 
     var parts = [el('h2', {}, tr('Erstes Arbeitspaket'))];
     if (metaError) parts.push(el('p', {class: 'nv-form-error',
@@ -4300,6 +4569,7 @@ NV.views.setup = function setup(context, token) {
   }
 
   function applyPackageTemplate(projectName) {
+    if (packageResult) return;
     var record = null;
     for (var index = 0; index < projects.length; index += 1) {
       if (String((projects[index] && projects[index].name) || '')
@@ -4317,7 +4587,7 @@ NV.views.setup = function setup(context, token) {
   }
 
   async function savePackage(projectName) {
-    if (packageBusy || NV.stale(token)) return;
+    if (packageBusy || packageResult || NV.stale(token)) return;
     var values = packageValues();
     packageErrors = packageValidate();
     var first = packageErrors.title || packageErrors.goal
@@ -4355,6 +4625,12 @@ NV.views.setup = function setup(context, token) {
         packageResult = id
           ? tr('Arbeitspaket {{id}} angelegt.', {id: id})
           : tr('Arbeitspaket angelegt.');
+        /* Nach dem Erfolg bleibt nur das Ergebnis stehen: Entwurf und
+           Fehler werden geleert, das Formular bleibt gesperrt, damit ein
+           zweiter Auslöser kein Duplikat anlegt. */
+        packageDraft = {title: '', goal: '', criteria: ''};
+        packageErrors = {title: '', goal: '', criteria: ''};
+        packageServerError = '';
         saved = true;
       } else {
         packageServerError = nvSetupErrorMessage(answer, null, null, {});
@@ -4827,6 +5103,8 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Pflicht': 'Required',
       'Optional': 'Optional',
       'Alles bereit': 'All ready',
+      'Alles Wichtige ist bereit': 'Everything important is ready',
+      'Hinweis': 'Hint',
       '1 Punkt braucht Aufmerksamkeit': '1 point needs attention',
       '{{n}} Punkte brauchen Aufmerksamkeit': '{{n}} points need attention',
       'Erneut prüfen': 'Check again',
@@ -5038,7 +5316,18 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Wähle im Vibe-Agent-Schritt ein Modell.': 'Choose a model in the vibe agent step.',
       'Lege im Vibe-Agent-Schritt den zentralen Agenten an.': 'Create the central agent in the vibe agent step.',
       'Bereit: OpenCode {{version}} mit {{provider}}. Die Modellwahl ist optional.': 'Ready: OpenCode {{version}} with {{provider}}. Model selection is optional.',
-      'Du bist der zentrale Vibe-Agent. Du planst Aufgaben, koordinierst Subagenten und prüfst Ergebnisse, bevor du sie meldest.': 'You are the central vibe agent. You plan tasks, coordinate subagents and review results before reporting them.'
+      'Du bist der zentrale Vibe-Agent. Du planst Aufgaben, koordinierst Subagenten und prüfst Ergebnisse, bevor du sie meldest.': 'You are the central vibe agent. You plan tasks, coordinate subagents and review results before reporting them.',
+      'Abgelehnt': 'Rejected',
+      'Nicht geprüft': 'Not checked',
+      'Wird geprüft …': 'Checking …',
+      'Der API-Schlüssel wurde vom Anbieter abgelehnt. Prüfe den Schlüssel und versuche es erneut.': 'The provider rejected the API key. Check the key and try again.',
+      'Der API-Schlüssel wurde noch nicht geprüft (nicht geprüft).': 'The API key has not been checked yet (not checked).',
+      'Der Schlüssel wird geprüft …': 'Checking the key …',
+      'Der Schlüssel wurde geprüft und ist gültig.': 'The key was checked and is valid.',
+      'Der Schlüssel wurde abgelehnt.': 'The key was rejected.',
+      'Der Schlüssel konnte nicht geprüft werden.': 'The key could not be checked.',
+      'Der API-Schlüssel wurde abgelehnt. Prüfe den Schlüssel und versuche es erneut.': 'The API key was rejected. Check the key and try again.',
+      'Der API-Schlüssel wurde noch nicht geprüft.': 'The API key has not been checked yet.'
     },
     de: {
       'Einrichtung': 'Einrichtung',
@@ -5223,6 +5512,8 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Pflicht': 'Pflicht',
       'Optional': 'Optional',
       'Alles bereit': 'Alles bereit',
+      'Alles Wichtige ist bereit': 'Alles Wichtige ist bereit',
+      'Hinweis': 'Hinweis',
       '1 Punkt braucht Aufmerksamkeit': '1 Punkt braucht Aufmerksamkeit',
       '{{n}} Punkte brauchen Aufmerksamkeit': '{{n}} Punkte brauchen Aufmerksamkeit',
       'Erneut prüfen': 'Erneut prüfen',
@@ -5434,7 +5725,18 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Wähle im Vibe-Agent-Schritt ein Modell.': 'Wähle im Vibe-Agent-Schritt ein Modell.',
       'Lege im Vibe-Agent-Schritt den zentralen Agenten an.': 'Lege im Vibe-Agent-Schritt den zentralen Agenten an.',
       'Bereit: OpenCode {{version}} mit {{provider}}. Die Modellwahl ist optional.': 'Bereit: OpenCode {{version}} mit {{provider}}. Die Modellwahl ist optional.',
-      'Du bist der zentrale Vibe-Agent. Du planst Aufgaben, koordinierst Subagenten und prüfst Ergebnisse, bevor du sie meldest.': 'Du bist der zentrale Vibe-Agent. Du planst Aufgaben, koordinierst Subagenten und prüfst Ergebnisse, bevor du sie meldest.'
+      'Du bist der zentrale Vibe-Agent. Du planst Aufgaben, koordinierst Subagenten und prüfst Ergebnisse, bevor du sie meldest.': 'Du bist der zentrale Vibe-Agent. Du planst Aufgaben, koordinierst Subagenten und prüfst Ergebnisse, bevor du sie meldest.',
+      'Abgelehnt': 'Abgelehnt',
+      'Nicht geprüft': 'Nicht geprüft',
+      'Wird geprüft …': 'Wird geprüft …',
+      'Der API-Schlüssel wurde vom Anbieter abgelehnt. Prüfe den Schlüssel und versuche es erneut.': 'Der API-Schlüssel wurde vom Anbieter abgelehnt. Prüfe den Schlüssel und versuche es erneut.',
+      'Der API-Schlüssel wurde noch nicht geprüft (nicht geprüft).': 'Der API-Schlüssel wurde noch nicht geprüft (nicht geprüft).',
+      'Der Schlüssel wird geprüft …': 'Der Schlüssel wird geprüft …',
+      'Der Schlüssel wurde geprüft und ist gültig.': 'Der Schlüssel wurde geprüft und ist gültig.',
+      'Der Schlüssel wurde abgelehnt.': 'Der Schlüssel wurde abgelehnt.',
+      'Der Schlüssel konnte nicht geprüft werden.': 'Der Schlüssel konnte nicht geprüft werden.',
+      'Der API-Schlüssel wurde abgelehnt. Prüfe den Schlüssel und versuche es erneut.': 'Der API-Schlüssel wurde abgelehnt. Prüfe den Schlüssel und versuche es erneut.',
+      'Der API-Schlüssel wurde noch nicht geprüft.': 'Der API-Schlüssel wurde noch nicht geprüft.'
     }
   });
 }
