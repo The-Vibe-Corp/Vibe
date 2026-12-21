@@ -1780,6 +1780,50 @@ class GitignoreTest(ScaffoldCase):
         self.assertNotIn(END, text)
         self.assertNotIn("Projektordner sauber halten", text)
 
+    def test_cmd_new_web_project_contains_server_and_static_files(self):
+        """Vor: leeres VIBE. Aktion: ``vibe new webprojekt web``.
+        Erwartet: Das Web-Projekt enthält neben AGENTS.md,
+        .vibe/project.env, opencode.json und .gitignore auch die von der
+        Typbeschreibung versprochenen statischen Dateien und den Server:
+        index.html (mit eingesetztem Projektnamen), server.js,
+        package.json mit Start- und Testskript sowie test/server.test.js.
+        Fehlerfall: eine der Grundgerüst-Dateien fehlt nach dem Kopieren."""
+        result = self.run_cli("new", "webprojekt", "web")
+
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        project = self.root / "webprojekt"
+        expected = (
+            "AGENTS.md",
+            ".vibe/project.env",
+            "opencode.json",
+            ".gitignore",
+            "index.html",
+            "server.js",
+            "package.json",
+            "test/server.test.js",
+        )
+        missing = [relative for relative in expected
+                   if not (project / relative).is_file()]
+        self.assertFalse(
+            missing, "Fehlende Web-Vorlagendateien: " + ", ".join(missing))
+        self.assertIn(
+            "TYPE=web",
+            (project / ".vibe" / "project.env").read_text(encoding="utf-8"))
+        index = (project / "index.html").read_text(encoding="utf-8")
+        self.assertIn("webprojekt", index)
+        self.assertNotIn("{{NAME}}", index)
+        package = json.loads(
+            (project / "package.json").read_text(encoding="utf-8"))
+        self.assertTrue(package.get("private"), package)
+        scripts = package.get("scripts", {})
+        self.assertEqual("node server.js", scripts.get("start"), package)
+        self.assertEqual("node --test", scripts.get("test"), package)
+        server = (project / "server.js").read_text(encoding="utf-8")
+        self.assertIn("createServer", server)
+        self.assertTrue(
+            (project / "test" / "server.test.js").read_text(
+                encoding="utf-8").strip())
+
     def test_cmd_init_appends_idempotently_and_mentions_the_gitignore(self):
         """Vor: bestehendes Projekt mit .gitignore ohne .vibe. Aktion:
         vibe init proj zweimal. Erwartet: erster Lauf ergänzt .vibe/ und

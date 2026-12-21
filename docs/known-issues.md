@@ -223,3 +223,29 @@ an accepted signature only for the named environment.
   `vibe_harness.binary_path` when the runner and the private server build
   their command line, or persist the PATH entry; keep the doctor/probe
   behavior as is.
+
+## GH-379: web template scaffold — review low findings not fixed
+
+- **Observation:** Four Low findings of `docs/reviews/GH-379-review-1.md` were
+  deliberately left unfixed: (a) `{{NAME}}` is interpolated unescaped into
+  `templates/web/index.html`, and `vibe init` does not restrict project names
+  the way `vibe new` does (`src/vibe/vibe_cli.py:1155` vs. `:1107`); (b) the
+  dotfile protection in `templates/web/server.js` blocks dot segments in the
+  request path, but an in-project symlink pointing at `.vibe/project.env`
+  would still be served; (c) `templates/web` ships no `.gitignore`, so
+  `node_modules/` (mentioned as not-to-commit in `templates/web/AGENTS.md`) is
+  not ignored in generated projects — `ensure_gitignore` only adds `.vibe/`
+  (`src/vibe/vibe_projects.py:364`); (d) `templates/web/AGENTS.md` offers
+  `npm ci`, which fails without a committed `package-lock.json`.
+- **Impact:** Local, user-controlled project scaffolding only: a crafted
+  project directory name can place HTML into the generated start page, a
+  project-internal symlink can expose a `.vibe/` file over the loopback
+  server, `node_modules` can be committed accidentally, and `npm ci` in a
+  fresh project fails until a lock file exists.
+- **Evidence:** `docs/reviews/GH-379-review-1.md` findings 4, 7, 8, 9 with
+  file/line references; `templates/web/` contains no `.gitignore` or
+  `package-lock.json`.
+- **Next step:** Escape or template-render the project name (or validate names
+  in `vibe init`), resolve the symlink target against the project root before
+  serving, add `node_modules/` to the generated `.gitignore`, and either ship
+  a lock file or reword the `npm ci` line in the template `AGENTS.md`.

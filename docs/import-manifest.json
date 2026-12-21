@@ -1,6 +1,20 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-379",
+   "dateien": [
+    "templates/web/index.html",
+    "templates/web/package.json",
+    "templates/web/server.js",
+    "templates/web/test/server.test.js",
+    "tests/unit/test_project_management.py",
+    "docs/features/GH-379.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-21",
+   "grund": "GH-379 (Projekttyp web: Vorlage und Beschreibung angleichen): Die Web-Vorlage liefert jetzt das in der Typbeschreibung versprochene Grundgeruest. templates/web/index.html ist eine abhaengigkeitsfreie Startseite mit eingesetztem Projektnamen, Viewport und etwas Inline-CSS. templates/web/server.js ist ein minimaler statischer Node-22-Server ohne npm-Abhaengigkeiten: er liefert index.html unter /, weitere Dateien aus dem Projektordner mit passenden Content-Typen, wehrt Pfadwechsel und Symlinks aus dem Projektordner ab, beantwortet unbekannte Pfade mit 404, hoert auf PORT (Standard 8080) und HOST (Standard 127.0.0.1), protokolliert die URL einmal und beendet sich bei SIGINT/SIGTERM sauber. templates/web/package.json ist privat und bietet die Skripte start (node server.js) und test (node --test); der feste Paketname bleibt fuer beliebige Projektnamen gueltig. templates/web/test/server.test.js startet den Server auf einem freien Port und prueft per node:test die Startseite samt Titel sowie einen 404-Fall. Groesse und SHA-256 der vier neuen Vorlagendateien wurden in docs/import-manifest.json ergaenzt. Die UI-Beschreibung in bin/web/nova-setup.js bleibt unveraendert."
+  },
+  {
    "arbeitspaket": "GH-378",
    "dateien": [
     "bin/web/nova-setup.js",
@@ -4189,6 +4203,26 @@
    "bytes": 622,
    "path": "templates/web/AGENTS.md",
    "sha256": "250c63bccf5cacdeccce7b4dead7d31beb563001a08bd029acdb770f0ddae019"
+  },
+  {
+   "bytes": 1124,
+   "path": "templates/web/index.html",
+   "sha256": "c4e7a993ee00d4e9ba79961fb3396d9eede967537ab6edbccec5d2b615116611"
+  },
+  {
+   "bytes": 220,
+   "path": "templates/web/package.json",
+   "sha256": "f761b755838daab3b473ee7040c57240f498ed80cb6d98ea0da325be5e2583a4"
+  },
+  {
+   "bytes": 4819,
+   "path": "templates/web/server.js",
+   "sha256": "6ab934d7874ccf9cace44fc556e9a86daec93fe32f776c00b0aff9a6fa242197"
+  },
+  {
+   "bytes": 4006,
+   "path": "templates/web/test/server.test.js",
+   "sha256": "d8a30963f2314ad55a613ce4cace6c38af068b65087540d86e8c06c58f063d55"
   }
  ],
  "hinweis": "SHA-256 der übernommenen Programmdateien. Beabsichtigte Änderungen an diesen Dateien sind nur zulässig, wenn dieser Eintrag im selben Arbeitspaket aktualisiert und begründet wird. Laufzeitdaten, Sicherungen und Geheimnisse sind nicht Bestandteil des Imports.",
