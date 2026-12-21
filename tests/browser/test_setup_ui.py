@@ -1853,6 +1853,69 @@ class VaultBootstrapUITest(SetupUIBase):
             encoding="utf-8"))
         self.assert_no_page_errors()
 
+    def selected_step(self):
+        tab = self.page.locator(
+            "[role='tab'][data-nv-step='opencode']")
+        return tab.get_attribute("aria-selected")
+
+    def test_create_vault_key_confirms_in_panel_without_leaving_the_step(self):
+        """Vorbedingung: kein Tresorschlüssel, OpenCode installiert (D).
+
+        Aktion: Tresorschlüssel anlegen. Erwartung: eine bleibende
+        Bestätigung im Panel (nicht nur ein flüchtiger Toast), der
+        Tresor-Hinweis ist gleichzeitig verschwunden und der ausgewählte
+        Schritt bleibt unverändert der OpenCode-Schritt -- kein
+        ungefragter Wechsel, auch nicht beim nächsten Poll. Fehlerfall:
+        nur ein Toast, der Hinweis flackert zurück oder der Assistent
+        springt in einen anderen Schritt / eine andere Karte.
+        """
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.post_language("de")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "D", timeout=25,
+            message="Zustand D wurde nicht erreicht")
+        self.assertTrue(self.find(*self.SAVE_KEY).is_disabled(),
+                        "Ohne Tresorschlüssel muss Speichern gesperrt sein")
+
+        confirmation = ("Tresorschlüssel angelegt.",
+                        "Tresorschlüssel ist bereits verfügbar.")
+
+        def confirmed():
+            text = self.panel_text()
+            return any(word in text for word in confirmation)
+
+        self.find(*self.CREATE_VAULT_KEY).click()
+        self.wait_until(confirmed, timeout=20,
+                        message="Die Bestätigung für den Tresorschlüssel "
+                                "fehlt im Panel")
+        self.wait_until(
+            lambda: self.page.locator(self.VAULT_GATE).count() == 0,
+            timeout=15,
+            message="Der Tresor-Hinweis blieb nach der Bestätigung stehen")
+        text = self.panel_text()
+        self.assertNotIn("Tresorschlüssel fehlt", text,
+                         "Der Hinweis auf den fehlenden Tresorschlüssel "
+                         "steht nach der Anlage noch im Panel")
+        self.assertEqual("true", self.selected_step(),
+                         "Der Assistent verliess ungefragt den "
+                         "OpenCode-Schritt")
+        self.assertIn("#/setup/opencode", self.page.url)
+        self.assertFalse(self.find(*self.SAVE_KEY).is_disabled(),
+                         "Speichern blieb nach der Bestätigung gesperrt")
+
+        # The confirmation is panel state, not a transient toast: it must
+        # survive the next guide poll (5 s) unchanged.
+        self.page.wait_for_timeout(6500)
+        self.assertTrue(confirmed(),
+                        "Die Bestätigung verschwand nach dem nächsten Poll "
+                        "wieder aus dem Panel")
+        self.assertEqual(0, self.page.locator(self.VAULT_GATE).count(),
+                         "Der Tresor-Hinweis erschien nach dem Poll erneut")
+        self.assertEqual("true", self.selected_step())
+        self.assert_no_page_errors()
+
     def test_backend_error_message_is_shown_when_entries_would_be_orphaned(self):
         """Vorbedingung: Tresor mit Eintrag, aber kein Schlüssel im Erststart.
 

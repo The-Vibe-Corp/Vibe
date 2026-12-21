@@ -3580,6 +3580,12 @@ html[data-animations="on"] .nv-chat-panel {
 .nv-guide p,
 .nv-guide li,
 .nv-guide summary { overflow-wrap: anywhere; }
+.nv-guide-compact {
+  gap: var(--nv-space-1);
+  padding: var(--nv-space-2);
+}
+.nv-guide-compact .nv-guide-title { margin: 0; font-size: 0.9375rem; }
+.nv-guide-result { margin: 0; color: var(--nv-muted); }
 .nv-guide-title { margin: 0; font-size: 1rem; }
 .nv-guide-duration { margin: 0; color: var(--nv-muted); font-size: 0.8125rem; }
 .nv-guide-why { margin: 0; }

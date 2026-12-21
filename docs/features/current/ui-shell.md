@@ -108,6 +108,19 @@ without a static sidebar.
   vault key is required, offers *Create vault key*, and keeps key saving
   disabled until the key exists. The gate blocks provider/key setup but not the
   rest of the wizard; the former low-placed note is gone (`GH-335`).
+- Transition cards follow the step state (`GH-377`). A waiting or skipped card
+  collapses to a compact hint with a reachable *Fortsetzen* control and shows
+  no steps, action, check, or *Überspringen* control; a finished (`done`) card
+  shows only its title and result, never a waiting banner or the instructions.
+  Creating the vault key confirms in the panel while the vault gate disappears
+  in the same render, without changing the selected step. Saving or selecting
+  an OpenCode key marks the provider card `done` immediately; guide-relevant
+  OpenCode writes (installation, vault key, add/select key) reload the guide
+  cards, while read-only checks and model selection do not. Once configured,
+  the Vibe-agent step shows only its result,
+  including on reopen. After a successful creation the project form is cleared
+  or replaced by its guide, and the work-package form is cleared, locked, and
+  its save action disabled so a second trigger creates no duplicate.
 - The Finish step is `done` once the five required steps are done or skipped;
   it states *Die Pflichtschritte sind erledigt. Die nächsten Schritte sind
   optional.* A stored skip on Finish stays skipped. Four option buttons start
