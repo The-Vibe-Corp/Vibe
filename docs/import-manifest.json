@@ -1,6 +1,27 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-378",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_web.py",
+    "docs/features/GH-378.md",
+    "docs/features/current/ui-shell.md",
+    "docs/features/current/projects.md",
+    "docs/features/README.md",
+    "docs/baseline.md",
+    "docs/import-manifest.json",
+    "tests/unit/test_onboarding_api.py",
+    "tests/unit/test_project_management.py",
+    "tests/browser/test_setup_on4_ui.py",
+    "docs/known-issues.md",
+    "docs/reviews/GH-378-review-1.md"
+   ],
+   "datum": "2026-12-21",
+   "grund": "GH-378 (Ordnerauswahl fuer das erste Projekt im Finish-Schritt): POST /api/new in src/vibe/vibe_web.py akzeptiert ein optionales Feld folder; ohne brauchbare Angabe bleibt default_workspace() das Ziel (auch nach zuletzt hinzugefuegtem Ordner, Nutzerentscheidung qabe066a0b3b4). Ein String wird expandiert, absolutisiert und per realpath gegen vibe_projects.roots() geprueft: fehlend path_not_found, Datei path_not_directory (Meldung 'Pfad ist kein Ordner: ...'), Verzeichnis ausserhalb der Roots folder_not_root, jeweils mit params.path fuer die Frontend-Zuordnung; project_exists prueft im gewaehlten Ordner. src/vibe/vibe_cli.py: cmd_new nimmt optional folder=None (normalisiert nur, ohne Root-/Existenzpruefung; kein neues CLI-Flag, vibe_cli_usage.py unveraendert); der Web-Layer validiert und reicht folder ueber vibe_services.capture durch. bin/web/nova-setup.js zeigt im Erstprojekt-Formular eine Ordnerauswahl [data-nv-project-folder] aus GET /api/roots mit dem fixed:true-Root vorausgewaehlt, laedt die Root-Liste bei Bedarf nach, sendet folder im POST-Body und blendet das Feld bei nicht ladbaren Roots aus; neue Texte (Projektordner, folder_not_root) sind in DE und EN registriert, path_not_found und path_not_directory werden in NV_PROJECT_ERRORS ueber die bestehenden DE/EN-Texte abgebildet. docs/features/GH-378.md, docs/features/current/ui-shell.md, docs/features/current/projects.md, docs/features/README.md und docs/baseline.md beschreiben Verhalten, Entscheidung und Pruefstand. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert; die Vertragstests in den drei Testdateien decken API, CLI und Browserformular ab. docs/reviews/GH-378-review-1.md (Verdict PASS) und der Flake-Eintrag in docs/known-issues.md ergaenzen die Evidenz; die Verifikationszahlen in GH-378.md wurden gegen die tatsaechlichen Laeufe korrigiert (7 bzw. 5 Tests)."
+  },
+  {
    "arbeitspaket": "GH-369",
    "dateien": [
     "bin/web/nova-evals.js",
@@ -3493,9 +3514,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 257091,
+   "bytes": 259685,
    "path": "bin/web/nova-setup.js",
-   "sha256": "f00eb40826e5ed9e28d99b369b55da52a4857fd187cc075d8e4d3a88fe77bafb"
+   "sha256": "868b8d4ac6b61d2efb11953b60256d50485dd8a67258789b5f208dd430a80761"
   },
   {
    "bytes": 40099,
@@ -3573,9 +3594,9 @@
    "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
   },
   {
-   "bytes": 117513,
+   "bytes": 117795,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "d3a6e9088c250d5f9f0a0d762dd12b757a2ce6fb3d084165b884367c54c1821f"
+   "sha256": "357c52c9a17626f3bcbd2178b80f111aec35de6811dcc899e5d5e44d57181836"
   },
   {
    "bytes": 9915,
@@ -3788,9 +3809,9 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "bytes": 193573,
+   "bytes": 195355,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "9380876957fb706fd6303ff38dbe734bdf27d9fd80d2d93860f009c9c1b6f03c"
+   "sha256": "fec8cf3787e15b86354e4579f1bdd8a812e1c3eb65c3197f0899a7976ed27d6f"
   },
   {
    "bytes": 359,

@@ -251,7 +251,10 @@ var NV_PROJECT_ERRORS = {
   name_required: 'Name fehlt.',
   name_invalid: 'Nur a–z, 0–9 und - erlaubt.',
   type_unknown: 'Unbekannter Projekttyp.',
-  project_exists: 'Ein Projekt mit diesem Namen gibt es bereits.'
+  project_exists: 'Ein Projekt mit diesem Namen gibt es bereits.',
+  path_not_found: 'Der Ordner existiert nicht: {{path}}',
+  path_not_directory: 'Der Pfad ist kein Ordner: {{path}}',
+  folder_not_root: 'Der Ordner ist kein eingetragener Entwicklungsordner.'
 };
 
 /* GH-292: ein Satz je Projekttyp. Unbekannte Servertypen (z. B. rebuild)
@@ -949,6 +952,9 @@ NV.views.setup = function setup(context, token) {
   var workspaceBrowserExplicit = false;
   /* Erstes Projekt. */
   var projectBusy = false;
+  /* GH-378: gewählter Zielordner für das erste Projekt. Leer bedeutet, dass
+     der effektive Standardordner (``fixed:true`` aus GET /api/roots) gilt. */
+  var projectFolderDraft = '';
   /* GH-317: Der optionale Projektleitfaden gehört zum Projekt-Schritt. Er wird
      erst nach dem Anlegen geladen und unterbricht die Einrichtung nicht. */
   var projectGuide = null;
@@ -3703,6 +3709,10 @@ NV.views.setup = function setup(context, token) {
       rootsLoading = false;
       if (!NV.stale(token) && selected === 'workspace') {
         renderWorkspacePanel();
+      } else if (!NV.stale(token) && selected === 'finish') {
+        /* GH-378: Die Ordnerauswahl im Erstprojekt-Formular wartet auf die
+           Root-Liste; nach dem Nachladen die Karte neu zeichnen. */
+        renderFinishPanel();
       }
     }
   }
@@ -3979,6 +3989,11 @@ NV.views.setup = function setup(context, token) {
 
   function renderProjectFormCard() {
     ensureSelectedProject();
+    if (!Array.isArray(roots) && !rootsLoading && !rootsError) {
+      /* GH-378: Ordnerauswahl braucht die Root-Liste; beim Rendern
+         nachladen, falls sie noch nicht geladen ist. */
+      loadRoots();
+    }
     if (types.indexOf(projectTypeDraft) === -1) {
       projectTypeDraft = types.indexOf('generic') !== -1
         ? 'generic' : (types[0] || 'generic');
@@ -4039,6 +4054,37 @@ NV.views.setup = function setup(context, token) {
       applyNameError();
     }
 
+    /* GH-378: ohne ladbare Root-Liste entfällt die Auswahl; der Server
+       nimmt dann den effektiven Standardordner. */
+    var folderSelect = null;
+    if (Array.isArray(roots) && roots.length) {
+      folderSelect = el('select', {id: 'nv-project-folder',
+        'data-nv-project-folder': '',
+        on: {change: function () {
+          projectFolderDraft = folderSelect.value;
+        }}});
+      var folderPaths = [];
+      var defaultFolder = '';
+      roots.forEach(function (row) {
+        var path = String((row && row.path) || '');
+        if (!path) return;
+        if (row.fixed && !defaultFolder) defaultFolder = path;
+        if (folderPaths.indexOf(path) === -1) {
+          folderPaths.push(path);
+          folderSelect.append(el('option', {value: path}, path));
+        }
+      });
+      if (!folderPaths.length) {
+        folderSelect = null;
+      } else {
+        if (folderPaths.indexOf(defaultFolder) === -1) defaultFolder = folderPaths[0];
+        if (folderPaths.indexOf(projectFolderDraft) === -1) {
+          projectFolderDraft = defaultFolder;
+        }
+        folderSelect.value = projectFolderDraft;
+      }
+    }
+
     var parts = [el('h2', {}, tr('Erstes Projekt'))];
     if (metaError) parts.push(el('p', {class: 'nv-form-error',
       'data-nv-project-meta-error': ''}, metaError));
@@ -4049,6 +4095,9 @@ NV.views.setup = function setup(context, token) {
     parts.push(setupField('nv-project-name', 'Name', nameInput, nameError));
     parts.push(setupField('nv-project-type', 'Typ', typeSelect,
       null, typeDescription));
+    if (folderSelect) {
+      parts.push(setupField('nv-project-folder', 'Projektordner', folderSelect));
+    }
     parts.push(el('div', {class: 'nv-setup-actions'}, create));
     return el('div', {class: 'nv-first-project',
       'data-nv-first-project': ''}, parts);
@@ -4072,8 +4121,11 @@ NV.views.setup = function setup(context, token) {
     projectBusy = true;
     if (selected === 'finish') renderFinishPanel();
     try {
-      var answer = await api('/api/new', {name: value,
-        type: projectTypeDraft || 'generic'});
+      var payload = {name: value, type: projectTypeDraft || 'generic'};
+      if (Array.isArray(roots) && roots.length && projectFolderDraft) {
+        payload.folder = projectFolderDraft;
+      }
+      var answer = await api('/api/new', payload);
       if (NV.stale(token)) return;
       if (answer && answer.ok) {
         /* GH-317: Im Assistenten bleiben und den optionalen Leitfaden direkt
@@ -4083,6 +4135,7 @@ NV.views.setup = function setup(context, token) {
         projectGuideError = '';
         projectNameDraft = '';
         projectNameTouched = false;
+        projectFolderDraft = '';
         await syncOnce();
         await loadMeta();
         /* GH-317: Erst nach dem Neuladen der Projektliste setzen; syncOnce()/
@@ -4850,12 +4903,14 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Der Standardordner {{path}} wird aus der Konfiguration entfernt. Dateien und Ordner auf der Festplatte bleiben erhalten.': 'The default folder {{path}} is removed from the configuration. Files and folders on disk are kept.',
       'Name': 'Name',
       'Typ': 'Type',
+      'Projektordner': 'Project folder',
       'projektname (a-z, 0-9, -)': 'project name (a-z, 0-9, -)',
       'Projekt anlegen': 'Create project',
       'Name fehlt.': 'Name missing.',
       'Nur a–z, 0–9 und - erlaubt.': 'Only a–z, 0–9 and - allowed.',
       'Unbekannter Projekttyp.': 'Unknown project type.',
       'Ein Projekt mit diesem Namen gibt es bereits.': 'A project with this name already exists.',
+      'Der Ordner ist kein eingetragener Entwicklungsordner.': 'The folder is not a configured development folder.',
       'Lade Projekte …': 'Loading projects …',
       'Projekte konnten nicht geladen werden.': 'Projects could not be loaded.',
       'Projekttypen konnten nicht geladen werden.': 'Project types could not be loaded.',
@@ -5244,12 +5299,14 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Der Standardordner {{path}} wird aus der Konfiguration entfernt. Dateien und Ordner auf der Festplatte bleiben erhalten.': 'Der Standardordner {{path}} wird aus der Konfiguration entfernt. Dateien und Ordner auf der Festplatte bleiben erhalten.',
       'Name': 'Name',
       'Typ': 'Typ',
+      'Projektordner': 'Projektordner',
       'projektname (a-z, 0-9, -)': 'projektname (a-z, 0-9, -)',
       'Projekt anlegen': 'Projekt anlegen',
       'Name fehlt.': 'Name fehlt.',
       'Nur a–z, 0–9 und - erlaubt.': 'Nur a–z, 0–9 und - erlaubt.',
       'Unbekannter Projekttyp.': 'Unbekannter Projekttyp.',
       'Ein Projekt mit diesem Namen gibt es bereits.': 'Ein Projekt mit diesem Namen gibt es bereits.',
+      'Der Ordner ist kein eingetragener Entwicklungsordner.': 'Der Ordner ist kein eingetragener Entwicklungsordner.',
       'Lade Projekte …': 'Lade Projekte …',
       'Projekte konnten nicht geladen werden.': 'Projekte konnten nicht geladen werden.',
       'Projekttypen konnten nicht geladen werden.': 'Projekttypen konnten nicht geladen werden.',

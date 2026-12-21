@@ -2793,11 +2793,56 @@ class H(BaseHTTPRequestHandler):
         if typ not in vibe.types():
             msg = f"Unbekannter Typ '{typ}'. Vorhanden: {', '.join(vibe.types())}"
             return False, msg, {"error": {"code": "type_unknown", "message": msg}}
-        target = os.path.join(vibe_projects.default_workspace(), name)
+        # GH-378: optionaler Zielordner; ohne brauchbare Angabe bleibt es beim
+        # effektiven Standardordner, auch wenn zuletzt ein anderer Root
+        # hinzugefügt wurde.
+        folder = body.get("folder")
+        base = vibe_projects.default_workspace()
+        if isinstance(folder, str) and folder.strip():
+            selected = os.path.abspath(os.path.expanduser(folder.strip()))
+            if not os.path.exists(selected):
+                msg = "Ordner existiert nicht: " + selected
+                return (
+                    False,
+                    msg,
+                    {
+                        "error": {"code": "path_not_found", "message": msg},
+                        "params": {"path": selected},
+                    },
+                )
+            if not os.path.isdir(selected):
+                msg = "Pfad ist kein Ordner: " + selected
+                return (
+                    False,
+                    msg,
+                    {
+                        "error": {"code": "path_not_directory", "message": msg},
+                        "params": {"path": selected},
+                    },
+                )
+            real = os.path.realpath(selected)
+            configured = {
+                os.path.realpath(os.path.abspath(os.path.expanduser(root)))
+                for root in vibe_projects.roots()
+            }
+            if real not in configured:
+                msg = "Kein eingetragener Entwicklungsordner: " + selected
+                return (
+                    False,
+                    msg,
+                    {
+                        "error": {"code": "folder_not_root", "message": msg},
+                        "params": {"path": selected},
+                    },
+                )
+            base = selected
+        target = os.path.join(base, name)
         if os.path.exists(target):
             msg = "Existiert schon: " + target
             return False, msg, {"error": {"code": "project_exists", "message": msg}}
-        ok, msg = vibe_services.capture(vibe.cmd_new, name, typ, body.get("tpl") or None)
+        ok, msg = vibe_services.capture(
+            vibe.cmd_new, name, typ, body.get("tpl") or None, folder=base
+        )
         return ok, msg, {}
 
     def _post_clone(self, body):
