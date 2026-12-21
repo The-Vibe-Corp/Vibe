@@ -886,6 +886,63 @@ class FinishProjectOptionUITest(_GH292SetupBase):
         self.assertIn("#/setup", self.page.url,
                       "Die Ansicht verliess den Assistenten")
 
+    def test_project_form_is_cleared_after_creation_and_guide_completion(self):
+        """Vorbedingung: Abschlussschritt ohne Projekt, EN.
+
+        Aktion: Projekt anlegen, Leitfaden ueberspringen. Erwartung: das
+        Projektformular haelt den angelegten Namen nicht als ausfuellbaren
+        Duplikat-Wert -- es ist leer (oder gesperrt/entfernt mit dem neuen
+        Projekt in der Paketauswahl) und ein erneuter Klick legt kein
+        zweites Projekt an. Fehlerfall: Name und aktive Anlage bleiben
+        stehen und erlauben eine versehentliche Doppelanlage.
+        """
+        name = "on4projclear"
+        posts = []
+        self.page.on("request", lambda request: posts.append(request)
+                     if request.method == "POST"
+                     and request.url.endswith("/api/new") else None)
+
+        panel = self.create_project_via_ui(name, language="en")
+        guide = self.guide_form(panel)
+        # While the guide replaces the form, the name field is not offered.
+        name_field = self.page.locator("[data-nv-project-name]")
+        self.assertTrue(
+            name_field.count() == 0 or not name_field.first.is_visible(),
+            "Das Projektformular blieb waehrend des Leitfadens sichtbar")
+        guide.locator("[data-nv-project-guide-skip]").click()
+        self.assert_finish_step_selected()
+
+        self.assertTrue((self.root / name / ".vibe" / "project.env").exists(),
+                        "Das Projekt wurde nicht angelegt")
+        self.assertEqual(1, self.project_names().count(name),
+                         "Das Projekt ist nicht genau einmal vorhanden: "
+                         + repr(self.project_names()))
+
+        field = panel.locator("[data-nv-project-name]")
+        create = panel.locator("[data-nv-project-create]")
+        if field.count() > 0 and field.first.is_visible():
+            self.assertEqual(
+                "", field.first.input_value(),
+                "Das Namensfeld behielt den angelegten Projektnamen: "
+                + repr(field.first.input_value()))
+            if create.count() > 0 and not create.first.is_disabled():
+                before = len(posts)
+                create.first.evaluate("node => node.click()")
+                self.page.wait_for_timeout(600)
+                self.assertEqual(
+                    before, len(posts),
+                    "Ein Klick auf das geleerte Formular legte erneut ein "
+                    "Projekt an")
+        else:
+            # Form locked/gone is equally acceptable; the created project
+            # must then be the package form's selection.
+            package = panel.locator("[data-nv-first-package]")
+            package.wait_for(state="visible", timeout=20000)
+            project = package.locator("[data-nv-package-project]")
+            self.assertEqual(name, project.input_value())
+        self.assertEqual(1, self.project_names().count(name))
+        self.assert_no_page_errors()
+
     def test_project_creation_stays_in_setup_and_shows_guide_fields(self):
         """Vorbedingung: Abschlussschritt, DE und EN, 390 x 844 px.
 
@@ -1067,6 +1124,81 @@ class FinishProjectOptionUITest(_GH292SetupBase):
 
 class PackageStepUITest(_GH292SetupBase):
     """Arbeitspaketformular auf ``finish``: Vorlage, Text und offenes Ticket."""
+
+    def package_ticket_rows(self, name):
+        doc = json.loads(
+            (self.root / name / ".vibe" / "tickets.json").read_text(
+                encoding="utf-8"))
+        return doc["tickets"]
+
+    def test_package_form_is_cleared_or_locked_after_success_no_duplicate(self):
+        """Vorbedingung: ein Projekt, Abschlussschritt mit Paketformular, EN.
+
+        Aktion: Titel/Ziel/Kriterien fuellen und Arbeitspaket anlegen,
+        danach erneut ausloesen. Erwartung: genau ein offenes Ticket mit
+        der vergebenen ID als Ergebnis; die Felder stehen nicht mehr
+        ausfuellbar mit den alten Werten da und der Anlegen-Knopf ist
+        gesperrt oder entfernt, sodass kein zweites Ticket entsteht.
+        Fehlerfall: gefuelltes Formular mit aktivem Knopf erlaubt eine
+        versehentliche Doppelanlage per zweitem Klick.
+        """
+        name = "on4packlock"
+        self.create_project_on_disk(name, with_verify=False)
+        panel = self.open_step("finish", language="en")
+        package = panel.locator("[data-nv-first-package]")
+        package.wait_for(state="visible", timeout=20000)
+
+        title = "Paket ohne Doppelanlage"
+        goal = "Ein Nutzer legt das erste Paket genau einmal an."
+        criteria = "Kein zweites Ticket nach erneutem Ausloesen."
+        package.locator("[data-nv-package-title]").fill(title)
+        package.locator("[data-nv-package-goal]").fill(goal)
+        package.locator("[data-nv-package-criteria]").fill(criteria)
+        package.locator("[data-nv-package-save]").click()
+
+        result = package.locator("[data-nv-package-result]")
+        self.wait_until(
+            lambda: result.count() > 0 and result.is_visible(),
+            timeout=20, message="Das Arbeitspaket wurde nicht angelegt")
+        tickets = self.package_ticket_rows(name)
+        self.assertEqual(1, len(tickets),
+                         "Es wurde nicht genau ein Ticket angelegt: "
+                         + repr(tickets))
+        self.assertEqual("open", tickets[0]["state"])
+        self.assertEqual(title, tickets[0]["title"])
+        self.assertIn(tickets[0]["id"], result.inner_text() or "")
+
+        save = package.locator("[data-nv-package-save]")
+        fields = [
+            package.locator("[data-nv-package-title]"),
+            package.locator("[data-nv-package-goal]"),
+            package.locator("[data-nv-package-criteria]"),
+        ]
+        save_gone = save.count() == 0 or not save.first.is_visible()
+        if not save_gone:
+            self.assertTrue(
+                save.first.is_disabled(),
+                "Der Anlegen-Knopf blieb nach dem Erfolg aktiv und "
+                "erlaubt eine Doppelanlage")
+        for field in fields:
+            if field.count() and field.first.is_visible():
+                self.assertTrue(
+                    field.first.is_disabled()
+                    or not field.first.input_value().strip(),
+                    "Ein Paketfeld blieb nach dem Erfolg ausfuellbar "
+                    "gefuellt: " + repr(field.first.input_value()))
+
+        # Functional guard: triggering the (locked/gone) save again must
+        # not create a second ticket with the same values.
+        if save.count() > 0:
+            save.first.evaluate("node => node.click()")
+        self.page.wait_for_timeout(700)
+        tickets_after = self.package_ticket_rows(name)
+        self.assertEqual(1, len(tickets_after),
+                         "Der zweite Ausloeser legte ein Duplikat an: "
+                         + repr(tickets_after))
+        self.assertEqual(tickets[0]["id"], tickets_after[0]["id"])
+        self.assert_no_page_errors()
 
     def test_package_template_edit_save_creates_one_open_ticket_with_id(self):
         """Vorbedingung: ein Projekt, Abschlussschritt mit Paketformular, EN.

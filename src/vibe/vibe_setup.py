@@ -695,12 +695,6 @@ def update(action, step=None, paths=None, probes=None):
         # ``seen`` und ``reset`` brauchen keine Detection; nur ``skip`` und
         # ``sync`` werten sie aus (inklusive frischem Systemcheck-Lauf).
         detection = _collect_detection(resolved, probes)
-        _append_or_update(
-            steps,
-            step,
-            "done" if detection[step]["state"] == "done" else "skipped",
-            now,
-        )
     elif action == "reset":
         if step is None:
             steps = {}
@@ -713,13 +707,43 @@ def update(action, step=None, paths=None, probes=None):
                 version = None
     elif action == "sync":
         detection = _collect_detection(resolved, probes)
+
+    # Ein paralleler Schreibvorgang (z. B. „später fortsetzen“, während
+    # ein Sync noch Probes ausführt) darf durch den älteren Stand nicht
+    # überschrieben werden. Vor dem Schreiben wird deshalb der aktuelle
+    # Stand übernommen; die Änderungen dieses Actions gelten danach
+    # weiterhin.
+    latest = load_progress(resolved)
+    if action != "reset" and latest["conflict"]:
+        raise SetupError(
+            "progress_conflict",
+            "Der Einrichtungsfortschritt wurde außerhalb von Vibe verändert. "
+            "Setze die Einrichtung zurück, um fortzufahren.",
+        )
+    cards = dict(latest.get("cards") or {})
+    if action != "reset":
+        steps = {key: dict(value) for key, value in latest["steps"].items()}
+        version = latest.get("opencode_version")
+        seen = bool(latest.get("seen"))
+        consent = latest.get("sandbox_consent")
+
+    # Die Änderungen dieses Actions gelten auch nach der Übernahme des
+    # aktuellen Stands (Schritte, Version, seen, consent).
+    if action == "skip":
+        _append_or_update(
+            steps,
+            step,
+            "done" if detection[step]["state"] == "done" else "skipped",
+            now,
+        )
+    elif action == "sync":
         for step_id in STEP_IDS:
             if detection[step_id]["state"] == "done":
                 _append_or_update(steps, step_id, "done", now)
         detected = _detected_version(detection)
         if detected:
             version = detected
-    else:  # seen
+    elif action == "seen":
         seen = True
 
     _write_progress(resolved, steps, version, seen, consent, cards)

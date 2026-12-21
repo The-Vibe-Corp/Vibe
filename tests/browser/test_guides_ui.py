@@ -34,6 +34,60 @@ class _GuidesUIBase(setup_ui.SetupUIBase):
         # endpoint then owns the state transitions under test.
         self.ready_marker.write_text("ready", encoding="utf-8")
 
+    def guide_dom_state(self, guide_id):
+        """State attribute of the mounted guide section, or None if absent.
+
+        A finished or collapsed card may legitimately be unmounted, so the
+        settled-state checks must not wait for an element that is gone.
+        """
+        return self.page.evaluate(
+            """(id) => {
+              const node = document.querySelector(
+                'section[data-nv-guide="' + id + '"]');
+              return node ? node.getAttribute('data-nv-guide-state') : null;
+            }""", guide_id)
+
+    def setup_panel(self):
+        return self.page.locator("[role='tabpanel'][data-nv-setup-panel]")
+
+    def visible_in_panel(self, selectors):
+        """Selectors from ``selectors`` with at least one visible node."""
+        panel = self.setup_panel()
+        visible = []
+        for selector in selectors:
+            locator = panel.locator(selector)
+            for index in range(locator.count()):
+                if locator.nth(index).is_visible():
+                    visible.append(selector)
+                    break
+        return visible
+
+    def visible_big_guide_parts(self):
+        """The full-size instruction bulk of a guide card.
+
+        The title (and, for a finished card, its result/success line) may
+        stay visible; the ordered steps, external action, check and
+        continue-later controls are what make the card "large".
+        """
+        return self.visible_in_panel((
+            "[data-nv-guide-step]",
+            "[data-nv-guide-action]",
+            "[data-nv-guide-check]",
+            "[data-nv-guide-skip]",
+        ))
+
+    def waiting_banner_visible(self):
+        return bool(self.visible_in_panel(("[data-nv-guide-waiting]",)))
+
+    def guide_settled_done(self, guide_id):
+        """Card is gone or collapsed to its result: no waiting banner, no
+        full instructions and no remaining-error line."""
+        return (self.guide_dom_state(guide_id) in (None, "done")
+                and not self.visible_big_guide_parts()
+                and not self.waiting_banner_visible()
+                and not self.visible_in_panel(
+                    ("[data-nv-guide-remaining]",)))
+
 
 STAND = "2026-12-11"
 PROVIDER_URL = "https://opencode.ai/zen/"
@@ -657,15 +711,14 @@ class GuideCardTests(_GuidesUIBase):
         self.wait_until(lambda: mocks.check_count() > before, timeout=6,
                         message="Die Rückkehr in den Tab löste keine Prüfung aus")
 
-        # The card is only mounted in ON-2 D. A successful return either marks
-        # it done in place or unmounts it while the panel moves to E.
+        # The card is only mounted in ON-2 D. A successful return either
+        # collapses it to its result (state ``done``, no full instructions
+        # or waiting banner) or unmounts it while the panel moves to E.
         def returned():
             if self.page.locator(
                     "[data-nv-opencode][data-nv-opencode-state='E']").count() == 0:
                 return False
-            if card.count() == 0:
-                return True
-            return card.first.get_attribute("data-nv-guide-state") == "done"
+            return self.guide_settled_done("provider")
 
         self.wait_until(returned, timeout=15,
                         message="Die Karte zeigte nach der Rückkehr keinen "
@@ -701,10 +754,11 @@ class GuideCardTests(_GuidesUIBase):
         # visibilitychange refresh can clear the line in time.
         self.wait_until(lambda: mocks.check_count() > before_refresh, timeout=3,
                         message="Die Rückkehr löste keine sofortige Aktualisierung aus")
+        # Settled done: the remaining-error line is gone and the finished
+        # card shows only its result (collapsed or unmounted), never the
+        # full instructions again.
         self.wait_until(
-            lambda: card.count() > 0
-                    and card.first.get_attribute("data-nv-guide-state") == "done"
-                    and card.first.locator("[data-nv-guide-remaining]").count() == 0,
+            lambda: self.guide_settled_done("provider"),
             timeout=3,
             message="Die Fehlerzeile blieb nach dem Abschluss sichtbar")
         self.assert_no_page_errors()
@@ -738,27 +792,46 @@ class GuideCardTests(_GuidesUIBase):
 
     def test_skip_persists_across_reload_and_resume_reopens_card(self):
         """Skipping writes real setup progress, survives a reload and is undone
-        by resume."""
+        by resume. While waiting, the card is collapsed to its waiting
+        status (or unmounted): the full instructions must not stay large,
+        but a resume control stays reachable in the panel."""
         mocks = self.mocks(opencode_state="D",
                            progress_file=self.data_dir / "setup.json")
         card = self.open_provider_card(mocks)
         card.locator("[data-nv-guide-skip]").click()
-        self.wait_guide_state(card, WAIT_STATES, timeout=12)
+        self.wait_until(
+            lambda: self.stored_card_state("provider") in WAIT_STATES,
+            timeout=12, message="Der Wartezustand wurde nicht gespeichert")
+        self.wait_until(
+            lambda: not self.visible_big_guide_parts(),
+            timeout=12,
+            message="Die grosse Wartekarte blieb nach dem Ueberspringen "
+                    "sichtbar: " + repr(self.visible_big_guide_parts()))
         self.assertTrue(any(body.get("guide") == "provider"
                             and body.get("action") in WAIT_ACTIONS
                             for body in mocks.guide_posts),
                         "Das Überspringen wurde nicht gespeichert")
-        self.assertIn(self.stored_card_state("provider"), WAIT_STATES,
-                      "Der Server speicherte keinen Wartezustand in setup.json")
 
         self.page.reload()
-        card = self.open_provider_card(mocks)
-        self.wait_guide_state(card, WAIT_STATES, timeout=12)
-        resume = card.locator("[data-nv-guide-resume]")
-        self.assertTrue(resume.count() > 0 and resume.first.is_visible(),
-                        "Der Fortsetzen-Knopf fehlt im übersprungenen Zustand")
+        self.open_setup()
+        self.select_step("opencode")
+        resume = self.page.locator("[data-nv-guide-resume]")
+        # Simultaneous check once the waiting status is actually mounted:
+        # resume reachable while the full instructions stay collapsed.
+        self.wait_until(
+            lambda: self.stored_card_state("provider") in WAIT_STATES
+                    and resume.count() > 0 and resume.first.is_visible()
+                    and not self.visible_big_guide_parts(),
+            timeout=15,
+            message="Nach dem Neuladen war die Karte wieder gross, der "
+                    "Wartezustand verloren oder kein Fortsetzen sichtbar: "
+                    + repr(self.visible_big_guide_parts()))
         resume.first.click()
-        self.wait_guide_state(card, ("open", "waiting"), timeout=12)
+        self.wait_until(
+            lambda: bool(self.visible_big_guide_parts()),
+            timeout=12,
+            message="Das Fortsetzen öffnete die vollständige Karte nicht "
+                    "wieder: " + repr(self.visible_big_guide_parts()))
         self.assertTrue(any(body.get("guide") == "provider"
                             and body.get("action") == "resume"
                             for body in mocks.guide_posts),
@@ -770,6 +843,39 @@ class GuideCardTests(_GuidesUIBase):
         card = self.open_provider_card(mocks)
         self.assertNotIn(self.guide_state(card), WAIT_STATES,
                          "Der übersprungene Zustand blieb nach resume erhalten")
+        self.assert_no_page_errors()
+
+    def test_done_after_waiting_shows_no_waiting_banner_or_instructions(self):
+        """A card parked with Continue later must follow the step status:
+        once the external action is done (provider connected), neither the
+        waiting banner nor the full instructions stay visible -- only the
+        result of the finished step may remain."""
+        mocks = self.mocks(opencode_state="D",
+                           progress_file=self.data_dir / "setup.json")
+        card = self.open_provider_card(mocks)
+        card.locator("[data-nv-guide-skip]").click()
+        self.wait_until(
+            lambda: self.stored_card_state("provider") in WAIT_STATES,
+            timeout=12,
+            message="Die Karte wurde nicht in den Wartezustand versetzt")
+
+        # The key was saved outside this tab; the return state turns done.
+        mocks.opencode_state = "E"
+        mocks._sync_cards()
+        set_visibility(self.page, "hidden")
+        set_visibility(self.page, "visible")
+        self.wait_until(
+            lambda: self.guide_settled_done("provider"),
+            timeout=15,
+            message="Nach erledigtem Schritt blieben Wartekarte oder "
+                    "Anleitung sichtbar: state="
+                    + repr(self.guide_dom_state("provider"))
+                    + " big=" + repr(self.visible_big_guide_parts())
+                    + " waiting=" + repr(self.waiting_banner_visible()))
+        panel_text = self.setup_panel().inner_text() or ""
+        self.assertNotIn("Waiting for an action outside Vibe.", panel_text)
+        self.assertNotIn("Wartet auf eine Aktion außerhalb von Vibe.",
+                         panel_text)
         self.assert_no_page_errors()
 
     def test_polling_pauses_while_hidden_and_resumes_when_visible(self):
@@ -1063,7 +1169,7 @@ class GuideLayoutAndKeyboardTests(_GuidesUIBase):
         set_visibility(self.page, "hidden")
         set_visibility(self.page, "visible")
         self.wait_until(
-            lambda: card.get_attribute("data-nv-guide-state") == "done",
+            lambda: self.guide_settled_done("provider"),
             timeout=15, message="Die Rückkehr funktionierte ohne Zwischenablage nicht")
         self.assertEqual(0, self.page.evaluate("() => window.__nvClipboardReads"),
                          "navigator.clipboard.readText wurde aufgerufen")

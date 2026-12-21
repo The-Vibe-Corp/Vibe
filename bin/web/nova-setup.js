@@ -1116,6 +1116,41 @@ NV.views.setup = function setup(context, token) {
     guideRemaining[id] = guideRemainingFromCard(guides && guides[id]);
   }
 
+  /* Ein erfolgreich gespeicherter oder ausgewählter Anbieterschlüssel
+     verbindet den Anbieter; die Anbieterkarte folgt dem Schritt sofort,
+     noch bevor der frische Serverzustand geladen ist. */
+  function markProviderGuideDone() {
+    if (!guides || !guides.provider || typeof guides.provider !== 'object') {
+      return;
+    }
+    guides.provider.return_state = {state: 'done',
+      code: 'provider_connected', params: {}};
+    guideRemaining.provider = '';
+  }
+
+  /* Nach einem OpenCode-Schreibvorgang, der den Schrittstatus der Karten
+     ändern kann (Installation, Tresorschlüssel, Anbieterschlüssel), hängt der
+     Karten-Rückkehrzustand (z. B. „Anbieter verbunden“) von diesem Status ab.
+     Die Karten werden deshalb unmittelbar nachgeladen, nicht erst beim
+     nächsten Poll. Read-only-Aktionen (``test_auth``, ``test_request``) und
+     die Modellauswahl lösen kein Neuladen aus, damit sich die Karte nicht
+     ungefragt neu aufbaut. */
+  var guideRefreshActions = {
+    install: true,
+    install_local: true,
+    add_key: true,
+    create_vault_key: true,
+    select_key: true
+  };
+
+  function refreshGuidesAfterOpenCodeChange() {
+    loadGuides().then(function () {
+      if (NV.stale(token)) return;
+      if (selected === 'opencode') refreshOpenCodeGuideCard();
+      else renderCurrentGuideHost();
+    });
+  }
+
   function guideActionNode(card) {
     var action = card && card.action && typeof card.action === 'object'
       ? card.action : null;
@@ -1203,19 +1238,53 @@ NV.views.setup = function setup(context, token) {
       }));
   }
 
+  /* Erledigte, wartende und übersprungene Karten zeigen nur ihren
+     Zustand: die vollständige Anleitung bleibt dem offenen Schritt
+     vorbehalten. */
+  function guideCompactSection(id, state, titleId, titleNode, bodyNode) {
+    return el('section', {class: 'nv-guide nv-guide-compact',
+      'data-nv-guide': id, 'data-nv-guide-state': state,
+      'aria-labelledby': titleId},
+      titleNode,
+      bodyNode);
+  }
+
   function guideSection(id) {
     var card = guides && guides[id];
     if (!card || typeof card !== 'object') return null;
     var state = guideStateOf(card);
     var titleId = 'nv-guide-title-' + String(id);
+    var titleNode = el('h3', {class: 'nv-guide-title', id: titleId,
+      'data-nv-guide-title': ''},
+      card.title ? String(card.title) : tr('Anleitung'));
+    if (state === 'done') {
+      var resultNode = el('p', {class: 'nv-guide-result',
+        'data-nv-guide-result': ''},
+        tr('Dieser Schritt ist erledigt.'));
+      return guideCompactSection(id, state, titleId, titleNode,
+        resultNode);
+    }
+    if (state === 'waiting' || state === 'skipped') {
+      var waitingText = state === 'skipped'
+        ? tr('Diese Anleitung ist übersprungen.')
+        : tr('Wartet auf eine Aktion außerhalb von Vibe.');
+      var waitingButton = el('button', {class: 'nv-btn',
+        type: 'button', 'data-nv-guide-resume': '',
+        on: {click: function () { guideAction(id, 'resume'); }}},
+        tr('Fortsetzen'));
+      var waitingNode = el('div', {class: 'nv-guide-waiting',
+        'data-nv-guide-waiting': '', role: 'status'},
+        el('p', {}, waitingText),
+        waitingButton);
+      return guideCompactSection(id, state, titleId, titleNode,
+        waitingNode);
+    }
     var parts = [];
     if (card.duration) {
       parts.push(el('p', {class: 'nv-guide-duration',
         'data-nv-guide-duration': ''}, String(card.duration)));
     }
-    parts.push(el('h3', {class: 'nv-guide-title', id: titleId,
-      'data-nv-guide-title': ''},
-      card.title ? String(card.title) : tr('Anleitung')));
+    parts.push(titleNode);
     if (card.why) {
       parts.push(el('p', {class: 'nv-guide-why', 'data-nv-guide-why': ''},
         String(card.why)));
@@ -1292,17 +1361,6 @@ NV.views.setup = function setup(context, token) {
     if (remainingText) {
       parts.push(el('p', {class: 'nv-guide-remaining',
         'data-nv-guide-remaining': '', role: 'status'}, remainingText));
-    }
-    if (state === 'waiting' || state === 'skipped') {
-      parts.push(el('div', {class: 'nv-guide-waiting',
-        'data-nv-guide-waiting': '', role: 'status'},
-        el('p', {}, state === 'skipped'
-          ? tr('Diese Anleitung ist übersprungen.')
-          : tr('Wartet auf eine Aktion außerhalb von Vibe.')),
-        el('button', {class: 'nv-btn', type: 'button',
-          'data-nv-guide-resume': '',
-          on: {click: function () { guideAction(id, 'resume'); }}},
-          tr('Fortsetzen'))));
     }
     var trouble = guideTroubleNode(card);
     if (trouble) parts.push(trouble);
@@ -2772,6 +2830,8 @@ NV.views.setup = function setup(context, token) {
          Erfolgsmeldung des Aufrufers wartet nicht auf diese Anfrage. Der
          Zustand selbst wird nur bei ``refresh`` (schlanke Antwort) geholt. */
       syncOnce();
+      var action = String((body && body.action) || '');
+      if (guideRefreshActions[action]) refreshGuidesAfterOpenCodeChange();
       return answer;
     } catch (error) {
       if (NV.stale(token) || (error && error.status === 403)) return null;
@@ -2830,6 +2890,7 @@ NV.views.setup = function setup(context, token) {
     if (!answer) return;
     keyDraft = '';
     if (input) input.value = '';
+    markProviderGuideDone();
     opencodeFeedback = {kind: 'key', message: tr('Schlüssel gespeichert.')};
     if (selected === 'opencode') renderOpenCodePanel();
     toast(tr('Schlüssel gespeichert.'));
@@ -2852,6 +2913,7 @@ NV.views.setup = function setup(context, token) {
   async function chooseOpenCodeKey(name) {
     var answer = await openCodePost({action: 'select_key', name: name});
     if (!answer) return;
+    markProviderGuideDone();
     opencodeFeedback = {kind: 'key', message: tr('Schlüssel ausgewählt.')};
     if (selected === 'opencode') renderOpenCodePanel();
     toast(tr('Schlüssel ausgewählt.'));
@@ -2928,6 +2990,14 @@ NV.views.setup = function setup(context, token) {
     parts.push(el('p', {class: 'nv-setup-message',
       'data-nv-vibe-agent-status': '', 'data-state': state},
       vibeAgentStatusText(current)));
+    /* Ein erledigter Schritt zeigt nur sein Ergebnis; das Anlegeformular
+       bleibt dem offenen Schritt vorbehalten. */
+    if (configured) {
+      panel.replaceChildren(el('div', {class: 'nv-vibe-agent',
+        'data-nv-vibe-agent': ''}, parts));
+      syncGuidePolling();
+      return;
+    }
     parts.push(el('p', {class: 'nv-muted'}, tr('Der Vibe-Agent ist der zentrale Agent für alle Projekte. Modus, Rechte und Subagenten-Freigaben setzt Vibe automatisch.')));
     parts.push(el('p', {class: 'nv-vibe-agent-model-help nv-muted',
       'data-nv-vibe-agent-model-help': ''},
@@ -2936,7 +3006,6 @@ NV.views.setup = function setup(context, token) {
     var nameInput = el('input', {type: 'text', 'data-nv-vibe-agent-name': '',
       autocomplete: 'off'});
     nameInput.value = vibeAgentDraft.name;
-    nameInput.disabled = configured;
     nameInput.addEventListener('input', function () {
       vibeAgentDraft.name = nameInput.value;
     });
@@ -2962,7 +3031,6 @@ NV.views.setup = function setup(context, token) {
           type: 'button', 'data-nv-vibe-agent-model': id,
           'aria-pressed': selected ? 'true' : 'false',
           on: {click: function () { chooseVibeAgentModel(id); }}}, id);
-        if (configured) button.disabled = true;
         modelRow.append(button);
       });
       modelsBlock.append(modelRow);
@@ -2971,7 +3039,7 @@ NV.views.setup = function setup(context, token) {
 
     var promptInput = el('textarea', {'data-nv-vibe-agent-prompt': ''});
     promptInput.value = vibeAgentDraft.prompt;
-    promptInput.disabled = !vibeAgentDraft.model || configured;
+    promptInput.disabled = !vibeAgentDraft.model;
     promptInput.addEventListener('input', function () {
       vibeAgentDraft.prompt = promptInput.value;
     });
@@ -2982,7 +3050,7 @@ NV.views.setup = function setup(context, token) {
       'data-nv-vibe-agent-create': '',
       on: {click: function () { createVibeAgent(); }}},
       tr('Vibe-Agent anlegen'));
-    create.disabled = configured || vibeAgentBusy || !agentModels.length;
+    create.disabled = vibeAgentBusy || !agentModels.length;
     parts.push(el('div', {class: 'nv-opencode-actions'}, create));
 
     panel.replaceChildren(el('div', {class: 'nv-vibe-agent',
@@ -3008,12 +3076,6 @@ NV.views.setup = function setup(context, token) {
       if (payload && payload.ok !== false) {
         vibeAgent = payload;
         vibeAgentError = '';
-        var current = payload.vibe_agent && typeof payload.vibe_agent === 'object'
-          ? payload.vibe_agent : {};
-        if (current.configured) {
-          vibeAgentDraft.name = String(current.name || '');
-          vibeAgentDraft.model = String(current.model || '');
-        }
       } else {
         vibeAgentError = tr('Vibe-Agent konnte nicht geladen werden.');
       }
@@ -4369,7 +4431,7 @@ NV.views.setup = function setup(context, token) {
       projectSelect.append(el('option', {value: name}, name));
     });
     projectSelect.value = projectName;
-    projectSelect.disabled = !projects.length;
+    projectSelect.disabled = !projects.length || !!packageResult;
 
     var titleInput = el('input', {id: 'nv-package-title', type: 'text',
       'data-nv-package-title': '', value: packageDraft.title,
@@ -4380,6 +4442,9 @@ NV.views.setup = function setup(context, token) {
     var criteriaInput = el('textarea', {id: 'nv-package-criteria',
       'data-nv-package-criteria': '', value: packageDraft.criteria,
       'aria-describedby': 'nv-package-criteria-error nv-package-criteria-hint'});
+    titleInput.disabled = !!packageResult;
+    goalInput.disabled = !!packageResult;
+    criteriaInput.disabled = !!packageResult;
     var titleError = packageErrorNode('title', 'title');
     var goalError = packageErrorNode('goal', 'goal');
     var criteriaError = packageErrorNode('criteria', 'criteria');
@@ -4420,12 +4485,12 @@ NV.views.setup = function setup(context, token) {
       'data-nv-package-template': '',
       on: {click: function () { applyPackageTemplate(projectName); }}},
       tr('Vorlage einsetzen'));
-    template.disabled = packageBusy;
+    template.disabled = packageBusy || !!packageResult;
     var save = el('button', {class: 'nv-btn nv-primary', type: 'button',
       'data-nv-package-save': '',
       on: {click: function () { savePackage(projectName); }}},
       tr('Arbeitspaket anlegen'));
-    save.disabled = !!(packageBusy || !projects.length);
+    save.disabled = !!(packageBusy || !projects.length || packageResult);
 
     var parts = [el('h2', {}, tr('Erstes Arbeitspaket'))];
     if (metaError) parts.push(el('p', {class: 'nv-form-error',
@@ -4451,6 +4516,7 @@ NV.views.setup = function setup(context, token) {
   }
 
   function applyPackageTemplate(projectName) {
+    if (packageResult) return;
     var record = null;
     for (var index = 0; index < projects.length; index += 1) {
       if (String((projects[index] && projects[index].name) || '')
@@ -4468,7 +4534,7 @@ NV.views.setup = function setup(context, token) {
   }
 
   async function savePackage(projectName) {
-    if (packageBusy || NV.stale(token)) return;
+    if (packageBusy || packageResult || NV.stale(token)) return;
     var values = packageValues();
     packageErrors = packageValidate();
     var first = packageErrors.title || packageErrors.goal
@@ -4506,6 +4572,12 @@ NV.views.setup = function setup(context, token) {
         packageResult = id
           ? tr('Arbeitspaket {{id}} angelegt.', {id: id})
           : tr('Arbeitspaket angelegt.');
+        /* Nach dem Erfolg bleibt nur das Ergebnis stehen: Entwurf und
+           Fehler werden geleert, das Formular bleibt gesperrt, damit ein
+           zweiter Auslöser kein Duplikat anlegt. */
+        packageDraft = {title: '', goal: '', criteria: ''};
+        packageErrors = {title: '', goal: '', criteria: ''};
+        packageServerError = '';
         saved = true;
       } else {
         packageServerError = nvSetupErrorMessage(answer, null, null, {});
