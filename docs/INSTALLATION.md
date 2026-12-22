@@ -96,7 +96,7 @@ The step is required and counts as done only when a global agent holds the `vibe
 
 ### 4. Security (sandbox)
 
-The sandbox ensures that an agent can write only inside the project folder; reading and network access remain allowed. On Linux with bubblewrap the step checks, enables, or disables the sandbox for the selected project. Without bubblewrap, and on Windows without WSL or on macOS, it names the limitation and recommends Docker, Podman, or WSL. Continuing without a sandbox requires an explicit confirmation, which is stored with a timestamp.
+The sandbox ensures that an agent can write only inside the project folder; reading and network access remain allowed. On Linux with bubblewrap the step checks, enables, or disables the sandbox for the selected project. Without bubblewrap the step shows the copyable distribution install command and explains that it needs administrator rights (sudo): with sudo the command can be run; without admin rights an administrator can install bubblewrap, and otherwise you can continue without a sandbox. Bubblewrap is the only sandbox in Vibe; Podman and Docker are not used as a sandbox. On Windows, Vibe can run in WSL with bubblewrap installed there; on macOS there is currently no sandbox. Operating without a sandbox means agents run without a write boundary and the ⚠ warning in the header remains until a sandbox is active; this is a property of the system (missing bubblewrap), not of a test environment. Continuing without a sandbox requires an explicit confirmation, which is stored with a timestamp.
 
 ### 5. Development folder
 

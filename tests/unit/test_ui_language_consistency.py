@@ -935,6 +935,31 @@ class SetupStepMessagesLanguageTest(UiLanguageConsistencyBase):
                     self.assert_language(
                         lang, "setup %s hint" % name, hint)
 
+    def test_security_no_sandbox_hint_asks_to_install_bubblewrap_or_consent(self):
+        """Precondition: the ``security_no_sandbox`` probe and hint table.
+        Action: read the frontend hint and the backend probe hint.
+        Expected: both carry the bubblewrap-install-or-consent hint (the
+        platform message is unchanged), and the hint resolves in English.
+        Failure: the hint still recommends Docker/Podman/WSL as a sandbox
+        or stays German in English mode.
+        """
+        expected = (
+            "Lass bubblewrap installieren (dafür brauchst du Adminrechte) "
+            "oder bestätige den Betrieb ohne Sandbox."
+        )
+        self.assertEqual(expected, self.hints.get("security_no_sandbox"))
+        probe = self._security_probe(
+            available=False, names=["proj"], enabled=False, consent=None)
+        self.assertEqual("security_no_sandbox", probe.get("code"))
+        self.assertEqual(
+            "Auf diesem System ist keine Sandbox verfügbar.",
+            probe.get("message"))
+        self.assertEqual(expected, probe.get("hint"))
+        rendered_en = _tr("en", expected)
+        self.assertNotEqual(expected, rendered_en)
+        self.assertIn("bubblewrap", rendered_en.lower())
+        self.assertIn("sandbox", rendered_en.lower())
+
     def _backend_localized(self, probes, name):
         return (probes["en"][name].get("message", "")
                 != probes["de"][name].get("message", ""))
