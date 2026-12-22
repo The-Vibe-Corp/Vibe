@@ -951,6 +951,16 @@ def _assist_text(project_name, errors, intro="", language=None, state_dir=None):
     for error in errors:
         lines.append("- " + str(error).replace("\n", "\n  "))
     lines.append("")
+    # Nur bei TESTER-/REVIEWER-Befunden verweist die Rückfrage auf die
+    # Agentenverwaltung; der Link steht im Fragetext, die CLI bleibt Klartext.
+    if any(str(error).startswith(("TESTER", "REVIEWER")) for error in errors):
+        if en:
+            lines.append("For roles and team: open [Agents & Teams](#/agents).")
+        else:
+            lines.append(
+                "Für Rollen und Team: [Agenten & Teams](#/agents) öffnen."
+            )
+        lines.append("")
     if en:
         lines.append(
             "Please establish the prerequisites listed above and then choose 'Check again'."

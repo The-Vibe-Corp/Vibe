@@ -31,10 +31,12 @@ if str(SRC) not in sys.path:
 from tests.unit import env_support  # noqa: E402
 
 from vibe import (  # noqa: E402
+    vibe_agents,
     vibe_harness,
     vibe_keys,
     vibe_paths,
     vibe_setup_opencode,
+    vibe_teams,
 )
 
 # Zusammengesetzt, damit diese Testdatei selbst kein Geheimnis trägt.
@@ -2560,17 +2562,58 @@ class DefaultApplyModelTest(OpencodeFixture):
             HOME=str(self.root / "home"),
         )
 
-    def test_select_model_creates_coder_writable_and_reviewer_readonly(self):
-        """Vorbedingung: leeres Profil, kein coder.md und kein reviewer.md.
+    def _model_deps(self):
+        """Attrappen wie im Primärfall, ohne injizierte Modellschreibfunktion."""
+        return {
+            "probe": lambda *a, **k: _probe(),
+            "auth_list": lambda *a, **k: AuthResult(["opencode"]),
+            "models_state": lambda *a, **k: _models_state(
+                [FREE_MODEL], {FREE_MODEL: _detail(preis="frei")}
+            ),
+            # Wie in _deps: kein echter npm-Aufruf über die Standard-
+            # Abhängigkeit, wenn der rohe Dict die _deps-Defaults umgeht.
+            "npm_prefix": lambda *a, **k: None,
+        }
+
+    def _run_select_model(self):
+        """Wählt das freie Modell mit der echten Standardwirkung aus."""
+        with self.isolated_current():
+            return vibe_setup_opencode.action(
+                "select_model",
+                {"action": "select_model", "model": FREE_MODEL},
+                paths=self.paths, deps=self._model_deps(),
+            )
+
+    def _rollen(self):
+        """Rollenzuordnung aus der isolierten profiles.json lesen."""
+        target = Path(self.paths.profiles_file)
+        if not target.exists():
+            return {}
+        return json.loads(target.read_text(encoding="utf-8")).get("rollen", {})
+
+    def _default_team(self):
+        """Das Standardteam aus der isolierten teams.json lesen."""
+        target = Path(self.paths.state) / "teams.json"
+        document = json.loads(target.read_text(encoding="utf-8"))
+        for team in document.get("teams", []):
+            if team.get("name") == vibe_teams.DEFAULT_TEAM:
+                return team
+        self.fail("Kein Standardteam in teams.json: " + repr(document))
+
+    def test_select_model_creates_coder_tester_and_reviewer_with_roles_and_team(self):
+        """Vorbedingung: leeres Profil, keine Standardagentendateien.
 
         Aktion: ``select_model`` mit der echten Standardfunktion (kein
-        ``apply_model`` injiziert). Erwartung: beide Standardagenten werden
-        mit dem gewählten Modell angelegt; der Coder erhält ``edit`` und
-        ``shell`` mit ``allow``, der Reviewer mit ``deny``. Fehlerfall:
-        stilles Überspringen der Dateien oder vertauschte Rechte.
+        ``apply_model`` injiziert). Erwartung: coder, tester und reviewer
+        werden mit dem gewählten Modell angelegt; coder und tester erhalten
+        ``edit`` und ``shell`` mit ``allow``, der reviewer mit ``deny``;
+        profiles.json trägt die drei Rollen und teams.json ein
+        Standardteam mit den drei Agenten. Fehlerfall: stilles Überspringen
+        der Dateien, fehlende Rollen oder vertauschte Rechte.
         """
         agents = Path(self.paths.agents_dir)
         self.assertFalse((agents / "coder.md").exists())
+        self.assertFalse((agents / "tester.md").exists())
         self.assertFalse((agents / "reviewer.md").exists())
         deps = {
             "probe": lambda *a, **k: _probe(),
@@ -2590,35 +2633,173 @@ class DefaultApplyModelTest(OpencodeFixture):
                 paths=self.paths, deps=deps,
             )
             coder = (agents / "coder.md").read_text(encoding="utf-8")
+            tester = (agents / "tester.md").read_text(encoding="utf-8")
             reviewer = (agents / "reviewer.md").read_text(encoding="utf-8")
             after = vibe_setup_opencode.state(paths=self.paths, deps=deps)
 
-        self.assertEqual({"coder", "reviewer"}, set(result["updated"]))
+        self.assertEqual({"coder", "reviewer", "tester"}, set(result["updated"]))
         self.assertNotIn("state", result)
         self.assertEqual("F", after["state"])
-        for name, text in (("coder", coder), ("reviewer", reviewer)):
+        for name, text in (
+            ("coder", coder), ("tester", tester), ("reviewer", reviewer)
+        ):
             self.assertIn("model: " + FREE_MODEL, text, name + " trägt kein Modell")
         self.assertEqual(
             "primary", self.frontmatter_value(coder, "mode"),
             "Der Coder muss primary sein, damit er Aufgaben ausführen kann",
         )
         self.assertEqual(
+            "subagent", self.frontmatter_value(tester, "mode"),
+            "Der Tester bleibt ein schreibender Subagent",
+        )
+        self.assertEqual(
             "subagent", self.frontmatter_value(reviewer, "mode"),
             "Der Reviewer bleibt ein lesender Subagent",
         )
         for action in ("edit", "shell"):
-            coder_rule = re.search(
-                r"- action: " + action + r"\s*\n\s*resource:\s*\"\*\"\s*\n\s*effect:\s*allow",
-                coder,
+            for name, text, effect in (
+                ("coder", coder, "allow"),
+                ("tester", tester, "allow"),
+                ("reviewer", reviewer, "deny"),
+            ):
+                rule = re.search(
+                    r"- action: " + action
+                    + r"\s*\n\s*resource:\s*\"\*\"\s*\n\s*effect:\s*" + effect,
+                    text,
+                )
+                self.assertIsNotNone(
+                    rule, "%s muss %s mit %s erhalten" % (name, action, effect))
+
+        rollen = self._rollen()
+        self.assertEqual("coder", rollen.get("coder"))
+        self.assertEqual("tester", rollen.get("tester"))
+        self.assertEqual("reviewer", rollen.get("reviewer"))
+
+        team_names = [entry.get("name") for entry in self._default_team()["agents"]]
+        self.assertTrue(
+            {"coder", "tester", "reviewer"} <= set(team_names),
+            "Das Standardteam enthält nicht alle Rollenagenten: "
+            + repr(team_names),
+        )
+        self.assertEqual(
+            len(team_names), len(set(team_names)),
+            "Das Standardteam enthält doppelte Einträge: " + repr(team_names),
+        )
+
+    def test_repeated_model_selection_keeps_custom_prompt_roles_and_team(self):
+        """Vorbedingung: Standardagenten aus einer ersten Modellwahl sind
+        vorhanden; der Tester trägt einen eigenen Prompt-Zusatz.
+
+        Aktion: dieselbe Modellwahl erneut ausführen. Erwartung: der
+        Prompt-Zusatz bleibt, die Rollen bleiben und das Standardteam
+        behält seine Mitglieder ohne Duplikate. Fehlerfall: erneutes
+        Anlegen überschreibt den eigenen Prompt oder verdoppelt Einträge.
+        """
+        agents = Path(self.paths.agents_dir)
+        self._run_select_model()
+        tester_path = agents / "tester.md"
+        tester_path.write_text(
+            tester_path.read_text(encoding="utf-8")
+            + "\nEigene Tester-Anweisung: zuerst die Tests lesen.\n",
+            encoding="utf-8",
+        )
+        rollen_before = self._rollen()
+        team_before = [entry.get("name") for entry in self._default_team()["agents"]]
+
+        self._run_select_model()
+
+        self.assertIn(
+            "Eigene Tester-Anweisung: zuerst die Tests lesen.",
+            tester_path.read_text(encoding="utf-8"),
+        )
+        rollen_after = self._rollen()
+        for name in ("coder", "tester", "reviewer"):
+            self.assertEqual(rollen_before.get(name), rollen_after.get(name), name)
+        team_after = [entry.get("name") for entry in self._default_team()["agents"]]
+        self.assertEqual(team_before, team_after)
+        self.assertEqual(len(team_after), len(set(team_after)))
+
+    def test_model_selection_preserves_custom_agents_vibe_holder_and_team_override(self):
+        """Vorbedingung: eigene coder-/tester-/reviewer-Dateien ohne Rolle,
+        ein Vibe-Agent mit der Rolle ``vibe`` und ein Standardteam nur mit
+        ihm samt Modellüberschreibung.
+
+        Aktion: ``select_model`` mit der echten Standardwirkung.
+        Erwartung: alle Agentendateien bleiben unverändert, die drei
+        Standardagenten erhalten ihre Rollen, der Vibe-Inhaber und seine
+        Rolle bleiben unangetastet und das Team wächst nur anhängend,
+        wobei die Überschreibung des Vibe-Agenten erhalten bleibt.
+        Fehlerfall: Überschreiben eigener Dateien oder Entfernen bzw.
+        Umschreiben bestehender Team-Einträge.
+        """
+        agents = Path(self.paths.agents_dir)
+        agents.mkdir(parents=True, exist_ok=True)
+        specs = {
+            "coder": ("primary", "voll", "Eigener Coder-Prompt."),
+            "tester": ("subagent", "voll", "Eigener Tester-Prompt."),
+            "reviewer": ("subagent", "lesen", "Eigener Reviewer-Prompt."),
+            "vibe-one": ("primary", "voll", "Eigener Vibe-Prompt."),
+        }
+        paths = {}
+        for name, (mode, perm, prompt) in specs.items():
+            path = agents / (name + ".md")
+            path.write_text(
+                vibe_agents.agent_template(
+                    "Eigener Agent " + name,
+                    mode=mode, model=FREE_MODEL, perm=perm, prompt=prompt,
+                ),
+                encoding="utf-8",
             )
-            reviewer_rule = re.search(
-                r"- action: " + action + r"\s*\n\s*resource:\s*\"\*\"\s*\n\s*effect:\s*deny",
-                reviewer,
+            paths[name] = path
+        before = {name: path.read_bytes() for name, path in paths.items()}
+
+        state_dir = Path(self.paths.state)
+        state_dir.mkdir(parents=True, exist_ok=True)
+        Path(self.paths.profiles_file).write_text(
+            json.dumps({"rollen": {"vibe-one": "vibe"}}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        vibe_teams.save(
+            self.paths.state,
+            [{
+                "name": "default",
+                "agents": [{"name": "vibe-one", "model": "opencode/custom-override"}],
+                "opencode": {
+                    "general": {"enabled": False, "model": ""},
+                    "explore": {"enabled": False, "model": ""},
+                },
+            }],
+        )
+
+        self._run_select_model()
+
+        for name, path in paths.items():
+            self.assertEqual(
+                before[name], path.read_bytes(),
+                "Die eigene Agentendatei wurde verändert: " + name,
             )
-            self.assertIsNotNone(coder_rule, "coder darf " + action + " nicht ausführen")
-            self.assertIsNotNone(
-                reviewer_rule, "reviewer muss " + action + " verweigern"
-            )
+        rollen = self._rollen()
+        self.assertEqual("coder", rollen.get("coder"))
+        self.assertEqual("tester", rollen.get("tester"))
+        self.assertEqual("reviewer", rollen.get("reviewer"))
+        self.assertEqual("vibe", rollen.get("vibe-one"))
+        self.assertEqual(
+            ["vibe-one"],
+            [name for name, role in rollen.items() if role == "vibe"],
+        )
+
+        team = self._default_team()
+        team_names = [entry.get("name") for entry in team["agents"]]
+        self.assertEqual("vibe-one", team_names[0])
+        self.assertTrue(
+            {"vibe-one", "coder", "tester", "reviewer"} <= set(team_names),
+            "Das Standardteam ist nicht angewachsen: " + repr(team_names),
+        )
+        self.assertEqual(len(team_names), len(set(team_names)))
+        overrides = {
+            entry.get("name"): entry.get("model") for entry in team["agents"]
+        }
+        self.assertEqual("opencode/custom-override", overrides.get("vibe-one"))
 
 
 if __name__ == "__main__":

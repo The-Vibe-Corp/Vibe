@@ -473,6 +473,52 @@ document.addEventListener('click', function (event) {
   });
 });
 
+/* GH-372 — Fragetext mit Markdown-Links: nur [Text](Ziel) wird zum Anker,
+   alles andere bleibt unveränderter Textknoten. Interne Ziele (#/...) lösen
+   NV.navigate aus, ohne die Rückfrage zu beantworten; http(s)/mailto öffnen
+   in einem neuen Tab. Unvollständige Klammern bleiben wörtlich stehen. */
+NV.linkedText = function (text) {
+  var frag = document.createDocumentFragment();
+  var source = String(text == null ? '' : text);
+  function appendLink(label, rawTarget) {
+    var href = String(rawTarget == null ? '' : rawTarget).trim();
+    if (/^#\//.test(href)) {
+      var anchor = el('a', {href: href, class: 'nv-question-link',
+        'data-nv-question-link': ''}, label);
+      (function (target) {
+        anchor.addEventListener('click', function (event) {
+          event.preventDefault();
+          if (typeof NV.navigate === 'function') NV.navigate(target);
+        });
+      })(href);
+      frag.append(anchor);
+      return true;
+    }
+    if (/^https?:\/\//i.test(href) || /^mailto:/i.test(href)) {
+      frag.append(el('a', {href: href, class: 'nv-question-link',
+        target: '_blank', rel: 'noopener noreferrer'}, label));
+      return true;
+    }
+    return false;
+  }
+  var pattern = /\[([^\]\n]+)\]\(([^)\n]+)\)/g;
+  var last = 0;
+  var match;
+  while ((match = pattern.exec(source))) {
+    if (match.index > last) {
+      frag.append(document.createTextNode(source.slice(last, match.index)));
+    }
+    if (!appendLink(match[1], match[2])) {
+      frag.append(document.createTextNode(match[0]));
+    }
+    last = pattern.lastIndex;
+  }
+  if (last < source.length) {
+    frag.append(document.createTextNode(source.slice(last)));
+  }
+  return frag;
+};
+
 /* F34 — gemeinsame Rückfrage-Karte für Postfach und Aktivität.
  * Antworten werden lokal gezeichnet (Karte entfernen, Toast, Zähler/Banner/
  * Glocke über NV.questions aktualisieren); ein Voll-Neurender gibt es nicht.
@@ -486,7 +532,7 @@ NV.questionCard = function (question, opts) {
     'data-nv-question': '', 'data-nv-question-id': id});
   var meta = [q.project, q.agent].filter(Boolean).map(String).join(' · ');
   if (meta) article.append(el('div', {class: 'nv-question-meta'}, meta));
-  article.append(el('p', {class: 'nv-question-text'}, String(q.text || '')));
+  article.append(el('p', {class: 'nv-question-text'}, NV.linkedText(String(q.text || ''))));
 
   var error = el('p', {class: 'nv-form-error', 'data-nv-question-error': '', hidden: ''});
   var fields = [];

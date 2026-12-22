@@ -181,6 +181,10 @@ def create(body, paths=None):
     except ValueError as error:
         raise SetupVibeAgentError(400, "write_failed", str(error)) from error
 
+    # Der Vibe-Agent übernimmt seinen Platz im Standardteam; fehlende
+    # Standardrollen und -agenten werden dabei ergänzt.
+    vibe_setup_opencode.ensure_standard_setup(resolved, model=model)
+
     return {
         "ok": True,
         "action": "create",
