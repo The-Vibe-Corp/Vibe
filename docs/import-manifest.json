@@ -1,6 +1,27 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-405",
+   "dateien": [
+    "bin/web/nova-project-actions.js",
+    "bin/web/nova-project-core.js",
+    "bin/web/nova-project-list.js",
+    "bin/web/nova.css",
+    "src/vibe/vibe_projects.py",
+    "src/vibe/vibe_tickets.py",
+    "src/vibe/vibe_web.py",
+    "docs/features/GH-405.md",
+    "docs/features/current/work-packages.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "tests/unit/test_web_routes.py",
+    "tests/unit/test_work_packages.py",
+    "tests/browser/test_ticket_dependencies_ui.py"
+   ],
+   "datum": "2026-12-22",
+   "grund": "GH-405 (Ticket-Abhaengigkeiten in der UI anzeigen, anlegen und bearbeiten): Ticketzeilen liefern dependencies und blocked (blockiert nur durch bekannte, nicht erledigte Abhaengigkeiten); POST /api/ticket validiert Abhaengigkeiten vor jedem Schreibvorgang einschliesslich verbundenem GitHub-Add (Format, Selbstabhaengigkeit, Duplikate, unbekannte IDs, direkte/indirekte Zyklen) und aendert den Speicher bei Ablehnung nicht; Update ersetzt nur bei vorhandenem Schluessel ([] leert). Karten und Detail zeigen Abhaengigkeiten mit Titel/Status sowie Blockiert-Pille und Leerhinweis; das Arbeitspaket-Formular bietet eine Checkbox-Liste bestehender Arbeitspakete ohne das bearbeitete Ticket, sendet die Auswahl bei Add und Update mit und uebernimmt sie beim Kopieren erledigter Tickets, waehrend Bug- und Feedback-Formulare den Abhaengigkeits-Editor ausblenden und kein dependencies-Feld senden; Texte in DE/EN registriert. Groesse und SHA-256 der geaenderten Programmdateien aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-372",
    "dateien": [
     "bin/web/nova-chat.js",
@@ -3722,14 +3743,14 @@
    "sha256": "e2928be4acb28fa347dd9fe5f2f3fa0614929fea7c5564ec6b3f35a813a2e908"
   },
   {
-   "bytes": 61793,
+   "bytes": 64098,
    "path": "bin/web/nova-project-actions.js",
-   "sha256": "16e5938fc1c19375313ec86c78eb52f53f428cc978d5670dea295bfefc58559d"
+   "sha256": "0d2d2bd79f4203c1e689b4551ee168048bb55b4facbab6e581b3508d5835d07a"
   },
   {
-   "bytes": 17995,
+   "bytes": 20256,
    "path": "bin/web/nova-project-core.js",
-   "sha256": "ff44f3eeb77fcb1a474a130c2cbd40667b5da1aa5ebae66da903d95be818ad6f"
+   "sha256": "0a461447e60a7be089df0b7b56fd4d22da41d834745d5eaff4e98325181533b5"
   },
   {
    "bytes": 8691,
@@ -3737,9 +3758,9 @@
    "sha256": "6d270e923e3572c961d7f5f3cee1080fdd100be621890ca852c9f75990134976"
   },
   {
-   "bytes": 21578,
+   "bytes": 22148,
    "path": "bin/web/nova-project-list.js",
-   "sha256": "339e6aa0956cc051d2ba9b27d2c193518b43aa0ac2eafbfe585d15038abfcbc8"
+   "sha256": "014967e1fa85cb0b430a0bce36aef363003ea4c672c6c0fad4d33e730a38c8ea"
   },
   {
    "bytes": 40968,
@@ -3787,9 +3808,9 @@
    "sha256": "603d9078a1febabe264c9c0b8d4e0d9bfaceb9d53429312b1ca9917e93decc9b"
   },
   {
-   "bytes": 144123,
+   "bytes": 144907,
    "path": "bin/web/nova.css",
-   "sha256": "8af126a27fb9af4d2c51e582e6a43ccdda040e4a886168f0cf9f7c61dd06b826"
+   "sha256": "12f02ba63e9f0d10fa8f6405f0336cb331607953ffb390434253fa8d694f0552"
   },
   {
    "bytes": 332,
@@ -4032,9 +4053,9 @@
    "sha256": "6fb60cf8212a38fbb2af26aeb14968da66b300ad6d87ec214f07fa769a3e683d"
   },
   {
-   "bytes": 24297,
+   "bytes": 25567,
    "path": "src/vibe/vibe_projects.py",
-   "sha256": "8237c87636e096e251268b09a26dd8a9e35c53664dbb614d0eb175744e007c72"
+   "sha256": "53b1396d6ff7849ac520d3fe5aebf273cac68ea8b017a21df59994d9ea82cbfd"
   },
   {
    "bytes": 9942,
@@ -4117,9 +4138,9 @@
    "sha256": "ff0380d7ecf3565a124f7547ffa165a6b5a70edb4dd017bd6196dae9e5dce4b8"
   },
   {
-   "bytes": 31946,
+   "bytes": 34404,
    "path": "src/vibe/vibe_tickets.py",
-   "sha256": "f4fe9a181cca210646003cffa7c7ffe5780f5542e6ca1b139e2fb95d43e7c3b2"
+   "sha256": "db97210be12c7d0bc6d50827c4a66d67c533e1c812a8a4c7fa6765d7e1b13f3d"
   },
   {
    "bytes": 12996,
@@ -4147,9 +4168,9 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "bytes": 199186,
+   "bytes": 201589,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "96fd0423e51fca42acab6857fda4e1caa10aa9638f4ab53181d60c35f22d4d9c"
+   "sha256": "ffc9322c672511b1fb7b1d940d03b592d3e881d8680c79bb380831d88fcc6f1e"
   },
   {
    "bytes": 359,

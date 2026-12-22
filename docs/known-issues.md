@@ -271,6 +271,25 @@ an accepted signature only for the named environment.
   serving, add `node_modules/` to the generated `.gitignore`, and either ship
   a lock file or reword the `npm ci` line in the template `AGENTS.md`.
 
+## GH-405: saving a work package drops dependency IDs without a candidate checkbox
+
+- **Observation:** The ticket form submits the dependency checkbox list as a
+  complete replacement (`bin/web/nova-project-actions.js`, submit payload for
+  `action=update`). Candidates are loaded `task`/`feature` rows only, so an
+  existing dependency ID that has no checkbox — a dangling reference or a
+  dependency on a non-candidate ticket — is removed by the next edit of that
+  work package. The dedicated bug/feedback edit flows are unaffected because
+  they never send `dependencies`.
+- **Impact:** Only reachable through externally edited or legacy stores; the
+  UI itself never creates non-candidate dependency IDs, and validation
+  rejects unknown IDs on write.
+- **Evidence:** `docs/reviews/GH-405-review-1.md` finding 3
+  (`bin/web/nova-project-actions.js:1062-1067`,
+  `bin/web/nova-project-core.js:279`); limitation documented in
+  `docs/features/GH-405.md`.
+- **Next step:** Render existing non-candidate IDs as checked, read-only
+  entries, or preserve them when merging the submitted payload.
+
 ## Structured editor restore tests hang in the browser suite
 
 - **Observation:** The restore sequence of

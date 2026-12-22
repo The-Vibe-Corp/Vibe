@@ -32,6 +32,12 @@ web interface.
   the assignment lives on the Work card: draft/ready work-package cards show a
   team dropdown between title and actions, defaulting to the project team.
   Project settings no longer list ticket assignments.
+- A ticket may declare `dependencies` as a list of ticket IDs (GH-405). The
+  stored list stays local and keeps the GH-48 semantics for sync and runner
+  paths: unknown IDs are tolerated by the storage layer and do not block.
+  `ticket_items` and `feedback_items` rows always include `dependencies` and
+  `blocked`; `blocked` is true when at least one dependency exists in the
+  store and is not `done`.
 
 ## Validation and protected records
 
@@ -51,6 +57,12 @@ web interface.
   rejects `action=close` (GH-82, GH-180).
 - `mark-start`, `mark-blocked`, and `mark-waiting-merge` are idempotent. The
   only automatic transition is `open` → `in-progress` when a package starts.
+- `POST /api/ticket` validates `dependencies` before every write (GH-405):
+  format errors, self-dependencies, duplicates, unknown IDs, and direct or
+  indirect cycles are rejected with HTTP 200, `ok: false`, a German message,
+  and an unchanged store. In the connected GitHub mode validation runs before
+  an issue is created; valid IDs are stored on the ticket afterwards. Omitting
+  the key on update keeps the list, `[]` clears it.
 
 ## Working copy and handoff
 
@@ -120,6 +132,15 @@ current.
   priority strip still hides them. Reordering Ready rows in the strip merges
   the visible order into the full shared order, so saved draft positions and
   running anchors survive (GH-133, GH-160).
+- Cards and the detail panel show a ticket's dependencies with their title and
+  status (`erledigt`/`offen`), or an empty indicator when there are none
+  (GH-405). A `blocked` row additionally carries a dependency-blocked badge.
+  The work-package form offers a checkbox list of existing work packages
+  (without the edited ticket itself), preselects current dependencies
+  (including when copying a done package), and sends the selected IDs with
+  both add and update requests; bug and feedback forms hide the editor because
+  `/api/feedback` does not store dependencies. Work-package rows are derived
+  from the work view state and the ticket rows.
 
 ## Records
 
@@ -141,3 +162,4 @@ current.
 - [GH-128](../GH-128.md) — issue sync action in the project header, above the Work board
 - [GH-133](../GH-133.md) — running badge and lock, synchronized board/strip order, no draft priority
 - [GH-160](../GH-160.md) — draft cards draggable and reorderable without priority labels
+- [GH-405](../GH-405.md) — dependency display, blocked badge, and dependency editing in ticket forms

@@ -42,6 +42,7 @@ Living documentation: [Work packages, feedback, and ticket store](current/work-p
 - [GH-82.md](GH-82.md) — completed tickets below the board and runner-owned states
 - [GH-133.md](GH-133.md) — running badge and lock, synchronized board/strip order, no draft priority
 - [GH-160.md](GH-160.md) — draft cards draggable and reorderable without priority labels
+- [GH-405.md](GH-405.md) — dependency display, blocked badge, and dependency editing in ticket forms
 - [V-009.md](V-009.md) — stabilize ticket and feedback processing
 - [worknotes-nachweis-sync.md](worknotes-nachweis-sync.md) — write ticket evidence back without versioning
 

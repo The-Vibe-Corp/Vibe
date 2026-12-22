@@ -1752,5 +1752,292 @@ class VibeAgentStatusApiTest(DashboardFixture):
         self.assertTrue(data.get("missing_model"), body)
 
 
+# ---------------------------------------------------------------------------
+# Ticket-Abhängigkeiten: API-Felder (dependencies/blocked), Anlegen,
+# Bearbeiten und Validierung mit Speicher-Invarianz
+# ---------------------------------------------------------------------------
+
+class TicketDependenciesApiTest(DashboardFixture):
+    """``dependencies`` und ``blocked`` in ``/api/project`` sowie die
+    Annahme und Ablehnung von Abhängigkeiten über ``/api/ticket``."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.start_server()
+
+    def setUp(self):
+        super().setUp()
+        self.store_path = self.project / ".vibe" / "tickets.json"
+        self.write_store([
+            ticket_record("AP1", "Offene Basis"),
+            ticket_record("AP2", "Erledigte Basis", state="done",
+                          commit="abcdef1",
+                          test="tests/unit/test_web_routes.py"),
+            ticket_record("AP3", "Zweites offenes Paket"),
+        ])
+
+    def write_store(self, records):
+        self.store_path.write_text(
+            json.dumps({"version": 1, "tickets": list(records)},
+                       ensure_ascii=False, indent=1) + "\n",
+            encoding="utf-8")
+
+    def read_records(self):
+        document = json.loads(self.store_path.read_text(encoding="utf-8"))
+        return {item["id"]: item for item in document["tickets"]}
+
+    def project_rows(self):
+        status, body, _headers = self.request(
+            "GET", "/api/project?name=proj", token=self.token)
+        self.assertEqual(200, status, body)
+        data = json.loads(body)
+        return {row["id"]: row for row in data["tickets"]}
+
+    def post_ticket(self, payload):
+        status, body, _headers = self.post(
+            "/api/ticket", {"name": "proj", **payload})
+        self.assertEqual(200, status, body)
+        return json.loads(body)
+
+    def assert_rejected(self, payload, *needles):
+        """POST muss mit ``ok:false`` und den Meldungsteilen scheitern,
+        ohne den Ticketspeicher byte-gleich zu verändern."""
+        before = self.store_path.read_bytes()
+        data = self.post_ticket(payload)
+        self.assertFalse(data.get("ok"), data)
+        message = str(data.get("message") or "")
+        for needle in needles:
+            self.assertIn(needle, message, data)
+        self.assertEqual(
+            before, self.store_path.read_bytes(),
+            "Die Ablehnung veränderte den Ticketspeicher: " + repr(data))
+        return data
+
+    def test_project_rows_carry_dependencies_and_blocked_flag(self):
+        """Vorbedingung: Abhängige auf erledigter und offener Basis,
+        Abhängigkeit nur auf erledigter Basis, Abhängigkeit auf eine
+        fehlende ID und ein Datensatz ohne ``dependencies``-Feld.
+        Aktion: GET ``/api/project?name=proj``.
+        Erwartung: Jede Zeile trägt ``dependencies`` (Liste; ohne Feld
+        ``[]``) und ``blocked``; ``blocked`` ist genau dann wahr, wenn
+        eine vorhandene Abhängigkeit nicht ``done`` ist — fehlende IDs
+        blockieren nicht."""
+        without_field = ticket_record("AP9", "Ohne Abhängigkeitsfeld")
+        del without_field["dependencies"]
+        self.write_store([
+            ticket_record("AP1", "Offene Basis"),
+            ticket_record("AP2", "Erledigte Basis", state="done",
+                          commit="abcdef1",
+                          test="tests/unit/test_web_routes.py"),
+            ticket_record("AP3", "Gemischt abhängig",
+                          dependencies=["AP2", "AP1"]),
+            ticket_record("AP4", "Nur erledigt abhängig",
+                          dependencies=["AP2"]),
+            ticket_record("AP5", "Fremd abhängig", dependencies=["AP8"]),
+            without_field,
+        ])
+
+        rows = self.project_rows()
+
+        for ticket_id, row in rows.items():
+            with self.subTest(ticket=ticket_id):
+                self.assertIn("dependencies", row, row)
+                self.assertIsInstance(row["dependencies"], list, row)
+                self.assertIn("blocked", row, row)
+                self.assertIsInstance(row["blocked"], bool, row)
+        self.assertEqual(["AP2", "AP1"], rows["AP3"]["dependencies"])
+        self.assertIs(True, rows["AP3"]["blocked"])
+        self.assertEqual(["AP2"], rows["AP4"]["dependencies"])
+        self.assertIs(False, rows["AP4"]["blocked"])
+        self.assertEqual(["AP8"], rows["AP5"]["dependencies"])
+        self.assertIs(False, rows["AP5"]["blocked"],
+                      "Eine fehlende Abhängigkeits-ID darf nicht blockieren")
+        self.assertEqual([], rows["AP9"]["dependencies"])
+        self.assertIs(False, rows["AP9"]["blocked"])
+        self.assertEqual([], rows["AP1"]["dependencies"])
+        self.assertIs(False, rows["AP1"]["blocked"])
+
+    def test_add_with_dependencies_stores_ids_and_row_reports_blocked(self):
+        """Vorbedingung: AP1 offen im Speicher.
+        Aktion: POST ``/api/ticket`` ``action:"add"`` mit
+        ``dependencies:["AP1"]`` für ein neues Ticket.
+        Erwartung: ``ok:true``; die IDs stehen in ``.vibe/tickets.json``;
+        die Projektzeile des neuen Tickets führt dieselben IDs und meldet
+        wegen der offenen Basis ``blocked:true`` (auch nach erneutem
+        GET, also nach dem Neuladen)."""
+        data = self.post_ticket({
+            "action": "add", "id": "AP7", "title": "Neues Paket",
+            "description": "Mit Abhängigkeit", "type": "feature",
+            "state": "draft", "dependencies": ["AP1"]})
+
+        self.assertTrue(data.get("ok"), data)
+        self.assertEqual(["AP1"], self.read_records()["AP7"]["dependencies"])
+        row = self.project_rows()["AP7"]
+        self.assertEqual(["AP1"], row["dependencies"])
+        self.assertIs(True, row["blocked"])
+
+    def test_update_replaces_dependencies_and_missing_key_keeps_them(self):
+        """Vorbedingung: AP3 hängt von AP1 ab; AP2 ist erledigt.
+        Aktion: Update mit erweiterter Liste, Update ohne
+        ``dependencies``-Schlüssel, Update mit leerer Liste.
+        Erwartung: Die übergebene Liste ersetzt die alte vollständig
+        (hinzufügen und entfernen wirken); ein fehlender Schlüssel
+        lässt die Abhängigkeiten unverändert; ``[]`` leert sie."""
+        self.write_store([
+            ticket_record("AP1", "Offene Basis"),
+            ticket_record("AP2", "Erledigte Basis", state="done",
+                          commit="abcdef1",
+                          test="tests/unit/test_web_routes.py"),
+            ticket_record("AP3", "Abhängiges Paket", dependencies=["AP1"]),
+        ])
+
+        data = self.post_ticket({
+            "action": "update", "id": "AP3", "title": "Abhängiges Paket",
+            "description": "", "dependencies": ["AP1", "AP2"]})
+        self.assertTrue(data.get("ok"), data)
+        self.assertEqual(
+            ["AP1", "AP2"], self.read_records()["AP3"]["dependencies"])
+
+        data = self.post_ticket({
+            "action": "update", "id": "AP3", "title": "Umbenanntes Paket",
+            "description": "Text"})
+        self.assertTrue(data.get("ok"), data)
+        record = self.read_records()["AP3"]
+        self.assertEqual("Umbenanntes Paket", record["title"])
+        self.assertEqual(["AP1", "AP2"], record["dependencies"],
+                         "Ein Update ohne dependencies-Schlüssel veränderte "
+                         "die Abhängigkeiten")
+
+        data = self.post_ticket({
+            "action": "update", "id": "AP3", "title": "Umbenanntes Paket",
+            "description": "Text", "dependencies": []})
+        self.assertTrue(data.get("ok"), data)
+        self.assertEqual([], self.read_records()["AP3"]["dependencies"])
+        self.assertIs(False, self.project_rows()["AP3"]["blocked"])
+
+    def test_add_rejects_an_unknown_dependency_and_stores_nothing(self):
+        """Vorbedingung: AP1 im Speicher.
+        Aktion: ``add`` mit ``dependencies:["AP8"]`` (unbekannt).
+        Erwartung: 200 ``ok:false``; die Meldung nennt
+        „Unbekannte Abhängigkeit“ und die ID AP8; kein neues Ticket und
+        keine Speicheränderung."""
+        self.assert_rejected(
+            {"action": "add", "id": "AP7", "title": "Neues Paket",
+             "description": "", "type": "feature", "state": "draft",
+             "dependencies": ["AP8"]},
+            "Unbekannte Abhängigkeit", "AP8")
+        self.assertNotIn("AP7", self.read_records())
+
+    def test_update_rejects_an_unknown_dependency_and_stores_nothing(self):
+        """Vorbedingung: AP1 im Speicher.
+        Aktion: ``update`` von AP1 mit neuem Titel und unbekannter
+        Abhängigkeit AP8.
+        Erwartung: 200 ``ok:false`` mit „Unbekannte Abhängigkeit“ und
+        AP8; auch der Titel wurde nicht gespeichert (Speicher
+        byte-gleich)."""
+        self.assert_rejected(
+            {"action": "update", "id": "AP1",
+             "title": "Darf nicht landen", "description": "",
+             "dependencies": ["AP8"]},
+            "Unbekannte Abhängigkeit", "AP8")
+        self.assertEqual("Offene Basis", self.read_records()["AP1"]["title"])
+
+    def test_self_dependency_is_rejected_on_add_and_update(self):
+        """Vorbedingung: AP1 im Speicher.
+        Aktion: ``add`` von AP7 mit Abhängigkeit auf sich selbst;
+        ``update`` von AP1 mit Abhängigkeit auf AP1.
+        Erwartung: je 200 ``ok:false`` mit „Selbstabhängigkeit“ und der
+        eigenen ID; der Speicher bleibt unverändert."""
+        self.assert_rejected(
+            {"action": "add", "id": "AP7", "title": "Neues Paket",
+             "description": "", "type": "feature", "state": "draft",
+             "dependencies": ["AP7"]},
+            "Selbstabhängigkeit", "AP7")
+        self.assertNotIn("AP7", self.read_records())
+
+        self.assert_rejected(
+            {"action": "update", "id": "AP1", "title": "Offene Basis",
+             "description": "", "dependencies": ["AP1"]},
+            "Selbstabhängigkeit", "AP1")
+
+    def test_duplicate_dependency_is_rejected_and_stores_nothing(self):
+        """Vorbedingung: AP1 im Speicher.
+        Aktion: ``add`` und ``update`` mit ``dependencies:["AP1","AP1"]``.
+        Erwartung: je 200 ``ok:false`` mit „Doppelte Abhängigkeit“ und
+        der doppelten ID AP1; der Speicher bleibt unverändert."""
+        self.assert_rejected(
+            {"action": "add", "id": "AP7", "title": "Neues Paket",
+             "description": "", "type": "feature", "state": "draft",
+             "dependencies": ["AP1", "AP1"]},
+            "Doppelte Abhängigkeit", "AP1")
+        self.assertNotIn("AP7", self.read_records())
+
+        self.assert_rejected(
+            {"action": "update", "id": "AP3",
+             "title": "Zweites offenes Paket",
+             "description": "", "dependencies": ["AP1", "AP1"]},
+            "Doppelte Abhängigkeit", "AP1")
+
+    def test_cycles_are_rejected_on_update_and_store_nothing(self):
+        """Vorbedingung: je ein Zyklus aus zwei und aus drei Tickets.
+        Aktion: Das jeweils letzte Ticket so bearbeiten, dass sich der
+        Ring schließt (AP2→AP1 bei AP1→AP2; AP3→AP1 bei
+        AP1→AP2→AP3).
+        Erwartung: je 200 ``ok:false`` mit „Zyklische Abhängigkeit“;
+        kein Schreibvorgang — auch ein mitgesendeter neuer Titel landet
+        nicht."""
+        self.write_store([
+            ticket_record("AP1", "Eins", dependencies=["AP2"]),
+            ticket_record("AP2", "Zwei"),
+        ])
+        self.assert_rejected(
+            {"action": "update", "id": "AP2",
+             "title": "Darf nicht landen", "description": "",
+             "dependencies": ["AP1"]},
+            "Zyklische Abhängigkeit")
+        self.assertEqual([], self.read_records()["AP2"]["dependencies"])
+        self.assertEqual("Zwei", self.read_records()["AP2"]["title"])
+
+        self.write_store([
+            ticket_record("AP1", "Eins", dependencies=["AP2"]),
+            ticket_record("AP2", "Zwei", dependencies=["AP3"]),
+            ticket_record("AP3", "Drei"),
+        ])
+        self.assert_rejected(
+            {"action": "update", "id": "AP3",
+             "title": "Darf nicht landen", "description": "",
+             "dependencies": ["AP1"]},
+            "Zyklische Abhängigkeit")
+        self.assertEqual([], self.read_records()["AP3"]["dependencies"])
+        self.assertEqual("Drei", self.read_records()["AP3"]["title"])
+
+    def test_invalid_dependencies_format_is_rejected_and_stores_nothing(
+            self):
+        """Vorbedingung: AP1 im Speicher.
+        Aktion: ``add``/``update`` mit ``dependencies`` als Zeichenkette,
+        als Zahl und mit einem nichttextuellen Element.
+        Erwartung: je 200 ``ok:false``; die Meldung nennt
+        ``dependencies``; der Speicher bleibt unverändert."""
+        cases = [
+            {"action": "add", "id": "AP7", "title": "Neues Paket",
+             "description": "", "type": "feature", "state": "draft",
+             "dependencies": "AP1"},
+            {"action": "update", "id": "AP1", "title": "Offene Basis",
+             "description": "", "dependencies": 123},
+            {"action": "update", "id": "AP1", "title": "Offene Basis",
+             "description": "", "dependencies": [123]},
+        ]
+        for payload in cases:
+            with self.subTest(dependencies=payload["dependencies"]):
+                self.write_store([
+                    ticket_record("AP1", "Offene Basis"),
+                    ticket_record("AP2", "Erledigte Basis", state="done",
+                                  commit="abcdef1",
+                                  test="tests/unit/test_web_routes.py"),
+                ])
+                self.assert_rejected(payload, "dependencies")
+        self.assertNotIn("AP7", self.read_records())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2130,6 +2130,48 @@ class TicketApiTest(unittest.TestCase):
         self.assertEqual([], self.github.requests)
         self.assertEqual({}, self.read_store())
 
+    def test_connected_add_rejects_invalid_dependencies_before_the_issue(
+            self):
+        """Vor: Issues-Sync aktiv, AP1 im Speicher.
+        Aktion: verbundene Anlage mit unbekannter Abhängigkeit AP8.
+        Erwartet: ok falsch mit „Unbekannte Abhängigkeit“ und AP8; kein
+        Issue-POST beim GitHub-Fake und kein neuer Eintrag im Speicher —
+        die Validierung läuft vor der Issue-Anlage."""
+        self.issues_env()
+        self.write_store([api_ticket("AP1", "Offene Basis")])
+        before = self.store_path.read_bytes()
+
+        status, payload = self.post("/api/ticket", {
+            "name": "proj", "action": "add", "title": "Verbundenes Paket",
+            "type": "feature", "state": "draft", "dependencies": ["AP8"]})
+
+        self.assertEqual(200, status, payload)
+        self.assertFalse(payload.get("ok"), payload)
+        self.assertIn("Unbekannte Abhängigkeit",
+                      str(payload.get("message") or ""), payload)
+        self.assertIn("AP8", str(payload.get("message") or ""), payload)
+        self.assertEqual([], self.github.requests)
+        self.assertEqual(before, self.store_path.read_bytes())
+
+    def test_connected_add_stores_valid_dependencies_on_the_gh_ticket(
+            self):
+        """Vor: Issues-Sync aktiv, AP1 im Speicher.
+        Aktion: verbundene Anlage mit ``dependencies:["AP1"]``.
+        Erwartet: ok; genau ein Issue-POST; das lokale GH-Ticket trägt
+        die Abhängigkeit AP1 in ``.vibe/tickets.json``."""
+        self.issues_env()
+        self.write_store([api_ticket("AP1", "Offene Basis")])
+
+        status, payload = self.post("/api/ticket", {
+            "name": "proj", "action": "add", "title": "Verbundenes Paket",
+            "type": "feature", "state": "draft", "dependencies": ["AP1"]})
+
+        self.assertEqual(200, status, payload)
+        self.assertTrue(payload.get("ok"), payload)
+        self.assertEqual(1, len(self.github.requests), self.github.requests)
+        record = self.read_store()["GH-201"]
+        self.assertEqual(["AP1"], record.get("dependencies"))
+
     def test_connected_add_accepts_task_without_a_type_label(self):
         """Vor: Issues-Sync aktiv. Aktion: verbundene Anlage mit type=task
         (Bestandskompatibilität, GH-70). Erwartet: kein Typ-Label, aber das

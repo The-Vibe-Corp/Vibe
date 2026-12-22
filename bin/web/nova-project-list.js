@@ -123,7 +123,7 @@ function nvpGithubIssueLink(row, repo) {
    Bedarf, danach die Aktionen. Die Karte trägt den Rohzustand als
    data-nv-state, damit Filter und Spaltenzuordnung eindeutig sind. */
 function nvpTicketCard(name, token, row, rank, sessions, rows, sessionBusy,
-    teamInfo, githubRepo) {
+    teamInfo, githubRepo, allRows) {
   var id = String(row.id || '');
   var kind = nvpRowKind(row);
   var raw = nvpRawState(row);
@@ -205,7 +205,8 @@ function nvpTicketCard(name, token, row, rank, sessions, rows, sessionBusy,
         nvpOpenTicketForm(name, token, {
           mode: kind === 'bug' ? 'bug'
             : kind === 'feedback' ? 'feedback' : 'package',
-          title: title, description: description, rows: rows
+          title: title, description: description, rows: rows,
+          dependencies: row.dependencies || []
         });
       }}}, tr('Kopieren')));
   }
@@ -219,8 +220,10 @@ function nvpTicketCard(name, token, row, rank, sessions, rows, sessionBusy,
       idSpan,
       rank ? el('span', {'data-nv-prio-badge': ''}, 'P' + String(rank)) : null,
       nvpStateBadge(row),
-      raw === 'in-progress' ? nvpRunningBadge() : null),
-    el('div', {class: 'nv-ticket-title'}, title)
+      raw === 'in-progress' ? nvpRunningBadge() : null,
+      nvpBlockedBadge(row)),
+    el('div', {class: 'nv-ticket-title'}, title),
+    nvpDependencyList(row, allRows || rows)
   ];
   /* GH-257: Nur echte Arbeitspakete in Entwurf/Bereit erhalten die
      Teamauswahl; der Projektstandard ist die Vorauswahl. */
@@ -243,7 +246,7 @@ function nvpTicketCard(name, token, row, rank, sessions, rows, sessionBusy,
    einmal im DOM; die Spaltenzuordnung kommt aus dem Rohzustand. Erledigte
    Tickets liefert der Aufrufer nicht mehr an das Board (GH-82). */
 function nvpWorkBoard(name, token, items, ranks, sessions, sessionBusy, teamInfo,
-    githubRepo) {
+    githubRepo, allRows) {
   var columns = [
     ['draft', tr('Entwurf')],
     ['ready', tr('Bereit zur Implementierung')],
@@ -264,7 +267,7 @@ function nvpWorkBoard(name, token, items, ranks, sessions, sessionBusy, teamInfo
   });
   items.forEach(function (row) {
     var card = nvpTicketCard(name, token, row, ranks[String(row.id || '')],
-      sessions, items, sessionBusy, teamInfo, githubRepo);
+      sessions, items, sessionBusy, teamInfo, githubRepo, allRows);
     /* GH-160: Draft- und Bereit-Karten sind Ziehquellen; Läufer bleiben
        unbeweglich. */
     if (nvpIsMovableRow(row)) card.setAttribute('draggable', 'true');
@@ -277,12 +280,12 @@ function nvpWorkBoard(name, token, items, ranks, sessions, sessionBusy, teamInfo
 
 /* Mobile Liste mit denselben Karten; Touch-Ziele kommen aus dem CSS. */
 function nvpWorkList(name, token, items, ranks, sessions, sessionBusy, teamInfo,
-    githubRepo) {
+    githubRepo, allRows) {
   var list = el('div', {class: 'nv-work-list', 'data-nv-work-list': ''});
   items.forEach(function (row) {
     list.append(nvpTicketCard(name, token, row,
       ranks[String(row.id || '')], sessions, items, sessionBusy, teamInfo,
-      githubRepo));
+      githubRepo, allRows));
   });
   if (!items.length) {
     list.append(el('p', {class: 'nv-muted'}, tr('Keine Einträge')));
@@ -330,9 +333,9 @@ function nvpWorkView(name, token, view, items) {
   var githubRepo = nvpGithubRepo(view);
   var surface = desktop
     ? nvpWorkBoard(name, token, openItems, ranks, sessions, sessionBusy, teamInfo,
-      githubRepo)
+      githubRepo, ordered)
     : nvpWorkList(name, token, openItems, ranks, sessions, sessionBusy, teamInfo,
-      githubRepo);
+      githubRepo, ordered);
   var children = [];
   var strip = null;
   /* GH-67: Die Priorisierungsleiste ist eine mobile Ansicht; auf Desktop
@@ -504,14 +507,23 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Team gespeichert': 'Team saved',
       'Speichern fehlgeschlagen': 'Saving failed',
       'Speichern fehlgeschlagen: ': 'Save failed: ',
-      'GitHub-Issue öffnen #{{number}}': 'Open GitHub issue #{{number}}'
+      'GitHub-Issue öffnen #{{number}}': 'Open GitHub issue #{{number}}',
+      'Abhängigkeiten': 'Dependencies',
+      'Keine Abhängigkeiten': 'No dependencies',
+      'Abhängigkeitsblockiert': 'Dependency-blocked',
+      'erledigt': 'done'
     },
     de: {
       'Team suchen …': 'Team suchen …',
       'Team gespeichert': 'Team gespeichert',
       'Speichern fehlgeschlagen': 'Speichern fehlgeschlagen',
       'Speichern fehlgeschlagen: ': 'Speichern fehlgeschlagen: ',
-      'GitHub-Issue öffnen #{{number}}': 'GitHub-Issue öffnen #{{number}}'
+      'GitHub-Issue öffnen #{{number}}': 'GitHub-Issue öffnen #{{number}}',
+      'Abhängigkeiten': 'Abhängigkeiten',
+      'Keine Abhängigkeiten': 'Keine Abhängigkeiten',
+      'Abhängigkeitsblockiert': 'Abhängigkeitsblockiert',
+      'erledigt': 'erledigt',
+      'offen': 'offen'
     }
   });
 }

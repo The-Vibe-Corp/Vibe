@@ -1,0 +1,42 @@
+Review round: GH-405 round 1
+
+# GH-405 review — independent review of the working-copy change set
+
+## Scope
+
+Repository/worktree: `/home/vibe/vibe-workspace/_logs/worktrees/vibe-GH-405-9gciruxk` (branch `feature/m0p/gh-405`, package start state `ef762c6`). The change set is the uncommitted working copy against the sibling baseline copy `<worktree>-baseline`, i.e. the package start state. I reviewed:
+
+- New: `docs/features/GH-405.md`, `tests/browser/test_ticket_dependencies_ui.py`
+- Changed: `src/vibe/vibe_tickets.py`, `src/vibe/vibe_projects.py`, `src/vibe/vibe_web.py`; `bin/web/nova-project-core.js`, `nova-project-list.js`, `nova-project-actions.js`, `nova.css`; `docs/features/README.md`, `docs/features/current/work-packages.md`, `docs/import-manifest.json`; `tests/unit/test_web_routes.py`, `tests/unit/test_work_packages.py`
+
+The ticket (`TICKET-GH-405.json`, untouched) and the binding contract from the assignment (row fields `dependencies`/`blocked`, validation before every write with the required message substrings and HTTP 200 `ok:false`, UI attributes, dependency editor only for packages, copy flow, unchanged `select_package`) were used as the acceptance yardstick.
+
+## Findings
+
+1. **Minor (not a blocker) — stale browser test count in the package doc.** `docs/features/GH-405.md:95` says "4 browser tests OK", but `tests/browser/test_ticket_dependencies_ui.py` now has 6 test methods (lines 105, 154, 202, 234, 304, 356); the bug/feedback and copy cases were added in round 0.
+2. **Minor (not a blocker) — incomplete "Changed files" list.** `docs/features/GH-405.md:114-130` lists source and doc files but omits the three changed/new test files, although `docs/import-manifest.json:17-19` correctly lists them.
+3. **Minor (not a blocker) — non-candidate dependencies are dropped on save.** `bin/web/nova-project-actions.js:1062-1067` always submits the complete checkbox list when a package is edited. An existing dependency ID that gets no checkbox (a dependency on a bug/feedback ticket filtered out by `bin/web/nova-project-core.js:279`, or a dangling ID) is silently removed by the next edit. The documented limitation (`docs/features/GH-405.md:101-103`) explains the candidate restriction but not this drop-on-save effect. Suggest either rendering existing non-candidate IDs as checked, read-only entries or preserving them when merging the payload.
+4. **Minor (not a blocker) — package form with type Bug/Feedback still shows the editor.** `bin/web/nova-project-actions.js:999` keys the editor on `mode`, while the "Neues Arbeitspaket" form's type selector (`nova-project-actions.js:981-986`) still offers Bug/Feedback. Such tickets are saved through `/api/ticket` and therefore *do* store dependencies (no silent discard), so the round-0 defect is fixed; but the doc sentence "Bug and feedback forms (create and edit) omit the dependency container" (`docs/features/GH-405.md:71-73`) is only true for the dedicated `new-bug`/`new-feedback`/edit flows covered by the new test.
+5. **Info — auto-ID add path skips the cycle check.** `src/vibe/vibe_tickets.py:692-693` returns before the cycle walk when the ticket ID is empty. A pre-existing dangling dependency that points at the future auto-assigned ID could therefore close a cycle unvalidated. The UI always submits a concrete ID, so this only affects clients that omit it; very low likelihood.
+6. **Info — doc wording "mirrors `_ready`".** `docs/features/GH-405.md:24` overstates it slightly: `vibe_packages.py:709-718` also counts GitHub-closed issues as done, while the row's `blocked` uses the store state only. The code matches the binding contract ("true iff known, non-done dependency"), so only the sentence is stronger than the implementation.
+
+No blocker was found: every binding contract item is implemented as specified.
+
+## Checks performed (static, independent)
+
+- **Complete content diff of all 14 changed/new text files against the baseline** (full-file reads, line multiset diff): every difference belongs to the GH-405 hunks. In the 7 program files there are no removals other than lines replaced by GH-405 code; `tests/unit/test_web_routes.py` adds one contiguous block (1754-2040), `tests/unit/test_work_packages.py` only the two connected-mode tests (2133-2174), `docs/features/README.md` one line (45), `work-packages.md` three topical blocks plus the record link. No foreign or unrelated edits, no deleted files; the only new files are the two declared ones.
+- **Cross-check of `docs/import-manifest.json` against the baseline manifest**: 141 file entries in both; exactly the 7 declared program files have changed size/SHA entries, and the manifest change consists only of the new GH-405 work-package entry plus those 14 updated `bytes`/`sha256` lines. No tracked file was added or removed.
+- **Validation logic** (`src/vibe/vibe_tickets.py:654-723`), read and traced: format (non-list, non-string element, empty string via `_ID_RE`), self-dependency, duplicates, unknown IDs, and cycles. 2-node and 3-node cycles were traced through the DFS by hand (path `AP3 → AP1 → AP2 → AP3`) and raise `Zyklische Abhängigkeit`; unknown IDs and done dependencies do not block (`vibe_projects.py:452-461`), matching the contract.
+- **Rejection path and atomicity** (`src/vibe/vibe_web.py:3059-3104`, `3141-3165`): validation runs before any write and before `read_config`/`add_ticket_connected` in connected mode; rejections call `_send(200, ...)` directly and return `None`, bypassing the route envelope that would answer 400 (`vibe_web.py:1852-1862`). The new API tests assert byte-equal stores after rejection.
+- **Row fields** (`src/vibe/vibe_projects.py:444-481`): `dependencies` is always a list (malformed/absent → `[]`), `blocked` is a bool computed only from known, non-done dependencies; both `_ticket_row` call sites (`feedback_items` 517-527, `ticket_items` 714-721) pass the loaded store, so no caller gets a misleading `blocked:false`.
+- **Runner behavior**: `vibe_packages.py` is not in the changed manifest set and its `_ready`/`select_package` lines are identical to the baseline; the pre-existing `SelectPackageTest.test_a_known_dependency_must_be_done` is unchanged and green in the supplied run.
+- **UI↔API↔store consistency**: card/detail render `data-nv-dependency`, `data-nv-dependency-status` (`done|open`), `data-nv-dependencies-empty`, `data-nv-blocked-badge` from the row fields (`nova-project-core.js:228-284`; `nova-project-list.js:209, 224-226, 249-338`; `nova-project-actions.js:825-835, 895-901, 999-1027, 1042-1043, 1062-1067`). The full ordered row list is threaded through view → board/list → card, so titles/statuses resolve for open and done tickets.
+- **Round-0 fixes**: (1) `showDependencies` gates both rendering and payload, and the dedicated bug/feedback create and edit paths are covered by `test_bug_and_feedback_forms_hide_dependency_editor`; (2) the copy button passes `dependencies` (`nova-project-list.js:209`) and the copy test proves preselection and persistence, with the original unchanged. Both fixes are complete for the flows they target (see finding 4 for the package-form type selector).
+- **i18n**: all five new UI strings are translatable in both languages: `Abhängigkeiten`, `Keine Abhängigkeiten`, `Abhängigkeitsblockiert`, `erledigt` in the local extend block (`nova-project-list.js:511-514, 522-526`), `offen` in the global English dictionary (`i18n-en-2.js:582`) and the local German block. No untranslated hard-coded new UI text was found.
+- **Tests**: `TicketDependenciesApiTest` (9 cases) covers row fields/blocked semantics, add, update replacement/omission/clearing, unknown/self/duplicate/cycle/format rejections with byte-equal store checks; 2 connected-mode tests cover rejection before any GitHub POST and storing valid IDs on the GH ticket; the 6 browser cases cover display, create, create-empty, edit, bug/feedback hiding, and copy. They map 1:1 to the acceptance criteria.
+
+## Not reproducible in this session
+
+This reviewer session has no shell tool (`git`, `python`, `pytest`, `ruff`, hashing are unavailable), so I could not re-run the test suites, `bash scripts/verify.sh quick`, or recompute SHA-256 values. The supplied evidence ("Ran 18 tests … OK", `verify.sh quick` exit 0 with 141 manifest files, documented red run against the baseline, pre-existing `PrioritizationRulesTest` browser failure) is therefore reported, not independently reproduced; I found nothing in the static review that contradicts it.
+
+Verdict: PASS
