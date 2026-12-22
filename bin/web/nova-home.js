@@ -123,8 +123,15 @@ NV.views.home = async function home(context, token) {
   }
   projects.forEach(function (row) {
     var name = String(row.name || '');
-    var state = row.running ? 'running' : 'stopped';
-    var label = row.running ? tr('läuft') : tr('gestoppt');
+    var runState = row.running ? 'running'
+      : String((row.run && row.run.state) || '');
+    if (!window.NV_EVAL_STATE_LABELS[runState]) {
+      runState = 'stopped';
+    }
+    var state = row.running || runState === 'running' || runState === 'starting'
+      ? 'running' : 'stopped';
+    var label = tr(window.NV_EVAL_STATE_LABELS[runState]
+      || window.NV_EVAL_STATE_LABELS.stopped);
     var open = function () { NV.navigate('#/project/' + encodeURIComponent(name)); };
     var isPinned = readPinnedProjects().indexOf(name) !== -1;
     var pin = el('button', {type: 'button', 'data-nv-action': 'project-pin',

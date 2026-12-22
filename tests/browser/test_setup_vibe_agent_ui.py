@@ -218,6 +218,75 @@ class VibeAgentPanelUITest(_VibeAgentSetupBase):
                          "Das Anlegen löste einen Modellaufruf aus")
         self.assert_no_page_errors()
 
+    def visible_create_controls(self):
+        """Create-form controls of the vibe-agent panel that are visible.
+
+        A finished step shows only its result, so none of these may stay
+        visible (disabled copies of the form count as visible here).
+        """
+        return self.page.evaluate("""() => Array.from(document.querySelectorAll(
+          '[data-nv-vibe-agent] [data-nv-vibe-agent-name],'
+          + ' [data-nv-vibe-agent] [data-nv-vibe-agent-prompt],'
+          + ' [data-nv-vibe-agent] [data-nv-vibe-agent-model],'
+          + ' [data-nv-vibe-agent] [data-nv-vibe-agent-create]'))
+          .filter(node => !!(node.offsetWidth || node.offsetHeight
+                             || node.getClientRects().length))
+          .map(node => node.getAttribute('data-nv-vibe-agent-name') !== null
+            ? 'name'
+            : node.getAttribute('data-nv-vibe-agent-prompt') !== null
+            ? 'prompt'
+            : node.getAttribute('data-nv-vibe-agent-model') !== null
+            ? 'model'
+            : 'create')""")
+
+    def test_created_vibe_agent_shows_only_the_result_without_the_form(self):
+        """Vorbedingung: OpenCode bereit, noch kein Vibe-Agent.
+
+        Aktion: Modell waehlen, Name/Prompt fuellen, anlegen, Schritt
+        erneut oeffnen. Erwartung: der erledigte Schritt zeigt nur das
+        Ergebnis (Status mit Agentenname); das Anlegeformular
+        (Name, Modellwahl, Prompt, Anlegen-Knopf) ist weder sofort noch
+        nach dem Wiedereroeffnen sichtbar. Fehlerfall: das deaktivierte
+        Formular bleibt als erledigte Karte stehen.
+        """
+        self.make_opencode_ready()
+        self.open_vibe_agent_step("de")
+        self.vibe_agent_model().click()
+        prompt = self.page.locator("[data-nv-vibe-agent-prompt]")
+        self.wait_until(lambda: not prompt.is_disabled(),
+                        message="Der Prompt wurde nicht aktiv")
+
+        name = "vibe-ui-done"
+        self.page.locator("[data-nv-vibe-agent-name]").fill(name)
+        prompt.fill("Du bist der Vibe-Agent dieses Projekts.")
+        self.page.locator("[data-nv-vibe-agent-create]").click()
+
+        self.wait_until(
+            lambda: self.page.locator(
+                "[data-nv-vibe-agent-status][data-state='done']").count() > 0,
+            message="Der erledigte Vibe-Agent-Schritt wurde nicht angezeigt",
+            timeout=20)
+        status_text = self.page.locator(
+            "[data-nv-vibe-agent-status]").inner_text()
+        self.assertIn(name, status_text,
+                      "Der Agentenname fehlt im Ergebnis")
+        self.assertEqual([], self.visible_create_controls(),
+                         "Das Anlegeformular blieb nach dem Erfolg sichtbar")
+        self.assertEqual("done", setup_ui.step_state(
+            self.get_setup(), "vibe_agent"))
+
+        # Reopening the finished step must not resurrect the form either.
+        self.open_vibe_agent_step("de")
+        self.wait_until(
+            lambda: self.page.locator(
+                "[data-nv-vibe-agent-status][data-state='done']").count() > 0,
+            message="Der Vibe-Agent-Schritt war nach dem Wiedereroeffnen "
+                    "nicht erledigt", timeout=20)
+        self.assertEqual([], self.visible_create_controls(),
+                         "Das Anlegeformular erschien beim Wiedereroeffnen "
+                         "erneut")
+        self.assert_no_page_errors()
+
     def test_panel_texts_switch_between_german_and_english(self):
         """Vorbedingung: 390 x 844 px, DE und EN, nutzbares Modell.
 

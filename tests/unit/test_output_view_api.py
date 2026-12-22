@@ -288,6 +288,12 @@ class ApiFixture(unittest.TestCase):
             capture_output=True,
             timeout=20,
         )
+        subprocess.run(
+            ["tmux", "-L", cls.session, "kill-server"],
+            env=cleanup_env(os.environ, cls.tmux_dir),
+            capture_output=True,
+            timeout=20,
+        )
         cls.tmp.cleanup()
 
     @classmethod
@@ -321,6 +327,12 @@ class ApiFixture(unittest.TestCase):
         # „Server ohne verwertbare Daten“ (Status unknown) vor.
         self.context.pop("sessions", None)
         self.context.pop("active", None)
+
+    def tearDown(self):
+        # Die auf eigenem Socket angelegte Laufsitzung je Test beenden,
+        # damit kein „aktiver Lauf“ in den nächsten Test leckt.
+        # SteerTest überschreibt tearDown und ruft stop_active_run selbst.
+        self.stop_active_run()
 
     def serve_sessions(self, sessions, active=None):
         """GH-305: Der Attrappe echte Kind-Sessions und Active-Map geben."""
@@ -417,10 +429,42 @@ class ApiFixture(unittest.TestCase):
             text=True,
             timeout=30,
         )
+        # GH-374: Die Anzeige (_get_run_state/_get_subagents) folgt dem
+        # Effektivzustand aus Register und lebender Sitzung: Ein
+        # Live-Registereintrag ohne Sitzung gilt als „ended". Zur
+        # Vorbedingung gehört deshalb eine echte Sitzung auf dem eigenen
+        # Socket-Server (Socketname = Sitzungsname, V-026) im isolierten
+        # TMUX_TMPDIR — Vorbild tests/browser/test_output_ui.py.
+        env = self.env_clean()
+        subprocess.run(
+            ["tmux", "-L", self.session, "kill-server"],
+            env=env, capture_output=True, timeout=20,
+        )
+        result = subprocess.run(
+            ["tmux", "-L", self.session, "new-session", "-d", "-s",
+             self.session, "sleep", "300"],
+            env=env, capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(
+            result.returncode, 0,
+            "tmux-Sitzung konnte nicht angelegt werden: "
+            + result.stdout + result.stderr)
+        result = subprocess.run(
+            ["tmux", "-L", self.session, "set-environment",
+             "-t", self.session, "VIBE_MANAGED", "run"],
+            env=env, capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(
+            result.returncode, 0,
+            "tmux-Markierung konnte nicht gesetzt werden: "
+            + result.stdout + result.stderr)
 
     def stop_active_run(self):
+        # Laufsitzung liegt auf eigenem Socket-Server (-L): Nur
+        # „kill-server" auf diesem Socket beendet sie; ein kill-session
+        # ohne -L träfe den Standard-Server nicht.
         subprocess.run(
-            ["tmux", "kill-session", "-t", self.session],
+            ["tmux", "-L", self.session, "kill-server"],
             env=self.env_clean(),
             capture_output=True,
             timeout=20,
@@ -469,6 +513,78 @@ class SubagentsEndpointTest(ApiFixture):
         self.assertEqual(status, 200, raw)
         self.assertTrue(data and data.get("ok"), raw)
         self.assertIn("subagents", data, raw)
+
+    def test_subagents_running_matches_run_state_without_a_registry_record(self):
+        """Vorbedingung: lebende tmux-Sitzung zum Projekt (eigener Socket,
+        Sitzungsname aus ``sess('proj')``), aber **kein** Eintrag im
+        Laufregister; die Zustandsdatei nennt die Hauptsession
+        ``ses_main``. Aktion: ``GET /api/run-state`` und
+        ``GET /api/subagents`` für denselben Lauf. Erwartung (AC3):
+        Beide Endpunkte melden denselben Status ``running: true`` — ohne
+        Registereintrag fällt der Zustand auf die lebende Sitzung zurück.
+        Fehlerfall: ``/api/run-state`` meldet ``running: true``, während
+        ``/api/subagents`` ohne Record einen leeren Effektivzustand rechnet
+        und ``running: false`` liefert; die Ausgabeansicht zeigt denselben
+        Lauf zugleich als laufend und als beendet.
+        """
+        register_path = self.root / "_logs" / "runs.json"
+        saved_register = (
+            register_path.read_bytes() if register_path.exists() else None
+        )
+        register_path.unlink(missing_ok=True)
+        self.write_state({"session": MAIN_SESSION, "subagents": []})
+        env = self.env_clean()
+        subprocess.run(
+            ["tmux", "-L", self.session, "kill-server"],
+            env=env, capture_output=True, timeout=20,
+        )
+        result = subprocess.run(
+            ["tmux", "-L", self.session, "new-session", "-d", "-s",
+             self.session, "sleep", "300"],
+            env=env, capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(
+            result.returncode, 0,
+            "tmux-Sitzung konnte nicht angelegt werden: "
+            + result.stdout + result.stderr)
+        result = subprocess.run(
+            ["tmux", "-L", self.session, "set-environment",
+             "-t", self.session, "VIBE_MANAGED", "run"],
+            env=env, capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(
+            result.returncode, 0,
+            "tmux-Markierung konnte nicht gesetzt werden: "
+            + result.stdout + result.stderr)
+        try:
+            status, run_state, raw_run_state = self.request(
+                "GET", "/api/run-state?name=proj")
+            self.assertEqual(200, status, raw_run_state)
+            self.assertTrue(
+                (run_state or {}).get("running"),
+                "Vorbedingung verletzt: lebende Sitzung ohne Register muss "
+                "in /api/run-state als laufend gelten: " + raw_run_state)
+
+            status, data, raw = self.request("GET", "/api/subagents?name=proj")
+            self.assertEqual(200, status, raw)
+            self.assertEqual(
+                MAIN_SESSION, (data or {}).get("session"),
+                "Der Sitzungsname ohne Registereintrag kommt aus der "
+                "Zustandsdatei: " + raw)
+            self.assertEqual(
+                (run_state or {}).get("running"), (data or {}).get("running"),
+                "Derselbe Lauf ohne Registereintrag muss auf beiden "
+                "Endpunkten denselben running-Status melden "
+                "(run-state=%r, subagents=%r): %s vs. %s"
+                % ((run_state or {}).get("running"),
+                   (data or {}).get("running"), raw_run_state, raw))
+            self.assertTrue((data or {}).get("running"), raw)
+        finally:
+            self.stop_active_run()
+            if saved_register is None:
+                register_path.unlink(missing_ok=True)
+            else:
+                register_path.write_bytes(saved_register)
 
     def test_subagents_reports_state_file_entries(self):
         """Nur aktive Einträge in der Liste; der Verlauf bleibt erhalten.

@@ -86,9 +86,14 @@ def parse_sessions_list(rest):
 
 
 def render_session_rows(entries):
-    """Zeilen der Sessionliste: Kennung, Zustandslabel, Agent, Projekt."""
+    """Zeilen der Sessionliste: Kennung, Zustandslabel, Agent, Projekt.
+
+    Angezeigt wird das effektive Zustandslabel; fehlt es (ältere
+    State-Dateien), dient das rohe ``state_label`` als Rückfall.
+    """
     return [
-        f"{entry['session']}  {entry['state_label']}  "
+        f"{entry['session']}  "
+        f"{entry.get('effective_state_label') or entry['state_label']}  "
         f"{entry.get('agent') or '?'}  "
         f"{entry.get('name') or entry.get('project') or '?'}"
         for entry in entries

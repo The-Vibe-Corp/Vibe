@@ -48,6 +48,10 @@ function nvpSandboxSection(name, token, sandbox) {
   });
   var writeDirs = (info.write_dirs || []).join(', ') || '-';
   var tools = (info.tools || []).join(', ') || '-';
+  var stateLabel = info.state === 'unavailable' ? tr('nicht verfügbar')
+    : info.state === 'active' ? tr('aktiv')
+    : info.state === 'inactive' ? tr('inaktiv')
+    : enabled ? tr('aktiv') : tr('inaktiv');
   return nvpSection('sandbox', tr('Sandbox'), [
     el('p', {}, tr('Die Sandbox grenzt die Arbeit des Agenten ein: '
       + 'Lesen und Arbeiten bleiben im Projekt, nach außen wirkt sie nur '
@@ -58,7 +62,7 @@ function nvpSandboxSection(name, token, sandbox) {
       el('li', {}, tr('Schreibverzeichnisse: {{dirs}}', {dirs: writeDirs})),
       el('li', {}, tr('Werkzeuge: {{tools}}', {tools: tools}))),
     el('p', {class: 'nv-muted'}, String(info.error || '')
-      || tr('Sandbox-Status') + ': ' + (enabled ? tr('aktiv') : tr('inaktiv'))),
+      || tr('Sandbox-Status') + ': ' + stateLabel),
     el('div', {class: 'nv-row'}, toggle, check)
   ]);
 }

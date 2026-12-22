@@ -18,6 +18,9 @@ var NV_EVAL_STATE_LABELS = {
   stopped: 'gestoppt', paused: 'pausiert', failed: 'fehlgeschlagen',
   ended: 'abgebrochen', blocked: 'blockiert'
 };
+/* GH-374: Dieselbe Label-Tabelle versorgt die Lauf-Pillen in Ausgabe,
+   Projekt-Held und Projektkarte. */
+window.NV_EVAL_STATE_LABELS = NV_EVAL_STATE_LABELS;
 var NV_EVAL_STATE_CODES = {
   starting: 'running', running: 'running', finished: 'finished',
   stopped: 'stopped', paused: 'paused', failed: 'failed',
@@ -893,13 +896,15 @@ function nvEvalLoadEnvironment(panel, token) {
     var rows = el('div', {class: 'nv-list'});
     checks.forEach(function (check) {
       var ok = !!check.ok;
-      /* Optionale Checks sind kein Alarmsignal; nur Pflichtfehler zeigen FEHL. */
+      /* GH-375/GH-383: optionale Checks sind ein Hinweis, kein Fehler; die
+         Zeile nennt zusaetzlich ausdruecklich die Gruppe "optional". */
       var optional = !ok && check.group === 'optional';
       rows.append(el('div', {class: 'nv-row', 'data-nv-doctor-row': '',
         'data-nv-ok': ok ? 'true' : 'false'},
-        el('span', {class: ok ? 'nv-pill nv-ok' : (optional ? 'nv-pill' : 'nv-pill nv-warn')},
-          ok ? tr('OK') : (optional ? tr('Optional') : tr('FEHL'))),
+        el('span', {class: ok ? 'nv-pill nv-ok' : 'nv-pill nv-warn'},
+          ok ? tr('OK') : (optional ? tr('HINW') : tr('FEHL'))),
         el('span', {}, nvEvalBackend(check.label)),
+        optional ? el('span', {class: 'nv-muted'}, tr('Optional')) : null,
         ok || !check.hint ? null : el('span', {class: 'nv-muted'},
           tr('Hinweis') + ': ' + nvEvalBackend(check.hint))));
     });
@@ -1044,9 +1049,11 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'pausiert': 'paused',
       'fehlgeschlagen': 'failed',
       'abgebrochen': 'aborted',
+      'blockiert': 'blocked',
       'unbekannt': 'unknown',
       'Keine Läufe im Register.': 'No runs in the registry.',
       'FEHL': 'FAIL',
+      'HINW': 'HINT',
       'OK': 'OK',
       'Hinweis': 'Note',
       'Keine Prüfungen vorhanden.': 'No checks available.',
@@ -1105,9 +1112,11 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'pausiert': 'pausiert',
       'fehlgeschlagen': 'fehlgeschlagen',
       'abgebrochen': 'abgebrochen',
+      'blockiert': 'blockiert',
       'unbekannt': 'unbekannt',
       'Keine Läufe im Register.': 'Keine Läufe im Register.',
       'FEHL': 'FEHL',
+      'HINW': 'HINW',
       'OK': 'OK',
       'Hinweis': 'Hinweis',
       'Keine Prüfungen vorhanden.': 'Keine Prüfungen vorhanden.',

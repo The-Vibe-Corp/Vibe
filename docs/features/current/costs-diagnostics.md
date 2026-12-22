@@ -61,8 +61,9 @@ resolved paths and environment checks.
   configured agent roles, the model catalog, and free disk space.
 - The dashboard's `Auswertungen → Environment` section renders the same checks
   with their group: a failed check of the `optional` group (for example Java)
-  is labelled `Optional` on a neutral pill instead of `FEHL`/`FAIL`, while a
-  failed required check keeps `FEHL`/`FAIL` on the warning pill (`GH-383`).
+  shows the `HINW`/`HINT` pill instead of `FEHL`/`FAIL` and carries an
+  explicit muted `Optional` marker, while a failed required check keeps
+  `FEHL`/`FAIL` (`GH-375`, `GH-383`).
 
 ## Entry points
 

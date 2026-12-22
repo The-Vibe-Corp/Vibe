@@ -34,6 +34,60 @@ class _GuidesUIBase(setup_ui.SetupUIBase):
         # endpoint then owns the state transitions under test.
         self.ready_marker.write_text("ready", encoding="utf-8")
 
+    def guide_dom_state(self, guide_id):
+        """State attribute of the mounted guide section, or None if absent.
+
+        A finished or collapsed card may legitimately be unmounted, so the
+        settled-state checks must not wait for an element that is gone.
+        """
+        return self.page.evaluate(
+            """(id) => {
+              const node = document.querySelector(
+                'section[data-nv-guide="' + id + '"]');
+              return node ? node.getAttribute('data-nv-guide-state') : null;
+            }""", guide_id)
+
+    def setup_panel(self):
+        return self.page.locator("[role='tabpanel'][data-nv-setup-panel]")
+
+    def visible_in_panel(self, selectors):
+        """Selectors from ``selectors`` with at least one visible node."""
+        panel = self.setup_panel()
+        visible = []
+        for selector in selectors:
+            locator = panel.locator(selector)
+            for index in range(locator.count()):
+                if locator.nth(index).is_visible():
+                    visible.append(selector)
+                    break
+        return visible
+
+    def visible_big_guide_parts(self):
+        """The full-size instruction bulk of a guide card.
+
+        The title (and, for a finished card, its result/success line) may
+        stay visible; the ordered steps, external action, check and
+        continue-later controls are what make the card "large".
+        """
+        return self.visible_in_panel((
+            "[data-nv-guide-step]",
+            "[data-nv-guide-action]",
+            "[data-nv-guide-check]",
+            "[data-nv-guide-skip]",
+        ))
+
+    def waiting_banner_visible(self):
+        return bool(self.visible_in_panel(("[data-nv-guide-waiting]",)))
+
+    def guide_settled_done(self, guide_id):
+        """Card is gone or collapsed to its result: no waiting banner, no
+        full instructions and no remaining-error line."""
+        return (self.guide_dom_state(guide_id) in (None, "done")
+                and not self.visible_big_guide_parts()
+                and not self.waiting_banner_visible()
+                and not self.visible_in_panel(
+                    ("[data-nv-guide-remaining]",)))
+
 
 STAND = "2026-12-11"
 PROVIDER_URL = "https://opencode.ai/zen/"
@@ -259,13 +313,25 @@ class GuideMocks:
     """Deterministic GET/POST responses for the guide check flow."""
 
     def __init__(self, page, lang="en", opencode_state="D", doctor_missing=True,
-                 reject_key=False, progress_file=None):
+                 reject_key=False, progress_file=None, key_check_result=None,
+                 key_check_outcome="ok"):
         self.page = page
         self.lang = lang
         self.opencode_state = opencode_state
         self.doctor_missing = doctor_missing
         self.reject_key = reject_key
         self.progress_file = progress_file
+        # ``key_check_result`` ist der per GET sichtbare Prüfstand
+        # (``None`` = kein Datensatz); ``key_check_outcome`` ist das
+        # Ergebnis, auf das ein ``check_key``-POST den Stand überführt.
+        self.key_check_outcome = key_check_outcome or "ok"
+        self.key_check = None
+        if key_check_result is not None:
+            self.key_check = {
+                "result": key_check_result, "reason": "",
+                "name": "opencode", "provider": "opencode",
+                "checked_at": "2026-12-11T00:00:00Z",
+            }
         self.progress = {}
         self.return_overrides = {}
         self.checks = []
@@ -289,12 +355,27 @@ class GuideMocks:
                 pass
         return self.progress.get(guide_id)
 
+    def _provider_return_state(self):
+        result = (self.key_check or {}).get("result")
+        if result == "rejected":
+            # Mirror the real server contract (``vibe_guides.return_state``):
+            # a rejected key blocks the card, it does not merely stay open.
+            return {"state": "blocked", "code": "provider_key_rejected",
+                    "params": {}}
+        if result == "unchecked":
+            return {"state": "open", "code": "provider_key_unchecked",
+                    "params": {}}
+        if result == "pending":
+            return {"state": "open", "code": "provider_key_missing",
+                    "params": {}}
+        return provider_return_state(self.opencode_state)
+
     def _sync_cards(self):
         self.cards = {
             "provider": card_payload(
                 "provider", self.lang,
                 self._stored_state("provider"),
-                provider_return_state(self.opencode_state)),
+                self._provider_return_state()),
             "packages": card_payload(
                 "packages", self.lang,
                 self._stored_state("packages"),
@@ -320,15 +401,35 @@ class GuideMocks:
             self.checks.append(path)
 
     def _opencode_payload(self):
+        check_result = (self.key_check or {}).get("result")
+        if self.opencode_state == "D" and check_result == "rejected":
+            state_code = "provider_key_rejected"
+        elif self.opencode_state == "D" and check_result == "unchecked":
+            state_code = "provider_key_unchecked"
+        elif self.opencode_state == "D":
+            state_code = "opencode_key_missing"
+        else:
+            state_code = "opencode_connected"
+        connected = (
+            self.opencode_state in ("E", "F") or check_result == "ok")
+        providers = ([{"id": "opencode", "label": "OpenCode",
+                       "connected": True, "oauth": False}]
+                     if connected else [])
         return {
             "ok": True,
             "state": self.opencode_state,
-            "state_code": "opencode_key_missing" if self.opencode_state == "D"
-                          else "opencode_connected",
+            "state_code": state_code,
             "harness": {"selected": "opencode", "error": ""},
             "opencode": {"version": setup_ui.FAKE_VERSION, "message": "",
                          "assumed": False},
-            "access": {"providers": [], "connected": [], "selected_key": None},
+            "access": {
+                "providers": providers,
+                "connected": providers,
+                "selected_key": (
+                    {"name": "opencode", "provider": "opencode"}
+                    if self.key_check else None),
+                "check": dict(self.key_check) if self.key_check else None,
+            },
             "model": {"id": ""},
             "models": [],
             "vault": {"available": True, "entries": []},
@@ -389,7 +490,8 @@ class GuideMocks:
             except ValueError:
                 body = {}
             self.opencode_posts.append(body)
-            if body.get("action") in ("add_key", "save_key"):
+            action = body.get("action")
+            if action in ("add_key", "save_key"):
                 if self.reject_key:
                     route.fulfill(status=400, content_type="application/json",
                                   body=json.dumps({
@@ -399,8 +501,49 @@ class GuideMocks:
                                       "state": self._opencode_payload(),
                                   }, ensure_ascii=False))
                     return
-                self.opencode_state = "E"
+                provider = str(body.get("provider") or "opencode")
+                self.key_check = {
+                    "result": "pending", "reason": "", "name": provider,
+                    "provider": provider,
+                    "checked_at": "2026-12-11T00:00:00Z",
+                }
+                self.opencode_state = "D"
                 self._sync_cards()
+            elif action == "select_key":
+                name = str(body.get("name") or "opencode")
+                self.key_check = {
+                    "result": "pending", "reason": "", "name": name,
+                    "provider": name,
+                    "checked_at": "2026-12-11T00:00:00Z",
+                }
+                self.opencode_state = "D"
+                self._sync_cards()
+            elif action == "check_key":
+                outcome = self.key_check_outcome
+                previous = self.key_check or {}
+                provider = str(body.get("provider")
+                               or previous.get("provider") or "opencode")
+                self.key_check = {
+                    "result": outcome,
+                    "reason": "" if outcome == "ok" else outcome,
+                    "name": str(previous.get("name") or provider),
+                    "provider": provider,
+                    "checked_at": "2026-12-11T00:00:00Z",
+                }
+                self.opencode_state = "F" if outcome == "ok" else "D"
+                self._sync_cards()
+                message = {
+                    "ok": "Der Schlüssel wurde geprüft und ist gültig.",
+                    "rejected": "Der Schlüssel wurde abgelehnt.",
+                    "unchecked": "Der Schlüssel konnte nicht geprüft werden.",
+                }.get(outcome, "")
+                route.fulfill(status=200, content_type="application/json",
+                              body=json.dumps({
+                                  "ok": True, "action": "check_key",
+                                  "message": message, "refresh": True,
+                                  "check": dict(self.key_check),
+                              }, ensure_ascii=False))
+                return
         route.fulfill(status=200, content_type="application/json",
                       body=json.dumps(self._opencode_payload(), ensure_ascii=False))
 
@@ -432,6 +575,10 @@ class GuideMocks:
     def save_key_posts(self):
         return [body for body in self.opencode_posts
                 if body.get("action") in ("add_key", "save_key")]
+
+    def check_key_posts(self):
+        return [body for body in self.opencode_posts
+                if body.get("action") == "check_key"]
 
 
 class GuideCardTests(_GuidesUIBase):
@@ -564,15 +711,14 @@ class GuideCardTests(_GuidesUIBase):
         self.wait_until(lambda: mocks.check_count() > before, timeout=6,
                         message="Die Rückkehr in den Tab löste keine Prüfung aus")
 
-        # The card is only mounted in ON-2 D. A successful return either marks
-        # it done in place or unmounts it while the panel moves to E.
+        # The card is only mounted in ON-2 D. A successful return either
+        # collapses it to its result (state ``done``, no full instructions
+        # or waiting banner) or unmounts it while the panel moves to E.
         def returned():
             if self.page.locator(
                     "[data-nv-opencode][data-nv-opencode-state='E']").count() == 0:
                 return False
-            if card.count() == 0:
-                return True
-            return card.first.get_attribute("data-nv-guide-state") == "done"
+            return self.guide_settled_done("provider")
 
         self.wait_until(returned, timeout=15,
                         message="Die Karte zeigte nach der Rückkehr keinen "
@@ -608,10 +754,11 @@ class GuideCardTests(_GuidesUIBase):
         # visibilitychange refresh can clear the line in time.
         self.wait_until(lambda: mocks.check_count() > before_refresh, timeout=3,
                         message="Die Rückkehr löste keine sofortige Aktualisierung aus")
+        # Settled done: the remaining-error line is gone and the finished
+        # card shows only its result (collapsed or unmounted), never the
+        # full instructions again.
         self.wait_until(
-            lambda: card.count() > 0
-                    and card.first.get_attribute("data-nv-guide-state") == "done"
-                    and card.first.locator("[data-nv-guide-remaining]").count() == 0,
+            lambda: self.guide_settled_done("provider"),
             timeout=3,
             message="Die Fehlerzeile blieb nach dem Abschluss sichtbar")
         self.assert_no_page_errors()
@@ -645,27 +792,46 @@ class GuideCardTests(_GuidesUIBase):
 
     def test_skip_persists_across_reload_and_resume_reopens_card(self):
         """Skipping writes real setup progress, survives a reload and is undone
-        by resume."""
+        by resume. While waiting, the card is collapsed to its waiting
+        status (or unmounted): the full instructions must not stay large,
+        but a resume control stays reachable in the panel."""
         mocks = self.mocks(opencode_state="D",
                            progress_file=self.data_dir / "setup.json")
         card = self.open_provider_card(mocks)
         card.locator("[data-nv-guide-skip]").click()
-        self.wait_guide_state(card, WAIT_STATES, timeout=12)
+        self.wait_until(
+            lambda: self.stored_card_state("provider") in WAIT_STATES,
+            timeout=12, message="Der Wartezustand wurde nicht gespeichert")
+        self.wait_until(
+            lambda: not self.visible_big_guide_parts(),
+            timeout=12,
+            message="Die grosse Wartekarte blieb nach dem Ueberspringen "
+                    "sichtbar: " + repr(self.visible_big_guide_parts()))
         self.assertTrue(any(body.get("guide") == "provider"
                             and body.get("action") in WAIT_ACTIONS
                             for body in mocks.guide_posts),
                         "Das Überspringen wurde nicht gespeichert")
-        self.assertIn(self.stored_card_state("provider"), WAIT_STATES,
-                      "Der Server speicherte keinen Wartezustand in setup.json")
 
         self.page.reload()
-        card = self.open_provider_card(mocks)
-        self.wait_guide_state(card, WAIT_STATES, timeout=12)
-        resume = card.locator("[data-nv-guide-resume]")
-        self.assertTrue(resume.count() > 0 and resume.first.is_visible(),
-                        "Der Fortsetzen-Knopf fehlt im übersprungenen Zustand")
+        self.open_setup()
+        self.select_step("opencode")
+        resume = self.page.locator("[data-nv-guide-resume]")
+        # Simultaneous check once the waiting status is actually mounted:
+        # resume reachable while the full instructions stay collapsed.
+        self.wait_until(
+            lambda: self.stored_card_state("provider") in WAIT_STATES
+                    and resume.count() > 0 and resume.first.is_visible()
+                    and not self.visible_big_guide_parts(),
+            timeout=15,
+            message="Nach dem Neuladen war die Karte wieder gross, der "
+                    "Wartezustand verloren oder kein Fortsetzen sichtbar: "
+                    + repr(self.visible_big_guide_parts()))
         resume.first.click()
-        self.wait_guide_state(card, ("open", "waiting"), timeout=12)
+        self.wait_until(
+            lambda: bool(self.visible_big_guide_parts()),
+            timeout=12,
+            message="Das Fortsetzen öffnete die vollständige Karte nicht "
+                    "wieder: " + repr(self.visible_big_guide_parts()))
         self.assertTrue(any(body.get("guide") == "provider"
                             and body.get("action") == "resume"
                             for body in mocks.guide_posts),
@@ -677,6 +843,39 @@ class GuideCardTests(_GuidesUIBase):
         card = self.open_provider_card(mocks)
         self.assertNotIn(self.guide_state(card), WAIT_STATES,
                          "Der übersprungene Zustand blieb nach resume erhalten")
+        self.assert_no_page_errors()
+
+    def test_done_after_waiting_shows_no_waiting_banner_or_instructions(self):
+        """A card parked with Continue later must follow the step status:
+        once the external action is done (provider connected), neither the
+        waiting banner nor the full instructions stay visible -- only the
+        result of the finished step may remain."""
+        mocks = self.mocks(opencode_state="D",
+                           progress_file=self.data_dir / "setup.json")
+        card = self.open_provider_card(mocks)
+        card.locator("[data-nv-guide-skip]").click()
+        self.wait_until(
+            lambda: self.stored_card_state("provider") in WAIT_STATES,
+            timeout=12,
+            message="Die Karte wurde nicht in den Wartezustand versetzt")
+
+        # The key was saved outside this tab; the return state turns done.
+        mocks.opencode_state = "E"
+        mocks._sync_cards()
+        set_visibility(self.page, "hidden")
+        set_visibility(self.page, "visible")
+        self.wait_until(
+            lambda: self.guide_settled_done("provider"),
+            timeout=15,
+            message="Nach erledigtem Schritt blieben Wartekarte oder "
+                    "Anleitung sichtbar: state="
+                    + repr(self.guide_dom_state("provider"))
+                    + " big=" + repr(self.visible_big_guide_parts())
+                    + " waiting=" + repr(self.waiting_banner_visible()))
+        panel_text = self.setup_panel().inner_text() or ""
+        self.assertNotIn("Waiting for an action outside Vibe.", panel_text)
+        self.assertNotIn("Wartet auf eine Aktion außerhalb von Vibe.",
+                         panel_text)
         self.assert_no_page_errors()
 
     def test_polling_pauses_while_hidden_and_resumes_when_visible(self):
@@ -722,9 +921,94 @@ class GuideCardTests(_GuidesUIBase):
                             "Ein abgelehnter Schlüssel schloss die Karte")
         self.assertEqual("D", mocks.opencode_state,
                          "Der abgelehnte Schlüssel wurde doch übernommen")
+        self.assertEqual(
+            [], mocks.check_key_posts(),
+            "Eine automatische Prüfung lief trotz fehlgeschlagenem Speichern")
         self.assertEqual(0, self.page.evaluate("() => window.__nvClipboardReads"),
                          "Die Oberfläche las die Zwischenablage")
         self.assert_no_page_errors()
+
+    def test_pending_key_check_on_render_runs_once_and_finishes_card(self):
+        """Rendering a ``pending`` key check triggers exactly one automatic
+        ``check_key`` POST (with consent); an ``ok`` outcome shows the
+        connected badge and finishes the provider card in DE and EN."""
+        for lang, badge in (("de", "Verbunden"), ("en", "Connected")):
+            with self.subTest(language=lang):
+                self.post_language(lang)
+                mocks = self.mocks(
+                    lang=lang, opencode_state="D",
+                    key_check_result="pending", key_check_outcome="ok")
+                card = self.open_provider_card(mocks)
+                self.wait_until(
+                    lambda: len(mocks.check_key_posts()) >= 1, timeout=15,
+                    message="pending löste beim Rendern kein check_key aus")
+                self.assertIs(
+                    True, mocks.check_key_posts()[0].get("consent"),
+                    "check_key ohne consent: true: "
+                    + repr(mocks.check_key_posts()))
+                self.wait_guide_state(card, "done", timeout=20)
+                panel = self.page.locator(
+                    "[role='tabpanel'][data-nv-setup-panel]")
+                self.wait_until(
+                    lambda: badge in (panel.inner_text() or ""), timeout=15,
+                    message="Die Verbunden-Badge fehlt nach ok in " + lang)
+                if lang == "de":
+                    # Longer than one poll interval: no looping re-check.
+                    self.page.wait_for_timeout(6500)
+                    self.assertEqual(
+                        1, len(mocks.check_key_posts()),
+                        "Die Pending-Prüfung lief nicht genau einmal: "
+                        + repr(mocks.check_key_posts()))
+                else:
+                    self.assertEqual(1, len(mocks.check_key_posts()))
+                self.assert_no_page_errors()
+
+    def test_key_check_rejected_and_unchecked_render_without_connected(self):
+        """A GET-rendered ``rejected`` check warns (role=alert) and an
+        ``unchecked`` check shows Not checked; neither shows Connected nor
+        finishes the provider card, and neither triggers a check POST."""
+        scenarios = (
+            ("de", "rejected", "Verbunden"),
+            ("en", "unchecked", "Connected"),
+        )
+        for lang, result, badge in scenarios:
+            with self.subTest(language=lang, result=result):
+                self.post_language(lang)
+                mocks = self.mocks(
+                    lang=lang, opencode_state="D", key_check_result=result)
+                card = self.open_provider_card(mocks)
+                panel = self.page.locator(
+                    "[role='tabpanel'][data-nv-setup-panel]")
+
+                def visible_alerts():
+                    texts = []
+                    for node in panel.locator("[role='alert']").all():
+                        if node.is_visible():
+                            text = (node.inner_text() or "").strip()
+                            if text:
+                                texts.append(text)
+                    return texts
+
+                if result == "rejected":
+                    self.wait_until(
+                        lambda: bool(visible_alerts()), timeout=15,
+                        message="rejected rendert keine Warnung (role=alert)")
+                else:
+                    self.wait_until(
+                        lambda: "not checked" in (
+                            panel.inner_text() or "").lower(),
+                        timeout=15,
+                        message="unchecked rendert keinen Not-checked-Status")
+                self.assertNotIn(
+                    badge, panel.inner_text() or "",
+                    "Ein " + result + "-Schlüssel zeigt " + badge)
+                self.assertNotEqual(
+                    "done", self.guide_state(card),
+                    "Ein " + result + "-Schlüssel schloss die Karte")
+                self.assertEqual(
+                    [], mocks.check_key_posts(),
+                    "Ein " + result + "-Stand löste ein check_key aus")
+                self.assert_no_page_errors()
 
     def test_packages_card_keeps_remaining_error_after_recheck(self):
         """Rechecking a still missing package shows the remaining error instead
@@ -885,7 +1169,7 @@ class GuideLayoutAndKeyboardTests(_GuidesUIBase):
         set_visibility(self.page, "hidden")
         set_visibility(self.page, "visible")
         self.wait_until(
-            lambda: card.get_attribute("data-nv-guide-state") == "done",
+            lambda: self.guide_settled_done("provider"),
             timeout=15, message="Die Rückkehr funktionierte ohne Zwischenablage nicht")
         self.assertEqual(0, self.page.evaluate("() => window.__nvClipboardReads"),
                          "navigator.clipboard.readText wurde aufgerufen")

@@ -14,10 +14,10 @@ var NV_ERROR_CLASSES = [
 
 var NV_ERROR_HELP = {
   auth: {
-    message: 'Die Anmeldung beim Modellanbieter ist abgelaufen oder ungültig.',
-    action: 'OpenCode neu einrichten',
+    message: 'Der Anbieter-Schlüssel ist ungültig oder abgelaufen.',
+    action: 'Anbieter-Schlüssel prüfen/erneuern',
     target: '#/setup/opencode',
-    hint: 'Richte OpenCode im Einrichtungsschritt neu ein.'
+    hint: 'Prüfe den Anbieter-Schlüssel und erneuere ihn im Einrichtungsschritt.'
   },
   quota: {
     message: 'Das Kontingent bei deinem Anbieter ist aufgebraucht.',
@@ -274,11 +274,12 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
   /* GH-294 Fehlerhilfe */
   VIBE_I18N.extend({
     en: {
-      'Die Anmeldung beim Modellanbieter ist abgelaufen oder ungültig.':
-        'The login with the model provider has expired or is invalid.',
-      'OpenCode neu einrichten': 'Set up OpenCode again',
-      'Richte OpenCode im Einrichtungsschritt neu ein.':
-        'Set up OpenCode again in the setup step.',
+      'Der Anbieter-Schlüssel ist ungültig oder abgelaufen.':
+        'The provider key is invalid or has expired.',
+      'Anbieter-Schlüssel prüfen/erneuern':
+        'Check or renew the provider key',
+      'Prüfe den Anbieter-Schlüssel und erneuere ihn im Einrichtungsschritt.':
+        'Check the provider key and renew it in the setup step.',
       'Das Kontingent bei deinem Anbieter ist aufgebraucht.':
         'The quota at your provider is exhausted.',
       'Anderes Modell wählen': 'Choose another model',
@@ -312,11 +313,12 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Letzter Lauf': 'Latest run'
     },
     de: {
-      'Die Anmeldung beim Modellanbieter ist abgelaufen oder ungültig.':
-        'Die Anmeldung beim Modellanbieter ist abgelaufen oder ungültig.',
-      'OpenCode neu einrichten': 'OpenCode neu einrichten',
-      'Richte OpenCode im Einrichtungsschritt neu ein.':
-        'Richte OpenCode im Einrichtungsschritt neu ein.',
+      'Der Anbieter-Schlüssel ist ungültig oder abgelaufen.':
+        'Der Anbieter-Schlüssel ist ungültig oder abgelaufen.',
+      'Anbieter-Schlüssel prüfen/erneuern':
+        'Anbieter-Schlüssel prüfen/erneuern',
+      'Prüfe den Anbieter-Schlüssel und erneuere ihn im Einrichtungsschritt.':
+        'Prüfe den Anbieter-Schlüssel und erneuere ihn im Einrichtungsschritt.',
       'Das Kontingent bei deinem Anbieter ist aufgebraucht.':
         'Das Kontingent bei deinem Anbieter ist aufgebraucht.',
       'Anderes Modell wählen': 'Anderes Modell wählen',

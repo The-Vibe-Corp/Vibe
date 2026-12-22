@@ -2475,6 +2475,12 @@ class ApiFixture(unittest.TestCase):
             capture_output=True,
             timeout=20,
         )
+        subprocess.run(
+            ["tmux", "-L", cls.session, "kill-server"],
+            env=cleanup_env(os.environ, cls.tmux_dir),
+            capture_output=True,
+            timeout=20,
+        )
         cls.tmp.cleanup()
 
     # ---------- Helfer ----------
@@ -2590,10 +2596,42 @@ class ApiFixture(unittest.TestCase):
             text=True,
             timeout=30,
         )
+        # GH-374: Die Anzeige (_get_run_state) folgt dem Effektivzustand
+        # aus Register und lebender Sitzung: Ein Live-Registereintrag
+        # ohne Sitzung gilt als „ended". Zur Vorbedingung gehört deshalb
+        # eine echte Sitzung auf dem eigenen Socket-Server (Socketname =
+        # Sitzungsname, V-026) im isolierten TMUX_TMPDIR — Vorbild
+        # tests/browser/test_output_ui.py.
+        env = self.env_clean()
+        subprocess.run(
+            ["tmux", "-L", self.session, "kill-server"],
+            env=env, capture_output=True, timeout=20,
+        )
+        result = subprocess.run(
+            ["tmux", "-L", self.session, "new-session", "-d", "-s",
+             self.session, "sleep", "300"],
+            env=env, capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(
+            result.returncode, 0,
+            "tmux-Sitzung konnte nicht angelegt werden: "
+            + result.stdout + result.stderr)
+        result = subprocess.run(
+            ["tmux", "-L", self.session, "set-environment",
+             "-t", self.session, "VIBE_MANAGED", "run"],
+            env=env, capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(
+            result.returncode, 0,
+            "tmux-Markierung konnte nicht gesetzt werden: "
+            + result.stdout + result.stderr)
 
     def stop_active_run(self):
+        # Laufsitzung liegt auf eigenem Socket-Server (-L): Nur
+        # „kill-server" auf diesem Socket beendet sie; ein kill-session
+        # ohne -L träfe den Standard-Server nicht.
         subprocess.run(
-            ["tmux", "kill-session", "-t", self.session],
+            ["tmux", "-L", self.session, "kill-server"],
             env=self.env_clean(),
             capture_output=True,
             timeout=20,

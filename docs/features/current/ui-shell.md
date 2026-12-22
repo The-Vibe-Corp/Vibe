@@ -46,20 +46,24 @@ without a static sidebar.
   no longer built, so an `Erledigt`/`Done` step does not present an empty form
   (`GH-383`).
 - The OpenCode step no longer blocks on a model choice: a connected provider
-  suffices for state F/`ready`, and the model list stays in the payload. The
-  list is collapsed by default behind a visible *Modelle (optional)* toggle;
-  provider and key management remain available in F (`GH-339`).
+  suffices for state F/`ready`, and the model list stays in the payload. A
+  freshly saved or selected vault key is `pending` and does not count as
+  connected — the step stays in state D — until the key check returns `ok`
+  (`GH-339`, `GH-373`). The list is collapsed by default behind a visible
+  *Modelle (optional)* toggle; provider and key management remain available in
+  F (`GH-339`).
 - The OpenCode write actions `add_key`, `select_key`, and `select_model`
   answer with a slim success payload (`ok`, `action`, `message`,
   `refresh: true`, plus their action extras) and no full GET state; the client
-  re-reads `GET /api/setup/opencode` itself. `add_key` accepts providers known
-  from the harness id, the provider catalog, the `auth_list` providers, or the
-  vault selection; only when none of those knows the provider does it fall back
-  to one read of the current model list and accept a provider from there. The
-  fallback builds no full GET state (no harness probe, install view, harness
-  selection, or selected-model lookup). Error codes, vault writes, and secret
-  non-disclosure are unchanged, and the other actions keep their full-state
-  answer (`GH-336`).
+  re-reads `GET /api/setup/opencode` itself. `check_key` answers the same way
+  with `refresh: true` and its `check` record, without a full GET state
+  (`GH-373`). `add_key` accepts providers known from the harness id, the
+  provider catalog, the `auth_list` providers, or the vault selection; only
+  when none of those knows the provider does it fall back to one read of the
+  current model list and accept a provider from there. The fallback builds no
+  full GET state (no harness probe, install view, harness selection, or
+  selected-model lookup). Error codes, vault writes, and secret non-disclosure
+  are unchanged, and the other actions keep their full-state answer (`GH-336`).
 - The install action reports only a real success as success: a non-zero exit
   code answers `install_failed` (HTTP 500) with a human cause — permission
   failures name the unwritable target, e.g. *Installation fehlgeschlagen (Exit
@@ -81,6 +85,17 @@ without a static sidebar.
   visible models-loading line (`data-nv-opencode-models-loading`) covers the
   whole refresh, keeps the save and model-selection triggers disabled, and
   *Keine Modelle gefunden.* does not appear until it is done (`GH-336`).
+- Saving or selecting a key starts the light key check: the client posts
+  `check_key` with `consent: true`, and a render that still sees a `pending`
+  record schedules the same request once per pending state. The result is
+  stored in `<state>/key_check.json` as `ok`, `rejected`, `unchecked`, or
+  `pending` (still running, no verdict yet). For a matching record, the vault
+  provider counts as connected only for `ok`; without a matching record (no
+  record yet or a record for another key) the previous behavior stays
+  unchanged. A `rejected` key shows a warning in the setup panel and blocks
+  the provider guide card (`provider_key_rejected`); an `unchecked` or
+  `pending` key shows *Nicht geprüft* / *Wird geprüft …* and leaves the guide
+  card open (`provider_key_unchecked`) (`GH-373`).
 - The OpenCode model section explains (`data-nv-opencode-model-help`) that a
   model chosen here becomes the standard model for the coder and reviewer role
   agents and the default team, and that the Vibe agent step asks for its own
@@ -101,7 +116,8 @@ without a static sidebar.
   (`[data-nv-opencode-setup]`) names the selected provider, links its HTTPS
   documentation (`data-nv-opencode-setup-doc`), and shows numbered setup steps
   plus the key field and save button. Saving posts `add_key` with the selected
-  provider. A provider connected through OpenCode login is marked as such, and
+  provider and starts the key check (`GH-373`). A provider connected through
+  OpenCode login is marked as such, and
   saved keys stay selectable under *Existing keys*, so several providers can be
   set up one after another (`GH-335`).
 - When `data.vault.available` is false in D/E/F, a prominent `role="alert"`
@@ -111,6 +127,19 @@ without a static sidebar.
   vault key is required, offers *Create vault key*, and keeps key saving
   disabled until the key exists. The gate blocks provider/key setup but not the
   rest of the wizard; the former low-placed note is gone (`GH-335`).
+- Transition cards follow the step state (`GH-377`). A waiting or skipped card
+  collapses to a compact hint with a reachable *Fortsetzen* control and shows
+  no steps, action, check, or *Überspringen* control; a finished (`done`) card
+  shows only its title and result, never a waiting banner or the instructions.
+  Creating the vault key confirms in the panel while the vault gate disappears
+  in the same render, without changing the selected step. Saving or selecting
+  an OpenCode key marks the provider card `done` immediately; guide-relevant
+  OpenCode writes (installation, vault key, add/select key) reload the guide
+  cards, while read-only checks and model selection do not. Once configured,
+  the Vibe-agent step shows only its result,
+  including on reopen. After a successful creation the project form is cleared
+  or replaced by its guide, and the work-package form is cleared, locked, and
+  its save action disabled so a second trigger creates no duplicate.
 - The Finish step is `done` once the five required steps are done or skipped;
   it states *Die Pflichtschritte sind erledigt. Die nächsten Schritte sind
   optional.* A stored skip on Finish stays skipped. Four option buttons start
@@ -120,6 +149,13 @@ without a static sidebar.
   (`#/teams`). The tutorials use an overlay in `body` that survives
   re-renders, highlight their target, rebuild their texts on a language change,
   send no request, and close without starting a run (`GH-341`).
+- The first-project form in the Finish step offers a folder choice
+  (`[data-nv-project-folder]`) for the configured development roots. The
+  effective default folder (`fixed:true` in `GET /api/roots`) is preselected
+  and is used whenever no other option is chosen; selecting a root sends its
+  path as `folder` to `POST /api/new` and creates the project there. If the
+  root list cannot be loaded, the field is omitted and the server default
+  applies (`GH-378`).
 - The Finish step contains one *Demo ansehen*/*View demo* button with a visible
   explanation paragraph. It creates or opens the read-only demo project and
   immediately starts the six-station demo tour, so no extra press on *Tour
@@ -201,6 +237,17 @@ without a static sidebar.
 - The interface is English by default and can be switched globally between
   English and German under Einstellungen → Darstellung. The choice is saved in
   `ui.json` through `/api/language` and applies to the whole interface (`AP21`).
+- Known language exceptions (`GH-376`): three groups stay identical in both
+  languages and are allowlisted in `tests/unit/test_ui_language_consistency.py`
+  — role and product names spelled the same (`Coder`, `Reviewer`, `Tester`,
+  Vibe agent), words that are spelled identically in English and German
+  (`Sandbox`, `Agent`, `Status`, `optional`, `Guide`, `Team`, `preflight`,
+  `Token`), and technical identifiers such as `VERIFY_PACKAGE`,
+  `SANDBOX=off`, `.vibe/project.env`, `cryptography`, `bubblewrap` and tool
+  names. Free answers typed by the user, project and agent names, log and
+  protocol text, and unknown backend messages are passed through untranslated
+  (`AP21`). The English headings inside the SPEC.md project-guide file are
+  file content by contract, not rendered UI text (`test_project_guide`).
 - Appearance and favorites are persisted in the local application state
   directory (`<state>/settings.json`) through `/api/settings` (`GH-117`): theme
   (`light`, `dark`, `auto`), accent (12 choices, `blue` default), enabled /
