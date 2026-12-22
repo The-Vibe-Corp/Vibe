@@ -2729,62 +2729,64 @@ NV.views.setup = function setup(context, token) {
     parts.push(el('p', {class: 'nv-setup-message',
       'data-nv-vibe-agent-status': '', 'data-state': state},
       vibeAgentStatusText(current)));
-    parts.push(el('p', {class: 'nv-muted'}, tr('Der Vibe-Agent ist der zentrale Agent für alle Projekte. Modus, Rechte und Subagenten-Freigaben setzt Vibe automatisch.')));
-    parts.push(el('p', {class: 'nv-vibe-agent-model-help nv-muted',
-      'data-nv-vibe-agent-model-help': ''},
-      tr('Wähle zuerst ein Modell und klicke dann auf „Vibe-Agent anlegen“. Als zentraler Agent plant, koordiniert und prüft er alle Projekte und kann ohne Modell nicht arbeiten. Sein Modell gilt als Standard, solange ein Projekt oder Team nichts anderes vorgibt.')));
+    /* GH-383: ist der Agent eingerichtet, bleibt nur die Zusammenfassung;
+       das Anlege-Formular wird gar nicht erst aufgebaut. */
+    if (!configured) {
+      parts.push(el('p', {class: 'nv-muted'}, tr('Der Vibe-Agent ist der zentrale Agent für alle Projekte. Modus, Rechte und Subagenten-Freigaben setzt Vibe automatisch.')));
+      parts.push(el('p', {class: 'nv-vibe-agent-model-help nv-muted',
+        'data-nv-vibe-agent-model-help': ''},
+        tr('Wähle zuerst ein Modell und klicke dann auf „Vibe-Agent anlegen“. Als zentraler Agent plant, koordiniert und prüft er alle Projekte und kann ohne Modell nicht arbeiten. Sein Modell gilt als Standard, solange ein Projekt oder Team nichts anderes vorgibt.')));
 
-    var nameInput = el('input', {type: 'text', 'data-nv-vibe-agent-name': '',
-      autocomplete: 'off'});
-    nameInput.value = vibeAgentDraft.name;
-    nameInput.disabled = configured;
-    nameInput.addEventListener('input', function () {
-      vibeAgentDraft.name = nameInput.value;
-    });
-    parts.push(el('label', {class: 'nv-setup-field'},
-      el('span', {}, tr('Name des Vibe-Agenten')), nameInput));
-
-    var modelsBlock = el('div', {class: 'nv-opencode-section',
-      'data-nv-vibe-agent-models': ''},
-      el('p', {class: 'nv-setup-field-label'}, tr('Modell auswählen')));
-    if (!agentModels.length) {
-      modelsBlock.append(el('p', {class: 'nv-muted',
-        'data-nv-vibe-agent-no-models': ''},
-        tr('Keine nutzbaren Modelle. Richte zuerst den OpenCode-Schritt ein.')));
-      modelsBlock.append(el('a', {class: 'nv-opencode-link',
-        href: '#/setup/opencode'}, tr('Zum OpenCode-Schritt')));
-    } else {
-      var modelRow = el('div', {class: 'nv-opencode-actions'});
-      agentModels.forEach(function (row) {
-        if (!row || !row.id) return;
-        var id = String(row.id);
-        var selected = id === vibeAgentDraft.model;
-        var button = el('button', {class: 'nv-btn' + (selected ? ' nv-primary' : ''),
-          type: 'button', 'data-nv-vibe-agent-model': id,
-          'aria-pressed': selected ? 'true' : 'false',
-          on: {click: function () { chooseVibeAgentModel(id); }}}, id);
-        if (configured) button.disabled = true;
-        modelRow.append(button);
+      var nameInput = el('input', {type: 'text', 'data-nv-vibe-agent-name': '',
+        autocomplete: 'off'});
+      nameInput.value = vibeAgentDraft.name;
+      nameInput.addEventListener('input', function () {
+        vibeAgentDraft.name = nameInput.value;
       });
-      modelsBlock.append(modelRow);
+      parts.push(el('label', {class: 'nv-setup-field'},
+        el('span', {}, tr('Name des Vibe-Agenten')), nameInput));
+
+      var modelsBlock = el('div', {class: 'nv-opencode-section',
+        'data-nv-vibe-agent-models': ''},
+        el('p', {class: 'nv-setup-field-label'}, tr('Modell auswählen')));
+      if (!agentModels.length) {
+        modelsBlock.append(el('p', {class: 'nv-muted',
+          'data-nv-vibe-agent-no-models': ''},
+          tr('Keine nutzbaren Modelle. Richte zuerst den OpenCode-Schritt ein.')));
+        modelsBlock.append(el('a', {class: 'nv-opencode-link',
+          href: '#/setup/opencode'}, tr('Zum OpenCode-Schritt')));
+      } else {
+        var modelRow = el('div', {class: 'nv-opencode-actions'});
+        agentModels.forEach(function (row) {
+          if (!row || !row.id) return;
+          var id = String(row.id);
+          var selected = id === vibeAgentDraft.model;
+          var button = el('button', {class: 'nv-btn' + (selected ? ' nv-primary' : ''),
+            type: 'button', 'data-nv-vibe-agent-model': id,
+            'aria-pressed': selected ? 'true' : 'false',
+            on: {click: function () { chooseVibeAgentModel(id); }}}, id);
+          modelRow.append(button);
+        });
+        modelsBlock.append(modelRow);
+      }
+      parts.push(modelsBlock);
+
+      var promptInput = el('textarea', {'data-nv-vibe-agent-prompt': ''});
+      promptInput.value = vibeAgentDraft.prompt;
+      promptInput.disabled = !vibeAgentDraft.model;
+      promptInput.addEventListener('input', function () {
+        vibeAgentDraft.prompt = promptInput.value;
+      });
+      parts.push(el('label', {class: 'nv-setup-field'},
+        el('span', {}, tr('Prompt für den Vibe-Agenten')), promptInput));
+
+      var create = el('button', {class: 'nv-btn nv-primary', type: 'button',
+        'data-nv-vibe-agent-create': '',
+        on: {click: function () { createVibeAgent(); }}},
+        tr('Vibe-Agent anlegen'));
+      create.disabled = vibeAgentBusy || !agentModels.length;
+      parts.push(el('div', {class: 'nv-opencode-actions'}, create));
     }
-    parts.push(modelsBlock);
-
-    var promptInput = el('textarea', {'data-nv-vibe-agent-prompt': ''});
-    promptInput.value = vibeAgentDraft.prompt;
-    promptInput.disabled = !vibeAgentDraft.model || configured;
-    promptInput.addEventListener('input', function () {
-      vibeAgentDraft.prompt = promptInput.value;
-    });
-    parts.push(el('label', {class: 'nv-setup-field'},
-      el('span', {}, tr('Prompt für den Vibe-Agenten')), promptInput));
-
-    var create = el('button', {class: 'nv-btn nv-primary', type: 'button',
-      'data-nv-vibe-agent-create': '',
-      on: {click: function () { createVibeAgent(); }}},
-      tr('Vibe-Agent anlegen'));
-    create.disabled = configured || vibeAgentBusy || !agentModels.length;
-    parts.push(el('div', {class: 'nv-opencode-actions'}, create));
 
     panel.replaceChildren(el('div', {class: 'nv-vibe-agent',
       'data-nv-vibe-agent': ''}, parts));

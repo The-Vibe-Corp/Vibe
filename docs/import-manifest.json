@@ -1,6 +1,29 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-383",
+   "dateien": [
+    "bin/web/nova-home.js",
+    "bin/web/nova-evals.js",
+    "bin/web/nova-setup.js",
+    "src/vibe/vibe_harness.py",
+    "tests/unit/test_harness.py",
+    "tests/browser/test_home_ui.py",
+    "tests/browser/test_shell_ui.py",
+    "tests/browser/test_work_ui.py",
+    "tests/browser/test_activity_ui.py",
+    "tests/browser/test_setup_vibe_agent_ui.py",
+    "docs/features/GH-383.md",
+    "docs/features/README.md",
+    "docs/features/current/ui-shell.md",
+    "docs/features/current/costs-diagnostics.md",
+    "docs/features/current/agents-models.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-22",
+   "grund": "GH-383 (unklare Beschriftungen und Anzeigen): Startseite zeigt ohne Suchbegriff keine Trefferzaehlung, Evaluations-Environment erklaert den Pi-Status als optionale Alternative zu OpenCode und kennzeichnet fehlgeschlagene optionale Checks als Optional statt FEHL, der Vibe-Agent-Schritt zeigt nach Erledigt nur noch die Zusammenfassung statt des Anlege-Formulars; die Work-Board-Karte traegt den Tooltip zur Rueckkehr in die Planung bereits und ist nun per Browserfall abgesichert. Groesse und SHA-256 der vier geaenderten Programmdateien aktualisiert. Nach der Janitor-Pruefung wurde das boolesche Feld alternative in src/vibe/vibe_harness.py status() aus der Definition mitgefuehrt, damit die Oberflaeche echte Daten unterscheidet, und die Render-Duplikate/toten configured-Operanden in bin/web/nova-setup.js entfernt; tests/unit/test_harness.py sichert das Payload-Feld ab."
+  },
+  {
    "arbeitspaket": "GH-369",
    "dateien": [
     "bin/web/nova-evals.js",
@@ -3413,9 +3436,9 @@
    "sha256": "f9742d032911035a442d3b5820069a389962b1a34e528ea802e2092e6ff39376"
   },
   {
-   "bytes": 44804,
+   "bytes": 45433,
    "path": "bin/web/nova-evals.js",
-   "sha256": "ce3aad86e393d716094896c53d631961b6b222858126d8204f69025c7703c787"
+   "sha256": "23a09db2134f0ae1f4c3a15ebb4efe1427c753f6ce3cdd404af2d495ef832128"
   },
   {
    "bytes": 11133,
@@ -3423,9 +3446,9 @@
    "sha256": "7ec393f12a62e2b70447059b912737550fa4c0122914feb1eaabd8295f958cd1"
   },
   {
-   "bytes": 18863,
+   "bytes": 18936,
    "path": "bin/web/nova-home.js",
-   "sha256": "fa5c82fabb2e992785ffdec6ec1e292de88366123f20cd412a5b599ded34554e"
+   "sha256": "b2e5b4f97c7b0b9882c9f4387eb020dcdf0f4e5379db1b16cb7d94ee80492753"
   },
   {
    "bytes": 10010,
@@ -3493,9 +3516,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 257091,
+   "bytes": 257243,
    "path": "bin/web/nova-setup.js",
-   "sha256": "f00eb40826e5ed9e28d99b369b55da52a4857fd187cc075d8e4d3a88fe77bafb"
+   "sha256": "bedf1fcb95189d245655b6f03fb6ae724440458ade308b4e6f7817900e1efd28"
   },
   {
    "bytes": 40099,
@@ -3628,9 +3651,9 @@
    "sha256": "5c4bec9aa2be646ae70bbd8bd70128d6557d02a69f5fa124265e2f2c9d730dbb"
   },
   {
-   "bytes": 31736,
+   "bytes": 31949,
    "path": "src/vibe/vibe_harness.py",
-   "sha256": "dfa5b214c6e87b1be4054f07b03050a9961a581dd44129d3df94ed4e474e6a42"
+   "sha256": "8916c095d0b479ddcd9569d04d4ac1aa8673fa39c68204f1905d83aa5f609b6a"
   },
   {
    "bytes": 24730,

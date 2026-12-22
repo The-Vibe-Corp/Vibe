@@ -4250,6 +4250,64 @@ class GH67WorkBrowserTest(unittest.TestCase):
         self.assertGreaterEqual(self.card("AP1").locator(
             "button[data-nv-action='ticket-draft']").count(), 1)
 
+    def test_18_back_to_planning_button_carries_explaining_title(self):
+        """„Zurück in Planung“ erklärt sich per Tooltip — in beiden Sprachen.
+
+        Vorbedingung: je ein offenes und ein laufendes Ticket (beide Wege, auf
+        denen die Karte den Knopf initial erzeugt) sowie ein Entwurf.
+        Erwartung: ``button[data-nv-action='ticket-draft']`` trägt als
+        ``title`` die Erklärung „Zieht das Ticket zurück in die Planung“ bzw.
+        „Moves the ticket back to planning“ — auch an dem Knopf, den der
+        Sync-Pfad nach einem Statuswechsel neu erzeugt.
+        Fehlerfall: ein Entstehungs- oder Sync-Weg lässt den Knopf ohne
+        erklärendes ``title`` stehen.
+        """
+        self.write_store([
+            ticket("AP1", "Ready", state="open"),
+            ticket("AP2", "Running", state="in-progress"),
+            ticket("AP3", "Draft", state="draft"),
+        ])
+        self.goto_work()
+        self.board().wait_for(state="visible", timeout=5000)
+        cases = (
+            ("de", "Zurück in Planung",
+             "Zieht das Ticket zurück in die Planung"),
+            ("en", "Back to planning",
+             "Moves the ticket back to planning"),
+        )
+        for lang, label, hint in cases:
+            with self.subTest(lang=lang):
+                self.set_lang(lang)
+                for tid in ("AP1", "AP2"):
+                    button = self.card(tid).locator(
+                        "button[data-nv-action='ticket-draft']").first
+                    self.wait_until(
+                        lambda button=button, hint=hint:
+                            button.count() == 1
+                            and button.get_attribute("title") == hint,
+                        timeout=10,
+                        message="Der Zurück-in-Planung-Knopf von %s trägt "
+                                "kein erklärendes title (%s)" % (tid, lang))
+                    self.assertEqual(
+                        label, (button.inner_text() or "").strip(),
+                        "Der Knopf heißt in %s nicht %r" % (lang, label))
+        # Sync-Weg: Freigeben erzeugt den Knopf über nvpSyncCardActions neu.
+        self.set_lang("de")
+        self.card("AP3").locator(
+            "button[data-nv-action='ticket-ready']").first.click()
+        self.wait_until(lambda: self.read_store()["AP3"]["state"] == "open",
+                        message="„Freigeben“ speichert nicht state=open")
+        synced = self.card("AP3").locator(
+            "button[data-nv-action='ticket-draft']").first
+        self.wait_until(
+            lambda: synced.count() == 1
+            and synced.get_attribute("title")
+            == "Zieht das Ticket zurück in die Planung",
+            timeout=10,
+            message="Der per Sync erzeugte Zurück-in-Planung-Knopf trägt "
+                    "kein erklärendes title")
+        self.assert_clean_page()
+
     # ======================================= 4. Statuswechsel ohne Neuladen
     def test_19_state_button_keeps_dom_and_filters(self):
         """AP6: Statuswechsel per Button erhält DOM, Suche und Filter.

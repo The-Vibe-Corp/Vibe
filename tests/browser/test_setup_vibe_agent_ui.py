@@ -131,8 +131,12 @@ class VibeAgentPanelUITest(_VibeAgentSetupBase):
         Erwartung: der Prompt wird nach der Modellwahl aktiv und mit einem
         editierbaren Standardtext gefüllt; der POST legt den globalen Agenten
         mit dem eingegebenen Prompt an, der Schritt ist danach erledigt und
-        die Oberfläche nennt den Agentennamen. Fehlerfall: der Prompt bleibt
-        gesperrt, leer oder der Schritt bleibt offen.
+        die Oberfläche nennt den Agentennamen. Bei ``configured=true`` wird
+        das Formular nicht mehr angezeigt, nur die Erledigt-Zusammenfassung
+        — auch nach erneutem Öffnen des Schritts; ohne Agenten bleibt das
+        Formular sichtbar (siehe Panel-Fall oben). Fehlerfall: der Prompt
+        bleibt gesperrt, leer, der Schritt bleibt offen oder das Formular
+        steht nach „Erledigt“ weiter da.
         """
         self.make_opencode_ready()
         self.open_vibe_agent_step("de")
@@ -181,6 +185,35 @@ class VibeAgentPanelUITest(_VibeAgentSetupBase):
         self.assertEqual("done", setup_ui.step_state(
             self.get_setup(), "vibe_agent"),
             "Der Vibe-Agent-Schritt bleibt nach dem Anlegen offen")
+
+        def assert_no_formular():
+            for selector in ("[data-nv-vibe-agent-name]",
+                             "[data-nv-vibe-agent-prompt]",
+                             "[data-nv-vibe-agent-create]",
+                             "[data-nv-vibe-agent-model]",
+                             "[data-nv-vibe-agent-model-help]"):
+                control = self.page.locator(selector).first
+                self.assertTrue(
+                    control.count() == 0 or not control.is_visible(),
+                    "Das Vibe-Agent-Formular steht nach Erledigt noch da: "
+                    + selector)
+            done_text = self.page.locator(
+                "[data-nv-vibe-agent-status]").inner_text()
+            self.assertIn(name, done_text,
+                          "Die Erledigt-Zusammenfassung nennt den Agenten "
+                          "nicht mehr")
+
+        assert_no_formular()
+        # Auch beim frischen Laden mit configured=true bleibt es bei der
+        # Zusammenfassung ohne Formular.
+        self.open_vibe_agent_step("de")
+        self.wait_until(
+            lambda: self.page.locator(
+                "[data-nv-vibe-agent-status][data-state='done']").count() > 0,
+            message="Der Schritt meldet den Agenten nach erneutem Öffnen "
+                    "nicht als erledigt")
+        assert_no_formular()
+
         self.assertFalse(self.run_log.exists(),
                          "Das Anlegen löste einen Modellaufruf aus")
         self.assert_no_page_errors()

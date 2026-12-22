@@ -241,6 +241,12 @@ dashboard no longer exposes them.
   overrides it for one process.
 - Supported harnesses are `opencode` and `pi`; opencode is the default when no
   selection exists.
+- The dashboard's `Auswertungen → Environment` section lists every harness with
+  its install state. A harness that is not installed and is not marked
+  `alternative: false` reads `Nicht installiert · optionale Alternative zu
+  OpenCode` (`Not installed · optional alternative to OpenCode`) instead of the
+  bare `Nicht installiert`, so the optional alternative is explained rather
+  than looking like a missing installation (`GH-383`).
 
 ## Platform instructions
 

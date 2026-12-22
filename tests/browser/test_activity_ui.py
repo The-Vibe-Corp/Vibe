@@ -2775,6 +2775,252 @@ class EnvironmentTest(F34ActivityEvalsBrowserTest):
         self.assertEqual(0, harness.locator("[data-nv-action]").count())
         self.assert_clean_page()
 
+    def test_environment_not_installed_pi_is_explained_as_optional_alternative(self):
+        """Nicht installiertes Pi steht nicht als nackter Status da.
+
+        Vorbedingung: ``/api/harness`` meldet OpenCode als Auswahl und
+        installiert, Pi als nicht installiert und ``alternative``.
+        Aktion: Umgebung in DE und EN öffnen.
+        Erwartung: Die Pi-Zeile nennt neben „Nicht installiert“ /
+        „Not installed“ die Erklärung „optionale Alternative zu OpenCode“
+        bzw. „optional alternative to OpenCode“; Auswahl und der
+        installierte OpenCode-Status bleiben sichtbar.
+        Fehlerfall: Pi erscheint nur mit dem nackten Status ohne Kontext.
+        """
+        payload = {
+            "selected": "opencode",
+            "supported": ["opencode", "pi"],
+            "harnesses": [
+                {"harness": "opencode", "name": "opencode",
+                 "installed": True, "selected": True},
+                {"harness": "pi", "name": "Pi", "installed": False,
+                 "alternative": True, "selected": False},
+            ],
+        }
+
+        def handler(route, _request):
+            route.fulfill(status=200, content_type="application/json",
+                          body=json.dumps(payload, ensure_ascii=False))
+
+        self.page.route("**/api/harness*", handler)
+        cases = (
+            ("de", "Auswahl", "Nicht installiert",
+             "optionale Alternative zu OpenCode", "Installiert"),
+            ("en", "Selection", "Not installed",
+             "optional alternative to OpenCode", "Installed"),
+        )
+
+        def open_environment(lang):
+            self.post_json("/api/language", {"language": lang})
+            # Der bereits geladene Kontext behält seine Sprache im
+            # localStorage; ohne Setzen bliebe der zweite Durchlauf deutsch.
+            if self.page.url not in ("", "about:blank"):
+                self.page.evaluate(
+                    "lang => (window.VIBE_I18N || window.I18N).set(lang)", lang)
+            self.open_evaluations("environment")
+
+        try:
+            for lang, selection, not_installed, explanation, installed in cases:
+                with self.subTest(lang=lang):
+                    open_environment(lang)
+                    harness = self.page.locator(
+                        "[data-nv-harness-status]").first
+                    harness.wait_for(state="visible", timeout=20000)
+                    self.wait_until(
+                        lambda: explanation.lower()
+                        in (harness.inner_text() or "").lower(),
+                        timeout=25,
+                        message="Die Pi-Erklärung fehlt (%s): %s"
+                                % (lang, harness.inner_text()))
+                    text = harness.inner_text() or ""
+                    self.assertIn(selection, text)
+                    self.assertIn("Pi", text)
+                    self.assertIn(not_installed, text)
+                    self.assertIn(installed, text)
+            self.assert_clean_page()
+        finally:
+            self.post_json("/api/language", {"language": "de"})
+
+    def test_environment_not_installed_opencode_shows_bare_status(self):
+        """Nicht installiertes OpenCode steht als nackter Status da.
+
+        Vorbedingung: ``/api/harness`` meldet OpenCode als nicht installiert
+        mit ``alternative: False`` (keine Alternative zu sich selbst) und Pi
+        als nicht installiert mit ``alternative: True`` — der Payload-Vertrag
+        mit beiden Einträgen.
+        Aktion: Umgebung in DE und EN öffnen.
+        Erwartung: Die OpenCode-Zeile zeigt nur „Nicht installiert“ /
+        „Not installed“ ohne die „optionale Alternative zu OpenCode“-
+        Erklärung; die Pi-Zeile daneben behält diese Erklärung. Die
+        Entscheidung fällt je Zeile anhand ihres ``alternative``-Werts.
+        Fehlerfall: Auch OpenCode wird als optionale Alternative zu sich
+        selbst erklärt, oder Pi verliert seine Erklärung.
+        """
+        payload = {
+            "selected": "opencode",
+            "supported": ["opencode", "pi"],
+            "harnesses": [
+                {"harness": "opencode", "name": "opencode",
+                 "installed": False, "alternative": False,
+                 "selected": True},
+                {"harness": "pi", "name": "Pi", "installed": False,
+                 "alternative": True, "selected": False},
+            ],
+        }
+
+        def handler(route, _request):
+            route.fulfill(status=200, content_type="application/json",
+                          body=json.dumps(payload, ensure_ascii=False))
+
+        self.page.route("**/api/harness*", handler)
+        cases = (
+            ("de", "Auswahl", "Nicht installiert",
+             "optionale Alternative zu OpenCode",
+             "Nicht installiert · optionale Alternative zu OpenCode"),
+            ("en", "Selection", "Not installed",
+             "optional alternative to OpenCode",
+             "Not installed · optional alternative to OpenCode"),
+        )
+
+        def open_environment(lang):
+            self.post_json("/api/language", {"language": lang})
+            # Der bereits geladene Kontext behält seine Sprache im
+            # localStorage; ohne Setzen bliebe der zweite Durchlauf deutsch.
+            if self.page.url not in ("", "about:blank"):
+                self.page.evaluate(
+                    "lang => (window.VIBE_I18N || window.I18N).set(lang)", lang)
+            self.open_evaluations("environment")
+
+        def harness_statuses():
+            # Je Zeile der Harness-Kennung ihren Status-Text zuordnen, damit
+            # der nackte OpenCode-Status von der Pi-Erklärung getrennt
+            # geprüft wird (die Gesamtansicht enthält beide Varianten).
+            return self.page.evaluate("""() => {
+              const box = document.querySelector('[data-nv-harness-status]');
+              if (!box) return {};
+              const statuses = {};
+              box.querySelectorAll('.nv-row').forEach(row => {
+                const spans = row.querySelectorAll('span');
+                const id = spans.length
+                  ? (spans[0].textContent || '').trim() : '';
+                const status = spans.length > 1
+                  ? (spans[1].textContent || '').trim() : '';
+                if (id) statuses[id] = status;
+              });
+              return statuses;
+            }""")
+
+        try:
+            for lang, selection, bare, explanation, pi_status in cases:
+                with self.subTest(lang=lang):
+                    open_environment(lang)
+                    harness = self.page.locator(
+                        "[data-nv-harness-status]").first
+                    harness.wait_for(state="visible", timeout=20000)
+                    self.wait_until(
+                        lambda: {"opencode", "pi"} <= set(harness_statuses()),
+                        timeout=25,
+                        message="Die Harness-Zeilen fehlen (%s): %s"
+                                % (lang, harness_statuses()))
+                    statuses = harness_statuses()
+                    self.assertEqual(
+                        bare, statuses["opencode"],
+                        "OpenCode muss den nackten Status zeigen (%s): %s"
+                        % (lang, statuses))
+                    self.assertNotIn(
+                        explanation, statuses["opencode"],
+                        "OpenCode darf nicht als optionale Alternative zu "
+                        "sich selbst erklärt werden (%s): %s"
+                        % (lang, statuses))
+                    self.assertEqual(
+                        pi_status, statuses["pi"],
+                        "Pi behält die Erklärung als optionale Alternative "
+                        "(%s): %s" % (lang, statuses))
+                    self.assertIn(selection, harness.inner_text() or "")
+            self.assert_clean_page()
+        finally:
+            self.post_json("/api/language", {"language": "de"})
+
+    def test_environment_optional_failed_check_is_not_shown_as_fail(self):
+        """Ein optionaler fehlgeschlagener Check ist kein FEHL/FAIL.
+
+        Vorbedingung: ``/api/doctor`` meldet ``java`` als fehlgeschlagenes
+        ``group=optional`` sowie ``git`` als fehlgeschlagenes
+        ``group=required`` und ein ok-Pflichtfeld.
+        Aktion: Umgebung in DE und EN öffnen.
+        Erwartung: Die Java-Zeile enthält „optional“, aber nicht
+        FEHL/FAIL; die Pflicht-Fehlzeile bleibt FEHL/FAIL; die ok-Zeile
+        bleibt OK.
+        Fehlerfall: optionale Checks erscheinen wie Pflichtfehler.
+        """
+        entries = [
+            {"key": "java", "group": "optional", "label": "java",
+             "params": {}, "ok": False,
+             "hint": "Für Android-Projekte nützlich.", "remediation": ""},
+            {"key": "git", "group": "required", "label": "git",
+             "params": {}, "ok": False,
+             "hint": "Für die Arbeit nötig.", "remediation": ""},
+            {"key": "python3", "group": "required", "label": "python3",
+             "params": {}, "ok": True, "hint": "", "remediation": ""},
+        ]
+        payload = {"entries": entries, "fresh": True,
+                   "restart_required": False}
+
+        def handler(route, _request):
+            route.fulfill(status=200, content_type="application/json",
+                          body=json.dumps(payload, ensure_ascii=False))
+
+        self.page.route("**/api/doctor*", handler)
+        cases = (("de", "FEHL"), ("en", "FAIL"))
+
+        def open_environment(lang):
+            self.post_json("/api/language", {"language": lang})
+            # Der bereits geladene Kontext behält seine Sprache im
+            # localStorage; ohne Setzen bliebe der zweite Durchlauf deutsch.
+            if self.page.url not in ("", "about:blank"):
+                self.page.evaluate(
+                    "lang => (window.VIBE_I18N || window.I18N).set(lang)", lang)
+            self.open_evaluations("environment")
+
+        try:
+            for lang, fail_label in cases:
+                with self.subTest(lang=lang):
+                    open_environment(lang)
+                    doctor = self.page.locator("[data-nv-env-doctor]").first
+                    doctor.wait_for(state="visible", timeout=20000)
+
+                    def row_text(label):
+                        row = doctor.locator(
+                            "[data-nv-doctor-row]:has-text('%s')" % label).first
+                        self.wait_until(
+                            lambda: row.count() == 1
+                            and bool((row.inner_text() or "").strip()),
+                            timeout=25,
+                            message="Die Doctor-Zeile %s fehlt" % label)
+                        return row.inner_text() or ""
+
+                    java = row_text("java")
+                    self.wait_until(
+                        lambda: "optional" in java.lower(),
+                        timeout=25,
+                        message="Die optionale Java-Zeile ist nicht als "
+                                "optional gekennzeichnet (%s): %s"
+                                % (lang, java))
+                    java = row_text("java")
+                    self.assertNotIn(
+                        fail_label, java,
+                        "Der optionale Java-Check erscheint als %s (%s): %s"
+                        % (fail_label, lang, java))
+                    git = row_text("git")
+                    self.assertIn(
+                        fail_label, git,
+                        "Der Pflicht-Check erscheint nicht als %s (%s): %s"
+                        % (fail_label, lang, git))
+                    self.assertIn("OK", row_text("python3"))
+            self.assert_clean_page()
+        finally:
+            self.post_json("/api/language", {"language": "de"})
+
 
 class EvalTabsTest(F34ActivityEvalsBrowserTest):
     def test_eval_tabs_switch_without_full_reload(self):

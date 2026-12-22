@@ -239,6 +239,12 @@ class HarnessSetupPlanTest(HarnessFixture):
         self.assertTrue(entries["opencode"]["installed"])
         self.assertTrue(entries["pi"]["installed"])
         self.assertEqual(entries["pi"]["version"], "0.72.0")
+        # Die Status-Ansicht unterscheidet den nackten „Nicht installiert"-
+        # Status (alternative False, z. B. OpenCode selbst) von der
+        # Erklärung als optionale Alternative (alternative True, Pi) nur
+        # über dieses boolesche Feld im Payload.
+        self.assertIs(entries["opencode"]["alternative"], False)
+        self.assertIs(entries["pi"]["alternative"], True)
 
 
 class HarnessRunTest(HarnessFixture):

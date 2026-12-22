@@ -388,6 +388,9 @@ def status(state_dir, environ=None, runner=None, which=None):
         result["install_command"] = plan["install_command"]
         result["hint"] = plan["hint"]
         result["official"] = plan["official"]
+        # F-03: Die Oberfläche unterscheidet „Nicht installiert" von der
+        # optionalen Alternative (Pi) über dieses boolesche Flag.
+        result["alternative"] = bool(definition(name)["alternative"])
         result["selected"] = name == selected
         entries.append(result)
     return {"selected": selected, "harnesses": entries}

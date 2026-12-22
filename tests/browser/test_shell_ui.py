@@ -1993,7 +1993,8 @@ class HomeSearchTest(F33ShellHomeTest):
         Erwartung: Nicht-Treffer werden ``[hidden]`` (nicht sichtbar); die
         Treffer bleiben sichtbar; ``p[data-nv-search-count]`` nennt die
         Trefferzahl („1 von 5“ / „1 of 5“ bzw. „2 von 5“); nach dem Leeren
-        sind wieder alle fünf Karten sichtbar.
+        sind wieder alle fünf Karten sichtbar und es erscheint keine
+        Trefferzählung.
         """
         self.boot()
         search = self.page.locator("input[data-nv-project-search]")
@@ -2032,9 +2033,10 @@ class HomeSearchTest(F33ShellHomeTest):
             lambda: all(self.card(name).is_visible() for name, _ in PROJECTS),
             timeout=10,
             message="Nach dem Leeren sind nicht wieder alle Karten sichtbar")
-        self.assertRegex(
-            (count.inner_text() or "").strip(), r"5\s*(von|of)\s*5",
-            "Die Trefferzahl nennt nach dem Leeren nicht 5 von 5: "
+        self.wait_until(
+            lambda: (count.inner_text() or "").strip() == "",
+            timeout=10,
+            message="Nach dem Leeren erscheint weiter eine Trefferzählung: "
             + repr(count.inner_text()))
         self.assert_no_page_errors()
 

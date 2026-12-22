@@ -231,6 +231,7 @@ Living documentation: [Dashboard UI shell](current/ui-shell.md)
 - [GH-142.md](GH-142.md) — aligned Home search, grouped project hero actions, separated quick filters
 - [GH-340.md](GH-340.md) — finish-step demo button starts the guided tour; onboarding footer controls removed
 - [GH-341.md](GH-341.md) — Finish step with optional project/work-package/agents/team tutorials
+- [GH-383.md](GH-383.md) — clearer labels: Home hit count only while searching, explained Pi status, optional checks not shown as FAIL, Vibe agent step without form once done
 
 ### Cross-cutting and internal work
 
