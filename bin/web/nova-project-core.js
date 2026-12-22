@@ -222,6 +222,67 @@ function nvpRowKind(row) {
   return 'package';
 }
 
+/* GH-405: Abhängigkeiten einer Ticketzeile anzeigen. Die Titel und der
+   Erledigt-Status kommen aus den bekannten Zeilen; unbekannte IDs bleiben
+   sichtbar und gelten als offen. */
+function nvpDependencyIds(row) {
+  var raw = row && row.dependencies;
+  if (!Array.isArray(raw)) return [];
+  var out = [];
+  raw.forEach(function (dep) {
+    var id = typeof dep === 'string' ? dep : String(dep && dep.id || '');
+    if (id) out.push(id);
+  });
+  return out;
+}
+
+function nvpDependencyList(row, rows) {
+  var deps = nvpDependencyIds(row);
+  if (!deps.length) {
+    return el('div', {class: 'nv-ticket-deps nv-muted',
+      'data-nv-dependencies-empty': ''}, tr('Keine Abhängigkeiten'));
+  }
+  var byId = {};
+  (rows || []).forEach(function (item) {
+    var id = String(item && item.id || '');
+    if (id && !byId[id]) byId[id] = item;
+  });
+  var box = el('div', {class: 'nv-ticket-deps'});
+  deps.forEach(function (depId) {
+    var depRow = byId[depId] || null;
+    var status = depRow && nvpIsDone(depRow) ? 'done' : 'open';
+    var statusWord = status === 'done' ? tr('erledigt') : tr('offen');
+    var title = depRow ? String(depRow.title || '') : '';
+    var text = depId + (title ? ' — ' + title : '') + ' — ' + statusWord;
+    box.append(el('div', {class: 'nv-ticket-dependency',
+      'data-nv-dependency': depId,
+      'data-nv-dependency-status': status}, text));
+  });
+  return box;
+}
+
+function nvpBlockedBadge(row) {
+  if (!row || row.blocked !== true) return null;
+  var label = tr('Abhängigkeitsblockiert');
+  return el('span', {class: 'nv-pill nv-warn', 'data-nv-blocked-badge': '',
+    title: label}, label);
+}
+
+/* Auswählbare Abhängigkeiten im Formular: nur bestehende Arbeitspakete,
+   ohne das gerade bearbeitete Ticket selbst. */
+function nvpDependencyCandidates(rows, excludeId) {
+  var out = [];
+  var seen = {};
+  (rows || []).forEach(function (row) {
+    var id = String(row && row.id || '');
+    if (!id || seen[id] || (excludeId && id === excludeId)) return;
+    if (nvpRowKind(row) !== 'package') return;
+    seen[id] = true;
+    out.push(row);
+  });
+  return out;
+}
+
 function nvpKindBadge(kind) {
   var label = kind === 'bug' ? tr('Bug')
     : kind === 'feedback' ? tr('Feedback') : tr('Paket');
@@ -428,5 +489,5 @@ function nvpOpenSandboxErrorDialog(name, token, message) {
 }
 
 /* ES-module bridge: keep the former cross-file bare globals working. */
-export { nvpErrorBox, nvpShowError, nvpButton, nvpSection, nvpLabel, nvpOption, nvpText, nvpMarkdownBlock, nvpRelativeTime, nvpShortId, nvpIsDone, nvpRawState, nvpImplementationState, nvpColOfState, nvpOrderedItems, nvpSessionMap, nvpStateBadge, nvpRunningBadge, nvpStateIsMovable, nvpIsMovableRow, nvpRowKind, nvpKindBadge, nvpKindColor, nvpStateLabel, nvpCount, nvpDoneCount, nvpFeedbackKind, nvpSuggestId, nvpStartRunPoll, nvpSessionsBusy, nvpSetResumeBusy, nvpPost, nvpOpenSandboxErrorDialog };
-Object.assign(window, { nvpErrorBox, nvpShowError, nvpButton, nvpSection, nvpLabel, nvpOption, nvpText, nvpMarkdownBlock, nvpRelativeTime, nvpShortId, nvpIsDone, nvpRawState, nvpImplementationState, nvpColOfState, nvpOrderedItems, nvpSessionMap, nvpStateBadge, nvpRunningBadge, nvpStateIsMovable, nvpIsMovableRow, nvpRowKind, nvpKindBadge, nvpKindColor, nvpStateLabel, nvpCount, nvpDoneCount, nvpFeedbackKind, nvpSuggestId, nvpStartRunPoll, nvpSessionsBusy, nvpSetResumeBusy, nvpPost, nvpOpenSandboxErrorDialog });
+export { nvpErrorBox, nvpShowError, nvpButton, nvpSection, nvpLabel, nvpOption, nvpText, nvpMarkdownBlock, nvpRelativeTime, nvpShortId, nvpIsDone, nvpRawState, nvpImplementationState, nvpColOfState, nvpOrderedItems, nvpSessionMap, nvpStateBadge, nvpRunningBadge, nvpStateIsMovable, nvpIsMovableRow, nvpRowKind, nvpDependencyIds, nvpDependencyList, nvpBlockedBadge, nvpDependencyCandidates, nvpKindBadge, nvpKindColor, nvpStateLabel, nvpCount, nvpDoneCount, nvpFeedbackKind, nvpSuggestId, nvpStartRunPoll, nvpSessionsBusy, nvpSetResumeBusy, nvpPost, nvpOpenSandboxErrorDialog };
+Object.assign(window, { nvpErrorBox, nvpShowError, nvpButton, nvpSection, nvpLabel, nvpOption, nvpText, nvpMarkdownBlock, nvpRelativeTime, nvpShortId, nvpIsDone, nvpRawState, nvpImplementationState, nvpColOfState, nvpOrderedItems, nvpSessionMap, nvpStateBadge, nvpRunningBadge, nvpStateIsMovable, nvpIsMovableRow, nvpRowKind, nvpDependencyIds, nvpDependencyList, nvpBlockedBadge, nvpDependencyCandidates, nvpKindBadge, nvpKindColor, nvpStateLabel, nvpCount, nvpDoneCount, nvpFeedbackKind, nvpSuggestId, nvpStartRunPoll, nvpSessionsBusy, nvpSetResumeBusy, nvpPost, nvpOpenSandboxErrorDialog });

@@ -822,11 +822,17 @@ function nvpOpenTicketDetail(name, token, row, kind) {
   var title = String(row.title || id);
   var done = nvpIsDone(row);
   var error = nvpErrorBox();
+  var depRoot = document.querySelector('[data-nv-work-view]');
+  var depState = nvpWorkState(depRoot);
+  var depRows = depState && depState.items && depState.items.length
+    ? depState.items : [row];
   var body = el('div', {class: 'nv-stack', 'data-nv-ticket-detail': id},
     el('div', {class: 'nv-row'}, nvpKindBadge(kind),
-      el('span', {class: 'nv-pill nv-state'}, nvpStateLabel(row.state))),
+      el('span', {class: 'nv-pill nv-state'}, nvpStateLabel(row.state)),
+      nvpBlockedBadge(row)),
     el('h3', {}, title),
     el('p', {class: 'nv-muted'}, el('code', {}, id)),
+    nvpDependencyList(row, depRows),
     nvpMarkdownBlock(row.description));
   var actions = el('div', {class: 'nv-row nv-ticket-detail-actions'});
   if (done) {
@@ -889,7 +895,9 @@ function nvpOpenTicketDetail(name, token, row, kind) {
         nvpOpenTicketForm(name, token, {
           mode: kind, id: id, title: title,
           description: String(row.description || ''),
-          state: nvpRawState(row)
+          state: nvpRawState(row),
+          rows: depRows,
+          dependencies: row.dependencies || []
         });
       }}}, tr('Bearbeiten')));
     actions.append(el('button', {class: 'nv-btn nv-danger', type: 'button',
@@ -985,6 +993,38 @@ function nvpOpenTicketForm(name, token, options) {
     stateSelect.append(el('option', {value: 'draft'}, tr('Entwurf')));
     stateSelect.value = 'draft';
   }
+  /* GH-405: Abhängigkeiten als Mehrfachauswahl bestehender Arbeitspakete.
+     Nur Arbeitspakete pflegen sie; Bug und Feedback speichern über
+     /api/feedback, das kein Abhängigkeitsfeld kennt. */
+  var showDependencies = mode !== 'bug' && mode !== 'feedback';
+  var depsBox = null;
+  if (showDependencies) {
+    var selectedDependencies = Array.isArray(opts.dependencies)
+      ? opts.dependencies.map(function (dep) {
+          return typeof dep === 'string' ? dep : String(dep && dep.id || '');
+        }).filter(function (depId) { return !!depId; })
+      : [];
+    var depWorkRoot = document.querySelector('[data-nv-work-view]');
+    var depWorkState = nvpWorkState(depWorkRoot);
+    var depRows = nvpDependencyCandidates(
+      (opts.rows || []).concat((depWorkState && depWorkState.items) || []),
+      editing ? String(opts.id || '') : '');
+    depsBox = el('div', {class: 'nv-ticket-deps-form',
+      'data-nv-dependencies': ''});
+    if (!depRows.length) {
+      depsBox.append(el('span', {class: 'nv-muted'}, tr('Keine Abhängigkeiten')));
+    } else {
+      depRows.forEach(function (depRow) {
+        var depId = String(depRow.id || '');
+        var check = el('input', {type: 'checkbox', 'data-nv-dependency': '',
+          checked: selectedDependencies.indexOf(depId) >= 0});
+        check.setAttribute('value', depId);
+        check.value = depId;
+        depsBox.append(el('label', {class: 'nv-dep-option'},
+          check, ' ' + depId + ' — ' + String(depRow.title || depId)));
+      });
+    }
+  }
   var error = nvpErrorBox();
 
   var heading = mode === 'bug' ? tr('Neuer Bug')
@@ -999,6 +1039,8 @@ function nvpOpenTicketForm(name, token, options) {
     nvpLabel(tr('Beschreibung'), descInput),
     typeSelect ? nvpLabel(tr('Tickettyp'), typeSelect) : null,
     stateSelect ? nvpLabel(tr('Zustand'), stateSelect) : null,
+    showDependencies ? el('div', {class: 'nv-field nv-dep-field'},
+      el('span', {}, tr('Abhängigkeiten')), depsBox) : null,
     el('div', {class: 'nv-row'},
       el('button', {class: 'nv-btn nv-primary', type: 'button',
         'data-nv-action': 'ticket-save', on: {click: async function () {
@@ -1017,6 +1059,13 @@ function nvpOpenTicketForm(name, token, options) {
             title: cleanTitle,
             description: String(descInput.value || '')
           };
+          if (showDependencies) {
+            var selectedDeps = [];
+            depsBox.querySelectorAll("input[data-nv-dependency]").forEach(function (node) {
+              if (node.checked) selectedDeps.push(String(node.value || ''));
+            });
+            body.dependencies = selectedDeps;
+          }
           var selectedType = typeSelect ? String(typeSelect.value || 'feature') : '';
           var path = '/api/ticket';
           if (editing && (mode === 'bug' || mode === 'feedback')) {

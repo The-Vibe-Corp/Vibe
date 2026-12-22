@@ -651,6 +651,78 @@ def add(
     return _create(project, factory)
 
 
+def validate_dependencies(project, tid, dependencies):
+    """Validiert Abhängigkeiten vor einem Schreibvorgang (GH-405).
+
+    Prüft das Format (Liste von Ticket-IDs), Selbstabhängigkeit, Duplikate,
+    unbekannte IDs und Zyklen gegen den aktuellen Speicher. Wirft bei einem
+    Verstoß ``ValueError`` mit Klartext und schreibt nichts.
+    """
+    if not isinstance(dependencies, list):
+        raise ValueError(
+            "Ungültiges Feld dependencies: Liste von Ticket-IDs erwartet"
+        )
+    for dep in dependencies:
+        if not isinstance(dep, str) or not _ID_RE.match(dep):
+            raise ValueError(
+                "Ungültige Abhängigkeits-ID in dependencies: " + repr(dep)
+            )
+    tid = str(tid or "").strip()
+    if tid:
+        for dep in dependencies:
+            if dep == tid:
+                raise ValueError(
+                    "Selbstabhängigkeit: Ticket " + tid
+                    + " kann nicht von sich selbst abhängen"
+                )
+    seen = set()
+    for dep in dependencies:
+        if dep in seen:
+            raise ValueError("Doppelte Abhängigkeit: " + dep)
+        seen.add(dep)
+    tickets = load(project)
+    known = {
+        record.get("id")
+        for record in tickets
+        if isinstance(record, dict) and record.get("id")
+    }
+    for dep in dependencies:
+        if dep not in known:
+            raise ValueError("Unbekannte Abhängigkeit: " + dep)
+    if not tid:
+        return
+
+    graph = {}
+    for record in tickets:
+        if not isinstance(record, dict):
+            continue
+        rid = record.get("id")
+        if not rid or rid == tid:
+            continue
+        raw = record.get("dependencies")
+        graph[rid] = list(raw) if isinstance(raw, list) else []
+    graph[tid] = list(dependencies)
+
+    color = {tid: 1}
+    stack = [(tid, 0, [tid])]
+    while stack:
+        node, index, path = stack[-1]
+        children = graph.get(node, [])
+        if index >= len(children):
+            color[node] = 2
+            stack.pop()
+            continue
+        nxt = children[index]
+        stack[-1] = (node, index + 1, path)
+        state = color.get(nxt, 0)
+        if state == 1:
+            cycle = path[path.index(nxt):] + [nxt] if nxt in path else path + [nxt]
+            raise ValueError("Zyklische Abhängigkeit: " + " → ".join(cycle))
+        if state == 0 and nxt in graph:
+            color[nxt] = 1
+            stack.append((nxt, 0, path + [nxt]))
+
+
 def update(project, tid, confirm_done=False, **fields):
     """Teilaktualisierung eines Tickets; setzt ``updated`` und validiert.
 

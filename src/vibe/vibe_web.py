@@ -3056,6 +3056,28 @@ class H(BaseHTTPRequestHandler):
                         "Unbekannter Tickettyp: '" + ttype + "' "
                         "(erlaubt: " + ", ".join(vibe.vibe_tickets.TYPES) + ")."
                     )
+                # GH-405: Abhängigkeiten vor jedem Schreibvorgang prüfen —
+                # auch im verbundenen Modus, bevor ein Issue entsteht.
+                has_dependencies = "dependencies" in body
+                dependencies = body.get("dependencies") if has_dependencies else None
+                if has_dependencies:
+                    try:
+                        vibe.vibe_tickets.validate_dependencies(
+                            vibe.ppath(name),
+                            (body.get("id") or "").strip(),
+                            dependencies,
+                        )
+                    except ValueError as error:
+                        message = redact(str(error))
+                        self._send(
+                            200,
+                            {
+                                "ok": False,
+                                "message": message,
+                                "error": {"code": "rejected", "message": message},
+                            },
+                        )
+                        return None
                 config = vibe_github.read_config(vibe.github_env_path(name))
                 if config["issues_enabled"]:
                     draft = state == "draft"
@@ -3067,6 +3089,10 @@ class H(BaseHTTPRequestHandler):
                         ttype,
                         draft,
                     )
+                    if has_dependencies:
+                        vibe.vibe_tickets.update(
+                            vibe.ppath(name), tid, dependencies=dependencies
+                        )
                 else:
                     tid = vibe.add_ticket(
                         name,
@@ -3075,6 +3101,7 @@ class H(BaseHTTPRequestHandler):
                         body.get("description", ""),
                         type=ttype,
                         state=state,
+                        dependencies=dependencies,
                     )
                 ok, msg = True, f"{tid} angelegt"
             elif act == "state":
@@ -3111,7 +3138,32 @@ class H(BaseHTTPRequestHandler):
             elif act == "update":
                 tid = (body.get("id") or "").strip()
                 assert tid, "ID fehlt"
-                vibe.ticket_update(name, tid, body.get("title"), body.get("description", ""))
+                # GH-405: Nur ein vorhandener Schlüssel ersetzt die Liste;
+                # ``[]`` leert sie, ein fehlender Schlüssel lässt sie stehen.
+                dependencies = body.get("dependencies") if "dependencies" in body else None
+                if "dependencies" in body:
+                    try:
+                        vibe.vibe_tickets.validate_dependencies(
+                            vibe.ppath(name), tid, dependencies
+                        )
+                    except ValueError as error:
+                        message = redact(str(error))
+                        self._send(
+                            200,
+                            {
+                                "ok": False,
+                                "message": message,
+                                "error": {"code": "rejected", "message": message},
+                            },
+                        )
+                        return None
+                vibe.ticket_update(
+                    name,
+                    tid,
+                    body.get("title"),
+                    body.get("description", ""),
+                    dependencies=dependencies,
+                )
                 ok, msg = True, f"{tid} gespeichert"
             elif act == "delete":
                 tid = (body.get("id") or "").strip()

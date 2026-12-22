@@ -441,9 +441,24 @@ def write_dirs(name):
     return vibe_sandbox.project_write_dirs(ppath(name))
 
 
-def _ticket_row(record):
+def _ticket_row(record, tickets=None):
     """Zeilenform eines Tickets für Oberflächen und Dienste."""
     state = record.get("state")
+    raw_dependencies = record.get("dependencies")
+    dependencies = (
+        list(raw_dependencies) if isinstance(raw_dependencies, list) else []
+    )
+    blocked = False
+    if tickets is not None and dependencies:
+        by_id = {
+            item.get("id"): item
+            for item in tickets
+            if isinstance(item, dict) and item.get("id")
+        }
+        blocked = any(
+            dep in by_id and by_id[dep].get("state") != "done"
+            for dep in dependencies
+        )
     return {
         "id": record.get("id"),
         "title": record.get("title"),
@@ -460,6 +475,9 @@ def _ticket_row(record):
         "waiting_note": record.get("waiting_note") or "",
         "created": record.get("created") or "",
         "updated": record.get("updated") or "",
+        # GH-405: Abhängigkeiten und Blockiert-Status für die Oberfläche.
+        "dependencies": dependencies,
+        "blocked": blocked,
     }
 
 
@@ -473,14 +491,20 @@ def add_feedback(name, title, description="", state="open"):
     return vibe_tickets.add(ppath(name), title, description, type="feedback", state=state)["id"]
 
 
-def add_ticket(name, tid, title, description="", type="task", state="open"):
+def add_ticket(name, tid, title, description="", type="task", state="open",
+    dependencies=None):
     """Legt ein Arbeitspaket an; ohne ID wird eine Auto-ID (AP<n>) vergeben.
 
     ``state`` ist optional (Standard ``open``); gültig sind draft/open/
     in-progress. Erledigt-/Blockiert-Zustände bleiben dem Läufer vorbehalten.
+    ``dependencies`` wird vor dem Schreiben validiert (GH-405).
     """
+    actual_tid = (tid or "").strip()
+    if dependencies is not None:
+        vibe_tickets.validate_dependencies(ppath(name), actual_tid, dependencies)
     record = vibe_tickets.add(
-        ppath(name), title, description, type=type, tid=(tid or "").strip(), state=state
+        ppath(name), title, description, type=type, tid=actual_tid, state=state,
+        dependencies=dependencies,
     )
     return record["id"]
 
@@ -492,11 +516,12 @@ def feedback_delete(name, fid):
 
 def feedback_items(name):
     """Bug-/Feedback-Punkte mit ``kind`` (bug oder feedback)."""
+    tickets = vibe_tickets.load(ppath(name))
     rows = []
-    for record in vibe_tickets.load(ppath(name)):
+    for record in tickets:
         if record.get("type") not in ("bug", "feedback"):
             continue
-        row = _ticket_row(record)
+        row = _ticket_row(record, tickets)
         row["kind"] = "bug" if record.get("type") == "bug" else "feedback"
         rows.append(row)
     return rows
@@ -688,18 +713,21 @@ def ticket_delete(name, fid):
 
 def ticket_items(name):
     """Arbeitspakete (type task/feature) mit Titel, Beschreibung und Status."""
+    tickets = vibe_tickets.load(ppath(name))
     return [
-        _ticket_row(record)
-        for record in vibe_tickets.load(ppath(name))
+        _ticket_row(record, tickets)
+        for record in tickets
         if record.get("type") in ("task", "feature")
     ]
 
 
-def ticket_update(name, fid, title=None, description="", team=None):
-    """Ändert Titel/Beschreibung und optional das Team eines Tickets.
+def ticket_update(name, fid, title=None, description="", team=None,
+    dependencies=None):
+    """Ändert Titel/Beschreibung und optional Team/Abhängigkeiten eines Tickets.
 
     Ohne ``title`` bleibt der Text unverändert (GH-226: Teamauswahl je
-    Arbeitspaket über dieselbe Funktion).
+    Arbeitspaket über dieselbe Funktion); ohne ``dependencies`` bleiben die
+    Abhängigkeiten unverändert, ``[]`` leert sie (GH-405).
     """
     fields = {}
     if title is not None:
@@ -707,5 +735,8 @@ def ticket_update(name, fid, title=None, description="", team=None):
         fields["description"] = description
     if team is not None:
         fields["team"] = team
+    if dependencies is not None:
+        vibe_tickets.validate_dependencies(ppath(name), fid, dependencies)
+        fields["dependencies"] = dependencies
     if fields:
         vibe_tickets.update(ppath(name), fid, **fields)
