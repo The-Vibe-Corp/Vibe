@@ -488,6 +488,39 @@ function nvpOpenSandboxErrorDialog(name, token, message) {
   return dialog;
 }
 
+/* GH-408: Fehlt der Vibe-Agent, erklärt der Dialog die Servermeldung und
+   führt mit einem Primärknopf direkt in die Agentenverwaltung. */
+function nvpOpenVibeAgentMissingDialog(message) {
+  var text = String(message == null ? '' : message);
+  var openAgents = el('button', {class: 'nv-btn nv-primary', type: 'button',
+    'data-nv-action': 'open-agent-management'},
+    tr('Agentenverwaltung öffnen'));
+  var cancel = el('button', {class: 'nv-btn', type: 'button',
+    'data-nv-action': 'vibe-agent-dialog-close'}, tr('Abbrechen'));
+  var dialog = el('dialog', {class: 'nv-dialog', 'data-nv-vibe-agent-dialog': '',
+    tabindex: '-1', 'aria-label': tr('Vibe-Agent fehlt')},
+    el('h3', {}, tr('Vibe-Agent fehlt')),
+    el('p', {class: 'nv-dialog-message'}, text),
+    el('div', {class: 'nv-dialog-actions'}, openAgents, cancel));
+  function closeDialog() {
+    if (typeof dialog.close === 'function') dialog.close();
+    else dialog.remove();
+  }
+  openAgents.addEventListener('click', function () {
+    closeDialog();
+    if (window.NV && typeof NV.navigate === 'function') {
+      NV.navigate('#/agents');
+    }
+  });
+  cancel.addEventListener('click', closeDialog);
+  dialog.addEventListener('close', function () { dialog.remove(); });
+  document.body.append(dialog);
+  if (typeof dialog.showModal === 'function') dialog.showModal();
+  else dialog.setAttribute('open', '');
+  if (typeof dialog.focus === 'function') dialog.focus();
+  return dialog;
+}
+
 /* ES-module bridge: keep the former cross-file bare globals working. */
-export { nvpErrorBox, nvpShowError, nvpButton, nvpSection, nvpLabel, nvpOption, nvpText, nvpMarkdownBlock, nvpRelativeTime, nvpShortId, nvpIsDone, nvpRawState, nvpImplementationState, nvpColOfState, nvpOrderedItems, nvpSessionMap, nvpStateBadge, nvpRunningBadge, nvpStateIsMovable, nvpIsMovableRow, nvpRowKind, nvpDependencyIds, nvpDependencyList, nvpBlockedBadge, nvpDependencyCandidates, nvpKindBadge, nvpKindColor, nvpStateLabel, nvpCount, nvpDoneCount, nvpFeedbackKind, nvpSuggestId, nvpStartRunPoll, nvpSessionsBusy, nvpSetResumeBusy, nvpPost, nvpOpenSandboxErrorDialog };
-Object.assign(window, { nvpErrorBox, nvpShowError, nvpButton, nvpSection, nvpLabel, nvpOption, nvpText, nvpMarkdownBlock, nvpRelativeTime, nvpShortId, nvpIsDone, nvpRawState, nvpImplementationState, nvpColOfState, nvpOrderedItems, nvpSessionMap, nvpStateBadge, nvpRunningBadge, nvpStateIsMovable, nvpIsMovableRow, nvpRowKind, nvpDependencyIds, nvpDependencyList, nvpBlockedBadge, nvpDependencyCandidates, nvpKindBadge, nvpKindColor, nvpStateLabel, nvpCount, nvpDoneCount, nvpFeedbackKind, nvpSuggestId, nvpStartRunPoll, nvpSessionsBusy, nvpSetResumeBusy, nvpPost, nvpOpenSandboxErrorDialog });
+export { nvpErrorBox, nvpShowError, nvpButton, nvpSection, nvpLabel, nvpOption, nvpText, nvpMarkdownBlock, nvpRelativeTime, nvpShortId, nvpIsDone, nvpRawState, nvpImplementationState, nvpColOfState, nvpOrderedItems, nvpSessionMap, nvpStateBadge, nvpRunningBadge, nvpStateIsMovable, nvpIsMovableRow, nvpRowKind, nvpDependencyIds, nvpDependencyList, nvpBlockedBadge, nvpDependencyCandidates, nvpKindBadge, nvpKindColor, nvpStateLabel, nvpCount, nvpDoneCount, nvpFeedbackKind, nvpSuggestId, nvpStartRunPoll, nvpSessionsBusy, nvpSetResumeBusy, nvpPost, nvpOpenSandboxErrorDialog, nvpOpenVibeAgentMissingDialog };
+Object.assign(window, { nvpErrorBox, nvpShowError, nvpButton, nvpSection, nvpLabel, nvpOption, nvpText, nvpMarkdownBlock, nvpRelativeTime, nvpShortId, nvpIsDone, nvpRawState, nvpImplementationState, nvpColOfState, nvpOrderedItems, nvpSessionMap, nvpStateBadge, nvpRunningBadge, nvpStateIsMovable, nvpIsMovableRow, nvpRowKind, nvpDependencyIds, nvpDependencyList, nvpBlockedBadge, nvpDependencyCandidates, nvpKindBadge, nvpKindColor, nvpStateLabel, nvpCount, nvpDoneCount, nvpFeedbackKind, nvpSuggestId, nvpStartRunPoll, nvpSessionsBusy, nvpSetResumeBusy, nvpPost, nvpOpenSandboxErrorDialog, nvpOpenVibeAgentMissingDialog });

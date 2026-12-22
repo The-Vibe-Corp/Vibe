@@ -69,6 +69,11 @@ NV.views.project = async function project(context, token) {
           String(result.message || failure.message || ''));
         return;
       }
+      if (failure.code === 'vibe_agent_missing') {
+        nvpOpenVibeAgentMissingDialog(
+          String(result.message || failure.message || ''));
+        return;
+      }
       toast(bt(result && result.message) || tr('Gestartet'));
       NV.render();
     }).catch(function (error) {
@@ -659,6 +664,8 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       "Sandbox nicht startbar": "Sandbox cannot start",
       "Sandbox für dieses Projekt deaktivieren": "Disable sandbox for this project",
       "Sandbox ausgeschaltet": "Sandbox disabled",
+      "Vibe-Agent fehlt": "Vibe agent missing",
+      "Agentenverwaltung öffnen": "Open agent management",
       "Erlaubt: Lesen im Projekt und Schreiben in freigegebenen Verzeichnissen.": "Allowed: reading in the project and writing in permitted directories.",
       "Verboten: Zugriffe außerhalb des Projekts und ungewollte Netzwerkzugriffe.": "Forbidden: access outside the project and unintended network access.",
       "Schreibverzeichnisse: {{dirs}}": "Write directories: {{dirs}}",
@@ -762,6 +769,8 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       "Sandbox nicht startbar": "Sandbox nicht startbar",
       "Sandbox für dieses Projekt deaktivieren": "Sandbox für dieses Projekt deaktivieren",
       "Sandbox ausgeschaltet": "Sandbox ausgeschaltet",
+      "Vibe-Agent fehlt": "Vibe-Agent fehlt",
+      "Agentenverwaltung öffnen": "Agentenverwaltung öffnen",
       "Erlaubt: Lesen im Projekt und Schreiben in freigegebenen Verzeichnissen.": "Erlaubt: Lesen im Projekt und Schreiben in freigegebenen Verzeichnissen.",
       "Verboten: Zugriffe außerhalb des Projekts und ungewollte Netzwerkzugriffe.": "Verboten: Zugriffe außerhalb des Projekts und ungewollte Netzwerkzugriffe.",
       "Schreibverzeichnisse: {{dirs}}": "Schreibverzeichnisse: {{dirs}}",

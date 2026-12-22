@@ -3614,6 +3614,29 @@
    ],
    "datum": "2026-12-20",
    "grund": "GH-375 (Optionale Pruefungen nicht als Problem zaehlen): bin/web/nova-setup.js zaehlt in der Systemcheck-Zusammenfassung nur fehlgeschlagene Pflichtzeilen als Aufmerksamkeit und zeigt bei nur optionalen Fehlschlaegen 'Alles Wichtige ist bereit' (EN 'Everything important is ready'); fehlgeschlagene optionale Zeilen erhalten statt '!' eine Warnmarke 'i' mit sichtbarem Hinweis-Tag, behalten Hinweis und kopierbare Abhilfe sowie data-nv-ok true/false. bin/web/nova.css faerbt optionale Hinweiszeilen warnend ein. bin/web/nova-evals.js zeigt fuer optionale Doctor-Fehlschlaege in der Umgebungsansicht eine HINW/HINT-Marke statt FEHL. src/vibe/vibe_cli.py gibt bei vibe doctor fuer fehlgeschlagene optionale Eintraege HINW in Warnfarbe statt FEHL aus. docs/handbuch.md beschreibt die getrennte Zaehlung und Hinweisdarstellung; docs/features/GH-375.md haelt Ergebnis und Verifikation fest. Groesse und SHA-256 der vier geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-408",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "bin/web/nova-project-core.js",
+    "bin/web/nova-project.js",
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_web.py",
+    "tests/browser/test_setup_ui.py",
+    "tests/browser/test_setup_vibe_agent_ui.py",
+    "tests/browser/test_guides_ui.py",
+    "tests/browser/test_project_ui.py",
+    "tests/unit/test_run_control.py",
+    "docs/features/GH-408.md",
+    "docs/features/current/ui-shell.md",
+    "docs/features/current/runs-output.md",
+    "docs/handbuch.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-22",
+   "grund": "GH-408 (Modellanbieter-Fuehrung, Warte-Feedback, fehlende Voraussetzungen): bin/web/nova-setup.js zeigt in den OpenCode-Zustaenden A-F eine Entscheidungshilfe zu Mindestvoraussetzung, Einsteigerweg, Kosten und lokaler Ollama-Option, bestaetigt Spaeter fortsetzen sichtbar und merkt Klicks waehrend laufender Pruefungen, nennt bei fehlenden Modellen das Minimum mit OpenCode-Verweis und listet im Abschluss offene Pflichtschritte mit Meldung und Sprungknopf. src/vibe/vibe_cli.py stellt die stabile Meldung und Erkennung fuer den fehlenden Vibe-Agenten bereit; src/vibe/vibe_web.py ordnet fehlgeschlagene Laeufe ohne Vibe-Agent dem Fehlercode vibe_agent_missing zu. bin/web/nova-project-core.js und bin/web/nova-project.js zeigen dafuer einen Dialog mit Servermeldung und direktem Knopf zur Agentenverwaltung. Dokumentation und Manifest wurden aktualisiert; Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
   }
  ],
  "files": [
@@ -3748,9 +3771,9 @@
    "sha256": "0d2d2bd79f4203c1e689b4551ee168048bb55b4facbab6e581b3508d5835d07a"
   },
   {
-   "bytes": 20256,
+   "bytes": 21781,
    "path": "bin/web/nova-project-core.js",
-   "sha256": "0a461447e60a7be089df0b7b56fd4d22da41d834745d5eaff4e98325181533b5"
+   "sha256": "60de70684ea9ff9c491cbc430cdf5391f61a7562e00c48e00b40cd7e56a68e42"
   },
   {
    "bytes": 8691,
@@ -3773,9 +3796,9 @@
    "sha256": "ca5bd238e8a5918bdede181a30b4522e3e9f5b232429d41cad869fca413a8774"
   },
   {
-   "bytes": 42289,
+   "bytes": 42681,
    "path": "bin/web/nova-project.js",
-   "sha256": "55f3cb3c151a91975b3ba39d13c7a5acdb7e6b5ec29ffd903dc17e79991ce360"
+   "sha256": "85505f6d7e833327811da9eb4337c4753fe47ec7904a8516d7d50a9ab65f4510"
   },
   {
    "bytes": 44669,
@@ -3798,9 +3821,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 273424,
+   "bytes": 282691,
    "path": "bin/web/nova-setup.js",
-   "sha256": "2d484abecf76a569ad0b0044afacf874efbac8a267b9d5fe25989a4833466057"
+   "sha256": "4099cb1a8a4988a4b0a40a93d0520d020f4ff47ff0a109187a5e7240a82306ee"
   },
   {
    "bytes": 41923,
@@ -3938,9 +3961,9 @@
    "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
   },
   {
-   "bytes": 118366,
+   "bytes": 118871,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "d77e04e9331c36f44388697a4bebb40d656187b789e975e926ee09f531c2d4f9"
+   "sha256": "382ca50668bf1d313cb44cf8b3134703478de234a24551d5841e8492997caa56"
   },
   {
    "bytes": 9915,
@@ -4168,9 +4191,9 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "bytes": 201589,
+   "bytes": 201775,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "ffc9322c672511b1fb7b1d940d03b592d3e881d8680c79bb380831d88fcc6f1e"
+   "sha256": "68f88b50673d820c3d9c29d7943dc4406a8a5b4ff976af3b5b0192e45c45460c"
   },
   {
    "bytes": 359,

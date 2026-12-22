@@ -11,6 +11,7 @@ import base64
 import http.client
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -1836,6 +1837,259 @@ class OpencodeStepUITest(SetupUIBase):
                             "Die Agent-Erklärung ist nicht übersetzt")
         self.assert_no_page_errors()
 
+    def test_decision_help_explains_minimum_beginner_path_costs_and_ollama(self):
+        """Vorbedingung: OpenCode installiert, kein Anbieter verbunden (D).
+
+        Aktion: OpenCode-Schritt in DE und EN öffnen und den Abschnitt
+        „Entscheidungshilfe“ lesen. Erwartung: der sichtbare Abschnitt nennt
+        das Minimum (ein verbundener Anbieter per OAuth oder API-Schlüssel
+        im Tresor, Modellwahl optional), den Einsteigerweg ohne
+        Schlüsselkopieren und ohne Zahlungsdaten zu einem kostenlos
+        markierten Modell, die Kostenlage (Vibe selbst keine
+        Anbieterkosten; Anbieter nach eigenen Preisen; Tabelle mit Preis/
+        Datenbedingungen aus lokalem Katalog ohne Gewähr) sowie Ollama als
+        kostenlose lokale Alternative mit Installations-/Start- und
+        OpenCode-Einrichtungshinweis samt Doku-Link – ohne zu behaupten,
+        Ollama allein schließe den Schritt ab. Fehlerfall: die Hilfe fehlt
+        ganz oder eine der vier Fragen bleibt unbeantwortet.
+        """
+        self.ready_marker.write_text("ready", encoding="utf-8")
+
+        def decision_section(headings):
+            return self.page.evaluate("""(candidates) => {
+              const panel = document.querySelector(
+                "[role='tabpanel'][data-nv-setup-panel]");
+              if (!panel) return null;
+              const wanted = candidates.map((value) =>
+                String(value).toLowerCase());
+              const matches = (node) => {
+                const text = (node.textContent || '').trim().toLowerCase();
+                return wanted.some((candidate) =>
+                  text === candidate || text.startsWith(candidate));
+              };
+              const nodes = Array.from(panel.querySelectorAll(
+                'h1,h2,h3,h4,h5'));
+              let heading = nodes.find(matches);
+              if (!heading) {
+                const any = Array.from(panel.querySelectorAll('*'));
+                heading = any.find(matches);
+              }
+              if (!heading) return null;
+              let container = heading.closest(
+                '[data-nv-opencode-decision-aid],[data-nv-decision-aid],'
+                + '[data-nv-opencode-decision-help],[class*="decision-aid"],'
+                + '[class*="decision-help"],[class*="decisionaid"]');
+              if (!container) {
+                let node = heading.parentElement;
+                while (node && node !== panel) {
+                  if (node.querySelectorAll('p,li').length >= 3) {
+                    container = node;
+                    break;
+                  }
+                  node = node.parentElement;
+                }
+              }
+              if (!container || container === panel) container = panel;
+              return {
+                text: container.innerText || '',
+                links: Array.from(container.querySelectorAll('a'))
+                  .map((node) => node.href || ''),
+              };
+            }""", headings)
+
+        expectations = {
+            "de": {
+                "headings": ["Entscheidungshilfe"],
+                "no_copy": ["ohne schlüsselkopieren",
+                            "ohne schlüssel zu kopieren",
+                            "keinen schlüssel kopieren",
+                            "kein schlüsselkopieren"],
+                "payment": ["zahlungsdaten", "zahlungsinformationen",
+                            "kreditkartendaten", "ohne zahlung",
+                            "ohne bezahlung", "ohne zahlungs"],
+                "free_model": ["kostenlos markiert", "als kostenlos",
+                               "kostenloses modell", "kostenlos markiertes"],
+                "no_provider_costs": ["keine anbieterkosten",
+                                       "keine kosten beim anbieter",
+                                       "keine kosten bei deinem anbieter",
+                                       "verursacht keine kosten",
+                                       "fallen keine kosten beim anbieter an"],
+                "own_prices": [r"anbieter.*eigenen preisen",
+                               r"anbieter.*eigene",
+                               r"nach den preisen des anbieters",
+                               r"preisen des anbieters"],
+                "local_catalog": ["lokalen katalog", "lokalem katalog",
+                                  "lokaler katalog"],
+                "no_guarantee": ["ohne gewähr", "ohne garantie"],
+                "ollama_setup": [r"opencode-einrichtung", r"einrichtung in opencode",
+                                 r"opencode.*einricht", r"in opencode einrichten"],
+                "still_needs": ["trotzdem einen verbundenen anbieter",
+                                "weiterhin einen verbundenen anbieter",
+                                "dieser schritt braucht trotzdem",
+                                "benötigt trotzdem einen verbundenen anbieter",
+                                "brauchst du trotzdem einen verbundenen anbieter"],
+                "promises": [r"ollama allein (genügt|reicht|schließt|erfüllt)",
+                             r"allein mit ollama (genügt|reicht|fertig)"],
+            },
+            "en": {
+                "headings": ["Decision aid", "Decision help",
+                             "Choosing a provider", "Decision assistance"],
+                "no_copy": ["without copying a key",
+                            "without having to copy a key",
+                            "without key copying", "no key copying"],
+                "payment": ["payment details", "billing details",
+                            "payment information", "without payment",
+                            "no payment details", "without billing"],
+                "free_model": ["marked free", "marked as free",
+                               "free model", "free of charge model"],
+                "no_provider_costs": ["no provider costs",
+                                       "no provider charges",
+                                       "cause no provider costs",
+                                       "does not cause costs",
+                                       "no costs with your provider"],
+                "own_prices": [r"providers?.*own prices", r"provider.*pricing",
+                               r"charged by the provider", r"provider.*their own rates"],
+                "local_catalog": ["local catalog", "local catalogue"],
+                "no_guarantee": ["without guarantee", "no guarantee"],
+                "ollama_setup": [r"set up in opencode", r"setup in opencode",
+                                 r"configured in opencode", r"opencode setup"],
+                "still_needs": ["still needs a connected provider",
+                                "still requires a connected provider",
+                                "still need a connected provider",
+                                "this step still needs"],
+                "promises": [r"ollama alone (is enough|completes|finishes|satisfies)",
+                             r"ollama by itself (is enough|completes|finishes)"],
+            },
+        }
+
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                expected = expectations[language]
+                self.post_language(language)
+                self.open_setup()
+                self.select_step("opencode")
+                self.wait_until(
+                    lambda: decision_section(expected["headings"]) is not None,
+                    timeout=15,
+                    message="Im OpenCode-Schritt fehlt in " + language
+                            + " der sichtbare Abschnitt Entscheidungshilfe")
+                section = decision_section(expected["headings"])
+                text = section["text"] or ""
+                lowered = text.lower()
+                self.assertGreater(
+                    len(text.strip()), 200,
+                    "Die Entscheidungshilfe ist zu knapp in " + language
+                    + ": " + repr(text[:300]))
+
+                def assert_any(phrases, label, regex=False):
+                    if regex:
+                        found = any(re.search(pattern, lowered)
+                                    for pattern in phrases)
+                    else:
+                        found = any(phrase in lowered for phrase in phrases)
+                    self.assertTrue(
+                        found,
+                        "Die Entscheidungshilfe (" + language + ") nennt "
+                        + label + " nicht. Erwartete Formulierung (eine von): "
+                        + repr(phrases) + "; Abschnitt: " + repr(text[:600]))
+
+                # (a) Minimum: verbundener Anbieter, OAuth oder Tresor-
+                # schlüssel genügt, Modellwahl optional. Die Kernphrase
+                # „mindestens“ gilt nur für die deutsche Fassung; die
+                # englische nennt das Minimum als „at least one connected
+                # provider“.
+                if language == "de":
+                    self.assertIn("mindestens", lowered,
+                                  "Das Minimum wird nicht als solches benannt")
+                else:
+                    self.assertIn("at least one connected provider", lowered,
+                                  "The minimum is not named as such in English")
+                self.assertTrue(
+                    "verbundener anbieter" in lowered
+                    or "verbundenen anbieter" in lowered
+                    or "connected provider" in lowered,
+                    "Der verbundene Anbieter als Minimum fehlt: " + repr(text[:600]))
+                self.assertIn("oauth", lowered,
+                              "OAuth als Zugangsweg fehlt in " + language)
+                self.assertTrue(
+                    ("api-schlüssel" in lowered or "api key" in lowered)
+                    and ("tresor" in lowered or "vault" in lowered),
+                    "API-Schlüssel im Tresor fehlt in " + language
+                    + ": " + repr(text[:600]))
+                self.assertIn(
+                    "optional", lowered,
+                    "Die Modellwahl wird nicht als optional benannt")
+                self.assertTrue(
+                    "modellwahl" in lowered or "model choice" in lowered
+                    or "choosing a model" in lowered or "modellauswahl" in lowered
+                    or "model selection" in lowered,
+                    "Die optionale Modellwahl fehlt in " + language)
+
+                # (b) Einsteigerweg: OAuth ohne Schlüsselkopieren, freies
+                # Modell ohne Zahlungsdaten.
+                assert_any(expected["no_copy"],
+                           "den Einsteigerweg ohne Schlüsselkopieren")
+                assert_any(expected["payment"],
+                           "das freie Modell ohne Zahlungsdaten")
+                assert_any(expected["free_model"],
+                           "das als kostenlos markierte Modell")
+
+                # (c) Kosten: die Anbieter rechnen ab, die Tabelle zeigt
+                # Preis und Datenbedingungen ohne Gewähr.
+                assert_any(expected["no_provider_costs"],
+                           "dass Vibe keine Anbieterkosten verursacht")
+                assert_any(expected["own_prices"],
+                           "die Preise der Anbieter", regex=True)
+                self.assertTrue(
+                    "tabelle" in lowered or "table" in lowered,
+                    "Die Modelltabelle wird nicht erwähnt")
+                self.assertTrue(
+                    "preis" in lowered or "price" in lowered,
+                    "Der Preis in der Tabelle wird nicht erwähnt")
+                self.assertTrue(
+                    "datenbedingungen" in lowered or "data terms" in lowered,
+                    "Die Datenbedingungen werden nicht erwähnt")
+                assert_any(expected["local_catalog"],
+                           "den lokalen Katalog der Tabelle")
+                assert_any(expected["no_guarantee"],
+                           "dass die Tabellenangaben ohne Gewähr sind")
+
+                # (d) Ollama: kostenlos und lokal, aber kein Ersatz für
+                # den verbundenen Anbieter und mit Doku-Link.
+                self.assertIn("ollama", lowered,
+                              "Ollama wird nicht als lokale Alternative genannt")
+                self.assertTrue(
+                    "kostenlos" in lowered or "free" in lowered,
+                    "Ollama wird nicht als kostenlos benannt")
+                self.assertTrue(
+                    "lokal" in lowered or "local" in lowered,
+                    "Ollama wird nicht als lokal benannt")
+                self.assertIn(
+                    "install", lowered,
+                    "Die nötige Installation von Ollama wird nicht genannt")
+                self.assertTrue(
+                    any(word in lowered for word in
+                        ("start", "launch", "gestartet", "ausgeführt", "running")),
+                    "Der nötige Start von Ollama wird nicht genannt: "
+                    + repr(text[:600]))
+                assert_any(expected["ollama_setup"],
+                           "die OpenCode-Einrichtung für Ollama", regex=True)
+                assert_any(expected["still_needs"],
+                           "dass der Schritt trotzdem einen verbundenen "
+                           "Anbieter braucht")
+                for pattern in expected["promises"]:
+                    self.assertIsNone(
+                        re.search(pattern, lowered),
+                        "Die Entscheidungshilfe verspricht, Ollama allein "
+                        "schließe den Schritt ab (" + language + "): "
+                        + repr(text[:600]))
+                self.assertTrue(
+                    any("ollama.com" in (href or "").lower()
+                        for href in section["links"]),
+                    "Der Doku-Link zu Ollama fehlt in der Entscheidungshilfe: "
+                    + repr(section["links"]))
+        self.assert_no_page_errors()
+
     def test_opencode_step_texts_and_layout_in_de_and_en_at_390px(self):
         """Vorbedingung: Viewport 390 x 844 px, DE und EN.
 
@@ -3074,6 +3328,198 @@ class FailedInstallUITest(SetupUIBase):
             prefix_was_used, timeout=10,
             message="Die lokale Variante rief npm nicht mit --prefix auf ein "
                     ".local-Verzeichnis auf")
+        self.assert_no_page_errors()
+
+
+class FinishMissingListUITest(SetupUIBase):
+    """Abschlussschritt: offene Pflichtschritte mit direktem Weg dorthin."""
+
+    test_00_fresh_install_redirects_to_setup_only_once = None
+    test_new_project_enables_the_workpackage_option_on_finish = None
+    test_language_switch_changes_visible_texts_and_keeps_progress = None
+    test_no_horizontal_page_scroll_at_390px_in_de_and_en = None
+    test_opencode_version_is_detected_without_access = None
+    test_six_tabs_keyboard_navigation_and_visible_focus = None
+    test_skipped_step_is_visible_and_survives_reload = None
+
+    STEP_NAMES = {
+        "de": {
+            "systemcheck": "Systemcheck",
+            "opencode": "OpenCode",
+            "vibe_agent": "Vibe-Agent",
+            "security": "Sicherheit",
+            "workspace": "Entwicklungsordner",
+        },
+        "en": {
+            "systemcheck": "System check",
+            "opencode": "OpenCode",
+            "vibe_agent": "Vibe agent",
+            "security": "Security",
+            "workspace": "Development folder",
+        },
+    }
+    HEADINGS = {
+        "de": ["Was noch fehlt"],
+        "en": ["What is still missing", "What's missing", "Still missing",
+               "What is missing"],
+    }
+
+    def finish_panel(self):
+        return self.page.locator("[role='tabpanel'][data-nv-setup-panel]")
+
+    def incomplete_required_steps(self, payload):
+        return [
+            step for step in (payload.get("steps") or [])
+            if step.get("id") != "finish"
+            and step.get("state") not in ("done", "skipped")
+        ]
+
+    def open_finish(self, language):
+        self.post_language(language)
+        self.open_setup()
+        self.select_step("finish")
+        self.page.locator("[data-nv-finish]").wait_for(
+            state="visible", timeout=20000)
+
+    def test_finish_lists_open_required_steps_with_jump_controls(self):
+        """Vorbedingung: frische Einrichtung, mehrere Pflichtschritte offen.
+
+        Aktion: Abschlussschritt öffnen, jede fehlende Zeile lesen und ihr
+        Bedienelement auslösen. Erwartung: eine Liste „Was noch fehlt“ mit
+        je offener Zeile (Schrittname, aktuelle Servermeldung aus
+        ``GET /api/setup`` und ein Element im Panel, das genau diesen Tab
+        auswählt); danach über die API alle Pflichtschritte überspringen –
+        der fertige Zustand zeigt dann keine Fehlstellen mehr und bleibt
+        „erledigt“. Fehlerfall: die Liste fehlt, Zeilen mischen
+        Schrittname/Meldung oder der Sprung öffnet einen anderen Schritt.
+        """
+        self.open_finish("de")
+        payload = self.get_setup()
+        missing = self.incomplete_required_steps(payload)
+        self.assertGreaterEqual(
+            len(missing), 2,
+            "Die frische Einrichtung muss offene Pflichtschritte haben: "
+            + repr(payload.get("steps")))
+        self.assertNotIn("finish", [step["id"] for step in missing])
+
+        panel_text = self.finish_panel().inner_text() or ""
+        self.wait_until(
+            lambda: any(heading in (self.finish_panel().inner_text() or "")
+                        for heading in self.HEADINGS["de"]),
+            timeout=15,
+            message="Der Abschlussschritt zeigt keine Liste „Was noch fehlt“: "
+                    + repr(panel_text[:600]))
+
+        def row_message(step):
+            # Die Oberfläche übersetzt Schrittmeldungen über ihre Codes.
+            # Für den Systemcheck ist die übersetzte Fassung („Fehlende
+            # Prüfungen: …“) kürzer als die Servermeldung; beide sind die
+            # aktuelle Meldung des Schritts, also genügt hier der Kern.
+            if str(step.get("code") or "").startswith("systemcheck"):
+                return "Fehlende Prüfungen"
+            return str(step.get("message") or "")
+
+        def row_control(step, click=False):
+            """Element im Finish-Panel, dessen Zeile Name und Meldung trägt."""
+            return self.page.evaluate("""(args) => {
+              const panel = document.querySelector(
+                "[role='tabpanel'][data-nv-setup-panel]");
+              if (!panel) return null;
+              const rows = Array.from(panel.querySelectorAll('li,tr'));
+              let scope = rows.find((row) =>
+                (row.innerText || '').includes(args.name)
+                && (!args.message || (row.innerText || '').includes(args.message)));
+              if (!scope) {
+                const clickables = Array.from(panel.querySelectorAll(
+                  'button,a,[role="button"]'));
+                const hit = clickables.find((node) => {
+                  let current = node;
+                  for (let depth = 0; current && depth < 6; depth += 1) {
+                    const text = current.innerText || '';
+                    if (text.includes(args.name)
+                        && (!args.message || text.includes(args.message))) {
+                      return true;
+                    }
+                    current = current.parentElement;
+                  }
+                  return false;
+                });
+                if (!hit) return null;
+                scope = hit;
+              }
+              const control = scope.matches('button,a,[role="button"]')
+                ? scope
+                : scope.querySelector('button,a,[role="button"]');
+              if (!control) return null;
+              const info = {
+                text: (control.innerText || control.textContent || '').trim(),
+                tag: (control.tagName || '').toLowerCase(),
+                href: control.getAttribute('href') || '',
+                step: control.getAttribute('data-nv-step') || '',
+              };
+              if (args.click) control.click();
+              return info;
+            }""", {
+                "name": self.STEP_NAMES["de"][step["id"]],
+                "message": row_message(step),
+                "click": bool(click),
+            })
+
+        # Jede offene Zeile trägt Schrittname und die aktuelle Meldung.
+        panel_text = self.finish_panel().inner_text() or ""
+        for step in missing:
+            name = self.STEP_NAMES["de"][step["id"]]
+            self.assertIn(name, panel_text,
+                          "Die Fehlstellenliste nennt den Schritt " + name
+                          + " nicht")
+            message = str(step.get("message") or "")
+            if message:
+                self.assertTrue(
+                    message in panel_text
+                    or row_message(step) in panel_text,
+                    "Die Fehlstellenliste zeigt die aktuelle Meldung des "
+                    "Schritts " + name + " nicht: " + repr(message))
+            self.assertIsNotNone(
+                row_control(step),
+                "Die Zeile zu " + name + " hat kein Bedienelement, das "
+                "diesen Schritt öffnet")
+
+        # Das Bedienelement jeder Zeile öffnet genau diesen Tab. Es wird
+        # über seine Zeile gefunden und dort angeklickt (auch wenn alle
+        # Zeilen denselben Knopftext tragen).
+        for step in missing:
+            step_id = step["id"]
+            info = row_control(step, click=True)
+            self.assertIsNotNone(info, "Kein Sprung-Element für " + step_id)
+            self.wait_until(
+                lambda sid=step_id: self.page.locator(
+                    "[role='tab'][data-nv-step='%s'][aria-selected='true']"
+                    % sid).count() > 0,
+                timeout=15,
+                message="Das Element zum Schritt " + step_id
+                        + " öffnete nicht genau diesen Tab")
+            # Zurück zum Abschluss und nächsten offenen Schritt prüfen.
+            self.select_step("finish")
+            self.page.locator("[data-nv-finish]").wait_for(
+                state="visible", timeout=20000)
+
+        # Fertiger Zustand unverändert: keine Fehlstellenliste mehr, der
+        # Abschluss meldet sich als erledigt.
+        for step in payload.get("steps") or []:
+            if step.get("id") == "finish":
+                continue
+            status, body = self.post_setup("skip", step["id"])
+            self.assertEqual(200, status, body)
+        self.wait_server(
+            lambda current: step_state(current, "finish") == "done",
+            timeout=25, message="Der Abschluss wurde nicht erledigt")
+        self.open_finish("de")
+        finished_text = self.finish_panel().inner_text() or ""
+        self.assertNotIn("Was noch fehlt", finished_text,
+                         "Die Fehlstellenliste bleibt im fertigen Zustand")
+        self.assertIn("erledigt", finished_text.lower(),
+                      "Der fertige Abschluss meldet sich nicht erledigt: "
+                      + repr(finished_text[:400]))
         self.assert_no_page_errors()
 
 

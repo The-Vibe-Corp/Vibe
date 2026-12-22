@@ -111,6 +111,8 @@ Rückkehr: Beim Wechsel zurück in den Browser-Tab prüft Vibe den Zustand sofor
 
 Überspringen und Fortsetzen: „Später fortsetzen“ markiert die Karte als wartend auf eine externe Aktion (gespeichert als `waiting` im Setup-Fortschritt `<Daten>/setup.json`) und überlebt Neuladen und Neustart. „Fortsetzen“ entfernt diesen Eintrag wieder. Gespeichert werden nur Zustand und Zeitstempel, keine Zugangsdaten.
 
+Ein Klick auf „Später fortsetzen“ bestätigt sichtbar per Toast und speichert den Zustand `waiting`; die Karte bleibt an Ort und Stelle und behält „Fortsetzen“. Läuft noch eine Prüfung, wird der Klick gemerkt und nach deren Ende ausgeführt, statt still verloren zu gehen; der Klick zeigt sofort einen Toast, dass die Aktion gleich folgt.
+
 Grenzen: Vibe öffnet Links der Übergangskarten nur aus der erlaubten Anbieterliste in einem neuen Tab (`rel="noopener noreferrer"`); der Doku-Link im Anbieter-Explorer stammt aus dem lokalen Katalog und wird ausschließlich als https-Ziel angezeigt. Vibe führt keine privilegierten Befehle selbst aus und liest keine Zwischenablage. Die Kartentexte liegen als Datenpakete in `data/guides/<id>.<lang>.json` in Deutsch und Englisch vor und nennen „Stand“ sowie den Hinweis „Die Anbieterseite kann sich ändern.“
 
 ### Die sechs Schritte
@@ -148,6 +150,8 @@ Der Schritt folgt dem tatsächlichen Zustand:
 - **E – kein Modell (entfällt seit GH-339):** Diesen Zustand erzeugt der Schritt nicht mehr; ein verbundener Anbieter führt direkt zu F. Die Modellliste ist optional und standardmäßig eingeklappt („Modelle (optional)“); sie zeigt nur Modelle verbundener Anbieter, fremde Anbieter erscheinen ausgegraut mit Begründung.
 - **F – bereit:** Zusammenfassung, „Anmeldung prüfen“ (ohne Modellaufruf) und optional „Testanfrage senden“. Anbieterwechsel und Schlüsselverwaltung bleiben erreichbar, die Modellliste ist eingeklappt. Die Testanfrage nennt vorher Anbieter und mögliche Kosten und startet nur nach Zustimmung.
 
+In allen Zuständen A–F bleibt eine Entscheidungshilfe sichtbar. Sie nennt das Minimum (mindestens ein verbundener Anbieter per OAuth-Anmeldung oder API-Schlüssel im Tresor; die Modellwahl ist optional), den Einsteigerweg (OAuth ohne Schlüsselkopieren; ein als kostenlos markiertes Modell braucht keine Zahlungsdaten), die Kosten (Vibe verursacht keine Anbieterkosten; die Anbieter rechnen nach eigenen Preisen ab; die Modelltabelle zeigt Preis und Datenbedingungen aus dem lokalen Katalog ohne Gewähr) und die kostenlose lokale Option Ollama (kostenlos und lokal, erfordert Installation, Start und Einrichtung in OpenCode, ersetzt aber keinen verbundenen Anbieter). Ein Link führt zur Ollama-Dokumentation.
+
 Fehlermeldungen von OpenCode oder `npm` stehen im Original unter „Originalmeldung"; darüber erklärt eine übersetzte Zeile den Fehler. Anbieternamen und Modell-IDs werden nie übersetzt.
 
 ### OpenCode installieren
@@ -156,7 +160,7 @@ OpenCode wird über `npm install -g @opencode/cli` installiert; ohne Systemrecht
 
 ### Vibe-Agent
 
-Der Schritt legt den zentralen Vibe-Agenten an, der für alle Projekte arbeitet. Die Oberfläche ordnet Name, Modellauswahl und Prompt: Zuerst den Namen eingeben, dann eines der nutzbaren Modelle wählen, danach den Prompt prüfen. Nach der Modellwahl füllt der Assistent einen editierbaren Standard-Prompt vor; es wird kein Modell aufgerufen, um ihn zu erzeugen. Nur nutzbare Modelle erscheinen als Knöpfe; fehlt ein nutzbares Modell, verweist der Schritt auf Schritt 2.
+Der Schritt legt den zentralen Vibe-Agenten an, der für alle Projekte arbeitet. Die Oberfläche ordnet Name, Modellauswahl und Prompt: Zuerst den Namen eingeben, dann eines der nutzbaren Modelle wählen, danach den Prompt prüfen. Nach der Modellwahl füllt der Assistent einen editierbaren Standard-Prompt vor; es wird kein Modell aufgerufen, um ihn zu erzeugen. Nur nutzbare Modelle erscheinen als Knöpfe; fehlt ein nutzbares Modell, verweist der Schritt auf Schritt 2 und nennt das Minimum: „Keine nutzbaren Modelle. Richte zuerst den OpenCode-Schritt ein – mindestens ein verbundener Anbieter.“
 
 Technische Angaben setzt Vibe fest und zeigt sie nicht als Optionen: Der Agent wird als primärer Agent (`mode: primary`) mit vollem Schreib- und Shell-Recht und vollständiger Subagenten-Freigabe (`subagent * allow`) angelegt und erhält die Rolle `vibe`. Der Schritt ist Pflicht; erst ein globaler Agent mit Rolle `vibe` und Modell gilt als erledigt. `GET`/`POST /api/setup/vibe_agent` liefern Status und nutzbare Modelle und prüfen Name, Modell und vorhandene Namen vor dem Schreiben; `POST /api/setup` kann den Schritt für Skripte weiterhin überspringen.
 
@@ -188,7 +192,7 @@ Der Schritt bindet die Ordner ein, in denen deine Git-Projekte liegen. Er nennt 
 
 ### Fertig: die nächsten Schritte
 
-Der Abschluss „Fertig“ ist erledigt, sobald die fünf Pflichtschritte erledigt oder übersprungen sind. Darunter stehen die optionalen nächsten Schritte als vier Knöpfe: „Erstes Projekt“, „Erstes Arbeitspaket“, „Erste Agenten“ und „Erstes Team“. Jeder Knopf startet eine eigene geführte Tour durch die jeweilige Ansicht. „Erstes Arbeitspaket“ ist erst bedienbar, wenn ein Projekt vorhanden ist; der Knopf nennt den Grund in seinem Titel. Die Touren sind reine Oberflächenhilfen: Sie senden keine Anfrage, schreiben nichts und starten keinen Lauf. Ein Sprachwechsel baut ihre Texte neu auf.
+Der Abschluss „Fertig“ ist erledigt, sobald die fünf Pflichtschritte erledigt oder übersprungen sind. Solange Pflichtschritte offen sind, listet der Abschluss jeden offenen Schritt mit Name, aktueller Meldung und dem Knopf „Schritt öffnen“ auf, der direkt in den jeweiligen Schritt springt. Darunter stehen die optionalen nächsten Schritte als vier Knöpfe: „Erstes Projekt“, „Erstes Arbeitspaket“, „Erste Agenten“ und „Erstes Team“. Jeder Knopf startet eine eigene geführte Tour durch die jeweilige Ansicht. „Erstes Arbeitspaket“ ist erst bedienbar, wenn ein Projekt vorhanden ist; der Knopf nennt den Grund in seinem Titel. Die Touren sind reine Oberflächenhilfen: Sie senden keine Anfrage, schreiben nichts und starten keinen Lauf. Ein Sprachwechsel baut ihre Texte neu auf.
 
 Darunter steht „Demo ansehen“ mit einer Erklärung: Der Knopf legt das schreibgeschützte Demo-Projekt an oder öffnet es und startet sofort die geführte Demo-Tour – ein zusätzlicher Klick auf „Tour starten“ ist nicht nötig.
 
@@ -198,7 +202,7 @@ Sobald ein Projekt vorhanden ist, erscheint im selben Abschlussschritt das Arbei
 
 ### Run starten und Ausgabe
 
-Ein Lauf startet in der Projektansicht über „Run starten“, nicht im Einrichtungsassistenten. Voraussetzung ist, dass OpenCode bereit ist und mindestens ein Projekt existiert. Ist die Verifikation nicht konfiguriert, startet der Run nicht: Die Meldung nennt `VERIFY_PACKAGE`/`VERIFY_FULL` in `.vibe/project.env` und verlinkt auf die Projekteinstellungen. Nach dem Start öffnet sich das Register „Ausgabe“ mit dem Live-Log und einer Erklärung der drei Phasen: Run (der Agent bearbeitet das Paket), Verifikation (die Prüfungen laufen gegen das Ergebnis) und Integration (Merge oder Pull Request).
+Ein Lauf startet in der Projektansicht über „Run starten“, nicht im Einrichtungsassistenten. Voraussetzung ist, dass OpenCode bereit ist und mindestens ein Projekt existiert. Ist die Verifikation nicht konfiguriert, startet der Run nicht: Die Meldung nennt `VERIFY_PACKAGE`/`VERIFY_FULL` in `.vibe/project.env` und verlinkt auf die Projekteinstellungen. Fehlt ein Agent mit der Rolle `vibe`, öffnet sich ein Dialog mit der Servermeldung und dem Knopf „Agentenverwaltung öffnen“; ein Klick führt direkt zur Agentenverwaltung (`#/agents`), „Abbrechen“ schließt den Dialog ohne Änderung. Nach dem Start öffnet sich das Register „Ausgabe“ mit dem Live-Log und einer Erklärung der drei Phasen: Run (der Agent bearbeitet das Paket), Verifikation (die Prüfungen laufen gegen das Ergebnis) und Integration (Merge oder Pull Request).
 
 ## Demo-Projekt
 

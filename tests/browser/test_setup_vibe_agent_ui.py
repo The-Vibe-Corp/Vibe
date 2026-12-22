@@ -287,6 +287,63 @@ class VibeAgentPanelUITest(_VibeAgentSetupBase):
                          "erneut")
         self.assert_no_page_errors()
 
+    def test_no_usable_models_names_the_minimum_and_keeps_the_opencode_link(self):
+        """Vorbedingung: kein verbundener Anbieter, daher keine Modelle.
+
+        Aktion: Vibe-Agent-Schritt in DE und EN öffnen und dem Link zum
+        OpenCode-Schritt folgen. Erwartung: die „Keine nutzbaren
+        Modelle“-Meldung nennt das konkrete Minimum (mindestens ein
+        verbundener Anbieter im OpenCode-Schritt) und behält den Link zum
+        OpenCode-Schritt, der diesen Tab öffnet. Fehlerfall: die Meldung
+        bleibt bei der allgemeinen Aufforderung stehen oder der Link wird
+        durch die neue Formulierung verdrängt.
+        """
+        expectations = {
+            "de": ("Keine nutzbaren Modelle",
+                   "mindestens ein verbundener anbieter"),
+            "en": ("No usable models",
+                   "at least one connected provider"),
+        }
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                # Kein ready/auth-Marker: kein Anbieter ist verbunden.
+                self.open_vibe_agent_step(language)
+                no_models = self.page.locator(
+                    "[data-nv-vibe-agent-no-models]")
+                no_models.wait_for(state="visible", timeout=20000)
+                text = no_models.inner_text() or ""
+                heading, minimum = expectations[language]
+                self.assertIn(heading, text,
+                              "Die Keine-Modelle-Meldung fehlt in " + language)
+                self.assertIn(
+                    minimum, text.lower(),
+                    "Die Meldung nennt das konkrete Minimum in " + language
+                    + " nicht: " + repr(text))
+                self.assertIn(
+                    "opencode", text.lower(),
+                    "Die Meldung nennt den OpenCode-Schritt in " + language
+                    + " nicht: " + repr(text))
+
+                models_block = self.page.locator(
+                    "[data-nv-vibe-agent-models]")
+                link = models_block.locator("a[href='#/setup/opencode']")
+                if link.count() == 0:
+                    link = models_block.locator("a").filter(
+                        has_text="OpenCode")
+                self.assertGreaterEqual(link.count(), 1,
+                                        "Der Link zum OpenCode-Schritt fehlt")
+                self.assertEqual(
+                    "#/setup/opencode",
+                    (link.first.get_attribute("href") or "").strip())
+                link.first.click()
+                self.wait_until(
+                    lambda: self.page.locator(
+                        "[role='tab'][data-nv-step='opencode']"
+                        "[aria-selected='true']").count() > 0,
+                    timeout=15,
+                    message="Der Link öffnete den OpenCode-Tab nicht")
+        self.assert_no_page_errors()
+
     def test_panel_texts_switch_between_german_and_english(self):
         """Vorbedingung: 390 x 844 px, DE und EN, nutzbares Modell.
 

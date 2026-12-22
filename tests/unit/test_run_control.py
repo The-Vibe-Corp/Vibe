@@ -4525,6 +4525,33 @@ class WebRunApiTest(unittest.TestCase):
         self.assertEqual([], self.new_sessions(),
                          "Bei nicht startbarer Sandbox wurde ein Lauf gestartet")
 
+    def test_api_run_without_vibe_agent_reports_a_stable_code(self):
+        """Vorbedingung: kein Agent mit Rolle ``vibe`` (und kein
+        gespeicherter/fallbackfähiger Agent: ``AGENT=`` entfernt).
+
+        Aktion: POST ``/api/run`` mit ``{"name": "proj"}``.
+        Erwartung: HTTP 400, ``ok:false``, die Servermeldung zum fehlenden
+        Vibe-Agenten und ``error.code`` ``vibe_agent_missing`` – stabil wie
+        ``sandbox_not_startable``, damit die Projektansicht daraus einen
+        Dialog mit Weg zur Agentenverwaltung öffnen kann; es startet kein
+        Lauf. Fehlerfall: nur die freie Meldung ohne Code (die Oberfläche
+        kann sie nicht sicher erkennen) oder ein gestarteter Lauf.
+        """
+        self._write_project_env_without_verify("AGENT")
+
+        status, body = self.request("POST", "/api/run", {"name": "proj"})
+
+        self.assertEqual(400, status, body)
+        data = json.loads(body)
+        self.assertFalse(data.get("ok"), data)
+        error = data.get("error") or {}
+        self.assertEqual("vibe_agent_missing", error.get("code"), body)
+        message = str(data.get("message") or "")
+        self.assertIn("Vibe-Agent", message, body)
+        self.assertEqual(message, error.get("message"), body)
+        self.assertEqual([], self.new_sessions(),
+                         "Ohne Vibe-Agent wurde ein Lauf gestartet")
+
 
 if __name__ == "__main__":
     unittest.main()
