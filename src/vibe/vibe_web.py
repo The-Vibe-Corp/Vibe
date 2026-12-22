@@ -3622,7 +3622,13 @@ class H(BaseHTTPRequestHandler):
         if vibe_demo.is_demo_project(name):
             return demo_refusal(vibe_demo.READ_ONLY_MESSAGE)
         known(name)
-        ok, msg = vibe_services.capture(vibe.cmd_init, name, body.get("type") or None)
+        typ = body.get("type") or None
+        if typ is not None:
+            typ = str(typ)
+            if typ not in vibe.types() and typ != vibe.ptype(name):
+                msg = f"Unbekannter Typ '{typ}'. Vorhanden: {', '.join(vibe.types())}"
+                return False, msg, {"error": {"code": "type_unknown", "message": msg}}
+        ok, msg = vibe_services.capture(vibe.cmd_init, name, typ)
         return ok, msg, {}
 
     def _post_steer(self, body):

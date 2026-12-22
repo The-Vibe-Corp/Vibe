@@ -1128,12 +1128,22 @@ def cmd_init(name, typ=None, out=None):
     vibe_paths.current()
     out = out or sys.stdout
     p = ppath(name)
-    typ = typ or ptype(name)
-    if typ not in types():
-        typ = "generic"
-    created = copy_tree(
-        os.path.join(vibe_paths.current().templates, "common"), p, name
-    ) + copy_tree(os.path.join(vibe_paths.current().templates, typ), p, name)
+    stored_type = ptype(name)
+    available = types()
+    if not typ:
+        typ = stored_type
+    elif typ not in available and typ != stored_type:
+        sys.exit(f"Unbekannter Typ '{typ}'. Vorhanden: {', '.join(available)}")
+    templates = vibe_paths.current().templates
+    created = copy_tree(os.path.join(templates, "common"), p, name)
+    if typ in available:
+        created += copy_tree(os.path.join(templates, typ), p, name)
+        env_path = os.path.join(p, ".vibe", "project.env")
+        if os.path.isfile(env_path):
+            if vibe_storage.read_env_file(env_path).get("TYPE") != typ:
+                # Ein Typwechsel wird in der bestehenden project.env persistiert;
+                # copy_tree überschreibt vorhandene Dateien bewusst nicht.
+                set_env_values(name, {"TYPE": typ}, quote=False)
     gitignore = ensure_gitignore(p)
     apply_sandbox_default(p)
     print(
