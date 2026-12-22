@@ -968,6 +968,88 @@ class ProjectHeroTest(AP22ProjectBrowserTest):
         self.assert_clean_page()
 
 
+    def test_missing_vibe_agent_dialog_links_to_agent_management(self):
+        """Vorbedingung: deutsches UI, ``/api/run`` antwortet mit
+        ``vibe_agent_missing`` und der Servermeldung zum fehlenden
+        Vibe-Agenten (``/api/run-state`` läuft echt gegen den Testserver).
+
+        Aktion: „Arbeit starten“ klicken, im Fehlerdialog den Hauptknopf
+        „Agentenverwaltung öffnen“ klicken. Erwartung: Ein Dialog zeigt
+        die unveränderte Servermeldung und hat einen Primärknopf mit
+        exakt dieser Beschriftung; der Klick navigiert zur Agenten-
+        verwaltung (``#/agents``). Fehlerfall: nur ein Toast ohne
+        Werkzeugweg oder der Knopf führt nicht zur Agentenverwaltung.
+        """
+        self.post_language("de")
+        server_message = (
+            "Kein Vibe-Agent definiert. In der Agentenverwaltung muss ein "
+            "Agent die Rolle 'vibe' erhalten.")
+
+        def run_handler(route, request):
+            url = (request.url or "").split("?", 1)[0]
+            if request.method == "POST" and url.endswith("/api/run"):
+                route.fulfill(
+                    status=400, content_type="application/json",
+                    body=json.dumps({
+                        "ok": False, "message": server_message,
+                        "error": {"code": "vibe_agent_missing",
+                                  "message": server_message},
+                    }, ensure_ascii=False))
+            else:
+                route.continue_()
+
+        def visible_dialog():
+            for selector in ("dialog[open]", "[role='dialog']",
+                             "[data-nv-sandbox-dialog]",
+                             "[data-nv-vibe-agent-dialog]"):
+                candidates = self.page.locator(selector)
+                for index in range(candidates.count()):
+                    node = candidates.nth(index)
+                    if node.is_visible():
+                        return node
+            return None
+
+        self.open_project()
+        self.page.route("**/api/run*", run_handler)
+        run_button = self.page.locator("[data-nv-action='run']").first
+        self.wait_until(
+            lambda: not run_button.is_disabled(),
+            message="Der Knopf „Arbeit starten“ bleibt gesperrt")
+        run_button.click()
+        self.wait_until(
+            lambda: visible_dialog() is not None,
+            timeout=15,
+            message="Kein Fehlerdialog nach vibe_agent_missing")
+        dialog = visible_dialog()
+        dialog_text = dialog.inner_text() or ""
+        self.assertIn(server_message, dialog_text,
+                      "Der Dialog zeigt die Servermeldung nicht: "
+                      + repr(dialog_text))
+        main_button = dialog.locator("button").filter(
+            has_text="Agentenverwaltung öffnen")
+        self.assertEqual(
+            1, main_button.count(),
+            "Der Hauptknopf „Agentenverwaltung öffnen“ fehlt im Dialog: "
+            + repr(dialog_text))
+        self.assertEqual(
+            "Agentenverwaltung öffnen",
+            (main_button.first.inner_text() or "").strip(),
+            "Der Hauptknopf trägt nicht die exakte Beschriftung")
+        self.assertIn(
+            "nv-primary",
+            main_button.first.get_attribute("class") or "",
+            "Der Knopf zur Agentenverwaltung ist kein Primärknopf")
+        main_button.first.click()
+        self.wait_until(
+            lambda: (self.page.evaluate("() => location.hash")
+                     == "#/agents"),
+            timeout=15,
+            message="Der Knopf führte nicht zur Agentenverwaltung "
+                    "(#/agents), Hash="
+                    + repr(self.page.evaluate("() => location.hash")))
+        self.assert_clean_page()
+
+
 class ProjectTabsTest(AP22ProjectBrowserTest):
     def test_tabs_switch_panels_and_expose_aria(self):
         """Vorbedingung: Projektansicht geöffnet.

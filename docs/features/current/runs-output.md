@@ -49,6 +49,14 @@ A run executes a work package through the selected harness in tmux and is record
   stops only the selected Vibe-managed session, or the latest live run.
 - `vibe pause <project> on` writes `<runtime>/<run-key>.pause-after`. The runner
   finishes the current package and starts no new one; the marker is one-shot.
+- If `POST /api/run` fails because no agent holds the `vibe` role, the response
+  is HTTP 400 with `error.code = "vibe_agent_missing"` and the unchanged CLI
+  message *Kein Vibe-Agent definiert. In der Agentenverwaltung muss ein Agent
+  die Rolle 'vibe' erhalten.* (detected by
+  `vibe_cli.is_vibe_agent_missing_message`). The project hero opens a dialog
+  showing that message with a primary *Agentenverwaltung öffnen* / *Open agent
+  management* button that navigates to `#/agents`; *Abbrechen* closes it
+  without changing anything (`GH-408`).
 
 ## Recovery, limits, and resume
 

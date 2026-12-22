@@ -3538,6 +3538,10 @@ class H(BaseHTTPRequestHandler):
             return False, msg, {
                 "error": {"code": "sandbox_not_startable", "message": msg}
             }
+        if not ok and vibe_cli.is_vibe_agent_missing_message(msg):
+            return False, msg, {
+                "error": {"code": "vibe_agent_missing", "message": msg}
+            }
         return ok, msg, {}
 
     def _post_stop(self, body):

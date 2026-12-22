@@ -845,6 +845,93 @@ class GuideCardTests(_GuidesUIBase):
                          "Der übersprungene Zustand blieb nach resume erhalten")
         self.assert_no_page_errors()
 
+    def toast_text(self):
+        toasts = self.page.locator("#nv-toasts")
+        if toasts.count() == 0:
+            return ""
+        return toasts.first.inner_text() or ""
+
+    def test_continue_later_shows_toast_confirmation_in_de_and_en(self):
+        """Clicking Continue later confirms visibly in both languages.
+
+        Precondition: provider card open in state D. Action: click
+        „Später fortsetzen“/„Continue later“. Expectation: a toast
+        confirmation (in addition to the existing collapse into the
+        waiting state) appears and the card collapses as before. Failure:
+        the click only changes the internal state with no visible
+        confirmation, as in the reported observation.
+        """
+        phrases = {
+            "de": ("später fortsetzen", "später fortgesetzt", "wartet",
+                   "pausiert", "zurückgestellt", "auf später", "gespeichert"),
+            "en": ("continue later", "waiting", "paused", "postponed",
+                   "saved for later"),
+        }
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                self.post_language(language)
+                mocks = self.mocks(lang=language, opencode_state="D")
+                card = self.open_provider_card(mocks)
+                card.locator("[data-nv-guide-skip]").click()
+                self.wait_until(
+                    lambda: any(phrase in self.toast_text().lower()
+                                for phrase in phrases[language]),
+                    timeout=12,
+                    message="Kein Toast als Bestätigung für Continue later "
+                            "in " + language + ": " + repr(self.toast_text()))
+                self.wait_until(
+                    lambda: not self.visible_big_guide_parts(),
+                    timeout=12,
+                    message="Die Karte klappte nach Continue later nicht ein")
+                self.assert_no_page_errors()
+
+    def test_continue_later_during_running_check_is_not_lost(self):
+        """A Continue-later click during a running check must not vanish.
+
+        Precondition: provider card open against the real (isolated)
+        server; the fake ``opencode auth list`` is delayed by five
+        seconds, so a manual check stays in flight. Action: start the
+        check, then click „Später fortsetzen“ while it runs. Expectation:
+        visible feedback (toast) or the click is processed afterwards –
+        the card reaches the waiting state instead of the click being
+        silently dropped by the busy guard. Failure: neither a toast nor
+        the waiting state appears within the timeout.
+        """
+        self.post_language("de")
+        card = self.open_provider_card(None)
+        self.addCleanup(
+            lambda: self.auth_delay_marker.unlink(missing_ok=True))
+        self.auth_delay_marker.write_text("5", encoding="utf-8")
+        card.locator("[data-nv-guide-check]").click()
+        self.page.wait_for_timeout(400)
+        skip = self.page.locator(
+            'section[data-nv-guide="provider"] [data-nv-guide-skip]')
+        self.assertGreaterEqual(skip.count(), 1,
+                                "Der Später-fortsetzen-Knopf ist nicht da")
+        skip.first.click()
+
+        later_words = ("später", "wartet", "pausiert", "zurückgestellt",
+                       "gespeichert")
+
+        def feedback_or_processed():
+            toast = self.toast_text().lower()
+            if any(word in toast for word in later_words):
+                return True
+            try:
+                return self.stored_card_state("provider") in WAIT_STATES
+            except Exception:  # noqa: BLE001 - file may not exist yet
+                return False
+
+        self.wait_until(
+            feedback_or_processed,
+            timeout=25,
+            message="Der Klick auf Später fortsetzen ging während der "
+                    "laufenden Prüfung still verloren: toast="
+                    + repr(self.toast_text())
+                    + " stored=" + repr(self.stored_card_state("provider")))
+        self.auth_delay_marker.unlink(missing_ok=True)
+        self.assert_no_page_errors()
+
     def test_done_after_waiting_shows_no_waiting_banner_or_instructions(self):
         """A card parked with Continue later must follow the step status:
         once the external action is done (provider connected), neither the

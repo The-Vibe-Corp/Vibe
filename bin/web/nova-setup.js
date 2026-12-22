@@ -42,7 +42,7 @@ var NV_SETUP_STATE_MESSAGES = {
    Platzhalter aus ``params`` (z. B. ``{{version}}`` oder ``{{count}}``). */
 var NV_SETUP_CODE_MESSAGES = {
   systemcheck_ok: 'Alle benötigten Werkzeuge sind vorhanden.',
-  systemcheck_missing: 'Fehlende Werkzeuge: {{tools}}.',
+  systemcheck_missing: 'Fehlende Prüfungen: {{tools}}.',
   systemcheck_restart: 'Fehlende Prüfungen: {{tools}}. Eine frische Neuprüfung war nicht möglich; starte das Dashboard neu (vibe ui stop und vibe ui start) und prüfe erneut.',
   opencode_unknown_version: 'OpenCode ist installiert; die Version ist unbekannt.',
   opencode_missing: 'OpenCode ist nicht installiert.',
@@ -1521,12 +1521,32 @@ NV.views.setup = function setup(context, token) {
         renderCurrentGuideHost();
         if (focusSecret) focusOpenCodeSecret();
         syncGuidePolling();
+        runPendingGuideAction();
       }
     }
   }
 
+  /* GH-408: Ein Klick während einer laufenden Prüfung darf nicht still
+     verloren gehen. Die Aktion wird gemerkt und nach dem Ende der laufenden
+     Arbeit ausgeführt; der Klick erhält sofort eine sichtbare Rückmeldung. */
+  var pendingGuideAction = null;
+
+  function runPendingGuideAction() {
+    var pending = pendingGuideAction;
+    pendingGuideAction = null;
+    if (!pending || guideBusy || NV.stale(token)) return;
+    guideAction(pending.id, pending.action);
+  }
+
   async function guideAction(id, action) {
-    if (guideBusy || NV.stale(token)) return;
+    if (NV.stale(token)) return;
+    if (guideBusy) {
+      pendingGuideAction = {id: id, action: action};
+      toast(tr(action === 'resume'
+        ? 'Die laufende Prüfung endet gleich; „Fortsetzen“ wird danach ausgeführt.'
+        : 'Die laufende Prüfung endet gleich; „Später fortsetzen“ wird danach ausgeführt.'));
+      return;
+    }
     guideBusy = true;
     try {
       var answer = await api('/api/guides', {guide: id, action: action});
@@ -1535,6 +1555,9 @@ NV.views.setup = function setup(context, token) {
         toast(nvSetupErrorMessage(answer, null, NV_GUIDE_ERRORS, {}));
       } else {
         guideRemaining[id] = '';
+        if (action === 'wait') {
+          toast(tr('Als wartend gespeichert – die Karte bleibt hier und lässt sich mit „Fortsetzen“ wieder öffnen.'));
+        }
         await loadGuides(id);
       }
     } catch (error) {
@@ -1546,6 +1569,7 @@ NV.views.setup = function setup(context, token) {
       if (!NV.stale(token)) {
         renderCurrentGuideHost();
         syncGuidePolling();
+        runPendingGuideAction();
       }
     }
   }
@@ -2389,6 +2413,25 @@ NV.views.setup = function setup(context, token) {
       function () { testConsentOpen = false; renderOpenCodePanel(); });
   }
 
+  /* GH-408: Entscheidungshilfe für den OpenCode-Schritt. Sie beantwortet
+     die vier Fragen nach Mindestvoraussetzung, Einsteigerweg, Kosten und
+     lokaler Alternative und bleibt in allen Zuständen A–F sichtbar. */
+  function openCodeDecisionAid() {
+    return el('section', {class: 'nv-opencode-section nv-opencode-decision-aid',
+      'data-nv-opencode-decision-aid': ''},
+      el('h3', {}, tr('Entscheidungshilfe')),
+      el('ul', {class: 'nv-opencode-decision-aid-list'},
+        el('li', {}, tr('Minimum: Du brauchst mindestens einen verbundenen Anbieter – per OAuth-Anmeldung oder API-Schlüssel im Tresor. Die Modellwahl ist optional.')),
+        el('li', {}, tr('Einsteiger: Die OAuth-Anmeldung funktioniert ohne Schlüsselkopieren; ein in der Modelltabelle als kostenlos markiertes Modell braucht keine Zahlungsdaten.')),
+        el('li', {}, tr('Kosten: Vibe verursacht keine Anbieterkosten. Die Anbieter berechnen die Nutzung nach eigenen Preisen. Die Modelltabelle zeigt Preis und Datenbedingungen aus dem lokalen Katalog ohne Gewähr.')),
+        el('li', {}, tr('Kostenlos und lokal: Ollama ist kostenlos und lokal. Es erfordert Installation und Start sowie die Einrichtung in OpenCode.')),
+        el('li', {}, tr('Dieser Schritt braucht trotzdem einen verbundenen Anbieter; Ollama ersetzt ihn nicht.')),
+        el('li', {}, el('a', {class: 'nv-opencode-link',
+          'data-nv-opencode-decision-doc': '', href: 'https://docs.ollama.com',
+          target: '_blank', rel: 'noopener noreferrer'},
+          tr('Ollama-Dokumentation')))));
+  }
+
   function openCodeStateBody(data) {
     var overall = String(data.state || '');
     if (overall === 'A') {
@@ -2396,6 +2439,7 @@ NV.views.setup = function setup(context, token) {
         ? data.install : {};
       var aNodes = [
         openCodeBanner('A', tr(NV_OPENCODE_STATE_MESSAGES.A)),
+        openCodeDecisionAid(),
         openCodeInstallSection(data)
       ];
       if (!install.npm) aNodes.push(guideCardNode('packages'));
@@ -2403,7 +2447,8 @@ NV.views.setup = function setup(context, token) {
       return aNodes;
     }
     if (overall === 'B') {
-      var nodes = [openCodeBanner('B', tr(NV_OPENCODE_STATE_MESSAGES.B))];
+      var nodes = [openCodeBanner('B', tr(NV_OPENCODE_STATE_MESSAGES.B)),
+        openCodeDecisionAid()];
       var info = data.opencode && typeof data.opencode === 'object' ? data.opencode : {};
       if (info.message) nodes.push(el('p', {class: 'nv-muted'}, bt(String(info.message))));
       var original = openCodeOriginal('opencode',
@@ -2428,6 +2473,7 @@ NV.views.setup = function setup(context, token) {
     if (overall === 'C') {
       return [
         openCodeBanner('C', tr(NV_OPENCODE_HINT_MESSAGES.version_assumed)),
+        openCodeDecisionAid(),
         openCodeActions(openCodeRefreshButton(), openCodeContinueButton())
       ];
     }
@@ -2435,6 +2481,7 @@ NV.views.setup = function setup(context, token) {
       var providers = openCodeProviderList(data);
       var dNodes = [
         openCodeBanner('D', tr(NV_OPENCODE_STATE_MESSAGES.D)),
+        openCodeDecisionAid(),
         openCodeAssumedHint(data),
         openCodeProviderExplorer(data),
         openCodeProviderCards(providers),
@@ -2452,6 +2499,7 @@ NV.views.setup = function setup(context, token) {
       var eProviders = openCodeProviderList(data);
       return [
         openCodeBanner('E', tr(NV_OPENCODE_STATE_MESSAGES.E)),
+        openCodeDecisionAid(),
         openCodeAssumedHint(data),
         openCodeProviderExplorer(data),
         openCodeProviderCards(eProviders),
@@ -2474,6 +2522,7 @@ NV.views.setup = function setup(context, token) {
             provider: status.access.value
           });
       var fNodes = [
+        openCodeDecisionAid(),
         el('div', {class: 'nv-opencode-ready', 'data-nv-opencode-ready': ''},
           el('p', {class: 'nv-opencode-ready-title'},
             el('span', {class: 'nv-opencode-ready-check',
@@ -3026,7 +3075,7 @@ NV.views.setup = function setup(context, token) {
       if (!agentModels.length) {
         modelsBlock.append(el('p', {class: 'nv-muted',
           'data-nv-vibe-agent-no-models': ''},
-          tr('Keine nutzbaren Modelle. Richte zuerst den OpenCode-Schritt ein.')));
+          tr('Keine nutzbaren Modelle. Richte zuerst den OpenCode-Schritt ein – mindestens ein verbundener Anbieter.')));
         modelsBlock.append(el('a', {class: 'nv-opencode-link',
           href: '#/setup/opencode'}, tr('Zum OpenCode-Schritt')));
       } else {
@@ -4726,7 +4775,49 @@ NV.views.setup = function setup(context, token) {
       button);
   }
 
+  /* GH-408: Offene Pflichtschritte nennen Name, aktuelle Meldung und einen
+     direkten Sprung in den jeweiligen Schritt. Die Ableitung entspricht
+     ``_render_state`` in vibe_setup.py (nicht done/skipped). */
+  function renderFinishMissing() {
+    if (!state || !Array.isArray(state.steps)) return null;
+    var required = ['systemcheck', 'opencode', 'vibe_agent', 'security',
+      'workspace'];
+    var missing = [];
+    required.forEach(function (id) {
+      var step = stepEntry(id);
+      var stepState = String(step.state || 'open');
+      if (stepState !== 'done' && stepState !== 'skipped') missing.push(step);
+    });
+    if (!missing.length) return null;
+    return el('section', {class: 'nv-finish-missing',
+      'data-nv-finish-missing': ''},
+      el('h3', {}, tr('Was noch fehlt')),
+      el('ul', {class: 'nv-finish-missing-list'},
+        missing.map(function (step) {
+          var stepId = String(step.id || '');
+          return el('li', {class: 'nv-finish-missing-row',
+            'data-nv-finish-missing-step': stepId},
+            el('span', {class: 'nv-finish-missing-name'},
+              nvSetupStepName(stepId)),
+            el('span', {class: 'nv-finish-missing-message'},
+              nvSetupMessage(step)),
+            el('button', {class: 'nv-btn nv-secondary', type: 'button',
+              'data-nv-finish-open-step': stepId,
+              on: {click: function () {
+                selectStep(stepId, false, true);
+              }}}, tr('Schritt öffnen')));
+        })));
+  }
+
   function renderFinishPanel() {
+    if (!state || !Array.isArray(state.steps)) {
+      panel.replaceChildren(el('div', {class: 'nv-setup-finish',
+        'data-nv-finish-loading': ''},
+        el('h2', {}, tr('Fertig')),
+        el('p', {class: 'nv-muted', role: 'status'},
+          tr('Lade Einrichtung …'))));
+      return;
+    }
     ensureSelectedProject();
     var entry = stepEntry('finish');
     var project = finishOptionButton('project', 'Erstes Projekt');
@@ -4752,6 +4843,7 @@ NV.views.setup = function setup(context, token) {
           nvSetupStateLabel(entry.state))),
       el('p', {class: 'nv-setup-message',
         'data-nv-finish-message': ''}, nvSetupMessage(entry)),
+      renderFinishMissing(),
       el('p', {class: 'nv-muted nv-setup-hint',
         'data-nv-finish-hint': ''},
         tr('Starte eine der geführten Touren oder lege direkt los.')),
@@ -4956,7 +5048,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'OpenCode ist nicht installiert.': 'OpenCode is not installed.',
       'OpenCode konnte nicht geprüft werden: {{message}}': 'OpenCode could not be checked: {{message}}',
       'Alle benötigten Werkzeuge sind vorhanden.': 'All required tools are available.',
-      'Fehlende Werkzeuge: {{tools}}.': 'Missing tools: {{tools}}.',
+      'Fehlende Prüfungen: {{tools}}.': 'Missing checks: {{tools}}.',
       'Fehlende Prüfungen: {{tools}}. Eine frische Neuprüfung war nicht möglich; starte das Dashboard neu (vibe ui stop und vibe ui start) und prüfe erneut.': 'Missing checks: {{tools}}. A fresh re-check was not possible; restart the dashboard (vibe ui stop and vibe ui start) and check again.',
       'Starte das Dashboard neu (vibe ui stop und vibe ui start) und prüfe erneut.': 'Restart the dashboard (vibe ui stop and vibe ui start) and check again.',
       'Die Sandbox (bubblewrap) ist verfügbar.': 'The sandbox (bubblewrap) is available.',
@@ -5274,10 +5366,23 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Projektleitfaden konnte nicht geladen werden: {{message}}': 'Project guide could not be loaded: {{message}}',
       'Projektleitfaden konnte nicht gespeichert werden: {{message}}': 'Project guide could not be saved: {{message}}',
       'Fertig': 'Finish',
+      'Lade Einrichtung …': 'Loading setup …',
       'Erste Agenten': 'First agents',
       'Erstes Team': 'First team',
       'Zuerst ein Projekt anlegen.': 'Create a project first.',
       'Die Pflichtschritte sind erledigt. Die nächsten Schritte sind optional.': 'The required steps are done. The next steps are optional.',
+      'Was noch fehlt': 'What is still missing',
+      'Schritt öffnen': 'Open step',
+      'Als wartend gespeichert – die Karte bleibt hier und lässt sich mit „Fortsetzen“ wieder öffnen.': 'Saved as waiting – the card stays here and can be reopened with “Resume”.',
+      'Die laufende Prüfung endet gleich; „Später fortsetzen“ wird danach ausgeführt.': 'The running check finishes shortly; “Continue later” will be applied afterwards.',
+      'Die laufende Prüfung endet gleich; „Fortsetzen“ wird danach ausgeführt.': 'The running check finishes shortly; “Resume” will be applied afterwards.',
+      'Entscheidungshilfe': 'Decision aid',
+      'Minimum: Du brauchst mindestens einen verbundenen Anbieter – per OAuth-Anmeldung oder API-Schlüssel im Tresor. Die Modellwahl ist optional.': 'Minimum: You need at least one connected provider – via OAuth sign-in or an API key in the vault. Choosing a model is optional.',
+      'Einsteiger: Die OAuth-Anmeldung funktioniert ohne Schlüsselkopieren; ein in der Modelltabelle als kostenlos markiertes Modell braucht keine Zahlungsdaten.': 'Beginner path: OAuth sign-in works without copying a key; a model marked free in the model table needs no payment details.',
+      'Kosten: Vibe verursacht keine Anbieterkosten. Die Anbieter berechnen die Nutzung nach eigenen Preisen. Die Modelltabelle zeigt Preis und Datenbedingungen aus dem lokalen Katalog ohne Gewähr.': 'Costs: Vibe causes no provider costs. Providers charge for usage according to their own prices. The model table shows price and data terms from the local catalog without guarantee.',
+      'Kostenlos und lokal: Ollama ist kostenlos und lokal. Es erfordert Installation und Start sowie die Einrichtung in OpenCode.': 'Free and local: Ollama is free and local. It requires installation and launch as well as setup in OpenCode.',
+      'Dieser Schritt braucht trotzdem einen verbundenen Anbieter; Ollama ersetzt ihn nicht.': 'This step still needs a connected provider; Ollama does not replace it.',
+      'Ollama-Dokumentation': 'Ollama documentation',
       'Starte eine der geführten Touren oder lege direkt los.': 'Start one of the guided tours or get started directly.',
       'Die Demo zeigt Vibe mit einem schreibgeschützten Beispielprojekt. Der Knopf öffnet das Demo-Projekt und startet direkt die geführte Tour.': 'The demo shows Vibe with a read-only sample project. The button opens the demo project and starts the guided tour right away.',
       'Tutorial schließen': 'Close tutorial',
@@ -5307,7 +5412,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Vibe-Agent anlegen': 'Create vibe agent',
       'Modelle (optional)': 'Models (optional)',
       'Modell auswählen': 'Choose model',
-      'Keine nutzbaren Modelle. Richte zuerst den OpenCode-Schritt ein.': 'No usable models. Set up the OpenCode step first.',
+      'Keine nutzbaren Modelle. Richte zuerst den OpenCode-Schritt ein – mindestens ein verbundener Anbieter.': 'No usable models. Set up the OpenCode step first – at least one connected provider.',
       'Zum OpenCode-Schritt': 'Go to the OpenCode step',
       'Der Vibe-Agent ist der zentrale Agent für alle Projekte. Modus, Rechte und Subagenten-Freigaben setzt Vibe automatisch.': 'The vibe agent is the central agent for all projects. Vibe sets mode, permissions and subagent grants automatically.',
       'Lade Vibe-Agent …': 'Loading vibe agent …',
@@ -5366,7 +5471,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'OpenCode ist nicht installiert.': 'OpenCode ist nicht installiert.',
       'OpenCode konnte nicht geprüft werden: {{message}}': 'OpenCode konnte nicht geprüft werden: {{message}}',
       'Alle benötigten Werkzeuge sind vorhanden.': 'Alle benötigten Werkzeuge sind vorhanden.',
-      'Fehlende Werkzeuge: {{tools}}.': 'Fehlende Werkzeuge: {{tools}}.',
+      'Fehlende Prüfungen: {{tools}}.': 'Fehlende Prüfungen: {{tools}}.',
       'Fehlende Prüfungen: {{tools}}. Eine frische Neuprüfung war nicht möglich; starte das Dashboard neu (vibe ui stop und vibe ui start) und prüfe erneut.': 'Fehlende Prüfungen: {{tools}}. Eine frische Neuprüfung war nicht möglich; starte das Dashboard neu (vibe ui stop und vibe ui start) und prüfe erneut.',
       'Starte das Dashboard neu (vibe ui stop und vibe ui start) und prüfe erneut.': 'Starte das Dashboard neu (vibe ui stop und vibe ui start) und prüfe erneut.',
       'Die Sandbox (bubblewrap) ist verfügbar.': 'Die Sandbox (bubblewrap) ist verfügbar.',
@@ -5684,10 +5789,23 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Projektleitfaden konnte nicht geladen werden: {{message}}': 'Projektleitfaden konnte nicht geladen werden: {{message}}',
       'Projektleitfaden konnte nicht gespeichert werden: {{message}}': 'Projektleitfaden konnte nicht gespeichert werden: {{message}}',
       'Fertig': 'Fertig',
+      'Lade Einrichtung …': 'Lade Einrichtung …',
       'Erste Agenten': 'Erste Agenten',
       'Erstes Team': 'Erstes Team',
       'Zuerst ein Projekt anlegen.': 'Zuerst ein Projekt anlegen.',
       'Die Pflichtschritte sind erledigt. Die nächsten Schritte sind optional.': 'Die Pflichtschritte sind erledigt. Die nächsten Schritte sind optional.',
+      'Was noch fehlt': 'Was noch fehlt',
+      'Schritt öffnen': 'Schritt öffnen',
+      'Als wartend gespeichert – die Karte bleibt hier und lässt sich mit „Fortsetzen“ wieder öffnen.': 'Als wartend gespeichert – die Karte bleibt hier und lässt sich mit „Fortsetzen“ wieder öffnen.',
+      'Die laufende Prüfung endet gleich; „Später fortsetzen“ wird danach ausgeführt.': 'Die laufende Prüfung endet gleich; „Später fortsetzen“ wird danach ausgeführt.',
+      'Die laufende Prüfung endet gleich; „Fortsetzen“ wird danach ausgeführt.': 'Die laufende Prüfung endet gleich; „Fortsetzen“ wird danach ausgeführt.',
+      'Entscheidungshilfe': 'Entscheidungshilfe',
+      'Minimum: Du brauchst mindestens einen verbundenen Anbieter – per OAuth-Anmeldung oder API-Schlüssel im Tresor. Die Modellwahl ist optional.': 'Minimum: Du brauchst mindestens einen verbundenen Anbieter – per OAuth-Anmeldung oder API-Schlüssel im Tresor. Die Modellwahl ist optional.',
+      'Einsteiger: Die OAuth-Anmeldung funktioniert ohne Schlüsselkopieren; ein in der Modelltabelle als kostenlos markiertes Modell braucht keine Zahlungsdaten.': 'Einsteiger: Die OAuth-Anmeldung funktioniert ohne Schlüsselkopieren; ein in der Modelltabelle als kostenlos markiertes Modell braucht keine Zahlungsdaten.',
+      'Kosten: Vibe verursacht keine Anbieterkosten. Die Anbieter berechnen die Nutzung nach eigenen Preisen. Die Modelltabelle zeigt Preis und Datenbedingungen aus dem lokalen Katalog ohne Gewähr.': 'Kosten: Vibe verursacht keine Anbieterkosten. Die Anbieter berechnen die Nutzung nach eigenen Preisen. Die Modelltabelle zeigt Preis und Datenbedingungen aus dem lokalen Katalog ohne Gewähr.',
+      'Kostenlos und lokal: Ollama ist kostenlos und lokal. Es erfordert Installation und Start sowie die Einrichtung in OpenCode.': 'Kostenlos und lokal: Ollama ist kostenlos und lokal. Es erfordert Installation und Start sowie die Einrichtung in OpenCode.',
+      'Dieser Schritt braucht trotzdem einen verbundenen Anbieter; Ollama ersetzt ihn nicht.': 'Dieser Schritt braucht trotzdem einen verbundenen Anbieter; Ollama ersetzt ihn nicht.',
+      'Ollama-Dokumentation': 'Ollama-Dokumentation',
       'Starte eine der geführten Touren oder lege direkt los.': 'Starte eine der geführten Touren oder lege direkt los.',
       'Die Demo zeigt Vibe mit einem schreibgeschützten Beispielprojekt. Der Knopf öffnet das Demo-Projekt und startet direkt die geführte Tour.': 'Die Demo zeigt Vibe mit einem schreibgeschützten Beispielprojekt. Der Knopf öffnet das Demo-Projekt und startet direkt die geführte Tour.',
       'Tutorial schließen': 'Tutorial schließen',
@@ -5717,7 +5835,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Vibe-Agent anlegen': 'Vibe-Agent anlegen',
       'Modelle (optional)': 'Modelle (optional)',
       'Modell auswählen': 'Modell auswählen',
-      'Keine nutzbaren Modelle. Richte zuerst den OpenCode-Schritt ein.': 'Keine nutzbaren Modelle. Richte zuerst den OpenCode-Schritt ein.',
+      'Keine nutzbaren Modelle. Richte zuerst den OpenCode-Schritt ein – mindestens ein verbundener Anbieter.': 'Keine nutzbaren Modelle. Richte zuerst den OpenCode-Schritt ein – mindestens ein verbundener Anbieter.',
       'Zum OpenCode-Schritt': 'Zum OpenCode-Schritt',
       'Der Vibe-Agent ist der zentrale Agent für alle Projekte. Modus, Rechte und Subagenten-Freigaben setzt Vibe automatisch.': 'Der Vibe-Agent ist der zentrale Agent für alle Projekte. Modus, Rechte und Subagenten-Freigaben setzt Vibe automatisch.',
       'Lade Vibe-Agent …': 'Lade Vibe-Agent …',

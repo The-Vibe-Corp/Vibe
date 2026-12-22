@@ -44,7 +44,9 @@ without a static sidebar.
   models. No model is called (`GH-339`). Once the agent is configured, the
   panel keeps only the status summary and the name in it; the creation form is
   no longer built, so an `Erledigt`/`Done` step does not present an empty form
-  (`GH-383`).
+  (`GH-383`). When no usable model exists, the panel still links to the
+  OpenCode step and names the minimum: *Keine nutzbaren Modelle. Richte zuerst
+  den OpenCode-Schritt ein – mindestens ein verbundener Anbieter.* (`GH-408`).
 - The OpenCode step no longer blocks on a model choice: a connected provider
   suffices for state F/`ready`, and the model list stays in the payload. A
   freshly saved or selected vault key is `pending` and does not count as
@@ -104,6 +106,15 @@ without a static sidebar.
   why the central agent cannot work without a model, and that its model is the
   default unless a project or team overrides it. Both texts are German and
   English (`GH-336`).
+- The OpenCode step shows a decision aid (`section[data-nv-opencode-decision-aid]`)
+  in states A–F. It states the minimum (one connected provider via OAuth or a
+  vault API key; model choice is optional), the beginner path (OAuth without
+  copying a key; a model marked free needs no payment details), the cost rule
+  (Vibe causes no provider costs; providers bill by their own prices; the model
+  table shows price and data terms from the local catalog without guarantee),
+  and the free local alternative (Ollama is free and local, requires
+  installation, launch, and setup in OpenCode, and does not replace the
+  connected provider). The aid links to the Ollama documentation (`GH-408`).
 - The OpenCode step updates in place instead of flashing. Choosing a provider
   in the explorer or in the radio cards only marks the selection and refreshes
   the provider setup; the guide poll replaces just the guide card
@@ -131,6 +142,11 @@ without a static sidebar.
   collapses to a compact hint with a reachable *Fortsetzen* control and shows
   no steps, action, check, or *Überspringen* control; a finished (`done`) card
   shows only its title and result, never a waiting banner or the instructions.
+- Clicking *Später fortsetzen* confirms visibly with a toast and stores
+  `waiting`; the card stays in place and keeps its *Fortsetzen* control. A
+  click during a running check is queued and executed after the current action
+  finishes instead of being dropped, and the click immediately shows a toast
+  that the action follows (`GH-408`).
   Creating the vault key confirms in the panel while the vault gate disappears
   in the same render, without changing the selected step. Saving or selecting
   an OpenCode key marks the provider card `done` immediately; guide-relevant
@@ -142,7 +158,10 @@ without a static sidebar.
   its save action disabled so a second trigger creates no duplicate.
 - The Finish step is `done` once the five required steps are done or skipped;
   it states *Die Pflichtschritte sind erledigt. Die nächsten Schritte sind
-  optional.* A stored skip on Finish stays skipped. Four option buttons start
+  optional.* A stored skip on Finish stays skipped. While required steps are
+  open, the Finish step lists each one with its step name, current message,
+  and a *Schritt öffnen* button that jumps directly to that step (`GH-408`).
+  Four option buttons start
   guided, DOM-only tutorials on the target routes: *First project* (`#/home`),
   *First work package* (the project's work view, available only when a
   non-demo project exists), *First agents* (`#/agents`), and *First team*

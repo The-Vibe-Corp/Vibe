@@ -651,6 +651,23 @@ def _run_preflight(name, p, agent, keep_changes, out):
     return True
 
 
+VIBE_AGENT_MISSING_MESSAGE = (
+    "Kein Vibe-Agent definiert. In der Agentenverwaltung muss ein Agent "
+    "die Rolle 'vibe' erhalten."
+)
+VIBE_AGENT_MISSING_PREFIX = "Kein Vibe-Agent definiert"
+
+
+def is_vibe_agent_missing_message(message):
+    """Erkennt die stabile Meldung zum fehlenden Vibe-Agenten (GH-408).
+
+    Einzige Quelle: ``_resolve_run_agent`` baut die Meldung daraus, und
+    ``vibe_web._post_run`` ordnet einen gescheiterten Lauf darüber dem
+    stabilen Fehlercode ``vibe_agent_missing`` zu.
+    """
+    return str(message or "").strip().startswith(VIBE_AGENT_MISSING_PREFIX)
+
+
 def _resolve_run_agent(name, agent, env, out):
     """Bestimmt den Agenten und korrigiert einen veralteten Projekteintrag."""
     # Der Vibe-Agent ist der Standardagent. Eine Coder-Rolle greift nur noch,
@@ -704,9 +721,7 @@ def _resolve_run_agent(name, agent, env, out):
     if not agent:
         agent = default_agent()
     if not agent:
-        sys.exit(
-            "Kein Vibe-Agent definiert. In der Agentenverwaltung muss ein Agent die Rolle 'vibe' erhalten."
-        )
+        sys.exit(VIBE_AGENT_MISSING_MESSAGE)
     return require_agent(agent)
 
 
