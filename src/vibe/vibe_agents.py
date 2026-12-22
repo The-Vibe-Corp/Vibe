@@ -127,9 +127,11 @@ def agents_file_create(name):
     """Legt eine fehlende AGENTS.md aus der Typ-Vorlage an (F31).
 
     Vorhandene Dateien bleiben unverändert (Rückgabe ``"kept"``); Symlinks
-    werden abgelehnt. Ein unbekannter Projekttyp verwendet wie ``cmd_init``
-    die Vorlage ``generic``. Geschrieben wird atomar; eine zwischenzeitlich
-    angelegte Datei wird nicht überschrieben.
+    werden abgelehnt. Ein unbekannter Projekttyp verwendet die Vorlage
+    ``generic`` (eigenes Fallback-Verhalten dieser Funktion; ``cmd_init``
+    kopiert für einen gespeicherten Legacy-Typ dagegen keine Typvorlage).
+    Geschrieben wird atomar; eine zwischenzeitlich angelegte Datei wird
+    nicht überschrieben.
     """
     paths = vibe_paths.current()
     project = ppath(name)

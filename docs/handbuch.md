@@ -432,9 +432,12 @@ mehr in den Einstellungen, sondern unter „Auswertungen“.
 
 ### AGENTS.md (Regeln für Agenten)
 
-Jedes Projekt hat eine `AGENTS.md`. Sie entsteht beim Anlegen aus der Vorlage
-des Projekttyps (`templates/<typ>/AGENTS.md`, bei unbekannten Typen
-`templates/generic`). Darin stehen ausschließlich projektspezifische Hinweise.
+Jedes Projekt hat eine `AGENTS.md`. Sie entsteht beim Anlegen mit `vibe init`
+aus der Vorlage des Projekttyps (`templates/<typ>/AGENTS.md`). Hat der
+gespeicherte Typ keine eigene Vorlage (Legacy), bleibt er unverändert und
+`vibe init` kopiert keine `templates/generic`-Vorlage; ein Wechsel auf einen
+unbekannten Typ ohne Vorlage wird abgelehnt. Darin stehen ausschließlich
+projektspezifische Hinweise.
 
 Die verbindlichen Regeln für laufzeitgesteuerte Agentenarbeit (Arbeitskopie,
 Prüfungen, Nachweise, Review, Ticketabschluss und Git-Operationen des Läufers)

@@ -281,6 +281,93 @@ class NewProjectErrorTest(OnboardingApiFixture):
         self.assert_rejection({"name": "neues-projekt", "type": "unbekannt"}, "type_unknown")
 
 
+class InitProjectTypeTest(OnboardingApiFixture):
+    """POST /api/init: Typvalidierung und Persistenz des Projekttyps.
+
+    Die Fixture installiert nur die Vorlagen ``generic`` und ``web``.
+    ``/api/init`` validiert wie ``/api/new``, erlaubt aber zusätzlich den
+    aktuell gespeicherten Typ, damit Bestandsprojekte mit einem
+    Typ ohne Vorlage (Legacy) vorbereitet werden können.
+    """
+
+    def stored_type(self):
+        """TYPE aus ``proj/.vibe/project.env`` (mit oder ohne Anführungszeichen)."""
+        text = (self.project / ".vibe" / "project.env").read_text(encoding="utf-8")
+        match = re.search(r'^\s*TYPE="?([^"\n\r]+)"?\s*$', text, re.MULTILINE)
+        self.assertIsNotNone(match, "Keine TYPE-Zeile in: " + repr(text))
+        return match.group(1).strip()
+
+    def write_project_env(self, typ, extra=""):
+        (self.project / ".vibe" / "project.env").write_text(
+            "TYPE=%s\n%s" % (typ, extra), encoding="utf-8"
+        )
+
+    def test_init_persists_a_known_type_change(self):
+        """Vorbedingung: ``proj`` mit TYPE=generic und einem eigenen
+        Schlüssel. Aktion: POST /api/init mit ``type:"web"``.
+        Erwartung: 200 ``ok:true``; TYPE ist danach ``web`` und der
+        übrige Schlüssel bleibt erhalten.
+        """
+        self.write_project_env("generic", 'VERIFY_QUICK="eigen"\n')
+        status, body, _ = self.post("/api/init", {"name": "proj", "type": "web"})
+        data = json.loads(body)
+        self.assertEqual(200, status, body)
+        self.assertTrue(data.get("ok"), body)
+        self.assertEqual("web", self.stored_type(), body)
+        env_text = (self.project / ".vibe" / "project.env").read_text(encoding="utf-8")
+        self.assertIn('VERIFY_QUICK="eigen"', env_text, body)
+
+    def test_init_rejects_a_type_without_template_that_differs_from_the_stored_type(self):
+        """Vorbedingung: ``proj`` mit TYPE=generic; Vorlagen nur
+        ``generic``/``web``. Aktion: POST /api/init mit ``type:"python"``
+        (ein früher hartkodierter Settings-Typ ohne Vorlage).
+        Erwartung: HTTP 400, ``type_unknown`` wie bei /api/new, die
+        Meldung nennt den geforderten und die bekannten Typen; TYPE
+        bleibt ``generic`` (keine stille Umwandlung).
+        """
+        self.write_project_env("generic")
+        status, body, _ = self.post("/api/init", {"name": "proj", "type": "python"})
+        data = json.loads(body)
+        self.assertEqual(400, status, body)
+        self.assertFalse(data.get("ok"), body)
+        self.assertEqual("type_unknown", data.get("error", {}).get("code"), body)
+        message = str(data.get("message") or "")
+        self.assertIn("python", message, body)
+        self.assertIn("generic", message, body)
+        self.assertIn("web", message, body)
+        self.assertEqual("generic", self.stored_type(), body)
+
+    def test_init_allows_the_stored_type_even_without_a_template(self):
+        """Vorbedingung: ``proj`` mit TYPE=legacytyp (keine Vorlage).
+        Aktion: POST /api/init mit genau diesem Typ.
+        Erwartung: 200 ``ok:true``; TYPE bleibt unverändert und es wird
+        keine Vorlage eines anderen Typs kopiert.
+        """
+        self.write_project_env("legacytyp")
+        (self.project / "AGENTS.md").unlink(missing_ok=True)
+        status, body, _ = self.post("/api/init", {"name": "proj", "type": "legacytyp"})
+        data = json.loads(body)
+        self.assertEqual(200, status, body)
+        self.assertTrue(data.get("ok"), body)
+        self.assertEqual("legacytyp", self.stored_type(), body)
+        self.assertFalse((self.project / "AGENTS.md").exists(), body)
+
+    def test_init_without_a_type_keeps_the_stored_legacy_type(self):
+        """Vorbedingung: ``proj`` mit TYPE=legacytyp (keine Vorlage).
+        Aktion: POST /api/init ohne ``type``-Feld.
+        Erwartung: 200 ``ok:true``; TYPE bleibt unverändert und es wird
+        keine Vorlage eines anderen Typs kopiert.
+        """
+        self.write_project_env("legacytyp")
+        (self.project / "AGENTS.md").unlink(missing_ok=True)
+        status, body, _ = self.post("/api/init", {"name": "proj"})
+        data = json.loads(body)
+        self.assertEqual(200, status, body)
+        self.assertTrue(data.get("ok"), body)
+        self.assertEqual("legacytyp", self.stored_type(), body)
+        self.assertFalse((self.project / "AGENTS.md").exists(), body)
+
+
 class NewProjectFolderTest(OnboardingApiFixture):
     """POST /api/new legt das Projekt im gewählten Entwicklungsordner an.
 
