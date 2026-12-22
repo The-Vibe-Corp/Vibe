@@ -46,11 +46,31 @@ metadata; it never runs builds, installations, or project commands.
 `gradlew` → android, `pubspec.yaml` → flutter, `package.json` → web,
 `pyproject.toml` → python, `docker-compose.yml`/`compose.yaml` → docker; else generic.
 
+The selectable project types come from the same template directory list
+(`vibe.types()`, exposed as `GET /api/types`) for project creation, the
+new-project form, and the project settings. The settings type select shows
+those types and additionally the stored type when it has no template (legacy),
+so a project is never silently displayed as `generic`. An empty type list falls
+back to `generic`. Help text exists for `generic`, `android`, `docker`, `web`,
+`rebuild`, `swift`, `python`, `node`, `rust`, and `go`; types without an entry
+use a neutral fallback naming the actual stored type.
+
 ## Preparing, creating, cloning
 
 - `vibe init <name> [type]` copies `templates/common` and `templates/<type>`
   into an existing directory without overwriting files, ensures `.gitignore`
-  excludes `.vibe/`, and does not commit.
+  excludes `.vibe/`, and does not commit. For a known type it persists
+  `TYPE=<type>` in `<project>/.vibe/project.env`, preserving all other keys and
+  leaving an unchanged environment file byte-identical. A requested type that
+  has no template and differs from the stored type is rejected with an error
+  naming the requested type; the stored type is not rewritten to `generic`.
+  Requesting the stored type without a template (or omitting the type) keeps
+  `TYPE`, copies no type template, and prints the actual type name.
+- The project settings change a type through `POST /api/init`. Validation
+  matches `POST /api/new`: an unknown requested type other than the stored type
+  answers HTTP 400 with `error.code` `type_unknown` and names both the requested
+  and the available types. Omitting the type or naming the stored legacy type
+  keeps `TYPE` and copies no other template.
 - `vibe new` creates the directory under the effective default development
   folder, runs `git init` plus an initial commit, and then turns the repository
   into a real clone of the managed local bare remote (`$VIBE_DATA`): `origin`
