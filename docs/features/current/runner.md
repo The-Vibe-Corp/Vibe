@@ -13,6 +13,10 @@ verification, review, and integration. Handoff and closure are separate steps.
 - A tester and a reviewer are configured and their agent files exist.
 - `VERIFY_PACKAGE` or `VERIFY_FULL` in `.vibe/project.env` is a real command, not empty or `TODO`.
 - Findings stop the start or become a question, depending on the selected mode.
+- When a finding starts with `TESTER` or `REVIEWER`, the assist question adds
+  one line linking directly to Agents & Teams (`[Agenten & Teams](#/agents)` in
+  German, `[Agents & Teams](#/agents)` in English); the finding strings, run
+  output, and CLI stay plain text (`GH-372`).
 
 ## Worktree and transport
 

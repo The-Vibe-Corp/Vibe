@@ -488,6 +488,52 @@ class F34QuestionsTest(unittest.TestCase):
         self.assertTrue(banner.first.is_visible(), "Das Banner ist nicht sichtbar")
         self.assert_no_page_errors()
 
+    def test_question_text_link_navigates_to_agents_without_answering(self):
+        """Vorbedingung: offene Frage mit internem Markdown-Link im Text.
+        Aktion: Postfach öffnen und den Link ``#/agents`` in der Karte
+        anklicken.
+        Erwartung: die Karte trägt einen sichtbaren Anker mit dem
+        Linktext; der Klick öffnet die Agentenansicht, beantwortet die
+        Frage nicht (keine Antwortdatei) und entfernt die Karte nicht.
+        """
+        qid = QUESTION_1["id"]
+        record = dict(QUESTION_1)
+        record["text"] = (
+            "TESTER fehlt: Der unabhängige Test-Agent ist nicht "
+            "konfiguriert. Siehe [Agents & Teams](#/agents) und danach "
+            "erneut prüfen."
+        )
+        (self.questions_dir / (qid + ".json")).write_text(
+            json.dumps(record, ensure_ascii=False, indent=1) + "\n",
+            encoding="utf-8")
+
+        self.boot()
+        self.open_inbox_from_banner()
+        card = self.page.locator(
+            f"article[data-nv-question][data-nv-question-id='{qid}']")
+        card.wait_for(state="visible", timeout=20000)
+        link = card.locator("a[href='#/agents']")
+        link.wait_for(state="visible", timeout=20000)
+        self.assertEqual(1, link.count(), "Der Agenten-Link in der Karte fehlt")
+        self.assertEqual(
+            "Agents & Teams", (link.first.inner_text() or "").strip())
+        self.assertIsNotNone(
+            link.first.get_attribute("data-nv-question-link"),
+            "Der Link trägt kein data-nv-question-link")
+
+        link.first.click()
+        self.page.locator(
+            "main#nv-main[data-nv-view='agents']").wait_for(
+            state="visible", timeout=25000)
+        self.assertIn("#/agents", self.page.evaluate("() => location.hash"))
+        self.assertFalse(
+            (self.questions_dir / (qid + ".answer.json")).exists(),
+            "Der Link-Klick hat die Frage beantwortet")
+        self.assertGreaterEqual(
+            card.count(), 1,
+            "Der Link-Klick hat die Fragenkarte entfernt")
+        self.assert_no_page_errors()
+
 
 class F34QuestionInboxAnswerTest(F34QuestionsTest):
     def test_option_answer_writes_answer_file_removes_card_and_recounts(self):

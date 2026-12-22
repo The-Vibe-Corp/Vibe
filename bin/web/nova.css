@@ -1974,6 +1974,8 @@ table[data-nv-cost-projects] tr[data-nv-cost-project] td:first-child::before {
 .nv-question-card { padding: var(--nv-space-4); border: 1px solid var(--nv-border); border-radius: var(--nv-radius); background: var(--nv-surface); margin-bottom: var(--nv-space-3); }
 .nv-question-meta { color: var(--nv-muted); font-size: 0.8125rem; margin-bottom: var(--nv-space-2); }
 .nv-question-text { white-space: pre-wrap; word-break: break-word; }
+.nv-question-text a,
+.nv-chat-question-text a { color: var(--nv-primary); text-decoration: underline; }
 .nv-question-options { display: flex; flex-wrap: wrap; gap: var(--nv-space-2); margin-bottom: var(--nv-space-3); }
 .nv-question-answer { display: flex; flex-wrap: wrap; gap: var(--nv-space-2); }
 .nv-question-answer input { flex: 1 1 16rem; min-width: 0; }

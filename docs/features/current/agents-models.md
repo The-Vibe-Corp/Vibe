@@ -66,7 +66,11 @@ History: see the ticket records linked at the end.
 Roles are stored under `rollen` in `<state>/profiles.json` and map an agent to
 a role such as coder, reviewer, tester, or vibe. At most one agent has the
 `vibe` role; assigning it elsewhere removes the old holder, and the last vibe
-agent cannot be demoted.
+agent cannot be demoted. Setup ships and provisions the standard agents
+`coder`, `reviewer`, and `tester` and assigns each shipped agent its own role
+only when it has no role yet, so no setup-created agent is left without a role
+and existing assignments (including the `vibe` holder) are never changed
+(`GH-372`).
 
 ### Central Vibe agent and global warning (GH-323)
 
@@ -102,6 +106,10 @@ boundary remains the enforcement; the permission block is defense in depth.
 - Teams are global, named combinations of existing agents and are stored in
   `<state>/teams.json`. There is always exactly one `default` team: it exists
   even before the file is written, can be edited, and can never be deleted.
+  Setup persists the `default` team and only ever appends missing members: the
+  `vibe` role holder is inserted first if missing, then missing shipped agents
+  whose agent file exists. Existing members, their order, and existing model
+  overrides are never removed or changed (`GH-372`).
 - A saved team always contains at least one agent. New teams are seeded with the
   vibe agent; that requires a vibe agent role.
 - The **Agents & Teams** view is the home of both agents and teams. Agents stay
