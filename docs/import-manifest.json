@@ -1,6 +1,21 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-410",
+   "dateien": [
+    "bin/web/nova-demo.js",
+    "tests/browser/test_demo_ui.py",
+    "docs/features/GH-410.md",
+    "docs/features/README.md",
+    "docs/features/current/ui-shell.md",
+    "docs/handbuch.md",
+    "docs/known-issues.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-22",
+   "grund": "GH-410 (Demo-Tour auf Station 6 sichtbar abschliessen): bin/web/nova-demo.js laesst den Primaerknopf [data-nv-tour-next] auf der letzten Station aktiv, beschriftet ihn bei jedem Aufbau und Sprachwechsel mit Tour beenden / End tour (i18n-Schluessel in DE und EN) und beendet die Tour beim Klick wie nvDemoTourClose() (tour.active=false, tour.cancel+=1, tour.root.hidden=true); Stationen 1-5 und der Schliessen-Knopf bleiben unveraendert. Groesse und SHA-256 der geaenderten Programmdatei aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-405",
    "dateien": [
     "bin/web/nova-project-actions.js",
@@ -3731,9 +3746,9 @@
    "sha256": "f2e2811c97466cefec7451c44cd1186eabf216b26cb03415fa208e71ff957594"
   },
   {
-   "bytes": 27487,
+   "bytes": 27974,
    "path": "bin/web/nova-demo.js",
-   "sha256": "b5bf901195fdc9a05d62c19fc8f5bf878740497377be8b9cfd7697f3f1d0ae4e"
+   "sha256": "0b69cc830d830ac955ace6e1bf68569fc9da8f17c51c817cba31e470e6194322"
   },
   {
    "bytes": 14546,
