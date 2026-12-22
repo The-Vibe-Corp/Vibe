@@ -167,6 +167,7 @@ Living documentation: [Security, permissions, and sandbox](current/security-sand
 - [GH-216.md](GH-216.md) — existing sandbox DB no longer inherits unsupported migrations
 - [GH-307.md](GH-307.md) — assistant sandbox with minimal Vibe-related access, path policy and audit log
 - [GH-371.md](GH-371.md) — sandbox status derives from `bwrap` availability, never "active" without it
+- [GH-411.md](GH-411.md) — honest sandbox availability: bubblewrap only, sudo/no-admin paths, no Podman backend
 - [V-003.md](V-003.md) — secure process calls and inputs
 - [V-004.md](V-004.md) — secure web API, add health endpoint
 - [V-005.md](V-005.md) — atomic file access and safe backups

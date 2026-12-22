@@ -1,6 +1,27 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-411",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "bin/web/nova-core-shell.js",
+    "src/vibe/vibe_web.py",
+    "src/vibe/vibe_setup.py",
+    "docs/handbuch.md",
+    "docs/INSTALLATION.md",
+    "docs/features/current/security-sandbox.md",
+    "docs/features/GH-411.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "tests/unit/test_setup_security.py",
+    "tests/unit/test_ui_language_consistency.py",
+    "tests/unit/test_i18n_coverage.py",
+    "tests/browser/test_setup_security_ui.py"
+   ],
+   "datum": "2026-12-22",
+   "grund": "GH-411 (Sicherheits-/Sandbox-Schritt ohne Adminrechte verstaendlich machen): src/vibe/vibe_web.py liefert platform.sudo aus vibe_distro.sudo_available() und fuehrt Windows/macOS/other-remediation auf die zwei Saetze zu bubblewrap als einziger Sandbox, WSL unter Windows und fehlender Sandbox auf macOS; src/vibe/vibe_setup.py stellt den security_no_sandbox-Hinweis auf bubblewrap installieren oder ohne Sandbox fortfahren um (Meldung unveraendert). bin/web/nova-setup.js erklaert bubblewrap als einzige Sandbox (Podman/Docker nicht als Sandbox), bleibt bei der unveraenderten Installationsanleitung, zeigt je nach platform.sudo den Adminrechte- oder Keine-Adminrechte-Hinweis und immer den Block data-nv-sandbox-no-admin mit drei Absaetzen zu den praktischen Folgen; securityUnavailable ersetzt die Docker/Podman/WSL-Empfehlung durch die zwei Erklaerzeilen; neue Texte sind in DE/EN registriert. bin/web/nova-core-shell.js benennt das Kopfzeilen-Warnlabel in Keine Sandbox aktiv - Agenten ohne Schreibgrenze / No sandbox active - agents without a write boundary um. Doku in handbuch.md, INSTALLATION.md, security-sandbox.md und GH-411.md aktualisiert; Groesse und SHA-256 der geaenderten Programmdateien aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-405",
    "dateien": [
     "bin/web/nova-project-actions.js",
@@ -3721,9 +3742,9 @@
    "sha256": "1a689168fedc6e00b0e92f1dcfed01647732f73b73cb65b907e106a7cfc4f6d0"
   },
   {
-   "bytes": 38471,
+   "bytes": 38649,
    "path": "bin/web/nova-core-shell.js",
-   "sha256": "1d0ef2426d9970e589ab84e19c3ce09adca1b4cd8c5fb959c6854457c4fde4e7"
+   "sha256": "cc2c73581ffe91c273ee69490be1a6e792e77e46fd548710eeaef3a7d75b35ab"
   },
   {
    "bytes": 424,
@@ -3821,9 +3842,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 282691,
+   "bytes": 288562,
    "path": "bin/web/nova-setup.js",
-   "sha256": "4099cb1a8a4988a4b0a40a93d0520d020f4ff47ff0a109187a5e7240a82306ee"
+   "sha256": "59f9186b4001c47b33e193acc4a22dbf4a170c987e67d727d0c127618d18a428"
   },
   {
    "bytes": 41923,
@@ -4136,9 +4157,9 @@
    "sha256": "5a55542d7ca0293e92da780b8cea17220ae06124fc34b77bc614d2d499cdf5d1"
   },
   {
-   "bytes": 31606,
+   "bytes": 31638,
    "path": "src/vibe/vibe_setup.py",
-   "sha256": "a00b97607817642e22213f917c4cfe4e7c69266aa978e78ef6318719c2724a35"
+   "sha256": "51efd77c1c6acdfc20db74bc6a89f34db98ca1cbd6107f136a8430ed8a05ff2f"
   },
   {
    "bytes": 59673,
@@ -4191,9 +4212,9 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "bytes": 201775,
+   "bytes": 201607,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "68f88b50673d820c3d9c29d7943dc4406a8a5b4ff976af3b5b0192e45c45460c"
+   "sha256": "efca7b3b3f09a46aa4daed2cb446a0a1a39410eb0e7131f58df06304e0cbfd60"
   },
   {
    "bytes": 359,

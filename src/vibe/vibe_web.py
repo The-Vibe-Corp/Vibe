@@ -2269,22 +2269,18 @@ class H(BaseHTTPRequestHandler):
         """Gemeinsame Antwort für GET/POST ``/api/setup/security`` (GH-291/GH-337)."""
         platform = dict(vibe_sandbox.platform_state())
         platform["distro"] = vibe_distro.detect()
+        platform["sudo"] = bool(vibe_distro.sudo_available())
         platform["command"] = ""
         if not platform["available"]:
             if platform["state"] == "linux_no_bwrap":
                 platform["command"] = vibe_distro.install_command(["bubblewrap"])
                 platform["remediation"] = platform["command"]
-            elif platform["state"] in ("windows_no_wsl", "windows_wsl"):
-                platform["remediation"] = (
-                    "Auf diesem System ist keine Sandbox verfügbar. Nutze Docker, Podman oder WSL."
-                )
-            elif platform["state"] == "macos":
-                platform["remediation"] = (
-                    "Auf diesem System ist keine Sandbox verfügbar. Nutze Docker oder Podman."
-                )
             else:
                 platform["remediation"] = (
-                    "Auf diesem System ist keine Sandbox verfügbar. Nutze Linux mit bubblewrap."
+                    "Vibe nutzt bubblewrap als einzige Sandbox; Podman und Docker "
+                    "werden nicht als Sandbox verwendet. Unter Windows kannst du "
+                    "Vibe in WSL betreiben und dort bubblewrap installieren; auf "
+                    "macOS gibt es derzeit keine Sandbox."
                 )
         progress = vibe_setup.load_progress()
         consent = progress.get("sandbox_consent")

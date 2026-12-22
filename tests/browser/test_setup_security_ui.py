@@ -51,6 +51,37 @@ HELP_SUMMARY_DE = "Mehr über die Sandbox"
 HELP_INSIGHTS_DE = ("schreib", "lesen", "netzwerk", ".vibe", "isolation")
 HELP_INSIGHTS_EN = ("writ", "read", "network", ".vibe", "isolation")
 
+# GH-411: feste deutsche Quelltexte der Sicherheits-Erklärungen. Die
+# englischen Fassungen sind nicht wörtlich vorgegeben; geprüft wird über
+# Begriffe und darüber, dass kein deutscher Quelltext stehen bleibt.
+SANDBOX_ONLY_DE = (
+    "Bubblewrap ist die einzige Sandbox in Vibe; Podman und Docker "
+    "werden nicht als Sandbox verwendet.")
+NO_SUDO_DE = (
+    "Dieses Konto hat keine Adminrechte (sudo). Der Befehl braucht "
+    "Administratorrechte; bitte eine Administratorin oder einen "
+    "Administrator ausführen lassen.")
+SUDO_DE = "Der Befehl braucht Administratorrechte (sudo)."
+NO_ADMIN_TITLE_DE = "Ohne Adminrechte ohne Sandbox weiterfahren"
+NO_ADMIN_PARAGRAPHS_DE = (
+    "Ohne Sandbox laufen Agenten ohne Schreibgrenze: Sie lesen und "
+    "schreiben überall, wo dieses Konto Zugriff hat – nicht nur im "
+    "Projektordner.",
+    "Das gilt für diese Installation, solange bubblewrap fehlt, und "
+    "nicht nur in einer Testumgebung. Eine weitere Sandbox-Option gibt "
+    "es derzeit nicht.",
+    "Mit dem Häkchen unten setzt du ohne Sandbox fort; das Warnsymbol "
+    "⚠ in der Kopfzeile bleibt, bis eine Sandbox aktiv ist.",
+)
+UNAVAILABLE_ONLY_DE = (
+    "Vibe nutzt bubblewrap als einzige Sandbox; Podman und Docker "
+    "werden nicht als Sandbox verwendet.")
+UNAVAILABLE_PLATFORM_DE = (
+    "Unter Windows kannst du Vibe in WSL betreiben und dort bubblewrap "
+    "installieren; auf macOS gibt es derzeit keine Sandbox.")
+HEADER_WARNING_DE = "Keine Sandbox aktiv – Agenten ohne Schreibgrenze"
+HEADER_WARNING_EN = "No sandbox active – agents without a write boundary"
+
 
 # ---------------------------------------------------------------------------
 # Attrappen und dome naive Helfer
@@ -153,7 +184,8 @@ def mock_setup_sync(page, initial):
 
 def security_payload(platform="linux", bwrap=True, distro="fedora",
                      projects=None, selected="alpha", acknowledged=None,
-                     wsl=False, package_command="sudo dnf install -y bubblewrap"):
+                     wsl=False, sudo=True,
+                     package_command="sudo dnf install -y bubblewrap"):
     """Attrappen-Antwort fuer ``GET /api/setup/security``.
 
     Die verschachtelte Form (``platform``/``consent``/``projects[].sandbox``)
@@ -201,6 +233,7 @@ def security_payload(platform="linux", bwrap=True, distro="fedora",
             "os": platform,
             "distro": distro,
             "command": command,
+            "sudo": bool(sudo),
             "remediation": command,
         },
         "platform_state": state,
@@ -1016,15 +1049,18 @@ class SecurityStepUITest(_GH291SetupBase):
         self.assert_no_page_errors()
 
     def test_security_linux_without_bwrap_offers_copyable_package_command(self):
-        """Vorbedingung: Linux ohne bubblewrap, Distribution fedora.
+        """Vorbedingung: Linux ohne bubblewrap, Distribution fedora, sudo da.
 
         Aktion: Sicherheitsschritt oeffnen. Erwartung: ein kopierbarer
         Paketbefehl und die erklärende Sandbox-Erklärung sind sichtbar;
         ein Sandbox-Zustand "aus" wird nicht fuer die Plattform gemeldet.
+        Die Ansicht erklärt zudem, dass bubblewrap die einzige Sandbox
+        ist, nennt den Adminrechte-Hinweis für den Befehl und zeigt den
+        Block zum Weiterfahren ohne Sandbox.
         """
         self.post_language("de")
         payload = security_payload(
-            bwrap=False, distro="fedora", projects=[],
+            bwrap=False, distro="fedora", projects=[], sudo=True,
             package_command="sudo dnf install -y bubblewrap")
         mock_security(self.page, payload)
         mock_sandbox(self.page)
@@ -1038,16 +1074,105 @@ class SecurityStepUITest(_GH291SetupBase):
                          "Der Paketbefehl ist kein <code>")
         self.assertTrue(has_copy_button(code),
                         "Der Paketbefehl hat keinen Kopier-Knopf")
-        self.assertIn(self.EXPLANATION_DE, panel.inner_text() or "",
+        text = panel.inner_text() or ""
+        self.assertIn(self.EXPLANATION_DE, text,
                       "Die Sandbox-Erklärung fehlt")
+        self.assertIn("Auf diesem System ist keine Sandbox verfügbar.", text,
+                      "Das Banner 'keine Sandbox verfügbar' fehlt")
+        self.assertIn(SANDBOX_ONLY_DE, text,
+                      "Die Zeile zur einzigen Sandbox fehlt: " + repr(text))
+        self.assertIn(SUDO_DE, text,
+                      "Der Adminrechte-Hinweis zum Befehl fehlt: " + repr(text))
+        self.assertNotIn(NO_SUDO_DE, text,
+                         "Mit sudo darf der Keine-Adminrechte-Hinweis nicht "
+                         "erscheinen: " + repr(text))
+        block = panel.locator("[data-nv-sandbox-no-admin]")
+        self.assertEqual(1, block.count(),
+                         "Der Block zum Weiterfahren ohne Sandbox fehlt")
+        self.assertTrue(block.first.is_visible(),
+                        "Der Block zum Weiterfahren ohne Sandbox ist nicht "
+                        "sichtbar")
+        self.assert_no_page_errors()
+
+    def test_security_linux_without_bwrap_without_sudo_asks_an_admin(self):
+        """Vorbedingung: Linux ohne bubblewrap, Konto ohne sudo (DE und EN).
+
+        Aktion: Sicherheitsschritt oeffnen. Erwartung: statt des
+        Adminrechte-Hinweises für das eigene Konto steht da, dass der
+        Befehl eine Administratorin oder einen Administrator braucht;
+        der Block ``[data-nv-sandbox-no-admin]`` erklärt in drei
+        Absätzen, was Betrieb ohne Sandbox bedeutet. In EN bleiben die
+        deutschen Quelltexte unsichtbar.
+        """
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                self.post_language(language)
+                payload = security_payload(
+                    bwrap=False, distro="fedora", projects=[], sudo=False,
+                    package_command="sudo dnf install -y bubblewrap")
+                mock_security(self.page, payload)
+                mock_sandbox(self.page)
+                self.open_security()
+                panel = self.panel()
+                self.wait_until(
+                    lambda: "sudo dnf install -y bubblewrap"
+                    in (panel.inner_text() or ""),
+                    timeout=15, message="Die Installationsanleitung fehlt")
+                text = panel.inner_text() or ""
+                block = panel.locator("[data-nv-sandbox-no-admin]")
+                self.assertEqual(
+                    1, block.count(),
+                    "Der Block zum Weiterfahren ohne Sandbox fehlt")
+                self.assertTrue(
+                    block.first.is_visible(),
+                    "Der Block zum Weiterfahren ohne Sandbox ist nicht "
+                    "sichtbar")
+                block_text = block.first.inner_text() or ""
+                if language == "de":
+                    self.assertIn(NO_SUDO_DE, text,
+                                  "Der Hinweis für Konten ohne Adminrechte "
+                                  "fehlt: " + repr(text))
+                    self.assertNotIn(SUDO_DE, text,
+                                     "Mit sudo=False darf der Hinweis für "
+                                     "Konten mit sudo nicht erscheinen: "
+                                     + repr(text))
+                    self.assertIn(NO_ADMIN_TITLE_DE, block_text,
+                                  "Der Titel des Ohne-Sandbox-Blocks fehlt: "
+                                  + repr(block_text))
+                    for paragraph in NO_ADMIN_PARAGRAPHS_DE:
+                        self.assertIn(paragraph, block_text,
+                                      "Ein Absatz des Ohne-Sandbox-Blocks "
+                                      "fehlt: " + repr(block_text))
+                else:
+                    self.assertNotIn(NO_SUDO_DE, text,
+                                     "Der DE-Hinweis blieb in EN stehen: "
+                                     + repr(text))
+                    self.assertNotIn(SANDBOX_ONLY_DE, text,
+                                     "Die DE-Zeile zur einzigen Sandbox "
+                                     "blieb in EN stehen: " + repr(text))
+                    self.assertNotIn(NO_ADMIN_TITLE_DE, block_text,
+                                     "Der DE-Titel blieb in EN stehen: "
+                                     + repr(block_text))
+                    for paragraph in NO_ADMIN_PARAGRAPHS_DE:
+                        self.assertNotIn(paragraph, block_text,
+                                         "Ein DE-Absatz blieb in EN stehen: "
+                                         + repr(block_text))
+                    self.assertIn("sandbox", block_text.lower(),
+                                  "Der EN-Block erklärt die Sandbox nicht: "
+                                  + repr(block_text))
+                    self.assertIn("bubblewrap", block_text.lower(),
+                                  "Der EN-Block nennt bubblewrap nicht: "
+                                  + repr(block_text))
         self.assert_no_page_errors()
 
     def test_security_unavailable_platforms_are_not_labeled_off(self):
         """Vorbedingung: Windows ohne WSL und macOS (je DE und EN).
 
         Aktion: Sicherheitsschritt oeffnen. Erwartung: "keine Sandbox
-        verfügbar" plus Docker/Podman/WSL-Empfehlung; die Plattform wird
-        nie als "aus"/"off" bezeichnet.
+        verfügbar" plus die zwei Zeilen, dass bubblewrap die einzige
+        Sandbox ist und wie es unter Windows (WSL) bzw. auf macOS
+        weitergeht; die alte Docker/Podman/WSL-Empfehlung steht nicht
+        mehr da, und die Plattform wird nie als "aus"/"off" bezeichnet.
         """
         cases = [
             ("windows", "de", security_payload(platform="windows", wsl=False,
@@ -1073,13 +1198,39 @@ class SecurityStepUITest(_GH291SetupBase):
                 if language == "de":
                     self.assertIn("Auf diesem System ist keine Sandbox verfügbar.", text,
                                   "Der DE-Hinweis 'nicht verfügbar' fehlt")
+                    self.assertIn(UNAVAILABLE_ONLY_DE, text,
+                                  "Die DE-Zeile zur einzigen Sandbox fehlt: "
+                                  + repr(text))
+                    self.assertIn(UNAVAILABLE_PLATFORM_DE, text,
+                                  "Die DE-Zeile zu Windows/WSL und macOS "
+                                  "fehlt: " + repr(text))
                 else:
                     self.assertRegex(
                         text, re.compile(r"no\s+sandbox.*available", re.I),
                         "Der EN-Hinweis 'not available' fehlt: " + repr(text))
+                    self.assertRegex(
+                        text,
+                        re.compile(r"bubblewrap[^.\n]*only[^.\n]*sandbox"
+                                   r"|only[^.\n]*sandbox[^.\n]*bubblewrap",
+                                   re.I),
+                        "Die EN-Zeile zur einzigen Sandbox fehlt: "
+                        + repr(text))
+                    self.assertNotIn(UNAVAILABLE_ONLY_DE, text,
+                                     "Die DE-Zeile zur einzigen Sandbox "
+                                     "blieb in EN stehen: " + repr(text))
+                    self.assertNotIn(UNAVAILABLE_PLATFORM_DE, text,
+                                     "Die DE-Zeile zu Windows/macOS blieb "
+                                     "in EN stehen: " + repr(text))
+                self.assertNotIn("Nutze Docker, Podman oder WSL.", text,
+                                 "Die alte Empfehlung steht noch da: "
+                                 + repr(text))
                 for tool in ("Docker", "Podman", "WSL"):
                     self.assertIn(tool, text,
                                   "Die Empfehlung fehlt: " + tool)
+                self.assertEqual(
+                    0, panel.locator("[data-nv-sandbox-no-admin]").count(),
+                    "Der Ohne-Sandbox-Block gehört nur zu Linux ohne "
+                    "bubblewrap: " + platform)
                 self.assertNotRegex(
                     text, re.compile(r"sandbox[^\n]{0,40}\b(aus|off)\b", re.I),
                     "Die Plattform wurde fälschlich als 'aus/off' gemeldet: "
@@ -1161,6 +1312,10 @@ class SecurityStepUITest(_GH291SetupBase):
         self.wait_until(
             lambda: warning.count() > 0 and warning.first.is_visible(),
             timeout=15, message="Die Header-Warnung wurde nicht sichtbar")
+        self.assertEqual(
+            HEADER_WARNING_DE, warning.first.get_attribute("aria-label"),
+            "Das Header-Warnlabel heißt nicht "
+            "'Keine Sandbox aktiv – Agenten ohne Schreibgrenze'")
         self.assertIn("2026", panel.inner_text() or "",
                       "Der Zeitstempel der Zustimmung fehlt im Panel")
         self.wait_until(
@@ -1179,6 +1334,38 @@ class SecurityStepUITest(_GH291SetupBase):
         self.wait_until(
             lambda: continue_button.is_disabled(),
             timeout=15, message="Nach dem Widerruf muss 'Weiter' wieder gesperrt sein")
+        self.assert_no_page_errors()
+
+    def test_sandbox_header_warning_label_names_the_missing_boundary(self):
+        """Vorbedingung: gespeicherte Zustimmung ohne aktive Sandbox.
+
+        Aktion: Sicherheitsschritt in DE und EN öffnen. Erwartung: die
+        Kopfzeilen-Warnung ist sichtbar und heißt
+        "Keine Sandbox aktiv – Agenten ohne Schreibgrenze" bzw.
+        "No sandbox active – agents without a write boundary" — nicht
+        mehr nur "Sandbox-Warnung".
+        """
+        for language, expected in (("de", HEADER_WARNING_DE),
+                                   ("en", HEADER_WARNING_EN)):
+            with self.subTest(language=language):
+                self.post_language(language)
+                payload = security_payload(
+                    platform="windows", wsl=False, bwrap=False,
+                    projects=[], acknowledged=ACK_TIME)
+                mock_security(self.page, payload)
+                mock_sandbox(self.page)
+                self.open_security()
+                warning = self.page.locator("[data-nv-sandbox-warning]")
+                self.wait_until(
+                    lambda: warning.count() > 0 and warning.first.is_visible(),
+                    timeout=15,
+                    message="Die Header-Warnung wurde nicht sichtbar")
+                self.assertEqual(
+                    expected, warning.first.get_attribute("aria-label"),
+                    "Das Header-Warnlabel stimmt nicht (%s)" % language)
+                self.assertEqual(
+                    expected, warning.first.get_attribute("title"),
+                    "Der Header-Warntitel stimmt nicht (%s)" % language)
         self.assert_no_page_errors()
 
     def test_security_shows_availability_and_an_expandable_help(self):
@@ -1207,6 +1394,9 @@ class SecurityStepUITest(_GH291SetupBase):
                 self.assertEqual(
                     0, panel.locator("[data-nv-sandbox-guide]").count(),
                     "Mit bubblewrap braucht es keine Installationsanleitung")
+                self.assertEqual(
+                    0, panel.locator("[data-nv-sandbox-no-admin]").count(),
+                    "Mit bubblewrap braucht es keinen Ohne-Sandbox-Block")
 
                 help_node = panel.locator("[data-nv-sandbox-help]")
                 self.assertEqual(1, help_node.count(), "Die Hilfe fehlt")
@@ -1436,10 +1626,18 @@ class SecurityStepUITest(_GH291SetupBase):
                 if label == "linux_no_bwrap":
                     self.assertEqual(1, guide.count(),
                                      "Die Installationsanleitung fehlt")
+                    self.assertEqual(
+                        1, panel.locator("[data-nv-sandbox-no-admin]").count(),
+                        "Nur Linux ohne bubblewrap zeigt den "
+                        "Ohne-Sandbox-Block")
                     code = find_code(self.page, "sudo dnf install -y bubblewrap")
                     self.assertTrue(has_copy_button(code),
                                     "Der Befehl ist nicht kopierbar")
                 else:
+                    self.assertEqual(
+                        0, panel.locator("[data-nv-sandbox-no-admin]").count(),
+                        "Nur Linux ohne bubblewrap zeigt den "
+                        "Ohne-Sandbox-Block: " + label)
                     self.assertEqual(
                         0, guide.count(),
                         "Nur Linux ohne bubblewrap zeigt eine Anleitung: " + label)
