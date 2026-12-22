@@ -289,3 +289,43 @@ an accepted signature only for the named environment.
   `docs/features/GH-405.md`.
 - **Next step:** Render existing non-candidate IDs as checked, read-only
   entries, or preserve them when merging the submitted payload.
+
+## Structured editor restore tests hang in the browser suite
+
+- **Observation:** The restore sequence of
+  `tests.browser.test_agents_ui.StructuredEditorTest` hangs indefinitely
+  (no test output, no completion) instead of failing. In the package worktree
+  the full suite hung twice at
+  `StructuredEditorTest.test_restore_brings_back_the_previous_version` (one
+  run stuck for 1 h 45 min, one killed by `timeout 900` with exit 124); the
+  partial log showed 39 × ok and one identical
+  `FAIL (CentralVibeAgentTest.test_central_agent_card_sets_and_switches_without_reload)`,
+  present in both trees. A class-only run (`python3 -m unittest
+  tests.browser.test_agents_ui.StructuredEditorTest`) hung three times at
+  `test_restore_selects_an_older_backup_and_restores_that_version` (killed by
+  `timeout 600`, `timeout 300` and
+  `PYTHONFAULTHANDLER=1 timeout -s ABRT 300`). Isolated single tests of the
+  same class pass in ~2.6–2.9 s, so the hang needs the preceding restore test
+  in the shared class fixture. The stack dump at hang time shows the main
+  thread blocked in the Playwright sync API (`greenlet_main` → asyncio
+  `run_forever` → `epoll_wait`); the fixture server log shows both saves
+  succeeded, no restore POST arrives, and the poll GETs (`/api/questions`,
+  `/api/vibe_agent`) keep answering 200.
+- **Impact:** `tests.browser.test_agents_ui` cannot be completed in the package
+  worktree, so no full-suite green run exists for that browser suite. The
+  configured package gates (`bash scripts/verify.sh quick`,
+  `bash scripts/verify.sh package`) do not run browser suites and are
+  unaffected; unit suites and the other browser suites are green. The restore
+  mechanism itself (`bin/web/nova-agents.js`, `POST /api/agent`) is untouched
+  by GH-372.
+- **Evidence:** The baseline copy (unchanged start state, no GH-372 changes)
+  passes the same class run twice (`Ran 10 tests in 9.621s — OK`,
+  `Ran 10 tests in 9.890s — OK`), but the baseline full suite also hung once
+  at `test_restore_selects_an_older_backup_and_restores_that_version`
+  (`timeout 900`, exit 124). With all six GH-372 production files reverted to
+  the base state in the package worktree (a saved patch, re-applied
+  byte-identically afterwards), the class run still hung (exit 124), so the
+  hang is not caused by the GH-372 changes.
+- **Next step:** Reproduce the hang with the shared fixture and investigate
+  the browser/driver wait between the two restore tests; remove this entry once
+  the restore sequence is stable.

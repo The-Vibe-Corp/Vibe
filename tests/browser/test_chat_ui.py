@@ -995,6 +995,56 @@ class ChatUiTest(unittest.TestCase):
             "Der Chat verschwindet nach der Agenten-Navigation")
         self.assert_no_page_errors()
 
+    def test_question_text_link_navigates_to_agents_without_answering(self):
+        """Vorbedingung: offene Rückfrage im Chat mit internem
+        Markdown-Link im Fragetext.
+
+        Aktion: Chat öffnen und den Link ``#/agents`` in der Fragenkarte
+        anklicken.
+
+        Erwartung: die Karte trägt einen sichtbaren Anker mit dem
+        Linktext; der Klick öffnet ``main#nv-main[data-nv-view='agents']``,
+        beantwortet die Frage nicht (keine Antwortdatei) und die
+        Fragenkarte bleibt vorhanden.
+        """
+        qid = "q372372372372"
+        self.write_question(
+            qid,
+            "TESTER fehlt: Der unabhängige Test-Agent ist nicht "
+            "konfiguriert. Siehe [Agents & Teams](#/agents) und danach "
+            "erneut prüfen.",
+            ["Erneut prüfen"],
+        )
+
+        self.open_chat()
+
+        card = self.page.locator(
+            f"div[data-nv-chat-question][data-question-id='{qid}']")
+        card.wait_for(state="visible", timeout=CHAT_WAIT * 1000)
+        link = card.locator("a[href='#/agents']")
+        link.wait_for(state="visible", timeout=CHAT_WAIT * 1000)
+        self.assertEqual(1, link.count(), "Der Agenten-Link in der Karte fehlt")
+        self.assertEqual(
+            "Agents & Teams", (link.first.inner_text() or "").strip())
+        self.assertIsNotNone(
+            link.first.get_attribute("data-nv-question-link"),
+            "Der Link trägt kein data-nv-question-link")
+
+        link.first.click()
+        self.page.locator("main#nv-main[data-nv-view='agents']").wait_for(
+            state="visible", timeout=25000)
+        self.assertIn("#/agents", self.page.evaluate("() => location.hash"))
+        self.assertFalse(
+            self.answer_file(qid).exists(),
+            "Der Link-Klick hat die Frage beantwortet")
+        self.assertGreaterEqual(
+            card.count(), 1,
+            "Der Link-Klick hat die Fragenkarte entfernt")
+        self.assertTrue(
+            self.chat_root().is_visible(),
+            "Der Chat verschwindet nach der Agenten-Navigation")
+        self.assert_no_page_errors()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2532,5 +2532,187 @@ class RunnerIntegrationAssistTest(B9RunnerFixture):
         self.assertIn("Integrationsstand ist nicht sauber", output)
 
 
+# ===========================================================================
+# Setup-Versorgung und Verweis auf die Agentenverwaltung im Preflight
+# ===========================================================================
+class SetupProvisioningPreflightTest(unittest.TestCase):
+    """Nach dem echten Setup-Schritt besteht der Preflight ohne Zutun."""
+
+    def test_setup_provisioning_passes_preflight_without_project_tester_or_reviewer(self):
+        """Vorbedingung: leeres Profil ohne Rollen und ohne Agentendateien.
+
+        Aktion: die echte Modellwahl aus dem OpenCode-Schritt und danach
+        die echte Vibe-Agenten-Anlage (Stub-Abhängigkeiten wie in den
+        Setup-Fixtures); anschließend ein sauberes, committetes Projekt,
+        dessen project.env weder TESTER noch REVIEWER nennt.
+        Erwartung: ``preflight_errors`` mit leerer TESTER-/REVIEWER-Angabe
+        liefert keine Befunde. Fehlerfall: ohne manuell angelegte Agenten
+        bleibt der Start blockiert.
+        """
+        from tests.unit import env_support  # noqa: PLC0415 - Fixture-Abhängigkeit
+        from vibe import (  # noqa: PLC0415 - echte Setup-Schritte in-process
+            vibe_paths,
+            vibe_setup_opencode,
+            vibe_setup_vibe_agent,
+        )
+
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        home = root / "home"
+        home.mkdir()
+        agents_dir = home / ".config" / "opencode" / "agents"
+        agents_dir.mkdir(parents=True)
+        state_dir = root / "_toolchain"
+        state_dir.mkdir(parents=True)
+        model = "opencode/free-test"
+        environ = {
+            "HOME": str(home),
+            "VIBE": str(root),
+            "VIBE_INSTALL": str(state_dir),
+            "VIBE_RUNTIME": str(root / "_logs"),
+            "VIBE_STATE": str(state_dir),
+            "VIBE_DATA": str(root / "_data"),
+            "VIBE_AGENTS_DIR": str(agents_dir),
+            "VIBE_CONFIG_FILE": str(home / ".config" / "vibe" / "config.json"),
+        }
+        paths = vibe_paths.resolve(environ=environ)
+        isolated = {
+            key: environ[key]
+            for key in (
+                "VIBE", "VIBE_INSTALL", "VIBE_RUNTIME", "VIBE_STATE",
+                "VIBE_DATA", "VIBE_AGENTS_DIR", "VIBE_CONFIG_FILE", "HOME",
+            )
+        }
+        deps = {
+            "probe": lambda *a, **k: {
+                "harness": "opencode",
+                "name": "OpenCode",
+                "binary": "opencode",
+                "installed": True,
+                "status": "ready",
+                "version": "2.1.4",
+                "message": "",
+            },
+            "auth_list": lambda *a, **k: {
+                "providers": ["opencode"], "output": "", "error": "",
+            },
+            "models_state": lambda *a, **k: {
+                "models": [model],
+                "providers": ["opencode"],
+                "stand": "",
+                "error": "",
+                "info": {
+                    model: {
+                        "anbieter": "opencode",
+                        "preis": {"status": "kostenlos", "text": "kostenlos"},
+                        "fakten": {},
+                        "id_status": "aktiv",
+                        "hinweis": "",
+                    }
+                },
+                "info_unvollstaendig": [],
+            },
+            "npm_prefix": lambda *a, **k: None,
+        }
+
+        with env_support.isolated_process_environment(**isolated):
+            result = vibe_setup_opencode.action(
+                "select_model",
+                {"action": "select_model", "model": model},
+                paths=paths, deps=deps,
+            )
+            self.assertTrue(result.get("ok"), result)
+            # Wie die API-Fixture über die opencode-Attrappe: der Zustand
+            # liefert hier nur das nutzbare Modell für die Anlage.
+            with mock.patch.object(
+                vibe_setup_opencode, "state",
+                lambda paths=None, deps=None: {
+                    "models": [{"id": model, "usable": True}]
+                },
+            ):
+                created = vibe_setup_vibe_agent.create(
+                    {
+                        "name": "vibe-one",
+                        "model": model,
+                        "prompt": "Eigener Vibe-Prompt.",
+                    },
+                    paths=paths,
+                )
+            self.assertTrue(created.get("ok"), created)
+
+        project = root / "proj"
+        support.init_repo(project)
+        support.write_project(
+            project,
+            "TYPE=generic\n"
+            "AGENT=tester\n"
+            'VERIFY_PACKAGE="true"\n'
+            'VERIFY_FULL="true"\n',
+        )
+        support.commit_all(project, "Ausgangsstand")
+
+        module = load_module(PACKAGES, "vibe_packages_setup_provisioned")
+        errors = module.preflight_errors(
+            str(project),
+            agents_dir=str(agents_dir),
+            tester="",
+            reviewer="",
+            state_dir=str(state_dir),
+            language="de",
+        )
+
+        self.assertEqual(errors, [])
+
+
+class PreflightAssistTextLinkTest(unittest.TestCase):
+    """Die Rückfrage verlinkt bei Agenten-Befunden die Agentenverwaltung."""
+
+    def setUp(self):
+        self.module = load_module(PACKAGES, "vibe_packages_assist_link")
+
+    def test_agent_finding_links_to_agents_and_teams_in_both_languages(self):
+        """TESTER-/REVIEWER-Befund: genau ein Link in der passenden Sprache."""
+        cases = (
+            ("de", "TESTER fehlt: Der unabhängige Test-Agent ist nicht konfiguriert.",
+             "[Agenten & Teams](#/agents)",
+             "Bitte die genannten Voraussetzungen"),
+            ("de", "REVIEWER fehlt: Der unabhängige Review-Agent ist nicht konfiguriert.",
+             "[Agenten & Teams](#/agents)",
+             "Bitte die genannten Voraussetzungen"),
+            ("en", "TESTER is missing: the independent test agent is not configured.",
+             "[Agents & Teams](#/agents)",
+             "Please establish the prerequisites"),
+            ("en", "REVIEWER is missing: the independent review agent is not configured.",
+             "[Agents & Teams](#/agents)",
+             "Please establish the prerequisites"),
+        )
+        for language, finding, link, closing in cases:
+            with self.subTest(language=language, finding=finding):
+                text = self.module._assist_text(
+                    "proj", [finding], language=language
+                )
+
+                self.assertEqual(1, text.count(link), text)
+                self.assertLess(text.index(finding), text.index(link), text)
+                self.assertLess(text.index(link), text.index(closing), text)
+
+    def test_non_agent_finding_has_no_agents_link(self):
+        """Nur ein Arbeitsbaum-Befund: kein Verweis in beiden Sprachen."""
+        cases = (
+            ("de", "Arbeitsbaum ist nicht leer:\n  unfertig.txt"),
+            ("en", "Working tree is not empty:\n  unfertig.txt"),
+        )
+        for language, finding in cases:
+            with self.subTest(language=language):
+                text = self.module._assist_text(
+                    "proj", [finding], language=language
+                )
+
+                self.assertNotIn("#/agents", text)
+                self.assertNotIn("Agents & Teams", text)
+                self.assertNotIn("Agenten & Teams", text)
+
+
 if __name__ == "__main__":
     unittest.main()

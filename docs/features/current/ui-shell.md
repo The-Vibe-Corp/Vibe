@@ -226,6 +226,9 @@ without a static sidebar.
   a bell entry, and a mailbox in the side panel. The answer is sent inline and
   removes the question without reloading the page. The question behavior itself
   is documented in [Agent runs and the output view](runs-output.md) (`F16`).
+  Question text renders Markdown `[label](target)` links: `#/...` targets
+  navigate in the dashboard without answering or removing the card, and
+  `http(s)://`/`mailto:` targets open in a new tab (`GH-372`).
 - While no central Vibe agent is defined, a warning banner sits below the
   header on every view and links to the Agents view (`GH-323`). It is static
   shell markup toggled through `hidden`; the status is refreshed on boot and

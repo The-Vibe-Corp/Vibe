@@ -77,8 +77,8 @@ INSTALL_ANY_PATH_RE = re.compile(r"(/usr/local\S*)")
 PROBE_STATUSES = ("ready", "missing", "timeout", "error", "unknown", "assumed")
 
 # Dokumentierte Standardagenten, die die Modellwahl anlegt, wenn noch keine
-# coder-/reviewer-Datei existiert. Beschreibung und Prompt bleiben knapp; die
-# Nutzer können sie anschließend in der Agentenverwaltung anpassen.
+# coder-/reviewer-/tester-Datei existiert. Beschreibung und Prompt bleiben
+# knapp; die Nutzer können sie anschließend in der Agentenverwaltung anpassen.
 DEFAULT_AGENTS = {
     "coder": (
         "Setzt Aufgaben um und meldet knapp, was geändert wurde.",
@@ -89,6 +89,11 @@ DEFAULT_AGENTS = {
         "Prüft Änderungen unabhängig und belegt Befunde.",
         "Du prüfst die Änderungen unabhängig, belegst jeden Befund mit Datei "
         "und Stelle und änderst selbst keinen Code.",
+    ),
+    "tester": (
+        "Schreibt und führt Tests aus und meldet das Ergebnis knapp.",
+        "Du schreibst und führst Tests aus, prüfst die Änderungen gegen die "
+        "Anforderungen und meldest das Ergebnis knapp.",
     ),
 }
 
@@ -255,20 +260,30 @@ def _selected_model_default(paths):
     return {"selected": "", "provider": "", "source": "none"}
 
 
+def _create_default_agent(agent, model):
+    """Legt den Standardagenten ``agent`` aus DEFAULT_AGENTS an."""
+    description, prompt = DEFAULT_AGENTS[agent]
+    # Der Coder ist der arbeitende Hauptagent; er und der Tester dürfen
+    # schreiben und die Shell nutzen. Der Reviewer bleibt rein lesend.
+    mode = "primary" if agent == "coder" else "subagent"
+    perm = "voll" if agent in ("coder", "tester") else "lesen"
+    text = vibe_agents.agent_template(
+        description, mode=mode, model=model, perm=perm, prompt=prompt
+    )
+    vibe_agents.agent_write("global", agent, text, create=True)
+
+
+def _default_agent_exists(name):
+    """Wahr, wenn die globale Agentendatei für ``name`` existiert."""
+    try:
+        vibe_agents.agent_snapshot("global", name)
+    except ValueError:
+        return False
+    return True
+
+
 def _apply_model_default(paths):
     """Schreibt ein Modell in Rollen-Agenten und das Standardteam."""
-
-    def create_agent(agent, model):
-        """Legt den dokumentierten Standardagenten coder/reviewer an."""
-        description, prompt = DEFAULT_AGENTS[agent]
-        # Der Coder ist der arbeitende Hauptagent und darf schreiben und die
-        # Shell nutzen; der Reviewer bleibt subagent und rein lesend.
-        mode = "primary" if agent == "coder" else "subagent"
-        perm = "voll" if agent == "coder" else "lesen"
-        text = vibe_agents.agent_template(
-            description, mode=mode, model=model, perm=perm, prompt=prompt
-        )
-        vibe_agents.agent_write("global", agent, text, create=True)
 
     def apply(model, names):
         if isinstance(names, str):
@@ -279,7 +294,7 @@ def _apply_model_default(paths):
                 snapshot = vibe_agents.agent_snapshot("global", agent)
             except ValueError:
                 if agent in DEFAULT_AGENTS:
-                    create_agent(agent, model)
+                    _create_default_agent(agent, model)
                     updated.append(agent)
                 continue
             text = snapshot.text
@@ -313,6 +328,81 @@ def _apply_model_default(paths):
         return updated
 
     return apply
+
+
+def ensure_standard_setup(paths, model=""):
+    """Sichert Standardagenten, -rollen und das Standardteam der Einrichtung.
+
+    Legt fehlende Standardagenten coder/reviewer/tester bei gesetztem Modell
+    an, ordnet ihnen fehlende Rollen zu und ergänzt das Standardteam, ohne
+    bestehende Agenten, Rollen, Einträge oder Modellüberschreibungen zu
+    verändern. Fehler brechen die Einrichtung nicht ab; zurückgegeben werden
+    die Namen der neu angelegten Agenten.
+    """
+    created = []
+    standard = ("coder", "tester", "reviewer")
+    model = _text(model).strip()
+
+    for name in standard:
+        try:
+            exists = _default_agent_exists(name)
+        except Exception:  # pylint: disable=broad-exception-caught
+            continue
+        if exists or not model:
+            continue
+        try:
+            _create_default_agent(name, model)
+        except Exception:  # pylint: disable=broad-exception-caught
+            continue
+        created.append(name)
+
+    try:
+        roles = vibe_agents.profiles_load().get("rollen") or {}
+    except Exception:  # pylint: disable=broad-exception-caught
+        roles = {}
+    for name in standard:
+        try:
+            if not _default_agent_exists(name) or roles.get(name):
+                continue
+            vibe_agents.agent_role_set(name, name)
+        except Exception:  # pylint: disable=broad-exception-caught
+            continue
+
+    try:
+        document = vibe_teams.load(paths.state)
+        teams = list(document.get("teams") or [])
+        team = next(
+            (item for item in teams if item.get("name") == vibe_teams.DEFAULT_TEAM),
+            None,
+        )
+        changed = False
+        if team is None:
+            team = vibe_teams.normalize_team(
+                {"name": vibe_teams.DEFAULT_TEAM, "agents": []}
+            )
+            teams.insert(0, team)
+            changed = True
+        present = {entry.get("name") for entry in team.get("agents") or []}
+        try:
+            vibe_name = vibe_agents.vibe_agent_name()
+        except Exception:  # pylint: disable=broad-exception-caught
+            vibe_name = ""
+        if vibe_name and vibe_name not in present:
+            team["agents"].insert(0, {"name": vibe_name, "model": ""})
+            present.add(vibe_name)
+            changed = True
+        for name in standard:
+            if name in present or not _default_agent_exists(name):
+                continue
+            team["agents"].append({"name": name, "model": ""})
+            present.add(name)
+            changed = True
+        if changed:
+            vibe_teams.save(paths.state, teams)
+    except Exception:  # pylint: disable=broad-exception-caught
+        pass
+
+    return created
 
 
 def _harness_selection_default(paths):
@@ -1274,10 +1364,14 @@ def _action_select_model(paths, resolved_deps, body):
         ) from error
     if not isinstance(updated, list):
         updated = []
+    updated_names = [str(name) for name in updated]
+    for name in ensure_standard_setup(paths, model=model):
+        if name not in updated_names:
+            updated_names.append(name)
     return _write_success(
         "select_model",
         "Modell gespeichert.",
-        {"updated": [str(name) for name in updated]},
+        {"updated": updated_names},
     )
 
 

@@ -635,7 +635,8 @@ function chatQuestionCard(question) {
   var id = String(question.id || '');
   var card = el('div', {class: 'nv-chat-question', 'data-nv-chat-question': '',
     'data-question-id': id});
-  card.append(el('p', {class: 'nv-chat-question-text'}, String(question.text || '')));
+  card.append(el('p', {class: 'nv-chat-question-text'},
+    NV.linkedText(String(question.text || ''))));
   var options = Array.isArray(question.options) ? question.options.map(String) : [];
   if (options.length) {
     var row = el('div', {class: 'nv-chat-options'});

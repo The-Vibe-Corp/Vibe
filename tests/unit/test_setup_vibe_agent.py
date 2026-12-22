@@ -292,7 +292,7 @@ class VibeAgentApiTest(unittest.TestCase):
     def setUp(self):
         for path in self.agents_dir.glob("*.md"):
             path.unlink()
-        for name in ("profiles.json", "setup.json", "agents.json"):
+        for name in ("profiles.json", "setup.json", "agents.json", "teams.json"):
             (self.toolchain / name).unlink(missing_ok=True)
         self.run_log.unlink(missing_ok=True)
 
@@ -398,7 +398,15 @@ class VibeAgentApiTest(unittest.TestCase):
         self.assertRegex(text, r"(?m)^model: " + re.escape(FREE_MODEL) + r"$")
         self.assertRegex(text, r"(?m)^description: \S")
         self.assertIn("Eigener Vibe-Prompt.", text)
-        self.assertEqual({"vibe-one": "vibe"}, self.roles())
+        self.assertEqual(
+            {
+                "vibe-one": "vibe",
+                "coder": "coder",
+                "tester": "tester",
+                "reviewer": "reviewer",
+            },
+            self.roles(),
+        )
 
         self.assertEqual("all", agent_task_policy(text)["mode"],
                          "Subagenten-Rechte sind nicht vollständig freigegeben")
@@ -458,15 +466,35 @@ class VibeAgentApiTest(unittest.TestCase):
         self.assertLess(status, 500, body)
         self.assertEqual("name_exists", self.error(body)["code"])
         self.assertEqual(before, path.read_bytes())
-        self.assertEqual({"vibe-one": "vibe"}, self.roles())
+        self.assertEqual(
+            {
+                "vibe-one": "vibe",
+                "coder": "coder",
+                "tester": "tester",
+                "reviewer": "reviewer",
+            },
+            self.roles(),
+        )
 
     def test_a_new_agent_takes_over_the_single_vibe_role(self):
         self.assertEqual(200, self.create(name="vibe-one")[0])
         status, body = self.create(name="vibe-two")
         self.assertEqual(200, status, body)
 
-        self.assertEqual({"vibe-two": "vibe"}, self.roles(),
-                         "Es darf genau einen Rolleninhaber geben")
+        self.assertEqual(
+            {
+                "vibe-two": "vibe",
+                "coder": "coder",
+                "tester": "tester",
+                "reviewer": "reviewer",
+            },
+            self.roles(),
+        )
+        self.assertEqual(
+            ["vibe-two"],
+            [name for name, role in self.roles().items() if role == "vibe"],
+            "Es darf genau einen Rolleninhaber geben",
+        )
         self.assertTrue(self.agent_file("vibe-one").is_file(),
                         "Der frühere Agent wurde unerwartet gelöscht")
         view = self.get_view()
