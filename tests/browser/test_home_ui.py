@@ -888,7 +888,8 @@ class HomeProjectSearchTest(F34HomeAgentsTest):
         Erwartung: ``div[data-nv-search][data-nv-search]`` mit
         ``input[type=search][data-nv-search-input]`` und
         ``button[data-nv-search-clear]``; ``p[data-nv-search-count]`` nennt die
-        Trefferzahl live („1 von 5“); Clear leert Eingabe und Zähler.
+        Trefferzahl live („1 von 5“); bei leerer Suche erscheint keine
+        Trefferzählung; Clear leert Eingabe und Zähler.
         """
         self.boot()
         search = self.page.locator("div[data-nv-search][data-nv-search]")
@@ -900,9 +901,13 @@ class HomeProjectSearchTest(F34HomeAgentsTest):
             "Die Suchleiste ist nicht als type=search ausgebildet")
         clear = self.page.locator("button[data-nv-search-clear]")
         count = self.page.locator("p[data-nv-search-count]")
-        count.wait_for(state="visible", timeout=20000)
         self.assertEqual(
             1, count.count(), "Die Trefferzahl p[data-nv-search-count] fehlt")
+        self.wait_until(
+            lambda: (count.inner_text() or "").strip() == "",
+            timeout=10,
+            message="Bei leerer Suche erscheint eine Trefferzählung: "
+            + repr(count.inner_text()))
 
         search_input.fill("alpha")
         self.wait_until(
@@ -924,9 +929,10 @@ class HomeProjectSearchTest(F34HomeAgentsTest):
             timeout=10,
             message="Der Clear-Knopf leert die Suche nicht")
         self.wait_until(
-            lambda: (count.inner_text() or "").strip().endswith("5"),
+            lambda: (count.inner_text() or "").strip() == "",
             timeout=10,
-            message="Die Trefferzahl nach Clear nicht wiederhergestellt")
+            message="Nach Clear erscheint weiter eine Trefferzählung: "
+            + repr(count.inner_text()))
         self.assert_no_page_errors()
 
     def test_project_search_input_is_aligned_with_clear_button(self):
@@ -974,9 +980,11 @@ class HomeProjectSearchTest(F34HomeAgentsTest):
     def test_search_count_does_not_overlap_the_project_search_input(self):
         """GH-275: die Trefferzahl liegt unter dem Suchfeld, nicht darauf.
 
-        Vorbedingung: Startseite mit Projekten, Suchfeld leer.
-        Aktion: Geometrie von ``input[data-nv-project-search]`` und
-        ``p[data-nv-search-count]`` messen.
+        Vorbedingung: Startseite mit Projekten, Suche mit Treffern.
+        Aktion: „alpha“ eingeben (eine Zählung erscheint nur bei
+        nicht-leerer Suche), dann Geometrie von
+        ``input[data-nv-project-search]`` und ``p[data-nv-search-count]``
+        messen.
         Erwartung: Die Trefferzahl ist sichtbar, nennt „n von total ·
         Treffer n“ und beginnt erst unterhalb des Suchfelds. Vor der
         Korrektur schiebt ``margin-top: -8px`` (nova.css) sie in das Feld.
@@ -984,6 +992,7 @@ class HomeProjectSearchTest(F34HomeAgentsTest):
         self.boot()
         search_input = self.page.locator("input[data-nv-project-search]")
         search_input.wait_for(state="visible", timeout=20000)
+        search_input.fill("alpha")
         count = self.page.locator("p[data-nv-search-count]")
         count.wait_for(state="visible", timeout=20000)
         text = (count.inner_text() or "").strip()

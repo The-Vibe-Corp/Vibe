@@ -896,12 +896,15 @@ function nvEvalLoadEnvironment(panel, token) {
     var rows = el('div', {class: 'nv-list'});
     checks.forEach(function (check) {
       var ok = !!check.ok;
-      var isOptionalFailure = !ok && check.group === 'optional';
+      /* GH-375/GH-383: optionale Checks sind ein Hinweis, kein Fehler; die
+         Zeile nennt zusaetzlich ausdruecklich die Gruppe "optional". */
+      var optional = !ok && check.group === 'optional';
       rows.append(el('div', {class: 'nv-row', 'data-nv-doctor-row': '',
         'data-nv-ok': ok ? 'true' : 'false'},
         el('span', {class: ok ? 'nv-pill nv-ok' : 'nv-pill nv-warn'},
-          ok ? tr('OK') : (isOptionalFailure ? tr('HINW') : tr('FEHL'))),
+          ok ? tr('OK') : (optional ? tr('HINW') : tr('FEHL'))),
         el('span', {}, nvEvalBackend(check.label)),
+        optional ? el('span', {class: 'nv-muted'}, tr('Optional')) : null,
         ok || !check.hint ? null : el('span', {class: 'nv-muted'},
           tr('Hinweis') + ': ' + nvEvalBackend(check.hint))));
     });
@@ -927,7 +930,9 @@ function nvEvalLoadEnvironment(panel, token) {
         el('b', {}, nvEvalText(item.name || item.harness || '—')),
         el('span', {class: 'nv-muted'}, nvEvalText(item.harness || '')),
         el('span', {class: item.installed ? 'nv-pill nv-ok' : 'nv-pill nv-warn'},
-          item.installed ? tr('Installiert') : tr('Nicht installiert'))));
+          item.installed ? tr('Installiert')
+            : (item.alternative === false ? tr('Nicht installiert')
+              : tr('Nicht installiert · optionale Alternative zu OpenCode')))));
     });
     harness.replaceChildren(harnessRows);
   }).catch(function (failure) {
@@ -1055,7 +1060,10 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Keine Pfade vorhanden.': 'No paths available.',
       'Auswahl': 'Selection',
       'Installiert': 'Installed',
-      'Nicht installiert': 'Not installed'
+      'Nicht installiert': 'Not installed',
+      'Optional': 'Optional',
+      'Nicht installiert · optionale Alternative zu OpenCode':
+        'Not installed · optional alternative to OpenCode'
     },
     de: {
       'Kostenübersicht': 'Kostenübersicht',
@@ -1115,7 +1123,10 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Keine Pfade vorhanden.': 'Keine Pfade vorhanden.',
       'Auswahl': 'Auswahl',
       'Installiert': 'Installiert',
-      'Nicht installiert': 'Nicht installiert'
+      'Nicht installiert': 'Nicht installiert',
+      'Optional': 'Optional',
+      'Nicht installiert · optionale Alternative zu OpenCode':
+        'Nicht installiert · optionale Alternative zu OpenCode'
     }
   });
 }

@@ -41,7 +41,10 @@ without a static sidebar.
   full write/shell preset, and `subagent * allow`; `POST
   /api/setup/vibe_agent` validates the name, the usable model, and existing
   names before writing, and `GET` returns the uncached status plus only usable
-  models. No model is called (`GH-339`).
+  models. No model is called (`GH-339`). Once the agent is configured, the
+  panel keeps only the status summary and the name in it; the creation form is
+  no longer built, so an `Erledigt`/`Done` step does not present an empty form
+  (`GH-383`).
 - The OpenCode step no longer blocks on a model choice: a connected provider
   suffices for state F/`ready`, and the model list stays in the payload. A
   freshly saved or selected vault key is `pending` and does not count as
@@ -350,7 +353,9 @@ in [Agents, models, and teams](agents-models.md)).
 The Home project search field shares one height and one vertical axis with its
 clear button. It uses the same frame, radius, background, and padding as the
 other Nova search fields instead of a shorter, unframed input (`GH-142`). Its
-hit counter sits below the field without overlapping it (`GH-275`).
+hit counter sits below the field without overlapping it (`GH-275`) and is
+written only while a query is entered: an empty query, initially and after
+Clear, shows no hit count (`GH-383`).
 
 Form controls share one Nova style across the interface (`GH-275`): text
 inputs, textareas and native selects in the settings edit view and in agent

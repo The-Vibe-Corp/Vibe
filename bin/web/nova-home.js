@@ -72,9 +72,10 @@ NV.views.home = async function home(context, token) {
       else card.setAttribute('hidden', '');
     });
     /* Die Meldung nennt „n von total“ und endet mit der aktuellen Trefferzahl,
-       damit der Zähler nach Eingabe und nach Clear live ablesbar bleibt. */
-    setTx(searchCount, tr('{{n}} von {{total}} · Treffer {{n}}',
-      {n: n, total: cards.length}));
+       damit der Zähler nach Eingabe live ablesbar bleibt. Ohne Suchbegriff
+       (auch nach Clear) erscheint keine Trefferzählung. */
+    setTx(searchCount, query ? tr('{{n}} von {{total}} · Treffer {{n}}',
+      {n: n, total: cards.length}) : '');
   }
 
   /* ---------- F33/2b: Anheften: ★/☆-Knopf per Karte, storage, Sektion ---------- */

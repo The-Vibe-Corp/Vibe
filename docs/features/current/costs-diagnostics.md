@@ -59,6 +59,11 @@ resolved paths and environment checks.
 - `vibe doctor` reports workspace writability, required tools, the selected
   harness and its version, the `cryptography` Python package for the key vault,
   configured agent roles, the model catalog, and free disk space.
+- The dashboard's `Auswertungen → Environment` section renders the same checks
+  with their group: a failed check of the `optional` group (for example Java)
+  shows the `HINW`/`HINT` pill instead of `FEHL`/`FAIL` and carries an
+  explicit muted `Optional` marker, while a failed required check keeps
+  `FEHL`/`FAIL` (`GH-375`, `GH-383`).
 
 ## Entry points
 
