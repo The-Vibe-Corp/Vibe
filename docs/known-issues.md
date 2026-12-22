@@ -329,3 +329,28 @@ an accepted signature only for the named environment.
 - **Next step:** Reproduce the hang with the shared fixture and investigate
   the browser/driver wait between the two restore tests; remove this entry once
   the restore sequence is stable.
+
+## Setup tutorials end only through the × control
+
+- **Observation:** The guided setup tutorials started from the Finish step
+  ("Erstes Projekt", "Erstes Arbeitspaket", "Erste Agenten", "Erstes Team")
+  disable their *Weiter* button on their last station instead of offering a
+  labelled finish. In `bin/web/nova-setup.js`, `nvTutorialReveal()` sets
+  `active.next.disabled = active.index >= def.stations.length - 1`, and the
+  button's click handler returns without action on the last station, so the
+  tour can only be left through the small `×` control in the header (labelled
+  *Tutorial schließen* via tooltip and `aria-label`). This is the same
+  dead-end pattern GH-410 fixed for the demo tour, in a different component.
+- **Impact:** A user who reaches the last station of a setup tutorial may
+  believe it is stuck, the same confusion reported for the demo tour. It is
+  not a functional break: the `×` control still ends the tutorial, and
+  starting another tutorial replaces the open one.
+- **Evidence:** `bin/web/nova-setup.js:809` (disabled assignment),
+  `:850-857` (next button with the guard that returns on the last station),
+  `:838-843` (the `×` control). The GH-410 change touches only
+  `bin/web/nova-demo.js`; `tests/browser/test_demo_ui.py` covers the demo
+  tour, and no setup-tutorial assertion encodes a finish button.
+- **Next step:** Apply the GH-410 pattern to `nvTutorialStart()`/
+  `nvTutorialReveal()` — keep the primary button enabled on the last station,
+  label it *Tour beenden* / *End tour*, and close through `nvTutorialClose()`
+  — with its own ticket and browser coverage.
