@@ -366,6 +366,50 @@ class EnglishTranslationCoverageTest(unittest.TestCase):
             "literal tr() keys without an English entry:\n" + "\n".join(missing),
         )
 
+    def test_sandbox_header_warning_label_has_the_contracted_english_entry(self):
+        """Precondition: the effective English dictionaries.
+        Action: look up the header sandbox-warning label.
+        Expected: the German source label resolves to the contracted
+        English label ("No sandbox active – agents without a write
+        boundary"). Failure: the header still says "Sandbox warning".
+        """
+        entries = _english_entries()
+        self.assertEqual(
+            "No sandbox active – agents without a write boundary",
+            entries.get("Keine Sandbox aktiv – Agenten ohne Schreibgrenze"))
+
+    def test_new_sandbox_without_bwrap_texts_have_english_entries(self):
+        """Precondition: the effective English dictionaries.
+        Action: look up each new German security-step text (the
+        only-sandbox line, the sudo lines, the no-admin block and the
+        unavailable-platform lines, plus the ``security_no_sandbox``
+        hint, which reaches ``tr()`` only dynamically).
+        Expected: every text has a non-empty English entry that differs
+        from the German source. Failure: a new text stays German in
+        English mode.
+        """
+        entries = _english_entries()
+        german_texts = (
+            "Bubblewrap ist die einzige Sandbox in Vibe; Podman und Docker werden nicht als Sandbox verwendet.",
+            "Dieses Konto hat keine Adminrechte (sudo). Der Befehl braucht Administratorrechte; bitte eine Administratorin oder einen Administrator ausführen lassen.",
+            "Der Befehl braucht Administratorrechte (sudo).",
+            "Ohne Adminrechte ohne Sandbox weiterfahren",
+            "Ohne Sandbox laufen Agenten ohne Schreibgrenze: Sie lesen und schreiben überall, wo dieses Konto Zugriff hat – nicht nur im Projektordner.",
+            "Das gilt für diese Installation, solange bubblewrap fehlt, und nicht nur in einer Testumgebung. Eine weitere Sandbox-Option gibt es derzeit nicht.",
+            "Mit dem Häkchen unten setzt du ohne Sandbox fort; das Warnsymbol ⚠ in der Kopfzeile bleibt, bis eine Sandbox aktiv ist.",
+            "Vibe nutzt bubblewrap als einzige Sandbox; Podman und Docker werden nicht als Sandbox verwendet.",
+            "Unter Windows kannst du Vibe in WSL betreiben und dort bubblewrap installieren; auf macOS gibt es derzeit keine Sandbox.",
+            "Lass bubblewrap installieren (dafür brauchst du Adminrechte) oder bestätige den Betrieb ohne Sandbox.",
+        )
+        for german in german_texts:
+            with self.subTest(german=german):
+                english = entries.get(german)
+                self.assertTrue(
+                    english, "no English entry for: " + german)
+                self.assertNotEqual(
+                    german, english,
+                    "the English entry is the German text: " + german)
+
     def test_every_set_attr_tx_key_has_an_english_entry(self):
         """Precondition: literal text arguments of setAttrTx/setAttrTxVars in
         ``bin/web/*.js``, including both branches of ternaries.

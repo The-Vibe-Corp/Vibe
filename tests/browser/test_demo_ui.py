@@ -362,6 +362,37 @@ class DemoBrowserTest(unittest.TestCase):
         self.assertEqual([], self.page_errors,
                          "Die Demoansicht erzeugte JavaScript-Fehler")
 
+    def end_tour_via_primary_button(self, tour, expected_label):
+        """Von Station 6 über „Zurück“/„Weiter“ zurück und per Primärknopf beenden.
+
+        Vor: Tour auf Station 6. Erwartung: „Zurück“ führt auf Station 5 und
+        „Weiter“ zurück auf Station 6; dort ist derselbe Primärknopf
+        (``[data-nv-tour-next]``) aktiv, trägt ``expected_label`` statt
+        „Weiter“ und beendet die Tour beim Klick wie der ×-Knopf.
+        """
+        tour.locator("[data-nv-tour-prev]").first.click()
+        tour.locator("[data-nv-tour-step='5']").first.wait_for(
+            state="visible", timeout=20000)
+        tour.locator("[data-nv-tour-next]").first.click()
+        tour.locator("[data-nv-tour-step='6']").first.wait_for(
+            state="visible", timeout=20000)
+        self.assertRegex(
+            tour.locator("[data-nv-tour-progress]").first.inner_text() or "",
+            r"(?<!\d)6(?!\d)",
+            "Zurück/Weiter führt nicht auf Station 6 zurück")
+
+        primary = tour.locator("[data-nv-tour-next]").first
+        self.assertTrue(
+            primary.is_enabled(),
+            "Der Primärknopf auf Station 6 ist deaktiviert")
+        self.assertEqual(
+            expected_label, (primary.inner_text() or "").strip(),
+            "Der Primärknopf auf Station 6 trägt nicht die Abschlussbeschriftung")
+        primary.click()
+        self.wait_until(
+            lambda: not self.page.locator("[data-nv-tour]").first.is_visible(),
+            message="Der Knopf „" + expected_label + "“ beendet die Tour nicht")
+
     # -------------------------------------------------------------- Fälle
 
     def test_de_create_tour_disabled_actions_and_remove(self):
@@ -506,7 +537,8 @@ class DemoBrowserTest(unittest.TestCase):
         eigenen Glossarbegriff ``assistant``, zeigt die Vorschau des echten
         Launchers, deaktiviert sie aber und erklärt, dass der Assistent erst
         mit einem globalen Vibe-Agenten erscheint. Es gibt kein nachgebautes
-        Chatfenster.
+        Chatfenster. Der Primärknopf heißt auf Station 6 „Tour beenden“,
+        ist aktiv und beendet die Tour.
         """
         self.set_language("de")
         self.wait_for_chat_boot()
@@ -553,7 +585,7 @@ class DemoBrowserTest(unittest.TestCase):
         self.assertIsNotNone(
             self.page.locator("div.nv-chat[data-nv-chat]").first
             .get_attribute("hidden"))
-        self.assertFalse(tour.locator("[data-nv-tour-next]").first.is_enabled())
+        self.end_tour_via_primary_button(tour, "Tour beenden")
         self.assert_clean_page()
 
     def test_tour_station_six_is_localized_in_english(self):
@@ -561,7 +593,8 @@ class DemoBrowserTest(unittest.TestCase):
 
         Erwartung: Fortschritt „Stop 6 of 6“, ein englischer Begriff zum
         Assistenten, ein Stationstext zu Assistent, Chat und Vibe-Agent sowie
-        die Vorschau mit dem Label „Assistant“.
+        die Vorschau mit dem Label „Assistant“. Der Primärknopf heißt auf
+        Station 6 „End tour“, ist aktiv und beendet die Tour.
         """
         self.set_language("en")
         self.open_demo()
@@ -584,7 +617,116 @@ class DemoBrowserTest(unittest.TestCase):
         preview = node.locator("[data-nv-tour-assistant]").first
         preview.wait_for(state="visible", timeout=20000)
         self.assertIn("Assistant", preview.inner_text())
-        self.assertFalse(tour.locator("[data-nv-tour-next]").first.is_enabled())
+        self.end_tour_via_primary_button(tour, "End tour")
+        self.assert_clean_page()
+
+    def test_second_primary_click_while_navigating_to_stop_six_does_not_close_the_tour(self):
+        """Vor: Demo-Tour auf Station 5; Zielrouten von Station 5 und 6 sind
+        beide ``#/settings`` und bereits aktiv.
+
+        Aktion: „Weiter“ startet die Navigation zu Station 6. Während alle
+        Stationsknoten noch verborgen sind, wird derselbe Primärknopf ein
+        zweites Mal ausgelöst. Erst danach wird die blockierte
+        Stationsbereitschaft wieder freigegeben.
+
+        Erwartung: Der zweite Klick im In-flight-Fenster schließt die Tour
+        nicht, bevor Station 6 enthüllt wurde. Sobald Station 6 sichtbar
+        ist, trägt der Primärknopf „Tour beenden“, ist aktiv und beendet
+        die Tour.
+
+        Deterministische Synchronisierung: Für die Stationen 5 und 6 liest
+        ``nvDemoStepReady()`` allein ``data-nv-view='settings'`` am
+        Hauptbereich. Beide Stationen teilen dieselbe Route, der erste
+        Klick löst also keine neue Navigation und kein erneutes Render aus.
+        Setzt der Test dieses Attribut vorübergehend auf einen anderen
+        Wert, bleibt die Abfrage alle 100 ms stabil „nicht bereit“ (bis
+        zur 20-s-Grenze der Tournavigation), statt das Fenster nach dem
+        ersten Poll (~60 ms) zufällig zu treffen oder zu verpassen. Die
+        interne Funktion ist modul-lokal und nicht über ``window``
+        ersetzbar; das vom Code gelesene DOM-Attribut ist daher der
+        belastbare Synchronpunkt. Eine Zwischenassertion beweist, dass
+        die Blockade vor dem zweiten Klick wirksam ist, erst dann wird
+        der Originalwert wieder hergestellt. Der zweite Klick wird
+        direkt auf dem Knopf-Element ausgelöst, damit derselbe
+        Klick-Handler geprüft wird, ohne auf die Playwright-
+        Aktionierbarkeit eines gegebenenfalls deaktivierten Knopfes zu
+        warten.
+        """
+        self.set_language("de")
+        self.open_demo()
+        tour = self.start_tour()
+        self.goto_tour_step(tour, 5)
+
+        primary = tour.locator("[data-nv-tour-next]").first
+        self.assertEqual(
+            "Weiter", (primary.inner_text() or "").strip(),
+            "Der Primärknopf auf Station 5 trägt nicht „Weiter“")
+
+        original_view = self.page.evaluate("""() => {
+          const main = document.getElementById('nv-main');
+          const previous = main && main.getAttribute('data-nv-view');
+          if (main) {
+            main.setAttribute('data-nv-view', 'gh410-inflight-blocked');
+          }
+          return previous;
+        }""")
+        self.assertEqual(
+            "settings", original_view,
+            "Der Synchronpunkt für die Stationen 5/6 ist nicht die "
+            "Einstellungsansicht; die Blockade wäre wirkungslos")
+
+        primary.click()
+        step5 = tour.locator("[data-nv-tour-step='5']").first
+        step6 = tour.locator("[data-nv-tour-step='6']").first
+        self.wait_until(
+            lambda: (tour.is_visible() and not step5.is_visible()
+                     and not step6.is_visible()),
+            message="Die Navigation zu Station 6 wurde nicht gestartet: "
+                    "Tour und/oder Stationen haben keinen In-flight-Zustand "
+                    "gezeigt")
+        # Mehrere Poll-Zyklen abwarten: Nur mit wirksamer Blockade bleibt
+        # der Zustand stabil, sonst würde Station 6 jetzt enthüllt.
+        self.page.wait_for_timeout(300)
+        self.assertTrue(
+            tour.is_visible(),
+            "Die Tour ist während der Navigation zu Station 6 "
+            "verschwunden; der Synchronpunkt hat nicht blockiert")
+        self.assertFalse(
+            step6.is_visible(),
+            "Station 6 wurde trotz blockierter Bereitschaft enthüllt; "
+            "der Synchronpunkt hat nicht blockiert")
+
+        primary.evaluate("node => node.click()")
+        self.page.wait_for_timeout(300)
+        self.assertTrue(
+            tour.is_visible(),
+            "Die Tour wurde geschlossen, obwohl Station 6 noch nicht "
+            "enthüllt war (vorzeitiger Abschluss im In-flight-Fenster)")
+
+        restored_view = self.page.evaluate("""value => {
+          const main = document.getElementById('nv-main');
+          if (main) main.setAttribute('data-nv-view', value);
+          return main && main.getAttribute('data-nv-view');
+        }""", original_view)
+        self.assertEqual(original_view, restored_view)
+
+        step6.wait_for(state="visible", timeout=20000)
+        self.assertIn(
+            "Station 6 von 6",
+            tour.locator("[data-nv-tour-progress]").first.inner_text(),
+            "Nach der Freigabe wird Station 6 nicht enthüllt")
+        self.assertTrue(
+            primary.is_enabled(),
+            "Der Primärknopf auf der enthüllten Station 6 ist deaktiviert")
+        self.assertEqual(
+            "Tour beenden", (primary.inner_text() or "").strip(),
+            "Der Primärknopf auf der enthüllten Station 6 trägt nicht "
+            "„Tour beenden“")
+        primary.click()
+        self.wait_until(
+            lambda: not tour.is_visible(),
+            message="Der Knopf „Tour beenden“ beendet die Tour nach der "
+                    "enthüllten Station 6 nicht")
         self.assert_clean_page()
 
     def test_tour_station_preview_opens_the_real_assistant(self):

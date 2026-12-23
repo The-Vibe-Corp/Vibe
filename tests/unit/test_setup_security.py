@@ -45,6 +45,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from vibe import (  # noqa: E402
+    vibe_distro,
     vibe_paths,
     vibe_permissions,
     vibe_projects,
@@ -52,6 +53,7 @@ from vibe import (  # noqa: E402
     vibe_settings,
     vibe_setup,
     vibe_storage,
+    vibe_web,
 )
 
 
@@ -514,6 +516,42 @@ class ApplySandboxDefaultTest(unittest.TestCase):
                          "unangetastet")
 
 
+class SecurityPlatformSudoTest(unittest.TestCase):
+    """Die Sicherheits-Ansicht meldet die sudo-Verfügbarkeit der Distro-Erkennung.
+
+    ``platform.sudo`` in GET/POST ``/api/setup/security`` ist der boolesche
+    Wert von ``vibe_distro.sudo_available()``; die UI entscheidet daran, ob
+    der bubblewrap-Installationsbefehl Administratorrechte braucht oder ob
+    das Konto gar keine hat.
+    """
+
+    def _view(self, sudo_value):
+        platform = {
+            "system": "Linux",
+            "wsl": False,
+            "available": True,
+            "bwrap": "/usr/bin/bwrap",
+            "state": "linux_bwrap",
+        }
+        handler = object.__new__(vibe_web.H)
+        with mock.patch.object(vibe_sandbox, "platform_state",
+                               return_value=dict(platform)), \
+            mock.patch.object(vibe_distro, "detect", return_value="fedora"), \
+            mock.patch.object(vibe_distro, "sudo_available",
+                              return_value=sudo_value), \
+            mock.patch.object(vibe_setup, "load_progress",
+                              return_value={"sandbox_consent": None}), \
+            mock.patch.object(vibe_projects, "projects", return_value=[]):
+            return handler._setup_security_view()
+
+    def test_setup_security_view_reports_sudo_availability(self):
+        for sudo_value in (True, False):
+            with self.subTest(sudo=sudo_value):
+                view = self._view(sudo_value)
+
+                self.assertIs(sudo_value, view["platform"]["sudo"])
+
+
 class SecurityApiServerCase(unittest.TestCase):
     """Echtes vibe-web auf eigenem Port, isoliertem VIBE und Token."""
 
@@ -662,8 +700,9 @@ class SecurityApiTest(SecurityApiServerCase):
                     "consent_required"):
             self.assertIn(key, data)
         self.assertIsInstance(data["platform"], dict)
-        self.assertTrue({"state", "available", "distro", "command"}
+        self.assertTrue({"state", "available", "distro", "command", "sudo"}
                         <= set(data["platform"]), data["platform"])
+        self.assertIsInstance(data["platform"]["sudo"], bool)
         self.assertIsInstance(data["platform"]["distro"], str)
         self.assertIsInstance(data["platform"]["command"], str)
         if data["platform"]["state"] == "linux_no_bwrap":
@@ -711,6 +750,7 @@ class SecurityApiTest(SecurityApiServerCase):
     def test_acknowledge_then_revoke_round_trip(self):
         status, body = self.request("POST", "/api/setup/security", {"action": "acknowledge"})
         self.assertEqual(200, status, body)
+        self.assertIsInstance(json.loads(body)["platform"]["sudo"], bool)
 
         status, body = self.request("GET", "/api/setup/security")
         self.assertEqual(200, status, body)
@@ -843,6 +883,7 @@ class SecurityUnavailableApiTest(SecurityApiServerCase):
         data = self.security_view()
 
         self.assertFalse(data["platform"]["available"])
+        self.assertIsInstance(data["platform"]["sudo"], bool)
         self.assertIsInstance(data["platform"]["command"], str)
         self.assertTrue(data["consent_required"],
                         "Ohne Sandbox bleibt die Zustimmung Pflicht")
