@@ -1,6 +1,20 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-416",
+   "dateien": [
+    "bin/web/nova-project-verify.js",
+    "docs/features/GH-416.md",
+    "docs/features/current/verification.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "tests/unit/test_i18n_coverage.py",
+    "tests/browser/test_verify_scripts_ui.py"
+   ],
+   "datum": "2026-12-23",
+   "grund": "GH-416 (missverstaendliche Meldung zu generic in den Projekteinstellungen): bin/web/nova-project-verify.js stellt die Projekttyp-Zeile der Verifikationssektion auf einen div.nv-row mit data-nv-verify-type um; bei detected_source unknown nennt sie den Typ ueber den Schluessel Fuer den Typ {{type}} gibt es keine Pruef-Vorlage - bitte Befehle manuell eintragen. (EN: For type {{type}} there is no check template - please enter commands manually.) und setzt direkt daneben einen Button nv-btn nv-compact mit data-nv-action verify-goto, Label Zu den Pruefbefehlen / Go to check commands und dem bestehenden Handler nvpVerifyGoto; bei erkanntem Typ bleibt die bisherige Textzeile ohne Knopf, die Paket-Warnbox bleibt unveraendert. Der alte Schluessel Unbekannter Projekttyp: keine Vorlage verfuegbar. wurde aus Code und en/de-Objekten entfernt. Doku in GH-416.md, verification.md und README.md ergaenzt; Groesse und SHA-256 von bin/web/nova-project-verify.js aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-411",
    "dateien": [
     "bin/web/nova-setup.js",
@@ -3846,9 +3860,9 @@
    "sha256": "49937c464b40cab0b5bcf0a0274146123529f578ce3f4838d418385bc438b6cf"
   },
   {
-   "bytes": 24409,
+   "bytes": 24958,
    "path": "bin/web/nova-project-verify.js",
-   "sha256": "ca5bd238e8a5918bdede181a30b4522e3e9f5b232429d41cad869fca413a8774"
+   "sha256": "54849cd1b553329bfd366f1f76010e5567b31d949dc168b3d47e86dbcadfb2b1"
   },
   {
    "bytes": 43673,

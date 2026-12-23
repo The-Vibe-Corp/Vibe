@@ -148,6 +148,7 @@ Living documentation: [Verification and checks](current/verification.md)
 - [B17.md](B17.md) — development and verification must not touch running instance
 - [GH-46.md](GH-46.md) — fix new testing logic
 - [GH-80.md](GH-80.md) — integration branch test regression failure
+- [GH-416.md](GH-416.md) — clearer missing-template hint with adjacent jump button for projects without a check template
 - [V-001.md](V-001.md) — capture and secure unchanged inventory
 - [V-002.md](V-002.md) — secure development and test environment
 - [verify-tmux-isolation.md](verify-tmux-isolation.md) — verification leaves caller's tmux server untouched
