@@ -550,6 +550,11 @@ if mode == "fail":
     sys.exit(1)
 if mode == "no-artifacts":
     sys.exit(0)
+if mode == "already-complete":
+    # Recovery-Lauf (GH-421): Die Arbeitskopie enthält bereits alle
+    # Nachweise eines früheren Laufs; der Agent ändert nichts mehr und
+    # beendet den Versuch erfolgreich, ohne einen Leer-Commit zu erzwingen.
+    sys.exit(0)
 
 # AP7 (T-V21): Tamper-Varianten für den Hash-Wächter. Der nachgebildete Agent
 # verändert transportierte .vibe-Dateien im eigenen Arbeitsbaum, schließt das

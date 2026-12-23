@@ -205,6 +205,7 @@ NV.output = {
 
     var running = false;
     var runState = '';
+    var runErrorClass = '';
     var isPi = false;
     var mainText = '';
     var focusTarget = '';
@@ -432,7 +433,7 @@ NV.output = {
         stateKey = 'stopped';
       }
       var active = running || stateKey === 'running' || stateKey === 'starting';
-      var label = tr(window.NV_EVAL_STATE_LABELS[stateKey]
+      var label = tr(window.NV.runStateLabel(stateKey, runErrorClass)
         || window.NV_EVAL_STATE_LABELS.stopped);
       mainState.setAttribute('data-state', active ? 'running' : 'stopped');
       setTx(mainState, label);
@@ -483,6 +484,7 @@ NV.output = {
         if (!alive()) return;
         running = !!(data && data.running);
         runState = String((data && data.state) || '');
+        runErrorClass = String((data && data.error_class) || '');
         syncMainMeta();
         syncControls();
         if (lastRunning !== running) {

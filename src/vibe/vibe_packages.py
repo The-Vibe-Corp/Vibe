@@ -907,10 +907,27 @@ def preflight_errors(
             else ("REVIEWER '" + reviewer + "' ist nicht verfügbar (Agentendatei fehlt).")
         )
 
-    # Dieselbe Regel wie die Verifikationsansicht im Dashboard (GH-272):
-    # VERIFY_PACKAGE hat Vorrang, TODO bleibt ein Platzhalter.
-    if not vibe_verify_scripts.package_check(
-        {"package": env.get("VERIFY_PACKAGE", ""), "full": env.get("VERIFY_FULL", "")}
+    # Dieselbe Regel wie die Verifikationsansicht im Dashboard (GH-272/422):
+    # TODO bleibt auf jeder der drei Stufen ein Platzhalter und blockiert mit
+    # eigener Meldung; die Präsenzmeldung gilt nur, wenn weder VERIFY_PACKAGE
+    # noch VERIFY_FULL gesetzt ist.
+    verify_scripts = {
+        "quick": env.get("VERIFY_QUICK", ""),
+        "package": env.get("VERIFY_PACKAGE", ""),
+        "full": env.get("VERIFY_FULL", ""),
+    }
+    for key in vibe_verify_scripts.placeholder_keys(verify_scripts):
+        detail = (
+            vibe_verify_scripts.PLACEHOLDER_MESSAGE_EN
+            if en
+            else vibe_verify_scripts.PLACEHOLDER_MESSAGE_DE
+        )
+        errors.append(
+            vibe_verify_scripts.ENV_KEYS[key] + " (.vibe/project.env): " + detail
+        )
+    if not (
+        str(verify_scripts["package"]).strip()
+        or str(verify_scripts["full"]).strip()
     ):
         if en:
             errors.append(

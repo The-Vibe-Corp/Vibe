@@ -4479,6 +4479,95 @@ class WebRunApiTest(unittest.TestCase):
         self.assertNotIn("verify_not_configured", body)
         self.assertEqual(1, len(self.new_sessions()), self.tmux_records())
 
+    def _write_project_env_verify(self, quick=None, package=None, full=None):
+        """Setzt die Prüfvariablen neu; ``None`` entfernt die Variable.
+
+        Die ursprüngliche Testdatei wird beim Testende wiederhergestellt.
+        """
+        path = self.project / ".vibe" / "project.env"
+        original = path.read_bytes()
+        self.addCleanup(path.write_bytes, original)
+        values = {"quick": quick, "package": package, "full": full}
+        env_keys = {
+            "quick": "VERIFY_QUICK",
+            "package": "VERIFY_PACKAGE",
+            "full": "VERIFY_FULL",
+        }
+        kept = [
+            line
+            for line in original.decode("utf-8").splitlines()
+            if not any(
+                line.strip().startswith(env_key + "=")
+                for env_key in env_keys.values()
+            )
+        ]
+        for key in ("quick", "package", "full"):
+            if values[key] is not None:
+                kept.append('%s="%s"' % (env_keys[key], values[key]))
+        path.write_text("\n".join(kept) + "\n", encoding="utf-8")
+
+    def _assert_run_rejected_as_placeholder(self, expected_env_key):
+        status, body = self.request("POST", "/api/run", {"name": "proj"})
+
+        self.assertEqual(400, status, body)
+        data = json.loads(body)
+        self.assertFalse(data.get("ok"), data)
+        self.assertEqual(
+            "verify_placeholder", data.get("error", {}).get("code"), body)
+        message = str(data.get("message") or "")
+        self.assertIn(
+            "Dieser Befehl prüft nichts (Platzhalter). "
+            "Bitte einen echten Test- oder Build-Befehl eintragen.",
+            message,
+        )
+        self.assertIn(expected_env_key, message)
+        self.assertNotIn("Keine Prüfbefehle", message)
+        self.assertEqual([], self.new_sessions(),
+                         "Ein Platzhalter-Prüfbefehl startet trotzdem einen Lauf")
+
+    def test_api_run_with_placeholder_package_is_not_reported_as_unconfigured(self):
+        """Vorbedingung: ``VERIFY_PACKAGE="echo TODO"``, kein Full-Befehl.
+
+        Aktion: POST ``/api/run`` mit ``{"name": "proj"}``.
+        Erwartung: ``verify_placeholder`` (nicht ``verify_not_configured``)
+        mit der Platzhalter-Meldung für VERIFY_PACKAGE; kein Lauf startet.
+        """
+        self._write_project_env_verify(package="echo TODO")
+
+        self._assert_run_rejected_as_placeholder("VERIFY_PACKAGE")
+
+    def test_api_run_with_placeholder_full_is_rejected_despite_valid_package(self):
+        """Vorbedingung: gültiges ``VERIFY_PACKAGE``, ``VERIFY_FULL`` Platzhalter.
+
+        Aktion/Erwartung: wie oben, aber der erste Platzhalter ist
+        VERIFY_FULL — ein gültiges Paket darf den Full-Platzhalter nicht
+        als bestandene Konfiguration durchgehen lassen.
+        """
+        self._write_project_env_verify(package="true", full="echo TODO")
+
+        self._assert_run_rejected_as_placeholder("VERIFY_FULL")
+
+    def test_api_run_with_placeholder_quick_is_rejected_first(self):
+        """Vorbedingung: Quick-Platzhalter bei gültigem Paket/Full.
+
+        Erwartung: ``verify_placeholder`` für VERIFY_QUICK — die
+        Reihenfolge quick vor package vor full gilt auch beim Start.
+        """
+        self._write_project_env_verify(
+            quick="echo TODO", package="true", full="true")
+
+        self._assert_run_rejected_as_placeholder("VERIFY_QUICK")
+
+    def test_api_run_names_package_before_full_when_both_are_placeholders(self):
+        """Vorbedingung: Paket- und Full-Platzhalter, Quick gültig.
+
+        Erwartung: Die Meldung nennt zuerst VERIFY_PACKAGE.
+        """
+        self._write_project_env_verify(
+            quick="true", package="echo TODO", full="echo TODO")
+
+        self._assert_run_rejected_as_placeholder("VERIFY_PACKAGE")
+
     def _write_project_env_with_unstartable_sandbox(self):
         """Schaltet die Sandbox mit einem nichtexistierenden Werkzeug ein.
 
