@@ -279,6 +279,12 @@ without a static sidebar.
 - The interface is English by default and can be switched globally between
   English and German under Einstellungen → Darstellung. The choice is saved in
   `ui.json` through `/api/language` and applies to the whole interface (`AP21`).
+  The setup assistant writes its resolved language (`--lang` flag or locale)
+  into `<state>/ui.json` on first setup and never overwrites an existing
+  choice (`GH-412`).
+- Backend messages and toasts are emitted in the configured UI language, and
+  stored bell entries carry their i18n source key so they are re-translated
+  on a language switch (`GH-412`).
 - Known language exceptions (`GH-376`): three groups stay identical in both
   languages and are allowlisted in `tests/unit/test_ui_language_consistency.py`
   — role and product names spelled the same (`Coder`, `Reviewer`, `Tester`,

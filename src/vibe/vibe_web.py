@@ -1410,14 +1410,19 @@ def _sessions_set(action, limit, project=None):
     Erst prüfen, dann schreiben: ein ungültiger Wert lässt sessions.json
     unverändert. ``SessionRegistry.set_limit``/``set_project_limit``
     validieren selbst inklusiv (1..SESSION_LIMIT_MAX); die Vorprüfung liefert
-    nur eine deutsche Meldung, statt einen ValueError in eine 400 zu
-    übersetzen. Der 'continue'-Pfad bleibt bewusst unangetastet im
-    Generic-Handler weiter unten.
+    nur eine Meldung in der UI-Sprache (GH-412), statt einen ValueError in
+    eine 400 zu übersetzen. Der 'continue'-Pfad bleibt bewusst unangetastet
+    im Generic-Handler weiter unten.
     """
+    language = vibe_packages.ui_language(None)
     if action != "limit":
         return {
             "ok": False,
-            "message": ("Unbekannte Aktion für /api/sessions: 'continue' oder 'limit' erwartet."),
+            "message": (
+                "Unknown action for /api/sessions: expected 'continue' or 'limit'."
+                if language == "en"
+                else "Unbekannte Aktion für /api/sessions: 'continue' oder 'limit' erwartet."
+            ),
         }
     if (
         isinstance(limit, bool)
@@ -1426,7 +1431,11 @@ def _sessions_set(action, limit, project=None):
     ):
         return {
             "ok": False,
-            "message": (f"Session-Limit muss 1 bis {vibe_runs.SESSION_LIMIT_MAX} sein: {limit!r}"),
+            "message": (
+                f"Session limit must be between 1 and {vibe_runs.SESSION_LIMIT_MAX}: {limit!r}"
+                if language == "en"
+                else f"Session-Limit muss 1 bis {vibe_runs.SESSION_LIMIT_MAX} sein: {limit!r}"
+            ),
         }
     try:
         registry = vibe_runs.SessionRegistry(vibe_paths.current().runtime)
@@ -1436,12 +1445,20 @@ def _sessions_set(action, limit, project=None):
             value = registry.set_limit(limit)
     except (ValueError, OSError) as error:
         return {"ok": False, "message": str(error)}
-    scope = f"für Projekt '{project}'" if project else "global"
+    if language == "en":
+        message = (
+            f"Session limit set for project '{project}' to {value}"
+            if project
+            else f"Session limit set globally to {value}"
+        )
+    else:
+        scope = f"für Projekt '{project}'" if project else "global"
+        message = f"Session-Limit {scope} auf {value} gesetzt"
     return {
         "ok": True,
         "limit": int(value),
         "project": project,
-        "message": f"Session-Limit {scope} auf {value} gesetzt",
+        "message": message,
     }
 
 
@@ -2771,6 +2788,7 @@ class H(BaseHTTPRequestHandler):
     # ---------- Projekte und Teams ----------
     def _post_teams(self, body):
         state = vibe_paths.current().state
+        language = vibe_packages.ui_language(None)
         action = body.get("action")
         try:
             agents = [
@@ -2785,7 +2803,11 @@ class H(BaseHTTPRequestHandler):
                     agents,
                     vibe.vibe_agent_name(),
                 )
-                ok, message = True, f"Team '{created['name']}' angelegt"
+                ok, message = True, (
+                    f"Team '{created['name']}' created"
+                    if language == "en"
+                    else f"Team '{created['name']}' angelegt"
+                )
             elif action == "save":
                 saved = vibe.save_team(
                     state,
@@ -2793,13 +2815,23 @@ class H(BaseHTTPRequestHandler):
                     agents,
                     vibe.vibe_agent_status().get("model", ""),
                 )
-                ok, message = True, f"Team '{saved['name']}' gespeichert"
+                ok, message = True, (
+                    f"Team '{saved['name']}' saved"
+                    if language == "en"
+                    else f"Team '{saved['name']}' gespeichert"
+                )
             elif action == "delete":
                 deleted = str(body.get("name") or "")
                 vibe.delete_team(state, deleted)
-                ok, message = True, f"Team '{deleted}' gelöscht"
+                ok, message = True, (
+                    f"Team '{deleted}' deleted"
+                    if language == "en"
+                    else f"Team '{deleted}' gelöscht"
+                )
             else:
-                ok, message = False, "Unbekannte Aktion"
+                ok, message = False, (
+                    "Unknown action" if language == "en" else "Unbekannte Aktion"
+                )
         except Exception as error:  # noqa: BLE001; pylint: disable=broad-exception-caught
             ok, message = False, str(error)
         return self._send(200, team_result(ok, message))
@@ -3024,11 +3056,16 @@ class H(BaseHTTPRequestHandler):
                 if not tid:
                     raise ValueError("ID fehlt")
                 vibe.ticket_update(name, tid, team=team)
+                language = vibe_packages.ui_language(None)
                 return self._send(
                     200,
                     {
                         "ok": True,
-                        "message": f"{tid}: Team gespeichert",
+                        "message": (
+                            f"{tid}: Team saved"
+                            if language == "en"
+                            else f"{tid}: Team gespeichert"
+                        ),
                         "project_team": vibe_services.project_team_info(vibe, name),
                     },
                 )
@@ -3550,6 +3587,13 @@ class H(BaseHTTPRequestHandler):
                 "error": {"code": "sandbox_not_startable", "message": msg}
             }
         if not ok and vibe_cli.is_vibe_agent_missing_message(msg):
+            # GH-412: Die CLI-Meldung bleibt deutsch; die Web-Grenze liefert
+            # sie in der UI-Sprache und behält den stabilen Fehlercode.
+            if vibe_packages.ui_language(None) == "en":
+                msg = (
+                    "No vibe agent defined. In the agent management an agent "
+                    "must get the role 'vibe'."
+                )
             return False, msg, {
                 "error": {"code": "vibe_agent_missing", "message": msg}
             }
