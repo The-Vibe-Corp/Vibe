@@ -1,6 +1,28 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-412",
+   "dateien": [
+    "bin/web/i18n-de-1.js",
+    "bin/web/i18n-de-2.js",
+    "bin/web/nova-core-base.js",
+    "bin/web/nova-core-shell.js",
+    "bin/web/nova-output.js",
+    "scripts/setup-vibe.py",
+    "src/vibe/vibe_web.py",
+    "docs/features/GH-412.md",
+    "docs/features/README.md",
+    "docs/features/current/ui-shell.md",
+    "docs/import-manifest.json",
+    "tests/unit/test_ui_language_consistency.py",
+    "tests/unit/test_i18n_coverage.py",
+    "tests/unit/test_setup_vibe.py",
+    "tests/unit/test_run_control.py"
+   ],
+   "datum": "2026-12-23",
+   "grund": "GH-412 (Sprachmischung in der Oberflaeche beseitigen): src/vibe/vibe_web.py lokalisiert _sessions_set-Meldungen (global/Projekt, ungueltiges Limit, unbekannte Aktion), die Team-Erfolgs- und Fehlermeldungen in _post_teams (inkl. Unknown action/Unbekannte Aktion) und die Ticket-Team-Meldung in _post_ticket in der UI-Sprache; _post_run liefert die vibe_agent_missing-Meldung an der Web-Grenze englisch, waehrend die CLI deutsch bleibt und der stabile is_vibe_agent_missing_message-Praefix erhalten bleibt. scripts/setup-vibe.py uebernimmt die vom Setup aufgeloeste Sprache (--lang oder Locale) nach <state>/ui.json, nur wenn dort noch keine Sprache steht, und nicht im Dry-Run. bin/web/i18n-de-1.js und bin/web/i18n-de-2.js ergaenzen fehlende deutsche Zentraleintraege (u. a. Angeheftet/Pinned, Erledigte anzeigen/Show done, Nur geaenderte Felder werden gespeichert., Aenderungen speichern, Projektzuordnungen). bin/web/nova-core-base.js speichert bei toast/persistNotification/readNotifications i18n-Quellschluessel key und vars mit; bin/web/nova-core-shell.js rendert Glocken-Eintraege ueber tr(entry.key, entry.vars) in der aktuellen Sprache; bin/web/nova-output.js schreibt den Continue-Button-Titel ueber setAttrTx und aktualisiert ihn bei vibe:langchange. Tests fuer Sprachkonsistenz, i18n-Abdeckung, Setup-ui.json und run_control ergaenzt; Doku (GH-412.md, README-Index, current/ui-shell.md) aktualisiert; Groesse und SHA-256 der geaenderten Programmdateien aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-411",
    "dateien": [
     "bin/web/nova-setup.js",
@@ -3721,14 +3743,14 @@
    "sha256": "0c30f4f34ce006f6f5dea5768ef2d3de726af2a08c9bed68b97cc7e2d3802e1a"
   },
   {
-   "bytes": 31814,
+   "bytes": 31880,
    "path": "bin/web/i18n-de-1.js",
-   "sha256": "411ba540323420512938956514a4b5df7e9b010f76845dbe8d3c04a916134993"
+   "sha256": "e294ea53bc954fed0b44695862f01e40175aed5b2b6f70bb634a7b666c68f345"
   },
   {
-   "bytes": 39393,
+   "bytes": 47071,
    "path": "bin/web/i18n-de-2.js",
-   "sha256": "d20a4971b984ad3397a0c883235dc226a5077c8c0ca3b58166d0343d487475b1"
+   "sha256": "f44e8674909687658d9ae3f117d766fef6628934303fb12f5368599cbbaabc70"
   },
   {
    "bytes": 33963,
@@ -3771,14 +3793,14 @@
    "sha256": "dd89bf84730e56fa76d0b0c58702ff90274d492867e21650b3f83dd4e7eedb08"
   },
   {
-   "bytes": 25625,
+   "bytes": 26446,
    "path": "bin/web/nova-core-base.js",
-   "sha256": "1a689168fedc6e00b0e92f1dcfed01647732f73b73cb65b907e106a7cfc4f6d0"
+   "sha256": "dab37ea41ee0e59563dd420ed5809f8630e791cedda3f5aea4cca0452bc6e697"
   },
   {
-   "bytes": 38649,
+   "bytes": 38855,
    "path": "bin/web/nova-core-shell.js",
-   "sha256": "cc2c73581ffe91c273ee69490be1a6e792e77e46fd548710eeaef3a7d75b35ab"
+   "sha256": "2322c50acdfdffd008263f852bbdee0262e12e84a66e7b340d9c58b89c8c6564"
   },
   {
    "bytes": 424,
@@ -3816,9 +3838,9 @@
    "sha256": "a2011cd0b9a7bab2d34c6d6f6c60aa0c40780eaf77e185a960e9720f4b277a52"
   },
   {
-   "bytes": 43327,
+   "bytes": 44005,
    "path": "bin/web/nova-output.js",
-   "sha256": "e2928be4acb28fa347dd9fe5f2f3fa0614929fea7c5564ec6b3f35a813a2e908"
+   "sha256": "cd2367ef9b3304b63c0eeba99b3cf1b5608b60f84278ee3827e168b3f590e2cb"
   },
   {
    "bytes": 64098,
@@ -3961,9 +3983,9 @@
    "sha256": "9f317b2f8adaefc5763a28350baf5ec6f9502886e70133e233ad7a012ed9a881"
   },
   {
-   "bytes": 127880,
+   "bytes": 128487,
    "path": "scripts/setup-vibe.py",
-   "sha256": "829f25afc9d84fd71f93fb7b16e01fce62fe05bb8c5026e015d53abbd0786c60"
+   "sha256": "58969f9f1973bd4b4af1fc07970653feecc1a00ccba069dacb5168b6c3dd526d"
   },
   {
    "bytes": 377,
@@ -4246,9 +4268,9 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "bytes": 201922,
+   "bytes": 203689,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "ff803b3254ce7eea7a49e50c68f34a93fbfe8707d8911a5bdba14a10f8a4063e"
+   "sha256": "ad2841e6f1e2e5654890c3eaad5c0457b4992f29da3b30aa3e6d9afa2b5b28a6"
   },
   {
    "bytes": 359,

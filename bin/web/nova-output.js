@@ -140,6 +140,7 @@ var NV_OUTPUT = {
   timer: null,
   stream: null,
   keyHandler: null,
+  langHandler: null,
   heroStop: null,
   stamp: 0
 };
@@ -153,6 +154,10 @@ function nvOutCleanup() {
   if (NV_OUTPUT.keyHandler) {
     document.removeEventListener('keydown', NV_OUTPUT.keyHandler);
     NV_OUTPUT.keyHandler = null;
+  }
+  if (NV_OUTPUT.langHandler) {
+    window.removeEventListener('vibe:langchange', NV_OUTPUT.langHandler);
+    NV_OUTPUT.langHandler = null;
   }
   /* Der Held der Projektansicht trägt denselben Stop-Hook. Solange die
      Ausgabe aktiv ist, gehört der Hook dem Stop-Knopf der Ausgabe; der
@@ -447,9 +452,15 @@ NV.output = {
     function syncContinue() {
       var hasSession = !!mainSession;
       continueButton.disabled = !hasSession;
-      continueButton.title = hasSession
-        ? tr('Sitzung') + ': ' + mainSession
-        : tr('Keine Sitzung – Fortsetzen nicht möglich.');
+      /* GH-412: Der Titel wird markiert geschrieben (setAttrTx) bzw. beim
+         Sprachwechsel über vibe:langchange neu zusammengesetzt, damit
+         retranslateDOM ihn nicht mit einem veralteten Schlüssel überschreibt. */
+      if (hasSession) {
+        continueButton.title = tr('Sitzung') + ': ' + mainSession;
+        if (continueButton.__i18nAttrs) delete continueButton.__i18nAttrs.title;
+      } else {
+        setAttrTx(continueButton, 'title', 'Keine Sitzung – Fortsetzen nicht möglich.');
+      }
       setTx(continueHint, hasSession
         ? tr('Sendet ‚weiter‘ an die laufende Sitzung')
         : tr('Ohne Sitzung kann der Lauf nicht fortgesetzt werden.'));
@@ -783,6 +794,10 @@ NV.output = {
     pollAgents();
     loadSessions();
     checkPi();
+    window.addEventListener('vibe:langchange', NV_OUTPUT.langHandler = function () {
+      if (!alive()) return;
+      syncControls();
+    });
     NV_OUTPUT.timer = setInterval(function () { pollState(); pollAgents(); }, 2000);
   }
 };

@@ -4538,6 +4538,14 @@ class WebRunApiTest(unittest.TestCase):
         kann sie nicht sicher erkennen) oder ein gestarteter Lauf.
         """
         self._write_project_env_without_verify("AGENT")
+        # GH-412: Die Meldung folgt der UI-Sprache; dieser Fall pinnt den
+        # deutschen Wortlaut (der englische folgt im nächsten Test).
+        status, body = self.request(
+            "POST", "/api/language", {"language": "de"})
+        self.assertEqual(200, status, body)
+        self.addCleanup(
+            lambda: self.request(
+                "POST", "/api/language", {"language": "en"}))
 
         status, body = self.request("POST", "/api/run", {"name": "proj"})
 
@@ -4549,6 +4557,52 @@ class WebRunApiTest(unittest.TestCase):
         message = str(data.get("message") or "")
         self.assertIn("Vibe-Agent", message, body)
         self.assertEqual(message, error.get("message"), body)
+        self.assertEqual([], self.new_sessions(),
+                         "Ohne Vibe-Agent wurde ein Lauf gestartet")
+
+    def test_api_run_without_vibe_agent_message_follows_the_ui_language(self):
+        """Vorbedingung: kein Vibe-Agent definiert (wie im stabilen
+        Code-Fall oben) und UI-Sprache ``en`` bzw. ``de``.
+        Aktion: ``POST /api/language`` setzen, dann ``POST /api/run``.
+        Erwartung: ``error.code`` bleibt ``vibe_agent_missing`` und
+        ``message`` == ``error.message``, aber der Text folgt der
+        UI-Sprache -- englisch ("vibe agent") in der englischen UI,
+        deutsch ("Kein Vibe-Agent") in der deutschen; es startet kein
+        Lauf. Fehlerfall heute: der deutsche Rohtext aus dem CLI-Pfad
+        wird unverändert an die englische Oberfläche durchgereicht.
+        """
+        from tests.unit.test_ui_language_consistency import foreign_hits
+
+        self.addCleanup(
+            lambda: self.request(
+                "POST", "/api/language", {"language": "en"}))
+        messages = {}
+        for lang in ("en", "de"):
+            with self.subTest(lang=lang):
+                status, body = self.request(
+                    "POST", "/api/language", {"language": lang})
+                self.assertEqual(200, status, body)
+                self._write_project_env_without_verify("AGENT")
+
+                status, body = self.request(
+                    "POST", "/api/run", {"name": "proj"})
+
+                self.assertEqual(400, status, body)
+                data = json.loads(body)
+                self.assertFalse(data.get("ok"), data)
+                error = data.get("error") or {}
+                self.assertEqual(
+                    "vibe_agent_missing", error.get("code"), body)
+                message = str(data.get("message") or "")
+                self.assertEqual(message, error.get("message"), body)
+                messages[lang] = message
+                self.assertEqual(
+                    [], foreign_hits(lang, message),
+                    "Meldung in %s-UI enthält fremdsprachigen Text: %r"
+                    % (lang, message))
+        self.assertNotEqual(messages["en"], messages["de"])
+        self.assertIn("vibe agent", messages["en"].lower())
+        self.assertIn("Kein Vibe-Agent", messages["de"])
         self.assertEqual([], self.new_sessions(),
                          "Ohne Vibe-Agent wurde ein Lauf gestartet")
 
