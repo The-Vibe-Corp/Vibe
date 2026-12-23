@@ -1,6 +1,28 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-422",
+   "dateien": [
+    "src/vibe/vibe_verify_scripts.py",
+    "src/vibe/vibe_packages.py",
+    "src/vibe/vibe_web.py",
+    "bin/web/nova-project-verify.js",
+    "docs/handbuch.md",
+    "docs/features/current/verification.md",
+    "docs/features/GH-422.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "tests/unit/test_verify_scripts.py",
+    "tests/unit/test_verify_scripts_api.py",
+    "tests/unit/test_package_gates.py",
+    "tests/unit/test_run_control.py",
+    "tests/unit/test_i18n_coverage.py",
+    "tests/browser/test_verify_scripts_ui.py"
+   ],
+   "datum": "2026-12-23",
+   "grund": "GH-422 (Platzhalter echo TODO nicht mehr als gueltigen Pruefbefehl akzeptieren): src/vibe/vibe_verify_scripts.py fuegt is_placeholder und placeholder_keys hinzu (nichtleer und exaktes TODO, case-sensitiv), validate liefert den klaren Platzhalter-Satz, package_check prueft Package und Full, view liefert placeholders. src/vibe/vibe_packages.py meldet in preflight_errors jeden Platzhalter in Reihenfolge quick/package/full mit Schluessel-Praefix und laesst die Praesenzmeldung nur bei fehlendem VERIFY_PACKAGE und VERIFY_FULL stehen. src/vibe/vibe_web.py lehnt in _post_run Platzhalter vor dem Laufstart mit verify_placeholder ab. bin/web/nova-project-verify.js zeigt den Kern-Satz im Inline-Fehler, einen Platzhalter-Alert mit Zum-Feld-Knopf zum betroffenen Editor, unterdrueckt die Fehlt-Warnung bei Package-/Full-Platzhalter und generalisiert nvpVerifyGoto; neue Texte sind in DE/EN registriert. Doku in handbuch.md, verification.md, GH-422.md und README aktualisiert; Groesse und SHA-256 der geaenderten Programmdateien aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-421",
    "dateien": [
     "bin/web/nova-errors.js",
@@ -27,7 +49,9 @@
     "tests/unit/test_sessions_registry.py"
    ],
    "datum": "2026-12-23",
-   "grund": "GH-421 (einheitlicher Endzustand nach fehlgeschlagener Abschlusspruefung): Im Verify-Fehlerzweig werden geschlossene Pakete per mark-blocked mit blocked_reason 'Abschlusspruefung fehlgeschlagen (Exit-Code N) - Arbeit ist integriert; VERIFY_FULL pruefen und den Lauf wiederholen.' gesetzt und via record_block im Bericht vermerkt (nie done, Worktree bleibt, B2-Sperre unveraendert); der Abschlussbericht druckt statt 'Geschlossen:' die Kopfzeile 'Pruefung fehlgeschlagen (Exit-Code N) - Arbeit integriert.' und Paketzeilen 'Arbeit integriert: ...'; der Lauf registriert error_class 'verify' (neue stabile Klasse in ERROR_CLASSES bzw. NV_ERROR_CLASSES, jeweils letztes Element) mit error_detail; die Oberflaeche beschriftet failed+verify ueber einen gemeinsamen Helfer NV.runStateLabel ueberall als 'Pruefung fehlgeschlagen' (Projektkopf, Ausgabe, Eval-Sitzungszeile, Projekt- und Home-Karten) und erklaert den Zustand ueber NV_ERROR_HELP.verify (DE/EN); session_overview liefert error_class additiv, Roh-state_label unveraendert. Test-first (nur Tester): alle neuen Faelle vor der Implementierung rot am beabsichtigten Grund, danach gruen (45+135+17 Tests). Groesse und SHA-256 der geaenderten Programmdateien aktualisiert.",
+   "grund": "GH-421 (einheitlicher Endzustand nach fehlgeschlagener Abschlusspruefung): Im Verify-Fehlerzweig werden geschlossene Pakete per mark-blocked mit blocked_reason 'Abschlusspruefung fehlgeschlagen (Exit-Code N) - Arbeit ist integriert; VERIFY_FULL pruefen und den Lauf wiederholen.' gesetzt und via record_block im Bericht vermerkt (nie done, Worktree bleibt, B2-Sperre unveraendert); der Abschlussbericht druckt statt 'Geschlossen:' die Kopfzeile 'Pruefung fehlgeschlagen (Exit-Code N) - Arbeit integriert.' und Paketzeilen 'Arbeit integriert: ...'; der Lauf registriert error_class 'verify' (neue stabile Klasse in ERROR_CLASSES bzw. NV_ERROR_CLASSES, jeweils letztes Element) mit error_detail; die Oberflaeche beschriftet failed+verify ueber einen gemeinsamen Helfer NV.runStateLabel ueberall als 'Pruefung fehlgeschlagen' (Projektkopf, Ausgabe, Eval-Sitzungszeile, Projekt- und Home-Karten) und erklaert den Zustand ueber NV_ERROR_HELP.verify (DE/EN); session_overview liefert error_class additiv, Roh-state_label unveraendert. Test-first (nur Tester): alle neuen Faelle vor der Implementierung rot am beabsichtigten Grund, danach gruen (45+135+17 Tests). Groesse und SHA-256 der geaenderten Programmdateien aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-420",
    "dateien": [
     "bin/web/nova.css",
@@ -3919,9 +3943,9 @@
    "sha256": "49937c464b40cab0b5bcf0a0274146123529f578ce3f4838d418385bc438b6cf"
   },
   {
-   "bytes": 24409,
+   "bytes": 25850,
    "path": "bin/web/nova-project-verify.js",
-   "sha256": "ca5bd238e8a5918bdede181a30b4522e3e9f5b232429d41cad869fca413a8774"
+   "sha256": "47d4c93d2de83a6faf28d70befde001b4e4ce15b8988bc2781d6928af534caaa"
   },
   {
    "bytes": 43964,
@@ -4189,9 +4213,9 @@
    "sha256": "14abf510b508f317ed2bc084b54da3346b30a32e5fef7a655650e7823d03d67b"
   },
   {
-   "bytes": 92584,
+   "bytes": 93207,
    "path": "src/vibe/vibe_packages.py",
-   "sha256": "add6b9d26f714578219520e95b5eefc8c3db4635764f384540e5776b7682377c"
+   "sha256": "ce23e906c5a3a0f5ddeb7b3c2b828de0a79be546803235a32e26923b798e7285"
   },
   {
    "bytes": 30036,
@@ -4314,14 +4338,14 @@
    "sha256": "c890183d6532b52290a43d7b88a5b8519d9dc72c730197952ce32c7bfa4758ae"
   },
   {
-   "bytes": 14116,
+   "bytes": 15163,
    "path": "src/vibe/vibe_verify_scripts.py",
-   "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
+   "sha256": "6cdaeb48673e4c00f5135e641825492605a59a05909f938bedcab2fb6c0f40f0"
   },
   {
-   "bytes": 201922,
+   "bytes": 202426,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "ff803b3254ce7eea7a49e50c68f34a93fbfe8707d8911a5bdba14a10f8a4063e"
+   "sha256": "35516ca8fd56db287971d3847c6a30f1af8794b6281318750f6d6f43864426a9"
   },
   {
    "bytes": 359,

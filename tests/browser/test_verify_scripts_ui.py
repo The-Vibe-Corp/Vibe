@@ -51,7 +51,11 @@ class VerifyScriptsUiTest(AP22ProjectBrowserTest):
 
         editor.fill("echo TODO")
         save.click()
-        self.assertIn("TODO", error.inner_text())
+        error_text = error.inner_text()
+        # Die Browser-Fixture läuft auf Englisch: Die neue Meldung nennt
+        # den Platzhalter auf Englisch und kein "TODO" mehr.
+        self.assertIn("placeholder", error_text.lower())
+        self.assertNotIn("TODO", error_text)
         self.assertNotIn("VERIFY_PACKAGE", env_path.read_text(encoding="utf-8"))
 
         editor.fill("python3 -m pytest -q")
@@ -204,12 +208,12 @@ class VerifyScriptsUiTest(AP22ProjectBrowserTest):
         geometry["editorVisible"] = editor_visible
         return geometry
 
-    def _assert_verify_goto_opened_quick_editor(self):
-        """Wartet auf Scroll zum Verifikationsbereich und Quick-Editor.
+    def _assert_verify_goto_opened_editor(self, expected_env="VERIFY_QUICK"):
+        """Wartet auf Scroll zum Verifikationsbereich und den Editor.
 
         Geprüft wird nur beobachtbares Verhalten: Der Bereich liegt oben im
         sichtbaren Viewport, die Seite wurde gescrollt und das Editor-Panel
-        für VERIFY_QUICK ist geöffnet. Die Untergrenze von -50 px erlaubt
+        für ``expected_env`` ist geöffnet. Die Untergrenze von -50 px erlaubt
         den kleinen Overshoot unter der Sticky-Kopfleiste bzw. durch den
         Fokus auf den ersten Bearbeiten-Knopf (im Ist-Stand bei -12/-4 px
         beobachtet); die Obergrenze von 150 px bleibt die eigentliche
@@ -249,8 +253,8 @@ class VerifyScriptsUiTest(AP22ProjectBrowserTest):
         aside = self.page.locator("aside[data-nv-editview]")
         aside.wait_for(state="visible", timeout=10000)
         self.assertIn(
-            "VERIFY_QUICK", aside.inner_text(),
-            "verify-goto öffnet nicht den Editor der Quick-Prüfung")
+            expected_env, aside.inner_text(),
+            "verify-goto öffnet nicht den Editor von " + expected_env)
 
     def test_verify_goto_from_overview_scrolls_to_verification_and_opens_quick_editor(
             self):
@@ -287,7 +291,7 @@ class VerifyScriptsUiTest(AP22ProjectBrowserTest):
         self.assertTrue(
             settings.is_visible(),
             "verify-goto wechselt nicht in das Einstellungen-Panel")
-        self._assert_verify_goto_opened_quick_editor()
+        self._assert_verify_goto_opened_editor()
         self.assert_clean_page()
 
     def test_verify_goto_in_settings_scrolls_to_verification_and_opens_quick_editor(
@@ -322,7 +326,63 @@ class VerifyScriptsUiTest(AP22ProjectBrowserTest):
 
         button.evaluate("node => node.click()")
 
-        self._assert_verify_goto_opened_quick_editor()
+        self._assert_verify_goto_opened_editor()
+        self.assert_clean_page()
+
+    def test_placeholder_alert_names_the_field_and_suppresses_missing_package_alert(
+            self):
+        """Platzhalter-Warnung mit „Zum Feld“-Knopf statt Paketfehler.
+
+        Vorbedingung: Gültiges VERIFY_PACKAGE, VERIFY_FULL="echo TODO",
+        deutsche UI-Sprache.
+        Aktion: Einstellungen öffnen und den Knopf im Platzhalter-Hinweis
+        klicken (per ``evaluate``, damit Playwright nicht selbst scrollt).
+        Erwartung: Der Platzhalter-Hinweis zeigt den neuen Satz und
+        „Zum Feld VERIFY_FULL“; der „Paketprüfung fehlt“-Hinweis ist nicht
+        sichtbar; der Knopf öffnet den Editor von VERIFY_FULL; die Pille
+        der Vollprüfung bleibt „TODO-Platzhalter“; keine JS-Fehler.
+        """
+        self.post_language("de")
+        env_path = self.project / ".vibe" / "project.env"
+        env_path.write_text(
+            "TYPE=generic\nAGENT=tester\n"
+            'VERIFY_QUICK="true"\n'
+            'VERIFY_PACKAGE="true"\n'
+            'VERIFY_FULL="echo TODO"\n',
+            encoding="utf-8")
+
+        self.open_project()
+        self.open_tab("settings")
+        section = self.page.locator("[data-nv-psection='verification']")
+        section.wait_for(state="visible", timeout=20000)
+
+        pill = section.locator("[data-nv-verify-status='full']")
+        self.assertEqual("todo", pill.get_attribute("data-status"))
+        self.assertIn("TODO-Platzhalter", pill.inner_text())
+
+        placeholder_alert = section.locator("[data-nv-verify-placeholder-alert]")
+        placeholder_alert.wait_for(state="visible", timeout=20000)
+        alert_text = placeholder_alert.inner_text()
+        self.assertIn(
+            "Dieser Befehl prüft nichts (Platzhalter). "
+            "Bitte einen echten Test- oder Build-Befehl eintragen.",
+            alert_text)
+        self.assertIn("Zum Feld VERIFY_FULL", alert_text)
+        self.assertNotIn("Paketprüfung fehlt", alert_text)
+
+        missing_alert = self.page.locator("[data-nv-verify-alert]")
+        self.assertFalse(
+            missing_alert.is_visible(),
+            "Bei gültigem Paket und Full-Platzhalter darf der Hinweis "
+            "„Paketprüfung fehlt“ nicht sichtbar sein")
+
+        button = placeholder_alert.locator(
+            "button", has_text="Zum Feld VERIFY_FULL")
+        self.assertEqual(1, button.count(), "Der „Zum Feld“-Knopf fehlt")
+        self.page.evaluate("() => window.scrollTo(0, 0)")
+        button.evaluate("node => node.click()")
+
+        self._assert_verify_goto_opened_editor("VERIFY_FULL")
         self.assert_clean_page()
 
 
