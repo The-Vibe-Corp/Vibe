@@ -2936,10 +2936,13 @@ class H(BaseHTTPRequestHandler):
                 vibe._pm.clear()  # pylint: disable=protected-access
                 p = ""
             pm = vibe.project_map()
+            p_abs = os.path.abspath(os.path.expanduser(p)) if p else ""
+            p_real = os.path.realpath(p_abs) if p_abs else ""
             found = [
                 k
                 for k, v in pm.items()
-                if p and os.path.dirname(v) == os.path.abspath(os.path.expanduser(p))
+                if p
+                and (os.path.dirname(v) == p_abs or os.path.realpath(v) == p_real)
             ]
             ok, msg = (
                 True,
