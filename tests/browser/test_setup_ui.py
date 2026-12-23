@@ -72,15 +72,68 @@ if [ "$1" = "--version" ]; then
   exit 0
 fi
 if [ "$1" = "auth" ]; then
+  # GH-419: zustandsbehafteter Credential-Store wie in der API-Attrappe.
+  # Zeilen <integrationID>|<credentialID>|<label> in opencode.store.tsv
+  # neben dem Auth-Marker. Der Marker meldet zusaetzlich einen
+  # OAuth-Eintrag fuer "opencode" (Label oauth: Vibe-Cleanups loeschen
+  # ihn nicht). Der Import liest das JSON von stdin und speichert das
+  # Geheimnis nie; liegt der Import-Fehler-Marker, scheitert er.
+  store_file="$(dirname "${VIBE_FAKE_AUTH_READY:-${VIBE_FAKE_OPENCODE_READY:-.}}")/opencode.store.tsv"
+  if [ "$2" = "import" ]; then
+    case " $* " in
+      *" --help "*)
+        printf 'import credentials exported by auth export\\n'
+        exit 0 ;;
+    esac
+    data=$(cat)
+    if [ -n "${VIBE_FAKE_AUTH_IMPORT_FAIL:-}" ] && [ -f "$VIBE_FAKE_AUTH_IMPORT_FAIL" ]; then
+      printf 'import failed\\n' >&2
+      exit 1
+    fi
+    integ=$(printf '%s' "$data" | sed -n 's/.*"integrationID"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' | head -n 1)
+    cred=$(printf '%s' "$data" | sed -n 's/.*"id"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' | head -n 1)
+    label=$(printf '%s' "$data" | sed -n 's/.*"label"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' | head -n 1)
+    if [ -n "$integ" ] && [ -n "$cred" ] && ! grep -q "^$integ|$cred|" "$store_file" 2>/dev/null; then
+      printf '%s|%s|%s\\n' "$integ" "$cred" "${label:-vibe}" >> "$store_file"
+    fi
+    printf 'imported\\n'
+    exit 0
+  fi
+  if [ "$2" = "logout" ]; then
+    if [ -f "$store_file" ]; then
+      grep -v "^$4|$5|" "$store_file" > "$store_file.tmp" || true
+      mv "$store_file.tmp" "$store_file"
+    fi
+    printf 'removed\\n'
+    exit 0
+  fi
   if [ -n "${VIBE_FAKE_AUTH_DELAY:-}" ] && [ -f "$VIBE_FAKE_AUTH_DELAY" ]; then
     sleep "$(cat "$VIBE_FAKE_AUTH_DELAY")"
   fi
+  marker_entry=""
+  if [ -n "${VIBE_FAKE_AUTH_READY:-}" ] && [ -f "$VIBE_FAKE_AUTH_READY" ]; then
+    marker_entry='{"id":"opencode","name":"opencode","connections":[{"type":"oauth","id":"cred-fake-auth-marker","label":"oauth","method":"oauth"}]}'
+  fi
+  extra_entry=""
   if [ -n "${VIBE_FAKE_AUTH_READY:-}" ] && [ -f "$VIBE_FAKE_AUTH_READY" ] && [ -n "${VIBE_FAKE_AUTH_EXTRA:-}" ] && [ -f "$VIBE_FAKE_AUTH_EXTRA" ]; then
-    printf '[{"provider":"opencode"},{"provider":"openai"}]\\n'
-  elif [ -n "${VIBE_FAKE_AUTH_READY:-}" ] && [ -f "$VIBE_FAKE_AUTH_READY" ]; then
-    printf '[{"provider":"opencode"}]\\n'
+    extra_entry='{"id":"openai","name":"openai","connections":[{"type":"credential","id":"cred-fake-auth-extra","label":"key","method":"key"}]}'
+  fi
+  if [ ! -s "$store_file" ]; then
+    if [ -n "$marker_entry" ] && [ -n "$extra_entry" ]; then
+      printf '[%s,%s]\\n' "$marker_entry" "$extra_entry"
+    elif [ -n "$marker_entry" ]; then printf '[%s]\\n' "$marker_entry"
+    elif [ -n "$extra_entry" ]; then printf '[%s]\\n' "$extra_entry"
+    else printf '[]\\n'
+    fi
+    exit 0
+  fi
+  rows=$(awk -F'|' 'BEGIN { printf "[" } { printf "%s{\\"id\\":\\"%s\\",\\"name\\":\\"%s\\",\\"connections\\":[{\\"type\\":\\"credential\\",\\"id\\":\\"%s\\",\\"label\\":\\"%s\\",\\"method\\":\\"key\\"}]}", (NR > 1 ? "," : ""), $1, $1, $2, $3 } END { print "]" }' "$store_file")
+  if [ -n "$marker_entry" ] && [ -n "$extra_entry" ]; then
+    printf '[%s,%s,%s\\n' "$marker_entry" "$extra_entry" "${rows#[}"
+  elif [ -n "$marker_entry" ]; then
+    printf '[%s,%s\\n' "$marker_entry" "${rows#[}"
   else
-    printf '[]\\n'
+    printf '%s\\n' "$rows"
   fi
   exit 0
 fi
@@ -263,6 +316,8 @@ class SetupUIBase(unittest.TestCase):
         cls.version_file = cls.root / "opencode.version"
         cls.auth_marker = cls.root / "opencode.auth"
         cls.auth_extra_marker = cls.root / "opencode.auth.extra"
+        cls.import_fail_marker = cls.root / "opencode.import.fail"
+        cls.store_file = cls.root / "opencode.store.tsv"
         cls.run_log = cls.root / "opencode.run.log"
         cls.run_rejected_marker = cls.root / "opencode.run.rejected"
         cls.run_network_marker = cls.root / "opencode.run.network"
@@ -306,6 +361,7 @@ class SetupUIBase(unittest.TestCase):
             "VIBE_FAKE_OPENCODE_VERSION_FILE": str(cls.version_file),
             "VIBE_FAKE_AUTH_READY": str(cls.auth_marker),
             "VIBE_FAKE_AUTH_EXTRA": str(cls.auth_extra_marker),
+            "VIBE_FAKE_AUTH_IMPORT_FAIL": str(cls.import_fail_marker),
             "VIBE_FAKE_AUTH_DELAY": str(cls.auth_delay_marker),
             "VIBE_FAKE_MODELS_DELAY": str(cls.models_delay_marker),
             "VIBE_FAKE_MODELS_FAIL": str(cls.models_fail_marker),
@@ -383,6 +439,8 @@ class SetupUIBase(unittest.TestCase):
         self.ready_marker.unlink(missing_ok=True)
         self.version_file.unlink(missing_ok=True)
         self.auth_marker.unlink(missing_ok=True)
+        self.import_fail_marker.unlink(missing_ok=True)
+        self.store_file.unlink(missing_ok=True)
         self.auth_delay_marker.unlink(missing_ok=True)
         self.models_delay_marker.unlink(missing_ok=True)
         self.models_fail_marker.unlink(missing_ok=True)
@@ -401,6 +459,7 @@ class SetupUIBase(unittest.TestCase):
         self.run_subscription_marker.unlink(missing_ok=True)
         (self.state_dir / "vault.key").unlink(missing_ok=True)
         (self.state_dir / "teams.json").unlink(missing_ok=True)
+        (self.state_dir / "models-cache.json").unlink(missing_ok=True)
         self.project_dir = self.root / "setupproj"
         if self.project_dir.exists():
             shutil.rmtree(self.project_dir)
@@ -1233,6 +1292,162 @@ class OpencodeStepUITest(SetupUIBase):
         self.assertFalse(
             self.run_log.exists(),
             "Die Testanfrage startete ohne bestätigte Zustimmung")
+        self.assert_no_page_errors()
+
+    def _assert_no_test_consent_dialog(self):
+        dialog = self.page.locator("[data-nv-opencode-consent='test']")
+        self.assertTrue(
+            dialog.count() == 0 or not dialog.first.is_visible(),
+            "Der Zustimmungsdialog zur Testanfrage ist offen, obwohl kein "
+            "nutzbarer Modellaufruf möglich ist")
+
+    def _feedback_text(self, fragment):
+        node = self.page.locator(
+            ".nv-opencode-feedback:has-text('%s')" % fragment)
+        return node.count() > 0 and node.first.is_visible()
+
+    def test_test_request_consent_stays_closed_without_a_selected_model(self):
+        """GH-419: Kein gewähltes Modell → kein Zustimmungsdialog (DE).
+
+        Vorbedingung: OpenCode bereit und verbunden (Marker), aber kein
+        Modell gewählt (Zustand F ohne Modellwahl). Aktion: „Testanfrage
+        senden“. Erwartung: Der Dialog öffnet sich nicht, der Grund
+        „Kein Modell gewählt.“ erscheint in der Rückmeldung, und es läuft
+        kein Modellaufruf. Fehlerfall: Dialog ohne nutzbares Modell.
+        """
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.auth_marker.write_text("ready", encoding="utf-8")
+        self.post_language("de")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "F"
+            and self.opencode_state().get("model", {}).get("selected") == "",
+            message="Zustand F ohne Modellwahl wurde nicht erreicht")
+
+        self.find(*self.TEST_REQUEST).click()
+
+        self.wait_until(
+            lambda: self._feedback_text("Kein Modell gewählt."),
+            message="Der Grund für die blockierte Testanfrage fehlt")
+        self._assert_no_test_consent_dialog()
+        self.assertFalse(self.run_log.exists(),
+                         "Die Testanfrage lief ohne gewähltes Modell")
+        self.assert_no_page_errors()
+
+    def test_test_request_consent_stays_closed_when_provider_not_connected(self):
+        """GH-419: Modell eines fremden Anbieters → kein Dialog (DE).
+
+        Vorbedingung: ``opencode`` ist verbunden (Zustand F), aber das
+        gewählte Modell gehört zu ``openai``. Aktion: „Testanfrage
+        senden“. Erwartung: kein Dialog, die Rückmeldung nennt
+        „Anbieter ist nicht verbunden.“, kein Modellaufruf.
+        """
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.auth_marker.write_text("ready", encoding="utf-8")
+        coder = (self.root / "home" / ".config" / "opencode" / "agents"
+                 / "coder.md")
+        coder.write_text(
+            coder.read_text(encoding="utf-8").replace(
+                "model: -", "model: " + OC_FOREIGN_MODEL),
+            encoding="utf-8")
+        self.post_language("de")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "F"
+            and self.opencode_state().get("model", {}).get("selected")
+            == OC_FOREIGN_MODEL,
+            message="F mit fremdem Wahlmodell wurde nicht erreicht")
+
+        self.find(*self.TEST_REQUEST).click()
+
+        self.wait_until(
+            lambda: self._feedback_text("Anbieter ist nicht verbunden."),
+            message="Der Grund für die blockierte Testanfrage fehlt")
+        self._assert_no_test_consent_dialog()
+        self.assertFalse(self.run_log.exists(),
+                         "Die Testanfrage lief ohne verbundenen Anbieter")
+        self.assert_no_page_errors()
+
+    def test_failed_add_and_select_sync_shows_warning_in_de(self):
+        """GH-419: Fehlgeschlagener Store-Sync wird sichtbar gewarnt (DE).
+
+        Vorbedingung: Der Attrappen-Import scheitert (Marker). Aktion:
+        Schlüssel speichern, danach einen zweiten Schlüssel über die API
+        anlegen (Import wieder ok) und im Tresor den ersten Eintrag bei
+        erneutem Importfehler auswählen. Erwartung: Beide Male steht die
+        Warnung mit „fehlgeschlagen“ im Panel, das Geheimnis nie.
+        Fehlerfall: Stilles „gespeichert“, obwohl OpenCode den Schlüssel
+        nicht kennt.
+        """
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.import_fail_marker.write_text("fail", encoding="utf-8")
+        self.post_language("de")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "D",
+            message="Zustand D wurde nicht erreicht")
+        secret = "sk-" + "SYNC" + "Fail" + "Key4321"
+        self.find(*self.SECRET_INPUT).fill(secret)
+        self.find(*self.SAVE_KEY).click()
+        warning = self.page.locator("[data-nv-opencode-sync-warning]")
+        self.wait_until(
+            lambda: warning.is_visible() and "fehlgeschlagen" in (
+                warning.first.inner_text() or ""),
+            message="Die Sync-Warnung nach add_key fehlt")
+        self.assertNotIn(secret, self.panel_text())
+
+        # Zweiter Eintrag über die API (Import jetzt erfolgreich).
+        self.import_fail_marker.unlink(missing_ok=True)
+        status, body = self.request(
+            "POST", "/api/setup/opencode",
+            {"action": "add_key", "provider": "opencode",
+             "secret": "sk-" + "SECO" + "ndKe" + "y98765"},
+            self.token)
+        self.assertEqual(200, status, body)
+        answer = json.loads(body)
+        self.assertEqual({"ok": True}, {"ok": answer.get("sync", {}).get("ok")},
+                         "Der zweite add_key-Sync meldet keinen Erfolg: " + body)
+        self.wait_until(
+            lambda: (self.opencode_state().get("vault", {}).get("selected") or {})
+            .get("name") == "opencode-2",
+            message="Der zweite Eintrag wurde nicht ausgewählt")
+
+        # Jetzt den ersten Eintrag bei erneutem Importfehler auswählen.
+        self.import_fail_marker.write_text("fail", encoding="utf-8")
+        select_first = self.page.locator(
+            "[data-nv-opencode-select-key='opencode']")
+        self.wait_until(
+            lambda: select_first.is_visible() and select_first.is_enabled(),
+            message="Die Auswahl des ersten Eintrags ist nicht erreichbar")
+        select_first.click()
+        self.wait_until(
+            lambda: warning.is_visible() and "fehlgeschlagen" in (
+                warning.first.inner_text() or ""),
+            message="Die Sync-Warnung nach select_key fehlt")
+        self.assert_no_page_errors()
+
+    def test_failed_add_sync_shows_warning_in_en(self):
+        """GH-419: Fehlgeschlagener Store-Sync wird sichtbar gewarnt (EN)."""
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.import_fail_marker.write_text("fail", encoding="utf-8")
+        self.post_language("en")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "D",
+            message="State D was not reached")
+        secret = "sk-" + "SYNC" + "Fail" + "Key4321"
+        self.find(*self.SECRET_INPUT).fill(secret)
+        self.find(*self.SAVE_KEY).click()
+        warning = self.page.locator("[data-nv-opencode-sync-warning]")
+        self.wait_until(
+            lambda: warning.is_visible() and "failed" in (
+                warning.first.inner_text() or ""),
+            message="The sync warning after add_key is missing")
+        self.assertNotIn(secret, self.panel_text())
         self.assert_no_page_errors()
 
     def test_deviating_version_shows_untested_hint_and_warn_without_blocking(self):
@@ -2910,9 +3125,14 @@ class ProviderCatalogUITest(SetupUIBase):
         for name in ("openai", "anthropic"):
             row = self.panel().locator(
                 "[data-nv-opencode-vault-entry='%s']" % name)
-            self.assertGreater(
-                row.count(), 0,
-                "Der vorhandene Schlüssel " + name + " fehlt in der Oberfläche")
+            # GH-419: Der Store-Sync verlangsamt die Schreibantwort; die
+            # Oberfläche lädt den Tresor danach asynchron neu. Auf die
+            # gerenderte Zeile warten statt den Stand von gestern zu
+            # prüfen (wie weiter unten nach dem Neuladen).
+            self.wait_until(
+                lambda row=row: row.count() > 0, timeout=15,
+                message="Der vorhandene Schlüssel " + name
+                + " fehlt in der Oberfläche")
 
         self.open_setup()
         self.select_step("opencode")
@@ -2982,6 +3202,10 @@ class KeyCheckAfterSaveUITest(SetupUIBase):
     def reset_key_state(self):
         (self.state_dir / "keys.json").unlink(missing_ok=True)
         (self.state_dir / "key_check.json").unlink(missing_ok=True)
+        # GH-419: Auch der Attrappen-Store gehoert zum Ruecksetzstand,
+        # sonst meldet die Anmeldeliste den Eintrag der letzten Runde.
+        self.store_file.unlink(missing_ok=True)
+        self.import_fail_marker.unlink(missing_ok=True)
         self.run_log.unlink(missing_ok=True)
         self.run_rejected_marker.unlink(missing_ok=True)
         self.run_network_marker.unlink(missing_ok=True)
@@ -3136,8 +3360,9 @@ class KeyCheckAfterSaveUITest(SetupUIBase):
                     timeout=20,
                     message="Die Ablehnung zeigt keine sichtbare Warnung")
                 panel_text = self.panel().inner_text() or ""
-                self.assertNotIn(badge, panel_text,
-                                 "Abgelehnter Schlüssel zeigt " + badge)
+                # GH-419: Die Enge gilt der Connected-Badge selbst (siehe
+                # unten); das OAuth-Badge derselben Sektion enthaelt im EN
+                # das Wort "Connected" und ist kein Verbunden-Urteil.
                 self.assertNotIn(ready_text, panel_text,
                                  "Abgelehnter Schlüssel gilt als bereit")
                 self.assertEqual(
@@ -3179,9 +3404,13 @@ class KeyCheckAfterSaveUITest(SetupUIBase):
                     lambda: phrase in (self.panel().inner_text() or "").lower(),
                     timeout=20,
                     message="Der Status '" + phrase + "' fehlt in " + language)
-                panel_text = self.panel().inner_text() or ""
-                self.assertNotIn(badge, panel_text,
-                                 "Nicht geprüfter Schlüssel zeigt " + badge)
+                # Wie im Ablehnungsfall: massgeblich ist die Connected-
+                # Badge der Setup-Sektion, nicht das Wort im OAuth-Badge.
+                self.assertEqual(
+                    0,
+                    self.panel().locator(
+                        "[data-nv-opencode-setup-badge='connected']").count(),
+                    "Nicht geprüfter Schlüssel trägt die Connected-Badge")
                 self.wait_until(
                     lambda: self.guide_provider_state() not in (None, "done"),
                     timeout=15,

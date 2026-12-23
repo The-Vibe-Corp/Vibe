@@ -106,11 +106,11 @@ var NAV_KEYS = {home: 'Start', agents: 'Agenten & Teams', activity: 'Aktivität'
 if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
   VIBE_I18N.extend({
     en: {'Agenten & Teams': 'Agents & Teams',
-      'Sandbox-Warnung': 'Sandbox warning',
+      'Keine Sandbox aktiv – Agenten ohne Schreibgrenze': 'No sandbox active – agents without a write boundary',
       'Kein zentraler Vibe-Agent definiert.': 'No central Vibe agent is defined.',
       'Agenten öffnen': 'Open agents'},
     de: {'Agenten & Teams': 'Agenten & Teams',
-      'Sandbox-Warnung': 'Sandbox-Warnung',
+      'Keine Sandbox aktiv – Agenten ohne Schreibgrenze': 'Keine Sandbox aktiv – Agenten ohne Schreibgrenze',
       'Kein zentraler Vibe-Agent definiert.': 'Kein zentraler Vibe-Agent definiert.',
       'Agenten öffnen': 'Agenten öffnen'}
   });
@@ -211,7 +211,7 @@ function initChrome() {
   }
   var sandboxWarning = document.querySelector('[data-nv-sandbox-warning]');
   if (sandboxWarning) {
-    setChromeLabel(sandboxWarning, 'Sandbox-Warnung', '\u26a0');
+    setChromeLabel(sandboxWarning, 'Keine Sandbox aktiv – Agenten ohne Schreibgrenze', '\u26a0');
     sandboxWarning.addEventListener('click', function () {
       NV.navigate('#/setup/security');
     });

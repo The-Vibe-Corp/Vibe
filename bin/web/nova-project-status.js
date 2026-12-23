@@ -382,6 +382,9 @@ function nvpTeamSection(name, token, projectTeam) {
 window.NVP_TYPE_HELP = {
   generic: 'Allgemeines Projekt ohne besondere Werkzeuge.',
   android: 'Android-Projekt mit Emulator und Gradle-Werkzeugen.',
+  docker: 'Docker-Projekt mit Container- und Compose-Werkzeugen.',
+  web: 'Web-Projekt mit HTML-, JavaScript- und Node-Werkzeugen.',
+  rebuild: 'Rebuild-Projekt mit Analyse-, Reverse-Engineering- und Parity-Werkzeugen.',
   swift: 'Swift-Projekt für Apple-Plattformen.',
   python: 'Python-Projekt mit virtueller Umgebung.',
   node: 'Node- und TypeScript-Projekt mit npm-Werkzeugen.',
@@ -389,20 +392,47 @@ window.NVP_TYPE_HELP = {
   go: 'Go-Projekt mit den Go-Werkzeugen.'
 };
 
+function nvpTypeHelpText(value) {
+  var type = String(value || '');
+  if (NVP_TYPE_HELP[type]) return tr(NVP_TYPE_HELP[type]);
+  if (!type) return tr(NVP_TYPE_HELP.generic);
+  return tr('Projekttyp {{type}} (ohne eigene Vorlage).', {type: type});
+}
+
 function nvpBasicsSection(name, token, data) {
   var type = String(data.type || '');
   var prepared = !!data.init;
   var typeSelect = el('select', {'data-nv-field': 'type', 'aria-label': tr('Typ')});
-  ['generic', 'android', 'swift', 'python', 'node', 'rust', 'go'].forEach(function (value) {
-    nvpOption(typeSelect, value, value === type);
-  });
-  if (type && !Array.prototype.some.call(typeSelect.options, function (o) { return o.value === type; })) {
-    nvpOption(typeSelect, type, true);
+  function fillTypeOptions(values) {
+    var list = [];
+    (values || []).forEach(function (item) {
+      var value = typeof item === 'string' ? item
+        : String(item && (item.type || item.name) || '');
+      if (value && list.indexOf(value) < 0) list.push(value);
+    });
+    if (!list.length) list = ['generic'];
+    if (type && list.indexOf(type) < 0) list.push(type);
+    var current = String(typeSelect.value || type || '');
+    typeSelect.replaceChildren();
+    list.forEach(function (value) {
+      nvpOption(typeSelect, value, value === current);
+    });
+    if (current && list.indexOf(current) >= 0) typeSelect.value = current;
+  }
+  fillTypeOptions([]);
+  if (type) {
+    api('/api/types').then(function (serverTypes) {
+      if (NV.stale(token)) return;
+      var values = Array.isArray(serverTypes) ? serverTypes
+        : (serverTypes && Array.isArray(serverTypes.types)
+          ? serverTypes.types : []);
+      fillTypeOptions(values);
+    }).catch(function () { /* Rückfall ['generic'] bleibt. */ });
   }
   var typeHelp = el('small', {'data-nv-type-help': '', class: 'nv-muted'},
-    tr(NVP_TYPE_HELP[type] || NVP_TYPE_HELP.generic));
+    nvpTypeHelpText(type));
   typeSelect.addEventListener('change', function () {
-    setTx(typeHelp, tr(NVP_TYPE_HELP[typeSelect.value] || NVP_TYPE_HELP.generic));
+    setTx(typeHelp, nvpTypeHelpText(typeSelect.value));
     if (typeSelect.value !== type) confirmBox.removeAttribute('hidden');
     else confirmBox.setAttribute('hidden', '');
   });
@@ -424,7 +454,7 @@ function nvpBasicsSection(name, token, data) {
       }, 'nv-primary'),
       nvpButton(tr('Abbrechen'), 'type-confirm-no', function () {
         typeSelect.value = type;
-        setTx(typeHelp, tr(NVP_TYPE_HELP[type] || NVP_TYPE_HELP.generic));
+        setTx(typeHelp, nvpTypeHelpText(type));
         confirmBox.setAttribute('hidden', '');
       })));
   typeSelect.addEventListener('change', function () {

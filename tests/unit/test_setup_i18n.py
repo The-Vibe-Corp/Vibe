@@ -407,6 +407,43 @@ class SetupI18nCoverageTest(unittest.TestCase):
                 "ON-2-Texte ohne " + lang + "-Eintrag:\n" + "\n".join(missing),
             )
 
+    def test_not_connected_error_code_has_german_and_english_texts(self):
+        """GH-419 Runde 5: ``not_connected`` ist in ``NV_OPENCODE_ERRORS`` DE/EN.
+
+        Vorbedingung: die Fehlercode-Tabelle ``NV_OPENCODE_ERRORS`` in
+        ``nova-setup.js`` und die vereinigten Frontend-Wörterbücher.
+        Aktion: den Schlüssel ``not_connected`` in der Tabelle suchen und
+        seinen deutschen Quelltext in beiden Sprachen nachschlagen.
+        Erwartung: Der Code ist mit einem nicht leeren deutschen Text
+        vorhanden; dieser Text ist als Schlüssel in ``de`` (Wert = der
+        Quelltext selbst) und in ``en`` (Übersetzung, nicht leer und
+        nicht der deutsche Text) registriert, damit
+        ``openCodeErrorMessage`` nicht auf die unübersetzte
+        Servermeldung zurückfällt. Fehlerfall: Der Code fehlt in der
+        Tabelle oder in einer Sprache.
+        """
+        entries = [
+            value
+            for name, key, value in _opencode_constant_entries()
+            if name == "NV_OPENCODE_ERRORS" and key == "not_connected"
+        ]
+        self.assertEqual(
+            1, len(entries),
+            "NV_OPENCODE_ERRORS kennt den Code 'not_connected' nicht",
+        )
+        german_text = entries[0]
+        self.assertTrue(german_text.strip())
+
+        en_entries, de_entries = _translation_maps()
+        self.assertIn(german_text, de_entries)
+        self.assertEqual(german_text, de_entries[german_text])
+        self.assertIn(german_text, en_entries)
+        self.assertTrue(en_entries[german_text].strip())
+        self.assertNotEqual(
+            de_entries[german_text], en_entries[german_text],
+            "Der Text zu 'not_connected' ist nicht übersetzt",
+        )
+
     def test_opencode_prerequisite_texts_are_bilingual_with_matching_placeholders(self):
         """Precondition: GH-296 prerequisite texts in the setup extend block.
 
@@ -770,6 +807,53 @@ class NewConstantTableI18nTest(unittest.TestCase):
         self.assertEqual(
             [], mismatched,
             "Unterschiedliche Platzhalter in GH-292-Texten:\n"
+            + "\n".join(mismatched),
+        )
+
+    def test_project_type_help_covers_every_template_type_bilingually(self):
+        """Vorbedingung: ``NVP_TYPE_HELP`` in der Projektstatus-Ansicht.
+
+        Aktion: die Einträge der Tabelle lesen und gegen die vereinigten
+        Übersetzungen prüfen. Erwartung: ``generic``, ``android``,
+        ``docker``, ``web`` und ``rebuild`` haben eigene, vom
+        ``generic``-Text verschiedene Einträge; die Texte der drei
+        früheren Lücken (``docker``/``web``/``rebuild``) sind in beiden
+        Sprachen registriert und verwenden dieselben Platzhalter.
+        """
+        entries = dict(_dynamic_constant_tables().get("NVP_TYPE_HELP", []))
+        self.assertTrue(
+            entries, "NVP_TYPE_HELP wurde nicht als tr()-Tabelle gefunden"
+        )
+        for typ in ("generic", "android", "docker", "web", "rebuild"):
+            self.assertIn(typ, entries, "NVP_TYPE_HELP ohne Eintrag für " + typ)
+            self.assertTrue(
+                entries[typ].strip(), "NVP_TYPE_HELP.%s ist leer" % typ
+            )
+        for typ in ("docker", "web", "rebuild"):
+            self.assertNotEqual(
+                entries["generic"], entries[typ],
+                "NVP_TYPE_HELP.%s wiederholt den generic-Text" % typ,
+            )
+        en, de = _translation_maps()
+        missing, mismatched = [], []
+        for typ in ("docker", "web", "rebuild"):
+            source = entries[typ]
+            for lang, mapping in (("en", en), ("de", de)):
+                if source not in mapping:
+                    missing.append("%s: NVP_TYPE_HELP.%s (%r)" % (lang, typ, source))
+                elif _placeholders(mapping[source]) != _placeholders(source):
+                    mismatched.append(
+                        "%s: NVP_TYPE_HELP.%s Platzhalter %r statt %r"
+                        % (lang, typ, _placeholders(mapping[source]),
+                           _placeholders(source))
+                    )
+        self.assertEqual(
+            [], missing,
+            "Typ-Hilfetexte ohne Übersetzung:\n" + "\n".join(missing),
+        )
+        self.assertEqual(
+            [], mismatched,
+            "Typ-Hilfetexte mit abweichenden Platzhaltern:\n"
             + "\n".join(mismatched),
         )
 

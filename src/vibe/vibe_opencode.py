@@ -147,14 +147,14 @@ def _stop_process_group(process):
         pass
 
 
-def _run_command_group(argv, timeout, environ, stdin):
+def _run_command_group(argv, timeout, environ, stdin, input_text=None):
     """Wie ``subprocess.run``, beendet bei Zeitüberschreitung aber die Gruppe."""
     # Kein ``with``: der Popen-Kontextmanager wartet beim Verlassen ohne
     # Zeitlimit (auch im Timeout-Pfad) und würde das begrenzte Aufräumen
     # verändern; Prozessgruppe und Streams werden hier explizit behandelt.
     process = subprocess.Popen(  # pylint: disable=consider-using-with
         argv,
-        stdin=stdin,
+        stdin=subprocess.PIPE if input_text is not None else stdin,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -163,7 +163,10 @@ def _run_command_group(argv, timeout, environ, stdin):
     )
     try:
         try:
-            stdout, stderr = process.communicate(timeout=timeout)
+            if input_text is None:
+                stdout, stderr = process.communicate(timeout=timeout)
+            else:
+                stdout, stderr = process.communicate(input=input_text, timeout=timeout)
         except subprocess.TimeoutExpired:
             _stop_process_group(process)
             raise
@@ -187,7 +190,8 @@ def run_command(argv, timeout=15, environ=None, *, stdin=None, isolate_group=Fal
     ``environ`` ist für Diagnosen mit eigener Umgebung gedacht (z. B. ein
     temporärer PATH in Tests); bei ``None`` erbt das Programm die Umgebung.
     ``stdin`` wird an ``subprocess`` durchgereicht (``None`` = erben wie
-    bisher). Mit ``isolate_group=True`` läuft das Kind in einer eigenen
+    bisher); eine Zeichenkette oder Bytes gelten als Eingabetext für den
+    Kindprozess. Mit ``isolate_group=True`` läuft das Kind in einer eigenen
     Sitzung/Gruppe, die bei Zeitüberschreitung samt Nachfahren beendet wird;
     ohne diesen Schalter bleibt das bisherige Verhalten unverändert.
     """
@@ -198,17 +202,23 @@ def run_command(argv, timeout=15, environ=None, *, stdin=None, isolate_group=Fal
     ):
         raise ValueError("Argumentliste erwartet: Programm und Argumente als Zeichenketten")
     argv = list(argv)
+    input_text = None
+    if isinstance(stdin, (str, bytes, bytearray)):
+        input_text = (
+            stdin if isinstance(stdin, str) else bytes(stdin).decode("utf-8", errors="replace")
+        )
     try:
         if isolate_group:
-            return _run_command_group(argv, timeout, environ, stdin)
+            return _run_command_group(argv, timeout, environ, stdin, input_text)
+        options = {"input": input_text} if input_text is not None else {"stdin": stdin}
         process = subprocess.run(
             argv,
             capture_output=True,
             text=True,
             timeout=timeout,
             env=environ,
-            stdin=stdin,
             check=False,
+            **options,
         )
         return process.returncode, (process.stdout + process.stderr).strip()
     except FileNotFoundError:

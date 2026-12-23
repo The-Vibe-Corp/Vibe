@@ -348,6 +348,10 @@ class InitTest(ProjectFixture):
             "custom",
             {"AGENTS.md": "# CUSTOM {{NAME}}\n", ".vibe/project.env": "TYPE=custom\n"},
         )
+        env_path = self.project / ".vibe" / "project.env"
+        env_path.write_text(
+            'TYPE=generic\nVERIFY_QUICK="eigen"\n', encoding="utf-8"
+        )
 
         self.assertIn("custom", self.cli.types())
         out = io.StringIO()
@@ -358,14 +362,100 @@ class InitTest(ProjectFixture):
             (self.project / "AGENTS.md").read_text(encoding="utf-8"),
             "# CUSTOM proj\n",
         )
-        # Der vorhandene TYPE bleibt erhalten: copy_tree ergänzt nur fehlende
-        # Dateien und überschreibt nichts; TESTER wird bewusst nicht
-        # geschrieben (lokale Entscheidung je Projekt).
-        self.assertEqual(
-            (self.project / ".vibe" / "project.env").read_text(encoding="utf-8"),
-            "TYPE=generic\n",
-        )
+        # Der Typwechsel wird in der vorhandenen project.env persistiert
+        # (copy_tree allein würde die Datei nicht überschreiben); die
+        # übrigen Schlüssel bleiben erhalten.
+        values = self.cli.read_env(str(env_path))
+        self.assertEqual(values.get("TYPE"), "custom")
+        self.assertEqual(values.get("VERIFY_QUICK"), "eigen")
         self.assertIn("als 'custom' vorbereitet", out.getvalue())
+
+    def test_init_persists_a_known_type_change_without_overwriting_existing_files(self):
+        """Vor: vorbereitetes Projekt mit generischer AGENTS.md, ``custom``
+        als neue Vorlage. Aktion: ``cmd_init("proj", "custom")``.
+        Erwartung: TYPE wird zu ``custom``, die vorhandene AGENTS.md bleibt
+        unverändert (copy_tree ergänzt nur Fehlendes)."""
+        self.init_project()
+        write_template(
+            self.templates,
+            "custom",
+            {"AGENTS.md": "# CUSTOM {{NAME}}\n", ".vibe/project.env": "TYPE=custom\n"},
+        )
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.cli.cmd_init("proj", "custom")
+
+        self.assertEqual(
+            (self.project / "AGENTS.md").read_text(encoding="utf-8"),
+            "# AGENTS fuer proj\n\n",
+        )
+        env_path = self.project / ".vibe" / "project.env"
+        self.assertEqual(self.cli.read_env(str(env_path)).get("TYPE"), "custom")
+        self.assertIn("als 'custom' vorbereitet", out.getvalue())
+
+    def test_init_rejects_an_unknown_type_that_differs_from_the_stored_type(self):
+        """Vor: TYPE=generic gespeichert. Aktion: ``cmd_init`` mit einem
+        Typ ohne Vorlage. Erwartung: klarer Abbruch, der den geforderten
+        Typ nennt; der gespeicherte TYPE bleibt unverändert (keine stille
+        Umwandlung in ``generic``)."""
+        with self.assertRaises(SystemExit) as caught:
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.cli.cmd_init("proj", "python")
+
+        self.assertIn("python", str(caught.exception.code))
+        env_path = self.project / ".vibe" / "project.env"
+        self.assertEqual(self.cli.read_env(str(env_path)).get("TYPE"), "generic")
+
+    def test_init_accepts_the_stored_legacy_type_without_a_template_copy(self):
+        """Vor: TYPE auf einem Typ ohne Vorlage (Legacy). Aktion:
+        ``cmd_init`` mit genau diesem Typ. Erwartung: kein Fehler, TYPE
+        bleibt unverändert und es wird keine Vorlage (etwa ``generic``)
+        für den unbekannten Typ kopiert."""
+        env_path = self.project / ".vibe" / "project.env"
+        env_path.write_text("TYPE=legacytyp\n", encoding="utf-8")
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.cli.cmd_init("proj", "legacytyp")
+
+        self.assertEqual(self.cli.read_env(str(env_path)).get("TYPE"), "legacytyp")
+        self.assertFalse((self.project / "AGENTS.md").exists())
+        self.assertIn("legacytyp", out.getvalue())
+
+    def test_init_without_a_type_keeps_a_stored_legacy_type(self):
+        """Vor: TYPE auf einem Typ ohne Vorlage (Legacy). Aktion:
+        ``cmd_init`` ohne Typangabe. Erwartung: der gespeicherte Typ
+        bleibt unverändert und es wird keine Vorlage kopiert."""
+        env_path = self.project / ".vibe" / "project.env"
+        env_path.write_text("TYPE=legacytyp\n", encoding="utf-8")
+
+        self.init_project()
+
+        self.assertEqual(self.cli.read_env(str(env_path)).get("TYPE"), "legacytyp")
+        self.assertFalse((self.project / "AGENTS.md").exists())
+
+    def test_init_with_a_known_type_creates_the_project_env_of_a_fresh_project(self):
+        """Vor: Projektverzeichnis ohne ``.vibe/project.env``. Aktion:
+        ``cmd_init`` mit einem bekannten Typ. Erwartung: die project.env
+        entsteht mit TYPE dieses Typs (``Projekt vorbereiten``-Weg)."""
+        write_template(
+            self.templates,
+            "custom",
+            {"AGENTS.md": "# CUSTOM {{NAME}}\n", ".vibe/project.env": "TYPE=custom\n"},
+        )
+        self.make_project(self.workspace, "frisch")
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.cli.cmd_init("frisch", "custom")
+
+        env_path = self.workspace / "frisch" / ".vibe" / "project.env"
+        self.assertEqual(self.cli.read_env(str(env_path)).get("TYPE"), "custom")
+        self.assertEqual(
+            (self.workspace / "frisch" / "AGENTS.md").read_text(encoding="utf-8"),
+            "# CUSTOM frisch\n",
+        )
 
     def test_init_copies_a_template_supplied_test_agent_without_setting_the_tester(self):
         write_template(

@@ -34,6 +34,7 @@ from vibe import (  # noqa: E402
     vibe_agents,
     vibe_harness,
     vibe_keys,
+    vibe_models,
     vibe_paths,
     vibe_setup_opencode,
     vibe_teams,
@@ -58,10 +59,6 @@ REMOVED_MODEL = "opencode/removed-test"
 KEY_CHECK_DEPS = ("key_check", "read_key_check", "key_check_record", "get_key_check")
 KEY_SYNC_DEPS = (
     "key_sync", "sync_key", "vault_sync", "sync_selected_key", "sync_vault_key",
-)
-KEY_SYNC_RESET_DEPS = (
-    "key_sync_reset", "sync_reset", "reset_key_sync", "vault_sync_reset",
-    "sync_selected_key_reset",
 )
 KEY_CHECK_FILE = "key_check.json"
 
@@ -271,6 +268,12 @@ def _deps(**overrides):
         "harness_selection": lambda *a, **k: {"selected": "opencode", "error": ""},
         "auth_list": lambda *a, **k: AuthResult([]),
         "models_state": lambda *a, **k: _models_state(),
+        # Hermetischer Modell-Refresh nach erfolgreichem Key-Sync (GH-419,
+        # Runde 5): Die Attrappe schreibt nichts und meldet Erfolg; Fälle,
+        # die den Refresh selbst prüfen, überschreiben diesen Eintrag. Ohne
+        # ihn würde der produktive Default ``vibe_models.models_refresh``
+        # gegen die echte Umgebung laufen.
+        "models_refresh": lambda *a, **k: {"ok": True},
         "vault_key": lambda *a, **k: b"v" * 32,
         "vault_entries": lambda *a, **k: [],
         "vault_selected": lambda *a, **k: None,
@@ -285,7 +288,6 @@ def _deps(**overrides):
         # eine Sync-Attrappe brauchen, überschreiben diese Einträge.
         **{name: (lambda *a, **k: None) for name in KEY_CHECK_DEPS},
         **{name: (lambda *a, **k: (True, "ok")) for name in KEY_SYNC_DEPS},
-        **{name: (lambda *a, **k: (True, "ok")) for name in KEY_SYNC_RESET_DEPS},
         # Deterministisch kein nutzerlokales Prefix: Bestandstests dürfen
         # keinen echten npm-Aufruf über die Standard-Abhängigkeit auslösen.
         "npm_prefix": lambda *a, **k: None,
@@ -393,9 +395,6 @@ class OpencodeFixture(unittest.TestCase):
         if sync is not None:
             for dep_name in KEY_SYNC_DEPS:
                 overrides[dep_name] = sync
-        if reset is not None:
-            for dep_name in KEY_SYNC_RESET_DEPS:
-                overrides[dep_name] = reset
         return overrides
 
 
@@ -682,8 +681,16 @@ class ProbeStateTest(OpencodeFixture):
         self.assertFalse(row["reachable"])
         self.assertIsNone(row["check"])
 
-    def test_selected_vault_entry_connects_access_without_oauth_hint(self):
-        """Vorbedingung: keine OpenCode-Anmeldung, aber ein gewählter Tresoreintrag."""
+    def test_selected_vault_entry_without_opencode_registration_is_not_connected(self):
+        """GH-419: Ein Tresorschlüssel allein verbindet nicht mehr.
+
+        Vorbedingung: keine OpenCode-Anmeldung (``auth list`` leer), aber ein
+        gewählter Tresoreintrag. Erwartung: Zustand D und kein verbundener
+        Anbieter – der frühere Vault-Kurzschluss ist ersetzt durch die
+        Meldung von ``opencode auth list``. Der gewählte Eintrag bleibt in
+        ``vault.selected`` sichtbar. Fehlerfall: „Verbunden“/F, obwohl
+        OpenCode den Schlüssel nicht kennt (der gemeldete GH-419-Defekt).
+        """
         entry = {"id": "key-1", "name": "opencode", "provider": "opencode",
                  "created": "2026-01-01", "masked": "sk-***"}
         result = self.state(
@@ -692,14 +699,16 @@ class ProbeStateTest(OpencodeFixture):
             vault_selected=lambda *a, **k: dict(entry),
         )
 
-        self.assertTrue(result["access"]["connected"])
-        self.assertEqual("vault", result["access"]["source"])
+        self.assertEqual("D", result["state"])
+        self.assertFalse(result["access"]["connected"])
+        known = {row["id"]: row for row in result["access"]["providers"]}
+        self.assertFalse(known["opencode"]["connected"])
         self.assertEqual("opencode", result["vault"]["selected"]["name"])
         self.assertNotIn("oauth_sandbox", result["hints"])
-        # GH-420: Ein Tresorschlüssel ohne Prüfdatensatz gilt als
-        # gespeichert/verbunden, aber nicht als erreichbar.
+        # GH-420: Ohne verbundenen Anbieter gibt es auch keinen
+        # Erreichbarkeits-Nachweis – der Hinweis provider_unchecked
+        # entfällt (abgedeckt in test_empty_auth_list_has_no_connected_provider).
         self.assertFalse(result["access"]["reachable"])
-        self.assertIn("provider_unchecked", result["hints"])
 
     def test_missing_vault_key_is_explained_instead_of_aborting(self):
         """Vorbedingung: kein OS-Keyring und keine Umgebungsvariable."""
@@ -1324,6 +1333,200 @@ class ActionTest(OpencodeFixture):
         self.assertEqual(60, timeout)
         self.assertEqual("ok", result["result"])
 
+    def test_test_request_without_connected_provider_is_not_connected(self):
+        """GH-419: Gewähltes Modell ohne verbundenen Anbieter → 400.
+
+        Vorbedingung je Fall: Zustimmung ja, Modell gewählt, aber der
+        Anbieter des Modells steht nicht in ``opencode auth list``.
+        Erwartung: stabiler Code ``not_connected`` mit HTTP 400 und kein
+        Modellaufruf. Fehlerfall: der Zustimmungsdialog/die Anfrage läuft
+        ohne nutzbares Modell (gemeldeter Defekt).
+        """
+        scenarios = (
+            ("foreign model, only opencode logged in",
+             self.model_deps(SelectedModel(FOREIGN_MODEL, "coder")), {}),
+            ("free model, vault key selected but opencode reports nothing",
+             self.model_deps(SelectedModel(FREE_MODEL, "coder")), {
+                 "auth_list": lambda *a, **k: AuthResult([]),
+                 "vault_entries": lambda *a, **k: [{
+                     "id": "key-1", "name": "opencode", "provider": "opencode",
+                     "masked": "sk-***"}],
+                 "vault_selected": lambda *a, **k: {
+                     "name": "opencode", "provider": "opencode"},
+             }),
+        )
+        for label, deps, extra in scenarios:
+            with self.subTest(label=label):
+                run = Recorder((0, "OK"))
+                overrides = dict(deps)
+                overrides.update(extra)
+                with self.assertRaises(
+                        vibe_setup_opencode.SetupOpenCodeError) as caught:
+                    self.action(
+                        "test_request",
+                        {"action": "test_request", "consent": True},
+                        run_command=run, **overrides,
+                    )
+                self.assertEqual(400, caught.exception.status)
+                self.assertEqual("not_connected", _error_code(caught.exception))
+                self.assertEqual([], run.calls)
+
+    def test_test_request_guard_precedence_consent_then_model_then_connection(self):
+        """Reihenfolge der Guards bleibt: Zustimmung, Modellwahl, Verbindung."""
+        # Ohne Zustimmung schlägt alles andere fehl (auch fehlende Verbindung).
+        run = Recorder((0, "OK"))
+        vault_only = {
+            "auth_list": lambda *a, **k: AuthResult([]),
+            "vault_entries": lambda *a, **k: [{
+                "id": "key-1", "name": "opencode", "provider": "opencode",
+                "masked": "sk-***"}],
+            "vault_selected": lambda *a, **k: {
+                "name": "opencode", "provider": "opencode"},
+        }
+        code = self.error_code(
+            "test_request", {"action": "test_request"},
+            run_command=run,
+            **{**self.model_deps(SelectedModel(FREE_MODEL, "coder")), **vault_only},
+        )
+        self.assertEqual("consent_required", code)
+        self.assertEqual([], run.calls)
+
+        # Mit Zustimmung, aber ohne Modellwahl: model_missing vor not_connected.
+        code = self.error_code(
+            "test_request", {"action": "test_request", "consent": True},
+            run_command=Recorder((0, "OK")),
+            **{**self.model_deps(None), **vault_only},
+        )
+        self.assertEqual("model_missing", code)
+
+    def test_test_request_with_matching_failed_key_check_is_not_connected(self):
+        """GH-419 Runde 5: Das GH-373-Gate gilt auch für ``test_request``.
+
+        Vorbedingung: Zustimmung und Modellwahl ja, der Anbieter des
+        Modells wird von ``opencode auth list`` gemeldet, aber der zum
+        gewählten Tresoreintrag passende Prüfdatensatz ist nicht ``ok``
+        (``rejected``/``pending``/``unchecked``). Erwartung exakt wie in
+        ``_access_view`` (``src/vibe/vibe_setup_opencode.py``: ``source``
+        ``vault`` plus Datensatz für denselben ``name`` und ``provider``
+        mit ``result != "ok"`` verwirft den Tresor-Anbieter): HTTP 400 mit
+        Code ``not_connected`` und kein (möglicherweise bezahlter)
+        Modellaufruf, obwohl die Anmeldeliste den Anbieter meldet.
+        Die Guard-Reihenfolge bleibt Zustimmung → Modellwahl → Verbindung.
+        """
+        self.select_real_entry()
+        entry = {"id": "key-1", "name": "opencode", "provider": "opencode",
+                 "masked": "sk-***"}
+
+        def gated_overrides(selected, record):
+            overrides = dict(self.model_deps(selected))
+            overrides.update({
+                "vault_entries": lambda *a, **k: [dict(entry)],
+                "vault_selected": lambda *a, **k: dict(entry),
+            })
+            for dep_name in KEY_CHECK_DEPS:
+                overrides[dep_name] = lambda *a, _r=record, **k: dict(_r)
+            return overrides
+
+        for result_value in ("rejected", "pending", "unchecked"):
+            with self.subTest(result=result_value):
+                reason = "auth_error" if result_value == "rejected" else ""
+                record = _check_record(result_value, reason=reason)
+                _write_check_file(self.paths, record)
+                run = Recorder((0, "OK"))
+                with self.assertRaises(
+                        vibe_setup_opencode.SetupOpenCodeError) as caught:
+                    self.action(
+                        "test_request",
+                        {"action": "test_request", "consent": True},
+                        run_command=run,
+                        **gated_overrides(
+                            SelectedModel(FREE_MODEL, "coder"), record),
+                    )
+                self.assertEqual(400, caught.exception.status)
+                self.assertEqual("not_connected", _error_code(caught.exception))
+                self.assertEqual([], run.calls)
+
+        # Guard-Reihenfolge mit verwarfenen Anbieter unverändert:
+        # ohne Zustimmung zuerst consent_required, ohne Modellwahl zuerst
+        # model_missing – erst dann entscheidet die Verbindung.
+        record = _check_record("rejected", reason="auth_error")
+        _write_check_file(self.paths, record)
+        code = self.error_code(
+            "test_request", {"action": "test_request"},
+            run_command=Recorder((0, "OK")),
+            **gated_overrides(SelectedModel(FREE_MODEL, "coder"), record),
+        )
+        self.assertEqual("consent_required", code)
+        code = self.error_code(
+            "test_request", {"action": "test_request", "consent": True},
+            run_command=Recorder((0, "OK")),
+            **gated_overrides(None, record),
+        )
+        self.assertEqual("model_missing", code)
+
+    def test_test_request_ignores_ok_absent_or_non_matching_key_check(self):
+        """Spiegelung des ``_access_view``-Gates ohne Verschärfung.
+
+        Erwartung je Fall: Die Testanfrage läuft mit dem gewählten Modell –
+        passender ``ok``-Datensatz, gar kein Datensatz, ``rejected`` für
+        einen anderen Eintrag (abweichender Name oder Anbieter), und
+        ``rejected`` für den Tresor-Anbieter, wenn das Modell zu einem
+        anderen verbundenen Anbieter gehört (das Gate verwirft in
+        ``_access_view`` nur den Tresor-Anbieter). Fehlerfall: Das Gate
+        wäre strenger als die Zugriffssicht und blockierte eine Anfrage,
+        die der Assistent als verbunden darstellt.
+        """
+        self.select_real_entry()
+        entry = {"id": "key-1", "name": "opencode", "provider": "opencode",
+                 "masked": "sk-***"}
+        scenarios = (
+            ("matching ok record",
+             _check_record("ok"),
+             SelectedModel(FREE_MODEL, "coder"), ["opencode"], FREE_MODEL),
+            ("no record",
+             None,
+             SelectedModel(FREE_MODEL, "coder"), ["opencode"], FREE_MODEL),
+            ("rejected record of another key name",
+             _check_record("rejected", name="other", reason="auth_error"),
+             SelectedModel(FREE_MODEL, "coder"), ["opencode"], FREE_MODEL),
+            ("rejected record of another provider",
+             _check_record("rejected", provider="anthropic",
+                           reason="auth_error"),
+             SelectedModel(FREE_MODEL, "coder"), ["opencode"], FREE_MODEL),
+            ("rejected vault key, model of another connected provider",
+             _check_record("rejected", reason="auth_error"),
+             SelectedModel(FOREIGN_MODEL, "coder"),
+             ["opencode", "openai"], FOREIGN_MODEL),
+        )
+        for label, record, selected, auth, expected_model in scenarios:
+            with self.subTest(label=label):
+                target = Path(self.paths.state) / KEY_CHECK_FILE
+                if record is None:
+                    target.unlink(missing_ok=True)
+                else:
+                    _write_check_file(self.paths, record)
+                run = Recorder((0, "OK"))
+                overrides = dict(self.model_deps(selected))
+                overrides.update({
+                    "auth_list": lambda *a, _auth=auth, **k: AuthResult(list(_auth)),
+                    "vault_entries": lambda *a, **k: [dict(entry)],
+                    "vault_selected": lambda *a, **k: dict(entry),
+                })
+                for dep_name in KEY_CHECK_DEPS:
+                    overrides[dep_name] = (
+                        lambda *a, _r=record, **k: dict(_r) if _r else None
+                    )
+                result = self.action(
+                    "test_request",
+                    {"action": "test_request", "consent": True},
+                    run_command=run, **overrides,
+                )
+                self.assertEqual("ok", result["result"], label)
+                self.assertEqual(1, len(run.calls), label)
+                argv = list(run.calls[0][0][0])
+                self.assertEqual(
+                    expected_model, argv[argv.index("--model") + 1], label)
+
     def test_invalid_provider_is_rejected_without_echoing_the_secret(self):
         """Vorbedingung: Anbieter kommt in keiner Liste vor."""
         code = self.error_code(
@@ -1861,12 +2064,14 @@ class KeyCheckActionTest(OpencodeFixture):
         self.assertEqual("no_selected_key", _error_code(caught.exception))
         self.assertEqual([], events)
 
-    def test_check_key_ok_syncs_before_the_run_and_resets_after_it(self):
-        """Erfolgspfad: Sync, dokumentierter Lauf (Timeout 60), Reset.
+    def test_check_key_ok_syncs_before_the_run_and_does_not_reset_after_it(self):
+        """GH-419-Erfolgspfad: Sync vor dem Lauf, kein Reset danach.
 
         Vorbedingung: gewählter Tresoreintrag, gewähltes Modell desselben
         Anbieters, Attrappen-Läufer mit Exit 0. Erwartung: die Ereignisse
-        laufen strikt als sync → run → reset, der Befehl ist die
+        laufen strikt als sync → run; der Sync-Reset wird nicht mehr
+        aufgerufen (die OpenCode-Registrierung muss bestehen bleiben, damit
+        der Anbieter danach als verbunden gilt), der Befehl ist die
         dokumentierte Argumentliste ohne Shell, die Antwort ist schlank
         (``refresh``, kein ``state``) und trägt den ``ok``-Datensatz; die
         Datei ``key_check.json`` (0600) enthält denselben Datensatz ohne
@@ -1880,9 +2085,9 @@ class KeyCheckActionTest(OpencodeFixture):
 
         result = self.run_check_key(run, sync, reset, **overrides)
 
-        self.assertEqual(["sync", "run", "reset"], events)
+        self.assertEqual(["sync", "run"], events)
         self.assertEqual(1, len(sync.calls))
-        self.assertEqual(1, len(reset.calls))
+        self.assertEqual([], reset.calls)
         self.assertEqual(1, len(run.calls))
         argv = list(run.calls[0][0][0])
         self.assertEqual(
@@ -1925,7 +2130,7 @@ class KeyCheckActionTest(OpencodeFixture):
         """Auth-Fehler → ``rejected``; alles Übrige → ``unchecked``.
 
         Erwartung je Fall: Ergebnis und Grund wie in der Tabelle, Sync vor
-        und Reset nach dem Lauf, Datensatz in Antwort und Datei identisch,
+        dem Lauf und kein Reset danach, Datensatz in Antwort und Datei identisch,
         kein Secret irgendwo.
         """
         self.select_real_entry()
@@ -1952,7 +2157,8 @@ class KeyCheckActionTest(OpencodeFixture):
 
                 result = self.run_check_key(run, sync, reset, **overrides)
 
-                self.assertEqual(["sync", "run", "reset"], events, label)
+                self.assertEqual(["sync", "run"], events, label)
+                self.assertEqual([], reset.calls, label)
                 self.assertIs(True, result.get("refresh"))
                 self.assertNotIn("state", result)
                 check = result["check"]
@@ -1976,8 +2182,10 @@ class KeyCheckActionTest(OpencodeFixture):
         """Kein Modell des Schlüssel-Anbieters → ``unchecked``/``no_model``.
 
         Vorbedingung: nur ein fremdes Modell ist verfügbar und gewählt.
-        Erwartung: kein Lauf, aber ein persistierter ``unchecked``-
-        Datensatz mit Grund ``no_model`` statt eines HTTP-Fehlers.
+        Erwartung: GH-419 sync zuerst (der Sync läuft, bevor die
+        Modellwahl schaut), dann kein Lauf und kein Reset; ein persistierter
+        ``unchecked``-Datensatz mit Grund ``no_model`` statt eines
+        HTTP-Fehlers.
         """
         self.select_real_entry(provider="opencode")
         events = []
@@ -1993,6 +2201,8 @@ class KeyCheckActionTest(OpencodeFixture):
 
         result = self.run_check_key(run, sync, reset, **overrides)
 
+        self.assertEqual(["sync"], events)
+        self.assertEqual([], reset.calls)
         self.assertEqual([], run.calls)
         self.assertEqual("unchecked", result["check"]["result"])
         self.assertEqual("no_model", result["check"]["reason"])
@@ -2026,14 +2236,20 @@ class KeyCheckActionTest(OpencodeFixture):
                     FOREIGN_MODEL: _detail(anbieter="openai"),
                 }
                 overrides = self.key_check_overrides(run, sync, reset)
+                def auth_after_sync(*a, _events=events, **k):
+                    reported = ["opencode"] if "sync" in _events else []
+                    return AuthResult(reported)
+
                 overrides.update({
-                    "auth_list": lambda *a, **k: AuthResult([]),
+                    "auth_list": auth_after_sync,
                     "models_state": lambda *a, **k: _models_state(model_ids, info),
                     "selected_model": lambda *a, **k: selected,
                 })
 
                 result = self.run_check_key(run, sync, reset, **overrides)
 
+                self.assertEqual(["sync", "run"], events, label)
+                self.assertEqual([], reset.calls, label)
                 self.assertEqual("ok", result["check"]["result"], label)
                 self.assertEqual(1, len(run.calls), label)
                 argv = list(run.calls[0][0][0])
@@ -2057,6 +2273,8 @@ class KeyCheckActionTest(OpencodeFixture):
         result = self.run_check_key(run, sync, reset, **overrides)
 
         self.assertNotIn("run", events)
+        self.assertEqual(["sync"], events)
+        self.assertEqual([], reset.calls)
         self.assertEqual([], run.calls)
         self.assertEqual("unchecked", result["check"]["result"])
         self.assertTrue(result["check"]["reason"])
@@ -2065,12 +2283,14 @@ class KeyCheckActionTest(OpencodeFixture):
         self.assertEqual("unchecked", stored["result"])
         self.assertEqual(result["check"]["reason"], stored["reason"])
 
-    def test_check_key_resets_the_sync_even_when_the_run_raises(self):
-        """Wirft der Läufer, zählt das als ``unknown_error`` – mit Reset.
+    def test_check_key_does_not_reset_the_sync_even_when_the_run_raises(self):
+        """Wirft der Läufer, zählt das als ``unknown_error`` – ohne Reset.
 
-        Erwartung: kein HTTP-Fehler, Ergebnis ``unchecked``/``unknown_error``
-        und die Ereignisse trotzdem sync → run → reset (Least Privilege:
-        das synchronisierte Credential bleibt nicht liegen).
+        GH-419: Die im Store registrierte OpenCode-Anmeldung muss nach der
+        Prüfung bestehen bleiben, damit der Anbieter als verbunden gilt;
+        ein Reset würde sie wieder entfernen. Erwartung: kein HTTP-Fehler,
+        Ergebnis ``unchecked``/``unknown_error`` und die Ereignisse
+        sync → run ohne Reset.
         """
         self.select_real_entry()
         events = []
@@ -2082,30 +2302,31 @@ class KeyCheckActionTest(OpencodeFixture):
 
         result = self.run_check_key(run, sync, reset, **overrides)
 
-        self.assertEqual(["sync", "run", "reset"], events)
+        self.assertEqual(["sync", "run"], events)
+        self.assertEqual([], reset.calls)
         self.assertEqual("unchecked", result["check"]["result"])
         self.assertEqual("unknown_error", result["check"]["reason"])
 
     def test_check_key_default_sync_wiring_uses_the_vault_sync(self):
         """Ohne injizierten Sync ruft der Default ``vibe_keys.sync``.
 
-        Erwartung: Mit nur gepatchtem ``vibe_keys.sync``/``sync_reset``
-        (keine Sync-Abhängigkeit in den Deps) laufen sync → run → reset
-        über genau diese Modul-Funktionen.
+        Erwartung: Mit nur gepatchtem ``vibe_keys.sync`` (keine
+        Sync-Abhängigkeit in den Deps) laufen sync → run über die
+        Modul-Funktion; ein Reset wird nicht mehr aufgerufen.
         """
         self.select_real_entry()
         events = []
         sync, run, reset = self._recorders(events)
         overrides = self.key_check_overrides(run)
-        for dep_name in KEY_SYNC_DEPS + KEY_SYNC_RESET_DEPS:
+        for dep_name in KEY_SYNC_DEPS:
             overrides[dep_name] = None  # entfernt die Attrappe aus _deps
         overrides.update(self.model_deps(SelectedModel(FREE_MODEL, "coder")))
 
         result = self.run_check_key(run, sync, reset, **overrides)
 
-        self.assertEqual(["sync", "run", "reset"], events)
+        self.assertEqual(["sync", "run"], events)
         self.assertEqual(1, len(sync.calls))
-        self.assertEqual(1, len(reset.calls))
+        self.assertEqual([], reset.calls)
         self.assertEqual("ok", result["check"]["result"])
 
 
@@ -2113,9 +2334,11 @@ class KeyCheckGatingTest(OpencodeFixture):
     """``state()`` zählt einen Tresor-Anbieter nur nach bestandener Prüfung.
 
     Ein Datensatz gilt nur für den aktuell gewählten Tresoreintrag bei
-    Quelle ``vault``. ``ok`` verbindet wie bisher; ``pending``,
-    ``rejected`` und ``unchecked`` lassen den Anbieter unverbunden
-    (Zustand D); ohne Datensatz bleibt das heutige Verhalten unverändert.
+    Quelle ``vault``. GH-419: Verbunden ist ein Anbieter nur, wenn
+    ``opencode auth list`` ihn meldet; ``ok`` allein genügt nicht mehr.
+    Ein passender ``pending``-/``rejected``-/``unchecked``-Datensatz trennt
+    den Anbieter trotzdem (Zustand D), auch wenn die Anmeldeliste ihn
+    meldet (GH-373 bleibt); ohne Datensatz zählt allein die Anmeldeliste.
     """
 
     ENTRY = {"id": "key-1", "name": "opencode", "provider": "opencode",
@@ -2167,7 +2390,9 @@ class KeyCheckGatingTest(OpencodeFixture):
         for result_value, reason in cases:
             with self.subTest(result=result_value):
                 record = _check_record(result_value, reason=reason)
-                result = self.gated_state(record, real=True)
+                # GH-419: auth meldet den Anbieter – nur das GH-373-Gate
+                # (passender Datensatz != ok) darf ihn trennen.
+                result = self.gated_state(record, real=True, auth=["opencode"])
 
                 self.assertEqual("D", result["state"], result_value)
                 self.assertEqual("access_missing", result["state_code"])
@@ -2198,9 +2423,9 @@ class KeyCheckGatingTest(OpencodeFixture):
                     self.provider_row(result)["reachable"], result_value)
 
     def test_ok_record_connects_the_vault_provider(self):
-        """``ok`` → Zustand F und verbunden, wie vor der Prüfung."""
+        """``ok`` plus Anmeldemeldung → Zustand F und verbunden."""
         record = _check_record("ok")
-        result = self.gated_state(record, real=True)
+        result = self.gated_state(record, real=True, auth=["opencode"])
 
         self.assertEqual("F", result["state"])
         self.assertTrue(result["access"]["connected"])
@@ -2214,9 +2439,9 @@ class KeyCheckGatingTest(OpencodeFixture):
             "ok", self.provider_row(result)["check"]["result"])
         self.assertNotIn("provider_unchecked", result["hints"])
 
-    def test_without_a_record_the_vault_provider_stays_connected(self):
-        """Kein Datensatz → unverändertes heutiges Verhalten (F, ``check`` null)."""
-        result = self.gated_state(None, real=True)
+    def test_without_a_record_the_reported_provider_stays_connected(self):
+        """Kein Datensatz + Anbieter in der Anmeldeliste → F, ``check`` null."""
+        result = self.gated_state(None, real=True, auth=["opencode"])
 
         self.assertEqual("F", result["state"])
         self.assertTrue(result["access"]["connected"])
@@ -2241,7 +2466,7 @@ class KeyCheckGatingTest(OpencodeFixture):
         )
         for label, record in cases:
             with self.subTest(label=label):
-                result = self.gated_state(record, real=True)
+                result = self.gated_state(record, real=True, auth=["opencode"])
                 self.assertEqual("F", result["state"], label)
                 self.assertTrue(result["access"]["connected"], label)
                 self.assertIsNone(result["access"]["check"], label)
@@ -2828,6 +3053,535 @@ class TestRequestCheckWriteTest(OpencodeFixture):
             "subscription_expired",
             classify(1, "your opencode go subscription has ended"),
         )
+
+class ConnectedProvidersGH419Test(OpencodeFixture):
+    """GH-419: Verbunden gilt nur, was ``opencode auth list`` meldet."""
+
+    ENTRY = {"id": "key-1", "name": "opencode-go", "provider": "opencode-go",
+             "created": "2026-01-01", "masked": "sk-***"}
+
+    def _state(self, auth, record=None):
+        if record is not None:
+            _write_check_file(self.paths, record)
+        return self.state(
+            auth_list=lambda *a, **k: AuthResult(list(auth)),
+            vault_entries=lambda *a, **k: [dict(self.ENTRY)],
+            vault_selected=lambda *a, **k: dict(self.ENTRY),
+        )
+
+    def test_connected_providers_come_only_from_the_auth_list(self):
+        """Direktvertrag: kein Vault-Kurzschluss in ``_connected_providers``."""
+        vault = {"available": True, "selected": dict(self.ENTRY)}
+        self.assertEqual(
+            set(),
+            vibe_setup_opencode._connected_providers(
+                {"providers": []}, vault),
+        )
+        self.assertEqual(
+            {"opencode-go"},
+            vibe_setup_opencode._connected_providers(
+                {"providers": ["opencode-go"]}, vault),
+        )
+
+    def test_ok_check_alone_does_not_connect_a_vault_key(self):
+        """``ok``-Datensatz ohne Anmeldemeldung bleibt Zustand D."""
+        result = self._state([], _check_record(
+            "ok", name="opencode-go", provider="opencode-go"))
+
+        self.assertEqual("D", result["state"])
+        self.assertFalse(result["access"]["connected"])
+        catalog = {row["id"]: row for row in result["access"]["catalog"]}
+        self.assertFalse(catalog["opencode-go"]["connected"])
+
+    def test_reported_provider_connects_and_its_models_become_usable(self):
+        """Anmeldemeldung allein (kein Datensatz) → F, Modelle nutzbar."""
+        model = "opencode-go/test-model"
+        result = self.state(
+            auth_list=lambda *a, **k: AuthResult(["opencode-go"]),
+            vault_entries=lambda *a, **k: [dict(self.ENTRY)],
+            vault_selected=lambda *a, **k: dict(self.ENTRY),
+            models_state=lambda *a, **k: _models_state(
+                [model], {model: _detail(anbieter="opencode-go")}),
+        )
+
+        self.assertEqual("F", result["state"])
+        self.assertTrue(result["access"]["connected"])
+        self.assertIsNone(result["access"]["check"])
+        rows = {row["id"]: row for row in result["models"]}
+        self.assertTrue(rows[model]["usable"])
+
+    def test_matching_failed_check_discards_even_a_reported_provider(self):
+        """GH-373 bleibt: passender ``rejected``-Datensatz trennt trotz Meldung."""
+        result = self._state(["opencode-go"], _check_record(
+            "rejected", name="opencode-go", provider="opencode-go",
+            reason="auth_error"))
+
+        self.assertEqual("D", result["state"])
+        self.assertFalse(result["access"]["connected"])
+        self.assertEqual("rejected", result["access"]["check"]["result"])
+
+
+class OAuthProvidersTest(OpencodeFixture):
+    """GH-419-Folge: OAuth-Abzeichen nur für echte OAuth-Anmeldungen.
+
+    ``opencode auth list --format json`` meldet je Verbindung eine
+    Methode: ``oauth`` für eine echte Anmeldung, ``key`` für einen
+    hinterlegten Schlüssel (auch für Vibe-registrierte). Das Auth-Dict
+    führt daraus ``oauth_providers``; die Zeilen der Zugriffssicht lesen
+    ihr ``oauth``-Flag nur daraus. Unbekannte Methode (Klartext) gilt
+    nie als OAuth.
+    """
+
+    MIXED_JSON = json.dumps([
+        {"id": "opencode", "name": "OpenCode", "connections": [
+            {"type": "credential", "id": "cred-oauth-1",
+             "label": "sign-in", "method": "oauth"},
+            {"type": "credential", "id": "cred-vibe-1",
+             "label": "vibe", "method": "key"},
+        ]},
+        {"id": "opencode-go", "name": "OpenCode Go", "connections": [
+            {"type": "credential", "id": "cred-vibe-2",
+             "label": "vibe", "method": "key"},
+        ]},
+    ])
+
+    @staticmethod
+    def _auth_default(output, code=0):
+        return vibe_setup_opencode._auth_list_default(
+            {"run_command": lambda argv, timeout=None, **kw: (code, output)})
+
+    def test_auth_list_json_derives_oauth_providers_by_connection_method(self):
+        """Gemischte Methoden: nur der Anbieter mit OAuth-Verbindung zählt.
+
+        Erwartung: ``providers`` bleibt in Bedeutung und Reihenfolge
+        unverändert; ``oauth_providers`` enthält ausschließlich
+        ``opencode`` (OAuth- *und* Key-Verbindung), nicht ``opencode-go``
+        (nur Key).
+        """
+        result = self._auth_default(self.MIXED_JSON)
+
+        self.assertEqual(["opencode", "opencode-go"], result["providers"])
+        self.assertEqual(["opencode"], result.get("oauth_providers"))
+
+    def test_auth_list_json_without_connections_yields_no_oauth_providers(self):
+        """Alte/vereinfachte JSON-Form ohne Verbindungen: kein OAuth.
+
+        Erwartung: Der Anbieter wird wie bisher gelesen, aber ohne
+        belegte ``method: oauth``-Verbindung ist er nicht OAuth.
+        """
+        result = self._auth_default('[{"provider":"opencode"}]')
+
+        self.assertEqual(["opencode"], result["providers"])
+        self.assertEqual([], result.get("oauth_providers"))
+
+    def test_plain_text_auth_output_yields_no_oauth_providers(self):
+        """Klartext-Fallback: Anbieter wie bisher, OAuth unbekannt → leer.
+
+        Erwartung: ``_parse_auth_output`` liefert die Anbieter in der
+        bisherigen Reihenfolge und das Auth-Dict trägt eine leere
+        ``oauth_providers``-Liste – eine unbekannte Methode wird nie als
+        OAuth-Anmeldung gemeldet.
+        """
+        result = self._auth_default("opencode\nanthropic\n")
+
+        self.assertEqual(["opencode", "anthropic"], result["providers"])
+        self.assertEqual([], result.get("oauth_providers"))
+        self.assertEqual(
+            ["opencode", "anthropic"],
+            vibe_setup_opencode._parse_auth_output("opencode\nanthropic\n"))
+
+    def test_vibe_key_provider_is_connected_but_not_oauth(self):
+        """Vibe-Key (Method ``key``): verbunden, aber kein OAuth-Abzeichen.
+
+        Vorbedingung: Die Anmeldeliste meldet ``opencode-go`` nur mit
+        Key-Verbindung. Erwartung: Zustand F und Zeile ``connected``,
+        aber ``oauth`` falsch – der gemeldete Fehlgriff war das
+        „Über OpenCode angemeldet“-Abzeichen für einen Tresorschlüssel.
+        """
+        result = self.state(
+            auth_list=lambda *a, **k: {
+                "providers": ["opencode-go"], "oauth_providers": [],
+                "output": "", "error": ""},
+            vault_entries=lambda *a, **k: [{
+                "id": "key-1", "name": "opencode-go",
+                "provider": "opencode-go", "masked": "sk-***"}],
+            vault_selected=lambda *a, **k: {
+                "name": "opencode-go", "provider": "opencode-go"},
+        )
+
+        self.assertEqual("F", result["state"])
+        rows = {row["id"]: row for row in result["access"]["providers"]}
+        self.assertTrue(rows["opencode-go"]["connected"])
+        self.assertFalse(rows["opencode-go"]["oauth"])
+
+    def test_oauth_providers_reach_access_view_rows(self):
+        """Direktvertrag: Zeilen-``oauth`` folgt ``oauth_providers``."""
+        view = vibe_setup_opencode._access_view(
+            {"providers": ["opencode", "opencode-go"],
+             "oauth_providers": ["opencode"], "error": ""},
+            {"available": False, "selected": None, "entries": [], "error": ""},
+            {"models": []},
+            {"providers": [], "source": "embedded"},
+        )
+
+        rows = {row["id"]: row for row in view["providers"]}
+        self.assertTrue(rows["opencode"]["connected"])
+        self.assertTrue(rows["opencode"]["oauth"])
+        self.assertTrue(rows["opencode-go"]["connected"])
+        self.assertFalse(rows["opencode-go"]["oauth"])
+
+    def test_missing_oauth_providers_key_is_not_oauth_and_does_not_crash(self):
+        """Ältere Auth-Dicts ohne den Schlüssel: kein OAuth, kein Fehler."""
+        view = vibe_setup_opencode._access_view(
+            {"providers": ["opencode-go"], "error": ""},
+            {"available": False, "selected": None, "entries": [], "error": ""},
+            {"models": []},
+            {"providers": [], "source": "embedded"},
+        )
+
+        rows = {row["id"]: row for row in view["providers"]}
+        self.assertTrue(rows["opencode-go"]["connected"])
+        self.assertFalse(rows["opencode-go"]["oauth"])
+
+
+class KeySyncOnAddSelectTest(OpencodeFixture):
+    """GH-419: ``add_key``/``select_key`` synchronisieren und melden ``sync``.
+
+    Der Sync läuft nach dem Speichern/Auswählen im echten, isolierten
+    Tresor. Ein Fehlschlag darf die Aktion nicht scheitern lassen, muss
+    aber als ``sync: {ok: false, message: ...}`` in der Antwort stehen.
+    Das Geheimnis erscheint nie in der Antwort.
+    """
+
+    def _sync_recorder(self, result):
+        observed = []
+
+        def sync(*args, **kwargs):
+            selected = vibe_keys.selected_entry(self.paths.state)
+            observed.append(selected["name"] if selected else None)
+            return result
+
+        recorder = Recorder(sync)
+        recorder.observed_selected = observed
+        return recorder
+
+    def _run_with_sync(self, name, body, sync):
+        overrides = {
+            "vault_key": None, "vault_entries": None, "vault_selected": None,
+        }
+        for dep_name in KEY_SYNC_DEPS:
+            overrides[dep_name] = sync
+        with mock.patch.object(vibe_keys, "sync", sync):
+            return self.action(name, body, **overrides)
+
+    def test_add_key_syncs_after_selecting_and_reports_sync_ok(self):
+        sync = self._sync_recorder((True, "im opencode registriert"))
+
+        result = self._run_with_sync(
+            "add_key",
+            {"action": "add_key", "provider": "opencode", "secret": SECRET},
+            sync,
+        )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(1, len(sync.calls))
+        self.assertEqual(["opencode"], sync.observed_selected,
+                         "Der Sync lief nicht nach der Auswahl des neuen Eintrags")
+        self.assertEqual(
+            {"ok": True, "message": "im opencode registriert"},
+            result.get("sync"),
+        )
+        self.assertNotIn(SECRET, json.dumps(result, ensure_ascii=False))
+
+    def test_add_key_sync_failure_does_not_fail_the_action(self):
+        sync = self._sync_recorder((False, "Store nicht erreichbar"))
+
+        result = self._run_with_sync(
+            "add_key",
+            {"action": "add_key", "provider": "opencode", "secret": SECRET},
+            sync,
+        )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual("add_key", result["action"])
+        self.assertEqual(
+            {"ok": False, "message": "Store nicht erreichbar"},
+            result.get("sync"),
+        )
+        # Der Schlüssel bleibt gespeichert und ausgewählt.
+        self.assertEqual(
+            "opencode", vibe_keys.selected_entry(self.paths.state)["name"])
+        self.assertNotIn(SECRET, json.dumps(result, ensure_ascii=False))
+
+    def test_select_key_syncs_after_selecting_and_reports_sync(self):
+        vibe_keys.add_entry(self.paths.state, "opencode", "opencode", SECRET)
+        cases = (
+            ((True, "im opencode registriert"), True, "im opencode registriert"),
+            ((False, "Store nicht erreichbar"), False, "Store nicht erreichbar"),
+        )
+        for sync_result, expected_ok, expected_message in cases:
+            with self.subTest(sync_ok=expected_ok):
+                sync = self._sync_recorder(sync_result)
+                result = self._run_with_sync(
+                    "select_key",
+                    {"action": "select_key", "name": "opencode"},
+                    sync,
+                )
+                self.assertTrue(result["ok"])
+                self.assertEqual("select_key", result["action"])
+                self.assertEqual(1, len(sync.calls))
+                self.assertEqual(["opencode"], sync.observed_selected)
+                self.assertEqual(
+                    {"ok": expected_ok, "message": expected_message},
+                    result.get("sync"),
+                )
+                self.assertNotIn(SECRET, json.dumps(result, ensure_ascii=False))
+
+
+class ModelsRefreshAfterSyncTest(OpencodeFixture):
+    """GH-419 Runde 5: Nach erfolgreichem Key-Sync die Modellliste auffrischen.
+
+    ``vibe_models.models_state()`` liefert einen vorhandenen Cache
+    (``models-cache.json``) unbedingt; auf einer frischen Installation
+    wurde er geschrieben, bevor OpenCode den Schlüssel kannte, enthält
+    also noch keinen Modell des neuen Anbieters. Ohne Refresh nach dem
+    Sync liest ``check_key`` weiter den veralteten Cache und endet mit
+    ``unchecked``/``no_model``. Erwartung: Bei ``sync.ok`` läuft die
+    injizierte Abhängigkeit ``models_refresh`` (Default
+    ``vibe_models.models_refresh`` neben ``models_state`` in
+    ``_resolve_deps``) – in ``check_key`` vor der Modellauswahl, in
+    ``add_key``/``select_key`` nach dem Sync. Ohne Sync-Erfolg kein
+    Refresh; ein werfender Refresh beendet die Aktion nicht.
+    """
+
+    def _recorders(self, events, sync_result=(True, "ok"), refresh_error=None):
+        """Sync-, Refresh- und Lauf-Attrappen mit gemeinsamer Ereignisliste."""
+        def sync(*args, **kwargs):
+            events.append("sync")
+            return sync_result
+
+        def refresh(*args, **kwargs):
+            events.append("refresh")
+            if refresh_error is not None:
+                raise refresh_error
+            return {"ok": True}
+
+        def run(*args, **kwargs):
+            events.append("run")
+            return (0, "OK\n")
+
+        return Recorder(sync), Recorder(refresh), Recorder(run)
+
+    def _run_check_key(self, sync, refresh, **overrides):
+        """``check_key`` mit verrammeltem Sync und gepatchtem Refresh-Default."""
+        with mock.patch.object(vibe_keys, "sync", sync), \
+                mock.patch.object(vibe_models, "models_refresh", refresh):
+            return self.action(
+                "check_key", {"action": "check_key", "consent": True}, **overrides
+            )
+
+    def _check_key_overrides(self, run, sync, refresh, models_state):
+        """Tresor-/Sync-/Refresh-Attrappen für ``check_key``."""
+        overrides = self.key_check_overrides(run, sync)
+        overrides.update({
+            "models_refresh": refresh,
+            "models_state": models_state,
+            "auth_list": lambda *a, **k: AuthResult(["opencode"]),
+            "selected_model": lambda *a, **k: SelectedModel(FREE_MODEL, "coder"),
+        })
+        return overrides
+
+    def test_check_key_refreshes_models_after_sync_before_picking_a_model(self):
+        """Deadlock der frischen Installation: Cache ohne Anbieter → ``ok``.
+
+        Vorbedingung: Die Modellliste enthält den Anbieter des
+        Tresoreintrags erst nach dem Refresh (der Cache wurde vor der
+        Registrierung geschrieben). Erwartung: Reihenfolge sync →
+        refresh → run, der Lauf nutzt das Modell des Schlüssel-Anbieters
+        und die Prüfung endet als ``ok`` statt ``unchecked``/``no_model``.
+        Fehlerfall: Die Prüfung liest den veralteten Cache und verwirft
+        den Anbieter weiter.
+        """
+        self.select_real_entry()
+        events = []
+        sync, refresh, run = self._recorders(events)
+
+        def models_state_after_refresh(*args, **kwargs):
+            if refresh.calls:
+                return _models_state(
+                    [FREE_MODEL], {FREE_MODEL: _detail(preis="frei")})
+            return _models_state(
+                [FOREIGN_MODEL], {FOREIGN_MODEL: _detail(anbieter="openai")})
+
+        overrides = self._check_key_overrides(
+            run, sync, refresh, models_state_after_refresh)
+        result = self._run_check_key(sync, refresh, **overrides)
+
+        self.assertEqual(["sync", "refresh", "run"], events)
+        self.assertEqual(1, len(refresh.calls))
+        self.assertEqual("ok", result["check"]["result"])
+        self.assertEqual("", result["check"]["reason"])
+        self.assertEqual(1, len(run.calls))
+        argv = list(run.calls[0][0][0])
+        self.assertEqual(FREE_MODEL, argv[argv.index("--model") + 1])
+        stored = _read_check_file(self.paths)
+        self.assertEqual("ok", stored["result"])
+        self.assertNotIn(SECRET, json.dumps(result, ensure_ascii=False))
+
+    def test_check_key_does_not_refresh_models_when_the_sync_fails(self):
+        """Sync-Fehler → kein Refresh, kein Lauf, ``unchecked`` wie bisher."""
+        self.select_real_entry()
+        events = []
+        sync, refresh, run = self._recorders(
+            events, sync_result=(False, "sync boom"))
+        overrides = self._check_key_overrides(
+            run, sync, refresh,
+            lambda *a, **k: _models_state(
+                [FREE_MODEL], {FREE_MODEL: _detail(preis="frei")}),
+        )
+
+        result = self._run_check_key(sync, refresh, **overrides)
+
+        self.assertEqual(["sync"], events)
+        self.assertEqual([], refresh.calls)
+        self.assertEqual([], run.calls)
+        self.assertEqual("unchecked", result["check"]["result"])
+        self.assertIn("sync", result["check"]["reason"].lower())
+
+    def test_check_key_still_succeeds_when_models_refresh_raises(self):
+        """Werfender Refresh → Aktion läuft weiter und prüft normal."""
+        self.select_real_entry()
+        events = []
+        sync, refresh, run = self._recorders(
+            events, refresh_error=RuntimeError("refresh boom"))
+        overrides = self._check_key_overrides(
+            run, sync, refresh,
+            lambda *a, **k: _models_state(
+                [FREE_MODEL], {FREE_MODEL: _detail(preis="frei")}),
+        )
+
+        result = self._run_check_key(sync, refresh, **overrides)
+
+        self.assertEqual(["sync", "refresh", "run"], events)
+        self.assertTrue(result["ok"])
+        self.assertEqual("ok", result["check"]["result"])
+
+    def test_check_key_default_models_refresh_wiring_uses_vibe_models(self):
+        """Ohne injizierte ``models_refresh``-Abhängigkeit: Default-Seam.
+
+        Erwartung: Mit nur gepatchtem ``vibe_models.models_refresh``
+        (kein Eintrag in den Deps) läuft der Refresh zwischen Sync und
+        Lauf; der produktive Default darf nie echt laufen.
+        """
+        self.select_real_entry()
+        events = []
+        sync, refresh, run = self._recorders(events)
+        overrides = self._check_key_overrides(
+            run, sync, refresh,
+            lambda *a, **k: _models_state(
+                [FREE_MODEL], {FREE_MODEL: _detail(preis="frei")}),
+        )
+        overrides["models_refresh"] = None  # entfernt die Attrappe aus _deps
+
+        result = self._run_check_key(sync, refresh, **overrides)
+
+        self.assertEqual(["sync", "refresh", "run"], events)
+        self.assertEqual(1, len(refresh.calls))
+        self.assertEqual("ok", result["check"]["result"])
+
+    def _run_add_or_select(self, name, body, sync, refresh):
+        """``add_key``/``select_key`` gegen den echten, isolierten Tresor."""
+        overrides = {
+            "vault_key": None, "vault_entries": None, "vault_selected": None,
+            "models_refresh": refresh,
+        }
+        for dep_name in KEY_SYNC_DEPS:
+            overrides[dep_name] = sync
+        with mock.patch.object(vibe_keys, "sync", sync), \
+                mock.patch.object(vibe_models, "models_refresh", refresh):
+            return self.action(name, body, **overrides)
+
+    def test_add_key_refreshes_models_after_a_successful_sync(self):
+        """``add_key``: Refresh nach Sync, Antwort bleibt Schlank-Erfolg."""
+        events = []
+        sync, refresh, _run = self._recorders(events)
+
+        result = self._run_add_or_select(
+            "add_key",
+            {"action": "add_key", "provider": "opencode", "secret": SECRET},
+            sync, refresh,
+        )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual("add_key", result["action"])
+        self.assertEqual(["sync", "refresh"], events)
+        self.assertEqual(1, len(refresh.calls))
+        self.assertEqual({"ok": True, "message": "ok"}, result.get("sync"))
+        self.assertNotIn(SECRET, json.dumps(result, ensure_ascii=False))
+
+    def test_select_key_refreshes_models_after_a_successful_sync(self):
+        """``select_key``: Refresh nach Sync, Antwort bleibt Schlank-Erfolg."""
+        vibe_keys.add_entry(self.paths.state, "opencode", "opencode", SECRET)
+        events = []
+        sync, refresh, _run = self._recorders(events)
+
+        result = self._run_add_or_select(
+            "select_key",
+            {"action": "select_key", "name": "opencode"},
+            sync, refresh,
+        )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual("select_key", result["action"])
+        self.assertEqual(["sync", "refresh"], events)
+        self.assertEqual(1, len(refresh.calls))
+        self.assertEqual({"ok": True, "message": "ok"}, result.get("sync"))
+        self.assertNotIn(SECRET, json.dumps(result, ensure_ascii=False))
+
+    def test_add_and_select_key_do_not_refresh_models_when_the_sync_fails(self):
+        """Sync-Fehler bei ``add_key``/``select_key`` → kein Refresh."""
+        cases = (
+            ("add_key",
+             {"action": "add_key", "provider": "opencode", "secret": SECRET}),
+            ("select_key",
+             {"action": "select_key", "name": "opencode"}),
+        )
+        for name, body in cases:
+            with self.subTest(action=name):
+                events = []
+                sync, refresh, _run = self._recorders(
+                    events, sync_result=(False, "Store nicht erreichbar"))
+                result = self._run_add_or_select(name, body, sync, refresh)
+                self.assertTrue(result["ok"], name)
+                self.assertEqual(name, result["action"])
+                self.assertEqual(["sync"], events, name)
+                self.assertEqual([], refresh.calls, name)
+                self.assertEqual(
+                    {"ok": False, "message": "Store nicht erreichbar"},
+                    result.get("sync"), name)
+
+    def test_add_and_select_key_still_succeed_when_models_refresh_raises(self):
+        """Werfender Refresh → ``add_key``/``select_key`` bleiben Erfolg."""
+        cases = (
+            ("add_key",
+             {"action": "add_key", "provider": "opencode", "secret": SECRET}),
+            ("select_key",
+             {"action": "select_key", "name": "opencode"}),
+        )
+        for name, body in cases:
+            with self.subTest(action=name):
+                events = []
+                sync, refresh, _run = self._recorders(
+                    events, refresh_error=RuntimeError("refresh boom"))
+                result = self._run_add_or_select(name, body, sync, refresh)
+                self.assertTrue(result["ok"], name)
+                self.assertEqual(name, result["action"])
+                self.assertEqual(["sync", "refresh"], events, name)
+                self.assertEqual(1, len(refresh.calls), name)
+                self.assertEqual(
+                    {"ok": True, "message": "ok"}, result.get("sync"), name)
+                self.assertNotIn(
+                    SECRET, json.dumps(result, ensure_ascii=False))
 
 
 class PendingInvalidationTest(OpencodeFixture):

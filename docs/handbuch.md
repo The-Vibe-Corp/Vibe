@@ -125,7 +125,7 @@ Grenzen: Vibe öffnet Links der Übergangskarten nur aus der erlaubten Anbieterl
 
 *Am mobilen Bildschirm (deutsche Oberfläche, 390 × 844 px): Schrittleiste und aktueller Schritt brechen um, ohne horizontal zu scrollen.*
 
-Voraussetzung für Schritt 2 ist OpenCode: `npm install -g @opencode/cli` oder das Systempaket der Distribution. Für den Zugang reicht ein API-Schlüssel im Tresor (`vibe keys add`, dann `vibe keys select`) oder eine OAuth-Anmeldung direkt in OpenCode (`opencode auth login` bzw. `/connect`); Vibe prüft die Anmeldung, führt sie aber nicht selbst aus. Die Modellwahl ist im Schritt optional und standardmäßig eingeklappt; nutzbare Modelle zeigt auch `vibe models`. Details stehen in der englischen Seite `docs/OPENCODE.md`.
+Voraussetzung für Schritt 2 ist OpenCode: `npm install -g @opencode/cli` oder das Systempaket der Distribution. Für den Zugang reicht ein API-Schlüssel im Tresor (`vibe keys add`, dann `vibe keys select`) oder eine OAuth-Anmeldung direkt in OpenCode (`opencode auth login` bzw. `/connect`); Vibe prüft die Anmeldung, führt sie aber nicht selbst aus. Der ausgewählte API-Schlüssel wird im Zugangsdatenspeicher des installierten OpenCode registriert und bleibt dort, solange er ausgewählt ist; `vibe keys remove <name>` meldet den Eintrag seines Anbieters ab, `python3 bin/vibe_keys.py sync-reset --state <Zustand>` alle Vibe-Einträge, und ein Schlüsselwechsel räumt die alten Einträge beim nächsten Sync ab. Die Modellwahl ist im Schritt optional und standardmäßig eingeklappt; nutzbare Modelle zeigt auch `vibe models`. Details stehen in der englischen Seite `docs/OPENCODE.md`.
 
 Jeder Schritt zeigt einen Zustand: offen, erledigt, übersprungen, fehlerhaft oder wartet auf externe Aktion. Der Einrichtungsassistent bietet keine „Überspringen“- oder „Zurücksetzen“-Knöpfe an; beide Aktionen bleiben über `POST /api/setup` für Skripte verfügbar. Der Assistent prüft beim Öffnen und beim Zurückkehren in den Browser-Tab die tatsächliche Umgebung neu. Wird OpenCode zum Beispiel nachträglich installiert, erscheint Schritt 2 als erledigt.
 
@@ -146,7 +146,7 @@ Der Schritt folgt dem tatsächlichen Zustand:
 - **A – nicht installiert:** Ist `npm` vorhanden, bietet „Jetzt installieren" nach einem Zustimmungsdialog `npm install -g @opencode/cli` an. Ist der globale npm-Prefix nicht beschreibbar (z. B. `/usr/local`), scheitert die globale Installation an fehlenden Schreibrechten: Der Schritt zeigt Ursache und Originalmeldung und bietet mit „Lokal installieren (nach ~/.local)" die nutzerlokale Variante an; die Zustimmung gilt dann `npm install -g @opencode/cli --prefix ~/.local`, wobei OpenCode in `~/.local/bin` landet und Vibe dort selbst sucht. Fehlt `npm`, verweist der Schritt auf die Installation als Systempaket.
 - **B – Version nicht lesbar:** OpenCode antwortet nicht oder liefert keine erkennbare Version. Vibe arbeitet dann nicht damit; „Neu prüfen" wiederholt die Abfrage.
 - **C – neuere Version:** Eine lesbare, aber neuere Version wird mit Hinweis weitergenutzt; „Weiter" bleibt erlaubt.
-- **D – kein Zugang:** Anbieter im durchsuchbaren Explorer auswählen und den API-Schlüssel aus dem Anbieterkonto eingeben. Der Katalog stammt aus OpenCode/models.dev (lokaler Cache mit eingebettetem Fallback); Katalognamen werden nicht übersetzt. Der Schlüssel wird nur im verschlüsselten Tresor gespeichert; „Ich habe noch keinen Schlüssel" erklärt den Weg zu Konto und Schlüssel.
+- **D – kein Zugang:** Anbieter im durchsuchbaren Explorer auswählen und den API-Schlüssel aus dem Anbieterkonto eingeben. Der Katalog stammt aus OpenCode/models.dev (lokaler Cache mit eingebettetem Fallback); Katalognamen werden nicht übersetzt. Der Schlüssel wird verschlüsselt im Tresor gespeichert und bei OpenCode registriert; „Ich habe noch keinen Schlüssel“ erklärt den Weg zu Konto und Schlüssel.
 - **E – kein Modell (entfällt seit GH-339):** Diesen Zustand erzeugt der Schritt nicht mehr; ein verbundener Anbieter führt direkt zu F. Die Modellliste ist optional und standardmäßig eingeklappt („Modelle (optional)“); sie zeigt nur Modelle verbundener Anbieter, fremde Anbieter erscheinen ausgegraut mit Begründung.
 - **F – bereit:** Zusammenfassung, „Anmeldung prüfen“ (ohne Modellaufruf) und optional „Testanfrage senden“. Anbieterwechsel und Schlüsselverwaltung bleiben erreichbar, die Modellliste ist eingeklappt. Die Testanfrage nennt vorher Anbieter und mögliche Kosten und startet nur nach Zustimmung.
 
@@ -177,14 +177,14 @@ Jede fehlgeschlagene Zeile nennt einen Hinweis und eine kopierbare Abhilfe. Fehl
 Der Schritt „Sicherheit (Sandbox)“ erklärt in Alltagssprache: Die Sandbox sorgt dafür, dass der KI-Agent nur im Projektordner schreiben kann; Lesen und Netzwerk bleiben erlaubt. Ist bubblewrap vorhanden, steht dort „Sandbox verfügbar (bubblewrap ist installiert).“.
 
 - **Linux mit bubblewrap:** Projekt wählen, Zustand ansehen, „Prüfen“, „Einschalten“ oder „Ausschalten“. Die Änderung gilt nur für das gewählte Projekt (`POST /api/sandbox`). Der Schalter „Sandbox für alle Projekte einschalten“ schaltet alle vorbereiteten Projekte auf einmal (`POST /api/setup/security` mit `sandbox_all`); Demo-Projekte und noch nicht vorbereitete Projekte bleiben ausgespart. Der Zustand wird als `sandbox_default` in `<Zustand>/settings.json` gespeichert: Bei `false` erhalten neu vorbereitete Projekte `SANDBOX=off`, bei `true` bleibt der Vorlagenwert `SANDBOX=on` unverändert. Eine im Assistenten gespeicherte Zustimmung zum Verzicht gilt ebenfalls als Vorgabe: Solange die Plattform keine Sandbox bietet, erhalten neu vorbereitete Projekte `SANDBOX=off`; sonst bleibt die Vorlage unverändert. Die Sandbox-Sektion der Projekteinstellungen ist immer sichtbar und nicht mehr an einen Funktionsschalter gebunden.
-- **Linux ohne bubblewrap:** geführter Übergang mit dem kopierbaren Installationsbefehl der Distribution. Einschalten ist erst nach der Installation möglich; Ausschalten bleibt erlaubt.
-- **Windows ohne WSL und macOS:** „Auf diesem System ist keine Sandbox verfügbar.“ mit der Empfehlung Docker, Podman oder WSL. Eine solche Plattform wird nie als „aus“ gemeldet.
+- **Linux ohne bubblewrap:** Der Schritt nennt den kopierbaren Installationsbefehl der Distribution und weist darauf hin, dass er Administratorrechte (sudo) braucht. Mit Adminrechten lässt sich bubblewrap mit diesem Befehl installieren; ohne Adminrechte kann eine Administratorin oder ein Administrator bubblewrap installieren, sonst lässt sich ohne Sandbox weiterfahren. Ohne Sandbox laufen Agenten ohne Schreibgrenze: Sie lesen und schreiben überall, wo das Konto Zugriff hat – nicht nur im Projektordner. Das gilt für diese Installation, solange bubblewrap fehlt, und ist eine Systemeigenschaft (fehlendes bubblewrap), keine Eigenheit einer Testumgebung. Der Block „Ohne Adminrechte ohne Sandbox weiterfahren“ erklärt das in drei Absätzen. Einschalten ist erst nach der Installation möglich; Ausschalten bleibt erlaubt.
+- **Windows ohne WSL und macOS:** „Auf diesem System ist keine Sandbox verfügbar.“ Vibe nutzt bubblewrap als einzige Sandbox; Podman und Docker werden nicht als Sandbox verwendet, sondern sind nur Werkzeuge. Unter Windows kann Vibe in WSL betrieben und dort bubblewrap installiert werden; auf macOS gibt es derzeit keine Sandbox. Eine solche Plattform wird nie als „aus“ gemeldet.
 
 Die aufklappbare Hilfe „Mehr über die Sandbox“ erklärt die Schreibgrenze: Schreiben nur in erlaubten Ordnern, unbeschränktes Lesen, erlaubtes Netzwerk, das schreibgeschützte `.vibe` und dass die Sandbox keine vollständige Isolation ist.
 
 Scheitert „Arbeit starten“ an einer nicht startbaren Sandbox, öffnet sich ein Dialog mit der Servermeldung und dem Knopf „Sandbox für dieses Projekt deaktivieren“. Ein Klick schaltet die Sandbox des Projekts aus, schließt den Dialog und aktualisiert die Ansicht; „Abbrechen“ schließt ihn ohne Änderung.
 
-Ist die Sandbox nicht für alle vorbereiteten Projekte aktiv, ist der Haken „Ich verstehe, dass Agenten ohne Sandbox ohne Schreibgrenze laufen.“ mit dem Hinweis „Zustimmung erforderlich, um fortzufahren.“ Pflicht; ohne gespeicherte Zustimmung bleibt „Weiter“ gesperrt. Die Bestätigung wird mit Zeitstempel in `<Daten>/setup.json` gespeichert und erscheint in der Kopfzeile als Warnsymbol, bis eine Sandbox aktiv ist.
+Ist die Sandbox nicht für alle vorbereiteten Projekte aktiv, ist der Haken „Ich verstehe, dass Agenten ohne Sandbox ohne Schreibgrenze laufen.“ mit dem Hinweis „Zustimmung erforderlich, um fortzufahren.“ Pflicht; ohne gespeicherte Zustimmung bleibt „Weiter“ gesperrt. Die Bestätigung wird mit Zeitstempel in `<Daten>/setup.json` gespeichert. Das Warnsymbol ⚠ in der Kopfzeile trägt den Titel „Keine Sandbox aktiv – Agenten ohne Schreibgrenze“ und bleibt, bis eine Sandbox aktiv ist.
 
 ### Entwicklungsordner
 
@@ -210,7 +210,7 @@ Ein Lauf startet in der Projektansicht über „Run starten“, nicht im Einrich
 
 Das Demo-Projekt ist nur lesbar. Aktionen, die einen Agenten starten oder Daten ändern würden, sind deaktiviert und erklären warum: „In der Demo startet kein echter Lauf.“ bzw. „Das Demo-Projekt ist schreibgeschützt.“ Schreibzugriffe beschränken sich auf das Demo-Projekt selbst; andere Projekte, Entwicklungsordner und gemeinsame Laufzeitdateien bleiben unberührt.
 
-„Tour starten“ führt durch sechs Stationen: Projektliste, Ticketbrett, Run-Ausgabe, Ergebniskarte, Einstellungen und Vibe-Assistent. Jede Station nutzt die Begriffshilfe aus dem Glossar. Die letzte Station erklärt das schwebende Chat-Fenster des Assistenten und zeigt den echten Einstieg: Ist ein globaler Vibe-Agent eingerichtet, öffnet der Knopf „Assistent“ den Chat; ohne Vibe-Agenten ist er deaktiviert, und die Station erklärt, dass der Einstieg erst mit dem Agenten erscheint. Das Öffnen sendet keine Nachricht und ruft kein Modell auf.
+„Tour starten“ führt durch sechs Stationen: Projektliste, Ticketbrett, Run-Ausgabe, Ergebniskarte, Einstellungen und Vibe-Assistent. Auf der letzten Station heißt der Primärknopf „Tour beenden“ statt „Weiter“ und schließt die Tour; der kleine „×“-Knopf oben rechts beendet sie weiterhin und trägt den Tooltip „Tour schließen“. Jede Station nutzt die Begriffshilfe aus dem Glossar. Die letzte Station erklärt das schwebende Chat-Fenster des Assistenten und zeigt den echten Einstieg: Ist ein globaler Vibe-Agent eingerichtet, öffnet der Knopf „Assistent“ den Chat; ohne Vibe-Agenten ist er deaktiviert, und die Station erklärt, dass der Einstieg erst mit dem Agenten erscheint. Das Öffnen sendet keine Nachricht und ruft kein Modell auf.
 
 Beim Anlegen übernimmt die Demo die aktuelle Oberflächensprache. Demo-Tickets und Beispiel-Log sind Inhalte und bleiben in dieser Anlegesprache gespeichert; ein späterer Sprachwechsel übersetzt nur Tour- und Oberflächentexte. Die Demo erklärt das. „Demo entfernen“ löscht ausschließlich das Demo-Projekt.
 
@@ -222,12 +222,13 @@ Verwaltung:
 
 ```
 vibe keys add <name> --provider <anbieter>   # Schlüssel verdeckt eingeben
-vibe keys select <name>                     # für den nächsten Lauf auswählen
+vibe keys select <name>                     # auswählen; Sync registriert bei OpenCode
 vibe keys list                             # Name, Anbieter, Maske
-vibe keys remove <name>
+vibe keys remove <name>                     # Eintrag entfernen, Vibe-Registrierung abmelden
+python3 bin/vibe_keys.py sync-reset --state <Zustand>   # alle Vibe-Einträge bei OpenCode entfernen
 ```
 
-Vor einem Agentenlauf überträgt der Läufer den ausgewählten Eintrag in die Harness-Konfiguration und entfernt ihn nach dem Lauf wieder. Der Schlüssel erscheint nie in Antworten, Logs, Fehlermeldungen oder auf der Kommandozeile.
+Der ausgewählte Eintrag wird im Zugangsdatenspeicher der installierten OpenCode-CLI (Kennzeichnung `vibe`) und für ältere OpenCode-Versionen zusätzlich in `auth.json` hinterlegt; die Store-Registrierung bleibt bestehen, solange der Eintrag ausgewählt ist. Nach einem Agentenlauf räumt der Läufer Vibe-eigene `auth.json`- und Sitzungseinträge auf, lässt die Store-Registrierung aber stehen (`sync --reset --keep-store`). Der Schlüssel erscheint nie in Antworten, Logs, Fehlermeldungen oder auf der Kommandozeile.
 
 ## Projekte
 
@@ -432,9 +433,12 @@ mehr in den Einstellungen, sondern unter „Auswertungen“.
 
 ### AGENTS.md (Regeln für Agenten)
 
-Jedes Projekt hat eine `AGENTS.md`. Sie entsteht beim Anlegen aus der Vorlage
-des Projekttyps (`templates/<typ>/AGENTS.md`, bei unbekannten Typen
-`templates/generic`). Darin stehen ausschließlich projektspezifische Hinweise.
+Jedes Projekt hat eine `AGENTS.md`. Sie entsteht beim Anlegen mit `vibe init`
+aus der Vorlage des Projekttyps (`templates/<typ>/AGENTS.md`). Hat der
+gespeicherte Typ keine eigene Vorlage (Legacy), bleibt er unverändert und
+`vibe init` kopiert keine `templates/generic`-Vorlage; ein Wechsel auf einen
+unbekannten Typ ohne Vorlage wird abgelehnt. Darin stehen ausschließlich
+projektspezifische Hinweise.
 
 Die verbindlichen Regeln für laufzeitgesteuerte Agentenarbeit (Arbeitskopie,
 Prüfungen, Nachweise, Review, Ticketabschluss und Git-Operationen des Läufers)

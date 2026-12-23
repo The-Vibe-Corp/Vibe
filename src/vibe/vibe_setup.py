@@ -366,7 +366,7 @@ def _security_probe(paths):
             "code": "security_no_sandbox",
             "params": params,
             "message": "Auf diesem System ist keine Sandbox verfügbar.",
-            "hint": "Bestätige den Betrieb ohne Sandbox oder nutze Docker, Podman oder WSL.",
+            "hint": "Lass bubblewrap installieren (dafür brauchst du Adminrechte) oder bestätige den Betrieb ohne Sandbox.",
         }
     names = vibe_projects.projects()
     enabled = []

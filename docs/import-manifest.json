@@ -21,6 +21,61 @@
    "grund": "GH-420 (Verbunden/Nutzbar prueft nicht, ob ein Modell wirklich aufrufbar ist): src/vibe/vibe_setup_opencode.py liest provider_check.json und model_check.json und liefert pro Anbieter check/reachable sowie pro Modell check/provider_check/provider_reachable/verified (usable bleibt Eligibility); der Key-Check aus GH-373 bildet sich weiterhin auf die Anbieterzeile ab, connected ohne Datensatz erzeugt den Hint provider_unchecked. test_request akzeptiert optionales model (unbekannte IDs: 400 model_unknown), schreibt bei jedem Lauf einen Modell-Datensatz und einen Anbieter-Datensatz nur bei ok/auth_error/subscription_expired; _classify_test erkennt 'subscription has ended' als subscription_expired. bin/web/nova-setup.js zeigt Erreichbar/Nicht erreichbar/Nicht gepraft neben Verbunden, einen Pruefstatus neben Nutzbar in jeder Modellzeile, den provider_unchecked-Hinweis, den Warn-Status solange kein Anbieter erreichbar ist und pro nutzbarer Zeile einen Modell-pruefen-Knopf; der Consent-Dialog nennt Provider und Preiswarnung des zu pruefenden Modells. Texte in DE/EN registriert. Tests decken State, Aktionsschreibungen, Klassifikation, Consent und Browser-UI (DE+EN) ab; Doku in docs/features/GH-420.md, ui-shell.md, README.md; zwei vorbestehende ProviderCatalogUITest-Poll-Faelle in known-issues.md. Groesse und SHA-256 der zwei geaenderten Programmdateien aktualisiert. Nach Review-Runde 1 (CHANGES REQUIRED, Medium) faerbt bin/web/nova.css den Anbieter-Pruef-Badge und den Modell-Pruefstatus nach data-result: ok in --nv-ok-text, failed in --nv-error-text, unchecked in --nv-muted (analog zum Key-Check-Muster), damit negative Pruefzustaende nicht mehr gruen erscheinen; Groesse und SHA-256 von bin/web/nova.css aktualisiert."
   },
   {
+   "arbeitspaket": "GH-411",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "bin/web/nova-core-shell.js",
+    "src/vibe/vibe_web.py",
+    "src/vibe/vibe_setup.py",
+    "docs/handbuch.md",
+    "docs/INSTALLATION.md",
+    "docs/features/current/security-sandbox.md",
+    "docs/features/GH-411.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "tests/unit/test_setup_security.py",
+    "tests/unit/test_ui_language_consistency.py",
+    "tests/unit/test_i18n_coverage.py",
+    "tests/browser/test_setup_security_ui.py"
+   ],
+   "datum": "2026-12-22",
+   "grund": "GH-411 (Sicherheits-/Sandbox-Schritt ohne Adminrechte verstaendlich machen): src/vibe/vibe_web.py liefert platform.sudo aus vibe_distro.sudo_available() und fuehrt Windows/macOS/other-remediation auf die zwei Saetze zu bubblewrap als einziger Sandbox, WSL unter Windows und fehlender Sandbox auf macOS; src/vibe/vibe_setup.py stellt den security_no_sandbox-Hinweis auf bubblewrap installieren oder ohne Sandbox fortfahren um (Meldung unveraendert). bin/web/nova-setup.js erklaert bubblewrap als einzige Sandbox (Podman/Docker nicht als Sandbox), bleibt bei der unveraenderten Installationsanleitung, zeigt je nach platform.sudo den Adminrechte- oder Keine-Adminrechte-Hinweis und immer den Block data-nv-sandbox-no-admin mit drei Absaetzen zu den praktischen Folgen; securityUnavailable ersetzt die Docker/Podman/WSL-Empfehlung durch die zwei Erklaerzeilen; neue Texte sind in DE/EN registriert. bin/web/nova-core-shell.js benennt das Kopfzeilen-Warnlabel in Keine Sandbox aktiv - Agenten ohne Schreibgrenze / No sandbox active - agents without a write boundary um. Doku in handbuch.md, INSTALLATION.md, security-sandbox.md und GH-411.md aktualisiert; Groesse und SHA-256 der geaenderten Programmdateien aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-410",
+   "dateien": [
+    "bin/web/nova-demo.js",
+    "tests/browser/test_demo_ui.py",
+    "docs/features/GH-410.md",
+    "docs/features/README.md",
+    "docs/features/current/ui-shell.md",
+    "docs/handbuch.md",
+    "docs/known-issues.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-22",
+   "grund": "GH-410 (Demo-Tour auf Station 6 sichtbar abschliessen): bin/web/nova-demo.js laesst den Primaerknopf [data-nv-tour-next] auf der letzten Station aktiv, beschriftet ihn bei jedem Aufbau und Sprachwechsel mit Tour beenden / End tour (i18n-Schluessel in DE und EN) und beendet die Tour beim Klick wie nvDemoTourClose() (tour.active=false, tour.cancel+=1, tour.root.hidden=true); Stationen 1-5 und der Schliessen-Knopf bleiben unveraendert. Groesse und SHA-256 der geaenderten Programmdatei aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-409",
+   "dateien": [
+    "bin/web/nova-project-status.js",
+    "bin/web/nova-project.js",
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_web.py",
+    "docs/features/GH-409.md",
+    "docs/features/current/projects.md",
+    "docs/handbuch.md",
+    "docs/import-manifest.json",
+    "tests/unit/test_project_management.py",
+    "tests/unit/test_onboarding_api.py",
+    "tests/unit/test_setup_i18n.py",
+    "tests/browser/test_project_ui.py"
+   ],
+   "datum": "2026-12-22",
+   "grund": "GH-409 (Projekttypen in Anlage und Einstellungen angleichen): bin/web/nova-project-status.js bezieht die Typoptionen der Einstellungen aus GET /api/types (dieselbe Quelle wie die Anlage), behaelt den gespeicherten Legacy-Typ als zusaetzliche Auswahl und erklaert neue Typen docker, web und rebuild sowie einen neutralen Fallback mit echtem Typnamen; bin/web/nova-project.js registriert die neuen Hilfetexte in EN und DE. src/vibe/vibe_cli.py cmd_init persistiert einen bekannten Typwechsel als TYPE in .vibe/project.env, ohne andere Schluessel zu verlieren oder eine unveraenderte Datei umzuformatieren; ein unbekannter Typ abweichend vom gespeicherten Typ bricht mit Meldung ab, der gespeicherte Legacy-Typ bleibt ohne generic-Vorlage erhalten. src/vibe/vibe_web.py _post_init validiert analog /api/new und antwortet unbekannten abweichenden Typen mit HTTP 400 type_unknown. Groesse und SHA-256 der geaenderten Programmdateien aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-405",
    "dateien": [
     "bin/web/nova-project-actions.js",
@@ -3657,6 +3712,32 @@
    ],
    "datum": "2026-12-22",
    "grund": "GH-408 (Modellanbieter-Fuehrung, Warte-Feedback, fehlende Voraussetzungen): bin/web/nova-setup.js zeigt in den OpenCode-Zustaenden A-F eine Entscheidungshilfe zu Mindestvoraussetzung, Einsteigerweg, Kosten und lokaler Ollama-Option, bestaetigt Spaeter fortsetzen sichtbar und merkt Klicks waehrend laufender Pruefungen, nennt bei fehlenden Modellen das Minimum mit OpenCode-Verweis und listet im Abschluss offene Pflichtschritte mit Meldung und Sprungknopf. src/vibe/vibe_cli.py stellt die stabile Meldung und Erkennung fuer den fehlenden Vibe-Agenten bereit; src/vibe/vibe_web.py ordnet fehlgeschlagene Laeufe ohne Vibe-Agent dem Fehlercode vibe_agent_missing zu. bin/web/nova-project-core.js und bin/web/nova-project.js zeigen dafuer einen Dialog mit Servermeldung und direktem Knopf zur Agentenverwaltung. Dokumentation und Manifest wurden aktualisiert; Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-419",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "src/vibe/vibe_keys.py",
+    "src/vibe/vibe_opencode.py",
+    "src/vibe/vibe_runner.py",
+    "src/vibe/vibe_setup_opencode.py",
+    "tests/browser/test_setup_ui.py",
+    "tests/unit/test_keys.py",
+    "tests/unit/test_local_git_runner.py",
+    "tests/unit/test_setup_opencode.py",
+    "tests/unit/test_setup_opencode_api.py",
+    "docs/features/GH-419.md",
+    "docs/OPENCODE.md",
+    "docs/handbuch.md",
+    "docs/features/current/ui-shell.md",
+    "docs/known-issues.md",
+    "docs/import-manifest.json",
+    "tests/unit/test_setup_i18n.py",
+    "docs/reviews/GH-419-review-1.md",
+    "docs/reviews/GH-419-review-2.md"
+   ],
+   "datum": "2026-12-23",
+   "grund": "GH-419 (Key-Sync auf OpenCode 2.6.7, ehrlicher Verbunden-Status): src/vibe/vibe_keys.py registriert den ausgewaehlten Tresorschluessel jetzt im Credential-Store der installierten OpenCode-Version (opencode auth import mit dem JSON auf STDIN, Vorher-Entfernen aller vibe-Credentials, Verifikation ueber opencode auth list) und faellt nur bei nicht unterstuetztem oder fehlgeschlagenem Store auf die Server-API zurueck; sync-reset entfernt die Store-Eintraege optional nicht (--keep-store), remove_entry meldet den geloeschten Anbieter ab. src/vibe/vibe_setup_opencode.py synchronisiert bei add_key/select_key, prueft den Schluessel vor der Modellauswahl und setzt danach nicht mehr zurueck, leitet den Zugang nur noch aus opencode auth list ab, meldet test_request mit 400 not_connected ohne verbundenen Anbieter und unterscheidet OAuth- von Tresor-Schluesseln ueber die Verbindungsmethode. src/vibe/vibe_runner.py haelt die Registrierung nach dem Lauf erhalten (--keep-store) und raeumt weiterhin eigene auth.json und Sitzungsdatei auf. src/vibe/vibe_opencode.py reicht stdin an kind-Prozesse durch. bin/web/nova-setup.js oeffnet den Zustimmungsdialog zur Testanfrage nur noch bei gewaehltem nutzbarem Modell und zeigt fehlgeschlagene Synchronisierung als Warnung. Testfaelle in tests/unit und tests/browser wurden test-first ergaenzt; Dokumentation und Manifest wurden aktualisiert; Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
   }
  ],
  "files": [
@@ -3741,9 +3822,9 @@
    "sha256": "1a689168fedc6e00b0e92f1dcfed01647732f73b73cb65b907e106a7cfc4f6d0"
   },
   {
-   "bytes": 38471,
+   "bytes": 38649,
    "path": "bin/web/nova-core-shell.js",
-   "sha256": "1d0ef2426d9970e589ab84e19c3ce09adca1b4cd8c5fb959c6854457c4fde4e7"
+   "sha256": "cc2c73581ffe91c273ee69490be1a6e792e77e46fd548710eeaef3a7d75b35ab"
   },
   {
    "bytes": 424,
@@ -3751,9 +3832,9 @@
    "sha256": "f2e2811c97466cefec7451c44cd1186eabf216b26cb03415fa208e71ff957594"
   },
   {
-   "bytes": 27487,
+   "bytes": 27974,
    "path": "bin/web/nova-demo.js",
-   "sha256": "b5bf901195fdc9a05d62c19fc8f5bf878740497377be8b9cfd7697f3f1d0ae4e"
+   "sha256": "0b69cc830d830ac955ace6e1bf68569fc9da8f17c51c817cba31e470e6194322"
   },
   {
    "bytes": 14546,
@@ -3806,9 +3887,9 @@
    "sha256": "014967e1fa85cb0b430a0bce36aef363003ea4c672c6c0fad4d33e730a38c8ea"
   },
   {
-   "bytes": 40968,
+   "bytes": 42089,
    "path": "bin/web/nova-project-status.js",
-   "sha256": "969cd674d389e57f529415b6134216ee982813949a6141cbd904bad86a4018c6"
+   "sha256": "49937c464b40cab0b5bcf0a0274146123529f578ce3f4838d418385bc438b6cf"
   },
   {
    "bytes": 24409,
@@ -3816,9 +3897,9 @@
    "sha256": "ca5bd238e8a5918bdede181a30b4522e3e9f5b232429d41cad869fca413a8774"
   },
   {
-   "bytes": 42681,
+   "bytes": 43673,
    "path": "bin/web/nova-project.js",
-   "sha256": "85505f6d7e833327811da9eb4337c4753fe47ec7904a8516d7d50a9ab65f4510"
+   "sha256": "e31ded587fe63b5fd5a94dcebf90fd385937ba07317997a01be85b7bad5adcf2"
   },
   {
    "bytes": 44669,
@@ -3841,9 +3922,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 287270,
+   "bytes": 296911,
    "path": "bin/web/nova-setup.js",
-   "sha256": "47497481e93fdbfb60f0069ff1b579fa3458767f5c679118a9c8dcd1a118ee16"
+   "sha256": "a8174170c825db04289f713e2975888fdcae4539e4f3f032127467cebfb822e8"
   },
   {
    "bytes": 41923,
@@ -3956,9 +4037,9 @@
    "sha256": "f4b4ff39cc8d7e564c7122a2e3d3c485f95be45e8a9c3934f9d3cc3b75f110a0"
   },
   {
-   "bytes": 56412,
+   "bytes": 56531,
    "path": "src/vibe/vibe_agents.py",
-   "sha256": "f2fd41b76f0abf4296c8f85072d55f4a8189f8590672fc5dab2037afb90ee830"
+   "sha256": "3afa97676de7d45a5946faeee2e09d2b8fdbc9ecde2c30381131d2f76a55368f"
   },
   {
    "bytes": 25330,
@@ -3981,9 +4062,9 @@
    "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
   },
   {
-   "bytes": 118871,
+   "bytes": 119445,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "382ca50668bf1d313cb44cf8b3134703478de234a24551d5841e8492997caa56"
+   "sha256": "27b145ef0f2c7c393564eb3152dfc78e5c9f4918230ba26bb0f5db44d93c2733"
   },
   {
    "bytes": 9915,
@@ -4056,9 +4137,9 @@
    "sha256": "f192e11caa4ca716ae57157baab1b16791b0cd1ad52b0ee2f5ed61bcf95925f0"
   },
   {
-   "bytes": 34256,
+   "bytes": 42629,
    "path": "src/vibe/vibe_keys.py",
-   "sha256": "af312f35dbe2c44b612276410d8935883fd2a2073ea6bbcab6c8d189e9459d8a"
+   "sha256": "15fb1bbb1b7869422b0cb6b30fa8b540272c6697717fbb52d372e5c29b722c1d"
   },
   {
    "bytes": 58825,
@@ -4076,9 +4157,9 @@
    "sha256": "aca5a66df935cb6a246d456fc463f32efed37fb7707c92df0a6bc26f9ca11927"
   },
   {
-   "bytes": 16284,
+   "bytes": 16871,
    "path": "src/vibe/vibe_opencode.py",
-   "sha256": "d2f374cb3dfa3741ca23cf2ac26c50ed1f50814ef14fe88335d9b8daae7ce38f"
+   "sha256": "14abf510b508f317ed2bc084b54da3346b30a32e5fef7a655650e7823d03d67b"
   },
   {
    "bytes": 92584,
@@ -4121,9 +4202,9 @@
    "sha256": "c6825eca634b9712d63ed5a4d08a1ac0ecf9106bc5c881ed6fe12b163d36edd1"
   },
   {
-   "bytes": 170303,
+   "bytes": 170335,
    "path": "src/vibe/vibe_runner.py",
-   "sha256": "39ff2a7e5684c761703ab2a23642a2795abe3d4f1eeac8031e7ca360476a1a5e"
+   "sha256": "309089331cc91a703e1563a94d57572262ada10adbf56525e445ce0e371d4efc"
   },
   {
    "bytes": 5287,
@@ -4156,14 +4237,14 @@
    "sha256": "5a55542d7ca0293e92da780b8cea17220ae06124fc34b77bc614d2d499cdf5d1"
   },
   {
-   "bytes": 31606,
+   "bytes": 31638,
    "path": "src/vibe/vibe_setup.py",
-   "sha256": "a00b97607817642e22213f917c4cfe4e7c69266aa978e78ef6318719c2724a35"
+   "sha256": "51efd77c1c6acdfc20db74bc6a89f34db98ca1cbd6107f136a8430ed8a05ff2f"
   },
   {
-   "bytes": 67077,
+   "bytes": 70763,
    "path": "src/vibe/vibe_setup_opencode.py",
-   "sha256": "ccd0bbf78346bac67a6af9ad34be7dbec9dbc8b2b3226c675776bef9fcfd6210"
+   "sha256": "9d591668838fec107b30295459f575c19c63c321e53d4fce0111ab56b5ea0b4e"
   },
   {
    "bytes": 6715,
@@ -4211,9 +4292,9 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "bytes": 201775,
+   "bytes": 201922,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "68f88b50673d820c3d9c29d7943dc4406a8a5b4ff976af3b5b0192e45c45460c"
+   "sha256": "ff803b3254ce7eea7a49e50c68f34a93fbfe8707d8911a5bdba14a10f8a4063e"
   },
   {
    "bytes": 359,

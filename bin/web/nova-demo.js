@@ -401,7 +401,11 @@ function nvDemoTourReveal(step) {
   setTx(tour.progress, tr('Station {{n}} von {{total}}',
     {n: step, total: NV_DEMO_TOUR_STEPS.length}));
   if (tour.prev) tour.prev.disabled = step <= 1;
-  if (tour.next) tour.next.disabled = step >= NV_DEMO_TOUR_STEPS.length;
+  if (tour.next) {
+    var last = step >= NV_DEMO_TOUR_STEPS.length;
+    tour.next.disabled = false;
+    setTx(tour.next, last ? tr('Tour beenden') : tr('Weiter'));
+  }
 }
 
 function nvDemoVisible(node) {
@@ -516,7 +520,15 @@ function nvDemoTourStart() {
 
 function nvDemoTourNext() {
   var tour = nvDemoState.tour;
-  if (!tour.active || tour.step >= NV_DEMO_TOUR_STEPS.length) return;
+  if (!tour.active) return;
+  if (tour.step >= NV_DEMO_TOUR_STEPS.length) {
+    /* Während der Navigation zur letzten Station sind alle Knoten verborgen;
+       ein Klick im In-flight-Fenster darf die Tour nicht vorzeitig schließen. */
+    var last = tour.nodes[NV_DEMO_TOUR_STEPS.length - 1];
+    if (!last || last.hasAttribute('hidden')) return;
+    nvDemoTourClose();
+    return;
+  }
   nvDemoTourGo(tour.step + 1);
 }
 
@@ -582,6 +594,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Station {{n}} von {{total}}': 'Stop {{n}} of {{total}}',
       'Zurück': 'Back',
       'Weiter': 'Next',
+      'Tour beenden': 'End tour',
       'Projektliste': 'Project list',
       'Hier findest du alle Projekte. Das Demo-Projekt liegt im Runtime-Bereich und lässt sich jederzeit wieder entfernen.':
         'Here you find all projects. The demo project lives in the runtime area and can be removed at any time.',
@@ -629,6 +642,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Station {{n}} von {{total}}': 'Station {{n}} von {{total}}',
       'Zurück': 'Zurück',
       'Weiter': 'Weiter',
+      'Tour beenden': 'Tour beenden',
       'Projektliste': 'Projektliste',
       'Hier findest du alle Projekte. Das Demo-Projekt liegt im Runtime-Bereich und lässt sich jederzeit wieder entfernen.':
         'Hier findest du alle Projekte. Das Demo-Projekt liegt im Runtime-Bereich und lässt sich jederzeit wieder entfernen.',
