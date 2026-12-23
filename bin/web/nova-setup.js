@@ -75,7 +75,7 @@ var NV_SETUP_CODE_HINTS = {
   security_missing: 'Installiere bubblewrap, damit Agenten in der Sandbox laufen.',
   security_off: 'Schalte die Sandbox ein oder bestätige den Betrieb ohne Sandbox.',
   security_no_project: 'Lege ein Projekt an und schalte die Sandbox ein.',
-  security_no_sandbox: 'Bestätige den Betrieb ohne Sandbox oder nutze Docker, Podman oder WSL.',
+  security_no_sandbox: 'Lass bubblewrap installieren (dafür brauchst du Adminrechte) oder bestätige den Betrieb ohne Sandbox.',
   workspace_missing: 'Binde den Ordner mit deinen Projekten ein.',
   project_missing: 'Lege ein Projekt an oder öffne ein vorhandenes.',
   package_missing: 'Starte das erste Arbeitspaket.'
@@ -544,11 +544,14 @@ function nvSecurityPlatform(data) {
   }
   var command = platform.command || platform.remediation
     || source.package_command || source.command || source.remediation || '';
+  var sudo = platform.sudo != null ? !!platform.sudo
+    : (source.sudo != null ? !!source.sudo : true);
   return {
     state: state,
     available: state === 'linux_bwrap',
     distro: String(platform.distro || source.distro || ''),
-    command: String(command || '')
+    command: String(command || ''),
+    sudo: sudo
   };
 }
 
@@ -3407,7 +3410,8 @@ NV.views.setup = function setup(context, token) {
       el('div', {class: 'nv-opencode-banner', 'data-state': 'warn',
         'data-nv-sandbox-unavailable': ''},
         el('p', {}, tr('Auf diesem System ist keine Sandbox verfügbar.')),
-        el('p', {}, tr('Nutze Docker, Podman oder WSL.')))
+        el('p', {}, tr('Vibe nutzt bubblewrap als einzige Sandbox; Podman und Docker werden nicht als Sandbox verwendet.')),
+        el('p', {}, tr('Unter Windows kannst du Vibe in WSL betreiben und dort bubblewrap installieren; auf macOS gibt es derzeit keine Sandbox.')))
     ];
   }
 
@@ -3415,7 +3419,8 @@ NV.views.setup = function setup(context, token) {
     var nodes = [
       el('div', {class: 'nv-opencode-banner', 'data-state': 'warn',
         'data-nv-sandbox-missing': ''},
-        el('p', {}, tr('Auf diesem System ist keine Sandbox verfügbar.')))
+        el('p', {}, tr('Auf diesem System ist keine Sandbox verfügbar.')),
+        el('p', {}, tr('Bubblewrap ist die einzige Sandbox in Vibe; Podman und Docker werden nicht als Sandbox verwendet.')))
     ];
     var guide = el('div', {class: 'nv-opencode-guide', 'data-nv-sandbox-guide': ''},
       el('p', {class: 'nv-opencode-guide-title'},
@@ -3428,6 +3433,17 @@ NV.views.setup = function setup(context, token) {
     var command = nvCommandBlock(platform.command);
     if (command) guide.append(command);
     nodes.push(guide);
+    nodes.push(el('p', {class: 'nv-muted', 'data-nv-sandbox-sudo': ''},
+      platform.sudo === false
+        ? tr('Dieses Konto hat keine Adminrechte (sudo). Der Befehl braucht Administratorrechte; bitte eine Administratorin oder einen Administrator ausführen lassen.')
+        : tr('Der Befehl braucht Administratorrechte (sudo).')));
+    nodes.push(el('div', {class: 'nv-opencode-guide nv-sandbox-no-admin',
+      'data-nv-sandbox-no-admin': ''},
+      el('p', {class: 'nv-opencode-guide-title'},
+        tr('Ohne Adminrechte ohne Sandbox weiterfahren')),
+      el('p', {}, tr('Ohne Sandbox laufen Agenten ohne Schreibgrenze: Sie lesen und schreiben überall, wo dieses Konto Zugriff hat – nicht nur im Projektordner.')),
+      el('p', {}, tr('Das gilt für diese Installation, solange bubblewrap fehlt, und nicht nur in einer Testumgebung. Eine weitere Sandbox-Option gibt es derzeit nicht.')),
+      el('p', {}, tr('Mit dem Häkchen unten setzt du ohne Sandbox fort; das Warnsymbol ⚠ in der Kopfzeile bleibt, bis eine Sandbox aktiv ist.'))));
     return nodes;
   }
 
@@ -5302,7 +5318,16 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Einschalten': 'Turn on',
       'Ausschalten': 'Turn off',
       'Auf diesem System ist keine Sandbox verfügbar.': 'No sandbox is available on this system.',
-      'Nutze Docker, Podman oder WSL.': 'Use Docker, Podman, or WSL.',
+      'Vibe nutzt bubblewrap als einzige Sandbox; Podman und Docker werden nicht als Sandbox verwendet.': 'Vibe uses bubblewrap as its only sandbox; Podman and Docker are not used as a sandbox.',
+      'Unter Windows kannst du Vibe in WSL betreiben und dort bubblewrap installieren; auf macOS gibt es derzeit keine Sandbox.': 'On Windows you can run Vibe in WSL and install bubblewrap there; on macOS there is currently no sandbox.',
+      'Bubblewrap ist die einzige Sandbox in Vibe; Podman und Docker werden nicht als Sandbox verwendet.': 'Bubblewrap is the only sandbox in Vibe; Podman and Docker are not used as a sandbox.',
+      'Dieses Konto hat keine Adminrechte (sudo). Der Befehl braucht Administratorrechte; bitte eine Administratorin oder einen Administrator ausführen lassen.': 'This account has no admin rights (sudo). The command requires administrator rights; have an administrator run it.',
+      'Der Befehl braucht Administratorrechte (sudo).': 'The command requires administrator rights (sudo).',
+      'Ohne Adminrechte ohne Sandbox weiterfahren': 'Continue without admin rights and without a sandbox',
+      'Ohne Sandbox laufen Agenten ohne Schreibgrenze: Sie lesen und schreiben überall, wo dieses Konto Zugriff hat – nicht nur im Projektordner.': 'Without a sandbox, agents run without a write boundary: they read and write everywhere this account has access – not just in the project folder.',
+      'Das gilt für diese Installation, solange bubblewrap fehlt, und nicht nur in einer Testumgebung. Eine weitere Sandbox-Option gibt es derzeit nicht.': 'This applies to this installation as long as bubblewrap is missing, and not just in a test environment. There is currently no other sandbox option.',
+      'Mit dem Häkchen unten setzt du ohne Sandbox fort; das Warnsymbol ⚠ in der Kopfzeile bleibt, bis eine Sandbox aktiv ist.': 'The checkbox below continues without a sandbox; the warning symbol ⚠ in the header remains until a sandbox is active.',
+      'Lass bubblewrap installieren (dafür brauchst du Adminrechte) oder bestätige den Betrieb ohne Sandbox.': 'Install bubblewrap (this requires admin rights) or confirm operation without the sandbox.',
       'Sandbox (bubblewrap) installieren': 'Install sandbox (bubblewrap)',
       'Installiere bubblewrap mit dem Befehl für deine Distribution und prüfe danach erneut.': 'Install bubblewrap with the command for your distribution and then check again.',
       'Erkannte Distribution: {{distro}}': 'Detected distribution: {{distro}}',
@@ -5726,7 +5751,16 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Einschalten': 'Einschalten',
       'Ausschalten': 'Ausschalten',
       'Auf diesem System ist keine Sandbox verfügbar.': 'Auf diesem System ist keine Sandbox verfügbar.',
-      'Nutze Docker, Podman oder WSL.': 'Nutze Docker, Podman oder WSL.',
+      'Vibe nutzt bubblewrap als einzige Sandbox; Podman und Docker werden nicht als Sandbox verwendet.': 'Vibe nutzt bubblewrap als einzige Sandbox; Podman und Docker werden nicht als Sandbox verwendet.',
+      'Unter Windows kannst du Vibe in WSL betreiben und dort bubblewrap installieren; auf macOS gibt es derzeit keine Sandbox.': 'Unter Windows kannst du Vibe in WSL betreiben und dort bubblewrap installieren; auf macOS gibt es derzeit keine Sandbox.',
+      'Bubblewrap ist die einzige Sandbox in Vibe; Podman und Docker werden nicht als Sandbox verwendet.': 'Bubblewrap ist die einzige Sandbox in Vibe; Podman und Docker werden nicht als Sandbox verwendet.',
+      'Dieses Konto hat keine Adminrechte (sudo). Der Befehl braucht Administratorrechte; bitte eine Administratorin oder einen Administrator ausführen lassen.': 'Dieses Konto hat keine Adminrechte (sudo). Der Befehl braucht Administratorrechte; bitte eine Administratorin oder einen Administrator ausführen lassen.',
+      'Der Befehl braucht Administratorrechte (sudo).': 'Der Befehl braucht Administratorrechte (sudo).',
+      'Ohne Adminrechte ohne Sandbox weiterfahren': 'Ohne Adminrechte ohne Sandbox weiterfahren',
+      'Ohne Sandbox laufen Agenten ohne Schreibgrenze: Sie lesen und schreiben überall, wo dieses Konto Zugriff hat – nicht nur im Projektordner.': 'Ohne Sandbox laufen Agenten ohne Schreibgrenze: Sie lesen und schreiben überall, wo dieses Konto Zugriff hat – nicht nur im Projektordner.',
+      'Das gilt für diese Installation, solange bubblewrap fehlt, und nicht nur in einer Testumgebung. Eine weitere Sandbox-Option gibt es derzeit nicht.': 'Das gilt für diese Installation, solange bubblewrap fehlt, und nicht nur in einer Testumgebung. Eine weitere Sandbox-Option gibt es derzeit nicht.',
+      'Mit dem Häkchen unten setzt du ohne Sandbox fort; das Warnsymbol ⚠ in der Kopfzeile bleibt, bis eine Sandbox aktiv ist.': 'Mit dem Häkchen unten setzt du ohne Sandbox fort; das Warnsymbol ⚠ in der Kopfzeile bleibt, bis eine Sandbox aktiv ist.',
+      'Lass bubblewrap installieren (dafür brauchst du Adminrechte) oder bestätige den Betrieb ohne Sandbox.': 'Lass bubblewrap installieren (dafür brauchst du Adminrechte) oder bestätige den Betrieb ohne Sandbox.',
       'Sandbox (bubblewrap) installieren': 'Sandbox (bubblewrap) installieren',
       'Installiere bubblewrap mit dem Befehl für deine Distribution und prüfe danach erneut.': 'Installiere bubblewrap mit dem Befehl für deine Distribution und prüfe danach erneut.',
       'Erkannte Distribution: {{distro}}': 'Erkannte Distribution: {{distro}}',

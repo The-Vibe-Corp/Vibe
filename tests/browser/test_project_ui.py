@@ -3997,6 +3997,13 @@ class F34ProjectBrowserTest(unittest.TestCase):
         cls.tmux_dir.mkdir(parents=True)
         cls.log_dir = cls.root / "_logs"
         cls.log_dir.mkdir(parents=True)
+        # Installierte Vorlagen wie in einer echten Installation: Ohne
+        # diesen Link zeigt /api/types aus dem Workspace-_toolchain eine
+        # leere Liste statt der Repo-Typen (android/docker/generic/
+        # rebuild/web), die Anlage- und Settings-Formulare anbieten.
+        templates_link = cls.root / "_toolchain" / "templates"
+        templates_link.parent.mkdir(parents=True, exist_ok=True)
+        templates_link.symlink_to(REPO / "templates", target_is_directory=True)
         fake_bin = cls.root / "fakebin"
         fake_bin.mkdir()
         fake = fake_bin / "opencode"
@@ -6004,37 +6011,166 @@ class SettingsTest(F34ProjectBrowserTest):
     def test_basics_type_help_and_confirm(self):
         """Vorbedingung: Basics geöffnet, Projekt initialisiert (``.vibe/project.env``).
 
-        Erwartung: ``small[data-nv-type-help]`` nicht leer; „Projekt
-        vorbereiten“ fehlt; Typwechsel zeigt ``div[data-nv-type-confirm]``;
-        „Ja, Typ ändern“ POSTet ``/api/init``.
+        Erwartung: Das Typ-Feld bietet genau die Typen aus ``/api/types``
+        (dieselbe Quelle wie die Anlage) mit dem gespeicherten Typ
+        ``generic`` als Auswahl; ``small[data-nv-type-help]`` hat je Typ
+        einen eigenen, nicht leeren Text (auch für ``docker``,
+        ``rebuild`` und ``web``); „Projekt vorbereiten“ fehlt; Typwechsel
+        zeigt ``div[data-nv-type-confirm]``; „Ja, Typ ändern“ POSTet
+        ``/api/init`` und der neue Typ steht danach in der project.env.
         """
         panel = self.open_settings()
         section = panel.locator("section[data-nv-psection='basics']")
         section.wait_for(state="visible", timeout=20000)
         type_help = section.locator("small[data-nv-type-help]")
         self.assertEqual(1, type_help.count(), "small[data-nv-type-help] fehlt")
-        self.assertTrue((type_help.inner_text() or "").strip(),
-                        "Die Typ-Erklärung ist leer")
+        generic_help = (type_help.inner_text() or "").strip()
+        self.assertTrue(generic_help, "Die Typ-Erklärung ist leer")
         self.assertEqual(
             0, section.locator("[data-nv-action='init']").count(),
             "Der Knopf „Projekt vorbereiten“ ist für ein vorhandenes Projekt "
             "unexpected sichtbar")
         type_select = section.locator("select[data-nv-field='type']")
         type_select.wait_for(state="visible", timeout=20000)
-        type_select.select_option("python")
+        server_types = self.api_json("/api/types")
+        self.assertIsInstance(server_types, list, repr(server_types))
+
+        def option_values():
+            return type_select.evaluate(
+                "node => Array.from(node.options).map(option => option.value)")
+
+        self.wait_until(
+            lambda: set(option_values()) == set(server_types), timeout=20,
+            message="Die Typ-Optionen entsprechen nicht /api/types: "
+                    + repr(option_values()) + " statt " + repr(server_types))
+        self.assertEqual("generic", type_select.input_value(),
+                         "Der gespeicherte Typ generic ist nicht ausgewählt")
+        seen_helps = {generic_help}
+        for typ in ("docker", "rebuild", "web"):
+            type_select.select_option(typ)
+            self.wait_until(
+                lambda: (type_help.inner_text() or "").strip() not in seen_helps,
+                timeout=15,
+                message="Die Typ-Erklärung wechselt für " + typ + " nicht "
+                        "oder wiederholt einen früheren Text: "
+                        + repr(type_help.inner_text()))
+            seen_helps.add((type_help.inner_text() or "").strip())
         confirm = section.locator("div[data-nv-type-confirm]")
         self.wait_until(
             lambda: confirm.is_visible(), timeout=15000,
             message="Das Typwechsel-Bestätigungs-Div ist ohne Änderung nicht sichtbar")
-        self.assertRegex(type_help.inner_text() or "", re.compile(r"python", re.I),
-                         "Die Typ-Erklärung ändert sich nicht mit dem Typ")
         section.locator("button[data-nv-action='type-confirm-yes']").click()
         self.wait_until(
-            lambda: any(payload.get("type") == "python"
+            lambda: any(payload.get("type") == "web"
                         for payload in self.posts_to("/api/init")),
             timeout=20,
-            message="Der Bestätigung sendet keinen /api/init-POST mit type=python: "
+            message="Die Bestätigung sendet keinen /api/init-POST mit type=web: "
                     + repr(self.posts_to("/api/init")))
+
+        def stored_type():
+            text = (self.project / ".vibe" / "project.env").read_text(
+                encoding="utf-8")
+            match = re.search(r'^\s*TYPE="?([^"\n\r]+)"?\s*$', text, re.MULTILINE)
+            return match.group(1).strip() if match else ""
+
+        self.wait_until(
+            lambda: stored_type() == "web", timeout=20,
+            message="Der bestätigte Typ wurde nicht in der project.env "
+                    "persistiert: " + repr(stored_type()))
+        self.assert_clean_page()
+
+    def test_basics_type_shows_a_stored_web_type_as_selected(self):
+        """Vorbedingung: Projekt mit gespeichertem Typ ``web``.
+
+        Erwartung: Das Typ-Feld bietet genau die Typen aus ``/api/types``
+        und ``web`` ist ausgewählt (nicht stillschweigend ``generic``);
+        die Typ-Erklärung ist nicht der generic-Text.
+        """
+        (self.project / ".vibe" / "project.env").write_text(
+            PROJECT_ENV.replace("TYPE=generic", "TYPE=web"), encoding="utf-8")
+        panel = self.open_settings()
+        section = panel.locator("section[data-nv-psection='basics']")
+        section.wait_for(state="visible", timeout=20000)
+        type_select = section.locator("select[data-nv-field='type']")
+        type_select.wait_for(state="visible", timeout=20000)
+        server_types = self.api_json("/api/types")
+        self.assertIsInstance(server_types, list, repr(server_types))
+
+        def option_values():
+            return type_select.evaluate(
+                "node => Array.from(node.options).map(option => option.value)")
+
+        self.wait_until(
+            lambda: (set(option_values()) == set(server_types)
+                     and type_select.input_value() == "web"),
+            timeout=20,
+            message="Gespeicherter Typ web ist nicht ausgewählt oder die "
+                    "Optionen entsprechen nicht /api/types: "
+                    + repr(option_values()) + " Auswahl "
+                    + repr(type_select.input_value()))
+        type_help = section.locator("small[data-nv-type-help]")
+        help_text = (type_help.inner_text() or "").strip()
+        self.assertTrue(help_text, "Die Typ-Erklärung ist leer")
+        self.assertNotIn("General project without special tools", help_text)
+        self.assertNotIn("Allgemeines Projekt ohne besondere Werkzeuge", help_text)
+        self.assert_clean_page()
+
+    def test_basics_type_keeps_a_stored_type_without_template_selected(self):
+        """Vorbedingung: Projekt mit gespeichertem Typ ``legacytyp``
+        (keine Vorlage in ``/api/types``).
+
+        Erwartung: Der gespeicherte Typ bleibt zusätzlich zu den
+        ``/api/types``-Optionen ausgewählt; die Typ-Erklärung nennt den
+        echten Typ statt des generic-Textes — anfangs und nach dem
+        Zurückwechseln von einem anderen Typ.
+        """
+        (self.project / ".vibe" / "project.env").write_text(
+            PROJECT_ENV.replace("TYPE=generic", "TYPE=legacytyp"),
+            encoding="utf-8")
+        panel = self.open_settings()
+        section = panel.locator("section[data-nv-psection='basics']")
+        section.wait_for(state="visible", timeout=20000)
+        type_select = section.locator("select[data-nv-field='type']")
+        type_select.wait_for(state="visible", timeout=20000)
+        server_types = self.api_json("/api/types")
+        self.assertIsInstance(server_types, list, repr(server_types))
+
+        def option_values():
+            return type_select.evaluate(
+                "node => Array.from(node.options).map(option => option.value)")
+
+        self.wait_until(
+            lambda: (set(option_values()) == set(server_types) | {"legacytyp"}
+                     and type_select.input_value() == "legacytyp"),
+            timeout=20,
+            message="Gespeicherter Legacy-Typ ist nicht ausgewählt oder die "
+                    "Optionen entsprechen nicht /api/types plus Legacy-Typ: "
+                    + repr(option_values()) + " Auswahl "
+                    + repr(type_select.input_value()))
+        type_help = section.locator("small[data-nv-type-help]")
+
+        def assert_legacy_help():
+            help_text = (type_help.inner_text() or "").strip()
+            self.assertIn("legacytyp", help_text.lower(),
+                          "Die Typ-Erklärung nennt den gespeicherten Typ "
+                          "nicht: " + repr(help_text))
+            self.assertNotIn("General project without special tools", help_text)
+            self.assertNotIn(
+                "Allgemeines Projekt ohne besondere Werkzeuge", help_text)
+
+        assert_legacy_help()
+        type_select.select_option("web")
+        self.wait_until(
+            lambda: "legacytyp" not in (type_help.inner_text() or "").lower(),
+            timeout=15,
+            message="Die Typ-Erklärung wechselt beim Wechsel zu web nicht")
+        type_select.select_option("legacytyp")
+        self.wait_until(
+            lambda: "legacytyp" in (type_help.inner_text() or "").lower(),
+            timeout=15,
+            message="Die Typ-Erklärung wechselt beim Zurückwechseln zu "
+                    "legacytyp nicht auf den echten Typnamen")
+        assert_legacy_help()
         self.assert_clean_page()
 
     def test_sandbox_section_early_with_explanation(self):

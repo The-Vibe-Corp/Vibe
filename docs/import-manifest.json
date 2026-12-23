@@ -1,6 +1,61 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-411",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "bin/web/nova-core-shell.js",
+    "src/vibe/vibe_web.py",
+    "src/vibe/vibe_setup.py",
+    "docs/handbuch.md",
+    "docs/INSTALLATION.md",
+    "docs/features/current/security-sandbox.md",
+    "docs/features/GH-411.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "tests/unit/test_setup_security.py",
+    "tests/unit/test_ui_language_consistency.py",
+    "tests/unit/test_i18n_coverage.py",
+    "tests/browser/test_setup_security_ui.py"
+   ],
+   "datum": "2026-12-22",
+   "grund": "GH-411 (Sicherheits-/Sandbox-Schritt ohne Adminrechte verstaendlich machen): src/vibe/vibe_web.py liefert platform.sudo aus vibe_distro.sudo_available() und fuehrt Windows/macOS/other-remediation auf die zwei Saetze zu bubblewrap als einziger Sandbox, WSL unter Windows und fehlender Sandbox auf macOS; src/vibe/vibe_setup.py stellt den security_no_sandbox-Hinweis auf bubblewrap installieren oder ohne Sandbox fortfahren um (Meldung unveraendert). bin/web/nova-setup.js erklaert bubblewrap als einzige Sandbox (Podman/Docker nicht als Sandbox), bleibt bei der unveraenderten Installationsanleitung, zeigt je nach platform.sudo den Adminrechte- oder Keine-Adminrechte-Hinweis und immer den Block data-nv-sandbox-no-admin mit drei Absaetzen zu den praktischen Folgen; securityUnavailable ersetzt die Docker/Podman/WSL-Empfehlung durch die zwei Erklaerzeilen; neue Texte sind in DE/EN registriert. bin/web/nova-core-shell.js benennt das Kopfzeilen-Warnlabel in Keine Sandbox aktiv - Agenten ohne Schreibgrenze / No sandbox active - agents without a write boundary um. Doku in handbuch.md, INSTALLATION.md, security-sandbox.md und GH-411.md aktualisiert; Groesse und SHA-256 der geaenderten Programmdateien aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-410",
+   "dateien": [
+    "bin/web/nova-demo.js",
+    "tests/browser/test_demo_ui.py",
+    "docs/features/GH-410.md",
+    "docs/features/README.md",
+    "docs/features/current/ui-shell.md",
+    "docs/handbuch.md",
+    "docs/known-issues.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-22",
+   "grund": "GH-410 (Demo-Tour auf Station 6 sichtbar abschliessen): bin/web/nova-demo.js laesst den Primaerknopf [data-nv-tour-next] auf der letzten Station aktiv, beschriftet ihn bei jedem Aufbau und Sprachwechsel mit Tour beenden / End tour (i18n-Schluessel in DE und EN) und beendet die Tour beim Klick wie nvDemoTourClose() (tour.active=false, tour.cancel+=1, tour.root.hidden=true); Stationen 1-5 und der Schliessen-Knopf bleiben unveraendert. Groesse und SHA-256 der geaenderten Programmdatei aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-409",
+   "dateien": [
+    "bin/web/nova-project-status.js",
+    "bin/web/nova-project.js",
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_web.py",
+    "docs/features/GH-409.md",
+    "docs/features/current/projects.md",
+    "docs/handbuch.md",
+    "docs/import-manifest.json",
+    "tests/unit/test_project_management.py",
+    "tests/unit/test_onboarding_api.py",
+    "tests/unit/test_setup_i18n.py",
+    "tests/browser/test_project_ui.py"
+   ],
+   "datum": "2026-12-22",
+   "grund": "GH-409 (Projekttypen in Anlage und Einstellungen angleichen): bin/web/nova-project-status.js bezieht die Typoptionen der Einstellungen aus GET /api/types (dieselbe Quelle wie die Anlage), behaelt den gespeicherten Legacy-Typ als zusaetzliche Auswahl und erklaert neue Typen docker, web und rebuild sowie einen neutralen Fallback mit echtem Typnamen; bin/web/nova-project.js registriert die neuen Hilfetexte in EN und DE. src/vibe/vibe_cli.py cmd_init persistiert einen bekannten Typwechsel als TYPE in .vibe/project.env, ohne andere Schluessel zu verlieren oder eine unveraenderte Datei umzuformatieren; ein unbekannter Typ abweichend vom gespeicherten Typ bricht mit Meldung ab, der gespeicherte Legacy-Typ bleibt ohne generic-Vorlage erhalten. src/vibe/vibe_web.py _post_init validiert analog /api/new und antwortet unbekannten abweichenden Typen mit HTTP 400 type_unknown. Groesse und SHA-256 der geaenderten Programmdateien aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-405",
    "dateien": [
     "bin/web/nova-project-actions.js",
@@ -3747,9 +3802,9 @@
    "sha256": "1a689168fedc6e00b0e92f1dcfed01647732f73b73cb65b907e106a7cfc4f6d0"
   },
   {
-   "bytes": 38471,
+   "bytes": 38649,
    "path": "bin/web/nova-core-shell.js",
-   "sha256": "1d0ef2426d9970e589ab84e19c3ce09adca1b4cd8c5fb959c6854457c4fde4e7"
+   "sha256": "cc2c73581ffe91c273ee69490be1a6e792e77e46fd548710eeaef3a7d75b35ab"
   },
   {
    "bytes": 424,
@@ -3757,9 +3812,9 @@
    "sha256": "f2e2811c97466cefec7451c44cd1186eabf216b26cb03415fa208e71ff957594"
   },
   {
-   "bytes": 27487,
+   "bytes": 27974,
    "path": "bin/web/nova-demo.js",
-   "sha256": "b5bf901195fdc9a05d62c19fc8f5bf878740497377be8b9cfd7697f3f1d0ae4e"
+   "sha256": "0b69cc830d830ac955ace6e1bf68569fc9da8f17c51c817cba31e470e6194322"
   },
   {
    "bytes": 14546,
@@ -3812,9 +3867,9 @@
    "sha256": "014967e1fa85cb0b430a0bce36aef363003ea4c672c6c0fad4d33e730a38c8ea"
   },
   {
-   "bytes": 40968,
+   "bytes": 42089,
    "path": "bin/web/nova-project-status.js",
-   "sha256": "969cd674d389e57f529415b6134216ee982813949a6141cbd904bad86a4018c6"
+   "sha256": "49937c464b40cab0b5bcf0a0274146123529f578ce3f4838d418385bc438b6cf"
   },
   {
    "bytes": 24409,
@@ -3822,9 +3877,9 @@
    "sha256": "ca5bd238e8a5918bdede181a30b4522e3e9f5b232429d41cad869fca413a8774"
   },
   {
-   "bytes": 42681,
+   "bytes": 43673,
    "path": "bin/web/nova-project.js",
-   "sha256": "85505f6d7e833327811da9eb4337c4753fe47ec7904a8516d7d50a9ab65f4510"
+   "sha256": "e31ded587fe63b5fd5a94dcebf90fd385937ba07317997a01be85b7bad5adcf2"
   },
   {
    "bytes": 44669,
@@ -3847,9 +3902,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 286461,
+   "bytes": 292332,
    "path": "bin/web/nova-setup.js",
-   "sha256": "2d0830f19fc524b3d30def97299d73a2668248c10e391abfac894a43b7e3f968"
+   "sha256": "f3ec126cd8d4d985045f9ecb88a26f4111f0f8ff76f10f34844705b076b72fe1"
   },
   {
    "bytes": 41923,
@@ -3962,9 +4017,9 @@
    "sha256": "f4b4ff39cc8d7e564c7122a2e3d3c485f95be45e8a9c3934f9d3cc3b75f110a0"
   },
   {
-   "bytes": 56412,
+   "bytes": 56531,
    "path": "src/vibe/vibe_agents.py",
-   "sha256": "f2fd41b76f0abf4296c8f85072d55f4a8189f8590672fc5dab2037afb90ee830"
+   "sha256": "3afa97676de7d45a5946faeee2e09d2b8fdbc9ecde2c30381131d2f76a55368f"
   },
   {
    "bytes": 25330,
@@ -3987,9 +4042,9 @@
    "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
   },
   {
-   "bytes": 118871,
+   "bytes": 119445,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "382ca50668bf1d313cb44cf8b3134703478de234a24551d5841e8492997caa56"
+   "sha256": "27b145ef0f2c7c393564eb3152dfc78e5c9f4918230ba26bb0f5db44d93c2733"
   },
   {
    "bytes": 9915,
@@ -4162,9 +4217,9 @@
    "sha256": "5a55542d7ca0293e92da780b8cea17220ae06124fc34b77bc614d2d499cdf5d1"
   },
   {
-   "bytes": 31606,
+   "bytes": 31638,
    "path": "src/vibe/vibe_setup.py",
-   "sha256": "a00b97607817642e22213f917c4cfe4e7c69266aa978e78ef6318719c2724a35"
+   "sha256": "51efd77c1c6acdfc20db74bc6a89f34db98ca1cbd6107f136a8430ed8a05ff2f"
   },
   {
    "bytes": 63359,
@@ -4217,9 +4272,9 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "bytes": 201775,
+   "bytes": 201922,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "68f88b50673d820c3d9c29d7943dc4406a8a5b4ff976af3b5b0192e45c45460c"
+   "sha256": "ff803b3254ce7eea7a49e50c68f34a93fbfe8707d8911a5bdba14a10f8a4063e"
   },
   {
    "bytes": 359,

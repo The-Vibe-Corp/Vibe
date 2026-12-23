@@ -177,14 +177,14 @@ Jede fehlgeschlagene Zeile nennt einen Hinweis und eine kopierbare Abhilfe. Fehl
 Der Schritt „Sicherheit (Sandbox)“ erklärt in Alltagssprache: Die Sandbox sorgt dafür, dass der KI-Agent nur im Projektordner schreiben kann; Lesen und Netzwerk bleiben erlaubt. Ist bubblewrap vorhanden, steht dort „Sandbox verfügbar (bubblewrap ist installiert).“.
 
 - **Linux mit bubblewrap:** Projekt wählen, Zustand ansehen, „Prüfen“, „Einschalten“ oder „Ausschalten“. Die Änderung gilt nur für das gewählte Projekt (`POST /api/sandbox`). Der Schalter „Sandbox für alle Projekte einschalten“ schaltet alle vorbereiteten Projekte auf einmal (`POST /api/setup/security` mit `sandbox_all`); Demo-Projekte und noch nicht vorbereitete Projekte bleiben ausgespart. Der Zustand wird als `sandbox_default` in `<Zustand>/settings.json` gespeichert: Bei `false` erhalten neu vorbereitete Projekte `SANDBOX=off`, bei `true` bleibt der Vorlagenwert `SANDBOX=on` unverändert. Eine im Assistenten gespeicherte Zustimmung zum Verzicht gilt ebenfalls als Vorgabe: Solange die Plattform keine Sandbox bietet, erhalten neu vorbereitete Projekte `SANDBOX=off`; sonst bleibt die Vorlage unverändert. Die Sandbox-Sektion der Projekteinstellungen ist immer sichtbar und nicht mehr an einen Funktionsschalter gebunden.
-- **Linux ohne bubblewrap:** geführter Übergang mit dem kopierbaren Installationsbefehl der Distribution. Einschalten ist erst nach der Installation möglich; Ausschalten bleibt erlaubt.
-- **Windows ohne WSL und macOS:** „Auf diesem System ist keine Sandbox verfügbar.“ mit der Empfehlung Docker, Podman oder WSL. Eine solche Plattform wird nie als „aus“ gemeldet.
+- **Linux ohne bubblewrap:** Der Schritt nennt den kopierbaren Installationsbefehl der Distribution und weist darauf hin, dass er Administratorrechte (sudo) braucht. Mit Adminrechten lässt sich bubblewrap mit diesem Befehl installieren; ohne Adminrechte kann eine Administratorin oder ein Administrator bubblewrap installieren, sonst lässt sich ohne Sandbox weiterfahren. Ohne Sandbox laufen Agenten ohne Schreibgrenze: Sie lesen und schreiben überall, wo das Konto Zugriff hat – nicht nur im Projektordner. Das gilt für diese Installation, solange bubblewrap fehlt, und ist eine Systemeigenschaft (fehlendes bubblewrap), keine Eigenheit einer Testumgebung. Der Block „Ohne Adminrechte ohne Sandbox weiterfahren“ erklärt das in drei Absätzen. Einschalten ist erst nach der Installation möglich; Ausschalten bleibt erlaubt.
+- **Windows ohne WSL und macOS:** „Auf diesem System ist keine Sandbox verfügbar.“ Vibe nutzt bubblewrap als einzige Sandbox; Podman und Docker werden nicht als Sandbox verwendet, sondern sind nur Werkzeuge. Unter Windows kann Vibe in WSL betrieben und dort bubblewrap installiert werden; auf macOS gibt es derzeit keine Sandbox. Eine solche Plattform wird nie als „aus“ gemeldet.
 
 Die aufklappbare Hilfe „Mehr über die Sandbox“ erklärt die Schreibgrenze: Schreiben nur in erlaubten Ordnern, unbeschränktes Lesen, erlaubtes Netzwerk, das schreibgeschützte `.vibe` und dass die Sandbox keine vollständige Isolation ist.
 
 Scheitert „Arbeit starten“ an einer nicht startbaren Sandbox, öffnet sich ein Dialog mit der Servermeldung und dem Knopf „Sandbox für dieses Projekt deaktivieren“. Ein Klick schaltet die Sandbox des Projekts aus, schließt den Dialog und aktualisiert die Ansicht; „Abbrechen“ schließt ihn ohne Änderung.
 
-Ist die Sandbox nicht für alle vorbereiteten Projekte aktiv, ist der Haken „Ich verstehe, dass Agenten ohne Sandbox ohne Schreibgrenze laufen.“ mit dem Hinweis „Zustimmung erforderlich, um fortzufahren.“ Pflicht; ohne gespeicherte Zustimmung bleibt „Weiter“ gesperrt. Die Bestätigung wird mit Zeitstempel in `<Daten>/setup.json` gespeichert und erscheint in der Kopfzeile als Warnsymbol, bis eine Sandbox aktiv ist.
+Ist die Sandbox nicht für alle vorbereiteten Projekte aktiv, ist der Haken „Ich verstehe, dass Agenten ohne Sandbox ohne Schreibgrenze laufen.“ mit dem Hinweis „Zustimmung erforderlich, um fortzufahren.“ Pflicht; ohne gespeicherte Zustimmung bleibt „Weiter“ gesperrt. Die Bestätigung wird mit Zeitstempel in `<Daten>/setup.json` gespeichert. Das Warnsymbol ⚠ in der Kopfzeile trägt den Titel „Keine Sandbox aktiv – Agenten ohne Schreibgrenze“ und bleibt, bis eine Sandbox aktiv ist.
 
 ### Entwicklungsordner
 
@@ -210,7 +210,7 @@ Ein Lauf startet in der Projektansicht über „Run starten“, nicht im Einrich
 
 Das Demo-Projekt ist nur lesbar. Aktionen, die einen Agenten starten oder Daten ändern würden, sind deaktiviert und erklären warum: „In der Demo startet kein echter Lauf.“ bzw. „Das Demo-Projekt ist schreibgeschützt.“ Schreibzugriffe beschränken sich auf das Demo-Projekt selbst; andere Projekte, Entwicklungsordner und gemeinsame Laufzeitdateien bleiben unberührt.
 
-„Tour starten“ führt durch sechs Stationen: Projektliste, Ticketbrett, Run-Ausgabe, Ergebniskarte, Einstellungen und Vibe-Assistent. Jede Station nutzt die Begriffshilfe aus dem Glossar. Die letzte Station erklärt das schwebende Chat-Fenster des Assistenten und zeigt den echten Einstieg: Ist ein globaler Vibe-Agent eingerichtet, öffnet der Knopf „Assistent“ den Chat; ohne Vibe-Agenten ist er deaktiviert, und die Station erklärt, dass der Einstieg erst mit dem Agenten erscheint. Das Öffnen sendet keine Nachricht und ruft kein Modell auf.
+„Tour starten“ führt durch sechs Stationen: Projektliste, Ticketbrett, Run-Ausgabe, Ergebniskarte, Einstellungen und Vibe-Assistent. Auf der letzten Station heißt der Primärknopf „Tour beenden“ statt „Weiter“ und schließt die Tour; der kleine „×“-Knopf oben rechts beendet sie weiterhin und trägt den Tooltip „Tour schließen“. Jede Station nutzt die Begriffshilfe aus dem Glossar. Die letzte Station erklärt das schwebende Chat-Fenster des Assistenten und zeigt den echten Einstieg: Ist ein globaler Vibe-Agent eingerichtet, öffnet der Knopf „Assistent“ den Chat; ohne Vibe-Agenten ist er deaktiviert, und die Station erklärt, dass der Einstieg erst mit dem Agenten erscheint. Das Öffnen sendet keine Nachricht und ruft kein Modell auf.
 
 Beim Anlegen übernimmt die Demo die aktuelle Oberflächensprache. Demo-Tickets und Beispiel-Log sind Inhalte und bleiben in dieser Anlegesprache gespeichert; ein späterer Sprachwechsel übersetzt nur Tour- und Oberflächentexte. Die Demo erklärt das. „Demo entfernen“ löscht ausschließlich das Demo-Projekt.
 
@@ -433,9 +433,12 @@ mehr in den Einstellungen, sondern unter „Auswertungen“.
 
 ### AGENTS.md (Regeln für Agenten)
 
-Jedes Projekt hat eine `AGENTS.md`. Sie entsteht beim Anlegen aus der Vorlage
-des Projekttyps (`templates/<typ>/AGENTS.md`, bei unbekannten Typen
-`templates/generic`). Darin stehen ausschließlich projektspezifische Hinweise.
+Jedes Projekt hat eine `AGENTS.md`. Sie entsteht beim Anlegen mit `vibe init`
+aus der Vorlage des Projekttyps (`templates/<typ>/AGENTS.md`). Hat der
+gespeicherte Typ keine eigene Vorlage (Legacy), bleibt er unverändert und
+`vibe init` kopiert keine `templates/generic`-Vorlage; ein Wechsel auf einen
+unbekannten Typ ohne Vorlage wird abgelehnt. Darin stehen ausschließlich
+projektspezifische Hinweise.
 
 Die verbindlichen Regeln für laufzeitgesteuerte Agentenarbeit (Arbeitskopie,
 Prüfungen, Nachweise, Review, Ticketabschluss und Git-Operationen des Läufers)

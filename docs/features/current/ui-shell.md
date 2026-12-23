@@ -220,7 +220,10 @@ without a static sidebar.
   project list, ticket board, run output, result card, settings, and the Vibe
   assistant (`GH-295`, `GH-343`). The tour is an overlay in `body`, so it
   survives view changes; progress reads `Station n von 6` and back, next and
-  close stay available. Each station embeds a glossary term; a language change
+  close stay available. On the last stop the primary button stays enabled and
+  reads *Tour beenden* / *End tour* instead of *Weiter*; it ends the tour with
+  the same effect as the `×` control, so the tour always has a visible finish
+  (`GH-410`). Each station embeds a glossary term; a language change
   rebuilds the station texts and keeps the current station.
 - The last station explains the floating support chat and shows its real
   launcher as a preview instead of a copied chat window. Without a global agent

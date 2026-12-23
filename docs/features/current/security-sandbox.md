@@ -73,8 +73,20 @@ permissions and gates bound agent work, and a sandbox can limit writes.
 
 - The security step of the first-run assistant reports availability
   (`linux_bwrap`), the copyable distribution install command for
-  `linux_no_bwrap`, and the Docker/Podman/WSL recommendation for Windows and
-  macOS. It never labels an unavailable platform as "off".
+  `linux_no_bwrap`, and `platform.sudo` from
+  `vibe_distro.sudo_available()`. On `linux_no_bwrap` it explains that
+  bubblewrap is the only sandbox in Vibe (Podman and Docker are not used as a
+  sandbox), names the sudo requirement or the no-admin path (ask an
+  administrator or continue without a sandbox), and unconditionally shows the
+  `data-nv-sandbox-no-admin` block with the practical consequences: agents
+  run without a write boundary, the condition applies to this installation
+  while bubblewrap is missing (not only in a test environment), and the ⚠
+  header warning remains until a sandbox is active. Windows and macOS show
+  that bubblewrap is the only sandbox, that Vibe can run in WSL with
+  bubblewrap, and that macOS currently has no sandbox. The header warning label
+  is "Keine Sandbox aktiv – Agenten ohne Schreibgrenze" / "No sandbox active –
+  agents without a write boundary". The step never labels an unavailable
+  platform as "off".
 - `GET /api/setup/security` additionally returns `sandbox_all`
   (`enabled`/`total`/`on` over prepared non-demo projects) and
   `consent_required`; the UI uses the server values and falls back to deriving

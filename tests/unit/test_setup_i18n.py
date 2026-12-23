@@ -737,6 +737,53 @@ class NewConstantTableI18nTest(unittest.TestCase):
             + "\n".join(mismatched),
         )
 
+    def test_project_type_help_covers_every_template_type_bilingually(self):
+        """Vorbedingung: ``NVP_TYPE_HELP`` in der Projektstatus-Ansicht.
+
+        Aktion: die Einträge der Tabelle lesen und gegen die vereinigten
+        Übersetzungen prüfen. Erwartung: ``generic``, ``android``,
+        ``docker``, ``web`` und ``rebuild`` haben eigene, vom
+        ``generic``-Text verschiedene Einträge; die Texte der drei
+        früheren Lücken (``docker``/``web``/``rebuild``) sind in beiden
+        Sprachen registriert und verwenden dieselben Platzhalter.
+        """
+        entries = dict(_dynamic_constant_tables().get("NVP_TYPE_HELP", []))
+        self.assertTrue(
+            entries, "NVP_TYPE_HELP wurde nicht als tr()-Tabelle gefunden"
+        )
+        for typ in ("generic", "android", "docker", "web", "rebuild"):
+            self.assertIn(typ, entries, "NVP_TYPE_HELP ohne Eintrag für " + typ)
+            self.assertTrue(
+                entries[typ].strip(), "NVP_TYPE_HELP.%s ist leer" % typ
+            )
+        for typ in ("docker", "web", "rebuild"):
+            self.assertNotEqual(
+                entries["generic"], entries[typ],
+                "NVP_TYPE_HELP.%s wiederholt den generic-Text" % typ,
+            )
+        en, de = _translation_maps()
+        missing, mismatched = [], []
+        for typ in ("docker", "web", "rebuild"):
+            source = entries[typ]
+            for lang, mapping in (("en", en), ("de", de)):
+                if source not in mapping:
+                    missing.append("%s: NVP_TYPE_HELP.%s (%r)" % (lang, typ, source))
+                elif _placeholders(mapping[source]) != _placeholders(source):
+                    mismatched.append(
+                        "%s: NVP_TYPE_HELP.%s Platzhalter %r statt %r"
+                        % (lang, typ, _placeholders(mapping[source]),
+                           _placeholders(source))
+                    )
+        self.assertEqual(
+            [], missing,
+            "Typ-Hilfetexte ohne Übersetzung:\n" + "\n".join(missing),
+        )
+        self.assertEqual(
+            [], mismatched,
+            "Typ-Hilfetexte mit abweichenden Platzhaltern:\n"
+            + "\n".join(mismatched),
+        )
+
 
 PROVIDER_CATALOG_ATTRS = (
     "data-nv-opencode-provider-catalog",
