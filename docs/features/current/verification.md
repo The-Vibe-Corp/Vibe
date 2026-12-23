@@ -115,6 +115,8 @@ a compatibility shim that delegates to `scripts/verify_engine.py`.
 - [B17](../B17.md) — verification must not touch the running instance
 - [GH-46](../GH-46.md) — fix the new testing logic
 - [GH-80](../GH-80.md) — integration-branch test regression
+- [GH-421](../GH-421.md) — consistent end state after a failed final
+  verification: check failed, work integrated
 - [GH-422](../GH-422.md) — reject TODO placeholders as check commands with a direct link to the field
 - [V-001](../V-001.md) — capture and secure the unchanged inventory
 - [V-002](../V-002.md) — secure development and test environment

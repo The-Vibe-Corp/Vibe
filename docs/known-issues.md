@@ -128,7 +128,14 @@ an accepted signature only for the named environment.
   is green (26 tests) while `tests.browser.test_setup_ui` (10 failures, 1 error)
   and `tests.browser.test_project_ui` (14 failures, 5 errors) fail with
   signatures reproduced unchanged on the untouched start-state copy, and one
-  of them passes in isolation on both copies.
+  of them passes in isolation on both copies. GH-420 adds further evidence:
+  on this package's worktree `tests.browser.test_setup_ui` fails with 10
+  failures and 2 errors (the pre-colour-case run, 57 tests), and a focused
+  `ProviderCatalogUITest` run reproduces the same two guide-poll failures
+  (`Der Anleitungs-Poll baute das OpenCode-Panel neu auf`) on the untouched
+  package baseline copy, while the GH-420 classes stay green
+  (`ProviderModelCheckUITest`, 8 tests, and `KeyCheckAfterSaveUITest`,
+  4 tests).
 - **Next step:** Provide a baseline section for this environment through the
   reviewed bootstrap process, or make the browser/xdg-open suites deterministic
   in nested sandboxes. A listed issue does not waive the failing full gate.
@@ -164,41 +171,46 @@ an accepted signature only for the named environment.
 ## GH-373 key check: residual review findings
 
 - **Observation:** The GH-373 review (`docs/reviews/GH-373-review-1.md`)
-  recorded five residual, non-blocking findings: (a) the "exactly once" guard
-  lives per browser tab (`bin/web/nova-setup.js:966-969, 2636-2671`), while
-  `check_key` runs `sync → run → reset` without synchronisation on shared state
-  (`src/vibe/vibe_setup_opencode.py:1452-1481`), so two tabs can overlap and
-  produce a false `rejected` or let a later record overwrite a newer `pending`;
-  the single-tab flow is protected. (b) A legacy provider entry in `auth.json`
-  is removed after every check and not restored
-  (`src/vibe/vibe_keys.py:800-804, 830-838`); a sync that wrote the file and
-  then failed returns `unchecked` without cleanup
-  (`src/vibe/vibe_setup_opencode.py:1452-1468`), and reset errors are swallowed
-  (`:1477-1481`). (c) The real-key path is unproven: `check_key` only syncs
-  `auth.json`, while `docs/features/GH-290.md:53-64` documents that this alone
-  does not register a provider in OpenCode 2.x; all tests use a fake `run`, so a
-  real run could store a valid key as `rejected`. (d) `_classify_test` uses
+  recorded five residual, non-blocking findings. GH-419 addressed the
+  legacy-registration parts: a selected vault key is now registered in the
+  installed OpenCode credential store, `check_key` syncs it before selecting a
+  probe model and no longer resets afterwards, so the legacy `auth.json`-only
+  write is resolved and finding (c) is addressed at the mechanism level: the
+  real-key path is exercised through the store import, but a real paid
+  provider call is still not run in tests, so the path stays unproven against
+  a live provider; see [GH-419](features/GH-419.md). Still open: (a) the
+  "exactly once" guard lives per browser tab
+  (`bin/web/nova-setup.js`), while `check_key` runs `sync → model probe`
+  without synchronisation on shared state, so two tabs can overlap and
+  produce a false `rejected` or let a later record overwrite a newer
+  `pending`; the single-tab flow is protected. (b) A sync that wrote the
+  legacy `auth.json` entry or replaced store credentials and then failed
+  returns `unchecked` without cleanup; a pre-existing provider entry in
+  `auth.json` removed by a reset is not restored, and `sync_reset` ignores
+  failures while removing Vibe store credentials. (d) `_classify_test` uses
   substring matching, so output containing "auth" (for example "author") is
-  classified as a rejection before the network checks
-  (`src/vibe/vibe_setup_opencode.py:1304-1334`), yielding `rejected` instead of
-  `unchecked`. (e) The check record is matched only by name and provider
-  (`:452-473, 759-764`); an externally replaced key with the same name inherits
-  an old `ok`, and a corrupt record falls back to "connected" (fail-open,
+  classified as a rejection before the network checks, yielding `rejected`
+  instead of `unchecked`. (e) The check record is matched only by name and
+  provider; an externally replaced key with the same name inherits an old
+  `ok`, and a corrupt record falls back to "connected" (fail-open,
   deliberate).
 - **Impact:** None of these contradicts the ticket acceptance criteria: the
   single-tab save/select flow, the offline case, and the valid-key check behave
   as specified and are tested. The remaining risks affect multi-tab races,
-  cleanup of pre-existing credentials and failed syncs, a real provider run
-  outside the fake-`run` tests, overly broad error classification, and
-  externally replaced or corrupt records.
-- **Evidence:** `docs/reviews/GH-373-review-1.md`; code locations listed above;
-  tests in `tests/unit/test_setup_opencode.py`,
+  cleanup of pre-existing credentials on failed syncs, overly broad error
+  classification, and externally replaced or corrupt records.
+- **Evidence:** `docs/reviews/GH-373-review-1.md`, `docs/features/GH-419.md`;
+  code locations `bin/web/nova-setup.js`, `src/vibe/vibe_setup_opencode.py`
+  (`check_key`, `_classify_test`) and `src/vibe/vibe_keys.py` (`sync`,
+  `sync_reset`); tests in `tests/unit/test_setup_opencode.py`,
   `tests/unit/test_setup_opencode_api.py`, `tests/unit/test_guides.py`,
-  `tests/browser/test_setup_ui.py` and `tests/browser/test_guides_ui.py`.
+  `tests/unit/test_keys.py`, `tests/browser/test_setup_ui.py` and
+  `tests/browser/test_guides_ui.py`.
 - **Next step:** Serialise `check_key` per state directory or guard it across
   tabs, preserve or restore pre-existing `auth.json` entries and clean up on
-  sync failure, verify the real OpenCode 2.x path, tighten `_classify_test`, and
-  decide whether stale `ok` records should be invalidated when a key changes.
+  sync failure, surface failed store cleanup in `sync-reset`, tighten
+  `_classify_test`, and decide whether stale `ok` records should be invalidated
+  when a key changes.
 
 ## User-local OpenCode PATH prepend is process-local
 
