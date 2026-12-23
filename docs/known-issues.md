@@ -128,7 +128,14 @@ an accepted signature only for the named environment.
   is green (26 tests) while `tests.browser.test_setup_ui` (10 failures, 1 error)
   and `tests.browser.test_project_ui` (14 failures, 5 errors) fail with
   signatures reproduced unchanged on the untouched start-state copy, and one
-  of them passes in isolation on both copies.
+  of them passes in isolation on both copies. GH-420 adds further evidence:
+  on this package's worktree `tests.browser.test_setup_ui` fails with 10
+  failures and 2 errors (the pre-colour-case run, 57 tests), and a focused
+  `ProviderCatalogUITest` run reproduces the same two guide-poll failures
+  (`Der Anleitungs-Poll baute das OpenCode-Panel neu auf`) on the untouched
+  package baseline copy, while the GH-420 classes stay green
+  (`ProviderModelCheckUITest`, 8 tests, and `KeyCheckAfterSaveUITest`,
+  4 tests).
 - **Next step:** Provide a baseline section for this environment through the
   reviewed bootstrap process, or make the browser/xdg-open suites deterministic
   in nested sandboxes. A listed issue does not waive the failing full gate.
