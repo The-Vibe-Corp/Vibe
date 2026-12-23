@@ -21,6 +21,17 @@ var NV_EVAL_STATE_LABELS = {
 /* GH-374: Dieselbe Label-Tabelle versorgt die Lauf-Pillen in Ausgabe,
    Projekt-Held und Projektkarte. */
 window.NV_EVAL_STATE_LABELS = NV_EVAL_STATE_LABELS;
+/* GH-421: Eine gemeinsame Anzeigeregel für den Sonderfall „Abschlussprüfung
+   fehlgeschlagen“. Die Roh-Labels der Tabelle bleiben unverändert; nur
+   ``failed`` mit Fehlerklasse ``verify`` heißt überall „Prüfung
+   fehlgeschlagen“. */
+NV.runStateLabel = function (state, errorClass) {
+  var key = String(state || '');
+  if (key === 'failed' && String(errorClass || '') === 'verify') {
+    return 'Prüfung fehlgeschlagen';
+  }
+  return NV_EVAL_STATE_LABELS[key] || '';
+};
 var NV_EVAL_STATE_CODES = {
   starting: 'running', running: 'running', finished: 'finished',
   stopped: 'stopped', paused: 'paused', failed: 'failed',
@@ -194,9 +205,9 @@ function nvEvalDuration(record) {
   return rest + ' s';
 }
 
-function nvEvalStateBadge(state) {
+function nvEvalStateBadge(state, errorClass) {
   var key = String(state || '');
-  var label = NV_EVAL_STATE_LABELS[key] || 'unbekannt';
+  var label = window.NV.runStateLabel(key, errorClass) || 'unbekannt';
   var code = NV_EVAL_STATE_CODES[key] || 'unknown';
   return el('span', {class: 'nv-pill', 'data-nv-run-state': key,
     'data-state': code}, tr(label));
@@ -799,7 +810,7 @@ function nvEvalLoadRuns(panel, token) {
       table.append(el('tr', {'data-nv-run': nvEvalText(record.id)},
         el('td', {}, el('code', {}, nvEvalText(record.id))),
         el('td', {}, project),
-        el('td', {}, nvEvalStateBadge(record.state)),
+        el('td', {}, nvEvalStateBadge(record.state, record.error_class)),
         el('td', {}, record.session
           ? el('code', {}, nvEvalText(record.session)) : el('span', {class: 'nv-muted'}, '—')),
         el('td', {}, nvEvalText(record.started || '—')),
@@ -1048,6 +1059,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'gestoppt': 'stopped',
       'pausiert': 'paused',
       'fehlgeschlagen': 'failed',
+      'Prüfung fehlgeschlagen': 'Verification failed',
       'abgebrochen': 'aborted',
       'blockiert': 'blocked',
       'unbekannt': 'unknown',
@@ -1111,6 +1123,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'gestoppt': 'gestoppt',
       'pausiert': 'pausiert',
       'fehlgeschlagen': 'fehlgeschlagen',
+      'Prüfung fehlgeschlagen': 'Prüfung fehlgeschlagen',
       'abgebrochen': 'abgebrochen',
       'blockiert': 'blockiert',
       'unbekannt': 'unbekannt',

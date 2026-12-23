@@ -67,6 +67,7 @@ Living documentation: [Runner and package flow](current/runner.md)
 - [GH-238.md](GH-238.md) — opencode health checks use an HTTP client instead of curl
 - [GH-239.md](GH-239.md) — configuration loading, merging and validation split into testable functions
 - [GH-355.md](GH-355.md) — install-relative Android acceptance hash and visible pre-loop aborts
+- [GH-421.md](GH-421.md) — consistent end state after a failed final verification: check failed, work integrated
 - [V-022.md](V-022.md) — git order as general project rule
 - [V-023.md](V-023.md) — completion gate recognizes already merged packages
 - [V-027.md](V-027.md) — explicit global limit behavior
