@@ -34,6 +34,17 @@ dynamic/concatenated frontend keys, or from fields rendered without
 * Runner barrier: the repair-limit question body built from the real
   runner-supplied ``--reason`` (package-test and completion-gate findings)
   through the packages ``barrier`` CLI follows the UI language.
+* Backend toasts (GH-412): the session-limit messages of ``_sessions_set``
+  and the team / ticket-team success messages of the web handlers follow
+  the configured UI language in the backend text itself (not only through
+  ``bt()`` fragment substitutions); pure CLI output (the missing-vibe-agent
+  ``SystemExit`` text) stays German.
+* Persisted notifications (GH-412): a toast that is stored as a bell entry
+  in one UI language renders in the other language after a language switch
+  (the verify-scripts save toast), instead of keeping the rendered text of
+  the creating session.
+* Output view (GH-412): the continue button's ``title`` and hint are marked
+  for ``retranslateDOM`` so a live language switch retranslates them.
 
 For every surface both languages are collected and the *rendered* text is
 checked with a small foreign-language detector (German/English marker
@@ -959,6 +970,73 @@ class SetupStepMessagesLanguageTest(UiLanguageConsistencyBase):
         self.assertNotEqual(expected, rendered_en)
         self.assertIn("bubblewrap", rendered_en.lower())
         self.assertIn("sandbox", rendered_en.lower())
+
+    def test_too_broad_workspace_error_renders_in_the_ui_language(self):
+        """Precondition: ``NV_WORKSPACE_ERRORS``/``NV_FS_ERRORS`` from the
+        setup module. Action: render ``path_too_broad`` through ``tr()``
+        (dictionary lookup in the UI language, English fallback) the way
+        ``nvSetupErrorMessage`` does, with the rejected path and a valid
+        example path as parameters, in ``de`` and in ``en``. Expected: the
+        German rendering is German and states the folder rule, the English
+        rendering is English and states the same rule; neither leaks the
+        other language. Failure: the German UI shows the English text
+        (the PO finding: “The path … is too broad” in a German UI), or
+        the error only says the path is too broad without the rule.
+        """
+        text = SETUP_JS.read_text(encoding="utf-8")
+        params = {"path": "/home/user", "example": "/home/user/Entwicklung"}
+        for table_name in ("NV_WORKSPACE_ERRORS", "NV_FS_ERRORS"):
+            with self.subTest(table=table_name):
+                table = _bare_table(text, table_name)
+                self.assertIn(
+                    "path_too_broad", table,
+                    "%s ohne path_too_broad" % table_name)
+                source = table["path_too_broad"]
+                rendered = {
+                    lang: _tr(lang, source, params) for lang in LANGS
+                }
+                self.assertIn("/home/user", rendered["de"], rendered)
+                self.assertIn("/home/user", rendered["en"], rendered)
+                self.assertNotEqual(
+                    rendered["de"], rendered["en"],
+                    "%s rendert in beiden Sprachen gleich: %r"
+                    % (table_name, rendered["de"]))
+                self.assertNotIn(
+                    "too broad", rendered["de"].lower(),
+                    "DE zeigt den englischen Zu-breiter-Text: "
+                    + repr(rendered["de"]))
+                self.assertNotIn(
+                    "zu allgemein", rendered["en"].lower(),
+                    "EN zeigt den deutschen Zu-breiter-Text: "
+                    + repr(rendered["en"]))
+                de_low = rendered["de"].lower()
+                self.assertTrue(
+                    any(w in de_low for w in
+                        ("enthält", "enthaelt", "beinhaltet")),
+                    "DE nennt die Enthält-Regel nicht: " + repr(rendered["de"]))
+                self.assertTrue(
+                    any(w in de_low for w in ("projektordner", "unterordner")),
+                    "DE nennt Projektordner/Unterordner nicht: "
+                    + repr(rendered["de"]))
+                self.assertIn(
+                    "systemordner", de_low,
+                    "DE nennt Systemordner nicht: " + repr(rendered["de"]))
+                en_low = rendered["en"].lower()
+                self.assertTrue(
+                    any(w in en_low for w in ("contains", "containing")),
+                    "EN nennt die Contains-Regel nicht: "
+                    + repr(rendered["en"]))
+                self.assertTrue(
+                    any(w in en_low for w in ("subfolder", "project folder")),
+                    "EN nennt subfolders/project folders nicht: "
+                    + repr(rendered["en"]))
+                self.assertIn(
+                    "system folder", en_low,
+                    "EN nennt system folders nicht: " + repr(rendered["en"]))
+                self.assert_language(
+                    "de", "%s path_too_broad" % table_name, rendered["de"])
+                self.assert_language(
+                    "en", "%s path_too_broad" % table_name, rendered["en"])
 
     def _backend_localized(self, probes, name):
         return (probes["en"][name].get("message", "")
@@ -2001,6 +2079,414 @@ class ProjectGuideLanguageTest(UiLanguageConsistencyBase):
                             "guide %s (%s) %s"
                             % (field, frontend_name, step.get("id")),
                             rendered)
+
+
+# ---------------------------------------------------------------------------
+# GH-412: backend toast messages (session limit, teams) follow ui_language()
+# ---------------------------------------------------------------------------
+
+class SessionLimitAndTeamMessagesLanguageTest(UiLanguageConsistencyBase):
+    """Web-handler backend messages are localized in the backend itself.
+
+    Seam: ``vibe_web._sessions_set`` called directly and the
+    ``_post_teams``/``_post_ticket`` handlers with their domain calls
+    patched out (mirroring ``ToastLanguageTest``), each under a configured
+    UI language. The rendered toast goes through ``bt()`` in the frontend,
+    so both the raw backend text and its ``bt()`` rendering are asserted:
+    the raw text must already follow the UI language (the ``NEWS_PHRASES``
+    fragment substitution must not be what makes the toast readable --
+    it produced mixed texts such as "Session-Limit für Projekt 'demo'
+    auf 5 set"), and ``bt()`` must pass the localized text through
+    unchanged in both modes.
+    """
+
+    def _session_messages_by_lang(self):
+        result = {}
+        for lang in LANGS:
+            with _backend_language(lang, self.state_dirs[lang]), \
+                mock.patch.object(
+                    vibe_web.vibe, "ppath",
+                    return_value=str(self.root / "demo"), create=True):
+                result[lang] = {
+                    "global": vibe_web._sessions_set("limit", 5)["message"],
+                    "project": vibe_web._sessions_set(
+                        "limit", 5, "demo")["message"],
+                    "invalid": vibe_web._sessions_set(
+                        "limit", 0, "demo")["message"],
+                    "unknown": vibe_web._sessions_set("bogus", 5)["message"],
+                }
+        return result
+
+    def _team_messages_by_lang(self):
+        stub = types.SimpleNamespace(
+            _send=lambda code, body: (code, body))
+        result = {}
+        for lang in LANGS:
+            with _backend_language(lang, self.state_dirs[lang]), \
+                mock.patch.object(
+                    vibe_web.vibe_agents, "agents_all",
+                    return_value=[{"name": "agent-one", "scope": "global"}]), \
+                mock.patch.object(
+                    vibe_web.vibe_agents, "vibe_agent_name",
+                    return_value="vibe-agent"), \
+                mock.patch.object(
+                    vibe_web.vibe_agents, "vibe_agent_status",
+                    return_value={"model": "test-model"}), \
+                mock.patch.object(
+                    vibe_web.vibe_teams, "create_team",
+                    return_value={"name": "demo-team"}), \
+                mock.patch.object(
+                    vibe_web.vibe_teams, "save_team",
+                    return_value={"name": "demo-team"}), \
+                mock.patch.object(
+                    vibe_web.vibe_teams, "delete_team", return_value=None), \
+                mock.patch.object(
+                    vibe_web.vibe_services, "teams_info", return_value={}):
+                result[lang] = {
+                    "created": vibe_web.H._post_teams(
+                        stub, {"action": "create", "name": "demo-team"}
+                    )[1]["message"],
+                    "saved": vibe_web.H._post_teams(
+                        stub, {"action": "save", "team": {"name": "demo-team"}}
+                    )[1]["message"],
+                    "deleted": vibe_web.H._post_teams(
+                        stub, {"action": "delete", "name": "demo-team"}
+                    )[1]["message"],
+                    "unknown": vibe_web.H._post_teams(
+                        stub, {"action": "bogus", "name": "demo-team"}
+                    )[1]["message"],
+                }
+        return result
+
+    def _ticket_team_message_by_lang(self):
+        stub = types.SimpleNamespace(
+            _send=lambda code, body: (code, body))
+        result = {}
+        for lang in LANGS:
+            with _backend_language(lang, self.state_dirs[lang]), \
+                mock.patch.object(
+                    vibe_web.vibe_demo, "is_demo_project", return_value=False), \
+                mock.patch.object(vibe_web, "known", lambda name: name), \
+                mock.patch.object(
+                    vibe_web.vibe_agents, "project_team_settings",
+                    return_value={"per_workpackage": True}), \
+                mock.patch.object(
+                    vibe_web, "team_names", return_value=["demo-team"]), \
+                mock.patch.object(
+                    vibe_web.vibe, "ticket_update",
+                    return_value=None, create=True), \
+                mock.patch.object(
+                    vibe_web.vibe_services, "project_team_info",
+                    return_value={}):
+                result[lang] = vibe_web.H._post_ticket(
+                    stub,
+                    {"action": "team", "name": "proj",
+                     "team": "demo-team", "id": "AP-1"})[1]["message"]
+        return result
+
+    def _assert_backend_and_bt_clean(self, by_lang, surface):
+        for lang in LANGS:
+            raw = str(by_lang[lang] or "")
+            self.assertTrue(raw.strip(), "%s (%s) is empty" % (surface, lang))
+            self.assert_language(lang, surface + " backend text", raw)
+            rendered = _bt(lang, raw)
+            self.assertEqual(
+                raw, rendered,
+                "%s: bt() must pass the localized backend text through "
+                "unchanged in %s mode: %r -> %r" % (surface, lang, raw, rendered))
+        self.assertNotEqual(
+            by_lang["en"], by_lang["de"],
+            "%s is identical in both languages (backend not localized): %r"
+            % (surface, by_lang["en"]))
+
+    def test_session_limit_messages_follow_the_ui_language(self):
+        """Precondition: ``_sessions_set`` under ``en``/``de`` UI language.
+        Action: global and project-scoped success, invalid limit and
+        unknown action. Expected: every message is entirely in the UI
+        language (no "Session-Limit für Projekt 'demo' auf 5 set" mix)
+        and keeps its payload (limit 5 is stored). Failure today: the
+        backend always returns the German sentence and only the
+        ``bt()`` fragments ``gesetzt``->``set`` apply.
+        """
+        by_lang = self._session_messages_by_lang()
+        for name in ("global", "project", "invalid", "unknown"):
+            with self.subTest(message=name):
+                self._assert_backend_and_bt_clean(
+                    {lang: by_lang[lang][name] for lang in LANGS},
+                    "session-limit %s message" % name)
+        self.assertIn("5", by_lang["en"]["project"])
+        self.assertIn("demo", by_lang["en"]["project"])
+
+    def test_team_messages_follow_the_ui_language(self):
+        """Precondition: ``_post_teams`` (create/save/delete and an
+        unknown action) under ``en``/``de`` UI language with the team
+        domain patched out. Action: read the handler ``message`` fields.
+        Expected: the success messages name the team and every message
+        (including the unknown-action error) is entirely in the UI
+        language, with ``bt()`` passing it through unchanged. Failure:
+        "Team 'demo-team' gespeichert/angelegt/gelöscht" -- or a German
+        unknown-action text -- is returned verbatim in English mode.
+        """
+        by_lang = self._team_messages_by_lang()
+        for name in ("created", "saved", "deleted", "unknown"):
+            with self.subTest(message=name):
+                self._assert_backend_and_bt_clean(
+                    {lang: by_lang[lang][name] for lang in LANGS},
+                    "team %s message" % name)
+                if name != "unknown":
+                    self.assertIn("demo-team", by_lang["en"][name])
+
+    def test_ticket_team_message_follows_the_ui_language(self):
+        """Precondition: ``_post_ticket`` with ``action: team`` under
+        ``en``/``de`` UI language, domain calls patched out. Action:
+        read the success ``message``. Expected: "AP-1: Team saved" resp.
+        the German text, entirely in the UI language. Failure today:
+        "AP-1: Team gespeichert" in English mode.
+        """
+        by_lang = self._ticket_team_message_by_lang()
+        self._assert_backend_and_bt_clean(by_lang, "ticket-team message")
+
+    def test_cli_vibe_agent_missing_message_stays_german(self):
+        """Precondition: UI language ``en`` configured, but the pure CLI
+        path (``vibe_cli._resolve_run_agent``) reaches the missing-vibe-agent
+        exit. Action: call it with no agent available. Expected: the CLI
+        text stays German (localization happens at the web boundary, not
+        in CLI output) and stays detectable through the stable
+        ``is_vibe_agent_missing_message`` prefix check the web layer maps
+        to the ``vibe_agent_missing`` error code. Failure: English CLI
+        text or a message the web mapping no longer recognizes.
+        """
+        with _backend_language("en", self.state_dirs["en"]), \
+            mock.patch.object(
+                vibe_cli, "vibe_agent_status",
+                return_value={"name": "", "configured": False}), \
+            mock.patch.object(vibe_cli, "default_agent", return_value=None):
+            with self.assertRaises(SystemExit) as caught:
+                vibe_cli._resolve_run_agent("proj", None, {}, io.StringIO())
+        message = str(caught.exception.code or "")
+        self.assert_language(
+            "de", "CLI vibe-agent-missing message", message)
+        self.assertTrue(
+            vibe_cli.is_vibe_agent_missing_message(message),
+            "CLI message lost its stable detection prefix: %r" % message)
+
+
+# ---------------------------------------------------------------------------
+# GH-412: persisted notifications (bell) retranslate after a language switch
+# ---------------------------------------------------------------------------
+
+def _function_source(text, marker):
+    """Source slice of the function starting at ``marker`` (next function)."""
+    start = text.find(marker)
+    if start < 0:
+        return ""
+    tail = text[start:]
+    end = tail.find("\nfunction ", 1)
+    return tail[:end] if end > 0 else tail
+
+
+class PersistedNotificationLanguageTest(UiLanguageConsistencyBase):
+    """A stored bell entry follows a later language switch.
+
+    Empirical cause (data flow in the current code): the verify-scripts
+    save path calls ``toast(tr('Prüfbefehl gespeichert'))``
+    (``nova-project-verify.js``); in English mode ``tr()`` renders
+    "Check command saved". ``toast()`` in ``nova-core-base.js`` converts
+    the boxed string with ``String(message)`` (losing its ``__i18n``
+    source key) and ``persistNotification`` stores that rendered text in
+    ``localStorage`` (``nv-notifications``). ``renderBell`` in
+    ``nova-core-shell.js`` renders ``entry.text`` verbatim, and
+    ``retranslateDOM`` only rewrites nodes carrying an ``__i18n`` mark --
+    so the stored English text stays English in the German UI (and vice
+    versa) until dismissed.
+
+    Expected after the fix: the notification carries its i18n source
+    (the boxed ``tr()`` key or an explicit key option) through storage,
+    and the bell renders it through ``tr()``/``bt()`` -- the entry is
+    neither lost nor left in the creating session's language. The check
+    simulates exactly that production path (stored value -> bell
+    rendering) from the JS sources, as the other classes in this module
+    simulate ``bt()``/``tr()``.
+    """
+
+    KEY = "Prüfbefehl gespeichert"
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.verify_text = (
+            WEB / "nova-project-verify.js").read_text(encoding="utf-8")
+        base_text = (WEB / "nova-core-base.js").read_text(encoding="utf-8")
+        cls.toast_source = _function_source(base_text, "function toast(")
+        cls.persist_source = _function_source(
+            base_text, "function persistNotification(")
+        cls.read_source = _function_source(
+            base_text, "function readNotifications(")
+        cls.bell_source = _function_source(
+            (WEB / "nova-core-shell.js").read_text(encoding="utf-8"),
+            "function renderBell(")
+        cls.bell_mode = cls._detect_bell_mode()
+        cls.key_preserved = cls._detect_key_preserved()
+
+    @classmethod
+    def _detect_key_preserved(cls):
+        """True when the toast path stores the i18n source key, not only
+        the rendered text: either the boxed ``__i18n`` key survives
+        ``toast``/``persistNotification``, or the verify call site passes
+        an explicit key option -- and ``readNotifications`` carries a
+        key field back out of storage."""
+        call = re.search(
+            r"toast\(\s*tr\('Prüfbefehl gespeichert'\)\s*,\s*\{([^}]*)\}",
+            cls.verify_text)
+        explicit_key = bool(
+            call and "Prüfbefehl gespeichert" in call.group(1)
+            and re.search(r"\bkey\b", call.group(1)))
+        boxed_key = ("__i18n" in cls.toast_source
+                     or "__i18n" in cls.persist_source)
+        read_carries_key = re.search(r"\bkey\s*:", cls.read_source) is not None
+        # Also acceptable: the source key is stored in the text field
+        # itself and the bell translates ``entry.text`` -- then the
+        # stored value is the key, not the rendered text.
+        bell_translates_text = cls.bell_mode == "tr"
+        return bool(
+            (explicit_key or boxed_key)
+            and (read_carries_key or bell_translates_text))
+
+    @classmethod
+    def _detect_bell_mode(cls):
+        """``tr``/``bt`` when ``renderBell`` translates the stored entry,
+        else ``None`` (verbatim ``entry.text``)."""
+        if re.search(
+                r"\b(?:tr|setTx|setAttrTx\w*)\s*\([^)]*?\bentry\.(?:text|key)\b",
+                cls.bell_source):
+            return "tr"
+        if re.search(
+                r"\bbt\s*\([^)]*?\bentry\.(?:text|key)\b", cls.bell_source):
+            return "bt"
+        return None
+
+    def _rendered_after_switch(self, created_lang, render_lang):
+        """Bell text for a notification created in ``created_lang`` and
+        rendered after switching to ``render_lang`` (production path:
+        storage content -> bell rendering)."""
+        stored = self.KEY if self.key_preserved else _tr(created_lang, self.KEY)
+        if self.bell_mode == "tr":
+            return _tr(render_lang, stored)
+        if self.bell_mode == "bt":
+            return _bt(render_lang, stored)
+        return stored
+
+    def test_verify_save_toast_key_is_registered_in_both_languages(self):
+        """Precondition: the verify module's en/de dictionaries. Action:
+        resolve ``Prüfbefehl gespeichert`` through ``tr()`` semantics in
+        both languages. Expected (control case, already true today): the
+        English text is "Check command saved" and the German text is the
+        source key -- the defect is persistence, not the dictionary.
+        """
+        self.assertEqual("Check command saved", _tr("en", self.KEY))
+        self.assertEqual(self.KEY, _tr("de", self.KEY))
+
+    def test_stored_verify_notification_renders_in_the_switched_language(self):
+        """Precondition: a verify-save notification created under one UI
+        language (its stored form follows the production toast path).
+        Action: render the stored bell entry under the other language.
+        Expected: the German text in German mode and "Check command
+        saved" in English mode -- in both switch directions. Failure
+        today: the rendered text of the creating session is stored
+        verbatim, so "Check command saved" stays in the German UI (and
+        the German text in the English UI).
+        """
+        for created_lang, render_lang in (("en", "de"), ("de", "en")):
+            with self.subTest(created=created_lang, rendered=render_lang):
+                rendered = self._rendered_after_switch(
+                    created_lang, render_lang)
+                self.assert_language(
+                    render_lang,
+                    "stored verify-save notification (%s->%s)"
+                    % (created_lang, render_lang),
+                    rendered)
+                self.assertEqual(_tr(render_lang, self.KEY), rendered)
+
+
+# ---------------------------------------------------------------------------
+# GH-412: output view continue button retranslates on a live language switch
+# ---------------------------------------------------------------------------
+
+class ContinueButtonRetranslationTest(UiLanguageConsistencyBase):
+    """The continue button title/hint follow a live language switch.
+
+    ``syncContinue`` in ``nova-output.js`` assigns ``continueButton.title``
+    directly; a direct property assignment carries no ``__i18n`` mark, so
+    ``retranslateDOM`` never rewrites the title on a language switch (and
+    the mark left over from creation describes the no-session text). The
+    hint already goes through ``setTx`` and is the control case. Expected
+    after the fix: the title is updated through the marked attribute path
+    (``setAttrTx``/``setAttrTxVars``) or the view re-syncs on
+    ``vibe:langchange``.
+    """
+
+    OUTPUT_JS = WEB / "nova-output.js"
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.text = cls.OUTPUT_JS.read_text(encoding="utf-8")
+        cls.sync_source = _function_source(cls.text, "function syncContinue()")
+
+    def test_continue_title_is_marked_for_retranslation(self):
+        """Precondition: ``syncContinue`` in ``nova-output.js``. Action:
+        check how the title is written. Expected: a marked attribute
+        update (``setAttrTx``/``setAttrTxVars`` on ``title``) or a
+        ``vibe:langchange`` listener that re-syncs the button. Failure
+        today: only the direct ``continueButton.title = ...`` assignment,
+        which ``retranslateDOM`` cannot rewrite.
+        """
+        self.assertTrue(
+            self.sync_source,
+            "syncContinue not found in nova-output.js")
+        marked_attr = re.search(
+            r"setAttrTx\w*\(\s*continueButton\s*,\s*['\"]title['\"]",
+            self.sync_source) is not None
+        listener_at = self.text.find("vibe:langchange")
+        resync_on_switch = False
+        if listener_at >= 0:
+            listener_tail = self.text[listener_at:listener_at + 600]
+            resync_on_switch = (
+                "syncContinue" in listener_tail
+                or "syncControls" in listener_tail)
+        self.assertTrue(
+            marked_attr or resync_on_switch,
+            "continueButton.title is not marked for retranslation: a live "
+            "language switch cannot update it (syncContinue writes it "
+            "only via direct assignment)")
+
+    def test_continue_hint_and_titles_render_clean_in_both_languages(self):
+        """Precondition: the output module's registered texts. Action:
+        render the no-session and with-session titles and both hint
+        variants through ``tr()`` semantics in both languages, and check
+        the hint is written through the marked ``setTx`` path (control
+        case, already true). Expected: no foreign markers in either
+        state/language. Failure: a missing dictionary entry would leave
+        the German source (or the English text) in the other UI.
+        """
+        self.assertIn("setTx(continueHint", self.sync_source)
+        for lang in LANGS:
+            with self.subTest(lang=lang):
+                no_session = _tr(
+                    lang, "Keine Sitzung – Fortsetzen nicht möglich.")
+                self.assert_language(
+                    lang, "continue title without session", no_session)
+                with_session = _tr(lang, "Sitzung") + ": ses_123"
+                self.assert_language(
+                    lang, "continue title with session", with_session)
+                hint_with = _tr(
+                    lang, "Sendet ‚weiter‘ an die laufende Sitzung")
+                self.assert_language(
+                    lang, "continue hint with session", hint_with)
+                hint_without = _tr(
+                    lang, "Ohne Sitzung kann der Lauf nicht fortgesetzt werden.")
+                self.assert_language(
+                    lang, "continue hint without session", hint_without)
 
 
 if __name__ == "__main__":

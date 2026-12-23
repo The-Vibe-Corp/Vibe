@@ -1611,6 +1611,105 @@ class CliFlowTest(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertIn(COMPLETION_EN, output)
 
+    # --- GH-412 A: Sprache in ui.json übernehmen -------------------------
+    def _ui_json(self):
+        """Inhalt der ``ui.json`` im (Test-)Installationszustand."""
+        path = self.vibe / "_toolchain" / "ui.json"
+        if not path.is_file():
+            return None
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def test_lang_flag_de_saves_the_resolved_language_to_ui_json(self):
+        """Vorbedingung: frische Installation ohne ``ui.json``.
+        Aktion: Setup mit ``--lang de``. Erwartung: Der Installer schreibt
+        die aufgelöste Sprache nach ``<state>/ui.json`` (hier das
+        Installationsziel ``_toolchain``), sodass das Dashboard komplett
+        deutsch startet. Fehlerfall heute: ``ui.json`` fehlt und das
+        Dashboard fällt auf den englischen Standard zurück.
+        """
+        code, output, _ = self.run_main(
+            ["--yes", "--lang", "de", "--vibe", str(self.vibe)],
+            which=lambda name: "/fake/" + name,
+        )
+        self.assertEqual(code, 0, output)
+        self.assertEqual(
+            "de", (self._ui_json() or {}).get("language"),
+            "Der Installer hat die --lang-Sprache nicht in ui.json "
+            "gespeichert: " + repr(self._ui_json()))
+
+    def test_lang_from_the_environment_is_saved_to_ui_json(self):
+        """Vorbedingung: frische Installation ohne ``ui.json``, keine
+        ``--lang``-Angabe, aber deutsche Locale. Aktion: Setup nur mit
+        ``LANG=de_DE.UTF-8``. Erwartung: Die aufgelöste Sprache (nicht nur
+        ein ausdrückliches Flag) landet in ``ui.json``. Fehlerfall heute:
+        die Locale beeinflusst nur die Installer-Ausgabe, das Dashboard
+        startet englisch.
+        """
+        code, output, _ = self.run_main(
+            ["--yes", "--vibe", str(self.vibe)],
+            which=lambda name: "/fake/" + name,
+            environ_extra={"LANG": "de_DE.UTF-8"},
+        )
+        self.assertEqual(code, 0, output)
+        self.assertEqual(
+            "de", (self._ui_json() or {}).get("language"),
+            "Die aus der Locale aufgelöste Sprache steht nicht in "
+            "ui.json: " + repr(self._ui_json()))
+
+    def test_existing_ui_language_is_never_overwritten_by_the_installer(self):
+        """Vorbedingung: bestehende Installation mit ``ui.json``
+        (``language: en`` plus Password-Hash und Allowlist aus der
+        Dashboard-Nutzung). Aktion: Erneuter Setup mit ``--lang de``.
+        Erwartung: Die bestehende Nutzerwahl bleibt ``en`` und die
+        übrigen Felder (Passwort-Hash, Allowlist) sind unverändert
+        erhalten. Fehlerfall: der Installer überschreibt die vorhandene
+        Sprache oder löscht andere ``ui.json``-Felder.
+        """
+        code, output, _ = self.run_main(
+            ["--yes", "--lang", "en", "--vibe", str(self.vibe)],
+            which=lambda name: "/fake/" + name,
+        )
+        self.assertEqual(code, 0, output)
+        path = self.vibe / "_toolchain" / "ui.json"
+        self.assertTrue(path.is_file(), output)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        password_hash = {
+            "algo": "pbkdf2_sha256", "salt": "00ff", "hash": "aabb",
+            "iterations": 200000,
+        }
+        data.update({"password_hash": password_hash,
+                     "allowlist": ["127.0.0.1"]})
+        path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+        code, output, _ = self.run_main(
+            ["--yes", "--lang", "de", "--vibe", str(self.vibe)],
+            which=lambda name: "/fake/" + name,
+            interactive=False,
+        )
+        self.assertEqual(code, 0, output)
+        data = self._ui_json() or {}
+        self.assertEqual(
+            "en", data.get("language"),
+            "Der Installer hat eine vorhandene ui.json-Sprache "
+            "überschrieben: " + repr(data))
+        self.assertEqual(password_hash, data.get("password_hash"))
+        self.assertEqual(["127.0.0.1"], data.get("allowlist"))
+
+    def test_dry_run_with_lang_de_writes_no_ui_json(self):
+        """Vorbedingung: frische Installation. Aktion: Setup mit
+        ``--dry-run --lang de``. Erwartung: Die Vorschau schreibt nichts,
+        auch keine ``ui.json``. Fehlerfall: die Sprachübernahme läuft
+        schon vor dem Trockenlauf-Zweig und verändert die Installation.
+        """
+        code, output, _ = self.run_main(
+            ["--yes", "--dry-run", "--lang", "de", "--vibe", str(self.vibe)],
+            which=lambda name: "/fake/" + name,
+        )
+        self.assertEqual(code, 0, output)
+        self.assertIsNone(
+            self._ui_json(),
+            "Der Trockenlauf hat eine ui.json geschrieben")
+
     # --- GH-296 B: Workspace-Standard --------------------------------------
     def test_non_interactive_default_workspace_is_documented_path(self):
         code, output, _ = self.run_main(

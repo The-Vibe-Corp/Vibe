@@ -36,18 +36,20 @@ function nvpVerifyProblem(value) {
   var text = String(value == null ? '' : value).trim();
   if (!text) return tr('Der Prüfbefehl darf nicht leer sein.');
   if (text.indexOf('TODO') >= 0) {
-    return tr('Der Prüfbefehl enthält noch einen TODO-Platzhalter.');
+    return tr('Dieser Befehl prüft nichts (Platzhalter). Bitte einen echten Test- oder Build-Befehl eintragen.');
   }
   return '';
 }
 
 /* Wechselt in die Einstellungen, holt den Verifikationsbereich nach vorn und
-   öffnet den Editor der Quick-Prüfung. Die Sektion entsteht erst nach dem
-   asynchronen Laden der Projektdaten; deshalb wird begrenzt auf ihr
-   Erscheinen gewartet, statt einen festen Zeitpunkt anzunehmen. */
+   öffnet den Editor der gewünschten Stufe (ohne Angabe: Quick-Prüfung). Die
+   Sektion entsteht erst nach dem asynchronen Laden der Projektdaten; deshalb
+   wird begrenzt auf ihr Erscheinen gewartet, statt einen festen Zeitpunkt
+   anzunehmen. */
 var nvpVerifyGotoPending = false;
 
-function nvpVerifyGoto() {
+function nvpVerifyGoto(key) {
+  if (key !== 'quick' && key !== 'package' && key !== 'full') key = 'quick';
   if (nvpVerifyGotoPending) return;
   nvpVerifyGotoPending = true;
   var tab = document.querySelector("[data-nv-ptab='settings']");
@@ -71,7 +73,8 @@ function nvpVerifyGoto() {
     if (typeof section.scrollIntoView === 'function') {
       section.scrollIntoView({block: 'start'});
     }
-    var edit = section.querySelector("[data-nv-action='verify-edit']");
+    var edit = section.querySelector(
+      "[data-nv-action='verify-edit'][data-nv-verify-script='" + key + "']");
     if (edit && typeof edit.click === 'function') edit.click();
   }
 
@@ -341,18 +344,34 @@ function nvpVerifySection(name, token, data) {
       source: source === 'env' ? tr('aus den Einstellungen')
         : tr('aus Markerdatei {{marker}}', {marker: String(info.detected_marker || '-')})
     });
+  var placeholders = Array.isArray(info.placeholders) ? info.placeholders : [];
+  var firstPlaceholder = placeholders.length ? String(placeholders[0]) : '';
+  var placeholderAlert = el('div', {class: 'nv-callout',
+    'data-nv-verify-placeholder-alert': '', hidden: ''});
+  if (firstPlaceholder && NVP_VERIFY_META[firstPlaceholder]) {
+    placeholderAlert.append(
+      el('span', {}, tr('Dieser Befehl prüft nichts (Platzhalter). Bitte einen echten Test- oder Build-Befehl eintragen.')),
+      el('button', {class: 'nv-btn nv-compact', type: 'button',
+        'data-nv-action': 'verify-placeholder-goto',
+        on: {click: function () { nvpVerifyGoto(firstPlaceholder); }}},
+      tr('Zum Feld {{env}}', {env: NVP_VERIFY_META[firstPlaceholder].env})));
+    placeholderAlert.removeAttribute('hidden');
+  }
+  var packageFullPlaceholder = placeholders.indexOf('package') >= 0
+    || placeholders.indexOf('full') >= 0;
   var alertBox = el('div', {class: 'nv-callout', 'data-nv-verify-alert': '',
     hidden: ''},
   el('span', {}, tr('Paketprüfung fehlt: VERIFY_PACKAGE oder VERIFY_FULL muss einen echten Prüfbefehl enthalten.')),
   el('button', {class: 'nv-btn nv-compact', type: 'button',
-    'data-nv-action': 'verify-goto', on: {click: nvpVerifyGoto}}, tr('Zu den Prüfbefehlen')));
-  if (warning) alertBox.removeAttribute('hidden');
+    'data-nv-action': 'verify-goto', on: {click: function () { nvpVerifyGoto(); }}}, tr('Zu den Prüfbefehlen')));
+  if (warning && !packageFullPlaceholder) alertBox.removeAttribute('hidden');
   var rows = NVP_VERIFY_ORDER.map(function (key) {
     return nvpVerifyRow(name, token, key, info);
   });
   var children = [
     el('p', {class: 'nv-muted'}, tr('Die drei Prüfstufen laufen im Projektordner und enden bei Fehlern mit einem Exit-Code ungleich 0. Höhere Stufen rufen die niedrigeren auf.')),
     el('p', {class: 'nv-muted'}, typeText),
+    placeholderAlert,
     alertBox
   ];
   if (info.error) children.push(el('p', {class: 'nv-form-error'}, String(info.error)));
@@ -378,8 +397,9 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'TODO-Platzhalter': 'TODO placeholder',
       'fehlt': 'missing',
       'Der Prüfbefehl darf nicht leer sein.': 'The check command must not be empty.',
-      'Der Prüfbefehl enthält noch einen TODO-Platzhalter.':
-        'The check command still contains a TODO placeholder.',
+      'Dieser Befehl prüft nichts (Platzhalter). Bitte einen echten Test- oder Build-Befehl eintragen.':
+        'This command checks nothing (placeholder). Enter a real test or build command.',
+      'Zum Feld {{env}}': 'Go to field {{env}}',
       'Vorschlag aus dem Projekttyp übernommen; du kannst ihn bearbeiten oder verwerfen.':
         'Suggestion from the project type adopted; you can edit or discard it.',
       'Unbekannter Projekttyp: Es gibt keinen Vorschlag. Bitte den Befehl manuell eingeben.':
@@ -448,8 +468,9 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'TODO-Platzhalter': 'TODO-Platzhalter',
       'fehlt': 'fehlt',
       'Der Prüfbefehl darf nicht leer sein.': 'Der Prüfbefehl darf nicht leer sein.',
-      'Der Prüfbefehl enthält noch einen TODO-Platzhalter.':
-        'Der Prüfbefehl enthält noch einen TODO-Platzhalter.',
+      'Dieser Befehl prüft nichts (Platzhalter). Bitte einen echten Test- oder Build-Befehl eintragen.':
+        'Dieser Befehl prüft nichts (Platzhalter). Bitte einen echten Test- oder Build-Befehl eintragen.',
+      'Zum Feld {{env}}': 'Zum Feld {{env}}',
       'Vorschlag aus dem Projekttyp übernommen; du kannst ihn bearbeiten oder verwerfen.':
         'Vorschlag aus dem Projekttyp übernommen; du kannst ihn bearbeiten oder verwerfen.',
       'Unbekannter Projekttyp: Es gibt keinen Vorschlag. Bitte den Befehl manuell eingeben.':
