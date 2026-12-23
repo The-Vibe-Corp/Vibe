@@ -436,6 +436,28 @@ class EnglishTranslationCoverageTest(unittest.TestCase):
 class VerifyModuleGermanCoverageTest(unittest.TestCase):
     """Verify-scripts UI strings resolve in German mode."""
 
+    def test_placeholder_problem_sentence_has_german_and_english_entries(self):
+        """Precondition: the verify module's VIBE_I18N.extend block.
+        Action: look up the placeholder problem sentence in both maps.
+        Expected: the German source sentence is registered in ``de``
+        (non-empty, not the English text) and in ``en`` with a non-empty
+        English translation that names the placeholder. Failure: the
+        editor would still show the old TODO wording or fall back to the
+        other language for the placeholder problem.
+        """
+        en_entries, de_entries = _verify_extend_entries()
+        key = (
+            "Dieser Befehl prüft nichts (Platzhalter). "
+            "Bitte einen echten Test- oder Build-Befehl eintragen."
+        )
+        self.assertIn(key, en_entries)
+        self.assertIn(key, de_entries)
+        self.assertTrue(de_entries[key].strip())
+        self.assertTrue(en_entries[key].strip())
+        self.assertNotEqual(key, en_entries[key])
+        self.assertNotEqual(en_entries[key], de_entries[key])
+        self.assertIn("placeholder", en_entries[key])
+
     def test_every_verify_english_key_has_a_german_entry(self):
         """Precondition: the verify module's single VIBE_I18N.extend block.
         Action: compare the keys and values of that block's ``en`` and ``de``

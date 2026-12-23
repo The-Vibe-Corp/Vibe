@@ -51,9 +51,25 @@ without a static sidebar.
   suffices for state F/`ready`, and the model list stays in the payload. A
   freshly saved or selected vault key is `pending` and does not count as
   connected — the step stays in state D — until the key check returns `ok`
-  (`GH-339`, `GH-373`). The list is collapsed by default behind a visible
+  and `opencode auth list` reports the provider (`GH-339`, `GH-373`,
+  `GH-419`). The list is collapsed by default behind a visible
   *Modelle (optional)* toggle; provider and key management remain available in
   F (`GH-339`).
+- The OpenCode step separates a stored key from a reachable provider and a
+  model that really answers (`GH-420`). `GET /api/setup/opencode` reads
+  `<state>/provider_check.json` and `<state>/model_check.json` and exposes a
+  per-provider `check`/`reachable`, a per-model `check`/`provider_check`/
+  `provider_reachable`/`verified`, and `access.reachable`; `usable` stays the
+  eligibility flag. A connected provider without a record yields the
+  `provider_unchecked` hint, and the access status point stays *warn* while
+  no provider is reachable. `test_request` accepts an optional `model`
+  (unknown IDs answer `model_unknown`), stores a model check on every run and
+  a provider check only for `ok`, `auth_error`, and `subscription_expired`;
+  an expired OpenCode Go subscription classifies as `subscription_expired`.
+  The panel shows *Erreichbar*/*Nicht erreichbar*/*Nicht geprüft* next to
+  *Verbunden*, a check status beside *Nutzbar* in every model row, and a
+  *Modell prüfen* button that posts the consented mini request for that row;
+  the consent dialog names the checked model's provider and price warning.
 - The OpenCode write actions `add_key`, `select_key`, and `select_model`
   answer with a slim success payload (`ok`, `action`, `message`,
   `refresh: true`, plus their action extras) and no full GET state; the client
@@ -92,9 +108,10 @@ without a static sidebar.
   record schedules the same request once per pending state. The result is
   stored in `<state>/key_check.json` as `ok`, `rejected`, `unchecked`, or
   `pending` (still running, no verdict yet). For a matching record, the vault
-  provider counts as connected only for `ok`; without a matching record (no
-  record yet or a record for another key) the previous behavior stays
-  unchanged. A `rejected` key shows a warning in the setup panel and blocks
+  provider counts as connected only for `ok`; since `GH-419` connection itself
+  is derived from `opencode auth list`, so without a matching record (no
+  record yet or a record for another key) the auth-list report decides. A
+  `rejected` key shows a warning in the setup panel and blocks
   the provider guide card (`provider_key_rejected`); an `unchecked` or
   `pending` key shows *Nicht geprüft* / *Wird geprüft …* and leaves the guide
   card open (`provider_key_unchecked`) (`GH-373`).

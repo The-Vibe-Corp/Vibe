@@ -432,6 +432,44 @@ class StateDerivationTest(RegistryFixture):
             "Die Übersicht darf das Register nicht umschreiben",
         )
 
+    def test_overview_carries_run_error_class_without_changing_labels(self):
+        """Vorbedingung: fehlgeschlagener Lauf mit Fehlerklasse (hier
+        ``quota`` als bereits gültige Klasse) und zugehörige Session;
+        zusätzlich eine Session ohne Lauf.
+        Aktion: ``session_overview`` lesen.
+        Erwartung: Die Zeile trägt ``error_class`` additiv aus dem
+        Run-Record, während ``state``/``state_label`` und
+        ``effective_state``/``effective_state_label`` unverändert
+        ``failed``/„fehlgeschlagen“ bleiben; das Register wird nicht
+        umgeschrieben. Zeilen ohne (fehlerbehafteten) Lauf tragen keine
+        Klasse (leer oder fehlend). Fehlerfall: Die Oberfläche kann
+        failed+``verify`` an der Sitzungszeile nicht erkennen und zeigt
+        nur „fehlgeschlagen“ für eine integrierte Arbeit.
+        """
+        project = self.project()
+        self.module.RunRegistry(str(self.runtime)).start(
+            project=project, name="proj", key="proj", agent="vibe-agent",
+            session="vibe-proj", run_id="lauf-fehler", state="failed",
+            error_class="quota",
+        )
+        self.observe("ses_fehler", project=project, run_id="lauf-fehler", now=100)
+        self.observe("ses_ohne_lauf", project=project, run_id="", now=200)
+
+        overview = {entry["session"]: entry for entry in self.overview(project=project)}
+
+        entry = overview["ses_fehler"]
+        self.assertEqual("quota", entry.get("error_class"), entry)
+        self.assertEqual("failed", entry.get("state"), entry)
+        self.assertEqual("fehlgeschlagen", entry.get("state_label"), entry)
+        self.assertEqual("failed", entry.get("effective_state"), entry)
+        self.assertEqual("fehlgeschlagen", entry.get("effective_state_label"), entry)
+        self.assertFalse(overview["ses_ohne_lauf"].get("error_class"),
+                         overview["ses_ohne_lauf"])
+        self.assertEqual(
+            "quota",
+            self.module.RunRegistry(str(self.runtime)).get("lauf-fehler").get("error_class"),
+            "Die Übersicht darf das Register nicht umschreiben")
+
 
 class FilterTest(RegistryFixture):
     """AK1: Projektfilter (realpath) und Suchtext (case-insensitiv)."""

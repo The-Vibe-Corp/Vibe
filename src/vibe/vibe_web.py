@@ -3517,6 +3517,18 @@ class H(BaseHTTPRequestHandler):
         if vibe_demo.is_demo_project(name):
             return demo_refusal(vibe_demo.AGENT_MESSAGE)
         known(name)
+        scripts = vibe_verify_scripts.read_scripts(vibe.ppath(name))
+        placeholders = vibe_verify_scripts.placeholder_keys(scripts)
+        if placeholders:
+            key = vibe_verify_scripts.ENV_KEYS[placeholders[0]]
+            msg = (
+                key
+                + " (.vibe/project.env): "
+                + vibe_verify_scripts.PLACEHOLDER_MESSAGE_DE
+            )
+            return False, msg, {
+                "error": {"code": "verify_placeholder", "message": msg}
+            }
         try:
             configured = vibe.verify_command(name, "package") or vibe.verify_command(name, "full")
         except vibe_packages.VerifyConfigError:

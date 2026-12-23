@@ -3,7 +3,8 @@
 Die Prüfung deckt den Datenweg vom Läufer bis zur Oberfläche ab, ohne
 Modelle, tmux oder echte Agentenläufe zu starten:
 
-* ``vibe_runs`` kennt die sechs Klassen und speichert ``error_class``;
+* ``vibe_runs`` kennt die sieben Klassen (inkl. ``verify``) und speichert
+  ``error_class``;
 * ``vibe_tmux.run_state`` und ``/api/run-state`` geben Klasse und Hinweis
   zurück;
 * der Läufer zeichnet agenten- und signalbasierte Klassen auf und reicht sie
@@ -42,7 +43,13 @@ from vibe import vibe_tmux  # noqa: E402
 from tests.unit.test_results import ResultsFixture, ticket_record  # noqa: E402
 from tests.unit.test_web_routes import DashboardFixture  # noqa: E402
 
-CLASSES = {"auth", "quota", "network", "other", "signal", "opencode_version"}
+CLASSES = {"auth", "quota", "network", "other", "signal", "opencode_version",
+           "verify"}
+# GH-421 (Review-Minor 1): Die Reihenfolge ist Vertrag — ``verify`` steht in
+# Python- und JS-Klassenliste als letztes Element (JS-Seite pinnt
+# test_error_i18n bereits reihenfolgenempfindlich).
+CLASSES_ORDERED = ("auth", "quota", "network", "other", "signal",
+                   "opencode_version", "verify")
 
 _RUNNER_MODULE = None
 
@@ -75,14 +82,40 @@ class RunRegistryErrorClassTest(unittest.TestCase):
             project="/work/proj", name="proj", key="proj", agent="coder",
             session="vibe-proj", **extra)
 
-    def test_module_declares_exactly_the_six_stable_error_classes(self):
+    def test_module_declares_exactly_the_seven_stable_error_classes(self):
         """Vorbedingung: ``vibe_runs.py``. Aktion: ``ERROR_CLASSES`` lesen.
 
-        Erwartung: genau die sechs Klassen aus dem ticketvertrag. Fehlerfall:
-        ui und läufer reden über verschiedene Klassenräume.
+        Erwartung: genau die sieben Klassen aus dem Vertrag (inkl. ``verify``
+        für eine fehlgeschlagene Abschlussprüfung), und zwar in der
+        vertraglichen Reihenfolge mit ``verify`` als letztem Element wie in
+        der JS-Klassenliste. Fehlerfall:
+        ui und läufer reden über verschiedene Klassenräume oder Reihenfolgen.
         """
         self.assertEqual(CLASSES, set(vibe_runs.ERROR_CLASSES))
-        self.assertEqual(6, len(vibe_runs.ERROR_CLASSES))
+        self.assertEqual(7, len(vibe_runs.ERROR_CLASSES))
+        self.assertEqual(list(CLASSES_ORDERED), list(vibe_runs.ERROR_CLASSES))
+        self.assertEqual("verify", vibe_runs.ERROR_CLASSES[-1])
+
+    def test_verify_class_is_accepted_and_persisted_on_finish(self):
+        """Vorbedingung: leeres Register. Aktion: ``clean_error_class`` und
+        Abschluss mit ``error_class="verify"``.
+
+        Erwartung: ``verify`` wird akzeptiert und wie jede andere Klasse im
+        Datensatz gespeichert (inkl. Prüfgrund in ``error_detail``).
+        Fehlerfall: der Läufer kann eine fehlgeschlagene Abschlussprüfung
+        nicht als stabile Klasse registrieren und die Oberfläche zeigt nur
+        „fehlgeschlagen“ ohne Ursache.
+        """
+        self.assertEqual("verify", vibe_runs.clean_error_class("verify"))
+        record = self.start()
+        done = self.registry.finish(
+            record["id"], exit_code=3, state="failed",
+            error_class="verify",
+            error_detail="VERIFY_FULL ist nur ein Platzhalter (TODO)")
+        self.assertEqual("verify", done["error_class"])
+        self.assertEqual("verify", self.registry.get(record["id"])["error_class"])
+        self.assertIn("VERIFY_FULL",
+                      self.registry.get(record["id"]).get("error_detail") or "")
 
     def test_start_stores_the_error_class(self):
         """Vorbedingung: leeres Register. Aktion: Start mit ``error_class``.
