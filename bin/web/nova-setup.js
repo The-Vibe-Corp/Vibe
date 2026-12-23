@@ -128,6 +128,7 @@ var NV_OPENCODE_ERRORS = {
   invalid_model: 'Ungültiges Modell.',
   model_not_usable: 'Das Modell ist nicht nutzbar.',
   model_missing: 'Kein Modell gewählt.',
+  not_connected: 'Anbieter ist nicht verbunden.',
   harness_error: 'Der aktive Harness ist ungültig.'
 };
 
@@ -1864,6 +1865,11 @@ NV.views.setup = function setup(context, token) {
         openCodeTestResultText(feedback.result)));
     } else if (feedback.kind === 'key') {
       nodes.push(el('p', {class: 'nv-opencode-result'}, feedback.message));
+      if (feedback.warning) {
+        nodes.push(el('p', {class: 'nv-opencode-note',
+          'data-nv-opencode-sync-warning': '', role: 'status'},
+          feedback.warning));
+      }
     }
     var original = openCodeOriginal(feedback.kind, feedback.output);
     if (original) nodes.push(original);
@@ -2400,6 +2406,21 @@ NV.views.setup = function setup(context, token) {
     return true;
   }
 
+  /* GH-419: Eine Testanfrage ist nur möglich, wenn ein Modell gewählt und
+     dessen Zeile nutzbar ist. Sonst bleibt der Zustimmungsdialog zu und der
+     Grund erscheint in der bestehenden Rückmeldung. */
+  function openCodeTestRequestBlockReason(data) {
+    var selectedModel = String((data && data.model && data.model.selected) || '');
+    if (!selectedModel) return tr(NV_OPENCODE_ERRORS.model_missing);
+    var models = Array.isArray(data && data.models) ? data.models : [];
+    for (var index = 0; index < models.length; index += 1) {
+      var model = models[index];
+      if (!model || String(model.id || '') !== selectedModel) continue;
+      return model.usable ? '' : openCodeReasonText(model);
+    }
+    return tr(NV_OPENCODE_REASONS.model_unavailable);
+  }
+
   function openCodeTestConsent(data) {
     var body = [el('p', {}, tr('Diese Anfrage geht an {{provider}} und kann Kosten verursachen.',
       {provider: openCodeTestProvider(data)}))];
@@ -2550,6 +2571,13 @@ NV.views.setup = function setup(context, token) {
         el('button', {class: 'nv-btn', type: 'button',
           'data-nv-opencode-test-request': '',
           on: {click: function () {
+            var blocked = openCodeTestRequestBlockReason(data);
+            if (blocked) {
+              testConsentOpen = false;
+              opencodeFeedback = {kind: 'error', message: blocked};
+              renderOpenCodePanel();
+              return;
+            }
             testConsentOpen = true;
             renderOpenCodePanel();
           }}}, tr('Testanfrage senden'))
@@ -2747,19 +2775,22 @@ NV.views.setup = function setup(context, token) {
        Ladezeile sichtbar bleibt. Die Erfolgsmeldung ist bereits gerendert.
        Wurde der Leseversuch wegen eines laufenden Ladevorgangs übersprungen,
        wird nach dessen Ende genau einmal erneut gelesen; die Ladezeile
-       verschwindet erst nach dem frischen Zustand. */
+       verschwindet erst nach dem frischen Zustand.
+       GH-419: Läuft daneben noch die Schlüsselprüfung, bleibt die Ladezeile
+       bis zu deren Abschluss stehen; sie deckt den ganzen Speichern- und
+       Prüfzyklus ab. */
     opencodeModelsLoading = true;
     if (selected === 'opencode') renderOpenCodePanel();
+    function finish() {
+      if (!keyCheckActive) opencodeModelsLoading = false;
+      if (!NV.stale(token) && selected === 'opencode') renderOpenCodePanel();
+    }
     loadOpenCode({render: false}).then(function (fetched) {
       if (fetched) {
-        opencodeModelsLoading = false;
-        if (!NV.stale(token) && selected === 'opencode') renderOpenCodePanel();
+        finish();
         return;
       }
-      loadOpenCode({render: false}).then(function () {
-        opencodeModelsLoading = false;
-        if (!NV.stale(token) && selected === 'opencode') renderOpenCodePanel();
-      });
+      loadOpenCode({render: false}).then(finish);
     });
   }
 
@@ -2818,23 +2849,39 @@ NV.views.setup = function setup(context, token) {
     try {
       if (NV.stale(token)) return null;
       var answer = await openCodePost({action: 'check_key', consent: true});
-      if (!answer || NV.stale(token)) return null;
+      if (!answer || NV.stale(token)) {
+        opencodeModelsLoading = false;
+        if (!NV.stale(token) && selected === 'opencode') renderOpenCodePanel();
+        return null;
+      }
       var result = openCodeCheckResult(answer);
+      /* GH-419: Eine Warnung aus dem vorangegangenen Speichern/ Auswählen
+         bleibt neben dem Prüfergebnis sichtbar; sonst verdeckt die
+         automatische Prüfung den Sync-Fehler sofort. */
+      var keyWarning = opencodeFeedback && opencodeFeedback.kind === 'key'
+        ? (opencodeFeedback.warning || '') : '';
       if (result === 'ok') {
-        opencodeFeedback = {kind: 'key',
+        /* GH-419: Der bestandene Schlüsselprüfung bestätigt den verbundenen
+           Anbieter; die Karte gilt sofort als erledigt, bevor der langsame
+           Guide-Nachladevorgang den bestätigten Zustand einholt. */
+        markProviderGuideDone();
+        opencodeFeedback = {kind: 'key', warning: keyWarning,
           message: tr('Der Schlüssel wurde geprüft und ist gültig.')};
       } else if (result === 'rejected') {
-        opencodeFeedback = {kind: 'key',
+        opencodeFeedback = {kind: 'key', warning: keyWarning,
           message: tr('Der Schlüssel wurde abgelehnt.')};
       } else if (result === 'unchecked') {
-        opencodeFeedback = {kind: 'key',
+        opencodeFeedback = {kind: 'key', warning: keyWarning,
           message: tr('Der Schlüssel konnte nicht geprüft werden.')};
       } else if (answer.message) {
-        opencodeFeedback = {kind: 'key', message: bt(String(answer.message))};
+        opencodeFeedback = {kind: 'key', warning: keyWarning,
+          message: bt(String(answer.message))};
       }
       await refreshAfterKeyCheck();
       return answer;
     } catch (error) {
+      opencodeModelsLoading = false;
+      if (!NV.stale(token) && selected === 'opencode') renderOpenCodePanel();
       return null;
     } finally {
       keyCheckActive = false;
@@ -2861,6 +2908,13 @@ NV.views.setup = function setup(context, token) {
   async function openCodePost(body) {
     if (opencodeBusy || NV.stale(token)) return null;
     opencodeBusy = true;
+    var keyWrite = !!body
+      && (body.action === 'add_key' || body.action === 'select_key');
+    /* GH-419: Schon der Schreib-POST synchronisiert den Schlüssel und
+       frischt die Modellliste auf. Die Ladezeile begleitet deshalb den
+       gesamten Speichern-Nachladen-Zyklus und nicht erst das anschließende
+       GET; bei Fehlern wird sie wieder entfernt. */
+    if (keyWrite) opencodeModelsLoading = true;
     /* GH-336: Sofort sichtbar machen, dass der Klick angekommen ist; der
        vorhandene Auslöser bleibt dabei stehen und wird deaktiviert. */
     if (selected === 'opencode') renderOpenCodePanel();
@@ -2868,6 +2922,7 @@ NV.views.setup = function setup(context, token) {
       var answer = await api('/api/setup/opencode', body);
       if (NV.stale(token)) return null;
       if (!answer || answer.ok === false) {
+        if (keyWrite) opencodeModelsLoading = false;
         opencodeFeedback = {kind: 'error',
           action: (body && body.action) || 'install',
           message: openCodeErrorMessage(answer),
@@ -2896,6 +2951,7 @@ NV.views.setup = function setup(context, token) {
       if (guideRefreshActions[action]) refreshGuidesAfterOpenCodeChange();
       return answer;
     } catch (error) {
+      if (keyWrite) opencodeModelsLoading = false;
       if (NV.stale(token) || (error && error.status === 403)) return null;
       opencodeFeedback = {kind: 'error',
         message: tr('Die Aktion ist fehlgeschlagen: {{message}}',
@@ -2931,6 +2987,15 @@ NV.views.setup = function setup(context, token) {
     if (selected === 'opencode') renderOpenCodePanel();
   }
 
+  function openCodeSyncWarning(answer) {
+    var sync = answer && answer.sync && typeof answer.sync === 'object'
+      ? answer.sync : null;
+    if (!sync || sync.ok !== false) return '';
+    var message = String(sync.message || '').trim();
+    return message ? bt(message)
+      : tr('OpenCode hat den Schlüssel nicht übernommen.');
+  }
+
   async function addOpenCodeKey(input) {
     if (!opencode || !opencode.vault || !opencode.vault.available) {
       toast(tr('Kein Tresorschlüssel verfügbar.'));
@@ -2950,12 +3015,16 @@ NV.views.setup = function setup(context, token) {
     var answer = await openCodePost({action: 'add_key', provider: provider,
       secret: secret});
     if (!answer) return;
-    keyDraft = '';
-    if (input) input.value = '';
+    /* GH-419: Ein während des POST neu eingetippter Schlüssel eines anderen
+       Anbieters darf durch die Antwort nicht geleert werden. */
+    if (keyDraft === secret) keyDraft = '';
+    if (input && input.value === secret) input.value = '';
     markProviderGuideDone();
-    opencodeFeedback = {kind: 'key', message: tr('Schlüssel gespeichert.')};
+    var syncWarning = openCodeSyncWarning(answer);
+    opencodeFeedback = {kind: 'key', message: tr('Schlüssel gespeichert.'),
+      warning: syncWarning};
     if (selected === 'opencode') renderOpenCodePanel();
-    toast(tr('Schlüssel gespeichert.'));
+    toast(syncWarning || tr('Schlüssel gespeichert.'));
     if (answer.refresh) openCodeRefreshAfterWrite();
     keyCheckAttempted = '__direct__';
     requestKeyCheck();
@@ -2976,9 +3045,11 @@ NV.views.setup = function setup(context, token) {
     var answer = await openCodePost({action: 'select_key', name: name});
     if (!answer) return;
     markProviderGuideDone();
-    opencodeFeedback = {kind: 'key', message: tr('Schlüssel ausgewählt.')};
+    var syncWarning = openCodeSyncWarning(answer);
+    opencodeFeedback = {kind: 'key', message: tr('Schlüssel ausgewählt.'),
+      warning: syncWarning};
     if (selected === 'opencode') renderOpenCodePanel();
-    toast(tr('Schlüssel ausgewählt.'));
+    toast(syncWarning || tr('Schlüssel ausgewählt.'));
     if (answer.refresh) openCodeRefreshAfterWrite();
     keyCheckAttempted = '__direct__';
     requestKeyCheck();
@@ -5177,6 +5248,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Wähle zuerst ein Modell und klicke dann auf „Vibe-Agent anlegen“. Als zentraler Agent plant, koordiniert und prüft er alle Projekte und kann ohne Modell nicht arbeiten. Sein Modell gilt als Standard, solange ein Projekt oder Team nichts anderes vorgibt.': 'First choose a model, then create the vibe agent. As the central agent it plans, coordinates, and checks all projects and cannot work without a model. Its model is the default unless a project or team overrides it.',
       'Schlüssel gespeichert.': 'Key saved.',
       'Schlüssel ausgewählt.': 'Key selected.',
+      'OpenCode hat den Schlüssel nicht übernommen.': 'OpenCode did not register the key.',
       'Unbekannter Anbieter.': 'Unknown provider.',
       'Der API-Schlüssel darf nicht leer sein.': 'The API key must not be empty.',
       'Kein Tresorschlüssel verfügbar.': 'No vault key available.',
@@ -5600,6 +5672,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Wähle zuerst ein Modell und klicke dann auf „Vibe-Agent anlegen“. Als zentraler Agent plant, koordiniert und prüft er alle Projekte und kann ohne Modell nicht arbeiten. Sein Modell gilt als Standard, solange ein Projekt oder Team nichts anderes vorgibt.': 'Wähle zuerst ein Modell und klicke dann auf „Vibe-Agent anlegen“. Als zentraler Agent plant, koordiniert und prüft er alle Projekte und kann ohne Modell nicht arbeiten. Sein Modell gilt als Standard, solange ein Projekt oder Team nichts anderes vorgibt.',
       'Schlüssel gespeichert.': 'Schlüssel gespeichert.',
       'Schlüssel ausgewählt.': 'Schlüssel ausgewählt.',
+      'OpenCode hat den Schlüssel nicht übernommen.': 'OpenCode hat den Schlüssel nicht übernommen.',
       'Unbekannter Anbieter.': 'Unbekannter Anbieter.',
       'Der API-Schlüssel darf nicht leer sein.': 'Der API-Schlüssel darf nicht leer sein.',
       'Kein Tresorschlüssel verfügbar.': 'Kein Tresorschlüssel verfügbar.',
