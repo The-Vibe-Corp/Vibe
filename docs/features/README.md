@@ -26,6 +26,7 @@ Living documentation: [Projects and development directories](current/projects.md
 - [F2.md](F2.md) — edit feedback and control output
 - [F9.md](F9.md) — project assistant for new-project setup
 - [V-008.md](V-008.md) — regression coverage for project administration and templates
+- [GH-415.md](GH-415.md) — development folder rule and example in errors; a root that is itself a repository counts as a project
 
 ### Work packages, feedback, and ticket store
 
@@ -67,6 +68,7 @@ Living documentation: [Runner and package flow](current/runner.md)
 - [GH-238.md](GH-238.md) — opencode health checks use an HTTP client instead of curl
 - [GH-239.md](GH-239.md) — configuration loading, merging and validation split into testable functions
 - [GH-355.md](GH-355.md) — install-relative Android acceptance hash and visible pre-loop aborts
+- [GH-421.md](GH-421.md) — consistent end state after a failed final verification: check failed, work integrated
 - [V-022.md](V-022.md) — git order as general project rule
 - [V-023.md](V-023.md) — completion gate recognizes already merged packages
 - [V-027.md](V-027.md) — explicit global limit behavior
@@ -149,6 +151,7 @@ Living documentation: [Verification and checks](current/verification.md)
 - [GH-46.md](GH-46.md) — fix new testing logic
 - [GH-80.md](GH-80.md) — integration branch test regression failure
 - [GH-416.md](GH-416.md) — clearer missing-template hint with adjacent jump button for projects without a check template
+- [GH-422.md](GH-422.md) — reject TODO placeholders as check commands with a direct link to the field
 - [V-001.md](V-001.md) — capture and secure unchanged inventory
 - [V-002.md](V-002.md) — secure development and test environment
 - [verify-tmux-isolation.md](verify-tmux-isolation.md) — verification leaves caller's tmux server untouched
@@ -184,6 +187,7 @@ Living documentation: [Installation, update, and release](current/install-releas
 - [B5-systemcheck-paketbefehle.md](B5-systemcheck-paketbefehle.md) — system-check package commands come from a per-check mapping
 - [F6.md](F6.md) — universal setup process
 - [GH-334.md](GH-334.md) — opencode and npm tools install without sudo
+- [GH-413.md](GH-413.md) — clone names dev branch, headless/remote VM access, token and password recovery
 - [REPO-CLEANUP-GITHUB.md](REPO-CLEANUP-GITHUB.md) — clean repository for GitHub publication
 - [V-006.md](V-006.md) — separate source, install, runtime paths
 - [V-017.md](V-017.md) — production-ready Bazzite starter
@@ -241,6 +245,8 @@ Living documentation: [Dashboard UI shell](current/ui-shell.md)
 - [GH-383.md](GH-383.md) — clearer labels: Home hit count only while searching, explained Pi status, optional checks not shown as FAIL, Vibe agent step without form once done
 - [GH-408.md](GH-408.md) — OpenCode decision aid, visible wait confirmation, missing-step jump list, missing Vibe agent dialog
 - [GH-410.md](GH-410.md) — demo tour ends on the last stop with a labelled finish button
+- [GH-412.md](GH-412.md) — installer language reaches the dashboard and messages, toasts and stored notifications follow the UI language
+- [GH-420.md](GH-420.md) — provider and model reachability checks: connected and usable no longer imply a working model
 
 ### Cross-cutting and internal work
 

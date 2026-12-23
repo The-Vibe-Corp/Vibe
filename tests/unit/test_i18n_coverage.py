@@ -30,6 +30,15 @@ value must not be empty, and where ``en`` contains a real English translation
 (``en[key] != key``) the ``de`` value must not be that English text. German
 rewording is allowed; only English leakage and empty values are rejected.
 
+German coverage of the central dictionaries
+(``CentralGermanDictionaryCoverageTest``): the same contract for the merged
+central dictionaries ``bin/web/i18n-en-1.js``/``i18n-en-2.js`` versus
+``bin/web/i18n-de-1.js``/``i18n-de-2.js``. The module ``extend`` blocks are
+out of scope here (the verify block has its own test above); only the central
+dictionaries are compared, key for key, so a missing central ``de`` entry --
+which makes ``t()`` fall back to the English text in German mode -- cannot
+slip through.
+
 Call: python3 -m unittest tests.unit.test_i18n_coverage -v
 """
 
@@ -222,6 +231,31 @@ def _set_attr_tx_keys():
                 key = _unescape_js_string(literal.group(1), literal.group(2))
                 used.setdefault(key, set()).add("%s:%d" % (path.name, line))
     return used
+
+
+def _central_dictionary_entries():
+    """Return the merged central ``en`` and ``de`` dictionaries.
+
+    Only the four central dictionary modules are parsed (``en1``/``en2`` in
+    ``i18n-en-1.js``/``i18n-en-2.js``, ``de1``/``de2`` in ``i18n-de-1.js``/
+    ``i18n-de-2.js``), so module ``extend`` blocks cannot satisfy or break
+    this check.
+    """
+    entries = {}
+    for lang, names in (
+        ("en", (("i18n-en-1.js", "en1"), ("i18n-en-2.js", "en2"))),
+        ("de", (("i18n-de-1.js", "de1"), ("i18n-de-2.js", "de2"))),
+    ):
+        merged = {}
+        for name, variable in names:
+            text = (WEB / name).read_text(encoding="utf-8")
+            marker = re.search(r"\b" + variable + r"\s*=\s*\{", text)
+            if marker is None:
+                continue
+            for key, value in _pairs(_object_after(text, marker.start())):
+                merged[key] = value
+        entries[lang] = merged
+    return entries["en"], entries["de"]
 
 
 VERIFY_MODULE = "nova-project-verify.js"
@@ -436,6 +470,28 @@ class EnglishTranslationCoverageTest(unittest.TestCase):
 class VerifyModuleGermanCoverageTest(unittest.TestCase):
     """Verify-scripts UI strings resolve in German mode."""
 
+    def test_placeholder_problem_sentence_has_german_and_english_entries(self):
+        """Precondition: the verify module's VIBE_I18N.extend block.
+        Action: look up the placeholder problem sentence in both maps.
+        Expected: the German source sentence is registered in ``de``
+        (non-empty, not the English text) and in ``en`` with a non-empty
+        English translation that names the placeholder. Failure: the
+        editor would still show the old TODO wording or fall back to the
+        other language for the placeholder problem.
+        """
+        en_entries, de_entries = _verify_extend_entries()
+        key = (
+            "Dieser Befehl prüft nichts (Platzhalter). "
+            "Bitte einen echten Test- oder Build-Befehl eintragen."
+        )
+        self.assertIn(key, en_entries)
+        self.assertIn(key, de_entries)
+        self.assertTrue(de_entries[key].strip())
+        self.assertTrue(en_entries[key].strip())
+        self.assertNotEqual(key, en_entries[key])
+        self.assertNotEqual(en_entries[key], de_entries[key])
+        self.assertIn("placeholder", en_entries[key])
+
     def test_every_verify_english_key_has_a_german_entry(self):
         """Precondition: the verify module's single VIBE_I18N.extend block.
         Action: compare the keys and values of that block's ``en`` and ``de``
@@ -512,6 +568,99 @@ class VerifyModuleGermanCoverageTest(unittest.TestCase):
         self.assertNotEqual(
             new_key, en_entries[new_key],
             "English template-hint is still the German key text")
+
+
+class CentralGermanDictionaryCoverageTest(unittest.TestCase):
+    """Central dictionary strings resolve in German mode (no English fallback)."""
+
+    # The strings reported in the mixed-language dashboard: the German source
+    # key and the (already registered) English text. In German mode each key
+    # must render as the German source itself, never as the English text.
+    REPORTED_STRINGS = {
+        "Angeheftet": "Pinned",
+        "Angeheftete Agenten": "Pinned agents",
+        "Erledigte anzeigen": "Show done",
+        "Nur geänderte Felder werden gespeichert.": "Only changed fields are saved.",
+        "Änderungen speichern": "Save changes",
+        "Projektzuordnungen": "Project assignments",
+        "Projektzuordnungen werden beim Aufklappen geladen":
+            "Project assignments are loaded when expanded",
+    }
+
+    def test_every_central_english_key_has_a_german_entry(self):
+        """Precondition: the central dictionaries i18n-en-1/2.js and
+        i18n-de-1/2.js. Action: compare the merged central key sets and
+        values. Expected: every central English key also has a German entry
+        (identity entries for terms spelled the same in both languages are
+        fine), no value is empty, the ``{{...}}`` placeholders match, and a
+        German value is never the English text of a real translation.
+        Failure: a dashboard string falls back to English in German mode
+        (``t()`` in ``bin/web/i18n-core.js`` uses the English dictionary as
+        its fallback), renders empty, or loses a placeholder.
+        """
+        en_entries, de_entries = _central_dictionary_entries()
+        self.assertGreater(
+            len(en_entries), 1000,
+            "central English dictionary not found or suspiciously small",
+        )
+        self.assertGreater(
+            len(de_entries), 1000,
+            "central German dictionary not found or suspiciously small",
+        )
+        missing = [key for key in en_entries if key not in de_entries]
+        self.assertEqual(
+            [], missing,
+            "central strings without a German entry "
+            "(German mode falls back to English):\n" + "\n".join(sorted(missing)),
+        )
+        empty = [key for key in en_entries if not de_entries[key].strip()]
+        self.assertEqual(
+            [], empty,
+            "central strings with an empty German value:\n" + "\n".join(empty),
+        )
+        mismatched = [
+            "%s: en=%s, de=%s" % (
+                key,
+                sorted(PLACEHOLDER_RE.findall(en_entries[key])),
+                sorted(PLACEHOLDER_RE.findall(de_entries[key])),
+            )
+            for key in sorted(en_entries)
+            if sorted(PLACEHOLDER_RE.findall(en_entries[key]))
+            != sorted(PLACEHOLDER_RE.findall(de_entries[key]))
+        ]
+        self.assertEqual(
+            [], mismatched,
+            "central placeholders differ between en and de:\n"
+            + "\n".join(mismatched),
+        )
+        english = [
+            "%r: de=%r, en=%r" % (key, de_entries[key], en_entries[key])
+            for key in sorted(en_entries)
+            if en_entries[key] != key and de_entries[key] == en_entries[key]
+        ]
+        self.assertEqual(
+            [], english,
+            "central German values equal to the English text:\n"
+            + "\n".join(english),
+        )
+
+    def test_reported_strings_render_in_german_in_german_mode(self):
+        """Precondition: the central dictionaries. Action: look up the
+        reported dashboard strings (``Angeheftet``, ``Erledigte anzeigen``,
+        ``Nur geänderte Felder werden gespeichert.``, ``Änderungen
+        speichern``, ``Projektzuordnungen``) in both central dictionaries.
+        Expected: the English entry keeps its contracted English text
+        (``Pinned``, ``Show done``, ...) and the German entry is the German
+        source text itself, so German mode shows German. Failure: the
+        German entry is missing and German mode shows ``Pinned``,
+        ``Show done (0)``, ``Only changed fields are saved.``,
+        ``Save changes`` or ``Project assignments``.
+        """
+        en_entries, de_entries = _central_dictionary_entries()
+        for key, english in self.REPORTED_STRINGS.items():
+            with self.subTest(key=key):
+                self.assertEqual(english, en_entries.get(key))
+                self.assertEqual(key, de_entries.get(key))
 
 
 if __name__ == "__main__":
