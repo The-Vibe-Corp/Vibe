@@ -240,6 +240,7 @@ Living documentation: [Dashboard UI shell](current/ui-shell.md)
 - [GH-383.md](GH-383.md) — clearer labels: Home hit count only while searching, explained Pi status, optional checks not shown as FAIL, Vibe agent step without form once done
 - [GH-408.md](GH-408.md) — OpenCode decision aid, visible wait confirmation, missing-step jump list, missing Vibe agent dialog
 - [GH-410.md](GH-410.md) — demo tour ends on the last stop with a labelled finish button
+- [GH-420.md](GH-420.md) — provider and model reachability checks: connected and usable no longer imply a working model
 
 ### Cross-cutting and internal work
 

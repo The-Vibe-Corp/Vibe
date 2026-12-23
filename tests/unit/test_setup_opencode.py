@@ -93,6 +93,66 @@ def _read_check_file(paths):
     return json.loads(target.read_text(encoding="utf-8"))
 
 
+PROVIDER_CHECK_FILE = "provider_check.json"
+MODEL_CHECK_FILE = "model_check.json"
+CHECK_AT = "2026-12-18T10:00:00+00:00"
+
+
+def _provider_check_record(provider="opencode", result="ok", reason="",
+                           error="", model="", checked_at=CHECK_AT):
+    """Ein Anbieter-Prüfdatensatz im Datei-/Payloadformat."""
+    return {
+        "schema": 1,
+        "provider": provider,
+        "result": result,
+        "reason": reason,
+        "error": error,
+        "model": model,
+        "checked_at": checked_at,
+    }
+
+
+def _model_check_record(model=FREE_MODEL, result="ok", reason="",
+                        error="", checked_at=CHECK_AT):
+    """Ein Modell-Prüfdatensatz im Datei-/Payloadformat."""
+    return {
+        "schema": 1,
+        "model": model,
+        "result": result,
+        "reason": reason,
+        "error": error,
+        "checked_at": checked_at,
+    }
+
+
+def _write_checks_file(paths, filename, key, records):
+    """Schreibt eine Prüfsammlung (``{"schema": 1, key: {...}}``, 0600)."""
+    target = Path(paths.state) / filename
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps({"schema": 1, key: records}, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    target.chmod(0o600)
+    return target
+
+
+def _write_provider_checks(paths, records):
+    return _write_checks_file(paths, PROVIDER_CHECK_FILE, "providers", records)
+
+
+def _write_model_checks(paths, records):
+    return _write_checks_file(paths, MODEL_CHECK_FILE, "models", records)
+
+
+def _read_checks_file(paths, filename):
+    """Liest eine Prüfsammlungs-Datei als Dict (oder ``None``)."""
+    target = Path(paths.state) / filename
+    if not target.exists():
+        return None
+    return json.loads(target.read_text(encoding="utf-8"))
+
+
 class AuthResult(dict):
     """Attrappen-Ergebnis der Anmeldeliste im Layer-Format."""
 
@@ -594,6 +654,13 @@ class ProbeStateTest(OpencodeFixture):
         known = {entry["id"]: entry for entry in result["access"]["providers"]}
         self.assertIn("opencode", known)
         self.assertFalse(known["opencode"]["connected"])
+        # GH-420: Kein verbundener Anbieter → auch kein Ungeprüft-Hinweis
+        # und kein erreichbarer Anbieter; der Hinweis gilt nur, wenn ein
+        # verbundener Anbieter ohne Check-Datensatz bleibt.
+        self.assertFalse(result["access"]["reachable"])
+        self.assertNotIn("provider_unchecked", result["hints"])
+        self.assertIsNone(known["opencode"]["check"])
+        self.assertFalse(known["opencode"]["reachable"])
 
     def test_filled_auth_list_connects_the_provider_and_adds_oauth_hint(self):
         """Vorbedingung: Anmeldeliste enthält einen Anbieter."""
@@ -602,6 +669,17 @@ class ProbeStateTest(OpencodeFixture):
         self.assertTrue(result["access"]["connected"])
         self.assertEqual("opencode", result["access"]["source"])
         self.assertIn("oauth_sandbox", result["hints"])
+        # GH-420: Angemeldet/verbunden ist nicht geprüft. Ohne eine echte
+        # Mini-Anfrage ist kein Anbieter erreichbar, und der Hinweis
+        # ``provider_unchecked`` muss den Unterschied offenlegen.
+        self.assertFalse(result["access"]["reachable"])
+        self.assertIn("provider_unchecked", result["hints"])
+        row = {entry["id"]: entry for entry in result["access"]["providers"]}[
+            "opencode"
+        ]
+        self.assertTrue(row["connected"])
+        self.assertFalse(row["reachable"])
+        self.assertIsNone(row["check"])
 
     def test_selected_vault_entry_without_opencode_registration_is_not_connected(self):
         """GH-419: Ein Tresorschlüssel allein verbindet nicht mehr.
@@ -627,6 +705,10 @@ class ProbeStateTest(OpencodeFixture):
         self.assertFalse(known["opencode"]["connected"])
         self.assertEqual("opencode", result["vault"]["selected"]["name"])
         self.assertNotIn("oauth_sandbox", result["hints"])
+        # GH-420: Ohne verbundenen Anbieter gibt es auch keinen
+        # Erreichbarkeits-Nachweis – der Hinweis provider_unchecked
+        # entfällt (abgedeckt in test_empty_auth_list_has_no_connected_provider).
+        self.assertFalse(result["access"]["reachable"])
 
     def test_missing_vault_key_is_explained_instead_of_aborting(self):
         """Vorbedingung: kein OS-Keyring und keine Umgebungsvariable."""
@@ -712,6 +794,18 @@ class ModelStateTest(OpencodeFixture):
         self.assertFalse(rows[FOREIGN_MODEL]["usable"])
         self.assertFalse(rows[FOREIGN_MODEL]["provider_connected"])
         self.assertTrue(rows[FOREIGN_MODEL]["reason"])
+        # GH-420 (Kern des Tickets): ``usable`` bleibt die Berechtigung
+        # (Eligibility) und ändert sich nicht – aber ein verbundenes
+        # Provider-Faktum allein macht das Modell nicht ``verified``.
+        # Ohne je gelaufene Mini-Anfrage ist es ungeprüft, nicht nutzbar.
+        self.assertFalse(rows[FREE_MODEL]["verified"])
+        self.assertFalse(rows[FREE_MODEL]["provider_reachable"])
+        self.assertIsNone(rows[FREE_MODEL]["check"])
+        self.assertIsNone(rows[FREE_MODEL]["provider_check"])
+        self.assertFalse(rows[FOREIGN_MODEL]["verified"])
+        self.assertFalse(rows[FOREIGN_MODEL]["provider_reachable"])
+        self.assertIsNone(rows[FOREIGN_MODEL]["check"])
+        self.assertIsNone(rows[FOREIGN_MODEL]["provider_check"])
 
     def test_unknown_price_and_data_terms_stay_unbekannt(self):
         """Vorbedingung: Katalog nennt weder Preis noch Datenbedingungen."""
@@ -2311,6 +2405,22 @@ class KeyCheckGatingTest(OpencodeFixture):
                 for field in ("schema", "name", "provider", "result", "reason",
                               "checked_at"):
                     self.assertEqual(record[field], check[field], field)
+                # GH-420: Die Schlüsselprüfung wird auf die Anbieterzeile
+                # abgebildet (``rejected`` -> ``failed``, ``unchecked`` ->
+                # ``unchecked``); ``pending`` ist noch kein Urteil (``None``).
+                # ``connected`` bleibt durch GH-373 gesperrt, ``reachable``
+                # ist in allen drei Fällen falsch.
+                self.assertFalse(result["access"]["reachable"], result_value)
+                mapped = {"rejected": "failed", "unchecked": "unchecked",
+                          "pending": None}[result_value]
+                row_check = self.provider_row(result)["check"]
+                if mapped is None:
+                    self.assertIsNone(row_check, result_value)
+                else:
+                    self.assertEqual(mapped, row_check["result"], result_value)
+                    self.assertEqual(reason, row_check["reason"], result_value)
+                self.assertFalse(
+                    self.provider_row(result)["reachable"], result_value)
 
     def test_ok_record_connects_the_vault_provider(self):
         """``ok`` plus Anmeldemeldung → Zustand F und verbunden."""
@@ -2321,6 +2431,13 @@ class KeyCheckGatingTest(OpencodeFixture):
         self.assertTrue(result["access"]["connected"])
         self.assertTrue(self.provider_row(result)["connected"])
         self.assertEqual("ok", result["access"]["check"]["result"])
+        # GH-420: Ein erfolgreiches ``ok`` der Schlüsselprüfung gilt zugleich
+        # als erreichbarer Anbieter; der Ungeprüft-Hinweis entfällt.
+        self.assertTrue(result["access"]["reachable"])
+        self.assertTrue(self.provider_row(result)["reachable"])
+        self.assertEqual(
+            "ok", self.provider_row(result)["check"]["result"])
+        self.assertNotIn("provider_unchecked", result["hints"])
 
     def test_without_a_record_the_reported_provider_stays_connected(self):
         """Kein Datensatz + Anbieter in der Anmeldeliste → F, ``check`` null."""
@@ -2329,6 +2446,12 @@ class KeyCheckGatingTest(OpencodeFixture):
         self.assertEqual("F", result["state"])
         self.assertTrue(result["access"]["connected"])
         self.assertIsNone(result["access"]["check"])
+        # GH-420: Verbunden ohne Datensatz ist nicht erreichbar; der Schritt
+        # bleibt F (kein Blockieren), aber der Hinweis sagt „ungeprüft“.
+        self.assertFalse(result["access"]["reachable"])
+        self.assertIsNone(self.provider_row(result)["check"])
+        self.assertFalse(self.provider_row(result)["reachable"])
+        self.assertIn("provider_unchecked", result["hints"])
 
     def test_a_record_for_another_key_is_ignored(self):
         """Fremder Datensatz (anderer Name oder Anbieter) zählt nicht.
@@ -2373,6 +2496,563 @@ class KeyCheckGatingTest(OpencodeFixture):
             {"secret", "key", "token", "password"}.isdisjoint(check), check
         )
 
+
+SUBSCRIPTION_ENDED = "Your OpenCode Go subscription has ended."
+
+
+def _public_check_dict(result, reason="", error="", checked_at=CHECK_AT):
+    """Öffentliche Prüfansicht: genau die vier Felder ohne Schema/Id."""
+    return {
+        "result": result,
+        "reason": reason,
+        "error": error,
+        "checked_at": checked_at,
+    }
+
+
+class ProviderModelCheckStateTest(OpencodeFixture):
+    """``state()`` liest ``provider_check.json``/``model_check.json``.
+
+    Drei Zustände bleiben getrennt: ``connected`` (Schlüssel gespeichert
+    oder Anmeldung besteht), ``reachable``/``provider_reachable`` (echter
+    Anbieter-Check ``ok``) und ``verified`` (echter Modell-Check ``ok``).
+    ``usable`` ist weiterhin nur die Berechtigung und ändert sich nie
+    durch einen Check-Datensatz.
+    """
+
+    def _clear_checks(self):
+        for filename in (PROVIDER_CHECK_FILE, MODEL_CHECK_FILE):
+            Path(self.paths.state, filename).unlink(missing_ok=True)
+
+    def _state(self):
+        return self.state(
+            **self.model_deps(SelectedModel(FREE_MODEL, "coder"))
+        )
+
+    @staticmethod
+    def _rows(result):
+        providers = {row["id"]: row for row in result["access"]["providers"]}
+        models = {row["id"]: row for row in result["models"]}
+        return providers, models
+
+    def test_ok_checks_make_provider_reachable_and_only_that_model_verified(self):
+        """Anbieter ``ok`` + Modell ``ok`` → erreichbar und verifiziert.
+
+        Erwartung: Der Anbieter und das geprüfte Modell sind erreichbar
+        bzw. verifiziert; ein zweites Modell desselben Anbieters ist
+        erreichbar (Anbieter-Urteil), aber nicht verifiziert (kein
+        eigener Modell-Check); der Ungeprüft-Hinweis entfällt; der
+        fremde Anbieter bleibt ohne jedes Check-Urteil.
+        """
+        _write_provider_checks(self.paths, {
+            "opencode": _provider_check_record(
+                result="ok", model=FREE_MODEL),
+        })
+        _write_model_checks(self.paths, {
+            FREE_MODEL: _model_check_record(result="ok"),
+        })
+
+        result = self._state()
+        providers, models = self._rows(result)
+
+        self.assertTrue(result["access"]["reachable"])
+        self.assertNotIn("provider_unchecked", result["hints"])
+        expected = _public_check_dict("ok")
+        self.assertEqual(expected, providers["opencode"]["check"])
+        self.assertTrue(providers["opencode"]["connected"])
+        self.assertTrue(providers["opencode"]["reachable"])
+
+        self.assertTrue(models[FREE_MODEL]["usable"])
+        self.assertTrue(models[FREE_MODEL]["verified"])
+        self.assertTrue(models[FREE_MODEL]["provider_reachable"])
+        self.assertEqual(expected, models[FREE_MODEL]["check"])
+        self.assertEqual(expected, models[FREE_MODEL]["provider_check"])
+
+        self.assertTrue(models[PAID_MODEL]["usable"])
+        self.assertFalse(models[PAID_MODEL]["verified"])
+        self.assertTrue(models[PAID_MODEL]["provider_reachable"])
+        self.assertIsNone(models[PAID_MODEL]["check"])
+        self.assertEqual(expected, models[PAID_MODEL]["provider_check"])
+
+        self.assertFalse(models[FOREIGN_MODEL]["verified"])
+        self.assertFalse(models[FOREIGN_MODEL]["provider_reachable"])
+        self.assertIsNone(models[FOREIGN_MODEL]["check"])
+        self.assertIsNone(models[FOREIGN_MODEL]["provider_check"])
+
+    def test_failed_subscription_checks_keep_usable_but_not_verified(self):
+        """Mitgliedschaft abgelaufen: nutzbar (Berechtigung), nie verifiziert.
+
+        Vorbedingung: verbundener Anbieter, Anbieter- und Modell-Check
+        ``failed`` mit Grund ``subscription_expired``. Erwartung: weder
+        Anbieter noch Modell gelten als erreichbar/verifiziert, ``usable``
+        bleibt unverändert ``True``, Grund und Fehler stehen im Payload.
+        Der Anbieter hat einen (fehlgeschlagenen) Datensatz, gilt also
+        nicht als ``provider_unchecked``.
+        """
+        _write_provider_checks(self.paths, {
+            "opencode": _provider_check_record(
+                result="failed", reason="subscription_expired",
+                error=SUBSCRIPTION_ENDED, model=FREE_MODEL),
+        })
+        _write_model_checks(self.paths, {
+            FREE_MODEL: _model_check_record(
+                result="failed", reason="subscription_expired",
+                error=SUBSCRIPTION_ENDED),
+        })
+
+        result = self._state()
+        providers, models = self._rows(result)
+
+        failed = _public_check_dict(
+            "failed", reason="subscription_expired", error=SUBSCRIPTION_ENDED)
+        self.assertFalse(result["access"]["reachable"])
+        self.assertNotIn("provider_unchecked", result["hints"])
+        self.assertTrue(providers["opencode"]["connected"])
+        self.assertFalse(providers["opencode"]["reachable"])
+        self.assertEqual(failed, providers["opencode"]["check"])
+
+        self.assertTrue(models[FREE_MODEL]["usable"])
+        self.assertFalse(models[FREE_MODEL]["verified"])
+        self.assertFalse(models[FREE_MODEL]["provider_reachable"])
+        self.assertEqual(failed, models[FREE_MODEL]["check"])
+        self.assertEqual(failed, models[FREE_MODEL]["provider_check"])
+        # Das Anbieter-Urteil gilt für alle Modelle dieses Anbieters.
+        self.assertFalse(models[PAID_MODEL]["verified"])
+        self.assertIsNone(models[PAID_MODEL]["check"])
+        self.assertEqual(failed, models[PAID_MODEL]["provider_check"])
+
+    def test_unchecked_provider_record_is_not_reachable(self):
+        """Anbieter-Check ``unchecked`` → vorhanden, aber nicht erreichbar."""
+        _write_provider_checks(self.paths, {
+            "opencode": _provider_check_record(result="unchecked"),
+        })
+
+        result = self._state()
+        providers, models = self._rows(result)
+
+        self.assertFalse(result["access"]["reachable"])
+        self.assertEqual(
+            _public_check_dict("unchecked"), providers["opencode"]["check"])
+        self.assertFalse(providers["opencode"]["reachable"])
+        self.assertFalse(models[FREE_MODEL]["provider_reachable"])
+        self.assertEqual(
+            _public_check_dict("unchecked"),
+            models[FREE_MODEL]["provider_check"])
+        self.assertFalse(models[FREE_MODEL]["verified"])
+
+    def test_hint_stays_when_another_connected_provider_is_unchecked(self):
+        """Zwei verbundene Anbieter, nur einer geprüft → Hinweis bleibt.
+
+        Erwartung: ``provider_unchecked`` erscheint, solange mindestens
+        ein verbundener Anbieter ohne Check-Datensatz ist – ein
+        ``ok``-Datensatz eines anderen Anbieters löscht den Hinweis für
+        den ungeprüften Anbieter nicht. ``access.reachable`` ist über
+        den geprüften Anbieter trotzdem ``True``.
+        """
+        _write_provider_checks(self.paths, {
+            "opencode": _provider_check_record(result="ok"),
+        })
+
+        deps = self.model_deps(SelectedModel(FREE_MODEL, "coder"))
+        deps["auth_list"] = lambda *a, **k: AuthResult(["opencode", "openai"])
+        result = self.state(**deps)
+        providers, _models = self._rows(result)
+
+        self.assertTrue(providers["opencode"]["reachable"])
+        self.assertTrue(providers["openai"]["connected"])
+        self.assertIsNone(providers["openai"]["check"])
+        self.assertTrue(result["access"]["reachable"])
+        self.assertIn("provider_unchecked", result["hints"])
+
+    def test_defective_check_files_are_treated_as_unchecked(self):
+        """Defekte/ungültige Datensätze brechen ``state()`` nie ab.
+
+        Fälle: unbekannte Ergebnisse und Nicht-Datensätze in sonst
+        gültigen Sammlungen, ungültiges JSON und falsches Schema.
+        Erwartung je Fall: keine Check-Urteile, kein verifiziertes oder
+        erreichbares Modell, und weil der verbundene Anbieter dann ohne
+        verwertbaren Datensatz bleibt, der Hinweis ``provider_unchecked``.
+        """
+        scenarios = []
+
+        def bogus_entries():
+            _write_provider_checks(self.paths, {
+                "opencode": {"result": "bogus", "reason": "ok"},
+                "openai": "kaputt",
+            })
+            _write_model_checks(self.paths, {
+                FREE_MODEL: {"result": "nope"},
+                FOREIGN_MODEL: 42,
+            })
+
+        def invalid_json():
+            for filename in (PROVIDER_CHECK_FILE, MODEL_CHECK_FILE):
+                Path(self.paths.state, filename).write_text(
+                    "{kaputt", encoding="utf-8")
+
+        def wrong_schema():
+            _write_checks_file(self.paths, PROVIDER_CHECK_FILE, "providers", {
+                "opencode": _provider_check_record(result="ok"),
+            })
+            payload = json.loads(
+                Path(self.paths.state, PROVIDER_CHECK_FILE).read_text(
+                    encoding="utf-8"))
+            payload["schema"] = 2
+            Path(self.paths.state, PROVIDER_CHECK_FILE).write_text(
+                json.dumps(payload), encoding="utf-8")
+            _write_model_checks(self.paths, {
+                FREE_MODEL: _model_check_record(result="ok"),
+            })
+            model_payload = json.loads(
+                Path(self.paths.state, MODEL_CHECK_FILE).read_text(
+                    encoding="utf-8"))
+            model_payload["schema"] = 99
+            Path(self.paths.state, MODEL_CHECK_FILE).write_text(
+                json.dumps(model_payload), encoding="utf-8")
+
+        scenarios = (
+            ("bogus entries", bogus_entries),
+            ("invalid json", invalid_json),
+            ("wrong schema", wrong_schema),
+        )
+        for label, setup in scenarios:
+            with self.subTest(label=label):
+                self._clear_checks()
+                setup()
+                result = self._state()
+                providers, models = self._rows(result)
+
+                self.assertFalse(result["access"]["reachable"], label)
+                self.assertIn("provider_unchecked", result["hints"], label)
+                self.assertIsNone(providers["opencode"]["check"], label)
+                self.assertFalse(
+                    providers["opencode"]["reachable"], label)
+                for model_id in (FREE_MODEL, PAID_MODEL, FOREIGN_MODEL):
+                    self.assertFalse(models[model_id]["verified"], label)
+                    self.assertIsNone(models[model_id]["check"], label)
+                    self.assertIsNone(
+                        models[model_id]["provider_check"], label)
+
+    def test_public_check_tolerates_defective_records_and_strips_secrets(self):
+        """``_public_check``: ungültig → ``None``, gültig → nur vier Felder.
+
+        Erwartung: Nicht-Datensätze, fehlende/unbekannte Ergebnisse
+        (auch ``pending``) und Nicht-Zeichenketten-Ergebnisse sind
+        ``None``; ein gültiger Datensatz gibt exakt ``result``, ``reason``,
+        ``error`` und ``checked_at`` zurück (Nicht-Zeichenketten werden
+        leer), Schema-/Anbieter-/Modell- und Geheimnis-Felder fallen weg.
+        """
+        public = vibe_setup_opencode._public_check
+        for record in (
+            None,
+            "kaputt",
+            [],
+            {},
+            {"reason": "ok"},
+            {"result": "pending"},
+            {"result": "bogus"},
+            {"result": 123},
+            {"result": None},
+        ):
+            with self.subTest(record=repr(record)):
+                self.assertIsNone(public(record))
+
+        view = public({
+            "schema": 1,
+            "provider": "opencode",
+            "model": FREE_MODEL,
+            "result": "failed",
+            "reason": "subscription_expired",
+            "error": SUBSCRIPTION_ENDED,
+            "checked_at": CHECK_AT,
+            "secret": SECRET,
+        })
+        self.assertEqual(
+            _public_check_dict(
+                "failed", reason="subscription_expired",
+                error=SUBSCRIPTION_ENDED),
+            view,
+        )
+        self.assertNotIn(SECRET, json.dumps(view, ensure_ascii=False))
+        self.assertEqual(
+            {"result": "ok", "reason": "", "error": "", "checked_at": ""},
+            public({"result": "ok", "reason": None, "error": 400,
+                    "checked_at": 123}),
+        )
+
+
+class TestRequestCheckWriteTest(OpencodeFixture):
+    """``test_request`` schreibt Modell- und Anbieter-Check-Datensätze.
+
+    Die echte Mini-Anfrage läuft über die Attrappe ``run_command``.
+    Erwartung je Ausgang: immer ein Modell-Datensatz für das getestete
+    Modell; ein Anbieter-Datensatz nur bei Erfolg oder bei einem
+    auth-artigen Fehler (``auth_error``/``subscription_expired``) – bei
+    modellseitigen Fehlern bleibt ein vorhandener Anbieter-Datensatz
+    unverändert, weil er kein Urteil über den Anbieter erlaubt.
+    """
+
+    def _clear_checks(self):
+        for filename in (PROVIDER_CHECK_FILE, MODEL_CHECK_FILE):
+            Path(self.paths.state, filename).unlink(missing_ok=True)
+
+    def _files(self):
+        return (
+            _read_checks_file(self.paths, PROVIDER_CHECK_FILE),
+            _read_checks_file(self.paths, MODEL_CHECK_FILE),
+        )
+
+    def _test_request(self, run_result, model=None, selected=FREE_MODEL):
+        run = Recorder(run_result)
+        body = {"action": "test_request", "consent": True}
+        if model is not None:
+            body["model"] = model
+        chosen = SelectedModel(selected, "coder") if selected else None
+        result = self.action(
+            "test_request", body, run_command=run,
+            **self.model_deps(chosen),
+        )
+        return result, run
+
+    @staticmethod
+    def _state_rows(result):
+        state = result["state"]
+        providers = {row["id"]: row for row in state["access"]["providers"]}
+        models = {row["id"]: row for row in state["models"]}
+        return providers, models
+
+    def test_explicit_model_ok_writes_model_and_provider_checks(self):
+        """``model``-Feld gewinnt gegen das gewählte Modell.
+
+        Vorbedingung: FREE gewählt, PAID über ``model`` übergeben,
+        Attrappe endet mit OK; fremde Datensätze sind vorhanden.
+        Erwartung: Der Lauf nutzt PAID, beide Dateien (0600) enthalten
+        ``ok``-Datensätze für PAID/opencode und behalten die fremden
+        Einträge, der zurückgegebene Zustand zeigt PAID als verifiziert
+        und den Anbieter als erreichbar, FREE bleibt ungeprüft.
+        """
+        _write_provider_checks(self.paths, {
+            "openai": _provider_check_record(
+                provider="openai", result="failed", reason="auth_error"),
+        })
+        _write_model_checks(self.paths, {
+            FOREIGN_MODEL: _model_check_record(
+                model=FOREIGN_MODEL, result="ok"),
+        })
+
+        result, run = self._test_request(
+            (0, "OK\n"), model=PAID_MODEL, selected=FREE_MODEL)
+
+        self.assertEqual("ok", result["result"])
+        self.assertEqual(1, len(run.calls))
+        argv = list(run.calls[0][0][0])
+        self.assertEqual(PAID_MODEL, argv[argv.index("--model") + 1])
+        providers_file, models_file = self._files()
+        self.assertEqual(1, providers_file["schema"])
+        self.assertEqual(1, models_file["schema"])
+        provider_record = providers_file["providers"]["opencode"]
+        self.assertEqual("opencode", provider_record["provider"])
+        self.assertEqual("ok", provider_record["result"])
+        self.assertEqual(PAID_MODEL, provider_record["model"])
+        self.assertTrue(provider_record["checked_at"])
+        model_record = models_file["models"][PAID_MODEL]
+        self.assertEqual(PAID_MODEL, model_record["model"])
+        self.assertEqual("ok", model_record["result"])
+        self.assertEqual("", model_record["reason"])
+        self.assertEqual("", model_record["error"])
+        self.assertTrue(model_record["checked_at"])
+        # Fremde Einträge bleiben erhalten (Zusammenführung je Datei).
+        self.assertEqual(
+            "failed", providers_file["providers"]["openai"]["result"])
+        self.assertEqual(
+            "ok", models_file["models"][FOREIGN_MODEL]["result"])
+        for filename in (PROVIDER_CHECK_FILE, MODEL_CHECK_FILE):
+            target = Path(self.paths.state, filename)
+            self.assertEqual(0o600, target.stat().st_mode & 0o777, filename)
+            self.assertNotIn(
+                SECRET, target.read_text(encoding="utf-8"), filename)
+
+        providers, models = self._state_rows(result)
+        self.assertTrue(result["state"]["access"]["reachable"])
+        self.assertTrue(providers["opencode"]["reachable"])
+        self.assertTrue(models[PAID_MODEL]["verified"])
+        self.assertTrue(models[PAID_MODEL]["usable"])
+        self.assertFalse(models[FREE_MODEL]["verified"])
+
+    def test_explicit_model_works_without_a_selected_model(self):
+        """Ohne Wahlmodell: ``model`` allein genügt (Prüfknopf je Zeile)."""
+        result, run = self._test_request(
+            (0, "OK"), model=FREE_MODEL, selected=None)
+
+        self.assertEqual("ok", result["result"])
+        argv = list(run.calls[0][0][0])
+        self.assertEqual(FREE_MODEL, argv[argv.index("--model") + 1])
+        _, models_file = self._files()
+        self.assertEqual("ok", models_file["models"][FREE_MODEL]["result"])
+
+    def test_explicit_unknown_model_is_rejected_without_run_or_check_files(self):
+        """Explizites ``model`` außerhalb der Modellliste → ``model_unknown``.
+
+        Vorbedingung: Zustimmung erteilt, FREE gewählt, aber im Body ein
+        Modell verlangt, das in der Modellliste nicht vorkommt.
+        Erwartung: HTTP 400 mit dem stabilen Code ``model_unknown``,
+        kein Lauf über die Attrappe und keine Check-Dateien – ein
+        unbekanntes Modell darf kein Urteil für Modell oder Anbieter
+        erzeugen.
+        """
+        run = Recorder((0, "OK"))
+        with self.assertRaises(
+                vibe_setup_opencode.SetupOpenCodeError) as caught:
+            self.action(
+                "test_request",
+                {"action": "test_request", "consent": True,
+                 "model": "gibberish/none"},
+                run_command=run,
+                **self.model_deps(SelectedModel(FREE_MODEL, "coder")),
+            )
+
+        self.assertEqual(400, caught.exception.status)
+        self.assertEqual("model_unknown", _error_code(caught.exception))
+        self.assertEqual([], run.calls)
+        providers_file, models_file = self._files()
+        self.assertIsNone(providers_file)
+        self.assertIsNone(models_file)
+
+    def test_auth_and_subscription_failures_write_failed_checks(self):
+        """Auth-artige Fehler → Modell und Anbieter ``failed``.
+
+        Erwartung je Fall: Antwort-Ergebnis ist die Klassifikation,
+        Modell- und Anbieter-Datensatz sind ``failed`` mit demselben Grund (der
+        gekürzte Fehlertext steht im Modell-Datensatz), ``usable``
+        bleibt ``True`` und der Zustand zeigt weder erreichbar noch
+        verifiziert.
+        """
+        cases = (
+            ("auth", (1, "401 Unauthorized: api key rejected"), "auth_error"),
+            ("subscription", (1, SUBSCRIPTION_ENDED), "subscription_expired"),
+        )
+        for label, run_result, reason in cases:
+            with self.subTest(label=label):
+                self._clear_checks()
+                result, _run = self._test_request(run_result)
+
+                self.assertEqual(reason, result["result"], label)
+                providers_file, models_file = self._files()
+                model_record = models_file["models"][FREE_MODEL]
+                self.assertEqual("failed", model_record["result"], label)
+                self.assertEqual(reason, model_record["reason"], label)
+                self.assertTrue(model_record["error"], label)
+                provider_record = providers_file["providers"]["opencode"]
+                self.assertEqual("failed", provider_record["result"], label)
+                self.assertEqual(reason, provider_record["reason"], label)
+                self.assertEqual(
+                    FREE_MODEL, provider_record["model"], label)
+
+                providers, models = self._state_rows(result)
+                self.assertFalse(
+                    result["state"]["access"]["reachable"], label)
+                self.assertFalse(models[FREE_MODEL]["verified"], label)
+                self.assertTrue(models[FREE_MODEL]["usable"], label)
+                self.assertEqual(
+                    reason, models[FREE_MODEL]["check"]["reason"], label)
+                self.assertEqual(
+                    reason,
+                    providers["opencode"]["check"]["reason"], label)
+
+    def test_model_side_failures_leave_the_provider_check_unchanged(self):
+        """Modellfehler sind kein Anbieter-Urteil: Datensatz bleibt.
+
+        Fälle: ``model_error``, ``timeout``, ``network_error`` und
+        ``unknown_error``. Erwartung je Fall: Das getestete Modell ist
+        ``failed`` mit dem Grund, ein vorhandener Anbieter-``ok``- und
+        ein fremder Modell-Datensatz sind unverändert erhalten.
+        """
+        seed_provider = _provider_check_record(result="ok", model=FREE_MODEL)
+        seed_model = _model_check_record(model=PAID_MODEL, result="ok")
+        cases = (
+            ("model", (1, "model not found"), "model_error"),
+            ("timeout", (124, ""), "timeout"),
+            ("network", (1, "network connection failed: offline (dns)"),
+             "network_error"),
+            ("unknown", (1, "boom"), "unknown_error"),
+        )
+        for label, run_result, reason in cases:
+            with self.subTest(label=label):
+                self._clear_checks()
+                _write_provider_checks(
+                    self.paths, {"opencode": dict(seed_provider)})
+                _write_model_checks(
+                    self.paths, {PAID_MODEL: dict(seed_model)})
+
+                result, _run = self._test_request(run_result)
+
+                self.assertEqual(reason, result["result"], label)
+                providers_file, models_file = self._files()
+                self.assertEqual(
+                    seed_provider,
+                    providers_file["providers"]["opencode"], label)
+                self.assertEqual(
+                    seed_model, models_file["models"][PAID_MODEL], label)
+                model_record = models_file["models"][FREE_MODEL]
+                self.assertEqual("failed", model_record["result"], label)
+                self.assertEqual(reason, model_record["reason"], label)
+
+    def test_model_side_failure_without_provider_record_adds_no_verdict(self):
+        """Ohne Anbieter-Datensatz entsteht durch einen Modellfehler keiner."""
+        result, _run = self._test_request((1, "model not found"))
+
+        self.assertEqual("model_error", result["result"])
+        providers_file, models_file = self._files()
+        providers = (providers_file or {}).get("providers") or {}
+        self.assertNotIn("opencode", providers)
+        self.assertEqual(
+            "failed", models_file["models"][FREE_MODEL]["result"])
+
+    def test_without_consent_no_run_and_no_check_files(self):
+        """Ohne Zustimmung: kein Lauf und keine Check-Dateien."""
+        run = Recorder((0, "OK"))
+        code = self.error_code(
+            "test_request",
+            {"action": "test_request", "model": FREE_MODEL},
+            run_command=run,
+            **self.model_deps(SelectedModel(FREE_MODEL, "coder")),
+        )
+
+        self.assertEqual("consent_required", code)
+        self.assertEqual([], run.calls)
+        providers_file, models_file = self._files()
+        self.assertIsNone(providers_file)
+        self.assertIsNone(models_file)
+
+    def test_stored_error_is_short_and_redacted(self):
+        """Der Fehler im Datensatz ist gekürzt (≤400) und ohne Geheimnis."""
+        output = SECRET + " " + ("x " * 400)
+        result, _run = self._test_request((1, output))
+
+        self.assertEqual("unknown_error", result["result"])
+        _, models_file = self._files()
+        stored = models_file["models"][FREE_MODEL]["error"]
+        self.assertLessEqual(len(stored), 400)
+        self.assertNotIn(SECRET, stored)
+        self.assertNotIn(
+            SECRET, json.dumps(result, ensure_ascii=False))
+
+    def test_classify_test_recognises_subscription_expired(self):
+        """„Your OpenCode Go subscription has ended.“ ist kein Unknown.
+
+        Erwartung: Eigener Grund ``subscription_expired`` (Groß-/Kleinschreibung
+        egal, Satzzeichen wie im echten Lauf), nicht ``unknown_error`` und
+        nicht ``auth_error``.
+        """
+        classify = vibe_setup_opencode._classify_test
+        self.assertEqual(
+            "subscription_expired",
+            classify(1, SUBSCRIPTION_ENDED),
+        )
+        self.assertEqual(
+            "subscription_expired",
+            classify(1, "your opencode go subscription has ended"),
+        )
 
 class ConnectedProvidersGH419Test(OpencodeFixture):
     """GH-419: Verbunden gilt nur, was ``opencode auth list`` meldet."""

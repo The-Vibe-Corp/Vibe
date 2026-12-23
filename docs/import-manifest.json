@@ -1,6 +1,26 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-420",
+   "dateien": [
+    "bin/web/nova.css",
+    "bin/web/nova-setup.js",
+    "src/vibe/vibe_setup_opencode.py",
+    "tests/unit/test_setup_opencode.py",
+    "tests/unit/test_setup_i18n.py",
+    "tests/browser/test_setup_ui.py",
+    "docs/features/GH-420.md",
+    "docs/features/README.md",
+    "docs/features/current/ui-shell.md",
+    "docs/import-manifest.json",
+    "docs/known-issues.md",
+    "docs/reviews/GH-420-review-1.md",
+    "docs/reviews/GH-420-review-2.md"
+   ],
+   "datum": "2026-12-23",
+   "grund": "GH-420 (Verbunden/Nutzbar prueft nicht, ob ein Modell wirklich aufrufbar ist): src/vibe/vibe_setup_opencode.py liest provider_check.json und model_check.json und liefert pro Anbieter check/reachable sowie pro Modell check/provider_check/provider_reachable/verified (usable bleibt Eligibility); der Key-Check aus GH-373 bildet sich weiterhin auf die Anbieterzeile ab, connected ohne Datensatz erzeugt den Hint provider_unchecked. test_request akzeptiert optionales model (unbekannte IDs: 400 model_unknown), schreibt bei jedem Lauf einen Modell-Datensatz und einen Anbieter-Datensatz nur bei ok/auth_error/subscription_expired; _classify_test erkennt 'subscription has ended' als subscription_expired. bin/web/nova-setup.js zeigt Erreichbar/Nicht erreichbar/Nicht gepraft neben Verbunden, einen Pruefstatus neben Nutzbar in jeder Modellzeile, den provider_unchecked-Hinweis, den Warn-Status solange kein Anbieter erreichbar ist und pro nutzbarer Zeile einen Modell-pruefen-Knopf; der Consent-Dialog nennt Provider und Preiswarnung des zu pruefenden Modells. Texte in DE/EN registriert. Tests decken State, Aktionsschreibungen, Klassifikation, Consent und Browser-UI (DE+EN) ab; Doku in docs/features/GH-420.md, ui-shell.md, README.md; zwei vorbestehende ProviderCatalogUITest-Poll-Faelle in known-issues.md. Groesse und SHA-256 der zwei geaenderten Programmdateien aktualisiert. Nach Review-Runde 1 (CHANGES REQUIRED, Medium) faerbt bin/web/nova.css den Anbieter-Pruef-Badge und den Modell-Pruefstatus nach data-result: ok in --nv-ok-text, failed in --nv-error-text, unchecked in --nv-muted (analog zum Key-Check-Muster), damit negative Pruefzustaende nicht mehr gruen erscheinen; Groesse und SHA-256 von bin/web/nova.css aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-411",
    "dateien": [
     "bin/web/nova-setup.js",
@@ -3902,9 +3922,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 292332,
+   "bytes": 296911,
    "path": "bin/web/nova-setup.js",
-   "sha256": "f3ec126cd8d4d985045f9ecb88a26f4111f0f8ff76f10f34844705b076b72fe1"
+   "sha256": "a8174170c825db04289f713e2975888fdcae4539e4f3f032127467cebfb822e8"
   },
   {
    "bytes": 41923,
@@ -3912,9 +3932,9 @@
    "sha256": "603d9078a1febabe264c9c0b8d4e0d9bfaceb9d53429312b1ca9917e93decc9b"
   },
   {
-   "bytes": 144907,
+   "bytes": 145398,
    "path": "bin/web/nova.css",
-   "sha256": "12f02ba63e9f0d10fa8f6405f0336cb331607953ffb390434253fa8d694f0552"
+   "sha256": "c00f612c7a3b90067f9c2337c60537cb03cba19c8d4fe32fa775d6fbd0774d5e"
   },
   {
    "bytes": 332,
@@ -4222,9 +4242,9 @@
    "sha256": "51efd77c1c6acdfc20db74bc6a89f34db98ca1cbd6107f136a8430ed8a05ff2f"
   },
   {
-   "bytes": 63359,
+   "bytes": 70763,
    "path": "src/vibe/vibe_setup_opencode.py",
-   "sha256": "2495c7058ce326ba7a64bebc13e364ec7c0ff7cc650f1b496d56995562863c6d"
+   "sha256": "9d591668838fec107b30295459f575c19c63c321e53d4fce0111ab56b5ea0b4e"
   },
   {
    "bytes": 6715,

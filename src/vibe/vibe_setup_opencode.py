@@ -59,6 +59,10 @@ ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 KEY_CHECK_FILE = "key_check.json"
 KEY_CHECK_SCHEMA = 1
 KEY_CHECK_RESULTS = ("pending", "ok", "rejected", "unchecked")
+PROVIDER_CHECK_FILE = "provider_check.json"
+MODEL_CHECK_FILE = "model_check.json"
+CHECK_SCHEMA = 1
+CHECK_RESULTS = ("ok", "failed", "unchecked")
 MODEL_RE = re.compile(r"^model:[ \t]*(\S+)", re.M)
 AUTH_COMMAND = ("auth", "list", "--standalone", "--format", "json")
 TEST_PROMPT = "Reply with OK."
@@ -622,6 +626,111 @@ def _write_key_check_pending_for_selected(paths, resolved_deps, name="", provide
         _write_key_check_pending(paths, _text(name), _text(provider))
 
 
+def _provider_check_record(provider, model, result, reason="", error=""):
+    """Baut den öffentlichen Anbieter-Prüfdatensatz ohne Geheimnis."""
+    return {
+        "schema": CHECK_SCHEMA,
+        "provider": _text(provider),
+        "result": _text(result),
+        "reason": _text(reason),
+        "error": _text(error),
+        "model": _text(model),
+        "checked_at": _now_iso(),
+    }
+
+
+def _model_check_record(model, result, reason="", error=""):
+    """Baut den öffentlichen Modell-Prüfdatensatz ohne Geheimnis."""
+    return {
+        "schema": CHECK_SCHEMA,
+        "model": _text(model),
+        "result": _text(result),
+        "reason": _text(reason),
+        "error": _text(error),
+        "checked_at": _now_iso(),
+    }
+
+
+def _read_check_map(paths, filename, field):
+    """Liest eine Prüfdatei tolerant; fehlende oder defekte Dateien gelten leer."""
+    target = Path(paths.state) / filename
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict) or data.get("schema") != CHECK_SCHEMA:
+        return {}
+    entries = data.get(field)
+    if not isinstance(entries, dict):
+        return {}
+    checks = {}
+    for key, item in entries.items():
+        if not isinstance(item, dict) or not isinstance(key, str) or not key:
+            continue
+        result = _text(item.get("result"))
+        if result not in CHECK_RESULTS:
+            continue
+        record = {
+            "schema": CHECK_SCHEMA,
+            "result": result,
+            "reason": _text(item.get("reason")),
+            "error": _text(item.get("error")),
+            "checked_at": _text(item.get("checked_at")),
+        }
+        if field == "providers":
+            record["provider"] = _text(item.get("provider")) or key
+            record["model"] = _text(item.get("model"))
+        else:
+            record["model"] = _text(item.get("model")) or key
+        checks[key] = record
+    return checks
+
+
+def _write_check_map(paths, filename, field, identifier, record):
+    """Speichert einen Prüfdatensatz atomar mit Rechten 0600."""
+    checks = _read_check_map(paths, filename, field)
+    checks[_text(identifier)] = record
+    payload = {"schema": CHECK_SCHEMA, field: checks}
+    vibe_keys._write_private_json(Path(paths.state) / filename, payload)
+
+
+def _read_provider_checks(paths):
+    """Liest die gespeicherten Anbieter-Prüfungen."""
+    return _read_check_map(paths, PROVIDER_CHECK_FILE, "providers")
+
+
+def _read_model_checks(paths):
+    """Liest die gespeicherten Modell-Prüfungen."""
+    return _read_check_map(paths, MODEL_CHECK_FILE, "models")
+
+
+def _write_provider_check(paths, record):
+    """Schreibt den Anbieter-Prüfdatensatz."""
+    _write_check_map(
+        paths, PROVIDER_CHECK_FILE, "providers", record.get("provider"), record
+    )
+
+
+def _write_model_check(paths, record):
+    """Schreibt den Modell-Prüfdatensatz."""
+    _write_check_map(paths, MODEL_CHECK_FILE, "models", record.get("model"), record)
+
+
+def _public_check(record):
+    """Öffentliche Prüfansicht ohne Schemafeld."""
+    if not isinstance(record, dict):
+        return None
+    result = _text(record.get("result"))
+    if result not in CHECK_RESULTS:
+        return None
+    return {
+        "result": result,
+        "reason": _text(record.get("reason")),
+        "error": _text(record.get("error")),
+        "checked_at": _text(record.get("checked_at")),
+    }
+
+
 # ---------- GET-Zustand ----------
 def _harness_view(deps):
     """Harness-Auswahl; ein Fehler wird gemeldet, nie still ersetzt."""
@@ -866,8 +975,9 @@ def _gated_connected_providers(auth, vault, key_check=None):
     return connected, matching_check
 
 
-def _access_view(auth, vault, models_state, catalog, key_check=None):
+def _access_view(auth, vault, models_state, catalog, key_check=None, provider_checks=None):
     """Anbieter, Katalog und Zugangsquelle ohne Geheimnisse."""
+    provider_checks = provider_checks if isinstance(provider_checks, dict) else {}
     auth_providers = _auth_providers(auth)
     oauth_providers = _oauth_providers(auth)
     selected = vault.get("selected")
@@ -909,6 +1019,33 @@ def _access_view(auth, vault, models_state, catalog, key_check=None):
     catalog_rows = _catalog_rows(catalog, ids, connected)
     labels = {row["id"]: row["name"] for row in catalog_rows}
 
+    def provider_check(provider):
+        explicit = provider_checks.get(provider)
+        if isinstance(explicit, dict):
+            view = _public_check(explicit)
+            if view is not None:
+                return view
+        # Der Schlüsselprüfstand desselben Tresoreintrags gilt für dessen Anbieter.
+        if matching_check and _text(matching_check.get("provider")) == provider:
+            mapped = {
+                "ok": ("ok", ""),
+                "rejected": (
+                    "failed",
+                    _text(matching_check.get("reason")) or "auth_error",
+                ),
+                "unchecked": ("unchecked", _text(matching_check.get("reason"))),
+            }.get(_text(matching_check.get("result")))
+            if mapped:
+                return _public_check(
+                    {
+                        "result": mapped[0],
+                        "reason": mapped[1],
+                        "error": "",
+                        "checked_at": _text(matching_check.get("checked_at")),
+                    }
+                )
+        return None
+
     rows = []
     for provider in ids:
         if provider == HARNESS_ID:
@@ -916,17 +1053,21 @@ def _access_view(auth, vault, models_state, catalog, key_check=None):
             label = labels.get(provider) or "OpenCode"
         else:
             label = labels.get(provider) or provider
+        check = provider_check(provider)
         rows.append(
             {
                 "id": provider,
                 "label": label,
                 "connected": provider in connected,
                 "oauth": provider in oauth_providers,
+                "check": check,
+                "reachable": bool(check and check.get("result") == "ok"),
             }
         )
 
     return {
         "connected": bool(connected),
+        "reachable": any(row["reachable"] for row in rows),
         "providers": rows,
         "catalog": catalog_rows,
         "catalog_source": catalog.get("source", "embedded"),
@@ -937,8 +1078,10 @@ def _access_view(auth, vault, models_state, catalog, key_check=None):
     }
 
 
-def _models_view(models_state, connected):
+def _models_view(models_state, connected, provider_checks=None, model_checks=None):
     """Modellzeilen mit Verfügbarkeit, Nutzbarkeit, Preis und Datenbedingungen."""
+    provider_checks = provider_checks if isinstance(provider_checks, dict) else {}
+    model_checks = model_checks if isinstance(model_checks, dict) else {}
     info = models_state.get("info") if isinstance(models_state.get("info"), dict) else {}
     live = [str(model) for model in (models_state.get("models") or [])]
     live_set = set(live)
@@ -967,6 +1110,8 @@ def _models_view(models_state, connected):
             reason = "model_removed"
         elif not available:
             reason = "model_unavailable"
+        provider_check = _public_check(provider_checks.get(provider))
+        check = _public_check(model_checks.get(model_id))
         rows.append(
             {
                 "id": model_id,
@@ -980,6 +1125,12 @@ def _models_view(models_state, connected):
                 "price_unknown": price_unknown,
                 "data_terms": data_terms or "unbekannt",
                 "reason": reason,
+                "provider_check": provider_check,
+                "check": check,
+                "provider_reachable": bool(
+                    provider_check and provider_check.get("result") == "ok"
+                ),
+                "verified": bool(check and check.get("result") == "ok"),
             }
         )
     return rows
@@ -1063,10 +1214,14 @@ def state(paths=None, deps=None):
     models_state = _read_models_state(resolved_deps)
     catalog = _read_catalog(resolved_deps)
     key_check = _read_key_check(resolved)
+    provider_checks = _read_provider_checks(resolved)
+    model_checks = _read_model_checks(resolved)
 
-    access = _access_view(auth, vault, models_state, catalog, key_check)
+    access = _access_view(
+        auth, vault, models_state, catalog, key_check, provider_checks
+    )
     connected = {row["id"] for row in access["providers"] if row.get("connected")}
-    models = _models_view(models_state, connected)
+    models = _models_view(models_state, connected, provider_checks, model_checks)
 
     try:
         selected = _call(resolved_deps["selected_model"])
@@ -1109,6 +1264,11 @@ def state(paths=None, deps=None):
         hints.append("install_without_npm")
     if probe["assumed"]:
         hints.append("version_assumed")
+    if any(
+        row.get("connected") and row.get("check") is None
+        for row in access["providers"]
+    ):
+        hints.append("provider_unchecked")
 
     opencode = {
         "installed": probe["installed"],
@@ -1468,6 +1628,8 @@ def _classify_test(code, output):
     if code == 124:
         return "timeout"
     text = str(output or "").lower()
+    if "subscription has ended" in text:
+        return "subscription_expired"
     if (
         "auth" in text
         or "unauthorized" in text
@@ -1497,6 +1659,7 @@ def _classify_test(code, output):
 TEST_MESSAGES = {
     "ok": "Die Testanfrage war erfolgreich.",
     "auth_error": "Die Anmeldung wurde abgelehnt.",
+    "subscription_expired": "Die Mitgliedschaft ist abgelaufen.",
     "model_error": "Das Modell ist nicht verfügbar.",
     "timeout": "Die Testanfrage hat das Zeitlimit überschritten.",
     "network_error": "Netzwerkfehler bei der Testanfrage.",
@@ -1524,8 +1687,20 @@ def _run_opencode_probe(deps, model, timeout=TEST_TIMEOUT):
 
 def _action_test_request(paths, resolved_deps, body):
     _require_consent(body)
-    current = state(paths, resolved_deps)
-    model = current["model"]["selected"]
+    model = _text(body.get("model")).strip()
+    if model:
+        auth = _read_auth(resolved_deps)
+        vault = _vault_view(resolved_deps)
+        models_state = _read_models_state(resolved_deps)
+        connected = _connected_providers(auth, vault)
+        rows = {row["id"]: row for row in _models_view(models_state, connected)}
+        if model not in rows:
+            raise SetupOpenCodeError(
+                400, "model_unknown", "Unbekanntes Modell: " + _short(model, 80)
+            )
+    else:
+        current = state(paths, resolved_deps)
+        model = current["model"]["selected"]
     if not model:
         raise SetupOpenCodeError(400, "model_missing", "Es ist kein Modell ausgewählt.")
     auth = _read_auth(resolved_deps)
@@ -1540,6 +1715,30 @@ def _action_test_request(paths, resolved_deps, body):
         )
     code, output = _run_opencode_probe(resolved_deps, model, TEST_TIMEOUT)
     result = _classify_test(code, output)
+    error_text = "" if result == "ok" else _short(output)
+    if result == "ok":
+        model_record = _model_check_record(model, "ok")
+    else:
+        model_record = _model_check_record(model, "failed", result, error_text)
+    _write_model_check(paths, model_record)
+    if result == "ok":
+        _write_provider_check(
+            paths,
+            _provider_check_record(
+                _provider_of(model) or HARNESS_ID, model, "ok"
+            ),
+        )
+    elif result in ("auth_error", "subscription_expired"):
+        _write_provider_check(
+            paths,
+            _provider_check_record(
+                _provider_of(model) or HARNESS_ID,
+                model,
+                "failed",
+                result,
+                error_text,
+            ),
+        )
     return _success(
         "test_request",
         paths,

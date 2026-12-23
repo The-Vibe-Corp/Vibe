@@ -55,6 +55,21 @@ without a static sidebar.
   `GH-419`). The list is collapsed by default behind a visible
   *Modelle (optional)* toggle; provider and key management remain available in
   F (`GH-339`).
+- The OpenCode step separates a stored key from a reachable provider and a
+  model that really answers (`GH-420`). `GET /api/setup/opencode` reads
+  `<state>/provider_check.json` and `<state>/model_check.json` and exposes a
+  per-provider `check`/`reachable`, a per-model `check`/`provider_check`/
+  `provider_reachable`/`verified`, and `access.reachable`; `usable` stays the
+  eligibility flag. A connected provider without a record yields the
+  `provider_unchecked` hint, and the access status point stays *warn* while
+  no provider is reachable. `test_request` accepts an optional `model`
+  (unknown IDs answer `model_unknown`), stores a model check on every run and
+  a provider check only for `ok`, `auth_error`, and `subscription_expired`;
+  an expired OpenCode Go subscription classifies as `subscription_expired`.
+  The panel shows *Erreichbar*/*Nicht erreichbar*/*Nicht geprüft* next to
+  *Verbunden*, a check status beside *Nutzbar* in every model row, and a
+  *Modell prüfen* button that posts the consented mini request for that row;
+  the consent dialog names the checked model's provider and price warning.
 - The OpenCode write actions `add_key`, `select_key`, and `select_model`
   answer with a slim success payload (`ok`, `action`, `message`,
   `refresh: true`, plus their action extras) and no full GET state; the client

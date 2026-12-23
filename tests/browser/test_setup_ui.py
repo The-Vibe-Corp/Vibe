@@ -54,9 +54,11 @@ UNTESTED_HINT_DE = "ungeprüfte Version (geprüft: 2.1.4)"
 # ``VIBE_FAKE_MODELS_FAIL`` lässt die Modellliste scheitern (leere Liste) und
 # ``VIBE_FAKE_MODELS_EXTRA`` ergänzt ein Modell, um einen frischen Nachlade-
 # stand von einer hängengebliebenen Liste zu unterscheiden. Die Marker
-# ``VIBE_FAKE_RUN_REJECTED`` (401/auth) und ``VIBE_FAKE_RUN_NETWORK``
-# (Netzfehler, Exit 124) steuern den ``run``-Zweig der Schlüsselprüfung;
-# ihre Argumente landen zeilenweise in ``$VIBE_FAKE_RUN_LOG``.
+# ``VIBE_FAKE_RUN_REJECTED`` (401/auth), ``VIBE_FAKE_RUN_NETWORK``
+# (Netzfehler, Exit 124) und ``VIBE_FAKE_RUN_SUBSCRIPTION``
+# („Your OpenCode Go subscription has ended.“, Exit 1) steuern den
+# ``run``-Zweig der Schlüssel- und Modellprüfung; ihre Argumente landen
+# zeilenweise in ``$VIBE_FAKE_RUN_LOG``.
 FAKE_OPENCODE = """#!/usr/bin/env bash
 if [ -z "${VIBE_FAKE_OPENCODE_READY:-}" ] || [ ! -f "$VIBE_FAKE_OPENCODE_READY" ]; then
   exit 127
@@ -112,12 +114,23 @@ if [ "$1" = "auth" ]; then
   if [ -n "${VIBE_FAKE_AUTH_READY:-}" ] && [ -f "$VIBE_FAKE_AUTH_READY" ]; then
     marker_entry='{"id":"opencode","name":"opencode","connections":[{"type":"oauth","id":"cred-fake-auth-marker","label":"oauth","method":"oauth"}]}'
   fi
+  extra_entry=""
+  if [ -n "${VIBE_FAKE_AUTH_READY:-}" ] && [ -f "$VIBE_FAKE_AUTH_READY" ] && [ -n "${VIBE_FAKE_AUTH_EXTRA:-}" ] && [ -f "$VIBE_FAKE_AUTH_EXTRA" ]; then
+    extra_entry='{"id":"openai","name":"openai","connections":[{"type":"credential","id":"cred-fake-auth-extra","label":"key","method":"key"}]}'
+  fi
   if [ ! -s "$store_file" ]; then
-    if [ -n "$marker_entry" ]; then printf '[%s]\\n' "$marker_entry"; else printf '[]\\n'; fi
+    if [ -n "$marker_entry" ] && [ -n "$extra_entry" ]; then
+      printf '[%s,%s]\\n' "$marker_entry" "$extra_entry"
+    elif [ -n "$marker_entry" ]; then printf '[%s]\\n' "$marker_entry"
+    elif [ -n "$extra_entry" ]; then printf '[%s]\\n' "$extra_entry"
+    else printf '[]\\n'
+    fi
     exit 0
   fi
   rows=$(awk -F'|' 'BEGIN { printf "[" } { printf "%s{\\"id\\":\\"%s\\",\\"name\\":\\"%s\\",\\"connections\\":[{\\"type\\":\\"credential\\",\\"id\\":\\"%s\\",\\"label\\":\\"%s\\",\\"method\\":\\"key\\"}]}", (NR > 1 ? "," : ""), $1, $1, $2, $3 } END { print "]" }' "$store_file")
-  if [ -n "$marker_entry" ]; then
+  if [ -n "$marker_entry" ] && [ -n "$extra_entry" ]; then
+    printf '[%s,%s,%s\\n' "$marker_entry" "$extra_entry" "${rows#[}"
+  elif [ -n "$marker_entry" ]; then
     printf '[%s,%s\\n' "$marker_entry" "${rows#[}"
   else
     printf '%s\\n' "$rows"
@@ -149,6 +162,10 @@ if [ "$1" = "run" ]; then
   if [ -n "${VIBE_FAKE_RUN_NETWORK:-}" ] && [ -f "$VIBE_FAKE_RUN_NETWORK" ]; then
     printf 'network error: connection failed\\n' >&2
     exit 124
+  fi
+  if [ -n "${VIBE_FAKE_RUN_SUBSCRIPTION:-}" ] && [ -f "$VIBE_FAKE_RUN_SUBSCRIPTION" ]; then
+    printf 'Your OpenCode Go subscription has ended.\\n' >&2
+    exit 1
   fi
   printf 'OK\\n'
   exit 0
@@ -298,11 +315,13 @@ class SetupUIBase(unittest.TestCase):
         cls.ready_marker = cls.root / "opencode.ready"
         cls.version_file = cls.root / "opencode.version"
         cls.auth_marker = cls.root / "opencode.auth"
+        cls.auth_extra_marker = cls.root / "opencode.auth.extra"
         cls.import_fail_marker = cls.root / "opencode.import.fail"
         cls.store_file = cls.root / "opencode.store.tsv"
         cls.run_log = cls.root / "opencode.run.log"
         cls.run_rejected_marker = cls.root / "opencode.run.rejected"
         cls.run_network_marker = cls.root / "opencode.run.network"
+        cls.run_subscription_marker = cls.root / "opencode.run.subscription"
         cls.auth_delay_marker = cls.root / "opencode.auth.delay"
         cls.models_delay_marker = cls.root / "opencode.models.delay"
         cls.models_fail_marker = cls.root / "opencode.models.fail"
@@ -341,6 +360,7 @@ class SetupUIBase(unittest.TestCase):
             "VIBE_FAKE_OPENCODE_READY": str(cls.ready_marker),
             "VIBE_FAKE_OPENCODE_VERSION_FILE": str(cls.version_file),
             "VIBE_FAKE_AUTH_READY": str(cls.auth_marker),
+            "VIBE_FAKE_AUTH_EXTRA": str(cls.auth_extra_marker),
             "VIBE_FAKE_AUTH_IMPORT_FAIL": str(cls.import_fail_marker),
             "VIBE_FAKE_AUTH_DELAY": str(cls.auth_delay_marker),
             "VIBE_FAKE_MODELS_DELAY": str(cls.models_delay_marker),
@@ -349,6 +369,7 @@ class SetupUIBase(unittest.TestCase):
             "VIBE_FAKE_RUN_LOG": str(cls.run_log),
             "VIBE_FAKE_RUN_REJECTED": str(cls.run_rejected_marker),
             "VIBE_FAKE_RUN_NETWORK": str(cls.run_network_marker),
+            "VIBE_FAKE_RUN_SUBSCRIPTION": str(cls.run_subscription_marker),
             "VIBE_FAKE_NPM_FAIL": str(cls.npm_fail_marker),
             "VIBE_FAKE_NPM_LOG": str(cls.npm_log),
             "VIBE_FAKE_OPENCODE_TEMPLATE": str(cls.root / "opencode.template"),
@@ -431,6 +452,11 @@ class SetupUIBase(unittest.TestCase):
         self.run_network_marker.unlink(missing_ok=True)
         (self.state_dir / "keys.json").unlink(missing_ok=True)
         (self.state_dir / "key_check.json").unlink(missing_ok=True)
+        (self.state_dir / "provider_check.json").unlink(missing_ok=True)
+        (self.state_dir / "model_check.json").unlink(missing_ok=True)
+        (self.state_dir / "models-cache.json").unlink(missing_ok=True)
+        self.auth_extra_marker.unlink(missing_ok=True)
+        self.run_subscription_marker.unlink(missing_ok=True)
         (self.state_dir / "vault.key").unlink(missing_ok=True)
         (self.state_dir / "teams.json").unlink(missing_ok=True)
         (self.state_dir / "models-cache.json").unlink(missing_ok=True)
@@ -3441,6 +3467,643 @@ class KeyCheckAfterSaveUITest(SetupUIBase):
         self.assertIs(True, checks[0].get("consent"))
         self.assert_secret_nowhere(secret)
         self.assert_no_page_errors()
+
+
+class ProviderModelCheckUITest(SetupUIBase):
+    """Getrennte Zustände: gespeichert, erreichbar, Modell funktioniert.
+
+    Vertrag für die Oberfläche (Selektoren und Texte sind Teil der
+    Erwartung):
+
+    * Anbieter-Prüf-Badge ``[data-nv-opencode-provider-check='<id>']``
+      mit ``data-result`` ``ok|failed|unchecked`` und Text
+      „Erreichbar“/„Reachable“, „Nicht erreichbar“/„Not reachable“ bzw.
+      „Nicht geprüft“/„Not checked“. Das bestehende „Verbunden“-Badge
+      (Schlüssel gespeichert/Anmeldung) bleibt daneben sichtbar.
+    * Zugang-Punkt der Statusleiste (``access``) ist ``warn``, solange
+      kein Anbieter als erreichbar geprüft ist, und ``ok`` bei
+      Erreichbarkeit.
+    * Hinweis ``[data-nv-opencode-provider-unchecked-hint]`` mit dem
+      Text aus ``NV_OPENCODE_HINT_MESSAGES.provider_unchecked``, wenn
+      die API ``provider_unchecked`` in ``hints`` meldet.
+    * Modell-Prüfstatus ``[data-nv-opencode-model-check-status='<id>']``
+      mit ``data-result`` und Text „Modell geprüft“/„Model checked“
+      (ok), dem Grundtext (failed, z. B. „Mitgliedschaft abgelaufen“)
+      oder „Nicht geprüft“/„Not checked“. „Nutzbar“ bleibt die
+      Berechtigung und steht weiterhin daneben.
+    * Prüf-Knopf je nutzbarer Modellzeile
+      ``[data-nv-opencode-model-check='<id>']`` („Modell prüfen“/
+      „Check model“); er öffnet die Zustimmungsabfrage der
+      Testanfrage, deren Bestätigung ``test_request`` mit
+      ``consent: true`` und ``model: <id>`` sendet.
+
+    Die Attrappe liefert ``opencode/free-test`` als Modell des
+    Anbieters ``opencode``; Check-Datensätze werden als
+    ``provider_check.json``/``model_check.json`` in den Zustandsordner
+    geschrieben oder über den ``run``-Marker der Attrappe erzeugt.
+    """
+
+    test_00_fresh_install_redirects_to_setup_only_once = None
+    test_new_project_enables_the_workpackage_option_on_finish = None
+    test_language_switch_changes_visible_texts_and_keeps_progress = None
+    test_no_horizontal_page_scroll_at_390px_in_de_and_en = None
+    test_opencode_version_is_detected_without_access = None
+    test_six_tabs_keyboard_navigation_and_visible_focus = None
+    test_skipped_step_is_visible_and_survives_reload = None
+
+    HINT_DE = (
+        "Mindestens ein verbundener Anbieter wurde noch nicht geprüft. "
+        "Ob ein Modell wirklich antwortet, ist noch nicht sicher."
+    )
+    HINT_EN = (
+        "At least one connected provider has not been checked yet. "
+        "Whether a model really responds is not yet certain."
+    )
+    SUBSCRIPTION_ENDED = "Your OpenCode Go subscription has ended."
+
+    def reset_check_state(self):
+        for filename in ("provider_check.json", "model_check.json",
+                         "key_check.json", "keys.json", "models-cache.json"):
+            (self.state_dir / filename).unlink(missing_ok=True)
+        agents_dir = self.root / "home" / ".config" / "opencode" / "agents"
+        for name in ("coder.md", "reviewer.md"):
+            (agents_dir / name).unlink(missing_ok=True)
+        self.run_log.unlink(missing_ok=True)
+        self.run_rejected_marker.unlink(missing_ok=True)
+        self.run_network_marker.unlink(missing_ok=True)
+        self.run_subscription_marker.unlink(missing_ok=True)
+        self.auth_marker.unlink(missing_ok=True)
+        self.auth_extra_marker.unlink(missing_ok=True)
+
+    def panel(self):
+        return self.page.locator("[role='tabpanel'][data-nv-setup-panel]")
+
+    def capture_opencode_posts(self):
+        posts = []
+
+        def capture(request):
+            if (request.method == "POST"
+                    and request.url.endswith("/api/setup/opencode")):
+                try:
+                    posts.append(json.loads(request.post_data or "{}"))
+                except ValueError:
+                    pass
+
+        self.page.on("request", capture)
+        return posts
+
+    @staticmethod
+    def posts_with(posts, action):
+        return [post for post in posts if post.get("action") == action]
+
+    def write_provider_check(self, record):
+        payload = {"schema": 1, "providers": {"opencode": record}}
+        target = self.state_dir / "provider_check.json"
+        target.write_text(json.dumps(payload), encoding="utf-8")
+        target.chmod(0o600)
+
+    def write_model_checks(self, records):
+        payload = {"schema": 1, "models": records}
+        target = self.state_dir / "model_check.json"
+        target.write_text(json.dumps(payload), encoding="utf-8")
+        target.chmod(0o600)
+
+    @staticmethod
+    def provider_record(result, reason="", error=""):
+        return {
+            "schema": 1, "provider": "opencode", "result": result,
+            "reason": reason, "error": error, "model": OC_FREE_MODEL,
+            "checked_at": "2026-12-18T10:00:00+00:00",
+        }
+
+    @staticmethod
+    def model_record(result, reason="", error=""):
+        return {
+            "schema": 1, "model": OC_FREE_MODEL, "result": result,
+            "reason": reason, "error": error,
+            "checked_at": "2026-12-18T10:00:00+00:00",
+        }
+
+    def open_connected(self, language):
+        """Verbunden über die Attrappe (OAuth), Zustand F, keine Checks."""
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.auth_marker.write_text("ready", encoding="utf-8")
+        self.post_language(language)
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "F"
+            and OC_FREE_MODEL in [
+                row.get("id") for row in self.opencode_state().get("models") or []
+            ],
+            timeout=25,
+            message="Der verbundene Zustand F mit Modellliste erschien nicht")
+
+    def provider_badge(self):
+        return self.panel().locator(
+            "[data-nv-opencode-provider-check='opencode']")
+
+    def access_status_state(self):
+        item = self.panel().locator(
+            "[data-nv-opencode-status-item='access']")
+        if not item.count():
+            return None
+        return item.first.get_attribute("data-state")
+
+    def expand_models(self):
+        section = self.page.locator("[data-nv-opencode-models-section]")
+        if not section.count() or not section.first.is_visible():
+            toggle = self.find(
+                "[data-nv-opencode-models-toggle]",
+                "button:has-text('Modelle')",
+                "button:has-text('Models')")
+            toggle.click()
+        self.find("[data-nv-opencode-model-row='%s']" % OC_FREE_MODEL)
+
+    def model_status(self, model_id):
+        return self.panel().locator(
+            "[data-nv-opencode-model-check-status='%s']" % model_id)
+
+    def api_model_row(self, model_id):
+        rows = {row.get("id"): row
+                for row in self.opencode_state().get("models") or []}
+        return rows.get(model_id) or {}
+
+    def wait_badge(self, text, result):
+        badge = self.provider_badge()
+        self.wait_until(
+            lambda: badge.count() > 0
+            and (badge.first.inner_text() or "").strip() == text
+            and badge.first.get_attribute("data-result") == result,
+            timeout=20,
+            message="Das Anbieter-Prüf-Badge %r (%s) fehlt" % (text, result))
+
+    def write_two_provider_models_cache(self):
+        """Modell-Cache: FREE mit bekanntem Preis, FOREIGN mit unbekanntem."""
+        def detail(anbieter, preis):
+            return {
+                "anbieter": anbieter,
+                "preis": preis,
+                "fakten": {"daten": {"wert": "unbekannt", "quelle": "",
+                                     "datum": "", "art": "altbestand"}},
+                "id_status": "aktiv",
+                "hinweis": "",
+            }
+
+        payload = {
+            "models": [OC_FREE_MODEL, OC_FOREIGN_MODEL],
+            "providers": ["opencode", "openai"],
+            "stand": "",
+            "info": {
+                OC_FREE_MODEL: detail(
+                    "opencode", {"status": "kostenlos", "text": "kostenlos"}),
+                OC_FOREIGN_MODEL: detail(
+                    "openai", {"status": "unbekannt", "text": "unbekannt"}),
+            },
+            "info_unvollstaendig": [],
+        }
+        (self.state_dir / "models-cache.json").write_text(
+            json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    def select_free_model_via_agents(self):
+        """Gewähltes Modell FREE über die globalen Rollen-Agenten setzen."""
+        agents = self.root / "home" / ".config" / "opencode" / "agents"
+        agents.mkdir(parents=True, exist_ok=True)
+        for name, description in (("coder", "Coder"), ("reviewer", "Reviewer")):
+            (agents / (name + ".md")).write_text(
+                "---\ndescription: %s\nmode: primary\nmodel: %s\n---\nTest-Agent %s.\n"
+                % (description, OC_FREE_MODEL, name),
+                encoding="utf-8",
+            )
+
+    def open_two_providers(self, language, selected):
+        """Zwei verbundene Anbieter; FREE bekannter Preis, FOREIGN unbekannt."""
+        self.write_two_provider_models_cache()
+        if selected:
+            self.select_free_model_via_agents()
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.auth_marker.write_text("ready", encoding="utf-8")
+        self.auth_extra_marker.write_text("ready", encoding="utf-8")
+        self.post_language(language)
+        self.open_setup()
+        self.select_step("opencode")
+        expected_selected = OC_FREE_MODEL if selected else ""
+
+        def ready():
+            state = self.opencode_state()
+            if state.get("state") != "F":
+                return False
+            if (state.get("model") or {}).get("selected") != expected_selected:
+                return False
+            rows = {row.get("id"): row for row in state.get("models") or []}
+            free = rows.get(OC_FREE_MODEL) or {}
+            foreign = rows.get(OC_FOREIGN_MODEL) or {}
+            return (
+                free.get("price_unknown") is False
+                and foreign.get("price_unknown") is True
+                and foreign.get("usable") is True
+            )
+
+        self.wait_until(
+            ready, timeout=25,
+            message="Zwei-Anbieter-Vorbereitung (Auswahl/Preise) nicht erreicht")
+
+    def open_consent_for_foreign_model(self):
+        """Prüf-Knopf des Fremdmodells klicken; Dialogtext zurückgeben."""
+        self.expand_models()
+        button = self.panel().locator(
+            "[data-nv-opencode-model-check='%s']" % OC_FOREIGN_MODEL)
+        self.wait_until(
+            lambda: button.count() > 0 and button.first.is_visible(),
+            timeout=20, message="Der Prüf-Knopf des Fremdmodells fehlt")
+        button.first.click()
+        consent = self.find(
+            "[data-nv-opencode-consent='test']",
+            "[data-nv-opencode-consent]",
+            "[role='tabpanel']:has-text('Zustimmen')",
+        )
+        self.assertTrue(consent.is_visible())
+        return consent.inner_text() or ""
+
+    def test_connected_but_unchecked_shows_not_checked_in_de_and_en(self):
+        """Verbunden ohne Check: Badge/Hint/Status sagen „nicht geprüft“.
+
+        Vorbedingung: Anbieter über die Attrappe angemeldet, keine
+        Check-Dateien. Erwartung je Sprache: Prüf-Badge „Nicht
+        geprüft“/„Not checked“ (``unchecked``), Zugang-Punkt ``warn``,
+        Ungeprüft-Hinweis sichtbar, Modellzeile mit „Nutzbar“ plus
+        Prüfstatus „Nicht geprüft“ und Prüf-Knopf; die API meldet
+        ``reachable: false`` mit Hint ``provider_unchecked``.
+        """
+        for language, not_checked, usable, hint in (
+                ("de", "Nicht geprüft", "Nutzbar", self.HINT_DE),
+                ("en", "Not checked", "Usable", self.HINT_EN)):
+            with self.subTest(language=language):
+                self.reset_check_state()
+                self.open_connected(language)
+
+                self.wait_badge(not_checked, "unchecked")
+                self.assertEqual("warn", self.access_status_state())
+                hint_node = self.panel().locator(
+                    "[data-nv-opencode-provider-unchecked-hint]")
+                self.wait_until(
+                    lambda: hint_node.count() > 0
+                    and hint in (hint_node.first.inner_text() or ""),
+                    timeout=20,
+                    message="Der provider_unchecked-Hinweis fehlt")
+
+                state = self.opencode_state()
+                self.assertFalse(state["access"]["reachable"])
+                self.assertIn("provider_unchecked", state["hints"])
+                self.assertFalse(
+                    self.api_model_row(OC_FREE_MODEL).get("verified"))
+
+                self.expand_models()
+                row = self.panel().locator(
+                    "[data-nv-opencode-model-row='%s']" % OC_FREE_MODEL)
+                self.assertIn(usable, row.first.inner_text() or "")
+                status = self.model_status(OC_FREE_MODEL)
+                self.assertEqual(1, status.count())
+                self.assertEqual(
+                    not_checked, (status.first.inner_text() or "").strip())
+                self.assertEqual(
+                    "unchecked", status.first.get_attribute("data-result"))
+                button = self.panel().locator(
+                    "[data-nv-opencode-model-check='%s']" % OC_FREE_MODEL)
+                self.assertEqual(1, button.count())
+                self.assertTrue(button.first.is_visible())
+                self.assert_no_page_errors()
+
+    def test_reachable_provider_and_verified_model_show_checked_in_de_and_en(self):
+        """Anbieter ``ok`` + Modell ``ok``: erreichbar und geprüft.
+
+        Erwartung je Sprache: Prüf-Badge „Erreichbar“/„Reachable``
+        (``ok``), Zugang-Punkt ``ok``, kein Ungeprüft-Hinweis, die
+        geprüfte Modellzeile zeigt „Nutzbar“ plus „Modell geprüft“/
+        „Model checked“, das fremde Modell bleibt „Nicht geprüft“.
+        """
+        for language, reachable, checked, not_checked, usable in (
+                ("de", "Erreichbar", "Modell geprüft", "Nicht geprüft",
+                 "Nutzbar"),
+                ("en", "Reachable", "Model checked", "Not checked",
+                 "Usable")):
+            with self.subTest(language=language):
+                self.reset_check_state()
+                self.write_provider_check(self.provider_record("ok"))
+                self.write_model_checks({
+                    OC_FREE_MODEL: self.model_record("ok"),
+                })
+                self.open_connected(language)
+
+                self.wait_badge(reachable, "ok")
+                self.assertEqual("ok", self.access_status_state())
+                self.assertEqual(
+                    0,
+                    self.panel().locator(
+                        "[data-nv-opencode-provider-unchecked-hint]").count())
+                state = self.opencode_state()
+                self.assertTrue(state["access"]["reachable"])
+                self.assertTrue(
+                    self.api_model_row(OC_FREE_MODEL).get("verified"))
+
+                self.expand_models()
+                row = self.panel().locator(
+                    "[data-nv-opencode-model-row='%s']" % OC_FREE_MODEL)
+                self.assertIn(usable, row.first.inner_text() or "")
+                status = self.model_status(OC_FREE_MODEL)
+                self.assertEqual(
+                    checked, (status.first.inner_text() or "").strip())
+                self.assertEqual(
+                    "ok", status.first.get_attribute("data-result"))
+                foreign = self.model_status(OC_FOREIGN_MODEL)
+                self.assertEqual(
+                    not_checked, (foreign.first.inner_text() or "").strip())
+                self.assertEqual(
+                    "unchecked", foreign.first.get_attribute("data-result"))
+                self.assert_no_page_errors()
+
+    def test_subscription_expired_shows_membership_expired_beside_usable(self):
+        """Abgelaufene Mitgliedschaft: „Nutzbar“ ja, Prüfung fehlgeschlagen.
+
+        Vorbedingung: Anbieter- und Modell-Check ``failed`` mit Grund
+        ``subscription_expired``. Erwartung je Sprache: Anbieter-Badge
+        „Nicht erreichbar“/„Not reachable“ (``failed``), Zugang-Punkt
+        ``warn``, Modellzeile weiter mit „Nutzbar“/„Usable“, daneben
+        Prüfstatus „Mitgliedschaft abgelaufen“/„Membership expired“;
+        die API meldet ``verified: false`` bei ``usable: true``.
+        """
+        for language, not_reachable, expired, usable in (
+                ("de", "Nicht erreichbar", "Mitgliedschaft abgelaufen",
+                 "Nutzbar"),
+                ("en", "Not reachable", "Membership expired", "Usable")):
+            with self.subTest(language=language):
+                self.reset_check_state()
+                self.write_provider_check(self.provider_record(
+                    "failed", reason="subscription_expired",
+                    error=self.SUBSCRIPTION_ENDED))
+                self.write_model_checks({
+                    OC_FREE_MODEL: self.model_record(
+                        "failed", reason="subscription_expired",
+                        error=self.SUBSCRIPTION_ENDED),
+                })
+                self.open_connected(language)
+
+                self.wait_badge(not_reachable, "failed")
+                self.assertEqual("warn", self.access_status_state())
+                row_api = self.api_model_row(OC_FREE_MODEL)
+                self.assertTrue(row_api.get("usable"))
+                self.assertFalse(row_api.get("verified"))
+                self.assertEqual(
+                    "subscription_expired",
+                    (row_api.get("check") or {}).get("reason"))
+
+                self.expand_models()
+                row = self.panel().locator(
+                    "[data-nv-opencode-model-row='%s']" % OC_FREE_MODEL)
+                self.assertIn(usable, row.first.inner_text() or "")
+                status = self.model_status(OC_FREE_MODEL)
+                self.assertIn(
+                    expired, (status.first.inner_text() or "").strip())
+                self.assertEqual(
+                    "failed", status.first.get_attribute("data-result"))
+                self.assert_no_page_errors()
+
+    def _run_model_check_via_button(self, language="de"):
+        """Prüf-Knopf der freien Modellzeile bis zur Zustimmungsbestätigung."""
+        posts = self.capture_opencode_posts()
+        self.open_connected(language)
+        self.expand_models()
+        button = self.panel().locator(
+            "[data-nv-opencode-model-check='%s']" % OC_FREE_MODEL)
+        self.wait_until(
+            lambda: button.count() > 0 and button.first.is_visible(),
+            timeout=20, message="Der Modell-Prüf-Knopf fehlt in der Zeile")
+        button.first.click()
+        consent = self.find(
+            "[data-nv-opencode-consent='test']",
+            "[data-nv-opencode-consent]",
+            "[role='tabpanel']:has-text('Zustimmen')",
+        )
+        self.assertTrue(consent.is_visible())
+        self.assertEqual([], self.posts_with(posts, "test_request"))
+        self.assertFalse(
+            self.run_log.exists(),
+            "Die Modellprüfung lief ohne bestätigte Zustimmung")
+        self.find(
+            "[data-nv-opencode-consent-yes='test']",
+            "[data-nv-opencode-consent-yes]",
+        ).click()
+        self.wait_until(
+            lambda: any(
+                post.get("consent") is True
+                and post.get("model") == OC_FREE_MODEL
+                for post in self.posts_with(posts, "test_request")),
+            timeout=20,
+            message="Kein test_request-POST mit consent und model: "
+                    + repr(self.posts_with(posts, "test_request")))
+        return posts
+
+    def test_model_check_button_posts_test_request_for_that_model(self):
+        """Prüf-Knopf: erst Zustimmung, dann ``test_request`` für dieses Modell.
+
+        Vorbedingung: verbunden ohne Checks, Attrappe antwortet OK.
+        Erwartung: Ohne Zustimmung kein POST und kein Lauf; nach der
+        Bestätigung ein POST mit ``consent: true`` und
+        ``model: opencode/free-test``, die Attrappe läuft mit diesem
+        Modell, die API meldet das Modell als verifiziert und die
+        Zeile zeigt „Modell geprüft“.
+        """
+        self.reset_check_state()
+        self._run_model_check_via_button("de")
+
+        self.wait_until(
+            lambda: self.api_model_row(OC_FREE_MODEL).get("verified") is True,
+            timeout=20, message="Das Modell wurde nicht verifiziert")
+        log = self.run_log.read_text(encoding="utf-8", errors="replace")
+        self.assertIn("--model", log)
+        self.assertIn(OC_FREE_MODEL, log)
+        self.wait_until(
+            lambda: self.model_status(OC_FREE_MODEL).count() > 0
+            and "Modell geprüft" in (
+                self.model_status(OC_FREE_MODEL).first.text_content() or ""),
+            timeout=20, message="Die Zeile zeigt kein „Modell geprüft“")
+        self.assert_no_page_errors()
+
+    def test_model_check_button_with_expired_membership_shows_the_reason(self):
+        """Prüf-Knopf bei abgelaufener Mitgliedschaft zeigt den Grund.
+
+        Vorbedingung: Die Attrappe meldet „Your OpenCode Go
+        subscription has ended.“. Erwartung: Nach der Zustimmung meldet
+        die API Modell- und Anbieter-Check als ``failed``/
+        ``subscription_expired``; die Modellzeile zeigt
+        „Mitgliedschaft abgelaufen“, das Anbieter-Badge
+        „Nicht erreichbar“ – und „Nutzbar“ bleibt als Berechtigung
+        daneben stehen.
+        """
+        self.reset_check_state()
+        self.run_subscription_marker.write_text(
+            "expired", encoding="utf-8")
+        self._run_model_check_via_button("de")
+
+        self.wait_until(
+            lambda: (self.api_model_row(OC_FREE_MODEL).get("check") or {})
+            .get("reason") == "subscription_expired",
+            timeout=20,
+            message="Der Modell-Check meldet nicht subscription_expired")
+        self.wait_until(
+            lambda: self.model_status(OC_FREE_MODEL).count() > 0
+            and "Mitgliedschaft abgelaufen" in (
+                self.model_status(OC_FREE_MODEL).first.text_content() or ""),
+            timeout=20,
+            message="Die Zeile zeigt kein „Mitgliedschaft abgelaufen“")
+        badge = self.provider_badge()
+        self.wait_until(
+            lambda: badge.count() > 0
+            and (badge.first.text_content() or "").strip()
+            == "Nicht erreichbar"
+            and badge.first.get_attribute("data-result") == "failed",
+            timeout=20,
+            message="Das Anbieter-Badge zeigt nicht den Fehlschlag")
+        row = self.panel().locator(
+            "[data-nv-opencode-model-row='%s']" % OC_FREE_MODEL)
+        # Die Zeile kann nach dem Nachladen eingeklappt sein; der Text
+        # steht unabhängig von der Sichtbarkeit in der Zeile.
+        self.assertIn("Nutzbar", row.first.text_content() or "")
+        self.assert_no_page_errors()
+
+
+    def test_consent_dialog_names_checked_provider_and_price_warning(self):
+        """J01: Dialog nennt Provider und Preis des ZU PRÜFENDEN Modells.
+
+        Vorbedingung: opencode und openai verbunden, FREE (bekannter
+        Preis) gewählt, das openai-Modell (unbekannter Preis) wird über
+        seinen Zeilen-Knopf geprüft. Erwartung je Sprache: Der Dialog
+        nennt OpenAI (nicht das gewählte OpenCode) und zeigt die
+        Price-Unknown-Warnung. Ob der Dialog zusätzlich das Modell
+        selbst nennt, wird bewusst nicht geprüft – nur Provider und
+        Preiswarnung sind der J01-Vertrag.
+        """
+        for language, price_warning, wrong_provider in (
+                ("de", "Der Preis ist unbekannt. Die Anfrage kann "
+                       "kostenpflichtig sein.", "geht an OpenCode"),
+                ("en", "The price is unknown. The request may be billable.",
+                 "goes to OpenCode")):
+            with self.subTest(language=language):
+                self.reset_check_state()
+                self.open_two_providers(language, selected=True)
+
+                dialog = self.open_consent_for_foreign_model()
+
+                self.assertIn("OpenAI", dialog, repr(dialog))
+                self.assertIn(price_warning, dialog, repr(dialog))
+                self.assertNotIn(wrong_provider, dialog, repr(dialog))
+                self.assert_no_page_errors()
+
+    def test_consent_dialog_without_selected_model_names_row_provider(self):
+        """J01: Ohne gewähltes Modell nennt der Dialog den Zeilen-Provider.
+
+        Vorbedingung wie oben, aber kein Modell gewählt. Erwartung je
+        Sprache: Der Dialog nennt OpenAI statt „unbekannt“/„unknown“
+        und zeigt die Price-Unknown-Warnung des Fremdmodells.
+        """
+        for language, price_warning, unknown_provider in (
+                ("de", "Der Preis ist unbekannt. Die Anfrage kann "
+                       "kostenpflichtig sein.", "geht an unbekannt"),
+                ("en", "The price is unknown. The request may be billable.",
+                 "goes to unknown")):
+            with self.subTest(language=language):
+                self.reset_check_state()
+                self.open_two_providers(language, selected=False)
+
+                dialog = self.open_consent_for_foreign_model()
+
+                self.assertIn("OpenAI", dialog, repr(dialog))
+                self.assertIn(price_warning, dialog, repr(dialog))
+                self.assertNotIn(unknown_provider, dialog, repr(dialog))
+                self.assert_no_page_errors()
+
+
+    def token_color(self, varname):
+        """Berechnete Farbe eines CSS-Tokens über ein Probe-Element."""
+        return self.page.evaluate(
+            "() => { const probe = document.createElement('span');"
+            " probe.style.color = 'var(%s)';"
+            " document.body.appendChild(probe);"
+            " const color = getComputedStyle(probe).color;"
+            " probe.remove(); return color; }" % varname)
+
+    def computed_color(self, locator):
+        return locator.first.evaluate(
+            "node => getComputedStyle(node).color")
+
+    def test_check_badges_are_not_rendered_in_ok_green(self):
+        """Review-Blocker: Negative Prüfzustände dürfen nicht grün sein.
+
+        Vertrag (Farben analog zu den Key-Check-Regeln in ``nova.css``):
+        Anbieter-Prüf-Badge und Modell-Prüfstatus verwenden je nach
+        ``data-result`` dieselbe Token-Farbe – ``ok`` in
+        ``--nv-ok-text`` (grün), ``failed`` in ``--nv-error-text`` (rot),
+        ``unchecked`` in ``--nv-muted`` (gedämpft). Geprüft wird die
+        berechnete ``color`` der gerenderten Elemente gegen Probe-Werte
+        derselben Tokens in derselben Seite; fehlende Styling-Regeln
+        (Badge erbt das grüne Basis-Badge, Modellstatus gar kein
+        Styling) machen den Fall rot. Texte und ``data-result`` bleiben
+        die bestehenden Verträge aus den übrigen GH-420-Fällen.
+        """
+        scenarios = (
+            ("unchecked", "Nicht geprüft", "--nv-muted", "--nv-muted"),
+            ("failed", "Nicht erreichbar", "--nv-error-text",
+             "--nv-error-text"),
+            ("ok", "Erreichbar", "--nv-ok-text", "--nv-ok-text"),
+        )
+        for result, badge_text, badge_token, model_token in scenarios:
+            with self.subTest(result=result):
+                self.reset_check_state()
+                if result == "failed":
+                    self.write_provider_check(self.provider_record(
+                        "failed", reason="subscription_expired",
+                        error=self.SUBSCRIPTION_ENDED))
+                    self.write_model_checks({
+                        OC_FREE_MODEL: self.model_record(
+                            "failed", reason="subscription_expired",
+                            error=self.SUBSCRIPTION_ENDED),
+                    })
+                elif result == "ok":
+                    self.write_provider_check(self.provider_record("ok"))
+                    self.write_model_checks({
+                        OC_FREE_MODEL: self.model_record("ok"),
+                    })
+                self.open_connected("de")
+
+                self.wait_badge(badge_text, result)
+                badge_color = self.computed_color(self.provider_badge())
+                self.assertEqual(
+                    self.token_color(badge_token), badge_color,
+                    "Anbieter-Badge (%s) hat nicht die Farbe von %s"
+                    % (result, badge_token))
+                self.assertNotEqual(
+                    self.token_color("--nv-ok-text"), badge_color
+                    if result != "ok" else None,
+                    "Anbieter-Badge (%s) wird in Ok-Grün gerendert" % result)
+
+                self.expand_models()
+                status = self.model_status(OC_FREE_MODEL)
+                self.wait_until(
+                    lambda: status.count() > 0
+                    and status.first.get_attribute("data-result") == result,
+                    timeout=20,
+                    message="Der Modell-Prüfstatus (%s) fehlt" % result)
+                model_color = self.computed_color(status)
+                self.assertEqual(
+                    self.token_color(model_token), model_color,
+                    "Modell-Prüfstatus (%s) hat nicht die Farbe von %s"
+                    % (result, model_token))
+                if result == "failed":
+                    self.assertNotEqual(
+                        self.token_color("--nv-ok-text"), model_color,
+                        "Modell-Prüfstatus (failed) wird nicht als Fehler "
+                        "unterscheidbar gerendert")
+                self.assert_no_page_errors()
 
 
 class FailedInstallUITest(SetupUIBase):
