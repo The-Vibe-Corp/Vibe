@@ -531,6 +531,44 @@ class VerifyModuleGermanCoverageTest(unittest.TestCase):
             + "\n".join(english),
         )
 
+    def test_generic_template_hint_key_replaces_unknown_type_key(self):
+        """Precondition: the verify module's ``en`` and ``de`` objects.
+        Action: look up the new template-hint key and the former
+        unknown-type key in both objects of the same extend block.
+        Expected: the new key is present in both languages, keeps its
+        ``{{type}}`` placeholder in the English translation, is the
+        identity in ``de`` and differs from the German key in ``en``;
+        the former key is gone from both objects. Failure: a ``generic``
+        project still renders the unknown-type wording, the type is not
+        interpolated, or a language falls back to the other one.
+        """
+        en_entries, de_entries = _verify_extend_entries()
+        new_key = (
+            "Für den Typ {{type}} gibt es keine Prüf-Vorlage "
+            "– bitte Befehle manuell eintragen.")
+        old_key = "Unbekannter Projekttyp: keine Vorlage verfügbar."
+
+        self.assertNotIn(
+            old_key, en_entries,
+            "former unknown-type key still registered in en: " + old_key)
+        self.assertNotIn(
+            old_key, de_entries,
+            "former unknown-type key still registered in de: " + old_key)
+        self.assertIn(
+            new_key, en_entries, "new template-hint key missing in en")
+        self.assertIn(
+            new_key, de_entries, "new template-hint key missing in de")
+        self.assertIn(
+            "{{type}}", en_entries[new_key],
+            "English template-hint loses the {{type}} placeholder: "
+            + en_entries[new_key])
+        self.assertEqual(
+            new_key, de_entries[new_key],
+            "German template-hint is not the identity of its key")
+        self.assertNotEqual(
+            new_key, en_entries[new_key],
+            "English template-hint is still the German key text")
+
 
 class CentralGermanDictionaryCoverageTest(unittest.TestCase):
     """Central dictionary strings resolve in German mode (no English fallback)."""

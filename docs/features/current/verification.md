@@ -50,11 +50,15 @@ replace the configured gate commands.
 The project's settings tab has a **Verifikation** section for the three check
 commands (`VERIFY_QUICK`, `VERIFY_PACKAGE`, `VERIFY_FULL`). Each row shows the
 status, the current command, and an **Edit** button that opens the shared edit
-sidebar with the command editor. The project overview and the missing-package
-warning in the settings both offer a jump action (`verify-goto`): it scrolls
-the verification section to the top of the viewport and opens the Quick check
-editor. The section is rendered only after the project data has loaded, so the
-jump waits for it to appear instead of relying on a fixed delay.
+sidebar with the command editor. A project type without a check template (for
+example `generic`) is named in the section's type row with a hint to enter the
+commands manually, and that row carries the same jump button directly beside
+the hint; a detected project type keeps its type-and-source line without a jump
+button there. The project overview and the missing-package warning in the
+settings also offer a jump action (`verify-goto`): it scrolls the verification
+section to the top of the viewport and opens the Quick check editor. The
+section is rendered only after the project data has loaded, so the jump waits
+for it to appear instead of relying on a fixed delay.
 
 ## Placeholder check commands
 
@@ -115,6 +119,7 @@ a compatibility shim that delegates to `scripts/verify_engine.py`.
 - [B17](../B17.md) — verification must not touch the running instance
 - [GH-46](../GH-46.md) — fix the new testing logic
 - [GH-80](../GH-80.md) — integration-branch test regression
+- [GH-416](../GH-416.md) — template-less project types get a manual-entry hint with the jump button beside it
 - [GH-421](../GH-421.md) — consistent end state after a failed final
   verification: check failed, work integrated
 - [GH-422](../GH-422.md) — reject TODO placeholders as check commands with a direct link to the field

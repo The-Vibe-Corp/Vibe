@@ -337,13 +337,24 @@ function nvpVerifySection(name, token, data) {
   var warning = info.warning !== false;
   var detected = String(info.detected_type || 'generic');
   var source = String(info.detected_source || 'unknown');
-  var typeText = source === 'unknown'
-    ? tr('Unbekannter Projekttyp: keine Vorlage verfügbar.')
-    : tr('Erkannter Projekttyp: {{type}} ({{source}})', {
-      type: detected,
-      source: source === 'env' ? tr('aus den Einstellungen')
-        : tr('aus Markerdatei {{marker}}', {marker: String(info.detected_marker || '-')})
-    });
+  var typeChildren = source === 'unknown'
+    ? [
+      el('span', {class: 'nv-muted'},
+        tr('Für den Typ {{type}} gibt es keine Prüf-Vorlage – bitte Befehle manuell eintragen.',
+          {type: detected})),
+      el('button', {class: 'nv-btn nv-compact', type: 'button',
+        'data-nv-action': 'verify-goto',
+        on: {click: function () { nvpVerifyGoto(); }}},
+      tr('Zu den Prüfbefehlen'))
+    ]
+    : [el('span', {class: 'nv-muted'},
+      tr('Erkannter Projekttyp: {{type}} ({{source}})', {
+        type: detected,
+        source: source === 'env' ? tr('aus den Einstellungen')
+          : tr('aus Markerdatei {{marker}}', {marker: String(info.detected_marker || '-')})
+      }))];
+  var typeRow = el('div', {class: 'nv-row', 'data-nv-verify-type': ''},
+    typeChildren);
   var placeholders = Array.isArray(info.placeholders) ? info.placeholders : [];
   var firstPlaceholder = placeholders.length ? String(placeholders[0]) : '';
   var placeholderAlert = el('div', {class: 'nv-callout',
@@ -370,7 +381,7 @@ function nvpVerifySection(name, token, data) {
   });
   var children = [
     el('p', {class: 'nv-muted'}, tr('Die drei Prüfstufen laufen im Projektordner und enden bei Fehlern mit einem Exit-Code ungleich 0. Höhere Stufen rufen die niedrigeren auf.')),
-    el('p', {class: 'nv-muted'}, typeText),
+    typeRow,
     placeholderAlert,
     alertBox
   ];
@@ -431,8 +442,8 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Aufgabe': 'Task',
       'Bearbeiten': 'Edit',
       'nicht gesetzt': 'not set',
-      'Unbekannter Projekttyp: keine Vorlage verfügbar.':
-        'Unknown project type: no template available.',
+      'Für den Typ {{type}} gibt es keine Prüf-Vorlage – bitte Befehle manuell eintragen.':
+        'For type {{type}} there is no check template – please enter commands manually.',
       'Erkannter Projekttyp: {{type}} ({{source}})':
         'Detected project type: {{type}} ({{source}})',
       'aus den Einstellungen': 'from the settings',
@@ -502,8 +513,8 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Aufgabe': 'Aufgabe',
       'Bearbeiten': 'Bearbeiten',
       'nicht gesetzt': 'nicht gesetzt',
-      'Unbekannter Projekttyp: keine Vorlage verfügbar.':
-        'Unbekannter Projekttyp: keine Vorlage verfügbar.',
+      'Für den Typ {{type}} gibt es keine Prüf-Vorlage – bitte Befehle manuell eintragen.':
+        'Für den Typ {{type}} gibt es keine Prüf-Vorlage – bitte Befehle manuell eintragen.',
       'Erkannter Projekttyp: {{type}} ({{source}})':
         'Erkannter Projekttyp: {{type}} ({{source}})',
       'aus den Einstellungen': 'aus den Einstellungen',
