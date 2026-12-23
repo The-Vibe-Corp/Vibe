@@ -58,6 +58,34 @@ erfolgen, sobald es gesetzt ist (`vibe ui password set`, siehe oben). Beide
 Wege stellen dieselbe Sitzung; das Kennwort lässt sich jederzeit ändern oder
 entfernen.
 
+### Auf einer Remote-VM oder ohne Browser
+
+Auf einer Remote-VM oder einem Rechner ohne Display/Browser wird die
+Installation mit `--no-start` ausgeführt, damit weder Dashboard noch Browser
+automatisch gestartet werden. Das Dashboard startet danach separat mit
+`vibe ui`; die Konsole gibt die URL mit Token aus (`#t=<token>`). Das Token
+liegt außerdem in `$VIBE/_logs/web.token` (Standard-Workspace
+`~/vibe-workspace`, also `~/vibe-workspace/_logs/web.token`) und wird bei
+jedem Dashboard-Start neu erzeugt. Alternativ lässt sich mit
+`vibe ui password set` ein Anmeldekennwort setzen; dann genügt im
+Anmeldeformular Kennwort oder Token.
+
+Das Dashboard bindet standardmäßig nur an `127.0.0.1:8787` und ist damit vom
+eigenen Rechner nicht direkt erreichbar. Der Zugriff erfolgt über eine
+SSH-Portweiterleitung, zum Beispiel:
+
+```
+ssh -L 8787:127.0.0.1:8787 user@vm
+```
+
+Danach `http://127.0.0.1:8787/` lokal im Browser öffnen. Für Zugriff aus dem
+lokalen Netzwerk gibt es `vibe ui --bind <IPv4-Literal>`, zum Beispiel
+`vibe ui --bind 192.168.1.20`: Die Bind-Adresse muss ein IPv4-Literal sein
+(oder `localhost`), kein DNS-Hostname und kein IPv6; eine IP/CIDR-Allowlist
+kann Clients einschränken, Loopback bleibt dabei erlaubt. Vor einer Netzwerkbindung ein
+Anmeldekennwort setzen. Ein öffentlicher Zugriff aus dem Internet ist nicht
+vorgesehen; siehe `docs/SECURITY.md` und `docs/INSTALLATION.md`.
+
 ## Orientierung in der Oberfläche
 
 Die Kopfzeile hat fünf Bereiche:

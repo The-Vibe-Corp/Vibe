@@ -3812,6 +3812,22 @@
    "grund": "GH-408 (Modellanbieter-Fuehrung, Warte-Feedback, fehlende Voraussetzungen): bin/web/nova-setup.js zeigt in den OpenCode-Zustaenden A-F eine Entscheidungshilfe zu Mindestvoraussetzung, Einsteigerweg, Kosten und lokaler Ollama-Option, bestaetigt Spaeter fortsetzen sichtbar und merkt Klicks waehrend laufender Pruefungen, nennt bei fehlenden Modellen das Minimum mit OpenCode-Verweis und listet im Abschluss offene Pflichtschritte mit Meldung und Sprungknopf. src/vibe/vibe_cli.py stellt die stabile Meldung und Erkennung fuer den fehlenden Vibe-Agenten bereit; src/vibe/vibe_web.py ordnet fehlgeschlagene Laeufe ohne Vibe-Agent dem Fehlercode vibe_agent_missing zu. bin/web/nova-project-core.js und bin/web/nova-project.js zeigen dafuer einen Dialog mit Servermeldung und direktem Knopf zur Agentenverwaltung. Dokumentation und Manifest wurden aktualisiert; Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
   },
   {
+   "arbeitspaket": "GH-413",
+   "dateien": [
+    "README.md",
+    "docs/INSTALLATION.md",
+    "docs/DEVELOPMENT.md",
+    "docs/handbuch.md",
+    "docs/features/GH-413.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "docs/grenzen.md",
+    "docs/features/current/install-release.md"
+   ],
+   "datum": "2026-12-23",
+   "grund": "GH-413 (Dokumentation und tatsaechlicher Testweg passen zusammen): README.md, docs/INSTALLATION.md und docs/DEVELOPMENT.md klonen mit git clone -b dev und erklaeren dev als Standard- und Integrationsbranch (auch fuer Forks/Mirrors wie github.com/m0p/Vibe), die kanonische Repo-URL bleibt github.com/The-Vibe-Corp/Vibe. README und INSTALLATION beschreiben Headless-/Remote-Betrieb mit --no-start, vibe ui, SSH-Portweiterleitung, --bind <IPv4-Literal> mit Allowlist und Kennwort sowie Token in <workspace>/_logs/web.token und vibe ui password set/status/clear; oeffentlicher Internetzugang bleibt out of scope. docs/handbuch.md ergaenzt den deutschen Abschnitt Auf einer Remote-VM oder ohne Browser. docs/features/GH-413.md haelt Ergebnis, Entscheidung und Verifikation fest. Keine Programmdateien geaendert; Manifest-Files-Hashes unveraendert."
+  },
+  {
    "arbeitspaket": "GH-419",
    "dateien": [
     "bin/web/nova-setup.js",

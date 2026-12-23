@@ -62,6 +62,8 @@ Vibe needs Python 3.8 or newer. Git, `tmux`, and `flock` (util-linux) are requir
 
 The installer leads you through this checklist step by step. It checks Python and Git first, prints the matching command or download hint for anything missing, and asks for your consent before installing a tool. Copy the install command for your system; success means the installer starts Vibe and your browser opens.
 
+On a machine without a display or browser (for example a remote VM or a headless server), pass `--no-start` to the installer and start the dashboard afterwards with `vibe ui`. See [Vibe on a remote VM or headless](#vibe-on-a-remote-vm-or-headless).
+
 - **Linux:** Python 3.8 or newer, Git, and a terminal. Copy `bash install-vibe.sh`; at the end your browser opens the Vibe dashboard.
 - **Windows:** Python 3.8 or newer (add it to `PATH`), Git for Windows, and PowerShell. Copy `.\setup-vibe.cmd`; at the end your browser opens the Vibe dashboard.
 - **macOS:** Python 3.8 or newer, Git (for example through the Xcode Command Line Tools), and Terminal. Copy `bash install-vibe.sh`; at the end your browser opens the Vibe dashboard.
@@ -71,10 +73,12 @@ The installer leads you through this checklist step by step. It checks Python an
 The Linux entry point is `install-vibe.sh`. Without `VIBE`, the installer proposes the documented default workspace `~/vibe-workspace`; it uses that path only after confirmation or with `--yes` in non-interactive mode. An existing `VIBE` value or configuration always wins.
 
 ```bash
-git clone https://github.com/The-Vibe-Corp/Vibe.git
+git clone -b dev https://github.com/The-Vibe-Corp/Vibe.git
 cd Vibe
 bash install-vibe.sh
 ```
+
+`dev` is the default and integration branch of the repository; `-b dev` selects it explicitly and also applies when cloning a fork or mirror such as `github.com/m0p/Vibe`.
 
 On Windows, run `.\setup-vibe.cmd` instead. The installer language follows the system (`LANG` on Linux, the UI language on Windows) and falls back to English; `--lang de|en` overrides it. Use `--no-start` to skip the automatic start.
 
@@ -82,7 +86,29 @@ When installation succeeds, the installer starts Vibe, waits for `/api/health`, 
 
 ### 2. Open the dashboard
 
-Vibe binds to loopback by default; an explicitly configured network bind address must be an IP literal, not a DNS hostname. Open the address printed by the installer, or run `vibe ui` to start the dashboard and print its URL. A running dashboard opens in the browser instead of being started twice.
+Vibe binds to loopback by default; an explicitly configured network bind address must be an IPv4 address literal (or `localhost`), not a DNS hostname or IPv6 address. Open the address printed by the installer, or run `vibe ui` to start the dashboard and print its URL. A running dashboard opens in the browser instead of being started twice.
+
+### Vibe on a remote VM or headless
+
+On a remote VM or any machine without a display or browser, install without starting the dashboard and browser:
+
+```bash
+bash install-vibe.sh --no-start
+```
+
+Start the dashboard separately with `vibe ui`. It binds to `127.0.0.1:8787` by default, so it is not reachable from your own computer directly. Forward the port over SSH and open the dashboard locally:
+
+```bash
+ssh -L 8787:127.0.0.1:8787 user@vm
+```
+
+Then open `http://127.0.0.1:8787/` in the browser on your own computer.
+
+For access from the local network, start the dashboard with `vibe ui --bind <IPv4-literal>`, for example `vibe ui --bind 192.168.1.20`. The bind address must be an IPv4 address literal (or `localhost`), not a DNS hostname or IPv6 address; an IP/CIDR allowlist can restrict clients, and loopback remains allowed. Set a dashboard password before exposing a network bind address. Public remote access to the dashboard over the internet is out of scope; use loopback with an SSH tunnel or a local network bind. See [docs/SECURITY.md](docs/SECURITY.md) for the access rules.
+
+#### Access token and password
+
+`vibe ui` prints the dashboard URL with the access token in the fragment, for example `http://127.0.0.1:8787/#t=<token>`. The token is stored in `<workspace>/_logs/web.token` (or `$VIBE/_logs/web.token`; the default workspace is `~/vibe-workspace`) and is regenerated on every dashboard start. If you no longer have the terminal output, read the token from that file. Alternatively, set a login password with `vibe ui password set` (`vibe ui password status` shows whether one is set, `vibe ui password clear` removes it); the login form then accepts either the password or the token.
 
 ### 3. Set up OpenCode
 
@@ -202,9 +228,11 @@ This structure reflects the current repository contents. [cite:0]
 ## Development
 
 ```bash
-git clone https://github.com/The-Vibe-Corp/Vibe.git
+git clone -b dev https://github.com/The-Vibe-Corp/Vibe.git
 cd Vibe
 ```
+
+`dev` is the default and integration branch of the repository; `-b dev` selects it explicitly and also applies when cloning a fork or mirror such as `github.com/m0p/Vibe`.
 
 Vibe follows an incremental decoupling approach: the CLI and web API remain thin, domain logic is shared through services, file access is placed behind testable storage functions, and static frontend files remain separate from Python code.
 
