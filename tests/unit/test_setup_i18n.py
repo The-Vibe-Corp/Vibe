@@ -355,6 +355,210 @@ class SetupI18nCoverageTest(unittest.TestCase):
         )
 
 
+    def test_too_broad_error_states_the_rule_and_an_example_in_both_languages(self):
+        """Precondition: the ``path_too_broad`` entries of
+        ``NV_WORKSPACE_ERRORS`` and ``NV_FS_ERRORS``.
+
+        Action: look each German source text up in the unified en/de
+        dictionaries, render it with a rejected path (and an example path
+        wherever the text asks for one), and check the rule groups.
+        Expected: in German the folder rule (contains the project folders
+        as subfolders; system folders and the home directory itself are
+        too broad) and a concrete valid example path; in English the same
+        content, actually translated, with identical placeholders. The
+        German rendering is the source text itself (identity in ``de``),
+        so the German UI cannot fall back to the English text. Failure:
+        the user is only told the path is too broad, or sees the other
+        language (the PO finding behind this ticket).
+        """
+        text = SETUP_JS.read_text(encoding="utf-8") if SETUP_JS.is_file() else ""
+        en, de = _translation_maps()
+
+        def render(value):
+            def replace(match):
+                name = match.group(1)
+                if name == "path":
+                    return "/home/user"
+                if name == "example":
+                    return "/home/user/Entwicklung"
+                return "beispiel"
+            return PLACEHOLDER.sub(replace, value)
+
+        for table_name in ("NV_WORKSPACE_ERRORS", "NV_FS_ERRORS"):
+            with self.subTest(table=table_name):
+                marker = re.search(
+                    r"\b" + re.escape(table_name) + r"\s*=\s*\{", text)
+                self.assertIsNotNone(
+                    marker, "Tabelle %s fehlt in nova-setup.js" % table_name)
+                entries = dict(_bare_pairs(
+                    _object_after(text, marker.end() - 1)))
+                self.assertIn(
+                    "path_too_broad", entries,
+                    "%s ohne path_too_broad" % table_name)
+                source = entries["path_too_broad"]
+                for lang, mapping in (("en", en), ("de", de)):
+                    self.assertIn(
+                        source, mapping,
+                        "%s.path_too_broad ohne %s-Eintrag: %r"
+                        % (table_name, lang, source))
+                    self.assertTrue(
+                        mapping[source].strip(),
+                        "%s.path_too_broad %s-Text ist leer" % (table_name, lang))
+                # The German source text renders as itself; English differs.
+                self.assertEqual(source, de[source],
+                                 "Der deutsche Zu-breiter-Text ist nicht "
+                                 "der Quelltext selbst: " + table_name)
+                self.assertNotEqual(source, en[source],
+                                    "Der englische Zu-breiter-Text ist "
+                                    "nicht übersetzt: " + table_name)
+                self.assertEqual(
+                    _placeholders(source), _placeholders(en[source]),
+                    "Platzhalter EN weichen ab: " + table_name)
+
+                de_low = render(de[source]).lower()
+                self.assertTrue(
+                    any(w in de_low for w in
+                        ("enthält", "enthaelt", "beinhaltet")),
+                    "DE nennt die Enthält-Regel nicht: " + repr(de[source]))
+                self.assertTrue(
+                    any(w in de_low for w in ("projektordner", "unterordner")),
+                    "DE nennt Projektordner/Unterordner nicht: "
+                    + repr(de[source]))
+                self.assertIn(
+                    "systemordner", de_low,
+                    "DE nennt Systemordner nicht: " + repr(de[source]))
+                self.assertTrue(
+                    any(w in de_low for w in (
+                        "benutzerverzeichnis", "home-verzeichnis",
+                        "homeverzeichnis")),
+                    "DE nennt das Benutzerverzeichnis nicht: "
+                    + repr(de[source]))
+                self.assertTrue(
+                    any(m in de_low for m in (
+                        "z. b.", "z.b.", "beispiel", "~/", "/home/user",
+                        "/users/", "c:\\users")),
+                    "DE nennt kein Beispiel für einen gültigen Pfad: "
+                    + repr(de[source]))
+                self.assertNotIn(
+                    "too broad", de_low,
+                    "DE zeigt den englischen Text: " + repr(de[source]))
+
+                en_low = render(en[source]).lower()
+                self.assertTrue(
+                    any(w in en_low for w in ("contains", "containing")),
+                    "EN nennt die Contains-Regel nicht: " + repr(en[source]))
+                self.assertTrue(
+                    any(w in en_low for w in ("project folder", "subfolder")),
+                    "EN nennt project folders/subfolders nicht: "
+                    + repr(en[source]))
+                self.assertIn(
+                    "system folder", en_low,
+                    "EN nennt system folders nicht: " + repr(en[source]))
+                self.assertTrue(
+                    any(w in en_low for w in ("home directory", "home folder")),
+                    "EN nennt die home directory nicht: " + repr(en[source]))
+                self.assertTrue(
+                    any(m in en_low for m in (
+                        "for example", "example", "e.g.", "~/", "/home/user",
+                        "/users/", "c:\\users")),
+                    "EN nennt kein Beispiel für einen gültigen Pfad: "
+                    + repr(en[source]))
+                self.assertNotIn(
+                    "zu allgemein", en_low,
+                    "EN zeigt den deutschen Text: " + repr(en[source]))
+
+    def test_workspace_explanation_states_the_folder_rule_in_both_languages(self):
+        """Precondition: the dev-folder explanation rendered at
+        ``data-nv-workspace-explanation`` in ``nova-setup.js``.
+
+        Action: extract its ``tr(...)`` source key and look it up in both
+        languages. Expected: the text still says Vibe runs no commands and
+        deletes nothing, and now also states the rule — a folder that
+        contains the project folders as subfolders; if the folder itself
+        is a repository it counts as a project. Failure: the user cannot
+        tell why a repository folder showed 0 projects.
+        """
+        text = SETUP_JS.read_text(encoding="utf-8") if SETUP_JS.is_file() else ""
+        key = None
+        match = re.search(
+            r"data-nv-workspace-explanation.*?tr\(\s*'((?:\\.|[^'\\])*)'",
+            text, re.DOTALL)
+        if match:
+            key = _unescape_js_string("'", match.group(1))
+        if not key:
+            match = re.search(
+                r"'(Vibe sucht dort nach Git-Projekten[^']*)'", text)
+            if match:
+                key = match.group(1)
+        self.assertTrue(
+            key, "Die Entwicklungsordner-Erklärung wurde nicht gefunden")
+
+        en, de = _translation_maps()
+        for lang, mapping in (("en", en), ("de", de)):
+            self.assertIn(key, mapping, "Erklärung ohne %s-Eintrag" % lang)
+            self.assertTrue(mapping[key].strip(),
+                            "Erklärung %s-Text ist leer" % lang)
+        self.assertEqual(key, de[key],
+                         "Die deutsche Erklärung ist nicht der Quelltext")
+        self.assertNotEqual(key, en[key],
+                            "Die englische Erklärung ist nicht übersetzt")
+
+        de_low = de[key].lower()
+        self.assertIn(
+            "keine befehle", de_low,
+            "DE-Erklärung nennt weiterhin ‚keine Befehle‘ nicht: "
+            + repr(de[key]))
+        self.assertTrue(
+            any(w in de_low for w in ("löscht nichts", "loescht nichts")),
+            "DE-Erklärung nennt ‚löscht nichts‘ nicht mehr: " + repr(de[key]))
+        self.assertTrue(
+            any(w in de_low for w in ("enthält", "enthaelt", "beinhaltet")),
+            "DE-Erklärung nennt die Enthält-Regel nicht: " + repr(de[key]))
+        self.assertTrue(
+            any(w in de_low for w in ("projektordner", "unterordner")),
+            "DE-Erklärung nennt Projektordner/Unterordner nicht: "
+            + repr(de[key]))
+        self.assertIn(
+            "selbst", de_low,
+            "DE-Erklärung sagt nicht ‚der Ordner selbst‘: " + repr(de[key]))
+        self.assertTrue(
+            any(w in de_low for w in
+                ("repository", "git-repository", "git-projekt", "repo")),
+            "DE-Erklärung nennt das Repository nicht: " + repr(de[key]))
+        self.assertTrue(
+            any(w in de_low for w in (
+                "als projekt", "zählt", "zaehlt", "gilt als", "erkannt",
+                "wird gefunden")),
+            "DE-Erklärung sagt nicht, dass der Ordner selbst ein Projekt "
+            "ist: " + repr(de[key]))
+
+        en_low = en[key].lower()
+        self.assertIn(
+            "no commands", en_low,
+            "EN-Erklärung nennt ‚no commands‘ nicht mehr: " + repr(en[key]))
+        self.assertTrue(
+            any(w in en_low for w in ("deletes nothing", "does not delete")),
+            "EN-Erklärung nennt das Löschen-Verbot nicht: " + repr(en[key]))
+        self.assertTrue(
+            any(w in en_low for w in ("contains", "containing")),
+            "EN-Erklärung nennt die Contains-Regel nicht: " + repr(en[key]))
+        self.assertTrue(
+            any(w in en_low for w in ("project folder", "subfolder")),
+            "EN-Erklärung nennt project folders/subfolders nicht: "
+            + repr(en[key]))
+        self.assertIn(
+            "itself", en_low,
+            "EN-Erklärung sagt nicht ‚itself‘: " + repr(en[key]))
+        self.assertTrue(
+            any(w in en_low for w in ("repository", "git project", "repo")),
+            "EN-Erklärung nennt das Repository nicht: " + repr(en[key]))
+        self.assertTrue(
+            any(w in en_low for w in (
+                "counts as", "is a project", "recognised", "recognized",
+                "is counted", "is found")),
+            "EN-Erklärung sagt nicht, dass der Ordner selbst ein Projekt "
+            "ist: " + repr(en[key]))
+
     def test_opencode_constant_texts_are_registered_in_both_languages(self):
         """Precondition: the five ON-2 message dictionaries in ``nova-setup.js``.
 

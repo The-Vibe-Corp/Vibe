@@ -960,6 +960,73 @@ class SetupStepMessagesLanguageTest(UiLanguageConsistencyBase):
         self.assertIn("bubblewrap", rendered_en.lower())
         self.assertIn("sandbox", rendered_en.lower())
 
+    def test_too_broad_workspace_error_renders_in_the_ui_language(self):
+        """Precondition: ``NV_WORKSPACE_ERRORS``/``NV_FS_ERRORS`` from the
+        setup module. Action: render ``path_too_broad`` through ``tr()``
+        (dictionary lookup in the UI language, English fallback) the way
+        ``nvSetupErrorMessage`` does, with the rejected path and a valid
+        example path as parameters, in ``de`` and in ``en``. Expected: the
+        German rendering is German and states the folder rule, the English
+        rendering is English and states the same rule; neither leaks the
+        other language. Failure: the German UI shows the English text
+        (the PO finding: “The path … is too broad” in a German UI), or
+        the error only says the path is too broad without the rule.
+        """
+        text = SETUP_JS.read_text(encoding="utf-8")
+        params = {"path": "/home/user", "example": "/home/user/Entwicklung"}
+        for table_name in ("NV_WORKSPACE_ERRORS", "NV_FS_ERRORS"):
+            with self.subTest(table=table_name):
+                table = _bare_table(text, table_name)
+                self.assertIn(
+                    "path_too_broad", table,
+                    "%s ohne path_too_broad" % table_name)
+                source = table["path_too_broad"]
+                rendered = {
+                    lang: _tr(lang, source, params) for lang in LANGS
+                }
+                self.assertIn("/home/user", rendered["de"], rendered)
+                self.assertIn("/home/user", rendered["en"], rendered)
+                self.assertNotEqual(
+                    rendered["de"], rendered["en"],
+                    "%s rendert in beiden Sprachen gleich: %r"
+                    % (table_name, rendered["de"]))
+                self.assertNotIn(
+                    "too broad", rendered["de"].lower(),
+                    "DE zeigt den englischen Zu-breiter-Text: "
+                    + repr(rendered["de"]))
+                self.assertNotIn(
+                    "zu allgemein", rendered["en"].lower(),
+                    "EN zeigt den deutschen Zu-breiter-Text: "
+                    + repr(rendered["en"]))
+                de_low = rendered["de"].lower()
+                self.assertTrue(
+                    any(w in de_low for w in
+                        ("enthält", "enthaelt", "beinhaltet")),
+                    "DE nennt die Enthält-Regel nicht: " + repr(rendered["de"]))
+                self.assertTrue(
+                    any(w in de_low for w in ("projektordner", "unterordner")),
+                    "DE nennt Projektordner/Unterordner nicht: "
+                    + repr(rendered["de"]))
+                self.assertIn(
+                    "systemordner", de_low,
+                    "DE nennt Systemordner nicht: " + repr(rendered["de"]))
+                en_low = rendered["en"].lower()
+                self.assertTrue(
+                    any(w in en_low for w in ("contains", "containing")),
+                    "EN nennt die Contains-Regel nicht: "
+                    + repr(rendered["en"]))
+                self.assertTrue(
+                    any(w in en_low for w in ("subfolder", "project folder")),
+                    "EN nennt subfolders/project folders nicht: "
+                    + repr(rendered["en"]))
+                self.assertIn(
+                    "system folder", en_low,
+                    "EN nennt system folders nicht: " + repr(rendered["en"]))
+                self.assert_language(
+                    "de", "%s path_too_broad" % table_name, rendered["de"])
+                self.assert_language(
+                    "en", "%s path_too_broad" % table_name, rendered["en"])
+
     def _backend_localized(self, probes, name):
         return (probes["en"][name].get("message", "")
                 != probes["de"][name].get("message", ""))

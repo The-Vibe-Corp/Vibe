@@ -230,7 +230,7 @@ var NV_DOCTOR_LABELS_EN = {git: 'git',
    passenden Code bleibt die Servermeldung über ``bt`` sichtbar. */
 var NV_WORKSPACE_ERRORS = {
   path_required: 'Pfad fehlt.',
-  path_too_broad: 'Der Pfad {{path}} ist zu allgemein. Wähle einen Entwicklungsordner.',
+  path_too_broad: 'Der Pfad {{path}} ist zu allgemein. Ein Entwicklungsordner enthält Ihre Projektordner als Unterordner; Systemordner und das Benutzerverzeichnis selbst sind zu breit. Beispiel: {{example}}',
   path_not_found: 'Der Ordner existiert nicht: {{path}}',
   workspace_not_removable: 'Der Standardordner kann nicht entfernt werden.'
 };
@@ -248,7 +248,7 @@ var NV_WORKSPACE_SETUP_PATHS = [
 /* GH-316: Fehlercodes des Dateisystem-Browsers (``/api/fs``). */
 var NV_FS_ERRORS = {
   path_required: 'Pfad fehlt.',
-  path_too_broad: 'Der Pfad {{path}} ist zu allgemein. Wähle einen Entwicklungsordner.',
+  path_too_broad: 'Der Pfad {{path}} ist zu allgemein. Ein Entwicklungsordner enthält Ihre Projektordner als Unterordner; Systemordner und das Benutzerverzeichnis selbst sind zu breit. Beispiel: {{example}}',
   path_not_found: 'Der Ordner existiert nicht: {{path}}',
   path_not_directory: 'Der Pfad ist kein Ordner: {{path}}',
   mkdir_failed: 'Der Ordner konnte nicht angelegt werden: {{path}}'
@@ -641,7 +641,8 @@ function nvSetupErrorInfo(answer, error) {
 
 function nvSetupErrorMessage(answer, error, codes, fallbackParams) {
   var info = nvSetupErrorInfo(answer, error);
-  var params = Object.assign({}, fallbackParams || {}, info.params || {});
+  var params = Object.assign({example: nvSetupExamplePath()},
+    fallbackParams || {}, info.params || {});
   if (info.code && codes && codes[info.code]) {
     return tr(codes[info.code], params);
   }
@@ -3990,7 +3991,7 @@ NV.views.setup = function setup(context, token) {
       el('h2', {}, tr('Entwicklungsordner')),
       el('p', {class: 'nv-workspace-explanation',
         'data-nv-workspace-explanation': ''},
-        tr('Vibe sucht dort nach Git-Projekten. Es führt keine Befehle aus und löscht nichts. Entfernen aus der Liste löscht keine Dateien.')),
+        tr('Vibe sucht dort nach Git-Projekten. Es führt keine Befehle aus und löscht nichts. Entfernen aus der Liste löscht keine Dateien. Der Ordner enthält Ihre Projektordner als Unterordner; ist der Ordner selbst ein Repository, zählt er als Projekt.')),
       renderWorkspaceSetup()
     ];
     if (rootsError) parts.push(el('p', {class: 'nv-form-error',
@@ -5262,7 +5263,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Ich verstehe, dass Agenten ohne Sandbox ohne Schreibgrenze laufen.': 'I understand that agents run without a write boundary when no sandbox is active.',
       'Zustimmung gespeichert am {{date}}': 'Consent saved on {{date}}',
       'Die Sandbox sorgt dafür, dass der KI-Agent nur in deinem Projektordner schreiben kann. Lesen und Netzwerk bleiben erlaubt.': 'The sandbox ensures that the AI agent can only write inside your project folder. Reading and network remain allowed.',
-      'Vibe sucht dort nach Git-Projekten. Es führt keine Befehle aus und löscht nichts. Entfernen aus der Liste löscht keine Dateien.': 'Vibe looks there for Git projects. It runs no commands and deletes nothing. Removing a folder from the list does not delete any files.',
+      'Vibe sucht dort nach Git-Projekten. Es führt keine Befehle aus und löscht nichts. Entfernen aus der Liste löscht keine Dateien. Der Ordner enthält Ihre Projektordner als Unterordner; ist der Ordner selbst ein Repository, zählt er als Projekt.': 'Vibe looks there for Git projects. It runs no commands and deletes nothing. Removing a folder from the list does not delete any files. The folder contains your project folders as subfolders; if the folder itself is a repository, it counts as a project.',
       'Arbeitsbereich': 'Workspace',
       'Installationsort': 'Install location',
       'Logverzeichnis': 'Log directory',
@@ -5281,7 +5282,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Entwicklungsordner konnten nicht geladen werden.': 'Development folders could not be loaded.',
       'Noch kein Entwicklungsordner eingebunden.': 'No development folder is connected yet.',
       'Pfad fehlt.': 'Path missing.',
-      'Der Pfad {{path}} ist zu allgemein. Wähle einen Entwicklungsordner.': 'The path {{path}} is too broad. Choose a development folder.',
+      'Der Pfad {{path}} ist zu allgemein. Ein Entwicklungsordner enthält Ihre Projektordner als Unterordner; Systemordner und das Benutzerverzeichnis selbst sind zu breit. Beispiel: {{example}}': 'The path {{path}} is too broad. A development folder contains your project folders as subfolders; system folders and the home directory itself are too broad. For example: {{example}}',
       'Der Ordner existiert nicht: {{path}}': 'The folder does not exist: {{path}}',
       'Der Standardordner kann nicht entfernt werden.': 'The default folder cannot be removed.',
       'Durchsuchen': 'Browse',
@@ -5694,7 +5695,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Ich verstehe, dass Agenten ohne Sandbox ohne Schreibgrenze laufen.': 'Ich verstehe, dass Agenten ohne Sandbox ohne Schreibgrenze laufen.',
       'Zustimmung gespeichert am {{date}}': 'Zustimmung gespeichert am {{date}}',
       'Die Sandbox sorgt dafür, dass der KI-Agent nur in deinem Projektordner schreiben kann. Lesen und Netzwerk bleiben erlaubt.': 'Die Sandbox sorgt dafür, dass der KI-Agent nur in deinem Projektordner schreiben kann. Lesen und Netzwerk bleiben erlaubt.',
-      'Vibe sucht dort nach Git-Projekten. Es führt keine Befehle aus und löscht nichts. Entfernen aus der Liste löscht keine Dateien.': 'Vibe sucht dort nach Git-Projekten. Es führt keine Befehle aus und löscht nichts. Entfernen aus der Liste löscht keine Dateien.',
+      'Vibe sucht dort nach Git-Projekten. Es führt keine Befehle aus und löscht nichts. Entfernen aus der Liste löscht keine Dateien. Der Ordner enthält Ihre Projektordner als Unterordner; ist der Ordner selbst ein Repository, zählt er als Projekt.': 'Vibe sucht dort nach Git-Projekten. Es führt keine Befehle aus und löscht nichts. Entfernen aus der Liste löscht keine Dateien. Der Ordner enthält Ihre Projektordner als Unterordner; ist der Ordner selbst ein Repository, zählt er als Projekt.',
       'Arbeitsbereich': 'Arbeitsbereich',
       'Installationsort': 'Installationsort',
       'Logverzeichnis': 'Logverzeichnis',
@@ -5713,7 +5714,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Entwicklungsordner konnten nicht geladen werden.': 'Entwicklungsordner konnten nicht geladen werden.',
       'Noch kein Entwicklungsordner eingebunden.': 'Noch kein Entwicklungsordner eingebunden.',
       'Pfad fehlt.': 'Pfad fehlt.',
-      'Der Pfad {{path}} ist zu allgemein. Wähle einen Entwicklungsordner.': 'Der Pfad {{path}} ist zu allgemein. Wähle einen Entwicklungsordner.',
+      'Der Pfad {{path}} ist zu allgemein. Ein Entwicklungsordner enthält Ihre Projektordner als Unterordner; Systemordner und das Benutzerverzeichnis selbst sind zu breit. Beispiel: {{example}}': 'Der Pfad {{path}} ist zu allgemein. Ein Entwicklungsordner enthält Ihre Projektordner als Unterordner; Systemordner und das Benutzerverzeichnis selbst sind zu breit. Beispiel: {{example}}',
       'Der Ordner existiert nicht: {{path}}': 'Der Ordner existiert nicht: {{path}}',
       'Der Standardordner kann nicht entfernt werden.': 'Der Standardordner kann nicht entfernt werden.',
       'Durchsuchen': 'Durchsuchen',

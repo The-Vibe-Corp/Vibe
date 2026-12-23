@@ -1,6 +1,31 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-415",
+   "dateien": [
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_projects.py",
+    "src/vibe/vibe_services.py",
+    "src/vibe/vibe_web.py",
+    "bin/web/nova-setup.js",
+    "docs/handbuch.md",
+    "docs/features/current/projects.md",
+    "docs/features/V-008.md",
+    "docs/features/GH-292.md",
+    "docs/features/GH-415.md",
+    "docs/features/README.md",
+    "docs/known-issues.md",
+    "docs/import-manifest.json",
+    "tests/unit/test_project_management.py",
+    "tests/unit/test_onboarding_api.py",
+    "tests/unit/test_setup_i18n.py",
+    "tests/unit/test_ui_language_consistency.py",
+    "tests/browser/test_setup_on4_ui.py"
+   ],
+   "datum": "2026-12-23",
+   "grund": "GH-415 (Entwicklungsordner: Regel und Beispiel bei Ablehnung, Root selbst als Projekt): src/vibe/vibe_projects.py erkennt eine Wurzel selbst als Projekt, wenn sie .git (Verzeichnis oder Datei) oder .vibe enthaelt, mit Realpfad-Dedup ueber denselben found-Pfad wie Kinder; root_add und make_dir teilen _too_broad_error mit Code path_too_broad, Ordnerregel und Beispielpfad. src/vibe/vibe_services.py roots_info und src/vibe/vibe_web.py _post_roots zaehlen das Projekt der Wurzel selbst per Realpfad mit. bin/web/nova-setup.js ergaenzt den Entwicklungsschritt-Text um die Ordnerregel, ersetzt die path_too_broad-Texte in NV_WORKSPACE_ERRORS/NV_FS_ERRORS durch Regel plus {{example}} (DE Identitaet, EN uebersetzt, gleiche Platzhalter) und setzt example in nvSetupErrorMessage aus nvSetupExamplePath. src/vibe/vibe_cli.py cmd_roots zaehlt das Projekt der Wurzel selbst per Realpfad mit wie die Web-Stellen; der Hinweis 'Nicht fuer vibe vorbereitet' bleibt die einheitliche is_init-Regel fuer alle Projekte. Doku in handbuch.md, current/projects.md, V-008.md, GH-292.md, GH-415.md, README und known-issues.md aktualisiert; Groesse und SHA-256 der geaenderten Programmdateien aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-411",
    "dateien": [
     "bin/web/nova-setup.js",
@@ -3876,9 +3901,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 288562,
+   "bytes": 289903,
    "path": "bin/web/nova-setup.js",
-   "sha256": "59f9186b4001c47b33e193acc4a22dbf4a170c987e67d727d0c127618d18a428"
+   "sha256": "5aba8f278c672e9f99fa51485b719a6d53d36cb3490f063d1c4ef733a0a795ab"
   },
   {
    "bytes": 41923,
@@ -4016,9 +4041,9 @@
    "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
   },
   {
-   "bytes": 119445,
+   "bytes": 119561,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "27b145ef0f2c7c393564eb3152dfc78e5c9f4918230ba26bb0f5db44d93c2733"
+   "sha256": "e01dd678871d7b632cb68f87f7317aa4d67c0d4fbaa300e99616da00ed41b175"
   },
   {
    "bytes": 9915,
@@ -4131,9 +4156,9 @@
    "sha256": "6fb60cf8212a38fbb2af26aeb14968da66b300ad6d87ec214f07fa769a3e683d"
   },
   {
-   "bytes": 25567,
+   "bytes": 26370,
    "path": "src/vibe/vibe_projects.py",
-   "sha256": "53b1396d6ff7849ac520d3fe5aebf273cac68ea8b017a21df59994d9ea82cbfd"
+   "sha256": "6b914b10569a0533f976541c74d9ef9c21a94391c9cf3959cbb30b5a54883a4e"
   },
   {
    "bytes": 9942,
@@ -4181,9 +4206,9 @@
    "sha256": "45fb58527c0390d2958bc3e08fe5e72e89fa9fd3a5b90b05f88f444e7bcb8440"
   },
   {
-   "bytes": 33186,
+   "bytes": 33296,
    "path": "src/vibe/vibe_services.py",
-   "sha256": "d6dbbb702f790fe78bb9c35ef02e992deeef40be3d1fbe7e2ce38feb6f40234d"
+   "sha256": "366a0b535dd3ec33d075d9ac3e2a050811bc2c52d32ebdea035d79ca749e8fe9"
   },
   {
    "bytes": 12117,
@@ -4246,9 +4271,9 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "bytes": 201922,
+   "bytes": 202074,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "ff803b3254ce7eea7a49e50c68f34a93fbfe8707d8911a5bdba14a10f8a4063e"
+   "sha256": "7e9aa50224061b4f12f0ff34d64c311981729b15eb35fde28450cefba07c74fb"
   },
   {
    "bytes": 359,

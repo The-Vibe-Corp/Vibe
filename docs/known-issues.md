@@ -354,3 +354,30 @@ an accepted signature only for the named environment.
   `nvTutorialReveal()` — keep the primary button enabled on the last station,
   label it *Tour beenden* / *End tour*, and close through `nvTutorialClose()`
   — with its own ticket and browser coverage.
+
+## Development-folder error and explanation appear in English when no UI language is chosen
+
+- **Observation:** The PO saw "The path … is too broad" in what they perceived
+  as a German UI. The page language resolves from the `vibe-language` meta tag,
+  then `localStorage`, then the default English (`bin/web/i18n-core.js:27`);
+  the server-side default in `<state>/ui.json` is likewise English
+  (`src/vibe/vibe_ui_config.py:41`). Users who never set the language get
+  `lang === "en"`, so `tr()` and the backend language channel select English.
+  The English sentence comes solely from the English dictionary entry in
+  `bin/web/nova-setup.js` and renders only in English mode. The Start/Home flow
+  still shows German server messages via `bt()` in both languages (out of
+  scope for GH-415).
+- **Impact:** Setup errors and explanations, including the development-folder
+  rule and example added by GH-415, appear in English for users who never
+  selected a language, even when they expect German. The German dictionary
+  entry is now the German source text itself, so choosing German renders the
+  German message.
+- **Evidence:** `bin/web/i18n-core.js:27` (`readMeta() || readStored() ||
+  DEFAULT_LANG`), `src/vibe/vibe_ui_config.py:41` (`DEFAULT_LANGUAGE = "en"`),
+  `bin/web/nova-setup.js:5285` (the only source of the English broad-path
+  message), and the GH-415 browser/unit tests in
+  `docs/features/GH-415.md`.
+- **Next step:** Decide the product default UI language (configuration/UI
+  default vs. explicit user choice) in its own package; GH-415 keeps the
+  existing defaults unchanged. Translating the `bt()` Home/Start channel would
+  be a separate change.
