@@ -56,6 +56,36 @@ the verification section to the top of the viewport and opens the Quick check
 editor. The section is rendered only after the project data has loaded, so the
 jump waits for it to appear instead of relying on a fixed delay.
 
+## Placeholder check commands
+
+A check command is a placeholder when it is non-empty after trimming and
+contains the exact, case-sensitive marker `TODO` (`is_placeholder()` in
+`vibe_verify_scripts.py`). `npm run todo:check` and a no-op such as `true`
+remain valid commands.
+
+- Saving an empty value or a placeholder in the settings editor is rejected
+  inline with: "Dieser Befehl prüft nichts (Platzhalter). Bitte einen echten
+  Test- oder Build-Befehl eintragen." (English: "This command checks nothing
+  (placeholder). Enter a real test or build command.").
+- The verification section shows a placeholder alert with a "Zum Feld
+  VERIFY_…" ("Go to field VERIFY_…") button for the first affected level in
+  the order quick, package, full. The button opens that level's editor
+  directly. The existing package-missing alert is shown only when neither
+  `VERIFY_PACKAGE` nor `VERIFY_FULL` is set; a placeholder on either of those
+  levels hides it. A quick-only placeholder still shows the missing-package
+  alert.
+- The package check passes only when `VERIFY_PACKAGE` or `VERIFY_FULL` is set
+  and neither of the two is a placeholder.
+- `preflight_errors()` rejects each placeholder level, including
+  `VERIFY_QUICK`, with `<KEY> (.vibe/project.env): Dieser Befehl prüft nichts
+  (Platzhalter). Bitte einen echten Test- oder Build-Befehl eintragen.`
+  (English equivalent with the same wording). The presence error for a
+  missing package/full command remains unchanged when both are unset.
+- `POST /api/run` checks the configured commands before starting a run and
+  returns HTTP 400 with error code `verify_placeholder` naming the first
+  placeholder level (order quick, package, full), instead of
+  `verify_not_configured`.
+
 ## Browser tests
 
 Browser tests live under `tests/browser/` and run separately from the `full`
@@ -85,6 +115,7 @@ a compatibility shim that delegates to `scripts/verify_engine.py`.
 - [B17](../B17.md) — verification must not touch the running instance
 - [GH-46](../GH-46.md) — fix the new testing logic
 - [GH-80](../GH-80.md) — integration-branch test regression
+- [GH-422](../GH-422.md) — reject TODO placeholders as check commands with a direct link to the field
 - [V-001](../V-001.md) — capture and secure the unchanged inventory
 - [V-002](../V-002.md) — secure development and test environment
 - [verify-tmux-isolation](../verify-tmux-isolation.md) — caller's tmux stays untouched

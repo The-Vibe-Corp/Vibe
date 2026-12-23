@@ -355,9 +355,13 @@ Exitcodes werden unverändert angezeigt; ein fehlender Prüfbefehl ist ein
 Fehler, kein Erfolg. Im Dashboard pflegt der Bereich „Verifikation“ der
 Projekteinstellungen die drei Makros: Status je Stufe, Vorlage aus dem
 erkannten Projekttyp, mehrzeiliger Editor und eine KI-Hilfe, deren Vorschlag
-erst nach ausdrücklicher Übernahme gespeichert wird. Leere Werte und
-TODO-Platzhalter werden abgelehnt. Sobald `VERIFY_PACKAGE` oder `VERIFY_FULL`
-einen echten Befehl enthält, verschwindet die Warnung der Paketprüfung.
+erst nach ausdrücklicher Übernahme gespeichert wird. Leere Werte werden
+abgelehnt; TODO-Platzhalter auf einer der drei Stufen werden mit dem klaren
+Hinweis abgelehnt, dass der Befehl nichts prüft, und blockieren den Laufstart
+bereits im Preflight. Der Warnhinweis in den Einstellungen verlinkt direkt ins
+betroffene Feld. Die Warnung der Paketprüfung verschwindet, sobald
+`VERIFY_PACKAGE` oder `VERIFY_FULL` einen echten Befehl enthält und keiner
+der drei Werte ein TODO-Platzhalter ist.
 Die Schaltflächen „Prüfbefehle einrichten“ im Überblick und „Zu den
 Prüfbefehlen“ in der Warnung scrollen zum Verifikationsbereich und öffnen den
 Editor der Quick-Prüfung.
