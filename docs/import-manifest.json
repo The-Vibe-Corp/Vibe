@@ -3692,6 +3692,32 @@
    ],
    "datum": "2026-12-22",
    "grund": "GH-408 (Modellanbieter-Fuehrung, Warte-Feedback, fehlende Voraussetzungen): bin/web/nova-setup.js zeigt in den OpenCode-Zustaenden A-F eine Entscheidungshilfe zu Mindestvoraussetzung, Einsteigerweg, Kosten und lokaler Ollama-Option, bestaetigt Spaeter fortsetzen sichtbar und merkt Klicks waehrend laufender Pruefungen, nennt bei fehlenden Modellen das Minimum mit OpenCode-Verweis und listet im Abschluss offene Pflichtschritte mit Meldung und Sprungknopf. src/vibe/vibe_cli.py stellt die stabile Meldung und Erkennung fuer den fehlenden Vibe-Agenten bereit; src/vibe/vibe_web.py ordnet fehlgeschlagene Laeufe ohne Vibe-Agent dem Fehlercode vibe_agent_missing zu. bin/web/nova-project-core.js und bin/web/nova-project.js zeigen dafuer einen Dialog mit Servermeldung und direktem Knopf zur Agentenverwaltung. Dokumentation und Manifest wurden aktualisiert; Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-419",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "src/vibe/vibe_keys.py",
+    "src/vibe/vibe_opencode.py",
+    "src/vibe/vibe_runner.py",
+    "src/vibe/vibe_setup_opencode.py",
+    "tests/browser/test_setup_ui.py",
+    "tests/unit/test_keys.py",
+    "tests/unit/test_local_git_runner.py",
+    "tests/unit/test_setup_opencode.py",
+    "tests/unit/test_setup_opencode_api.py",
+    "docs/features/GH-419.md",
+    "docs/OPENCODE.md",
+    "docs/handbuch.md",
+    "docs/features/current/ui-shell.md",
+    "docs/known-issues.md",
+    "docs/import-manifest.json",
+    "tests/unit/test_setup_i18n.py",
+    "docs/reviews/GH-419-review-1.md",
+    "docs/reviews/GH-419-review-2.md"
+   ],
+   "datum": "2026-12-23",
+   "grund": "GH-419 (Key-Sync auf OpenCode 2.6.7, ehrlicher Verbunden-Status): src/vibe/vibe_keys.py registriert den ausgewaehlten Tresorschluessel jetzt im Credential-Store der installierten OpenCode-Version (opencode auth import mit dem JSON auf STDIN, Vorher-Entfernen aller vibe-Credentials, Verifikation ueber opencode auth list) und faellt nur bei nicht unterstuetztem oder fehlgeschlagenem Store auf die Server-API zurueck; sync-reset entfernt die Store-Eintraege optional nicht (--keep-store), remove_entry meldet den geloeschten Anbieter ab. src/vibe/vibe_setup_opencode.py synchronisiert bei add_key/select_key, prueft den Schluessel vor der Modellauswahl und setzt danach nicht mehr zurueck, leitet den Zugang nur noch aus opencode auth list ab, meldet test_request mit 400 not_connected ohne verbundenen Anbieter und unterscheidet OAuth- von Tresor-Schluesseln ueber die Verbindungsmethode. src/vibe/vibe_runner.py haelt die Registrierung nach dem Lauf erhalten (--keep-store) und raeumt weiterhin eigene auth.json und Sitzungsdatei auf. src/vibe/vibe_opencode.py reicht stdin an kind-Prozesse durch. bin/web/nova-setup.js oeffnet den Zustimmungsdialog zur Testanfrage nur noch bei gewaehltem nutzbarem Modell und zeigt fehlgeschlagene Synchronisierung als Warnung. Testfaelle in tests/unit und tests/browser wurden test-first ergaenzt; Dokumentation und Manifest wurden aktualisiert; Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
   }
  ],
  "files": [
@@ -3876,9 +3902,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 288562,
+   "bytes": 292332,
    "path": "bin/web/nova-setup.js",
-   "sha256": "59f9186b4001c47b33e193acc4a22dbf4a170c987e67d727d0c127618d18a428"
+   "sha256": "f3ec126cd8d4d985045f9ecb88a26f4111f0f8ff76f10f34844705b076b72fe1"
   },
   {
    "bytes": 41923,
@@ -4091,9 +4117,9 @@
    "sha256": "f192e11caa4ca716ae57157baab1b16791b0cd1ad52b0ee2f5ed61bcf95925f0"
   },
   {
-   "bytes": 34256,
+   "bytes": 42629,
    "path": "src/vibe/vibe_keys.py",
-   "sha256": "af312f35dbe2c44b612276410d8935883fd2a2073ea6bbcab6c8d189e9459d8a"
+   "sha256": "15fb1bbb1b7869422b0cb6b30fa8b540272c6697717fbb52d372e5c29b722c1d"
   },
   {
    "bytes": 58825,
@@ -4111,9 +4137,9 @@
    "sha256": "aca5a66df935cb6a246d456fc463f32efed37fb7707c92df0a6bc26f9ca11927"
   },
   {
-   "bytes": 16284,
+   "bytes": 16871,
    "path": "src/vibe/vibe_opencode.py",
-   "sha256": "d2f374cb3dfa3741ca23cf2ac26c50ed1f50814ef14fe88335d9b8daae7ce38f"
+   "sha256": "14abf510b508f317ed2bc084b54da3346b30a32e5fef7a655650e7823d03d67b"
   },
   {
    "bytes": 92584,
@@ -4156,9 +4182,9 @@
    "sha256": "c6825eca634b9712d63ed5a4d08a1ac0ecf9106bc5c881ed6fe12b163d36edd1"
   },
   {
-   "bytes": 170303,
+   "bytes": 170335,
    "path": "src/vibe/vibe_runner.py",
-   "sha256": "39ff2a7e5684c761703ab2a23642a2795abe3d4f1eeac8031e7ca360476a1a5e"
+   "sha256": "309089331cc91a703e1563a94d57572262ada10adbf56525e445ce0e371d4efc"
   },
   {
    "bytes": 5287,
@@ -4196,9 +4222,9 @@
    "sha256": "51efd77c1c6acdfc20db74bc6a89f34db98ca1cbd6107f136a8430ed8a05ff2f"
   },
   {
-   "bytes": 59673,
+   "bytes": 63359,
    "path": "src/vibe/vibe_setup_opencode.py",
-   "sha256": "050906702adc13b45aaf71daefb81dd8335a9f70fab78ef1106b01d710e929b0"
+   "sha256": "2495c7058ce326ba7a64bebc13e364ec7c0ff7cc650f1b496d56995562863c6d"
   },
   {
    "bytes": 6715,

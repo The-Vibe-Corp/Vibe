@@ -125,7 +125,7 @@ Grenzen: Vibe öffnet Links der Übergangskarten nur aus der erlaubten Anbieterl
 
 *Am mobilen Bildschirm (deutsche Oberfläche, 390 × 844 px): Schrittleiste und aktueller Schritt brechen um, ohne horizontal zu scrollen.*
 
-Voraussetzung für Schritt 2 ist OpenCode: `npm install -g @opencode/cli` oder das Systempaket der Distribution. Für den Zugang reicht ein API-Schlüssel im Tresor (`vibe keys add`, dann `vibe keys select`) oder eine OAuth-Anmeldung direkt in OpenCode (`opencode auth login` bzw. `/connect`); Vibe prüft die Anmeldung, führt sie aber nicht selbst aus. Die Modellwahl ist im Schritt optional und standardmäßig eingeklappt; nutzbare Modelle zeigt auch `vibe models`. Details stehen in der englischen Seite `docs/OPENCODE.md`.
+Voraussetzung für Schritt 2 ist OpenCode: `npm install -g @opencode/cli` oder das Systempaket der Distribution. Für den Zugang reicht ein API-Schlüssel im Tresor (`vibe keys add`, dann `vibe keys select`) oder eine OAuth-Anmeldung direkt in OpenCode (`opencode auth login` bzw. `/connect`); Vibe prüft die Anmeldung, führt sie aber nicht selbst aus. Der ausgewählte API-Schlüssel wird im Zugangsdatenspeicher des installierten OpenCode registriert und bleibt dort, solange er ausgewählt ist; `vibe keys remove <name>` meldet den Eintrag seines Anbieters ab, `python3 bin/vibe_keys.py sync-reset --state <Zustand>` alle Vibe-Einträge, und ein Schlüsselwechsel räumt die alten Einträge beim nächsten Sync ab. Die Modellwahl ist im Schritt optional und standardmäßig eingeklappt; nutzbare Modelle zeigt auch `vibe models`. Details stehen in der englischen Seite `docs/OPENCODE.md`.
 
 Jeder Schritt zeigt einen Zustand: offen, erledigt, übersprungen, fehlerhaft oder wartet auf externe Aktion. Der Einrichtungsassistent bietet keine „Überspringen“- oder „Zurücksetzen“-Knöpfe an; beide Aktionen bleiben über `POST /api/setup` für Skripte verfügbar. Der Assistent prüft beim Öffnen und beim Zurückkehren in den Browser-Tab die tatsächliche Umgebung neu. Wird OpenCode zum Beispiel nachträglich installiert, erscheint Schritt 2 als erledigt.
 
@@ -146,7 +146,7 @@ Der Schritt folgt dem tatsächlichen Zustand:
 - **A – nicht installiert:** Ist `npm` vorhanden, bietet „Jetzt installieren" nach einem Zustimmungsdialog `npm install -g @opencode/cli` an. Ist der globale npm-Prefix nicht beschreibbar (z. B. `/usr/local`), scheitert die globale Installation an fehlenden Schreibrechten: Der Schritt zeigt Ursache und Originalmeldung und bietet mit „Lokal installieren (nach ~/.local)" die nutzerlokale Variante an; die Zustimmung gilt dann `npm install -g @opencode/cli --prefix ~/.local`, wobei OpenCode in `~/.local/bin` landet und Vibe dort selbst sucht. Fehlt `npm`, verweist der Schritt auf die Installation als Systempaket.
 - **B – Version nicht lesbar:** OpenCode antwortet nicht oder liefert keine erkennbare Version. Vibe arbeitet dann nicht damit; „Neu prüfen" wiederholt die Abfrage.
 - **C – neuere Version:** Eine lesbare, aber neuere Version wird mit Hinweis weitergenutzt; „Weiter" bleibt erlaubt.
-- **D – kein Zugang:** Anbieter im durchsuchbaren Explorer auswählen und den API-Schlüssel aus dem Anbieterkonto eingeben. Der Katalog stammt aus OpenCode/models.dev (lokaler Cache mit eingebettetem Fallback); Katalognamen werden nicht übersetzt. Der Schlüssel wird nur im verschlüsselten Tresor gespeichert; „Ich habe noch keinen Schlüssel" erklärt den Weg zu Konto und Schlüssel.
+- **D – kein Zugang:** Anbieter im durchsuchbaren Explorer auswählen und den API-Schlüssel aus dem Anbieterkonto eingeben. Der Katalog stammt aus OpenCode/models.dev (lokaler Cache mit eingebettetem Fallback); Katalognamen werden nicht übersetzt. Der Schlüssel wird verschlüsselt im Tresor gespeichert und bei OpenCode registriert; „Ich habe noch keinen Schlüssel“ erklärt den Weg zu Konto und Schlüssel.
 - **E – kein Modell (entfällt seit GH-339):** Diesen Zustand erzeugt der Schritt nicht mehr; ein verbundener Anbieter führt direkt zu F. Die Modellliste ist optional und standardmäßig eingeklappt („Modelle (optional)“); sie zeigt nur Modelle verbundener Anbieter, fremde Anbieter erscheinen ausgegraut mit Begründung.
 - **F – bereit:** Zusammenfassung, „Anmeldung prüfen“ (ohne Modellaufruf) und optional „Testanfrage senden“. Anbieterwechsel und Schlüsselverwaltung bleiben erreichbar, die Modellliste ist eingeklappt. Die Testanfrage nennt vorher Anbieter und mögliche Kosten und startet nur nach Zustimmung.
 
@@ -222,12 +222,13 @@ Verwaltung:
 
 ```
 vibe keys add <name> --provider <anbieter>   # Schlüssel verdeckt eingeben
-vibe keys select <name>                     # für den nächsten Lauf auswählen
+vibe keys select <name>                     # auswählen; Sync registriert bei OpenCode
 vibe keys list                             # Name, Anbieter, Maske
-vibe keys remove <name>
+vibe keys remove <name>                     # Eintrag entfernen, Vibe-Registrierung abmelden
+python3 bin/vibe_keys.py sync-reset --state <Zustand>   # alle Vibe-Einträge bei OpenCode entfernen
 ```
 
-Vor einem Agentenlauf überträgt der Läufer den ausgewählten Eintrag in die Harness-Konfiguration und entfernt ihn nach dem Lauf wieder. Der Schlüssel erscheint nie in Antworten, Logs, Fehlermeldungen oder auf der Kommandozeile.
+Der ausgewählte Eintrag wird im Zugangsdatenspeicher der installierten OpenCode-CLI (Kennzeichnung `vibe`) und für ältere OpenCode-Versionen zusätzlich in `auth.json` hinterlegt; die Store-Registrierung bleibt bestehen, solange der Eintrag ausgewählt ist. Nach einem Agentenlauf räumt der Läufer Vibe-eigene `auth.json`- und Sitzungseinträge auf, lässt die Store-Registrierung aber stehen (`sync --reset --keep-store`). Der Schlüssel erscheint nie in Antworten, Logs, Fehlermeldungen oder auf der Kommandozeile.
 
 ## Projekte
 

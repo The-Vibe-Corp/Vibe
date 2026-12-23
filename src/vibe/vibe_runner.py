@@ -1689,6 +1689,7 @@ def run_agent_in(config, state, summary, directory, prompt, title=None):
                 os.path.join(config.bin_dir, "vibe_keys.py"),
                 "sync",
                 "--reset",
+                "--keep-store",
                 "--state",
                 config.state_dir,
                 "--harness",
