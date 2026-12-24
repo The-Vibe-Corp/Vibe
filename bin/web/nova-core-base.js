@@ -213,6 +213,10 @@ function readNotifications() {
     return {
       id: String(entry.id || ''),
       text: String(entry.text),
+      /* GH-412: Der i18n-Quellschlüssel überlebt die Speicherung, damit die
+         Glocke den Eintrag in der aktuellen UI-Sprache rendern kann. */
+      key: entry.key ? String(entry.key) : '',
+      vars: entry.vars && typeof entry.vars === 'object' ? entry.vars : null,
       kind: String(entry.kind || 'info'),
       href: entry.href ? String(entry.href) : '',
       ts: Number(entry.ts) || 0,
@@ -233,6 +237,8 @@ function persistNotification(text, opts) {
   var entry = {
     id: 'nv-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8),
     text: String(text == null ? '' : text),
+    key: settings.key ? String(settings.key) : '',
+    vars: settings.vars && typeof settings.vars === 'object' ? settings.vars : null,
     kind: String(settings.kind || 'info'),
     href: settings.href ? String(settings.href) : '',
     ts: Date.now(),
@@ -248,7 +254,15 @@ function persistNotification(text, opts) {
 function toast(message, opts) {
   var text = String(message == null ? '' : message);
   var settings = opts || {};
-  if (settings.store !== false) persistNotification(text, settings);
+  /* GH-412: Ein geboxter tr()-String trägt seinen Quellschlüssel in
+     __i18n; er wird mitgespeichert, statt nur den gerenderten Text abzulegen. */
+  var mark = message && typeof message === 'object' && message.__i18n
+    ? message.__i18n : null;
+  var storeOpts = settings;
+  if (!storeOpts.key && mark && mark.key) {
+    storeOpts = Object.assign({}, settings, {key: mark.key, vars: mark.vars});
+  }
+  if (settings.store !== false) persistNotification(text, storeOpts);
   if (!toastBox) return;
   var card = el('div', {class: 'nv-toast', 'data-nv-toast-auto': ''}, el('span', {}, text),
     el('button', {class: 'nv-toast-close', type: 'button',

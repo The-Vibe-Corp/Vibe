@@ -51,7 +51,11 @@ class VerifyScriptsUiTest(AP22ProjectBrowserTest):
 
         editor.fill("echo TODO")
         save.click()
-        self.assertIn("TODO", error.inner_text())
+        error_text = error.inner_text()
+        # Die Browser-Fixture läuft auf Englisch: Die neue Meldung nennt
+        # den Platzhalter auf Englisch und kein "TODO" mehr.
+        self.assertIn("placeholder", error_text.lower())
+        self.assertNotIn("TODO", error_text)
         self.assertNotIn("VERIFY_PACKAGE", env_path.read_text(encoding="utf-8"))
 
         editor.fill("python3 -m pytest -q")
@@ -204,12 +208,12 @@ class VerifyScriptsUiTest(AP22ProjectBrowserTest):
         geometry["editorVisible"] = editor_visible
         return geometry
 
-    def _assert_verify_goto_opened_quick_editor(self):
-        """Wartet auf Scroll zum Verifikationsbereich und Quick-Editor.
+    def _assert_verify_goto_opened_editor(self, expected_env="VERIFY_QUICK"):
+        """Wartet auf Scroll zum Verifikationsbereich und den Editor.
 
         Geprüft wird nur beobachtbares Verhalten: Der Bereich liegt oben im
         sichtbaren Viewport, die Seite wurde gescrollt und das Editor-Panel
-        für VERIFY_QUICK ist geöffnet. Die Untergrenze von -50 px erlaubt
+        für ``expected_env`` ist geöffnet. Die Untergrenze von -50 px erlaubt
         den kleinen Overshoot unter der Sticky-Kopfleiste bzw. durch den
         Fokus auf den ersten Bearbeiten-Knopf (im Ist-Stand bei -12/-4 px
         beobachtet); die Obergrenze von 150 px bleibt die eigentliche
@@ -249,8 +253,8 @@ class VerifyScriptsUiTest(AP22ProjectBrowserTest):
         aside = self.page.locator("aside[data-nv-editview]")
         aside.wait_for(state="visible", timeout=10000)
         self.assertIn(
-            "VERIFY_QUICK", aside.inner_text(),
-            "verify-goto öffnet nicht den Editor der Quick-Prüfung")
+            expected_env, aside.inner_text(),
+            "verify-goto öffnet nicht den Editor von " + expected_env)
 
     def test_verify_goto_from_overview_scrolls_to_verification_and_opens_quick_editor(
             self):
@@ -287,7 +291,7 @@ class VerifyScriptsUiTest(AP22ProjectBrowserTest):
         self.assertTrue(
             settings.is_visible(),
             "verify-goto wechselt nicht in das Einstellungen-Panel")
-        self._assert_verify_goto_opened_quick_editor()
+        self._assert_verify_goto_opened_editor()
         self.assert_clean_page()
 
     def test_verify_goto_in_settings_scrolls_to_verification_and_opens_quick_editor(
@@ -322,7 +326,240 @@ class VerifyScriptsUiTest(AP22ProjectBrowserTest):
 
         button.evaluate("node => node.click()")
 
-        self._assert_verify_goto_opened_quick_editor()
+        self._assert_verify_goto_opened_editor()
+        self.assert_clean_page()
+
+    def test_placeholder_alert_names_the_field_and_suppresses_missing_package_alert(
+            self):
+        """Platzhalter-Warnung mit „Zum Feld“-Knopf statt Paketfehler.
+
+        Vorbedingung: Gültiges VERIFY_PACKAGE, VERIFY_FULL="echo TODO",
+        deutsche UI-Sprache.
+        Aktion: Einstellungen öffnen und den Knopf im Platzhalter-Hinweis
+        klicken (per ``evaluate``, damit Playwright nicht selbst scrollt).
+        Erwartung: Der Platzhalter-Hinweis zeigt den neuen Satz und
+        „Zum Feld VERIFY_FULL“; der „Paketprüfung fehlt“-Hinweis ist nicht
+        sichtbar; der Knopf öffnet den Editor von VERIFY_FULL; die Pille
+        der Vollprüfung bleibt „TODO-Platzhalter“; keine JS-Fehler.
+        """
+        self.post_language("de")
+        env_path = self.project / ".vibe" / "project.env"
+        env_path.write_text(
+            "TYPE=generic\nAGENT=tester\n"
+            'VERIFY_QUICK="true"\n'
+            'VERIFY_PACKAGE="true"\n'
+            'VERIFY_FULL="echo TODO"\n',
+            encoding="utf-8")
+
+        self.open_project()
+        self.open_tab("settings")
+        section = self.page.locator("[data-nv-psection='verification']")
+        section.wait_for(state="visible", timeout=20000)
+
+        pill = section.locator("[data-nv-verify-status='full']")
+        self.assertEqual("todo", pill.get_attribute("data-status"))
+        self.assertIn("TODO-Platzhalter", pill.inner_text())
+
+        placeholder_alert = section.locator("[data-nv-verify-placeholder-alert]")
+        placeholder_alert.wait_for(state="visible", timeout=20000)
+        alert_text = placeholder_alert.inner_text()
+        self.assertIn(
+            "Dieser Befehl prüft nichts (Platzhalter). "
+            "Bitte einen echten Test- oder Build-Befehl eintragen.",
+            alert_text)
+        self.assertIn("Zum Feld VERIFY_FULL", alert_text)
+        self.assertNotIn("Paketprüfung fehlt", alert_text)
+
+        missing_alert = self.page.locator("[data-nv-verify-alert]")
+        self.assertFalse(
+            missing_alert.is_visible(),
+            "Bei gültigem Paket und Full-Platzhalter darf der Hinweis "
+            "„Paketprüfung fehlt“ nicht sichtbar sein")
+
+        button = placeholder_alert.locator(
+            "button", has_text="Zum Feld VERIFY_FULL")
+        self.assertEqual(1, button.count(), "Der „Zum Feld“-Knopf fehlt")
+        self.page.evaluate("() => window.scrollTo(0, 0)")
+        button.evaluate("node => node.click()")
+
+        self._assert_verify_goto_opened_editor("VERIFY_FULL")
+        self.assert_clean_page()
+
+    def test_generic_type_row_names_type_and_puts_goto_button_next_to_manual_hint(
+            self):
+        """Typzeile für generic nennt den Typ und bietet den Sprung an.
+
+        Vorbedingung: Fixture-Projekt mit ``TYPE=generic`` ohne Markerdatei
+        und ohne VERIFY_PACKAGE/VERIFY_FULL, UI-Sprache Englisch
+        (``setUp`` setzt ``post_language("en")``), Einstellungen geöffnet.
+        Aktion: Meldung und Knopf im selben ``[data-nv-verify-type]``-Container
+        prüfen, Paket-Warnbox prüfen, dann den Knopf der Typzeile klicken.
+        Erwartung: Die Zeile nennt ``generic``, die Formulierung ohne
+        Vorlage mit manueller Eingabe (im Englischen: template/manual) und
+        der alte Fehlertext steht nicht mehr in der Sektion. Genau ein
+        ``verify-goto``-Knopf liegt unmittelbar hinter dem Text in
+        derselben Zeile und öffnet wie die übrigen Sprungknöpfe den
+        Quick-Editor. Die Paket-Warnbox samt eigenem ``verify-goto``-Knopf
+        bleibt unverändert sichtbar.
+        """
+        self.open_project()
+        self.open_tab("settings")
+        section = self.page.locator("[data-nv-psection='verification']")
+        section.wait_for(state="visible", timeout=20000)
+        section_text = section.inner_text()
+        type_row = section.locator("[data-nv-verify-type]")
+        self.assertEqual(
+            1, type_row.count(),
+            "Container [data-nv-verify-type] fehlt in der "
+            "Verifikationssektion; sichtbarer Text: " + section_text)
+
+        type_text = type_row.inner_text()
+        lowered = type_text.lower()
+        self.assertIn(
+            "generic", lowered,
+            "Die Typzeile nennt den gewählten Typ nicht: " + type_text)
+        self.assertIn(
+            "template", lowered,
+            "Die Typzeile spricht nicht von der fehlenden Prüf-Vorlage "
+            "(EN: template): " + type_text)
+        self.assertIn(
+            "manual", lowered,
+            "Die Typzeile verlangt keine manuelle Eingabe "
+            "(EN: manual/manually): " + type_text)
+        self.assertTrue(
+            any(fragment in lowered
+                for fragment in ("no ", "not ", "without")),
+            "Die Typzeile sagt nicht, dass es keine Vorlage gibt: "
+            + type_text)
+        self.assertNotIn(
+            "Unknown project type: no template available.", section_text,
+            "Der alte Fehlertext steht noch in der Sektion: " + section_text)
+        self.assertNotIn(
+            "Unbekannter Projekttyp: keine Vorlage verfügbar.", section_text,
+            "Der alte deutsche Fehlertext steht noch in der Sektion: "
+            + section_text)
+
+        goto_button = type_row.locator("[data-nv-action='verify-goto']")
+        self.assertEqual(
+            1, goto_button.count(),
+            "Genau ein verify-goto-Knopf muss in der Typzeile liegen: "
+            + type_text)
+        self.assertTrue(
+            goto_button.is_visible(),
+            "Der verify-goto-Knopf der Typzeile ist nicht sichtbar")
+        self.assertEqual(
+            "Go to check commands", goto_button.inner_text().strip(),
+            "Der Knopf der Typzeile trägt nicht das Sprunglabel")
+        classes = (goto_button.get_attribute("class") or "").split()
+        self.assertIn("nv-btn", classes, "Typzeilen-Knopf ohne nv-btn-Klasse")
+        self.assertIn(
+            "nv-compact", classes, "Typzeilen-Knopf ohne nv-compact-Klasse")
+        adjacency = goto_button.evaluate("""node => {
+          const sibling = node.previousSibling;
+          const element = node.previousElementSibling;
+          return {
+            tag: node.tagName,
+            previousText: sibling ? (sibling.textContent || '').trim() : '',
+            previousElementText:
+              element ? (element.textContent || '').trim() : ''
+          };
+        }""")
+        self.assertEqual(
+            "BUTTON", adjacency["tag"],
+            "Der Sprung in der Typzeile ist kein Button: " + repr(adjacency))
+        previous_text = (
+            adjacency["previousText"] or adjacency["previousElementText"])
+        self.assertIn(
+            "generic", previous_text.lower(),
+            "Der Knopf sitzt nicht unmittelbar hinter dem Typtext: "
+            + repr(adjacency))
+        self.assertIn(
+            "template", previous_text.lower(),
+            "Unmittelbar vor dem Knopf steht nicht der Meldungstext: "
+            + repr(adjacency))
+
+        alert = section.locator("[data-nv-verify-alert]")
+        self.assertTrue(
+            alert.is_visible(), "Die Paket-Warnbox fehlt oder ist verborgen")
+        alert_text = alert.inner_text()
+        self.assertIn(
+            "Package check missing", alert_text,
+            "Die Paket-Warnbox hat ihren Text verloren: " + alert_text)
+        self.assertIn(
+            "VERIFY_PACKAGE", alert_text,
+            "Die Paket-Warnbox nennt VERIFY_PACKAGE nicht mehr: " + alert_text)
+        alert_button = alert.locator("[data-nv-action='verify-goto']")
+        self.assertEqual(
+            1, alert_button.count(),
+            "Der eigene verify-goto-Knopf der Warnbox fehlt")
+        self.assertTrue(
+            alert_button.is_visible(),
+            "Der verify-goto-Knopf der Warnbox ist nicht sichtbar")
+        self.assertEqual(
+            "Go to check commands", alert_button.inner_text().strip(),
+            "Der Warnbox-Knopf trägt nicht mehr das Sprunglabel")
+
+        self.page.evaluate("() => window.scrollTo(0, 0)")
+        self.assertEqual(
+            0, self.page.evaluate("() => window.scrollY"),
+            "Vorbedingung: die Seite steht vor dem Klick nicht am Anfang")
+        self.assertEqual(
+            0, self.page.locator(
+                "aside[data-nv-editview] [data-nv-verify-editor]").count(),
+            "Vorbedingung: der Prüfbefehl-Editor ist bereits geöffnet")
+        goto_button.evaluate("node => node.click()")
+        self._assert_verify_goto_opened_editor()
+        self.assert_clean_page()
+
+    def test_recognised_type_row_shows_type_without_goto_button(self):
+        """Erkannter Projekttyp steht in der Zeile, aber ohne Sprungknopf.
+
+        Vorbedingung: Wie im generic-Fall, jedoch ``TYPE=python`` in der
+        ``project.env`` statt des Fixture-Platzhalters ``generic``; die
+        Datei wird per Cleanup wieder auf den Fixture-Stand gebracht.
+        Aktion: Einstellungen öffnen und die Typzeile prüfen.
+        Erwartung: ``[data-nv-verify-type]`` nennt den erkannten Typ mit
+        seiner Quelle (EN: Detected project type / from the settings) und
+        enthält keinen ``verify-goto``-Knopf; der alte Fehlertext fehlt.
+        """
+        env_path = self.project / ".vibe" / "project.env"
+        self.addCleanup(self.write_project_env)
+        env_path.write_text(
+            env_path.read_text(encoding="utf-8").replace(
+                "TYPE=generic", "TYPE=python"),
+            encoding="utf-8")
+        self.assertIn(
+            "TYPE=python", env_path.read_text(encoding="utf-8"),
+            "Vorbedingung: der bekannte Typ wurde nicht eingetragen")
+
+        self.open_project()
+        self.open_tab("settings")
+        section = self.page.locator("[data-nv-psection='verification']")
+        section.wait_for(state="visible", timeout=20000)
+        section_text = section.inner_text()
+        type_row = section.locator("[data-nv-verify-type]")
+        self.assertEqual(
+            1, type_row.count(),
+            "Container [data-nv-verify-type] fehlt in der "
+            "Verifikationssektion; sichtbarer Text: " + section_text)
+
+        type_text = type_row.inner_text()
+        self.assertIn(
+            "Detected project type", type_text,
+            "Die Typzeile meldet den erkannten Typ nicht (EN): " + type_text)
+        self.assertIn(
+            "python", type_text.lower(),
+            "Die Typzeile nennt den erkannten Typ nicht: " + type_text)
+        self.assertIn(
+            "from the settings", type_text.lower(),
+            "Die Typzeile nennt die Quelle des Typs nicht: " + type_text)
+        self.assertNotIn(
+            "Unknown project type: no template available.", section_text,
+            "Der alte Fehlertext steht noch in der Sektion: " + section_text)
+        self.assertEqual(
+            0, type_row.locator("[data-nv-action='verify-goto']").count(),
+            "Bei einem erkannten Projekttyp darf die Typzeile keinen "
+            "verify-goto-Knopf enthalten: " + type_text)
         self.assert_clean_page()
 
 

@@ -42,8 +42,42 @@ case "$1" in
     printf 'opencode v9.8.7\\n'
     exit 0 ;;
   auth)
-    # Leere Anmeldeliste: nach der Installation soll Zustand D folgen.
-    printf '[]\\n'
+    # GH-419: zustandsbehafteter Store als Zeilen
+    # <integrationID>|<credentialID>|<label> in $VIBE_FAKE_OC_BIN. Das
+    # Geheimnis wird aus dem stdin-JSON nie gespeichert oder ausgegeben;
+    # die Feldnamen werden einzeln herausgesucht. "import" ohne --help
+    # liest das JSON von stdin, "--help" meldet die belegte Fundstelle.
+    STORE="${VIBE_FAKE_OC_BIN:-.}/opencode.store.tsv"
+    if [ "$2" = "import" ]; then
+      case " $* " in
+        *" --help "*)
+          printf 'import credentials exported by auth export\\n'
+          exit 0 ;;
+      esac
+      data=$(cat)
+      printf 'import\\n' >> "${VIBE_FAKE_OC_BIN:-.}/opencode.import.log"
+      integ=$(printf '%s' "$data" | sed -n 's/.*"integrationID"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' | head -n 1)
+      cred=$(printf '%s' "$data" | sed -n 's/.*"id"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' | head -n 1)
+      label=$(printf '%s' "$data" | sed -n 's/.*"label"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' | head -n 1)
+      if [ -n "$integ" ] && [ -n "$cred" ] && ! grep -q "^$integ|$cred|" "$STORE" 2>/dev/null; then
+        printf '%s|%s|%s\\n' "$integ" "$cred" "${label:-vibe}" >> "$STORE"
+      fi
+      printf 'imported\\n'
+      exit 0
+    fi
+    if [ "$2" = "logout" ]; then
+      if [ -f "$STORE" ]; then
+        grep -v "^$4|$5|" "$STORE" > "$STORE.tmp" || true
+        mv "$STORE.tmp" "$STORE"
+      fi
+      printf 'removed\\n'
+      exit 0
+    fi
+    if [ ! -s "$STORE" ]; then
+      printf '[]\\n'
+      exit 0
+    fi
+    awk -F'|' 'BEGIN { printf "[" } { printf "%s{\\"id\\":\\"%s\\",\\"name\\":\\"%s\\",\\"connections\\":[{\\"type\\":\\"credential\\",\\"id\\":\\"%s\\",\\"label\\":\\"%s\\",\\"method\\":\\"key\\"}]}", (NR > 1 ? "," : ""), $1, $1, $2, $3 } END { print "]" }' "$STORE"
     exit 0 ;;
   models)
     printf 'opencode/free-test\\n'
@@ -229,6 +263,8 @@ class OpencodeApiTest(unittest.TestCase):
         (self.fakebin / "npm.argv.log").unlink(missing_ok=True)
         (self.fakebin / "opencode.run-auth-error").unlink(missing_ok=True)
         (self.fakebin / "opencode.run-network-error").unlink(missing_ok=True)
+        (self.fakebin / "opencode.store.tsv").unlink(missing_ok=True)
+        (self.fakebin / "opencode.import.log").unlink(missing_ok=True)
         (self.data / "setup.json").unlink(missing_ok=True)
         (self.toolchain / "keys.json").unlink(missing_ok=True)
         (self.toolchain / "teams.json").unlink(missing_ok=True)
@@ -366,6 +402,11 @@ class OpencodeApiTest(unittest.TestCase):
         self.assertEqual("add_key", answer["action"])
         self.assertIs(True, answer.get("refresh"),
                       "Die Antwort muss den Nachladeauftrag tragen")
+        # GH-419: add_key registriert den Schlüssel im OpenCode-Store und
+        # meldet das Ergebnis; ein Fehlschlag wäre hier sichtbar statt
+        # still "Verbunden" zu zeigen.
+        self.assertEqual({"ok": True}, {"ok": answer.get("sync", {}).get("ok")},
+                         "add_key meldet kein erfolgreiches sync: " + body)
         self.assertNotIn("state", answer)
         self.assertNotIn("models", answer)
         self.assertNotIn(FAKE_SECRET, body)

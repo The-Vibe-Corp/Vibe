@@ -102,8 +102,10 @@ def effective_run_state(state, live):
 
 # ON-6 (GH-294): Stabile Fehlerklassen. Die Oberfläche übersetzt ausschließlich
 # über diese Schlüssel, nie über angezeigten Text. ``opencode_version`` ist die
-# vorhandene ON-2-Klasse für eine unlesbare OpenCode-Version.
-ERROR_CLASSES = ("auth", "quota", "network", "other", "signal", "opencode_version")
+# vorhandene ON-2-Klasse für eine unlesbare OpenCode-Version. GH-421: ``verify``
+# ist die fehlgeschlagene Abschlussprüfung bei bereits integrierter Arbeit; die
+# Klasse steht wie in der Weboberfläche am Ende der Liste.
+ERROR_CLASSES = ("auth", "quota", "network", "other", "signal", "opencode_version", "verify")
 # AP19: Session-Register. Die Kennung ist zugleich Datei- und Sitzungsname;
 # deshalb gilt dieselbe strenge Zeichenklasse wie für Laufschlüssel.
 SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -1916,6 +1918,12 @@ def session_overview(runtime, project=None, limit=None, text=None):
         item["state_label"] = label
         item["effective_state"] = effective_state
         item["effective_state_label"] = effective_label
+        # GH-421: Die Fehlerklasse des zugehörigen Laufs kommt additiv aus dem
+        # Run-Record; ``state``/``state_label`` und die effektiven Felder bleiben
+        # die unveränderten Rohwerte. Ohne Lauf-Eintrag bleibt die Zeile ohne
+        # Klasse.
+        if record is not None:
+            item["error_class"] = str(record.get("error_class") or "")
         overview.append(item)
     return overview
 
