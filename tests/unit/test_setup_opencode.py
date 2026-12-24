@@ -564,6 +564,56 @@ class ProbeStateTest(OpencodeFixture):
         self.assertEqual("B", result["state"])
         self.assertEqual("opencode_unreadable", result["state_code"])
 
+    def test_local_install_flag_reflects_the_binary_location(self):
+        """Vorbedingung: lesbare abweichende Version; das Binary liegt je
+        nach Fall nur unter ``$HOME/.local/bin``, wird per PATH gefunden
+        oder fehlt ganz (``which``-Attrappe, ausführbare Datei im
+        temporären HOME).
+
+        Erwartung: ``opencode.local_install`` ist ``true`` nur im ersten
+        Fall (die getestete Aktion muss dann lokal installieren, damit
+        sie die dominante lokale Binary ersetzt), sonst ``false`` —
+        auch wenn zusätzlich eine lokale Datei liegt, aber PATH ein
+        anderes Binary findet. Die übrigen Payload-Felder bleiben
+        unverändert. Fehlerfall: die UI kann den Installationsort nicht
+        erkennen und installiert die getestete Version am falschen Ort.
+        """
+        local_bin = self.root / "home" / ".local" / "bin" / "opencode"
+        local_bin.parent.mkdir(parents=True, exist_ok=True)
+        local_bin.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+        local_bin.chmod(0o755)
+
+        def probe_with(binary):
+            return lambda *a, **k: dict(
+                _probe(version="2.6.0"), binary=binary)
+
+        # Nur lokal vorhanden (kein PATH-Treffer ausser npm).
+        result = self.state(probe=probe_with(str(local_bin)))
+        self.assertEqual("2.6.0", result["opencode"]["version"])
+        self.assertEqual("2.1.4", result["opencode"]["tested_version"])
+        self.assertFalse(result["opencode"]["version_tested"])
+        self.assertIs(True, result["opencode"]["local_install"])
+
+        # PATH findet ein anderes Binary; PATH geht vor, auch wenn die
+        # lokale Datei (noch) liegt.
+        result = self.state(
+            probe=probe_with("/usr/bin/opencode"),
+            which=lambda name, *a, **k: (
+                "/usr/bin/" + str(name)
+                if str(name) in ("opencode", "npm") else None
+            ),
+        )
+        self.assertIs(False, result["opencode"]["local_install"])
+
+        # Kein Binary: weder PATH-Treffer noch lokale Datei.
+        local_bin.unlink(missing_ok=True)
+        result = self.state(
+            probe=lambda *a, **k: _probe(
+                status="missing", installed=False),
+        )
+        self.assertFalse(result["opencode"]["installed"])
+        self.assertIs(False, result["opencode"]["local_install"])
+
     def test_ready_without_a_selected_model_reports_state_f(self):
         """GH-339: Ein verbundener Anbieter genügt; das Modell blockiert nicht.
 
@@ -1006,6 +1056,132 @@ class ActionTest(OpencodeFixture):
         self.assertEqual("consent_required", code)
         self.assertEqual([], install.calls)
         self.assertEqual([], install_local.calls)
+
+    def test_install_with_version_conveys_the_pinned_version_to_the_installer(self):
+        """Vorbedingung: ``install``/``install_local`` mit Zustimmung und
+        ``version="2.1.4"`` im Body; Installer sind Recorder-Attrappen.
+
+        Erwartung: beide Aktionen antworten als Erfolg und übermitteln die
+        verlangte Version an ihren Installer (als Argument, Keyword oder
+        gepinnte Spezifikation — die Attrappe muss die Version irgendwo im
+        Aufruf sehen), damit dieser ``@opencode/cli@2.1.4`` installieren
+        kann. Fehlerfall: die Versionsangabe wird ignoriert und die
+        Installation nimmt schweigend wieder die neueste Version.
+        """
+        cases = (
+            ("install", "install"),
+            ("install_local", "install_local"),
+        )
+        for action_name, dep_name in cases:
+            with self.subTest(action=action_name):
+                installer = Recorder({
+                    "harness": "opencode", "code": 0,
+                    "output": "added 1 package", "already": False,
+                    "probe": _probe(),
+                })
+
+                result = self.action(
+                    action_name,
+                    {"action": action_name, "consent": True,
+                     "version": "2.1.4"},
+                    **{dep_name: installer},
+                )
+
+                self.assertTrue(result["ok"], result)
+                self.assertEqual(action_name, result["action"])
+                self.assertEqual(
+                    1, len(installer.calls),
+                    "Der Installer wurde nicht genau einmal gerufen: "
+                    + repr(installer.calls))
+                self.assertTrue(
+                    any("2.1.4" in value for value in installer.strings()),
+                    "Die verlangte Version erreichte den Installer nicht: "
+                    + repr(installer.calls))
+
+    def test_install_with_invalid_version_is_rejected_without_running_the_installer(self):
+        """Vorbedingung: fehlerhafte ``version`` im Body beider
+        Installationsaktionen (``latest``, zweistellig, Injektion, ``v``-
+        Präfix, Pfadanteile).
+
+        Erwartung: ``SetupOpenCodeError`` mit Status 400 und Code
+        ``invalid_version``; kein Installer läuft. Fehlerfall: die Angabe
+        wird ungeprüft weitergereicht (Injektion in die npm-Spezifikation)
+        oder als „neueste Version“ still ignoriert.
+        """
+        invalid = (
+            "latest",
+            "2.1",
+            "v2.1.4",
+            "2.1.4; rm -rf /",
+            "2.1.4 --prefix /tmp/evil",
+            "@opencode/cli@2.1.4",
+            "../cli@9.9.9",
+            "2.1.4/evil",
+            "2.1.4.5",
+        )
+        cases = (
+            ("install", "install"),
+            ("install_local", "install_local"),
+        )
+        for version in invalid:
+            for action_name, dep_name in cases:
+                with self.subTest(version=version, action=action_name):
+                    installer = Recorder({
+                        "harness": "opencode", "code": 0, "output": "",
+                        "already": False, "probe": _probe(),
+                    })
+
+                    with self.assertRaises(
+                            vibe_setup_opencode.SetupOpenCodeError) as caught:
+                        self.action(
+                            action_name,
+                            {"action": action_name, "consent": True,
+                             "version": version},
+                            **{dep_name: installer},
+                        )
+
+                    error = caught.exception
+                    self.assertEqual(400, error.status, vars(error))
+                    self.assertEqual("invalid_version", _error_code(error))
+                    self.assertEqual(
+                        [], installer.calls,
+                        "Der Installer lief trotz ungültiger Version %r"
+                        % (version,))
+
+    def test_install_without_consent_reports_consent_before_the_version(self):
+        """Vorbedingung: Installationsaktionen ohne Zustimmung
+        (``consent`` fehlt bzw. ist nicht ``true``) und gleichzeitig
+        ungültiger ``version``-Angabe (``latest``).
+
+        Erwartung: Die Zustimmung wird zuerst geprüft — Fehler 400 mit
+        Code ``consent_required`` und kein Installer läuft. Fehlerfall:
+        die Versionsprüfung meldet ``invalid_version``, bevor die
+        fehlende Zustimmung sichtbar wird (Präzedenz umgekehrt).
+        """
+        cases = (
+            ("install", "install"),
+            ("install_local", "install_local"),
+        )
+        for action_name, dep_name in cases:
+            with self.subTest(action=action_name):
+                installer = Recorder({
+                    "harness": "opencode", "code": 0, "output": "",
+                    "already": False, "probe": _probe(),
+                })
+
+                with self.assertRaises(
+                        vibe_setup_opencode.SetupOpenCodeError) as caught:
+                    self.action(
+                        action_name,
+                        {"action": action_name, "version": "latest"},
+                        **{dep_name: installer},
+                    )
+
+                error = caught.exception
+                self.assertEqual(400, error.status, vars(error))
+                self.assertEqual("consent_required", _error_code(error))
+                self.assertEqual([], installer.calls,
+                                 "Der Installer lief ohne Zustimmung")
 
     def test_install_with_user_prefix_prepends_local_bin_to_path(self):
         """Vorbedingung: frische nutzerlokale Installation mit Zustimmung.

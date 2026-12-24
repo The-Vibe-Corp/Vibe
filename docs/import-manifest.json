@@ -3692,6 +3692,25 @@
    ],
    "datum": "2026-12-22",
    "grund": "GH-408 (Modellanbieter-Fuehrung, Warte-Feedback, fehlende Voraussetzungen): bin/web/nova-setup.js zeigt in den OpenCode-Zustaenden A-F eine Entscheidungshilfe zu Mindestvoraussetzung, Einsteigerweg, Kosten und lokaler Ollama-Option, bestaetigt Spaeter fortsetzen sichtbar und merkt Klicks waehrend laufender Pruefungen, nennt bei fehlenden Modellen das Minimum mit OpenCode-Verweis und listet im Abschluss offene Pflichtschritte mit Meldung und Sprungknopf. src/vibe/vibe_cli.py stellt die stabile Meldung und Erkennung fuer den fehlenden Vibe-Agenten bereit; src/vibe/vibe_web.py ordnet fehlgeschlagene Laeufe ohne Vibe-Agent dem Fehlercode vibe_agent_missing zu. bin/web/nova-project-core.js und bin/web/nova-project.js zeigen dafuer einen Dialog mit Servermeldung und direktem Knopf zur Agentenverwaltung. Dokumentation und Manifest wurden aktualisiert; Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-414",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "src/vibe/vibe_harness.py",
+    "src/vibe/vibe_setup_opencode.py",
+    "docs/compatibility.md",
+    "docs/handbuch.md",
+    "docs/features/GH-414.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "tests/browser/test_setup_ui.py",
+    "tests/unit/test_harness.py",
+    "tests/unit/test_setup_opencode.py",
+    "tests/unit/test_setup_opencode_api.py"
+   ],
+   "datum": "2026-12-24",
+   "grund": "GH-414 (OpenCode-Installation: lange ohne Fortschritt, danach ungetestete Version ohne Erklaerung): bin/web/nova-setup.js nennt waehrend install/install_local die erwartete npm-Dauer von 1-3 Minuten, erklaert die Versionsabweichung (nicht getestet, kann funktionieren aber nicht garantiert, Empfehlung) und bietet eine Zustimmungs-Aktion, die die getestete Version pinnt; src/vibe/vibe_harness.py validiert die Pin-Version (validate_version) und installiert <paket>@<version> auch bei vorhandenem Binary; src/vibe/vibe_setup_opencode.py gibt version an den Installer durch (400 invalid_version vor dem Prozess, Consent zuerst) und meldet local_install fuer den globalen/lokalen Weg; Tests und Doku ergaenzt."
   }
  ],
  "files": [
@@ -3876,9 +3895,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 288562,
+   "bytes": 294295,
    "path": "bin/web/nova-setup.js",
-   "sha256": "59f9186b4001c47b33e193acc4a22dbf4a170c987e67d727d0c127618d18a428"
+   "sha256": "924eb0dbf6fddd17e4667cc81079ebccb8cd30bd0e4437a5e3487aee5b94113e"
   },
   {
    "bytes": 41923,
@@ -4081,9 +4100,9 @@
    "sha256": "12b09cc653aebd0725cee8aa9f99ce8f93e1cf1aea5c411f48a996470a71f406"
   },
   {
-   "bytes": 31949,
+   "bytes": 33452,
    "path": "src/vibe/vibe_harness.py",
-   "sha256": "8916c095d0b479ddcd9569d04d4ac1aa8673fa39c68204f1905d83aa5f609b6a"
+   "sha256": "8cbd834944d5600778f79c048da10363ec47cfe39af7928cc56cbfb5f3066aca"
   },
   {
    "bytes": 24730,
@@ -4196,9 +4215,9 @@
    "sha256": "51efd77c1c6acdfc20db74bc6a89f34db98ca1cbd6107f136a8430ed8a05ff2f"
   },
   {
-   "bytes": 59673,
+   "bytes": 61287,
    "path": "src/vibe/vibe_setup_opencode.py",
-   "sha256": "050906702adc13b45aaf71daefb81dd8335a9f70fab78ef1106b01d710e929b0"
+   "sha256": "938c559d278bc8b3252ee4385a321485a03f319449f16d59806d8ab69d233013"
   },
   {
    "bytes": 6715,
