@@ -24,7 +24,12 @@ Ausführungsschnittstelle.
 - Ein aktueller Browser (getestet mit Chromium 153).
 - opencode für Agentenläufe; geprüft ist Version 2.1.4. Eine abweichende
   Version wird als ungeprüft gemeldet, nicht stillschweigend als kompatibel
-  behandelt.
+  behandelt: Sie ist nicht gegen diese Vibe-Version getestet, kann
+  funktionieren, aber nicht garantiert. Bei Problemen empfiehlt sich die
+  getestete Version; der OpenCode-Schritt der Einrichtung installiert sie auf
+  Wunsch (nach Zustimmung) gepinnt über npm (`@opencode/cli@2.1.4`, global
+  oder nutzerlokal unter `~/.local`). Während der Installation weist die
+  Oberfläche auf die erwartete Dauer von 1–3 Minuten hin.
 
 ## Starten
 

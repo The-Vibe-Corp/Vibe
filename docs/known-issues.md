@@ -367,6 +367,27 @@ an accepted signature only for the named environment.
   label it *Tour beenden* / *End tour*, and close through `nvTutorialClose()`
   — with its own ticket and browser coverage.
 
+## Single-process run of test_harness and test_setup_opencode fails
+
+- **Observation:** `python3 -m unittest tests.unit.test_harness
+  tests.unit.test_setup_opencode` in one process fails in `DefaultApplyModelTest`
+  with `FileNotFoundError` for `coder.md` (`tests/unit/test_setup_opencode.py:2811`)
+  and `tester.md` (`:2878`) and with `'coder' != None` (`:2958`). Both modules
+  pass on their own (90 and 91 tests), and the minimal combination
+  `tests.unit.test_harness` + `DefaultApplyModelTest` reproduces the same
+  signature (93 tests, 1 failure, 2 errors), so a side effect of `test_harness`
+  changes process state that `DefaultApplyModelTest` depends on.
+- **Impact:** Only ad-hoc single-process invocations of the two modules together
+  are red. The configured gates are unaffected because the project runner starts
+  one process per module (`scripts/run-tests-parallel.py:96-107`).
+- **Evidence:** The same failure reproduces on the untouched start-state copy
+  `vibe-GH-414-zfkm2dqz-baseline` (identical 1 failure and 2 errors), and
+  `DefaultApplyModelTest` alone passes (3 tests). GH-414 does not touch
+  `DefaultApplyModelTest`.
+- **Next step:** Give `DefaultApplyModelTest` its own state directory, or reset
+  the process state `test_harness` leaves behind; remove this entry once a
+  combined single-process run is green.
+
 ## Development-folder error and explanation appear in English when no UI language is chosen
 
 - **Observation:** The PO saw "The path … is too broad" in what they perceived

@@ -131,7 +131,8 @@ var NV_OPENCODE_ERRORS = {
   model_not_usable: 'Das Modell ist nicht nutzbar.',
   model_missing: 'Kein Modell gewählt.',
   not_connected: 'Anbieter ist nicht verbunden.',
-  harness_error: 'Der aktive Harness ist ungültig.'
+  harness_error: 'Der aktive Harness ist ungültig.',
+  invalid_version: 'Ungültige OpenCode-Version.'
 };
 
 var NV_OPENCODE_HANDBOOK = 'https://github.com/The-Vibe-Corp/Vibe/blob/main/docs/handbuch.md';
@@ -911,6 +912,7 @@ NV.views.setup = function setup(context, token) {
   var opencodeError = '';
   var opencodeFeedback = null;
   var opencodeBusy = false;
+  var opencodeBusyAction = '';
   /* GH-336: Nach einer schlanken Schreibantwort lädt die Oberfläche den
      Zustand selbst nach und zeigt dabei eine sichtbare Ladezeile. */
   var opencodeModelsLoading = false;
@@ -929,6 +931,7 @@ NV.views.setup = function setup(context, token) {
   var vibeAgentDraft = {name: '', model: '', prompt: ''};
   var installConsentOpen = false;
   var installLocalConsentOpen = false;
+  var installTestedConsentOpen = false;
   var testConsentOpen = false;
   var testConsentModel = '';
   var noKeyOpen = false;
@@ -1690,6 +1693,46 @@ NV.views.setup = function setup(context, token) {
     return null;
   }
 
+  function openCodeVersionUntested(data) {
+    var info = data && data.opencode && typeof data.opencode === 'object'
+      ? data.opencode : {};
+    var testedVersion = info.tested_version ? String(info.tested_version) : '';
+    return !!(info.installed && info.version && testedVersion
+      && String(info.version) !== testedVersion);
+  }
+
+  function openCodeUntestedNotice(data) {
+    if (!openCodeVersionUntested(data)) return [];
+    var info = data.opencode && typeof data.opencode === 'object' ? data.opencode : {};
+    var testedVersion = info.tested_version ? String(info.tested_version) : '';
+    var install = data.install && typeof data.install === 'object' ? data.install : {};
+    var localInstall = info.local_install === true;
+    var nodes = [el('p', {class: 'nv-opencode-note nv-opencode-untested',
+      'data-nv-opencode-untested': '', role: 'status'},
+      tr('Die installierte Version ist nicht gegen diese Vibe-Version getestet. Sie kann funktionieren, aber nicht garantiert. Empfehlung: Wenn Probleme auftreten, die getestete Version verwenden ({{version}}).',
+        {version: testedVersion}))];
+    if (install.npm && !installTestedConsentOpen) {
+      nodes.push(el('button', {class: 'nv-btn', type: 'button',
+        'data-nv-opencode-install-tested': '',
+        on: {click: function () {
+          installTestedConsentOpen = true;
+          renderOpenCodePanel();
+        }}}, tr('Getestete Version {{version}} installieren',
+          {version: testedVersion})));
+    } else if (install.npm && installTestedConsentOpen) {
+      nodes.push(openCodeConsent('install_tested',
+        tr('Getestete Version installieren?'),
+        [el('p', {}, localInstall
+          ? tr('Vibe installiert OpenCode mit npm im Nutzerverzeichnis ~/.local. Dafür sind keine Systemrechte nötig.')
+          : tr('Vibe installiert die getestete Version {{version}} mit npm. Die Ausgabe erscheint nach der Installation.',
+            {version: testedVersion}))],
+        tr('Zustimmen und installieren'),
+        function () { installOpenCodeTested(testedVersion); },
+        function () { installTestedConsentOpen = false; renderOpenCodePanel(); }));
+    }
+    return nodes;
+  }
+
   function openCodeProviderCheckState(item) {
     var check = item && item.check && typeof item.check === 'object'
       ? item.check : null;
@@ -1715,8 +1758,7 @@ NV.views.setup = function setup(context, token) {
     var model = data.model && typeof data.model === 'object' ? data.model : {};
     var overall = String(data.state || '');
     var testedVersion = info.tested_version ? String(info.tested_version) : '';
-    var versionUntested = !!(info.installed && info.version && testedVersion
-      && String(info.version) !== testedVersion);
+    var versionUntested = openCodeVersionUntested(data);
     var checkResult = openCodeCheckResult(data);
     var installedState;
     if (!info.installed) installedState = 'bad';
@@ -2773,9 +2815,14 @@ NV.views.setup = function setup(context, token) {
     var feedback = openCodeFeedbackNode();
     if (feedback) liveNodes.push(feedback);
     if (opencodeBusy) {
+      var busyMessage = [tr('Wird ausgeführt …')];
+      if (opencodeBusyAction === 'install'
+          || opencodeBusyAction === 'install_local') {
+        busyMessage.push(' ',
+          tr('npm läuft. Die Installation kann 1–3 Minuten dauern.'));
+      }
       liveNodes.push(el('p', {class: 'nv-opencode-busy nv-muted',
-        'data-nv-opencode-busy': '', role: 'status'},
-        tr('Wird ausgeführt …')));
+        'data-nv-opencode-busy': '', role: 'status'}, busyMessage));
     }
     if (opencodeModelsLoading) {
       liveNodes.push(el('p', {class: 'nv-opencode-models-loading nv-muted',
@@ -2785,6 +2832,12 @@ NV.views.setup = function setup(context, token) {
     if (liveNodes.length) {
       parts.push(el('div', {class: 'nv-opencode-feedback nv-opencode-live'}, liveNodes));
     }
+    /* Die Erklärung zur ungeprüften Version und der Weg zur getesteten
+       Version hängen an der Versionsabweichung, nicht an Zustand F: sie
+       müssen auch in D (Binary vorhanden, aber noch kein Anbieter verbunden)
+       und C sichtbar sein. Bei gleicher oder unbekannter Version liefert
+       openCodeUntestedNotice() eine leere Liste. */
+    parts = parts.concat(openCodeUntestedNotice(data));
     parts = parts.concat(openCodeStateBody(data));
     panel.replaceChildren(openCodeWrap(data, parts));
     maybeAutoCheckKey();
@@ -2996,6 +3049,7 @@ NV.views.setup = function setup(context, token) {
   async function openCodePost(body) {
     if (opencodeBusy || NV.stale(token)) return null;
     opencodeBusy = true;
+    opencodeBusyAction = String((body && body.action) || '');
     var keyWrite = !!body
       && (body.action === 'add_key' || body.action === 'select_key');
     /* GH-419: Schon der Schreib-POST synchronisiert den Schlüssel und
@@ -3049,6 +3103,7 @@ NV.views.setup = function setup(context, token) {
       return null;
     } finally {
       opencodeBusy = false;
+      opencodeBusyAction = '';
       if (!NV.stale(token) && selected === 'opencode') renderOpenCodePanel();
     }
   }
@@ -3070,6 +3125,25 @@ NV.views.setup = function setup(context, token) {
     if (answer) {
       opencodeFeedback = {kind: 'install',
         message: tr('Lokale Installation abgeschlossen.'),
+        output: answer.output || ''};
+    }
+    if (selected === 'opencode') renderOpenCodePanel();
+  }
+
+  async function installOpenCodeTested(version) {
+    if (!version) return;
+    var info = opencode && opencode.opencode && typeof opencode.opencode === 'object'
+      ? opencode.opencode : {};
+    var localInstall = info.local_install === true;
+    var action = localInstall ? 'install_local' : 'install';
+    var body = {action: action, consent: true, version: String(version)};
+    var answer = await openCodePost(body);
+    installTestedConsentOpen = false;
+    if (answer) {
+      opencodeFeedback = {kind: 'install',
+        message: tr(localInstall
+          ? 'Lokale Installation abgeschlossen.'
+          : 'Installation abgeschlossen.'),
         output: answer.output || ''};
     }
     if (selected === 'opencode') renderOpenCodePanel();
@@ -5076,6 +5150,7 @@ NV.views.setup = function setup(context, token) {
       providerCustomDraft = '';
       installConsentOpen = false;
       installLocalConsentOpen = false;
+      installTestedConsentOpen = false;
       testConsentOpen = false;
       testConsentModel = '';
       opencodeModelsOpen = false;
@@ -5267,6 +5342,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Lade OpenCode-Zustand …': 'Loading OpenCode state …',
       'OpenCode-Zustand konnte nicht geladen werden.': 'OpenCode state could not be loaded.',
       'Der aktive Harness ist ungültig.': 'The active harness is invalid.',
+      'Ungültige OpenCode-Version.': 'Invalid OpenCode version.',
       'Vorgeschlagener Befehl': 'Suggested command',
       'Jetzt installieren': 'Install now',
       'Systempaket installieren': 'Install system package',
@@ -5278,6 +5354,11 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Vibe installiert OpenCode mit npm im Nutzerverzeichnis ~/.local. Dafür sind keine Systemrechte nötig.': 'Vibe installs OpenCode with npm in the user directory ~/.local. This needs no system permissions.',
       'Zustimmen und lokal installieren': 'Agree and install locally',
       'Lokale Installation abgeschlossen.': 'Local installation completed.',
+      'npm läuft. Die Installation kann 1–3 Minuten dauern.': 'npm is running. The installation may take 1–3 minutes.',
+      'Die installierte Version ist nicht gegen diese Vibe-Version getestet. Sie kann funktionieren, aber nicht garantiert. Empfehlung: Wenn Probleme auftreten, die getestete Version verwenden ({{version}}).': 'The installed version was not tested against this Vibe version. It may work, but is not guaranteed. Recommendation: use the tested version {{version}} if problems occur.',
+      'Getestete Version {{version}} installieren': 'Install tested version {{version}}',
+      'Getestete Version installieren?': 'Install tested version?',
+      'Vibe installiert die getestete Version {{version}} mit npm. Die Ausgabe erscheint nach der Installation.': 'Vibe installs the tested version {{version}} with npm. The output appears after the installation.',
       'Abbrechen': 'Cancel',
       'npm ist nicht vorhanden. Installiere OpenCode als Systempaket über den Paketmanager deines Systems.': 'npm is not available. Install OpenCode as a system package through your system package manager.',
       'Zum Handbuch: OpenCode installieren': 'Handbook: install OpenCode',
@@ -5706,6 +5787,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Lade OpenCode-Zustand …': 'Lade OpenCode-Zustand …',
       'OpenCode-Zustand konnte nicht geladen werden.': 'OpenCode-Zustand konnte nicht geladen werden.',
       'Der aktive Harness ist ungültig.': 'Der aktive Harness ist ungültig.',
+      'Ungültige OpenCode-Version.': 'Ungültige OpenCode-Version.',
       'Vorgeschlagener Befehl': 'Vorgeschlagener Befehl',
       'Jetzt installieren': 'Jetzt installieren',
       'Systempaket installieren': 'Systempaket installieren',
@@ -5717,6 +5799,11 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Vibe installiert OpenCode mit npm im Nutzerverzeichnis ~/.local. Dafür sind keine Systemrechte nötig.': 'Vibe installiert OpenCode mit npm im Nutzerverzeichnis ~/.local. Dafür sind keine Systemrechte nötig.',
       'Zustimmen und lokal installieren': 'Zustimmen und lokal installieren',
       'Lokale Installation abgeschlossen.': 'Lokale Installation abgeschlossen.',
+      'npm läuft. Die Installation kann 1–3 Minuten dauern.': 'npm läuft. Die Installation kann 1–3 Minuten dauern.',
+      'Die installierte Version ist nicht gegen diese Vibe-Version getestet. Sie kann funktionieren, aber nicht garantiert. Empfehlung: Wenn Probleme auftreten, die getestete Version verwenden ({{version}}).': 'Die installierte Version ist nicht gegen diese Vibe-Version getestet. Sie kann funktionieren, aber nicht garantiert. Empfehlung: Wenn Probleme auftreten, die getestete Version verwenden ({{version}}).',
+      'Getestete Version {{version}} installieren': 'Getestete Version {{version}} installieren',
+      'Getestete Version installieren?': 'Getestete Version installieren?',
+      'Vibe installiert die getestete Version {{version}} mit npm. Die Ausgabe erscheint nach der Installation.': 'Vibe installiert die getestete Version {{version}} mit npm. Die Ausgabe erscheint nach der Installation.',
       'Abbrechen': 'Abbrechen',
       'npm ist nicht vorhanden. Installiere OpenCode als Systempaket über den Paketmanager deines Systems.': 'npm ist nicht vorhanden. Installiere OpenCode als Systempaket über den Paketmanager deines Systems.',
       'Zum Handbuch: OpenCode installieren': 'Zum Handbuch: OpenCode installieren',

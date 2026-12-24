@@ -246,6 +246,7 @@ Living documentation: [Dashboard UI shell](current/ui-shell.md)
 - [GH-408.md](GH-408.md) — OpenCode decision aid, visible wait confirmation, missing-step jump list, missing Vibe agent dialog
 - [GH-410.md](GH-410.md) — demo tour ends on the last stop with a labelled finish button
 - [GH-412.md](GH-412.md) — installer language reaches the dashboard and messages, toasts and stored notifications follow the UI language
+- [GH-414.md](GH-414.md) — OpenCode install progress hint, untested version explanation, and tested-version install action
 - [GH-420.md](GH-420.md) — provider and model reachability checks: connected and usable no longer imply a working model
 
 ### Cross-cutting and internal work

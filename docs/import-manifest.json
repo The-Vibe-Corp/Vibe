@@ -3842,6 +3842,25 @@
    "grund": "GH-413 (Dokumentation und tatsaechlicher Testweg passen zusammen): README.md, docs/INSTALLATION.md und docs/DEVELOPMENT.md klonen mit git clone -b dev und erklaeren dev als Standard- und Integrationsbranch (auch fuer Forks/Mirrors wie github.com/m0p/Vibe), die kanonische Repo-URL bleibt github.com/The-Vibe-Corp/Vibe. README und INSTALLATION beschreiben Headless-/Remote-Betrieb mit --no-start, vibe ui, SSH-Portweiterleitung, --bind <IPv4-Literal> mit Allowlist und Kennwort sowie Token in <workspace>/_logs/web.token und vibe ui password set/status/clear; oeffentlicher Internetzugang bleibt out of scope. docs/handbuch.md ergaenzt den deutschen Abschnitt Auf einer Remote-VM oder ohne Browser. docs/features/GH-413.md haelt Ergebnis, Entscheidung und Verifikation fest. Keine Programmdateien geaendert; Manifest-Files-Hashes unveraendert."
   },
   {
+   "arbeitspaket": "GH-414",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "src/vibe/vibe_harness.py",
+    "src/vibe/vibe_setup_opencode.py",
+    "docs/compatibility.md",
+    "docs/handbuch.md",
+    "docs/features/GH-414.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "tests/browser/test_setup_ui.py",
+    "tests/unit/test_harness.py",
+    "tests/unit/test_setup_opencode.py",
+    "tests/unit/test_setup_opencode_api.py"
+   ],
+   "datum": "2026-12-24",
+   "grund": "GH-414 (OpenCode-Installation: lange ohne Fortschritt, danach ungetestete Version ohne Erklaerung): bin/web/nova-setup.js nennt waehrend install/install_local die erwartete npm-Dauer von 1-3 Minuten, erklaert die Versionsabweichung (nicht getestet, kann funktionieren aber nicht garantiert, Empfehlung) und bietet eine Zustimmungs-Aktion, die die getestete Version pinnt; src/vibe/vibe_harness.py validiert die Pin-Version (validate_version) und installiert <paket>@<version> auch bei vorhandenem Binary; src/vibe/vibe_setup_opencode.py gibt version an den Installer durch (400 invalid_version vor dem Prozess, Consent zuerst) und meldet local_install fuer den globalen/lokalen Weg; Tests und Doku ergaenzt. Nach dem Merge mit origin/dev wurden die Konflikte in bin/web/nova-setup.js, docs/features/README.md, docs/import-manifest.json und docs/known-issues.md so aufgeloest, dass beide Vertraege erhalten bleiben, und Groesse/SHA-256 der Programmdateien wurden fuer den zusammengefuehrten Stand neu berechnet; tests/browser/test_setup_ui.py stellt die Vorbedingung von FinishMissingListUITest (OpenCode-Attrappe mit Ready-Marker) explizit her, damit der gemergte Stand gegenueber origin/dev keine neue Fehlstelle in der Browser-Suite hat."
+  },
+  {
    "arbeitspaket": "GH-419",
    "dateien": [
     "bin/web/nova-setup.js",
@@ -4050,9 +4069,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 298252,
+   "bytes": 303985,
    "path": "bin/web/nova-setup.js",
-   "sha256": "ccfb975256609a04fbd5e7e31a25a80fb0402e57e561207f714288fd0afbce69"
+   "sha256": "1f5ada3a62ae77aeebe42e2894a6b7c3d2bb96aeb696b951954e89ec94157872"
   },
   {
    "bytes": 41923,
@@ -4255,9 +4274,9 @@
    "sha256": "12b09cc653aebd0725cee8aa9f99ce8f93e1cf1aea5c411f48a996470a71f406"
   },
   {
-   "bytes": 31949,
+   "bytes": 33452,
    "path": "src/vibe/vibe_harness.py",
-   "sha256": "8916c095d0b479ddcd9569d04d4ac1aa8673fa39c68204f1905d83aa5f609b6a"
+   "sha256": "8cbd834944d5600778f79c048da10363ec47cfe39af7928cc56cbfb5f3066aca"
   },
   {
    "bytes": 24730,
@@ -4370,9 +4389,9 @@
    "sha256": "51efd77c1c6acdfc20db74bc6a89f34db98ca1cbd6107f136a8430ed8a05ff2f"
   },
   {
-   "bytes": 70763,
+   "bytes": 72377,
    "path": "src/vibe/vibe_setup_opencode.py",
-   "sha256": "9d591668838fec107b30295459f575c19c63c321e53d4fce0111ab56b5ea0b4e"
+   "sha256": "04cc022f4d82d41cc21a8238d4e427f757d05ba772cc7801f4ac362aec70af77"
   },
   {
    "bytes": 6715,
