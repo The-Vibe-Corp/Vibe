@@ -4805,6 +4805,14 @@ class FinishMissingListUITest(SetupUIBase):
                "What is missing"],
     }
 
+    def setUp(self):
+        super().setUp()
+        # Explizite Vorbedingung: OpenCode ist installiert ("done") und
+        # gehört nicht in die Fehlstellenliste. Lesende Fake-npm-Aufrufe
+        # erzeugen den Marker nicht mehr (nur "install"), daher hier
+        # selbst anlegen statt ihn implizit entstehen zu lassen.
+        self.ready_marker.write_text("ready", encoding="utf-8")
+
     def finish_panel(self):
         return self.page.locator("[role='tabpanel'][data-nv-setup-panel]")
 
