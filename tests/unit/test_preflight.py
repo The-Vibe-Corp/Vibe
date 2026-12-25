@@ -12,6 +12,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -256,6 +257,141 @@ class PreflightProfilesTest(unittest.TestCase):
         errors = self.errors()
 
         self.assertTrue(any("TESTER" in error for error in errors), errors)
+
+
+class PreflightDirtyTreeWordingTest(unittest.TestCase):
+    """The dirty-tree finding is plain language, without git status jargon."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.agents = self.root / "agents"
+        support.write_agents(self.agents, "test-agent", "code-reviewer")
+        self.state = self.root / "state"
+        self.state.mkdir()
+        self.module = load_module(PACKAGES, "vibe_packages_dirty_wording")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def make_project(self, name="proj"):
+        project = self.root / name
+        support.init_repo(project)
+        support.write_project(
+            project, project_env(reviewer="code-reviewer")
+        )
+        support.commit_all(project, "Ausgangsstand")
+        return project
+
+    def dirty_finding(self, project, language):
+        errors = self.module.preflight_errors(
+            str(project),
+            agents_dir=str(self.agents),
+            tester="test-agent",
+            reviewer="code-reviewer",
+            state_dir=str(self.state),
+            language=language,
+        )
+        self.assertEqual(1, len(errors), errors)
+        return errors[0]
+
+    def assert_no_status_codes(self, finding):
+        self.assertNotIn("??", finding)
+        self.assertIsNone(
+            re.search(r"(?m)^\s*(?:\?\?|M|A|D|R|UU)\s+", finding),
+            finding,
+        )
+
+    def test_dirty_tree_lists_changed_files_in_plain_language(self):
+        project = self.make_project()
+        changed = project / "geaendert.txt"
+        changed.write_text("alt\n", encoding="utf-8")
+        support.commit_all(project, "Notiz")
+        changed.write_text("neu\n", encoding="utf-8")
+        (project / "unfertig.txt").write_text("neu\n", encoding="utf-8")
+
+        expected = {
+            "de": ["Arbeitsbaum ist nicht leer", "nicht committet"],
+            "en": ["Working tree is not empty", "not committed"],
+        }
+        for language, phrases in expected.items():
+            with self.subTest(language=language):
+                finding = self.dirty_finding(project, language)
+                for name in ("geaendert.txt", "unfertig.txt"):
+                    self.assertIn(name, finding)
+                for phrase in phrases:
+                    self.assertIn(phrase, finding)
+                self.assert_no_status_codes(finding)
+                if language == "de":
+                    self.assertNotIn("vom Assistenten", finding)
+                else:
+                    self.assertNotIn("assistant", finding.lower())
+
+    def test_two_assistant_documents_use_assistant_specific_wording(self):
+        project = self.make_project()
+        (project / "README.md").write_text("# Demo\n", encoding="utf-8")
+        (project / "SPEC.md").write_text("# Demo SPEC\n", encoding="utf-8")
+
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                finding = self.dirty_finding(project, language)
+                self.assertIn("README.md", finding)
+                self.assertIn("SPEC.md", finding)
+                self.assert_no_status_codes(finding)
+                if language == "de":
+                    self.assertIn("Assistent", finding)
+                    self.assertRegex(finding, r"(?i)\bzwei\b")
+                    self.assertRegex(finding, r"(?i)\bdateien\b")
+                    self.assertIn("nicht committet", finding)
+                else:
+                    self.assertIn("assistant", finding.lower())
+                    self.assertRegex(finding, r"(?i)\btwo\b")
+                    self.assertRegex(finding, r"(?i)\bfiles\b")
+                    self.assertIn("not committed", finding)
+
+    def test_single_assistant_document_uses_singular_wording(self):
+        for name in ("README.md", "SPEC.md"):
+            project = self.make_project(name.replace(".", "-"))
+            (project / name).write_text("# Demo\n", encoding="utf-8")
+            for language in ("de", "en"):
+                with self.subTest(name=name, language=language):
+                    finding = self.dirty_finding(project, language)
+                    self.assertIn(name, finding)
+                    self.assert_no_status_codes(finding)
+                    if language == "de":
+                        self.assertIn("Assistent", finding)
+                        self.assertRegex(finding, r"(?i)\beine\b")
+                        self.assertRegex(finding, r"(?i)\bdatei\b")
+                        self.assertNotRegex(finding, r"(?i)\bzwei\b")
+                        self.assertNotRegex(finding, r"(?i)\bdateien\b")
+                        self.assertIn("nicht committet", finding)
+                    else:
+                        self.assertIn("assistant", finding.lower())
+                        self.assertRegex(finding, r"(?i)\bfile\b")
+                        self.assertNotRegex(finding, r"(?i)\btwo\b")
+                        self.assertNotRegex(finding, r"(?i)\bfiles\b")
+                        self.assertIn("not committed", finding)
+
+    def test_assistant_wording_requires_only_assistant_documents_at_root(self):
+        mixed = self.make_project("mixed")
+        (mixed / "README.md").write_text("# Demo\n", encoding="utf-8")
+        (mixed / "unfertig.txt").write_text("neu\n", encoding="utf-8")
+        nested = self.make_project("nested")
+        (nested / "docs").mkdir()
+        (nested / "docs" / "README.md").write_text("# Demo\n", encoding="utf-8")
+
+        for label, project in (("mixed", mixed), ("nested", nested)):
+            for language in ("de", "en"):
+                with self.subTest(case=label, language=language):
+                    finding = self.dirty_finding(project, language)
+                    self.assertIn("README.md", finding)
+                    self.assert_no_status_codes(finding)
+                    if language == "de":
+                        self.assertIn("Arbeitsbaum ist nicht leer", finding)
+                        self.assertNotIn("vom Assistenten", finding)
+                    else:
+                        self.assertIn("Working tree is not empty", finding)
+                        self.assertNotIn("assistant", finding.lower())
 
 
 class PreflightCliTest(unittest.TestCase):
@@ -1973,6 +2109,41 @@ class PreflightAssistOptionsTest(AssistUnitFixture):
         self.answer(second, 1)
         self.join(thread)
 
+        self.assertEqual(result.get("action"), "abort", result)
+
+
+class PreflightAssistDefaultOptionTest(AssistUnitFixture):
+    """Vorauswahl der Agenten-Option nur bei reinem Arbeitsbaum-Befund."""
+
+    def test_sole_dirty_tree_finding_preselects_agent_option(self):
+        """Only the dirty working tree blocks: option 2 is the default."""
+        result, thread = self.start()
+        record = self.wait_question()
+        default_option = record.get("default_option")
+
+        self.answer(record, 2)
+        self.join(thread)
+
+        self.assertEqual(default_option, 2)
+        self.assertEqual(default_option, self.packages.ASSIST_AGENT_OPTION)
+        self.assertEqual(result.get("action"), "agent", result)
+        instruction = result.get("instruction", "")
+        self.assertIn("Arbeitsbaum", instruction)
+        self.assertIn("unfertig.txt", instruction)
+
+    def test_additional_preflight_finding_has_no_default_option(self):
+        """A second finding removes the preselection (no default option)."""
+        (self.agents / "code-reviewer.md").unlink()
+
+        result, thread = self.start()
+        record = self.wait_question()
+        default_option = record.get("default_option")
+
+        self.answer(record, 1)
+        self.join(thread)
+
+        self.assertIsNone(default_option, record)
+        self.assertEqual(record.get("options"), OPTIONS)
         self.assertEqual(result.get("action"), "abort", result)
 
 

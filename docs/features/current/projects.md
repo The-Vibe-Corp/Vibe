@@ -103,8 +103,12 @@ use a neutral fallback naming the actual stored type.
 
 The assistant (`bin/vibe_guide.py`) walks through eight questions and writes
 `SPEC.md`. It creates a missing `AGENTS.md`, `.vibe/project.env`, and
-`README.md` without overwriting existing content. Drafts are only applied on
-an explicit action.
+`README.md` without overwriting existing content. Newly created root
+`README.md` and/or `SPEC.md` are committed immediately with the message
+`chore: Projektassistent-Dokumente (README.md, SPEC.md) übernehmen`; only the
+newly created documents are staged, pre-existing files and other dirty files
+stay untouched, and a missing repository or failed commit does not fail the
+assistant. Drafts are only applied on an explicit action.
 
 The project detail view has five tabs: overview, work, output, assistant
 (labelled "Beschreibung"), and settings (`bin/web/nova-project.js`).

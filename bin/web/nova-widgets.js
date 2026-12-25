@@ -575,9 +575,17 @@ NV.questionCard = function (question, opts) {
 
   if (options.length) {
     var choices = el('div', {class: 'nv-question-options'});
+    var defaultOption = typeof q.default_option === 'number'
+      && q.default_option % 1 === 0 ? q.default_option : -1;
     options.forEach(function (label, index) {
-      var button = el('button', {class: 'nv-btn nv-ghost', type: 'button',
-        'data-nv-answer': String(index + 1)}, bt(String(label)));
+      var isDefault = index === defaultOption;
+      var attrs = {class: isDefault ? 'nv-btn nv-primary' : 'nv-btn nv-ghost',
+        type: 'button', 'data-nv-answer': String(index + 1)};
+      if (isDefault) {
+        attrs['data-nv-default-option'] = '';
+        attrs['aria-current'] = 'true';
+      }
+      var button = el('button', attrs, bt(String(label)));
       // Der Hook ist 1-basiert, das Backend erwartet den 0-basierten Index.
       button.addEventListener('click', function () { send({option: index}); });
       controls.push(button);
