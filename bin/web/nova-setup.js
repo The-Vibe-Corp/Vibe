@@ -1867,6 +1867,18 @@ NV.views.setup = function setup(context, token) {
         openCodeTestResultText(feedback.result)));
     } else if (feedback.kind === 'key') {
       nodes.push(el('p', {class: 'nv-opencode-result'}, feedback.message));
+      if (Array.isArray(feedback.deviating) && feedback.deviating.length) {
+        nodes.push(el('p', {class: 'nv-opencode-note',
+          'data-nv-opencode-deviating': ''},
+          tr('Noch abweichende Agenten: {{agents}}. Sie laufen weiter mit einem anderen Modell.',
+            {agents: feedback.deviating.join(', ')})));
+        nodes.push(el('button', {class: 'nv-btn', type: 'button',
+          'data-nv-opencode-apply-all-models': '',
+          on: {click: function () {
+            selectOpenCodeModel(feedback.model, true);
+          }}},
+          tr('Alle Agenten auf dieses Modell umstellen')));
+      }
     }
     var original = openCodeOriginal(feedback.kind, feedback.output);
     if (original) nodes.push(original);
@@ -2987,12 +2999,29 @@ NV.views.setup = function setup(context, token) {
     requestKeyCheck();
   }
 
-  async function selectOpenCodeModel(model) {
-    var answer = await openCodePost({action: 'select_model', model: model});
+  async function selectOpenCodeModel(model, applyAll) {
+    var body = {action: 'select_model', model: model};
+    if (applyAll) body.all = true;
+    var answer = await openCodePost(body);
     if (!answer) return;
-    opencodeFeedback = {kind: 'key', message: tr('Modell gespeichert.')};
+    var updated = Array.isArray(answer.updated) ? answer.updated : [];
+    var deviating = Array.isArray(answer.deviating_agents)
+      ? answer.deviating_agents.map(function (name) { return String(name); })
+        .filter(function (name) { return !!name; })
+      : [];
+    var message;
+    if (updated.length === 1) {
+      message = tr('Modell gespeichert: 1 Agent aktualisiert.');
+    } else if (updated.length) {
+      message = tr('Modell gespeichert: {{count}} Agenten aktualisiert.',
+        {count: String(updated.length)});
+    } else {
+      message = tr('Modell gespeichert.');
+    }
+    opencodeFeedback = {kind: 'key', message: message,
+      deviating: deviating, model: String(model)};
     if (selected === 'opencode') renderOpenCodePanel();
-    toast(tr('Modell gespeichert.'));
+    toast(message);
     if (answer.refresh) openCodeRefreshAfterWrite();
   }
 
@@ -5462,7 +5491,11 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Der Schlüssel wurde abgelehnt.': 'The key was rejected.',
       'Der Schlüssel konnte nicht geprüft werden.': 'The key could not be checked.',
       'Der API-Schlüssel wurde abgelehnt. Prüfe den Schlüssel und versuche es erneut.': 'The API key was rejected. Check the key and try again.',
-      'Der API-Schlüssel wurde noch nicht geprüft.': 'The API key has not been checked yet.'
+      'Der API-Schlüssel wurde noch nicht geprüft.': 'The API key has not been checked yet.',
+      'Modell gespeichert: 1 Agent aktualisiert.': 'Model saved: 1 agent updated.',
+      'Modell gespeichert: {{count}} Agenten aktualisiert.': 'Model saved: {{count}} agents updated.',
+      'Noch abweichende Agenten: {{agents}}. Sie laufen weiter mit einem anderen Modell.': 'Agents still deviating: {{agents}}. They continue with a different model.',
+      'Alle Agenten auf dieses Modell umstellen': 'Switch all agents to this model'
     },
     de: {
       'Einrichtung': 'Einrichtung',
@@ -5894,7 +5927,11 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Der Schlüssel wurde abgelehnt.': 'Der Schlüssel wurde abgelehnt.',
       'Der Schlüssel konnte nicht geprüft werden.': 'Der Schlüssel konnte nicht geprüft werden.',
       'Der API-Schlüssel wurde abgelehnt. Prüfe den Schlüssel und versuche es erneut.': 'Der API-Schlüssel wurde abgelehnt. Prüfe den Schlüssel und versuche es erneut.',
-      'Der API-Schlüssel wurde noch nicht geprüft.': 'Der API-Schlüssel wurde noch nicht geprüft.'
+      'Der API-Schlüssel wurde noch nicht geprüft.': 'Der API-Schlüssel wurde noch nicht geprüft.',
+      'Modell gespeichert: 1 Agent aktualisiert.': 'Modell gespeichert: 1 Agent aktualisiert.',
+      'Modell gespeichert: {{count}} Agenten aktualisiert.': 'Modell gespeichert: {{count}} Agenten aktualisiert.',
+      'Noch abweichende Agenten: {{agents}}. Sie laufen weiter mit einem anderen Modell.': 'Noch abweichende Agenten: {{agents}}. Sie laufen weiter mit einem anderen Modell.',
+      'Alle Agenten auf dieses Modell umstellen': 'Alle Agenten auf dieses Modell umstellen'
     }
   });
 }

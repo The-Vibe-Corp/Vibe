@@ -46,6 +46,7 @@ from vibe import (
     vibe_opencode,
     vibe_paths,
     vibe_providers,
+    vibe_storage,
     vibe_teams,
 )
 
@@ -174,22 +175,73 @@ def _model_name(model_id, detail):
 
 
 def _role_agent_names():
-    """Konventionelle coder-/reviewer-Agenten und ihre Rollenzuordnungen.
+    """Konventionelle Agenten und ihre Rollenzuordnungen.
 
-    Die Dateinamen ``coder`` und ``reviewer`` sind die dokumentierten
-    Standardziele; zusätzlich werden global zugeordnete Agenten derselben
-    Rollen geschrieben, wenn sie existieren.
+    Die Dateinamen ``coder``, ``tester`` und ``reviewer`` sind die
+    dokumentierten Standardziele; zusätzlich werden global zugeordnete
+    Agenten derselben Rollen geschrieben, wenn sie existieren.
     """
-    names = ["coder", "reviewer"]
+    names = ["coder", "tester", "reviewer"]
     try:
         roles = vibe_agents.profiles_load().get("rollen") or {}
     except Exception:  # pylint: disable=broad-exception-caught
         return names
-    for role in ("coder", "reviewer"):
+    for role in ("coder", "tester", "reviewer"):
         for agent, value in roles.items():
             if value == role and agent not in names:
                 names.append(agent)
     return names
+
+
+def _model_agent_names(all_agents=False):
+    """Agenten, die eine Modellwahl ohne ``all`` umstellen soll.
+
+    Standardagenten (coder, tester, reviewer), der zentrale Vibe-Agent und
+    global zugeordnete coder-/tester-/reviewer-Agenten. Mit ``all_agents`` kommen
+    alle globalen Agenten hinzu, damit auch rollenlose Dateien mitgezogen
+    werden.
+    """
+    names = ["coder", "tester", "reviewer"]
+    for name in _role_agent_names():
+        if name not in names:
+            names.append(name)
+    try:
+        vibe_name = vibe_agents.vibe_agent_name()
+    except Exception:  # pylint: disable=broad-exception-caught
+        vibe_name = ""
+    if vibe_name and vibe_name not in names:
+        names.append(vibe_name)
+    if all_agents:
+        try:
+            rows = vibe_agents.agents_all()
+        except Exception:  # pylint: disable=broad-exception-caught
+            rows = []
+        for row in rows:
+            if not isinstance(row, dict) or row.get("scope") != "global":
+                continue
+            name = _text(row.get("name"))
+            if name and name not in names:
+                names.append(name)
+    return names
+
+
+def _deviating_agent_names(model):
+    """Globale Agenten mit gesetztem, aber abweichendem Modell."""
+    try:
+        rows = vibe_agents.agents_all()
+    except Exception:  # pylint: disable=broad-exception-caught
+        return []
+    deviating = []
+    for row in rows:
+        if not isinstance(row, dict) or row.get("scope") != "global":
+            continue
+        value = _text(row.get("model")).strip()
+        if not value or value == "-" or value == model:
+            continue
+        name = _text(row.get("name"))
+        if name and name not in deviating:
+            deviating.append(name)
+    return deviating
 
 
 def _selected_model_default(paths):
@@ -285,6 +337,14 @@ def _default_agent_exists(name):
 def _apply_model_default(paths):
     """Schreibt ein Modell in Rollen-Agenten und das Standardteam."""
 
+    def agent_file_model(name):
+        try:
+            snapshot = vibe_agents.agent_snapshot("global", name)
+        except ValueError:
+            return ""
+        match = MODEL_RE.search(snapshot.text)
+        return match.group(1) if match else ""
+
     def apply(model, names):
         if isinstance(names, str):
             names = [names]
@@ -305,8 +365,8 @@ def _apply_model_default(paths):
                 new_text = text.replace("\n---", "\nmodel: " + model + "\n---", 1)
             if new_text != text:
                 vibe_agents.agent_write("global", agent, new_text, expected=snapshot.digest)
-            if agent not in updated:
-                updated.append(agent)
+                if agent not in updated:
+                    updated.append(agent)
 
         if names and vibe_teams.configured(paths.state):
             try:
@@ -320,9 +380,14 @@ def _apply_model_default(paths):
                     if team.get("name") != vibe_teams.DEFAULT_TEAM:
                         continue
                     for entry in team.get("agents") or []:
-                        if entry.get("name") in wanted and entry.get("model") != model:
-                            entry["model"] = model
-                            changed = True
+                        name = entry.get("name")
+                        if name not in wanted or entry.get("model") == model:
+                            continue
+                        before = entry.get("model") or agent_file_model(name)
+                        entry["model"] = model
+                        changed = True
+                        if before != model and name not in updated:
+                            updated.append(name)
                 if changed:
                     vibe_teams.save(paths.state, document["teams"])
         return updated
@@ -991,6 +1056,88 @@ def _read_models_state(resolved_deps):
     return models_state
 
 
+def _cached_models_state(paths):
+    """Liest den Modellstand ausschließlich aus dem persistierten Cache."""
+    empty = {
+        "models": [],
+        "providers": [],
+        "stand": "",
+        "error": "",
+        "info": {},
+        "info_unvollstaendig": [],
+    }
+    try:
+        snapshot = vibe_storage.read_snapshot(paths.models_cache_file)
+    except Exception:  # pylint: disable=broad-exception-caught
+        return empty
+    if not snapshot.exists:
+        return empty
+    try:
+        data = json.loads(snapshot.text)
+    except (TypeError, ValueError):
+        return empty
+    if not isinstance(data, dict) or not isinstance(data.get("models"), list):
+        return empty
+    info = data.get("info")
+    if not isinstance(info, dict):
+        info = {}
+    incomplete = data.get("info_unvollstaendig")
+    if not isinstance(incomplete, list):
+        incomplete = []
+    providers = data.get("providers")
+    if not isinstance(providers, list):
+        providers = []
+    return {
+        "models": [str(model) for model in data["models"]],
+        "providers": [str(provider) for provider in providers],
+        "stand": str(data.get("stand") or ""),
+        "error": "",
+        "info": info,
+        "info_unvollstaendig": [str(model) for model in incomplete],
+    }
+
+
+def model_warning(model, paths=None, deps=None):
+    """Leichter Warnhinweis für ein bekannt nicht nutzbares Modell.
+
+    Nutzt ausschließlich den persistierten Modellsnapshot (oder eine
+    injizierte ``models_state``) und die Anmeldeliste; Probe, Tresor,
+    Anbieterkatalog, Schlüsselprüfung, Modellauswahl und Live-Modelllisting
+    werden nicht berührt. Strikt fail-open: Lesefehler, unbekannte oder leere
+    Modelle ergeben ``""``.
+    """
+    value = model.strip() if isinstance(model, str) else ""
+    if not value:
+        return ""
+    try:
+        resolved = paths or vibe_paths.current()
+        overrides = dict(deps or {})
+        resolved_deps = {
+            "run_command": overrides.get("run_command", vibe_opencode.run_command),
+        }
+        if overrides.get("auth_list") is None:
+            resolved_deps["auth_list"] = lambda: _auth_list_default(resolved_deps)
+        else:
+            resolved_deps["auth_list"] = overrides["auth_list"]
+        if "models_state" in overrides:
+            models_state = _read_models_state({"models_state": overrides["models_state"]})
+        else:
+            models_state = _cached_models_state(resolved)
+        auth = _read_auth(resolved_deps)
+        connected = set(_auth_providers(auth))
+        rows = _models_view(models_state, connected)
+    except Exception:  # pylint: disable=broad-exception-caught
+        return ""
+    for row in rows:
+        if not isinstance(row, dict) or row.get("id") != value:
+            continue
+        if row.get("usable"):
+            return ""
+        reason = _text(row.get("reason")).strip() or "nicht nutzbar"
+        return "Warnung: Modell " + value + " ist nicht nutzbar (" + reason + ")."
+    return ""
+
+
 def _read_catalog(resolved_deps):
     """Liest den Anbieterkatalog; ein defekter Katalog bricht nie ab."""
     try:
@@ -1355,7 +1502,7 @@ def _action_select_model(paths, resolved_deps, body):
             + (row.get("reason") or "unbekannt")
             + ").",
         )
-    names = _role_agent_names()
+    names = _model_agent_names(all_agents=body.get("all") is True)
     try:
         updated = _call(resolved_deps["apply_model"], model, names)
     except (OSError, ValueError) as error:
@@ -1371,7 +1518,10 @@ def _action_select_model(paths, resolved_deps, body):
     return _write_success(
         "select_model",
         "Modell gespeichert.",
-        {"updated": updated_names},
+        {
+            "updated": updated_names,
+            "deviating_agents": _deviating_agent_names(model),
+        },
     )
 
 
