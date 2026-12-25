@@ -122,9 +122,15 @@ def render_already_running(name):
     return "Läuft bereits. vibe attach " + name
 
 
-def render_started(run_id, session, agent):
+def render_started(run_id, session, agent, model="", warning=""):
     """Meldung nach erfolgreichem Start des Laufs."""
-    return col("g", f"Gestartet: Lauf {run_id}, tmux-Sitzung {session}, Agent {agent}")
+    text = f"Gestartet: Lauf {run_id}, tmux-Sitzung {session}, Agent {agent}"
+    if model:
+        text += f", Modell {model}"
+    lines = [col("g", text)]
+    if warning:
+        lines.append(col("y", warning))
+    return "\n".join(lines)
 
 
 def render_start_failed(output, stream=None):

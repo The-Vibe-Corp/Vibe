@@ -16,20 +16,32 @@ Agentenregeln liegen deshalb in Adaptern. Ändert sich ein Harness, wird zuerst
 der zugehörige Adapter und diese Datei geprüft und angepasst — nicht
 verstreuter Code in CLI, Web-API oder MCP-Verwaltung.
 
-Es gibt keine opencode-Zielversion: vibe verwendet immer die installierte
-opencode-CLI. Die Einrichtung installiert die aktuelle 2.x-CLI aus dem
-npm-Paket `@opencode/cli` (das alte `opencode-ai`-Paket liefert nur die 1.x-Linie);
-eine bereits installierte Version wird dabei nicht ersetzt. Es werden keine
-geprüften Profile und keine Status wie „assumed“ geführt. Die installierte
-Version darf in der Diagnose angezeigt werden, ist aber keine Voraussetzung für
-Modelle, Serverstart, MCP-Schreiben oder Agentenspeichern.
+Geprüft ist die opencode-Version `TESTED_OPENCODE_VERSION` (`2.1.4`,
+`src/vibe/vibe_setup_opencode.py`). Ohne ausdrückliche Versionsangabe
+verwendet vibe die installierte opencode-CLI und installiert die aktuelle
+2.x-CLI aus dem npm-Paket `@opencode/cli` (das alte `opencode-ai`-Paket
+liefert nur die 1.x-Linie); eine bereits installierte Version wird dabei nicht
+ersetzt. Für die getestete Version gibt es einen gepinnten Installationsweg:
+`install` und `install_local` akzeptieren optional `version` und installieren
+dann exakt `@opencode/cli@<version>` (lokal weiterhin mit `--prefix ~/.local`).
+Eine gepinnte Installation läuft auch dann, wenn bereits ein Binary vorhanden
+ist, und kann so auf die getestete Version wechseln. Ungültige Versionsangaben
+werden vor jedem Installationslauf abgelehnt (HTTP 400, Code
+`invalid_version`). Es werden keine geprüften Profile geführt; die
+installierte Version darf in der Diagnose angezeigt werden, ist aber keine
+Voraussetzung für Modelle, Serverstart, MCP-Schreiben oder Agentenspeichern.
 
-Ausnahme rein informativ (GH-382): die Einrichtungs-Statusleiste nennt die
-geprüfte Version `TESTED_OPENCODE_VERSION` (`2.1.4`, `src/vibe/vibe_setup_opencode.py`)
-und zeigt bei abweichender, lesbare Version den Hinweis „ungeprüfte Version
-(geprüft: 2.1.4)“ als Warnung. Der Hinweis blockiert nichts; Zustandsbuchstaben
-und Schritte bleiben unverändert, und bei gleicher oder nicht lesbarer Version
-erscheint er nicht.
+Ausnahme rein informativ (GH-382, ergänzt GH-414): die Einrichtungs-Statusleiste
+nennt die geprüfte Version `TESTED_OPENCODE_VERSION` und zeigt bei abweichender,
+lesbarer Version den Hinweis „ungeprüfte Version (geprüft: 2.1.4)“ als Warnung.
+Ein kurzer Erklärtext sagt, dass die Version nicht gegen diese Vibe-Version
+getestet ist, funktionieren kann, aber nicht garantiert ist, und empfiehlt bei
+Problemen die getestete Version. Eine Schaltfläche installiert die getestete
+Version über den gepinnten npm-Weg (nach Zustimmung); während der
+npm-Installation nennt die Statusmeldung die erwartete Dauer von 1–3 Minuten.
+Der Hinweis blockiert nichts; Zustandsbuchstaben und Schritte bleiben
+unverändert, und bei gleicher oder nicht lesbarer Version erscheinen Erklärung
+und Aktion nicht.
 
 ## Harness-Schicht
 

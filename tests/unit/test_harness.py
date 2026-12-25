@@ -822,6 +822,143 @@ class HarnessInstallTest(unittest.TestCase):
         self.assertEqual("ready", result["probe"]["status"])
         self.assertEqual("1.2.3", result["probe"]["version"])
 
+    def test_install_with_version_pins_the_npm_package_global_and_local(self):
+        """Vorbedingung: OpenCode fehlt, Runner-Attrappe meldet Erfolg.
+
+        Aktion: ``install`` global und ``install_local`` nutzerlokal, jeweils
+        mit ``version="2.1.4"``. Erwartung: der npm-Aufruf trägt exakt die
+        gepinnte Spezifikation ``@opencode/cli@2.1.4`` (lokal zusätzlich
+        ``--prefix $HOME/.local``); eine Suffix-Version wie
+        ``2.1.4-beta.1`` ist ebenfalls zulässig. Fehlerfall: die Version
+        wird ignoriert und wie bisher die neueste Version ohne ``@<version>``
+        installiert, oder die lokale Variante verliert ihr Präfix.
+        """
+        for version, spec in (("2.1.4", "@opencode/cli@2.1.4"),
+                              ("2.1.4-beta.1", "@opencode/cli@2.1.4-beta.1")):
+            with self.subTest(version=version, scope="global"):
+                calls = []
+
+                def runner(argv, timeout):
+                    calls.append(list(argv))
+                    if argv[0] == "npm":
+                        return 0, "added 1 package"
+                    return 0, "opencode v" + version
+
+                result = vibe_harness.install(
+                    "opencode", version=version,
+                    which=lambda name: None, runner=runner,
+                    environ=self.environ)
+
+                self.assertEqual(0, result["code"], result)
+                self.assertFalse(result["already"], result)
+                self.assertIn(
+                    ["npm", "install", "-g", spec], calls,
+                    "Der gepinnte globale Befehl fehlt exakt: " + repr(calls))
+
+            with self.subTest(version=version, scope="local"):
+                calls = []
+                home = self.root / "home"
+
+                def local_runner(argv, timeout):
+                    calls.append(list(argv))
+                    if argv[0] == "npm":
+                        return 0, "added 1 package"
+                    return 0, "opencode v" + version
+
+                with mock.patch.dict(os.environ, {"HOME": str(home)}):
+                    result = vibe_harness.install_local(
+                        "opencode", version=version,
+                        which=lambda name: None, runner=local_runner,
+                        environ=self.environ)
+
+                self.assertEqual(0, result["code"], result)
+                self.assertFalse(result["already"], result)
+                self.assertIn(
+                    ["npm", "install", "-g", spec,
+                     "--prefix", str(home / ".local")],
+                    calls,
+                    "Der gepinnte lokale Befehl fehlt exakt: " + repr(calls))
+
+    def test_install_with_version_runs_even_when_already_installed(self):
+        """Vorbedingung: OpenCode ist bereits installiert (``which`` findet
+        es), aber eine gepinnte Version wird ausdrücklich verlangt.
+
+        Aktion: ``install`` mit ``version="2.1.4"``. Erwartung: der
+        npm-Befehl läuft trotz vorhandenem Binary (Downgrade auf die
+        getestete Version ist sonst unmöglich) mit der gepinnten
+        Spezifikation, und ``already`` ist ``False``. Fehlerfall: die
+        „bereits installiert“-Abkürzung ohne Versionierung schluckt die
+        gepinnte Installation, wie bisher ohne Versionsangabe.
+        """
+        calls = []
+
+        def runner(argv, timeout):
+            calls.append(list(argv))
+            if argv[0] == "npm":
+                return 0, "added 1 package"
+            return 0, "opencode v2.1.4"
+
+        result = vibe_harness.install(
+            "opencode", version="2.1.4",
+            which=lambda name: "/usr/bin/" + str(name), runner=runner,
+            environ=self.environ)
+
+        self.assertEqual(0, result["code"], result)
+        self.assertFalse(result["already"], result)
+        self.assertIn(
+            ["npm", "install", "-g", "@opencode/cli@2.1.4"], calls,
+            "Die gepinnte Installation lief trotz vorhandenen Binaries "
+            "nicht: " + repr(calls))
+
+    def test_install_rejects_invalid_versions_without_running_npm(self):
+        """Vorbedingung: fehlerhafte Versionsangaben in mehreren Formen.
+
+        Aktion: ``install`` global und ``install_local`` mit je einer
+        ungültigen ``version`` (u. a. ``latest``, zweistellig, Shell- bzw.
+        Flag-Injektion, ``v``-Präfix, Pfadanteile). Erwartung: beide Wege
+        lehnen mit ``ValueError`` ab, bevor irgendein Befehl läuft — der
+        Runner sieht weder npm noch eine Probe. Fehlerfall: die Angabe
+        landet ungeprüft in der npm-Spezifikation oder wird still als
+        „neueste Version“ behandelt.
+        """
+        invalid = (
+            "latest",
+            "2.1",
+            "v2.1.4",
+            "2.1.4; rm -rf /",
+            "2.1.4 --prefix /tmp/evil",
+            "@opencode/cli@2.1.4",
+            "../cli@9.9.9",
+            "2.1.4/evil",
+            "2.1.4.5",
+        )
+        for version in invalid:
+            for scope in ("global", "local"):
+                with self.subTest(version=version, scope=scope):
+                    calls = []
+
+                    def runner(argv, timeout):
+                        calls.append(list(argv))
+                        return 0, "opencode v2.1.4"
+
+                    with mock.patch.dict(
+                            os.environ, {"HOME": str(self.root / "home")}):
+                        with self.assertRaises(ValueError):
+                            if scope == "global":
+                                vibe_harness.install(
+                                    "opencode", version=version,
+                                    which=lambda name: None, runner=runner,
+                                    environ=self.environ)
+                            else:
+                                vibe_harness.install_local(
+                                    "opencode", version=version,
+                                    which=lambda name: None, runner=runner,
+                                    environ=self.environ)
+                    self.assertEqual(
+                        [], [argv for argv in calls if argv and argv[0] == "npm"],
+                        "npm lief trotz ungültiger Version %r: %r"
+                        % (version, calls))
+
 
 # ===========================================================================
 # Unit-Abnahme (Teil 2): Harness-Schnittstelle für Pi-JSON-Ereignisse
