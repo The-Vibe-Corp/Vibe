@@ -1,6 +1,31 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-423",
+   "dateien": [
+    "bin/web/nova-widgets.js",
+    "src/vibe/vibe_guide.py",
+    "src/vibe/vibe_packages.py",
+    "src/vibe/vibe_questions.py",
+    "docs/features/F9.md",
+    "docs/features/F16.md",
+    "docs/features/F22.md",
+    "docs/features/README.md",
+    "docs/features/current/projects.md",
+    "docs/features/current/runner.md",
+    "docs/features/GH-423.md",
+    "docs/import-manifest.json",
+    "tests/unit/test_project_guide.py",
+    "tests/unit/test_preflight.py",
+    "tests/unit/test_questions.py",
+    "bin/web/nova-chat.js",
+    "docs/reviews/GH-423-review-1.md",
+    "docs/reviews/GH-423-review-2.md"
+   ],
+   "datum": "2026-12-25",
+   "grund": "GH-423 (Assistenten-Dokumente committen und Preflight-Rueckfrage verstaendlich vorauswaehlen): src/vibe/vibe_guide.py committet in apply() und draft_apply() nur neu erzeugte README.md/SPEC.md mit exakter Nachricht ueber vibe_git, ohne AGENTS.md, .vibe, Entwuerfe oder fremde Aenderungen zu beruehren; ohne Git-Repository oder bei Git-Fehler bleibt der Assistent erfolgreich, bei Commit-Fehler werden die neu gestagten Pfade zurueckgesetzt. src/vibe/vibe_packages.py formuliert den Arbeitsbaum-Befund in Klartext (DE/EN), nutzt die Assistenten-Formulierung nur fuer unversionierte README.md/SPEC.md im Projektstamm und setzt default_option=ASSIST_AGENT_OPTION nur, wenn der Arbeitsbaum der einzige Preflight-Befund ist; _preflight_check liefert die Entscheidung ohne zweiten Git-Aufruf. src/vibe/vibe_questions.py speichert optional default_option mit Validierung und rueckwaertskompatibler Signatur. bin/web/nova-widgets.js markiert die Vorauswahl in NV.questionCard sichtbar und barrierefrei, sendet weiter den 0-basierten Index und laesst Reihenfolge sowie Beschriftung unveraendert. Groesse und SHA-256 der geaenderten Programmdateien aktualisiert. Nachtrag aus dem Review: bin/web/nova-chat.js markiert die Vorauswahl in chatQuestionCard wie NV.questionCard (nv-primary, data-nv-default-option, aria-current); die Regressionstests decken die Commit-Fehler-Bereinigung sowie die negative default_option-Validierung ab, wobei die Commit-Fehler-Tests auf Git 2.56.1 ohne weitere Produktionsaenderung bestehen."
+  },
+  {
    "arbeitspaket": "GH-416",
    "dateien": [
     "bin/web/nova-project-verify.js",
@@ -3979,9 +4004,9 @@
    "sha256": "bf13837872a803b76515325e3005c1be030e8eb466e0c0cd38c0ce5d9d1721a7"
   },
   {
-   "bytes": 40883,
+   "bytes": 41366,
    "path": "bin/web/nova-chat.js",
-   "sha256": "dd89bf84730e56fa76d0b0c58702ff90274d492867e21650b3f83dd4e7eedb08"
+   "sha256": "2cc07e1f6c6d712a5e392546181aa02eaf5a88e891223f12701af7caa38a7770"
   },
   {
    "bytes": 26446,
@@ -4094,9 +4119,9 @@
    "sha256": "effd3a3a3bbf45e261e58f568bee42b428e673b2d900ca188baedb9f00b0c3a4"
   },
   {
-   "bytes": 41923,
+   "bytes": 42268,
    "path": "bin/web/nova-widgets.js",
-   "sha256": "603d9078a1febabe264c9c0b8d4e0d9bfaceb9d53429312b1ca9917e93decc9b"
+   "sha256": "72c7df72f5b4b4438f245331ab4d5301b00c23d9f966ae56ba0de8614a84d858"
   },
   {
    "bytes": 145398,
@@ -4284,9 +4309,9 @@
    "sha256": "0430876a25c62595983556496def77e69693fd1404721656f4cf69f7b1b21c10"
   },
   {
-   "bytes": 27781,
+   "bytes": 28956,
    "path": "src/vibe/vibe_guide.py",
-   "sha256": "5c4bec9aa2be646ae70bbd8bd70128d6557d02a69f5fa124265e2f2c9d730dbb"
+   "sha256": "9476d8d396ad3a3aeb19d7e83dff12cbd6d141d3c590c22ed10656cc25013061"
   },
   {
    "bytes": 21819,
@@ -4329,9 +4354,9 @@
    "sha256": "14abf510b508f317ed2bc084b54da3346b30a32e5fef7a655650e7823d03d67b"
   },
   {
-   "bytes": 93207,
+   "bytes": 95545,
    "path": "src/vibe/vibe_packages.py",
-   "sha256": "ce23e906c5a3a0f5ddeb7b3c2b828de0a79be546803235a32e26923b798e7285"
+   "sha256": "f54719fd08dd2dcefaa592e340bb182079b66ab4c319992404f620eb0b2b650e"
   },
   {
    "bytes": 30036,
@@ -4354,9 +4379,9 @@
    "sha256": "51f020a8866dbf05253fed0fd359b8f883300bda82a0134324d718772140cbf4"
   },
   {
-   "bytes": 12213,
+   "bytes": 13095,
    "path": "src/vibe/vibe_questions.py",
-   "sha256": "5dba87e0ad64408053e0410d1c8f34f7bce53c01b9e77190d2c7473e467aa3cd"
+   "sha256": "1c26d0079c21356fc0fab2e1eacdec83e95ddd43db43ab7ce03d757e63557288"
   },
   {
    "bytes": 38405,

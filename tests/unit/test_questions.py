@@ -12,6 +12,7 @@ import io
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -34,6 +35,9 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 CLI = REPO / "bin" / "vibe"
 WEB = REPO / "bin" / "vibe-web.py"
+WIDGETS_JS = REPO / "bin" / "web" / "nova-widgets.js"
+CHAT_JS = REPO / "bin" / "web" / "nova-chat.js"
+NODE = shutil.which("node")
 # Seit V-019 besteht die ausgelieferte Seite aus getrennten Dateien. Die
 # Hilfe folgt dem Modulgraphen (GH-149) und liest HTML und alle Skripte
 # zusammen, damit die Zusagen unverändert geprüft werden.
@@ -160,6 +164,73 @@ class QuestionStoreTest(unittest.TestCase):
         )
         self.assertEqual(stored["id"], qid)
         self.assertNotIn("answer", stored)
+
+    def test_default_option_is_stored_and_listed(self):
+        qid = self.make(
+            options=["Rot", "Blau", "Grün"], default_option=2
+        )
+
+        question = self.questions.load(self.runtime, qid)
+        self.assertEqual(question.get("default_option"), 2)
+        listed = self.questions.open_questions(self.runtime)
+        self.assertEqual(len(listed), 1)
+        self.assertEqual(listed[0].get("default_option"), 2)
+
+    def test_default_option_is_optional(self):
+        qid = self.make(options=["Rot", "Blau"])
+
+        question = self.questions.load(self.runtime, qid)
+
+        self.assertIsNone(question.get("default_option"))
+
+    def test_invalid_default_options_are_rejected_without_files(self):
+        cases = [
+            {"options": ["Rot", "Blau"], "default_option": True},
+            {"options": ["Rot", "Blau"], "default_option": False},
+            {"options": ["Rot", "Blau"], "default_option": 1.0},
+            {"options": ["Rot", "Blau"], "default_option": 0.5},
+            {"options": ["Rot", "Blau"], "default_option": "1"},
+            {"options": ["Rot", "Blau"], "default_option": -1},
+            {"options": ["Rot", "Blau"], "default_option": 2},
+            {"options": [], "default_option": 0},
+        ]
+        for values in cases:
+            with self.subTest(values=values):
+                with self.assertRaises(ValueError):
+                    self.questions.create(
+                        self.runtime, text="Welche Farbe?", **values
+                    )
+        folder = self.runtime / "questions"
+        self.assertEqual(
+            [] if not folder.exists() else sorted(folder.iterdir()), []
+        )
+
+    def test_manipulated_default_option_is_rejected_and_skipped(self):
+        qid = self.make(text="Gute Frage", options=["Rot", "Blau"])
+        folder = self.runtime / "questions"
+        cases = [True, False, 1.0, 0.5, "1", -1, 2]
+        for index, value in enumerate(cases):
+            broken = "q" + f"{index:012x}"
+            record = {
+                "id": broken,
+                "project": "proj",
+                "agent": "",
+                "text": "Manipulierte Frage",
+                "options": ["Rot", "Blau"],
+                "free_text": True,
+                "default_option": value,
+                "created": "2026-11-02T00:00:00Z",
+            }
+            (folder / (broken + ".json")).write_text(
+                json.dumps(record), encoding="utf-8"
+            )
+            with self.subTest(default_option=value):
+                with self.assertRaises(ValueError) as raised:
+                    self.questions.load(self.runtime, broken)
+                self.assertIn("nicht lesbar", str(raised.exception))
+
+        items = self.questions.open_questions(self.runtime)
+        self.assertEqual([item["id"] for item in items], [qid])
 
     def test_text_and_options_are_trimmed(self):
         qid = self.make(text="  Frage mit Rand  ", options=["  Ja  "])
@@ -412,6 +483,447 @@ class QuestionCliTest(unittest.TestCase):
         self.assertIn("Zweite Frage", text)
 
 
+QUESTION_CARD_LOADER = r"""
+const fs = require('fs');
+const path = process.argv[1];
+const text = fs.readFileSync(path, 'utf8');
+const start = text.indexOf('NV.questionCard');
+const end = text.indexOf('\n};', start);
+if (start < 0 || end < 0) {
+  console.log(JSON.stringify({error: 'NV.questionCard not found'}));
+  process.exit(0);
+}
+const source = text.slice(start, end + 3);
+"""
+
+QUESTION_DOM_HARNESS = r"""
+function FakeElement(tag) {
+  this.tagName = String(tag || '').toUpperCase();
+  this.nodeType = 1;
+  this.attrs = {};
+  this.classSet = new Set();
+  this.children = [];
+  this.listeners = {};
+  this.style = {};
+  this.value = '';
+  this.checked = false;
+  this.disabled = false;
+  this.hidden = false;
+  this.textContent = '';
+  this.parentNode = null;
+  const self = this;
+  this.classList = {
+    add: function () {
+      Array.prototype.forEach.call(arguments, name => self.classSet.add(String(name)));
+      self._syncClass();
+    },
+    remove: function () {
+      Array.prototype.forEach.call(arguments, name => self.classSet.delete(String(name)));
+      self._syncClass();
+    },
+    toggle: function (name, force) {
+      const on = force === undefined ? !self.classSet.has(String(name)) : !!force;
+      if (on) self.classSet.add(String(name)); else self.classSet.delete(String(name));
+      self._syncClass();
+      return on;
+    },
+    contains: function (name) { return self.classSet.has(String(name)); }
+  };
+}
+FakeElement.prototype._syncClass = function () {
+  this.attrs.class = Array.from(this.classSet).join(' ');
+};
+Object.defineProperty(FakeElement.prototype, 'className', {
+  get() { return Array.from(this.classSet).join(' '); },
+  set(value) {
+    this.classSet = new Set(String(value).trim().split(/\s+/).filter(Boolean));
+    this._syncClass();
+  }
+});
+FakeElement.prototype.setAttribute = function (name, value) {
+  name = String(name);
+  if (name === 'class') { this.className = String(value); return; }
+  if (name === 'hidden') this.hidden = true;
+  if (name === 'disabled') this.disabled = true;
+  this.attrs[name] = String(value);
+};
+FakeElement.prototype.getAttribute = function (name) {
+  name = String(name);
+  if (name === 'class') return this.className || null;
+  return Object.prototype.hasOwnProperty.call(this.attrs, name)
+    ? this.attrs[name] : null;
+};
+FakeElement.prototype.removeAttribute = function (name) {
+  name = String(name);
+  if (name === 'class') { this.classSet = new Set(); this.attrs.class = ''; return; }
+  if (name === 'hidden') this.hidden = false;
+  if (name === 'disabled') this.disabled = false;
+  delete this.attrs[name];
+};
+FakeElement.prototype.hasAttribute = function (name) {
+  return this.getAttribute(name) !== null;
+};
+FakeElement.prototype.append = function () {
+  const nodes = Array.prototype.slice.call(arguments).flat(Infinity);
+  for (const node of nodes) {
+    if (node === null || node === undefined || node === false) continue;
+    if (typeof node === 'string' || typeof node === 'number') {
+      this.children.push({nodeType: 3, textContent: String(node), parentNode: this});
+    } else {
+      node.parentNode = this;
+      this.children.push(node);
+    }
+  }
+};
+FakeElement.prototype.appendChild = function (node) { this.append(node); return node; };
+FakeElement.prototype.addEventListener = function (type, fn) {
+  (this.listeners[type] = this.listeners[type] || []).push(fn);
+};
+FakeElement.prototype.dispatchEvent = function (event) {
+  (this.listeners[event.type] || []).forEach(fn => fn(event));
+};
+FakeElement.prototype.click = function () {
+  if (this.disabled) return;
+  this.dispatchEvent({type: 'click', preventDefault() {}, target: this});
+};
+FakeElement.prototype.focus = function () { document.activeElement = this; };
+FakeElement.prototype.remove = function () { this._removed = true; };
+
+const document = {
+  activeElement: null,
+  createElement(tag) { return new FakeElement(tag); },
+  createTextNode(text) { return {nodeType: 3, textContent: String(text)}; }
+};
+
+function el(tag, attrs) {
+  const node = new FakeElement(tag);
+  Object.keys(attrs || {}).forEach(key => {
+    const value = attrs[key];
+    if (key === 'on') {
+      Object.keys(value).forEach(event => node.addEventListener(event, value[event]));
+    } else if (key === 'class') {
+      node.className = String(value);
+    } else if (key === 'value') {
+      node.value = value;
+    } else if (key === 'checked') {
+      node.checked = !!value;
+    } else {
+      node.setAttribute(key, value);
+    }
+  });
+  const children = Array.prototype.slice.call(arguments, 2).flat(Infinity);
+  children.forEach(child => node.append(child));
+  return node;
+}
+
+function textOf(node) {
+  if (!node) return '';
+  if (node.nodeType === 3) return node.textContent || '';
+  if (node.tagName === 'INPUT') return '';
+  return (node.children || []).map(textOf).join('');
+}
+function walk(node, out) {
+  if (!node || node.nodeType !== 1) return;
+  out.push(node);
+  (node.children || []).forEach(child => walk(child, out));
+}
+function serialiseButton(button) {
+  const attrs = {};
+  Object.keys(button.attrs).forEach(key => {
+    if (key !== 'class') attrs[key] = button.attrs[key];
+  });
+  const style = {};
+  Object.keys(button.style || {}).forEach(key => {
+    if (button.style[key]) style[key] = String(button.style[key]);
+  });
+  return {
+    answer: button.getAttribute('data-nv-answer'),
+    text: textOf(button),
+    classes: Array.from(button.classSet),
+    attrs: attrs,
+    style: style,
+    hidden: !!button.hidden,
+    disabled: !!button.disabled,
+    focused: document.activeElement === button
+  };
+}
+"""
+
+CHAT_CARD_LOADER = r"""
+const fs = require('fs');
+const path = process.argv[1];
+const text = fs.readFileSync(path, 'utf8');
+const start = text.indexOf('function chatQuestionCard(question) {');
+const end = text.indexOf('\n}\n\nfunction chatAnswerQuestion', start);
+if (start < 0 || end < 0) {
+  console.log(JSON.stringify({error: 'chatQuestionCard not found'}));
+  process.exit(0);
+}
+const source = text.slice(start, end + 2);
+"""
+
+QUESTION_CARD_HARNESS = QUESTION_CARD_LOADER + QUESTION_DOM_HARNESS + r"""
+const sent = [];
+const NV = {
+  linkedText(value) { return String(value || ''); },
+  questions: { remove() {} }
+};
+const factory = new Function(
+  'NV', 'el', 'bt', 'tr', 'i18n', 'api', 'toast', 'document',
+  source + '\nreturn NV.questionCard;'
+);
+const questionCard = factory(
+  NV, el,
+  value => String(value), value => String(value),
+  () => ({current: () => 'de'}),
+  async (url, body) => {
+    sent.push({url: url, body: body});
+    return {ok: true, message: 'gespeichert'};
+  },
+  () => {}, document
+);
+
+async function scenario(question, clickAnswer) {
+  sent.length = 0;
+  document.activeElement = null;
+  const card = questionCard(question, {});
+  const all = [];
+  walk(card, all);
+  const buttons = all.filter(node => node.getAttribute('data-nv-answer') !== null);
+  const snapshot = buttons.map(serialiseButton);
+  const target = buttons.find(
+    node => node.getAttribute('data-nv-answer') === String(clickAnswer)
+  );
+  if (target) target.click();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  return {buttons: snapshot, sent: sent.slice()};
+}
+
+(async () => {
+  const base = {
+    id: 'q1', project: 'proj', agent: 'vibe', text: 'Welche Aktion?',
+    options: ['Erneut prüfen', 'Lauf abbrechen', 'Agent behebt die Befunde'],
+    free_text: true
+  };
+  const out = {
+    default_agent: await scenario(Object.assign({}, base, {default_option: 2}), '3'),
+    default_other: await scenario(Object.assign({}, base, {default_option: 1}), '2'),
+    no_default: await scenario(base, '1')
+  };
+  console.log(JSON.stringify(out));
+})().catch(error => {
+  console.log(JSON.stringify({error: String(error && error.stack || error)}));
+});
+"""
+
+
+class QuestionCardDefaultOptionTest(unittest.TestCase):
+    """The question card visibly marks a default option and keeps its action."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not NODE:
+            raise unittest.SkipTest("node fehlt: Widget-Prüfung nicht ausführbar")
+        result = subprocess.run(
+            [NODE, "-e", QUESTION_CARD_HARNESS, str(WIDGETS_JS)],
+            capture_output=True, text=True, timeout=30,
+        )
+        if result.returncode != 0:
+            raise AssertionError(
+                "Node-Harness fehlgeschlagen: " + result.stderr.strip()
+            )
+        cls.data = json.loads(result.stdout.strip().splitlines()[-1])
+        if "error" in cls.data:
+            raise AssertionError(cls.data["error"])
+
+    @staticmethod
+    def markers(button):
+        markers = set()
+        class_pattern = re.compile(
+            r"(default|select|active|preselect|recommend|chosen|preferred|"
+            r"highlight|primary|emphasis|marked|current)", re.I)
+        attr_pattern = re.compile(
+            r"(default|select|preselect|recommend|preferred|current|"
+            r"pressed|checked|autofocus)", re.I)
+        for token in button.get("classes", []):
+            if class_pattern.search(token):
+                markers.add("class:" + token)
+        value_pattern = re.compile(
+            r"(empfohlen|vorausgew|preselect|recommend|default|standard|"
+            r"ausgew|selected|markiert)", re.I)
+        for key, value in button.get("attrs", {}).items():
+            if key in ("data-nv-answer", "type"):
+                continue
+            if str(value).strip().lower() in ("false", "0"):
+                continue
+            if attr_pattern.search(key) or value_pattern.search(str(value)):
+                markers.add("attr:" + key + "=" + str(value))
+        if button.get("style"):
+            markers.add("style:" + json.dumps(button["style"], sort_keys=True))
+        if button.get("focused"):
+            markers.add("focused")
+        if re.search(
+            r"(empfohlen|vorausgew|preselect|recommend|default|selected|"
+            r"markiert)", button.get("text", ""), re.I):
+            markers.add("text:" + button.get("text", ""))
+        return markers
+
+    def assert_default_marker(self, scenario, answer):
+        buttons = scenario["buttons"]
+        self.assertEqual(3, len(buttons), buttons)
+        target = next(b for b in buttons if b["answer"] == answer)
+        others = [b for b in buttons if b["answer"] != answer]
+        target_markers = self.markers(target)
+        other_markers = set()
+        for other in others:
+            other_markers.update(self.markers(other))
+        self.assertTrue(
+            target_markers - other_markers,
+            "default option %s is not visibly marked: %s" % (
+                answer, buttons),
+        )
+
+    def test_default_option_is_premarked_and_clicking_it_sends_its_index(self):
+        self.assert_default_marker(self.data["default_agent"], "3")
+        sent = self.data["default_agent"]["sent"]
+        self.assertTrue(sent, self.data["default_agent"])
+        self.assertEqual("answer", sent[-1]["body"].get("action"))
+        self.assertEqual("q1", sent[-1]["body"].get("id"))
+        self.assertEqual(2, sent[-1]["body"].get("option"))
+
+    def test_widget_honours_any_default_option_index(self):
+        self.assert_default_marker(self.data["default_other"], "2")
+        sent = self.data["default_other"]["sent"]
+        self.assertTrue(sent, self.data["default_other"])
+        self.assertEqual(1, sent[-1]["body"].get("option"))
+
+    def test_without_default_option_no_choice_is_marked(self):
+        scenario = self.data["no_default"]
+        for button in scenario["buttons"]:
+            self.assertEqual(
+                set(), self.markers(button),
+                "unexpected preselection marker: %s" % (button,),
+            )
+        self.assertEqual(0, scenario["sent"][-1]["body"].get("option"))
+
+
+CHAT_QUESTION_CARD_HARNESS = CHAT_CARD_LOADER + QUESTION_DOM_HARNESS + r"""
+const sent = [];
+const NV = {linkedText(value) { return String(value || ''); }};
+const factory = new Function(
+  'el', 'bt', 'tr', 'NV', 'chatAnswerQuestion', 'chatSetStatus', 'i18n',
+  source + '\nreturn chatQuestionCard;'
+);
+const questionCard = factory(
+  el, value => String(value), value => String(value), NV,
+  (card, id, payload) => { sent.push({id: id, body: payload}); },
+  () => {}, () => ({current: () => 'de'})
+);
+
+async function scenario(question, clickIndex) {
+  sent.length = 0;
+  document.activeElement = null;
+  const card = questionCard(question);
+  const all = [];
+  walk(card, all);
+  const buttons = all.filter(
+    node => node.getAttribute('data-nv-chat-option') !== null
+  );
+  const snapshot = buttons.map(serialiseButton);
+  const target = buttons.find(
+    node => node.getAttribute('data-option-index') === String(clickIndex)
+  );
+  if (target) target.click();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  return {buttons: snapshot, sent: sent.slice()};
+}
+
+(async () => {
+  const base = {
+    id: 'q1', project: 'proj', agent: 'vibe',
+    text: 'Welche Aktion?',
+    options: ['Erneut prüfen', 'Lauf abbrechen', 'Agent behebt die Befunde'],
+    free_text: true
+  };
+  const out = {
+    default_agent: await scenario(Object.assign({}, base, {default_option: 2}), '2'),
+    default_first: await scenario(Object.assign({}, base, {default_option: 0}), '0'),
+    no_default: await scenario(base, '0')
+  };
+  console.log(JSON.stringify(out));
+})().catch(error => {
+  console.log(JSON.stringify({error: String(error && error.stack || error)}));
+});
+"""
+
+
+class ChatQuestionCardDefaultOptionTest(unittest.TestCase):
+    """The chat question card visibly marks a default option and keeps its action."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not NODE:
+            raise unittest.SkipTest("node fehlt: Widget-Prüfung nicht ausführbar")
+        result = subprocess.run(
+            [NODE, "-e", CHAT_QUESTION_CARD_HARNESS, str(CHAT_JS)],
+            capture_output=True, text=True, timeout=30,
+        )
+        if result.returncode != 0:
+            raise AssertionError(
+                "Node-Harness fehlgeschlagen: " + result.stderr.strip()
+            )
+        cls.data = json.loads(result.stdout.strip().splitlines()[-1])
+        if "error" in cls.data:
+            raise AssertionError(cls.data["error"])
+
+    def assert_default_marker(self, scenario, index):
+        buttons = scenario["buttons"]
+        self.assertEqual(3, len(buttons), buttons)
+        target = next(
+            b for b in buttons
+            if b["attrs"].get("data-option-index") == str(index)
+        )
+        others = [
+            b for b in buttons
+            if b["attrs"].get("data-option-index") != str(index)
+        ]
+        target_markers = QuestionCardDefaultOptionTest.markers(target)
+        other_markers = set()
+        for other in others:
+            other_markers.update(QuestionCardDefaultOptionTest.markers(other))
+        self.assertTrue(
+            target_markers - other_markers,
+            "default option %s is not visibly marked: %s" % (index, buttons),
+        )
+
+    def test_chat_card_premarks_default_option_and_activating_it_sends_its_index(self):
+        scenario = self.data["default_agent"]
+        self.assert_default_marker(scenario, 2)
+        sent = scenario["sent"]
+        self.assertTrue(sent, scenario)
+        self.assertEqual("q1", sent[-1]["id"])
+        self.assertEqual({"option": 2}, sent[-1]["body"])
+
+    def test_chat_card_honours_any_default_option_index(self):
+        scenario = self.data["default_first"]
+        self.assert_default_marker(scenario, 0)
+        sent = scenario["sent"]
+        self.assertTrue(sent, scenario)
+        self.assertEqual("q1", sent[-1]["id"])
+        self.assertEqual({"option": 0}, sent[-1]["body"])
+
+    def test_chat_card_without_default_option_marks_no_choice(self):
+        scenario = self.data["no_default"]
+        for button in scenario["buttons"]:
+            self.assertEqual(
+                set(), QuestionCardDefaultOptionTest.markers(button),
+                "unexpected preselection marker: %s" % (button,),
+            )
+        sent = scenario["sent"]
+        self.assertEqual("q1", sent[-1]["id"])
+        self.assertEqual({"option": 0}, sent[-1]["body"])
+
+
 class RunnerPromptTest(unittest.TestCase):
     def test_the_run_prompt_names_the_question_command(self):
         """Der Laufhinweis nennt den Fragbefehl, die Fortsetzung und die
@@ -540,6 +1052,29 @@ class QuestionApiTest(unittest.TestCase):
         self.assertEqual(question["project"], "proj")
         self.assertEqual(question["text"], "Welche Farbe?")
         self.assertEqual(question["options"], ["Rot", "Blau"])
+
+    def test_api_passes_default_option_through_and_answers_it(self):
+        qid = self.questions.create(
+            self.log_dir, project="proj", text="Welche Aktion?",
+            options=["Erneut prüfen", "Lauf abbrechen",
+                     "Agent behebt die Befunde"],
+            default_option=2,
+        )
+
+        status, body = self.request("/api/questions")
+
+        self.assertEqual(status, 200)
+        self.assertEqual(len(body["questions"]), 1)
+        self.assertEqual(body["questions"][0].get("default_option"), 2)
+
+        status, body = self.request(
+            "/api/questions", {"action": "answer", "id": qid, "option": 2}
+        )
+
+        self.assertEqual(status, 200, body)
+        answer = self.questions.load(self.log_dir, qid)["answer"]
+        self.assertEqual(answer["option"], 2)
+        self.assertEqual(answer["option_text"], "Agent behebt die Befunde")
 
     def test_api_requires_a_token(self):
         status, body = self.request("/api/questions", token=False)
