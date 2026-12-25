@@ -707,6 +707,56 @@ class SetupI18nCoverageTest(unittest.TestCase):
             "Tresor-Bootstrap-Hinweise ohne Übersetzung:\n" + "\n".join(missing),
         )
 
+    def test_model_saved_messages_are_count_based_bilingual_and_truthful(self):
+        """Precondition: the OpenCode model-saved messages in the setup
+        extend block and their ``tr(...)`` call sites.
+
+        Action: look up the singular and plural count messages in both
+        languages, check their ``tr()`` usage, and check that the old
+        apply-all claim is neither registered nor used.
+        Expected: ``Modell gespeichert: 1 Agent aktualisiert.`` (singular,
+        own key) and ``Modell gespeichert: {{count}} Agenten aktualisiert.``
+        (plural) exist in en and de with matching placeholders;
+        ``Alle Agenten verwenden jetzt {{model}}.`` is gone, so an
+        apply-all success reports the actual count instead of claiming
+        every agent now uses the model. Failure: the success toast
+        overstates coverage or a singular count reads as plural.
+        """
+        en_entries, de_entries = _setup_extend_entries()
+        singular = "Modell gespeichert: 1 Agent aktualisiert."
+        plural = "Modell gespeichert: {{count}} Agenten aktualisiert."
+        removed = "Alle Agenten verwenden jetzt {{model}}."
+        for key in (singular, plural):
+            with self.subTest(key=key):
+                self.assertIn(key, de_entries, "Deutscher Schlüssel fehlt: " + key)
+                self.assertIn(key, en_entries, "Englischer Schlüssel fehlt: " + key)
+                self.assertEqual(key, de_entries[key])
+                self.assertTrue(en_entries[key].strip())
+                self.assertNotEqual(key, en_entries[key])
+                self.assertEqual(
+                    _placeholders(en_entries[key]), _placeholders(de_entries[key])
+                )
+        self.assertIn("1", en_entries.get(singular, ""))
+        for lang, entries in (("en", en_entries), ("de", de_entries)):
+            self.assertNotIn(
+                removed, entries,
+                "Entfernter Apply-all-Schlüssel ist noch registriert (" + lang + ")",
+            )
+        text = SETUP_JS.read_text(encoding="utf-8") if SETUP_JS.is_file() else ""
+        for key in (singular, plural):
+            pattern = r"\btr\(\s*['\"]" + re.escape(key) + r"['\"]"
+            self.assertRegex(
+                text, pattern,
+                "Modell-Gespeichert-Schlüssel wird nicht via tr(...) verwendet: "
+                + key,
+            )
+        removed_pattern = r"\btr\(\s*['\"]" + re.escape(removed) + r"['\"]"
+        self.assertIsNone(
+            re.search(removed_pattern, text),
+            "Die Apply-all-Meldung behauptet weiter pauschal "
+            "„Alle Agenten verwenden jetzt …“",
+        )
+
     def test_opencode_check_labels_are_bilingual_in_setup_module(self):
         """GH-420: Die Prüf-Labels des OpenCode-Schritts sind DE/EN fixiert.
 

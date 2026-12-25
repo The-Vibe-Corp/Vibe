@@ -610,7 +610,14 @@ class OpencodeApiTest(unittest.TestCase):
         self.assertNotIn("state", answer)
         self.assertNotIn("models", answer)
         self.assertIn("coder", answer.get("updated") or [])
+        self.assertIn("tester", answer.get("updated") or [])
         self.assertIn("reviewer", answer.get("updated") or [])
+        self.assertIn(
+            "deviating_agents", answer,
+            "Die Antwort muss abweichende Agenten gesondert unter "
+            "``deviating_agents`` melden: " + repr(sorted(answer)),
+        )
+        self.assertIsInstance(answer["deviating_agents"], list)
 
         data = self.get_state()
         self.assertEqual("F", data["state"], json.dumps(data, ensure_ascii=False))

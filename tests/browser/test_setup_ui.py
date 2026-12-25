@@ -2212,8 +2212,10 @@ class OpencodeStepUITest(SetupUIBase):
 
         Aktion: ``opencode models`` antwortet verzögert (2,5 s), dann ein Modell
         wählen. Erwartung: die Modellwahl ist während des POST gesperrt und die
-        Zeile ``data-nv-opencode-busy`` sichtbar; „Modell gespeichert.“ steht
-        bereits, während die Ladezeile der Modellliste noch läuft; danach zeigt
+        Zeile ``data-nv-opencode-busy`` sichtbar; die Erfolgsmeldung mit der
+        Zahl der aktualisierten Agenten („Modell gespeichert: …“ mit
+        Singular/Plural) steht bereits, während die Ladezeile der Modellliste
+        noch läuft; danach zeigt
         der frische Zustand F das gewählte Modell. Fehlerfall: der Klick wirkt
         wirkungslos oder die Meldung kommt erst nach dem Neuladen.
         """
@@ -2233,7 +2235,7 @@ class OpencodeStepUITest(SetupUIBase):
                         "Das nutzbare Modell ist nicht wählbar")
 
         self.set_fake_delay(models="2.5", auth="0.5")
-        self.start_panel_sampler("Modell gespeichert.")
+        self.start_panel_sampler("Modell gespeichert:")
         self.page.locator(selection).click()
 
         self.wait_for_sample(
@@ -2242,7 +2244,8 @@ class OpencodeStepUITest(SetupUIBase):
             message="Kein sichtbarer busy-Zustand mit gesperrter Modellwahl")
         self.wait_for_sample(
             lambda sample: sample["feedback"] and sample["loading"], timeout=25,
-            message="Die Meldung „Modell gespeichert.“ erscheint erst nach dem Nachladen")
+            message="Die Erfolgsmeldung „Modell gespeichert: …“ erscheint erst "
+            "nach dem Nachladen")
 
         self.set_fake_delay()
         self.wait_until(
@@ -2261,8 +2264,126 @@ class OpencodeStepUITest(SetupUIBase):
             [], [sample for sample in samples
                  if sample["loading"] and sample["noModels"]],
             "Während des Nachladens erscheint „Keine Modelle gefunden.“")
-        self.assertIn("Modell gespeichert.", self.page.locator(
-            "[role='tabpanel'][data-nv-setup-panel]").inner_text())
+        self.assertRegex(
+            self.page.locator(
+                "[role='tabpanel'][data-nv-setup-panel]").inner_text(),
+            r"Modell gespeichert: (1 Agent|[0-9]+ Agenten) aktualisiert\.",
+        )
+        self.assert_no_page_errors()
+
+    def test_model_choice_lists_deviating_agents_and_updates_all_on_one_click(self):
+        """Vorbedingung: Zustand F, ein rollenloser globaler Agent
+        ``lonely`` trägt ein altes Modell, DE.
+
+        Aktion: Ein nutzbares Modell wählen, dann die angebotene
+        Sammelaktion für alle abweichenden Agenten auslösen.
+        Erwartung: Nach der Wahl nennt der Hinweis
+        (``[data-nv-opencode-deviating]``) den abweichenden Agenten
+        statt nur „Modell gespeichert.“ zu behaupten; die Schaltfläche
+        (``[data-nv-opencode-apply-all-models]``) stellt auch ``lonely``
+        auf das gewählte Modell um und der Hinweis verschwindet. Die
+        Erfolgsmeldung danach nennt exakt „1 Agent aktualisiert.“,
+        weil nur ``lonely`` abwich und sich änderte, statt pauschal zu
+        behaupten, alle Agenten verwendeten jetzt das Modell. Eine
+        anschließende erneute Wahl desselben Modells ändert nichts mehr
+        und zeigt daher den Frontend-Fallback ohne Zähler:
+        „Modell gespeichert.“ (``updated.length === 0`` in
+        ``selectOpenCodeModel``, bin/web/nova-setup.js).
+        Fehlerfall: Der zentrale Rollen- oder ein weiterer globaler
+        Agent läuft still mit dem alten Modell weiter und die Meldung
+        „Alle Agenten verwenden jetzt …“ verdeckt das, oder unveränderte
+        Agenten werden als aktualisiert mitgezählt.
+        """
+        agents = self.root / "home" / ".config" / "opencode" / "agents"
+        agents.mkdir(parents=True, exist_ok=True)
+        lonely = agents / "lonely.md"
+        lonely.write_text(
+            "---\ndescription: Lonely\nmode: subagent\n"
+            "model: opencode/old-test\n---\nTest-Agent lonely.\n",
+            encoding="utf-8",
+        )
+        self.addCleanup(lambda: lonely.unlink(missing_ok=True))
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.auth_marker.write_text("ready", encoding="utf-8")
+        self.post_language("de")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "F", timeout=25,
+            message="Der OpenCode-Schritt wurde nicht bereit")
+        toggle = self.find("[data-nv-opencode-models-toggle]")
+        if toggle.get_attribute("aria-expanded") != "true":
+            toggle.click()
+        selection = "[data-nv-opencode-select-model='%s']" % OC_FREE_MODEL
+        self.assertTrue(self.find(selection).is_visible(),
+                        "Das nutzbare Modell ist nicht wählbar")
+        self.page.locator(selection).click()
+
+        deviating = self.page.locator("[data-nv-opencode-deviating]")
+        self.wait_until(
+            lambda: deviating.count() > 0 and deviating.first.is_visible()
+            and "lonely" in (deviating.first.inner_text() or ""),
+            timeout=25,
+            message="Kein Hinweis auf den abweichenden Agenten lonely")
+        apply_all = self.page.locator("[data-nv-opencode-apply-all-models]")
+        self.wait_until(
+            lambda: apply_all.count() > 0 and apply_all.first.is_visible(),
+            timeout=15, message="Keine Sammelaktion für alle Agenten")
+        apply_all.first.click()
+
+        self.wait_until(
+            lambda: ("model: " + OC_FREE_MODEL) in lonely.read_text(
+                encoding="utf-8"),
+            timeout=25,
+            message="Der abweichende Agent wurde nicht umgestellt")
+        self.wait_until(
+            lambda: deviating.count() == 0
+            or not deviating.first.is_visible(),
+            timeout=25,
+            message="Der Abweichlerhinweis blieb nach der Sammelaktion stehen")
+        feedback_text = self.page.locator(
+            "[role='tabpanel'][data-nv-setup-panel]").inner_text()
+        self.assertIn(
+            "Modell gespeichert: 1 Agent aktualisiert.", feedback_text,
+            "Nach „Alle umstellen“ muss die Erfolgsmeldung exakt den einen "
+            "geänderten Agenten nennen: " + repr(feedback_text),
+        )
+        self.assertNotIn(
+            "Alle Agenten verwenden jetzt", feedback_text,
+            "Die Apply-all-Meldung behauptet weiter pauschal, alle "
+            "Agenten verwendeten jetzt das Modell: " + repr(feedback_text),
+        )
+
+        # Erneute Wahl desselben Modells: Alle Agenten tragen es bereits,
+        # also ist updated leer und das Frontend zeigt den Fallback ohne
+        # Zähler („Modell gespeichert.“), nicht „0 Agenten aktualisiert“.
+        self.wait_until(
+            lambda: self.page.locator(
+                "[data-nv-opencode-models-loading]").count() == 0,
+            timeout=30,
+            message="Die Ladezeile verschwand nach der Sammelaktion nicht")
+        toggle = self.page.locator("[data-nv-opencode-models-toggle]")
+        if toggle.count() > 0 and toggle.first.get_attribute("aria-expanded") != "true":
+            toggle.first.click()
+        self.wait_until(
+            lambda: self.find(selection).is_visible(), timeout=25,
+            message="Das gewählte Modell ist für die erneute Wahl nicht sichtbar")
+        self.page.locator(selection).click()
+        feedback = self.page.locator(
+            ".nv-opencode-feedback .nv-opencode-result")
+        self.wait_until(
+            lambda: feedback.count() > 0
+            and (feedback.first.inner_text() or "").strip()
+            == "Modell gespeichert.",
+            timeout=25,
+            message="Die erneute Wahl desselben Modells zeigt nicht den "
+            "Fallback ohne Zähler")
+        reselected_text = (feedback.first.inner_text() or "").strip()
+        self.assertEqual("Modell gespeichert.", reselected_text)
+        self.assertNotIn("aktualisiert", reselected_text)
+        self.assertIn(
+            "model: " + OC_FREE_MODEL,
+            lonely.read_text(encoding="utf-8"))
         self.assert_no_page_errors()
 
     def test_model_choice_guidance_is_shown_in_de_and_en_at_390px(self):

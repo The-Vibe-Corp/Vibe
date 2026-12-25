@@ -3885,6 +3885,26 @@
    ],
    "datum": "2026-12-23",
    "grund": "GH-419 (Key-Sync auf OpenCode 2.6.7, ehrlicher Verbunden-Status): src/vibe/vibe_keys.py registriert den ausgewaehlten Tresorschluessel jetzt im Credential-Store der installierten OpenCode-Version (opencode auth import mit dem JSON auf STDIN, Vorher-Entfernen aller vibe-Credentials, Verifikation ueber opencode auth list) und faellt nur bei nicht unterstuetztem oder fehlgeschlagenem Store auf die Server-API zurueck; sync-reset entfernt die Store-Eintraege optional nicht (--keep-store), remove_entry meldet den geloeschten Anbieter ab. src/vibe/vibe_setup_opencode.py synchronisiert bei add_key/select_key, prueft den Schluessel vor der Modellauswahl und setzt danach nicht mehr zurueck, leitet den Zugang nur noch aus opencode auth list ab, meldet test_request mit 400 not_connected ohne verbundenen Anbieter und unterscheidet OAuth- von Tresor-Schluesseln ueber die Verbindungsmethode. src/vibe/vibe_runner.py haelt die Registrierung nach dem Lauf erhalten (--keep-store) und raeumt weiterhin eigene auth.json und Sitzungsdatei auf. src/vibe/vibe_opencode.py reicht stdin an kind-Prozesse durch. bin/web/nova-setup.js oeffnet den Zustimmungsdialog zur Testanfrage nur noch bei gewaehltem nutzbarem Modell und zeigt fehlgeschlagene Synchronisierung als Warnung. Testfaelle in tests/unit und tests/browser wurden test-first ergaenzt; Dokumentation und Manifest wurden aktualisiert; Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-424",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_cli_run.py",
+    "src/vibe/vibe_runner.py",
+    "src/vibe/vibe_setup_opencode.py",
+    "docs/features/GH-424.md",
+    "docs/import-manifest.json",
+    "tests/unit/test_setup_opencode.py",
+    "tests/unit/test_setup_opencode_api.py",
+    "tests/unit/test_cli_command_layers.py",
+    "tests/unit/test_project_agents.py",
+    "tests/unit/test_runner_package_phases.py",
+    "tests/browser/test_setup_ui.py"
+   ],
+   "datum": "2026-12-25",
+   "grund": "GH-424 (Setup-Modellwechsel wirkt nicht auf alle Agenten, Start stumm mit altem Modell): vibe_setup_opencode._action_select_model aktualisiert jetzt auch tester, rollenzugewiesene Custom-Tester und den zentralen vibe-Agenten (Scope coder/tester/reviewer + vibe + rollenzugewiesene Agenten), meldet im Antwort-URL-Text deviating_agents und unterstuetzt all:true zum Uebernehmen auf alle abweichenden globalen Agenten; nova-setup.js meldet die Zahl aktualisierter Agenten (Singular/Plural, auch bei Apply-all), zeigt die abweichenden Agenten mit data-nv-opencode-deviating und einen Ein-Klick-Button data-nv-opencode-apply-all-models (DE/EN i18n); vibe_cli_run.render_started und vibe_cli.cmd_run zeigen Agent und aufgeloestes Modell samt Warnung bei bekannt defekten Modellen (neuer fail-open Helfer vibe_setup_opencode.model_warning auf Basis von Modellsnapshot und auth_list ohne state()); vibe_runner.run_agent protokolliert Agent und finales Modell vor dem Start (bei leerem Modell ohne Modellteil). Tests decken Auswahl, Abweichungsliste, Anwendung aller, Render-/Cmd-Ausgabe, Runner-Log und Setup-UI ab. Nachreview: _apply_model_default nimmt in updated nur Agenten auf, deren Agentendatei oder wirksames Standardteam-Modell tatsaechlich geaendert wurde oder die neu angelegt wurden; vibe_runner importiert vibe_setup_opencode erst in run_agent mit ImportError-Fallback, sodass minimale Installationen starten und nur die Warnung entfaellt. src/vibe/vibe_opencode.py ist unveraendert und daher nicht mehr Teil dieses Arbeitspakets."
   }
  ],
  "files": [
@@ -4069,9 +4089,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 303985,
+   "bytes": 306205,
    "path": "bin/web/nova-setup.js",
-   "sha256": "1f5ada3a62ae77aeebe42e2894a6b7c3d2bb96aeb696b951954e89ec94157872"
+   "sha256": "effd3a3a3bbf45e261e58f568bee42b428e673b2d900ca188baedb9f00b0c3a4"
   },
   {
    "bytes": 41923,
@@ -4209,9 +4229,9 @@
    "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
   },
   {
-   "bytes": 119561,
+   "bytes": 119658,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "e01dd678871d7b632cb68f87f7317aa4d67c0d4fbaa300e99616da00ed41b175"
+   "sha256": "98d9d0c83bde65f68449a532ad04fb945be257ecdf29ac2071810264ad6cfdfc"
   },
   {
    "bytes": 9915,
@@ -4219,9 +4239,9 @@
    "sha256": "d230eccab23b3574f8466f56d9ace5ca284671e18085caa99e70f7153b174f6f"
   },
   {
-   "bytes": 4779,
+   "bytes": 4954,
    "path": "src/vibe/vibe_cli_run.py",
-   "sha256": "ae918308e5704d4a581c8d7149fbaf195450501754e346f7e6c35ed5f37b443d"
+   "sha256": "bb00a8b747833d67b967faeb4b49175bd67f9ab10e33b4eb1be4b4bdb8f7cb92"
   },
   {
    "bytes": 11229,
@@ -4349,9 +4369,9 @@
    "sha256": "c6825eca634b9712d63ed5a4d08a1ac0ecf9106bc5c881ed6fe12b163d36edd1"
   },
   {
-   "bytes": 172216,
+   "bytes": 173017,
    "path": "src/vibe/vibe_runner.py",
-   "sha256": "6fa49f7e53db1e9f17c3337b0325b76ba5090734e43d45da4171376597975f97"
+   "sha256": "cc99eac7ae4c028239cca4708f11c0c5fa8b6219bcd026605ca6b32b63d71bd6"
   },
   {
    "bytes": 5287,
@@ -4389,9 +4409,9 @@
    "sha256": "51efd77c1c6acdfc20db74bc6a89f34db98ca1cbd6107f136a8430ed8a05ff2f"
   },
   {
-   "bytes": 72377,
+   "bytes": 77857,
    "path": "src/vibe/vibe_setup_opencode.py",
-   "sha256": "04cc022f4d82d41cc21a8238d4e427f757d05ba772cc7801f4ac362aec70af77"
+   "sha256": "3a685837a03b666d36d85d92178d73d03325342f0f52876ab10a0aa88f92751c"
   },
   {
    "bytes": 6715,

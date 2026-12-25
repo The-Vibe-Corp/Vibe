@@ -4,8 +4,10 @@ Aufruf: python3 -m unittest tests.unit.test_project_agents -v
 """
 
 
+import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -153,6 +155,23 @@ class ProjectAgentsFixture(unittest.TestCase):
         models = mock.patch.object(self.cli.vibe_agents, "models_list", return_value=[])
         models.start()
         self.addCleanup(models.stop)
+        # Die leichte Modellwarnung ist neutral verdrahtet: cmd_run soll
+        # weder die volle Zustandsmaschine noch einen echten
+        # Anbieterprozess auslösen. Sichtbare Warnungen prüft nur
+        # _capture_cmd_run_output mit seiner eigenen Attrappe.
+        from vibe import vibe_setup_opencode
+
+        warning = mock.patch.object(
+            vibe_setup_opencode, "model_warning", lambda *a, **k: "", create=True
+        )
+        warning.start()
+        self.addCleanup(warning.stop)
+        if hasattr(self.cli, "model_warning"):
+            direct = mock.patch.object(
+                self.cli, "model_warning", lambda *a, **k: ""
+            )
+            direct.start()
+            self.addCleanup(direct.stop)
 
     def tearDown(self):
         self.cli.vibe_agents._AGENT_VERSION = None
@@ -538,6 +557,160 @@ class RunSelectionTest(ProjectAgentsFixture):
         self.assertEqual(calls[0][-1], "opencode/global-modell")
         self.assertEqual(calls[0][-2], "tester")
 
+    def _capture_cmd_run_output(self, broken=False):
+        """Startet ``cmd_run`` mit Attrappen und liefert die Ausgabe.
+
+        Alle etablierten Katalog-/Anbieter-Nähte liefern denselben
+        Zustand: Das Agentenmodell ``opencode/global-modell`` ist
+        entweder nutzbar oder als entfernt/nicht nutzbar bekannt. So
+        bleibt die Warnungsprüfung an der sichtbaren Ausgabe festgemacht,
+        ohne einen Prozess, ein Netz oder ein echtes Modell zu berühren.
+        """
+        from vibe import vibe_setup_opencode
+
+        self.write_vibe()
+        self.write_global()
+        self.select("proj", "tester", selected=True)
+        model = "opencode/global-modell"
+        reason = "model_removed" if broken else ""
+        models_state = {
+            "models": [model],
+            "providers": ["opencode"],
+            "stand": "",
+            "error": "",
+            "info": {
+                model: {
+                    "anbieter": "opencode",
+                    "preis": {"status": "kostenlos", "text": "kostenlos"},
+                    "fakten": {},
+                    "id_status": "entfernt" if broken else "aktiv",
+                    "hinweis": "",
+                }
+            },
+            "info_unvollstaendig": [],
+        }
+        # Die Warnung kommt über die neue leichte Naht
+        # vibe_setup_opencode.model_warning; der volle Zustand state()
+        # darf von cmd_run nicht mehr gebraucht werden (Spy unten).
+        warning_text = (
+            "Warnung: Modell " + model + " ist nicht nutzbar (" + reason + ")."
+            if broken else ""
+        )
+        warning_calls = []
+        state_calls = []
+
+        def fake_model_warning(*args, **kwargs):
+            warning_calls.append((args, kwargs))
+            return warning_text
+
+        def forbidden_state(*args, **kwargs):
+            state_calls.append((args, kwargs))
+            raise AssertionError("state() darf von cmd_run nicht aufgerufen werden")
+
+        out = io.StringIO()
+        registry = mock.MagicMock()
+        calls = []
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(
+                self.cli.vibe_cli, "tmux_has", return_value=False))
+            stack.enter_context(mock.patch.object(
+                self.cli.vibe_cli, "is_init", return_value=True))
+            stack.enter_context(mock.patch.object(
+                self.cli.vibe_cli, "sandbox_status",
+                return_value={"enabled": False}))
+            stack.enter_context(mock.patch.object(
+                self.cli.vibe_cli, "run_registry", return_value=registry))
+            stack.enter_context(mock.patch.object(
+                self.cli.vibe_runs, "rotate_log"))
+            stack.enter_context(mock.patch.object(
+                self.cli.vibe_cli, "run",
+                side_effect=lambda argv, **kw: calls.append(argv) or (0, "")))
+            stack.enter_context(mock.patch.object(
+                self.cli.vibe_models, "models_state",
+                lambda *a, **kw: dict(models_state)))
+            stack.enter_context(mock.patch.object(
+                self.cli.vibe_cli, "models_list",
+                lambda *a, **kw: [model], create=True))
+            stack.enter_context(mock.patch.object(
+                self.cli.vibe_cli, "models_info",
+                lambda *a, **kw: {"models": models_state["info"]}, create=True))
+            stack.enter_context(mock.patch.object(
+                vibe_setup_opencode, "model_warning", fake_model_warning,
+                create=True))
+            if hasattr(self.cli, "model_warning"):
+                stack.enter_context(mock.patch.object(
+                    self.cli, "model_warning", fake_model_warning))
+            stack.enter_context(mock.patch.object(
+                vibe_setup_opencode, "state", forbidden_state))
+            stack.enter_context(mock.patch.object(
+                self.cli.vibe_opencode, "list_models",
+                lambda *a, **kw: {"models": [model], "providers": ["opencode"]},
+                create=True))
+            self.cli.cmd_run("proj", "tester", out=out)
+        self.assertEqual(1, len(calls), "cmd_run hat keinen Start ausgelöst")
+        self.assertEqual(
+            [], state_calls,
+            "cmd_run hat über die Modellwarnung die volle Zustandsmaschine "
+            "state() aufgerufen: " + repr(state_calls),
+        )
+        self.assertTrue(
+            warning_calls,
+            "cmd_run hat die leichte Modellwarnung "
+            "vibe_setup_opencode.model_warning nicht aufgerufen",
+        )
+        return out.getvalue()
+
+    _WARNING_MARKERS = (
+        "warnung", "warn", "nicht nutzbar", "model_removed",
+        "provider_not_connected", "model_unavailable", "entfernt",
+        "nicht verfügbar", "not usable",
+    )
+
+    def test_cmd_run_output_shows_the_agent_and_its_model(self):
+        """Vorbedingung: ``tester`` ist ausgewählt und trägt ein nutzbares
+        globales Modell. Aktion: ``cmd_run`` mit Attrappen. Erwartung:
+        Die Startausgabe nennt Agent und Modell. Fehlerfall: Der Nutzer
+        sieht nur Lauf und Sitzung und startet unwissentlich mit einem
+        alten Modell.
+        """
+        output = self._capture_cmd_run_output(broken=False)
+
+        self.assertIn("tester", output)
+        self.assertIn("opencode/global-modell", output)
+
+    def test_cmd_run_warns_when_the_resolved_model_is_known_broken(self):
+        """Vorbedingung: Das aufgelöste Agentenmodell ist im Katalog als
+        entfernt/nicht nutzbar bekannt. Aktion: ``cmd_run``. Erwartung:
+        Die Ausgabe nennt das Modell und warnt vor der bekannten
+        Nichtverfügbarkeit. Fehlerfall: Der Lauf startet scheinbar
+        normal und bleibt ohne Erklärung im nicht funktionierenden
+        Modell stecken.
+        """
+        output = self._capture_cmd_run_output(broken=True)
+
+        self.assertIn("opencode/global-modell", output)
+        lowered = output.lower()
+        self.assertTrue(
+            any(marker in lowered for marker in self._WARNING_MARKERS),
+            "Keine Warnung zum bekannten defekten Modell: " + repr(output),
+        )
+
+    def test_cmd_run_does_not_warn_for_a_healthy_model(self):
+        """Vorbedingung: Das aufgelöste Agentenmodell ist nutzbar und der
+        Anbieter verbunden. Aktion: ``cmd_run``. Erwartung: Die Ausgabe
+        nennt Agent und Modell, aber keine Warnung. Fehlerfall: Jede
+        Modellanzeige wird fälschlich als defekt gemeldet.
+        """
+        output = self._capture_cmd_run_output(broken=False)
+
+        self.assertIn("tester", output)
+        self.assertIn("opencode/global-modell", output)
+        lowered = output.lower()
+        self.assertFalse(
+            any(marker in lowered for marker in self._WARNING_MARKERS),
+            "Warnung zu einem gesunden Modell: " + repr(output),
+        )
+
     def run_with_mocks(self):
         # AP03: Ohne anderen Agenten ist der Vibe-Agent der Standardagent.
         self.write_vibe()
@@ -705,11 +878,9 @@ class RunnerModelTest(unittest.TestCase):
 # ===========================================================================
 
 import builtins
-import contextlib
 import errno
 import importlib.machinery
 import importlib.util
-import io
 import json
 import os
 import re
@@ -899,6 +1070,21 @@ class AgentStartRepairFixture(unittest.TestCase):
         models = mock.patch.object(self.cli.vibe_agents, "models_list", return_value=[])
         models.start()
         self.addCleanup(models.stop)
+        # Wie in der ersten Fixture: die Modellwarnung bleibt neutral,
+        # damit kein cmd_run einen echten opencode-Prozess auslöst.
+        from vibe import vibe_setup_opencode
+
+        warning = mock.patch.object(
+            vibe_setup_opencode, "model_warning", lambda *a, **k: "", create=True
+        )
+        warning.start()
+        self.addCleanup(warning.stop)
+        if hasattr(self.cli, "model_warning"):
+            direct = mock.patch.object(
+                self.cli, "model_warning", lambda *a, **k: ""
+            )
+            direct.start()
+            self.addCleanup(direct.stop)
 
     def tearDown(self):
         self.cli.vibe_agents._AGENT_VERSION = None

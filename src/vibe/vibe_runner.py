@@ -1831,6 +1831,25 @@ def run_agent(config, state, summary):
     if _apply_package_team(config, state) != 0:
         return 2
     _register_model(config, state.model)
+    model = state.model if isinstance(state.model, str) else ""
+    if model:
+        tee(
+            config,
+            "Agent '%s' läuft mit Modell '%s'." % (config.agent, model),
+        )
+        # GH-424: Die Setup-Schicht fehlt in minimalen Testinstallationen und
+        # älteren Ständen; dann entfällt nur die Warnung, die Startzeile bleibt.
+        warning = ""
+        try:
+            from vibe import vibe_setup_opencode  # pylint: disable=import-outside-toplevel
+        except ImportError:  # pragma: no cover - unvollständige Installation
+            vibe_setup_opencode = None
+        if vibe_setup_opencode is not None:
+            warning = vibe_setup_opencode.model_warning(model)
+        if warning:
+            tee(config, warning)
+    else:
+        tee(config, "Agent '%s' läuft." % config.agent)
     return run_agent_in(
         config,
         state,
@@ -4154,12 +4173,8 @@ def _package_verify_phase(config, state, summary):
     """Führt Pakettests, Abschlussschranke und Reparaturrunden aus."""
 
     language = vibe_packages.ui_language(None, config.state_dir)
-    test_rc = 0
-    test_output = ""
-    gate_rc = 0
-    gate_output = ""
-    tampered_file = ""
-    barrier_note = ""
+    test_rc = gate_rc = 0
+    test_output = gate_output = tampered_file = barrier_note = ""
 
     def result(status):
         return VerifyResult(

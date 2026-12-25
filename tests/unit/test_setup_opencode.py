@@ -35,6 +35,7 @@ from vibe import (  # noqa: E402
     vibe_harness,
     vibe_keys,
     vibe_models,
+    vibe_opencode,
     vibe_paths,
     vibe_setup_opencode,
     vibe_teams,
@@ -1833,11 +1834,14 @@ class ActionTest(OpencodeFixture):
 
         self.assertEqual("unknown_key", code)
 
-    def test_select_model_writes_coder_and_reviewer(self):
+    def test_select_model_writes_coder_tester_and_reviewer(self):
         """Vorbedingung: Anbieter verbunden mit wählbarem freiem Modell.
 
-        Aktion: ``select_model``. Erwartung: coder und reviewer erhalten das
-        Modell über ``apply_model``; kein anderes Modell wird geschrieben.
+        Aktion: ``select_model``. Erwartung: coder, tester und reviewer
+        erhalten das Modell über ``apply_model``; kein anderes Modell wird
+        geschrieben. Der zentrale Vibe-Agent wird über seine Rolle
+        mitgeschrieben, sobald einer existiert (siehe die echten
+        Dateifälle in ``DefaultApplyModelTest``).
         """
         write = Recorder(lambda model, names: list(names))
 
@@ -1847,8 +1851,13 @@ class ActionTest(OpencodeFixture):
         )
 
         self.assertTrue(result["ok"])
-        applied = set(write.strings()) & {"coder", "reviewer", "vibe"}
-        self.assertEqual({"coder", "reviewer"}, applied)
+        applied = set(write.strings()) & {"coder", "tester", "reviewer", "vibe"}
+        self.assertEqual({"coder", "tester", "reviewer"}, applied)
+        self.assertTrue(
+            {"coder", "tester", "reviewer"} <= set(result.get("updated") or []),
+            "Die Antwort meldet nicht alle Standardagenten: "
+            + repr(result.get("updated")),
+        )
         self.assertTrue(all(
             FREE_MODEL in str(call) for call in write.calls
         ), "Es wurde ein anderes Modell geschrieben: " + repr(write.calls))
@@ -2019,10 +2028,17 @@ class WriteActionContractTest(OpencodeFixture):
         self.assertTrue(result["ok"])
         self.assertEqual("select_model", result["action"])
         self.assertTrue(
-            {"coder", "reviewer"} <= set(result["updated"]),
-            "Die Modellwahl meldet die Rollenagenten nicht: "
+            {"coder", "tester", "reviewer"} <= set(result["updated"]),
+            "Die Modellwahl meldet die Standardagenten nicht: "
             + repr(result["updated"]),
         )
+        self.assertIn(
+            "deviating_agents", result,
+            "Die Modellwahl meldet nicht unter ``deviating_agents``, "
+            "welche globalen Agenten noch abweichen: "
+            + repr(sorted(result)),
+        )
+        self.assertIsInstance(result["deviating_agents"], list)
         self.assertIs(True, result.get("refresh"),
                       "Die Antwort muss den Nachladeauftrag tragen")
         self.assertNotIn("state", result)
@@ -4186,14 +4202,78 @@ class DefaultApplyModelTest(OpencodeFixture):
             "npm_prefix": lambda *a, **k: None,
         }
 
-    def _run_select_model(self):
+    def _run_select_model(self, extra=None):
         """Wählt das freie Modell mit der echten Standardwirkung aus."""
+        body = {"action": "select_model", "model": FREE_MODEL}
+        if extra:
+            body.update(extra)
         with self.isolated_current():
             return vibe_setup_opencode.action(
                 "select_model",
-                {"action": "select_model", "model": FREE_MODEL},
+                body,
                 paths=self.paths, deps=self._model_deps(),
             )
+
+    # -- Helfer für vorhandene globale Agenten mit altem Modell ------------
+
+    OLD_MODEL = "opencode/old-test"
+
+    def _write_global_agent(self, name, model=None, prompt=None):
+        """Legt eine globale Agentendatei mit dem alten Modell an."""
+        agents = Path(self.paths.agents_dir)
+        agents.mkdir(parents=True, exist_ok=True)
+        path = agents / (name + ".md")
+        path.write_text(
+            vibe_agents.agent_template(
+                "Agent " + name,
+                mode="primary" if name == "coder" else "subagent",
+                model=model or self.OLD_MODEL,
+                perm="voll" if name in ("coder", "tester") else "lesen",
+                prompt=prompt or ("Eigener Prompt für " + name + "."),
+            ),
+            encoding="utf-8",
+        )
+        return path
+
+    def _set_roll(self, rollen):
+        """Schreibt die Rollenzuordnung in die isolierte profiles.json."""
+        target = Path(self.paths.profiles_file)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            json.dumps({"rollen": dict(rollen)}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+    def _global_agent_model(self, name):
+        """Modellwert aus der Frontmatter einer globalen Agentendatei."""
+        text = (Path(self.paths.agents_dir) / (name + ".md")).read_text(
+            encoding="utf-8"
+        )
+        return self.frontmatter_value(text, "model")
+
+    @staticmethod
+    def _deviating_names(result):
+        """Namen der noch abweichenden Agenten aus der Antwort lesen.
+
+        Vertrag: der Schlüssel heißt exakt ``deviating_agents`` und die
+        Einträge sind Agentennamen als Zeichenketten — genau so liest
+        die Setup-Oberfläche sie. Alternativschlüssel oder Dict-Einträge
+        würden die Anzeige leer machen und sind deshalb keine gültige
+        Antwort.
+        """
+        if "deviating_agents" not in result:
+            raise AssertionError(
+                "Antwort ohne ``deviating_agents``: " + repr(sorted(result))
+            )
+        rows = result.get("deviating_agents")
+        if not isinstance(rows, list) or not all(
+            isinstance(row, str) for row in rows
+        ):
+            raise AssertionError(
+                "``deviating_agents`` muss eine Liste von Namen sein: "
+                + repr(rows)
+            )
+        return {row for row in rows if row}
 
     def _rollen(self):
         """Rollenzuordnung aus der isolierten profiles.json lesen."""
@@ -4249,6 +4329,10 @@ class DefaultApplyModelTest(OpencodeFixture):
             after = vibe_setup_opencode.state(paths=self.paths, deps=deps)
 
         self.assertEqual({"coder", "reviewer", "tester"}, set(result["updated"]))
+        self.assertEqual(
+            set(), self._deviating_names(result),
+            "Nach dem Anlegen aller Standardagenten darf keiner abweichen",
+        )
         self.assertNotIn("state", result)
         self.assertEqual("F", after["state"])
         for name, text in (
@@ -4303,8 +4387,11 @@ class DefaultApplyModelTest(OpencodeFixture):
 
         Aktion: dieselbe Modellwahl erneut ausführen. Erwartung: der
         Prompt-Zusatz bleibt, die Rollen bleiben und das Standardteam
-        behält seine Mitglieder ohne Duplikate. Fehlerfall: erneutes
-        Anlegen überschreibt den eigenen Prompt oder verdoppelt Einträge.
+        behält seine Mitglieder ohne Duplikate; die zweite Antwort meldet
+        exakt ``updated == []``, weil keine Agentendatei und kein
+        Team-Modell mehr geändert wird. Fehlerfall: erneutes
+        Anlegen überschreibt den eigenen Prompt oder verdoppelt Einträge,
+        oder die Erfolgszählung meldet unveränderte Agenten als aktualisiert.
         """
         agents = Path(self.paths.agents_dir)
         self._run_select_model()
@@ -4317,7 +4404,14 @@ class DefaultApplyModelTest(OpencodeFixture):
         rollen_before = self._rollen()
         team_before = [entry.get("name") for entry in self._default_team()["agents"]]
 
-        self._run_select_model()
+        second = self._run_select_model()
+
+        self.assertEqual(
+            [], second["updated"],
+            "Erneute Wahl desselben Modells darf keinen Agenten als "
+            "aktualisiert melden: " + repr(second.get("updated")),
+        )
+        self.assertEqual(set(), self._deviating_names(second))
 
         self.assertIn(
             "Eigene Tester-Anweisung: zuerst die Tests lesen.",
@@ -4330,18 +4424,21 @@ class DefaultApplyModelTest(OpencodeFixture):
         self.assertEqual(team_before, team_after)
         self.assertEqual(len(team_after), len(set(team_after)))
 
-    def test_model_selection_preserves_custom_agents_vibe_holder_and_team_override(self):
+    def test_model_selection_preserves_custom_agents_and_vibe_holder_but_updates_its_team_model(self):
         """Vorbedingung: eigene coder-/tester-/reviewer-Dateien ohne Rolle,
         ein Vibe-Agent mit der Rolle ``vibe`` und ein Standardteam nur mit
-        ihm samt Modellüberschreibung.
+        ihm samt Modellüberschreibung; alle Dateien tragen bereits das
+        gewählte Modell.
 
         Aktion: ``select_model`` mit der echten Standardwirkung.
         Erwartung: alle Agentendateien bleiben unverändert, die drei
         Standardagenten erhalten ihre Rollen, der Vibe-Inhaber und seine
-        Rolle bleiben unangetastet und das Team wächst nur anhängend,
-        wobei die Überschreibung des Vibe-Agenten erhalten bleibt.
-        Fehlerfall: Überschreiben eigener Dateien oder Entfernen bzw.
-        Umschreiben bestehender Team-Einträge.
+        Rolle bleiben unangetastet und das Team wächst nur anhängend.
+        Der Modelleintrag des Vibe-Inhabers im Standardteam wird wie bei
+        den übrigen Standard-/Rollenagenten auf das gewählte Modell
+        gesetzt, statt eine abweichende Überschreibung still weiterlaufen
+        zu lassen. Fehlerfall: Überschreiben eigener Dateien, Entfernen
+        von Team-Einträgen oder ein weiter abweichendes Teammodell.
         """
         agents = Path(self.paths.agents_dir)
         agents.mkdir(parents=True, exist_ok=True)
@@ -4382,13 +4479,17 @@ class DefaultApplyModelTest(OpencodeFixture):
             }],
         )
 
-        self._run_select_model()
+        result = self._run_select_model()
 
         for name, path in paths.items():
             self.assertEqual(
                 before[name], path.read_bytes(),
                 "Die eigene Agentendatei wurde verändert: " + name,
             )
+        self.assertEqual(
+            set(), self._deviating_names(result),
+            "Kein Agent darf nach der Wahl noch abweichen",
+        )
         rollen = self._rollen()
         self.assertEqual("coder", rollen.get("coder"))
         self.assertEqual("tester", rollen.get("tester"))
@@ -4410,7 +4511,371 @@ class DefaultApplyModelTest(OpencodeFixture):
         overrides = {
             entry.get("name"): entry.get("model") for entry in team["agents"]
         }
-        self.assertEqual("opencode/custom-override", overrides.get("vibe-one"))
+        self.assertEqual(
+            FREE_MODEL, overrides.get("vibe-one"),
+            "Der Vibe-Inhaber muss im Standardteam das gewählte Modell "
+            "erhalten statt der alten Überschreibung",
+        )
+
+    def test_select_model_updates_existing_tester_vibe_and_role_agents_and_reports_remaining_deviation(self):
+        """Vorbedingung: coder, tester, reviewer, ein Vibe-Rollenagent und
+        je ein Coder-/Reviewer-Rollenagent tragen ein altes Modell; ein
+        rollenloser globaler Agent trägt ebenfalls das alte Modell, ein
+        weiterer bereits das neue.
+
+        Aktion: ``select_model`` mit der echten Standardwirkung.
+        Erwartung: Standard-, Vibe- und Rollenagenten erhalten das neue
+        Modell; der rollenlose Agent bleibt unverändert und wird als
+        einziger noch abweichender globaler Agent gemeldet.
+        Fehlerfall: tester oder der Vibe-Agent laufen still mit dem
+        alten Modell weiter, oder ein rollenloser Agent wird ohne
+        ausdrückliche Anforderung umgeschrieben.
+        """
+        for name in (
+            "coder", "tester", "reviewer", "vibe-one", "my-coder",
+            "my-reviewer", "lonely",
+        ):
+            self._write_global_agent(name)
+        self._write_global_agent("ready-agent", model=FREE_MODEL)
+        self._set_roll({
+            "vibe-one": "vibe", "my-coder": "coder", "my-reviewer": "reviewer",
+        })
+
+        result = self._run_select_model()
+
+        for name in (
+            "coder", "tester", "reviewer", "vibe-one", "my-coder",
+            "my-reviewer",
+        ):
+            self.assertEqual(
+                FREE_MODEL, self._global_agent_model(name),
+                name + " trägt nach der Wahl noch das alte Modell",
+            )
+        self.assertEqual(
+            self.OLD_MODEL, self._global_agent_model("lonely"),
+            "Ein rollenloser Agent darf nicht ohne Anforderung umgeschrieben werden",
+        )
+        self.assertEqual(FREE_MODEL, self._global_agent_model("ready-agent"))
+        self.assertTrue(
+            {"coder", "tester", "reviewer", "vibe-one", "my-coder",
+             "my-reviewer"} <= set(result.get("updated") or []),
+            "Die Antwort meldet nicht alle aktualisierten Agenten: "
+            + repr(result.get("updated")),
+        )
+        self.assertEqual(
+            {"lonely"}, self._deviating_names(result),
+            "Nur der unveränderte rollenlose Agent darf abweichen",
+        )
+
+    def test_select_model_reports_no_deviation_when_every_global_agent_matches(self):
+        """Vorbedingung: nur Standard- und Vibe-Rollenagenten mit altem
+        Modell existieren.
+
+        Aktion: ``select_model``. Erwartung: alle erhalten das neue
+        Modell und die Antwort meldet keine abweichenden Agenten.
+        Fehlerfall: ein leerer oder fehlender Abweichlerhinweis lässt
+        einen weiter alten Agenten unsichtbar.
+        """
+        for name in ("coder", "tester", "reviewer", "vibe-one"):
+            self._write_global_agent(name)
+        self._set_roll({"vibe-one": "vibe"})
+
+        result = self._run_select_model()
+
+        for name in ("coder", "tester", "reviewer", "vibe-one"):
+            self.assertEqual(FREE_MODEL, self._global_agent_model(name), name)
+        self.assertEqual(set(), self._deviating_names(result))
+
+    def test_select_model_with_all_flag_updates_the_deviating_global_agents(self):
+        """Vorbedingung: Standardagenten und ein rollenloser globaler
+        Agent tragen ein altes Modell; eine erste Wahl ohne ``all``
+        meldet den rollenlosen Agenten als abweichend.
+
+        Aktion: ``select_model`` mit ``all: true`` für dasselbe Modell.
+        Erwartung: auch der abweichende Agent erhält das Modell und die
+        Antwort meldet exakt nur ihn als aktualisiert (``["lonely"]``),
+        nicht die bereits umgestellten coder/tester/reviewer; keine
+        Abweichung mehr. Fehlerfall: die Ein-Klick-Aktualisierung aller
+        Agenten fehlt, schreibt ein anderes Modell oder zählt unveränderte
+        verwaltete Agenten als aktualisiert mit.
+        """
+        for name in ("coder", "tester", "reviewer", "lonely"):
+            self._write_global_agent(name)
+        self._set_roll({})
+
+        first = self._run_select_model()
+        self.assertEqual({"lonely"}, self._deviating_names(first))
+        self.assertEqual(self.OLD_MODEL, self._global_agent_model("lonely"))
+
+        result = self._run_select_model(extra={"all": True})
+
+        self.assertEqual(FREE_MODEL, self._global_agent_model("lonely"))
+        self.assertEqual(
+            ["lonely"], result.get("updated"),
+            "Apply-all mit einem Abweichler muss exakt nur diesen Agenten "
+            "als aktualisiert melden: " + repr(result.get("updated")),
+        )
+        self.assertEqual(set(), self._deviating_names(result))
+
+    def test_select_model_updates_a_role_assigned_custom_tester(self):
+        """Vorbedingung: Standardagenten mit altem Modell und ein eigener
+        Agent ``my-tester`` mit altem Modell, dem in ``profiles.json`` die
+        Rolle ``tester`` zugeordnet ist.
+
+        Aktion: ``select_model`` mit der echten Standardwirkung.
+        Erwartung: auch ``my-tester`` erhält das gewählte Modell und wird
+        in ``updated`` gemeldet; die Laufauflösung über die Rolle
+        ``tester`` darf keinen Agenten mit altem Modell zurücklassen.
+        Fehlerfall: nur die Dateinamen coder/tester/reviewer werden
+        umgestellt und ein rollenzugewiesener Custom-Tester läuft still
+        mit dem alten Modell weiter.
+        """
+        for name in ("coder", "tester", "reviewer", "my-tester"):
+            self._write_global_agent(name)
+        self._set_roll({"my-tester": "tester"})
+
+        result = self._run_select_model()
+
+        self.assertEqual(FREE_MODEL, self._global_agent_model("my-tester"))
+        self.assertIn(
+            "my-tester", result.get("updated") or [],
+            "Die Antwort meldet den rollenzugewiesenen Tester nicht: "
+            + repr(result.get("updated")),
+        )
+
+
+# ===========================================================================
+# Leichte Modellwarnung ohne die volle Zustandsmaschine
+# ===========================================================================
+class ModelWarningTest(OpencodeFixture):
+    """``model_warning`` liest nur den Modellsnapshot und die Anmeldung.
+
+    Vertrag: kein ``state()`` (keine Probe, kein Tresor, kein Katalog,
+    keine Schlüsselprüfung, kein Live-Modelllisting), fail-open mit
+    ``""`` und unverändertem Meldungstext. Die injizierten ``deps``
+    ersetzen die Anmeldeliste und den Modellstand, sodass kein echter
+    Subprozess läuft; zusätzlich liegt derselbe Stand als Cachedatei
+    unter den isolierten Pfaden, damit auch der Snapshot-Lesepfad ohne
+    Live-Abfrage auskommt.
+    """
+
+    def _write_snapshot(self, models_state):
+        target = Path(self.paths.models_cache_file)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            json.dumps(models_state, ensure_ascii=False), encoding="utf-8"
+        )
+        return target
+
+    def _warning_deps(self, models_state, providers):
+        spies = {
+            "probe": Recorder(_probe()),
+            "harness_selection": Recorder({"selected": "opencode", "error": ""}),
+            "vault_key": Recorder(b"v" * 32),
+            "vault_entries": Recorder([]),
+            "vault_selected": Recorder(None),
+            "provider_catalog": Recorder({"providers": [], "source": "embedded"}),
+            "selected_model": Recorder(None),
+        }
+        deps = _deps(
+            auth_list=lambda *a, **k: AuthResult(list(providers)),
+            models_state=lambda *a, **k: {
+                key: (list(value) if isinstance(value, list) else dict(value)
+                      if isinstance(value, dict) else value)
+                for key, value in models_state.items()
+            },
+            run_command=Recorder((0, '[{"provider":"opencode"}]')),
+            **spies,
+        )
+        return deps, spies
+
+    def _assert_heavy_sources_unused(self, spies, run_command_spy=None):
+        for name, spy in spies.items():
+            self.assertEqual([], spy.calls, name + " darf nicht aufgerufen werden")
+        if run_command_spy is not None:
+            for args, _kwargs in run_command_spy.calls:
+                argv = [str(part) for part in (args[0] if args else [])]
+                self.assertNotIn(
+                    "models", argv,
+                    "Kein Live-Modelllisting über run_command: " + repr(argv),
+                )
+
+    def test_model_warning_for_a_removed_model_without_using_state(self):
+        """Vorbedingung: Snapshot markiert das Modell als entfernt, der
+        Anbieter ist verbunden; ``state`` und alle schweren Quellen sind
+        als Spione/ehrliche Fehler verdrahtet.
+
+        Aktion: ``vibe_setup_opencode.model_warning`` mit ``paths`` und
+        injizierten ``deps``. Erwartung: exakter Warnungstext mit dem
+        Grund ``model_removed``; ``state`` wurde nie aufgerufen.
+        Fehlerfall: die Warnung hängt an der vollen Zustandsmaschine
+        (Probe-/Auth-/Listing-Kosten pro Laufversuch) oder fehlt.
+        """
+        info = {REMOVED_MODEL: _detail(status="entfernt")}
+        models_state = _models_state([REMOVED_MODEL], info)
+        self._write_snapshot(models_state)
+        deps, spies = self._warning_deps(models_state, ["opencode"])
+
+        with mock.patch.object(
+            vibe_setup_opencode, "state",
+            side_effect=AssertionError("state() darf nicht aufgerufen werden"),
+        ) as state_spy:
+            warning = vibe_setup_opencode.model_warning(
+                REMOVED_MODEL, paths=self.paths, deps=deps
+            )
+
+        self.assertEqual(
+            "Warnung: Modell " + REMOVED_MODEL
+            + " ist nicht nutzbar (model_removed).",
+            warning,
+        )
+        state_spy.assert_not_called()
+        self._assert_heavy_sources_unused(spies, deps["run_command"])
+
+    def test_model_warning_for_a_disconnected_provider(self):
+        """Vorbedingung: Modell im Snapshot vorhanden und aktiv, aber die
+        Anmeldeliste nennt seinen Anbieter nicht.
+
+        Aktion: ``model_warning`` mit injizierten ``deps``.
+        Erwartung: Warnung mit Grund ``provider_not_connected`` aus
+        derselben Reason-Logik wie die Modellliste. Fehlerfall: ein
+        Lauf startet mit einem Modell ohne verbundenen Anbieter, ohne
+        dass die Warnung das nennt.
+        """
+        info = {FOREIGN_MODEL: _detail(anbieter="openai", status="aktiv")}
+        models_state = _models_state([FOREIGN_MODEL], info)
+        self._write_snapshot(models_state)
+        deps, spies = self._warning_deps(models_state, [])
+
+        with mock.patch.object(
+            vibe_setup_opencode, "state",
+            side_effect=AssertionError("state() darf nicht aufgerufen werden"),
+        ) as state_spy:
+            warning = vibe_setup_opencode.model_warning(
+                FOREIGN_MODEL, paths=self.paths, deps=deps
+            )
+
+        self.assertEqual(
+            "Warnung: Modell " + FOREIGN_MODEL
+            + " ist nicht nutzbar (provider_not_connected).",
+            warning,
+        )
+        state_spy.assert_not_called()
+        self._assert_heavy_sources_unused(spies, deps["run_command"])
+
+    def test_model_warning_stays_empty_for_usable_unknown_and_empty_models(self):
+        """Vorbedingung: Snapshot mit einem nutzbaren Modell, Anbieter
+        verbunden.
+
+        Aktion: ``model_warning`` für das nutzbare Modell, ein unbekanntes
+        Modell, ``""``, Leerraum und ``None``. Erwartung: immer ``""``
+        (fail-open). Fehlerfall: eine Warnung ohne Befund oder ein
+        Abbruch bei fehlendem Modell.
+        """
+        info = {FREE_MODEL: _detail(preis="frei", status="aktiv")}
+        models_state = _models_state([FREE_MODEL], info)
+        self._write_snapshot(models_state)
+        deps, _spies = self._warning_deps(models_state, ["opencode"])
+
+        for model in (FREE_MODEL, "opencode/gibt-es-nicht", "", "   ", None):
+            with self.subTest(model=model):
+                self.assertEqual(
+                    "",
+                    vibe_setup_opencode.model_warning(
+                        model, paths=self.paths, deps=deps
+                    ),
+                )
+
+    def test_model_warning_stays_empty_when_the_snapshot_cannot_be_read(self):
+        """Vorbedingung: kein Cache-Snapshot unter den isolierten Pfaden
+        und der injizierte Modellstand wirft einen Fehler.
+
+        Aktion: ``model_warning`` mit injizierten ``deps``. Erwartung:
+        ``""`` statt Ausnahme; ein Lesefehler darf den Laufstart nie
+        abbrechen. Fehlerfall: die Warnprüfung wird selbst zum
+        Startfehler.
+        """
+        self.assertFalse(Path(self.paths.models_cache_file).exists())
+
+        def unreadable(*args, **kwargs):
+            raise RuntimeError("Modellstand nicht lesbar")
+
+        deps, _spies = self._warning_deps(_models_state(), ["opencode"])
+        deps["models_state"] = unreadable
+
+        self.assertEqual(
+            "",
+            vibe_setup_opencode.model_warning(
+                FREE_MODEL, paths=self.paths, deps=deps
+            ),
+        )
+
+    def test_model_warning_uses_the_persisted_snapshot_when_no_models_state_is_injected(self):
+        """Vorbedingung: Der persistierte Modellsnapshot markiert das
+        Modell als entfernt, der Anbieter ist verbunden; ``deps``
+        enthält nur die Anmeldeliste, keinen ``models_state`` — genau
+        so rufen CLI und Läufer die Warnung im Produktionspfad auf.
+
+        Aktion: ``model_warning`` mit ``paths`` und diesen ``deps``.
+        Erwartung: Die Warnung kommt aus der Cachedatei
+        (``model_removed``) ohne ``state()``; ein danach verdorbener
+        oder fehlender Snapshot bleibt fail-open mit ``""``.
+        Fehlerfall: Nur der injizierte Pfad funktioniert und der echte
+        Laufstart liest den Cache nie — die Warnung fehlt im Alltag.
+        """
+        info = {REMOVED_MODEL: _detail(status="entfernt")}
+        cache = self._write_snapshot(_models_state([REMOVED_MODEL], info))
+        deps = {"auth_list": lambda *a, **k: AuthResult(["opencode"])}
+
+        with mock.patch.object(
+            vibe_setup_opencode, "state",
+            side_effect=AssertionError("state() darf nicht aufgerufen werden"),
+        ) as state_spy:
+            warning = vibe_setup_opencode.model_warning(
+                REMOVED_MODEL, paths=self.paths, deps=deps
+            )
+            self.assertEqual(
+                "Warnung: Modell " + REMOVED_MODEL
+                + " ist nicht nutzbar (model_removed).",
+                warning,
+            )
+            cache.write_text("{kaputter Snapshot", encoding="utf-8")
+            self.assertEqual(
+                "",
+                vibe_setup_opencode.model_warning(
+                    REMOVED_MODEL, paths=self.paths, deps=deps
+                ),
+            )
+            cache.unlink()
+            self.assertEqual(
+                "",
+                vibe_setup_opencode.model_warning(
+                    REMOVED_MODEL, paths=self.paths, deps=deps
+                ),
+            )
+        state_spy.assert_not_called()
+
+    def test_model_warning_lives_in_setup_and_opencode_no_longer_imports_it(self):
+        """Vorbedingung: beide Adaptermodule sind importiert.
+
+        Aktion: Vorhandensein und Modulquelle prüfen. Erwartung: die
+        Warnung liegt bei ``vibe_setup_opencode``; ``vibe_opencode``
+        bietet sie nicht mehr an und importiert ``vibe_setup_opencode``
+        auch nicht funktional (kein Importzyklus). Fehlerfall: der
+        alte Helfer im versionunabhängigen Adapter ruft weiterhin die
+        schwere Einrichtungs-State-Maschine auf.
+        """
+        self.assertTrue(
+            callable(getattr(vibe_setup_opencode, "model_warning", None)),
+            "vibe_setup_opencode.model_warning fehlt",
+        )
+        self.assertFalse(
+            hasattr(vibe_opencode, "model_warning"),
+            "vibe_opencode.model_warning muss entfallen",
+        )
+        source = Path(vibe_opencode.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("vibe_setup_opencode", source)
+        self.assertNotIn("def model_warning", source)
 
 
 if __name__ == "__main__":
