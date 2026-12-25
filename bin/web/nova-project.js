@@ -304,12 +304,14 @@ NV.views.project = async function project(context, token) {
   var running = !!(view.run && view.run.running) || !!data.running;
   var runState = running ? 'running' : String((view.run && view.run.state)
     || (data.run && data.run.state) || '');
+  var runErrorClass = String((view.run && view.run.error_class)
+    || (data.run && data.run.error_class) || '');
   if (!window.NV_EVAL_STATE_LABELS[runState]) {
     runState = 'stopped';
   }
   var runActive = running || runState === 'running' || runState === 'starting';
   pill.setAttribute('data-state', runActive ? 'running' : 'stopped');
-  pill.textContent = String(tr(window.NV_EVAL_STATE_LABELS[runState]
+  pill.textContent = String(tr(window.NV.runStateLabel(runState, runErrorClass)
     || window.NV_EVAL_STATE_LABELS.stopped));
   stopButton.hidden = !running;
   if (issuesSync) {
@@ -431,6 +433,10 @@ NV.views.project = async function project(context, token) {
      gekürzt darunter. Der Tooltip nennt die vollständige Session. */
   function nvpSessionLine(row) {
     var session = String(row.session || row.id || row.name || '');
+    var sessionState = String(row.effective_state || row.state || '');
+    var sessionLabel = window.NV.runStateLabel(sessionState, row.error_class)
+      || String(row.effective_state_label || row.state_label || row.state
+        || tr('unbekannt'));
     var resume = nvpButton(tr('Fortsetzen'), 'session-resume', function () {
       nvpPost(name, '/api/sessions', {action: 'continue', session: session},
         'Sitzung fortgesetzt', token);
@@ -442,9 +448,7 @@ NV.views.project = async function project(context, token) {
         + 'align-items:center;width:100%;'},
       el('span', {class: 'nv-muted', style: 'min-width:0;'},
         String(row.agent || '-')),
-      el('span', {class: 'nv-pill nv-session-state'},
-        String(row.effective_state_label || row.state_label || row.state
-          || tr('unbekannt'))),
+      el('span', {class: 'nv-pill nv-session-state'}, tr(sessionLabel)),
       el('span', {class: 'nv-muted'}, nvpRelativeTime(row.last_seen)),
       el('span', {style: 'text-align:right;white-space:nowrap;'}, resume),
       el('code', {class: 'nv-session-id', title: session,

@@ -1,7 +1,8 @@
 """Verständliche Fehler (ON-6): stabile Klassen und Übersetzungsabdeckung.
 
 Der Test parst ``bin/web/nova-errors.js`` statisch nach demselben Muster wie
-``tests.unit.test_i18n_coverage``. Geprüft werden die sechs Fehlerklassen,
+``tests.unit.test_i18n_coverage``. Geprüft werden die sieben Fehlerklassen
+(inkl. ``verify`` für eine fehlgeschlagene Abschlussprüfung),
 die deutschen Quelltexte aus der Ticket-Tabelle und die vollständige DE/EN-
 Übersetzung. Die Zuordnung läuft ausschließlich über stabile Codes — nirgends
 über angezeigten Text.
@@ -31,7 +32,8 @@ IDENTIFIER_PAIR = re.compile(
     re.DOTALL,
 )
 
-CLASSES = ("auth", "quota", "network", "other", "signal", "opencode_version")
+CLASSES = ("auth", "quota", "network", "other", "signal", "opencode_version",
+           "verify")
 
 # Nur die im Ticket festgelegten Quelltexte. Freie Felder (hint, target) werden
 # über ihre Bedeutung geprüft, damit die Übersetzung Spielraum behält. Die
@@ -155,12 +157,12 @@ class ErrorClassDataTest(unittest.TestCase):
     def setUp(self):
         self.assertTrue(ERRORS.is_file(), "bin/web/nova-errors.js fehlt")
 
-    def test_module_is_loaded_and_exposes_exactly_the_six_stable_classes(self):
+    def test_module_is_loaded_and_exposes_exactly_the_stable_classes(self):
         """Vorbedingung: ``nova-errors.js``. Aktion: Klassenliste und Tabelle lesen.
 
-        Erwartung: genau die sechs vertraglichen Codes, und jeder Code hat
-        einen Eintrag in ``NV_ERROR_HELP``. Fehlerfall: die UI muss auf
-        angezeigten Text statt auf einen Code reagieren.
+        Erwartung: genau die vertraglichen Codes (inkl. ``verify``), und jeder
+        Code hat einen Eintrag in ``NV_ERROR_HELP``. Fehlerfall: die UI muss
+        auf angezeigten Text statt auf einen Code reagieren.
         """
         self.assertTrue(ERRORS.is_file(), "bin/web/nova-errors.js fehlt")
         html = INDEX.read_text(encoding="utf-8")
@@ -224,6 +226,32 @@ class ErrorClassDataTest(unittest.TestCase):
         self.assertRegex(
             entry.get("hint", ""), "(?i)schlüssel|anbieter",
             "Auth-Hinweis erklärt das Vorgehen am Anbieter-Schlüssel nicht: %r" % entry)
+
+    def test_verify_card_explains_failed_check_and_recovery_action(self):
+        """Vorbedingung: ``NV_ERROR_HELP['verify']``. Aktion: Felder lesen.
+
+        Erwartung: Nachricht, Handlung, Ziel und Hinweis sind vorhanden; die
+        Meldung nennt die (Abschluss-)Prüfung, die Handlung und der Hinweis
+        führen zum Korrigieren/Prüfen von VERIFY_FULL und zum Wiederholen
+        des Laufs. Das Ziel ist exakt die Ausgabeansicht des Projekts
+        (``#/project/{{name}}/output``). Fehlerfall: Die
+        Fehlerkarte erklärt eine fehlgeschlagene Abschlussprüfung nicht
+        oder führt nicht zur Wiederholung.
+        """
+        entry = self.table.get("verify", {})
+        for field in ("message", "action", "target", "hint"):
+            self.assertTrue(entry.get(field, "").strip(),
+                            "verify hat kein Feld %s: %r" % (field, entry))
+        self.assertRegex(entry["message"], "(?i)prüfung|verify|abschluss",
+                         "Verify-Meldung nennt die Prüfung nicht: %r" % entry)
+        self.assertRegex(entry["action"],
+                         "(?i)prüf|wiederhol|erneut|verify_full|lauf",
+                         "Verify-Handlung führt nicht zur Prüfung/Wiederholung: %r" % entry)
+        self.assertRegex(entry["hint"], "(?i)verify_full|abschlussprüfung|wiederhol",
+                         "Verify-Hinweis erklärt das Vorgehen nicht: %r" % entry)
+        self.assertEqual("#/project/{{name}}/output", entry["target"],
+                         "Verify-Ziel weicht von der Ausgabeansicht ab: %r"
+                         % entry["target"])
 
     def test_logic_is_keyed_by_code_not_by_displayed_text(self):
         """Vorbedingung: die Hilfetabelle. Aktion: Schlüssel prüfen.

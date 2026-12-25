@@ -4479,6 +4479,95 @@ class WebRunApiTest(unittest.TestCase):
         self.assertNotIn("verify_not_configured", body)
         self.assertEqual(1, len(self.new_sessions()), self.tmux_records())
 
+    def _write_project_env_verify(self, quick=None, package=None, full=None):
+        """Setzt die Prüfvariablen neu; ``None`` entfernt die Variable.
+
+        Die ursprüngliche Testdatei wird beim Testende wiederhergestellt.
+        """
+        path = self.project / ".vibe" / "project.env"
+        original = path.read_bytes()
+        self.addCleanup(path.write_bytes, original)
+        values = {"quick": quick, "package": package, "full": full}
+        env_keys = {
+            "quick": "VERIFY_QUICK",
+            "package": "VERIFY_PACKAGE",
+            "full": "VERIFY_FULL",
+        }
+        kept = [
+            line
+            for line in original.decode("utf-8").splitlines()
+            if not any(
+                line.strip().startswith(env_key + "=")
+                for env_key in env_keys.values()
+            )
+        ]
+        for key in ("quick", "package", "full"):
+            if values[key] is not None:
+                kept.append('%s="%s"' % (env_keys[key], values[key]))
+        path.write_text("\n".join(kept) + "\n", encoding="utf-8")
+
+    def _assert_run_rejected_as_placeholder(self, expected_env_key):
+        status, body = self.request("POST", "/api/run", {"name": "proj"})
+
+        self.assertEqual(400, status, body)
+        data = json.loads(body)
+        self.assertFalse(data.get("ok"), data)
+        self.assertEqual(
+            "verify_placeholder", data.get("error", {}).get("code"), body)
+        message = str(data.get("message") or "")
+        self.assertIn(
+            "Dieser Befehl prüft nichts (Platzhalter). "
+            "Bitte einen echten Test- oder Build-Befehl eintragen.",
+            message,
+        )
+        self.assertIn(expected_env_key, message)
+        self.assertNotIn("Keine Prüfbefehle", message)
+        self.assertEqual([], self.new_sessions(),
+                         "Ein Platzhalter-Prüfbefehl startet trotzdem einen Lauf")
+
+    def test_api_run_with_placeholder_package_is_not_reported_as_unconfigured(self):
+        """Vorbedingung: ``VERIFY_PACKAGE="echo TODO"``, kein Full-Befehl.
+
+        Aktion: POST ``/api/run`` mit ``{"name": "proj"}``.
+        Erwartung: ``verify_placeholder`` (nicht ``verify_not_configured``)
+        mit der Platzhalter-Meldung für VERIFY_PACKAGE; kein Lauf startet.
+        """
+        self._write_project_env_verify(package="echo TODO")
+
+        self._assert_run_rejected_as_placeholder("VERIFY_PACKAGE")
+
+    def test_api_run_with_placeholder_full_is_rejected_despite_valid_package(self):
+        """Vorbedingung: gültiges ``VERIFY_PACKAGE``, ``VERIFY_FULL`` Platzhalter.
+
+        Aktion/Erwartung: wie oben, aber der erste Platzhalter ist
+        VERIFY_FULL — ein gültiges Paket darf den Full-Platzhalter nicht
+        als bestandene Konfiguration durchgehen lassen.
+        """
+        self._write_project_env_verify(package="true", full="echo TODO")
+
+        self._assert_run_rejected_as_placeholder("VERIFY_FULL")
+
+    def test_api_run_with_placeholder_quick_is_rejected_first(self):
+        """Vorbedingung: Quick-Platzhalter bei gültigem Paket/Full.
+
+        Erwartung: ``verify_placeholder`` für VERIFY_QUICK — die
+        Reihenfolge quick vor package vor full gilt auch beim Start.
+        """
+        self._write_project_env_verify(
+            quick="echo TODO", package="true", full="true")
+
+        self._assert_run_rejected_as_placeholder("VERIFY_QUICK")
+
+    def test_api_run_names_package_before_full_when_both_are_placeholders(self):
+        """Vorbedingung: Paket- und Full-Platzhalter, Quick gültig.
+
+        Erwartung: Die Meldung nennt zuerst VERIFY_PACKAGE.
+        """
+        self._write_project_env_verify(
+            quick="true", package="echo TODO", full="echo TODO")
+
+        self._assert_run_rejected_as_placeholder("VERIFY_PACKAGE")
+
     def _write_project_env_with_unstartable_sandbox(self):
         """Schaltet die Sandbox mit einem nichtexistierenden Werkzeug ein.
 
@@ -4538,6 +4627,14 @@ class WebRunApiTest(unittest.TestCase):
         kann sie nicht sicher erkennen) oder ein gestarteter Lauf.
         """
         self._write_project_env_without_verify("AGENT")
+        # GH-412: Die Meldung folgt der UI-Sprache; dieser Fall pinnt den
+        # deutschen Wortlaut (der englische folgt im nächsten Test).
+        status, body = self.request(
+            "POST", "/api/language", {"language": "de"})
+        self.assertEqual(200, status, body)
+        self.addCleanup(
+            lambda: self.request(
+                "POST", "/api/language", {"language": "en"}))
 
         status, body = self.request("POST", "/api/run", {"name": "proj"})
 
@@ -4549,6 +4646,52 @@ class WebRunApiTest(unittest.TestCase):
         message = str(data.get("message") or "")
         self.assertIn("Vibe-Agent", message, body)
         self.assertEqual(message, error.get("message"), body)
+        self.assertEqual([], self.new_sessions(),
+                         "Ohne Vibe-Agent wurde ein Lauf gestartet")
+
+    def test_api_run_without_vibe_agent_message_follows_the_ui_language(self):
+        """Vorbedingung: kein Vibe-Agent definiert (wie im stabilen
+        Code-Fall oben) und UI-Sprache ``en`` bzw. ``de``.
+        Aktion: ``POST /api/language`` setzen, dann ``POST /api/run``.
+        Erwartung: ``error.code`` bleibt ``vibe_agent_missing`` und
+        ``message`` == ``error.message``, aber der Text folgt der
+        UI-Sprache -- englisch ("vibe agent") in der englischen UI,
+        deutsch ("Kein Vibe-Agent") in der deutschen; es startet kein
+        Lauf. Fehlerfall heute: der deutsche Rohtext aus dem CLI-Pfad
+        wird unverändert an die englische Oberfläche durchgereicht.
+        """
+        from tests.unit.test_ui_language_consistency import foreign_hits
+
+        self.addCleanup(
+            lambda: self.request(
+                "POST", "/api/language", {"language": "en"}))
+        messages = {}
+        for lang in ("en", "de"):
+            with self.subTest(lang=lang):
+                status, body = self.request(
+                    "POST", "/api/language", {"language": lang})
+                self.assertEqual(200, status, body)
+                self._write_project_env_without_verify("AGENT")
+
+                status, body = self.request(
+                    "POST", "/api/run", {"name": "proj"})
+
+                self.assertEqual(400, status, body)
+                data = json.loads(body)
+                self.assertFalse(data.get("ok"), data)
+                error = data.get("error") or {}
+                self.assertEqual(
+                    "vibe_agent_missing", error.get("code"), body)
+                message = str(data.get("message") or "")
+                self.assertEqual(message, error.get("message"), body)
+                messages[lang] = message
+                self.assertEqual(
+                    [], foreign_hits(lang, message),
+                    "Meldung in %s-UI enthält fremdsprachigen Text: %r"
+                    % (lang, message))
+        self.assertNotEqual(messages["en"], messages["de"])
+        self.assertIn("vibe agent", messages["en"].lower())
+        self.assertIn("Kein Vibe-Agent", messages["de"])
         self.assertEqual([], self.new_sessions(),
                          "Ohne Vibe-Agent wurde ein Lauf gestartet")
 

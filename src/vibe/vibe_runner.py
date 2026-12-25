@@ -234,6 +234,9 @@ class RunSummary:
     integration_rc: int = 0
     verify_output: str = ""
     verify_rc: int = 0
+    # GH-421: Abschlussprüfung fehlgeschlagen, Arbeit aber bereits integriert.
+    # Steuert den Abschlussbericht, ohne einen neuen Laufzustand zu erfinden.
+    verify_failed: bool = False
     run_mode: str = ""
 
     continue_pending: str = ""
@@ -1689,6 +1692,7 @@ def run_agent_in(config, state, summary, directory, prompt, title=None):
                 os.path.join(config.bin_dir, "vibe_keys.py"),
                 "sync",
                 "--reset",
+                "--keep-store",
                 "--state",
                 config.state_dir,
                 "--harness",
@@ -3093,21 +3097,31 @@ def report(config, summary):
             open_filtered = (open_filtered + ", " + identifier) if open_filtered else identifier
     open_filtered = open_filtered or "keine"
     lines = ["=== Abschlussbericht ==="]
-    if not summary.closed:
+    def closed_entry_line(prefix, entry):
+        if entry.pr_url:
+            return (
+                "%s%s — Branch %s, Commit %s, Merge-Request %s"
+                % (prefix, entry.package_id, entry.branch, entry.commit, entry.pr_url)
+            )
+        return (
+            "%s%s — Branch %s, Commit %s, Merge-Request: "
+            "keine (GitHub nicht aktiv oder kein origin)"
+            % (prefix, entry.package_id, entry.branch, entry.commit)
+        )
+    if summary.verify_failed:
+        # GH-421: Die Arbeit ist gemergt, nur die Abschlussprüfung fehlt. Die
+        # Erfolgszeile „Geschlossen:“ würde den falschen Zustand behaupten.
+        lines.append(
+            "Prüfung fehlgeschlagen (Exit-Code %s) — Arbeit integriert."
+            % summary.verify_rc
+        )
+        for entry in summary.closed:
+            lines.append(closed_entry_line("Arbeit integriert: ", entry))
+    elif not summary.closed:
         lines.append("Geschlossen: keine")
     else:
         for entry in summary.closed:
-            if entry.pr_url:
-                lines.append(
-                    "Geschlossen: %s — Branch %s, Commit %s, Merge-Request %s"
-                    % (entry.package_id, entry.branch, entry.commit, entry.pr_url)
-                )
-            else:
-                lines.append(
-                    "Geschlossen: %s — Branch %s, Commit %s, Merge-Request: "
-                    "keine (GitHub nicht aktiv oder kein origin)"
-                    % (entry.package_id, entry.branch, entry.commit)
-                )
+            lines.append(closed_entry_line("Geschlossen: ", entry))
     if not summary.blocked:
         lines.append("Blockiert: keine")
     else:
@@ -4902,19 +4916,48 @@ def _main(argv):
             _write_raw("\a")
             tee(config, "FERTIG: Abnahme bestanden. Jetzt selbst auf dem Zielgerät prüfen.")
             return 0
+        # GH-421: Die Arbeit ist gemergt, nur die Abschlussprüfung fehlte.
+        # Jedes geschlossene Paket wird deshalb VOR dem Bericht als blockiert
+        # vermerkt (Ticket bleibt erhalten, nicht done, Worktree bleibt für
+        # die Diagnose), damit Übersicht und Ausgabe denselben Stand zeigen.
+        verify_failed_reason = (
+            "Abschlussprüfung fehlgeschlagen (Exit-Code %s) — Arbeit ist "
+            "integriert; VERIFY_FULL prüfen und den Lauf wiederholen."
+            % summary.verify_rc
+        )
+        for state in summary.closed_states:
+            _run_logged(
+                config,
+                _python(
+                    config.bin_dir,
+                    config.packages_py,
+                    "mark-blocked",
+                    "--project",
+                    config.project,
+                    "--id",
+                    state.package_id,
+                    "--note",
+                    verify_failed_reason,
+                ),
+            )
+            record_block(summary, state.package_id, verify_failed_reason)
+        summary.verify_failed = True
+        verify_detail = (
+            "Abschlussprüfung fehlgeschlagen (Exit-Code %s): %s"
+            % (summary.verify_rc, _first_line(summary.verify_output).strip())
+        )[:300]
         report(config, summary)
         register_finish(
             config,
             summary.verify_rc,
             "failed",
-            error_class=summary.error_class,
-            error_detail=summary.error_detail,
+            error_class="verify",
+            error_detail=verify_detail,
         )
         tee(
             config,
-            "Noch Lücken (oder Durchgangsgrenze erreicht), Prüfung Exit-Code %s. "
-            "Blockierte/übersprungene Punkte in der Ticketübersicht (Dashboard) "
-            "prüfen." % summary.verify_rc,
+            "Prüfung fehlgeschlagen (Exit-Code %s) — Arbeit ist integriert. "
+            "VERIFY_FULL prüfen und den Lauf wiederholen." % summary.verify_rc,
         )
         return summary.verify_rc
     except SystemExit as exc:

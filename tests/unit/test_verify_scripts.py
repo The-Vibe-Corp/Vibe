@@ -52,11 +52,46 @@ class StatusTest(unittest.TestCase):
         self.assertEqual("valid", vibe_verify_scripts.status("pytest -q"))
 
     def test_validate_rejects_empty_and_todo(self):
-        self.assertIsNotNone(vibe_verify_scripts.validate(""))
-        self.assertIsNotNone(vibe_verify_scripts.validate("  "))
-        self.assertIsNotNone(vibe_verify_scripts.validate("echo TODO"))
+        self.assertEqual(
+            "Der Prüfbefehl darf nicht leer sein.",
+            vibe_verify_scripts.validate(""),
+        )
+        self.assertEqual(
+            "Der Prüfbefehl darf nicht leer sein.",
+            vibe_verify_scripts.validate("  "),
+        )
+        self.assertEqual(
+            "Dieser Befehl prüft nichts (Platzhalter). "
+            "Bitte einen echten Test- oder Build-Befehl eintragen.",
+            vibe_verify_scripts.validate("echo TODO"),
+        )
         self.assertIsNone(vibe_verify_scripts.validate("npm run todo:check"))
         self.assertIsNone(vibe_verify_scripts.validate("pytest -q"))
+
+    def test_placeholder_detection_is_case_sensitive_and_ignores_empty(self):
+        self.assertTrue(vibe_verify_scripts.is_placeholder("echo TODO"))
+        self.assertTrue(vibe_verify_scripts.is_placeholder("  echo TODO  "))
+        self.assertFalse(vibe_verify_scripts.is_placeholder(""))
+        self.assertFalse(vibe_verify_scripts.is_placeholder("   "))
+        # Groß-/Kleinschreibung zählt: Nur das exakte "TODO" ist ein Platzhalter;
+        # ein No-op wie "true" bleibt ein (aus anderen Gründen) gültiger Befehl.
+        self.assertFalse(vibe_verify_scripts.is_placeholder("npm run todo:check"))
+        self.assertFalse(vibe_verify_scripts.is_placeholder("true"))
+        self.assertFalse(vibe_verify_scripts.is_placeholder("pytest -q"))
+
+    def test_placeholder_keys_follow_script_key_order(self):
+        scripts = {"full": "echo TODO", "package": "make", "quick": "echo TODO"}
+        self.assertEqual(
+            ["quick", "full"],
+            vibe_verify_scripts.placeholder_keys(scripts),
+        )
+        self.assertEqual(
+            [],
+            vibe_verify_scripts.placeholder_keys(
+                {"quick": "npm run todo:check", "package": "", "full": "make"}
+            ),
+        )
+        self.assertEqual([], vibe_verify_scripts.placeholder_keys({}))
 
     def test_normalize_joins_multiline_values(self):
         self.assertEqual(
@@ -155,21 +190,52 @@ class ViewAndSaveTest(ProjectFixture):
         view = vibe_verify_scripts.view(self.project)
         self.assertTrue(view["warning"])
         self.assertFalse(view["package_ok"])
+        self.assertEqual(["package"], view["placeholders"])
         self.assertEqual("valid", view["scripts"]["quick"]["status"])
         self.assertEqual("todo", view["scripts"]["package"]["status"])
         self.assertEqual("missing", view["scripts"]["full"]["status"])
         self.assertEqual("VERIFY_QUICK", view["scripts"]["quick"]["key"])
 
+    def test_view_lists_placeholders_in_script_key_order(self):
+        self.env_path.write_text(
+            "TYPE=web\n"
+            'VERIFY_QUICK="echo TODO"\n'
+            'VERIFY_PACKAGE="npm run build"\n'
+            'VERIFY_FULL="echo TODO"\n',
+            encoding="utf-8",
+        )
+        view = vibe_verify_scripts.view(self.project)
+        self.assertEqual(["quick", "full"], view["placeholders"])
+        self.assertTrue(view["warning"])
+        self.assertFalse(view["package_ok"])
+
+    def test_view_warns_when_full_is_a_placeholder_despite_valid_package(self):
+        # Kernfall: Ein gültiges VERIFY_PACKAGE darf einen Full-Platzhalter
+        # nicht verdecken.
+        self.env_path.write_text(
+            "TYPE=web\n"
+            'VERIFY_QUICK="npm test"\n'
+            'VERIFY_PACKAGE="npm run build"\n'
+            'VERIFY_FULL="echo TODO"\n',
+            encoding="utf-8",
+        )
+        view = vibe_verify_scripts.view(self.project)
+        self.assertEqual(["full"], view["placeholders"])
+        self.assertTrue(view["warning"])
+        self.assertFalse(view["package_ok"])
+
     def test_saving_valid_package_clears_the_warning(self):
         view = vibe_verify_scripts.save_script(self.project, "package", "npm run build")
         self.assertFalse(view["warning"])
         self.assertTrue(view["package_ok"])
+        self.assertEqual([], view["placeholders"])
         self.assertEqual("valid", view["scripts"]["package"]["status"])
 
     def test_saving_valid_full_clears_the_warning_when_package_is_empty(self):
         self.env_path.write_text("TYPE=web\n", encoding="utf-8")
         view = vibe_verify_scripts.save_script(self.project, "full", "bash scripts/ci.sh")
         self.assertFalse(view["warning"])
+        self.assertEqual([], view["placeholders"])
         self.assertTrue(view["scripts"]["full"]["status"] == "valid")
 
     def test_todo_package_still_shadows_full_like_the_gate(self):
@@ -178,14 +244,18 @@ class ViewAndSaveTest(ProjectFixture):
         view = vibe_verify_scripts.save_script(self.project, "full", "bash scripts/ci.sh")
         self.assertTrue(view["warning"])
         self.assertFalse(view["package_ok"])
+        self.assertEqual(["package"], view["placeholders"])
 
     def test_package_check_matches_the_gate_fallback(self):
         cases = [
             ({"package": "", "full": ""}, False),
             ({"package": "echo TODO", "full": "make"}, False),
             ({"package": "", "full": "make"}, True),
-            ({"package": "make", "full": "echo TODO"}, True),
-            ({"package": " ", "full": "make"}, False),
+            ({"package": "make", "full": "echo TODO"}, False),
+            ({"package": "npm run todo:check", "full": "echo TODO"}, False),
+            # Ein nur aus Leerzeichen bestehendes Paket zählt als nicht
+            # gesetzt; der gültige Full-Befehl trägt die Paketprüfung.
+            ({"package": " ", "full": "make"}, True),
             ({"package": "npm run todo:check", "full": ""}, True),
         ]
         for scripts, expected in cases:

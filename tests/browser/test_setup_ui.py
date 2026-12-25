@@ -45,6 +45,33 @@ FAKE_VERSION = "2.1.4"
 TESTED_VERSION = "2.1.4"
 UNTESTED_VERSION = "2.6.0"
 UNTESTED_HINT_DE = "ungeprüfte Version (geprüft: 2.1.4)"
+# Erklärtext zur ungeprüften Version (DE/EN): je ein Muster für „nicht
+# gegen diese Vibe-Version getestet“, „kann funktionieren, aber nicht
+# garantiert“ und die Empfehlung zur getesteten Version. Die Muster sind
+# bewusst Wortlaut-tolerante Teilbedingungen, keine exakten Sätze.
+UNTESTED_NOT_TESTED_DE = (
+    r"(?i)nicht gegen (?:diese|die) Vibe-Version getestet"
+    r"|nicht gegen Vibe getestet")
+UNTESTED_MAY_WORK_DE = (
+    r"(?i)kann funktionieren[^.]{0,80}nicht garantiert"
+    r"|funktionieren, aber nicht garantiert")
+UNTESTED_RECOMMEND_DE = (
+    r"(?i)(?:getestete|geprüfte) Version[^.]{0,100}(?:verwenden|nutzen|empfohlen)"
+    r"|wenn Probleme[^.]{0,80}(?:getestete|geprüfte) Version"
+    r"|Probleme[^.]{0,60}(?:getestete|geprüfte) Version[^.]{0,60}(?:verwenden|nutzen)")
+UNTESTED_NOT_TESTED_EN = (
+    r"(?i)not tested against (?:this|the) Vibe version"
+    r"|not tested with this Vibe version")
+UNTESTED_MAY_WORK_EN = (
+    r"(?i)may work[^.]{0,80}not guaranteed"
+    r"|works?[^.]{0,40}not guaranteed")
+UNTESTED_RECOMMEND_EN = (
+    r"(?i)use the tested version[^.]{0,80}(?:if|when)"
+    r"|tested version[^.]{0,80}(?:recommended|if you run into|if problems)"
+    r"|recommend[^.]{0,60}tested version")
+# Dauerhinweis während der npm-Installation (nur im Busy-Zustand sichtbar).
+INSTALL_DURATION_DE_RE = r"(?i)1\s*[–-]\s*3\s*Minuten"
+INSTALL_DURATION_EN_RE = r"(?i)1\s*[–-]\s*3\s*minutes"
 
 # Die Attrappe ist ab Startup im PATH, liefert aber nur dann eine Version,
 # wenn der Marker existiert. So kann derselbe Server both Zustände
@@ -54,9 +81,11 @@ UNTESTED_HINT_DE = "ungeprüfte Version (geprüft: 2.1.4)"
 # ``VIBE_FAKE_MODELS_FAIL`` lässt die Modellliste scheitern (leere Liste) und
 # ``VIBE_FAKE_MODELS_EXTRA`` ergänzt ein Modell, um einen frischen Nachlade-
 # stand von einer hängengebliebenen Liste zu unterscheiden. Die Marker
-# ``VIBE_FAKE_RUN_REJECTED`` (401/auth) und ``VIBE_FAKE_RUN_NETWORK``
-# (Netzfehler, Exit 124) steuern den ``run``-Zweig der Schlüsselprüfung;
-# ihre Argumente landen zeilenweise in ``$VIBE_FAKE_RUN_LOG``.
+# ``VIBE_FAKE_RUN_REJECTED`` (401/auth), ``VIBE_FAKE_RUN_NETWORK``
+# (Netzfehler, Exit 124) und ``VIBE_FAKE_RUN_SUBSCRIPTION``
+# („Your OpenCode Go subscription has ended.“, Exit 1) steuern den
+# ``run``-Zweig der Schlüssel- und Modellprüfung; ihre Argumente landen
+# zeilenweise in ``$VIBE_FAKE_RUN_LOG``.
 FAKE_OPENCODE = """#!/usr/bin/env bash
 if [ -z "${VIBE_FAKE_OPENCODE_READY:-}" ] || [ ! -f "$VIBE_FAKE_OPENCODE_READY" ]; then
   exit 127
@@ -70,13 +99,68 @@ if [ "$1" = "--version" ]; then
   exit 0
 fi
 if [ "$1" = "auth" ]; then
+  # GH-419: zustandsbehafteter Credential-Store wie in der API-Attrappe.
+  # Zeilen <integrationID>|<credentialID>|<label> in opencode.store.tsv
+  # neben dem Auth-Marker. Der Marker meldet zusaetzlich einen
+  # OAuth-Eintrag fuer "opencode" (Label oauth: Vibe-Cleanups loeschen
+  # ihn nicht). Der Import liest das JSON von stdin und speichert das
+  # Geheimnis nie; liegt der Import-Fehler-Marker, scheitert er.
+  store_file="$(dirname "${VIBE_FAKE_AUTH_READY:-${VIBE_FAKE_OPENCODE_READY:-.}}")/opencode.store.tsv"
+  if [ "$2" = "import" ]; then
+    case " $* " in
+      *" --help "*)
+        printf 'import credentials exported by auth export\\n'
+        exit 0 ;;
+    esac
+    data=$(cat)
+    if [ -n "${VIBE_FAKE_AUTH_IMPORT_FAIL:-}" ] && [ -f "$VIBE_FAKE_AUTH_IMPORT_FAIL" ]; then
+      printf 'import failed\\n' >&2
+      exit 1
+    fi
+    integ=$(printf '%s' "$data" | sed -n 's/.*"integrationID"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' | head -n 1)
+    cred=$(printf '%s' "$data" | sed -n 's/.*"id"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' | head -n 1)
+    label=$(printf '%s' "$data" | sed -n 's/.*"label"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' | head -n 1)
+    if [ -n "$integ" ] && [ -n "$cred" ] && ! grep -q "^$integ|$cred|" "$store_file" 2>/dev/null; then
+      printf '%s|%s|%s\\n' "$integ" "$cred" "${label:-vibe}" >> "$store_file"
+    fi
+    printf 'imported\\n'
+    exit 0
+  fi
+  if [ "$2" = "logout" ]; then
+    if [ -f "$store_file" ]; then
+      grep -v "^$4|$5|" "$store_file" > "$store_file.tmp" || true
+      mv "$store_file.tmp" "$store_file"
+    fi
+    printf 'removed\\n'
+    exit 0
+  fi
   if [ -n "${VIBE_FAKE_AUTH_DELAY:-}" ] && [ -f "$VIBE_FAKE_AUTH_DELAY" ]; then
     sleep "$(cat "$VIBE_FAKE_AUTH_DELAY")"
   fi
+  marker_entry=""
   if [ -n "${VIBE_FAKE_AUTH_READY:-}" ] && [ -f "$VIBE_FAKE_AUTH_READY" ]; then
-    printf '[{"provider":"opencode"}]\\n'
+    marker_entry='{"id":"opencode","name":"opencode","connections":[{"type":"oauth","id":"cred-fake-auth-marker","label":"oauth","method":"oauth"}]}'
+  fi
+  extra_entry=""
+  if [ -n "${VIBE_FAKE_AUTH_READY:-}" ] && [ -f "$VIBE_FAKE_AUTH_READY" ] && [ -n "${VIBE_FAKE_AUTH_EXTRA:-}" ] && [ -f "$VIBE_FAKE_AUTH_EXTRA" ]; then
+    extra_entry='{"id":"openai","name":"openai","connections":[{"type":"credential","id":"cred-fake-auth-extra","label":"key","method":"key"}]}'
+  fi
+  if [ ! -s "$store_file" ]; then
+    if [ -n "$marker_entry" ] && [ -n "$extra_entry" ]; then
+      printf '[%s,%s]\\n' "$marker_entry" "$extra_entry"
+    elif [ -n "$marker_entry" ]; then printf '[%s]\\n' "$marker_entry"
+    elif [ -n "$extra_entry" ]; then printf '[%s]\\n' "$extra_entry"
+    else printf '[]\\n'
+    fi
+    exit 0
+  fi
+  rows=$(awk -F'|' 'BEGIN { printf "[" } { printf "%s{\\"id\\":\\"%s\\",\\"name\\":\\"%s\\",\\"connections\\":[{\\"type\\":\\"credential\\",\\"id\\":\\"%s\\",\\"label\\":\\"%s\\",\\"method\\":\\"key\\"}]}", (NR > 1 ? "," : ""), $1, $1, $2, $3 } END { print "]" }' "$store_file")
+  if [ -n "$marker_entry" ] && [ -n "$extra_entry" ]; then
+    printf '[%s,%s,%s\\n' "$marker_entry" "$extra_entry" "${rows#[}"
+  elif [ -n "$marker_entry" ]; then
+    printf '[%s,%s\\n' "$marker_entry" "${rows#[}"
   else
-    printf '[]\\n'
+    printf '%s\\n' "$rows"
   fi
   exit 0
 fi
@@ -106,6 +190,10 @@ if [ "$1" = "run" ]; then
     printf 'network error: connection failed\\n' >&2
     exit 124
   fi
+  if [ -n "${VIBE_FAKE_RUN_SUBSCRIPTION:-}" ] && [ -f "$VIBE_FAKE_RUN_SUBSCRIPTION" ]; then
+    printf 'Your OpenCode Go subscription has ended.\\n' >&2
+    exit 1
+  fi
   printf 'OK\\n'
   exit 0
 fi
@@ -131,6 +219,28 @@ install_fake_opencode() {
 if [ -n "${VIBE_FAKE_NPM_LOG:-}" ]; then
   printf '%s\\n' "$*" >> "$VIBE_FAKE_NPM_LOG"
 fi
+# Nur echte Installationsläufe erzeugen das Programm. Eine lesende Abfrage
+# (z. B. "npm config get prefix" für den Prefix-Check) darf den
+# Bereitschaftsmarker nicht auslösen, sonst kippt Zustand A der Oberfläche
+# schon vor dem Install-Klick nach D.
+if [ "$1" != "install" ]; then
+  printf '\\n'
+  exit 0
+fi
+if [ -n "${VIBE_FAKE_NPM_DELAY:-}" ] && [ -f "$VIBE_FAKE_NPM_DELAY" ]; then
+  sleep "$(cat "$VIBE_FAKE_NPM_DELAY")"
+fi
+# Eine gepinnte Spezifikation (@opencode/cli@<version>) meldet der Attrappe
+# die Version, damit die Probe nach der Installation diese Version sieht.
+for arg in "$@"; do
+  case "$arg" in
+    *@opencode/cli@*)
+      if [ -n "${VIBE_FAKE_OPENCODE_VERSION_FILE:-}" ]; then
+        printf '%s\\n' "${arg##*@}" > "$VIBE_FAKE_OPENCODE_VERSION_FILE"
+      fi
+      ;;
+  esac
+done
 if [ -n "${VIBE_FAKE_NPM_FAIL:-}" ] && [ -f "$VIBE_FAKE_NPM_FAIL" ]; then
   for arg in "$@"; do
     if [ "$arg" = "--prefix" ]; then
@@ -221,6 +331,13 @@ class SetupUIBase(unittest.TestCase):
         "button:has-text('Local')",
         "button:has-text('.local')",
     )
+    # Aktion „getestete Version installieren“ (nur bei abweichender
+    # installierter Version sichtbar; die Beschriftung nennt die Version).
+    INSTALL_TESTED = (
+        "[data-nv-opencode-install-tested]",
+        "[role='tabpanel'] button:has-text('Getestete Version installieren')",
+        "[role='tabpanel'] button:has-text('Install tested version')",
+    )
 
     @classmethod
     def setUpClass(cls):
@@ -254,14 +371,19 @@ class SetupUIBase(unittest.TestCase):
         cls.ready_marker = cls.root / "opencode.ready"
         cls.version_file = cls.root / "opencode.version"
         cls.auth_marker = cls.root / "opencode.auth"
+        cls.auth_extra_marker = cls.root / "opencode.auth.extra"
+        cls.import_fail_marker = cls.root / "opencode.import.fail"
+        cls.store_file = cls.root / "opencode.store.tsv"
         cls.run_log = cls.root / "opencode.run.log"
         cls.run_rejected_marker = cls.root / "opencode.run.rejected"
         cls.run_network_marker = cls.root / "opencode.run.network"
+        cls.run_subscription_marker = cls.root / "opencode.run.subscription"
         cls.auth_delay_marker = cls.root / "opencode.auth.delay"
         cls.models_delay_marker = cls.root / "opencode.models.delay"
         cls.models_fail_marker = cls.root / "opencode.models.fail"
         cls.models_extra_marker = cls.root / "opencode.models.extra"
         cls.npm_fail_marker = cls.root / "npm.fail"
+        cls.npm_delay_marker = cls.root / "npm.delay"
         cls.npm_log = cls.root / "npm.argv.log"
 
         cls.port = free_port()
@@ -295,6 +417,8 @@ class SetupUIBase(unittest.TestCase):
             "VIBE_FAKE_OPENCODE_READY": str(cls.ready_marker),
             "VIBE_FAKE_OPENCODE_VERSION_FILE": str(cls.version_file),
             "VIBE_FAKE_AUTH_READY": str(cls.auth_marker),
+            "VIBE_FAKE_AUTH_EXTRA": str(cls.auth_extra_marker),
+            "VIBE_FAKE_AUTH_IMPORT_FAIL": str(cls.import_fail_marker),
             "VIBE_FAKE_AUTH_DELAY": str(cls.auth_delay_marker),
             "VIBE_FAKE_MODELS_DELAY": str(cls.models_delay_marker),
             "VIBE_FAKE_MODELS_FAIL": str(cls.models_fail_marker),
@@ -302,7 +426,9 @@ class SetupUIBase(unittest.TestCase):
             "VIBE_FAKE_RUN_LOG": str(cls.run_log),
             "VIBE_FAKE_RUN_REJECTED": str(cls.run_rejected_marker),
             "VIBE_FAKE_RUN_NETWORK": str(cls.run_network_marker),
+            "VIBE_FAKE_RUN_SUBSCRIPTION": str(cls.run_subscription_marker),
             "VIBE_FAKE_NPM_FAIL": str(cls.npm_fail_marker),
+            "VIBE_FAKE_NPM_DELAY": str(cls.npm_delay_marker),
             "VIBE_FAKE_NPM_LOG": str(cls.npm_log),
             "VIBE_FAKE_OPENCODE_TEMPLATE": str(cls.root / "opencode.template"),
             "VIBE_FAKE_OPENCODE_BIN": str(cls.fake_binary),
@@ -371,19 +497,28 @@ class SetupUIBase(unittest.TestCase):
         self.ready_marker.unlink(missing_ok=True)
         self.version_file.unlink(missing_ok=True)
         self.auth_marker.unlink(missing_ok=True)
+        self.import_fail_marker.unlink(missing_ok=True)
+        self.store_file.unlink(missing_ok=True)
         self.auth_delay_marker.unlink(missing_ok=True)
         self.models_delay_marker.unlink(missing_ok=True)
         self.models_fail_marker.unlink(missing_ok=True)
         self.models_extra_marker.unlink(missing_ok=True)
         self.npm_fail_marker.unlink(missing_ok=True)
+        self.npm_delay_marker.unlink(missing_ok=True)
         self.npm_log.unlink(missing_ok=True)
         self.run_log.unlink(missing_ok=True)
         self.run_rejected_marker.unlink(missing_ok=True)
         self.run_network_marker.unlink(missing_ok=True)
         (self.state_dir / "keys.json").unlink(missing_ok=True)
         (self.state_dir / "key_check.json").unlink(missing_ok=True)
+        (self.state_dir / "provider_check.json").unlink(missing_ok=True)
+        (self.state_dir / "model_check.json").unlink(missing_ok=True)
+        (self.state_dir / "models-cache.json").unlink(missing_ok=True)
+        self.auth_extra_marker.unlink(missing_ok=True)
+        self.run_subscription_marker.unlink(missing_ok=True)
         (self.state_dir / "vault.key").unlink(missing_ok=True)
         (self.state_dir / "teams.json").unlink(missing_ok=True)
+        (self.state_dir / "models-cache.json").unlink(missing_ok=True)
         self.project_dir = self.root / "setupproj"
         if self.project_dir.exists():
             shutil.rmtree(self.project_dir)
@@ -1218,6 +1353,162 @@ class OpencodeStepUITest(SetupUIBase):
             "Die Testanfrage startete ohne bestätigte Zustimmung")
         self.assert_no_page_errors()
 
+    def _assert_no_test_consent_dialog(self):
+        dialog = self.page.locator("[data-nv-opencode-consent='test']")
+        self.assertTrue(
+            dialog.count() == 0 or not dialog.first.is_visible(),
+            "Der Zustimmungsdialog zur Testanfrage ist offen, obwohl kein "
+            "nutzbarer Modellaufruf möglich ist")
+
+    def _feedback_text(self, fragment):
+        node = self.page.locator(
+            ".nv-opencode-feedback:has-text('%s')" % fragment)
+        return node.count() > 0 and node.first.is_visible()
+
+    def test_test_request_consent_stays_closed_without_a_selected_model(self):
+        """GH-419: Kein gewähltes Modell → kein Zustimmungsdialog (DE).
+
+        Vorbedingung: OpenCode bereit und verbunden (Marker), aber kein
+        Modell gewählt (Zustand F ohne Modellwahl). Aktion: „Testanfrage
+        senden“. Erwartung: Der Dialog öffnet sich nicht, der Grund
+        „Kein Modell gewählt.“ erscheint in der Rückmeldung, und es läuft
+        kein Modellaufruf. Fehlerfall: Dialog ohne nutzbares Modell.
+        """
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.auth_marker.write_text("ready", encoding="utf-8")
+        self.post_language("de")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "F"
+            and self.opencode_state().get("model", {}).get("selected") == "",
+            message="Zustand F ohne Modellwahl wurde nicht erreicht")
+
+        self.find(*self.TEST_REQUEST).click()
+
+        self.wait_until(
+            lambda: self._feedback_text("Kein Modell gewählt."),
+            message="Der Grund für die blockierte Testanfrage fehlt")
+        self._assert_no_test_consent_dialog()
+        self.assertFalse(self.run_log.exists(),
+                         "Die Testanfrage lief ohne gewähltes Modell")
+        self.assert_no_page_errors()
+
+    def test_test_request_consent_stays_closed_when_provider_not_connected(self):
+        """GH-419: Modell eines fremden Anbieters → kein Dialog (DE).
+
+        Vorbedingung: ``opencode`` ist verbunden (Zustand F), aber das
+        gewählte Modell gehört zu ``openai``. Aktion: „Testanfrage
+        senden“. Erwartung: kein Dialog, die Rückmeldung nennt
+        „Anbieter ist nicht verbunden.“, kein Modellaufruf.
+        """
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.auth_marker.write_text("ready", encoding="utf-8")
+        coder = (self.root / "home" / ".config" / "opencode" / "agents"
+                 / "coder.md")
+        coder.write_text(
+            coder.read_text(encoding="utf-8").replace(
+                "model: -", "model: " + OC_FOREIGN_MODEL),
+            encoding="utf-8")
+        self.post_language("de")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "F"
+            and self.opencode_state().get("model", {}).get("selected")
+            == OC_FOREIGN_MODEL,
+            message="F mit fremdem Wahlmodell wurde nicht erreicht")
+
+        self.find(*self.TEST_REQUEST).click()
+
+        self.wait_until(
+            lambda: self._feedback_text("Anbieter ist nicht verbunden."),
+            message="Der Grund für die blockierte Testanfrage fehlt")
+        self._assert_no_test_consent_dialog()
+        self.assertFalse(self.run_log.exists(),
+                         "Die Testanfrage lief ohne verbundenen Anbieter")
+        self.assert_no_page_errors()
+
+    def test_failed_add_and_select_sync_shows_warning_in_de(self):
+        """GH-419: Fehlgeschlagener Store-Sync wird sichtbar gewarnt (DE).
+
+        Vorbedingung: Der Attrappen-Import scheitert (Marker). Aktion:
+        Schlüssel speichern, danach einen zweiten Schlüssel über die API
+        anlegen (Import wieder ok) und im Tresor den ersten Eintrag bei
+        erneutem Importfehler auswählen. Erwartung: Beide Male steht die
+        Warnung mit „fehlgeschlagen“ im Panel, das Geheimnis nie.
+        Fehlerfall: Stilles „gespeichert“, obwohl OpenCode den Schlüssel
+        nicht kennt.
+        """
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.import_fail_marker.write_text("fail", encoding="utf-8")
+        self.post_language("de")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "D",
+            message="Zustand D wurde nicht erreicht")
+        secret = "sk-" + "SYNC" + "Fail" + "Key4321"
+        self.find(*self.SECRET_INPUT).fill(secret)
+        self.find(*self.SAVE_KEY).click()
+        warning = self.page.locator("[data-nv-opencode-sync-warning]")
+        self.wait_until(
+            lambda: warning.is_visible() and "fehlgeschlagen" in (
+                warning.first.inner_text() or ""),
+            message="Die Sync-Warnung nach add_key fehlt")
+        self.assertNotIn(secret, self.panel_text())
+
+        # Zweiter Eintrag über die API (Import jetzt erfolgreich).
+        self.import_fail_marker.unlink(missing_ok=True)
+        status, body = self.request(
+            "POST", "/api/setup/opencode",
+            {"action": "add_key", "provider": "opencode",
+             "secret": "sk-" + "SECO" + "ndKe" + "y98765"},
+            self.token)
+        self.assertEqual(200, status, body)
+        answer = json.loads(body)
+        self.assertEqual({"ok": True}, {"ok": answer.get("sync", {}).get("ok")},
+                         "Der zweite add_key-Sync meldet keinen Erfolg: " + body)
+        self.wait_until(
+            lambda: (self.opencode_state().get("vault", {}).get("selected") or {})
+            .get("name") == "opencode-2",
+            message="Der zweite Eintrag wurde nicht ausgewählt")
+
+        # Jetzt den ersten Eintrag bei erneutem Importfehler auswählen.
+        self.import_fail_marker.write_text("fail", encoding="utf-8")
+        select_first = self.page.locator(
+            "[data-nv-opencode-select-key='opencode']")
+        self.wait_until(
+            lambda: select_first.is_visible() and select_first.is_enabled(),
+            message="Die Auswahl des ersten Eintrags ist nicht erreichbar")
+        select_first.click()
+        self.wait_until(
+            lambda: warning.is_visible() and "fehlgeschlagen" in (
+                warning.first.inner_text() or ""),
+            message="Die Sync-Warnung nach select_key fehlt")
+        self.assert_no_page_errors()
+
+    def test_failed_add_sync_shows_warning_in_en(self):
+        """GH-419: Fehlgeschlagener Store-Sync wird sichtbar gewarnt (EN)."""
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.import_fail_marker.write_text("fail", encoding="utf-8")
+        self.post_language("en")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "D",
+            message="State D was not reached")
+        secret = "sk-" + "SYNC" + "Fail" + "Key4321"
+        self.find(*self.SECRET_INPUT).fill(secret)
+        self.find(*self.SAVE_KEY).click()
+        warning = self.page.locator("[data-nv-opencode-sync-warning]")
+        self.wait_until(
+            lambda: warning.is_visible() and "failed" in (
+                warning.first.inner_text() or ""),
+            message="The sync warning after add_key is missing")
+        self.assertNotIn(secret, self.panel_text())
+        self.assert_no_page_errors()
+
     def test_deviating_version_shows_untested_hint_and_warn_without_blocking(self):
         """Vorbedingung: Attrappe meldet 2.6.0 (!= geprüft 2.1.4), DE, verbunden.
 
@@ -1225,8 +1516,12 @@ class OpencodeStepUITest(SetupUIBase):
         „ungeprüfte Version (geprüft: 2.1.4)“ und die Version 2.6.0, der
         Installiert-Punkt ist ``warn`` statt grün, und der Schritt bleibt
         nutzbar: API-Zustand F wie bei der geprüften Version, Wechsel zum
-        nächsten Schritt möglich. Fehlerfall: 2.6.0 erscheint grün als OK
-        (der gemeldete Fehler) oder der Hinweis sperrt den Schritt.
+        nächsten Schritt möglich. Zusätzlich erklärt ein kurzer Text, was
+        „ungeprüft“ praktisch bedeutet (nicht gegen diese Vibe-Version
+        getestet, kann funktionieren, aber nicht garantiert) und empfiehlt
+        die getestete Version bei Problemen. Fehlerfall: 2.6.0 erscheint
+        grün als OK (der gemeldete Fehler), der Hinweis sperrt den Schritt
+        oder die Abweichung steht ohne Erklärung im Panel.
         """
         self.version_file.write_text(UNTESTED_VERSION + "\n", encoding="utf-8")
         self.ready_marker.write_text("ready", encoding="utf-8")
@@ -1249,6 +1544,9 @@ class OpencodeStepUITest(SetupUIBase):
         text = self.panel_text()
         self.assertIn(UNTESTED_VERSION, text)
         self.assertIn(UNTESTED_HINT_DE, text)
+        self.assertRegex(text, UNTESTED_NOT_TESTED_DE)
+        self.assertRegex(text, UNTESTED_MAY_WORK_DE)
+        self.assertRegex(text, UNTESTED_RECOMMEND_DE)
         self.assertEqual("warn", self.installed_status_state())
         state = self.opencode_state()
         self.assertEqual("F", state["state"],
@@ -1287,6 +1585,14 @@ class OpencodeStepUITest(SetupUIBase):
         self.assertIn(TESTED_VERSION, text)
         self.assertNotIn(UNTESTED_HINT_DE, text)
         self.assertNotIn("ungeprüfte Version", text)
+        self.assertNotRegex(text, UNTESTED_NOT_TESTED_DE)
+        self.assertNotRegex(text, UNTESTED_RECOMMEND_DE)
+        self.assertEqual(
+            0, self.page.locator(
+                "[data-nv-opencode-install-tested]").count(),
+            "Bei der getesteten Version darf es keine Aktion „getestete "
+            "Version installieren“ geben")
+        self.assertNotIn("Getestete Version installieren", text)
         self.assertEqual("ok", self.installed_status_state())
         state = self.opencode_state()
         self.assertEqual("F", state["state"],
@@ -1319,11 +1625,249 @@ class OpencodeStepUITest(SetupUIBase):
         text = self.panel_text()
         self.assertNotIn(UNTESTED_HINT_DE, text)
         self.assertNotIn("ungeprüfte Version", text)
+        self.assertNotRegex(text, UNTESTED_NOT_TESTED_DE)
+        self.assertEqual(
+            0, self.page.locator(
+                "[data-nv-opencode-install-tested]").count(),
+            "Bei unbekannter Version darf es keine Aktion „getestete "
+            "Version installieren“ geben")
         state = self.opencode_state()
         self.assertEqual("B", state["state"],
                          json.dumps(state, ensure_ascii=False))
         self.assertEqual(TESTED_VERSION, state["opencode"]["tested_version"])
         self.assertFalse(state["opencode"]["version_tested"])
+        self.assert_no_page_errors()
+
+    def test_deviating_version_explains_untested_meaning_in_en(self):
+        """Vorbedingung: Attrappe meldet 2.6.0 (!= geprüft 2.1.4), EN, verbunden.
+
+        Erwartung: Das Panel zeigt „untested version (tested: 2.1.4)“, eine
+        englische Erklärung (nicht gegen diese Vibe-Version getestet, kann
+        funktionieren, aber nicht garantiert, Empfehlung zur getesteten
+        Version) und die sichtbare Aktion, die getestete Version zu
+        installieren; der Installiert-Punkt ist ``warn`` und der Schritt
+        bleibt nutzbar (F). Fehlerfall: die Erklärung oder die Aktion
+        erscheinen nur auf Deutsch, gar nicht oder die Abweichung sperrt.
+        """
+        self.version_file.write_text(UNTESTED_VERSION + "\n", encoding="utf-8")
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.auth_marker.write_text("ready", encoding="utf-8")
+        self.post_language("en")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("opencode", {}).get("version")
+            == UNTESTED_VERSION,
+            timeout=25, message="Die abweichende Version wurde nicht erkannt")
+        self.wait_until(
+            lambda: self.panel_shows("untested version (tested: 2.1.4)"),
+            timeout=20,
+            message="Der englische Hinweis zur ungeprüften Version fehlt")
+        self.wait_until(
+            lambda: self.installed_status_state() == "warn", timeout=15,
+            message="Der Installiert-Punkt ist bei abweichender Version "
+                    "nicht warn")
+
+        text = self.panel_text()
+        self.assertIn(UNTESTED_VERSION, text)
+        self.assertRegex(text, UNTESTED_NOT_TESTED_EN)
+        self.assertRegex(text, UNTESTED_MAY_WORK_EN)
+        self.assertRegex(text, UNTESTED_RECOMMEND_EN)
+        button = self.find(*self.INSTALL_TESTED)
+        self.assertTrue(button.is_visible())
+        self.assertIn(TESTED_VERSION, button.inner_text())
+        state = self.opencode_state()
+        self.assertEqual("F", state["state"],
+                         json.dumps(state, ensure_ascii=False))
+        self.assert_no_page_errors()
+
+    def test_deviating_version_explains_untested_meaning_without_provider(self):
+        """Vorbedingung: Attrappe meldet 2.6.0 (!= geprüft 2.1.4), DE,
+        frisch installiert aber noch kein Anbieter verbunden (Zustand D,
+        kein Auth-Marker) — der Weg direkt nach der Installation.
+
+        Erwartung: Das Panel zeigt Erklärtext (nicht gegen diese
+        Vibe-Version getestet, kann funktionieren aber nicht garantiert,
+        Empfehlung) und die Aktion „Getestete Version installieren“; der
+        Zustand bleibt D (keine Blockade). Die Aktion verlangt Zustimmung
+        und installiert global gepinnt ``@opencode/cli@2.1.4`` (kein
+        ``--prefix``); danach meldet die Probe die getestete Version, der
+        Hinweis verschwindet und der Installiert-Punkt ist grün, während
+        der Zustand ohne Anbieter weiter D bleibt. Fehlerfall: Erklärung
+        oder Weg zur getesteten Version erscheinen erst nach dem
+        Verbinden eines Anbieters, oder die Abweichung sperrt den Schritt.
+        """
+        self.version_file.write_text(UNTESTED_VERSION + "\n", encoding="utf-8")
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.auth_marker.unlink(missing_ok=True)
+        self.post_language("de")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("opencode", {}).get("version")
+            == UNTESTED_VERSION,
+            timeout=25, message="Die abweichende Version wurde nicht erkannt")
+        self.assertEqual(
+            "D", self.opencode_state()["state"],
+            "Ohne Anbieter muss der Zustand D sein: "
+            + json.dumps(self.opencode_state(), ensure_ascii=False))
+        self.wait_until(
+            lambda: self.panel_shows(UNTESTED_HINT_DE),
+            timeout=20,
+            message="Der Hinweis zur ungeprüften Version fehlt")
+        self.wait_until(
+            lambda: self.installed_status_state() == "warn", timeout=15,
+            message="Der Installiert-Punkt ist bei abweichender Version "
+                    "nicht warn")
+
+        text = self.panel_text()
+        self.assertIn(UNTESTED_VERSION, text)
+        self.assertRegex(text, UNTESTED_NOT_TESTED_DE)
+        self.assertRegex(text, UNTESTED_MAY_WORK_DE)
+        self.assertRegex(text, UNTESTED_RECOMMEND_DE)
+        self.assertIs(
+            False, self.opencode_state()["opencode"].get("local_install"),
+            "Das Attrappen-Binary liegt nicht unter ~/.local/bin; der "
+            "Payload muss local_install=false melden")
+        button = self.find(*self.INSTALL_TESTED)
+        self.assertTrue(button.is_visible())
+        self.assertIn(TESTED_VERSION, button.inner_text())
+        self.assertEqual("D", self.opencode_state()["state"],
+                         json.dumps(self.opencode_state(), ensure_ascii=False))
+
+        button.click()
+        consent = self.find("[data-nv-opencode-consent='install_tested']")
+        self.assertTrue(consent.is_visible(),
+                        "Die Aktion muss vor dem Download Zustimmung verlangen")
+        self.find(*self.CONSENT_YES).click()
+
+        def pinned_npm_ran():
+            if not self.npm_log.exists():
+                return False
+            logged = self.npm_log.read_text(encoding="utf-8", errors="replace")
+            return "@opencode/cli@" + TESTED_VERSION in logged
+
+        self.wait_until(
+            pinned_npm_ran, timeout=20,
+            message="npm lief nicht mit der gepinnten getesteten Version")
+        pinned_lines = [
+            line.split()
+            for line in self.npm_log.read_text(
+                encoding="utf-8", errors="replace").strip().splitlines()
+            if "@opencode/cli@" + TESTED_VERSION in line.split()
+        ]
+        self.assertTrue(pinned_lines)
+        self.assertTrue(
+            all("--prefix" not in tokens for tokens in pinned_lines),
+            "Die gepinnte Installation lief lokal (--prefix), obwohl das "
+            "Binary nicht unter ~/.local/bin liegt: "
+            + self.npm_log.read_text(encoding="utf-8", errors="replace"))
+        self.wait_until(
+            lambda: self.opencode_state().get("opencode", {}).get("version")
+            == TESTED_VERSION
+            and self.opencode_state().get("opencode", {}).get(
+                "version_tested") is True,
+            timeout=25,
+            message="Nach der Aktion meldet die Probe nicht die getestete "
+                    "Version")
+
+        def hint_gone():
+            panel = self.page.locator(
+                "[role='tabpanel'][data-nv-setup-panel]")
+            if panel.count() == 0 or not panel.first.is_visible():
+                return False
+            text = panel.first.inner_text() or ""
+            return TESTED_VERSION in text and UNTESTED_HINT_DE not in text
+
+        self.wait_until(
+            hint_gone, timeout=20,
+            message="Der Ungeprüft-Hinweis steht nach der Installation der "
+                    "getesteten Version noch im Panel")
+        self.assertEqual("ok", self.installed_status_state())
+        self.assertEqual(
+            "D", self.opencode_state()["state"],
+            "Ohne Anbieter bleibt der Zustand nach dem Downgrade D: "
+            + json.dumps(self.opencode_state(), ensure_ascii=False))
+        self.assert_no_page_errors()
+
+    def test_tested_version_action_installs_the_tested_version(self):
+        """Vorbedingung: abweichende Version 2.6.0 installiert, DE, verbunden (F).
+
+        Aktion: die Aktion „getestete Version installieren“ auslösen (eine
+        etwaige Zustimmung bestätigen). Erwartung: npm wird mit der
+        gepinnten Spezifikation ``@opencode/cli@2.1.4`` global aufgerufen
+        (kein ``--prefix``; das Attrappen-Binary liegt nicht unter
+        ``~/.local/bin``, der Payload meldet ``local_install=false``),
+        obwohl bereits ein Programm installiert ist; danach meldet die
+        Probe die getestete Version, der Hinweis verschwindet und der
+        Installiert-Punkt ist grün. Fehlerfall: es gibt keinen Weg zur
+        getesteten Version, npm läuft nie (Already-Abkürzung), ohne Pin
+        auf die neueste Version oder mit nutzerlokalem Prefix.
+        """
+        self.version_file.write_text(UNTESTED_VERSION + "\n", encoding="utf-8")
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.auth_marker.write_text("ready", encoding="utf-8")
+        self.post_language("de")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("opencode", {}).get("version")
+            == UNTESTED_VERSION,
+            timeout=25, message="Die abweichende Version wurde nicht erkannt")
+
+        self.assertIs(
+            False, self.opencode_state()["opencode"].get("local_install"),
+            "Das Attrappen-Binary liegt nicht unter ~/.local/bin; der "
+            "Payload muss local_install=false melden")
+        button = self.find(*self.INSTALL_TESTED)
+        self.assertTrue(button.is_visible())
+        self.assertIn(TESTED_VERSION, button.inner_text())
+        button.click()
+        self.click_consent_if_shown(timeout=5)
+
+        def pinned_npm_ran():
+            if not self.npm_log.exists():
+                return False
+            logged = self.npm_log.read_text(encoding="utf-8", errors="replace")
+            return "@opencode/cli@" + TESTED_VERSION in logged
+
+        self.wait_until(
+            pinned_npm_ran, timeout=20,
+            message="npm lief nicht mit der gepinnten getesteten Version")
+        pinned_lines = [
+            line.split()
+            for line in self.npm_log.read_text(
+                encoding="utf-8", errors="replace").strip().splitlines()
+            if "@opencode/cli@" + TESTED_VERSION in line.split()
+        ]
+        self.assertTrue(pinned_lines)
+        self.assertTrue(
+            all("--prefix" not in tokens for tokens in pinned_lines),
+            "Die gepinnte Installation lief lokal (--prefix), obwohl das "
+            "Binary nicht unter ~/.local/bin liegt: "
+            + self.npm_log.read_text(encoding="utf-8", errors="replace"))
+        self.wait_until(
+            lambda: self.opencode_state().get("opencode", {}).get("version")
+            == TESTED_VERSION
+            and self.opencode_state().get("opencode", {}).get(
+                "version_tested") is True,
+            timeout=25,
+            message="Nach der Aktion meldet die Probe nicht die getestete "
+                    "Version")
+
+        def hint_gone():
+            panel = self.page.locator(
+                "[role='tabpanel'][data-nv-setup-panel]")
+            if panel.count() == 0 or not panel.first.is_visible():
+                return False
+            text = panel.first.inner_text() or ""
+            return TESTED_VERSION in text and UNTESTED_HINT_DE not in text
+
+        self.wait_until(
+            hint_gone, timeout=20,
+            message="Der Ungeprüft-Hinweis steht nach der Installation der "
+                    "getesteten Version noch im Panel")
+        self.assertEqual("ok", self.installed_status_state())
         self.assert_no_page_errors()
 
     def test_saving_a_key_reacts_immediately_and_loads_models_with_feedback(self):
@@ -3014,9 +3558,14 @@ class ProviderCatalogUITest(SetupUIBase):
         for name in ("openai", "anthropic"):
             row = self.panel().locator(
                 "[data-nv-opencode-vault-entry='%s']" % name)
-            self.assertGreater(
-                row.count(), 0,
-                "Der vorhandene Schlüssel " + name + " fehlt in der Oberfläche")
+            # GH-419: Der Store-Sync verlangsamt die Schreibantwort; die
+            # Oberfläche lädt den Tresor danach asynchron neu. Auf die
+            # gerenderte Zeile warten statt den Stand von gestern zu
+            # prüfen (wie weiter unten nach dem Neuladen).
+            self.wait_until(
+                lambda row=row: row.count() > 0, timeout=15,
+                message="Der vorhandene Schlüssel " + name
+                + " fehlt in der Oberfläche")
 
         self.open_setup()
         self.select_step("opencode")
@@ -3086,6 +3635,10 @@ class KeyCheckAfterSaveUITest(SetupUIBase):
     def reset_key_state(self):
         (self.state_dir / "keys.json").unlink(missing_ok=True)
         (self.state_dir / "key_check.json").unlink(missing_ok=True)
+        # GH-419: Auch der Attrappen-Store gehoert zum Ruecksetzstand,
+        # sonst meldet die Anmeldeliste den Eintrag der letzten Runde.
+        self.store_file.unlink(missing_ok=True)
+        self.import_fail_marker.unlink(missing_ok=True)
         self.run_log.unlink(missing_ok=True)
         self.run_rejected_marker.unlink(missing_ok=True)
         self.run_network_marker.unlink(missing_ok=True)
@@ -3240,8 +3793,9 @@ class KeyCheckAfterSaveUITest(SetupUIBase):
                     timeout=20,
                     message="Die Ablehnung zeigt keine sichtbare Warnung")
                 panel_text = self.panel().inner_text() or ""
-                self.assertNotIn(badge, panel_text,
-                                 "Abgelehnter Schlüssel zeigt " + badge)
+                # GH-419: Die Enge gilt der Connected-Badge selbst (siehe
+                # unten); das OAuth-Badge derselben Sektion enthaelt im EN
+                # das Wort "Connected" und ist kein Verbunden-Urteil.
                 self.assertNotIn(ready_text, panel_text,
                                  "Abgelehnter Schlüssel gilt als bereit")
                 self.assertEqual(
@@ -3283,9 +3837,13 @@ class KeyCheckAfterSaveUITest(SetupUIBase):
                     lambda: phrase in (self.panel().inner_text() or "").lower(),
                     timeout=20,
                     message="Der Status '" + phrase + "' fehlt in " + language)
-                panel_text = self.panel().inner_text() or ""
-                self.assertNotIn(badge, panel_text,
-                                 "Nicht geprüfter Schlüssel zeigt " + badge)
+                # Wie im Ablehnungsfall: massgeblich ist die Connected-
+                # Badge der Setup-Sektion, nicht das Wort im OAuth-Badge.
+                self.assertEqual(
+                    0,
+                    self.panel().locator(
+                        "[data-nv-opencode-setup-badge='connected']").count(),
+                    "Nicht geprüfter Schlüssel trägt die Connected-Badge")
                 self.wait_until(
                     lambda: self.guide_provider_state() not in (None, "done"),
                     timeout=15,
@@ -3342,6 +3900,643 @@ class KeyCheckAfterSaveUITest(SetupUIBase):
         self.assertIs(True, checks[0].get("consent"))
         self.assert_secret_nowhere(secret)
         self.assert_no_page_errors()
+
+
+class ProviderModelCheckUITest(SetupUIBase):
+    """Getrennte Zustände: gespeichert, erreichbar, Modell funktioniert.
+
+    Vertrag für die Oberfläche (Selektoren und Texte sind Teil der
+    Erwartung):
+
+    * Anbieter-Prüf-Badge ``[data-nv-opencode-provider-check='<id>']``
+      mit ``data-result`` ``ok|failed|unchecked`` und Text
+      „Erreichbar“/„Reachable“, „Nicht erreichbar“/„Not reachable“ bzw.
+      „Nicht geprüft“/„Not checked“. Das bestehende „Verbunden“-Badge
+      (Schlüssel gespeichert/Anmeldung) bleibt daneben sichtbar.
+    * Zugang-Punkt der Statusleiste (``access``) ist ``warn``, solange
+      kein Anbieter als erreichbar geprüft ist, und ``ok`` bei
+      Erreichbarkeit.
+    * Hinweis ``[data-nv-opencode-provider-unchecked-hint]`` mit dem
+      Text aus ``NV_OPENCODE_HINT_MESSAGES.provider_unchecked``, wenn
+      die API ``provider_unchecked`` in ``hints`` meldet.
+    * Modell-Prüfstatus ``[data-nv-opencode-model-check-status='<id>']``
+      mit ``data-result`` und Text „Modell geprüft“/„Model checked“
+      (ok), dem Grundtext (failed, z. B. „Mitgliedschaft abgelaufen“)
+      oder „Nicht geprüft“/„Not checked“. „Nutzbar“ bleibt die
+      Berechtigung und steht weiterhin daneben.
+    * Prüf-Knopf je nutzbarer Modellzeile
+      ``[data-nv-opencode-model-check='<id>']`` („Modell prüfen“/
+      „Check model“); er öffnet die Zustimmungsabfrage der
+      Testanfrage, deren Bestätigung ``test_request`` mit
+      ``consent: true`` und ``model: <id>`` sendet.
+
+    Die Attrappe liefert ``opencode/free-test`` als Modell des
+    Anbieters ``opencode``; Check-Datensätze werden als
+    ``provider_check.json``/``model_check.json`` in den Zustandsordner
+    geschrieben oder über den ``run``-Marker der Attrappe erzeugt.
+    """
+
+    test_00_fresh_install_redirects_to_setup_only_once = None
+    test_new_project_enables_the_workpackage_option_on_finish = None
+    test_language_switch_changes_visible_texts_and_keeps_progress = None
+    test_no_horizontal_page_scroll_at_390px_in_de_and_en = None
+    test_opencode_version_is_detected_without_access = None
+    test_six_tabs_keyboard_navigation_and_visible_focus = None
+    test_skipped_step_is_visible_and_survives_reload = None
+
+    HINT_DE = (
+        "Mindestens ein verbundener Anbieter wurde noch nicht geprüft. "
+        "Ob ein Modell wirklich antwortet, ist noch nicht sicher."
+    )
+    HINT_EN = (
+        "At least one connected provider has not been checked yet. "
+        "Whether a model really responds is not yet certain."
+    )
+    SUBSCRIPTION_ENDED = "Your OpenCode Go subscription has ended."
+
+    def reset_check_state(self):
+        for filename in ("provider_check.json", "model_check.json",
+                         "key_check.json", "keys.json", "models-cache.json"):
+            (self.state_dir / filename).unlink(missing_ok=True)
+        agents_dir = self.root / "home" / ".config" / "opencode" / "agents"
+        for name in ("coder.md", "reviewer.md"):
+            (agents_dir / name).unlink(missing_ok=True)
+        self.run_log.unlink(missing_ok=True)
+        self.run_rejected_marker.unlink(missing_ok=True)
+        self.run_network_marker.unlink(missing_ok=True)
+        self.run_subscription_marker.unlink(missing_ok=True)
+        self.auth_marker.unlink(missing_ok=True)
+        self.auth_extra_marker.unlink(missing_ok=True)
+
+    def panel(self):
+        return self.page.locator("[role='tabpanel'][data-nv-setup-panel]")
+
+    def capture_opencode_posts(self):
+        posts = []
+
+        def capture(request):
+            if (request.method == "POST"
+                    and request.url.endswith("/api/setup/opencode")):
+                try:
+                    posts.append(json.loads(request.post_data or "{}"))
+                except ValueError:
+                    pass
+
+        self.page.on("request", capture)
+        return posts
+
+    @staticmethod
+    def posts_with(posts, action):
+        return [post for post in posts if post.get("action") == action]
+
+    def write_provider_check(self, record):
+        payload = {"schema": 1, "providers": {"opencode": record}}
+        target = self.state_dir / "provider_check.json"
+        target.write_text(json.dumps(payload), encoding="utf-8")
+        target.chmod(0o600)
+
+    def write_model_checks(self, records):
+        payload = {"schema": 1, "models": records}
+        target = self.state_dir / "model_check.json"
+        target.write_text(json.dumps(payload), encoding="utf-8")
+        target.chmod(0o600)
+
+    @staticmethod
+    def provider_record(result, reason="", error=""):
+        return {
+            "schema": 1, "provider": "opencode", "result": result,
+            "reason": reason, "error": error, "model": OC_FREE_MODEL,
+            "checked_at": "2026-12-18T10:00:00+00:00",
+        }
+
+    @staticmethod
+    def model_record(result, reason="", error=""):
+        return {
+            "schema": 1, "model": OC_FREE_MODEL, "result": result,
+            "reason": reason, "error": error,
+            "checked_at": "2026-12-18T10:00:00+00:00",
+        }
+
+    def open_connected(self, language):
+        """Verbunden über die Attrappe (OAuth), Zustand F, keine Checks."""
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.auth_marker.write_text("ready", encoding="utf-8")
+        self.post_language(language)
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("state") == "F"
+            and OC_FREE_MODEL in [
+                row.get("id") for row in self.opencode_state().get("models") or []
+            ],
+            timeout=25,
+            message="Der verbundene Zustand F mit Modellliste erschien nicht")
+
+    def provider_badge(self):
+        return self.panel().locator(
+            "[data-nv-opencode-provider-check='opencode']")
+
+    def access_status_state(self):
+        item = self.panel().locator(
+            "[data-nv-opencode-status-item='access']")
+        if not item.count():
+            return None
+        return item.first.get_attribute("data-state")
+
+    def expand_models(self):
+        section = self.page.locator("[data-nv-opencode-models-section]")
+        if not section.count() or not section.first.is_visible():
+            toggle = self.find(
+                "[data-nv-opencode-models-toggle]",
+                "button:has-text('Modelle')",
+                "button:has-text('Models')")
+            toggle.click()
+        self.find("[data-nv-opencode-model-row='%s']" % OC_FREE_MODEL)
+
+    def model_status(self, model_id):
+        return self.panel().locator(
+            "[data-nv-opencode-model-check-status='%s']" % model_id)
+
+    def api_model_row(self, model_id):
+        rows = {row.get("id"): row
+                for row in self.opencode_state().get("models") or []}
+        return rows.get(model_id) or {}
+
+    def wait_badge(self, text, result):
+        badge = self.provider_badge()
+        self.wait_until(
+            lambda: badge.count() > 0
+            and (badge.first.inner_text() or "").strip() == text
+            and badge.first.get_attribute("data-result") == result,
+            timeout=20,
+            message="Das Anbieter-Prüf-Badge %r (%s) fehlt" % (text, result))
+
+    def write_two_provider_models_cache(self):
+        """Modell-Cache: FREE mit bekanntem Preis, FOREIGN mit unbekanntem."""
+        def detail(anbieter, preis):
+            return {
+                "anbieter": anbieter,
+                "preis": preis,
+                "fakten": {"daten": {"wert": "unbekannt", "quelle": "",
+                                     "datum": "", "art": "altbestand"}},
+                "id_status": "aktiv",
+                "hinweis": "",
+            }
+
+        payload = {
+            "models": [OC_FREE_MODEL, OC_FOREIGN_MODEL],
+            "providers": ["opencode", "openai"],
+            "stand": "",
+            "info": {
+                OC_FREE_MODEL: detail(
+                    "opencode", {"status": "kostenlos", "text": "kostenlos"}),
+                OC_FOREIGN_MODEL: detail(
+                    "openai", {"status": "unbekannt", "text": "unbekannt"}),
+            },
+            "info_unvollstaendig": [],
+        }
+        (self.state_dir / "models-cache.json").write_text(
+            json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+    def select_free_model_via_agents(self):
+        """Gewähltes Modell FREE über die globalen Rollen-Agenten setzen."""
+        agents = self.root / "home" / ".config" / "opencode" / "agents"
+        agents.mkdir(parents=True, exist_ok=True)
+        for name, description in (("coder", "Coder"), ("reviewer", "Reviewer")):
+            (agents / (name + ".md")).write_text(
+                "---\ndescription: %s\nmode: primary\nmodel: %s\n---\nTest-Agent %s.\n"
+                % (description, OC_FREE_MODEL, name),
+                encoding="utf-8",
+            )
+
+    def open_two_providers(self, language, selected):
+        """Zwei verbundene Anbieter; FREE bekannter Preis, FOREIGN unbekannt."""
+        self.write_two_provider_models_cache()
+        if selected:
+            self.select_free_model_via_agents()
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.auth_marker.write_text("ready", encoding="utf-8")
+        self.auth_extra_marker.write_text("ready", encoding="utf-8")
+        self.post_language(language)
+        self.open_setup()
+        self.select_step("opencode")
+        expected_selected = OC_FREE_MODEL if selected else ""
+
+        def ready():
+            state = self.opencode_state()
+            if state.get("state") != "F":
+                return False
+            if (state.get("model") or {}).get("selected") != expected_selected:
+                return False
+            rows = {row.get("id"): row for row in state.get("models") or []}
+            free = rows.get(OC_FREE_MODEL) or {}
+            foreign = rows.get(OC_FOREIGN_MODEL) or {}
+            return (
+                free.get("price_unknown") is False
+                and foreign.get("price_unknown") is True
+                and foreign.get("usable") is True
+            )
+
+        self.wait_until(
+            ready, timeout=25,
+            message="Zwei-Anbieter-Vorbereitung (Auswahl/Preise) nicht erreicht")
+
+    def open_consent_for_foreign_model(self):
+        """Prüf-Knopf des Fremdmodells klicken; Dialogtext zurückgeben."""
+        self.expand_models()
+        button = self.panel().locator(
+            "[data-nv-opencode-model-check='%s']" % OC_FOREIGN_MODEL)
+        self.wait_until(
+            lambda: button.count() > 0 and button.first.is_visible(),
+            timeout=20, message="Der Prüf-Knopf des Fremdmodells fehlt")
+        button.first.click()
+        consent = self.find(
+            "[data-nv-opencode-consent='test']",
+            "[data-nv-opencode-consent]",
+            "[role='tabpanel']:has-text('Zustimmen')",
+        )
+        self.assertTrue(consent.is_visible())
+        return consent.inner_text() or ""
+
+    def test_connected_but_unchecked_shows_not_checked_in_de_and_en(self):
+        """Verbunden ohne Check: Badge/Hint/Status sagen „nicht geprüft“.
+
+        Vorbedingung: Anbieter über die Attrappe angemeldet, keine
+        Check-Dateien. Erwartung je Sprache: Prüf-Badge „Nicht
+        geprüft“/„Not checked“ (``unchecked``), Zugang-Punkt ``warn``,
+        Ungeprüft-Hinweis sichtbar, Modellzeile mit „Nutzbar“ plus
+        Prüfstatus „Nicht geprüft“ und Prüf-Knopf; die API meldet
+        ``reachable: false`` mit Hint ``provider_unchecked``.
+        """
+        for language, not_checked, usable, hint in (
+                ("de", "Nicht geprüft", "Nutzbar", self.HINT_DE),
+                ("en", "Not checked", "Usable", self.HINT_EN)):
+            with self.subTest(language=language):
+                self.reset_check_state()
+                self.open_connected(language)
+
+                self.wait_badge(not_checked, "unchecked")
+                self.assertEqual("warn", self.access_status_state())
+                hint_node = self.panel().locator(
+                    "[data-nv-opencode-provider-unchecked-hint]")
+                self.wait_until(
+                    lambda: hint_node.count() > 0
+                    and hint in (hint_node.first.inner_text() or ""),
+                    timeout=20,
+                    message="Der provider_unchecked-Hinweis fehlt")
+
+                state = self.opencode_state()
+                self.assertFalse(state["access"]["reachable"])
+                self.assertIn("provider_unchecked", state["hints"])
+                self.assertFalse(
+                    self.api_model_row(OC_FREE_MODEL).get("verified"))
+
+                self.expand_models()
+                row = self.panel().locator(
+                    "[data-nv-opencode-model-row='%s']" % OC_FREE_MODEL)
+                self.assertIn(usable, row.first.inner_text() or "")
+                status = self.model_status(OC_FREE_MODEL)
+                self.assertEqual(1, status.count())
+                self.assertEqual(
+                    not_checked, (status.first.inner_text() or "").strip())
+                self.assertEqual(
+                    "unchecked", status.first.get_attribute("data-result"))
+                button = self.panel().locator(
+                    "[data-nv-opencode-model-check='%s']" % OC_FREE_MODEL)
+                self.assertEqual(1, button.count())
+                self.assertTrue(button.first.is_visible())
+                self.assert_no_page_errors()
+
+    def test_reachable_provider_and_verified_model_show_checked_in_de_and_en(self):
+        """Anbieter ``ok`` + Modell ``ok``: erreichbar und geprüft.
+
+        Erwartung je Sprache: Prüf-Badge „Erreichbar“/„Reachable``
+        (``ok``), Zugang-Punkt ``ok``, kein Ungeprüft-Hinweis, die
+        geprüfte Modellzeile zeigt „Nutzbar“ plus „Modell geprüft“/
+        „Model checked“, das fremde Modell bleibt „Nicht geprüft“.
+        """
+        for language, reachable, checked, not_checked, usable in (
+                ("de", "Erreichbar", "Modell geprüft", "Nicht geprüft",
+                 "Nutzbar"),
+                ("en", "Reachable", "Model checked", "Not checked",
+                 "Usable")):
+            with self.subTest(language=language):
+                self.reset_check_state()
+                self.write_provider_check(self.provider_record("ok"))
+                self.write_model_checks({
+                    OC_FREE_MODEL: self.model_record("ok"),
+                })
+                self.open_connected(language)
+
+                self.wait_badge(reachable, "ok")
+                self.assertEqual("ok", self.access_status_state())
+                self.assertEqual(
+                    0,
+                    self.panel().locator(
+                        "[data-nv-opencode-provider-unchecked-hint]").count())
+                state = self.opencode_state()
+                self.assertTrue(state["access"]["reachable"])
+                self.assertTrue(
+                    self.api_model_row(OC_FREE_MODEL).get("verified"))
+
+                self.expand_models()
+                row = self.panel().locator(
+                    "[data-nv-opencode-model-row='%s']" % OC_FREE_MODEL)
+                self.assertIn(usable, row.first.inner_text() or "")
+                status = self.model_status(OC_FREE_MODEL)
+                self.assertEqual(
+                    checked, (status.first.inner_text() or "").strip())
+                self.assertEqual(
+                    "ok", status.first.get_attribute("data-result"))
+                foreign = self.model_status(OC_FOREIGN_MODEL)
+                self.assertEqual(
+                    not_checked, (foreign.first.inner_text() or "").strip())
+                self.assertEqual(
+                    "unchecked", foreign.first.get_attribute("data-result"))
+                self.assert_no_page_errors()
+
+    def test_subscription_expired_shows_membership_expired_beside_usable(self):
+        """Abgelaufene Mitgliedschaft: „Nutzbar“ ja, Prüfung fehlgeschlagen.
+
+        Vorbedingung: Anbieter- und Modell-Check ``failed`` mit Grund
+        ``subscription_expired``. Erwartung je Sprache: Anbieter-Badge
+        „Nicht erreichbar“/„Not reachable“ (``failed``), Zugang-Punkt
+        ``warn``, Modellzeile weiter mit „Nutzbar“/„Usable“, daneben
+        Prüfstatus „Mitgliedschaft abgelaufen“/„Membership expired“;
+        die API meldet ``verified: false`` bei ``usable: true``.
+        """
+        for language, not_reachable, expired, usable in (
+                ("de", "Nicht erreichbar", "Mitgliedschaft abgelaufen",
+                 "Nutzbar"),
+                ("en", "Not reachable", "Membership expired", "Usable")):
+            with self.subTest(language=language):
+                self.reset_check_state()
+                self.write_provider_check(self.provider_record(
+                    "failed", reason="subscription_expired",
+                    error=self.SUBSCRIPTION_ENDED))
+                self.write_model_checks({
+                    OC_FREE_MODEL: self.model_record(
+                        "failed", reason="subscription_expired",
+                        error=self.SUBSCRIPTION_ENDED),
+                })
+                self.open_connected(language)
+
+                self.wait_badge(not_reachable, "failed")
+                self.assertEqual("warn", self.access_status_state())
+                row_api = self.api_model_row(OC_FREE_MODEL)
+                self.assertTrue(row_api.get("usable"))
+                self.assertFalse(row_api.get("verified"))
+                self.assertEqual(
+                    "subscription_expired",
+                    (row_api.get("check") or {}).get("reason"))
+
+                self.expand_models()
+                row = self.panel().locator(
+                    "[data-nv-opencode-model-row='%s']" % OC_FREE_MODEL)
+                self.assertIn(usable, row.first.inner_text() or "")
+                status = self.model_status(OC_FREE_MODEL)
+                self.assertIn(
+                    expired, (status.first.inner_text() or "").strip())
+                self.assertEqual(
+                    "failed", status.first.get_attribute("data-result"))
+                self.assert_no_page_errors()
+
+    def _run_model_check_via_button(self, language="de"):
+        """Prüf-Knopf der freien Modellzeile bis zur Zustimmungsbestätigung."""
+        posts = self.capture_opencode_posts()
+        self.open_connected(language)
+        self.expand_models()
+        button = self.panel().locator(
+            "[data-nv-opencode-model-check='%s']" % OC_FREE_MODEL)
+        self.wait_until(
+            lambda: button.count() > 0 and button.first.is_visible(),
+            timeout=20, message="Der Modell-Prüf-Knopf fehlt in der Zeile")
+        button.first.click()
+        consent = self.find(
+            "[data-nv-opencode-consent='test']",
+            "[data-nv-opencode-consent]",
+            "[role='tabpanel']:has-text('Zustimmen')",
+        )
+        self.assertTrue(consent.is_visible())
+        self.assertEqual([], self.posts_with(posts, "test_request"))
+        self.assertFalse(
+            self.run_log.exists(),
+            "Die Modellprüfung lief ohne bestätigte Zustimmung")
+        self.find(
+            "[data-nv-opencode-consent-yes='test']",
+            "[data-nv-opencode-consent-yes]",
+        ).click()
+        self.wait_until(
+            lambda: any(
+                post.get("consent") is True
+                and post.get("model") == OC_FREE_MODEL
+                for post in self.posts_with(posts, "test_request")),
+            timeout=20,
+            message="Kein test_request-POST mit consent und model: "
+                    + repr(self.posts_with(posts, "test_request")))
+        return posts
+
+    def test_model_check_button_posts_test_request_for_that_model(self):
+        """Prüf-Knopf: erst Zustimmung, dann ``test_request`` für dieses Modell.
+
+        Vorbedingung: verbunden ohne Checks, Attrappe antwortet OK.
+        Erwartung: Ohne Zustimmung kein POST und kein Lauf; nach der
+        Bestätigung ein POST mit ``consent: true`` und
+        ``model: opencode/free-test``, die Attrappe läuft mit diesem
+        Modell, die API meldet das Modell als verifiziert und die
+        Zeile zeigt „Modell geprüft“.
+        """
+        self.reset_check_state()
+        self._run_model_check_via_button("de")
+
+        self.wait_until(
+            lambda: self.api_model_row(OC_FREE_MODEL).get("verified") is True,
+            timeout=20, message="Das Modell wurde nicht verifiziert")
+        log = self.run_log.read_text(encoding="utf-8", errors="replace")
+        self.assertIn("--model", log)
+        self.assertIn(OC_FREE_MODEL, log)
+        self.wait_until(
+            lambda: self.model_status(OC_FREE_MODEL).count() > 0
+            and "Modell geprüft" in (
+                self.model_status(OC_FREE_MODEL).first.text_content() or ""),
+            timeout=20, message="Die Zeile zeigt kein „Modell geprüft“")
+        self.assert_no_page_errors()
+
+    def test_model_check_button_with_expired_membership_shows_the_reason(self):
+        """Prüf-Knopf bei abgelaufener Mitgliedschaft zeigt den Grund.
+
+        Vorbedingung: Die Attrappe meldet „Your OpenCode Go
+        subscription has ended.“. Erwartung: Nach der Zustimmung meldet
+        die API Modell- und Anbieter-Check als ``failed``/
+        ``subscription_expired``; die Modellzeile zeigt
+        „Mitgliedschaft abgelaufen“, das Anbieter-Badge
+        „Nicht erreichbar“ – und „Nutzbar“ bleibt als Berechtigung
+        daneben stehen.
+        """
+        self.reset_check_state()
+        self.run_subscription_marker.write_text(
+            "expired", encoding="utf-8")
+        self._run_model_check_via_button("de")
+
+        self.wait_until(
+            lambda: (self.api_model_row(OC_FREE_MODEL).get("check") or {})
+            .get("reason") == "subscription_expired",
+            timeout=20,
+            message="Der Modell-Check meldet nicht subscription_expired")
+        self.wait_until(
+            lambda: self.model_status(OC_FREE_MODEL).count() > 0
+            and "Mitgliedschaft abgelaufen" in (
+                self.model_status(OC_FREE_MODEL).first.text_content() or ""),
+            timeout=20,
+            message="Die Zeile zeigt kein „Mitgliedschaft abgelaufen“")
+        badge = self.provider_badge()
+        self.wait_until(
+            lambda: badge.count() > 0
+            and (badge.first.text_content() or "").strip()
+            == "Nicht erreichbar"
+            and badge.first.get_attribute("data-result") == "failed",
+            timeout=20,
+            message="Das Anbieter-Badge zeigt nicht den Fehlschlag")
+        row = self.panel().locator(
+            "[data-nv-opencode-model-row='%s']" % OC_FREE_MODEL)
+        # Die Zeile kann nach dem Nachladen eingeklappt sein; der Text
+        # steht unabhängig von der Sichtbarkeit in der Zeile.
+        self.assertIn("Nutzbar", row.first.text_content() or "")
+        self.assert_no_page_errors()
+
+
+    def test_consent_dialog_names_checked_provider_and_price_warning(self):
+        """J01: Dialog nennt Provider und Preis des ZU PRÜFENDEN Modells.
+
+        Vorbedingung: opencode und openai verbunden, FREE (bekannter
+        Preis) gewählt, das openai-Modell (unbekannter Preis) wird über
+        seinen Zeilen-Knopf geprüft. Erwartung je Sprache: Der Dialog
+        nennt OpenAI (nicht das gewählte OpenCode) und zeigt die
+        Price-Unknown-Warnung. Ob der Dialog zusätzlich das Modell
+        selbst nennt, wird bewusst nicht geprüft – nur Provider und
+        Preiswarnung sind der J01-Vertrag.
+        """
+        for language, price_warning, wrong_provider in (
+                ("de", "Der Preis ist unbekannt. Die Anfrage kann "
+                       "kostenpflichtig sein.", "geht an OpenCode"),
+                ("en", "The price is unknown. The request may be billable.",
+                 "goes to OpenCode")):
+            with self.subTest(language=language):
+                self.reset_check_state()
+                self.open_two_providers(language, selected=True)
+
+                dialog = self.open_consent_for_foreign_model()
+
+                self.assertIn("OpenAI", dialog, repr(dialog))
+                self.assertIn(price_warning, dialog, repr(dialog))
+                self.assertNotIn(wrong_provider, dialog, repr(dialog))
+                self.assert_no_page_errors()
+
+    def test_consent_dialog_without_selected_model_names_row_provider(self):
+        """J01: Ohne gewähltes Modell nennt der Dialog den Zeilen-Provider.
+
+        Vorbedingung wie oben, aber kein Modell gewählt. Erwartung je
+        Sprache: Der Dialog nennt OpenAI statt „unbekannt“/„unknown“
+        und zeigt die Price-Unknown-Warnung des Fremdmodells.
+        """
+        for language, price_warning, unknown_provider in (
+                ("de", "Der Preis ist unbekannt. Die Anfrage kann "
+                       "kostenpflichtig sein.", "geht an unbekannt"),
+                ("en", "The price is unknown. The request may be billable.",
+                 "goes to unknown")):
+            with self.subTest(language=language):
+                self.reset_check_state()
+                self.open_two_providers(language, selected=False)
+
+                dialog = self.open_consent_for_foreign_model()
+
+                self.assertIn("OpenAI", dialog, repr(dialog))
+                self.assertIn(price_warning, dialog, repr(dialog))
+                self.assertNotIn(unknown_provider, dialog, repr(dialog))
+                self.assert_no_page_errors()
+
+
+    def token_color(self, varname):
+        """Berechnete Farbe eines CSS-Tokens über ein Probe-Element."""
+        return self.page.evaluate(
+            "() => { const probe = document.createElement('span');"
+            " probe.style.color = 'var(%s)';"
+            " document.body.appendChild(probe);"
+            " const color = getComputedStyle(probe).color;"
+            " probe.remove(); return color; }" % varname)
+
+    def computed_color(self, locator):
+        return locator.first.evaluate(
+            "node => getComputedStyle(node).color")
+
+    def test_check_badges_are_not_rendered_in_ok_green(self):
+        """Review-Blocker: Negative Prüfzustände dürfen nicht grün sein.
+
+        Vertrag (Farben analog zu den Key-Check-Regeln in ``nova.css``):
+        Anbieter-Prüf-Badge und Modell-Prüfstatus verwenden je nach
+        ``data-result`` dieselbe Token-Farbe – ``ok`` in
+        ``--nv-ok-text`` (grün), ``failed`` in ``--nv-error-text`` (rot),
+        ``unchecked`` in ``--nv-muted`` (gedämpft). Geprüft wird die
+        berechnete ``color`` der gerenderten Elemente gegen Probe-Werte
+        derselben Tokens in derselben Seite; fehlende Styling-Regeln
+        (Badge erbt das grüne Basis-Badge, Modellstatus gar kein
+        Styling) machen den Fall rot. Texte und ``data-result`` bleiben
+        die bestehenden Verträge aus den übrigen GH-420-Fällen.
+        """
+        scenarios = (
+            ("unchecked", "Nicht geprüft", "--nv-muted", "--nv-muted"),
+            ("failed", "Nicht erreichbar", "--nv-error-text",
+             "--nv-error-text"),
+            ("ok", "Erreichbar", "--nv-ok-text", "--nv-ok-text"),
+        )
+        for result, badge_text, badge_token, model_token in scenarios:
+            with self.subTest(result=result):
+                self.reset_check_state()
+                if result == "failed":
+                    self.write_provider_check(self.provider_record(
+                        "failed", reason="subscription_expired",
+                        error=self.SUBSCRIPTION_ENDED))
+                    self.write_model_checks({
+                        OC_FREE_MODEL: self.model_record(
+                            "failed", reason="subscription_expired",
+                            error=self.SUBSCRIPTION_ENDED),
+                    })
+                elif result == "ok":
+                    self.write_provider_check(self.provider_record("ok"))
+                    self.write_model_checks({
+                        OC_FREE_MODEL: self.model_record("ok"),
+                    })
+                self.open_connected("de")
+
+                self.wait_badge(badge_text, result)
+                badge_color = self.computed_color(self.provider_badge())
+                self.assertEqual(
+                    self.token_color(badge_token), badge_color,
+                    "Anbieter-Badge (%s) hat nicht die Farbe von %s"
+                    % (result, badge_token))
+                self.assertNotEqual(
+                    self.token_color("--nv-ok-text"), badge_color
+                    if result != "ok" else None,
+                    "Anbieter-Badge (%s) wird in Ok-Grün gerendert" % result)
+
+                self.expand_models()
+                status = self.model_status(OC_FREE_MODEL)
+                self.wait_until(
+                    lambda: status.count() > 0
+                    and status.first.get_attribute("data-result") == result,
+                    timeout=20,
+                    message="Der Modell-Prüfstatus (%s) fehlt" % result)
+                model_color = self.computed_color(status)
+                self.assertEqual(
+                    self.token_color(model_token), model_color,
+                    "Modell-Prüfstatus (%s) hat nicht die Farbe von %s"
+                    % (result, model_token))
+                if result == "failed":
+                    self.assertNotEqual(
+                        self.token_color("--nv-ok-text"), model_color,
+                        "Modell-Prüfstatus (failed) wird nicht als Fehler "
+                        "unterscheidbar gerendert")
+                self.assert_no_page_errors()
 
 
 class FailedInstallUITest(SetupUIBase):
@@ -3452,6 +4647,252 @@ class FailedInstallUITest(SetupUIBase):
         self.assert_no_page_errors()
 
 
+class UserLocalBinaryUITest(SetupUIBase):
+    """Getestete Version am nutzerlokalen Ort installieren (PATH hermetisch).
+
+    Eigene Serverklasse wie ``FailedInstallUITest``: Der PATH enthält nur
+    die Attrappen und ``/usr/bin:/bin``, damit ein echtes opencode aus dem
+    Host-PATH weder die Probe noch den Installationsort ersetzt. Nur so
+    ist „Binary liegt _nur_ unter ``$HOME/.local/bin``“ ehrlich prüfbar.
+    Die geerbten Fälle der Basis werden wie bei ``FailedInstallUITest``
+    abgeschaltet.
+    """
+
+    test_00_fresh_install_redirects_to_setup_only_once = None
+    test_six_tabs_keyboard_navigation_and_visible_focus = None
+    test_no_horizontal_page_scroll_at_390px_in_de_and_en = None
+    test_skipped_step_is_visible_and_survives_reload = None
+    test_new_project_enables_the_workpackage_option_on_finish = None
+    test_opencode_version_is_detected_without_access = None
+    test_language_switch_changes_visible_texts_and_keeps_progress = None
+
+    @classmethod
+    def adjust_env(cls, env):
+        env["PATH"] = str(cls.bin_dir) + os.pathsep + "/usr/bin:/bin"
+
+    def setUp(self):
+        super().setUp()
+        agents = self.root / "home" / ".config" / "opencode" / "agents"
+        agents.mkdir(parents=True, exist_ok=True)
+        for name, description in (("coder", "Coder"), ("reviewer", "Reviewer")):
+            (agents / (name + ".md")).write_text(
+                "---\ndescription: %s\nmode: primary\nmodel: -\n---\nTest-Agent %s.\n"
+                % (description, name),
+                encoding="utf-8",
+            )
+
+    def test_tested_version_action_installs_locally_when_binary_is_user_local(self):
+        """Vorbedingung: abweichende Version 2.6.0, aber das Binary liegt
+        nur unter ``$HOME/.local/bin`` (nicht im PATH-Verzeichnis), DE,
+        verbunden (F).
+
+        Erwartung: der Payload meldet ``local_install=true``; die Aktion
+        „getestete Version installieren“ postet ``install_local`` mit der
+        Version, sodass npm gepinnt mit ``--prefix <HOME>/.local`` läuft
+        und die lokale Installation ersetzt (ein globaler Lauf ließe die
+        lokale 2.6.x dominant). Danach meldet die Probe die getestete
+        Version bei weiterhin ``local_install=true``, der Hinweis
+        verschwindet und der Installiert-Punkt ist grün. Fehlerfall: der
+        Button installiert immer global und hat für den Nutzer mit
+        lokaler Installation keine Wirkung.
+        """
+        local_bin = self.root / "home" / ".local" / "bin" / "opencode"
+        local_bin.parent.mkdir(parents=True, exist_ok=True)
+        local_bin.write_text(FAKE_OPENCODE, encoding="utf-8")
+        local_bin.chmod(0o755)
+        # Die PATH-Attrappe muss weichen, damit nur das lokale Binary zählt.
+        self.fake_binary.unlink(missing_ok=True)
+
+        def restore_fake_binary():
+            self.fake_binary.write_text(FAKE_OPENCODE, encoding="utf-8")
+            self.fake_binary.chmod(0o755)
+            local_bin.unlink(missing_ok=True)
+
+        self.addCleanup(restore_fake_binary)
+        self.version_file.write_text(UNTESTED_VERSION + "\n", encoding="utf-8")
+        self.ready_marker.write_text("ready", encoding="utf-8")
+        self.auth_marker.write_text("ready", encoding="utf-8")
+        self.post_language("de")
+        self.open_setup()
+        self.select_step("opencode")
+        self.wait_until(
+            lambda: self.opencode_state().get("opencode", {}).get("version")
+            == UNTESTED_VERSION,
+            timeout=25, message="Die abweichende Version wurde nicht erkannt")
+        self.assertIs(
+            True, self.opencode_state()["opencode"].get("local_install"),
+            "Das Binary liegt nur unter ~/.local/bin; der Payload muss "
+            "local_install=true melden")
+
+        button = self.find(*self.INSTALL_TESTED)
+        self.assertTrue(button.is_visible())
+        self.assertIn(TESTED_VERSION, button.inner_text())
+        button.click()
+        self.click_consent_if_shown(timeout=5)
+
+        def pinned_local_npm_ran():
+            if not self.npm_log.exists():
+                return False
+            expected_prefix = str(self.root / "home" / ".local")
+            for line in self.npm_log.read_text(
+                    encoding="utf-8", errors="replace").strip().splitlines():
+                tokens = line.split()
+                if "@opencode/cli@" + TESTED_VERSION not in tokens:
+                    continue
+                if "--prefix" in tokens and (
+                        tokens.index("--prefix") + 1 < len(tokens)
+                        and tokens[tokens.index("--prefix") + 1]
+                        == expected_prefix):
+                    return True
+            return False
+
+        self.wait_until(
+            pinned_local_npm_ran, timeout=20,
+            message="npm lief nicht gepinnt mit --prefix <HOME>/.local "
+                    "(lokale Installation der getesteten Version fehlt)")
+        self.wait_until(
+            lambda: self.opencode_state().get("opencode", {}).get("version")
+            == TESTED_VERSION
+            and self.opencode_state().get("opencode", {}).get(
+                "version_tested") is True
+            and self.opencode_state().get("opencode", {}).get(
+                "local_install") is True,
+            timeout=25,
+            message="Nach der lokalen Aktion meldet die Probe nicht die "
+                    "getestete Version am lokalen Ort")
+
+        def hint_gone():
+            panel = self.page.locator(
+                "[role='tabpanel'][data-nv-setup-panel]")
+            if panel.count() == 0 or not panel.first.is_visible():
+                return False
+            text = panel.first.inner_text() or ""
+            return TESTED_VERSION in text and UNTESTED_HINT_DE not in text
+
+        self.wait_until(
+            hint_gone, timeout=20,
+            message="Der Ungeprüft-Hinweis steht nach der lokalen "
+                    "Installation der getesteten Version noch im Panel")
+        self.assertEqual("ok", self.installed_status_state())
+        self.assert_no_page_errors()
+
+
+class InstallDurationHintUITest(SetupUIBase):
+    """Dauerhinweis während der npm-Installation (PATH hermetisch).
+
+    Eigene Serverklasse wie ``FailedInstallUITest`` und
+    ``UserLocalBinaryUITest``: Der PATH enthält nur die Attrappen und
+    ``/usr/bin:/bin``, damit ein echtes opencode aus dem Host-PATH
+    (z. B. ``~/.local/bin``) weder die Probe noch die
+    Already-Prüfung der Installation ersetzt, wenn die Attrappen-
+    Binary für den verzögerten npm-Lauf entfernt wird. Die geerbten
+    Fälle der Basis werden wie bei ``FailedInstallUITest``
+    abgeschaltet.
+    """
+
+    test_00_fresh_install_redirects_to_setup_only_once = None
+    test_six_tabs_keyboard_navigation_and_visible_focus = None
+    test_no_horizontal_page_scroll_at_390px_in_de_and_en = None
+    test_skipped_step_is_visible_and_survives_reload = None
+    test_new_project_enables_the_workpackage_option_on_finish = None
+    test_opencode_version_is_detected_without_access = None
+    test_language_switch_changes_visible_texts_and_keeps_progress = None
+
+    @classmethod
+    def adjust_env(cls, env):
+        env["PATH"] = str(cls.bin_dir) + os.pathsep + "/usr/bin:/bin"
+
+    def test_installation_shows_npm_duration_hint_while_npm_runs(self):
+        """Vorbedingung: OpenCode fehlt (Zustand A), npm-Attrappe wartet 3 s.
+
+        Aktion: je Sprache (DE/EN) und je Weg (global „Jetzt installieren“
+        und nutzerlokal „Agree and install locally“) installieren und
+        bestätigen. Erwartung: vor der Installation steht kein
+        Dauerhinweis im Panel; während der POST läuft (Busy-Zeile
+        sichtbar) sagt eine Statusmeldung, dass npm läuft und die
+        Installation 1–3 Minuten dauern kann (DE/EN); danach ist die
+        Busy-Zeile weg und der Zustand ist D. Fehlerfall: nur „Wird
+        ausgeführt …“ ohne npm-/Dauerhinweis, sodass die Wartezeit wie
+        ein Hänger wirkt, oder der Hinweis steht dauerhaft im Panel.
+        """
+        # Anders als in der Basis darf hier kein opencode im PATH stehen,
+        # sonst meldet die Installationsschicht „already“ und führt npm
+        # nie aus — die Verzögerung der Attrappe würde nie greifen und
+        # der Bereitschaftsmarker nie entstehen (vgl. FailedInstallUITest).
+        # Die npm-Attrappe stellt das Programm aus dieser Vorlage bei
+        # jedem Lauf wieder her; das Cleanup stellt sie für die
+        # nachfolgenden Fälle der Klasse wieder bereit.
+        template = self.root / "opencode.template"
+        template_existed = template.exists()
+        if not template_existed:
+            template.write_text(FAKE_OPENCODE, encoding="utf-8")
+
+        def restore_fake_binary():
+            self.fake_binary.write_text(FAKE_OPENCODE, encoding="utf-8")
+            self.fake_binary.chmod(0o755)
+            if not template_existed:
+                template.unlink(missing_ok=True)
+
+        self.addCleanup(restore_fake_binary)
+        durations = {"de": INSTALL_DURATION_DE_RE, "en": INSTALL_DURATION_EN_RE}
+        install_buttons = {"global": self.INSTALL, "local": self.LOCAL_INSTALL}
+        cases = tuple(
+            (language, scope, durations[language])
+            for language in ("de", "en")
+            for scope in ("global", "local")
+        )
+        for language, scope, pattern in cases:
+            with self.subTest(language=language, scope=scope):
+                self.ready_marker.unlink(missing_ok=True)
+                self.version_file.unlink(missing_ok=True)
+                self.npm_log.unlink(missing_ok=True)
+                self.fake_binary.unlink(missing_ok=True)
+                self.npm_delay_marker.write_text("3\n", encoding="utf-8")
+                self.post_language(language)
+                self.open_setup()
+                self.select_step("opencode")
+                self.wait_until(
+                    lambda: self.opencode_state().get("state") == "A",
+                    timeout=25, message="Der leere OpenCode-Schritt (A) "
+                                        "erschien nicht")
+                self.assertNotRegex(
+                    self.panel_text(), pattern,
+                    "Der Dauerhinweis steht vor der Installation im Panel")
+
+                self.find(*install_buttons[scope]).click()
+                self.find(*self.CONSENT_YES).click()
+
+                def hint_while_busy():
+                    panel = self.page.locator(
+                        "[role='tabpanel'][data-nv-setup-panel]")
+                    if panel.count() == 0 or not panel.first.is_visible():
+                        return False
+                    if self.page.locator(
+                            "[data-nv-opencode-busy]").count() == 0:
+                        return False
+                    return re.search(
+                        pattern, panel.first.inner_text() or "") is not None
+
+                self.wait_until(
+                    hint_while_busy, timeout=20,
+                    message="Während npm läuft fehlt der Hinweis auf die "
+                            "Dauer von 1–3 Minuten (%s, %s)"
+                            % (language, scope))
+                self.npm_delay_marker.unlink(missing_ok=True)
+                self.wait_until(
+                    lambda: self.opencode_state().get("state") == "D",
+                    timeout=30,
+                    message="Nach der Installation wurde Zustand D nicht "
+                            "erreicht (%s, %s)" % (language, scope))
+                self.wait_until(
+                    lambda: self.page.locator(
+                        "[data-nv-opencode-busy]").count() == 0,
+                    timeout=20,
+                    message="Die Busy-Zeile blieb nach der Installation "
+                            "stehen (%s, %s)" % (language, scope))
+                self.assert_no_page_errors()
+
+
 class FinishMissingListUITest(SetupUIBase):
     """Abschlussschritt: offene Pflichtschritte mit direktem Weg dorthin."""
 
@@ -3484,6 +4925,14 @@ class FinishMissingListUITest(SetupUIBase):
         "en": ["What is still missing", "What's missing", "Still missing",
                "What is missing"],
     }
+
+    def setUp(self):
+        super().setUp()
+        # Explizite Vorbedingung: OpenCode ist installiert ("done") und
+        # gehört nicht in die Fehlstellenliste. Lesende Fake-npm-Aufrufe
+        # erzeugen den Marker nicht mehr (nur "install"), daher hier
+        # selbst anlegen statt ihn implizit entstehen zu lassen.
+        self.ready_marker.write_text("ready", encoding="utf-8")
 
     def finish_panel(self):
         return self.page.locator("[role='tabpanel'][data-nv-setup-panel]")

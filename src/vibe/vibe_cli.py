@@ -173,7 +173,12 @@ def cmd_roots(action=None, path=None):
     print(col("b", "Entwicklungsordner:"))
     pm = project_map()
     for r in roots():
-        n = [k for k, v in pm.items() if os.path.dirname(v) == r]
+        r_real = os.path.realpath(r)
+        n = [
+            k
+            for k, v in pm.items()
+            if os.path.dirname(v) == r or os.path.realpath(v) == r_real
+        ]
         print(f"  {r}  ({len(n)} Projekte{': ' + ', '.join(n) if n else ''})")
     uninit = [k for k in pm if not is_init(k)]
     if uninit:
