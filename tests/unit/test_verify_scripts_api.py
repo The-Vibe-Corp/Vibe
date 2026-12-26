@@ -15,6 +15,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 WEB = REPO / "bin" / "vibe-web.py"
+VERIFY_SH = REPO / "scripts" / "verify.sh"
 PROJECT = "proj"
 
 ENV_TEXT = (
@@ -132,22 +133,114 @@ class VerifyScriptsApiTest(unittest.TestCase):
         self.assertEqual("web", scripts["detected_type"])
         self.assertEqual("valid", scripts["scripts"]["quick"]["status"])
         self.assertEqual("todo", scripts["scripts"]["package"]["status"])
+        self.assertEqual(
+            {"key": "VERIFY_TESTS", "value": "", "status": "missing"},
+            scripts["scripts"]["tests"],
+        )
+        self.assertFalse(scripts["tests_ok"])
         self.assertTrue(scripts["warning"])
         self.assertTrue(scripts["defaults"]["package"])
+        self.assertEqual("", scripts["defaults"]["tests"])
 
-    def test_save_valid_package_clears_warning_and_keeps_other_keys(self):
+    def test_save_valid_package_does_not_clear_warning_until_tests_are_saved(self):
         status, body = self.post({
             "name": PROJECT, "action": "save", "script": "package",
             "value": "npm run build\nnpm run smoke",
         })
         self.assertEqual(200, status, body)
         self.assertTrue(body["ok"])
-        self.assertFalse(body["verify_scripts"]["warning"])
+        # Paket gültig, VERIFY_TESTS aber noch fehlt: Die Warnung bleibt.
+        self.assertTrue(body["verify_scripts"]["warning"])
         self.assertTrue(body["verify_scripts"]["package_ok"])
+        self.assertFalse(body["verify_scripts"]["tests_ok"])
         text = self.env_text()
         self.assertIn("VERIFY_PACKAGE='npm run build && npm run smoke'", text)
         self.assertIn('VERIFY_QUICK="npm test"', text)
         self.assertIn("# Projekt", text)
+
+        status, body = self.post({
+            "name": PROJECT, "action": "save", "script": "tests",
+            "value": "tests/unit\ntests/browser",
+        })
+        self.assertEqual(200, status, body)
+        self.assertTrue(body["ok"])
+        self.assertFalse(body["verify_scripts"]["warning"])
+        self.assertTrue(body["verify_scripts"]["package_ok"])
+        self.assertTrue(body["verify_scripts"]["tests_ok"])
+        self.assertEqual(
+            "tests/unit tests/browser",
+            body["verify_scripts"]["scripts"]["tests"]["value"],
+        )
+        text = self.env_text()
+        self.assertIn("VERIFY_TESTS='tests/unit tests/browser'", text)
+        self.assertIn("VERIFY_PACKAGE='npm run build && npm run smoke'", text)
+        self.assertIn('VERIFY_QUICK="npm test"', text)
+        self.assertIn("# Projekt", text)
+
+    def test_saving_tests_rejects_empty_and_todo_without_writing(self):
+        before = self.env_text()
+        cases = [
+            ("", "Die Testangabe darf nicht leer sein."),
+            ("   ", "Die Testangabe darf nicht leer sein."),
+            ("tests TODO", "Die Testangabe enthält noch einen TODO-Platzhalter."),
+        ]
+        for value, message in cases:
+            with self.subTest(value=value):
+                status, body = self.post({
+                    "name": PROJECT, "action": "save", "script": "tests",
+                    "value": value,
+                })
+                self.assertEqual(400, status, body)
+                self.assertFalse(body["ok"])
+                self.assertEqual(message, body.get("message"))
+                self.assertEqual(before, self.env_text())
+
+    def test_saving_tests_via_api_makes_verify_full_run_the_configured_tests(self):
+        """Ende-zu-Ende: Ohne VERIFY_TESTS endet ``verify.sh full`` mit
+        Exit 6; nach dem Speichern über die API (der UI-Weg) läuft das
+        konfigurierte Testmodul und der Lauf endet mit Exit 0."""
+        tests_dir = self.project / "tests"
+        tests_dir.mkdir(parents=True, exist_ok=True)
+        (tests_dir / "test_tiny.py").write_text(
+            "import unittest\n\n\n"
+            "class TinyTest(unittest.TestCase):\n"
+            "    def test_summe(self):\n"
+            "        self.assertEqual(1 + 1, 2)\n",
+            encoding="utf-8",
+        )
+        env = os.environ.copy()
+        for key in list(env):
+            if key.startswith("VIBE") or key.startswith("SANDBOX"):
+                env.pop(key, None)
+        env.update({
+            "HOME": str(self.home),
+            "PYTHONDONTWRITEBYTECODE": "1",
+        })
+
+        def run_full():
+            return subprocess.run(
+                ["bash", str(VERIFY_SH), "full", "--project", str(self.project)],
+                cwd=str(REPO), capture_output=True, text=True, timeout=120,
+                env=env,
+            )
+
+        before = run_full()
+        self.assertEqual(6, before.returncode, before.stdout + before.stderr)
+        self.assertIn("VERIFY_TESTS", before.stdout + before.stderr)
+
+        status, body = self.post({
+            "name": PROJECT, "action": "save", "script": "tests",
+            "value": "tests",
+        })
+        self.assertEqual(200, status, body)
+        self.assertTrue(body["ok"])
+        self.assertTrue(body["verify_scripts"]["tests_ok"])
+        self.assertIn("VERIFY_TESTS='tests'", self.env_text())
+
+        after = run_full()
+        self.assertEqual(0, after.returncode, after.stdout + after.stderr)
+        self.assertRegex(after.stdout, r"(?m)^VERIFY_RESULT: .*\btests=1\b")
+        self.assertIn("OK: Prüfung 'full'", after.stdout)
 
     def test_empty_and_todo_are_rejected_without_writing(self):
         before = self.env_text()

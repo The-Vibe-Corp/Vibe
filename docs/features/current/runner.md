@@ -11,12 +11,18 @@ verification, review, and integration. Handoff and closure are separate steps.
 - The project is the root of a Git repository, `HEAD` is not detached, and the
   working tree is clean; a deliberate reattach may relax the clean-tree check.
 - A tester and a reviewer are configured and their agent files exist.
-- `VERIFY_PACKAGE` or `VERIFY_FULL` in `.vibe/project.env` is a real command, not empty or `TODO`.
+- `VERIFY_PACKAGE` or `VERIFY_FULL` in `.vibe/project.env` is a real command,
+  not empty or `TODO`, and `VERIFY_TESTS` contains valid non-empty test specs
+  (whitespace-separated directories or specs, not a shell command). A missing
+  or invalid `VERIFY_TESTS` is a mandatory finding (`GH-397`).
 - Findings stop the start or become a question, depending on the selected mode.
 - When a finding starts with `TESTER` or `REVIEWER`, the assist question adds
   one line linking directly to Agents & Teams (`[Agenten & Teams](#/agents)` in
   German, `[Agents & Teams](#/agents)` in English); the finding strings, run
-  output, and CLI stay plain text (`GH-372`).
+  output, and CLI stay plain text (`GH-372`). When a verification configuration
+  finding is present (`VERIFY_PACKAGE`/`VERIFY_FULL` or `VERIFY_TESTS`), the
+  assist question adds a direct link to the project settings
+  (`#/project/<name>/settings`, `GH-397`).
 
 ## Worktree and transport
 

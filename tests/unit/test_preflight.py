@@ -55,6 +55,7 @@ def project_env(reviewer=None):
         [
             'VERIFY_PACKAGE="true"',
             'VERIFY_FULL="true"',
+            'VERIFY_TESTS="tests"',
         ]
     )
     return "\n".join(lines) + "\n"
@@ -313,6 +314,109 @@ class PreflightCliTest(unittest.TestCase):
         self.assertIn("REVIEWER", result.stdout)
 
 
+class VerifyTestsPreflightTest(unittest.TestCase):
+    """VERIFY_TESTS ist Pflicht: fehlend/leer/TODO blockiert den Preflight."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.project = self.root / "proj"
+        support.init_repo(self.project)
+        self.agents = self.root / "agents"
+        support.write_agents(self.agents, "test-agent", "code-reviewer")
+        self.module = load_module(PACKAGES, "vibe_packages_verify_tests")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write_env(self, tests_line=None, package='VERIFY_PACKAGE="true"',
+                  full='VERIFY_FULL="true"'):
+        lines = [
+            "TYPE=generic",
+            "TESTER=test-agent",
+            "REVIEWER=code-reviewer",
+        ]
+        if package is not None:
+            lines.append(package)
+        if full is not None:
+            lines.append(full)
+        if tests_line is not None:
+            lines.append(tests_line)
+        support.write_project(self.project, "\n".join(lines) + "\n")
+        # .vibe/ ist gitignored (Laufzeitstand): Die geforderte Änderung
+        # muss erzwungen aufgenommen werden, damit der Baum sauber bleibt.
+        support.git(
+            self.project, "add", "-f", ".vibe/project.env", ".gitignore")
+        staged = subprocess.run(
+            ["git", "-C", str(self.project), "diff", "--cached", "--quiet"],
+            capture_output=True, text=True, check=False,
+        )
+        if staged.returncode == 1:
+            support.git(self.project, "commit", "-q", "-m", "Ausgangsstand")
+        elif staged.returncode != 0:
+            raise RuntimeError(staged.stdout + staged.stderr)
+
+    def errors(self, language="de"):
+        return self.module.preflight_errors(
+            str(self.project),
+            agents_dir=str(self.agents),
+            tester="test-agent",
+            reviewer="code-reviewer",
+            language=language,
+        )
+
+    def test_missing_empty_whitespace_and_todo_verify_tests_block_in_german(self):
+        expected = [
+            "Testkonfiguration fehlt: VERIFY_TESTS muss in "
+            ".vibe/project.env Testverzeichnisse oder Spezifikationen "
+            "nennen (TODO ersetzen)."
+        ]
+        cases = [
+            ("missing", None),
+            ("empty", 'VERIFY_TESTS=""'),
+            ("whitespace", 'VERIFY_TESTS="   "'),
+            ("todo", 'VERIFY_TESTS="TODO"'),
+            ("todo-word", 'VERIFY_TESTS="tests TODO"'),
+        ]
+        for name, line in cases:
+            with self.subTest(case=name):
+                self.write_env(line)
+                self.assertEqual(expected, self.errors("de"))
+
+    def test_missing_empty_whitespace_and_todo_verify_tests_block_in_english(self):
+        expected = [
+            "Test configuration is missing: VERIFY_TESTS must name test "
+            "directories or specs in .vibe/project.env (replace TODO)."
+        ]
+        cases = [
+            ("missing", None),
+            ("empty", 'VERIFY_TESTS=""'),
+            ("whitespace", 'VERIFY_TESTS="   "'),
+            ("todo", 'VERIFY_TESTS="TODO"'),
+        ]
+        for name, line in cases:
+            with self.subTest(case=name):
+                self.write_env(line)
+                self.assertEqual(expected, self.errors("en"))
+
+    def test_valid_verify_tests_passes_in_both_languages(self):
+        for value in ("tests", "tests/unit tests/browser"):
+            with self.subTest(value=value):
+                self.write_env('VERIFY_TESTS="' + value + '"')
+                self.assertEqual([], self.errors("de"))
+                self.assertEqual([], self.errors("en"))
+
+    def test_missing_package_and_missing_tests_are_both_reported(self):
+        # Der bestehende Paketbefund bleibt unverändert bestehen; die
+        # fehlende Testkonfiguration kommt als eigener Befund hinzu.
+        self.write_env(None, package=None, full=None)
+        errors = self.errors("de")
+        self.assertTrue(
+            any("Paketprüfung fehlt" in error for error in errors), errors)
+        self.assertTrue(
+            any("VERIFY_TESTS" in error for error in errors), errors)
+
+
 class RunStateBlockedTest(unittest.TestCase):
     """A5: ``blocked`` als gültiger Endzustand im Register."""
 
@@ -464,6 +568,7 @@ class RunnerPreflightProfilesTest(unittest.TestCase):
             "SANDBOX_TOOLS",
             "VERIFY_FULL",
             "VERIFY_PACKAGE",
+            "VERIFY_TESTS",
         ):
             env.pop(key, None)
         env.update(
@@ -572,6 +677,7 @@ TESTER=test-agent
 REVIEWER=code-reviewer
 VERIFY_PACKAGE="true"
 VERIFY_FULL="true"
+VERIFY_TESTS="tests"
 """
 
 FEEDBACK = [support.ticket_record(
@@ -679,6 +785,7 @@ class PreflightAssistFixture(unittest.TestCase):
             "SANDBOX_TOOLS",
             "VERIFY_FULL",
             "VERIFY_PACKAGE",
+            "VERIFY_TESTS",
         ):
             env.pop(key, None)
         env.update(
@@ -1623,6 +1730,7 @@ TESTER=test-agent
 REVIEWER=code-reviewer
 VERIFY_PACKAGE="true"
 VERIFY_FULL="true"
+VERIFY_TESTS="tests"
 MAX_RETRIES=1
 """
 
@@ -2105,6 +2213,7 @@ class B9RunnerFixture(unittest.TestCase):
             "SANDBOX_TOOLS",
             "VERIFY_FULL",
             "VERIFY_PACKAGE",
+            "VERIFY_TESTS",
         ):
             env.pop(key, None)
         env.update(
@@ -2648,7 +2757,8 @@ class SetupProvisioningPreflightTest(unittest.TestCase):
             "TYPE=generic\n"
             "AGENT=tester\n"
             'VERIFY_PACKAGE="true"\n'
-            'VERIFY_FULL="true"\n',
+            'VERIFY_FULL="true"\n'
+            'VERIFY_TESTS="tests"\n',
         )
         support.commit_all(project, "Ausgangsstand")
 
@@ -2712,6 +2822,79 @@ class PreflightAssistTextLinkTest(unittest.TestCase):
                 self.assertNotIn("#/agents", text)
                 self.assertNotIn("Agents & Teams", text)
                 self.assertNotIn("Agenten & Teams", text)
+                self.assertNotIn("#/project/proj/settings", text)
+                self.assertNotIn("Projekteinstellungen", text)
+                self.assertNotIn("Project settings", text)
+
+    def test_verification_finding_links_to_project_settings_in_both_languages(self):
+        """VERIFY_TESTS-/VERIFY_PACKAGE-Befund: genau ein direkter Link
+        zu den Projekteinstellungen in der passenden Sprache."""
+        cases = (
+            ("de",
+             "Testkonfiguration fehlt: VERIFY_TESTS muss in "
+             ".vibe/project.env Testverzeichnisse oder Spezifikationen "
+             "nennen (TODO ersetzen).",
+             "Für die Prüfkonfiguration: "
+             "[Projekteinstellungen](#/project/proj/settings) öffnen.",
+             "Bitte die genannten Voraussetzungen"),
+            ("de",
+             "Paketprüfung fehlt: VERIFY_PACKAGE oder VERIFY_FULL muss in "
+             ".vibe/project.env einen echten Prüfbefehl enthalten "
+             "(TODO ersetzen).",
+             "Für die Prüfkonfiguration: "
+             "[Projekteinstellungen](#/project/proj/settings) öffnen.",
+             "Bitte die genannten Voraussetzungen"),
+            ("en",
+             "Test configuration is missing: VERIFY_TESTS must name test "
+             "directories or specs in .vibe/project.env (replace TODO).",
+             "For the verification configuration: open "
+             "[Project settings](#/project/proj/settings).",
+             "Please establish the prerequisites"),
+            ("en",
+             "Package check is missing: VERIFY_PACKAGE or VERIFY_FULL must "
+             "contain a real verification command in .vibe/project.env "
+             "(replace TODO).",
+             "For the verification configuration: open "
+             "[Project settings](#/project/proj/settings).",
+             "Please establish the prerequisites"),
+        )
+        for language, finding, line, closing in cases:
+            with self.subTest(language=language, finding=finding):
+                text = self.module._assist_text(
+                    "proj", [finding], language=language
+                )
+
+                self.assertEqual(1, text.count(line), text)
+                self.assertLess(text.index(finding), text.index(line), text)
+                self.assertLess(text.index(line), text.index(closing), text)
+
+    def test_agent_and_verification_findings_link_both_destinations(self):
+        """Rollen- und Prüfbefund zusammen: Agenten- und Einstellungslink."""
+        cases = (
+            ("de",
+             "TESTER fehlt: Der unabhängige Test-Agent ist nicht konfiguriert.",
+             "Testkonfiguration fehlt: VERIFY_TESTS muss in "
+             ".vibe/project.env Testverzeichnisse oder Spezifikationen "
+             "nennen (TODO ersetzen).",
+             "[Agenten & Teams](#/agents)",
+             "[Projekteinstellungen](#/project/proj/settings)"),
+            ("en",
+             "TESTER is missing: the independent test agent is not configured.",
+             "Test configuration is missing: VERIFY_TESTS must name test "
+             "directories or specs in .vibe/project.env (replace TODO).",
+             "[Agents & Teams](#/agents)",
+             "[Project settings](#/project/proj/settings)"),
+        )
+        for language, agent_finding, verify_finding, agents_link, settings_link in cases:
+            with self.subTest(language=language):
+                text = self.module._assist_text(
+                    "proj", [agent_finding, verify_finding], language=language
+                )
+
+                self.assertEqual(1, text.count(agents_link), text)
+                self.assertEqual(1, text.count(settings_link), text)
+                self.assertLess(
+                    text.index(verify_finding), text.index(settings_link), text)
 
 
 if __name__ == "__main__":

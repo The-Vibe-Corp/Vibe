@@ -686,6 +686,9 @@ class ForeignLanguageDetectorTest(unittest.TestCase):
                 "No verification commands in .vibe/project.env: "
                 "VERIFY_PACKAGE or VERIFY_FULL must contain a real "
                 "verification command (replace TODO).",
+                "Test configuration is missing: VERIFY_TESTS must name "
+                "test directories or specs in .vibe/project.env "
+                "(replace TODO).",
                 "Locked decisions (optional)",
             ),
             "de": (
@@ -695,6 +698,9 @@ class ForeignLanguageDetectorTest(unittest.TestCase):
                 "Keine Prüfbefehle in .vibe/project.env: VERIFY_PACKAGE "
                 "oder VERIFY_FULL muss einen echten Prüfbefehl enthalten "
                 "(TODO ersetzen).",
+                "Testkonfiguration fehlt: VERIFY_TESTS muss in "
+                ".vibe/project.env Testverzeichnisse oder Spezifikationen "
+                "nennen (TODO ersetzen).",
                 "Offene Fragen (optional)",
             ),
         }
@@ -1043,6 +1049,58 @@ class PreflightLanguageTest(UiLanguageConsistencyBase):
                     wrapped=self.text_wrapped,
                     mode=self.text_mode or "bt")
                 self.assert_language(lang, label, rendered)
+
+
+# ---------------------------------------------------------------------------
+# Missing VERIFY_TESTS: mandatory finding and settings link per language
+# ---------------------------------------------------------------------------
+
+class MissingVerifyTestsLanguageTest(UiLanguageConsistencyBase):
+    """The shared preflight fixture has no VERIFY_TESTS: the mandatory
+    finding and the project-settings link in the assist text must read
+    in the UI language in both ``en`` and ``de``."""
+
+    def test_missing_verify_tests_finding_renders_in_the_ui_language(self):
+        errors_by_lang = self.preflight_errors_by_lang()
+
+        self.assertIn(
+            "Testkonfiguration fehlt: VERIFY_TESTS muss in "
+            ".vibe/project.env Testverzeichnisse oder Spezifikationen "
+            "nennen (TODO ersetzen).",
+            errors_by_lang["de"],
+        )
+        self.assertIn(
+            "Test configuration is missing: VERIFY_TESTS must name test "
+            "directories or specs in .vibe/project.env (replace TODO).",
+            errors_by_lang["en"],
+        )
+        for lang in LANGS:
+            for error in errors_by_lang[lang]:
+                self.assert_language(lang, "preflight finding", error)
+
+    def test_missing_verify_tests_assist_text_links_to_project_settings(self):
+        texts = self.assist_text_by_lang()
+        expected_line = {
+            "de": "Für die Prüfkonfiguration: "
+                  "[Projekteinstellungen](#/project/proj/settings) öffnen.",
+            "en": "For the verification configuration: open "
+                  "[Project settings](#/project/proj/settings).",
+        }
+        closing = {
+            "de": "Bitte die genannten Voraussetzungen",
+            "en": "Please establish the prerequisites",
+        }
+        for lang in LANGS:
+            with self.subTest(lang=lang):
+                text = texts[lang]
+                self.assertIn(expected_line[lang], text)
+                self.assertEqual(1, text.count(expected_line[lang]), text)
+                self.assertLess(
+                    text.index(expected_line[lang]),
+                    text.index(closing[lang]),
+                    text,
+                )
+                self.assert_language(lang, "assist body", text)
 
 
 # ---------------------------------------------------------------------------

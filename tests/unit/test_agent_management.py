@@ -2008,6 +2008,7 @@ def project_env(tester=None, reviewer="code-reviewer"):
     if reviewer is not None:
         lines.append("REVIEWER=" + reviewer)
     lines.append('VERIFY_PACKAGE="true"')
+    lines.append('VERIFY_TESTS="tests"')
     return "\n".join(lines) + "\n"
 
 
@@ -3999,6 +4000,7 @@ class RunnerFixture(unittest.TestCase):
             "REVIEWER=code-reviewer\n"
             'VERIFY_PACKAGE="true"\n'
             'VERIFY_FULL="true"\n'
+            'VERIFY_TESTS="tests"\n'
             "MAX_RETRIES=0\n",
             feedback=[support.ticket_record(
                 "B6", "Testpaket",

@@ -254,9 +254,10 @@ def project_detail(vibe, paths, name):
             "detected_type": "",
             "detected_marker": None,
             "detected_source": "unknown",
-            "defaults": {"quick": "", "package": "", "full": ""},
+            "defaults": {"quick": "", "package": "", "full": "", "tests": ""},
             "scripts": {},
             "package_ok": False,
+            "tests_ok": False,
             "warning": True,
             "error": str(error),
         }

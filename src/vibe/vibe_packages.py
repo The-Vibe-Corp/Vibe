@@ -922,6 +922,18 @@ def preflight_errors(
                 "Paketprüfung fehlt: VERIFY_PACKAGE oder VERIFY_FULL muss in "
                 ".vibe/project.env einen echten Prüfbefehl enthalten (TODO ersetzen)."
             )
+    if not vibe_verify_scripts.tests_check({"tests": env.get("VERIFY_TESTS", "")}):
+        if en:
+            errors.append(
+                "Test configuration is missing: VERIFY_TESTS must name test "
+                "directories or specs in .vibe/project.env (replace TODO)."
+            )
+        else:
+            errors.append(
+                "Testkonfiguration fehlt: VERIFY_TESTS muss in "
+                ".vibe/project.env Testverzeichnisse oder Spezifikationen "
+                "nennen (TODO ersetzen)."
+            )
     return errors
 
 
@@ -959,6 +971,24 @@ def _assist_text(project_name, errors, intro="", language=None, state_dir=None):
         else:
             lines.append(
                 "Für Rollen und Team: [Agenten & Teams](#/agents) öffnen."
+            )
+        lines.append("")
+    # Bei Befunden zur Prüfkonfiguration führt die Rückfrage direkt in die
+    # Projekteinstellungen; wie oben steht der Link nur im Fragetext.
+    if any(
+        any(token in str(error) for token in ("VERIFY_TESTS", "VERIFY_PACKAGE", "VERIFY_FULL"))
+        for error in errors
+    ):
+        settings_link = "#/project/" + str(project_name) + "/settings"
+        if en:
+            lines.append(
+                "For the verification configuration: open "
+                "[Project settings](" + settings_link + ")."
+            )
+        else:
+            lines.append(
+                "Für die Prüfkonfiguration: "
+                "[Projekteinstellungen](" + settings_link + ") öffnen."
             )
         lines.append("")
     if en:

@@ -51,7 +51,8 @@ class PackageTestCase(unittest.TestCase):
             "TESTER=test-agent\n"
             "REVIEWER=code-reviewer\n"
             'VERIFY_PACKAGE="true"\n'
-            'VERIFY_FULL="true"\n',
+            'VERIFY_FULL="true"\n'
+            'VERIFY_TESTS="tests"\n',
         )
         support.commit_all(self.project)
         self.module = load_module()
@@ -289,7 +290,8 @@ class PreflightTest(PackageTestCase):
     def test_missing_package_check_is_rejected(self):
         (self.project / ".vibe" / "project.env").write_text(
             'TYPE=generic\nTESTER=test-agent\nREVIEWER=code-reviewer\n'
-            'VERIFY_FULL="echo TODO"\n',
+            'VERIFY_FULL="echo TODO"\n'
+            'VERIFY_TESTS="tests"\n',
             encoding="utf-8",
         )
 

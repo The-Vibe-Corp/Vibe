@@ -42,6 +42,7 @@ PROJECT_ENV = (
     "REVIEWER=code-reviewer\n"
     'VERIFY_PACKAGE="true"\n'
     'VERIFY_FULL="true"\n'
+    'VERIFY_TESTS="tests"\n'
     "MAX_RETRIES=1\n"
 )
 
@@ -131,6 +132,7 @@ class CliContinueExportTest(unittest.TestCase):
                 or key in (
                     "AGENT", "TESTER", "REVIEWER", "MAX_RETRIES",
                     "VERIFY_QUICK", "VERIFY_FULL", "VERIFY_PACKAGE",
+                    "VERIFY_TESTS",
                 )
             ):
                 env.pop(key, None)
@@ -284,6 +286,7 @@ class RunnerContinueChainFixture(unittest.TestCase):
                 or key in (
                     "AGENT", "TESTER", "REVIEWER", "MAX_RETRIES",
                     "VERIFY_QUICK", "VERIFY_FULL", "VERIFY_PACKAGE",
+                    "VERIFY_TESTS",
                 )
             ):
                 env.pop(key, None)
@@ -903,6 +906,7 @@ class RunnerSessionContinueFixture(unittest.TestCase):
             "REVIEWER=code-reviewer\n"
             'VERIFY_PACKAGE="true"\n'
             'VERIFY_FULL="true"\n'
+            'VERIFY_TESTS="tests"\n'
             "MAX_RETRIES=1\n"
         )
         support.write_project(
@@ -926,6 +930,7 @@ class RunnerSessionContinueFixture(unittest.TestCase):
                 or key in (
                     "AGENT", "TESTER", "REVIEWER", "MAX_RETRIES",
                     "VERIFY_QUICK", "VERIFY_FULL", "VERIFY_PACKAGE",
+                    "VERIFY_TESTS",
                 )
             ):
                 env.pop(key, None)
@@ -1203,6 +1208,7 @@ class ThirdAttemptChainTest(RunnerSessionContinueFixture):
                 "REVIEWER=code-reviewer\n"
                 'VERIFY_PACKAGE="true"\n'
                 'VERIFY_FULL="true"\n'
+                'VERIFY_TESTS="tests"\n'
                 "MAX_RETRIES=2\n"
             )
         )

@@ -47,14 +47,37 @@ replace the configured gate commands.
 
 ## Project settings: check commands
 
-The project's settings tab has a **Verifikation** section for the three check
-commands (`VERIFY_QUICK`, `VERIFY_PACKAGE`, `VERIFY_FULL`). Each row shows the
-status, the current command, and an **Edit** button that opens the shared edit
-sidebar with the command editor. The project overview and the missing-package
-warning in the settings both offer a jump action (`verify-goto`): it scrolls
-the verification section to the top of the viewport and opens the Quick check
-editor. The section is rendered only after the project data has loaded, so the
-jump waits for it to appear instead of relying on a fixed delay.
+The project's settings tab has a **Verifikation** section with four entries:
+the three check commands (`VERIFY_QUICK`, `VERIFY_PACKAGE`, `VERIFY_FULL`)
+and `VERIFY_TESTS` ("Testverzeichnisse" / "Test suites"). Each row shows the
+status, the current value, and an **Edit** ("Bearbeiten") button that opens
+the shared edit sidebar with the corresponding editor. `VERIFY_TESTS` holds
+whitespace-separated test directories or specs for `full` mode (for example
+`tests/unit tests/browser`), run through `scripts/run-tests-parallel.py`; it
+is not a shell command or wrapper. Saving normalizes `VERIFY_TESTS` to
+whitespace-separated specs and preserves other lines and comments in
+`.vibe/project.env`.
+
+`VERIFY_TESTS` is mandatory: a missing, empty, whitespace-only, or `TODO`
+value makes the verification configuration incomplete. The warning box in
+the section lists the affected items directly. A missing package command keeps
+its jump action (`verify-goto`) to the Quick check editor; a missing tests
+entry has its own button that scrolls to the verification section and opens
+the `VERIFY_TESTS` editor. The project overview shows "Verfügbar" ("Available")
+only when both the package command and `VERIFY_TESTS` are valid. A run cannot
+start with an incomplete verification configuration, and `full` still exits 6
+when `VERIFY_TESTS` is absent.
+
+Preflight reports a missing or invalid `VERIFY_TESTS` as a mandatory finding in
+German and English (`vibe_packages.preflight_errors`). When a verification
+configuration finding is present, the preflight assist question adds a direct
+link to the project settings (`#/project/<name>/settings`). New shipped project
+templates are unchanged and still carry only the three command placeholders;
+new projects without `VERIFY_TESTS` show the mandatory warning until it is
+configured, because test specs are project-specific.
+
+The section is rendered only after the project data has loaded, so the jump
+waits for it to appear instead of relying on a fixed delay.
 
 ## Browser tests
 
@@ -85,6 +108,7 @@ a compatibility shim that delegates to `scripts/verify_engine.py`.
 - [B17](../B17.md) — verification must not touch the running instance
 - [GH-46](../GH-46.md) — fix the new testing logic
 - [GH-80](../GH-80.md) — integration-branch test regression
+- [GH-397](../GH-397.md) — `VERIFY_TESTS` editable and mandatory in verification settings + preflight
 - [V-001](../V-001.md) — capture and secure the unchanged inventory
 - [V-002](../V-002.md) — secure development and test environment
 - [verify-tmux-isolation](../verify-tmux-isolation.md) — caller's tmux stays untouched

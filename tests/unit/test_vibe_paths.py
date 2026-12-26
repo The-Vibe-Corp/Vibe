@@ -1032,6 +1032,7 @@ class RunnerPathsTest(unittest.TestCase):
             "REVIEWER=code-reviewer\n"
             'VERIFY_PACKAGE="true"\n'
             'VERIFY_FULL="true"\n'
+            'VERIFY_TESTS="tests"\n'
             "MAX_RETRIES=0\n",
             encoding="utf-8",
         )
@@ -1070,6 +1071,7 @@ class RunnerPathsTest(unittest.TestCase):
                 "MAX_RETRIES",
                 "VERIFY_FULL",
                 "VERIFY_PACKAGE",
+                "VERIFY_TESTS",
             ):
                 env.pop(key, None)
         env.update(

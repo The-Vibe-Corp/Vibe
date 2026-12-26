@@ -1,6 +1,52 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-397",
+   "dateien": [
+    "src/vibe/vibe_verify_scripts.py",
+    "src/vibe/vibe_packages.py",
+    "src/vibe/vibe_services.py",
+    "bin/web/nova-project-verify.js",
+    "bin/web/nova-project.js",
+    "tests/unit/test_verify_scripts.py",
+    "tests/unit/test_verify_scripts_api.py",
+    "tests/unit/test_preflight.py",
+    "tests/unit/test_package_gates.py",
+    "tests/unit/test_ui_language_consistency.py",
+    "tests/unit/test_agent_management.py",
+    "tests/unit/test_gates.py",
+    "tests/unit/test_github_runner.py",
+    "tests/unit/test_harness.py",
+    "tests/unit/test_limits.py",
+    "tests/unit/test_output_view_api.py",
+    "tests/unit/test_output_view_runner.py",
+    "tests/unit/test_package_sessions.py",
+    "tests/unit/test_pause_after_package.py",
+    "tests/unit/test_private_server.py",
+    "tests/unit/test_project_agents.py",
+    "tests/unit/test_run_autostop.py",
+    "tests/unit/test_run_control.py",
+    "tests/unit/test_runner_package_gates.py",
+    "tests/unit/test_sandbox.py",
+    "tests/unit/test_session_continue.py",
+    "tests/unit/test_sessions_api.py",
+    "tests/unit/test_sessions_cli.py",
+    "tests/unit/test_vibe_paths.py",
+    "tests/unit/test_worknotes_sync.py",
+    "tests/browser/test_setup_ui.py",
+    "tests/browser/test_verify_scripts_ui.py",
+    "docs/features/GH-397.md",
+    "docs/features/README.md",
+    "docs/features/current/runner.md",
+    "docs/features/current/verification.md",
+    "docs/handbuch.md",
+    "docs/known-issues.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-26",
+   "grund": "GH-397 (VERIFY_TESTS in der Oberflaeche einrichten und verpflichtend machen): src/vibe/vibe_verify_scripts.py fuehrt tests als vierte Stufe mit ENV-SCHLUESSEL VERIFY_TESTS, leerem Standard, leerzeichengetrennter Normalisierung, eigener Validierung und tests_check; view liefert tests_ok und warning nur bei gueltiger Paketpruefung und Testangabe; save_script und der KI-Prompt beruecksichtigen die Stufe. src/vibe/vibe_packages.py meldet fehlende oder ungueltige VERIFY_TESTS als Pflichtbefund auf Deutsch und Englisch und verlinkt bei Pruefkonfigurations-befunden die Projekteinstellungen in der Assist-Frage. src/vibe/vibe_services.py ergaenzt den Ausweichzustand um tests und tests_ok. bin/web/nova-project-verify.js zeigt die vierte Zeile Testverzeichnisse mit Status und Bearbeitung, eigene Warnbefunde fuer Paket und Tests mit Spruengen in den jeweiligen Editor, einen Tests-Editor ohne Shell-KI-Hilfe sowie DE/EN-Texte. bin/web/nova-project.js meldet Verfuegbar nur ohne Warnung. Dokumentation, Tests und die Groessen/SHA-256-Werte der geaenderten Programmdateien sind aktualisiert. Nachtraeglich vereinfacht: package_check/tests_check nutzen den status-Klassifikator; die Goto-Schleife merkt sich den zuletzt angeforderten Schluessel und oeffnet bei Tests nie den Quick-Editor."
+  },
+  {
    "arbeitspaket": "GH-411",
    "dateien": [
     "bin/web/nova-setup.js",
@@ -3846,14 +3892,14 @@
    "sha256": "49937c464b40cab0b5bcf0a0274146123529f578ce3f4838d418385bc438b6cf"
   },
   {
-   "bytes": 24409,
+   "bytes": 29473,
    "path": "bin/web/nova-project-verify.js",
-   "sha256": "ca5bd238e8a5918bdede181a30b4522e3e9f5b232429d41cad869fca413a8774"
+   "sha256": "0b570f022e0a70290ca626af704ebd2eda9b63763a129bc36f7b6c834353d8bc"
   },
   {
-   "bytes": 43673,
+   "bytes": 43680,
    "path": "bin/web/nova-project.js",
-   "sha256": "e31ded587fe63b5fd5a94dcebf90fd385937ba07317997a01be85b7bad5adcf2"
+   "sha256": "211a058012411f21c2b8921423bab8f75dd9f7a37578332c9df5dbfcdfea1972"
   },
   {
    "bytes": 44669,
@@ -4116,9 +4162,9 @@
    "sha256": "d2f374cb3dfa3741ca23cf2ac26c50ed1f50814ef14fe88335d9b8daae7ce38f"
   },
   {
-   "bytes": 92584,
+   "bytes": 93854,
    "path": "src/vibe/vibe_packages.py",
-   "sha256": "add6b9d26f714578219520e95b5eefc8c3db4635764f384540e5776b7682377c"
+   "sha256": "e6a692c8db9ccb4ebc413429ab0f3cc9658e781eb88c25c344ede95973438b20"
   },
   {
    "bytes": 30036,
@@ -4181,9 +4227,9 @@
    "sha256": "45fb58527c0390d2958bc3e08fe5e72e89fa9fd3a5b90b05f88f444e7bcb8440"
   },
   {
-   "bytes": 33186,
+   "bytes": 33230,
    "path": "src/vibe/vibe_services.py",
-   "sha256": "d6dbbb702f790fe78bb9c35ef02e992deeef40be3d1fbe7e2ce38feb6f40234d"
+   "sha256": "4986e24fe6fa19cd7e0ce9ac779be357b5e16a7f0b2b340ca50af21bc666567f"
   },
   {
    "bytes": 12117,
@@ -4241,9 +4287,9 @@
    "sha256": "c890183d6532b52290a43d7b88a5b8519d9dc72c730197952ce32c7bfa4758ae"
   },
   {
-   "bytes": 14116,
+   "bytes": 15810,
    "path": "src/vibe/vibe_verify_scripts.py",
-   "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
+   "sha256": "702aca6e7e079efde2a3feb9907fe71d0b71cae7683bf283ce9cea72f4af528e"
   },
   {
    "bytes": 201922,

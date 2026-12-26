@@ -50,6 +50,7 @@ def clean_env(root, home, **extra):
             "TYPE",
             "VERIFY_QUICK",
             "VERIFY_FULL",
+            "VERIFY_TESTS",
         ):
             env.pop(key, None)
     env.update(
@@ -482,6 +483,7 @@ class RunnerV015Test(unittest.TestCase):
             "REVIEWER=code-reviewer\n"
             'VERIFY_PACKAGE="true"\n'
             f'VERIFY_FULL="{verify}"\n'
+            'VERIFY_TESTS="tests"\n'
             f"MAX_RETRIES={retries}\n",
             encoding="utf-8",
         )
@@ -891,6 +893,7 @@ def isolated_env(root, home, state, install, runtime, profile="prod"):
             "TYPE",
             "VERIFY_QUICK",
             "VERIFY_FULL",
+            "VERIFY_TESTS",
         ):
             env.pop(key, None)
     env.update(
@@ -1530,6 +1533,7 @@ class RunnerCase(unittest.TestCase):
             "REVIEWER=code-reviewer\n"
             'VERIFY_PACKAGE="true"\n'
             'VERIFY_FULL="true"\n'
+            'VERIFY_TESTS="tests"\n'
             f"MAX_RETRIES={max_retries}\n",
             feedback=[support.ticket_record(
                 "F1", "Erstes Paket", type="feedback", description="Test")],
@@ -1987,6 +1991,7 @@ class RunnerProcessFixture(unittest.TestCase):
             "REVIEWER=code-reviewer\n"
             'VERIFY_PACKAGE="true"\n'
             'VERIFY_FULL="true"\n'
+            'VERIFY_TESTS="tests"\n'
             "MAX_RETRIES=0\n",
             feedback=[support.ticket_record(
                 "F1", "Erstes Paket", type="feedback",
@@ -2004,6 +2009,7 @@ class RunnerProcessFixture(unittest.TestCase):
                 "TYPE",
                 "VERIFY_QUICK",
                 "VERIFY_FULL",
+                "VERIFY_TESTS",
                 "B11_FIXTURE_DIR",
                 "B11_IGNORE",
                 "B11_CHILD",
@@ -3127,6 +3133,7 @@ class RunnerFixture(unittest.TestCase):
             "MAX_RETRIES=1\n"
             "VERIFY_PACKAGE='env > \"%s\"; echo paket > \"%s\"'\n"
             "VERIFY_FULL='env > \"%s\"; echo final > \"%s\"'\n"
+            'VERIFY_TESTS="tests"\n'
             "SANDBOX=%s\n"
             'SANDBOX_TOOLS="git"\n'
         ) % (package_env, package_marker, full_env, full_marker, sandbox)
@@ -3177,6 +3184,7 @@ class RunnerFixture(unittest.TestCase):
             "MAX_RETRIES=1\n"
             'VERIFY_PACKAGE="true"\n'
             'VERIFY_FULL=""\n'
+            'VERIFY_TESTS="tests"\n'
             "SANDBOX=on\n"
             'SANDBOX_TOOLS="git"\n'
         )
@@ -3188,7 +3196,8 @@ class RunnerFixture(unittest.TestCase):
             if key.startswith(("VIBE", "FAKE_", "B17_")):
                 env.pop(key, None)
         for key in ("AGENT", "MAX_PACKAGES", "MAX_RETRIES", "SANDBOX",
-                    "SANDBOX_TOOLS", "VERIFY_FULL", "VERIFY_PACKAGE"):
+                    "SANDBOX_TOOLS", "VERIFY_FULL", "VERIFY_PACKAGE",
+                    "VERIFY_TESTS"):
             env.pop(key, None)
         env.update({
             "VIBE": str(self.root),
@@ -3252,7 +3261,7 @@ class AgentEnvironmentTest(RunnerFixture):
         project = self.make_project(
             "TYPE=generic\nAGENT=test-agent\nTESTER=test-agent\n"
             "REVIEWER=code-reviewer\nVERIFY_PACKAGE=\"true\"\n"
-            "VERIFY_FULL=\"true\"\nMAX_RETRIES=1\n"
+            "VERIFY_FULL=\"true\"\nVERIFY_TESTS=\"tests\"\nMAX_RETRIES=1\n"
         )
 
         result = self.run_runner(project)
@@ -3270,7 +3279,7 @@ class AgentEnvironmentTest(RunnerFixture):
         project = self.make_project(
             "TYPE=generic\nAGENT=test-agent\nTESTER=test-agent\n"
             "REVIEWER=code-reviewer\nVERIFY_PACKAGE=\"true\"\n"
-            "VERIFY_FULL=\"true\"\nMAX_RETRIES=1\n"
+            "VERIFY_FULL=\"true\"\nVERIFY_TESTS=\"tests\"\nMAX_RETRIES=1\n"
         )
 
         result = self.run_runner(project)
@@ -3289,7 +3298,7 @@ class QuestionHintTest(RunnerFixture):
         project = self.make_project(
             "TYPE=generic\nAGENT=test-agent\nTESTER=test-agent\n"
             "REVIEWER=code-reviewer\nVERIFY_PACKAGE=\"true\"\n"
-            "VERIFY_FULL=\"true\"\nMAX_RETRIES=1\n"
+            "VERIFY_FULL=\"true\"\nVERIFY_TESTS=\"tests\"\nMAX_RETRIES=1\n"
         )
 
         result = self.run_runner(project)
@@ -3483,6 +3492,7 @@ TESTER=test-agent
 REVIEWER=code-reviewer
 VERIFY_PACKAGE="true"
 VERIFY_FULL="true"
+VERIFY_TESTS="tests"
 """
 
 FEEDBACK = [support.ticket_record(
@@ -3558,6 +3568,7 @@ def module_env(root, home):
             "TYPE",
             "VERIFY_QUICK",
             "VERIFY_FULL",
+            "VERIFY_TESTS",
         ):
             env.pop(key, None)
     env.update(
@@ -3675,6 +3686,7 @@ class PreflightAllowDirtyTest(unittest.TestCase):
 AGENT=test-agent
 REVIEWER=code-reviewer
 VERIFY_PACKAGE="true"
+VERIFY_TESTS="tests"
 """,
         )
         self.make_dirty(no_tester)
@@ -3694,6 +3706,7 @@ AGENT=test-agent
 TESTER=test-agent
 REVIEWER=fehlt
 VERIFY_PACKAGE="true"
+VERIFY_TESTS="tests"
 """,
         )
         self.make_dirty(no_reviewer)
@@ -3807,6 +3820,7 @@ class KeepChangesRunnerFixture(unittest.TestCase):
             "SANDBOX_TOOLS",
             "VERIFY_FULL",
             "VERIFY_PACKAGE",
+            "VERIFY_TESTS",
         ):
             env.pop(key, None)
         env.update(
@@ -3921,6 +3935,7 @@ class RunnerKeepChangesTest(KeepChangesRunnerFixture):
                 'TYPE=generic\nAGENT=test-agent\nTESTER=test-agent\n'
                 'REVIEWER=code-reviewer\nVERIFY_PACKAGE="true"\n'
                 'VERIFY_FULL="echo final > \\"$VIBE_RUNTIME/final-ran\\""\n'
+                'VERIFY_TESTS="tests"\n'
             ),
         )
         self.make_dirty(project)
@@ -3965,6 +3980,7 @@ class RunnerKeepChangesTest(KeepChangesRunnerFixture):
 AGENT=test-agent
 REVIEWER=code-reviewer
 VERIFY_PACKAGE="true"
+VERIFY_TESTS="tests"
 """,
         )
         self.make_dirty(no_tester)
@@ -3977,6 +3993,7 @@ AGENT=test-agent
 TESTER=test-agent
 REVIEWER=fehlt
 VERIFY_PACKAGE="true"
+VERIFY_TESTS="tests"
 """,
         )
         self.make_dirty(no_reviewer)
