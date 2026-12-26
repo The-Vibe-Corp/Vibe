@@ -98,6 +98,14 @@ dependency chains remain intact while its store ticket is still open.
   (`in-progress`) tickets stay in the order but are immovable anchors; a
   dedicated running badge marks them in both the board and the strip.
 - A package is only selected when all known dependencies are `done`.
+- `priority_view()` includes `closed_pending`, read from
+  `<project>/.vibe/tmp/closed-pending.json` (an unreadable or missing file
+  yields `[]`). `finish_closed_package` appends each closed package ID without
+  duplicates, and `select_item` removes only a reselected package's ID; the
+  overview uses this marker to label a not-yet-done package as closed.
+  Stale marker IDs (missing from the ticket store or already `done`) are
+  filtered out of the view, and marker writes are best-effort so an
+  unwritable file does not abort closing or selection.
 - `github_deletions` records issue numbers to close on the next GitHub sync.
 
 ## Discrepancy note

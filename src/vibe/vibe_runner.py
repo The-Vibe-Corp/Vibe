@@ -1297,6 +1297,7 @@ def select_item(config, summary=None):
         priority=str(data.get("priority") or ""),
         ordered=bool(data.get("ordered")),
     )
+    vibe_packages.remove_closed_pending(config.project, selection.package_id)
     return SelectResult(action="proceed", selected=True, selection=selection)
 
 
@@ -3013,6 +3014,7 @@ def finish_closed_package(config, state, summary):
         )
     )
     state.package_done = 1
+    vibe_packages.add_closed_pending(config.project, state.package_id)
     return FinishResult(
         status="finished", pr_url=state.pr_url, verified_squash=state.verified_squash
     )
@@ -4234,32 +4236,7 @@ def _package_verify_phase(config, state, summary):
     if summary.stop == 1:
         return result("blocked")
     if state.repair_rc == 2:
-        if (
-            _run_logged(
-                config,
-                _python(
-                    config.bin_dir,
-                    config.packages_py,
-                    "mark-blocked",
-                    "--project",
-                    config.project,
-                    "--id",
-                    state.package_id,
-                    "--note",
-                    barrier_note,
-                ),
-            )
-            != 0
-        ):
-            tee(
-                config,
-                "WARNUNG: Blockievermerk für %s konnte nicht "
-                "geschrieben werden; das Paket wird nur in diesem "
-                "Lauf übersprungen." % state.package_id,
-            )
-        summary.skip = summary.skip + "," + state.package_id
-        record_block(summary, state.package_id, barrier_note)
-        tee(config, "BLOCKIERT: %s %s." % (state.package_id, barrier_note))
+        _skip_package_after_repair(config, state, summary, barrier_note)
         return result("skip")
     if state.package_ok != 1:
         if state.repair_error:
@@ -4269,6 +4246,36 @@ def _package_verify_phase(config, state, summary):
         _block_package(config, summary, state.package_id, block_reason_value)
         return result("blocked")
     return result("ready")
+
+
+def _skip_package_after_repair(config, state, summary, barrier_note):
+    """Überspringt ein Paket nach Nutzerentscheid (Reparatur-Code 2)."""
+    if (
+        _run_logged(
+            config,
+            _python(
+                config.bin_dir,
+                config.packages_py,
+                "mark-blocked",
+                "--project",
+                config.project,
+                "--id",
+                state.package_id,
+                "--note",
+                barrier_note,
+            ),
+        )
+        != 0
+    ):
+        tee(
+            config,
+            "WARNUNG: Blockievermerk für %s konnte nicht "
+            "geschrieben werden; das Paket wird nur in diesem "
+            "Lauf übersprungen." % state.package_id,
+        )
+    summary.skip = summary.skip + "," + state.package_id
+    record_block(summary, state.package_id, barrier_note)
+    tee(config, "BLOCKIERT: %s %s." % (state.package_id, barrier_note))
 
 
 def _finish_integration_state(config, state, summary):

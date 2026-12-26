@@ -23,6 +23,9 @@ NV.views.project = async function project(context, token) {
   var isDemo = !!(window.NV && NV.demo && NV.demo.isProject(name));
   var tabs = ['overview', 'work', 'output', 'assistant', 'settings'];
   var active = tabs.indexOf(context.tab) >= 0 ? context.tab : 'overview';
+  /* Ein Laufzustands-Poll rendert dieselbe Ansicht ohne DOM-Lücke: die alte
+     Ansicht bleibt stehen, bis die neue vollständig aufgebaut ist. */
+  var soft = !!(context && context.soft);
 
   /* Held und Tab-Gerüst stehen synchron — Navigation und Titel hängen nicht
      von der Netzwerkantwort ab. */
@@ -59,6 +62,7 @@ NV.views.project = async function project(context, token) {
   });
   pauseButton.setAttribute('aria-pressed', 'false');
   pauseButton.setAttribute('data-state', 'inactive');
+  setAttrTx(pauseButton, 'title', 'Fordert eine Pause nach dem aktuellen Arbeitspaket an; die Pause greift erst beim nächsten Lauf');
   var runButton = nvpButton(tr('Arbeit starten'), 'run', function () {
     if (runButton.disabled) return;
     api('/api/run', {name: name}).then(function (result) {
@@ -162,6 +166,8 @@ NV.views.project = async function project(context, token) {
   function nvpSyncPauseBadge(active) {
     pauseActive = !!active;
     setTx(pauseButton, tr(pauseActive ? 'Pause aufheben' : 'Pause anfordern'));
+    setAttrTx(pauseButton, 'title', pauseActive ? 'Pause aufheben'
+      : 'Fordert eine Pause nach dem aktuellen Arbeitspaket an; die Pause greift erst beim nächsten Lauf');
     pauseButton.setAttribute('aria-pressed', pauseActive ? 'true' : 'false');
     pauseButton.setAttribute('data-state', pauseActive ? 'active' : 'inactive');
     var badge = hero.querySelector('[data-nv-pause-badge]');
@@ -219,11 +225,13 @@ NV.views.project = async function project(context, token) {
     el('div', {class: 'nv-skeleton nv-skeleton-short'}),
     el('div', {class: 'nv-skeleton'}));
   var demoMain = document.getElementById('nv-main');
-  demoMain.replaceChildren(hero, tabBar, loading,
-    panels.overview, panels.work, panels.output, panels.assistant, panels.settings);
-  /* GH-295: Held und Prüfmenü stehen synchron; die Sperre gilt deshalb
-     sofort und nicht erst nach der Netzwerkantwort. */
-  if (isDemo && window.NV && NV.demo) NV.demo.lock(demoMain);
+  if (!soft) {
+    demoMain.replaceChildren(hero, tabBar, loading,
+      panels.overview, panels.work, panels.output, panels.assistant, panels.settings);
+    /* GH-295: Held und Prüfmenü stehen synchron; die Sperre gilt deshalb
+       sofort und nicht erst nach der Netzwerkantwort. */
+    if (isDemo && window.NV && NV.demo) NV.demo.lock(demoMain);
+  }
 
   /* Feature-Bereiche stehen mit ihren Hook-Karten sofort im DOM (auch bevor
      die API-Antworten da sind); nach dem Laden ersetzen die echten Karten
@@ -287,6 +295,8 @@ NV.views.project = async function project(context, token) {
     panels.overview.append(el('p', {class: 'nv-form-error', 'data-nv-form-error': ''},
       tr('Daten konnten nicht geladen werden: ') + String(error && error.message || error)));
     panels[active].removeAttribute('hidden');
+    /* Im Soft-Fehlerfall bleibt das bisherige DOM samt Demo-Banner stehen;
+       erst ein erfolgreicher Aufbau ersetzt es vollständig. */
     return;
   }
 
@@ -294,10 +304,11 @@ NV.views.project = async function project(context, token) {
   /* GH-295: Banner und Sperren entstehen aus dem Projektnamen; die
      API-Antwort (``demo``) ist dafür nicht nötig, damit die Erklärung auch
      bei einem Ladefehler steht. */
+  var demoBanner = null;
   if (isDemo) {
-    var demoBanner = NV.demo.banner(name, token);
-    if (demoBanner) demoMain.insertBefore(demoBanner, demoMain.firstChild);
-  } else if (window.NV && NV.demo) {
+    demoBanner = NV.demo.banner(name, token);
+    if (demoBanner && !soft) demoMain.insertBefore(demoBanner, demoMain.firstChild);
+  } else if (window.NV && NV.demo && !soft) {
     NV.demo.release(demoMain);
   }
   var data = view.data;
@@ -332,7 +343,7 @@ NV.views.project = async function project(context, token) {
   nvpSyncPauseBadge(!!data.pause_after);
   runButton.disabled = running;
   setAttrTx(runButton, 'title', running
-    ? 'Ein Lauf ist bereits aktiv' : 'Startet die Arbeit am Projekt');
+    ? 'Ein Lauf ist bereits aktiv' : 'Startet einen neuen Lauf am Projekt');
   var sessionsBusy = nvpSessionsBusy(view.sessions);
   nvpSyncHeroError(view.run);
   nvpStartRunPoll(name, token, pill, stopButton, runButton, sessionsBusy,
@@ -370,33 +381,49 @@ NV.views.project = async function project(context, token) {
   });
   panels.overview.append(tiles);
 
-  /* Letztes Arbeitspaket aus der effektiven Reihenfolge: manuell priorisierte
-     Einträge zuerst, danach die automatische Standardreihenfolge. */
+  /* Letztes Arbeitspaket aus der effektiven Reihenfolge: der letzte Eintrag
+     aus ``order``+``standard`` mit Status „offen“; ohne solchen der letzte
+     nicht erledigte Eintrag. Erledigte bleiben ausgeschlossen. */
   var priorityView = view.priority || {};
-  var effectiveIds = [];
-  function collectEffective(entries) {
-    (entries || []).forEach(function (entry) {
-      var id = String(entry && entry.id || '');
-      if (!id || String(entry.status || '') === 'erledigt'
-          || effectiveIds.indexOf(id) >= 0) return;
-      effectiveIds.push(id);
+  var priorityEntries = [].concat(priorityView.order || [],
+    priorityView.standard || []);
+  var lastEntry = null;
+  priorityEntries.forEach(function (entry) {
+    if (!entry || !String(entry.id || '')) return;
+    if (String(entry.status || '') === 'offen') lastEntry = entry;
+  });
+  if (!lastEntry) {
+    priorityEntries.forEach(function (entry) {
+      if (!entry || !String(entry.id || '')) return;
+      if (String(entry.status || '') !== 'erledigt') lastEntry = entry;
     });
   }
-  collectEffective(priorityView.order);
-  collectEffective(priorityView.standard);
-  var lastId = effectiveIds[effectiveIds.length - 1] || '';
-  var lastEntry = null;
-  [].concat(priorityView.order || [], priorityView.standard || [], allItems)
-    .some(function (entry) {
-      if (String(entry && entry.id || '') === lastId) {
-        lastEntry = entry;
-        return true;
-      }
-      return false;
+  var lastId = String(lastEntry && lastEntry.id || '');
+  var lastRow = lastId ? allItems.filter(function (item) {
+    return String(item && item.id || '') === lastId;
+  })[0] : null;
+  var lastTitle = String((lastEntry && lastEntry.title)
+    || (lastRow && lastRow.title) || lastId);
+  var lastStatus = String((lastEntry && (lastEntry.status || lastEntry.state))
+    || (lastRow && (lastRow.state || lastRow.status)) || '');
+  var lastLabel = '';
+  if (lastId) {
+    var closedPending = Array.isArray(priorityView.closed_pending)
+      ? priorityView.closed_pending.map(String) : [];
+    var queueIds = (priorityView.queue || []).map(function (entry) {
+      return String(typeof entry === 'string' ? entry : entry && entry.id || '');
     });
+    if (closedPending.indexOf(lastId) >= 0 && lastStatus !== 'erledigt') {
+      lastLabel = tr('Geschlossen');
+    } else if (lastStatus === 'offen') {
+      lastLabel = queueIds.indexOf(lastId) >= 0
+        ? tr('Bereit') : tr('Abhängigkeitsblockiert');
+    } else {
+      lastLabel = nvpStateLabel(lastStatus);
+    }
+  }
   var lastText = lastId
-    ? lastId + ' · ' + String(lastEntry && lastEntry.title || lastId)
-      + ' · ' + nvpStateLabel(lastEntry && (lastEntry.state || lastEntry.status))
+    ? lastId + ' · ' + lastTitle + ' · ' + lastLabel
     : tr('Kein offenes Arbeitspaket');
   /* GH-272: Die fehlende Paketprüfung ist von hier aus erreichbar; der
      Knopf wechselt in die Einstellungen zum Verifikationsbereich. */
@@ -456,10 +483,11 @@ NV.views.project = async function project(context, token) {
       nvpShortId(session, 12)));
   }
 
-  /* GH-99: Sitzungen erscheinen im Kontext ihres Arbeitspakets. Bevorzugt
-     nutzt die Ansicht das ``packages``-Feld mit der dauerhaft gespeicherten
-     Zuordnung; fehlt es, gruppiert sie die flache Liste lokal nach
-     ``package_id``. Sitzungen ohne gültige Paketzuordnung erscheinen nicht. */
+  /* GH-99: Sitzungen erscheinen im Kontext ihres Arbeitspakets. Zuerst
+     entstehen Gruppen aus dem ``packages``-Feld mit der dauerhaft
+     gespeicherten Zuordnung; danach werden die verbleibenden flachen Zeilen
+     nach ``package_id`` in passende Gruppen einsortiert. Sitzungen ohne
+     Zuordnung erscheinen in einer eigenen Gruppe „Ohne Arbeitspaket“. */
   var sessionGroups = [];
   var sessionPayload = view.sessions || {};
   var flatRows = sessionPayload.sessions || sessionPayload.entries || [];
@@ -474,44 +502,80 @@ NV.views.project = async function project(context, token) {
     if (typeof entry === 'string') return flatById[entry] || {session: entry};
     return entry || {};
   }
+  function nvpSessionId(row) {
+    return String(row && (row.session || row.id || row.name) || '');
+  }
+  var seenSessions = {};
   if (Array.isArray(sessionPayload.packages) && sessionPayload.packages.length) {
     sessionPayload.packages.forEach(function (pkg) {
       var packageId = String(pkg && pkg.id || '');
       var packageRows = (pkg && pkg.sessions) || [];
       if (!packageId || !packageRows.length) return;
+      var rows = packageRows.map(nvpSessionRow);
+      rows.forEach(function (row) {
+        var session = nvpSessionId(row);
+        if (session) seenSessions[session] = true;
+      });
       sessionGroups.push({
         package_id: packageId,
         title: String(pkg.title || '') || nvpPackageTitle(packageId),
-        rows: packageRows.map(nvpSessionRow)
+        rows: rows
       });
     });
-  } else {
-    var byPackage = {};
-    flatRows.forEach(function (row) {
-      var packageId = String(row && row.package_id || '');
-      if (!packageId) return;
-      if (!byPackage[packageId]) {
-        byPackage[packageId] = {
+  }
+  var byPackage = {};
+  sessionGroups.forEach(function (group) {
+    if (group.package_id && !byPackage[group.package_id]) {
+      byPackage[group.package_id] = group;
+    }
+  });
+  var unassignedGroup = null;
+  flatRows.forEach(function (row) {
+    var session = nvpSessionId(row);
+    if (session && seenSessions[session]) return;
+    if (session) seenSessions[session] = true;
+    var packageId = String(row && row.package_id || '');
+    var group;
+    if (!packageId) {
+      if (!unassignedGroup) {
+        unassignedGroup = {
+          package_id: '',
+          unassigned: true,
+          title: '',
+          rows: []
+        };
+        sessionGroups.push(unassignedGroup);
+      }
+      group = unassignedGroup;
+    } else {
+      group = byPackage[packageId];
+      if (!group) {
+        group = {
           package_id: packageId,
           title: nvpPackageTitle(packageId),
           rows: []
         };
-        sessionGroups.push(byPackage[packageId]);
+        byPackage[packageId] = group;
+        sessionGroups.push(group);
       }
-      byPackage[packageId].rows.push(row);
-    });
-  }
+    }
+    group.rows.push(row);
+  });
 
-  if (!sessionGroups.length) {
+  var hasSessionRows = sessionGroups.some(function (group) {
+    return (group.rows || []).length > 0;
+  });
+  if (!hasSessionRows && !flatRows.length) {
     sessionList.append(el('p', {class: 'nv-muted'}, tr('Keine Sitzungen vorhanden')));
   }
   sessionGroups.forEach(function (group) {
-    var packageText = group.package_id
-      + (group.title ? ' · ' + group.title : '');
+    var packageText = group.unassigned
+      ? tr('Ohne Arbeitspaket')
+      : group.package_id + (group.title ? ' · ' + group.title : '');
     var groupRows = el('div', {class: 'nv-session-rows'});
     group.rows.forEach(function (row) { groupRows.append(nvpSessionLine(row)); });
     sessionList.append(el('div', {class: 'nv-session-group',
-      'data-nv-session-group': group.package_id},
+      'data-nv-session-group': group.unassigned ? 'unassigned' : group.package_id},
       el('div', {class: 'nv-session-group-head'},
         el('span', {'data-nv-session-attach': ''}, packageText)),
       groupRows));
@@ -554,7 +618,6 @@ NV.views.project = async function project(context, token) {
   var workView = nvpWorkView(name, token, view, allItems);
   panels.work.append(workView);
   var surface = workView.querySelector('[data-nv-board], [data-nv-work-list]');
-  nvpSetResumeBusy(running || nvpSessionsBusy(view.sessions));
 
   var backToTop = el('button', {class: 'nv-btn nv-back-to-top', type: 'button',
     'data-nv-back-to-top': '', hidden: '', title: tr('Zurück zum Listenanfang')},
@@ -577,7 +640,6 @@ NV.views.project = async function project(context, token) {
   });
   panels.work.append(backToTop);
   window.addEventListener('scroll', nvpSyncBackToTop, {passive: true});
-  nvpSyncBackToTop();
   nvpWireWorkFilters(panels.work, hideDoneButton, doneTotal, surface);
 
   /* ---- Output: nur Container, Inhalt kommt aus B2 ---- */
@@ -611,6 +673,14 @@ NV.views.project = async function project(context, token) {
   if (troubleshooting) panels.settings.append(troubleshooting);
 
   if (!NV.stale(token)) panels[active].removeAttribute('hidden');
+  if (soft) {
+    demoMain.replaceChildren(hero, tabBar, panels.overview, panels.work,
+      panels.output, panels.assistant, panels.settings);
+    if (demoBanner) demoMain.insertBefore(demoBanner, demoMain.firstChild);
+    if (!isDemo && window.NV && NV.demo) NV.demo.release(demoMain);
+  }
+  nvpSetResumeBusy(running || sessionsBusy);
+  nvpSyncBackToTop();
   /* GH-295: Nach dem Aufbau aller Panels sperren. So sind auch die erst
      später erzeugten Aktionsknöpfe (Boardkarten, Prüfmenü) erfasst. */
   if (isDemo && window.NV && NV.demo) NV.demo.lock(demoMain);
@@ -621,6 +691,8 @@ NV.views.project = async function project(context, token) {
 if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
   VIBE_I18N.extend({
     en: {
+      "Fordert eine Pause nach dem aktuellen Arbeitspaket an; die Pause greift erst beim nächsten Lauf": "Requests a pause after the current package; it takes effect on the next run",
+      "Geschlossen": "Closed",
       "gerade eben": "just now",
       "vor {{n}} Min.": "{{n}} min ago",
       "vor {{n}} Std.": "{{n}} h ago",
@@ -730,6 +802,8 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       "In Umsetzung": "In progress"
     },
     de: {
+      "Fordert eine Pause nach dem aktuellen Arbeitspaket an; die Pause greift erst beim nächsten Lauf": "Fordert eine Pause nach dem aktuellen Arbeitspaket an; die Pause greift erst beim nächsten Lauf",
+      "Geschlossen": "Geschlossen",
       "gerade eben": "gerade eben",
       "vor {{n}} Min.": "vor {{n}} Min.",
       "vor {{n}} Std.": "vor {{n}} Std.",

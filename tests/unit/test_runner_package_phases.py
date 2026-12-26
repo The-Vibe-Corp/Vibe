@@ -2079,6 +2079,75 @@ class FinishPhaseOrchestrationTest(PackagePhaseTestCase):
 
 
 # ===========================================================================
+# Geschlossen-Marker bis zur erneuten Auswahl
+# ===========================================================================
+
+
+class ClosedPendingLifecycleTest(PackagePhaseTestCase):
+    """``finish_closed_package`` schreibt, ``select_item`` entfernt die ID."""
+
+    def setUp(self):
+        super().setUp()
+        self.project = self.root / "proj"
+        (self.project / ".vibe" / "tmp").mkdir(parents=True)
+        self.config = self.build_config(project=str(self.project))
+        self.marker = self.project / ".vibe" / "tmp" / "closed-pending.json"
+        self.patch(self.module.git, "short_head",
+                   lambda *args, **kwargs: "abc123")
+
+    def test_finish_closed_package_appends_closed_ids_to_the_marker(self):
+        """Vor: kein Marker. Aktion: zwei Pakete abschließen.
+        Erwartet: closed-pending.json enthält beide IDs in Reihenfolge."""
+        first = self.module.PackageState(
+            package_id="F1", branch="feature/test/f1")
+        second = self.module.PackageState(
+            package_id="F2", branch="feature/test/f2")
+
+        result1 = self.module.finish_closed_package(
+            self.config, first, self.summary)
+        self.assertEqual("finished", result1.status)
+        self.assertTrue(
+            self.marker.is_file(),
+            "finish_closed_package legt .vibe/tmp/closed-pending.json nicht an")
+        self.assertEqual(
+            ["F1"], json.loads(self.marker.read_text(encoding="utf-8")),
+            "finish_closed_package schreibt die erste ID nicht in den Marker")
+
+        result2 = self.module.finish_closed_package(
+            self.config, second, self.summary)
+        self.assertEqual("finished", result2.status)
+        self.assertEqual(
+            ["F1", "F2"], json.loads(self.marker.read_text(encoding="utf-8")),
+            "finish_closed_package verliert die bereits geschlossene ID")
+
+    def test_select_item_removes_reselected_package_from_closed_pending(self):
+        """Vor: Marker [F1, F2]. Aktion: select_item wählt F1 erneut.
+        Erwartet: F1 ist aus dem Marker entfernt, F2 bleibt."""
+        self.marker.write_text(json.dumps(["F1", "F2"]) + "\n",
+                               encoding="utf-8")
+        next_path = self.project / ".vibe" / "tmp" / "next-package.json"
+
+        def fake_run_logged(*args, **kwargs):
+            next_path.write_text(
+                json.dumps({"id": "F1", "title": "Titel", "type": "feature",
+                            "description": "", "priority": "P1",
+                            "ordered": True}),
+                encoding="utf-8")
+            return 0
+
+        self.patch(self.module, "_run_logged", fake_run_logged)
+
+        result = self.module.select_item(self.config, self.summary)
+
+        self.assertEqual("proceed", result.action)
+        self.assertEqual("F1", result.selection.package_id)
+        self.assertEqual(
+            ["F2"], json.loads(self.marker.read_text(encoding="utf-8")),
+            "select_item entfernt die erneut gewählte ID nicht aus dem "
+            "Geschlossen-Marker")
+
+
+# ===========================================================================
 # Fehlerklassifikation und Wiederholung
 # ===========================================================================
 

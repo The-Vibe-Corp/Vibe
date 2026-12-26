@@ -822,6 +822,265 @@ class F34QuestionBellTest(F34QuestionsTest):
         self.assert_no_page_errors()
 
 
+class F34QuestionsStalePollRaceTest(F34QuestionsTest):
+    """GH-425: verspätete Antworten des 5-s-Fragen-Polls.
+
+    Eine alte GET-Antwort auf ``/api/questions`` darf lokal beantwortete
+    Fragen nicht wieder in Kopfzähler, Banner, Glocke oder Postfach bringen.
+    """
+
+    def hold_question_gets(self):
+        held = []
+
+        def handler(route):
+            try:
+                if route.request.method == "GET":
+                    # Ohne continue_/fulfill bleibt der Request geparkt, bis
+                    # der Test den Antwortstand freigibt.
+                    held.append(route)
+                else:
+                    route.continue_()
+            except PlaywrightError:
+                pass
+
+        self.page.route("**/api/questions", handler)
+        return held
+
+    def release_held_question_gets(self, held):
+        for route in held:
+            try:
+                route.abort()
+            except PlaywrightError:
+                pass
+        try:
+            self.page.unroute("**/api/questions")
+        except PlaywrightError:
+            pass
+
+    def _wait_first_sync(self):
+        count = self.questions_count()
+        self.wait_until(
+            lambda: (count.inner_text() or "").strip() == "2"
+            and self.page.evaluate(
+                "() => window.questionsState && "
+                "window.questionsState.loading === false && "
+                "window.questionsState.list.length === 2"),
+            timeout=20,
+            message="Der erste Fragen-Sync hat die zwei Fixture-Fragen nicht "
+                    "geladen")
+        self.banner().first.wait_for(state="visible", timeout=20000)
+
+    def test_stale_question_poll_does_not_restore_answered_question_in_inbox(self):
+        """Vorbedingung: zwei offene Fragen, ein später GET /api/questions wird
+        geparkt, Frage 1 im Postfach beantwortet.
+        Aktion: die geparkte alte Antwort mit beiden Fragen freigeben.
+        Erwartung: Kopfzähler bleibt 1, NV.questions.list nur Frage 2, Banner
+        zeigt Frage 2 mit Zähler 1, Glocke führt nur Frage 2, ein neu geöffnetes
+        Postfach zeigt genau eine Karte (Frage 2).
+        """
+        self.boot()
+        self._wait_first_sync()
+        held = self.hold_question_gets()
+        try:
+            self.page.evaluate(
+                "() => { window.NV.questions.refresh(); return true; }")
+            self.wait_until(
+                lambda: len(held) >= 1 and self.page.evaluate(
+                    "() => window.questionsState.loading === true"),
+                timeout=10,
+                message="Der verzögerte GET /api/questions wurde nicht geparkt")
+
+            self.open_inbox_from_banner()
+            card = self.page.locator(
+                "article[data-nv-question][data-nv-question-id='qab12cd34ef56']")
+            card.wait_for(state="visible", timeout=20000)
+            card.locator("button[data-nv-answer='1']").first.click()
+            answer_path = self.questions_dir / "qab12cd34ef56.answer.json"
+            self.wait_until(
+                lambda: answer_path.exists(), timeout=15,
+                message="Die Antwort auf Frage 1 wurde nicht geschrieben")
+            self.wait_until(
+                lambda: self.page.locator(
+                    "article[data-nv-question][data-nv-question-id='qab12cd34ef56']"
+                ).count() == 0
+                and self.page.evaluate(
+                    "() => window.questionsState.list.length === 1"),
+                timeout=15,
+                message="Die beantwortete Karte bzw. Liste wurde nicht lokal "
+                        "entfernt")
+
+            held[0].fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps(
+                    {"ok": True, "questions": [QUESTION_1, QUESTION_2]},
+                    ensure_ascii=False))
+            self.wait_until(
+                lambda: self.page.evaluate(
+                    "() => window.questionsState.loading === false"),
+                timeout=10,
+                message="Die geparkte GET-Antwort wurde nicht verarbeitet")
+            self.page.wait_for_timeout(400)
+
+            count_text = (self.questions_count().inner_text() or "").strip()
+            self.assertEqual(
+                "1", count_text,
+                "Der Kopfzähler ist durch die verspätete Poll-Antwort auf die "
+                "beantwortete Frage zurückgefallen")
+            open_ids = self.page.evaluate(
+                "() => window.NV.questions.list().map(q => String(q.id))")
+            self.assertEqual(
+                ["q0f1e2d3c4b5a"], open_ids,
+                "Die verspätete Poll-Antwort hat die beantwortete Frage wieder "
+                "in die offene Liste gebracht")
+            banner = self.banner()
+            self.assertTrue(banner.first.is_visible(), "Das Banner ist verschwunden")
+            banner_count = banner.locator(
+                ".nv-question-banner-count").first.inner_text() or ""
+            self.assertTrue(
+                banner_count.startswith("1 "),
+                "Das Banner zeigt nach der verspäteten Antwort nicht 1 offene "
+                "Frage: " + repr(banner_count))
+            banner_text = banner.inner_text() or ""
+            self.assertIn(QUESTION_2["text"], banner_text,
+                          "Das Banner zeigt nicht die verbleibende Frage 2")
+            self.assertNotIn(QUESTION_1["text"], banner_text,
+                             "Das Banner zeigt wieder die beantwortete Frage 1")
+
+            live_q1 = self.page.locator(
+                'div[data-nv-live-item]'
+                '[data-nv-live-key="question:qab12cd34ef56"]')
+            live_q2 = self.page.locator(
+                'div[data-nv-live-item]'
+                '[data-nv-live-key="question:q0f1e2d3c4b5a"]')
+            self.assertEqual(
+                0, live_q1.count(),
+                "Die Glocke zeigt die beantwortete Frage 1 nach der "
+                "verspäteten Poll-Antwort wieder an")
+            self.assertEqual(
+                1, live_q2.count(),
+                "Die Glocke zeigt die verbleibende Frage 2 nicht mehr an")
+
+            self.page.evaluate(
+                "() => { window.NV.questions.openInbox(); return true; }")
+            cards = self.question_cards()
+            self.wait_until(
+                lambda: cards.count() == 1, timeout=10,
+                message="Das neu geöffnete Postfach zeigt nicht genau eine "
+                        "offene Frage")
+            card_ids = cards.evaluate_all(
+                "nodes => nodes.map(n => n.getAttribute('data-nv-question-id'))")
+            self.assertEqual(
+                ["q0f1e2d3c4b5a"], card_ids,
+                "Das Postfach führt die beantwortete Frage 1 wieder")
+            self.assert_no_page_errors()
+        finally:
+            self.release_held_question_gets(held)
+
+    def test_stale_question_poll_does_not_restore_card_in_activity(self):
+        """Vorbedingung: Aktivitätsansicht mit zwei offenen Fragen; ein später
+        GET /api/questions wird geparkt, Frage 1 in der Aktivität beantwortet.
+        Der Aktivitäts-Poll übernimmt anschließend den Ein-Fragen-Stand.
+        Aktion: die geparkte alte Antwort mit beiden Fragen freigeben und über
+        den 1-s-Aktivitätspoll laufen lassen.
+        Erwartung: weiterhin genau eine Karte (Frage 2), Frage 1-Karte weg,
+        NV.questions.count 1, Banner/Glocke nur Frage 2.
+        """
+        self.boot()
+        self.page.goto(self.base + "/#/activity")
+        self.page.locator(
+            "main#nv-main[data-nv-view='activity']").wait_for(
+                state="visible", timeout=25000)
+        cards = self.question_cards()
+        self.wait_until(
+            lambda: cards.count() == 2 and self.page.evaluate(
+                "() => window.questionsState && "
+                "window.questionsState.loading === false && "
+                "window.questionsState.list.length === 2"),
+            timeout=20,
+            message="Die Aktivität hat nicht beide offenen Fragen geladen")
+        held = self.hold_question_gets()
+        try:
+            self.page.evaluate(
+                "() => { window.NV.questions.refresh(); return true; }")
+            self.wait_until(
+                lambda: len(held) >= 1 and self.page.evaluate(
+                    "() => window.questionsState.loading === true"),
+                timeout=10,
+                message="Der verzögerte GET /api/questions wurde nicht geparkt")
+
+            card = self.page.locator(
+                "article[data-nv-question][data-nv-question-id='qab12cd34ef56']")
+            card.wait_for(state="visible", timeout=20000)
+            card.locator("button[data-nv-answer='1']").first.click()
+            answer_path = self.questions_dir / "qab12cd34ef56.answer.json"
+            self.wait_until(
+                lambda: answer_path.exists(), timeout=15,
+                message="Die Antwort auf Frage 1 wurde in der Aktivität nicht "
+                        "geschrieben")
+            self.wait_until(
+                lambda: self.question_cards().count() == 1
+                and self.page.evaluate("() => window.NV.questions.count() === 1"),
+                timeout=15,
+                message="Die Aktivität hält nach der Antwort nicht genau eine "
+                        "offene Frage")
+            # Der Aktivitäts-Poll (1 s) muss den Ein-Fragen-Stand als
+            # letzte Signatur übernehmen, bevor die alte Antwort eintrifft.
+            self.page.wait_for_timeout(1300)
+
+            held[0].fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps(
+                    {"ok": True, "questions": [QUESTION_1, QUESTION_2]},
+                    ensure_ascii=False))
+            self.wait_until(
+                lambda: self.page.evaluate(
+                    "() => window.questionsState.loading === false"),
+                timeout=10,
+                message="Die geparkte GET-Antwort wurde nicht verarbeitet")
+            # Mehr als ein Aktivitäts-Poll: die 2-Fragen-Antwort wäre sonst
+            # nur gepuffert und noch nicht als Karte sichtbar.
+            self.page.wait_for_timeout(2000)
+
+            self.assertEqual(
+                1, self.question_cards().count(),
+                "Die verspätete Poll-Antwort hat die Aktivitätsliste auf zwei "
+                "Fragen zurückgebracht")
+            self.assertEqual(
+                0, self.page.locator(
+                    "article[data-nv-question]"
+                    "[data-nv-question-id='qab12cd34ef56']").count(),
+                "Die beantwortete Frage 1 erscheint wieder als Karte in der "
+                "Aktivität")
+            self.assertEqual(
+                1, self.page.evaluate("() => window.NV.questions.count()"),
+                "NV.questions.count ist nach der verspäteten Antwort nicht 1")
+            self.assertEqual(
+                ["q0f1e2d3c4b5a"],
+                self.page.evaluate(
+                    "() => window.NV.questions.list().map(q => String(q.id))"),
+                "Die verspätete Antwort hat Frage 1 wieder in die offene Liste "
+                "gebracht")
+            banner_count = self.banner().locator(
+                ".nv-question-banner-count").first.inner_text() or ""
+            self.assertTrue(
+                banner_count.startswith("1 "),
+                "Das Banner zeigt in der Aktivität nicht 1 offene Frage: "
+                + repr(banner_count))
+            self.assertEqual(
+                0, self.page.locator(
+                    'div[data-nv-live-item]'
+                    '[data-nv-live-key="question:qab12cd34ef56"]').count(),
+                "Die Glocke führt die beantwortete Frage 1 wieder")
+            self.assertEqual(
+                1, self.page.locator(
+                    'div[data-nv-live-item]'
+                    '[data-nv-live-key="question:q0f1e2d3c4b5a"]').count(),
+                "Die Glocke führt die verbleibende Frage 2 nicht mehr")
+            self.assert_no_page_errors()
+        finally:
+            self.release_held_question_gets(held)
+
+
 class F34ActivityQuestionsTest(F34QuestionsTest):
     def test_activity_shows_question_card_and_answer_works(self):
         """Vorbedingung: zwei offene Fragen.

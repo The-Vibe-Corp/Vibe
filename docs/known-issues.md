@@ -414,3 +414,20 @@ an accepted signature only for the named environment.
   default vs. explicit user choice) in its own package; GH-415 keeps the
   existing defaults unchanged. Translating the `bt()` Home/Start channel would
   be a separate change.
+
+## ToastLanguageTest setUpClass fails on origin/dev after GH-423 (pre-existing)
+
+- **Observation:** `tests.unit.test_ui_language_consistency.ToastLanguageTest`
+  fails in `setUpClass` on the merged base: its fake handler object passes a
+  `SimpleNamespace` as the path helper into `vibe_web._post_run`, which now
+  calls `vibe_verify_scripts.read_scripts(vibe.ppath(name))`
+  (`src/vibe/vibe_projects.py:126` expects a real `paths.workspace`).
+- **Impact:** The unit test errors standalone in this worktree and in a clean
+  export of the merge base (`origin/dev`); it is unrelated to GH-425
+  (sessions, questions, run actions, overview state card). `verify.sh quick`
+  is green because it does not run unit tests.
+- **Evidence:** `AttributeError: 'types.SimpleNamespace' object has no
+  attribute 'workspace'` from `tests.unit.test_ui_language_consistency`
+  line 1699 → `src/vibe/vibe_web.py:3556` → `src/vibe/vibe_projects.py:126`,
+  reproduced on an export of `MERGE_HEAD` (`origin/dev`); fixed by giving the
+  test a real path helper or stubbing `vibe.ppath` in its fake.

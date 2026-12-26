@@ -1,6 +1,38 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-425",
+   "dateien": [
+    "bin/web/i18n-de-1.js",
+    "bin/web/i18n-de-2.js",
+    "bin/web/i18n-en-1.js",
+    "bin/web/i18n.js",
+    "bin/web/nova-core-shell.js",
+    "bin/web/nova-output.js",
+    "bin/web/nova-project-core.js",
+    "bin/web/nova-project.js",
+    "docs/features/GH-425.md",
+    "docs/features/current/runs-output.md",
+    "docs/features/current/ui-shell.md",
+    "docs/features/current/work-packages.md",
+    "docs/import-manifest.json",
+    "docs/known-issues.md",
+    "src/vibe/vibe_packages.py",
+    "src/vibe/vibe_runner.py",
+    "src/vibe/vibe_web.py",
+    "tests/browser/test_output_ui.py",
+    "tests/browser/test_project_ui.py",
+    "tests/browser/test_questions_ui.py",
+    "tests/browser/test_work_ui.py",
+    "tests/unit/test_i18n_coverage.py",
+    "tests/unit/test_runner_package_phases.py",
+    "tests/unit/test_sessions_api.py",
+    "tests/unit/test_work_packages.py"
+   ],
+   "datum": "2026-12-25",
+   "grund": "GH-425 (Fragen-Poll-Rennen, Laufaktions-Hinweise, Sitzungs- und Zustandskarte): bin/web/nova-core-shell.js verwirft veraltete GET-/api/questions-Antworten nach lokalem Beantworten und laedt einmal nach; i18n-de-1.js/i18n-de-2.js halten die deutschen Identitaetseintraege fuer die gemeldeten Sprachreste. bin/web/i18n-en-1.js uebersetzt \"Ohne Arbeitspaket\" mit \"No package\". bin/web/i18n.js, nova-project.js, nova-project-core.js und nova-output.js erklaeren Pause, Arbeit starten und Fortsetzen per title/Hinweis; die Zustandskarte waehlt das letzte offene Paket und beschriftet es ueber Status, queue und closed_pending; Sitzungen ohne Paketzuordnung erscheinen unter Ohne Arbeitspaket; der Laufzustands-Poll rendert bei jedem Zustandswechsel neu. src/vibe/vibe_web.py liefert in /api/sessions auch nicht zugeordnete Sitzungen; src/vibe/vibe_packages.py und src/vibe/vibe_runner.py fuehren den Marker .vibe/tmp/closed-pending.json beim Abschliessen und erneuten Waehlen und geben closed_pending in priority_view aus. Doku in ui-shell.md, runs-output.md, work-packages.md und docs/features/GH-425.md aktualisiert; Groesse und SHA-256 der geaenderten Programmdateien aktualisiert; nach der Qualitaetsrunde zusaetzlich der 100-Zeilen-Grenzwert von _package_verify_phase in src/vibe/vibe_runner.py unterschritten, closed_pending in priority_view gegen veraltete Marker gefiltert, Marker-Schreiben best-effort, ehrliche Session-Limit-Formulierung in den Doku-Absaetzen und der Soft-Render-Fehlerpfad behaelt das bisherige DOM."
+  },
+  {
    "arbeitspaket": "GH-423",
    "dateien": [
     "bin/web/nova-widgets.js",
@@ -3969,9 +4001,9 @@
    "sha256": "f44e8674909687658d9ae3f117d766fef6628934303fb12f5368599cbbaabc70"
   },
   {
-   "bytes": 33963,
+   "bytes": 33953,
    "path": "bin/web/i18n-en-1.js",
-   "sha256": "435a63f2db1b20ec931d59c4cbb253e8b4c71435aa41cf2a07ccf86fcb840148"
+   "sha256": "11f877042a44763566e598ee2205ce126e33008f27e17eb1ed8e6266929aadab"
   },
   {
    "bytes": 40394,
@@ -3979,9 +4011,9 @@
    "sha256": "a8d1efb25fac24a9f461d5dca2dc398b2454fcd61c1d2af49ea9c93d39df0cd3"
   },
   {
-   "bytes": 9629,
+   "bytes": 9653,
    "path": "bin/web/i18n.js",
-   "sha256": "3383b97b6b9a8c3e9435eb0d543eb24855f34ed42b964beee10027df822a126c"
+   "sha256": "f1f95c18e1e8621387a4ea9295ad54ee79f9f907deace2a589ab9da5264c56f4"
   },
   {
    "bytes": 5568,
@@ -4014,9 +4046,9 @@
    "sha256": "dab37ea41ee0e59563dd420ed5809f8630e791cedda3f5aea4cca0452bc6e697"
   },
   {
-   "bytes": 38855,
+   "bytes": 39460,
    "path": "bin/web/nova-core-shell.js",
-   "sha256": "2322c50acdfdffd008263f852bbdee0262e12e84a66e7b340d9c58b89c8c6564"
+   "sha256": "dd4d7ce7e64538cfa4d5315aa3778499029daad10b7760c93f4b3edb32767c71"
   },
   {
    "bytes": 424,
@@ -4054,9 +4086,9 @@
    "sha256": "a2011cd0b9a7bab2d34c6d6f6c60aa0c40780eaf77e185a960e9720f4b277a52"
   },
   {
-   "bytes": 44110,
+   "bytes": 44618,
    "path": "bin/web/nova-output.js",
-   "sha256": "6b53ef38500036378271bda7a15607680fed49a1228aaa54a57250bdee6e1ca3"
+   "sha256": "6ea88c4cf85df4e27b4cd9e3e7fab3fc8ffdc115614ec9a585f3527716f6b279"
   },
   {
    "bytes": 64098,
@@ -4064,9 +4096,9 @@
    "sha256": "0d2d2bd79f4203c1e689b4551ee168048bb55b4facbab6e581b3508d5835d07a"
   },
   {
-   "bytes": 21816,
+   "bytes": 22123,
    "path": "bin/web/nova-project-core.js",
-   "sha256": "56a6cbc614f92df533b13ae6acf8cdfbb820744525212aa815740588862300ab"
+   "sha256": "515d491992b157a8d0da6d8d01f6f9b9aeae403cac8ea36344db2a595b708b43"
   },
   {
    "bytes": 8691,
@@ -4089,9 +4121,9 @@
    "sha256": "5cd94e283f6f5d2c0b760c2be0fd54c80e6cfedec1ba703370b9c7bbc65478cc"
   },
   {
-   "bytes": 43964,
+   "bytes": 47378,
    "path": "bin/web/nova-project.js",
-   "sha256": "aee5c266d4ce3867d786fadbd307b1a19e108ef25a7ae010ef6786047d87bd43"
+   "sha256": "1f88ed3fa2cacb65cfedf334a881d0a34e0efc54b8f3c19275915b5317b1cf48"
   },
   {
    "bytes": 44669,
@@ -4354,9 +4386,9 @@
    "sha256": "14abf510b508f317ed2bc084b54da3346b30a32e5fef7a655650e7823d03d67b"
   },
   {
-   "bytes": 95545,
+   "bytes": 98123,
    "path": "src/vibe/vibe_packages.py",
-   "sha256": "f54719fd08dd2dcefaa592e340bb182079b66ab4c319992404f620eb0b2b650e"
+   "sha256": "32301edef7ba062d8083d2bf5a0e1b39e639cc69ff6518f2efa0bf18eca3ded6"
   },
   {
    "bytes": 30036,
@@ -4394,9 +4426,9 @@
    "sha256": "c6825eca634b9712d63ed5a4d08a1ac0ecf9106bc5c881ed6fe12b163d36edd1"
   },
   {
-   "bytes": 173017,
+   "bytes": 173281,
    "path": "src/vibe/vibe_runner.py",
-   "sha256": "cc99eac7ae4c028239cca4708f11c0c5fa8b6219bcd026605ca6b32b63d71bd6"
+   "sha256": "269c371d952fc4ee444c5167d9dfb801d5363e0a583af34510fe1cdcf456bf11"
   },
   {
    "bytes": 5287,
@@ -4484,9 +4516,9 @@
    "sha256": "6cdaeb48673e4c00f5135e641825492605a59a05909f938bedcab2fb6c0f40f0"
   },
   {
-   "bytes": 204345,
+   "bytes": 204276,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "4b6b3168737154c4ca4e1b16bc3acfa7de1b056e64e743f9862ef46a317b7582"
+   "sha256": "79f3fc80ba7e0e8e05c643a8b477cd13814689eb2cd60bf6c6e3474f1d74fe41"
   },
   {
    "bytes": 359,

@@ -317,7 +317,7 @@ export const en1 = {
 "Preisquelle: ": "Price source: ",
 "Preise in ": "Prices in ",
 " je 1 Mio. Tokens. „Eingabe“ enthält die gecachten Tokens, „Ausgabe“ die Reasoning-Tokens. Unbekannte Modelle werden mit 0 € angesetzt, bis ein Preis eingetragen ist. Eigene Preise gelten nur für dieses Projekt und schlagen Systempreise.": " per 1M tokens. \"Input\" includes cached tokens, \"Output\" includes reasoning tokens. Unknown models are counted at 0 € until a price is entered. Custom prices apply to this project only and override system prices.",
-"Ohne Arbeitspaket": "Without work package",
+"Ohne Arbeitspaket": "No package",
 "Summe Projekt": "Project total",
 "Keine Projekte gefunden.": "No projects found.",
 "Sitzungsdaten nicht verfügbar: ": "Session data unavailable: ",
