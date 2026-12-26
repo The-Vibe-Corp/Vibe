@@ -649,6 +649,31 @@ class PackageContextTest(Ap19SessionsApiFixture):
         self.assertEqual(["ses_a"], packages["AP1"]["sessions"], raw)
         self.assertEqual(["ses_b"], packages["AP2"]["sessions"], raw)
 
+    def test_sessions_list_keeps_sessions_without_package_assignment(self):
+        """Sessions without a stored ticket assignment stay in the list.
+
+        The ``packages`` view stays unchanged (only assigned sessions), while
+        the flat list still reports every session in the project registry so
+        the overview can group the unassigned one separately.
+        """
+        self.seed_tickets([self.ticket("AP1", ["ses_a"])])
+        self.seed_sessions([
+            self.session("ses_a", first=100, last=200),
+            self.session("ses_frei", first=100, last=100),
+        ])
+
+        status, data, raw = self.get_sessions()
+
+        self.assertEqual(200, status, raw)
+        self.assertEqual(
+            ["ses_a", "ses_frei"], self.session_ids(data),
+            "Die Sitzungsliste lässt eine Sitzung ohne Paketzuordnung weg: "
+            + raw,
+        )
+        packages = self.packages_of(data)
+        self.assertEqual(["AP1"], list(packages), raw)
+        self.assertEqual(["ses_a"], packages["AP1"]["sessions"], raw)
+
     def test_package_context_never_guesses_by_display_name(self):
         """A session named after AP1 is assigned to AP2; the stored assignment
         wins over the title."""

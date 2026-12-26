@@ -323,7 +323,9 @@ without a static sidebar.
   directly to its right. `Add package`, `Report bug`, and `Give feedback` live
   permanently in the hero row on every tab, while `Check` and `Full
   verification` are reachable through a collapsed `More actions` menu there.
-  `Start working` is disabled while a run is active, and the In Progress
+  `Start working` is disabled while a run is active; its title explains whether
+  it starts a new run or why it is blocked, and the pause control's title
+  explains that a requested pause takes effect on the next run. The In Progress
   `Continue` button is disabled while a session of the project is running. With
   the GitHub feature and the project issue-sync opt-in enabled, `Sync issues`
   is another action in the shared project header, visible above the Work
@@ -345,9 +347,21 @@ without a static sidebar.
   render as formatted Markdown in detail view, and ticket form fields use the
   full sidebar width (`GH-108`). Ticket semantics belong to
   [Work packages](work-packages.md) (`GH-56`, `F33`, `F34`).
-- The project overview lists sessions grouped under their work package: the
-  package and project give orientation, while the technical session ID is
-  muted, truncated and equipped with a tooltip containing the full ID (GH-99).
+- The project overview lists the registered sessions, including sessions
+  without a package assignment (subject to the session limit and filters),
+  grouped under their work package: the package and project give orientation,
+  while the technical session ID is muted, truncated and equipped with a
+  tooltip containing the full ID (GH-99). Sessions without a package
+  assignment appear after the assigned groups under *No package* / *Ohne
+  Arbeitspaket*; the *No sessions available* message appears only when no
+  sessions exist at all.
+- The overview state card names the last open entry from `PACKAGE_ORDER`
+  followed by the standard order, falling back to the last non-done entry when
+  no open entry exists. Its label follows the priority `queue` (`Ready` only
+  for queued entries, otherwise `Dependency-blocked`), the package status
+  (`Blocked`, `Ready for Merge`, `Draft`, `Missing`) and the
+  `closed-pending.json` marker (`Closed` for a closed package that is not yet
+  done).
 - `GH-67` consolidated the shared sidebar and cleaned up the work view: one
   priority strip on mobile, localized labels, and a single card in the DOM.
   The binding design contracts are in the
@@ -360,9 +374,10 @@ without a static sidebar.
 - `GH-133` makes the board and the mobile priority strip share one order state.
   Both adopt the fresh `/api/priority` response in place after dragging,
   saving, or changing a ticket's status; no full view re-render is needed for
-  those UI actions. A run-state transition observed by the poll renders the
-  Work view once in place, so an externally started run also shows the locked
-  badge. Running tickets cannot be reordered. Draft cards can be dragged and
+  those UI actions. Any run-state change observed by the poll (not only a
+  `running` toggle) renders the Work view once in place, so an externally
+  started or finished run also updates its locked badge and columns. Running
+  tickets cannot be reordered. Draft cards can be dragged and
   reordered in the board but still have no rank badge or priority buttons in
   either view, and the mobile priority strip continues to hide them (GH-160).
 

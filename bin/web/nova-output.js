@@ -288,7 +288,7 @@ NV.output = {
       'data-nv-action': 'continue', title: tr('Keine Sitzung – Fortsetzen nicht möglich.')},
       tr('Fortsetzen'));
     var continueHint = el('small', {class: 'nv-muted', 'data-nv-continue-hint': ''},
-      tr('Sendet ‚weiter‘ an die laufende Sitzung'));
+      tr('Setzt die Sitzung des letzten Laufs fort und startet einen neuen Lauf'));
     var continueWrap = el('div', {class: 'nv-out-continue'},
       continueButton, continueHint);
     var stopButton = el('button', {class: 'nv-btn nv-danger', type: 'button',
@@ -446,13 +446,16 @@ NV.output = {
 
     function syncContinue() {
       var hasSession = !!mainSession;
+      var activeRun = running || runState === 'running' || runState === 'starting';
       continueButton.disabled = !hasSession;
       continueButton.title = hasSession
         ? tr('Sitzung') + ': ' + mainSession
         : tr('Keine Sitzung – Fortsetzen nicht möglich.');
-      setTx(continueHint, hasSession
-        ? tr('Sendet ‚weiter‘ an die laufende Sitzung')
-        : tr('Ohne Sitzung kann der Lauf nicht fortgesetzt werden.'));
+      setTx(continueHint, !hasSession
+        ? tr('Ohne Sitzung kann der Lauf nicht fortgesetzt werden.')
+        : activeRun
+          ? tr('Sendet ‚weiter‘ an die laufende Sitzung')
+          : tr('Setzt die Sitzung des letzten Laufs fort und startet einen neuen Lauf'));
     }
 
     function syncControls() {
@@ -845,6 +848,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Anweisung nicht gesendet: ': 'Anweisung nicht gesendet: ',
       'Fortsetzen': 'Fortsetzen',
       'Sendet ‚weiter‘ an die laufende Sitzung': 'Sendet ‚weiter‘ an die laufende Sitzung',
+      'Setzt die Sitzung des letzten Laufs fort und startet einen neuen Lauf': 'Setzt die Sitzung des letzten Laufs fort und startet einen neuen Lauf',
       'Keine Sitzung – Fortsetzen nicht möglich.': 'Keine Sitzung – Fortsetzen nicht möglich.',
       'Ohne Sitzung kann der Lauf nicht fortgesetzt werden.': 'Ohne Sitzung kann der Lauf nicht fortgesetzt werden.',
       'Der Lauf wird fortgesetzt.': 'Der Lauf wird fortgesetzt.',
@@ -900,6 +904,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Anweisung nicht gesendet: ': 'Instruction not sent: ',
       'Fortsetzen': 'Continue',
       'Sendet ‚weiter‘ an die laufende Sitzung': 'Sends “continue” to the running session',
+      'Setzt die Sitzung des letzten Laufs fort und startet einen neuen Lauf': 'Resumes the last run\'s session and starts a new run',
       'Keine Sitzung – Fortsetzen nicht möglich.': 'No session — continuing is not possible.',
       'Ohne Sitzung kann der Lauf nicht fortgesetzt werden.': 'Without a session the run cannot be continued.',
       'Der Lauf wird fortgesetzt.': 'The run is being continued.',

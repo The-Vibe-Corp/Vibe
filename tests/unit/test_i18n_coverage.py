@@ -433,6 +433,58 @@ class EnglishTranslationCoverageTest(unittest.TestCase):
         )
 
 
+class GermanRemnantIdentityCoverageTest(unittest.TestCase):
+    """German UI remnants resolve as German identities in German mode."""
+
+    KEYS = (
+        "Erledigte anzeigen",
+        "Angeheftet",
+        "Nur geänderte Felder werden gespeichert.",
+        "Änderungen speichern",
+        "Projektzuordnungen",
+        "Erledigte ausblenden",
+        "Projektzuordnungen werden beim Aufklappen geladen",
+        "Angeheftete Agenten",
+    )
+
+    def test_german_remnants_have_identity_entries_in_base_dictionaries(self):
+        """Precondition: the German dictionary modules ``i18n-de-1.js`` and
+        ``i18n-de-2.js``.
+
+        Action: look up the eight German UI strings reported as leaked
+        English remnants.
+        Expected: each key exists in the effective German base dictionaries
+        (``de1``/``de2``) with itself as value, so German mode never falls
+        back to the English dictionary. Failure: one of the texts stays in
+        English in German mode.
+        """
+        entries = {}
+        for name, marker in (("i18n-de-1.js", "de1"),
+                             ("i18n-de-2.js", "de2")):
+            text = (WEB / name).read_text(encoding="utf-8")
+            match = re.search(
+                r"\b" + marker + r"\s*=\s*\{", text)
+            self.assertIsNotNone(
+                match, f"German dictionary marker {marker} fehlt in {name}")
+            for key, value in _pairs(_object_after(text, match.start())):
+                entries[key] = value
+        missing = [key for key in self.KEYS if key not in entries]
+        self.assertEqual(
+            [], missing,
+            "German UI remnants without a German dictionary entry:\n"
+            + "\n".join(missing),
+        )
+        wrong = [
+            "%r -> %r" % (key, entries[key])
+            for key in self.KEYS if entries[key] != key
+        ]
+        self.assertEqual(
+            [], wrong,
+            "German UI remnants do not resolve to themselves in German "
+            "mode:\n" + "\n".join(wrong),
+        )
+
+
 class VerifyModuleGermanCoverageTest(unittest.TestCase):
     """Verify-scripts UI strings resolve in German mode."""
 

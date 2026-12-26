@@ -2015,12 +2015,11 @@ class H(BaseHTTPRequestHandler):
             text=q.get("text", [""])[0] or None,
         )
         packages = sessions_packages(vibe.ppath(n))
-        # GH-99: Nur Sessions mit einer gespeicherten Paketzuordnung
-        # erscheinen in der Liste. Ohne Ticketspeicher (z. B. in einer
-        # alten Installation) bleibt die Liste unverändert.
-        if packages:
-            assigned = {sid for package in packages for sid in package["sessions"]}
-            entries = [entry for entry in entries if entry.get("session") in assigned]
+        # Die flache Liste enthält auch Sitzungen ohne Paketzuordnung (unter
+        # dem Session-Limit und den Filtern). Die Übersicht gruppiert sie
+        # nach ``package_id`` und zeigt zugeordnungsfreie separat; das
+        # ``packages``-Feld bleibt unverändert auf gespeicherte Zuordnungen
+        # beschränkt.
         return self._send(
             200,
             {

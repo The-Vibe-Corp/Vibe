@@ -61,7 +61,7 @@ async function syncServerLanguage() {
   }
 }
 
-function render() {
+function render(options) {
   return Promise.resolve().then(async function () {
     // Die Glocke darf nicht über einen Routenwechsel hinweg offen bleiben.
     closeBellPanel();
@@ -87,6 +87,7 @@ function render() {
       }
     });
     var renderer = NV.views[context.view] || NV.views.home;
+    context.soft = !!(options && options.soft);
     return Promise.resolve(renderer(context, token)).then(function () {
       if (token === RENDER_TOKEN) enhanceView(main);
     }).catch(function (error) {
@@ -601,6 +602,8 @@ NV.refreshBell = refreshBell;
 
 var SEEN_KEY = 'nv-seen-questions';
 window.questionsState = {list: [], loading: false, firstLoad: true};
+var questionsGeneration = 0;
+var questionsReloadPending = false;
 
 function readSeenQuestions() {
   var data = readSessionJSON(SEEN_KEY, []);
@@ -649,11 +652,22 @@ function updateQuestionUI() {
 }
 
 async function loadQuestions() {
-  if (questionsState.loading || !authorized) return;
+  if (!authorized) return;
+  if (questionsState.loading) {
+    questionsReloadPending = true;
+    return;
+  }
   questionsState.loading = true;
+  var generation = questionsGeneration;
   try {
     var data = await api('/api/questions');
     if (!authorized) return;
+    if (generation !== questionsGeneration) {
+      // Veraltete Antwort nach lokalem Entfernen: verwerfen, die lokale
+      // Liste ist neuer. Ein vorgemerkter Reload ist damit ebenfalls erledigt.
+      questionsReloadPending = false;
+      return;
+    }
     var list = (data && Array.isArray(data.questions)) ? data.questions.filter(function (q) {
       return q && q.id != null;
     }) : [];
@@ -683,6 +697,10 @@ async function loadQuestions() {
     if (error && error.status === 403) showLogin();
   } finally {
     questionsState.loading = false;
+    if (questionsReloadPending) {
+      questionsReloadPending = false;
+      loadQuestions();
+    }
   }
 }
 
@@ -693,6 +711,7 @@ NV.questions = {
   refresh: loadQuestions,
   remove: function (id) {
     var key = String(id);
+    questionsGeneration += 1;
     questionsState.list = questionsState.list.filter(function (question) {
       return String(question.id) !== key;
     });

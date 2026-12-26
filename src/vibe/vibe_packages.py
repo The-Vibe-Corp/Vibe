@@ -1567,6 +1567,74 @@ def status_report(project):
     return report
 
 
+def closed_pending_path(project):
+    """Pfad des projektlokalen Markers: in diesem Lauf geschlossen, noch nicht erledigt."""
+    return Path(project) / ".vibe" / "tmp" / "closed-pending.json"
+
+
+def read_closed_pending(project):
+    """Liest die IDs aus ``closed-pending.json``; fehlende/defekte Datei ergibt []."""
+    try:
+        data = json.loads(closed_pending_path(project).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    seen = set()
+    result = []
+    for item in data:
+        if not isinstance(item, str) or not item or item in seen:
+            continue
+        seen.add(item)
+        result.append(item)
+    return result
+
+
+def write_closed_pending(project, ids):
+    """Schreibt die Geschlossen-Marker-Liste atomar."""
+    write_text_atomic(
+        closed_pending_path(project),
+        json.dumps(list(ids), ensure_ascii=False, indent=1) + "\n",
+    )
+
+
+def add_closed_pending(project, package_id):
+    """Merkt ein in diesem Lauf geschlossenes Paket (noch nicht erledigt).
+
+    Best-effort: ein nicht beschreibbarer Marker bricht den Lauf nicht.
+    Bestehende Einträge bleiben erhalten.
+    """
+    package_id = str(package_id or "")
+    if not package_id:
+        return
+    ids = read_closed_pending(project)
+    if package_id not in ids:
+        ids.append(package_id)
+        try:
+            write_closed_pending(project, ids)
+        except (OSError, ValueError):
+            pass
+
+
+def remove_closed_pending(project, package_id):
+    """Entfernt ein erneut gewähltes Paket aus dem Geschlossen-Marker.
+
+    Best-effort: ein nicht beschreibbarer Marker bricht die Auswahl nicht;
+    andere Einträge bleiben erhalten.
+    """
+    package_id = str(package_id or "")
+    if not package_id:
+        return
+    ids = read_closed_pending(project)
+    if package_id in ids:
+        try:
+            write_closed_pending(
+                project, [item for item in ids if item != package_id]
+            )
+        except (OSError, ValueError):
+            pass
+
+
 def priority_view(project):
     """Priorisierung je Projekt: konfigurierte Einträge und wirksame Ordnung.
 
@@ -1582,7 +1650,11 @@ def priority_view(project):
     „Entwurf“ (GH-160), damit die Oberfläche die selbst gewählte Reihenfolge
     lesen und speichern kann. Sie nehmen nicht an ``queue`` teil und werden
     nie gewählt; in ``standard`` bleiben sie als sichtbarer Entwurf am Ende
-    (GH-47). ``done`` entfällt.
+    (GH-47). ``done`` entfällt. ``closed_pending`` nennt Pakete, die in
+    diesem Lauf geschlossen wurden, aber im Ticketspeicher noch nicht als
+    erledigt stehen; die Übersicht zeigt sie als geschlossen. Veraltete
+    Marker für fehlende oder inzwischen erledigte Tickets werden
+    ausgeblendet.
     """
     project = Path(project)
     tickets = vibe_tickets.load(project)
@@ -1652,7 +1724,18 @@ def priority_view(project):
                 "status": _status(record),
             }
         )
-    return {"key": ORDER_KEY, "order": entries, "queue": queue, "standard": standard}
+    closed_pending = [
+        pid
+        for pid in read_closed_pending(project)
+        if pid in located and located[pid].get("state") != "done"
+    ]
+    return {
+        "key": ORDER_KEY,
+        "order": entries,
+        "queue": queue,
+        "standard": standard,
+        "closed_pending": closed_pending,
+    }
 
 
 def normalize_order(project, text):

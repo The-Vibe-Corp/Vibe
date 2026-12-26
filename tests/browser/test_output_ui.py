@@ -2210,12 +2210,79 @@ class ControlsTest(F34OutputBrowserTest):
                       f"Der title nennt die Sitzung nicht: {title!r}")
         hint = self.page.locator("small[data-nv-continue-hint]").first
         hint.wait_for(state="visible", timeout=20000)
-        self.assertEqual("Sendet ‚weiter‘ an die laufende Sitzung",
-                         hint.inner_text())
+        self.assertEqual(
+            "Setzt die Sitzung des letzten Laufs fort und startet einen "
+            "neuen Lauf",
+            hint.inner_text())
         self.wait_until(
             lambda: not self.page.locator(
                 "button[data-nv-action='stop']").first.is_visible(),
             message="Der Stop-Knopf bleibt bei beendetem Lauf sichtbar")
+        self.assert_clean_page()
+
+    def test_continue_context_when_run_failed(self):
+        """Vorbedingung: fehlgeschlagener Lauf mit Hauptsession
+        ``ses_f34_main``.
+
+        Erwartung: wie beim gestoppten Lauf ist
+        ``button[data-nv-action="continue"]`` sichtbar und enabled, nennt
+        die Sitzung im ``title`` und der erklärende
+        ``small[data-nv-continue-hint]`` sagt, dass die Sitzung des letzten
+        Laufs fortgesetzt und ein neuer Lauf gestartet wird. Der
+        Stop-Knopf ist nicht sichtbar.
+        """
+        self.register_run("failed")
+        self.write_log(MAIN_MARKER_f34)
+        self.seed_subs_ab()
+        self.open_output()
+        continue_button = self.page.locator(
+            "button[data-nv-action='continue']").first
+        continue_button.wait_for(state="visible", timeout=20000)
+        self.assertEqual("Fortsetzen", continue_button.inner_text())
+        self.assertTrue(continue_button.is_enabled(),
+                        "Fortsetzen ist nach einem fehlgeschlagenen Lauf "
+                        "deaktiviert")
+        title = continue_button.get_attribute("title") or ""
+        self.assertIn(MAIN_SESSION_f34, title,
+                      f"Der title nennt die Sitzung nicht: {title!r}")
+        hint = self.page.locator("small[data-nv-continue-hint]").first
+        hint.wait_for(state="visible", timeout=20000)
+        self.assertEqual(
+            "Setzt die Sitzung des letzten Laufs fort und startet einen "
+            "neuen Lauf",
+            hint.inner_text())
+        self.wait_until(
+            lambda: not self.page.locator(
+                "button[data-nv-action='stop']").first.is_visible(),
+            message="Der Stop-Knopf bleibt nach einem fehlgeschlagenen "
+                    "Lauf sichtbar")
+        self.assert_clean_page()
+
+    def test_continue_context_in_english_names_a_new_run(self):
+        """Vorbedingung: beendeter Lauf mit Hauptsession, englische Sprache.
+
+        Erwartung: ``small[data-nv-continue-hint]`` erklärt, dass die
+        Sitzung des letzten Laufs fortgesetzt und ein neuer Lauf gestartet
+        wird; der ``title`` nennt weiterhin die Sitzung.
+        """
+        self.post_language("en")
+        self.register_run("stopped")
+        self.write_log(MAIN_MARKER_f34)
+        self.seed_subs_ab()
+        self.open_output()
+        continue_button = self.page.locator(
+            "button[data-nv-action='continue']").first
+        continue_button.wait_for(state="visible", timeout=20000)
+        title = continue_button.get_attribute("title") or ""
+        self.assertIn(MAIN_SESSION_f34, title,
+                      f"Der title nennt die Sitzung nicht: {title!r}")
+        hint = self.page.locator("small[data-nv-continue-hint]").first
+        hint.wait_for(state="visible", timeout=20000)
+        self.assertEqual(
+            "Resumes the last run's session and starts a new run",
+            hint.inner_text(),
+            "Der Fortsetzen-Hinweis zeigt im englischen Modus nicht die "
+            "Erklärung für einen neuen Lauf")
         self.assert_clean_page()
 
     def test_continue_disabled_without_session(self):
