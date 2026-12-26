@@ -533,8 +533,11 @@ function renderBell(pulseData) {
     'data-nv-bell-clear': ''}, tr('Alle als gelesen'));
   var list = el('div', {class: 'nv-bell-list'});
   stored.forEach(function (entry) {
+    /* GH-412: Gespeicherte i18n-Einträge rendern in der aktuellen Sprache;
+       Einträge ohne Schlüssel (Altbestand, Freitext) bleiben unverändert. */
     var main = el('div', {class: 'nv-bell-row-main'},
-      el('span', {class: 'nv-bell-text'}, entry.text));
+      el('span', {class: 'nv-bell-text'},
+        entry.key ? tr(entry.key, entry.vars) : entry.text));
     if (entry.kind === 'question') {
       main.append(el('button', {class: 'nv-bell-link', type: 'button',
         'data-nv-notification-open': '', on: {click: function () {

@@ -2247,6 +2247,26 @@ class RegisterModelTest(PackagePhaseTestCase):
         # patch_argv_helpers ersetzt _capture_stdout/_run_logged/_capture_both
         # und protokolliert die Kommandozeilen in capture_calls/logged_calls.
         self.patch_argv_helpers(capture=lambda argv: (0, "lauf-42"))
+        # Die Modellwarnung der Einrichtungs-Schicht ist eine neutrale
+        # Attrappe: run_agent darf weder die volle Zustandsmaschine noch
+        # einen echten Anbieter-/Modellprozess auslösen. Die Naht liegt
+        # bei vibe_setup_opencode.model_warning; eine allfällige direkt
+        # gebundene Funktion im Läufermodul wird zusätzlich ersetzt.
+        from vibe import vibe_setup_opencode
+
+        self.model_warning_calls = []
+
+        def fake_model_warning(*args, **kwargs):
+            self.model_warning_calls.append((args, kwargs))
+            return ""
+
+        warning_patch = mock.patch.object(
+            vibe_setup_opencode, "model_warning", fake_model_warning, create=True
+        )
+        warning_patch.start()
+        self.addCleanup(warning_patch.stop)
+        if hasattr(self.module, "model_warning"):
+            self.patch(self.module, "model_warning", fake_model_warning)
 
     def config_with_model(self, model, run_id=""):
         return self.build_config(
@@ -2366,6 +2386,273 @@ class RegisterModelTest(PackagePhaseTestCase):
 
         self.assertEqual(7, result)
         self.assertEqual(["team/finales-modell"], agent_calls)
+
+    def test_run_agent_logs_the_agent_and_final_model_before_starting(self):
+        """Vorbedingung: ``_apply_package_team`` macht ``state.model`` final.
+
+        Aktion: ``run_agent`` mit attrapiertem Agentenstart.
+        Erwartung: Vor dem Start steht eine Protokollzeile mit Agent und
+        finalem Modell im Laufprotokoll, damit ein still mit altem Modell
+        gestarteter Lauf sichtbar ist. Fehlerfall: Weder Toast noch
+        Protokoll nennen das wirksame Modell.
+        """
+        config = self.config_with_model("base/modell", run_id="lauf-42")
+        messages = []
+        order = []
+
+        def apply_team(cfg, state):
+            state.model = "team/finales-modell"
+            state.model_args = ["--model", state.model]
+            order.append("apply")
+            return 0
+
+        def fake_agent_in(cfg, state, summary, *args, **kwargs):
+            order.append("agent")
+            return 7
+
+        def record(kind):
+            def recorder(cfg, message, *extra):
+                messages.append(str(message))
+                order.append(kind)
+            return recorder
+
+        self.patch(self.module, "_apply_package_team", apply_team)
+        self.patch(self.module, "run_agent_in", fake_agent_in)
+        self.patch(self.module, "tee", record("tee"))
+        self.patch(self.module, "log_only", record("log"))
+
+        result = self.module.run_agent(config, self.state, self.summary)
+
+        self.assertEqual(7, result)
+        log_path = Path(config.log)
+        if log_path.is_file():
+            messages.extend(log_path.read_text(encoding="utf-8", errors="replace").splitlines())
+        agent_line = [
+            message for message in messages
+            if config.agent in message and "team/finales-modell" in message
+        ]
+        self.assertTrue(
+            agent_line,
+            "Keine Protokollzeile mit Agent %r und finalem Modell: %r"
+            % (config.agent, messages),
+        )
+        log_kinds = [kind for kind in ("tee", "log") if kind in order]
+        if log_kinds:
+            self.assertLess(
+                min(order.index(kind) for kind in log_kinds),
+                order.index("agent"),
+                "Die Agent-/Modellzeile muss vor dem Agentenstart stehen: %r" % order,
+            )
+
+    def test_run_agent_with_empty_model_does_not_log_an_empty_model(self):
+        """Vorbedingung: das Team macht ``state.model`` leer (kein Modell).
+
+        Aktion: ``run_agent`` mit attrapiertem Agentenstart.
+        Erwartung: Die Startzeile nennt den Agenten weiterhin, aber ohne
+        Modellteil — kein ``Modell ''`` und kein leeres Modell-Paar.
+        Fehlerfall: das Protokoll behauptet, der Agent laufe mit einem
+        leeren Modell, und verdeckt, dass gar keins aufgelöst wurde.
+        """
+        config = self.config_with_model("", run_id="lauf-42")
+        messages = []
+
+        def apply_team(cfg, state):
+            state.model = ""
+            state.model_args = []
+            return 0
+
+        def fake_agent_in(cfg, state, summary, *args, **kwargs):
+            return 7
+
+        def record(kind):
+            def recorder(cfg, message, *extra):
+                messages.append(str(message))
+            return recorder
+
+        self.patch(self.module, "_apply_package_team", apply_team)
+        self.patch(self.module, "run_agent_in", fake_agent_in)
+        self.patch(self.module, "tee", record("tee"))
+        self.patch(self.module, "log_only", record("log"))
+
+        result = self.module.run_agent(config, self.state, self.summary)
+
+        self.assertEqual(7, result)
+        agent_lines = [message for message in messages if config.agent in message]
+        self.assertTrue(
+            agent_lines,
+            "Ohne Modell muss die Startzeile den Agenten trotzdem nennen: "
+            + repr(messages),
+        )
+        for message in messages:
+            self.assertNotIn("Modell ''", message, message)
+        for line in agent_lines:
+            self.assertNotIn("mit Modell", line, line)
+            self.assertNotIn("''", line, line)
+
+    def test_run_agent_logs_the_model_warning_for_a_known_broken_model(self):
+        """Vorbedingung: ``_apply_package_team`` macht ``state.model``
+        zum finalen Modell; die leichte Warnprüfung meldet dieses
+        Modell als bekannt nicht nutzbar.
+
+        Aktion: ``run_agent`` mit attrapiertem Agentenstart.
+        Erwartung: Die Warnung wird mit dem finalen Modell abgefragt
+        und steht als eigene Protokollzeile vor dem Agentenstart,
+        damit ein blockierender Lauf nicht unverdächtig startet.
+        Fehlerfall: Die Warnung bleibt im Läufer ungenutzt und nur die
+        CLI-Anzeige warnt — Läufe über den Läufer starten still mit
+        dem defekten Modell.
+        """
+        from vibe import vibe_setup_opencode
+
+        config = self.config_with_model("base/modell", run_id="lauf-42")
+        warning = (
+            "Warnung: Modell opencode/old-test ist nicht nutzbar "
+            "(model_removed)."
+        )
+        messages = []
+        events = []
+        warning_calls = []
+
+        def apply_team(cfg, state):
+            state.model = "opencode/old-test"
+            state.model_args = ["--model", state.model]
+            return 0
+
+        def fake_warning(*args, **kwargs):
+            warning_calls.append((args, kwargs))
+            return warning
+
+        def fake_agent_in(cfg, state, summary, *args, **kwargs):
+            events.append(("agent", ""))
+            return 7
+
+        def record(kind):
+            def recorder(cfg, message, *extra):
+                messages.append(str(message))
+                events.append((kind, str(message)))
+            return recorder
+
+        self.patch(self.module, "_apply_package_team", apply_team)
+        self.patch(self.module, "run_agent_in", fake_agent_in)
+        self.patch(self.module, "tee", record("tee"))
+        self.patch(self.module, "log_only", record("log"))
+
+        with mock.patch.object(
+            vibe_setup_opencode, "model_warning", fake_warning, create=True
+        ):
+            result = self.module.run_agent(config, self.state, self.summary)
+
+        self.assertEqual(7, result)
+        self.assertEqual(
+            [(("opencode/old-test",), {})], warning_calls,
+            "Die Warnung muss für das finale Modell abgefragt werden",
+        )
+        self.assertIn(warning, messages)
+        self.assertTrue(
+            any(
+                config.agent in message and "opencode/old-test" in message
+                for message in messages
+            ),
+            "Keine Protokollzeile mit Agent und Modell: %r" % messages,
+        )
+        warning_at = [
+            index for index, (_kind, text) in enumerate(events)
+            if text == warning
+        ]
+        agent_at = [
+            index for index, (kind, _text) in enumerate(events)
+            if kind == "agent"
+        ]
+        self.assertTrue(warning_at, "Warnzeile fehlt: %r" % events)
+        self.assertTrue(agent_at, "Agentenstart fehlt: %r" % events)
+        self.assertLess(
+            warning_at[0], agent_at[0],
+            "Die Warnzeile muss vor dem Agentenstart stehen: %r" % events,
+        )
+
+    def test_run_agent_without_setup_module_logs_the_model_without_a_warning_and_starts(self):
+        """Vorbedingung: minimale Installation ohne ``vibe_setup_opencode``
+        (der Import im Modellzweig schlägt fehl, simuliert über
+        ``sys.modules`` und das Paketattribut, damit ``from vibe import``
+        nicht den zwischengespeicherten Submodul-Eintrag erneut nutzt);
+        ``_apply_package_team`` macht ``state.model`` zum finalen Modell.
+
+        Aktion: ``run_agent`` mit attrapiertem Agentenstart.
+        Erwartung: Der Agent startet trotzdem, die Startzeile nennt Agent
+        und finales Modell vor dem Start, es erscheint keine Warnzeile
+        und die Warnfunktion wird nicht aufgerufen. Fehlerfall: Ein
+        unbedingter Top-Level-Import bricht minimale/ältere Installationen
+        bereits beim Laden ab, oder die Startzeile entfällt mit der Warnung.
+        """
+        import vibe as vibe_pkg
+
+        config = self.config_with_model("base/modell", run_id="lauf-42")
+        messages = []
+        events = []
+        self.model_warning_calls.clear()
+
+        def apply_team(cfg, state):
+            state.model = "team/finales-modell"
+            state.model_args = ["--model", state.model]
+            return 0
+
+        def fake_agent_in(cfg, state, summary, *args, **kwargs):
+            events.append(("agent", state.model))
+            return 7
+
+        def record(cfg, message, *extra):
+            messages.append(str(message))
+            events.append(("tee", str(message)))
+
+        self.patch(self.module, "_apply_package_team", apply_team)
+        self.patch(self.module, "run_agent_in", fake_agent_in)
+        self.patch(self.module, "tee", record)
+
+        missing = object()
+        saved_module = sys.modules.get("vibe.vibe_setup_opencode", missing)
+        saved_attr = getattr(vibe_pkg, "vibe_setup_opencode", missing)
+        try:
+            if saved_attr is not missing:
+                delattr(vibe_pkg, "vibe_setup_opencode")
+            sys.modules["vibe.vibe_setup_opencode"] = None
+            result = self.module.run_agent(config, self.state, self.summary)
+        finally:
+            if saved_module is missing:
+                sys.modules.pop("vibe.vibe_setup_opencode", None)
+            else:
+                sys.modules["vibe.vibe_setup_opencode"] = saved_module
+            if saved_attr is missing:
+                if hasattr(vibe_pkg, "vibe_setup_opencode"):
+                    delattr(vibe_pkg, "vibe_setup_opencode")
+            else:
+                setattr(vibe_pkg, "vibe_setup_opencode", saved_attr)
+
+        self.assertEqual(7, result)
+        self.assertEqual(
+            [], self.model_warning_calls,
+            "Ohne Setup-Modul darf keine Warnfunktion laufen")
+        expected_line = "Agent '%s' läuft mit Modell '%s'." % (
+            config.agent, "team/finales-modell")
+        self.assertIn(
+            expected_line, messages,
+            "Die Startzeile mit Agent und Modell fehlt: %r" % messages)
+        self.assertEqual(
+            [], [message for message in messages
+                 if message.startswith("Warnung:")],
+            "Ohne Setup-Modul darf keine Warnzeile erscheinen: %r" % messages)
+        line_at = [
+            index for index, (_kind, text) in enumerate(events)
+            if text == expected_line
+        ]
+        agent_at = [
+            index for index, (kind, _text) in enumerate(events)
+            if kind == "agent"
+        ]
+        self.assertTrue(agent_at, "Agentenstart fehlt: %r" % events)
+        self.assertTrue(line_at, "Startzeile fehlt: %r" % events)
+        self.assertLess(
+            line_at[0], agent_at[0],
+            "Die Startzeile muss vor dem Agentenstart stehen: %r" % events)
 
 
 # ===========================================================================

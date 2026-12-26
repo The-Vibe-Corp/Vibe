@@ -9,7 +9,7 @@
 'use strict';
 
 var NV_ERROR_CLASSES = [
-  'auth', 'quota', 'network', 'other', 'signal', 'opencode_version'
+  'auth', 'quota', 'network', 'other', 'signal', 'opencode_version', 'verify'
 ];
 
 var NV_ERROR_HELP = {
@@ -48,6 +48,12 @@ var NV_ERROR_HELP = {
     action: 'Neu prüfen',
     target: '#/setup/opencode',
     hint: 'Prüfe die OpenCode-Installation und lade den Zustand neu.'
+  },
+  verify: {
+    message: 'Die Abschlussprüfung ist fehlgeschlagen; die Arbeit ist bereits integriert.',
+    action: 'VERIFY_FULL prüfen und Lauf wiederholen',
+    target: '#/project/{{name}}/output',
+    hint: 'Prüfe VERIFY_FULL und wiederhole den Lauf; die integrierte Arbeit bleibt erhalten.'
   }
 };
 
@@ -306,6 +312,13 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Neu prüfen': 'Check again',
       'Prüfe die OpenCode-Installation und lade den Zustand neu.':
         'Check the OpenCode installation and reload the state.',
+      'Die Abschlussprüfung ist fehlgeschlagen; die Arbeit ist bereits integriert.':
+        'The final verification failed; the work is already integrated.',
+      'VERIFY_FULL prüfen und Lauf wiederholen':
+        'Check VERIFY_FULL and repeat the run',
+      'Prüfe VERIFY_FULL und wiederhole den Lauf; die integrierte Arbeit bleibt erhalten.':
+        'Check VERIFY_FULL and repeat the run; the integrated work is kept.',
+      'Prüfung fehlgeschlagen': 'Verification failed',
       'Originalmeldung': 'Original message',
       'Bereinigtes Protokoll kopieren': 'Copy sanitized log',
       'Protokoll kopiert': 'Log copied',
@@ -345,6 +358,13 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Neu prüfen': 'Neu prüfen',
       'Prüfe die OpenCode-Installation und lade den Zustand neu.':
         'Prüfe die OpenCode-Installation und lade den Zustand neu.',
+      'Die Abschlussprüfung ist fehlgeschlagen; die Arbeit ist bereits integriert.':
+        'Die Abschlussprüfung ist fehlgeschlagen; die Arbeit ist bereits integriert.',
+      'VERIFY_FULL prüfen und Lauf wiederholen':
+        'VERIFY_FULL prüfen und Lauf wiederholen',
+      'Prüfe VERIFY_FULL und wiederhole den Lauf; die integrierte Arbeit bleibt erhalten.':
+        'Prüfe VERIFY_FULL und wiederhole den Lauf; die integrierte Arbeit bleibt erhalten.',
+      'Prüfung fehlgeschlagen': 'Prüfung fehlgeschlagen',
       'Originalmeldung': 'Originalmeldung',
       'Bereinigtes Protokoll kopieren': 'Bereinigtes Protokoll kopieren',
       'Protokoll kopiert': 'Protokoll kopiert',

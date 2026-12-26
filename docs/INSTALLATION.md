@@ -42,11 +42,13 @@ Commands, paths, provider names, and model IDs keep their original spelling in b
 The repository installer is `install-vibe.sh`. It is a compatible Linux entry point and invokes the cross-platform setup script, `scripts/setup-vibe.py`.
 
 ```bash
-git clone https://github.com/The-Vibe-Corp/Vibe.git
+git clone -b dev https://github.com/The-Vibe-Corp/Vibe.git
 cd Vibe
 
 bash install-vibe.sh
 ```
+
+`dev` is the default and integration branch of the repository; `-b dev` selects it explicitly and also applies when cloning a fork or mirror such as `github.com/m0p/Vibe`.
 
 `$VIBE` is not required. The command installs or updates Vibe without prompts, uses the cloned repository as its source, and applies the workspace rules above. To select the installer language or skip the automatic start:
 
@@ -61,12 +63,36 @@ When installation succeeds, the installer starts Vibe, waits for `/api/health`, 
 Vibe provides `setup-vibe.cmd` as the Windows entry point and forwards all flags to the setup script.
 
 ```powershell
-git clone https://github.com/The-Vibe-Corp/Vibe.git
+git clone -b dev https://github.com/The-Vibe-Corp/Vibe.git
 cd Vibe
 .\setup-vibe.cmd
 ```
 
+`dev` is the default and integration branch of the repository; `-b dev` selects it explicitly and also applies when cloning a fork or mirror such as `github.com/m0p/Vibe`.
+
 For example, `.\setup-vibe.cmd --lang en --no-start` selects English output and skips the automatic start. Python is bootstrapped through `winget` when it is missing.
+
+## Headless and remote access
+
+On a machine without a display or browser (for example a remote VM or a headless server), install with `--no-start` so the installer does not start the dashboard or open a browser:
+
+```bash
+bash install-vibe.sh --no-start
+```
+
+Start the dashboard separately with `vibe ui`. It binds to `127.0.0.1:8787` by default and is therefore not reachable from your own computer directly. Forward the port over SSH and open the dashboard locally:
+
+```bash
+ssh -L 8787:127.0.0.1:8787 user@vm
+```
+
+Then open `http://127.0.0.1:8787/` in the browser on your own computer.
+
+For access from the local network, start the dashboard with `vibe ui --bind <IPv4-literal>`, for example `vibe ui --bind 192.168.1.20`. The bind address must be an IPv4 address literal (or `localhost`), not a DNS hostname or IPv6 address; an IP/CIDR allowlist can restrict clients, and loopback remains allowed. Set a dashboard password before exposing a network bind address. Public remote access to the dashboard over the internet is out of scope; use loopback with an SSH tunnel or a local network bind. See [Security](SECURITY.md) for the access rules and [Troubleshooting](TROUBLESHOOTING.md) for diagnostics.
+
+`vibe ui` prints the dashboard URL with the access token in the fragment, for example `http://127.0.0.1:8787/#t=<token>`. The token is stored in `<workspace>/_logs/web.token` (or `$VIBE/_logs/web.token`; the default workspace is `~/vibe-workspace`) and is regenerated on every dashboard start. If you no longer have the terminal output, read the token from that file. Alternatively, set a login password with `vibe ui password set` (`vibe ui password status` shows whether one is set, `vibe ui password clear` removes it); the login form then accepts either the password or the token.
+
+The same steps are summarized in the [README](../README.md#vibe-on-a-remote-vm-or-headless).
 
 ## The setup assistant
 

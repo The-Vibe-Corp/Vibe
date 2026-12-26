@@ -171,3 +171,5 @@ current.
 - [GH-133](../GH-133.md) — running badge and lock, synchronized board/strip order, no draft priority
 - [GH-160](../GH-160.md) — draft cards draggable and reorderable without priority labels
 - [GH-405](../GH-405.md) — dependency display, blocked badge, and dependency editing in ticket forms
+- [GH-421](../GH-421.md) — a failed final verification blocks the integrated
+  package ticket instead of leaving it in progress

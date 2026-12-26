@@ -11,6 +11,7 @@ export const de1 = {
 " Pflichtschritte": " Pflichtschritte",
 "Fehler: ": "Fehler: ",
 "Projekte": "Projekte",
+"Projekte suchen": "Projekte suchen",
 "Angeheftet": "Angeheftet",
 "Agenten & Modelle": "Agenten & Modelle",
 "MCP-Tools": "MCP-Tools",

@@ -111,7 +111,16 @@ def _stamp(now=None):
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() if now is None else now))
 
 
-def create(runtime, project="", agent="", text="", options=None, free_text=True, now=None):
+def create(
+    runtime,
+    project="",
+    agent="",
+    text="",
+    options=None,
+    free_text=True,
+    now=None,
+    default_option=None,
+):
     """Legt eine offene Rückfrage an und liefert ihre ID."""
     text = _clean_text(text, "Frage", MAX_TEXT)
     if not text:
@@ -119,6 +128,13 @@ def create(runtime, project="", agent="", text="", options=None, free_text=True,
     project = _clean_label(project, "Projekt")
     agent = _clean_label(agent, "Agent")
     options = normalize_options(options)
+    if default_option is not None:
+        if isinstance(default_option, bool) or not isinstance(default_option, int):
+            raise ValueError("Vorauswahl muss eine Zahl sein")
+        if not options:
+            raise ValueError("Diese Rückfrage bietet keine Auswahlmöglichkeiten")
+        if not 0 <= default_option < len(options):
+            raise ValueError("Vorauswahl liegt außerhalb der angebotenen Möglichkeiten")
     # Zentraler Wächter: Im autonomen Modus entsteht gar keine Rückfrage.
     if vibe_autonomous.is_enabled(runtime, project):
         raise AutonomousActiveError(autonomous_message(project))
@@ -134,6 +150,7 @@ def create(runtime, project="", agent="", text="", options=None, free_text=True,
             "text": text,
             "options": options,
             "free_text": bool(free_text),
+            "default_option": default_option,
             "created": created,
         }
         payload = json.dumps(record, ensure_ascii=False, indent=1) + "\n"
@@ -182,8 +199,10 @@ def load(runtime, qid):
     record.setdefault("text", "")
     record.setdefault("options", [])
     record.setdefault("free_text", True)
+    record.setdefault("default_option", None)
     record.setdefault("created", "")
     options = record["options"]
+    default_option = record["default_option"]
     # Der Rückfrageordner ist für den Agenten beschreibbar. Eine dort
     # manipulierte oder beschädigte Datei darf weder die Anzeige der übrigen
     # Fragen verhindern noch übergroße Werte in die Oberfläche bringen.
@@ -199,6 +218,14 @@ def load(runtime, qid):
         or not isinstance(options, list)
         or len(options) > MAX_OPTIONS
         or not all(isinstance(option, str) and len(option) <= MAX_OPTION for option in options)
+        or (
+            default_option is not None
+            and (
+                isinstance(default_option, bool)
+                or not isinstance(default_option, int)
+                or not 0 <= default_option < len(options)
+            )
+        )
     ):
         raise ValueError("Rückfrage nicht lesbar: " + qid)
     record["free_text"] = bool(record["free_text"])

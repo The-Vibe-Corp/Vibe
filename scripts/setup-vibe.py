@@ -38,7 +38,7 @@ KIT = Path(__file__).resolve().parent.parent
 MIN_PYTHON = (3, 8)
 if str(KIT / "src") not in sys.path:
     sys.path.insert(0, str(KIT / "src"))
-from vibe import vibe_harness, vibe_paths  # noqa: E402 - KIT/src nach sys.path
+from vibe import vibe_harness, vibe_paths, vibe_ui_config  # noqa: E402 - KIT/src nach sys.path
 
 LAUNCHER_FILES = (
     "vibe",
@@ -421,7 +421,7 @@ MESSAGES = {
         "help_no_launcher": "keinen Startbefehl anlegen",
         "help_no_start": "Dashboard und Browser nach der Installation nicht starten",
         "help_harness": "Harness für Agentenläufe (Standard: gespeicherte Auswahl, sonst opencode)",
-        "help_lang": "Ausgabesprache (de oder en; Standard: LANG/LC_ALL, sonst Englisch)",
+        "help_lang": "Sprache für Installer-Ausgabe und Dashboard (de oder en; Standard: LANG/LC_ALL, sonst Englisch)",
     },
     "en": {
         "banner": "vibe setup",
@@ -665,7 +665,7 @@ MESSAGES = {
         "help_no_launcher": "do not create a launcher",
         "help_no_start": "do not start the dashboard and browser after installation",
         "help_harness": "harness for agent runs (default: stored selection, else opencode)",
-        "help_lang": "output language (de or en; default: LANG/LC_ALL, else English)",
+        "help_lang": "language for installer output and dashboard (de or en; default: LANG/LC_ALL, else English)",
     },
 }
 
@@ -2890,6 +2890,17 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
         except (vibe_harness.HarnessError, OSError) as error:
             output(tr("harness_save_failed", error=str(error)))
             return 1
+
+    # GH-412: Die vom Setup aufgelöste Sprache in ui.json übernehmen, solange
+    # dort noch keine Sprache konfiguriert ist. Eine bestehende Nutzerwahl und
+    # andere Felder (Kennwort-Hash, Allowlist, ...) bleiben unverändert.
+    try:
+        ui_data = vibe_ui_config.load(state_dir)
+        if not ui_data.get("language"):
+            ui_data["language"] = language
+            vibe_ui_config.save(state_dir, ui_data)
+    except (vibe_ui_config.ConfigError, OSError) as error:
+        output(tr("warning", text=str(error)))
 
     try:
         for directory in (workspace, logs_dir, data_dir):

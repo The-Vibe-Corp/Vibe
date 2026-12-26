@@ -2203,13 +2203,31 @@ class ControlsTest(F34OutputBrowserTest):
             "button[data-nv-action='continue']").first
         continue_button.wait_for(state="visible", timeout=20000)
         self.assertEqual("Fortsetzen", continue_button.inner_text())
+        # Nach einem Sprachwechsel-Rerender trägt der Knopf vorübergehend
+        # den No-session-Zustand, bis pollAgents die Hauptsession liefert.
+        self.wait_until(
+            lambda: continue_button.is_enabled(),
+            timeout=20,
+            message="Fortsetzen ist bei beendetem Lauf deaktiviert")
         self.assertTrue(continue_button.is_enabled(),
                         "Fortsetzen ist bei beendetem Lauf deaktiviert")
+        self.wait_until(
+            lambda: MAIN_SESSION_f34 in (
+                continue_button.get_attribute("title") or ""),
+            timeout=20,
+            message="Der title nennt die Sitzung nach dem Laden nicht")
         title = continue_button.get_attribute("title") or ""
         self.assertIn(MAIN_SESSION_f34, title,
                       f"Der title nennt die Sitzung nicht: {title!r}")
         hint = self.page.locator("small[data-nv-continue-hint]").first
         hint.wait_for(state="visible", timeout=20000)
+        self.wait_until(
+            lambda: hint.inner_text() ==
+            "Setzt die Sitzung des letzten Laufs fort und startet einen "
+            "neuen Lauf",
+            timeout=20,
+            message="Der Fortsetzen-Hinweis zeigt nach dem Laden nicht die "
+                    "Erklärung für einen neuen Lauf")
         self.assertEqual(
             "Setzt die Sitzung des letzten Laufs fort und startet einen "
             "neuen Lauf",
@@ -2239,14 +2257,33 @@ class ControlsTest(F34OutputBrowserTest):
             "button[data-nv-action='continue']").first
         continue_button.wait_for(state="visible", timeout=20000)
         self.assertEqual("Fortsetzen", continue_button.inner_text())
+        # Nach einem Sprachwechsel-Rerender trägt der Knopf vorübergehend
+        # den No-session-Zustand, bis pollAgents die Hauptsession liefert.
+        self.wait_until(
+            lambda: continue_button.is_enabled(),
+            timeout=20,
+            message="Fortsetzen ist nach einem fehlgeschlagenen Lauf "
+                    "deaktiviert")
         self.assertTrue(continue_button.is_enabled(),
                         "Fortsetzen ist nach einem fehlgeschlagenen Lauf "
                         "deaktiviert")
+        self.wait_until(
+            lambda: MAIN_SESSION_f34 in (
+                continue_button.get_attribute("title") or ""),
+            timeout=20,
+            message="Der title nennt die Sitzung nach dem Laden nicht")
         title = continue_button.get_attribute("title") or ""
         self.assertIn(MAIN_SESSION_f34, title,
                       f"Der title nennt die Sitzung nicht: {title!r}")
         hint = self.page.locator("small[data-nv-continue-hint]").first
         hint.wait_for(state="visible", timeout=20000)
+        self.wait_until(
+            lambda: hint.inner_text() ==
+            "Setzt die Sitzung des letzten Laufs fort und startet einen "
+            "neuen Lauf",
+            timeout=20,
+            message="Der Fortsetzen-Hinweis zeigt nach dem Laden nicht die "
+                    "Erklärung für einen neuen Lauf")
         self.assertEqual(
             "Setzt die Sitzung des letzten Laufs fort und startet einen "
             "neuen Lauf",
@@ -2273,11 +2310,26 @@ class ControlsTest(F34OutputBrowserTest):
         continue_button = self.page.locator(
             "button[data-nv-action='continue']").first
         continue_button.wait_for(state="visible", timeout=20000)
+        # Nach dem Sprachwechsel-Rerender (GH-412) trägt der Knopf
+        # vorübergehend den No-session-Titel, bis pollAgents die
+        # Hauptsession aus /api/subagents liefert; auf den Endzustand warten.
+        self.wait_until(
+            lambda: MAIN_SESSION_f34 in (
+                continue_button.get_attribute("title") or ""),
+            timeout=20,
+            message="Der title nennt die Sitzung nach dem Laden nicht")
         title = continue_button.get_attribute("title") or ""
         self.assertIn(MAIN_SESSION_f34, title,
                       f"Der title nennt die Sitzung nicht: {title!r}")
         hint = self.page.locator("small[data-nv-continue-hint]").first
         hint.wait_for(state="visible", timeout=20000)
+        self.wait_until(
+            lambda: hint.inner_text() ==
+            "Resumes the last run's session and starts a new run",
+            timeout=20,
+            message="Der Fortsetzen-Hinweis zeigt nach dem Laden im "
+                    "englischen Modus nicht die Erklärung für einen "
+                    "neuen Lauf")
         self.assertEqual(
             "Resumes the last run's session and starts a new run",
             hint.inner_text(),

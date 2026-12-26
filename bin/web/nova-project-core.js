@@ -370,7 +370,8 @@ function nvpStartRunPoll(name, token, pill, stopButton, runButton, baseBusy,
       }
       var runActive = running || runState === 'running' || runState === 'starting';
       pill.setAttribute('data-state', runActive ? 'running' : 'stopped');
-      pill.textContent = String(tr(window.NV_EVAL_STATE_LABELS[runState]
+      pill.textContent = String(tr(window.NV.runStateLabel(
+        runState, status && status.error_class)
         || window.NV_EVAL_STATE_LABELS.stopped));
       if (typeof syncError === 'function') syncError(status);
       if (stopButton) stopButton.hidden = !running;
