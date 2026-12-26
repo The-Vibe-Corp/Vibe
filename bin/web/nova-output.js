@@ -140,6 +140,7 @@ var NV_OUTPUT = {
   timer: null,
   stream: null,
   keyHandler: null,
+  langHandler: null,
   heroStop: null,
   stamp: 0
 };
@@ -153,6 +154,10 @@ function nvOutCleanup() {
   if (NV_OUTPUT.keyHandler) {
     document.removeEventListener('keydown', NV_OUTPUT.keyHandler);
     NV_OUTPUT.keyHandler = null;
+  }
+  if (NV_OUTPUT.langHandler) {
+    window.removeEventListener('vibe:langchange', NV_OUTPUT.langHandler);
+    NV_OUTPUT.langHandler = null;
   }
   /* Der Held der Projektansicht trägt denselben Stop-Hook. Solange die
      Ausgabe aktiv ist, gehört der Hook dem Stop-Knopf der Ausgabe; der
@@ -200,6 +205,7 @@ NV.output = {
 
     var running = false;
     var runState = '';
+    var runErrorClass = '';
     var isPi = false;
     var mainText = '';
     var focusTarget = '';
@@ -288,7 +294,7 @@ NV.output = {
       'data-nv-action': 'continue', title: tr('Keine Sitzung – Fortsetzen nicht möglich.')},
       tr('Fortsetzen'));
     var continueHint = el('small', {class: 'nv-muted', 'data-nv-continue-hint': ''},
-      tr('Sendet ‚weiter‘ an die laufende Sitzung'));
+      tr('Setzt die Sitzung des letzten Laufs fort und startet einen neuen Lauf'));
     var continueWrap = el('div', {class: 'nv-out-continue'},
       continueButton, continueHint);
     var stopButton = el('button', {class: 'nv-btn nv-danger', type: 'button',
@@ -427,7 +433,7 @@ NV.output = {
         stateKey = 'stopped';
       }
       var active = running || stateKey === 'running' || stateKey === 'starting';
-      var label = tr(window.NV_EVAL_STATE_LABELS[stateKey]
+      var label = tr(window.NV.runStateLabel(stateKey, runErrorClass)
         || window.NV_EVAL_STATE_LABELS.stopped);
       mainState.setAttribute('data-state', active ? 'running' : 'stopped');
       setTx(mainState, label);
@@ -446,13 +452,22 @@ NV.output = {
 
     function syncContinue() {
       var hasSession = !!mainSession;
+      var activeRun = running || runState === 'running' || runState === 'starting';
       continueButton.disabled = !hasSession;
-      continueButton.title = hasSession
-        ? tr('Sitzung') + ': ' + mainSession
-        : tr('Keine Sitzung – Fortsetzen nicht möglich.');
-      setTx(continueHint, hasSession
-        ? tr('Sendet ‚weiter‘ an die laufende Sitzung')
-        : tr('Ohne Sitzung kann der Lauf nicht fortgesetzt werden.'));
+      /* GH-412: Der Titel wird markiert geschrieben (setAttrTx) bzw. beim
+         Sprachwechsel über vibe:langchange neu zusammengesetzt, damit
+         retranslateDOM ihn nicht mit einem veralteten Schlüssel überschreibt. */
+      if (hasSession) {
+        continueButton.title = tr('Sitzung') + ': ' + mainSession;
+        if (continueButton.__i18nAttrs) delete continueButton.__i18nAttrs.title;
+      } else {
+        setAttrTx(continueButton, 'title', 'Keine Sitzung – Fortsetzen nicht möglich.');
+      }
+      setTx(continueHint, !hasSession
+        ? tr('Ohne Sitzung kann der Lauf nicht fortgesetzt werden.')
+        : activeRun
+          ? tr('Sendet ‚weiter‘ an die laufende Sitzung')
+          : tr('Setzt die Sitzung des letzten Laufs fort und startet einen neuen Lauf'));
     }
 
     function syncControls() {
@@ -472,6 +487,7 @@ NV.output = {
         if (!alive()) return;
         running = !!(data && data.running);
         runState = String((data && data.state) || '');
+        runErrorClass = String((data && data.error_class) || '');
         syncMainMeta();
         syncControls();
         if (lastRunning !== running) {
@@ -783,6 +799,10 @@ NV.output = {
     pollAgents();
     loadSessions();
     checkPi();
+    window.addEventListener('vibe:langchange', NV_OUTPUT.langHandler = function () {
+      if (!alive()) return;
+      syncControls();
+    });
     NV_OUTPUT.timer = setInterval(function () { pollState(); pollAgents(); }, 2000);
   }
 };
@@ -845,6 +865,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Anweisung nicht gesendet: ': 'Anweisung nicht gesendet: ',
       'Fortsetzen': 'Fortsetzen',
       'Sendet ‚weiter‘ an die laufende Sitzung': 'Sendet ‚weiter‘ an die laufende Sitzung',
+      'Setzt die Sitzung des letzten Laufs fort und startet einen neuen Lauf': 'Setzt die Sitzung des letzten Laufs fort und startet einen neuen Lauf',
       'Keine Sitzung – Fortsetzen nicht möglich.': 'Keine Sitzung – Fortsetzen nicht möglich.',
       'Ohne Sitzung kann der Lauf nicht fortgesetzt werden.': 'Ohne Sitzung kann der Lauf nicht fortgesetzt werden.',
       'Der Lauf wird fortgesetzt.': 'Der Lauf wird fortgesetzt.',
@@ -900,6 +921,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Anweisung nicht gesendet: ': 'Instruction not sent: ',
       'Fortsetzen': 'Continue',
       'Sendet ‚weiter‘ an die laufende Sitzung': 'Sends “continue” to the running session',
+      'Setzt die Sitzung des letzten Laufs fort und startet einen neuen Lauf': 'Resumes the last run\'s session and starts a new run',
       'Keine Sitzung – Fortsetzen nicht möglich.': 'No session — continuing is not possible.',
       'Ohne Sitzung kann der Lauf nicht fortgesetzt werden.': 'Without a session the run cannot be continued.',
       'Der Lauf wird fortgesetzt.': 'The run is being continued.',

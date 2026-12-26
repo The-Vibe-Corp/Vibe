@@ -32,6 +32,7 @@ from vibe import (
     vibe_questions,
     vibe_remote,
     vibe_runs,
+    vibe_setup_opencode,
     vibe_storage,
     vibe_ui_config,
 )
@@ -172,7 +173,12 @@ def cmd_roots(action=None, path=None):
     print(col("b", "Entwicklungsordner:"))
     pm = project_map()
     for r in roots():
-        n = [k for k, v in pm.items() if os.path.dirname(v) == r]
+        r_real = os.path.realpath(r)
+        n = [
+            k
+            for k, v in pm.items()
+            if os.path.dirname(v) == r or os.path.realpath(v) == r_real
+        ]
         print(f"  {r}  ({len(n)} Projekte{': ' + ', '.join(n) if n else ''})")
     uninit = [k for k in pm if not is_init(k)]
     if uninit:
@@ -831,7 +837,10 @@ def cmd_run(
         registry.finish(run_id, exit_code=None, state="failed")
         print(render_start_failed(output, out), file=out)
         return
-    print(render_started(run_id, session, agent), file=out)
+    print(
+        render_started(run_id, session, agent, model, vibe_setup_opencode.model_warning(model)),
+        file=out,
+    )
     print(render_watch(name), file=out)
 
 

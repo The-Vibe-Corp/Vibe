@@ -51,9 +51,25 @@ without a static sidebar.
   suffices for state F/`ready`, and the model list stays in the payload. A
   freshly saved or selected vault key is `pending` and does not count as
   connected — the step stays in state D — until the key check returns `ok`
-  (`GH-339`, `GH-373`). The list is collapsed by default behind a visible
+  and `opencode auth list` reports the provider (`GH-339`, `GH-373`,
+  `GH-419`). The list is collapsed by default behind a visible
   *Modelle (optional)* toggle; provider and key management remain available in
   F (`GH-339`).
+- The OpenCode step separates a stored key from a reachable provider and a
+  model that really answers (`GH-420`). `GET /api/setup/opencode` reads
+  `<state>/provider_check.json` and `<state>/model_check.json` and exposes a
+  per-provider `check`/`reachable`, a per-model `check`/`provider_check`/
+  `provider_reachable`/`verified`, and `access.reachable`; `usable` stays the
+  eligibility flag. A connected provider without a record yields the
+  `provider_unchecked` hint, and the access status point stays *warn* while
+  no provider is reachable. `test_request` accepts an optional `model`
+  (unknown IDs answer `model_unknown`), stores a model check on every run and
+  a provider check only for `ok`, `auth_error`, and `subscription_expired`;
+  an expired OpenCode Go subscription classifies as `subscription_expired`.
+  The panel shows *Erreichbar*/*Nicht erreichbar*/*Nicht geprüft* next to
+  *Verbunden*, a check status beside *Nutzbar* in every model row, and a
+  *Modell prüfen* button that posts the consented mini request for that row;
+  the consent dialog names the checked model's provider and price warning.
 - The OpenCode write actions `add_key`, `select_key`, and `select_model`
   answer with a slim success payload (`ok`, `action`, `message`,
   `refresh: true`, plus their action extras) and no full GET state; the client
@@ -92,9 +108,10 @@ without a static sidebar.
   record schedules the same request once per pending state. The result is
   stored in `<state>/key_check.json` as `ok`, `rejected`, `unchecked`, or
   `pending` (still running, no verdict yet). For a matching record, the vault
-  provider counts as connected only for `ok`; without a matching record (no
-  record yet or a record for another key) the previous behavior stays
-  unchanged. A `rejected` key shows a warning in the setup panel and blocks
+  provider counts as connected only for `ok`; since `GH-419` connection itself
+  is derived from `opencode auth list`, so without a matching record (no
+  record yet or a record for another key) the auth-list report decides. A
+  `rejected` key shows a warning in the setup panel and blocks
   the provider guide card (`provider_key_rejected`); an `unchecked` or
   `pending` key shows *Nicht geprüft* / *Wird geprüft …* and leaves the guide
   card open (`provider_key_unchecked`) (`GH-373`).
@@ -262,6 +279,12 @@ without a static sidebar.
 - The interface is English by default and can be switched globally between
   English and German under Einstellungen → Darstellung. The choice is saved in
   `ui.json` through `/api/language` and applies to the whole interface (`AP21`).
+  The setup assistant writes its resolved language (`--lang` flag or locale)
+  into `<state>/ui.json` on first setup and never overwrites an existing
+  choice (`GH-412`).
+- Backend messages and toasts are emitted in the configured UI language, and
+  stored bell entries carry their i18n source key so they are re-translated
+  on a language switch (`GH-412`).
 - Known language exceptions (`GH-376`): three groups stay identical in both
   languages and are allowlisted in `tests/unit/test_ui_language_consistency.py`
   — role and product names spelled the same (`Coder`, `Reviewer`, `Tester`,
@@ -323,7 +346,9 @@ without a static sidebar.
   directly to its right. `Add package`, `Report bug`, and `Give feedback` live
   permanently in the hero row on every tab, while `Check` and `Full
   verification` are reachable through a collapsed `More actions` menu there.
-  `Start working` is disabled while a run is active, and the In Progress
+  `Start working` is disabled while a run is active; its title explains whether
+  it starts a new run or why it is blocked, and the pause control's title
+  explains that a requested pause takes effect on the next run. The In Progress
   `Continue` button is disabled while a session of the project is running. With
   the GitHub feature and the project issue-sync opt-in enabled, `Sync issues`
   is another action in the shared project header, visible above the Work
@@ -345,9 +370,21 @@ without a static sidebar.
   render as formatted Markdown in detail view, and ticket form fields use the
   full sidebar width (`GH-108`). Ticket semantics belong to
   [Work packages](work-packages.md) (`GH-56`, `F33`, `F34`).
-- The project overview lists sessions grouped under their work package: the
-  package and project give orientation, while the technical session ID is
-  muted, truncated and equipped with a tooltip containing the full ID (GH-99).
+- The project overview lists the registered sessions, including sessions
+  without a package assignment (subject to the session limit and filters),
+  grouped under their work package: the package and project give orientation,
+  while the technical session ID is muted, truncated and equipped with a
+  tooltip containing the full ID (GH-99). Sessions without a package
+  assignment appear after the assigned groups under *No package* / *Ohne
+  Arbeitspaket*; the *No sessions available* message appears only when no
+  sessions exist at all.
+- The overview state card names the last open entry from `PACKAGE_ORDER`
+  followed by the standard order, falling back to the last non-done entry when
+  no open entry exists. Its label follows the priority `queue` (`Ready` only
+  for queued entries, otherwise `Dependency-blocked`), the package status
+  (`Blocked`, `Ready for Merge`, `Draft`, `Missing`) and the
+  `closed-pending.json` marker (`Closed` for a closed package that is not yet
+  done).
 - `GH-67` consolidated the shared sidebar and cleaned up the work view: one
   priority strip on mobile, localized labels, and a single card in the DOM.
   The binding design contracts are in the
@@ -360,9 +397,10 @@ without a static sidebar.
 - `GH-133` makes the board and the mobile priority strip share one order state.
   Both adopt the fresh `/api/priority` response in place after dragging,
   saving, or changing a ticket's status; no full view re-render is needed for
-  those UI actions. A run-state transition observed by the poll renders the
-  Work view once in place, so an externally started run also shows the locked
-  badge. Running tickets cannot be reordered. Draft cards can be dragged and
+  those UI actions. Any run-state change observed by the poll (not only a
+  `running` toggle) renders the Work view once in place, so an externally
+  started or finished run also updates its locked badge and columns. Running
+  tickets cannot be reordered. Draft cards can be dragged and
   reordered in the board but still have no rank badge or priority buttons in
   either view, and the mobile priority strip continues to hide them (GH-160).
 

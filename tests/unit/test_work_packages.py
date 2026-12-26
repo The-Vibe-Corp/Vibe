@@ -2497,6 +2497,34 @@ class ReportAndSelectionTest(StateCase):
         self.assertEqual("offen", by_id["T3"]["status"])
         self.assertEqual("T3", view["queue"][0]["id"])
 
+    def test_priority_view_reports_closed_pending_ids(self):
+        """Vor: offenes T1 und Marker .vibe/tmp/closed-pending.json = [T1].
+        Erwartet: priority_view liefert closed_pending = [T1]."""
+        project = make_project(
+            self.root, [ticket_record_b6("T1", "Offen")])
+        marker = project / ".vibe" / "tmp" / "closed-pending.json"
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(json.dumps(["T1"]) + "\n", encoding="utf-8")
+
+        view = self.module.priority_view(project)
+
+        self.assertEqual(
+            ["T1"], view.get("closed_pending"),
+            "priority_view meldet den Geschlossen-Marker nicht: "
+            + repr(view))
+
+    def test_priority_view_closed_pending_defaults_to_empty(self):
+        """Vor: kein Marker vorhanden. Erwartet: closed_pending = []."""
+        project = make_project(
+            self.root, [ticket_record_b6("T1", "Offen")])
+
+        view = self.module.priority_view(project)
+
+        self.assertEqual(
+            [], view.get("closed_pending"),
+            "priority_view liefert ohne Marker keine leere Liste: "
+            + repr(view))
+
     def test_done_ticket_stays_done_even_with_stale_waiting_note(self):
         """Vor: done-Ticket mit altem waiting_note. Aktion: open_items/
         ticket_items. Erwartet: nicht offen, Anzeige erledigt."""

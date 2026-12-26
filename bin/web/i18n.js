@@ -63,13 +63,13 @@ extend({
     en: {
       "Weitere Aktionen": "More actions",
       "Ein Lauf ist bereits aktiv": "A run is already active",
-      "Startet die Arbeit am Projekt": "Starts work on the project",
+      "Startet einen neuen Lauf am Projekt": "Starts a new run for the project",
       "Eine Sitzung läuft bereits": "A session is already running"
     },
     de: {
       "Weitere Aktionen": "Weitere Aktionen",
       "Ein Lauf ist bereits aktiv": "Ein Lauf ist bereits aktiv",
-      "Startet die Arbeit am Projekt": "Startet die Arbeit am Projekt",
+      "Startet einen neuen Lauf am Projekt": "Startet einen neuen Lauf am Projekt",
       "Eine Sitzung läuft bereits": "Eine Sitzung läuft bereits"
     }
   });

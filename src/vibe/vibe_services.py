@@ -461,12 +461,15 @@ def roots_info(vibe):
     default = vibe.default_workspace()
     rows = []
     for root in vibe.roots():
+        root_real = os.path.realpath(root)
         rows.append(
             {
                 "path": root,
-                "fixed": os.path.realpath(root) == os.path.realpath(default),
+                "fixed": root_real == os.path.realpath(default),
                 "projects": [
-                    key for key, value in project_map.items() if os.path.dirname(value) == root
+                    key
+                    for key, value in project_map.items()
+                    if os.path.dirname(value) == root or os.path.realpath(value) == root_real
                 ],
             }
         )

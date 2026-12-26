@@ -229,16 +229,19 @@ class Ap19SessionsApiFixture(unittest.TestCase):
             encoding="utf-8",
         )
 
-    def add_run(self, run_id, state):
+    def add_run(self, run_id, state, error_class=""):
+        command = [
+            sys.executable, str(RUNS_PY), "start",
+            "--runtime", str(self.runtime),
+            "--project", str(self.project.resolve()),
+            "--name", "proj", "--key", "proj", "--agent", "test-agent",
+            "--session", "vibe-proj", "--id", run_id,
+            "--state", state,
+        ]
+        if error_class:
+            command.extend(["--error-class", error_class])
         completed = subprocess.run(
-            [
-                sys.executable, str(RUNS_PY), "start",
-                "--runtime", str(self.runtime),
-                "--project", str(self.project.resolve()),
-                "--name", "proj", "--key", "proj", "--agent", "test-agent",
-                "--session", "vibe-proj", "--id", run_id,
-                "--state", state,
-            ],
+            command,
             env=self.env,
             capture_output=True,
             text=True,
@@ -396,6 +399,51 @@ class SessionsListTest(Ap19SessionsApiFixture):
         self.assertEqual(
             str(self.project.resolve()), by_id[ABORTED_SESSION]["project"],
             "Der Projekteintrag ist nicht der reale Projektpfad")
+
+    def test_sessions_api_carries_run_error_class_additively(self):
+        """Vorbedingung: fehlgeschlagener Lauf mit Fehlerklasse (``quota``
+        als bereits gültige Klasse) und zugehörige Session.
+        Aktion: ``GET /api/sessions?name=proj``.
+        Erwartung: Die Zeile trägt ``error_class`` additiv aus dem
+        Run-Record; ``state``/``state_label`` und
+        ``effective_state``/``effective_state_label`` bleiben unverändert
+        ``failed``/„fehlgeschlagen“. Fehlerfall: Die Sitzungszeile in der
+        Projektansicht kann failed+verify nicht als eigenes Label zeigen.
+        """
+        self.add_run("lauf-fehler", "failed", error_class="quota")
+        self.seed_sessions([
+            self.session("ses_fehler", run_id="lauf-fehler", first=100, last=200),
+        ])
+
+        status, data, raw = self.get_sessions()
+
+        self.assertEqual(200, status, raw)
+        self.assertTrue(self.ok_flag(data), raw)
+        by_id = {entry["session"]: entry for entry in self.sessions_of(data)}
+        entry = by_id["ses_fehler"]
+        self.assertEqual("quota", entry.get("error_class"), entry)
+        self.assertEqual("failed", entry.get("state"), entry)
+        self.assertEqual("fehlgeschlagen", entry.get("state_label"), entry)
+        self.assertEqual("failed", entry.get("effective_state"), entry)
+        self.assertEqual("fehlgeschlagen", entry.get("effective_state_label"), entry)
+
+    def test_runs_api_record_carries_error_class(self):
+        """Vorbedingung: fehlgeschlagener Lauf mit Fehlerklasse im Register.
+        Aktion: ``GET /api/runs``.
+        Erwartung: Der Record trägt ``error_class`` (die Auswertungen-
+        Laufzeile kann failed+verify unterscheiden), ``state`` bleibt
+        ``failed``. Fehlerfall: Die Auswertungszeile zeigt nur das
+        generische Fehlschlag-Label.
+        """
+        self.add_run("lauf-fehler", "failed", error_class="quota")
+
+        status, data, raw = self.request("GET", "/api/runs")
+
+        self.assertEqual(200, status, raw)
+        records = {item.get("id"): item for item in (data or {}).get("records") or []}
+        record = records["lauf-fehler"]
+        self.assertEqual("failed", record.get("state"), record)
+        self.assertEqual("quota", record.get("error_class"), record)
 
     def test_default_limit_comes_from_the_stored_value(self):
         """Ohne Parameter gilt der gespeicherte Standard (hier 2), nicht 5."""
@@ -649,6 +697,31 @@ class PackageContextTest(Ap19SessionsApiFixture):
             self.assertIsInstance(packages[tid].get("sessions"), list, raw)
         self.assertEqual(["ses_a"], packages["AP1"]["sessions"], raw)
         self.assertEqual(["ses_b"], packages["AP2"]["sessions"], raw)
+
+    def test_sessions_list_keeps_sessions_without_package_assignment(self):
+        """Sessions without a stored ticket assignment stay in the list.
+
+        The ``packages`` view stays unchanged (only assigned sessions), while
+        the flat list still reports every session in the project registry so
+        the overview can group the unassigned one separately.
+        """
+        self.seed_tickets([self.ticket("AP1", ["ses_a"])])
+        self.seed_sessions([
+            self.session("ses_a", first=100, last=200),
+            self.session("ses_frei", first=100, last=100),
+        ])
+
+        status, data, raw = self.get_sessions()
+
+        self.assertEqual(200, status, raw)
+        self.assertEqual(
+            ["ses_a", "ses_frei"], self.session_ids(data),
+            "Die Sitzungsliste lässt eine Sitzung ohne Paketzuordnung weg: "
+            + raw,
+        )
+        packages = self.packages_of(data)
+        self.assertEqual(["AP1"], list(packages), raw)
+        self.assertEqual(["ses_a"], packages["AP1"]["sessions"], raw)
 
     def test_package_context_never_guesses_by_display_name(self):
         """A session named after AP1 is assigned to AP2; the stored assignment

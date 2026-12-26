@@ -1281,6 +1281,149 @@ class PauseTest(AP22ProjectBrowserTest):
         self.assert_clean_page()
 
 
+class RunActionHintsTest(AP22ProjectBrowserTest):
+    """GH-425: Laufaktionen erklären ihren konkreten Zustand.
+
+    Pause fordert eine Pause nach dem aktuellen Paket an und greift erst beim
+    nächsten Lauf. Arbeit starten legt bei beendetem Lauf einen neuen Lauf an;
+    während eines aktiven Laufs bleibt der Knopf gesperrt und erklärt das.
+    """
+
+    PAUSE_DE = ("Fordert eine Pause nach dem aktuellen Arbeitspaket an; "
+                "die Pause greift erst beim nächsten Lauf")
+    PAUSE_EN = ("Requests a pause after the current package; "
+                "it takes effect on the next run")
+    RUN_DE = "Startet einen neuen Lauf am Projekt"
+    RUN_EN = "Starts a new run for the project"
+    RUNNING_DE = "Ein Lauf ist bereits aktiv"
+    RUNNING_EN = "A run is already active"
+
+    def stub_run_state(self, running, state):
+        body = json.dumps({"running": running, "state": state,
+                           "pause_after": False})
+        self.page.route(
+            "**/api/run-state*",
+            lambda route: route.fulfill(
+                status=200, content_type="application/json", body=body))
+
+    def open_loaded_project(self):
+        self.open_project()
+        self.page.locator(
+            "section[data-nv-ppanel='overview']").wait_for(
+                state="visible", timeout=20000)
+
+    def test_pause_hint_names_next_run_in_german(self):
+        """Vorbedingung: deutsche Sprache, keine Pause aktiv, kein Lauf."""
+        self.post_language("de")
+        self.stub_run_state(False, "finished")
+        self.open_loaded_project()
+        button = self.page.locator("[data-nv-action='pause']").first
+        button.wait_for(state="visible", timeout=20000)
+        self.assertEqual(
+            self.PAUSE_DE, button.get_attribute("title") or "",
+            "Der Pause-Knopf erklärt nicht, dass die Pause erst beim "
+            "nächsten Lauf greift")
+        self.assert_clean_page()
+
+    def test_pause_hint_names_next_run_in_english(self):
+        """Vorbedingung: englische Sprache, keine Pause aktiv, kein Lauf."""
+        self.stub_run_state(False, "finished")
+        self.open_loaded_project()
+        button = self.page.locator("[data-nv-action='pause']").first
+        button.wait_for(state="visible", timeout=20000)
+        self.assertEqual(
+            self.PAUSE_EN, button.get_attribute("title") or "",
+            "Der Pause-Knopf zeigt im englischen Modus nicht die Erklärung "
+            "für den nächsten Lauf")
+        self.assert_clean_page()
+
+    def test_run_action_starts_new_run_in_german(self):
+        """Vorbedingung: deutscher Modus, beendeter Lauf."""
+        self.post_language("de")
+        self.stub_run_state(False, "finished")
+        self.open_loaded_project()
+        button = self.page.locator("[data-nv-action='run']").first
+        button.wait_for(state="visible", timeout=20000)
+        self.assertEqual(
+            self.RUN_DE, button.get_attribute("title") or "",
+            "Der Start-Knopf erklärt bei beendetem Lauf nicht, dass er "
+            "einen neuen Lauf startet")
+        self.assertTrue(button.is_enabled(),
+                        "Der Start-Knopf ist bei beendetem Lauf gesperrt")
+        self.assert_clean_page()
+
+    def test_run_action_starts_new_run_in_english(self):
+        """Vorbedingung: englischer Modus, beendeter Lauf."""
+        self.stub_run_state(False, "finished")
+        self.open_loaded_project()
+        button = self.page.locator("[data-nv-action='run']").first
+        button.wait_for(state="visible", timeout=20000)
+        self.assertEqual(
+            self.RUN_EN, button.get_attribute("title") or "",
+            "Der Start-Knopf zeigt im englischen Modus nicht die Erklärung "
+            "für einen neuen Lauf")
+        self.assertTrue(button.is_enabled(),
+                        "Der Start-Knopf ist bei beendetem Lauf gesperrt")
+        self.assert_clean_page()
+
+    def test_run_action_stays_blocked_while_run_is_active_in_german(self):
+        """Vorbedingung: deutscher Modus, aktiver Lauf."""
+        self.post_language("de")
+        self.stub_run_state(True, "running")
+        self.open_loaded_project()
+        button = self.page.locator("[data-nv-action='run']").first
+        button.wait_for(state="visible", timeout=20000)
+        self.assertTrue(button.is_disabled(),
+                        "Der Start-Knopf ist während eines aktiven Laufs "
+                        "klickbar")
+        self.assertEqual(
+            self.RUNNING_DE, button.get_attribute("title") or "",
+            "Der gesperrte Start-Knopf erklärt den aktiven Lauf nicht")
+        self.assert_clean_page()
+
+    def test_run_action_stays_blocked_while_run_is_active_in_english(self):
+        """Vorbedingung: englischer Modus, aktiver Lauf."""
+        self.stub_run_state(True, "running")
+        self.open_loaded_project()
+        button = self.page.locator("[data-nv-action='run']").first
+        button.wait_for(state="visible", timeout=20000)
+        self.assertTrue(button.is_disabled(),
+                        "Der Start-Knopf ist während eines aktiven Laufs "
+                        "klickbar")
+        self.assertEqual(
+            self.RUNNING_EN, button.get_attribute("title") or "",
+            "Der gesperrte Start-Knopf zeigt im englischen Modus nicht die "
+            "Erklärung des aktiven Laufs")
+        self.assert_clean_page()
+
+    def test_run_action_after_failed_run_explains_new_run_and_pause_in_german(self):
+        """Vorbedingung: deutscher Modus, fehlgeschlagener Lauf.
+
+        Erwartung: Der Start-Knopf ist aktiviert und erklärt im Titel,
+        dass er einen neuen Lauf startet; der Pause-Knopf erklärt im
+        Titel, dass die Pause erst beim nächsten Lauf greift.
+        """
+        self.post_language("de")
+        self.stub_run_state(False, "failed")
+        self.open_loaded_project()
+        run_button = self.page.locator("[data-nv-action='run']").first
+        run_button.wait_for(state="visible", timeout=20000)
+        self.assertTrue(run_button.is_enabled(),
+                        "Der Start-Knopf ist nach einem fehlgeschlagenen "
+                        "Lauf gesperrt")
+        self.assertEqual(
+            self.RUN_DE, run_button.get_attribute("title") or "",
+            "Der Start-Knopf erklärt nach einem fehlgeschlagenen Lauf "
+            "nicht, dass er einen neuen Lauf startet")
+        pause_button = self.page.locator("[data-nv-action='pause']").first
+        pause_button.wait_for(state="visible", timeout=20000)
+        self.assertEqual(
+            self.PAUSE_DE, pause_button.get_attribute("title") or "",
+            "Der Pause-Knopf erklärt nach einem fehlgeschlagenen Lauf "
+            "nicht, dass die Pause erst beim nächsten Lauf greift")
+        self.assert_clean_page()
+
+
 class SettingsSectionsTest(AP22ProjectBrowserTest):
     def test_project_settings_sections_and_hidden_features(self):
         """Vorbedingung: frischer Browserkontext, alle Feature-Schalter aus.
@@ -4129,6 +4272,8 @@ class F34ProjectBrowserTest(unittest.TestCase):
                         "tickets": TICKETS_f34 + feedback_fixture(self.proof_hash)},
                        ensure_ascii=False, indent=1) + "\n",
             encoding="utf-8")
+        (self.project / ".vibe" / "tmp" / "closed-pending.json").unlink(
+            missing_ok=True)
         (self.project / "SPEC.md").write_text(SPEC_f34, encoding="utf-8")
         (self.project / "AGENTS.md").write_text(PROJECT_AGENTS, encoding="utf-8")
         (self.global_agents).write_text(GLOBAL_AGENTS_TEXT, encoding="utf-8")
@@ -4578,6 +4723,99 @@ class OverviewTest(F34ProjectBrowserTest):
                           f"Der Fragment {fragment!r} fehlt in der „Zustand“-Karte")
         self.assert_clean_page()
 
+    def _state_payload(self, ident, title, status, in_queue, closed):
+        return {
+            "key": "vibe-priority",
+            "order": [{"id": ident, "title": title, "status": status}],
+            "standard": [],
+            "queue": ([{"id": ident, "ordered": 1, "title": title}]
+                      if in_queue else []),
+            "closed_pending": [ident] if closed else [],
+        }
+
+    def _exercise_state_card_labels(self, language, cases):
+        """Rendert die Zustandskarte je Fall und prüft die Zustandsbeschriftung.
+
+        ``cases`` enthält ``(status, in_queue, closed, expected_label)``.
+        """
+        self.post_language(language)
+        payload = {}
+        self.page.route(
+            "**/api/priority*",
+            lambda route: route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps(payload, ensure_ascii=False)))
+        first_ident = "ST1"
+        first_title = "Paket 1"
+        status, in_queue, closed, _ = cases[0]
+        payload.update(self._state_payload(
+            first_ident, first_title, status, in_queue, closed))
+        self.open_overview()
+        card = self.page.locator("section[data-nv-state-card]")
+        card.wait_for(state="visible", timeout=20000)
+        for index, (status, in_queue, closed, expected) in enumerate(cases):
+            ident = f"ST{index + 1}"
+            title = f"Paket {index + 1}"
+            if index:
+                payload.clear()
+                payload.update(self._state_payload(
+                    ident, title, status, in_queue, closed))
+                self.page.evaluate("() => window.NV.render()")
+            self.wait_until(
+                lambda ident=ident, expected=expected: ident in (
+                    card.inner_text() or "")
+                and expected in (card.inner_text() or ""),
+                timeout=15,
+                message=(
+                    f"Zustandskarte zeigt für {ident} ({status}) nicht "
+                    f"{expected!r}: {card.inner_text()!r}"))
+            text = card.inner_text() or ""
+            self.assertIn(ident, text,
+                          f"Kennung {ident} fehlt in der Zustandskarte")
+            self.assertIn(title, text,
+                          f"Titel {title!r} fehlt in der Zustandskarte")
+            self.assertIn(expected, text,
+                          f"Zustand {expected!r} fehlt in der Zustandskarte: "
+                          + repr(text))
+        self.assert_clean_page()
+
+    def test_state_card_labels_from_status_queue_and_closed_pending(self):
+        """Vorbedingung: englischer Modus, Prioritätsantwort mit Status,
+        queue und closed_pending.
+
+        Erwartung: Die Zustandskarte übersetzt alle Statuswörter
+        (gesperrt→Blocked, wartet auf Merge→Ready for Merge, Entwurf→Draft,
+        fehlt→Missing), zeigt „Ready“ nur bei Eintrag in ``queue``, sonst
+        „Dependency-blocked“, und „Closed“ für ein in ``closed_pending``
+        geführtes, nicht erledigtes Paket.
+        """
+        self._exercise_state_card_labels("en", [
+            ("offen", True, False, "Ready"),
+            ("gesperrt", False, False, "Blocked"),
+            ("wartet auf Merge", False, False, "Ready for Merge"),
+            ("Entwurf", False, False, "Draft"),
+            ("fehlt", False, False, "Missing"),
+            ("offen", False, False, "Dependency-blocked"),
+            ("offen", True, True, "Closed"),
+        ])
+
+    def test_state_card_labels_in_german(self):
+        """Vorbedingung: deutscher Modus mit denselben Fällen.
+
+        Erwartung: Blockiert, Bereit zum Merge, Entwurf, Fehlt,
+        Abhängigkeitsblockiert, Bereit (in queue) und Geschlossen
+        (closed_pending, nicht erledigt).
+        """
+        self._exercise_state_card_labels("de", [
+            ("offen", True, False, "Bereit"),
+            ("gesperrt", False, False, "Blockiert"),
+            ("wartet auf Merge", False, False, "Bereit zum Merge"),
+            ("Entwurf", False, False, "Entwurf"),
+            ("fehlt", False, False, "Fehlt"),
+            ("offen", False, False, "Abhängigkeitsblockiert"),
+            ("offen", True, True, "Geschlossen"),
+        ])
+
     def test_sessions_rows_and_resume_column(self):
         """Vorbedingung: ``sessions.json`` mit drei Session-Zeilen
         (package_id F1/F1/F7, Agent tester/helper/tester).
@@ -4800,6 +5038,147 @@ class SessionGroupingUiTest(F34ProjectBrowserTest):
                 for p in self.posts_to("/api/sessions")),
             message="Fortsetzen sendet nicht die vollständige Session-ID: "
                     + repr(self.posts_to("/api/sessions")))
+        self.assert_clean_page()
+
+
+    def test_sessions_group_unassigned_next_to_packages(self):
+        """Vorbedingung: /api/sessions liefert Pakete und zusätzlich eine
+        flache Sitzung ohne ``package_id`` (englischer Modus).
+
+        Erwartung: Die zugeordneten Pakete bleiben in ihrer Reihenfolge; die
+        zuordnungsfreie Sitzung erscheint unter der Gruppe „No package“ mit
+        ``code.nv-session-id``. Die Leermeldung „No sessions available“ fehlt,
+        weil Sitzungen vorhanden sind.
+        """
+        payload = self._grouped_payload()
+        unassigned = "ses_group_frei_0123456789abcdef"
+        now = int(time.time())
+        row = {
+            "session": unassigned,
+            "project": os.path.realpath(str(self.project)),
+            "name": PROJECT,
+            "run_id": "",
+            "agent": "frei-agent",
+            "harness": "",
+            "worktree_path": "",
+            "package_id": "",
+            "branch": "main",
+            "first_seen": now - 20,
+            "last_seen": now - 10,
+            "state": "running",
+            "state_label": "running",
+        }
+        payload["sessions"] = [row] + payload["sessions"]
+        self.page.route(
+            "**/api/sessions*",
+            lambda route: route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps(payload, ensure_ascii=False)))
+
+        self.open_overview()
+        container = self.page.locator("div[data-nv-sessions]")
+        container.first.wait_for(state="visible", timeout=20000)
+        text = container.inner_text() or ""
+        self.assertIn("No package", text,
+                      "Die zuordnungsfreie Sitzung hat keine Gruppe: "
+                      + repr(text))
+        self.assertNotIn("No sessions available", text,
+                         "Die Leermeldung erscheint trotz vorhandener "
+                         "Sitzungen: " + repr(text))
+        self.assertIn("frei-agent", text,
+                      "Die zuordnungsfreie Sitzung fehlt in der Liste: "
+                      + repr(text))
+        codes = container.locator("code.nv-session-id")
+        self.assertEqual(
+            4, codes.count(),
+            "Nicht alle vier Sitzungen (drei zugeordnet, eine frei) zeigen "
+            "eine code.nv-session-id")
+        full_ids = [code.get_attribute("title") or "" for code in codes.all()]
+        self.assertIn(unassigned, full_ids,
+                      "Die freie Sitzung zeigt ihre vollständige ID nicht im "
+                      "Tooltip: " + repr(full_ids))
+        self.assert_clean_page()
+
+    def test_sessions_group_unassigned_only_in_german_has_no_empty_message(self):
+        """Vorbedingung: deutsche Sprache, /api/sessions liefert ``packages: []``
+        und genau eine flache Sitzung ohne ``package_id``.
+
+        Erwartung: Die Sitzung erscheint unter „Ohne Arbeitspaket“; die
+        Leermeldung „Keine Sitzungen vorhanden“ erscheint nicht.
+        """
+        self.post_language("de")
+        unassigned = "ses_group_nur_frei_0123456789abcdef"
+        now = int(time.time())
+        payload = {
+            "ok": True,
+            "running": False,
+            "resume_supported": True,
+            "limit": 5,
+            "sessions": [{
+                "session": unassigned,
+                "project": os.path.realpath(str(self.project)),
+                "name": PROJECT,
+                "run_id": "",
+                "agent": "frei-agent",
+                "harness": "",
+                "worktree_path": "",
+                "package_id": "",
+                "branch": "main",
+                "first_seen": now - 20,
+                "last_seen": now - 10,
+                "state": "stopped",
+                "state_label": "stopped",
+            }],
+            "packages": [],
+        }
+        self.page.route(
+            "**/api/sessions*",
+            lambda route: route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps(payload, ensure_ascii=False)))
+
+        self.open_overview()
+        container = self.page.locator("div[data-nv-sessions]")
+        container.first.wait_for(state="visible", timeout=20000)
+        text = container.inner_text() or ""
+        self.assertIn("Ohne Arbeitspaket", text,
+                      "Die freie Sitzung hat keine deutsche Gruppe: "
+                      + repr(text))
+        self.assertNotIn("Keine Sitzungen vorhanden", text,
+                         "Die Leermeldung erscheint trotz vorhandener "
+                         "Sitzung: " + repr(text))
+        self.assertIn(
+            unassigned,
+            [code.get_attribute("title") or ""
+             for code in container.locator("code.nv-session-id").all()],
+            "Die freie Sitzung zeigt ihre vollständige ID nicht im Tooltip")
+        self.assert_clean_page()
+
+    def test_empty_session_payload_keeps_the_empty_message(self):
+        """Vorbedingung: /api/sessions meldet weder Sitzungen noch Pakete.
+
+        Erwartung: Nur ohne Sitzungszeilen erscheint „No sessions available“.
+        """
+        payload = {
+            "ok": True, "running": False, "resume_supported": True,
+            "limit": 5, "sessions": [], "packages": [],
+        }
+        self.page.route(
+            "**/api/sessions*",
+            lambda route: route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps(payload, ensure_ascii=False)))
+
+        self.open_overview()
+        container = self.page.locator("div[data-nv-sessions]")
+        container.first.wait_for(state="visible", timeout=20000)
+        text = container.inner_text() or ""
+        self.assertIn("No sessions available", text,
+                      "Ohne Sitzungszeilen fehlt die Leermeldung: "
+                      + repr(text))
+        self.assertEqual(
+            0, container.locator("code.nv-session-id").count(),
+            "Die leere Antwort zeigt dennoch Sitzungszeilen")
         self.assert_clean_page()
 
 

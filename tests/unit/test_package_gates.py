@@ -237,7 +237,7 @@ class ClassificationTest(unittest.TestCase):
 
 
 class PreflightTest(PackageTestCase):
-    def errors(self):
+    def errors(self, language="de"):
         # GH-376: Geprüft wird die Zurückweisung, nicht die Sprache. Ohne
         # Konfiguration gilt der englische UI-Standard; die deutschen
         # Erwartungen bleiben mit gepinnter Sprache aussagekräftig.
@@ -246,7 +246,14 @@ class PreflightTest(PackageTestCase):
             agents_dir=str(self.agents),
             tester="test-agent",
             reviewer="code-reviewer",
-            language="de",
+            language=language,
+        )
+
+    def write_verify_env(self, *lines):
+        (self.project / ".vibe" / "project.env").write_text(
+            "TYPE=generic\nTESTER=test-agent\nREVIEWER=code-reviewer\n"
+            + "".join(line + "\n" for line in lines),
+            encoding="utf-8",
         )
 
     def test_clean_repository_passes(self):
@@ -287,19 +294,172 @@ class PreflightTest(PackageTestCase):
 
         self.assertTrue(any("REVIEWER" in error for error in errors), errors)
 
-    def test_missing_package_check_is_rejected(self):
-        (self.project / ".vibe" / "project.env").write_text(
-            'TYPE=generic\nTESTER=test-agent\nREVIEWER=code-reviewer\n'
-            'VERIFY_FULL="echo TODO"\n'
-            'VERIFY_TESTS="tests"\n',
-            encoding="utf-8",
+    def test_missing_package_check_is_rejected_when_neither_is_set(self):
+        # VERIFY_TESTS ist gültig gesetzt, damit nur der Paketbefund zählt;
+        # das fehlende VERIFY_TESTS prüft ein eigener Fall unten.
+        self.write_verify_env('VERIFY_TESTS="tests"')
+
+        errors = self.errors()
+
+        self.assertEqual(
+            [
+                "Paketprüfung fehlt: VERIFY_PACKAGE oder VERIFY_FULL muss in "
+                ".vibe/project.env einen echten Prüfbefehl enthalten "
+                "(TODO ersetzen)."
+            ],
+            errors,
+        )
+
+    def test_missing_package_check_english_message_is_unchanged(self):
+        self.write_verify_env('VERIFY_TESTS="tests"')
+
+        errors = self.errors(language="en")
+
+        self.assertEqual(
+            [
+                "Package check is missing: VERIFY_PACKAGE or VERIFY_FULL "
+                "must contain a real verification command in "
+                ".vibe/project.env (replace TODO)."
+            ],
+            errors,
+        )
+
+    def test_missing_verify_tests_is_rejected_even_with_valid_package_and_full(self):
+        # VERIFY_TESTS ist Pflicht: Gültige Paket-/Vollprüfung ersetzen sie nicht.
+        self.write_verify_env(
+            'VERIFY_PACKAGE="true"',
+            'VERIFY_FULL="true"',
         )
 
         errors = self.errors()
 
-        self.assertTrue(any("Paketprüfung" in error for error in errors), errors)
-        self.assertTrue(
-            any(".vibe/project.env" in error for error in errors), errors
+        self.assertEqual(
+            [
+                "Testkonfiguration fehlt: VERIFY_TESTS muss in "
+                ".vibe/project.env Testverzeichnisse oder Spezifikationen "
+                "nennen (TODO ersetzen)."
+            ],
+            errors,
+        )
+
+    def test_placeholder_full_check_is_rejected_as_placeholder(self):
+        self.write_verify_env('VERIFY_FULL="echo TODO"', 'VERIFY_TESTS="tests"')
+
+        errors = self.errors()
+
+        self.assertEqual(
+            [
+                "VERIFY_FULL (.vibe/project.env): Dieser Befehl prüft nichts (Platzhalter). "
+                "Bitte einen echten Test- oder Build-Befehl eintragen."
+            ],
+            errors,
+        )
+
+    def test_placeholder_package_check_has_no_missing_package_error(self):
+        self.write_verify_env('VERIFY_PACKAGE="echo TODO"', 'VERIFY_TESTS="tests"')
+
+        errors = self.errors()
+
+        self.assertEqual(
+            [
+                "VERIFY_PACKAGE (.vibe/project.env): Dieser Befehl prüft nichts (Platzhalter). "
+                "Bitte einen echten Test- oder Build-Befehl eintragen."
+            ],
+            errors,
+        )
+
+    def test_placeholder_full_blocks_even_with_a_valid_package(self):
+        # Kernfall: Ein gültiges VERIFY_PACKAGE darf einen
+        # Full-Platzhalter nicht als bestandene Paketprüfung durchgehen
+        # lassen.
+        self.write_verify_env(
+            'VERIFY_PACKAGE="true"',
+            'VERIFY_FULL="echo TODO"',
+            'VERIFY_TESTS="tests"',
+        )
+
+        errors = self.errors()
+
+        self.assertEqual(
+            [
+                "VERIFY_FULL (.vibe/project.env): Dieser Befehl prüft nichts (Platzhalter). "
+                "Bitte einen echten Test- oder Build-Befehl eintragen."
+            ],
+            errors,
+        )
+
+    def test_placeholder_quick_check_blocks_preflight(self):
+        self.write_verify_env(
+            'VERIFY_QUICK="echo TODO"',
+            'VERIFY_PACKAGE="true"',
+            'VERIFY_FULL="true"',
+            'VERIFY_TESTS="tests"',
+        )
+
+        errors = self.errors()
+
+        self.assertEqual(
+            [
+                "VERIFY_QUICK (.vibe/project.env): Dieser Befehl prüft nichts (Platzhalter). "
+                "Bitte einen echten Test- oder Build-Befehl eintragen."
+            ],
+            errors,
+        )
+
+    def test_placeholder_errors_follow_quick_package_full_order(self):
+        self.write_verify_env(
+            'VERIFY_QUICK="echo TODO"',
+            'VERIFY_PACKAGE="echo TODO"',
+            'VERIFY_FULL="echo TODO"',
+            'VERIFY_TESTS="tests"',
+        )
+
+        errors = self.errors()
+
+        self.assertEqual(
+            [
+                "VERIFY_QUICK (.vibe/project.env): Dieser Befehl prüft nichts (Platzhalter). "
+                "Bitte einen echten Test- oder Build-Befehl eintragen.",
+                "VERIFY_PACKAGE (.vibe/project.env): Dieser Befehl prüft nichts (Platzhalter). "
+                "Bitte einen echten Test- oder Build-Befehl eintragen.",
+                "VERIFY_FULL (.vibe/project.env): Dieser Befehl prüft nichts (Platzhalter). "
+                "Bitte einen echten Test- oder Build-Befehl eintragen.",
+            ],
+            errors,
+        )
+
+    def test_only_a_quick_placeholder_also_reports_the_missing_package_check(self):
+        self.write_verify_env('VERIFY_QUICK="echo TODO"', 'VERIFY_TESTS="tests"')
+
+        errors = self.errors()
+
+        self.assertIn(
+            "VERIFY_QUICK (.vibe/project.env): Dieser Befehl prüft nichts (Platzhalter). "
+            "Bitte einen echten Test- oder Build-Befehl eintragen.",
+            errors,
+        )
+        self.assertIn(
+            "Paketprüfung fehlt: VERIFY_PACKAGE oder VERIFY_FULL muss in "
+            ".vibe/project.env einen echten Prüfbefehl enthalten "
+            "(TODO ersetzen).",
+            errors,
+        )
+
+    def test_placeholder_full_check_english_message(self):
+        self.write_verify_env(
+            'VERIFY_PACKAGE="true"',
+            'VERIFY_FULL="echo TODO"',
+            'VERIFY_TESTS="tests"',
+        )
+
+        errors = self.errors(language="en")
+
+        self.assertEqual(
+            [
+                "VERIFY_FULL (.vibe/project.env): This command checks nothing (placeholder). "
+                "Enter a real test or build command."
+            ],
+            errors,
         )
 
     def test_project_local_temp_files_do_not_dirty_the_tree(self):

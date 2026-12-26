@@ -673,6 +673,92 @@ class RunRendererTest(LayerFixture):
         self.assertIn("vibe attach proj", watch)
         self.assertIn("vibe logs proj", watch)
 
+    def test_render_started_shows_the_model_without_a_warning_for_a_healthy_model(self):
+        """Vorbedingung: Laufkennung, Sitzung, Agent und ein nutzbares Modell.
+
+        Aktion: ``render_started`` mit dem Modell. Erwartung: Die Meldung
+        nennt Agent und Modell und enthält keine Warnung. Fehlerfall:
+        Der Agent startet mit einem für den Nutzer unsichtbaren Modell.
+        """
+        module = self.load_run()
+
+        started = module.render_started(
+            "lauf-1", "vibe-proj", "test-agent", "opencode/free-test"
+        )
+
+        self.assertIn("test-agent", started)
+        self.assertIn("opencode/free-test", started)
+        self.assertNotIn("Warnung", started)
+        self.assertNotIn("model_removed", started)
+        self.assertNotIn("provider_not_connected", started)
+
+    def test_render_started_warns_when_the_resolved_model_is_known_broken(self):
+        """Vorbedingung: das aufgelöste Modell ist als entfernt bzw.
+        nicht nutzbar bekannt; die Aufbereitung liefert den Warnhinweis.
+
+        Aktion: ``render_started`` mit Modell und Warnhinweis.
+        Erwartung: Die Meldung nennt Agent, Modell und Warnung, damit
+        ein blockierender Lauf nicht ohne Erklärung startet.
+        Fehlerfall: Der Hinweis geht verloren und der Lauf wirkt
+        unverdächtig gestartet.
+        """
+        module = self.load_run()
+        warning = "Warnung: Modell opencode/old-test ist nicht nutzbar (model_removed)."
+
+        started = module.render_started(
+            "lauf-1", "vibe-proj", "test-agent", "opencode/old-test", warning
+        )
+
+        self.assertIn("test-agent", started)
+        self.assertIn("opencode/old-test", started)
+        self.assertIn("Warnung", started)
+        self.assertIn("model_removed", started)
+
+    def test_render_started_colors_success_green_and_warning_yellow(self):
+        """Vorbedingung: Startmeldung mit Modell und Warnhinweis, die
+        Farbfunktion ``col`` ist als Spion verdrahtet.
+
+        Aktion: ``render_started`` mit Warnung und danach ohne.
+        Erwartung: die Erfolgszeile wird eigenständig grün (``g``) ohne
+        den Warnungstext und die Warnzeile eigenständig gelb (``y``);
+        ohne Warnung gibt es keinen Gelb-Aufruf. Fehlerfall: Warnung
+        und Erfolg teilen sich eine grüne Färbung, sodass ein
+        blockierender Lauf wie ein gesunder startet.
+        """
+        module = self.load_run()
+        warning = "Warnung: Modell opencode/old-test ist nicht nutzbar (model_removed)."
+        calls = []
+
+        def fake_col(color, text, *args, **kwargs):
+            calls.append((color, str(text)))
+            return str(text)
+
+        with mock.patch.object(module, "col", fake_col):
+            started = module.render_started(
+                "lauf-1", "vibe-proj", "test-agent", "opencode/old-test", warning
+            )
+            self.assertIn("Gestartet:", started)
+            self.assertIn(warning, started)
+            green = [text for color, text in calls if color == "g"]
+            yellow = [text for color, text in calls if color == "y"]
+            self.assertTrue(
+                any("Gestartet:" in text and warning not in text for text in green),
+                "Die Erfolgszeile muss eigenständig grün sein: " + repr(calls),
+            )
+            self.assertIn(
+                warning, yellow,
+                "Die Warnzeile muss eigenständig gelb sein: " + repr(calls),
+            )
+
+            calls.clear()
+            module.render_started(
+                "lauf-1", "vibe-proj", "test-agent", "opencode/free-test"
+            )
+        self.assertEqual(
+            [], [text for color, text in calls if color == "y"],
+            "Ohne Warnung darf nichts gelb gefärbt werden: " + repr(calls),
+        )
+
 
 # ---------------------------------------------------------------- Delegation
 class CliDelegationTest(LayerFixture):

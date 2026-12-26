@@ -138,6 +138,7 @@ class VerifyScriptsApiTest(unittest.TestCase):
             scripts["scripts"]["tests"],
         )
         self.assertFalse(scripts["tests_ok"])
+        self.assertEqual(["package"], scripts["placeholders"])
         self.assertTrue(scripts["warning"])
         self.assertTrue(scripts["defaults"]["package"])
         self.assertEqual("", scripts["defaults"]["tests"])
@@ -153,6 +154,7 @@ class VerifyScriptsApiTest(unittest.TestCase):
         self.assertTrue(body["verify_scripts"]["warning"])
         self.assertTrue(body["verify_scripts"]["package_ok"])
         self.assertFalse(body["verify_scripts"]["tests_ok"])
+        self.assertEqual([], body["verify_scripts"]["placeholders"])
         text = self.env_text()
         self.assertIn("VERIFY_PACKAGE='npm run build && npm run smoke'", text)
         self.assertIn('VERIFY_QUICK="npm test"', text)
@@ -167,6 +169,7 @@ class VerifyScriptsApiTest(unittest.TestCase):
         self.assertFalse(body["verify_scripts"]["warning"])
         self.assertTrue(body["verify_scripts"]["package_ok"])
         self.assertTrue(body["verify_scripts"]["tests_ok"])
+        self.assertEqual([], body["verify_scripts"]["placeholders"])
         self.assertEqual(
             "tests/unit tests/browser",
             body["verify_scripts"]["scripts"]["tests"]["value"],
@@ -244,14 +247,23 @@ class VerifyScriptsApiTest(unittest.TestCase):
 
     def test_empty_and_todo_are_rejected_without_writing(self):
         before = self.env_text()
-        for value in ("", "   ", "bash build.sh # TODO ersetzen"):
+        cases = (
+            ("", "Der Prüfbefehl darf nicht leer sein."),
+            ("   ", "Der Prüfbefehl darf nicht leer sein."),
+            (
+                "bash build.sh # TODO ersetzen",
+                "Dieser Befehl prüft nichts (Platzhalter). "
+                "Bitte einen echten Test- oder Build-Befehl eintragen.",
+            ),
+        )
+        for value, expected_message in cases:
             with self.subTest(value=value):
                 status, body = self.post({
                     "name": PROJECT, "action": "save", "script": "package", "value": value,
                 })
                 self.assertEqual(400, status, body)
                 self.assertFalse(body["ok"])
-                self.assertTrue(body["message"])
+                self.assertEqual(expected_message, body["message"])
                 self.assertEqual(before, self.env_text())
 
     def test_unknown_action_is_rejected(self):

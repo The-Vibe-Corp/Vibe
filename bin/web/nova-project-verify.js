@@ -48,20 +48,24 @@ function nvpVerifyProblem(value, key) {
   }
   if (!text) return tr('Der Prüfbefehl darf nicht leer sein.');
   if (text.indexOf('TODO') >= 0) {
-    return tr('Der Prüfbefehl enthält noch einen TODO-Platzhalter.');
+    return tr('Dieser Befehl prüft nichts (Platzhalter). Bitte einen echten Test- oder Build-Befehl eintragen.');
   }
   return '';
 }
 
 /* Wechselt in die Einstellungen, holt den Verifikationsbereich nach vorn und
-   öffnet den Editor der gewünschten Prüfkonfiguration (Standard: Quick).
-   Die Sektion entsteht erst nach dem asynchronen Laden der Projektdaten;
-   deshalb wird begrenzt auf ihr Erscheinen gewartet, statt einen festen
-   Zeitpunkt anzunehmen. */
+   öffnet den Editor der gewünschten Stufe (ohne Angabe: Quick-Prüfung). Die
+   Sektion entsteht erst nach dem asynchronen Laden der Projektdaten; deshalb
+   wird begrenzt auf ihr Erscheinen gewartet, statt einen festen Zeitpunkt
+   anzunehmen. */
 var nvpVerifyGotoPending = '';
 
 function nvpVerifyGotoFor(key) {
   var requested = String(key || 'quick');
+  if (requested !== 'quick' && requested !== 'package'
+    && requested !== 'full' && requested !== 'tests') {
+    requested = 'quick';
+  }
   if (nvpVerifyGotoPending) {
     nvpVerifyGotoPending = requested;
     return;
@@ -100,8 +104,8 @@ function nvpVerifyGotoFor(key) {
   window.setTimeout(step, 0);
 }
 
-function nvpVerifyGoto() {
-  nvpVerifyGotoFor('quick');
+function nvpVerifyGoto(key) {
+  nvpVerifyGotoFor(key || 'quick');
 }
 
 function nvpVerifyGotoTests() {
@@ -207,9 +211,9 @@ function nvpVerifyEditor(name, token, key, info) {
       NV.editView.close();
       content.remove();
       toast(tr('Prüfbefehl gespeichert'));
-      var current = document.querySelector("[data-nv-psection='verification']");
-      if (current && result.verify_scripts) {
-        current.replaceWith(nvpVerifySection(name, token, result.verify_scripts));
+      var sectionEl = document.querySelector("[data-nv-psection='verification']");
+      if (sectionEl && result.verify_scripts) {
+        sectionEl.replaceWith(nvpVerifySection(name, token, result.verify_scripts));
       } else {
         NV.render();
       }
@@ -383,18 +387,42 @@ function nvpVerifySection(name, token, data) {
   var testsOk = info.tests_ok === true;
   var detected = String(info.detected_type || 'generic');
   var source = String(info.detected_source || 'unknown');
-  var typeText = source === 'unknown'
-    ? tr('Unbekannter Projekttyp: keine Vorlage verfügbar.')
-    : tr('Erkannter Projekttyp: {{type}} ({{source}})', {
-      type: detected,
-      source: source === 'env' ? tr('aus den Einstellungen')
-        : tr('aus Markerdatei {{marker}}', {marker: String(info.detected_marker || '-')})
-    });
+  var typeChildren = source === 'unknown'
+    ? [
+      el('span', {class: 'nv-muted'},
+        tr('Für den Typ {{type}} gibt es keine Prüf-Vorlage – bitte Befehle manuell eintragen.',
+          {type: detected})),
+      el('button', {class: 'nv-btn nv-compact', type: 'button',
+        'data-nv-action': 'verify-goto',
+        on: {click: function () { nvpVerifyGoto(); }}},
+      tr('Zu den Prüfbefehlen'))
+    ]
+    : [el('span', {class: 'nv-muted'},
+      tr('Erkannter Projekttyp: {{type}} ({{source}})', {
+        type: detected,
+        source: source === 'env' ? tr('aus den Einstellungen')
+          : tr('aus Markerdatei {{marker}}', {marker: String(info.detected_marker || '-')})
+      }))];
+  var typeRow = el('div', {class: 'nv-row', 'data-nv-verify-type': ''},
+    typeChildren);
+  var placeholders = Array.isArray(info.placeholders) ? info.placeholders : [];
+  var firstPlaceholder = placeholders.length ? String(placeholders[0]) : '';
+  var placeholderAlert = el('div', {class: 'nv-callout',
+    'data-nv-verify-placeholder-alert': '', hidden: ''});
+  if (firstPlaceholder && NVP_VERIFY_META[firstPlaceholder]) {
+    placeholderAlert.append(
+      el('span', {}, tr('Dieser Befehl prüft nichts (Platzhalter). Bitte einen echten Test- oder Build-Befehl eintragen.')),
+      el('button', {class: 'nv-btn nv-compact', type: 'button',
+        'data-nv-action': 'verify-placeholder-goto',
+        on: {click: function () { nvpVerifyGoto(firstPlaceholder); }}},
+      tr('Zum Feld {{env}}', {env: NVP_VERIFY_META[firstPlaceholder].env})));
+    placeholderAlert.removeAttribute('hidden');
+  }
   var packageItem = el('div', {class: 'nv-row',
     'data-nv-verify-alert-item': 'package'},
   el('span', {}, tr('Paketprüfung fehlt: VERIFY_PACKAGE oder VERIFY_FULL muss einen echten Prüfbefehl enthalten.')),
   el('button', {class: 'nv-btn nv-compact', type: 'button',
-    'data-nv-action': 'verify-goto', on: {click: nvpVerifyGoto}},
+    'data-nv-action': 'verify-goto', on: {click: function () { nvpVerifyGoto(); }}},
   tr('Zu den Prüfbefehlen')));
   if (packageOk) packageItem.setAttribute('hidden', '');
   var testsItem = el('div', {class: 'nv-row',
@@ -413,7 +441,8 @@ function nvpVerifySection(name, token, data) {
   });
   var children = [
     el('p', {class: 'nv-muted'}, tr('Die drei Prüfstufen laufen im Projektordner und enden bei Fehlern mit einem Exit-Code ungleich 0. Höhere Stufen rufen die niedrigeren auf.')),
-    el('p', {class: 'nv-muted'}, typeText),
+    typeRow,
+    placeholderAlert,
     alertBox
   ];
   if (info.error) children.push(el('p', {class: 'nv-form-error'}, String(info.error)));
@@ -442,8 +471,9 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'TODO-Platzhalter': 'TODO placeholder',
       'fehlt': 'missing',
       'Der Prüfbefehl darf nicht leer sein.': 'The check command must not be empty.',
-      'Der Prüfbefehl enthält noch einen TODO-Platzhalter.':
-        'The check command still contains a TODO placeholder.',
+      'Dieser Befehl prüft nichts (Platzhalter). Bitte einen echten Test- oder Build-Befehl eintragen.':
+        'This command checks nothing (placeholder). Enter a real test or build command.',
+      'Zum Feld {{env}}': 'Go to field {{env}}',
       'Die Testangabe darf nicht leer sein.': 'The test entry must not be empty.',
       'Die Testangabe enthält noch einen TODO-Platzhalter.':
         'The test entry still contains a TODO placeholder.',
@@ -482,8 +512,8 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Aufgabe': 'Task',
       'Bearbeiten': 'Edit',
       'nicht gesetzt': 'not set',
-      'Unbekannter Projekttyp: keine Vorlage verfügbar.':
-        'Unknown project type: no template available.',
+      'Für den Typ {{type}} gibt es keine Prüf-Vorlage – bitte Befehle manuell eintragen.':
+        'For type {{type}} there is no check template – please enter commands manually.',
       'Erkannter Projekttyp: {{type}} ({{source}})':
         'Detected project type: {{type}} ({{source}})',
       'aus den Einstellungen': 'from the settings',
@@ -525,8 +555,9 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'TODO-Platzhalter': 'TODO-Platzhalter',
       'fehlt': 'fehlt',
       'Der Prüfbefehl darf nicht leer sein.': 'Der Prüfbefehl darf nicht leer sein.',
-      'Der Prüfbefehl enthält noch einen TODO-Platzhalter.':
-        'Der Prüfbefehl enthält noch einen TODO-Platzhalter.',
+      'Dieser Befehl prüft nichts (Platzhalter). Bitte einen echten Test- oder Build-Befehl eintragen.':
+        'Dieser Befehl prüft nichts (Platzhalter). Bitte einen echten Test- oder Build-Befehl eintragen.',
+      'Zum Feld {{env}}': 'Zum Feld {{env}}',
       'Die Testangabe darf nicht leer sein.': 'Die Testangabe darf nicht leer sein.',
       'Die Testangabe enthält noch einen TODO-Platzhalter.':
         'Die Testangabe enthält noch einen TODO-Platzhalter.',
@@ -565,8 +596,8 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Aufgabe': 'Aufgabe',
       'Bearbeiten': 'Bearbeiten',
       'nicht gesetzt': 'nicht gesetzt',
-      'Unbekannter Projekttyp: keine Vorlage verfügbar.':
-        'Unbekannter Projekttyp: keine Vorlage verfügbar.',
+      'Für den Typ {{type}} gibt es keine Prüf-Vorlage – bitte Befehle manuell eintragen.':
+        'Für den Typ {{type}} gibt es keine Prüf-Vorlage – bitte Befehle manuell eintragen.',
       'Erkannter Projekttyp: {{type}} ({{source}})':
         'Erkannter Projekttyp: {{type}} ({{source}})',
       'aus den Einstellungen': 'aus den Einstellungen',

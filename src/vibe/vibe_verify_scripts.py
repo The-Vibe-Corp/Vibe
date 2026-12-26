@@ -26,6 +26,13 @@ ENV_KEYS = {
     "full": "VERIFY_FULL",
     "tests": "VERIFY_TESTS",
 }
+PLACEHOLDER_MESSAGE_DE = (
+    "Dieser Befehl prüft nichts (Platzhalter). "
+    "Bitte einen echten Test- oder Build-Befehl eintragen."
+)
+PLACEHOLDER_MESSAGE_EN = (
+    "This command checks nothing (placeholder). Enter a real test or build command."
+)
 
 # Kurzbeschreibung je Stufe für Oberfläche und Prompt.
 BASELINES = {
@@ -173,9 +180,25 @@ def status(value):
     text = str(value or "").strip()
     if not text:
         return "missing"
-    if "TODO" in text:
+    if is_placeholder(text):
         return "todo"
     return "valid"
+
+
+def is_placeholder(value):
+    """True, wenn ``value`` gesetzt ist und den exakten Marker ``TODO`` trägt.
+
+    Die Erkennung ist bewusst case-sensitiv und leerwertfrei: Ein No-op wie
+    ``true`` und ein Befehl wie ``npm run todo:check`` bleiben gültig.
+    """
+    text = str(value or "").strip()
+    return bool(text) and "TODO" in text
+
+
+def placeholder_keys(scripts):
+    """Stufen mit TODO-Platzhalter in der Reihenfolge ``SCRIPT_KEYS``."""
+    scripts = scripts or {}
+    return [key for key in SCRIPT_KEYS if is_placeholder(scripts.get(key, ""))]
 
 
 def validate(value, key="quick"):
@@ -189,7 +212,7 @@ def validate(value, key="quick"):
         return "Die Testangabe enthält noch einen TODO-Platzhalter."
     if state == "missing":
         return "Der Prüfbefehl darf nicht leer sein."
-    return "Der Prüfbefehl enthält noch einen TODO-Platzhalter."
+    return PLACEHOLDER_MESSAGE_DE
 
 
 def normalize(value, key="quick"):
@@ -250,14 +273,19 @@ def defaults(project_type):
 
 
 def package_check(scripts):
-    """Warnregel der Abschlussschranke – dieselbe wie in ``preflight_errors``.
+    """Kernregel der Abschlussschranke für die Paketprüfung.
 
-    ``VERIFY_PACKAGE`` hat Vorrang: Ist es nicht leer, wird ``VERIFY_FULL``
-    nicht betrachtet. Ein leerer Wert oder ein ``TODO``-Platzhalter lässt die
-    Warnung stehen. ``scripts`` ordnet die Stufen ihren Werten zu.
+    True, wenn mindestens ``VERIFY_PACKAGE`` oder ``VERIFY_FULL`` gesetzt ist
+    und keine der beiden Stufen ein ``TODO``-Platzhalter ist; ``VERIFY_QUICK``
+    bleibt außen vor. ``preflight_errors`` nutzt dieselbe Kernregel, meldet
+    Platzhalter zusätzlich auf jeder Stufe inklusive ``VERIFY_QUICK`` und
+    berechnet die Präsenzmeldung selbst.
     """
-    command = str(scripts.get("package") or scripts.get("full") or "")
-    return status(command) == "valid"
+    package = str(scripts.get("package") or "")
+    full = str(scripts.get("full") or "")
+    if not (package.strip() or full.strip()):
+        return False
+    return not is_placeholder(package) and not is_placeholder(full)
 
 
 def tests_check(scripts):
@@ -296,6 +324,7 @@ def view(project):
         "detected_source": detected["source"],
         "defaults": defaults(detected["type"]),
         "scripts": rows,
+        "placeholders": placeholder_keys(scripts),
         "package_ok": package_ok,
         "tests_ok": tests_ok,
         "warning": not (package_ok and tests_ok),

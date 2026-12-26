@@ -640,9 +640,21 @@ function chatQuestionCard(question) {
   var options = Array.isArray(question.options) ? question.options.map(String) : [];
   if (options.length) {
     var row = el('div', {class: 'nv-chat-options'});
+    var defaultOption = typeof question.default_option === 'number'
+      && question.default_option % 1 === 0
+      && question.default_option >= 0
+      && question.default_option < options.length
+      ? question.default_option : -1;
     options.forEach(function (label, index) {
-      var button = el('button', {class: 'nv-btn nv-ghost nv-chat-option', type: 'button',
-        'data-nv-chat-option': '', 'data-option-index': String(index)}, bt(String(label)));
+      var isDefault = index === defaultOption;
+      var attrs = {class: isDefault
+        ? 'nv-btn nv-primary nv-chat-option' : 'nv-btn nv-ghost nv-chat-option',
+        type: 'button', 'data-nv-chat-option': '', 'data-option-index': String(index)};
+      if (isDefault) {
+        attrs['data-nv-default-option'] = '';
+        attrs['aria-current'] = 'true';
+      }
+      var button = el('button', attrs, bt(String(label)));
       button.addEventListener('click', function () {
         chatAnswerQuestion(card, id, {option: index});
       });

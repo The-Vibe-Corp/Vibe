@@ -10,6 +10,7 @@ Aufruf: python3 -m unittest tests.unit.test_keys -v
 
 import base64
 import contextlib
+import inspect
 import io
 import json
 import os
@@ -23,7 +24,125 @@ from unittest import mock
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "src"))
 
-from vibe import vibe_keys  # noqa: E402
+from vibe import vibe_keys, vibe_opencode  # noqa: E402
+
+# GH-419: Injizierbare OpenCode-Store-Naht. Der Vertrag nennt die Naht
+# ("injectable command runner, defaulting to vibe_opencode.run_command"),
+# aber keinen Parameternamen; die Helfer unten akzeptieren die plausiblen
+# Namen und patchen zusätzlich ``vibe_opencode.run_command``. Die Produktion
+# muss den Default zur Aufrufzeit über ``vibe_opencode.run_command`` auflösen,
+# sonst greift die Patch-Seite nicht (siehe Tester-Bericht zu GH-419).
+OPENCODE_RUNNER_NAMES = (
+    "opencode_runner",
+    "command_runner",
+    "store_runner",
+    "opencode_command_runner",
+    "credential_runner",
+)
+KEEP_STORE_NAMES = ("keep_store", "keep_opencode_store", "keep_credential_store")
+
+
+def _kwargs_for(function, candidates):
+    """Übergibt ``candidates`` nur unter Namen, die die Funktion annimmt."""
+    try:
+        parameters = inspect.signature(function).parameters
+    except (TypeError, ValueError):
+        return dict(candidates)
+    accepted = {}
+    for name, value in candidates.items():
+        if name in parameters:
+            accepted[name] = value
+    return accepted
+
+
+def _unavailable_store(argv, *args, **kwargs):
+    """Attrappe eines OpenCode ohne ``auth import`` (Eltern-Hilfe, Exit 0)."""
+    argv = [str(part) for part in argv]
+    if "--help" in argv:
+        return 0, "Usage: opencode auth [list|logout]"
+    return 1, "unknown auth command"
+
+
+class FakeOpenCodeStore:
+    """Zustandsbehaftete Attrappe des OpenCode-Credential-Stores (GH-419).
+
+    Vertrag wie ``vibe_opencode.run_command``: ``(exitcode, output)``;
+    das Geheimnis kommt nur über ``stdin`` herein und wird nie in argv
+    oder Ausgaben gespiegelt. Die Liste folgt dem belegten Format von
+    ``opencode auth list --standalone --format json``.
+    """
+
+    def __init__(self, credentials=(), supported=True, import_adds=True,
+                 import_code=0, logout_code=0):
+        self.credentials = [dict(item) for item in credentials]
+        self.supported = supported
+        self.import_adds = import_adds
+        self.import_code = import_code
+        self.logout_code = logout_code
+        self.calls = []
+
+    def __call__(self, argv, *args, **kwargs):
+        argv = [str(part) for part in argv]
+        stdin = kwargs.get("stdin", kwargs.get("input"))
+        if stdin is None and len(args) >= 3:
+            stdin = args[2]
+        self.calls.append({"argv": argv, "stdin": stdin, "kwargs": kwargs})
+        tail = argv[1:]
+        if tail[:2] == ["auth", "import"] and "--help" in tail:
+            if self.supported:
+                return 0, "import credentials exported by auth export\nUsage: opencode auth import"
+            return 0, "Usage: opencode auth [list|logout]\nCommands: list, logout"
+        if tail[:2] == ["auth", "list"]:
+            grouped = {}
+            order = []
+            for credential in self.credentials:
+                integration = credential["integration"]
+                if integration not in grouped:
+                    grouped[integration] = {
+                        "id": integration,
+                        "name": integration,
+                        "connections": [],
+                    }
+                    order.append(integration)
+                grouped[integration]["connections"].append({
+                    "type": "credential",
+                    "id": credential["id"],
+                    "label": credential["label"],
+                    "method": "key",
+                })
+            return 0, json.dumps([grouped[name] for name in order])
+        if tail[:2] == ["auth", "logout"]:
+            if self.logout_code:
+                return self.logout_code, "logout failed"
+            integration = tail[tail.index("--standalone") + 1] if "--standalone" in tail else ""
+            credential_id = tail[-1]
+            self.credentials = [
+                item for item in self.credentials
+                if not (item["integration"] == integration and item["id"] == credential_id)
+            ]
+            return 0, "removed"
+        if tail[:2] == ["auth", "import"]:
+            if self.import_code:
+                return self.import_code, "import failed"
+            text = stdin.decode("utf-8") if isinstance(stdin, (bytes, bytearray)) else str(stdin or "")
+            records = json.loads(text) if text.strip() else []
+            for record in records:
+                known = {item["id"] for item in self.credentials}
+                if record.get("id") in known or not self.import_adds:
+                    continue
+                self.credentials.append({
+                    "integration": record["integrationID"],
+                    "id": record["id"],
+                    "label": record.get("label", ""),
+                })
+            return 0, "imported"
+        return 1, "unexpected argv: " + " ".join(argv)
+
+    def calls_for(self, *prefix):
+        return [call for call in self.calls if call["argv"][1:1 + len(prefix)] == list(prefix)]
+
+    def vibe_credentials(self):
+        return [item for item in self.credentials if item["label"] == "vibe"]
 
 
 class TestAP23Keys(unittest.TestCase):
@@ -37,6 +156,14 @@ class TestAP23Keys(unittest.TestCase):
         self.vault = self.state / "keys.json"
         self.env = {"VIBE_KEYS_VAULT_KEY": base64.b64encode(os.urandom(32)).decode()}
         self.secret = b"ghp_test_secret_for_ap23_0000000001"
+        # GH-419: Sync berührt den OpenCode-Store; die bestehenden Fälle
+        # bleiben hermetisch hinter einer funktionierenden Attrappe, damit
+        # kein echter opencode-Prozess und kein Nutzerspeicher entsteht.
+        self.store = FakeOpenCodeStore()
+        self._store_patch = mock.patch.object(
+            vibe_opencode, "run_command", self.store)
+        self._store_patch.start()
+        self.addCleanup(self._store_patch.stop)
 
     def tearDown(self):
         self._tmp.cleanup()
@@ -293,6 +420,15 @@ class TestS2ServerSync(unittest.TestCase):
         self.environ = {
             "VIBE_KEYS_VAULT_KEY": base64.b64encode(os.urandom(32)).decode("ascii")
         }
+        # GH-419: Der Store-Pfad ist verfügbar nur über die Attrappe "nicht
+        # unterstützt" – nur dann darf der dokumentierte Server-Fallback
+        # laufen, den diese Klasse prüft. Ohne diese Naht würde ein
+        # installiertes opencode auf dem Entwicklungsrechner den POST
+        # verdrängen oder in den echten Nutzerspeicher schreiben.
+        self._store_patch = mock.patch.object(
+            vibe_opencode, "run_command", _unavailable_store)
+        self._store_patch.start()
+        self.addCleanup(self._store_patch.stop)
         vibe_keys.add_entry(
             self.state, "n", self.PROVIDER, self.SECRET, environ=self.environ
         )
@@ -641,11 +777,450 @@ class TestVaultKeyBootstrap(unittest.TestCase):
         self.assertEqual(b"secret", base64.b64decode(session["secret"]))
 
         auth_path = self.state / "auth.json"
-        ok, _message = vibe_keys.sync(
-            self.state, "opencode", environ={}, auth_path=auth_path
-        )
+        with mock.patch.object(vibe_opencode, "run_command", FakeOpenCodeStore()):
+            ok, _message = vibe_keys.sync(
+                self.state, "opencode", environ={}, auth_path=auth_path
+            )
         self.assertTrue(ok)
         self.assertEqual("secret", json.loads(auth_path.read_text())["p"]["key"])
+
+
+class TestGH419OpenCodeStoreSync(unittest.TestCase):
+    """GH-419: Der Schlüssel muss im Store landen, den OpenCode liest.
+
+    Vorbedingung je Fall: ein Tresoreintrag für ``opencode-go`` ist gewählt,
+    der OpenCode-Store ist die zustandsbehaftete Attrappe oben (kein echter
+    Prozess, kein echtes HOME). Erwartung: alte ``vibe``-Credentials werden
+    zuerst entfernt, der neue Schlüssel geht als JSON auf stdin an
+    ``auth import``, die Rückmeldung über ``auth list`` bestätigt den
+    Anbieter, und das Geheimnis steht nie in argv oder Meldung.
+    """
+
+    PROVIDER = "opencode-go"
+    SECRET = b"ghp_dummy_store_secret_419_000001"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.state = self.root / "state"
+        self.state.mkdir()
+        self.auth_path = self.root / "opencode" / "auth.json"
+        self.environ = {
+            "VIBE_KEYS_VAULT_KEY": base64.b64encode(os.urandom(32)).decode("ascii")
+        }
+        vibe_keys.add_entry(
+            self.state, "go", self.PROVIDER, self.SECRET, environ=self.environ
+        )
+        vibe_keys.select_entry(self.state, "go", environ=self.environ)
+
+    @staticmethod
+    def _server(answers):
+        calls = []
+        remaining = list(answers)
+
+        def request(method, url, password, body):
+            calls.append((method, url, password, body))
+            return remaining.pop(0) if remaining else (200, b"[]")
+
+        return request, calls
+
+    def sync_with(self, store, **extra):
+        kwargs = _kwargs_for(
+            vibe_keys.sync, {name: store for name in OPENCODE_RUNNER_NAMES})
+        kwargs.update(extra)
+        with mock.patch.object(vibe_opencode, "run_command", store):
+            return vibe_keys.sync(
+                self.state, "opencode", environ=self.environ,
+                auth_path=self.auth_path, **kwargs)
+
+    def reset_with(self, store, keep_store=False, **extra):
+        kwargs = _kwargs_for(
+            vibe_keys.sync_reset, {name: store for name in OPENCODE_RUNNER_NAMES})
+        keep_kwargs = _kwargs_for(
+            vibe_keys.sync_reset,
+            {name: keep_store for name in KEEP_STORE_NAMES})
+        kwargs.update(keep_kwargs)
+        kwargs.update(extra)
+        with mock.patch.object(vibe_opencode, "run_command", store):
+            return vibe_keys.sync_reset(
+                self.state, "opencode", environ=self.environ,
+                auth_path=self.auth_path, **kwargs)
+
+    def assert_secret_only_on_stdin(self, store, message):
+        self.assertNotIn(self.SECRET.decode(), str(message))
+        for call in store.calls:
+            self.assertNotIn(self.SECRET.decode(), " ".join(call["argv"]), repr(call))
+
+    def test_sync_registers_key_in_store_after_removing_old_vibe_credentials(self):
+        store = FakeOpenCodeStore(credentials=[
+            {"integration": self.PROVIDER, "id": "cred-old-go", "label": "vibe"},
+            {"integration": "anthropic", "id": "cred-old-other", "label": "vibe"},
+            {"integration": self.PROVIDER, "id": "cred-manual", "label": "hand"},
+        ])
+
+        ok, message = self.sync_with(store)
+
+        self.assertTrue(ok, message)
+        # auth.json bleibt für ältere Versionen erhalten.
+        data = json.loads(self.auth_path.read_text(encoding="utf-8"))
+        self.assertEqual(self.SECRET.decode(), data[self.PROVIDER]["key"])
+        self.assertEqual("api", data[self.PROVIDER]["type"])
+        # Zuerst alle vibe-Credentials (jeder Anbieter), dann genau ein Import.
+        imports = store.calls_for("auth", "import")
+        # Die Hilfe-Abfrage trägt ebenfalls "auth import"; der echte Import
+        # ist der Aufruf ohne --help.
+        real_imports = [c for c in imports if "--help" not in c["argv"]]
+        self.assertEqual(1, len(real_imports), repr(store.calls))
+        logouts = store.calls_for("auth", "logout")
+        removed = {(c["argv"][-2], c["argv"][-1]) for c in logouts}
+        self.assertEqual(
+            {(self.PROVIDER, "cred-old-go"), ("anthropic", "cred-old-other")},
+            removed, repr(store.calls))
+        def position(call):
+            # Identität statt Gleichheit: zwei ``auth list``-Aufrufe sind
+            # als Dicts gleich, ``list.index`` fände immer den ersten.
+            return next(i for i, item in enumerate(store.calls) if item is call)
+
+        logout_indexes = [position(c) for c in logouts]
+        self.assertLess(max(logout_indexes), position(real_imports[0]))
+        # Der Schlüssel steht nur im stdin-JSON des Imports.
+        stdin = real_imports[0]["stdin"]
+        text = stdin.decode("utf-8") if isinstance(stdin, (bytes, bytearray)) else str(stdin or "")
+        records = json.loads(text)
+        self.assertEqual(1, len(records))
+        record = records[0]
+        self.assertTrue(record.get("id"), "Die Import-ID ist Pflicht")
+        self.assertEqual(self.PROVIDER, record["integrationID"])
+        self.assertEqual("vibe", record["label"])
+        self.assertEqual("key", record["value"]["type"])
+        self.assertEqual(self.SECRET.decode(), record["value"]["key"])
+        self.assert_secret_only_on_stdin(store, message)
+        # Verifikation: Liste vor und nach dem Import, neuer Eintrag sichtbar,
+        # fremder manueller Eintrag unangetastet.
+        lists = store.calls_for("auth", "list")
+        self.assertGreaterEqual(len(lists), 2, repr(store.calls))
+        self.assertGreater(position(lists[-1]), position(real_imports[0]),
+                           "Die Verifikationsliste muss NACH dem Import laufen")
+        remaining = {(c["integration"], c["id"], c["label"]) for c in store.credentials}
+        self.assertIn((self.PROVIDER, "cred-manual", "hand"), remaining)
+        self.assertIn((self.PROVIDER, record["id"], "vibe"), remaining)
+        self.assertEqual(1, len(store.vibe_credentials()))
+
+    def test_sync_fails_when_opencode_does_not_report_the_provider_after_import(self):
+        store = FakeOpenCodeStore(import_adds=False)
+
+        ok, message = self.sync_with(store)
+
+        self.assertFalse(ok)
+        self.assertTrue(message)
+        self.assertIn(self.PROVIDER, message)
+        self.assert_secret_only_on_stdin(store, message)
+        # Die Legacy-Datei wurde trotzdem geschrieben (unverändertes Verhalten).
+        self.assertTrue(self.auth_path.exists())
+
+    def test_sync_without_supported_store_and_without_server_keeps_auth_json(self):
+        """Altes OpenCode ohne Import-Unterstützung: auth.json bleibt der Weg.
+
+        Erwartung: kein Importversuch (Erkennung über den Hilfeinhalt, nicht
+        den Exit-Code), ``auth.json`` wird geschrieben und die Meldung wirft
+        das Geheimnis nicht aus. ``ok`` bleibt wie beim Server-404-Hinweis
+        wahr; falls die Umsetzung hier ``false`` mit Warnung wählt, ist das
+        eine Vertragsfrage für den Orchestrator (Tester-Bericht, Punkt d).
+        """
+        store = FakeOpenCodeStore(supported=False)
+
+        ok, message = self.sync_with(store)
+
+        self.assertTrue(ok, message)
+        # Erkennung über den Hilfeinhalt: die Abfrage muss stattgefunden
+        # haben, auch wenn sie den Import ablehnt.
+        self.assertTrue(
+            [c for c in store.calls_for("auth", "import") if "--help" in c["argv"]],
+            "Keine Hilfe-Abfrage zur Store-Erkennung: " + repr(store.calls))
+        self.assertEqual([], [c for c in store.calls_for("auth", "import")
+                              if "--help" not in c["argv"]])
+        data = json.loads(self.auth_path.read_text(encoding="utf-8"))
+        self.assertEqual(self.SECRET.decode(), data[self.PROVIDER]["key"])
+        self.assert_secret_only_on_stdin(store, message)
+
+    def test_server_fallback_only_when_store_is_unavailable(self):
+        store = FakeOpenCodeStore(supported=False)
+        request, calls = self._server([(200, b'{"id":"cred-1"}')])
+
+        ok, message = self.sync_with(
+            store, server_url="http://127.0.0.1:4096", server_password="pw",
+            server_request=request)
+
+        self.assertTrue(ok, message)
+        self.assertEqual(1, len(calls))
+        self.assertEqual("POST", calls[0][0])
+        self.assertTrue(
+            [c for c in store.calls_for("auth", "import") if "--help" in c["argv"]],
+            "Keine Hilfe-Abfrage zur Store-Erkennung: " + repr(store.calls))
+        self.assertEqual([], [c for c in store.calls_for("auth", "import")
+                              if "--help" not in c["argv"]])
+        self.assertNotIn(self.SECRET.decode(), message)
+
+    def test_server_fallback_also_when_the_import_fails(self):
+        store = FakeOpenCodeStore(import_code=1)
+        request, calls = self._server([(200, b'{"id":"cred-1"}')])
+
+        ok, message = self.sync_with(
+            store, server_url="http://127.0.0.1:4096", server_password="pw",
+            server_request=request)
+
+        self.assertTrue(ok, message)
+        self.assertEqual(1, len(calls))
+        self.assertEqual("POST", calls[0][0])
+        # Der Fallback läuft erst nach einem gescheiterten Importversuch.
+        self.assertEqual(
+            1, len([c for c in store.calls_for("auth", "import")
+                    if "--help" not in c["argv"]]), repr(store.calls))
+        self.assert_secret_only_on_stdin(store, message)
+
+    def test_no_server_call_when_the_store_succeeds(self):
+        store = FakeOpenCodeStore()
+        request, calls = self._server([(500, b"must not be called")])
+
+        ok, message = self.sync_with(
+            store, server_url="http://127.0.0.1:4096", server_password="pw",
+            server_request=request)
+
+        self.assertTrue(ok, message)
+        self.assertEqual([], calls)
+        self.assertEqual(1, len(store.vibe_credentials()))
+
+    def _seed_auth_json_and_store(self, store):
+        self.auth_path.parent.mkdir(parents=True, exist_ok=True)
+        self.auth_path.write_text(json.dumps({
+            self.PROVIDER: {"type": "api", "key": self.SECRET.decode()},
+            "other": {"type": "api", "key": "other-key"},
+        }), encoding="utf-8")
+        # Die Sitzungsdatei gehört zur Ausgangslage; ein früherer Reset im
+        # selben Fall hat sie gelöscht, daher hier frisch (neu) anlegen
+        # statt ihre Existenz vorauszusetzen.
+        vibe_keys.select_entry(self.state, "go", environ=self.environ)
+        self.assertTrue((self.state / vibe_keys.SESSION_NAME).exists())
+
+    def test_sync_reset_removes_all_vibe_store_credentials_and_cleans_up(self):
+        store = FakeOpenCodeStore(credentials=[
+            {"integration": self.PROVIDER, "id": "cred-go", "label": "vibe"},
+            {"integration": "anthropic", "id": "cred-other", "label": "vibe"},
+            {"integration": self.PROVIDER, "id": "cred-manual", "label": "hand"},
+        ])
+        self._seed_auth_json_and_store(store)
+
+        ok, message = self.reset_with(store)
+
+        self.assertTrue(ok, message)
+        self.assertEqual([], store.vibe_credentials())
+        self.assertIn((self.PROVIDER, "cred-manual", "hand"),
+                      {(c["integration"], c["id"], c["label"]) for c in store.credentials})
+        data = json.loads(self.auth_path.read_text(encoding="utf-8"))
+        self.assertNotIn(self.PROVIDER, data)
+        self.assertIn("other", data)
+        self.assertFalse((self.state / vibe_keys.SESSION_NAME).exists())
+        self.assert_secret_only_on_stdin(store, message)
+
+    def test_sync_reset_with_keep_store_keeps_store_but_still_cleans_up(self):
+        # Gegenprobe im selben Fall: ohne --keep-store wird derselbe
+        # Store-Eintrag entfernt (sonst wäre "behalten" inhaltslos).
+        probe = FakeOpenCodeStore(credentials=[
+            {"integration": self.PROVIDER, "id": "cred-go", "label": "vibe"},
+        ])
+        self._seed_auth_json_and_store(probe)
+        ok_probe, _ = self.reset_with(probe, keep_store=False)
+        self.assertTrue(ok_probe)
+        self.assertEqual([], probe.vibe_credentials())
+        probe_data = json.loads(self.auth_path.read_text(encoding="utf-8"))
+        self.assertNotIn(self.PROVIDER, probe_data)
+        self.assertFalse((self.state / vibe_keys.SESSION_NAME).exists())
+
+        store = FakeOpenCodeStore(credentials=[
+            {"integration": self.PROVIDER, "id": "cred-go", "label": "vibe"},
+        ])
+        self._seed_auth_json_and_store(store)
+
+        ok, message = self.reset_with(store, keep_store=True)
+
+        self.assertTrue(ok, message)
+        self.assertEqual([], store.calls_for("auth", "logout"))
+        self.assertEqual(1, len(store.vibe_credentials()))
+        data = json.loads(self.auth_path.read_text(encoding="utf-8"))
+        self.assertNotIn(self.PROVIDER, data)
+        self.assertFalse((self.state / vibe_keys.SESSION_NAME).exists())
+
+    def test_sync_reset_with_keep_store_does_not_reset_server_credentials(self):
+        """GH-419 Runde 5: ``--keep-store`` schützt auch den Serverweg.
+
+        Vorbedingung: Store-Credential vorhanden, Server-URL gesetzt und
+        Server-Attrappe protokolliert jeden Aufruf. Erwartung bei
+        ``keep_store=True``: kein Server-Reset (null Aufrufe – der
+        Server-POST schreibt in dieselbe ``opencode.db``, die der
+        Läufer-Reset mit ``--keep-store`` gerade erhalten muss) und kein
+        CLI-Store-Logout; auth.json-Eintrag und Sitzungsdatei werden wie
+        bisher entfernt. Fehlerfall: Der Server-Reset löscht die
+        Registrierung, die der Store-Logout verschont.
+        """
+        store = FakeOpenCodeStore(credentials=[
+            {"integration": self.PROVIDER, "id": "cred-go", "label": "vibe"},
+        ])
+        self._seed_auth_json_and_store(store)
+        listing = [
+            {"id": "cred-go", "integrationID": self.PROVIDER, "label": "vibe"},
+        ]
+        request, calls = self._server([
+            (200, json.dumps(listing).encode("utf-8")),
+            (200, b"ok"),
+        ])
+
+        ok, message = self.reset_with(
+            store, keep_store=True,
+            server_url="http://127.0.0.1:4096", server_password="pw",
+            server_request=request)
+
+        self.assertTrue(ok, message)
+        self.assertEqual([], calls)
+        self.assertEqual([], store.calls_for("auth", "logout"))
+        self.assertEqual(1, len(store.vibe_credentials()))
+        data = json.loads(self.auth_path.read_text(encoding="utf-8"))
+        self.assertNotIn(self.PROVIDER, data)
+        self.assertFalse((self.state / vibe_keys.SESSION_NAME).exists())
+
+    def test_sync_reset_without_keep_store_still_resets_server_credentials(self):
+        """Gegenprobe: Ohne ``keep_store`` läuft der Server-Reset weiter.
+
+        Vorbedingung wie oben, aber ``keep_store=False``. Erwartung:
+        genau ein GET der Credential-Liste und ein DELETE des
+        ``vibe``-Eintrags über den Server, dazu der CLI-Store-Logout;
+        auth.json-Eintrag und Sitzungsdatei sind entfernt. Dieses
+        Verhalten muss unverändert bleiben (siehe auch
+        ``TestS2ServerSync.test_reset_deletes_only_vibe_credentials...``).
+        """
+        store = FakeOpenCodeStore(credentials=[
+            {"integration": self.PROVIDER, "id": "cred-go", "label": "vibe"},
+        ])
+        self._seed_auth_json_and_store(store)
+        listing = [
+            {"id": "cred-go", "integrationID": self.PROVIDER, "label": "vibe"},
+            {"id": "cred-other", "integrationID": self.PROVIDER,
+             "label": "manually-added"},
+        ]
+        request, calls = self._server([
+            (200, json.dumps(listing).encode("utf-8")),
+            (200, b"ok"),
+        ])
+
+        ok, message = self.reset_with(
+            store, keep_store=False,
+            server_url="http://127.0.0.1:4096", server_password="pw",
+            server_request=request)
+
+        self.assertTrue(ok, message)
+        self.assertEqual("GET", calls[0][0])
+        deletes = [call for call in calls if call[0] == "DELETE"]
+        self.assertEqual(1, len(deletes), repr(calls))
+        self.assertEqual(
+            "http://127.0.0.1:4096/api/credential/cred-go", deletes[0][1])
+        self.assertEqual([], store.vibe_credentials())
+        data = json.loads(self.auth_path.read_text(encoding="utf-8"))
+        self.assertNotIn(self.PROVIDER, data)
+        self.assertFalse((self.state / vibe_keys.SESSION_NAME).exists())
+        self.assert_secret_only_on_stdin(store, message)
+
+    def test_cli_sync_reset_keep_store_flag(self):
+        store = FakeOpenCodeStore(credentials=[
+            {"integration": self.PROVIDER, "id": "cred-go", "label": "vibe"},
+        ])
+        self._seed_auth_json_and_store(store)
+
+        with mock.patch.object(vibe_opencode, "run_command", store):
+            rc = vibe_keys.main([
+                "sync", "--reset", "--keep-store",
+                "--state", str(self.state), "--harness", "opencode",
+                "--auth-path", str(self.auth_path),
+            ])
+
+        self.assertEqual(0, rc)
+        self.assertEqual(1, len(store.vibe_credentials()))
+        data = json.loads(self.auth_path.read_text(encoding="utf-8"))
+        self.assertNotIn(self.PROVIDER, data)
+        self.assertFalse((self.state / vibe_keys.SESSION_NAME).exists())
+
+    def test_cli_sync_reset_without_keep_store_removes_store_credentials(self):
+        store = FakeOpenCodeStore(credentials=[
+            {"integration": self.PROVIDER, "id": "cred-go", "label": "vibe"},
+        ])
+        self._seed_auth_json_and_store(store)
+
+        with mock.patch.object(vibe_opencode, "run_command", store):
+            rc = vibe_keys.main([
+                "sync-reset",
+                "--state", str(self.state), "--harness", "opencode",
+                "--auth-path", str(self.auth_path),
+            ])
+
+        self.assertEqual(0, rc)
+        self.assertEqual([], store.vibe_credentials())
+
+    def test_remove_entry_unregisters_the_provider_store_credential(self):
+        store = FakeOpenCodeStore(credentials=[
+            {"integration": self.PROVIDER, "id": "cred-go", "label": "vibe"},
+            {"integration": "anthropic", "id": "cred-other", "label": "vibe"},
+            {"integration": self.PROVIDER, "id": "cred-manual", "label": "hand"},
+        ])
+        kwargs = _kwargs_for(
+            vibe_keys.remove_entry, {name: store for name in OPENCODE_RUNNER_NAMES})
+
+        with mock.patch.object(vibe_opencode, "run_command", store):
+            ok, message = vibe_keys.remove_entry(
+                self.state, "go", environ=self.environ, **kwargs)
+
+        self.assertTrue(ok, message)
+        # Erfolg ohne Warnung: die Meldung bleibt unverändert, wenn die
+        # Store-Abmeldung gelingt (GH-419 Runde 5, Gegenprobe zum
+        # Warnfall unten).
+        self.assertEqual("Eintrag 'go' entfernt", message)
+        self.assertEqual([], vibe_keys.list_entries(self.state, environ=self.environ))
+        remaining = {(c["integration"], c["id"], c["label"]) for c in store.credentials}
+        self.assertNotIn((self.PROVIDER, "cred-go", "vibe"), remaining)
+        # Nur der Anbieter des entfernten Eintrags wird abgemeldet; der
+        # Vertragswortlaut ("removed entry's provider") ist an dieser Stelle
+        # enger als beim vollen sync_reset – siehe Tester-Bericht, Punkt d.
+        self.assertIn(("anthropic", "cred-other", "vibe"), remaining)
+        self.assertIn((self.PROVIDER, "cred-manual", "hand"), remaining)
+
+    def test_remove_entry_still_succeeds_when_the_store_unregister_fails(self):
+        """GH-419 Runde 5: Fehlgeschlagene Store-Abmeldung wird sichtbar.
+
+        Vorbedingung: Der Store-Logout scheitert (Exit 1). Erwartung: Der
+        Eintrag ist entfernt und das Ergebnis bleibt Erfolg, aber die
+        Meldung trägt die sichtbare Warnung, dass OpenCode den Anbieter
+        möglicherweise noch hält – statt des stillen Erfolgs wie bisher.
+        Wortlaut der Warnung ist hier festgeschrieben:
+        ``; Achtung: OpenCode meldet den Anbieter noch nicht ab``.
+        """
+        store = FakeOpenCodeStore(
+            credentials=[
+                {"integration": self.PROVIDER, "id": "cred-go", "label": "vibe"},
+            ],
+            logout_code=1,
+        )
+        kwargs = _kwargs_for(
+            vibe_keys.remove_entry, {name: store for name in OPENCODE_RUNNER_NAMES})
+
+        with mock.patch.object(vibe_opencode, "run_command", store):
+            ok, message = vibe_keys.remove_entry(
+                self.state, "go", environ=self.environ, **kwargs)
+
+        self.assertTrue(ok, message)
+        self.assertEqual(
+            "Eintrag 'go' entfernt; "
+            "Achtung: OpenCode meldet den Anbieter noch nicht ab",
+            message,
+        )
+        self.assertEqual([], vibe_keys.list_entries(self.state, environ=self.environ))
 
 
 if __name__ == "__main__":

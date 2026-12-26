@@ -16,6 +16,14 @@ verification, review, and integration. Handoff and closure are separate steps.
   (whitespace-separated directories or specs, not a shell command). A missing
   or invalid `VERIFY_TESTS` is a mandatory finding (`GH-397`).
 - Findings stop the start or become a question, depending on the selected mode.
+- The dirty-tree finding lists the uncommitted paths in plain language without
+  Git status codes (`Arbeitsbaum ist nicht leer. Diese Dateien sind noch nicht
+  committet:` / `Working tree is not empty. These files are not committed
+  yet:`); when the uncommitted files are exactly root `README.md` and/or
+  `SPEC.md`, it uses assistant-specific wording (two files, or singular for
+  one). The assist question preselects `Agent behebt die Befunde` (0-based
+  `default_option` index 2) when the dirty tree is the sole finding, otherwise
+  no option is preselected.
 - When a finding starts with `TESTER` or `REVIEWER`, the assist question adds
   one line linking directly to Agents & Teams (`[Agenten & Teams](#/agents)` in
   German, `[Agents & Teams](#/agents)` in English); the finding strings, run

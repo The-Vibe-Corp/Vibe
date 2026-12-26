@@ -27,7 +27,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from vibe import vibe_agents, vibe_storage
+from vibe import vibe_agents, vibe_git, vibe_storage
 
 # Die Sandbox gehört zur selben Installation (Paketmodul ``vibe_sandbox``).
 # Fehlt sie in einer unvollständigen Kopie, läuft der Assistent unverändert
@@ -269,6 +269,32 @@ def _template_source(templates_dir, project_type, rel):
     return os.path.join(base, kind, rel)
 
 
+def _commit_created_documents(project, documents):
+    """Commitet neu angelegte Assistenten-Dokumente, ohne andere Arbeit zu berühren.
+
+    Nur die genannten Dateien werden gestaged und committet. Ohne vorhandenes
+    Git-Repository oder bei einem Git-Fehler läuft der Assistent unverändert
+    weiter; der Preflight bleibt das Sicherheitsnetz.
+    """
+    docs = [rel for rel in ("README.md", "SPEC.md") if rel in documents]
+    if not docs:
+        return
+    rc, out = vibe_git.git_run(project, "rev-parse", "--show-toplevel")
+    if rc != 0 or os.path.realpath(out.strip()) != os.path.realpath(project):
+        return
+    rc, _out = vibe_git.git_run(project, "add", "--", *docs)
+    if rc != 0:
+        return
+    message = (
+        "chore: Projektassistent-Dokumente (" + ", ".join(docs) + ") übernehmen"
+    )
+    rc, _out = vibe_git.git_run(project, "commit", "-q", "-m", message, "--", *docs)
+    if rc != 0:
+        # Die Dateien waren vorher unversioniert; bei einem Fehlschlag bleibt
+        # der Index sonst mit ihnen belastet.
+        vibe_git.git_run(project, "reset", "--quiet", "--", *docs)
+
+
 def _ensure_files(project, name, answers, templates_dir):
     created, kept, without_template = [], [], []
     project_type = _project_type(project)
@@ -461,6 +487,7 @@ def apply(project, answers, replace=(), name=None, templates_dir=None):
     created, files_kept, without_template = _ensure_files(project, name, answers, templates_dir)
     if not existed and os.path.exists(spec):
         created.insert(0, "SPEC.md")
+    _commit_created_documents(project, created)
 
     message = (
         "Projektassistent: "
