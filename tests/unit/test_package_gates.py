@@ -51,7 +51,8 @@ class PackageTestCase(unittest.TestCase):
             "TESTER=test-agent\n"
             "REVIEWER=code-reviewer\n"
             'VERIFY_PACKAGE="true"\n'
-            'VERIFY_FULL="true"\n',
+            'VERIFY_FULL="true"\n'
+            'VERIFY_TESTS="tests"\n',
         )
         support.commit_all(self.project)
         self.module = load_module()
@@ -294,7 +295,9 @@ class PreflightTest(PackageTestCase):
         self.assertTrue(any("REVIEWER" in error for error in errors), errors)
 
     def test_missing_package_check_is_rejected_when_neither_is_set(self):
-        self.write_verify_env()
+        # VERIFY_TESTS ist gültig gesetzt, damit nur der Paketbefund zählt;
+        # das fehlende VERIFY_TESTS prüft ein eigener Fall unten.
+        self.write_verify_env('VERIFY_TESTS="tests"')
 
         errors = self.errors()
 
@@ -308,7 +311,7 @@ class PreflightTest(PackageTestCase):
         )
 
     def test_missing_package_check_english_message_is_unchanged(self):
-        self.write_verify_env()
+        self.write_verify_env('VERIFY_TESTS="tests"')
 
         errors = self.errors(language="en")
 
@@ -321,8 +324,26 @@ class PreflightTest(PackageTestCase):
             errors,
         )
 
+    def test_missing_verify_tests_is_rejected_even_with_valid_package_and_full(self):
+        # VERIFY_TESTS ist Pflicht: Gültige Paket-/Vollprüfung ersetzen sie nicht.
+        self.write_verify_env(
+            'VERIFY_PACKAGE="true"',
+            'VERIFY_FULL="true"',
+        )
+
+        errors = self.errors()
+
+        self.assertEqual(
+            [
+                "Testkonfiguration fehlt: VERIFY_TESTS muss in "
+                ".vibe/project.env Testverzeichnisse oder Spezifikationen "
+                "nennen (TODO ersetzen)."
+            ],
+            errors,
+        )
+
     def test_placeholder_full_check_is_rejected_as_placeholder(self):
-        self.write_verify_env('VERIFY_FULL="echo TODO"')
+        self.write_verify_env('VERIFY_FULL="echo TODO"', 'VERIFY_TESTS="tests"')
 
         errors = self.errors()
 
@@ -335,7 +356,7 @@ class PreflightTest(PackageTestCase):
         )
 
     def test_placeholder_package_check_has_no_missing_package_error(self):
-        self.write_verify_env('VERIFY_PACKAGE="echo TODO"')
+        self.write_verify_env('VERIFY_PACKAGE="echo TODO"', 'VERIFY_TESTS="tests"')
 
         errors = self.errors()
 
@@ -354,6 +375,7 @@ class PreflightTest(PackageTestCase):
         self.write_verify_env(
             'VERIFY_PACKAGE="true"',
             'VERIFY_FULL="echo TODO"',
+            'VERIFY_TESTS="tests"',
         )
 
         errors = self.errors()
@@ -371,6 +393,7 @@ class PreflightTest(PackageTestCase):
             'VERIFY_QUICK="echo TODO"',
             'VERIFY_PACKAGE="true"',
             'VERIFY_FULL="true"',
+            'VERIFY_TESTS="tests"',
         )
 
         errors = self.errors()
@@ -388,6 +411,7 @@ class PreflightTest(PackageTestCase):
             'VERIFY_QUICK="echo TODO"',
             'VERIFY_PACKAGE="echo TODO"',
             'VERIFY_FULL="echo TODO"',
+            'VERIFY_TESTS="tests"',
         )
 
         errors = self.errors()
@@ -405,7 +429,7 @@ class PreflightTest(PackageTestCase):
         )
 
     def test_only_a_quick_placeholder_also_reports_the_missing_package_check(self):
-        self.write_verify_env('VERIFY_QUICK="echo TODO"')
+        self.write_verify_env('VERIFY_QUICK="echo TODO"', 'VERIFY_TESTS="tests"')
 
         errors = self.errors()
 
@@ -425,6 +449,7 @@ class PreflightTest(PackageTestCase):
         self.write_verify_env(
             'VERIFY_PACKAGE="true"',
             'VERIFY_FULL="echo TODO"',
+            'VERIFY_TESTS="tests"',
         )
 
         errors = self.errors(language="en")

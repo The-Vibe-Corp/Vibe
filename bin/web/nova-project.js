@@ -430,7 +430,7 @@ NV.views.project = async function project(context, token) {
   var verifyInfo = data.verify_scripts || {};
   var verifyRow = el('div', {}, el('strong', {},
     NV.termOnce('verification', 'Prüfung'), ': '),
-    String(verifyInfo.package_ok ? tr('Verfügbar') : tr('Nicht konfiguriert')));
+    String(verifyInfo.warning === false ? tr('Verfügbar') : tr('Nicht konfiguriert')));
   if (verifyInfo.warning !== false) {
     verifyRow.append(' ', el('button', {class: 'nv-btn nv-compact', type: 'button',
       'data-nv-action': 'verify-goto',

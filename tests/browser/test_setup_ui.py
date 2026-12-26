@@ -629,7 +629,8 @@ class SetupUIBase(unittest.TestCase):
         if with_verify:
             with (target / ".vibe" / "project.env").open(
                     "a", encoding="utf-8") as handle:
-                handle.write('VERIFY_PACKAGE="true"\nVERIFY_FULL="true"\n')
+                handle.write('VERIFY_PACKAGE="true"\nVERIFY_FULL="true"\n'
+                             'VERIFY_TESTS="tests"\n')
         self.wait_project(name)
         return target
 

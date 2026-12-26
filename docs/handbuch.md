@@ -235,7 +235,7 @@ Sobald ein Projekt vorhanden ist, erscheint im selben Abschlussschritt das Arbei
 
 ### Run starten und Ausgabe
 
-Ein Lauf startet in der Projektansicht über „Run starten“, nicht im Einrichtungsassistenten. Voraussetzung ist, dass OpenCode bereit ist und mindestens ein Projekt existiert. Ist die Verifikation nicht konfiguriert, startet der Run nicht: Die Meldung nennt `VERIFY_PACKAGE`/`VERIFY_FULL` in `.vibe/project.env` und verlinkt auf die Projekteinstellungen. Fehlt ein Agent mit der Rolle `vibe`, öffnet sich ein Dialog mit der Servermeldung und dem Knopf „Agentenverwaltung öffnen“; ein Klick führt direkt zur Agentenverwaltung (`#/agents`), „Abbrechen“ schließt den Dialog ohne Änderung. Nach dem Start öffnet sich das Register „Ausgabe“ mit dem Live-Log und einer Erklärung der drei Phasen: Run (der Agent bearbeitet das Paket), Verifikation (die Prüfungen laufen gegen das Ergebnis) und Integration (Merge oder Pull Request).
+Ein Lauf startet in der Projektansicht über „Run starten“, nicht im Einrichtungsassistenten. Voraussetzung ist, dass OpenCode bereit ist und mindestens ein Projekt existiert. Ist die Verifikation nicht konfiguriert (fehlende Paketprüfung oder fehlendes `VERIFY_TESTS`), startet der Run nicht: Die Meldung nennt `VERIFY_PACKAGE`/`VERIFY_FULL` sowie `VERIFY_TESTS` in `.vibe/project.env` und verlinkt auf die Projekteinstellungen. Fehlt ein Agent mit der Rolle `vibe`, öffnet sich ein Dialog mit der Servermeldung und dem Knopf „Agentenverwaltung öffnen“; ein Klick führt direkt zur Agentenverwaltung (`#/agents`), „Abbrechen“ schließt den Dialog ohne Änderung. Nach dem Start öffnet sich das Register „Ausgabe“ mit dem Live-Log und einer Erklärung der drei Phasen: Run (der Agent bearbeitet das Paket), Verifikation (die Prüfungen laufen gegen das Ergebnis) und Integration (Merge oder Pull Request).
 
 ## Demo-Projekt
 
@@ -383,22 +383,37 @@ vibe answer <id> --option 1 --by nutzer
 
 ## Prüfungen
 
-Pro Projekt sind `VERIFY_QUICK`, `VERIFY_PACKAGE` und `VERIFY_FULL` in
-`.vibe/project.env` konfiguriert. Die Ausgabe erscheint im Register „Ausgabe“.
-Exitcodes werden unverändert angezeigt; ein fehlender Prüfbefehl ist ein
-Fehler, kein Erfolg. Im Dashboard pflegt der Bereich „Verifikation“ der
-Projekteinstellungen die drei Makros: Status je Stufe, Vorlage aus dem
-erkannten Projekttyp, mehrzeiliger Editor und eine KI-Hilfe, deren Vorschlag
-erst nach ausdrücklicher Übernahme gespeichert wird. Leere Werte werden
-abgelehnt; TODO-Platzhalter auf einer der drei Stufen werden mit dem klaren
-Hinweis abgelehnt, dass der Befehl nichts prüft, und blockieren den Laufstart
-bereits im Preflight. Der Warnhinweis in den Einstellungen verlinkt direkt ins
-betroffene Feld. Die Warnung der Paketprüfung verschwindet, sobald
-`VERIFY_PACKAGE` oder `VERIFY_FULL` einen echten Befehl enthält und keiner
-der drei Werte ein TODO-Platzhalter ist.
-Die Schaltflächen „Prüfbefehle einrichten“ im Überblick und „Zu den
-Prüfbefehlen“ in der Warnung scrollen zum Verifikationsbereich und öffnen den
-Editor der Quick-Prüfung.
+Pro Projekt sind `VERIFY_QUICK`, `VERIFY_PACKAGE`, `VERIFY_FULL` und
+`VERIFY_TESTS` in `.vibe/project.env` konfiguriert. Die Ausgabe erscheint im
+Register „Ausgabe“. Exitcodes werden unverändert angezeigt; ein fehlender
+Prüfbefehl ist ein Fehler, kein Erfolg. Im Dashboard pflegt der Bereich
+„Verifikation“ der Projekteinstellungen die vier Einträge: Status,
+Vorlage aus dem erkannten Projekttyp, mehrzeiliger Editor und für die drei
+Befehls-Einträge eine KI-Hilfe, deren Vorschlag erst nach ausdrücklicher
+Übernahme gespeichert wird (`VERIFY_TESTS` hat keine KI-Hilfe). Leere
+Werte werden abgelehnt; TODO-Platzhalter auf einer der drei Stufen werden
+mit dem klaren Hinweis abgelehnt, dass der Befehl nichts prüft, und
+blockieren den Laufstart bereits im Preflight. Der Warnhinweis in den
+Einstellungen verlinkt direkt ins betroffene Feld. Die Warnung der
+Paketprüfung verschwindet, sobald `VERIFY_PACKAGE` oder `VERIFY_FULL` einen
+echten Befehl enthält und keiner der drei Werte ein TODO-Platzhalter ist.
+`VERIFY_TESTS` enthält durch Leerzeichen getrennte Testverzeichnisse bzw.
+-spezifikationen (z. B. `tests/unit tests/browser`), die der Vollmodus über
+den Testläufer ausführt; es ist kein Shell-Befehl. Die Einstellung ist
+verpflichtend: Fehlt ein gültiger Wert, gilt die Prüfkonfiguration als
+unvollständig. Die Warnung im Bereich listet die betroffenen Punkte direkt;
+ein fehlender Paketbefehl führt über „Zu den Prüfbefehlen“ zum Quick-Editor,
+ein fehlender Testeintrag über seinen eigenen Knopf direkt in den
+`VERIFY_TESTS`-Editor. Im Überblick erscheint „Verfügbar“ nur, wenn
+Paketbefehl und `VERIFY_TESTS` gültig sind. Ein Lauf startet nicht bei
+unvollständiger Prüfkonfiguration; auch der Preflight meldet ein fehlendes
+oder ungültiges `VERIFY_TESTS` auf Deutsch und Englisch als Pflichtbefund und
+verweist in der Assistentenfrage auf die Projekteinstellungen. Neue Projekte
+aus den mitgelieferten Vorlagen enthalten nur die drei Befehls-Platzhalter
+und zeigen die Warnung, bis `VERIFY_TESTS` gesetzt ist. Die Schaltflächen
+„Prüfbefehle einrichten“ im Überblick und „Zu den Prüfbefehlen“ in der
+Warnung scrollen zum Verifikationsbereich und öffnen den Editor der
+Quick-Prüfung.
 Details zur Prüfumgebung: `docs/betrieb.md`, Abschnitt „Prüfungen und
 Nachweise“.
 

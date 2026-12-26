@@ -107,11 +107,14 @@ an accepted signature only for the named environment.
 
 - **Observation:** `bash scripts/verify.sh full` cannot produce a green or
   `BASELINE-OK` result in this worktree. Without flags it exits 6 because the
-  read-only `.vibe/project.env` has no `VERIFY_TESTS`; with the engine's
-  documented `--tests tests/unit --tests tests/browser` it runs 4681 tests
-  and exits 7 because the environment label matches no section of
-  `tests/verify-baseline.json`, so every failed module is counted as a new
-  regression (`VERIFY_RESULT: mode=full tests=4681 failed_modules=8`).
+  read-only `.vibe/project.env` has no `VERIFY_TESTS`; GH-397 now reports the
+  missing `VERIFY_TESTS` in the UI and preflight, while this package worktree's
+  runner-owned `.vibe/project.env` still lacks it, so the unconfigured full
+  gate remains exit 6 here. With the engine's documented `--tests tests/unit
+  --tests tests/browser` it runs 4681 tests and exits 7 because the environment
+  label matches no section of `tests/verify-baseline.json`, so every failed
+  module is counted as a new regression
+  (`VERIFY_RESULT: mode=full tests=4681 failed_modules=8`).
 - **Impact:** The full gate cannot distinguish known environmental failures
   from package regressions here. A package-caused failure found by that run
   (`tests.unit.test_runner_config_layers`, the 60-line cap on `_load_settings`)

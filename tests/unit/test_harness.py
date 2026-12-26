@@ -2113,6 +2113,7 @@ class PiRunnerFixture(unittest.TestCase):
             "REVIEWER=code-reviewer\n"
             'VERIFY_PACKAGE="true"\n'
             'VERIFY_FULL="true"\n'
+            'VERIFY_TESTS="tests"\n'
             "MAX_RETRIES=0\n",
             feedback=[support.ticket_record("B6", "Testpaket",
                                             description="Test")],
@@ -2155,6 +2156,7 @@ class PiRunnerFixture(unittest.TestCase):
                     "VERIFY_QUICK",
                     "VERIFY_FULL",
                     "VERIFY_PACKAGE",
+                    "VERIFY_TESTS",
                     "TMUX",
                     "TMUX_PANE",
                 )

@@ -68,6 +68,50 @@ class StatusTest(unittest.TestCase):
         self.assertIsNone(vibe_verify_scripts.validate("npm run todo:check"))
         self.assertIsNone(vibe_verify_scripts.validate("pytest -q"))
 
+    def test_validate_for_tests_uses_test_wording(self):
+        # VERIFY_TESTS nennt Testverzeichnisse/Spezifikationen, keinen Befehl;
+        # die Ablehnungsmeldungen sprechen deshalb von der Testangabe.
+        self.assertEqual(
+            "Die Testangabe darf nicht leer sein.",
+            vibe_verify_scripts.validate("", key="tests"),
+        )
+        self.assertEqual(
+            "Die Testangabe darf nicht leer sein.",
+            vibe_verify_scripts.validate("  \n ", key="tests"),
+        )
+        self.assertEqual(
+            "Die Testangabe enthält noch einen TODO-Platzhalter.",
+            vibe_verify_scripts.validate("tests TODO", key="tests"),
+        )
+        self.assertIsNone(
+            vibe_verify_scripts.validate("tests/unit tests/browser", key="tests"))
+        # Die übrigen Stufen behalten ihre Befehlswortlaut-Meldungen.
+        for key in ("quick", "package", "full"):
+            with self.subTest(key=key):
+                self.assertEqual(
+                    "Der Prüfbefehl darf nicht leer sein.",
+                    vibe_verify_scripts.validate("", key=key),
+                )
+                self.assertEqual(
+                    vibe_verify_scripts.PLACEHOLDER_MESSAGE_DE,
+                    vibe_verify_scripts.validate("echo TODO", key=key),
+                )
+
+    def test_normalize_for_tests_collapses_whitespace_without_shell_join(self):
+        # Alle Whitespace-/Zeilenumbrüche werden zu einzelnen Leerzeichen;
+        # anders als bei den Befehlsstufen entsteht kein "&&".
+        self.assertEqual(
+            "tests/unit tests/browser",
+            vibe_verify_scripts.normalize(
+                "  tests/unit\n\n  tests/browser  \n", key="tests"),
+        )
+        self.assertEqual(
+            "tests/unit tests/browser",
+            vibe_verify_scripts.normalize(
+                "tests/unit\t tests/browser", key="tests"),
+        )
+        self.assertEqual("", vibe_verify_scripts.normalize("\n \n", key="tests"))
+
     def test_placeholder_detection_is_case_sensitive_and_ignores_empty(self):
         self.assertTrue(vibe_verify_scripts.is_placeholder("echo TODO"))
         self.assertTrue(vibe_verify_scripts.is_placeholder("  echo TODO  "))
@@ -164,6 +208,14 @@ class DetectTest(ProjectFixture):
 
 
 class DefaultsTest(unittest.TestCase):
+    def test_script_keys_include_tests_as_fourth_key(self):
+        # VERIFY_TESTS ist die vierte gespeicherte Prüfkonfiguration.
+        self.assertEqual(
+            ("quick", "package", "full", "tests"),
+            tuple(vibe_verify_scripts.SCRIPT_KEYS),
+        )
+        self.assertEqual("VERIFY_TESTS", vibe_verify_scripts.ENV_KEYS["tests"])
+
     def test_known_type_defaults_are_complete_and_layered(self):
         for project_type in ("web", "python", "go", "docker"):
             with self.subTest(project_type=project_type):
@@ -173,14 +225,16 @@ class DefaultsTest(unittest.TestCase):
                 self.assertTrue(values["full"])
                 self.assertIn('eval "$VERIFY_QUICK"', values["package"])
                 self.assertIn('eval "$VERIFY_PACKAGE"', values["full"])
+                # Für Testverzeichnisse gibt es typunabhängig keinen Vorschlag.
+                self.assertEqual("", values["tests"])
 
     def test_unknown_type_has_empty_defaults(self):
         self.assertEqual(
-            {"quick": "", "package": "", "full": ""},
+            {"quick": "", "package": "", "full": "", "tests": ""},
             vibe_verify_scripts.defaults("generic"),
         )
         self.assertEqual(
-            {"quick": "", "package": "", "full": ""},
+            {"quick": "", "package": "", "full": "", "tests": ""},
             vibe_verify_scripts.defaults("unbekannt"),
         )
 
@@ -190,11 +244,16 @@ class ViewAndSaveTest(ProjectFixture):
         view = vibe_verify_scripts.view(self.project)
         self.assertTrue(view["warning"])
         self.assertFalse(view["package_ok"])
+        self.assertFalse(view["tests_ok"])
         self.assertEqual(["package"], view["placeholders"])
         self.assertEqual("valid", view["scripts"]["quick"]["status"])
         self.assertEqual("todo", view["scripts"]["package"]["status"])
         self.assertEqual("missing", view["scripts"]["full"]["status"])
         self.assertEqual("VERIFY_QUICK", view["scripts"]["quick"]["key"])
+        self.assertEqual(
+            {"key": "VERIFY_TESTS", "value": "", "status": "missing"},
+            view["scripts"]["tests"],
+        )
 
     def test_view_lists_placeholders_in_script_key_order(self):
         self.env_path.write_text(
@@ -208,6 +267,7 @@ class ViewAndSaveTest(ProjectFixture):
         self.assertEqual(["quick", "full"], view["placeholders"])
         self.assertTrue(view["warning"])
         self.assertFalse(view["package_ok"])
+        self.assertFalse(view["tests_ok"])
 
     def test_view_warns_when_full_is_a_placeholder_despite_valid_package(self):
         # Kernfall: Ein gültiges VERIFY_PACKAGE darf einen Full-Platzhalter
@@ -223,20 +283,49 @@ class ViewAndSaveTest(ProjectFixture):
         self.assertEqual(["full"], view["placeholders"])
         self.assertTrue(view["warning"])
         self.assertFalse(view["package_ok"])
+        self.assertFalse(view["tests_ok"])
 
-    def test_saving_valid_package_clears_the_warning(self):
+    def test_saving_valid_package_alone_does_not_clear_the_warning(self):
+        # Die Warnung erlischt erst, wenn Paketprüfung UND VERIFY_TESTS
+        # gültig sind; ein gültiges Paket allein genügt nicht mehr.
         view = vibe_verify_scripts.save_script(self.project, "package", "npm run build")
-        self.assertFalse(view["warning"])
+        self.assertTrue(view["warning"])
         self.assertTrue(view["package_ok"])
+        self.assertFalse(view["tests_ok"])
         self.assertEqual([], view["placeholders"])
         self.assertEqual("valid", view["scripts"]["package"]["status"])
 
-    def test_saving_valid_full_clears_the_warning_when_package_is_empty(self):
+        view = vibe_verify_scripts.save_script(
+            self.project, "tests", "tests/unit\ntests/browser")
+        self.assertFalse(view["warning"])
+        self.assertTrue(view["package_ok"])
+        self.assertTrue(view["tests_ok"])
+        self.assertEqual([], view["placeholders"])
+        self.assertEqual("valid", view["scripts"]["package"]["status"])
+        self.assertEqual("valid", view["scripts"]["tests"]["status"])
+        self.assertEqual(
+            "tests/unit tests/browser", view["scripts"]["tests"]["value"])
+        text = self.env_path.read_text(encoding="utf-8")
+        self.assertIn("VERIFY_TESTS='tests/unit tests/browser'", text)
+        self.assertIn("VERIFY_PACKAGE='npm run build'", text)
+        self.assertIn('VERIFY_QUICK="npm test"', text)
+
+    def test_saving_valid_full_alone_waits_for_verify_tests_to_clear_warning(self):
+        # Ein gültiger Full-Befehl trägt die Paketprüfung, wenn VERIFY_PACKAGE
+        # leer ist; die Warnung bleibt aber stehen, bis VERIFY_TESTS gültig ist.
         self.env_path.write_text("TYPE=web\n", encoding="utf-8")
         view = vibe_verify_scripts.save_script(self.project, "full", "bash scripts/ci.sh")
-        self.assertFalse(view["warning"])
+        self.assertTrue(view["warning"])
+        self.assertTrue(view["package_ok"])
+        self.assertFalse(view["tests_ok"])
         self.assertEqual([], view["placeholders"])
         self.assertTrue(view["scripts"]["full"]["status"] == "valid")
+
+        view = vibe_verify_scripts.save_script(self.project, "tests", "tests")
+        self.assertFalse(view["warning"])
+        self.assertTrue(view["package_ok"])
+        self.assertTrue(view["tests_ok"])
+        self.assertEqual([], view["placeholders"])
 
     def test_todo_package_still_shadows_full_like_the_gate(self):
         # Die Abschlussschranke nimmt VERIFY_PACKAGE, wenn es nicht leer ist;
@@ -245,6 +334,12 @@ class ViewAndSaveTest(ProjectFixture):
         self.assertTrue(view["warning"])
         self.assertFalse(view["package_ok"])
         self.assertEqual(["package"], view["placeholders"])
+
+        # Auch eine gültige VERIFY_TESTS-Angabe versteckt das TODO-Paket nicht.
+        view = vibe_verify_scripts.save_script(self.project, "tests", "tests")
+        self.assertTrue(view["tests_ok"])
+        self.assertTrue(view["warning"])
+        self.assertFalse(view["package_ok"])
 
     def test_package_check_matches_the_gate_fallback(self):
         cases = [
@@ -261,6 +356,56 @@ class ViewAndSaveTest(ProjectFixture):
         for scripts, expected in cases:
             with self.subTest(scripts=scripts):
                 self.assertEqual(expected, vibe_verify_scripts.package_check(scripts))
+
+    def test_tests_check_requires_a_non_empty_value_without_todo(self):
+        cases = [
+            ({}, False),
+            ({"tests": None}, False),
+            ({"tests": ""}, False),
+            ({"tests": "   "}, False),
+            ({"tests": "tests TODO"}, False),
+            ({"tests": "TODO"}, False),
+            ({"tests": "tests"}, True),
+            ({"tests": "tests/unit tests/browser"}, True),
+            # Wie beim Status zählt nur das exakte "TODO".
+            ({"tests": "npm run todo:check"}, True),
+        ]
+        for scripts, expected in cases:
+            with self.subTest(scripts=scripts):
+                self.assertEqual(expected, vibe_verify_scripts.tests_check(scripts))
+
+    def test_save_tests_keeps_other_lines_comments_and_line_endings(self):
+        self.env_path.write_bytes(ENV_BASE.replace("\n", "\r\n").encode("utf-8"))
+        vibe_verify_scripts.save_script(
+            self.project, "tests", "tests/unit\n  tests/browser\n")
+        text = self.env_path.read_bytes().decode("utf-8")
+        self.assertIn("# Projekt\r\n", text)
+        self.assertIn("TYPE=web\r\n", text)
+        self.assertIn("GITHUB_TOKEN=geheim-4711\r\n", text)
+        self.assertIn('VERIFY_QUICK="npm test"\r\n', text)
+        self.assertIn('VERIFY_PACKAGE="echo TODO"\r\n', text)
+        # Leerzeichen-getrennt, kein Shell-"&&", CRLF bleibt erhalten.
+        self.assertIn("VERIFY_TESTS='tests/unit tests/browser'\r\n", text)
+        self.assertNotIn("&&", text.split("VERIFY_TESTS=")[1].splitlines()[0])
+        self.assertNotIn("\n", text.replace("\r\n", ""))
+        scripts = vibe_verify_scripts.read_scripts(self.project)
+        self.assertEqual(
+            {"quick", "package", "full", "tests"}, set(scripts))
+        self.assertEqual("tests/unit tests/browser", scripts["tests"])
+
+    def test_save_tests_rejects_empty_and_todo_without_writing(self):
+        before = self.env_path.read_bytes()
+        cases = [
+            ("", "Die Testangabe darf nicht leer sein."),
+            ("   \n", "Die Testangabe darf nicht leer sein."),
+            ("tests TODO", "Die Testangabe enthält noch einen TODO-Platzhalter."),
+        ]
+        for value, message in cases:
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError) as caught:
+                    vibe_verify_scripts.save_script(self.project, "tests", value)
+                self.assertEqual(message, str(caught.exception))
+                self.assertEqual(before, self.env_path.read_bytes())
 
     def test_save_keeps_other_lines_comments_and_line_endings(self):
         self.env_path.write_bytes(ENV_BASE.replace("\n", "\r\n").encode("utf-8"))
@@ -311,9 +456,28 @@ class PromptTest(ProjectFixture):
         self.assertIn("VERIFY_PACKAGE", prompt)
         self.assertIn("VERIFY_QUICK: npm test", prompt)
         self.assertIn("VERIFY_FULL: nicht gesetzt", prompt)
+        self.assertIn("VERIFY_TESTS: nicht gesetzt", prompt)
         self.assertIn("Docker-Image bauen und Smoke-Test ausführen", prompt)
         self.assertIn("eval \"$VERIFY_QUICK\"", prompt)
         self.assertIn("Projektwurzelverzeichnis", prompt)
+        self.assertNotIn("geheim-4711", prompt)
+        self.assertNotIn("GITHUB_TOKEN", prompt)
+
+    def test_prompt_for_tests_asks_for_test_directories_not_a_shell_command(self):
+        prompt = vibe_verify_scripts.build_prompt(
+            self.project, "tests", "Unit- und Browser-Tests eintragen"
+        )
+        self.assertIn("proj", prompt)
+        self.assertIn(str(self.project.resolve()), prompt)
+        self.assertIn("Erkannter Projekttyp: web", prompt)
+        self.assertIn("Zielschlüssel: VERIFY_TESTS", prompt)
+        self.assertIn("VERIFY_QUICK: npm test", prompt)
+        self.assertIn("Unit- und Browser-Tests eintragen", prompt)
+        # Gefragt sind durch Leerzeichen getrennte Testverzeichnisse/Specs,
+        # nicht ein auszuführender Shell-Befehl.
+        self.assertIn("Testverzeichnisse", prompt)
+        self.assertIn("Leerzeichen", prompt)
+        self.assertNotIn("Gib ausschließlich den fertigen Shell-Befehl", prompt)
         self.assertNotIn("geheim-4711", prompt)
         self.assertNotIn("GITHUB_TOKEN", prompt)
 

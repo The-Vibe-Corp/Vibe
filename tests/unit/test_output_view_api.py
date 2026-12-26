@@ -1080,7 +1080,8 @@ class Ap14ApiFixture(unittest.TestCase):
             "TESTER=test-agent\n"
             "REVIEWER=code-reviewer\n"
             'VERIFY_PACKAGE="true"\n'
-            'VERIFY_FULL="true"\n',
+            'VERIFY_FULL="true"\n'
+            'VERIFY_TESTS="tests"\n',
             encoding="utf-8",
         )
         (cls.project / "FEEDBACK.md").write_text(
@@ -1870,7 +1871,8 @@ class B11ApiFixture(unittest.TestCase):
             "TYPE=generic\nAGENT=test-agent\nTESTER=test-agent\n"
             "REVIEWER=code-reviewer\n"
             'VERIFY_PACKAGE="true"\n'
-            'VERIFY_FULL="true"\n',
+            'VERIFY_FULL="true"\n'
+            'VERIFY_TESTS="tests"\n',
             encoding="utf-8")
         (cls.project / "FEEDBACK.md").write_text(
             "# FEEDBACK\n\n- [ ] B11 Ausgabeansicht\n  Beschreibung: Test\n",

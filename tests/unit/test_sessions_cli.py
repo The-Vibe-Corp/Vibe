@@ -34,6 +34,7 @@ PROJECT_ENV = (
     "REVIEWER=code-reviewer\n"
     'VERIFY_PACKAGE="true"\n'
     'VERIFY_FULL="true"\n'
+    'VERIFY_TESTS="tests"\n'
     "MAX_RETRIES=1\n"
 )
 
@@ -137,6 +138,7 @@ class SessionsCliFixture(unittest.TestCase):
                 or key in (
                     "AGENT", "TESTER", "REVIEWER", "MAX_RETRIES",
                     "VERIFY_QUICK", "VERIFY_FULL", "VERIFY_PACKAGE",
+                    "VERIFY_TESTS",
                     "TMUX", "TMUX_PANE",
                 )
             ):

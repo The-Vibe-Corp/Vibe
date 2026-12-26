@@ -806,6 +806,7 @@ class RunnerModelTest(unittest.TestCase):
             "REVIEWER=code-reviewer\n"
             'VERIFY_PACKAGE="true"\n'
             'VERIFY_FULL="true"\n'
+            'VERIFY_TESTS="tests"\n'
             "MAX_RETRIES=0\n",
             encoding="utf-8",
         )
@@ -1586,6 +1587,7 @@ class B1RunnerFixture(unittest.TestCase):
             "REVIEWER=code-reviewer\n"
             'VERIFY_PACKAGE="true"\n'
             'VERIFY_FULL="true"\n'
+            'VERIFY_TESTS="tests"\n'
             "MAX_RETRIES=0\n",
             feedback=[support.ticket_record(
                 "B1", "Testpaket",

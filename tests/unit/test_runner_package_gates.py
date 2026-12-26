@@ -61,6 +61,7 @@ class RunnerGateTestCase(unittest.TestCase):
             "REVIEWER=code-reviewer\n"
             'VERIFY_PACKAGE="true"\n'
             'VERIFY_FULL="true"\n'
+            'VERIFY_TESTS="tests"\n'
             "MAX_RETRIES=1\n"
         )
         support.write_project(
@@ -78,7 +79,8 @@ class RunnerGateTestCase(unittest.TestCase):
             if key.startswith("VIBE") or key.startswith("FAKE_"):
                 env.pop(key, None)
         for key in ("AGENT", "MAX_PACKAGES", "MAX_RETRIES", "SANDBOX",
-                    "SANDBOX_TOOLS", "VERIFY_FULL", "VERIFY_PACKAGE"):
+                    "SANDBOX_TOOLS", "VERIFY_FULL", "VERIFY_PACKAGE",
+                    "VERIFY_TESTS"):
             env.pop(key, None)
         env.update(
             {
@@ -228,7 +230,7 @@ class ClosingGateTest(RunnerGateTestCase):
             env_text=(
                 "TYPE=generic\nAGENT=tester\nTESTER=test-agent\n"
                 "REVIEWER=code-reviewer\n"
-                'VERIFY_PACKAGE="true"\nVERIFY_FULL="true"\nMAX_RETRIES=1\n'
+                'VERIFY_PACKAGE="true"\nVERIFY_FULL="true"\nVERIFY_TESTS="tests"\nMAX_RETRIES=1\n'
             ),
             feedback=FEEDBACK_ONE,
         )
@@ -253,7 +255,7 @@ class ErrorClassTest(RunnerGateTestCase):
             env_text=(
                 "TYPE=generic\nAGENT=tester\nTESTER=test-agent\n"
                 "REVIEWER=code-reviewer\n"
-                'VERIFY_PACKAGE="true"\nVERIFY_FULL="true"\nMAX_RETRIES=3\n'
+                'VERIFY_PACKAGE="true"\nVERIFY_FULL="true"\nVERIFY_TESTS="tests"\nMAX_RETRIES=3\n'
             ),
             feedback=FEEDBACK_ONE,
         )
@@ -315,6 +317,7 @@ class IntegrationVerificationTest(RunnerGateTestCase):
                 "REVIEWER=code-reviewer\n"
                 'VERIFY_PACKAGE="true"\n'
                 'VERIFY_FULL="git status --porcelain > \\"$VIBE_RUNTIME/verify.status\\""\n'
+                'VERIFY_TESTS="tests"\n'
                 "MAX_RETRIES=1\n"
             ),
             feedback=FEEDBACK_ONE,
@@ -340,7 +343,7 @@ class IntegrationVerificationTest(RunnerGateTestCase):
             env_text=(
                 "TYPE=generic\nAGENT=tester\nTESTER=test-agent\n"
                 "REVIEWER=code-reviewer\n"
-                'VERIFY_PACKAGE="true"\nVERIFY_FULL="true"\nMAX_RETRIES=1\n'
+                'VERIFY_PACKAGE="true"\nVERIFY_FULL="true"\nVERIFY_TESTS="tests"\nMAX_RETRIES=1\n'
             ),
             feedback=FEEDBACK_ONE,
         )
@@ -367,7 +370,7 @@ class IntegrationVerificationTest(RunnerGateTestCase):
             env_text=(
                 "TYPE=generic\nAGENT=tester\nTESTER=test-agent\n"
                 "REVIEWER=code-reviewer\n"
-                'VERIFY_PACKAGE="true"\nVERIFY_FULL="false"\nMAX_RETRIES=1\n'
+                'VERIFY_PACKAGE="true"\nVERIFY_FULL="false"\nVERIFY_TESTS="tests"\nMAX_RETRIES=1\n'
             ),
             feedback=FEEDBACK_ONE,
         )
@@ -521,6 +524,7 @@ TESTER=test-agent
 REVIEWER=code-reviewer
 VERIFY_PACKAGE="true"
 VERIFY_FULL="true"
+VERIFY_TESTS="tests"
 MAX_RETRIES=3
 """
 

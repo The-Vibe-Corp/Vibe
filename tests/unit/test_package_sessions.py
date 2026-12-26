@@ -52,6 +52,7 @@ PROJECT_ENV = (
     "REVIEWER=code-reviewer\n"
     'VERIFY_PACKAGE="true"\n'
     'VERIFY_FULL="true"\n'
+    'VERIFY_TESTS="tests"\n'
     "MAX_RETRIES=1\n"
 )
 
@@ -468,7 +469,8 @@ class RunnerCleanupFixture(unittest.TestCase):
             if (key.startswith("VIBE") or key.startswith("SANDBOX")
                     or key.startswith("FAKE_")
                     or key in ("AGENT", "TESTER", "REVIEWER", "MAX_RETRIES",
-                               "VERIFY_QUICK", "VERIFY_FULL", "VERIFY_PACKAGE")):
+                               "VERIFY_QUICK", "VERIFY_FULL", "VERIFY_PACKAGE",
+                               "VERIFY_TESTS")):
                 env.pop(key, None)
         fakebin = support.install_fake_tools(self.root)
         env.update({
