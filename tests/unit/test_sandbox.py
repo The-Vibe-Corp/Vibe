@@ -1303,6 +1303,7 @@ class SandboxRunnerTest(SandboxFixture):
             "REVIEWER=code-reviewer\n"
             'VERIFY_PACKAGE="true"\n'
             'VERIFY_FULL="true"\n'
+            'VERIFY_TESTS="tests"\n'
             "MAX_RETRIES=0\n"
             f"SANDBOX={sandbox_value}\n"
             'SANDBOX_TOOLS="git"\n',
@@ -1327,6 +1328,7 @@ class SandboxRunnerTest(SandboxFixture):
                 "SANDBOX_TOOLS",
                 "VERIFY_FULL",
                 "VERIFY_PACKAGE",
+                "VERIFY_TESTS",
             ):
                 env.pop(key, None)
         env.update(
