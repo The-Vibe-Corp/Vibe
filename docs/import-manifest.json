@@ -1,6 +1,22 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-342",
+   "dateien": [
+    "bin/web/nova-chat.js",
+    "bin/web/nova-core-shell.js",
+    "bin/web/nova-agents.js",
+    "bin/web/nova-setup.js",
+    "tests/browser/test_chat_ui.py",
+    "docs/features/GH-342.md",
+    "docs/features/current/support-chat.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-27",
+   "grund": "GH-342 (Vibe-Assistent-Knopf erst nach Seiten-Reload sichtbar): bin/web/nova-chat.js fuehrt die Verfuegbarkeitspruefung ueber NV.chat.refresh zusammen, uebernimmt Wechsel ohne offenen Chat/Sitzung zu verlieren und blendet bei fehlender Vibe-Rolle aus; bei einem voruebergehenden Fetch-Fehler bleibt ein bereits verfuegbarer Chat sichtbar. bin/web/nova-core-shell.js aktualisiert den Chat ueber applyVibeAgentWarning bei geaendertem zentralem Agenten oder fehlender Verfuegbarkeit und deckt damit auch den 5-Sekunden-Poll fuer externe Aenderungen ab. bin/web/nova-setup.js und bin/web/nova-agents.js aktualisieren Warnung und Chat direkt nach dem Anlegen eines Vibe-Agenten. tests/browser/test_chat_ui.py deckt die Zuweisung ueber die Agentenkarte und die externe Rollenaenderung ohne Reload ab; Living-Doc und Ticket-Doku wurden ergaenzt. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-411",
    "dateien": [
     "bin/web/nova-setup.js",
@@ -3756,9 +3772,9 @@
    "sha256": "25ec1850cdd7923d7d480d73a03d8f8e2430b961d6695868c28a51e07b5ce180"
   },
   {
-   "bytes": 54841,
+   "bytes": 54949,
    "path": "bin/web/nova-agents.js",
-   "sha256": "0e0ec070fa40a21ae1b96978a875b0d05861ae04662fd74bc00805e9fe619c6b"
+   "sha256": "b261a1c7c422ce603626aab920b1b66adea7e9dd1175f26efffb235903122532"
   },
   {
    "bytes": 410,
@@ -3766,9 +3782,9 @@
    "sha256": "bf13837872a803b76515325e3005c1be030e8eb466e0c0cd38c0ce5d9d1721a7"
   },
   {
-   "bytes": 40883,
+   "bytes": 41935,
    "path": "bin/web/nova-chat.js",
-   "sha256": "dd89bf84730e56fa76d0b0c58702ff90274d492867e21650b3f83dd4e7eedb08"
+   "sha256": "a27ebe864a67894297572cd23ccbfe5cb2375dcd77911f02346e8f62948cccb7"
   },
   {
    "bytes": 25625,
@@ -3776,9 +3792,9 @@
    "sha256": "1a689168fedc6e00b0e92f1dcfed01647732f73b73cb65b907e106a7cfc4f6d0"
   },
   {
-   "bytes": 38649,
+   "bytes": 39075,
    "path": "bin/web/nova-core-shell.js",
-   "sha256": "cc2c73581ffe91c273ee69490be1a6e792e77e46fd548710eeaef3a7d75b35ab"
+   "sha256": "cb9f4e415632710a0c7f3fb83297e15698e3445aa10f244991c30d69417c42a7"
   },
   {
    "bytes": 424,
@@ -3876,9 +3892,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 288562,
+   "bytes": 288670,
    "path": "bin/web/nova-setup.js",
-   "sha256": "59f9186b4001c47b33e193acc4a22dbf4a170c987e67d727d0c127618d18a428"
+   "sha256": "4541323a94aaae30f80879d458befcc15d8095b79fbb76ddfe2a5111228f8473"
   },
   {
    "bytes": 41923,

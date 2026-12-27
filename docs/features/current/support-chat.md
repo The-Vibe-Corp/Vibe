@@ -12,6 +12,11 @@ conversation, size and scroll position when the user switches views.
 - The chat exists only while a global agent holds the reserved `vibe` role
   (`vibe_agents.vibe_agent_name()`). Without that agent the widget is hidden and
   the API reports `available: false`; no session is created.
+- The launcher follows changes to that role without a full page reload:
+  assigning or creating the central agent through the UI refreshes `/api/chat`
+  immediately, and the shell's five-second status poll reconciles changes made
+  in another tab. A refresh that finds the chat already available keeps its open
+  session and messages untouched.
 - The agent's configured model is used for the chat. A missing model is reported
   by the agent status but does not invent a model ID.
 
@@ -145,3 +150,6 @@ conversation, size and scroll position when the user switches views.
   the harness process, never into the session file.
 - `GH-307` runs the chat job inside the assistant sandbox and records its tool
   events and denials in the audit log.
+- `GH-342` refreshes the launcher availability while the dashboard stays open,
+  so a newly assigned or externally changed global Vibe agent shows the entry
+  point without a page reload.
