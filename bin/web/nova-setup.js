@@ -3440,6 +3440,9 @@ NV.views.setup = function setup(context, token) {
       vibeAgent = {ok: true, vibe_agent: answer.vibe_agent || {},
         models: Array.isArray(answer.models) ? answer.models
           : (vibeAgent && Array.isArray(vibeAgent.models) ? vibeAgent.models : [])};
+      if (typeof NV.refreshVibeAgentWarning === 'function') {
+        NV.refreshVibeAgentWarning();
+      }
       await syncOnce();
     } catch (error) {
       if (NV.stale(token) || (error && error.status === 403)) return;

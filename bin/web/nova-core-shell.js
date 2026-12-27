@@ -157,12 +157,20 @@ NV.refreshSandboxWarning = function () {
 /* GH-323: globale Warnung, solange kein zentraler Vibe-Agent definiert ist.
    Der Status kommt frisch aus /api/vibe_agent; Name entscheidet, nicht das
    Modell (ein definierter Agent ohne Modell wird in der Karte gewarnt). */
+var NV_VIBE_AGENT_NAME = null;
 NV.applyVibeAgentWarning = function (status) {
   var banner = document.querySelector('[data-nv-vibe-agent-warning]');
-  if (!banner) return;
   var name = status && typeof status === 'object'
     ? String(status.name || '').trim() : '';
-  banner.hidden = !!name;
+  if (banner) banner.hidden = !!name;
+  var changed = NV_VIBE_AGENT_NAME !== null && NV_VIBE_AGENT_NAME !== name;
+  NV_VIBE_AGENT_NAME = name;
+  /* GH-342: Der Chat-Launcher folgt dem zentralen Agenten auch ohne Reload. */
+  if (window.NV && NV.chat && typeof NV.chat.refresh === 'function') {
+    var recover = !!name && typeof NV.chat.available === 'function'
+      && !NV.chat.available();
+    if (changed || recover) NV.chat.refresh();
+  }
 };
 
 NV.refreshVibeAgentWarning = function () {

@@ -431,6 +431,31 @@ class ChatUiTest(unittest.TestCase):
                            if field.count() else "",
         }
 
+    def central_agent_current_text(self):
+        node = self.page.locator("[data-nv-central-agent-current]")
+        return (node.first.inner_text() or "").strip() if node.count() else ""
+
+    def set_central_agent_via_card(self, name):
+        """Wählt einen globalen Agenten im Auswahl-Control der Zentral-Karte aus.
+
+        Spiegel des Musters aus ``CentralVibeAgentTest`` in
+        ``test_agents_ui.py``: natives ``select`` direkt wählen, sonst das
+        Widget öffnen und die Option anklicken.
+        """
+        select = self.page.locator("[data-nv-central-agent-select]").first
+        select.wait_for(state="attached", timeout=20000)
+        if select.evaluate("(node) => node.tagName.toLowerCase()") == "select":
+            select.select_option(name)
+            return
+        select.click()
+        option = self.page.get_by_role("option", name=name, exact=True)
+        if option.count():
+            option.first.click()
+            return
+        self.page.locator(
+            "[data-nv-value='" + name + "'], [data-nv-option='" + name + "']"
+        ).first.click()
+
     def assert_no_page_errors(self):
         self.assertEqual(
             [], self.page_errors, "Die Oberfläche erzeugte JavaScript-Fehler")
@@ -461,6 +486,102 @@ class ChatUiTest(unittest.TestCase):
             self.page.locator("button[data-nv-chat-launcher]").is_visible(),
             "Ohne Vibe-Agenten darf der Launcher nicht sichtbar sein")
         self.assertEqual([], self.chat_sessions(), "Ohne Agent darf keine Sitzung entstehen")
+        self.assert_no_page_errors()
+
+    def test_launcher_appears_when_central_agent_is_assigned_without_reload(self):
+        """Vorbedingung: profiles.json enthält keine Rolle ``vibe``; der
+        globale Agent ``vibe-agent`` existiert als Datei.
+
+        Aktion: Startseite öffnen (Launcher verborgen), Fenster-Marker setzen,
+        ohne Neuladen nach ``#/agents`` navigieren und dort über die Karte für
+        den zentralen Vibe-Agenten ``vibe-agent`` wählen und mit
+        ``[data-nv-central-agent-save]`` speichern.
+
+        Erwartung: Die Karte zeigt ``vibe-agent`` als aktuellen zentralen
+        Agenten und ``profiles.json`` trägt die Rolle ``vibe``; der
+        Fenster-Marker überlebt (kein Reload) und der echte Launcher
+        ``button[data-nv-chat-launcher]`` wird ohne Reload sichtbar. Bisher
+        blieb er bis zu einem vollständigen Neuladen der Seite verborgen,
+        weil die Verfügbarkeit nur beim Laden des Chat-Moduls geprüft wurde.
+        """
+        self.write_profiles({})
+        self.boot()
+
+        root = self.chat_root()
+        root.wait_for(state="attached", timeout=CHAT_WAIT * 1000)
+        launcher = self.page.locator("button[data-nv-chat-launcher]")
+        self.assertFalse(
+            launcher.is_visible(),
+            "Ohne Vibe-Agenten darf der Launcher nicht sichtbar sein")
+
+        marker = self.page.evaluate(
+            "() => { window.__nvChatNoReloadMarker = 'marker-' + Date.now();"
+            " return window.__nvChatNoReloadMarker; }")
+
+        self.page.goto(self.base + "/#/agents")
+        self.page.locator("main#nv-main[data-nv-view='agents']").wait_for(
+            state="visible", timeout=25000)
+        card = self.page.locator("[data-nv-central-agent]").first
+        card.wait_for(state="visible", timeout=20000)
+
+        self.set_central_agent_via_card("vibe-agent")
+        self.page.locator("[data-nv-central-agent-save]").first.click()
+
+        self.wait_until(
+            lambda: "vibe-agent" in self.central_agent_current_text(),
+            message="Die Karte zeigt den gespeicherten zentralen Agenten nicht: "
+            + self.central_agent_current_text())
+        roles = json.loads(
+            (self.state / "profiles.json").read_text(encoding="utf-8")
+        ).get("rollen", {})
+        self.assertEqual("vibe", roles.get("vibe-agent"))
+        self.assertEqual(
+            marker, self.page.evaluate("() => window.__nvChatNoReloadMarker"),
+            "Die Seite wurde beim Zuweisen neu geladen")
+
+        self.wait_until(
+            launcher.is_visible,
+            timeout=30,
+            message="Der Launcher erscheint nicht, nachdem der zentrale "
+            "Vibe-Agent ohne Neuladen zugewiesen wurde")
+        self.assert_no_page_errors()
+
+    def test_launcher_appears_when_vibe_role_is_added_externally_without_reload(self):
+        """Vorbedingung: profiles.json enthält keine Rolle ``vibe``.
+
+        Aktion: Startseite öffnen (Launcher verborgen), Fenster-Marker setzen
+        und die Rolle ``vibe`` für ``vibe-agent`` direkt in ``profiles.json``
+        schreiben (keine UI-Aktion in diesem Fenster, z. B. Änderung in einem
+        anderen Tab oder extern).
+
+        Erwartung: Der Fenster-Marker überlebt (kein Reload) und der echte
+        Launcher ``button[data-nv-chat-launcher]`` wird ohne Reload sichtbar,
+        sobald die periodische Prüfung die neue Verfügbarkeit sieht.
+        """
+        self.write_profiles({})
+        self.boot()
+
+        root = self.chat_root()
+        root.wait_for(state="attached", timeout=CHAT_WAIT * 1000)
+        launcher = self.page.locator("button[data-nv-chat-launcher]")
+        self.assertFalse(
+            launcher.is_visible(),
+            "Ohne Vibe-Agenten darf der Launcher nicht sichtbar sein")
+
+        marker = self.page.evaluate(
+            "() => { window.__nvChatNoReloadMarker = 'marker-' + Date.now();"
+            " return window.__nvChatNoReloadMarker; }")
+
+        self.write_profiles({"vibe-agent": "vibe"})
+
+        self.wait_until(
+            launcher.is_visible,
+            timeout=30,
+            message="Der Launcher erscheint nicht, nachdem die Rolle ``vibe`` "
+            "extern gesetzt wurde")
+        self.assertEqual(
+            marker, self.page.evaluate("() => window.__nvChatNoReloadMarker"),
+            "Die Seite wurde beim externen Setzen neu geladen")
         self.assert_no_page_errors()
 
     def test_launcher_is_visible_with_a_vibe_agent_and_open_starts_a_session(self):
