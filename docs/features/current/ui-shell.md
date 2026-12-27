@@ -33,6 +33,13 @@ without a static sidebar.
   Security (sandbox), Development folder, and Finish (`GH-339`, `GH-341`). The
   former *First project* and *First work package* steps no longer exist; their
   forms and the optional project guide live in the Finish step.
+- The optional project guide marks its two optional steps (`entscheidungen`,
+  `offene_fragen`) as `(optional)` in the setup fields, in the assistant tab
+  (*Beschreibung*) headings, and in its step navigation; required steps carry
+  no suffix. The assistant progress line reports required and optional counts
+  separately (for example `1/6 required steps · 2 optional`) and its
+  Description tab notes that *Mit Agent entwerfen* (*Draft with agent*)
+  requires a configured model in OpenCode (`GH-417`).
 - The Vibe agent step follows OpenCode and is required. It reports `done` only
   when a global agent holds the `vibe` role and has a model. The panel orders
   name, model choice, and prompt, offers only usable models as buttons, keeps

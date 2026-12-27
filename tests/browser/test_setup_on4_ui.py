@@ -1143,6 +1143,45 @@ class FinishProjectOptionUITest(_GH292SetupBase):
                 self.assertTrue(
                     all(tag == "textarea" for tag in tags),
                     "Nicht alle Leitfaden-Felder sind Textareas: " + repr(tags))
+                # Die beiden optionalen Schritte bleiben als optional
+                # gekennzeichnet, der erste Pflichtschritt nicht.
+                label_entries = guide.evaluate(
+                    """guide => Array.from(guide.querySelectorAll(
+                          '[data-nv-project-guide-field]')).map(field => {
+                        const label = guide.querySelector(
+                          'label[for="' + field.id + '"]');
+                        return {
+                          id: field.getAttribute(
+                            'data-nv-project-guide-field'),
+                          label: label
+                            ? (label.innerText || label.textContent || '')
+                            : ''
+                        };
+                      })""")
+                label_by_id = {
+                    entry["id"]: entry["label"] for entry in label_entries}
+                self.assertEqual(
+                    set(self.GUIDE_STEP_IDS), set(label_by_id),
+                    "Die Leitfaden-Beschriftungen fehlen für Schritte: "
+                    + repr(sorted(label_by_id)))
+                for step_id in ("entscheidungen", "offene_fragen"):
+                    with self.subTest(step=step_id, language=language):
+                        self.assertIn(
+                            "(optional)", label_by_id[step_id].lower(),
+                            "Der optionale Schritt %s ist im "
+                            "Setup-Leitfaden nicht als optional "
+                            "gekennzeichnet (%s): %r"
+                            % (step_id, language, label_by_id[step_id]))
+                self.assertNotIn(
+                    "(optional)", label_by_id["ziel"].lower(),
+                    "Der Pflichtschritt ziel ist im Setup-Leitfaden "
+                    "fälschlich als optional gekennzeichnet (%s): %r"
+                    % (language, label_by_id["ziel"]))
+                self.assertIn(
+                    "optional",
+                    (guide.inner_text() or "").lower(),
+                    "Der Setup-Leitfaden erklärt die Optionalität nicht "
+                    "in " + language)
 
                 guide.locator("[data-nv-project-guide-save]").wait_for(
                     state="visible", timeout=20000)

@@ -3428,6 +3428,234 @@ class DescriptionTest(F33ProjectBrowserTest):
             message="Der Klick auf den Schritt-Knopf springt nicht zum Schritt")
         self.assert_clean_page()
 
+    def guide_panel_data(self, panel):
+        """Lese Fortschritt, Agenten-Hinweis und Schritt-Markierungen aus."""
+        return panel.evaluate(
+            """panel => ({
+              progress: (panel.querySelector(
+                'div[data-nv-guide-progress]') || {}).innerText || '',
+              hints: Array.from(panel.querySelectorAll(
+                'p[data-nv-guide-agent-hint]')).map(
+                node => node.innerText || node.textContent || ''),
+              sections: Array.from(panel.querySelectorAll(
+                'section[data-nv-guide-step-id]')).map(section => ({
+                  id: section.getAttribute('data-nv-guide-step-id'),
+                  optionalAttr: section.hasAttribute(
+                    'data-nv-guide-step-optional'),
+                  heading: section.querySelector('h4')
+                    ? section.querySelector('h4').innerText : ''
+                })),
+              navButtons: Array.from(panel.querySelectorAll(
+                'nav[data-nv-guide-nav] button[data-nv-guide-step]'))
+                .map(button => ({
+                  id: button.getAttribute('data-nv-guide-step'),
+                  optionalAttr: button.hasAttribute(
+                    'data-nv-guide-step-optional'),
+                  text: button.innerText || button.textContent || ''
+                }))
+            })""")
+
+    def test_optional_steps_are_marked_and_counted_in_description(self):
+        """Vorbedingung: Beschreibung geöffnet (Standardsprache EN),
+        ``ziel`` gefüllt, sechs Pflicht- und zwei optionale Schritte.
+
+        Erwartung: ``div[data-nv-guide-progress]`` nennt weiter
+        „1/6 required steps“, zusätzlich aber die zwei optionalen Schritte.
+        Nur ``entscheidungen`` und ``offene_fragen`` tragen am
+        ``section[data-nv-guide-step-id]`` und am Nav-Knopf
+        ``button[data-nv-guide-step]`` das Attribut
+        ``data-nv-guide-step-optional`` sowie „(optional)“ in Überschrift
+        (``h4``) und Knopftext; Pflichtschritte tragen beides nicht.
+        ``p[data-nv-guide-agent-hint]`` erklärt auf Englisch, dass
+        „Draft with agent“ ein Modell erfordert. Fehlerfall: die letzten
+        beiden Abschnitte wirken wie Pflichtschritte, die Zählung bleibt
+        bei „1/6“ ohne optionalen Anteil stehen oder der Hinweis fehlt.
+        """
+        panel = self.open_description()
+        panel.locator("div[data-nv-guide-progress]").wait_for(
+            state="visible", timeout=20000)
+        data = self.guide_panel_data(panel)
+        self.assertRegex(
+            data["progress"],
+            re.compile(
+                r"^1/6\s+(Pflichtschritte|required steps)\b.*?\b2\s+optional\b",
+                re.I | re.S),
+            "Der Fortschritt nennt nicht Pflicht- und optionale Schritte: "
+            + repr(data["progress"]))
+        self.assertEqual(
+            1, len(data["hints"]),
+            "Der Agenten-Hinweis p[data-nv-guide-agent-hint] fehlt oder "
+            "ist mehrfach vorhanden: " + repr(data["hints"]))
+        hint = panel.locator("p[data-nv-guide-agent-hint]")
+        self.assertTrue(
+            hint.first.is_visible(),
+            "Der Agenten-Hinweis ist nicht sichtbar")
+        self.assertRegex(
+            data["hints"][0], re.compile(r"draft with agent", re.I),
+            "Der Hinweis nennt nicht „Draft with agent“: "
+            + repr(data["hints"][0]))
+        self.assertRegex(
+            data["hints"][0], re.compile(r"\bmodel\b", re.I),
+            "Der Hinweis erklärt die Modellvoraussetzung nicht (EN): "
+            + repr(data["hints"][0]))
+        self.assertNotIn(
+            "Mit Agent entwerfen", data["hints"][0],
+            "Der Hinweis ist im EN-Modus nicht übersetzt: "
+            + repr(data["hints"][0]))
+        self.assertEqual(
+            8, len(data["sections"]),
+            "Es werden nicht acht Leitfaden-Abschnitte gezeigt: "
+            + repr([entry["id"] for entry in data["sections"]]))
+        self.assertEqual(
+            8, len(data["navButtons"]),
+            "Es werden nicht acht Schritt-Knöpfe in der Übersicht gezeigt: "
+            + repr([entry["id"] for entry in data["navButtons"]]))
+        optional_ids = {"entscheidungen", "offene_fragen"}
+        sections = {entry["id"]: entry for entry in data["sections"]}
+        nav_buttons = {entry["id"]: entry for entry in data["navButtons"]}
+        self.assertEqual(optional_ids | {
+            "ziel", "nutzer", "umfang", "nicht_umfang",
+            "umgebung", "qualitaet"}, set(sections),
+            "Die Schritt-IDs entsprechen nicht dem Leitfaden-Vertrag: "
+            + repr(sorted(sections)))
+        for step_id, section in sections.items():
+            with self.subTest(step=step_id):
+                is_optional = step_id in optional_ids
+                self.assertEqual(
+                    is_optional, section["optionalAttr"],
+                    "section[%s] trägt data-nv-guide-step-optional "
+                    "nicht (oder zu Unrecht): %r (optional erwartet: %s)"
+                    % (step_id, section, is_optional))
+                if is_optional:
+                    self.assertRegex(
+                        section["heading"],
+                        re.compile(r"\(optional\)\s*$", re.I),
+                        "Die Überschrift des optionalen Schritts %s ist "
+                        "nicht als optional gekennzeichnet: %r"
+                        % (step_id, section["heading"]))
+                else:
+                    self.assertNotIn(
+                        "(optional)", section["heading"].lower(),
+                        "Die Überschrift des Pflichtschritts %s ist "
+                        "fälschlich als optional gekennzeichnet: %r"
+                        % (step_id, section["heading"]))
+                nav_button = nav_buttons.get(step_id)
+                self.assertIsNotNone(
+                    nav_button, "Der Schritt-Knopf %s fehlt" % step_id)
+                self.assertEqual(
+                    is_optional, nav_button["optionalAttr"],
+                    "button[data-nv-guide-step='%s'] trägt "
+                    "data-nv-guide-step-optional nicht (oder zu Unrecht): "
+                    "%r (optional erwartet: %s)"
+                    % (step_id, nav_button, is_optional))
+                if is_optional:
+                    self.assertIn(
+                        "(optional)", nav_button["text"].lower(),
+                        "Der Schritt-Knopf %s ist nicht als optional "
+                        "gekennzeichnet: %r" % (step_id, nav_button["text"]))
+                else:
+                    self.assertNotIn(
+                        "(optional)", nav_button["text"].lower(),
+                        "Der Schritt-Knopf des Pflichtschritts %s ist "
+                        "fälschlich als optional gekennzeichnet: %r"
+                        % (step_id, nav_button["text"]))
+        self.assertRegex(
+            sections["entscheidungen"]["heading"],
+            re.compile(
+                r"^7\.\s+.*locked decisions.*\(optional\)\s*$", re.I),
+            "Die Überschrift des siebten Schritts nennt Titel und "
+            "Optional-Kennzeichnung nicht: "
+            + repr(sections["entscheidungen"]["heading"]))
+        self.assertRegex(
+            sections["offene_fragen"]["heading"],
+            re.compile(
+                r"^8\.\s+.*open questions.*\(optional\)\s*$", re.I),
+            "Die Überschrift des achten Schritts nennt Titel und "
+            "Optional-Kennzeichnung nicht: "
+            + repr(sections["offene_fragen"]["heading"]))
+        self.assertRegex(
+            sections["ziel"]["heading"], re.compile(r"^1\.\s+"),
+            "Die Überschrift des ersten Schritts hat keine Nummerierung: "
+            + repr(sections["ziel"]["heading"]))
+        self.assert_clean_page()
+
+    def test_description_marks_optional_steps_and_agent_hint_in_german(self):
+        """Vorbedingung: deutsche Sprache, Beschreibung geöffnet.
+
+        Erwartung: Der Fortschritt nennt „1/6 Pflichtschritte“ plus die
+        zwei optionalen Schritte; die Überschriften/Knöpfe der optionalen
+        Schritte tragen „(optional)“ (DE-Titel „Festgelegte
+        Entscheidungen“ / „Offene Fragen“), Pflichtschritte nicht;
+        ``p[data-nv-guide-agent-hint]`` erklärt auf Deutsch mit
+        „Mit Agent entwerfen“ und „Modell“. Fehlerfall: der Hinweis oder
+        die Kennzeichnung bleibt englisch oder fehlt ganz.
+        """
+        self.post_language("de")
+        panel = self.open_description()
+        panel.locator("div[data-nv-guide-progress]").wait_for(
+            state="visible", timeout=20000)
+        data = self.guide_panel_data(panel)
+        self.assertRegex(
+            data["progress"],
+            re.compile(
+                r"^1/6\s+Pflichtschritte\b.*?\b2\s+optional\b",
+                re.I | re.S),
+            "Der Fortschritt nennt nicht „1/6 Pflichtschritte · 2 "
+            "optional“: " + repr(data["progress"]))
+        self.assertEqual(
+            1, len(data["hints"]),
+            "Der Agenten-Hinweis p[data-nv-guide-agent-hint] fehlt oder "
+            "ist mehrfach vorhanden: " + repr(data["hints"]))
+        hint = panel.locator("p[data-nv-guide-agent-hint]")
+        self.assertTrue(
+            hint.first.is_visible(),
+            "Der Agenten-Hinweis ist nicht sichtbar")
+        self.assertIn(
+            "Mit Agent entwerfen", data["hints"][0],
+            "Der Hinweis nennt nicht „Mit Agent entwerfen“: "
+            + repr(data["hints"][0]))
+        self.assertRegex(
+            data["hints"][0], re.compile(r"Modell", re.I),
+            "Der Hinweis erklärt die Modellvoraussetzung nicht (DE): "
+            + repr(data["hints"][0]))
+        self.assertNotIn(
+            "Draft with agent", data["hints"][0],
+            "Der Hinweis ist im DE-Modus nicht übersetzt: "
+            + repr(data["hints"][0]))
+        sections = {entry["id"]: entry for entry in data["sections"]}
+        nav_buttons = {entry["id"]: entry for entry in data["navButtons"]}
+        self.assertRegex(
+            sections["entscheidungen"]["heading"],
+            re.compile(
+                r"^7\.\s+Festgelegte Entscheidungen \(optional\)\s*$", re.I),
+            "Die Überschrift des siebten Schritts ist nicht "
+            "„7. Festgelegte Entscheidungen (optional)“ (DE): "
+            + repr(sections["entscheidungen"]["heading"]))
+        self.assertRegex(
+            sections["offene_fragen"]["heading"],
+            re.compile(
+                r"^8\.\s+Offene Fragen \(optional\)\s*$", re.I),
+            "Die Überschrift des achten Schritts ist nicht "
+            "„8. Offene Fragen (optional)“ (DE): "
+            + repr(sections["offene_fragen"]["heading"]))
+        self.assertIn(
+            "(optional)",
+            nav_buttons["entscheidungen"]["text"].lower(),
+            "Der Schritt-Knopf „entscheidungen“ ist im DE-Modus nicht "
+            "als optional gekennzeichnet: "
+            + repr(nav_buttons["entscheidungen"]["text"]))
+        self.assertTrue(
+            nav_buttons["entscheidungen"]["optionalAttr"],
+            "Der Schritt-Knopf „entscheidungen“ trägt im DE-Modus kein "
+            "data-nv-guide-step-optional: "
+            + repr(nav_buttons["entscheidungen"]))
+        self.assertNotIn(
+            "(optional)", sections["ziel"]["heading"].lower(),
+            "Die Überschrift des Pflichtschritts „ziel“ ist im DE-Modus "
+            "fälschlich als optional gekennzeichnet: "
+            + repr(sections["ziel"]["heading"]))
+        self.assert_clean_page()
+
     def test_draft_button_is_secondary(self):
         """Vorbedingung: Beschreibung geöffnet.
 
