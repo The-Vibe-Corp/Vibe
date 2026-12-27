@@ -42,8 +42,42 @@ case "$1" in
     printf 'opencode v9.8.7\\n'
     exit 0 ;;
   auth)
-    # Leere Anmeldeliste: nach der Installation soll Zustand D folgen.
-    printf '[]\\n'
+    # GH-419: zustandsbehafteter Store als Zeilen
+    # <integrationID>|<credentialID>|<label> in $VIBE_FAKE_OC_BIN. Das
+    # Geheimnis wird aus dem stdin-JSON nie gespeichert oder ausgegeben;
+    # die Feldnamen werden einzeln herausgesucht. "import" ohne --help
+    # liest das JSON von stdin, "--help" meldet die belegte Fundstelle.
+    STORE="${VIBE_FAKE_OC_BIN:-.}/opencode.store.tsv"
+    if [ "$2" = "import" ]; then
+      case " $* " in
+        *" --help "*)
+          printf 'import credentials exported by auth export\\n'
+          exit 0 ;;
+      esac
+      data=$(cat)
+      printf 'import\\n' >> "${VIBE_FAKE_OC_BIN:-.}/opencode.import.log"
+      integ=$(printf '%s' "$data" | sed -n 's/.*"integrationID"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' | head -n 1)
+      cred=$(printf '%s' "$data" | sed -n 's/.*"id"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' | head -n 1)
+      label=$(printf '%s' "$data" | sed -n 's/.*"label"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' | head -n 1)
+      if [ -n "$integ" ] && [ -n "$cred" ] && ! grep -q "^$integ|$cred|" "$STORE" 2>/dev/null; then
+        printf '%s|%s|%s\\n' "$integ" "$cred" "${label:-vibe}" >> "$STORE"
+      fi
+      printf 'imported\\n'
+      exit 0
+    fi
+    if [ "$2" = "logout" ]; then
+      if [ -f "$STORE" ]; then
+        grep -v "^$4|$5|" "$STORE" > "$STORE.tmp" || true
+        mv "$STORE.tmp" "$STORE"
+      fi
+      printf 'removed\\n'
+      exit 0
+    fi
+    if [ ! -s "$STORE" ]; then
+      printf '[]\\n'
+      exit 0
+    fi
+    awk -F'|' 'BEGIN { printf "[" } { printf "%s{\\"id\\":\\"%s\\",\\"name\\":\\"%s\\",\\"connections\\":[{\\"type\\":\\"credential\\",\\"id\\":\\"%s\\",\\"label\\":\\"%s\\",\\"method\\":\\"key\\"}]}", (NR > 1 ? "," : ""), $1, $1, $2, $3 } END { print "]" }' "$STORE"
     exit 0 ;;
   models)
     printf 'opencode/free-test\\n'
@@ -229,6 +263,8 @@ class OpencodeApiTest(unittest.TestCase):
         (self.fakebin / "npm.argv.log").unlink(missing_ok=True)
         (self.fakebin / "opencode.run-auth-error").unlink(missing_ok=True)
         (self.fakebin / "opencode.run-network-error").unlink(missing_ok=True)
+        (self.fakebin / "opencode.store.tsv").unlink(missing_ok=True)
+        (self.fakebin / "opencode.import.log").unlink(missing_ok=True)
         (self.data / "setup.json").unlink(missing_ok=True)
         (self.toolchain / "keys.json").unlink(missing_ok=True)
         (self.toolchain / "teams.json").unlink(missing_ok=True)
@@ -366,6 +402,11 @@ class OpencodeApiTest(unittest.TestCase):
         self.assertEqual("add_key", answer["action"])
         self.assertIs(True, answer.get("refresh"),
                       "Die Antwort muss den Nachladeauftrag tragen")
+        # GH-419: add_key registriert den Schlüssel im OpenCode-Store und
+        # meldet das Ergebnis; ein Fehlschlag wäre hier sichtbar statt
+        # still "Verbunden" zu zeigen.
+        self.assertEqual({"ok": True}, {"ok": answer.get("sync", {}).get("ok")},
+                         "add_key meldet kein erfolgreiches sync: " + body)
         self.assertNotIn("state", answer)
         self.assertNotIn("models", answer)
         self.assertNotIn(FAKE_SECRET, body)
@@ -569,7 +610,14 @@ class OpencodeApiTest(unittest.TestCase):
         self.assertNotIn("state", answer)
         self.assertNotIn("models", answer)
         self.assertIn("coder", answer.get("updated") or [])
+        self.assertIn("tester", answer.get("updated") or [])
         self.assertIn("reviewer", answer.get("updated") or [])
+        self.assertIn(
+            "deviating_agents", answer,
+            "Die Antwort muss abweichende Agenten gesondert unter "
+            "``deviating_agents`` melden: " + repr(sorted(answer)),
+        )
+        self.assertIsInstance(answer["deviating_agents"], list)
 
         data = self.get_state()
         self.assertEqual("F", data["state"], json.dumps(data, ensure_ascii=False))
@@ -787,6 +835,122 @@ class OpencodeApiTest(unittest.TestCase):
         self.assertEqual("D", after["state"], json.dumps(after, ensure_ascii=False))
         self.assertTrue(after["opencode"]["installed"])
         self.assertEqual(FAKE_VERSION, after["opencode"]["version"])
+
+    def test_pinned_version_installs_global_and_local_with_the_tested_spec(self):
+        """Vorbedingung: OpenCode fehlt, npm-Attrappe im PATH.
+
+        Aktion: ``install`` mit ``version="2.1.4"`` (die getestete Version),
+        danach ``install_local`` mit derselben Version. Erwartung: beide
+        Läufe protokollieren die gepinnte Spezifikation
+        ``@opencode/cli@2.1.4``; der lokale Lauf trägt zusätzlich
+        ``--prefix`` auf das expandierte ``$HOME/.local`` und läuft auch,
+        obwohl nach dem globalen Lauf bereits ein Programm im PATH liegt
+        (der Downgrade-Pfad darf nicht als „bereits installiert“ enden).
+        Fehlerfall: die Version wird ignoriert, die lokale Variante pinnt
+        nicht oder der zweite Lauf startet npm gar nicht.
+        """
+        status, body = self.request(
+            "POST", "/api/setup/opencode",
+            {"action": "install", "consent": True, "version": "2.1.4"},
+        )
+        self.assertEqual(200, status, body)
+        self.assertTrue(json.loads(body)["ok"], body)
+        self.assertTrue((self.fakebin / "opencode").exists(), body)
+
+        status, body = self.request(
+            "POST", "/api/setup/opencode",
+            {"action": "install_local", "consent": True, "version": "2.1.4"},
+        )
+        self.assertEqual(200, status, body)
+        self.assertTrue(json.loads(body)["ok"], body)
+
+        argv_log = (self.fakebin / "npm.argv.log").read_text(encoding="utf-8")
+        lines = [line.split() for line in argv_log.strip().splitlines()]
+        pinned = [line for line in lines if "@opencode/cli@2.1.4" in line]
+        self.assertGreaterEqual(
+            len(pinned), 2,
+            "Globale und lokale gepinnte Installation fehlen: " + argv_log)
+        prefixed = [line for line in pinned if "--prefix" in line]
+        self.assertTrue(
+            prefixed,
+            "Kein gepinnter Lauf mit --prefix (lokal): " + argv_log)
+        local_call = prefixed[-1]
+        self.assertEqual(
+            str(self.home / ".local"),
+            local_call[local_call.index("--prefix") + 1], argv_log)
+
+    def test_local_install_flag_reflects_the_binary_location(self):
+        """Vorbedingung: Server-HOME und PATH-Attrappe wie im übrigen Fall.
+
+        Aktion/Erwartung in drei Dateilagen, jeweils per GET geprüft:
+        (1) Binary nur unter ``<HOME>/.local/bin`` → ``local_install`` ist
+        ``true`` (die UI-Aktion „getestete Version installieren“ muss
+        dann lokal installieren); (2) Binary nur in der PATH-Attrappe →
+        ``false``; (3) kein Binary → ``false`` bei Zustand A. Die
+        übrigen Payload-Felder (``tested_version`` u. a.) bleiben
+        unverändert. Fehlerfall: die UI kennt den Installationsort nicht
+        und pinnt die getestete Version wirkungslos global.
+        """
+        local_bin = self.home / ".local" / "bin" / "opencode"
+        local_bin.parent.mkdir(parents=True, exist_ok=True)
+        _write_fake(local_bin, self.template.read_text(encoding="utf-8"))
+
+        def cleanup_local():
+            local_bin.unlink(missing_ok=True)
+
+        self.addCleanup(cleanup_local)
+        data = self.get_state()
+        self.assertTrue(data["opencode"]["installed"], json.dumps(data))
+        self.assertIs(True, data["opencode"].get("local_install"))
+        self.assertEqual("2.1.4", data["opencode"]["tested_version"])
+
+        # Ort wechseln: PATH-Attrappe statt lokaler Datei.
+        cleanup_local()
+        self.make_ready()
+        data = self.get_state()
+        self.assertTrue(data["opencode"]["installed"], json.dumps(data))
+        self.assertIs(False, data["opencode"].get("local_install"))
+        self.assertEqual("2.1.4", data["opencode"]["tested_version"])
+
+        # Kein Binary an irgendeinem Ort.
+        (self.fakebin / "opencode").unlink(missing_ok=True)
+        data = self.get_state()
+        self.assertEqual("A", data["state"], json.dumps(data, ensure_ascii=False))
+        self.assertFalse(data["opencode"]["installed"])
+        self.assertIs(False, data["opencode"].get("local_install"))
+
+    def test_invalid_version_is_rejected_before_any_installer_run(self):
+        """Vorbedingung: OpenCode fehlt, npm-Attrappe im PATH.
+
+        Aktion: ``install`` und ``install_local`` mit je einer fehlerhaften
+        ``version`` (u. a. ``latest``, Injektion, ``v``-Präfix).
+        Erwartung: HTTP 400 mit Code ``invalid_version``, npm läuft nicht
+        (kein argv-Log) und es entsteht kein Programm; das folgende GET
+        bleibt in Zustand A. Fehlerfall: die Angabe erreicht die
+        npm-Spezifikation ungeprüft oder wird still ignoriert.
+        """
+        for action_name in ("install", "install_local"):
+            for version in ("latest", "v2.1.4", "2.1.4; rm -rf /",
+                            "2.1.4 --prefix /tmp/evil"):
+                with self.subTest(action=action_name, version=version):
+                    status, body = self.request(
+                        "POST", "/api/setup/opencode",
+                        {"action": action_name, "consent": True,
+                         "version": version},
+                    )
+                    self.assertEqual(400, status, body)
+                    self.assertEqual(
+                        "invalid_version", self.error(body)["code"], body)
+                    self.assertFalse(
+                        (self.fakebin / "npm.argv.log").exists(),
+                        "npm lief trotz ungültiger Version: " + body)
+                    self.assertFalse(
+                        (self.fakebin / "opencode").exists(),
+                        "Trotz abgelehnter Version liegt ein Programm da")
+
+        after = self.get_state()
+        self.assertEqual("A", after["state"], json.dumps(after, ensure_ascii=False))
+        self.assertFalse(after["opencode"]["installed"])
 
 
 if __name__ == "__main__":

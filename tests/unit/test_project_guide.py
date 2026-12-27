@@ -28,6 +28,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.unit import env_support
+from tests.unit import runner_support as support
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = REPO / "bin"
@@ -344,6 +345,301 @@ class ProjectGuideModelTest(unittest.TestCase):
         # Nur AGENTS.md braucht eine Vorlage; README.md wird direkt erzeugt.
         self.assertEqual(result["files_without_template"], ["AGENTS.md"])
         self.assertFalse(self.project.joinpath("TICKETS.md").exists())
+
+
+class ProjectGuideCommitTest(unittest.TestCase):
+    """Neue Assistenten-Dokumente werden beim Anlegen committet."""
+
+    COMMIT_MESSAGE = (
+        "chore: Projektassistent-Dokumente (README.md, SPEC.md) übernehmen"
+    )
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.project = make_project(self.root)
+        support.init_repo(self.project)
+        support.commit_all(self.project, "Ausgangsstand")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def answers(self):
+        return {
+            "ziel": "Eine lokale Entwicklungszentrale für KI-Projekte.",
+            "nutzer": "Entwicklerinnen und Entwickler am Arbeitsplatz.",
+            "umfang": "- Projekte verwalten\n- Agenten starten",
+            "nicht_umfang": "- Öffentlicher Remotezugriff",
+            "umgebung": "Linux, Distrobox-Container, Python 3",
+            "qualitaet": "Automatisierte Tests und ein dokumentierter Review.",
+        }
+
+    def head(self):
+        return support.git(self.project, "rev-parse", "HEAD").stdout.strip()
+
+    def subject(self):
+        return support.git(
+            self.project, "log", "-1", "--pretty=%s"
+        ).stdout.strip()
+
+    def commit_files(self):
+        output = support.git(
+            self.project, "show", "--pretty=format:", "--name-only", "HEAD"
+        ).stdout
+        return sorted(line for line in output.splitlines() if line.strip())
+
+    def test_apply_commits_new_readme_and_spec_with_exact_message(self):
+        guide.apply(
+            self.project,
+            self.answers(),
+            name="proj",
+            templates_dir=REPO / "templates",
+        )
+
+        self.assertEqual(self.subject(), self.COMMIT_MESSAGE)
+        self.assertEqual(self.commit_files(), ["README.md", "SPEC.md"])
+        # AGENTS.md stammt aus der Vorlage, gehört aber nicht zu den beiden
+        # committeten Assistenten-Dokumenten.
+        self.assertTrue(self.project.joinpath("AGENTS.md").is_file())
+        status = support.git(
+            self.project, "status", "--porcelain"
+        ).stdout.splitlines()
+        self.assertIn("?? AGENTS.md", status)
+        self.assertNotIn("README.md", "\n".join(status))
+        self.assertNotIn("SPEC.md", "\n".join(status))
+
+    def test_apply_commits_only_created_spec_when_readme_preexists(self):
+        readme = self.project / "README.md"
+        readme.write_text("Meine eigene README\n", encoding="utf-8")
+
+        guide.apply(
+            self.project,
+            self.answers(),
+            name="proj",
+            templates_dir=REPO / "templates",
+        )
+
+        self.assertEqual(
+            self.subject(),
+            "chore: Projektassistent-Dokumente (SPEC.md) übernehmen",
+        )
+        self.assertEqual(self.commit_files(), ["SPEC.md"])
+        self.assertEqual(readme.read_text(encoding="utf-8"), "Meine eigene README\n")
+        self.assertNotEqual(
+            support.git(self.project, "cat-file", "-e", "HEAD:README.md").returncode,
+            0,
+        )
+        self.assertIn(
+            "?? README.md",
+            support.git(self.project, "status", "--porcelain").stdout.splitlines(),
+        )
+
+    def test_apply_leaves_preexisting_spec_uncommitted_when_readme_is_new(self):
+        spec = self.project / "SPEC.md"
+        spec.write_text("# proj\n\n", encoding="utf-8")
+        support.commit_all(self.project, "Bestehende SPEC")
+        before_spec = support.git(
+            self.project, "show", "HEAD:SPEC.md"
+        ).stdout
+
+        guide.apply(
+            self.project,
+            self.answers(),
+            name="proj",
+            templates_dir=REPO / "templates",
+        )
+
+        self.assertEqual(
+            self.subject(),
+            "chore: Projektassistent-Dokumente (README.md) übernehmen",
+        )
+        self.assertEqual(self.commit_files(), ["README.md"])
+        self.assertIn("Product goal", spec.read_text(encoding="utf-8"))
+        self.assertEqual(
+            support.git(self.project, "show", "HEAD:SPEC.md").stdout,
+            before_spec,
+        )
+        self.assertIn(
+            " M SPEC.md",
+            support.git(self.project, "status", "--porcelain").stdout.splitlines(),
+        )
+
+    def test_apply_without_new_documents_creates_no_commit(self):
+        (self.project / "README.md").write_text(
+            "Meine eigene README\n", encoding="utf-8"
+        )
+        (self.project / "SPEC.md").write_text(
+            "# proj\n\n## Product goal\n\nAltes Ziel.\n", encoding="utf-8"
+        )
+        support.commit_all(self.project, "Bestehende Dokumente")
+        before = self.head()
+
+        guide.apply(
+            self.project,
+            {"ziel": "Neues Ziel."},
+            replace=["ziel"],
+            name="proj",
+            templates_dir=REPO / "templates",
+        )
+
+        self.assertEqual(self.head(), before)
+        self.assertEqual(self.subject(), "Bestehende Dokumente")
+
+    def test_apply_commit_excludes_unrelated_dirty_and_staged_files(self):
+        notes = self.project / "notiz.txt"
+        notes.write_text("alt\n", encoding="utf-8")
+        support.commit_all(self.project, "Notiz")
+        notes.write_text("neu\n", encoding="utf-8")
+        support.git(self.project, "add", "notiz.txt")
+        (self.project / "unfertig.txt").write_text("x\n", encoding="utf-8")
+
+        guide.apply(
+            self.project,
+            self.answers(),
+            name="proj",
+            templates_dir=REPO / "templates",
+        )
+
+        self.assertEqual(self.subject(), self.COMMIT_MESSAGE)
+        self.assertEqual(self.commit_files(), ["README.md", "SPEC.md"])
+        self.assertEqual(
+            support.git(self.project, "show", "HEAD:notiz.txt").stdout, "alt\n"
+        )
+        self.assertEqual(
+            sorted(
+                support.git(
+                    self.project, "diff", "--cached", "--name-only"
+                ).stdout.splitlines()
+            ),
+            ["notiz.txt"],
+        )
+        self.assertNotEqual(
+            support.git(
+                self.project, "cat-file", "-e", "HEAD:unfertig.txt"
+            ).returncode,
+            0,
+        )
+        self.assertIn(
+            "?? unfertig.txt",
+            support.git(self.project, "status", "--porcelain").stdout.splitlines(),
+        )
+
+    def test_draft_apply_commits_new_documents_and_not_the_draft(self):
+        draft = guide.draft_path(self.project, "umfang")
+        draft.parent.mkdir(parents=True, exist_ok=True)
+        draft.write_text(
+            "## Functional scope\n\n- Projekte verwalten\n", encoding="utf-8"
+        )
+
+        result = guide.draft_apply(
+            self.project,
+            "umfang",
+            name="proj",
+            templates_dir=REPO / "templates",
+        )
+
+        self.assertEqual(self.subject(), self.COMMIT_MESSAGE)
+        self.assertEqual(self.commit_files(), ["README.md", "SPEC.md"])
+        self.assertFalse(draft.exists())
+        self.assertIn("umfang", result["sections_written"])
+        self.assertNotIn(".vibe/guide/umfang.md", self.commit_files())
+
+    def test_commit_failure_keeps_apply_successful_and_files_written(self):
+        before = self.head()
+        lock = self.project / ".git" / "index.lock"
+        lock.write_text("blockiert\n", encoding="utf-8")
+        try:
+            result = guide.apply(
+                self.project,
+                self.answers(),
+                name="proj",
+                templates_dir=REPO / "templates",
+            )
+        finally:
+            lock.unlink(missing_ok=True)
+
+        self.assertIn("README.md", result["files_created"])
+        self.assertIn("SPEC.md", result["files_created"])
+        self.assertTrue((self.project / "README.md").is_file())
+        self.assertTrue((self.project / "SPEC.md").is_file())
+        self.assertEqual(self.head(), before)
+
+    def test_commit_failure_after_add_unstages_created_documents(self):
+        before = self.head()
+        self.block_commits()
+
+        result = guide.apply(
+            self.project,
+            self.answers(),
+            name="proj",
+            templates_dir=REPO / "templates",
+        )
+
+        self.assertIn("README.md", result["files_created"])
+        self.assertIn("SPEC.md", result["files_created"])
+        self.assertEqual(self.head(), before)
+        self.assertTrue((self.project / "README.md").is_file())
+        self.assertTrue((self.project / "SPEC.md").is_file())
+        status = support.git(
+            self.project, "status", "--porcelain"
+        ).stdout.splitlines()
+        self.assertIn("?? README.md", status)
+        self.assertIn("?? SPEC.md", status)
+        self.assertEqual(
+            support.git(
+                self.project, "diff", "--cached", "--name-only"
+            ).stdout.strip(),
+            "",
+        )
+
+    def test_commit_failure_after_add_in_unborn_repository_unstages_created_documents(self):
+        project = make_project(self.root, name="ohne-commit")
+        support.init_repo(project)
+        self.block_commits(project)
+
+        result = guide.apply(
+            project,
+            self.answers(),
+            name="ohne-commit",
+            templates_dir=REPO / "templates",
+        )
+
+        self.assertIn("README.md", result["files_created"])
+        self.assertIn("SPEC.md", result["files_created"])
+        self.assertTrue((project / "README.md").is_file())
+        self.assertTrue((project / "SPEC.md").is_file())
+        self.assertNotEqual(
+            support.git(project, "rev-parse", "--verify", "HEAD").returncode, 0
+        )
+        status = support.git(project, "status", "--porcelain").stdout.splitlines()
+        self.assertIn("?? README.md", status)
+        self.assertIn("?? SPEC.md", status)
+        self.assertEqual(
+            support.git(project, "diff", "--cached", "--name-only").stdout.strip(),
+            "",
+        )
+
+    def block_commits(self, project=None):
+        """Lässt jeden Commit scheitern, ohne ``git add`` zu behindern."""
+        project = self.project if project is None else project
+        hook = project / ".git" / "hooks" / "pre-commit"
+        hook.parent.mkdir(parents=True, exist_ok=True)
+        hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        hook.chmod(0o755)
+
+    def test_apply_without_git_repository_does_not_create_repository(self):
+        project = make_project(self.root, name="ohne-git")
+
+        result = guide.apply(
+            project,
+            self.answers(),
+            name="ohne-git",
+            templates_dir=REPO / "templates",
+        )
+
+        self.assertIn("README.md", result["files_created"])
+        self.assertIn("SPEC.md", result["files_created"])
+        self.assertFalse((project / ".git").exists())
 
 
 class ProjectGuideAgentTest(unittest.TestCase):

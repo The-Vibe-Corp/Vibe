@@ -3005,6 +3005,19 @@ html[data-animations="on"] .nv-chat-panel {
   font-size: 0.75rem;
   font-weight: 600;
 }
+/* GH-420: Anbieter-Prüf-Badge und Modell-Prüfstatus nach Ergebnis färben. */
+.nv-opencode-provider-check[data-result="ok"],
+.nv-opencode-model-check-status[data-result="ok"] {
+  color: var(--nv-ok-text);
+}
+.nv-opencode-provider-check[data-result="failed"],
+.nv-opencode-model-check-status[data-result="failed"] {
+  color: var(--nv-error-text);
+}
+.nv-opencode-provider-check[data-result="unchecked"],
+.nv-opencode-model-check-status[data-result="unchecked"] {
+  color: var(--nv-muted);
+}
 .nv-opencode-provider-empty { cursor: default; border-style: dashed; }
 .nv-opencode-provider-catalog {
   display: flex;
