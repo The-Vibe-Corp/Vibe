@@ -1,6 +1,23 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-417",
+   "dateien": [
+    "bin/web/nova-project-status.js",
+    "docs/features/current/projects.md",
+    "docs/features/current/ui-shell.md",
+    "docs/handbuch.md",
+    "docs/features/GH-417.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "tests/browser/test_project_ui.py",
+    "tests/browser/test_setup_on4_ui.py",
+    "tests/unit/test_ui_language_consistency.py"
+   ],
+   "datum": "2026-12-27",
+   "grund": "GH-417 (Projektleitfaden: optionale Schritte kennzeichnen und zaehlen): bin/web/nova-project-status.js haengt an optionale Schritte (step.required === false) und deren Ueberschrift sowie Navigationsknopf '(optional)' an, setzt data-nv-guide-step-optional auf section und Knopf und ergaenzt den Fortschritt bei vorhandenen optionalen Schritten um ' · N optional' (DE/EN, weiterhin ab '1/6 Pflichtschritte' bzw. '1/6 required steps'); im Register Beschreibung erklaert genau ein sichtbarer Absatz data-nv-guide-agent-hint, dass Mit Agent entwerfen ein eingerichtetes Modell in OpenCode erfordert (DE/EN im VIBE_I18N.extend-Block). Setup-Leitfaden bleibt unveraendert, da optionale Felder bereits gekennzeichnet sind. Doku in projects.md, ui-shell.md, handbuch.md und GH-417.md ergaenzt; Groesse und SHA-256 der geaenderten Programmdatei aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-397",
    "dateien": [
     "src/vibe/vibe_verify_scripts.py",
@@ -4157,9 +4174,9 @@
    "sha256": "014967e1fa85cb0b430a0bce36aef363003ea4c672c6c0fad4d33e730a38c8ea"
   },
   {
-   "bytes": 42089,
+   "bytes": 43557,
    "path": "bin/web/nova-project-status.js",
-   "sha256": "49937c464b40cab0b5bcf0a0274146123529f578ce3f4838d418385bc438b6cf"
+   "sha256": "a129fccb3f2999dae470ac7f0331b5ed5d337445b5d3a0aaf80f93eb905eba3f"
   },
   {
    "bytes": 31347,

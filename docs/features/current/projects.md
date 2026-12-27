@@ -121,6 +121,13 @@ newly created documents are staged, pre-existing files and other dirty files
 stay untouched, and a missing repository or failed commit does not fail the
 assistant. Drafts are only applied on an explicit action.
 
+In the assistant tab (*Beschreibung*), optional steps (`entscheidungen`,
+`offene_fragen`) are marked `(optional)` in the heading and step overview and
+carry `data-nv-guide-step-optional`; required steps have no suffix. The
+progress line counts required steps and names optional steps separately (for
+example `1/6 required steps · 2 optional`), and a note explains that *Mit
+Agent entwerfen* requires a configured model in OpenCode (`GH-417`).
+
 The project detail view has five tabs: overview, work, output, assistant
 (labelled "Beschreibung"), and settings (`bin/web/nova-project.js`).
 

@@ -2056,12 +2056,15 @@ class ProjectGuideLanguageTest(UiLanguageConsistencyBase):
         """Precondition: backend step titles (title field of guide state).
         Action: render titles as the two frontends do -- project assistant
         (``nvpGuideTitle``: Produktziel -> ``tr('Projektziel')``, else
-        ``tr(raw)``) and setup guide (``projectGuideTitle``: ``tr(raw)``
-        plus ``{{title}} (optional)`` for optional steps) -- in both
-        languages. Expected: no foreign markers; the optional steps carry
-        the ``(optional)`` suffix in the setup rendering.
+        ``tr(raw)``, plus the ``(optional)`` suffix for optional steps in
+        heading and nav button) and setup guide (``projectGuideTitle``:
+        ``tr(raw)`` plus ``{{title}} (optional)`` for optional steps) --
+        in both languages. Expected: no foreign markers; the optional
+        steps carry the ``(optional)`` suffix in both renderings, the
+        required steps in neither.
         Failure: German titles (or the English \"Decisions Locked\") leak
-        into the other language's guide.
+        into the other language's guide, or an optional step reads like a
+        required one.
         """
         self.assertIn("tr(raw)", self.status_text)
         self.assertIn("tr(raw)", self.setup_text)
@@ -2079,6 +2082,11 @@ class ProjectGuideLanguageTest(UiLanguageConsistencyBase):
                     assistant_title = _tr(lang, "Projektziel")
                 else:
                     assistant_title = _tr(lang, raw)
+                if step.get("required") is False:
+                    assistant_title = "%s (optional)" % assistant_title
+                    self.assertIn("(optional)", assistant_title)
+                else:
+                    self.assertNotIn("(optional)", assistant_title)
                 self.assert_language(
                     lang, "guide title (assistant) %s" % step.get("id"),
                     assistant_title)
