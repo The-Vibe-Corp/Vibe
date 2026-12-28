@@ -1381,6 +1381,68 @@ class PrioritizationRulesTest(AP22WorkBrowserTest):
         self.assert_no_document_reload()
         self.assert_clean_page()
 
+    def test_run_state_change_without_running_toggle_rerenders_the_work_view(self):
+        """Ein Zustandswechsel failed → finished löst trotz running=false neu aus.
+
+        Vorbedingung: AP1 steht als ``in-progress`` im Store, der Lauf ist
+        nicht aktiv und ``/api/run-state`` meldet ``state: failed``. Aktion:
+        Der Laufzustand wechselt auf ``finished`` (``running`` bleibt false);
+        gleichzeitig setzt der Läufer AP1 im Store auf ``open``. Erwartung:
+        Die Arbeitsansicht rendert neu: AP1 trägt kein Läufer-Badge mehr und
+        steht in der Ready-Spalte; das Dokument wird nicht vollständig neu
+        geladen. Fehlerfall: Die Karte bleibt bis zu einem manuellen Reload
+        als Läufer stehen.
+        """
+        status = {"running": False, "state": "failed"}
+        self.page.route(
+            "**/api/run-state*",
+            lambda route: route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps({"running": status["running"],
+                                 "state": status["state"],
+                                 "pause_after": False})))
+        self.write_store([
+            ticket("AP1", "Vom Fehlschlag betroffen", state="in-progress"),
+            ticket("AP2", "Bleibt bereit"),
+        ])
+        self.open_work()
+        self.page.locator("div[data-nv-board]").first.wait_for(
+            state="visible", timeout=20000)
+        card = self.card("AP1")
+        self.assertEqual(
+            1, card.locator("[data-nv-running-badge]").count(),
+            "Vorbedingung: AP1 steht nicht als Läufer-Karte im Board")
+        self.assertEqual(
+            1, self.page.locator(
+                "article[data-nv-col='running'] "
+                "article[data-nv-ticket='AP1']").count(),
+            "Vorbedingung: AP1 steht anfangs nicht in der Läufer-Spalte")
+        self.set_sync_marker()
+
+        status["state"] = "finished"
+        self.write_store([
+            ticket("AP1", "Vom Fehlschlag betroffen", state="open"),
+            ticket("AP2", "Bleibt bereit"),
+        ])
+        self.assertEqual("open", self.records()["AP1"]["state"],
+                         "Der externe Zustandswechsel wurde nicht in den "
+                         "Store geschrieben")
+
+        self.wait_until(
+            lambda: self.card("AP1").locator(
+                "[data-nv-running-badge]").count() == 0,
+            timeout=18,
+            message=("Die Karte blieb nach dem Laufzustandswechsel "
+                     "failed→finished mit Läufer-Badge stehen — die Ansicht "
+                     "wurde trotz running=false nicht neu gerendert"))
+        self.assertEqual(
+            1, self.page.locator(
+                "article[data-nv-col='ready'] "
+                "article[data-nv-ticket='AP1']").count(),
+            "AP1 steht nach dem Zustandswechsel nicht in der Ready-Spalte")
+        self.assert_no_document_reload()
+        self.assert_clean_page()
+
     # ------------------------------------------- 2. Entwürfe ohne Priorität
     def test_draft_card_is_draggable_without_priority_ui(self):
         """Ein Entwurf ist verschiebbar, trägt aber keine Priorisierung.

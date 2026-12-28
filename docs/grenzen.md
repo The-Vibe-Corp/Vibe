@@ -17,8 +17,10 @@ Alles hier Genannte ist bewusst nicht zugesagt, bis ein Ticket es ändert.
   Agenten gemeldet, nicht als Fehler. Abweichungen durch spätere manuelle
   Agentenänderungen werden nicht angezeigt. V-012 ist in `TICKETS.md` offen.
 - Die Oberfläche ist deutschsprachig; weitere Sprachen sind nicht umgesetzt.
-- Ein öffentlicher oder entfernter Zugriff auf das Dashboard ist nicht
-  vorgesehen. Es gibt keinen Mehrbenutzerbetrieb und keine Cloud-Synchronisation.
+- Ein öffentlicher Zugriff auf das Dashboard aus dem Internet ist nicht
+  vorgesehen; vom eigenen Rechner greifst du über eine SSH-Portweiterleitung
+  zu, siehe `README.md` und `handbuch.md`. Es gibt keinen Mehrbenutzerbetrieb
+  und keine Cloud-Synchronisation.
 
 ## opencode-Abhängigkeit
 

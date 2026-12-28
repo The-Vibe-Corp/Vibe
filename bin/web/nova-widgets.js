@@ -575,9 +575,17 @@ NV.questionCard = function (question, opts) {
 
   if (options.length) {
     var choices = el('div', {class: 'nv-question-options'});
+    var defaultOption = typeof q.default_option === 'number'
+      && q.default_option % 1 === 0 ? q.default_option : -1;
     options.forEach(function (label, index) {
-      var button = el('button', {class: 'nv-btn nv-ghost', type: 'button',
-        'data-nv-answer': String(index + 1)}, bt(String(label)));
+      var isDefault = index === defaultOption;
+      var attrs = {class: isDefault ? 'nv-btn nv-primary' : 'nv-btn nv-ghost',
+        type: 'button', 'data-nv-answer': String(index + 1)};
+      if (isDefault) {
+        attrs['data-nv-default-option'] = '';
+        attrs['aria-current'] = 'true';
+      }
+      var button = el('button', attrs, bt(String(label)));
       // Der Hook ist 1-basiert, das Backend erwartet den 0-basierten Index.
       button.addEventListener('click', function () { send({option: index}); });
       controls.push(button);
@@ -673,6 +681,7 @@ var editViewSidebar = editView ? NV.sidebar.attach({
   panel: editView,
   scrim: editScrim,
   bodyAttribute: 'data-nv-editview-open',
+  modal: true,
   fill: function (opts) {
     nvSetEditViewMarker(opts.marker || null);
     nvWidgetFill(editView.querySelector('[data-nv-editview-title]'), opts.title);
@@ -748,7 +757,7 @@ NV.confirmView = function (options) {
   NV.context.open({title: opts.title || tr('Bestätigung'),
     content: el('div', {class: 'nv-stack'},
       opts.message || el('p', {}, ''), opts.content || null),
-    footer: foot});
+    footer: foot, modal: true});
 };
 
 /* GH-258 — schlanker Modell-Picker: gestyltes Dropdown mit Volltextsuche,

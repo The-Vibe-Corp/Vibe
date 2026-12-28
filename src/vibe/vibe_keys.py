@@ -15,10 +15,18 @@ Harness-Config übernehmen, wenn der Läufer die VIBE_*-Umgebung bereinigt hat.
 ``sync-reset`` entfernt diese Datei wieder. Ist ein Vault-Key verfügbar, wird
 bei ``sync`` grundsätzlich frisch aus dem Vault entschlüsselt.
 
-Seit GH-290/Spike S2 kann ``sync`` den Zugang zusätzlich über die Server-API
-``POST /api/credential`` ablegen; ``auth.json`` bleibt für ältere
-OpenCode-Versionen erhalten. ``sync-reset`` löscht dort nur die von vibe
-angelegten Einträge (``label`` ``vibe``).
+``sync`` legt ``auth.json`` weiter für ältere OpenCode-Versionen ab und
+registriert den gewählten Schlüssel zusätzlich im Credential-Store der
+installierten OpenCode-CLI (``label`` ``vibe``). Die Registrierung bleibt
+bestehen, solange der Eintrag gewählt ist; ``sync-reset``, das Entfernen eines
+Eintrags und das Wechseln auf einen anderen Schlüssel melden die alten
+Vibe-Credentials ab. Der Läufer behält die Registrierung nach einem Agentenlauf
+(``sync --reset --keep-store``), räumt dabei aber Vibe-eigene ``auth.json``- und
+Sitzungseinträge weiter auf. Seit GH-290/Spike S2 kann ``sync`` den Zugang
+zusätzlich über die Server-API ``POST /api/credential`` ablegen; dieser Weg ist
+der Fallback, wenn der Store-Import nicht unterstützt wird oder scheitert.
+``sync-reset`` löscht dort nur die von vibe angelegten Einträge (``label``
+``vibe``).
 """
 
 import argparse
@@ -27,6 +35,7 @@ import binascii
 import hmac
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -36,7 +45,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
-from vibe import opencode_client
+from vibe import opencode_client, vibe_opencode
 from vibe.vibe_packages import write_text_atomic
 
 VAULT_NAME = "keys.json"
@@ -47,6 +56,11 @@ KEYRING_SERVICE = "vibe-keys"
 KEYRING_USER = "vibe-key-manager"
 KEYRING_LABEL = "Vibe Schlüsseltresor"
 DEFAULT_AUTH_PATH = "~/.local/share/opencode/auth.json"
+OPENCODE_BINARY = "opencode"
+OPENCODE_TIMEOUT = 15
+STORE_LABEL = "vibe"
+STORE_IMPORT_HINT = "import credentials exported by auth export"
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 SUPPORTED_HARNESSES = ("opencode",)
 FILE_MODE = 0o600
 KEY_LENGTH = 32
@@ -610,7 +624,7 @@ def selected_entry(state_dir):
     return _public_entry(entry) if entry else None
 
 
-def remove_entry(state_dir, name, environ=None, runner=None):
+def remove_entry(state_dir, name, environ=None, runner=None, opencode_runner=None):
     """Löscht einen Eintrag und bereinigt die Auswahl."""
     vault = _read_vault(state_dir)
     entry = next((item for item in vault["entries"] if item["name"] == name), None)
@@ -624,7 +638,17 @@ def remove_entry(state_dir, name, environ=None, runner=None):
     if session.exists():
         if _read_json(session, {}).get("name") == name:
             session.unlink()
-    return True, f"Eintrag '{name}' entfernt"
+    message = f"Eintrag '{name}' entfernt"
+    try:
+        store_runner = opencode_runner or vibe_opencode.run_command
+        store_ok, _removed = _store_remove_vibe_credentials(
+            store_runner, integration=entry["provider"]
+        )
+    except Exception:  # pylint: disable=broad-exception-caught
+        store_ok = False
+    if not store_ok:
+        message += "; Achtung: OpenCode meldet den Anbieter noch nicht ab"
+    return True, message
 
 
 # ---------------------------------------------------------------------------
@@ -769,6 +793,175 @@ def _reset_server_credentials(server_url, server_password, provider, request):
     return True, f"{removed} Vibe-Credential(s) im opencode-Server entfernt"
 
 
+# ---------------------------------------------------------------------------
+# OpenCode-Credential-Store
+# ---------------------------------------------------------------------------
+
+
+def _store_run(runner, argv, **kwargs):
+    """Führt einen opencode-Store-Befehl aus; ``None`` bei Start-/Prozessfehler."""
+    try:
+        result = runner(argv, timeout=OPENCODE_TIMEOUT, **kwargs)
+    except Exception:  # pylint: disable=broad-exception-caught
+        return None
+    if isinstance(result, tuple) and len(result) >= 2:
+        return result[0], result[1]
+    return None
+
+
+def _store_supports_import(runner):
+    """Erkennt ``opencode auth import`` an der Hilfeausgabe, nicht am Exit-Code."""
+    result = _store_run(runner, [OPENCODE_BINARY, "auth", "import", "--help"])
+    if result is None:
+        return False
+    return STORE_IMPORT_HINT in ANSI_RE.sub("", str(result[1] or ""))
+
+
+def _store_credentials(output):
+    """Liest Credential-Verbindungen aus ``opencode auth list --format json``.
+
+    Liefert eine Liste von ``{"integration", "id", "label"}`` oder ``None``,
+    wenn die Ausgabe nicht als Liste auswertbar ist.
+    """
+    text = ANSI_RE.sub("", str(output or "")).strip()
+    if not text:
+        return None
+    decoder = json.JSONDecoder()
+    data = None
+    start = text.find("[")
+    while start >= 0:
+        try:
+            data, _end = decoder.raw_decode(text[start:])
+        except ValueError:
+            start = text.find("[", start + 1)
+            continue
+        break
+    if not isinstance(data, list):
+        return None
+    credentials = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        integration = item.get("id") or item.get("integrationID") or item.get("provider")
+        if not isinstance(integration, str) or not integration:
+            continue
+        for connection in item.get("connections") or []:
+            if not isinstance(connection, dict):
+                continue
+            credential_id = connection.get("id") or connection.get("credentialID")
+            if not isinstance(credential_id, str) or not credential_id:
+                continue
+            credentials.append(
+                {
+                    "integration": integration,
+                    "id": credential_id,
+                    "label": str(connection.get("label") or ""),
+                }
+            )
+    return credentials
+
+
+def _store_list(runner):
+    """Listet die Store-Credentials; ``None`` bei Fehler oder defekter Ausgabe."""
+    result = _store_run(
+        runner,
+        [OPENCODE_BINARY, "auth", "list", "--standalone", "--format", "json"],
+    )
+    if result is None or result[0] != 0:
+        return None
+    return _store_credentials(result[1])
+
+
+def _store_logout(runner, integration, credential_id):
+    """Meldet genau eine Store-Credential ab; ``False`` bei Fehler."""
+    result = _store_run(
+        runner,
+        [
+            OPENCODE_BINARY,
+            "auth",
+            "logout",
+            "--standalone",
+            str(integration),
+            str(credential_id),
+        ],
+    )
+    return bool(result is not None and result[0] == 0)
+
+
+def _store_remove_vibe_credentials(runner, integration=None):
+    """Entfernt alle Vibe-Credentials, optional nur die eines Anbieters.
+
+    Liefert ``(ok, removed)``; ``ok`` ist falsch, wenn die Liste nicht lesbar
+    ist oder mindestens eine Abmeldung scheitert.
+    """
+    credentials = _store_list(runner)
+    if credentials is None:
+        return False, 0
+    ok = True
+    removed = 0
+    for item in credentials:
+        if item["label"] != STORE_LABEL:
+            continue
+        if integration is not None and item["integration"] != integration:
+            continue
+        if _store_logout(runner, item["integration"], item["id"]):
+            removed += 1
+        else:
+            ok = False
+    return ok, removed
+
+
+def _store_import(runner, provider, secret):
+    """Registriert den Schlüssel als Vibe-Credential; Secret nur auf stdin."""
+    key = (
+        secret.decode("utf-8", errors="replace")
+        if isinstance(secret, (bytes, bytearray))
+        else str(secret)
+    )
+    record = {
+        "id": "cred_" + uuid.uuid4().hex,
+        "integrationID": provider,
+        "label": STORE_LABEL,
+        "active": True,
+        "value": {"type": "key", "key": key},
+    }
+    payload = json.dumps([record], ensure_ascii=False)
+    result = _store_run(
+        runner,
+        [OPENCODE_BINARY, "auth", "import", "--standalone"],
+        stdin=payload,
+    )
+    return bool(result is not None and result[0] == 0)
+
+
+def _store_has_vibe_connection(runner, provider):
+    """Wahr, wenn der Store den Anbieter mit einer Vibe-Verbindung meldet."""
+    credentials = _store_list(runner)
+    if credentials is None:
+        return False
+    return any(
+        item["integration"] == provider and item["label"] == STORE_LABEL for item in credentials
+    )
+
+
+def _sync_store_credential(runner, provider, secret):
+    """Registriert den Schlüssel im OpenCode-Store.
+
+    Liefert ``(state, reason)`` mit ``state`` ``ok``, ``unsupported`` oder
+    ``failed``; ``reason`` ist eine kurze Meldung ohne Geheimnis.
+    """
+    if not _store_supports_import(runner):
+        return "unsupported", ""
+    removed_ok, _removed = _store_remove_vibe_credentials(runner)
+    if not removed_ok:
+        return "failed", "alte Vibe-Credentials konnten nicht entfernt werden"
+    if not _store_import(runner, provider, secret):
+        return "failed", "Import in den opencode-Store fehlgeschlagen"
+    if not _store_has_vibe_connection(runner, provider):
+        return "failed", "opencode meldet den Anbieter nicht als verbunden"
+    return "ok", f"Provider '{provider}' im opencode-Store registriert"
+
+
 def sync(
     state_dir,
     harness,
@@ -778,12 +971,14 @@ def sync(
     server_url=None,
     server_password=None,
     server_request=None,
+    opencode_runner=None,
 ):
-    """Überträgt die Auswahl in auth.json und optional in den opencode-Server.
+    """Überträgt die Auswahl in auth.json, den OpenCode-Store und optional den Server.
 
     ``auth.json`` bleibt für ältere OpenCode-Versionen der Abwärtskompatibilität
-    erhalten. Mit ``server_url`` kommt der dokumentierte Credential-Endpunkt
-    hinzu; das Secret steht nur im POST-Rumpf, nie in einer Meldung.
+    erhalten. Der Store-Import ist der bevorzugte Weg; mit ``server_url`` kommt
+    der dokumentierte Credential-Endpunkt als Fallback hinzu. Das Secret steht
+    nur im stdin-JSON bzw. POST-Rumpf, nie in einer Meldung.
     """
     if harness not in SUPPORTED_HARNESSES:
         return False, f"Harness '{harness}' wird für den Key-Sync nicht unterstützt (nur opencode)"
@@ -802,13 +997,27 @@ def sync(
     data[entry["provider"]] = {"type": "api", "key": secret.decode("utf-8", errors="replace")}
     _write_private_json(path, data)
     message = f"Provider '{entry['provider']}' in {path} synchronisiert"
-    if not server_url:
-        return True, message
-    request = server_request or _server_request
-    ok, server_message = _sync_server_credential(
-        server_url, server_password, entry["provider"], secret, request
-    )
-    return ok, f"{message}; {server_message}"
+    store_runner = opencode_runner or vibe_opencode.run_command
+    store_state, store_message = _sync_store_credential(store_runner, entry["provider"], secret)
+    if store_state == "ok":
+        return True, f"{message}; {store_message}"
+    if store_state == "unsupported" and not server_url:
+        return (
+            True,
+            f"{message}; Hinweis: Diese OpenCode-Version unterstützt keinen "
+            "Store-Import; auth.json bleibt",
+        )
+    if server_url:
+        request = server_request or _server_request
+        ok, server_message = _sync_server_credential(
+            server_url, server_password, entry["provider"], secret, request
+        )
+        if ok:
+            return True, f"{message}; {server_message}"
+        if store_state == "failed":
+            return False, f"{message}; {store_message}; {server_message}"
+        return False, f"{message}; {server_message}"
+    return False, f"{message}; {store_message}"
 
 
 def sync_reset(
@@ -820,10 +1029,15 @@ def sync_reset(
     server_url=None,
     server_password=None,
     server_request=None,
+    keep_store=False,
+    opencode_runner=None,
 ):
     """Entfernt den synchronisierten Provider, die Sitzungsauswahl und Server-Credentials."""
     if harness not in SUPPORTED_HARNESSES:
         return False, f"Harness '{harness}' wird für den Key-Sync nicht unterstützt (nur opencode)"
+    if not keep_store:
+        store_runner = opencode_runner or vibe_opencode.run_command
+        _store_remove_vibe_credentials(store_runner)
     entry = selected_entry(state_dir)
     if entry is None:
         return True, "Keine Auswahl vorhanden; Harness-Config unverändert"
@@ -836,7 +1050,9 @@ def sync_reset(
     if session.exists() and _read_json(session, {}).get("name") == entry["name"]:
         session.unlink()
     message = f"Provider '{entry['provider']}' aus {path} entfernt"
-    if not server_url:
+    if not server_url or keep_store:
+        # GH-419: Der Server-POST schreibt in dieselbe opencode.db; ``keep_store``
+        # schützt die Registrierung auch gegen den Server-Reset.
         return True, message
     request = server_request or _server_request
     ok, server_message = _reset_server_credentials(
@@ -891,6 +1107,11 @@ def main(argv=None):
         )
         if name == "sync":
             command.add_argument("--reset", action="store_true", help="sync-reset ausführen")
+        command.add_argument(
+            "--keep-store",
+            action="store_true",
+            help="OpenCode-Store-Credentials beim Reset behalten",
+        )
     args = parser.parse_args(argv)
     reset = args.command == "sync-reset" or args.reset
     try:
@@ -902,6 +1123,7 @@ def main(argv=None):
                 auth_path=args.auth_path,
                 server_url=args.server_url,
                 server_password=password,
+                keep_store=args.keep_store,
             )
         else:
             ok, message = sync(

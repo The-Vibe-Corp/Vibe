@@ -145,3 +145,4 @@ A version bump is a manual change:
 - [GH-296](../GH-296.md) — installation path and documentation (ON-8)
 - [B3 (GH-366)](../B3.md) — user-local OpenCode install and harness-only warning
 - [GH-447](../GH-447.md) — launcher PATH check and copy-pasteable next steps
+- [GH-413](../GH-413.md) — clone names `dev`, headless/remote-VM access, token/password recovery
