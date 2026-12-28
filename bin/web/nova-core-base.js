@@ -149,6 +149,9 @@ function setChromeLabel(node, key, glyph) {
 /* Backend-Antworten bleiben im Deutschen (API-Vertrag); die Zuordnung liegt
    clientseitig. Im deutschen Modus wird der Originaltext unverändert gezeigt. */
 var NEWS_PHRASES = [
+  ['Sandbox nicht startbar', 'Sandbox cannot start'],
+  ['Kein Vibe-Agent definiert. In der Agentenverwaltung muss ein Agent die Rolle \'vibe\' erhalten.',
+    'No Vibe agent defined. In agent management an agent must be given the \'vibe\' role.'],
   ['Zugriffssicherheit gespeichert', 'Access security saved'],
   ['Kennwort gesetzt', 'Password set'],
   ['Kennwort entfernt', 'Password removed'],

@@ -1,6 +1,45 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-418",
+   "dateien": [
+    "bin/web/index.html",
+    "bin/web/nova-core-base.js",
+    "bin/web/nova-core-shell.js",
+    "bin/web/nova-project-actions.js",
+    "bin/web/nova-project-core.js",
+    "bin/web/nova-project-detail.js",
+    "bin/web/nova-project-status.js",
+    "bin/web/nova-project-verify.js",
+    "bin/web/nova-project.js",
+    "bin/web/nova-settings-base.js",
+    "bin/web/nova-settings-mcp.js",
+    "bin/web/nova-settings-teams.js",
+    "bin/web/nova-setup.js",
+    "bin/web/nova-widgets.js",
+    "bin/web/nova.css",
+    "docs/features/GH-418.md",
+    "docs/features/README.md",
+    "docs/features/current/agents-models.md",
+    "docs/features/current/mcp.md",
+    "docs/features/current/projects.md",
+    "docs/features/current/runs-output.md",
+    "docs/features/current/security-sandbox.md",
+    "docs/features/current/ui-shell.md",
+    "docs/features/current/verification.md",
+    "docs/handbuch.md",
+    "docs/import-manifest.json",
+    "tests/browser/test_project_ui.py",
+    "tests/browser/test_settings_ui.py",
+    "tests/browser/test_setup_ui.py",
+    "tests/browser/test_shell_ui.py",
+    "tests/browser/test_teams_ui.py",
+    "tests/browser/test_verify_scripts_ui.py"
+   ],
+   "datum": "2026-12-27",
+   "grund": "GH-418 (GUI-Kleinigkeiten): Kopfzeilen-Aktionen zeigen sichtbare Beschriftungen (Einrichtung, Theme, Animation, Meldungen, Keine Sandbox) mit DE/EN-Texten; Hauptnavigation heisst Globale Einstellungen, Projekt-Tab Projekt-Einstellungen; Bearbeitungsansicht und Bestaetigungsdialoge setzen den Hintergrund auf inert, während Panels, Chat, Toasts und Dialoge bedienbar bleiben; Speichern-Knoepfe tragen kontextspezifische Namen (Pruefbefehl, Schranken, AGENTS.md, Waehrung, Zugriffssicherheit, MCP-Server, Team, Paket, Session-Grenze, Schluessel); Fehlerdialoge beim Arbeit-Starten uebersetzen bekannte deutsche Servermeldungen im EN-Modus; Schranken-Hilfe nennt gueltige Werte, Standard und Vorrang. Doku in GH-418.md und den aktuellen Feature-Dokumenten aktualisiert; Groesse und SHA-256 der geaenderten Programmdateien aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-411",
    "dateien": [
     "bin/web/nova-setup.js",
@@ -3746,9 +3785,9 @@
    "sha256": "3383b97b6b9a8c3e9435eb0d543eb24855f34ed42b964beee10027df822a126c"
   },
   {
-   "bytes": 5568,
+   "bytes": 6086,
    "path": "bin/web/index.html",
-   "sha256": "4dc8aa51eb1180acd68e85a64a1da6003168e15b06b378fb0b9b0b857d0fd05a"
+   "sha256": "0c319586c4e19691641403e96ce47b250d9572578fc1593c218977817e6cbfa8"
   },
   {
    "bytes": 8567,
@@ -3771,14 +3810,14 @@
    "sha256": "dd89bf84730e56fa76d0b0c58702ff90274d492867e21650b3f83dd4e7eedb08"
   },
   {
-   "bytes": 25625,
+   "bytes": 25874,
    "path": "bin/web/nova-core-base.js",
-   "sha256": "1a689168fedc6e00b0e92f1dcfed01647732f73b73cb65b907e106a7cfc4f6d0"
+   "sha256": "e8e1b2c40296cd731b33e7f85b9ce32a4bf702c7c63d58dd2f8c9f65b7d18dc8"
   },
   {
-   "bytes": 38649,
+   "bytes": 41677,
    "path": "bin/web/nova-core-shell.js",
-   "sha256": "cc2c73581ffe91c273ee69490be1a6e792e77e46fd548710eeaef3a7d75b35ab"
+   "sha256": "1542c84a24da606137e7cde0d5e15cabc631592b851c2989b4b7ee271c92ed0e"
   },
   {
    "bytes": 424,
@@ -3821,19 +3860,19 @@
    "sha256": "e2928be4acb28fa347dd9fe5f2f3fa0614929fea7c5564ec6b3f35a813a2e908"
   },
   {
-   "bytes": 64098,
+   "bytes": 64104,
    "path": "bin/web/nova-project-actions.js",
-   "sha256": "0d2d2bd79f4203c1e689b4551ee168048bb55b4facbab6e581b3508d5835d07a"
+   "sha256": "73d99c79c15ce5156f5658a2410479e68e47ac35f4d8334ad0ebbc16f805a70b"
   },
   {
-   "bytes": 21781,
+   "bytes": 21789,
    "path": "bin/web/nova-project-core.js",
-   "sha256": "60de70684ea9ff9c491cbc430cdf5391f61a7562e00c48e00b40cd7e56a68e42"
+   "sha256": "0cf44bb77030b18c28f6bd498f34d39de08aec9d9ade1cc6fbac8e4d96634500"
   },
   {
-   "bytes": 8691,
+   "bytes": 8709,
    "path": "bin/web/nova-project-detail.js",
-   "sha256": "6d270e923e3572c961d7f5f3cee1080fdd100be621890ca852c9f75990134976"
+   "sha256": "854cbed9602c0c716c70ae371ff492c3793437534507c8365c17401893450f1f"
   },
   {
    "bytes": 22148,
@@ -3841,34 +3880,34 @@
    "sha256": "014967e1fa85cb0b430a0bce36aef363003ea4c672c6c0fad4d33e730a38c8ea"
   },
   {
-   "bytes": 42089,
+   "bytes": 42104,
    "path": "bin/web/nova-project-status.js",
-   "sha256": "49937c464b40cab0b5bcf0a0274146123529f578ce3f4838d418385bc438b6cf"
+   "sha256": "b5a1f70fc7cf357b12bbfff8cea0754ac19b0ac7a9f44295c2b4e798f064db87"
   },
   {
-   "bytes": 24409,
+   "bytes": 24534,
    "path": "bin/web/nova-project-verify.js",
-   "sha256": "ca5bd238e8a5918bdede181a30b4522e3e9f5b232429d41cad869fca413a8774"
+   "sha256": "cf025f9c8236f01153b84da1dc8f8e947d5f96b43f5a1f799c99fe69e09929a2"
   },
   {
-   "bytes": 43673,
+   "bytes": 44122,
    "path": "bin/web/nova-project.js",
-   "sha256": "e31ded587fe63b5fd5a94dcebf90fd385937ba07317997a01be85b7bad5adcf2"
+   "sha256": "82876352e4c8c01fa54261ae87227307166706f05833bfd5c3c28da6a89e1f3c"
   },
   {
-   "bytes": 44669,
+   "bytes": 45232,
    "path": "bin/web/nova-settings-base.js",
-   "sha256": "05d48f32fbb31046648da69a748d7501c0fa1d7fb7a77a46c4d20c0bc7344314"
+   "sha256": "1d4d226ad3390488e47a6ca8ed8ccb0b2a32d59af8dd51ed9543b1372a8c843c"
   },
   {
-   "bytes": 29670,
+   "bytes": 30512,
    "path": "bin/web/nova-settings-mcp.js",
-   "sha256": "363f95fdc495cee9ed834b26a86043ecd94d738364bf846d55ff44018ac980f1"
+   "sha256": "b7411f532b152512c0adea2ba15a1e83a9378bfdd8310b4387d2c88965d940ee"
   },
   {
-   "bytes": 22616,
+   "bytes": 22700,
    "path": "bin/web/nova-settings-teams.js",
-   "sha256": "034c5ac602c6b7ab8bdba65c5e7097fd6bb17a4d7c60d3cd667f98128149caef"
+   "sha256": "4d94e004bd7a06d67fe10c7859cc0a143fc8f0a446c4743c62c5e5a9b8e172a5"
   },
   {
    "bytes": 302,
@@ -3876,19 +3915,19 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 288562,
+   "bytes": 288669,
    "path": "bin/web/nova-setup.js",
-   "sha256": "59f9186b4001c47b33e193acc4a22dbf4a170c987e67d727d0c127618d18a428"
+   "sha256": "2373676cf4423ac746f708d08a9c72b94085ef0c6f8809af09d75034e20569d6"
   },
   {
-   "bytes": 41923,
+   "bytes": 41951,
    "path": "bin/web/nova-widgets.js",
-   "sha256": "603d9078a1febabe264c9c0b8d4e0d9bfaceb9d53429312b1ca9917e93decc9b"
+   "sha256": "e7ec2fc529da157099c01cd4fb3c2b427fb8c5206275c7bf5b5236bf74b163c7"
   },
   {
-   "bytes": 144907,
+   "bytes": 145344,
    "path": "bin/web/nova.css",
-   "sha256": "12f02ba63e9f0d10fa8f6405f0336cb331607953ffb390434253fa8d694f0552"
+   "sha256": "aee5409e68b9336f5857d6ec53d5888cd767503ddf4fdf47150d2330faec3437"
   },
   {
    "bytes": 332,

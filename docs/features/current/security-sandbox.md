@@ -32,6 +32,11 @@ permissions and gates bound agent work, and a sandbox can limit writes.
   atomically. Runner barriers (Schranken) are global in `<state>/gates.json` and
   may be overridden per project with `REPAIR_ROUNDS`, `ASSIST_ROUNDS`,
   `MAX_RETRIES`, `MAX_PACKAGES`, and `GATE_OVERRIDE`; `vibe gates` shows them.
+  In the dashboard gate table each row's help names the valid value range and
+  the default from `GET /api/gates` (`entry.default`), and the section hint
+  explains that the default comes from the runner, a global value overrides
+  the default, a project value overrides global, and an empty project field
+  falls back to the global value or default (`GH-418`).
 
 ## Sandbox
 
@@ -120,7 +125,9 @@ permissions and gates bound agent work, and a sandbox can limit writes.
   that shows the server message, offers a "Sandbox für dieses Projekt
   deaktivieren" button and a cancel action, posts `{name, action: "off"}` to
   `/api/sandbox` on confirmation, closes on success, toasts the server answer
-  and re-renders the view. On open it focuses the dialog container
+  and re-renders the view. In English UI the known German prefix is shown as
+  `Sandbox cannot start` while the dynamic detail remains server-provided
+  (`GH-418`). On open it focuses the dialog container
   (`tabindex="-1"`) instead of the primary disable button, and the `close`
   event removes it so cancel, success, and ESC share one cleanup path. Other
   run failures keep the existing toast.

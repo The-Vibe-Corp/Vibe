@@ -100,7 +100,7 @@ NV.render = render;
 /* ---------- Kopfzeile, Anmeldung und Benachrichtigungen ---------- */
 
 var NAV_KEYS = {home: 'Start', agents: 'Agenten & Teams', activity: 'Aktivität',
-  evaluations: 'Auswertungen', settings: 'Einstellungen'};
+  evaluations: 'Auswertungen', settings: 'Globale Einstellungen'};
 
 /* GH-257: Die Agentenansicht heißt „Agenten & Teams“. */
 if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
@@ -108,11 +108,25 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
     en: {'Agenten & Teams': 'Agents & Teams',
       'Keine Sandbox aktiv – Agenten ohne Schreibgrenze': 'No sandbox active – agents without a write boundary',
       'Kein zentraler Vibe-Agent definiert.': 'No central Vibe agent is defined.',
-      'Agenten öffnen': 'Open agents'},
+      'Agenten öffnen': 'Open agents',
+      'Globale Einstellungen': 'Global settings',
+      'Theme': 'Theme',
+      'Theme wechseln': 'Toggle theme',
+      'Animation': 'Animations',
+      'Meldungen': 'Notifications',
+      'Meldungen anzeigen': 'Show notifications',
+      'Keine Sandbox': 'No sandbox'},
     de: {'Agenten & Teams': 'Agenten & Teams',
       'Keine Sandbox aktiv – Agenten ohne Schreibgrenze': 'Keine Sandbox aktiv – Agenten ohne Schreibgrenze',
       'Kein zentraler Vibe-Agent definiert.': 'Kein zentraler Vibe-Agent definiert.',
-      'Agenten öffnen': 'Agenten öffnen'}
+      'Agenten öffnen': 'Agenten öffnen',
+      'Globale Einstellungen': 'Globale Einstellungen',
+      'Theme': 'Theme',
+      'Theme wechseln': 'Theme wechseln',
+      'Animation': 'Animation',
+      'Meldungen': 'Meldungen',
+      'Meldungen anzeigen': 'Meldungen anzeigen',
+      'Keine Sandbox': 'Keine Sandbox'}
   });
 }
 
@@ -204,14 +218,20 @@ function initChrome() {
       setAnimLabel(animToggle);
     });
   }
+  var animLabel = document.querySelector('[data-nv-anim-label]');
+  if (animLabel) setTx(animLabel, tr('Animation'));
   var themeToggle = document.querySelector('[data-nv-theme-toggle]');
   if (themeToggle) {
-    setChromeLabel(themeToggle, 'Darstellung wechseln', '◐');
+    setChromeLabel(themeToggle, 'Theme wechseln');
+    var themeLabel = themeToggle.querySelector('[data-nv-theme-label]');
+    if (themeLabel) setTx(themeLabel, tr('Theme'));
     themeToggle.addEventListener('click', function () { NV.toggleTheme(); });
   }
   var sandboxWarning = document.querySelector('[data-nv-sandbox-warning]');
   if (sandboxWarning) {
-    setChromeLabel(sandboxWarning, 'Keine Sandbox aktiv – Agenten ohne Schreibgrenze', '\u26a0');
+    setChromeLabel(sandboxWarning, 'Keine Sandbox aktiv – Agenten ohne Schreibgrenze');
+    var sandboxLabel = sandboxWarning.querySelector('[data-nv-sandbox-label]');
+    if (sandboxLabel) setTx(sandboxLabel, tr('Keine Sandbox'));
     sandboxWarning.addEventListener('click', function () {
       NV.navigate('#/setup/security');
     });
@@ -232,9 +252,10 @@ function initChrome() {
   }
   var setupLink = document.querySelector('[data-nv-setup-link]');
   if (setupLink) {
-    setTx(setupLink, '⚙');
     setAttrTx(setupLink, 'aria-label', 'Einrichtung');
     setAttrTx(setupLink, 'title', 'Einrichtung öffnen');
+    var setupLabel = setupLink.querySelector('[data-nv-setup-label]');
+    if (setupLabel) setTx(setupLabel, tr('Einrichtung'));
     setupLink.addEventListener('click', function () { NV.navigate('#/setup'); });
   }
   var questionsButton = document.querySelector('[data-nv-questions-button]');
@@ -260,7 +281,9 @@ function initChrome() {
   }
   var bell = document.querySelector('[data-nv-bell]');
   if (bell) {
-    setChromeLabel(bell, 'Benachrichtigungen');
+    setChromeLabel(bell, 'Meldungen anzeigen');
+    var bellLabel = bell.querySelector('[data-nv-bell-label]');
+    if (bellLabel) setTx(bellLabel, tr('Meldungen'));
     bell.addEventListener('click', function (event) {
       event.stopPropagation();
       var panel = document.querySelector('[data-nv-bell-panel]');
@@ -765,6 +788,7 @@ NV.sidebar = (function () {
   var attached = [];
   var sequence = 0;
   var lastEntry = null;
+  var inertMarked = [];
 
   function topEntry() {
     var found = null;
@@ -775,6 +799,49 @@ NV.sidebar = (function () {
     return found;
   }
 
+  /* GH-418: Solange eine modale dynamische Seitenleiste offen ist, darf der
+     Hintergrund nicht bedienbar sein. Chat und Toasts bleiben ausgenommen,
+     offene Panels samt Scrim bleiben erreichbar; versteckte Panels werden
+     nicht markiert. Die Markierung wird bei jedem Öffnen/Schließen neu
+     berechnet, damit keine Reste zurückbleiben. */
+  function openEntries() {
+    return attached.filter(function (entry) {
+      return entry.instance.isOpen();
+    });
+  }
+
+  function clearInert() {
+    inertMarked.forEach(function (node) {
+      if (node && node.removeAttribute) node.removeAttribute('inert');
+    });
+    inertMarked = [];
+  }
+
+  function applyInert() {
+    clearInert();
+    var hasModal = openEntries().some(function (entry) {
+      return entry.modal === true;
+    });
+    if (!hasModal || !document.body) return;
+    var exempt = [];
+    openEntries().forEach(function (entry) {
+      if (entry.panel) exempt.push(entry.panel);
+      if (entry.scrim) exempt.push(entry.scrim);
+    });
+    Array.prototype.slice.call(document.body.children).forEach(function (node) {
+      if (!node || node.nodeType !== 1) return;
+      var tag = String(node.tagName || '').toUpperCase();
+      if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK'
+          || tag === 'TEMPLATE') return;
+      if (node.hidden) return;
+      if (exempt.indexOf(node) >= 0) return;
+      if (node.matches && node.matches(
+          '#nv-toasts, .nv-toasts, [data-nv-chat], .nv-chat, dialog')) return;
+      node.setAttribute('inert', '');
+      inertMarked.push(node);
+    });
+  }
+
   function attach(options) {
     var opts = options || {};
     var panel = opts.panel;
@@ -782,7 +849,8 @@ NV.sidebar = (function () {
     var scrim = opts.scrim || null;
     var attribute = opts.bodyAttribute ? String(opts.bodyAttribute) : '';
     var returnFocus = null;
-    var entry = {order: 0, panel: panel, instance: null};
+    var entry = {order: 0, panel: panel, scrim: scrim, modal: false,
+      instance: null};
 
     entry.instance = {
       open: function (state) {
@@ -790,12 +858,18 @@ NV.sidebar = (function () {
         if (trigger && trigger !== document.body && !panel.contains(trigger)) {
           returnFocus = trigger;
         }
+        if (state && typeof state.modal === 'boolean') {
+          entry.modal = state.modal;
+        } else {
+          entry.modal = opts.modal === true;
+        }
         if (typeof opts.fill === 'function') opts.fill(state || {});
         panel.hidden = false;
         if (scrim) scrim.hidden = false;
         if (attribute) document.body.setAttribute(attribute, 'true');
         if (!panel.hasAttribute('tabindex')) panel.setAttribute('tabindex', '-1');
         entry.order = sequence += 1;
+        applyInert();
         panel.focus();
       },
       close: function () {
@@ -803,6 +877,8 @@ NV.sidebar = (function () {
         panel.hidden = true;
         if (scrim) scrim.hidden = true;
         if (attribute) document.body.removeAttribute(attribute);
+        entry.modal = false;
+        if (wasOpen) applyInert();
         var focus = returnFocus;
         returnFocus = null;
         if (!wasOpen) return;

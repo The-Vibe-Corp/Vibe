@@ -56,7 +56,10 @@ A run executes a work package through the selected harness in tmux and is record
   `vibe_cli.is_vibe_agent_missing_message`). The project hero opens a dialog
   showing that message with a primary *Agentenverwaltung öffnen* / *Open agent
   management* button that navigates to `#/agents`; *Abbrechen* closes it
-  without changing anything (`GH-408`).
+  without changing anything (`GH-408`). In English UI, the known server
+  messages for the missing Vibe agent and a non-startable sandbox are
+  translated client-side (`No Vibe agent defined…`, `Sandbox cannot start`),
+  while dynamic detail text stays server-provided (`GH-418`).
 
 ## Recovery, limits, and resume
 
@@ -181,7 +184,8 @@ stretch across the control row.
   [B14](../B14.md), [B20](../B20.md), [F19](../F19.md), [F24](../F24.md),
   [F30](../F30.md), [F32](../F32.md), [GH-88](../GH-88.md),
   [GH-100](../GH-100.md), [GH-104](../GH-104.md), [GH-139](../GH-139.md),
-  [GH-176](../GH-176.md), [GH-305](../GH-305.md), [GH-374](../GH-374.md).
+  [GH-176](../GH-176.md), [GH-305](../GH-305.md), [GH-374](../GH-374.md),
+  [GH-408](../GH-408.md), [GH-418](../GH-418.md).
 - Run registry, sessions, and questions: [V-015](../V-015.md),
   [V-016](../V-016.md), [V-024](../V-024.md), [V-026](../V-026.md),
   [F10](../F10.md), [AP19](../AP19.md), [F16](../F16.md),

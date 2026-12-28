@@ -488,7 +488,7 @@ img.nv-logo[data-nv-logo] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.15rem;
+  gap: 0.35rem;
   min-width: 44px;
   min-height: 44px;
   margin: 0;
@@ -502,10 +502,18 @@ img.nv-logo[data-nv-logo] {
 .nv-anim-switch:hover { background: var(--nv-surface-2); }
 .nv-anim-switch:has(input:not(:checked)) { opacity: 0.6; }
 .nv-anim-glyph { font-size: 1rem; line-height: 1; color: var(--nv-muted); opacity: 0.85; }
-.nv-icon-btn { min-width: 44px; min-height: 44px; padding: 0; font-size: 1.375rem; line-height: 1; }
+.nv-icon-btn { min-width: 44px; min-height: 44px; padding: 0 var(--nv-space-2); gap: 0.35rem; font-size: 0.8125rem; line-height: 1; }
+.nv-action-glyph { font-size: 1.375rem; line-height: 1; }
+.nv-action-label { white-space: nowrap; }
 .nv-icon-btn.is-open { background: var(--nv-info-bg); color: var(--nv-primary); }
 .nv-bell-wrap { position: relative; }
 .nv-badge { position: absolute; top: 2px; right: 0; }
+/* GH-418: Die sichtbaren Beschriftungen der Kopfzeilen-Aktionen brauchen auf
+   schmalen Desktopbreiten zu viel Platz; dort bleiben Glyphe, aria-label und
+   Tooltip. Ab 1400px stehen sie als Text neben der Glyphe. */
+@media (max-width: 1399px) {
+  .nv-top-actions .nv-action-label { display: none; }
+}
 
 /* ---------- Karten, Raster, Kacheln ---------- */
 .nv-main { max-width: 1600px; margin: 0 auto; padding: var(--nv-space-5); }

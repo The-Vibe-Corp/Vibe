@@ -54,7 +54,9 @@ sidebar with the command editor. The project overview and the missing-package
 warning in the settings both offer a jump action (`verify-goto`): it scrolls
 the verification section to the top of the viewport and opens the Quick check
 editor. The section is rendered only after the project data has loaded, so the
-jump waits for it to appear instead of relying on a fixed delay.
+jump waits for it to appear instead of relying on a fixed delay. The editor's
+save button is labelled `Prüfbefehl speichern` / `Save check command` so it is
+not confused with other save buttons behind the modal editor (`GH-418`).
 
 ## Browser tests
 

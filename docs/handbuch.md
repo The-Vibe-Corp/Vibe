@@ -68,12 +68,22 @@ Die Kopfzeile hat fünf Bereiche:
 | Agenten & Teams | Agenten (primärer Reiter), Teams als Karten mit Details, Anlegen und Bearbeiten sowie bei aktivem Funktionsschalter der Modellkatalog |
 | Aktivität | laufende und beendete Läufe, offene Rückfragen |
 | Auswertungen | Kosten, Laufregister, Umgebung |
-| Einstellungen | globale AGENTS.md, Darstellung, Zugriff, Schranken, MCP, Harness |
+| Globale Einstellungen | globale AGENTS.md, Darstellung, Zugriff, Schranken, MCP, Harness |
+
+Die Kopfzeilen-Aktionen (Einrichtung, Theme, Animation, Meldungen, Fragen,
+Sandbox-Warnung) zeigen auf breiten Desktopansichten neben ihrer Glyphe eine
+sichtbare Textbeschriftung; ab schmaleren Breiten bleiben Glyphe, Tooltip und
+zugänglicher Name. Der globale Navigationspunkt heißt „Globale Einstellungen“,
+der Projekt-Reiter heißt „Projekt-Einstellungen“ (`Global settings` /
+`Project settings` in Englisch), damit beide nicht verwechselt werden.
 
 Eine statische Seitenleiste gibt es nicht. Ergänzende Inhalte – etwa das
 Postfach der Rückfragen, ein Bearbeitungsformular oder der Preis-Editor –
 öffnen sich im situativen Panel am rechten Rand und schließen mit ×, Escape
-oder einem Klick auf den Hintergrund.
+oder einem Klick auf den Hintergrund. Solange ein modales Panel (Bearbeitungsansicht
+oder Bestätigungsdialog) offen ist, sind Kopfzeile, Hauptfläche und übrige
+Seiteninhalte nicht bedienbar (`inert`); Chat und Toasts bleiben erreichbar.
+Nach dem Schließen ist der Hintergrund wieder bedienbar.
 
 Benachrichtigungen gibt es an genau einer Stelle: kurzlebige Hinweise
 erscheinen oben rechts unter der Glocke und werden zusätzlich als Eintrag in
@@ -146,7 +156,7 @@ Der Schritt folgt dem tatsächlichen Zustand:
 - **A – nicht installiert:** Ist `npm` vorhanden, bietet „Jetzt installieren" nach einem Zustimmungsdialog `npm install -g @opencode/cli` an. Ist der globale npm-Prefix nicht beschreibbar (z. B. `/usr/local`), scheitert die globale Installation an fehlenden Schreibrechten: Der Schritt zeigt Ursache und Originalmeldung und bietet mit „Lokal installieren (nach ~/.local)" die nutzerlokale Variante an; die Zustimmung gilt dann `npm install -g @opencode/cli --prefix ~/.local`, wobei OpenCode in `~/.local/bin` landet und Vibe dort selbst sucht. Fehlt `npm`, verweist der Schritt auf die Installation als Systempaket.
 - **B – Version nicht lesbar:** OpenCode antwortet nicht oder liefert keine erkennbare Version. Vibe arbeitet dann nicht damit; „Neu prüfen" wiederholt die Abfrage.
 - **C – neuere Version:** Eine lesbare, aber neuere Version wird mit Hinweis weitergenutzt; „Weiter" bleibt erlaubt.
-- **D – kein Zugang:** Anbieter im durchsuchbaren Explorer auswählen und den API-Schlüssel aus dem Anbieterkonto eingeben. Der Katalog stammt aus OpenCode/models.dev (lokaler Cache mit eingebettetem Fallback); Katalognamen werden nicht übersetzt. Der Schlüssel wird nur im verschlüsselten Tresor gespeichert; „Ich habe noch keinen Schlüssel" erklärt den Weg zu Konto und Schlüssel.
+- **D – kein Zugang:** Anbieter im durchsuchbaren Explorer auswählen und den API-Schlüssel aus dem Anbieterkonto eingeben. Der Katalog stammt aus OpenCode/models.dev (lokaler Cache mit eingebettetem Fallback); Katalognamen werden nicht übersetzt. Der Schlüssel wird nur im verschlüsselten Tresor gespeichert; „Schlüssel speichern“ speichert ihn, „Ich habe noch keinen Schlüssel" erklärt den Weg zu Konto und Schlüssel.
 - **E – kein Modell (entfällt seit GH-339):** Diesen Zustand erzeugt der Schritt nicht mehr; ein verbundener Anbieter führt direkt zu F. Die Modellliste ist optional und standardmäßig eingeklappt („Modelle (optional)“); sie zeigt nur Modelle verbundener Anbieter, fremde Anbieter erscheinen ausgegraut mit Begründung.
 - **F – bereit:** Zusammenfassung, „Anmeldung prüfen“ (ohne Modellaufruf) und optional „Testanfrage senden“. Anbieterwechsel und Schlüsselverwaltung bleiben erreichbar, die Modellliste ist eingeklappt. Die Testanfrage nennt vorher Anbieter und mögliche Kosten und startet nur nach Zustimmung.
 
@@ -182,7 +192,7 @@ Der Schritt „Sicherheit (Sandbox)“ erklärt in Alltagssprache: Die Sandbox s
 
 Die aufklappbare Hilfe „Mehr über die Sandbox“ erklärt die Schreibgrenze: Schreiben nur in erlaubten Ordnern, unbeschränktes Lesen, erlaubtes Netzwerk, das schreibgeschützte `.vibe` und dass die Sandbox keine vollständige Isolation ist.
 
-Scheitert „Arbeit starten“ an einer nicht startbaren Sandbox, öffnet sich ein Dialog mit der Servermeldung und dem Knopf „Sandbox für dieses Projekt deaktivieren“. Ein Klick schaltet die Sandbox des Projekts aus, schließt den Dialog und aktualisiert die Ansicht; „Abbrechen“ schließt ihn ohne Änderung.
+Scheitert „Arbeit starten“ an einer nicht startbaren Sandbox, öffnet sich ein Dialog mit der Servermeldung und dem Knopf „Sandbox für dieses Projekt deaktivieren“. In englischer Oberfläche lautet das bekannte Präfix `Sandbox cannot start`. Ein Klick schaltet die Sandbox des Projekts aus, schließt den Dialog und aktualisiert die Ansicht; „Abbrechen“ schließt ihn ohne Änderung.
 
 Ist die Sandbox nicht für alle vorbereiteten Projekte aktiv, ist der Haken „Ich verstehe, dass Agenten ohne Sandbox ohne Schreibgrenze laufen.“ mit dem Hinweis „Zustimmung erforderlich, um fortzufahren.“ Pflicht; ohne gespeicherte Zustimmung bleibt „Weiter“ gesperrt. Die Bestätigung wird mit Zeitstempel in `<Daten>/setup.json` gespeichert. Das Warnsymbol ⚠ in der Kopfzeile trägt den Titel „Keine Sandbox aktiv – Agenten ohne Schreibgrenze“ und bleibt, bis eine Sandbox aktiv ist.
 
@@ -202,7 +212,7 @@ Sobald ein Projekt vorhanden ist, erscheint im selben Abschlussschritt das Arbei
 
 ### Run starten und Ausgabe
 
-Ein Lauf startet in der Projektansicht über „Run starten“, nicht im Einrichtungsassistenten. Voraussetzung ist, dass OpenCode bereit ist und mindestens ein Projekt existiert. Ist die Verifikation nicht konfiguriert, startet der Run nicht: Die Meldung nennt `VERIFY_PACKAGE`/`VERIFY_FULL` in `.vibe/project.env` und verlinkt auf die Projekteinstellungen. Fehlt ein Agent mit der Rolle `vibe`, öffnet sich ein Dialog mit der Servermeldung und dem Knopf „Agentenverwaltung öffnen“; ein Klick führt direkt zur Agentenverwaltung (`#/agents`), „Abbrechen“ schließt den Dialog ohne Änderung. Nach dem Start öffnet sich das Register „Ausgabe“ mit dem Live-Log und einer Erklärung der drei Phasen: Run (der Agent bearbeitet das Paket), Verifikation (die Prüfungen laufen gegen das Ergebnis) und Integration (Merge oder Pull Request).
+Ein Lauf startet in der Projektansicht über „Run starten“, nicht im Einrichtungsassistenten. Voraussetzung ist, dass OpenCode bereit ist und mindestens ein Projekt existiert. Ist die Verifikation nicht konfiguriert, startet der Run nicht: Die Meldung nennt `VERIFY_PACKAGE`/`VERIFY_FULL` in `.vibe/project.env` und verlinkt auf die Projekteinstellungen. Fehlt ein Agent mit der Rolle `vibe`, öffnet sich ein Dialog mit der Servermeldung und dem Knopf „Agentenverwaltung öffnen“; ein Klick führt direkt zur Agentenverwaltung (`#/agents`), „Abbrechen“ schließt den Dialog ohne Änderung. In englischer Oberfläche sind die bekannten Präfixe der Servermeldungen übersetzt (z. B. `Sandbox cannot start`, `No Vibe agent defined…`), während der dynamische Detailtext unverändert bleibt. Nach dem Start öffnet sich das Register „Ausgabe“ mit dem Live-Log und einer Erklärung der drei Phasen: Run (der Agent bearbeitet das Paket), Verifikation (die Prüfungen laufen gegen das Ergebnis) und Integration (Merge oder Pull Request).
 
 ## Demo-Projekt
 
@@ -260,10 +270,13 @@ Das Detail gliedert sich in fünf Register:
 | Arbeit | Pakete, Bugs und Feedback in einer filterbaren Liste, Priorisierung |
 | Ausgabe | Live-Log, Agentenübersicht, Fokus, Fortsetzen, Stoppen, Erklärung der Phasen Run, Verifikation und Integration |
 | Assistent | fachliche Schritte für ein neues Projekt, Entwurf von SPEC und Agenten |
-| Einstellungen | AGENTS.md, Basics, Sandbox, Team, GitHub, Schreibzugriff, Session-Limit |
+| Projekt-Einstellungen | AGENTS.md, Basics, Sandbox, Team, GitHub, Schreibzugriff, Session-Limit |
 
 Die Register lassen sich mit Maus und Tastatur bedienen (Pfeiltasten, Home,
 Ende). Kopfaktionen und Laufzustand bleiben in jedem Register sichtbar.
+Speichern-Knöpfe benennen ihren Zusammenhang (z. B. „Paket speichern“,
+„Projekt-AGENTS.md speichern“, „Session-Grenze speichern“), damit sie nicht
+mit gleichnamigen Knöpfen hinter einem offenen Dialog verwechselt werden.
 
 ## Arbeiten mit Paketen und Feedback
 
@@ -360,7 +373,9 @@ TODO-Platzhalter werden abgelehnt. Sobald `VERIFY_PACKAGE` oder `VERIFY_FULL`
 einen echten Befehl enthält, verschwindet die Warnung der Paketprüfung.
 Die Schaltflächen „Prüfbefehle einrichten“ im Überblick und „Zu den
 Prüfbefehlen“ in der Warnung scrollen zum Verifikationsbereich und öffnen den
-Editor der Quick-Prüfung.
+Editor der Quick-Prüfung. Der Speichern-Knopf im Prüfbefehl-Editor heißt
+„Prüfbefehl speichern“ (`Save check command`), der der Session-Grenze
+„Session-Grenze speichern“.
 Details zur Prüfumgebung: `docs/betrieb.md`, Abschnitt „Prüfungen und
 Nachweise“.
 
@@ -385,7 +400,13 @@ ersten Start nach dem Update einmalig gelöscht (die Agent-Rollen bleiben
 erhalten).
 
 „Schranken“ speichert alle Werte einer Ansicht gemeinsam und atomar; ein
-ungültiger Wert ändert nichts. Kosten, Laufregister und Umgebung liegen nicht
+ungültiger Wert ändert nichts. Jede Zeile nennt in der Hilfe den gültigen
+Wertebereich und den Standard aus `/api/gates`; der Hinweis erklärt, dass der
+Standard vom Runner kommt, ein globaler Wert den Standard überschreibt, ein
+Projektwert global überschreibt und ein leeres Projektfeld auf den globalen
+Wert oder Standard zurückfällt. Weitere Speichern-Knöpfe benennen ihren
+Zusammenhang (z. B. „AGENTS.md speichern“, „Währung speichern“,
+„Zugriffssicherheit speichern“, „MCP-Server speichern“). Kosten, Laufregister und Umgebung liegen nicht
 mehr in den Einstellungen, sondern unter „Auswertungen“.
 
 ## Agenten, Modelle und Teams

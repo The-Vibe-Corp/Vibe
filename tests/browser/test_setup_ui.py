@@ -209,8 +209,8 @@ class SetupUIBase(unittest.TestCase):
     )
     SAVE_KEY = (
         "[data-nv-opencode-save-key]",
-        "[role='tabpanel'] button:has-text('Speichern')",
-        "[role='tabpanel'] button:has-text('Save')",
+        "[role='tabpanel'] button:has-text('Schlüssel speichern')",
+        "[role='tabpanel'] button:has-text('Save key')",
     )
     LOCAL_INSTALL = (
         "[data-nv-opencode-install-local]",
@@ -2824,6 +2824,14 @@ class ProviderCatalogUITest(SetupUIBase):
         self.assertGreater(
             section.locator("[data-nv-opencode-save-key]").count(), 0,
             "Der Anbieter-Einrichtung fehlt der Speichern-Knopf")
+        self.assertEqual(
+            "Save key",
+            (section.locator(
+                "[data-nv-opencode-save-key]").first.inner_text()
+             or "").strip(),
+            "Der Schlüssel-Knopf heißt nicht eindeutig „Save key“: "
+            + repr(section.locator(
+                "[data-nv-opencode-save-key]").first.inner_text() or ""))
 
         posts = []
 

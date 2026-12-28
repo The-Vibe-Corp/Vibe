@@ -1050,6 +1050,159 @@ class ProjectHeroTest(AP22ProjectBrowserTest):
         self.assert_clean_page()
 
 
+    def test_missing_vibe_agent_dialog_is_english_in_english_ui(self):
+        """Vorbedingung: englisches UI (Fixture-Standard), ``/api/run``
+        antwortet mit ``vibe_agent_missing`` und der bekannten deutschen
+        Servermeldung (``/api/run-state`` läuft echt gegen den Testserver).
+
+        Aktion: „Arbeit starten“ („Start work“) klicken und den
+        Fehlerdialog lesen. Erwartung: Der Dialog zeigt die Meldung
+        englisch („No Vibe agent defined …“) und nicht die deutsche
+        Servermeldung; ein Knopf führt zur Agentenverwaltung. Fehlerfall:
+        die deutsche Meldung steht unverändert in der englischen UI.
+        """
+        server_message = (
+            "Kein Vibe-Agent definiert. In der Agentenverwaltung muss ein "
+            "Agent die Rolle 'vibe' erhalten.")
+
+        def run_handler(route, request):
+            url = (request.url or "").split("?", 1)[0]
+            if request.method == "POST" and url.endswith("/api/run"):
+                route.fulfill(
+                    status=400, content_type="application/json",
+                    body=json.dumps({
+                        "ok": False, "message": server_message,
+                        "error": {"code": "vibe_agent_missing",
+                                  "message": server_message},
+                    }, ensure_ascii=False))
+            else:
+                route.continue_()
+
+        def visible_dialog():
+            for selector in ("dialog[open]", "[role='dialog']",
+                             "[data-nv-vibe-agent-dialog]"):
+                candidates = self.page.locator(selector)
+                for index in range(candidates.count()):
+                    node = candidates.nth(index)
+                    if node.is_visible():
+                        return node
+            return None
+
+        self.open_project()
+        self.page.route("**/api/run*", run_handler)
+        run_button = self.page.locator("[data-nv-action='run']").first
+        self.wait_until(
+            lambda: not run_button.is_disabled(),
+            message="Der Knopf „Arbeit starten“ bleibt gesperrt")
+        run_button.click()
+        self.wait_until(
+            lambda: visible_dialog() is not None,
+            timeout=15,
+            message="Kein Fehlerdialog nach vibe_agent_missing (EN)")
+        dialog = visible_dialog()
+        dialog_text = dialog.inner_text() or ""
+        self.assertNotIn(
+            server_message, dialog_text,
+            "Der Dialog zeigt in der englischen UI die deutsche "
+            "Servermeldung: " + repr(dialog_text))
+        self.assertNotIn(
+            "Kein Vibe-Agent definiert", dialog_text,
+            "Der Dialog bleibt in der englischen UI deutsch: "
+            + repr(dialog_text))
+        lowered = dialog_text.lower()
+        self.assertTrue(
+            "no vibe agent defined" in lowered
+            or ("vibe agent" in lowered and "role" in lowered
+                and "defined" in lowered),
+            "Der Dialog nennt den fehlenden Vibe-Agenten nicht englisch: "
+            + repr(dialog_text))
+        button_texts = []
+        for index in range(dialog.locator("button").count()):
+            button_texts.append(
+                (dialog.locator("button").nth(index).inner_text()
+                 or "").strip().lower())
+        self.assertTrue(
+            any("agent" in text and "open" in text
+                for text in button_texts),
+            "Der Dialog bietet keinen englischen Knopf zur "
+            "Agentenverwaltung: " + repr(button_texts))
+        self.assert_clean_page()
+
+    def test_sandbox_not_startable_dialog_prefix_is_english_in_english_ui(self):
+        """Vorbedingung: englisches UI, ``/api/run`` antwortet mit
+        ``sandbox_not_startable`` und einer deutschen Servermeldung mit
+        bekanntem Präfix („Sandbox nicht startbar: …“); die dynamische
+        Detailmeldung darf deutsch bleiben.
+
+        Aktion: „Arbeit starten“ klicken und den Fehlerdialog lesen.
+        Erwartung: Das bekannte Präfix steht englisch („Sandbox cannot
+        start“) und „Sandbox nicht startbar“ kommt im Dialog nicht vor;
+        ein Knopf schaltet die Sandbox für dieses Projekt ab. Fehlerfall:
+        das deutsche Präfix bleibt in der englischen UI stehen.
+        """
+        server_message = (
+            "Sandbox nicht startbar: bubblewrap (bwrap) fehlt "
+            "oder ist nicht ausführbar")
+
+        def run_handler(route, request):
+            url = (request.url or "").split("?", 1)[0]
+            if request.method == "POST" and url.endswith("/api/run"):
+                route.fulfill(
+                    status=400, content_type="application/json",
+                    body=json.dumps({
+                        "ok": False, "message": server_message,
+                        "error": {"code": "sandbox_not_startable",
+                                  "message": server_message},
+                    }, ensure_ascii=False))
+            else:
+                route.continue_()
+
+        def visible_dialog():
+            for selector in ("dialog[open]", "[role='dialog']",
+                             "[data-nv-sandbox-dialog]"):
+                candidates = self.page.locator(selector)
+                for index in range(candidates.count()):
+                    node = candidates.nth(index)
+                    if node.is_visible():
+                        return node
+            return None
+
+        self.open_project()
+        self.page.route("**/api/run*", run_handler)
+        run_button = self.page.locator("[data-nv-action='run']").first
+        self.wait_until(
+            lambda: not run_button.is_disabled(),
+            message="Der Knopf „Arbeit starten“ bleibt gesperrt")
+        run_button.click()
+        self.wait_until(
+            lambda: visible_dialog() is not None,
+            timeout=15,
+            message="Kein Fehlerdialog nach sandbox_not_startable (EN)")
+        dialog = visible_dialog()
+        dialog_text = dialog.inner_text() or ""
+        self.assertIn(
+            "Sandbox cannot start", dialog_text,
+            "Der Dialog zeigt das englische Sandbox-Präfix nicht: "
+            + repr(dialog_text))
+        self.assertNotIn(
+            "Sandbox nicht startbar", dialog_text,
+            "Das deutsche Präfix „Sandbox nicht startbar“ bleibt in der "
+            "englischen UI stehen: " + repr(dialog_text))
+        button_texts = []
+        for index in range(dialog.locator("button").count()):
+            button_texts.append(
+                (dialog.locator("button").nth(index).inner_text()
+                 or "").strip().lower())
+        self.assertTrue(
+            any("sandbox" in text
+                and ("disable" in text or "deactivat" in text
+                     or "turn off" in text)
+                for text in button_texts),
+            "Der Dialog bietet keinen englischen Knopf zum "
+            "Sandbox-Ausschalten: " + repr(button_texts))
+        self.assert_clean_page()
+
+
 class ProjectTabsTest(AP22ProjectBrowserTest):
     def test_tabs_switch_panels_and_expose_aria(self):
         """Vorbedingung: Projektansicht geöffnet.
@@ -1093,6 +1246,58 @@ class ProjectTabsTest(AP22ProjectBrowserTest):
         self.assertTrue(
             self.page.locator("section[data-nv-ppanel='overview']").is_visible(),
             "Das Überblick-Panel ist nach dem Zurückwechseln nicht sichtbar")
+        self.assert_clean_page()
+
+
+    def test_settings_labels_distinguish_global_and_project_settings(self):
+        """Vorbedingung: Projektansicht geöffnet, je Sprache (EN, DE).
+        Aktion: Beschriftungen des globalen Navigationspunktes und des
+        Projekt-Tabs „Einstellungen“ lesen.
+
+        Erwartung: Der globale Punkt heißt „Global settings“/„Globale
+        Einstellungen“, der Projekt-Tab „Project settings“/
+        „Projekt-Einstellungen“; keine der beiden Kontrollen heißt exakt
+        „Settings“/„Einstellungen“ und die beiden Namen sind verschieden.
+        Fehlerfall: beide heißen gleich und werden verwechselt.
+        """
+        cases = (
+            ("en", "Global settings", "Project settings", "Settings"),
+            ("de", "Globale Einstellungen", "Projekt-Einstellungen",
+             "Einstellungen"),
+        )
+        for language, global_label, project_label, forbidden in cases:
+            with self.subTest(language=language):
+                self.post_language(language)
+                if self.page.url != "about:blank":
+                    self.page.reload()
+                self.open_project()
+                nav = self.page.locator(
+                    "nav[data-nv-navs] [data-nv-nav='settings']").first
+                tab = self.page.locator("[data-nv-ptab='settings']").first
+                self.wait_until(
+                    lambda: (nav.inner_text() or "").strip() == global_label,
+                    timeout=15,
+                    message=f"Der globale Navigationspunkt heißt in "
+                            f"{language} nicht {global_label!r}: "
+                            + repr(nav.inner_text() or ""))
+                self.wait_until(
+                    lambda: (tab.inner_text() or "").strip() == project_label,
+                    timeout=15,
+                    message=f"Der Projekt-Tab heißt in {language} nicht "
+                            f"{project_label!r}: "
+                            + repr(tab.inner_text() or ""))
+                nav_text = (nav.inner_text() or "").strip()
+                tab_text = (tab.inner_text() or "").strip()
+                self.assertNotEqual(
+                    nav_text, tab_text,
+                    "Globaler Einstellungen-Punkt und Projekt-Tab tragen "
+                    "denselben Namen")
+                self.assertNotEqual(
+                    forbidden, nav_text,
+                    f"Der globale Punkt heißt weiter exakt {forbidden!r}")
+                self.assertNotEqual(
+                    forbidden, tab_text,
+                    f"Der Projekt-Tab heißt weiter exakt {forbidden!r}")
         self.assert_clean_page()
 
 
@@ -3041,7 +3246,13 @@ class WorkOrderTest(F33ProjectBrowserTest):
                          "Das Bearbeiten-Formular trägt nicht die Kennung B7")
         form.locator("input[data-nv-field='title']").fill(
             "Absturz beim Start (neu)")
-        form.locator("button[data-nv-action='ticket-save']").click()
+        ticket_save = form.locator("button[data-nv-action='ticket-save']")
+        self.assertEqual(
+            "Save package",
+            (ticket_save.inner_text() or "").strip(),
+            "Der Paket-Speicherknopf heißt nicht eindeutig "
+            "„Save package“: " + repr(ticket_save.inner_text() or ""))
+        ticket_save.click()
         self.wait_until(
             lambda: any(payload.get("action") == "update"
                         and payload.get("id") == "B7"
@@ -3606,6 +3817,12 @@ class SettingsTabTest(F33ProjectBrowserTest):
         save = section.locator("button[data-nv-action='agents-file-save']")
         self.assertEqual(1, save.count(),
                          "Der Speichern-Knopf agents-file-save fehlt")
+        self.assertEqual(
+            "Save project AGENTS.md",
+            (save.first.inner_text() or "").strip(),
+            "Der Projekt-AGENTS.md-Knopf heißt nicht eindeutig "
+            "„Save project AGENTS.md“: "
+            + repr(save.first.inner_text() or ""))
         save.click()
         self.wait_until(
             lambda: any(payload.get("action") == "save"
@@ -6295,6 +6512,11 @@ class SettingsTest(F34ProjectBrowserTest):
                          "input[data-nv-session-limit] fehlt")
         self.assertEqual(1, save.count(),
                          "button[data-nv-action=session-limit-save] fehlt")
+        self.assertEqual(
+            "Save session limit",
+            (save.first.inner_text() or "").strip(),
+            "Der Session-Grenzen-Knopf heißt nicht eindeutig "
+            "„Save session limit“: " + repr(save.first.inner_text() or ""))
         self.assertRegex(
             section.inner_text() or "",
             re.compile(r"(?i)applies to this project only|gilt nur für dieses Projekt"),

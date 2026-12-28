@@ -488,7 +488,7 @@ function nvpSessionLimitSection(name, token, sessions) {
     value: current == null ? '' : String(current),
     'aria-label': tr('Sitzungslimit für dieses Projekt')});
   var error = nvpErrorBox();
-  var save = nvpButton(tr('Speichern'), 'session-limit-save', async function () {
+  var save = nvpButton(tr('Session-Grenze speichern'), 'session-limit-save', async function () {
     nvpShowError(error, '');
     var value = parseInt(String(input.value || '').trim(), 10);
     if (!isFinite(value) || value < 1 || value > 100) {

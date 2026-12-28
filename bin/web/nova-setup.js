@@ -2193,7 +2193,7 @@ NV.views.setup = function setup(context, token) {
     input.value = keyDraft;
     var save = el('button', {class: 'nv-btn nv-primary', type: 'button',
       'data-nv-opencode-save': '', 'data-nv-opencode-save-key': '',
-      on: {click: function () { addOpenCodeKey(input); }}}, tr('Speichern'));
+      on: {click: function () { addOpenCodeKey(input); }}}, tr('Schlüssel speichern'));
     if (!vault.available || opencodeBusy || opencodeModelsLoading) save.disabled = true;
     return el('div', {class: 'nv-opencode-key'},
       el('label', {class: 'nv-opencode-key-label'},
@@ -5151,6 +5151,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Verbunden': 'Connected',
       'API-Schlüssel': 'API key',
       'Speichern': 'Save',
+      'Schlüssel speichern': 'Save key',
       'Der Schlüssel wird nur im verschlüsselten Tresor gespeichert und nie angezeigt.': 'The key is only stored in the encrypted vault and never displayed.',
       'Ich habe noch keinen Schlüssel': 'I do not have a key yet',
       'Du brauchst ein Konto und einen API-Schlüssel beim Anbieter. Lege das Konto an, erzeuge einen Schlüssel und trage ihn oben ein.': 'You need an account and an API key with the provider. Create the account, generate a key, and enter it above.',
@@ -5583,6 +5584,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Verbunden': 'Verbunden',
       'API-Schlüssel': 'API-Schlüssel',
       'Speichern': 'Speichern',
+      'Schlüssel speichern': 'Schlüssel speichern',
       'Der Schlüssel wird nur im verschlüsselten Tresor gespeichert und nie angezeigt.': 'Der Schlüssel wird nur im verschlüsselten Tresor gespeichert und nie angezeigt.',
       'Ich habe noch keinen Schlüssel': 'Ich habe noch keinen Schlüssel',
       'Du brauchst ein Konto und einen API-Schlüssel beim Anbieter. Lege das Konto an, erzeuge einen Schlüssel und trage ihn oben ein.': 'Du brauchst ein Konto und einen API-Schlüssel beim Anbieter. Lege das Konto an, erzeuge einen Schlüssel und trage ihn oben ein.',

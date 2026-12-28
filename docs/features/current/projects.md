@@ -107,7 +107,9 @@ The assistant (`bin/vibe_guide.py`) walks through eight questions and writes
 an explicit action.
 
 The project detail view has five tabs: overview, work, output, assistant
-(labelled "Beschreibung"), and settings (`bin/web/nova-project.js`).
+(labelled "Beschreibung"), and settings (labelled `Projekt-Einstellungen` /
+`Project settings`, distinct from the global navigation's `Globale
+Einstellungen` / `Global settings`, `GH-418`; `bin/web/nova-project.js`).
 
 ## Discrepancy note
 
@@ -128,6 +130,7 @@ view has five tabs.
 - [F2](../F2.md) — project detail and editable feedback
 - [F9](../F9.md) — project assistant for the functional setup
 - [F13](../F13.md) — restructured project detail
+- [GH-418](../GH-418.md) — distinct project/global settings names and context-specific save labels
 - [F14](../F14.md) — project type "Rebuild"
 - [AP15](../AP15.md) — fast project view opening
 - [V-008](../V-008.md) — project management and template regression checks
