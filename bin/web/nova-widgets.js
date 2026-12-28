@@ -681,6 +681,7 @@ var editViewSidebar = editView ? NV.sidebar.attach({
   panel: editView,
   scrim: editScrim,
   bodyAttribute: 'data-nv-editview-open',
+  modal: true,
   fill: function (opts) {
     nvSetEditViewMarker(opts.marker || null);
     nvWidgetFill(editView.querySelector('[data-nv-editview-title]'), opts.title);
@@ -756,7 +757,7 @@ NV.confirmView = function (options) {
   NV.context.open({title: opts.title || tr('Bestätigung'),
     content: el('div', {class: 'nv-stack'},
       opts.message || el('p', {}, ''), opts.content || null),
-    footer: foot});
+    footer: foot, modal: true});
 };
 
 /* GH-258 — schlanker Modell-Picker: gestyltes Dropdown mit Volltextsuche,

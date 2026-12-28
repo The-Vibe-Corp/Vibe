@@ -141,7 +141,7 @@ function nvpAgentsFileSection(name, token, view) {
       restoreConfirm.setAttribute('hidden', '');
     })));
 
-  var save = nvpButton(tr('Speichern'), 'agents-file-save', async function () {
+  var save = nvpButton(tr('Projekt-AGENTS.md speichern'), 'agents-file-save', async function () {
     nvpShowError(error, '');
     try {
       var result = await api('/api/agents_file', {

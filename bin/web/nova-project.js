@@ -209,7 +209,7 @@ NV.views.project = async function project(context, token) {
         NV.navigate('#/project/' + enc + '/' + tab);
       }}}, tr(tab === 'overview' ? 'Überblick' : tab === 'work' ? 'Arbeit'
       : tab === 'output' ? 'Ausgabe' : tab === 'assistant' ? 'Beschreibung'
-        : 'Einstellungen')));
+        : 'Projekt-Einstellungen')));
     var panel = el('section', {class: 'nv-card nv-ppanel', role: 'tabpanel',
       id: 'nv-panel-' + tab, 'data-nv-ppanel': tab});
     // Erst nach dem Laden aufdecken: so ist ein sichtbares Panel immer auch
@@ -799,7 +799,11 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       "Ticket abschließen": "Close ticket",
       "Schließt das Ticket dauerhaft und setzt es auf erledigt": "Permanently closes the ticket and marks it done",
       "Bereit zur Implementierung": "Ready for implementation",
-      "In Umsetzung": "In progress"
+      "In Umsetzung": "In progress",
+      "Projekt-Einstellungen": "Project settings",
+      "Projekt-AGENTS.md speichern": "Save project AGENTS.md",
+      "Session-Grenze speichern": "Save session limit",
+      "Paket speichern": "Save package"
     },
     de: {
       "Fordert eine Pause nach dem aktuellen Arbeitspaket an; die Pause greift erst beim nächsten Lauf": "Fordert eine Pause nach dem aktuellen Arbeitspaket an; die Pause greift erst beim nächsten Lauf",
@@ -910,7 +914,11 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       "Ticket abschließen": "Ticket abschließen",
       "Schließt das Ticket dauerhaft und setzt es auf erledigt": "Schließt das Ticket dauerhaft und setzt es auf erledigt",
       "Bereit zur Implementierung": "Bereit zur Implementierung",
-      "In Umsetzung": "In Umsetzung"
+      "In Umsetzung": "In Umsetzung",
+      "Projekt-Einstellungen": "Projekt-Einstellungen",
+      "Projekt-AGENTS.md speichern": "Projekt-AGENTS.md speichern",
+      "Session-Grenze speichern": "Session-Grenze speichern",
+      "Paket speichern": "Paket speichern"
     }
   });
 }

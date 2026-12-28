@@ -455,7 +455,7 @@ function nvpPost(name, path, body, successKey, token) {
 /* GH-370: Scheitert ein Lauf am Sandbox-Preflight, erklärt der Dialog die
    Servermeldung und schaltet die Sandbox für dieses Projekt direkt ab. */
 function nvpOpenSandboxErrorDialog(name, token, message) {
-  var text = String(message == null ? '' : message);
+  var text = String(bt(message == null ? '' : message));
   var disable = el('button', {class: 'nv-btn nv-primary', type: 'button',
     'data-nv-action': 'sandbox-disable-project'}, tr('Sandbox für dieses Projekt deaktivieren'));
   var cancel = el('button', {class: 'nv-btn', type: 'button',
@@ -499,7 +499,7 @@ function nvpOpenSandboxErrorDialog(name, token, message) {
 /* GH-408: Fehlt der Vibe-Agent, erklärt der Dialog die Servermeldung und
    führt mit einem Primärknopf direkt in die Agentenverwaltung. */
 function nvpOpenVibeAgentMissingDialog(message) {
-  var text = String(message == null ? '' : message);
+  var text = String(bt(message == null ? '' : message));
   var openAgents = el('button', {class: 'nv-btn nv-primary', type: 'button',
     'data-nv-action': 'open-agent-management'},
     tr('Agentenverwaltung öffnen'));

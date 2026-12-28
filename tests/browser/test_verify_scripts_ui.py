@@ -337,6 +337,155 @@ class VerifyScriptsUiTest(AP22ProjectBrowserTest):
             "Das Chat-Eingabefeld ist nicht anklickbar: " + repr(hits))
         self.assert_clean_page()
 
+    def test_verify_save_button_has_a_distinct_context_label(self):
+        """Vorbedingung: Projektansicht, Tab Einstellungen, Prüfbereich.
+        Aktion: je Sprache (EN, DE) den Paketbefehl-Editor öffnen und die
+        Beschriftung seines Speicher-Knopfes lesen; zugleich den
+        dahinterliegenden Session-Grenzen-Knopf lesen.
+
+        Erwartung: Der Editor-Knopf heißt eindeutig „Prüfbefehl speichern“/
+        „Save check command“ (nicht das generische „Speichern“/„Save“ wie
+        der Session-Grenzen-Knopf daneben); der Session-Grenzen-Knopf heißt
+        „Session-Grenze speichern“/„Save session limit“. So treffen
+        Automatisierung und Nutzer den richtigen Knopf.
+        """
+        cases = (
+            ("en", "Save check command", "Save session limit"),
+            ("de", "Prüfbefehl speichern", "Session-Grenze speichern"),
+        )
+        for language, expected_save, expected_limit in cases:
+            with self.subTest(language=language):
+                self.post_language(language)
+                # Hash-only navigation would not reload the already loaded
+                # page in the second iteration; force the language switch.
+                if self.page.url != "about:blank":
+                    self.page.reload()
+                self.open_project()
+                self.open_tab("settings")
+                section = self.page.locator(
+                    "[data-nv-psection='verification']")
+                section.wait_for(state="visible", timeout=20000)
+                section.locator(
+                    "[data-nv-action='verify-edit']"
+                    "[data-nv-verify-script='package']").click()
+                aside = self.page.locator("aside[data-nv-editview]")
+                aside.wait_for(state="visible", timeout=20000)
+                save = aside.locator("[data-nv-action='verify-save']")
+                save.wait_for(state="visible", timeout=15000)
+                self.assertEqual(
+                    expected_save, (save.inner_text() or "").strip(),
+                    f"Der Prüfbefehl-Speicherknopf heißt in {language} "
+                    f"nicht {expected_save!r}: "
+                    + repr(save.inner_text() or ""))
+                limit_save = self.page.locator(
+                    "[data-nv-action='session-limit-save']").first
+                self.assertEqual(
+                    expected_limit,
+                    (limit_save.inner_text() or "").strip(),
+                    "Der Session-Grenzen-Knopf hinter dem Editor heißt "
+                    f"nicht {expected_limit!r}: "
+                    + repr(limit_save.inner_text() or ""))
+                aside.locator("[data-nv-editview-close]").click()
+                self.wait_until(
+                    lambda: not aside.first.is_visible(),
+                    timeout=10,
+                    message="Die Bearbeitungsansicht schließt nicht")
+        self.assert_clean_page()
+
+    def test_edit_view_makes_background_inert_until_closed(self):
+        """Vorbedingung: Projektansicht, Tab Einstellungen, Prüfbereich.
+        Aktion: Prüfbefehl-Editor öffnen, Hintergrundzustand lesen und den
+        dahinterliegenden Session-Grenzen-Knopf fokussieren; Editor
+        schließen und erneut prüfen.
+
+        Erwartung: Bei offener Bearbeitungsansicht sind Hauptfläche,
+        Kopfzeile und der Hintergrund-Knopf inert (``inert`` am Knoten oder
+        einem Vorfahren) und der Knopf lässt sich nicht fokussieren; die
+        Bearbeitungsansicht selbst ist nicht inert. Nach dem Schließen ist
+        der Hintergrund wieder fokussierbar. Fehlerfall: die Seite hinter
+        dem überlagerten Editor bleibt voll bedienbar.
+        """
+        self.open_project()
+        self.open_tab("settings")
+        section = self.page.locator("[data-nv-psection='verification']")
+        section.wait_for(state="visible", timeout=20000)
+        section.locator(
+            "[data-nv-action='verify-edit']"
+            "[data-nv-verify-script='package']").click()
+        aside = self.page.locator("aside[data-nv-editview]")
+        aside.wait_for(state="visible", timeout=20000)
+
+        def inert_state():
+            return self.page.evaluate("""() => {
+              const inertOf = sel => {
+                const node = document.querySelector(sel);
+                return !!(node && (node.inert === true
+                  || node.hasAttribute('inert')
+                  || node.closest('[inert]')));
+              };
+              return {
+                main: inertOf('main#nv-main'),
+                header: inertOf('header.nv-top'),
+                editview: inertOf('aside[data-nv-editview]'),
+                behind: inertOf("[data-nv-action='session-limit-save']"),
+              };
+            }""")
+
+        state = inert_state()
+        self.assertTrue(
+            state["main"],
+            "Die Hauptfläche ist hinter der Bearbeitungsansicht nicht "
+            "inert: " + repr(state))
+        self.assertTrue(
+            state["header"],
+            "Die Kopfzeile ist hinter der Bearbeitungsansicht nicht "
+            "inert: " + repr(state))
+        self.assertTrue(
+            state["behind"],
+            "Der Knopf hinter der Bearbeitungsansicht ist nicht inert: "
+            + repr(state))
+        self.assertFalse(
+            state["editview"],
+            "Die Bearbeitungsansicht selbst ist inert: " + repr(state))
+        focused = self.page.evaluate("""() => {
+          const node = document.querySelector(
+            "[data-nv-action='session-limit-save']");
+          if (!node) return null;
+          node.focus();
+          return document.activeElement === node;
+        }""")
+        self.assertFalse(
+            focused,
+            "Der Hintergrund-Knopf lässt sich hinter der "
+            "Bearbeitungsansicht fokussieren")
+
+        aside.locator("[data-nv-editview-close]").click()
+        self.wait_until(
+            lambda: not aside.first.is_visible(),
+            timeout=10,
+            message="Die Bearbeitungsansicht schließt nicht")
+        restored = inert_state()
+        self.assertFalse(
+            restored["main"],
+            "Die Hauptfläche bleibt nach dem Schließen inert: "
+            + repr(restored))
+        self.assertFalse(
+            restored["header"],
+            "Die Kopfzeile bleibt nach dem Schließen inert: "
+            + repr(restored))
+        focused_after = self.page.evaluate("""() => {
+          const node = document.querySelector(
+            "[data-nv-action='session-limit-save']");
+          if (!node) return null;
+          node.focus();
+          return document.activeElement === node;
+        }""")
+        self.assertTrue(
+            focused_after,
+            "Der Hintergrund-Knopf ist nach dem Schließen nicht wieder "
+            "fokussierbar")
+        self.assert_clean_page()
+
     def _verify_goto_state(self):
         """Beobachtbarer Zustand für die Scroll-/Editor-Prüfung."""
         editor = self.page.locator(

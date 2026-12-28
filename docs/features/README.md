@@ -251,6 +251,7 @@ Living documentation: [Dashboard UI shell](current/ui-shell.md)
 - [GH-412.md](GH-412.md) — installer language reaches the dashboard and messages, toasts and stored notifications follow the UI language
 - [GH-414.md](GH-414.md) — OpenCode install progress hint, untested version explanation, and tested-version install action
 - [GH-417.md](GH-417.md) — optional project-guide steps marked and counted; agent draft model note
+- [GH-418.md](GH-418.md) — header labels, distinct settings names, context-specific save labels, modal background inertness, gates help
 - [GH-420.md](GH-420.md) — provider and model reachability checks: connected and usable no longer imply a working model
 
 ### Cross-cutting and internal work

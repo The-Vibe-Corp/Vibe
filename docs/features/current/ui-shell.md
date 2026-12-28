@@ -10,7 +10,10 @@ without a static sidebar.
 ## Header and navigation
 
 - The header has five areas: Start, Agenten & Teams, Aktivität, Auswertungen,
-  and Einstellungen. On narrow screens a menu button opens the same navigation.
+  and Globale Einstellungen (`Global settings`). The global settings area is
+  visibly distinguished from the project settings tab
+  (`Projekt-Einstellungen` / `Project settings`, `GH-418`). On narrow screens a
+  menu button opens the same navigation.
   The former Agents area was renamed in `GH-257`; it now hosts the primary
   Agents tab, a Teams tab, and — while the `models` feature is enabled — a
   Models tab (`GH-264`). The Agents tab's own page heading reads `Agenten`
@@ -19,6 +22,17 @@ without a static sidebar.
 - There is no permanent sidebar. Context, editing, prices, and the question
   mailbox open in a situational right-side panel. The shared controller
   `NV.sidebar` closes a panel with ×, `Escape`, or a click on its background.
+- Modal panels (the shared edit view and confirmation dialogs) mark the
+  background inert while open: `main`, the header, and other visible body
+  content cannot be focused or operated (`GH-418`). Their own panel and scrim
+  stay usable; open dialogs, the chat root, and toasts are exempt. Closing the
+  modal clears the marking, or recalculates it if another modal panel remains
+  open.
+- Header actions (setup, theme, animations, notifications, questions, sandbox
+  warning) show a visible text label next to their glyph on desktop widths;
+  below 1400 px the text is hidden in favor of the glyph plus `aria-label` and
+  tooltip (`GH-418`). Their accessible names include the visible label, e.g.
+  `Theme wechseln`/`Toggle theme` and `Meldungen anzeigen`/`Show notifications`.
 - Dashboard and opencode status are shown in the header. There is exactly one
   dashboard surface; the former legacy shell was removed (`GH-210`).
 
@@ -328,7 +342,12 @@ without a static sidebar.
   to `/api/settings`. The Schranken table shows the global value, the project
   override and its deviation badge; the always-empty origin column and the
   effective-value column that duplicated the project value were removed in
-  `GH-275`.
+  `GH-275`. Since `GH-418` each row's help text names the valid value range
+  and the `entry.default` value from `GET /api/gates`, and the section hint
+  explains the runner default, global override, project override, and empty
+  project fallback. Save buttons name their context instead of a generic
+  `Save` (for example `Save gates`, `Save currency`, `Save access security`,
+  `Save MCP server`, `Save AGENTS.md`).
 - Section actions redraw only their own section. Harness selection reflects
   what is installed: an uninstalled harness is disabled and cannot be saved;
   the persisted `harness.json` remains the displayed state (`B18`).
@@ -467,3 +486,5 @@ Exact responsive breakpoints and visual styling were not verified here.
   [GH-343](../GH-343.md).
 - Foundation: [AP22](../AP22.md).
 - Single dashboard surface: [GH-210](../GH-210.md).
+- Header labels, distinct settings names, modal inert background, context save
+  labels, gates help: [GH-418](../GH-418.md).
