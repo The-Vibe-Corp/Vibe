@@ -751,6 +751,88 @@ NV.confirmView = function (options) {
     footer: foot});
 };
 
+/* GH-450: Bestätigungsdialog vor jedem Fortsetzen-Start. Die Vorschau wird
+ * ohne Nebenwirkung abgefragt; der Dialog öffnet erst mit ihrem Ergebnis,
+ * damit Zielpaket und Modus sofort stimmen. Abbrechen schließt ohne POST;
+ * Bestätigen reicht die getrimmte Anweisung nur dann weiter, wenn sie nicht
+ * leer ist. */
+var NV_RESUME_DIALOG_SEQ = 0;
+
+NV.resumeTargetText = function (pkg) {
+  var id = String(pkg && pkg.id || '');
+  var title = String(pkg && pkg.title || '');
+  if (id && title) return id + ' · ' + title;
+  return id || title;
+};
+
+NV.resumeDialog = function (options) {
+  var opts = options || {};
+  var name = String(opts.name || '');
+  var session = String(opts.session || '').trim();
+  var query = '/api/continue-preview?name=' + encodeURIComponent(name);
+  if (session) query += '&session=' + encodeURIComponent(session);
+  var seq = ++NV_RESUME_DIALOG_SEQ;
+
+  function show(preview) {
+    if (seq !== NV_RESUME_DIALOG_SEQ) return;
+    var data = preview && typeof preview === 'object' ? preview : {};
+    var ok = data.ok !== false && String(data.mode || '') !== 'none';
+    var mode = ok ? String(data.mode || 'resume') : 'none';
+    var effectiveSession = String(data.session || session || '');
+    var targetText = NV.resumeTargetText(data.package)
+      || tr('Kein offenes Arbeitspaket');
+    var modeText;
+    if (mode === 'resume') {
+      modeText = tr('Bestehende Sitzung fortsetzen')
+        + (effectiveSession ? ': ' + effectiveSession : '');
+    } else if (mode === 'new') {
+      modeText = tr('Neue Sitzung starten');
+    } else {
+      modeText = tr('Es wird nichts gestartet.');
+    }
+    var messageText = ok ? '' : (bt(data.message) || tr('Aktion fehlgeschlagen'));
+    var message = el('p', {'data-nv-resume-message': '', class: 'nv-muted'},
+      messageText);
+    message.hidden = !messageText;
+    var instruction = el('textarea', {'data-nv-resume-instruction': '',
+      rows: '3', 'aria-label': tr('Anschluss-Anweisung (optional)'),
+      placeholder: tr('Anschluss-Anweisung (optional)')});
+    var confirm = el('button', {class: 'nv-btn nv-primary', type: 'button',
+      'data-nv-action': 'resume-confirm'}, tr('Bestätigen'));
+    confirm.disabled = !ok;
+    var cancel = el('button', {class: 'nv-btn', type: 'button',
+      'data-nv-action': 'resume-cancel'}, tr('Abbrechen'));
+    var actionRow = el('div', {class: 'nv-form-actions'}, confirm, cancel);
+    var dialog = el('div', {'data-nv-resume-dialog': '', class: 'nv-stack'},
+      el('p', {}, el('strong', {}, tr('Zielpaket') + ': '),
+        el('span', {'data-nv-resume-target': ''}, targetText)),
+      el('p', {}, el('strong', {}, tr('Modus') + ': '),
+        el('span', {'data-nv-resume-mode': ''}, modeText)),
+      message,
+      el('label', {class: 'nv-field'},
+        el('span', {}, tr('Anschluss-Anweisung (optional)')), instruction),
+      actionRow);
+    cancel.addEventListener('click', function () {
+      NV.context.close();
+    });
+    confirm.addEventListener('click', function () {
+      if (confirm.disabled) return;
+      confirm.disabled = true;
+      var text = String(instruction.value || '').trim();
+      NV.context.close();
+      if (typeof opts.onConfirm === 'function') opts.onConfirm(text, data);
+    });
+    NV.context.open({title: tr('Fortsetzen bestätigen'), content: dialog});
+  }
+
+  api(query).then(function (preview) {
+    show(preview);
+  }).catch(function (error) {
+    show({ok: false, mode: 'none',
+      message: String(error && error.message || error)});
+  });
+};
+
 /* GH-258 — schlanker Modell-Picker: gestyltes Dropdown mit Volltextsuche,
  * optionalem Anbieterfilter und „Zuletzt verwendet“. Öffentliche Hooks:
  * div[data-nv-combobox][data-nv-model-picker], input[data-nv-combobox-input],
@@ -1167,3 +1249,32 @@ NV.termOnce = function (key, labelKey) {
   NV_TERM_ONCE.seen[key] = true;
   return NV.term(key, labelKey);
 };
+
+if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
+  VIBE_I18N.extend({
+    en: {
+      'Fortsetzen bestätigen': 'Confirm resume',
+      'Zielpaket': 'Target package',
+      'Bestehende Sitzung fortsetzen': 'Resume existing session',
+      'Neue Sitzung starten': 'Start new session',
+      'Es wird nichts gestartet.': 'Nothing will be started.',
+      'Anschluss-Anweisung (optional)': 'Follow-up instruction (optional)',
+      'Kein offenes Arbeitspaket bereit; es wurde nichts gestartet.': 'No open work package is ready; nothing was started.',
+      'Fortsetzen ist nur bei gestopptem Lauf möglich; für dieses Projekt läuft bereits ein Lauf.': 'Resuming is only possible while the run is stopped; a run is already active for this project.',
+      'Fortsetzen ist bei Pi nicht möglich: Pi läuft im Print-Modus (--no-session) ohne fortsetzbare Session; es wurde nichts gestartet.': 'Resuming is not possible with Pi: Pi runs in print mode (--no-session) without a resumable session; nothing was started.',
+      'Keine erfasste Session zum Fortsetzen: Der letzte Lauf hat keine Session hinterlassen.': 'No captured session to resume: the last run did not leave a session.'
+    },
+    de: {
+      'Fortsetzen bestätigen': 'Fortsetzen bestätigen',
+      'Zielpaket': 'Zielpaket',
+      'Bestehende Sitzung fortsetzen': 'Bestehende Sitzung fortsetzen',
+      'Neue Sitzung starten': 'Neue Sitzung starten',
+      'Es wird nichts gestartet.': 'Es wird nichts gestartet.',
+      'Anschluss-Anweisung (optional)': 'Anschluss-Anweisung (optional)',
+      'Kein offenes Arbeitspaket bereit; es wurde nichts gestartet.': 'Kein offenes Arbeitspaket bereit; es wurde nichts gestartet.',
+      'Fortsetzen ist nur bei gestopptem Lauf möglich; für dieses Projekt läuft bereits ein Lauf.': 'Fortsetzen ist nur bei gestopptem Lauf möglich; für dieses Projekt läuft bereits ein Lauf.',
+      'Fortsetzen ist bei Pi nicht möglich: Pi läuft im Print-Modus (--no-session) ohne fortsetzbare Session; es wurde nichts gestartet.': 'Fortsetzen ist bei Pi nicht möglich: Pi läuft im Print-Modus (--no-session) ohne fortsetzbare Session; es wurde nichts gestartet.',
+      'Keine erfasste Session zum Fortsetzen: Der letzte Lauf hat keine Session hinterlassen.': 'Keine erfasste Session zum Fortsetzen: Der letzte Lauf hat keine Session hinterlassen.'
+    }
+  });
+}

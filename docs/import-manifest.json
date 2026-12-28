@@ -1,6 +1,34 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-450",
+   "dateien": [
+    "bin/web/nova-output.js",
+    "bin/web/nova-project-actions.js",
+    "bin/web/nova-project.js",
+    "bin/web/nova-widgets.js",
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_cli_run.py",
+    "src/vibe/vibe_runner.py",
+    "src/vibe/vibe_web.py",
+    "tests/unit/test_sessions_api.py",
+    "tests/unit/test_output_view_api.py",
+    "tests/unit/test_session_continue.py",
+    "tests/unit/test_runner_package_phases.py",
+    "tests/browser/test_project_ui.py",
+    "tests/browser/test_output_ui.py",
+    "tests/browser/test_work_ui.py",
+    "docs/baseline.md",
+    "docs/features/GH-450.md",
+    "docs/features/current/runs-output.md",
+    "docs/features/current/ui-shell.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-28",
+   "grund": "GH-450 (Fortsetzen mit Bestaetigungsdialog): Klick auf Fortsetzen startet nicht mehr sofort einen Lauf, sondern oeffnet einen Dialog mit exaktem Zielpaket (ID und Titel), Modus (bestehende Sitzung fortsetzen vs. neue Sitzung starten) und optionaler Anschluss-Anweisung. src/vibe/vibe_web.py fuegt GET /api/continue-preview (seiteneffektfrei ueber vibe_packages.select_package mit temporaerem Zustandspfad) hinzu, ergaenzt /api/sessions um resume_mode/target_package und nimmt optional instruction (max. 4000 Zeichen) an POST /api/sessions und POST /api/continue an. src/vibe/vibe_cli.py, vibe_cli_run.py und vibe_runner.py geben die Anweisung sicher als base64 VIBE_INSTRUCTION_B64 weiter und haengen sie genau einmal als Anschluss-Anweisung an den Prompt des ersten gestarteten Pakets an; ohne Anweisung bleibt der Prompt unveraendert. bin/web/nova-widgets.js stellt den gemeinsamen Dialog NV.resumeDialog; nova-project.js, nova-project-actions.js und nova-output.js oeffnen ihn vor jedem Fortsetzen-POST, zeigen modusabhaengige Beschriftung/Tooltips (Sitzung fortsetzen vs. Naechstes Paket starten, deaktiviert ohne offenes Paket) und registrieren DE/EN-Texte. Tests und Doku aktualisiert; Groesse und SHA-256 der acht geaenderten Programmdateien wurden aktualisiert. Review-Runde 1: Die Haupt-Fortsetzen-Schaltflaeche der Ausgabe prueft die Vorschau ohne session-Parameter passend zu POST /api/continue und zeigt Ablehnungsmeldungen an; GET /api/sessions meldet resume_mode unavailable ohne Zielpaket, wenn der gewaehlte Harness nicht fortsetzen kann, sonst mit dem gewaehlten Harness; Uebersicht und Ausgabe deaktivieren entsprechende Sitzungszeilen mit Begruendung und DE/EN-Texten."
+  },
+  {
    "arbeitspaket": "GH-411",
    "dateien": [
     "bin/web/nova-setup.js",
@@ -3816,14 +3844,14 @@
    "sha256": "a2011cd0b9a7bab2d34c6d6f6c60aa0c40780eaf77e185a960e9720f4b277a52"
   },
   {
-   "bytes": 43327,
+   "bytes": 51186,
    "path": "bin/web/nova-output.js",
-   "sha256": "e2928be4acb28fa347dd9fe5f2f3fa0614929fea7c5564ec6b3f35a813a2e908"
+   "sha256": "b04b626d76665e7aeeee04f3e4a100f63d6d7e3e0314a18faa6154139c576492"
   },
   {
-   "bytes": 64098,
+   "bytes": 64342,
    "path": "bin/web/nova-project-actions.js",
-   "sha256": "0d2d2bd79f4203c1e689b4551ee168048bb55b4facbab6e581b3508d5835d07a"
+   "sha256": "8a4283384f05ad6c7f11bc925ffd08f0684c47abfb90d8244585f678b98181ce"
   },
   {
    "bytes": 21781,
@@ -3851,9 +3879,9 @@
    "sha256": "ca5bd238e8a5918bdede181a30b4522e3e9f5b232429d41cad869fca413a8774"
   },
   {
-   "bytes": 43673,
+   "bytes": 45897,
    "path": "bin/web/nova-project.js",
-   "sha256": "e31ded587fe63b5fd5a94dcebf90fd385937ba07317997a01be85b7bad5adcf2"
+   "sha256": "98caf26ace7a7684321a859e68390c4fe873278d8f68a7403c4ee1fc19a6e16e"
   },
   {
    "bytes": 44669,
@@ -3881,9 +3909,9 @@
    "sha256": "59f9186b4001c47b33e193acc4a22dbf4a170c987e67d727d0c127618d18a428"
   },
   {
-   "bytes": 41923,
+   "bytes": 47820,
    "path": "bin/web/nova-widgets.js",
-   "sha256": "603d9078a1febabe264c9c0b8d4e0d9bfaceb9d53429312b1ca9917e93decc9b"
+   "sha256": "ac88f216a658ff31591537952a77f0003e2bba99db6dce02a65c21186aec6238"
   },
   {
    "bytes": 144907,
@@ -4016,9 +4044,9 @@
    "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
   },
   {
-   "bytes": 119445,
+   "bytes": 119590,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "27b145ef0f2c7c393564eb3152dfc78e5c9f4918230ba26bb0f5db44d93c2733"
+   "sha256": "dced2dceac7925fe32e2cacd1f75443cc1f624d0b288be932f3be4252f64dcb8"
   },
   {
    "bytes": 9915,
@@ -4026,9 +4054,9 @@
    "sha256": "d230eccab23b3574f8466f56d9ace5ca284671e18085caa99e70f7153b174f6f"
   },
   {
-   "bytes": 4779,
+   "bytes": 5774,
    "path": "src/vibe/vibe_cli_run.py",
-   "sha256": "ae918308e5704d4a581c8d7149fbaf195450501754e346f7e6c35ed5f37b443d"
+   "sha256": "331dd91ae4597632dade6d090372fa4559b37cb8f46bcfa1726150d61a52f096"
   },
   {
    "bytes": 11229,
@@ -4156,9 +4184,9 @@
    "sha256": "c6825eca634b9712d63ed5a4d08a1ac0ecf9106bc5c881ed6fe12b163d36edd1"
   },
   {
-   "bytes": 170303,
+   "bytes": 171935,
    "path": "src/vibe/vibe_runner.py",
-   "sha256": "39ff2a7e5684c761703ab2a23642a2795abe3d4f1eeac8031e7ca360476a1a5e"
+   "sha256": "4bc5d95a2a56a7c607ab893b2d6a01746950eb0d1d38cbbff02d8db6489c87d9"
   },
   {
    "bytes": 5287,
@@ -4246,9 +4274,9 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "bytes": 201922,
+   "bytes": 210514,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "ff803b3254ce7eea7a49e50c68f34a93fbfe8707d8911a5bdba14a10f8a4063e"
+   "sha256": "f53994c7de43a9983fed08194651d4fb436803ec9c703b51d97ef81eb43863f7"
   },
   {
    "bytes": 359,

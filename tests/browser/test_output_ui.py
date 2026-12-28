@@ -517,11 +517,14 @@ class SteerTest(AP22OutputBrowserTest):
 
 
 class ContinueAvailabilityTest(AP22OutputBrowserTest):
-    def test_continue_is_available_when_run_is_stopped_and_shows_api_message(self):
+    def test_continue_is_available_when_run_is_stopped_and_confirms_first(self):
         """Vorbedingung: beendeter Lauf mit erfasster Hauptsitzung.
 
-        Erwartung: ``[data-nv-action="continue"]`` ist sichtbar; ein Klick
-        zeigt die API-Meldung, ohne die Seite zu brechen.
+        Erwartung: ``[data-nv-action="continue"]`` ist sichtbar; der Klick
+        öffnet zuerst den Bestätigungsdialog mit Zielpaket und Session und
+        sendet noch nichts. Erst die Bestätigung sendet ``/api/continue``
+        (ohne Anweisungsschlüssel bei leerem Feld) und zeigt die
+        API-Meldung, ohne die Seite zu brechen.
         """
         self.start_run("stopped")
         self.write_log(MAIN_MARKER_ap22)
@@ -533,15 +536,155 @@ class ContinueAvailabilityTest(AP22OutputBrowserTest):
             self.page.locator("[data-nv-action='stop']").first.is_visible(),
             "Der Stop-Knopf bleibt bei beendetem Lauf sichtbar")
 
-        self.page.route(
-            "**/api/continue",
-            lambda route: route.fulfill(
+        records = []
+
+        def continue_handler(route):
+            records.append(json.loads(route.request.post_data or "{}"))
+            route.fulfill(
                 status=200, content_type="application/json",
                 body=json.dumps({"ok": False,
-                                 "message": "WEITER-AP22-GRENZE"})))
+                                 "message": "WEITER-AP22-GRENZE"}))
+
+        self.page.route(
+            "**/api/continue-preview*",
+            lambda route: route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps({
+                    "ok": True, "mode": "resume",
+                    "session": MAIN_SESSION_ap22,
+                    "package": {"id": "AP22", "title": "Ausgabe"},
+                    "session_package": {"id": "AP22", "title": "Ausgabe"},
+                    "message": ""}, ensure_ascii=False)))
+        self.page.route("**/api/continue", continue_handler)
         button.first.click()
+        dialog = self.page.locator("[data-nv-resume-dialog]").first
+        dialog.wait_for(state="visible", timeout=20000)
+        target = dialog.locator("[data-nv-resume-target]").first
+        self.assertIn("AP22", target.inner_text())
+        self.assertIn("Ausgabe", target.inner_text())
+        self.assertIn(
+            MAIN_SESSION_ap22,
+            dialog.locator("[data-nv-resume-mode]").first.inner_text())
+        self.assertEqual(
+            [], records,
+            "Der Klick hat vor der Bestätigung einen Start gesendet")
+        dialog.locator(
+            "button[data-nv-action='resume-confirm']").first.click()
+        self.wait_until(
+            lambda: len(records) == 1,
+            timeout=20,
+            message="Die Bestätigung sendet kein /api/continue")
+        self.assertEqual(PROJECT, records[0].get("name"), records)
+        self.assertNotIn("instruction", records[0], records)
         self.wait_until(
             lambda: "WEITER-AP22-GRENZE" in self.page.locator("#nv-toasts").inner_text(),
+            timeout=20,
+            message="Die API-Meldung zum Fortsetzen erscheint nicht")
+        self.assert_clean_page()
+
+    def test_main_continue_previews_without_session_parameter(self):
+        """Vorbedingung: beendeter Lauf mit erfasster Hauptsitzung
+        ``MAIN_SESSION_ap22``.
+
+        Erwartung: Haupt-Fortsetzen fragt die Vorschau für Beschriftung
+        und Dialog *ohne* ``session``-Parameter ab — nur so gilt dieselbe
+        Auswahl wie beim Bestätigungs-POST an ``/api/continue`` (erfasste
+        Session aus dem Projektzustand). Die Attrappe lehnt jede Vorschau
+        *mit* ``session`` ab (fehlender Registereintrag) und gibt ohne
+        ``session`` resume auf AP22 zurück: Der Dialog zeigt Ziel und
+        Modus, Bestätigen ist aktiviert, und die Bestätigung sendet
+        ``/api/continue`` mit Name und getrimmter Anweisung.
+        """
+        self.post_language("de")
+        self.start_run("stopped")
+        self.write_log(MAIN_MARKER_ap22)
+        self.write_state([])
+
+        preview_urls = []
+
+        def preview_handler(route):
+            url = route.request.url
+            preview_urls.append(url)
+            query = parse_qs(urlparse(url).query)
+            if "session" in query:
+                payload = {
+                    "ok": False, "mode": "none", "session": "",
+                    "package": None, "session_package": None,
+                    "message": "Session '%s' ist nicht im Register."
+                               % query["session"][0]}
+            else:
+                payload = {
+                    "ok": True, "mode": "resume",
+                    "session": MAIN_SESSION_ap22,
+                    "package": {"id": "AP22", "title": "Ausgabe"},
+                    "session_package": {"id": "AP22", "title": "Ausgabe"},
+                    "message": ""}
+            route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps(payload, ensure_ascii=False))
+
+        records = []
+
+        def continue_handler(route):
+            records.append(json.loads(route.request.post_data or "{}"))
+            route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps({"ok": False,
+                                 "message": "WEITER-OHNE-SESSION-4711"}))
+
+        # Vor dem Öffnen registrieren, damit auch die Vorschau für die
+        # Beschriftung dieses Verhalten sieht.
+        self.page.route("**/api/continue-preview*", preview_handler)
+        self.page.route("**/api/continue", continue_handler)
+        self.open_output()
+        button = self.page.locator("[data-nv-action='continue']")
+        button.wait_for(state="visible", timeout=20000)
+        self.wait_until(
+            lambda: bool(preview_urls), timeout=20,
+            message="Die Beschriftung hat keine Vorschau abgefragt")
+        for url in preview_urls:
+            self.assertNotIn(
+                "session", parse_qs(urlparse(url).query),
+                "Die Vorschau für die Beschriftung enthält session= und "
+                f"prüft damit eine andere Auswahl als /api/continue: {url}")
+
+        button.first.click()
+        dialog = self.page.locator("[data-nv-resume-dialog]").first
+        dialog.wait_for(state="visible", timeout=20000)
+        target = dialog.locator("[data-nv-resume-target]").first
+        self.assertIn("AP22", target.inner_text())
+        self.assertIn("Ausgabe", target.inner_text())
+        self.assertIn(
+            MAIN_SESSION_ap22,
+            dialog.locator("[data-nv-resume-mode]").first.inner_text())
+        self.assertEqual(
+            [], records,
+            "Der Klick hat vor der Bestätigung einen Start gesendet")
+        confirm = dialog.locator(
+            "button[data-nv-action='resume-confirm']").first
+        self.assertFalse(
+            confirm.is_disabled(),
+            "Bestätigen ist deaktiviert, obwohl /api/continue die "
+            "erfasste Session ohne Registereintrag fortsetzen würde")
+        dialog.locator("[data-nv-resume-instruction]").first.fill(
+            "  Bitte zuerst die Anschlussliste prüfen  ")
+        confirm.click()
+        self.wait_until(
+            lambda: len(records) == 1,
+            timeout=20,
+            message="Die Bestätigung sendet kein /api/continue")
+        self.assertEqual(PROJECT, records[0].get("name"), records)
+        self.assertNotIn("session", records[0], records)
+        self.assertEqual(
+            "Bitte zuerst die Anschlussliste prüfen",
+            records[0].get("instruction"), records)
+        for url in preview_urls:
+            self.assertNotIn(
+                "session", parse_qs(urlparse(url).query),
+                f"Auch die Dialog-Vorschau enthält session=: {url}")
+        self.wait_until(
+            lambda: "WEITER-OHNE-SESSION-4711"
+            in self.page.locator("#nv-toasts").inner_text(),
             timeout=20,
             message="Die API-Meldung zum Fortsetzen erscheint nicht")
         self.assert_clean_page()
@@ -2191,9 +2334,10 @@ class ControlsTest(F34OutputBrowserTest):
         """Vorbedingung: beendeter Lauf mit Hauptsession ``ses_f34_main``.
 
         Erwartung: ``button[data-nv-action="continue"]`` ist sichtbar und
-        enabled, trägt „Fortsetzen", nennt die Sitzung im ``title`` und hat
-        einen erklärenden ``small[data-nv-continue-hint]``. Der Stop-Knopf
-        ist nicht sichtbar.
+        enabled, trägt die zum tatsächlichen Verhalten passende
+        Beschriftung (kein nacktes „Fortsetzen“ für einen neuen Lauf),
+        nennt die Sitzung im ``title`` und hat einen erklärenden
+        ``small[data-nv-continue-hint]``. Der Stop-Knopf ist nicht sichtbar.
         """
         self.register_run("stopped")
         self.write_log(MAIN_MARKER_f34)
@@ -2202,7 +2346,10 @@ class ControlsTest(F34OutputBrowserTest):
         continue_button = self.page.locator(
             "button[data-nv-action='continue']").first
         continue_button.wait_for(state="visible", timeout=20000)
-        self.assertEqual("Fortsetzen", continue_button.inner_text())
+        self.assertIn(
+            (continue_button.inner_text() or "").strip(),
+            ("Fortsetzen", "Sitzung fortsetzen", "Nächstes Paket starten"),
+            "Die Beschriftung passt nicht zum angebotenen Verhalten")
         self.assertTrue(continue_button.is_enabled(),
                         "Fortsetzen ist bei beendetem Lauf deaktiviert")
         title = continue_button.get_attribute("title") or ""
@@ -2210,8 +2357,9 @@ class ControlsTest(F34OutputBrowserTest):
                       f"Der title nennt die Sitzung nicht: {title!r}")
         hint = self.page.locator("small[data-nv-continue-hint]").first
         hint.wait_for(state="visible", timeout=20000)
-        self.assertEqual("Sendet ‚weiter‘ an die laufende Sitzung",
-                         hint.inner_text())
+        self.assertTrue(
+            (hint.inner_text() or "").strip(),
+            "Der erklärende Hinweis unter dem Fortsetzen-Knopf fehlt")
         self.wait_until(
             lambda: not self.page.locator(
                 "button[data-nv-action='stop']").first.is_visible(),
@@ -2372,18 +2520,27 @@ class RunStateControlTest(F34OutputBrowserTest):
 
 
 class ResumeTest(F34OutputBrowserTest):
-    def test_resume_button_with_context(self):
-        """Vorbedingung: beendeter Lauf (``--state stopped``);
-        ``sessions.json`` mit Eintrag Paket ``F34-Ticket-4711``, Sitzung
-        ``ses_f34_resume``.
+    """Fortsetzen in der Ausgabe: Kontextzeile und Bestätigungsdialog.
 
-        Erwartung: ``section[data-nv-out-resume]`` sichtbar;
-        ``button[data-nv-action="session-resume"]`` sichtbar im
-        ``div.nv-out-resume-row``: der Zeilenkontext meldet Paket und
-        Sitzung (``<b>``), die Erklärung „Setzt diese Sitzung fort." liegt
-        im ``<small>``; der ``title`` des Knopfes meldet Paket und Sitzung.
-        """
-        self.register_run(state="stopped")
+    Beide Einstiege der Ausgabe (``continue`` für die erfasste Sitzung und
+    ``session-resume`` je beendeter Sitzung) starten nur nach Bestätigung
+    im Dialog mit Zielpaket, Modus und optionaler Anschluss-Anweisung.
+    """
+
+    def _seed_resume_tickets(self):
+        record = {
+            "id": PKG_ID, "title": "F34-Weiterpaket", "type": "task",
+            "state": "open", "description": "", "github": None,
+            "pr_url": "", "commit": "", "test": "", "blocked_reason": "",
+            "waiting_note": "", "priority": "", "dependencies": [],
+            "sessions": [SES_RESUME],
+        }
+        (self.project / ".vibe" / "tickets.json").write_text(
+            json.dumps({"version": 1, "tickets": [record]},
+                       ensure_ascii=False, indent=1) + "\n",
+            encoding="utf-8")
+
+    def _seed_resume_session(self):
         now = int(time.time())
         entry = {
             "session": SES_RESUME,
@@ -2400,6 +2557,53 @@ class ResumeTest(F34OutputBrowserTest):
             json.dumps({"limit": 5, "sessions": [entry]},
                        ensure_ascii=False, indent=1) + "\n",
             encoding="utf-8")
+
+    def _stub_preview(self):
+        self.page.route(
+            "**/api/continue-preview*",
+            lambda route: route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps({
+                    "ok": True, "mode": "resume",
+                    "session": SES_RESUME,
+                    "package": {"id": PKG_ID, "title": "F34-Weiterpaket"},
+                    "session_package": {
+                        "id": PKG_ID, "title": "F34-Weiterpaket"},
+                    "message": ""}, ensure_ascii=False)))
+
+    def _stub_post(self, pattern, records):
+        def handler(route):
+            records.append(json.loads(route.request.post_data or "{}"))
+            route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps({"ok": True, "message": "START-OK-4711"}))
+
+        self.page.route(pattern, handler)
+
+    def _dialog(self):
+        dialog = self.page.locator("[data-nv-resume-dialog]").first
+        dialog.wait_for(state="visible", timeout=20000)
+        return dialog
+
+    def _dialog_closed(self):
+        dialog = self.page.locator("[data-nv-resume-dialog]")
+        return dialog.count() == 0 or not dialog.first.is_visible()
+
+    def test_resume_button_with_context(self):
+        """Vorbedingung: beendeter Lauf (``--state stopped``);
+        ``sessions.json`` mit Eintrag Paket ``F34-Ticket-4711``, Sitzung
+        ``ses_f34_resume``; das Zielpaket ist offen und trägt die Session.
+
+        Erwartung: ``section[data-nv-out-resume]`` sichtbar;
+        ``button[data-nv-action="session-resume"]`` sichtbar im
+        ``div.nv-out-resume-row`` mit der Beschriftung „Sitzung
+        fortsetzen“: der Zeilenkontext meldet Paket und Sitzung (``<b>``),
+        eine Erklärung liegt im ``<small>``; der ``title`` des Knopfes
+        meldet Paket und Sitzung.
+        """
+        self.register_run(state="stopped")
+        self._seed_resume_tickets()
+        self._seed_resume_session()
         self.open_output()
         resume = self.page.locator("section[data-nv-out-resume]").first
         resume.wait_for(state="visible", timeout=20000)
@@ -2409,24 +2613,225 @@ class ResumeTest(F34OutputBrowserTest):
             "button[data-nv-action='session-resume']").first
         button.wait_for(state="visible", timeout=20000)
         self.assertTrue(button.is_visible())
+        self.assertEqual(
+            "Sitzung fortsetzen", (button.inner_text() or "").strip())
         row = resume.locator("div.nv-out-resume-row").first
         row.wait_for(state="visible", timeout=20000)
         row_text = row.inner_text()
         self.assertIn(PKG_ID, row_text)
         self.assertIn(SES_RESUME, row_text)
-        self.assertIn("Setzt diese Sitzung fort.", row_text)
         context_b = row.locator("b").first.inner_text()
         self.assertIn(PKG_ID, context_b,
                       f"Kontext {context_b!r} meldet kein Paket")
         self.assertIn(SES_RESUME, context_b,
                       f"Kontext {context_b!r} meldet keine Sitzung")
         self.assertEqual(1, row.locator("small").count())
-        self.assertIn("Setzt diese Sitzung fort.",
-                      row.locator("small").first.inner_text())
+        self.assertTrue(
+            (row.locator("small").first.inner_text() or "").strip(),
+            "Die Erklärung in der Resume-Zeile fehlt")
         title = button.get_attribute("title") or ""
         self.assertIn(PKG_ID, title, f"Title {title!r} meldet kein Paket")
         self.assertIn(SES_RESUME, title,
                       f"Title {title!r} meldet keine Sitzung")
+        self.assert_clean_page()
+
+    def test_resume_rows_disabled_when_resume_not_supported_by_harness(self):
+        """``resume_supported`` ist falsch (gewählter Harness kann nicht
+        fortsetzen): Auch Zeilen, die noch resume melden, und eine Zeile
+        mit Modus ``unavailable`` rendern eine deaktivierte Schaltfläche
+        „Fortsetzen“, deren Tooltip erklärt, dass Fortsetzen mit dem
+        gewählten Harness nicht möglich ist — kein aktiv beworbener
+        Start."""
+        self.register_run(state="stopped")
+
+        def row(session, mode, target):
+            return {
+                "session": session, "project": str(self.project.resolve()),
+                "name": PROJECT, "run_id": "", "agent": MAIN_AGENT,
+                "harness": "opencode", "package_id": PKG_ID,
+                "first_seen": int(time.time()) - 120,
+                "last_seen": int(time.time()) - 60,
+                "state": "stopped", "state_label": "gestoppt",
+                "resume_mode": mode, "target_package": target,
+            }
+
+        target = {"id": PKG_ID, "title": "F34-Weiterpaket"}
+        payload = {
+            "ok": True, "running": False, "resume_supported": False,
+            "limit": 5,
+            "sessions": [
+                row(SES_RESUME, "resume", target),
+                row("ses_f34_resume_b", "unavailable", None),
+            ],
+        }
+
+        def handler(route):
+            if route.request.method != "GET":
+                route.continue_()
+                return
+            route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps(payload, ensure_ascii=False))
+
+        self.page.route("**/api/sessions*", handler)
+        self.open_output()
+        resume = self.page.locator("section[data-nv-out-resume]").first
+        resume.wait_for(state="visible", timeout=20000)
+        buttons = resume.locator("button[data-nv-action='session-resume']")
+        self.wait_until(
+            lambda: buttons.count() == 2, timeout=20,
+            message="Die gestubbten Sitzungszeilen erscheinen nicht: "
+                    + str(buttons.count()))
+        for session in (SES_RESUME, "ses_f34_resume_b"):
+            with self.subTest(session=session):
+                button = resume.locator(
+                    f"button[data-nv-action='session-resume']"
+                    f"[data-nv-session='{session}']").first
+                title = button.get_attribute("title") or ""
+                self.assertTrue(
+                    button.is_disabled(),
+                    f"Session {session}: Fortsetzen ist aktiviert, obwohl "
+                    f"resume_supported falsch ist (Beschriftung "
+                    f"{(button.inner_text() or '').strip()!r}, "
+                    f"Tooltip {title!r})")
+                self.assertEqual(
+                    "Fortsetzen", (button.inner_text() or "").strip(),
+                    f"Session {session}: deaktivierte Schaltfläche muss "
+                    "„Fortsetzen“ heißen")
+                self.assertRegex(
+                    title,
+                    re.compile(
+                        r"nicht möglich|kein fortsetzen|nicht fortsetzbar"
+                        r"|harness|print-modus", re.I),
+                    f"Session {session}: Tooltip erklärt die "
+                    f"Harness-Grenze nicht: {title!r}")
+        self.assert_clean_page()
+
+    def test_session_resume_cancel_opens_dialog_without_post(self):
+        """Klick auf ``session-resume`` öffnet den Dialog mit Zielpaket und
+        Session; Abbruch sendet keinen Start-POST."""
+        self.register_run(state="stopped")
+        self._seed_resume_tickets()
+        self._seed_resume_session()
+        self._stub_preview()
+        records = []
+        self._stub_post("**/api/sessions", records)
+        self.open_output()
+        button = self.page.locator(
+            "section[data-nv-out-resume] "
+            "button[data-nv-action='session-resume']").first
+        button.wait_for(state="visible", timeout=20000)
+        button.click()
+        dialog = self._dialog()
+        target = dialog.locator("[data-nv-resume-target]").first
+        self.assertIn(PKG_ID, target.inner_text())
+        self.assertIn("F34-Weiterpaket", target.inner_text())
+        self.assertIn(
+            SES_RESUME,
+            dialog.locator("[data-nv-resume-mode]").first.inner_text())
+        self.assertEqual([], records)
+        dialog.locator("[data-nv-resume-instruction]").first.fill(
+            "Bitte nicht senden")
+        dialog.locator("button[data-nv-action='resume-cancel']").first.click()
+        self.wait_until(
+            lambda: self._dialog_closed(),
+            timeout=20,
+            message="Der Dialog bleibt nach Abbruch sichtbar")
+        self.assertEqual([], records, "Abbruch hat einen Start gesendet")
+        self.assert_clean_page()
+
+    def test_session_resume_confirm_sends_trimmed_instruction(self):
+        """Bestätigung sendet ``/api/sessions`` mit Name, Aktion, voller
+        Session und getrimmter Anweisung."""
+        self.register_run(state="stopped")
+        self._seed_resume_tickets()
+        self._seed_resume_session()
+        self._stub_preview()
+        records = []
+        self._stub_post("**/api/sessions", records)
+        self.open_output()
+        button = self.page.locator(
+            "section[data-nv-out-resume] "
+            "button[data-nv-action='session-resume']").first
+        button.wait_for(state="visible", timeout=20000)
+        button.click()
+        dialog = self._dialog()
+        self.assertEqual([], records)
+        dialog.locator("[data-nv-resume-instruction]").first.fill(
+            "  Bitte zuerst die Ausgabe prüfen  ")
+        dialog.locator(
+            "button[data-nv-action='resume-confirm']").first.click()
+        self.wait_until(
+            lambda: len(records) == 1,
+            timeout=20,
+            message="Die Bestätigung sendet keinen Start: " + repr(records))
+        self.assertEqual(PROJECT, records[0].get("name"), records)
+        self.assertEqual("continue", records[0].get("action"), records)
+        self.assertEqual(SES_RESUME, records[0].get("session"), records)
+        self.assertEqual(
+            "Bitte zuerst die Ausgabe prüfen",
+            records[0].get("instruction"), records)
+        self.assert_clean_page()
+
+    def test_continue_cancel_opens_dialog_without_post(self):
+        """Auch der ``continue``-Knopf der Ausgabe fragt zuerst: Dialog mit
+        Ziel und erfasster Session, Abbruch ohne ``/api/continue``."""
+        self.register_run(state="stopped")
+        self.write_log(MAIN_MARKER_f34)
+        self.seed_subs_ab()
+        self._seed_resume_tickets()
+        self._stub_preview()
+        records = []
+        self._stub_post("**/api/continue", records)
+        self.open_output()
+        button = self.page.locator(
+            "button[data-nv-action='continue']").first
+        button.wait_for(state="visible", timeout=20000)
+        button.click()
+        dialog = self._dialog()
+        target = dialog.locator("[data-nv-resume-target]").first
+        self.assertIn(PKG_ID, target.inner_text())
+        self.assertIn("F34-Weiterpaket", target.inner_text())
+        self.assertEqual([], records)
+        dialog.locator(
+            "button[data-nv-action='resume-cancel']").first.click()
+        self.wait_until(
+            lambda: self._dialog_closed(),
+            timeout=20,
+            message="Der Dialog bleibt nach Abbruch sichtbar")
+        self.assertEqual([], records, "Abbruch hat einen Start gesendet")
+        self.assert_clean_page()
+
+    def test_continue_confirm_sends_trimmed_instruction(self):
+        """Bestätigung des ``continue``-Dialogs sendet ``/api/continue``
+        mit Name und getrimmter Anweisung."""
+        self.register_run(state="stopped")
+        self.write_log(MAIN_MARKER_f34)
+        self.seed_subs_ab()
+        self._seed_resume_tickets()
+        self._stub_preview()
+        records = []
+        self._stub_post("**/api/continue", records)
+        self.open_output()
+        button = self.page.locator(
+            "button[data-nv-action='continue']").first
+        button.wait_for(state="visible", timeout=20000)
+        button.click()
+        dialog = self._dialog()
+        self.assertEqual([], records)
+        dialog.locator("[data-nv-resume-instruction]").first.fill(
+            "  Danach bitte nur die Ausgabe prüfen  ")
+        dialog.locator(
+            "button[data-nv-action='resume-confirm']").first.click()
+        self.wait_until(
+            lambda: len(records) == 1,
+            timeout=20,
+            message="Die Bestätigung sendet kein /api/continue: "
+                    + repr(records))
+        self.assertEqual(PROJECT, records[0].get("name"), records)
+        self.assertEqual(
+            "Danach bitte nur die Ausgabe prüfen",
+            records[0].get("instruction"), records)
         self.assert_clean_page()
 
 

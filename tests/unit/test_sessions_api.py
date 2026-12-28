@@ -8,6 +8,7 @@ Aufruf: python3 -m unittest tests.unit.test_sessions_api -v
 # Unit-Abnahme (Teil 4): Web-API des Session-Managements
 # ===========================================================================
 
+import base64
 import http.client
 import json
 import os
@@ -201,7 +202,10 @@ class Ap19SessionsApiFixture(unittest.TestCase):
             self.runtime / "sessions.lock",
             self.runtime / "runs.json",
             self.runtime / "runs.lock",
+            self.runtime / "proj.log.state.json",
             self.state_dir / "harness.json",
+            self.project / ".vibe" / "tickets.json",
+            self.project / ".vibe" / "tmp" / "next-package.json",
             self.tmux_log,
         ):
             path.unlink(missing_ok=True)
@@ -209,8 +213,9 @@ class Ap19SessionsApiFixture(unittest.TestCase):
     # ---------- Seeds ----------
 
     def session(self, session, project=None, name="proj", run_id="",
-                agent="vibe-agent", harness="opencode", first=100, last=100):
-        return {
+                agent="vibe-agent", harness="opencode", first=100, last=100,
+                package_id=""):
+        entry = {
             "session": session,
             "project": str(Path(project or self.project).resolve()),
             "name": name,
@@ -220,6 +225,54 @@ class Ap19SessionsApiFixture(unittest.TestCase):
             "first_seen": int(first),
             "last_seen": int(last),
         }
+        if package_id:
+            entry["package_id"] = package_id
+        return entry
+
+    def write_tickets(self, records):
+        store = self.project / ".vibe" / "tickets.json"
+        store.parent.mkdir(parents=True, exist_ok=True)
+        store.write_text(
+            json.dumps({"version": 1, "tickets": records},
+                       ensure_ascii=False, indent=1) + "\n",
+            encoding="utf-8",
+        )
+        return store
+
+    @staticmethod
+    def resume_ticket(tid, title, state="open", sessions=()):
+        return {
+            "id": tid, "title": title, "type": "task", "state": state,
+            "description": "", "github": None, "pr_url": "", "commit": "",
+            "test": "", "blocked_reason": "", "waiting_note": "",
+            "priority": "", "dependencies": [], "sessions": list(sessions),
+        }
+
+    def write_captured_session(self, session):
+        path = self.runtime / "proj.log.state.json"
+        path.write_text(
+            json.dumps({"session": session, "subagents": []},
+                       ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        return path
+
+    def next_package_path(self):
+        return self.project / ".vibe" / "tmp" / "next-package.json"
+
+    def assert_no_preview_side_effects(self, sessions_before=None):
+        self.assertEqual(
+            [], self.new_session_commands(),
+            "Die Vorschau darf keinen Lauf starten (tmux-Attrappe leer)")
+        self.assertFalse(
+            self.next_package_path().exists(),
+            "Die Vorschau darf kein next-package.json im Projekt schreiben")
+        if sessions_before is not None:
+            path = self.runtime / "sessions.json"
+            after = path.read_bytes() if path.exists() else b""
+            self.assertEqual(
+                sessions_before, after,
+                "Die Vorschau darf das Sitzungsregister nicht verändern")
 
     def seed_sessions(self, entries, limit=5):
         (self.runtime / "sessions.json").write_text(
@@ -284,6 +337,20 @@ class Ap19SessionsApiFixture(unittest.TestCase):
                 r"VIBE_CONTINUE_SESSION=([^\s;\"']+)", command))
         return values
 
+    def instruction_exports(self):
+        """Decodierte Werte aller VIBE_INSTRUCTION_B64-Exporte im Startbefehl."""
+        values = []
+        for command in self.new_session_commands():
+            for match in re.finditer(
+                r"VIBE_INSTRUCTION_B64=(?:'([^']+)'|\"([^\"]+)\""
+                r"|([A-Za-z0-9+/=]+))",
+                command,
+            ):
+                encoded = next(g for g in match.groups() if g is not None)
+                values.append(
+                    base64.b64decode(encoded.encode("ascii")).decode("utf-8"))
+        return values
+
     # ---------- HTTP ----------
 
     def request(self, method, path, body=None, token=True):
@@ -315,12 +382,18 @@ class Ap19SessionsApiFixture(unittest.TestCase):
     def get_sessions(self, query="name=proj", token=True):
         return self.request("GET", "/api/sessions?" + query, token=token)
 
-    def post_continue(self, session, name="proj", action="continue", token=True):
-        return self.request(
-            "POST", "/api/sessions",
-            body={"name": name, "session": session, "action": action},
-            token=token,
-        )
+    def post_continue(self, session, name="proj", action="continue", token=True,
+                      instruction=None):
+        body = {"name": name, "session": session, "action": action}
+        if instruction is not None:
+            body["instruction"] = instruction
+        return self.request("POST", "/api/sessions", body=body, token=token)
+
+    def get_preview(self, session=None, name="proj", token=True):
+        path = f"/api/continue-preview?name={name}"
+        if session is not None:
+            path += f"&session={session}"
+        return self.request("GET", path, token=token)
 
     @staticmethod
     def ok_flag(payload):
@@ -599,6 +672,509 @@ class SessionsContinueTest(Ap19SessionsApiFixture):
             [ABORTED_SESSION], self.continue_exports(),
             "Der Startbefehl exportiert nicht exakt die gewählte Session: "
             + "\n".join(commands))
+
+    def test_continue_instruction_is_exported_trimmed_as_base64(self):
+        """Eine Anschluss-Anweisung erreicht den Läufer getrimmt als Base64,
+        ohne den Shell-Befehl zu zerreißen."""
+        self.seed_sessions([self.session(ABORTED_SESSION)])
+
+        status, data, raw = self.post_continue(
+            ABORTED_SESSION,
+            instruction="  Prüfe zuerst die Anschlussliste  ")
+
+        self.assertEqual(200, status, raw)
+        self.assertTrue(self.ok_flag(data), raw)
+        self.assertEqual(
+            ["Prüfe zuerst die Anschlussliste"], self.instruction_exports(),
+            "Die getrimmte Anweisung ist nicht als VIBE_INSTRUCTION_B64 "
+            "exportiert: " + "\n".join(self.new_session_commands()))
+
+    def test_continue_whitespace_instruction_starts_without_export(self):
+        """Nur Leerraum gilt als keine Anweisung: Der Lauf startet, aber
+        nichts wird exportiert."""
+        self.seed_sessions([self.session(ABORTED_SESSION)])
+
+        status, data, raw = self.post_continue(
+            ABORTED_SESSION, instruction="  \n\t  ")
+
+        self.assertEqual(200, status, raw)
+        self.assertTrue(
+            self.ok_flag(data),
+            "Leerraum-Anweisung wurde wie ein Fehler behandelt: " + raw)
+        self.assertTrue(self.new_session_commands(), raw)
+        self.assertEqual(
+            [], self.instruction_exports(),
+            "Leerraum wurde als Anweisung exportiert: "
+            + "\n".join(self.new_session_commands()))
+
+    def test_continue_max_length_instruction_is_accepted(self):
+        """Genau 4000 Zeichen sind die Obergrenze und werden angenommen."""
+        self.seed_sessions([self.session(ABORTED_SESSION)])
+        instruction = "a" * 4000
+
+        status, data, raw = self.post_continue(
+            ABORTED_SESSION, instruction=instruction)
+
+        self.assertTrue(self.ok_flag(data), raw)
+        self.assertEqual([instruction], self.instruction_exports(), raw)
+
+    def test_continue_overlong_instruction_is_refused_without_start(self):
+        """Über 4000 Zeichen: Ablehnung mit Meldung und ohne Startbefehl."""
+        self.seed_sessions([self.session(ABORTED_SESSION)])
+
+        status, data, raw = self.post_continue(
+            ABORTED_SESSION, instruction="a" * 4001)
+
+        self.assertFalse(
+            self.ok_flag(data),
+            f"Überlange Anweisung wurde angenommen: {raw}")
+        self.assertTrue(self.message_of(data).strip(), raw)
+        self.assertEqual([], self.new_session_commands(), raw)
+
+
+class ContinuePreviewTest(Ap19SessionsApiFixture):
+    """Vorschau vor dem Start: Zielpaket und Modus exakt, ohne Seiteneffekte.
+
+    Kernfall ist der gemeldete Fehler: Die Session gehört zu einem
+    abgeschlossenen Paket (AP1), das nächste bereite Paket ist F1 — die
+    Vorschau muss ``new`` melden statt eine Fortsetzung derselben Sitzung
+    vorzutäuschen.
+    """
+
+    def sessions_bytes(self):
+        path = self.runtime / "sessions.json"
+        return path.read_bytes() if path.exists() else b""
+
+    def test_preview_is_token_protected(self):
+        """Ohne und mit falschem Token antwortet die Vorschau 403."""
+        for token in (False, "falsch"):
+            status, data, raw = self.get_preview(
+                session=ABORTED_SESSION, token=token)
+            self.assertEqual(403, status, raw)
+        self.assert_no_preview_side_effects()
+
+    def test_preview_same_package_resumes_the_requested_session(self):
+        """Offenes Paket der Session: Modus resume mit genau dieser Session,
+        Zielpaket mit Kennung und Titel, keine Seiteneffekte."""
+        self.write_tickets([
+            self.resume_ticket("AP1", "Erstes Paket",
+                               sessions=[ABORTED_SESSION]),
+            self.resume_ticket("F1", "Folgepaket"),
+        ])
+        self.seed_sessions([self.session(
+            ABORTED_SESSION, package_id="AP1")])
+        before = self.sessions_bytes()
+
+        status, data, raw = self.get_preview(session=ABORTED_SESSION)
+
+        self.assertEqual(200, status, raw)
+        self.assertTrue(self.ok_flag(data), raw)
+        self.assertEqual("resume", (data or {}).get("mode"), raw)
+        self.assertEqual(ABORTED_SESSION, (data or {}).get("session"), raw)
+        self.assertEqual(
+            {"id": "AP1", "title": "Erstes Paket"},
+            (data or {}).get("package"), raw)
+        self.assertEqual(
+            {"id": "AP1", "title": "Erstes Paket"},
+            (data or {}).get("session_package"), raw)
+        self.assertEqual("", (data or {}).get("message"), raw)
+        self.assert_no_preview_side_effects(before)
+
+    def test_preview_closed_package_names_next_package_as_new(self):
+        """AP1 ist erledigt, F1 ist als Nächstes bereit und hat keine
+        gespeicherte Session: Modus new, leere effektive Session, Ziel
+        exakt F1 — kein vorgetäuschtes Fortsetzen."""
+        self.write_tickets([
+            self.resume_ticket("AP1", "Erstes Paket", state="done",
+                               sessions=[ABORTED_SESSION]),
+            self.resume_ticket("F1", "Folgepaket"),
+        ])
+        self.seed_sessions([self.session(
+            ABORTED_SESSION, package_id="AP1")])
+        before = self.sessions_bytes()
+
+        status, data, raw = self.get_preview(session=ABORTED_SESSION)
+
+        self.assertEqual(200, status, raw)
+        self.assertTrue(self.ok_flag(data), raw)
+        self.assertEqual("new", (data or {}).get("mode"), raw)
+        self.assertEqual("", (data or {}).get("session"), raw)
+        self.assertEqual(
+            {"id": "F1", "title": "Folgepaket"},
+            (data or {}).get("package"), raw)
+        self.assertEqual(
+            {"id": "AP1", "title": "Erstes Paket"},
+            (data or {}).get("session_package"), raw)
+        self.assert_no_preview_side_effects(before)
+
+    def test_preview_resumes_stored_session_of_the_next_package(self):
+        """Das Zielpaket F1 hat eine eigene gespeicherte Session: Modus
+        resume mit dieser gespeicherten Session statt der AP1-Session."""
+        self.write_tickets([
+            self.resume_ticket("AP1", "Erstes Paket", state="done",
+                               sessions=[ABORTED_SESSION]),
+            self.resume_ticket("F1", "Folgepaket", sessions=["ses_f1"]),
+        ])
+        self.seed_sessions([
+            self.session(ABORTED_SESSION, package_id="AP1", last=200),
+            self.session("ses_f1", package_id="F1", last=100),
+        ])
+
+        status, data, raw = self.get_preview(session=ABORTED_SESSION)
+
+        self.assertEqual(200, status, raw)
+        self.assertTrue(self.ok_flag(data), raw)
+        self.assertEqual("resume", (data or {}).get("mode"), raw)
+        self.assertEqual("ses_f1", (data or {}).get("session"), raw)
+        self.assertEqual(
+            {"id": "F1", "title": "Folgepaket"},
+            (data or {}).get("package"), raw)
+        self.assertEqual(
+            {"id": "AP1", "title": "Erstes Paket"},
+            (data or {}).get("session_package"), raw)
+        self.assert_no_preview_side_effects()
+
+    def test_preview_without_recorded_package_resumes_requested(self):
+        """Eine Session ohne Paketzuordnung wird mit dem nächsten bereiten
+        Paket als resume der angefragten Session geführt."""
+        self.write_tickets([self.resume_ticket("AP1", "Erstes Paket")])
+        self.seed_sessions([self.session(ABORTED_SESSION)])
+
+        status, data, raw = self.get_preview(session=ABORTED_SESSION)
+
+        self.assertEqual(200, status, raw)
+        self.assertTrue(self.ok_flag(data), raw)
+        self.assertEqual("resume", (data or {}).get("mode"), raw)
+        self.assertEqual(ABORTED_SESSION, (data or {}).get("session"), raw)
+        self.assertEqual(
+            {"id": "AP1", "title": "Erstes Paket"},
+            (data or {}).get("package"), raw)
+        self.assertIsNone((data or {}).get("session_package"), raw)
+        self.assert_no_preview_side_effects()
+
+    def test_preview_without_open_package_refuses_as_none(self):
+        """Kein bereites Paket: ok false, Modus none, Ziel null und eine
+        Meldung, die das Fehlen eines offenen Pakets nennt."""
+        self.write_tickets([
+            self.resume_ticket("AP1", "Erstes Paket", state="done",
+                               sessions=[ABORTED_SESSION]),
+        ])
+        self.seed_sessions([self.session(
+            ABORTED_SESSION, package_id="AP1")])
+
+        status, data, raw = self.get_preview(session=ABORTED_SESSION)
+
+        self.assertEqual(200, status, raw)
+        self.assertFalse(self.ok_flag(data), raw)
+        self.assertEqual("none", (data or {}).get("mode"), raw)
+        self.assertIsNone((data or {}).get("package"), raw)
+        self.assertEqual(
+            {"id": "AP1", "title": "Erstes Paket"},
+            (data or {}).get("session_package"), raw)
+        message = self.message_of(data).lower()
+        self.assertIn("kein", message, raw)
+        self.assertIn("offen", message, raw)
+        self.assert_no_preview_side_effects()
+
+    def test_preview_active_run_refuses_without_side_effects(self):
+        """Bei aktivem Lauf meldet die Vorschau dieselbe Ablehnung wie der
+        Start und startet nichts."""
+        self.write_tickets([
+            self.resume_ticket("AP1", "Erstes Paket",
+                               sessions=[ABORTED_SESSION]),
+        ])
+        self.seed_sessions([self.session(
+            ABORTED_SESSION, package_id="AP1")])
+        self.add_run("lauf-live", "running")
+
+        status, data, raw = self.get_preview(session=ABORTED_SESSION)
+
+        self.assertEqual(200, status, raw)
+        self.assertFalse(self.ok_flag(data), raw)
+        message = self.message_of(data)
+        self.assertTrue(
+            ("gestoppt" in message)
+            or ("Fortsetz" in message and "Lauf" in message),
+            f"Meldung nennt nicht den gestoppten Lauf: {message}")
+        self.assert_no_preview_side_effects()
+
+    def test_preview_pi_refuses_without_side_effects(self):
+        """Pi kann keine Session fortsetzen; die Meldung nennt Pi und
+        ``--no-session`` wie beim Start."""
+        self.write_tickets([
+            self.resume_ticket("AP1", "Erstes Paket",
+                               sessions=[ABORTED_SESSION]),
+        ])
+        self.seed_sessions([self.session(
+            ABORTED_SESSION, package_id="AP1", harness="pi")])
+        self.select_pi()
+
+        status, data, raw = self.get_preview(session=ABORTED_SESSION)
+
+        self.assertEqual(200, status, raw)
+        self.assertFalse(self.ok_flag(data), raw)
+        message = self.message_of(data)
+        self.assertIn("Pi", message, raw)
+        self.assertIn("--no-session", message, raw)
+        self.assert_no_preview_side_effects()
+
+    def test_preview_unknown_session_refuses(self):
+        """Eine nicht registrierte Session hat kein Ziel und keine
+        Paketzuordnung."""
+        self.write_tickets([self.resume_ticket("AP1", "Erstes Paket")])
+        self.seed_sessions([self.session(ABORTED_SESSION)])
+
+        status, data, raw = self.get_preview(session=UNKNOWN_SESSION)
+
+        self.assertEqual(200, status, raw)
+        self.assertFalse(self.ok_flag(data), raw)
+        self.assertTrue(self.message_of(data).strip(), raw)
+        self.assertIsNone((data or {}).get("session_package"), raw)
+        self.assert_no_preview_side_effects()
+
+    def test_preview_foreign_session_refuses(self):
+        """Eine Session eines anderen Projekts wird abgelehnt, auch wenn
+        ihre Kennung im Register steht."""
+        foreign = self.root / "fremd"
+        foreign.mkdir(exist_ok=True)
+        self.write_tickets([self.resume_ticket("AP1", "Erstes Paket")])
+        self.seed_sessions([self.session(
+            FOREIGN_SESSION, project=foreign)])
+
+        status, data, raw = self.get_preview(session=FOREIGN_SESSION)
+
+        self.assertEqual(200, status, raw)
+        self.assertFalse(self.ok_flag(data), raw)
+        self.assertTrue(self.message_of(data).strip(), raw)
+        self.assert_no_preview_side_effects()
+
+    def test_preview_without_session_resolves_the_captured_session(self):
+        """Ohne ``session`` gilt die erfasste Session aus dem Projektlog:
+        offenes Paket derselben Session führt zu resume."""
+        captured = "ses_erfasst"
+        self.write_tickets([
+            self.resume_ticket("AP1", "Erstes Paket", sessions=[captured]),
+            self.resume_ticket("F1", "Folgepaket"),
+        ])
+        self.seed_sessions([self.session(captured, package_id="AP1")])
+        self.write_captured_session(captured)
+
+        status, data, raw = self.get_preview()
+
+        self.assertEqual(200, status, raw)
+        self.assertTrue(self.ok_flag(data), raw)
+        self.assertEqual("resume", (data or {}).get("mode"), raw)
+        self.assertEqual(captured, (data or {}).get("session"), raw)
+        self.assertEqual(
+            {"id": "AP1", "title": "Erstes Paket"},
+            (data or {}).get("package"), raw)
+        self.assertEqual(
+            {"id": "AP1", "title": "Erstes Paket"},
+            (data or {}).get("session_package"), raw)
+        self.assert_no_preview_side_effects()
+
+    def test_preview_captured_closed_package_names_next_as_new(self):
+        """Die erfasste Session gehört zu erledigtem AP1; die Vorschau ohne
+        ``session`` nennt F1 als neues Zielpaket."""
+        captured = "ses_erfasst"
+        self.write_tickets([
+            self.resume_ticket("AP1", "Erstes Paket", state="done",
+                               sessions=[captured]),
+            self.resume_ticket("F1", "Folgepaket"),
+        ])
+        self.seed_sessions([self.session(captured, package_id="AP1")])
+        self.write_captured_session(captured)
+
+        status, data, raw = self.get_preview()
+
+        self.assertEqual(200, status, raw)
+        self.assertTrue(self.ok_flag(data), raw)
+        self.assertEqual("new", (data or {}).get("mode"), raw)
+        self.assertEqual("", (data or {}).get("session"), raw)
+        self.assertEqual(
+            {"id": "F1", "title": "Folgepaket"},
+            (data or {}).get("package"), raw)
+        self.assert_no_preview_side_effects()
+
+    def test_preview_without_session_approves_captured_missing_from_registry(self):
+        """Die erfasste Session fehlt in Register und Ticketspeicher: Die
+        Vorschau ohne ``session`` gilt trotzdem als resume auf das offene
+        Paket — wie ``POST /api/continue``, das die erfasste Session aus
+        dem Projektzustand startet. Dieselbe Vorschau *mit* ``session``
+        lehnt dagegen wegen des fehlenden Registereintrags ab; diese
+        Asymmetrie muss die Ausgabe-Hauptschaltfläche respektieren."""
+        captured = "ses_erfasst_ohne_register"
+        self.write_tickets([
+            self.resume_ticket("AP1", "Erstes Paket", sessions=[]),
+        ])
+        self.seed_sessions([])
+        self.write_captured_session(captured)
+        before = self.sessions_bytes()
+
+        status, data, raw = self.get_preview()
+
+        self.assertEqual(200, status, raw)
+        self.assertTrue(self.ok_flag(data), raw)
+        self.assertEqual("resume", (data or {}).get("mode"), raw)
+        self.assertEqual(captured, (data or {}).get("session"), raw)
+        self.assertEqual(
+            {"id": "AP1", "title": "Erstes Paket"},
+            (data or {}).get("package"), raw)
+        self.assert_no_preview_side_effects(before)
+
+        status, data, raw = self.get_preview(session=captured)
+
+        self.assertEqual(200, status, raw)
+        self.assertFalse(self.ok_flag(data), raw)
+        self.assertEqual("none", (data or {}).get("mode"), raw)
+        message = self.message_of(data)
+        self.assertIn(captured, message, raw)
+        self.assertIn("Register", message, raw)
+        self.assert_no_preview_side_effects(before)
+
+        # Erst nach den Vorschauen: Der Start selbst ist erlaubt.
+        status, data, raw = self.request(
+            "POST", "/api/continue", {"name": "proj"})
+
+        self.assertEqual(200, status, raw)
+        self.assertTrue(
+            self.ok_flag(data),
+            "Continue mit erfasster, nicht registrierter Session wurde "
+            "nicht angenommen: " + raw)
+        self.assertTrue(self.message_of(data).strip(), raw)
+        self.assertEqual(
+            [captured], self.continue_exports(),
+            "Der Startbefehl exportiert nicht die erfasste Session: "
+            + "\n".join(self.new_session_commands()))
+
+    def test_preview_without_captured_session_refuses(self):
+        """Ohne erfasste Session und ohne ``session`` startet die Vorschau
+        nichts und erklärt den Grund."""
+        self.write_tickets([self.resume_ticket("AP1", "Erstes Paket")])
+
+        status, data, raw = self.get_preview()
+
+        self.assertEqual(200, status, raw)
+        self.assertFalse(self.ok_flag(data), raw)
+        self.assertTrue(self.message_of(data).strip(), raw)
+        self.assert_no_preview_side_effects()
+
+
+class SessionsResumeModeTest(Ap19SessionsApiFixture):
+    """``GET /api/sessions`` trägt je Eintrag ``resume_mode`` und
+    ``target_package`` — dieselbe Auswahl wie die Vorschau, damit die
+    Schaltflächenbeschriftung das technische Verhalten exakt trifft."""
+
+    def entry_of(self, session):
+        status, data, raw = self.get_sessions()
+        self.assertEqual(200, status, raw)
+        by_id = {item.get("session"): item for item in self.sessions_of(data)}
+        self.assertIn(session, by_id, raw)
+        return by_id[session], raw
+
+    def test_entry_same_package_is_resume_with_that_target(self):
+        self.write_tickets([
+            self.resume_ticket("AP1", "Erstes Paket",
+                               sessions=[FINISHED_SESSION]),
+            self.resume_ticket("F1", "Folgepaket"),
+        ])
+        self.seed_sessions([self.session(
+            FINISHED_SESSION, package_id="AP1")])
+
+        entry, raw = self.entry_of(FINISHED_SESSION)
+
+        self.assertEqual("resume", entry.get("resume_mode"), raw)
+        self.assertEqual(
+            {"id": "AP1", "title": "Erstes Paket"},
+            entry.get("target_package"), raw)
+        self.assertFalse(
+            self.next_package_path().exists(),
+            "Das Auflisten darf kein next-package.json im Projekt schreiben")
+
+    def test_entry_closed_package_is_new_with_next_target(self):
+        """Der gemeldete Fehler an der Listenquelle: AP1 erledigt, F1 als
+        Nächstes bereit — der Eintrag muss new/F1 melden, nicht Fortsetzen
+        derselben Session."""
+        self.write_tickets([
+            self.resume_ticket("AP1", "Erstes Paket", state="done",
+                               sessions=[FINISHED_SESSION]),
+            self.resume_ticket("F1", "Folgepaket"),
+        ])
+        self.seed_sessions([self.session(
+            FINISHED_SESSION, package_id="AP1")])
+
+        entry, raw = self.entry_of(FINISHED_SESSION)
+
+        self.assertEqual("new", entry.get("resume_mode"), raw)
+        self.assertEqual(
+            {"id": "F1", "title": "Folgepaket"},
+            entry.get("target_package"), raw)
+
+    def test_entry_resumes_stored_session_of_next_package(self):
+        """F1 hat eine gespeicherte Session: Auch der AP1-Eintrag zeigt
+        resume auf F1, und der F1-Eintrag zeigt resume auf F1."""
+        self.write_tickets([
+            self.resume_ticket("AP1", "Erstes Paket", state="done",
+                               sessions=[FINISHED_SESSION]),
+            self.resume_ticket("F1", "Folgepaket", sessions=["ses_f1"]),
+        ])
+        self.seed_sessions([
+            self.session(FINISHED_SESSION, package_id="AP1", last=200),
+            self.session("ses_f1", package_id="F1", last=100),
+        ])
+
+        entry, raw = self.entry_of(FINISHED_SESSION)
+        self.assertEqual("resume", entry.get("resume_mode"), raw)
+        self.assertEqual(
+            {"id": "F1", "title": "Folgepaket"},
+            entry.get("target_package"), raw)
+
+        entry_f1, raw_f1 = self.entry_of("ses_f1")
+        self.assertEqual("resume", entry_f1.get("resume_mode"), raw_f1)
+        self.assertEqual(
+            {"id": "F1", "title": "Folgepaket"},
+            entry_f1.get("target_package"), raw_f1)
+
+    def test_entry_is_unavailable_when_selected_harness_cannot_resume(self):
+        """Gewählter Harness Pi kann nicht fortsetzen: ``resume_supported``
+        ist falsch und jeder Eintrag meldet ``unavailable`` ohne
+        Zielpaket — auch wenn die Auswahl sonst resume/new ergäbe und der
+        Registereintrag selbst einen anderen Harness nennt. Beschriftung
+        und Tooltip müssen dem technischen Verhalten (Ablehnung) folgen."""
+        self.select_pi()
+        self.write_tickets([
+            self.resume_ticket("AP1", "Erstes Paket", state="done",
+                               sessions=[FINISHED_SESSION]),
+            self.resume_ticket("F1", "Folgepaket"),
+        ])
+        self.seed_sessions([self.session(
+            FINISHED_SESSION, package_id="AP1")])
+
+        status, data, raw = self.get_sessions()
+
+        self.assertEqual(200, status, raw)
+        self.assertFalse(
+            (data or {}).get("resume_supported"),
+            f"Pi darf resume_supported nicht wahr melden: {raw}")
+        by_id = {item.get("session"): item
+                 for item in self.sessions_of(data)}
+        self.assertIn(FINISHED_SESSION, by_id, raw)
+        entry = by_id[FINISHED_SESSION]
+        self.assertEqual("unavailable", entry.get("resume_mode"), raw)
+        self.assertIsNone(entry.get("target_package"), raw)
+
+    def test_entry_without_open_package_is_none_without_target(self):
+        self.write_tickets([
+            self.resume_ticket("AP1", "Erstes Paket", state="done",
+                               sessions=[FINISHED_SESSION]),
+        ])
+        self.seed_sessions([self.session(
+            FINISHED_SESSION, package_id="AP1")])
+
+        entry, raw = self.entry_of(FINISHED_SESSION)
+
+        self.assertEqual("none", entry.get("resume_mode"), raw)
+        self.assertIsNone(entry.get("target_package"), raw)
 
 
 class PackageContextTest(Ap19SessionsApiFixture):

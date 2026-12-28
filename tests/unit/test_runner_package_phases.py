@@ -698,6 +698,22 @@ class PrepareSectionTest(PrepareTestBase):
         self.assertEqual("Titel", self.state.title)
         self.assertNotEqual("", self.state.prompt)
 
+    def test_prompt_without_instruction_has_no_follow_up_section(self):
+        """Ohne Anschluss-Anweisung bleibt der Prompt frei von einem
+        Anschluss-Abschnitt (die Fachanweisung steht nur im ersten Paket
+        eines Laufs mit Anweisung und wird dort genau einmal ergänzt)."""
+        self.state.title = "Titel"
+        self.state.description = "Beschreibung"
+        self.state.worktree = str(self.worktree)
+        self.state.branch = "feature/test/f1"
+        self.state.baseline = str(self.worktree) + "-baseline"
+        self.state.prompt = ""
+
+        result = self.module._prepare_prompt(self.config, self.state)
+
+        self.assertTrue(result.ok)
+        self.assertNotIn("Anschluss-Anweisung", self.state.prompt)
+
 
 # ===========================================================================
 # Frühe Abbruchpfade der beiden alten Phasenfunktionen

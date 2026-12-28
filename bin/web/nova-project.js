@@ -431,11 +431,44 @@ NV.views.project = async function project(context, token) {
      gekürzt darunter. Der Tooltip nennt die vollständige Session. */
   function nvpSessionLine(row) {
     var session = String(row.session || row.id || row.name || '');
-    var resume = nvpButton(tr('Fortsetzen'), 'session-resume', function () {
-      nvpPost(name, '/api/sessions', {action: 'continue', session: session},
-        'Sitzung fortgesetzt', token);
+    var resumeMode = String(row.resume_mode || '');
+    var resumeUnavailable = resumeMode === 'unavailable'
+      || !!view.sessions && view.sessions.resume_supported === false;
+    var targetLabel = window.NV && NV.resumeTargetText
+      ? NV.resumeTargetText(row.target_package) : '';
+    var resumeLabel = resumeUnavailable ? tr('Fortsetzen')
+      : resumeMode === 'resume' ? tr('Sitzung fortsetzen')
+      : resumeMode === 'new' ? tr('Nächstes Paket starten')
+      : tr('Fortsetzen');
+    var resume = nvpButton(resumeLabel, 'session-resume', function () {
+      if (resume.disabled) return;
+      NV.resumeDialog({
+        name: name,
+        session: session,
+        onConfirm: function (instruction) {
+          var body = {action: 'continue', session: session};
+          if (instruction) body.instruction = instruction;
+          nvpPost(name, '/api/sessions', body, 'Sitzung fortgesetzt', token);
+        }
+      });
     }, 'nv-compact');
-    resume.setAttribute('title', tr('Setzt diese Sitzung fort'));
+    if (resumeUnavailable) {
+      resume.disabled = true;
+      resume.setAttribute('title', tr('Fortsetzen ist mit dem gewählten Harness nicht möglich (z. B. Pi im Print-Modus).'));
+    } else if (resumeMode === 'none') {
+      resume.disabled = true;
+      resume.setAttribute('title', tr('Kein offenes Arbeitspaket zum Fortsetzen'));
+    } else if (resumeMode === 'resume') {
+      resume.setAttribute('title', tr('Sitzung fortsetzen')
+        + (targetLabel ? ' · ' + targetLabel : '')
+        + ' · ' + tr('Sitzung') + ': ' + session);
+    } else if (resumeMode === 'new') {
+      resume.setAttribute('title', tr('Nächstes Paket starten')
+        + (targetLabel ? ' · ' + targetLabel : '')
+        + ' · ' + tr('Neue Sitzung'));
+    } else {
+      resume.setAttribute('title', tr('Setzt diese Sitzung fort'));
+    }
     return el('div', {class: 'nv-row nv-session-row',
       style: 'display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) '
         + 'minmax(0,1fr) auto;gap:var(--nv-space-2, 8px);'
@@ -693,6 +726,10 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       "Schließen": "Close",
       "Bereit zum Merge": "Ready for Merge",
       "Sitzung fortsetzen": "Resume session",
+      "Nächstes Paket starten": "Start next package",
+      "Kein offenes Arbeitspaket zum Fortsetzen": "No open work package to resume",
+      "Fortsetzen ist mit dem gewählten Harness nicht möglich (z. B. Pi im Print-Modus).": "Continuing is not possible with the selected harness (e.g. Pi in print mode).",
+      "Neue Sitzung": "New session",
       "Keine Sitzung zum Fortsetzen": "No session to resume",
       "Reihenfolge gespeichert": "Order saved",
       "Statuswechsel fehlgeschlagen": "Status change failed",
@@ -802,6 +839,10 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       "Schließen": "Schließen",
       "Bereit zum Merge": "Bereit zum Merge",
       "Sitzung fortsetzen": "Sitzung fortsetzen",
+      "Nächstes Paket starten": "Nächstes Paket starten",
+      "Kein offenes Arbeitspaket zum Fortsetzen": "Kein offenes Arbeitspaket zum Fortsetzen",
+      "Fortsetzen ist mit dem gewählten Harness nicht möglich (z. B. Pi im Print-Modus).": "Fortsetzen ist mit dem gewählten Harness nicht möglich (z. B. Pi im Print-Modus).",
+      "Neue Sitzung": "Neue Sitzung",
       "Keine Sitzung zum Fortsetzen": "Keine Sitzung zum Fortsetzen",
       "Reihenfolge gespeichert": "Reihenfolge gespeichert",
       "Statuswechsel fehlgeschlagen": "Statuswechsel fehlgeschlagen",

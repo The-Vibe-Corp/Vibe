@@ -935,20 +935,28 @@ function nvpResumeTicket(name, token, session) {
     toast(tr('Keine Sitzung zum Fortsetzen'));
     return;
   }
-  api('/api/sessions', {name: name, action: 'continue', session: session})
-    .then(function (result) {
-      if (NV.stale(token)) return;
-      if (result && result.ok === false) {
-        toast(bt(result.message));
-        return;
-      }
-      toast(bt(result && result.message) || tr('Sitzung fortgesetzt'));
-    }).catch(function (error) {
-      if (!NV.stale(token)) {
-        toast(tr('Aktion fehlgeschlagen: ')
-          + String(error && error.message || error));
-      }
-    });
+  NV.resumeDialog({
+    name: name,
+    session: session,
+    onConfirm: function (instruction) {
+      var body = {name: name, action: 'continue', session: session};
+      if (instruction) body.instruction = instruction;
+      api('/api/sessions', body)
+        .then(function (result) {
+          if (NV.stale(token)) return;
+          if (result && result.ok === false) {
+            toast(bt(result.message));
+            return;
+          }
+          toast(bt(result && result.message) || tr('Sitzung fortgesetzt'));
+        }).catch(function (error) {
+          if (!NV.stale(token)) {
+            toast(tr('Aktion fehlgeschlagen: ')
+              + String(error && error.message || error));
+          }
+        });
+    }
+  });
 }
 
 /* Der Ticket-Editor nutzt die geteilte Bearbeitungsansicht (GH-57), erhält

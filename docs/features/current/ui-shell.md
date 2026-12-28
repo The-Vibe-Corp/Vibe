@@ -348,6 +348,13 @@ without a static sidebar.
 - The project overview lists sessions grouped under their work package: the
   package and project give orientation, while the technical session ID is
   muted, truncated and equipped with a tooltip containing the full ID (GH-99).
+  Since `GH-450` the session resume button and the output view resume controls
+  open a confirmation dialog naming the target package and whether the existing
+  session continues or a new one starts, with an optional follow-up instruction;
+  the label/tooltip follow that mode (*Sitzung fortsetzen* or *Nächstes Paket
+  starten*), and cancelling has no side effects. Unavailable rows (harness cannot
+  resume, or no open package) render a disabled *Fortsetzen* button with an
+  explanatory tooltip instead of advertising a start.
 - `GH-67` consolidated the shared sidebar and cleaned up the work view: one
   priority strip on mobile, localized labels, and a single card in the DOM.
   The binding design contracts are in the

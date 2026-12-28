@@ -1353,6 +1353,25 @@ class Ap14ApiFixture(unittest.TestCase):
             if record.get("args", [])[:1] == ["new-session"]
         ]
 
+    def instruction_exports(self):
+        """Decodierte VIBE_INSTRUCTION_B64-Werte aus den Startbefehlen."""
+        values = []
+        needle = "VIBE_INSTRUCTION_B64="
+        for command in self.new_session_commands():
+            start = 0
+            while True:
+                index = command.find(needle, start)
+                if index < 0:
+                    break
+                token = command[index + len(needle):]
+                token = token.split()[0].split(";")[0] if token else ""
+                token = token.strip("'\"")
+                if token:
+                    values.append(base64.b64decode(
+                        token.encode("ascii")).decode("utf-8"))
+                start = index + len(needle)
+        return values
+
     @staticmethod
     def ok_flag(payload):
         return bool(payload) and payload.get("ok") is True
@@ -1626,6 +1645,52 @@ class ContinueEndpointTest(Ap14ApiFixture):
             "--no-session", message,
             f"Meldung nennt die --no-session-Begründung nicht: {message}",
         )
+        self.assertEqual([], self.new_session_commands(), raw)
+
+    def test_continue_instruction_is_exported_trimmed_as_base64(self):
+        """Die Anschluss-Anweisung von ``POST /api/continue`` erreicht den
+        Läufer getrimmt als VIBE_INSTRUCTION_B64."""
+        self.write_state({"session": CONTINUE_SESSION, "subagents": []})
+
+        status, data, raw = self.request(
+            "POST", "/api/continue",
+            {"name": "proj",
+             "instruction": "  Schaue zuerst in die Anschlussliste  "})
+
+        self.assertEqual(200, status, raw)
+        self.assertTrue(self.ok_flag(data), raw)
+        self.assertEqual(
+            ["Schaue zuerst in die Anschlussliste"],
+            self.instruction_exports(),
+            "Die Anweisung ist nicht getrimmt als Base64 exportiert: "
+            + "\n".join(self.new_session_commands()))
+
+    def test_continue_whitespace_instruction_starts_without_export(self):
+        """Leerraum ist keine Anweisung: Start ohne Export."""
+        self.write_state({"session": CONTINUE_SESSION, "subagents": []})
+
+        status, data, raw = self.request(
+            "POST", "/api/continue",
+            {"name": "proj", "instruction": "   "})
+
+        self.assertEqual(200, status, raw)
+        self.assertTrue(self.ok_flag(data), raw)
+        self.assertTrue(self.new_session_commands(), raw)
+        self.assertEqual([], self.instruction_exports(), raw)
+
+    def test_continue_overlong_instruction_is_refused_without_start(self):
+        """Über 4000 Zeichen wird auch ``/api/continue`` ohne Start
+        abgelehnt."""
+        self.write_state({"session": CONTINUE_SESSION, "subagents": []})
+
+        status, data, raw = self.request(
+            "POST", "/api/continue",
+            {"name": "proj", "instruction": "a" * 4001})
+
+        self.assertFalse(
+            self.ok_flag(data),
+            f"Überlange Anweisung wurde angenommen: {raw}")
+        self.assertTrue(self.message_of(data).strip(), raw)
         self.assertEqual([], self.new_session_commands(), raw)
 
 
