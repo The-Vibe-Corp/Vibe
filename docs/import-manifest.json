@@ -1,6 +1,20 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-447",
+   "dateien": [
+    "scripts/setup-vibe.py",
+    "docs/INSTALLATION.md",
+    "docs/features/current/install-release.md",
+    "docs/features/GH-447.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "tests/unit/test_setup_vibe.py"
+   ],
+   "datum": "2026-12-28",
+   "grund": "GH-447 (Installer sichert ~/.local/bin im PATH ab bzw. gibt korrekten Startbefehl aus): scripts/setup-vibe.py sichert den urspruenglichen PATH des Aufrufers vor _prepend_user_bin und prueft am Ende auf POSIX das Launcher-Verzeichnis (normalisierter exakter PATH-Eintrag). Fehlt der Eintrag, gibt der Setup die naechsten Schritte mit shell-sicher gequotetem vollem Launcher-Pfad aus und einen PATH-Hinweis mit sofortigem export PATH=..., ~/.profile/~/.bashrc und Bezug auf pip install --user in ~/.local/bin; die bare vibe-ui-Zeile erscheint dann nicht mehr. Neue Meldungen next_steps_launcher und path_hint in DE/EN, Hilfsfunktion _path_contains_directory; Windows und --no-launcher bleiben unveraendert, Shell-Profile werden nicht automatisch geaendert. tests/unit/test_setup_vibe.py prueft beide PATH-Faelle inklusive Copy-Paste-Ausfuehrung, Leerzeichen im Pfad, Windows und --no-launcher. Doku in INSTALLATION.md, install-release.md und GH-447.md aktualisiert; Groesse und SHA-256 der geaenderten Programmdatei aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-411",
    "dateien": [
     "bin/web/nova-setup.js",
@@ -3961,9 +3975,9 @@
    "sha256": "9f317b2f8adaefc5763a28350baf5ec6f9502886e70133e233ad7a012ed9a881"
   },
   {
-   "bytes": 127880,
+   "bytes": 129889,
    "path": "scripts/setup-vibe.py",
-   "sha256": "829f25afc9d84fd71f93fb7b16e01fce62fe05bb8c5026e015d53abbd0786c60"
+   "sha256": "715494123272b147f698bac735de21ae42f53db39534a428959c4887111916ac"
   },
   {
    "bytes": 377,

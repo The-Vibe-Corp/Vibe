@@ -32,6 +32,7 @@ import io
 import json
 import os
 import re
+import shlex
 import socket
 import subprocess
 import sys
@@ -1497,6 +1498,214 @@ class CliFlowTest(unittest.TestCase):
         self.assertIn("Fertig", output)
         self.assertTrue((self.vibe / "_toolchain" / "bin" / "vibe").is_file())
         self.assertEqual(self.calls, [])
+
+    # --- GH-447: Startbefehl, wenn ~/.local/bin nicht im PATH liegt ---------
+    def _launcher_path(self):
+        return self.home / ".local" / "bin" / "vibe"
+
+    def _next_steps_line(self, output, prefix):
+        lines = [
+            line.strip() for line in output.splitlines()
+            if line.strip().startswith(prefix)
+        ]
+        self.assertEqual(len(lines), 1, output)
+        return lines[0]
+
+    def _assert_path_hint(self, output, lang="de"):
+        # Sofort nutzbare PATH-Ergänzung für diese Shell ...
+        self.assertRegex(output, r"export PATH=[^\n]*\.local/bin[^\n]*")
+        # ... und der Hinweis auf die dauerhafte Ergänzung im Profil.
+        self.assertRegex(output, r"(?:~|\$HOME)/\.(?:bashrc|profile)\b")
+        # Der Hinweis gilt auch für nutzerlokal installierte Befehle.
+        self.assertTrue(
+            "pip install --user" in output or "~/.local/bin" in output,
+            "Kein Bezug auf pip install --user bzw. ~/.local/bin:\n" + output,
+        )
+        if lang == "de":
+            self.assertRegex(
+                output,
+                r"(?i)nicht[^\n]*PATH|PATH[^\n]*nicht|fehlt[^\n]*PATH|PATH[^\n]*fehlt",
+            )
+        else:
+            self.assertRegex(
+                output,
+                r"(?i)not (in|on)[^\n]*PATH|PATH[^\n]*not|missing from[^\n]*PATH"
+                r"|PATH[^\n]*missing|does not[^\n]*PATH|is not[^\n]*PATH",
+            )
+
+    def _run_copied_next_steps(self, line, prefix):
+        """Führt die ausgegebene Befehlszeile unverändert in einer Shell aus."""
+        command = line[len(prefix):].strip()
+        self.assertTrue(command, line)
+        env = {
+            "HOME": str(self.home),
+            "PATH": "/usr/bin:/bin",
+            "LANG": "de_DE.UTF-8",
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+        result = subprocess.run(
+            command, shell=True, executable="/bin/sh", env=env,
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(
+            result.returncode, 0,
+            f"Copy-Paste-Befehl {command!r} fehlgeschlagen: "
+            f"stdout={result.stdout!r} stderr={result.stderr!r}",
+        )
+        return result
+
+    def test_next_steps_use_absolute_launcher_path_when_local_bin_not_in_path(self):
+        launcher = self._launcher_path()
+        code, output, _ = self.run_main(
+            ["--yes", "--no-register", "--vibe", str(self.vibe)],
+            which=lambda name: "/fake/" + name,
+            environ_extra={"PATH": "/usr/bin:/bin", "LANG": "de_DE.UTF-8"},
+        )
+        self.assertEqual(code, 0, output)
+        self.assertIn(COMPLETION_DE, output)
+        self.assertTrue(launcher.is_symlink(), output)
+        line = self._next_steps_line(output, "Nächste Schritte: ")
+        self.assertIn(
+            f"{launcher} list | {launcher} doctor | {launcher} ui", line
+        )
+        self.assertNotIn("Nächste Schritte: vibe list", output)
+        self.assertNotIn("vibe list | vibe doctor | vibe ui", output)
+        self._assert_path_hint(output, "de")
+        # Das Shell-Profil wird nicht automatisch verändert.
+        self.assertFalse((self.home / ".profile").exists())
+        self.assertFalse((self.home / ".bashrc").exists())
+        # Die ausgegebene Zeile funktioniert per Copy-Paste bei unverändertem PATH.
+        self._run_copied_next_steps(line, "Nächste Schritte: ")
+
+    def test_next_steps_use_absolute_launcher_path_in_english_when_local_bin_not_in_path(self):
+        launcher = self._launcher_path()
+        code, output, _ = self.run_main(
+            ["--yes", "--lang", "en", "--no-register", "--vibe", str(self.vibe)],
+            which=lambda name: "/fake/" + name,
+            environ_extra={"PATH": "/usr/bin:/bin"},
+        )
+        self.assertEqual(code, 0, output)
+        self.assertIn(COMPLETION_EN, output)
+        self.assertTrue(launcher.is_symlink(), output)
+        line = self._next_steps_line(output, "Next steps: ")
+        self.assertIn(
+            f"{launcher} list | {launcher} doctor | {launcher} ui", line
+        )
+        self.assertNotIn("Next steps: vibe list", output)
+        self.assertNotIn("vibe list | vibe doctor | vibe ui", output)
+        self._assert_path_hint(output, "en")
+        self._run_copied_next_steps(line, "Next steps: ")
+
+    def test_next_steps_quote_launcher_path_with_spaces_when_local_bin_not_in_path(self):
+        self.home = self.root / "home mit leerzeichen"
+        self.home.mkdir()
+        launcher = self._launcher_path()
+        code, output, _ = self.run_main(
+            ["--yes", "--no-register", "--vibe", str(self.vibe)],
+            which=lambda name: "/fake/" + name,
+            environ_extra={"PATH": "/usr/bin:/bin", "LANG": "de_DE.UTF-8"},
+        )
+        self.assertEqual(code, 0, output)
+        self.assertTrue(launcher.is_symlink(), output)
+        line = self._next_steps_line(output, "Nächste Schritte: ")
+        quoted = shlex.quote(str(launcher))
+        double_quoted = '"' + str(launcher) + '"'
+        self.assertTrue(
+            any(
+                expected in line
+                for expected in (
+                    f"{quoted} list | {quoted} doctor | {quoted} ui",
+                    f"{double_quoted} list | {double_quoted} doctor | {double_quoted} ui",
+                )
+            ),
+            "Launcher-Pfad mit Leerzeichen nicht shell-quoted:\n" + line,
+        )
+        self.assertNotIn("Nächste Schritte: vibe list", output)
+        self._run_copied_next_steps(line, "Nächste Schritte: ")
+
+    def test_next_steps_keep_bare_commands_when_local_bin_in_path(self):
+        launcher_dir = self.home / ".local" / "bin"
+        launcher = self._launcher_path()
+        code, output, _ = self.run_main(
+            ["--yes", "--no-register", "--vibe", str(self.vibe)],
+            which=lambda name: "/fake/" + name,
+            environ_extra={
+                "PATH": f"/usr/bin:{launcher_dir}:/bin",
+                "LANG": "de_DE.UTF-8",
+            },
+        )
+        self.assertEqual(code, 0, output)
+        self.assertIn(COMPLETION_DE, output)
+        line = self._next_steps_line(output, "Nächste Schritte: ")
+        self.assertEqual(line, "Nächste Schritte: vibe list | vibe doctor | vibe ui")
+        self.assertNotIn(f"{launcher} list", output)
+        self.assertNotIn("export PATH=", output)
+        self.assertNotIn("pip install --user", output)
+
+    def test_next_steps_unchanged_on_windows_when_local_bin_not_in_path(self):
+        launcher = self._launcher_path()
+        code, output, _ = self.run_main(
+            ["--yes", "--no-register", "--vibe", str(self.vibe)],
+            which=lambda name: "/fake/" + name,
+            platform=platform_info(system="Windows"),
+            environ_extra={"PATH": "/usr/bin:/bin", "LANG": "de_DE.UTF-8"},
+        )
+        self.assertEqual(code, 0, output)
+        line = self._next_steps_line(output, "Nächste Schritte: ")
+        self.assertEqual(line, "Nächste Schritte: vibe list | vibe doctor | vibe ui")
+        self.assertNotIn(f"{launcher} list", output)
+        self.assertNotIn("export PATH=", output)
+
+    def test_no_launcher_does_not_print_absolute_path_command_when_local_bin_not_in_path(self):
+        launcher = self._launcher_path()
+        code, output, _ = self.run_main(
+            ["--yes", "--no-launcher", "--no-register", "--vibe", str(self.vibe)],
+            which=lambda name: "/fake/" + name,
+            environ_extra={"PATH": "/usr/bin:/bin", "LANG": "de_DE.UTF-8"},
+        )
+        self.assertEqual(code, 0, output)
+        self.assertFalse(launcher.exists())
+        self.assertFalse(launcher.is_symlink())
+        for suffix in ("list", "doctor", "ui"):
+            self.assertNotIn(f"{launcher} {suffix}", output)
+
+    def test_next_steps_use_caller_path_not_mutated_environ_after_user_local_npm_install(self):
+        # Der Aufrufer-PATH enthält ~/.local/bin nicht; erst die nutzerlokale
+        # npm-Installation stellt es in die (mutierte) Kopie von environ voran.
+        # Maßgeblich für die Next-Steps-Ausgabe bleibt der Aufrufer-PATH.
+        launcher_dir = self.home / ".local" / "bin"
+        launcher = self._launcher_path()
+        local_prefix = str(self.home / ".local")
+
+        code, output, _ = self.run_main(
+            ["--yes", "--install-deps", "--no-register", "--vibe", str(self.vibe)],
+            which=self.system_tools_present,
+            platform=self.npm_platform(),
+            runner=self.unwritable_prefix_runner(),
+            environ_extra={"PATH": "/usr/bin:/bin", "LANG": "de_DE.UTF-8"},
+        )
+
+        self.assertEqual(code, 0, output)
+        # Vorbedingung: Die nutzerlokale npm-Installation hat stattgefunden und
+        # <home>/.local/bin an den Anfang des mutierten environ-PATH gestellt.
+        self.assertIn(
+            ["npm", "install", "-g", "@opencode/cli", "--prefix", local_prefix],
+            self.install_call_commands(),
+        )
+        self.assertEqual(
+            self.last_environ["PATH"].split(os.pathsep)[0],
+            str(launcher_dir),
+            output,
+        )
+        # Trotz des mutierten environ bleiben die Next Steps an den
+        # Aufrufer-PATH gebunden: voller Launcher-Pfad plus PATH-Hinweis.
+        line = self._next_steps_line(output, "Nächste Schritte: ")
+        self.assertIn(
+            f"{launcher} list | {launcher} doctor | {launcher} ui", line
+        )
+        self.assertNotIn("Nächste Schritte: vibe list", output)
+        self.assertNotIn("vibe list | vibe doctor | vibe ui", output)
+        self._assert_path_hint(output, "de")
 
     def test_abort_on_mode_question_changes_nothing(self):
         toolchain = self.vibe / "_toolchain" / "bin"

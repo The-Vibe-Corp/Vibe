@@ -48,6 +48,17 @@ like installation, runtime, and state (config key `data`, `profiles.<name>.data`
   through the launcher, waits for `/api/health`, and opens the browser at
   `#/setup`. If that fails it prints the address for manual opening. `--no-start`
   skips the automatic start (GH-296).
+- At the end of a POSIX install the setup checks whether the launcher directory
+  (`<home>/.local/bin`) is in the caller's `PATH`, comparing normalized entries
+  against the original `PATH` captured before the user-local npm prefix can
+  mutate `environ`. If present, the next steps keep the bare commands
+  `vibe list | vibe doctor | vibe ui`. If missing, the next steps use the
+  shell-quoted full launcher path (`shlex.quote`, so paths with spaces stay
+  copy-pasteable) and a hint prints an immediate
+  `export PATH=<launcher-dir>:"$PATH"` line plus permanent setup in `~/.profile`
+  or `~/.bashrc`, noting that the same applies to commands from
+  `pip install --user` or npm `--prefix ~/.local`. Shell profiles are not
+  modified. Windows output and `--no-launcher` keep the bare commands (GH-447).
 - The installed program set must cover every sibling module imported by either
   entry point, `bin/vibe` and `bin/vibe-web.py`. `PROGRAM_FILES` is checked
   against both AST-derived import lists and against all regular files shipped
@@ -133,3 +144,4 @@ A version bump is a manual change:
 - [GH-122](../GH-122.md) — dashboard module missing after update
 - [GH-296](../GH-296.md) — installation path and documentation (ON-8)
 - [B3 (GH-366)](../B3.md) — user-local OpenCode install and harness-only warning
+- [GH-447](../GH-447.md) — launcher PATH check and copy-pasteable next steps
