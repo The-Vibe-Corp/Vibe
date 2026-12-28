@@ -124,8 +124,12 @@ function nvpAutonomousCard(name, token, autonomous) {
    „Produktziel“ erscheint im Deutschen als „Projektziel“. */
 function nvpGuideTitle(step) {
   var raw = String(step && step.title || '');
-  if (raw === 'Produktziel') return tr('Projektziel');
-  return raw ? tr(raw) : tr('Schritt');
+  var title = raw === 'Produktziel' ? tr('Projektziel')
+    : (raw ? tr(raw) : tr('Schritt'));
+  if (step && step.required === false) {
+    return tr('{{title}} (optional)', {title: title});
+  }
+  return title;
 }
 
 /* GH-278: Ist der Support-Chat verfügbar, entwirft der Vibe-Agent den
@@ -167,14 +171,20 @@ function nvpAssistantPanel(name, token, guide) {
     statusById[String(step.id || '')] = String(step && step.status || '');
   });
   /* GH-292: Der Fortschritt zählt ausschließlich Pflichtschritte; optionale
-     Schritte erscheinen weiter in der Liste, verändern die Zahl aber nicht. */
-  var requiredSteps = steps.filter(function (step) { return !!step.required; });
+     Schritte erscheinen weiter in der Liste, verändern die Zahl aber nicht.
+     GH-417: Optionale Schritte werden zusätzlich als solche ausgewiesen. */
+  var optionalSteps = steps.filter(function (step) { return step.required === false; });
+  var requiredSteps = steps.filter(function (step) { return step.required !== false; });
   function filledCount() {
     return requiredSteps.filter(function (step) {
       return statusById[String(step.id || '')] === 'gefüllt';
     }).length;
   }
   function progressText(count) {
+    if (optionalSteps.length) {
+      return tr('{{n}}/{{total}} Pflichtschritte · {{optional}} optional',
+        {n: count, total: requiredSteps.length, optional: optionalSteps.length});
+    }
     return tr('{{n}}/{{total}} Pflichtschritte',
       {n: count, total: requiredSteps.length});
   }
@@ -183,7 +193,9 @@ function nvpAssistantPanel(name, token, guide) {
   var holder = el('div', {class: 'nv-card nv-assistant', 'data-nv-assistant': ''},
     el('div', {class: 'nv-row', style: 'justify-content:space-between;flex-wrap:wrap;'},
       el('h3', {}, tr('Projektleitfaden')),
-      progress));
+      progress),
+    steps.length ? el('p', {class: 'nv-muted', 'data-nv-guide-agent-hint': ''},
+      tr('Mit Agent entwerfen benötigt ein eingerichtetes Modell in OpenCode.')) : null);
   var nav = el('nav', {'data-nv-guide-nav': '', 'aria-label': tr('Schrittübersicht'),
     style: 'display:flex;flex-wrap:wrap;gap:var(--nv-space-2, 8px);'});
   var content = el('div', {class: 'nv-guide-grid'});
@@ -193,20 +205,25 @@ function nvpAssistantPanel(name, token, guide) {
   steps.forEach(function (step, index) {
     var id = String(step.id || '');
     var title = nvpGuideTitle(step);
-    var stepBox = el('section', {class: 'nv-guide-step',
+    var optional = step.required === false;
+    var sectionAttrs = {class: 'nv-guide-step',
       'data-nv-guide-step-id': id, id: 'nv-guide-' + id,
-      style: 'scroll-margin-top: 96px;'},
+      style: 'scroll-margin-top: 96px;'};
+    if (optional) sectionAttrs['data-nv-guide-step-optional'] = '';
+    var stepBox = el('section', sectionAttrs,
       el('h4', {}, String(index + 1) + '. ' + title),
       el('p', {}, tr(String(step.question || ''))),
       el('p', {class: 'nv-muted'}, tr(String(step.help || ''))),
       el('textarea', {rows: '6', 'data-nv-answer-field': id,
         'aria-label': tr('Antwort')}, String(step.value || '')));
-    nav.append(el('button', {class: 'nv-btn nv-ghost nv-compact', type: 'button',
+    var navAttrs = {class: 'nv-btn nv-ghost nv-compact', type: 'button',
       'data-nv-guide-step': id,
       'aria-label': tr('Zu Schritt {{n}}', {n: index + 1}),
       on: {click: function () {
         stepBox.scrollIntoView({behavior: 'smooth', block: 'start'});
-      }}}, title));
+      }}};
+    if (optional) navAttrs['data-nv-guide-step-optional'] = '';
+    nav.append(el('button', navAttrs, title));
     var buttons = [el('button', {class: 'nv-btn nv-secondary nv-compact', type: 'button',
       on: {click: function () {
         if (nvpGuideChatAvailable()) {
@@ -844,6 +861,10 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
   VIBE_I18N.extend({
     en: {
       '{{n}}/{{total}} Pflichtschritte': '{{n}}/{{total}} required steps',
+      '{{n}}/{{total}} Pflichtschritte · {{optional}} optional':
+        '{{n}}/{{total}} required steps · {{optional}} optional',
+      'Mit Agent entwerfen benötigt ein eingerichtetes Modell in OpenCode.':
+        'Draft with agent requires a configured model in OpenCode.',
       'Teams pro Arbeitspaket': 'Teams per work package',
       'Entwirf den Abschnitt „{{title}}“ für die SPEC.md des Projekts {{project}}.':
         'Draft the “{{title}}” section for the SPEC.md of the project {{project}}.',
@@ -855,6 +876,10 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
     },
     de: {
       '{{n}}/{{total}} Pflichtschritte': '{{n}}/{{total}} Pflichtschritte',
+      '{{n}}/{{total}} Pflichtschritte · {{optional}} optional':
+        '{{n}}/{{total}} Pflichtschritte · {{optional}} optional',
+      'Mit Agent entwerfen benötigt ein eingerichtetes Modell in OpenCode.':
+        'Mit Agent entwerfen benötigt ein eingerichtetes Modell in OpenCode.',
       'Teams pro Arbeitspaket': 'Teams pro Arbeitspaket',
       'Entwirf den Abschnitt „{{title}}“ für die SPEC.md des Projekts {{project}}.':
         'Entwirf den Abschnitt „{{title}}“ für die SPEC.md des Projekts {{project}}.',

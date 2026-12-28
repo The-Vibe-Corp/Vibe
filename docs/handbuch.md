@@ -24,7 +24,12 @@ Ausführungsschnittstelle.
 - Ein aktueller Browser (getestet mit Chromium 153).
 - opencode für Agentenläufe; geprüft ist Version 2.1.4. Eine abweichende
   Version wird als ungeprüft gemeldet, nicht stillschweigend als kompatibel
-  behandelt.
+  behandelt: Sie ist nicht gegen diese Vibe-Version getestet, kann
+  funktionieren, aber nicht garantiert. Bei Problemen empfiehlt sich die
+  getestete Version; der OpenCode-Schritt der Einrichtung installiert sie auf
+  Wunsch (nach Zustimmung) gepinnt über npm (`@opencode/cli@2.1.4`, global
+  oder nutzerlokal unter `~/.local`). Während der Installation weist die
+  Oberfläche auf die erwartete Dauer von 1–3 Minuten hin.
 
 ## Starten
 
@@ -57,6 +62,34 @@ Statt mit dem Token kann die Anmeldung auch über das Anmeldekennwort
 erfolgen, sobald es gesetzt ist (`vibe ui password set`, siehe oben). Beide
 Wege stellen dieselbe Sitzung; das Kennwort lässt sich jederzeit ändern oder
 entfernen.
+
+### Auf einer Remote-VM oder ohne Browser
+
+Auf einer Remote-VM oder einem Rechner ohne Display/Browser wird die
+Installation mit `--no-start` ausgeführt, damit weder Dashboard noch Browser
+automatisch gestartet werden. Das Dashboard startet danach separat mit
+`vibe ui`; die Konsole gibt die URL mit Token aus (`#t=<token>`). Das Token
+liegt außerdem in `$VIBE/_logs/web.token` (Standard-Workspace
+`~/vibe-workspace`, also `~/vibe-workspace/_logs/web.token`) und wird bei
+jedem Dashboard-Start neu erzeugt. Alternativ lässt sich mit
+`vibe ui password set` ein Anmeldekennwort setzen; dann genügt im
+Anmeldeformular Kennwort oder Token.
+
+Das Dashboard bindet standardmäßig nur an `127.0.0.1:8787` und ist damit vom
+eigenen Rechner nicht direkt erreichbar. Der Zugriff erfolgt über eine
+SSH-Portweiterleitung, zum Beispiel:
+
+```
+ssh -L 8787:127.0.0.1:8787 user@vm
+```
+
+Danach `http://127.0.0.1:8787/` lokal im Browser öffnen. Für Zugriff aus dem
+lokalen Netzwerk gibt es `vibe ui --bind <IPv4-Literal>`, zum Beispiel
+`vibe ui --bind 192.168.1.20`: Die Bind-Adresse muss ein IPv4-Literal sein
+(oder `localhost`), kein DNS-Hostname und kein IPv6; eine IP/CIDR-Allowlist
+kann Clients einschränken, Loopback bleibt dabei erlaubt. Vor einer Netzwerkbindung ein
+Anmeldekennwort setzen. Ein öffentlicher Zugriff aus dem Internet ist nicht
+vorgesehen; siehe `docs/SECURITY.md` und `docs/INSTALLATION.md`.
 
 ## Orientierung in der Oberfläche
 
@@ -135,7 +168,7 @@ Grenzen: Vibe öffnet Links der Übergangskarten nur aus der erlaubten Anbieterl
 
 *Am mobilen Bildschirm (deutsche Oberfläche, 390 × 844 px): Schrittleiste und aktueller Schritt brechen um, ohne horizontal zu scrollen.*
 
-Voraussetzung für Schritt 2 ist OpenCode: `npm install -g @opencode/cli` oder das Systempaket der Distribution. Für den Zugang reicht ein API-Schlüssel im Tresor (`vibe keys add`, dann `vibe keys select`) oder eine OAuth-Anmeldung direkt in OpenCode (`opencode auth login` bzw. `/connect`); Vibe prüft die Anmeldung, führt sie aber nicht selbst aus. Die Modellwahl ist im Schritt optional und standardmäßig eingeklappt; nutzbare Modelle zeigt auch `vibe models`. Details stehen in der englischen Seite `docs/OPENCODE.md`.
+Voraussetzung für Schritt 2 ist OpenCode: `npm install -g @opencode/cli` oder das Systempaket der Distribution. Für den Zugang reicht ein API-Schlüssel im Tresor (`vibe keys add`, dann `vibe keys select`) oder eine OAuth-Anmeldung direkt in OpenCode (`opencode auth login` bzw. `/connect`); Vibe prüft die Anmeldung, führt sie aber nicht selbst aus. Der ausgewählte API-Schlüssel wird im Zugangsdatenspeicher des installierten OpenCode registriert und bleibt dort, solange er ausgewählt ist; `vibe keys remove <name>` meldet den Eintrag seines Anbieters ab, `python3 bin/vibe_keys.py sync-reset --state <Zustand>` alle Vibe-Einträge, und ein Schlüsselwechsel räumt die alten Einträge beim nächsten Sync ab. Die Modellwahl ist im Schritt optional und standardmäßig eingeklappt; nutzbare Modelle zeigt auch `vibe models`. Details stehen in der englischen Seite `docs/OPENCODE.md`.
 
 Jeder Schritt zeigt einen Zustand: offen, erledigt, übersprungen, fehlerhaft oder wartet auf externe Aktion. Der Einrichtungsassistent bietet keine „Überspringen“- oder „Zurücksetzen“-Knöpfe an; beide Aktionen bleiben über `POST /api/setup` für Skripte verfügbar. Der Assistent prüft beim Öffnen und beim Zurückkehren in den Browser-Tab die tatsächliche Umgebung neu. Wird OpenCode zum Beispiel nachträglich installiert, erscheint Schritt 2 als erledigt.
 
@@ -156,7 +189,7 @@ Der Schritt folgt dem tatsächlichen Zustand:
 - **A – nicht installiert:** Ist `npm` vorhanden, bietet „Jetzt installieren" nach einem Zustimmungsdialog `npm install -g @opencode/cli` an. Ist der globale npm-Prefix nicht beschreibbar (z. B. `/usr/local`), scheitert die globale Installation an fehlenden Schreibrechten: Der Schritt zeigt Ursache und Originalmeldung und bietet mit „Lokal installieren (nach ~/.local)" die nutzerlokale Variante an; die Zustimmung gilt dann `npm install -g @opencode/cli --prefix ~/.local`, wobei OpenCode in `~/.local/bin` landet und Vibe dort selbst sucht. Fehlt `npm`, verweist der Schritt auf die Installation als Systempaket.
 - **B – Version nicht lesbar:** OpenCode antwortet nicht oder liefert keine erkennbare Version. Vibe arbeitet dann nicht damit; „Neu prüfen" wiederholt die Abfrage.
 - **C – neuere Version:** Eine lesbare, aber neuere Version wird mit Hinweis weitergenutzt; „Weiter" bleibt erlaubt.
-- **D – kein Zugang:** Anbieter im durchsuchbaren Explorer auswählen und den API-Schlüssel aus dem Anbieterkonto eingeben. Der Katalog stammt aus OpenCode/models.dev (lokaler Cache mit eingebettetem Fallback); Katalognamen werden nicht übersetzt. Der Schlüssel wird nur im verschlüsselten Tresor gespeichert; „Schlüssel speichern“ speichert ihn, „Ich habe noch keinen Schlüssel" erklärt den Weg zu Konto und Schlüssel.
+- **D – kein Zugang:** Anbieter im durchsuchbaren Explorer auswählen und den API-Schlüssel aus dem Anbieterkonto eingeben. Der Katalog stammt aus OpenCode/models.dev (lokaler Cache mit eingebettetem Fallback); Katalognamen werden nicht übersetzt. Der Schlüssel wird verschlüsselt im Tresor gespeichert und bei OpenCode registriert; „Schlüssel speichern“ speichert ihn, „Ich habe noch keinen Schlüssel“ erklärt den Weg zu Konto und Schlüssel.
 - **E – kein Modell (entfällt seit GH-339):** Diesen Zustand erzeugt der Schritt nicht mehr; ein verbundener Anbieter führt direkt zu F. Die Modellliste ist optional und standardmäßig eingeklappt („Modelle (optional)“); sie zeigt nur Modelle verbundener Anbieter, fremde Anbieter erscheinen ausgegraut mit Begründung.
 - **F – bereit:** Zusammenfassung, „Anmeldung prüfen“ (ohne Modellaufruf) und optional „Testanfrage senden“. Anbieterwechsel und Schlüsselverwaltung bleiben erreichbar, die Modellliste ist eingeklappt. Die Testanfrage nennt vorher Anbieter und mögliche Kosten und startet nur nach Zustimmung.
 
@@ -198,7 +231,7 @@ Ist die Sandbox nicht für alle vorbereiteten Projekte aktiv, ist der Haken „I
 
 ### Entwicklungsordner
 
-Der Schritt bindet die Ordner ein, in denen deine Git-Projekte liegen. Er nennt zuerst die Pfade der laufenden Installation: Arbeitsbereich, Installationsort, Logverzeichnis und Datenablage, jeweils mit dem tatsächlichen Wert aus `GET /api/paths`; Pfade werden nie übersetzt. Ist der Abruf nicht möglich, steht dort ein kurzer Hinweis, und der Schritt bleibt mit Ordnerliste und allen Bedienelementen nutzbar. Ein Beispielpfad für das erkannte Betriebssystem (Windows, macOS oder Linux) erscheint nur noch als Platzhalter im Eingabefeld. „Hinzufügen“ liest den Ordner ein, „Neu suchen“ aktualisiert die Liste, „Entfernen“ nimmt ihn aus Vibe heraus. „Durchsuchen“ öffnet einen Dateibrowser, der das Dateisystem durchsucht (nur Ordner), und übernimmt den gewählten Ordner ins Eingabefeld; im Browser lassen sich auch neue Ordner anlegen. Fehlt der eingegebene Ordner, bietet die Oberfläche „Ordner anlegen und hinzufügen“ an. Der Standardordner lässt sich entfernen, sobald ein weiterer Ordner eingebunden ist: Eine Warnung erklärt, dass nur die Vibe-Konfiguration geändert wird und Dateien auf der Platte erhalten bleiben; der nächste Ordner wird automatisch Standard. Vibe sucht dort nur nach Git-Projekten: Es führt keine Befehle aus und löscht nichts. Entfernen aus der Liste löscht keine Dateien. Zu breite Pfade (zum Beispiel das Benutzerverzeichnis oder `/`) werden mit einer Begründung abgelehnt.
+Der Schritt bindet die Ordner ein, in denen deine Git-Projekte liegen. Er nennt zuerst die Pfade der laufenden Installation: Arbeitsbereich, Installationsort, Logverzeichnis und Datenablage, jeweils mit dem tatsächlichen Wert aus `GET /api/paths`; Pfade werden nie übersetzt. Ist der Abruf nicht möglich, steht dort ein kurzer Hinweis, und der Schritt bleibt mit Ordnerliste und allen Bedienelementen nutzbar. Ein Beispielpfad für das erkannte Betriebssystem (Windows, macOS oder Linux) erscheint nur noch als Platzhalter im Eingabefeld. „Hinzufügen“ liest den Ordner ein, „Neu suchen“ aktualisiert die Liste, „Entfernen“ nimmt ihn aus Vibe heraus. „Durchsuchen“ öffnet einen Dateibrowser, der das Dateisystem durchsucht (nur Ordner), und übernimmt den gewählten Ordner ins Eingabefeld; im Browser lassen sich auch neue Ordner anlegen. Fehlt der eingegebene Ordner, bietet die Oberfläche „Ordner anlegen und hinzufügen“ an. Der Standardordner lässt sich entfernen, sobald ein weiterer Ordner eingebunden ist: Eine Warnung erklärt, dass nur die Vibe-Konfiguration geändert wird und Dateien auf der Platte erhalten bleiben; der nächste Ordner wird automatisch Standard. Vibe sucht dort nur nach Git-Projekten: Es führt keine Befehle aus und löscht nichts. Entfernen aus der Liste löscht keine Dateien. Die Erklärung nennt auch die Ordnerregel: Ein Entwicklungsordner enthält die Projektordner als Unterordner; ist der Ordner selbst ein Git-Repository (oder enthält er `.vibe`), zählt er als Projekt. Zu breite Pfade (zum Beispiel das Benutzerverzeichnis oder `/`) werden mit einer Begründung abgelehnt, die die Regel und ein Beispiel für einen gültigen Pfad nennt.
 
 ### Fertig: die nächsten Schritte
 
@@ -206,13 +239,13 @@ Der Abschluss „Fertig“ ist erledigt, sobald die fünf Pflichtschritte erledi
 
 Darunter steht „Demo ansehen“ mit einer Erklärung: Der Knopf legt das schreibgeschützte Demo-Projekt an oder öffnet es und startet sofort die geführte Demo-Tour – ein zusätzlicher Klick auf „Tour starten“ ist nicht nötig.
 
-Unter den Knöpfen bleibt das Projektformular sichtbar: Name und Typ des ersten Projekts. Der Name wird schon beim Tippen geprüft: Erlaubt sind a–z, 0–9 und `-`, und er muss mit einem Buchstaben oder einer Ziffer beginnen. Jeder Typ hat einen Satz Erklärung (generic, web, android, docker und weitere Typen aus den Vorlagen). „Projekt anlegen“ erstellt das Projekt und bleibt im Abschlussschritt. Direkt darunter erscheint der optionale Projektleitfaden mit acht Feldern (Produktziel, Zielgruppe, Funktionsumfang, Nicht im Umfang, Zielumgebung, Qualität und Abnahme sowie optional Entscheidungen und offene Fragen). „Leitfaden speichern“ schreibt die Antworten in `SPEC.md` und legt fehlende Projektdateien an; „Ohne Leitfaden weiter“ überspringt den Leitfaden, ohne eine Datei zu schreiben. Beides bleibt im Abschlussschritt; der vollständige Projektassistent ist weiterhin in der Projektansicht erreichbar.
+Unter den Knöpfen bleibt das Projektformular sichtbar: Name und Typ des ersten Projekts. Der Name wird schon beim Tippen geprüft: Erlaubt sind a–z, 0–9 und `-`, und er muss mit einem Buchstaben oder einer Ziffer beginnen. Jeder Typ hat einen Satz Erklärung (generic, web, android, docker und weitere Typen aus den Vorlagen). „Projekt anlegen“ erstellt das Projekt und bleibt im Abschlussschritt. Direkt darunter erscheint der optionale Projektleitfaden mit acht Feldern (Produktziel, Zielgruppe, Funktionsumfang, Nicht im Umfang, Zielumgebung, Qualität und Abnahme sowie optional Entscheidungen und offene Fragen). Die beiden optionalen Schritte sind im Leitfaden und im Projektassistenten (Register „Beschreibung“) mit „(optional)“ gekennzeichnet; der Fortschritt zählt Pflicht- und optionale Schritte getrennt (z. B. „1/6 Pflichtschritte · 2 optional“), und ein Hinweis erklärt, dass „Mit Agent entwerfen“ ein eingerichtetes Modell in OpenCode erfordert. „Leitfaden speichern“ schreibt die Antworten in `SPEC.md` und legt fehlende Projektdateien an; „Ohne Leitfaden weiter“ überspringt den Leitfaden, ohne eine Datei zu schreiben. Beides bleibt im Abschlussschritt; der vollständige Projektassistent ist weiterhin in der Projektansicht erreichbar.
 
 Sobald ein Projekt vorhanden ist, erscheint im selben Abschlussschritt das Arbeitspaketformular: Titel, Ziel und mindestens ein Akzeptanzkriterium (eine Zeile pro Kriterium). „Vorlage einsetzen“ füllt die Felder passend zum Projekttyp in der gewählten Sprache; die Vorlage lässt sich frei umschreiben. Gespeichert wird genau der eingegebene Text: Das Paket entsteht als Ticket mit dem Status „offen“ in `.vibe/tickets.json`, und die vergebene Kennung wird angezeigt.
 
 ### Run starten und Ausgabe
 
-Ein Lauf startet in der Projektansicht über „Run starten“, nicht im Einrichtungsassistenten. Voraussetzung ist, dass OpenCode bereit ist und mindestens ein Projekt existiert. Ist die Verifikation nicht konfiguriert, startet der Run nicht: Die Meldung nennt `VERIFY_PACKAGE`/`VERIFY_FULL` in `.vibe/project.env` und verlinkt auf die Projekteinstellungen. Fehlt ein Agent mit der Rolle `vibe`, öffnet sich ein Dialog mit der Servermeldung und dem Knopf „Agentenverwaltung öffnen“; ein Klick führt direkt zur Agentenverwaltung (`#/agents`), „Abbrechen“ schließt den Dialog ohne Änderung. In englischer Oberfläche sind die bekannten Präfixe der Servermeldungen übersetzt (z. B. `Sandbox cannot start`, `No Vibe agent defined…`), während der dynamische Detailtext unverändert bleibt. Nach dem Start öffnet sich das Register „Ausgabe“ mit dem Live-Log und einer Erklärung der drei Phasen: Run (der Agent bearbeitet das Paket), Verifikation (die Prüfungen laufen gegen das Ergebnis) und Integration (Merge oder Pull Request).
+Ein Lauf startet in der Projektansicht über „Run starten“, nicht im Einrichtungsassistenten. Voraussetzung ist, dass OpenCode bereit ist und mindestens ein Projekt existiert. Ist die Verifikation nicht konfiguriert (fehlende Paketprüfung oder fehlendes `VERIFY_TESTS`), startet der Run nicht: Die Meldung nennt `VERIFY_PACKAGE`/`VERIFY_FULL` sowie `VERIFY_TESTS` in `.vibe/project.env` und verlinkt auf die Projekteinstellungen. Fehlt ein Agent mit der Rolle `vibe`, öffnet sich ein Dialog mit der Servermeldung und dem Knopf „Agentenverwaltung öffnen“; ein Klick führt direkt zur Agentenverwaltung (`#/agents`), „Abbrechen“ schließt den Dialog ohne Änderung. In englischer Oberfläche sind die bekannten Präfixe der Servermeldungen übersetzt (z. B. `Sandbox cannot start`, `No Vibe agent defined…`), während der dynamische Detailtext unverändert bleibt. Nach dem Start öffnet sich das Register „Ausgabe“ mit dem Live-Log und einer Erklärung der drei Phasen: Run (der Agent bearbeitet das Paket), Verifikation (die Prüfungen laufen gegen das Ergebnis) und Integration (Merge oder Pull Request).
 
 ## Demo-Projekt
 
@@ -232,12 +265,13 @@ Verwaltung:
 
 ```
 vibe keys add <name> --provider <anbieter>   # Schlüssel verdeckt eingeben
-vibe keys select <name>                     # für den nächsten Lauf auswählen
+vibe keys select <name>                     # auswählen; Sync registriert bei OpenCode
 vibe keys list                             # Name, Anbieter, Maske
-vibe keys remove <name>
+vibe keys remove <name>                     # Eintrag entfernen, Vibe-Registrierung abmelden
+python3 bin/vibe_keys.py sync-reset --state <Zustand>   # alle Vibe-Einträge bei OpenCode entfernen
 ```
 
-Vor einem Agentenlauf überträgt der Läufer den ausgewählten Eintrag in die Harness-Konfiguration und entfernt ihn nach dem Lauf wieder. Der Schlüssel erscheint nie in Antworten, Logs, Fehlermeldungen oder auf der Kommandozeile.
+Der ausgewählte Eintrag wird im Zugangsdatenspeicher der installierten OpenCode-CLI (Kennzeichnung `vibe`) und für ältere OpenCode-Versionen zusätzlich in `auth.json` hinterlegt; die Store-Registrierung bleibt bestehen, solange der Eintrag ausgewählt ist. Nach einem Agentenlauf räumt der Läufer Vibe-eigene `auth.json`- und Sitzungseinträge auf, lässt die Store-Registrierung aber stehen (`sync --reset --keep-store`). Der Schlüssel erscheint nie in Antworten, Logs, Fehlermeldungen oder auf der Kommandozeile.
 
 ## Projekte
 
@@ -269,7 +303,7 @@ Das Detail gliedert sich in fünf Register:
 | Überblick | autonomer Modus, Kacheln zum Zustand, letztes Arbeitspaket, Sitzungen je Arbeitspaket mit Fortsetzen |
 | Arbeit | Pakete, Bugs und Feedback in einer filterbaren Liste, Priorisierung |
 | Ausgabe | Live-Log, Agentenübersicht, Fokus, Fortsetzen, Stoppen, Erklärung der Phasen Run, Verifikation und Integration |
-| Assistent | fachliche Schritte für ein neues Projekt, Entwurf von SPEC und Agenten |
+| Assistent („Beschreibung“) | fachliche Schritte für ein neues Projekt, Entwurf von SPEC und Agenten; optionale Schritte sind mit „(optional)“ gekennzeichnet, „Mit Agent entwerfen“ braucht ein eingerichtetes Modell in OpenCode |
 | Projekt-Einstellungen | AGENTS.md, Basics, Sandbox, Team, GitHub, Schreibzugriff, Session-Limit |
 
 Die Register lassen sich mit Maus und Tastatur bedienen (Pfeiltasten, Home,
@@ -362,20 +396,39 @@ vibe answer <id> --option 1 --by nutzer
 
 ## Prüfungen
 
-Pro Projekt sind `VERIFY_QUICK`, `VERIFY_PACKAGE` und `VERIFY_FULL` in
-`.vibe/project.env` konfiguriert. Die Ausgabe erscheint im Register „Ausgabe“.
-Exitcodes werden unverändert angezeigt; ein fehlender Prüfbefehl ist ein
-Fehler, kein Erfolg. Im Dashboard pflegt der Bereich „Verifikation“ der
-Projekteinstellungen die drei Makros: Status je Stufe, Vorlage aus dem
-erkannten Projekttyp, mehrzeiliger Editor und eine KI-Hilfe, deren Vorschlag
-erst nach ausdrücklicher Übernahme gespeichert wird. Leere Werte und
-TODO-Platzhalter werden abgelehnt. Sobald `VERIFY_PACKAGE` oder `VERIFY_FULL`
-einen echten Befehl enthält, verschwindet die Warnung der Paketprüfung.
-Die Schaltflächen „Prüfbefehle einrichten“ im Überblick und „Zu den
-Prüfbefehlen“ in der Warnung scrollen zum Verifikationsbereich und öffnen den
-Editor der Quick-Prüfung. Der Speichern-Knopf im Prüfbefehl-Editor heißt
-„Prüfbefehl speichern“ (`Save check command`), der der Session-Grenze
-„Session-Grenze speichern“.
+Pro Projekt sind `VERIFY_QUICK`, `VERIFY_PACKAGE`, `VERIFY_FULL` und
+`VERIFY_TESTS` in `.vibe/project.env` konfiguriert. Die Ausgabe erscheint im
+Register „Ausgabe“. Exitcodes werden unverändert angezeigt; ein fehlender
+Prüfbefehl ist ein Fehler, kein Erfolg. Im Dashboard pflegt der Bereich
+„Verifikation“ der Projekteinstellungen die vier Einträge: Status,
+Vorlage aus dem erkannten Projekttyp, mehrzeiliger Editor und für die drei
+Befehls-Einträge eine KI-Hilfe, deren Vorschlag erst nach ausdrücklicher
+Übernahme gespeichert wird (`VERIFY_TESTS` hat keine KI-Hilfe). Leere
+Werte werden abgelehnt; TODO-Platzhalter auf einer der drei Stufen werden
+mit dem klaren Hinweis abgelehnt, dass der Befehl nichts prüft, und
+blockieren den Laufstart bereits im Preflight. Der Warnhinweis in den
+Einstellungen verlinkt direkt ins betroffene Feld. Die Warnung der
+Paketprüfung verschwindet, sobald `VERIFY_PACKAGE` oder `VERIFY_FULL` einen
+echten Befehl enthält und keiner der drei Werte ein TODO-Platzhalter ist.
+`VERIFY_TESTS` enthält durch Leerzeichen getrennte Testverzeichnisse bzw.
+-spezifikationen (z. B. `tests/unit tests/browser`), die der Vollmodus über
+den Testläufer ausführt; es ist kein Shell-Befehl. Die Einstellung ist
+verpflichtend: Fehlt ein gültiger Wert, gilt die Prüfkonfiguration als
+unvollständig. Die Warnung im Bereich listet die betroffenen Punkte direkt;
+ein fehlender Paketbefehl führt über „Zu den Prüfbefehlen“ zum Quick-Editor,
+ein fehlender Testeintrag über seinen eigenen Knopf direkt in den
+`VERIFY_TESTS`-Editor. Im Überblick erscheint „Verfügbar“ nur, wenn
+Paketbefehl und `VERIFY_TESTS` gültig sind. Ein Lauf startet nicht bei
+unvollständiger Prüfkonfiguration; auch der Preflight meldet ein fehlendes
+oder ungültiges `VERIFY_TESTS` auf Deutsch und Englisch als Pflichtbefund und
+verweist in der Assistentenfrage auf die Projekteinstellungen. Neue Projekte
+aus den mitgelieferten Vorlagen enthalten nur die drei Befehls-Platzhalter
+und zeigen die Warnung, bis `VERIFY_TESTS` gesetzt ist. Die Schaltflächen
+„Prüfbefehle einrichten“ im Überblick und „Zu den Prüfbefehlen“ in der
+Warnung scrollen zum Verifikationsbereich und öffnen den Editor der
+Quick-Prüfung. Der Speichern-Knopf im Prüfbefehl-Editor heißt „Prüfbefehl
+speichern“ (`Save check command`), der der Session-Grenze „Session-Grenze
+speichern“.
 Details zur Prüfumgebung: `docs/betrieb.md`, Abschnitt „Prüfungen und
 Nachweise“.
 

@@ -61,7 +61,7 @@ async function syncServerLanguage() {
   }
 }
 
-function render() {
+function render(options) {
   return Promise.resolve().then(async function () {
     // Die Glocke darf nicht über einen Routenwechsel hinweg offen bleiben.
     closeBellPanel();
@@ -87,6 +87,7 @@ function render() {
       }
     });
     var renderer = NV.views[context.view] || NV.views.home;
+    context.soft = !!(options && options.soft);
     return Promise.resolve(renderer(context, token)).then(function () {
       if (token === RENDER_TOKEN) enhanceView(main);
     }).catch(function (error) {
@@ -170,12 +171,20 @@ NV.refreshSandboxWarning = function () {
 /* GH-323: globale Warnung, solange kein zentraler Vibe-Agent definiert ist.
    Der Status kommt frisch aus /api/vibe_agent; Name entscheidet, nicht das
    Modell (ein definierter Agent ohne Modell wird in der Karte gewarnt). */
+var NV_VIBE_AGENT_NAME = null;
 NV.applyVibeAgentWarning = function (status) {
   var banner = document.querySelector('[data-nv-vibe-agent-warning]');
-  if (!banner) return;
   var name = status && typeof status === 'object'
     ? String(status.name || '').trim() : '';
-  banner.hidden = !!name;
+  if (banner) banner.hidden = !!name;
+  var changed = NV_VIBE_AGENT_NAME !== null && NV_VIBE_AGENT_NAME !== name;
+  NV_VIBE_AGENT_NAME = name;
+  /* GH-342: Der Chat-Launcher folgt dem zentralen Agenten auch ohne Reload. */
+  if (window.NV && NV.chat && typeof NV.chat.refresh === 'function') {
+    var recover = !!name && typeof NV.chat.available === 'function'
+      && !NV.chat.available();
+    if (changed || recover) NV.chat.refresh();
+  }
 };
 
 NV.refreshVibeAgentWarning = function () {
@@ -555,8 +564,11 @@ function renderBell(pulseData) {
     'data-nv-bell-clear': ''}, tr('Alle als gelesen'));
   var list = el('div', {class: 'nv-bell-list'});
   stored.forEach(function (entry) {
+    /* GH-412: Gespeicherte i18n-Einträge rendern in der aktuellen Sprache;
+       Einträge ohne Schlüssel (Altbestand, Freitext) bleiben unverändert. */
     var main = el('div', {class: 'nv-bell-row-main'},
-      el('span', {class: 'nv-bell-text'}, entry.text));
+      el('span', {class: 'nv-bell-text'},
+        entry.key ? tr(entry.key, entry.vars) : entry.text));
     if (entry.kind === 'question') {
       main.append(el('button', {class: 'nv-bell-link', type: 'button',
         'data-nv-notification-open': '', on: {click: function () {
@@ -624,6 +636,8 @@ NV.refreshBell = refreshBell;
 
 var SEEN_KEY = 'nv-seen-questions';
 window.questionsState = {list: [], loading: false, firstLoad: true};
+var questionsGeneration = 0;
+var questionsReloadPending = false;
 
 function readSeenQuestions() {
   var data = readSessionJSON(SEEN_KEY, []);
@@ -672,11 +686,22 @@ function updateQuestionUI() {
 }
 
 async function loadQuestions() {
-  if (questionsState.loading || !authorized) return;
+  if (!authorized) return;
+  if (questionsState.loading) {
+    questionsReloadPending = true;
+    return;
+  }
   questionsState.loading = true;
+  var generation = questionsGeneration;
   try {
     var data = await api('/api/questions');
     if (!authorized) return;
+    if (generation !== questionsGeneration) {
+      // Veraltete Antwort nach lokalem Entfernen: verwerfen, die lokale
+      // Liste ist neuer. Ein vorgemerkter Reload ist damit ebenfalls erledigt.
+      questionsReloadPending = false;
+      return;
+    }
     var list = (data && Array.isArray(data.questions)) ? data.questions.filter(function (q) {
       return q && q.id != null;
     }) : [];
@@ -706,6 +731,10 @@ async function loadQuestions() {
     if (error && error.status === 403) showLogin();
   } finally {
     questionsState.loading = false;
+    if (questionsReloadPending) {
+      questionsReloadPending = false;
+      loadQuestions();
+    }
   }
 }
 
@@ -716,6 +745,7 @@ NV.questions = {
   refresh: loadQuestions,
   remove: function (id) {
     var key = String(id);
+    questionsGeneration += 1;
     questionsState.list = questionsState.list.filter(function (question) {
       return String(question.id) !== key;
     });

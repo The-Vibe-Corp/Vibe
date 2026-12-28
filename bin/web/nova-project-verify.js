@@ -1,10 +1,12 @@
 /* Nova project verification section (GH-272).
  *
- * Zeigt die drei Prüf-Makros (VERIFY_QUICK, VERIFY_PACKAGE, VERIFY_FULL)
- * als kompakte Zeilen mit Status. Der Editor liegt im gemeinsamen
- * Bearbeitungs-Aside: mehrzeiliger Monospace-Editor, Statusanzeige,
- * Speichern / Abbrechen / Zurücksetzen sowie eine KI-Hilfe, deren Vorschlag
- * erst nach ausdrücklicher Übernahme gespeichert wird.
+ * Zeigt die drei Shell-Prüf-Makros (VERIFY_QUICK, VERIFY_PACKAGE, VERIFY_FULL)
+ * sowie VERIFY_TESTS (durch Leerzeichen getrennte Testverzeichnisse bzw.
+ * Spezifikationen, kein Shell-Befehl) als kompakte Zeilen mit Status. Der
+ * Editor liegt im gemeinsamen Bearbeitungs-Aside: mehrzeiliger
+ * Monospace-Editor, Statusanzeige, Speichern / Abbrechen / Zurücksetzen sowie
+ * eine KI-Hilfe für die Shell-Stufen, deren Vorschlag erst nach
+ * ausdrücklicher Übernahme gespeichert wird.
  */
 'use strict';
 
@@ -14,10 +16,13 @@ var NVP_VERIFY_META = {
   package: {title: 'Paketprüfung', env: 'VERIFY_PACKAGE',
     desc: 'Quick plus das Lieferergebnis bauen und auf Gültigkeit prüfen.'},
   full: {title: 'Vollprüfung', env: 'VERIFY_FULL',
-    desc: 'Package plus Integration, E2E, Sicherheits-Audit und Coverage.'}
+    desc: 'Package plus Integration, E2E, Sicherheits-Audit und Coverage.'},
+  tests: {title: 'Testverzeichnisse', env: 'VERIFY_TESTS',
+    desc: 'Durch Leerzeichen getrennte Testverzeichnisse bzw. Spezifikationen '
+      + 'für die Vollprüfung; kein Shell-Befehl.'}
 };
 
-var NVP_VERIFY_ORDER = ['quick', 'package', 'full'];
+var NVP_VERIFY_ORDER = ['quick', 'package', 'full', 'tests'];
 
 function nvpVerifyStatus(value) {
   var text = String(value == null ? '' : value).trim();
@@ -32,24 +37,40 @@ function nvpVerifyStatusLabel(status) {
   return tr('fehlt');
 }
 
-function nvpVerifyProblem(value) {
+function nvpVerifyProblem(value, key) {
   var text = String(value == null ? '' : value).trim();
+  if (key === 'tests') {
+    if (!text) return tr('Die Testangabe darf nicht leer sein.');
+    if (text.indexOf('TODO') >= 0) {
+      return tr('Die Testangabe enthält noch einen TODO-Platzhalter.');
+    }
+    return '';
+  }
   if (!text) return tr('Der Prüfbefehl darf nicht leer sein.');
   if (text.indexOf('TODO') >= 0) {
-    return tr('Der Prüfbefehl enthält noch einen TODO-Platzhalter.');
+    return tr('Dieser Befehl prüft nichts (Platzhalter). Bitte einen echten Test- oder Build-Befehl eintragen.');
   }
   return '';
 }
 
 /* Wechselt in die Einstellungen, holt den Verifikationsbereich nach vorn und
-   öffnet den Editor der Quick-Prüfung. Die Sektion entsteht erst nach dem
-   asynchronen Laden der Projektdaten; deshalb wird begrenzt auf ihr
-   Erscheinen gewartet, statt einen festen Zeitpunkt anzunehmen. */
-var nvpVerifyGotoPending = false;
+   öffnet den Editor der gewünschten Stufe (ohne Angabe: Quick-Prüfung). Die
+   Sektion entsteht erst nach dem asynchronen Laden der Projektdaten; deshalb
+   wird begrenzt auf ihr Erscheinen gewartet, statt einen festen Zeitpunkt
+   anzunehmen. */
+var nvpVerifyGotoPending = '';
 
-function nvpVerifyGoto() {
-  if (nvpVerifyGotoPending) return;
-  nvpVerifyGotoPending = true;
+function nvpVerifyGotoFor(key) {
+  var requested = String(key || 'quick');
+  if (requested !== 'quick' && requested !== 'package'
+    && requested !== 'full' && requested !== 'tests') {
+    requested = 'quick';
+  }
+  if (nvpVerifyGotoPending) {
+    nvpVerifyGotoPending = requested;
+    return;
+  }
+  nvpVerifyGotoPending = requested;
   var tab = document.querySelector("[data-nv-ptab='settings']");
   if (tab) tab.click();
   var deadline = Date.now() + 10000;
@@ -63,19 +84,32 @@ function nvpVerifyGoto() {
   function step() {
     var section = visibleSection();
     if (!section) {
-      if (Date.now() >= deadline) { nvpVerifyGotoPending = false; return; }
+      if (Date.now() >= deadline) { nvpVerifyGotoPending = ''; return; }
       window.setTimeout(step, 50);
       return;
     }
-    nvpVerifyGotoPending = false;
+    var target = nvpVerifyGotoPending || requested;
+    nvpVerifyGotoPending = '';
     if (typeof section.scrollIntoView === 'function') {
       section.scrollIntoView({block: 'start'});
     }
-    var edit = section.querySelector("[data-nv-action='verify-edit']");
+    var edit = section.querySelector(
+      "[data-nv-action='verify-edit'][data-nv-verify-script='" + target + "']");
+    if (!edit && target === 'quick') {
+      edit = section.querySelector("[data-nv-action='verify-edit']");
+    }
     if (edit && typeof edit.click === 'function') edit.click();
   }
 
   window.setTimeout(step, 0);
+}
+
+function nvpVerifyGoto(key) {
+  nvpVerifyGotoFor(key || 'quick');
+}
+
+function nvpVerifyGotoTests() {
+  nvpVerifyGotoFor('tests');
 }
 
 /* Einfache zeilenweise Gegenüberstellung: was steht jetzt, was schlägt die
@@ -112,6 +146,7 @@ function nvpVerifyAiPrompt(name, key, info, task) {
 
 function nvpVerifyEditor(name, token, key, info) {
   var meta = NVP_VERIFY_META[key];
+  var isTests = key === 'tests';
   var row = ((info || {}).scripts || {})[key] || {};
   var current = String(row.value || '');
   var suggestion = String(((info || {}).defaults || {})[key] || '');
@@ -131,7 +166,11 @@ function nvpVerifyEditor(name, token, key, info) {
   });
 
   var hintText = '';
-  if (!current && suggestion) {
+  if (isTests) {
+    hintText = current
+      ? tr('Durch Leerzeichen getrennte Testverzeichnisse oder Spezifikationen, z. B. tests/unit tests/browser.')
+      : tr('Noch nicht gesetzt. Bitte durch Leerzeichen getrennte Testverzeichnisse oder Spezifikationen eingeben, z. B. tests/unit tests/browser.');
+  } else if (!current && suggestion) {
     hintText = tr('Vorschlag aus dem Projekttyp übernommen; du kannst ihn bearbeiten oder verwerfen.');
   } else if (!initial && (info || {}).detected_source === 'unknown') {
     hintText = tr('Unbekannter Projekttyp: Es gibt keinen Vorschlag. Bitte den Befehl manuell eingeben.');
@@ -158,7 +197,7 @@ function nvpVerifyEditor(name, token, key, info) {
     }}}, tr('Abbrechen'));
 
   function saveScript() {
-    var problem = nvpVerifyProblem(textarea.value);
+    var problem = nvpVerifyProblem(textarea.value, key);
     if (problem) { nvpShowError(error, problem); return; }
     save.setAttribute('disabled', '');
     api('/api/verify-scripts', {name: name, action: 'save', script: key,
@@ -171,8 +210,14 @@ function nvpVerifyEditor(name, token, key, info) {
       }
       stopPolling();
       NV.editView.close();
+      content.remove();
       toast(tr('Prüfbefehl gespeichert'));
-      NV.render();
+      var sectionEl = document.querySelector("[data-nv-psection='verification']");
+      if (sectionEl && result.verify_scripts) {
+        sectionEl.replaceWith(nvpVerifySection(name, token, result.verify_scripts));
+      } else {
+        NV.render();
+      }
     }).catch(function (failure) {
       save.removeAttribute('disabled');
       nvpShowError(error, String(failure && failure.message || failure));
@@ -294,13 +339,19 @@ function nvpVerifyEditor(name, token, key, info) {
       editorStatus))),
     hint,
     error,
-    el('div', {class: 'nv-row nv-form-actions'}, save, reset, cancel),
-    el('hr', {}),
-    el('h4', {}, tr('KI-Hilfe')),
-    el('p', {class: 'nv-muted'}, tr('Beschreibe die Aufgabe; der Vibe-Agent schlägt einen Befehl vor.')),
-    nvpLabel(tr('Aufgabe'), aiText),
-    el('div', {class: 'nv-row'}, aiStart, aiCancel),
-    preview);
+    el('div', {class: 'nv-row nv-form-actions'}, save, reset, cancel));
+
+  /* VERIFY_TESTS listet Testverzeichnisse/Spezifikationen, keine Shell-Befehle;
+     die KI-Hilfe für Shell-Befehle entfällt deshalb in diesem Editor. */
+  if (!isTests) {
+    content.append(
+      el('hr', {}),
+      el('h4', {}, tr('KI-Hilfe')),
+      el('p', {class: 'nv-muted'}, tr('Beschreibe die Aufgabe; der Vibe-Agent schlägt einen Befehl vor.')),
+      nvpLabel(tr('Aufgabe'), aiText),
+      el('div', {class: 'nv-row'}, aiStart, aiCancel),
+      preview);
+  }
 
   NV.editView.open({
     title: tr(meta.title) + ' · ' + meta.env,
@@ -333,27 +384,66 @@ function nvpVerifyRow(name, token, key, info) {
 function nvpVerifySection(name, token, data) {
   var info = data || {};
   var warning = info.warning !== false;
+  var packageOk = info.package_ok === true;
+  var testsOk = info.tests_ok === true;
   var detected = String(info.detected_type || 'generic');
   var source = String(info.detected_source || 'unknown');
-  var typeText = source === 'unknown'
-    ? tr('Unbekannter Projekttyp: keine Vorlage verfügbar.')
-    : tr('Erkannter Projekttyp: {{type}} ({{source}})', {
-      type: detected,
-      source: source === 'env' ? tr('aus den Einstellungen')
-        : tr('aus Markerdatei {{marker}}', {marker: String(info.detected_marker || '-')})
-    });
-  var alertBox = el('div', {class: 'nv-callout', 'data-nv-verify-alert': '',
-    hidden: ''},
+  var typeChildren = source === 'unknown'
+    ? [
+      el('span', {class: 'nv-muted'},
+        tr('Für den Typ {{type}} gibt es keine Prüf-Vorlage – bitte Befehle manuell eintragen.',
+          {type: detected})),
+      el('button', {class: 'nv-btn nv-compact', type: 'button',
+        'data-nv-action': 'verify-goto',
+        on: {click: function () { nvpVerifyGoto(); }}},
+      tr('Zu den Prüfbefehlen'))
+    ]
+    : [el('span', {class: 'nv-muted'},
+      tr('Erkannter Projekttyp: {{type}} ({{source}})', {
+        type: detected,
+        source: source === 'env' ? tr('aus den Einstellungen')
+          : tr('aus Markerdatei {{marker}}', {marker: String(info.detected_marker || '-')})
+      }))];
+  var typeRow = el('div', {class: 'nv-row', 'data-nv-verify-type': ''},
+    typeChildren);
+  var placeholders = Array.isArray(info.placeholders) ? info.placeholders : [];
+  var firstPlaceholder = placeholders.length ? String(placeholders[0]) : '';
+  var placeholderAlert = el('div', {class: 'nv-callout',
+    'data-nv-verify-placeholder-alert': '', hidden: ''});
+  if (firstPlaceholder && NVP_VERIFY_META[firstPlaceholder]) {
+    placeholderAlert.append(
+      el('span', {}, tr('Dieser Befehl prüft nichts (Platzhalter). Bitte einen echten Test- oder Build-Befehl eintragen.')),
+      el('button', {class: 'nv-btn nv-compact', type: 'button',
+        'data-nv-action': 'verify-placeholder-goto',
+        on: {click: function () { nvpVerifyGoto(firstPlaceholder); }}},
+      tr('Zum Feld {{env}}', {env: NVP_VERIFY_META[firstPlaceholder].env})));
+    placeholderAlert.removeAttribute('hidden');
+  }
+  var packageItem = el('div', {class: 'nv-row',
+    'data-nv-verify-alert-item': 'package'},
   el('span', {}, tr('Paketprüfung fehlt: VERIFY_PACKAGE oder VERIFY_FULL muss einen echten Prüfbefehl enthalten.')),
   el('button', {class: 'nv-btn nv-compact', type: 'button',
-    'data-nv-action': 'verify-goto', on: {click: nvpVerifyGoto}}, tr('Zu den Prüfbefehlen')));
+    'data-nv-action': 'verify-goto', on: {click: function () { nvpVerifyGoto(); }}},
+  tr('Zu den Prüfbefehlen')));
+  if (packageOk) packageItem.setAttribute('hidden', '');
+  var testsItem = el('div', {class: 'nv-row',
+    'data-nv-verify-alert-item': 'tests'},
+  el('span', {}, tr('Testkonfiguration fehlt: VERIFY_TESTS muss Testverzeichnisse oder Spezifikationen nennen (Pflichtangabe).')),
+  el('button', {class: 'nv-btn nv-compact', type: 'button',
+    'data-nv-action': 'verify-goto-tests', on: {click: nvpVerifyGotoTests}},
+  tr('Tests einrichten')));
+  if (testsOk) testsItem.setAttribute('hidden', '');
+  var alertBox = el('div', {class: 'nv-callout', 'data-nv-verify-alert': '',
+    hidden: ''},
+  packageItem, testsItem);
   if (warning) alertBox.removeAttribute('hidden');
   var rows = NVP_VERIFY_ORDER.map(function (key) {
     return nvpVerifyRow(name, token, key, info);
   });
   var children = [
     el('p', {class: 'nv-muted'}, tr('Die drei Prüfstufen laufen im Projektordner und enden bei Fehlern mit einem Exit-Code ungleich 0. Höhere Stufen rufen die niedrigeren auf.')),
-    el('p', {class: 'nv-muted'}, typeText),
+    typeRow,
+    placeholderAlert,
     alertBox
   ];
   if (info.error) children.push(el('p', {class: 'nv-form-error'}, String(info.error)));
@@ -369,18 +459,29 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Quick-Prüfung': 'Quick check',
       'Paketprüfung': 'Package check',
       'Vollprüfung': 'Full check',
+      'Testverzeichnisse': 'Test suites',
       'Sekunden bis wenige Minuten: Lint, Format, Typprüfung, Unit-Tests.':
         'Seconds to a few minutes: lint, format, type checks, unit tests.',
       'Quick plus das Lieferergebnis bauen und auf Gültigkeit prüfen.':
         'Quick plus building the deliverable and checking its validity.',
       'Package plus Integration, E2E, Sicherheits-Audit und Coverage.':
         'Package plus integration, e2e, security audit and coverage.',
+      'Durch Leerzeichen getrennte Testverzeichnisse bzw. Spezifikationen für die Vollprüfung; kein Shell-Befehl.':
+        'Whitespace-separated test directories or specs for the full check; not a shell command.',
       'gültig': 'valid',
       'TODO-Platzhalter': 'TODO placeholder',
       'fehlt': 'missing',
       'Der Prüfbefehl darf nicht leer sein.': 'The check command must not be empty.',
-      'Der Prüfbefehl enthält noch einen TODO-Platzhalter.':
-        'The check command still contains a TODO placeholder.',
+      'Dieser Befehl prüft nichts (Platzhalter). Bitte einen echten Test- oder Build-Befehl eintragen.':
+        'This command checks nothing (placeholder). Enter a real test or build command.',
+      'Zum Feld {{env}}': 'Go to field {{env}}',
+      'Die Testangabe darf nicht leer sein.': 'The test entry must not be empty.',
+      'Die Testangabe enthält noch einen TODO-Platzhalter.':
+        'The test entry still contains a TODO placeholder.',
+      'Durch Leerzeichen getrennte Testverzeichnisse oder Spezifikationen, z. B. tests/unit tests/browser.':
+        'Whitespace-separated test directories or specs, e.g. tests/unit tests/browser.',
+      'Noch nicht gesetzt. Bitte durch Leerzeichen getrennte Testverzeichnisse oder Spezifikationen eingeben, z. B. tests/unit tests/browser.':
+        'Not set yet. Enter whitespace-separated test directories or specs, e.g. tests/unit tests/browser.',
       'Vorschlag aus dem Projekttyp übernommen; du kannst ihn bearbeiten oder verwerfen.':
         'Suggestion from the project type adopted; you can edit or discard it.',
       'Unbekannter Projekttyp: Es gibt keinen Vorschlag. Bitte den Befehl manuell eingeben.':
@@ -413,15 +514,18 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Aufgabe': 'Task',
       'Bearbeiten': 'Edit',
       'nicht gesetzt': 'not set',
-      'Unbekannter Projekttyp: keine Vorlage verfügbar.':
-        'Unknown project type: no template available.',
+      'Für den Typ {{type}} gibt es keine Prüf-Vorlage – bitte Befehle manuell eintragen.':
+        'For type {{type}} there is no check template – please enter commands manually.',
       'Erkannter Projekttyp: {{type}} ({{source}})':
         'Detected project type: {{type}} ({{source}})',
       'aus den Einstellungen': 'from the settings',
       'aus Markerdatei {{marker}}': 'from marker file {{marker}}',
       'Paketprüfung fehlt: VERIFY_PACKAGE oder VERIFY_FULL muss einen echten Prüfbefehl enthalten.':
         'Package check missing: VERIFY_PACKAGE or VERIFY_FULL must contain a real check command.',
+      'Testkonfiguration fehlt: VERIFY_TESTS muss Testverzeichnisse oder Spezifikationen nennen (Pflichtangabe).':
+        'Test configuration missing: VERIFY_TESTS must name test directories or specs (mandatory).',
       'Zu den Prüfbefehlen': 'Go to check commands',
+      'Tests einrichten': 'Set up tests',
       'Verifikation': 'Verification',
       'Die drei Prüfstufen laufen im Projektordner und enden bei Fehlern mit einem Exit-Code ungleich 0. Höhere Stufen rufen die niedrigeren auf.':
         'The three check levels run in the project root and exit non-zero on failure. Higher levels call the lower ones.',
@@ -440,18 +544,29 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Quick-Prüfung': 'Quick-Prüfung',
       'Paketprüfung': 'Paketprüfung',
       'Vollprüfung': 'Vollprüfung',
+      'Testverzeichnisse': 'Testverzeichnisse',
       'Sekunden bis wenige Minuten: Lint, Format, Typprüfung, Unit-Tests.':
         'Sekunden bis wenige Minuten: Lint, Format, Typprüfung, Unit-Tests.',
       'Quick plus das Lieferergebnis bauen und auf Gültigkeit prüfen.':
         'Quick plus das Lieferergebnis bauen und auf Gültigkeit prüfen.',
       'Package plus Integration, E2E, Sicherheits-Audit und Coverage.':
         'Package plus Integration, E2E, Sicherheits-Audit und Coverage.',
+      'Durch Leerzeichen getrennte Testverzeichnisse bzw. Spezifikationen für die Vollprüfung; kein Shell-Befehl.':
+        'Durch Leerzeichen getrennte Testverzeichnisse bzw. Spezifikationen für die Vollprüfung; kein Shell-Befehl.',
       'gültig': 'gültig',
       'TODO-Platzhalter': 'TODO-Platzhalter',
       'fehlt': 'fehlt',
       'Der Prüfbefehl darf nicht leer sein.': 'Der Prüfbefehl darf nicht leer sein.',
-      'Der Prüfbefehl enthält noch einen TODO-Platzhalter.':
-        'Der Prüfbefehl enthält noch einen TODO-Platzhalter.',
+      'Dieser Befehl prüft nichts (Platzhalter). Bitte einen echten Test- oder Build-Befehl eintragen.':
+        'Dieser Befehl prüft nichts (Platzhalter). Bitte einen echten Test- oder Build-Befehl eintragen.',
+      'Zum Feld {{env}}': 'Zum Feld {{env}}',
+      'Die Testangabe darf nicht leer sein.': 'Die Testangabe darf nicht leer sein.',
+      'Die Testangabe enthält noch einen TODO-Platzhalter.':
+        'Die Testangabe enthält noch einen TODO-Platzhalter.',
+      'Durch Leerzeichen getrennte Testverzeichnisse oder Spezifikationen, z. B. tests/unit tests/browser.':
+        'Durch Leerzeichen getrennte Testverzeichnisse oder Spezifikationen, z. B. tests/unit tests/browser.',
+      'Noch nicht gesetzt. Bitte durch Leerzeichen getrennte Testverzeichnisse oder Spezifikationen eingeben, z. B. tests/unit tests/browser.':
+        'Noch nicht gesetzt. Bitte durch Leerzeichen getrennte Testverzeichnisse oder Spezifikationen eingeben, z. B. tests/unit tests/browser.',
       'Vorschlag aus dem Projekttyp übernommen; du kannst ihn bearbeiten oder verwerfen.':
         'Vorschlag aus dem Projekttyp übernommen; du kannst ihn bearbeiten oder verwerfen.',
       'Unbekannter Projekttyp: Es gibt keinen Vorschlag. Bitte den Befehl manuell eingeben.':
@@ -484,15 +599,18 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Aufgabe': 'Aufgabe',
       'Bearbeiten': 'Bearbeiten',
       'nicht gesetzt': 'nicht gesetzt',
-      'Unbekannter Projekttyp: keine Vorlage verfügbar.':
-        'Unbekannter Projekttyp: keine Vorlage verfügbar.',
+      'Für den Typ {{type}} gibt es keine Prüf-Vorlage – bitte Befehle manuell eintragen.':
+        'Für den Typ {{type}} gibt es keine Prüf-Vorlage – bitte Befehle manuell eintragen.',
       'Erkannter Projekttyp: {{type}} ({{source}})':
         'Erkannter Projekttyp: {{type}} ({{source}})',
       'aus den Einstellungen': 'aus den Einstellungen',
       'aus Markerdatei {{marker}}': 'aus Markerdatei {{marker}}',
       'Paketprüfung fehlt: VERIFY_PACKAGE oder VERIFY_FULL muss einen echten Prüfbefehl enthalten.':
         'Paketprüfung fehlt: VERIFY_PACKAGE oder VERIFY_FULL muss einen echten Prüfbefehl enthalten.',
+      'Testkonfiguration fehlt: VERIFY_TESTS muss Testverzeichnisse oder Spezifikationen nennen (Pflichtangabe).':
+        'Testkonfiguration fehlt: VERIFY_TESTS muss Testverzeichnisse oder Spezifikationen nennen (Pflichtangabe).',
       'Zu den Prüfbefehlen': 'Zu den Prüfbefehlen',
+      'Tests einrichten': 'Tests einrichten',
       'Verifikation': 'Verifikation',
       'Die drei Prüfstufen laufen im Projektordner und enden bei Fehlern mit einem Exit-Code ungleich 0. Höhere Stufen rufen die niedrigeren auf.':
         'Die drei Prüfstufen laufen im Projektordner und enden bei Fehlern mit einem Exit-Code ungleich 0. Höhere Stufen rufen die niedrigeren auf.',
@@ -512,6 +630,6 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
 
 /* ES-module bridge: keep the former cross-file bare globals working. */
 export { nvpVerifyStatus, nvpVerifyStatusLabel, nvpVerifySection,
-  nvpVerifyEditor, nvpVerifyGoto };
+  nvpVerifyEditor, nvpVerifyGoto, nvpVerifyGotoTests };
 Object.assign(window, { nvpVerifyStatus, nvpVerifyStatusLabel, nvpVerifySection,
-  nvpVerifyEditor, nvpVerifyGoto });
+  nvpVerifyEditor, nvpVerifyGoto, nvpVerifyGotoTests });

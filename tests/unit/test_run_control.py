@@ -50,6 +50,7 @@ def clean_env(root, home, **extra):
             "TYPE",
             "VERIFY_QUICK",
             "VERIFY_FULL",
+            "VERIFY_TESTS",
         ):
             env.pop(key, None)
     env.update(
@@ -482,6 +483,7 @@ class RunnerV015Test(unittest.TestCase):
             "REVIEWER=code-reviewer\n"
             'VERIFY_PACKAGE="true"\n'
             f'VERIFY_FULL="{verify}"\n'
+            'VERIFY_TESTS="tests"\n'
             f"MAX_RETRIES={retries}\n",
             encoding="utf-8",
         )
@@ -891,6 +893,7 @@ def isolated_env(root, home, state, install, runtime, profile="prod"):
             "TYPE",
             "VERIFY_QUICK",
             "VERIFY_FULL",
+            "VERIFY_TESTS",
         ):
             env.pop(key, None)
     env.update(
@@ -1530,6 +1533,7 @@ class RunnerCase(unittest.TestCase):
             "REVIEWER=code-reviewer\n"
             'VERIFY_PACKAGE="true"\n'
             'VERIFY_FULL="true"\n'
+            'VERIFY_TESTS="tests"\n'
             f"MAX_RETRIES={max_retries}\n",
             feedback=[support.ticket_record(
                 "F1", "Erstes Paket", type="feedback", description="Test")],
@@ -1987,6 +1991,7 @@ class RunnerProcessFixture(unittest.TestCase):
             "REVIEWER=code-reviewer\n"
             'VERIFY_PACKAGE="true"\n'
             'VERIFY_FULL="true"\n'
+            'VERIFY_TESTS="tests"\n'
             "MAX_RETRIES=0\n",
             feedback=[support.ticket_record(
                 "F1", "Erstes Paket", type="feedback",
@@ -2004,6 +2009,7 @@ class RunnerProcessFixture(unittest.TestCase):
                 "TYPE",
                 "VERIFY_QUICK",
                 "VERIFY_FULL",
+                "VERIFY_TESTS",
                 "B11_FIXTURE_DIR",
                 "B11_IGNORE",
                 "B11_CHILD",
@@ -3127,6 +3133,7 @@ class RunnerFixture(unittest.TestCase):
             "MAX_RETRIES=1\n"
             "VERIFY_PACKAGE='env > \"%s\"; echo paket > \"%s\"'\n"
             "VERIFY_FULL='env > \"%s\"; echo final > \"%s\"'\n"
+            'VERIFY_TESTS="tests"\n'
             "SANDBOX=%s\n"
             'SANDBOX_TOOLS="git"\n'
         ) % (package_env, package_marker, full_env, full_marker, sandbox)
@@ -3177,6 +3184,7 @@ class RunnerFixture(unittest.TestCase):
             "MAX_RETRIES=1\n"
             'VERIFY_PACKAGE="true"\n'
             'VERIFY_FULL=""\n'
+            'VERIFY_TESTS="tests"\n'
             "SANDBOX=on\n"
             'SANDBOX_TOOLS="git"\n'
         )
@@ -3188,7 +3196,8 @@ class RunnerFixture(unittest.TestCase):
             if key.startswith(("VIBE", "FAKE_", "B17_")):
                 env.pop(key, None)
         for key in ("AGENT", "MAX_PACKAGES", "MAX_RETRIES", "SANDBOX",
-                    "SANDBOX_TOOLS", "VERIFY_FULL", "VERIFY_PACKAGE"):
+                    "SANDBOX_TOOLS", "VERIFY_FULL", "VERIFY_PACKAGE",
+                    "VERIFY_TESTS"):
             env.pop(key, None)
         env.update({
             "VIBE": str(self.root),
@@ -3252,7 +3261,7 @@ class AgentEnvironmentTest(RunnerFixture):
         project = self.make_project(
             "TYPE=generic\nAGENT=test-agent\nTESTER=test-agent\n"
             "REVIEWER=code-reviewer\nVERIFY_PACKAGE=\"true\"\n"
-            "VERIFY_FULL=\"true\"\nMAX_RETRIES=1\n"
+            "VERIFY_FULL=\"true\"\nVERIFY_TESTS=\"tests\"\nMAX_RETRIES=1\n"
         )
 
         result = self.run_runner(project)
@@ -3270,7 +3279,7 @@ class AgentEnvironmentTest(RunnerFixture):
         project = self.make_project(
             "TYPE=generic\nAGENT=test-agent\nTESTER=test-agent\n"
             "REVIEWER=code-reviewer\nVERIFY_PACKAGE=\"true\"\n"
-            "VERIFY_FULL=\"true\"\nMAX_RETRIES=1\n"
+            "VERIFY_FULL=\"true\"\nVERIFY_TESTS=\"tests\"\nMAX_RETRIES=1\n"
         )
 
         result = self.run_runner(project)
@@ -3289,7 +3298,7 @@ class QuestionHintTest(RunnerFixture):
         project = self.make_project(
             "TYPE=generic\nAGENT=test-agent\nTESTER=test-agent\n"
             "REVIEWER=code-reviewer\nVERIFY_PACKAGE=\"true\"\n"
-            "VERIFY_FULL=\"true\"\nMAX_RETRIES=1\n"
+            "VERIFY_FULL=\"true\"\nVERIFY_TESTS=\"tests\"\nMAX_RETRIES=1\n"
         )
 
         result = self.run_runner(project)
@@ -3483,6 +3492,7 @@ TESTER=test-agent
 REVIEWER=code-reviewer
 VERIFY_PACKAGE="true"
 VERIFY_FULL="true"
+VERIFY_TESTS="tests"
 """
 
 FEEDBACK = [support.ticket_record(
@@ -3558,6 +3568,7 @@ def module_env(root, home):
             "TYPE",
             "VERIFY_QUICK",
             "VERIFY_FULL",
+            "VERIFY_TESTS",
         ):
             env.pop(key, None)
     env.update(
@@ -3675,6 +3686,7 @@ class PreflightAllowDirtyTest(unittest.TestCase):
 AGENT=test-agent
 REVIEWER=code-reviewer
 VERIFY_PACKAGE="true"
+VERIFY_TESTS="tests"
 """,
         )
         self.make_dirty(no_tester)
@@ -3694,6 +3706,7 @@ AGENT=test-agent
 TESTER=test-agent
 REVIEWER=fehlt
 VERIFY_PACKAGE="true"
+VERIFY_TESTS="tests"
 """,
         )
         self.make_dirty(no_reviewer)
@@ -3807,6 +3820,7 @@ class KeepChangesRunnerFixture(unittest.TestCase):
             "SANDBOX_TOOLS",
             "VERIFY_FULL",
             "VERIFY_PACKAGE",
+            "VERIFY_TESTS",
         ):
             env.pop(key, None)
         env.update(
@@ -3921,6 +3935,7 @@ class RunnerKeepChangesTest(KeepChangesRunnerFixture):
                 'TYPE=generic\nAGENT=test-agent\nTESTER=test-agent\n'
                 'REVIEWER=code-reviewer\nVERIFY_PACKAGE="true"\n'
                 'VERIFY_FULL="echo final > \\"$VIBE_RUNTIME/final-ran\\""\n'
+                'VERIFY_TESTS="tests"\n'
             ),
         )
         self.make_dirty(project)
@@ -3965,6 +3980,7 @@ class RunnerKeepChangesTest(KeepChangesRunnerFixture):
 AGENT=test-agent
 REVIEWER=code-reviewer
 VERIFY_PACKAGE="true"
+VERIFY_TESTS="tests"
 """,
         )
         self.make_dirty(no_tester)
@@ -3977,6 +3993,7 @@ AGENT=test-agent
 TESTER=test-agent
 REVIEWER=fehlt
 VERIFY_PACKAGE="true"
+VERIFY_TESTS="tests"
 """,
         )
         self.make_dirty(no_reviewer)
@@ -4479,6 +4496,95 @@ class WebRunApiTest(unittest.TestCase):
         self.assertNotIn("verify_not_configured", body)
         self.assertEqual(1, len(self.new_sessions()), self.tmux_records())
 
+    def _write_project_env_verify(self, quick=None, package=None, full=None):
+        """Setzt die Prüfvariablen neu; ``None`` entfernt die Variable.
+
+        Die ursprüngliche Testdatei wird beim Testende wiederhergestellt.
+        """
+        path = self.project / ".vibe" / "project.env"
+        original = path.read_bytes()
+        self.addCleanup(path.write_bytes, original)
+        values = {"quick": quick, "package": package, "full": full}
+        env_keys = {
+            "quick": "VERIFY_QUICK",
+            "package": "VERIFY_PACKAGE",
+            "full": "VERIFY_FULL",
+        }
+        kept = [
+            line
+            for line in original.decode("utf-8").splitlines()
+            if not any(
+                line.strip().startswith(env_key + "=")
+                for env_key in env_keys.values()
+            )
+        ]
+        for key in ("quick", "package", "full"):
+            if values[key] is not None:
+                kept.append('%s="%s"' % (env_keys[key], values[key]))
+        path.write_text("\n".join(kept) + "\n", encoding="utf-8")
+
+    def _assert_run_rejected_as_placeholder(self, expected_env_key):
+        status, body = self.request("POST", "/api/run", {"name": "proj"})
+
+        self.assertEqual(400, status, body)
+        data = json.loads(body)
+        self.assertFalse(data.get("ok"), data)
+        self.assertEqual(
+            "verify_placeholder", data.get("error", {}).get("code"), body)
+        message = str(data.get("message") or "")
+        self.assertIn(
+            "Dieser Befehl prüft nichts (Platzhalter). "
+            "Bitte einen echten Test- oder Build-Befehl eintragen.",
+            message,
+        )
+        self.assertIn(expected_env_key, message)
+        self.assertNotIn("Keine Prüfbefehle", message)
+        self.assertEqual([], self.new_sessions(),
+                         "Ein Platzhalter-Prüfbefehl startet trotzdem einen Lauf")
+
+    def test_api_run_with_placeholder_package_is_not_reported_as_unconfigured(self):
+        """Vorbedingung: ``VERIFY_PACKAGE="echo TODO"``, kein Full-Befehl.
+
+        Aktion: POST ``/api/run`` mit ``{"name": "proj"}``.
+        Erwartung: ``verify_placeholder`` (nicht ``verify_not_configured``)
+        mit der Platzhalter-Meldung für VERIFY_PACKAGE; kein Lauf startet.
+        """
+        self._write_project_env_verify(package="echo TODO")
+
+        self._assert_run_rejected_as_placeholder("VERIFY_PACKAGE")
+
+    def test_api_run_with_placeholder_full_is_rejected_despite_valid_package(self):
+        """Vorbedingung: gültiges ``VERIFY_PACKAGE``, ``VERIFY_FULL`` Platzhalter.
+
+        Aktion/Erwartung: wie oben, aber der erste Platzhalter ist
+        VERIFY_FULL — ein gültiges Paket darf den Full-Platzhalter nicht
+        als bestandene Konfiguration durchgehen lassen.
+        """
+        self._write_project_env_verify(package="true", full="echo TODO")
+
+        self._assert_run_rejected_as_placeholder("VERIFY_FULL")
+
+    def test_api_run_with_placeholder_quick_is_rejected_first(self):
+        """Vorbedingung: Quick-Platzhalter bei gültigem Paket/Full.
+
+        Erwartung: ``verify_placeholder`` für VERIFY_QUICK — die
+        Reihenfolge quick vor package vor full gilt auch beim Start.
+        """
+        self._write_project_env_verify(
+            quick="echo TODO", package="true", full="true")
+
+        self._assert_run_rejected_as_placeholder("VERIFY_QUICK")
+
+    def test_api_run_names_package_before_full_when_both_are_placeholders(self):
+        """Vorbedingung: Paket- und Full-Platzhalter, Quick gültig.
+
+        Erwartung: Die Meldung nennt zuerst VERIFY_PACKAGE.
+        """
+        self._write_project_env_verify(
+            quick="true", package="echo TODO", full="echo TODO")
+
+        self._assert_run_rejected_as_placeholder("VERIFY_PACKAGE")
+
     def _write_project_env_with_unstartable_sandbox(self):
         """Schaltet die Sandbox mit einem nichtexistierenden Werkzeug ein.
 
@@ -4538,6 +4644,14 @@ class WebRunApiTest(unittest.TestCase):
         kann sie nicht sicher erkennen) oder ein gestarteter Lauf.
         """
         self._write_project_env_without_verify("AGENT")
+        # GH-412: Die Meldung folgt der UI-Sprache; dieser Fall pinnt den
+        # deutschen Wortlaut (der englische folgt im nächsten Test).
+        status, body = self.request(
+            "POST", "/api/language", {"language": "de"})
+        self.assertEqual(200, status, body)
+        self.addCleanup(
+            lambda: self.request(
+                "POST", "/api/language", {"language": "en"}))
 
         status, body = self.request("POST", "/api/run", {"name": "proj"})
 
@@ -4549,6 +4663,52 @@ class WebRunApiTest(unittest.TestCase):
         message = str(data.get("message") or "")
         self.assertIn("Vibe-Agent", message, body)
         self.assertEqual(message, error.get("message"), body)
+        self.assertEqual([], self.new_sessions(),
+                         "Ohne Vibe-Agent wurde ein Lauf gestartet")
+
+    def test_api_run_without_vibe_agent_message_follows_the_ui_language(self):
+        """Vorbedingung: kein Vibe-Agent definiert (wie im stabilen
+        Code-Fall oben) und UI-Sprache ``en`` bzw. ``de``.
+        Aktion: ``POST /api/language`` setzen, dann ``POST /api/run``.
+        Erwartung: ``error.code`` bleibt ``vibe_agent_missing`` und
+        ``message`` == ``error.message``, aber der Text folgt der
+        UI-Sprache -- englisch ("vibe agent") in der englischen UI,
+        deutsch ("Kein Vibe-Agent") in der deutschen; es startet kein
+        Lauf. Fehlerfall heute: der deutsche Rohtext aus dem CLI-Pfad
+        wird unverändert an die englische Oberfläche durchgereicht.
+        """
+        from tests.unit.test_ui_language_consistency import foreign_hits
+
+        self.addCleanup(
+            lambda: self.request(
+                "POST", "/api/language", {"language": "en"}))
+        messages = {}
+        for lang in ("en", "de"):
+            with self.subTest(lang=lang):
+                status, body = self.request(
+                    "POST", "/api/language", {"language": lang})
+                self.assertEqual(200, status, body)
+                self._write_project_env_without_verify("AGENT")
+
+                status, body = self.request(
+                    "POST", "/api/run", {"name": "proj"})
+
+                self.assertEqual(400, status, body)
+                data = json.loads(body)
+                self.assertFalse(data.get("ok"), data)
+                error = data.get("error") or {}
+                self.assertEqual(
+                    "vibe_agent_missing", error.get("code"), body)
+                message = str(data.get("message") or "")
+                self.assertEqual(message, error.get("message"), body)
+                messages[lang] = message
+                self.assertEqual(
+                    [], foreign_hits(lang, message),
+                    "Meldung in %s-UI enthält fremdsprachigen Text: %r"
+                    % (lang, message))
+        self.assertNotEqual(messages["en"], messages["de"])
+        self.assertIn("vibe agent", messages["en"].lower())
+        self.assertIn("Kein Vibe-Agent", messages["de"])
         self.assertEqual([], self.new_sessions(),
                          "Ohne Vibe-Agent wurde ein Lauf gestartet")
 

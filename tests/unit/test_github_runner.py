@@ -598,6 +598,7 @@ TESTER=test-agent
 REVIEWER=code-reviewer
 VERIFY_PACKAGE="true"
 VERIFY_FULL="true"
+VERIFY_TESTS="tests"
 MAX_RETRIES=1
 """
 
@@ -696,6 +697,7 @@ class AP9WiringFixture(unittest.TestCase):
                 env.pop(key, None)
         for key in ("AGENT", "MAX_PACKAGES", "MAX_RETRIES", "SANDBOX",
                     "SANDBOX_TOOLS", "VERIFY_FULL", "VERIFY_PACKAGE",
+                    "VERIFY_TESTS",
                     "GITHUB_TOKEN", "GH_TOKEN"):
             env.pop(key, None)
         env.update({
