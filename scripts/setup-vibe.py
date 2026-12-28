@@ -27,6 +27,7 @@ import json
 import os
 import platform as _platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -355,6 +356,15 @@ MESSAGES = {
         "skipped_deps": "Hinweis: Werkzeuge übersprungen (--skip-deps): {names}",
         "completion": "Fertig. Vibe ist eingerichtet.",
         "next_steps": "Nächste Schritte: vibe list | vibe doctor | vibe ui",
+        "next_steps_launcher": (
+            "Nächste Schritte: {quoted} list | {quoted} doctor | {quoted} ui"
+        ),
+        "path_hint": (
+            "Hinweis: {directory} ist nicht im PATH. Für diese Shell sofort: "
+            "export PATH={quoted}:\"$PATH\"; dauerhaft in ~/.profile oder "
+            "~/.bashrc ergänzen. Das gilt genauso für Befehle, die "
+            "pip install --user in ~/.local/bin ablegt."
+        ),
         "windows_note": (
             "Windows-Hinweis: Agentenläufe benötigen tmux und flock. "
             "Nutze dafür WSL2 oder Docker und führe den Setup dort erneut aus."
@@ -599,6 +609,15 @@ MESSAGES = {
         "skipped_deps": "Note: tools skipped (--skip-deps): {names}",
         "completion": "Done. Vibe is set up.",
         "next_steps": "Next steps: vibe list | vibe doctor | vibe ui",
+        "next_steps_launcher": (
+            "Next steps: {quoted} list | {quoted} doctor | {quoted} ui"
+        ),
+        "path_hint": (
+            "Note: {directory} is not in PATH. For this shell right away: "
+            "export PATH={quoted}:\"$PATH\"; add it permanently in ~/.profile or "
+            "~/.bashrc. The same applies to commands that pip install --user "
+            "places in ~/.local/bin."
+        ),
         "windows_note": (
             "Windows note: agent runs need tmux and flock. Use WSL2 or Docker "
             "and run the setup there again."
@@ -1176,6 +1195,17 @@ def _prepend_user_bin(environ, prefix):
     if parts[:1] == [entry]:
         return
     environ["PATH"] = os.pathsep.join([entry] + [part for part in parts if part != entry])
+
+
+def _path_contains_directory(path_value, directory):
+    """True, wenn ``directory`` als normalisierter Eintrag in ``path_value`` steht."""
+    if not path_value:
+        return False
+    wanted = os.path.abspath(os.path.expanduser(str(directory)))
+    for entry in str(path_value).split(os.pathsep):
+        if entry and os.path.abspath(os.path.expanduser(entry)) == wanted:
+            return True
+    return False
 
 
 def _prod_config(environ=None):
@@ -2422,6 +2452,9 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
     Dashboard-Start (GH-296).
     """
     environ = os.environ if environ is None else environ
+    # GH-447: Der ursprüngliche PATH des Aufrufers; _prepend_user_bin mutiert
+    # environ später, die Ausgabe muss aber zur Shell des Nutzers passen.
+    caller_path = environ.get("PATH") or ""
     input_fn = input_fn or input
     which = which or shutil.which
     runner = runner or subprocess.run
@@ -3006,7 +3039,22 @@ def main(argv=None, input_fn=None, output=print, which=None, runner=None,
             tr,
             output,
         )
-    output(tr("next_steps"))
+    launcher_dir = Path(launcher["path"]).parent if launcher else None
+    if (
+        launcher_dir is not None
+        and info.get("os") != "windows"
+        and not _path_contains_directory(caller_path, launcher_dir)
+    ):
+        output(tr("next_steps_launcher", quoted=shlex.quote(str(launcher["path"]))))
+        output(
+            tr(
+                "path_hint",
+                directory=str(launcher_dir),
+                quoted=shlex.quote(str(launcher_dir)),
+            )
+        )
+    else:
+        output(tr("next_steps"))
     if info.get("os") == "windows":
         output(tr("windows_note"))
     return 0

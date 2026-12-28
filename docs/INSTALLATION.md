@@ -58,6 +58,8 @@ bash install-vibe.sh --lang de --no-start
 
 When installation succeeds, the installer starts Vibe, waits for `/api/health`, and opens the browser at the setup assistant, `http://127.0.0.1:8787/#/setup`. The port follows `VIBE_UI_PORT`; loopback is the default bind address. If Vibe does not become ready, the completion message names the address to open manually and the installation still counts as successful.
 
+At the end of the run the installer checks whether the launcher directory, `~/.local/bin`, is present in the caller's `PATH` (an exact comparison of normalized directory entries). If it is present, the next steps keep the bare `vibe list | vibe doctor | vibe ui` commands. If it is missing, the installer prints the next steps with the full, shell-quoted launcher path instead (for example `/home/<name>/.local/bin/vibe list`, `... doctor`, `... ui`) so they work by copy and paste, and prints a PATH hint with an `export PATH=<launcher-dir>:$PATH` line that takes effect immediately in the current shell plus instructions to add the directory permanently in `~/.profile` or `~/.bashrc`. The same hint applies to commands that `pip install --user` or npm with `--prefix ~/.local` places in `~/.local/bin`. The installer does not change shell profiles automatically.
+
 ## Install on Windows
 
 Vibe provides `setup-vibe.cmd` as the Windows entry point and forwards all flags to the setup script.
@@ -152,6 +154,8 @@ Important rules:
 - Do not replace personal configuration with shipped defaults.
 
 ## After installation
+
+If the installer reports that `~/.local/bin` is not in your `PATH`, run the printed `export PATH=...` line in your current shell before using the commands, and add the directory to `~/.profile` or `~/.bashrc` for future shells. The profile is not modified automatically, and the same applies to tools installed by `pip install --user` or npm with `--prefix ~/.local`.
 
 1. Start the local dashboard.
 2. Add a development directory.

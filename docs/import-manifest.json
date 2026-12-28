@@ -1,6 +1,20 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-447",
+   "dateien": [
+    "scripts/setup-vibe.py",
+    "docs/INSTALLATION.md",
+    "docs/features/current/install-release.md",
+    "docs/features/GH-447.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "tests/unit/test_setup_vibe.py"
+   ],
+   "datum": "2026-12-28",
+   "grund": "GH-447 (Installer sichert ~/.local/bin im PATH ab bzw. gibt korrekten Startbefehl aus): scripts/setup-vibe.py sichert den urspruenglichen PATH des Aufrufers vor _prepend_user_bin und prueft am Ende auf POSIX das Launcher-Verzeichnis (normalisierter exakter PATH-Eintrag). Fehlt der Eintrag, gibt der Setup die naechsten Schritte mit shell-sicher gequotetem vollem Launcher-Pfad aus und einen PATH-Hinweis mit sofortigem export PATH=..., ~/.profile/~/.bashrc und Bezug auf pip install --user in ~/.local/bin; die bare vibe-ui-Zeile erscheint dann nicht mehr. Neue Meldungen next_steps_launcher und path_hint in DE/EN, Hilfsfunktion _path_contains_directory; Windows und --no-launcher bleiben unveraendert, Shell-Profile werden nicht automatisch geaendert. tests/unit/test_setup_vibe.py prueft beide PATH-Faelle inklusive Copy-Paste-Ausfuehrung, Leerzeichen im Pfad, Windows und --no-launcher. Doku in INSTALLATION.md, install-release.md und GH-447.md aktualisiert; Groesse und SHA-256 der geaenderten Programmdatei aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-418",
    "dateien": [
     "bin/web/index.html",
@@ -306,7 +320,6 @@
    ],
    "datum": "2026-12-23",
    "grund": "GH-420 (Verbunden/Nutzbar prueft nicht, ob ein Modell wirklich aufrufbar ist): src/vibe/vibe_setup_opencode.py liest provider_check.json und model_check.json und liefert pro Anbieter check/reachable sowie pro Modell check/provider_check/provider_reachable/verified (usable bleibt Eligibility); der Key-Check aus GH-373 bildet sich weiterhin auf die Anbieterzeile ab, connected ohne Datensatz erzeugt den Hint provider_unchecked. test_request akzeptiert optionales model (unbekannte IDs: 400 model_unknown), schreibt bei jedem Lauf einen Modell-Datensatz und einen Anbieter-Datensatz nur bei ok/auth_error/subscription_expired; _classify_test erkennt 'subscription has ended' als subscription_expired. bin/web/nova-setup.js zeigt Erreichbar/Nicht erreichbar/Nicht gepraft neben Verbunden, einen Pruefstatus neben Nutzbar in jeder Modellzeile, den provider_unchecked-Hinweis, den Warn-Status solange kein Anbieter erreichbar ist und pro nutzbarer Zeile einen Modell-pruefen-Knopf; der Consent-Dialog nennt Provider und Preiswarnung des zu pruefenden Modells. Texte in DE/EN registriert. Tests decken State, Aktionsschreibungen, Klassifikation, Consent und Browser-UI (DE+EN) ab; Doku in docs/features/GH-420.md, ui-shell.md, README.md; zwei vorbestehende ProviderCatalogUITest-Poll-Faelle in known-issues.md. Groesse und SHA-256 der zwei geaenderten Programmdateien aktualisiert. Nach Review-Runde 1 (CHANGES REQUIRED, Medium) faerbt bin/web/nova.css den Anbieter-Pruef-Badge und den Modell-Pruefstatus nach data-result: ok in --nv-ok-text, failed in --nv-error-text, unchecked in --nv-muted (analog zum Key-Check-Muster), damit negative Pruefzustaende nicht mehr gruen erscheinen; Groesse und SHA-256 von bin/web/nova.css aktualisiert."
-
   },
   {
    "arbeitspaket": "GH-411",
@@ -4168,7 +4181,6 @@
    "bytes": 42914,
    "path": "bin/web/nova-core-shell.js",
    "sha256": "17fe6cc003087bbf43d413741c9824bbff537a076f599cafc8fde89f8285582a"
-
   },
   {
    "bytes": 424,
@@ -4219,7 +4231,6 @@
    "bytes": 22131,
    "path": "bin/web/nova-project-core.js",
    "sha256": "763f943a5be1f26f09e04553fbbdd5d5038f63175b583b8ed4d901ef549bccfc"
-
   },
   {
    "bytes": 8709,
@@ -4245,7 +4256,6 @@
    "bytes": 47834,
    "path": "bin/web/nova-project.js",
    "sha256": "297a939eca34978f486c13e78445f13651e3b1c20d3f878b552acbbfeec3c286"
-
   },
   {
    "bytes": 45232,
@@ -4281,7 +4291,6 @@
    "bytes": 145835,
    "path": "bin/web/nova.css",
    "sha256": "26c582cdae4cf31106e7f78196d0d86e26719062191df40dec14df53aac3b112"
-
   },
   {
    "bytes": 332,
@@ -4354,9 +4363,9 @@
    "sha256": "9f317b2f8adaefc5763a28350baf5ec6f9502886e70133e233ad7a012ed9a881"
   },
   {
-   "bytes": 128487,
+   "bytes": 130496,
    "path": "scripts/setup-vibe.py",
-   "sha256": "58969f9f1973bd4b4af1fc07970653feecc1a00ccba069dacb5168b6c3dd526d"
+   "sha256": "bf6252008747577769ba277a8ad4354ac0d49823452929d2f6f63eee1f51a322"
   },
   {
    "bytes": 377,
