@@ -261,6 +261,7 @@ Living documentation: [Dashboard UI shell](current/ui-shell.md)
 - [GH-453.md](GH-453.md) — preselect development folder and warn when the Vibe workspace is selected
 - [GH-455.md](GH-455.md) — open project guide survives reload until saved or skipped
 - [GH-457.md](GH-457.md) — OpenCode install unpinned to latest; no tested-version notice or action
+- [GH-460.md](GH-460.md) — separate transient confirmation toasts from persistent bell notifications; prioritize important notices and completed verifications
 
 ### Cross-cutting and internal work
 

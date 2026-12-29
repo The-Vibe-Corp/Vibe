@@ -117,10 +117,16 @@ oder Bestätigungsdialog) offen ist, sind Kopfzeile, Hauptfläche und übrige
 Seiteninhalte nicht bedienbar (`inert`); Chat und Toasts bleiben erreichbar.
 Nach dem Schließen ist der Hintergrund wieder bedienbar.
 
-Benachrichtigungen gibt es an genau einer Stelle: kurzlebige Hinweise
-erscheinen oben rechts unter der Glocke und werden zusätzlich als Eintrag in
-der Glocke gespeichert. Jeder Eintrag lässt sich einzeln schließen, „Alle als
-gelesen“ leert die Liste, und der Zähler zeigt die ungelesenen Einträge.
+Benachrichtigungen gibt es an genau einer Stelle: kurze Bestätigungen wie
+„Antwort gespeichert“, „Sprache gespeichert“, „Prüfbefehl gespeichert“ oder
+„Prüfung gestartet“ erscheinen nur als flüchtiger Toast oben rechts unter der
+Glocke und werden nicht gespeichert. Fehler, Warnungen und Handlungsbedarf –
+etwa offene Rückfragen, blockierte Pakete, fehlgeschlagene Läufe oder
+Prüfungen – werden zusätzlich als dauerhafter Eintrag in der Glocke gesammelt.
+Wichtige Hinweise stehen dort vor gewöhnlichen Info-Meldungen. Jeder Eintrag
+lässt sich einzeln schließen, „Alle als gelesen“ leert die gespeicherte Liste,
+und der Zähler zeigt die ungelesenen gespeicherten Einträge plus die sichtbaren
+Live-Hinweise.
 
 Rückfragen von Agenten sind zentral sichtbar: als Banner unter der Kopfzeile,
 als hervorgehobener Zähler in der Kopfzeile, als Eintrag in der Glocke und als

@@ -153,7 +153,8 @@ function nvDemoLanguageLabel(language) {
 function nvDemoOpen() {
   return api('/api/demo', {action: 'create'}).then(function (result) {
     if (!result || result.ok === false) {
-      toast(bt(result && result.message) || tr('Demo konnte nicht angelegt werden'));
+      NV.notify(bt(result && result.message) || tr('Demo konnte nicht angelegt werden'),
+        {kind: 'error'});
       return result;
     }
     nvDemoStoreStatus(result.demo);
@@ -163,8 +164,8 @@ function nvDemoOpen() {
     }
     return result;
   }, function (error) {
-    toast(tr('Demo konnte nicht angelegt werden: ')
-      + String(error && error.message || error));
+    NV.notify(tr('Demo konnte nicht angelegt werden: ')
+      + String(error && error.message || error), {kind: 'error'});
     return null;
   });
 }
@@ -172,7 +173,8 @@ function nvDemoOpen() {
 function nvDemoRemove() {
   return api('/api/demo', {action: 'remove'}).then(function (result) {
     if (!result || result.ok === false) {
-      toast(bt(result && result.message) || tr('Demo konnte nicht entfernt werden'));
+      NV.notify(bt(result && result.message) || tr('Demo konnte nicht entfernt werden'),
+        {kind: 'error'});
       return result;
     }
     nvDemoStoreStatus(result.demo);
@@ -183,8 +185,8 @@ function nvDemoRemove() {
     if (location.hash === '#/home') NV.render();
     return result;
   }, function (error) {
-    toast(tr('Demo konnte nicht entfernt werden: ')
-      + String(error && error.message || error));
+    NV.notify(tr('Demo konnte nicht entfernt werden: ')
+      + String(error && error.message || error), {kind: 'error'});
     return null;
   });
 }

@@ -132,7 +132,8 @@ function nvpMoveTicketState(name, token, card, state) {
         nvpRestoreCard(card, origin);
         nvpRefreshColumns(board);
       }
-      toast(bt(result && result.message) || tr('Statuswechsel fehlgeschlagen'));
+      NV.notify(bt(result && result.message) || tr('Statuswechsel fehlgeschlagen'),
+        {kind: 'error'});
       return;
     }
     nvpSyncCardState(name, token, card, state);
@@ -142,8 +143,8 @@ function nvpMoveTicketState(name, token, card, state) {
       nvpRestoreCard(card, origin);
       nvpRefreshColumns(board);
     }
-    toast(tr('Statuswechsel fehlgeschlagen: ')
-      + String(error && error.message || error));
+    NV.notify(tr('Statuswechsel fehlgeschlagen: ')
+      + String(error && error.message || error), {kind: 'error'});
   });
 }
 
@@ -304,8 +305,8 @@ function nvpWireBoardDnD(board, name, token) {
         if (!result || result.ok === false) {
           nvpRestoreCard(card, originCross);
           nvpRefreshColumns(board);
-          toast(bt(result && result.message)
-            || tr('Statuswechsel fehlgeschlagen'));
+          NV.notify(bt(result && result.message)
+            || tr('Statuswechsel fehlgeschlagen'), {kind: 'error'});
           return;
         }
         nvpSyncCardState(name, token, card, nextState);
@@ -313,8 +314,8 @@ function nvpWireBoardDnD(board, name, token) {
         if (NV.stale(token)) return;
         nvpRestoreCard(card, originCross);
         nvpRefreshColumns(board);
-        toast(tr('Statuswechsel fehlgeschlagen: ')
-          + String(error && error.message || error));
+        NV.notify(tr('Statuswechsel fehlgeschlagen: ')
+          + String(error && error.message || error), {kind: 'error'});
       });
   });
 
@@ -842,7 +843,8 @@ function nvpResultCard(name, token, row) {
       if (NV.stale(token)) return null;
       if (!answer || answer.ok === false) {
         drawSummaryDraft();
-        toast(bt(answer && answer.message) || tr('Aktion fehlgeschlagen'));
+        NV.notify(bt(answer && answer.message) || tr('Aktion fehlgeschlagen'),
+          {kind: 'error'});
         return null;
       }
       if (answer.result) {
@@ -853,8 +855,8 @@ function nvpResultCard(name, token, row) {
     }).catch(function (error) {
       if (!NV.stale(token)) {
         drawSummaryDraft();
-        toast(tr('Aktion fehlgeschlagen: ')
-          + String(error && error.message || error));
+        NV.notify(tr('Aktion fehlgeschlagen: ')
+          + String(error && error.message || error), {kind: 'error'});
       }
       return null;
     });
@@ -1035,7 +1037,7 @@ function nvpOpenTicketDetail(name, token, row, kind) {
 
 function nvpResumeTicket(name, token, session) {
   if (!session) {
-    toast(tr('Keine Sitzung zum Fortsetzen'));
+    NV.notify(tr('Keine Sitzung zum Fortsetzen'), {kind: 'warning'});
     return;
   }
   NV.resumeDialog({
@@ -1048,14 +1050,15 @@ function nvpResumeTicket(name, token, session) {
         .then(function (result) {
           if (NV.stale(token)) return;
           if (result && result.ok === false) {
-            toast(bt(result.message));
+            NV.notify(bt(result.message) || tr('Aktion fehlgeschlagen'),
+              {kind: 'error'});
             return;
           }
           toast(bt(result && result.message) || tr('Sitzung fortgesetzt'));
         }).catch(function (error) {
           if (!NV.stale(token)) {
-            toast(tr('Aktion fehlgeschlagen: ')
-              + String(error && error.message || error));
+            NV.notify(tr('Aktion fehlgeschlagen: ')
+              + String(error && error.message || error), {kind: 'error'});
           }
         });
     }
@@ -1481,14 +1484,19 @@ function nvpPriorityStrip(name, token, view, items, cards) {
         name: name, action: 'set', order: nextOrder.join(' ')
       });
       if (NV.stale(token)) return;
-      if (result && result.ok === false) { toast(bt(result.message)); return; }
+      if (result && result.ok === false) {
+        NV.notify(bt(result.message) || tr('Speichern fehlgeschlagen'),
+          {kind: 'error'});
+        return;
+      }
       toast(tr('Priorisierung gespeichert'));
       /* GH-133: Die frische API-Ansicht ist die gemeinsame Quelle; sie wird
          sofort auf Leiste, Arbeitsliste und Karten-Badges angewandt. */
       if (result && result.priority) nvpApplyPriority(root, result.priority);
       else nvpRefreshPriority(root);
     } catch (e) {
-      toast(tr('Speichern fehlgeschlagen: ') + String(e && e.message || e));
+      NV.notify(tr('Speichern fehlgeschlagen: ') + String(e && e.message || e),
+        {kind: 'error'});
     }
   }
 
@@ -1496,11 +1504,16 @@ function nvpPriorityStrip(name, token, view, items, cards) {
     try {
       var result = await api('/api/priority', {name: name, action: 'set', order: ''});
       if (NV.stale(token)) return;
-      if (result && result.ok === false) { toast(bt(result.message)); return; }
+      if (result && result.ok === false) {
+        NV.notify(bt(result.message) || tr('Speichern fehlgeschlagen'),
+          {kind: 'error'});
+        return;
+      }
       toast(tr('Priorisierung zurückgesetzt'));
       if (!NV.stale(token)) NV.render();
     } catch (e) {
-      toast(tr('Speichern fehlgeschlagen: ') + String(e && e.message || e));
+      NV.notify(tr('Speichern fehlgeschlagen: ') + String(e && e.message || e),
+        {kind: 'error'});
     }
   });
   reset.setAttribute('data-nv-priority-reset', '');

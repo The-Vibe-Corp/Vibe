@@ -989,6 +989,15 @@ class F34ShellTest(unittest.TestCase):
         counter.wait_for(state="visible", timeout=10000)
         return (counter.inner_text() or "").strip()
 
+    def bell_unread_count(self):
+        """Liest den Glocken-Zähler; hidden oder fehlend bedeutet 0."""
+        return self.page.evaluate("""() => {
+          const badge = document.querySelector('span[data-nv-bell-count]');
+          if (!badge || badge.hasAttribute('hidden')) return 0;
+          const match = /\\d+/.exec(badge.textContent || '');
+          return match ? parseInt(match[0], 10) : 0;
+        }""")
+
     def bell_notifications(self, panel):
         return panel.locator("[data-nv-notification]")
 
@@ -1052,25 +1061,118 @@ class F34ToastPeekTest(F34ShellTest):
             f"x={box['x']}, width={box['width']}")
         self.assert_no_page_errors()
 
-    def test_each_toast_is_stored_as_bell_entry(self):
-        """Vorbedingung: angemeldet. Aktion: Toast erzeugen, Glocke öffnen.
+    def test_plain_toast_stays_transient_and_does_not_enter_bell(self):
+        """Vorbedingung: angemeldet, leere Glocke. Aktion: zwei gewöhnliche
+        Toasts erzeugen (einen nur mit Text, einen mit ``kind`` ohne
+        ``persist``), Glocke öffnen.
 
-        Erwartung: Jede Toast-Meldung erzeugt zusätzlich einen Glocken-Eintrag
-        (``[data-nv-notification][data-nv-notification-id]`` im Panel).
+        Erwartung: Beide erscheinen in ``#nv-toasts``, aber keiner landet in
+        ``localStorage['nv-notifications']``; der Ungelesen-Zähler bleibt 0
+        und das Panel zeigt keine gespeicherten Einträge.
+        Fehlerfall: Ein Routine-Toast erhöht Zähler oder erzeugt einen
+        gespeicherten Glocken-Eintrag.
         """
         self.boot()
         self.page.evaluate("text => toast(String(text))", "F34 Toast Prüfung")
         self.page.locator("#nv-toasts [data-nv-toast-auto]").first.wait_for(
             state="visible", timeout=10000)
+        self.page.evaluate("() => toast('F34 Hinweis', {kind: 'info'})")
+        self.page.locator("#nv-toasts [data-nv-toast-auto]").last.wait_for(
+            state="visible", timeout=10000)
+
+        stored = self.local_storage_json("nv-notifications")
+        self.assertTrue(
+            stored is None or stored == [],
+            "Ein flüchtiger Toast wurde in nv-notifications gespeichert: "
+            + repr(stored))
+        self.assertEqual(
+            0, self.bell_unread_count(),
+            "Ein flüchtiger Toast erhöhte den Glocken-Zähler: "
+            + repr(self.bell_unread_count()))
+        panel = self.open_bell()
+        self.assertEqual(
+            0, panel.locator("[data-nv-notification]").count(),
+            "Ein flüchtiger Toast erschien als gespeicherter Glocken-Eintrag")
+        self.assert_no_page_errors()
+
+    def test_persistent_notification_channel_stores_kind_and_updates_bell(self):
+        """Vorbedingung: angemeldet, leere Glocke. Aktion: ``NV.notify`` mit
+        ``kind:'error'``, danach ``toast(..., {persist:true, kind:'warning'})``
+        und ``NV.notify`` ohne ``kind``.
+
+        Erwartung: Alle drei erscheinen als Toast und als gespeicherte
+        Glocken-Einträge; der Zähler steigt jeweils mit; die Arten bleiben in
+        ``localStorage`` und über ``NV.notifications()`` erhalten (Vorgabe
+        ``info``).
+        Fehlerfall: Der dauerhafte Kanal speichert nicht oder verliert ``kind``.
+        """
+        self.boot()
+        self.page.evaluate(
+            "() => NV.notify('F34 Fehler Projekt', {kind: 'error'})")
+        self.page.locator("#nv-toasts [data-nv-toast-auto]").filter(
+            has_text="F34 Fehler Projekt").first.wait_for(
+                state="visible", timeout=10000)
+        self.wait_until(
+            lambda: len(self.local_storage_json("nv-notifications") or []) == 1,
+            timeout=10,
+            message="NV.notify speicherte keinen Glocken-Eintrag")
+        stored = self.local_storage_json("nv-notifications")
+        self.assertEqual("error", stored[0].get("kind"),
+                         "Der gespeicherte Eintrag verlor kind=error")
+        self.assertEqual("F34 Fehler Projekt", stored[0].get("text"))
+        self.wait_until(
+            lambda: self.bell_unread_count() == 1,
+            timeout=10,
+            message="NV.notify erhöhte den Glocken-Zähler nicht")
+
+        self.page.evaluate(
+            "() => toast('F34 Warnung Projekt', "
+            "{persist: true, kind: 'warning'})")
+        self.wait_until(
+            lambda: len(self.local_storage_json("nv-notifications") or []) == 2,
+            timeout=10,
+            message="toast(..., {persist:true}) speicherte keinen Eintrag")
+        self.page.evaluate("() => NV.notify('F34 Info Projekt')")
+        self.wait_until(
+            lambda: len(self.local_storage_json("nv-notifications") or []) == 3,
+            timeout=10,
+            message="NV.notify ohne kind speicherte keinen Eintrag")
+
+        stored = self.local_storage_json("nv-notifications")
+        stored_kinds = {entry.get("text"): entry.get("kind")
+                        for entry in stored}
+        self.assertEqual(
+            {"F34 Fehler Projekt": "error",
+             "F34 Warnung Projekt": "warning",
+             "F34 Info Projekt": "info"},
+            stored_kinds,
+            "Die gespeicherten Arten wurden nicht erhalten: " + repr(stored))
+        api_kinds = self.page.evaluate(
+            "() => Object.fromEntries("
+            "NV.notifications().map(entry => [entry.text, entry.kind]))")
+        self.assertEqual(
+            {"F34 Fehler Projekt": "error",
+             "F34 Warnung Projekt": "warning",
+             "F34 Info Projekt": "info"},
+            api_kinds,
+            "NV.notifications() verliert die Art der Einträge: "
+            + repr(api_kinds))
+        self.wait_until(
+            lambda: self.bell_unread_count() == 3,
+            timeout=10,
+            message="Die dauerhaften Meldungen erhöhten den Zähler nicht auf 3")
         panel = self.open_bell()
         self.wait_until(
-            lambda: panel.locator("[data-nv-notification]").count() >= 1,
+            lambda: panel.locator("[data-nv-notification]").count() == 3,
             timeout=10,
-            message="Jede Toast-Meldung erzeugt keinen Glocken-Eintrag")
-        entry = panel.locator("[data-nv-notification]").first
-        self.assertIn(
-            "F34 Toast Prüfung", entry.inner_text(),
-            "Der Glocken-Eintrag zum Toast enthält nicht die Toast-Meldung")
+            message="Das Glocken-Panel zeigt nicht alle drei dauerhaften "
+                    "Einträge")
+        texts = panel.inner_text()
+        for needle in ("F34 Fehler Projekt", "F34 Warnung Projekt",
+                       "F34 Info Projekt"):
+            with self.subTest(text=needle):
+                self.assertIn(needle, texts,
+                              "Der dauerhafte Eintrag fehlt im Panel")
         self.assert_no_page_errors()
 
 
@@ -1132,6 +1234,73 @@ class F34BellTest(F34ShellTest):
             GERMAN_BELL_EXPLAIN, en_text,
             "Die englische Erklärung enthält einen unübersetzten deutschen Satz: "
             + repr(en_text))
+        self.assert_no_page_errors()
+
+
+class F34BellPriorityTest(F34ShellTest):
+    def test_important_stored_entries_are_ordered_before_info(self):
+        """Vorbedingung: gespeicherte Glocken-Einträge mit ``info`` zuerst in
+        der Ablage, danach ``question``, ``warning`` und ``error``.
+
+        Aktion: Glocke öffnen und die DOM-Reihenfolge der Einträge lesen.
+        Erwartung: Wichtige Einträge (Frage, Warnung, Fehler) stehen vor dem
+        gewöhnlichen Info-Eintrag; die gespeicherten ``kind``-Werte bleiben
+        erhalten.
+        Fehlerfall: Die Liste zeigt die Ablage-Reihenfolge, sodass der
+        Info-Eintrag wichtige Hinweise nach unten drückt.
+        """
+        self.boot()
+        entries = [
+            {"id": "nv-prio-info", "text": "F34 Info gewöhnlich",
+             "kind": "info", "ts": 1764000003000, "read": False},
+            {"id": "nv-prio-question", "text": "F34 Rückfrage wichtig",
+             "kind": "question", "ts": 1764000000000, "read": False},
+            {"id": "nv-prio-warning", "text": "F34 Warnung wichtig",
+             "kind": "warning", "ts": 1764000002000, "read": False},
+            {"id": "nv-prio-error", "text": "F34 Fehler wichtig",
+             "kind": "error", "ts": 1764000001000, "read": False},
+        ]
+        self.page.evaluate(
+            "(entries) => {"
+            " window.localStorage.setItem('nv-notifications', JSON.stringify(entries));"
+            " if (window.NV && typeof NV.refreshBell === 'function') NV.refreshBell();"
+            "}", entries)
+        panel = self.open_bell()
+        self.wait_until(
+            lambda: panel.locator("[data-nv-notification]").count() == 4,
+            timeout=10,
+            message="Die vier gespeicherten Einträge erschienen nicht")
+        rendered = self.page.evaluate(
+            "() => [...document.querySelectorAll('[data-nv-notification]')]"
+            ".map(node => (node.innerText || ''))")
+        self.assertEqual(4, len(rendered), "Die Einträge fehlen im Panel: "
+                         + repr(rendered))
+        index = {}
+        for needle in ("F34 Info gewöhnlich", "F34 Rückfrage wichtig",
+                       "F34 Warnung wichtig", "F34 Fehler wichtig"):
+            matches = [i for i, text in enumerate(rendered) if needle in text]
+            self.assertEqual(
+                1, len(matches),
+                f"Der Eintrag {needle!r} fehlt oder ist doppelt: "
+                + repr(rendered))
+            index[needle] = matches[0]
+        info_index = index["F34 Info gewöhnlich"]
+        for needle in ("F34 Rückfrage wichtig", "F34 Warnung wichtig",
+                       "F34 Fehler wichtig"):
+            with self.subTest(entry=needle):
+                self.assertLess(
+                    index[needle], info_index,
+                    f"Der wichtige Eintrag {needle!r} steht nicht vor dem "
+                    "gewöhnlichen Info-Eintrag: " + repr(rendered))
+        stored = self.local_storage_json("nv-notifications") or []
+        kinds = {entry.get("id"): entry.get("kind") for entry in stored}
+        self.assertEqual(
+            {"nv-prio-info": "info",
+             "nv-prio-question": "question",
+             "nv-prio-warning": "warning",
+             "nv-prio-error": "error"},
+            kinds,
+            "Die gespeicherten kind-Werte wurden verändert: " + repr(stored))
         self.assert_no_page_errors()
 
 

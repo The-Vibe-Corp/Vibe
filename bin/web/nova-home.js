@@ -11,7 +11,7 @@ function nvShowError(box, message) {
   var text = String(message || '');
   box.textContent = text;
   if (text) box.removeAttribute('hidden'); else box.setAttribute('hidden', '');
-  if (text) toast(bt(text));
+  if (text) NV.notify(bt(text), {kind: 'error'});
 }
 
 NV.views.home = async function home(context, token) {

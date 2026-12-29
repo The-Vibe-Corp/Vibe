@@ -2351,64 +2351,77 @@ def _function_source(text, marker):
     return tail[:end] if end > 0 else tail
 
 
+def _explicit_key_persisted_call(js_text):
+    """True when a persistent notification call passes an explicit ``key``.
+
+    ``NV.notify`` is always persistent; ``toast`` is persistent only with
+    ``persist: true``. Calls are split with the existing JS argument parser so
+    nested parentheses/braces in the message remain intact.
+    """
+    for pattern, needs_persist in ((r"\bNV\.notify\s*\(", False),
+                                   (r"\btoast\s*\(", True)):
+        for match in re.finditer(pattern, js_text):
+            args = _call_arguments(js_text, match.end() - 1)
+            options = args[1:] if len(args) > 1 else []
+            if not any(re.search(r"\bkey\s*:", arg) for arg in options):
+                continue
+            if not needs_persist or any(
+                    re.search(r"\bpersist\s*:\s*true\b", arg)
+                    for arg in options):
+                return True
+    return False
+
+
 class PersistedNotificationLanguageTest(UiLanguageConsistencyBase):
     """A stored bell entry follows a later language switch.
 
-    Empirical cause (data flow in the current code): the verify-scripts
-    save path calls ``toast(tr('Prüfbefehl gespeichert'))``
-    (``nova-project-verify.js``); in English mode ``tr()`` renders
-    "Check command saved". ``toast()`` in ``nova-core-base.js`` converts
-    the boxed string with ``String(message)`` (losing its ``__i18n``
-    source key) and ``persistNotification`` stores that rendered text in
-    ``localStorage`` (``nv-notifications``). ``renderBell`` in
-    ``nova-core-shell.js`` renders ``entry.text`` verbatim, and
-    ``retranslateDOM`` only rewrites nodes carrying an ``__i18n`` mark --
-    so the stored English text stays English in the German UI (and vice
-    versa) until dismissed.
+    The persistent channel (``NV.notify`` or ``toast`` with ``persist:true``)
+    stores an i18n source key alongside the rendered text so the bell can
+    re-translate the entry when the language changes later. Transient toasts
+    are not stored and are therefore not simulated here. Representative key:
+    ``Neue Rückfrage`` (the persistent question notification, kind
+    ``question``), registered in both language dictionaries.
 
-    Expected after the fix: the notification carries its i18n source
-    (the boxed ``tr()`` key or an explicit key option) through storage,
-    and the bell renders it through ``tr()``/``bt()`` -- the entry is
-    neither lost nor left in the creating session's language. The check
-    simulates exactly that production path (stored value -> bell
-    rendering) from the JS sources, as the other classes in this module
-    simulate ``bt()``/``tr()``.
+    Expected behaviour: the notification carries its i18n source (the boxed
+    ``tr()`` key or an explicit key option) through storage, and the bell
+    renders it through ``tr()``/``bt()`` -- the entry is neither lost nor left
+    in the creating session's language. The check simulates exactly that
+    production path (stored value -> bell rendering) from the JS sources, as
+    the other classes in this module simulate ``bt()``/``tr()``.
     """
 
-    KEY = "Prüfbefehl gespeichert"
+    KEY = "Neue Rückfrage"
 
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.verify_text = (
-            WEB / "nova-project-verify.js").read_text(encoding="utf-8")
         base_text = (WEB / "nova-core-base.js").read_text(encoding="utf-8")
         cls.toast_source = _function_source(base_text, "function toast(")
         cls.persist_source = _function_source(
             base_text, "function persistNotification(")
+        cls.notify_source = _function_source(base_text, "NV.notify =")
         cls.read_source = _function_source(
             base_text, "function readNotifications(")
         cls.bell_source = _function_source(
             (WEB / "nova-core-shell.js").read_text(encoding="utf-8"),
             "function renderBell(")
         cls.bell_mode = cls._detect_bell_mode()
-        cls.key_preserved = cls._detect_key_preserved()
+        all_web = "\n".join(
+            path.read_text(encoding="utf-8") for path in sorted(WEB.glob("*.js")))
+        cls.key_preserved = cls._detect_key_preserved(all_web)
 
     @classmethod
-    def _detect_key_preserved(cls):
-        """True when the toast path stores the i18n source key, not only
-        the rendered text: either the boxed ``__i18n`` key survives
-        ``toast``/``persistNotification``, or the verify call site passes
-        an explicit key option -- and ``readNotifications`` carries a
-        key field back out of storage."""
-        call = re.search(
-            r"toast\(\s*tr\('Prüfbefehl gespeichert'\)\s*,\s*\{([^}]*)\}",
-            cls.verify_text)
-        explicit_key = bool(
-            call and "Prüfbefehl gespeichert" in call.group(1)
-            and re.search(r"\bkey\b", call.group(1)))
-        boxed_key = ("__i18n" in cls.toast_source
-                     or "__i18n" in cls.persist_source)
+    def _detect_key_preserved(cls, all_web):
+        """True when the persistent notification path stores the i18n source
+        key, not only the rendered text: either the boxed ``__i18n`` key
+        survives ``toast``/``persistNotification``/``NV.notify``, or a
+        persistent call site passes an explicit ``key`` option -- and
+        ``readNotifications`` carries a key field back out of storage."""
+        explicit_key = _explicit_key_persisted_call(all_web)
+        boxed_key = any(
+            "__i18n" in source
+            for source in (cls.toast_source, cls.persist_source,
+                           cls.notify_source))
         read_carries_key = re.search(r"\bkey\s*:", cls.read_source) is not None
         # Also acceptable: the source key is stored in the text field
         # itself and the bell translates ``entry.text`` -- then the
@@ -2442,25 +2455,23 @@ class PersistedNotificationLanguageTest(UiLanguageConsistencyBase):
             return _bt(render_lang, stored)
         return stored
 
-    def test_verify_save_toast_key_is_registered_in_both_languages(self):
-        """Precondition: the verify module's en/de dictionaries. Action:
-        resolve ``Prüfbefehl gespeichert`` through ``tr()`` semantics in
-        both languages. Expected (control case, already true today): the
-        English text is "Check command saved" and the German text is the
-        source key -- the defect is persistence, not the dictionary.
+    def test_persisted_notification_key_is_registered_in_both_languages(self):
+        """Precondition: the dictionaries. Action: resolve the persistent
+        notification key through ``tr()`` semantics in both languages.
+        Expected (control case, already true today): the English text is
+        "New question" and the German text is the source key.
         """
-        self.assertEqual("Check command saved", _tr("en", self.KEY))
+        self.assertEqual("New question", _tr("en", self.KEY))
         self.assertEqual(self.KEY, _tr("de", self.KEY))
 
-    def test_stored_verify_notification_renders_in_the_switched_language(self):
-        """Precondition: a verify-save notification created under one UI
-        language (its stored form follows the production toast path).
+    def test_stored_notification_renders_in_the_switched_language(self):
+        """Precondition: a persistent notification created under one UI
+        language (its stored form follows the production persistence path).
         Action: render the stored bell entry under the other language.
-        Expected: the German text in German mode and "Check command
-        saved" in English mode -- in both switch directions. Failure
-        today: the rendered text of the creating session is stored
-        verbatim, so "Check command saved" stays in the German UI (and
-        the German text in the English UI).
+        Expected: the German text in German mode and "New question" in English
+        mode -- in both switch directions. Failure today: the rendered text of
+        the creating session is stored verbatim, so "New question" stays in
+        the German UI (and the German text in the English UI).
         """
         for created_lang, render_lang in (("en", "de"), ("de", "en")):
             with self.subTest(created=created_lang, rendered=render_lang):
@@ -2468,7 +2479,7 @@ class PersistedNotificationLanguageTest(UiLanguageConsistencyBase):
                     created_lang, render_lang)
                 self.assert_language(
                     render_lang,
-                    "stored verify-save notification (%s->%s)"
+                    "stored notification (%s->%s)"
                     % (created_lang, render_lang),
                     rendered)
                 self.assertEqual(_tr(render_lang, self.KEY), rendered)

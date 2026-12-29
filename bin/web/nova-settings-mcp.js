@@ -206,8 +206,8 @@ async function fillMcp(section, token) {
         + '&name=' + encodeURIComponent(server.name));
       openForm(server, detail || {});
     } catch (failure) {
-      toast(tr('Eintrag konnte nicht geladen werden: ')
-        + String(failure && failure.message || failure));
+      NV.notify(tr('Eintrag konnte nicht geladen werden: ')
+        + String(failure && failure.message || failure), {kind: 'error'});
     }
   }
 
@@ -232,7 +232,8 @@ async function fillMcp(section, token) {
             var answer = await api('/api/mcp', {action: 'toggle',
               scope: server.scope, name: name});
             if (answer && answer.ok === false) {
-              toast(nvBackend(answer.message) || tr('Aktion fehlgeschlagen'));
+              NV.notify(nvBackend(answer.message) || tr('Aktion fehlgeschlagen'),
+                {kind: 'error'});
               return;
             }
             active = !active;
@@ -243,8 +244,8 @@ async function fillMcp(section, token) {
             toggle.textContent = String(tr(active ? 'Deaktivieren' : 'Aktivieren'));
             toast(nvBackend(answer && answer.message) || tr('MCP-Server geändert'));
           } catch (failure) {
-            toast(tr('Aktion fehlgeschlagen: ')
-              + String(failure && failure.message || failure));
+            NV.notify(tr('Aktion fehlgeschlagen: ')
+              + String(failure && failure.message || failure), {kind: 'error'});
           }
         }}}, tr(active ? 'Deaktivieren' : 'Aktivieren'));
       var result = el('div', {class: 'nv-note', 'data-nv-mcp-result': '', hidden: ''});
@@ -283,7 +284,8 @@ async function fillMcp(section, token) {
                     var answer = await api('/api/mcp', {action: 'delete',
                       scope: server.scope, name: name});
                     if (answer && answer.ok === false) {
-                      toast(nvBackend(answer.message) || tr('Aktion fehlgeschlagen'));
+                      NV.notify(nvBackend(answer.message) || tr('Aktion fehlgeschlagen'),
+                        {kind: 'error'});
                       return;
                     }
                     data = await api('/api/mcp') || data;
@@ -291,8 +293,8 @@ async function fillMcp(section, token) {
                     drawServers();
                     toast(nvBackend(answer.message) || tr('MCP-Server gelöscht'));
                   } catch (failure) {
-                    toast(tr('Aktion fehlgeschlagen: ')
-                      + String(failure && failure.message || failure));
+                    NV.notify(tr('Aktion fehlgeschlagen: ')
+                      + String(failure && failure.message || failure), {kind: 'error'});
                   }
                 }});
             }}}, tr('Löschen'))),

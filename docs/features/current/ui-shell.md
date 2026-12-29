@@ -301,10 +301,22 @@ without a static sidebar.
 
 ## Notifications and questions
 
-- Notifications appear in exactly one place: transient toasts sit under the
-  bell, and persistent bell entries survive a reload. Each entry can be closed
-  individually; “Alle als gelesen” clears the stored list, and a counter shows
-  unread entries.
+- Notifications appear in exactly one place and use two channels (`GH-460`):
+  transient toasts under the bell carry routine confirmations (saved, created,
+  deleted, copied, started, stopped) and never write to
+  localStorage `nv-notifications` or change the bell counter. Persistent bell
+  entries (opt-in via `NV.notify` or `toast(..., {persist:true})`, storing
+  `kind`) carry errors, warnings, and action-required events and survive a
+  reload. Each entry can be closed individually; “Alle als gelesen” clears the
+  stored list, and a counter shows unread stored entries plus visible live
+  rows.
+- The bell orders important entries before ordinary info/running rows:
+  errors/failed/blocked first, then questions, warnings, and completed
+  verifications, with info last. Stored `kind` values remain unchanged.
+  Live rows cover open questions, blocked packages, failed/running runs, and
+  completed manual verification states (`passed`/`failed`) per project; the
+  verification rows link to the output tab and use stable session-dismiss keys
+  derived from project, state, mode, and run timestamp.
 - Transient toasts stay visible while a right-anchored side panel is open
   (`GH-322`). On desktop the toast column moves fully to the left of the open
   context panel or edit view and sits above its scrim and panel, so it can be
@@ -335,8 +347,8 @@ without a static sidebar.
   into `<state>/ui.json` on first setup and never overwrites an existing
   choice (`GH-412`).
 - Backend messages and toasts are emitted in the configured UI language, and
-  stored bell entries carry their i18n source key so they are re-translated
-  on a language switch (`GH-412`).
+  stored bell entries (persistent channel) carry their i18n source key so they
+  are re-translated on a language switch (`GH-412`, `GH-460`).
 - Known language exceptions (`GH-376`): three groups stay identical in both
   languages and are allowlisted in `tests/unit/test_ui_language_consistency.py`
   — role and product names spelled the same (`Coder`, `Reviewer`, `Tester`,

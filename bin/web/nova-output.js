@@ -786,16 +786,25 @@ NV.output = {
       steerRow.hidden = !(running && !isPi);
       subSend.addEventListener('click', async function () {
         var text = String(subSteer.value || '').trim();
-        if (!text) { subSteer.focus(); toast(tr('Bitte eine Anweisung eingeben.')); return; }
+        if (!text) {
+          subSteer.focus();
+          NV.notify(tr('Bitte eine Anweisung eingeben.'), {kind: 'warning'});
+          return;
+        }
         subSteer.value = '';
         try {
           var result = await api('/api/steer', {name: name, text: text, session: session});
           if (!alive()) return;
-          toast(bt(result && result.message)
-            || (result && result.ok ? tr('Anweisung übermittelt.') : tr('Anweisung abgelehnt.')));
+          if (result && result.ok) {
+            toast(bt(result.message) || tr('Anweisung übermittelt.'));
+          } else {
+            NV.notify(bt(result && result.message) || tr('Anweisung abgelehnt.'),
+              {kind: 'error'});
+          }
         } catch (error) {
           if (!alive()) return;
-          toast(tr('Anweisung nicht gesendet: ') + String(error && error.message || error));
+          NV.notify(tr('Anweisung nicht gesendet: ')
+            + String(error && error.message || error), {kind: 'error'});
         }
       });
       return card;
@@ -948,14 +957,18 @@ NV.output = {
                 if (instruction) body.instruction = instruction;
                 var result = await api('/api/sessions', body);
                 if (!alive()) return;
-                toast(bt(result && result.message)
-                  || (result && result.ok ? tr('Sitzung fortgesetzt.') : tr('Sitzung nicht fortgesetzt.')));
+                if (result && result.ok) {
+                  toast(bt(result.message) || tr('Sitzung fortgesetzt.'));
+                } else {
+                  NV.notify(bt(result && result.message)
+                    || tr('Sitzung nicht fortgesetzt.'), {kind: 'error'});
+                }
                 loadSessions();
                 pollState();
               } catch (error) {
                 if (!alive()) return;
-                toast(tr('Sitzung nicht fortgesetzt: ')
-                  + String(error && error.message || error));
+                NV.notify(tr('Sitzung nicht fortgesetzt: ')
+                  + String(error && error.message || error), {kind: 'error'});
               }
             }
           });
@@ -994,15 +1007,24 @@ NV.output = {
     /* ---------- Steuerung ---------- */
     steerButton.addEventListener('click', async function () {
       var text = String(steerInput.value || '').trim();
-      if (!text) { steerInput.focus(); toast(tr('Bitte eine Anweisung eingeben.')); return; }
+      if (!text) {
+        steerInput.focus();
+        NV.notify(tr('Bitte eine Anweisung eingeben.'), {kind: 'warning'});
+        return;
+      }
       steerInput.value = '';
       try {
         var result = await api('/api/steer', {name: name, text: text});
         if (!alive()) return;
-        toast(bt(result && result.message)
-          || (result && result.ok ? tr('Anweisung übermittelt.') : tr('Anweisung abgelehnt.')));
+        if (result && result.ok) {
+          toast(bt(result.message) || tr('Anweisung übermittelt.'));
+        } else {
+          NV.notify(bt(result && result.message) || tr('Anweisung abgelehnt.'),
+            {kind: 'error'});
+        }
       } catch (error) {
-        toast(tr('Anweisung nicht gesendet: ') + String(error && error.message || error));
+        NV.notify(tr('Anweisung nicht gesendet: ')
+          + String(error && error.message || error), {kind: 'error'});
       }
     });
 
@@ -1016,10 +1038,15 @@ NV.output = {
             if (instruction) body.instruction = instruction;
             var result = await api('/api/continue', body);
             if (!alive()) return;
-            toast(bt(result && result.message)
-              || (result && result.ok ? tr('Der Lauf wird fortgesetzt.') : tr('Fortsetzen abgelehnt.')));
+            if (result && result.ok) {
+              toast(bt(result.message) || tr('Der Lauf wird fortgesetzt.'));
+            } else {
+              NV.notify(bt(result && result.message) || tr('Fortsetzen abgelehnt.'),
+                {kind: 'error'});
+            }
           } catch (error) {
-            toast(tr('Fortsetzen nicht gesendet: ') + String(error && error.message || error));
+            NV.notify(tr('Fortsetzen nicht gesendet: ')
+              + String(error && error.message || error), {kind: 'error'});
           }
         }
       });
@@ -1029,9 +1056,16 @@ NV.output = {
       try {
         var result = await api('/api/stop', {name: name});
         if (!alive()) return;
-        toast(bt(result && result.message) || (result && result.ok ? tr('Lauf gestoppt.') : tr('Stoppen fehlgeschlagen: ') + String(result && result.message || '')));
+        if (result && result.ok) {
+          toast(bt(result.message) || tr('Lauf gestoppt.'));
+        } else {
+          NV.notify(bt(result && result.message)
+            || tr('Stoppen fehlgeschlagen: ')
+              + String(result && result.message || ''), {kind: 'error'});
+        }
       } catch (error) {
-        toast(tr('Stoppen fehlgeschlagen: ') + String(error && error.message || error));
+        NV.notify(tr('Stoppen fehlgeschlagen: ')
+          + String(error && error.message || error), {kind: 'error'});
       }
       pollState();
     });

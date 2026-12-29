@@ -178,8 +178,9 @@ function bt(value) {
   return out;
 }
 
-/* F34: Genau eine Sammlung von Meldungen. Jeder Toast wird zusätzlich als
-   Glocken-Eintrag gespeichert (max. 100, neueste zuerst). */
+/* GH-460: Zwei Kanäle — flüchtige Toasts für Routine-Bestätigungen und
+   dauerhafte Glocken-Einträge für Fehler, Warnungen und Handlungsbedarf
+   (max. 100, neueste zuerst). */
 var NOTIFICATIONS_KEY = 'nv-notifications';
 var MAX_NOTIFICATIONS = 100;
 var toastBox = document.getElementById('nv-toasts');
@@ -265,7 +266,9 @@ function toast(message, opts) {
   if (!storeOpts.key && mark && mark.key) {
     storeOpts = Object.assign({}, settings, {key: mark.key, vars: mark.vars});
   }
-  if (settings.store !== false) persistNotification(text, storeOpts);
+  if (settings.persist === true && settings.store !== false) {
+    persistNotification(text, storeOpts);
+  }
   if (!toastBox) return;
   var card = el('div', {class: 'nv-toast', 'data-nv-toast-auto': ''}, el('span', {}, text),
     el('button', {class: 'nv-toast-close', type: 'button',
@@ -274,8 +277,11 @@ function toast(message, opts) {
   toastBox.append(card);
 }
 
-/* Öffentliche API für Ansichten: Meldung + Peek + Glocken-Eintrag. */
-NV.notify = function (text, opts) { return toast(text, opts); };
+/* Öffentliche API für Ansichten: dauerhafter Glocken-Eintrag + Toast.
+   Routine-Bestätigungen nutzen toast() ohne persist und bleiben flüchtig. */
+NV.notify = function (text, opts) {
+  return toast(text, Object.assign({}, opts || {}, {persist: true, store: true}));
+};
 NV.notifications = function () { return readNotifications(); };
 NV.dismissNotification = function (id) {
   saveNotifications(readNotifications().filter(function (entry) {

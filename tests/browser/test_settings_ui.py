@@ -14,6 +14,7 @@ Aufruf: python3 -m unittest tests.browser.test_settings_ui -v
 import http.client
 import json
 import os
+import re
 import signal
 import socket
 import sqlite3
@@ -1560,6 +1561,74 @@ class SettingsTest(AP22SettingsBrowserTest):
             }""")
         self.assertEqual(current, select.input_value(),
                          "Der Umschalter steht nicht auf I18N.current()")
+
+    def test_language_save_toast_stays_out_of_bell(self):
+        """Vorbedingung: angemeldet, Einstellungen offen, leere Glocke.
+        Aktion: Sprache über ``select[aria-label='Language']`` auf Deutsch
+        umstellen und die Bestätigung abwarten.
+
+        Erwartung: Der Toast „Sprache gespeichert“ erscheint, aber es entsteht
+        kein Eintrag in ``localStorage['nv-notifications']``, das
+        Glocken-Panel zeigt keinen gespeicherten Eintrag und der
+        Ungelesen-Zähler bleibt unverändert.
+        Fehlerfall: Die Routine-Bestätigung landet als ungelesene Meldung in
+        der Glocke.
+        """
+        self.boot()
+        self.open_settings()
+        self.page.evaluate(
+            "async () => { if (window.NV && typeof NV.refreshBell === 'function')"
+            " await NV.refreshBell(); }")
+
+        def bell_count():
+            return self.page.evaluate("""() => {
+              const badge = document.querySelector('span[data-nv-bell-count]');
+              if (!badge || badge.hasAttribute('hidden')) return 0;
+              const match = /\\d+/.exec(badge.textContent || '');
+              return match ? parseInt(match[0], 10) : 0;
+            }""")
+
+        def toast_text():
+            toasts = self.page.locator("#nv-toasts")
+            return (toasts.inner_text() if toasts.count() else "") or ""
+
+        before = bell_count()
+        select = self.page.locator("select[aria-label='Language']")
+        select.wait_for(state="visible", timeout=15000)
+        select.select_option("de")
+        self.wait_until(
+            lambda: re.search(r"sprache gespeichert|language saved",
+                              toast_text(), re.I) is not None,
+            timeout=20,
+            message="Nach der Sprachwahl erscheint kein Bestätigungs-Toast: "
+                    + repr(toast_text()))
+        self.wait_until(
+            lambda: self.page.evaluate(
+                "() => document.documentElement.lang") == "de",
+            timeout=20,
+            message="Die Sprachwahl setzte <html lang> nicht auf de")
+        self.page.evaluate(
+            "async () => { if (window.NV && typeof NV.refreshBell === 'function')"
+            " await NV.refreshBell(); }")
+
+        stored = self.page.evaluate(
+            "() => JSON.parse(localStorage.getItem('nv-notifications') || '[]')")
+        self.assertEqual(
+            [], stored,
+            "Das Routine-Toast 'Sprache gespeichert' wurde in der Glocke "
+            "gespeichert: " + repr(stored))
+        self.assertEqual(
+            before, bell_count(),
+            "Das Routine-Toast 'Sprache gespeichert' erhöhte den "
+            "Glocken-Zähler")
+        self.page.locator("[data-nv-bell]").click()
+        panel = self.page.locator("[data-nv-bell-panel]")
+        panel.wait_for(state="visible", timeout=15000)
+        self.assertEqual(
+            0, panel.locator("[data-nv-notification]").count(),
+            "Das Routine-Toast 'Sprache gespeichert' erschien als "
+            "gespeicherter Glocken-Eintrag")
+        self.assert_no_page_errors()
 
     # ---------- Zugriff ----------
 
