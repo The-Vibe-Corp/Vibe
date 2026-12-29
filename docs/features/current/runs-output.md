@@ -1,6 +1,6 @@
 # Agent runs and the output view
 
-Status: current as of 2026-12-11 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
+Status: current as of 2026-12-29 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
 History: see the ticket records linked at the end.
 
 A run executes a work package through the selected harness in tmux and is recorded for CLI and dashboard control.
@@ -40,7 +40,10 @@ A run executes a work package through the selected harness in tmux and is record
   IDs are stored in `sessions` on the package record in
   `<project>/.vibe/tickets.json`, never derived from a display name. A session
   belongs to exactly one package of exactly one project; multiple sessions per
-  package are allowed (GH-99).
+  package are allowed (GH-99). The flat `sessions` list of `GET /api/sessions`
+  also includes sessions without a package assignment (subject to the session
+  limit and filters); the `packages` field stays limited to stored package
+  assignments, and the overview groups unassigned sessions separately.
 
 ## Control
 
@@ -49,6 +52,8 @@ A run executes a work package through the selected harness in tmux and is record
   stops only the selected Vibe-managed session, or the latest live run.
 - `vibe pause <project> on` writes `<runtime>/<run-key>.pause-after`. The runner
   finishes the current package and starts no new one; the marker is one-shot.
+  The dashboard's pause control explains that requesting a pause takes effect on
+  the next run and switches to clearing an active pause.
 - If `POST /api/run` fails because no agent holds the `vibe` role, the response
   is HTTP 400 with `error.code = "vibe_agent_missing"` and the unchanged CLI
   message *Kein Vibe-Agent definiert. In der Agentenverwaltung muss ein Agent
@@ -56,7 +61,10 @@ A run executes a work package through the selected harness in tmux and is record
   `vibe_cli.is_vibe_agent_missing_message`). The project hero opens a dialog
   showing that message with a primary *Agentenverwaltung öffnen* / *Open agent
   management* button that navigates to `#/agents`; *Abbrechen* closes it
-  without changing anything (`GH-408`).
+  without changing anything (`GH-408`). In English UI, the known server
+  messages for the missing Vibe agent and a non-startable sandbox are
+  translated client-side (`No Vibe agent defined…`, `Sandbox cannot start`),
+  while dynamic detail text stays server-provided (`GH-418`).
 
 ## Recovery, limits, and resume
 
@@ -71,6 +79,34 @@ A run executes a work package through the selected harness in tmux and is record
   ignored and cannot change run behaviour (GH-99).
 - `vibe sessions resume <project> --session <id> | --last | --aborted` starts a
   run with the recorded harness session after validating the ID (`AP19`, `F25`).
+- Every dashboard *resume* action (overview session card, output view session
+  row, output *continue* control, and the work-board ticket resume) opens a
+  confirmation dialog before any run-start POST (`GH-450`). The dialog names
+  the exact target work package (ID and title), states whether the existing
+  session is continued (naming it) or a new session is started, shows the
+  refusal message when no run would start, and offers an optional follow-up
+  instruction. Cancelling closes the dialog without side effects. The button
+  label and tooltip follow the actual mode: *Sitzung fortsetzen* when the
+  existing session continues, *Nächstes Paket starten* when the next ready
+  package starts in a new session, and disabled when no package is open. When
+  the selected harness cannot resume, session rows render a disabled
+  *Fortsetzen* button explaining that limitation.
+- `GET /api/continue-preview?name=<project>[&session=<id>]` computes that
+  mode, target package, effective session, and refusal message without side
+  effects (it never writes project state or starts a run). The output *continue*
+  control previews without `session` because its POST to `/api/continue`
+  resumes the captured session from project state; session rows pass `session`
+  to match `POST /api/sessions` (`action: "continue"`). `GET /api/sessions`
+  entries carry `resume_mode` and `target_package` derived from the same
+  selection using the currently selected harness; when `resume_supported` is
+  false every entry reports `resume_mode: "unavailable"` and
+  `target_package: null`.
+- `POST /api/sessions` (`action: "continue"`) and `POST /api/continue` accept
+  an optional `instruction` (trimmed, empty omitted, at most 4000 characters).
+  It is passed to the run safely as base64 `VIBE_INSTRUCTION_B64` and appended
+  exactly once to the prompt of the first package started by that run, labelled
+  as *Anschluss-Anweisung*. Runs without an instruction keep an unchanged
+  prompt; later packages in the same run do not repeat it.
 - A run without an explicit resume request reuses the stored session of its
   work package when one exists (`vibe sessions for-package`). A new session is
   created only when no stored session can be continued or a restart was
@@ -78,6 +114,10 @@ A run executes a work package through the selected harness in tmux and is record
 - On successful completion of a work package, its usage is flushed to persisted
   package costs first, then all assigned sessions and their assignments are
   removed. Pause, abort and failed runs never trigger this cleanup (GH-99).
+  `finish_closed_package` also records the closed package ID in
+  `<project>/.vibe/tmp/closed-pending.json` so the overview can show it as
+  closed until the store record is done; reselecting that package through
+  `select_item` removes only its own ID from the marker.
 
 ## Questions and subagents
 
@@ -136,6 +176,14 @@ autoscroll follows until the user scrolls away (`AP14`, `AP16`, `AP20`, `B20`,
 lines arrive; following resumes only when the user scrolls back to the end
 (`GH-88`).
 
+The output tab also carries the result of a manual project check at the top,
+above the overview, phases, and agent log. It shows state (running, passed,
+failed, or none), exit code, start and finish timestamps, and the check log
+(collapsed to the last 12 lines or fully shown). A failed check is visually
+highlighted. The card polls `GET /api/verify` every two seconds and stays live
+for later checks until the view is left; see
+[Verification and checks](verification.md).
+
 Nova arranges the output in two responsive grids styled with the shared design
 tokens: the compact overview at the top and the large windows below (`GH-100`).
 In the overview each agent row wraps inside its grid cell, and the column count
@@ -159,8 +207,11 @@ agent name and run state remain visible in the summary rows and the main card.
 The control row offers exactly one run action at a time (`GH-139`). While a
 run is active (`starting`/`running`) only **Stop** is visible; for a stopped,
 aborted, failed, paused, blocked or finished run — and when no run entry
-exists — only **Continue** is visible. Continue keeps its session title and
-hint, stays disabled without a recorded session, and hides its hint together
+exists — only **Continue** is visible. Continue keeps its session title; while
+the run is active its hint describes sending *continue* to the running
+session, and for a stopped run it explains that continuing resumes the last
+run's session and starts a new run. It stays disabled without a recorded
+session and shows that reason instead of the hint, and hides its hint together
 with the button. Both actions use one compact shared minimum width and never
 stretch across the control row.
 
@@ -169,10 +220,12 @@ stretch across the control row.
 - CLI: `vibe run`, `attach`, `logs`, `stop`, `pause`, `runs`, `sessions`
   (including `attach`, `for-package`, `finish-package`, `migrate`), `ask`,
   `answer`, `questions`.
-- HTTP: `/api/run`, `/api/stop`, `/api/run-state`, `/api/subagents`,
-  `/api/subagent-output`, `/api/steer`, `/api/questions`, `/api/sessions`, `/api/stream`.
+- HTTP: `/api/run`, `/api/stop`, `/api/run-state`, `/api/verify`,
+  `/api/subagents`, `/api/subagent-output`, `/api/steer`, `/api/questions`,
+  `/api/sessions`, `/api/stream`.
 - Files: `<runtime>/runs.json`, `<runtime>/sessions.json`,
-  `<runtime>/worktrees.json`, `<runtime>/<run-key>.log`, `<log>.state.json`.
+  `<runtime>/worktrees.json`, `<runtime>/<run-key>.log`, `<log>.state.json`,
+  `<runtime>/<run-key>.verify.json`.
 
 ## Records
 
@@ -181,7 +234,8 @@ stretch across the control row.
   [B14](../B14.md), [B20](../B20.md), [F19](../F19.md), [F24](../F24.md),
   [F30](../F30.md), [F32](../F32.md), [GH-88](../GH-88.md),
   [GH-100](../GH-100.md), [GH-104](../GH-104.md), [GH-139](../GH-139.md),
-  [GH-176](../GH-176.md), [GH-305](../GH-305.md), [GH-374](../GH-374.md).
+  [GH-176](../GH-176.md), [GH-305](../GH-305.md), [GH-374](../GH-374.md),
+  [GH-408](../GH-408.md), [GH-418](../GH-418.md).
 - Run registry, sessions, and questions: [V-015](../V-015.md),
   [V-016](../V-016.md), [V-024](../V-024.md), [V-026](../V-026.md),
   [F10](../F10.md), [AP19](../AP19.md), [F16](../F16.md),

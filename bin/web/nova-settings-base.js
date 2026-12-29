@@ -61,6 +61,19 @@ var NV_SETTINGS_GATE_HELP = {
   override: 'Ob der Agent bei Schrankenabbruch fragen (ask) oder abbrechen (off) darf.'
 };
 
+/* GH-418: Jede Zeile nennt gültige Werte und den Standard aus /api/gates. */
+function nvGateHelpParts(key, entry) {
+  var description = tr(NV_SETTINGS_GATE_HELP[key]
+    || 'Quota für diese Schranke begrenzen — Werte nur setzen, die das Ziel wirklich schützen.');
+  var fallback = nvText(entry && entry.default);
+  if (key === 'override') {
+    return [description, ' ', tr('Erlaubt: ask oder off. Standard: {{default}}.',
+      {default: fallback})];
+  }
+  return [description, ' ', tr('Ganze Zahl ab 1. Standard: {{default}}.',
+    {default: fallback})];
+}
+
 function settingsErrorBox() {
   return el('div', {class: 'nv-form-error', 'data-nv-form-error': '', hidden: ''});
 }
@@ -499,7 +512,7 @@ async function fillGlobalAgents(section, token) {
         } catch (failure) {
           settingsError(error, String(failure && failure.message || failure));
         }
-      }}}, tr('Speichern'));
+      }}}, tr('AGENTS.md speichern'));
 
     var backup = el('button', {class: 'nv-btn', type: 'button',
       'data-nv-action': 'agents-backup', on: {click: async function () {
@@ -732,7 +745,7 @@ async function fillAppearance(section, token) {
       } catch (failure) {
         settingsError(error, String(failure && failure.message || failure));
       }
-    }}}, tr('Speichern'));
+    }}}, tr('Währung speichern'));
   section.append(el('h3', {}, tr('Währung')),
     el('p', {class: 'nv-muted'},
       tr('Preise bleiben in Euro je 1 Mio. Tokens gespeichert und werden nur für die Anzeige umgerechnet.')),
@@ -810,7 +823,7 @@ function fillAccess(section, token) {
         } catch (failure) {
           settingsError(error, String(failure && failure.message || failure));
         }
-      }}}, tr('Speichern'))));
+      }}}, tr('Zugriffssicherheit speichern'))));
 
   var restartFoot = nvActions();
   restartFoot.append(el('button', {class: 'nv-btn nv-primary', type: 'button',
@@ -954,7 +967,7 @@ async function fillGates(section, token) {
   var foot = nvActions();
   foot.append(el('button', {class: 'nv-btn nv-primary', type: 'button',
     'data-nv-action': 'gates-save', on: {click: function () { send(values()); }}},
-    tr('Speichern')), reset);
+    tr('Schranken speichern')), reset);
 
   function values() {
     var result = {};
@@ -984,8 +997,7 @@ async function fillGates(section, token) {
         ? entry.default : entry.global);
       var cells = [el('td', {}, el('b', {}, key)),
         el('td', {}, el('small', {class: 'nv-muted', 'data-nv-gate-help': ''},
-          tr(NV_SETTINGS_GATE_HELP[key]
-            || 'Quota für diese Schranke begrenzen — Werte nur setzen, die das Ziel wirklich schützen.')))];
+          nvGateHelpParts(key, entry)))];
 
       if (select.value === 'global') {
         var field = el('input', {'data-nv-gate-value': '', type: 'text',
@@ -1055,7 +1067,7 @@ async function fillGates(section, token) {
   var host = el('div', {class: 'nv-stack', 'data-nv-advanced-host': ''});
   if (NV.feature('gates')) host.setAttribute('data-nv-advanced', 'gates');
   host.append(el('p', {class: 'nv-muted', 'data-nv-gates-hint': ''},
-    tr('Ein Projektwert überschreibt den globalen Wert; ohne Projektwert gilt der globale Wert oder der Standardwert.')),
+    tr('Der Standard kommt vom Runner; global überschreibt den Standard, ein Projektwert überschreibt global. Ist das Projektfeld leer, gilt der globale Wert oder der Standard.')),
     nvField(tr('Projekt'), select), holder, foot, error);
   section.append(host);
 }

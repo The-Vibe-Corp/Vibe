@@ -1,0 +1,22 @@
+# GH-448 Review — Round 1
+
+**Scope reviewed (read-only)**
+- Inspected `git status --short` / full working-tree diff context by reading changed sources and new files: `src/vibe/vibe_services.py`, `src/vibe/vibe_web.py`, `bin/web/nova-project.js`, `bin/web/nova-output.js`, `docs/features/current/verification.md`, `docs/features/current/runs-output.md`, `docs/features/GH-448.md`, `docs/features/README.md`, `docs/handbuch.md`, `docs/import-manifest.json`, `tests/unit/test_verify_result_api.py`, `tests/browser/test_verify_result_ui.py`; also checked `TICKET-GH-448.json` and AGENTS instructions.
+- Relied on supplied observed results (not re-run): unit/integration selection 45 OK, browser `test_verify_result_ui` 2 OK, earlier broader browser 45 OK, syntax/manifest checks OK, `verify.sh quick` and `package` exit 0.
+
+**Acceptance/ticket alignment**
+- Backend state/API present: `src/vibe/vibe_services.py:690-870` adds persisted verify state (`<run-key>.verify.json`), `running/passed/failed/idle`, ISO-8601 UTC timestamps, command, exact `exit_code`, run-id-guarded watcher, and log tail capped at 200000 chars (`log_truncated`). `src/vibe/vibe_web.py:1548/1575/2189-2194/3559-3581` exposes `GET /api/verify` (`ok` + `verify`) and includes `verify` on successful `POST /api/verify`; invalid mode/demo rejection remain explicit.
+- Frontend visibility: `bin/web/nova-project.js:96-109` navigates to the project output tab after a successful Prüfen/Vollprüfung start. `bin/web/nova-output.js:329-460/612-617/922-927` renders a verify result card above summary/phases/agent-log cards, shows state/mode/exit code/start/finish/log, collapses to last 12 lines with expand, highlights failure (`nv-verify-result-failed` + danger inline styles), and polls `/api/verify` every 2s (including after terminal states) within the existing cleaned-up output timer.
+- Failure feedback is clear: failed state sets danger styling and message includes exit code (`nova-output.js:414-436`). Success also includes exit code/message.
+
+**Evidence-backed checks**
+- Correctness/safety: project lookup uses existing `known()` validation (`vibe_web.py:2190,3563`); log rendered as text (`verifyLog.textContent` in `nova-output.js:385`) not HTML. State file I/O is locked for read/write; watcher re-reads and only updates matching `run_id` (`vibe_services.py:755-765`), preventing stale-run overwrite. Poll/start/cleanup share the existing render stamp/timer lifecycle (`nova-output.js:147-168,196-199,923-927`), so no extra timer leak observed.
+- Tests are meaningful and cover the ticket's requested cases: new unit API test (`tests/unit/test_verify_result_api.py`) exercises idle, successful quick (exit 0, timestamps, command/log, persisted state), failed full (exact exit 7), observable running state with null exit code, and 200000-char truncation with tail preserved. New browser test (`tests/browser/test_verify_result_ui.py`) covers Prüfen navigation+running→passed+collapsed/expanded log and Vollprüfung failed result with failed class/visual distinction and replacement of prior result. Both new tests are additions (no existing test modified).
+- Docs/manifest: `verification.md`, `runs-output.md`, `handbuch.md`, `GH-448.md`, and `docs/features/README.md` match the implemented contract; manifest includes GH-448 work-package entry and refreshed file hashes (manifest check reported OK).
+
+**Non-blocking findings**
+1. Start-failure edge case has inconsistent UI path (`src/vibe/vibe_services.py:801-824`, `src/vibe/vibe_web.py:3578-3581`, `bin/web/nova-project.js:96-109`): when `Popen` fails, the backend persists a failed state (exit 127 + log note) but returns `ok=false` without a `verify` payload, and the frontend only navigates to Output on `ok`. The user sees the start error toast but is not taken to the persisted failed card unless they open Output manually. Main acceptance flow (actual started checks passing/failing) is covered.
+2. Minor robustness/precision note (`src/vibe/vibe_services.py:854-869`): log truncation is byte-bounded then char-bounded (safe, never over limit, but can be slightly conservative for multibyte logs); watcher/state read also falls back to idle on corrupt/missing state, which is safe but can hide an interrupted mid-run state except for the documented "dashboard stopped while running" limitation.
+
+No blocking defects found in the inspected change set for the stated GH-448 acceptance criteria.
+Verdict: PASS

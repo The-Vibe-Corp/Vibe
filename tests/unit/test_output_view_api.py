@@ -1080,7 +1080,8 @@ class Ap14ApiFixture(unittest.TestCase):
             "TESTER=test-agent\n"
             "REVIEWER=code-reviewer\n"
             'VERIFY_PACKAGE="true"\n'
-            'VERIFY_FULL="true"\n',
+            'VERIFY_FULL="true"\n'
+            'VERIFY_TESTS="tests"\n',
             encoding="utf-8",
         )
         (cls.project / "FEEDBACK.md").write_text(
@@ -1352,6 +1353,25 @@ class Ap14ApiFixture(unittest.TestCase):
             for record in records
             if record.get("args", [])[:1] == ["new-session"]
         ]
+
+    def instruction_exports(self):
+        """Decodierte VIBE_INSTRUCTION_B64-Werte aus den Startbefehlen."""
+        values = []
+        needle = "VIBE_INSTRUCTION_B64="
+        for command in self.new_session_commands():
+            start = 0
+            while True:
+                index = command.find(needle, start)
+                if index < 0:
+                    break
+                token = command[index + len(needle):]
+                token = token.split()[0].split(";")[0] if token else ""
+                token = token.strip("'\"")
+                if token:
+                    values.append(base64.b64decode(
+                        token.encode("ascii")).decode("utf-8"))
+                start = index + len(needle)
+        return values
 
     @staticmethod
     def ok_flag(payload):
@@ -1628,6 +1648,52 @@ class ContinueEndpointTest(Ap14ApiFixture):
         )
         self.assertEqual([], self.new_session_commands(), raw)
 
+    def test_continue_instruction_is_exported_trimmed_as_base64(self):
+        """Die Anschluss-Anweisung von ``POST /api/continue`` erreicht den
+        Läufer getrimmt als VIBE_INSTRUCTION_B64."""
+        self.write_state({"session": CONTINUE_SESSION, "subagents": []})
+
+        status, data, raw = self.request(
+            "POST", "/api/continue",
+            {"name": "proj",
+             "instruction": "  Schaue zuerst in die Anschlussliste  "})
+
+        self.assertEqual(200, status, raw)
+        self.assertTrue(self.ok_flag(data), raw)
+        self.assertEqual(
+            ["Schaue zuerst in die Anschlussliste"],
+            self.instruction_exports(),
+            "Die Anweisung ist nicht getrimmt als Base64 exportiert: "
+            + "\n".join(self.new_session_commands()))
+
+    def test_continue_whitespace_instruction_starts_without_export(self):
+        """Leerraum ist keine Anweisung: Start ohne Export."""
+        self.write_state({"session": CONTINUE_SESSION, "subagents": []})
+
+        status, data, raw = self.request(
+            "POST", "/api/continue",
+            {"name": "proj", "instruction": "   "})
+
+        self.assertEqual(200, status, raw)
+        self.assertTrue(self.ok_flag(data), raw)
+        self.assertTrue(self.new_session_commands(), raw)
+        self.assertEqual([], self.instruction_exports(), raw)
+
+    def test_continue_overlong_instruction_is_refused_without_start(self):
+        """Über 4000 Zeichen wird auch ``/api/continue`` ohne Start
+        abgelehnt."""
+        self.write_state({"session": CONTINUE_SESSION, "subagents": []})
+
+        status, data, raw = self.request(
+            "POST", "/api/continue",
+            {"name": "proj", "instruction": "a" * 4001})
+
+        self.assertFalse(
+            self.ok_flag(data),
+            f"Überlange Anweisung wurde angenommen: {raw}")
+        self.assertTrue(self.message_of(data).strip(), raw)
+        self.assertEqual([], self.new_session_commands(), raw)
+
 
 class LiveOutputTest(Ap14ApiFixture):
     """AK: Vollständigere Live-Ausgabe eines laufenden Subagenten in beiden
@@ -1870,7 +1936,8 @@ class B11ApiFixture(unittest.TestCase):
             "TYPE=generic\nAGENT=test-agent\nTESTER=test-agent\n"
             "REVIEWER=code-reviewer\n"
             'VERIFY_PACKAGE="true"\n'
-            'VERIFY_FULL="true"\n',
+            'VERIFY_FULL="true"\n'
+            'VERIFY_TESTS="tests"\n',
             encoding="utf-8")
         (cls.project / "FEEDBACK.md").write_text(
             "# FEEDBACK\n\n- [ ] B11 Ausgabeansicht\n  Beschreibung: Test\n",

@@ -8,6 +8,7 @@ Aufruf: python3 -m unittest tests.unit.test_session_continue -v
 # Unit-Abnahme (Teil 3): Fortsetzung eines Laufs in derselben Session
 # ===========================================================================
 
+import base64
 import importlib.machinery
 import importlib.util
 import json
@@ -42,6 +43,7 @@ PROJECT_ENV = (
     "REVIEWER=code-reviewer\n"
     'VERIFY_PACKAGE="true"\n'
     'VERIFY_FULL="true"\n'
+    'VERIFY_TESTS="tests"\n'
     "MAX_RETRIES=1\n"
 )
 
@@ -131,6 +133,7 @@ class CliContinueExportTest(unittest.TestCase):
                 or key in (
                     "AGENT", "TESTER", "REVIEWER", "MAX_RETRIES",
                     "VERIFY_QUICK", "VERIFY_FULL", "VERIFY_PACKAGE",
+                    "VERIFY_TESTS",
                 )
             ):
                 env.pop(key, None)
@@ -284,6 +287,7 @@ class RunnerContinueChainFixture(unittest.TestCase):
                 or key in (
                     "AGENT", "TESTER", "REVIEWER", "MAX_RETRIES",
                     "VERIFY_QUICK", "VERIFY_FULL", "VERIFY_PACKAGE",
+                    "VERIFY_TESTS",
                 )
             ):
                 env.pop(key, None)
@@ -546,6 +550,63 @@ class RunnerContinueChainTest(RunnerContinueChainFixture):
             "Das Folgepaket erbt die Sitzung des Erstpakets: "
             + repr(records[2]),
         )
+
+
+class InstructionPromptTest(RunnerContinueChainFixture):
+    """Die Anschluss-Anweisung steht genau einmal im ersten Paket-Prompt.
+
+    Der Läufer erhält sie als Base64 in ``VIBE_INSTRUCTION_B64`` (derselbe
+    Transport wie im Startbefehl); Folgepakete desselben Laufs dürfen sie
+    nicht wiederholen, und ohne Anweisung bleibt kein Abschnitt zurück.
+    """
+
+    MARKER = "ANSCHLUSS-MARKER-4711 zuerst die Hinweise pruefen"
+
+    def test_instruction_is_appended_once_to_the_first_package_only(self):
+        encoded = base64.b64encode(self.MARKER.encode("utf-8")).decode("ascii")
+
+        result = self.run_runner(
+            FAKE_MODE_SEQUENCE="complete,complete",
+            VIBE_INSTRUCTION_B64=encoded,
+        )
+
+        self.assertEqual(
+            0, result.returncode,
+            "Läufer bricht ab:\n" + result.stdout + result.stderr)
+        self.assertIn("FERTIG", self.log_text(), self.log_text())
+        records = self.arg_records()
+        self.assertEqual(2, len(records), repr(records))
+        first_prompt = records[0][-1]
+        self.assertRegex(
+            first_prompt, re.compile(r"anschluss[-\s]?anweisung", re.I),
+            "Der erste Prompt nennt die Anschluss-Anweisung nicht als "
+            "solche: " + repr(first_prompt))
+        self.assertEqual(
+            1, first_prompt.count(self.MARKER),
+            "Die Anweisung steht nicht genau einmal im ersten Prompt: "
+            + repr(first_prompt))
+        second_prompt = records[1][-1]
+        self.assertNotIn(
+            self.MARKER, second_prompt,
+            "Das Folgepaket wiederholt die Anschluss-Anweisung: "
+            + repr(second_prompt))
+        self.assertNotRegex(
+            second_prompt, re.compile(r"anschluss[-\s]?anweisung", re.I),
+            "Das Folgepaket wiederholt den Anschluss-Abschnitt: "
+            + repr(second_prompt))
+
+    def test_without_instruction_no_follow_up_section_in_any_prompt(self):
+        result = self.run_runner(FAKE_MODE_SEQUENCE="complete,complete")
+
+        self.assertEqual(
+            0, result.returncode,
+            "Läufer bricht ab:\n" + result.stdout + result.stderr)
+        for record in self.arg_records():
+            self.assertNotRegex(
+                record[-1], re.compile(r"anschluss[-\s]?anweisung", re.I),
+                "Ohne Anweisung darf kein Anschluss-Abschnitt entstehen: "
+                + repr(record[-1]))
+            self.assertNotIn(self.MARKER, record[-1], repr(record[-1]))
 
 
 class RunnerPlainRepeatTest(RunnerContinueChainFixture):
@@ -903,6 +964,7 @@ class RunnerSessionContinueFixture(unittest.TestCase):
             "REVIEWER=code-reviewer\n"
             'VERIFY_PACKAGE="true"\n'
             'VERIFY_FULL="true"\n'
+            'VERIFY_TESTS="tests"\n'
             "MAX_RETRIES=1\n"
         )
         support.write_project(
@@ -926,6 +988,7 @@ class RunnerSessionContinueFixture(unittest.TestCase):
                 or key in (
                     "AGENT", "TESTER", "REVIEWER", "MAX_RETRIES",
                     "VERIFY_QUICK", "VERIFY_FULL", "VERIFY_PACKAGE",
+                    "VERIFY_TESTS",
                 )
             ):
                 env.pop(key, None)
@@ -1203,6 +1266,7 @@ class ThirdAttemptChainTest(RunnerSessionContinueFixture):
                 "REVIEWER=code-reviewer\n"
                 'VERIFY_PACKAGE="true"\n'
                 'VERIFY_FULL="true"\n'
+                'VERIFY_TESTS="tests"\n'
                 "MAX_RETRIES=2\n"
             )
         )

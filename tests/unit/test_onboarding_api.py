@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import unittest
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
@@ -141,6 +142,44 @@ class RootsInvalidPathTest(OnboardingApiFixture):
             ("allgemein", "broad", "breit", "zu weit", "too wide"),
         )
 
+    def test_too_broad_message_states_the_rule_and_a_valid_example(self):
+        """Vorbedingung: Pfad ist das temporäre HOME (zu breit).
+        Aktion: ``action:"add"``.
+
+        Erwartung: ``path_too_broad`` unverändert als Code, aber die
+        Meldung erklärt die Regel — ein Entwicklungsordner enthält die
+        Projektordner als Unterordner, Systemordner und das
+        Benutzerverzeichnis selbst sind zu breit — und nennt ein Beispiel
+        für einen gültigen Pfad. Fehlerfall: nur „zu allgemein“ ohne Regel
+        und Beispiel, wie vom PO gemeldet.
+        """
+        status, data, body = self.root_error(
+            {"action": "add", "path": str(self.home)})
+        self.assertEqual(400, status, body)
+        self.assertEqual("path_too_broad", data.get("error", {}).get("code"), body)
+        message = str(data.get("message") or "")
+        lowered = message.lower()
+        self.assertIn(str(self.home), message, body)
+        self.assertTrue(
+            any(word in lowered for word in ("enthält", "enthaelt", "beinhaltet")),
+            "Die Meldung nennt die Regel nicht: " + repr(message))
+        self.assertTrue(
+            any(word in lowered for word in ("projektordner", "unterordner")),
+            "Die Meldung nennt Projektordner/Unterordner nicht: " + repr(message))
+        self.assertIn(
+            "systemordner", lowered,
+            "Die Meldung nennt Systemordner nicht: " + repr(message))
+        self.assertTrue(
+            any(word in lowered for word in (
+                "benutzerverzeichnis", "home-verzeichnis", "homeverzeichnis")),
+            "Die Meldung nennt das Benutzerverzeichnis nicht: " + repr(message))
+        self.assertTrue(
+            any(marker in lowered for marker in (
+                "z. b.", "z.b.", "beispiel", "~/", "/home/user", "/users/",
+                "c:\\users")),
+            "Die Meldung nennt kein Beispiel für einen gültigen Pfad: "
+            + repr(message))
+
     def test_add_of_a_nonexistent_directory_is_rejected(self):
         """Vorbedingung: Pfad existiert nicht. Aktion: ``action:"add"``.
 
@@ -211,6 +250,95 @@ class RootsInvalidPathTest(OnboardingApiFixture):
         self.assertEqual(before, checksums(self.dev_dir))
         self.assertTrue((project / "wichtig.txt").is_file())
         self.assertEqual("unverändert\n", (project / "wichtig.txt").read_text(encoding="utf-8"))
+
+
+class RootsDiscoveryApiTest(OnboardingApiFixture):
+    """Ein Entwicklungsordner, der selbst ein Projekt ist, wird als
+    Projekt geführt, gezählt und in der Erfolgsmeldung genannt."""
+
+    def make_repo(self, folder, marker=".git"):
+        """Folder als Repository anlegen (``.git``-Ordner oder ``.vibe``)."""
+        folder.mkdir(parents=True)
+        if marker == ".vibe":
+            (folder / ".vibe").mkdir()
+            (folder / ".vibe" / "project.env").write_text(
+                "TYPE=generic\n", encoding="utf-8")
+        else:
+            (folder / ".git").mkdir()
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        return folder
+
+    def root_row(self, path):
+        rows = self.get_json("/api/roots")
+        matches = [row for row in rows if row.get("path") == str(path)]
+        self.assertEqual(1, len(matches), repr(rows))
+        return matches[0]
+
+    def project_names(self):
+        rows = self.get_json("/api/projects")
+        return [str(row.get("name") or "") for row in rows if isinstance(row, dict)]
+
+    def test_adding_a_root_that_is_itself_a_repository_lists_it(self):
+        """Vorbedingung: Ordner mit ``.git`` (geklonter Checkout).
+        Aktion: ``action:"add"`` mit genau diesem Ordner.
+
+        Erwartung: die Erfolgsmeldung nennt den Ordner als 1 gefundenes
+        Projekt, ``GET /api/roots`` zählt ihn unter diesem Root und
+        ``GET /api/projects`` führt ihn. Fehlerfall: „0 Projekt(e)“, obwohl
+        der gewählte Ordner selbst ein Repository ist.
+        """
+        repo = self.make_repo(self.root / "eigenrepo-api")
+
+        status, data, body = self.root_error({"action": "add", "path": str(repo)})
+        self.assertEqual(200, status, body)
+        self.assertTrue(data.get("ok"), body)
+        message = str(data.get("message") or "")
+        self.assertIn("1 Projekt(e) in " + str(repo) + ": ", message, body)
+        self.assertIn("eigenrepo-api", message, body)
+
+        self.assertEqual(["eigenrepo-api"], self.root_row(repo).get("projects"))
+        self.assertEqual(1, self.project_names().count("eigenrepo-api"))
+
+    def test_a_plain_parent_root_lists_only_its_child_projects(self):
+        """Vorbedingung: Elternordner (kein Repository) mit zwei
+        Kind-Projekten. Aktion: ``action:"add"`` mit dem Elternordner.
+
+        Erwartung: Erfolgsmeldung und ``GET /api/roots`` nennen genau die
+        beiden Kinder; der Elternordner selbst ist kein Projekt und wird
+        nicht mitgezählt.
+        """
+        parent = self.root / "eltern-api"
+        parent.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, parent, ignore_errors=True)
+        self.make_repo(parent / "kindalpha")
+        self.make_repo(parent / "kindbeta", marker=".vibe")
+
+        status, data, body = self.root_error({"action": "add", "path": str(parent)})
+        self.assertEqual(200, status, body)
+        self.assertTrue(data.get("ok"), body)
+        message = str(data.get("message") or "")
+        self.assertIn("2 Projekt(e) in " + str(parent) + ": ", message, body)
+        self.assertEqual(
+            ["kindalpha", "kindbeta"], sorted(self.root_row(parent).get("projects")))
+
+    def test_parent_and_child_roots_do_not_double_count_the_child(self):
+        """Vorbedingung: Kind-Repository unter einem Elternordner.
+        Aktion: Eltern- und Kindordner beide als Roots hinzufügen.
+
+        Erwartung: das Kind erscheint in der Projektliste genau einmal
+        (Dedup nach Realpfad), auch wenn beide Roots es finden können.
+        """
+        parent = self.root / "dedup-eltern-api"
+        parent.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, parent, ignore_errors=True)
+        child = self.make_repo(parent / "dedup-kind")
+
+        for path in (parent, child):
+            status, data, body = self.root_error(
+                {"action": "add", "path": str(path)})
+            self.assertEqual(200, status, body)
+
+        self.assertEqual(1, self.project_names().count("dedup-kind"))
 
 
 class NewProjectErrorTest(OnboardingApiFixture):
@@ -986,6 +1114,31 @@ class FileSystemBrowserTest(OnboardingApiFixture):
         for path in ("/", str(self.home)):
             status, body, data = self.fs_post({"action": "mkdir", "path": path})
             self.assert_fs_error(status, data, body, "path_too_broad")
+            # Gleiche Regel wie bei /api/roots: Der Code bleibt stabil, die
+            # Meldung nennt Regel (enthält Projektordner/Unterordner,
+            # Systemordner, Benutzerverzeichnis) und ein gültiges Beispiel.
+            message = str(data.get("message") or data.get("error", {}).get("message") or "")
+            lowered = message.lower()
+            self.assertTrue(
+                any(word in lowered for word in ("enthält", "enthaelt", "beinhaltet")),
+                "mkdir-Meldung nennt die Regel nicht: " + repr(message))
+            self.assertTrue(
+                any(word in lowered for word in ("projektordner", "unterordner")),
+                "mkdir-Meldung nennt Projektordner/Unterordner nicht: "
+                + repr(message))
+            self.assertIn(
+                "systemordner", lowered,
+                "mkdir-Meldung nennt Systemordner nicht: " + repr(message))
+            self.assertTrue(
+                any(word in lowered for word in (
+                    "benutzerverzeichnis", "home-verzeichnis", "homeverzeichnis")),
+                "mkdir-Meldung nennt das Benutzerverzeichnis nicht: "
+                + repr(message))
+            self.assertTrue(
+                any(marker in lowered for marker in (
+                    "z. b.", "z.b.", "beispiel", "~/", "/home/user", "/users/",
+                    "c:\\users")),
+                "mkdir-Meldung nennt kein Beispiel: " + repr(message))
 
         file_path = self.root / "fs-ist-datei.txt"
         file_path.write_text("Datei\n", encoding="utf-8")

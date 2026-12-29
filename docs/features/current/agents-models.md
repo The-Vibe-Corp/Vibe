@@ -293,5 +293,6 @@ current `PROJECT_AGENTS_VERSION` is 3.
 - [GH-323](../GH-323.md) — central Vibe agent settable in the Agents UI, uncached status endpoint, global warning without a restart
 - [GH-130](../GH-130.md) — startup/daily/manual model refresh, models.dev matching, persisted cache, aggregated errors
 - [GH-357](../GH-357.md) — selected vault credential synced before refresh so connected providers' models appear
+- [GH-418](../GH-418.md) — team editor save button labelled `Save team` / `Team speichern`
 - [V-010](../V-010.md) — complete agent management; [V-011](../V-011.md) — evidence-based catalog
 - [V-025](../V-025.md) — invalid start agent in the project selection

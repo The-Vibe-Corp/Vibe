@@ -125,12 +125,13 @@ NV.views.home = async function home(context, token) {
     var name = String(row.name || '');
     var runState = row.running ? 'running'
       : String((row.run && row.run.state) || '');
+    var runErrorClass = String((row.run && row.run.error_class) || '');
     if (!window.NV_EVAL_STATE_LABELS[runState]) {
       runState = 'stopped';
     }
     var state = row.running || runState === 'running' || runState === 'starting'
       ? 'running' : 'stopped';
-    var label = tr(window.NV_EVAL_STATE_LABELS[runState]
+    var label = tr(window.NV.runStateLabel(runState, runErrorClass)
       || window.NV_EVAL_STATE_LABELS.stopped);
     var open = function () { NV.navigate('#/project/' + encodeURIComponent(name)); };
     var isPinned = readPinnedProjects().indexOf(name) !== -1;

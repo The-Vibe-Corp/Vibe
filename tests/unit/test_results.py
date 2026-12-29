@@ -177,10 +177,39 @@ class ParseCriteriaTest(ResultsFixture):
             {"text": "Fünftes Kriterium", "checked": None},
         ], criteria)
 
-    def test_missing_section_returns_an_empty_list(self):
-        self.assertEqual(
-            [], results_module().parse_criteria("# Ticket\n\n- [x] Irgendwo\n")
+    def test_missing_section_without_checkboxes_returns_an_empty_list(self):
+        description = (
+            "# Ticket\n\n"
+            "Nur Fließtext und einfache Aufzählungen ohne Checkbox.\n\n"
+            "- Ein einfacher Bullet ohne Checkbox\n"
+            "* Noch ein einfacher Bullet\n"
+            "1. Eine nummerierte Zeile ohne Checkbox\n"
         )
+
+        self.assertEqual([], results_module().parse_criteria(description))
+
+    def test_parses_checkbox_list_without_a_criteria_heading(self):
+        description = (
+            "# Ticket\n\n"
+            "Ziel: Bestehende Checkliste ohne Überschrift.\n\n"
+            "- Ein einfacher Bullet wird im Fallback ignoriert\n"
+            "- [x] Erledigtes Kriterium\n"
+            "- [ ] Offenes Kriterium\n"
+            "* [X] Großgeschriebenes Häkchen\n"
+            "* [ ] Zweites offenes Kriterium\n"
+            "- [ ]   \n"
+            "- [ ]\n\n"
+            "## Weitere Infos\n\n"
+            "- [x] Kriterium nach einer anderen Überschrift\n"
+        )
+
+        self.assertEqual([
+            {"text": "Erledigtes Kriterium", "checked": True},
+            {"text": "Offenes Kriterium", "checked": False},
+            {"text": "Großgeschriebenes Häkchen", "checked": True},
+            {"text": "Zweites offenes Kriterium", "checked": False},
+            {"text": "Kriterium nach einer anderen Überschrift", "checked": True},
+        ], results_module().parse_criteria(description))
 
     def test_section_ends_at_the_next_heading_of_the_same_or_higher_level(self):
         description = (
@@ -269,9 +298,9 @@ class ChangeSummaryTest(ResultsFixture):
         )
 
         self.assertEqual("commit", data["source"])
-        self.assertIsNone(data["commits"])
+        self.assertEqual(1, data["commits"])
         self.assertEqual({"only-here.txt"}, set(data["files"]))
-        self.assertIn(data["total_files"], (None, len(data["files"])))
+        self.assertEqual(len(data["files"]), data["total_files"])
 
     def test_missing_commit_and_worktree_report_unknown(self):
         data = results_module().change_summary(
@@ -303,7 +332,7 @@ class ChangeSummaryTest(ResultsFixture):
         )
 
         self.assertEqual("commit", data["source"])
-        self.assertIsNone(data["commits"])
+        self.assertEqual(1, data["commits"])
         self.assertEqual({"committed.txt"}, set(data["files"]))
 
 
@@ -541,7 +570,7 @@ class ResultInfoTest(ResultsFixture):
         expected_keys = {
             "ok", "project", "id", "title", "type", "state", "updated", "commit",
             "test", "pr_url", "blocked_reason", "waiting_note", "changes",
-            "criteria", "summary", "agent",
+            "criteria", "summary", "agent", "has_run", "github_configured",
         }
         for state, tid in zip(self.STATES, ("AP1", "AP2", "AP3", "AP4", "AP5", "AP6")):
             with self.subTest(state=state):
@@ -566,6 +595,10 @@ class ResultInfoTest(ResultsFixture):
                 ], data["criteria"])
                 self.assertEqual({"applied": "", "draft": ""}, data["summary"])
                 self.assertIsInstance(data["agent"], dict)
+                # Diese Fixture-Tickets tragen commit/test/pr_url, also einen
+                # belegten Lauf; das Projekt hat keine GitHub-Konfiguration.
+                self.assertTrue(data["has_run"])
+                self.assertFalse(data["github_configured"])
 
     def test_blocked_ticket_is_never_reported_as_done(self):
         data = services.result_info(self.cli, "proj", "AP4")
@@ -602,6 +635,139 @@ class ResultInfoTest(ResultsFixture):
         self.assertEqual("", data["test"])
         self.assertEqual("", data["pr_url"])
         self.assertEqual({"applied": "", "draft": ""}, data["summary"])
+        self.assertFalse(data["has_run"])
+        self.assertFalse(data["github_configured"])
+
+    def test_result_info_reports_no_run_for_ready_ticket_without_evidence(self):
+        self.write_tickets([ticket_record(
+            "AP-READY", "Bereit ohne Lauf", state="open",
+            description=(
+                "Ziel.\n\n## Akzeptanzkriterien\n\n"
+                "- [ ] Kriterium ohne vorherigen Lauf\n"
+            ),
+            commit="", test="", pr_url="",
+        )])
+
+        data = services.result_info(self.cli, "proj", "AP-READY")
+
+        self.assertEqual("open", data["state"])
+        self.assertFalse(data["has_run"])
+        self.assertFalse(data["github_configured"])
+
+    def test_result_info_reports_a_run_from_ticket_sessions(self):
+        self.write_tickets([ticket_record(
+            "AP-SESSREC", "Mit Session", state="in-progress",
+            description="", commit="", test="", pr_url="",
+            sessions=["sess-1"],
+        )])
+
+        data = services.result_info(self.cli, "proj", "AP-SESSREC")
+
+        self.assertTrue(data["has_run"])
+
+    def test_result_info_reports_a_run_from_commit_or_test_evidence(self):
+        self.write_tickets([
+            ticket_record(
+                "AP-ONLYCOMMIT", "Nur Commit", state="in-progress",
+                description="", commit="abc1234", test="", pr_url="",
+            ),
+            ticket_record(
+                "AP-ONLYTEST", "Nur Test", state="in-progress",
+                description="", commit="", test="bash scripts/verify.sh quick",
+                pr_url="",
+            ),
+        ])
+
+        self.assertTrue(
+            services.result_info(self.cli, "proj", "AP-ONLYCOMMIT")["has_run"])
+        self.assertTrue(
+            services.result_info(self.cli, "proj", "AP-ONLYTEST")["has_run"])
+
+    def test_result_info_reports_a_run_from_the_worktree_registry(self):
+        from vibe import vibe_runs
+
+        vibe_runs.WorktreeRegistry(self.runtime).register(
+            str(self.project), "AP-WT", "feature", str(self.root / "wt"), "base")
+        self.write_tickets([ticket_record(
+            "AP-WT", "Mit Worktree", state="in-progress",
+            description="", commit="", test="", pr_url="",
+        )])
+
+        data = services.result_info(self.cli, "proj", "AP-WT")
+
+        self.assertTrue(data["has_run"])
+
+    def test_result_info_reports_a_run_from_the_session_registry(self):
+        from vibe import vibe_runs
+
+        vibe_runs.SessionRegistry(self.runtime).observe(
+            "sess-reg-1", str(self.project), "proj", "run-1", "coder",
+            "opencode", package_id="AP-SESSREG")
+        self.write_tickets([ticket_record(
+            "AP-SESSREG", "Mit Session-Registry", state="in-progress",
+            description="", commit="", test="", pr_url="",
+        )])
+
+        data = services.result_info(self.cli, "proj", "AP-SESSREG")
+
+        self.assertTrue(data["has_run"])
+
+    def test_result_info_reports_github_from_project_configuration(self):
+        self.write_tickets([ticket_record(
+            "AP9", "Ohne Nachweis", state="open", description="")])
+        env_path = self.project / ".vibe" / "project.env"
+
+        env_path.write_text(
+            'TYPE=generic\nGITHUB_ENABLED="1"\nGITHUB_REPO="owner/name"\n',
+            encoding="utf-8")
+        self.assertTrue(
+            services.result_info(self.cli, "proj", "AP9")["github_configured"])
+
+        env_path.write_text(
+            'TYPE=generic\nGITHUB_ENABLED="1"\nGITHUB_REPO=""\n',
+            encoding="utf-8")
+        self.assertFalse(
+            services.result_info(self.cli, "proj", "AP9")["github_configured"])
+
+        env_path.write_text(
+            'TYPE=generic\nGITHUB_ENABLED=""\nGITHUB_REPO="owner/name"\n',
+            encoding="utf-8")
+        self.assertFalse(
+            services.result_info(self.cli, "proj", "AP9")["github_configured"])
+
+    @unittest.skipUnless(shutil.which("git"), "git is required for the remote fixture")
+    def test_result_info_reports_github_from_a_git_remote(self):
+        self.git(self.project, "init", "-q")
+        self.git(
+            self.project, "remote", "add", "origin",
+            "https://github.com/owner/name.git")
+        self.write_tickets([ticket_record(
+            "AP9", "Ohne Nachweis", state="open", description="")])
+
+        data = services.result_info(self.cli, "proj", "AP9")
+
+        self.assertTrue(data["github_configured"])
+
+    @unittest.skipUnless(shutil.which("git"), "git is required for the repository fixture")
+    def test_result_info_counts_one_commit_from_a_real_repository(self):
+        self.git(self.project, "init", "-q")
+        self.git(self.project, "config", "user.email", "tester@example.invalid")
+        self.git(self.project, "config", "user.name", "Tester")
+        (self.project / "changed.txt").write_text("changed\n", encoding="utf-8")
+        self.git(self.project, "add", ".")
+        self.git(self.project, "commit", "-qm", "add changed file")
+        head = self.git(self.project, "rev-parse", "HEAD")
+        self.write_tickets([ticket_record(
+            "AP9", "Mit Nachweis-Commit", state="in-progress",
+            description="", commit=head, test="", pr_url="")])
+
+        data = services.result_info(self.cli, "proj", "AP9")
+
+        self.assertEqual("commit", data["changes"]["source"])
+        self.assertEqual(1, data["changes"]["commits"])
+        self.assertIn("changed.txt", data["changes"]["files"])
+        self.assertEqual(head, data["commit"])
+        self.assertTrue(data["has_run"])
 
     def test_result_info_rejects_an_unknown_id(self):
         with self.assertRaises(ValueError):
@@ -726,6 +892,10 @@ class ResultApiTest(ResultApiFixture):
         self.assertIn("changes", data)
         self.assertIn("summary", data)
         self.assertIn("agent", data)
+        # AP1 in this fixture has no commit/test/pr_url/sessions or registry
+        # entry and the project has no GitHub configuration.
+        self.assertFalse(data["has_run"])
+        self.assertFalse(data["github_configured"])
 
     def test_get_rejects_an_unknown_id(self):
         status, body = self.request("/api/result?name=proj&id=UNKNOWN")

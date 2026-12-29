@@ -1,0 +1,36 @@
+# Independent review report — GH-447
+
+**Summary:** The installer now checks the caller's original `PATH` for the launcher directory and, when it is absent, prints the shell-quoted absolute launcher path plus a PATH hint instead of the failing bare `vibe ui` advice. All three acceptance criteria are implemented and covered by real assertions, including copy-paste shell execution. No Critical, High, or Medium findings; two non-blocking documentation suggestions.
+
+**Finding counts:** Critical 0 · High 0 · Medium 0 · Minor 2
+
+## Acceptance criteria
+
+| # | Criterion | Status | Implementation location | Verification evidence |
+|---|---|---|---|---|
+| 1 | On Linux without `~/.local/bin` in `PATH`, `bash install-vibe.sh --no-start` no longer prints a misleading failing bare `vibe ui` | PASS | `scripts/setup-vibe.py:2455-2457` (`caller_path` snapshot before `_prepend_user_bin` mutates `environ`), `:1200-1208` (`_path_contains_directory`: exact comparison of `abspath(expanduser(...))` entries, no substring match), `:3031-3046` (POSIX + launcher branch), `:359-367`/`:612-620` (`next_steps_launcher`, `path_hint` DE/EN); `install-vibe.sh:10-12` forwards `--no-start` unchanged | `tests/unit/test_setup_vibe.py:1554-1582` (DE) and `:1584-1607` (EN) assert no bare `"vibe list \| vibe doctor \| vibe ui"` line and assert PATH hint; `:1688-1713` proves the snapshot is taken before user-local npm install mutates `environ` (asserts `self.last_environ["PATH"]` starts with `<home>/.local/bin` yet output still uses the absolute path). Tester-supplied red phase: 3 tests failed on the old bare-line behavior; final supplied run `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.unit.test_setup_vibe` → Ran 179 tests OK (exit 0). |
+| 2 | Printed start command works by copy-paste in the same shell | PASS | `scripts/setup-vibe.py:3037` uses `shlex.quote(str(launcher["path"]))` for `list`, `doctor` and `ui`; `install_launcher` (`:2159-2178`) guarantees the symlink exists; no shell profile is written anywhere in setup-vibe.py | `tests/unit/test_setup_vibe.py:1541-1552` (`_run_copied_next_steps`) executes the emitted line verbatim with `shell=True, executable="/bin/sh"` and `PATH="/usr/bin:/bin"` (no `~/.local/bin`), asserting exit 0; called by the DE test (`:1581`), EN test (`:1606`), and the spaces-in-HOME test (`:1632`), which additionally checks quoting against `shlex.quote`/double quotes. `:1573-1576` asserts `~/.profile` and `~/.bashrc` are not created. |
+| 3 | Automated test checks both cases: `~/.local/bin` in `PATH` vs. not in `PATH` | PASS | Both branches in `scripts/setup-vibe.py:3031-3046` | In-PATH case: `tests/unit/test_setup_vibe.py:1635-1651` (`test_next_steps_keep_bare_commands_when_local_bin_in_path`) asserts exact bare line and absence of `export PATH=` / `pip install --user`. Not-in-PATH case: six tests at `:1554-1633`, `:1653-1669` (Windows unchanged), `:1671-1686` (`--no-launcher` unchanged), `:1688-1713` (caller-PATH guard). Test-file diff is purely additive (209 insertions, 0 deletions); no existing assertion weakened. |
+
+### Additional ticket and project requirements
+
+- **PATH detection / quoting / edge cases:** `_path_contains_directory` normalizes both the candidate and each PATH entry with `expanduser` + `abspath`, so `~`, trailing slashes and `.`/`..` segments are handled and substring lookalikes (e.g. `.local/bin2`) do not match. Symlinked PATH aliases are not resolved, which is conservative: the emitted absolute command still works. `shlex.quote` protects spaces and shell metacharacters in both the launcher path and the `export PATH={quoted}:"$PATH"` hint (POSIX only; Windows branch excluded).
+- **`pip install --user` PATH warning:** There is no `pip install` in `install-vibe.sh` or `setup-vibe.py` — `pip install --user` occurs only as a user-run command in systemcheck guides (`data/guides/packages.*.json`). The emitted `path_hint` DE/EN explicitly states that the same PATH guidance applies to commands `pip install --user` places in `~/.local/bin`, and `docs/INSTALLATION.md:59,132` repeats it. Adequate for this repository.
+- **Living docs & manifest:** `docs/INSTALLATION.md:59,132`, `docs/features/current/install-release.md:51-61,147`, `docs/features/README.md:186`, and new `docs/features/GH-447.md` describe the behavior and decision accurately. `docs/import-manifest.json:2-18` adds the GH-447 work-package entry listing all seven changed/new files; `:3978-3980` updates `bytes` (129889) and `sha256` for `scripts/setup-vibe.py`. Supplied `bash scripts/verify.sh quick` → exit 0 green ("OK: 141 Dateien stimmen mit docs/import-manifest.json überein.", syntax OK, no secrets). No unrelated changes or secrets observed in the diff.
+
+## Findings
+
+### Required fixes
+None.
+
+### Optional suggestions (Minor, non-blocking)
+
+1. **Minor — `docs/features/GH-447.md:63-71` — stale verification section.** It states "`177 Tests OK`", "`bash scripts/verify.sh quick` wurde in diesem Arbeitspaket nicht ausgeführt" and "`docs/import-manifest.json` wird vom Orchestrator aktualisiert", and lists only 3 red tests. The final change set has 179 tests, a green `verify.sh quick`, a completed GH-447 manifest entry, and a fourth added guard test. *Consequence:* a future maintainer reading the ticket record sees verification claims that contradict the delivered state (same class of issue previously rated Minor in `docs/reviews/GH-47-review-1.md:19`). *Recommended correction:* update the verification section to the final observed results (179 tests OK, `verify.sh quick` green, manifest updated in the package) and include the caller-PATH guard test.
+2. **Minor — `docs/features/GH-447.md:1-77` — feature documentation language.** The new record is written in German, whereas `AGENTS.md` requires living feature documentation in English and recent records (`docs/features/GH-411.md`, `GH-410.md`, `GH-409.md`) follow that convention. *Consequence:* inconsistent language in `docs/features/`. *Recommended correction:* translate the record to English (or have the orchestrator correct wording without changing meaning).
+
+## Reviewed change set and verification limits
+
+- **Revision:** HEAD `28e6d81` (starting commit); complete uncommitted working tree inspected: 6 modified tracked files (`scripts/setup-vibe.py`, `tests/unit/test_setup_vibe.py`, `docs/INSTALLATION.md`, `docs/features/current/install-release.md`, `docs/features/README.md`, `docs/import-manifest.json`) plus 1 untracked new file (`docs/features/GH-447.md`). Verified with `git status --short`, `git diff`, `git log --oneline -3`, and full reads of the diff regions and new file.
+- **Checks:** The reported results (`179 tests OK`, `python3 scripts/check-syntax.py` OK, `bash scripts/verify.sh quick` exit 0) are **supplied evidence**, not independently executed by this reviewer. Shell access in this session was restricted to a subset of Git commands, so no tests, verification scripts, or SHA-256 recomputations were run; the manifest hash/byte correctness rests on the supplied green `verify.sh quick` output and structural inspection of the manifest entry. No red-phase logs were supplied for the later-added guard test (the three originally red tests were documented by the tester).
+
+Verdict: PASS

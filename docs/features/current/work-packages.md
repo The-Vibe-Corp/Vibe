@@ -98,7 +98,47 @@ dependency chains remain intact while its store ticket is still open.
   (`in-progress`) tickets stay in the order but are immovable anchors; a
   dedicated running badge marks them in both the board and the strip.
 - A package is only selected when all known dependencies are `done`.
+- `priority_view()` includes `closed_pending`, read from
+  `<project>/.vibe/tmp/closed-pending.json` (an unreadable or missing file
+  yields `[]`). `finish_closed_package` appends each closed package ID without
+  duplicates, and `select_item` removes only a reselected package's ID; the
+  overview uses this marker to label a not-yet-done package as closed.
+  Stale marker IDs (missing from the ticket store or already `done`) are
+  filtered out of the view, and marker writes are best-effort so an
+  unwritable file does not abort closing or selection.
 - `github_deletions` records issue numbers to close on the next GitHub sync.
+
+## Result card
+
+- **Acceptance criteria:** `parse_criteria()` reads items from a heading named
+  `Akzeptanzkriterien` or `Acceptance criteria` on any Markdown level; the
+  section ends at the next heading of the same or a higher level and accepts
+  bullet, numbered, and checkbox entries (checkbox state `True`/`False`,
+  plain entries `None`). When the description has no such heading, a fallback
+  scans the whole description for existing checkbox list lines (`- [ ]`,
+  `- [x]`, `* [ ]`, and variants) and reports them with `checked` `True` or
+  `False`; simple bullet and numbered lines without a checkbox are ignored,
+  and empty checkbox texts are dropped (`GH-449`).
+- **Changes block:** the commit count is shown only when it is known and the
+  file count is reported separately, so a missing commit count no longer puts
+  an "unknown" line next to known file data; the block shows a single
+  "unknown" only when both counts are absent. A proof commit (`source` =
+  `commit`, exactly one recorded commit in the project repository) counts as
+  one commit (`GH-449`).
+- **Pull request:** when a PR URL is stored, the card links to it. Otherwise it
+  shows "unknown" when GitHub is configured for the project (active
+  `project.env` GitHub settings or a GitHub git remote), and "not configured
+  (local merge)" when no GitHub configuration or remote exists (`GH-449`).
+- **Agent hint:** the note "Ein fertiger Agent bedeutet noch nicht, dass die
+  Änderung übernommen ist." appears only when `has_run` is true — that is,
+  when a session, commit/test/PR evidence, worktree entry, or observed session
+  registry entry exists for the ticket. Ready/open tickets without a run do
+  not show it (`GH-449`).
+- **Setup work-package form:** the Finish-step work-package form stores the
+  description canonically with the heading `## Akzeptanzkriterien` and
+  `- [ ]` criteria lines, so the criteria parser finds the section directly;
+  the checkbox fallback remains for existing tickets without that heading
+  (`GH-449`).
 
 ## Discrepancy note
 
@@ -163,3 +203,6 @@ current.
 - [GH-133](../GH-133.md) — running badge and lock, synchronized board/strip order, no draft priority
 - [GH-160](../GH-160.md) — draft cards draggable and reorderable without priority labels
 - [GH-405](../GH-405.md) — dependency display, blocked badge, and dependency editing in ticket forms
+- [GH-421](../GH-421.md) — a failed final verification blocks the integrated
+  package ticket instead of leaving it in progress
+- [GH-449](../GH-449.md) — result card criteria fallback, change counts, PR states, and run hint
