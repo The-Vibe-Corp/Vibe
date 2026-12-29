@@ -157,6 +157,7 @@ def write_project_env_text(**gates):
         "REVIEWER=code-reviewer",
         'VERIFY_PACKAGE="true"',
         'VERIFY_FULL="true"',
+        'VERIFY_TESTS="tests"',
     ]
     for key in ("retries", "repair_rounds", "assist_rounds", "packages",
                 "override"):
@@ -746,6 +747,7 @@ class RunnerFixture(unittest.TestCase):
         for key in (
             "AGENT", "MAX_PACKAGES", "MAX_RETRIES", "REPAIR_ROUNDS",
             "ASSIST_ROUNDS", "GATE_OVERRIDE", "VERIFY_FULL", "VERIFY_PACKAGE",
+            "VERIFY_TESTS",
             "TYPE",
         ):
             env.pop(key, None)

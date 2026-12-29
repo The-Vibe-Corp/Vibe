@@ -310,6 +310,10 @@ class AP22WorkBrowserTest(unittest.TestCase):
 
 
 class BoardTest(AP22WorkBrowserTest):
+    def tearDown(self):
+        (self.log_dir / "sessions.json").unlink(missing_ok=True)
+        super().tearDown()
+
     def test_columns_and_tickets_follow_the_fixture_states(self):
         """Vorbedingung: Fixtures in allen Zuständen (GH-48-Ticketspeicher).
 
@@ -420,6 +424,116 @@ class BoardTest(AP22WorkBrowserTest):
         self.assertEqual(
             0, board.locator("article[data-nv-ticket='AP-104']").count(),
             "Ein erledigtes Ticket liegt wider Erwarten im Board")
+        self.assert_clean_page()
+
+    def _seed_ticket_resume(self):
+        """Blockierte Karte AP2 mit gespeicherter Session + Dialog-Stubs.
+
+        Liefert (Session, Aufzeichnungen der Start-POSTs). Die Vorschau
+        meldet das Kartenpaket selbst als resume-Ziel; der Start-POST wird
+        abgefangen, damit kein echter Lauf entsteht."""
+        session = "ses_work_resume_4711"
+        self.write_store([
+            ticket("AP2", "Blockiert mit Sitzung", state="blocked",
+                   sessions=[session]),
+        ])
+        now = int(time.time())
+        (self.log_dir / "sessions.json").write_text(
+            json.dumps({"limit": 5, "sessions": [{
+                "session": session,
+                "project": os.path.realpath(str(self.project)),
+                "name": PROJECT, "run_id": "", "agent": "tester",
+                "harness": "opencode", "package_id": "AP2",
+                "first_seen": now - 120, "last_seen": now - 60,
+                "state": "stopped",
+            }]}, ensure_ascii=False, indent=1) + "\n",
+            encoding="utf-8")
+        self.post_language("de")
+        self.page.route(
+            "**/api/continue-preview*",
+            lambda route: route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps({
+                    "ok": True, "mode": "resume", "session": session,
+                    "package": {"id": "AP2",
+                                "title": "Blockiert mit Sitzung"},
+                    "session_package": {
+                        "id": "AP2", "title": "Blockiert mit Sitzung"},
+                    "message": ""}, ensure_ascii=False)))
+        records = []
+
+        def handler(route):
+            if route.request.method != "POST":
+                route.continue_()
+                return
+            records.append(json.loads(route.request.post_data or "{}"))
+            route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps({"ok": True, "message": "WORK-START-OK-4711"}))
+
+        self.page.route("**/api/sessions", handler)
+        return session, records
+
+    def _open_ticket_resume_dialog(self):
+        button = self.card("AP2").locator(
+            "button[data-nv-action='ticket-resume']").first
+        button.wait_for(state="visible", timeout=20000)
+        self.assertFalse(
+            button.is_disabled(),
+            "Der Resume-Knopf der blockierten Karte ist deaktiviert")
+        button.click()
+        dialog = self.page.locator("[data-nv-resume-dialog]").first
+        dialog.wait_for(state="visible", timeout=20000)
+        return dialog
+
+    def test_ticket_resume_cancel_sends_no_post(self):
+        """Klick auf ``ticket-resume`` einer Karte mit Session öffnet den
+        Bestätigungsdialog mit Zielpaket und Session; Abbruch sendet
+        nichts und lässt die Karte unverändert."""
+        session, records = self._seed_ticket_resume()
+        self.open_work()
+        dialog = self._open_ticket_resume_dialog()
+        target = dialog.locator("[data-nv-resume-target]").first
+        self.assertIn("AP2", target.inner_text())
+        self.assertIn("Blockiert mit Sitzung", target.inner_text())
+        self.assertIn(
+            session,
+            dialog.locator("[data-nv-resume-mode]").first.inner_text())
+        self.assertEqual([], records)
+        dialog.locator("[data-nv-resume-instruction]").first.fill(
+            "Bitte nicht senden")
+        dialog.locator("button[data-nv-action='resume-cancel']").first.click()
+        self.wait_until(
+            lambda: self.page.locator("[data-nv-resume-dialog]").count() == 0
+            or not self.page.locator(
+                "[data-nv-resume-dialog]").first.is_visible(),
+            message="Der Dialog bleibt nach Abbruch sichtbar")
+        self.assertEqual([], records, "Abbruch hat einen Start gesendet")
+        self.assertTrue(self.card("AP2").is_visible())
+        self.assert_clean_page()
+
+    def test_ticket_resume_confirm_sends_trimmed_instruction(self):
+        """Erst die Bestätigung sendet denselben Endpunkt wie bisher
+        (``/api/sessions`` continue) mit voller Session und getrimmter
+        Anschluss-Anweisung."""
+        session, records = self._seed_ticket_resume()
+        self.open_work()
+        dialog = self._open_ticket_resume_dialog()
+        self.assertEqual([], records)
+        dialog.locator("[data-nv-resume-instruction]").first.fill(
+            "  Ticket gezielt weiterführen  ")
+        dialog.locator(
+            "button[data-nv-action='resume-confirm']").first.click()
+        self.wait_until(
+            lambda: len(records) == 1,
+            timeout=20,
+            message="Die Bestätigung sendet keinen Start: " + repr(records))
+        self.assertEqual(PROJECT, records[0].get("name"), records)
+        self.assertEqual("continue", records[0].get("action"), records)
+        self.assertEqual(session, records[0].get("session"), records)
+        self.assertEqual(
+            "Ticket gezielt weiterführen",
+            records[0].get("instruction"), records)
         self.assert_clean_page()
 
 
@@ -1378,6 +1492,68 @@ class PrioritizationRulesTest(AP22WorkBrowserTest):
             self.assertEqual(
                 0, card.locator(selector).count(),
                 "Die Karte bietet nach dem Laufstart noch " + selector + " an")
+        self.assert_no_document_reload()
+        self.assert_clean_page()
+
+    def test_run_state_change_without_running_toggle_rerenders_the_work_view(self):
+        """Ein Zustandswechsel failed → finished löst trotz running=false neu aus.
+
+        Vorbedingung: AP1 steht als ``in-progress`` im Store, der Lauf ist
+        nicht aktiv und ``/api/run-state`` meldet ``state: failed``. Aktion:
+        Der Laufzustand wechselt auf ``finished`` (``running`` bleibt false);
+        gleichzeitig setzt der Läufer AP1 im Store auf ``open``. Erwartung:
+        Die Arbeitsansicht rendert neu: AP1 trägt kein Läufer-Badge mehr und
+        steht in der Ready-Spalte; das Dokument wird nicht vollständig neu
+        geladen. Fehlerfall: Die Karte bleibt bis zu einem manuellen Reload
+        als Läufer stehen.
+        """
+        status = {"running": False, "state": "failed"}
+        self.page.route(
+            "**/api/run-state*",
+            lambda route: route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps({"running": status["running"],
+                                 "state": status["state"],
+                                 "pause_after": False})))
+        self.write_store([
+            ticket("AP1", "Vom Fehlschlag betroffen", state="in-progress"),
+            ticket("AP2", "Bleibt bereit"),
+        ])
+        self.open_work()
+        self.page.locator("div[data-nv-board]").first.wait_for(
+            state="visible", timeout=20000)
+        card = self.card("AP1")
+        self.assertEqual(
+            1, card.locator("[data-nv-running-badge]").count(),
+            "Vorbedingung: AP1 steht nicht als Läufer-Karte im Board")
+        self.assertEqual(
+            1, self.page.locator(
+                "article[data-nv-col='running'] "
+                "article[data-nv-ticket='AP1']").count(),
+            "Vorbedingung: AP1 steht anfangs nicht in der Läufer-Spalte")
+        self.set_sync_marker()
+
+        status["state"] = "finished"
+        self.write_store([
+            ticket("AP1", "Vom Fehlschlag betroffen", state="open"),
+            ticket("AP2", "Bleibt bereit"),
+        ])
+        self.assertEqual("open", self.records()["AP1"]["state"],
+                         "Der externe Zustandswechsel wurde nicht in den "
+                         "Store geschrieben")
+
+        self.wait_until(
+            lambda: self.card("AP1").locator(
+                "[data-nv-running-badge]").count() == 0,
+            timeout=18,
+            message=("Die Karte blieb nach dem Laufzustandswechsel "
+                     "failed→finished mit Läufer-Badge stehen — die Ansicht "
+                     "wurde trotz running=false nicht neu gerendert"))
+        self.assertEqual(
+            1, self.page.locator(
+                "article[data-nv-col='ready'] "
+                "article[data-nv-ticket='AP1']").count(),
+            "AP1 steht nach dem Zustandswechsel nicht in der Ready-Spalte")
         self.assert_no_document_reload()
         self.assert_clean_page()
 

@@ -140,6 +140,7 @@ var NV_OUTPUT = {
   timer: null,
   stream: null,
   keyHandler: null,
+  langHandler: null,
   heroStop: null,
   stamp: 0
 };
@@ -153,6 +154,10 @@ function nvOutCleanup() {
   if (NV_OUTPUT.keyHandler) {
     document.removeEventListener('keydown', NV_OUTPUT.keyHandler);
     NV_OUTPUT.keyHandler = null;
+  }
+  if (NV_OUTPUT.langHandler) {
+    window.removeEventListener('vibe:langchange', NV_OUTPUT.langHandler);
+    NV_OUTPUT.langHandler = null;
   }
   /* Der Held der Projektansicht trägt denselben Stop-Hook. Solange die
      Ausgabe aktiv ist, gehört der Hook dem Stop-Knopf der Ausgabe; der
@@ -200,10 +205,13 @@ NV.output = {
 
     var running = false;
     var runState = '';
+    var runErrorClass = '';
     var isPi = false;
     var mainText = '';
     var focusTarget = '';
     var mainSession = '';
+    var continuePreview = null;
+    var continuePreviewSession = '';
     var mainModel = '';
     var mainAgent = '';
     var cards = {};
@@ -288,7 +296,7 @@ NV.output = {
       'data-nv-action': 'continue', title: tr('Keine Sitzung – Fortsetzen nicht möglich.')},
       tr('Fortsetzen'));
     var continueHint = el('small', {class: 'nv-muted', 'data-nv-continue-hint': ''},
-      tr('Sendet ‚weiter‘ an die laufende Sitzung'));
+      tr('Startet einen neuen Lauf – mit Bestätigungsdialog und optionaler Anweisung.'));
     var continueWrap = el('div', {class: 'nv-out-continue'},
       continueButton, continueHint);
     var stopButton = el('button', {class: 'nv-btn nv-danger', type: 'button',
@@ -427,7 +435,7 @@ NV.output = {
         stateKey = 'stopped';
       }
       var active = running || stateKey === 'running' || stateKey === 'starting';
-      var label = tr(window.NV_EVAL_STATE_LABELS[stateKey]
+      var label = tr(window.NV.runStateLabel(stateKey, runErrorClass)
         || window.NV_EVAL_STATE_LABELS.stopped);
       mainState.setAttribute('data-state', active ? 'running' : 'stopped');
       setTx(mainState, label);
@@ -444,15 +452,84 @@ NV.output = {
       mainSessionCode.title = mainSession || '';
     }
 
+    /* GH-450: Die Haupt-Fortsetzen-Aktion nutzt ``POST /api/continue`` und
+       startet die erfasste Session aus dem Projektzustand. Die Vorschau muss
+       deshalb dieselbe Auswahl ohne ``session``-Parameter prüfen.
+       Vorschau-Cache: Schlüssel ist die Hauptsession im gestoppten Zustand.
+       Er wird invalidiert, sobald ein Lauf aktiv ist oder die Session wechselt,
+       damit nach einem abgeschlossenen Lauf frisch abgefragt wird. */
+    function requestContinuePreview() {
+      if (!mainSession || running) {
+        continuePreview = null;
+        continuePreviewSession = '';
+        return;
+      }
+      if (continuePreviewSession === mainSession) return;
+      continuePreviewSession = mainSession;
+      continuePreview = null;
+      var requested = mainSession;
+      api('/api/continue-preview?name=' + encodeURIComponent(name))
+        .then(function (data) {
+          if (!alive() || mainSession !== requested || running
+              || continuePreviewSession !== requested) return;
+          continuePreview = data || null;
+          syncContinue();
+        }).catch(function () { /* neutraler Fallback bleibt stehen */ });
+    }
+
     function syncContinue() {
       var hasSession = !!mainSession;
+      requestContinuePreview();
+      var activeRun = running || runState === 'running' || runState === 'starting';
       continueButton.disabled = !hasSession;
-      continueButton.title = hasSession
-        ? tr('Sitzung') + ': ' + mainSession
-        : tr('Keine Sitzung – Fortsetzen nicht möglich.');
-      setTx(continueHint, hasSession
-        ? tr('Sendet ‚weiter‘ an die laufende Sitzung')
-        : tr('Ohne Sitzung kann der Lauf nicht fortgesetzt werden.'));
+      /* GH-412: Der Titel wird für den statischen No-Session-Zustand
+         markiert geschrieben (setAttrTx); dynamische Titel werden bei
+         jedem syncContinue neu zusammengesetzt und vom Retranslate
+         ausgenommen, damit kein veralteter Schlüssel stehen bleibt. */
+      if (!hasSession) {
+        setTx(continueButton, tr('Fortsetzen'));
+        setAttrTx(continueButton, 'title', 'Keine Sitzung – Fortsetzen nicht möglich.');
+        setTx(continueHint,
+          tr('Ohne Sitzung kann der Lauf nicht fortgesetzt werden.'));
+        return;
+      }
+      var preview = continuePreviewSession === mainSession
+        ? continuePreview : null;
+      var ok = !!(preview && preview.ok !== false
+        && String(preview.mode || '') !== 'none');
+      var mode = ok ? String(preview.mode || '') : '';
+      var target = ok && preview.package ? preview.package : null;
+      var targetLabel = window.NV && NV.resumeTargetText
+        ? NV.resumeTargetText(target) : '';
+      var sessionTitle = tr('Sitzung') + ': ' + mainSession;
+      if (continueButton.__i18nAttrs) delete continueButton.__i18nAttrs.title;
+      if (mode === 'new') {
+        setTx(continueButton, tr('Nächstes Paket starten'));
+        continueButton.title = String(tr('Nächstes Paket starten')
+          + (targetLabel ? ' · ' + targetLabel : '')
+          + ' · ' + tr('Neue Sitzung') + ' · ' + sessionTitle);
+        setTx(continueHint,
+          tr('Startet ein neues Paket in einer neuen Sitzung – mit Bestätigungsdialog und optionaler Anweisung.'));
+      } else if (mode === 'resume') {
+        setTx(continueButton, tr('Sitzung fortsetzen'));
+        continueButton.title = String(tr('Sitzung fortsetzen')
+          + (targetLabel ? ' · ' + targetLabel : '')
+          + ' · ' + sessionTitle);
+        setTx(continueHint,
+          tr('Setzt die bestehende Sitzung – mit Bestätigungsdialog und optionaler Anweisung – fort.'));
+      } else if (ok || !preview) {
+        setTx(continueButton, tr('Fortsetzen'));
+        continueButton.title = String(sessionTitle);
+        setTx(continueHint, activeRun
+          ? tr('Sendet ‚weiter‘ an die laufende Sitzung')
+          : tr('Startet einen neuen Lauf – mit Bestätigungsdialog und optionaler Anweisung.'));
+      } else {
+        setTx(continueButton, tr('Fortsetzen'));
+        var refusal = String((preview && preview.message) || '').trim();
+        if (!refusal) refusal = tr('Fortsetzen derzeit nicht möglich.');
+        continueButton.title = String(sessionTitle + ' · ' + refusal);
+        setTx(continueHint, refusal);
+      }
     }
 
     function syncControls() {
@@ -472,6 +549,7 @@ NV.output = {
         if (!alive()) return;
         running = !!(data && data.running);
         runState = String((data && data.state) || '');
+        runErrorClass = String((data && data.error_class) || '');
         syncMainMeta();
         syncControls();
         if (lastRunning !== running) {
@@ -671,7 +749,7 @@ NV.output = {
     }
 
     /* ---------- Resume beendeter Läufe: mit Kontext, nicht nackt ---------- */
-    function renderResume(sessions) {
+    function renderResume(sessions, resumeSupported) {
       var usable = (sessions || []).filter(function (row) {
         return row && (row.session || row.id);
       });
@@ -686,24 +764,66 @@ NV.output = {
           tr('Diese Sitzungen sind beendet. Wähle eine Sitzung, um sie fortzusetzen.')));
       usable.forEach(function (row) {
         var session = String(row.session || row.id || '');
-        var pkg = String(row.package_id || row.package || '');
+        var mode = String(row.resume_mode || '');
+        var unavailable = resumeSupported === false || mode === 'unavailable';
+        var target = row.target_package || null;
+        var targetLabel = window.NV && NV.resumeTargetText
+          ? NV.resumeTargetText(target) : '';
+        var pkg = String(row.package_id || row.package || '')
+          || String(target && target.id || '');
         var context = (pkg ? tr('Paket') + ': ' + pkg + ' · ' : '') + tr('Sitzung') + ': ' + session;
+        var label = unavailable ? tr('Fortsetzen')
+          : mode === 'resume' ? tr('Sitzung fortsetzen')
+          : mode === 'new' ? tr('Nächstes Paket starten') : tr('Fortsetzen');
+        var explanation = unavailable
+          ? tr('Fortsetzen ist mit dem gewählten Harness nicht möglich (z. B. Pi im Print-Modus).')
+          : mode === 'resume'
+            ? tr('Setzt die bestehende Sitzung auf dem Zielpaket fort.')
+            : mode === 'new'
+              ? tr('Startet eine neue Sitzung für das Zielpaket.')
+              : mode === 'none'
+                ? tr('Kein offenes Arbeitspaket zum Fortsetzen.')
+                : tr('Setzt diese Sitzung fort.');
+        var title;
+        if (unavailable) {
+          title = String(tr('Fortsetzen ist mit dem gewählten Harness nicht möglich (z. B. Pi im Print-Modus).'));
+        } else if (mode === 'resume') {
+          title = context + ' — ' + tr('Sitzung fortsetzen')
+            + (targetLabel ? ' · ' + targetLabel : '');
+        } else if (mode === 'new') {
+          title = tr('Nächstes Paket starten') + ' · ' + tr('Neue Sitzung')
+            + (targetLabel ? ' · ' + targetLabel : '') + ' · ' + context;
+        } else if (mode === 'none') {
+          title = String(tr('Kein offenes Arbeitspaket zum Fortsetzen'));
+        } else {
+          title = context + ' — ' + tr('Setzt diese Sitzung fort.');
+        }
         var button = el('button', {class: 'nv-btn', type: 'button',
           'data-nv-action': 'session-resume', 'data-nv-session': session,
-          title: context + ' — ' + tr('Setzt diese Sitzung fort.')}, tr('Fortsetzen'));
-        button.addEventListener('click', async function () {
-          try {
-            var result = await api('/api/sessions', {action: 'continue', session: session});
-            if (!alive()) return;
-            toast(bt(result && result.message)
-              || (result && result.ok ? tr('Sitzung fortgesetzt.') : tr('Sitzung nicht fortgesetzt.')));
-            loadSessions();
-            pollState();
-          } catch (error) {
-            if (!alive()) return;
-            toast(tr('Sitzung nicht fortgesetzt: ')
-              + String(error && error.message || error));
-          }
+          title: title}, label);
+        if (unavailable || mode === 'none') button.disabled = true;
+        button.addEventListener('click', function () {
+          if (button.disabled) return;
+          NV.resumeDialog({
+            name: name,
+            session: session,
+            onConfirm: async function (instruction) {
+              try {
+                var body = {name: name, action: 'continue', session: session};
+                if (instruction) body.instruction = instruction;
+                var result = await api('/api/sessions', body);
+                if (!alive()) return;
+                toast(bt(result && result.message)
+                  || (result && result.ok ? tr('Sitzung fortgesetzt.') : tr('Sitzung nicht fortgesetzt.')));
+                loadSessions();
+                pollState();
+              } catch (error) {
+                if (!alive()) return;
+                toast(tr('Sitzung nicht fortgesetzt: ')
+                  + String(error && error.message || error));
+              }
+            }
+          });
         });
         resumeBox.append(el('div', {class: 'nv-out-resume-row',
           style: 'display:flex; flex-wrap:wrap; align-items:center; '
@@ -714,7 +834,7 @@ NV.output = {
             el('small', {class: 'nv-muted'},
               ((row.effective_state_label || row.state_label)
                 ? String(row.effective_state_label || row.state_label) + ' · ' : '')
-              + tr('Setzt diese Sitzung fort.'))),
+              + explanation)),
           button));
       });
       resumeBox.hidden = false;
@@ -723,7 +843,8 @@ NV.output = {
     function loadSessions() {
       api('/api/sessions?name=' + encodeURIComponent(name)).then(function (data) {
         if (!alive()) return;
-        renderResume((data && data.sessions) || []);
+        renderResume((data && data.sessions) || [],
+          data ? data.resume_supported !== false : true);
       }).catch(function () { /* Resume-Block bleibt beim letzten Stand */ });
     }
 
@@ -750,16 +871,23 @@ NV.output = {
       }
     });
 
-    continueButton.addEventListener('click', async function () {
-      if (!mainSession) return;
-      try {
-        var result = await api('/api/continue', {name: name});
-        if (!alive()) return;
-        toast(bt(result && result.message)
-          || (result && result.ok ? tr('Der Lauf wird fortgesetzt.') : tr('Fortsetzen abgelehnt.')));
-      } catch (error) {
-        toast(tr('Fortsetzen nicht gesendet: ') + String(error && error.message || error));
-      }
+    continueButton.addEventListener('click', function () {
+      if (!mainSession || continueButton.disabled) return;
+      NV.resumeDialog({
+        name: name,
+        onConfirm: async function (instruction) {
+          try {
+            var body = {name: name};
+            if (instruction) body.instruction = instruction;
+            var result = await api('/api/continue', body);
+            if (!alive()) return;
+            toast(bt(result && result.message)
+              || (result && result.ok ? tr('Der Lauf wird fortgesetzt.') : tr('Fortsetzen abgelehnt.')));
+          } catch (error) {
+            toast(tr('Fortsetzen nicht gesendet: ') + String(error && error.message || error));
+          }
+        }
+      });
     });
 
     stopButton.addEventListener('click', async function () {
@@ -783,6 +911,10 @@ NV.output = {
     pollAgents();
     loadSessions();
     checkPi();
+    window.addEventListener('vibe:langchange', NV_OUTPUT.langHandler = function () {
+      if (!alive()) return;
+      syncControls();
+    });
     NV_OUTPUT.timer = setInterval(function () { pollState(); pollAgents(); }, 2000);
   }
 };
@@ -845,6 +977,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Anweisung nicht gesendet: ': 'Anweisung nicht gesendet: ',
       'Fortsetzen': 'Fortsetzen',
       'Sendet ‚weiter‘ an die laufende Sitzung': 'Sendet ‚weiter‘ an die laufende Sitzung',
+      'Setzt die Sitzung des letzten Laufs fort und startet einen neuen Lauf': 'Setzt die Sitzung des letzten Laufs fort und startet einen neuen Lauf',
       'Keine Sitzung – Fortsetzen nicht möglich.': 'Keine Sitzung – Fortsetzen nicht möglich.',
       'Ohne Sitzung kann der Lauf nicht fortgesetzt werden.': 'Ohne Sitzung kann der Lauf nicht fortgesetzt werden.',
       'Der Lauf wird fortgesetzt.': 'Der Lauf wird fortgesetzt.',
@@ -869,6 +1002,14 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Sitzung fortgesetzt.': 'Sitzung fortgesetzt.',
       'Sitzung nicht fortgesetzt.': 'Sitzung nicht fortgesetzt.',
       'Sitzung nicht fortgesetzt: ': 'Sitzung nicht fortgesetzt: ',
+      'Setzt die bestehende Sitzung auf dem Zielpaket fort.': 'Setzt die bestehende Sitzung auf dem Zielpaket fort.',
+      'Startet eine neue Sitzung für das Zielpaket.': 'Startet eine neue Sitzung für das Zielpaket.',
+      'Kein offenes Arbeitspaket zum Fortsetzen.': 'Kein offenes Arbeitspaket zum Fortsetzen.',
+      'Startet einen neuen Lauf – mit Bestätigungsdialog und optionaler Anweisung.': 'Startet einen neuen Lauf – mit Bestätigungsdialog und optionaler Anweisung.',
+      'Startet ein neues Paket in einer neuen Sitzung – mit Bestätigungsdialog und optionaler Anweisung.': 'Startet ein neues Paket in einer neuen Sitzung – mit Bestätigungsdialog und optionaler Anweisung.',
+      'Setzt die bestehende Sitzung – mit Bestätigungsdialog und optionaler Anweisung – fort.': 'Setzt die bestehende Sitzung – mit Bestätigungsdialog und optionaler Anweisung – fort.',
+      'Fortsetzen ist mit dem gewählten Harness nicht möglich (z. B. Pi im Print-Modus).': 'Fortsetzen ist mit dem gewählten Harness nicht möglich (z. B. Pi im Print-Modus).',
+      'Fortsetzen derzeit nicht möglich.': 'Fortsetzen derzeit nicht möglich.',
       'wartet': 'wartet'
     },
     en: {
@@ -900,6 +1041,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Anweisung nicht gesendet: ': 'Instruction not sent: ',
       'Fortsetzen': 'Continue',
       'Sendet ‚weiter‘ an die laufende Sitzung': 'Sends “continue” to the running session',
+      'Setzt die Sitzung des letzten Laufs fort und startet einen neuen Lauf': 'Resumes the last run\'s session and starts a new run',
       'Keine Sitzung – Fortsetzen nicht möglich.': 'No session — continuing is not possible.',
       'Ohne Sitzung kann der Lauf nicht fortgesetzt werden.': 'Without a session the run cannot be continued.',
       'Der Lauf wird fortgesetzt.': 'The run is being continued.',
@@ -924,6 +1066,14 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Sitzung fortgesetzt.': 'Session resumed.',
       'Sitzung nicht fortgesetzt.': 'Session not resumed.',
       'Sitzung nicht fortgesetzt: ': 'Session not resumed: ',
+      'Setzt die bestehende Sitzung auf dem Zielpaket fort.': 'Resumes the existing session on the target package.',
+      'Startet eine neue Sitzung für das Zielpaket.': 'Starts a new session for the target package.',
+      'Kein offenes Arbeitspaket zum Fortsetzen.': 'No open work package to resume.',
+      'Startet einen neuen Lauf – mit Bestätigungsdialog und optionaler Anweisung.': 'Starts a new run – with a confirmation dialog and optional instruction.',
+      'Startet ein neues Paket in einer neuen Sitzung – mit Bestätigungsdialog und optionaler Anweisung.': 'Starts a new package in a new session – with a confirmation dialog and optional instruction.',
+      'Setzt die bestehende Sitzung – mit Bestätigungsdialog und optionaler Anweisung – fort.': 'Resumes the existing session – with a confirmation dialog and optional instruction.',
+      'Fortsetzen ist mit dem gewählten Harness nicht möglich (z. B. Pi im Print-Modus).': 'Continuing is not possible with the selected harness (e.g. Pi in print mode).',
+      'Fortsetzen derzeit nicht möglich.': 'Continuing is currently not possible.',
       'wartet': 'waiting'
     }
   });

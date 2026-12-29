@@ -38,6 +38,7 @@ DEFAULT_HARNESS = "opencode"
 SELECTION_FILE = "harness.json"
 SHORT_LIMIT = 200
 VERSION_RE = re.compile(r"\bv?(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.-]+)?\b")
+PINNED_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
 AGENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 FRONTMATTER_RE = re.compile(r"---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|$)", re.S)
 CONTEXT_RE = re.compile(r"^\d+(?:\.\d+)?[KM]?$")
@@ -93,6 +94,19 @@ class HarnessError(ValueError):
 def harness_ids():
     """Stabile Reihenfolge: opencode bleibt der Default, Pi ist die Alternative."""
     return ["opencode", "pi"]
+
+
+def validate_version(version):
+    """Prüft eine exakt anzupinnende Paketversion und gibt sie zurück.
+
+    Zulässig ist nur ``MAJOR.MINOR.PATCH`` mit optionalem ``-``/``+``-Suffix.
+    Alles andere -- etwa ``latest``, ein ``v``-Präfix, Pfadanteile oder
+    Shell-Zusätze -- wird mit :class:`ValueError` abgelehnt, damit keine
+    fremde Zeichenkette in die npm-Spezifikation gelangt.
+    """
+    if not isinstance(version, str) or not PINNED_VERSION_RE.fullmatch(version):
+        raise ValueError("Ungültige Version: " + str(version))
+    return version
 
 
 def definition(name):
@@ -302,20 +316,27 @@ def probe(name=None, state_dir=None, binary=None, runner=None, timeout=10, envir
     return result
 
 
-def setup_plan(name, which=None, npm_prefix=None):
+def setup_plan(name, which=None, npm_prefix=None, version=None):
     """Liefert Einrichtungshinweis und Installationsbefehl als Argumentliste.
 
     ``npm_prefix`` hängt dem Installationsbefehl ``--prefix <Verzeichnis>`` an.
+    ``version`` pinnt die npm-Spezifikation auf ``<paket>@<version>`` und
+    erzeugt auch dann einen Befehl, wenn das Binary bereits installiert ist.
     """
     info = definition(name)
+    if version is not None:
+        validate_version(version)
     which = which or shutil.which
     installed = bool(which(info["binary"]))
     command = []
-    if not installed:
+    if not installed or version is not None:
+        package = info["npm_package"]
+        if version is not None:
+            package += "@" + version
         command = ["npm", "install", "-g"]
         if info["id"] != "opencode":
             command.append("--ignore-scripts")
-        command.append(info["npm_package"])
+        command.append(package)
         if npm_prefix:
             command += ["--prefix", str(npm_prefix)]
     return {
@@ -329,19 +350,27 @@ def setup_plan(name, which=None, npm_prefix=None):
     }
 
 
-def install(name, which=None, runner=None, timeout=300, environ=None, npm_prefix=None):
+def install(
+    name, which=None, runner=None, timeout=300, environ=None, npm_prefix=None, version=None
+):
     """Führt den Registry-Befehl der Installation aus und prüft danach erneut.
 
     Der Befehl kommt nur aus ``setup_plan`` (B18: Aufrufargumente laufen
-    nicht an den Installer). Bereits installiert (``which(binary)`` oder
-    unter ``<HOME>/.local/bin``): kein Befehl, ``already=True``,
-    ``output=""``. Danach prüft ``install`` erneut (``already=False``).
-    ``npm_prefix`` wählt eine nutzerlokale Installation
+    nicht an den Installer). Ohne ``version`` gilt: bereits installiert
+    (``which(binary)`` oder unter ``<HOME>/.local/bin``) bedeutet kein
+    Befehl, ``already=True``, ``output=""``. Mit ``version`` pinnt der Lauf
+    die Spezifikation auf ``<paket>@<version>`` und ersetzt auch eine
+    vorhandene Installation (Downgrade auf die getestete Version). Danach
+    prüft ``install`` erneut (``already=False``). Ungültige Versionen werden
+    vor jedem Prozessaufruf mit :class:`ValueError` abgelehnt. ``npm_prefix``
+    wählt eine nutzerlokale Installation
     (``npm install -g ... --prefix <Verzeichnis>``).
     """
     info = definition(name)
+    if version is not None:
+        validate_version(version)
     which = which or shutil.which
-    if binary_path(name, which=which, environ=environ):
+    if version is None and binary_path(name, which=which, environ=environ):
         return {
             "harness": info["id"],
             "code": 0,
@@ -349,7 +378,7 @@ def install(name, which=None, runner=None, timeout=300, environ=None, npm_prefix
             "already": True,
             "probe": probe(name, runner=runner, environ=environ),
         }
-    plan = setup_plan(name, which=which, npm_prefix=npm_prefix)
+    plan = setup_plan(name, which=which, npm_prefix=npm_prefix, version=version)
     code, output = _run(runner, plan["install_command"], timeout, environ=environ)
     return {
         "harness": info["id"],
@@ -363,10 +392,11 @@ def install(name, which=None, runner=None, timeout=300, environ=None, npm_prefix
 LOCAL_PREFIX = os.path.join("~", ".local")
 
 
-def install_local(name, which=None, runner=None, timeout=300, environ=None):
+def install_local(name, which=None, runner=None, timeout=300, environ=None, version=None):
     """Installiert einen Harness nutzerlokal unter ``~/.local``.
 
     Das Präfix ist fest vorgegeben; Aufrufer übergeben keinen Pfad.
+    ``version`` pinnt die npm-Spezifikation wie bei :func:`install`.
     """
     return install(
         name,
@@ -375,6 +405,7 @@ def install_local(name, which=None, runner=None, timeout=300, environ=None):
         timeout=timeout,
         environ=environ,
         npm_prefix=os.path.expanduser(LOCAL_PREFIX),
+        version=version,
     )
 
 

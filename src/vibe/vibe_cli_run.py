@@ -5,6 +5,7 @@ Bausteine, die ``vibe_cli.cmd_run`` für den tmux-Aufruf und die Ausgabe
 verwendet.
 """
 
+import base64
 import re
 import shlex
 from dataclasses import dataclass
@@ -13,6 +14,7 @@ from vibe.output import col
 from vibe.vibe_tmux import child_exports
 
 RESUME_ID_RE = re.compile(r"[A-Za-z0-9_-]+")
+INSTRUCTION_MAX_CHARS = 4000
 RUN_USAGE = "vibe run <projekt> [agent] [--keep-changes]"
 
 
@@ -61,12 +63,32 @@ def validate_resume_ids(continue_session, resume_package):
         raise ValueError("Ungültige Paket-Kennung für die Fortsetzung: " + resume_package)
 
 
+def validate_instruction(instruction):
+    """Prüft und normalisiert die optionale Anschluss-Anweisung.
+
+    ``None`` und reiner Leerraum bedeuten keine Anweisung. Der Text wird
+    um Rand-Leerraum bereinigt und darf höchstens 4000 Zeichen lang sein;
+    ein ungültiger Wert wirft ``ValueError``.
+    """
+    if instruction is None:
+        return ""
+    if not isinstance(instruction, str):
+        raise ValueError("Die Anschluss-Anweisung muss ein Text sein.")
+    text = instruction.strip()
+    if not text:
+        return ""
+    if len(text) > INSTRUCTION_MAX_CHARS:
+        raise ValueError(f"Die Anschluss-Anweisung ist länger als {INSTRUCTION_MAX_CHARS} Zeichen.")
+    return text
+
+
 def runner_inner(
     keep_changes,
     continue_session,
     resume_package,
     resume_worktree,
     resume_branch,
+    instruction=None,
 ):
     """Bildet den Innenteil des Läuferbefehls für ``bash -lc``."""
     keep_export = " export VIBE_KEEP_CHANGES=1;" if keep_changes else ""
@@ -87,12 +109,17 @@ def runner_inner(
         resume_export += " export VIBE_RESUME_PACKAGE=" + resume_package + ";"
     if resume_branch:
         resume_export += " export VIBE_RESUME_BRANCH=" + shlex.quote(resume_branch) + ";"
+    instruction_export = ""
+    if instruction:
+        encoded = base64.b64encode(instruction.encode("utf-8")).decode("ascii")
+        instruction_export = " export VIBE_INSTRUCTION_B64=" + encoded + ";"
     return (
         "source ~/.bashrc; "
         + child_exports()
         + keep_export
         + continue_export
         + resume_export
+        + instruction_export
         + ' export VIBE_PREFLIGHT_ASSIST=1 VIBE_LOGNAME="$1" VIBE_RUN_ID="$2" '
         + 'VIBE_SESSION="$3" VIBE_MODEL="$7"; bash "$4" "$5" "$6" "$7"'
     )
@@ -122,9 +149,15 @@ def render_already_running(name):
     return "Läuft bereits. vibe attach " + name
 
 
-def render_started(run_id, session, agent):
+def render_started(run_id, session, agent, model="", warning=""):
     """Meldung nach erfolgreichem Start des Laufs."""
-    return col("g", f"Gestartet: Lauf {run_id}, tmux-Sitzung {session}, Agent {agent}")
+    text = f"Gestartet: Lauf {run_id}, tmux-Sitzung {session}, Agent {agent}"
+    if model:
+        text += f", Modell {model}"
+    lines = [col("g", text)]
+    if warning:
+        lines.append(col("y", warning))
+    return "\n".join(lines)
 
 
 def render_start_failed(output, stream=None):

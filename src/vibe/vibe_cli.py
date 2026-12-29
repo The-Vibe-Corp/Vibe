@@ -32,6 +32,7 @@ from vibe import (
     vibe_questions,
     vibe_remote,
     vibe_runs,
+    vibe_setup_opencode,
     vibe_storage,
     vibe_ui_config,
 )
@@ -69,6 +70,7 @@ from vibe.vibe_cli_run import (
     render_started,
     render_watch,
     runner_inner,
+    validate_instruction,
     validate_resume_ids,
 )
 from vibe.vibe_cli_usage import (
@@ -172,7 +174,12 @@ def cmd_roots(action=None, path=None):
     print(col("b", "Entwicklungsordner:"))
     pm = project_map()
     for r in roots():
-        n = [k for k, v in pm.items() if os.path.dirname(v) == r]
+        r_real = os.path.realpath(r)
+        n = [
+            k
+            for k, v in pm.items()
+            if os.path.dirname(v) == r or os.path.realpath(v) == r_real
+        ]
         print(f"  {r}  ({len(n)} Projekte{': ' + ', '.join(n) if n else ''})")
     uninit = [k for k in pm if not is_init(k)]
     if uninit:
@@ -734,6 +741,7 @@ def cmd_run(
     resume_package=None,
     resume_worktree=None,
     resume_branch=None,
+    instruction=None,
 ):
     vibe_paths.current()
     out = out or sys.stdout
@@ -743,6 +751,7 @@ def cmd_run(
     # geprüft, damit sie nie als zusätzliches Kommando ausgewertet wird.
     try:
         validate_resume_ids(continue_session, resume_package)
+        instruction = validate_instruction(instruction)
     except ValueError as error:
         sys.exit(str(error))
     if not _run_preflight(name, p, agent, keep_changes, out):
@@ -801,6 +810,7 @@ def cmd_run(
         resume_package,
         resume_worktree,
         resume_branch,
+        instruction=instruction or None,
     )
     rc, output = run(
         tmux_argv(
@@ -831,7 +841,10 @@ def cmd_run(
         registry.finish(run_id, exit_code=None, state="failed")
         print(render_start_failed(output, out), file=out)
         return
-    print(render_started(run_id, session, agent), file=out)
+    print(
+        render_started(run_id, session, agent, model, vibe_setup_opencode.model_warning(model)),
+        file=out,
+    )
     print(render_watch(name), file=out)
 
 

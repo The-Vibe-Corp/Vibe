@@ -76,6 +76,18 @@ def _root_too_broad(p):
     return real in {_real(x) for x in BAD_ROOTS} or real == _real(os.path.expanduser("~"))
 
 
+def _too_broad_error(path):
+    """Erklärt bei ``path_too_broad`` die Ordnerregel und nennt ein Beispiel."""
+    return RootPathError(
+        "path_too_broad",
+        "Pfad zu allgemein, bitte einen Entwicklungsordner wählen: "
+        + path
+        + " (ein Entwicklungsordner enthält Ihre Projektordner als Unterordner; "
+        "Systemordner und das Benutzerverzeichnis selbst sind zu breit). "
+        "Beispiel: /home/user/Projekte",
+    )
+
+
 def _conf_document(paths=None):
     """Liest ``<state>/vibe.json``; eine fehlende oder defekte Datei gilt als leer."""
     paths = paths or vibe_paths.current()
@@ -134,6 +146,17 @@ def _project_rank(path, name):
     return (os.path.islink(path), os.path.basename(os.path.realpath(path)) != name)
 
 
+def _is_project_dir(path):
+    """Wahr, wenn ``path`` selbst ein Repository oder Vibe-Projekt ist."""
+    try:
+        return (
+            os.path.exists(os.path.join(path, ".git"))
+            or os.path.isdir(os.path.join(path, ".vibe"))
+        )
+    except OSError:
+        return False
+
+
 def _project_candidates(root):
     try:
         names = sorted(os.listdir(root))
@@ -146,9 +169,7 @@ def _project_candidates(root):
         try:
             if not os.path.isdir(p):
                 continue
-            if not (
-                os.path.exists(os.path.join(p, ".git")) or os.path.isdir(os.path.join(p, ".vibe"))
-            ):
+            if not _is_project_dir(p):
                 continue
             real = os.path.realpath(p)
         except OSError:
@@ -179,6 +200,14 @@ def project_map():
         return _pm["m"]
     found = {}
     for root in roots():
+        root_name = os.path.basename(os.path.normpath(root))
+        if root_name and _is_project_dir(root):
+            real = os.path.realpath(root)
+            current = found.get(real)
+            if current is None or _project_rank(root, root_name) < _project_rank(
+                current[0], current[1]
+            ):
+                found[real] = (root, root_name, root)
         for name, path, real in _project_candidates(root):
             current = found.get(real)
             if current is None or _project_rank(path, name) < _project_rank(current[0], current[1]):
@@ -565,10 +594,7 @@ def root_add(path):
     p = _root_input(path)
     real = _real(p)
     if _root_too_broad(p):
-        raise RootPathError(
-            "path_too_broad",
-            "Pfad zu allgemein, bitte einen Entwicklungsordner wählen: " + p,
-        )
+        raise _too_broad_error(p)
     if not os.path.isdir(p):
         raise RootPathError("path_not_found", "Ordner existiert nicht: " + p)
     default = default_workspace()
@@ -691,10 +717,7 @@ def make_dir(path):
     """
     p = _root_input(path)
     if _root_too_broad(p):
-        raise RootPathError(
-            "path_too_broad",
-            "Pfad zu allgemein, bitte einen Entwicklungsordner wählen: " + p,
-        )
+        raise _too_broad_error(p)
     if os.path.exists(p):
         if not os.path.isdir(p):
             raise RootPathError("path_not_directory", "Pfad ist kein Ordner: " + p)

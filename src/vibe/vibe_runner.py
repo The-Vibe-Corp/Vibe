@@ -22,6 +22,7 @@ ist das Paket blockiert.
 
 from __future__ import annotations
 
+import base64
 import copy
 import hashlib
 import json
@@ -132,6 +133,7 @@ class RunConfig:
     base_model: str = ""
     base_model_args: tuple[str, ...] = ()
     continue_session: str = ""
+    instruction: str = ""
     resume_package: str = ""
     resume_worktree: str = ""
     state_dir: str = ""
@@ -234,9 +236,13 @@ class RunSummary:
     integration_rc: int = 0
     verify_output: str = ""
     verify_rc: int = 0
+    # GH-421: Abschlussprüfung fehlgeschlagen, Arbeit aber bereits integriert.
+    # Steuert den Abschlussbericht, ohne einen neuen Laufzustand zu erfinden.
+    verify_failed: bool = False
     run_mode: str = ""
 
     continue_pending: str = ""
+    instruction_pending: str = ""
     stream_filter: list[str] = field(default_factory=lambda: ["cat"])
     server_args: list[str] = field(default_factory=lambda: ["--standalone"])
     baseline: str = ""
@@ -1294,6 +1300,7 @@ def select_item(config, summary=None):
         priority=str(data.get("priority") or ""),
         ordered=bool(data.get("ordered")),
     )
+    vibe_packages.remove_closed_pending(config.project, selection.package_id)
     return SelectResult(action="proceed", selected=True, selection=selection)
 
 
@@ -1689,6 +1696,7 @@ def run_agent_in(config, state, summary, directory, prompt, title=None):
                 os.path.join(config.bin_dir, "vibe_keys.py"),
                 "sync",
                 "--reset",
+                "--keep-store",
                 "--state",
                 config.state_dir,
                 "--harness",
@@ -1827,6 +1835,25 @@ def run_agent(config, state, summary):
     if _apply_package_team(config, state) != 0:
         return 2
     _register_model(config, state.model)
+    model = state.model if isinstance(state.model, str) else ""
+    if model:
+        tee(
+            config,
+            "Agent '%s' läuft mit Modell '%s'." % (config.agent, model),
+        )
+        # GH-424: Die Setup-Schicht fehlt in minimalen Testinstallationen und
+        # älteren Ständen; dann entfällt nur die Warnung, die Startzeile bleibt.
+        warning = ""
+        try:
+            from vibe import vibe_setup_opencode  # pylint: disable=import-outside-toplevel
+        except ImportError:  # pragma: no cover - unvollständige Installation
+            vibe_setup_opencode = None
+        if vibe_setup_opencode is not None:
+            warning = vibe_setup_opencode.model_warning(model)
+        if warning:
+            tee(config, warning)
+    else:
+        tee(config, "Agent '%s' läuft." % config.agent)
     return run_agent_in(
         config,
         state,
@@ -2990,6 +3017,7 @@ def finish_closed_package(config, state, summary):
         )
     )
     state.package_done = 1
+    vibe_packages.add_closed_pending(config.project, state.package_id)
     return FinishResult(
         status="finished", pr_url=state.pr_url, verified_squash=state.verified_squash
     )
@@ -3074,21 +3102,31 @@ def report(config, summary):
             open_filtered = (open_filtered + ", " + identifier) if open_filtered else identifier
     open_filtered = open_filtered or "keine"
     lines = ["=== Abschlussbericht ==="]
-    if not summary.closed:
+    def closed_entry_line(prefix, entry):
+        if entry.pr_url:
+            return (
+                "%s%s — Branch %s, Commit %s, Merge-Request %s"
+                % (prefix, entry.package_id, entry.branch, entry.commit, entry.pr_url)
+            )
+        return (
+            "%s%s — Branch %s, Commit %s, Merge-Request: "
+            "keine (GitHub nicht aktiv oder kein origin)"
+            % (prefix, entry.package_id, entry.branch, entry.commit)
+        )
+    if summary.verify_failed:
+        # GH-421: Die Arbeit ist gemergt, nur die Abschlussprüfung fehlt. Die
+        # Erfolgszeile „Geschlossen:“ würde den falschen Zustand behaupten.
+        lines.append(
+            "Prüfung fehlgeschlagen (Exit-Code %s) — Arbeit integriert."
+            % summary.verify_rc
+        )
+        for entry in summary.closed:
+            lines.append(closed_entry_line("Arbeit integriert: ", entry))
+    elif not summary.closed:
         lines.append("Geschlossen: keine")
     else:
         for entry in summary.closed:
-            if entry.pr_url:
-                lines.append(
-                    "Geschlossen: %s — Branch %s, Commit %s, Merge-Request %s"
-                    % (entry.package_id, entry.branch, entry.commit, entry.pr_url)
-                )
-            else:
-                lines.append(
-                    "Geschlossen: %s — Branch %s, Commit %s, Merge-Request: "
-                    "keine (GitHub nicht aktiv oder kein origin)"
-                    % (entry.package_id, entry.branch, entry.commit)
-                )
+            lines.append(closed_entry_line("Geschlossen: ", entry))
     if not summary.blocked:
         lines.append("Blockiert: keine")
     else:
@@ -3259,6 +3297,29 @@ def _sanitize_resume_values():
     return continue_session, resume_package, resume_worktree
 
 
+INSTRUCTION_MAX_CHARS = 4000
+
+
+def _decode_instruction():
+    """Dekodiert die Anschluss-Anweisung sicher aus ``VIBE_INSTRUCTION_B64``.
+
+    Ungültiges Base64 oder ungültiges UTF-8 ergibt eine leere Anweisung;
+    zu lange Texte werden auf die Obergrenze gekürzt.
+    """
+    raw = os.environ.get("VIBE_INSTRUCTION_B64", "")
+    if not raw:
+        return ""
+    try:
+        decoded = base64.b64decode(raw.encode("ascii"), validate=True)
+        text = decoded.decode("utf-8")
+    except (ValueError, UnicodeError):
+        return ""
+    text = text.strip()
+    if len(text) > INSTRUCTION_MAX_CHARS:
+        text = text[:INSTRUCTION_MAX_CHARS]
+    return text
+
+
 def _read_harness_selection(config, state_dir):
     """Liest die Harness-Auswahl; None bedeutet Abbruch."""
     harness = "opencode"
@@ -3416,18 +3477,23 @@ def _resolve_hash_file(config):
     )
 
 
+def _abort_missing_install(config, detail):
+    tee(
+        config,
+        "ABBRUCH: %s fehlt. Installation aktualisieren (Setup --update)." % detail,
+    )
+    return None
+
+
 def _load_settings(argv, config):
     hash_file = _resolve_hash_file(config)
     if not os.path.isfile(config.packages_py):
-        tee(
-            config,
-            "ABBRUCH: %s fehlt. Installation aktualisieren (Setup --update)." % config.packages_py,
-        )
-        return None
+        return _abort_missing_install(config, config.packages_py)
     if (credentials := _validate_agent_and_model(config, argv)) is None:
         return None
     agent, model, model_args = credentials
     continue_session, resume_package, resume_worktree = _sanitize_resume_values()
+    instruction = _decode_instruction()
     state_dir = os.environ.get("VIBE_STATE") or config.install
     harness_selection = _read_harness_selection(config, state_dir)
     if harness_selection is None:
@@ -3435,12 +3501,7 @@ def _load_settings(argv, config):
     harness, harness_cli = harness_selection
     gates = _read_gate_values(config, state_dir)
     if harness == "pi" and not os.path.isfile(harness_cli):
-        tee(
-            config,
-            "ABBRUCH: Harness pi gewählt, aber %s fehlt. Installation "
-            "aktualisieren (Setup --update)." % harness_cli,
-        )
-        return None
+        return _abort_missing_install(config, "Harness pi gewählt, aber %s" % harness_cli)
     limits = _validate_limits(config, gates["gate_packages"], gates["gate_retries"])
     if limits is None:
         return None
@@ -3453,6 +3514,7 @@ def _load_settings(argv, config):
         "base_model": model,
         "base_model_args": tuple(model_args),
         "continue_session": continue_session,
+        "instruction": instruction,
         "resume_package": resume_package,
         "resume_worktree": resume_worktree,
         "state_dir": state_dir,
@@ -3939,8 +4001,10 @@ def _prepare_notes(config, state, summary):
     return PrepareStepResult(ok=True)
 
 
-def _prepare_prompt(config, state):
+def _prepare_prompt(config, state, instruction=None):
     """Baut den Agentenauftrag aus Ticket, Arbeitskopie und Abschlussregeln."""
+    if instruction is None:
+        instruction = config.instruction
 
     state.prompt = (
         "Arbeitspaket %s. Das Ticket liegt als maschinenlesbare Datei "
@@ -3982,6 +4046,8 @@ def _prepare_prompt(config, state):
             config.question_hint,
         )
     )
+    if instruction:
+        state.prompt += "\nAnschluss-Anweisung:\n" + instruction + "\n"
     return PrepareStepResult(ok=True)
 
 
@@ -3995,7 +4061,10 @@ def _package_prepare_phase(config, state, summary):
     if ok:
         ok = _prepare_notes(config, state, summary).ok
     if ok:
-        ok = _prepare_prompt(config, state).ok
+        instruction = summary.instruction_pending
+        ok = _prepare_prompt(config, state, instruction).ok
+        if ok and instruction:
+            summary.instruction_pending = ""
     return PrepareResult(
         action="proceed" if ok else "break",
         remote_mode=remote.remote_mode,
@@ -4136,34 +4205,57 @@ def _package_run_attempts(config, state, summary):
     )
 
 
+def _verify_outcome(
+    config,
+    state,
+    summary,
+    status,
+    test_rc,
+    test_output,
+    gate_rc,
+    gate_output,
+    tampered_file,
+    barrier_note,
+):
+    """Baut das Ergebnis der Paketprüfung aus den Phase-Zwischenständen."""
+    return VerifyResult(
+        status=status,
+        package_ok=state.package_ok,
+        test_rc=test_rc,
+        test_output=test_output,
+        gate_rc=gate_rc,
+        gate_output=gate_output,
+        tampered_file=tampered_file,
+        finding=state.repair_finding,
+        details=state.repair_details,
+        repair_rounds=state.repair_rounds,
+        repair_error=state.repair_error,
+        repair_rc=state.repair_rc,
+        barrier_note=barrier_note,
+        stop=summary.stop,
+        block_reason=summary.block_reason,
+    )
+
+
 def _package_verify_phase(config, state, summary):
     """Führt Pakettests, Abschlussschranke und Reparaturrunden aus."""
 
     language = vibe_packages.ui_language(None, config.state_dir)
-    test_rc = 0
-    test_output = ""
-    gate_rc = 0
-    gate_output = ""
-    tampered_file = ""
-    barrier_note = ""
+    test_rc = gate_rc = 0
+    test_output = gate_output = tampered_file = barrier_note = ""
 
     def result(status):
-        return VerifyResult(
-            status=status,
-            package_ok=state.package_ok,
-            test_rc=test_rc,
-            test_output=test_output,
-            gate_rc=gate_rc,
-            gate_output=gate_output,
-            tampered_file=tampered_file,
-            finding=state.repair_finding,
-            details=state.repair_details,
-            repair_rounds=state.repair_rounds,
-            repair_error=state.repair_error,
-            repair_rc=state.repair_rc,
-            barrier_note=barrier_note,
-            stop=summary.stop,
-            block_reason=summary.block_reason,
+        return _verify_outcome(
+            config,
+            state,
+            summary,
+            status,
+            test_rc,
+            test_output,
+            gate_rc,
+            gate_output,
+            tampered_file,
+            barrier_note,
         )
 
     while True:
@@ -4205,32 +4297,7 @@ def _package_verify_phase(config, state, summary):
     if summary.stop == 1:
         return result("blocked")
     if state.repair_rc == 2:
-        if (
-            _run_logged(
-                config,
-                _python(
-                    config.bin_dir,
-                    config.packages_py,
-                    "mark-blocked",
-                    "--project",
-                    config.project,
-                    "--id",
-                    state.package_id,
-                    "--note",
-                    barrier_note,
-                ),
-            )
-            != 0
-        ):
-            tee(
-                config,
-                "WARNUNG: Blockievermerk für %s konnte nicht "
-                "geschrieben werden; das Paket wird nur in diesem "
-                "Lauf übersprungen." % state.package_id,
-            )
-        summary.skip = summary.skip + "," + state.package_id
-        record_block(summary, state.package_id, barrier_note)
-        tee(config, "BLOCKIERT: %s %s." % (state.package_id, barrier_note))
+        _skip_package_after_repair(config, state, summary, barrier_note)
         return result("skip")
     if state.package_ok != 1:
         if state.repair_error:
@@ -4240,6 +4307,36 @@ def _package_verify_phase(config, state, summary):
         _block_package(config, summary, state.package_id, block_reason_value)
         return result("blocked")
     return result("ready")
+
+
+def _skip_package_after_repair(config, state, summary, barrier_note):
+    """Überspringt ein Paket nach Nutzerentscheid (Reparatur-Code 2)."""
+    if (
+        _run_logged(
+            config,
+            _python(
+                config.bin_dir,
+                config.packages_py,
+                "mark-blocked",
+                "--project",
+                config.project,
+                "--id",
+                state.package_id,
+                "--note",
+                barrier_note,
+            ),
+        )
+        != 0
+    ):
+        tee(
+            config,
+            "WARNUNG: Blockievermerk für %s konnte nicht "
+            "geschrieben werden; das Paket wird nur in diesem "
+            "Lauf übersprungen." % state.package_id,
+        )
+    summary.skip = summary.skip + "," + state.package_id
+    record_block(summary, state.package_id, barrier_note)
+    tee(config, "BLOCKIERT: %s %s." % (state.package_id, barrier_note))
 
 
 def _finish_integration_state(config, state, summary):
@@ -4714,7 +4811,10 @@ def _main(argv):
         if loaded is None:
             return 2
         config = loaded
-        summary = RunSummary(continue_pending=config.continue_session)
+        summary = RunSummary(
+            continue_pending=config.continue_session,
+            instruction_pending=config.instruction,
+        )
         environment = _setup_environment(config, summary)
         if environment is None:
             return 2
@@ -4887,19 +4987,48 @@ def _main(argv):
             _write_raw("\a")
             tee(config, "FERTIG: Abnahme bestanden. Jetzt selbst auf dem Zielgerät prüfen.")
             return 0
+        # GH-421: Die Arbeit ist gemergt, nur die Abschlussprüfung fehlte.
+        # Jedes geschlossene Paket wird deshalb VOR dem Bericht als blockiert
+        # vermerkt (Ticket bleibt erhalten, nicht done, Worktree bleibt für
+        # die Diagnose), damit Übersicht und Ausgabe denselben Stand zeigen.
+        verify_failed_reason = (
+            "Abschlussprüfung fehlgeschlagen (Exit-Code %s) — Arbeit ist "
+            "integriert; VERIFY_FULL prüfen und den Lauf wiederholen."
+            % summary.verify_rc
+        )
+        for state in summary.closed_states:
+            _run_logged(
+                config,
+                _python(
+                    config.bin_dir,
+                    config.packages_py,
+                    "mark-blocked",
+                    "--project",
+                    config.project,
+                    "--id",
+                    state.package_id,
+                    "--note",
+                    verify_failed_reason,
+                ),
+            )
+            record_block(summary, state.package_id, verify_failed_reason)
+        summary.verify_failed = True
+        verify_detail = (
+            "Abschlussprüfung fehlgeschlagen (Exit-Code %s): %s"
+            % (summary.verify_rc, _first_line(summary.verify_output).strip())
+        )[:300]
         report(config, summary)
         register_finish(
             config,
             summary.verify_rc,
             "failed",
-            error_class=summary.error_class,
-            error_detail=summary.error_detail,
+            error_class="verify",
+            error_detail=verify_detail,
         )
         tee(
             config,
-            "Noch Lücken (oder Durchgangsgrenze erreicht), Prüfung Exit-Code %s. "
-            "Blockierte/übersprungene Punkte in der Ticketübersicht (Dashboard) "
-            "prüfen." % summary.verify_rc,
+            "Prüfung fehlgeschlagen (Exit-Code %s) — Arbeit ist integriert. "
+            "VERIFY_FULL prüfen und den Lauf wiederholen." % summary.verify_rc,
         )
         return summary.verify_rc
     except SystemExit as exc:
