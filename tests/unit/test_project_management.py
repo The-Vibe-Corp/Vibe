@@ -2115,6 +2115,7 @@ class GitignoreTest(ScaffoldCase):
             "server.js",
             "package.json",
             "test/server.test.js",
+            "README.md",
         )
         missing = [relative for relative in expected
                    if not (project / relative).is_file()]
@@ -2137,6 +2138,20 @@ class GitignoreTest(ScaffoldCase):
         self.assertTrue(
             (project / "test" / "server.test.js").read_text(
                 encoding="utf-8").strip())
+        # Die Web-Vorlage liefert eine README.md mit Start-/Testanleitung:
+        # der Platzhalter wird durch den Projektnamen ersetzt, und der
+        # Text nennt Start- und Testbefehl samt Port-/URL-Hinweis.
+        template_readme = (TEMPLATES / "web" / "README.md").read_text(
+            encoding="utf-8")
+        self.assertIn("{{NAME}}", template_readme)
+        readme = (project / "README.md").read_text(encoding="utf-8")
+        self.assertIn("webprojekt", readme)
+        self.assertNotIn("{{NAME}}", readme)
+        self.assertIn("npm start", readme)
+        self.assertIn("npm test", readme)
+        self.assertIn("8080", readme)
+        self.assertRegex(readme, r"https?://\S*8080")
+        self.assertIn("PORT", readme)
 
     def test_cmd_init_appends_idempotently_and_mentions_the_gitignore(self):
         """Vor: bestehendes Projekt mit .gitignore ohne .vibe. Aktion:
@@ -2399,6 +2414,65 @@ class GuideTest(unittest.TestCase):
         self.assertNotIn("FEEDBACK.md", text)
         self.assertIn("SPEC.md", text)
         self.assertIn("AGENTS.md", text)
+
+    def _guide_project(self, project_type):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        project = Path(tmp.name) / "proj"
+        (project / ".vibe").mkdir(parents=True)
+        (project / ".vibe" / "project.env").write_text(
+            "TYPE=" + project_type + "\n", encoding="utf-8")
+        return project
+
+    def test_ensure_files_uses_the_web_template_readme_for_web_projects(self):
+        """Vor: Web-Projekt (TYPE=web) ohne README.md, echte Vorlagen.
+        Aktion: ``_ensure_files``. Erwartet: die erzeugte README.md stammt
+        aus der Web-Vorlage (Platzhalter ersetzt) und nennt Start- und
+        Testbefehl samt Port-/URL-Hinweis statt der allgemeinen Vorlage."""
+        project = self._guide_project("web")
+
+        created, _kept, _without = self.guide_module()._ensure_files(
+            str(project), "webproj", {"ziel": "Ein Webziel"}, str(TEMPLATES))
+
+        self.assertIn("README.md", created)
+        text = (project / "README.md").read_text(encoding="utf-8")
+        self.assertIn("webproj", text)
+        self.assertNotIn("{{NAME}}", text)
+        self.assertIn("npm start", text)
+        self.assertIn("npm test", text)
+        self.assertIn("8080", text)
+        self.assertRegex(text, r"https?://\S*8080")
+        self.assertIn("PORT", text)
+
+    def test_ensure_files_keeps_generic_readme_for_generic_projects(self):
+        """Vor: generisches Projekt ohne README.md, echte Vorlagen.
+        Aktion: ``_ensure_files``. Erwartet: die allgemeine Assistenten-
+        Vorlage bleibt (Grundlagen mit SPEC.md/AGENTS.md) ohne den
+        Web-Startbefehl; für Web ohne Vorlage gilt derselbe Rückfall."""
+        guide = self.guide_module()
+        project = self._guide_project("generic")
+
+        created, _kept, _without = guide._ensure_files(
+            str(project), "allgproj", {"ziel": "Ein allgemeines Ziel"},
+            str(TEMPLATES))
+
+        self.assertIn("README.md", created)
+        text = (project / "README.md").read_text(encoding="utf-8")
+        self.assertIn("allgproj", text)
+        self.assertIn("SPEC.md", text)
+        self.assertIn("AGENTS.md", text)
+        self.assertNotIn("npm start", text)
+
+        # Kein Vorlagenverzeichnis: auch ein Web-Projekt fällt auf die
+        # allgemeine Vorlage zurück, statt ohne README zu bleiben.
+        web_project = self._guide_project("web")
+        created, _kept, _without = guide._ensure_files(
+            str(web_project), "webproj", {"ziel": "Ein Webziel"}, None)
+
+        self.assertIn("README.md", created)
+        fallback = (web_project / "README.md").read_text(encoding="utf-8")
+        self.assertIn("SPEC.md", fallback)
+        self.assertNotIn("npm start", fallback)
 
 
 if __name__ == "__main__":

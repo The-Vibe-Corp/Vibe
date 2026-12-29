@@ -418,6 +418,7 @@ def result_info(vibe, name, tid):
         "waiting_note": record.get("waiting_note") or "",
         "changes": vibe_results.change_summary(path, record, runtime),
         "criteria": vibe_results.parse_criteria(record.get("description") or ""),
+        "acceptance": vibe_results.acceptance_hint(path, vibe.ptype(name)),
         "summary": vibe_results.read_summary(path, record.get("id")),
         "has_run": vibe_results.has_run(path, record, runtime),
         "github_configured": vibe_results.github_configured(path),

@@ -19,6 +19,7 @@ eingeschaltet, aber nicht startbar, startet kein Agentenlauf. Der Entwurfsordner
 wird nach dem schreibgeschützten ``.vibe``-Bind gezielt schreibbar gebunden.
 """
 
+import json
 import os
 import re
 import shutil
@@ -43,6 +44,11 @@ CHECK_RE = re.compile(r"^\s*[-*][ \t]+\[([ xX])\][ \t]*(.*)$")
 LIST_RE = re.compile(r"^\s*(?:[-*]|\d+[.)])[ \t]+(.*)$")
 
 CRITERIA_HEADINGS = {"akzeptanzkriterien", "acceptance criteria"}
+# Fallback-Port in der Form der Web-Vorlage:
+# ``process.env.PORT ? Number(process.env.PORT) : 8080``.
+SERVER_DEFAULT_PORT_RE = re.compile(
+    r"process\.env\.PORT\b[^\n]*?(?::|\|\|)\s*([0-9]{1,5})\b"
+)
 
 
 # ---------- Pfade, IDs und Dateien ----------
@@ -280,6 +286,109 @@ def change_summary(project, record, runtime):
         "total_files": total,
         "source": source,
         "commit": commit,
+    }
+
+
+# ---------- Abnahme-Hinweis für Web-Projekte (GH-454) ----------
+
+
+def _port_number(value):
+    """Gültiger TCP-Port (1..65535) aus JSON-Zahl oder Dezimaltext, sonst None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        port = value
+    elif isinstance(value, str) and re.fullmatch(r"[0-9]+", value.strip()):
+        port = int(value.strip(), 10)
+    else:
+        return None
+    return port if 1 <= port <= 65535 else None
+
+
+def _package_json(project):
+    """package.json defensiv lesen; fehlende/kaputte Dateien liefern ``{}``."""
+    try:
+        with open(os.path.join(project, "package.json"), encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _package_port(package):
+    """Port aus ``config.port`` oder top-level ``port`` der package.json."""
+    config = package.get("config")
+    if isinstance(config, dict):
+        port = _port_number(config.get("port"))
+        if port is not None:
+            return port
+    return _port_number(package.get("port"))
+
+
+def _server_default_port(project):
+    """Default-Port aus ``server.js`` im Umfeld von ``process.env.PORT``."""
+    try:
+        with open(
+            os.path.join(project, "server.js"), encoding="utf-8", errors="replace"
+        ) as handle:
+            text = handle.read()
+    except OSError:
+        return None
+    for match in SERVER_DEFAULT_PORT_RE.finditer(text):
+        port = _port_number(match.group(1))
+        if port is not None:
+            return port
+    return None
+
+
+def acceptance_hint(project, project_type):
+    """Kopierbarer Start-/Test-Hinweis und Port/URL für Web-Projekte.
+
+    Wird ohne Ausführen von Befehlen aus den Projektdateien abgeleitet und
+    nur für den Projekttyp ``web`` geliefert. Port-Reihenfolge:
+    ``PORT`` in ``.vibe/project.env``, dann ``config.port`` bzw. ``port`` in
+    ``package.json``, zuletzt der Default-Port in ``server.js`` nahe
+    ``process.env.PORT``. Ohne erkennbaren Start- oder Testbefehl gibt es
+    keinen Hinweis.
+    """
+    if project_type != "web":
+        return None
+    real = os.path.realpath(str(project))
+    package = _package_json(real)
+    scripts = package.get("scripts")
+    scripts = scripts if isinstance(scripts, dict) else {}
+
+    start_script = scripts.get("start")
+    start_command = (
+        "npm start"
+        if isinstance(start_script, str) and start_script.strip()
+        else ""
+    )
+    if not start_command and os.path.isfile(os.path.join(real, "server.js")):
+        start_command = "node server.js"
+    test_script = scripts.get("test")
+    test_command = (
+        "npm test"
+        if isinstance(test_script, str) and test_script.strip()
+        else ""
+    )
+    if not start_command and not test_command:
+        return None
+
+    env = vibe_storage.read_env_file(os.path.join(real, ".vibe", "project.env"))
+    port = _port_number(env.get("PORT"))
+    if port is None:
+        port = _package_port(package)
+    if port is None:
+        port = _server_default_port(real)
+    url = ("http://127.0.0.1:%d" % port) if port is not None else None
+
+    return {
+        "kind": "web",
+        "start_command": start_command,
+        "test_command": test_command,
+        "port": port,
+        "url": url,
     }
 
 
@@ -659,6 +768,7 @@ def agent_status(project, name=None, log_dir=None, tmux_has=None):
 
 __all__ = [
     "DRAFT_DIR",
+    "acceptance_hint",
     "agent_prompt",
     "agent_status",
     "change_summary",

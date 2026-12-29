@@ -307,7 +307,13 @@ def _ensure_files(project, name, answers, templates_dir):
             kept.append(rel)
             continue
         if rel == "README.md":
-            content = _readme(name, answers.get("ziel", ""))
+            # Projektspezifische README-Vorlage bevorzugen; ohne Vorlage
+            # bleibt die allgemeine Assistenten-README als Rückfall.
+            source = _template_source(templates_dir, project_type, rel)
+            if source and os.path.isfile(source):
+                content = _read(source).replace("{{NAME}}", name)
+            else:
+                content = _readme(name, answers.get("ziel", ""))
         else:
             source = _template_source(templates_dir, project_type, rel)
             if not source or not os.path.isfile(source):
