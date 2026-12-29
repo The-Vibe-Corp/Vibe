@@ -1693,6 +1693,31 @@ class ActionTest(OpencodeFixture):
         self.assertEqual("opencode", vibe_keys.selected_entry(self.paths.state)["name"])
         self.assertNotIn(SECRET, json.dumps(added, ensure_ascii=False))
 
+    def test_create_vault_key_does_not_require_cryptography(self):
+        """Vault key creation uses vibe_keys' own AES-GCM; cryptography is
+        only needed for encrypting new GitHub tokens."""
+        with mock.patch("vibe.vibe_github.AESGCM", None), \
+                mock.patch.dict(os.environ, {"VIBE_KEYS_VAULT_KEY": ""}), \
+                mock.patch.object(vibe_keys.shutil, "which", return_value=None):
+            result = self.action(
+                "create_vault_key", {"action": "create_vault_key"}, vault_key=None
+            )
+
+            self.assertTrue(result["ok"])
+            self.assertTrue((Path(self.paths.state) / vibe_keys.FILE_KEY_NAME).exists())
+            state = self.state(vault_key=None)
+            self.assertTrue(state["vault"]["available"], state["vault"])
+
+            added = self.action(
+                "add_key",
+                {"action": "add_key", "provider": "opencode", "secret": SECRET},
+                vault_key=None, vault_entries=None, vault_selected=None,
+            )
+
+        self.assertTrue(added["ok"])
+        self.assertEqual("opencode", vibe_keys.selected_entry(self.paths.state)["name"])
+        self.assertNotIn(SECRET, json.dumps(added, ensure_ascii=False))
+
     def test_create_vault_key_reports_vault_key_error_when_entries_exist(self):
         """Vorhandene Einträge dürfen nicht durch einen neuen Schlüssel unlesbar werden.
 

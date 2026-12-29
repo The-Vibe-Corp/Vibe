@@ -830,12 +830,54 @@ class SetupSystemcheckLanguageTest(UiLanguageConsistencyBase):
                 label = tables[lang]["cryptography"]
                 self.assert_language(
                     lang, "systemcheck cryptography label", label)
-                hint = self.hint_by_lang[lang]
-                rendered_hint = _bt(lang, hint) \
-                    if self.hint_by_lang["en"] == self.hint_by_lang["de"] \
-                    else hint
                 self.assert_language(
-                    lang, "systemcheck cryptography hint", rendered_hint)
+                    lang, "systemcheck cryptography hint",
+                    self._rendered_cryptography_hint(lang))
+
+    def _rendered_cryptography_hint(self, lang):
+        hint = self.hint_by_lang[lang]
+        if self.hint_by_lang["en"] == self.hint_by_lang["de"]:
+            return _bt(lang, hint)
+        return hint
+
+    def test_cryptography_label_names_github_tokens_not_the_vault_key(self):
+        """The row names the actual consumer (GitHub tokens), not the vault key."""
+        for lang in LANGS:
+            table = self.labels_de if lang == "de" else self.labels_en
+            with self.subTest(lang=lang):
+                label = table["cryptography"]
+                self.assertIn("github", label.lower(), label)
+                for forbidden in (
+                    "schlüsseltresor", "tresorschlüssel", "key vault", "vault",
+                ):
+                    self.assertNotIn(forbidden, label.lower(), label)
+
+    def test_cryptography_hint_explains_the_vault_key_is_unaffected(self):
+        """Missing cryptography only prevents encrypting new GitHub tokens;
+        the vault key still works without it."""
+        for lang in LANGS:
+            with self.subTest(lang=lang):
+                hint = self._rendered_cryptography_hint(lang)
+                low = hint.lower()
+                self.assertIn("github", low, hint)
+                if lang == "de":
+                    self.assertRegex(low, r"tresorschlüssel|schlüsseltresor", hint)
+                    self.assertRegex(
+                        low,
+                        r"unabhängig|weiter|bleibt|unberührt|funktioniert|"
+                        r"betroffen|nicht nötig|nicht erforderlich|"
+                        r"nicht benötigt|benötigt.*nicht|erfordert.*nicht",
+                        hint,
+                    )
+                else:
+                    self.assertIn("vault", low, hint)
+                    self.assertRegex(
+                        low,
+                        r"unaffected|independent|unrelated|continues|still|"
+                        r"keeps|does not depend|not affected|not required|"
+                        r"not needed|no effect",
+                        hint,
+                    )
 
 
 # ---------------------------------------------------------------------------

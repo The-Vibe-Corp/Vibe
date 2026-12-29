@@ -3,7 +3,7 @@
   "id": "packages",
   "lang": "en",
   "stand": "2026-12-11",
-  "title": "Install system packages with administrator rights",
+  "title": "Install missing packages and tools",
   "why": "Vibe must not raise administrator rights from the browser. Therefore the card shows the matching command that you run yourself in the terminal.",
   "duration": "about 5 minutes",
   "steps": [
@@ -17,7 +17,7 @@
     },
     {
       "title": "Run the command",
-      "text": "Run the command in the terminal. This command needs administrator rights. Enter your password when prompted."
+      "text": "Run the command in the terminal. System packages need administrator rights; enter your password when prompted. User-local tools do not need administrator rights."
     },
     {
       "title": "Return and check again",
@@ -26,7 +26,11 @@
   ],
   "action": {
     "kind": "command",
-    "label": "Show command"
+    "label": "Show command",
+    "categories": {
+      "system": "System packages (administrator rights)",
+      "user": "User-local tools (without administrator rights)"
+    }
   },
   "success": "Doctor confirms that the required packages are present.",
   "return": {
@@ -39,7 +43,7 @@
     },
     {
       "title": "No administrator rights",
-      "text": "Run the command in a terminal with the required rights. Vibe never runs it itself."
+      "text": "Run commands for system packages in a terminal with the required rights; user-local tools do not need administrator rights. Vibe never runs them itself."
     },
     {
       "title": "Immutable system",

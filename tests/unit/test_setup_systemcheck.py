@@ -234,6 +234,28 @@ class DoctorEntryTest(DoctorFixture):
         self.assertIn("pip install", missing["remediation"])
         self.assertIn("cryptography", missing["remediation"])
 
+    def test_cryptography_row_names_github_tokens_and_keeps_vault_key_independent(self):
+        """cryptography encrypts new GitHub tokens; the vault key does not need it."""
+        with mock.patch.object(vibe_cli.vibe_github, "AESGCM", None):
+            missing = next(e for e in self.entries() if e["key"] == "cryptography")
+
+        label = missing["label"]
+        hint = missing["hint"]
+        self.assertIn("github", label.lower(), label)
+        for forbidden in ("schlüsseltresor", "tresorschlüssel", "vault"):
+            self.assertNotIn(forbidden, label.lower(), label)
+
+        low = hint.lower()
+        self.assertIn("github", low, hint)
+        self.assertRegex(low, r"tresorschlüssel|schlüsseltresor", hint)
+        self.assertRegex(
+            low,
+            r"unabhängig|weiter|bleibt|unberührt|funktioniert|nicht betroffen|"
+            r"nicht nötig|nicht erforderlich|nicht benötigt|"
+            r"benötigt.*nicht|erfordert.*nicht",
+            hint,
+        )
+
     def test_cryptography_detail_and_transition_name_the_same_command(self):
         """AC2: Übergangskarte und Doctor-Detailzeile nennen für
         ``cryptography`` denselben Befehl (vor B5 widersprachen sie sich:
@@ -304,15 +326,19 @@ class DoctorEntryTest(DoctorFixture):
                         self.assertEqual(missing["label"], entry["label"], entry)
                         self.assertNotIn("dnf", entry["command"], entry)
 
-    def test_opencode_version_remediation_uses_the_current_npm_package(self):
+    def test_opencode_install_remediation_uses_the_current_npm_package(self):
         """Die Doctor-Abhilfe installiert denselben 2.x-Pfad wie die anderen Flächen."""
         missing = {"status": "missing", "version": "", "installed": False,
                    "message": "opencode fehlt"}
         with mock.patch.object(vibe_cli.vibe_harness, "probe", return_value=missing):
-            entry = next(e for e in self.entries() if e["key"] == "opencode_version")
+            entries = self.entries()
 
-        self.assertFalse(entry["ok"])
-        self.assertEqual("npm install -g @opencode/cli", entry["remediation"])
+        installs = [entry for entry in entries if "npm install" in entry["remediation"]]
+        self.assertTrue(installs, entries)
+        for entry in installs:
+            with self.subTest(key=entry["key"]):
+                self.assertFalse(entry["ok"], entry)
+                self.assertEqual("npm install -g @opencode/cli", entry["remediation"])
 
     def harness_entry_without_binary(self, user_prefix):
         """Harness-Zeile ohne Binary im PATH, mit vorgegebener Prefix-Abfrage.
@@ -349,6 +375,94 @@ class DoctorEntryTest(DoctorFixture):
             entry["remediation"],
         )
         detected.assert_called()
+
+    def entries_without_opencode(self, user_prefix):
+        """Alle Doctor-Einträge mit fehlendem OpenCode und Prefix-Attrappe."""
+        root = Path(self.tmp.name)
+        home = root / "missing-home"
+        home.mkdir(exist_ok=True)
+        empty_path = root / "empty-path"
+        empty_path.mkdir(exist_ok=True)
+        missing = {
+            "status": "missing",
+            "version": "",
+            "installed": False,
+            "message": "opencode fehlt",
+        }
+        with mock.patch.dict(
+            os.environ, {"HOME": str(home), "PATH": str(empty_path)}
+        ), mock.patch.object(
+            vibe_cli.vibe_harness, "user_npm_prefix", return_value=user_prefix
+        ), mock.patch.object(
+            vibe_cli.vibe_harness, "probe", return_value=missing
+        ):
+            return self.entries()
+
+    def test_missing_opencode_offers_one_prefixed_install_command(self):
+        """Ohne Schreibrecht auf den globalen npm-Prefix erscheint genau ein
+        nutzerlokaler OpenCode-Installationsbefehl, kein doppelter Eintrag."""
+        entries = self.entries_without_opencode("/home/test/.local")
+        installs = [
+            entry for entry in entries
+            if "npm install -g @opencode/cli" in entry["remediation"]
+        ]
+        self.assertEqual(1, len(installs), entries)
+        self.assertEqual(
+            "npm install -g @opencode/cli --prefix /home/test/.local",
+            installs[0]["remediation"], installs[0],
+        )
+        self.assertFalse(installs[0]["ok"], installs[0])
+        for entry in entries:
+            self.assertNotEqual(
+                "npm install -g @opencode/cli",
+                entry["remediation"].strip(), entry,
+            )
+
+        failed_open = [
+            entry for entry in entries
+            if not entry["ok"] and (
+                "opencode" in entry["label"].lower()
+                or entry["key"] in ("harness", "opencode_version")
+            )
+        ]
+        self.assertEqual(1, len(failed_open), failed_open)
+
+    def test_missing_opencode_offers_one_global_install_command(self):
+        """Ist der globale npm-Prefix beschreibbar, bleibt der globale Befehl
+        und erscheint trotzdem nur einmal."""
+        entries = self.entries_without_opencode(None)
+        installs = [
+            entry for entry in entries
+            if "npm install -g @opencode/cli" in entry["remediation"]
+        ]
+        self.assertEqual(1, len(installs), entries)
+        self.assertEqual(
+            "npm install -g @opencode/cli",
+            installs[0]["remediation"], installs[0],
+        )
+        self.assertNotIn("--prefix", installs[0]["remediation"], installs[0])
+
+        failed_open = [
+            entry for entry in entries
+            if not entry["ok"] and (
+                "opencode" in entry["label"].lower()
+                or entry["key"] in ("harness", "opencode_version")
+            )
+        ]
+        self.assertEqual(1, len(failed_open), failed_open)
+
+    def test_installed_opencode_version_stays_diagnostic_with_distinct_label(self):
+        """Eine installierte Version bleibt eine erfolgreiche Diagnosezeile
+        ohne Remediation und ohne doppeltes Label."""
+        entries = self.entries()
+        by_key = {entry["key"]: entry for entry in entries}
+        harness = by_key["harness"]
+        version = by_key["opencode_version"]
+        self.assertTrue(harness["ok"], harness)
+        self.assertTrue(version["ok"], version)
+        self.assertEqual("", version["remediation"], version)
+        self.assertNotEqual(harness["label"], version["label"])
+        self.assertIn("1.2.3", version["label"], version)
 
     def test_harness_remediation_stays_global_when_no_user_prefix_needed(self):
         """Vorbedingung: globaler Prefix beschreibbar oder npm ohne Antwort.
@@ -513,6 +627,43 @@ class FrontendLabelMapTest(unittest.TestCase):
                         first_placeholders[key], placeholders[key],
                         "Unterschiedliche Platzhalter in " + key,
                     )
+
+
+class FrontendDoctorRemediationHeadingTest(unittest.TestCase):
+    """Failed doctor rows distinguish user-local commands from system packages."""
+
+    def test_failed_row_heading_distinguishes_user_local_commands(self):
+        text = SETUP_JS.read_text(encoding="utf-8")
+        body = _function_body(text, "function nvDoctorRow")
+        self.assertTrue(body.strip(), "nvDoctorRow nicht gefunden")
+        region = _js_reachable_region(text, body)
+        self.assertRegex(
+            region, r"--user|--prefix|\bpip\b|\bnpm\b|category",
+            "nvDoctorRow klassifiziert den Remediationsbefehl nicht nach "
+            "system- und benutzerlokal",
+        )
+        strings = [
+            match.group(2)
+            for match in re.finditer(
+                r"""(["'])((?:\\.|(?!\1).)*)\1""", region
+            )
+        ]
+        user_headings = [
+            value for value in strings
+            if re.search(
+                r"benutzerlokal|ohne\s+(?:administrator|admin)rechte",
+                value, re.IGNORECASE,
+            )
+        ]
+        self.assertTrue(
+            user_headings,
+            "Keine benutzerlokale Überschrift im Doctor-Zeilen-Renderpfad; "
+            "gefunden: " + repr(strings),
+        )
+        for heading in user_headings:
+            with self.subTest(heading=heading):
+                self.assertNotIn("Systempaket", heading)
+        self.assertRegex(region, r"Systempaket installieren")
 
 
 # ---------------------------------------------------------------------------
@@ -1257,6 +1408,65 @@ class DoctorCliOutputTest(unittest.TestCase):
         self.assertRegex(git_line, r"^\s*FEHL\b", git_line)
         self.assertNotIn("HINW", git_line, git_line)
         self.assertRegex(line_for("python3"), r"^\s*OK\b", output)
+
+
+def _balanced_block(text, brace):
+    """Body of the balanced ``{...}`` starting at ``brace`` (without braces)."""
+    depth = 0
+    quote = None
+    escaped = False
+    for position in range(brace, len(text)):
+        char = text[position]
+        if quote:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == quote:
+                quote = None
+        elif char in "'\"`":
+            quote = char
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return text[brace + 1:position]
+    return ""
+
+
+def _js_reachable_region(text, entry_body):
+    """``entry_body`` plus bodies of functions/tables it references directly."""
+    fn_positions = {
+        match.group(1): match.start()
+        for match in re.finditer(
+            r"\bfunction\s+([A-Za-z_$][\w$]*)\s*\(", text
+        )
+    }
+    var_positions = {
+        match.group(1): match.start()
+        for match in re.finditer(
+            r"\bvar\s+([A-Za-z_$][\w$]*)\s*=\s*\{", text
+        )
+    }
+    parts = [entry_body]
+    seen = set()
+    for identifier in sorted(
+        set(re.findall(r"\b([A-Za-z_$][\w$]*)\b", entry_body))
+    ):
+        if identifier in seen:
+            continue
+        seen.add(identifier)
+        start = fn_positions.get(identifier, var_positions.get(identifier))
+        if start is None:
+            continue
+        brace = text.find("{", start)
+        if brace < 0:
+            continue
+        body = _balanced_block(text, brace)
+        if body:
+            parts.append(body)
+    return "\n".join(parts)
 
 
 def _function_body(text, marker):

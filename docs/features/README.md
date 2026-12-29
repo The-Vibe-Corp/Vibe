@@ -226,6 +226,7 @@ Living documentation: [Costs, environment, and diagnostics](current/costs-diagno
 - [F12.md](F12.md) — cost calculation per package and project
 - [GH-87.md](GH-87.md) — remove the legacy router reconnect integration
 - [GH-99.md](GH-99.md) — persisted per-package costs independent of sessions
+- [GH-456.md](GH-456.md) — system check separates admin system packages from user-local tools, one OpenCode install command, and a precise cryptography/GitHub-token hint independent of the vault key
 
 ### Dashboard UI shell
 

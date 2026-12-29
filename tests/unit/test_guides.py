@@ -24,6 +24,8 @@ from urllib.parse import urlparse
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src"
 DATA = REPO / "data" / "guides"
+WEB = REPO / "bin" / "web"
+SETUP_JS = WEB / "nova-setup.js"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
@@ -660,14 +662,7 @@ class PackageCommandTest(unittest.TestCase):
                 "label": "OpenCode installiert (opencode)",
                 "group": "required",
                 "ok": False,
-                "remediation": "npm install -g @opencode/cli",
-            },
-            {
-                "key": "opencode_version",
-                "label": "opencode-Version",
-                "group": "required",
-                "ok": False,
-                "remediation": "npm install -g @opencode/cli",
+                "remediation": "npm install -g @opencode/cli --prefix /home/test/.local",
             },
             {
                 "key": "workspace_writable",
@@ -678,7 +673,7 @@ class PackageCommandTest(unittest.TestCase):
             },
         ]
         entries = vibe_guides.package_commands(
-            ["harness", "opencode_version", "workspace_writable"],
+            ["harness", "workspace_writable"],
             platform="linux-fedora",
             doctor_entries=doctor_entries,
             sudo=True,
@@ -692,6 +687,52 @@ class PackageCommandTest(unittest.TestCase):
                 self.assertNotIn(doctor_entry["key"], entry["packages"], entry)
                 self.assertNotIn("dnf", entry["command"], entry)
                 self.assertIsInstance(entry["note"], str, entry)
+
+    def test_duplicate_opencode_install_remediation_is_listed_once(self):
+        """Harness and version entries naming the same OpenCode install
+        command collapse into one command record."""
+        prefixed = "npm install -g @opencode/cli --prefix /home/test/.local"
+        doctor_entries = [
+            {
+                "key": "harness",
+                "label": "OpenCode installiert (opencode)",
+                "group": "required",
+                "ok": False,
+                "remediation": prefixed,
+            },
+            {
+                "key": "opencode_version",
+                "label": "opencode-Version 1.2.3",
+                "group": "required",
+                "ok": False,
+                "remediation": prefixed,
+            },
+        ]
+        entries = vibe_guides.package_commands(
+            ["harness", "opencode_version"],
+            platform="linux-fedora",
+            doctor_entries=doctor_entries,
+            sudo=True,
+        )
+        self.assertEqual(1, len(entries), entries)
+        self.assertEqual(prefixed, entries[0]["command"], entries[0])
+        self.assertEqual("user", entries[0]["category"], entries[0])
+
+        global_entries = [
+            dict(entry, remediation="npm install -g @opencode/cli")
+            for entry in doctor_entries
+        ]
+        global_commands = vibe_guides.package_commands(
+            ["harness", "opencode_version"],
+            platform="linux-fedora",
+            doctor_entries=global_entries,
+            sudo=True,
+        )
+        self.assertEqual(1, len(global_commands), global_commands)
+        self.assertEqual(
+            "npm install -g @opencode/cli",
+            global_commands[0]["command"], global_commands[0],
+        )
 
     def test_without_sudo_a_package_command_carries_a_clear_note(self):
         """Ohne sudo bleibt der Paketmanager-Befehl lesbar, trägt aber einen
@@ -817,10 +858,54 @@ class PackageCommandTest(unittest.TestCase):
     def test_entry_shape_is_stable(self):
         for entry in vibe_guides.package_commands(["git", "npm"], platform="linux-fedora"):
             self.assertEqual(
-                {"key", "packages", "command", "container", "label", "note"},
+                {
+                    "key", "packages", "command", "container", "label",
+                    "note", "category",
+                },
                 set(entry),
             )
             self.assertIsInstance(entry["note"], str, entry)
+            self.assertIn(entry["category"], ("system", "user"), entry)
+
+    def test_command_categories_separate_system_packages_from_user_local_tools(self):
+        """System package-manager commands belong to the admin category;
+        pip and prefixed npm tool installs do not."""
+        for key in ("git", "tmux", "flock", "curl", "bwrap", "npm", "python3"):
+            with self.subTest(system_key=key):
+                entry = vibe_guides.package_commands(
+                    [key], platform="linux-fedora", sudo=False
+                )[0]
+                self.assertEqual("system", entry["category"], entry)
+
+        for sudo, command in (
+            (True, "python3 -m pip install cryptography"),
+            (False, "python3 -m pip install --user cryptography"),
+        ):
+            with self.subTest(cryptography_sudo=sudo):
+                entry = vibe_guides.package_commands(
+                    ["cryptography"], platform="linux-fedora", sudo=sudo
+                )[0]
+                self.assertEqual(command, entry["command"], entry)
+                self.assertEqual("user", entry["category"], entry)
+
+        doctor_entries = [
+            {
+                "key": "harness",
+                "label": "OpenCode installiert (opencode)",
+                "group": "required",
+                "ok": False,
+                "remediation": "npm install -g @opencode/cli --prefix /home/test/.local",
+            },
+        ]
+        entry = vibe_guides.package_commands(
+            ["harness"], platform="linux-fedora",
+            doctor_entries=doctor_entries, sudo=False,
+        )[0]
+        self.assertEqual(
+            "npm install -g @opencode/cli --prefix /home/test/.local",
+            entry["command"], entry,
+        )
+        self.assertEqual("user", entry["category"], entry)
 
     def test_immutable_host_has_no_sudo_dnf_and_hints_a_container(self):
         entries = vibe_guides.package_commands(
@@ -1189,6 +1274,7 @@ class CardViewTest(unittest.TestCase):
         git = by_key["git"]
         self.assertIn("dnf", git["command"], git)
         self.assertIn("git", git["command"], git)
+        self.assertEqual("system", git["category"], git)
 
         crypto = by_key["cryptography"]
         self.assertIn(
@@ -1200,21 +1286,87 @@ class CardViewTest(unittest.TestCase):
             crypto,
         )
         self.assertNotIn("dnf", crypto["command"], crypto)
+        self.assertEqual("user", crypto["category"], crypto)
 
-        for doctor_entry in doctor_entries:
-            if doctor_entry["key"] in ("git", "cryptography"):
-                continue
-            with self.subTest(key=doctor_entry["key"]):
-                entry = by_key[doctor_entry["key"]]
-                self.assertEqual(doctor_entry["remediation"], entry["command"], entry)
-                self.assertEqual(doctor_entry["label"], entry["label"], entry)
-                self.assertNotIn(doctor_entry["key"], entry["packages"], entry)
+        opencode = [
+            entry for entry in result["action"]["commands"]
+            if entry["command"] == "npm install -g @opencode/cli"
+        ]
+        self.assertEqual(1, len(opencode), result["action"]["commands"])
+        doctor_by_key = {entry["key"]: entry for entry in doctor_entries}
+        self.assertIn(opencode[0]["key"], ("harness", "opencode_version"), opencode[0])
+        self.assertEqual(
+            doctor_by_key[opencode[0]["key"]]["label"],
+            opencode[0]["label"], opencode[0],
+        )
+
+        system_keys = {"git", "tmux", "flock", "curl", "bwrap", "npm", "python3"}
+        for entry in result["action"]["commands"]:
+            if entry["key"] not in system_keys:
+                self.assertNotIn(entry["key"], entry["packages"], entry)
+            self.assertIsInstance(entry["note"], str, entry)
 
         combined = json.dumps(result["action"]["commands"], ensure_ascii=False)
         for key in ("cryptography", "harness", "opencode_version"):
             self.assertNotIn("install -y " + key, combined, combined)
-        for entry in result["action"]["commands"]:
-            self.assertIsInstance(entry["note"], str, entry)
+
+    def test_packages_card_carries_categories_and_one_opencode_install_command(self):
+        """Card payload keeps the system/user category per command and lists
+        one prefixed OpenCode command when both doctor entries name it."""
+        prefixed = "npm install -g @opencode/cli --prefix /home/test/.local"
+        doctor_entries = [
+            {
+                "key": "git",
+                "label": "git",
+                "group": "required",
+                "ok": False,
+                "remediation": "sudo dnf install -y git",
+            },
+            {
+                "key": "cryptography",
+                "label": "Python-Paket cryptography (GitHub-Token)",
+                "group": "required",
+                "ok": False,
+                "remediation": "python3 -m pip install --user cryptography",
+            },
+            {
+                "key": "harness",
+                "label": "OpenCode installiert (opencode)",
+                "group": "required",
+                "ok": False,
+                "remediation": prefixed,
+            },
+            {
+                "key": "opencode_version",
+                "label": "opencode-Version 1.2.3",
+                "group": "required",
+                "ok": False,
+                "remediation": prefixed,
+            },
+        ]
+        for lang in ("de", "en"):
+            with self.subTest(lang=lang):
+                card = vibe_guides.card(
+                    "packages", lang, platform="linux-fedora",
+                    doctor_entries=doctor_entries,
+                )
+                commands = card["action"]["commands"]
+                by_key = {entry["key"]: entry for entry in commands}
+                self.assertEqual("system", by_key["git"]["category"], by_key["git"])
+                self.assertEqual(
+                    "user", by_key["cryptography"]["category"],
+                    by_key["cryptography"],
+                )
+                opencode = [
+                    entry for entry in commands if entry["command"] == prefixed
+                ]
+                self.assertEqual(1, len(opencode), commands)
+                self.assertEqual("user", opencode[0]["category"], opencode[0])
+                self.assertNotIn(
+                    "npm install -g @opencode/cli",
+                    [entry["command"] for entry in commands],
+                    commands,
+                )
 
     def test_packages_card_notes_follow_the_card_language(self):
         """``card(..., lang)`` reicht die Sprache an die Hinweise weiter:
@@ -1246,6 +1398,46 @@ class CardViewTest(unittest.TestCase):
         with self.assertRaises(Exception) as raised:
             vibe_guides.card("gibtsnicht", "de")
         self.assertEqual("unknown_guide", _error_code(raised.exception))
+
+
+class PackagesGuidePresentationTest(unittest.TestCase):
+    """Packages card title and frontend sections separate admin and user-local."""
+
+    @staticmethod
+    def _frontend_sources(lang):
+        parts = [SETUP_JS.read_text(encoding="utf-8")]
+        for path in sorted(WEB.glob("i18n-" + lang + "-*.js")):
+            parts.append(path.read_text(encoding="utf-8"))
+        parts.append(json.dumps(_raw("packages", lang), ensure_ascii=False))
+        return "\n".join(parts)
+
+    def test_card_title_does_not_claim_administrator_rights_for_all_commands(self):
+        for lang, forbidden in (
+            ("de", "administratorrechte"),
+            ("en", "administrator rights"),
+        ):
+            with self.subTest(lang=lang):
+                title = _raw("packages", lang)["title"]
+                self.assertNotIn(forbidden, title.lower(), title)
+                words = ("paket", "werkzeug") if lang == "de" else ("package", "tool")
+                self.assertTrue(any(word in title.lower() for word in words), title)
+
+        card = vibe_guides.card(
+            "packages", "de", paths=types.SimpleNamespace(guides_data=str(DATA)),
+            platform="linux-fedora", doctor_entries=[],
+        )
+        self.assertEqual(_raw("packages", "de")["title"], card["title"])
+
+    def test_frontend_separates_system_packages_from_user_local_tools(self):
+        german = self._frontend_sources("de")
+        english = self._frontend_sources("en")
+        self.assertRegex(german, r"Systempakete\s*\(Administratorrechte\)")
+        self.assertRegex(german, r"Benutzerlokale Werkzeuge\s*\(ohne Administratorrechte\)")
+        self.assertRegex(english, r"(?i)system packages\s*\(administrator rights\)")
+        self.assertRegex(
+            english,
+            r"(?i)user[- ]local\s+(?:tools|packages)\s*\(?(?:without|no) administrator rights\)?",
+        )
 
 
 class CardProgressTest(PathsFixture):

@@ -4315,6 +4315,35 @@
    ],
    "datum": "2026-12-29",
    "grund": "GH-454 (Abnahme-Hinweis fuer Web-Projekte und Web-Vorlagen-README): templates/web/README.md beschreibt Start (npm start, Port 8080, PORT-Override) und Tests (npm test) und wird von vibe new sowie vom Projektassistenten fuer fehlende README.md uebernommen. src/vibe/vibe_results.py leitet ohne Ausfuehrung Start-/Testbefehl, Port (project.env, package.json, server.js-Fallback) und Vorschau-URL ab; src/vibe/vibe_services.py liefert das als acceptance in der Ergebnis-Karte. bin/web/nova-project-actions.js zeigt nach erfolgreichem Stand (done/waiting-merge oder letzter Lauf finished) den Abnahme-Bereich mit kopierbarem Startbefehl, Testbefehl und URL, ohne die vier festen data-nv-result-blocks zu aendern; bin/web/nova.css und bin/web/i18n.js ergaenzen Stile und DE/EN-Texte. Unit- und Browser-Tests decken README, Ableitung und Anzeige ab. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-456",
+   "dateien": [
+    "bin/web/i18n-de-1.js",
+    "bin/web/i18n-de-2.js",
+    "bin/web/i18n-en-1.js",
+    "bin/web/i18n-en-2.js",
+    "bin/web/nova-setup.js",
+    "bin/web/nova.css",
+    "data/guides/packages.de.json",
+    "data/guides/packages.en.json",
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_guides.py",
+    "tests/unit/test_guides.py",
+    "tests/unit/test_setup_systemcheck.py",
+    "tests/unit/test_setup_opencode.py",
+    "tests/unit/test_ui_language_consistency.py",
+    "docs/features/GH-456.md",
+    "docs/features/current/costs-diagnostics.md",
+    "docs/features/current/ui-shell.md",
+    "docs/features/README.md",
+    "docs/handbuch.md",
+    "docs/INSTALLATION.md",
+    "docs/reviews/GH-456-review-1.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-29",
+   "grund": "GH-456 (Systemcheck: benutzerlokale Installationen, OpenCode-Deduplizierung, cryptography/Tresorschluessel): src/vibe/vibe_guides.py ergaenzt je Paketbefehl die stabile Kategorie system/user (Systempaketmanager oder sudo-Befehle = system, pip/npm und Abhilfen ohne Administratorrechte = user) und fuehrt doppelte npm-global-Installationsbefehle (OpenCode harness/opencode_version) zu einem Eintrag zusammen, wobei die --prefix-Variante bevorzugt wird. src/vibe/vibe_cli.py fuehrt bei fehlendem OpenCode keine zweite fehlgeschlagene opencode_version-Zeile mehr, nutzt fuer die Harness-Abhilfe die erkannte Schreibrecht-Variante (--prefix ~/.local bei nicht beschreibbarem globalen npm-Prefix) und praezisiert die cryptography-Zeile auf GitHub-Token-Verschluesselung samt Hinweis, dass der Tresorschluessel unabhaengig davon funktioniert. data/guides/packages.de.json und packages.en.json tragen neutrale Kartentitel, getrennte Kategorietexte und angepasste Schritte; bin/web/nova-setup.js gruppiert Paketbefehle nach Kategorie und kennzeichnet benutzerlokale Doctor-Abhilfen mit eigener Ueberschrift; bin/web/nova.css ergaenzt die Gruppenstile; i18n-de-1/2.js und i18n-en-1/2.js enthalten die neuen Texte und die cryptography-Uebersetzungen. Tests decken Kategorien, OpenCode-Deduplizierung, Umgebungen ohne Schreibrecht auf den globalen npm-Prefix, cryptography-Hinweise und die Tresorschluessel-Unabhaengigkeit von cryptography ab. Lebende Doku (Handbuch, INSTALLATION, costs-diagnostics, ui-shell) beschreibt die Trennung und die Rolle von cryptography. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
   }
  ],
  "files": [
@@ -4344,24 +4373,24 @@
    "sha256": "6ee66af83bdd425e9ccef841e1342d9ad2a62d7201441bbbae917a80c6b27b07"
   },
   {
-   "bytes": 34593,
+   "bytes": 34619,
    "path": "bin/web/i18n-de-1.js",
-   "sha256": "b900406b9b947361067235dc5bab99dbfeb8335693f26b36ea8085eed990b1f6"
+   "sha256": "672d3de734a4463124ff972733c911a02c0f59a5553c7a61f16de1f696896fdb"
   },
   {
-   "bytes": 47071,
+   "bytes": 47943,
    "path": "bin/web/i18n-de-2.js",
-   "sha256": "f44e8674909687658d9ae3f117d766fef6628934303fb12f5368599cbbaabc70"
+   "sha256": "cdf9a7434ea83972d0588d39dd9ca23a01272a1abd65ad07a6afa20147fc9a2c"
   },
   {
-   "bytes": 36571,
+   "bytes": 36598,
    "path": "bin/web/i18n-en-1.js",
-   "sha256": "9e86a320282a82c94a154301d1895b4237a5839a3a5770209f3e3e922d97fa8d"
+   "sha256": "aaa9cda50419e7203cfa7adf13912b9f4d6f02f6ca677a43e61af592f97c4393"
   },
   {
-   "bytes": 40394,
+   "bytes": 41229,
    "path": "bin/web/i18n-en-2.js",
-   "sha256": "a8d1efb25fac24a9f461d5dca2dc398b2454fcd61c1d2af49ea9c93d39df0cd3"
+   "sha256": "a2724575aafcef62f45414198a031b57a6e6bac1a7e162772d3dacf391b9d281"
   },
   {
    "bytes": 10129,
@@ -4499,9 +4528,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 305971,
+   "bytes": 307305,
    "path": "bin/web/nova-setup.js",
-   "sha256": "1688e79a4e873838a6eadc9c11bd21d20b00b77da47793877ab25976d2fb87c8"
+   "sha256": "06cd8dcd0d9a2da50c1df05c2c9e20a73a9f896b3b981fe7f9ecfac9211ce214"
   },
   {
    "bytes": 48193,
@@ -4509,9 +4538,9 @@
    "sha256": "aab36f0f0f3e05aadc598c7c4fed48895970b7fb4999cf193ff9ef745887d9dc"
   },
   {
-   "bytes": 146697,
+   "bytes": 146900,
    "path": "bin/web/nova.css",
-   "sha256": "db21f0d114c35678bcd7181e2485a26e3083b8afc3e4fe9db873f1e006a0af2c"
+   "sha256": "d3e0071b6362f5bec43a6bea3c17eb812fbedecddc953df7308326885d0e9bf8"
   },
   {
    "bytes": 332,
@@ -4539,14 +4568,14 @@
    "sha256": "1c4a32b775c384b44da7f0166c09d9a6113f06b3448395cd225d807d8e8e7001"
   },
   {
-   "bytes": 3591,
+   "bytes": 3869,
    "path": "data/guides/packages.de.json",
-   "sha256": "f1c9dd754ddbb7ca744a20b397a6ef11ec21b9d69c842a348a378996018f04eb"
+   "sha256": "cd52a7431c1c63134f676770d2bc93b80f5f8a889eb60481078c8e8aa24354bb"
   },
   {
-   "bytes": 3398,
+   "bytes": 3655,
    "path": "data/guides/packages.en.json",
-   "sha256": "54ea9e6e7ef4a5d9352dc97d132ae3476f34b229c323b23d1cf3894437333a0f"
+   "sha256": "edcdc0d74c44fe8c164c03060d1e49fdc1f7f579d1501d59d3dc11080ec4cbbf"
   },
   {
    "bytes": 2912,
@@ -4639,9 +4668,9 @@
    "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
   },
   {
-   "bytes": 119803,
+   "bytes": 120784,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "944d353006efb31606ed690884442095bedafaf09e5a76c7d1281a698ca90bb6"
+   "sha256": "63d1814986bc461bcc9e9f9e96635a375952ea1db20c0305a621bd2e39e5391b"
   },
   {
    "bytes": 9915,
@@ -4699,9 +4728,9 @@
    "sha256": "4383890f83abce58dc953d6b65bb2e8e65f91f0569926450502761b6509133f1"
   },
   {
-   "bytes": 21819,
+   "bytes": 23543,
    "path": "src/vibe/vibe_guides.py",
-   "sha256": "12b09cc653aebd0725cee8aa9f99ce8f93e1cf1aea5c411f48a996470a71f406"
+   "sha256": "71c8088d7489964a2c216d241fbf86749accb5c993f2f94643d5d2fef2dd4bc0"
   },
   {
    "bytes": 32088,

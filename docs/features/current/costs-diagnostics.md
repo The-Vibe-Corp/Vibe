@@ -57,13 +57,23 @@ resolved paths and environment checks.
   workspace, installation, runtime, state, configuration, agent directory,
   container, and the dashboard/opencode URLs. It resolves but changes nothing.
 - `vibe doctor` reports workspace writability, required tools, the selected
-  harness and its version, the `cryptography` Python package for the key vault,
-  configured agent roles, the model catalog, and free disk space.
+  harness and its version, the `cryptography` Python package for encrypting new
+  GitHub tokens, configured agent roles, the model catalog, and free disk
+  space. Missing `cryptography` does not block creating the vault key: the
+  OpenCode key vault uses its own AES-GCM, and the doctor hint states that the
+  vault key continues to work independently (`GH-456`).
 - The dashboard's `Auswertungen → Environment` section renders the same checks
   with their group: a failed check of the `optional` group (for example Java)
   shows the `HINW`/`HINT` pill instead of `FEHL`/`FAIL` and carries an
   explicit muted `Optional` marker, while a failed required check keeps
   `FEHL`/`FAIL` (`GH-375`, `GH-383`).
+- Missing OpenCode produces one install remediation matching the npm write
+  permissions (`npm install -g @opencode/cli`, or `--prefix ~/.local` when the
+  global prefix is not writable) instead of duplicate harness/version rows with
+  an unusable global command (`GH-456`). The packages transition card carries
+  a stable `category` (`system`/`user`) per command and groups user-local
+  `pip`/`npm --prefix` commands separately from system packages with
+  administrator rights (`GH-456`).
 
 ## Entry points
 

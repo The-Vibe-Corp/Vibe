@@ -255,6 +255,15 @@ without a static sidebar.
   required checks are missing, the message names `vibe ui stop` and
   `vibe ui start` (step code `systemcheck_restart`). Re-checking also reloads
   the setup state so the step counter updates immediately (`GH-369`).
+- The packages transition card and doctor remediation boxes separate system
+  packages with administrator rights from user-local tools without them:
+  commands carry a stable `system`/`user` category, `pip` and `npm --prefix`
+  commands appear under **User-local tools (without administrator rights)**,
+  and failed doctor rows label them **Install user-local (without
+  administrator rights)** instead of **Install system package**. A missing
+  OpenCode appears once with the command matching the npm write permissions
+  (with `--prefix ~/.local` when the global prefix is not writable); installed
+  versions remain diagnostic rows with a distinct label (`GH-456`).
 - Progress is stored server-side in `<data>/setup.json` through
   `vibe_storage.write_text` (atomic replace, mode `0600`, embedded SHA-256
   checksum). It contains only `done`/`skipped` states, timestamps, the `seen`
