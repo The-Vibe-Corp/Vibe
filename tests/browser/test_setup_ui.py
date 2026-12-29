@@ -4734,6 +4734,50 @@ class FinishMissingListUITest(SetupUIBase):
                       + repr(finished_text[:400]))
         self.assert_no_page_errors()
 
+    def test_finish_missing_separates_step_label_and_message_in_de_and_en(self):
+        """Vorbedingung: frische Einrichtung, Vibe-Agent offen.
+
+        Aktion: Abschlussschritt in Deutsch und Englisch öffnen und die
+        sichtbare Zeile des Vibe-Agent-Schritts lesen.
+
+        Erwartung: Schrittname und Beschreibung sind mit einem sichtbaren
+        Trennzeichen (Doppelpunkt und Leerzeichen) getrennt, also
+        ``Vibe-Agent: Noch kein Vibe-Agent eingerichtet.`` bzw.
+        ``Vibe agent: No vibe agent is set up yet.``. Die frühere
+        Verkettung ohne Trennzeichen (``Vibe-AgentNoch ...`` /
+        ``Vibe agentNo ...``) darf nicht vorkommen.
+        """
+        cases = (
+            ("de", "Vibe-Agent", "Noch kein Vibe-Agent eingerichtet."),
+            ("en", "Vibe agent", "No vibe agent is set up yet."),
+        )
+        for language, label, message in cases:
+            with self.subTest(language=language):
+                self.post_language(language)
+                if self.page.url != "about:blank":
+                    self.page.reload()
+                self.open_setup()
+                self.select_step("finish")
+                row = self.page.locator(
+                    "[data-nv-finish-missing-step='vibe_agent']")
+                row.wait_for(state="visible", timeout=20000)
+                self.wait_until(
+                    lambda: message in (row.inner_text() or ""),
+                    timeout=15,
+                    message="Die Fehlstellenzeile zeigt die Meldung in "
+                    + language + " nicht: " + repr(row.inner_text() or ""))
+                text = row.inner_text() or ""
+                self.assertIn(
+                    label + ": " + message, text,
+                    "Schrittname und Beschreibung sind in " + language
+                    + " nicht mit Doppelpunkt und Leerzeichen getrennt: "
+                    + repr(text))
+                self.assertNotIn(
+                    label + message, text,
+                    "Schrittname und Beschreibung sind in " + language
+                    + " ohne Trennzeichen verkettet: " + repr(text))
+                self.assert_no_page_errors()
+
 
 if __name__ == "__main__":
     unittest.main()

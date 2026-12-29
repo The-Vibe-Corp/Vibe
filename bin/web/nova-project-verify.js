@@ -184,7 +184,7 @@ function nvpVerifyEditor(name, token, key, info) {
 
   var save = el('button', {class: 'nv-btn nv-primary', type: 'button',
     'data-nv-action': 'verify-save', on: {click: saveScript}},
-    tr('Prüfbefehl speichern'));
+    tr(isTests ? 'Testsuiten speichern' : 'Prüfbefehl speichern'));
   var reset = el('button', {class: 'nv-btn', type: 'button',
     'data-nv-action': 'verify-reset', on: {click: function () {
       textarea.value = suggestion;
@@ -488,6 +488,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
         'Unknown project type: no suggestion available. Please enter the command manually.',
       'Noch nicht gesetzt.': 'Not set yet.',
       'Speichern': 'Save',
+      'Testsuiten speichern': 'Save test suites',
       'Prüfbefehl speichern': 'Save check command',
       'Zurücksetzen': 'Reset',
       'Abbrechen': 'Cancel',
@@ -573,6 +574,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
         'Unbekannter Projekttyp: Es gibt keinen Vorschlag. Bitte den Befehl manuell eingeben.',
       'Noch nicht gesetzt.': 'Noch nicht gesetzt.',
       'Speichern': 'Speichern',
+      'Testsuiten speichern': 'Testsuiten speichern',
       'Prüfbefehl speichern': 'Prüfbefehl speichern',
       'Zurücksetzen': 'Zurücksetzen',
       'Abbrechen': 'Abbrechen',

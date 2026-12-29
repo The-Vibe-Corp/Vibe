@@ -1,6 +1,27 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-462",
+   "dateien": [
+    "bin/web/nova-chat.js",
+    "bin/web/nova-project-verify.js",
+    "bin/web/nova-setup.js",
+    "tests/browser/test_chat_ui.py",
+    "tests/browser/test_setup_ui.py",
+    "tests/browser/test_verify_scripts_ui.py",
+    "tests/unit/test_chat.py",
+    "docs/features/current/ui-shell.md",
+    "docs/features/current/verification.md",
+    "docs/features/current/support-chat.md",
+    "docs/features/GH-462.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-462-review-1.md"
+   ],
+   "datum": "2026-12-29",
+   "grund": "GH-462 (UI-Feinschliff: fehlendes Trennzeichen, Button-Label Testsuiten speichern, Chat-Verlauf bei laufender Antwort): bin/web/nova-setup.js setzt in renderFinishMissing() einen sichtbaren Textknoten \": \" zwischen Schrittname und Meldung, sodass Label und Beschreibung in Deutsch und Englisch sauber getrennt sind. bin/web/nova-project-verify.js beschriftet den Speichern-Knopf im VERIFY_TESTS-Editor mit \"Testsuiten speichern\" (Englisch \"Save test suites\") und ergaenzt den Schluessel in beiden Dictionaries; die Pruefbefehl-Editoren behalten \"Pruefbefehl speichern\"/\"Save check command\". bin/web/nova-chat.js merkt sich die aktive Chat-Sitzung pro Tab in sessionStorage, laedt sie beim Start ueber GET /api/chat?session=<id> und verwirft sie bei unbekannter Sitzung oder fehlender Verfuegbarkeit; ein Reload waehrend einer laufenden Antwort stellt damit Verlauf und Auftragsstatus wieder her und setzt das Polling fort, waehrend die Nutzernachricht bereits vor start_job gespeichert ist. Die neuen Browser- und Unit-Tests decken Trennzeichen, Speicherknopf und Reload mit laufendem Auftrag ab; die lebende Doku ui-shell.md, verification.md, support-chat.md, GH-462.md und die README wurden aktualisiert. Groesse und SHA-256 der geaenderten Programmdateien aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-459",
    "dateien": [
     "bin/web/i18n-core.js",
@@ -4432,9 +4453,9 @@
    "sha256": "bf13837872a803b76515325e3005c1be030e8eb466e0c0cd38c0ce5d9d1721a7"
   },
   {
-   "bytes": 42418,
+   "bytes": 43421,
    "path": "bin/web/nova-chat.js",
-   "sha256": "46f9632abb4a1c20d2b38cfc2e8b0a0cf041da6426b30d8a597f5365b6512aa9"
+   "sha256": "708fa9f94e7cc638cdecaac1521324c9e9a25180e5b5599412022f87c7e5f434"
   },
   {
    "bytes": 28504,
@@ -4512,9 +4533,9 @@
    "sha256": "e4209fdcb30c29d0f4741747b84da83bc517e83a0ebaf6b4cfe3e1ce059a80a9"
   },
   {
-   "bytes": 31472,
+   "bytes": 31611,
    "path": "bin/web/nova-project-verify.js",
-   "sha256": "53fdf136bd610518150c3106018b752f59dc7f6e8583087f71c68fbcf8fe7e23"
+   "sha256": "ee2fadb59a211e77c0ee84766c7869e65de76d98e3d81bb139caed625ae2b362"
   },
   {
    "bytes": 50628,
@@ -4542,9 +4563,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 307305,
+   "bytes": 307323,
    "path": "bin/web/nova-setup.js",
-   "sha256": "06cd8dcd0d9a2da50c1df05c2c9e20a73a9f896b3b981fe7f9ecfac9211ce214"
+   "sha256": "43e5ba5c106e93cf9e5e965db87fb91858f47c107a00681997234f7c5b2e80ad"
   },
   {
    "bytes": 48193,

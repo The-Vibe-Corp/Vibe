@@ -30,6 +30,9 @@ var CHAT_STATE_KEY = 'nv-chat-state';
    the open/min/closed state deliberately stays in sessionStorage. */
 var CHAT_SIDE_KEY = 'nv-chat-side';
 var CHAT_SIZE_KEY = 'nv-chat-size';
+/* GH-462: the active session is remembered per tab so a reload during a
+   running answer restores the conversation and resumes polling. */
+var CHAT_SESSION_KEY = 'nv-chat-session';
 
 /* GH-278: chat strings (key = German source text). */
 if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
@@ -244,6 +247,20 @@ function chatStoreState(value) {
   } catch (error) { /* session storage not available: state remains in memory */ }
 }
 
+function chatReadSessionId() {
+  try {
+    var value = sessionStorage.getItem(CHAT_SESSION_KEY);
+    return value ? String(value) : '';
+  } catch (error) { return ''; }
+}
+
+function chatStoreSessionId(value) {
+  try {
+    if (value) sessionStorage.setItem(CHAT_SESSION_KEY, String(value));
+    else sessionStorage.removeItem(CHAT_SESSION_KEY);
+  } catch (error) { /* session storage not available: id remains in memory */ }
+}
+
 /* GH-282: layout preferences are stored in localStorage and degrade to the
    in-memory defaults when storage is blocked. */
 function chatReadPref(key, allowed, fallback) {
@@ -428,10 +445,12 @@ function chatApplySession(data) {
   }
   if (data.session && data.session.id) {
     NV_CHAT.sessionId = String(data.session.id);
+    chatStoreSessionId(NV_CHAT.sessionId);
     chatRenderMessages(data.session);
   } else if (data.session === null) {
     NV_CHAT.sessionId = '';
     NV_CHAT.session = null;
+    chatStoreSessionId('');
     chatRenderMessages(null);
   }
   if (Object.prototype.hasOwnProperty.call(data, 'job')) {
@@ -452,6 +471,7 @@ function chatApplyPost(data) {
   }
   if (data.session && data.session.id) {
     NV_CHAT.sessionId = String(data.session.id);
+    chatStoreSessionId(NV_CHAT.sessionId);
     chatRenderMessages(data.session);
   }
   if (Object.prototype.hasOwnProperty.call(data, 'job')) {
@@ -472,6 +492,7 @@ function chatSetUnavailable() {
   chatStopTimer();
   chatClearAssist();
   NV_CHAT.sessionId = '';
+  chatStoreSessionId('');
 }
 
 function chatLoad() {
@@ -548,6 +569,7 @@ function chatSendText(raw) {
     }
     if (data.session && data.session.id) {
       NV_CHAT.sessionId = String(data.session.id);
+      chatStoreSessionId(NV_CHAT.sessionId);
       chatRenderMessages(data.session);
     }
     NV_CHAT.job = data.job || null;
@@ -611,6 +633,7 @@ function chatPollChat() {
     }
     if (data.session && data.session.id) {
       NV_CHAT.sessionId = String(data.session.id);
+      chatStoreSessionId(NV_CHAT.sessionId);
       chatRenderMessages(data.session);
     }
     if (Object.prototype.hasOwnProperty.call(data, 'job')) {
@@ -1146,7 +1169,10 @@ NV.chat = {
 /* Boot: the launcher only exists when a global Vibe-role agent is defined. */
 chatApplyLayoutPrefs();
 document.body.append(chatRoot);
-api('/api/chat').then(function (data) {
+var chatBootPath = '/api/chat';
+var chatRestoredSid = chatReadSessionId();
+if (chatRestoredSid) chatBootPath += '?session=' + encodeURIComponent(chatRestoredSid);
+api(chatBootPath).then(function (data) {
   if (!chatPayloadAvailable(data)) {
     chatSetUnavailable();
     return;

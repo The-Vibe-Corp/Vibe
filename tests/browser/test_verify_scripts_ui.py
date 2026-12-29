@@ -462,6 +462,51 @@ class VerifyScriptsUiTest(AP22ProjectBrowserTest):
                     message="Die Bearbeitungsansicht schließt nicht")
         self.assert_clean_page()
 
+    def test_tests_editor_save_button_names_test_suites(self):
+        """Vorbedingung: Projektansicht, Tab Einstellungen, Prüfbereich.
+
+        Aktion: je Sprache (EN, DE) den Editor der Zeile VERIFY_TESTS über
+        ``[data-nv-verify-script='tests']`` öffnen und die Beschriftung
+        seines Speicher-Knopfes lesen.
+
+        Erwartung: Der Knopf heißt „Testsuiten speichern“ (DE) bzw.
+        „Save test suites“ (EN), nicht „Prüfbefehl speichern“/
+        „Save check command“. Die übrigen Prüfbefehl-Editoren behalten ihr
+        eigenes Label (geprüft im bestehenden Fall für den Paketbefehl).
+        """
+        cases = (
+            ("en", "Save test suites"),
+            ("de", "Testsuiten speichern"),
+        )
+        for language, expected_save in cases:
+            with self.subTest(language=language):
+                self.post_language(language)
+                if self.page.url != "about:blank":
+                    self.page.reload()
+                self.open_project()
+                self.open_tab("settings")
+                section = self.page.locator(
+                    "[data-nv-psection='verification']")
+                section.wait_for(state="visible", timeout=20000)
+                section.locator(
+                    "[data-nv-action='verify-edit']"
+                    "[data-nv-verify-script='tests']").click()
+                aside = self.page.locator("aside[data-nv-editview]")
+                aside.wait_for(state="visible", timeout=20000)
+                save = aside.locator("[data-nv-action='verify-save']")
+                save.wait_for(state="visible", timeout=15000)
+                self.assertEqual(
+                    expected_save, (save.inner_text() or "").strip(),
+                    f"Der Test-Suiten-Speicherknopf heißt in {language} "
+                    f"nicht {expected_save!r}: "
+                    + repr(save.inner_text() or ""))
+                aside.locator("[data-nv-editview-close]").click()
+                self.wait_until(
+                    lambda: not aside.first.is_visible(),
+                    timeout=10,
+                    message="Die Bearbeitungsansicht schließt nicht")
+        self.assert_clean_page()
+
     def test_edit_view_makes_background_inert_until_closed(self):
         """Vorbedingung: Projektansicht, Tab Einstellungen, Prüfbereich.
         Aktion: Prüfbefehl-Editor öffnen, Hintergrundzustand lesen und den

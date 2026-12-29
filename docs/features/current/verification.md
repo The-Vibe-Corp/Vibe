@@ -85,9 +85,12 @@ new projects without `VERIFY_TESTS` show the mandatory warning until it is
 configured, because test specs are project-specific.
 
 The section is rendered only after the project data has loaded, so the jump
-waits for it to appear instead of relying on a fixed delay. The editor's save
-button is labelled `Prüfbefehl speichern` / `Save check command` so it is not
-confused with other save buttons behind the modal editor (`GH-418`).
+waits for it to appear instead of relying on a fixed delay. Check-command
+editors keep the save button label `Prüfbefehl speichern` / `Save check
+command` so it is not confused with other save buttons behind the modal editor
+(`GH-418`). The `VERIFY_TESTS` editor instead labels its save button
+`Testsuiten speichern` / `Save test suites` because that row holds test
+directories or specs rather than a shell command (`GH-462`).
 
 ## Placeholder check commands
 

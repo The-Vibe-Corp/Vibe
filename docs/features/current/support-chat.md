@@ -48,9 +48,19 @@ conversation, size and scroll position when the user switches views.
   sessions from the selector.
 - A session remembers the opencode session ID, so continuing a stored session
   continues the agent conversation instead of starting from scratch.
+- The active session ID is kept per tab in `sessionStorage` alongside the
+  open/minimized state. A page reload restores that session via
+  `GET /api/chat?session=<id>`, so the conversation and a running job remain
+  visible; a reloaded open chat resumes polling until the answer arrives
+  (`GH-462`). An unknown or removed session ID is dropped cleanly, and losing
+  chat availability clears it.
 
 ## Agent jobs
 
+- Sending a message stores the user message in the session immediately before
+  the job starts, so it is visible during the run and survives a reload; the
+  assistant reply is appended to the same session when the job completes
+  (`GH-462`).
 - Sending a message starts `opencode run --standalone --auto --thinking
   --format json --agent <vibe agent> [--model ...] [--session ...] <prompt>` in
   the runtime directory as a background job.
@@ -153,3 +163,6 @@ conversation, size and scroll position when the user switches views.
 - `GH-342` refreshes the launcher availability while the dashboard stays open,
   so a newly assigned or externally changed global Vibe agent shows the entry
   point without a page reload.
+- `GH-462` persists the sent user message before the agent job starts and keeps
+  the active chat session across a page reload, so the message stays visible
+  and polling resumes while the answer is still running.
