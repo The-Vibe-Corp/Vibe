@@ -254,9 +254,10 @@ def project_detail(vibe, paths, name):
             "detected_type": "",
             "detected_marker": None,
             "detected_source": "unknown",
-            "defaults": {"quick": "", "package": "", "full": ""},
+            "defaults": {"quick": "", "package": "", "full": "", "tests": ""},
             "scripts": {},
             "package_ok": False,
+            "tests_ok": False,
             "warning": True,
             "error": str(error),
         }
@@ -418,6 +419,8 @@ def result_info(vibe, name, tid):
         "changes": vibe_results.change_summary(path, record, runtime),
         "criteria": vibe_results.parse_criteria(record.get("description") or ""),
         "summary": vibe_results.read_summary(path, record.get("id")),
+        "has_run": vibe_results.has_run(path, record, runtime),
+        "github_configured": vibe_results.github_configured(path),
         # ON-6 (GH-294): Laufzustand für die Ergebnis-Karte. Ohne Register-
         # eintrag bleiben alle Felder leer bzw. ``None``; die Demo liefert
         # ihren fertigen Beispiel-Lauf aus dem Demo-Projekt (GH-295).
@@ -460,12 +463,15 @@ def roots_info(vibe):
     default = vibe.default_workspace()
     rows = []
     for root in vibe.roots():
+        root_real = os.path.realpath(root)
         rows.append(
             {
                 "path": root,
-                "fixed": os.path.realpath(root) == os.path.realpath(default),
+                "fixed": root_real == os.path.realpath(default),
                 "projects": [
-                    key for key, value in project_map.items() if os.path.dirname(value) == root
+                    key
+                    for key, value in project_map.items()
+                    if os.path.dirname(value) == root or os.path.realpath(value) == root_real
                 ],
             }
         )

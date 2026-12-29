@@ -303,7 +303,8 @@ class RunnerPauseTest(unittest.TestCase):
         (self.project / ".vibe").mkdir(exist_ok=True)
         (self.project / ".vibe" / "project.env").write_text(
             'TYPE=generic\nAGENT=tester\nTESTER=test-agent\nREVIEWER=code-reviewer\n'
-            'VERIFY_PACKAGE="true"\nVERIFY_FULL="touch verify.done"\nMAX_RETRIES=1\n',
+            'VERIFY_PACKAGE="true"\nVERIFY_FULL="touch verify.done"\n'
+            'VERIFY_TESTS="tests"\nMAX_RETRIES=1\n',
             encoding="utf-8",
         )
         # GH-48: Die Pakete liegen im Ticketspeicher, nicht in FEEDBACK.md.
@@ -336,7 +337,7 @@ class RunnerPauseTest(unittest.TestCase):
             if key.startswith("VIBE") or key.startswith("FAKE_"):
                 env.pop(key, None)
         for key in ("AGENT", "MAX_RETRIES", "SANDBOX", "SANDBOX_TOOLS",
-                    "VERIFY_FULL", "VERIFY_PACKAGE"):
+                    "VERIFY_FULL", "VERIFY_PACKAGE", "VERIFY_TESTS"):
             env.pop(key, None)
         env.update(
             {

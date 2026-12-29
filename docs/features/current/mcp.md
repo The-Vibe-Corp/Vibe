@@ -112,3 +112,4 @@ the configuration itself.
 - [V-013](../V-013.md) — lossless MCP configuration editing
 - [V-014](../V-014.md) — robust and bounded MCP connection tests
 - [GH-224](../GH-224.md) — disabled servers cannot be called
+- [GH-418](../GH-418.md) — MCP editor save label distinguishes it from other save buttons

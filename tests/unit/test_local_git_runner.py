@@ -566,6 +566,67 @@ class AgentSandboxWiringTest(RunnerModuleFixture):
         self.assertNotIn(("--write-dir", str(self.project)), pairs)
 
 
+class RunnerKeySyncCleanupTest(RunnerModuleFixture):
+    """GH-419: Die Aufräum-Synchronisation nach dem Lauf behält den Store.
+
+    Vorbedingung: ``vibe_keys.py`` liegt im (sonst leeren) Attrappen-Bin,
+    der Agentenlauf ist eine Attrappe. Erwartung: der Vorlauf-Sync läuft
+    unverändert ohne Flags, der Nachlauf (`sync --reset`) trägt zusätzlich
+    ``--keep-store`` – so bleibt die OpenCode-Registrierung bestehen,
+    während Vibe seine auth.json- und Sitzungsdatei weiter aufräumt.
+    Fehlerfall: der Nachlauf entfernt den Store-Eintrag wieder und der
+    Anbieter gilt nach dem Lauf erneut als nicht verbunden.
+    """
+
+    def test_post_run_cleanup_passes_keep_store(self):
+        class FakeAgent:
+            def __init__(self):
+                self.proc = object()
+                self.pid = 4242
+                self.group = 4242
+                self.stdout = None
+                self.starts = []
+
+            def start(self, argv, env, log_path, *, cwd=None):
+                self.starts.append(list(argv))
+
+            def wait(self):
+                return 0
+
+            def stop(self):
+                pass
+
+        agent = FakeAgent()
+        self._patch(self.module, "_active_agent", agent)
+        self._patch(self.module, "_stream_agent_output", lambda *args: 0)
+        calls = []
+
+        def fake_logged(config, argv, *args, **kwargs):
+            calls.append(list(argv))
+            return 0
+
+        self._patch(self.module, "_run_logged", fake_logged)
+        (self.bin / "vibe_keys.py").write_text("# Anwesenheitsmarker\n",
+                                                encoding="utf-8")
+
+        code = self.module.run_agent_in(
+            self.config, self.state, self.summary, str(self.worktree), "prompt")
+
+        self.assertEqual(0, code)
+        key_calls = [
+            argv for argv in calls
+            if any("vibe_keys" in str(arg) for arg in argv)
+        ]
+        self.assertEqual(2, len(key_calls), repr(calls))
+        pre_run, post_run = key_calls
+        self.assertIn("sync", pre_run)
+        self.assertNotIn("--reset", pre_run)
+        self.assertNotIn("--keep-store", pre_run)
+        self.assertIn("--reset", post_run)
+        self.assertIn("--keep-store", post_run,
+                      "Der Nachlauf muss --keep-store tragen: " + repr(post_run))
+
+
 class RunAgentInSignalHandlingTest(RunnerModuleFixture):
     """Abbruchsignale im Agentenlauf räumen auf und propagieren.
 

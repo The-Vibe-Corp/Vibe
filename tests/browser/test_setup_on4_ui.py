@@ -246,25 +246,49 @@ class WorkspaceStepUITest(_GH292SetupBase):
         VIBE, VIBE_INSTALL, VIBE_RUNTIME und VIBE_DATA.
 
         Aktion: Schritt Entwicklungsordner oeffnen. Erwartung: die
-        Alltagserklaerung bleibt, und der Schritt nennt die vier tatsaechlich
-        konfigurierten Pfade (Arbeitsbereich, Installationsort, Logverzeichnis,
-        Datenablage) mit ihrer Beschriftung in der UI-Sprache; die Seite
-        scrollt nicht horizontal. Fehlerfall: der Schritt zeigt statt der
-        Setup-Werte nur ein allgemeines Beispiel wie /home/user/Entwicklung.
+        Alltagserklaerung bleibt und nennt jetzt auch die Ordnerregel (der
+        Ordner enthaelt die Projektordner als Unterordner; ist der Ordner
+        selbst ein Repository, zaehlt er als Projekt), und der Schritt
+        nennt die vier tatsaechlich konfigurierten Pfade (Arbeitsbereich,
+        Installationsort, Logverzeichnis, Datenablage) mit ihrer
+        Beschriftung in der UI-Sprache; die Seite scrollt nicht horizontal.
+        Fehlerfall: der Schritt zeigt statt der Setup-Werte nur ein
+        allgemeines Beispiel wie /home/user/Entwicklung, oder die
+        Erklaerung sagt die Regel nicht.
         """
         self.page.set_viewport_size({"width": 390, "height": 844})
         self.assert_paths_api_reports_the_instance_setup()
         cases = (
-            ("de", "Vibe sucht dort nach Git-Projekten"),
-            ("en", "Vibe looks there for Git projects"),
+            ("de", "Vibe sucht dort nach Git-Projekten",
+             (("enthält", "enthaelt", "beinhaltet"),
+              ("projektordner", "unterordner"),
+              ("selbst",),
+              ("repository", "git-repository", "git-projekt", "repo"),
+              ("als projekt", "zählt", "zaehlt", "gilt als", "erkannt",
+               "wird gefunden"))),
+            ("en", "Vibe looks there for Git projects",
+             (("contains", "containing"),
+              ("project folder", "subfolder"),
+              ("itself",),
+              ("repository", "git project", "repo"),
+              ("counts as", "is a project", "recognised", "recognized",
+               "is counted", "is found"))),
         )
-        for language, explanation in cases:
+        for language, explanation, fragments in cases:
             with self.subTest(language=language):
                 panel = self.open_step("workspace", language=language)
                 note = panel.locator("[data-nv-workspace-explanation]")
                 note.wait_for(state="visible", timeout=20000)
-                self.assertIn(explanation, note.inner_text() or "",
+                shown = note.inner_text() or ""
+                self.assertIn(explanation, shown,
                               "Die Erklaerung fehlt in " + language)
+                lowered = shown.lower()
+                for group in fragments:
+                    self.assertTrue(
+                        any(word in lowered for word in group),
+                        "Die Erklaerung nennt die Ordnerregel nicht in "
+                        + language + " (erwartet eines von "
+                        + repr(group) + "): " + repr(shown))
                 container = self.setup_path_container(panel, language)
                 self.assert_setup_paths_are_shown(container, language)
                 assert_no_horizontal_scroll(self, language)
@@ -349,11 +373,35 @@ class WorkspaceStepUITest(_GH292SetupBase):
         """Vorbedingung: temporaeres HOME als ueberbreiter Pfad, DE und EN.
 
         Aktion: HOME als Entwicklungsordner hinzufuegen. Erwartung: eine
-        deutliche Fehlermeldung mit dem abgelehnten Pfad; es wird kein Root
-        eingetragen. Fehlerfall: der Pfad wird stillschweigend akzeptiert.
+        deutliche Fehlermeldung mit dem abgelehnten Pfad, der Ordnerregel
+        (enthaelt die Projektordner als Unterordner; Systemordner und das
+        Benutzerverzeichnis selbst sind zu breit) und einem Beispiel fuer
+        einen gueltigen Pfad — auf Deutsch in der deutschen UI und auf
+        Englisch in der englischen UI; es wird kein Root eingetragen.
+        Fehlerfall: der Pfad wird stillschweigend akzeptiert, die Regel
+        und das Beispiel fehlen, oder die deutsche UI zeigt den englischen
+        Text (PO-Befund: „The path … is too broad“ in deutscher UI).
         """
         home = str(self.root / "home")
-        for language in ("de", "en"):
+        cases = (
+            ("de",
+             (("enthält", "enthaelt", "beinhaltet"),
+              ("projektordner", "unterordner"),
+              ("systemordner",),
+              ("benutzerverzeichnis", "home-verzeichnis", "homeverzeichnis"),
+              ("z. b.", "z.b.", "beispiel", "~/", "/home/user", "/users/",
+               "c:\\users")),
+             ("too broad", "system folder")),
+            ("en",
+             (("contains", "containing"),
+              ("project folder", "subfolder"),
+              ("system folder",),
+              ("home directory", "home folder"),
+              ("for example", "example", "e.g.", "~/", "/home/user",
+               "/users/", "c:\\users")),
+             ("zu allgemein", "systemordner")),
+        )
+        for language, fragments, foreign in cases:
             with self.subTest(language=language):
                 panel = self.open_step("workspace", language=language)
                 panel.locator("[data-nv-workspace-input]").fill(home)
@@ -365,6 +413,19 @@ class WorkspaceStepUITest(_GH292SetupBase):
                     timeout=20,
                     message="Der zu breite Pfad wurde nicht mit Pfad benannt: "
                     + repr(error.inner_text() if error.count() else ""))
+                shown = error.inner_text() or ""
+                lowered = shown.lower()
+                for group in fragments:
+                    self.assertTrue(
+                        any(word in lowered for word in group),
+                        "Die Fehlermeldung nennt die Regel/Beispiel nicht "
+                        "in " + language + " (erwartet eines von "
+                        + repr(group) + "): " + repr(shown))
+                for marker in foreign:
+                    self.assertNotIn(
+                        marker, lowered,
+                        "Die Fehlermeldung zeigt fremdsprachigen Text in "
+                        + language + ": " + repr(shown))
                 rows = panel.locator("[data-nv-workspace-root='%s']" % home)
                 self.assertEqual(0, rows.count(),
                                  "Der zu breite Pfad wurde eingetragen")
@@ -1143,6 +1204,45 @@ class FinishProjectOptionUITest(_GH292SetupBase):
                 self.assertTrue(
                     all(tag == "textarea" for tag in tags),
                     "Nicht alle Leitfaden-Felder sind Textareas: " + repr(tags))
+                # Die beiden optionalen Schritte bleiben als optional
+                # gekennzeichnet, der erste Pflichtschritt nicht.
+                label_entries = guide.evaluate(
+                    """guide => Array.from(guide.querySelectorAll(
+                          '[data-nv-project-guide-field]')).map(field => {
+                        const label = guide.querySelector(
+                          'label[for="' + field.id + '"]');
+                        return {
+                          id: field.getAttribute(
+                            'data-nv-project-guide-field'),
+                          label: label
+                            ? (label.innerText || label.textContent || '')
+                            : ''
+                        };
+                      })""")
+                label_by_id = {
+                    entry["id"]: entry["label"] for entry in label_entries}
+                self.assertEqual(
+                    set(self.GUIDE_STEP_IDS), set(label_by_id),
+                    "Die Leitfaden-Beschriftungen fehlen für Schritte: "
+                    + repr(sorted(label_by_id)))
+                for step_id in ("entscheidungen", "offene_fragen"):
+                    with self.subTest(step=step_id, language=language):
+                        self.assertIn(
+                            "(optional)", label_by_id[step_id].lower(),
+                            "Der optionale Schritt %s ist im "
+                            "Setup-Leitfaden nicht als optional "
+                            "gekennzeichnet (%s): %r"
+                            % (step_id, language, label_by_id[step_id]))
+                self.assertNotIn(
+                    "(optional)", label_by_id["ziel"].lower(),
+                    "Der Pflichtschritt ziel ist im Setup-Leitfaden "
+                    "fälschlich als optional gekennzeichnet (%s): %r"
+                    % (language, label_by_id["ziel"]))
+                self.assertIn(
+                    "optional",
+                    (guide.inner_text() or "").lower(),
+                    "Der Setup-Leitfaden erklärt die Optionalität nicht "
+                    "in " + language)
 
                 guide.locator("[data-nv-project-guide-save]").wait_for(
                     state="visible", timeout=20000)
@@ -1409,9 +1509,20 @@ class PackageStepUITest(_GH292SetupBase):
         self.assertEqual(title, ticket["title"])
         description = ticket["description"]
         self.assertIn(goal, description)
+        self.assertIn(
+            goal + "\n\n## Akzeptanzkriterien\n\n", description,
+            "Die Beschreibung nennt nicht kanonisch Ziel und Überschrift: "
+            + repr(description))
+        self.assertIn("## Akzeptanzkriterien", description,
+                      "Die gespeicherte Beschreibung hat keine "
+                      "Akzeptanzkriterien-Überschrift: " + repr(description))
         for line in criteria.splitlines():
             if line.strip():
                 self.assertIn(line.strip(), description)
+                self.assertIn("- [ ] " + line.strip(), description,
+                              "Die gespeicherte Beschreibung hat keine "
+                              "Checkbox-Zeile für " + repr(line.strip())
+                              + ": " + repr(description))
         self.assertRegex(
             result.inner_text() or "",
             re.compile(r"\b%s\b" % re.escape(ticket["id"])),

@@ -26,6 +26,7 @@ Living documentation: [Projects and development directories](current/projects.md
 - [F2.md](F2.md) — edit feedback and control output
 - [F9.md](F9.md) — project assistant for new-project setup
 - [V-008.md](V-008.md) — regression coverage for project administration and templates
+- [GH-415.md](GH-415.md) — development folder rule and example in errors; a root that is itself a repository counts as a project
 
 ### Work packages, feedback, and ticket store
 
@@ -43,6 +44,7 @@ Living documentation: [Work packages, feedback, and ticket store](current/work-p
 - [GH-133.md](GH-133.md) — running badge and lock, synchronized board/strip order, no draft priority
 - [GH-160.md](GH-160.md) — draft cards draggable and reorderable without priority labels
 - [GH-405.md](GH-405.md) — dependency display, blocked badge, and dependency editing in ticket forms
+- [GH-449.md](GH-449.md) — result card criteria fallback, change counts, PR states, and run hint
 - [V-009.md](V-009.md) — stabilize ticket and feedback processing
 - [worknotes-nachweis-sync.md](worknotes-nachweis-sync.md) — write ticket evidence back without versioning
 
@@ -67,6 +69,8 @@ Living documentation: [Runner and package flow](current/runner.md)
 - [GH-238.md](GH-238.md) — opencode health checks use an HTTP client instead of curl
 - [GH-239.md](GH-239.md) — configuration loading, merging and validation split into testable functions
 - [GH-355.md](GH-355.md) — install-relative Android acceptance hash and visible pre-loop aborts
+- [GH-421.md](GH-421.md) — consistent end state after a failed final verification: check failed, work integrated
+- [GH-423.md](GH-423.md) — assistant commits new README/SPEC; plain-language dirty-tree finding and preselected agent option
 - [V-022.md](V-022.md) — git order as general project rule
 - [V-023.md](V-023.md) — completion gate recognizes already merged packages
 - [V-027.md](V-027.md) — explicit global limit behavior
@@ -136,6 +140,7 @@ Living documentation: [Agent runs and output](current/runs-output.md)
 - [GH-100.md](GH-100.md) — main-agent rows, responsive summary grid, fixed output heights
 - [GH-139.md](GH-139.md) — state-dependent continue/stop buttons, equal compact size
 - [GH-374.md](GH-374.md) — auth error stops after one attempt, clear error card, consistent run status
+- [GH-450.md](GH-450.md) — confirm resume dialog with target package, session mode, and optional follow-up instruction
 
 ### Verification and checks
 
@@ -148,6 +153,9 @@ Living documentation: [Verification and checks](current/verification.md)
 - [B17.md](B17.md) — development and verification must not touch running instance
 - [GH-46.md](GH-46.md) — fix new testing logic
 - [GH-80.md](GH-80.md) — integration branch test regression failure
+- [GH-397.md](GH-397.md) — VERIFY_TESTS editable and mandatory in verification settings + preflight
+- [GH-416.md](GH-416.md) — clearer missing-template hint with adjacent jump button for projects without a check template
+- [GH-422.md](GH-422.md) — reject TODO placeholders as check commands with a direct link to the field
 - [GH-448.md](GH-448.md) — manual check result card in the Output tab (state, exit code, timestamps, log)
 - [V-001.md](V-001.md) — capture and secure unchanged inventory
 - [V-002.md](V-002.md) — secure development and test environment
@@ -184,6 +192,8 @@ Living documentation: [Installation, update, and release](current/install-releas
 - [B5-systemcheck-paketbefehle.md](B5-systemcheck-paketbefehle.md) — system-check package commands come from a per-check mapping
 - [F6.md](F6.md) — universal setup process
 - [GH-334.md](GH-334.md) — opencode and npm tools install without sudo
+- [GH-447.md](GH-447.md) — installer PATH check and copy-pasteable next steps
+- [GH-413.md](GH-413.md) — clone names dev branch, headless/remote VM access, token and password recovery
 - [REPO-CLEANUP-GITHUB.md](REPO-CLEANUP-GITHUB.md) — clean repository for GitHub publication
 - [V-006.md](V-006.md) — separate source, install, runtime paths
 - [V-017.md](V-017.md) — production-ready Bazzite starter
@@ -236,11 +246,17 @@ Living documentation: [Dashboard UI shell](current/ui-shell.md)
 - [GH-142.md](GH-142.md) — aligned Home search, grouped project hero actions, separated quick filters
 - [GH-340.md](GH-340.md) — finish-step demo button starts the guided tour; onboarding footer controls removed
 - [GH-341.md](GH-341.md) — Finish step with optional project/work-package/agents/team tutorials
+- [GH-342.md](GH-342.md) — Vibe assistant launcher appears without page reload when the central agent role changes
 - [GH-372.md](GH-372.md) — setup provisions standard roles and a default team; preflight question links to Agents & Teams
 - [GH-378.md](GH-378.md) — folder choice for the first project in the finish step
 - [GH-383.md](GH-383.md) — clearer labels: Home hit count only while searching, explained Pi status, optional checks not shown as FAIL, Vibe agent step without form once done
 - [GH-408.md](GH-408.md) — OpenCode decision aid, visible wait confirmation, missing-step jump list, missing Vibe agent dialog
 - [GH-410.md](GH-410.md) — demo tour ends on the last stop with a labelled finish button
+- [GH-412.md](GH-412.md) — installer language reaches the dashboard and messages, toasts and stored notifications follow the UI language
+- [GH-414.md](GH-414.md) — OpenCode install progress hint, untested version explanation, and tested-version install action
+- [GH-417.md](GH-417.md) — optional project-guide steps marked and counted; agent draft model note
+- [GH-418.md](GH-418.md) — header labels, distinct settings names, context-specific save labels, modal background inertness, gates help
+- [GH-420.md](GH-420.md) — provider and model reachability checks: connected and usable no longer imply a working model
 
 ### Cross-cutting and internal work
 

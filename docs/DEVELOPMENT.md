@@ -5,9 +5,11 @@ Vibe is developed incrementally. The existing source code is the starting point;
 ## Clone the repository
 
 ```bash
-git clone https://github.com/The-Vibe-Corp/Vibe.git
+git clone -b dev https://github.com/The-Vibe-Corp/Vibe.git
 cd Vibe
 ```
+
+`dev` is the default and integration branch of the repository; `-b dev` selects it explicitly and also applies when cloning a fork or mirror such as `github.com/m0p/Vibe`.
 
 ## Target structure
 

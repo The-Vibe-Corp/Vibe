@@ -37,14 +37,14 @@ NAV_LABELS_EN = {
     "agents": "Agents & Teams",
     "activity": "Activity",
     "evaluations": "Evaluations",
-    "settings": "Settings",
+    "settings": "Global settings",
 }
 NAV_LABELS_DE = {
     "home": "Start",
     "agents": "Agenten & Teams",
     "activity": "Aktivität",
     "evaluations": "Auswertungen",
-    "settings": "Einstellungen",
+    "settings": "Globale Einstellungen",
 }
 
 
@@ -474,7 +474,7 @@ class LanguageTest(AP22BrowserTest):
         Erwartung: ``lang="en"`` und die fünf englischen Vertragslabels; nach
         der Wahl ``lang="de"`` und
         ``Start``/``Agenten & Teams``/``Aktivität``/``Auswertungen``/
-        ``Einstellungen``; ein Reload hält Deutsch (serverseitig, AP21).
+        ``Globale Einstellungen``; ein Reload hält Deutsch (serverseitig, AP21).
         """
         self.boot()
         self.assertEqual("en", self.page.evaluate(
@@ -574,6 +574,121 @@ class BellTest(AP22BrowserTest):
         self.assertFalse(
             badge.is_visible(),
             "Der Glocken-Zähler ist ohne Meldungen sichtbar")
+
+
+class HeaderLabelsTest(AP22BrowserTest):
+    """Kopfzeilen-Aktionen tragen sichtbare Textbeschriftungen, nicht nur
+    Glyphen und Tooltips (Einrichtung, Theme, Animation, Meldungen, Sandbox).
+    """
+
+    # Sichtbarer Text je Kontrolle und Sprache. Die Glyphen (⚙, ◐, ✦, 🔔, ⚠)
+    # dürfen daneben stehen bleiben.
+    EXPECTED = {
+        "en": {
+            "setup": ("[data-nv-setup-link]", "Setup"),
+            "theme": ("[data-nv-theme-toggle]", "Theme"),
+            "anim": ("label.nv-anim-switch", "Animations"),
+            "bell": ("[data-nv-bell]", "Notifications"),
+            "sandbox": ("[data-nv-sandbox-warning]", "No sandbox"),
+            "questions": ("[data-nv-questions-button]", "Questions"),
+        },
+        "de": {
+            "setup": ("[data-nv-setup-link]", "Einrichtung"),
+            "theme": ("[data-nv-theme-toggle]", "Theme"),
+            "anim": ("label.nv-anim-switch", "Animation"),
+            "bell": ("[data-nv-bell]", "Meldungen"),
+            "sandbox": ("[data-nv-sandbox-warning]", "Keine Sandbox"),
+            "questions": ("[data-nv-questions-button]", "Fragen"),
+        },
+    }
+
+    def show_sandbox_warning(self):
+        """Macht die sonst versteckte Sandbox-Warnung sichtbar (Zustimmung
+        gegeben, keine aktive Sandbox) — über den produktiven Helfer."""
+        self.page.evaluate(
+            "() => NV.applySandboxWarning("
+            "{consent: {given: true}, projects: []})")
+
+    def test_desktop_header_controls_have_visible_text_labels(self):
+        """Vorbedingung: angemeldet, Viewport 1400px, Sandbox-Warnung
+        sichtbar gemacht. Aktion: je Sprache (EN, DE) die sichtbaren Texte
+        der Kopfzeilen-Kontrollen lesen.
+
+        Erwartung: Einrichtung/Setup, Theme, Animation/Animations,
+        Meldungen/Notifications, Keine Sandbox/No sandbox und Fragen/
+        Questions stehen als sichtbarer Text an der Kontrolle (nicht nur
+        Glyph, aria-label oder Tooltip); zugleich enthält der zugängliche
+        Name (``aria-label``/``title``, bei Animation zusätzlich am Input)
+        den sichtbaren Text, damit Desktop-Beschriftung und Name übereinstimmen.
+        Fehlerfall: nur ⚙/◐/✦/🔔/⚠ oder ein Name wie „Darstellung wechseln“/
+        „Benachrichtigungen“ ohne Theme/Meldungen.
+        """
+        for lang in ("en", "de"):
+            with self.subTest(language=lang):
+                self.post_language(lang)
+                if self.page.url != "about:blank":
+                    self.page.reload()
+                self.boot()
+                self.show_sandbox_warning()
+                for key, (selector, expected) in self.EXPECTED[lang].items():
+                    with self.subTest(control=key):
+                        node = self.page.locator(selector).first
+                        node.wait_for(state="visible", timeout=15000)
+                        self.assertIn(
+                            expected, node.inner_text() or "",
+                            f"Die Kopfzeilen-Kontrolle {key!r} zeigt nicht "
+                            f"den sichtbaren Text {expected!r} "
+                            f"(Text: {(node.inner_text() or '')!r})")
+                        name = node.evaluate(
+                            "node => (node.getAttribute('aria-label') || '')"
+                            " + ' ' + (node.getAttribute('title') || '')")
+                        if key == "anim":
+                            name += self.page.locator(
+                                "input[data-nv-anim-toggle]").evaluate(
+                                "node => ' ' + (node.getAttribute('aria-label') || '')"
+                                " + ' ' + (node.getAttribute('title') || '')")
+                        self.assertIn(
+                            expected.lower(), name.lower(),
+                            f"Der zugängliche Name der Kopfzeilen-Kontrolle "
+                            f"{key!r} enthält den sichtbaren Text "
+                            f"{expected!r} nicht (aria-label/title: "
+                            f"{name.strip()!r})")
+        self.assert_clean_page()
+
+    def test_header_controls_keep_accessible_name_on_mobile_width(self):
+        """Vorbedingung: angemeldet, Sandbox-Warnung sichtbar gemacht.
+        Aktion: Viewport auf 390px setzen (der sichtbare Text darf dort per
+        CSS entfallen).
+
+        Erwartung: Jede Kopfzeilen-Kontrolle besitzt weiterhin einen
+        zugänglichen Namen (``aria-label`` oder ``title``), auch der
+        Animations-Schalter über sein Label. Fehlerfall: mobil bleibt nur
+        die Glyphe ohne jeden Namen.
+        """
+        self.boot()
+        self.show_sandbox_warning()
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        self.page.wait_for_timeout(250)
+        for key, (selector, _expected) in self.EXPECTED["en"].items():
+            with self.subTest(control=key):
+                node = self.page.locator(selector).first
+                self.assertEqual(1, node.count(),
+                                 f"Die Kopfzeilen-Kontrolle {key!r} fehlt")
+                name = node.evaluate(
+                    "node => (node.getAttribute('aria-label') || '')"
+                    " + ' ' + (node.getAttribute('title') || '')")
+                if key == "anim":
+                    # Der Name des Schalters steht am umgebenden Label und
+                    # am Input selbst (``Animationen: an/aus``).
+                    name += self.page.locator(
+                        "input[data-nv-anim-toggle]").evaluate(
+                        "node => ' ' + (node.getAttribute('aria-label') || '')"
+                        " + ' ' + (node.getAttribute('title') || '')")
+                self.assertTrue(
+                    name.strip(),
+                    f"Die Kopfzeilen-Kontrolle {key!r} hat mobil keinen "
+                    "aria-label/title-Namen")
+        self.assert_clean_page()
 
 
 class RouterTest(AP22BrowserTest):
@@ -1181,6 +1296,74 @@ class F34ContextPanelTest(F34ShellTest):
         self.assertNotEqual(
             "true", open_attr,
             "body[data-nv-context-open] wird nach dem Schließen nicht zurückgenommen")
+
+    def test_context_confirmation_makes_background_inert_until_closed(self):
+        """Vorbedingung: angemeldet. Aktion: ``NV.confirmView`` öffnen
+        (Kontext-Bestätigung), Zustand der Hintergrundfläche lesen,
+        „Abbrechen“ klicken.
+
+        Erwartung: Solange die Bestätigung offen ist, sind Hauptfläche und
+        Kopfzeile inert (nicht fokussier-/bedienbar), das Bestätigungs-Panel
+        selbst nicht; nach dem Schließen ist der Hintergrund wieder
+        bedienbar. Fehlerfall: Hintergrund bleibt hinter der Bestätigung
+        operabel.
+        """
+        self.boot()
+        self.page.evaluate(
+            "() => NV.confirmView({title: 'Confirm action',"
+            " message: 'Really continue?'})")
+        panel = self.page.locator("aside[data-nv-context]")
+        panel.wait_for(state="visible", timeout=15000)
+
+        def inert_state():
+            return self.page.evaluate("""() => {
+              const inertOf = sel => {
+                const node = document.querySelector(sel);
+                return !!(node && (node.inert === true
+                  || node.hasAttribute('inert')
+                  || node.closest('[inert]')));
+              };
+              return {
+                main: inertOf('main#nv-main'),
+                header: inertOf('header.nv-top'),
+                panel: inertOf('aside[data-nv-context]'),
+              };
+            }""")
+
+        state = inert_state()
+        self.assertTrue(
+            state["main"],
+            "Die Hauptfläche ist hinter der Bestätigung nicht inert: "
+            + repr(state))
+        self.assertTrue(
+            state["header"],
+            "Die Kopfzeile ist hinter der Bestätigung nicht inert: "
+            + repr(state))
+        self.assertFalse(
+            state["panel"],
+            "Das Bestätigungs-Panel selbst ist inert: " + repr(state))
+
+        self.page.evaluate("""() => {
+          const buttons = document.querySelectorAll(
+            '[data-nv-context-foot] button');
+          const cancel = Array.from(buttons).find(b =>
+            /cancel|abbrechen/i.test(b.innerText || ''));
+          if (cancel) cancel.click();
+        }""")
+        self.wait_until(
+            lambda: not panel.first.is_visible(),
+            timeout=10,
+            message="Die Bestätigung schließt sich nicht über Abbrechen")
+        restored = inert_state()
+        self.assertFalse(
+            restored["main"],
+            "Die Hauptfläche bleibt nach dem Schließen inert: "
+            + repr(restored))
+        self.assertFalse(
+            restored["header"],
+            "Die Kopfzeile bleibt nach dem Schließen inert: "
+            + repr(restored))
+        self.assert_no_page_errors()
 
 
 class F34ToastSidebarVisibilityTest(F34ShellTest):
