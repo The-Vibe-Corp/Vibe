@@ -42,11 +42,13 @@ Commands, paths, provider names, and model IDs keep their original spelling in b
 The repository installer is `install-vibe.sh`. It is a compatible Linux entry point and invokes the cross-platform setup script, `scripts/setup-vibe.py`.
 
 ```bash
-git clone https://github.com/The-Vibe-Corp/Vibe.git
+git clone -b dev https://github.com/The-Vibe-Corp/Vibe.git
 cd Vibe
 
 bash install-vibe.sh
 ```
+
+`dev` is the default and integration branch of the repository; `-b dev` selects it explicitly and also applies when cloning a fork or mirror such as `github.com/m0p/Vibe`.
 
 `$VIBE` is not required. The command installs or updates Vibe without prompts, uses the cloned repository as its source, and applies the workspace rules above. To select the installer language or skip the automatic start:
 
@@ -56,17 +58,43 @@ bash install-vibe.sh --lang de --no-start
 
 When installation succeeds, the installer starts Vibe, waits for `/api/health`, and opens the browser at the setup assistant, `http://127.0.0.1:8787/#/setup`. The port follows `VIBE_UI_PORT`; loopback is the default bind address. If Vibe does not become ready, the completion message names the address to open manually and the installation still counts as successful.
 
+At the end of the run the installer checks whether the launcher directory, `~/.local/bin`, is present in the caller's `PATH` (an exact comparison of normalized directory entries). If it is present, the next steps keep the bare `vibe list | vibe doctor | vibe ui` commands. If it is missing, the installer prints the next steps with the full, shell-quoted launcher path instead (for example `/home/<name>/.local/bin/vibe list`, `... doctor`, `... ui`) so they work by copy and paste, and prints a PATH hint with an `export PATH=<launcher-dir>:$PATH` line that takes effect immediately in the current shell plus instructions to add the directory permanently in `~/.profile` or `~/.bashrc`. The same hint applies to commands that `pip install --user` or npm with `--prefix ~/.local` places in `~/.local/bin`. The installer does not change shell profiles automatically.
+
 ## Install on Windows
 
 Vibe provides `setup-vibe.cmd` as the Windows entry point and forwards all flags to the setup script.
 
 ```powershell
-git clone https://github.com/The-Vibe-Corp/Vibe.git
+git clone -b dev https://github.com/The-Vibe-Corp/Vibe.git
 cd Vibe
 .\setup-vibe.cmd
 ```
 
+`dev` is the default and integration branch of the repository; `-b dev` selects it explicitly and also applies when cloning a fork or mirror such as `github.com/m0p/Vibe`.
+
 For example, `.\setup-vibe.cmd --lang en --no-start` selects English output and skips the automatic start. Python is bootstrapped through `winget` when it is missing.
+
+## Headless and remote access
+
+On a machine without a display or browser (for example a remote VM or a headless server), install with `--no-start` so the installer does not start the dashboard or open a browser:
+
+```bash
+bash install-vibe.sh --no-start
+```
+
+Start the dashboard separately with `vibe ui`. It binds to `127.0.0.1:8787` by default and is therefore not reachable from your own computer directly. Forward the port over SSH and open the dashboard locally:
+
+```bash
+ssh -L 8787:127.0.0.1:8787 user@vm
+```
+
+Then open `http://127.0.0.1:8787/` in the browser on your own computer.
+
+For access from the local network, start the dashboard with `vibe ui --bind <IPv4-literal>`, for example `vibe ui --bind 192.168.1.20`. The bind address must be an IPv4 address literal (or `localhost`), not a DNS hostname or IPv6 address; an IP/CIDR allowlist can restrict clients, and loopback remains allowed. Set a dashboard password before exposing a network bind address. Public remote access to the dashboard over the internet is out of scope; use loopback with an SSH tunnel or a local network bind. See [Security](SECURITY.md) for the access rules and [Troubleshooting](TROUBLESHOOTING.md) for diagnostics.
+
+`vibe ui` prints the dashboard URL with the access token in the fragment, for example `http://127.0.0.1:8787/#t=<token>`. The token is stored in `<workspace>/_logs/web.token` (or `$VIBE/_logs/web.token`; the default workspace is `~/vibe-workspace`) and is regenerated on every dashboard start. If you no longer have the terminal output, read the token from that file. Alternatively, set a login password with `vibe ui password set` (`vibe ui password status` shows whether one is set, `vibe ui password clear` removes it); the login form then accepts either the password or the token.
+
+The same steps are summarized in the [README](../README.md#vibe-on-a-remote-vm-or-headless).
 
 ## The setup assistant
 
@@ -126,6 +154,8 @@ Important rules:
 - Do not replace personal configuration with shipped defaults.
 
 ## After installation
+
+If the installer reports that `~/.local/bin` is not in your `PATH`, run the printed `export PATH=...` line in your current shell before using the commands, and add the directory to `~/.profile` or `~/.bashrc` for future shells. The profile is not modified automatically, and the same applies to tools installed by `pip install --user` or npm with `--prefix ~/.local`.
 
 1. Start the local dashboard.
 2. Add a development directory.

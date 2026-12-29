@@ -2350,8 +2350,19 @@ class ControlsTest(F34OutputBrowserTest):
             (continue_button.inner_text() or "").strip(),
             ("Fortsetzen", "Sitzung fortsetzen", "Nächstes Paket starten"),
             "Die Beschriftung passt nicht zum angebotenen Verhalten")
+        # Nach einem Sprachwechsel-Rerender trägt der Knopf vorübergehend
+        # den No-session-Zustand, bis pollAgents die Hauptsession liefert.
+        self.wait_until(
+            lambda: continue_button.is_enabled(),
+            timeout=20,
+            message="Fortsetzen ist bei beendetem Lauf deaktiviert")
         self.assertTrue(continue_button.is_enabled(),
                         "Fortsetzen ist bei beendetem Lauf deaktiviert")
+        self.wait_until(
+            lambda: MAIN_SESSION_f34 in (
+                continue_button.get_attribute("title") or ""),
+            timeout=20,
+            message="Der title nennt die Sitzung nach dem Laden nicht")
         title = continue_button.get_attribute("title") or ""
         self.assertIn(MAIN_SESSION_f34, title,
                       f"Der title nennt die Sitzung nicht: {title!r}")
@@ -2364,6 +2375,136 @@ class ControlsTest(F34OutputBrowserTest):
             lambda: not self.page.locator(
                 "button[data-nv-action='stop']").first.is_visible(),
             message="Der Stop-Knopf bleibt bei beendetem Lauf sichtbar")
+        self.assert_clean_page()
+
+    def seed_open_f1_ticket(self):
+        """Offenes Paket F1 im Ticketspeicher (``.vibe/tickets.json``).
+
+        Die Fortsetzen-Vorschau liest Pakete aus dem Ticketspeicher
+        (GH-48); das ``TICKETS.md`` der Klasse ist ein Legacy-Ledger,
+        das das Backend nicht mehr liest. Ohne diesen Eintrag meldet
+        die Vorschau Modus ``none`` („Kein offenes Arbeitspaket
+        bereit …“) statt ``resume`` auf F1.
+        """
+        record = {
+            "id": "F1", "title": "Ausgabe", "type": "task",
+            "state": "open", "description": "Test", "github": None,
+            "pr_url": "", "commit": "", "test": "", "blocked_reason": "",
+            "waiting_note": "", "priority": "", "dependencies": [],
+            "sessions": [],
+        }
+        (self.project / ".vibe" / "tickets.json").write_text(
+            json.dumps({"version": 1, "tickets": [record]},
+                       ensure_ascii=False, indent=1) + "\n",
+            encoding="utf-8")
+
+    def test_continue_context_when_run_failed(self):
+        """Vorbedingung: fehlgeschlagener Lauf mit Hauptsession
+        ``ses_f34_main``.
+
+        Erwartung: wie beim gestoppten Lauf ist
+        ``button[data-nv-action="continue"]`` sichtbar und enabled, nennt
+        die Sitzung im ``title``, trägt nach der Vorschau die
+        Beschriftung „Sitzung fortsetzen“ und der erklärende
+        ``small[data-nv-continue-hint]`` sagt nach der Vorschau (Modus
+        ``resume`` auf das offene Paket F1), dass die bestehende Sitzung
+        mit Bestätigungsdialog fortgesetzt wird. Der Stop-Knopf ist nicht
+        sichtbar.
+        """
+        self.register_run("failed")
+        self.write_log(MAIN_MARKER_f34)
+        self.seed_subs_ab()
+        self.seed_open_f1_ticket()
+        self.open_output()
+        continue_button = self.page.locator(
+            "button[data-nv-action='continue']").first
+        continue_button.wait_for(state="visible", timeout=20000)
+        # Die Beschriftung folgt erst mit der Vorschau (GH-450); vor
+        # ihrem Eintreffen trägt der Knopf vorübergehend „Fortsetzen“.
+        # Nach einem Sprachwechsel-Rerender trägt der Knopf vorübergehend
+        # den No-session-Zustand, bis pollAgents die Hauptsession liefert.
+        self.wait_until(
+            lambda: continue_button.is_enabled(),
+            timeout=20,
+            message="Fortsetzen ist nach einem fehlgeschlagenen Lauf "
+                    "deaktiviert")
+        self.assertTrue(continue_button.is_enabled(),
+                        "Fortsetzen ist nach einem fehlgeschlagenen Lauf "
+                        "deaktiviert")
+        self.wait_until(
+            lambda: MAIN_SESSION_f34 in (
+                continue_button.get_attribute("title") or ""),
+            timeout=20,
+            message="Der title nennt die Sitzung nach dem Laden nicht")
+        title = continue_button.get_attribute("title") or ""
+        self.assertIn(MAIN_SESSION_f34, title,
+                      f"Der title nennt die Sitzung nicht: {title!r}")
+        hint = self.page.locator("small[data-nv-continue-hint]").first
+        hint.wait_for(state="visible", timeout=20000)
+        self.wait_until(
+            lambda: hint.inner_text() ==
+            "Setzt die bestehende Sitzung – mit Bestätigungsdialog und "
+            "optionaler Anweisung – fort.",
+            timeout=20,
+            message="Der Fortsetzen-Hinweis zeigt nach der Vorschau nicht "
+                    "die Erklärung für die fortgesetzte Sitzung")
+        self.assertEqual(
+            "Setzt die bestehende Sitzung – mit Bestätigungsdialog und "
+            "optionaler Anweisung – fort.",
+            hint.inner_text())
+        self.assertEqual(
+            "Sitzung fortsetzen", continue_button.inner_text())
+        self.wait_until(
+            lambda: not self.page.locator(
+                "button[data-nv-action='stop']").first.is_visible(),
+            message="Der Stop-Knopf bleibt nach einem fehlgeschlagenen "
+                    "Lauf sichtbar")
+        self.assert_clean_page()
+
+    def test_continue_context_in_english_names_a_new_run(self):
+        """Vorbedingung: beendeter Lauf mit Hauptsession, englische Sprache.
+
+        Erwartung: ``small[data-nv-continue-hint]`` erklärt auf Englisch,
+        dass nach der Vorschau (Modus ``resume`` auf das offene Paket F1)
+        die bestehende Sitzung mit Bestätigungsdialog fortgesetzt wird;
+        der ``title`` nennt weiterhin die Sitzung.
+        """
+        self.post_language("en")
+        self.register_run("stopped")
+        self.write_log(MAIN_MARKER_f34)
+        self.seed_subs_ab()
+        self.seed_open_f1_ticket()
+        self.open_output()
+        continue_button = self.page.locator(
+            "button[data-nv-action='continue']").first
+        continue_button.wait_for(state="visible", timeout=20000)
+        # Nach dem Sprachwechsel-Rerender (GH-412) trägt der Knopf
+        # vorübergehend den No-session-Titel, bis pollAgents die
+        # Hauptsession aus /api/subagents liefert; auf den Endzustand warten.
+        self.wait_until(
+            lambda: MAIN_SESSION_f34 in (
+                continue_button.get_attribute("title") or ""),
+            timeout=20,
+            message="Der title nennt die Sitzung nach dem Laden nicht")
+        title = continue_button.get_attribute("title") or ""
+        self.assertIn(MAIN_SESSION_f34, title,
+                      f"Der title nennt die Sitzung nicht: {title!r}")
+        hint = self.page.locator("small[data-nv-continue-hint]").first
+        hint.wait_for(state="visible", timeout=20000)
+        self.wait_until(
+            lambda: hint.inner_text() ==
+            "Resumes the existing session – with a confirmation dialog "
+            "and optional instruction.",
+            timeout=20,
+            message="Der Fortsetzen-Hinweis zeigt nach der Vorschau im "
+                    "englischen Modus nicht die Erklärung für die "
+                    "fortgesetzte Sitzung")
+        self.assertEqual(
+            "Resumes the existing session – with a confirmation dialog "
+            "and optional instruction.",
+            hint.inner_text(),
+            "Der Fortsetzen-Hinweis zeigt im englischen Modus nicht die "
+            "Erklärung für die fortgesetzte Sitzung")
         self.assert_clean_page()
 
     def test_continue_disabled_without_session(self):

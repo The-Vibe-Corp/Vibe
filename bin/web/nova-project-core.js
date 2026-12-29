@@ -106,8 +106,10 @@ function nvpIsDone(row) {
 function nvpRawState(row) {
   var state = String(row && row.state || '');
   var map = {
-    'Draft': 'draft', 'offen': 'open', 'In Progress': 'in-progress',
-    'BLOCKIERT': 'blocked', 'WARTET AUF MERGE': 'waiting-merge',
+    'Draft': 'draft', 'Entwurf': 'draft', 'offen': 'open',
+    'In Progress': 'in-progress', 'BLOCKIERT': 'blocked',
+    'gesperrt': 'blocked', 'WARTET AUF MERGE': 'waiting-merge',
+    'wartet auf Merge': 'waiting-merge', 'fehlt': 'missing',
     'erledigt': 'done', 'draft': 'draft', 'open': 'open',
     'ready': 'open', 'Ready': 'open',
     'in-progress': 'in-progress', 'blocked': 'blocked',
@@ -305,6 +307,7 @@ function nvpStateLabel(state) {
   if (raw === 'in-progress') return tr('In Progress');
   if (raw === 'blocked') return tr('Blockiert');
   if (raw === 'waiting-merge') return tr('Bereit zum Merge');
+  if (raw === 'missing') return tr('Fehlt');
   if (raw === 'done') return tr('Erledigt');
   return '';
 }
@@ -350,6 +353,7 @@ function nvpStartRunPoll(name, token, pill, stopButton, runButton, baseBusy,
      Nur beim Übergang wird die Arbeitsansicht neu aus dem Backend gelesen;
      der erste Poll kennt den Vorzustand nicht und rendert deshalb nicht. */
   var previousRunning = null;
+  var previousState = null;
   var update = async function () {
     if (NV.stale(token)) {
       if (nvpRunTimer) clearInterval(nvpRunTimer);
@@ -366,7 +370,8 @@ function nvpStartRunPoll(name, token, pill, stopButton, runButton, baseBusy,
       }
       var runActive = running || runState === 'running' || runState === 'starting';
       pill.setAttribute('data-state', runActive ? 'running' : 'stopped');
-      pill.textContent = String(tr(window.NV_EVAL_STATE_LABELS[runState]
+      pill.textContent = String(tr(window.NV.runStateLabel(
+        runState, status && status.error_class)
         || window.NV_EVAL_STATE_LABELS.stopped));
       if (typeof syncError === 'function') syncError(status);
       if (stopButton) stopButton.hidden = !running;
@@ -375,16 +380,19 @@ function nvpStartRunPoll(name, token, pill, stopButton, runButton, baseBusy,
       if (runButton) {
         runButton.disabled = running;
         setAttrTx(runButton, 'title', running
-          ? 'Ein Lauf ist bereits aktiv' : 'Startet die Arbeit am Projekt');
+          ? 'Ein Lauf ist bereits aktiv' : 'Startet einen neuen Lauf am Projekt');
       }
       nvpSetResumeBusy(running || !!baseBusy);
-      if (previousRunning !== null && previousRunning !== running
+      if (previousRunning !== null
+          && (previousRunning !== running || previousState !== runState)
           && document.querySelector('[data-nv-work-view]')) {
         previousRunning = running;
-        NV.render();
+        previousState = runState;
+        NV.render({soft: true});
         return;
       }
       previousRunning = running;
+      previousState = runState;
     } catch (error) { /* Poll darf kurzzeitige Fehler ignorieren. */ }
   };
   update();
@@ -447,7 +455,7 @@ function nvpPost(name, path, body, successKey, token) {
 /* GH-370: Scheitert ein Lauf am Sandbox-Preflight, erklärt der Dialog die
    Servermeldung und schaltet die Sandbox für dieses Projekt direkt ab. */
 function nvpOpenSandboxErrorDialog(name, token, message) {
-  var text = String(message == null ? '' : message);
+  var text = String(bt(message == null ? '' : message));
   var disable = el('button', {class: 'nv-btn nv-primary', type: 'button',
     'data-nv-action': 'sandbox-disable-project'}, tr('Sandbox für dieses Projekt deaktivieren'));
   var cancel = el('button', {class: 'nv-btn', type: 'button',
@@ -491,7 +499,7 @@ function nvpOpenSandboxErrorDialog(name, token, message) {
 /* GH-408: Fehlt der Vibe-Agent, erklärt der Dialog die Servermeldung und
    führt mit einem Primärknopf direkt in die Agentenverwaltung. */
 function nvpOpenVibeAgentMissingDialog(message) {
-  var text = String(message == null ? '' : message);
+  var text = String(bt(message == null ? '' : message));
   var openAgents = el('button', {class: 'nv-btn nv-primary', type: 'button',
     'data-nv-action': 'open-agent-management'},
     tr('Agentenverwaltung öffnen'));

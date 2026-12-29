@@ -1102,7 +1102,7 @@ function nvpOpenTicketForm(name, token, options) {
           } catch (e) {
             nvpShowError(error, tr('Speichern fehlgeschlagen: ') + String(e && e.message || e));
           }
-        }}}, tr('Speichern')),
+        }}}, tr('Paket speichern')),
       el('button', {class: 'nv-btn nv-ghost', type: 'button',
         'data-nv-action': 'ticket-cancel', on: {click: function () {
           NV.editView.close();

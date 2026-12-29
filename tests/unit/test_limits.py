@@ -32,6 +32,7 @@ def isolated_env(root, home, state, install, runtime):
             "TYPE",
             "VERIFY_QUICK",
             "VERIFY_FULL",
+            "VERIFY_TESTS",
         ):
             env.pop(key, None)
     env.update(
@@ -130,6 +131,7 @@ class RunnerLimitsTest(unittest.TestCase):
             "REVIEWER=code-reviewer\n"
             'VERIFY_PACKAGE="true"\n'
             'VERIFY_FULL="true"\n'
+            'VERIFY_TESTS="tests"\n'
             f"MAX_RETRIES={max_retries}\n",
             feedback=[support.ticket_record(
                 "F1", "Erstes Paket", type="feedback", description="Test")],

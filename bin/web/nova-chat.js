@@ -640,9 +640,21 @@ function chatQuestionCard(question) {
   var options = Array.isArray(question.options) ? question.options.map(String) : [];
   if (options.length) {
     var row = el('div', {class: 'nv-chat-options'});
+    var defaultOption = typeof question.default_option === 'number'
+      && question.default_option % 1 === 0
+      && question.default_option >= 0
+      && question.default_option < options.length
+      ? question.default_option : -1;
     options.forEach(function (label, index) {
-      var button = el('button', {class: 'nv-btn nv-ghost nv-chat-option', type: 'button',
-        'data-nv-chat-option': '', 'data-option-index': String(index)}, bt(String(label)));
+      var isDefault = index === defaultOption;
+      var attrs = {class: isDefault
+        ? 'nv-btn nv-primary nv-chat-option' : 'nv-btn nv-ghost nv-chat-option',
+        type: 'button', 'data-nv-chat-option': '', 'data-option-index': String(index)};
+      if (isDefault) {
+        attrs['data-nv-default-option'] = '';
+        attrs['aria-current'] = 'true';
+      }
+      var button = el('button', attrs, bt(String(label)));
       button.addEventListener('click', function () {
         chatAnswerQuestion(card, id, {option: index});
       });
@@ -1073,9 +1085,43 @@ chatInput.addEventListener('keydown', function (event) {
   chatSend.click();
 });
 
+/* A fetch response enables the launcher unless it failed or explicitly says
+   the global Vibe agent is missing. */
+function chatPayloadAvailable(data) {
+  return !!(data && data.ok !== false && data.available !== false);
+}
+
+/* Re-check availability without touching an already available chat. Called
+   when the global Vibe agent may have changed (GH-342). */
+var chatRefreshPromise = null;
+function chatRefresh() {
+  if (chatRefreshPromise) return chatRefreshPromise;
+  chatRefreshPromise = api('/api/chat').then(function (data) {
+    if (!chatPayloadAvailable(data)) {
+      if (NV_CHAT.available) {
+        chatSetUnavailable();
+        chatSetState('closed');
+      }
+      return false;
+    }
+    if (NV_CHAT.available) return true;
+    chatApplySession(data);
+    chatSetState('closed');
+    return true;
+  }).catch(function () {
+    /* A transient fetch error must not hide an available chat. */
+    return !!NV_CHAT.available;
+  }).then(function (result) {
+    chatRefreshPromise = null;
+    return result;
+  });
+  return chatRefreshPromise;
+}
+
 /* Public surface for the other views: availability and the guided AI assist. */
 NV.chat = {
   available: function () { return !!NV_CHAT.available; },
+  refresh: chatRefresh,
   assist: function (options) {
     var settings = options || {};
     if (!NV_CHAT.available) {
@@ -1101,7 +1147,7 @@ NV.chat = {
 chatApplyLayoutPrefs();
 document.body.append(chatRoot);
 api('/api/chat').then(function (data) {
-  if (!data || data.ok === false || data.available === false) {
+  if (!chatPayloadAvailable(data)) {
     chatSetUnavailable();
     return;
   }

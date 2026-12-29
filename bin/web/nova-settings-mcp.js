@@ -169,7 +169,7 @@ async function fillMcp(section, token) {
         } catch (failure) {
           settingsError(error, String(failure && failure.message || failure));
         }
-      }}}, tr('Speichern')),
+      }}}, tr('MCP-Server speichern')),
       el('button', {class: 'nv-btn', type: 'button',
         'data-nv-action': 'mcp-test',
         on: {click: function () {
@@ -422,6 +422,17 @@ var NV_SETTINGS_TEXTS = {
   'Harness': 'Harness',
   'Einstellungen': 'Settings',
   'Speichern': 'Save',
+  'MCP-Server speichern': 'Save MCP server',
+  'AGENTS.md speichern': 'Save AGENTS.md',
+  'Währung speichern': 'Save currency',
+  'Zugriffssicherheit speichern': 'Save access security',
+  'Schranken speichern': 'Save gates',
+  'Erlaubt: ask oder off. Standard: {{default}}.': 'Allowed: ask or off. Default: {{default}}.',
+  'Ganze Zahl ab 1. Standard: {{default}}.': 'Whole number from 1. Default: {{default}}.',
+  'Quota für diese Schranke begrenzen — Werte nur setzen, die das Ziel wirklich schützen.':
+    'Limit the quota for this guard — only set values that actually protect the target.',
+  'Der Standard kommt vom Runner; global überschreibt den Standard, ein Projektwert überschreibt global. Ist das Projektfeld leer, gilt der globale Wert oder der Standard.':
+    'Defaults come from the runner; global overrides the default, and a project value overrides global. If the project field is empty, the global value or the default applies.',
   'Abbrechen': 'Cancel',
   'Sichern': 'Back up',
   'Wiederherstellen': 'Restore',
@@ -523,16 +534,16 @@ var NV_SETTINGS_TEXTS = {
   'Schranken gespeichert': 'Guards saved',
   'Ein Projektwert überschreibt den globalen Wert; ohne Projektwert gilt der globale Wert oder der Standardwert.':
     'A project value overrides the global value; without one the global value or default applies.',
-  'repair_rounds: Wie oft ein Arbeitspaket nach Fehlern wiederholt wird, bevor es als beendet gilt.':
-    'repair_rounds: How often a work package is retried after errors before it is considered done.',
-  'assist_rounds: Nach wie vielen nachfolgenden Schritten ein menschlicher Eingriff wiederholt wird.':
-    'assist_rounds: After how many following steps a human intervention is requested again.',
-  'retries: Wie oft eine fehlgeschlagene Aktion automatisch wiederholt wird.':
-    'retries: How often a failed action is retried automatically.',
-  'packages: Grenze, wie viele Arbeitspakete pro Lauf anstehen.':
-    'packages: Limit of work packages queued per run.',
-  'override: Ob der Agent bei Schrankenabbruch fragen (ask) oder abbrechen (off) darf.':
-    'override: Whether the agent may ask (ask) or abort (off) on a guard stop.',
+  'Wie oft ein Arbeitspaket nach Fehlern wiederholt wird, bevor es als beendet gilt.':
+    'How often a work package is retried after errors before it is considered done.',
+  'Nach wie vielen nachfolgenden Schritten ein menschlicher Eingriff wiederholt wird.':
+    'After how many following steps a human intervention is repeated.',
+  'Wie oft eine fehlgeschlagene Aktion automatisch wiederholt wird.':
+    'How often a failed action is retried automatically.',
+  'Grenze, wie viele Arbeitspakete pro Lauf anstehen.':
+    'Limit of work packages queued per run.',
+  'Ob der Agent bei Schrankenabbruch fragen (ask) oder abbrechen (off) darf.':
+    'Whether the agent may ask (ask) or abort (off) on a guard stop.',
   'Modellliste': 'Model list',
   'Aktualisieren': 'Refresh',
   'Nur konfigurierte Modelle': 'Only configured models',
