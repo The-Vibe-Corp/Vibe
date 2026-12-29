@@ -254,9 +254,10 @@ def project_detail(vibe, paths, name):
             "detected_type": "",
             "detected_marker": None,
             "detected_source": "unknown",
-            "defaults": {"quick": "", "package": "", "full": ""},
+            "defaults": {"quick": "", "package": "", "full": "", "tests": ""},
             "scripts": {},
             "package_ok": False,
+            "tests_ok": False,
             "warning": True,
             "error": str(error),
         }
@@ -417,7 +418,10 @@ def result_info(vibe, name, tid):
         "waiting_note": record.get("waiting_note") or "",
         "changes": vibe_results.change_summary(path, record, runtime),
         "criteria": vibe_results.parse_criteria(record.get("description") or ""),
+        "acceptance": vibe_results.acceptance_hint(path, vibe.ptype(name)),
         "summary": vibe_results.read_summary(path, record.get("id")),
+        "has_run": vibe_results.has_run(path, record, runtime),
+        "github_configured": vibe_results.github_configured(path),
         # ON-6 (GH-294): Laufzustand für die Ergebnis-Karte. Ohne Register-
         # eintrag bleiben alle Felder leer bzw. ``None``; die Demo liefert
         # ihren fertigen Beispiel-Lauf aus dem Demo-Projekt (GH-295).
@@ -465,14 +469,17 @@ def roots_info(vibe):
     root_list = vibe.roots()
     rows = []
     for root in root_list:
+        root_real = os.path.realpath(root)
         rows.append(
             {
                 "path": root,
-                "fixed": os.path.realpath(root) == os.path.realpath(default),
-                "vibe_workspace": os.path.realpath(root) == workspace_real,
+                "fixed": root_real == os.path.realpath(default),
+                "vibe_workspace": root_real == workspace_real,
                 "preferred": False,
                 "projects": [
-                    key for key, value in project_map.items() if os.path.dirname(value) == root
+                    key
+                    for key, value in project_map.items()
+                    if os.path.dirname(value) == root or os.path.realpath(value) == root_real
                 ],
             }
         )
@@ -702,6 +709,84 @@ def agents_info(vibe):
     }
 
 
+VERIFY_LOG_LIMIT = 200000
+VERIFY_STATES = ("idle", "running", "passed", "failed")
+_VERIFY_STATE_LOCK = threading.Lock()
+
+
+def _verify_now_iso():
+    """UTC-Zeitstempel im Format ``YYYY-MM-DDTHH:MM:SSZ``."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _verify_state_path(vibe, name):
+    """Pfad der persistenten Verify-Zustandsdatei neben dem Prüfprotokoll."""
+    log_path = vibe.logpath(name, "verify")
+    if log_path.endswith(".verify.log"):
+        return log_path[: -len(".verify.log")] + ".verify.json"
+    return os.path.splitext(log_path)[0] + ".verify.json"
+
+
+def _read_verify_state_file(path):
+    """Liest die Zustandsdatei; fehlende oder defekte Dateien liefern None."""
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError, TypeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _write_verify_state_file(path, data):
+    """Schreibt die Zustandsdatei atomar über eine temporäre Nachbardatei."""
+    tmp = f"{path}.tmp-{os.getpid()}-{threading.get_ident()}"
+    try:
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, ensure_ascii=False)
+            handle.flush()
+        os.replace(tmp, path)
+    finally:
+        try:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def _default_verify_state():
+    return {
+        "state": "idle",
+        "mode": "",
+        "exit_code": None,
+        "started_at": None,
+        "finished_at": None,
+        "command": "",
+        "log": "",
+        "log_truncated": False,
+    }
+
+
+def _watch_verify(proc, state_path, run_id):
+    """Wartet auf den Prüfprozess und hält den Zustand unter run_id aktuell."""
+    try:
+        code = proc.wait()
+    except (OSError, ValueError):
+        code = 1
+    if not isinstance(code, int):
+        code = 1
+    with _VERIFY_STATE_LOCK:
+        current = _read_verify_state_file(state_path)
+        if not current or current.get("run_id") != run_id:
+            return
+        current["state"] = "passed" if code == 0 else "failed"
+        current["exit_code"] = code
+        current["finished_at"] = _verify_now_iso()
+        try:
+            _write_verify_state_file(state_path, current)
+        except OSError:
+            pass
+
+
 def verify_bg(vibe, name, mode):
     """Startet eine Projektprüfung im Hintergrund und schreibt in ihr Protokoll."""
     try:
@@ -710,15 +795,101 @@ def verify_bg(vibe, name, mode):
         return False, str(error)
     if not argv:
         return False, "Keine Prüfbefehle in .vibe/project.env"
+    log_path = vibe.logpath(name, "verify")
+    state_path = _verify_state_path(vibe, name)
+    command = vibe.verify_command(name, mode)
+    run_id = secrets.token_hex(8)
+    started_at = _verify_now_iso()
+    state = {
+        "run_id": run_id,
+        "state": "running",
+        "mode": str(mode),
+        "command": str(command),
+        "started_at": started_at,
+        "finished_at": None,
+        "exit_code": None,
+    }
+    with _VERIFY_STATE_LOCK:
+        _write_verify_state_file(state_path, state)
     # Bewusster Hintergrundstart (consider-using-with): Ein mit-Block um den
     # Startvorgang würde die Dashboard-Anfrage auf die Prüfungsdauer blockieren.
-    with open(vibe.logpath(name, "verify"), "w", encoding="utf-8") as log:
-        log.write(f"$ {vibe.verify_command(name, mode)}\n")
-        log.flush()
-        subprocess.Popen(  # pylint: disable=consider-using-with
-            argv, cwd=vibe.ppath(name), stdout=log, stderr=subprocess.STDOUT
-        )
+    try:
+        with open(log_path, "w", encoding="utf-8") as log:
+            log.write(f"$ {command}\n")
+            log.flush()
+            proc = subprocess.Popen(  # pylint: disable=consider-using-with
+                argv, cwd=vibe.ppath(name), stdout=log, stderr=subprocess.STDOUT
+            )
+    except OSError as error:
+        message = f"Prüfung konnte nicht gestartet werden: {error}"
+        try:
+            with open(log_path, "a", encoding="utf-8") as log:
+                log.write(message + "\n")
+        except OSError:
+            pass
+        with _VERIFY_STATE_LOCK:
+            state.update(
+                {
+                    "state": "failed",
+                    "finished_at": _verify_now_iso(),
+                    "exit_code": 127,
+                }
+            )
+            try:
+                _write_verify_state_file(state_path, state)
+            except OSError:
+                pass
+        return False, message
+    threading.Thread(
+        target=_watch_verify, args=(proc, state_path, run_id), daemon=True
+    ).start()
     return True, "Prüfung gestartet"
+
+
+def verify_state(vibe, name):
+    """Liefert den aktuellen Prüfzustand samt Protokoll für die Dashboard-API."""
+    result = _default_verify_state()
+    try:
+        state_path = _verify_state_path(vibe, name)
+        with _VERIFY_STATE_LOCK:
+            saved = _read_verify_state_file(state_path)
+        if not isinstance(saved, dict):
+            return result
+        state = saved.get("state")
+        if state not in VERIFY_STATES:
+            return _default_verify_state()
+        result["state"] = state
+        result["mode"] = str(saved.get("mode") or "")
+        result["command"] = str(saved.get("command") or "")
+        started = saved.get("started_at")
+        finished = saved.get("finished_at")
+        result["started_at"] = str(started) if started else None
+        result["finished_at"] = str(finished) if finished else None
+        exit_code = saved.get("exit_code")
+        if isinstance(exit_code, bool) or not isinstance(exit_code, int):
+            exit_code = None
+        if state in ("idle", "running"):
+            exit_code = None
+        result["exit_code"] = exit_code
+        if state != "idle":
+            log_text = ""
+            try:
+                with open(vibe.logpath(name, "verify"), "rb") as handle:
+                    size = os.fstat(handle.fileno()).st_size
+                    if size > VERIFY_LOG_LIMIT:
+                        handle.seek(size - VERIFY_LOG_LIMIT)
+                        result["log_truncated"] = True
+                    raw = handle.read(VERIFY_LOG_LIMIT)
+                log_text = raw.decode("utf-8", "replace")
+            except OSError:
+                log_text = ""
+            if len(log_text) > VERIFY_LOG_LIMIT:
+                log_text = log_text[-VERIFY_LOG_LIMIT:]
+                result["log_truncated"] = True
+            result["log"] = log_text
+    except (OSError, ValueError, TypeError, AttributeError):
+        return _default_verify_state()
+    return result
 
 
 def in_container():

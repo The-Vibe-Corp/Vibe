@@ -1,6 +1,6 @@
 # Verification and checks
 
-Status: current as of 2026-12-18 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
+Status: current as of 2026-12-29 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
 History: see the ticket records linked at the end.
 
 Project verification runs in an isolated temporary environment. Checks are
@@ -47,14 +47,103 @@ replace the configured gate commands.
 
 ## Project settings: check commands
 
-The project's settings tab has a **Verifikation** section for the three check
-commands (`VERIFY_QUICK`, `VERIFY_PACKAGE`, `VERIFY_FULL`). Each row shows the
-status, the current command, and an **Edit** button that opens the shared edit
-sidebar with the command editor. The project overview and the missing-package
-warning in the settings both offer a jump action (`verify-goto`): it scrolls
-the verification section to the top of the viewport and opens the Quick check
-editor. The section is rendered only after the project data has loaded, so the
-jump waits for it to appear instead of relying on a fixed delay.
+The project's settings tab has a **Verifikation** section with four entries:
+the three check commands (`VERIFY_QUICK`, `VERIFY_PACKAGE`, `VERIFY_FULL`)
+and `VERIFY_TESTS` ("Testverzeichnisse" / "Test suites"). Each row shows the
+status, the current value, and an **Edit** ("Bearbeiten") button that opens
+the shared edit sidebar with the corresponding editor. `VERIFY_TESTS` holds
+whitespace-separated test directories or specs for `full` mode (for example
+`tests/unit tests/browser`), run through `scripts/run-tests-parallel.py`; it
+is not a shell command or wrapper. Saving normalizes `VERIFY_TESTS` to
+whitespace-separated specs and preserves other lines and comments in
+`.vibe/project.env`.
+
+A project type without a check template (for example `generic`) is named in
+the section's type row with a hint to enter the commands manually, and that
+row carries the same jump button directly beside the hint; a detected project
+type keeps its type-and-source line without a jump button there. The project
+overview and the missing-package warning in the settings also offer a jump
+action (`verify-goto`): it scrolls the verification section to the top of the
+viewport and opens the Quick check editor.
+
+`VERIFY_TESTS` is mandatory: a missing, empty, whitespace-only, or `TODO`
+value makes the verification configuration incomplete. The warning box in
+the section lists the affected items directly. A missing package command keeps
+its jump action (`verify-goto`) to the Quick check editor; a missing tests
+entry has its own button that scrolls to the verification section and opens
+the `VERIFY_TESTS` editor. The project overview shows "Verfügbar" ("Available")
+only when both the package command and `VERIFY_TESTS` are valid. A run cannot
+start with an incomplete verification configuration, and `full` still exits 6
+when `VERIFY_TESTS` is absent.
+
+Preflight reports a missing or invalid `VERIFY_TESTS` as a mandatory finding in
+German and English (`vibe_packages.preflight_errors`). When a verification
+configuration finding is present, the preflight assist question adds a direct
+link to the project settings (`#/project/<name>/settings`). New shipped project
+templates are unchanged and still carry only the three command placeholders;
+new projects without `VERIFY_TESTS` show the mandatory warning until it is
+configured, because test specs are project-specific.
+
+The section is rendered only after the project data has loaded, so the jump
+waits for it to appear instead of relying on a fixed delay. The editor's save
+button is labelled `Prüfbefehl speichern` / `Save check command` so it is not
+confused with other save buttons behind the modal editor (`GH-418`).
+
+## Placeholder check commands
+
+A check command is a placeholder when it is non-empty after trimming and
+contains the exact, case-sensitive marker `TODO` (`is_placeholder()` in
+`vibe_verify_scripts.py`). `npm run todo:check` and a no-op such as `true`
+remain valid commands.
+
+- Saving an empty value or a placeholder in the settings editor is rejected
+  inline with: "Dieser Befehl prüft nichts (Platzhalter). Bitte einen echten
+  Test- oder Build-Befehl eintragen." (English: "This command checks nothing
+  (placeholder). Enter a real test or build command.").
+- The verification section shows a placeholder alert with a "Zum Feld
+  VERIFY_…" ("Go to field VERIFY_…") button for the first affected level in
+  the order quick, package, full. The button opens that level's editor
+  directly. The existing package-missing alert is shown only when neither
+  `VERIFY_PACKAGE` nor `VERIFY_FULL` is set; a placeholder on either of those
+  levels hides it. A quick-only placeholder still shows the missing-package
+  alert.
+- The package check passes only when `VERIFY_PACKAGE` or `VERIFY_FULL` is set
+  and neither of the two is a placeholder.
+- `preflight_errors()` rejects each placeholder level, including
+  `VERIFY_QUICK`, with `<KEY> (.vibe/project.env): Dieser Befehl prüft nichts
+  (Platzhalter). Bitte einen echten Test- oder Build-Befehl eintragen.`
+  (English equivalent with the same wording). The presence error for a
+  missing package/full command remains unchanged when both are unset.
+- `POST /api/run` checks the configured commands before starting a run and
+  returns HTTP 400 with error code `verify_placeholder` naming the first
+  placeholder level (order quick, package, full), instead of
+  `verify_not_configured`.
+
+## Manual checks in the dashboard
+
+The project view starts manual checks from **More actions**: **Check**
+(`POST /api/verify` with `mode=quick`) and **Full check** (`mode=full`). A
+successful start keeps the start toast, switches to the **Output** tab, and
+shows the check result card above the agent log and its phases. The card
+displays the check state (`idle`, `running`, `passed`, `failed`), the mode,
+the exact exit code, start and finish timestamps, and the check log. A failed
+check (non-zero exit code) is highlighted with the danger styling; the log is
+collapsed to the last 12 lines by default and can be expanded or shortened.
+The card polls `GET /api/verify?name=<project>` every two seconds, including
+after a terminal state, so a subsequent run (for example a full check after a
+quick check) becomes visible without reloading.
+
+The API returns `{"ok": true, "verify": {...}}` with `state`, `mode`,
+`exit_code` (null while idle or running), ISO-8601 UTC timestamps `started_at`
+and `finished_at`, `command`, `log` (including the command line, at most
+200,000 characters), and `log_truncated`. A successful `POST /api/verify`
+includes the same `verify` object alongside the unchanged `ok` and
+`message` fields; an invalid mode or failed start keeps the existing error
+response and launches nothing. Missing or corrupt state files return the
+empty `idle` shape. The state is persisted next to the check log as
+`<runtime>/<run-key>.verify.json`; a background watcher records the process
+exit code and checks a run identifier before updating, so a new run is never
+overwritten by an older one. The demo project remains rejected for `POST`.
 
 ## Browser tests
 
@@ -85,6 +174,11 @@ a compatibility shim that delegates to `scripts/verify_engine.py`.
 - [B17](../B17.md) — verification must not touch the running instance
 - [GH-46](../GH-46.md) — fix the new testing logic
 - [GH-80](../GH-80.md) — integration-branch test regression
+- [GH-397](../GH-397.md) — `VERIFY_TESTS` editable and mandatory in verification settings + preflight
+- [GH-416](../GH-416.md) — template-less project types get a manual-entry hint with the jump button beside it
+- [GH-421](../GH-421.md) — consistent end state after a failed final
+  verification: check failed, work integrated
+- [GH-422](../GH-422.md) — reject TODO placeholders as check commands with a direct link to the field
 - [V-001](../V-001.md) — capture and secure the unchanged inventory
 - [V-002](../V-002.md) — secure development and test environment
 - [verify-tmux-isolation](../verify-tmux-isolation.md) — caller's tmux stays untouched

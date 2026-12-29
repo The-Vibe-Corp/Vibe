@@ -1050,6 +1050,159 @@ class ProjectHeroTest(AP22ProjectBrowserTest):
         self.assert_clean_page()
 
 
+    def test_missing_vibe_agent_dialog_is_english_in_english_ui(self):
+        """Vorbedingung: englisches UI (Fixture-Standard), ``/api/run``
+        antwortet mit ``vibe_agent_missing`` und der bekannten deutschen
+        Servermeldung (``/api/run-state`` läuft echt gegen den Testserver).
+
+        Aktion: „Arbeit starten“ („Start work“) klicken und den
+        Fehlerdialog lesen. Erwartung: Der Dialog zeigt die Meldung
+        englisch („No Vibe agent defined …“) und nicht die deutsche
+        Servermeldung; ein Knopf führt zur Agentenverwaltung. Fehlerfall:
+        die deutsche Meldung steht unverändert in der englischen UI.
+        """
+        server_message = (
+            "Kein Vibe-Agent definiert. In der Agentenverwaltung muss ein "
+            "Agent die Rolle 'vibe' erhalten.")
+
+        def run_handler(route, request):
+            url = (request.url or "").split("?", 1)[0]
+            if request.method == "POST" and url.endswith("/api/run"):
+                route.fulfill(
+                    status=400, content_type="application/json",
+                    body=json.dumps({
+                        "ok": False, "message": server_message,
+                        "error": {"code": "vibe_agent_missing",
+                                  "message": server_message},
+                    }, ensure_ascii=False))
+            else:
+                route.continue_()
+
+        def visible_dialog():
+            for selector in ("dialog[open]", "[role='dialog']",
+                             "[data-nv-vibe-agent-dialog]"):
+                candidates = self.page.locator(selector)
+                for index in range(candidates.count()):
+                    node = candidates.nth(index)
+                    if node.is_visible():
+                        return node
+            return None
+
+        self.open_project()
+        self.page.route("**/api/run*", run_handler)
+        run_button = self.page.locator("[data-nv-action='run']").first
+        self.wait_until(
+            lambda: not run_button.is_disabled(),
+            message="Der Knopf „Arbeit starten“ bleibt gesperrt")
+        run_button.click()
+        self.wait_until(
+            lambda: visible_dialog() is not None,
+            timeout=15,
+            message="Kein Fehlerdialog nach vibe_agent_missing (EN)")
+        dialog = visible_dialog()
+        dialog_text = dialog.inner_text() or ""
+        self.assertNotIn(
+            server_message, dialog_text,
+            "Der Dialog zeigt in der englischen UI die deutsche "
+            "Servermeldung: " + repr(dialog_text))
+        self.assertNotIn(
+            "Kein Vibe-Agent definiert", dialog_text,
+            "Der Dialog bleibt in der englischen UI deutsch: "
+            + repr(dialog_text))
+        lowered = dialog_text.lower()
+        self.assertTrue(
+            "no vibe agent defined" in lowered
+            or ("vibe agent" in lowered and "role" in lowered
+                and "defined" in lowered),
+            "Der Dialog nennt den fehlenden Vibe-Agenten nicht englisch: "
+            + repr(dialog_text))
+        button_texts = []
+        for index in range(dialog.locator("button").count()):
+            button_texts.append(
+                (dialog.locator("button").nth(index).inner_text()
+                 or "").strip().lower())
+        self.assertTrue(
+            any("agent" in text and "open" in text
+                for text in button_texts),
+            "Der Dialog bietet keinen englischen Knopf zur "
+            "Agentenverwaltung: " + repr(button_texts))
+        self.assert_clean_page()
+
+    def test_sandbox_not_startable_dialog_prefix_is_english_in_english_ui(self):
+        """Vorbedingung: englisches UI, ``/api/run`` antwortet mit
+        ``sandbox_not_startable`` und einer deutschen Servermeldung mit
+        bekanntem Präfix („Sandbox nicht startbar: …“); die dynamische
+        Detailmeldung darf deutsch bleiben.
+
+        Aktion: „Arbeit starten“ klicken und den Fehlerdialog lesen.
+        Erwartung: Das bekannte Präfix steht englisch („Sandbox cannot
+        start“) und „Sandbox nicht startbar“ kommt im Dialog nicht vor;
+        ein Knopf schaltet die Sandbox für dieses Projekt ab. Fehlerfall:
+        das deutsche Präfix bleibt in der englischen UI stehen.
+        """
+        server_message = (
+            "Sandbox nicht startbar: bubblewrap (bwrap) fehlt "
+            "oder ist nicht ausführbar")
+
+        def run_handler(route, request):
+            url = (request.url or "").split("?", 1)[0]
+            if request.method == "POST" and url.endswith("/api/run"):
+                route.fulfill(
+                    status=400, content_type="application/json",
+                    body=json.dumps({
+                        "ok": False, "message": server_message,
+                        "error": {"code": "sandbox_not_startable",
+                                  "message": server_message},
+                    }, ensure_ascii=False))
+            else:
+                route.continue_()
+
+        def visible_dialog():
+            for selector in ("dialog[open]", "[role='dialog']",
+                             "[data-nv-sandbox-dialog]"):
+                candidates = self.page.locator(selector)
+                for index in range(candidates.count()):
+                    node = candidates.nth(index)
+                    if node.is_visible():
+                        return node
+            return None
+
+        self.open_project()
+        self.page.route("**/api/run*", run_handler)
+        run_button = self.page.locator("[data-nv-action='run']").first
+        self.wait_until(
+            lambda: not run_button.is_disabled(),
+            message="Der Knopf „Arbeit starten“ bleibt gesperrt")
+        run_button.click()
+        self.wait_until(
+            lambda: visible_dialog() is not None,
+            timeout=15,
+            message="Kein Fehlerdialog nach sandbox_not_startable (EN)")
+        dialog = visible_dialog()
+        dialog_text = dialog.inner_text() or ""
+        self.assertIn(
+            "Sandbox cannot start", dialog_text,
+            "Der Dialog zeigt das englische Sandbox-Präfix nicht: "
+            + repr(dialog_text))
+        self.assertNotIn(
+            "Sandbox nicht startbar", dialog_text,
+            "Das deutsche Präfix „Sandbox nicht startbar“ bleibt in der "
+            "englischen UI stehen: " + repr(dialog_text))
+        button_texts = []
+        for index in range(dialog.locator("button").count()):
+            button_texts.append(
+                (dialog.locator("button").nth(index).inner_text()
+                 or "").strip().lower())
+        self.assertTrue(
+            any("sandbox" in text
+                and ("disable" in text or "deactivat" in text
+                     or "turn off" in text)
+                for text in button_texts),
+            "Der Dialog bietet keinen englischen Knopf zum "
+            "Sandbox-Ausschalten: " + repr(button_texts))
+        self.assert_clean_page()
+
+
 class ProjectTabsTest(AP22ProjectBrowserTest):
     def test_tabs_switch_panels_and_expose_aria(self):
         """Vorbedingung: Projektansicht geöffnet.
@@ -1093,6 +1246,58 @@ class ProjectTabsTest(AP22ProjectBrowserTest):
         self.assertTrue(
             self.page.locator("section[data-nv-ppanel='overview']").is_visible(),
             "Das Überblick-Panel ist nach dem Zurückwechseln nicht sichtbar")
+        self.assert_clean_page()
+
+
+    def test_settings_labels_distinguish_global_and_project_settings(self):
+        """Vorbedingung: Projektansicht geöffnet, je Sprache (EN, DE).
+        Aktion: Beschriftungen des globalen Navigationspunktes und des
+        Projekt-Tabs „Einstellungen“ lesen.
+
+        Erwartung: Der globale Punkt heißt „Global settings“/„Globale
+        Einstellungen“, der Projekt-Tab „Project settings“/
+        „Projekt-Einstellungen“; keine der beiden Kontrollen heißt exakt
+        „Settings“/„Einstellungen“ und die beiden Namen sind verschieden.
+        Fehlerfall: beide heißen gleich und werden verwechselt.
+        """
+        cases = (
+            ("en", "Global settings", "Project settings", "Settings"),
+            ("de", "Globale Einstellungen", "Projekt-Einstellungen",
+             "Einstellungen"),
+        )
+        for language, global_label, project_label, forbidden in cases:
+            with self.subTest(language=language):
+                self.post_language(language)
+                if self.page.url != "about:blank":
+                    self.page.reload()
+                self.open_project()
+                nav = self.page.locator(
+                    "nav[data-nv-navs] [data-nv-nav='settings']").first
+                tab = self.page.locator("[data-nv-ptab='settings']").first
+                self.wait_until(
+                    lambda: (nav.inner_text() or "").strip() == global_label,
+                    timeout=15,
+                    message=f"Der globale Navigationspunkt heißt in "
+                            f"{language} nicht {global_label!r}: "
+                            + repr(nav.inner_text() or ""))
+                self.wait_until(
+                    lambda: (tab.inner_text() or "").strip() == project_label,
+                    timeout=15,
+                    message=f"Der Projekt-Tab heißt in {language} nicht "
+                            f"{project_label!r}: "
+                            + repr(tab.inner_text() or ""))
+                nav_text = (nav.inner_text() or "").strip()
+                tab_text = (tab.inner_text() or "").strip()
+                self.assertNotEqual(
+                    nav_text, tab_text,
+                    "Globaler Einstellungen-Punkt und Projekt-Tab tragen "
+                    "denselben Namen")
+                self.assertNotEqual(
+                    forbidden, nav_text,
+                    f"Der globale Punkt heißt weiter exakt {forbidden!r}")
+                self.assertNotEqual(
+                    forbidden, tab_text,
+                    f"Der Projekt-Tab heißt weiter exakt {forbidden!r}")
         self.assert_clean_page()
 
 
@@ -1278,6 +1483,149 @@ class PauseTest(AP22ProjectBrowserTest):
             "Pause after package active", text,
             "GH-320: Die Pause-Pille zeigt den englischen Fallback statt "
             "des deutschen Textes: " + repr(text))
+        self.assert_clean_page()
+
+
+class RunActionHintsTest(AP22ProjectBrowserTest):
+    """GH-425: Laufaktionen erklären ihren konkreten Zustand.
+
+    Pause fordert eine Pause nach dem aktuellen Paket an und greift erst beim
+    nächsten Lauf. Arbeit starten legt bei beendetem Lauf einen neuen Lauf an;
+    während eines aktiven Laufs bleibt der Knopf gesperrt und erklärt das.
+    """
+
+    PAUSE_DE = ("Fordert eine Pause nach dem aktuellen Arbeitspaket an; "
+                "die Pause greift erst beim nächsten Lauf")
+    PAUSE_EN = ("Requests a pause after the current package; "
+                "it takes effect on the next run")
+    RUN_DE = "Startet einen neuen Lauf am Projekt"
+    RUN_EN = "Starts a new run for the project"
+    RUNNING_DE = "Ein Lauf ist bereits aktiv"
+    RUNNING_EN = "A run is already active"
+
+    def stub_run_state(self, running, state):
+        body = json.dumps({"running": running, "state": state,
+                           "pause_after": False})
+        self.page.route(
+            "**/api/run-state*",
+            lambda route: route.fulfill(
+                status=200, content_type="application/json", body=body))
+
+    def open_loaded_project(self):
+        self.open_project()
+        self.page.locator(
+            "section[data-nv-ppanel='overview']").wait_for(
+                state="visible", timeout=20000)
+
+    def test_pause_hint_names_next_run_in_german(self):
+        """Vorbedingung: deutsche Sprache, keine Pause aktiv, kein Lauf."""
+        self.post_language("de")
+        self.stub_run_state(False, "finished")
+        self.open_loaded_project()
+        button = self.page.locator("[data-nv-action='pause']").first
+        button.wait_for(state="visible", timeout=20000)
+        self.assertEqual(
+            self.PAUSE_DE, button.get_attribute("title") or "",
+            "Der Pause-Knopf erklärt nicht, dass die Pause erst beim "
+            "nächsten Lauf greift")
+        self.assert_clean_page()
+
+    def test_pause_hint_names_next_run_in_english(self):
+        """Vorbedingung: englische Sprache, keine Pause aktiv, kein Lauf."""
+        self.stub_run_state(False, "finished")
+        self.open_loaded_project()
+        button = self.page.locator("[data-nv-action='pause']").first
+        button.wait_for(state="visible", timeout=20000)
+        self.assertEqual(
+            self.PAUSE_EN, button.get_attribute("title") or "",
+            "Der Pause-Knopf zeigt im englischen Modus nicht die Erklärung "
+            "für den nächsten Lauf")
+        self.assert_clean_page()
+
+    def test_run_action_starts_new_run_in_german(self):
+        """Vorbedingung: deutscher Modus, beendeter Lauf."""
+        self.post_language("de")
+        self.stub_run_state(False, "finished")
+        self.open_loaded_project()
+        button = self.page.locator("[data-nv-action='run']").first
+        button.wait_for(state="visible", timeout=20000)
+        self.assertEqual(
+            self.RUN_DE, button.get_attribute("title") or "",
+            "Der Start-Knopf erklärt bei beendetem Lauf nicht, dass er "
+            "einen neuen Lauf startet")
+        self.assertTrue(button.is_enabled(),
+                        "Der Start-Knopf ist bei beendetem Lauf gesperrt")
+        self.assert_clean_page()
+
+    def test_run_action_starts_new_run_in_english(self):
+        """Vorbedingung: englischer Modus, beendeter Lauf."""
+        self.stub_run_state(False, "finished")
+        self.open_loaded_project()
+        button = self.page.locator("[data-nv-action='run']").first
+        button.wait_for(state="visible", timeout=20000)
+        self.assertEqual(
+            self.RUN_EN, button.get_attribute("title") or "",
+            "Der Start-Knopf zeigt im englischen Modus nicht die Erklärung "
+            "für einen neuen Lauf")
+        self.assertTrue(button.is_enabled(),
+                        "Der Start-Knopf ist bei beendetem Lauf gesperrt")
+        self.assert_clean_page()
+
+    def test_run_action_stays_blocked_while_run_is_active_in_german(self):
+        """Vorbedingung: deutscher Modus, aktiver Lauf."""
+        self.post_language("de")
+        self.stub_run_state(True, "running")
+        self.open_loaded_project()
+        button = self.page.locator("[data-nv-action='run']").first
+        button.wait_for(state="visible", timeout=20000)
+        self.assertTrue(button.is_disabled(),
+                        "Der Start-Knopf ist während eines aktiven Laufs "
+                        "klickbar")
+        self.assertEqual(
+            self.RUNNING_DE, button.get_attribute("title") or "",
+            "Der gesperrte Start-Knopf erklärt den aktiven Lauf nicht")
+        self.assert_clean_page()
+
+    def test_run_action_stays_blocked_while_run_is_active_in_english(self):
+        """Vorbedingung: englischer Modus, aktiver Lauf."""
+        self.stub_run_state(True, "running")
+        self.open_loaded_project()
+        button = self.page.locator("[data-nv-action='run']").first
+        button.wait_for(state="visible", timeout=20000)
+        self.assertTrue(button.is_disabled(),
+                        "Der Start-Knopf ist während eines aktiven Laufs "
+                        "klickbar")
+        self.assertEqual(
+            self.RUNNING_EN, button.get_attribute("title") or "",
+            "Der gesperrte Start-Knopf zeigt im englischen Modus nicht die "
+            "Erklärung des aktiven Laufs")
+        self.assert_clean_page()
+
+    def test_run_action_after_failed_run_explains_new_run_and_pause_in_german(self):
+        """Vorbedingung: deutscher Modus, fehlgeschlagener Lauf.
+
+        Erwartung: Der Start-Knopf ist aktiviert und erklärt im Titel,
+        dass er einen neuen Lauf startet; der Pause-Knopf erklärt im
+        Titel, dass die Pause erst beim nächsten Lauf greift.
+        """
+        self.post_language("de")
+        self.stub_run_state(False, "failed")
+        self.open_loaded_project()
+        run_button = self.page.locator("[data-nv-action='run']").first
+        run_button.wait_for(state="visible", timeout=20000)
+        self.assertTrue(run_button.is_enabled(),
+                        "Der Start-Knopf ist nach einem fehlgeschlagenen "
+                        "Lauf gesperrt")
+        self.assertEqual(
+            self.RUN_DE, run_button.get_attribute("title") or "",
+            "Der Start-Knopf erklärt nach einem fehlgeschlagenen Lauf "
+            "nicht, dass er einen neuen Lauf startet")
+        pause_button = self.page.locator("[data-nv-action='pause']").first
+        pause_button.wait_for(state="visible", timeout=20000)
+        self.assertEqual(
+            self.PAUSE_DE, pause_button.get_attribute("title") or "",
+            "Der Pause-Knopf erklärt nach einem fehlgeschlagenen Lauf "
+            "nicht, dass die Pause erst beim nächsten Lauf greift")
         self.assert_clean_page()
 
 
@@ -3041,7 +3389,13 @@ class WorkOrderTest(F33ProjectBrowserTest):
                          "Das Bearbeiten-Formular trägt nicht die Kennung B7")
         form.locator("input[data-nv-field='title']").fill(
             "Absturz beim Start (neu)")
-        form.locator("button[data-nv-action='ticket-save']").click()
+        ticket_save = form.locator("button[data-nv-action='ticket-save']")
+        self.assertEqual(
+            "Save package",
+            (ticket_save.inner_text() or "").strip(),
+            "Der Paket-Speicherknopf heißt nicht eindeutig "
+            "„Save package“: " + repr(ticket_save.inner_text() or ""))
+        ticket_save.click()
         self.wait_until(
             lambda: any(payload.get("action") == "update"
                         and payload.get("id") == "B7"
@@ -3428,6 +3782,234 @@ class DescriptionTest(F33ProjectBrowserTest):
             message="Der Klick auf den Schritt-Knopf springt nicht zum Schritt")
         self.assert_clean_page()
 
+    def guide_panel_data(self, panel):
+        """Lese Fortschritt, Agenten-Hinweis und Schritt-Markierungen aus."""
+        return panel.evaluate(
+            """panel => ({
+              progress: (panel.querySelector(
+                'div[data-nv-guide-progress]') || {}).innerText || '',
+              hints: Array.from(panel.querySelectorAll(
+                'p[data-nv-guide-agent-hint]')).map(
+                node => node.innerText || node.textContent || ''),
+              sections: Array.from(panel.querySelectorAll(
+                'section[data-nv-guide-step-id]')).map(section => ({
+                  id: section.getAttribute('data-nv-guide-step-id'),
+                  optionalAttr: section.hasAttribute(
+                    'data-nv-guide-step-optional'),
+                  heading: section.querySelector('h4')
+                    ? section.querySelector('h4').innerText : ''
+                })),
+              navButtons: Array.from(panel.querySelectorAll(
+                'nav[data-nv-guide-nav] button[data-nv-guide-step]'))
+                .map(button => ({
+                  id: button.getAttribute('data-nv-guide-step'),
+                  optionalAttr: button.hasAttribute(
+                    'data-nv-guide-step-optional'),
+                  text: button.innerText || button.textContent || ''
+                }))
+            })""")
+
+    def test_optional_steps_are_marked_and_counted_in_description(self):
+        """Vorbedingung: Beschreibung geöffnet (Standardsprache EN),
+        ``ziel`` gefüllt, sechs Pflicht- und zwei optionale Schritte.
+
+        Erwartung: ``div[data-nv-guide-progress]`` nennt weiter
+        „1/6 required steps“, zusätzlich aber die zwei optionalen Schritte.
+        Nur ``entscheidungen`` und ``offene_fragen`` tragen am
+        ``section[data-nv-guide-step-id]`` und am Nav-Knopf
+        ``button[data-nv-guide-step]`` das Attribut
+        ``data-nv-guide-step-optional`` sowie „(optional)“ in Überschrift
+        (``h4``) und Knopftext; Pflichtschritte tragen beides nicht.
+        ``p[data-nv-guide-agent-hint]`` erklärt auf Englisch, dass
+        „Draft with agent“ ein Modell erfordert. Fehlerfall: die letzten
+        beiden Abschnitte wirken wie Pflichtschritte, die Zählung bleibt
+        bei „1/6“ ohne optionalen Anteil stehen oder der Hinweis fehlt.
+        """
+        panel = self.open_description()
+        panel.locator("div[data-nv-guide-progress]").wait_for(
+            state="visible", timeout=20000)
+        data = self.guide_panel_data(panel)
+        self.assertRegex(
+            data["progress"],
+            re.compile(
+                r"^1/6\s+(Pflichtschritte|required steps)\b.*?\b2\s+optional\b",
+                re.I | re.S),
+            "Der Fortschritt nennt nicht Pflicht- und optionale Schritte: "
+            + repr(data["progress"]))
+        self.assertEqual(
+            1, len(data["hints"]),
+            "Der Agenten-Hinweis p[data-nv-guide-agent-hint] fehlt oder "
+            "ist mehrfach vorhanden: " + repr(data["hints"]))
+        hint = panel.locator("p[data-nv-guide-agent-hint]")
+        self.assertTrue(
+            hint.first.is_visible(),
+            "Der Agenten-Hinweis ist nicht sichtbar")
+        self.assertRegex(
+            data["hints"][0], re.compile(r"draft with agent", re.I),
+            "Der Hinweis nennt nicht „Draft with agent“: "
+            + repr(data["hints"][0]))
+        self.assertRegex(
+            data["hints"][0], re.compile(r"\bmodel\b", re.I),
+            "Der Hinweis erklärt die Modellvoraussetzung nicht (EN): "
+            + repr(data["hints"][0]))
+        self.assertNotIn(
+            "Mit Agent entwerfen", data["hints"][0],
+            "Der Hinweis ist im EN-Modus nicht übersetzt: "
+            + repr(data["hints"][0]))
+        self.assertEqual(
+            8, len(data["sections"]),
+            "Es werden nicht acht Leitfaden-Abschnitte gezeigt: "
+            + repr([entry["id"] for entry in data["sections"]]))
+        self.assertEqual(
+            8, len(data["navButtons"]),
+            "Es werden nicht acht Schritt-Knöpfe in der Übersicht gezeigt: "
+            + repr([entry["id"] for entry in data["navButtons"]]))
+        optional_ids = {"entscheidungen", "offene_fragen"}
+        sections = {entry["id"]: entry for entry in data["sections"]}
+        nav_buttons = {entry["id"]: entry for entry in data["navButtons"]}
+        self.assertEqual(optional_ids | {
+            "ziel", "nutzer", "umfang", "nicht_umfang",
+            "umgebung", "qualitaet"}, set(sections),
+            "Die Schritt-IDs entsprechen nicht dem Leitfaden-Vertrag: "
+            + repr(sorted(sections)))
+        for step_id, section in sections.items():
+            with self.subTest(step=step_id):
+                is_optional = step_id in optional_ids
+                self.assertEqual(
+                    is_optional, section["optionalAttr"],
+                    "section[%s] trägt data-nv-guide-step-optional "
+                    "nicht (oder zu Unrecht): %r (optional erwartet: %s)"
+                    % (step_id, section, is_optional))
+                if is_optional:
+                    self.assertRegex(
+                        section["heading"],
+                        re.compile(r"\(optional\)\s*$", re.I),
+                        "Die Überschrift des optionalen Schritts %s ist "
+                        "nicht als optional gekennzeichnet: %r"
+                        % (step_id, section["heading"]))
+                else:
+                    self.assertNotIn(
+                        "(optional)", section["heading"].lower(),
+                        "Die Überschrift des Pflichtschritts %s ist "
+                        "fälschlich als optional gekennzeichnet: %r"
+                        % (step_id, section["heading"]))
+                nav_button = nav_buttons.get(step_id)
+                self.assertIsNotNone(
+                    nav_button, "Der Schritt-Knopf %s fehlt" % step_id)
+                self.assertEqual(
+                    is_optional, nav_button["optionalAttr"],
+                    "button[data-nv-guide-step='%s'] trägt "
+                    "data-nv-guide-step-optional nicht (oder zu Unrecht): "
+                    "%r (optional erwartet: %s)"
+                    % (step_id, nav_button, is_optional))
+                if is_optional:
+                    self.assertIn(
+                        "(optional)", nav_button["text"].lower(),
+                        "Der Schritt-Knopf %s ist nicht als optional "
+                        "gekennzeichnet: %r" % (step_id, nav_button["text"]))
+                else:
+                    self.assertNotIn(
+                        "(optional)", nav_button["text"].lower(),
+                        "Der Schritt-Knopf des Pflichtschritts %s ist "
+                        "fälschlich als optional gekennzeichnet: %r"
+                        % (step_id, nav_button["text"]))
+        self.assertRegex(
+            sections["entscheidungen"]["heading"],
+            re.compile(
+                r"^7\.\s+.*locked decisions.*\(optional\)\s*$", re.I),
+            "Die Überschrift des siebten Schritts nennt Titel und "
+            "Optional-Kennzeichnung nicht: "
+            + repr(sections["entscheidungen"]["heading"]))
+        self.assertRegex(
+            sections["offene_fragen"]["heading"],
+            re.compile(
+                r"^8\.\s+.*open questions.*\(optional\)\s*$", re.I),
+            "Die Überschrift des achten Schritts nennt Titel und "
+            "Optional-Kennzeichnung nicht: "
+            + repr(sections["offene_fragen"]["heading"]))
+        self.assertRegex(
+            sections["ziel"]["heading"], re.compile(r"^1\.\s+"),
+            "Die Überschrift des ersten Schritts hat keine Nummerierung: "
+            + repr(sections["ziel"]["heading"]))
+        self.assert_clean_page()
+
+    def test_description_marks_optional_steps_and_agent_hint_in_german(self):
+        """Vorbedingung: deutsche Sprache, Beschreibung geöffnet.
+
+        Erwartung: Der Fortschritt nennt „1/6 Pflichtschritte“ plus die
+        zwei optionalen Schritte; die Überschriften/Knöpfe der optionalen
+        Schritte tragen „(optional)“ (DE-Titel „Festgelegte
+        Entscheidungen“ / „Offene Fragen“), Pflichtschritte nicht;
+        ``p[data-nv-guide-agent-hint]`` erklärt auf Deutsch mit
+        „Mit Agent entwerfen“ und „Modell“. Fehlerfall: der Hinweis oder
+        die Kennzeichnung bleibt englisch oder fehlt ganz.
+        """
+        self.post_language("de")
+        panel = self.open_description()
+        panel.locator("div[data-nv-guide-progress]").wait_for(
+            state="visible", timeout=20000)
+        data = self.guide_panel_data(panel)
+        self.assertRegex(
+            data["progress"],
+            re.compile(
+                r"^1/6\s+Pflichtschritte\b.*?\b2\s+optional\b",
+                re.I | re.S),
+            "Der Fortschritt nennt nicht „1/6 Pflichtschritte · 2 "
+            "optional“: " + repr(data["progress"]))
+        self.assertEqual(
+            1, len(data["hints"]),
+            "Der Agenten-Hinweis p[data-nv-guide-agent-hint] fehlt oder "
+            "ist mehrfach vorhanden: " + repr(data["hints"]))
+        hint = panel.locator("p[data-nv-guide-agent-hint]")
+        self.assertTrue(
+            hint.first.is_visible(),
+            "Der Agenten-Hinweis ist nicht sichtbar")
+        self.assertIn(
+            "Mit Agent entwerfen", data["hints"][0],
+            "Der Hinweis nennt nicht „Mit Agent entwerfen“: "
+            + repr(data["hints"][0]))
+        self.assertRegex(
+            data["hints"][0], re.compile(r"Modell", re.I),
+            "Der Hinweis erklärt die Modellvoraussetzung nicht (DE): "
+            + repr(data["hints"][0]))
+        self.assertNotIn(
+            "Draft with agent", data["hints"][0],
+            "Der Hinweis ist im DE-Modus nicht übersetzt: "
+            + repr(data["hints"][0]))
+        sections = {entry["id"]: entry for entry in data["sections"]}
+        nav_buttons = {entry["id"]: entry for entry in data["navButtons"]}
+        self.assertRegex(
+            sections["entscheidungen"]["heading"],
+            re.compile(
+                r"^7\.\s+Festgelegte Entscheidungen \(optional\)\s*$", re.I),
+            "Die Überschrift des siebten Schritts ist nicht "
+            "„7. Festgelegte Entscheidungen (optional)“ (DE): "
+            + repr(sections["entscheidungen"]["heading"]))
+        self.assertRegex(
+            sections["offene_fragen"]["heading"],
+            re.compile(
+                r"^8\.\s+Offene Fragen \(optional\)\s*$", re.I),
+            "Die Überschrift des achten Schritts ist nicht "
+            "„8. Offene Fragen (optional)“ (DE): "
+            + repr(sections["offene_fragen"]["heading"]))
+        self.assertIn(
+            "(optional)",
+            nav_buttons["entscheidungen"]["text"].lower(),
+            "Der Schritt-Knopf „entscheidungen“ ist im DE-Modus nicht "
+            "als optional gekennzeichnet: "
+            + repr(nav_buttons["entscheidungen"]["text"]))
+        self.assertTrue(
+            nav_buttons["entscheidungen"]["optionalAttr"],
+            "Der Schritt-Knopf „entscheidungen“ trägt im DE-Modus kein "
+            "data-nv-guide-step-optional: "
+            + repr(nav_buttons["entscheidungen"]))
+        self.assertNotIn(
+            "(optional)", sections["ziel"]["heading"].lower(),
+            "Die Überschrift des Pflichtschritts „ziel“ ist im DE-Modus "
+            "fälschlich als optional gekennzeichnet: "
+            + repr(sections["ziel"]["heading"]))
+        self.assert_clean_page()
+
     def test_draft_button_is_secondary(self):
         """Vorbedingung: Beschreibung geöffnet.
 
@@ -3606,6 +4188,12 @@ class SettingsTabTest(F33ProjectBrowserTest):
         save = section.locator("button[data-nv-action='agents-file-save']")
         self.assertEqual(1, save.count(),
                          "Der Speichern-Knopf agents-file-save fehlt")
+        self.assertEqual(
+            "Save project AGENTS.md",
+            (save.first.inner_text() or "").strip(),
+            "Der Projekt-AGENTS.md-Knopf heißt nicht eindeutig "
+            "„Save project AGENTS.md“: "
+            + repr(save.first.inner_text() or ""))
         save.click()
         self.wait_until(
             lambda: any(payload.get("action") == "save"
@@ -4129,6 +4717,8 @@ class F34ProjectBrowserTest(unittest.TestCase):
                         "tickets": TICKETS_f34 + feedback_fixture(self.proof_hash)},
                        ensure_ascii=False, indent=1) + "\n",
             encoding="utf-8")
+        (self.project / ".vibe" / "tmp" / "closed-pending.json").unlink(
+            missing_ok=True)
         (self.project / "SPEC.md").write_text(SPEC_f34, encoding="utf-8")
         (self.project / "AGENTS.md").write_text(PROJECT_AGENTS, encoding="utf-8")
         (self.global_agents).write_text(GLOBAL_AGENTS_TEXT, encoding="utf-8")
@@ -4578,6 +5168,99 @@ class OverviewTest(F34ProjectBrowserTest):
                           f"Der Fragment {fragment!r} fehlt in der „Zustand“-Karte")
         self.assert_clean_page()
 
+    def _state_payload(self, ident, title, status, in_queue, closed):
+        return {
+            "key": "vibe-priority",
+            "order": [{"id": ident, "title": title, "status": status}],
+            "standard": [],
+            "queue": ([{"id": ident, "ordered": 1, "title": title}]
+                      if in_queue else []),
+            "closed_pending": [ident] if closed else [],
+        }
+
+    def _exercise_state_card_labels(self, language, cases):
+        """Rendert die Zustandskarte je Fall und prüft die Zustandsbeschriftung.
+
+        ``cases`` enthält ``(status, in_queue, closed, expected_label)``.
+        """
+        self.post_language(language)
+        payload = {}
+        self.page.route(
+            "**/api/priority*",
+            lambda route: route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps(payload, ensure_ascii=False)))
+        first_ident = "ST1"
+        first_title = "Paket 1"
+        status, in_queue, closed, _ = cases[0]
+        payload.update(self._state_payload(
+            first_ident, first_title, status, in_queue, closed))
+        self.open_overview()
+        card = self.page.locator("section[data-nv-state-card]")
+        card.wait_for(state="visible", timeout=20000)
+        for index, (status, in_queue, closed, expected) in enumerate(cases):
+            ident = f"ST{index + 1}"
+            title = f"Paket {index + 1}"
+            if index:
+                payload.clear()
+                payload.update(self._state_payload(
+                    ident, title, status, in_queue, closed))
+                self.page.evaluate("() => window.NV.render()")
+            self.wait_until(
+                lambda ident=ident, expected=expected: ident in (
+                    card.inner_text() or "")
+                and expected in (card.inner_text() or ""),
+                timeout=15,
+                message=(
+                    f"Zustandskarte zeigt für {ident} ({status}) nicht "
+                    f"{expected!r}: {card.inner_text()!r}"))
+            text = card.inner_text() or ""
+            self.assertIn(ident, text,
+                          f"Kennung {ident} fehlt in der Zustandskarte")
+            self.assertIn(title, text,
+                          f"Titel {title!r} fehlt in der Zustandskarte")
+            self.assertIn(expected, text,
+                          f"Zustand {expected!r} fehlt in der Zustandskarte: "
+                          + repr(text))
+        self.assert_clean_page()
+
+    def test_state_card_labels_from_status_queue_and_closed_pending(self):
+        """Vorbedingung: englischer Modus, Prioritätsantwort mit Status,
+        queue und closed_pending.
+
+        Erwartung: Die Zustandskarte übersetzt alle Statuswörter
+        (gesperrt→Blocked, wartet auf Merge→Ready for Merge, Entwurf→Draft,
+        fehlt→Missing), zeigt „Ready“ nur bei Eintrag in ``queue``, sonst
+        „Dependency-blocked“, und „Closed“ für ein in ``closed_pending``
+        geführtes, nicht erledigtes Paket.
+        """
+        self._exercise_state_card_labels("en", [
+            ("offen", True, False, "Ready"),
+            ("gesperrt", False, False, "Blocked"),
+            ("wartet auf Merge", False, False, "Ready for Merge"),
+            ("Entwurf", False, False, "Draft"),
+            ("fehlt", False, False, "Missing"),
+            ("offen", False, False, "Dependency-blocked"),
+            ("offen", True, True, "Closed"),
+        ])
+
+    def test_state_card_labels_in_german(self):
+        """Vorbedingung: deutscher Modus mit denselben Fällen.
+
+        Erwartung: Blockiert, Bereit zum Merge, Entwurf, Fehlt,
+        Abhängigkeitsblockiert, Bereit (in queue) und Geschlossen
+        (closed_pending, nicht erledigt).
+        """
+        self._exercise_state_card_labels("de", [
+            ("offen", True, False, "Bereit"),
+            ("gesperrt", False, False, "Blockiert"),
+            ("wartet auf Merge", False, False, "Bereit zum Merge"),
+            ("Entwurf", False, False, "Entwurf"),
+            ("fehlt", False, False, "Fehlt"),
+            ("offen", False, False, "Abhängigkeitsblockiert"),
+            ("offen", True, True, "Geschlossen"),
+        ])
+
     def test_sessions_rows_and_resume_column(self):
         """Vorbedingung: ``sessions.json`` mit drei Session-Zeilen
         (package_id F1/F1/F7, Agent tester/helper/tester).
@@ -4694,7 +5377,8 @@ class SessionGroupingUiTest(F34ProjectBrowserTest):
     def _grouped_payload(self):
         now = int(time.time())
 
-        def row(session, agent, package_id, state, age):
+        def row(session, agent, package_id, state, age,
+                resume_mode="resume", target_package=None):
             return {
                 "session": session,
                 "project": os.path.realpath(str(self.project)),
@@ -4709,11 +5393,17 @@ class SessionGroupingUiTest(F34ProjectBrowserTest):
                 "last_seen": now - age,
                 "state": state,
                 "state_label": state,
+                "resume_mode": resume_mode,
+                "target_package": target_package
+                or {"id": "F1", "title": "Erstes Paket"},
             }
 
         alpha = row(self.ALPHA, "alpha-agent", "F1", "running", 60)
         alpha2 = row(self.ALPHA2, "alpha-agent", "F1", "stopped", 120)
-        beta = row(self.BETA, "beta-agent", "F7", "running", 30)
+        # Beta gehört zu F7; sein Zielpaket ist F1 — die Beschriftung muss
+        # deshalb „Nächstes Paket starten“ lauten, nicht „Fortsetzen“.
+        beta = row(self.BETA, "beta-agent", "F7", "running", 30,
+                   resume_mode="new")
         return {
             "ok": True,
             "running": False,
@@ -4730,6 +5420,57 @@ class SessionGroupingUiTest(F34ProjectBrowserTest):
             ],
         }
 
+    def _stub_preview(self, mode="resume"):
+        """Vorschau-Attrappe: meldet das angefragte Paket F1 als Ziel."""
+        def handler(route):
+            from urllib.parse import parse_qs, urlparse
+
+            query = parse_qs(urlparse(route.request.url).query)
+            session = (query.get("session") or [""])[0]
+            payload = {
+                "ok": mode != "none",
+                "mode": mode,
+                "session": session if mode == "resume" else "",
+                "package": {"id": "F1", "title": "Erstes Paket"}
+                if mode != "none" else None,
+                "session_package": {"id": "F1", "title": "Erstes Paket"},
+                "message": "" if mode != "none"
+                else "Kein offenes Arbeitspaket zum Starten.",
+            }
+            route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps(payload, ensure_ascii=False))
+
+        self.page.route("**/api/continue-preview*", handler)
+
+    def _stub_sessions(self, payload):
+        self.page.route(
+            "**/api/sessions*",
+            lambda route: route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps(payload, ensure_ascii=False)))
+
+    def _resume_button_for(self, session):
+        self.page.locator(
+            "div[data-nv-sessions] code.nv-session-id").first.wait_for(
+                state="visible", timeout=20000)
+        rows = self.page.locator("div[data-nv-sessions] div.nv-session-row")
+        for row in rows.all():
+            code = row.locator("code.nv-session-id")
+            if code.count() and code.first.get_attribute("title") == session:
+                return row.locator(
+                    "button[data-nv-action='session-resume']").first
+        self.fail(f"Keine Sitzungszeile für {session} gefunden")
+
+    def _dialog(self):
+        dialog = self.page.locator("[data-nv-resume-dialog]").first
+        dialog.wait_for(state="visible", timeout=20000)
+        return dialog
+
+    def _dialog_closed(self):
+        dialog = self.page.locator("[data-nv-resume-dialog]")
+        return dialog.count() == 0 or not dialog.first.is_visible()
+
     def test_sessions_grouped_by_package_with_full_id_tooltip(self):
         """Vorbedingung: /api/sessions liefert zwei Pakete mit drei Sitzungen.
 
@@ -4738,14 +5479,12 @@ class SessionGroupingUiTest(F34ProjectBrowserTest):
         stehen hinter dessen Titel und vor dem nächsten Pakettitel. Jede
         Session-ID erscheint als gekürztes ``code.nv-session-id`` mit
         vollständiger ID im ``title``; der Fortsetzen-Knopf bleibt je
-        Sitzung erhalten und sendet die volle ID.
+        Sitzung erhalten, öffnet zuerst den Bestätigungsdialog mit dem
+        Zielpaket und sendet nach Bestätigung die volle ID.
         """
         payload = self._grouped_payload()
-        self.page.route(
-            "**/api/sessions*",
-            lambda route: route.fulfill(
-                status=200, content_type="application/json",
-                body=json.dumps(payload, ensure_ascii=False)))
+        self._stub_sessions(payload)
+        self._stub_preview(mode="resume")
 
         self.open_overview()
         container = self.page.locator("div[data-nv-sessions]")
@@ -4787,19 +5526,332 @@ class SessionGroupingUiTest(F34ProjectBrowserTest):
         self.assertEqual(3, resumes.count(),
                          "Der Fortsetzen-Knopf fehlt für mindestens eine "
                          "Sitzung")
-        # Fortsetzen sendet weiterhin die *volle* ID, nicht die Kurzform.
+        # Der Klick startet nichts sofort: erst der Dialog mit Zielpaket
+        # und Session, dann sendet die Bestätigung die *volle* ID.
+        self.assertEqual([], self.posts_to("/api/sessions"))
         first_resume = resumes.first
         row = first_resume.locator(
             "xpath=ancestor::*[contains(@class, 'nv-session-row')][1]")
         expected_session = row.locator("code.nv-session-id").first.get_attribute(
             "title")
         first_resume.click()
+        dialog = self._dialog()
+        target = dialog.locator("[data-nv-resume-target]").first
+        target.wait_for(state="visible", timeout=20000)
+        self.assertIn("F1", target.inner_text())
+        self.assertIn("Erstes Paket", target.inner_text())
+        mode_line = dialog.locator("[data-nv-resume-mode]").first
+        self.assertIn(expected_session, mode_line.inner_text())
+        self.assertEqual(
+            [], self.posts_to("/api/sessions"),
+            "Der Dialog ist offen, darf aber noch keinen Start gesendet haben")
+        dialog.locator("button[data-nv-action='resume-confirm']").first.click()
         self.wait_until(
             lambda: any(
                 p.get("session") == expected_session
                 for p in self.posts_to("/api/sessions")),
-            message="Fortsetzen sendet nicht die vollständige Session-ID: "
+            message="Bestätigtes Fortsetzen sendet nicht die vollständige "
+                    "Session-ID: " + repr(self.posts_to("/api/sessions")))
+        self.assert_clean_page()
+
+    def test_session_resume_cancel_sends_no_post(self):
+        """Abbruch im Dialog schließt ihn ohne POST und ohne Seiteneffekte:
+        Die zuvor sichtbare Sitzungsliste bleibt unverändert."""
+        self.post_language("de")
+        self._stub_sessions(self._grouped_payload())
+        self._stub_preview(mode="resume")
+        self.open_overview()
+        button = self._resume_button_for(self.ALPHA)
+        button.click()
+        dialog = self._dialog()
+        dialog.locator("[data-nv-resume-instruction]").first.fill(
+            "Bitte nicht senden")
+        dialog.locator("button[data-nv-action='resume-cancel']").first.click()
+        self.wait_until(
+            lambda: self._dialog_closed(),
+            message="Der Bestätigungsdialog bleibt nach Abbruch sichtbar")
+        self.assertEqual(
+            [], self.posts_to("/api/sessions"),
+            "Abbruch hat einen Start-POST gesendet")
+        self.assertTrue(self._resume_button_for(self.ALPHA).is_visible())
+        self.assert_clean_page()
+
+    def test_session_resume_confirm_sends_trimmed_instruction(self):
+        """Bestätigung sendet denselben Endpunkt wie bisher, mit der
+        getrimmten optionalen Anweisung aus dem Dialogfeld."""
+        self.post_language("de")
+        self._stub_sessions(self._grouped_payload())
+        self._stub_preview(mode="resume")
+        self.open_overview()
+        self._resume_button_for(self.ALPHA).click()
+        dialog = self._dialog()
+        dialog.locator("[data-nv-resume-instruction]").first.fill(
+            "  Bitte zuerst die Tests prüfen  ")
+        dialog.locator("button[data-nv-action='resume-confirm']").first.click()
+        self.wait_until(
+            lambda: any(
+                p.get("session") == self.ALPHA
+                for p in self.posts_to("/api/sessions")),
+            message="Bestätigung hat keinen Start gesendet: "
                     + repr(self.posts_to("/api/sessions")))
+        payload = next(
+            p for p in self.posts_to("/api/sessions")
+            if p.get("session") == self.ALPHA)
+        self.assertEqual(PROJECT, payload.get("name"), payload)
+        self.assertEqual("continue", payload.get("action"), payload)
+        self.assertEqual(self.ALPHA, payload.get("session"), payload)
+        self.assertEqual(
+            "Bitte zuerst die Tests prüfen", payload.get("instruction"),
+            payload)
+        self.assert_clean_page()
+
+    def test_preview_refusal_disables_confirm_in_the_dialog(self):
+        """Meldet die Vorschau ok=false (kein offenes Paket), zeigt der
+        Dialog die Weigerung und deaktiviert Bestätigen; Abbrechen sendet
+        nichts."""
+        self.post_language("de")
+        self._stub_sessions(self._grouped_payload())
+        self._stub_preview(mode="none")
+        self.open_overview()
+        self._resume_button_for(self.ALPHA).click()
+        dialog = self._dialog()
+        message = dialog.locator("[data-nv-resume-message]").first
+        message.wait_for(state="visible", timeout=20000)
+        self.assertIn(
+            "Kein offenes Arbeitspaket", message.inner_text())
+        confirm = dialog.locator(
+            "button[data-nv-action='resume-confirm']").first
+        self.assertTrue(
+            confirm.is_disabled(),
+            "Bestätigen ist trotz verweigerter Vorschau aktiviert")
+        dialog.locator("button[data-nv-action='resume-cancel']").first.click()
+        self.wait_until(
+            lambda: self._dialog_closed(),
+            message="Der Dialog bleibt nach Abbruch sichtbar")
+        self.assertEqual([], self.posts_to("/api/sessions"))
+        self.assert_clean_page()
+
+    def test_resume_buttons_disabled_when_resume_not_supported_by_harness(self):
+        """``resume_supported`` ist falsch (gewählter Harness kann nicht
+        fortsetzen, z. B. Pi im Print-Modus): Auch Zeilen, die noch
+        resume/new melden, und eine Zeile mit Modus ``unavailable``
+        rendern eine deaktivierte Schaltfläche „Fortsetzen“, deren
+        Tooltip erklärt, dass Fortsetzen mit dem gewählten Harness nicht
+        möglich ist — kein aktiv beworbener Start."""
+        self.post_language("de")
+        payload = self._grouped_payload()
+        payload["resume_supported"] = False
+        by_session = {row["session"]: row for row in payload["sessions"]}
+        by_session[self.ALPHA2]["resume_mode"] = "unavailable"
+        by_session[self.ALPHA2]["target_package"] = None
+        self._stub_sessions(payload)
+        self.open_overview()
+        container = self.page.locator("div[data-nv-sessions]")
+        container.first.wait_for(state="visible", timeout=20000)
+
+        for session in (self.ALPHA, self.BETA, self.ALPHA2):
+            with self.subTest(session=session):
+                button = self._resume_button_for(session)
+                title = button.get_attribute("title") or ""
+                self.assertTrue(
+                    button.is_disabled(),
+                    f"Session {session}: Fortsetzen ist aktiviert, obwohl "
+                    f"resume_supported falsch ist (Beschriftung "
+                    f"{(button.inner_text() or '').strip()!r}, "
+                    f"Tooltip {title!r})")
+                self.assertEqual(
+                    "Fortsetzen", (button.inner_text() or "").strip(),
+                    f"Session {session}: deaktivierte Schaltfläche muss "
+                    "„Fortsetzen“ heißen")
+                self.assertRegex(
+                    title,
+                    re.compile(
+                        r"nicht möglich|kein fortsetzen|nicht fortsetzbar"
+                        r"|harness|print-modus", re.I),
+                    f"Session {session}: Tooltip erklärt die "
+                    f"Harness-Grenze nicht: {title!r}")
+        self.assert_clean_page()
+
+    def test_resume_button_labels_and_tooltips_match_the_mode(self):
+        """Beschriftung folgt dem Modus der Sitzungsdaten: resume heißt
+        „Sitzung fortsetzen“ mit Ziel und Session im Tooltip, new heißt
+        „Nächstes Paket starten“ mit dem Zielpaket, none ist deaktiviert
+        mit Hinweis auf kein offenes Paket."""
+        self.post_language("de")
+        payload = self._grouped_payload()
+        by_session = {row["session"]: row for row in payload["sessions"]}
+        by_session[self.ALPHA2]["resume_mode"] = "none"
+        by_session[self.ALPHA2]["target_package"] = None
+        self._stub_sessions(payload)
+        self.open_overview()
+        container = self.page.locator("div[data-nv-sessions]")
+        container.first.wait_for(state="visible", timeout=20000)
+
+        resume = self._resume_button_for(self.ALPHA)
+        self.assertEqual("Sitzung fortsetzen",
+                         (resume.inner_text() or "").strip())
+        title = resume.get_attribute("title") or ""
+        self.assertIn("F1", title, title)
+        self.assertIn("Erstes Paket", title, title)
+        self.assertIn(self.ALPHA, title, title)
+
+        new_package = self._resume_button_for(self.BETA)
+        self.assertEqual("Nächstes Paket starten",
+                         (new_package.inner_text() or "").strip())
+        title = new_package.get_attribute("title") or ""
+        self.assertIn("F1", title, title)
+        self.assertIn("Erstes Paket", title, title)
+
+        none_button = self._resume_button_for(self.ALPHA2)
+        self.assertTrue(
+            none_button.is_disabled(),
+            "Ohne offenes Zielpaket darf der Knopf nicht startbar sein")
+        self.assertRegex(
+            none_button.get_attribute("title") or "",
+            re.compile(r"kein offenes (arbeits)?paket", re.I),
+            "Der Tooltip nennt kein fehlendes offenes Paket: "
+            + repr(none_button.get_attribute("title")))
+        self.assert_clean_page()
+
+
+    def test_sessions_group_unassigned_next_to_packages(self):
+        """Vorbedingung: /api/sessions liefert Pakete und zusätzlich eine
+        flache Sitzung ohne ``package_id`` (englischer Modus).
+
+        Erwartung: Die zugeordneten Pakete bleiben in ihrer Reihenfolge; die
+        zuordnungsfreie Sitzung erscheint unter der Gruppe „No package“ mit
+        ``code.nv-session-id``. Die Leermeldung „No sessions available“ fehlt,
+        weil Sitzungen vorhanden sind.
+        """
+        payload = self._grouped_payload()
+        unassigned = "ses_group_frei_0123456789abcdef"
+        now = int(time.time())
+        row = {
+            "session": unassigned,
+            "project": os.path.realpath(str(self.project)),
+            "name": PROJECT,
+            "run_id": "",
+            "agent": "frei-agent",
+            "harness": "",
+            "worktree_path": "",
+            "package_id": "",
+            "branch": "main",
+            "first_seen": now - 20,
+            "last_seen": now - 10,
+            "state": "running",
+            "state_label": "running",
+        }
+        payload["sessions"] = [row] + payload["sessions"]
+        self.page.route(
+            "**/api/sessions*",
+            lambda route: route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps(payload, ensure_ascii=False)))
+
+        self.open_overview()
+        container = self.page.locator("div[data-nv-sessions]")
+        container.first.wait_for(state="visible", timeout=20000)
+        text = container.inner_text() or ""
+        self.assertIn("No package", text,
+                      "Die zuordnungsfreie Sitzung hat keine Gruppe: "
+                      + repr(text))
+        self.assertNotIn("No sessions available", text,
+                         "Die Leermeldung erscheint trotz vorhandener "
+                         "Sitzungen: " + repr(text))
+        self.assertIn("frei-agent", text,
+                      "Die zuordnungsfreie Sitzung fehlt in der Liste: "
+                      + repr(text))
+        codes = container.locator("code.nv-session-id")
+        self.assertEqual(
+            4, codes.count(),
+            "Nicht alle vier Sitzungen (drei zugeordnet, eine frei) zeigen "
+            "eine code.nv-session-id")
+        full_ids = [code.get_attribute("title") or "" for code in codes.all()]
+        self.assertIn(unassigned, full_ids,
+                      "Die freie Sitzung zeigt ihre vollständige ID nicht im "
+                      "Tooltip: " + repr(full_ids))
+        self.assert_clean_page()
+
+    def test_sessions_group_unassigned_only_in_german_has_no_empty_message(self):
+        """Vorbedingung: deutsche Sprache, /api/sessions liefert ``packages: []``
+        und genau eine flache Sitzung ohne ``package_id``.
+
+        Erwartung: Die Sitzung erscheint unter „Ohne Arbeitspaket“; die
+        Leermeldung „Keine Sitzungen vorhanden“ erscheint nicht.
+        """
+        self.post_language("de")
+        unassigned = "ses_group_nur_frei_0123456789abcdef"
+        now = int(time.time())
+        payload = {
+            "ok": True,
+            "running": False,
+            "resume_supported": True,
+            "limit": 5,
+            "sessions": [{
+                "session": unassigned,
+                "project": os.path.realpath(str(self.project)),
+                "name": PROJECT,
+                "run_id": "",
+                "agent": "frei-agent",
+                "harness": "",
+                "worktree_path": "",
+                "package_id": "",
+                "branch": "main",
+                "first_seen": now - 20,
+                "last_seen": now - 10,
+                "state": "stopped",
+                "state_label": "stopped",
+            }],
+            "packages": [],
+        }
+        self.page.route(
+            "**/api/sessions*",
+            lambda route: route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps(payload, ensure_ascii=False)))
+
+        self.open_overview()
+        container = self.page.locator("div[data-nv-sessions]")
+        container.first.wait_for(state="visible", timeout=20000)
+        text = container.inner_text() or ""
+        self.assertIn("Ohne Arbeitspaket", text,
+                      "Die freie Sitzung hat keine deutsche Gruppe: "
+                      + repr(text))
+        self.assertNotIn("Keine Sitzungen vorhanden", text,
+                         "Die Leermeldung erscheint trotz vorhandener "
+                         "Sitzung: " + repr(text))
+        self.assertIn(
+            unassigned,
+            [code.get_attribute("title") or ""
+             for code in container.locator("code.nv-session-id").all()],
+            "Die freie Sitzung zeigt ihre vollständige ID nicht im Tooltip")
+        self.assert_clean_page()
+
+    def test_empty_session_payload_keeps_the_empty_message(self):
+        """Vorbedingung: /api/sessions meldet weder Sitzungen noch Pakete.
+
+        Erwartung: Nur ohne Sitzungszeilen erscheint „No sessions available“.
+        """
+        payload = {
+            "ok": True, "running": False, "resume_supported": True,
+            "limit": 5, "sessions": [], "packages": [],
+        }
+        self.page.route(
+            "**/api/sessions*",
+            lambda route: route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps(payload, ensure_ascii=False)))
+
+        self.open_overview()
+        container = self.page.locator("div[data-nv-sessions]")
+        container.first.wait_for(state="visible", timeout=20000)
+        text = container.inner_text() or ""
+        self.assertIn("No sessions available", text,
+                      "Ohne Sitzungszeilen fehlt die Leermeldung: "
+                      + repr(text))
+        self.assertEqual(
+            0, container.locator("code.nv-session-id").count(),
+            "Die leere Antwort zeigt dennoch Sitzungszeilen")
         self.assert_clean_page()
 
 
@@ -6295,6 +7347,11 @@ class SettingsTest(F34ProjectBrowserTest):
                          "input[data-nv-session-limit] fehlt")
         self.assertEqual(1, save.count(),
                          "button[data-nv-action=session-limit-save] fehlt")
+        self.assertEqual(
+            "Save session limit",
+            (save.first.inner_text() or "").strip(),
+            "Der Session-Grenzen-Knopf heißt nicht eindeutig "
+            "„Save session limit“: " + repr(save.first.inner_text() or ""))
         self.assertRegex(
             section.inner_text() or "",
             re.compile(r"(?i)applies to this project only|gilt nur für dieses Projekt"),

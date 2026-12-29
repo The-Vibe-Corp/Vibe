@@ -868,7 +868,13 @@ class TeamsBrowserTest(unittest.TestCase):
         model.wait_for(state="visible", timeout=20000)
         self.select_combobox(model, "opencode/vibe-modell")
         self.close_comboboxes(editor)
-        editor.locator("[data-nv-team-save]").click()
+        team_save = editor.locator("[data-nv-team-save]")
+        self.assertEqual(
+            "Save team",
+            (team_save.inner_text() or "").strip(),
+            "Der Team-Knopf heißt nicht eindeutig „Save team“: "
+            + repr(team_save.inner_text() or ""))
+        team_save.click()
 
         def updated():
             teams = self.read_teams()["teams"]

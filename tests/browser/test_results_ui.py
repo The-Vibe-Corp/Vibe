@@ -84,6 +84,17 @@ DESCRIPTION_PARTIAL = (
     "- Kriterium ohne Markierung\n"
 )
 
+# GH-449: Bestehende Checkliste ohne Überschrift. Nur die Checkbox-Zeilen
+# sind Kriterien; der einfache Bullet und die leere Checkbox entfallen.
+DESCRIPTION_LEGACY = (
+    "Ziel: Bestehende Checkliste ohne Überschrift.\n\n"
+    "- [x] Erstes Legacy-Kriterium\n"
+    "- [ ] Zweites Legacy-Kriterium\n"
+    "* [X] Drittes Legacy-Kriterium\n"
+    "- Ein einfacher Bullet ohne Checkbox\n"
+    "- [ ]   \n"
+)
+
 # Vier Zustände, drei Nachweis-Varianten plus ein Ticket ohne belegbare Daten.
 TICKETS = [
     ticket("AP-PROG", "Laufendes Paket", state="in-progress",
@@ -115,6 +126,32 @@ TICKETS = [
     ticket("AP-FULL", "Fertig mit vollständigem Nachweis", state="done",
            commit="ccc3333", files=["src/vibe/full.py"],
            test="bash scripts/verify.sh full",
+           description=DESCRIPTION_ALL_CHECKED),
+    # GH-449: bereit/offen ohne jeden Laufbeleg (keine sessions/commit/test/
+    # pr_url, kein Registry-Eintrag in der isolierten Runtime).
+    ticket("AP-READY", "Bereites Paket ohne Lauf", state="open",
+           description=(
+               "Ziel: Bereites Paket.\n\n"
+               "## Akzeptanzkriterien\n\n"
+               "- [ ] Bereites Kriterium ohne Lauf\n")),
+    # GH-449: Checkboxliste ohne Überschrift, mit Nachweis-Befehl.
+    ticket("AP-LEGACY", "Legacy-Checkliste ohne Überschrift",
+           state="in-progress",
+           commit="111aaaa1", files=["src/vibe/legacy.py"],
+           test="bash scripts/verify.sh quick",
+           description=DESCRIPTION_LEGACY),
+    # GH-449: Commit-Hash und Dateiliste vorhanden, aber keine Commit-Zahl.
+    ticket("AP-COMMITFILES", "Commit mit Dateien ohne Commitzahl",
+           state="in-progress",
+           commit="abc1234",
+           files=["src/vibe/one.py", "src/vibe/two.py"],
+           test="bash scripts/verify.sh quick",
+           description=DESCRIPTION_ALL_CHECKED),
+    # GH-449: Nachweis vorhanden, aber keine PR-URL; im Konfigurationsfall
+    # schaltet der Test GitHub in der Projektdatei ein.
+    ticket("AP-GHUNK", "Ohne PR-URL bei GitHub", state="in-progress",
+           commit="999bbbb9", commits=1, files=["src/vibe/ghunk.py"],
+           test="bash scripts/verify.sh quick",
            description=DESCRIPTION_ALL_CHECKED),
 ]
 
@@ -258,6 +295,14 @@ class ResultsCardBrowserTest(unittest.TestCase):
         doc = json.loads((self.project / ".vibe" / "tickets.json").read_text(
             encoding="utf-8"))
         return {row["id"]: row for row in doc["tickets"]}
+
+    def write_project_env(self, text):
+        (self.project / ".vibe" / "project.env").write_text(
+            text, encoding="utf-8")
+
+    def read_project_env(self):
+        return (self.project / ".vibe" / "project.env").read_text(
+            encoding="utf-8")
 
     def post_language(self, lang):
         body = json.dumps({"language": lang}).encode("utf-8")
@@ -492,6 +537,142 @@ class ResultCardContractTest(ResultsCardBrowserTest):
                          "Der Nachweis ist nicht als solcher gekennzeichnet")
         self.assert_clean_page()
 
+    def test_legacy_checklist_without_heading_is_rendered_with_marks(self):
+        """Vor: Ticket mit ``- [ ]``-Liste ohne Überschrift und Testbefehl.
+
+        Erwartung: jedes Checkbox-Kriterium erscheint mit Haken/Kreuz und
+        Nachweis; keine rohe ``- [ ]``-Zeile, kein einfacher Bullet und kein
+        „unbekannt" im Kriterienblock.
+        """
+        self.set_language("de")
+        self.route_costs(self.cost_packages())
+        self.open_work()
+        detail = self.open_detail("AP-LEGACY")
+        card = self.result_card(detail)
+        text = self.block(card, "criteria").inner_text()
+
+        for label in ("Erstes Legacy-Kriterium",
+                      "Zweites Legacy-Kriterium",
+                      "Drittes Legacy-Kriterium"):
+            self.assertIn(label, text,
+                          "Das Legacy-Kriterium " + repr(label) + " fehlt")
+        self.assertRegex(text, r"[✓✔☑]",
+                         "Ein Haken für erfüllte Kriterien fehlt: " + repr(text))
+        self.assertRegex(text, r"[✗✘✕☒]",
+                         "Ein Kreuz für offene Kriterien fehlt: " + repr(text))
+        self.assertNotRegex(
+            text, r"-\s*\[[ xX]\]|\[[ xX]\]",
+            "Eine rohe Checkbox-Zeile wird angezeigt: " + repr(text))
+        self.assertNotIn("Einfacher Bullet ohne Checkbox", text,
+                         "Ein einfacher Bullet wird als Kriterium gezeigt")
+        self.assertIn("bash scripts/verify.sh quick", text,
+                      "Der Nachweis-Befehl fehlt im Kriterienblock")
+        self.assertNotRegex(
+            text, r"(?i)\bunbekannt\b",
+            "Der Kriterienblock zeigt unbekannt trotz Kriterien: " + repr(text))
+        self.assert_clean_page()
+
+    def test_changes_block_omits_unknown_commit_count_when_files_known(self):
+        """Vor: Ticket mit Commit-Hash und Dateiliste, aber ohne Commit-Zahl.
+
+        Erwartung DE/EN: die Dateizahl und der Commit-Hash erscheinen; kein
+        widersprüchliches „unbekannt"/„unknown" für die Änderungen.
+        """
+        cases = (
+            ("de", r"\b2\s+Dateien\b", r"(?i)\bunbekannt\b"),
+            ("en", r"\b2\s+files\b", r"(?i)\bunknown\b"),
+        )
+        for lang, files_expected, unknown_forbidden in cases:
+            with self.subTest(language=lang):
+                self.set_language(lang)
+                self.route_costs(self.cost_packages())
+                self.open_work()
+                detail = self.open_detail("AP-COMMITFILES")
+                card = self.result_card(detail)
+                text = self.block(card, "changes").inner_text()
+
+                self.assertRegex(
+                    text, files_expected,
+                    "Die Dateizahl fehlt in " + lang + ": " + repr(text))
+                self.assertIn("abc1234", text,
+                              "Der Commit-Hash fehlt in " + lang
+                              + ": " + repr(text))
+                self.assertNotRegex(
+                    text, unknown_forbidden,
+                    "Der Änderungsblock zeigt widersprüchlich unbekannt in "
+                    + lang + ": " + repr(text))
+                self.page.keyboard.press("Escape")
+                detail.wait_for(state="hidden", timeout=10000)
+        self.assert_clean_page()
+
+    def test_pull_request_is_not_configured_without_github_in_de_and_en(self):
+        """Vor: Ticket ohne PR-URL, Projekt ohne GitHub-Konfiguration/Remote.
+
+        Erwartung DE: „Pull Request: nicht konfiguriert (lokaler Merge)";
+        EN: „Pull request: not configured (local merge)"; kein PR-Link.
+        """
+        cases = (
+            ("de", "Pull Request: nicht konfiguriert (lokaler Merge)"),
+            ("en", "Pull request: not configured (local merge)"),
+        )
+        for lang, expected in cases:
+            with self.subTest(language=lang):
+                self.set_language(lang)
+                self.route_costs(self.cost_packages())
+                self.open_work()
+                detail = self.open_detail("AP-READY")
+                card = self.result_card(detail)
+                changes = self.block(card, "changes")
+                text = changes.inner_text()
+
+                self.assertIn(
+                    expected, text,
+                    "Die lokale PR-Aussage fehlt in " + lang + ": " + repr(text))
+                self.assertEqual(
+                    0, changes.locator("a[href*='pull/']").count(),
+                    "Ohne PR-URL wird ein Pull-Request-Link gezeigt")
+                self.page.keyboard.press("Escape")
+                detail.wait_for(state="hidden", timeout=10000)
+        self.assert_clean_page()
+
+    def test_pull_request_is_unknown_when_github_configured_without_pr_url(self):
+        """Vor: Ticket ohne PR-URL, Projekt mit aktiver GitHub-Konfiguration.
+
+        Erwartung DE: „Pull Request: unbekannt"; EN: „Pull request: unknown".
+        Die Projektdatei wird nach dem Fall wiederhergestellt.
+        """
+        original = self.read_project_env()
+        cases = (
+            ("de", "Pull Request: unbekannt"),
+            ("en", "Pull request: unknown"),
+        )
+        try:
+            self.write_project_env(
+                'TYPE=generic\nGITHUB_ENABLED="1"\n'
+                'GITHUB_REPO="owner/name"\n')
+            for lang, expected in cases:
+                with self.subTest(language=lang):
+                    self.set_language(lang)
+                    self.route_costs(self.cost_packages())
+                    self.open_work()
+                    detail = self.open_detail("AP-GHUNK")
+                    card = self.result_card(detail)
+                    changes = self.block(card, "changes")
+                    text = changes.inner_text()
+
+                    self.assertIn(
+                        expected, text,
+                        "Die unbekannte PR-Aussage fehlt in " + lang
+                        + " trotz GitHub-Konfiguration: " + repr(text))
+                    self.assertEqual(
+                        0, changes.locator("a[href*='pull/']").count(),
+                        "Ohne PR-URL wird ein Pull-Request-Link gezeigt")
+                    self.page.keyboard.press("Escape")
+                    detail.wait_for(state="hidden", timeout=10000)
+        finally:
+            self.write_project_env(original)
+        self.assert_clean_page()
+
     def test_cost_block_uses_costs_api_with_currency_and_unknown_price(self):
         """Vor: ``/api/costs`` liefert Paketzeilen für zwei Ticket-IDs.
 
@@ -627,6 +808,45 @@ class EvidenceOutcomeTest(ResultsCardBrowserTest):
 
 class ResultStateAndDraftTest(ResultsCardBrowserTest):
     """Blockierter Status, Sprachwechsel, Entwurf und schmales Layout."""
+
+    def test_ready_ticket_without_run_shows_no_finished_agent_hint(self):
+        """Vor: offenes/bereites Ticket ohne vorherigen Lauf (AP-READY).
+
+        Erwartung in DE und EN: die Karte zeigt den Bereit-Status, aber
+        weder den deutschen noch den englischen Hinweis, ein fertiger Agent
+        bedeute noch keine Übernahme. AP-WAIT mit Nachweis zeigt den Hinweis
+        weiterhin (bestehender Fall in ``test_status_is_plain_text...``).
+        """
+        german_hint = ("Ein fertiger Agent bedeutet noch nicht, dass die "
+                       "Änderung übernommen ist.")
+        english_hint = ("A finished agent does not yet mean that the change "
+                        "has been applied.")
+        cases = (
+            ("de", r"(?i)bereit"),
+            ("en", r"(?i)ready"),
+        )
+        for lang, ready_expected in cases:
+            with self.subTest(language=lang):
+                self.set_language(lang)
+                self.open_work()
+                detail = self.open_detail("AP-READY")
+                card = self.result_card(detail)
+                text = card.inner_text()
+
+                self.assertRegex(
+                    self.block(card, "status").inner_text(), ready_expected,
+                    "Der Bereit-Status fehlt in " + lang)
+                self.assertNotIn(
+                    german_hint, text,
+                    "Der Agenten-Hinweis erscheint auf einem nie gestarteten "
+                    "Ticket in " + lang + ": " + repr(text))
+                self.assertNotIn(
+                    english_hint, text,
+                    "Der englische Agenten-Hinweis erscheint auf einem nie "
+                    "gestarteten Ticket in " + lang + ": " + repr(text))
+                self.page.keyboard.press("Escape")
+                detail.wait_for(state="hidden", timeout=10000)
+        self.assert_clean_page()
 
     def test_blocked_ticket_is_never_presented_as_done_in_de_and_en(self):
         """Vor: blockiertes Ticket. Erwartung in DE und EN: die Karte ist
@@ -778,6 +998,213 @@ class ResultStateAndDraftTest(ResultsCardBrowserTest):
                     "Die Seite läuft horizontal über: " + repr(metrics))
                 self.page.keyboard.press("Escape")
                 detail.wait_for(state="hidden", timeout=10000)
+        self.assert_clean_page()
+
+
+class WebResultAcceptanceTest(ResultsCardBrowserTest):
+    """Abnahme-Hinweis für Web-Projekte in der Ergebniskarte.
+
+    Der Hinweis steht *innerhalb* der Karte ``[data-nv-result-card]`` am
+    eigenen Hook ``[data-nv-result-acceptance]`` (kein fünfter
+    ``data-nv-result-block``) und erscheint nur bei erfolgreichem Stand:
+    Ticket ``done`` oder ``waiting-merge`` bzw. fertiger letzter Lauf.
+    Die Klasse teilt den Fixture-Server und dessen einzigen Projektordner
+    mit den übrigen Ergebniskarten-Tests; ``setUp``/``tearDown`` stellen
+    daher project.env, package.json und server.js immer auf den
+    generischen Ausgangszustand zurück.
+    """
+
+    WEB_SERVER_JS = (
+        '"use strict";\n'
+        'const requestedPort = process.env.PORT '
+        '? Number(process.env.PORT) : 8080;\n'
+        'const port = Number.isInteger(requestedPort) '
+        '&& requestedPort >= 0 && requestedPort <= 65535 '
+        '? requestedPort : 8080;\n'
+    )
+
+    def setUp(self):
+        super().setUp()
+        self.reset_generic_project()
+
+    def tearDown(self):
+        try:
+            self.reset_generic_project()
+        finally:
+            super().tearDown()
+
+    def reset_generic_project(self):
+        env_path = self.project / ".vibe" / "project.env"
+        env_path.parent.mkdir(parents=True, exist_ok=True)
+        env_path.write_text("TYPE=generic\n", encoding="utf-8")
+        for name in ("package.json", "server.js"):
+            (self.project / name).unlink(missing_ok=True)
+
+    def make_web_project(self):
+        (self.project / ".vibe" / "project.env").write_text(
+            "TYPE=web\n", encoding="utf-8")
+        (self.project / "package.json").write_text(
+            json.dumps({
+                "name": PROJECT, "private": True,
+                "scripts": {"start": "node server.js",
+                            "test": "node --test"},
+            }, indent=1) + "\n",
+            encoding="utf-8")
+        (self.project / "server.js").write_text(
+            self.WEB_SERVER_JS, encoding="utf-8")
+
+    def open_result_card(self, tid, done=False):
+        """Detail mit geladener Ergebniskarte öffnen (DE, Kosten gestubbt)."""
+        self.set_language("de")
+        self.route_costs(self.cost_packages())
+        self.open_work()
+        detail = self.open_detail(tid, done=done)
+        card = self.result_card(detail)
+        # Die Karte rendert die Blöcke erst mit den Ergebnisdaten; die
+        # Aktualisiert-Zeile im Statusblock belegt, dass sie geladen sind.
+        self.wait_until(
+            lambda: "Aktualisiert:" in card.inner_text(),
+            message="Die Ergebnisdaten der Karte wurden nicht geladen")
+        return card
+
+    def assert_four_blocks(self, card):
+        """Der Abnahme-Hinweis darf keinen fünften Ergebnis-Block bilden."""
+        names = card.locator("[data-nv-result-block]").evaluate_all(
+            "els => els.map(e => e.getAttribute('data-nv-result-block'))")
+        self.assertEqual(
+            {"status", "changes", "criteria", "cost"}, set(names),
+            "Die vier festen Ergebnis-Blöcke sind verändert: " + repr(names))
+        self.assertEqual(4, len(names),
+                         "Es gibt mehr oder weniger als vier Ergebnis-Blöcke")
+
+    def assert_acceptance_hidden(self, card):
+        """Kein sichtbarer Abnahme-Hinweis (Hook fehlt oder ist verborgen)."""
+        nodes = card.locator("[data-nv-result-acceptance]")
+        if nodes.count():
+            self.assertFalse(
+                nodes.first.is_visible(),
+                "Der Abnahme-Hinweis ist sichtbar, obwohl er verborgen "
+                "sein muss: " + nodes.first.inner_text())
+        starts = card.locator("[data-nv-result-start]")
+        if starts.count():
+            self.assertFalse(
+                starts.first.is_visible(),
+                "Der Startbefehl der Abnahme ist sichtbar, obwohl er "
+                "verborgen sein muss")
+
+    def acceptance(self, card):
+        nodes = card.locator("[data-nv-result-acceptance]")
+        self.assertEqual(
+            1, nodes.count(),
+            "In der Ergebniskarte fehlt der Abnahme-Hinweis "
+            "[data-nv-result-acceptance]")
+        nodes.first.wait_for(state="visible", timeout=20000)
+        return nodes.first
+
+    def stub_clipboard(self):
+        """ ``navigator.clipboard.writeText`` aufzeichnen statt zu kopieren."""
+        self.page.evaluate("""() => {
+          window.__nvCopied = [];
+          const stub = {
+            writeText: async (text) => { window.__nvCopied.push(String(text)); },
+            readText: async () => { throw new Error('lesen ist verboten'); }
+          };
+          Object.defineProperty(navigator, 'clipboard',
+                                {configurable: true, value: stub});
+        }""")
+
+    def test_done_web_ticket_shows_copyable_acceptance_hint(self):
+        """Vor: Web-Projekt mit package.json/server.js, erledigtes Ticket.
+
+        Erwartung: Die Karte zeigt den Abnahme-Hinweis mit Überschrift
+        „Abnahme“, kopierbarem ``npm start`` (Hook + Kopierknopf),
+        ``npm test`` und der URL mit Port 8080; der Kopierknopf kopiert
+        den Startbefehl und meldet „Befehl kopiert.“ per Toast. Die vier
+        Ergebnis-Blöcke bleiben unverändert vier.
+        """
+        self.make_web_project()
+        card = self.open_result_card("AP-DONE", done=True)
+
+        hint = self.acceptance(card)
+        text = hint.inner_text()
+        self.assertIn("Abnahme", text,
+                      "Die Überschrift 'Abnahme' fehlt: " + repr(text))
+
+        start = card.locator("[data-nv-result-start]")
+        self.assertEqual(1, start.count(),
+                         "Der Hook [data-nv-result-start] fehlt")
+        start.first.wait_for(state="visible", timeout=20000)
+        self.assertIn("npm start", start.first.inner_text())
+
+        test_node = card.locator("[data-nv-result-test]")
+        self.assertEqual(1, test_node.count(),
+                         "Der Hook [data-nv-result-test] fehlt")
+        self.assertIn("npm test", test_node.first.inner_text())
+
+        url = card.locator("[data-nv-result-url]")
+        self.assertEqual(1, url.count(),
+                         "Der Hook [data-nv-result-url] fehlt")
+        url_text = url.first.inner_text()
+        self.assertIn("8080", url_text)
+        self.assertIn("http://127.0.0.1:8080", url_text)
+        self.assert_four_blocks(card)
+
+        copy_button = card.locator('[data-nv-result-copy="start"]')
+        self.assertEqual(1, copy_button.count(),
+                         "Der Kopierknopf [data-nv-result-copy='start'] fehlt")
+        copy_button.first.wait_for(state="visible", timeout=20000)
+        self.stub_clipboard()
+        copy_button.first.click()
+        self.wait_until(
+            lambda: self.page.evaluate("() => window.__nvCopied || []")
+            == ["npm start"],
+            message="Der Kopierknopf hat nicht 'npm start' kopiert")
+        toast_node = self.page.locator(
+            ".nv-toast", has_text="Befehl kopiert.").first
+        toast_node.wait_for(state="visible", timeout=20000)
+        self.assertIn("Befehl kopiert.", toast_node.inner_text())
+        self.assert_clean_page()
+
+    def test_waiting_merge_web_ticket_shows_acceptance_hint(self):
+        """Vor: Web-Projekt, Ticket wartet auf die Freigabe.
+        Erwartung: Der Abnahme-Hinweis ist sichtbar (warte-Stand zählt als
+        Erfolg für die fachliche Prüfung), mit Start, Test und URL."""
+        self.make_web_project()
+        card = self.open_result_card("AP-WAIT")
+
+        hint = self.acceptance(card)
+        self.assertIn("Abnahme", hint.inner_text())
+        self.assertIn("npm start",
+                      card.locator("[data-nv-result-start]").first
+                      .inner_text())
+        self.assertIn("npm test",
+                      card.locator("[data-nv-result-test]").first
+                      .inner_text())
+        self.assertIn("http://127.0.0.1:8080",
+                      card.locator("[data-nv-result-url]").first
+                      .inner_text())
+        self.assert_four_blocks(card)
+        self.assert_clean_page()
+
+    def test_done_generic_ticket_does_not_show_acceptance_hint(self):
+        """Vor: generisches Projekt (kein TYPE=web, keine Web-Dateien),
+        erledigtes Ticket. Erwartung: kein sichtbarer Abnahme-Hinweis und
+        weiterhin genau die vier Ergebnis-Blöcke."""
+        card = self.open_result_card("AP-DONE", done=True)
+
+        self.assert_acceptance_hidden(card)
+        self.assert_four_blocks(card)
+        self.assert_clean_page()
+
+    def test_in_progress_web_ticket_does_not_show_acceptance_hint(self):
+        """Vor: Web-Projekt, Ticket noch in Arbeit (kein Erfolg).
+        Erwartung: kein sichtbarer Abnahme-Hinweis — der Startbefehl wird
+        erst nach erfolgreichem Stand gezeigt."""
+        self.make_web_project()
+        card = self.open_result_card("AP-PROG")
+
+        self.assert_acceptance_hidden(card)
+        self.assert_four_blocks(card)
         self.assert_clean_page()
 
 

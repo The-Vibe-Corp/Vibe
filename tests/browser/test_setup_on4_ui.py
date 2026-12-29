@@ -246,25 +246,49 @@ class WorkspaceStepUITest(_GH292SetupBase):
         VIBE, VIBE_INSTALL, VIBE_RUNTIME und VIBE_DATA.
 
         Aktion: Schritt Entwicklungsordner oeffnen. Erwartung: die
-        Alltagserklaerung bleibt, und der Schritt nennt die vier tatsaechlich
-        konfigurierten Pfade (Arbeitsbereich, Installationsort, Logverzeichnis,
-        Datenablage) mit ihrer Beschriftung in der UI-Sprache; die Seite
-        scrollt nicht horizontal. Fehlerfall: der Schritt zeigt statt der
-        Setup-Werte nur ein allgemeines Beispiel wie /home/user/Entwicklung.
+        Alltagserklaerung bleibt und nennt jetzt auch die Ordnerregel (der
+        Ordner enthaelt die Projektordner als Unterordner; ist der Ordner
+        selbst ein Repository, zaehlt er als Projekt), und der Schritt
+        nennt die vier tatsaechlich konfigurierten Pfade (Arbeitsbereich,
+        Installationsort, Logverzeichnis, Datenablage) mit ihrer
+        Beschriftung in der UI-Sprache; die Seite scrollt nicht horizontal.
+        Fehlerfall: der Schritt zeigt statt der Setup-Werte nur ein
+        allgemeines Beispiel wie /home/user/Entwicklung, oder die
+        Erklaerung sagt die Regel nicht.
         """
         self.page.set_viewport_size({"width": 390, "height": 844})
         self.assert_paths_api_reports_the_instance_setup()
         cases = (
-            ("de", "Vibe sucht dort nach Git-Projekten"),
-            ("en", "Vibe looks there for Git projects"),
+            ("de", "Vibe sucht dort nach Git-Projekten",
+             (("enthält", "enthaelt", "beinhaltet"),
+              ("projektordner", "unterordner"),
+              ("selbst",),
+              ("repository", "git-repository", "git-projekt", "repo"),
+              ("als projekt", "zählt", "zaehlt", "gilt als", "erkannt",
+               "wird gefunden"))),
+            ("en", "Vibe looks there for Git projects",
+             (("contains", "containing"),
+              ("project folder", "subfolder"),
+              ("itself",),
+              ("repository", "git project", "repo"),
+              ("counts as", "is a project", "recognised", "recognized",
+               "is counted", "is found"))),
         )
-        for language, explanation in cases:
+        for language, explanation, fragments in cases:
             with self.subTest(language=language):
                 panel = self.open_step("workspace", language=language)
                 note = panel.locator("[data-nv-workspace-explanation]")
                 note.wait_for(state="visible", timeout=20000)
-                self.assertIn(explanation, note.inner_text() or "",
+                shown = note.inner_text() or ""
+                self.assertIn(explanation, shown,
                               "Die Erklaerung fehlt in " + language)
+                lowered = shown.lower()
+                for group in fragments:
+                    self.assertTrue(
+                        any(word in lowered for word in group),
+                        "Die Erklaerung nennt die Ordnerregel nicht in "
+                        + language + " (erwartet eines von "
+                        + repr(group) + "): " + repr(shown))
                 container = self.setup_path_container(panel, language)
                 self.assert_setup_paths_are_shown(container, language)
                 assert_no_horizontal_scroll(self, language)
@@ -349,11 +373,35 @@ class WorkspaceStepUITest(_GH292SetupBase):
         """Vorbedingung: temporaeres HOME als ueberbreiter Pfad, DE und EN.
 
         Aktion: HOME als Entwicklungsordner hinzufuegen. Erwartung: eine
-        deutliche Fehlermeldung mit dem abgelehnten Pfad; es wird kein Root
-        eingetragen. Fehlerfall: der Pfad wird stillschweigend akzeptiert.
+        deutliche Fehlermeldung mit dem abgelehnten Pfad, der Ordnerregel
+        (enthaelt die Projektordner als Unterordner; Systemordner und das
+        Benutzerverzeichnis selbst sind zu breit) und einem Beispiel fuer
+        einen gueltigen Pfad — auf Deutsch in der deutschen UI und auf
+        Englisch in der englischen UI; es wird kein Root eingetragen.
+        Fehlerfall: der Pfad wird stillschweigend akzeptiert, die Regel
+        und das Beispiel fehlen, oder die deutsche UI zeigt den englischen
+        Text (PO-Befund: „The path … is too broad“ in deutscher UI).
         """
         home = str(self.root / "home")
-        for language in ("de", "en"):
+        cases = (
+            ("de",
+             (("enthält", "enthaelt", "beinhaltet"),
+              ("projektordner", "unterordner"),
+              ("systemordner",),
+              ("benutzerverzeichnis", "home-verzeichnis", "homeverzeichnis"),
+              ("z. b.", "z.b.", "beispiel", "~/", "/home/user", "/users/",
+               "c:\\users")),
+             ("too broad", "system folder")),
+            ("en",
+             (("contains", "containing"),
+              ("project folder", "subfolder"),
+              ("system folder",),
+              ("home directory", "home folder"),
+              ("for example", "example", "e.g.", "~/", "/home/user",
+               "/users/", "c:\\users")),
+             ("zu allgemein", "systemordner")),
+        )
+        for language, fragments, foreign in cases:
             with self.subTest(language=language):
                 panel = self.open_step("workspace", language=language)
                 panel.locator("[data-nv-workspace-input]").fill(home)
@@ -365,6 +413,19 @@ class WorkspaceStepUITest(_GH292SetupBase):
                     timeout=20,
                     message="Der zu breite Pfad wurde nicht mit Pfad benannt: "
                     + repr(error.inner_text() if error.count() else ""))
+                shown = error.inner_text() or ""
+                lowered = shown.lower()
+                for group in fragments:
+                    self.assertTrue(
+                        any(word in lowered for word in group),
+                        "Die Fehlermeldung nennt die Regel/Beispiel nicht "
+                        "in " + language + " (erwartet eines von "
+                        + repr(group) + "): " + repr(shown))
+                for marker in foreign:
+                    self.assertNotIn(
+                        marker, lowered,
+                        "Die Fehlermeldung zeigt fremdsprachigen Text in "
+                        + language + ": " + repr(shown))
                 rows = panel.locator("[data-nv-workspace-root='%s']" % home)
                 self.assertEqual(0, rows.count(),
                                  "Der zu breite Pfad wurde eingetragen")
@@ -1101,6 +1162,77 @@ class FinishProjectOptionUITest(_GH292SetupBase):
                     posts.append({})
         self.page.on("request", on_request)
 
+    def assert_guide_visible_with_eight_fields(self, panel):
+        """Der Projektleitfaden ist sichtbar und trägt acht Felder."""
+        guide = panel.locator(
+            "[data-nv-first-project] [data-nv-project-guide]")
+        self.wait_until(
+            lambda: guide.count() == 1 and guide.first.is_visible()
+            and self.guide_fields(guide).count() == len(self.GUIDE_STEP_IDS),
+            timeout=20,
+            message="Der Projektleitfaden ist nicht mit acht Feldern "
+            "sichtbar")
+        ids = self.guide_fields(guide).evaluate_all(
+            "nodes => nodes.map(n => n.getAttribute("
+            "'data-nv-project-guide-field'))")
+        self.assertEqual(
+            set(self.GUIDE_STEP_IDS), set(ids),
+            "Die Leitfaden-Felder entsprechen nicht dem Vertrag: "
+            + repr(ids))
+        return guide
+
+    def assert_no_guide_visible(self, panel):
+        """Kein Projektleitfaden steht (mehr) im Abschlussschritt."""
+        guide = panel.locator(
+            "[data-nv-first-project] [data-nv-project-guide]")
+        self.wait_until(
+            lambda: guide.count() == 0 or not guide.first.is_visible(),
+            timeout=15,
+            message="Der Projektleitfaden wurde wieder gezeigt")
+        return guide
+
+    def tracked_project_guide(self):
+        return self.get_setup().get("project_guide")
+
+    def wait_tracked_project_guide(self, name, state):
+        """Wartet, bis der Server den Leitfaden so vermerkt führt."""
+        self.wait_until(
+            lambda: (self.tracked_project_guide() or {}).get("name") == name
+            and (self.tracked_project_guide() or {}).get("state") == state,
+            timeout=15,
+            message="Der Server vermerkt den Leitfaden fuer %s nicht als "
+            "%s: %r" % (name, state, self.tracked_project_guide()))
+        return self.tracked_project_guide()
+
+    def reload_and_open_finish(self):
+        """Seite echt neu laden und zum Abschlussschritt zurückkehren."""
+        self.page.reload()
+        self.page.locator(
+            "main#nv-main[data-nv-view='setup']").wait_for(
+            state="visible", timeout=25000)
+        self.select_step("finish")
+        return self.panel()
+
+    def record_guide_traffic(self, guide_gets, setup_posts, guide_posts):
+        """GET /api/guide und POST /api/setup bzw. /api/guide aufzeichnen."""
+        def on_request(request):
+            path = request.url.split("?", 1)[0]
+            if request.method == "GET" and path.endswith("/api/guide"):
+                guide_gets.append(request.url)
+            elif request.method == "POST" and path.endswith("/api/setup"):
+                try:
+                    setup_posts.append(
+                        json.loads(request.post_data or "{}"))
+                except ValueError:
+                    setup_posts.append({})
+            elif request.method == "POST" and path.endswith("/api/guide"):
+                try:
+                    guide_posts.append(
+                        json.loads(request.post_data or "{}"))
+                except ValueError:
+                    guide_posts.append({})
+        self.page.on("request", on_request)
+
     def assert_finish_step_selected(self):
         """Nach Leitfaden-Aktionen bleibt der Abschlussschritt ausgewaehlt."""
         self.wait_until(
@@ -1180,8 +1312,11 @@ class FinishProjectOptionUITest(_GH292SetupBase):
         der optionale Projektleitfaden zeigt genau ein Textfeld je Schritt,
         Speichern/Ueberspringen/Status sind vorhanden, die Sektion ist in
         beiden Sprachen übersetzt und die Seite scrollt nicht horizontal.
-        Fehlerfall: die UI springt in die Projektansicht oder der Leitfaden
-        fehlt.
+        Nach jeder Sprache wird der Leitfaden übersprungen, damit die
+        nächste Sprache wieder mit dem leeren Projektformular startet; ein
+        offener Leitfaden würde sonst serverseitig vermerkt und nach der
+        Rückkehr in den Schritt wiederhergestellt. Fehlerfall: die UI
+        springt in die Projektansicht oder der Leitfaden fehlt.
         """
         self.page.set_viewport_size({"width": 390, "height": 844})
         guide_texts = {}
@@ -1213,6 +1348,45 @@ class FinishProjectOptionUITest(_GH292SetupBase):
                 self.assertTrue(
                     all(tag == "textarea" for tag in tags),
                     "Nicht alle Leitfaden-Felder sind Textareas: " + repr(tags))
+                # Die beiden optionalen Schritte bleiben als optional
+                # gekennzeichnet, der erste Pflichtschritt nicht.
+                label_entries = guide.evaluate(
+                    """guide => Array.from(guide.querySelectorAll(
+                          '[data-nv-project-guide-field]')).map(field => {
+                        const label = guide.querySelector(
+                          'label[for="' + field.id + '"]');
+                        return {
+                          id: field.getAttribute(
+                            'data-nv-project-guide-field'),
+                          label: label
+                            ? (label.innerText || label.textContent || '')
+                            : ''
+                        };
+                      })""")
+                label_by_id = {
+                    entry["id"]: entry["label"] for entry in label_entries}
+                self.assertEqual(
+                    set(self.GUIDE_STEP_IDS), set(label_by_id),
+                    "Die Leitfaden-Beschriftungen fehlen für Schritte: "
+                    + repr(sorted(label_by_id)))
+                for step_id in ("entscheidungen", "offene_fragen"):
+                    with self.subTest(step=step_id, language=language):
+                        self.assertIn(
+                            "(optional)", label_by_id[step_id].lower(),
+                            "Der optionale Schritt %s ist im "
+                            "Setup-Leitfaden nicht als optional "
+                            "gekennzeichnet (%s): %r"
+                            % (step_id, language, label_by_id[step_id]))
+                self.assertNotIn(
+                    "(optional)", label_by_id["ziel"].lower(),
+                    "Der Pflichtschritt ziel ist im Setup-Leitfaden "
+                    "fälschlich als optional gekennzeichnet (%s): %r"
+                    % (language, label_by_id["ziel"]))
+                self.assertIn(
+                    "optional",
+                    (guide.inner_text() or "").lower(),
+                    "Der Setup-Leitfaden erklärt die Optionalität nicht "
+                    "in " + language)
 
                 guide.locator("[data-nv-project-guide-save]").wait_for(
                     state="visible", timeout=20000)
@@ -1229,6 +1403,14 @@ class FinishProjectOptionUITest(_GH292SetupBase):
                 self.assertTrue(text, "Der Leitfaden ist in " + language + " leer")
                 guide_texts[language] = text
                 assert_no_horizontal_scroll(self, language)
+                # Den offenen Leitfaden ueberspringen, bevor die naechste
+                # Sprache ein Projekt anlegt: Er wird serverseitig als
+                # offen vermerkt und wuerde nach der Rueckkehr in den
+                # Abschlussschritt statt des leeren Formulars wieder
+                # erscheinen.
+                guide.locator("[data-nv-project-guide-skip]").click()
+                self.wait_tracked_project_guide(name, "skipped")
+                self.assert_no_guide_visible(panel)
         if "de" in guide_texts and "en" in guide_texts:
             self.assertNotEqual(
                 guide_texts["de"], guide_texts["en"],
@@ -1310,6 +1492,128 @@ class FinishProjectOptionUITest(_GH292SetupBase):
         self.assertFalse(
             (self.root / name / "SPEC.md").exists(),
             "Beim Ueberspringen wurde doch SPEC.md angelegt")
+        self.assert_no_page_errors()
+
+    def test_open_project_guide_survives_reload_until_skipped(self):
+        """Vorbedingung: Abschlussschritt ohne Projekt, DE.
+
+        Aktion: Projekt anlegen (Leitfaden erscheint), Seite neu laden,
+        Leitfaden dort überspringen und erneut neu laden. Erwartung: nach
+        dem ersten Neuladen steht der Leitfaden mit acht Feldern wieder im
+        Abschlussschritt und wird für dasselbe Projekt geladen; das
+        Überspringen meldet ``skipped`` an den Server, ruft kein
+        ``/api/guide`` und schreibt kein SPEC.md. Nach dem zweiten
+        Neuladen kommt der Leitfaden nicht zurück. Fehlerfall: das
+        Neuladen ersetzt den offenen Leitfaden wieder durch das leere
+        Erstprojekt-Formular.
+        """
+        name = "on4guidepersist"
+        guide_gets, setup_posts, guide_posts = [], [], []
+        self.record_guide_traffic(guide_gets, setup_posts, guide_posts)
+
+        panel = self.create_project_via_ui(name, language="de")
+        self.assert_guide_visible_with_eight_fields(panel)
+        self.wait_tracked_project_guide(name, "open")
+
+        del guide_gets[:]
+        del setup_posts[:]
+        del guide_posts[:]
+        panel = self.reload_and_open_finish()
+        self.assert_finish_step_selected()
+        guide = self.assert_guide_visible_with_eight_fields(panel)
+        self.wait_until(
+            lambda: any(("name=%s" % name) in url for url in guide_gets),
+            timeout=15,
+            message="Nach dem Neuladen wurde der Leitfaden nicht für %s "
+            "geladen: %r" % (name, guide_gets))
+        self.assertEqual(
+            "open",
+            (self.tracked_project_guide() or {}).get("state"))
+
+        del setup_posts[:]
+        del guide_posts[:]
+        guide.locator("[data-nv-project-guide-skip]").click()
+        self.wait_tracked_project_guide(name, "skipped")
+        self.assert_no_guide_visible(panel)
+        self.assertTrue(
+            any(post.get("action") == "project_guide"
+                and post.get("name") == name
+                and post.get("state") == "skipped"
+                for post in setup_posts),
+            "Das Ueberspringen meldete den Leitfaden nicht als "
+            "uebersprungen: " + repr(setup_posts))
+        self.assertEqual(
+            [], guide_posts,
+            "Beim Ueberspringen wurde /api/guide gerufen: "
+            + repr(guide_posts))
+        self.assertFalse(
+            (self.root / name / "SPEC.md").exists(),
+            "Beim Ueberspringen wurde doch SPEC.md angelegt")
+
+        panel = self.reload_and_open_finish()
+        self.assert_no_guide_visible(panel)
+        self.wait_until(
+            lambda: panel.locator("[data-nv-project-name]").count() > 0
+            and panel.locator("[data-nv-project-name]").first.is_visible(),
+            timeout=15,
+            message="Nach dem Ueberspringen kehrte das Projektformular "
+            "nicht sauber zurueck")
+        self.assertEqual(
+            "skipped",
+            (self.tracked_project_guide() or {}).get("state"),
+            "Der uebersprungene Leitfaden wurde nach dem Neuladen wieder "
+            "als offen geführt")
+        self.assert_no_page_errors()
+
+    def test_saved_project_guide_is_not_restored_after_reload(self):
+        """Vorbedingung: Abschlussschritt ohne Projekt, EN.
+
+        Aktion: Projekt anlegen, Seite neu laden, den wieder erschienenen
+        Leitfaden füllen und speichern, dann erneut neu laden. Erwartung:
+        der Leitfaden kommt nach dem Neuladen mit acht Feldern zurück,
+        das Speichern schreibt SPEC.md in das angelegte Projekt und dreht
+        den Serververmerk auf ``saved``; nach dem zweiten Neuladen ist
+        kein Leitfaden mehr zu sehen. Fehlerfall: ein gespeicherter
+        Leitfaden wird nach dem Neuladen erneut geöffnet.
+        """
+        name = "on4guidesavereload"
+
+        panel = self.create_project_via_ui(name, language="en")
+        self.assert_guide_visible_with_eight_fields(panel)
+        self.wait_tracked_project_guide(name, "open")
+
+        panel = self.reload_and_open_finish()
+        guide = self.assert_guide_visible_with_eight_fields(panel)
+
+        answers = {}
+        for step_id in self.GUIDE_STEP_IDS:
+            value = "GH455-%s-%s" % (step_id, name)
+            answers[step_id] = value
+            guide.locator(
+                "[data-nv-project-guide-field='%s']" % step_id).fill(value)
+        guide.locator("[data-nv-project-guide-save]").click()
+
+        spec = self.root / name / "SPEC.md"
+        self.wait_until(
+            lambda: spec.exists()
+            and (self.tracked_project_guide() or {}).get("state") == "saved"
+            and (self.tracked_project_guide() or {}).get("name") == name,
+            timeout=20,
+            message="Das Speichern schloss den Leitfaden nicht ab: %r"
+            % (self.tracked_project_guide(),))
+        spec_text = spec.read_text(encoding="utf-8")
+        for step_id, value in answers.items():
+            self.assertIn(value, spec_text,
+                          "Die Antwort zu " + step_id + " fehlt in SPEC.md")
+
+        panel = self.reload_and_open_finish()
+        self.assert_no_guide_visible(panel)
+        self.assertEqual(
+            "saved",
+            (self.tracked_project_guide() or {}).get("state"),
+            "Der gespeicherte Leitfaden wurde nach dem Neuladen wieder "
+            "als offen geführt")
+        self.assertTrue(spec.exists(), "SPEC.md ging beim Neuladen verloren")
         self.assert_no_page_errors()
 
     def test_project_guide_keeps_new_project_selected_for_package_form(self):
@@ -1479,9 +1783,20 @@ class PackageStepUITest(_GH292SetupBase):
         self.assertEqual(title, ticket["title"])
         description = ticket["description"]
         self.assertIn(goal, description)
+        self.assertIn(
+            goal + "\n\n## Akzeptanzkriterien\n\n", description,
+            "Die Beschreibung nennt nicht kanonisch Ziel und Überschrift: "
+            + repr(description))
+        self.assertIn("## Akzeptanzkriterien", description,
+                      "Die gespeicherte Beschreibung hat keine "
+                      "Akzeptanzkriterien-Überschrift: " + repr(description))
         for line in criteria.splitlines():
             if line.strip():
                 self.assertIn(line.strip(), description)
+                self.assertIn("- [ ] " + line.strip(), description,
+                              "Die gespeicherte Beschreibung hat keine "
+                              "Checkbox-Zeile für " + repr(line.strip())
+                              + ": " + repr(description))
         self.assertRegex(
             result.inner_text() or "",
             re.compile(r"\b%s\b" % re.escape(ticket["id"])),

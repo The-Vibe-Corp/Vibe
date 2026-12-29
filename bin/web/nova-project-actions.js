@@ -409,6 +409,36 @@ function nvpResultHttpUrl(value) {
   return /^https?:\/\//i.test(url) ? url : '';
 }
 
+/* Lokale Kopierhilfe für die Ergebnis-Karte; unabhängig von Modul-Helfern
+   anderer Ansichten. */
+function nvpResultCopyText(text) {
+  var value = String(text == null ? '' : text);
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      var result = navigator.clipboard.writeText(value);
+      if (result && typeof result.catch === 'function') {
+        result.catch(function () { nvpResultCopyFallback(value); });
+      }
+      return;
+    }
+  } catch (error) { /* ältere Browser: execCommand-Fallback */ }
+  nvpResultCopyFallback(value);
+}
+
+function nvpResultCopyFallback(text) {
+  try {
+    var area = document.createElement('textarea');
+    area.value = String(text == null ? '' : text);
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.append(area);
+    area.select();
+    document.execCommand('copy');
+    area.remove();
+  } catch (ignored) { /* Kopieren bleibt optional */ }
+}
+
 function nvpResultText(value) {
   return String(value == null ? '' : value).trim();
 }
@@ -418,8 +448,8 @@ function nvpResultText(value) {
 function nvpResultUsable(data) {
   if (!data || typeof data !== 'object') return false;
   return ['id', 'state', 'updated', 'commit', 'test', 'pr_url',
-    'blocked_reason', 'waiting_note', 'changes', 'criteria', 'summary',
-    'agent', 'run'].some(function (key) {
+    'blocked_reason', 'waiting_note', 'changes', 'criteria', 'acceptance',
+    'summary', 'agent', 'run'].some(function (key) {
     return data[key] !== undefined && data[key] !== null;
   });
 }
@@ -461,6 +491,11 @@ function nvpResultCard(name, token, row) {
   var changesBlock = block('changes', tr('Änderungen'));
   var criteriaBlock = block('criteria', tr('Akzeptanzkriterien'));
   var costBlock = block('cost', tr('Kosten'));
+  var acceptanceBody = el('div', {class: 'nv-result-body'});
+  var acceptanceNode = el('section', {class: 'nv-result-block nv-result-acceptance',
+    'data-nv-result-acceptance': '', hidden: ''},
+  el('h4', {class: 'nv-result-block-title'}, tr('Abnahme')),
+  acceptanceBody);
   var summaryNode = el('div', {class: 'nv-result-summary',
     'data-nv-result-summary': ''});
   var draftNode = el('div', {class: 'nv-result-draft',
@@ -480,7 +515,7 @@ function nvpResultCard(name, token, row) {
     'data-nv-result-card': ''},
   el('h3', {}, tr('Ergebnis')),
   runErrorNode,
-  statusBlock, changesBlock, criteriaBlock, costBlock,
+  statusBlock, changesBlock, criteriaBlock, costBlock, acceptanceNode,
   summaryNode, draftNode, actions);
 
   function stopPolling() {
@@ -521,14 +556,16 @@ function nvpResultCard(name, token, row) {
     var raw = nvpResultState(data.state || record.state);
     var nodes = [
       el('p', {class: 'nv-result-status-text'},
-        nvpResultStateText(raw, !!prUrl)),
-      el('p', {class: 'nv-result-hint'},
-        tr('Ein fertiger Agent bedeutet noch nicht, dass die Änderung übernommen ist.')),
-      el('p', {class: 'nv-result-meta'},
-        tr('Aktualisiert: {{date}}', {
-          date: nvpResultDate(data.updated || record.updated)
-        }))
+        nvpResultStateText(raw, !!prUrl))
     ];
+    if (data.has_run === true) {
+      nodes.push(el('p', {class: 'nv-result-hint'},
+        tr('Ein fertiger Agent bedeutet noch nicht, dass die Änderung übernommen ist.')));
+    }
+    nodes.push(el('p', {class: 'nv-result-meta'},
+      tr('Aktualisiert: {{date}}', {
+        date: nvpResultDate(data.updated || record.updated)
+      })));
     var reason = nvpResultText(data.blocked_reason != null
       ? data.blocked_reason : record.blocked_reason);
     if (raw === 'blocked') {
@@ -569,14 +606,18 @@ function nvpResultCard(name, token, row) {
     var commit = nvpResultText(data.commit || record.commit || changes.commit);
     var prUrl = nvpResultHttpUrl(
       data.pr_url || record.pr_url || changes.pr_url);
-    var nodes = [
-      el('p', {class: 'nv-result-line'},
-        commits == null ? tr('unbekannt')
-          : tr(commits === 1 ? '{{n}} Commit' : '{{n}} Commits', {n: commits})),
-      el('p', {class: 'nv-result-line'},
-        total == null ? tr('unbekannt')
-          : tr(total === 1 ? '{{n}} Datei' : '{{n}} Dateien', {n: total}))
-    ];
+    var nodes = [];
+    if (commits == null && total == null) {
+      nodes.push(el('p', {class: 'nv-result-line'}, tr('unbekannt')));
+    }
+    if (commits != null) {
+      nodes.push(el('p', {class: 'nv-result-line'},
+        tr(commits === 1 ? '{{n}} Commit' : '{{n}} Commits', {n: commits})));
+    }
+    if (total != null) {
+      nodes.push(el('p', {class: 'nv-result-line'},
+        tr(total === 1 ? '{{n}} Datei' : '{{n}} Dateien', {n: total})));
+    }
     if (files.length) {
       var list = el('ul', {class: 'nv-result-files'});
       files.slice(0, 5).forEach(function (file) {
@@ -597,7 +638,9 @@ function nvpResultCard(name, token, row) {
           rel: 'noopener noreferrer'}, tr('Pull Request öffnen'))));
     } else {
       nodes.push(el('p', {class: 'nv-result-line'},
-        tr('Pull Request: unbekannt')));
+        data.github_configured === true
+          ? tr('Pull Request: unbekannt')
+          : tr('Pull Request: nicht konfiguriert (lokaler Merge)')));
     }
     changesBlock.__resultBody.replaceChildren.apply(
       changesBlock.__resultBody, nodes);
@@ -725,11 +768,71 @@ function nvpResultCard(name, token, row) {
       }));
   }
 
+  /* GH-454: Kopierbarer Start-/Testbefehl samt URL-Vorschau für Web-Projekte,
+     nur nach erfolgreichem Stand (Ticket erledigt/wartend oder Lauf fertig). */
+  function drawAcceptance() {
+    var data = state.result || {};
+    var hint = data.acceptance;
+    var raw = nvpResultState(data.state || record.state);
+    var run = data.run && typeof data.run === 'object' ? data.run : {};
+    var succeeded = raw === 'done' || raw === 'waiting-merge'
+      || String(run.state || '') === 'finished';
+    var isWeb = !!(hint && typeof hint === 'object'
+      && String(hint.kind || '') === 'web');
+    var start = isWeb ? nvpResultText(hint.start_command) : '';
+    var test = isWeb ? nvpResultText(hint.test_command) : '';
+    if (!succeeded || !isWeb || (!start && !test)) {
+      acceptanceNode.hidden = true;
+      acceptanceBody.replaceChildren();
+      return;
+    }
+    var nodes = [];
+    if (start) {
+      nodes.push(el('div', {class: 'nv-result-command',
+        'data-nv-result-start': ''},
+      el('span', {class: 'nv-result-command-label'}, tr('Startbefehl')),
+      el('div', {class: 'nv-result-command-row'},
+        el('code', {}, start),
+        el('button', {class: 'nv-btn nv-ghost nv-icon-btn nv-compact',
+          type: 'button', 'data-nv-result-copy': 'start',
+          'aria-label': tr('Kopieren'), title: tr('Kopieren'),
+          on: {click: function () {
+            nvpResultCopyText(start);
+            toast(tr('Befehl kopiert.'));
+          }}}, '\u29c9'))));
+    }
+    if (test) {
+      nodes.push(el('div', {class: 'nv-result-command',
+        'data-nv-result-test': ''},
+      el('span', {class: 'nv-result-command-label'}, tr('Testbefehl')),
+      el('div', {class: 'nv-result-command-row'},
+        el('code', {}, test),
+        el('button', {class: 'nv-btn nv-ghost nv-icon-btn nv-compact',
+          type: 'button', 'data-nv-result-copy': 'test',
+          'aria-label': tr('Kopieren'), title: tr('Kopieren'),
+          on: {click: function () {
+            nvpResultCopyText(test);
+            toast(tr('Befehl kopiert.'));
+          }}}, '\u29c9'))));
+    }
+    var url = nvpResultHttpUrl(hint.url);
+    if (url) {
+      nodes.push(el('div', {class: 'nv-result-command',
+        'data-nv-result-url': ''},
+      el('span', {class: 'nv-result-command-label'}, tr('Vorschau')),
+      el('a', {class: 'nv-result-link', href: url, target: '_blank',
+        rel: 'noopener noreferrer'}, url)));
+    }
+    acceptanceBody.replaceChildren.apply(acceptanceBody, nodes);
+    acceptanceNode.hidden = false;
+  }
+
   function drawAll() {
     drawStatus();
     drawChanges();
     drawCriteria();
     drawCost();
+    drawAcceptance();
     drawSummaryDraft();
     drawResultRun();
   }
@@ -935,20 +1038,28 @@ function nvpResumeTicket(name, token, session) {
     toast(tr('Keine Sitzung zum Fortsetzen'));
     return;
   }
-  api('/api/sessions', {name: name, action: 'continue', session: session})
-    .then(function (result) {
-      if (NV.stale(token)) return;
-      if (result && result.ok === false) {
-        toast(bt(result.message));
-        return;
-      }
-      toast(bt(result && result.message) || tr('Sitzung fortgesetzt'));
-    }).catch(function (error) {
-      if (!NV.stale(token)) {
-        toast(tr('Aktion fehlgeschlagen: ')
-          + String(error && error.message || error));
-      }
-    });
+  NV.resumeDialog({
+    name: name,
+    session: session,
+    onConfirm: function (instruction) {
+      var body = {name: name, action: 'continue', session: session};
+      if (instruction) body.instruction = instruction;
+      api('/api/sessions', body)
+        .then(function (result) {
+          if (NV.stale(token)) return;
+          if (result && result.ok === false) {
+            toast(bt(result.message));
+            return;
+          }
+          toast(bt(result && result.message) || tr('Sitzung fortgesetzt'));
+        }).catch(function (error) {
+          if (!NV.stale(token)) {
+            toast(tr('Aktion fehlgeschlagen: ')
+              + String(error && error.message || error));
+          }
+        });
+    }
+  });
 }
 
 /* Der Ticket-Editor nutzt die geteilte Bearbeitungsansicht (GH-57), erhält
@@ -1094,7 +1205,7 @@ function nvpOpenTicketForm(name, token, options) {
           } catch (e) {
             nvpShowError(error, tr('Speichern fehlgeschlagen: ') + String(e && e.message || e));
           }
-        }}}, tr('Speichern')),
+        }}}, tr('Paket speichern')),
       el('button', {class: 'nv-btn nv-ghost', type: 'button',
         'data-nv-action': 'ticket-cancel', on: {click: function () {
           NV.editView.close();

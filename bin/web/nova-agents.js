@@ -700,6 +700,9 @@ function nvAgentWizard(data, token, onCancel) {
         ? taskState.allowed : [];
       var result = await api('/api/agent', payload);
       if (!result.ok) { nvAgentError(errorBox, nvAgentMessage(result)); return; }
+      if (typeof NV.refreshVibeAgentWarning === 'function') {
+        NV.refreshVibeAgentWarning();
+      }
       toast(bt(result.message) || tr('Agent angelegt'));
       if (!NV.stale(token)) NV.render();
     } catch (error) {

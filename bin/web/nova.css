@@ -488,7 +488,7 @@ img.nv-logo[data-nv-logo] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.15rem;
+  gap: 0.35rem;
   min-width: 44px;
   min-height: 44px;
   margin: 0;
@@ -502,10 +502,18 @@ img.nv-logo[data-nv-logo] {
 .nv-anim-switch:hover { background: var(--nv-surface-2); }
 .nv-anim-switch:has(input:not(:checked)) { opacity: 0.6; }
 .nv-anim-glyph { font-size: 1rem; line-height: 1; color: var(--nv-muted); opacity: 0.85; }
-.nv-icon-btn { min-width: 44px; min-height: 44px; padding: 0; font-size: 1.375rem; line-height: 1; }
+.nv-icon-btn { min-width: 44px; min-height: 44px; padding: 0 var(--nv-space-2); gap: 0.35rem; font-size: 0.8125rem; line-height: 1; }
+.nv-action-glyph { font-size: 1.375rem; line-height: 1; }
+.nv-action-label { white-space: nowrap; }
 .nv-icon-btn.is-open { background: var(--nv-info-bg); color: var(--nv-primary); }
 .nv-bell-wrap { position: relative; }
 .nv-badge { position: absolute; top: 2px; right: 0; }
+/* GH-418: Die sichtbaren Beschriftungen der Kopfzeilen-Aktionen brauchen auf
+   schmalen Desktopbreiten zu viel Platz; dort bleiben Glyphe, aria-label und
+   Tooltip. Ab 1400px stehen sie als Text neben der Glyphe. */
+@media (max-width: 1399px) {
+  .nv-top-actions .nv-action-label { display: none; }
+}
 
 /* ---------- Karten, Raster, Kacheln ---------- */
 .nv-main { max-width: 1600px; margin: 0 auto; padding: var(--nv-space-5); }
@@ -3012,6 +3020,19 @@ html[data-animations="on"] .nv-chat-panel {
   font-size: 0.75rem;
   font-weight: 600;
 }
+/* GH-420: Anbieter-Prüf-Badge und Modell-Prüfstatus nach Ergebnis färben. */
+.nv-opencode-provider-check[data-result="ok"],
+.nv-opencode-model-check-status[data-result="ok"] {
+  color: var(--nv-ok-text);
+}
+.nv-opencode-provider-check[data-result="failed"],
+.nv-opencode-model-check-status[data-result="failed"] {
+  color: var(--nv-error-text);
+}
+.nv-opencode-provider-check[data-result="unchecked"],
+.nv-opencode-model-check-status[data-result="unchecked"] {
+  color: var(--nv-muted);
+}
 .nv-opencode-provider-empty { cursor: default; border-style: dashed; }
 .nv-opencode-provider-catalog {
   display: flex;
@@ -3844,6 +3865,36 @@ html[data-animations="on"] .nv-chat-panel {
   color: var(--nv-muted);
 }
 .nv-result-actions { margin-top: var(--nv-space-2); margin-bottom: 0; }
+.nv-result-acceptance[hidden] { display: none; }
+.nv-result-command {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-1);
+  min-width: 0;
+}
+.nv-result-command-label {
+  color: var(--nv-muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.nv-result-command-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--nv-space-1);
+  min-width: 0;
+}
+.nv-result-command-row code {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: var(--nv-space-2);
+  border-radius: var(--nv-radius-sm);
+  background: var(--nv-bg-inset);
+  font-family: var(--nv-mono);
+  font-size: 0.8125rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 
 /* ---------- GH-294: Begriffshilfe und Glossar ---------- */
 .nv-term {

@@ -19,12 +19,13 @@ eingeschaltet, aber nicht startbar, startet kein Agentenlauf. Der Entwurfsordner
 wird nach dem schreibgeschützten ``.vibe``-Bind gezielt schreibbar gebunden.
 """
 
+import json
 import os
 import re
 import shutil
 import subprocess
 
-from vibe import vibe_agents, vibe_sandbox, vibe_storage
+from vibe import vibe_agents, vibe_github, vibe_sandbox, vibe_storage, vibe_tickets
 
 DRAFT_DIR = ".vibe/results"
 DRAFT_REL = DRAFT_DIR + "/{tid}.draft.md"
@@ -43,6 +44,11 @@ CHECK_RE = re.compile(r"^\s*[-*][ \t]+\[([ xX])\][ \t]*(.*)$")
 LIST_RE = re.compile(r"^\s*(?:[-*]|\d+[.)])[ \t]+(.*)$")
 
 CRITERIA_HEADINGS = {"akzeptanzkriterien", "acceptance criteria"}
+# Fallback-Port in der Form der Web-Vorlage:
+# ``process.env.PORT ? Number(process.env.PORT) : 8080``.
+SERVER_DEFAULT_PORT_RE = re.compile(
+    r"process\.env\.PORT\b[^\n]*?(?::|\|\|)\s*([0-9]{1,5})\b"
+)
 
 
 # ---------- Pfade, IDs und Dateien ----------
@@ -108,10 +114,12 @@ def parse_criteria(description):
     oder höherer Ebene. Ohne Abschnitt bleibt die Liste leer.
     """
     text = str(description or "")
+    lines = text.splitlines()
     criteria = []
     inside = False
+    found_heading = False
     level = 0
-    for line in text.splitlines():
+    for line in lines:
         heading = HEADING_RE.match(line)
         if heading:
             heading_level = len(heading.group(1))
@@ -119,6 +127,7 @@ def parse_criteria(description):
             if not inside:
                 if title in CRITERIA_HEADINGS:
                     inside = True
+                    found_heading = True
                     level = heading_level
                 continue
             if heading_level <= level:
@@ -130,7 +139,20 @@ def parse_criteria(description):
         entry = _criterion_line(line)
         if entry is not None:
             criteria.append(entry)
-    return criteria
+    if found_heading:
+        return criteria
+    # Ohne eigene Überschrift zählen nur echte Checkbox-Zeilen in der ganzen
+    # Beschreibung; einfache Aufzählungen werden nicht zu Kriterien.
+    fallback = []
+    for line in lines:
+        match = CHECK_RE.match(line)
+        if not match:
+            continue
+        entry_text = match.group(2).strip()
+        if not entry_text:
+            continue
+        fallback.append({"text": entry_text, "checked": match.group(1).lower() == "x"})
+    return fallback
 
 
 # ---------- Änderungsnachweis ----------
@@ -224,7 +246,7 @@ def _commit_evidence(project, record):
     if listed is None:
         return None
     files = _usage(listed)
-    return {"commits": None, "files": files, "total_files": len(files)}
+    return {"commits": 1, "files": files, "total_files": len(files)}
 
 
 def change_summary(project, record, runtime):
@@ -265,6 +287,180 @@ def change_summary(project, record, runtime):
         "source": source,
         "commit": commit,
     }
+
+
+# ---------- Abnahme-Hinweis für Web-Projekte (GH-454) ----------
+
+
+def _port_number(value):
+    """Gültiger TCP-Port (1..65535) aus JSON-Zahl oder Dezimaltext, sonst None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        port = value
+    elif isinstance(value, str) and re.fullmatch(r"[0-9]+", value.strip()):
+        port = int(value.strip(), 10)
+    else:
+        return None
+    return port if 1 <= port <= 65535 else None
+
+
+def _package_json(project):
+    """package.json defensiv lesen; fehlende/kaputte Dateien liefern ``{}``."""
+    try:
+        with open(os.path.join(project, "package.json"), encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _package_port(package):
+    """Port aus ``config.port`` oder top-level ``port`` der package.json."""
+    config = package.get("config")
+    if isinstance(config, dict):
+        port = _port_number(config.get("port"))
+        if port is not None:
+            return port
+    return _port_number(package.get("port"))
+
+
+def _server_default_port(project):
+    """Default-Port aus ``server.js`` im Umfeld von ``process.env.PORT``."""
+    try:
+        with open(
+            os.path.join(project, "server.js"), encoding="utf-8", errors="replace"
+        ) as handle:
+            text = handle.read()
+    except OSError:
+        return None
+    for match in SERVER_DEFAULT_PORT_RE.finditer(text):
+        port = _port_number(match.group(1))
+        if port is not None:
+            return port
+    return None
+
+
+def acceptance_hint(project, project_type):
+    """Kopierbarer Start-/Test-Hinweis und Port/URL für Web-Projekte.
+
+    Wird ohne Ausführen von Befehlen aus den Projektdateien abgeleitet und
+    nur für den Projekttyp ``web`` geliefert. Port-Reihenfolge:
+    ``PORT`` in ``.vibe/project.env``, dann ``config.port`` bzw. ``port`` in
+    ``package.json``, zuletzt der Default-Port in ``server.js`` nahe
+    ``process.env.PORT``. Ohne erkennbaren Start- oder Testbefehl gibt es
+    keinen Hinweis.
+    """
+    if project_type != "web":
+        return None
+    real = os.path.realpath(str(project))
+    package = _package_json(real)
+    scripts = package.get("scripts")
+    scripts = scripts if isinstance(scripts, dict) else {}
+
+    start_script = scripts.get("start")
+    start_command = (
+        "npm start"
+        if isinstance(start_script, str) and start_script.strip()
+        else ""
+    )
+    if not start_command and os.path.isfile(os.path.join(real, "server.js")):
+        start_command = "node server.js"
+    test_script = scripts.get("test")
+    test_command = (
+        "npm test"
+        if isinstance(test_script, str) and test_script.strip()
+        else ""
+    )
+    if not start_command and not test_command:
+        return None
+
+    env = vibe_storage.read_env_file(os.path.join(real, ".vibe", "project.env"))
+    port = _port_number(env.get("PORT"))
+    if port is None:
+        port = _package_port(package)
+    if port is None:
+        port = _server_default_port(real)
+    url = ("http://127.0.0.1:%d" % port) if port is not None else None
+
+    return {
+        "kind": "web",
+        "start_command": start_command,
+        "test_command": test_command,
+        "port": port,
+        "url": url,
+    }
+
+
+# ---------- Ergebniszustand ----------
+
+
+def github_configured(project):
+    """Ob das Projekt GitHub nutzt: aktive Projektkonfiguration oder Remote.
+
+    Liest ``.vibe/project.env`` je Aufruf ohne Cache und prüft lokale
+    Git-Remotes ohne Netzwerkzugriff. Remote-Adressen werden nur ausgewertet,
+    wenn sie auf ein GitHub-Repository zeigen.
+    """
+    path = os.path.realpath(str(project))
+    env_path = os.path.join(path, ".vibe", "project.env")
+    try:
+        config = vibe_github.read_config(env_path)
+    except (OSError, ValueError):
+        config = {}
+    if config.get("enabled") and str(config.get("repo") or "").strip():
+        return True
+    try:
+        rows = vibe_github.remotes(path)
+    except (OSError, ValueError):
+        rows = []
+    for row in rows or []:
+        url = row.get("url") if isinstance(row, dict) else ""
+        try:
+            if vibe_github.parse_remote_url(url):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def has_run(project, record, runtime):
+    """Ob für das Ticket mindestens ein Agentenlauf oder Beleg vorliegt.
+
+    Geprüft werden gespeicherte Ticket-Sessions, Nachweisfelder am Ticket,
+    das Worktree-Register und das Session-Register. Fehler beim Lesen der
+    Register wirken wie kein Beleg und brechen die Ansicht nicht ab.
+    """
+    record = record if isinstance(record, dict) else {}
+    try:
+        if vibe_tickets.sessions_of(record):
+            return True
+    except (OSError, ValueError, ImportError):
+        pass
+    for key in ("commit", "test", "pr_url"):
+        if str(record.get(key) or "").strip():
+            return True
+    if not runtime:
+        return False
+    real = os.path.realpath(str(project))
+    tid = str(record.get("id") or "")
+    try:
+        from vibe import vibe_runs
+
+        if tid and vibe_runs.WorktreeRegistry(runtime).get(real, tid):
+            return True
+        if tid:
+            for entry in vibe_runs.SessionRegistry(runtime).all():
+                if not isinstance(entry, dict):
+                    continue
+                if str(entry.get("package_id") or "") != tid:
+                    continue
+                entry_project = str(entry.get("project") or "")
+                if entry_project and os.path.realpath(entry_project) == real:
+                    return True
+    except (OSError, ValueError, ImportError):
+        return False
+    return False
 
 
 # ---------- Zusammenfassung und Entwurf ----------
@@ -572,11 +768,14 @@ def agent_status(project, name=None, log_dir=None, tmux_has=None):
 
 __all__ = [
     "DRAFT_DIR",
+    "acceptance_hint",
     "agent_prompt",
     "agent_status",
     "change_summary",
     "draft_apply",
     "draft_discard",
+    "github_configured",
+    "has_run",
     "parse_criteria",
     "read_summary",
     "start_agent",
