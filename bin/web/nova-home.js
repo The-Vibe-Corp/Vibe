@@ -260,6 +260,49 @@ NV.views.home = async function home(context, token) {
   typeValues.forEach(function (value) {
     typeSelect.append(el('option', {value: value}, value));
   });
+  var folderSelect = null;
+  var workspaceWarning = null;
+  var folderPaths = [];
+  var defaultFolder = '';
+  var fixedFolder = '';
+  function updateWorkspaceWarning() {
+    if (!folderSelect || !workspaceWarning) return;
+    var option = folderSelect.options[folderSelect.selectedIndex];
+    var isWorkspace = !!(option &&
+      option.getAttribute('data-vibe-workspace') === 'true');
+    if (isWorkspace) workspaceWarning.removeAttribute('hidden');
+    else workspaceWarning.setAttribute('hidden', '');
+  }
+  if (Array.isArray(roots) && roots.length) {
+    workspaceWarning = el('p', {class: 'nv-form-warning nv-workspace-warning',
+      'data-nv-workspace-warning': '', hidden: '', role: 'note'},
+      tr('Der Vibe-Workspace ist für die Laufzeitdaten von Vibe vorgesehen. Wähle einen eigenen Entwicklungsordner, damit Laufzeitdaten und Projektquellen getrennt bleiben.'));
+    folderSelect = el('select', {'data-nv-field': 'folder',
+      'data-nv-project-folder': '', 'aria-label': tr('Projektordner'),
+      on: {change: updateWorkspaceWarning}});
+    roots.forEach(function (row) {
+      var path = String((row && row.path) || '');
+      if (!path) return;
+      if (row.preferred && !defaultFolder) defaultFolder = path;
+      if (row.fixed && !fixedFolder) fixedFolder = path;
+      if (folderPaths.indexOf(path) === -1) {
+        folderPaths.push(path);
+        folderSelect.append(el('option', {
+          value: path,
+          'data-vibe-workspace': row.vibe_workspace ? 'true' : 'false'
+        }, path));
+      }
+    });
+    if (!folderPaths.length) {
+      folderSelect = null;
+      workspaceWarning = null;
+    } else {
+      if (folderPaths.indexOf(defaultFolder) === -1) defaultFolder = fixedFolder;
+      if (folderPaths.indexOf(defaultFolder) === -1) defaultFolder = folderPaths[0];
+      folderSelect.value = defaultFolder;
+    }
+  }
+  updateWorkspaceWarning();
   var newError = nvErrorBox();
   var createButton = el('button', {class: 'nv-btn nv-primary', type: 'button',
     'data-nv-action': 'create-project', on: {click: async function () {
@@ -268,8 +311,17 @@ NV.views.home = async function home(context, token) {
       if (!value) { nvShowError(newError, tr('Name fehlt')); return; }
       createButton.disabled = true;
       try {
-        var result = await api('/api/new', {name: value, type: typeSelect.value});
+        var payload = {name: value, type: typeSelect.value};
+        if (folderSelect && folderSelect.value) payload.folder = folderSelect.value;
+        var result = await api('/api/new', payload);
         if (result.ok) {
+          nameInput.value = '';
+          if (folderSelect) {
+            if (folderPaths.indexOf(defaultFolder) !== -1) {
+              folderSelect.value = defaultFolder;
+            }
+            updateWorkspaceWarning();
+          }
           NV.navigate('#/project/' + encodeURIComponent(value) + '/assistant');
         } else {
           nvShowError(newError, bt(result.message) || tr('Anlegen fehlgeschlagen'));
@@ -280,11 +332,18 @@ NV.views.home = async function home(context, token) {
         createButton.disabled = false;
       }
     }}}, tr('Anlegen'));
-  var newProjectCard = el('section', {class: 'nv-card nv-card-secondary', 'data-nv-new-project': ''},
+  var newProjectParts = [
     el('h2', {}, tr('Neues Projekt (im Standardordner)')),
     el('label', {}, tr('Name')), nameInput,
-    el('label', {}, tr('Typ')), typeSelect,
-    el('div', {class: 'nv-row'}, createButton), newError);
+    el('label', {}, tr('Typ')), typeSelect
+  ];
+  if (folderSelect) {
+    newProjectParts.push(el('label', {}, tr('Projektordner')), folderSelect);
+    newProjectParts.push(workspaceWarning);
+  }
+  newProjectParts.push(el('div', {class: 'nv-row'}, createButton), newError);
+  var newProjectCard = el('section', {class: 'nv-card nv-card-secondary', 'data-nv-new-project': ''},
+    newProjectParts);
 
   /* Auschecken ist technisch und bleibt hinter dem Feature github verborgen. */
   var cloneCard = null;
@@ -382,7 +441,15 @@ NV.views.home = async function home(context, token) {
 /* F34 WP2: neue Texte dieser Ansicht (Schlüssel = deutscher Quelltext). */
 if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
   VIBE_I18N.extend({
-    en: {'{{n}} von {{total}} · Treffer {{n}}': '{{n}} of {{total}} · hits {{n}}'},
-    de: {'{{n}} von {{total}} · Treffer {{n}}': '{{n}} von {{total}} · Treffer {{n}}'}
+    en: {
+      '{{n}} von {{total}} · Treffer {{n}}': '{{n}} of {{total}} · hits {{n}}',
+      'Projektordner': 'Project folder',
+      'Der Vibe-Workspace ist für die Laufzeitdaten von Vibe vorgesehen. Wähle einen eigenen Entwicklungsordner, damit Laufzeitdaten und Projektquellen getrennt bleiben.': 'The Vibe workspace is reserved for Vibe runtime data. Choose a separate development folder so runtime data and project sources stay apart.'
+    },
+    de: {
+      '{{n}} von {{total}} · Treffer {{n}}': '{{n}} von {{total}} · Treffer {{n}}',
+      'Projektordner': 'Projektordner',
+      'Der Vibe-Workspace ist für die Laufzeitdaten von Vibe vorgesehen. Wähle einen eigenen Entwicklungsordner, damit Laufzeitdaten und Projektquellen getrennt bleiben.': 'Der Vibe-Workspace ist für die Laufzeitdaten von Vibe vorgesehen. Wähle einen eigenen Entwicklungsordner, damit Laufzeitdaten und Projektquellen getrennt bleiben.'
+    }
   });
 }

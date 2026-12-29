@@ -734,14 +734,27 @@ class DefaultWorkspacePromotionTest(OnboardingApiFixture):
         )
         self.assertEqual(before, (checksums(alt), checksums(neu)))
 
+    def rows_by_realpath(self, rows):
+        """Roots-Zeilen als Wörterbuch vom realpath zu ``path``."""
+        return {os.path.realpath(row["path"]): row for row in rows}
+
+    def assert_exactly_this_preferred(self, rows, expected):
+        """Genau eine Zeile ist ``preferred`` und es ist ``expected``."""
+        preferred = [
+            os.path.realpath(row["path"]) for row in rows if row.get("preferred")
+        ]
+        self.assertEqual([os.path.realpath(str(expected))], preferred, rows)
+
     def test_roots_rows_mark_only_the_effective_default_as_fixed(self):
         """Vorbedingung: Workspace als Standard, ein zusätzlicher Root.
 
         Aktion: ``add`` des Entwicklungsordners, danach GET ``/api/roots``.
 
         Erwartung: Die Antwort ist ein Array aus ``path``/``fixed``/
-        ``projects``; ``fixed:true`` gilt genau für den effektiven Standard,
-        der zusätzliche Root ist ``fixed:false`` und hat eine Projektliste.
+        ``projects``/``vibe_workspace``/``preferred``; ``fixed:true`` gilt
+        genau für den effektiven Standard, der zusätzliche Root ist
+        ``fixed:false`` und hat eine Projektliste. Die beiden neuen
+        Kennzeichnungen sind Booleans.
         """
         status, data, body = self.root_error({"action": "add", "path": str(self.dev_dir)})
         self.assertEqual(200, status, body)
@@ -750,8 +763,14 @@ class DefaultWorkspacePromotionTest(OnboardingApiFixture):
         rows = self.get_json("/api/roots")
         self.assertIsInstance(rows, list, rows)
         for row in rows:
-            self.assertEqual({"path", "fixed", "projects"}, set(row), row)
+            self.assertEqual(
+                {"path", "fixed", "projects", "vibe_workspace", "preferred"},
+                set(row),
+                row,
+            )
             self.assertIsInstance(row["fixed"], bool, row)
+            self.assertIsInstance(row["vibe_workspace"], bool, row)
+            self.assertIsInstance(row["preferred"], bool, row)
             self.assertIsInstance(row["projects"], list, row)
         fixed = [os.path.realpath(row["path"]) for row in rows if row["fixed"]]
         self.assertEqual([os.path.realpath(str(self.root))], fixed, rows)
@@ -761,6 +780,92 @@ class DefaultWorkspacePromotionTest(OnboardingApiFixture):
             [os.path.realpath(row["path"]) for row in others],
             rows,
         )
+
+    def test_roots_prefer_the_last_added_dev_folder_over_the_vibe_workspace(self):
+        """Vorbedingung: VIBE-Workspace ist der Standard, zwei zusätzliche
+        Entwicklungsordner werden nacheinander eingetragen.
+
+        Aktion: ``add`` beider Entwicklungsordner, danach GET ``/api/roots``.
+
+        Erwartung: Genau eine Zeile ist ``preferred`` — der zuletzt
+        eingetragene Entwicklungsordner (zuletzt in Roots-Reihenfolge),
+        nicht der zuerst eingetragene und nicht der VIBE-Workspace.
+        ``vibe_workspace:true`` gilt genau für den VIBE-Workspace, beide
+        Entwicklungsordner sind ``vibe_workspace:false``.
+        """
+        other_dir = self.root / "entwicklung-zuletzt"
+        other_dir.mkdir(parents=True, exist_ok=True)
+        for dev_dir in (self.dev_dir, other_dir):
+            status, data, body = self.root_error(
+                {"action": "add", "path": str(dev_dir)})
+            self.assertEqual(200, status, body)
+            self.assertTrue(data.get("ok"), body)
+
+        rows = self.get_json("/api/roots")
+        by_path = self.rows_by_realpath(rows)
+        workspace = by_path[os.path.realpath(str(self.root))]
+        dev = by_path[os.path.realpath(str(self.dev_dir))]
+        other = by_path[os.path.realpath(str(other_dir))]
+        self.assertIs(True, workspace.get("vibe_workspace"), rows)
+        self.assertIs(False, workspace.get("preferred"), rows)
+        self.assertIs(False, dev.get("vibe_workspace"), rows)
+        self.assertIs(False, dev.get("preferred"), rows)
+        self.assertIs(False, other.get("vibe_workspace"), rows)
+        self.assertIs(True, other.get("preferred"), rows)
+        self.assert_exactly_this_preferred(rows, other_dir)
+
+    def test_roots_prefer_and_mark_the_workspace_when_it_is_the_only_root(self):
+        """Vorbedingung: nur der VIBE-Workspace ist eingetragen (leere
+        Root-Konfiguration aus der Fixture).
+
+        Aktion: GET ``/api/roots``.
+
+        Erwartung: Die einzige Zeile ist der VIBE-Workspace mit
+        ``vibe_workspace:true`` und zugleich ``preferred:true`` — ohne
+        Entwicklungsordner bleibt der Workspace die Vorauswahl.
+        """
+        rows = self.get_json("/api/roots")
+        self.assertEqual(
+            [os.path.realpath(str(self.root))],
+            [os.path.realpath(row["path"]) for row in rows],
+            rows,
+        )
+        self.assertIs(True, rows[0].get("vibe_workspace"), rows)
+        self.assertIs(True, rows[0].get("preferred"), rows)
+        self.assert_exactly_this_preferred(rows, self.root)
+
+    def test_stored_workspace_override_on_dev_folder_is_not_vibe_workspace(self):
+        """Vorbedingung: ``vibe.json`` setzt den Entwicklungsordner per
+        gespeicherter ``workspace``-Angabe zum (``fixed``-)Standard und
+        führt den VIBE-Workspace nur als zusätzlichen Root.
+
+        Aktion: GET ``/api/roots``.
+
+        Erwartung: Der Entwicklungsordner ist ``fixed:true``, aber
+        ``vibe_workspace:false`` — die VIBE-Workspace-Kennzeichnung folgt
+        dem konfigurierten VIBE-Pfad, nicht dem gespeicherten Standard.
+        Der VIBE-Workspace bleibt ``vibe_workspace:true`` (auch als
+        nicht-fixierter Zusatz-Root), und der Entwicklungsordner ist die
+        einzige ``preferred``-Zeile.
+        """
+        (self.state / "vibe.json").write_text(
+            json.dumps(
+                {"workspace": str(self.dev_dir), "roots": [str(self.root)]}
+            ),
+            encoding="utf-8",
+        )
+
+        rows = self.get_json("/api/roots")
+        by_path = self.rows_by_realpath(rows)
+        dev = by_path[os.path.realpath(str(self.dev_dir))]
+        workspace = by_path[os.path.realpath(str(self.root))]
+        self.assertIs(True, dev.get("fixed"), rows)
+        self.assertIs(False, dev.get("vibe_workspace"), rows)
+        self.assertIs(True, dev.get("preferred"), rows)
+        self.assertIs(False, workspace.get("fixed"), rows)
+        self.assertIs(True, workspace.get("vibe_workspace"), rows)
+        self.assertIs(False, workspace.get("preferred"), rows)
+        self.assert_exactly_this_preferred(rows, self.dev_dir)
 
     def test_new_project_after_promotion_lands_in_the_new_default(self):
         """Vorbedingung: ``vibe.json`` hat den Entwicklungsordner zum Standard

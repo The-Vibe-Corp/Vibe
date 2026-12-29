@@ -13,6 +13,13 @@ metadata; it never runs builds, installations, or project commands.
   `roots` in `<state>/vibe.json`. The effective default is the `workspace`
   entry of that file when it names an existing directory that is not a
   broad/system/home path, otherwise the configured Vibe workspace.
+- Each `GET /api/roots` row carries `path`, `fixed`, `projects`,
+  `vibe_workspace`, and `preferred`. `vibe_workspace` is true only for the
+  configured Vibe workspace path (compared by `realpath`), not for a stored
+  `workspace` override. Exactly one row has `preferred: true`: the last
+  configured root that is not the Vibe workspace, or the Vibe workspace when
+  no other root exists. New-project forms preselect this row so project
+  sources stay separate from Vibe runtime data.
 - `vibe roots add <path>` and `vibe roots rm <path>` change the extras. Paths
   are compared by `realpath`, so the same directory is not added twice.
 - The default folder can be removed once another root exists: the first other
@@ -88,7 +95,10 @@ use a neutral fallback naming the actual stored type.
   `folder` keyword without a separate `vibe new` flag; it only expands `~` and
   makes the path absolute and does not check roots or existence (it creates
   the path as needed), because that validation belongs to `POST /api/new`. The
-  finish form in the setup assistant exposes the roots as a choice (`GH-378`).
+  finish form in the setup assistant and the *Neues Projekt* card on the home
+  view expose the roots as a choice (`GH-378`). Both preselect the
+  `preferred` root and show a visible warning while the Vibe workspace is
+  selected, so runtime data and project sources stay apart (`GH-453`).
 - `vibe remote-clone <project|path> [--base <branch>]` establishes the same
   clone-equivalent tracking for an existing local project without replacing
   `.git`, so local branches, hooks, and configuration survive. It refuses

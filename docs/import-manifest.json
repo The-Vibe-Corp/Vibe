@@ -1,6 +1,26 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-453",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "bin/web/nova-home.js",
+    "bin/web/nova.css",
+    "src/vibe/vibe_services.py",
+    "tests/unit/test_onboarding_api.py",
+    "tests/browser/test_setup_on4_ui.py",
+    "tests/browser/test_home_ui.py",
+    "docs/features/current/projects.md",
+    "docs/features/current/ui-shell.md",
+    "docs/features/GH-453.md",
+    "docs/features/README.md",
+    "docs/reviews/GH-453-review-1.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-29",
+   "grund": "GH-453 (Standard-Projektordner bevorzugt Entwicklungsordner statt Vibe-Workspace): src/vibe/vibe_services.py roots_info ergaenzt je Root die booleschen Felder vibe_workspace (Vergleich per realpath mit dem konfigurierten Vibe-Pfad, nicht dem gespeicherten workspace-Override) und preferred (letzter konfigurierter Root ausserhalb des Vibe-Workspace, sonst der Vibe-Workspace). bin/web/nova-setup.js waehlt im Erstprojekt-Formular preferred mit Fallbacks und zeigt [data-nv-workspace-warning] innerhalb des Formulars live sichtbar nur fuer den Vibe-Workspace; bin/web/nova-home.js ergaenzt dieselbe Ordnerauswahl und Warnung im Formular Neues Projekt und sendet folder in POST /api/new, wenn Roots vorhanden sind; bin/web/nova.css stylt .nv-form-warning. Neue Texte sind in DE/EN registriert. Doku in projects.md, ui-shell.md, GH-453.md und README.md aktualisiert; Groesse und SHA-256 der geaenderten Programmdateien aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-411",
    "dateien": [
     "bin/web/nova-setup.js",
@@ -3806,9 +3826,9 @@
    "sha256": "7ec393f12a62e2b70447059b912737550fa4c0122914feb1eaabd8295f958cd1"
   },
   {
-   "bytes": 19215,
+   "bytes": 22437,
    "path": "bin/web/nova-home.js",
-   "sha256": "6981df6a9c9d200907678577365e5a2fadd4fc299cf1bc0f91822affcd920381"
+   "sha256": "69dc0be897480976c2d34a17290c9489dff49100e4095a023459884aef909817"
   },
   {
    "bytes": 10010,
@@ -3876,9 +3896,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 288562,
+   "bytes": 290467,
    "path": "bin/web/nova-setup.js",
-   "sha256": "59f9186b4001c47b33e193acc4a22dbf4a170c987e67d727d0c127618d18a428"
+   "sha256": "9a247f30fe4e7d920fbde4a2ae147cc6c78366195f8a3a149785bbc482eb3f1e"
   },
   {
    "bytes": 41923,
@@ -3886,9 +3906,9 @@
    "sha256": "603d9078a1febabe264c9c0b8d4e0d9bfaceb9d53429312b1ca9917e93decc9b"
   },
   {
-   "bytes": 144907,
+   "bytes": 145110,
    "path": "bin/web/nova.css",
-   "sha256": "12f02ba63e9f0d10fa8f6405f0336cb331607953ffb390434253fa8d694f0552"
+   "sha256": "65540f23e006324e53898c6d9bc0f1b6256485cbe5cc96a1a3c5445bdfb81285"
   },
   {
    "bytes": 332,
@@ -4181,9 +4201,9 @@
    "sha256": "45fb58527c0390d2958bc3e08fe5e72e89fa9fd3a5b90b05f88f444e7bcb8440"
   },
   {
-   "bytes": 33186,
+   "bytes": 33875,
    "path": "src/vibe/vibe_services.py",
-   "sha256": "d6dbbb702f790fe78bb9c35ef02e992deeef40be3d1fbe7e2ce38feb6f40234d"
+   "sha256": "8ca3dda092753a072fdd1ba2c1cda9b529e59b4692e9375ee9bb1ce85c3c7223"
   },
   {
    "bytes": 12117,

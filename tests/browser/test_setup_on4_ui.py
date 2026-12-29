@@ -861,6 +861,34 @@ class FinishProjectOptionUITest(_GH292SetupBase):
             "im Finish-Formular")
         return select
 
+    def assert_workspace_warning_hidden(self, form):
+        """Die Workspace-Warnung ist da, ``hidden`` und nicht sichtbar."""
+        warning = form.locator("[data-nv-workspace-warning]")
+        self.wait_until(
+            lambda: warning.count() == 1
+            and warning.first.evaluate("node => !!node.hidden"),
+            timeout=15,
+            message="Die Workspace-Warnung [data-nv-workspace-warning] fehlt "
+            "oder ist bei gewaehltem Entwicklungsordner nicht hidden",
+        )
+        self.assertFalse(
+            warning.first.is_visible(),
+            "Die Workspace-Warnung ist sichtbar, obwohl ein "
+            "Entwicklungsordner gewaehlt ist")
+
+    def assert_workspace_warning_visible(self, form):
+        """Die Workspace-Warnung ist nicht ``hidden``, sichtbar und hat Text."""
+        warning = form.locator("[data-nv-workspace-warning]")
+        self.wait_until(
+            lambda: warning.count() == 1
+            and not warning.first.evaluate("node => !!node.hidden")
+            and warning.first.is_visible()
+            and bool((warning.first.inner_text() or "").strip()),
+            timeout=15,
+            message="Die Workspace-Warnung [data-nv-workspace-warning] fehlt, "
+            "ist hidden oder leer, obwohl der Vibe-Workspace gewaehlt ist",
+        )
+
     def add_sample_root(self):
         """Den Beispielordner ueber die API als Entwicklungsordner eintragen."""
         sample = self.sample_dir()
@@ -889,15 +917,21 @@ class FinishProjectOptionUITest(_GH292SetupBase):
             shutil.rmtree(sample / name, ignore_errors=True)
             self.remove_root(str(sample))
 
-    def test_project_form_preselects_the_default_folder_and_creates_there_untouched(self):
-        """Vorbedingung: Standardordner und Beispielordner sind die Roots, EN.
+    def test_project_form_preselects_the_dev_folder_and_creates_there_untouched(self):
+        """Vorbedingung: Vibe-Workspace (``self.root``) und Beispielordner
+        (``sample-dir``) sind die Roots, EN.
 
-        Aktion: Abschlussschritt oeffnen, Ordnerauswahl lesen und das
-        Projekt anlegen, ohne die Auswahl anzufassen.
-        Erwartung: die Auswahl enthaelt beide Roots und hat den effektiven
-        Standardordner vorausgewaehlt; das Projekt entsteht im
-        Standardordner und nicht im Beispielordner. Fehlerfall: die
-        Vorauswahl ist der zuletzt hinzugefuegte Ordner oder das Feld fehlt.
+        Aktion: Abschlussschritt oeffnen, die Vorauswahl lesen, die
+        Warnung bei Auswahl des Vibe-Workspace pruefen und das Projekt
+        anlegen, ohne die Auswahl danach anzufassen.
+        Erwartung: die Auswahl enthaelt beide Roots und hat den
+        Beispielordner vorausgewaehlt (nicht den Vibe-Workspace, obwohl
+        dieser der ``fixed``-Standard ist); die Workspace-Warnung ist bei
+        dieser Vorauswahl ``hidden`` und erscheint erst bei Auswahl des
+        Vibe-Workspace; das unberuehrte Projekt entsteht im
+        Beispielordner und nicht im Vibe-Workspace. Fehlerfall: die
+        Vorauswahl ist der Standard-/Vibe-Workspace, die Warnung fehlt
+        oder folgt der Auswahl nicht.
         """
         sample = self.add_sample_root()
         name = "on4folderdefault"
@@ -910,21 +944,57 @@ class FinishProjectOptionUITest(_GH292SetupBase):
             self.assertIn(str(self.root), values, repr(values))
             self.assertIn(str(sample), values, repr(values))
             self.wait_until(
-                lambda: select.input_value() == str(self.root),
+                lambda: select.input_value() == str(sample),
                 timeout=15,
-                message="Die Vorauswahl ist nicht der Standardordner: "
+                message="Die Vorauswahl ist nicht der Entwicklungsordner: "
                 + repr(select.input_value() if select.count() else "fehlt"))
+            self.assert_workspace_warning_hidden(form)
+
+            select.select_option(str(self.root))
+            self.assertEqual(str(self.root), select.input_value())
+            self.assert_workspace_warning_visible(form)
+
+            select.select_option(str(sample))
+            self.assertEqual(str(sample), select.input_value())
+            self.assert_workspace_warning_hidden(form)
 
             self.create_project_in_form(name)
             self.wait_until(
-                lambda: (self.root / name / ".vibe" / "project.env").is_file(),
+                lambda: (sample / name / ".vibe" / "project.env").is_file(),
                 timeout=20,
-                message="Das unberuehrte Projekt fehlt im Standardordner")
+                message="Das unberuehrte Projekt fehlt im Entwicklungsordner")
             self.assertFalse(
-                (sample / name).exists(),
-                "Das Projekt landete im Beispielordner statt im Standard")
+                (self.root / name).exists(),
+                "Das Projekt landete im Vibe-Workspace statt im "
+                "vorausgewaehlten Entwicklungsordner")
         finally:
             self.cleanup_folder_project(name, sample)
+        self.assert_no_page_errors()
+
+    def test_project_form_preselects_workspace_and_warns_if_no_dev_folder(self):
+        """Vorbedingung: nur der Vibe-Workspace ist ein Root (die Fixture
+        entfernt den Beispielordner vor jedem Fall), EN.
+
+        Aktion: Abschlussschritt oeffnen und die Ordnerauswahl lesen.
+        Erwartung: der Vibe-Workspace ist vorausgewaehlt und die
+        Workspace-Warnung ist sofort sichtbar und nicht ``hidden``.
+        Fehlerfall: ohne Entwicklungsordner bleibt die Vorauswahl leer
+        oder die Warnung vor dem Workspace fehlt.
+        """
+        panel = self.open_step("finish", language="en")
+        form = self.project_form(panel)
+        select = self.folder_select(form)
+        values = select.locator("option").evaluate_all(
+            "nodes => nodes.map(n => n.value)")
+        self.assertIn(str(self.root), values, repr(values))
+        self.assertNotIn(str(self.sample_dir()), values, repr(values))
+        self.wait_until(
+            lambda: select.input_value() == str(self.root),
+            timeout=15,
+            message="Ohne Entwicklungsordner ist nicht der Vibe-Workspace "
+            "vorausgewaehlt: "
+            + repr(select.input_value() if select.count() else "fehlt"))
+        self.assert_workspace_warning_visible(form)
         self.assert_no_page_errors()
 
     def test_project_form_sends_the_selected_folder_and_creates_the_project_there(self):

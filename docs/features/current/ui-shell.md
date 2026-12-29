@@ -168,13 +168,18 @@ without a static sidebar.
   (`#/teams`). The tutorials use an overlay in `body` that survives
   re-renders, highlight their target, rebuild their texts on a language change,
   send no request, and close without starting a run (`GH-341`).
-- The first-project form in the Finish step offers a folder choice
-  (`[data-nv-project-folder]`) for the configured development roots. The
-  effective default folder (`fixed:true` in `GET /api/roots`) is preselected
-  and is used whenever no other option is chosen; selecting a root sends its
-  path as `folder` to `POST /api/new` and creates the project there. If the
-  root list cannot be loaded, the field is omitted and the server default
-  applies (`GH-378`).
+- The first-project form in the Finish step and the *Neues Projekt* card on
+  the home view offer a folder choice (`[data-nv-project-folder]`) for the
+  configured development roots. The `preferred` root from `GET /api/roots` is
+  preselected: the last configured development folder that is not the Vibe
+  workspace, falling back to the Vibe workspace when no other root exists.
+  Selecting a root sends its path as `folder` to `POST /api/new` and creates
+  the project there. Both forms contain a warning
+  (`[data-nv-workspace-warning]`) that is hidden for a development folder and
+  visible with explanatory text while the Vibe workspace is selected,
+  including immediately when the Vibe workspace is the only root (`GH-453`).
+  If the root list cannot be loaded, the field is omitted and the server
+  default applies (`GH-378`).
 - The Finish step contains one *Demo ansehen*/*View demo* button with a visible
   explanation paragraph. It creates or opens the read-only demo project and
   immediately starts the six-station demo tour, so no extra press on *Tour

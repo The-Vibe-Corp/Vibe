@@ -455,20 +455,35 @@ def roots_info(vibe):
 
     ``fixed`` markiert genau den effektiven Standardordner (gespeicherter
     ``workspace`` oder VIBE-Workspace), nicht zwingend den VIBE-Pfad.
+    ``vibe_workspace`` markiert den konfigurierten VIBE-Pfad selbst und
+    ``preferred`` die Vorauswahl für neue Projekte: den letzten Root, der
+    nicht der VIBE-Workspace ist, sonst den VIBE-Workspace (GH-453).
     """
     project_map = vibe.project_map()
     default = vibe.default_workspace()
+    workspace_real = os.path.realpath(vibe_paths.current().workspace)
+    root_list = vibe.roots()
     rows = []
-    for root in vibe.roots():
+    for root in root_list:
         rows.append(
             {
                 "path": root,
                 "fixed": os.path.realpath(root) == os.path.realpath(default),
+                "vibe_workspace": os.path.realpath(root) == workspace_real,
+                "preferred": False,
                 "projects": [
                     key for key, value in project_map.items() if os.path.dirname(value) == root
                 ],
             }
         )
+    candidates = [row for row in rows if not row["vibe_workspace"]]
+    if candidates:
+        candidates[-1]["preferred"] = True
+    else:
+        for row in rows:
+            if row["vibe_workspace"]:
+                row["preferred"] = True
+                break
     return rows
 
 

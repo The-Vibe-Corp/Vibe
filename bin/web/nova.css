@@ -740,6 +740,13 @@ html[data-animations="on"] .nv-skeleton {
   background: var(--nv-error-bg);
   color: var(--nv-error-text);
 }
+.nv-form-warning {
+  margin-top: var(--nv-space-2);
+  padding: var(--nv-space-2) var(--nv-space-3);
+  border-radius: var(--nv-radius-sm);
+  background: var(--nv-warn-bg);
+  color: var(--nv-warn-text);
+}
 
 /* ---------- Buttons ---------- */
 /* Referenzmaß: 34 px Höhe (--control-h-md), 1-px-Rahmen, 3-px-Radius. */
