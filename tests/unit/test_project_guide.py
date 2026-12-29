@@ -11,8 +11,10 @@ Geprüft wird auf echten Dateien in temporären Verzeichnissen. Die API-Tests
 starten bin/vibe-web.py auf einem eigenen Port. Es werden keine echten
 Modellaufrufe ausgeführt.
 """
+import contextlib
 import datetime
 import importlib
+import inspect
 import json
 import os
 import re
@@ -40,6 +42,7 @@ WEB = BIN / "vibe-web.py"
 sys.path.insert(0, str(SRC))
 guide = importlib.import_module("vibe.vibe_guide")
 sandbox = importlib.import_module("vibe.vibe_sandbox")
+vibe_paths = importlib.import_module("vibe.vibe_paths")
 
 
 def make_project(root, name="proj", env="TYPE=generic\nAGENT=test-agent\n"):
@@ -1095,6 +1098,263 @@ class ProjectGuideAgentTest(unittest.TestCase):
             guide.draft_discard(self.project, "ziel")
 
 
+class ProjectGuideLanguageTest(unittest.TestCase):
+    """Generated SPEC.md headings/boilerplate follow the global UI language.
+
+    The generator resolves the effective UI language (explicit ``language``
+    argument when accepted, otherwise ``<state>/ui.json``, default ``en``).
+    Legacy English-heading SPEC files stay readable and fillable; German
+    headings work in German mode.
+    """
+
+    ENGLISH_HEADINGS = [
+        "Product goal",
+        "Audience and use",
+        "Functional scope",
+        "Out of scope",
+        "Target environment",
+        "Quality and acceptance",
+        "Locked decisions",
+        "Open questions",
+    ]
+
+    class _GuidePaths:
+        def __init__(self, state):
+            self.state = str(state)
+            self.runtime = str(state)
+            self.workspace = str(state)
+            self.data = str(state)
+            self.install = str(state)
+            self.verify_dir = str(state)
+            self.agents_dir = str(state)
+            self.templates = str(REPO / "templates")
+            self.guides_data = str(REPO / "data" / "guides")
+            self.container = "vibe-test"
+            self.ui_port = None
+            self.ui_bind = "127.0.0.1"
+
+        def __getattr__(self, _name):
+            return self.state
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def _answers(self, lang):
+        if lang == "de":
+            return {
+                "ziel": "Wert eins.",
+                "nutzer": "Wert zwei.",
+                "umfang": "- Eintrag",
+                "nicht_umfang": "- Grenze",
+                "umgebung": "Linux",
+                "qualitaet": "Wert drei.",
+            }
+        return {
+            "ziel": "Value one.",
+            "nutzer": "Value two.",
+            "umfang": "- Item",
+            "nicht_umfang": "- Limit",
+            "umgebung": "Linux",
+            "qualitaet": "Value three.",
+        }
+
+    @contextlib.contextmanager
+    def _ui_language(self, lang):
+        state = self.root / ("ui-state-" + lang)
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "ui.json").write_text(
+            json.dumps({"language": lang}), encoding="utf-8")
+        fake_paths = self._GuidePaths(state)
+        with mock.patch.dict(
+                os.environ, {
+                    "VIBE_UI_LANGUAGE": lang,
+                    "VIBE_LANGUAGE": lang,
+                }), mock.patch.object(
+                    vibe_paths, "current", return_value=fake_paths):
+            yield
+
+    def _call_guide(self, lang, func, *args, **kwargs):
+        try:
+            parameters = inspect.signature(func).parameters
+        except (TypeError, ValueError):
+            parameters = {}
+        if "language" in parameters:
+            kwargs["language"] = lang
+        elif "lang" in parameters:
+            kwargs["lang"] = lang
+        return func(*args, **kwargs)
+
+    def _create_spec(self, lang, name):
+        project = make_project(self.root, name)
+        with self._ui_language(lang):
+            self._call_guide(
+                lang, guide.apply, project, self._answers(lang),
+                name=name, templates_dir=REPO / "templates")
+        text = (project / "SPEC.md").read_text(encoding="utf-8")
+        headings = re.findall(r"(?m)^##[ \t]+(.+?)[ \t]*$", text)
+        return project, text, headings
+
+    def test_german_spec_uses_german_headings_and_consistent_boilerplate(self):
+        """German UI language produces eight German headings and German
+        boilerplate/placeholder/README -- no legacy English heading and no
+        English fragment in the generated files."""
+        from tests.unit.test_ui_language_consistency import foreign_hits
+
+        project, text, headings = self._create_spec("de", "proj-de")
+        self.assertEqual(8, len(headings), headings)
+        self.assertEqual(8, len(set(headings)), headings)
+        self.assertEqual(
+            [
+                "Produktziel",
+                "Zielgruppe und Nutzung",
+                "Funktionsumfang",
+                "Nicht im Umfang",
+                "Zielumgebung",
+                "Qualität und Abnahme",
+            ],
+            headings[:6],
+        )
+        self.assertRegex(
+            headings[6], r"(?i)^(?:festgelegte\s+)?entscheidungen$")
+        self.assertEqual("Offene Fragen", headings[7])
+        for heading in headings:
+            self.assertNotIn(heading, self.ENGLISH_HEADINGS)
+            self.assertEqual(
+                [], foreign_hits("de", heading),
+                "German SPEC heading contains English: %r" % heading)
+        for heading in self.ENGLISH_HEADINGS:
+            self.assertNotIn("## " + heading, text)
+        self.assertEqual([], foreign_hits("de", text),
+                         "German SPEC contains English boilerplate")
+        readme = (project / "README.md").read_text(encoding="utf-8")
+        self.assertEqual([], foreign_hits("de", readme),
+                         "German README contains English boilerplate")
+
+    def test_english_spec_uses_english_headings_and_consistent_boilerplate(self):
+        """English UI language produces the eight English headings and
+        English boilerplate/placeholder/README -- no German boilerplate."""
+        from tests.unit.test_ui_language_consistency import foreign_hits
+
+        project, text, headings = self._create_spec("en", "proj-en")
+        self.assertEqual(self.ENGLISH_HEADINGS, headings)
+        self.assertEqual([], foreign_hits("en", text),
+                         "English SPEC contains German boilerplate")
+        self.assertNotIn("Noch offen", text)
+        self.assertNotIn("Sprache: Deutsch", text)
+        readme = (project / "README.md").read_text(encoding="utf-8")
+        self.assertEqual([], foreign_hits("en", readme),
+                         "English README contains German boilerplate")
+
+    def test_legacy_english_spec_headings_stay_readable_and_fillable(self):
+        """Existing SPEC.md files with the legacy English headings are read
+        and updated in both languages without duplicating sections."""
+        legacy = (
+            "# proj — Produktspezifikation\n\n"
+            "## Product goal\n\nEin bestehendes Ziel.\n\n"
+            "## Audience and use\n\nEntwicklerinnen und Entwickler.\n\n"
+            "## Functional scope\n\n- Bestehende Funktion\n\n"
+            "## Out of scope\n\n- Kein öffentlicher Zugriff\n\n"
+            "## Target environment\n\nLinux-Container\n\n"
+            "## Quality and acceptance\n\nAutomatisierte Tests\n\n"
+            "## Locked decisions\n\n- Bleibt so\n\n"
+            "## Open questions\n\n- Noch zu klären\n"
+        )
+        expected = {
+            "ziel": "Ein bestehendes Ziel.",
+            "nutzer": "Entwicklerinnen und Entwickler.",
+            "umfang": "- Bestehende Funktion",
+            "nicht_umfang": "- Kein öffentlicher Zugriff",
+            "umgebung": "Linux-Container",
+            "qualitaet": "Automatisierte Tests",
+            "entscheidungen": "- Bleibt so",
+            "offene_fragen": "- Noch zu klären",
+        }
+        for lang in ("en", "de"):
+            with self.subTest(lang=lang):
+                project = make_project(
+                    self.root, "legacy-" + lang)
+                (project / "SPEC.md").write_text(legacy, encoding="utf-8")
+                with self._ui_language(lang):
+                    state = self._call_guide(
+                        lang, guide.state, project, name="proj")
+                    values = {
+                        step["id"]: step["value"]
+                        for step in state["steps"]
+                    }
+                    for step_id, value in expected.items():
+                        self.assertEqual(
+                            value, values[step_id],
+                            "legacy English heading not read: %s" % step_id)
+                    result = self._call_guide(
+                        lang, guide.apply,
+                        project, {"ziel": "Neues Ziel."},
+                        replace=["ziel"], name="proj",
+                        templates_dir=REPO / "templates")
+                    self.assertIn("ziel", result["sections_written"])
+                updated = (project / "SPEC.md").read_text(encoding="utf-8")
+                self.assertIn("Neues Ziel.", updated)
+                goal_headings = [
+                    heading for heading in re.findall(
+                        r"(?m)^##[ \t]+(.+?)[ \t]*$", updated)
+                    if heading in ("Product goal", "Produktziel")
+                ]
+                self.assertEqual(
+                    1, len(goal_headings),
+                    "legacy section duplicated or lost: %r" % goal_headings)
+                self.assertEqual(
+                    8, len(re.findall(r"(?m)^##[ \t]+", updated)),
+                    "updating a legacy SPEC must keep exactly eight sections")
+
+    def test_german_spec_headings_work_in_german_mode(self):
+        """A SPEC.md using the generated German headings is read and updated
+        when German is the active UI language."""
+        generated_project, generated_text, headings = self._create_spec(
+            "de", "proj-de-source")
+        self.assertEqual(8, len(headings))
+        self.assertIn(
+            "Produktziel", headings,
+            "precondition: the German generator emitted English headings: "
+            + repr(headings))
+        project = make_project(self.root, "german-headings")
+        lines = ["# proj — Produktspezifikation", ""]
+        values = {
+            "Produktziel": "Ein Ziel.",
+            "Zielgruppe und Nutzung": "Nutzer.",
+            "Funktionsumfang": "- Funktion",
+            "Nicht im Umfang": "- Nichts",
+            "Zielumgebung": "Linux",
+            "Qualität und Abnahme": "Tests",
+            headings[6]: "- Bleibt so",
+            "Offene Fragen": "- Zu klären",
+        }
+        for heading in headings:
+            lines += ["## " + heading, "", values.get(heading, "Wert."), ""]
+        (project / "SPEC.md").write_text(
+            "\n".join(lines), encoding="utf-8")
+        with self._ui_language("de"):
+            state = self._call_guide(
+                "de", guide.state, project, name="proj")
+            read = {step["id"]: step["value"] for step in state["steps"]}
+            self.assertEqual("Ein Ziel.", read["ziel"])
+            self.assertEqual("Tests", read["qualitaet"])
+            self.assertEqual("- Bleibt so", read["entscheidungen"])
+            self.assertEqual("- Zu klären", read["offene_fragen"])
+            result = self._call_guide(
+                "de", guide.apply, project, {"ziel": "Neues Ziel."},
+                replace=["ziel"], name="proj",
+                templates_dir=REPO / "templates")
+            self.assertIn("ziel", result["sections_written"])
+        updated = (project / "SPEC.md").read_text(encoding="utf-8")
+        self.assertIn("Neues Ziel.", updated)
+        self.assertEqual(
+            8, len(re.findall(r"(?m)^##[ \t]+", updated)),
+            "updating a German SPEC must keep exactly eight sections")
+        self.assertEqual(
+            headings, re.findall(r"(?m)^##[ \t]+(.+?)[ \t]*$", updated))
+
+
 class GuideApiFixture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -1262,6 +1522,29 @@ class ProjectGuideApiTest(GuideApiFixture):
         self.assertEqual(status, 400, body)
         self.assertIn("Unbekannter Schritt", body)
         self.assertFalse((self.project / "SPEC.md").exists())
+
+    def test_api_generates_german_spec_when_ui_language_is_german(self):
+        """A German dashboard UI creates a German SPEC.md through the API."""
+        from tests.unit.test_ui_language_consistency import foreign_hits
+
+        status, body = self.request(
+            "/api/language", {"language": "de"})
+        self.assertEqual(status, 200, body)
+        try:
+            status, body = self._save_guide()
+            self.assertEqual(status, 200, body)
+            text = (self.project / "SPEC.md").read_text(encoding="utf-8")
+            headings = re.findall(
+                r"(?m)^##[ \t]+(.+?)[ \t]*$", text)
+            self.assertEqual(8, len(headings), headings)
+            self.assertEqual("Produktziel", headings[0])
+            for heading in ProjectGuideLanguageTest.ENGLISH_HEADINGS:
+                self.assertNotIn("## " + heading, text)
+            self.assertEqual(
+                [], foreign_hits("de", " ".join(headings)),
+                "API-generated German SPEC contains English headings")
+        finally:
+            self.request("/api/language", {"language": "en"})
 
     # ---------- Vermerkter offener Leitfaden im Setup-Fortschritt ----------
     #

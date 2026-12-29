@@ -27,7 +27,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from vibe import vibe_agents, vibe_git, vibe_storage
+from vibe import vibe_agents, vibe_git, vibe_packages, vibe_storage
 
 # Die Sandbox gehört zur selben Installation (Paketmodul ``vibe_sandbox``).
 # Fehlt sie in einer unvollständigen Kopie, läuft der Assistent unverändert
@@ -39,7 +39,10 @@ except ImportError:  # pragma: no cover - unvollständige Paketinstallation
     vibe_sandbox = None
 
 GUIDE_MARK = "<!-- vibe-guide:generated -->"
-PLACEHOLDER = "Noch offen – im Projektassistenten ergänzen."
+# Default (English) and German placeholders; the effective global UI language
+# picks one when writing SPEC.md (GH-459).
+PLACEHOLDER = "Open – add in the project assistant."
+PLACEHOLDER_DE = "Noch offen – im Projektassistenten ergänzen."
 DRAFT_DIR = ".vibe/guide"
 DRAFT_REL = DRAFT_DIR + "/{step}.md"
 # Das Zeichen "~" kann in einer Paketlauf-Sitzung ("vibe-" + safe(name), nur
@@ -126,6 +129,58 @@ FILES = [
 
 STEP_IDS = {entry["id"] for entry in STEPS}
 
+# Generated SPEC.md headings per global UI language (GH-459). The English
+# names stay the legacy contract and remain readable/fillable in both
+# languages; German mode writes German headings and reads both variants.
+HEADINGS = {
+    "ziel": {"en": "Product goal", "de": "Produktziel"},
+    "nutzer": {"en": "Audience and use", "de": "Zielgruppe und Nutzung"},
+    "umfang": {"en": "Functional scope", "de": "Funktionsumfang"},
+    "nicht_umfang": {"en": "Out of scope", "de": "Nicht im Umfang"},
+    "umgebung": {"en": "Target environment", "de": "Zielumgebung"},
+    "qualitaet": {"en": "Quality and acceptance", "de": "Qualität und Abnahme"},
+    "entscheidungen": {
+        "en": "Locked decisions",
+        "de": "Festgelegte Entscheidungen",
+    },
+    "offene_fragen": {"en": "Open questions", "de": "Offene Fragen"},
+}
+
+
+def _ui_language(language=None):
+    """Effective global UI language for generated project documents."""
+    return vibe_packages.ui_language(language)
+
+
+def _heading(step_id, language):
+    table = HEADINGS[step_id]
+    return table.get(language) or table["en"]
+
+
+def _heading_candidates(step_id, language):
+    result = []
+    for value in (_heading(step_id, language), HEADINGS[step_id]["en"],
+                  HEADINGS[step_id]["de"]):
+        if value not in result:
+            result.append(value)
+    return result
+
+
+def _existing_heading(sections, step_id, language):
+    for heading in _heading_candidates(step_id, language):
+        if heading in sections:
+            return heading
+    return ""
+
+
+def _section_body(sections, step_id, language):
+    heading = _existing_heading(sections, step_id, language)
+    return sections[heading] if heading else ""
+
+
+def _placeholder_text(language):
+    return PLACEHOLDER_DE if language == "de" else PLACEHOLDER
+
 
 def steps():
     """Kopien der Schritte, damit Aufrufer die Definition nicht verändern."""
@@ -189,13 +244,15 @@ def _sections(text):
     return result
 
 
-def _placeholder():
-    return "_" + PLACEHOLDER + "_"
+def _placeholder(language="en"):
+    return "_" + _placeholder_text(language) + "_"
 
 
 def _clean_value(body):
     stripped = (body or "").strip()
-    if stripped in ("", PLACEHOLDER, _placeholder()):
+    empty = ("", PLACEHOLDER, PLACEHOLDER_DE,
+             _placeholder("en"), _placeholder("de"))
+    if stripped in empty:
         return ""
     return stripped
 
@@ -204,9 +261,9 @@ def _is_filled(body):
     return _clean_value(body) != ""
 
 
-def _set_section(text, heading, value):
+def _set_section(text, heading, value, language="en"):
     """Ersetzt oder ergänzt genau einen Abschnitt; alles andere bleibt erhalten."""
-    body = (value or "").strip() or _placeholder()
+    body = (value or "").strip() or _placeholder(language)
     pattern = re.compile(r"(?m)^##[ \t]+" + re.escape(heading) + r"[ \t]*$")
     match = pattern.search(text)
     if match:
@@ -225,32 +282,58 @@ def _set_section(text, heading, value):
     return base + "## " + heading + "\n\n" + body + "\n"
 
 
-def _new_spec(name, answers):
-    parts = [
-        "# " + name + " — Produktspezifikation",
-        "",
-        GUIDE_MARK,
-        "Status: Entwurf aus dem Projektassistenten. Offene Abschnitte sind mit "
-        "„Noch offen“ markiert.",
-        "Sprache: Deutsch",
-    ]
+def _new_spec(name, answers, language="en"):
+    placeholder = _placeholder(language)
+    if language == "de":
+        parts = [
+            "# " + name + " — Produktspezifikation",
+            "",
+            GUIDE_MARK,
+            "Status: Entwurf aus dem Projektassistenten. Offene Abschnitte sind mit "
+            "„Noch offen“ markiert.",
+            "Sprache: Deutsch",
+        ]
+    else:
+        parts = [
+            "# " + name + " — Product specification",
+            "",
+            GUIDE_MARK,
+            "Status: Draft from the project assistant. Open sections are marked "
+            "“Open”.",
+            "Language: English",
+        ]
     for entry in STEPS:
         value = (answers.get(entry["id"]) or "").strip()
-        parts += ["", "## " + entry["heading"], "", value or _placeholder()]
+        parts += ["", "## " + _heading(entry["id"], language), "",
+                  value or placeholder]
     return "\n".join(parts).rstrip("\n") + "\n"
 
 
-def _readme(name, ziel):
-    beschreibung = (ziel or "").strip() or "Kurzbeschreibung im Projektassistenten ergänzen."
+def _readme(name, ziel, language="en"):
+    if language == "de":
+        beschreibung = ((ziel or "").strip()
+                        or "Kurzbeschreibung im Projektassistenten ergänzen.")
+        return (
+            "# "
+            + name
+            + "\n\n"
+            + beschreibung
+            + "\n\n"
+            + "## Grundlagen\n\n"
+            + "- `SPEC.md` – fachliche Wahrheit\n"
+            + "- `AGENTS.md` – Regeln für Agenten\n"
+        )
+    beschreibung = ((ziel or "").strip()
+                    or "Add a short description in the project assistant.")
     return (
         "# "
         + name
         + "\n\n"
         + beschreibung
         + "\n\n"
-        + "## Grundlagen\n\n"
-        + "- `SPEC.md` – fachliche Wahrheit\n"
-        + "- `AGENTS.md` – Regeln für Agenten\n"
+        + "## Basics\n\n"
+        + "- `SPEC.md` – domain source of truth\n"
+        + "- `AGENTS.md` – rules for agents\n"
     )
 
 
@@ -295,7 +378,7 @@ def _commit_created_documents(project, documents):
         vibe_git.git_run(project, "reset", "--quiet", "--", *docs)
 
 
-def _ensure_files(project, name, answers, templates_dir):
+def _ensure_files(project, name, answers, templates_dir, language="en"):
     created, kept, without_template = [], [], []
     project_type = _project_type(project)
     for entry in FILES:
@@ -313,7 +396,7 @@ def _ensure_files(project, name, answers, templates_dir):
             if source and os.path.isfile(source):
                 content = _read(source).replace("{{NAME}}", name)
             else:
-                content = _readme(name, answers.get("ziel", ""))
+                content = _readme(name, answers.get("ziel", ""), language)
         else:
             source = _template_source(templates_dir, project_type, rel)
             if not source or not os.path.isfile(source):
@@ -343,9 +426,10 @@ def _drafts(project):
     return out
 
 
-def state(project, name=None):
+def state(project, name=None, language=None):
     """Zustandsansicht des Assistenten: Abschnitte, Pflichtdateien, Entwürfe."""
     project = _project(project)
+    language = _ui_language(language)
     name = name or os.path.basename(project)
     spec = _safe_path(project, "SPEC.md")
     exists = os.path.exists(spec)
@@ -356,7 +440,7 @@ def state(project, name=None):
     out_steps, open_ids = [], []
     filled = total = 0
     for entry in STEPS:
-        body = sections.get(entry["heading"], "")
+        body = _section_body(sections, entry["id"], language)
         if not exists:
             status = "fehlt"
         elif _is_filled(body):
@@ -375,7 +459,7 @@ def state(project, name=None):
                 "title": entry["title"],
                 "question": entry["question"],
                 "help": entry["help"],
-                "heading": entry["heading"],
+                "heading": _heading(entry["id"], language),
                 "required": entry["required"],
                 "status": status,
                 "value": _clean_value(body),
@@ -448,13 +532,19 @@ def _validate_replace(replace):
     return result
 
 
-def apply(project, answers, replace=(), name=None, templates_dir=None):
+def apply(project, answers, replace=(), name=None, templates_dir=None,
+          language=None):
     """Schreibt freigegebene Antworten in SPEC.md und ergänzt Pflichtdateien.
 
     Vorhandene Abschnitte werden nur ersetzt, wenn ``replace`` sie nennt
     oder der Inhalt unverändert ist; die Rückgabe beschreibt jede Änderung.
+    Die Abschnittsüberschriften und Gerüsttexte folgen der globalen UI-Sprache
+    (``language`` oder ``ui.json``, Standard ``en``). Legacy-Dateien mit den
+    englischen Überschriften bleiben lesbar und werden ohne Dubletten
+    aktualisiert.
     """
     project = _project(project)
+    language = _ui_language(language)
     name = name or os.path.basename(project)
     answers = _validate_answers(answers)
     replace = _validate_replace(replace)
@@ -466,7 +556,7 @@ def apply(project, answers, replace=(), name=None, templates_dir=None):
     written, kept = [], []
 
     if not existed:
-        new_text = _new_spec(name, answers)
+        new_text = _new_spec(name, answers, language)
         written = [entry["id"] for entry in STEPS if (answers.get(entry["id"]) or "").strip()]
     else:
         new_text = text
@@ -477,20 +567,24 @@ def apply(project, answers, replace=(), name=None, templates_dir=None):
             if not value:
                 # Eine leere Antwort löscht nie vorhandenen Inhalt.
                 continue
-            current = _clean_value(sections.get(entry["heading"], ""))
+            existing = _existing_heading(sections, entry["id"], language)
+            current = _clean_value(sections.get(existing, ""))
             if current and entry["id"] not in replace and value != current:
                 kept.append(entry["id"])
                 continue
             if value == current:
                 continue
-            new_text = _set_section(new_text, entry["heading"], value)
+            heading = existing or _heading(entry["id"], language)
+            new_text = _set_section(new_text, heading, value, language)
             written.append(entry["id"])
 
     spec_written = new_text != text
     if spec_written:
         _atomic_write(spec, new_text)
 
-    created, files_kept, without_template = _ensure_files(project, name, answers, templates_dir)
+    created, files_kept, without_template = _ensure_files(
+        project, name, answers, templates_dir, language
+    )
     if not existed and os.path.exists(spec):
         created.insert(0, "SPEC.md")
     _commit_created_documents(project, created)
@@ -512,7 +606,7 @@ def apply(project, answers, replace=(), name=None, templates_dir=None):
         "sections_kept": kept,
         "spec_written": spec_written,
         "message": message,
-        "state": state(project, name=name),
+        "state": state(project, name=name, language=language),
     }
 
 
@@ -820,7 +914,7 @@ def _shift_inner_headings(body):
     return "\n".join(out)
 
 
-def draft_apply(project, step_id, name=None, templates_dir=None):
+def draft_apply(project, step_id, name=None, templates_dir=None, language=None):
     """Übernimmt einen fertigen Entwurf in SPEC.md und entfernt die Datei."""
     project = _project(project)
     name = name or os.path.basename(project)
@@ -832,7 +926,8 @@ def draft_apply(project, step_id, name=None, templates_dir=None):
     if not body:
         raise ValueError("Entwurf für Schritt '" + entry["title"] + "' ist leer.")
     result = apply(
-        project, {step_id: body}, replace=[step_id], name=name, templates_dir=templates_dir
+        project, {step_id: body}, replace=[step_id], name=name,
+        templates_dir=templates_dir, language=language
     )
     os.unlink(target)
     return result

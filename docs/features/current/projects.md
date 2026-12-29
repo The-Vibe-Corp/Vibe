@@ -138,6 +138,18 @@ newly created documents are staged, pre-existing files and other dirty files
 stay untouched, and a missing repository or failed commit does not fail the
 assistant. Drafts are only applied on an explicit action.
 
+Generated `SPEC.md` headings, boilerplate, placeholder, and the fallback
+`README.md` follow the effective global UI language (there is no per-project
+language). German UI writes eight German headings (`Produktziel`,
+`Zielgruppe und Nutzung`, `Funktionsumfang`, `Nicht im Umfang`,
+`Zielumgebung`, `Qualität und Abnahme`, `Festgelegte Entscheidungen`,
+`Offene Fragen`) with German boilerplate and README; English UI keeps the
+eight existing English headings with English boilerplate and README. Existing
+legacy `SPEC.md` files with English headings remain readable and fillable in
+both languages without duplicating sections, and generated German headings are
+read and updated in German mode. After `POST /api/language`, the next guide
+save uses the new language (`GH-459`).
+
 In the assistant tab (*Beschreibung*), optional steps (`entscheidungen`,
 `offene_fragen`) are marked `(optional)` in the heading and step overview and
 carry `data-nv-guide-step-optional`; required steps have no suffix. The

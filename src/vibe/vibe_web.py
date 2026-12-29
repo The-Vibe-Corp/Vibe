@@ -1220,6 +1220,31 @@ _ANSWER_OPTION_EN = {
 }
 
 
+def resolve_request_language(accept_language=None):
+    """Effektive UI-Sprache für einen frischen Zustand verhandeln (GH-459).
+
+    Eine gespeicherte Sprache in ui.json (in UI_DATA geladen) gewinnt immer.
+    Fehlt sie, wählt der ``Accept-Language``-Header eine unterstützte Sprache
+    und dieser Initialwert wird in ui.json gespeichert, damit Seiten-Meta,
+    ``/api/language`` und Backend-Diagnosen dieselbe Sprache verwenden.
+    Ohne unterstützte Locale bleibt der englische Standard ohne Schreiben.
+    """
+    current = UI_DATA.get("language")
+    if current in vibe_ui_config.LANGUAGES:
+        return current
+    negotiated = vibe_ui_config.negotiate_language(accept_language)
+    if negotiated not in vibe_ui_config.LANGUAGES:
+        return vibe_ui_config.DEFAULT_LANGUAGE
+    try:
+        vibe_ui_config.save(
+            vibe_paths.current().state, {**UI_DATA, "language": negotiated}
+        )
+    except (vibe_ui_config.ConfigError, vibe_paths.ConfigError, OSError):
+        return vibe_ui_config.DEFAULT_LANGUAGE
+    UI_DATA["language"] = negotiated
+    return negotiated
+
+
 def language_data():
     """Globale Sprache aus UI_DATA als Ansichtsobjekt (AP21 v2).
 
@@ -2078,6 +2103,7 @@ class H(BaseHTTPRequestHandler):
 
     # ---------- Seiten, Health und statische Auslieferung ----------
     def _get_page(self, _q):
+        resolve_request_language(self.headers.get("Accept-Language"))
         return self._send(200, page(), "text/html")
 
     def _get_health(self, _q):
@@ -2088,7 +2114,10 @@ class H(BaseHTTPRequestHandler):
         return self._security_view()
 
     def _get_language(self, _q):
-        # AP21 v2: globale Sprache (auth wie die uebrigen APIs).
+        # AP21 v2/GH-459: globale Sprache (auth wie die uebrigen APIs);
+        # bei frischem Zustand wird die Browser-Locale als Initialwert
+        # verhandelt und gespeichert.
+        resolve_request_language(self.headers.get("Accept-Language"))
         return self._send(200, {"ok": True, **language_data()})
 
     def _get_demo(self, _q):
