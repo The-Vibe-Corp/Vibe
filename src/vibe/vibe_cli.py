@@ -70,6 +70,7 @@ from vibe.vibe_cli_run import (
     render_started,
     render_watch,
     runner_inner,
+    validate_instruction,
     validate_resume_ids,
 )
 from vibe.vibe_cli_usage import (
@@ -740,6 +741,7 @@ def cmd_run(
     resume_package=None,
     resume_worktree=None,
     resume_branch=None,
+    instruction=None,
 ):
     vibe_paths.current()
     out = out or sys.stdout
@@ -749,6 +751,7 @@ def cmd_run(
     # geprüft, damit sie nie als zusätzliches Kommando ausgewertet wird.
     try:
         validate_resume_ids(continue_session, resume_package)
+        instruction = validate_instruction(instruction)
     except ValueError as error:
         sys.exit(str(error))
     if not _run_preflight(name, p, agent, keep_changes, out):
@@ -807,6 +810,7 @@ def cmd_run(
         resume_package,
         resume_worktree,
         resume_branch,
+        instruction=instruction or None,
     )
     rc, output = run(
         tmux_argv(

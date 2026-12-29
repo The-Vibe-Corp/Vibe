@@ -14,6 +14,7 @@ import secrets
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import types
@@ -55,11 +56,13 @@ from vibe import (
     vibe_setup_vibe_agent,
     vibe_storage,
     vibe_teams,
+    vibe_tickets,
     vibe_tmux,
     vibe_ui_config,
     vibe_verify_ai,
     vibe_verify_scripts,
 )
+from vibe.vibe_cli_run import validate_instruction
 
 # Statische Dateien liegen weiterhin im Nachbarordner ``bin/web``:
 # im Quellbaum ``<repo>/bin/web``, installiert ``<install>/bin/web``.
@@ -899,7 +902,7 @@ def steer_project(name, text, session=None):
     return True, f"Zusatzanweisung an {label} übermittelt."
 
 
-def start_continue(name):
+def start_continue(name, instruction=None):
     """AP14: Startet den Lauf erneut und setzt die erfasste Session fort.
 
     Fortsetzen ist nur bei gestopptem Lauf und nur mit einer in der
@@ -934,7 +937,11 @@ def start_continue(name):
     if entry and str(entry.get("package_id") or "").strip():
         resume_package = str(entry["package_id"]).strip()
     return vibe_services.capture(
-        vibe.cmd_run, name, continue_session=session, resume_package=resume_package or None
+        vibe.cmd_run,
+        name,
+        continue_session=session,
+        resume_package=resume_package or None,
+        instruction=instruction or None,
     )
 
 
@@ -976,6 +983,186 @@ def sessions_packages(project):
             }
         )
     return packages
+
+
+CONTINUE_ACTIVE_MESSAGE = (
+    "Fortsetzen ist nur bei gestopptem Lauf möglich; für dieses Projekt läuft bereits ein Lauf."
+)
+CONTINUE_PI_MESSAGE = (
+    "Fortsetzen ist bei Pi nicht möglich: Pi läuft im Print-Modus "
+    "(--no-session) ohne fortsetzbare Session; es wurde nichts gestartet."
+)
+CONTINUE_NO_PACKAGE_MESSAGE = "Kein offenes Arbeitspaket bereit; es wurde nichts gestartet."
+
+
+def _continue_ticket_records(project):
+    """Liest den Ticketspeicher; ein fehlender/kaputter Speicher gilt als leer."""
+    try:
+        return vibe_tickets.load(project)
+    except (OSError, ValueError):
+        return []
+
+
+def _continue_recorded_package(entry, records, session=""):
+    """Gespeicherte Paketkennung einer Session aus Register oder Ticketspeicher."""
+    pid = str((entry or {}).get("package_id") or "").strip()
+    if pid:
+        return pid
+    if session:
+        for record in records:
+            if session in vibe_tickets.sessions_of(record):
+                found = str(record.get("id") or "").strip()
+                if found:
+                    return found
+    return ""
+
+
+def _continue_package_view(project, package_id, records=None):
+    """Anzeigeobjekt ``{"id","title"}`` einer gespeicherten Paketkennung."""
+    pid = str(package_id or "").strip()
+    if not pid:
+        return None
+    if records is None:
+        records = _continue_ticket_records(project)
+    record = vibe_tickets.find(records, pid)
+    title = str(record.get("title") or "") if record else ""
+    return {"id": pid, "title": title}
+
+
+def _continue_target_package(project, prefer="", cache=None):
+    """Nächstes bereites Paket ohne Schreibzugriff auf den Projektzustand.
+
+    ``select_package`` schreibt normalerweise ``.vibe/tmp/next-package.json``;
+    die Vorschau lenkt das in ein temporäres Verzeichnis um.
+    """
+    key = str(prefer or "")
+    if cache is not None and key in cache:
+        cached = cache[key]
+        return dict(cached) if cached else None
+    selected = None
+    try:
+        with tempfile.TemporaryDirectory(prefix="vibe-continue-preview-") as tmp:
+            selected = vibe_packages.select_package(
+                project,
+                prefer=key,
+                state_path=os.path.join(tmp, "next-package.json"),
+            )
+    except (OSError, ValueError):
+        selected = None
+    view = None
+    if selected:
+        view = {
+            "id": str(selected.get("id") or ""),
+            "title": str(selected.get("title") or ""),
+        }
+    if cache is not None:
+        cache[key] = dict(view) if view else None
+    return view
+
+
+def _continue_selected_harness():
+    """Aktuelle Harness-Auswahl; Lesefehler fallen wie in start_continue zurück."""
+    try:
+        return vibe_harness.read_selection(vibe_paths.current().state)
+    except vibe_harness.HarnessError:
+        return "opencode"
+
+
+def _continue_plan(
+    project, recorded_package, requested_session, selected_harness, cache=None, records=None
+):
+    """Ermittelt Modus, Zielpaket und effektive Session aus derselben Auswahl."""
+    target = _continue_target_package(project, prefer=recorded_package, cache=cache)
+    if target is None:
+        return "none", None, ""
+    if not recorded_package or target["id"] == recorded_package:
+        return "resume", target, requested_session
+    if records is None:
+        records = _continue_ticket_records(project)
+    stored = ""
+    try:
+        stored = str(vibe_tickets.resume_session(project, target["id"]) or "")
+    except (OSError, ValueError):
+        stored = ""
+    if stored and selected_harness != "pi":
+        return "resume", target, stored
+    return "new", target, ""
+
+
+def continue_preview(name, session=None):
+    """Vorschau auf einen Fortsetzen-Start ohne jede Nebenwirkung.
+
+    Prüft dieselben Ablehnungsgründe wie ``POST /api/sessions`` (continue)
+    bzw. ``POST /api/continue``, ermittelt Zielpaket und Modus mit derselben
+    Paketauswahl wie der Läufer und startet nichts.
+    """
+    result = {
+        "ok": False,
+        "mode": "none",
+        "session": "",
+        "package": None,
+        "session_package": None,
+        "message": "",
+    }
+    if vibe_demo.is_demo_project(name):
+        result["message"] = vibe_demo.AGENT_MESSAGE
+        return result
+    project = vibe._real(vibe.ppath(name))  # pylint: disable=protected-access
+    records = _continue_ticket_records(project)
+    runtime = vibe_paths.current().runtime
+    registry = vibe_runs.SessionRegistry(runtime)
+    requested_in = str(session or "").strip()
+    if requested_in:
+        entry = registry.get(requested_in)
+        if not entry or os.path.realpath(str(entry.get("project") or "")) != project:
+            result["message"] = (
+                f"Session '{requested_in}' ist für Projekt '{name}' nicht im Register."
+            )
+            return result
+        recorded = _continue_recorded_package(entry, records, requested_in)
+        result["session_package"] = _continue_package_view(project, recorded, records)
+        if run_is_active(name):
+            result["message"] = CONTINUE_ACTIVE_MESSAGE
+            return result
+        if not session_resume_supported():
+            result["message"] = CONTINUE_PI_MESSAGE
+            return result
+        requested = requested_in
+        selected = _continue_selected_harness()
+    else:
+        if run_is_active(name):
+            result["message"] = CONTINUE_ACTIVE_MESSAGE
+            return result
+        state = vibe_runs.load_subagent_state(vibe_runs.subagent_state_path(vibe.logpath(name)))
+        captured = str(state.get("session") or "").strip()
+        if not captured:
+            result["message"] = (
+                "Keine erfasste Session zum Fortsetzen: Der letzte Lauf hat "
+                "keine Session hinterlassen."
+            )
+            return result
+        entry = registry.get(captured)
+        if entry and os.path.realpath(str(entry.get("project") or "")) != project:
+            entry = None
+        recorded = _continue_recorded_package(entry, records, captured)
+        result["session_package"] = _continue_package_view(project, recorded, records)
+        selected = _continue_selected_harness()
+        if not vibe_harness.supports(selected, "continue"):
+            result["message"] = CONTINUE_PI_MESSAGE
+            return result
+        requested = captured
+    mode, target, effective = _continue_plan(
+        project, recorded, requested, selected, records=records
+    )
+    result["mode"] = mode
+    result["package"] = target
+    if mode == "none":
+        result["message"] = CONTINUE_NO_PACKAGE_MESSAGE
+        return result
+    result["ok"] = True
+    result["session"] = effective
+    result["message"] = ""
+    return result
 
 
 def reload_ui_data():
@@ -1530,6 +1717,7 @@ GET_ROUTES = {
     "/api/projects": Route("_get_projects"),
     "/api/run-state": Route("_get_run_state"),
     "/api/sessions": Route("_get_sessions"),
+    "/api/continue-preview": Route("_get_continue_preview"),
     "/api/subagents": Route("_get_subagents"),
     "/api/subagent-output": Route("_get_subagent_output"),
     "/api/project": Route("_get_project"),
@@ -2034,20 +2222,49 @@ class H(BaseHTTPRequestHandler):
         packages = sessions_packages(vibe.ppath(n))
         # Die flache Liste enthält auch Sitzungen ohne Paketzuordnung (unter
         # dem Session-Limit und den Filtern). Die Übersicht gruppiert sie
-        # nach ``package_id`` und zeigt zugeordnungsfreie separat; das
+        # nach ``package_id`` und zeigt zuordnungsfreie separat; das
         # ``packages``-Feld bleibt unverändert auf gespeicherte Zuordnungen
         # beschränkt.
+        project = vibe.ppath(n)
+        records = _continue_ticket_records(project)
+        cache = {}
+        resume_supported = session_resume_supported()
+        selected_harness = _continue_selected_harness() if resume_supported else ""
+        for entry in entries:
+            if not resume_supported:
+                entry["target_package"] = None
+                entry["resume_mode"] = "unavailable"
+                continue
+            recorded = _continue_recorded_package(entry, records, str(entry.get("session") or ""))
+            target = _continue_target_package(project, prefer=recorded, cache=cache)
+            entry["target_package"] = target
+            mode, _target, _effective = _continue_plan(
+                project,
+                recorded,
+                str(entry.get("session") or ""),
+                selected_harness,
+                cache=cache,
+                records=records,
+            )
+            entry["resume_mode"] = mode
         return self._send(
             200,
             {
                 "ok": True,
                 "running": run_is_active(n),
-                "resume_supported": session_resume_supported(),
+                "resume_supported": resume_supported,
                 "limit": int(effective),
                 "sessions": entries,
                 "packages": packages,
             },
         )
+
+    def _get_continue_preview(self, q):
+        name = q.get("name", [""])[0]
+        if not vibe_demo.is_demo_project(name):
+            known(name)
+        session = q.get("session", [""])[0] or None
+        return self._send(200, continue_preview(name, session))
 
     def _get_subagents(self, q):
         n = known(q["name"][0])
@@ -3495,6 +3712,10 @@ class H(BaseHTTPRequestHandler):
             )
         name = body.get("name", "")
         known(name)
+        try:
+            instruction = validate_instruction(body.get("instruction"))
+        except ValueError as error:
+            return False, str(error), {}
         # AP19: Genau die gewählte Session fortsetzen — nie eine
         # fremde oder während eines aktiven Laufs.
         session = str(body.get("session") or "")
@@ -3544,6 +3765,7 @@ class H(BaseHTTPRequestHandler):
                     resume_package=resume_package,
                     resume_worktree=resume_worktree,
                     resume_branch=resume_branch,
+                    instruction=instruction or None,
                 )
 
         return ok, msg, {}
@@ -3699,8 +3921,12 @@ class H(BaseHTTPRequestHandler):
         if vibe_demo.is_demo_project(name):
             return demo_refusal(vibe_demo.AGENT_MESSAGE)
         known(name)
+        try:
+            instruction = validate_instruction(body.get("instruction"))
+        except ValueError as error:
+            return False, str(error), {}
         # AP14: Letzten Lauf desselben Projekts fortsetzen.
-        ok, msg = start_continue(name)
+        ok, msg = start_continue(name, instruction=instruction or None)
         return ok, msg, {}
 
     def _post_pause(self, body):

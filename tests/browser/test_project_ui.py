@@ -5377,7 +5377,8 @@ class SessionGroupingUiTest(F34ProjectBrowserTest):
     def _grouped_payload(self):
         now = int(time.time())
 
-        def row(session, agent, package_id, state, age):
+        def row(session, agent, package_id, state, age,
+                resume_mode="resume", target_package=None):
             return {
                 "session": session,
                 "project": os.path.realpath(str(self.project)),
@@ -5392,11 +5393,17 @@ class SessionGroupingUiTest(F34ProjectBrowserTest):
                 "last_seen": now - age,
                 "state": state,
                 "state_label": state,
+                "resume_mode": resume_mode,
+                "target_package": target_package
+                or {"id": "F1", "title": "Erstes Paket"},
             }
 
         alpha = row(self.ALPHA, "alpha-agent", "F1", "running", 60)
         alpha2 = row(self.ALPHA2, "alpha-agent", "F1", "stopped", 120)
-        beta = row(self.BETA, "beta-agent", "F7", "running", 30)
+        # Beta gehört zu F7; sein Zielpaket ist F1 — die Beschriftung muss
+        # deshalb „Nächstes Paket starten“ lauten, nicht „Fortsetzen“.
+        beta = row(self.BETA, "beta-agent", "F7", "running", 30,
+                   resume_mode="new")
         return {
             "ok": True,
             "running": False,
@@ -5413,6 +5420,57 @@ class SessionGroupingUiTest(F34ProjectBrowserTest):
             ],
         }
 
+    def _stub_preview(self, mode="resume"):
+        """Vorschau-Attrappe: meldet das angefragte Paket F1 als Ziel."""
+        def handler(route):
+            from urllib.parse import parse_qs, urlparse
+
+            query = parse_qs(urlparse(route.request.url).query)
+            session = (query.get("session") or [""])[0]
+            payload = {
+                "ok": mode != "none",
+                "mode": mode,
+                "session": session if mode == "resume" else "",
+                "package": {"id": "F1", "title": "Erstes Paket"}
+                if mode != "none" else None,
+                "session_package": {"id": "F1", "title": "Erstes Paket"},
+                "message": "" if mode != "none"
+                else "Kein offenes Arbeitspaket zum Starten.",
+            }
+            route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps(payload, ensure_ascii=False))
+
+        self.page.route("**/api/continue-preview*", handler)
+
+    def _stub_sessions(self, payload):
+        self.page.route(
+            "**/api/sessions*",
+            lambda route: route.fulfill(
+                status=200, content_type="application/json",
+                body=json.dumps(payload, ensure_ascii=False)))
+
+    def _resume_button_for(self, session):
+        self.page.locator(
+            "div[data-nv-sessions] code.nv-session-id").first.wait_for(
+                state="visible", timeout=20000)
+        rows = self.page.locator("div[data-nv-sessions] div.nv-session-row")
+        for row in rows.all():
+            code = row.locator("code.nv-session-id")
+            if code.count() and code.first.get_attribute("title") == session:
+                return row.locator(
+                    "button[data-nv-action='session-resume']").first
+        self.fail(f"Keine Sitzungszeile für {session} gefunden")
+
+    def _dialog(self):
+        dialog = self.page.locator("[data-nv-resume-dialog]").first
+        dialog.wait_for(state="visible", timeout=20000)
+        return dialog
+
+    def _dialog_closed(self):
+        dialog = self.page.locator("[data-nv-resume-dialog]")
+        return dialog.count() == 0 or not dialog.first.is_visible()
+
     def test_sessions_grouped_by_package_with_full_id_tooltip(self):
         """Vorbedingung: /api/sessions liefert zwei Pakete mit drei Sitzungen.
 
@@ -5421,14 +5479,12 @@ class SessionGroupingUiTest(F34ProjectBrowserTest):
         stehen hinter dessen Titel und vor dem nächsten Pakettitel. Jede
         Session-ID erscheint als gekürztes ``code.nv-session-id`` mit
         vollständiger ID im ``title``; der Fortsetzen-Knopf bleibt je
-        Sitzung erhalten und sendet die volle ID.
+        Sitzung erhalten, öffnet zuerst den Bestätigungsdialog mit dem
+        Zielpaket und sendet nach Bestätigung die volle ID.
         """
         payload = self._grouped_payload()
-        self.page.route(
-            "**/api/sessions*",
-            lambda route: route.fulfill(
-                status=200, content_type="application/json",
-                body=json.dumps(payload, ensure_ascii=False)))
+        self._stub_sessions(payload)
+        self._stub_preview(mode="resume")
 
         self.open_overview()
         container = self.page.locator("div[data-nv-sessions]")
@@ -5470,19 +5526,191 @@ class SessionGroupingUiTest(F34ProjectBrowserTest):
         self.assertEqual(3, resumes.count(),
                          "Der Fortsetzen-Knopf fehlt für mindestens eine "
                          "Sitzung")
-        # Fortsetzen sendet weiterhin die *volle* ID, nicht die Kurzform.
+        # Der Klick startet nichts sofort: erst der Dialog mit Zielpaket
+        # und Session, dann sendet die Bestätigung die *volle* ID.
+        self.assertEqual([], self.posts_to("/api/sessions"))
         first_resume = resumes.first
         row = first_resume.locator(
             "xpath=ancestor::*[contains(@class, 'nv-session-row')][1]")
         expected_session = row.locator("code.nv-session-id").first.get_attribute(
             "title")
         first_resume.click()
+        dialog = self._dialog()
+        target = dialog.locator("[data-nv-resume-target]").first
+        target.wait_for(state="visible", timeout=20000)
+        self.assertIn("F1", target.inner_text())
+        self.assertIn("Erstes Paket", target.inner_text())
+        mode_line = dialog.locator("[data-nv-resume-mode]").first
+        self.assertIn(expected_session, mode_line.inner_text())
+        self.assertEqual(
+            [], self.posts_to("/api/sessions"),
+            "Der Dialog ist offen, darf aber noch keinen Start gesendet haben")
+        dialog.locator("button[data-nv-action='resume-confirm']").first.click()
         self.wait_until(
             lambda: any(
                 p.get("session") == expected_session
                 for p in self.posts_to("/api/sessions")),
-            message="Fortsetzen sendet nicht die vollständige Session-ID: "
+            message="Bestätigtes Fortsetzen sendet nicht die vollständige "
+                    "Session-ID: " + repr(self.posts_to("/api/sessions")))
+        self.assert_clean_page()
+
+    def test_session_resume_cancel_sends_no_post(self):
+        """Abbruch im Dialog schließt ihn ohne POST und ohne Seiteneffekte:
+        Die zuvor sichtbare Sitzungsliste bleibt unverändert."""
+        self.post_language("de")
+        self._stub_sessions(self._grouped_payload())
+        self._stub_preview(mode="resume")
+        self.open_overview()
+        button = self._resume_button_for(self.ALPHA)
+        button.click()
+        dialog = self._dialog()
+        dialog.locator("[data-nv-resume-instruction]").first.fill(
+            "Bitte nicht senden")
+        dialog.locator("button[data-nv-action='resume-cancel']").first.click()
+        self.wait_until(
+            lambda: self._dialog_closed(),
+            message="Der Bestätigungsdialog bleibt nach Abbruch sichtbar")
+        self.assertEqual(
+            [], self.posts_to("/api/sessions"),
+            "Abbruch hat einen Start-POST gesendet")
+        self.assertTrue(self._resume_button_for(self.ALPHA).is_visible())
+        self.assert_clean_page()
+
+    def test_session_resume_confirm_sends_trimmed_instruction(self):
+        """Bestätigung sendet denselben Endpunkt wie bisher, mit der
+        getrimmten optionalen Anweisung aus dem Dialogfeld."""
+        self.post_language("de")
+        self._stub_sessions(self._grouped_payload())
+        self._stub_preview(mode="resume")
+        self.open_overview()
+        self._resume_button_for(self.ALPHA).click()
+        dialog = self._dialog()
+        dialog.locator("[data-nv-resume-instruction]").first.fill(
+            "  Bitte zuerst die Tests prüfen  ")
+        dialog.locator("button[data-nv-action='resume-confirm']").first.click()
+        self.wait_until(
+            lambda: any(
+                p.get("session") == self.ALPHA
+                for p in self.posts_to("/api/sessions")),
+            message="Bestätigung hat keinen Start gesendet: "
                     + repr(self.posts_to("/api/sessions")))
+        payload = next(
+            p for p in self.posts_to("/api/sessions")
+            if p.get("session") == self.ALPHA)
+        self.assertEqual(PROJECT, payload.get("name"), payload)
+        self.assertEqual("continue", payload.get("action"), payload)
+        self.assertEqual(self.ALPHA, payload.get("session"), payload)
+        self.assertEqual(
+            "Bitte zuerst die Tests prüfen", payload.get("instruction"),
+            payload)
+        self.assert_clean_page()
+
+    def test_preview_refusal_disables_confirm_in_the_dialog(self):
+        """Meldet die Vorschau ok=false (kein offenes Paket), zeigt der
+        Dialog die Weigerung und deaktiviert Bestätigen; Abbrechen sendet
+        nichts."""
+        self.post_language("de")
+        self._stub_sessions(self._grouped_payload())
+        self._stub_preview(mode="none")
+        self.open_overview()
+        self._resume_button_for(self.ALPHA).click()
+        dialog = self._dialog()
+        message = dialog.locator("[data-nv-resume-message]").first
+        message.wait_for(state="visible", timeout=20000)
+        self.assertIn(
+            "Kein offenes Arbeitspaket", message.inner_text())
+        confirm = dialog.locator(
+            "button[data-nv-action='resume-confirm']").first
+        self.assertTrue(
+            confirm.is_disabled(),
+            "Bestätigen ist trotz verweigerter Vorschau aktiviert")
+        dialog.locator("button[data-nv-action='resume-cancel']").first.click()
+        self.wait_until(
+            lambda: self._dialog_closed(),
+            message="Der Dialog bleibt nach Abbruch sichtbar")
+        self.assertEqual([], self.posts_to("/api/sessions"))
+        self.assert_clean_page()
+
+    def test_resume_buttons_disabled_when_resume_not_supported_by_harness(self):
+        """``resume_supported`` ist falsch (gewählter Harness kann nicht
+        fortsetzen, z. B. Pi im Print-Modus): Auch Zeilen, die noch
+        resume/new melden, und eine Zeile mit Modus ``unavailable``
+        rendern eine deaktivierte Schaltfläche „Fortsetzen“, deren
+        Tooltip erklärt, dass Fortsetzen mit dem gewählten Harness nicht
+        möglich ist — kein aktiv beworbener Start."""
+        self.post_language("de")
+        payload = self._grouped_payload()
+        payload["resume_supported"] = False
+        by_session = {row["session"]: row for row in payload["sessions"]}
+        by_session[self.ALPHA2]["resume_mode"] = "unavailable"
+        by_session[self.ALPHA2]["target_package"] = None
+        self._stub_sessions(payload)
+        self.open_overview()
+        container = self.page.locator("div[data-nv-sessions]")
+        container.first.wait_for(state="visible", timeout=20000)
+
+        for session in (self.ALPHA, self.BETA, self.ALPHA2):
+            with self.subTest(session=session):
+                button = self._resume_button_for(session)
+                title = button.get_attribute("title") or ""
+                self.assertTrue(
+                    button.is_disabled(),
+                    f"Session {session}: Fortsetzen ist aktiviert, obwohl "
+                    f"resume_supported falsch ist (Beschriftung "
+                    f"{(button.inner_text() or '').strip()!r}, "
+                    f"Tooltip {title!r})")
+                self.assertEqual(
+                    "Fortsetzen", (button.inner_text() or "").strip(),
+                    f"Session {session}: deaktivierte Schaltfläche muss "
+                    "„Fortsetzen“ heißen")
+                self.assertRegex(
+                    title,
+                    re.compile(
+                        r"nicht möglich|kein fortsetzen|nicht fortsetzbar"
+                        r"|harness|print-modus", re.I),
+                    f"Session {session}: Tooltip erklärt die "
+                    f"Harness-Grenze nicht: {title!r}")
+        self.assert_clean_page()
+
+    def test_resume_button_labels_and_tooltips_match_the_mode(self):
+        """Beschriftung folgt dem Modus der Sitzungsdaten: resume heißt
+        „Sitzung fortsetzen“ mit Ziel und Session im Tooltip, new heißt
+        „Nächstes Paket starten“ mit dem Zielpaket, none ist deaktiviert
+        mit Hinweis auf kein offenes Paket."""
+        self.post_language("de")
+        payload = self._grouped_payload()
+        by_session = {row["session"]: row for row in payload["sessions"]}
+        by_session[self.ALPHA2]["resume_mode"] = "none"
+        by_session[self.ALPHA2]["target_package"] = None
+        self._stub_sessions(payload)
+        self.open_overview()
+        container = self.page.locator("div[data-nv-sessions]")
+        container.first.wait_for(state="visible", timeout=20000)
+
+        resume = self._resume_button_for(self.ALPHA)
+        self.assertEqual("Sitzung fortsetzen",
+                         (resume.inner_text() or "").strip())
+        title = resume.get_attribute("title") or ""
+        self.assertIn("F1", title, title)
+        self.assertIn("Erstes Paket", title, title)
+        self.assertIn(self.ALPHA, title, title)
+
+        new_package = self._resume_button_for(self.BETA)
+        self.assertEqual("Nächstes Paket starten",
+                         (new_package.inner_text() or "").strip())
+        title = new_package.get_attribute("title") or ""
+        self.assertIn("F1", title, title)
+        self.assertIn("Erstes Paket", title, title)
+
+        none_button = self._resume_button_for(self.ALPHA2)
+        self.assertTrue(
+            none_button.is_disabled(),
+            "Ohne offenes Zielpaket darf der Knopf nicht startbar sein")
+        self.assertRegex(
+            none_button.get_attribute("title") or "",
+            re.compile(r"kein offenes (arbeits)?paket", re.I),
+            "Der Tooltip nennt kein fehlendes offenes Paket: "
+            + repr(none_button.get_attribute("title")))
         self.assert_clean_page()
 
 

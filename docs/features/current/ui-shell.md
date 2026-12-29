@@ -403,7 +403,14 @@ without a static sidebar.
   tooltip containing the full ID (GH-99). Sessions without a package
   assignment appear after the assigned groups under *No package* / *Ohne
   Arbeitspaket*; the *No sessions available* message appears only when no
-  sessions exist at all.
+  sessions exist at all. Since `GH-450` the session resume button and the output
+  view resume controls open a confirmation dialog naming the target package and
+  whether the existing session continues or a new one starts, with an optional
+  follow-up instruction; the label/tooltip follow that mode (*Sitzung
+  fortsetzen* or *Nächstes Paket starten*), and cancelling has no side effects.
+  Unavailable rows (harness cannot resume, or no open package) render a
+  disabled *Fortsetzen* button with an explanatory tooltip instead of
+  advertising a start.
 - The overview state card names the last open entry from `PACKAGE_ORDER`
   followed by the standard order, falling back to the last non-done entry when
   no open entry exists. Its label follows the priority `queue` (`Ready` only

@@ -22,6 +22,7 @@ ist das Paket blockiert.
 
 from __future__ import annotations
 
+import base64
 import copy
 import hashlib
 import json
@@ -132,6 +133,7 @@ class RunConfig:
     base_model: str = ""
     base_model_args: tuple[str, ...] = ()
     continue_session: str = ""
+    instruction: str = ""
     resume_package: str = ""
     resume_worktree: str = ""
     state_dir: str = ""
@@ -240,6 +242,7 @@ class RunSummary:
     run_mode: str = ""
 
     continue_pending: str = ""
+    instruction_pending: str = ""
     stream_filter: list[str] = field(default_factory=lambda: ["cat"])
     server_args: list[str] = field(default_factory=lambda: ["--standalone"])
     baseline: str = ""
@@ -3294,6 +3297,29 @@ def _sanitize_resume_values():
     return continue_session, resume_package, resume_worktree
 
 
+INSTRUCTION_MAX_CHARS = 4000
+
+
+def _decode_instruction():
+    """Dekodiert die Anschluss-Anweisung sicher aus ``VIBE_INSTRUCTION_B64``.
+
+    Ungültiges Base64 oder ungültiges UTF-8 ergibt eine leere Anweisung;
+    zu lange Texte werden auf die Obergrenze gekürzt.
+    """
+    raw = os.environ.get("VIBE_INSTRUCTION_B64", "")
+    if not raw:
+        return ""
+    try:
+        decoded = base64.b64decode(raw.encode("ascii"), validate=True)
+        text = decoded.decode("utf-8")
+    except (ValueError, UnicodeError):
+        return ""
+    text = text.strip()
+    if len(text) > INSTRUCTION_MAX_CHARS:
+        text = text[:INSTRUCTION_MAX_CHARS]
+    return text
+
+
 def _read_harness_selection(config, state_dir):
     """Liest die Harness-Auswahl; None bedeutet Abbruch."""
     harness = "opencode"
@@ -3451,18 +3477,23 @@ def _resolve_hash_file(config):
     )
 
 
+def _abort_missing_install(config, detail):
+    tee(
+        config,
+        "ABBRUCH: %s fehlt. Installation aktualisieren (Setup --update)." % detail,
+    )
+    return None
+
+
 def _load_settings(argv, config):
     hash_file = _resolve_hash_file(config)
     if not os.path.isfile(config.packages_py):
-        tee(
-            config,
-            "ABBRUCH: %s fehlt. Installation aktualisieren (Setup --update)." % config.packages_py,
-        )
-        return None
+        return _abort_missing_install(config, config.packages_py)
     if (credentials := _validate_agent_and_model(config, argv)) is None:
         return None
     agent, model, model_args = credentials
     continue_session, resume_package, resume_worktree = _sanitize_resume_values()
+    instruction = _decode_instruction()
     state_dir = os.environ.get("VIBE_STATE") or config.install
     harness_selection = _read_harness_selection(config, state_dir)
     if harness_selection is None:
@@ -3470,12 +3501,7 @@ def _load_settings(argv, config):
     harness, harness_cli = harness_selection
     gates = _read_gate_values(config, state_dir)
     if harness == "pi" and not os.path.isfile(harness_cli):
-        tee(
-            config,
-            "ABBRUCH: Harness pi gewählt, aber %s fehlt. Installation "
-            "aktualisieren (Setup --update)." % harness_cli,
-        )
-        return None
+        return _abort_missing_install(config, "Harness pi gewählt, aber %s" % harness_cli)
     limits = _validate_limits(config, gates["gate_packages"], gates["gate_retries"])
     if limits is None:
         return None
@@ -3488,6 +3514,7 @@ def _load_settings(argv, config):
         "base_model": model,
         "base_model_args": tuple(model_args),
         "continue_session": continue_session,
+        "instruction": instruction,
         "resume_package": resume_package,
         "resume_worktree": resume_worktree,
         "state_dir": state_dir,
@@ -3974,8 +4001,10 @@ def _prepare_notes(config, state, summary):
     return PrepareStepResult(ok=True)
 
 
-def _prepare_prompt(config, state):
+def _prepare_prompt(config, state, instruction=None):
     """Baut den Agentenauftrag aus Ticket, Arbeitskopie und Abschlussregeln."""
+    if instruction is None:
+        instruction = config.instruction
 
     state.prompt = (
         "Arbeitspaket %s. Das Ticket liegt als maschinenlesbare Datei "
@@ -4017,6 +4046,8 @@ def _prepare_prompt(config, state):
             config.question_hint,
         )
     )
+    if instruction:
+        state.prompt += "\nAnschluss-Anweisung:\n" + instruction + "\n"
     return PrepareStepResult(ok=True)
 
 
@@ -4030,7 +4061,10 @@ def _package_prepare_phase(config, state, summary):
     if ok:
         ok = _prepare_notes(config, state, summary).ok
     if ok:
-        ok = _prepare_prompt(config, state).ok
+        instruction = summary.instruction_pending
+        ok = _prepare_prompt(config, state, instruction).ok
+        if ok and instruction:
+            summary.instruction_pending = ""
     return PrepareResult(
         action="proceed" if ok else "break",
         remote_mode=remote.remote_mode,
@@ -4171,6 +4205,38 @@ def _package_run_attempts(config, state, summary):
     )
 
 
+def _verify_outcome(
+    config,
+    state,
+    summary,
+    status,
+    test_rc,
+    test_output,
+    gate_rc,
+    gate_output,
+    tampered_file,
+    barrier_note,
+):
+    """Baut das Ergebnis der Paketprüfung aus den Phase-Zwischenständen."""
+    return VerifyResult(
+        status=status,
+        package_ok=state.package_ok,
+        test_rc=test_rc,
+        test_output=test_output,
+        gate_rc=gate_rc,
+        gate_output=gate_output,
+        tampered_file=tampered_file,
+        finding=state.repair_finding,
+        details=state.repair_details,
+        repair_rounds=state.repair_rounds,
+        repair_error=state.repair_error,
+        repair_rc=state.repair_rc,
+        barrier_note=barrier_note,
+        stop=summary.stop,
+        block_reason=summary.block_reason,
+    )
+
+
 def _package_verify_phase(config, state, summary):
     """Führt Pakettests, Abschlussschranke und Reparaturrunden aus."""
 
@@ -4179,22 +4245,17 @@ def _package_verify_phase(config, state, summary):
     test_output = gate_output = tampered_file = barrier_note = ""
 
     def result(status):
-        return VerifyResult(
-            status=status,
-            package_ok=state.package_ok,
-            test_rc=test_rc,
-            test_output=test_output,
-            gate_rc=gate_rc,
-            gate_output=gate_output,
-            tampered_file=tampered_file,
-            finding=state.repair_finding,
-            details=state.repair_details,
-            repair_rounds=state.repair_rounds,
-            repair_error=state.repair_error,
-            repair_rc=state.repair_rc,
-            barrier_note=barrier_note,
-            stop=summary.stop,
-            block_reason=summary.block_reason,
+        return _verify_outcome(
+            config,
+            state,
+            summary,
+            status,
+            test_rc,
+            test_output,
+            gate_rc,
+            gate_output,
+            tampered_file,
+            barrier_note,
         )
 
     while True:
@@ -4750,7 +4811,10 @@ def _main(argv):
         if loaded is None:
             return 2
         config = loaded
-        summary = RunSummary(continue_pending=config.continue_session)
+        summary = RunSummary(
+            continue_pending=config.continue_session,
+            instruction_pending=config.instruction,
+        )
         environment = _setup_environment(config, summary)
         if environment is None:
             return 2

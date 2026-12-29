@@ -79,6 +79,34 @@ A run executes a work package through the selected harness in tmux and is record
   ignored and cannot change run behaviour (GH-99).
 - `vibe sessions resume <project> --session <id> | --last | --aborted` starts a
   run with the recorded harness session after validating the ID (`AP19`, `F25`).
+- Every dashboard *resume* action (overview session card, output view session
+  row, output *continue* control, and the work-board ticket resume) opens a
+  confirmation dialog before any run-start POST (`GH-450`). The dialog names
+  the exact target work package (ID and title), states whether the existing
+  session is continued (naming it) or a new session is started, shows the
+  refusal message when no run would start, and offers an optional follow-up
+  instruction. Cancelling closes the dialog without side effects. The button
+  label and tooltip follow the actual mode: *Sitzung fortsetzen* when the
+  existing session continues, *Nächstes Paket starten* when the next ready
+  package starts in a new session, and disabled when no package is open. When
+  the selected harness cannot resume, session rows render a disabled
+  *Fortsetzen* button explaining that limitation.
+- `GET /api/continue-preview?name=<project>[&session=<id>]` computes that
+  mode, target package, effective session, and refusal message without side
+  effects (it never writes project state or starts a run). The output *continue*
+  control previews without `session` because its POST to `/api/continue`
+  resumes the captured session from project state; session rows pass `session`
+  to match `POST /api/sessions` (`action: "continue"`). `GET /api/sessions`
+  entries carry `resume_mode` and `target_package` derived from the same
+  selection using the currently selected harness; when `resume_supported` is
+  false every entry reports `resume_mode: "unavailable"` and
+  `target_package: null`.
+- `POST /api/sessions` (`action: "continue"`) and `POST /api/continue` accept
+  an optional `instruction` (trimmed, empty omitted, at most 4000 characters).
+  It is passed to the run safely as base64 `VIBE_INSTRUCTION_B64` and appended
+  exactly once to the prompt of the first package started by that run, labelled
+  as *Anschluss-Anweisung*. Runs without an instruction keep an unchanged
+  prompt; later packages in the same run do not repeat it.
 - A run without an explicit resume request reuses the stored session of its
   work package when one exists (`vibe sessions for-package`). A new session is
   created only when no stored session can be continued or a restart was
