@@ -987,6 +987,9 @@ NV.views.setup = function setup(context, token) {
   var projectGuide = null;
   var projectGuideBusy = false;
   var projectGuideError = '';
+  /* GH-455: Schluessel des zuletzt automatisch wiederhergestellten
+     Serververmerks; verhindert wiederholtes Laden bei jedem Rendern. */
+  var projectGuideRestoreKey = '';
   /* Erstes Arbeitspaket. */
   var packageBusy = false;
   /* GH-297: Übergangskarten. ``guides`` hält die Serverkarten je Id; der
@@ -4510,6 +4513,30 @@ NV.views.setup = function setup(context, token) {
         'data-nv-project-guide': ''}, parts));
   }
 
+  function projectGuideTrackedKey(tracked) {
+    if (!tracked || typeof tracked !== 'object') return '';
+    return String(tracked.name || '') + '|' + String(tracked.updated || '');
+  }
+
+  function hasProjectName(name) {
+    return projects.some(function (row) {
+      return String((row && row.name) || '') === name;
+    });
+  }
+
+  function maybeRestoreProjectGuide() {
+    if (projectGuide || projectGuideBusy) return;
+    var tracked = state && state.project_guide;
+    if (!tracked || typeof tracked !== 'object') return;
+    if (String(tracked.state || '') !== 'open') return;
+    var name = String(tracked.name || '');
+    if (!name || !hasProjectName(name)) return;
+    var key = projectGuideTrackedKey(tracked);
+    if (projectGuideRestoreKey === key) return;
+    projectGuideRestoreKey = key;
+    loadProjectGuide(name);
+  }
+
   async function loadProjectGuide(name) {
     projectGuideBusy = true;
     projectGuideError = '';
@@ -4580,11 +4607,40 @@ NV.views.setup = function setup(context, token) {
     }
   }
 
-  function skipProjectGuide() {
+  async function skipProjectGuide() {
     if (projectGuideBusy || NV.stale(token)) return;
-    projectGuide = null;
+    var name = projectGuide && projectGuide.name
+      ? String(projectGuide.name) : '';
+    projectGuideBusy = true;
     projectGuideError = '';
     if (selected === 'finish') renderFinishPanel();
+    try {
+      if (name) {
+        var answer = await api('/api/setup',
+          {action: 'project_guide', name: name, state: 'skipped'});
+        if (NV.stale(token)) return;
+        if (answer && answer.ok === false) {
+          projectGuideError = tr('Die Aktion ist fehlgeschlagen: {{message}}',
+            {message: nvSetupErrorMessage(answer, null, null, {})});
+          return;
+        }
+        if (answer && Array.isArray(answer.steps)) state = answer;
+      }
+      projectGuide = null;
+    } catch (error) {
+      if (NV.stale(token) || (error && error.status === 403)) return;
+      projectGuideError = tr('Die Aktion ist fehlgeschlagen: {{message}}',
+        {message: nvSetupErrorMessage(null, error, null, {})});
+    } finally {
+      projectGuideBusy = false;
+      if (!NV.stale(token)) {
+        if (!projectGuide) {
+          if (selected === 'finish') renderFinishPanel();
+          await syncOnce();
+        }
+        if (selected === 'finish') renderFinishPanel();
+      }
+    }
   }
 
   function renderProjectFormCard() {
@@ -4736,6 +4792,19 @@ NV.views.setup = function setup(context, token) {
         projectNameDraft = '';
         projectNameTouched = false;
         projectFolderDraft = '';
+        /* GH-455: Offenen Leitfaden serverseitig merken, damit ein Neuladen
+           denselben Leitfaden im Abschlussschritt wiederherstellen kann. */
+        try {
+          var tracked = await api('/api/setup',
+            {action: 'project_guide', name: value, state: 'open'});
+          if (NV.stale(token)) return;
+          if (tracked && tracked.ok !== false && tracked.project_guide) {
+            projectGuideRestoreKey = projectGuideTrackedKey(
+              tracked.project_guide);
+          }
+        } catch (error) {
+          if (NV.stale(token)) return;
+        }
         await syncOnce();
         await loadMeta();
         /* GH-317: Erst nach dem Neuladen der Projektliste setzen; syncOnce()/
@@ -5101,6 +5170,7 @@ NV.views.setup = function setup(context, token) {
       return;
     }
     ensureSelectedProject();
+    maybeRestoreProjectGuide();
     var entry = stepEntry('finish');
     var project = finishOptionButton('project', 'Erstes Projekt');
     var workpackage = finishOptionButton('package', 'Erstes Arbeitspaket');

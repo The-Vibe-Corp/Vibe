@@ -257,6 +257,7 @@ Living documentation: [Dashboard UI shell](current/ui-shell.md)
 - [GH-417.md](GH-417.md) — optional project-guide steps marked and counted; agent draft model note
 - [GH-418.md](GH-418.md) — header labels, distinct settings names, context-specific save labels, modal background inertness, gates help
 - [GH-420.md](GH-420.md) — provider and model reachability checks: connected and usable no longer imply a working model
+- [GH-455.md](GH-455.md) — open project guide survives reload until saved or skipped
 
 ### Cross-cutting and internal work
 

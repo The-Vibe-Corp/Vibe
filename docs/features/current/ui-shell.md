@@ -217,7 +217,12 @@ without a static sidebar.
   and is used whenever no other option is chosen; selecting a root sends its
   path as `folder` to `POST /api/new` and creates the project there. If the
   root list cannot be loaded, the field is omitted and the server default
-  applies (`GH-378`).
+  applies (`GH-378`). After a successful creation the setup assistant records
+  the project's guide as `open` (`POST /api/setup` with
+  `action:"project_guide"`); a page reload restores the guide in the Finish
+  step for that project (via `GET /api/guide?name=`) until it is saved or
+  skipped. Starting the project guide never retries in a loop, and a missing
+  project falls back to the first-project form (`GH-455`).
 - The Finish step contains one *Demo ansehen*/*View demo* button with a visible
   explanation paragraph. It creates or opens the read-only demo project and
   immediately starts the six-station demo tour, so no extra press on *Tour
@@ -240,7 +245,11 @@ without a static sidebar.
 - Progress is stored server-side in `<data>/setup.json` through
   `vibe_storage.write_text` (atomic replace, mode `0600`, embedded SHA-256
   checksum). It contains only `done`/`skipped` states, timestamps, the `seen`
-  flag, and the detected OpenCode version - never credentials.
+  flag, the detected OpenCode version, transition-card states, and the
+  optional `project_guide` marker (`name`, `state` in `open`/`saved`/
+  `skipped`, `updated`) - never credentials. The schema stays 2; old files
+  without the marker load as `null`, other writes preserve it, a full `reset`
+  clears it, and a step `reset` keeps it (`GH-455`).
 - The Home view shows a progress card (`Einrichtung: n von 6 Schritten
   erledigt`) with clickable step chips and the `Weiter einrichten` button; the
   existing dismiss control stays local (`nv-guide-dismissed`). Only the very
@@ -250,10 +259,14 @@ without a static sidebar.
   the Home view. The step rail is a `tablist` with roving `tabindex`,
   Arrow/Home/End keys, and a visible focus; the layout works at 390 px without
   horizontal page scrolling in German and English.
-- API: `GET /api/setup` returns the recalculated state; `POST /api/setup`
-  accepts `skip`, `reset`, `sync`, and `seen`. Both routes require the
-  dashboard token; unknown steps/actions answer 400 and a checksum conflict
-  409.
+- API: `GET /api/setup` returns the recalculated state including
+  `project_guide`; `POST /api/setup` accepts `skip`, `reset`, `sync`, `seen`,
+  and `project_guide` (with `name` and `state` in `open`/`saved`/`skipped`).
+  Both routes require the dashboard token; unknown steps/actions and invalid
+  guide values answer 400 and a checksum conflict 409. A successful
+  `POST /api/guide` save with `action:"save"` marks a matching open guide
+  marker `saved` best effort; skips mark it `skipped` without calling
+  `/api/guide` (`GH-455`).
 
 ## Demo project and guided tour
 
