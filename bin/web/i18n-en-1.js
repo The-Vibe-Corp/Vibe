@@ -491,7 +491,7 @@ export const en1 = {
 "Agentenläufe, Dashboard und opencode-Server.": "Agent runs, dashboard and opencode server.",
 "Pi benötigt Node.js 22.19 oder neuer. Offizielle Anleitung: https://pi.dev/docs/latest": "Pi requires Node.js 22.19 or newer. Official guide: https://pi.dev/docs/latest",
 "OpenCode wurde nicht gefunden (PATH prüfen oder installieren).": "OpenCode was not found (check PATH or install it).",
-"Python-Paket cryptography (Schlüsseltresor)": "Python package cryptography (key vault)",
+"Python-Paket cryptography (GitHub-Token-Verschlüsselung)": "Python package cryptography (GitHub token encryption)",
 "Dashboard-Port": "Dashboard port",
 "Harness-Auswahl": "Harness selection",
 "Modellkatalog belegt": "Model catalog verified",

@@ -2268,16 +2268,22 @@ def doctor_entries():
             tool_hints[tool],
             install(tool_packages[tool]),
         )
-    # Der Schlüsseltresor verschlüsselt neue GitHub-Token mit AES-256-GCM aus
-    # dem Python-Paket cryptography. Fehlt es, ist es keine stille Lücke,
+    # ``cryptography`` verschlüsselt nur neue GitHub-Token (AES-256-GCM).
+    # Der Tresorschlüssel selbst nutzt vibe_keys' eigenes AES-GCM und bleibt
+    # ohne das Python-Paket nutzbar. Fehlt es, ist es keine stille Lücke,
     # sondern eine sichtbare Pflichtzeile mit Abhilfe.
     add(
         "cryptography",
         "required",
-        "Python-Paket cryptography (Schlüsseltresor)",
+        "Python-Paket cryptography (GitHub-Token-Verschlüsselung)",
         {"package": "cryptography"},
         vibe_github.AESGCM is not None,
-        "Neue GitHub-Token können nicht verschlüsselt werden: das Python-Paket 'cryptography' fehlt",
+        (
+            "Neue GitHub-Token können nicht verschlüsselt werden: das "
+            "Python-Paket 'cryptography' fehlt. Der Tresorschlüssel "
+            "funktioniert unabhängig davon weiter; cryptography wird nur "
+            "für neue GitHub-Token benötigt."
+        ),
         vibe_distro.pip_install_command("cryptography"),
     )
     # Der konfigurierte Dashboard-Port ist nur dann ein Problem, wenn ein
@@ -2335,17 +2341,28 @@ def doctor_entries():
         if selected == "pi" and shutil.which("node") is None:
             node_ok = False
             hint = "Node.js 22.19 oder neuer installieren: " + info["official"]
-        package = info.get("npm_package")
-        if package:
-            prefix = None
+        probe = None
+        if selected == "opencode":
+            probe = vibe_harness.probe("opencode", binary=resolved_binary or None)
             if not installed:
-                try:
-                    prefix = vibe_harness.user_npm_prefix()
-                except Exception:  # pylint: disable=broad-exception-caught
-                    prefix = None
-            remediation = "npm install -g " + str(package)
+                hint = str(probe.get("message") or "") or info["hint"]
+        package = info.get("npm_package")
+
+        def npm_remediation(pkg):
+            prefix = None
+            try:
+                prefix = vibe_harness.user_npm_prefix()
+            except Exception:  # pylint: disable=broad-exception-caught
+                prefix = None
+            command = "npm install -g " + str(pkg)
             if prefix:
-                remediation += " --prefix " + str(prefix)
+                command += " --prefix " + str(prefix)
+            return command
+
+        if package:
+            remediation = "npm install -g " + str(package)
+            if not installed:
+                remediation = npm_remediation(package)
         else:
             remediation = install([info["binary"]])
         add(
@@ -2365,31 +2382,36 @@ def doctor_entries():
         if selected == "opencode":
             # Die installierte Version dient nur der Diagnose; vibe verlangt
             # keine Zielversion. Eine unbekannte Version ist kein Fehler.
-            probe = vibe_harness.probe("opencode", binary=resolved_binary or None)
-            if probe["status"] == "ready":
-                version = str(probe.get("version") or "")
-                version_label = "opencode-Version " + (version or "unbekannt")
-                version_ok = True
-                version_hint = ""
-            elif probe.get("installed"):
-                version = ""
-                version_label = "opencode installiert"
-                version_ok = True
-                version_hint = ""
-            else:
-                version = ""
-                version_label = "opencode installiert"
-                version_ok = False
-                version_hint = str(probe.get("message") or "")
-            add(
-                "opencode_version",
-                "required",
-                version_label,
-                {"harness": "opencode", "version": version, "status": probe["status"]},
-                version_ok,
-                version_hint,
-                "npm install -g " + str(info.get("npm_package") or info["binary"]),
-            )
+            # Fehlt das Binary, trägt die Harness-Zeile bereits die einzige
+            # Installationsabhilfe; keine doppelte Fehlerzeile ergänzen.
+            if installed:
+                if probe["status"] == "ready":
+                    version = str(probe.get("version") or "")
+                    version_label = "opencode-Version " + (version or "unbekannt")
+                    version_ok = True
+                    version_hint = ""
+                elif probe.get("installed"):
+                    version = ""
+                    version_label = "opencode installiert"
+                    version_ok = True
+                    version_hint = ""
+                else:
+                    version = ""
+                    version_label = "opencode installiert"
+                    version_ok = False
+                    version_hint = str(probe.get("message") or "")
+                version_remediation = ""
+                if not version_ok:
+                    version_remediation = npm_remediation(info.get("npm_package") or info["binary"])
+                add(
+                    "opencode_version",
+                    "required",
+                    version_label,
+                    {"harness": "opencode", "version": version, "status": probe["status"]},
+                    version_ok,
+                    version_hint,
+                    version_remediation,
+                )
         else:
             probe = vibe_harness.probe(selected, binary=resolved_binary or None)
             version = str(probe.get("version") or "")

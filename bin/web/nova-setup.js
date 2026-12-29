@@ -199,7 +199,7 @@ var NV_DOCTOR_LABELS_DE = {git: 'git',
   python3: 'python3',
   curl: 'curl',
   flock: 'flock',
-  cryptography: 'Python-Paket cryptography (Schlüsseltresor)',
+  cryptography: 'Python-Paket cryptography (GitHub-Token-Verschlüsselung)',
   port: 'Dashboard-Port {{port}}',
   harness_selection: 'Harness-Auswahl',
   harness: '{{binary}} installiert',
@@ -217,7 +217,7 @@ var NV_DOCTOR_LABELS_EN = {git: 'git',
   python3: 'python3',
   curl: 'curl',
   flock: 'flock',
-  cryptography: 'cryptography Python package (key vault)',
+  cryptography: 'Python package cryptography (GitHub token encryption)',
   port: 'Dashboard port {{port}}',
   harness_selection: 'Harness selection',
   harness: '{{binary}} installed',
@@ -508,13 +508,20 @@ function nvDoctorRow(row) {
     if (link) nodes.push(link);
     var command = String((row && (row.remediation || row.command || row.fix)) || '').trim();
     if (command) {
+      var rowCategory = String((row && row.category) || '').toLowerCase();
+      var userLocal = rowCategory === 'user'
+        || /--user\b|--prefix\b/.test(command)
+        || (/(^|\s)(pip|pip3|npm)(\s|$)/.test(command)
+          && !/(^|\s)sudo(\s|$)/.test(command));
+      var heading = userLocal
+        ? tr('Benutzerlokal installieren (ohne Administratorrechte)')
+        : tr('Systempaket installieren');
       var guide = el('div', {class: 'nv-opencode-guide nv-systemcheck-fix',
         'data-nv-doctor-fix': key},
-        el('p', {class: 'nv-opencode-guide-title'},
-          tr('Systempaket installieren')),
+        el('p', {class: 'nv-opencode-guide-title'}, heading),
         el('p', {}, group === 'required'
           ? tr('Führe diesen Befehl im Terminal aus und prüfe danach erneut.')
-          : tr('Installiere das fehlende Systempaket mit dem Befehl für deine Distribution.')),
+          : tr('Installiere das fehlende Werkzeug mit dem Befehl für deine Umgebung.')),
         nvCommandBlock(command));
       nodes.push(guide);
     }
@@ -1189,31 +1196,49 @@ NV.views.setup = function setup(context, token) {
         String(action.label)));
     }
     var commands = Array.isArray(action.commands) ? action.commands : [];
+    var categories = action.categories && typeof action.categories === 'object'
+      ? action.categories : {};
+    var groups = {system: [], user: []};
     commands.forEach(function (entry) {
       var record = entry && typeof entry === 'object' ? entry : {};
       var command = String(record.command || '').trim();
       var label = String(record.label || '');
       var note = String(record.note || '').trim();
+      var category = String(record.category || 'system').toLowerCase();
+      if (category !== 'user') category = 'system';
+      var recordNodes = [];
       if (command) {
         var block = nvCommandBlock(command);
         if (block) {
           var copy = block.querySelector('[data-nv-copy]');
           if (copy) copy.setAttribute('data-nv-guide-copy', '');
-          nodes.push(el('div', {class: 'nv-guide-command',
+          recordNodes.push(el('div', {class: 'nv-guide-command',
             'data-nv-guide-command': String(record.key || '')},
             label ? el('p', {class: 'nv-guide-command-label'}, label) : null,
             block));
         }
       } else if (record.container) {
-        nodes.push(el('p', {class: 'nv-guide-command-note'},
+        recordNodes.push(el('p', {class: 'nv-guide-command-note'},
           label || tr('Auf diesem System läuft die Installation im Container.')));
       }
       /* Der Hinweis je Befehl ist optional; ältere Payloads ohne ``note``
          rendern unverändert. */
       if (note) {
-        nodes.push(el('p', {class: 'nv-guide-command-note',
+        recordNodes.push(el('p', {class: 'nv-guide-command-note',
           'data-nv-guide-note': ''}, note));
       }
+      groups[category] = groups[category].concat(recordNodes);
+    });
+    ['system', 'user'].forEach(function (category) {
+      if (!groups[category].length) return;
+      var fallback = category === 'user'
+        ? 'Benutzerlokale Werkzeuge (ohne Administratorrechte)'
+        : 'Systempakete (Administratorrechte)';
+      var heading = categories[category] ? String(categories[category]) : tr(fallback);
+      nodes.push(el('div', {class: 'nv-guide-command-group',
+        'data-nv-guide-category': category},
+        el('h3', {class: 'nv-guide-command-group-title'}, heading),
+        groups[category]));
     });
     if (action.privilege_note) {
       nodes.push(el('p', {class: 'nv-guide-privilege'},

@@ -703,5 +703,10 @@ export const en2 = {
 "Build-Werkzeuge gespeichert": "Build tools saved",
 "Keine Prüfbefehle in .vibe/project.env: VERIFY_PACKAGE oder VERIFY_FULL muss einen echten Prüfbefehl enthalten (TODO ersetzen).": "No verification commands in .vibe/project.env: VERIFY_PACKAGE or VERIFY_FULL must contain a real verification command (replace TODO).",
 "Keine Prüfbefehle in .vibe/project.env": "No verification commands in .vibe/project.env",
-"Sandbox ist aus (SANDBOX=off). Der Befehl läuft ohne bubblewrap.": "The sandbox is off (SANDBOX=off). The command runs without bubblewrap."
+"Sandbox ist aus (SANDBOX=off). Der Befehl läuft ohne bubblewrap.": "The sandbox is off (SANDBOX=off). The command runs without bubblewrap.",
+"Neue GitHub-Token können nicht verschlüsselt werden: das Python-Paket 'cryptography' fehlt. Der Tresorschlüssel funktioniert unabhängig davon weiter; cryptography wird nur für neue GitHub-Token benötigt.": "New GitHub tokens cannot be encrypted: the Python package 'cryptography' is missing. The vault key continues to work independently; cryptography is only needed for new GitHub tokens.",
+"Benutzerlokal installieren (ohne Administratorrechte)": "Install user-local (without administrator rights)",
+"Systempakete (Administratorrechte)": "System packages (administrator rights)",
+"Benutzerlokale Werkzeuge (ohne Administratorrechte)": "User-local tools (without administrator rights)",
+"Installiere das fehlende Werkzeug mit dem Befehl für deine Umgebung.": "Install the missing tool with the command for your environment."
 };

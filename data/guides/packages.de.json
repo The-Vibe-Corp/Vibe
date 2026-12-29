@@ -3,7 +3,7 @@
   "id": "packages",
   "lang": "de",
   "stand": "2026-12-11",
-  "title": "Systempakete mit Administratorrechten installieren",
+  "title": "Fehlende Pakete und Werkzeuge installieren",
   "why": "Vibe darf aus dem Browser keine Administratorrechte erhöhen. Deshalb zeigt dir die Karte den passenden Befehl, den du selbst im Terminal ausführst.",
   "duration": "etwa 5 Minuten",
   "steps": [
@@ -17,7 +17,7 @@
     },
     {
       "title": "Befehl ausführen",
-      "text": "Führe den Befehl im Terminal aus. Dieser Befehl braucht Administratorrechte. Gib dein Passwort ein, wenn danach gefragt wird."
+      "text": "Führe den Befehl im Terminal aus. Systempakete brauchen Administratorrechte; gib dein Passwort ein, wenn danach gefragt wird. Benutzerlokale Werkzeuge brauchen keine Administratorrechte."
     },
     {
       "title": "Zurückkehren und erneut prüfen",
@@ -26,7 +26,11 @@
   ],
   "action": {
     "kind": "command",
-    "label": "Befehl anzeigen"
+    "label": "Befehl anzeigen",
+    "categories": {
+      "system": "Systempakete (Administratorrechte)",
+      "user": "Benutzerlokale Werkzeuge (ohne Administratorrechte)"
+    }
   },
   "success": "Der Doctor bestätigt, dass die benötigten Pakete vorhanden sind.",
   "return": {
@@ -39,7 +43,7 @@
     },
     {
       "title": "Keine Administratorrechte",
-      "text": "Führe den Befehl in einem Terminal mit den nötigen Rechten aus. Vibe führt ihn nie selbst aus."
+      "text": "Führe Befehle für Systempakete in einem Terminal mit den nötigen Rechten aus; benutzerlokale Werkzeuge brauchen keine Administratorrechte. Vibe führt sie nie selbst aus."
     },
     {
       "title": "Unveränderliches System",

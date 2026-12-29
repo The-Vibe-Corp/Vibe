@@ -437,6 +437,7 @@ def package_commands(missing_keys, platform=None, doctor_entries=None, sudo=None
         else:
             command = _doctor_field(doctor_entry, "remediation")
             note = "" if command else notes["check_row"]
+        category = "system" if (key in _PACKAGE_MAP or _needs_admin(command)) else "user"
         entries.append(
             {
                 "key": key,
@@ -445,9 +446,57 @@ def package_commands(missing_keys, platform=None, doctor_entries=None, sudo=None
                 "container": container,
                 "label": label,
                 "note": note or "",
+                "category": category,
             }
         )
-    return entries
+    return _dedupe_install_commands(entries)
+
+
+def _npm_install_family(command):
+    """Groups ``npm install -g <pkg> [--prefix <dir>]`` commands.
+
+    Returns ``(family, prefixed)`` or ``None`` when the command is not a
+    global npm tool install. The prefix is not part of the family so one
+    prefixed and one unprefixed remediation collapse into one record.
+    """
+    if not isinstance(command, str) or not command.strip():
+        return None
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return None
+    if len(tokens) < 4 or tokens[:3] != ["npm", "install", "-g"]:
+        return None
+    prefixed = "--prefix" in tokens[3:]
+    if prefixed:
+        index = tokens.index("--prefix", 3)
+        base = tokens[:index]
+    else:
+        base = tokens
+    return " ".join(base), prefixed
+
+
+def _dedupe_install_commands(entries):
+    """Keeps one record per npm tool install, preferring a prefixed variant."""
+    result = []
+    families = {}
+    for entry in entries:
+        family = _npm_install_family(entry.get("command"))
+        if family is None:
+            result.append(entry)
+            continue
+        base, prefixed = family
+        if base not in families:
+            families[base] = len(result)
+            result.append(entry)
+            continue
+        index = families[base]
+        existing = result[index]
+        existing_family = _npm_install_family(existing.get("command"))
+        existing_prefixed = bool(existing_family and existing_family[1])
+        if prefixed and not existing_prefixed:
+            result[index] = entry
+    return result
 
 
 def _needs_admin(command):

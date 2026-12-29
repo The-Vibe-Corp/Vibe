@@ -3711,6 +3711,17 @@ html[data-animations="on"] .nv-chat-panel {
   align-self: flex-start;
   max-width: 100%;
 }
+.nv-guide-command-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-1);
+  min-width: 0;
+}
+.nv-guide-command-group-title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
 .nv-guide-command {
   display: flex;
   flex-direction: column;
