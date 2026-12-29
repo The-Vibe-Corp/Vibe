@@ -18,8 +18,8 @@ Nutzerkonfiguration laufen. ``deps`` darf folgende Schlüssel überschreiben:
 
 ``probe(name, state_dir)``, ``models_state()``, ``auth_list()``,
 ``vault_key()``, ``vault_entries()``, ``vault_selected()``, ``which(name)``,
-``harness_selection()``, ``selected_model()``, ``install(name, version=None)``,
-``install_local(name, version=None)``, ``run_command(argv, timeout)``,
+``harness_selection()``, ``selected_model()``, ``install(name)``,
+``install_local(name)``, ``run_command(argv, timeout)``,
 ``apply_model(model, names)``,
 ``add_entry(name, provider, secret)``, ``select_entry(name)``,
 ``key_sync(state_dir, harness)`` und ``provider_catalog()``.
@@ -67,7 +67,6 @@ CHECK_RESULTS = ("ok", "failed", "unchecked")
 MODEL_RE = re.compile(r"^model:[ \t]*(\S+)", re.M)
 AUTH_COMMAND = ("auth", "list", "--standalone", "--format", "json")
 TEST_PROMPT = "Reply with OK."
-TESTED_OPENCODE_VERSION = "2.1.4"
 SECRET_FIELD_RE = re.compile(r'(?i)("(?:key|secret|token|api[_-]?key|apikey)"\s*:\s*")[^"]*(")')
 SECRET_PREFIX_RE = re.compile(r"\bsk-[A-Za-z0-9._-]{8,}\b")
 SECRET_LONG_RE = re.compile(r"\b[A-Za-z0-9+/=_-]{32,}\b")
@@ -114,8 +113,8 @@ STATE_CODES = {
 STATE_MESSAGES = {
     "A": "OpenCode ist nicht installiert.",
     "B": "OpenCode antwortet nicht. Vibe arbeitet deshalb nicht damit.",
-    "C": "Diese OpenCode-Version ist neuer als die getestete. "
-    "Vibe nutzt das nächstpassende Profil.",
+    "C": "OpenCode meldet eine nur angenommene Version. Vibe nutzt sie mit "
+    "Hinweis; Weiter bleibt erlaubt.",
     "D": "Noch kein Modellanbieter verbunden.",
     "E": "Wähle ein Modell.",
     "F": "OpenCode ist bereit.",
@@ -592,11 +591,10 @@ def _resolve_deps(paths, overrides=None):
     deps.setdefault("probe", vibe_harness.probe)
     deps.setdefault("npm_prefix", lambda: vibe_harness.user_npm_prefix())
 
-    def _install_default(name, version=None):
-        options = {"npm_prefix": _call(deps["npm_prefix"])}
-        if version is not None:
-            options["version"] = version
-        return vibe_harness.install(name, **options)
+    def _install_default(name):
+        return vibe_harness.install(
+            name, npm_prefix=_call(deps["npm_prefix"])
+        )
 
     deps.setdefault("install", _install_default)
     deps.setdefault("install_local", vibe_harness.install_local)
@@ -1204,25 +1202,6 @@ def _models_view(models_state, connected, provider_checks=None, model_checks=Non
     return rows
 
 
-def _local_install_view(deps):
-    """Meldet, ob das gefundene OpenCode-Binary unter ``<HOME>/.local/bin`` liegt."""
-    try:
-        found = vibe_harness.binary_path(
-            HARNESS_ID,
-            which=lambda binary: _call(deps["which"], binary),
-        )
-    except Exception:  # pylint: disable=broad-exception-caught
-        return False
-    if not found:
-        return False
-    local_bin = os.path.abspath(str(vibe_harness.user_local_prefix() / "bin"))
-    candidate = os.path.abspath(str(found))
-    try:
-        return os.path.commonpath([local_bin, candidate]) == local_bin
-    except ValueError:
-        return False
-
-
 def _install_view(deps, probe):
     """Installationsstatus und -befehl als Argumentliste."""
     try:
@@ -1442,13 +1421,9 @@ def state(paths=None, deps=None):
     opencode = {
         "installed": probe["installed"],
         "version": probe["version"],
-        "tested_version": TESTED_OPENCODE_VERSION,
-        "version_tested": bool(probe["version"])
-        and probe["version"] == TESTED_OPENCODE_VERSION,
         "status": probe["status"],
         "message": probe["message"],
         "assumed": probe["assumed"],
-        "local_install": _local_install_view(resolved_deps),
     }
     if letter == "X":
         message = harness["error"]
@@ -1580,26 +1555,9 @@ def _require_install_access(body, resolved_deps):
     _require_npm(resolved_deps)
 
 
-def _requested_version(body):
-    """Liest und validiert das optionale Feld ``version`` der Installationsaktionen."""
-    if "version" not in body or body.get("version") is None:
-        return None
-    try:
-        return vibe_harness.validate_version(body.get("version"))
-    except ValueError as error:
-        raise SetupOpenCodeError(
-            400,
-            "invalid_version",
-            "Die angeforderte OpenCode-Version ist ungültig.",
-        ) from error
-
-
-def _run_install(name, paths, resolved_deps, installer, version=None):
+def _run_install(name, paths, resolved_deps, installer):
     """Führt eine Installation aus; nur Exit 0 gilt als Erfolg."""
-    if version is not None:
-        result = _call(installer, HARNESS_ID, version=version)
-    else:
-        result = _call(installer, HARNESS_ID)
+    result = _call(installer, HARNESS_ID)
     if not isinstance(result, dict):
         result = {}
     code = result.get("code")
@@ -1628,22 +1586,19 @@ def _run_install(name, paths, resolved_deps, installer, version=None):
 
 def _action_install(paths, resolved_deps, body):
     _require_install_access(body, resolved_deps)
-    version = _requested_version(body)
     return _run_install(
-        "install", paths, resolved_deps, resolved_deps["install"], version=version
+        "install", paths, resolved_deps, resolved_deps["install"]
     )
 
 
 def _action_install_local(paths, resolved_deps, body):
     """Nutzerlokale Installation ohne Systemrechte (``--prefix ~/.local``)."""
     _require_install_access(body, resolved_deps)
-    version = _requested_version(body)
     return _run_install(
         "install_local",
         paths,
         resolved_deps,
         resolved_deps["install_local"],
-        version=version,
     )
 
 

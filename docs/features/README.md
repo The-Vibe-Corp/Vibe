@@ -260,6 +260,7 @@ Living documentation: [Dashboard UI shell](current/ui-shell.md)
 - [GH-420.md](GH-420.md) — provider and model reachability checks: connected and usable no longer imply a working model
 - [GH-453.md](GH-453.md) — preselect development folder and warn when the Vibe workspace is selected
 - [GH-455.md](GH-455.md) — open project guide survives reload until saved or skipped
+- [GH-457.md](GH-457.md) — OpenCode install unpinned to latest; no tested-version notice or action
 
 ### Cross-cutting and internal work
 

@@ -20,16 +20,18 @@ npm install -g @opencode/cli --prefix ~/.local
 This places the `opencode` command in `~/.local/bin`. The installer detects the
 read-only prefix and prints the prefixed command (it installs dependencies only
 with `--install-deps` or the interactive prompt); the setup assistant installs
-user-locally with its consent dialog. If the global npm install fails for lack
-of write permissions (for example on `/usr/local`), the setup assistant shows
-the cause and original message and offers the user-local install as an
-"Install locally" button. After a fresh user-local install, the setup assistant
-prepends `~/.local/bin` to the `PATH` of that dashboard process, so agent runs
-and the private OpenCode server started by it find the command; the installer
-does the same for the rest of the setup run. `vibe doctor` resolves
-`~/.local/bin` even without a `PATH` entry. The prepend is process-local: add
-`~/.local/bin` to `PATH` in your shell profile for CLI invocations such as
-`vibe run` in a new terminal, or after a dashboard restart.
+the latest `@opencode/cli` without a version pin, user-locally with its consent
+dialog. While npm runs, the setup assistant notes the expected duration of
+1–3 minutes. If the global npm install fails for lack of write permissions
+(for example on `/usr/local`), the setup assistant shows the cause and original
+message and offers the user-local install as an "Install locally" button.
+After a fresh user-local install, the setup assistant prepends `~/.local/bin`
+to the `PATH` of that dashboard process, so agent runs and the private OpenCode
+server started by it find the command; the installer does the same for the rest
+of the setup run. `vibe doctor` resolves `~/.local/bin` even without a `PATH`
+entry. The prepend is process-local: add `~/.local/bin` to `PATH` in your shell
+profile for CLI invocations such as `vibe run` in a new terminal, or after a
+dashboard restart.
 
 Alternatively, install the system package provided by your distribution. Check the installed version:
 
@@ -46,7 +48,7 @@ npm uninstall -g opencode-ai
 npm install -g @opencode/cli
 ```
 
-Vibe probes the version at startup and in `vibe doctor`. Without a readable version Vibe does not start OpenCode, does not list models, and does not run writing MCP actions. Upstream documentation is available at <https://opencode.ai/docs/>.
+Vibe probes the version at startup and in `vibe doctor` for diagnostics. Any readable version is used; Vibe does not compare it against a tested or pinned version and shows no deviation warning. Without a readable version Vibe does not start OpenCode, does not list models, and does not run writing MCP actions. Upstream documentation is available at <https://opencode.ai/docs/>.
 
 ## Connect a provider
 

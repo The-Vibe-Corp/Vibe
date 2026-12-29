@@ -38,37 +38,12 @@ WEB = REPO / "bin" / "vibe-web.py"
 # Abschlussschritt.
 STEP_IDS = ("systemcheck", "opencode", "vibe_agent", "security", "workspace",
             "finish")
-# Die Standard-Attrappe meldet die geprüfte Version, damit die übrigen
-# Fälle ihr bisheriges (grünes) Verhalten behalten. Abweichende und
-# unbekannte Versionen setzen die Fälle über ``VIBE_FAKE_OPENCODE_VERSION_FILE``.
+# Die Standard-Attrappe meldet eine beliebige Version; jede installierte
+# Version gilt als ok (es gibt keine geprüfte oder gepinnte Version mehr).
+# Abweichende und unbekannte Versionen setzen die Fälle über
+# ``VIBE_FAKE_OPENCODE_VERSION_FILE``.
 FAKE_VERSION = "2.1.4"
-TESTED_VERSION = "2.1.4"
-UNTESTED_VERSION = "2.6.0"
-UNTESTED_HINT_DE = "ungeprüfte Version (geprüft: 2.1.4)"
-# Erklärtext zur ungeprüften Version (DE/EN): je ein Muster für „nicht
-# gegen diese Vibe-Version getestet“, „kann funktionieren, aber nicht
-# garantiert“ und die Empfehlung zur getesteten Version. Die Muster sind
-# bewusst Wortlaut-tolerante Teilbedingungen, keine exakten Sätze.
-UNTESTED_NOT_TESTED_DE = (
-    r"(?i)nicht gegen (?:diese|die) Vibe-Version getestet"
-    r"|nicht gegen Vibe getestet")
-UNTESTED_MAY_WORK_DE = (
-    r"(?i)kann funktionieren[^.]{0,80}nicht garantiert"
-    r"|funktionieren, aber nicht garantiert")
-UNTESTED_RECOMMEND_DE = (
-    r"(?i)(?:getestete|geprüfte) Version[^.]{0,100}(?:verwenden|nutzen|empfohlen)"
-    r"|wenn Probleme[^.]{0,80}(?:getestete|geprüfte) Version"
-    r"|Probleme[^.]{0,60}(?:getestete|geprüfte) Version[^.]{0,60}(?:verwenden|nutzen)")
-UNTESTED_NOT_TESTED_EN = (
-    r"(?i)not tested against (?:this|the) Vibe version"
-    r"|not tested with this Vibe version")
-UNTESTED_MAY_WORK_EN = (
-    r"(?i)may work[^.]{0,80}not guaranteed"
-    r"|works?[^.]{0,40}not guaranteed")
-UNTESTED_RECOMMEND_EN = (
-    r"(?i)use the tested version[^.]{0,80}(?:if|when)"
-    r"|tested version[^.]{0,80}(?:recommended|if you run into|if problems)"
-    r"|recommend[^.]{0,60}tested version")
+ARBITRARY_VERSION = "2.6.0"
 # Dauerhinweis während der npm-Installation (nur im Busy-Zustand sichtbar).
 INSTALL_DURATION_DE_RE = r"(?i)1\s*[–-]\s*3\s*Minuten"
 INSTALL_DURATION_EN_RE = r"(?i)1\s*[–-]\s*3\s*minutes"
@@ -230,17 +205,6 @@ fi
 if [ -n "${VIBE_FAKE_NPM_DELAY:-}" ] && [ -f "$VIBE_FAKE_NPM_DELAY" ]; then
   sleep "$(cat "$VIBE_FAKE_NPM_DELAY")"
 fi
-# Eine gepinnte Spezifikation (@opencode/cli@<version>) meldet der Attrappe
-# die Version, damit die Probe nach der Installation diese Version sieht.
-for arg in "$@"; do
-  case "$arg" in
-    *@opencode/cli@*)
-      if [ -n "${VIBE_FAKE_OPENCODE_VERSION_FILE:-}" ]; then
-        printf '%s\\n' "${arg##*@}" > "$VIBE_FAKE_OPENCODE_VERSION_FILE"
-      fi
-      ;;
-  esac
-done
 if [ -n "${VIBE_FAKE_NPM_FAIL:-}" ] && [ -f "$VIBE_FAKE_NPM_FAIL" ]; then
   for arg in "$@"; do
     if [ "$arg" = "--prefix" ]; then
@@ -330,13 +294,6 @@ class SetupUIBase(unittest.TestCase):
         "button:has-text('local')",
         "button:has-text('Local')",
         "button:has-text('.local')",
-    )
-    # Aktion „getestete Version installieren“ (nur bei abweichender
-    # installierter Version sichtbar; die Beschriftung nennt die Version).
-    INSTALL_TESTED = (
-        "[data-nv-opencode-install-tested]",
-        "[role='tabpanel'] button:has-text('Getestete Version installieren')",
-        "[role='tabpanel'] button:has-text('Install tested version')",
     )
 
     @classmethod
@@ -1510,21 +1467,47 @@ class OpencodeStepUITest(SetupUIBase):
         self.assertNotIn(secret, self.panel_text())
         self.assert_no_page_errors()
 
-    def test_deviating_version_shows_untested_hint_and_warn_without_blocking(self):
-        """Vorbedingung: Attrappe meldet 2.6.0 (!= geprüft 2.1.4), DE, verbunden.
+    def assert_no_tested_version_ui(self, text):
+        """Keine Versionsabweichungs-Anzeige und keine gepinnte Aktion.
 
-        Erwartung: Der OpenCode-Schritt zeigt sichtbar
-        „ungeprüfte Version (geprüft: 2.1.4)“ und die Version 2.6.0, der
-        Installiert-Punkt ist ``warn`` statt grün, und der Schritt bleibt
-        nutzbar: API-Zustand F wie bei der geprüften Version, Wechsel zum
-        nächsten Schritt möglich. Zusätzlich erklärt ein kurzer Text, was
-        „ungeprüft“ praktisch bedeutet (nicht gegen diese Vibe-Version
-        getestet, kann funktionieren, aber nicht garantiert) und empfiehlt
-        die getestete Version bei Problemen. Fehlerfall: 2.6.0 erscheint
-        grün als OK (der gemeldete Fehler), der Hinweis sperrt den Schritt
-        oder die Abweichung steht ohne Erklärung im Panel.
+        Geprüft wird das sichtbare Panel (kein „ungeprüfte Version“ /
+        „untested version“, keine „getestete Version installieren“-
+        Beschriftung) und das Fehlen des Legacy-Elements der früheren
+        Aktion. Fehlerfall: die entfallene Anzeige/Aktion ist zurück.
         """
-        self.version_file.write_text(UNTESTED_VERSION + "\n", encoding="utf-8")
+        self.assertNotIn("ungeprüfte Version", text)
+        self.assertNotIn("untested version", text.lower())
+        self.assertNotIn("Getestete Version installieren", text)
+        self.assertNotIn("Install tested version", text)
+        self.assertEqual(
+            0, self.page.locator(
+                "[data-nv-opencode-install-tested]").count(),
+            "Die Aktion „getestete Version installieren“ darf es "
+            "nicht geben")
+
+    def assert_no_tested_version_fields(self):
+        """Der API-Payload trägt keine Felder einer geprüften Version."""
+        state = self.opencode_state()
+        for field in ("tested_version", "version_tested", "local_install"):
+            self.assertNotIn(
+                field, state["opencode"],
+                "Feld %s darf es im Payload nicht geben: %s"
+                % (field, json.dumps(state["opencode"], ensure_ascii=False)))
+        return state
+
+    def test_any_version_is_installed_ok_without_a_version_hint(self):
+        """Vorbedingung: Attrappe meldet 2.6.0 (beliebige Version), DE,
+        verbunden.
+
+        Erwartung: Der OpenCode-Schritt zeigt die Version 2.6.0, der
+        Installiert-Punkt ist grün (``ok``) wie bei jeder anderen Version,
+        es gibt keinen Hinweis auf eine ungeprüfte/abweichende Version
+        und keine Aktion „getestete Version installieren“; API-Zustand F
+        und der nächste Schritt bleibt anwählbar. Fehlerfall: 2.6.0 wird
+        gelb (``warn``) als ungeprüft markiert oder mit einer gepinnten
+        Downgrade-Aktion beworben.
+        """
+        self.version_file.write_text(ARBITRARY_VERSION + "\n", encoding="utf-8")
         self.ready_marker.write_text("ready", encoding="utf-8")
         self.auth_marker.write_text("ready", encoding="utf-8")
         self.post_language("de")
@@ -1532,83 +1515,33 @@ class OpencodeStepUITest(SetupUIBase):
         self.select_step("opencode")
         self.wait_until(
             lambda: self.opencode_state().get("opencode", {}).get("version")
-            == UNTESTED_VERSION,
-            timeout=25, message="Die abweichende Version wurde nicht erkannt")
+            == ARBITRARY_VERSION,
+            timeout=25, message="Die Version 2.6.0 wurde nicht erkannt")
         self.wait_until(
-            lambda: self.panel_shows(UNTESTED_HINT_DE), timeout=20,
-            message="Der Hinweis zur ungeprüften Version fehlt")
-        self.wait_until(
-            lambda: self.installed_status_state() == "warn", timeout=15,
-            message="Der Installiert-Punkt ist bei abweichender Version "
-                    "nicht warn")
+            lambda: self.installed_status_state() == "ok", timeout=15,
+            message="Der Installiert-Punkt ist bei Version 2.6.0 "
+                    "nicht grün (ok)")
 
         text = self.panel_text()
-        self.assertIn(UNTESTED_VERSION, text)
-        self.assertIn(UNTESTED_HINT_DE, text)
-        self.assertRegex(text, UNTESTED_NOT_TESTED_DE)
-        self.assertRegex(text, UNTESTED_MAY_WORK_DE)
-        self.assertRegex(text, UNTESTED_RECOMMEND_DE)
-        self.assertEqual("warn", self.installed_status_state())
-        state = self.opencode_state()
+        self.assertIn(ARBITRARY_VERSION, text)
+        self.assert_no_tested_version_ui(text)
+        self.assertEqual("ok", self.installed_status_state())
+        state = self.assert_no_tested_version_fields()
         self.assertEqual("F", state["state"],
                          json.dumps(state, ensure_ascii=False))
-        self.assertEqual(UNTESTED_VERSION, state["opencode"]["version"])
-        self.assertEqual(TESTED_VERSION, state["opencode"]["tested_version"])
-        self.assertFalse(state["opencode"]["version_tested"])
+        self.assertEqual(ARBITRARY_VERSION, state["opencode"]["version"])
         # Kein Blockieren: der nächste Schritt bleibt anwählbar.
         self.select_step("vibe_agent")
         self.assert_no_page_errors()
 
-    def test_tested_version_shows_no_untested_hint_and_stays_ok(self):
-        """Vorbedingung: Attrappe meldet 2.1.4 (= geprüft), DE, verbunden.
-
-        Erwartung: kein Hinweis „ungeprüfte Version …“, die Version ist
-        sichtbar, der Installiert-Punkt bleibt grün (``ok``) und der
-        API-Zustand ist unverändert F. Fehlerfall: der Hinweis erscheint
-        auch bei der geprüften Version oder der Punkt wird gelb.
-        """
-        self.version_file.write_text(TESTED_VERSION + "\n", encoding="utf-8")
-        self.ready_marker.write_text("ready", encoding="utf-8")
-        self.auth_marker.write_text("ready", encoding="utf-8")
-        self.post_language("de")
-        self.open_setup()
-        self.select_step("opencode")
-        self.wait_until(
-            lambda: self.opencode_state().get("opencode", {}).get("version")
-            == TESTED_VERSION,
-            timeout=25, message="Die geprüfte Version wurde nicht erkannt")
-        self.wait_until(
-            lambda: self.installed_status_state() == "ok", timeout=15,
-            message="Der Installiert-Punkt ist bei geprüfter Version "
-                    "nicht grün")
-
-        text = self.panel_text()
-        self.assertIn(TESTED_VERSION, text)
-        self.assertNotIn(UNTESTED_HINT_DE, text)
-        self.assertNotIn("ungeprüfte Version", text)
-        self.assertNotRegex(text, UNTESTED_NOT_TESTED_DE)
-        self.assertNotRegex(text, UNTESTED_RECOMMEND_DE)
-        self.assertEqual(
-            0, self.page.locator(
-                "[data-nv-opencode-install-tested]").count(),
-            "Bei der getesteten Version darf es keine Aktion „getestete "
-            "Version installieren“ geben")
-        self.assertNotIn("Getestete Version installieren", text)
-        self.assertEqual("ok", self.installed_status_state())
-        state = self.opencode_state()
-        self.assertEqual("F", state["state"],
-                         json.dumps(state, ensure_ascii=False))
-        self.assertEqual(TESTED_VERSION, state["opencode"]["tested_version"])
-        self.assertTrue(state["opencode"]["version_tested"])
-        self.assert_no_page_errors()
-
-    def test_unknown_version_shows_no_untested_hint(self):
+    def test_unknown_version_shows_no_version_hint(self):
         """Vorbedingung: Attrappe antwortet ohne lesbare Version, DE.
 
-        Erwartung: Das Panel meldet „Version unbekannt“, der Hinweis
-        „ungeprüfte Version (geprüft: 2.1.4)“ erscheint nicht, und der
-        Zustand bleibt unverändert B. Fehlerfall: aus der unbekannten
-        Version wird ein abweichender Versionshinweis abgeleitet.
+        Erwartung: Das Panel meldet „Version unbekannt“, es erscheint
+        keinerlei Versionsabweichungs-Hinweis und keine gepinnte Aktion,
+        der Payload trägt keine Tested-Felder und der Zustand bleibt
+        unverändert B. Fehlerfall: aus der unbekannten Version wird ein
+        abweichender Versionshinweis abgeleitet.
         """
         self.version_file.write_text("unbekannt\n", encoding="utf-8")
         self.ready_marker.write_text("ready", encoding="utf-8")
@@ -1624,33 +1557,22 @@ class OpencodeStepUITest(SetupUIBase):
             message="„Version unbekannt“ fehlt im Panel")
 
         text = self.panel_text()
-        self.assertNotIn(UNTESTED_HINT_DE, text)
-        self.assertNotIn("ungeprüfte Version", text)
-        self.assertNotRegex(text, UNTESTED_NOT_TESTED_DE)
-        self.assertEqual(
-            0, self.page.locator(
-                "[data-nv-opencode-install-tested]").count(),
-            "Bei unbekannter Version darf es keine Aktion „getestete "
-            "Version installieren“ geben")
-        state = self.opencode_state()
+        self.assert_no_tested_version_ui(text)
+        state = self.assert_no_tested_version_fields()
         self.assertEqual("B", state["state"],
                          json.dumps(state, ensure_ascii=False))
-        self.assertEqual(TESTED_VERSION, state["opencode"]["tested_version"])
-        self.assertFalse(state["opencode"]["version_tested"])
         self.assert_no_page_errors()
 
-    def test_deviating_version_explains_untested_meaning_in_en(self):
-        """Vorbedingung: Attrappe meldet 2.6.0 (!= geprüft 2.1.4), EN, verbunden.
+    def test_any_version_is_installed_ok_without_a_version_hint_in_en(self):
+        """Vorbedingung: Attrappe meldet 2.6.0 (beliebige Version), EN,
+        verbunden.
 
-        Erwartung: Das Panel zeigt „untested version (tested: 2.1.4)“, eine
-        englische Erklärung (nicht gegen diese Vibe-Version getestet, kann
-        funktionieren, aber nicht garantiert, Empfehlung zur getesteten
-        Version) und die sichtbare Aktion, die getestete Version zu
-        installieren; der Installiert-Punkt ist ``warn`` und der Schritt
-        bleibt nutzbar (F). Fehlerfall: die Erklärung oder die Aktion
-        erscheinen nur auf Deutsch, gar nicht oder die Abweichung sperrt.
+        Erwartung: wie auf Deutsch — Installiert-Punkt ``ok``, keine
+        „untested version“-Anzeige und keine „Install tested version“-
+        Aktion (EN wie DE), API-Zustand F ohne Tested-Felder. Fehlerfall:
+        die englische Oberfläche markiert 2.6.0 als ungeprüft.
         """
-        self.version_file.write_text(UNTESTED_VERSION + "\n", encoding="utf-8")
+        self.version_file.write_text(ARBITRARY_VERSION + "\n", encoding="utf-8")
         self.ready_marker.write_text("ready", encoding="utf-8")
         self.auth_marker.write_text("ready", encoding="utf-8")
         self.post_language("en")
@@ -1658,47 +1580,34 @@ class OpencodeStepUITest(SetupUIBase):
         self.select_step("opencode")
         self.wait_until(
             lambda: self.opencode_state().get("opencode", {}).get("version")
-            == UNTESTED_VERSION,
-            timeout=25, message="Die abweichende Version wurde nicht erkannt")
+            == ARBITRARY_VERSION,
+            timeout=25, message="Die Version 2.6.0 wurde nicht erkannt")
         self.wait_until(
-            lambda: self.panel_shows("untested version (tested: 2.1.4)"),
-            timeout=20,
-            message="Der englische Hinweis zur ungeprüften Version fehlt")
-        self.wait_until(
-            lambda: self.installed_status_state() == "warn", timeout=15,
-            message="Der Installiert-Punkt ist bei abweichender Version "
-                    "nicht warn")
+            lambda: self.installed_status_state() == "ok", timeout=15,
+            message="Der Installiert-Punkt ist bei Version 2.6.0 "
+                    "nicht grün (ok)")
 
         text = self.panel_text()
-        self.assertIn(UNTESTED_VERSION, text)
-        self.assertRegex(text, UNTESTED_NOT_TESTED_EN)
-        self.assertRegex(text, UNTESTED_MAY_WORK_EN)
-        self.assertRegex(text, UNTESTED_RECOMMEND_EN)
-        button = self.find(*self.INSTALL_TESTED)
-        self.assertTrue(button.is_visible())
-        self.assertIn(TESTED_VERSION, button.inner_text())
-        state = self.opencode_state()
+        self.assertIn(ARBITRARY_VERSION, text)
+        self.assert_no_tested_version_ui(text)
+        self.assertEqual("ok", self.installed_status_state())
+        state = self.assert_no_tested_version_fields()
         self.assertEqual("F", state["state"],
                          json.dumps(state, ensure_ascii=False))
         self.assert_no_page_errors()
 
-    def test_deviating_version_explains_untested_meaning_without_provider(self):
-        """Vorbedingung: Attrappe meldet 2.6.0 (!= geprüft 2.1.4), DE,
-        frisch installiert aber noch kein Anbieter verbunden (Zustand D,
-        kein Auth-Marker) — der Weg direkt nach der Installation.
+    def test_any_version_without_provider_is_ok_and_hint_free(self):
+        """Vorbedingung: Attrappe meldet 2.6.0, DE, frisch installiert
+        aber noch kein Anbieter verbunden (Zustand D, kein Auth-Marker)
+        — der Weg direkt nach der Installation.
 
-        Erwartung: Das Panel zeigt Erklärtext (nicht gegen diese
-        Vibe-Version getestet, kann funktionieren aber nicht garantiert,
-        Empfehlung) und die Aktion „Getestete Version installieren“; der
-        Zustand bleibt D (keine Blockade). Die Aktion verlangt Zustimmung
-        und installiert global gepinnt ``@opencode/cli@2.1.4`` (kein
-        ``--prefix``); danach meldet die Probe die getestete Version, der
-        Hinweis verschwindet und der Installiert-Punkt ist grün, während
-        der Zustand ohne Anbieter weiter D bleibt. Fehlerfall: Erklärung
-        oder Weg zur getesteten Version erscheinen erst nach dem
-        Verbinden eines Anbieters, oder die Abweichung sperrt den Schritt.
+        Erwartung: auch vor dem Verbinden eines Anbieters ist der
+        Installiert-Punkt ``ok``, es gibt keinen Versionshinweis und
+        keine gepinnte Aktion, der Payload trägt keine Tested-Felder
+        und der Zustand bleibt D (keine Blockade). Fehlerfall: Erklärung
+        oder Downgrade-Aktion erscheinen schon im Zustand D.
         """
-        self.version_file.write_text(UNTESTED_VERSION + "\n", encoding="utf-8")
+        self.version_file.write_text(ARBITRARY_VERSION + "\n", encoding="utf-8")
         self.ready_marker.write_text("ready", encoding="utf-8")
         self.auth_marker.unlink(missing_ok=True)
         self.post_language("de")
@@ -1706,169 +1615,24 @@ class OpencodeStepUITest(SetupUIBase):
         self.select_step("opencode")
         self.wait_until(
             lambda: self.opencode_state().get("opencode", {}).get("version")
-            == UNTESTED_VERSION,
-            timeout=25, message="Die abweichende Version wurde nicht erkannt")
+            == ARBITRARY_VERSION,
+            timeout=25, message="Die Version 2.6.0 wurde nicht erkannt")
         self.assertEqual(
             "D", self.opencode_state()["state"],
             "Ohne Anbieter muss der Zustand D sein: "
             + json.dumps(self.opencode_state(), ensure_ascii=False))
         self.wait_until(
-            lambda: self.panel_shows(UNTESTED_HINT_DE),
-            timeout=20,
-            message="Der Hinweis zur ungeprüften Version fehlt")
-        self.wait_until(
-            lambda: self.installed_status_state() == "warn", timeout=15,
-            message="Der Installiert-Punkt ist bei abweichender Version "
-                    "nicht warn")
+            lambda: self.installed_status_state() == "ok", timeout=15,
+            message="Der Installiert-Punkt ist bei Version 2.6.0 "
+                    "ohne Anbieter nicht grün (ok)")
 
         text = self.panel_text()
-        self.assertIn(UNTESTED_VERSION, text)
-        self.assertRegex(text, UNTESTED_NOT_TESTED_DE)
-        self.assertRegex(text, UNTESTED_MAY_WORK_DE)
-        self.assertRegex(text, UNTESTED_RECOMMEND_DE)
-        self.assertIs(
-            False, self.opencode_state()["opencode"].get("local_install"),
-            "Das Attrappen-Binary liegt nicht unter ~/.local/bin; der "
-            "Payload muss local_install=false melden")
-        button = self.find(*self.INSTALL_TESTED)
-        self.assertTrue(button.is_visible())
-        self.assertIn(TESTED_VERSION, button.inner_text())
-        self.assertEqual("D", self.opencode_state()["state"],
-                         json.dumps(self.opencode_state(), ensure_ascii=False))
-
-        button.click()
-        consent = self.find("[data-nv-opencode-consent='install_tested']")
-        self.assertTrue(consent.is_visible(),
-                        "Die Aktion muss vor dem Download Zustimmung verlangen")
-        self.find(*self.CONSENT_YES).click()
-
-        def pinned_npm_ran():
-            if not self.npm_log.exists():
-                return False
-            logged = self.npm_log.read_text(encoding="utf-8", errors="replace")
-            return "@opencode/cli@" + TESTED_VERSION in logged
-
-        self.wait_until(
-            pinned_npm_ran, timeout=20,
-            message="npm lief nicht mit der gepinnten getesteten Version")
-        pinned_lines = [
-            line.split()
-            for line in self.npm_log.read_text(
-                encoding="utf-8", errors="replace").strip().splitlines()
-            if "@opencode/cli@" + TESTED_VERSION in line.split()
-        ]
-        self.assertTrue(pinned_lines)
-        self.assertTrue(
-            all("--prefix" not in tokens for tokens in pinned_lines),
-            "Die gepinnte Installation lief lokal (--prefix), obwohl das "
-            "Binary nicht unter ~/.local/bin liegt: "
-            + self.npm_log.read_text(encoding="utf-8", errors="replace"))
-        self.wait_until(
-            lambda: self.opencode_state().get("opencode", {}).get("version")
-            == TESTED_VERSION
-            and self.opencode_state().get("opencode", {}).get(
-                "version_tested") is True,
-            timeout=25,
-            message="Nach der Aktion meldet die Probe nicht die getestete "
-                    "Version")
-
-        def hint_gone():
-            panel = self.page.locator(
-                "[role='tabpanel'][data-nv-setup-panel]")
-            if panel.count() == 0 or not panel.first.is_visible():
-                return False
-            text = panel.first.inner_text() or ""
-            return TESTED_VERSION in text and UNTESTED_HINT_DE not in text
-
-        self.wait_until(
-            hint_gone, timeout=20,
-            message="Der Ungeprüft-Hinweis steht nach der Installation der "
-                    "getesteten Version noch im Panel")
+        self.assertIn(ARBITRARY_VERSION, text)
+        self.assert_no_tested_version_ui(text)
         self.assertEqual("ok", self.installed_status_state())
-        self.assertEqual(
-            "D", self.opencode_state()["state"],
-            "Ohne Anbieter bleibt der Zustand nach dem Downgrade D: "
-            + json.dumps(self.opencode_state(), ensure_ascii=False))
-        self.assert_no_page_errors()
-
-    def test_tested_version_action_installs_the_tested_version(self):
-        """Vorbedingung: abweichende Version 2.6.0 installiert, DE, verbunden (F).
-
-        Aktion: die Aktion „getestete Version installieren“ auslösen (eine
-        etwaige Zustimmung bestätigen). Erwartung: npm wird mit der
-        gepinnten Spezifikation ``@opencode/cli@2.1.4`` global aufgerufen
-        (kein ``--prefix``; das Attrappen-Binary liegt nicht unter
-        ``~/.local/bin``, der Payload meldet ``local_install=false``),
-        obwohl bereits ein Programm installiert ist; danach meldet die
-        Probe die getestete Version, der Hinweis verschwindet und der
-        Installiert-Punkt ist grün. Fehlerfall: es gibt keinen Weg zur
-        getesteten Version, npm läuft nie (Already-Abkürzung), ohne Pin
-        auf die neueste Version oder mit nutzerlokalem Prefix.
-        """
-        self.version_file.write_text(UNTESTED_VERSION + "\n", encoding="utf-8")
-        self.ready_marker.write_text("ready", encoding="utf-8")
-        self.auth_marker.write_text("ready", encoding="utf-8")
-        self.post_language("de")
-        self.open_setup()
-        self.select_step("opencode")
-        self.wait_until(
-            lambda: self.opencode_state().get("opencode", {}).get("version")
-            == UNTESTED_VERSION,
-            timeout=25, message="Die abweichende Version wurde nicht erkannt")
-
-        self.assertIs(
-            False, self.opencode_state()["opencode"].get("local_install"),
-            "Das Attrappen-Binary liegt nicht unter ~/.local/bin; der "
-            "Payload muss local_install=false melden")
-        button = self.find(*self.INSTALL_TESTED)
-        self.assertTrue(button.is_visible())
-        self.assertIn(TESTED_VERSION, button.inner_text())
-        button.click()
-        self.click_consent_if_shown(timeout=5)
-
-        def pinned_npm_ran():
-            if not self.npm_log.exists():
-                return False
-            logged = self.npm_log.read_text(encoding="utf-8", errors="replace")
-            return "@opencode/cli@" + TESTED_VERSION in logged
-
-        self.wait_until(
-            pinned_npm_ran, timeout=20,
-            message="npm lief nicht mit der gepinnten getesteten Version")
-        pinned_lines = [
-            line.split()
-            for line in self.npm_log.read_text(
-                encoding="utf-8", errors="replace").strip().splitlines()
-            if "@opencode/cli@" + TESTED_VERSION in line.split()
-        ]
-        self.assertTrue(pinned_lines)
-        self.assertTrue(
-            all("--prefix" not in tokens for tokens in pinned_lines),
-            "Die gepinnte Installation lief lokal (--prefix), obwohl das "
-            "Binary nicht unter ~/.local/bin liegt: "
-            + self.npm_log.read_text(encoding="utf-8", errors="replace"))
-        self.wait_until(
-            lambda: self.opencode_state().get("opencode", {}).get("version")
-            == TESTED_VERSION
-            and self.opencode_state().get("opencode", {}).get(
-                "version_tested") is True,
-            timeout=25,
-            message="Nach der Aktion meldet die Probe nicht die getestete "
-                    "Version")
-
-        def hint_gone():
-            panel = self.page.locator(
-                "[role='tabpanel'][data-nv-setup-panel]")
-            if panel.count() == 0 or not panel.first.is_visible():
-                return False
-            text = panel.first.inner_text() or ""
-            return TESTED_VERSION in text and UNTESTED_HINT_DE not in text
-
-        self.wait_until(
-            hint_gone, timeout=20,
-            message="Der Ungeprüft-Hinweis steht nach der Installation der "
-                    "getesteten Version noch im Panel")
-        self.assertEqual("ok", self.installed_status_state())
+        state = self.assert_no_tested_version_fields()
+        self.assertEqual("D", state["state"],
+                         json.dumps(state, ensure_ascii=False))
         self.assert_no_page_errors()
 
     def test_saving_a_key_reacts_immediately_and_loads_models_with_feedback(self):
@@ -4656,141 +4420,10 @@ class FailedInstallUITest(SetupUIBase):
         self.assert_no_page_errors()
 
 
-class UserLocalBinaryUITest(SetupUIBase):
-    """Getestete Version am nutzerlokalen Ort installieren (PATH hermetisch).
-
-    Eigene Serverklasse wie ``FailedInstallUITest``: Der PATH enthält nur
-    die Attrappen und ``/usr/bin:/bin``, damit ein echtes opencode aus dem
-    Host-PATH weder die Probe noch den Installationsort ersetzt. Nur so
-    ist „Binary liegt _nur_ unter ``$HOME/.local/bin``“ ehrlich prüfbar.
-    Die geerbten Fälle der Basis werden wie bei ``FailedInstallUITest``
-    abgeschaltet.
-    """
-
-    test_00_fresh_install_redirects_to_setup_only_once = None
-    test_six_tabs_keyboard_navigation_and_visible_focus = None
-    test_no_horizontal_page_scroll_at_390px_in_de_and_en = None
-    test_skipped_step_is_visible_and_survives_reload = None
-    test_new_project_enables_the_workpackage_option_on_finish = None
-    test_opencode_version_is_detected_without_access = None
-    test_language_switch_changes_visible_texts_and_keeps_progress = None
-
-    @classmethod
-    def adjust_env(cls, env):
-        env["PATH"] = str(cls.bin_dir) + os.pathsep + "/usr/bin:/bin"
-
-    def setUp(self):
-        super().setUp()
-        agents = self.root / "home" / ".config" / "opencode" / "agents"
-        agents.mkdir(parents=True, exist_ok=True)
-        for name, description in (("coder", "Coder"), ("reviewer", "Reviewer")):
-            (agents / (name + ".md")).write_text(
-                "---\ndescription: %s\nmode: primary\nmodel: -\n---\nTest-Agent %s.\n"
-                % (description, name),
-                encoding="utf-8",
-            )
-
-    def test_tested_version_action_installs_locally_when_binary_is_user_local(self):
-        """Vorbedingung: abweichende Version 2.6.0, aber das Binary liegt
-        nur unter ``$HOME/.local/bin`` (nicht im PATH-Verzeichnis), DE,
-        verbunden (F).
-
-        Erwartung: der Payload meldet ``local_install=true``; die Aktion
-        „getestete Version installieren“ postet ``install_local`` mit der
-        Version, sodass npm gepinnt mit ``--prefix <HOME>/.local`` läuft
-        und die lokale Installation ersetzt (ein globaler Lauf ließe die
-        lokale 2.6.x dominant). Danach meldet die Probe die getestete
-        Version bei weiterhin ``local_install=true``, der Hinweis
-        verschwindet und der Installiert-Punkt ist grün. Fehlerfall: der
-        Button installiert immer global und hat für den Nutzer mit
-        lokaler Installation keine Wirkung.
-        """
-        local_bin = self.root / "home" / ".local" / "bin" / "opencode"
-        local_bin.parent.mkdir(parents=True, exist_ok=True)
-        local_bin.write_text(FAKE_OPENCODE, encoding="utf-8")
-        local_bin.chmod(0o755)
-        # Die PATH-Attrappe muss weichen, damit nur das lokale Binary zählt.
-        self.fake_binary.unlink(missing_ok=True)
-
-        def restore_fake_binary():
-            self.fake_binary.write_text(FAKE_OPENCODE, encoding="utf-8")
-            self.fake_binary.chmod(0o755)
-            local_bin.unlink(missing_ok=True)
-
-        self.addCleanup(restore_fake_binary)
-        self.version_file.write_text(UNTESTED_VERSION + "\n", encoding="utf-8")
-        self.ready_marker.write_text("ready", encoding="utf-8")
-        self.auth_marker.write_text("ready", encoding="utf-8")
-        self.post_language("de")
-        self.open_setup()
-        self.select_step("opencode")
-        self.wait_until(
-            lambda: self.opencode_state().get("opencode", {}).get("version")
-            == UNTESTED_VERSION,
-            timeout=25, message="Die abweichende Version wurde nicht erkannt")
-        self.assertIs(
-            True, self.opencode_state()["opencode"].get("local_install"),
-            "Das Binary liegt nur unter ~/.local/bin; der Payload muss "
-            "local_install=true melden")
-
-        button = self.find(*self.INSTALL_TESTED)
-        self.assertTrue(button.is_visible())
-        self.assertIn(TESTED_VERSION, button.inner_text())
-        button.click()
-        self.click_consent_if_shown(timeout=5)
-
-        def pinned_local_npm_ran():
-            if not self.npm_log.exists():
-                return False
-            expected_prefix = str(self.root / "home" / ".local")
-            for line in self.npm_log.read_text(
-                    encoding="utf-8", errors="replace").strip().splitlines():
-                tokens = line.split()
-                if "@opencode/cli@" + TESTED_VERSION not in tokens:
-                    continue
-                if "--prefix" in tokens and (
-                        tokens.index("--prefix") + 1 < len(tokens)
-                        and tokens[tokens.index("--prefix") + 1]
-                        == expected_prefix):
-                    return True
-            return False
-
-        self.wait_until(
-            pinned_local_npm_ran, timeout=20,
-            message="npm lief nicht gepinnt mit --prefix <HOME>/.local "
-                    "(lokale Installation der getesteten Version fehlt)")
-        self.wait_until(
-            lambda: self.opencode_state().get("opencode", {}).get("version")
-            == TESTED_VERSION
-            and self.opencode_state().get("opencode", {}).get(
-                "version_tested") is True
-            and self.opencode_state().get("opencode", {}).get(
-                "local_install") is True,
-            timeout=25,
-            message="Nach der lokalen Aktion meldet die Probe nicht die "
-                    "getestete Version am lokalen Ort")
-
-        def hint_gone():
-            panel = self.page.locator(
-                "[role='tabpanel'][data-nv-setup-panel]")
-            if panel.count() == 0 or not panel.first.is_visible():
-                return False
-            text = panel.first.inner_text() or ""
-            return TESTED_VERSION in text and UNTESTED_HINT_DE not in text
-
-        self.wait_until(
-            hint_gone, timeout=20,
-            message="Der Ungeprüft-Hinweis steht nach der lokalen "
-                    "Installation der getesteten Version noch im Panel")
-        self.assertEqual("ok", self.installed_status_state())
-        self.assert_no_page_errors()
-
-
 class InstallDurationHintUITest(SetupUIBase):
     """Dauerhinweis während der npm-Installation (PATH hermetisch).
 
-    Eigene Serverklasse wie ``FailedInstallUITest`` und
-    ``UserLocalBinaryUITest``: Der PATH enthält nur die Attrappen und
+    Eigene Serverklasse wie ``FailedInstallUITest``: Der PATH enthält nur die Attrappen und
     ``/usr/bin:/bin``, damit ein echtes opencode aus dem Host-PATH
     (z. B. ``~/.local/bin``) weder die Probe noch die
     Already-Prüfung der Installation ersetzt, wenn die Attrappen-

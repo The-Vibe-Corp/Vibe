@@ -95,7 +95,7 @@ var NV_OPENCODE_HINT_MESSAGES = {
   oauth_sandbox: 'Bei aktivierter Sandbox kann ein abgelaufenes Anmelde-Token nicht erneuert werden. Ein API-Schlüssel ist dafür robuster.',
   vault_key_missing: 'Für den verschlüsselten Tresor fehlt ein Schlüssel. Vibe nutzt den OS-Schlüsselbund oder die Umgebungsvariable VIBE_KEYS_VAULT_KEY.',
   install_without_npm: 'npm ist nicht vorhanden. Installiere OpenCode als Systempaket über den Paketmanager deines Systems.',
-  version_assumed: 'Diese OpenCode-Version ist neuer als die getestete. Vibe nutzt das nächstpassende Profil.',
+  version_assumed: 'OpenCode meldet eine nur angenommene Version. Vibe nutzt sie mit Hinweis; Weiter bleibt erlaubt.',
   only_opencode: 'Aktuell unterstützt Vibe nur OpenCode.',
   provider_unchecked: 'Mindestens ein verbundener Anbieter wurde noch nicht geprüft. Ob ein Modell wirklich antwortet, ist noch nicht sicher.'
 };
@@ -131,8 +131,7 @@ var NV_OPENCODE_ERRORS = {
   model_not_usable: 'Das Modell ist nicht nutzbar.',
   model_missing: 'Kein Modell gewählt.',
   not_connected: 'Anbieter ist nicht verbunden.',
-  harness_error: 'Der aktive Harness ist ungültig.',
-  invalid_version: 'Ungültige OpenCode-Version.'
+  harness_error: 'Der aktive Harness ist ungültig.'
 };
 
 var NV_OPENCODE_HANDBOOK = 'https://github.com/The-Vibe-Corp/Vibe/blob/main/docs/handbuch.md';
@@ -931,7 +930,6 @@ NV.views.setup = function setup(context, token) {
   var vibeAgentDraft = {name: '', model: '', prompt: ''};
   var installConsentOpen = false;
   var installLocalConsentOpen = false;
-  var installTestedConsentOpen = false;
   var testConsentOpen = false;
   var testConsentModel = '';
   var noKeyOpen = false;
@@ -1696,46 +1694,6 @@ NV.views.setup = function setup(context, token) {
     return null;
   }
 
-  function openCodeVersionUntested(data) {
-    var info = data && data.opencode && typeof data.opencode === 'object'
-      ? data.opencode : {};
-    var testedVersion = info.tested_version ? String(info.tested_version) : '';
-    return !!(info.installed && info.version && testedVersion
-      && String(info.version) !== testedVersion);
-  }
-
-  function openCodeUntestedNotice(data) {
-    if (!openCodeVersionUntested(data)) return [];
-    var info = data.opencode && typeof data.opencode === 'object' ? data.opencode : {};
-    var testedVersion = info.tested_version ? String(info.tested_version) : '';
-    var install = data.install && typeof data.install === 'object' ? data.install : {};
-    var localInstall = info.local_install === true;
-    var nodes = [el('p', {class: 'nv-opencode-note nv-opencode-untested',
-      'data-nv-opencode-untested': '', role: 'status'},
-      tr('Die installierte Version ist nicht gegen diese Vibe-Version getestet. Sie kann funktionieren, aber nicht garantiert. Empfehlung: Wenn Probleme auftreten, die getestete Version verwenden ({{version}}).',
-        {version: testedVersion}))];
-    if (install.npm && !installTestedConsentOpen) {
-      nodes.push(el('button', {class: 'nv-btn', type: 'button',
-        'data-nv-opencode-install-tested': '',
-        on: {click: function () {
-          installTestedConsentOpen = true;
-          renderOpenCodePanel();
-        }}}, tr('Getestete Version {{version}} installieren',
-          {version: testedVersion})));
-    } else if (install.npm && installTestedConsentOpen) {
-      nodes.push(openCodeConsent('install_tested',
-        tr('Getestete Version installieren?'),
-        [el('p', {}, localInstall
-          ? tr('Vibe installiert OpenCode mit npm im Nutzerverzeichnis ~/.local. Dafür sind keine Systemrechte nötig.')
-          : tr('Vibe installiert die getestete Version {{version}} mit npm. Die Ausgabe erscheint nach der Installation.',
-            {version: testedVersion}))],
-        tr('Zustimmen und installieren'),
-        function () { installOpenCodeTested(testedVersion); },
-        function () { installTestedConsentOpen = false; renderOpenCodePanel(); }));
-    }
-    return nodes;
-  }
-
   function openCodeProviderCheckState(item) {
     var check = item && item.check && typeof item.check === 'object'
       ? item.check : null;
@@ -1760,12 +1718,10 @@ NV.views.setup = function setup(context, token) {
     var access = data.access && typeof data.access === 'object' ? data.access : {};
     var model = data.model && typeof data.model === 'object' ? data.model : {};
     var overall = String(data.state || '');
-    var testedVersion = info.tested_version ? String(info.tested_version) : '';
-    var versionUntested = openCodeVersionUntested(data);
     var checkResult = openCodeCheckResult(data);
     var installedState;
     if (!info.installed) installedState = 'bad';
-    else if (overall === 'B' || info.assumed || versionUntested) installedState = 'warn';
+    else if (overall === 'B' || info.assumed) installedState = 'warn';
     else installedState = 'ok';
     var accessState = access.connected
       ? ((access.auth_error || !access.reachable) ? 'warn' : 'ok') : 'bad';
@@ -1790,10 +1746,6 @@ NV.views.setup = function setup(context, token) {
     var version = info.installed
       ? (info.version ? String(info.version) : tr('Version unbekannt'))
       : tr('Nicht installiert');
-    if (versionUntested) {
-      version += ' · ' + String(tr('ungeprüfte Version (geprüft: {{version}})',
-        {version: testedVersion}));
-    }
     return {
       installed: {state: installedState, value: version},
       access: {state: accessState, value: accessValue},
@@ -2372,7 +2324,7 @@ NV.views.setup = function setup(context, token) {
       tr('Bei aktivierter Sandbox kann ein abgelaufenes Anmelde-Token nicht erneuert werden. Ein API-Schlüssel ist dafür robuster.'));
   }
 
-  /* F26: Eine lesbare, aber neuere Version bleibt nutzbar. Der Hinweis
+  /* F26: Eine nur angenommene Version bleibt nutzbar. Der Hinweis
      erscheint in C und ebenso in D/E, solange Zugang oder Modell fehlen. */
   function openCodeAssumedHint(data) {
     var info = data.opencode && typeof data.opencode === 'object' ? data.opencode : {};
@@ -2847,12 +2799,6 @@ NV.views.setup = function setup(context, token) {
     if (liveNodes.length) {
       parts.push(el('div', {class: 'nv-opencode-feedback nv-opencode-live'}, liveNodes));
     }
-    /* Die Erklärung zur ungeprüften Version und der Weg zur getesteten
-       Version hängen an der Versionsabweichung, nicht an Zustand F: sie
-       müssen auch in D (Binary vorhanden, aber noch kein Anbieter verbunden)
-       und C sichtbar sein. Bei gleicher oder unbekannter Version liefert
-       openCodeUntestedNotice() eine leere Liste. */
-    parts = parts.concat(openCodeUntestedNotice(data));
     parts = parts.concat(openCodeStateBody(data));
     panel.replaceChildren(openCodeWrap(data, parts));
     maybeAutoCheckKey();
@@ -3140,25 +3086,6 @@ NV.views.setup = function setup(context, token) {
     if (answer) {
       opencodeFeedback = {kind: 'install',
         message: tr('Lokale Installation abgeschlossen.'),
-        output: answer.output || ''};
-    }
-    if (selected === 'opencode') renderOpenCodePanel();
-  }
-
-  async function installOpenCodeTested(version) {
-    if (!version) return;
-    var info = opencode && opencode.opencode && typeof opencode.opencode === 'object'
-      ? opencode.opencode : {};
-    var localInstall = info.local_install === true;
-    var action = localInstall ? 'install_local' : 'install';
-    var body = {action: action, consent: true, version: String(version)};
-    var answer = await openCodePost(body);
-    installTestedConsentOpen = false;
-    if (answer) {
-      opencodeFeedback = {kind: 'install',
-        message: tr(localInstall
-          ? 'Lokale Installation abgeschlossen.'
-          : 'Installation abgeschlossen.'),
         output: answer.output || ''};
     }
     if (selected === 'opencode') renderOpenCodePanel();
@@ -5275,7 +5202,6 @@ NV.views.setup = function setup(context, token) {
       providerCustomDraft = '';
       installConsentOpen = false;
       installLocalConsentOpen = false;
-      installTestedConsentOpen = false;
       testConsentOpen = false;
       testConsentModel = '';
       opencodeModelsOpen = false;
@@ -5460,14 +5386,12 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Modell': 'Model',
       'Version unbekannt': 'Version unknown',
       'Nicht installiert': 'Not installed',
-      'ungeprüfte Version (geprüft: {{version}})': 'untested version (tested: {{version}})',
       'Nicht verbunden': 'Not connected',
       'Kein Modell gewählt': 'No model selected',
       'Originalmeldung': 'Original message',
       'Lade OpenCode-Zustand …': 'Loading OpenCode state …',
       'OpenCode-Zustand konnte nicht geladen werden.': 'OpenCode state could not be loaded.',
       'Der aktive Harness ist ungültig.': 'The active harness is invalid.',
-      'Ungültige OpenCode-Version.': 'Invalid OpenCode version.',
       'Vorgeschlagener Befehl': 'Suggested command',
       'Jetzt installieren': 'Install now',
       'Systempaket installieren': 'Install system package',
@@ -5480,16 +5404,12 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Zustimmen und lokal installieren': 'Agree and install locally',
       'Lokale Installation abgeschlossen.': 'Local installation completed.',
       'npm läuft. Die Installation kann 1–3 Minuten dauern.': 'npm is running. The installation may take 1–3 minutes.',
-      'Die installierte Version ist nicht gegen diese Vibe-Version getestet. Sie kann funktionieren, aber nicht garantiert. Empfehlung: Wenn Probleme auftreten, die getestete Version verwenden ({{version}}).': 'The installed version was not tested against this Vibe version. It may work, but is not guaranteed. Recommendation: use the tested version {{version}} if problems occur.',
-      'Getestete Version {{version}} installieren': 'Install tested version {{version}}',
-      'Getestete Version installieren?': 'Install tested version?',
-      'Vibe installiert die getestete Version {{version}} mit npm. Die Ausgabe erscheint nach der Installation.': 'Vibe installs the tested version {{version}} with npm. The output appears after the installation.',
       'Abbrechen': 'Cancel',
       'npm ist nicht vorhanden. Installiere OpenCode als Systempaket über den Paketmanager deines Systems.': 'npm is not available. Install OpenCode as a system package through your system package manager.',
       'Zum Handbuch: OpenCode installieren': 'Handbook: install OpenCode',
       'Neu prüfen': 'Check again',
       'OpenCode antwortet nicht. Vibe arbeitet deshalb nicht damit.': 'OpenCode does not respond. Vibe therefore does not use it.',
-      'Diese OpenCode-Version ist neuer als die getestete. Vibe nutzt das nächstpassende Profil.': 'This OpenCode version is newer than the tested one. Vibe uses the closest matching profile.',
+      'OpenCode meldet eine nur angenommene Version. Vibe nutzt sie mit Hinweis; Weiter bleibt erlaubt.': 'OpenCode reports an assumed version. Vibe uses it with a notice; Continue remains allowed.',
       'Weiter': 'Continue',
       'Bereit: OpenCode {{version}} mit {{provider}} und Modell {{model}}.': 'Ready: OpenCode {{version}} with {{provider}} and model {{model}}.',
       'Noch kein Modellanbieter verbunden.': 'No model provider is connected yet.',
@@ -5911,14 +5831,12 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Modell': 'Modell',
       'Version unbekannt': 'Version unbekannt',
       'Nicht installiert': 'Nicht installiert',
-      'ungeprüfte Version (geprüft: {{version}})': 'ungeprüfte Version (geprüft: {{version}})',
       'Nicht verbunden': 'Nicht verbunden',
       'Kein Modell gewählt': 'Kein Modell gewählt',
       'Originalmeldung': 'Originalmeldung',
       'Lade OpenCode-Zustand …': 'Lade OpenCode-Zustand …',
       'OpenCode-Zustand konnte nicht geladen werden.': 'OpenCode-Zustand konnte nicht geladen werden.',
       'Der aktive Harness ist ungültig.': 'Der aktive Harness ist ungültig.',
-      'Ungültige OpenCode-Version.': 'Ungültige OpenCode-Version.',
       'Vorgeschlagener Befehl': 'Vorgeschlagener Befehl',
       'Jetzt installieren': 'Jetzt installieren',
       'Systempaket installieren': 'Systempaket installieren',
@@ -5931,16 +5849,12 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Zustimmen und lokal installieren': 'Zustimmen und lokal installieren',
       'Lokale Installation abgeschlossen.': 'Lokale Installation abgeschlossen.',
       'npm läuft. Die Installation kann 1–3 Minuten dauern.': 'npm läuft. Die Installation kann 1–3 Minuten dauern.',
-      'Die installierte Version ist nicht gegen diese Vibe-Version getestet. Sie kann funktionieren, aber nicht garantiert. Empfehlung: Wenn Probleme auftreten, die getestete Version verwenden ({{version}}).': 'Die installierte Version ist nicht gegen diese Vibe-Version getestet. Sie kann funktionieren, aber nicht garantiert. Empfehlung: Wenn Probleme auftreten, die getestete Version verwenden ({{version}}).',
-      'Getestete Version {{version}} installieren': 'Getestete Version {{version}} installieren',
-      'Getestete Version installieren?': 'Getestete Version installieren?',
-      'Vibe installiert die getestete Version {{version}} mit npm. Die Ausgabe erscheint nach der Installation.': 'Vibe installiert die getestete Version {{version}} mit npm. Die Ausgabe erscheint nach der Installation.',
       'Abbrechen': 'Abbrechen',
       'npm ist nicht vorhanden. Installiere OpenCode als Systempaket über den Paketmanager deines Systems.': 'npm ist nicht vorhanden. Installiere OpenCode als Systempaket über den Paketmanager deines Systems.',
       'Zum Handbuch: OpenCode installieren': 'Zum Handbuch: OpenCode installieren',
       'Neu prüfen': 'Neu prüfen',
       'OpenCode antwortet nicht. Vibe arbeitet deshalb nicht damit.': 'OpenCode antwortet nicht. Vibe arbeitet deshalb nicht damit.',
-      'Diese OpenCode-Version ist neuer als die getestete. Vibe nutzt das nächstpassende Profil.': 'Diese OpenCode-Version ist neuer als die getestete. Vibe nutzt das nächstpassende Profil.',
+      'OpenCode meldet eine nur angenommene Version. Vibe nutzt sie mit Hinweis; Weiter bleibt erlaubt.': 'OpenCode meldet eine nur angenommene Version. Vibe nutzt sie mit Hinweis; Weiter bleibt erlaubt.',
       'Weiter': 'Weiter',
       'Bereit: OpenCode {{version}} mit {{provider}} und Modell {{model}}.': 'Bereit: OpenCode {{version}} mit {{provider}} und Modell {{model}}.',
       'Noch kein Modellanbieter verbunden.': 'Noch kein Modellanbieter verbunden.',

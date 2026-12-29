@@ -20,7 +20,7 @@ sinnvoll prüfbar sind.
 | tmux | 3.8 |
 | flock | util-linux 2.41.5 |
 | Python | 3.14.8 |
-| opencode | 2.2.5 (geprüft ist 2.1.4, siehe `docs/compatibility.md`) |
+| opencode | 2.2.5 (Version nur zur Diagnose, siehe `docs/compatibility.md`) |
 | Playwright | 1.63.0 |
 | Chromium | Google Chrome for Testing 153.0.8010.12 |
 | desktop-file-validate | 0.28 |

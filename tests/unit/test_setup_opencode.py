@@ -540,6 +540,11 @@ class ProbeStateTest(OpencodeFixture):
         self.assertEqual("C", result["state"])
         self.assertTrue(result["opencode"]["assumed"])
         self.assertIn("version_assumed", result["hints"])
+        # Keine Versionsabweichungs-Meldung: Die Meldung darf weder eine
+        # getestete Version noch ein nächstpassendes Profil behaupten.
+        self.assertTrue(result["message"])
+        self.assertNotIn("getestete", result["message"])
+        self.assertNotIn("Profil", result["message"])
 
     def test_assumed_version_without_access_stays_in_state_d(self):
         """Vorbedingung: Probe 'assumed', aber keine Anmeldung und kein Modell."""
@@ -564,115 +569,53 @@ class ProbeStateTest(OpencodeFixture):
         self.assertEqual(FREE_MODEL, result["model"]["selected"])
         self.assertEqual("coder", result["model"]["source"])
 
-    def test_deviating_version_is_flagged_untested_without_blocking_state(self):
-        """Vorbedingung: lesbare Version 2.6.0 != geprüfte 2.1.4, verbunden.
+    def test_any_installed_version_is_accepted_without_tested_version_fields(self):
+        """Vorbedingung: lesbare Version (2.6.0, 2.1.4 oder 9.9.9), verbunden.
 
-        Erwartung: Der Payload nennt die geprüfte Version und
-        ``version_tested=false``; der Zustandsbuchstabe bleibt F/"ready"
-        wie bei der geprüften Version (kein Blockieren). Fehlerfall: die
-        abweichende Version wird ohne Hinweis als geprüft geführt oder
-        der Schritt wird gesperrt.
+        Erwartung: jede installierte Version gilt als ok — Zustand
+        F/"ready" wie bisher, die Version wird gemeldet, aber der Payload
+        trägt keine Felder einer geprüften/gepinnten Version
+        (``tested_version``/``version_tested``/``local_install`` fehlen
+        vollständig) und kein Hinweis meldet eine abweichende Version.
+        Fehlerfall: eine Version wird als ungeprüft markiert, der Schritt
+        gesperrt oder eine getestete Version besonders ausgezeichnet.
         """
-        result = self.state(
-            probe=lambda *a, **k: _probe(version="2.6.0"),
-            **self.model_deps(SelectedModel(FREE_MODEL, "coder")),
-        )
+        for version in ("2.6.0", "2.1.4", "9.9.9"):
+            with self.subTest(version=version):
+                result = self.state(
+                    probe=lambda *a, **k: _probe(version=version),
+                    **self.model_deps(SelectedModel(FREE_MODEL, "coder")),
+                )
 
-        self.assertEqual("2.6.0", result["opencode"]["version"])
-        self.assertEqual("2.1.4", result["opencode"]["tested_version"])
-        self.assertFalse(result["opencode"]["version_tested"])
-        self.assertEqual("F", result["state"])
-        self.assertEqual("ready", result["state_code"])
+                self.assertEqual(version, result["opencode"]["version"])
+                for field in ("tested_version", "version_tested",
+                              "local_install"):
+                    self.assertNotIn(field, result["opencode"],
+                                     "Feld %s darf es nicht geben" % field)
+                self.assertNotIn(
+                    "tested_version",
+                    json.dumps(result, ensure_ascii=False))
+                self.assertEqual("F", result["state"])
+                self.assertEqual("ready", result["state_code"])
 
-    def test_tested_version_is_flagged_tested_without_blocking_state(self):
-        """Vorbedingung: lesbare Version 2.1.4 (geprüft), verbunden.
-
-        Erwartung: ``tested_version`` ist 2.1.4, ``version_tested`` wahr
-        und der Zustand bleibt F/"ready" — der Hinweis darf nicht
-        erscheinen, weil die Frontend-Logik daraus kein „ungeprüft“
-        ableiten darf. Fehlerfall: auch die geprüfte Version wird als
-        ungeprüft gemeldet.
-        """
-        result = self.state(
-            probe=lambda *a, **k: _probe(version="2.1.4"),
-            **self.model_deps(SelectedModel(FREE_MODEL, "coder")),
-        )
-
-        self.assertEqual("2.1.4", result["opencode"]["version"])
-        self.assertEqual("2.1.4", result["opencode"]["tested_version"])
-        self.assertTrue(result["opencode"]["version_tested"])
-        self.assertEqual("F", result["state"])
-        self.assertEqual("ready", result["state_code"])
-
-    def test_unknown_version_is_not_flagged_tested_and_keeps_state_b(self):
+    def test_unknown_version_keeps_state_b_without_tested_version_fields(self):
         """Vorbedingung: Programm antwortet, Version aber leer/unlesbar.
 
-        Erwartung: ``tested_version`` ist weiterhin 2.1.4, aber
-        ``version_tested`` ist falsch (keine geprüfte Version behaupten)
-        und der Zustand bleibt B wie bisher. Der sichtbare Hinweis für
-        eine abweichende Version darf daraus nicht entstehen; das prüft
-        der Browser-Fall zur unbekannten Version. Fehlerfall: aus der
-        leeren Version wird „ungeprüft“ oder „geprüft“ abgeleitet.
+        Erwartung: Zustand B wie bisher (``opencode_unreadable``) und
+        keinerlei Felder einer geprüften Version im Payload — aus der
+        leeren Version darf weder „geprüft“ noch „ungeprüft“ abgeleitet
+        werden. Fehlerfall: der Payload trägt ``tested_version`` o. ä.
         """
         result = self.state(
             probe=lambda *a, **k: _probe(status="ready", version=""),
         )
 
         self.assertEqual("", result["opencode"]["version"])
-        self.assertEqual("2.1.4", result["opencode"]["tested_version"])
-        self.assertFalse(result["opencode"]["version_tested"])
+        for field in ("tested_version", "version_tested", "local_install"):
+            self.assertNotIn(field, result["opencode"],
+                             "Feld %s darf es nicht geben" % field)
         self.assertEqual("B", result["state"])
         self.assertEqual("opencode_unreadable", result["state_code"])
-
-    def test_local_install_flag_reflects_the_binary_location(self):
-        """Vorbedingung: lesbare abweichende Version; das Binary liegt je
-        nach Fall nur unter ``$HOME/.local/bin``, wird per PATH gefunden
-        oder fehlt ganz (``which``-Attrappe, ausführbare Datei im
-        temporären HOME).
-
-        Erwartung: ``opencode.local_install`` ist ``true`` nur im ersten
-        Fall (die getestete Aktion muss dann lokal installieren, damit
-        sie die dominante lokale Binary ersetzt), sonst ``false`` —
-        auch wenn zusätzlich eine lokale Datei liegt, aber PATH ein
-        anderes Binary findet. Die übrigen Payload-Felder bleiben
-        unverändert. Fehlerfall: die UI kann den Installationsort nicht
-        erkennen und installiert die getestete Version am falschen Ort.
-        """
-        local_bin = self.root / "home" / ".local" / "bin" / "opencode"
-        local_bin.parent.mkdir(parents=True, exist_ok=True)
-        local_bin.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
-        local_bin.chmod(0o755)
-
-        def probe_with(binary):
-            return lambda *a, **k: dict(
-                _probe(version="2.6.0"), binary=binary)
-
-        # Nur lokal vorhanden (kein PATH-Treffer ausser npm).
-        result = self.state(probe=probe_with(str(local_bin)))
-        self.assertEqual("2.6.0", result["opencode"]["version"])
-        self.assertEqual("2.1.4", result["opencode"]["tested_version"])
-        self.assertFalse(result["opencode"]["version_tested"])
-        self.assertIs(True, result["opencode"]["local_install"])
-
-        # PATH findet ein anderes Binary; PATH geht vor, auch wenn die
-        # lokale Datei (noch) liegt.
-        result = self.state(
-            probe=probe_with("/usr/bin/opencode"),
-            which=lambda name, *a, **k: (
-                "/usr/bin/" + str(name)
-                if str(name) in ("opencode", "npm") else None
-            ),
-        )
-        self.assertIs(False, result["opencode"]["local_install"])
-
-        # Kein Binary: weder PATH-Treffer noch lokale Datei.
-        local_bin.unlink(missing_ok=True)
-        result = self.state(
-            probe=lambda *a, **k: _probe(
-                status="missing", installed=False),
-        )
-        self.assertFalse(result["opencode"]["installed"])
-        self.assertIs(False, result["opencode"]["local_install"])
 
     def test_ready_without_a_selected_model_reports_state_f(self):
         """GH-339: Ein verbundener Anbieter genügt; das Modell blockiert nicht.
@@ -1161,106 +1104,67 @@ class ActionTest(OpencodeFixture):
         self.assertEqual([], install.calls)
         self.assertEqual([], install_local.calls)
 
-    def test_install_with_version_conveys_the_pinned_version_to_the_installer(self):
+    def test_install_actions_pass_no_version_to_the_installer(self):
         """Vorbedingung: ``install``/``install_local`` mit Zustimmung und
-        ``version="2.1.4"`` im Body; Installer sind Recorder-Attrappen.
+        einer ``version`` im Body (gepinnte, beliebige und fehlerhafte
+        Angaben); Installer sind Recorder-Attrappen.
 
-        Erwartung: beide Aktionen antworten als Erfolg und übermitteln die
-        verlangte Version an ihren Installer (als Argument, Keyword oder
-        gepinnte Spezifikation — die Attrappe muss die Version irgendwo im
-        Aufruf sehen), damit dieser ``@opencode/cli@2.1.4`` installieren
-        kann. Fehlerfall: die Versionsangabe wird ignoriert und die
-        Installation nimmt schweigend wieder die neueste Version.
+        Erwartung: beide Aktionen antworten als Erfolg, rufen ihren
+        Installer genau einmal und ohne jede Versionsangabe auf (kein
+        ``version``-Keyword, der Body-Wert erreicht den Installer nicht,
+        keine ``@opencode/cli@<Version>``-Spezifikation) — die Installation
+        nimmt immer die neueste Version; ein ungültiger Body-Wert ist
+        kein Fehler mehr. Fehlerfall: die Version wird weitergereicht,
+        gepinnt oder als ``invalid_version`` abgelehnt.
         """
         cases = (
             ("install", "install"),
             ("install_local", "install_local"),
         )
-        for action_name, dep_name in cases:
-            with self.subTest(action=action_name):
-                installer = Recorder({
-                    "harness": "opencode", "code": 0,
-                    "output": "added 1 package", "already": False,
-                    "probe": _probe(),
-                })
-
-                result = self.action(
-                    action_name,
-                    {"action": action_name, "consent": True,
-                     "version": "2.1.4"},
-                    **{dep_name: installer},
-                )
-
-                self.assertTrue(result["ok"], result)
-                self.assertEqual(action_name, result["action"])
-                self.assertEqual(
-                    1, len(installer.calls),
-                    "Der Installer wurde nicht genau einmal gerufen: "
-                    + repr(installer.calls))
-                self.assertTrue(
-                    any("2.1.4" in value for value in installer.strings()),
-                    "Die verlangte Version erreichte den Installer nicht: "
-                    + repr(installer.calls))
-
-    def test_install_with_invalid_version_is_rejected_without_running_the_installer(self):
-        """Vorbedingung: fehlerhafte ``version`` im Body beider
-        Installationsaktionen (``latest``, zweistellig, Injektion, ``v``-
-        Präfix, Pfadanteile).
-
-        Erwartung: ``SetupOpenCodeError`` mit Status 400 und Code
-        ``invalid_version``; kein Installer läuft. Fehlerfall: die Angabe
-        wird ungeprüft weitergereicht (Injektion in die npm-Spezifikation)
-        oder als „neueste Version“ still ignoriert.
-        """
-        invalid = (
-            "latest",
-            "2.1",
-            "v2.1.4",
-            "2.1.4; rm -rf /",
-            "2.1.4 --prefix /tmp/evil",
-            "@opencode/cli@2.1.4",
-            "../cli@9.9.9",
-            "2.1.4/evil",
-            "2.1.4.5",
-        )
-        cases = (
-            ("install", "install"),
-            ("install_local", "install_local"),
-        )
-        for version in invalid:
+        for version in ("2.6.0", "latest", "2.6.0; rm -rf /"):
             for action_name, dep_name in cases:
                 with self.subTest(version=version, action=action_name):
                     installer = Recorder({
-                        "harness": "opencode", "code": 0, "output": "",
-                        "already": False, "probe": _probe(),
+                        "harness": "opencode", "code": 0,
+                        "output": "added 1 package", "already": False,
+                        "probe": _probe(),
                     })
 
-                    with self.assertRaises(
-                            vibe_setup_opencode.SetupOpenCodeError) as caught:
-                        self.action(
-                            action_name,
-                            {"action": action_name, "consent": True,
-                             "version": version},
-                            **{dep_name: installer},
-                        )
+                    result = self.action(
+                        action_name,
+                        {"action": action_name, "consent": True,
+                         "version": version},
+                        **{dep_name: installer},
+                    )
 
-                    error = caught.exception
-                    self.assertEqual(400, error.status, vars(error))
-                    self.assertEqual("invalid_version", _error_code(error))
+                    self.assertTrue(result["ok"], result)
+                    self.assertEqual(action_name, result["action"])
                     self.assertEqual(
-                        [], installer.calls,
-                        "Der Installer lief trotz ungültiger Version %r"
-                        % (version,))
+                        1, len(installer.calls),
+                        "Der Installer wurde nicht genau einmal gerufen: "
+                        + repr(installer.calls))
+                    _args, kwargs = installer.calls[0]
+                    self.assertNotIn(
+                        "version", kwargs,
+                        "Der Installer erhielt eine Version: "
+                        + repr(installer.calls))
+                    self.assertNotIn(
+                        version, installer.strings(),
+                        "Der Body-Wert erreichte den Installer: "
+                        + repr(installer.calls))
+                    self.assertFalse(
+                        any(token.startswith("@opencode/cli@")
+                            for token in installer.strings()),
+                        "Gepinnte Spezifikation an den Installer: "
+                        + repr(installer.calls))
 
-    def test_install_without_consent_reports_consent_before_the_version(self):
+    def test_install_without_consent_does_not_run_the_installer_even_with_a_version(self):
         """Vorbedingung: Installationsaktionen ohne Zustimmung
-        (``consent`` fehlt bzw. ist nicht ``true``) und gleichzeitig
-        ungültiger ``version``-Angabe (``latest``).
+        (``consent`` fehlt) und ``version`` im Body.
 
-        Erwartung: Die Zustimmung wird zuerst geprüft — Fehler 400 mit
-        Code ``consent_required`` und kein Installer läuft. Fehlerfall:
-        die Versionsprüfung meldet ``invalid_version``, bevor die
-        fehlende Zustimmung sichtbar wird (Präzedenz umgekehrt).
+        Erwartung: Fehler 400 mit Code ``consent_required`` und kein
+        Installer läuft. Fehlerfall: die Installation startet ohne
+        Zustimmung.
         """
         cases = (
             ("install", "install"),
@@ -1277,7 +1181,7 @@ class ActionTest(OpencodeFixture):
                         vibe_setup_opencode.SetupOpenCodeError) as caught:
                     self.action(
                         action_name,
-                        {"action": action_name, "version": "latest"},
+                        {"action": action_name, "version": "2.6.0"},
                         **{dep_name: installer},
                     )
 

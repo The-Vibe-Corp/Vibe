@@ -24,15 +24,14 @@ Alles hier Genannte ist bewusst nicht zugesagt, bis ein Ticket es ändert.
 
 ## opencode-Abhängigkeit
 
-- Geprüft ist ausschließlich **opencode 2.1.4** (`docs/compatibility.md`). Die
-  Entwicklungsumgebung dieses Pakets hatte 2.2.5 installiert; `vibe doctor`
-  meldet sie ausdrücklich als ungeprüft. Versionsabhängige Schreibvorgänge
-  (z. B. das MCP-Schema unbekannter Versionen) werden nicht erzwungen.
-- Seit F26 gilt für lesbare, nicht exakt geprüfte Versionen (z. B. 2.2.6 nach
-  einem Update): vibe behandelt sie als vermutlich kompatibel, verwendet das
-  am besten passende geprüfte Profil und meldet die ungeprüfte Version in
-  Doctor, Agentenverwaltung, Modelllisting, MCP-Speicherung und Serverstart.
-  Ohne lesbare Version bleiben Schreib- und Startvorgänge gesperrt.
+- Vibe gibt keine opencode-Version vor und pinnt keine Installationsversion
+  (`docs/compatibility.md`). Der OpenCode-Schritt installiert die neueste
+  Version von `@opencode/cli` ungepinnt, global oder nutzerlokal mit
+  `--prefix ~/.local`; bereits installierte Versionen werden nicht ersetzt.
+  Die installierte Version dient nur der Diagnose und wird nicht gegen eine
+  getestete Version verglichen oder als abweichend gewarnt.
+- Jede lesbare Version wird akzeptiert; ohne lesbare Version bleiben
+  Schreib- und Startvorgänge gesperrt.
 - Agentenregeln, Modelllisting und MCP-Schema werden über einen Adapter
   gekapselt. Änderungen an opencode können den Adapter dennoch brechen; dann
   ist zuerst `docs/compatibility.md` zu befolgen.

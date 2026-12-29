@@ -159,7 +159,7 @@ Reihenfolge bei Problemen:
 | Browser zeigt „Token fehlt oder falsch“ | alte URL oder Token neu erzeugt | `vibe ui` erneut starten und neue URL verwenden |
 | `ModuleNotFoundError` nach Update | unvollständige Installation | `python3 scripts/setup-vibe.py --yes --update …`; V-021 prüft die Modulliste |
 | Agentenlauf startet nicht | `tmux`/`flock` fehlt oder opencode nicht erreichbar | `vibe doctor`, `vibe server status` |
-| opencode „nicht geprüft“ | installierte Version weicht von 2.1.4 ab | `docs/compatibility.md` befolgen; keine erzwungenen Schreibvorgänge |
+| opencode nicht lesbar oder nicht erreichbar | Version nicht erkennbar oder Binary fehlt | `vibe doctor`, `vibe server status`; `docs/compatibility.md` und `docs/OPENCODE.md` befolgen |
 | Prüfung meldet fehlenden Befehl | `.vibe/project.env` ohne `VERIFY_QUICK` (quick/package) bzw. ohne `VERIFY_TESTS` (full) | Projekt vorbereiten oder Werte ergänzen |
 | Schreibfehler auf FUSE/NTFS | Unix-Rechte und Atomarität nicht zusicherbar | lokale Platte für Laufzeitdaten verwenden; Grenzen beachten |
 | Dashboard beendet, Lauf läuft weiter | beabsichtigtes Verhalten | Lauf separat mit `vibe stop` beenden |

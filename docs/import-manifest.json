@@ -1,6 +1,34 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-457",
+   "dateien": [
+    "src/vibe/vibe_harness.py",
+    "src/vibe/vibe_setup_opencode.py",
+    "bin/web/nova-setup.js",
+    "tests/unit/test_harness.py",
+    "tests/unit/test_setup_opencode.py",
+    "tests/unit/test_setup_opencode_api.py",
+    "tests/browser/test_setup_ui.py",
+    "docs/OPENCODE.md",
+    "docs/handbuch.md",
+    "docs/INSTALLATION.md",
+    "docs/compatibility.md",
+    "docs/grenzen.md",
+    "docs/betrieb.md",
+    "docs/checkliste.md",
+    "docs/abnahme-bazzite.md",
+    "docs/baseline.md",
+    "docs/features/current/ui-shell.md",
+    "docs/features/GH-457.md",
+    "docs/features/README.md",
+    "docs/reviews/GH-457-review-1.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-29",
+   "grund": "GH-457 (OpenCode ohne Versionsvorgabe, neueste Version im Setup): src/vibe/vibe_harness.py entfernt PINNED_VERSION_RE, validate_version und den version-Parameter aus setup_plan/install/install_local; der Installationsbefehl installiert @opencode/cli ungepinnt (global oder mit --prefix ~/.local) und die bereits-installiert-Abkuerzung bleibt. src/vibe/vibe_setup_opencode.py entfernt TESTED_OPENCODE_VERSION, _local_install_view, _requested_version sowie die Felder tested_version/version_tested/local_install und ignoriert das Body-Feld version; Zustimmung und npm-Pruefung bleiben zuerst; die Standard-Installation nutzt wieder den einfachen direkten Aufruf mit npm_prefix. Zustand C und die UI-Hinweise beschreiben eine nur angenommene Version ohne getestete Version oder Profil. bin/web/nova-setup.js entfernt Vertestungslogik, Warnhinweis, getestete-Installationsaktion und ungenutzte i18n-Schluessel; jede lesbare installierte Version gilt als ok und der 1-3-Minuten-Hinweis bleibt. Handbuch und lebende Dokumentation beschreiben die ungepinnte Installation und die rein diagnostische Versionsanzeige. Groesse und SHA-256 der geaenderten Programmdateien aktualisiert. Feature-Doku GH-457.md und README-Eintrag ergaenzt; Review-Bericht GH-457-review-1.md abgelegt."
+  },
+  {
    "arbeitspaket": "GH-453",
    "dateien": [
     "bin/web/nova-setup.js",
@@ -4407,9 +4435,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 311090,
+   "bytes": 305416,
    "path": "bin/web/nova-setup.js",
-   "sha256": "e4ecf634b339c42164b4204b23f3fecdefd255dcf263752c8362559aa8e42abc"
+   "sha256": "a8252471437e8ba6deb7e25a0ab40a348efc373cf9df2fef1594ca1cd4c2e080"
   },
   {
    "bytes": 48193,
@@ -4612,9 +4640,9 @@
    "sha256": "12b09cc653aebd0725cee8aa9f99ce8f93e1cf1aea5c411f48a996470a71f406"
   },
   {
-   "bytes": 33452,
+   "bytes": 32088,
    "path": "src/vibe/vibe_harness.py",
-   "sha256": "8cbd834944d5600778f79c048da10363ec47cfe39af7928cc56cbfb5f3066aca"
+   "sha256": "6e4dca650aaf0cd839453269f33ea52c787b5c9881116c1b374ada7dc260cbc3"
   },
   {
    "bytes": 24730,
@@ -4727,9 +4755,9 @@
    "sha256": "58d33aa34f005aa756d5dabc6ae2e9cd7e4371d81a518b1e9ced8aabdf6a187a"
   },
   {
-   "bytes": 77857,
+   "bytes": 76133,
    "path": "src/vibe/vibe_setup_opencode.py",
-   "sha256": "3a685837a03b666d36d85d92178d73d03325342f0f52876ab10a0aa88f92751c"
+   "sha256": "e1dccf54cdbb2223c60bfa957de304ee0170697a32adde587fc31d51537dd804"
   },
   {
    "bytes": 6715,

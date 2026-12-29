@@ -22,14 +22,13 @@ Ausführungsschnittstelle.
   (Standard: `android-dev`).
 - Python 3 im Container, `git`, `tmux` und `flock`.
 - Ein aktueller Browser (getestet mit Chromium 153).
-- opencode für Agentenläufe; geprüft ist Version 2.1.4. Eine abweichende
-  Version wird als ungeprüft gemeldet, nicht stillschweigend als kompatibel
-  behandelt: Sie ist nicht gegen diese Vibe-Version getestet, kann
-  funktionieren, aber nicht garantiert. Bei Problemen empfiehlt sich die
-  getestete Version; der OpenCode-Schritt der Einrichtung installiert sie auf
-  Wunsch (nach Zustimmung) gepinnt über npm (`@opencode/cli@2.1.4`, global
-  oder nutzerlokal unter `~/.local`). Während der Installation weist die
-  Oberfläche auf die erwartete Dauer von 1–3 Minuten hin.
+- opencode für Agentenläufe. Vibe gibt keine OpenCode-Version vor: Der
+  OpenCode-Schritt der Einrichtung installiert auf Wunsch (nach Zustimmung) die
+  neueste Version von `@opencode/cli` ohne Versionsbindung über npm, global
+  oder nutzerlokal unter `~/.local` (`--prefix ~/.local`). Während der
+  Installation weist die Oberfläche auf die erwartete Dauer von 1–3 Minuten
+  hin. Die installierte Version wird zur Diagnose angezeigt; sie wird nicht
+  gegen eine getestete Version verglichen oder als abweichend gemeldet.
 
 ## Starten
 
@@ -168,7 +167,7 @@ Grenzen: Vibe öffnet Links der Übergangskarten nur aus der erlaubten Anbieterl
 
 *Am mobilen Bildschirm (deutsche Oberfläche, 390 × 844 px): Schrittleiste und aktueller Schritt brechen um, ohne horizontal zu scrollen.*
 
-Voraussetzung für Schritt 2 ist OpenCode: `npm install -g @opencode/cli` oder das Systempaket der Distribution. Für den Zugang reicht ein API-Schlüssel im Tresor (`vibe keys add`, dann `vibe keys select`) oder eine OAuth-Anmeldung direkt in OpenCode (`opencode auth login` bzw. `/connect`); Vibe prüft die Anmeldung, führt sie aber nicht selbst aus. Der ausgewählte API-Schlüssel wird im Zugangsdatenspeicher des installierten OpenCode registriert und bleibt dort, solange er ausgewählt ist; `vibe keys remove <name>` meldet den Eintrag seines Anbieters ab, `python3 bin/vibe_keys.py sync-reset --state <Zustand>` alle Vibe-Einträge, und ein Schlüsselwechsel räumt die alten Einträge beim nächsten Sync ab. Die Modellwahl ist im Schritt optional und standardmäßig eingeklappt; nutzbare Modelle zeigt auch `vibe models`. Details stehen in der englischen Seite `docs/OPENCODE.md`.
+Voraussetzung für Schritt 2 ist OpenCode: `npm install -g @opencode/cli` (neueste Version ohne Versionsbindung) oder das Systempaket der Distribution. Für den Zugang reicht ein API-Schlüssel im Tresor (`vibe keys add`, dann `vibe keys select`) oder eine OAuth-Anmeldung direkt in OpenCode (`opencode auth login` bzw. `/connect`); Vibe prüft die Anmeldung, führt sie aber nicht selbst aus. Der ausgewählte API-Schlüssel wird im Zugangsdatenspeicher des installierten OpenCode registriert und bleibt dort, solange er ausgewählt ist; `vibe keys remove <name>` meldet den Eintrag seines Anbieters ab, `python3 bin/vibe_keys.py sync-reset --state <Zustand>` alle Vibe-Einträge, und ein Schlüsselwechsel räumt die alten Einträge beim nächsten Sync ab. Die Modellwahl ist im Schritt optional und standardmäßig eingeklappt; nutzbare Modelle zeigt auch `vibe models`. Details stehen in der englischen Seite `docs/OPENCODE.md`.
 
 Jeder Schritt zeigt einen Zustand: offen, erledigt, übersprungen, fehlerhaft oder wartet auf externe Aktion. Der Einrichtungsassistent bietet keine „Überspringen“- oder „Zurücksetzen“-Knöpfe an; beide Aktionen bleiben über `POST /api/setup` für Skripte verfügbar. Der Assistent prüft beim Öffnen und beim Zurückkehren in den Browser-Tab die tatsächliche Umgebung neu. Wird OpenCode zum Beispiel nachträglich installiert, erscheint Schritt 2 als erledigt.
 
@@ -188,7 +187,7 @@ Der Schritt folgt dem tatsächlichen Zustand:
 
 - **A – nicht installiert:** Ist `npm` vorhanden, bietet „Jetzt installieren" nach einem Zustimmungsdialog `npm install -g @opencode/cli` an. Ist der globale npm-Prefix nicht beschreibbar (z. B. `/usr/local`), scheitert die globale Installation an fehlenden Schreibrechten: Der Schritt zeigt Ursache und Originalmeldung und bietet mit „Lokal installieren (nach ~/.local)" die nutzerlokale Variante an; die Zustimmung gilt dann `npm install -g @opencode/cli --prefix ~/.local`, wobei OpenCode in `~/.local/bin` landet und Vibe dort selbst sucht. Fehlt `npm`, verweist der Schritt auf die Installation als Systempaket.
 - **B – Version nicht lesbar:** OpenCode antwortet nicht oder liefert keine erkennbare Version. Vibe arbeitet dann nicht damit; „Neu prüfen" wiederholt die Abfrage.
-- **C – neuere Version:** Eine lesbare, aber neuere Version wird mit Hinweis weitergenutzt; „Weiter" bleibt erlaubt.
+- **C – Hinweis:** OpenCode meldet eine nur angenommene Version. Vibe nutzt sie mit Hinweis; „Weiter" bleibt erlaubt. Eine getestete Zielversion gibt es nicht.
 - **D – kein Zugang:** Anbieter im durchsuchbaren Explorer auswählen und den API-Schlüssel aus dem Anbieterkonto eingeben. Der Katalog stammt aus OpenCode/models.dev (lokaler Cache mit eingebettetem Fallback); Katalognamen werden nicht übersetzt. Der Schlüssel wird verschlüsselt im Tresor gespeichert und bei OpenCode registriert; „Schlüssel speichern“ speichert ihn, „Ich habe noch keinen Schlüssel“ erklärt den Weg zu Konto und Schlüssel.
 - **E – kein Modell (entfällt seit GH-339):** Diesen Zustand erzeugt der Schritt nicht mehr; ein verbundener Anbieter führt direkt zu F. Die Modellliste ist optional und standardmäßig eingeklappt („Modelle (optional)“); sie zeigt nur Modelle verbundener Anbieter, fremde Anbieter erscheinen ausgegraut mit Begründung.
 - **F – bereit:** Zusammenfassung, „Anmeldung prüfen“ (ohne Modellaufruf) und optional „Testanfrage senden“. Anbieterwechsel und Schlüsselverwaltung bleiben erreichbar, die Modellliste ist eingeklappt. Die Testanfrage nennt vorher Anbieter und mögliche Kosten und startet nur nach Zustimmung.
@@ -199,7 +198,7 @@ Fehlermeldungen von OpenCode oder `npm` stehen im Original unter „Originalmeld
 
 ### OpenCode installieren
 
-OpenCode wird über `npm install -g @opencode/cli` installiert; ohne Systemrechte nutzt die nutzerlokale Variante `npm install -g @opencode/cli --prefix ~/.local`. Alternativ ist die Installation als Systempaket über den Paketmanager der Distribution möglich. Die offizielle Anleitung steht unter <https://opencode.ai/docs/>. Ohne lesbare Version arbeitet Vibe nicht mit OpenCode; das betrifft Serverstart, Modellliste und schreibende MCP-Aktionen.
+OpenCode wird über `npm install -g @opencode/cli` ohne Versionsbindung installiert (die neueste Version); ohne Systemrechte nutzt die nutzerlokale Variante `npm install -g @opencode/cli --prefix ~/.local`. Alternativ ist die Installation als Systempaket über den Paketmanager der Distribution möglich. Die offizielle Anleitung steht unter <https://opencode.ai/docs/>. Während der npm-Installation weist die Oberfläche auf die erwartete Dauer von 1–3 Minuten hin. Die installierte Version wird zur Diagnose angezeigt, aber nicht gegen eine getestete Version geprüft. Ohne lesbare Version arbeitet Vibe nicht mit OpenCode; das betrifft Serverstart, Modellliste und schreibende MCP-Aktionen.
 
 ### Vibe-Agent
 
