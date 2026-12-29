@@ -11,6 +11,7 @@ Geprüft wird auf echten Dateien in temporären Verzeichnissen. Die API-Tests
 starten bin/vibe-web.py auf einem eigenen Port. Es werden keine echten
 Modellaufrufe ausgeführt.
 """
+import datetime
 import importlib
 import json
 import os
@@ -829,12 +830,15 @@ class GuideApiFixture(unittest.TestCase):
         )
         cls.log_dir = cls.root / "_logs"
         cls.log_dir.mkdir()
+        cls.data_dir = cls.root / "_data"
+        cls.data_dir.mkdir()
         cls.port = free_port()
         # Instanzvariablen nicht erben: Der Testserver muss auf 127.0.0.1
         # binden, und eine geerbte persönliche config.json darf Laufzeit/State
         # nicht auf produktive Pfade legen (EROFS im Läufer).
         env = env_support.isolated_environ(
             VIBE=cls.root,
+            VIBE_DATA=str(cls.data_dir),
             VIBE_NO_CONTAINER="1",
             VIBE_UI_PORT=cls.port,
             VIBE_RUNTIME=cls.log_dir,
@@ -882,6 +886,9 @@ class GuideApiFixture(unittest.TestCase):
         cls.tmp.cleanup()
 
     def setUp(self):
+        # Kein Fall erbt einen vermerkten Projektleitfaden aus einem
+        # vorherigen Fall desselben Testservers.
+        (self.data_dir / "setup.json").unlink(missing_ok=True)
         for name in ("SPEC.md", "TICKETS.md", "AGENTS.md", "FEEDBACK.md", "README.md"):
             path = self.project / name
             if path.exists():
@@ -959,6 +966,110 @@ class ProjectGuideApiTest(GuideApiFixture):
         self.assertEqual(status, 400, body)
         self.assertIn("Unbekannter Schritt", body)
         self.assertFalse((self.project / "SPEC.md").exists())
+
+    # ---------- Vermerkter offener Leitfaden im Setup-Fortschritt ----------
+    #
+    # Der Setup-Assistent vermerkt beim Anlegen eines Projekts dessen
+    # Leitfaden als ``open`` in ``setup.json`` (``POST /api/setup``,
+    # ``action='project_guide'``). Ein erfolgreiches Speichern über
+    # ``/api/guide`` desselben Projekts muss den Vermerk auf ``saved``
+    # drehen, damit ein Neuladen den Leitfaden nicht wieder öffnet; ein
+    # fremder oder fehlgeschlagener Speicherlauf lässt ihn unverändert.
+
+    def _track_project_guide(self, name, state="open"):
+        status, body = self.request(
+            "/api/setup",
+            {"action": "project_guide", "name": name, "state": state},
+        )
+        self.assertEqual(status, 200, body)
+        return json.loads(body)["project_guide"]
+
+    def _tracked_project_guide(self):
+        status, body = self.request("/api/setup")
+        self.assertEqual(status, 200, body)
+        return json.loads(body).get("project_guide")
+
+    def _guide_answers(self):
+        return {
+            "ziel": "Ein Ziel.",
+            "nutzer": "Nutzer.",
+            "umfang": "- Funktion",
+            "nicht_umfang": "- Nichts",
+            "umgebung": "Linux",
+            "qualitaet": "Tests",
+        }
+
+    def _save_guide(self, name="proj"):
+        return self.request(
+            "/api/guide",
+            {"name": name, "action": "save", "answers": self._guide_answers()},
+        )
+
+    def test_guide_save_marks_the_matching_open_project_guide_saved(self):
+        tracked = self._track_project_guide("proj", "open")
+        self.assertEqual("proj", tracked["name"])
+        self.assertEqual("open", tracked["state"])
+
+        status, body = self._save_guide("proj")
+
+        self.assertEqual(status, 200, body)
+        self.assertTrue((self.project / "SPEC.md").is_file())
+        after = self._tracked_project_guide()
+        self.assertEqual("proj", after["name"])
+        self.assertEqual(
+            "saved", after["state"],
+            "Das Speichern markierte den vermerkten Leitfaden nicht: "
+            + repr(after))
+        datetime.datetime.fromisoformat(after["updated"])
+
+    def test_guide_save_leaves_an_unrelated_tracked_project_guide_untouched(self):
+        other = make_project(self.root, "other")
+        try:
+            # Die Projektliste des Servers ist kurz zwischengespeichert;
+            # erst warten, bis ``other`` erkannt wird, dann vermerken.
+            deadline = time.time() + 15
+            while time.time() < deadline:
+                status, body = self.request("/api/projects")
+                names = []
+                if status == 200:
+                    try:
+                        names = [str(row.get("name") or "")
+                                 for row in json.loads(body or "[]")
+                                 if isinstance(row, dict)]
+                    except ValueError:
+                        names = []
+                if "other" in names:
+                    break
+                time.sleep(0.2)
+            else:
+                self.fail("Das zweite Projekt wurde nicht erkannt")
+
+            tracked = self._track_project_guide("other", "open")
+
+            status, body = self._save_guide("proj")
+
+            self.assertEqual(status, 200, body)
+            self.assertEqual(
+                tracked, self._tracked_project_guide(),
+                "Das Speichern eines anderen Projekts berührte den "
+                "vermerkten offenen Leitfaden")
+        finally:
+            shutil.rmtree(other, ignore_errors=True)
+
+    def test_failed_guide_save_keeps_the_open_project_guide_open(self):
+        tracked = self._track_project_guide("proj", "open")
+
+        status, body = self.request(
+            "/api/guide",
+            {"name": "proj", "action": "save",
+             "answers": {"gibt-es-nicht": "x"}},
+        )
+
+        self.assertEqual(status, 400, body)
+        self.assertFalse((self.project / "SPEC.md").exists())
+        self.assertEqual(
+            tracked, self._tracked_project_guide(),
+            "Ein fehlgeschlagener Speicherlauf schloss den Leitfaden")
 
     def test_api_applies_and_discards_an_agent_draft(self):
         folder = self.project / ".vibe" / "guide"

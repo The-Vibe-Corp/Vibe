@@ -3692,6 +3692,24 @@
    ],
    "datum": "2026-12-22",
    "grund": "GH-408 (Modellanbieter-Fuehrung, Warte-Feedback, fehlende Voraussetzungen): bin/web/nova-setup.js zeigt in den OpenCode-Zustaenden A-F eine Entscheidungshilfe zu Mindestvoraussetzung, Einsteigerweg, Kosten und lokaler Ollama-Option, bestaetigt Spaeter fortsetzen sichtbar und merkt Klicks waehrend laufender Pruefungen, nennt bei fehlenden Modellen das Minimum mit OpenCode-Verweis und listet im Abschluss offene Pflichtschritte mit Meldung und Sprungknopf. src/vibe/vibe_cli.py stellt die stabile Meldung und Erkennung fuer den fehlenden Vibe-Agenten bereit; src/vibe/vibe_web.py ordnet fehlgeschlagene Laeufe ohne Vibe-Agent dem Fehlercode vibe_agent_missing zu. bin/web/nova-project-core.js und bin/web/nova-project.js zeigen dafuer einen Dialog mit Servermeldung und direktem Knopf zur Agentenverwaltung. Dokumentation und Manifest wurden aktualisiert; Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-455",
+   "dateien": [
+    "bin/web/nova-setup.js",
+    "src/vibe/vibe_setup.py",
+    "src/vibe/vibe_web.py",
+    "tests/unit/test_setup.py",
+    "tests/unit/test_project_guide.py",
+    "tests/browser/test_setup_on4_ui.py",
+    "docs/features/GH-455.md",
+    "docs/features/current/ui-shell.md",
+    "docs/features/README.md",
+    "docs/handbuch.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-29",
+   "grund": "GH-455 (Projektleitfaden im Abschlussschritt nach Seitenreload): src/vibe/vibe_setup.py speichert optional project_guide (open/saved/skipped) im Setup-Fortschritt und setzt es bei Reset/gueltigen Schreibvorgaengen angemessen fort; src/vibe/vibe_web.py liefert project_guide ueber GET/POST /api/setup und markiert nach erfolgreichem /api/guide-Speichern den passenden offenen Leitfaden als saved; bin/web/nova-setup.js vermerkt den Leitfaden nach Projekterstellung als open, stellt ihn nach Reload im Abschlussschritt wieder her und vermerkt Skip ohne /api/guide-Aufruf als skipped. Tests decken Zustand, API, Guide-Speichern und Browser-Reload ab; Dokumentation und Manifest wurden aktualisiert."
   }
  ],
  "files": [
@@ -3876,9 +3894,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 288562,
+   "bytes": 291292,
    "path": "bin/web/nova-setup.js",
-   "sha256": "59f9186b4001c47b33e193acc4a22dbf4a170c987e67d727d0c127618d18a428"
+   "sha256": "227825803382dfa806abb86894146867216304991eea34cdf2a79fd820072cd9"
   },
   {
    "bytes": 41923,
@@ -4191,9 +4209,9 @@
    "sha256": "5a55542d7ca0293e92da780b8cea17220ae06124fc34b77bc614d2d499cdf5d1"
   },
   {
-   "bytes": 31638,
+   "bytes": 34121,
    "path": "src/vibe/vibe_setup.py",
-   "sha256": "51efd77c1c6acdfc20db74bc6a89f34db98ca1cbd6107f136a8430ed8a05ff2f"
+   "sha256": "58d33aa34f005aa756d5dabc6ae2e9cd7e4371d81a518b1e9ced8aabdf6a187a"
   },
   {
    "bytes": 59673,
@@ -4246,9 +4264,9 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "bytes": 201922,
+   "bytes": 203284,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "ff803b3254ce7eea7a49e50c68f34a93fbfe8707d8911a5bdba14a10f8a4063e"
+   "sha256": "bd4b60cfa4895a32dc2efe215f13d3ef9c685a809d1da69db74cf335c005a011"
   },
   {
    "bytes": 359,

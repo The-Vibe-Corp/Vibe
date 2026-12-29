@@ -2709,6 +2709,17 @@ class H(BaseHTTPRequestHandler):
         step = body.get("step")
         if isinstance(step, str) and not step:
             step = None
+        if action == "project_guide":
+            # GH-455: Offenen Projektleitfaden fuer das Neuladen merken.
+            try:
+                vibe_setup.set_project_guide(body.get("name"), body.get("state"))
+            except vibe_setup.SetupError as error:
+                status = 409 if error.code == "progress_conflict" else 400
+                return self._error(status, error.code, error.message)
+            return self._send(
+                200,
+                {**vibe_setup.state(), "message": "Projektleitfaden vermerkt."},
+            )
         if step is not None and step not in vibe_setup.STEP_IDS:
             return self._error(400, "unknown_step", f"Unbekannter Schritt: {step}")
         if action not in vibe_setup.ACTIONS:
@@ -4097,6 +4108,21 @@ class H(BaseHTTPRequestHandler):
                 )
                 ok, msg = True, result["message"]
                 extra["guide"] = result
+                # GH-455: Ein erfolgreicher Speicherlauf schliesst den offenen
+                # Vermerk desselben Projekts best effort ab; der Leitfaden
+                # bleibt auch bei einem Fehler hier erfolgreich gespeichert.
+                try:
+                    progress = vibe_setup.load_progress()
+                    tracked = progress.get("project_guide")
+                    if (
+                        not progress.get("conflict")
+                        and isinstance(tracked, dict)
+                        and tracked.get("name") == name
+                        and tracked.get("state") == "open"
+                    ):
+                        vibe_setup.set_project_guide(name, "saved")
+                except Exception:  # pylint: disable=broad-exception-caught
+                    pass
             elif act == "agent":
                 started = vibe_guide.start_agent(
                     path,

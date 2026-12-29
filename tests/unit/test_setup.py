@@ -616,7 +616,7 @@ class NoSecretsTest(SetupFixture):
         self.assertEqual(
             {
                 "schema", "steps", "opencode_version", "seen", "updated",
-                "checksum", "sandbox_consent", "cards",
+                "checksum", "sandbox_consent", "cards", "project_guide",
             },
             set(stored),
         )
@@ -678,6 +678,167 @@ class CardPersistenceTest(SetupFixture):
 
         self.assertTrue(loaded["conflict"])
         self.assertEqual({}, loaded["cards"])
+
+
+class ProjectGuideProgressTest(SetupFixture):
+    """Der offene Projektleitfaden im Fortschritt (``project_guide``).
+
+    Das Feld merkt sich das zuletzt angelegte Projekt samt Zustand
+    (``open``/``saved``/``skipped``), damit ein Neuladen der Seite den noch
+    nicht abgeschlossenen Leitfaden im Fertig-Schritt wieder zeigen kann.
+    Alte Dateien ohne das Feld laden als ``None``; andere Schreibwege
+    bewahren es, nur ein vollständiges Reset löscht es.
+    """
+
+    OPEN_GUIDE = {
+        "name": "erstprojekt",
+        "state": "open",
+        "updated": "2026-01-01T00:00:00+00:00",
+    }
+
+    def _write_progress(self, project_guide_marker):
+        """Gültige Fortschrittsdatei schreiben; Marker ``"omit"`` lässt das
+        Feld wie in einer Datei aus der Zeit vor dem Feld ganz weg."""
+        body = {
+            "schema": vibe_setup.SCHEMA,
+            "steps": {},
+            "opencode_version": None,
+            "seen": False,
+            "updated": "2026-01-01T00:00:00+00:00",
+            "sandbox_consent": None,
+            "cards": {},
+        }
+        if project_guide_marker != "omit":
+            body["project_guide"] = project_guide_marker
+        self.progress_file().write_text(
+            json.dumps({**body, "checksum": vibe_setup._checksum(body)},
+                       ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+    def test_schema_stays_two_with_the_project_guide_field(self):
+        self.assertEqual(2, vibe_setup.SCHEMA)
+        self._write_progress(dict(self.OPEN_GUIDE))
+
+        stored = json.loads(self.progress_file().read_text(encoding="utf-8"))
+
+        self.assertEqual(2, stored["schema"])
+        self.assertEqual(self.OPEN_GUIDE, stored["project_guide"])
+
+    def test_old_file_without_project_guide_loads_as_none_without_conflict(self):
+        self._write_progress("omit")
+
+        loaded = vibe_setup.load_progress(paths=self.paths)
+        self.assertFalse(loaded["conflict"])
+        self.assertIsNone(loaded["project_guide"])
+
+        result = vibe_setup.state(paths=self.paths, probes=_probes())
+        self.assertIn("project_guide", result)
+        self.assertIsNone(result["project_guide"])
+
+    def test_project_guide_round_trips_through_progress_and_state(self):
+        self._write_progress(dict(self.OPEN_GUIDE))
+
+        loaded = vibe_setup.load_progress(paths=self.paths)
+
+        self.assertFalse(loaded["conflict"])
+        self.assertEqual(self.OPEN_GUIDE, loaded["project_guide"])
+
+        result = vibe_setup.state(paths=self.paths, probes=_probes())
+        self.assertEqual(self.OPEN_GUIDE, result["project_guide"])
+
+    def test_saved_and_skipped_states_round_trip(self):
+        for state_name in ("saved", "skipped"):
+            with self.subTest(state=state_name):
+                guide = {**self.OPEN_GUIDE, "state": state_name}
+                self._write_progress(guide)
+
+                loaded = vibe_setup.load_progress(paths=self.paths)
+
+                self.assertEqual(guide, loaded["project_guide"])
+
+    def test_invalid_stored_project_guide_loads_as_none_without_conflict(self):
+        invalid_values = (
+            "open",
+            42,
+            {"name": "erstprojekt", "state": "bogus",
+             "updated": "2026-01-01T00:00:00+00:00"},
+            {"state": "open", "updated": "2026-01-01T00:00:00+00:00"},
+            {"name": "", "state": "open",
+             "updated": "2026-01-01T00:00:00+00:00"},
+            {"name": 42, "state": "open",
+             "updated": "2026-01-01T00:00:00+00:00"},
+        )
+        for invalid in invalid_values:
+            with self.subTest(project_guide=repr(invalid)):
+                self._write_progress(invalid)
+
+                loaded = vibe_setup.load_progress(paths=self.paths)
+
+                self.assertFalse(loaded["conflict"])
+                self.assertIsNone(loaded["project_guide"])
+
+    def test_stored_project_guide_without_timestamp_keeps_name_and_state(self):
+        self._write_progress(
+            {"name": "erstprojekt", "state": "open", "updated": 42})
+
+        loaded = vibe_setup.load_progress(paths=self.paths)
+
+        self.assertEqual(
+            {"name": "erstprojekt", "state": "open", "updated": None},
+            loaded["project_guide"],
+        )
+
+    def test_existing_writes_preserve_the_project_guide(self):
+        self._write_progress(dict(self.OPEN_GUIDE))
+        probes = _probes()
+
+        vibe_setup.update("sync", paths=self.paths, probes=probes)
+        vibe_setup.update("seen", paths=self.paths, probes=probes)
+        vibe_setup.update("skip", step="workspace",
+                          paths=self.paths, probes=probes)
+        vibe_setup.set_sandbox_consent(True, paths=self.paths)
+        vibe_setup.set_card("provider", "wait", paths=self.paths)
+
+        stored = json.loads(self.progress_file().read_text(encoding="utf-8"))
+        self.assertEqual(self.OPEN_GUIDE, stored["project_guide"])
+        self.assertEqual(
+            self.OPEN_GUIDE,
+            vibe_setup.load_progress(paths=self.paths)["project_guide"],
+        )
+
+    def test_reset_without_step_clears_but_step_reset_keeps_the_guide(self):
+        self._write_progress(dict(self.OPEN_GUIDE))
+        probes = _probes()
+
+        vibe_setup.update("reset", step="workspace",
+                          paths=self.paths, probes=probes)
+        self.assertEqual(
+            self.OPEN_GUIDE,
+            vibe_setup.load_progress(paths=self.paths)["project_guide"],
+            "Ein Schritt-Reset darf den offenen Leitfaden nicht verlieren",
+        )
+
+        result = vibe_setup.update("reset", paths=self.paths, probes=probes)
+
+        self.assertIsNone(result["project_guide"])
+        stored = json.loads(self.progress_file().read_text(encoding="utf-8"))
+        self.assertIsNone(stored["project_guide"])
+        self.assertIsNone(
+            vibe_setup.load_progress(paths=self.paths)["project_guide"])
+
+    def test_foreign_project_guide_change_is_a_checksum_conflict(self):
+        self._write_progress(dict(self.OPEN_GUIDE))
+        data = json.loads(self.progress_file().read_text(encoding="utf-8"))
+        data["project_guide"]["state"] = "saved"
+        self.progress_file().write_text(
+            json.dumps(data, ensure_ascii=False), encoding="utf-8"
+        )
+
+        loaded = vibe_setup.load_progress(paths=self.paths)
+
+        self.assertTrue(loaded["conflict"])
+        self.assertIsNone(loaded["project_guide"])
 
 
 class SetupApiTest(unittest.TestCase):
@@ -798,7 +959,8 @@ class SetupApiTest(unittest.TestCase):
 
         self.assertEqual(200, status, body)
         data = json.loads(body)
-        for key in ("ok", "steps", "total", "conflict", "first_run"):
+        for key in ("ok", "steps", "total", "conflict", "first_run",
+                    "project_guide"):
             self.assertIn(key, data)
         self.assertEqual(6, data["total"])
         self.assertEqual(6, len(data["steps"]))
@@ -877,6 +1039,144 @@ class SetupApiTest(unittest.TestCase):
         self.assertEqual(200, status, body)
         steps = {step["id"]: step for step in json.loads(body)["steps"]}
         self.assertEqual("skipped", steps["finish"]["state"], steps["finish"])
+
+    def _tracked_guide(self, data):
+        self.assertIn("project_guide", data, repr(data))
+        return data["project_guide"]
+
+    def _post_project_guide(self, name, state):
+        return self.request(
+            "POST", "/api/setup",
+            {"action": "project_guide", "name": name, "state": state},
+        )
+
+    def test_get_setup_returns_no_project_guide_by_default(self):
+        status, body = self.request("GET", "/api/setup")
+
+        self.assertEqual(200, status, body)
+        self.assertIsNone(self._tracked_guide(json.loads(body)))
+
+    def test_post_project_guide_open_is_returned_by_get_setup(self):
+        status, body = self._post_project_guide("erstprojekt", "open")
+
+        self.assertEqual(200, status, body)
+        data = json.loads(body)
+        self.assertTrue(data["ok"], body)
+        self.assertIsInstance(data.get("message"), str)
+        self.assertTrue(data["message"].strip(), body)
+        tracked = self._tracked_guide(data)
+        self.assertEqual("erstprojekt", tracked["name"])
+        self.assertEqual("open", tracked["state"])
+        self.assertTrue(_is_iso_timestamp(tracked["updated"]), tracked)
+
+        status, body = self.request("GET", "/api/setup")
+        self.assertEqual(200, status, body)
+        self.assertEqual(tracked, self._tracked_guide(json.loads(body)))
+
+        stored = json.loads(
+            (self.data / "setup.json").read_text(encoding="utf-8"))
+        self.assertEqual(2, stored["schema"])
+        self.assertEqual(tracked, stored["project_guide"])
+
+    def test_post_project_guide_saved_skipped_and_retracked(self):
+        for state_name in ("saved", "skipped"):
+            with self.subTest(state=state_name):
+                status, body = self._post_project_guide(
+                    "erstprojekt", state_name)
+                self.assertEqual(200, status, body)
+                tracked = self._tracked_guide(json.loads(body))
+                self.assertEqual("erstprojekt", tracked["name"])
+                self.assertEqual(state_name, tracked["state"])
+                self.assertTrue(_is_iso_timestamp(tracked["updated"]), tracked)
+
+        status, body = self._post_project_guide("zweitprojekt", "open")
+        self.assertEqual(200, status, body)
+        tracked = self._tracked_guide(json.loads(body))
+        self.assertEqual("zweitprojekt", tracked["name"])
+        self.assertEqual("open", tracked["state"])
+
+    def test_post_project_guide_rejects_invalid_name_or_state(self):
+        invalid_bodies = (
+            {"action": "project_guide", "state": "open"},
+            {"action": "project_guide", "name": "", "state": "open"},
+            {"action": "project_guide", "name": None, "state": "open"},
+            {"action": "project_guide", "name": 42, "state": "open"},
+            {"action": "project_guide", "name": "erstprojekt"},
+            {"action": "project_guide", "name": "erstprojekt",
+             "state": "bogus"},
+            {"action": "project_guide", "name": "erstprojekt",
+             "state": "done"},
+        )
+        for payload in invalid_bodies:
+            with self.subTest(payload=repr(payload)):
+                status, body = self.request("POST", "/api/setup", payload)
+
+                self.assertEqual(400, status, body)
+                error = json.loads(body)["error"]
+                self.assertTrue(error["code"], body)
+                self.assertTrue(error["message"], body)
+
+        status, body = self.request("GET", "/api/setup")
+        self.assertEqual(200, status, body)
+        self.assertIsNone(self._tracked_guide(json.loads(body)),
+                          "Ein abgelehnter Antrag darf keinen Leitfaden "
+                          "vermerken")
+
+        status, body = self._post_project_guide("erstprojekt", "open")
+        self.assertEqual(200, status, body)
+        tracked = self._tracked_guide(json.loads(body))
+
+        status, body = self.request(
+            "POST", "/api/setup",
+            {"action": "project_guide", "name": "fremd", "state": "bogus"},
+        )
+        self.assertEqual(400, status, body)
+
+        status, body = self.request("GET", "/api/setup")
+        self.assertEqual(200, status, body)
+        self.assertEqual(tracked, self._tracked_guide(json.loads(body)),
+                         "Ein ungültiger Folgeantrag überschrieb den "
+                         "offenen Leitfaden")
+
+    def test_post_project_guide_on_conflicted_progress_returns_409(self):
+        status, body = self._post_project_guide("erstprojekt", "open")
+        self.assertEqual(200, status, body)
+
+        path = self.data / "setup.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["project_guide"]["state"] = "saved"
+        path.write_text(json.dumps(data, ensure_ascii=False),
+                        encoding="utf-8")
+        before = path.read_bytes()
+
+        status, body = self._post_project_guide("erstprojekt", "saved")
+
+        self.assertEqual(409, status, body)
+        error = json.loads(body)["error"]
+        self.assertEqual("progress_conflict", error["code"], body)
+        self.assertTrue(error["message"], body)
+        self.assertEqual(before, path.read_bytes(),
+                         "Ein Konfliktantrag überschrieb die fremde Datei")
+
+    def test_project_guide_survives_seen_and_reset_clears_it_via_api(self):
+        status, body = self._post_project_guide("erstprojekt", "open")
+        self.assertEqual(200, status, body)
+        tracked = self._tracked_guide(json.loads(body))
+
+        status, body = self.request("POST", "/api/setup", {"action": "seen"})
+        self.assertEqual(200, status, body)
+        self.assertEqual(tracked, self._tracked_guide(json.loads(body)),
+                         "Die seen-Aktion verlor den offenen Leitfaden")
+
+        status, body = self.request("POST", "/api/setup", {"action": "reset"})
+        self.assertEqual(200, status, body)
+        self.assertIsNone(self._tracked_guide(json.loads(body)),
+                          "Ein vollständiges Reset löscht den Leitfaden "
+                          "nicht")
+
+        status, body = self.request("GET", "/api/setup")
+        self.assertEqual(200, status, body)
+        self.assertIsNone(self._tracked_guide(json.loads(body)))
 
 if __name__ == "__main__":
     unittest.main()
