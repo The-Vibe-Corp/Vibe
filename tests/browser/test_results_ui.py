@@ -84,6 +84,17 @@ DESCRIPTION_PARTIAL = (
     "- Kriterium ohne Markierung\n"
 )
 
+# GH-449: Bestehende Checkliste ohne Überschrift. Nur die Checkbox-Zeilen
+# sind Kriterien; der einfache Bullet und die leere Checkbox entfallen.
+DESCRIPTION_LEGACY = (
+    "Ziel: Bestehende Checkliste ohne Überschrift.\n\n"
+    "- [x] Erstes Legacy-Kriterium\n"
+    "- [ ] Zweites Legacy-Kriterium\n"
+    "* [X] Drittes Legacy-Kriterium\n"
+    "- Ein einfacher Bullet ohne Checkbox\n"
+    "- [ ]   \n"
+)
+
 # Vier Zustände, drei Nachweis-Varianten plus ein Ticket ohne belegbare Daten.
 TICKETS = [
     ticket("AP-PROG", "Laufendes Paket", state="in-progress",
@@ -115,6 +126,32 @@ TICKETS = [
     ticket("AP-FULL", "Fertig mit vollständigem Nachweis", state="done",
            commit="ccc3333", files=["src/vibe/full.py"],
            test="bash scripts/verify.sh full",
+           description=DESCRIPTION_ALL_CHECKED),
+    # GH-449: bereit/offen ohne jeden Laufbeleg (keine sessions/commit/test/
+    # pr_url, kein Registry-Eintrag in der isolierten Runtime).
+    ticket("AP-READY", "Bereites Paket ohne Lauf", state="open",
+           description=(
+               "Ziel: Bereites Paket.\n\n"
+               "## Akzeptanzkriterien\n\n"
+               "- [ ] Bereites Kriterium ohne Lauf\n")),
+    # GH-449: Checkboxliste ohne Überschrift, mit Nachweis-Befehl.
+    ticket("AP-LEGACY", "Legacy-Checkliste ohne Überschrift",
+           state="in-progress",
+           commit="111aaaa1", files=["src/vibe/legacy.py"],
+           test="bash scripts/verify.sh quick",
+           description=DESCRIPTION_LEGACY),
+    # GH-449: Commit-Hash und Dateiliste vorhanden, aber keine Commit-Zahl.
+    ticket("AP-COMMITFILES", "Commit mit Dateien ohne Commitzahl",
+           state="in-progress",
+           commit="abc1234",
+           files=["src/vibe/one.py", "src/vibe/two.py"],
+           test="bash scripts/verify.sh quick",
+           description=DESCRIPTION_ALL_CHECKED),
+    # GH-449: Nachweis vorhanden, aber keine PR-URL; im Konfigurationsfall
+    # schaltet der Test GitHub in der Projektdatei ein.
+    ticket("AP-GHUNK", "Ohne PR-URL bei GitHub", state="in-progress",
+           commit="999bbbb9", commits=1, files=["src/vibe/ghunk.py"],
+           test="bash scripts/verify.sh quick",
            description=DESCRIPTION_ALL_CHECKED),
 ]
 
@@ -258,6 +295,14 @@ class ResultsCardBrowserTest(unittest.TestCase):
         doc = json.loads((self.project / ".vibe" / "tickets.json").read_text(
             encoding="utf-8"))
         return {row["id"]: row for row in doc["tickets"]}
+
+    def write_project_env(self, text):
+        (self.project / ".vibe" / "project.env").write_text(
+            text, encoding="utf-8")
+
+    def read_project_env(self):
+        return (self.project / ".vibe" / "project.env").read_text(
+            encoding="utf-8")
 
     def post_language(self, lang):
         body = json.dumps({"language": lang}).encode("utf-8")
@@ -492,6 +537,142 @@ class ResultCardContractTest(ResultsCardBrowserTest):
                          "Der Nachweis ist nicht als solcher gekennzeichnet")
         self.assert_clean_page()
 
+    def test_legacy_checklist_without_heading_is_rendered_with_marks(self):
+        """Vor: Ticket mit ``- [ ]``-Liste ohne Überschrift und Testbefehl.
+
+        Erwartung: jedes Checkbox-Kriterium erscheint mit Haken/Kreuz und
+        Nachweis; keine rohe ``- [ ]``-Zeile, kein einfacher Bullet und kein
+        „unbekannt" im Kriterienblock.
+        """
+        self.set_language("de")
+        self.route_costs(self.cost_packages())
+        self.open_work()
+        detail = self.open_detail("AP-LEGACY")
+        card = self.result_card(detail)
+        text = self.block(card, "criteria").inner_text()
+
+        for label in ("Erstes Legacy-Kriterium",
+                      "Zweites Legacy-Kriterium",
+                      "Drittes Legacy-Kriterium"):
+            self.assertIn(label, text,
+                          "Das Legacy-Kriterium " + repr(label) + " fehlt")
+        self.assertRegex(text, r"[✓✔☑]",
+                         "Ein Haken für erfüllte Kriterien fehlt: " + repr(text))
+        self.assertRegex(text, r"[✗✘✕☒]",
+                         "Ein Kreuz für offene Kriterien fehlt: " + repr(text))
+        self.assertNotRegex(
+            text, r"-\s*\[[ xX]\]|\[[ xX]\]",
+            "Eine rohe Checkbox-Zeile wird angezeigt: " + repr(text))
+        self.assertNotIn("Einfacher Bullet ohne Checkbox", text,
+                         "Ein einfacher Bullet wird als Kriterium gezeigt")
+        self.assertIn("bash scripts/verify.sh quick", text,
+                      "Der Nachweis-Befehl fehlt im Kriterienblock")
+        self.assertNotRegex(
+            text, r"(?i)\bunbekannt\b",
+            "Der Kriterienblock zeigt unbekannt trotz Kriterien: " + repr(text))
+        self.assert_clean_page()
+
+    def test_changes_block_omits_unknown_commit_count_when_files_known(self):
+        """Vor: Ticket mit Commit-Hash und Dateiliste, aber ohne Commit-Zahl.
+
+        Erwartung DE/EN: die Dateizahl und der Commit-Hash erscheinen; kein
+        widersprüchliches „unbekannt"/„unknown" für die Änderungen.
+        """
+        cases = (
+            ("de", r"\b2\s+Dateien\b", r"(?i)\bunbekannt\b"),
+            ("en", r"\b2\s+files\b", r"(?i)\bunknown\b"),
+        )
+        for lang, files_expected, unknown_forbidden in cases:
+            with self.subTest(language=lang):
+                self.set_language(lang)
+                self.route_costs(self.cost_packages())
+                self.open_work()
+                detail = self.open_detail("AP-COMMITFILES")
+                card = self.result_card(detail)
+                text = self.block(card, "changes").inner_text()
+
+                self.assertRegex(
+                    text, files_expected,
+                    "Die Dateizahl fehlt in " + lang + ": " + repr(text))
+                self.assertIn("abc1234", text,
+                              "Der Commit-Hash fehlt in " + lang
+                              + ": " + repr(text))
+                self.assertNotRegex(
+                    text, unknown_forbidden,
+                    "Der Änderungsblock zeigt widersprüchlich unbekannt in "
+                    + lang + ": " + repr(text))
+                self.page.keyboard.press("Escape")
+                detail.wait_for(state="hidden", timeout=10000)
+        self.assert_clean_page()
+
+    def test_pull_request_is_not_configured_without_github_in_de_and_en(self):
+        """Vor: Ticket ohne PR-URL, Projekt ohne GitHub-Konfiguration/Remote.
+
+        Erwartung DE: „Pull Request: nicht konfiguriert (lokaler Merge)";
+        EN: „Pull request: not configured (local merge)"; kein PR-Link.
+        """
+        cases = (
+            ("de", "Pull Request: nicht konfiguriert (lokaler Merge)"),
+            ("en", "Pull request: not configured (local merge)"),
+        )
+        for lang, expected in cases:
+            with self.subTest(language=lang):
+                self.set_language(lang)
+                self.route_costs(self.cost_packages())
+                self.open_work()
+                detail = self.open_detail("AP-READY")
+                card = self.result_card(detail)
+                changes = self.block(card, "changes")
+                text = changes.inner_text()
+
+                self.assertIn(
+                    expected, text,
+                    "Die lokale PR-Aussage fehlt in " + lang + ": " + repr(text))
+                self.assertEqual(
+                    0, changes.locator("a[href*='pull/']").count(),
+                    "Ohne PR-URL wird ein Pull-Request-Link gezeigt")
+                self.page.keyboard.press("Escape")
+                detail.wait_for(state="hidden", timeout=10000)
+        self.assert_clean_page()
+
+    def test_pull_request_is_unknown_when_github_configured_without_pr_url(self):
+        """Vor: Ticket ohne PR-URL, Projekt mit aktiver GitHub-Konfiguration.
+
+        Erwartung DE: „Pull Request: unbekannt"; EN: „Pull request: unknown".
+        Die Projektdatei wird nach dem Fall wiederhergestellt.
+        """
+        original = self.read_project_env()
+        cases = (
+            ("de", "Pull Request: unbekannt"),
+            ("en", "Pull request: unknown"),
+        )
+        try:
+            self.write_project_env(
+                'TYPE=generic\nGITHUB_ENABLED="1"\n'
+                'GITHUB_REPO="owner/name"\n')
+            for lang, expected in cases:
+                with self.subTest(language=lang):
+                    self.set_language(lang)
+                    self.route_costs(self.cost_packages())
+                    self.open_work()
+                    detail = self.open_detail("AP-GHUNK")
+                    card = self.result_card(detail)
+                    changes = self.block(card, "changes")
+                    text = changes.inner_text()
+
+                    self.assertIn(
+                        expected, text,
+                        "Die unbekannte PR-Aussage fehlt in " + lang
+                        + " trotz GitHub-Konfiguration: " + repr(text))
+                    self.assertEqual(
+                        0, changes.locator("a[href*='pull/']").count(),
+                        "Ohne PR-URL wird ein Pull-Request-Link gezeigt")
+                    self.page.keyboard.press("Escape")
+                    detail.wait_for(state="hidden", timeout=10000)
+        finally:
+            self.write_project_env(original)
+        self.assert_clean_page()
+
     def test_cost_block_uses_costs_api_with_currency_and_unknown_price(self):
         """Vor: ``/api/costs`` liefert Paketzeilen für zwei Ticket-IDs.
 
@@ -627,6 +808,45 @@ class EvidenceOutcomeTest(ResultsCardBrowserTest):
 
 class ResultStateAndDraftTest(ResultsCardBrowserTest):
     """Blockierter Status, Sprachwechsel, Entwurf und schmales Layout."""
+
+    def test_ready_ticket_without_run_shows_no_finished_agent_hint(self):
+        """Vor: offenes/bereites Ticket ohne vorherigen Lauf (AP-READY).
+
+        Erwartung in DE und EN: die Karte zeigt den Bereit-Status, aber
+        weder den deutschen noch den englischen Hinweis, ein fertiger Agent
+        bedeute noch keine Übernahme. AP-WAIT mit Nachweis zeigt den Hinweis
+        weiterhin (bestehender Fall in ``test_status_is_plain_text...``).
+        """
+        german_hint = ("Ein fertiger Agent bedeutet noch nicht, dass die "
+                       "Änderung übernommen ist.")
+        english_hint = ("A finished agent does not yet mean that the change "
+                        "has been applied.")
+        cases = (
+            ("de", r"(?i)bereit"),
+            ("en", r"(?i)ready"),
+        )
+        for lang, ready_expected in cases:
+            with self.subTest(language=lang):
+                self.set_language(lang)
+                self.open_work()
+                detail = self.open_detail("AP-READY")
+                card = self.result_card(detail)
+                text = card.inner_text()
+
+                self.assertRegex(
+                    self.block(card, "status").inner_text(), ready_expected,
+                    "Der Bereit-Status fehlt in " + lang)
+                self.assertNotIn(
+                    german_hint, text,
+                    "Der Agenten-Hinweis erscheint auf einem nie gestarteten "
+                    "Ticket in " + lang + ": " + repr(text))
+                self.assertNotIn(
+                    english_hint, text,
+                    "Der englische Agenten-Hinweis erscheint auf einem nie "
+                    "gestarteten Ticket in " + lang + ": " + repr(text))
+                self.page.keyboard.press("Escape")
+                detail.wait_for(state="hidden", timeout=10000)
+        self.assert_clean_page()
 
     def test_blocked_ticket_is_never_presented_as_done_in_de_and_en(self):
         """Vor: blockiertes Ticket. Erwartung in DE und EN: die Karte ist

@@ -206,6 +206,11 @@ without a static sidebar.
   (`#/teams`). The tutorials use an overlay in `body` that survives
   re-renders, highlight their target, rebuild their texts on a language change,
   send no request, and close without starting a run (`GH-341`).
+- The work-package form in the Finish step stores the description canonically
+  as the goal followed by `## Akzeptanzkriterien` and `- [ ]` criteria lines.
+  Existing tickets without that heading are still read through the checkbox
+  fallback described in
+  [Work packages, feedback, and the ticket store](work-packages.md) (`GH-449`).
 - The first-project form in the Finish step offers a folder choice
   (`[data-nv-project-folder]`) for the configured development roots. The
   effective default folder (`fixed:true` in `GET /api/roots`) is preselected

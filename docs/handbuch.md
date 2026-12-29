@@ -241,7 +241,7 @@ Darunter steht „Demo ansehen“ mit einer Erklärung: Der Knopf legt das schre
 
 Unter den Knöpfen bleibt das Projektformular sichtbar: Name und Typ des ersten Projekts. Der Name wird schon beim Tippen geprüft: Erlaubt sind a–z, 0–9 und `-`, und er muss mit einem Buchstaben oder einer Ziffer beginnen. Jeder Typ hat einen Satz Erklärung (generic, web, android, docker und weitere Typen aus den Vorlagen). „Projekt anlegen“ erstellt das Projekt und bleibt im Abschlussschritt. Direkt darunter erscheint der optionale Projektleitfaden mit acht Feldern (Produktziel, Zielgruppe, Funktionsumfang, Nicht im Umfang, Zielumgebung, Qualität und Abnahme sowie optional Entscheidungen und offene Fragen). Die beiden optionalen Schritte sind im Leitfaden und im Projektassistenten (Register „Beschreibung“) mit „(optional)“ gekennzeichnet; der Fortschritt zählt Pflicht- und optionale Schritte getrennt (z. B. „1/6 Pflichtschritte · 2 optional“), und ein Hinweis erklärt, dass „Mit Agent entwerfen“ ein eingerichtetes Modell in OpenCode erfordert. „Leitfaden speichern“ schreibt die Antworten in `SPEC.md` und legt fehlende Projektdateien an; „Ohne Leitfaden weiter“ überspringt den Leitfaden, ohne eine Datei zu schreiben. Beides bleibt im Abschlussschritt; der vollständige Projektassistent ist weiterhin in der Projektansicht erreichbar.
 
-Sobald ein Projekt vorhanden ist, erscheint im selben Abschlussschritt das Arbeitspaketformular: Titel, Ziel und mindestens ein Akzeptanzkriterium (eine Zeile pro Kriterium). „Vorlage einsetzen“ füllt die Felder passend zum Projekttyp in der gewählten Sprache; die Vorlage lässt sich frei umschreiben. Gespeichert wird genau der eingegebene Text: Das Paket entsteht als Ticket mit dem Status „offen“ in `.vibe/tickets.json`, und die vergebene Kennung wird angezeigt.
+Sobald ein Projekt vorhanden ist, erscheint im selben Abschlussschritt das Arbeitspaketformular: Titel, Ziel und mindestens ein Akzeptanzkriterium (eine Zeile pro Kriterium). „Vorlage einsetzen“ füllt die Felder passend zum Projekttyp in der gewählten Sprache; die Vorlage lässt sich frei umschreiben. Gespeichert wird der eingegebene Text mit der Überschrift `## Akzeptanzkriterien` und den Kriterien als `- [ ]`-Liste: Das Paket entsteht als Ticket mit dem Status „offen“ in `.vibe/tickets.json`, und die vergebene Kennung wird angezeigt.
 
 ### Run starten und Ausgabe
 
@@ -335,13 +335,25 @@ Jedes Ticketdetail enthält die Karte **Ergebnis**. Sie erklärt in Klartext,
 was nach dem Lauf gilt, ohne dass man Logs oder Diffs lesen muss:
 
 - **Status:** der Zustand in verständlichen Worten, zum Beispiel „Wartet auf
-  Freigabe (Pull Request offen)“ statt `waiting-merge`, mit dem Hinweis, dass
-  ein fertiger Agent die Änderung noch nicht übernommen hat. Ein blockiertes
-  Paket erscheint nie als erledigt.
-- **Änderungen:** Anzahl Commits und Dateien, eine gekürzte Dateiliste und der
-  Link zum Pull Request, falls einer hinterlegt ist.
+  Freigabe (Pull Request offen)“ statt `waiting-merge`. Der Hinweis, dass ein
+  fertiger Agent die Änderung noch nicht übernommen hat, erscheint nur, wenn
+  für das Ticket ein belegter Lauf oder Nachweis vorliegt (etwa Session,
+  Commit, Prüfung, PR, Worktree oder eine erfasste Sitzung); bei bereiten oder
+  offenen Tickets ohne Lauf fehlt er. Ein blockiertes Paket erscheint nie als
+  erledigt.
+- **Änderungen:** Anzahl Commits und Dateien sowie eine gekürzte Dateiliste.
+  Die Commit-Anzahl wird nur bei bekannter Zahl angezeigt und die Dateizahl
+  getrennt; „unbekannt“ steht nur, wenn beide Angaben fehlen. Ein einzelner
+  Nachweis-Commit zählt als ein Commit. Bei hinterlegter PR-URL erscheint der
+  Link zum Pull Request; ohne PR-URL steht „unbekannt“, wenn GitHub für das
+  Projekt konfiguriert ist oder ein GitHub-Remote existiert, sonst
+  „nicht konfiguriert (lokaler Merge)“.
 - **Akzeptanzkriterien:** jedes Kriterium mit Haken oder Kreuz und der
-  Nachweisangabe (Befehl, Ergebnis und Grenzen der Aussage).
+  Nachweisangabe (Befehl, Ergebnis und Grenzen der Aussage). Gelesen werden
+  die Einträge unter der Überschrift `Akzeptanzkriterien` oder
+  `Acceptance criteria`; fehlt diese Überschrift, zählen bestehende
+  `- [ ]`/`- [x]`-Checkboxlisten in der ganzen Beschreibung als Kriterien,
+  einfache Aufzählungen ohne Checkbox dagegen nicht.
 - **Kosten:** der Wert aus „Auswertungen → Kosten“ für dieses Paket mit
   Währung und Einheit; bei unbekanntem Modellpreis steht ein Hinweis.
 

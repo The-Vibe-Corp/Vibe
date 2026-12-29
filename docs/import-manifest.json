@@ -1,6 +1,27 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-449",
+   "dateien": [
+    "src/vibe/vibe_results.py",
+    "src/vibe/vibe_services.py",
+    "bin/web/nova-setup.js",
+    "bin/web/nova-project-actions.js",
+    "bin/web/i18n.js",
+    "tests/unit/test_results.py",
+    "tests/browser/test_results_ui.py",
+    "tests/browser/test_setup_on4_ui.py",
+    "docs/features/current/work-packages.md",
+    "docs/features/current/ui-shell.md",
+    "docs/handbuch.md",
+    "docs/features/GH-449.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-29",
+   "grund": "GH-449 (Ergebniskarte ehrlich: Kriterien-Fallback, Aenderungszaehler, PR-Zustand, Lauf-Hinweis): src/vibe/vibe_results.py behaelt das Parsen aus der Ueberschrift Akzeptanzkriterien/Acceptance criteria und ergaenzt ohne solche Ueberschrift einen Fallback ueber die ganze Beschreibung, der nur Checkbox-Zeilen (- [ ], - [x], * [ ], ...) als Kriterien erkennt und einfache Bullets ignoriert; _commit_evidence zaehlt einen Nachweis-Commit als commits=1; github_configured prueft .vibe/project.env oder GitHub-Remotes ohne Netz und Cache; has_run prueft Ticket-Sessions, commit/test/pr_url, Worktree- und Session-Register und behandelt Registerfehler wie keinen Beleg. src/vibe/vibe_services.py result_info liefert zusaetzlich has_run und github_configured, womit GET/POST /api/result sie automatisch ausliefern. bin/web/nova-project-actions.js zeigt Commit- und Dateizahl getrennt (unbekannt nur wenn beide fehlen), den PR-Link bzw. unbekannt bei GitHub-Konfiguration/Remote oder nicht konfiguriert (lokaler Merge) und den Hinweis zum fertigen Agenten nur bei has_run; bin/web/nova-setup.js speichert die Beschreibung kanonisch mit ## Akzeptanzkriterien und - [ ]-Kriterien; bin/web/i18n.js ergaenzt DE/EN-Texte. Dokumentation (work-packages, ui-shell, Handbuch, GH-449-Record, README) und Manifest wurden aktualisiert; Groesse und SHA-256 der fuenf geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-450",
    "dateien": [
     "bin/web/nova-output.js",
@@ -4171,9 +4192,9 @@
    "sha256": "a8d1efb25fac24a9f461d5dca2dc398b2454fcd61c1d2af49ea9c93d39df0cd3"
   },
   {
-   "bytes": 9653,
+   "bytes": 9867,
    "path": "bin/web/i18n.js",
-   "sha256": "f1f95c18e1e8621387a4ea9295ad54ee79f9f907deace2a589ab9da5264c56f4"
+   "sha256": "26b97b235264e3007ebb82481d779fe1088b02724a6408b56c62925f2a228a7c"
   },
   {
    "bytes": 6086,
@@ -4251,9 +4272,9 @@
    "sha256": "8fc7b8021bda880d21c84aa05bd50032317ecf9e3eee8b6f32e692e07cff8f1d"
   },
   {
-   "bytes": 64348,
+   "bytes": 64629,
    "path": "bin/web/nova-project-actions.js",
-   "sha256": "0d0114754521a490202e030f2a03dfd64c765aaebd639976546a5deab2f1d5cb"
+   "sha256": "53266064857f97d29238f91a121c7e547016cb1ea993161c84d99e909fcdfff7"
   },
   {
    "bytes": 22131,
@@ -4306,9 +4327,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 306420,
+   "bytes": 306455,
    "path": "bin/web/nova-setup.js",
-   "sha256": "e5a2075328b9f76fdcec1c87d66f5c239b03af2859f1963d91feacbd71be4724"
+   "sha256": "e9e74010e076025aeda1f053d1e260ffea18ba391b10629956301a792863fcf2"
   },
   {
    "bytes": 48193,
@@ -4581,9 +4602,9 @@
    "sha256": "8e4f257ceda3e17e63189930d5b181edf9db6220db630fa1c87111e0864fd361"
   },
   {
-   "bytes": 19699,
+   "bytes": 22779,
    "path": "src/vibe/vibe_results.py",
-   "sha256": "c6825eca634b9712d63ed5a4d08a1ac0ecf9106bc5c881ed6fe12b163d36edd1"
+   "sha256": "fbd2fbe28e5ba361affb5cafd1917a3f8ca6c513c949402727a36e73ed6b6531"
   },
   {
    "bytes": 174913,
@@ -4611,9 +4632,9 @@
    "sha256": "45fb58527c0390d2958bc3e08fe5e72e89fa9fd3a5b90b05f88f444e7bcb8440"
   },
   {
-   "bytes": 33340,
+   "bytes": 33471,
    "path": "src/vibe/vibe_services.py",
-   "sha256": "0a82a8876a10648a6a99ad0e06a1bc6d6ba88ba51d635a541783cf25a523d921"
+   "sha256": "8d9716ba6957b9b4c70881f107bd0c32e26c290145eb3730fd5e81f2a8be00d0"
   },
   {
    "bytes": 12117,

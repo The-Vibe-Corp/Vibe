@@ -4937,9 +4937,10 @@ NV.views.setup = function setup(context, token) {
       return;
     }
     var lines = packageCriteriaLines(values.criteria);
-    var description = values.goal + '\n\n' + lines.map(function (line) {
-      return '- [ ] ' + line;
-    }).join('\n');
+    var description = values.goal
+      + '\n\n## Akzeptanzkriterien\n\n' + lines.map(function (line) {
+        return '- [ ] ' + line;
+      }).join('\n');
     packageBusy = true;
     packageServerError = '';
     if (selected === 'finish') renderFinishPanel();
