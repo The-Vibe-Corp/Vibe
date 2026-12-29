@@ -189,8 +189,171 @@ class DiscoveryTest(ProjectFixture):
         self.assertEqual(found.get("gut"), str(good))
         self.assertNotIn("versteckt", " ".join(found))
 
+    def test_a_root_that_is_itself_a_git_repository_is_discovered(self):
+        """A development folder that is itself a repository counts as a
+        project in its own right (not only its child folders)."""
+        repo = self.make_project(self.base, "eigenrepo", "dir")
+
+        self.cli.root_add(str(repo))
+        self.clear_cache()
+
+        found = self.cli.project_map()
+        self.assertEqual(set(found), {"eigenrepo"}, found)
+        self.assertEqual(os.path.realpath(found["eigenrepo"]), os.path.realpath(repo))
+        self.assertEqual(self.cli.projects(), ["eigenrepo"])
+        self.assertEqual(os.path.realpath(self.cli.ppath("eigenrepo")), os.path.realpath(repo))
+
+    def test_a_root_that_is_itself_a_project_is_found_for_every_marker_kind(self):
+        """``.git`` directory, ``.git`` file (worktree/submodule) and a
+        ``.vibe`` directory each make the root itself a project."""
+        cases = (
+            ("repo-verzeichnis", "dir"),
+            ("repo-datei", "file"),
+            ("repo-nur-vibe", "vibe"),
+        )
+        repos = {}
+        for name, kind in cases:
+            with self.subTest(marker=kind, name=name):
+                repos[name] = self.make_project(self.base, name, kind)
+                self.cli.root_add(str(repos[name]))
+                self.clear_cache()
+                found = self.cli.project_map()
+                self.assertIn(name, found, found)
+                self.assertEqual(
+                    os.path.realpath(found[name]), os.path.realpath(repos[name]))
+
+    def test_a_repository_root_still_lists_its_child_projects(self):
+        """A root that is itself a project does not hide the projects
+        contained in it as subfolders."""
+        repo = self.make_project(self.base, "mutterrepo", "dir")
+        child = self.make_project(repo, "kindprojekt", "dir")
+
+        self.cli.root_add(str(repo))
+        self.clear_cache()
+
+        found = self.cli.project_map()
+        self.assertEqual(set(found), {"kindprojekt", "mutterrepo"}, found)
+        self.assertEqual(os.path.realpath(found["mutterrepo"]), os.path.realpath(repo))
+        self.assertEqual(os.path.realpath(found["kindprojekt"]), os.path.realpath(child))
+
+    def test_a_plain_parent_root_lists_only_its_child_projects(self):
+        """A normal parent folder (not itself a repository) is not listed
+        as a project; only the repositories inside it are."""
+        parent = self.base / "elternordner"
+        alpha = self.make_project(parent, "kindalpha", "dir")
+        beta = self.make_project(parent, "kindbeta", "file")
+
+        self.cli.root_add(str(parent))
+        self.clear_cache()
+
+        self.assertEqual(self.cli.projects(), ["kindalpha", "kindbeta"])
+        found = self.cli.project_map()
+        self.assertEqual(os.path.realpath(found["kindalpha"]), os.path.realpath(alpha))
+        self.assertEqual(os.path.realpath(found["kindbeta"]), os.path.realpath(beta))
+        self.assertNotIn(
+            os.path.realpath(parent),
+            {os.path.realpath(path) for path in found.values()},
+        )
+
+    def test_parent_and_child_roots_do_not_double_count_a_project(self):
+        """The same repository reachable through its parent root and as a
+        root of its own appears exactly once (deduped by real path)."""
+        parent = self.base / "dedup-eltern"
+        child = self.make_project(parent, "dedup-kind", "dir")
+
+        self.cli.root_add(str(parent))
+        self.cli.root_add(str(child))
+        self.clear_cache()
+
+        self.assertEqual(self.cli.projects(), ["dedup-kind"])
+        found = self.cli.project_map()
+        matches = [
+            path for path in found.values()
+            if os.path.realpath(path) == os.path.realpath(child)
+        ]
+        self.assertEqual(1, len(matches), found)
+
+    def test_a_repository_root_is_counted_in_roots_info_for_that_root(self):
+        """``roots_info`` attributes a project to its root even when the
+        project path is the root itself."""
+        from types import SimpleNamespace
+
+        from vibe import vibe_services
+
+        repo = self.make_project(self.base, "eigenrepo-info", "dir")
+        self.cli.root_add(str(repo))
+        self.clear_cache()
+
+        facade = SimpleNamespace(
+            project_map=vibe_projects.project_map,
+            roots=vibe_projects.roots,
+            default_workspace=vibe_projects.default_workspace,
+        )
+        rows = vibe_services.roots_info(facade)
+        row = next((r for r in rows if r["path"] == str(repo)), None)
+        self.assertIsNotNone(row, rows)
+        self.assertIn("eigenrepo-info", row["projects"], row)
+
+    def test_a_repository_root_is_counted_by_the_setup_project_probe(self):
+        """The setup ``project`` probe counts a root that is itself a
+        project, so the step can be marked done for the cloned checkout."""
+        from vibe import vibe_setup
+
+        repo = self.make_project(self.base, "eigenrepo-probe", "dir")
+        self.cli.root_add(str(repo))
+        self.clear_cache()
+
+        probe = vibe_setup._project_probe(None)  # pylint: disable=protected-access
+
+        self.assertEqual("done", probe["state"], probe)
+        self.assertEqual(len(self.cli.projects()), probe["params"]["count"], probe)
+        self.assertGreaterEqual(probe["params"]["count"], 1, probe)
+
 
 class RootsTest(ProjectFixture):
+    def assert_too_broad_message_explains_rule_and_example(self, message):
+        """The rejection explains *why* a folder is too broad: a valid
+        development folder contains the project folders as subfolders,
+        system folders and the home directory itself are too broad, and a
+        concrete valid path is given as an example."""
+        lowered = str(message).lower()
+        self.assertTrue(
+            any(word in lowered for word in ("enthält", "enthaelt", "beinhaltet")),
+            "Die Meldung nennt die Regel (Projektordner enthalten) nicht: "
+            + repr(message))
+        self.assertTrue(
+            any(word in lowered for word in ("projektordner", "unterordner")),
+            "Die Meldung nennt Projektordner/Unterordner nicht: " + repr(message))
+        self.assertIn(
+            "systemordner", lowered,
+            "Die Meldung nennt Systemordner nicht: " + repr(message))
+        self.assertTrue(
+            any(word in lowered for word in (
+                "benutzerverzeichnis", "home-verzeichnis", "homeverzeichnis")),
+            "Die Meldung nennt das Benutzerverzeichnis nicht: " + repr(message))
+        # The rejected path under test is "/", so a path-like example can
+        # only come from the message itself, never from the input.
+        self.assertTrue(
+            any(marker in lowered for marker in (
+                "z. b.", "z.b.", "beispiel", "~/", "/home/user", "/users/",
+                "c:\\users")),
+            "Die Meldung nennt kein Beispiel für einen gültigen Pfad: "
+            + repr(message))
+
+    def test_too_broad_message_states_the_rule_and_a_valid_example(self):
+        """``root_add`` and ``make_dir`` reject ``/`` with the stable code
+        ``path_too_broad`` and a message that states the rule plus a valid
+        example path, instead of only calling the path too broad."""
+        for label, action in (("root_add", self.cli.root_add),
+                              ("make_dir", self.cli.make_dir)):
+            with self.subTest(action=label):
+                with self.assertRaises(vibe_projects.RootPathError) as caught:
+                    action("/")
+                error = caught.exception
+                self.assertEqual("path_too_broad", error.code, error.message)
+                self.assert_too_broad_message_explains_rule_and_example(
+                    error.message)
+
     def test_removing_a_root_keeps_every_project_file(self):
         root = self.base / "entwicklungsordner"
         project = self.make_project(root, "bestand", "dir")
@@ -215,6 +378,67 @@ class RootsTest(ProjectFixture):
         self.assertTrue(project.is_dir())
         self.assertEqual(document.read_text(encoding="utf-8"), "nicht loeschen\n")
         self.assertNotIn(os.path.realpath(root), [os.path.realpath(r) for r in self.cli.roots()])
+
+    def roots_output(self):
+        """Captured ``cmd_roots`` output (also the ``vibe scan`` output,
+        which dispatches to the same function)."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.cli.cmd_roots()
+        return out.getvalue()
+
+    def root_line(self, output, root):
+        lines = [line for line in output.splitlines() if str(root) in line]
+        self.assertTrue(lines, output)
+        return lines[0]
+
+    def test_cmd_roots_counts_a_repository_root_and_applies_the_unprepared_hint_uniformly(self):
+        """A root that is itself a git repository is counted for that root
+        in the CLI output. The "Nicht für vibe vorbereitet" hint follows
+        one uniform preparedness rule for every project: a git-only root
+        is listed exactly like a git-only child project, while a root
+        with ``.vibe/project.env`` is not listed."""
+        repo = self.make_project(self.base, "eigenrepo-cli", "dir")
+        self.make_project(self.workspace, "kindprojekt-cli", "dir")
+        vorbereitet = self.make_project(self.base, "vorbereitet-cli", "dir")
+        (vorbereitet / ".vibe").mkdir()
+        (vorbereitet / ".vibe" / "project.env").write_text(
+            "TYPE=generic\n", encoding="utf-8")
+        self.cli.root_add(str(repo))
+        self.cli.root_add(str(vorbereitet))
+        self.clear_cache()
+        self.assertIn("eigenrepo-cli", self.cli.project_map())
+        self.assertIn("vorbereitet-cli", self.cli.project_map())
+
+        output = self.roots_output()
+
+        warnings = [line for line in output.splitlines()
+                    if "Nicht für vibe vorbereitet" in line]
+        self.assertTrue(warnings, output)
+        warning = warnings[0]
+        self.assertIn("eigenrepo-cli", warning, output)
+        self.assertIn("kindprojekt-cli", warning, output)
+        self.assertNotIn("vorbereitet-cli", warning, output)
+        line = self.root_line(output, repo)
+        self.assertIn("(1 Projekte: eigenrepo-cli)", line, output)
+        prepared_line = self.root_line(output, vorbereitet)
+        self.assertIn("(1 Projekte: vorbereitet-cli)", prepared_line, output)
+
+    def test_cmd_roots_counts_child_projects_of_a_plain_parent_root(self):
+        """A plain parent folder is not counted itself; only the
+        repositories inside it are counted for that root."""
+        parent = self.base / "elternordner-cli"
+        self.make_project(parent, "kindalpha-cli", "dir")
+        self.make_project(parent, "kindbeta-cli", "file")
+        self.cli.root_add(str(parent))
+        self.clear_cache()
+
+        output = self.roots_output()
+
+        line = self.root_line(output, parent)
+        self.assertIn("(2 Projekte", line, output)
+        self.assertIn("kindalpha-cli", line, output)
+        self.assertIn("kindbeta-cli", line, output)
 
     def test_removing_the_same_root_through_a_symlink_keeps_the_project(self):
         root = self.base / "echt"

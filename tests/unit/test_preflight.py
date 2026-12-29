@@ -12,6 +12,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -55,6 +56,7 @@ def project_env(reviewer=None):
         [
             'VERIFY_PACKAGE="true"',
             'VERIFY_FULL="true"',
+            'VERIFY_TESTS="tests"',
         ]
     )
     return "\n".join(lines) + "\n"
@@ -258,6 +260,141 @@ class PreflightProfilesTest(unittest.TestCase):
         self.assertTrue(any("TESTER" in error for error in errors), errors)
 
 
+class PreflightDirtyTreeWordingTest(unittest.TestCase):
+    """The dirty-tree finding is plain language, without git status jargon."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.agents = self.root / "agents"
+        support.write_agents(self.agents, "test-agent", "code-reviewer")
+        self.state = self.root / "state"
+        self.state.mkdir()
+        self.module = load_module(PACKAGES, "vibe_packages_dirty_wording")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def make_project(self, name="proj"):
+        project = self.root / name
+        support.init_repo(project)
+        support.write_project(
+            project, project_env(reviewer="code-reviewer")
+        )
+        support.commit_all(project, "Ausgangsstand")
+        return project
+
+    def dirty_finding(self, project, language):
+        errors = self.module.preflight_errors(
+            str(project),
+            agents_dir=str(self.agents),
+            tester="test-agent",
+            reviewer="code-reviewer",
+            state_dir=str(self.state),
+            language=language,
+        )
+        self.assertEqual(1, len(errors), errors)
+        return errors[0]
+
+    def assert_no_status_codes(self, finding):
+        self.assertNotIn("??", finding)
+        self.assertIsNone(
+            re.search(r"(?m)^\s*(?:\?\?|M|A|D|R|UU)\s+", finding),
+            finding,
+        )
+
+    def test_dirty_tree_lists_changed_files_in_plain_language(self):
+        project = self.make_project()
+        changed = project / "geaendert.txt"
+        changed.write_text("alt\n", encoding="utf-8")
+        support.commit_all(project, "Notiz")
+        changed.write_text("neu\n", encoding="utf-8")
+        (project / "unfertig.txt").write_text("neu\n", encoding="utf-8")
+
+        expected = {
+            "de": ["Arbeitsbaum ist nicht leer", "nicht committet"],
+            "en": ["Working tree is not empty", "not committed"],
+        }
+        for language, phrases in expected.items():
+            with self.subTest(language=language):
+                finding = self.dirty_finding(project, language)
+                for name in ("geaendert.txt", "unfertig.txt"):
+                    self.assertIn(name, finding)
+                for phrase in phrases:
+                    self.assertIn(phrase, finding)
+                self.assert_no_status_codes(finding)
+                if language == "de":
+                    self.assertNotIn("vom Assistenten", finding)
+                else:
+                    self.assertNotIn("assistant", finding.lower())
+
+    def test_two_assistant_documents_use_assistant_specific_wording(self):
+        project = self.make_project()
+        (project / "README.md").write_text("# Demo\n", encoding="utf-8")
+        (project / "SPEC.md").write_text("# Demo SPEC\n", encoding="utf-8")
+
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                finding = self.dirty_finding(project, language)
+                self.assertIn("README.md", finding)
+                self.assertIn("SPEC.md", finding)
+                self.assert_no_status_codes(finding)
+                if language == "de":
+                    self.assertIn("Assistent", finding)
+                    self.assertRegex(finding, r"(?i)\bzwei\b")
+                    self.assertRegex(finding, r"(?i)\bdateien\b")
+                    self.assertIn("nicht committet", finding)
+                else:
+                    self.assertIn("assistant", finding.lower())
+                    self.assertRegex(finding, r"(?i)\btwo\b")
+                    self.assertRegex(finding, r"(?i)\bfiles\b")
+                    self.assertIn("not committed", finding)
+
+    def test_single_assistant_document_uses_singular_wording(self):
+        for name in ("README.md", "SPEC.md"):
+            project = self.make_project(name.replace(".", "-"))
+            (project / name).write_text("# Demo\n", encoding="utf-8")
+            for language in ("de", "en"):
+                with self.subTest(name=name, language=language):
+                    finding = self.dirty_finding(project, language)
+                    self.assertIn(name, finding)
+                    self.assert_no_status_codes(finding)
+                    if language == "de":
+                        self.assertIn("Assistent", finding)
+                        self.assertRegex(finding, r"(?i)\beine\b")
+                        self.assertRegex(finding, r"(?i)\bdatei\b")
+                        self.assertNotRegex(finding, r"(?i)\bzwei\b")
+                        self.assertNotRegex(finding, r"(?i)\bdateien\b")
+                        self.assertIn("nicht committet", finding)
+                    else:
+                        self.assertIn("assistant", finding.lower())
+                        self.assertRegex(finding, r"(?i)\bfile\b")
+                        self.assertNotRegex(finding, r"(?i)\btwo\b")
+                        self.assertNotRegex(finding, r"(?i)\bfiles\b")
+                        self.assertIn("not committed", finding)
+
+    def test_assistant_wording_requires_only_assistant_documents_at_root(self):
+        mixed = self.make_project("mixed")
+        (mixed / "README.md").write_text("# Demo\n", encoding="utf-8")
+        (mixed / "unfertig.txt").write_text("neu\n", encoding="utf-8")
+        nested = self.make_project("nested")
+        (nested / "docs").mkdir()
+        (nested / "docs" / "README.md").write_text("# Demo\n", encoding="utf-8")
+
+        for label, project in (("mixed", mixed), ("nested", nested)):
+            for language in ("de", "en"):
+                with self.subTest(case=label, language=language):
+                    finding = self.dirty_finding(project, language)
+                    self.assertIn("README.md", finding)
+                    self.assert_no_status_codes(finding)
+                    if language == "de":
+                        self.assertIn("Arbeitsbaum ist nicht leer", finding)
+                        self.assertNotIn("vom Assistenten", finding)
+                    else:
+                        self.assertIn("Working tree is not empty", finding)
+                        self.assertNotIn("assistant", finding.lower())
+
+
 class PreflightCliTest(unittest.TestCase):
     """CLI-Schnittstelle ``preflight --state`` (A1)."""
 
@@ -311,6 +448,109 @@ class PreflightCliTest(unittest.TestCase):
 
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         self.assertIn("REVIEWER", result.stdout)
+
+
+class VerifyTestsPreflightTest(unittest.TestCase):
+    """VERIFY_TESTS ist Pflicht: fehlend/leer/TODO blockiert den Preflight."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.project = self.root / "proj"
+        support.init_repo(self.project)
+        self.agents = self.root / "agents"
+        support.write_agents(self.agents, "test-agent", "code-reviewer")
+        self.module = load_module(PACKAGES, "vibe_packages_verify_tests")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write_env(self, tests_line=None, package='VERIFY_PACKAGE="true"',
+                  full='VERIFY_FULL="true"'):
+        lines = [
+            "TYPE=generic",
+            "TESTER=test-agent",
+            "REVIEWER=code-reviewer",
+        ]
+        if package is not None:
+            lines.append(package)
+        if full is not None:
+            lines.append(full)
+        if tests_line is not None:
+            lines.append(tests_line)
+        support.write_project(self.project, "\n".join(lines) + "\n")
+        # .vibe/ ist gitignored (Laufzeitstand): Die geforderte Änderung
+        # muss erzwungen aufgenommen werden, damit der Baum sauber bleibt.
+        support.git(
+            self.project, "add", "-f", ".vibe/project.env", ".gitignore")
+        staged = subprocess.run(
+            ["git", "-C", str(self.project), "diff", "--cached", "--quiet"],
+            capture_output=True, text=True, check=False,
+        )
+        if staged.returncode == 1:
+            support.git(self.project, "commit", "-q", "-m", "Ausgangsstand")
+        elif staged.returncode != 0:
+            raise RuntimeError(staged.stdout + staged.stderr)
+
+    def errors(self, language="de"):
+        return self.module.preflight_errors(
+            str(self.project),
+            agents_dir=str(self.agents),
+            tester="test-agent",
+            reviewer="code-reviewer",
+            language=language,
+        )
+
+    def test_missing_empty_whitespace_and_todo_verify_tests_block_in_german(self):
+        expected = [
+            "Testkonfiguration fehlt: VERIFY_TESTS muss in "
+            ".vibe/project.env Testverzeichnisse oder Spezifikationen "
+            "nennen (TODO ersetzen)."
+        ]
+        cases = [
+            ("missing", None),
+            ("empty", 'VERIFY_TESTS=""'),
+            ("whitespace", 'VERIFY_TESTS="   "'),
+            ("todo", 'VERIFY_TESTS="TODO"'),
+            ("todo-word", 'VERIFY_TESTS="tests TODO"'),
+        ]
+        for name, line in cases:
+            with self.subTest(case=name):
+                self.write_env(line)
+                self.assertEqual(expected, self.errors("de"))
+
+    def test_missing_empty_whitespace_and_todo_verify_tests_block_in_english(self):
+        expected = [
+            "Test configuration is missing: VERIFY_TESTS must name test "
+            "directories or specs in .vibe/project.env (replace TODO)."
+        ]
+        cases = [
+            ("missing", None),
+            ("empty", 'VERIFY_TESTS=""'),
+            ("whitespace", 'VERIFY_TESTS="   "'),
+            ("todo", 'VERIFY_TESTS="TODO"'),
+        ]
+        for name, line in cases:
+            with self.subTest(case=name):
+                self.write_env(line)
+                self.assertEqual(expected, self.errors("en"))
+
+    def test_valid_verify_tests_passes_in_both_languages(self):
+        for value in ("tests", "tests/unit tests/browser"):
+            with self.subTest(value=value):
+                self.write_env('VERIFY_TESTS="' + value + '"')
+                self.assertEqual([], self.errors("de"))
+                self.assertEqual([], self.errors("en"))
+
+    def test_missing_package_and_missing_tests_are_both_reported(self):
+        # Der bestehende Paketbefund bleibt unverändert bestehen; die
+        # fehlende Testkonfiguration kommt als eigener Befund hinzu.
+        self.write_env(None, package=None, full=None)
+        errors = self.errors("de")
+        self.assertTrue(
+            any("Paketprüfung fehlt" in error for error in errors), errors)
+        self.assertTrue(
+            any("VERIFY_TESTS" in error for error in errors), errors)
 
 
 class RunStateBlockedTest(unittest.TestCase):
@@ -464,6 +704,7 @@ class RunnerPreflightProfilesTest(unittest.TestCase):
             "SANDBOX_TOOLS",
             "VERIFY_FULL",
             "VERIFY_PACKAGE",
+            "VERIFY_TESTS",
         ):
             env.pop(key, None)
         env.update(
@@ -572,6 +813,7 @@ TESTER=test-agent
 REVIEWER=code-reviewer
 VERIFY_PACKAGE="true"
 VERIFY_FULL="true"
+VERIFY_TESTS="tests"
 """
 
 FEEDBACK = [support.ticket_record(
@@ -679,6 +921,7 @@ class PreflightAssistFixture(unittest.TestCase):
             "SANDBOX_TOOLS",
             "VERIFY_FULL",
             "VERIFY_PACKAGE",
+            "VERIFY_TESTS",
         ):
             env.pop(key, None)
         env.update(
@@ -1623,6 +1866,7 @@ TESTER=test-agent
 REVIEWER=code-reviewer
 VERIFY_PACKAGE="true"
 VERIFY_FULL="true"
+VERIFY_TESTS="tests"
 MAX_RETRIES=1
 """
 
@@ -1976,6 +2220,41 @@ class PreflightAssistOptionsTest(AssistUnitFixture):
         self.assertEqual(result.get("action"), "abort", result)
 
 
+class PreflightAssistDefaultOptionTest(AssistUnitFixture):
+    """Vorauswahl der Agenten-Option nur bei reinem Arbeitsbaum-Befund."""
+
+    def test_sole_dirty_tree_finding_preselects_agent_option(self):
+        """Only the dirty working tree blocks: option 2 is the default."""
+        result, thread = self.start()
+        record = self.wait_question()
+        default_option = record.get("default_option")
+
+        self.answer(record, 2)
+        self.join(thread)
+
+        self.assertEqual(default_option, 2)
+        self.assertEqual(default_option, self.packages.ASSIST_AGENT_OPTION)
+        self.assertEqual(result.get("action"), "agent", result)
+        instruction = result.get("instruction", "")
+        self.assertIn("Arbeitsbaum", instruction)
+        self.assertIn("unfertig.txt", instruction)
+
+    def test_additional_preflight_finding_has_no_default_option(self):
+        """A second finding removes the preselection (no default option)."""
+        (self.agents / "code-reviewer.md").unlink()
+
+        result, thread = self.start()
+        record = self.wait_question()
+        default_option = record.get("default_option")
+
+        self.answer(record, 1)
+        self.join(thread)
+
+        self.assertIsNone(default_option, record)
+        self.assertEqual(record.get("options"), OPTIONS)
+        self.assertEqual(result.get("action"), "abort", result)
+
+
 class PreflightAutonomousRepairTest(AssistUnitFixture):
     """Verhalten 1 und 4: Autonomer Modus liefert einen Reparaturauftrag.
 
@@ -2105,6 +2384,7 @@ class B9RunnerFixture(unittest.TestCase):
             "SANDBOX_TOOLS",
             "VERIFY_FULL",
             "VERIFY_PACKAGE",
+            "VERIFY_TESTS",
         ):
             env.pop(key, None)
         env.update(
@@ -2648,7 +2928,8 @@ class SetupProvisioningPreflightTest(unittest.TestCase):
             "TYPE=generic\n"
             "AGENT=tester\n"
             'VERIFY_PACKAGE="true"\n'
-            'VERIFY_FULL="true"\n',
+            'VERIFY_FULL="true"\n'
+            'VERIFY_TESTS="tests"\n',
         )
         support.commit_all(project, "Ausgangsstand")
 
@@ -2712,6 +2993,79 @@ class PreflightAssistTextLinkTest(unittest.TestCase):
                 self.assertNotIn("#/agents", text)
                 self.assertNotIn("Agents & Teams", text)
                 self.assertNotIn("Agenten & Teams", text)
+                self.assertNotIn("#/project/proj/settings", text)
+                self.assertNotIn("Projekteinstellungen", text)
+                self.assertNotIn("Project settings", text)
+
+    def test_verification_finding_links_to_project_settings_in_both_languages(self):
+        """VERIFY_TESTS-/VERIFY_PACKAGE-Befund: genau ein direkter Link
+        zu den Projekteinstellungen in der passenden Sprache."""
+        cases = (
+            ("de",
+             "Testkonfiguration fehlt: VERIFY_TESTS muss in "
+             ".vibe/project.env Testverzeichnisse oder Spezifikationen "
+             "nennen (TODO ersetzen).",
+             "Für die Prüfkonfiguration: "
+             "[Projekteinstellungen](#/project/proj/settings) öffnen.",
+             "Bitte die genannten Voraussetzungen"),
+            ("de",
+             "Paketprüfung fehlt: VERIFY_PACKAGE oder VERIFY_FULL muss in "
+             ".vibe/project.env einen echten Prüfbefehl enthalten "
+             "(TODO ersetzen).",
+             "Für die Prüfkonfiguration: "
+             "[Projekteinstellungen](#/project/proj/settings) öffnen.",
+             "Bitte die genannten Voraussetzungen"),
+            ("en",
+             "Test configuration is missing: VERIFY_TESTS must name test "
+             "directories or specs in .vibe/project.env (replace TODO).",
+             "For the verification configuration: open "
+             "[Project settings](#/project/proj/settings).",
+             "Please establish the prerequisites"),
+            ("en",
+             "Package check is missing: VERIFY_PACKAGE or VERIFY_FULL must "
+             "contain a real verification command in .vibe/project.env "
+             "(replace TODO).",
+             "For the verification configuration: open "
+             "[Project settings](#/project/proj/settings).",
+             "Please establish the prerequisites"),
+        )
+        for language, finding, line, closing in cases:
+            with self.subTest(language=language, finding=finding):
+                text = self.module._assist_text(
+                    "proj", [finding], language=language
+                )
+
+                self.assertEqual(1, text.count(line), text)
+                self.assertLess(text.index(finding), text.index(line), text)
+                self.assertLess(text.index(line), text.index(closing), text)
+
+    def test_agent_and_verification_findings_link_both_destinations(self):
+        """Rollen- und Prüfbefund zusammen: Agenten- und Einstellungslink."""
+        cases = (
+            ("de",
+             "TESTER fehlt: Der unabhängige Test-Agent ist nicht konfiguriert.",
+             "Testkonfiguration fehlt: VERIFY_TESTS muss in "
+             ".vibe/project.env Testverzeichnisse oder Spezifikationen "
+             "nennen (TODO ersetzen).",
+             "[Agenten & Teams](#/agents)",
+             "[Projekteinstellungen](#/project/proj/settings)"),
+            ("en",
+             "TESTER is missing: the independent test agent is not configured.",
+             "Test configuration is missing: VERIFY_TESTS must name test "
+             "directories or specs in .vibe/project.env (replace TODO).",
+             "[Agents & Teams](#/agents)",
+             "[Project settings](#/project/proj/settings)"),
+        )
+        for language, agent_finding, verify_finding, agents_link, settings_link in cases:
+            with self.subTest(language=language):
+                text = self.module._assist_text(
+                    "proj", [agent_finding, verify_finding], language=language
+                )
+
+                self.assertEqual(1, text.count(agents_link), text)
+                self.assertEqual(1, text.count(settings_link), text)
+                self.assertLess(
+                    text.index(verify_finding), text.index(settings_link), text)
 
 
 if __name__ == "__main__":

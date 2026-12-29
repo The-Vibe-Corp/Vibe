@@ -933,6 +933,112 @@ class GatesOverrideTest(AP22AdvancedBrowserTest):
         self.assert_no_page_errors()
 
 
+    def test_gates_help_names_valid_values_defaults_and_precedence(self):
+        """Vorbedingung: Feature ``gates`` ein, je Sprache (DE, EN).
+        Aktion: Hilfetexte der Schranken-Zeilen, den Schranken-Hinweis und
+        den Speicher-Knopf lesen; die Standards kommen aus ``/api/gates``
+        (``entry.default``).
+
+        Erwartung: Numerische Schranken (``repair_rounds``, ``assist_rounds``,
+        ``retries``, ``packages``) nennen eine ganze Zahl ab 1 und ihren
+        Standard („Standard: <Wert>“/„Default: <value>“); ``override`` nennt
+        ``ask``/``off`` mit Standard ``ask``. Der sichtbare Hinweis
+        ``[data-nv-gates-hint]`` erklärt Herkunft (Standard aus dem Runner)
+        und Vorrang: global überschreibt Standard, Projekt überschreibt
+        global, leerer Projektwert fällt zurück. Der Speicher-Knopf heißt
+        „Schranken speichern“/„Save gates“. Fehlerfall: leere Felder ohne
+        Wertebereich/Standard oder ohne Vorrang-Erklärung.
+        """
+        defaults = self.api_json("/api/gates")["gates"]
+        numeric = ("repair_rounds", "assist_rounds", "retries", "packages")
+        expectations = {
+            "de": {
+                "whole": ("ganze zahl", "ab 1"),
+                "default_prefix": "standard: ",
+                "save": "Schranken speichern",
+                "hint_words": ("runner", "standard", "global",
+                               "projektwert", "leer"),
+            },
+            "en": {
+                "whole": ("whole number", "1"),
+                "default_prefix": "default: ",
+                "save": "Save gates",
+                "hint_words": ("runner", "default", "global",
+                               "project", "empty"),
+            },
+        }
+        for language in ("de", "en"):
+            exp = expectations[language]
+            with self.subTest(language=language):
+                self.set_language(language)
+                if self.page.url != "about:blank":
+                    self.page.reload()
+                self.boot()
+                self.enable_features("gates")
+                gates = self.section("gates")
+                table = gates.locator("[data-nv-gates-table]")
+                table.wait_for(state="visible", timeout=20000)
+                for key in numeric:
+                    with self.subTest(gate=key):
+                        help_text = (
+                            table.locator(f"tr[data-nv-gate='{key}']")
+                            .locator("small[data-nv-gate-help]")
+                            .inner_text() or "").lower()
+                        for phrase in exp["whole"]:
+                            self.assertIn(
+                                phrase, help_text,
+                                f"Die Schranke {key!r} nennt in {language} "
+                                f"nicht den Wertebereich {exp['whole']!r}: "
+                                + repr(help_text))
+                        self.assertIn(
+                            exp["default_prefix"]
+                            + str(defaults[key]["default"]).lower(),
+                            help_text,
+                            f"Die Schranke {key!r} nennt in {language} "
+                            f"nicht ihren Standard "
+                            f"{defaults[key]['default']!r}: "
+                            + repr(help_text))
+                override_help = (
+                    table.locator("tr[data-nv-gate='override']")
+                    .locator("small[data-nv-gate-help]")
+                    .inner_text() or "").lower()
+                self.assertIn("ask", override_help)
+                self.assertIn("off", override_help)
+                self.assertIn(
+                    exp["default_prefix"] + "ask", override_help,
+                    f"Die Override-Schranke nennt in {language} nicht den "
+                    f"Standard „ask“: " + repr(override_help))
+
+                hint = gates.locator("[data-nv-gates-hint]")
+                hint.wait_for(state="visible", timeout=20000)
+                hint_text = (hint.inner_text() or "").lower()
+                for word in exp["hint_words"]:
+                    self.assertIn(
+                        word, hint_text,
+                        f"Der Schranken-Hinweis erklärt in {language} "
+                        f"nicht {word!r} (Herkunft/Vorrang/Rückfall): "
+                        + repr(hint_text))
+                if language == "de":
+                    self.assertTrue(
+                        "überschreibt" in hint_text
+                        or "vorrang" in hint_text,
+                        "Der Hinweis erklärt den Vorrang nicht: "
+                        + repr(hint_text))
+                else:
+                    self.assertTrue(
+                        "override" in hint_text or "overrides" in hint_text,
+                        "The hint does not explain precedence: "
+                        + repr(hint_text))
+
+                save = gates.locator("[data-nv-action='gates-save']")
+                save.wait_for(state="visible", timeout=20000)
+                self.assertEqual(
+                    exp["save"], (save.inner_text() or "").strip(),
+                    f"Der Schranken-Knopf heißt in {language} nicht "
+                    f"{exp['save']!r}: " + repr(save.inner_text() or ""))
+        self.assert_no_page_errors()
+
+
 class EnvTest(AP22AdvancedBrowserTest):
     def test_env_absent_from_settings(self):
         """Abwesenheit: Umgebung (Doctor, Emulator, opencode-Server)
@@ -2617,6 +2723,11 @@ class GlobalAgentsFileTest(F33SettingsBrowserTest):
             "aside[data-nv-editview] button[data-nv-action='agents-save']")
         self.assertEqual(1, save.count(),
                          "Der Speichern-Knopf agents-save fehlt")
+        self.assertEqual(
+            "Save AGENTS.md",
+            (save.first.inner_text() or "").strip(),
+            "Der globale AGENTS.md-Knopf heißt nicht eindeutig "
+            "„Save AGENTS.md“: " + repr(save.first.inner_text() or ""))
         save.click()
         self.wait_until(
             lambda: any(payload.get("action") == "save"
@@ -3364,9 +3475,13 @@ class AppearanceSectionTest(F34SettingsBrowserTest):
         usd_rate.wait_for(state="visible", timeout=20000)
         usd_rate.fill("1.25")
         save = self.page.locator(
-            "main#nv-main[data-nv-view='settings'] button").filter(
-                has_text=re.compile(r"speicher|save", re.I))
+            "button[data-nv-action='ui-settings-save']")
         save.first.wait_for(state="visible", timeout=20000)
+        self.assertEqual(
+            "Save currency",
+            (save.first.inner_text() or "").strip(),
+            "Der Währungs-Knopf heißt nicht eindeutig „Save currency“: "
+            + repr(save.first.inner_text() or ""))
         self.page.on(
             "request",
             lambda request: self._post_requests.append(request)
@@ -5123,6 +5238,30 @@ class AccessSectionTest(GH57SettingsBrowserTest):
         self.assert_no_page_errors()
 
 
+    def test_access_security_save_button_has_a_distinct_label(self):
+        """Vorbedingung: Einstellungen offen (englisch, Fixture-Standard),
+        Netzwerk-Details aufgeklappt. Aktion: Beschriftung des
+        Zugriffssicherheits-Knopfes lesen.
+
+        Erwartung: Der Knopf ``[data-nv-action='security-save']`` heißt
+        eindeutig „Save access security“ statt des generischen „Save“.
+        """
+        self.boot()
+        self.open_settings()
+        section = self.section("access")
+        network = section.locator("details[data-nv-network-advanced]")
+        network.wait_for(state="attached", timeout=20000)
+        network.locator("summary").click()
+        save = section.locator("button[data-nv-action='security-save']")
+        save.wait_for(state="visible", timeout=20000)
+        self.assertEqual(
+            "Save access security",
+            (save.inner_text() or "").strip(),
+            "Der Zugriffssicherheits-Knopf heißt nicht eindeutig "
+            "„Save access security“: " + repr(save.inner_text() or ""))
+        self.assert_no_page_errors()
+
+
 class FeaturesSectionTest(GH57SettingsBrowserTest):
     def test_feature_toggle_keeps_scroll_position_and_render_count(self):
         """Feature-Umschalten: kein Scroll-Sprung, kein Voll-Neurender."""
@@ -5329,6 +5468,16 @@ class McpSectionTest(GH57SettingsBrowserTest):
             self.assertEqual(
                 1, aside.locator(f"button[data-nv-action='{selector}']").count(),
                 f"Der Fuß bietet {selector} nicht an")
+        self.assertEqual(
+            "Save MCP server",
+            (aside.locator(
+                "button[data-nv-action='mcp-save']").inner_text()
+             or "").strip(),
+            "Der MCP-Server-Knopf heißt nicht eindeutig "
+            "„Save MCP server“: " + repr(
+                aside.locator(
+                    "button[data-nv-action='mcp-save']").inner_text()
+                or ""))
 
         aside.locator("[data-nv-mcp-name]").fill("gh57-server")
         aside.locator("[data-nv-mcp-type]").select_option("local")

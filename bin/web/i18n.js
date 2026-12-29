@@ -63,13 +63,13 @@ extend({
     en: {
       "Weitere Aktionen": "More actions",
       "Ein Lauf ist bereits aktiv": "A run is already active",
-      "Startet die Arbeit am Projekt": "Starts work on the project",
+      "Startet einen neuen Lauf am Projekt": "Starts a new run for the project",
       "Eine Sitzung läuft bereits": "A session is already running"
     },
     de: {
       "Weitere Aktionen": "Weitere Aktionen",
       "Ein Lauf ist bereits aktiv": "Ein Lauf ist bereits aktiv",
-      "Startet die Arbeit am Projekt": "Startet die Arbeit am Projekt",
+      "Startet einen neuen Lauf am Projekt": "Startet einen neuen Lauf am Projekt",
       "Eine Sitzung läuft bereits": "Eine Sitzung läuft bereits"
     }
   });
@@ -114,6 +114,7 @@ extend({
       "Commit {{hash}}": "Commit {{hash}}",
       "Commit: unbekannt": "Commit: unknown",
       "Pull Request: unbekannt": "Pull request: unknown",
+      "Pull Request: nicht konfiguriert (lokaler Merge)": "Pull request: not configured (local merge)",
       "Pull Request öffnen": "Open pull request",
       "Nachweis: {{command}}": "Evidence: {{command}}",
       "Nachweis vorhanden": "Evidence available",
@@ -164,6 +165,7 @@ extend({
       "Commit {{hash}}": "Commit {{hash}}",
       "Commit: unbekannt": "Commit: unbekannt",
       "Pull Request: unbekannt": "Pull Request: unbekannt",
+      "Pull Request: nicht konfiguriert (lokaler Merge)": "Pull Request: nicht konfiguriert (lokaler Merge)",
       "Pull Request öffnen": "Pull Request öffnen",
       "Nachweis: {{command}}": "Nachweis: {{command}}",
       "Nachweis vorhanden": "Nachweis vorhanden",

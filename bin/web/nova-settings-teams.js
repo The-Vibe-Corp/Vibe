@@ -434,7 +434,7 @@ function nvTeamsView(host, token) {
         el('button', {class: 'nv-btn', type: 'button', 'data-nv-team-back': '',
           on: {click: function () { step = 1; render(); }}}, tr('Zurück')),
         el('button', {class: 'nv-btn nv-primary', type: 'button',
-          'data-nv-team-save': '', on: {click: saveTeam}}, tr('Speichern'))));
+          'data-nv-team-save': '', on: {click: saveTeam}}, tr('Team speichern'))));
       return box;
     }
 
@@ -573,6 +573,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Keine OpenCode-Agenten': 'No OpenCode agents',
       'Details': 'Details',
       'Team bearbeiten': 'Edit team',
+      'Team speichern': 'Save team',
       'Teamname': 'Team name',
       'Bitte einen Teamnamen eingeben.': 'Please enter a team name.',
       'Das Standardteam existiert bereits.': 'The default team already exists.',
@@ -590,6 +591,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Keine OpenCode-Agenten': 'Keine OpenCode-Agenten',
       'Details': 'Details',
       'Team bearbeiten': 'Team bearbeiten',
+      'Team speichern': 'Team speichern',
       'Teamname': 'Teamname',
       'Bitte einen Teamnamen eingeben.': 'Bitte einen Teamnamen eingeben.',
       'Das Standardteam existiert bereits.': 'Das Standardteam existiert bereits.',

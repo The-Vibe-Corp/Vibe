@@ -8,8 +8,9 @@ Zustand jedes Schritts aus der Umgebung und speichert den Fortschritt
 serverseitig in ``<paths.data>/setup.json``.
 
 Gespeichert werden ausschließlich Schritt-Zustände (``done``/``skipped``),
-Zeitstempel, das Seen-Flag, die erkannte OpenCode-Version und seit GH-297 die
-Zustände der Übergangskarten (``waiting``/``skipped``). Es werden keine
+Zeitstempel, das Seen-Flag, die erkannte OpenCode-Version, seit GH-297 die
+Zustände der Übergangskarten (``waiting``/``skipped``) und seit GH-455 der
+Vermerk des Projektleitfadens (``open``/``saved``/``skipped``). Es werden keine
 Zugangsdaten, Tokens oder Schlüssel geschrieben. Die Datei trägt eine eigene
 SHA-256-Prüfsumme; eine fremde Änderung wird als Konflikt erkannt und nicht
 still überschrieben. Das Modul macht keine Netz- und keine Modellaufrufe.
@@ -44,6 +45,7 @@ ACTIONS = ("skip", "reset", "sync", "seen")
 CARD_IDS = vibe_guides.GUIDES
 CARD_ACTIONS = ("wait", "skip", "resume", "reset")
 CARD_STATES = ("waiting", "skipped")
+PROJECT_GUIDE_STATES = ("open", "saved", "skipped")
 PROGRESS_FILE = "setup.json"
 SCHEMA = 2
 
@@ -106,6 +108,7 @@ def _empty_progress(exists=False, corrupt=False, conflict=False):
         "updated": None,
         "sandbox_consent": None,
         "cards": {},
+        "project_guide": None,
     }
 
 
@@ -127,6 +130,24 @@ def _valid_cards(value):
             "updated": updated if isinstance(updated, str) else None,
         }
     return cards
+
+
+def _valid_project_guide(value):
+    """Übernimmt nur einen gültigen Vermerk des Projektleitfadens."""
+    if not isinstance(value, dict):
+        return None
+    name = value.get("name")
+    state = value.get("state")
+    if not isinstance(name, str) or not name.strip():
+        return None
+    if state not in PROJECT_GUIDE_STATES:
+        return None
+    updated = value.get("updated")
+    return {
+        "name": name,
+        "state": state,
+        "updated": updated if isinstance(updated, str) else None,
+    }
 
 
 def _valid_consent(value):
@@ -203,10 +224,12 @@ def load_progress(paths=None):
         "updated": body.get("updated") if isinstance(body.get("updated"), str) else None,
         "sandbox_consent": _valid_consent(body.get("sandbox_consent")),
         "cards": _valid_cards(body.get("cards")),
+        "project_guide": _valid_project_guide(body.get("project_guide")),
     }
 
 
-def _payload(steps, version, seen, updated, consent=None, cards=None):
+def _payload(steps, version, seen, updated, consent=None, cards=None,
+             project_guide=None):
     """Baut den zu speichernden Payload samt eigener Prüfsumme."""
     body = {
         "schema": SCHEMA,
@@ -216,14 +239,18 @@ def _payload(steps, version, seen, updated, consent=None, cards=None):
         "updated": updated,
         "sandbox_consent": _valid_consent(consent),
         "cards": _valid_cards(cards),
+        "project_guide": _valid_project_guide(project_guide),
     }
     return {**body, "checksum": _checksum(body)}
 
 
-def _write_progress(paths, steps, version, seen, consent=None, cards=None):
+def _write_progress(paths, steps, version, seen, consent=None, cards=None,
+                    project_guide=None):
     """Schreibt den Fortschritt atomar mit Prüfsumme und Rechten 0600."""
     target = progress_path(paths)
-    payload = _payload(steps, version, seen, _now(), consent, cards)
+    payload = _payload(
+        steps, version, seen, _now(), consent, cards, project_guide
+    )
     text = json.dumps(payload, indent=1, ensure_ascii=False, sort_keys=True) + "\n"
     digest = vibe_storage.file_digest(target)
     expected = digest if digest is not None else vibe_storage.MISSING
@@ -641,6 +668,7 @@ def _render_state(progress, detection):
         "opencode_version": version,
         "sandbox_consent": progress.get("sandbox_consent"),
         "cards": dict(progress.get("cards") or {}),
+        "project_guide": progress.get("project_guide"),
         "steps": steps,
     }
 
@@ -689,6 +717,7 @@ def update(action, step=None, paths=None, probes=None):
     seen = bool(progress.get("seen"))
     consent = progress.get("sandbox_consent")
     cards = dict(progress.get("cards") or {})
+    project_guide = progress.get("project_guide")
     now = _now()
 
     if action == "skip":
@@ -701,6 +730,7 @@ def update(action, step=None, paths=None, probes=None):
             seen = False
             version = None
             consent = None
+            project_guide = None
         else:
             steps.pop(step, None)
             if step == "opencode":
@@ -726,6 +756,7 @@ def update(action, step=None, paths=None, probes=None):
         version = latest.get("opencode_version")
         seen = bool(latest.get("seen"))
         consent = latest.get("sandbox_consent")
+        project_guide = latest.get("project_guide")
 
     # Die Änderungen dieses Actions gelten auch nach der Übernahme des
     # aktuellen Stands (Schritte, Version, seen, consent).
@@ -746,7 +777,9 @@ def update(action, step=None, paths=None, probes=None):
     elif action == "seen":
         seen = True
 
-    _write_progress(resolved, steps, version, seen, consent, cards)
+    _write_progress(
+        resolved, steps, version, seen, consent, cards, project_guide
+    )
     updated = load_progress(resolved)
     return _render_state(updated, detection)
 
@@ -769,6 +802,7 @@ def set_sandbox_consent(given, paths=None):
         bool(progress.get("seen")),
         consent,
         progress.get("cards"),
+        progress.get("project_guide"),
     )
     return {"ok": True, "sandbox_consent": consent}
 
@@ -837,6 +871,42 @@ def set_sandbox_all(enabled, paths=None):
     }
 
 
+def set_project_guide(name, state_value, paths=None):
+    """Vermerkt den zuletzt angelegten Projektleitfaden (GH-455).
+
+    Nur bekannte Zustände und ein nicht leerer Projektname sind erlaubt. Ein
+    fremd veränderter Fortschritt wird nicht überschrieben.
+    """
+    if not isinstance(name, str) or not name.strip():
+        raise SetupError(
+            "invalid_request", "Der Projektname für den Leitfaden fehlt."
+        )
+    if state_value not in PROJECT_GUIDE_STATES:
+        raise SetupError(
+            "invalid_request",
+            f"Unbekannter Leitfadenzustand: {state_value}",
+        )
+    resolved = paths or vibe_paths.current()
+    progress = load_progress(resolved)
+    if progress["conflict"]:
+        raise SetupError(
+            "progress_conflict",
+            "Der Einrichtungsfortschritt wurde außerhalb von Vibe verändert. "
+            "Setze die Einrichtung zurück, um fortzufahren.",
+        )
+    guide = {"name": name, "state": state_value, "updated": _now()}
+    _write_progress(
+        resolved,
+        progress["steps"],
+        progress.get("opencode_version"),
+        bool(progress.get("seen")),
+        progress.get("sandbox_consent"),
+        progress.get("cards"),
+        guide,
+    )
+    return guide
+
+
 def set_card(guide_id, action, paths=None):
     """Speichert den Zustand einer Übergangskarte atomar (GH-297).
 
@@ -879,5 +949,6 @@ def set_card(guide_id, action, paths=None):
         bool(progress.get("seen")),
         progress.get("sandbox_consent"),
         cards,
+        progress.get("project_guide"),
     )
     return {"ok": True, "cards": cards}

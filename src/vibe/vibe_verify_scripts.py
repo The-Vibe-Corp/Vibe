@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Prüf-Makros eines Projekts: Zustand, Vorlagen, Speichern und Agenten-Prompt.
 
-Die drei Prüfstufen stehen in ``.vibe/project.env`` als ``VERIFY_QUICK``,
-``VERIFY_PACKAGE`` und ``VERIFY_FULL``. Dieses Modul ist die gemeinsame Quelle
-für CLI und Dashboard: Es liest und schreibt ausschließlich diese Schlüssel,
-erhält alle übrigen Zeilen der Datei und liefert dieselbe Bewertung
-(``missing``/``todo``/``valid``) an jede Oberfläche.
+Die drei Shell-Prüfstufen stehen in ``.vibe/project.env`` als ``VERIFY_QUICK``,
+``VERIFY_PACKAGE`` und ``VERIFY_FULL``; hinzu kommt ``VERIFY_TESTS`` mit durch
+Leerzeichen getrennten Testverzeichnissen bzw. Spezifikationen (kein
+Shell-Befehl). Dieses Modul ist die gemeinsame Quelle für CLI und Dashboard:
+Es liest und schreibt ausschließlich diese Schlüssel, erhält alle übrigen
+Zeilen der Datei und liefert dieselbe Bewertung (``missing``/``todo``/``valid``)
+an jede Oberfläche.
 
 Die höheren Stufen rufen die niedrigeren über ``eval "$VERIFY_QUICK"`` bzw.
 ``eval "$VERIFY_PACKAGE"`` auf, statt deren Befehle zu duplizieren.
@@ -17,12 +19,20 @@ import re
 
 from vibe import vibe_storage
 
-SCRIPT_KEYS = ("quick", "package", "full")
+SCRIPT_KEYS = ("quick", "package", "full", "tests")
 ENV_KEYS = {
     "quick": "VERIFY_QUICK",
     "package": "VERIFY_PACKAGE",
     "full": "VERIFY_FULL",
+    "tests": "VERIFY_TESTS",
 }
+PLACEHOLDER_MESSAGE_DE = (
+    "Dieser Befehl prüft nichts (Platzhalter). "
+    "Bitte einen echten Test- oder Build-Befehl eintragen."
+)
+PLACEHOLDER_MESSAGE_EN = (
+    "This command checks nothing (placeholder). Enter a real test or build command."
+)
 
 # Kurzbeschreibung je Stufe für Oberfläche und Prompt.
 BASELINES = {
@@ -37,6 +47,10 @@ BASELINES = {
     "full": (
         "Package plus langsame Prüfungen: Integration, E2E, Sicherheits- und "
         "Abhängigkeits-Audit, Coverage. Für Vorabgabe oder CI."
+    ),
+    "tests": (
+        "Durch Leerzeichen getrennte Testverzeichnisse bzw. Spezifikationen "
+        "für den Vollmodus (z. B. tests/unit tests/browser); kein Shell-Befehl."
     ),
 }
 
@@ -63,7 +77,7 @@ TYPE_MARKERS = (
 # bleiben ausdrücklich draußen.
 SAFE_SETTINGS = ("TYPE", "SANDBOX", "SANDBOX_TOOLS", "TESTER", "REVIEWER", "GATE_OVERRIDE")
 
-_EMPTY_DEFAULTS = {"quick": "", "package": "", "full": ""}
+_EMPTY_DEFAULTS = {"quick": "", "package": "", "full": "", "tests": ""}
 _TYPE_DEFAULTS = {
     "web": {
         "quick": "npm run lint && npm test",
@@ -166,29 +180,54 @@ def status(value):
     text = str(value or "").strip()
     if not text:
         return "missing"
-    if "TODO" in text:
+    if is_placeholder(text):
         return "todo"
     return "valid"
 
 
-def validate(value):
-    """Liefert ``None`` für ein brauchbares Makro, sonst eine deutsche Meldung."""
+def is_placeholder(value):
+    """True, wenn ``value`` gesetzt ist und den exakten Marker ``TODO`` trägt.
+
+    Die Erkennung ist bewusst case-sensitiv und leerwertfrei: Ein No-op wie
+    ``true`` und ein Befehl wie ``npm run todo:check`` bleiben gültig.
+    """
     text = str(value or "").strip()
-    if not text:
+    return bool(text) and "TODO" in text
+
+
+def placeholder_keys(scripts):
+    """Stufen mit TODO-Platzhalter in der Reihenfolge ``SCRIPT_KEYS``."""
+    scripts = scripts or {}
+    return [key for key in SCRIPT_KEYS if is_placeholder(scripts.get(key, ""))]
+
+
+def validate(value, key="quick"):
+    """Liefert ``None`` für ein brauchbares Makro, sonst eine deutsche Meldung."""
+    state = status(value)
+    if state == "valid":
+        return None
+    if key == "tests":
+        if state == "missing":
+            return "Die Testangabe darf nicht leer sein."
+        return "Die Testangabe enthält noch einen TODO-Platzhalter."
+    if state == "missing":
         return "Der Prüfbefehl darf nicht leer sein."
-    if "TODO" in text:
-        return "Der Prüfbefehl enthält noch einen TODO-Platzhalter."
-    return None
+    return PLACEHOLDER_MESSAGE_DE
 
 
-def normalize(value):
+def normalize(value, key="quick"):
     """Vereinheitlicht mehrzeilige Eingaben auf eine Zeile für ``project.env``.
 
-    Leere Zeilen entfallen; die übrigen Zeilen werden mit ``&&`` verbunden, damit
-    ein mehrzeiliger Editor einen einzigen, gültigen Shell-Befehl ergibt. Endet
-    eine Zeile bereits mit einem Operator (``&&``, ``||``, ``|``, ``;``), wird
-    sie ohne zusätzliches ``&&`` fortgesetzt.
+    ``VERIFY_TESTS`` listet durch Leerzeichen getrennte Testverzeichnisse bzw.
+    Spezifikationen; alle Whitespace-Zeichen werden zu einzelnen Leerzeichen
+    zusammengezogen. Für die Befehlsstufen entfallen leere Zeilen; die übrigen
+    Zeilen werden mit ``&&`` verbunden, damit ein mehrzeiliger Editor einen
+    einzigen, gültigen Shell-Befehl ergibt. Endet eine Zeile bereits mit einem
+    Operator (``&&``, ``||``, ``|``, ``;``), wird sie ohne zusätzliches ``&&``
+    fortgesetzt.
     """
+    if key == "tests":
+        return " ".join(str(value or "").split())
     lines = [line.strip() for line in str(value or "").splitlines() if line.strip()]
     result = ""
     for line in lines:
@@ -234,18 +273,33 @@ def defaults(project_type):
 
 
 def package_check(scripts):
-    """Warnregel der Abschlussschranke – dieselbe wie in ``preflight_errors``.
+    """Kernregel der Abschlussschranke für die Paketprüfung.
 
-    ``VERIFY_PACKAGE`` hat Vorrang: Ist es nicht leer, wird ``VERIFY_FULL``
-    nicht betrachtet. Ein leerer Wert oder ein ``TODO``-Platzhalter lässt die
-    Warnung stehen. ``scripts`` ordnet die Stufen ihren Werten zu.
+    True, wenn mindestens ``VERIFY_PACKAGE`` oder ``VERIFY_FULL`` gesetzt ist
+    und keine der beiden Stufen ein ``TODO``-Platzhalter ist; ``VERIFY_QUICK``
+    bleibt außen vor. ``preflight_errors`` nutzt dieselbe Kernregel, meldet
+    Platzhalter zusätzlich auf jeder Stufe inklusive ``VERIFY_QUICK`` und
+    berechnet die Präsenzmeldung selbst.
     """
-    command = str(scripts.get("package") or scripts.get("full") or "")
-    return bool(command.strip()) and "TODO" not in command
+    package = str(scripts.get("package") or "")
+    full = str(scripts.get("full") or "")
+    if not (package.strip() or full.strip()):
+        return False
+    return not is_placeholder(package) and not is_placeholder(full)
+
+
+def tests_check(scripts):
+    """Pflichtregel für ``VERIFY_TESTS`` – dieselbe wie in ``preflight_errors``.
+
+    Ein leerer Wert oder ein ``TODO``-Platzhalter lässt die Warnung stehen.
+    ``scripts`` ordnet die Stufen ihren Werten zu.
+    """
+    value = str(scripts.get("tests") or "")
+    return status(value) == "valid"
 
 
 def read_scripts(project):
-    """Aktuelle Werte der drei Prüf-Makros aus ``project.env``."""
+    """Aktuelle Werte der vier Prüf-Makros aus ``project.env``."""
     env = _read_env(project)
     return {key: unquote_value(env.get(ENV_KEYS[key], "")) for key in SCRIPT_KEYS}
 
@@ -263,14 +317,17 @@ def view(project):
         for key in SCRIPT_KEYS
     }
     package_ok = package_check(scripts)
+    tests_ok = tests_check(scripts)
     return {
         "detected_type": detected["type"],
         "detected_marker": detected["marker"],
         "detected_source": detected["source"],
         "defaults": defaults(detected["type"]),
         "scripts": rows,
+        "placeholders": placeholder_keys(scripts),
         "package_ok": package_ok,
-        "warning": not package_ok,
+        "tests_ok": tests_ok,
+        "warning": not (package_ok and tests_ok),
     }
 
 
@@ -308,8 +365,8 @@ def save_script(project, key, value):
     erhalten. Ungültige Werte ändern die Datei nicht.
     """
     _check_key(key)
-    normalized = normalize(value)
-    problem = validate(normalized)
+    normalized = normalize(value, key)
+    problem = validate(normalized, key)
     if problem:
         raise ValueError(problem)
     path = _env_path(project)
@@ -355,6 +412,23 @@ def build_prompt(project, key, user_text):
     ]
     for name in SCRIPT_KEYS:
         lines.append("- " + name + ": " + BASELINES[name])
+    if key == "tests":
+        rules = [
+            "- Gib ausschließlich die Liste der Testverzeichnisse bzw. "
+            "Spezifikationen aus, ohne Erklärung.",
+            "- Trenne die Einträge durch Leerzeichen, relativ zum "
+            "Projektwurzelverzeichnis (z. B. tests/unit tests/browser).",
+            "- Verwende keine Zugangsdaten, Tokens oder Kennwörter.",
+        ]
+    else:
+        rules = [
+            "- Gib ausschließlich den fertigen Shell-Befehl aus, ohne Erklärung.",
+            "- Das Skript läuft im Projektwurzelverzeichnis und muss bei Fehlern "
+            "mit einem Exit-Code ungleich 0 enden.",
+            '- Höhere Stufen rufen die niedrigeren auf (eval "$VERIFY_QUICK" bzw. '
+            'eval "$VERIFY_PACKAGE"), statt Befehle zu duplizieren.',
+            "- Verwende keine Zugangsdaten, Tokens oder Kennwörter.",
+        ]
     lines.extend(
         [
             "",
@@ -362,12 +436,7 @@ def build_prompt(project, key, user_text):
             str(user_text or "").strip(),
             "",
             "Regeln:",
-            "- Gib ausschließlich den fertigen Shell-Befehl aus, ohne Erklärung.",
-            "- Das Skript läuft im Projektwurzelverzeichnis und muss bei Fehlern "
-            "mit einem Exit-Code ungleich 0 enden.",
-            '- Höhere Stufen rufen die niedrigeren auf (eval "$VERIFY_QUICK" bzw. '
-            'eval "$VERIFY_PACKAGE"), statt Befehle zu duplizieren.',
-            "- Verwende keine Zugangsdaten, Tokens oder Kennwörter.",
+            *rules,
         ]
     )
     return "\n".join(lines)

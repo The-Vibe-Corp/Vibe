@@ -21,7 +21,10 @@ metadata; it never runs builds, installations, or project commands.
   file or folder on disk is deleted.
 - Broad or system locations are rejected with a clear message (`BAD_ROOTS`:
   `/`, `/usr`, `/etc`, `/tmp`, `/home`, `/var`), as is the user's home
-  directory. Removing a root never deletes project files.
+  directory. The error names the rule — a development folder contains the
+  project folders as subfolders; system folders and the home directory itself
+  are too broad — and gives a valid example path. Removing a root never
+  deletes project files.
 - The dashboard's development-folder step shows the effective workspace,
   install, log (runtime) and data locations from `GET /api/paths`. If that
   read-only request fails, the step shows a short note instead and keeps the
@@ -33,12 +36,20 @@ metadata; it never runs builds, installations, or project commands.
 ## Discovery
 
 - A scan looks at immediate subdirectories only and accepts a directory when it
-  contains `.git` or `.vibe`.
+  contains `.git` or `.vibe`. A root that is itself such a project (`.git`
+  directory or file, or `.vibe`) is listed too, named by its folder basename;
+  it is counted for that root in the web UI and in `vibe roots`/`vibe scan`
+  and deduplicated by real path like any child.
+- A repository root that is not yet initialized appears in the
+  `Nicht für vibe vorbereitet` hint like any other uninitialized project.
 - Symlink aliases collapse by resolved path, so one project appears once.
 - Duplicate project names remain distinct under a `name@root` key; the UI shows
   that qualified name.
 - The list shows name, type, branch, changes, open packages, run status, and
   the latest commit.
+- The setup step's folder explanation states this rule: the folder contains
+  project folders as subfolders, and a folder that is itself a repository
+  counts as a project.
 
 ## Type resolution
 
@@ -110,10 +121,24 @@ The assistant (`bin/vibe_guide.py`) walks through eight questions and writes
 `README.md` without overwriting existing content. A missing `README.md` is
 taken from the project type's template when one exists (for example the web
 template with its start/test instructions, `GH-454`); otherwise the generic
-assistant README is written. Drafts are only applied on an explicit action.
+assistant README is written. Newly created root `README.md` and/or `SPEC.md`
+are committed immediately with the message
+`chore: Projektassistent-Dokumente (README.md, SPEC.md) übernehmen`; only the
+newly created documents are staged, pre-existing files and other dirty files
+stay untouched, and a missing repository or failed commit does not fail the
+assistant. Drafts are only applied on an explicit action.
+
+In the assistant tab (*Beschreibung*), optional steps (`entscheidungen`,
+`offene_fragen`) are marked `(optional)` in the heading and step overview and
+carry `data-nv-guide-step-optional`; required steps have no suffix. The
+progress line counts required steps and names optional steps separately (for
+example `1/6 required steps · 2 optional`), and a note explains that *Mit
+Agent entwerfen* requires a configured model in OpenCode (`GH-417`).
 
 The project detail view has five tabs: overview, work, output, assistant
-(labelled "Beschreibung"), and settings (`bin/web/nova-project.js`).
+(labelled "Beschreibung"), and settings (labelled `Projekt-Einstellungen` /
+`Project settings`, distinct from the global navigation's `Globale
+Einstellungen` / `Global settings`, `GH-418`; `bin/web/nova-project.js`).
 
 ## Discrepancy note
 
@@ -134,6 +159,8 @@ view has five tabs.
 - [F2](../F2.md) — project detail and editable feedback
 - [F9](../F9.md) — project assistant for the functional setup
 - [F13](../F13.md) — restructured project detail
+- [GH-418](../GH-418.md) — distinct project/global settings names and context-specific save labels
 - [F14](../F14.md) — project type "Rebuild"
 - [AP15](../AP15.md) — fast project view opening
 - [V-008](../V-008.md) — project management and template regression checks
+- [GH-415](../GH-415.md) — development folder rule and example; root project discovery

@@ -556,14 +556,16 @@ function nvpResultCard(name, token, row) {
     var raw = nvpResultState(data.state || record.state);
     var nodes = [
       el('p', {class: 'nv-result-status-text'},
-        nvpResultStateText(raw, !!prUrl)),
-      el('p', {class: 'nv-result-hint'},
-        tr('Ein fertiger Agent bedeutet noch nicht, dass die Änderung übernommen ist.')),
-      el('p', {class: 'nv-result-meta'},
-        tr('Aktualisiert: {{date}}', {
-          date: nvpResultDate(data.updated || record.updated)
-        }))
+        nvpResultStateText(raw, !!prUrl))
     ];
+    if (data.has_run === true) {
+      nodes.push(el('p', {class: 'nv-result-hint'},
+        tr('Ein fertiger Agent bedeutet noch nicht, dass die Änderung übernommen ist.')));
+    }
+    nodes.push(el('p', {class: 'nv-result-meta'},
+      tr('Aktualisiert: {{date}}', {
+        date: nvpResultDate(data.updated || record.updated)
+      })));
     var reason = nvpResultText(data.blocked_reason != null
       ? data.blocked_reason : record.blocked_reason);
     if (raw === 'blocked') {
@@ -604,14 +606,18 @@ function nvpResultCard(name, token, row) {
     var commit = nvpResultText(data.commit || record.commit || changes.commit);
     var prUrl = nvpResultHttpUrl(
       data.pr_url || record.pr_url || changes.pr_url);
-    var nodes = [
-      el('p', {class: 'nv-result-line'},
-        commits == null ? tr('unbekannt')
-          : tr(commits === 1 ? '{{n}} Commit' : '{{n}} Commits', {n: commits})),
-      el('p', {class: 'nv-result-line'},
-        total == null ? tr('unbekannt')
-          : tr(total === 1 ? '{{n}} Datei' : '{{n}} Dateien', {n: total}))
-    ];
+    var nodes = [];
+    if (commits == null && total == null) {
+      nodes.push(el('p', {class: 'nv-result-line'}, tr('unbekannt')));
+    }
+    if (commits != null) {
+      nodes.push(el('p', {class: 'nv-result-line'},
+        tr(commits === 1 ? '{{n}} Commit' : '{{n}} Commits', {n: commits})));
+    }
+    if (total != null) {
+      nodes.push(el('p', {class: 'nv-result-line'},
+        tr(total === 1 ? '{{n}} Datei' : '{{n}} Dateien', {n: total})));
+    }
     if (files.length) {
       var list = el('ul', {class: 'nv-result-files'});
       files.slice(0, 5).forEach(function (file) {
@@ -632,7 +638,9 @@ function nvpResultCard(name, token, row) {
           rel: 'noopener noreferrer'}, tr('Pull Request öffnen'))));
     } else {
       nodes.push(el('p', {class: 'nv-result-line'},
-        tr('Pull Request: unbekannt')));
+        data.github_configured === true
+          ? tr('Pull Request: unbekannt')
+          : tr('Pull Request: nicht konfiguriert (lokaler Merge)')));
     }
     changesBlock.__resultBody.replaceChildren.apply(
       changesBlock.__resultBody, nodes);
@@ -1030,20 +1038,28 @@ function nvpResumeTicket(name, token, session) {
     toast(tr('Keine Sitzung zum Fortsetzen'));
     return;
   }
-  api('/api/sessions', {name: name, action: 'continue', session: session})
-    .then(function (result) {
-      if (NV.stale(token)) return;
-      if (result && result.ok === false) {
-        toast(bt(result.message));
-        return;
-      }
-      toast(bt(result && result.message) || tr('Sitzung fortgesetzt'));
-    }).catch(function (error) {
-      if (!NV.stale(token)) {
-        toast(tr('Aktion fehlgeschlagen: ')
-          + String(error && error.message || error));
-      }
-    });
+  NV.resumeDialog({
+    name: name,
+    session: session,
+    onConfirm: function (instruction) {
+      var body = {name: name, action: 'continue', session: session};
+      if (instruction) body.instruction = instruction;
+      api('/api/sessions', body)
+        .then(function (result) {
+          if (NV.stale(token)) return;
+          if (result && result.ok === false) {
+            toast(bt(result.message));
+            return;
+          }
+          toast(bt(result && result.message) || tr('Sitzung fortgesetzt'));
+        }).catch(function (error) {
+          if (!NV.stale(token)) {
+            toast(tr('Aktion fehlgeschlagen: ')
+              + String(error && error.message || error));
+          }
+        });
+    }
+  });
 }
 
 /* Der Ticket-Editor nutzt die geteilte Bearbeitungsansicht (GH-57), erhält
@@ -1189,7 +1205,7 @@ function nvpOpenTicketForm(name, token, options) {
           } catch (e) {
             nvpShowError(error, tr('Speichern fehlgeschlagen: ') + String(e && e.message || e));
           }
-        }}}, tr('Speichern')),
+        }}}, tr('Paket speichern')),
       el('button', {class: 'nv-btn nv-ghost', type: 'button',
         'data-nv-action': 'ticket-cancel', on: {click: function () {
           NV.editView.close();
