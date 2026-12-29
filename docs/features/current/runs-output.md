@@ -1,6 +1,6 @@
 # Agent runs and the output view
 
-Status: current as of 2026-12-11 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
+Status: current as of 2026-12-29 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
 History: see the ticket records linked at the end.
 
 A run executes a work package through the selected harness in tmux and is recorded for CLI and dashboard control.
@@ -136,6 +136,14 @@ autoscroll follows until the user scrolls away (`AP14`, `AP16`, `AP20`, `B20`,
 lines arrive; following resumes only when the user scrolls back to the end
 (`GH-88`).
 
+The output tab also carries the result of a manual project check at the top,
+above the overview, phases, and agent log. It shows state (running, passed,
+failed, or none), exit code, start and finish timestamps, and the check log
+(collapsed to the last 12 lines or fully shown). A failed check is visually
+highlighted. The card polls `GET /api/verify` every two seconds and stays live
+for later checks until the view is left; see
+[Verification and checks](verification.md).
+
 Nova arranges the output in two responsive grids styled with the shared design
 tokens: the compact overview at the top and the large windows below (`GH-100`).
 In the overview each agent row wraps inside its grid cell, and the column count
@@ -169,10 +177,12 @@ stretch across the control row.
 - CLI: `vibe run`, `attach`, `logs`, `stop`, `pause`, `runs`, `sessions`
   (including `attach`, `for-package`, `finish-package`, `migrate`), `ask`,
   `answer`, `questions`.
-- HTTP: `/api/run`, `/api/stop`, `/api/run-state`, `/api/subagents`,
-  `/api/subagent-output`, `/api/steer`, `/api/questions`, `/api/sessions`, `/api/stream`.
+- HTTP: `/api/run`, `/api/stop`, `/api/run-state`, `/api/verify`,
+  `/api/subagents`, `/api/subagent-output`, `/api/steer`, `/api/questions`,
+  `/api/sessions`, `/api/stream`.
 - Files: `<runtime>/runs.json`, `<runtime>/sessions.json`,
-  `<runtime>/worktrees.json`, `<runtime>/<run-key>.log`, `<log>.state.json`.
+  `<runtime>/worktrees.json`, `<runtime>/<run-key>.log`, `<log>.state.json`,
+  `<runtime>/<run-key>.verify.json`.
 
 ## Records
 

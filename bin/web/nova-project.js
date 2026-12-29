@@ -93,11 +93,19 @@ NV.views.project = async function project(context, token) {
     tr('Weitere Aktionen')),
   el('div', {class: 'nv-more-menu'},
     nvpButton(tr('Prüfen'), 'verify', function () {
-      nvpPost(name, '/api/verify', {mode: 'quick'}, 'Prüfung gestartet', token);
+      nvpPost(name, '/api/verify', {mode: 'quick'}, 'Prüfung gestartet', token)
+        .then(function (result) {
+          if (NV.stale(token) || !result || result.ok === false) return;
+          NV.navigate('#/project/' + enc + '/output');
+        });
     }),
     el('button', {class: 'nv-btn', type: 'button', 'data-nv-verify': 'full',
       on: {click: function () {
-        nvpPost(name, '/api/verify', {mode: 'full'}, 'Vollprüfung gestartet', token);
+        nvpPost(name, '/api/verify', {mode: 'full'}, 'Vollprüfung gestartet', token)
+          .then(function (result) {
+            if (NV.stale(token) || !result || result.ok === false) return;
+            NV.navigate('#/project/' + enc + '/output');
+          });
       }}}, tr('Vollprüfung'))));
 
   var heroRow;

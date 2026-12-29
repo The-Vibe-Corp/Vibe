@@ -1,6 +1,25 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-448",
+   "dateien": [
+    "src/vibe/vibe_services.py",
+    "src/vibe/vibe_web.py",
+    "bin/web/nova-project.js",
+    "bin/web/nova-output.js",
+    "docs/features/current/verification.md",
+    "docs/features/current/runs-output.md",
+    "docs/handbuch.md",
+    "docs/import-manifest.json",
+    "docs/features/GH-448.md",
+    "docs/features/README.md",
+    "tests/unit/test_verify_result_api.py",
+    "tests/browser/test_verify_result_ui.py"
+   ],
+   "datum": "2026-12-29",
+   "grund": "GH-448 (manuelles Pruefergebnis im Register Ausgabe sichtbar): src/vibe/vibe_services.py persistiert den Verify-Zustand als <runtime>/<run-key>.verify.json (state, mode, command, run_id, started_at/finished_at in ISO-8601-UTC, exit_code) und aktualisiert ihn in einem dem Prozess zugeordneten daemon-Watcher race-sicher ueber den run_id-Abgleich; verify_state liefert Zustand, Modus, Exit-Code, Zeitstempel, Befehl und das auf 200000 Zeichen begrenzte Log samt log_truncated und faellt bei fehlenden oder defekten Dateien auf idle zurueck. src/vibe/vibe_web.py ergaenzt GET /api/verify (ok + verify) und liefert bei erfolgreichem POST /api/verify zusaetzlich das verify-Objekt; ungueltige Modi und das Demo-Projekt bleiben unveraendert abgelehnt. bin/web/nova-project.js wechselt nach erfolgreichem Start von Pruefen/Vollpruefung in das Register Ausgabe. bin/web/nova-output.js rendert dort oberhalb des Agentenprotokolls die Ergebniskarte mit Status, Exit-Code, Zeitstempeln und kuerz-/vollstaendigem Log, hebt Fehlschlaege visuell hervor, pollt GET /api/verify alle zwei Sekunden und registriert die neuen Texte in DE/EN. Doku in verification.md, runs-output.md und handbuch.md aktualisiert; Groesse und SHA-256 der geaenderten Programmdateien aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-411",
    "dateien": [
     "bin/web/nova-setup.js",
@@ -3816,9 +3835,9 @@
    "sha256": "a2011cd0b9a7bab2d34c6d6f6c60aa0c40780eaf77e185a960e9720f4b277a52"
   },
   {
-   "bytes": 43327,
+   "bytes": 51615,
    "path": "bin/web/nova-output.js",
-   "sha256": "e2928be4acb28fa347dd9fe5f2f3fa0614929fea7c5564ec6b3f35a813a2e908"
+   "sha256": "e069dfcc1725d011b15fb32ffc17971331a19f67d7f4572d70920314a600807e"
   },
   {
    "bytes": 64098,
@@ -3851,9 +3870,9 @@
    "sha256": "ca5bd238e8a5918bdede181a30b4522e3e9f5b232429d41cad869fca413a8774"
   },
   {
-   "bytes": 43673,
+   "bytes": 44027,
    "path": "bin/web/nova-project.js",
-   "sha256": "e31ded587fe63b5fd5a94dcebf90fd385937ba07317997a01be85b7bad5adcf2"
+   "sha256": "0deff6b3d38dfc6a41a02bf61d319d0b87bd8470e7666dccf3c0199d5f31a0c5"
   },
   {
    "bytes": 44669,
@@ -4181,9 +4200,9 @@
    "sha256": "45fb58527c0390d2958bc3e08fe5e72e89fa9fd3a5b90b05f88f444e7bcb8440"
   },
   {
-   "bytes": 33186,
+   "bytes": 38787,
    "path": "src/vibe/vibe_services.py",
-   "sha256": "d6dbbb702f790fe78bb9c35ef02e992deeef40be3d1fbe7e2ce38feb6f40234d"
+   "sha256": "85bb2a6fa113dbcb8a109084ded7985647620fcd1f98b71a06dc6de2605c7f24"
   },
   {
    "bytes": 12117,
@@ -4246,9 +4265,9 @@
    "sha256": "1e2b0d00a55cb3f108ba9878df127c52278a42aae5a241e1816788cfb3981fec"
   },
   {
-   "bytes": 201922,
+   "bytes": 202273,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "ff803b3254ce7eea7a49e50c68f34a93fbfe8707d8911a5bdba14a10f8a4063e"
+   "sha256": "d5e9a07a600a3f8c48299c0cdcc56c067d3a0ae58365e882ac3f4d5802db2b24"
   },
   {
    "bytes": 359,

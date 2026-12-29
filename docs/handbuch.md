@@ -351,6 +351,10 @@ vibe answer <id> --option 1 --by nutzer
 
 Pro Projekt sind `VERIFY_QUICK`, `VERIFY_PACKAGE` und `VERIFY_FULL` in
 `.vibe/project.env` konfiguriert. Die Ausgabe erscheint im Register „Ausgabe“.
+Ein Klick auf „Prüfen“ oder „Vollprüfung“ wechselt dorthin und zeigt oberhalb
+des Agentenprotokolls das Prüfergebnis mit Status (läuft, bestanden oder
+fehlgeschlagen), Exit-Code, Start- und Endzeitpunkt sowie dem Prüfprotokoll
+(gekürzt oder vollständig einblendbar); ein Fehlschlag ist hervorgehoben.
 Exitcodes werden unverändert angezeigt; ein fehlender Prüfbefehl ist ein
 Fehler, kein Erfolg. Im Dashboard pflegt der Bereich „Verifikation“ der
 Projekteinstellungen die drei Makros: Status je Stufe, Vorlage aus dem
