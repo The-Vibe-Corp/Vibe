@@ -38,6 +38,7 @@ const path = require('path');
 const {pathToFileURL} = require('url');
 const sourcePath = process.argv[1];
 const sourceDir = path.dirname(sourcePath);
+const navSpec = JSON.parse(process.argv[2] || '{}');
 const MODULES = [
   'i18n.js', 'i18n-core.js',
   'i18n-en-1.js', 'i18n-en-2.js', 'i18n-de-1.js', 'i18n-de-2.js'
@@ -111,6 +112,9 @@ async function boot(storage) {
   fs.writeFileSync(path.join(dir, 'package.json'), '{"type":"module"}');
   globalThis.document = document;
   globalThis.localStorage = storage;
+  Object.defineProperty(globalThis, 'navigator', {
+    value: navSpec, configurable: true
+  });
   globalThis.CustomEvent = CustomEvent;
   globalThis.Event = Event;
   globalThis.window = globalThis;
@@ -182,7 +186,9 @@ class I18nModuleTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         result = subprocess.run(
-            [NODE, "-e", HARNESS, str(I18N_JS)],
+            [NODE, "-e", HARNESS, str(I18N_JS),
+             json.dumps({"language": "de-DE",
+                         "languages": ["de-DE", "de", "en-US", "en"]})],
             capture_output=True, text=True, timeout=60)
         if result.returncode != 0:
             raise AssertionError(
@@ -250,16 +256,21 @@ class I18nModuleTest(unittest.TestCase):
             "en", available[0] if available else None,
             "available() beginnt nicht mit Englisch: " + repr(available))
 
-    def test_fresh_profile_defaults_to_english(self):
-        """Fall 4: Ohne gespeicherte Wahl ist Englisch Standard.
+    def test_fresh_profile_uses_the_german_browser_locale(self):
+        """Fall 4: Ohne gespeicherte Wahl bestimmt die Browser-Sprache.
 
-        Der Browser meldet in der Probe ``de-DE``; das darf den Standard
-        nicht überschreiben (Ticket: „standard englisch“).
+        Der Browser meldet in der Probe ``de-DE``; die frische Oberfläche
+        startet deshalb auf Deutsch (GH-459). Ohne unterstützte Locale bleibt
+        Englisch der Standard (siehe ``I18nMetaPriorityTest``).
         """
         self.assertEqual(
-            "en", self.data.get("fresh"),
-            "current() ist bei frischem Profil nicht 'en': "
-            + repr(self.data.get("fresh")))
+            "de", self.data.get("fresh"),
+            "current() ist bei frischem Profil mit Browser-Locale de-DE "
+            "nicht 'de': " + repr(self.data.get("fresh")))
+        self.assertEqual(
+            "de", self.data.get("freshLang"),
+            "<html lang> ist bei frischem Profil nicht 'de': "
+            + repr(self.data.get("freshLang")))
 
     def test_set_updates_current_and_html_lang(self):
         """Fall 5: set('de')/set('en') stellen current() und lang sofort um."""
@@ -318,9 +329,11 @@ class I18nModuleTest(unittest.TestCase):
 # AP21 v2: globale, serverseitig persistierte Sprache.
 #
 # Die Sprache ist keine Projekt- und keine reine Browser-Einstellung mehr:
-# Sie liegt zentral in <state>/ui.json unter "language" (Standard "en").
+# Sie liegt zentral in <state>/ui.json unter "language" (Standard "en",
+# bei fehlender Wahl aus der Browser-Sprache verhandelt, GH-459).
 # Der Server injiziert sie in <html lang> und <meta name="vibe-language">;
-# i18n.js liest das Meta-Feld (vollstaendig validiert) vor localStorage.
+# i18n.js liest das Meta-Feld (vollstaendig validiert) vor localStorage und
+# nutzt navigator.language/navigator.languages als Rueckfall vor "en".
 # ---------------------------------------------------------------------------
 
 META_HARNESS = r"""
@@ -333,6 +346,7 @@ const sourceDir = path.dirname(sourcePath);
 const metaContent = process.argv[2];           // '' = kein Meta-Feld
 let initial = {};
 try { initial = JSON.parse(process.argv[3] || '{}'); } catch (e) { initial = {}; }
+const navSpec = JSON.parse(process.argv[4] || '{}');
 const MODULES = [
   'i18n.js', 'i18n-core.js',
   'i18n-en-1.js', 'i18n-en-2.js', 'i18n-de-1.js', 'i18n-de-2.js'
@@ -376,6 +390,9 @@ class Event { constructor(type, options) { this.type = type; this.detail = optio
   fs.writeFileSync(path.join(dir, 'package.json'), '{"type":"module"}');
   globalThis.document = document;
   globalThis.localStorage = storage;
+  Object.defineProperty(globalThis, 'navigator', {
+    value: navSpec, configurable: true
+  });
   globalThis.CustomEvent = CustomEvent;
   globalThis.Event = Event;
   globalThis.window = globalThis;
@@ -396,23 +413,25 @@ class Event { constructor(type, options) { this.type = type; this.detail = optio
 
 @unittest.skipUnless(NODE, "node fehlt: Meta-Vorrang-Pruefung nicht ausfuehrbar")
 class I18nMetaPriorityTest(unittest.TestCase):
-    """i18n.js: Meta 'vibe-language' > localStorage > 'en', voll validiert."""
+    """i18n.js: Meta 'vibe-language' > localStorage > Browser-Sprache > 'en'."""
 
     @classmethod
     def setUpClass(cls):
         result = subprocess.run(
             [NODE, "-e", META_HARNESS, str(I18N_JS),
-             "de", json.dumps({"vibe_i18n_lang": "en"})],
+             "de", json.dumps({"vibe_i18n_lang": "en"}),
+             json.dumps({"language": "en-US", "languages": ["en-US"]})],
             capture_output=True, text=True, timeout=60)
         if result.returncode != 0:
             raise AssertionError("Node-vm (Meta) fehlgeschlagen: "
                                  + result.stdout + result.stderr)
         cls.de_meta = json.loads(result.stdout)
 
-    def probe(self, meta, storage):
+    def probe(self, meta, storage, nav=None):
         result = subprocess.run(
             [NODE, "-e", META_HARNESS, str(I18N_JS), meta,
-             json.dumps(storage)], capture_output=True, text=True, timeout=60)
+             json.dumps(storage), json.dumps(nav or {})],
+            capture_output=True, text=True, timeout=60)
         self.assertEqual(0, result.returncode,
                          "Node-vm fehlgeschlagen: " + result.stdout + result.stderr)
         return json.loads(result.stdout)
@@ -441,10 +460,86 @@ class I18nMetaPriorityTest(unittest.TestCase):
         self.assertEqual("de", data.get("current"))
 
     def test_no_meta_no_storage_defaults_to_english(self):
-        """Ohne Meta und ohne Speicher ist 'en' der Standard."""
+        """Ohne Meta, Speicher und Browser-Sprache ist 'en' der Standard."""
         data = self.probe("", {})
         self.assertEqual("en", data.get("current"))
         self.assertEqual("en", data.get("lang"))
+
+    def test_no_meta_no_storage_uses_german_browser_locale(self):
+        """Eine frische deutschsprachige Browser-Locale startet Deutsch."""
+        data = self.probe(
+            "", {},
+            {"language": "de-DE", "languages": ["de-DE", "de", "en-US"]})
+        self.assertEqual("de", data.get("current"))
+        self.assertEqual("de", data.get("lang"))
+
+    def test_no_meta_no_storage_uses_english_browser_locale(self):
+        """Eine englischsprachige Browser-Locale bleibt bei Englisch."""
+        data = self.probe(
+            "", {},
+            {"language": "en-US", "languages": ["en-US", "en", "de-DE"]})
+        self.assertEqual("en", data.get("current"))
+        self.assertEqual("en", data.get("lang"))
+
+    def test_unsupported_or_missing_browser_locale_defaults_to_english(self):
+        """Nicht unterstützte oder fehlende Browser-Locale fällt auf 'en'."""
+        for nav in (
+            {"language": "fr-FR", "languages": ["fr-FR", "fr"]},
+            {"language": "es-ES", "languages": ["es-ES"]},
+            {"language": "", "languages": []},
+            {},
+        ):
+            with self.subTest(nav=nav):
+                data = self.probe("", {}, nav)
+                self.assertEqual("en", data.get("current"))
+                self.assertEqual("en", data.get("lang"))
+
+    def test_browser_region_variants_map_to_supported_language(self):
+        """``de-*`` wird Deutsch, ``en-*`` Englisch."""
+        for language, expected in (
+            ("de-AT", "de"), ("de-CH", "de"),
+            ("en-GB", "en"), ("en-AU", "en"),
+        ):
+            with self.subTest(language=language):
+                data = self.probe(
+                    "", {}, {"language": language, "languages": [language]})
+                self.assertEqual(expected, data.get("current"))
+
+    def test_navigator_languages_offer_a_supported_fallback(self):
+        """``navigator.languages`` wird genutzt, wenn die erste Sprache fehlt."""
+        cases = (
+            ({"language": "fr-FR", "languages": ["fr-FR", "de-AT", "en-US"]},
+             "de"),
+            ({"languages": ["fr-FR", "en-GB"]}, "en"),
+            ({"language": "fr-FR", "languages": ["fr-FR", "es-ES"]}, "en"),
+        )
+        for nav, expected in cases:
+            with self.subTest(nav=nav):
+                data = self.probe("", {}, nav)
+                self.assertEqual(expected, data.get("current"))
+
+    def test_meta_and_saved_choice_win_over_browser_locale(self):
+        """Explizites Meta und gespeicherte Wahl schlagen die Browser-Locale."""
+        cases = (
+            ("en", {}, {"language": "de-DE"}, "en"),
+            ("de", {}, {"language": "en-US"}, "de"),
+            ("", {"vibe_i18n_lang": "de"}, {"language": "en-US"}, "de"),
+            ("", {"vibe_i18n_lang": "en"}, {"language": "de-DE"}, "en"),
+            ("fr", {"vibe_i18n_lang": "de"}, {"language": "en-US"}, "de"),
+        )
+        for meta, storage, nav, expected in cases:
+            with self.subTest(meta=meta, storage=storage, nav=nav):
+                data = self.probe(meta, storage, nav)
+                self.assertEqual(expected, data.get("current"))
+                self.assertEqual(expected, data.get("lang"))
+
+    def test_invalid_meta_and_storage_fall_back_to_the_browser_locale(self):
+        """Ungültiges Meta und ungültiger Speicher fallen auf den Browser zurück."""
+        data = self.probe(
+            "fr", {"vibe_i18n_lang": "xx"},
+            {"language": "de-DE", "languages": ["de-DE"]})
+        self.assertEqual("de", data.get("current"))
+        self.assertEqual("de", data.get("lang"))
 
 
 def _load_ui_config():
@@ -668,6 +763,241 @@ class GlobalLanguageServerTest(unittest.TestCase):
         with self.assertRaises(self.cfg.ConfigError):
             self.cfg.save(str(self.state), {**self.ui_json(), "language": "xx"})
         self.assertEqual("de", self.cfg.load(str(self.state))["language"])
+
+
+class FreshLanguageNegotiationTest(unittest.TestCase):
+    """Fresh state: Accept-Language sets the effective initial language.
+
+    Each case starts its own dashboard process over an empty state directory
+    so a negotiated or persisted language cannot leak between cases. A saved
+    ``ui.json`` language must still win over every Accept-Language header.
+    """
+
+    def setUp(self):
+        self._servers = []
+        self.addCleanup(self._stop_servers)
+
+    def _stop_servers(self):
+        for proc, log_file, tmp in self._servers:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+            log_file.close()
+            tmp.cleanup()
+        self._servers = []
+
+    def _start_server(self, ui_data=None):
+        tmp = tempfile.TemporaryDirectory()
+        root = Path(tmp.name)
+        state = root / "_state"
+        state.mkdir()
+        logs = root / "_logs"
+        logs.mkdir()
+        home = root / "home"
+        (home / ".config" / "opencode" / "agents").mkdir(parents=True)
+        if ui_data is not None:
+            (state / "ui.json").write_text(
+                json.dumps(ui_data, ensure_ascii=False), encoding="utf-8")
+        port = _free_port()
+        env = os.environ.copy()
+        for key in list(env):
+            if key.startswith("VIBE") or key.startswith("SANDBOX") or key in (
+                    "HOME", "XDG_CONFIG_HOME", "PYTHONDONTWRITEBYTECODE",
+                    "TMUX", "TMUX_PANE"):
+                env.pop(key, None)
+        env.update({
+            "VIBE": str(root), "VIBE_NO_CONTAINER": "1",
+            "VIBE_UI_PORT": str(port), "VIBE_OPENCODE_PORT": str(_free_port()),
+            "VIBE_STATE": str(state), "VIBE_INSTALL": str(root),
+            "VIBE_RUNTIME": str(logs),
+            "VIBE_AGENTS_DIR": str(home / ".config" / "opencode" / "agents"),
+            "VIBE_CONFIG_FILE": str(home / ".config" / "vibe" / "config.json"),
+            "HOME": str(home), "PYTHONDONTWRITEBYTECODE": "1",
+        })
+        log_file = open(root / "server.log", "w", encoding="utf-8")
+        proc = subprocess.Popen(
+            [sys.executable, str(REPO / "bin" / "vibe-web.py")], env=env,
+            stdout=log_file, stderr=subprocess.STDOUT, text=True)
+        self._servers.append((proc, log_file, tmp))
+        token_file = logs / "web.token"
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            if proc.poll() is not None:
+                log_file.flush()
+                raise AssertionError(
+                    "vibe-web vorzeitig beendet: "
+                    + (root / "server.log").read_text(
+                        encoding="utf-8", errors="replace"))
+            if token_file.exists():
+                try:
+                    with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                        break
+                except OSError:
+                    pass
+            time.sleep(0.05)
+        else:
+            raise AssertionError("vibe-web nicht erreichbar")
+        token = token_file.read_text(encoding="utf-8").strip()
+        return {"port": port, "token": token, "state": state, "root": root}
+
+    def _request(self, server, method, path, body=None, token=None,
+                 headers=None):
+        extra = dict(headers or {})
+        extra.setdefault("Host", "127.0.0.1:%d" % server["port"])
+        if token is not None:
+            extra["X-Token"] = token
+        payload = None
+        if body is not None:
+            payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            extra["Content-Type"] = "application/json"
+        conn = http.client.HTTPConnection(
+            "127.0.0.1", server["port"], timeout=10)
+        try:
+            conn.request(method, path, body=payload, headers=extra)
+            response = conn.getresponse()
+            return (response.status,
+                    response.read().decode("utf-8", "replace"),
+                    dict(response.getheaders()))
+        finally:
+            conn.close()
+
+    def _session_message(self, server, expected_language):
+        status, body, _ = self._request(
+            server, "POST", "/api/sessions",
+            {"action": "diagnostic-language-probe"}, token=server["token"])
+        self.assertEqual(200, status, body)
+        message = json.loads(body)["message"]
+        if expected_language == "de":
+            self.assertIn("Unbekannte Aktion", message)
+        else:
+            self.assertIn("Unknown action", message)
+        return message
+
+    def _assert_effective_language(self, server, expected, source):
+        status, body, _ = self._request(
+            server, "GET", "/api/language", token=server["token"])
+        self.assertEqual(200, status, body)
+        self.assertEqual(
+            expected, json.loads(body)["language"],
+            "%s: /api/language does not agree with the negotiated UI "
+            "language" % source)
+        self._session_message(server, expected)
+
+    def test_accept_language_selects_the_initial_ui_language(self):
+        """Page HTML/meta and API agree for fresh state per Accept-Language.
+
+        ``de-DE``/``de`` select German; ``en-US``/``en`` and unsupported or
+        missing headers use English. The detected language becomes the
+        effective initial setting (API and backend diagnostics agree).
+        """
+        cases = (
+            ("de-DE,de;q=0.9,en;q=0.8", "de"),
+            ("de", "de"),
+            ("en-US,en;q=0.9,de;q=0.8", "en"),
+            ("fr-FR,fr;q=0.9", "en"),
+            (None, "en"),
+        )
+        for accept, expected in cases:
+            with self.subTest(accept=accept, expected=expected):
+                server = self._start_server()
+                headers = {}
+                if accept is not None:
+                    headers["Accept-Language"] = accept
+                status, html, _ = self._request(
+                    server, "GET", "/", headers=headers)
+                self.assertEqual(200, status, html)
+                self.assertIn('<html lang="%s"' % expected, html)
+                self.assertIn(
+                    '<meta name="vibe-language" content="%s">' % expected,
+                    html)
+                self._assert_effective_language(
+                    server, expected, "page with Accept-Language %r" % accept)
+
+    def test_api_language_negotiates_accept_language_for_fresh_state(self):
+        """An API-first client also receives the negotiated initial language."""
+        for accept, expected in (
+            ("de-DE,de;q=0.9", "de"),
+            ("fr-FR,fr;q=0.9", "en"),
+        ):
+            with self.subTest(accept=accept, expected=expected):
+                server = self._start_server()
+                status, body, _ = self._request(
+                    server, "GET", "/api/language", token=server["token"],
+                    headers={"Accept-Language": accept})
+                self.assertEqual(200, status, body)
+                self.assertEqual(expected, json.loads(body)["language"])
+                self._assert_effective_language(
+                    server, expected, "API with Accept-Language %r" % accept)
+
+    def test_stored_language_wins_over_accept_language(self):
+        """A saved ui.json language beats conflicting browser headers."""
+        cases = (
+            ({"language": "en"}, "de-DE,de;q=0.9", "en"),
+            ({"language": "de"}, "en-US,en;q=0.9", "de"),
+        )
+        for stored, accept, expected in cases:
+            with self.subTest(stored=stored, accept=accept):
+                server = self._start_server(stored)
+                status, html, _ = self._request(
+                    server, "GET", "/",
+                    headers={"Accept-Language": accept})
+                self.assertEqual(200, status, html)
+                self.assertIn('<html lang="%s"' % expected, html)
+                self.assertIn(
+                    '<meta name="vibe-language" content="%s">' % expected,
+                    html)
+                self._assert_effective_language(
+                    server, expected, "stored language %s" % stored)
+
+    def test_origin_guard_error_follows_ui_language(self):
+        """Origin-guard rejections render without foreign-language fragments."""
+        from tests.unit.test_ui_language_consistency import _bt, foreign_hits
+        messages = {}
+        for lang in ("en", "de"):
+            server = self._start_server({"language": lang})
+            per_case = {}
+            requests = (
+                ("foreign_origin", {"Origin": "http://evil.example"}),
+                ("cross_site", {"Sec-Fetch-Site": "cross-site"}),
+            )
+            for name, headers in requests:
+                status, body, _ = self._request(
+                    server, "POST", "/api/pause",
+                    {"name": "proj", "action": "on"},
+                    token=server["token"], headers=headers)
+                self.assertEqual(403, status, body)
+                data = json.loads(body)
+                self.assertEqual(
+                    "forbidden_origin", data["error"]["code"], data)
+                per_case[name + ".error"] = data["error"]["message"]
+                per_case[name + ".message"] = data["message"]
+            messages[lang] = per_case
+        for name in ("foreign_origin", "cross_site"):
+            for field in ("error", "message"):
+                key = name + "." + field
+                for lang in ("en", "de"):
+                    raw = messages[lang][key]
+                    rendered = (
+                        raw if messages["en"][key] != messages["de"][key]
+                        else _bt(lang, raw))
+                    with self.subTest(
+                            case=key, lang=lang, text=rendered):
+                        self.assertTrue(rendered.strip())
+                        self.assertEqual(
+                            [], foreign_hits(lang, rendered),
+                            "origin guard error renders foreign text in %s: %r"
+                            % (lang, rendered))
+                        if lang == "en":
+                            for fragment in (
+                                    "Anfrage", "fremden", "gehört", "Instanz"):
+                                self.assertNotIn(
+                                    fragment.lower(), rendered.lower(),
+                                    "origin guard error leaks %r in English: %r"
+                                    % (fragment, rendered))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,33 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-459",
+   "dateien": [
+    "bin/web/i18n-core.js",
+    "bin/web/i18n-de-1.js",
+    "bin/web/i18n-en-1.js",
+    "bin/web/nova-core-base.js",
+    "bin/web/nova-project.js",
+    "src/vibe/vibe_guide.py",
+    "src/vibe/vibe_ui_config.py",
+    "src/vibe/vibe_web.py",
+    "tests/unit/test_i18n.py",
+    "tests/unit/test_project_guide.py",
+    "tests/unit/test_ui_language_consistency.py",
+    "tests/browser/test_language_ui.py",
+    "tests/browser/test_demo_ui.py",
+    "docs/features/current/ui-shell.md",
+    "docs/features/current/projects.md",
+    "docs/features/GH-459.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-459-review-1.md",
+    "docs/reviews/GH-459-review-2.md"
+   ],
+   "datum": "2026-12-29",
+   "grund": "GH-459 (Browser-Sprache als Initialwert, Mischsprache in Englisch und SPEC.md-Sprache): bin/web/i18n-core.js nutzt bei fehlender Meta-/Speichersprache navigator.languages/navigator.language (de-*/en-* auf unterstuetzte Sprache abgebildet, sonst en). src/vibe/vibe_ui_config.py ergaenzt negotiate_language(Accept-Language); src/vibe/vibe_web.py verhandelt bei frischem Zustand ohne gespeicherte Sprache auf GET / und GET /api/language die Browser-Locale und persistiert sie in ui.json, sodass Seiten-Meta, /api/language und Backend-Diagnosen uebereinstimmen, waehrend eine gespeicherte Sprache immer gewinnt. bin/web/i18n-en-1.js, i18n-de-1.js und NEWS_PHRASES in bin/web/nova-core-base.js tragen exakte Uebersetzungen fuer Doctor-Labels/-Hinweise, missing-opencode-Fehler, Agentendatei-, Git- und Origin-Guard-Meldungen; bin/web/nova-project.js rendert den letzten Commit ueber bt(). src/vibe/vibe_guide.py erzeugt SPEC.md-Ueberschriften, Geruest, Platzhalter und README in der effektiven globalen UI-Sprache (language-Argument oder ui.json, Standard en), liest und aktualisiert englische Legacy-Ueberschriften und deutsche Ueberschriften ohne Dubletten. Lebende Doku ui-shell.md und projects.md beschreibt Sprachinitialisierung und SPEC-Sprache; Zusaetzlich decken NEWS_PHRASES die real emittierten Diagnosemeldungen (Harness-Probe fehlend/Timeout/Exit/unbekannte Version, OpenCode-Setup-Fallback- und Harness-Meldungen, Auth-List-Fehler) sowie dynamische Doctor-Labels/-Hinweise ab; ungenutzte Schluessel und STEP_TITLES entfernt. Groesse und SHA-256 der geaenderten Programmdateien aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-460",
    "dateien": [
     "bin/web/nova-activity.js",
@@ -4312,14 +4339,14 @@
    "sha256": "223596afc12162724284cbe7d413dabdecccc9638372e4a3d5d29ff042bd7512"
   },
   {
-   "bytes": 3451,
+   "bytes": 4075,
    "path": "bin/web/i18n-core.js",
-   "sha256": "0c30f4f34ce006f6f5dea5768ef2d3de726af2a08c9bed68b97cc7e2d3802e1a"
+   "sha256": "6ee66af83bdd425e9ccef841e1342d9ad2a62d7201441bbbae917a80c6b27b07"
   },
   {
-   "bytes": 31880,
+   "bytes": 34593,
    "path": "bin/web/i18n-de-1.js",
-   "sha256": "e294ea53bc954fed0b44695862f01e40175aed5b2b6f70bb634a7b666c68f345"
+   "sha256": "b900406b9b947361067235dc5bab99dbfeb8335693f26b36ea8085eed990b1f6"
   },
   {
    "bytes": 47071,
@@ -4327,9 +4354,9 @@
    "sha256": "f44e8674909687658d9ae3f117d766fef6628934303fb12f5368599cbbaabc70"
   },
   {
-   "bytes": 33953,
+   "bytes": 36571,
    "path": "bin/web/i18n-en-1.js",
-   "sha256": "11f877042a44763566e598ee2205ce126e33008f27e17eb1ed8e6266929aadab"
+   "sha256": "9e86a320282a82c94a154301d1895b4237a5839a3a5770209f3e3e922d97fa8d"
   },
   {
    "bytes": 40394,
@@ -4367,9 +4394,9 @@
    "sha256": "46f9632abb4a1c20d2b38cfc2e8b0a0cf041da6426b30d8a597f5365b6512aa9"
   },
   {
-   "bytes": 26920,
+   "bytes": 28504,
    "path": "bin/web/nova-core-base.js",
-   "sha256": "68c65a3c8b39b8f610ec72c795e8aade38797701dceadffb1e274a952b908c01"
+   "sha256": "9befaf78d1e28a425f3a0d8816a25a5d5e693e3fee64fc4155d833255312ae50"
   },
   {
    "bytes": 46486,
@@ -4447,9 +4474,9 @@
    "sha256": "53fdf136bd610518150c3106018b752f59dc7f6e8583087f71c68fbcf8fe7e23"
   },
   {
-   "bytes": 50624,
+   "bytes": 50628,
    "path": "bin/web/nova-project.js",
-   "sha256": "4dab693e75906ef0d3d4470af59288dbd8835ea8c8d4a3fb0cb31df87c6c0360"
+   "sha256": "399d684ac8d946bda9cc7459fff2e5f5baeff6682ba3339279a5082e41bcaed5"
   },
   {
    "bytes": 45274,
@@ -4667,9 +4694,9 @@
    "sha256": "0430876a25c62595983556496def77e69693fd1404721656f4cf69f7b1b21c10"
   },
   {
-   "bytes": 29309,
+   "bytes": 32945,
    "path": "src/vibe/vibe_guide.py",
-   "sha256": "a7256ccfdb82a69ec0d5eefb9693ba15bf8a5b5a22637a77e34cc00e3780622a"
+   "sha256": "4383890f83abce58dc953d6b65bb2e8e65f91f0569926450502761b6509133f1"
   },
   {
    "bytes": 21819,
@@ -4822,9 +4849,9 @@
    "sha256": "914ab9e4df1aa0b02c646dbf51d5c695c6cebd2638c5829260dedec414d2d8b4"
   },
   {
-   "bytes": 11635,
+   "bytes": 13285,
    "path": "src/vibe/vibe_ui_config.py",
-   "sha256": "c1aee03e32ece050199fae9b379a51bad90706f67f5e3ab7c39a85ef50d4ef80"
+   "sha256": "5d314d5051f49d200751e09159a25976ecd06969ba2fb002080f5a76eceb7e0a"
   },
   {
    "bytes": 11552,
@@ -4842,9 +4869,9 @@
    "sha256": "220752a1f7c66261cf16d18f5c10ee6d99aa4c747190101027ad46ade3215b14"
   },
   {
-   "bytes": 214579,
+   "bytes": 215930,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "1d1e8154e5d5d3db1c771e49f4044c60a3aaeac42dac568f333d341b568279ef"
+   "sha256": "fae1a54f6b26f2f6d47e43b2475284174b681a71243d7eaa51b52466a5cee0fe"
   },
   {
    "bytes": 359,

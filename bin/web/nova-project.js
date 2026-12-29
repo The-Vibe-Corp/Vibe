@@ -454,7 +454,7 @@ NV.views.project = async function project(context, token) {
     el('h3', {}, tr('Zustand')),
     el('div', {}, el('strong', {}, tr('Letztes Arbeitspaket') + ': '), lastText),
     el('div', {}, el('strong', {}, tr('Letzter Commit') + ': '),
-      el('code', {}, String(data.last || tr('Kein Commit vorhanden')))),
+      el('code', {}, String(bt(data.last) || tr('Kein Commit vorhanden')))),
     verifyRow));
 
   var sessionBox = el('section', {class: 'nv-card nv-sessions-card'},

@@ -620,6 +620,120 @@ class DemoBrowserTest(unittest.TestCase):
         self.end_tour_via_primary_button(tour, "End tour")
         self.assert_clean_page()
 
+    def test_english_demo_banner_tour_and_controls_have_no_german_fragments(self):
+        """Vor: englische UI, Demo angelegt. Aktion: Banner, alle sechs
+        Tourstationen samt Titeln, Texten, Tooltips und Bedienelementen lesen.
+
+        Erwartung: Banner, Tour und Sperr-Erklärungen erscheinen vollständig
+        englisch: die englischen Titel und Bedienelemente sind sichtbar, und
+        weder deutsche Quelltexte noch Umlaute oder typische deutsche
+        Funktionswörter tauchen auf. Fehlerfall: eine Station, ein Titel, ein
+        Tooltip oder ein Knopf bleibt deutsch.
+        """
+        from tests.unit.test_ui_language_consistency import foreign_hits
+
+        self.set_language("en")
+        self.open_demo()
+        texts = []
+
+        def collect(locator):
+            text = locator.evaluate(
+                """el => {
+                  const out = [el.innerText || ''];
+                  [el, ...el.querySelectorAll('*')].forEach(node => {
+                    for (const name of ['title', 'aria-label']) {
+                      const value = node.getAttribute(name);
+                      if (value) out.push(value);
+                    }
+                  });
+                  return out.join('\\n');
+                }""")
+            if text:
+                texts.append(text)
+            return text or ""
+
+        banner_text = collect(
+            self.page.locator("[data-nv-demo-banner]").first)
+        self.assertIn("Start tour", banner_text)
+        self.assertIn("Remove demo", banner_text)
+        self.assertIn("Demo project", banner_text)
+        self.assertIn("read-only", banner_text)
+        self.assertIn("English", banner_text)
+
+        locked = self.page.locator("[data-nv-demo-locked]").evaluate_all(
+            """nodes => nodes.map(node => [
+              node.textContent || '',
+              node.getAttribute('title') || '',
+              node.getAttribute('aria-label') || ''
+            ].join(' ')).join('\\n')""")
+        self.assertTrue(locked.strip(), "Keine Sperr-Erklärungen gefunden")
+        texts.append(locked)
+        self.assertTrue(
+            "The demo project is read-only." in locked
+            or "No real run starts in the demo." in locked,
+            "Die Sperr-Erklärungen sind nicht englisch: " + repr(locked))
+
+        tour = self.start_tour()
+        self.assertIn("Close tour", collect(tour))
+        station_titles = {
+            1: "Project list",
+            2: "Ticket board",
+            3: "Run output",
+            4: "Result card",
+            5: "Settings",
+            6: "Vibe assistant",
+        }
+        for step in range(1, 7):
+            node = tour.locator(f"[data-nv-tour-step='{step}']").first
+            node.wait_for(state="visible", timeout=20000)
+            station_text = collect(node)
+            self.assertIn(station_titles[step], station_text)
+            self.assertRegex(
+                collect(tour.locator("[data-nv-tour-progress]").first),
+                r"Stop %d of 6" % step)
+            for selector in (
+                    "[data-nv-tour-prev]", "[data-nv-tour-next]",
+                    "[data-nv-tour-close]", "[data-nv-tour-progress]"):
+                control = tour.locator(selector).first
+                if control.count():
+                    collect(control)
+            if step < 6:
+                tour.locator("[data-nv-tour-next]").first.click()
+
+        combined = "\n".join(texts)
+        self.assertTrue(combined.strip())
+        self.assertNotRegex(
+            combined, r"[ÄÖÜäöüß]",
+            "Umlaute in englischen Demo-Texten: " + repr(combined[:4000]))
+        self.assertNotRegex(
+            combined,
+            r"(?i)\b(und|der|die|das|nicht|wird|kein|noch|für|mit|von|zum|zur|"
+            r"ist|sind|wurde|werden|kann|muss|deutsch|englisch)\b",
+            "Deutsche Wörter in englischen Demo-Texten: "
+            + repr(combined[:4000]))
+        german_fragments = (
+            "Projektliste", "Ticketbrett", "Run-Ausgabe", "Ergebniskarte",
+            "Demo-Projekt", "Demo-Tour", "Tour starten", "Tour schließen",
+            "Tour beenden", "Demo entfernen", "schreibgeschützt", "Zurück",
+            "Weiter", "Station ", "Vibe-Assistent", "Hier findest du",
+            "Das Brett zeigt", "Hier steht das Protokoll",
+            "Die Ergebniskarte", "In den Einstellungen",
+            "Der Vibe-Assistent", "Der Assistent erscheint",
+            "In der Demo startet kein echter Lauf.",
+            "Das Demo-Projekt ist schreibgeschützt.", "nur lesbar",
+            "wird geladen", "Einstellungen",
+        )
+        for fragment in german_fragments:
+            self.assertNotIn(
+                fragment, combined,
+                "Deutsches Fragment %r in englischer Demo: %r"
+                % (fragment, combined[:4000]))
+        self.assertEqual(
+            [], foreign_hits("en", combined),
+            "Die englische Demo-Tour enthält deutsche Fragmente: "
+            + repr(combined[:4000]))
+        self.assert_clean_page()
+
     def test_second_primary_click_while_navigating_to_stop_six_does_not_close_the_tour(self):
         """Vor: Demo-Tour auf Station 5; Zielrouten von Station 5 und 6 sind
         beide ``#/settings`` und bereits aktiv.

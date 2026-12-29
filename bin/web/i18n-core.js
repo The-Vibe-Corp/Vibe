@@ -24,7 +24,23 @@ function readMeta() {
       return isSupported(value) ? value : null;
     } catch (error) { return null; }
   }
-window.lang = readMeta() || readStored() || DEFAULT_LANG;
+function readBrowser() {
+    try {
+      var nav = typeof navigator !== 'undefined' ? navigator : null;
+      if (!nav) return null;
+      var values = [];
+      if (Array.isArray(nav.languages)) values = values.concat(nav.languages);
+      if (nav.language) values.push(nav.language);
+      for (var index = 0; index < values.length; index += 1) {
+        var value = values[index];
+        if (typeof value !== 'string') continue;
+        var base = value.trim().toLowerCase().split(/[-_]/)[0];
+        if (isSupported(base)) return base;
+      }
+    } catch (error) { return null; }
+    return null;
+  }
+window.lang = readMeta() || readStored() || readBrowser() || DEFAULT_LANG;
 function available() { return Object.keys(DICTS); }
 function current() { return lang; }
 function locale() { return LOCALES[lang] || LOCALES[DEFAULT_LANG]; }

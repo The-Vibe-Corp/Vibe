@@ -340,15 +340,23 @@ without a static sidebar.
 
 ## Language and settings
 
-- The interface is English by default and can be switched globally between
-  English and German under Einstellungen → Darstellung. The choice is saved in
-  `ui.json` through `/api/language` and applies to the whole interface (`AP21`).
-  The setup assistant writes its resolved language (`--lang` flag or locale)
-  into `<state>/ui.json` on first setup and never overwrites an existing
-  choice (`GH-412`).
+- Fresh installations without a saved language follow the supported browser
+  locale: the server negotiates `Accept-Language` and the frontend falls back
+  to `navigator.languages`/`navigator.language` when no meta is present, so
+  `de-*` starts German and `en-*` starts English. The negotiated initial
+  language is stored in `ui.json`; a saved choice always wins, and missing or
+  unsupported locales keep the English default (`GH-459`). The interface can
+  be switched globally between English and German under Einstellungen →
+  Darstellung. The choice is saved in `ui.json` through `/api/language` and
+  applies to the whole interface (`AP21`). The setup assistant writes its
+  resolved language (`--lang` flag or locale) into `<state>/ui.json` on first
+  setup and never overwrites an existing choice (`GH-412`).
 - Backend messages and toasts are emitted in the configured UI language, and
   stored bell entries (persistent channel) carry their i18n source key so they
-  are re-translated on a language switch (`GH-412`, `GH-460`).
+  are re-translated on a language switch (`GH-412`, `GH-460`). Doctor/systemcheck
+  rows and hints, the missing-opencode model diagnostic, the project-card
+  no-commit status and origin-guard rejections render without German fragments
+  in English mode (`GH-459`).
 - Known language exceptions (`GH-376`): three groups stay identical in both
   languages and are allowlisted in `tests/unit/test_ui_language_consistency.py`
   — role and product names spelled the same (`Coder`, `Reviewer`, `Tester`,
@@ -358,8 +366,9 @@ without a static sidebar.
   `SANDBOX=off`, `.vibe/project.env`, `cryptography`, `bubblewrap` and tool
   names. Free answers typed by the user, project and agent names, log and
   protocol text, and unknown backend messages are passed through untranslated
-  (`AP21`). The English headings inside the SPEC.md project-guide file are
-  file content by contract, not rendered UI text (`test_project_guide`).
+  (`AP21`). Generated `SPEC.md` headings, boilerplate and assistant README
+  follow the active global UI language (`GH-459`); see
+  [Projects](projects.md).
 - Appearance and favorites are persisted in the local application state
   directory (`<state>/settings.json`) through `/api/settings` (`GH-117`): theme
   (`light`, `dark`, `auto`), accent (12 choices, `blue` default), enabled /

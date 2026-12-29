@@ -35,8 +35,10 @@ PBKDF2_ITERATIONS = 200000
 
 # AP21 v2: Die Sprache ist eine GLOBALE Einstellung (eine pro Installation,
 # nicht pro Projekt). Sie liegt in <state>/ui.json unter "language"; der
-# Standard ist Englisch. Weitere Sprachen ergänzen LANGUAGES und die i18n-
-# Wörterbücher in bin/web/i18n.js.
+# Standard ist Englisch. GH-459: Fehlt eine gespeicherte Wahl, verhandelt das
+# Dashboard beim ersten Seiten-/API-Aufruf die Browser-Locale (Accept-Language)
+# auf eine unterstützte Sprache und speichert sie als Initialwert. Weitere
+# Sprachen ergänzen LANGUAGES und die i18n-Wörterbücher in bin/web/i18n.js.
 LANGUAGES = ("en", "de")
 DEFAULT_LANGUAGE = "en"
 
@@ -108,6 +110,46 @@ def _allowlist_entry(entry):
             f"Heimnetz-Betrieb ist IPv4: {entry!r}"
         )
     return str(network)
+
+
+def negotiate_language(accept_language):
+    """Wählt aus einem ``Accept-Language``-Header eine unterstützte Sprache.
+
+    Browser-Locales wie ``de-DE``/``en-GB`` werden auf ihren Sprachteil
+    abgebildet; die Gewichtung ``q`` und die Reihenfolge entscheiden, welche
+    Variante zuerst passt. Fehlt ein unterstützter Eintrag oder ist der
+    Header leer, liefert die Funktion ``None`` (der Aufrufer fällt auf
+    ``DEFAULT_LANGUAGE`` zurück).
+    """
+    if not isinstance(accept_language, str) or not accept_language.strip():
+        return None
+    candidates = []
+    for index, item in enumerate(accept_language.split(",")):
+        parts = [part.strip() for part in item.split(";")]
+        tag = parts[0].lower()
+        if not tag:
+            continue
+        quality = 1.0
+        for parameter in parts[1:]:
+            if "=" not in parameter:
+                continue
+            name, value = parameter.split("=", 1)
+            if name.strip().lower() != "q":
+                continue
+            try:
+                quality = float(value.strip())
+            except ValueError:
+                quality = 0.0
+        if quality <= 0:
+            continue
+        candidates.append((-quality, index, tag))
+    for _quality, _index, tag in sorted(candidates):
+        if tag == "*":
+            continue
+        base = tag.replace("_", "-").split("-", 1)[0]
+        if base in LANGUAGES:
+            return base
+    return None
 
 
 def validate_language(value):

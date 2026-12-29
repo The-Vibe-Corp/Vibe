@@ -45,6 +45,15 @@ dynamic/concatenated frontend keys, or from fields rendered without
   the creating session.
 * Output view (GH-412): the continue button's ``title`` and hint are marked
   for ``retranslateDOM`` so a live language switch retranslates them.
+* Diagnostics, git status and origin guard (GH-459): doctor rows/hints
+  (including ``opencode installiert`` and missing-opencode diagnostics), the
+  missing-opencode model listing error, the git ``(noch kein Commit)``
+  status shown in the project card, and the origin-guard error surface
+  render without German fragments in English mode (backend-localized or via
+  the frontend ``bt()`` source-key dictionary).
+* Project guide headings (GH-459): the generated SPEC.md headings and
+  boilerplate follow the active UI language; legacy English headings stay
+  readable and fillable (covered in ``test_project_guide``).
 
 For every surface both languages are collected and the *rendered* text is
 checked with a small foreign-language detector (German/English marker
@@ -71,10 +80,9 @@ spelled the same in both languages (Coder, Reviewer, Tester, Vibe agent),
 technical identifiers and file names (``VERIFY_PACKAGE``, ``SANDBOX=off``,
 ``.vibe/project.env``, ``cryptography``, ``bubblewrap``) and words that are
 identical in both languages (Sandbox, Agent, Status, optional, Guide,
-Team). The guide's SPEC.md *headings* are English by contract
-(``test_project_guide``) and are file content, not rendered UI text, so
-they are deliberately out of scope here; the rendered step *titles* are in
-scope.
+Team). The guide's generated SPEC.md headings follow the active UI
+language since GH-459 (covered by ``test_project_guide``); the rendered step
+*titles* remain in scope here as well.
 
 Call: python3 -m unittest tests.unit.test_ui_language_consistency -v
 """
@@ -109,7 +117,10 @@ from tests.unit.test_setup_i18n import _bare_pairs, _translation_maps  # noqa: E
 
 from vibe import (  # noqa: E402
     vibe_cli,
+    vibe_git,
     vibe_guide,
+    vibe_harness,
+    vibe_opencode,
     vibe_packages,
     vibe_paths,
     vibe_permissions,
@@ -118,6 +129,7 @@ from vibe import (  # noqa: E402
     vibe_sandbox,
     vibe_services,
     vibe_setup,
+    vibe_setup_opencode,
     vibe_ui_config,
     vibe_web,
 )
@@ -308,10 +320,10 @@ def _bt(lang, text):
 class _FakePaths:
     """Minimal ``vibe_paths.current()`` stand-in pointing at a temp state."""
 
-    def __init__(self, state_dir):
+    def __init__(self, state_dir, workspace=None):
         self.state = str(state_dir)
         self.runtime = self.state
-        self.workspace = self.state
+        self.workspace = str(workspace) if workspace is not None else self.state
         self.data = self.state
         self.install = self.state
         self.verify_dir = self.state
@@ -326,7 +338,7 @@ class _FakePaths:
 
 
 @contextlib.contextmanager
-def _backend_language(lang, state_dir):
+def _backend_language(lang, state_dir, workspace=None):
     """Offer ``lang`` through every established global-language channel."""
     state_dir = Path(state_dir)
     state_dir.mkdir(parents=True, exist_ok=True)
@@ -340,8 +352,9 @@ def _backend_language(lang, state_dir):
     os.environ["VIBE_LANGUAGE"] = lang
     saved_ui_data = dict(vibe_web.UI_DATA)
     vibe_web.UI_DATA["language"] = lang
+    fake_paths = _FakePaths(state_dir, workspace=workspace)
     with mock.patch.object(
-            vibe_paths, "current", return_value=_FakePaths(state_dir)):
+            vibe_paths, "current", return_value=fake_paths):
         try:
             yield
         finally:
@@ -2564,6 +2577,500 @@ class ContinueButtonRetranslationTest(UiLanguageConsistencyBase):
                     lang, "Ohne Sitzung kann der Lauf nicht fortgesetzt werden.")
                 self.assert_language(
                     lang, "continue hint without session", hint_without)
+
+
+# ---------------------------------------------------------------------------
+# GH-459: diagnostics, git metadata and origin-guard errors in English mode
+# ---------------------------------------------------------------------------
+
+class DoctorDiagnosticsLanguageTest(UiLanguageConsistencyBase):
+    """Real doctor/probe diagnostics and their production renderings.
+
+    The fixture drives the real ``vibe_harness.definition`` table and the
+    real ``vibe_harness.probe`` / ``vibe_cli.doctor_entries`` code; only the
+    external process call and installation path lookup are replaced. This
+    avoids hand-written "expected" probe messages diverging from the strings
+    production actually emits.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        text = SETUP_JS.read_text(encoding="utf-8")
+        cls.labels_en = _bare_table(text, "NV_DOCTOR_LABELS_EN")
+        cls.labels_de = _bare_table(text, "NV_DOCTOR_LABELS_DE")
+        cls.probe_cases = {
+            "opencode_unknown_installed": {
+                "selection": "opencode",
+                "binary": "/usr/bin/opencode",
+                "run": (0, "opencode-dev"),
+            },
+            "opencode_missing": {
+                "selection": "opencode",
+                "binary": None,
+                "run": (127, ""),
+            },
+            "opencode_timeout": {
+                "selection": "opencode",
+                "binary": None,
+                "run": (124, ""),
+            },
+            "opencode_error": {
+                "selection": "opencode",
+                "binary": None,
+                "run": (1, "boom"),
+            },
+            "pi_missing": {
+                "selection": "pi",
+                "binary": None,
+                "run": (127, ""),
+            },
+        }
+        cls.entries = {}
+        for case, config in cls.probe_cases.items():
+            cls.entries[case] = {}
+            for lang in LANGS:
+                entries = cls._doctor_entries(lang, config)
+                cls.entries[case][lang] = {
+                    entry["key"]: entry for entry in entries
+                }
+
+    @staticmethod
+    def _which(tool, *args, **kwargs):
+        name = str(tool)
+        if name in ("opencode", "pi", "npm"):
+            return None
+        return "/usr/bin/" + name
+
+    @classmethod
+    def _doctor_entries(cls, lang, config):
+        root = cls.root
+        fake_paths = types.SimpleNamespace(
+            workspace=str(root / "ws"), state=str(cls.state_dirs[lang]),
+            verify_dir=str(root / "verify"), agents_dir=str(root / "agents"),
+            container="vibe-test",
+            guides_data=str(REPO / "data" / "guides"),
+            ui_port=None, ui_bind="127.0.0.1")
+
+        def fake_run_command(argv, timeout, **_kwargs):
+            return config["run"]
+
+        patchers = [
+            mock.patch.object(
+                vibe_cli.vibe_paths, "current", return_value=fake_paths),
+            mock.patch.object(
+                vibe_cli, "profiles_load",
+                return_value={"rollen": {"alpha": "dev", "beta": "review"}}),
+            mock.patch.object(
+                vibe_cli, "projects", return_value=["demo", "second"]),
+            mock.patch.object(
+                vibe_cli, "sandbox_status", return_value={"state_bytes": 0}),
+            mock.patch.object(
+                vibe_cli, "models_info",
+                return_value={"models": {"m": {}}, "findings": ["x"]}),
+            mock.patch.object(
+                vibe_cli.vibe_harness, "read_selection",
+                return_value=config["selection"]),
+            mock.patch.object(
+                vibe_cli.vibe_harness, "binary_path",
+                return_value=config["binary"]),
+            mock.patch.object(
+                vibe_cli.vibe_harness, "user_npm_prefix", return_value=None),
+            mock.patch.object(
+                vibe_cli.shutil, "disk_usage",
+                lambda _path: types.SimpleNamespace(free=100 * 2**30)),
+            mock.patch.object(vibe_cli.shutil, "which", cls._which),
+            mock.patch.object(
+                vibe_opencode, "run_command", fake_run_command),
+            mock.patch.object(vibe_cli.vibe_github, "AESGCM", None),
+        ]
+        for patcher in patchers:
+            patcher.start()
+        try:
+            with _backend_language(
+                    lang, cls.state_dirs[lang],
+                    workspace=cls.root / "ws"):
+                return _call(vibe_cli.doctor_entries, lang)
+        finally:
+            for patcher in reversed(patchers):
+                patcher.stop()
+
+    def _render_systemcheck_label(self, lang, case, key):
+        row = self.entries[case][lang][key]
+        raw = str(row.get("label") or "")
+        other_lang = "de" if lang == "en" else "en"
+        if raw != str(self.entries[case][other_lang][key].get("label") or ""):
+            return raw
+        params = row.get("params") if isinstance(row.get("params"), dict) else {}
+        if lang == "en" and key in self.labels_en:
+            return _tr(lang, self.labels_en[key], params)
+        if lang == "de" and not raw and key in self.labels_de:
+            return _tr(lang, self.labels_de[key], params)
+        return _bt(lang, raw)
+
+    def _render_hint(self, lang, case, key):
+        row = self.entries[case][lang][key]
+        raw = str(row.get("hint") or "")
+        other_lang = "de" if lang == "en" else "en"
+        other = str(self.entries[case][other_lang][key].get("hint") or "")
+        return raw if raw != other else _bt(lang, raw)
+
+    def _render_diagnostics_value(self, lang, case, key, field):
+        row = self.entries[case][lang][key]
+        raw = str(row.get(field) or "")
+        other_lang = "de" if lang == "en" else "en"
+        other = str(
+            self.entries[case][other_lang][key].get(field) or "")
+        return raw if raw != other else _bt(lang, raw)
+
+    GERMAN_REMAINDERS = (
+        "opencode installiert", "installiert (", "Agentendatei fehlt",
+        "Modellkatalog", "Datenpartition", "Benutzerordner",
+        "Arbeitsbereich fehlt", "freier Platz", "Sandbox-Zustand",
+        "wurde nicht gefunden", "unter 10 GB", "unter 5 GB",
+        "Zeitüberschreitung", "endete mit Exit", "nicht erkannt",
+        "Ordner beschreibbar",
+    )
+
+    def _assert_clean_german_remainders(self, lang, surface, text):
+        if lang != "en":
+            return
+        for fragment in self.GERMAN_REMAINDERS:
+            self.assertNotIn(
+                fragment.lower(), str(text).lower(),
+                "%s leaks %r: %r" % (surface, fragment, text))
+
+    def test_systemcheck_rows_and_hints_have_no_german_fragments_in_english(self):
+        """Precondition: real doctor entries per language from real harness
+        definitions and the real probe path for unknown-installed, missing,
+        timeout, error and Pi-missing states. Action: render each row label
+        as ``nvDoctorLabel`` does (key table in English, backend label
+        otherwise) and each hint through ``bt()``. Expected: no German
+        fragments remain in English, and German mode stays clean.
+        """
+        for case in self.probe_cases:
+            for lang in LANGS:
+                for key in sorted(self.entries[case][lang]):
+                    with self.subTest(case=case, lang=lang, key=key):
+                        label = self._render_systemcheck_label(lang, case, key)
+                        self.assert_language(
+                            lang, "systemcheck %s label %s" % (case, key),
+                            label)
+                        hint = self._render_hint(lang, case, key)
+                        if hint:
+                            self.assert_language(
+                                lang, "systemcheck %s hint %s" % (case, key),
+                                hint)
+                        self._assert_clean_german_remainders(
+                            lang, "systemcheck %s label %s" % (case, key),
+                            label)
+                        self._assert_clean_german_remainders(
+                            lang, "systemcheck %s hint %s" % (case, key),
+                            hint)
+
+    def test_evals_diagnostic_rows_and_hints_render_in_the_ui_language(self):
+        """The evaluations environment list renders doctor labels and hints
+        through ``nvEvalBackend`` (= ``bt``) without the setup table. All
+        deterministic rows from the real doctor run must be clean in both
+        languages."""
+        for case in self.probe_cases:
+            for lang in LANGS:
+                for key in sorted(self.entries[case][lang]):
+                    with self.subTest(case=case, lang=lang, key=key):
+                        label = self._render_diagnostics_value(
+                            lang, case, key, "label")
+                        self.assert_language(
+                            lang, "diagnostics %s label %s" % (case, key),
+                            label)
+                        self._assert_clean_german_remainders(
+                            lang, "diagnostics %s label %s" % (case, key),
+                            label)
+                        hint = self._render_diagnostics_value(
+                            lang, case, key, "hint")
+                        if hint:
+                            self.assert_language(
+                                lang, "diagnostics %s hint %s" % (case, key),
+                                hint)
+                            self._assert_clean_german_remainders(
+                                lang, "diagnostics %s hint %s" % (case, key),
+                                hint)
+
+    def test_unknown_installed_opencode_label_is_localized_in_diagnostics(self):
+        """The diagnostics list (``nvEvalBackend`` = ``bt``) must not show
+        ``opencode installiert`` in English mode."""
+        for lang in LANGS:
+            with self.subTest(lang=lang):
+                row = self.entries["opencode_unknown_installed"][lang][
+                    "opencode_version"]
+                raw = str(row.get("label") or "")
+                other_lang = "de" if lang == "en" else "en"
+                other = str(self.entries["opencode_unknown_installed"][
+                    other_lang]["opencode_version"].get("label") or "")
+                rendered = raw if raw != other else _bt(lang, raw)
+                self.assert_language(
+                    lang, "diagnostics opencode_version label", rendered)
+                if lang == "en":
+                    self.assertNotIn("opencode installiert", rendered.lower())
+
+    def test_probe_messages_follow_the_ui_language_for_both_harnesses(self):
+        """Real ``vibe_harness.probe`` messages for opencode and Pi in all
+        deterministic outcomes (missing/timeout/error/unknown) are rendered
+        the way setup/diagnostics show them (backend-localized text or
+        ``bt()``). Expected: no German in English, German clean in German.
+        """
+        outcomes = {
+            "missing": (127, ""),
+            "timeout": (124, ""),
+            "error": (1, "boom"),
+            "unknown_version": (0, "tool-dev"),
+        }
+        for name in ("opencode", "pi"):
+            for outcome, (code, output) in outcomes.items():
+                messages = {}
+                for lang in LANGS:
+                    def runner(argv, timeout, code=code, output=output):
+                        return code, output
+
+                    with _backend_language(lang, self.state_dirs[lang]):
+                        result = _call(
+                            vibe_harness.probe, lang, name,
+                            binary=name, runner=runner)
+                    messages[lang] = str(result.get("message") or "")
+                    self.assertTrue(
+                        messages[lang].strip(),
+                        "probe %s %s produced no message: %r"
+                        % (name, outcome, result))
+                for lang in LANGS:
+                    raw = messages[lang]
+                    rendered = (
+                        raw if messages["en"] != messages["de"]
+                        else _bt(lang, raw))
+                    with self.subTest(
+                            harness=name, outcome=outcome, lang=lang,
+                            rendered=rendered):
+                        self.assert_language(
+                            lang, "probe %s %s message" % (name, outcome),
+                            rendered)
+                        if lang == "en":
+                            for fragment in (
+                                    "wurde nicht gefunden", "Zeitüberschreitung",
+                                    "endete mit Exit", "nicht erkannt",
+                                    "ist vorhanden"):
+                                self.assertNotIn(
+                                    fragment.lower(), rendered.lower(),
+                                    "probe %s %s leaks %r: %r"
+                                    % (name, outcome, fragment, rendered))
+
+    def test_missing_opencode_model_listing_error_is_localized(self):
+        """Precondition: real ``vibe_opencode.list_models`` with exit 127
+        (binary missing). Action: collect the error per UI language and
+        render it the way the setup/diagnostic view does (language-specific
+        backend text or ``bt()``). Expected: no German fragment in English
+        mode, German stays German.
+        """
+        errors = {}
+        for lang in LANGS:
+            def runner(argv, timeout=30):
+                return 127, "Programm nicht gefunden: opencode"
+
+            with _backend_language(lang, self.state_dirs[lang]):
+                result = _call(
+                    vibe_opencode.list_models, lang, binary="opencode",
+                    runner=runner)
+            self.assertFalse(result["ok"])
+            errors[lang] = str(result.get("error") or "")
+            self.assertTrue(errors[lang].strip())
+        for lang in LANGS:
+            raw = errors[lang]
+            rendered = (
+                raw if errors["en"] != errors["de"] else _bt(lang, raw))
+            with self.subTest(lang=lang, rendered=rendered):
+                self.assert_language(
+                    lang, "opencode models missing error", rendered)
+                if lang == "en":
+                    self.assertNotIn("nicht gefunden", rendered.lower())
+                    self.assertNotIn("opencode wurde", rendered.lower())
+
+    def test_missing_pi_model_listing_error_is_localized(self):
+        """Precondition: real ``vibe_harness.list_models("pi")`` with exit
+        127 (binary missing). Action: collect the error per UI language and
+        render it the way the models/diagnostic view does. Expected: no
+        German fragment in English mode, German stays German.
+        """
+        errors = {}
+        for lang in LANGS:
+            def runner(argv, timeout=30):
+                return 127, "Programm nicht gefunden: pi"
+
+            with _backend_language(lang, self.state_dirs[lang]):
+                result = _call(
+                    vibe_harness.list_models, lang, "pi",
+                    binary="pi", runner=runner)
+            self.assertFalse(result["ok"])
+            errors[lang] = str(result.get("error") or "")
+            self.assertTrue(errors[lang].strip())
+        for lang in LANGS:
+            raw = errors[lang]
+            rendered = (
+                raw if errors["en"] != errors["de"] else _bt(lang, raw))
+            with self.subTest(lang=lang, rendered=rendered):
+                self.assert_language(
+                    lang, "pi models missing error", rendered)
+                if lang == "en":
+                    self.assertNotIn("nicht gefunden", rendered.lower())
+                    self.assertNotIn("pi wurde", rendered.lower())
+
+    def test_missing_auth_list_error_is_localized(self):
+        """Precondition: real ``vibe_setup_opencode._auth_list_default``
+        with ``opencode auth list`` exiting 127. Action: collect the emitted
+        error per UI language and render it the way the OpenCode setup view
+        reports diagnostics (backend-localized text or ``bt()``). Expected:
+        no German fragment in English mode, German stays German.
+        """
+        errors = {}
+        for lang in LANGS:
+            def runner(argv, timeout, code=127, output=""):
+                return code, output
+
+            with _backend_language(lang, self.state_dirs[lang]):
+                result = _call(
+                    vibe_setup_opencode._auth_list_default, lang,
+                    {"run_command": runner})
+            errors[lang] = str(result.get("error") or "")
+            self.assertTrue(errors[lang].strip())
+        for lang in LANGS:
+            raw = errors[lang]
+            rendered = (
+                raw if errors["en"] != errors["de"] else _bt(lang, raw))
+            with self.subTest(lang=lang, rendered=rendered):
+                self.assert_language(
+                    lang, "opencode auth-list missing error", rendered)
+                if lang == "en":
+                    self.assertNotIn("nicht gefunden", rendered.lower())
+                    self.assertNotIn("opencode wurde", rendered.lower())
+
+
+class SetupOpencodeDiagnosticsLanguageTest(UiLanguageConsistencyBase):
+    """Fallback diagnostics of the OpenCode setup view follow the UI language.
+
+    ``vibe_setup_opencode._probe_view`` / ``_harness_view`` emit these
+    messages on deterministic error paths; the setup view renders them via
+    ``bt()`` (state B/X).
+    """
+
+    def _probe_message(self, lang, probe_value):
+        paths = types.SimpleNamespace(state=str(self.state_dirs[lang]))
+
+        def runner(*_args):
+            if isinstance(probe_value, Exception):
+                raise probe_value
+            return probe_value
+
+        # ``_probe_view`` calls ``deps["probe"](HARNESS_ID, state)``.
+        with _backend_language(lang, self.state_dirs[lang]):
+            result = _call(
+                vibe_setup_opencode._probe_view, lang,
+                {"probe": runner}, paths)
+        return str(result.get("message") or "")
+
+    def _harness_message(self, lang, value):
+        def selection(*_args):
+            if isinstance(value, Exception):
+                raise value
+            return value
+
+        with _backend_language(lang, self.state_dirs[lang]):
+            result = _call(
+                vibe_setup_opencode._harness_view, lang,
+                {"harness_selection": selection})
+        return str(result.get("error") or "")
+
+    def test_setup_opencode_fallback_messages_render_in_the_ui_language(self):
+        cases = (
+            ("probe_error", self._probe_message, RuntimeError("boom")),
+            ("probe_invalid", self._probe_message, []),
+            ("probe_empty_error", self._probe_message,
+             {"status": "error", "installed": False, "version": "",
+              "message": ""}),
+            ("probe_ready_without_version", self._probe_message,
+             {"status": "ready", "installed": True, "version": "",
+              "message": ""}),
+            ("harness_invalid", self._harness_message, []),
+            ("harness_foreign", self._harness_message,
+             {"selected": "pi", "error": ""}),
+        )
+        fragments = (
+            "Konnte nicht geprüft", "Prüfantwort", "antwortet nicht",
+            "vorhanden, die Version", "unlesbar", "unterstützt nur",
+        )
+        for name, collector, value in cases:
+            messages = {
+                lang: collector(lang, value) for lang in LANGS
+            }
+            for lang in LANGS:
+                raw = messages[lang]
+                rendered = (
+                    raw if messages["en"] != messages["de"] else _bt(lang, raw))
+                with self.subTest(case=name, lang=lang, rendered=rendered):
+                    self.assertTrue(raw.strip())
+                    self.assert_language(
+                        lang, "setup opencode %s message" % name, rendered)
+                    if lang == "en":
+                        for fragment in fragments:
+                            self.assertNotIn(
+                                fragment.lower(), rendered.lower(),
+                                "setup opencode %s leaks %r: %r"
+                                % (name, fragment, rendered))
+
+
+class GitMetadataStatusLanguageTest(UiLanguageConsistencyBase):
+    """``git_info``/project-card status has no ``(noch kein Commit)`` leak."""
+
+    def _last_commit_status_by_lang(self):
+        status = {}
+        for lang in LANGS:
+            def fake_git_run(root, *args, **kwargs):
+                if args[:1] == ("symbolic-ref",):
+                    return 0, "main"
+                if args[:1] == ("status",):
+                    return 0, ""
+                return 1, ""
+
+            with mock.patch.object(
+                    vibe_git, "ppath", return_value="/tmp/proj"), \
+                mock.patch.object(vibe_git, "git_run", fake_git_run), \
+                _backend_language(lang, self.state_dirs[lang]):
+                _branch, _dirty, last = _call(
+                    vibe_git.git_info, lang, "proj")
+            status[lang] = str(last)
+        return status
+
+    def test_git_status_without_commit_renders_in_the_ui_language(self):
+        """Precondition: a git repository without any commit (``git log``
+        fails). Action: resolve ``vibe_git.git_info`` per language and render
+        the last-commit field as the project card does (backend-localized text
+        or ``bt()`` for the source key). Expected: English shows an English
+        no-commit status, never ``(noch kein Commit)``; German stays German.
+        Failure today: ``(noch kein Commit)`` is hardcoded and displayed raw
+        in the English project card.
+        """
+        status = self._last_commit_status_by_lang()
+        for lang in LANGS:
+            raw = status[lang]
+            if not raw:
+                rendered = _tr(lang, "Kein Commit vorhanden")
+            elif status["en"] != status["de"]:
+                rendered = raw
+            else:
+                rendered = _bt(lang, raw)
+            with self.subTest(lang=lang, rendered=rendered):
+                self.assertTrue(rendered.strip())
+                self.assert_language(
+                    lang, "project card last-commit status", rendered)
+                if lang == "en":
+                    self.assertNotIn("noch kein commit", rendered.lower())
+                    self.assertRegex(
+                        rendered.lower(), r"no commit|commit yet|not yet")
 
 
 if __name__ == "__main__":
