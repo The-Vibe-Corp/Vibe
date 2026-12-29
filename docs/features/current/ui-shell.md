@@ -116,6 +116,14 @@ without a static sidebar.
   install -g @opencode/cli --prefix ~/.local` with the prefix fixed
   server-side and turns the installed indicator green on success
   (`B4-install-erfolg-trotz-fehler`).
+- OpenCode is not pinned to a tested version (`GH-457`). Install actions
+  submit only consent and run `npm install -g @opencode/cli` unpinned (the
+  local variant adds `--prefix ~/.local`); a `version` field in the request
+  body is ignored. The state payload carries no `tested_version`,
+  `version_tested`, or `local_install`; any readable installed version is
+  shown as installed and marked `ok` without a test-version suffix, untested
+  notice, or tested-version action. Unknown-version and missing-npm behavior
+  stay unchanged, and the busy line keeps the 1–3 minute npm hint.
 - Saving a key or choosing a model reacts immediately: the existing trigger
   stays in place but disabled and a visible busy line (`data-nv-opencode-busy`)
   appears while the POST runs. The success message (`Schlüssel gespeichert.` /

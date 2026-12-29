@@ -109,7 +109,7 @@ Python-Standardbibliothek verwendet; es gibt keine `requirements.txt`, kein
 | tmux | Agentenläufe, Dashboard, opencode-Server | `tmux -V` → 3.8 | vorhanden |
 | flock (util-linux) | `bin/vibe-run.sh` (Durchgangssperre) | `command -v flock` | vorhanden |
 | curl | Health-Checks (`server_health`) | `command -v curl` | vorhanden |
-| opencode CLI | Modelllisting, Agentenläufe, Serverstart | `opencode --version` → 2.1.4 | vorhanden, Version nicht gegen Adapter geprüft (V-007) |
+| opencode CLI | Modelllisting, Agentenläufe, Serverstart | `opencode --version` → 2.1.4 | vorhanden; Version nur zur Diagnose |
 | distrobox | Wiedereintritt in den Container (`main()`) | im Container nicht installiert | fehlt im Container; Start erfolgt derzeit direkt |
 | Android CLI, adb, emulator, Java | Android-Vorlage, `vibe emu` | `doctor` meldet OK | vorhanden |
 | npm/npx | Web-Vorlage, MCP-Server (z. B. Trilium) | nicht in V-001 ausgeführt | vorhanden, nicht geprüft |
