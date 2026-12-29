@@ -53,7 +53,13 @@ metadata; it never runs builds, installations, or project commands.
 - Duplicate project names remain distinct under a `name@root` key; the UI shows
   that qualified name.
 - The list shows name, type, branch, changes, open packages, run status, and
-  the latest commit.
+  the latest commit. `vibe_git.git_info()` returns the commit as structured
+  `hash`, `message`, and `relative` fields without truncating the message;
+  `vibe_git.format_commit()` joins the present parts cleanly (no empty
+  parentheses) and `vibe list`/`vibe status` print the full line. The project
+  row exposes the object as `last_commit` and keeps the formatted compatibility
+  string as `last`; the overview truncates only the message as described in
+  [Dashboard UI shell](ui-shell.md) (`GH-461`).
 - The setup step's folder explanation states this rule: the folder contains
   project folders as subfolders, and a folder that is itself a repository
   counts as a project.

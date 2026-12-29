@@ -1357,24 +1357,46 @@ def _result_cost_line(name, tid):
     return ""
 
 
+def _result_fact_text(value):
+    """Nutzbarer Faktentext; leere Werte und der Platzhalter entfallen."""
+    if value is None:
+        return ""
+    text = str(value).strip()
+    if not text or text == "UNBEKANNT":
+        return ""
+    return text
+
+
 def _result_agent_facts(info, cost_line=""):
-    """Fakten für den Entwurfs-Prompt aus der deterministischen Ergebnisansicht."""
-    facts = {
-        "title": info.get("title") or "UNBEKANNT",
-        "type": info.get("type") or "UNBEKANNT",
-        "state": info.get("state") or "UNBEKANNT",
-        "updated": info.get("updated") or "UNBEKANNT",
-        "commit": info.get("commit") or "UNBEKANNT",
-        "test": info.get("test") or "UNBEKANNT",
-        "pull_request": info.get("pr_url") or "UNBEKANNT",
-        "blocked_reason": info.get("blocked_reason") or "UNBEKANNT",
-        "waiting_note": info.get("waiting_note") or "UNBEKANNT",
+    """Fakten für den Entwurfs-Prompt aus der deterministischen Ergebnisansicht.
+
+    Leere, nur aus Leerzeichen bestehende oder als ``UNBEKANNT`` markierte
+    Werte werden nicht übergeben; der Prompt enthält so keine leeren
+    Debug-/Platzhalterzeilen.
+    """
+    summary = info.get("summary")
+    applied = summary.get("applied") if isinstance(summary, dict) else ""
+    candidates = {
+        "title": info.get("title"),
+        "type": info.get("type"),
+        "state": info.get("state"),
+        "updated": info.get("updated"),
+        "commit": info.get("commit"),
+        "test": info.get("test"),
+        "pull_request": info.get("pr_url"),
+        "blocked_reason": info.get("blocked_reason"),
+        "waiting_note": info.get("waiting_note"),
         "changes": _result_changes_text(info.get("changes")),
         "criteria": _result_criteria_text(info.get("criteria")),
-        "summary": (info.get("summary") or {}).get("applied") or "UNBEKANNT",
+        "summary": applied,
     }
     if cost_line:
-        facts["costs"] = cost_line
+        candidates["costs"] = cost_line
+    facts = {}
+    for key, value in candidates.items():
+        text = _result_fact_text(value)
+        if text:
+            facts[key] = text
     return facts
 
 

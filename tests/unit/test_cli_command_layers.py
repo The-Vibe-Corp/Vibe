@@ -846,6 +846,61 @@ class GithubHandlerTest(LayerFixture):
 
 
 # ------------------------------------------------------- Migrationsservice
+class CommitOutputTest(LayerFixture):
+    """``vibe list`` and ``vibe status`` print the full formatted commit."""
+
+    LONG_MESSAGE = (
+        "Langer Commit-Betreff für die Projektübersicht mit Klammern (GH-461), "
+        "der weder in der Liste noch im Status abgeschnitten werden darf"
+    )
+    COMMIT = {
+        "hash": "abc1234",
+        "message": LONG_MESSAGE,
+        "relative": "11 minutes ago",
+    }
+    EXPECTED = "abc1234 " + LONG_MESSAGE + " (11 minutes ago)"
+
+    def load_cli(self):
+        return self.load("vibe_cli.py")
+
+    def test_status_prints_commit_hash_message_and_relative_time_in_full(self):
+        cli = self.load_cli()
+        output = io.StringIO()
+        with mock.patch.object(
+                cli, "git_info", return_value=("main", 2, dict(self.COMMIT))), \
+                mock.patch.object(cli, "ptype", return_value="generic"), \
+                mock.patch.object(cli, "ppath", return_value="/tmp/proj"), \
+                mock.patch.object(
+                    cli, "run_state", return_value={"running": False, "run_id": None}), \
+                mock.patch.object(cli, "sandbox_status", return_value={"enabled": False}), \
+                mock.patch.object(cli, "pause_after_active", return_value=False), \
+                mock.patch.object(cli, "is_init", return_value=True), \
+                mock.patch.object(cli, "open_items", return_value=[]), \
+                mock.patch.object(cli, "logpath", return_value="/tmp/fehlt.log"), \
+                contextlib.redirect_stdout(output):
+            cli.cmd_status("proj")
+
+        text = output.getvalue()
+        self.assertIn(self.EXPECTED, text)
+        self.assertNotIn("…", text)
+
+    def test_list_prints_commit_hash_message_and_relative_time_in_full(self):
+        cli = self.load_cli()
+        output = io.StringIO()
+        with mock.patch.object(cli, "projects", return_value=["proj"]), \
+                mock.patch.object(cli, "git_info", return_value=("main", 2, dict(self.COMMIT))), \
+                mock.patch.object(cli, "tmux_has", return_value=False), \
+                mock.patch.object(cli, "is_init", return_value=True), \
+                mock.patch.object(cli, "ptype", return_value="generic"), \
+                mock.patch.object(cli, "open_items", return_value=[]), \
+                contextlib.redirect_stdout(output):
+            cli.cmd_list()
+
+        text = output.getvalue()
+        self.assertIn(self.EXPECTED, text)
+        self.assertNotIn("…", text)
+
+
 class MigrationServiceTest(LayerFixture):
     """``vibe_runs.migrate_project_sessions`` übernimmt eindeutige Altdaten
     und lässt mehrdeutige/fremde Einträge liegen – ohne Prozesse."""

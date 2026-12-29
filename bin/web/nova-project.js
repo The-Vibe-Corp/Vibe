@@ -450,11 +450,54 @@ NV.views.project = async function project(context, token) {
       'data-nv-action': 'verify-goto',
       on: {click: nvpVerifyGoto}}, tr('Prüfbefehle einrichten')));
   }
+  /* GH-461: Commit-Felder strukturiert anzeigen; nur die Nachricht wird
+     auf höchstens 60 sichtbare Zeichen gekürzt, Hash und relative Zeit
+     bleiben vollständig. Die volle Nachricht steht im title. */
+  function nvpTruncateCommitMessage(message, maxLength) {
+    var text = String(message == null ? '' : message).trim();
+    var limit = maxLength > 0 ? maxLength : 60;
+    var chars = Array.from(text);
+    if (chars.length <= limit) return text;
+    var cut = chars.slice(0, Math.max(1, limit - 1)).join('');
+    var lastSpace = cut.lastIndexOf(' ');
+    if (lastSpace > 0) {
+      var wordCut = cut.slice(0, lastSpace).replace(/\s+$/, '');
+      if (wordCut) cut = wordCut;
+    }
+    cut = cut.replace(/\s+$/, '');
+    return cut + '…';
+  }
+  var commitPayload = data.last_commit;
+  var commitCode;
+  if (commitPayload !== undefined && commitPayload !== null) {
+    if (typeof commitPayload === 'object' && !Array.isArray(commitPayload)) {
+      var commitHash = String(commitPayload.hash || '').trim();
+      var commitMessage = String(commitPayload.message || '').trim();
+      var commitRelative = String(commitPayload.relative || '').trim();
+      if (!commitHash && !commitMessage && !commitRelative) {
+        commitCode = el('code', {}, tr('Kein Commit vorhanden'));
+      } else {
+        var shownMessage = nvpTruncateCommitMessage(commitMessage, 60);
+        var commitLine = [commitHash, shownMessage].filter(Boolean).join(' ');
+        if (commitRelative) {
+          commitLine = commitLine
+            ? commitLine + ' (' + commitRelative + ')'
+            : '(' + commitRelative + ')';
+        }
+        commitCode = el('code', commitMessage ? {title: commitMessage} : {},
+          commitLine);
+      }
+    } else {
+      commitCode = el('code', {}, tr('Kein Commit vorhanden'));
+    }
+  } else {
+    commitCode = el('code', {},
+      String(bt(data.last) || tr('Kein Commit vorhanden')));
+  }
   panels.overview.append(el('section', {class: 'nv-card nv-kv', 'data-nv-state-card': ''},
     el('h3', {}, tr('Zustand')),
     el('div', {}, el('strong', {}, tr('Letztes Arbeitspaket') + ': '), lastText),
-    el('div', {}, el('strong', {}, tr('Letzter Commit') + ': '),
-      el('code', {}, String(bt(data.last) || tr('Kein Commit vorhanden')))),
+    el('div', {}, el('strong', {}, tr('Letzter Commit') + ': '), commitCode),
     verifyRow));
 
   var sessionBox = el('section', {class: 'nv-card nv-sessions-card'},

@@ -1402,7 +1402,11 @@ class StubVibe:
         return self.project
 
     def git_info(self, name, timeout=60):
-        return "main", 1, "abc1234 lokaler Commit (jetzt)"
+        return "main", 1, {
+            "hash": "abc1234",
+            "message": "lokaler Commit",
+            "relative": "jetzt",
+        }
 
     def open_items(self, name):
         return []
