@@ -207,6 +207,9 @@ without a static sidebar.
   optional.* A stored skip on Finish stays skipped. While required steps are
   open, the Finish step lists each one with its step name, current message,
   and a *Schritt öffnen* button that jumps directly to that step (`GH-408`).
+  Step name and message are separated by `: ` in both languages, for example
+  `Vibe-Agent: Noch kein Vibe-Agent eingerichtet.` / `Vibe agent: No vibe agent
+  is set up yet.` (`GH-462`).
   Four option buttons start
   guided, DOM-only tutorials on the target routes: *First project* (`#/home`),
   *First work package* (the project's work view, available only when a

@@ -35,6 +35,32 @@ from vibe import vibe_agents, vibe_chat  # noqa: E402
 
 REASONING_SENTINEL = "GEHEIMES-DENKEN-GH-278"
 
+# opencode-Attrappe für den API-Versionsfall: blockiert bei gesetztem
+# Hold-Marker, bis der Test die Datei entfernt, und antwortet danach.
+FAKE_CHAT_OPENCODE = '''#!/usr/bin/env python3
+import json
+import os
+import sys
+import time
+
+if sys.argv[1:2] == ["--version"]:
+    print("opencode 0.0-test")
+    raise SystemExit(0)
+if sys.argv[1:2] == ["models"]:
+    print("opencode/vibe-modell")
+    raise SystemExit(0)
+if sys.argv[1:2] != ["run"]:
+    raise SystemExit(2)
+hold = os.environ.get("VIBE_TEST_CHAT_HOLD", "")
+if hold:
+    deadline = time.time() + 25
+    while os.path.exists(hold) and time.time() < deadline:
+        time.sleep(0.05)
+print(json.dumps({"type": "text", "part": {"text": "Antwort nach Freigabe"},
+                  "sessionID": "ses_chat_persist"}), flush=True)
+raise SystemExit(0)
+'''
+
 
 def modes_supported(folder):
     """FUSE-/NTFS-Toleranz: Rechte nur prüfen, wenn das Dateisystem sie trägt."""
@@ -1006,10 +1032,20 @@ class ChatApiEnvelopeTest(unittest.TestCase):
         cls.log_dir = cls.root / "_logs"
         cls.log_dir.mkdir()
         (cls.home / ".config" / "opencode" / "agents").mkdir(parents=True)
+        cls.fakebin = cls.root / "fakebin"
+        cls.fakebin.mkdir()
+        cls.hold = cls.root / "opencode.hold"
+        fake = cls.fakebin / "opencode"
+        fake.write_text(FAKE_CHAT_OPENCODE, encoding="utf-8")
+        fake.chmod(0o755)
         cls.port = free_port()
+        env = chat_env(cls.root, cls.home, cls.port)
+        env["PATH"] = str(cls.fakebin) + os.pathsep + env.get("PATH", "")
+        env["VIBE_TEST_CHAT_HOLD"] = str(cls.hold)
+        env["VIBE_ASSISTANT_SANDBOX"] = "off"
         cls.proc = subprocess.Popen(
             [sys.executable, str(REPO / "bin" / "vibe-web.py")],
-            env=chat_env(cls.root, cls.home, cls.port),
+            env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -1050,6 +1086,7 @@ class ChatApiEnvelopeTest(unittest.TestCase):
         if folder.exists():
             for path in folder.iterdir():
                 path.unlink()
+        self.hold.unlink(missing_ok=True)
         self.roles({})
 
     def roles(self, rollen):
@@ -1068,6 +1105,14 @@ class ChatApiEnvelopeTest(unittest.TestCase):
                 return response.status, json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as error:
             return error.code, json.loads(error.read().decode("utf-8"))
+
+    def get_chat(self, sid):
+        request = urllib.request.Request(
+            self.base + "/api/chat?session=" + sid,
+            headers={"X-Token": self.token},
+        )
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status, json.loads(response.read().decode("utf-8"))
 
     def test_send_without_vibe_agent_is_rejected_with_a_code(self):
         """Vorbedingung: Kein globaler Agent trägt die Rolle ``vibe``.
@@ -1118,6 +1163,70 @@ class ChatApiEnvelopeTest(unittest.TestCase):
                 self.assertIsInstance(body.get("params"), dict)
                 if payload.get("action") == "select":
                     self.assertEqual(unknown, body["params"].get("id"))
+
+    def test_user_message_is_stored_immediately_while_the_job_is_running(self):
+        """Vorbedingung: globaler Agent mit Rolle ``vibe``, eine neue Sitzung
+        und ein blockierender opencode-Ersatz (Hold-Marker).
+
+        Aktion: Nachricht senden, Antwort und eine Sitzungsabfrage lesen,
+        solange der Auftrag läuft; danach den Hold-Marker entfernen.
+
+        Erwartung: Die Nutzernachricht steht sofort in der Sendungsantwort
+        und in ``GET /api/chat``, obwohl der Auftrag noch ``running`` ist;
+        nach Freigabe endet er mit ``done`` und die Assistentenantwort wird
+        an die bereits gespeicherte Nachricht angehängt.
+        """
+        self.roles({"vibe-agent": "vibe"})
+        hold = self.hold
+        self.addCleanup(lambda: hold.unlink(missing_ok=True))
+        status, body = self.post({"action": "new"})
+        self.assertEqual(200, status, body)
+        sid = body["session"]["id"]
+        hold.write_text("hold", encoding="utf-8")
+        text = "Bleibt schon während der Antwort gespeichert"
+
+        status, body = self.post(
+            {"action": "send", "session": sid, "text": text})
+        self.assertEqual(200, status, body)
+        self.assertTrue(body.get("ok"), body)
+        self.assertEqual("running", (body.get("job") or {}).get("state"), body)
+        self.assertEqual(
+            [text],
+            [m["text"] for m in body["session"]["messages"]
+             if m.get("role") == "user"],
+            "Die Sendungsantwort enthält die Nutzernachricht nicht: "
+            + repr(body.get("session")),
+        )
+
+        status, chat = self.get_chat(sid)
+        self.assertEqual(200, status, chat)
+        self.assertEqual("running", (chat.get("job") or {}).get("state"), chat)
+        self.assertEqual(
+            [text],
+            [m["text"] for m in chat["session"]["messages"]
+             if m.get("role") == "user"],
+            "Die Nutzernachricht ist während des laufenden Auftrags nicht "
+            "gespeichert: " + repr(chat.get("session")),
+        )
+
+        hold.unlink(missing_ok=True)
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            status, chat = self.get_chat(sid)
+            if status == 200 and (chat.get("job") or {}).get("state") == "done":
+                break
+            time.sleep(0.1)
+        else:
+            self.fail("Der Auftrag endet nach Freigabe nicht: " + repr(chat))
+        messages = chat["session"]["messages"]
+        self.assertEqual(
+            ["user", "assistant"],
+            [m["role"] for m in messages[:2]],
+            "Die Antwort wurde nicht an die Nutzernachricht angehängt: "
+            + repr(messages),
+        )
+        self.assertEqual(text, messages[0]["text"])
+        self.assertIn("Antwort nach Freigabe", messages[1]["text"])
 
 
 if __name__ == "__main__":

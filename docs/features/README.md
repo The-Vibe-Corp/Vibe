@@ -265,6 +265,7 @@ Living documentation: [Dashboard UI shell](current/ui-shell.md)
 - [GH-457.md](GH-457.md) — OpenCode install unpinned to latest; no tested-version notice or action
 - [GH-459.md](GH-459.md) — browser locale as initial UI language; English-mode diagnostic/git/demo cleanup; localized SPEC.md headings
 - [GH-460.md](GH-460.md) — separate transient confirmation toasts from persistent bell notifications; prioritize important notices and completed verifications
+- [GH-462.md](GH-462.md) — finish missing-step separator, distinct save label for the test-suite editor, and chat reload recovery during a running answer
 
 ### Cross-cutting and internal work
 

@@ -5131,6 +5131,7 @@ NV.views.setup = function setup(context, token) {
             'data-nv-finish-missing-step': stepId},
             el('span', {class: 'nv-finish-missing-name'},
               nvSetupStepName(stepId)),
+            ': ',
             el('span', {class: 'nv-finish-missing-message'},
               nvSetupMessage(step)),
             el('button', {class: 'nv-btn nv-secondary', type: 'button',

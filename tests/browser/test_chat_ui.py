@@ -41,6 +41,7 @@ FAKE_OPENCODE_TEMPLATE = '''#!/usr/bin/env python3
 import json
 import os
 import sys
+import time
 
 REPLY = __REPLY__
 
@@ -67,6 +68,11 @@ def main(argv):
         return 0
     if argv[:1] != ["run"]:
         return 2
+    hold = os.environ.get("FAKE_OPENCODE_HOLD", "")
+    if hold:
+        deadline = time.time() + 25
+        while os.path.exists(hold) and time.time() < deadline:
+            time.sleep(0.05)
     session = "ses_chat_fake"
     emit({"type": "reasoning",
           "part": {"text": "__SENTINEL__"},
@@ -159,6 +165,7 @@ class ChatUiTest(unittest.TestCase):
         env.update({
             "VIBE": str(cls.root),
             "VIBE_NO_CONTAINER": "1",
+            "VIBE_ASSISTANT_SANDBOX": "off",
             "VIBE_UI_PORT": str(cls.port),
             "VIBE_STATE": str(cls.state),
             "VIBE_RUNTIME": str(cls.log_dir),
@@ -170,6 +177,7 @@ class ChatUiTest(unittest.TestCase):
             "PATH": str(cls.fakebin) + os.pathsep + env.get("PATH", ""),
             "FAKE_OPENCODE_CALLS": str(cls.calls),
             "FAKE_OPENCODE_ERROR_FLAG": str(cls.fakebin / "error.flag"),
+            "FAKE_OPENCODE_HOLD": str(cls.fakebin / "hold.flag"),
             "PYTHONDONTWRITEBYTECODE": "1",
         })
         cls.env = env
@@ -253,6 +261,7 @@ class ChatUiTest(unittest.TestCase):
             self.calls.unlink()
         if (self.fakebin / "error.flag").exists():
             (self.fakebin / "error.flag").unlink()
+        (self.fakebin / "hold.flag").unlink(missing_ok=True)
 
     # ---------- Helfer ----------
 
@@ -712,6 +721,65 @@ class ChatUiTest(unittest.TestCase):
         self.assertIn("--agent", argv)
         self.assertEqual("vibe-agent", argv[argv.index("--agent") + 1])
         self.assertNotIn("--session", argv)
+        self.assert_no_page_errors()
+
+    def test_sent_message_survives_reload_while_the_reply_is_running(self):
+        """Vorbedingung: Chat offen, die opencode-Attrappe wartet über den
+        Hold-Marker, also läuft der Auftrag noch ohne Antwort.
+
+        Aktion: Nachricht senden, warten bis der Lauf begonnen hat, die Seite
+        neu laden, Chat öffnen, die gesendete Nachricht prüfen und danach den
+        Hold-Marker entfernen.
+
+        Erwartung: Die gesendete Nachricht steht nach dem Reload weiterhin im
+        Chatverlauf; nach Freigabe erscheint die Antwort der Attrappe im
+        selben Verlauf. Fehlerfall: der Reload zeigt einen leeren Chat oder
+        die Antwort bleibt aus.
+        """
+        hold = self.fakebin / "hold.flag"
+        hold.write_text("hold", encoding="utf-8")
+        self.addCleanup(lambda: hold.unlink(missing_ok=True))
+        text = "Bleibt während der laufenden Antwort sichtbar"
+
+        self.open_chat()
+        self.send(text)
+        self.wait_until(
+            lambda: text in self.messages_text(),
+            message="Die gesendete Nachricht erscheint vor dem Reload nicht")
+
+        def run_started():
+            if not self.calls.exists():
+                return False
+            for line in self.calls.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                if json.loads(line)[:1] == ["run"]:
+                    return True
+            return False
+
+        self.wait_until(
+            run_started, message="Der Agentenlauf hat nicht begonnen")
+        self.page.reload()
+        self.page.locator("main#nv-main[data-nv-view='home']").wait_for(
+            state="visible", timeout=25000)
+        self.ensure_chat_open()
+        try:
+            self.wait_until(
+                lambda: text in self.messages_text(),
+                message="Die gesendete Nachricht ist nach dem Reload nicht "
+                        "mehr im Chatverlauf: "
+                        + repr(self.messages_text()))
+        finally:
+            hold.unlink(missing_ok=True)
+        self.wait_until(
+            lambda: "Hier ist" in self.messages_text(),
+            timeout=REPLY_WAIT,
+            message="Die Antwort erscheint nach dem Reload nicht")
+        self.assertIn(text, self.messages_text(),
+                      "Die gesendete Nachricht verschwand nach dem Abschluss")
+        assistant = self.page.locator(
+            "article.nv-chat-msg[data-nv-chat-message][data-role='assistant']")
+        self.assertGreaterEqual(assistant.count(), 1)
         self.assert_no_page_errors()
 
     def test_session_list_keeps_only_the_last_five_sessions(self):
