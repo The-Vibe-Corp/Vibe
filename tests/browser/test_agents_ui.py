@@ -2115,6 +2115,19 @@ class F33AgentsTest(unittest.TestCase):
         return select.locator("option").evaluate_all(
             "nodes => nodes.map(n => [n.value, (n.textContent || '').trim()])")
 
+    def roles(self):
+        return json.loads(
+            (self.state / "profiles.json").read_text(encoding="utf-8")
+        ).get("rollen", {})
+
+    def form_error_text(self, root):
+        """Sichtbarer Formularfehler im Bereich, sonst leerer Text."""
+        errors = root.locator("[data-nv-form-error]")
+        for index in range(errors.count()):
+            if errors.nth(index).is_visible():
+                return (errors.nth(index).inner_text() or "").strip()
+        return ""
+
     def write_global_agent(self, name, text):
         """Legt eine globale Agentendatei direkt in der Fixture ab."""
         (self.agents_dir / f"{name}.md").write_text(text, encoding="utf-8")
@@ -3336,6 +3349,287 @@ class EditorTest(F33AgentsTest):
         self.assertNotIn(
             "task_allowed", payload,
             "Ein Projektagent sendet task_allowed: " + repr(payload))
+        self.assert_no_page_errors()
+
+    # ---------- Rollenauswahl im Editor ----------
+
+    def test_editor_role_select_lists_catalog_and_prefills_current_role(self):
+        """Vorbedingung: ``tester`` trägt die Rolle coder, ``zweiter`` keine
+        Rolle.
+
+        Aktion: Editor ``tester`` öffnen und anschließend Editor ``zweiter``.
+        Erwartung: ``select[data-nv-field="role"]`` existiert im Editor, ist
+        sichtbar und auf coder vorbelegt; die Optionsliste enthält alle Rollen
+        des Katalogs (coder, reviewer, vibe, tester, analyst, sonstiges,
+        content-creator) plus die leere „keine Rolle“-Option. Bei ``zweiter``
+        ist die Auswahl leer.
+        """
+        self.open_editor("tester")
+        editor = self.page.locator("[data-nv-agent-editor]")
+        role = editor.locator("select[data-nv-field='role']")
+        role.wait_for(state="visible", timeout=15000)
+        self.assertEqual(
+            "coder", role.input_value(),
+            "Der Editor übernimmt die gespeicherte Rolle coder nicht in die "
+            "Rollenauswahl")
+        options = self.select_options(role)
+        values = [value for value, _label in options]
+        self.assertIn(
+            "", values,
+            "Die leere Option „keine Rolle“ fehlt in der Rollenauswahl: "
+            + repr(values))
+        blank_labels = [label for value, label in options if value == ""]
+        self.assertTrue(
+            blank_labels and re.search(r"(?i)no role|keine rolle", blank_labels[0]),
+            "Die leere Option ist nicht als „keine Rolle“ beschriftet: "
+            + repr(blank_labels))
+        for expected in ("coder", "reviewer", "vibe", "tester", "analyst",
+                         "sonstiges", "content-creator"):
+            self.assertIn(
+                expected, values,
+                f"Die Rolle {expected!r} fehlt in der Rollenauswahl des Editors: "
+                + repr(values))
+
+        self.open_editor("zweiter")
+        role = self.page.locator(
+            "[data-nv-agent-editor] select[data-nv-field='role']")
+        role.wait_for(state="visible", timeout=15000)
+        self.assertEqual(
+            "", role.input_value(),
+            "Ein Agent ohne Rolle zeigt in der Rollenauswahl nicht die leere "
+            "Option")
+        self.assert_no_page_errors()
+
+    def test_editor_role_selection_persists_and_updates_list_card(self):
+        """Vorbedingung: ``tester`` hat die Rolle coder.
+
+        Aktion: Im Editor die Rolle ``reviewer`` wählen und speichern, Seite
+        neu laden, Agentenliste öffnen. Erwartung: profiles.json führt
+        ``tester`` unter ``rollen`` als ``reviewer``; die Auswahl ist nach dem
+        Reload vorbelegt ``reviewer``; die Karte ``tester`` zeigt die Rolle
+        ``reviewer``.
+        """
+        captured = self.capture_agent_saves()
+        self.open_editor("tester")
+        editor = self.page.locator("[data-nv-agent-editor]")
+        role = editor.locator("select[data-nv-field='role']")
+        role.wait_for(state="visible", timeout=15000)
+        self.assertEqual(
+            "coder", role.input_value(),
+            "Die Vorbedingung Rolle coder wurde nicht geladen")
+        role.select_option("reviewer")
+        editor.locator("[data-nv-action='agent-save']").click()
+        self.wait_until(
+            lambda: self.roles().get("tester") == "reviewer",
+            timeout=20,
+            message="Die gewählte Rolle wurde nicht in profiles.json "
+                    "gespeichert: " + repr(self.roles()))
+        self.wait_until(
+            lambda: bool(captured["bodies"]), timeout=10,
+            message="Der Speichern-Request wurde nicht gesendet")
+        payload = captured["bodies"][-1]
+        self.assertEqual(
+            "reviewer", payload.get("role"),
+            "Die Rollenauswahl wurde nicht mitgesendet: " + repr(payload))
+
+        self.page.reload()
+        editor = self.page.locator("[data-nv-agent-editor]")
+        editor.wait_for(state="visible", timeout=25000)
+        role = editor.locator("select[data-nv-field='role']")
+        role.wait_for(state="visible", timeout=15000)
+        self.assertEqual(
+            "reviewer", role.input_value(),
+            "Nach dem Reload zeigt der Editor nicht die gespeicherte Rolle")
+
+        self.page.goto(self.base + "/#/agents")
+        self.page.locator("[data-nv-agent-list]").wait_for(
+            state="visible", timeout=20000)
+        card = self.card("tester", "global")
+        card.wait_for(state="visible", timeout=20000)
+        self.assertEqual(
+            "reviewer",
+            (card.locator("[data-nv-role]").inner_text() or "").strip().lower(),
+            "Die Agentenkarte zeigt die geänderte Rolle nicht")
+        self.assert_no_page_errors()
+
+    def test_editor_role_can_be_cleared_to_no_role(self):
+        """Vorbedingung: ``tester`` hat die Rolle coder.
+
+        Aktion: Im Editor die leere Option „keine Rolle“ wählen und speichern,
+        neu laden, Agentenliste öffnen. Erwartung: ``tester`` steht nicht mehr
+        unter ``rollen``; nach dem Reload ist die Auswahl leer; die Karte zeigt
+        „keine Rolle“.
+        """
+        captured = self.capture_agent_saves()
+        self.open_editor("tester")
+        editor = self.page.locator("[data-nv-agent-editor]")
+        role = editor.locator("select[data-nv-field='role']")
+        role.wait_for(state="visible", timeout=15000)
+        role.select_option("")
+        editor.locator("[data-nv-action='agent-save']").click()
+        self.wait_until(
+            lambda: "tester" not in self.roles(),
+            timeout=20,
+            message="Die Rolle wurde nicht entfernt: " + repr(self.roles()))
+        self.wait_until(
+            lambda: bool(captured["bodies"]), timeout=10,
+            message="Der Speichern-Request wurde nicht gesendet")
+        payload = captured["bodies"][-1]
+        self.assertIn(
+            "role", payload,
+            "Das Entfernen der Rolle sendet keinen role-Wert: " + repr(payload))
+        self.assertEqual(
+            "", payload.get("role"),
+            "Das Entfernen der Rolle sendet keinen leeren role-Wert: "
+            + repr(payload))
+
+        self.page.reload()
+        editor = self.page.locator("[data-nv-agent-editor]")
+        editor.wait_for(state="visible", timeout=25000)
+        role = editor.locator("select[data-nv-field='role']")
+        role.wait_for(state="visible", timeout=15000)
+        self.assertEqual(
+            "", role.input_value(),
+            "Nach dem Reload zeigt der Editor nicht die leere Rollenauswahl")
+
+        self.page.goto(self.base + "/#/agents")
+        self.page.locator("[data-nv-agent-list]").wait_for(
+            state="visible", timeout=20000)
+        card = self.card("tester", "global")
+        card.wait_for(state="visible", timeout=20000)
+        self.assertRegex(
+            (card.locator("[data-nv-role]").inner_text() or "").strip(),
+            r"(?i)no role|keine rolle",
+            "Die Agentenkarte zeigt nach dem Entfernen keine „keine Rolle“-"
+            "Markierung")
+        self.assert_no_page_errors()
+
+    def test_save_unrelated_field_and_raw_text_keep_the_existing_role(self):
+        """Vorbedingung: ``tester`` hat die Rolle coder.
+
+        Aktion: Nur die Beschreibung ändern und speichern, dann im Rohtextmodus
+        Text ergänzen und speichern. Erwartung: Kein Speichern sendet ``role``;
+        profiles.json führt ``tester`` danach weiterhin als coder.
+        """
+        captured = self.capture_agent_saves()
+        target = self.agents_dir / "tester.md"
+        self.open_editor("tester")
+        editor = self.page.locator("[data-nv-agent-editor]")
+        role = editor.locator("select[data-nv-field='role']")
+        role.wait_for(state="visible", timeout=15000)
+        self.assertEqual(
+            "coder", role.input_value(),
+            "Die Vorbedingung Rolle coder wurde nicht geladen")
+
+        editor.locator("input[data-nv-field='description']").fill(
+            "Rolle bleibt erhalten")
+        editor.locator("[data-nv-action='agent-save']").click()
+        self.wait_until(
+            lambda: "Rolle bleibt erhalten" in target.read_text(encoding="utf-8"),
+            timeout=20,
+            message="Die geänderte Beschreibung wurde nicht gespeichert")
+        payload = captured["bodies"][-1]
+        self.assertNotIn(
+            "role", payload,
+            "Unrelated Feld-Speichern sendet role: " + repr(payload))
+        self.assertEqual(
+            "coder", self.roles().get("tester"),
+            "Unrelated Feld-Speichern veränderte die Rolle: "
+            + repr(self.roles()))
+
+        before_count = len(captured["bodies"])
+        editor.locator("[data-nv-raw]").click()
+        raw = editor.locator("textarea[data-nv-raw-text]")
+        raw.wait_for(state="visible", timeout=15000)
+        raw.fill(raw.input_value().rstrip() + "\nZusatz ohne Rollenänderung.\n")
+        editor.locator("[data-nv-action='agent-save']").click()
+        self.wait_until(
+            lambda: ("Zusatz ohne Rollenänderung." in target.read_text(
+                encoding="utf-8") and len(captured["bodies"]) > before_count),
+            timeout=20,
+            message="Der geänderte Rohtext wurde nicht gespeichert")
+        payload = captured["bodies"][-1]
+        self.assertNotIn(
+            "role", payload,
+            "Rohtext-Speichern sendet role: " + repr(payload))
+        self.assertEqual(
+            "coder", self.roles().get("tester"),
+            "Rohtext-Speichern veränderte die Rolle: " + repr(self.roles()))
+        self.assert_no_page_errors()
+
+    def test_project_agent_role_control_is_disabled_and_not_sent(self):
+        """Vorbedingung: Projektagent ``projhelfer`` in ``proj``.
+
+        Aktion: ``#/agents/proj/projhelfer`` öffnen, Beschreibung ändern und
+        speichern. Erwartung: ``select[data-nv-field="role"]`` ist sichtbar,
+        aber deaktiviert; ein Hinweis nennt systemweite Agenten; der POST
+        enthält kein ``role``.
+        """
+        captured = self.capture_agent_saves()
+        self.boot()
+        self.page.goto(self.base + "/#/agents/proj/projhelfer")
+        editor = self.page.locator("[data-nv-agent-editor]")
+        editor.wait_for(state="visible", timeout=25000)
+        role = editor.locator("select[data-nv-field='role']")
+        role.wait_for(state="visible", timeout=15000)
+        self.assertTrue(
+            role.is_disabled(),
+            "Die Rollenauswahl ist für Projektagenten nicht deaktiviert")
+        self.assertRegex(
+            editor.inner_text(),
+            r"(?i)system-wide agents|systemweite agenten",
+            "Der Hinweis, dass Rollen nur für systemweite Agenten gelten, "
+            "fehlt")
+        editor.locator("input[data-nv-field='description']").fill(
+            "Projektagent Rolle unverändert")
+        editor.locator("[data-nv-action='agent-save']").click()
+        self.wait_until(
+            lambda: bool(captured["bodies"]), timeout=20,
+            message="Der Speichern-Request wurde nicht gesendet")
+        payload = captured["bodies"][-1]
+        self.assertNotIn(
+            "role", payload,
+            "Ein Projektagent sendet role: " + repr(payload))
+        self.assert_no_page_errors()
+
+    def test_editor_rejects_demoting_the_last_vibe_agent(self):
+        """Vorbedingung: ``vibe-agent`` ist der einzige Agent mit der Rolle
+        vibe.
+
+        Aktion: Im Editor ``vibe-agent`` die Rolle ``coder`` wählen und
+        speichern. Erwartung: Ein sichtbarer Formularfehler erscheint; die
+        Rolle in profiles.json bleibt vibe und die Agentendatei unverändert.
+        """
+        self.write_global_agent("vibe-agent", VIBE_AGENT)
+        (self.state / "profiles.json").write_text(
+            json.dumps({"rollen": {"vibe-agent": "vibe", "tester": "coder"}},
+                       ensure_ascii=False), encoding="utf-8")
+        self.open_editor("vibe-agent")
+        editor = self.page.locator("[data-nv-agent-editor]")
+        role = editor.locator("select[data-nv-field='role']")
+        role.wait_for(state="visible", timeout=15000)
+        self.assertEqual(
+            "vibe", role.input_value(),
+            "Die Vorbedingung Rolle vibe wurde nicht geladen")
+        role.select_option("coder")
+        editor.locator("[data-nv-action='agent-save']").click()
+        self.wait_until(
+            lambda: bool(self.form_error_text(editor)),
+            timeout=20,
+            message="Der Entzug der letzten vibe-Rolle zeigt keinen "
+                    "Formularfehler")
+        self.assertRegex(
+            self.form_error_text(editor), r"(?i)vibe",
+            "Der Formularfehler nennt den geschützten Vibe-Agenten nicht: "
+            + repr(self.form_error_text(editor)))
+        self.assertEqual(
+            "vibe", self.roles().get("vibe-agent"),
+            "Der letzte Vibe-Agent wurde trotz Fehler umgewidmet: "
+            + repr(self.roles()))
+        self.assertEqual(
+            VIBE_AGENT,
+            (self.agents_dir / "vibe-agent.md").read_text(encoding="utf-8"),
+            "Der abgelehnte Rollenwechsel veränderte die Agentendatei")
         self.assert_no_page_errors()
 
 

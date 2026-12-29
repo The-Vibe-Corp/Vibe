@@ -4344,6 +4344,20 @@
    ],
    "datum": "2026-12-29",
    "grund": "GH-456 (Systemcheck: benutzerlokale Installationen, OpenCode-Deduplizierung, cryptography/Tresorschluessel): src/vibe/vibe_guides.py ergaenzt je Paketbefehl die stabile Kategorie system/user (Systempaketmanager oder sudo-Befehle = system, pip/npm und Abhilfen ohne Administratorrechte = user) und fuehrt doppelte npm-global-Installationsbefehle (OpenCode harness/opencode_version) zu einem Eintrag zusammen, wobei die --prefix-Variante bevorzugt wird. src/vibe/vibe_cli.py fuehrt bei fehlendem OpenCode keine zweite fehlgeschlagene opencode_version-Zeile mehr, nutzt fuer die Harness-Abhilfe die erkannte Schreibrecht-Variante (--prefix ~/.local bei nicht beschreibbarem globalen npm-Prefix) und praezisiert die cryptography-Zeile auf GitHub-Token-Verschluesselung samt Hinweis, dass der Tresorschluessel unabhaengig davon funktioniert. data/guides/packages.de.json und packages.en.json tragen neutrale Kartentitel, getrennte Kategorietexte und angepasste Schritte; bin/web/nova-setup.js gruppiert Paketbefehle nach Kategorie und kennzeichnet benutzerlokale Doctor-Abhilfen mit eigener Ueberschrift; bin/web/nova.css ergaenzt die Gruppenstile; i18n-de-1/2.js und i18n-en-1/2.js enthalten die neuen Texte und die cryptography-Uebersetzungen. Tests decken Kategorien, OpenCode-Deduplizierung, Umgebungen ohne Schreibrecht auf den globalen npm-Prefix, cryptography-Hinweise und die Tresorschluessel-Unabhaengigkeit von cryptography ab. Lebende Doku (Handbuch, INSTALLATION, costs-diagnostics, ui-shell) beschreibt die Trennung und die Rolle von cryptography. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-354",
+   "dateien": [
+    "bin/web/nova-agents.js",
+    "tests/browser/test_agents_ui.py",
+    "tests/unit/test_agent_management.py",
+    "docs/features/GH-354.md",
+    "docs/features/current/agents-models.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-29",
+   "grund": "GH-354 (Rollenauswahl im Agenteneditor): bin/web/nova-agents.js ergaenzt im strukturierten Editor das Rollen-Select select[data-nv-field=role] mit aria-label Rolle, der leeren Option — keine Rolle — und dem Katalog NV_AGENT_ROLES (coder, reviewer, vibe, tester, analyst, sonstiges, content-creator) wie im New-agent-Wizard; der Startwert kommt aus der Agentenliste (row.role, Standard leer). Beim Speichern wird role nur bei Aenderung gegenueber der geladenen Baseline gesendet, wobei der leere Wert die Rolle ausdruecklich entfernt; unveraenderte strukturierte Speicherungen und Rohtext-Speicherungen lassen die Rolle unangetastet, und nach erfolgreichem Speichern wird die Rollen-Baseline aktualisiert. Projektagenten sehen das Feld sichtbar, aber deaktiviert samt Hinweis 'Rollen gelten nur fuer systemweite Agenten.' (englische Uebersetzung ueber VIBE_I18N.extend) und senden nie role. Die bestehende Backend-Validierung in POST /api/agent (nur globale Agenten, bekannte Rollen, letzter Vibe-Agent nicht entziehbar) bleibt unveraendert und Fehler erscheinen als Formularfehler. Tests decken Katalog/Preload, Speichern und Leeren, unrelated Feld- und Rohtext-Speicherung, deaktiviertes Projektfeld sowie die Ablehnung unbekannter Rollen und des letzten Vibe-Agenten ab. Lebende Doku agents-models.md beschreibt die Rollenzuweisung im Editor; Groesse und SHA-256 von bin/web/nova-agents.js wurden aktualisiert."
   }
  ],
  "files": [
@@ -4408,9 +4422,9 @@
    "sha256": "ae07155943b7d5f65d84275a2ab34701616ca21f8d82289ce36f847dfb553fb9"
   },
   {
-   "bytes": 55082,
+   "bytes": 56267,
    "path": "bin/web/nova-agents.js",
-   "sha256": "bb391d147597374c43aaf676545c07fe7dc458c91faadb00988117e328e8bb66"
+   "sha256": "62ceada8c601ed469ca823607f4220b0c934aafd38c206d85591fadb398e9c6a"
   },
   {
    "bytes": 410,

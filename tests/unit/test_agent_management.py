@@ -1804,6 +1804,59 @@ class VibeAgentApiTest(unittest.TestCase):
                     self.path.read_text(encoding="utf-8"), AGENT_BASE
                 )
 
+    def test_api_save_rejects_an_unknown_role_without_changing_roles(self):
+        """Die Rollenwahl des Editors speichert über ``action="save"``; ein
+        unbekannter Rollenwert muss dort genauso abgelehnt werden wie in
+        ``agent_role_set`` — ohne Datei- oder Rollenänderung."""
+        self.reset_roles()
+        before_roles = self.cli.profiles_load()["rollen"]
+
+        status, body = self.request(
+            "/api/agent",
+            {
+                "action": "save",
+                "scope": "global",
+                "name": "tester",
+                "text": AGENT_BASE,
+                "role": "supervisor",
+                "expected": self.digest(),
+            },
+        )
+
+        self.assertEqual(status, 400, body)
+        self.assertIn("Unbekannte Rolle", body)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), AGENT_BASE)
+        self.assertEqual(self.cli.profiles_load()["rollen"], before_roles)
+
+    def test_api_save_rejects_demoting_the_last_vibe_agent(self):
+        """Der letzte Agent mit der Rolle vibe darf auch über ``action="save"``
+        (Editor-Speichern) nicht umgewidmet werden; profiles.json und
+        Agentendatei bleiben unverändert."""
+        self.reset_roles()
+        vibe_path = self.agents / "vibe-agent.md"
+        before_roles = self.cli.profiles_load()["rollen"]
+        before_file = vibe_path.read_text(encoding="utf-8")
+        status, body = self.request("/api/agent?scope=global&name=vibe-agent")
+        self.assertEqual(status, 200, body)
+        digest = json.loads(body)["digest"]
+
+        status, body = self.request(
+            "/api/agent",
+            {
+                "action": "save",
+                "scope": "global",
+                "name": "vibe-agent",
+                "text": VIBE_AGENT,
+                "role": "coder",
+                "expected": digest,
+            },
+        )
+
+        self.assertEqual(status, 400, body)
+        self.assertIn("letzte Vibe-Agent", json.loads(body).get("message", ""))
+        self.assertEqual(vibe_path.read_text(encoding="utf-8"), before_file)
+        self.assertEqual(self.cli.profiles_load()["rollen"], before_roles)
+
     def reset_roles(self):
         """Stellt die Ausgangslage ``vibe-agent`` = vibe je Fall wieder her."""
         data = self.cli.profiles_load()
