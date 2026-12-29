@@ -1409,9 +1409,20 @@ class PackageStepUITest(_GH292SetupBase):
         self.assertEqual(title, ticket["title"])
         description = ticket["description"]
         self.assertIn(goal, description)
+        self.assertIn(
+            goal + "\n\n## Akzeptanzkriterien\n\n", description,
+            "Die Beschreibung nennt nicht kanonisch Ziel und Überschrift: "
+            + repr(description))
+        self.assertIn("## Akzeptanzkriterien", description,
+                      "Die gespeicherte Beschreibung hat keine "
+                      "Akzeptanzkriterien-Überschrift: " + repr(description))
         for line in criteria.splitlines():
             if line.strip():
                 self.assertIn(line.strip(), description)
+                self.assertIn("- [ ] " + line.strip(), description,
+                              "Die gespeicherte Beschreibung hat keine "
+                              "Checkbox-Zeile für " + repr(line.strip())
+                              + ": " + repr(description))
         self.assertRegex(
             result.inner_text() or "",
             re.compile(r"\b%s\b" % re.escape(ticket["id"])),

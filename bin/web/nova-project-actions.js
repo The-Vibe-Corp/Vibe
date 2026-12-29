@@ -521,14 +521,16 @@ function nvpResultCard(name, token, row) {
     var raw = nvpResultState(data.state || record.state);
     var nodes = [
       el('p', {class: 'nv-result-status-text'},
-        nvpResultStateText(raw, !!prUrl)),
-      el('p', {class: 'nv-result-hint'},
-        tr('Ein fertiger Agent bedeutet noch nicht, dass die Änderung übernommen ist.')),
-      el('p', {class: 'nv-result-meta'},
-        tr('Aktualisiert: {{date}}', {
-          date: nvpResultDate(data.updated || record.updated)
-        }))
+        nvpResultStateText(raw, !!prUrl))
     ];
+    if (data.has_run === true) {
+      nodes.push(el('p', {class: 'nv-result-hint'},
+        tr('Ein fertiger Agent bedeutet noch nicht, dass die Änderung übernommen ist.')));
+    }
+    nodes.push(el('p', {class: 'nv-result-meta'},
+      tr('Aktualisiert: {{date}}', {
+        date: nvpResultDate(data.updated || record.updated)
+      })));
     var reason = nvpResultText(data.blocked_reason != null
       ? data.blocked_reason : record.blocked_reason);
     if (raw === 'blocked') {
@@ -569,14 +571,18 @@ function nvpResultCard(name, token, row) {
     var commit = nvpResultText(data.commit || record.commit || changes.commit);
     var prUrl = nvpResultHttpUrl(
       data.pr_url || record.pr_url || changes.pr_url);
-    var nodes = [
-      el('p', {class: 'nv-result-line'},
-        commits == null ? tr('unbekannt')
-          : tr(commits === 1 ? '{{n}} Commit' : '{{n}} Commits', {n: commits})),
-      el('p', {class: 'nv-result-line'},
-        total == null ? tr('unbekannt')
-          : tr(total === 1 ? '{{n}} Datei' : '{{n}} Dateien', {n: total}))
-    ];
+    var nodes = [];
+    if (commits == null && total == null) {
+      nodes.push(el('p', {class: 'nv-result-line'}, tr('unbekannt')));
+    }
+    if (commits != null) {
+      nodes.push(el('p', {class: 'nv-result-line'},
+        tr(commits === 1 ? '{{n}} Commit' : '{{n}} Commits', {n: commits})));
+    }
+    if (total != null) {
+      nodes.push(el('p', {class: 'nv-result-line'},
+        tr(total === 1 ? '{{n}} Datei' : '{{n}} Dateien', {n: total})));
+    }
     if (files.length) {
       var list = el('ul', {class: 'nv-result-files'});
       files.slice(0, 5).forEach(function (file) {
@@ -597,7 +603,9 @@ function nvpResultCard(name, token, row) {
           rel: 'noopener noreferrer'}, tr('Pull Request öffnen'))));
     } else {
       nodes.push(el('p', {class: 'nv-result-line'},
-        tr('Pull Request: unbekannt')));
+        data.github_configured === true
+          ? tr('Pull Request: unbekannt')
+          : tr('Pull Request: nicht konfiguriert (lokaler Merge)')));
     }
     changesBlock.__resultBody.replaceChildren.apply(
       changesBlock.__resultBody, nodes);

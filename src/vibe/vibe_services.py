@@ -418,6 +418,8 @@ def result_info(vibe, name, tid):
         "changes": vibe_results.change_summary(path, record, runtime),
         "criteria": vibe_results.parse_criteria(record.get("description") or ""),
         "summary": vibe_results.read_summary(path, record.get("id")),
+        "has_run": vibe_results.has_run(path, record, runtime),
+        "github_configured": vibe_results.github_configured(path),
         # ON-6 (GH-294): Laufzustand für die Ergebnis-Karte. Ohne Register-
         # eintrag bleiben alle Felder leer bzw. ``None``; die Demo liefert
         # ihren fertigen Beispiel-Lauf aus dem Demo-Projekt (GH-295).

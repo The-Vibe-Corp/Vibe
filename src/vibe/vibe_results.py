@@ -24,7 +24,7 @@ import re
 import shutil
 import subprocess
 
-from vibe import vibe_agents, vibe_sandbox, vibe_storage
+from vibe import vibe_agents, vibe_github, vibe_sandbox, vibe_storage, vibe_tickets
 
 DRAFT_DIR = ".vibe/results"
 DRAFT_REL = DRAFT_DIR + "/{tid}.draft.md"
@@ -108,10 +108,12 @@ def parse_criteria(description):
     oder höherer Ebene. Ohne Abschnitt bleibt die Liste leer.
     """
     text = str(description or "")
+    lines = text.splitlines()
     criteria = []
     inside = False
+    found_heading = False
     level = 0
-    for line in text.splitlines():
+    for line in lines:
         heading = HEADING_RE.match(line)
         if heading:
             heading_level = len(heading.group(1))
@@ -119,6 +121,7 @@ def parse_criteria(description):
             if not inside:
                 if title in CRITERIA_HEADINGS:
                     inside = True
+                    found_heading = True
                     level = heading_level
                 continue
             if heading_level <= level:
@@ -130,7 +133,20 @@ def parse_criteria(description):
         entry = _criterion_line(line)
         if entry is not None:
             criteria.append(entry)
-    return criteria
+    if found_heading:
+        return criteria
+    # Ohne eigene Überschrift zählen nur echte Checkbox-Zeilen in der ganzen
+    # Beschreibung; einfache Aufzählungen werden nicht zu Kriterien.
+    fallback = []
+    for line in lines:
+        match = CHECK_RE.match(line)
+        if not match:
+            continue
+        entry_text = match.group(2).strip()
+        if not entry_text:
+            continue
+        fallback.append({"text": entry_text, "checked": match.group(1).lower() == "x"})
+    return fallback
 
 
 # ---------- Änderungsnachweis ----------
@@ -224,7 +240,7 @@ def _commit_evidence(project, record):
     if listed is None:
         return None
     files = _usage(listed)
-    return {"commits": None, "files": files, "total_files": len(files)}
+    return {"commits": 1, "files": files, "total_files": len(files)}
 
 
 def change_summary(project, record, runtime):
@@ -265,6 +281,77 @@ def change_summary(project, record, runtime):
         "source": source,
         "commit": commit,
     }
+
+
+# ---------- Ergebniszustand ----------
+
+
+def github_configured(project):
+    """Ob das Projekt GitHub nutzt: aktive Projektkonfiguration oder Remote.
+
+    Liest ``.vibe/project.env`` je Aufruf ohne Cache und prüft lokale
+    Git-Remotes ohne Netzwerkzugriff. Remote-Adressen werden nur ausgewertet,
+    wenn sie auf ein GitHub-Repository zeigen.
+    """
+    path = os.path.realpath(str(project))
+    env_path = os.path.join(path, ".vibe", "project.env")
+    try:
+        config = vibe_github.read_config(env_path)
+    except (OSError, ValueError):
+        config = {}
+    if config.get("enabled") and str(config.get("repo") or "").strip():
+        return True
+    try:
+        rows = vibe_github.remotes(path)
+    except (OSError, ValueError):
+        rows = []
+    for row in rows or []:
+        url = row.get("url") if isinstance(row, dict) else ""
+        try:
+            if vibe_github.parse_remote_url(url):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def has_run(project, record, runtime):
+    """Ob für das Ticket mindestens ein Agentenlauf oder Beleg vorliegt.
+
+    Geprüft werden gespeicherte Ticket-Sessions, Nachweisfelder am Ticket,
+    das Worktree-Register und das Session-Register. Fehler beim Lesen der
+    Register wirken wie kein Beleg und brechen die Ansicht nicht ab.
+    """
+    record = record if isinstance(record, dict) else {}
+    try:
+        if vibe_tickets.sessions_of(record):
+            return True
+    except (OSError, ValueError, ImportError):
+        pass
+    for key in ("commit", "test", "pr_url"):
+        if str(record.get(key) or "").strip():
+            return True
+    if not runtime:
+        return False
+    real = os.path.realpath(str(project))
+    tid = str(record.get("id") or "")
+    try:
+        from vibe import vibe_runs
+
+        if tid and vibe_runs.WorktreeRegistry(runtime).get(real, tid):
+            return True
+        if tid:
+            for entry in vibe_runs.SessionRegistry(runtime).all():
+                if not isinstance(entry, dict):
+                    continue
+                if str(entry.get("package_id") or "") != tid:
+                    continue
+                entry_project = str(entry.get("project") or "")
+                if entry_project and os.path.realpath(entry_project) == real:
+                    return True
+    except (OSError, ValueError, ImportError):
+        return False
+    return False
 
 
 # ---------- Zusammenfassung und Entwurf ----------
@@ -577,6 +664,8 @@ __all__ = [
     "change_summary",
     "draft_apply",
     "draft_discard",
+    "github_configured",
+    "has_run",
     "parse_criteria",
     "read_summary",
     "start_agent",
