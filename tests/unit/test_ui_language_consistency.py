@@ -3066,7 +3066,7 @@ class SetupOpencodeDiagnosticsLanguageTest(UiLanguageConsistencyBase):
 
 
 class GitMetadataStatusLanguageTest(UiLanguageConsistencyBase):
-    """``git_info``/project-card status has no ``(noch kein Commit)`` leak."""
+    """``git_info`` returns structured no-commit fields; the card localizes them."""
 
     def _last_commit_status_by_lang(self):
         status = {}
@@ -3082,19 +3082,30 @@ class GitMetadataStatusLanguageTest(UiLanguageConsistencyBase):
                     vibe_git, "ppath", return_value="/tmp/proj"), \
                 mock.patch.object(vibe_git, "git_run", fake_git_run), \
                 _backend_language(lang, self.state_dirs[lang]):
-                _branch, _dirty, last = _call(
+                _branch, _dirty, commit = _call(
                     vibe_git.git_info, lang, "proj")
-            status[lang] = str(last)
+            self.assertIsInstance(
+                commit, dict,
+                "git_info must return a structured commit payload")
+            parts = [
+                str(commit.get(key) or "").strip()
+                for key in ("hash", "message", "relative")
+            ]
+            self.assertEqual(
+                ["", "", ""], parts,
+                "a repository without commits has empty commit fields")
+            # The project card renders the localized no-commit key when the
+            # structured payload is empty.
+            status[lang] = vibe_git.format_commit(commit) if any(parts) else ""
         return status
 
     def test_git_status_without_commit_renders_in_the_ui_language(self):
         """Precondition: a git repository without any commit (``git log``
         fails). Action: resolve ``vibe_git.git_info`` per language and render
-        the last-commit field as the project card does (backend-localized text
-        or ``bt()`` for the source key). Expected: English shows an English
-        no-commit status, never ``(noch kein Commit)``; German stays German.
-        Failure today: ``(noch kein Commit)`` is hardcoded and displayed raw
-        in the English project card.
+        the last-commit field as the project card does (empty structured
+        payload falls back to the localized ``Kein Commit vorhanden`` key).
+        Expected: English shows an English no-commit status, never
+        ``(noch kein Commit)``; German stays German.
         """
         status = self._last_commit_status_by_lang()
         for lang in LANGS:

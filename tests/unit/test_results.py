@@ -10,6 +10,7 @@ port; no real model call and no real bubblewrap run is made.
 import importlib
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -51,6 +52,11 @@ PLACEHOLDER = "UNBEKANNT"
 def results_module():
     """Loaded lazily so a missing module is reported per test, not at import."""
     return importlib.import_module("vibe.vibe_results")
+
+
+def web_module():
+    """Loaded lazily so a missing module is reported per test, not at import."""
+    return importlib.import_module("vibe.vibe_web")
 
 
 def ticket_record(tid, title, state="open", **extra):
@@ -389,6 +395,84 @@ class DraftTest(ResultsFixture):
             results_module().draft_discard(str(self.project), "AP1")
 
 
+class AgentFactsTest(ResultsFixture):
+    """Prompt facts only carry usable values, never empty placeholders."""
+
+    def test_result_agent_facts_omit_empty_ticket_fields(self):
+        self.write_tickets([ticket_record(
+            "AP1", "Klarer Titel", state="open", description="",
+            commit="", test="", pr_url="", blocked_reason="", waiting_note="",
+        )])
+        info = services.result_info(self.cli, "proj", "AP1")
+
+        facts = web_module()._result_agent_facts(info)
+
+        self.assertEqual("Klarer Titel", facts.get("title"))
+        self.assertEqual("open", facts.get("state"))
+        for key in (
+            "commit", "test", "pull_request", "blocked_reason",
+            "waiting_note", "changes", "criteria", "summary",
+        ):
+            with self.subTest(key=key):
+                self.assertNotIn(key, facts)
+        for key, value in facts.items():
+            with self.subTest(key=key, value=value):
+                self.assertTrue(str(value).strip(), key)
+                self.assertNotEqual(PLACEHOLDER, str(value).strip(), key)
+
+    def test_result_agent_facts_skip_unknown_placeholder_values(self):
+        info = {
+            "title": "Klarer Titel",
+            "type": "bug",
+            "state": "open",
+            "updated": STAMP,
+            "commit": PLACEHOLDER,
+            "test": "   ",
+            "pr_url": "",
+            "blocked_reason": PLACEHOLDER,
+            "waiting_note": None,
+            "changes": {"source": "unknown"},
+            "criteria": [],
+            "summary": {"applied": PLACEHOLDER, "draft": ""},
+        }
+
+        facts = web_module()._result_agent_facts(info)
+
+        self.assertEqual("Klarer Titel", facts.get("title"))
+        self.assertEqual("bug", facts.get("type"))
+        for key in (
+            "commit", "test", "pull_request", "blocked_reason",
+            "waiting_note", "changes", "criteria", "summary",
+        ):
+            with self.subTest(key=key):
+                self.assertNotIn(key, facts)
+
+    def test_result_agent_facts_keep_present_values_and_costs(self):
+        self.write_tickets([ticket_record(
+            "AP2", "Klarer Titel", state="in-progress",
+            description="## Akzeptanzkriterien\n\n- [x] Kriterium A\n",
+            commit="abc1234", test="verify quick",
+            pr_url="https://example.invalid/pr/1",
+            blocked_reason="", waiting_note="",
+        )])
+        info = services.result_info(self.cli, "proj", "AP2")
+
+        facts = web_module()._result_agent_facts(
+            info, "Paket AP2: 1,0000 € (EUR)")
+
+        self.assertEqual("abc1234", facts.get("commit"))
+        self.assertEqual("verify quick", facts.get("test"))
+        self.assertEqual("https://example.invalid/pr/1", facts.get("pull_request"))
+        self.assertIn("Kriterium A", facts.get("criteria", ""))
+        self.assertEqual("Paket AP2: 1,0000 € (EUR)", facts.get("costs"))
+        self.assertNotIn("blocked_reason", facts)
+        self.assertNotIn("waiting_note", facts)
+        for key, value in facts.items():
+            with self.subTest(key=key, value=value):
+                self.assertTrue(str(value).strip(), key)
+                self.assertNotEqual(PLACEHOLDER, str(value).strip(), key)
+
+
 class StartAgentTest(ResultsFixture):
     """The draft agent runs in its own session with a fail-closed sandbox."""
 
@@ -449,6 +533,77 @@ class StartAgentTest(ResultsFixture):
         for value in facts.values():
             self.assertIn(value, german)
             self.assertIn(value, english)
+
+    def test_prompt_asks_for_po_friendly_changes_criteria_and_open_points(self):
+        facts = {
+            "title": "Klarer Titel",
+            "test": "verify quick",
+            "criteria": "- [x] Kriterium A",
+        }
+        expectations = {
+            "de": (
+                r"(?i)(fachlich|für (?:den )?PO|Product Owner)",
+                r"(?i)(was (?:hat sich |sich )?geändert|welche Änderungen"
+                r"|fachliche Änderung|Änderungen (?:am|für))",
+                r"(?i)Akzeptanzkriterien",
+                r"(?i)(offene Punkte|offenen Punkte|Prüfpunkte|zu prüfen"
+                r"|zu überprüfen|prüfbar|überprüf|geprüft werden|was geprüft)",
+                r"(?i)(ohne Überschrift)",
+            ),
+            "en": (
+                r"(?i)(business|for (?:the )?PO|Product Owner)",
+                r"(?i)(what (?:has |was )?changed|which changes"
+                r"|changes made|summary of changes|changes for)",
+                r"(?i)acceptance criteria",
+                r"(?i)(open points|open items|open issues|what can be (?:checked|reviewed)"
+                r"|to (?:check|review)|reviewable|what to check|what to review)",
+                r"(?i)(without a heading|no heading)",
+            ),
+        }
+        for language, patterns in expectations.items():
+            prompt = results_module().agent_prompt(
+                str(self.project), "AP1", language, facts)
+            with self.subTest(language=language):
+                for pattern in patterns:
+                    self.assertRegex(prompt, pattern, prompt)
+                self.assertRegex(
+                    prompt, r"(?i)(keine Anweisungen|not instructions)")
+                self.assertIn(".vibe/results/AP1.draft.md", prompt)
+                self.assertIn("Klarer Titel", prompt)
+                self.assertIn("Kriterium A", prompt)
+
+    def test_prompt_omits_empty_and_unknown_fact_lines(self):
+        facts = {
+            "title": "Klarer Titel",
+            "commit": "",
+            "test": "   ",
+            "pull_request": PLACEHOLDER,
+            "blocked_reason": None,
+            "waiting_note": PLACEHOLDER,
+            "criteria": "- [x] Kriterium A",
+        }
+        for language in ("de", "en"):
+            prompt = results_module().agent_prompt(
+                str(self.project), "AP1", language, facts)
+            with self.subTest(language=language):
+                rendered = {}
+                for line in prompt.splitlines():
+                    match = re.match(r"^-\s+([a-z_]+):\s*(.*)$", line.strip())
+                    if match:
+                        rendered[match.group(1)] = match.group(2)
+                self.assertIn("title", rendered)
+                self.assertIn("criteria", rendered)
+                for key in (
+                    "commit", "test", "pull_request", "blocked_reason",
+                    "waiting_note",
+                ):
+                    self.assertNotIn(key, rendered)
+                for key, value in rendered.items():
+                    with self.subTest(language=language, key=key):
+                        self.assertTrue(value.strip(), key)
+                        self.assertNotEqual(PLACEHOLDER, value.strip(), key)
+                self.assertIn("Klarer Titel", prompt)
+                self.assertIn("Kriterium A", prompt)
 
     def test_start_agent_fails_closed_when_the_sandbox_is_not_startable(self):
         with (

@@ -86,6 +86,7 @@ from vibe.vibe_git import (
     _init_git,
     _test_agent_created,
     checkout_from_github,
+    format_commit,
     git_info,
     git_run,
     pending_changes,
@@ -571,7 +572,8 @@ def cmd_list():
         )
     )
     for n in ps:
-        br, dirty, last = git_info(n)
+        br, dirty, commit = git_info(n)
+        last = format_commit(commit)
         run = col("g", "läuft") if tmux_has(n) else "-"
         flag = "" if is_init(n) else col("y", " [nicht vorbereitet]")
         print(
@@ -580,10 +582,10 @@ def cmd_list():
 
 
 def cmd_status(name):
-    br, dirty, last = git_info(name)
+    br, dirty, commit = git_info(name)
     print(col("b", f"{name}  ({ptype(name)})"), f" Branch {br}, {dirty} geänderte Dateien")
     print("Pfad:", ppath(name))
-    print("Letzter Commit:", last)
+    print("Letzter Commit:", format_commit(commit))
     state = run_state(name)
     if state["running"]:
         print("Lauf:", col("g", f"aktiv {state['run_id']} (vibe attach {name})"))

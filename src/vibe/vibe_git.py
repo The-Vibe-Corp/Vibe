@@ -75,20 +75,55 @@ def git_run(root, *args, timeout=60):
         )
 
 
+DEFAULT_MISSING_COMMIT = "(noch kein Commit)"
+
+
+def format_commit(commit, missing=DEFAULT_MISSING_COMMIT):
+    """Formatiert strukturierte Commit-Felder in eine vollständige Zeile.
+
+    Hash, Nachricht und relative Zeit bleiben ungekürzt; leere Teile werden
+    ohne doppelte Leerzeichen oder leere Klammern zusammengefügt. Fehlt der
+    Commit oder ist der Wert kein Objekt, wird ``missing`` geliefert.
+    """
+    if not isinstance(commit, dict):
+        return missing
+    hash_ = str(commit.get("hash") or "").strip()
+    raw_message = commit.get("message")
+    message = "" if raw_message is None else str(raw_message)
+    if not message.strip():
+        message = ""
+    relative = str(commit.get("relative") or "").strip()
+    head = " ".join(part for part in (hash_, message) if part)
+    if relative:
+        head = head + " (" + relative + ")" if head else "(" + relative + ")"
+    return head or missing
+
+
 def git_info(name, timeout=60):
     """Kurzstatus aus Branch, Änderungen und letztem Commit.
 
-    ``timeout`` gilt für alle drei Git-Aufrufe. Die CLI behält den bisherigen
-    60-s-Default; die Weboberfläche reicht einen kurzen Wert durch.
+    Liefert ``(branch, dirty, commit)``; ``commit`` enthält ``hash``,
+    ``message`` und ``relative`` getrennt und ungekürzt (leere Felder, wenn
+    kein Commit lesbar ist). ``timeout`` gilt für alle drei Git-Aufrufe. Die
+    CLI behält den bisherigen 60-s-Default; die Weboberfläche reicht einen
+    kurzen Wert durch.
     """
     p = ppath(name)
     rc, out = git_run(p, "symbolic-ref", "--short", "HEAD", timeout=timeout)
     br = out if rc == 0 and out else "-"
     rc, out = git_run(p, "status", "--porcelain", timeout=timeout)
     dirty = len([line for line in out.splitlines() if line.strip()]) if rc == 0 else 0
-    rc, last = git_run(p, "log", "-1", "--format=%h %s (%cr)", timeout=timeout)
-    last = last[:70] if rc == 0 and last else "(noch kein Commit)"
-    return br, dirty, last
+    commit = {"hash": "", "message": "", "relative": ""}
+    rc, out = git_run(p, "log", "-1", "--format=%h%x1f%s%x1f%cr", timeout=timeout)
+    if rc == 0 and out:
+        parts = out.split("\x1f")
+        if len(parts) == 3:
+            commit = {
+                "hash": parts[0].strip(),
+                "message": parts[1].strip(),
+                "relative": parts[2].strip(),
+            }
+    return br, dirty, commit
 
 
 def pending_changes(project):

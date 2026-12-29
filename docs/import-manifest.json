@@ -1,6 +1,32 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-461",
+   "dateien": [
+    "bin/web/nova-project.js",
+    "src/vibe/vibe_git.py",
+    "src/vibe/vibe_services.py",
+    "src/vibe/vibe_cli.py",
+    "src/vibe/vibe_web.py",
+    "src/vibe/vibe_results.py",
+    "tests/unit/test_git_polling.py",
+    "tests/unit/test_cli_command_layers.py",
+    "tests/unit/test_project_view.py",
+    "tests/unit/test_ui_language_consistency.py",
+    "tests/unit/test_results.py",
+    "tests/browser/test_project_ui.py",
+    "docs/features/current/projects.md",
+    "docs/features/current/ui-shell.md",
+    "docs/features/current/work-packages.md",
+    "docs/features/GH-461.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-461-review-1.md"
+   ],
+   "datum": "2026-12-30",
+   "grund": "GH-461 (Lesbarkeit: letzter Commit strukturiert kuerzen, Zusammenfassungsentwurf PO-gerecht): src/vibe/vibe_git.py liefert in git_info() ein strukturiertes Commit-Objekt (hash, message, relative) aus einem git-log-Aufruf mit Einheitentrenner, ohne Backend-Kuerzung und mit Timeout fuer alle drei Aufrufe; format_commit() fuegt vorhandene Teile als \"<hash> <message> (<relative>)\" ohne leere Klammern zusammen und liefert bei fehlendem Commit einen fehlenden Text. src/vibe/vibe_cli.py nutzt format_commit in cmd_list und cmd_status fuer die vollstaendige Ausgabe. src/vibe/vibe_services.py legt in project_row last_commit als strukturiertes Objekt ab und behaelt last als formatierten Kompatibilitaetsstring; der Cache bleibt unveraendert. bin/web/nova-project.js rendert die Zustandskarte aus last_commit: Hash und relative Zeit vollstaendig, nur die Nachricht an einer Wortgrenze auf hoechstens 60 sichtbare Zeichen inklusive Ellipse gekuerzt und die volle Nachricht im title; leere strukturierte Daten zeigen den lokalisierten Schluessel Kein Commit vorhanden. src/vibe/vibe_web.py filtert in _result_agent_facts leere, Leerzeichen- und UNBEKANNT-Werte; src/vibe/vibe_results.py filtert Fakten im Prompt ebenfalls und formuliert die deutschen und englischen Prompts PO-gerecht (fachliche Aenderungen, Akzeptanzkriterien, offene Punkte/Pruefpunkte) unter Beibehaltung der Anti-Erfindungs-, Daten-statt-Anweisungs- und UNBEKANNT-Regeln. Die geaenderten Unit- und Browser-Tests decken Commit-Felder, Formatierung, Zustandskarte, Faktenfilter und Prompt-Anforderungen ab; lebende Doku (projects, ui-shell, work-packages), GH-461.md und README wurden aktualisiert. Groesse und SHA-256 der geaenderten Programmdateien aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-462",
    "dateien": [
     "bin/web/nova-chat.js",
@@ -4538,9 +4564,9 @@
    "sha256": "ee2fadb59a211e77c0ee84766c7869e65de76d98e3d81bb139caed625ae2b362"
   },
   {
-   "bytes": 50628,
+   "bytes": 52490,
    "path": "bin/web/nova-project.js",
-   "sha256": "399d684ac8d946bda9cc7459fff2e5f5baeff6682ba3339279a5082e41bcaed5"
+   "sha256": "fabd7dc58fe5226a4ea11c846cc1e16fc514681e10981b1fa62b187260e6f9f8"
   },
   {
    "bytes": 45274,
@@ -4703,9 +4729,9 @@
    "sha256": "e76e1fbb3274830f41b00078cb33a513de5cc00aa97fa8ad2a34d492f274f23a"
   },
   {
-   "bytes": 120784,
+   "bytes": 120861,
    "path": "src/vibe/vibe_cli.py",
-   "sha256": "63d1814986bc461bcc9e9f9e96635a375952ea1db20c0305a621bd2e39e5391b"
+   "sha256": "65f1a2ec1943117ed8282a0f29088b75d534337872ae04371b629582417581dd"
   },
   {
    "bytes": 9915,
@@ -4748,9 +4774,9 @@
    "sha256": "62a42ee8653b2fdbae092e64511cdc38d2095087614119de876b0cb6b7170808"
   },
   {
-   "bytes": 10788,
+   "bytes": 12136,
    "path": "src/vibe/vibe_git.py",
-   "sha256": "9787001fc1178900922b3c0254efb16ea97ea4569db61baeb1c5f852f4477d6c"
+   "sha256": "deb123d29ddeef28ccddd85e2175246fbfeaf4d1c4868c26ab417dce93adcb4a"
   },
   {
    "bytes": 88384,
@@ -4838,9 +4864,9 @@
    "sha256": "8e4f257ceda3e17e63189930d5b181edf9db6220db630fa1c87111e0864fd361"
   },
   {
-   "bytes": 26376,
+   "bytes": 27688,
    "path": "src/vibe/vibe_results.py",
-   "sha256": "b6f8c574ad0108ba093db1053f6ff30786ff7f5c455dd203d1f9f6b7b60cedd4"
+   "sha256": "0b2fd8fe3656b5360e6bcea675bc86e60d526c25b8d3015ec754cf5d78f32b9a"
   },
   {
    "bytes": 174913,
@@ -4868,9 +4894,9 @@
    "sha256": "45fb58527c0390d2958bc3e08fe5e72e89fa9fd3a5b90b05f88f444e7bcb8440"
   },
   {
-   "bytes": 39824,
+   "bytes": 39897,
    "path": "src/vibe/vibe_services.py",
-   "sha256": "af2ff84d9a88bee6eecb435c64085a7bbdef21de585ca631273346e2fe3b478b"
+   "sha256": "1b0227b42e58b8db989b2f93359a309a3a8a956e7b742fc7f8d829325828218e"
   },
   {
    "bytes": 12117,
@@ -4933,9 +4959,9 @@
    "sha256": "220752a1f7c66261cf16d18f5c10ee6d99aa4c747190101027ad46ade3215b14"
   },
   {
-   "bytes": 215930,
+   "bytes": 216440,
    "path": "src/vibe/vibe_web.py",
-   "sha256": "fae1a54f6b26f2f6d47e43b2475284174b681a71243d7eaa51b52466a5cee0fe"
+   "sha256": "de580cd86092be763ac07bdee9bc78f401b12e3c835f11b4cc25652a44110e26"
   },
   {
    "bytes": 359,
@@ -5109,6 +5135,6 @@
   "pyproject.toml",
   "data/verify"
  ],
- "stand": "2026-12-29",
+ "stand": "2026-12-30",
  "version": 1
 }

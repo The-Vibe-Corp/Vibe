@@ -14,7 +14,11 @@ Run: python3 -m unittest tests.unit.test_git_polling -v
 """
 
 import inspect
+import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -33,6 +37,12 @@ from vibe import vibe_github  # noqa: E402 - shares the same bin/ modules
 from vibe import vibe_services  # noqa: E402
 
 _MISSING = object()
+_EMPTY_COMMIT = {"hash": "", "message": "", "relative": ""}
+
+
+def _commit(hash_="abc1234", message="lokaler Commit", relative="jetzt"):
+    """Structured commit payload returned by ``vibe_git.git_info``."""
+    return {"hash": hash_, "message": message, "relative": relative}
 
 
 # ---------------------------------------------------------------------------
@@ -41,7 +51,7 @@ _MISSING = object()
 class _ProjectRowStub:
     """Only the view functions ``project_row`` needs."""
 
-    def __init__(self, info=("main", 0, "abc1234 lokaler Commit (jetzt)")):
+    def __init__(self, info=("main", 0, _commit())):
         self.info = info
         self.git_calls = []
 
@@ -74,7 +84,7 @@ class _ProjectRowStub:
 class _BlockingVibe:
     """git_info blocks on ``release`` so parallel callers overlap."""
 
-    def __init__(self, info=("main", 0, "abc1234 msg")):
+    def __init__(self, info=("main", 0, _commit(message="msg"))):
         self.info = info
         self.calls = 0
         self.lock = threading.Lock()
@@ -92,7 +102,11 @@ class _BlockingVibe:
 class _RefreshingVibe:
     """Returns ``old`` once, then blocks one refresh and finally returns ``new``."""
 
-    def __init__(self, old=("main", 0, "old"), new=("main", 1, "new")):
+    def __init__(
+        self,
+        old=("main", 0, _commit(hash_="old1111", message="old")),
+        new=("main", 1, _commit(hash_="new2222", message="new")),
+    ):
         self.old = old
         self.new = new
         self.calls = 0
@@ -204,7 +218,7 @@ class GitInfoTimeoutTest(unittest.TestCase):
                 return 0, "main"
             if args[:1] == ("status",):
                 return 0, ""
-            return 0, "abc1234 initial (1 day ago)"
+            return 1, ""
 
         with mock.patch.object(vibe_git, "git_run", fake_git_run), \
                 mock.patch.object(vibe_git, "ppath", return_value="/tmp/proj"):
@@ -214,7 +228,7 @@ class GitInfoTimeoutTest(unittest.TestCase):
     def test_git_info_forwards_explicit_timeout_to_all_git_run_calls(self):
         info, seen = self._patched_git_info(timeout=7)
 
-        self.assertEqual(("main", 0, "abc1234 initial (1 day ago)"), info)
+        self.assertEqual(("main", 0, dict(_EMPTY_COMMIT)), info)
         self.assertEqual(3, len(seen), "expected three git calls")
         self.assertEqual([7, 7, 7], seen,
                          "the explicit timeout must reach every git_run call")
@@ -224,6 +238,123 @@ class GitInfoTimeoutTest(unittest.TestCase):
 
         self.assertEqual([60, 60, 60], seen,
                          "the default timeout must stay at 60 seconds")
+
+
+# ---------------------------------------------------------------------------
+# Structured commit fields and formatting without backend truncation
+# ---------------------------------------------------------------------------
+class GitInfoCommitFieldsTest(unittest.TestCase):
+    """``git_info`` delivers hash, message and relative time separately."""
+
+    def setUp(self):
+        if not shutil.which("git"):
+            self.skipTest("git is required for the repository fixture")
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = Path(self.tmp.name) / "proj"
+        self.repo.mkdir()
+        self.env_patch = mock.patch.dict(
+            os.environ,
+            {
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_SYSTEM": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+            },
+            clear=False,
+        )
+        self.env_patch.start()
+        self.addCleanup(self.env_patch.stop)
+        self.git("init", "-q", "-b", "main")
+
+    def git(self, *args, check=True, extra_env=None):
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith("GIT_")}
+        env.update({
+            "GIT_AUTHOR_NAME": "Tester",
+            "GIT_AUTHOR_EMAIL": "tester@example.invalid",
+            "GIT_COMMITTER_NAME": "Tester",
+            "GIT_COMMITTER_EMAIL": "tester@example.invalid",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_SYSTEM": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+        })
+        env.update(extra_env or {})
+        return subprocess.run(
+            ["git", *args], cwd=str(self.repo), env=env,
+            capture_output=True, text=True, check=check,
+        )
+
+    def git_info(self):
+        with mock.patch.object(vibe_git, "ppath", return_value=str(self.repo)):
+            return vibe_git.git_info("proj")
+
+    def test_git_info_returns_full_structured_commit_fields(self):
+        long_message = (
+            "Projektübersicht: Commit-Betreff mit Klammern (GH-461) und "
+            "Hinweis auf (11 minutes ago) sowie vielen weiteren Wörtern, "
+            "damit die Nachricht deutlich länger als siebzig Zeichen ist"
+        )
+        self.assertGreater(len(long_message), 70)
+        fixed_date = "2005-04-07T22:13:13Z"
+        self.git(
+            "commit", "--allow-empty", "-q", "-m", long_message,
+            extra_env={
+                "GIT_AUTHOR_DATE": fixed_date,
+                "GIT_COMMITTER_DATE": fixed_date,
+            },
+        )
+        expected_hash = self.git("rev-parse", "--short", "HEAD").stdout.strip()
+        expected_relative = self.git("log", "-1", "--format=%cr").stdout.strip()
+
+        branch, dirty, commit = self.git_info()
+
+        self.assertEqual("main", branch)
+        self.assertEqual(0, dirty)
+        self.assertEqual({"hash", "message", "relative"}, set(commit))
+        self.assertEqual(expected_hash, commit["hash"])
+        self.assertEqual(long_message, commit["message"],
+                         "the backend must not truncate the commit message")
+        self.assertEqual(expected_relative, commit["relative"],
+                         "the relative timestamp must be delivered in full")
+
+    def test_git_info_without_commit_returns_empty_fields(self):
+        branch, dirty, commit = self.git_info()
+
+        self.assertEqual("main", branch)
+        self.assertEqual(0, dirty)
+        self.assertEqual(_EMPTY_COMMIT, commit)
+
+
+class CommitFormattingTest(unittest.TestCase):
+    """The shared formatter joins all parts unchanged and handles gaps."""
+
+    def test_format_commit_renders_hash_message_and_relative_time_in_full(self):
+        long_message = (
+            "Lange Commit-Nachricht für die Projektübersicht (mit Klammern) "
+            "und einem Zeitstempel-Hinweis, der nicht abgeschnitten werden darf"
+        )
+        commit = _commit(message=long_message, relative="11 minutes ago")
+
+        text = vibe_git.format_commit(commit)
+
+        self.assertEqual(
+            "abc1234 " + long_message + " (11 minutes ago)", text)
+        self.assertIn(long_message, text)
+        self.assertGreater(len(text), 70)
+
+    def test_format_commit_handles_missing_parts_and_no_commit(self):
+        missing = "(kein Commit vorhanden)"
+        self.assertEqual(
+            missing,
+            vibe_git.format_commit(dict(_EMPTY_COMMIT), missing=missing))
+        self.assertEqual(missing, vibe_git.format_commit(None, missing=missing))
+        self.assertEqual(
+            "abc1234 (2 days ago)",
+            vibe_git.format_commit(_commit(message="", relative="2 days ago")))
+        self.assertEqual(
+            "abc1234 Nur Betreff",
+            vibe_git.format_commit(_commit(message="Nur Betreff", relative="")))
+        self.assertTrue(vibe_git.format_commit(dict(_EMPTY_COMMIT)).strip())
 
 
 # ---------------------------------------------------------------------------
@@ -266,6 +397,28 @@ class GitInfoSnapshotCacheTest(unittest.TestCase):
         self.assertEqual(first["branch"], second["branch"])
         self.assertEqual(first["dirty"], second["dirty"])
         self.assertEqual(first["last"], second["last"])
+
+    def test_project_row_exposes_structured_commit_and_formatted_last(self):
+        vibe_services.GIT_STATUS_TTL = 30.0
+        long_message = "Sehr langer Commit-Betreff " + "für die Übersicht " * 5
+        commit = _commit(message=long_message, relative="11 minutes ago")
+        vibe = _ProjectRowStub(info=("main", 2, commit))
+
+        row = vibe_services.project_row(vibe, "proj")
+
+        self.assertEqual(commit, row["last_commit"])
+        self.assertEqual(
+            "abc1234 " + long_message + " (11 minutes ago)", row["last"])
+        self.assertGreater(len(row["last"]), 70)
+
+    def test_project_row_keeps_empty_commit_payload_for_no_commit(self):
+        vibe_services.GIT_STATUS_TTL = 30.0
+        vibe = _ProjectRowStub(info=("main", 0, dict(_EMPTY_COMMIT)))
+
+        row = vibe_services.project_row(vibe, "proj")
+
+        self.assertEqual(_EMPTY_COMMIT, row["last_commit"])
+        self.assertIsInstance(row["last"], str)
 
     def test_project_row_passes_the_short_ui_timeout(self):
         ui_timeout = vibe_services.GIT_UI_TIMEOUT
@@ -343,7 +496,11 @@ class GitInfoSnapshotCacheTest(unittest.TestCase):
         self.assertEqual([], errors, "a snapshot caller raised: %r" % (errors,))
         self.assertTrue(all(not thread.is_alive() for thread in threads))
         self.assertEqual(count, len(results))
-        self.assertEqual(1, len(set(results)),
+        unique = []
+        for result in results:
+            if result not in unique:
+                unique.append(result)
+        self.assertEqual(1, len(unique),
                          "parallel callers received different tuples")
         self.assertEqual(1, vibe.calls)
 

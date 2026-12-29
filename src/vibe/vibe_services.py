@@ -31,6 +31,7 @@ from vibe import (
     vibe_agents,
     vibe_autonomous,
     vibe_demo,
+    vibe_git,
     vibe_github,
     vibe_guide,
     vibe_harness,
@@ -213,7 +214,7 @@ def reset_git_info_cache():
 
 def project_row(vibe, name):
     """Kurzansicht eines Projekts für Liste und Detailkopf."""
-    branch, dirty, last = git_info_snapshot(vibe, name)
+    branch, dirty, commit = git_info_snapshot(vibe, name)
     items = vibe.open_items(name)
     state = vibe.run_state(name)
     return {
@@ -221,7 +222,8 @@ def project_row(vibe, name):
         "type": vibe.ptype(name),
         "branch": branch,
         "dirty": dirty,
-        "last": last,
+        "last": vibe_git.format_commit(commit),
+        "last_commit": commit,
         "open": len(items),
         "path": vibe.ppath(name),
         "running": state["running"],

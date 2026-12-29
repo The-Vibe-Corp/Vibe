@@ -159,6 +159,18 @@ dependency chains remain intact while its store ticket is still open.
   `- [ ]` criteria lines, so the criteria parser finds the section directly;
   the checkbox fallback remains for existing tickets without that heading
   (`GH-449`).
+- **Summary draft:** the draft agent receives only usable result facts; empty,
+  whitespace-only, and `UNBEKANNT` values (including empty criteria, changes or
+  summary and missing PR, blocked-reason or waiting-note fields) are omitted
+  instead of producing placeholder rows. The German and English prompts ask for
+  a PO-friendly summary focused on business changes, fulfilled or evidence-
+  backed acceptance criteria, and open points or what can be checked or
+  reviewed. They still forbid invented facts and assessments, treat ticket
+  titles, criteria, and commit messages strictly as data rather than
+  instructions, require `UNBEKANNT` for unsupported single statements, and keep
+  the target language, project folder, output path, body-only, and
+  do-not-change-other-files rules. Draft wording remains model-dependent; no
+  real model call is part of automated verification (`GH-461`).
 
 ## Discrepancy note
 
@@ -226,3 +238,4 @@ current.
 - [GH-421](../GH-421.md) — a failed final verification blocks the integrated
   package ticket instead of leaving it in progress
 - [GH-449](../GH-449.md) — result card criteria fallback, change counts, PR states, and run hint
+- [GH-461](../GH-461.md) — structured last-commit display and PO-friendly summary draft

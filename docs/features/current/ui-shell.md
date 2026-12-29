@@ -368,7 +368,8 @@ without a static sidebar.
   are re-translated on a language switch (`GH-412`, `GH-460`). Doctor/systemcheck
   rows and hints, the missing-opencode model diagnostic, the project-card
   no-commit status and origin-guard rejections render without German fragments
-  in English mode (`GH-459`).
+  in English mode (`GH-459`). The structured overview commit display shows the
+  localized no-commit key when the payload is empty (`GH-461`).
 - Known language exceptions (`GH-376`): three groups stay identical in both
   languages and are allowlisted in `tests/unit/test_ui_language_consistency.py`
   — role and product names spelled the same (`Coder`, `Reviewer`, `Tester`,
@@ -481,7 +482,13 @@ without a static sidebar.
   for queued entries, otherwise `Dependency-blocked`), the package status
   (`Blocked`, `Ready for Merge`, `Draft`, `Missing`) and the
   `closed-pending.json` marker (`Closed` for a closed package that is not yet
-  done).
+  done). The last commit is rendered from the structured `last_commit` payload
+  (`hash`, `message`, `relative`): hash and relative time always appear in
+  full, the message is trimmed only at a word boundary to at most 60 visible
+  characters including `…`, and the full message stays in the `title`
+  attribute. An empty structured payload shows the localized
+  `Kein Commit vorhanden` / `No commit available` text; the legacy `last`
+  string is used only when `last_commit` is absent (`GH-461`).
 - `GH-67` consolidated the shared sidebar and cleaned up the work view: one
   priority strip on mobile, localized labels, and a single card in the DOM.
   The binding design contracts are in the

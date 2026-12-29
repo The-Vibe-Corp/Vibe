@@ -5132,6 +5132,95 @@ class OverviewTest(F34ProjectBrowserTest):
                 "Eine Kachel nennt Feedback oder „ohne Nachweis“: " + repr(text))
         self.assert_clean_page()
 
+    def _open_overview_with_commit_payload(self, commit, last):
+        """Open the overview with a controlled ``/api/project`` commit."""
+        self.boot()
+        data = self.api_json(f"/api/project?name={PROJECT}")
+        data["last_commit"] = commit
+        data["last"] = last
+        body = json.dumps(data, ensure_ascii=False)
+        self.page.route(
+            re.compile(
+                r"/api/project\?name=" + re.escape(PROJECT) + r"(?:&.*)?$"),
+            lambda route: route.fulfill(
+                status=200, content_type="application/json", body=body),
+        )
+        self.page.locator("[data-nv-action='open-project']").first.click()
+        self.page.locator("main#nv-main[data-nv-view='project']").wait_for(
+            state="visible", timeout=25000)
+        return self.page.locator("main#nv-main[data-nv-view='project']")
+
+    def test_state_card_truncates_only_the_commit_message(self):
+        """Vorbedingung: Projektdaten mit langem Commit-Betreff.
+        Aktion: Projektübersicht öffnen.
+        Erwartung: Der Zustand-Karte zeigt Hash und relativen Zeitstempel
+        vollständig, kürzt nur die Nachricht sauber auf höchstens 60 Zeichen
+        inklusive ``…`` und hält die volle Nachricht im ``title``.
+        """
+        message = (
+            "Sehr lange Commit-Nachricht für die Projektübersicht, die nur "
+            "gekürzt in der Zustand-Karte erscheinen darf und im Tooltip "
+            "vollständig bleibt"
+        )
+        self.assertGreater(len(message), 70)
+        commit = {
+            "hash": "abc1234def56",
+            "message": message,
+            "relative": "11 minutes ago",
+        }
+        last = f"{commit['hash']} {message} ({commit['relative']})"
+        panel = self._open_overview_with_commit_payload(commit, last)
+        card = panel.locator("section[data-nv-state-card]")
+        card.wait_for(state="visible", timeout=20000)
+        code = card.locator("code").first
+        text = code.inner_text() or ""
+
+        self.assertIn(commit["hash"], text,
+                      "Der Commit-Hash fehlt oder ist gekürzt: " + repr(text))
+        self.assertIn(commit["relative"], text,
+                      "Der relative Zeitstempel fehlt oder ist gekürzt: "
+                      + repr(text))
+        self.assertIn("…", text, "Die Commit-Nachricht endet nicht mit …")
+        self.assertNotIn(message, text,
+                         "Die Commit-Nachricht wurde nicht gekürzt")
+        match = re.search(
+            re.escape(commit["hash"]) + r"\s+(.*?)\s*\("
+            + re.escape(commit["relative"]) + r"\)", text)
+        self.assertIsNotNone(
+            match, "Das Format Hash Nachricht (Zeit) fehlt: " + repr(text))
+        displayed = match.group(1)
+        self.assertTrue(displayed.endswith("…"),
+                        "Die gekürzte Nachricht endet nicht mit …: "
+                        + repr(displayed))
+        self.assertLessEqual(
+            len(displayed), 60,
+            "Die sichtbare Nachricht überschreitet 60 Zeichen: "
+            + repr(displayed))
+        titles = [code.get_attribute("title") or ""] + card.locator(
+            "[title]").evaluate_all("nodes => nodes.map(n => n.getAttribute('title') || '')")
+        self.assertTrue(
+            any(message in title for title in titles),
+            "Die vollständige Commit-Nachricht fehlt im title: "
+            + repr(titles))
+        self.assert_clean_page()
+
+    def test_state_card_shows_localized_no_commit_status(self):
+        """Vorbedingung: leeres strukturiertes Commit-Feld.
+        Aktion: Projektübersicht öffnen.
+        Erwartung: Die Zustand-Karte zeigt die lokalisierte Meldung
+        ``No commit available`` und kein deutsches ``(noch kein Commit)``.
+        """
+        panel = self._open_overview_with_commit_payload(
+            {"hash": "", "message": "", "relative": ""},
+            "(noch kein Commit)",
+        )
+        card = panel.locator("section[data-nv-state-card]")
+        card.wait_for(state="visible", timeout=20000)
+        text = card.inner_text() or ""
+        self.assertIn("No commit available", text)
+        self.assertNotIn("noch kein Commit", text)
+        self.assert_clean_page()
+
     def test_state_card_names_the_last_package(self):
         """Vorbedingung: Pakete vorhanden; B7 ist das letzte Paket der
         effektiven Reihenfolge (ohne manuelle Priorisierung).

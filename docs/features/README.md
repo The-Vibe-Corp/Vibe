@@ -46,6 +46,7 @@ Living documentation: [Work packages, feedback, and ticket store](current/work-p
 - [GH-405.md](GH-405.md) — dependency display, blocked badge, and dependency editing in ticket forms
 - [GH-449.md](GH-449.md) — result card criteria fallback, change counts, PR states, and run hint
 - [GH-454.md](GH-454.md) — web template README start/test guide and copyable acceptance hint in the result card
+- [GH-461.md](GH-461.md) — structured last-commit display and PO-oriented summary draft without empty placeholder facts
 - [V-009.md](V-009.md) — stabilize ticket and feedback processing
 - [worknotes-nachweis-sync.md](worknotes-nachweis-sync.md) — write ticket evidence back without versioning
 
