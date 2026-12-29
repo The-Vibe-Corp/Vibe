@@ -297,6 +297,14 @@ was nach dem Lauf gilt, ohne dass man Logs oder Diffs lesen muss:
   Nachweisangabe (Befehl, Ergebnis und Grenzen der Aussage).
 - **Kosten:** der Wert aus „Auswertungen → Kosten“ für dieses Paket mit
   Währung und Einheit; bei unbekanntem Modellpreis steht ein Hinweis.
+- **Abnahme (Web-Projekte):** Nach erfolgreichem Stand (erledigt, wartet auf
+  Freigabe oder abgeschlossener letzter Lauf) zeigt die Karte einen
+  kopierbaren Startbefehl (`npm start` oder `node server.js`), den Testbefehl
+  (`npm test`) und, wenn ein Port erkennbar ist, die Vorschau-Adresse (zum
+  Beispiel `http://127.0.0.1:8080`). Die Angaben werden aus `package.json`,
+  `.vibe/project.env` und `server.js` gelesen und nie ausgeführt. Neu
+  angelegte Web-Projekte enthalten dieselbe Start-/Testanleitung auch in ihrer
+  `README.md`.
 
 Fehlen Daten, steht dort ausdrücklich „unbekannt“ statt einer leeren Zeile.
 Der deterministische Teil funktioniert ohne Agent. Optional lässt sich mit

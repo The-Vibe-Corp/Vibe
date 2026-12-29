@@ -3837,6 +3837,36 @@ html[data-animations="on"] .nv-chat-panel {
   color: var(--nv-muted);
 }
 .nv-result-actions { margin-top: var(--nv-space-2); margin-bottom: 0; }
+.nv-result-acceptance[hidden] { display: none; }
+.nv-result-command {
+  display: flex;
+  flex-direction: column;
+  gap: var(--nv-space-1);
+  min-width: 0;
+}
+.nv-result-command-label {
+  color: var(--nv-muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.nv-result-command-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--nv-space-1);
+  min-width: 0;
+}
+.nv-result-command-row code {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: var(--nv-space-2);
+  border-radius: var(--nv-radius-sm);
+  background: var(--nv-bg-inset);
+  font-family: var(--nv-mono);
+  font-size: 0.8125rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 
 /* ---------- GH-294: Begriffshilfe und Glossar ---------- */
 .nv-term {

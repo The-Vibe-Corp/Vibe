@@ -135,7 +135,11 @@ extend({
       "Entwurf wird erstellt …": "Draft is being created …",
       "Der Entwurf wird erstellt.": "The draft is being created.",
       "Entwurf übernommen": "Draft applied",
-      "Entwurf verworfen": "Draft discarded"
+      "Entwurf verworfen": "Draft discarded",
+      "Abnahme": "Acceptance",
+      "Startbefehl": "Start command",
+      "Testbefehl": "Test command",
+      "Vorschau": "Preview"
     },
     de: {
       "Akzeptanzkriterien": "Akzeptanzkriterien",
@@ -181,7 +185,11 @@ extend({
       "Entwurf wird erstellt …": "Entwurf wird erstellt …",
       "Der Entwurf wird erstellt.": "Der Entwurf wird erstellt.",
       "Entwurf übernommen": "Entwurf übernommen",
-      "Entwurf verworfen": "Entwurf verworfen"
+      "Entwurf verworfen": "Entwurf verworfen",
+      "Abnahme": "Abnahme",
+      "Startbefehl": "Startbefehl",
+      "Testbefehl": "Testbefehl",
+      "Vorschau": "Vorschau"
     }
   });
 window.VIBE_I18N = api;

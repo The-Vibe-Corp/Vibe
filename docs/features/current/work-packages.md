@@ -64,6 +64,26 @@ web interface.
   an issue is created; valid IDs are stored on the ticket afterwards. Omitting
   the key on update keeps the list, `[]` clears it.
 
+## Result card
+
+The ticket detail result card (`[data-nv-result-card]`, built from
+`vibe_services.result_info`) has four fixed blocks: status, changes,
+acceptance criteria, and cost. The response also carries `acceptance`, which
+is `None` for non-web projects.
+
+For a web project (`TYPE=web`, or the `package.json` marker when `TYPE` is
+absent), `acceptance` is derived from local files without executing anything:
+the start command is `npm start` when `package.json` has a `start` script, or
+`node server.js` when `server.js` exists; the test command is `npm test` when
+`package.json` has a `test` script; the port comes from `PORT` in
+`.vibe/project.env`, `package.json` (`config.port` or top-level `port`), or a
+`server.js` default such as 8080; a URL is `http://127.0.0.1:<port>` when a
+port is known. When the ticket is `done` or `waiting-merge` (or the latest run
+is `finished`), the card shows an additional acceptance section
+(`[data-nv-result-acceptance]`) with the copyable start command, the test
+command, and the preview URL. It is a separate section, not a fifth fixed
+result block (`GH-454`).
+
 ## Working copy and handoff
 
 Each package worktree carries a runtime copy `TICKET-<ID>.json` and an

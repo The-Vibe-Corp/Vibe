@@ -608,6 +608,201 @@ class ResultInfoTest(ResultsFixture):
             services.result_info(self.cli, "proj", "DOES-NOT-EXIST")
 
 
+class AcceptanceHintTest(ResultsFixture):
+    """Web projects expose a copyable acceptance hint (start/test/port).
+
+    The hint is derived without executing anything: start and test commands
+    come from ``package.json`` scripts (with a ``server.js`` fallback for
+    the start command), the port from ``package.json``, ``project.env`` or
+    the ``server.js`` default. Non-web projects and web projects without
+    any detectable command report ``acceptance`` as ``None``.
+    """
+
+    # Mirror of the web template server's default-port line, so the
+    # server.js fallback port detection sees the same shape as in a
+    # generated web project.
+    TEMPLATE_SERVER_JS = (
+        '"use strict";\n'
+        'const requestedPort = process.env.PORT '
+        '? Number(process.env.PORT) : 8080;\n'
+        'const port = Number.isInteger(requestedPort) '
+        '&& requestedPort >= 0 && requestedPort <= 65535 '
+        '? requestedPort : 8080;\n'
+    )
+
+    def setUp(self):
+        super().setUp()
+        self.write_tickets([ticket_record(
+            "AP1", "Fertiges Web-Paket", state="done",
+            description="## Akzeptanzkriterien\n\n- [x] Kriterium A\n",
+            commit="abc1234", test="verify quick",
+        )])
+
+    def write_project_env(self, project_type, extra=""):
+        (self.project / ".vibe" / "project.env").write_text(
+            "TYPE=" + project_type + "\n" + extra, encoding="utf-8"
+        )
+
+    def write_package(self, payload):
+        (self.project / "package.json").write_text(
+            json.dumps(payload), encoding="utf-8"
+        )
+
+    def write_server_js(self, text=None):
+        (self.project / "server.js").write_text(
+            text if text is not None else self.TEMPLATE_SERVER_JS,
+            encoding="utf-8",
+        )
+
+    def remove_web_files(self):
+        for name in ("package.json", "server.js"):
+            (self.project / name).unlink(missing_ok=True)
+
+    def result(self):
+        return services.result_info(self.cli, "proj", "AP1")
+
+    def test_web_project_reports_start_test_port_and_url(self):
+        """Vor: Web-Projekt wie die Vorlage (package.json mit Start- und
+        Testskript, server.js mit Default-Port 8080). Aktion: result_info.
+        Erwartung: ``acceptance`` nennt ``npm start``, ``npm test``, Port
+        8080 und die URL http://127.0.0.1:8080."""
+        self.write_project_env("web")
+        self.write_package({
+            "name": "proj", "private": True,
+            "scripts": {"start": "node server.js", "test": "node --test"},
+        })
+        self.write_server_js()
+
+        data = self.result()
+
+        self.assertIn("acceptance", data)
+        hint = data["acceptance"]
+        self.assertIsInstance(hint, dict)
+        self.assertEqual("web", hint.get("kind"))
+        self.assertEqual("npm start", hint.get("start_command"))
+        self.assertEqual("npm test", hint.get("test_command"))
+        self.assertEqual(8080, hint.get("port"))
+        self.assertEqual("http://127.0.0.1:8080", hint.get("url"))
+
+    def test_non_web_project_has_no_acceptance_hint(self):
+        """Vor: generisches Projekt ohne Web-Dateien. Aktion: result_info.
+        Erwartung: der Schlüssel ``acceptance`` ist vorhanden, aber None."""
+        self.write_project_env("generic")
+        self.remove_web_files()
+
+        data = self.result()
+
+        self.assertIn("acceptance", data)
+        self.assertIsNone(data["acceptance"])
+
+    def test_package_json_alone_marks_project_as_web_and_supplies_port(self):
+        """Vor: kein explizites ``TYPE`` in project.env (leere Datei), aber
+        eine package.json mit Start-/Testskripten und Port
+        (``config.port`` bzw. ``port``) und kein server.js. Aktion:
+        result_info je Variante. Erwartung: die Typ-Auflösung fällt ohne
+        ``TYPE`` auf Marker zurück (package.json → web) und liefert den
+        Web-Hinweis mit dem Port aus der package.json und der zugehörigen
+        URL. Ein explizites ``TYPE=generic`` schlägt den Marker dagegen:
+        dann ist ``acceptance`` trotz package.json None."""
+        (self.project / ".vibe" / "project.env").write_text(
+            "", encoding="utf-8")
+        (self.project / "server.js").unlink(missing_ok=True)
+        variants = (
+            {"config": {"port": 3000}, "port_of_variant": 3000},
+            {"port": 3100, "port_of_variant": 3100},
+        )
+        for variant in variants:
+            with self.subTest(variant=variant):
+                expected_port = variant.pop("port_of_variant")
+                variant["scripts"] = {
+                    "start": "node server.js", "test": "node --test"}
+                self.write_package(variant)
+
+                hint = self.result()["acceptance"]
+
+                self.assertIsInstance(hint, dict)
+                self.assertEqual("web", hint.get("kind"))
+                self.assertEqual("npm start", hint.get("start_command"))
+                self.assertEqual("npm test", hint.get("test_command"))
+                self.assertEqual(expected_port, hint.get("port"))
+                self.assertEqual(
+                    "http://127.0.0.1:" + str(expected_port),
+                    hint.get("url"))
+
+        # Explizites TYPE gewinnt über den Marker: dieselbe package.json
+        # (zuletzt die 3100-Variante) darf dann keinen Hinweis erzeugen.
+        self.write_project_env("generic")
+        with self.subTest(variant="explicit TYPE=generic wins over marker"):
+            self.assertIsNone(self.result()["acceptance"])
+
+    def test_web_project_without_package_falls_back_to_server_js(self):
+        """Vor: Web-Projekt ohne package.json, nur server.js (Vorlagen-
+        Gestalt mit Default-Port). Aktion: result_info. Erwartung: Start
+        ist ``node server.js``, kein Testbefehl, Port/URL aus dem
+        server.js-Default (8080)."""
+        self.write_project_env("web")
+        (self.project / "package.json").unlink(missing_ok=True)
+        self.write_server_js()
+
+        hint = self.result()["acceptance"]
+
+        self.assertIsInstance(hint, dict)
+        self.assertEqual("web", hint.get("kind"))
+        self.assertEqual("node server.js", hint.get("start_command"))
+        self.assertFalse(hint.get("test_command"))
+        self.assertEqual(8080, hint.get("port"))
+        self.assertEqual("http://127.0.0.1:8080", hint.get("url"))
+
+    def test_project_env_port_supplies_the_url_port(self):
+        """Vor: Web-Projekt mit Start-/Testskripten, aber weder Port in der
+        package.json noch server.js; project.env setzt PORT=9090. Aktion:
+        result_info. Erwartung: Port 9090 und URL mit diesem Port."""
+        self.write_project_env("web", "PORT=9090\n")
+        self.write_package({
+            "scripts": {"start": "node server.js", "test": "node --test"},
+        })
+        (self.project / "server.js").unlink(missing_ok=True)
+
+        hint = self.result()["acceptance"]
+
+        self.assertIsInstance(hint, dict)
+        self.assertEqual("npm start", hint.get("start_command"))
+        self.assertEqual("npm test", hint.get("test_command"))
+        self.assertEqual(9090, hint.get("port"))
+        self.assertEqual("http://127.0.0.1:9090", hint.get("url"))
+
+    def test_web_project_without_any_detectable_command_has_no_hint(self):
+        """Vor: Web-Projekt ohne package.json/server.js bzw. mit einer
+        package.json ohne Skripte. Aktion: result_info je Variante.
+        Erwartung: ``acceptance`` ist None — weder Start- noch Testbefehl
+        ist belegbar."""
+        self.write_project_env("web")
+        self.remove_web_files()
+        with self.subTest(variant="no web files"):
+            self.assertIsNone(self.result()["acceptance"])
+
+        self.write_package({"name": "proj", "scripts": {}})
+        with self.subTest(variant="package without scripts"):
+            self.assertIsNone(self.result()["acceptance"])
+
+    def test_web_project_with_only_a_test_script_reports_no_start(self):
+        """Vor: Web-Projekt, dessen package.json nur ein Testskript hat.
+        Aktion: result_info. Erwartung: ein Hinweis mit ``npm test``, aber
+        ohne Startbefehl und ohne Port/URL (kein Port belegbar)."""
+        self.write_project_env("web")
+        self.write_package({"scripts": {"test": "node --test"}})
+        (self.project / "server.js").unlink(missing_ok=True)
+
+        hint = self.result()["acceptance"]
+
+        self.assertIsInstance(hint, dict)
+        self.assertEqual("web", hint.get("kind"))
+        self.assertFalse(hint.get("start_command"))
+        self.assertEqual("npm test", hint.get("test_command"))
+        self.assertIsNone(hint.get("port"))
+        self.assertFalse(hint.get("url"))
+
+
 class ResultApiFixture(unittest.TestCase):
     """Starts the real web server on a dedicated port with isolated data."""
 

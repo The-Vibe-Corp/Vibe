@@ -98,13 +98,19 @@ use a neutral fallback naming the actual stored type.
   agents to local agents, and stores github.com repositories as
   `GITHUB_ENABLED=1` with `GITHUB_REPO=<owner/name>`. It does not commit the
   adopted changes.
+- The web template ships `templates/web/README.md` with concrete `Start`
+  (`npm start`, default port 8080 and URL `http://127.0.0.1:8080`, `PORT`
+  override) and `Tests` (`npm test`) sections (`GH-454`). `vibe new <name> web`
+  copies it with `{{NAME}}` replaced.
 
 ## Project assistant and detail view
 
 The assistant (`bin/vibe_guide.py`) walks through eight questions and writes
 `SPEC.md`. It creates a missing `AGENTS.md`, `.vibe/project.env`, and
-`README.md` without overwriting existing content. Drafts are only applied on
-an explicit action.
+`README.md` without overwriting existing content. A missing `README.md` is
+taken from the project type's template when one exists (for example the web
+template with its start/test instructions, `GH-454`); otherwise the generic
+assistant README is written. Drafts are only applied on an explicit action.
 
 The project detail view has five tabs: overview, work, output, assistant
 (labelled "Beschreibung"), and settings (`bin/web/nova-project.js`).

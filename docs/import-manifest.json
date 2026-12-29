@@ -3692,6 +3692,29 @@
    ],
    "datum": "2026-12-22",
    "grund": "GH-408 (Modellanbieter-Fuehrung, Warte-Feedback, fehlende Voraussetzungen): bin/web/nova-setup.js zeigt in den OpenCode-Zustaenden A-F eine Entscheidungshilfe zu Mindestvoraussetzung, Einsteigerweg, Kosten und lokaler Ollama-Option, bestaetigt Spaeter fortsetzen sichtbar und merkt Klicks waehrend laufender Pruefungen, nennt bei fehlenden Modellen das Minimum mit OpenCode-Verweis und listet im Abschluss offene Pflichtschritte mit Meldung und Sprungknopf. src/vibe/vibe_cli.py stellt die stabile Meldung und Erkennung fuer den fehlenden Vibe-Agenten bereit; src/vibe/vibe_web.py ordnet fehlgeschlagene Laeufe ohne Vibe-Agent dem Fehlercode vibe_agent_missing zu. bin/web/nova-project-core.js und bin/web/nova-project.js zeigen dafuer einen Dialog mit Servermeldung und direktem Knopf zur Agentenverwaltung. Dokumentation und Manifest wurden aktualisiert; Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
+  },
+  {
+   "arbeitspaket": "GH-454",
+   "dateien": [
+    "templates/web/README.md",
+    "src/vibe/vibe_guide.py",
+    "src/vibe/vibe_results.py",
+    "src/vibe/vibe_services.py",
+    "bin/web/nova-project-actions.js",
+    "bin/web/nova.css",
+    "bin/web/i18n.js",
+    "tests/unit/test_project_management.py",
+    "tests/unit/test_results.py",
+    "tests/browser/test_results_ui.py",
+    "docs/features/GH-454.md",
+    "docs/features/current/projects.md",
+    "docs/features/current/work-packages.md",
+    "docs/features/README.md",
+    "docs/handbuch.md",
+    "docs/import-manifest.json"
+   ],
+   "datum": "2026-12-29",
+   "grund": "GH-454 (Abnahme-Hinweis fuer Web-Projekte und Web-Vorlagen-README): templates/web/README.md beschreibt Start (npm start, Port 8080, PORT-Override) und Tests (npm test) und wird von vibe new sowie vom Projektassistenten fuer fehlende README.md uebernommen. src/vibe/vibe_results.py leitet ohne Ausfuehrung Start-/Testbefehl, Port (project.env, package.json, server.js-Fallback) und Vorschau-URL ab; src/vibe/vibe_services.py liefert das als acceptance in der Ergebnis-Karte. bin/web/nova-project-actions.js zeigt nach erfolgreichem Stand (done/waiting-merge oder letzter Lauf finished) den Abnahme-Bereich mit kopierbarem Startbefehl, Testbefehl und URL, ohne die vier festen data-nv-result-blocks zu aendern; bin/web/nova.css und bin/web/i18n.js ergaenzen Stile und DE/EN-Texte. Unit- und Browser-Tests decken README, Ableitung und Anzeige ab. Groesse und SHA-256 der geaenderten Programmdateien wurden aktualisiert."
   }
  ],
  "files": [
@@ -3741,9 +3764,9 @@
    "sha256": "a8d1efb25fac24a9f461d5dca2dc398b2454fcd61c1d2af49ea9c93d39df0cd3"
   },
   {
-   "bytes": 9629,
+   "bytes": 9891,
    "path": "bin/web/i18n.js",
-   "sha256": "3383b97b6b9a8c3e9435eb0d543eb24855f34ed42b964beee10027df822a126c"
+   "sha256": "7c7038ac2dc3054a0a8ef938d37e175b50d6e90135de6153bbbee5b07c4032ff"
   },
   {
    "bytes": 5568,
@@ -3821,9 +3844,9 @@
    "sha256": "e2928be4acb28fa347dd9fe5f2f3fa0614929fea7c5564ec6b3f35a813a2e908"
   },
   {
-   "bytes": 64098,
+   "bytes": 67975,
    "path": "bin/web/nova-project-actions.js",
-   "sha256": "0d2d2bd79f4203c1e689b4551ee168048bb55b4facbab6e581b3508d5835d07a"
+   "sha256": "84f3682254758070f21954c63b14ff86a9e5c5a5384d0a872ad8089024d2e845"
   },
   {
    "bytes": 21781,
@@ -3886,9 +3909,9 @@
    "sha256": "603d9078a1febabe264c9c0b8d4e0d9bfaceb9d53429312b1ca9917e93decc9b"
   },
   {
-   "bytes": 144907,
+   "bytes": 145566,
    "path": "bin/web/nova.css",
-   "sha256": "12f02ba63e9f0d10fa8f6405f0336cb331607953ffb390434253fa8d694f0552"
+   "sha256": "8dc204df18d6dccac93498cc1db132a2ab50dbb7fabddb3c66bb2249c317e0b6"
   },
   {
    "bytes": 332,
@@ -4071,9 +4094,9 @@
    "sha256": "0430876a25c62595983556496def77e69693fd1404721656f4cf69f7b1b21c10"
   },
   {
-   "bytes": 27781,
+   "bytes": 28134,
    "path": "src/vibe/vibe_guide.py",
-   "sha256": "5c4bec9aa2be646ae70bbd8bd70128d6557d02a69f5fa124265e2f2c9d730dbb"
+   "sha256": "e51961c9c4e239a33e675431ab6a6ed38507549677ba66d8716afdb1beb600ee"
   },
   {
    "bytes": 21819,
@@ -4151,9 +4174,9 @@
    "sha256": "8e4f257ceda3e17e63189930d5b181edf9db6220db630fa1c87111e0864fd361"
   },
   {
-   "bytes": 19699,
+   "bytes": 23273,
    "path": "src/vibe/vibe_results.py",
-   "sha256": "c6825eca634b9712d63ed5a4d08a1ac0ecf9106bc5c881ed6fe12b163d36edd1"
+   "sha256": "e5529f18d8fd0c0a89c6ab5921101eb331d89f2ff809b35437a0c0d49a438525"
   },
   {
    "bytes": 170303,
@@ -4181,9 +4204,9 @@
    "sha256": "45fb58527c0390d2958bc3e08fe5e72e89fa9fd3a5b90b05f88f444e7bcb8440"
   },
   {
-   "bytes": 33186,
+   "bytes": 33262,
    "path": "src/vibe/vibe_services.py",
-   "sha256": "d6dbbb702f790fe78bb9c35ef02e992deeef40be3d1fbe7e2ce38feb6f40234d"
+   "sha256": "2a65ed2ed5005e0f9b116123bc8e88f4e0eb8c8f74e9548fee69520bdebb5782"
   },
   {
    "bytes": 12117,
@@ -4381,6 +4404,11 @@
    "sha256": "250c63bccf5cacdeccce7b4dead7d31beb563001a08bd029acdb770f0ddae019"
   },
   {
+   "path": "templates/web/README.md",
+   "sha256": "7b7093123b4ec3c58b8f151cd965690c31ec6c2c3af0432aa5c2ef39869db319",
+   "bytes": 491
+  },
+  {
    "bytes": 1124,
    "path": "templates/web/index.html",
    "sha256": "c4e7a993ee00d4e9ba79961fb3396d9eede967537ab6edbccec5d2b615116611"
@@ -4417,6 +4445,6 @@
   "pyproject.toml",
   "data/verify"
  ],
- "stand": "2026-12-12",
+ "stand": "2026-12-29",
  "version": 1
 }

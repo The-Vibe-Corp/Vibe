@@ -417,6 +417,7 @@ def result_info(vibe, name, tid):
         "waiting_note": record.get("waiting_note") or "",
         "changes": vibe_results.change_summary(path, record, runtime),
         "criteria": vibe_results.parse_criteria(record.get("description") or ""),
+        "acceptance": vibe_results.acceptance_hint(path, vibe.ptype(name)),
         "summary": vibe_results.read_summary(path, record.get("id")),
         # ON-6 (GH-294): Laufzustand für die Ergebnis-Karte. Ohne Register-
         # eintrag bleiben alle Felder leer bzw. ``None``; die Demo liefert

@@ -781,5 +781,212 @@ class ResultStateAndDraftTest(ResultsCardBrowserTest):
         self.assert_clean_page()
 
 
+class WebResultAcceptanceTest(ResultsCardBrowserTest):
+    """Abnahme-Hinweis für Web-Projekte in der Ergebniskarte.
+
+    Der Hinweis steht *innerhalb* der Karte ``[data-nv-result-card]`` am
+    eigenen Hook ``[data-nv-result-acceptance]`` (kein fünfter
+    ``data-nv-result-block``) und erscheint nur bei erfolgreichem Stand:
+    Ticket ``done`` oder ``waiting-merge`` bzw. fertiger letzter Lauf.
+    Die Klasse teilt den Fixture-Server und dessen einzigen Projektordner
+    mit den übrigen Ergebniskarten-Tests; ``setUp``/``tearDown`` stellen
+    daher project.env, package.json und server.js immer auf den
+    generischen Ausgangszustand zurück.
+    """
+
+    WEB_SERVER_JS = (
+        '"use strict";\n'
+        'const requestedPort = process.env.PORT '
+        '? Number(process.env.PORT) : 8080;\n'
+        'const port = Number.isInteger(requestedPort) '
+        '&& requestedPort >= 0 && requestedPort <= 65535 '
+        '? requestedPort : 8080;\n'
+    )
+
+    def setUp(self):
+        super().setUp()
+        self.reset_generic_project()
+
+    def tearDown(self):
+        try:
+            self.reset_generic_project()
+        finally:
+            super().tearDown()
+
+    def reset_generic_project(self):
+        env_path = self.project / ".vibe" / "project.env"
+        env_path.parent.mkdir(parents=True, exist_ok=True)
+        env_path.write_text("TYPE=generic\n", encoding="utf-8")
+        for name in ("package.json", "server.js"):
+            (self.project / name).unlink(missing_ok=True)
+
+    def make_web_project(self):
+        (self.project / ".vibe" / "project.env").write_text(
+            "TYPE=web\n", encoding="utf-8")
+        (self.project / "package.json").write_text(
+            json.dumps({
+                "name": PROJECT, "private": True,
+                "scripts": {"start": "node server.js",
+                            "test": "node --test"},
+            }, indent=1) + "\n",
+            encoding="utf-8")
+        (self.project / "server.js").write_text(
+            self.WEB_SERVER_JS, encoding="utf-8")
+
+    def open_result_card(self, tid, done=False):
+        """Detail mit geladener Ergebniskarte öffnen (DE, Kosten gestubbt)."""
+        self.set_language("de")
+        self.route_costs(self.cost_packages())
+        self.open_work()
+        detail = self.open_detail(tid, done=done)
+        card = self.result_card(detail)
+        # Die Karte rendert die Blöcke erst mit den Ergebnisdaten; die
+        # Aktualisiert-Zeile im Statusblock belegt, dass sie geladen sind.
+        self.wait_until(
+            lambda: "Aktualisiert:" in card.inner_text(),
+            message="Die Ergebnisdaten der Karte wurden nicht geladen")
+        return card
+
+    def assert_four_blocks(self, card):
+        """Der Abnahme-Hinweis darf keinen fünften Ergebnis-Block bilden."""
+        names = card.locator("[data-nv-result-block]").evaluate_all(
+            "els => els.map(e => e.getAttribute('data-nv-result-block'))")
+        self.assertEqual(
+            {"status", "changes", "criteria", "cost"}, set(names),
+            "Die vier festen Ergebnis-Blöcke sind verändert: " + repr(names))
+        self.assertEqual(4, len(names),
+                         "Es gibt mehr oder weniger als vier Ergebnis-Blöcke")
+
+    def assert_acceptance_hidden(self, card):
+        """Kein sichtbarer Abnahme-Hinweis (Hook fehlt oder ist verborgen)."""
+        nodes = card.locator("[data-nv-result-acceptance]")
+        if nodes.count():
+            self.assertFalse(
+                nodes.first.is_visible(),
+                "Der Abnahme-Hinweis ist sichtbar, obwohl er verborgen "
+                "sein muss: " + nodes.first.inner_text())
+        starts = card.locator("[data-nv-result-start]")
+        if starts.count():
+            self.assertFalse(
+                starts.first.is_visible(),
+                "Der Startbefehl der Abnahme ist sichtbar, obwohl er "
+                "verborgen sein muss")
+
+    def acceptance(self, card):
+        nodes = card.locator("[data-nv-result-acceptance]")
+        self.assertEqual(
+            1, nodes.count(),
+            "In der Ergebniskarte fehlt der Abnahme-Hinweis "
+            "[data-nv-result-acceptance]")
+        nodes.first.wait_for(state="visible", timeout=20000)
+        return nodes.first
+
+    def stub_clipboard(self):
+        """ ``navigator.clipboard.writeText`` aufzeichnen statt zu kopieren."""
+        self.page.evaluate("""() => {
+          window.__nvCopied = [];
+          const stub = {
+            writeText: async (text) => { window.__nvCopied.push(String(text)); },
+            readText: async () => { throw new Error('lesen ist verboten'); }
+          };
+          Object.defineProperty(navigator, 'clipboard',
+                                {configurable: true, value: stub});
+        }""")
+
+    def test_done_web_ticket_shows_copyable_acceptance_hint(self):
+        """Vor: Web-Projekt mit package.json/server.js, erledigtes Ticket.
+
+        Erwartung: Die Karte zeigt den Abnahme-Hinweis mit Überschrift
+        „Abnahme“, kopierbarem ``npm start`` (Hook + Kopierknopf),
+        ``npm test`` und der URL mit Port 8080; der Kopierknopf kopiert
+        den Startbefehl und meldet „Befehl kopiert.“ per Toast. Die vier
+        Ergebnis-Blöcke bleiben unverändert vier.
+        """
+        self.make_web_project()
+        card = self.open_result_card("AP-DONE", done=True)
+
+        hint = self.acceptance(card)
+        text = hint.inner_text()
+        self.assertIn("Abnahme", text,
+                      "Die Überschrift 'Abnahme' fehlt: " + repr(text))
+
+        start = card.locator("[data-nv-result-start]")
+        self.assertEqual(1, start.count(),
+                         "Der Hook [data-nv-result-start] fehlt")
+        start.first.wait_for(state="visible", timeout=20000)
+        self.assertIn("npm start", start.first.inner_text())
+
+        test_node = card.locator("[data-nv-result-test]")
+        self.assertEqual(1, test_node.count(),
+                         "Der Hook [data-nv-result-test] fehlt")
+        self.assertIn("npm test", test_node.first.inner_text())
+
+        url = card.locator("[data-nv-result-url]")
+        self.assertEqual(1, url.count(),
+                         "Der Hook [data-nv-result-url] fehlt")
+        url_text = url.first.inner_text()
+        self.assertIn("8080", url_text)
+        self.assertIn("http://127.0.0.1:8080", url_text)
+        self.assert_four_blocks(card)
+
+        copy_button = card.locator('[data-nv-result-copy="start"]')
+        self.assertEqual(1, copy_button.count(),
+                         "Der Kopierknopf [data-nv-result-copy='start'] fehlt")
+        copy_button.first.wait_for(state="visible", timeout=20000)
+        self.stub_clipboard()
+        copy_button.first.click()
+        self.wait_until(
+            lambda: self.page.evaluate("() => window.__nvCopied || []")
+            == ["npm start"],
+            message="Der Kopierknopf hat nicht 'npm start' kopiert")
+        toast_node = self.page.locator(
+            ".nv-toast", has_text="Befehl kopiert.").first
+        toast_node.wait_for(state="visible", timeout=20000)
+        self.assertIn("Befehl kopiert.", toast_node.inner_text())
+        self.assert_clean_page()
+
+    def test_waiting_merge_web_ticket_shows_acceptance_hint(self):
+        """Vor: Web-Projekt, Ticket wartet auf die Freigabe.
+        Erwartung: Der Abnahme-Hinweis ist sichtbar (warte-Stand zählt als
+        Erfolg für die fachliche Prüfung), mit Start, Test und URL."""
+        self.make_web_project()
+        card = self.open_result_card("AP-WAIT")
+
+        hint = self.acceptance(card)
+        self.assertIn("Abnahme", hint.inner_text())
+        self.assertIn("npm start",
+                      card.locator("[data-nv-result-start]").first
+                      .inner_text())
+        self.assertIn("npm test",
+                      card.locator("[data-nv-result-test]").first
+                      .inner_text())
+        self.assertIn("http://127.0.0.1:8080",
+                      card.locator("[data-nv-result-url]").first
+                      .inner_text())
+        self.assert_four_blocks(card)
+        self.assert_clean_page()
+
+    def test_done_generic_ticket_does_not_show_acceptance_hint(self):
+        """Vor: generisches Projekt (kein TYPE=web, keine Web-Dateien),
+        erledigtes Ticket. Erwartung: kein sichtbarer Abnahme-Hinweis und
+        weiterhin genau die vier Ergebnis-Blöcke."""
+        card = self.open_result_card("AP-DONE", done=True)
+
+        self.assert_acceptance_hidden(card)
+        self.assert_four_blocks(card)
+        self.assert_clean_page()
+
+    def test_in_progress_web_ticket_does_not_show_acceptance_hint(self):
+        """Vor: Web-Projekt, Ticket noch in Arbeit (kein Erfolg).
+        Erwartung: kein sichtbarer Abnahme-Hinweis — der Startbefehl wird
+        erst nach erfolgreichem Stand gezeigt."""
+        self.make_web_project()
+        card = self.open_result_card("AP-PROG")
+
+        self.assert_acceptance_hidden(card)
+        self.assert_four_blocks(card)
+        self.assert_clean_page()
+
+
 if __name__ == "__main__":
     unittest.main()
