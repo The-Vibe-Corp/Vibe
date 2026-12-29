@@ -1,6 +1,43 @@
 {
  "aenderungen": [
   {
+   "arbeitspaket": "GH-460",
+   "dateien": [
+    "bin/web/nova-activity.js",
+    "bin/web/nova-agents.js",
+    "bin/web/nova-core-base.js",
+    "bin/web/nova-core-shell.js",
+    "bin/web/nova-demo.js",
+    "bin/web/nova-errors.js",
+    "bin/web/nova-home.js",
+    "bin/web/nova-models.js",
+    "bin/web/nova-output.js",
+    "bin/web/nova-project-actions.js",
+    "bin/web/nova-project-core.js",
+    "bin/web/nova-project-list.js",
+    "bin/web/nova-project-status.js",
+    "bin/web/nova-project.js",
+    "bin/web/nova-settings-base.js",
+    "bin/web/nova-settings-mcp.js",
+    "bin/web/nova-settings-teams.js",
+    "bin/web/nova-setup.js",
+    "tests/browser/test_activity_ui.py",
+    "tests/browser/test_settings_ui.py",
+    "tests/browser/test_shell_ui.py",
+    "tests/browser/test_verify_result_ui.py",
+    "tests/browser/test_verify_scripts_ui.py",
+    "tests/unit/test_ui_language_consistency.py",
+    "docs/handbuch.md",
+    "docs/features/current/ui-shell.md",
+    "docs/features/GH-460.md",
+    "docs/features/README.md",
+    "docs/import-manifest.json",
+    "docs/reviews/GH-460-review-1.md"
+   ],
+   "datum": "2026-12-29",
+   "grund": "GH-460 (Benachrichtigungsglocke von fluechtigen Erfolgs-Toasts trennen): bin/web/nova-core-base.js macht toast() standardmaessig fluechtig und speichert nur bei persist:true (store:false bleibt Veto); NV.notify ist der dauerhafte Kanal mit kind, key und vars. bin/web/nova-core-shell.js sortiert gespeicherte und Live-Eintraege nach Prioritaet (Fehler/Fehlschlag/Blockade, Frage, Warnung, bestandene Pruefung vor Info/laufend), ergaenzt NV.pulse um GET /api/verify?name= je Projekt (fehlertolerant) und zeigt abgeschlossene Pruefungen als Live-Zeilen mit stabilem Schluessel, Ausgabe-Link und Schliessen-Knopf; neue Statustexte sind in DE/EN registriert. Fehler- und Warnmeldungen in den uebrigen bin/web/*.js-Aufrufstellen nutzen den dauerhaften Kanal mit kind error/warning, Routinebestaetigungen bleiben fluechtig. Handbuch und ui-shell-Doku beschreiben die zwei Kanaele, Priorisierung und Live-Pruefzeilen; Feature-Doku GH-460.md und README-Eintrag ergaenzt. Groesse und SHA-256 der geaenderten Programmdateien aktualisiert."
+  },
+  {
    "arbeitspaket": "GH-457",
    "dateien": [
     "src/vibe/vibe_harness.py",
@@ -4310,14 +4347,14 @@
    "sha256": "0c319586c4e19691641403e96ce47b250d9572578fc1593c218977817e6cbfa8"
   },
   {
-   "bytes": 8567,
+   "bytes": 8709,
    "path": "bin/web/nova-activity.js",
-   "sha256": "25ec1850cdd7923d7d480d73a03d8f8e2430b961d6695868c28a51e07b5ce180"
+   "sha256": "ae07155943b7d5f65d84275a2ab34701616ca21f8d82289ce36f847dfb553fb9"
   },
   {
-   "bytes": 54949,
+   "bytes": 55082,
    "path": "bin/web/nova-agents.js",
-   "sha256": "b261a1c7c422ce603626aab920b1b66adea7e9dd1175f26efffb235903122532"
+   "sha256": "bb391d147597374c43aaf676545c07fe7dc458c91faadb00988117e328e8bb66"
   },
   {
    "bytes": 410,
@@ -4330,14 +4367,14 @@
    "sha256": "46f9632abb4a1c20d2b38cfc2e8b0a0cf041da6426b30d8a597f5365b6512aa9"
   },
   {
-   "bytes": 26695,
+   "bytes": 26920,
    "path": "bin/web/nova-core-base.js",
-   "sha256": "3c4a1911ffbc5fbbbc0fc2045190274f06410092ca5cbeabb63b2f2985cee141"
+   "sha256": "68c65a3c8b39b8f610ec72c795e8aade38797701dceadffb1e274a952b908c01"
   },
   {
-   "bytes": 42914,
+   "bytes": 46486,
    "path": "bin/web/nova-core-shell.js",
-   "sha256": "17fe6cc003087bbf43d413741c9824bbff537a076f599cafc8fde89f8285582a"
+   "sha256": "17685f02a4af16eabf41a05de483d0000cdcee18466512556c986fd77924b324"
   },
   {
    "bytes": 424,
@@ -4345,14 +4382,14 @@
    "sha256": "f2e2811c97466cefec7451c44cd1186eabf216b26cb03415fa208e71ff957594"
   },
   {
-   "bytes": 27974,
+   "bytes": 28074,
    "path": "bin/web/nova-demo.js",
-   "sha256": "0b69cc830d830ac955ace6e1bf68569fc9da8f17c51c817cba31e470e6194322"
+   "sha256": "36fb79fba866e6a34c0fc6ae3085c4d70c0ea36bccbde76a4914e1c7b92984c8"
   },
   {
-   "bytes": 15868,
+   "bytes": 15936,
    "path": "bin/web/nova-errors.js",
-   "sha256": "68b72cdc70966e0b11695c76f5f4f3c85fab8f062005e407038a2abc7c9caaa8"
+   "sha256": "73f3b4d793610a6d63697d04feb94a35e95a24a8302c6ae9848ab0cb46be98a3"
   },
   {
    "bytes": 46462,
@@ -4365,29 +4402,29 @@
    "sha256": "7ec393f12a62e2b70447059b912737550fa4c0122914feb1eaabd8295f958cd1"
   },
   {
-   "bytes": 22520,
+   "bytes": 22541,
    "path": "bin/web/nova-home.js",
-   "sha256": "d7d23e948c18989b7858d56be800d0b0dd72acc8d5567234c346596745ae4a98"
+   "sha256": "cacd6287050816e19842d086b53a7e0388fb80c29bee6c0ce7f1c2e25c7e58de"
   },
   {
-   "bytes": 10010,
+   "bytes": 10123,
    "path": "bin/web/nova-models.js",
-   "sha256": "a2011cd0b9a7bab2d34c6d6f6c60aa0c40780eaf77e185a960e9720f4b277a52"
+   "sha256": "28a5ffa6a52be97bbff490a484e48051b8672734dd5209fd759f3a92d7649e1a"
   },
   {
-   "bytes": 60683,
+   "bytes": 61533,
    "path": "bin/web/nova-output.js",
-   "sha256": "9e4c23453ee955a481372434325698eb486a89195415aca4f0b79ee07d2449b3"
+   "sha256": "b2aef853e775fdda51ec2067f7db49dca0c705be17323453b556c0d5e3a024cf"
   },
   {
-   "bytes": 68506,
+   "bytes": 68992,
    "path": "bin/web/nova-project-actions.js",
-   "sha256": "9c601acf3ab7cee23a03870cdcb415a87dd0983bbfa5f1b9841950da1c332d9c"
+   "sha256": "a3ff2b41224007348faf70c38707f89d7070735d7e0d1099308e16c8c259b31f"
   },
   {
-   "bytes": 22131,
+   "bytes": 22400,
    "path": "bin/web/nova-project-core.js",
-   "sha256": "763f943a5be1f26f09e04553fbbdd5d5038f63175b583b8ed4d901ef549bccfc"
+   "sha256": "2b051f4e1dc7ca7dfec40746a49b2276e98e66e1a8300aa3649ef95e309c3649"
   },
   {
    "bytes": 8709,
@@ -4395,14 +4432,14 @@
    "sha256": "854cbed9602c0c716c70ae371ff492c3793437534507c8365c17401893450f1f"
   },
   {
-   "bytes": 22148,
+   "bytes": 22252,
    "path": "bin/web/nova-project-list.js",
-   "sha256": "014967e1fa85cb0b430a0bce36aef363003ea4c672c6c0fad4d33e730a38c8ea"
+   "sha256": "13f55277215cf61634741ce31af94e3e1b30bf6dc6a4a02d7e97665e582de455"
   },
   {
-   "bytes": 43572,
+   "bytes": 43708,
    "path": "bin/web/nova-project-status.js",
-   "sha256": "ab4e537cfa0de82ba40a8ed11d202a2c1be5c4743f6c53fb36701bb135c6bbfe"
+   "sha256": "e4209fdcb30c29d0f4741747b84da83bc517e83a0ebaf6b4cfe3e1ce059a80a9"
   },
   {
    "bytes": 31472,
@@ -4410,24 +4447,24 @@
    "sha256": "53fdf136bd610518150c3106018b752f59dc7f6e8583087f71c68fbcf8fe7e23"
   },
   {
-   "bytes": 50412,
+   "bytes": 50624,
    "path": "bin/web/nova-project.js",
-   "sha256": "1f1d48b640820a14a0ddeeb673d0f8e3d29a721ea80f79f309a346925e928379"
+   "sha256": "4dab693e75906ef0d3d4470af59288dbd8835ea8c8d4a3fb0cb31df87c6c0360"
   },
   {
-   "bytes": 45232,
+   "bytes": 45274,
    "path": "bin/web/nova-settings-base.js",
-   "sha256": "1d4d226ad3390488e47a6ca8ed8ccb0b2a32d59af8dd51ed9543b1372a8c843c"
+   "sha256": "fe270cf12583712cfa848ee112212e2938c4530879ca0f3845395bae6a7079fb"
   },
   {
-   "bytes": 30512,
+   "bytes": 30657,
    "path": "bin/web/nova-settings-mcp.js",
-   "sha256": "b7411f532b152512c0adea2ba15a1e83a9378bfdd8310b4387d2c88965d940ee"
+   "sha256": "2f58e459e03d008f8926af37d5567a17483411dde53171f27dbf81d32b14c914"
   },
   {
-   "bytes": 22700,
+   "bytes": 22771,
    "path": "bin/web/nova-settings-teams.js",
-   "sha256": "4d94e004bd7a06d67fe10c7859cc0a143fc8f0a446c4743c62c5e5a9b8e172a5"
+   "sha256": "32cb1422fb590cadc6a9d7563c63e65455087c7c16b0a2c1e694e57ab11cb434"
   },
   {
    "bytes": 302,
@@ -4435,9 +4472,9 @@
    "sha256": "40320ef141e130603eec169f1dad787cdc578430472463f623fa1e2acd2ce2d0"
   },
   {
-   "bytes": 305416,
+   "bytes": 305971,
    "path": "bin/web/nova-setup.js",
-   "sha256": "a8252471437e8ba6deb7e25a0ab40a348efc373cf9df2fef1594ca1cd4c2e080"
+   "sha256": "1688e79a4e873838a6eadc9c11bd21d20b00b77da47793877ab25976d2fb87c8"
   },
   {
    "bytes": 48193,

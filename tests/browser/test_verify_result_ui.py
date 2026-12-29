@@ -10,6 +10,7 @@ Zeitstempeln und Log; ein Fehlschlag ist zusätzlich als
 
 Aufruf: python3 -m unittest tests.browser.test_verify_result_ui -v
 """
+import json
 import re
 import time
 import unittest
@@ -97,6 +98,77 @@ class VerifyResultUiTest(AP22ProjectBrowserTest):
             more.locator("summary").first.click()
         button.first.wait_for(state="visible", timeout=20000)
         button.first.click()
+
+    # ---------- Glocke: abgeschlossene Prüfläufe ----------
+
+    def _write_verify_state(self, state, mode, exit_code, run_id):
+        """Schreibt einen abgeschlossenen Verify-Zustand samt Protokoll."""
+        record = {
+            "run_id": run_id,
+            "state": state,
+            "mode": mode,
+            "command": f"echo gh460-{state}",
+            "started_at": "2026-12-29T10:00:00Z",
+            "finished_at": "2026-12-29T10:00:02Z",
+            "exit_code": exit_code,
+        }
+        (self.log_dir / f"{PROJECT}.verify.json").write_text(
+            json.dumps(record, ensure_ascii=False) + "\n", encoding="utf-8")
+        (self.log_dir / f"{PROJECT}.verify.log").write_text(
+            f"$ echo gh460-{state}\n", encoding="utf-8")
+
+    def _refresh_bell(self):
+        self.page.evaluate(
+            "async () => { if (window.NV && typeof NV.refreshBell === 'function')"
+            " await NV.refreshBell(); }")
+
+    def _open_bell(self):
+        bell = self.page.locator("[data-nv-bell]")
+        bell.wait_for(state="visible", timeout=15000)
+        bell.click()
+        panel = self.page.locator("[data-nv-bell-panel]")
+        panel.wait_for(state="visible", timeout=15000)
+        return panel
+
+    def _bell_rows(self):
+        return self.page.evaluate("""() => {
+          const panel = document.querySelector('[data-nv-bell-panel]');
+          if (!panel) return [];
+          return Array.from(panel.querySelectorAll(
+            '[data-nv-notification], [data-nv-live-item]')).map(node => ({
+              type: node.hasAttribute('data-nv-notification')
+                ? 'stored' : 'live',
+              id: node.getAttribute('data-nv-notification-id') || '',
+              key: node.getAttribute('data-nv-live-key') || '',
+              text: node.innerText || node.textContent || '',
+              hasDismiss: !!node.querySelector('[data-nv-live-dismiss]'),
+            }));
+        }""")
+
+    VERIFY_TEXT = re.compile(
+        r"(?i)(prüf|verif|check|bestanden|fehlgeschlagen|passed|failed)")
+
+    def _verify_bell_rows(self, rows, state):
+        """Findet Live-Glockenzeilen eines abgeschlossenen Prüflaufs.
+
+        Die Zeile wird über Projektname und Prüf-/Statusbezug erkannt (Text
+        oder Key), nicht über einen erfundenen DOM-Hook. Der Status muss zur
+        erwarteten Prüfungsart passen.
+        """
+        if state == "failed":
+            status = re.compile(r"(?i)(fail|fehl|error)")
+        else:
+            status = re.compile(r"(?i)(pass|bestanden|erfolg|ok)")
+        found = []
+        for row in rows:
+            if row["type"] != "live" or PROJECT not in row["text"]:
+                continue
+            key = (row["key"] or "").lower()
+            related = bool(self.VERIFY_TEXT.search(row["text"])) or any(
+                token in key for token in ("verif", "prüf", "check", "verify"))
+            if related and (status.search(row["text"]) or status.search(key)):
+                found.append(row)
+        return found
 
     # ---------- Beobachtungen an der Ergebniskarte ----------
 
@@ -341,6 +413,17 @@ class VerifyResultUiTest(AP22ProjectBrowserTest):
         self.assertEqual(
             "true", expand.get_attribute("aria-expanded"),
             "Der Ausklappknopf meldet nach dem Klick nicht den vollen Stand")
+        stored = self.page.evaluate(
+            "() => JSON.parse(localStorage.getItem('nv-notifications') || '[]')")
+        started_toasts = [
+            entry for entry in stored
+            if "prüfung gestartet" in str(entry.get("text", "")).lower()
+            or "verification started" in str(entry.get("text", "")).lower()
+        ]
+        self.assertEqual(
+            [], started_toasts,
+            "Das Routine-Toast 'Prüfung gestartet' wurde in der Glocke "
+            "gespeichert: " + repr(stored))
         self.assert_clean_page()
 
     def test_vollpruefung_shows_failed_result_highlighted_in_output(self):
@@ -389,6 +472,120 @@ class VerifyResultUiTest(AP22ProjectBrowserTest):
             "Die fehlgeschlagene Karte ist visuell nicht vom bestandenen "
             f"Zustand abgehoben: bestanden={passed_style!r} "
             f"fehlgeschlagen={failed_style!r}")
+        self.assert_clean_page()
+
+    def test_passed_verification_state_appears_as_live_bell_row(self):
+        """Vorbedingung: abgeschlossener Prüflauf ``passed`` im
+        Verify-Zustand des Projekts. Aktion: booten, Glocke aktualisieren und
+        öffnen.
+
+        Erwartung: Der bestandene Prüflauf erscheint als sichtbare
+        Live-Glockenzeile mit Projektbezug, stabilem Live-Key und
+        Schließen-Knopf; der Zähler entspricht ungelesenen gespeicherten
+        Einträgen plus sichtbaren Live-Zeilen.
+        Fehlerfall: Nur fehlgeschlagene Prüfungen oder gar keine
+        Prüfungsergebnisse erscheinen in der Glocke.
+        """
+        self._write_verify_state("passed", "quick", 0, "verify-gh460-passed")
+        self.boot()
+        self._refresh_bell()
+        panel = self._open_bell()
+        self.wait_until(
+            lambda: len(self._verify_bell_rows(
+                self._bell_rows(), "passed")) >= 1,
+            timeout=10,
+            message="Der bestandene Prüflauf erschien nicht als Live-Zeile "
+                    "in der Glocke: " + repr(self._bell_rows()))
+        rows = self._bell_rows()
+        verify_rows = self._verify_bell_rows(rows, "passed")
+        self.assertEqual(
+            1, len(verify_rows),
+            "Der bestandene Prüflauf erscheint nicht genau einmal: "
+            + repr(verify_rows))
+        row = verify_rows[0]
+        self.assertTrue(row["key"],
+                        "Die Prüfungs-Live-Zeile hat keinen stabilen Key")
+        self.assertTrue(row["hasDismiss"],
+                        "Die Prüfungs-Live-Zeile bietet keinen "
+                        "Schließen-Knopf")
+
+        stored_unread = len([
+            entry for entry in self.page.evaluate("() => NV.notifications()")
+            if not entry.get("read")])
+        live_count = len([item for item in rows if item["type"] == "live"])
+        badge = self.page.locator("span[data-nv-bell-count]")
+        self.assertEqual(1, badge.count(), "Der Glocken-Zähler fehlt")
+        counter = (int(re.search(r"\d+", badge.inner_text()).group(0))
+                   if badge.is_visible() else 0)
+        self.assertEqual(
+            stored_unread + live_count, counter,
+            "Der Glocken-Zähler entspricht nicht ungelesenen gespeicherten "
+            "Einträgen plus sichtbaren Live-Zeilen: "
+            f"Zähler={counter}, gespeichert={stored_unread}, "
+            f"live={live_count}")
+        self.assert_clean_page()
+
+    def test_failed_verification_state_is_prioritized_before_stored_info(self):
+        """Vorbedingung: abgeschlossener Prüflauf ``failed`` im
+        Verify-Zustand und ein gespeicherter gewöhnlicher Info-Eintrag.
+
+        Aktion: booten, Glocke aktualisieren und öffnen.
+        Erwartung: Die fehlgeschlagene Prüfung erscheint als Live-Zeile, die
+        vor dem gewöhnlichen Info-Eintrag steht (wichtige Hinweise
+        priorisiert), mit Key und Schließen-Knopf.
+        Fehlerfall: Die fehlgeschlagene Prüfung fehlt oder steht hinter dem
+        Info-Eintrag.
+        """
+        self._write_verify_state("failed", "full", FAILED_EXIT_CODE,
+                                 "verify-gh460-failed")
+        self.boot()
+        entries = [{
+            "id": "nv-gh460-info",
+            "text": "GH-460 gewöhnlicher Hinweis",
+            "kind": "info",
+            "ts": 1764000000000,
+            "read": False,
+        }]
+        self.page.evaluate(
+            "(entries) => window.localStorage.setItem("
+            "'nv-notifications', JSON.stringify(entries))", entries)
+        self._refresh_bell()
+        panel = self._open_bell()
+        self.wait_until(
+            lambda: len(self._verify_bell_rows(
+                self._bell_rows(), "failed")) >= 1,
+            timeout=10,
+            message="Der fehlgeschlagene Prüflauf erschien nicht als "
+                    "Live-Zeile in der Glocke: " + repr(self._bell_rows()))
+        rows = self._bell_rows()
+        verify_rows = self._verify_bell_rows(rows, "failed")
+        self.assertEqual(
+            1, len(verify_rows),
+            "Der fehlgeschlagene Prüflauf erscheint nicht genau einmal: "
+            + repr(verify_rows))
+        verify_row = verify_rows[0]
+        verify_index = rows.index(verify_row)
+        info_indexes = [
+            index for index, row in enumerate(rows)
+            if row["type"] == "stored" and row["id"] == "nv-gh460-info"]
+        self.assertEqual(
+            1, len(info_indexes),
+            "Der gespeicherte Info-Eintrag fehlt im Panel: " + repr(rows))
+        self.assertLess(
+            verify_index, info_indexes[0],
+            "Die fehlgeschlagene Prüfung steht nicht vor dem gewöhnlichen "
+            "Info-Eintrag: " + repr(rows))
+        self.assertTrue(verify_row["key"],
+                        "Die Prüfungs-Live-Zeile hat keinen stabilen Key")
+        self.assertTrue(verify_row["hasDismiss"],
+                        "Die Prüfungs-Live-Zeile bietet keinen "
+                        "Schließen-Knopf")
+        stored = self.page.evaluate(
+            "() => JSON.parse(localStorage.getItem('nv-notifications') || '[]')")
+        self.assertEqual(
+            "info", stored[0].get("kind"),
+            "Der gespeicherte kind-Wert blieb nicht erhalten: "
+            + repr(stored))
         self.assert_clean_page()
 
 

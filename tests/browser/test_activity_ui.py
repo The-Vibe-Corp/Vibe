@@ -651,15 +651,17 @@ class BellTest(AP22ActivityBrowserTest):
         }""", [PROJECT])
 
     def test_bell_counts_links_and_updates_after_answer(self):
-        """Vorbedingung: eine offene Frage und ein laufender Lauf.
+        """Vorbedingung: eine offene Frage, ein laufender Lauf und ein
+        blockiertes Paket.
 
         Erwartung: Zähler sichtbar (≥ 1); eine Live-Zeile nennt die
         Fragetext und das Projekt (F34: Frage ist kein Link mehr, sondern
         ``button[data-nv-live-question-open]``); die Lauf-Zeile bietet
         ``a.nv-bell-link`` mit nichtleerem Ziel auf ``output``; nach der
-        Antwort verlässt die Frage die Live-Zeilen (der Zähler darf durch das
-        gespeicherte Antwort-Toast nicht sinken: er bleibt vorhanden, sichtbar
-        und zeigt weiterhin ≥ 1).
+        Antwort verlässt die Frage die Live-Zeilen. Das Antwort-Toast
+        („Antwort gespeichert.“) bleibt flüchtig: es entsteht kein
+        gespeicherter Glocken-Eintrag, der Zähler zählt nur noch die
+        verbleibenden Live-Zeilen (laufender Lauf und blockiertes Paket).
         """
         self.start_run()
         self.open_activity()
@@ -736,28 +738,46 @@ class BellTest(AP22ActivityBrowserTest):
             question_row_gone, timeout=25,
             message="Der Live-Eintrag der beantworteten Frage ist nicht "
                     "verschwunden")
-        # F34: Das Antwort-Toast wird als gespeicherter Glocke-Eintrag
-        # erhalten — der Zähler sinkt nicht mehr über die Frage, die Live-
-        # Zeile ist die Verschwindens-Prüfung. Der Zähler muss aber vorhanden,
-        # sichtbar und mindestens 1 sein, solange der gespeicherte Antwort-
-        # Eintrag noch ungelesen ist (ein fehlender Zähler gälte sonst als
-        # „nicht gesunken“).
+        # Das Antwort-Toast ist eine Routine-Bestätigung und bleibt
+        # flüchtig: kein gespeicherter Eintrag, kein Zähler-Anteil. Der
+        # Zähler entspricht danach nur den verbleibenden Live-Zeilen.
+        stored = self.page.evaluate(
+            "() => JSON.parse(localStorage.getItem('nv-notifications') || '[]')")
+        self.assertEqual(
+            [], stored,
+            "Das Antwort-Toast 'Antwort gespeichert.' darf nicht in der "
+            "Glocke gespeichert werden: " + repr(stored))
         badge = self.page.locator("span[data-nv-bell-count]")
         self.assertEqual(
             1, badge.count(), "Der Glocken-Zähler fehlt nach der Antwort")
         badge = badge.first
         self.wait_until(
             lambda: badge.is_visible(), timeout=20,
-            message="Der Glocken-Zähler bleibt nach der Antwort verborgen, "
-                    "obwohl der gespeicherte Antwort-Eintrag ungelesen ist")
-        match = re.search(r"\d+", badge.inner_text() or "")
-        self.assertIsNotNone(
-            match, "Der Glocken-Zähler zeigt keine Zahl: "
-                   + repr(badge.inner_text()))
+            message="Der Glocken-Zähler bleibt nach der Antwort verborgen")
+
+        def counter_value():
+            match = re.search(r"\d+", badge.inner_text() or "")
+            return int(match.group(0)) if match else None
+
+        def expected_count():
+            return self.page.evaluate("""() => {
+              const unread = (window.NV && typeof NV.notifications === 'function'
+                ? NV.notifications() : []).filter(e => !e.read).length;
+              const live = document.querySelectorAll(
+                '[data-nv-bell-panel] [data-nv-live-item]').length;
+              return unread + live;
+            }""")
+
+        self.wait_until(
+            lambda: counter_value() == expected_count(),
+            timeout=20,
+            message="Der Glocken-Zähler zählt nach der Antwort nicht "
+                    "gespeicherte ungelesene Einträge plus sichtbare "
+                    "Live-Zeilen (gesehen: " + repr(badge.inner_text())
+                    + ")")
         self.assertGreaterEqual(
-            int(match.group(0)), 1,
-            "Der Glocken-Zähler zeigt nach der Antwort kleiner als 1, "
-            "obwohl der gespeicherte Antwort-Eintrag ungelesen ist")
+            expected_count(), 1,
+            "Nach der Antwort fehlen die verbleibenden Live-Zeilen")
         self.assert_clean_page()
 
 
@@ -852,8 +872,8 @@ class ReviewActivityParityTest(AP22ActivityBrowserTest):
         nennt das Projekt und ``a.nv-bell-link`` → ``/output``; die Frage:
         Zeile nennt die Frage und bietet ``button[data-nv-live-question-open]``
         (kein ``a.nv-bell-link``). Nach der Antwort verlässt die Frage die
-        Live-Zeilen (Zähler kann durch das gespeicherte Antwort-Toast nicht
-        sinken).
+        Live-Zeilen; das Antwort-Toast bleibt flüchtig und legt keinen
+        gespeicherten Glocken-Eintrag an.
         """
         self.boot()
         self.wait_bell_count(3)
@@ -919,8 +939,8 @@ class ReviewActivityParityTest(AP22ActivityBrowserTest):
         self.page.goto(self.base + "/#/")
         self.page.locator("main#nv-main[data-nv-view='home']").wait_for(
             state="visible", timeout=25000)
-        # F34: Die beantwortete Frage verlässt die Live-Einträge (Das Toast
-        # ersetzt sie als gespeicherter Glocke-Eintrag).
+        # Die beantwortete Frage verlässt die Live-Einträge; das Antwort-
+        # Toast ist flüchtig und ersetzt sie nicht als gespeicherter Eintrag.
         def question_row_gone():
             return self.page.locator(
                 "div.nv-bell-row.nv-bell-live").filter(

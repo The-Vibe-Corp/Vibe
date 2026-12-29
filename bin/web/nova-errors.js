@@ -243,9 +243,10 @@ function nvErrorCard(code, opts) {
     tr('Bereinigtes Protokoll kopieren'));
     copy.addEventListener('click', function () {
       Promise.resolve(nvErrorCopy(sanitized)).then(function (ok) {
-        toast(tr(ok ? 'Protokoll kopiert' : 'Kopieren fehlgeschlagen'));
+        if (ok) toast(tr('Protokoll kopiert'));
+        else NV.notify(tr('Kopieren fehlgeschlagen'), {kind: 'error'});
       }, function () {
-        toast(tr('Kopieren fehlgeschlagen'));
+        NV.notify(tr('Kopieren fehlgeschlagen'), {kind: 'error'});
       });
     });
     actions.append(copy);

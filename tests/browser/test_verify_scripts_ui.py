@@ -159,6 +159,76 @@ class VerifyScriptsUiTest(AP22ProjectBrowserTest):
         self.assertIn('VERIFY_QUICK="true"', text)
         self.assert_clean_page()
 
+    def test_save_verify_command_toast_stays_out_of_bell(self):
+        """Vorbedingung: Projektansicht, Tab Einstellungen, Prüfbereich,
+        leere Glocke. Aktion: Paketbefehl im Editor auf einen gültigen Wert
+        setzen und über ``[data-nv-action='verify-save']`` speichern.
+
+        Erwartung: Der Toast „Prüfbefehl gespeichert“/„Check command saved“
+        erscheint, aber ``localStorage['nv-notifications']`` bleibt leer, das
+        Glocken-Panel zeigt keinen gespeicherten Eintrag und der
+        Ungelesen-Zähler steigt nicht.
+        Fehlerfall: Das Routine-Toast landet als Glocken-Eintrag.
+        """
+        self.open_project()
+        self.page.evaluate(
+            "async () => { if (window.NV && typeof NV.refreshBell === 'function')"
+            " await NV.refreshBell(); }")
+
+        def bell_count():
+            return self.page.evaluate("""() => {
+              const badge = document.querySelector('span[data-nv-bell-count]');
+              if (!badge || badge.hasAttribute('hidden')) return 0;
+              const match = /\\d+/.exec(badge.textContent || '');
+              return match ? parseInt(match[0], 10) : 0;
+            }""")
+
+        def toast_text():
+            toasts = self.page.locator("#nv-toasts")
+            return (toasts.inner_text() if toasts.count() else "") or ""
+
+        before = bell_count()
+        self.open_tab("settings")
+        section = self.page.locator("[data-nv-psection='verification']")
+        section.wait_for(state="visible", timeout=20000)
+        section.locator(
+            "[data-nv-action='verify-edit'][data-nv-verify-script='package']"
+        ).click()
+        editor = self.page.locator(
+            "aside[data-nv-editview] [data-nv-verify-editor]")
+        editor.wait_for(state="visible", timeout=10000)
+        editor.fill("echo verify-save-bell-check")
+        self.page.locator("[data-nv-action='verify-save']").click()
+        self.wait_until(
+            lambda: any(
+                needle in toast_text().lower()
+                for needle in ("prüfbefehl gespeichert", "check command saved")),
+            timeout=20,
+            message="Nach dem Speichern erscheint kein Bestätigungs-Toast: "
+                    + repr(toast_text()))
+        self.page.evaluate(
+            "async () => { if (window.NV && typeof NV.refreshBell === 'function')"
+            " await NV.refreshBell(); }")
+
+        stored = self.page.evaluate(
+            "() => JSON.parse(localStorage.getItem('nv-notifications') || '[]')")
+        self.assertEqual(
+            [], stored,
+            "Das Routine-Toast 'Prüfbefehl gespeichert' wurde in der Glocke "
+            "gespeichert: " + repr(stored))
+        self.assertEqual(
+            before, bell_count(),
+            "Das Routine-Toast 'Prüfbefehl gespeichert' erhöhte den "
+            "Glocken-Zähler")
+        self.page.locator("[data-nv-bell]").click()
+        panel = self.page.locator("[data-nv-bell-panel]")
+        panel.wait_for(state="visible", timeout=15000)
+        self.assertEqual(
+            0, panel.locator("[data-nv-notification]").count(),
+            "Das Routine-Toast 'Prüfbefehl gespeichert' erschien als "
+            "gespeicherter Glocken-Eintrag")
+        self.assert_clean_page()
+
     def test_existing_valid_verify_tests_is_shown_as_valid(self):
         """Vorbedingung: VERIFY_TESTS (und VERIFY_PACKAGE) bereits gültig in
         project.env. Erwartung: Zeile zeigt Wert und Status gültig, keine

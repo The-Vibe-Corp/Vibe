@@ -78,11 +78,17 @@ NV.views.project = async function project(context, token) {
           String(result.message || failure.message || ''));
         return;
       }
+      if (result && result.ok === false) {
+        NV.notify(bt(result.message) || failure.message || tr('Aktion fehlgeschlagen'),
+          {kind: 'error'});
+        return;
+      }
       toast(bt(result && result.message) || tr('Gestartet'));
       NV.render();
     }).catch(function (error) {
       if (NV.stale(token)) return;
-      toast(tr('Aktion fehlgeschlagen: ') + String(error && error.message || error));
+      NV.notify(tr('Aktion fehlgeschlagen: ')
+        + String(error && error.message || error), {kind: 'error'});
       NV.render();
     });
   }, 'nv-primary');

@@ -92,7 +92,8 @@ function render(options) {
       if (token === RENDER_TOKEN) enhanceView(main);
     }).catch(function (error) {
       if (token !== RENDER_TOKEN) return;
-      toast(tr('Ansicht konnte nicht geladen werden: ') + String(error && error.message || error));
+      NV.notify(tr('Ansicht konnte nicht geladen werden: ')
+        + String(error && error.message || error), {kind: 'error'});
     });
   });
 }
@@ -116,6 +117,8 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Animation': 'Animations',
       'Meldungen': 'Notifications',
       'Meldungen anzeigen': 'Show notifications',
+      'Prüfung bestanden': 'Check passed',
+      'Prüfung fehlgeschlagen': 'Check failed',
       'Keine Sandbox': 'No sandbox'},
     de: {'Agenten & Teams': 'Agenten & Teams',
       'Keine Sandbox aktiv – Agenten ohne Schreibgrenze': 'Keine Sandbox aktiv – Agenten ohne Schreibgrenze',
@@ -127,6 +130,8 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Animation': 'Animation',
       'Meldungen': 'Meldungen',
       'Meldungen anzeigen': 'Meldungen anzeigen',
+      'Prüfung bestanden': 'Prüfung bestanden',
+      'Prüfung fehlgeschlagen': 'Prüfung fehlgeschlagen',
       'Keine Sandbox': 'Keine Sandbox'}
   });
 }
@@ -359,7 +364,9 @@ function initChrome() {
   }
   window.addEventListener('unhandledrejection', function (event) {
     if (event && event.preventDefault) event.preventDefault();
-    toast(tr('Aktion fehlgeschlagen: ') + String(event && event.reason && event.reason.message || event && event.reason || ''));
+    NV.notify(tr('Aktion fehlgeschlagen: ')
+      + String(event && event.reason && event.reason.message
+        || event && event.reason || ''), {kind: 'error'});
   });
   // Die Schublade sofort mit Kopf, Erklärung und Aktion füllen; die Live-
   // Quellen kommen anschließend asynchron über refreshBell().
@@ -420,10 +427,12 @@ async function doLogin(input) {
       refreshBell();
       NV.refreshSandboxWarning();
     } else {
-      toast(bt(result.message) || tr('Anmeldung fehlgeschlagen.'));
+      NV.notify(bt(result.message) || tr('Anmeldung fehlgeschlagen.'),
+        {kind: 'error'});
     }
   } catch (error) {
-    toast(tr('Anmeldung fehlgeschlagen: ') + String(error && error.message || error));
+    NV.notify(tr('Anmeldung fehlgeschlagen: ')
+      + String(error && error.message || error), {kind: 'error'});
   }
 }
 NV.logout = function () {
@@ -476,14 +485,39 @@ NV.pulse = async function pulse() {
       }
     });
   });
+  /* GH-460: Abgeschlossene manuelle Prüfläufe als Live-Hinweise einsammeln;
+     ein fehlgeschlagener Prüfabruf darf die übrigen Quellen nicht verdecken. */
+  var verifies = await Promise.all(rows.map(function (row) {
+    var name = String((row && row.name) || '');
+    if (!name) return Promise.resolve(null);
+    return api('/api/verify?name=' + encodeURIComponent(name))
+      .then(function (data) {
+        if (!data || data.ok === false || !data.verify) return null;
+        var verify = data.verify;
+        var state = String(verify.state || '');
+        if (state !== 'passed' && state !== 'failed') return null;
+        return {
+          name: name,
+          state: state,
+          mode: String(verify.mode || ''),
+          started_at: verify.started_at ? String(verify.started_at) : '',
+          finished_at: verify.finished_at ? String(verify.finished_at) : '',
+          exit_code: typeof verify.exit_code === 'number' ? verify.exit_code : null
+        };
+      })
+      .catch(function () { return null; });
+  }));
+  var verifications = verifies.filter(function (item) { return !!item; });
   return {questions: (questions && questions.questions) || [], projects: rows,
-    running: running, failed: failed, blocked: blocked};
+    running: running, failed: failed, blocked: blocked,
+    verifications: verifications};
 };
 
 /* ---------- Glocke: gespeicherte Einträge + ausblendbare Live-Einträge ---------- */
 
 var LIVE_KEY = 'nv-dismissed-live';
-window.lastPulse = {questions: [], blocked: [], failed: [], running: []};
+window.lastPulse = {questions: [], blocked: [], failed: [], running: [],
+  verifications: []};
 
 function readDismissedLive() {
   var data = readSessionJSON(LIVE_KEY, []);
@@ -499,13 +533,13 @@ function liveRows(pulseData) {
   ((p && p.questions) || []).forEach(function (question) {
     var id = String((question && question.id) || '');
     if (!id) return;
-    rows.push({key: 'question:' + id,
+    rows.push({key: 'question:' + id, kind: 'question',
       text: tr('Frage') + ': ' + String(question.text || ''),
       sub: String(question.project || ''), question: question, href: ''});
   });
   ((p && p.blocked) || []).forEach(function (item) {
     var id = String((item && (item.id || item.title)) || '');
-    rows.push({key: 'blocked:' + id,
+    rows.push({key: 'blocked:' + id, kind: 'blocked',
       text: tr('Blockiert') + ': ' + id, sub: String((item && item.project) || ''),
       href: '#/project/' + encodeURIComponent(String((item && item.project) || '')) + '/work'});
   });
@@ -515,7 +549,7 @@ function liveRows(pulseData) {
     var cls = String(run.error_class || '');
     if (cls && typeof NV.errorText === 'function' && NV.ERROR_HELP[cls]) {
       var vars = NV.errorVars(cls, run);
-      rows.push({key: 'failed:' + name,
+      rows.push({key: 'failed:' + name, kind: 'failed',
         text: NV.errorText(cls, vars),
         sub: String(run.run_id || ''),
         raw: String(run.log_tail || run.note || ''),
@@ -524,18 +558,47 @@ function liveRows(pulseData) {
         errorClass: cls});
       return;
     }
-    rows.push({key: 'failed:' + name,
+    rows.push({key: 'failed:' + name, kind: 'failed',
       text: tr('Lauf fehlgeschlagen') + ': ' + name,
       sub: String(run.run_id || ''),
       href: '#/project/' + encodeURIComponent(name) + '/output'});
   });
+  ((p && p.verifications) || []).forEach(function (item) {
+    var name = String((item && item.name) || '');
+    var state = String((item && item.state) || '');
+    if (!name || (state !== 'passed' && state !== 'failed')) return;
+    var failed = state === 'failed';
+    var stamp = String((item && item.started_at) || '') + ':'
+      + String((item && item.finished_at) || '');
+    rows.push({
+      key: 'verify:' + name + ':' + state + ':'
+        + String((item && item.mode) || '') + ':' + stamp,
+      kind: failed ? 'failed' : 'passed',
+      text: (failed ? tr('Prüfung fehlgeschlagen') : tr('Prüfung bestanden'))
+        + ': ' + name,
+      sub: String((item && item.mode) || ''),
+      href: '#/project/' + encodeURIComponent(name) + '/output'
+    });
+  });
   ((p && p.running) || []).forEach(function (item) {
     var name = String((item && item.name) || '');
-    rows.push({key: 'running:' + name,
+    rows.push({key: 'running:' + name, kind: 'running',
       text: tr('Lauf läuft') + ': ' + name, sub: '',
       href: '#/project/' + encodeURIComponent(name) + '/output'});
   });
   return rows;
+}
+
+/* GH-460: Fehler, Blockaden, Rückfragen und Warnungen stehen vor
+   gewöhnlichen Info-Meldungen; die gespeicherten kind-Werte bleiben gleich. */
+function bellPriority(kind) {
+  var value = String(kind || 'info').toLowerCase();
+  if (value === 'error' || value === 'failed' || value === 'blocked'
+      || value === 'critical') return 0;
+  if (value === 'question') return 1;
+  if (value === 'warning') return 2;
+  if (value === 'passed' || value === 'success') return 3;
+  return 9;
 }
 
 function renderBell(pulseData) {
@@ -563,30 +626,45 @@ function renderBell(pulseData) {
   var clear = el('button', {class: 'nv-btn nv-ghost nv-bell-clear', type: 'button',
     'data-nv-bell-clear': ''}, tr('Alle als gelesen'));
   var list = el('div', {class: 'nv-bell-list'});
-  stored.forEach(function (entry) {
-    /* GH-412: Gespeicherte i18n-Einträge rendern in der aktuellen Sprache;
-       Einträge ohne Schlüssel (Altbestand, Freitext) bleiben unverändert. */
-    var main = el('div', {class: 'nv-bell-row-main'},
-      el('span', {class: 'nv-bell-text'},
-        entry.key ? tr(entry.key, entry.vars) : entry.text));
-    if (entry.kind === 'question') {
-      main.append(el('button', {class: 'nv-bell-link', type: 'button',
-        'data-nv-notification-open': '', on: {click: function () {
-          NV.questions.openInbox();
-        }}}, tr('Öffnen')));
-    } else if (entry.href) {
-      main.append(el('a', {class: 'nv-bell-link', href: entry.href}, tr('Öffnen')));
-    }
-    list.append(el('div', {class: 'nv-bell-row', 'data-nv-notification': '',
-      'data-nv-notification-id': entry.id}, main,
-      el('button', {class: 'nv-bell-dismiss', type: 'button',
-        'data-nv-notification-dismiss': '', 'aria-label': tr('Eintrag schließen'),
-        title: tr('Eintrag schließen'), on: {click: function (event) {
-          event.stopPropagation();
-          NV.dismissNotification(entry.id);
-        }}}, '×')));
+  var items = [];
+  stored.forEach(function (entry, index) {
+    items.push({type: 'stored', priority: bellPriority(entry.kind),
+      order: index, entry: entry});
   });
-  live.forEach(function (row) {
+  live.forEach(function (row, index) {
+    items.push({type: 'live', priority: bellPriority(row.kind),
+      order: stored.length + index, row: row});
+  });
+  items.sort(function (left, right) {
+    return left.priority - right.priority || left.order - right.order;
+  });
+  items.forEach(function (item) {
+    if (item.type === 'stored') {
+      var entry = item.entry;
+      /* GH-412: Gespeicherte i18n-Einträge rendern in der aktuellen Sprache;
+         Einträge ohne Schlüssel (Altbestand, Freitext) bleiben unverändert. */
+      var storedMain = el('div', {class: 'nv-bell-row-main'},
+        el('span', {class: 'nv-bell-text'},
+          entry.key ? tr(entry.key, entry.vars) : entry.text));
+      if (entry.kind === 'question') {
+        storedMain.append(el('button', {class: 'nv-bell-link', type: 'button',
+          'data-nv-notification-open': '', on: {click: function () {
+            NV.questions.openInbox();
+          }}}, tr('Öffnen')));
+      } else if (entry.href) {
+        storedMain.append(el('a', {class: 'nv-bell-link', href: entry.href}, tr('Öffnen')));
+      }
+      list.append(el('div', {class: 'nv-bell-row', 'data-nv-notification': '',
+        'data-nv-notification-id': entry.id}, storedMain,
+        el('button', {class: 'nv-bell-dismiss', type: 'button',
+          'data-nv-notification-dismiss': '', 'aria-label': tr('Eintrag schließen'),
+          title: tr('Eintrag schließen'), on: {click: function (event) {
+            event.stopPropagation();
+            NV.dismissNotification(entry.id);
+          }}}, '×')));
+      return;
+    }
+    var row = item.row;
     var main = el('div', {class: 'nv-bell-row-main'},
       el('span', {class: 'nv-bell-text'}, String(row.text)));
     if (row.sub) main.append(el('small', {class: 'nv-bell-sub'}, String(row.sub)));
@@ -627,7 +705,8 @@ async function refreshBell() {
     renderBell(await NV.pulse());
   } catch (error) {
     if (error && error.status === 403) showLogin();
-    renderBell({questions: NV.questions.list(), blocked: [], failed: [], running: []});
+    renderBell({questions: NV.questions.list(), blocked: [], failed: [],
+      running: [], verifications: []});
   }
 }
 NV.refreshBell = refreshBell;
@@ -722,7 +801,8 @@ async function loadQuestions() {
     renderBell({questions: list,
       blocked: (lastPulse && lastPulse.blocked) || [],
       failed: (lastPulse && lastPulse.failed) || [],
-      running: (lastPulse && lastPulse.running) || []});
+      running: (lastPulse && lastPulse.running) || [],
+      verifications: (lastPulse && lastPulse.verifications) || []});
     additions.forEach(function (question) {
       NV.notify(tr('Neue Rückfrage') + ': ' + String(question.text || ''),
         {kind: 'question'});
@@ -753,7 +833,8 @@ NV.questions = {
     renderBell({questions: questionsState.list,
       blocked: (lastPulse && lastPulse.blocked) || [],
       failed: (lastPulse && lastPulse.failed) || [],
-      running: (lastPulse && lastPulse.running) || []});
+      running: (lastPulse && lastPulse.running) || [],
+      verifications: (lastPulse && lastPulse.verifications) || []});
     loadQuestions();
   },
   openInbox: function () {

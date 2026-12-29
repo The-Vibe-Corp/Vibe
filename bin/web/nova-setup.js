@@ -1525,7 +1525,7 @@ NV.views.setup = function setup(context, token) {
         && String(opencode.state || '') === 'D';
     } catch (error) {
       if (!NV.stale(token) && !(error && error.status === 403)) {
-        toast(tr('Die Aktion ist fehlgeschlagen.'));
+        NV.notify(tr('Die Aktion ist fehlgeschlagen.'), {kind: 'error'});
       }
     } finally {
       guideBusy = false;
@@ -1564,7 +1564,8 @@ NV.views.setup = function setup(context, token) {
       var answer = await api('/api/guides', {guide: id, action: action});
       if (NV.stale(token)) return;
       if (!answer || answer.ok === false) {
-        toast(nvSetupErrorMessage(answer, null, NV_GUIDE_ERRORS, {}));
+        NV.notify(nvSetupErrorMessage(answer, null, NV_GUIDE_ERRORS, {}),
+          {kind: 'error'});
       } else {
         guideRemaining[id] = '';
         if (action === 'wait') {
@@ -1574,7 +1575,8 @@ NV.views.setup = function setup(context, token) {
       }
     } catch (error) {
       if (!NV.stale(token) && !(error && error.status === 403)) {
-        toast(nvSetupErrorMessage(null, error, NV_GUIDE_ERRORS, {}));
+        NV.notify(nvSetupErrorMessage(null, error, NV_GUIDE_ERRORS, {}),
+          {kind: 'error'});
       }
     } finally {
       guideBusy = false;
@@ -3036,7 +3038,7 @@ NV.views.setup = function setup(context, token) {
           opencode = answer.state;
         }
         if (selected === 'opencode') renderOpenCodePanel();
-        toast(opencodeFeedback.message);
+        NV.notify(opencodeFeedback.message, {kind: 'error'});
         return null;
       }
       if (answer.state && typeof answer.state === 'object') {
@@ -3060,7 +3062,7 @@ NV.views.setup = function setup(context, token) {
         message: tr('Die Aktion ist fehlgeschlagen: {{message}}',
           {message: String(error && error.message || error)})};
       if (selected === 'opencode') renderOpenCodePanel();
-      toast(opencodeFeedback.message);
+      NV.notify(opencodeFeedback.message, {kind: 'error'});
       return null;
     } finally {
       opencodeBusy = false;
@@ -3102,18 +3104,18 @@ NV.views.setup = function setup(context, token) {
 
   async function addOpenCodeKey(input) {
     if (!opencode || !opencode.vault || !opencode.vault.available) {
-      toast(tr('Kein Tresorschlüssel verfügbar.'));
+      NV.notify(tr('Kein Tresorschlüssel verfügbar.'), {kind: 'warning'});
       return;
     }
     var provider = openCodeChosenProvider();
     var secret = input && typeof input.value === 'string' && input.value
       ? input.value : keyDraft;
     if (!provider) {
-      toast(tr('Unbekannter Anbieter.'));
+      NV.notify(tr('Unbekannter Anbieter.'), {kind: 'warning'});
       return;
     }
     if (!secret) {
-      toast(tr('Der API-Schlüssel darf nicht leer sein.'));
+      NV.notify(tr('Der API-Schlüssel darf nicht leer sein.'), {kind: 'warning'});
       return;
     }
     var answer = await openCodePost({action: 'add_key', provider: provider,
@@ -3128,7 +3130,8 @@ NV.views.setup = function setup(context, token) {
     opencodeFeedback = {kind: 'key', message: tr('Schlüssel gespeichert.'),
       warning: syncWarning};
     if (selected === 'opencode') renderOpenCodePanel();
-    toast(syncWarning || tr('Schlüssel gespeichert.'));
+    if (syncWarning) NV.notify(syncWarning, {kind: 'warning'});
+    else toast(tr('Schlüssel gespeichert.'));
     if (answer.refresh) openCodeRefreshAfterWrite();
     keyCheckAttempted = '__direct__';
     requestKeyCheck();
@@ -3153,7 +3156,8 @@ NV.views.setup = function setup(context, token) {
     opencodeFeedback = {kind: 'key', message: tr('Schlüssel ausgewählt.'),
       warning: syncWarning};
     if (selected === 'opencode') renderOpenCodePanel();
-    toast(syncWarning || tr('Schlüssel ausgewählt.'));
+    if (syncWarning) NV.notify(syncWarning, {kind: 'warning'});
+    else toast(tr('Schlüssel ausgewählt.'));
     if (answer.refresh) openCodeRefreshAfterWrite();
     keyCheckAttempted = '__direct__';
     requestKeyCheck();
@@ -3352,7 +3356,7 @@ NV.views.setup = function setup(context, token) {
       prompt: promptInput ? String(promptInput.value) : vibeAgentDraft.prompt
     };
     if (!body.model) {
-      toast(tr('Bitte zuerst ein Modell wählen.'));
+      NV.notify(tr('Bitte zuerst ein Modell wählen.'), {kind: 'warning'});
       return;
     }
     vibeAgentBusy = true;
@@ -3362,7 +3366,8 @@ NV.views.setup = function setup(context, token) {
       if (!answer || answer.ok === false) {
         var message = answer && answer.error && answer.error.message
           ? String(answer.error.message) : '';
-        toast(message || tr('Der Vibe-Agent konnte nicht angelegt werden.'));
+        NV.notify(message || tr('Der Vibe-Agent konnte nicht angelegt werden.'),
+          {kind: 'error'});
         return;
       }
       vibeAgentDraft.name = String(answer.name || body.name);
@@ -3376,7 +3381,8 @@ NV.views.setup = function setup(context, token) {
       await syncOnce();
     } catch (error) {
       if (NV.stale(token) || (error && error.status === 403)) return;
-      toast(tr('Der Vibe-Agent konnte nicht angelegt werden.'));
+      NV.notify(tr('Der Vibe-Agent konnte nicht angelegt werden.'),
+        {kind: 'error'});
     } finally {
       vibeAgentBusy = false;
       if (!NV.stale(token) && selected === 'vibe_agent') renderVibeAgentPanel();
@@ -3709,12 +3715,13 @@ NV.views.setup = function setup(context, token) {
         project.sandbox = merged;
       }
       if (answer && answer.ok === false) {
-        toast(bt(answer.message) || tr('Die Aktion ist fehlgeschlagen.'));
+        NV.notify(bt(answer.message) || tr('Die Aktion ist fehlgeschlagen.'),
+          {kind: 'error'});
       }
     } catch (error) {
       if (NV.stale(token) || (error && error.status === 403)) return;
-      toast(tr('Die Aktion ist fehlgeschlagen: {{message}}',
-        {message: String(error && error.message || error)}));
+      NV.notify(tr('Die Aktion ist fehlgeschlagen: {{message}}',
+        {message: String(error && error.message || error)}), {kind: 'error'});
     } finally {
       securityBusy = false;
       if (!NV.stale(token) && selected === 'security') {
@@ -3769,13 +3776,13 @@ NV.views.setup = function setup(context, token) {
         await refreshSecurityView();
       }
       if (answer && answer.message && answer.ok === false) {
-        toast(bt(answer.message));
+        NV.notify(bt(answer.message), {kind: 'error'});
       }
     } catch (error) {
       if (NV.stale(token) || (error && error.status === 403)) return;
       await refreshSecurityView();
-      toast(tr('Die Aktion ist fehlgeschlagen: {{message}}',
-        {message: String(error && error.message || error)}));
+      NV.notify(tr('Die Aktion ist fehlgeschlagen: {{message}}',
+        {message: String(error && error.message || error)}), {kind: 'error'});
     } finally {
       securityBusy = false;
       if (!NV.stale(token) && selected === 'security') renderSecurityPanel();
@@ -3800,8 +3807,8 @@ NV.views.setup = function setup(context, token) {
       NV.applySandboxWarning(security);
     } catch (error) {
       if (NV.stale(token) || (error && error.status === 403)) return;
-      toast(tr('Die Aktion ist fehlgeschlagen: {{message}}',
-        {message: String(error && error.message || error)}));
+      NV.notify(tr('Die Aktion ist fehlgeschlagen: {{message}}',
+        {message: String(error && error.message || error)}), {kind: 'error'});
     } finally {
       securityBusy = false;
       if (!NV.stale(token) && selected === 'security') renderSecurityPanel();
@@ -5265,7 +5272,10 @@ NV.views.setup = function setup(context, token) {
         var fallback = await api('/api/setup');
         if (!NV.stale(token)) renderData(fallback);
       } catch (ignored) {
-        if (!NV.stale(token)) toast(tr('Einrichtung konnte nicht geladen werden.'));
+        if (!NV.stale(token)) {
+          NV.notify(tr('Einrichtung konnte nicht geladen werden.'),
+            {kind: 'error'});
+        }
       }
     } finally {
       loading = false;

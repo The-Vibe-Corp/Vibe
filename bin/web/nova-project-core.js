@@ -23,7 +23,7 @@ function nvpShowError(box, message) {
   box.textContent = text;
   if (text) box.removeAttribute('hidden');
   else box.setAttribute('hidden', '');
-  if (text) toast(bt(text));
+  if (text) NV.notify(bt(text), {kind: 'error'});
 }
 
 function nvpButton(label, hook, handler, extraClass) {
@@ -443,11 +443,17 @@ function nvpSetResumeBusy(busy) {
 function nvpPost(name, path, body, successKey, token) {
   return api(path, Object.assign({name: name}, body || {})).then(function (result) {
     if (NV.stale(token)) return result;
+    if (result && result.ok === false) {
+      NV.notify(bt(result.message) || tr('Aktion fehlgeschlagen'),
+        {kind: 'error'});
+      return result;
+    }
     var message = bt(result && result.message) || tr(successKey);
     toast(message);
     return result;
   }).catch(function (error) {
-    toast(tr('Aktion fehlgeschlagen: ') + String(error && error.message || error));
+    NV.notify(tr('Aktion fehlgeschlagen: ')
+      + String(error && error.message || error), {kind: 'error'});
     return null;
   });
 }
@@ -475,7 +481,8 @@ function nvpOpenSandboxErrorDialog(name, token, message) {
       disable.disabled = false;
       if (NV.stale(token)) { closeDialog(); return; }
       if (result && result.ok === false) {
-        toast(bt(result && result.message) || tr('Aktion fehlgeschlagen'));
+        NV.notify(bt(result && result.message) || tr('Aktion fehlgeschlagen'),
+          {kind: 'error'});
         return;
       }
       closeDialog();
@@ -484,7 +491,8 @@ function nvpOpenSandboxErrorDialog(name, token, message) {
     }).catch(function (error) {
       disable.disabled = false;
       if (NV.stale(token)) return;
-      toast(tr('Aktion fehlgeschlagen: ') + String(error && error.message || error));
+      NV.notify(tr('Aktion fehlgeschlagen: ')
+        + String(error && error.message || error), {kind: 'error'});
     });
   });
   cancel.addEventListener('click', closeDialog);

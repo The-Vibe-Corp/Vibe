@@ -249,12 +249,17 @@ function nvpAssistantPanel(name, token, guide) {
           var result = await api('/api/guide', Object.assign(
             {name: name, action: 'save', answers: answers}));
           if (NV.stale(token)) return;
-          if (result && result.ok === false) { toast(bt(result.message)); return; }
+          if (result && result.ok === false) {
+            NV.notify(bt(result.message) || tr('Speichern fehlgeschlagen'),
+              {kind: 'error'});
+            return;
+          }
           toast(tr('Antwort gespeichert'));
           statusById[id] = answers[id].trim() ? 'gefüllt' : 'offen';
           setTx(progress, progressText(filledCount()));
         } catch (e) {
-          toast(tr('Speichern fehlgeschlagen: ') + String(e && e.message || e));
+          NV.notify(tr('Speichern fehlgeschlagen: ') + String(e && e.message || e),
+            {kind: 'error'});
         }
       }}}, tr('Antwort speichern')));
     stepBox.append(el('div', {class: 'nv-row nv-guide-actions'}, buttons));

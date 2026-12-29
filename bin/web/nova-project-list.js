@@ -37,7 +37,8 @@ function nvpSaveTicketTeam(name, token, row, id, value) {
     .then(function (result) {
       if (NV.stale(token)) return;
       if (!result || result.ok === false) {
-        toast(bt(result && result.message) || tr('Speichern fehlgeschlagen'));
+        NV.notify(bt(result && result.message) || tr('Speichern fehlgeschlagen'),
+          {kind: 'error'});
         return;
       }
       row.team = value;
@@ -45,8 +46,8 @@ function nvpSaveTicketTeam(name, token, row, id, value) {
     })
     .catch(function (error) {
       if (NV.stale(token)) return;
-      toast(tr('Speichern fehlgeschlagen: ')
-        + String(error && error.message || error));
+      NV.notify(tr('Speichern fehlgeschlagen: ')
+        + String(error && error.message || error), {kind: 'error'});
     });
 }
 
@@ -442,7 +443,8 @@ function nvpPersistOrder(name, token, root, rollback) {
       if (NV.stale(token)) return;
       if (result && result.ok === false) {
         if (rollback) rollback();
-        toast(bt(result.message) || tr('Speichern fehlgeschlagen'));
+        NV.notify(bt(result.message) || tr('Speichern fehlgeschlagen'),
+          {kind: 'error'});
         return;
       }
       toast(tr('Reihenfolge gespeichert'));
@@ -453,8 +455,8 @@ function nvpPersistOrder(name, token, root, rollback) {
     }).catch(function (error) {
       if (NV.stale(token)) return;
       if (rollback) rollback();
-      toast(tr('Speichern fehlgeschlagen: ')
-        + String(error && error.message || error));
+      NV.notify(tr('Speichern fehlgeschlagen: ')
+        + String(error && error.message || error), {kind: 'error'});
     });
 }
 

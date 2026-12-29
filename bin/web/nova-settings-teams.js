@@ -39,7 +39,7 @@ function nvTeamError(box, message) {
   box.textContent = text;
   if (text) {
     box.removeAttribute('hidden');
-    toast(bt(text));
+    NV.notify(bt(text), {kind: 'error'});
   } else {
     box.setAttribute('hidden', '');
   }
@@ -173,7 +173,8 @@ function nvTeamsView(host, token) {
   function applyAnswer(answer, successKey) {
     if (!answer) return false;
     if (answer.ok === false) {
-      toast(nvTeamBackend(answer.message) || tr('Aktion fehlgeschlagen'));
+      NV.notify(nvTeamBackend(answer.message) || tr('Aktion fehlgeschlagen'),
+        {kind: 'error'});
       return false;
     }
     data = answer;
@@ -299,8 +300,8 @@ function nvTeamsView(host, token) {
           if (NV.stale(token)) return;
           applyAnswer(answer, 'Team gelöscht');
         } catch (failure) {
-          toast(tr('Löschen fehlgeschlagen: ')
-            + String(failure && failure.message || failure));
+          NV.notify(tr('Löschen fehlgeschlagen: ')
+            + String(failure && failure.message || failure), {kind: 'error'});
         }
       }});
   }

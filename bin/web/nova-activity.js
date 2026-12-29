@@ -86,11 +86,16 @@ NV.views.activity = function activity(context, token) {
         try {
           var result = await api('/api/stop', {name: name});
           if (NV.stale(token)) return;
-          toast(bt(result && result.message)
-            || (result && result.ok ? tr('Lauf gestoppt.') : tr('Stoppen fehlgeschlagen.')));
+          if (result && result.ok) {
+            toast(bt(result.message) || tr('Lauf gestoppt.'));
+          } else {
+            NV.notify(bt(result && result.message)
+              || tr('Stoppen fehlgeschlagen.'), {kind: 'error'});
+          }
           if (!NV.stale(token)) NV.render();
         } catch (error) {
-          toast(tr('Stoppen fehlgeschlagen: ') + String(error && error.message || error));
+          NV.notify(tr('Stoppen fehlgeschlagen: ')
+            + String(error && error.message || error), {kind: 'error'});
         }
       });
       list.append(el('div', {class: 'nv-run-row', 'data-nv-run': name},

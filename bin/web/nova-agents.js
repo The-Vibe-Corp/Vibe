@@ -51,7 +51,7 @@ function nvAgentErrorBox() {
 function nvAgentError(box, message) {
   var text = message == null ? '' : String(message);
   box.textContent = bt(text);
-  if (text) { box.removeAttribute('hidden'); toast(bt(text)); }
+  if (text) { box.removeAttribute('hidden'); NV.notify(bt(text), {kind: 'error'}); }
   else box.setAttribute('hidden', '');
 }
 
@@ -451,11 +451,16 @@ function nvAgentList(data, token, wanted, host) {
           try {
             var result = await api('/api/agent', {
               action: 'delete', scope: scope, name: name});
-            if (!result.ok) { toast(bt(result.message) || tr('Löschen fehlgeschlagen.')); return; }
+            if (!result.ok) {
+              NV.notify(bt(result.message) || tr('Löschen fehlgeschlagen.'),
+                {kind: 'error'});
+              return;
+            }
             toast(bt(result.message) || tr('Agent gelöscht'));
             if (!NV.stale(token)) { NV.render(); }
           } catch (error) {
-            toast(tr('Löschen fehlgeschlagen: ') + String(error && error.message || error));
+            NV.notify(tr('Löschen fehlgeschlagen: ')
+              + String(error && error.message || error), {kind: 'error'});
           }
         }}}, tr('Ja, löschen')));
     var pinned = isPinned(row);

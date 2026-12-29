@@ -90,7 +90,7 @@ function nvModelsView(host, token) {
           if (errors.length && failure.indexOf(errors[0]) < 0) {
             failure += ' — ' + errors.join(' · ');
           }
-          toast(failure);
+          NV.notify(failure, {kind: 'error'});
           return;
         }
         data = answer.models != null ? answer : data;
@@ -106,10 +106,11 @@ function nvModelsView(host, token) {
         if (errors.length && summary.indexOf(errors[0]) < 0) {
           summary += ' — ' + errors.join(' · ');
         }
-        toast(summary);
+        if (errors.length) NV.notify(summary, {kind: 'warning'});
+        else toast(summary);
       } catch (failure) {
-        toast(tr('Aktualisierung fehlgeschlagen: ')
-          + String(failure && failure.message || failure));
+        NV.notify(tr('Aktualisierung fehlgeschlagen: ')
+          + String(failure && failure.message || failure), {kind: 'error'});
       }
     }}}, tr('Aktualisieren'));
   var toolbar = el('div', {class: 'nv-toolbar'},

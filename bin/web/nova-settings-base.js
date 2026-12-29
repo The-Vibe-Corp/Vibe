@@ -81,7 +81,7 @@ function settingsErrorBox() {
 function settingsError(box, message) {
   var text = String(message || '');
   box.textContent = text;
-  if (text) { box.removeAttribute('hidden'); toast(bt(text)); }
+  if (text) { box.removeAttribute('hidden'); NV.notify(bt(text), {kind: 'error'}); }
   else box.setAttribute('hidden', '');
 }
 
@@ -699,8 +699,8 @@ async function fillAppearance(section, token) {
       toast(bt(result.message) || tr('Sprache gespeichert'));
     } catch (error) {
       langSelect.value = previous;
-      toast(tr('Sprache konnte nicht gespeichert werden: ')
-        + String(error && error.message || error));
+      NV.notify(tr('Sprache konnte nicht gespeichert werden: ')
+        + String(error && error.message || error), {kind: 'error'});
     } finally { langSelect.disabled = false; }
   });
   section.append(el('h3', {}, tr('Sprache')),
