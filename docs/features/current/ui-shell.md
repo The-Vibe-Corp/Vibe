@@ -211,14 +211,19 @@ without a static sidebar.
   Existing tickets without that heading are still read through the checkbox
   fallback described in
   [Work packages, feedback, and the ticket store](work-packages.md) (`GH-449`).
-- The first-project form in the Finish step offers a folder choice
-  (`[data-nv-project-folder]`) for the configured development roots. The
-  effective default folder (`fixed:true` in `GET /api/roots`) is preselected
-  and is used whenever no other option is chosen; selecting a root sends its
-  path as `folder` to `POST /api/new` and creates the project there. If the
-  root list cannot be loaded, the field is omitted and the server default
-  applies (`GH-378`). After a successful creation the setup assistant records
-  the project's guide as `open` (`POST /api/setup` with
+- The first-project form in the Finish step and the *Neues Projekt* card on
+  the home view offer a folder choice (`[data-nv-project-folder]`) for the
+  configured development roots. The `preferred` root from `GET /api/roots` is
+  preselected: the last configured development folder that is not the Vibe
+  workspace, falling back to the Vibe workspace when no other root exists.
+  Selecting a root sends its path as `folder` to `POST /api/new` and creates
+  the project there. Both forms contain a warning
+  (`[data-nv-workspace-warning]`) that is hidden for a development folder and
+  visible with explanatory text while the Vibe workspace is selected,
+  including immediately when the Vibe workspace is the only root (`GH-453`).
+  If the root list cannot be loaded, the field is omitted and the server
+  default applies (`GH-378`). After a successful creation the setup assistant
+  records the project's guide as `open` (`POST /api/setup` with
   `action:"project_guide"`); a page reload restores the guide in the Finish
   step for that project (via `GET /api/guide?name=`) until it is saved or
   skipped. Starting the project guide never retries in a loop, and a missing

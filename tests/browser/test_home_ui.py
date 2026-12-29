@@ -11,6 +11,7 @@ Aufruf: python3 -m unittest tests.browser.test_home_ui -v
 import http.client
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -263,6 +264,82 @@ class AP22HomeTest(unittest.TestCase):
         self.assertEqual(
             [], self.page_errors, "Die Oberfläche erzeugte JavaScript-Fehler")
 
+    def dev_folder(self):
+        """Eigener Entwicklungsordner neben den Stammprojekten (isoliert)."""
+        return self.root / "home-devordner"
+
+    def post_roots(self, action, path):
+        body = json.dumps(
+            {"action": action, "path": str(path)}).encode("utf-8")
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.request("POST", "/api/roots", body=body, headers={
+                "Host": f"127.0.0.1:{self.port}", "X-Token": self.token,
+                "Content-Type": "application/json"})
+            response = conn.getresponse()
+            raw = response.read().decode("utf-8", "replace")
+            return response.status, (json.loads(raw) if raw else {})
+        finally:
+            conn.close()
+
+    def add_dev_root(self):
+        """Den eigenen Entwicklungsordner ueber die API als Root eintragen."""
+        dev = self.dev_folder()
+        dev.mkdir(parents=True, exist_ok=True)
+        status, data = self.post_roots("add", dev)
+        self.assertEqual(200, status, data)
+        self.assertTrue(data.get("ok"), data)
+        return dev
+
+    def remove_dev_root(self):
+        """Den eigenen Entwicklungsordner als Root entfernen (best effort)."""
+        try:
+            self.post_roots("remove", self.dev_folder())
+        except Exception:  # noqa: BLE001 - Aufraeumen darf nicht maskieren
+            pass
+
+    def new_project_card(self):
+        """Die Karte [data-nv-new-project] der Startseite liefern."""
+        card = self.page.locator("[data-nv-new-project]")
+        card.wait_for(state="visible", timeout=20000)
+        return card
+
+    def folder_select(self, card):
+        """Die Ordnerauswahl im Formular abwarten und liefern."""
+        select = card.locator("[data-nv-project-folder]")
+        self.wait_until(
+            lambda: select.count() > 0 and select.locator("option").count() > 0,
+            timeout=20,
+            message="Die Ordnerauswahl [data-nv-project-folder] fehlt "
+            "im Formular 'Neues Projekt' auf der Startseite")
+        return select
+
+    def assert_workspace_warning_hidden(self, card):
+        """Die Workspace-Warnung ist da, ``hidden`` und nicht sichtbar."""
+        warning = card.locator("[data-nv-workspace-warning]")
+        self.wait_until(
+            lambda: warning.count() == 1
+            and warning.first.evaluate("node => !!node.hidden"),
+            timeout=15,
+            message="Die Workspace-Warnung [data-nv-workspace-warning] fehlt "
+            "oder ist bei gewaehltem Entwicklungsordner nicht hidden")
+        self.assertFalse(
+            warning.first.is_visible(),
+            "Die Workspace-Warnung ist sichtbar, obwohl ein "
+            "Entwicklungsordner gewaehlt ist")
+
+    def assert_workspace_warning_visible(self, card):
+        """Die Workspace-Warnung ist nicht ``hidden``, sichtbar und hat Text."""
+        warning = card.locator("[data-nv-workspace-warning]")
+        self.wait_until(
+            lambda: warning.count() == 1
+            and not warning.first.evaluate("node => !!node.hidden")
+            and warning.first.is_visible()
+            and bool((warning.first.inner_text() or "").strip()),
+            timeout=15,
+            message="Die Workspace-Warnung [data-nv-workspace-warning] fehlt, "
+            "ist hidden oder leer, obwohl der Vibe-Workspace gewaehlt ist")
+
     # ---------- Fälle ----------
 
     def test_project_cards_show_name_type_state_and_open_count(self):
@@ -386,6 +463,110 @@ class AP22HomeTest(unittest.TestCase):
         self.page.locator("main#nv-main[data-nv-view='home']").wait_for(
             state="visible", timeout=25000)
         self.card("neu-ap22").wait_for(state="visible", timeout=20000)
+        self.assert_no_page_errors()
+
+    def test_new_project_form_preselects_dev_folder_and_warns_only_for_workspace(self):
+        """Vorbedingung: Vibe-Workspace (``self.root``) und ein eigener
+        Entwicklungsordner sind die Roots, EN.
+
+        Aktion: Startseite oeffnen, die Vorauswahl der Karte
+        [data-nv-new-project] lesen, die Warnung bei Auswahl des
+        Vibe-Workspace pruefen und ein Projekt ohne weitere
+        Aenderung der Auswahl anlegen.
+        Erwartung: die Auswahl enthaelt beide Roots und hat den
+        Entwicklungsordner vorausgewaehlt (nicht den Vibe-Workspace);
+        die Workspace-Warnung ist bei dieser Vorauswahl ``hidden`` und
+        erscheint erst bei Auswahl des Vibe-Workspace; POST /api/new
+        sendet ``folder`` mit dem Entwicklungsordner, und das Projekt
+        entsteht dort und nicht im Vibe-Workspace. Fehlerfall: die
+        Vorauswahl ist der Vibe-Workspace, die Warnung fehlt oder folgt
+        der Auswahl nicht, oder ``folder`` wird nicht gesendet.
+        """
+        self.remove_dev_root()
+        shutil.rmtree(self.dev_folder(), ignore_errors=True)
+        dev = self.add_dev_root()
+        name = "home-neu-devordner"
+        posts = []
+
+        def on_new(request):
+            if request.method == "POST" and request.url.endswith("/api/new"):
+                try:
+                    posts.append(json.loads(request.post_data or "{}"))
+                except ValueError:
+                    posts.append({})
+
+        self.page.on("request", on_new)
+        try:
+            self.boot()
+            card = self.new_project_card()
+            select = self.folder_select(card)
+            values = select.locator("option").evaluate_all(
+                "nodes => nodes.map(n => n.value)")
+            self.assertIn(str(self.root), values, repr(values))
+            self.assertIn(str(dev), values, repr(values))
+            self.wait_until(
+                lambda: select.input_value() == str(dev),
+                timeout=15,
+                message="Die Vorauswahl ist nicht der Entwicklungsordner: "
+                + repr(select.input_value() if select.count() else "fehlt"))
+            self.assert_workspace_warning_hidden(card)
+
+            select.select_option(str(self.root))
+            self.assertEqual(str(self.root), select.input_value())
+            self.assert_workspace_warning_visible(card)
+
+            select.select_option(str(dev))
+            self.assertEqual(str(dev), select.input_value())
+            self.assert_workspace_warning_hidden(card)
+
+            card.locator("input[data-nv-field='name']").fill(name)
+            card.locator("[data-nv-action='create-project']").click()
+            self.wait_until(
+                lambda: (dev / name / ".vibe" / "project.env").is_file(),
+                timeout=20,
+                message="Das Projekt fehlt im vorausgewaehlten "
+                "Entwicklungsordner")
+            self.assertFalse(
+                (self.root / name).exists(),
+                "Das Projekt landete im Vibe-Workspace statt im "
+                "vorausgewaehlten Entwicklungsordner")
+            self.wait_until(lambda: bool(posts), timeout=10,
+                            message="Kein POST /api/new wurde gesendet")
+            self.assertEqual(name, posts[-1].get("name"), repr(posts))
+            self.assertEqual(str(dev), posts[-1].get("folder"), repr(posts))
+        finally:
+            shutil.rmtree(dev / name, ignore_errors=True)
+            shutil.rmtree(self.root / name, ignore_errors=True)
+            self.remove_dev_root()
+            shutil.rmtree(dev, ignore_errors=True)
+        self.assert_no_page_errors()
+
+    def test_new_project_form_preselects_workspace_and_warns_without_dev_folder(self):
+        """Vorbedingung: nur der Vibe-Workspace ist ein Root, EN.
+
+        Aktion: Startseite oeffnen und die Ordnerauswahl der Karte
+        [data-nv-new-project] lesen.
+        Erwartung: der Vibe-Workspace ist vorausgewaehlt und die
+        Workspace-Warnung ist sofort sichtbar und nicht ``hidden``.
+        Fehlerfall: ohne Entwicklungsordner bleibt die Vorauswahl leer
+        oder die Warnung vor dem Workspace fehlt.
+        """
+        self.remove_dev_root()
+        shutil.rmtree(self.dev_folder(), ignore_errors=True)
+        self.boot()
+        card = self.new_project_card()
+        select = self.folder_select(card)
+        values = select.locator("option").evaluate_all(
+            "nodes => nodes.map(n => n.value)")
+        self.assertIn(str(self.root), values, repr(values))
+        self.assertNotIn(str(self.dev_folder()), values, repr(values))
+        self.wait_until(
+            lambda: select.input_value() == str(self.root),
+            timeout=15,
+            message="Ohne Entwicklungsordner ist nicht der Vibe-Workspace "
+            "vorausgewaehlt: "
+            + repr(select.input_value() if select.count() else "fehlt"))
+        self.assert_workspace_warning_visible(card)
         self.assert_no_page_errors()
 
     def test_clone_card_needs_github_feature_and_shows_error(self):

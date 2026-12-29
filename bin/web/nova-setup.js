@@ -4711,33 +4711,54 @@ NV.views.setup = function setup(context, token) {
     }
 
     /* GH-378: ohne ladbare Root-Liste entfällt die Auswahl; der Server
-       nimmt dann den effektiven Standardordner. */
+       nimmt dann den effektiven Standardordner. GH-453: bevorzugt wird der
+       letzte Entwicklungsordner (``preferred``), nicht der Vibe-Workspace. */
     var folderSelect = null;
+    var workspaceWarning = null;
     if (Array.isArray(roots) && roots.length) {
+      workspaceWarning = el('p', {class: 'nv-form-warning nv-workspace-warning',
+        'data-nv-workspace-warning': '', hidden: '', role: 'note'},
+        tr('Der Vibe-Workspace ist für die Laufzeitdaten von Vibe vorgesehen. Wähle einen eigenen Entwicklungsordner, damit Laufzeitdaten und Projektquellen getrennt bleiben.'));
       folderSelect = el('select', {id: 'nv-project-folder',
         'data-nv-project-folder': '',
         on: {change: function () {
           projectFolderDraft = folderSelect.value;
+          syncWorkspaceWarning();
         }}});
       var folderPaths = [];
       var defaultFolder = '';
+      var fixedFolder = '';
       roots.forEach(function (row) {
         var path = String((row && row.path) || '');
         if (!path) return;
-        if (row.fixed && !defaultFolder) defaultFolder = path;
+        if (row.preferred && !defaultFolder) defaultFolder = path;
+        if (row.fixed && !fixedFolder) fixedFolder = path;
         if (folderPaths.indexOf(path) === -1) {
           folderPaths.push(path);
-          folderSelect.append(el('option', {value: path}, path));
+          folderSelect.append(el('option', {
+            value: path,
+            'data-vibe-workspace': row.vibe_workspace ? 'true' : 'false'
+          }, path));
         }
       });
       if (!folderPaths.length) {
         folderSelect = null;
+        workspaceWarning = null;
       } else {
+        if (folderPaths.indexOf(defaultFolder) === -1) defaultFolder = fixedFolder;
         if (folderPaths.indexOf(defaultFolder) === -1) defaultFolder = folderPaths[0];
         if (folderPaths.indexOf(projectFolderDraft) === -1) {
           projectFolderDraft = defaultFolder;
         }
         folderSelect.value = projectFolderDraft;
+        var syncWorkspaceWarning = function () {
+          var option = folderSelect.options[folderSelect.selectedIndex];
+          var isWorkspace = !!(option &&
+            option.getAttribute('data-vibe-workspace') === 'true');
+          if (isWorkspace) workspaceWarning.removeAttribute('hidden');
+          else workspaceWarning.setAttribute('hidden', '');
+        };
+        syncWorkspaceWarning();
       }
     }
 
@@ -4753,6 +4774,7 @@ NV.views.setup = function setup(context, token) {
       null, typeDescription));
     if (folderSelect) {
       parts.push(setupField('nv-project-folder', 'Projektordner', folderSelect));
+      parts.push(workspaceWarning);
     }
     parts.push(el('div', {class: 'nv-setup-actions'}, create));
     return el('div', {class: 'nv-first-project',
@@ -5650,6 +5672,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Name': 'Name',
       'Typ': 'Type',
       'Projektordner': 'Project folder',
+      'Der Vibe-Workspace ist für die Laufzeitdaten von Vibe vorgesehen. Wähle einen eigenen Entwicklungsordner, damit Laufzeitdaten und Projektquellen getrennt bleiben.': 'The Vibe workspace is reserved for Vibe runtime data. Choose a separate development folder so runtime data and project sources stay apart.',
       'projektname (a-z, 0-9, -)': 'project name (a-z, 0-9, -)',
       'Projekt anlegen': 'Create project',
       'Name fehlt.': 'Name missing.',
@@ -6100,6 +6123,7 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Name': 'Name',
       'Typ': 'Typ',
       'Projektordner': 'Projektordner',
+      'Der Vibe-Workspace ist für die Laufzeitdaten von Vibe vorgesehen. Wähle einen eigenen Entwicklungsordner, damit Laufzeitdaten und Projektquellen getrennt bleiben.': 'Der Vibe-Workspace ist für die Laufzeitdaten von Vibe vorgesehen. Wähle einen eigenen Entwicklungsordner, damit Laufzeitdaten und Projektquellen getrennt bleiben.',
       'projektname (a-z, 0-9, -)': 'projektname (a-z, 0-9, -)',
       'Projekt anlegen': 'Projekt anlegen',
       'Name fehlt.': 'Name fehlt.',
