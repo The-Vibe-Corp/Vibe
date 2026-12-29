@@ -334,9 +334,137 @@ NV.output = {
         el('dd', {style: 'margin:0;'},
           tr('Am Ende wird das Ergebnis zusammengeführt – per Merge oder Pull Request.'))));
 
+    /* GH-448: Ergebnis der manuellen Prüfung steht vor dem Agentenprotokoll. */
+    var VERIFY_LOG_LINES = 12;
+    var verifyView = {expanded: false, data: null};
+    var verifyStatus = el('span', {class: 'nv-pill', 'data-nv-verify-status': ''});
+    var verifyMessage = el('p', {class: 'nv-verify-message',
+      'data-nv-verify-message': ''});
+    var verifyExit = el('span', {'data-nv-verify-exit': ''}, '–');
+    var verifyStarted = el('span', {'data-nv-verify-started': ''}, '–');
+    var verifyFinished = el('span', {'data-nv-verify-finished': ''}, '–');
+    var verifyTruncated = el('span', {class: 'nv-muted',
+      'data-nv-verify-truncated': '', hidden: ''});
+    var verifyLog = el('pre', {class: 'nv-log nv-verify-log',
+      'data-nv-verify-log': ''});
+    var verifyExpandText = el('span', {});
+    var verifyExpand = el('button', {class: 'nv-btn nv-ghost nv-compact',
+      type: 'button', 'data-nv-verify-expand': '', 'aria-expanded': 'false'},
+      verifyExpandText);
+    var verifyCard = el('section', {class: 'nv-card nv-verify-result',
+      'data-nv-verify-result': '', 'data-state': 'idle', 'data-mode': '',
+      'data-exit-code': ''},
+      el('div', {class: 'nv-out-main-head'},
+        el('b', {}, tr('Prüfergebnis')), verifyStatus),
+      verifyMessage,
+      el('div', {class: 'nv-verify-meta',
+        style: 'display:flex;flex-wrap:wrap;gap:var(--nv-space-2) var(--nv-space-4);'
+          + 'margin:var(--nv-space-2) 0;'},
+        el('span', {}, el('span', {class: 'nv-muted'}, tr('Exit-Code')), ': ',
+          verifyExit),
+        el('span', {}, el('span', {class: 'nv-muted'}, tr('Gestartet')), ': ',
+          verifyStarted),
+        el('span', {}, el('span', {class: 'nv-muted'}, tr('Beendet')), ': ',
+          verifyFinished)),
+      verifyTruncated,
+      el('div', {class: 'nv-row'},
+        el('b', {}, tr('Prüfprotokoll')), verifyExpand),
+      verifyLog);
+
+    function verifyTimeText(value) {
+      if (!value) return '–';
+      var match = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})/.exec(String(value));
+      return match ? match[1] + ' ' + match[2] : String(value);
+    }
+
+    function syncVerifyExpand() {
+      setTx(verifyExpandText, tr(verifyView.expanded
+        ? 'Gekürzt anzeigen' : 'Vollständige Ausgabe anzeigen'));
+      verifyExpand.setAttribute('aria-expanded', verifyView.expanded ? 'true' : 'false');
+    }
+
+    function applyVerifyLog() {
+      var data = verifyView.data || {};
+      var text = String(data.log || '');
+      var lines = text ? text.split(/\r?\n/) : [];
+      if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+      if (!lines.length) lines = [String(tr('Keine Prüfausgabe vorhanden.'))];
+      var shown = verifyView.expanded ? lines : lines.slice(-VERIFY_LOG_LINES);
+      verifyLog.textContent = shown.join('\n');
+    }
+
+    function syncVerifyStyle(failed) {
+      if (failed) {
+        verifyCard.style.setProperty('border-color', 'var(--nv-danger)');
+        verifyCard.style.setProperty('border-width', '2px');
+        verifyCard.style.setProperty('border-style', 'solid');
+        verifyCard.style.setProperty('background-color', 'var(--nv-error-bg)');
+        verifyCard.style.setProperty('box-shadow', '0 0 0 2px var(--nv-danger)');
+      } else {
+        ['border-color', 'border-width', 'border-style',
+          'background-color', 'box-shadow'].forEach(function (prop) {
+          verifyCard.style.removeProperty(prop);
+        });
+      }
+    }
+
+    function applyVerify(verify) {
+      var data = verify && typeof verify === 'object' ? verify : {};
+      verifyView.data = data;
+      var state = String(data.state || 'idle');
+      if (['idle', 'running', 'passed', 'failed'].indexOf(state) < 0) state = 'idle';
+      var mode = String(data.mode || '');
+      var exitCode = (data.exit_code === null || data.exit_code === undefined
+        || data.exit_code === '') ? '' : String(data.exit_code);
+      verifyCard.setAttribute('data-state', state);
+      verifyCard.setAttribute('data-mode', mode);
+      verifyCard.setAttribute('data-exit-code', exitCode);
+      verifyCard.classList.toggle('nv-verify-result-failed', state === 'failed');
+      syncVerifyStyle(state === 'failed');
+      var statusKey = state === 'running' ? 'Läuft'
+        : state === 'passed' ? 'Bestanden'
+        : state === 'failed' ? 'Fehlgeschlagen' : 'Keine Prüfung';
+      setTx(verifyStatus, tr(statusKey));
+      verifyStatus.setAttribute('data-state', state);
+      var message;
+      if (state === 'passed') {
+        message = exitCode !== ''
+          ? tr('Prüfung bestanden – Exit-Code {{code}}', {code: exitCode})
+          : tr('Prüfung bestanden');
+      } else if (state === 'failed') {
+        message = exitCode !== ''
+          ? tr('Prüfung fehlgeschlagen – Exit-Code {{code}}', {code: exitCode})
+          : tr('Prüfung fehlgeschlagen');
+      } else if (state === 'running') {
+        message = tr('Prüfung läuft …');
+      } else {
+        message = tr('Keine Prüfung gestartet.');
+      }
+      setTx(verifyMessage, message);
+      verifyExit.textContent = exitCode !== '' ? exitCode : '–';
+      verifyStarted.textContent = verifyTimeText(data.started_at);
+      verifyFinished.textContent = verifyTimeText(data.finished_at);
+      if (data.log_truncated) {
+        setTx(verifyTruncated,
+          tr('Das Protokoll wurde gekürzt; die API liefert die letzten 200.000 Zeichen.'));
+        verifyTruncated.hidden = false;
+      } else {
+        verifyTruncated.textContent = '';
+        verifyTruncated.hidden = true;
+      }
+      applyVerifyLog();
+      syncVerifyExpand();
+    }
+
+    verifyExpand.addEventListener('click', function () {
+      verifyView.expanded = !verifyView.expanded;
+      applyVerifyLog();
+      syncVerifyExpand();
+    });
+
     /* Steuerblock vor dem Log: auch bei langem Protokoll ohne Scrollen da. */
     panelRoot.replaceChildren(el('div', {class: 'nv-out'},
-      summary, phases, controls, cardsGrid, resumeBox));
+      verifyCard, summary, phases, controls, cardsGrid, resumeBox));
 
     /* ---------- Fokus/Vergrößern: genau eine Ausgabe ist flächig ---------- */
     function setLogLimit(target) {
@@ -557,6 +685,13 @@ NV.output = {
           loadSessions();
         }
       }).catch(function () { /* Laufzustand bleibt beim letzten Stand */ });
+    }
+
+    function pollVerify() {
+      api('/api/verify?name=' + encodeURIComponent(name)).then(function (data) {
+        if (!alive()) return;
+        if (data && data.ok && data.verify) applyVerify(data.verify);
+      }).catch(function () { /* Ergebnis bleibt beim letzten Stand */ });
     }
 
     function setCardText(card, text) {
@@ -906,6 +1041,7 @@ NV.output = {
     /* GH-139: Vor dem ersten Poll gilt der gestoppte Ausgangszustand; so
        bleibt Fortsetzen sichtbar und Stoppen verborgen, wie bisher. */
     syncControls();
+    applyVerify(null);
     streamMain();
     pollState();
     pollAgents();
@@ -915,7 +1051,12 @@ NV.output = {
       if (!alive()) return;
       syncControls();
     });
-    NV_OUTPUT.timer = setInterval(function () { pollState(); pollAgents(); }, 2000);
+    pollVerify();
+    NV_OUTPUT.timer = setInterval(function () {
+      pollState();
+      pollAgents();
+      pollVerify();
+    }, 2000);
   }
 };
 
@@ -1010,7 +1151,26 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Setzt die bestehende Sitzung – mit Bestätigungsdialog und optionaler Anweisung – fort.': 'Setzt die bestehende Sitzung – mit Bestätigungsdialog und optionaler Anweisung – fort.',
       'Fortsetzen ist mit dem gewählten Harness nicht möglich (z. B. Pi im Print-Modus).': 'Fortsetzen ist mit dem gewählten Harness nicht möglich (z. B. Pi im Print-Modus).',
       'Fortsetzen derzeit nicht möglich.': 'Fortsetzen derzeit nicht möglich.',
-      'wartet': 'wartet'
+      'wartet': 'wartet',
+      'Prüfergebnis': 'Prüfergebnis',
+      'Läuft': 'Läuft',
+      'Bestanden': 'Bestanden',
+      'Fehlgeschlagen': 'Fehlgeschlagen',
+      'Keine Prüfung': 'Keine Prüfung',
+      'Prüfung läuft …': 'Prüfung läuft …',
+      'Prüfung bestanden': 'Prüfung bestanden',
+      'Prüfung fehlgeschlagen': 'Prüfung fehlgeschlagen',
+      'Prüfung bestanden – Exit-Code {{code}}': 'Prüfung bestanden – Exit-Code {{code}}',
+      'Prüfung fehlgeschlagen – Exit-Code {{code}}': 'Prüfung fehlgeschlagen – Exit-Code {{code}}',
+      'Keine Prüfung gestartet.': 'Keine Prüfung gestartet.',
+      'Exit-Code': 'Exit-Code',
+      'Gestartet': 'Gestartet',
+      'Beendet': 'Beendet',
+      'Prüfprotokoll': 'Prüfprotokoll',
+      'Vollständige Ausgabe anzeigen': 'Vollständige Ausgabe anzeigen',
+      'Gekürzt anzeigen': 'Gekürzt anzeigen',
+      'Das Protokoll wurde gekürzt; die API liefert die letzten 200.000 Zeichen.': 'Das Protokoll wurde gekürzt; die API liefert die letzten 200.000 Zeichen.',
+      'Keine Prüfausgabe vorhanden.': 'Keine Prüfausgabe vorhanden.'
     },
     en: {
       'Ausgabe': 'Output',
@@ -1074,7 +1234,26 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Setzt die bestehende Sitzung – mit Bestätigungsdialog und optionaler Anweisung – fort.': 'Resumes the existing session – with a confirmation dialog and optional instruction.',
       'Fortsetzen ist mit dem gewählten Harness nicht möglich (z. B. Pi im Print-Modus).': 'Continuing is not possible with the selected harness (e.g. Pi in print mode).',
       'Fortsetzen derzeit nicht möglich.': 'Continuing is currently not possible.',
-      'wartet': 'waiting'
+      'wartet': 'waiting',
+      'Prüfergebnis': 'Check result',
+      'Läuft': 'Running',
+      'Bestanden': 'Passed',
+      'Fehlgeschlagen': 'Failed',
+      'Keine Prüfung': 'No check',
+      'Prüfung läuft …': 'Check running …',
+      'Prüfung bestanden': 'Check passed',
+      'Prüfung fehlgeschlagen': 'Check failed',
+      'Prüfung bestanden – Exit-Code {{code}}': 'Check passed – exit code {{code}}',
+      'Prüfung fehlgeschlagen – Exit-Code {{code}}': 'Check failed – exit code {{code}}',
+      'Keine Prüfung gestartet.': 'No check started.',
+      'Exit-Code': 'Exit code',
+      'Gestartet': 'Started',
+      'Beendet': 'Finished',
+      'Prüfprotokoll': 'Check log',
+      'Vollständige Ausgabe anzeigen': 'Show full output',
+      'Gekürzt anzeigen': 'Show shortened output',
+      'Das Protokoll wurde gekürzt; die API liefert die letzten 200.000 Zeichen.': 'The log was truncated; the API returns the last 200,000 characters.',
+      'Keine Prüfausgabe vorhanden.': 'No check output available.'
     }
   });
 }

@@ -1750,6 +1750,7 @@ GET_ROUTES = {
     "/api/guides": Route("_get_guides"),
     "/api/gates": Route("_get_gates"),
     "/api/runs": Route("_get_runs"),
+    "/api/verify": Route("_get_verify"),
     "/api/paths": Route("_get_paths"),
     "/api/server": Route("_get_server"),
     "/api/stream": Route("_get_stream"),
@@ -2416,6 +2417,13 @@ class H(BaseHTTPRequestHandler):
         return self._send(
             200,
             vibe_services.result_info(vibe, known(q["name"][0]), q["id"][0]),
+        )
+
+    def _get_verify(self, q):
+        name = known(q["name"][0])
+        return self._send(
+            200,
+            {"ok": True, "verify": vibe_services.verify_state(vibe, name)},
         )
 
     # ---------- MCP-Werkzeuge ----------
@@ -3834,6 +3842,7 @@ class H(BaseHTTPRequestHandler):
             return demo_refusal(vibe_demo.AGENT_MESSAGE)
         known(name)
         mode = body.get("mode")
+        extra = {}
         if mode not in vibe.VERIFY_MODES:
             ok, msg = (
                 False,
@@ -3847,7 +3856,9 @@ class H(BaseHTTPRequestHandler):
             )
         else:
             ok, msg = vibe_services.verify_bg(vibe, name, mode)
-        return ok, msg, {}
+            if ok:
+                extra["verify"] = vibe_services.verify_state(vibe, name)
+        return ok, msg, extra
 
     def _post_verify_scripts(self, body):
         """Verwaltet die Prüf-Makros eines Projekts und die KI-Hilfe.

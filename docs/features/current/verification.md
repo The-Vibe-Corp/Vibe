@@ -1,6 +1,6 @@
 # Verification and checks
 
-Status: current as of 2026-12-18 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
+Status: current as of 2026-12-29 (vibe 0.20.0, repository state). Authority: [SPEC.md](../../../SPEC.md).
 History: see the ticket records linked at the end.
 
 Project verification runs in an isolated temporary environment. Checks are
@@ -118,6 +118,32 @@ remain valid commands.
   returns HTTP 400 with error code `verify_placeholder` naming the first
   placeholder level (order quick, package, full), instead of
   `verify_not_configured`.
+
+## Manual checks in the dashboard
+
+The project view starts manual checks from **More actions**: **Check**
+(`POST /api/verify` with `mode=quick`) and **Full check** (`mode=full`). A
+successful start keeps the start toast, switches to the **Output** tab, and
+shows the check result card above the agent log and its phases. The card
+displays the check state (`idle`, `running`, `passed`, `failed`), the mode,
+the exact exit code, start and finish timestamps, and the check log. A failed
+check (non-zero exit code) is highlighted with the danger styling; the log is
+collapsed to the last 12 lines by default and can be expanded or shortened.
+The card polls `GET /api/verify?name=<project>` every two seconds, including
+after a terminal state, so a subsequent run (for example a full check after a
+quick check) becomes visible without reloading.
+
+The API returns `{"ok": true, "verify": {...}}` with `state`, `mode`,
+`exit_code` (null while idle or running), ISO-8601 UTC timestamps `started_at`
+and `finished_at`, `command`, `log` (including the command line, at most
+200,000 characters), and `log_truncated`. A successful `POST /api/verify`
+includes the same `verify` object alongside the unchanged `ok` and
+`message` fields; an invalid mode or failed start keeps the existing error
+response and launches nothing. Missing or corrupt state files return the
+empty `idle` shape. The state is persisted next to the check log as
+`<runtime>/<run-key>.verify.json`; a background watcher records the process
+exit code and checks a run identifier before updating, so a new run is never
+overwritten by an older one. The demo project remains rejected for `POST`.
 
 ## Browser tests
 
