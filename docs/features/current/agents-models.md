@@ -72,6 +72,21 @@ only when it has no role yet, so no setup-created agent is left without a role
 and existing assignments (including the `vibe` holder) are never changed
 (`GH-372`).
 
+### Role assignment in the agent editor (GH-354)
+
+- The structured editor of a global agent offers a role select with the same
+  catalog as the new-agent wizard (`coder`, `reviewer`, `vibe`, `tester`,
+  `analyst`, `sonstiges`, `content-creator`) plus an explicit "no role" entry.
+  It starts with the role shown for the agent in the agent list.
+- Saving sends `role` only when the selection changed, and an empty string
+  clears the role. Saving an unrelated structured field or raw text leaves the
+  existing role untouched; the local baseline is refreshed after a successful
+  save.
+- Project agents cannot hold roles: the editor shows the role select disabled
+  with a system-wide-only hint and never sends `role`. The save endpoint
+  rejects unknown roles, roles for project agents, and demoting the last
+  `vibe` agent with a form error while leaving file and roles unchanged.
+
 ### Central Vibe agent and global warning (GH-323)
 
 - The global agent holding the `vibe` role is the central Vibe agent. The

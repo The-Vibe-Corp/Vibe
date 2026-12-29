@@ -835,6 +835,17 @@ async function nvAgentEditor(name, scope, data, token) {
   var description = el('input', {'data-nv-field': 'description',
     'aria-label': tr('Beschreibung'), placeholder: tr('Wofür ist der Agent da?'),
     value: String(fields.description || '')});
+  /* GH-354: Rolle aus der Agentenliste vorbelegen. Projektagenten können keine
+     Rolle tragen; das Feld bleibt sichtbar, ist aber deaktiviert und wird nie
+     gesendet (API-Regel). */
+  var role = nvAgentSelect(NV_AGENT_ROLES, agentRow.role || '',
+    tr('— keine Rolle —'));
+  role.setAttribute('data-nv-field', 'role');
+  role.setAttribute('aria-label', tr('Rolle'));
+  if (scope !== 'global') role.disabled = true;
+  var roleHint = scope === 'global' ? null
+    : el('p', {class: 'nv-muted', 'data-nv-role-hint': ''},
+      tr('Rollen gelten nur für systemweite Agenten.'));
   var mode = nvAgentSelect(NV_AGENT_MODES, fields.mode || '', tr('— nicht gesetzt —'));
   mode.setAttribute('data-nv-field', 'mode');
   /* GH-226: Auch das Standardmodell des Agenten nutzt überall dieselbe
@@ -901,6 +912,7 @@ async function nvAgentEditor(name, scope, data, token) {
   }
   var baseline = structuredValues();
   var taskBaseline = task.state();
+  var roleBaseline = role.value;
 
   var rawText = el('textarea', {'data-nv-raw-text': '', rows: 14,
     'aria-label': tr('Datei (Frontmatter + Prompt)')}, currentText);
@@ -1018,6 +1030,11 @@ async function nvAgentEditor(name, scope, data, token) {
           else payload.task_allowed = taskNow.mode === 'custom'
             ? taskNow.allowed : [];
         }
+        /* GH-354: Rolle nur bei Änderung senden; der leere Wert entfernt die
+           Rolle ausdrücklich. Projektagenten nie (API-Regel). */
+        if (scope === 'global' && role.value !== roleBaseline) {
+          payload.role = role.value;
+        }
       }
       var result = await api('/api/agent', payload);
       if (!result.ok) { nvAgentError(errorBox, nvAgentMessage(result)); return; }
@@ -1027,6 +1044,7 @@ async function nvAgentEditor(name, scope, data, token) {
       if (!rawMode) {
         baseline = structuredValues();
         taskBaseline = task.state();
+        roleBaseline = role.value;
       }
       for (var index = 0; index < assignmentRows.length; index++) {
         var item = assignmentRows[index];
@@ -1208,6 +1226,8 @@ async function nvAgentEditor(name, scope, data, token) {
         }}}, tr('Zurück zur Liste'))),
     el('div', {class: 'nv-agent-fields'},
       el('label', {}, tr('Beschreibung')), description,
+      el('label', {}, tr('Rolle')), role,
+      roleHint,
       el('div', {class: 'nv-grid'},
         el('div', {}, el('label', {}, tr('Modus')), mode),
         el('div', {}, el('label', {}, tr('Modell')), model),
@@ -1245,7 +1265,9 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Als zentralen Vibe-Agenten speichern': 'Save as central Vibe agent',
       'Zentraler Vibe-Agent': 'Central Vibe agent',
       'Der zentrale Vibe-Agent gilt sofort in allen Ansichten.':
-        'The central Vibe agent applies immediately in all views.'},
+        'The central Vibe agent applies immediately in all views.',
+      'Rollen gelten nur für systemweite Agenten.':
+        'Roles apply only to system-wide agents.'},
     de: {'Anpinnen': 'Anpinnen', 'Lösen': 'Lösen',
       'Aktueller zentraler Vibe-Agent: ': 'Aktueller zentraler Vibe-Agent: ',
       'Zentraler Vibe-Agent: nicht definiert': 'Zentraler Vibe-Agent: nicht definiert',
@@ -1258,6 +1280,8 @@ if (window.VIBE_I18N && typeof VIBE_I18N.extend === 'function') {
       'Als zentralen Vibe-Agenten speichern': 'Als zentralen Vibe-Agenten speichern',
       'Zentraler Vibe-Agent': 'Zentraler Vibe-Agent',
       'Der zentrale Vibe-Agent gilt sofort in allen Ansichten.':
-        'Der zentrale Vibe-Agent gilt sofort in allen Ansichten.'}
+        'Der zentrale Vibe-Agent gilt sofort in allen Ansichten.',
+      'Rollen gelten nur für systemweite Agenten.':
+        'Rollen gelten nur für systemweite Agenten.'}
   });
 }

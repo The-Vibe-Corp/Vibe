@@ -99,6 +99,7 @@ Living documentation: [Agents, models, and profiles](current/agents-models.md)
 - [V-025.md](V-025.md) — invalid start agent in project selection
 - [GH-258.md](GH-258.md) — reworked, searchable model selection picker
 - [GH-315.md](GH-315.md) — guided provider explorer in onboarding with catalog and API-key entry
+- [GH-354.md](GH-354.md) — role assignment in the global agent editor with catalog, clearing, and project-agent guard
 
 ### MCP servers
 
