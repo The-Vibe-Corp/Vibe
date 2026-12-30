@@ -166,9 +166,24 @@ without a static sidebar.
   is derived from `opencode auth list`, so without a matching record (no
   record yet or a record for another key) the auth-list report decides. A
   `rejected` key shows a warning in the setup panel and blocks
-  the provider guide card (`provider_key_rejected`); an `unchecked` or
-  `pending` key shows *Nicht geprüft* / *Wird geprüft …* and leaves the guide
-  card open (`provider_key_unchecked`) (`GH-373`).
+  the provider guide card (`provider_key_rejected`); a pending or `unchecked`
+  key leaves the guide card open (`provider_key_unchecked`) (`GH-373`).
+  While the loaded check record is pending (`access.check.result =
+  pending`) and no local check error is shown, the step shows a dedicated checking notice
+  (`data-nv-opencode-key-check="pending"`, "Prüfung läuft – das kann bis zu
+  einer Minute dauern." / "The check is running – this may take up to a
+  minute.") instead of the state-D banner and the model status item; the
+  access item reads *Wird geprüft …* / *Checking …* and the generic busy and
+  models-loading lines stay hidden, so no contradictory "not connected" or
+  "no model selected" warning appears (`GH-496`). An `unchecked` result is a
+  visible `role="alert"` with *nicht geprüft* / *not checked* and the
+  localized reason (for example *Zeitüberschreitung.* / *Timeout.*)
+  (`GH-496`). If the `check_key` POST fails, aborts, exceeds its 90-second
+  client timeout, or the terminal result cannot be loaded, the step shows an
+  error alert and a *Erneut prüfen* / *Check again* button
+  (`data-nv-opencode-key-check-retry`) whose retry posts `check_key` with
+  `consent: true` again, instead of leaving a permanent checking state
+  (`GH-496`).
 - The OpenCode model section explains (`data-nv-opencode-model-help`) that a
   model chosen here becomes the standard model for the coder and reviewer role
   agents and the default team, and that the Vibe agent step asks for its own
