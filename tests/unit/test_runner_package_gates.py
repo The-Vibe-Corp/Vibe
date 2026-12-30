@@ -31,6 +31,16 @@ FEEDBACK_THREE = FEEDBACK_TWO + [
 ]
 
 
+def worktree_registry(runtime):
+    """Worktree-Register des Laufzeitordners (öffentliches Dateiformat)."""
+    sys.path.insert(0, str(support.SRC))
+    try:
+        from vibe.vibe_runs import WorktreeRegistry
+    finally:
+        sys.path.remove(str(support.SRC))
+    return WorktreeRegistry(str(runtime))
+
+
 class RunnerGateTestCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -122,6 +132,9 @@ class RunnerGateTestCase(unittest.TestCase):
 
     def worktrees(self):
         return [path for path in (self.runtime / "worktrees").glob("*") if path.is_dir()]
+
+    def worktree_registry(self):
+        return worktree_registry(self.runtime)
 
 
 class PreflightRunnerTest(RunnerGateTestCase):
@@ -365,7 +378,13 @@ class IntegrationVerificationTest(RunnerGateTestCase):
         self.assertTrue(runs, "Laufregister ist leer")
         return runs[-1]
 
-    def test_failed_final_verification_blocks_ticket_and_keeps_worktree(self):
+    def test_failed_final_verification_closes_ticket_and_cleans_up(self):
+        """Fehlgeschlagene Abschlussprüfung blockiert gemergte Pakete nicht.
+
+        Die Arbeit ist gemergt; ein roter Abschlusslauf beendet den Lauf
+        weiterhin als ``failed`` mit Klasse ``verify``, aber das Ticket steht
+        auf ``done`` mit Nachweis und die Arbeitskopie ist aufgeräumt.
+        """
         self.write_project(
             env_text=(
                 "TYPE=generic\nAGENT=tester\nTESTER=test-agent\n"
@@ -381,33 +400,39 @@ class IntegrationVerificationTest(RunnerGateTestCase):
                             result.stdout + result.stderr)
         self.assertIn("Abschlussprüfung", self.log())
         record = self.ticket()
-        # Die Arbeit ist gemergt, nur die Prüfung fehlt: Das Ticket ist
-        # blockiert (nicht done, nicht mehr in-progress) und nennt den
-        # Grund, damit Übersicht und Ausgabe denselben Stand zeigen.
-        self.assertEqual("blocked", record["state"], record)
-        self.assertIn("Abschlussprüfung fehlgeschlagen", record["blocked_reason"])
-        self.assertIn("Arbeit ist integriert", record["blocked_reason"])
-        self.assertIn("VERIFY_FULL prüfen und den Lauf wiederholen",
-                      record["blocked_reason"])
-        self.assertTrue(
-            self.worktrees(),
-            "Arbeitskopie muss bis zur Diagnose erhalten bleiben")
+        self.assertEqual("done", record["state"], record)
+        self.assertTrue(record["commit"], record)
+        self.assertTrue(record["test"], record)
+        self.assertEqual("", record["blocked_reason"], record)
+        self.assertEqual([], self.worktrees(),
+                         "Arbeitskopie wurde nicht entfernt")
+        self.assertEqual([], self.worktree_registry().all(self.project),
+                         "Worktree-Registry-Eintrag blieb")
+        report = (self.runtime / "proj.report.txt").read_text(encoding="utf-8")
+        self.assertIn("Geschlossen: F1", report)
+        self.assertNotIn("Blockiert: F1", report)
+        self.assertRegex(report, r"Prüfung fehlgeschlagen \(Exit-Code 1\)")
+        run = self.latest_run()
+        self.assertEqual("failed", run["state"], run)
+        self.assertEqual(result.returncode, run["exit_code"], run)
+        self.assertEqual("verify", run.get("error_class"), run)
 
-    def test_placeholder_final_verification_reports_integrated_work(self):
-        """VERIFY_FULL=TODO (Exit 3): integrierte Arbeit statt Erfolg.
+    def test_exit_3_final_verification_closes_ticket_and_reports_failure(self):
+        """Exit-Code 3 (Integrationslauf rot): geschlossen und Prüfung gemeldet.
 
-        Erwartung: erste Zeile ist kein „Geschlossen:", die Paketzeile
-        nennt „Arbeit integriert" mit Branch/Commit/Merge-Request, eine
-        „Blockiert:"-Zeile trägt denselben Grund, „Offen: keine", der
-        Abschluss meldet die fehlgeschlagene Prüfung (nicht mehr die
-        Lücken-Floskel), das Laufregister trägt error_class „verify" und
-        das Ticket steht blockiert mit dem Prüfgrund.
+        Erwartung: Bericht führt das Paket unter ``Geschlossen: F1`` mit
+        Branch/Commit/Merge-Request, nicht unter ``Blockiert:``, und nennt
+        weiterhin die fehlgeschlagene Prüfung mit Exit-Code 3. Das
+        Laufregister bleibt ``failed``/``verify`` im festen Format, das Ticket
+        ist ``done`` mit Nachweis, und die Arbeitskopie ist entfernt.
         """
         self.write_project(
             env_text=(
                 "TYPE=generic\nAGENT=tester\nTESTER=test-agent\n"
                 "REVIEWER=code-reviewer\n"
-                'VERIFY_PACKAGE="true"\nVERIFY_FULL="TODO"\nMAX_RETRIES=1\n'
+                'VERIFY_PACKAGE="true"\n'
+                'VERIFY_FULL="echo ABBRUCH: Prüfung rot; exit 3"\n'
+                'VERIFY_TESTS="tests"\nMAX_RETRIES=1\n'
             ),
             feedback=FEEDBACK_ONE,
         )
@@ -417,25 +442,18 @@ class IntegrationVerificationTest(RunnerGateTestCase):
 
         self.assertEqual(3, result.returncode, combined)
         report = (self.runtime / "proj.report.txt").read_text(encoding="utf-8")
-        self.assertNotIn("Geschlossen: F1", report)
-        self.assertNotIn("Geschlossen: F1", result.stdout)
         self.assertRegex(report, r"Prüfung fehlgeschlagen \(Exit-Code 3\)")
-        self.assertIn("Arbeit integriert.", report)
-        integrated = [line for line in report.splitlines()
-                      if line.startswith("Arbeit integriert: F1")]
-        self.assertEqual(1, len(integrated), report)
-        self.assertIn("Branch ", integrated[0])
-        self.assertIn(", Commit ", integrated[0])
-        self.assertIn("Merge-Request", integrated[0])
-        blocked = [line for line in report.splitlines()
-                   if line.startswith("Blockiert: F1")]
-        self.assertEqual(1, len(blocked), report)
-        self.assertIn("Abschlussprüfung fehlgeschlagen", blocked[0])
-        self.assertIn("Arbeit ist integriert", blocked[0])
+        closed = [line for line in report.splitlines()
+                  if line.startswith("Geschlossen: F1")]
+        self.assertEqual(1, len(closed), report)
+        self.assertIn("Branch ", closed[0])
+        self.assertIn(", Commit ", closed[0])
+        self.assertIn("Merge-Request", closed[0])
+        self.assertNotIn("Blockiert: F1", report)
         self.assertIn("Offen: keine", report)
-        # Abschlussmeldung ersetzt die alte Lücken-Floskel.
+        # Abschlussmeldung nennt die fehlgeschlagene Prüfung statt der
+        # alten Lücken-Floskel.
         self.assertIn("Prüfung fehlgeschlagen (Exit-Code 3)", combined)
-        self.assertIn("Arbeit ist integriert", combined)
         self.assertIn("VERIFY_FULL prüfen und den Lauf wiederholen", combined)
         self.assertNotIn("Noch Lücken (oder Durchgangsgrenze erreicht)", combined)
         # Laufregister: stabile Klasse verify mit Prüfgrund.
@@ -449,61 +467,187 @@ class IntegrationVerificationTest(RunnerGateTestCase):
         self.assertTrue(
             detail.startswith(
                 "Abschlussprüfung fehlgeschlagen (Exit-Code 3): "
-                "ABBRUCH: VERIFY_FULL ist nur ein Platzhalter (TODO)"),
+                "ABBRUCH: Prüfung rot"),
             "error_detail im festen Verify-Format fehlt: %r" % run)
         self.assertLessEqual(len(detail), 300, run)
-        # Ticket: blockiert statt in-progress, Nachweis weiterhin nicht done.
+        # Ticket: die Arbeit ist gemergt und abgeschlossen, nicht blockiert.
         record = self.ticket()
-        self.assertEqual("blocked", record["state"], record)
-        self.assertIn("Abschlussprüfung fehlgeschlagen", record["blocked_reason"])
-        self.assertIn("Exit-Code 3", record["blocked_reason"])
-        self.assertTrue(self.worktrees(),
-                        "Arbeitskopie muss bis zur Diagnose erhalten bleiben")
+        self.assertEqual("done", record["state"], record)
+        self.assertTrue(record["commit"], record)
+        self.assertTrue(record["test"], record)
+        self.assertEqual("", record["blocked_reason"], record)
+        self.assertEqual([], self.worktrees(),
+                         "Arbeitskopie wurde nicht entfernt")
+        self.assertEqual([], self.worktree_registry().all(self.project),
+                         "Worktree-Registry-Eintrag blieb")
 
-    def test_resume_after_failed_final_verification_closes_on_pass(self):
-        """Recovery: blockiertes Paket per Resume erneut wählen, dann done.
 
-        Erster Lauf: VERIFY_FULL=false → Ticket blockiert, Arbeit gemergt.
-        Zweiter Lauf: VERIFY_FULL=true und VIBE_RESUME_PACKAGE=F1; der
-        Fake-Agent lässt die bereits fertige Arbeitskopie unverändert
-        (Modus already-complete). Erwartung: Exit 0, Ticket done,
-        Arbeitskopie entfernt, Register finished mit Exit-Code 0.
+class BlockedPendingRecoveryTest(RunnerGateTestCase):
+    """Reparatur von ``blocked`` Tickets aus alten fehlgeschlagenen
+    Abschlussläufen: ``closed-pending``-Marker, gemergte Arbeit und
+    registrierte Arbeitskopie bleiben zurück, es gibt aber kein offenes
+    Arbeitspaket und keine aktive Sitzung."""
+
+    def ticket(self, pid="F1"):
+        document = json.loads(
+            (self.project / ".vibe" / "tickets.json").read_text(
+                encoding="utf-8"))
+        for record in document["tickets"]:
+            if record["id"] == pid:
+                return record
+        self.fail("Ticket %s fehlt im Speicher" % pid)
+
+    def latest_run(self):
+        path = self.runtime / "runs.json"
+        self.assertTrue(path.is_file(), "Laufregister runs.json fehlt")
+        runs = json.loads(path.read_text(encoding="utf-8"))["runs"]
+        self.assertTrue(runs, "Laufregister ist leer")
+        return runs[-1]
+
+    def marker_path(self):
+        return self.project / ".vibe" / "tmp" / "closed-pending.json"
+
+    def assert_marker_cleared(self):
+        path = self.marker_path()
+        if not path.is_file():
+            return
+        self.assertEqual(
+            [], json.loads(path.read_text(encoding="utf-8")),
+            "Geschlossen-Marker wurde nicht geleert")
+
+    def prepare_blocked_pending_package(self, verify_full="true"):
+        """Legt den Legacy-Zustand eines blockierten, gemergten Pakets an.
+
+        Ticket ``blocked`` mit dem alten Prüfgrund, ``closed-pending.json``
+        nennt F1, die Arbeit ist nach ``main`` gemergt, die Arbeitskopie liegt
+        auf dem Paketbranch und im Worktree-Register; ``TICKET-F1.json`` in
+        der Arbeitskopie ist ``done`` mit gültigem Commit und Nachweis.
         """
         self.write_project(
             env_text=(
                 "TYPE=generic\nAGENT=tester\nTESTER=test-agent\n"
                 "REVIEWER=code-reviewer\n"
-                'VERIFY_PACKAGE="true"\nVERIFY_FULL="false"\nMAX_RETRIES=1\n'
+                'VERIFY_PACKAGE="true"\n'
+                'VERIFY_FULL="%s"\n'
+                'VERIFY_TESTS="tests"\nMAX_RETRIES=1\n' % verify_full
             ),
-            feedback=FEEDBACK_ONE,
+            feedback=[support.ticket_record(
+                "F1", "Erstes Paket", type="feedback", state="blocked",
+                blocked_reason=(
+                    "Abschlussprüfung fehlgeschlagen (Exit-Code 3) — Arbeit "
+                    "ist integriert; VERIFY_FULL prüfen und den Lauf "
+                    "wiederholen."))],
         )
-
-        first = self.run_runner(VIBE_MAX_PACKAGES="1")
-        self.assertNotEqual(first.returncode, 0, first.stdout + first.stderr)
-        blocked = self.ticket()
-        self.assertEqual("blocked", blocked["state"], blocked)
-        self.assertTrue(self.worktrees(), "Arbeitskopie für Resume fehlt")
-
-        env_path = self.project / ".vibe" / "project.env"
-        env_path.write_text(
-            env_path.read_text(encoding="utf-8").replace(
-                'VERIFY_FULL="false"', 'VERIFY_FULL="true"'),
+        old_head = support.git(
+            self.project, "rev-parse", "HEAD").stdout.strip()
+        worktree = self.runtime / "worktrees" / "legacy-F1"
+        worktree.parent.mkdir(parents=True, exist_ok=True)
+        added = support.git(
+            self.project, "worktree", "add", "-q",
+            "-b", "feature/test/f1", str(worktree), "HEAD")
+        self.assertEqual(0, added.returncode, added.stdout + added.stderr)
+        (worktree / "impl-F1.txt").write_text("F1\n", encoding="utf-8")
+        (worktree / "docs" / "features").mkdir(parents=True, exist_ok=True)
+        (worktree / "docs" / "features" / "F1.md").write_text(
+            "# F1\n\nTestdokumentation.\n", encoding="utf-8")
+        (worktree / "docs" / "reviews").mkdir(parents=True, exist_ok=True)
+        (worktree / "docs" / "reviews" / "F1-review-1.md").write_text(
+            "# Review\n\nVerdict: PASS\n", encoding="utf-8")
+        support.commit_all(worktree, "F1: Umsetzung")
+        commit = support.git(
+            worktree, "rev-parse", "--short", "HEAD").stdout.strip()
+        exclude = support.git(
+            worktree, "rev-parse", "--git-path", "info/exclude")
+        exclude_path = Path(exclude.stdout.strip())
+        if not exclude_path.is_absolute():
+            exclude_path = worktree / exclude_path
+        exclude_path.parent.mkdir(parents=True, exist_ok=True)
+        existing = (
+            exclude_path.read_text(encoding="utf-8")
+            if exclude_path.is_file() else "")
+        if "TICKET-F1.json" not in existing.splitlines():
+            if existing and not existing.endswith("\n"):
+                existing += "\n"
+            exclude_path.write_text(
+                existing + "TICKET-F1.json\n", encoding="utf-8")
+        payload = support.ticket_record(
+            "F1", "Erstes Paket", type="feedback", state="done",
+            commit=commit, test="test_f1")
+        (worktree / "TICKET-F1.json").write_text(
+            json.dumps(payload, ensure_ascii=False, indent=1) + "\n",
             encoding="utf-8")
+        merged = support.git(
+            self.project, "merge", "--ff-only", "-q", "feature/test/f1")
+        self.assertEqual(0, merged.returncode, merged.stdout + merged.stderr)
+        entry = self.worktree_registry().register(
+            project=str(self.project), id="F1", branch="feature/test/f1",
+            path=str(worktree), base_commit=old_head)
+        self.assertIsNotNone(entry, "Worktree-Registry-Eintrag fehlt")
+        marker = self.marker_path()
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(json.dumps(["F1"]) + "\n", encoding="utf-8")
+        self.assertTrue(worktree.is_dir())
+        self.assertEqual("blocked", self.ticket()["state"])
+        return commit
 
-        second = self.run_runner(
+    def assert_recovered(self, commit):
+        record = self.ticket()
+        self.assertEqual("done", record["state"], record)
+        self.assertEqual(commit, record["commit"], record)
+        self.assertEqual("test_f1", record["test"], record)
+        self.assertEqual("", record["blocked_reason"], record)
+        self.assertEqual([], self.worktrees(),
+                         "Arbeitskopie wurde nicht entfernt")
+        self.assertEqual([], self.worktree_registry().all(),
+                         "Worktree-Registry-Eintrag blieb")
+        self.assertEqual(
+            "", support.git(self.project, "branch", "--list",
+                            "feature/*").stdout.strip(),
+            "Paketbranch wurde nicht entfernt")
+        self.assert_marker_cleared()
+
+    def test_normal_run_recovers_blocked_merged_pending_ticket_on_pass(self):
+        commit = self.prepare_blocked_pending_package(verify_full="true")
+
+        result = self.run_runner()
+
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assert_recovered(commit)
+        self.assertEqual([], self.call_lines(),
+                         "Recovery darf keinen Agenten starten")
+        run = self.latest_run()
+        self.assertEqual("finished", run["state"], run)
+        self.assertEqual(0, run["exit_code"], run)
+
+    def test_normal_run_recovers_blocked_merged_pending_ticket_on_fail(self):
+        commit = self.prepare_blocked_pending_package(verify_full="false")
+
+        result = self.run_runner()
+
+        self.assertNotEqual(0, result.returncode,
+                            result.stdout + result.stderr)
+        self.assert_recovered(commit)
+        self.assertEqual([], self.call_lines(),
+                         "Recovery darf keinen Agenten starten")
+        run = self.latest_run()
+        self.assertEqual("failed", run["state"], run)
+        self.assertEqual(result.returncode, run["exit_code"], run)
+        self.assertEqual("verify", run.get("error_class"), run)
+
+    def test_explicit_resume_of_blocked_pending_package_keeps_agent_loop(self):
+        commit = self.prepare_blocked_pending_package(verify_full="true")
+
+        result = self.run_runner(
             VIBE_MAX_PACKAGES="1",
             VIBE_RESUME_PACKAGE="F1",
             FAKE_MODE="already-complete",
         )
 
-        self.assertEqual(0, second.returncode, second.stdout + second.stderr)
-        record = self.ticket()
-        self.assertEqual("done", record["state"], record)
-        self.assertEqual([], self.worktrees(),
-                         "Arbeitskopie wurde nach bestandenem Resume nicht entfernt")
-        run = self.latest_run()
-        self.assertEqual("finished", run["state"], run)
-        self.assertEqual(0, run["exit_code"], run)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        calls = self.call_lines()
+        self.assertEqual(1, len(calls), calls)
+        self.assertTrue(calls[0].startswith("F1\t"), calls)
+        self.assert_recovered(commit)
 
 
 # ===========================================================================
