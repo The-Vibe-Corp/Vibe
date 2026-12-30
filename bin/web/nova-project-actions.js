@@ -647,35 +647,60 @@ function nvpResultCard(name, token, row) {
       changesBlock.__resultBody, nodes);
   }
 
+  function criterionStatus(entry, raw) {
+    var status = entry && entry.status;
+    if (status === 'proven' || status === 'unverified' || status === 'open') {
+      return status;
+    }
+    if (entry && entry.checked === true) return 'proven';
+    return raw === 'done' ? 'unverified' : 'open';
+  }
+
   function drawCriteria() {
     var data = state.result || {};
     var items = Array.isArray(data.criteria) ? data.criteria : [];
+    var raw = nvpResultState(data.state || record.state);
     var nodes = [];
+    var statuses = [];
     if (!items.length) {
       nodes.push(el('p', {class: 'nv-result-line'}, tr('unbekannt')));
     } else {
       items.forEach(function (entry) {
-        var checked = !!(entry && entry.checked === true);
-        nodes.push(el('div', {class: 'nv-result-criterion'},
-          el('span', {class: 'nv-result-mark '
-            + (checked ? 'is-ok' : 'is-missing'), 'aria-hidden': 'true'},
-          checked ? '✓' : '✗'),
-          el('span', {class: 'nv-result-criterion-text'},
-            String(entry && entry.text || ''))));
+        var status = criterionStatus(entry, raw);
+        statuses.push(status);
+        var proven = status === 'proven';
+        var label = proven ? tr('Nachgewiesen')
+          : status === 'unverified' ? tr('Nicht einzeln geprüft')
+            : tr('Offen');
+        nodes.push(el('div', {class: 'nv-result-criterion',
+          'data-nv-criterion-status': status},
+        el('span', {class: 'nv-result-mark '
+          + (proven ? 'is-ok' : 'is-neutral'), 'aria-hidden': 'true'},
+        proven ? '✓' : '○'),
+        el('span', {class: 'nv-result-criterion-text'},
+          String(entry && entry.text || '')),
+        el('span', {class: 'nv-result-criterion-label '
+          + (proven ? 'is-ok' : 'is-neutral')}, label)));
       });
     }
-    var raw = nvpResultState(data.state || record.state);
     var command = nvpResultText(data.test || record.test);
-    var hasOpenCriterion = items.some(function (entry) {
-      return !(entry && entry.checked === true);
+    var allProven = !statuses.some(function (status) {
+      return status !== 'proven';
     });
-    /* Kein Erfolgstext, solange der Nachweis fehlt oder ein sichtbares
-       Kriterium offen ist. Blockiert bleibt zuerst und immer blockiert. */
-    var outcome = raw === 'blocked' ? tr('blockiert – nicht erledigt')
-      : !command ? tr('nicht belegt')
-        : hasOpenCriterion ? tr('nicht vollständig belegt')
-          : raw === 'done' ? tr('Nachweis vorhanden')
-            : tr('offen');
+    /* Kein Erfolgstext ohne Nachweis; blockiert bleibt zuerst und immer
+       blockiert (GH-493: erledigte Pakete mit nicht einzeln geprüften
+       Kriterien werden nicht als Fehler dargestellt). */
+    var outcome;
+    if (raw === 'blocked') {
+      outcome = tr('blockiert – nicht erledigt');
+    } else if (!command) {
+      outcome = tr('nicht belegt');
+    } else if (raw === 'done') {
+      outcome = allProven ? tr('Nachweis vorhanden')
+        : tr('Nachweis vorhanden – Kriterien nicht einzeln geprüft');
+    } else {
+      outcome = tr('offen');
+    }
     var source = nvpResultText(data.changes && data.changes.source)
       || 'unknown';
     nodes.push(el('p', {class: 'nv-result-evidence'},
@@ -684,7 +709,7 @@ function nvpResultCard(name, token, row) {
     nodes.push(el('p', {class: 'nv-result-meta'},
       nvpResultSourceLimit(source)));
     nodes.push(el('p', {class: 'nv-result-meta'},
-      tr('Automatische Auswertung aus dem Ticket; keine Einzelprüfung je Kriterium.')));
+      tr('Automatische Auswertung der Ticket-Checkboxen; keine Einzelprüfung je Kriterium.')));
     criteriaBlock.__resultBody.replaceChildren.apply(
       criteriaBlock.__resultBody, nodes);
   }

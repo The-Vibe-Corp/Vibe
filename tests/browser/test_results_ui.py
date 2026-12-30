@@ -39,7 +39,8 @@ PROJECT = "proj"
 STAMP = "2026-01-01T00:00:00+00:00"
 
 # Die Akzeptanzkriterien kommen aus dem gleichnamigen Abschnitt der
-# Ticketbeschreibung. Zwei Haken und ein Kreuz erzwingen beide Marker.
+# Ticketbeschreibung. Zwei [x] und ein [ ] erzwingen die proven- und die
+# unverified-Darstellung eines erledigten Pakets (GH-493).
 DESCRIPTION_CRITERIA = (
     "Ziel: Klartext-Ergebnis ohne Loglesen.\n\n"
     "### Akzeptanzkriterien\n"
@@ -507,69 +508,149 @@ class ResultCardContractTest(ResultsCardBrowserTest):
         self.assertIn("noreferrer", rel)
         self.assert_clean_page()
 
-    def test_criteria_show_checks_crosses_and_evidence(self):
-        """Vor: erledigtes Ticket mit drei Kriterien und einem Testbefehl.
+    def test_criteria_show_proven_and_unverified_labels_with_evidence(self):
+        """Vor: erledigtes Ticket mit ``[x]``- und ``[ ]``-Kriterien und
+        einem Testbefehl.
 
-        Erwartung: Die Kriterien stammen aus dem Abschnitt
-        „Akzeptanzkriterien" der Beschreibung, erscheinen mit Haken und
-        Kreuz und nennen den Nachweis (Befehl).
+        Erwartung in DE und EN: Die Kriterien stammen aus dem Abschnitt
+        „Akzeptanzkriterien" der Beschreibung. ``[x]`` erscheint als ✓ mit
+        Label „Nachgewiesen"/„Proven"; ``[ ]`` trägt das neutrale Label
+        „Nicht einzeln geprüft"/„Not individually checked" - nie ✗ und nie
+        die pauschale Meldung „nicht vollständig belegt"/„not fully
+        evidenced". Die Ergebnisaussage lautet „Nachweis vorhanden –
+        Kriterien nicht einzeln geprüft" bzw. „Evidence available –
+        criteria not individually checked", der Nachweis-Befehl steht im
+        Block und der Quellenhinweis nennt die Ticket-Checkboxen als
+        Quelle ohne Einzelprüfung je Kriterium.
         """
-        self.set_language("de")
-        self.route_costs(self.cost_packages())
-        self.open_work()
-        detail = self.open_detail("AP-DONE", done=True)
-        card = self.result_card(detail)
-        criteria = self.block(card, "criteria")
-        text = criteria.inner_text()
+        cases = (
+            ("de", "Nachgewiesen", "Nicht einzeln geprüft",
+             "Nachweis vorhanden – Kriterien nicht einzeln geprüft",
+             "nicht vollständig belegt",
+             "Automatische Auswertung der Ticket-Checkboxen; "
+             "keine Einzelprüfung je Kriterium."),
+            ("en", "Proven", "Not individually checked",
+             "Evidence available – criteria not individually checked",
+             "not fully evidenced",
+             "Automatic evaluation of the ticket checkboxes; "
+             "no individual check per criterion."),
+        )
+        for lang, proven, unverified, outcome, forbidden, hint in cases:
+            with self.subTest(language=lang):
+                self.set_language(lang)
+                self.route_costs(self.cost_packages())
+                self.open_work()
+                detail = self.open_detail("AP-DONE", done=True)
+                card = self.result_card(detail)
+                criteria = self.block(card, "criteria")
+                text = criteria.inner_text()
 
-        for label in ("Status erscheint in Klartext",
-                      "Pull Request ist verlinkt",
-                      "Kosten nennen eine Einheit"):
-            self.assertIn(label, text,
-                          "Das Kriterium " + repr(label) + " fehlt")
-        self.assertRegex(text, r"[✓✔☑]|erfüllt|bestanden|done|yes",
-                         "Ein Haken für erfüllte Kriterien fehlt")
-        self.assertRegex(text, r"[✗✘✕☒]|offen|nicht erfüllt|missing|no",
-                         "Ein Kreuz für offene Kriterien fehlt")
-        self.assertIn("bash scripts/verify.sh quick", text,
-                      "Der Nachweis-Befehl fehlt im Kriterienblock")
-        self.assertRegex(text, r"(?i)nachweis|beleg|evidence",
-                         "Der Nachweis ist nicht als solcher gekennzeichnet")
+                for label in ("Status erscheint in Klartext",
+                              "Pull Request ist verlinkt",
+                              "Kosten nennen eine Einheit"):
+                    self.assertIn(label, text,
+                                  "Das Kriterium " + repr(label)
+                                  + " fehlt in " + lang)
+                self.assertIn("✓", text,
+                              "Ein Haken für proven-Kriterien fehlt in "
+                              + lang + ": " + repr(text))
+                self.assertIn(proven, text,
+                              "Das Label für proven-Kriterien fehlt in "
+                              + lang + ": " + repr(text))
+                self.assertIn(unverified, text,
+                              "Das Label für unverified-Kriterien fehlt in "
+                              + lang + ": " + repr(text))
+                self.assertNotRegex(
+                    text, r"[✗✘✕☒]",
+                    "Nicht abgehakte Kriterien eines erledigten Pakets "
+                    "erscheinen als Fehler in " + lang + ": " + repr(text))
+                self.assertIn("bash scripts/verify.sh quick", text,
+                              "Der Nachweis-Befehl fehlt im Kriterienblock")
+                self.assertIn(outcome, text,
+                              "Die Ergebnisaussage für ein erledigtes "
+                              "Paket mit unverified-Kriterium fehlt in "
+                              + lang + ": " + repr(text))
+                self.assertNotIn(forbidden, text,
+                                 "Die pauschale Fehlermeldung erscheint "
+                                 "für ein erledigtes Paket in " + lang
+                                 + ": " + repr(text))
+                self.assertIn(hint, text,
+                              "Der Quellenhinweis zu den Ticket-Checkboxen "
+                              "fehlt in " + lang + ": " + repr(text))
+                self.page.keyboard.press("Escape")
+                detail.wait_for(state="hidden", timeout=10000)
         self.assert_clean_page()
 
-    def test_legacy_checklist_without_heading_is_rendered_with_marks(self):
-        """Vor: Ticket mit ``- [ ]``-Liste ohne Überschrift und Testbefehl.
+    def test_legacy_checklist_without_heading_shows_proven_and_open_labels(self):
+        """Vor: nicht erledigtes Ticket mit ``- [x]``/``- [ ]``-Liste ohne
+        Überschrift und mit Testbefehl.
 
-        Erwartung: jedes Checkbox-Kriterium erscheint mit Haken/Kreuz und
-        Nachweis; keine rohe ``- [ ]``-Zeile, kein einfacher Bullet und kein
-        „unbekannt" im Kriterienblock.
+        Erwartung in DE und EN: ``[x]`` erscheint als ✓ mit Label
+        „Nachgewiesen"/„Proven", ``[ ]`` als open mit neutralem Label
+        „Offen"/„Open" - nie ✗. Die Ergebnisaussage lautet „offen"/„open";
+        keine rohe ``- [ ]``-Zeile, kein einfacher Bullet, kein
+        „unbekannt" und kein „nicht vollständig belegt" im Kriterienblock;
+        der Quellenhinweis nennt die Ticket-Checkboxen als Quelle.
         """
-        self.set_language("de")
-        self.route_costs(self.cost_packages())
-        self.open_work()
-        detail = self.open_detail("AP-LEGACY")
-        card = self.result_card(detail)
-        text = self.block(card, "criteria").inner_text()
+        cases = (
+            ("de", "Nachgewiesen", "Offen", "offen",
+             "Automatische Auswertung der Ticket-Checkboxen; "
+             "keine Einzelprüfung je Kriterium."),
+            ("en", "Proven", "Open", "open",
+             "Automatic evaluation of the ticket checkboxes; "
+             "no individual check per criterion."),
+        )
+        for lang, proven, open_label, outcome, hint in cases:
+            with self.subTest(language=lang):
+                self.set_language(lang)
+                self.route_costs(self.cost_packages())
+                self.open_work()
+                detail = self.open_detail("AP-LEGACY")
+                card = self.result_card(detail)
+                text = self.block(card, "criteria").inner_text()
 
-        for label in ("Erstes Legacy-Kriterium",
-                      "Zweites Legacy-Kriterium",
-                      "Drittes Legacy-Kriterium"):
-            self.assertIn(label, text,
-                          "Das Legacy-Kriterium " + repr(label) + " fehlt")
-        self.assertRegex(text, r"[✓✔☑]",
-                         "Ein Haken für erfüllte Kriterien fehlt: " + repr(text))
-        self.assertRegex(text, r"[✗✘✕☒]",
-                         "Ein Kreuz für offene Kriterien fehlt: " + repr(text))
-        self.assertNotRegex(
-            text, r"-\s*\[[ xX]\]|\[[ xX]\]",
-            "Eine rohe Checkbox-Zeile wird angezeigt: " + repr(text))
-        self.assertNotIn("Einfacher Bullet ohne Checkbox", text,
-                         "Ein einfacher Bullet wird als Kriterium gezeigt")
-        self.assertIn("bash scripts/verify.sh quick", text,
-                      "Der Nachweis-Befehl fehlt im Kriterienblock")
-        self.assertNotRegex(
-            text, r"(?i)\bunbekannt\b",
-            "Der Kriterienblock zeigt unbekannt trotz Kriterien: " + repr(text))
+                for label in ("Erstes Legacy-Kriterium",
+                              "Zweites Legacy-Kriterium",
+                              "Drittes Legacy-Kriterium"):
+                    self.assertIn(label, text,
+                                  "Das Legacy-Kriterium " + repr(label)
+                                  + " fehlt in " + lang)
+                self.assertIn("✓", text,
+                              "Ein Haken für proven-Kriterien fehlt in "
+                              + lang + ": " + repr(text))
+                self.assertIn(proven, text,
+                              "Das Label für proven-Kriterien fehlt in "
+                              + lang + ": " + repr(text))
+                self.assertIn(open_label, text,
+                              "Das Label für open-Kriterien fehlt in "
+                              + lang + ": " + repr(text))
+                self.assertNotRegex(
+                    text, r"[✗✘✕☒]",
+                    "Offene Kriterien erscheinen als Fehler in " + lang
+                    + ": " + repr(text))
+                self.assertNotRegex(
+                    text, r"-\s*\[[ xX]\]|\[[ xX]\]",
+                    "Eine rohe Checkbox-Zeile wird angezeigt in " + lang
+                    + ": " + repr(text))
+                self.assertNotIn("Einfacher Bullet ohne Checkbox", text,
+                                 "Ein einfacher Bullet wird als Kriterium "
+                                 "gezeigt")
+                self.assertIn("bash scripts/verify.sh quick", text,
+                              "Der Nachweis-Befehl fehlt im Kriterienblock")
+                self.assertIn(outcome, text,
+                              "Die offene Ergebnisaussage fehlt in " + lang
+                              + ": " + repr(text))
+                self.assertIn(hint, text,
+                              "Der Quellenhinweis zu den Ticket-Checkboxen "
+                              "fehlt in " + lang + ": " + repr(text))
+                self.assertNotIn("nicht vollständig belegt", text)
+                self.assertNotIn("not fully evidenced", text)
+                self.assertNotRegex(
+                    text, r"(?i)\bunbekannt\b",
+                    "Der Kriterienblock zeigt unbekannt trotz Kriterien in "
+                    + lang + ": " + repr(text))
+                self.page.keyboard.press("Escape")
+                detail.wait_for(state="hidden", timeout=10000)
         self.assert_clean_page()
 
     def test_changes_block_omits_unknown_commit_count_when_files_known(self):
@@ -728,9 +809,11 @@ class ResultCardContractTest(ResultsCardBrowserTest):
 class EvidenceOutcomeTest(ResultsCardBrowserTest):
     """Die Nachweis-Aussage folgt dem Beleg, nicht nur dem Rohzustand.
 
-    Review GH-293/1: ``state=done`` allein darf keinen Erfolg behaupten.
-    Fehlt ``test`` oder ist ein Kriterium nicht ``[x]``, muss der Kriterienblock
-    „nicht belegt" bzw. „nicht vollständig belegt" zeigen.
+    ``state=done`` allein darf keinen Erfolg behaupten: Fehlt ``test``,
+    zeigt der Kriterienblock „nicht belegt". Ist ``test`` vorhanden und ein
+    Kriterium nicht ``[x]``, nennt die Aussage den Nachweis und hält zugleich
+    fest, dass die Kriterien nicht einzeln geprüft wurden (GH-493) - ohne
+    ✗ und ohne die pauschale Meldung „nicht vollständig belegt".
     """
 
     def criteria_text(self, tid, lang="de"):
@@ -756,33 +839,73 @@ class EvidenceOutcomeTest(ResultsCardBrowserTest):
         self.assertNotIn("Nachweis vorhanden", text,
                          "Fehlender test wird fälschlich als Nachweis "
                          "behauptet: " + repr(text))
+        self.assertNotIn("nicht vollständig belegt", text)
+        self.assertNotRegex(text, r"[✗✘✕☒]")
         text_en = self.criteria_text("AP-NOEV", lang="en")
         self.assertIn("Evidence:", text_en)
+        self.assertIn("not evidenced", text_en,
+                      "Fehlender test wird in EN nicht als 'not evidenced' "
+                      "gemeldet: " + repr(text_en))
         self.assertNotIn("Evidence available", text_en,
                          "Fehlender test wird in EN als Nachweis behauptet: "
                          + repr(text_en))
+        self.assertNotIn("not fully evidenced", text_en)
+        self.assertNotRegex(text_en, r"[✗✘✕☒]")
         self.assert_clean_page()
 
-    def test_done_with_open_criterion_is_not_fully_evidenced(self):
+    def test_done_with_unchecked_criterion_is_evidenced_not_individually_checked(self):
         """Fall (b): done mit ``test``, aber [ ] und einfachem Bullet.
 
-        Erwartung DE: „nicht vollständig belegt" und nie „Nachweis vorhanden".
-        Erwartung EN: keine englische Erfolgsaussage.
+        Beide nicht abgehakten Formen sind bei erledigtem Paket
+        ``unverified``. Erwartung DE: „Nachweis vorhanden – Kriterien nicht
+        einzeln geprüft" mit den Labels „Nachgewiesen" und „Nicht einzeln
+        geprüft", dem Quellenhinweis und nie „nicht vollständig belegt" oder
+        ✗. Erwartung EN: „Evidence available – criteria not individually
+        checked" mit „Proven"/„Not individually checked" und dem englischen
+        Quellenhinweis; „Evidence available" steht dabei als Teil der
+        Ergebnisaussage im Block.
         """
         text = self.criteria_text("AP-PART")
         self.assertIn("Nachweis:", text,
                       "Die Nachweis-Zeile fehlt im Kriterienblock")
-        self.assertIn("nicht vollständig belegt", text,
-                      "Ein offenes Kriterium wird nicht als unvollständig "
-                      "belegt gemeldet: " + repr(text))
-        self.assertNotIn("Nachweis vorhanden", text,
-                         "Offene Kriterien werden fälschlich als Nachweis "
-                         "behauptet: " + repr(text))
+        self.assertIn(
+            "Nachweis vorhanden – Kriterien nicht einzeln geprüft", text,
+            "Die Ergebnisaussage für ein erledigtes Paket mit unverified-"
+            "Kriterium fehlt: " + repr(text))
+        self.assertIn("Nachgewiesen", text,
+                      "Das proven-Label fehlt: " + repr(text))
+        self.assertIn("Nicht einzeln geprüft", text,
+                      "Das unverified-Label fehlt: " + repr(text))
+        self.assertIn(
+            "Automatische Auswertung der Ticket-Checkboxen; "
+            "keine Einzelprüfung je Kriterium.", text,
+            "Der Quellenhinweis fehlt: " + repr(text))
+        self.assertNotIn("nicht vollständig belegt", text,
+                         "Bei erledigtem Paket erscheint die pauschale "
+                         "Fehlermeldung: " + repr(text))
+        self.assertNotRegex(
+            text, r"[✗✘✕☒]",
+            "Unverified-Kriterien erscheinen als Fehler: " + repr(text))
         text_en = self.criteria_text("AP-PART", lang="en")
         self.assertIn("Evidence:", text_en)
-        self.assertNotIn("Evidence available", text_en,
-                         "Offene Kriterien werden in EN als Nachweis "
-                         "behauptet: " + repr(text_en))
+        self.assertIn(
+            "Evidence available – criteria not individually checked", text_en,
+            "Die englische Ergebnisaussage fehlt: " + repr(text_en))
+        self.assertIn("Proven", text_en,
+                      "Das proven-Label fehlt in EN: " + repr(text_en))
+        self.assertIn("Not individually checked", text_en,
+                      "Das unverified-Label fehlt in EN: " + repr(text_en))
+        self.assertIn(
+            "Automatic evaluation of the ticket checkboxes; "
+            "no individual check per criterion.", text_en,
+            "Der englische Quellenhinweis fehlt: " + repr(text_en))
+        self.assertNotIn("not fully evidenced", text_en,
+                         "Bei erledigtem Paket erscheint die pauschale "
+                         "Fehlermeldung in EN: " + repr(text_en))
+        self.assertNotRegex(
+            text_en, r"[✗✘✕☒]",
+            "Unverified-Kriterien erscheinen in EN als Fehler: "
+            + repr(text_en))
         self.assert_clean_page()
 
     def test_done_with_test_and_all_criteria_checked_is_evidenced(self):
@@ -796,13 +919,33 @@ class EvidenceOutcomeTest(ResultsCardBrowserTest):
         self.assertIn("Nachweis vorhanden", text,
                       "Vollständiger Nachweis wird nicht bescheinigt: "
                       + repr(text))
+        self.assertIn("Nachgewiesen", text,
+                      "Das proven-Label fehlt: " + repr(text))
+        self.assertIn(
+            "Automatische Auswertung der Ticket-Checkboxen; "
+            "keine Einzelprüfung je Kriterium.", text,
+            "Der Quellenhinweis fehlt: " + repr(text))
         self.assertNotIn("nicht belegt", text)
         self.assertNotIn("nicht vollständig belegt", text)
+        self.assertNotIn("Kriterien nicht einzeln geprüft", text,
+                         "Bei ausschließlich nachgewiesenen Kriterien "
+                         "erscheint der unverified-Zusatz: " + repr(text))
+        self.assertNotRegex(text, r"[✗✘✕☒]")
         text_en = self.criteria_text("AP-FULL", lang="en")
         self.assertIn("Evidence:", text_en)
         self.assertIn("Evidence available", text_en,
                       "Vollständiger Nachweis wird in EN nicht bescheinigt: "
                       + repr(text_en))
+        self.assertNotIn("criteria not individually checked", text_en,
+                         "Bei ausschließlich nachgewiesenen Kriterien "
+                         "erscheint der unverified-Zusatz in EN: "
+                         + repr(text_en))
+        self.assertIn("Proven", text_en,
+                      "Das proven-Label fehlt in EN: " + repr(text_en))
+        self.assertIn(
+            "Automatic evaluation of the ticket checkboxes; "
+            "no individual check per criterion.", text_en,
+            "Der englische Quellenhinweis fehlt: " + repr(text_en))
         self.assert_clean_page()
 
 
@@ -851,11 +994,15 @@ class ResultStateAndDraftTest(ResultsCardBrowserTest):
     def test_blocked_ticket_is_never_presented_as_done_in_de_and_en(self):
         """Vor: blockiertes Ticket. Erwartung in DE und EN: die Karte ist
         sichtbar, der Status nennt den blockierten Zustand und enthält
-        keinen erledigt-/done-Begriff.
+        keinen erledigt-/done-Begriff; die Ergebnisaussage im
+        Kriterienblock lautet „blockiert – nicht erledigt" bzw.
+        „blocked – not completed".
         """
-        cases = (("de", r"blockiert", r"(?i)erledigt|abgeschlossen|done|completed"),
-                 ("en", r"blocked", r"(?i)erledigt|abgeschlossen|done|completed"))
-        for lang, expected, forbidden in cases:
+        cases = (("de", r"blockiert", r"(?i)erledigt|abgeschlossen|done|completed",
+                  "blockiert – nicht erledigt"),
+                 ("en", r"blocked", r"(?i)erledigt|abgeschlossen|done|completed",
+                  "blocked – not completed"))
+        for lang, expected, forbidden, outcome in cases:
             with self.subTest(language=lang):
                 self.set_language(lang)
                 self.open_work()
@@ -871,6 +1018,12 @@ class ResultStateAndDraftTest(ResultsCardBrowserTest):
                     status, forbidden,
                     "Ein blockiertes Ticket wird als erledigt dargestellt: "
                     + repr(status))
+                criteria = self.block(card, "criteria").inner_text()
+                self.assertIn(
+                    outcome, criteria,
+                    "Die blockierte Ergebnisaussage fehlt in " + lang
+                    + ": " + repr(criteria))
+                self.assertNotRegex(criteria, r"[✗✘✕☒]")
                 self.page.keyboard.press("Escape")
                 detail.wait_for(state="hidden", timeout=10000)
         self.assert_clean_page()

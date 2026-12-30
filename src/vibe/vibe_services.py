@@ -413,13 +413,26 @@ def result_info(vibe, name, tid):
             # Originalmeldung für den Detailbereich (roh, die UI bereinigt).
             "log_tail": run_log_tail(run_log_path),
         }
+    state = record.get("state") or ""
+    criteria = []
+    for item in vibe_results.parse_criteria(record.get("description") or ""):
+        entry = dict(item)
+        if entry.get("checked") is True:
+            entry["status"] = "proven"
+        elif state == "done":
+            # GH-493: Ein erledigtes Paket wertet nicht abgehakte Kriterien
+            # als nicht einzeln geprüft, nicht als offen.
+            entry["status"] = "unverified"
+        else:
+            entry["status"] = "open"
+        criteria.append(entry)
     return {
         "ok": True,
         "project": name,
         "id": record.get("id"),
         "title": record.get("title") or "",
         "type": record.get("type") or "",
-        "state": record.get("state") or "",
+        "state": state,
         "updated": record.get("updated") or "",
         "commit": record.get("commit") or "",
         "test": record.get("test") or "",
@@ -427,7 +440,7 @@ def result_info(vibe, name, tid):
         "blocked_reason": record.get("blocked_reason") or "",
         "waiting_note": record.get("waiting_note") or "",
         "changes": vibe_results.change_summary(path, record, runtime),
-        "criteria": vibe_results.parse_criteria(record.get("description") or ""),
+        "criteria": criteria,
         "acceptance": vibe_results.acceptance_hint(path, vibe.ptype(name)),
         "summary": vibe_results.read_summary(path, record.get("id")),
         "has_run": vibe_results.has_run(path, record, runtime),

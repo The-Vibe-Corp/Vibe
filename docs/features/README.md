@@ -47,6 +47,7 @@ Living documentation: [Work packages, feedback, and ticket store](current/work-p
 - [GH-449.md](GH-449.md) — result card criteria fallback, change counts, PR states, and run hint
 - [GH-454.md](GH-454.md) — web template README start/test guide and copyable acceptance hint in the result card
 - [GH-461.md](GH-461.md) — structured last-commit display and PO-oriented summary draft without empty placeholder facts
+- [GH-493.md](GH-493.md) — result card shows proven, not individually checked, and open criteria without failure symbols
 - [GH-501.md](GH-501.md) — failed final verification no longer blocks merged tickets; blocked legacy packages are repaired by a normal run
 - [V-009.md](V-009.md) — stabilize ticket and feedback processing
 - [worknotes-nachweis-sync.md](worknotes-nachweis-sync.md) — write ticket evidence back without versioning
